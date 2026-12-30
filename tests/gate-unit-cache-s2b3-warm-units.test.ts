@@ -74,7 +74,6 @@ async function warmRun(
   assert.ok(session)
   const pool = createWarmRunnerPool({
     heapRecycleBytes: Number.MAX_SAFE_INTEGER,
-    bootTimeoutMs: 60_000,
     sandboxRoot: scratch,
     repoGuardImports: [],
   })
@@ -85,7 +84,7 @@ async function warmRun(
       const r = await pool.run({
         file,
         extraEnv: {},
-        timeoutMs: 60_000,
+        limits: { stuckMs: 60_000, wallMs: 60_000 },
         affinity: { kind: 'plain' },
         gate: {
           kind: 'shadow',

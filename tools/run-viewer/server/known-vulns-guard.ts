@@ -6,7 +6,15 @@ import { readFileSync, realpathSync } from 'node:fs'
 import type { IncomingMessage } from 'node:http'
 import { isIP } from 'node:net'
 import { isAbsolute, relative, resolve, sep } from 'node:path'
-import { z } from 'zod'
+import {
+  listOf,
+  literal,
+  nothingElseIn,
+  nullable,
+  object,
+  recordOf,
+  text,
+} from '../json-shape.ts'
 
 /** The Tailscale tags of the machines people read runs on. A machine that runs scans carries none of them. */
 export const READER_TAGS: readonly string[] =
@@ -101,7 +109,7 @@ export function callerIpOf({ rawHeaders, remoteAddress }: Caller): string | null
 }
 
 const ALLOW_LIST = 'kovo.allowed-client-ips.v1'
-const allowListSchema = z.strictObject({ schema: z.literal(ALLOW_LIST), ips: z.array(z.string()) })
+const allowListSchema = nothingElseIn(object({ schema: literal(ALLOW_LIST), ips: listOf(text) }))
 
 export const allowListText = (ips: readonly string[]): string =>
   `${JSON.stringify({ schema: ALLOW_LIST, ips })}\n`
@@ -109,7 +117,7 @@ export const allowListText = (ips: readonly string[]): string =>
 /** Read for every request, so a machine taken off the list is out at once. An unreadable list lets nobody in. */
 function readAllowList(file: string): ReadonlySet<string | null> {
   try {
-    const { ips } = allowListSchema.parse(JSON.parse(readFileSync(file, 'utf8')))
+    const { ips } = allowListSchema(JSON.parse(readFileSync(file, 'utf8')))
     return new Set(ips.map(canonicalIp))
   } catch (error) {
     console.error('run viewer: the list of allowed client addresses cannot be read:', error)
@@ -130,19 +138,12 @@ export function isListedCaller(callers: AllowedCallers, caller: Caller): boolean
   }
 }
 
-const addresses = z.array(z.string()).nullish()
-const tailscaleStatus = z.object({
-  Self: z.object({ TailscaleIPs: addresses }).nullish(),
-  Peer: z
-    .record(
-      z.string(),
-      z.object({
-        TailscaleIPs: addresses,
-        Tags: z.array(z.string()).nullish(),
-      }),
-    )
-    .nullish(),
-})
+const addresses = { TailscaleIPs: nullable(listOf(text)) }
+const peer = object({}, { ...addresses, Tags: nullable(listOf(text)) })
+const tailscaleStatus = object(
+  {},
+  { Self: nullable(object({}, addresses)), Peer: nullable(recordOf(peer)) },
+)
 
 /**
  * The gate for any address of the viewer that only listed machines may open: null lets the request through, else this is
@@ -161,7 +162,7 @@ export function extractAllowedIpsFromTailscaleStatus(
   statusJson: string,
   allowedTags: readonly string[],
 ): string[] {
-  const { Peer } = tailscaleStatus.parse(JSON.parse(statusJson))
+  const { Peer } = tailscaleStatus(JSON.parse(statusJson))
   const ips = Object.values(Peer ?? {})
     .filter(({ Tags }) => Tags?.some(tag => allowedTags.includes(tag)) && !Tags.some(isDenied))
     .flatMap(({ TailscaleIPs }) => TailscaleIPs ?? [])
@@ -171,7 +172,7 @@ export function extractAllowedIpsFromTailscaleStatus(
 
 /** The addresses the machine that was asked is reached at itself, which a scan must not be able to connect to. */
 export const ownTailscaleIps = (statusJson: string): readonly string[] =>
-  tailscaleStatus.parse(JSON.parse(statusJson)).Self?.TailscaleIPs ?? []
+  tailscaleStatus(JSON.parse(statusJson)).Self?.TailscaleIPs ?? []
 
 // --- Whether a scan could reach the viewer ---------------------------------------------------------------------------
 

@@ -30,7 +30,7 @@ import {
 import { RUN_TIMELINE_EVENT_KINDS } from '../../../src/server/observability/run-timeline-tracer.ts'
 import { readArtifactFileOnDisk } from '../../../src/server/storage/store-session-files.ts'
 import { readRejectCode } from '../../../src/server/verify/leads/reject-lattice.ts'
-import { readRegularFile } from '../collect/redact-copy.ts'
+import { readRegularFile } from '../collect/run-copy.ts'
 import type {
   KnownVuln,
   KnownVulnExchange,

@@ -65,6 +65,8 @@ import {
   type ProveOracleRoute,
 } from './prove-oracle-routing.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
+import { runExploreCustodyOf, type ExploreRoundCustody } from './prove-fork-universe.ts'
+import { assertNever } from '../../../shared/run-status.ts'
 import { parseMethodAndUrl } from './prove-request-targets.ts'
 import { ProveHttpTransportError } from './prove-transport-error.ts'
 import {
@@ -468,7 +470,7 @@ export interface SandboxPersonaView {
   readonly label: string | null
   /** The grant's custody policy (`personaCustodyOf`); `anonymous` is `shared_any`. */
   readonly custody: PersonaCustodyPolicy
-  /** An explore round may send as it (`exploreReconPersonasOf`); `false` = reserved for prove rounds. */
+  /** An explore round may send as it ({@link exploreSendsAs}); `false` = reserved for prove rounds. */
   readonly exploreSendable: boolean
   /** Sealed planted rows it owns (`plantedRowCountOf`: a count, never a marker / table / pk); `0` = mint fresh. */
   readonly plantedRowCount: number
@@ -490,26 +492,40 @@ export function sandboxPersonasOf(
   // recon lane on an unforkable `shared_recon_readonly` round).
   const ownSignIns = roundExternalSignInsOf(core.hostPersonaSessions, round)
   const sendsNow = (id: string) => ownSignIns.has(id) || (round.explore && sendable.has(id))
-  return sandboxPersonaViews(core.personaMap.values())
+  return sandboxPersonaViews(core.personaMap.values(), runExploreCustodyOf(core).custody)
     .filter(v => sendable.has(v.id) || v.id === ANONYMOUS_PERSONA)
     .map(v => (sendsNow(v.id) ? { ...v, exploreSendable: true } : v))
 }
 
 /**
- * The roster ids an explore round may send as on the shared target (`exploreReconPersonasOf`, the one recon lane the boot
- * crawls as); explicit `prove_lane` / `round_disposable_pool` seats stay out.
+ * Whether an explore round under `custody` may send as a roster id: any persona on its own disposable `S_0` fork; on the
+ * shared target only the recon lane the boot crawls as (`exploreReconPersonasOf`: explicit `prove_lane` /
+ * `round_disposable_pool` seats stay out).
  */
-export const exploreSendableIdsOf = (
-  roster: Iterable<CodingProvePersonaInfo>,
-): ReadonlySet<string> => new Set(exploreReconPersonasOf([...roster]).map(p => p.id))
+export function exploreSendsAs(
+  roster: Iterable<Parameters<typeof exploreReconPersonasOf>[0][number]>,
+  custody: ExploreRoundCustody['custody'],
+): (id: string) => boolean {
+  switch (custody) {
+    case 'isolated_fork_explore':
+      return () => true
+    case 'shared_recon_readonly': {
+      const lane = new Set(exploreReconPersonasOf([...roster]).map(p => p.id))
+      return id => lane.has(id)
+    }
+    default:
+      return assertNever(custody, 'ExploreRoundCustody')
+  }
+}
 
 /** The ONE persona view projection: `kovo.personas` and the run-shared plane's `personas.json` both render it. */
 export function sandboxPersonaViews(
   personas: Iterable<CodingProvePersonaInfo>,
+  custody: ExploreRoundCustody['custody'],
 ): readonly SandboxPersonaView[] {
   // A vault pool user is never a roster entry: its round alone sees it, as `kovo.users.disposableUser`.
   const all = [...personas]
-  const explore = exploreSendableIdsOf(all)
+  const explores = exploreSendsAs(all, custody)
   const nonPool = all.filter(p => p.lifecycle !== 'round_owned_disposable')
   // Membership from the run's ONE credentialed roster (`rosterPersonasOf`) plus any unauthenticated entry the run
   // configured itself; the configured order is kept (`kovo.personas[0..1]` stay the configured pair).
@@ -521,7 +537,7 @@ export function sandboxPersonaViews(
   )
   const configured = nonPool
     .filter(p => roster.has(p.id) || canonicalPersonaId(p.id) === ANONYMOUS_PERSONA)
-    .map(p => sandboxPersonaViewOf(p, explore.has(p.id), all))
+    .map(p => sandboxPersonaViewOf(p, explores(p.id), all))
   if (configured.some(p => p.id === ANONYMOUS_PERSONA)) return configured
   return [
     ...configured,
@@ -560,11 +576,17 @@ export function dispatchPersonaOf(
   const reserved = roundPersonasOf(core, round).find(p => p.id === persona || p.id === canonical)
   if (reserved !== undefined) {
     core.onCounter?.('coding_prove.explore.reserved_persona_refused')
+    // On a forkable lab every persona is explore-sendable, but only on the round's fork: this hop left it.
+    const forkable = runExploreCustodyOf(core).exploreSendableAll
+    const why = forkable
+      ? 'explores only on a copy of the target, and this request reaches the live one: it is reserved for'
+      : 'is a prove-only persona (exploreSendable: false), reserved for'
+    const listed = forkable ? '' : ' (kovo.personas.filter(p => p.exploreSendable))'
     throw new ProveSandboxApiMisuseError(
       // A reserved persona is prove-only whatever its custody policy: `valid` is this explore round's sendable view.
-      `persona_reserved_for_prove: "${reserved.id}" is a prove-only persona (exploreSendable: false), reserved for ` +
+      `persona_reserved_for_prove: "${reserved.id}" ${why} ` +
         `proof rounds (a kovo.probe(...) script); use a sendable explore persona: ${valid.join(', ')}`,
-      `kovo.user(id).fetch(url, init) with id in [${valid.join(', ')}] (kovo.personas.filter(p => p.exploreSendable)); ` +
+      `kovo.user(id).fetch(url, init) with id in [${valid.join(', ')}]${listed}; ` +
         `or send as "${reserved.id}" inside kovo.probe(...)`,
       'persona_reserved_for_prove',
     )

@@ -8,9 +8,20 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { z } from 'zod'
 import { writeFileAtomic } from '../../../scripts/lib/atomic-write.mts'
 import { isSqliteBusyError } from '../../../src/server/core/result/stage-result.ts'
+import {
+  boolean,
+  listOf,
+  literal,
+  nullable,
+  number,
+  object,
+  type Read,
+  type Reader,
+  recordOf,
+  text,
+} from '../json-shape.ts'
 import type { DiskReserve } from '../shared.ts'
 
 const MANIFEST_VERSION = 1
@@ -19,57 +30,62 @@ const LOCK_WAIT_MS = 600_000
 
 /** What the runs list shows about a run. Null: not recorded. */
 const runLabels = {
-  benchmark: z.string().nullable(),
-  app: z.string().nullable(),
-  kovoVersion: z.string().nullable(),
-  result: z.string().nullable(),
-  costUsd: z.number().nullable(),
+  benchmark: nullable(text),
+  app: nullable(text),
+  kovoVersion: nullable(text),
+  result: nullable(text),
+  costUsd: nullable(number),
   /** Epoch milliseconds. */
-  startedAt: z.number().nullable(),
+  startedAt: nullable(number),
+}
+const optionalLabels = {
   /**
    * What the benchmark's own report says: whether the run found the planted flaw. Kept in this list only, never in a run's
    * copy. Absent in most lists.
    */
-  plantedFlawFound: z.boolean().nullable().optional(),
+  plantedFlawFound: nullable(boolean),
 }
-const manifestEntry = z.discriminatedUnion('status', [
-  z.object({
-    status: z.literal('collected'),
-    runId: z.string(),
-    from: z.string(),
-    ...runLabels,
-    collectedAt: z.string(),
+const labelsReader = object(runLabels, optionalLabels)
+const collectedEntry = object(
+  {
+    status: literal('collected'),
+    ...{ runId: text, from: text, ...runLabels, collectedAt: text },
     /** Working files left behind because they are not text and so cannot be cleaned. */
-    omittedFiles: z.array(z.string()),
+    omittedFiles: listOf(text),
+  },
+  {
+    ...optionalLabels,
     /** The benchmark's report was collected too, with the copy or later. Absent: it was not, or an older Kovo collected it. */
-    hasReport: z.literal(true).optional(),
-  }),
-  z.object({
-    status: z.literal('not_copied'),
-    runId: z.string(),
-    from: z.string(),
-    ...runLabels,
-    reason: z.string(),
-    recordedAt: z.string(),
-  }),
-])
-const diskReserve = z.object({
-  diskReserveReached: z.boolean(),
-  freeBytes: z.number(),
-  minFreeBytes: z.number(),
-  checkedAt: z.string(),
-}) satisfies z.ZodType<DiskReserve>
-const manifestSchema = z.object({
-  version: z.literal(MANIFEST_VERSION),
-  runs: z.record(z.string(), manifestEntry),
-  machines: z.record(z.string(), z.object({ lastDeliveryAt: z.string() })),
-  /** Absent until a collection has stopped for lack of disk space. */
-  diskReserve: diskReserve.optional(),
-})
+    hasReport: literal(true),
+  },
+)
+const notCopiedEntry = object(
+  {
+    status: literal('not_copied'),
+    ...{ runId: text, from: text, ...runLabels, reason: text, recordedAt: text },
+  },
+  optionalLabels,
+)
+export type ManifestEntry = Read<typeof collectedEntry> | Read<typeof notCopiedEntry>
+export type RunLabels = Read<typeof labelsReader>
 
-export type ManifestEntry = z.output<typeof manifestEntry>
-export type RunLabels = Pick<ManifestEntry, keyof typeof runLabels>
-export type Manifest = z.output<typeof manifestSchema>
+const entryStatus = object({ status: text })
+const manifestEntry: Reader<ManifestEntry> = (value, at) =>
+  entryStatus(value, at).status === 'collected' ? collectedEntry(value, at) : notCopiedEntry(value, at)
+
+const diskReserve: Reader<DiskReserve> = object({
+  ...{ diskReserveReached: boolean, freeBytes: number, minFreeBytes: number, checkedAt: text },
+})
+const readManifestJson = object(
+  {
+    version: literal(MANIFEST_VERSION),
+    runs: recordOf(manifestEntry),
+    machines: recordOf(object({ lastDeliveryAt: text })),
+  },
+  /** Absent until a collection has stopped for lack of disk space. */
+  { diskReserve },
+)
+export type Manifest = Read<typeof readManifestJson>
 
 export const manifestPath = (dest: string): string => join(dest, 'manifest.json')
 
@@ -77,7 +93,7 @@ export const manifestPath = (dest: string): string => join(dest, 'manifest.json'
 export function readManifest(dest: string): Manifest {
   const path = manifestPath(dest)
   if (!existsSync(path)) return { version: MANIFEST_VERSION, runs: {}, machines: {} }
-  return manifestSchema.parse(JSON.parse(readFileSync(path, 'utf8')))
+  return readManifestJson(JSON.parse(readFileSync(path, 'utf8')))
 }
 
 function writeManifest(dest: string, manifest: Manifest): void {

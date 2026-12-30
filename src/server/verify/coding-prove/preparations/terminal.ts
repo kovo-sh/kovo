@@ -2,7 +2,7 @@
  * Host preparation of `terminal` (`layer: verify`), routed or unrouted: every host leg the round's settlement still needs.
  *   - `temporal_revocation` `same_surface_reuse`: the subject's missing post-revocation effect read goes out first (its
  *     ordered replay re-send with it), then a `kovo.prove`-anchored round's host legs (Hook 2 anonymous control, ordered
- *     replay after every effect read);
+ *     replay after every effect read), then a replay of several credentials' ablation (`prove-temporal-ablation.ts`);
  *   - a planted `cryptographic_scope_replay` / `parser_cache_differential` round (`prove-v8-adapter-wiring.ts`): the
  *     probe's anonymous replay, then its disclosure citation's host binding (which may send one third-tenant control);
  *   - a cross-site browser route: its open pages drain (`prove-cross-site-settlement.ts`);
@@ -15,6 +15,7 @@ import { assertNever } from '../../../run-status.ts'
 import type { ProofScriptInput } from '../../../core/ports/kovo-scan-runtime.ts'
 import { storedSinkPersonasOf } from '../choreography/stored-sink.ts'
 import { armTemporalDiffSynthesis, armTemporalEffect } from '../prove-temporal-diff-synthesis.ts'
+import { armTemporalCredentialAblation } from '../prove-temporal-ablation.ts'
 import type { ArmPrepare, ProjectorSettlementContext } from '../oracle-module-contract.ts'
 import type { TerminalEvidence } from '../projector/builders/terminal.ts'
 import { settlesLiveConservation } from '../prove-conservation-producer.ts'
@@ -117,7 +118,10 @@ export async function prepareTerminalRound({
     case 'temporal_revocation':
       await armTemporalEffect(core, state, input)
       await armTemporalDiffSynthesis(core, state)
-      return { kind: 'temporal_same_surface' }
+      return {
+        kind: 'temporal_same_surface',
+        ablation: await armTemporalCredentialAblation(core, state, input),
+      }
     case 'persona_bounded': {
       const claim = personaBoundedClaimOf(core, state, route)
       if (claim.kind === 'gap') return { kind: 'v8_persona_bounded', round: claim }

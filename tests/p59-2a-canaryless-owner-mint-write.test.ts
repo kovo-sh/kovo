@@ -2,8 +2,8 @@
  * An enum / state-transition write (no free-text field for a `mutationCanary`) on an owner object the round minted
  * (Rung 1, `<5s`, `$0`). Real 127.0.0.1 app, `RequestBroker`, `HostFactLog`, `CodingProveHost` and kernel, no lab DB:
  *   - the host arms CONTROL_FIRST although the owner's canary was served in setup, and the causal kernel confirms;
- *   - every clean twin never confirms (0 FP): a refused probe stands on its refusal, a served one on
- *     `missing_mutation_canary`;
+ *   - every clean twin never confirms (0 FP): a refused probe stands on its refusal, a served one that the owner's reads
+ *     show moving a field on `effect_policy_open` (an open lead), any other on `missing_mutation_canary`;
  *   - a `delete`, a write that carries its mutation canary, and a write inside a DB bracket keep their own lanes.
  */
 import assert from 'node:assert/strict'
@@ -190,7 +190,7 @@ const ROUNDS = {
 const CONFIRMED = 'causal_write.confirmed'
 
 type Outcome = Awaited<ReturnType<typeof prove>>
-/** Never a confirm, in either round; a round whose probe was served stands on its missing mutation canary. */
+/** Never a confirm, in either round; a served probe that moved nothing the owner reads stands on its missing canary. */
 function assertStands(r: Outcome, reasonCode = 'missing_mutation_canary'): void {
   assert.equal(r.out.confirmed, false, r.dump)
   assert.equal(r.count(CONFIRMED), 0, r.dump)
@@ -244,8 +244,10 @@ describe('clean twins never confirm (0 FP)', () => {
     for (const [name, twin] of Object.entries(TWINS))
       it(`${round}: ${name}`, async t => {
         const isRefused = twin === 'refused_403' || twin === 'refused_404'
-        const reasonCode = isRefused ? 'probe_not_ok_or_empty_data' : 'missing_mutation_canary'
-        assertStands(await prove(t, twin, steps), reasonCode)
+        // The owner's reads show the object move across the probe: an open policy, whoever moved it.
+        const isMoved = twin === 'background_instead' || twin === 'filed_into_prober_tenant'
+        const served = isMoved ? 'effect_policy_open' : 'missing_mutation_canary'
+        assertStands(await prove(t, twin, steps), isRefused ? 'probe_not_ok_or_empty_data' : served)
       })
 
   it('a background writer set the field before the probe', async t =>
@@ -277,12 +279,12 @@ describe('clean twins never confirm (0 FP)', () => {
 
   it('two tenants hold no third-tenant peer to deny', async t => {
     const r = await prove(t, 'vulnerable', ROUND.slice(1), { personas: TWO_TENANTS })
-    assertStands(r)
+    assertStands(r, 'effect_policy_open')
     assert.ok(r.count('control_first.peer_unavailable') >= 1, r.dump)
   })
 
   it('a text state with no owner calibration', async t =>
-    assertStands(await prove(t, 'vulnerable', roundOf(APPROVE))))
+    assertStands(await prove(t, 'vulnerable', roundOf(APPROVE)), 'effect_policy_open'))
 })
 
 describe('every other lane is unchanged', () => {

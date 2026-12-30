@@ -136,6 +136,10 @@ export const REVOCATIONS: ClosedTags<
   share_revoke: true,
 }
 
+export const CREDENTIAL_ABLATIONS: ClosedTags<
+  NonNullable<TemporalRevocationCausalRequest['credentialAblation']>['kind']
+> = { single_atom: true, leave_one_out: true, isolated_subset: true }
+
 export const STATE_MINTS: ClosedTags<CrossTenantDeltaRequest['hostMints'][number]['kind']> = {
   integer: true,
   date: true,

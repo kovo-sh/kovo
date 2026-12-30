@@ -33,6 +33,7 @@ import type {
   KernelInputSnapshotV1,
   KisFact,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
+import { NOTHING_READ } from './helpers/review-offer.ts'
 
 const ORIGIN = 'https://app-a.test'
 const ACTOR = { handle: 'principal_b', tenantRef: 'tenant-a' }
@@ -125,7 +126,11 @@ const check = async (
   observed: readonly ObservedDenialFact[],
   citedSpans: readonly SpanClaimSpan[],
 ): Promise<string> => {
-  const finding = await liveSpanClaimCheckOf(modelOf, judgedSpanClaimMessagesOf).verify(
+  const finding = await liveSpanClaimCheckOf(
+    modelOf,
+    judgedSpanClaimMessagesOf,
+    NOTHING_READ,
+  ).verify(
     {
       review: { kind: 'sealed_effect', probe: probeOf(observed) },
       violationCase: 'The detail read ignores the office scope; a sibling answers this actor 404.',

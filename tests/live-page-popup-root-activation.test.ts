@@ -117,7 +117,7 @@ describe('popup input activates the lease root document (real Chromium, loopback
       universe: CANONICAL_LOGIN,
       quiesceOf: HOP_LEASE_ONLY,
       requestGuard: UNGUARDED_REQUESTS,
-      dialogNonces: [],
+      dialogNonces: () => [],
       entry: { kind: 'navigate' },
       jar: { jar: 'lease' },
       ...PLAIN_LIVE_PAGE,

@@ -118,6 +118,7 @@ async function harness(t: TestContext) {
       },
       snapshot: token => inner.snapshot(token),
       holdDeadline: token => inner.holdDeadline(token),
+      renewHold: token => inner.renewHold(token),
       assignmentOf: caller => inner.assignmentOf(caller),
     },
     send: async (_persona, req, signal) => {

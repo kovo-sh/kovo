@@ -24,6 +24,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { keepLaneLog, laneLogField, LOAD_DOCKER_LANE_SH } from './docker-landing-lane.mts'
 import { ensureKovoTmpEnv, resolveKovoTmpDir } from './kovo-tmpdir.mjs'
+import { hostPackagesMissing } from './link-worktree-deps.mts'
 import {
   type LandingPriority,
   type MainLandingEvent,
@@ -338,7 +339,7 @@ export async function runLandingChecks(req: LandingCheckRequest): Promise<Landin
       env: {
         ...process.env,
         STATE_DIR: stateDir,
-        LOCAL_GATE_DISABLED: layer1LocalDisabled() ? '1' : '0',
+        LOCAL_GATE_DISABLED: layer1LocalDisabled(repo) ? '1' : '0',
       },
       say: line => {
         process.stderr.write(`${line}\n`)
@@ -371,11 +372,11 @@ export async function runLandingChecks(req: LandingCheckRequest): Promise<Landin
 
 /**
  * Whether the early Layer-1 legs must leave this host: post-job-remote-offload `isLocalNodeDisabled` (the one
- * registry reader). An unreadable / malformed registry fails closed (disabled: no local build or Playwright run).
+ * registry reader), or `repo` has no node_modules to build with. An unreadable / malformed registry fails closed (disabled: no local build or Playwright run).
  */
-function layer1LocalDisabled(): boolean {
+function layer1LocalDisabled(repo: string): boolean {
   try {
-    return isLocalNodeDisabled()
+    return isLocalNodeDisabled() || hostPackagesMissing(repo)
   } catch (err) {
     const msg = String((err as Error)?.message ?? err).split('\n')[0]
     process.stderr.write(

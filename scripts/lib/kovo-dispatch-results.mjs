@@ -52,9 +52,16 @@ import {
   DELIVERABLE_CHECK_INFRA_FAULT_DETAIL,
   runHostDeliverableGate,
 } from './host-deliverable-gate.mts'
+import { planMarkdownFix, writeMarkdownFix } from './pre-gate-markdown-fmt.mts'
 import { fileInLease } from './kovo-dispatch-greening.mjs'
-import { fixOxfmt } from './oxfmt-drift-fix.mts'
-import { parsePreGateOxfmtSha, preGateOxfmtBinding } from './pre-gate-oxfmt-sha.mts'
+import { detectOxfmtDrift, writeOxfmtDrift } from './oxfmt-drift-fix.mts'
+import {
+  formattedHead,
+  parsePreGateOxfmtSha,
+  preGateOxfmtBinding,
+} from './pre-gate-oxfmt-sha.mts'
+import { hostParked } from './host-parked.mts'
+import { preGateOxfmtOnPool } from './pool-oxfmt.mts'
 import {
   extractMergeErrorSummary,
   MERGE_FAILED,
@@ -261,20 +268,24 @@ export function oxfmtBase(job, base) {
  * restore a clean tree at that HEAD). Unfixable legacy line failures are reported as `legacy=<n>` for the
  * merge gate. Never throws and never fails the job. Returns `{ fixed, reason, files, legacy }`. Runs under the
  * host-wide `pre-gate-oxfmt` post-job lock.
+ * On a parked host (host-parked.mts: no npm packages) one pool node formats `job.branch` instead and the branch
+ * moves to its commit (pool-oxfmt.mts); no answer is `reason: FORMATTER_NO_VERDICT`, never `clean`.
  */
 export function runPreGateOxfmtAll(job, deps = {}) {
   const { env = process.env, say = () => {}, spawnSync = nodeSpawnSync, git = defaultGit } = deps
+  const report = r => {
+    const tail = `${r.fixed ? ` files=${r.files.length}` : ''}${r.reason ? ` reason=${r.reason}` : ''}${r.legacy ? ` legacy=${r.legacy}` : ''}`
+    say(`[kovo-dispatch] PRE_GATE_OXFMT job=${job.stream} fixed=${r.fixed ? 1 : 0}${tail}`)
+    return r
+  }
+  const repoRoot = deps.repoRoot ?? job.localWorktree
   // Host-wide concurrency 1 (job-done-offload.mts): a DAG burst never stacks local oxfmt subprocesses.
-  return withPreGateOxfmtLock(() => {
+  const here = () => withPreGateOxfmtLock(() => {
     const exists = deps.exists ?? existsSync
     const wt = job.localWorktree
     let files = []
     let legacy = 0
-    const done = (fixed, reason) => {
-      const tail = `${fixed ? ` files=${files.length}` : ''}${reason ? ` reason=${reason}` : ''}${legacy ? ` legacy=${legacy}` : ''}`
-      say(`[kovo-dispatch] PRE_GATE_OXFMT job=${job.stream} fixed=${fixed ? 1 : 0}${tail}`)
-      return { fixed, reason, files, legacy }
-    }
+    const done = (fixed, reason) => ({ fixed, reason, files, legacy })
     if (job.mode !== 'implement' || !job.branch || !wt || !exists(wt))
       return done(false, 'no-worktree')
     if (git(wt, ['rev-parse', '--abbrev-ref', 'HEAD']).stdout !== job.branch)
@@ -284,15 +295,13 @@ export function runPreGateOxfmtAll(job, deps = {}) {
     if (git(wt, ['diff', '--quiet', 'HEAD']).code !== 0) return done(false, 'dirty')
     const base = oxfmtBase(job, deps.base)
     // Drift detection, the write + re-check and the kernel-file policy: the ONE shared primitive.
-    const fix = fixOxfmt(wt, base, 'code-and-markdown', { spawnSync, env, git })
-    if (fix.kind === 'error') {
-      legacy = fix.legacy
-      if (fix.at === 'markdown') return done(false, `markdown-${fix.detail}`)
-      return done(false, fix.at === 'check' ? 'check-error' : 'infrastructure-no-verdict')
-    }
-    legacy = fix.drift.legacy
-    const drifted = [...fix.drift.drifted, ...fix.markdown]
-    if (drifted.length === 0) return done(false, fix.drift.clean ? 'clean' : 'legacy-lines-only')
+    const plan = detectOxfmtDrift(wt, base, { spawnSync, env })
+    if (plan.kind === 'error') return done(false, 'check-error')
+    legacy = plan.legacy
+    const md = planMarkdownFix(wt, base, { git, spawnSync, env })
+    if (!md.ok) return done(false, `markdown-${md.error}`)
+    if (plan.drifted.length === 0 && md.drifted.length === 0)
+      return done(false, plan.clean ? 'clean' : 'legacy-lines-only')
     // Single rollback path: hard-reset index + tracked files to the starting HEAD, then verify it held.
     const restore = reason => {
       git(wt, ['reset', '-q', '--hard', head.stdout])
@@ -301,13 +310,15 @@ export function runPreGateOxfmtAll(job, deps = {}) {
         git(wt, ['diff', '--quiet', 'HEAD']).code === 0
       return done(false, back ? reason : `${reason}+rollback-failed`)
     }
+    const fmtFailure = writeOxfmtDrift(wt, base, plan.drifted, { spawnSync, env })
+    const mdOk = md.drifted.length === 0 || writeMarkdownFix(wt, md.drifted, { spawnSync, env })
     const diff = git(wt, ['diff', '--name-only'])
     if (diff.code !== 0) return restore('diff-failed')
     const changed = diff.stdout.split('\n').filter(Boolean)
     if (changed.length === 0) return done(false, 'write-noop')
-    const allowed = new Set(drifted)
+    const allowed = new Set([...plan.drifted, ...md.drifted])
     if (changed.some(p => !allowed.has(p))) return restore('touched-non-drifted')
-    if (fix.stillFailing !== null) return restore('still-failing')
+    if (!mdOk || fmtFailure !== null) return restore('still-failing')
     const ident = git(wt, ['config', 'user.email']).stdout
       ? []
       : ['-c', 'user.name=kovo-dispatch', '-c', 'user.email=kovo-dispatch@localhost']
@@ -317,6 +328,11 @@ export function runPreGateOxfmtAll(job, deps = {}) {
     files = changed
     return done(true, null)
   }, env)
+  if (job.mode !== 'implement' || !job.branch || !repoRoot || hostParked(env).kind === 'open')
+    return report(here())
+  const { branch } = job
+  const base = oxfmtBase(job, deps.base)
+  return report(preGateOxfmtOnPool({ repoRoot, branch, base, env, git, say, here }, deps.ports))
 }
 
 export async function runJobDone(argv, deps = {}) {
@@ -514,13 +530,22 @@ export async function runJobDone(argv, deps = {}) {
     // Scratch-worktree failures (pre-gate oxfmt / pre-enqueue) report git's own exit + stderr, never just "failed".
     const git = gitReportingWorktreeFailures(deps.git ?? defaultGit, job.stream, say)
     // worker-exec already formatted exactly this tip (PRE_GATE_OXFMT_SHA): no scratch worktree + oxfmt re-run here.
+    // Its formatted head goes on to the enqueue autofix, which never formats that head again.
+    let formatted = null
     const preGate = () => {
       const bound = preGateOxfmtBinding(job, parsePreGateOxfmtSha(logText), {
         git,
         repoRoot: ctx.repoRoot,
       })
-      if (bound.kind === 'skip') return say(bound.line)
-      return (deps.preGateOxfmt ?? runPreGateOxfmtAll)(job, { ...gateDeps, git })
+      const at = { git, repoRoot: ctx.repoRoot }
+      if (bound.kind === 'skip') {
+        say(bound.line)
+        const base = job.baseSha ?? oxfmtBase(job)
+        formatted = formattedHead({ fixed: true, reason: null }, job.branch, base, at)
+        return
+      }
+      const outcome = (deps.preGateOxfmt ?? runPreGateOxfmtAll)(job, { ...gateDeps, git })
+      formatted = formattedHead(outcome, job.branch, oxfmtBase(job), at)
     }
     const runReview = () => (deps.runKernelReview ?? runKernelReviewChain)(job, gateDeps)
     const preDeps = {
@@ -567,7 +592,7 @@ export async function runJobDone(argv, deps = {}) {
       // ENQUEUE_AUTOFIX may move the branch (a style(autofix) commit), so it runs BEFORE the review attests a head: the
       // tip the merge admission compares is the attested one (never MERGE_REFUSED_UNATTESTED).
       const autofix = deps.enqueueAutofix ?? runEnqueueAutofix
-      autofix({ ...preDeps, branch: job.branch, sha: null })
+      autofix({ ...preDeps, branch: job.branch, sha: null, formatted })
     }
     if (proofGt.kind === 'fail') mergeFailedRow(proofGt.failure)
     else if (proofGt.kind !== 'pass')
@@ -611,7 +636,7 @@ export async function runJobDone(argv, deps = {}) {
       else if (review) attest(review)
       if (result.exit === 0 && job.autoMerge) {
         preGate()
-        failPre(preEnqueueCheckJob(job, preDeps))
+        failPre(preEnqueueCheckJob(job, { ...preDeps, formatted }))
       }
     }
   }

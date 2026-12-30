@@ -53,9 +53,13 @@ import {
 import type { LoopTimeline } from '../../observability/loop-timeline.ts'
 import { readTurnUsage } from '../../core/usage/turn-usage.ts'
 import { stripSyntheticOperationFragment } from '../../protocol/wire-target.ts'
+import { setContentType, wireBodyTextOf } from '../../protocol/request-body-encoder.ts'
+import { type SentParams, sentParamsOf } from '../../protocol/sent-params.ts'
+import { encodeWireMultipart } from '../../core/http/multipart-rfc2046.ts'
 import { recordSharedReconRefusal, SeamBrokerRefusal } from './broker-refusal.ts'
 import { forkFactOf } from './refused-write-lead.ts'
 import {
+  resendingExploreReset,
   resendScopeOf,
   resolveOriginRecoveryPolicies,
   sendThroughOriginRecovery,
@@ -70,7 +74,7 @@ import type { SeamProveSend } from './seam-kernel-port.ts'
 import { createSeamSandbox, type SeamSandbox, type SeamSandboxDeps } from './seam-workspace.ts'
 import { personaLabelOf } from './seam-surface.ts'
 import { servedIdParamsReader, type ServedIdParamsOf } from './served-id-params.ts'
-import { type RouteHop, routeHopOf } from './swarm-hop-tap.ts'
+import { type RouteHop, routeHopOf, scrubWireRoute } from './swarm-hop-tap.ts'
 import { personaSignInSurfaceOf } from './host-signin-seed-read.ts'
 import { EXCHANGE_ID_HEADER, type SwarmFloorPersona } from './swarm-floor.ts'
 import { readTranscriptToolCalls, type TranscriptTurnCalls } from './transcript-tool-calls.ts'
@@ -278,17 +282,73 @@ function transportPathOf(url: URL): string {
   return split.ok && split.suffix === null ? target : `${target}${url.hash}`
 }
 
+const SENT_PARAMS_BOUNDARY = 'kovo-sent-params'
+
+/** The body text and headers the codecs read a hop by; `null`: its bytes are no text they could name a field in. */
+function readableBodyOf(
+  req: RuntimeHttpRequest,
+): { readonly headers: Record<string, string>; readonly body: string | undefined } | null {
+  const headers = { ...(req.headers ?? {}) }
+  if (req.multipartParts !== undefined) {
+    // A file's content names no parameter; it is left out, so a large upload stays readable.
+    const parts = req.multipartParts.map(({ name, value }) => ({
+      ...{ name, contentType: null },
+      content: value ?? '',
+    }))
+    const form = encodeWireMultipart(parts, SENT_PARAMS_BOUNDARY)
+    const body = form.kind === 'encoded' ? wireBodyTextOf(form.body) : null
+    setContentType(headers, `multipart/form-data; boundary=${SENT_PARAMS_BOUNDARY}`, true)
+    return body === null ? null : { headers, body }
+  }
+  if (req.bodyBase64 === undefined) return { headers, body: req.body }
+  const body = wireBodyTextOf(Buffer.from(req.bodyBase64, 'base64'))
+  return body === null ? null : { headers, body }
+}
+
+/**
+ * The parameter names one answered hop sent (never a value). A name that spells a round mint is left out and its entry
+ * reads `unread`. Never throws: the target already served the hop, so a failed reading is counted, not retried.
+ */
+function sentParamsOfHop(
+  req: RuntimeHttpRequest,
+  url: URL,
+  bump: SeamBridgeState['bump'],
+): readonly SentParams[] {
+  try {
+    const readable = readableBodyOf(req)
+    const mints = req.roundMints ?? []
+    const sent = sentParamsOf({
+      ...{ origin: url.origin, method: req.method, path: `${url.pathname}${url.search}` },
+      ...(readable ?? { headers: req.headers }),
+    }).map((entry): SentParams => {
+      const names = entry.names.filter(({ name }) => scrubWireRoute(name, mints) === name)
+      const isWhole = readable !== null && names.length === entry.names.length
+      return { ...entry, names, unread: entry.unread || !isWhole }
+    })
+    for (const { rootField, names, unread } of sent) {
+      if (unread) bump('sent_params.unread')
+      if (rootField !== null) bump(`sent_params.root_field.${rootField.opType}`)
+      for (const { plane } of names) bump(`sent_params.${plane}`)
+    }
+    return sent
+  } catch {
+    bump('sent_params.read_failed')
+    return [{ rootField: null, names: [], unread: true }]
+  }
+}
+
 /**
  * `broker.send` over a run broker transport (approval grant, `prod_readonly`, origin budget breaker): the scan's
  * `seam.v9Transport`.
  * `personaIds`: every configured persona id (any other but anonymous is refused). `observe` taps every answered hop with its
- * scrubbed `RouteHop` (`null`: a host-internal hop, which no route ledger may see). `servedIdParamsOf`: the run's one
+ * scrubbed `RouteHop` (`null`: a host-internal hop, which no route ledger may see) and, beside it, the parameter names
+ * the hop sent. `servedIdParamsOf`: the run's one
  * reader of served-id parameters, which the verdict intake shares with the tap.
  */
 export function createSeamSend(
   st: SeamBridgeState,
   personaIds: ReadonlySet<string>,
-  observe: (hop: RouteHop) => void,
+  observe: (hop: RouteHop, sent: readonly SentParams[]) => void,
   transport: V9BrokerHttpTransport,
 ): { send: SeamSend; proveSend: SeamProveSend; servedIdParamsOf: ServedIdParamsOf } {
   const servedIdParamsOf = servedIdParamsReader(st.seam.swarmRuntime?.factLog)
@@ -372,15 +432,15 @@ export function createSeamSend(
       const scope = resendScopeOf(proveHop ? follow : true)
       // A swarm worker's own stop (`roundCancelOf`) also ends the wait, not just the run / round signal.
       const waitSignal = roundCancelOf(signal ?? st.seam.signal ?? null, req.caller) ?? undefined
+      const exchange = resendingExploreReset(
+        () => transport(wire),
+        { method: wire.method, hopCustody },
+        waitSignal,
+        () => st.bump('broker.explore_reset_resent'),
+      )
       res = await (waitSignal === undefined
-        ? transport(wire)
-        : sendThroughOriginRecovery(
-            () => transport(wire),
-            scope,
-            waitSignal,
-            recoveryFor(url.origin),
-            bump,
-          ))
+        ? exchange()
+        : sendThroughOriginRecovery(exchange, scope, waitSignal, recoveryFor(url.origin), bump))
     } catch (err) {
       const refusal = classifyRefusal(err, url.origin)
       if (refusal) {
@@ -399,7 +459,7 @@ export function createSeamSend(
     const answered = { persona, req, proveHop, status, responseHeaders: headers, exchangeId }
     const page = { pageUrl: res.landedUrl ?? req.url, responseBody: res.bodyText ?? '' }
     const hop = routeHopOf({ ...answered, ...page, operationKeyOf, servedIdParamsOf }, st.bump)
-    if (hop !== null) observe(hop)
+    if (hop !== null) observe(hop, sentParamsOfHop(req, url, st.bump))
     return toRuntimeResponse(st, res)
   }
   return {

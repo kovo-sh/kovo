@@ -26,7 +26,7 @@ export interface SoloGateResult {
   pass: boolean
 }
 
-/** Whether the compute-pool registry lets a merge gate run on this host (merge-batch-default-gate `localGateState`). */
+/** Whether a merge gate may run on this host (merge-local-gate-state `localGateState`: registry and packages). */
 export type LocalGate = 'enabled' | 'disabled'
 
 /**

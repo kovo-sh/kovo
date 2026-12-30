@@ -5,7 +5,7 @@
  * `merge-gate` lease is forced onto `local` on the canonical ledger (journaled as a `place` event with its jobKind),
  * renewed while the gate runs, and released after it. One stderr line records why:
  * `<tag>: PLACE node=local job=merge-gate reason=<reason> lease=<id> (<label>)`.
- * Never reached with `local` parked in the compute-pool registry: merge-batch-default-gate `localGateState()` turns
+ * Never reached with `local` parked in the compute-pool registry: merge-local-gate-state `localGateRefusal` turns
  * every would-be local gate into a GATE_UNAVAILABLE retry before it leases here.
  */
 

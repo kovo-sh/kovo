@@ -12,7 +12,8 @@ import {
 } from './persona-add-input.mjs'
 import { addLabAccounts } from './persona-add-lab-accounts.mjs'
 import {
-  clerkUserNote, createClerkUserForPersona, joinExistingClerkUser, labClerk, loginConfigOf, newPersona, scrub, viaSignInProvider,
+  addedBefore, clerkUserNote, clerkUserTeller, createClerkUserForPersona, joinExistingClerkUser, labClerk, loginConfigOf, newPersona, scrub,
+  tellAppAgain, toldApp, viaSignInProvider,
 } from './persona-add-provider.mjs'
 import {
   connect, labAppOrigin, noPositionals, personaLab, personaProject, personaRef, pickPersona, textEmit, usage,
@@ -127,6 +128,21 @@ export function cmdPersonaAdd(ctx, flags, positionals, io = PROCESS_IO) {
     }
     // A Clerk test address: Kovo's sign-in answers its email-code step with Clerk's fixed development code.
     const email = flags['create-in-clerk'] ? clerkTestAddress(flags.email) : flags.email
+    const again = addAgainCommand(ctx, flags, project)
+    const test = (/** @type {string} */ handle) => kovoCommand(['persona', 'test', handle, '--project', project.projectId], ctx)
+    const tellApp = clerk.kind === 'clerk' && lab !== null && flags['create-in-clerk']
+      ? clerkUserTeller(ctx, io, clerk, resolveHome(ctx, flags.dir), lab) : null
+    const there = tellApp === null ? undefined : addedBefore(personaViews(detail), flags, email)
+    if (clerk.kind === 'clerk' && tellApp !== null && there !== undefined) {
+      const remove = kovoCommand(['persona', 'remove', there.handle, '--project', project.projectId], ctx)
+      const { id, told } = await tellAppAgain(io, clerk, tellApp, { handle: there.handle, email, again, remove })
+      const { status, said, data, fixes } = toldApp(told, again)
+      const personas = personaViews(detail)
+      return emit(status, `Persona ${describe(there)} is in project ${project.projectId} already, and stays as it is.${said}`, {
+        projectId: project.projectId, persona: there, duplicateOf: duplicateHandles(duplicateOf(personas, there.id)),
+        coverage: personaCoverage(personas, project.projectId, {}, ctx), clerkUserId: id, ...data,
+      }, [...fixes, { text: 'Check that the persona signs in', command: test(there.handle) }])
+    }
     // The server keeps the sign-in name in `email`, whichever it is; `signInWith` marks a username.
     const signInName = flags.username === undefined ? { email } : { email: flags.username, signInWith: 'username' }
     const base = newPersona(project, {
@@ -139,6 +155,8 @@ export function cmdPersonaAdd(ctx, flags, positionals, io = PROCESS_IO) {
     /** @type {string | null} */
     let clerkUserId = null
     let organization = ''
+    /** @type {import('./lab-clerk-events.mjs').ClerkEventReport | null} */
+    let told = null
     const viaProvider = kind === 'login' ? await viaSignInProvider(ctx, flags, resolveHome(ctx, flags.dir), project) : { kind: /** @type {const} */ ('no') }
     if (kind === 'storage_state') {
       const storageState = readStorageState(ctx, flags['storage-state'])
@@ -162,7 +180,6 @@ export function cmdPersonaAdd(ctx, flags, positionals, io = PROCESS_IO) {
           [{ text: 'The user runs this in their own terminal', command }, ...byMail])
       }
       const account = { email, tenant: base.tenantRef, privilege: base.privilege }
-      const again = addAgainCommand(ctx, flags, project)
       if (kind === 'login' && email !== undefined && !flags['create-in-clerk'])
         organization = await joinExistingClerkUser(io, clerk, account, again)
       const loginConfig = loginConfigOf(flags, signInName, viaProvider)
@@ -182,6 +199,8 @@ export function cmdPersonaAdd(ctx, flags, positionals, io = PROCESS_IO) {
           rpcCall(ctx, conn, 'removePersona', { requestId: randomUUID(), projectId: project.projectId, personaId }), again)
         clerkUserId = user.id
         organization = user.organization
+        // Last, so Clerk's answer about the user has everything Kovo did there.
+        if (tellApp !== null) told = await tellApp(user.id, user.created ? 'user.created' : 'user.updated')
       }
     }
     if (typeof created?.id !== 'string') throw new CliError('The Kovo server returned no persona id.')
@@ -191,11 +210,12 @@ export function cmdPersonaAdd(ctx, flags, positionals, io = PROCESS_IO) {
     const personas = personaViews(stored)
     const sent = sentKey === null ? {} : { [persona.id]: sentKey }
     const duplicate = duplicateOf(personas, persona.id, sent)
+    const toldNow = toldApp(told, again)
     const data = {
       projectId: project.projectId, persona, duplicateOf: duplicateHandles(duplicate),
       coverage: personaCoverage(personas, project.projectId, sent, ctx), ...(clerkUserId === null ? {} : { clerkUserId }),
+      ...toldNow.data,
     }
-    const test = kovoCommand(['persona', 'test', persona.handle, '--project', project.projectId], ctx)
     const clerkUser = clerk.kind === 'clerk' && clerkUserId !== null ? clerkUserNote(clerk, email, clerkUserId) : ''
     const noRole = base.roleLabel.trim() === '' ? ' It has no role label: --privilege or --role sets one.' : ''
     const provider = viaProvider.kind === 'listed'
@@ -205,9 +225,11 @@ export function cmdPersonaAdd(ctx, flags, positionals, io = PROCESS_IO) {
         ? ` It has no password: each time, Kovo asks the app to mail ${email} and ${viaProvider.signInVia === 'mail-link'
           ? 'opens the link' : 'types the code'} it finds in the lab's mail catcher.` : ''
     const message = `Added persona ${describe(persona)} to project ${project.projectId}.${duplicateSentence(persona.handle, duplicate)}`
-      + `${noRole}${clerkUser}${organization}${provider} Check that it signs in: ${test}`
-    return emit('ok', message, data,
-      [...duplicateFix(persona.handle, duplicate, project.projectId), { text: 'Check that the persona signs in', command: test }])
+      + `${noRole}${clerkUser}${organization}${toldNow.said}${provider} Check that it signs in: ${test(persona.handle)}`
+    return emit(toldNow.status, message, data, [
+      ...toldNow.fixes, ...duplicateFix(persona.handle, duplicate, project.projectId),
+      { text: 'Check that the persona signs in', command: test(persona.handle) },
+    ])
   })
 }
 

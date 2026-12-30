@@ -5,33 +5,10 @@
  */
 import { lstatSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { readRegularFile } from './redact-copy.ts'
+import { namesRun, readRegularFile, REPORT_FILE } from './run-copy.ts'
 
-export const REPORT_FILE = 'report.json'
 /** The deepest layout a benchmark writes. */
 const LEVELS_ABOVE = 4
-const RUN_ID_FIELDS: ReadonlySet<string> = new Set(['runId', 'run_id'])
-
-/** Whether `text` is JSON with this run's ID in a `runId` or `run_id` field, however deep. */
-export function namesRun(text: string, runId: string): boolean {
-  if (!text.includes(runId)) return false
-  let report: unknown
-  try {
-    report = JSON.parse(text)
-  } catch {
-    return false // cut short or still being written: it names no run yet
-  }
-  const open = [report]
-  for (let value = open.pop(); value !== undefined; value = open.pop()) {
-    if (value === null || typeof value !== 'object') continue
-    for (const [name, inner] of Object.entries(value)) {
-      if (inner === runId && RUN_ID_FIELDS.has(name)) return true
-      if (inner !== null && typeof inner === 'object') open.push(inner)
-    }
-  }
-  return false
-}
-
 const isFile = (path: string): boolean =>
   lstatSync(path, { throwIfNoEntry: false })?.isFile() ?? false
 

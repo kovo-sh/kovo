@@ -1,0 +1,296 @@
+/**
+ * Host legs of a `temporal_revocation` round whose replay sent several credentials (`layer: verify`). A session id
+ * beside an anti-forgery cookie, or beside a short-lived signed token, are both sent on every request, so the replay
+ * alone does not say which of them the target served it on. The host asks the wire, never a credential's name.
+ *
+ *  - {@link armTemporalCredentialAblation}, before the settlement reads the round: the replay is sent once without each
+ *    credential.
+ *      - All refused: the replay is sent again after them and settles this round (`leave_one_out`). A write is sent with
+ *        a fresh host value, between the same two reads as before.
+ *      - Some refused, and the replay is a read: those credentials are the candidate for a re-proof.
+ *      - None refused: no arm is added, and the kernel rejects `multi_atom_credential_unablated`.
+ *  - {@link proveOnTemporalSubset}: runs the script again as a fresh proof. The script's hops keep the whole login. The
+ *    host copies the effect read before the revocation (`temporalSubsetBaselineOf`), then the effect read and the
+ *    replay after it, with the candidate alone (`isolated_subset`). A signed token that the logout never ends fails
+ *    there: it cannot show a read that served it before the logout and refused it after.
+ *
+ * No leg is a verdict: the untouched kernel judges every arm.
+ */
+import type { RuntimeHostOmitCredentialAtom } from '../../core/ports/kovo-scan-runtime-http.ts'
+import type {
+  ProofCleanupWarning,
+  ProofScriptInput,
+  ProofScriptOutcome,
+} from '../../core/ports/kovo-scan-runtime.ts'
+import type { WireCredentialAtom } from '../../core/ports/kernel-host-ports.ts'
+import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
+import type { HostOnlyVaultAtom } from '../../boundary/transport/broker-types.ts'
+import { isUniversalProveOracle } from './kovo-run-grammar.ts'
+import { probeDeltaMint } from './prove-causal-authz-settlement.ts'
+import type { TemporalRoundAblation } from './prove-causal-temporal-producer.ts'
+import { type HandleSwap, replayRequestOf } from './prove-control-replay.ts'
+import type { ProveHostCore } from './prove-host-core.ts'
+import { dispatchPreparedExchange, prepareExchange } from './prove-host-dispatch.ts'
+import type { DecisiveSlot } from './prove-host-gap.ts'
+import { roundMintApi } from './prove-host-mints.ts'
+import { evidenceFactLog } from './prove-host-ports.ts'
+import type { PreparedExchange } from './prove-prepared-exchange.ts'
+import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
+import { isReadOperationRequest } from './prove-request-targets.ts'
+import {
+  type RoundExecutionResult,
+  type RoundState,
+  SUBSET_BASELINE_ROLE,
+  temporalSubsetHopOf,
+  type TemporalSubsetReads,
+} from './prove-round-state.ts'
+import { temporalRoundArmsOf } from './prove-temporal-revocation-settlement.ts'
+import { temporalSurfaceOf } from './prove-temporal-diff-synthesis.ts'
+import { ProveHttpTransportError } from './prove-transport-error.ts'
+
+const COUNTER = 'coding_prove.temporal_revocation.credential_ablation'
+/** The settlement tag of every hop sent here: none of them is a role the script's arms are derived from. */
+const ABLATION_ROLE = 'credentialAblation'
+const NONE: TemporalRoundAblation = Object.freeze({ kind: 'none' })
+
+interface AblationRound {
+  readonly core: ProveHostCore
+  readonly state: RoundState
+  readonly input: ProofScriptInput
+  readonly effectBefore: RecordedProveExchange
+  readonly effectAfter: RecordedProveExchange
+  readonly replay: RecordedProveExchange
+  readonly anonControl: RecordedProveExchange
+  /** The credentials the replay sent, by wire slot. */
+  readonly atoms: readonly RuntimeHostOmitCredentialAtom[]
+}
+
+const served = (e: RecordedProveExchange): boolean => e.status >= 200 && e.status <= 299
+/** Whether the target turned the request away for its credentials (the kernel reads the refusal itself). */
+const refused = (e: RecordedProveExchange): boolean =>
+  e.status === 401 || e.status === 403 || (e.status >= 300 && e.status <= 399)
+
+const slotOf = ({ carrier, name }: WireCredentialAtom): RuntimeHostOmitCredentialAtom => ({
+  carrier,
+  name,
+})
+const sameSlot = (a: RuntimeHostOmitCredentialAtom, b: RuntimeHostOmitCredentialAtom): boolean =>
+  a.carrier === b.carrier && a.name === b.name
+
+/** Sends `src` again as its persona, verbatim but for `swaps` and for what `part` changes of its credentials. */
+async function resend(
+  { core, state }: Pick<AblationRound, 'core' | 'state'>,
+  src: RecordedProveExchange,
+  part: Partial<Pick<PreparedExchange, 'sessionKey' | 'hostCookieCustody'>>,
+  swaps: readonly HandleSwap[] = [],
+): Promise<RecordedProveExchange> {
+  const request = { ...replayRequestOf(src, swaps), role: ABLATION_ROLE }
+  const prepared = await prepareExchange(core, state, src.actorPersona, request, false)
+  return dispatchPreparedExchange(core, state, { ...prepared, ...part, disableAutoReauth: true })
+}
+
+const without = (round: AblationRound, atom: RuntimeHostOmitCredentialAtom) =>
+  temporalSubsetHopOf(round.state, round.replay.actorPersona, { lone: null, omit: [] }, atom)
+
+/** The host legs a round of several credentials still needs before it settles (module doc). */
+export async function armTemporalCredentialAblation(
+  core: ProveHostCore,
+  state: RoundState,
+  input: ProofScriptInput,
+): Promise<TemporalRoundAblation> {
+  const resolved = temporalRoundArmsOf(state, input)
+  if (resolved.kind === 'refused') return NONE
+  const [effectBefore, effectAfter, replay, anonControl] = [
+    resolved.arms.get('effectBefore')!,
+    resolved.arms.get('effectAfter')!,
+    resolved.arms.get('postRevokeReplay')!,
+    resolved.arms.get('anonControl')!,
+  ]
+  // An enforced revocation, or one no read shows, has nothing to isolate.
+  if (!served(replay) || served(effectAfter)) return NONE
+  const custody = evidenceFactLog(core.evidence)?.getExchange(replay.exchangeId)?.wireAuthCustody
+  if (custody?.hostPersonaBinding.kind !== 'persona') return NONE
+  const atoms = custody.wireCredentialAtoms.map(slotOf)
+  if (atoms.length < 2) return NONE
+  const round = { core, state, input, effectBefore, effectAfter, replay, anonControl, atoms }
+  try {
+    const reads = state.vaultAtomReads
+    if (reads.kind === 'temporal_subset') return await sendSubsetLegs(round, reads)
+    return isReadOperationRequest(replay)
+      ? await leaveOneOutOfRead(round)
+      : await leaveOneOutOfWrite(round)
+  } catch (err) {
+    // A leg the wire never answered proves nothing: the round settles without it, and the kernel rejects.
+    if (!(err instanceof ProveHttpTransportError)) throw err
+    core.onCounter?.(`${COUNTER}.send_failed.${err.reasonCode}`)
+    return NONE
+  }
+}
+
+async function leaveOneOutOfRead(round: AblationRound): Promise<TemporalRoundAblation> {
+  const { core, replay, anonControl, atoms } = round
+  const ablations: RecordedProveExchange[] = []
+  for (const atom of atoms) ablations.push(await resend(round, replay, without(round, atom)))
+  const needed = atoms.filter((_, i) => refused(ablations[i]!))
+  if (needed.length === 0) {
+    core.onCounter?.(`${COUNTER}.none_needed`)
+    return NONE
+  }
+  if (needed.length < atoms.length) return subsetCandidateOf(round, needed)
+  core.onCounter?.(`${COUNTER}.all_needed`)
+  const superseded = { replay, anonControl }
+  return {
+    ...{ kind: 'sent', superseded, anonControl, replay: await resend(round, replay, {}) },
+    credentials: { kind: 'leave_one_out', ablations },
+  }
+}
+
+/** The re-proof a declared round 1 may ask for: its session is its own login, which a fresh proof can sign in again. */
+function subsetCandidateOf(
+  { core, state, input, effectBefore, replay, atoms }: AblationRound,
+  needed: readonly RuntimeHostOmitCredentialAtom[],
+): TemporalRoundAblation {
+  if (state.round !== 1 || isUniversalProveOracle(input.oracle)) return NONE
+  core.onCounter?.(`${COUNTER}.candidate_found`)
+  const omit = atoms.filter(a => !needed.some(n => sameSlot(a, n)))
+  const { actorPersona: persona, method, path } = effectBefore
+  const lone = [effectBefore, replay].every(e => isReplaySafeReadMethod(e.method))
+    ? loneVaultAtomOf(core, replay, needed)
+    : null
+  const effect = { persona, method, path }
+  return {
+    kind: 'candidate',
+    subset: { kind: 'temporal_subset', atoms: needed, omit, lone, effect },
+  }
+}
+
+/** `needed` when it is one credential of the persona's vault. */
+function loneVaultAtomOf(
+  core: ProveHostCore,
+  replay: RecordedProveExchange,
+  needed: readonly RuntimeHostOmitCredentialAtom[],
+): HostOnlyVaultAtom | null {
+  const [only, ...others] = needed
+  if (only === undefined || others.length > 0 || only.carrier === 'query') return null
+  const { carrier, name } = only
+  const identity = evidenceFactLog(core.evidence)?.getExchange(replay.exchangeId)?.armIdentity
+  const vaulted =
+    identity?.kind === 'attested' &&
+    identity.atoms.some(
+      a => a.carrier === carrier && a.name === name && a.source.kind === 'persona_vault',
+    )
+  return vaulted ? { carrier, name } : null
+}
+
+/**
+ * The write replay with a fresh host value: refused without each credential and without any, then sent whole between
+ * the reads that stood around the first one, as the kernel's typed delta wants them. A write served without one of them stops here.
+ */
+async function leaveOneOutOfWrite(round: AblationRound): Promise<TemporalRoundAblation> {
+  const { core, state, input, replay, atoms } = round
+  const mint = probeDeltaMint(state.deltaMints.values(), replay)
+  if (mint === null || mint === 'delta_mint_ambiguous') return NONE
+  const spent = [...state.deltaMints].find(([, m]) => m === mint)?.[0]
+  const around = state.exchanges
+    .filter(
+      e =>
+        served(e) &&
+        isReplaySafeReadMethod(e.method) &&
+        e.origin === replay.origin &&
+        e.path === replay.path,
+    )
+    .sort((a, b) => a.seq - b.seq)
+  const before = around.filter(e => e.seq < replay.seq).at(-1)
+  const after = around.find(e => e.seq > replay.seq)
+  if (spent === undefined || before === undefined || after === undefined) return NONE
+  const taken = new Set([...state.mints.values()].map(m => m.plaintext))
+  const fresh = roundMintApi(core, state, taken, input.mode)('mutationCanary', { format: 'slug' })
+  if (typeof fresh !== 'string') throw new TypeError('mutationCanary mint returned no handle')
+  const swaps: readonly HandleSwap[] = [[spent, fresh]]
+  const ablations: RecordedProveExchange[] = []
+  for (const atom of atoms) {
+    const sent = await resend(round, replay, without(round, atom), swaps)
+    if (!refused(sent)) {
+      core.onCounter?.(`${COUNTER}.write_not_all_needed`)
+      return NONE
+    }
+    ablations.push(sent)
+  }
+  core.onCounter?.(`${COUNTER}.all_needed`)
+  const anonControl = await resend(round, round.anonControl, {}, swaps)
+  await resend(round, before, {})
+  const whole = await resend(round, replay, {}, swaps)
+  await resend(round, after, {})
+  return {
+    ...{
+      kind: 'sent',
+      superseded: { replay, anonControl: round.anonControl },
+      replay: whole,
+      anonControl,
+    },
+    credentials: { kind: 'leave_one_out', ablations },
+  }
+}
+
+/** A re-proof round's copies after the revocation, then the whole replay once more (see the module doc). */
+async function sendSubsetLegs(
+  round: AblationRound,
+  reads: TemporalSubsetReads,
+): Promise<TemporalRoundAblation> {
+  const { core, state, effectBefore, effectAfter, replay, anonControl, atoms } = round
+  const drift =
+    atoms.length !== reads.atoms.length + reads.omit.length ||
+    ![...reads.atoms, ...reads.omit].every(a => atoms.some(b => sameSlot(a, b)))
+  const baseline = state.exchanges.find(e => e.roleTag === SUBSET_BASELINE_ROLE)
+  if (
+    drift ||
+    baseline === undefined ||
+    !served(baseline) ||
+    temporalSurfaceOf(baseline) !== temporalSurfaceOf(effectBefore)
+  ) {
+    core.onCounter?.(`${COUNTER}.subset_not_served_before`)
+    return NONE
+  }
+  const part = (atom: RuntimeHostOmitCredentialAtom | null) =>
+    temporalSubsetHopOf(state, replay.actorPersona, reads, atom)
+  const deniedAfterSubset = await resend(round, effectAfter, part(null))
+  if (!refused(deniedAfterSubset)) {
+    core.onCounter?.(`${COUNTER}.subset_not_refused_after`)
+    return NONE
+  }
+  const ablations: RecordedProveExchange[] = []
+  if (reads.atoms.length > 1)
+    for (const atom of reads.atoms) ablations.push(await resend(round, replay, part(atom)))
+  const replaySubset = await resend(round, replay, part(null))
+  core.onCounter?.(`${COUNTER}.subset_sent`)
+  // The whole replay follows them: a refusal of the same read after it would read as a revocation still under way.
+  const superseded = { replay, anonControl }
+  return {
+    ...{ kind: 'sent', superseded, anonControl, replay: await resend(round, replay, {}) },
+    credentials: {
+      ...{ kind: 'isolated_subset', servedBeforeSubset: baseline, deniedAfterSubset },
+      ...{ replaySubset, ablations },
+    },
+  }
+}
+
+/**
+ * Re-prove a rejected round 1 with host copies that carry its candidate alone, through `prove` (a whole fresh proof).
+ * `null`: it has none. When the re-proof does not confirm, `rejected` and round 1's own decisive facts stand.
+ */
+export async function proveOnTemporalSubset(
+  round1: Pick<RoundExecutionResult, 'temporalSubsetCandidate'>,
+  rejected: ProofScriptOutcome,
+  decisive: DecisiveSlot,
+  prove: (reads: TemporalSubsetReads) => Promise<ProofScriptOutcome>,
+  onCounter: (name: string) => void,
+): Promise<ProofScriptOutcome | null> {
+  if (round1.temporalSubsetCandidate === undefined) return null
+  const own = { ...decisive }
+  const out = await prove(round1.temporalSubsetCandidate)
+  onCounter(`${COUNTER}.subset_${out.confirmed ? 'confirmed' : 'rejected'}`)
+  if (out.confirmed) return out
+  Object.assign(decisive, own)
+  const cleanupWarnings: readonly ProofCleanupWarning[] = out.cleanupWarnings ?? []
+  return { ...rejected, cleanupWarnings }
+}

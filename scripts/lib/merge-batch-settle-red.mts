@@ -4,7 +4,7 @@
  * `solve`, the gate -> land / settle step every group goes through.
  */
 import { existsSync, readFileSync } from 'node:fs'
-import { localGateState } from './merge-batch-default-gate.mts'
+import { localGateState } from './merge-local-gate-state.mts'
 import type { createBatchDecisionLedger } from './merge-batch-decision-ledger.mts'
 import { testReachIn } from './merge-batch-flake-attribution.mts'
 import type { createFlakyTracker } from './merge-batch-flaky.mts'
@@ -300,7 +300,7 @@ export function createSettleRed(d: {
   async function soloGates(group: readonly Member[], retries: number): Promise<void> {
     return runSoloFanout(group, {
       hosts: soloHosts,
-      local: localGateState,
+      local: () => localGateState(repo),
       now,
       say,
       fanout: ledger.soloFanout,
@@ -329,7 +329,7 @@ export function createSettleRed(d: {
     // Both halves speculate in parallel on the same base: top-2 pool nodes (worker-1 + worker-2), else remote/local
     // (`local` parked in the registry: both halves remote-only, never a local hint).
     const hosts = await bisectHosts()
-    const second = localGateState() === 'enabled' ? 'local' : 'remote'
+    const second = localGateState(repo) === 'enabled' ? 'local' : 'remote'
     return runBinarySplit<Member, GroupGate>(group, depth, {
       say,
       record: ledger.binarySplit,

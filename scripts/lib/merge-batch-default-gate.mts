@@ -4,7 +4,7 @@
  * bisect node pickers, the remote gate with one sibling retry, the leased local worktree gate, the sharded gate's
  * first-shard placement, and the FAST_IMPACT_P0 admission. Verdict reuse lives per unit inside the gate (the gate unit
  * cache, gate-unit-cache.mts), never here.
- * With `local` parked in the compute-pool registry (`localGateState()`), no gate ever runs on this host: `auto` and
+ * With `local` parked in the compute-pool registry or no node_modules in the repo (`localGateRefusal`), no gate ever runs on this host: `auto` and
  * `off` behave like `force` (an unplaceable / unreachable remote is a typed GATE_UNAVAILABLE retry). A custom gate
  * command runs only on this host, so there it is refused without a pick: a bounded setup fault, never NO_HEADLESS_NODE.
  */
@@ -41,8 +41,7 @@ import {
 } from './post-merge-full-sweep.mts'
 import { GATE_TIMINGS_FILE, harvestGateLogTimings } from './gate-shard-balance.mts'
 import { localFirstShard, remoteFirstShard } from './sharded-gate-first-shard.mts'
-import { isLocalNodeDisabled } from './post-job-remote-offload.mts'
-import type { LocalGate } from './merge-batch-solo-fanout.mts'
+import { localGateRefusal } from './merge-local-gate-state.mts'
 import type { FirstShard, ShardedGateRequest, ShardedGateResult } from './remote-sharded-gate.mts'
 import type { ShardRequest } from './merge-batch-shard-request.mts'
 import { isShardRequest, shardRequestExports, withResidual } from './merge-batch-shard-request.mts'
@@ -63,20 +62,6 @@ const LABEL_RE = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$/
 const short = (sha: string) => (sha ? sha.slice(0, 8) : '-')
 const slug = (s: string) => s.replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 60)
 const say = (m: string) => void process.stderr.write(`${m}\n`)
-
-/**
- * Whether a merge gate may run on this host: post-job-remote-offload `isLocalNodeDisabled` (the one registry reader)
- * parks `local` -> 'disabled'. An unreadable / malformed registry fails closed ('disabled', reported on stderr).
- */
-export function localGateState(): LocalGate {
-  try {
-    return isLocalNodeDisabled() ? 'disabled' : 'enabled'
-  } catch (err) {
-    const msg = String((err as Error)?.message ?? err).split('\n')[0]
-    say(`merge-batch: compute-pool registry unreadable (${msg}); no local gate (fail closed)`)
-    return 'disabled'
-  }
-}
 
 /** parsePickDecision() (merge-gate-placement.mjs): `host` is '' unless a remote node was placed. */
 export interface PickDecision {
@@ -428,7 +413,7 @@ const droppedGate = (logPath: string) => ({
 /**
  * Default gate: remote via pool-scheduler remote-gate (exit 75 => unreachable: one sibling headless node via
  * `pick --exclude-node`, then the local worktree gate), else local worktree gate. `local` disabled in the registry
- * (localGateState, read per gate): never the local worktree gate; no remote verdict => `unavailable` (retried).
+ * or no node_modules (localGateRefusal, read per gate): never the local worktree gate; no remote verdict => `unavailable` (retried).
  * Every gate runs: verdict reuse is per unit inside the gate (gate-unit-cache.mts); a PASS whose log shows a skipped
  * (cache-hit) test unit or a non-full fast lane is marked SCOPED_GATE (post-merge-full-sweep-mark.mts).
  * Every placement is a leased pool-scheduler pick (bounded re-pick on transient capacity waits): bisect pins and `local`
@@ -611,10 +596,11 @@ export function makeDefaultGate(
     const logPath = join(logDir, mergeLogFileName(slug(label), Date.now()))
     // Every gate owns its log from the start (a placement wait included); GATE_PLACEMENT headers prepend above it.
     appendFileSync(logPath, `${formatGateStartLine(label, pinned, hint)}\n`)
-    // `force`, or `local` parked: an unplaced / unreachable remote is GATE_UNAVAILABLE, never a local gate.
-    const localOff = localGateState() === 'disabled'
+    // `force`, or no local gate (`localGateRefusal`): an unplaced / unreachable remote is GATE_UNAVAILABLE, never a local gate.
+    const refusal = localGateRefusal(opts.repo)
+    const localOff = refusal !== null
     if (customCmd && localOff) {
-      const fault = 'local node disabled; a custom gate command only runs locally'
+      const fault = `${refusal}; a custom gate command only runs locally`
       say(`merge-batch: ${fault}; no gate for ${label}`)
       const refused = { ok: false, unavailable: true, host: 'local', rc: INFRA_FAULT_EXIT } as const
       return { ...refused, logPath, fault }
@@ -622,9 +608,7 @@ export function makeDefaultGate(
     const asked = localOff && opts.remoteGate === 'off' ? 'force' : opts.remoteGate
     const mode = customCmd ? 'off' : asked
     const remoteOnly = mode === 'force' || localOff
-    const unplacedFault = localOff
-      ? { fault: 'local node disabled; no headless node placeable' }
-      : {}
+    const unplacedFault = localOff ? { fault: `${refusal}; no headless node placeable` } : {}
     const leases = new Set<string>()
     // One leased merge-gate pick (`pin`: { node, excludeNode }); `once` skips the bounded transient re-pick.
     const isDropped = () => dropped?.aborted === true
@@ -761,7 +745,7 @@ export function makeDefaultGate(
         pick?.action === 'place' ? `placed ${pick.node || 'local'}` : pick?.reason || 'wait'
       const then = !remoteOnly
         ? 'gate runs locally'
-        : `remote gate unavailable (${localOff ? 'local node disabled' : '--remote-gate force'})`
+        : `remote gate unavailable (${refusal ?? '--remote-gate force'})`
       if (!host && target !== 'local')
         say(`merge-batch: no headless pool node placeable for ${label} (${why}); ${then}`)
     }

@@ -166,7 +166,7 @@ export interface ProveRbacSettlementResult {
   readonly hint?: string | undefined
   /**
    * Typed facts carried as the rejection witness: the premise gap a `missing_role_restriction_premise` hint renders
-   * (with its advisory peer / cross-tenant pivots), or a misordered control's missing leg.
+   * (with its advisory peer / cross-tenant pivots).
    */
   readonly facts?: RoundRejectFacts | undefined
   readonly receipt?: Readonly<Record<string, unknown>> | undefined
@@ -291,41 +291,6 @@ async function smallDomainK6Verdict(
   }
 }
 
-/** Whether an equal-rank peer of the probe persona took part in the round (its premise gap carries the tenancy pivot). */
-function peerBesideProbe(
-  deps: ProveRbacSettlementDeps,
-  exchanges: readonly RecordedProveExchange[],
-  probe: RecordedProveExchange,
-): boolean {
-  const { isReadOperation } = decodedRequestOf(probe)
-  const senders = exchanges.map(e => e.actorPersona)
-  const op = { ...probe, isReadOperation }
-  return peerWritePivotOf(op, senders, probe.actorTenant, deps.personaInfoOf) !== null
-}
-
-/**
- * A round whose only control is misordered (`misorderedControlOf`) settles before any premise arm is brokered: the kernel
- * confirms no RBAC claim without a privileged control. Two routes need no such control and still run: a refused-then-done
- * choreography beside the probe, and a round an equal-rank peer took part in ({@link peerBesideProbe}).
- */
-function misorderedControlRejection(
-  deps: ProveRbacSettlementDeps,
-  exchanges: readonly RecordedProveExchange[],
-  probe: RecordedProveExchange,
-  mutationMarker: string | undefined,
-  minted: readonly string[],
-  hint: string,
-): ProveRbacSettlementResult {
-  const rtd = refusedBesideProbe(deps, exchanges, probe, mutationMarker, minted)
-  if (rtd.kind === 'confirmed') return refusedThenDoneConfirmed(rtd)
-  deps.onCounter('coding_prove.rbac.misordered_control_refused')
-  const template = normalizePathTemplate(probe.path)
-  return withRejectFacts(
-    rejectedSettlement(template, 'missing_privileged_control', hint + refusedThenDoneNote(rtd)),
-    { kind: 'control_or_budget_gap', gap: { gap: 'missing_leg', leg: 'control' } },
-  )
-}
-
 /**
  * {@link superiorReadbackRecipe} of the round's one tagged probe. The reader only words a hint, so a declared role above
  * the prober's names one too: a write nobody was refused leaves no denial for the settlement's own order to read.
@@ -411,21 +376,9 @@ export async function settleProveIntraTenantRbac(
   const afterRead = exchanges.find(e => e.roleTag === 'afterRead')
   const k6 = await smallDomainK6Verdict(deps, exchanges, probe, beforeRead, afterRead)
   if (k6 !== null) return k6
+  // A swapped pair only words the settlement below: a served probe is an open policy whoever sent the control.
   const misordered = privControl ? null : misorderedControlOf(exchanges, probe, order.outranks)
   const controlHint = misordered ? misorderedControlHint(misordered, probe) : null
-  if (controlHint !== null) {
-    const settled = [...exchanges]
-    if (!peerBesideProbe(deps, settled, probe))
-      return port =>
-        misorderedControlRejection(
-          depsOn(deps, port),
-          settled,
-          probe,
-          mutationMarker,
-          minted,
-          controlHint,
-        )
-  }
   const template = normalizePathTemplate(probe.path)
   // Host-recorded same-tenant denials on the probe's origin: raw facts of the open policy, never a premise.
   const witnesses =

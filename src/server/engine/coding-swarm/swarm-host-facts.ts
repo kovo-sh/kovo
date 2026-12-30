@@ -10,6 +10,11 @@ import type { NamedSecret } from '../../redact.ts'
 import { LAB_PRIMARY_DEFAULT_MEMORY_BYTES } from '../../run-safety-budgets.ts'
 import { isAttachableOrigin } from '../../runtime/lab/target-log-reader.ts'
 import { readHostAvailMemBytes } from '../../runtime/sandbox/worker-backend-docker.ts'
+import {
+  runExploreCustodyOf,
+  type ExploreRoundCustody,
+} from '../../verify/coding-prove/prove-fork-universe.ts'
+import { markupTraceOf, type SinkLanding } from '../../verify/coding-prove/prove-markup-trace.ts'
 import type { V9Option7ExecutionSeam } from '../index.ts'
 import type { Phase0ServedDocument } from './phase0-served-spec-rows.ts'
 
@@ -34,13 +39,17 @@ export interface SwarmHostFacts {
   readonly phase0SpecDocuments: readonly Phase0ServedDocument[]
   /** Where the lab keeps its data (`db (postgres:16)`), as its last boot before the run said; `[]`: not known. */
   readonly labDataStores: readonly string[]
+  /** The custody of the run's explore rounds, read once at run start (the KV-shared prompt never follows a mid-run change). */
+  readonly exploreCustody: ExploreRoundCustody['custody']
+  /** Every page a marker of an accepted write showed up on so far (`markupTraceOf` the run's fact log; append-only). */
+  sinkLandings(): readonly SinkLanding[]
 }
 
 /** The seam members the host facts read. */
 type HostFactsSeam = Pick<V9Option7ExecutionSeam, 'transcript' | 'v9ForkUniverse' | 'v9LabCopy'> & {
   readonly swarmRuntime?: Pick<
     NonNullable<V9Option7ExecutionSeam['swarmRuntime']>,
-    'personas' | 'phase0SpecDocuments' | 'labDataStores'
+    'personas' | 'phase0SpecDocuments' | 'labDataStores' | 'factLog'
   >
 }
 
@@ -57,19 +66,35 @@ export function labStandbyReserveBytes(
   return LAB_PRIMARY_DEFAULT_MEMORY_BYTES
 }
 
+/**
+ * Where the run's explore rounds send: each on its own lab fork, or the shared target. A remote target's fork universe
+ * may be bound yet refuses every checkout, so only a target on this host counts as forkable ({@link isAttachableOrigin}).
+ */
+export const seamExploreCustodyOf = (
+  universe: V9Option7ExecutionSeam['v9ForkUniverse'] | undefined,
+  target: string,
+): ExploreRoundCustody['custody'] =>
+  universe !== undefined && isAttachableOrigin(target)
+    ? runExploreCustodyOf({ forkUniverse: universe }).custody
+    : 'shared_recon_readonly'
+
 export function seamHostFactsOf(seam: HostFactsSeam, target: string): SwarmHostFacts {
   const standbyReserveBytes = labStandbyReserveBytes(seam.v9ForkUniverse, target)
+  const factLog = seam.swarmRuntime?.factLog ?? null
+  // The session's keyring (custody included) plus the persona records as they are now; no disk read per scrub.
+  const vaultSecrets = (): readonly NamedSecret[] => [
+    ...(seam.transcript?.secrets ?? []),
+    ...buildPersonaSecretNeedles(seam.swarmRuntime?.personas ?? new Map(), {
+      refreshFromDisk: false,
+    }),
+  ]
   return {
-    // The session's keyring (custody included) plus the persona records as they are now; no disk read per scrub.
-    vaultSecrets: () => [
-      ...(seam.transcript?.secrets ?? []),
-      ...buildPersonaSecretNeedles(seam.swarmRuntime?.personas ?? new Map(), {
-        refreshFromDisk: false,
-      }),
-    ],
+    vaultSecrets,
     hostMemory: () => ({ memAvailableBytes: readHostAvailMemBytes(), standbyReserveBytes }),
     labCopy: () => seam.v9LabCopy.state(),
     phase0SpecDocuments: seam.swarmRuntime?.phase0SpecDocuments ?? [],
     labDataStores: seam.swarmRuntime?.labDataStores ?? [],
+    exploreCustody: seamExploreCustodyOf(seam.v9ForkUniverse, target),
+    sinkLandings: () => (factLog === null ? [] : markupTraceOf(factLog).landings(vaultSecrets())),
   }
 }

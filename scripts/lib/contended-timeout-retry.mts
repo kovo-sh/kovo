@@ -6,7 +6,7 @@
  * (load from outside this runner) was a hard FAIL, which halved the merge train's adaptive batch and fanned the
  * batch out solo. This pass covers exactly that residue, and nothing else:
  *
- *   - every failing file is a timeout (killed at its file wall clock -- `timeout`, whatever case failed before the
+ *   - every failing file is a timeout (killed as stuck or at the wall cap -- `timeout`, whatever case failed before the
  *     kill -- or node:test `testTimeoutFailure` leaves with only `cancelledByParent` cascades beside them) -- one
  *     genuine assertion/process failure of a file that finished retries nothing;
  *   - none of them already had an isolated retry (a second failure at concurrency=1 is final);
@@ -138,7 +138,7 @@ function assertNever(x: never): never {
   throw new Error(`unexpected contended-retry state: ${JSON.stringify(x)}`)
 }
 
-/** True when `r` was killed at its file wall cap (`timeout`: a TEST_TIMEOUT whatever case failed before the kill),
+/** True when `r` was killed as stuck or at the wall cap (`timeout`: a TEST_TIMEOUT whatever case failed before the kill),
  *  or every unlisted failure is a case timeout (cancelled-by-parent cascades allowed beside one). */
 function isTimeoutOnlyFailure(r: FileRunResult): boolean {
   const types = r.unlistedFailures.map(f => f.failureType)

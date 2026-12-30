@@ -21,7 +21,6 @@
  * NOT run here; it folds into a status-null RunResult (a failed check, never a pass), logged `JOB_DONE_OFFLOAD_UNPLACED`. Every local run holds the host-wide
  * post-job lock of its label (concurrency 1), and a local pre-gate oxfmt pass holds `pre-gate-oxfmt`.
  */
-import { hostParked } from './host-parked.mts'
 import { offloadWithCapacityWait } from './post-job-capacity-wait.mts'
 import { type WaitClock, wallClock } from './post-job-placement.mts'
 import {
@@ -128,10 +127,7 @@ export function jobDoneHeavyPlacer(
   return s => placeJobDoneHeavy({ ...s, scheduler, clock })
 }
 
-/**
- * The pre-gate oxfmt pass at host-wide concurrency 1 across job-done processes. A parked host formats nothing itself
- * (oxfmt-drift-fix.mts asks a pool node), so its passes need not wait for each other.
- */
+/** A pre-gate oxfmt pass on this host (a parked host's runs on a pool node: pool-oxfmt.mts) at host-wide concurrency 1. */
 export function withPreGateOxfmtLock<T>(fn: () => T, env: Env): T {
-  return hostParked(env).kind === 'open' ? withLocalPostJobLock('pre-gate-oxfmt', fn, env) : fn()
+  return withLocalPostJobLock('pre-gate-oxfmt', fn, env)
 }

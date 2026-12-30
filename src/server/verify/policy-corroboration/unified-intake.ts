@@ -37,6 +37,7 @@ import {
 import { kisQueryPairsOf } from '../replay/kis-capsule-arms.ts'
 import { isHighestRankedOnly } from './actor-standing.ts'
 import type { WithholdsPriorJudgment } from './blindness.ts'
+import { issuancesBehind } from './authority-gain.ts'
 import { conflictingDenialsOf } from './case-denial-lines.ts'
 import {
   defenseCaseDocOf,
@@ -57,7 +58,6 @@ import type { HostDraw } from './host-draw.ts'
 import { wireReachabilityOf } from './probe-reachability.ts'
 import { vetoesEveryReview, wireCannotSettle } from './refusal-reach.ts'
 import {
-  pollutingFactsOf,
   pollutionDetailOf,
   type PollutionFact,
   type RunAuthority,
@@ -398,20 +398,12 @@ export function exclusionDetailOf(entry: ExcludedIntake): string | null {
 const probeOf = ({ snapshot }: LeadWitness): KisFact | undefined =>
   snapshot.facts.find(f => f.exchangeId === snapshot.claims.probe)
 
-/** The exchanges behind what is held against a witness: its own pollution, and the grants it only suspects. */
-const causesOf = ({ snapshot, pollution, suspected }: SettledWitness): readonly KisFact[] => {
-  const ids = new Set(suspected.flatMap(s => s.exchangeIds))
-  return [
-    ...(pollution === null ? [] : pollutingFactsOf(snapshot, pollution)),
-    ...snapshot.facts.filter(f => ids.has(f.exchangeId)),
-  ]
-}
-
 /**
  * Whether what polluted one of `polluted` may have reached `w` too: always, unless each ran its probe on a lab fork that
  * `w`'s probe is host-attested off (a live-target, unattested or same-fork pollution isolates nothing), or both its probe
- * and every exchange named behind its pollution are on the run's record after `w`'s probe: a later change reaches no answer
- * already given. A grant recorded before `w` still taints it, though only the later attempt sealed it.
+ * and every exchange behind its pollution are on the run's record after `w`'s probe: a later change reaches no answer
+ * already given, and neither does the write `w`'s probe itself made. A grant recorded before `w` still taints it, though
+ * only the later attempt sealed it, and so does a pollution whose verdict names no exchange.
  */
 function taintedByPolluted(
   w: SettledWitness,
@@ -423,7 +415,19 @@ function taintedByPolluted(
     const source = probeOf(p)
     if (probe === undefined || source === undefined) return true
     if (ranOnForeignFork(source, [probe])) return false
-    return ![source, ...causesOf(p)].every(f => recordedBefore(probe, f))
+    const isLater = (exchangeId: string): boolean => recordedBefore(probe, { exchangeId })
+    const suspected = p.suspected.flatMap(s => s.exchangeIds)
+    if (![source.exchangeId, ...suspected].every(isLater)) return true
+    if (p.pollution === null) return false
+    const { causes } = p.pollution
+    switch (causes.kind) {
+      case 'unplaced':
+        return true
+      case 'exchanges':
+        return !causes.ids.every(id => id === probe.exchangeId || isLater(id))
+      default:
+        return assertNever(causes, 'PollutionCauses')
+    }
   })
 }
 
@@ -590,7 +594,17 @@ function chooseWitness(
     case 'live_effect': {
       const { caseLead, snapshot } = witness
       const shown = shownSiblingsOf({ lead: caseLead, snapshot, observedDenials })
-      const suspectedGrants = suspectedGrantsOn(witness, settled, input.authority)
+      const issued =
+        thinWire.effect.kind === 'authority_gain'
+          ? issuancesBehind(
+              snapshot,
+              thinWire.effect.causeExchangeId,
+              input.authority.declaredRoute,
+            )
+          : []
+      const suspectedGrants = [
+        ...new Set([...suspectedGrantsOn(witness, settled, input.authority), ...issued]),
+      ]
       return {
         ...{ kind: 'argued', witness, settled: thinWire },
         ...{ observedDenials, shown, suspectedGrants },

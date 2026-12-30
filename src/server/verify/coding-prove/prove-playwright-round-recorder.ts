@@ -204,7 +204,7 @@ async function beforeProbePageHop(
   }
   // The probe phase's first claimable hop (binds the staged slots); any other hop brokers no arm. Claimed before the
   // capture below, so a sibling hop the page sends meanwhile never takes its place.
-  const claimed = claimDiffProbeHop()
+  const claimed = claimDiffProbeHop(hop.method)
   await captureRenderSweepTwinsBeforeWrite(state, request, () => pausedWriteSweepOf(core, state))
   if (!claimed) return
   core.onCounter?.(LIVE_ROUND_PRE_PROBE_HOOK)

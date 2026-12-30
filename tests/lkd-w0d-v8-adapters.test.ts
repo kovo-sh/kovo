@@ -494,6 +494,7 @@ describe('temporal_revocation: the causal adapter that replaced the V8 family', 
     ])
     const e: TemporalRevocationEvidence = {
       family: 'temporal_revocation',
+      credentialAblation: { kind: 'single_atom' },
       revoke: arm.revoke,
       effectWitness: {
         kind: 'served_then_denied',

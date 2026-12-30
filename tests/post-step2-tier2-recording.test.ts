@@ -324,6 +324,7 @@ test('a conversation is saved once beside the loop, without a planted credential
   await close(
     s,
     liveBinder(model.profile, () => `const key = '${SECRET}'`),
+    { wallMs: 60_000 },
   )
   const { last, events, timeline } = await served(s)
   const [row] = last.leads

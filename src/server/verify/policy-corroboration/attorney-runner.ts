@@ -302,6 +302,8 @@ export interface Tier2JudgedSummary {
   readonly effects: {
     readonly state_delta: number
     readonly disclosure: number
+    /** Writes after which a principal they had refused was served (`authority-gain.ts`). */
+    readonly authority_gain: number
     /** Stored scripts the host saw run in another user's browser. */
     readonly stored_sink_execution: number
     /** The disclosures that rest on `admin_equals_member_identical_body` alone. */
@@ -718,6 +720,7 @@ export async function runTier2JudgedPass(
     effects: {
       state_delta: effectCount(e => e.kind === 'state_delta'),
       disclosure: effectCount(e => e.kind === 'disclosure'),
+      authority_gain: effectCount(e => e.kind === 'authority_gain'),
       stored_sink_execution: effectCount(e => e.kind === 'stored_sink_execution'),
       admin_equals_member_identical_body: effectCount(
         e => e.kind === 'disclosure' && e.bearing.kind === 'two_role_identical_body',

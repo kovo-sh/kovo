@@ -432,7 +432,7 @@ export function buildCodingSwarmRuntimeFromSeam(
   const { send, proveSend, servedIdParamsOf } = createSeamSend(
     st,
     personaIds,
-    hop => hopTap.record(hop),
+    (hop, sent) => hopTap.record(hop, sent),
     seam.v9Transport!,
   )
   const runScratchDir = seam.swarmRuntime?.runScratchDir ?? null
@@ -451,6 +451,7 @@ export function buildCodingSwarmRuntimeFromSeam(
     seedManifest: seam.swarmRuntime?.seedManifest ?? null, // verified `--seed-manifest` -> seed-manifest.json
     runtimeSpecRows: seam.swarmRuntime?.runtimeSpecRows ?? [], // project spec ops -> openapi-routes.jsonl
   })
+  const hostFacts = seamHostFactsOf(seam, contract.targetMode.liveBaseUrl)
   let planeDir: string | null = null
   const workspace = bindSeamWorkspace(
     st,
@@ -461,7 +462,7 @@ export function buildCodingSwarmRuntimeFromSeam(
       timeline.workspace.trace({
         ...PLAIN_STEP,
         atom: { kind: 'persona_list_published' },
-        run: () => publishPlanePersonas(sharedDir, personas.prove),
+        run: () => publishPlanePersonas(sharedDir, personas.prove, hostFacts.exploreCustody),
         succeeded: () => ({
           kind: 'persona_list_published',
           files: timeline.files(sharedDir, [PLANE_PERSONAS_FILE]),
@@ -532,7 +533,7 @@ export function buildCodingSwarmRuntimeFromSeam(
     surface: surface.port,
     repo: createSeamRepoPort(repoRoot),
     ...seamWorkspaceFields(workspace),
-    ...seamHostFactsOf(seam, contract.targetMode.liveBaseUrl),
+    ...hostFacts,
     runScratchDir,
     llm: seam.v9Llm ? createSeamLlmPort(seam.v9Llm, st.bump) : null,
     transcript: transcript.port,

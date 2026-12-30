@@ -81,8 +81,9 @@ export const HARD_MAX_SEAL_ATTEMPTS = RUN_SAFETY_BUDGET_HARD_CEILINGS.maxSealAtt
 
 // The one post-loop review wall: Phase 1 consumes the run's whole `maxDurationMs`, so the review runs on its own
 // registered window AFTER it: the larger of `wallFraction` of the run wall, `minMs`, and `perLeadMs` per reviewed case
-// (cases share one provider pool, so a 5-case pass needs more wall than a 1-case pass), never more than the run wall
-// itself or the hard ceiling (monotonic non-decreasing in both `maxDurationMs` and `leadCount`). Outer pollers (CLI
+// (cases share one provider pool, so a 5-case pass needs more wall than a 1-case pass), never more than the hard ceiling
+// (monotonic non-decreasing in both `maxDurationMs` and `caseCount`). The run wall does not bound it: a short run that
+// found many cases still gets the time to judge them. Outer pollers (CLI
 // `--timeout-sec`, realistic bench) read the pass deadline off `policy.tier2_judged.started` and stop the run at most
 // `closeGraceMs` after the pass ended (or its wall). No case count is capped: `--budget-usd` (`checkRunLimit`) and this
 // wall are the review's only limits.
@@ -101,7 +102,7 @@ export function resolveTier2JudgedWallMs(maxDurationMs: number, caseCount: numbe
   const runWallMs = Number.isNaN(maxDurationMs) ? 0 : Math.max(0, Math.floor(maxDurationMs)) // +Infinity: the ceiling
   const cases = Number.isFinite(caseCount) ? Math.max(0, Math.floor(caseCount)) : 0
   const wanted = Math.max(minMs, Math.floor(runWallMs * wallFraction), cases * perLeadMs)
-  return Math.min(TIER2_JUDGED_WALL_HARD_CEILINGS.maxWallMs, runWallMs, wanted)
+  return Math.min(TIER2_JUDGED_WALL_HARD_CEILINGS.maxWallMs, wanted)
 }
 
 // ---- R2-16: Single host-owned TargetLoadPolicy & unified HTTP status taxonomy ----

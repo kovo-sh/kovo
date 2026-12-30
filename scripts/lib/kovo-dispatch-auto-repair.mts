@@ -54,6 +54,7 @@ import {
   type KernelScope,
 } from './merge-gate-phases.mts'
 import type { BranchLeaseDerivation } from './merge-train-orphan-derived-lease.mts'
+import { FORMATTER_NO_VERDICT } from './pre-gate-oxfmt-sha.mts'
 import { HOST_DEPS_REASON } from './pre-enqueue-host-deps.mts'
 
 /** Reasons a clean rebase alone resolves (re-merge without a worker). */
@@ -188,7 +189,8 @@ export function rebaseStreamOntoMain({
  * `remerge(row, { flakeRetry })` / `redispatch(row, prompt, attempt)` -> `{ exit, detail, merge }`, `reformat(row)` ->
  * `runPreGateOxfmtAll` verdict, `deriveLease()` -> an unleased bounded round's `deriveBranchLease` verdict.
  * A formatting-only bounce (FORMAT_REASON) that rebases cleanly is fixed by
- * `reformat` and re-merged for $0 (AUTO_REPAIR_OXFMT); only an unfixable one falls through to a worker.
+ * `reformat` and re-merged for $0 (AUTO_REPAIR_OXFMT); only an unfixable one falls through to a worker, and one no pool
+ * node could format (FORMATTER_NO_VERDICT) stops the loop: a host fault is never an LLM repair.
  * A pre-enqueue `stale-revert` bounce first tries `revertNamedDeletions()` once (kovo-dispatch-gate-repair.mts
  * `repairNamedStaleDeletions`): a `revert_of` verdict re-merges for $0; a `stop` falls through unchanged.
  * `mainRedLocked(current)` (the bounce about to be repaired) is re-read before every attempt: while main is red
@@ -347,6 +349,13 @@ export async function runAutoRepair(
     if (fmt) {
       const why = fmt.reason ? ` reason=${fmt.reason}` : ''
       say(`[kovo-dispatch] AUTO_REPAIR_OXFMT job=${row.stream} fixed=${fmt.fixed ? 1 : 0}${why}`)
+    }
+    if (fmt?.reason === FORMATTER_NO_VERDICT) {
+      say(
+        `[kovo-dispatch] AUTO_REPAIR_STOP job=${row.stream} reason=${FORMATTER_NO_VERDICT} ` +
+          '(no pool node formatted the branch: a host fault, never an LLM repair)',
+      )
+      break
     }
     const summary = extractMergeErrorSummary(text)
     const phaseTails = formatGatePhaseTails(text)

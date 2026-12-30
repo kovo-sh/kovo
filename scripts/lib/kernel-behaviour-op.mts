@@ -1,6 +1,6 @@
 /**
  * Which kernel edits of a commit range change behaviour, and which of those a branch imports: the parser half of
- * kernel-review-staleness.mts, read from git objects only. Run through pool-op.mts at the dispatcher's own code, never the
+ * kernel-review-staleness.mts, read from git objects only. Run through pool-op.mts from landed code, never the
  * judged branch's copy. The formatter pin is read from this repository's `main` (kernel-format-equivalence.ts): a pool
  * node whose `main` pins another version proves nothing equivalent, which is the full review.
  */

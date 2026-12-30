@@ -182,8 +182,9 @@ describe('3. a lead is reopened once', () => {
 
   test('TP: a second conviction settles without a third review', async t => {
     const { reviews, judged, summary } = await run(t, () => CONVICTS)
-    assert.deepEqual(reviews, { held: 2, sibling: 1 })
-    assert.deepEqual([judged, summary.siblingReopened], [['held'], 0])
+    assert.deepEqual(reviews, { held: 2, sibling: 2 })
+    // The one reopened is the sibling, which acquitted the handler `held` convicted.
+    assert.deepEqual([judged, summary.siblingReopened], [['held'], 1])
   })
 
   test('CLEAN: an acquittal is still reopened on lines it never read', async t => {
@@ -196,7 +197,7 @@ describe('3. a lead is reopened once', () => {
 
   test('CLEAN: an early review that answered nothing uses up no reopen', async t => {
     const { reviews, judged, summary } = await run(t, () => CONVICTS, false)
-    assert.deepEqual(reviews, { held: 3, sibling: 1 })
-    assert.deepEqual([judged, summary.siblingReopened], [['held'], 1])
+    assert.deepEqual(reviews, { held: 3, sibling: 2 })
+    assert.deepEqual([judged, summary.siblingReopened], [['held'], 2])
   })
 })

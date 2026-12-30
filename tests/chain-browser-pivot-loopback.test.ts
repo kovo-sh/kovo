@@ -51,11 +51,12 @@ const pivotScript = (viewer: string, url = NOTE_URL) => `
   ${PROBE_VISIT(viewer, url)}
 `
 
-/** The same, but the viewer's probe page was opened before `n` was minted: it is armed with `other` alone. */
+/** The same, but the viewer's probe page first navigated before `n` was minted: it is armed with `other` alone. */
 const OTHER_NONCE_SCRIPT = `
   kovo.chain()
   const other = kovo.mint('browserExecNonce')
   const page = await kovo.user('root').newPage()
+  await page.goto('/notes/100')
   const n = kovo.mint('browserExecNonce')
   ${CONTROL_VISIT('root', "'/notes/100'")}
   ${PLANT}

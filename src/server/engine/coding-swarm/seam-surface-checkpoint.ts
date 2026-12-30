@@ -17,6 +17,8 @@ import {
 } from '../../core/coverage/surface-ledger-types.ts'
 import type { ObligationOutcome } from '../../core/ports/kovo-scan-runtime.ts'
 import { wasSent } from './method-sibling-frontier.ts'
+import { schemaParamNameOf } from '../../protocol/param-name.ts'
+import { sentDeclaredParamsReader } from './param-frontier.ts'
 import { assertNever } from './seam-contracts.ts'
 import { toCanonicalOrigin, type CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { FrontierStore, type FrontierStoreOptions } from '../../storage/repos/frontier-store.ts'
@@ -166,6 +168,17 @@ const unsettledProofSchema = z
   .strictObject(legacyProofFields)
   .transform((p, ctx) => liftLegacyProof({ ...p, settlement: settlementOfOutcome(p.outcome) }, ctx))
 
+/** Folded again on read: a saved name that is data never comes back as one. */
+const paramNames = z
+  .array(
+    z.strictObject({
+      plane: z.enum(['query', 'body', 'graphql_arg']),
+      name: text.transform(schemaParamNameOf),
+    }),
+  )
+  .readonly()
+  .default([])
+
 const operationFields = {
   origin: text,
   /** `METHOD /template[?dispatch][#protocol-op]`. */
@@ -175,6 +188,10 @@ const operationFields = {
   spelledInSource: z.boolean().default(false),
   /** Written only where a source route names one; an older row names none. */
   handlers: z.array(text).readonly().default([]),
+  /** Each written only where there is one; an older row holds none. A sent name is saved only if the app declares it. */
+  declaredParams: paramNames,
+  sentParams: paramNames,
+  unreadRequests: z.number().int().nonnegative().default(0),
 }
 const mounts = z.array(
   z.strictObject({
@@ -224,19 +241,26 @@ export type SurfaceCheckpointRead =
   | { readonly kind: 'loaded'; readonly surface: RestorableSurface }
 
 export function surfaceCheckpointOf(s: RestorableSurface): SurfaceCheckpointV4 {
+  const sentDeclaredOf = sentDeclaredParamsReader(s.operations)
   return {
     version: 4,
-    operations: s.operations.map(
-      ({ identity, sources, spelledInSource, handlers, answers, proofs }) => ({
+    operations: s.operations.map(o => {
+      const { identity, sources, spelledInSource, handlers, answers, proofs } = o
+      const { declaredParams, unreadRequests } = o
+      const sentParams = sentDeclaredOf(o)
+      return {
         origin: identity.origin,
         op: identity.operation.key,
         sources: [...sources],
         ...(spelledInSource ? { spelledInSource } : {}),
         ...(handlers.length > 0 ? { handlers: [...handlers] } : {}),
+        ...(declaredParams.length > 0 ? { declaredParams: [...declaredParams] } : {}),
+        ...(sentParams.length > 0 ? { sentParams } : {}),
+        ...(unreadRequests > 0 ? { unreadRequests } : {}),
         answers: [...answers],
         proofs: [...proofs],
-      }),
-    ),
+      }
+    }),
     mounts: [...s.mounts],
   }
 }
@@ -327,12 +351,17 @@ export function readSurfaceCheckpoint(options: FrontierStoreOptions): SurfaceChe
     : { kind: 'invalid', reason: 'wrong_lane' }
 }
 
-/** `surface` as another run's: every answer and verdict in it is `prior_run` to the run that starts from it. */
+/**
+ * `surface` as another run's: every answer and verdict in it is `prior_run` to the run that starts from it, which has sent
+ * no parameter yet.
+ */
 export const asPriorRun = ({ operations, mounts }: RestorableSurface): RestorableSurface => ({
   operations: operations.map(o => ({
     ...o,
     answers: o.answers.map(a => ({ ...a, phase: 'prior_run' as const })),
     proofs: o.proofs.map(p => ({ ...p, phase: 'prior_run' as const })),
+    sentParams: [],
+    unreadRequests: 0,
   })),
   mounts,
 })

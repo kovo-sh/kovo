@@ -24,12 +24,18 @@ import type { SurfaceTopology } from '../../discovery/surface-topology.ts'
 import { GRAPHQL_OPERATIONS_DOC } from './shared-plane-readme.ts'
 import { isMissingFile } from './wire-index-tail.ts'
 
-/** One declared root field and where it is declared (a `graphql-operations.jsonl` row). */
+/** One declared root field, its argument paths (`input.ownerId`) and where it is declared (a `graphql-operations.jsonl` row). */
 export interface DeclaredGraphqlRow {
   readonly opType: GraphqlOpType
   readonly field: string
+  readonly args: readonly string[]
   readonly declaringFile: RepoRelativePath
   readonly line: number
+}
+
+/** A declared root field on the path that serves it, with its argument paths. */
+interface PlacedGraphqlOperation extends Pick<DeclaredGraphqlRow, 'args'> {
+  readonly operation: DeclaredSpecOperation
 }
 
 const fieldKey = (opType: string, field: string): string => `${opType}:${field}`
@@ -56,12 +62,12 @@ export function declaredGraphqlRowsOf(
       continue
     }
     const seen = new Set<string>()
-    for (const { type, field, line } of parseGraphqlSdlOperations(code, rel)) {
+    for (const { type, field, args, line } of parseGraphqlSdlOperations(code, rel)) {
       const opType = graphqlOpTypeOf(type)
       const key = fieldKey(opType, field)
       if (seen.has(key)) continue
       seen.add(key)
-      rows.push({ opType, field, declaringFile: file.path, line })
+      rows.push({ opType, field, args, declaringFile: file.path, line })
     }
   }
   return { rows, unread, withheldDocuments }
@@ -127,7 +133,7 @@ export class DeclaredGraphqlSurface {
   /** A GraphQL request the target answered `2xx`: the declared operations it newly binds to that request's path. */
   observe({ origin, operation }: OperationIdentity): {
     readonly origin: CanonicalOrigin
-    readonly operations: readonly DeclaredSpecOperation[]
+    readonly operations: readonly PlacedGraphqlOperation[]
   } {
     const declared = rootFieldKeysOf(operation.opId).filter(k => this.filesByField.has(k))
     if (declared.length === 0) return { origin, operations: [] }
@@ -135,13 +141,13 @@ export class DeclaredGraphqlSurface {
     const answered = new Set([...(this.answered.get(place) ?? []), ...declared])
     this.answered.set(place, answered)
     const transport = { kind: 'observed', path: operation.template } as const
-    const operations: DeclaredSpecOperation[] = []
+    const operations: PlacedGraphqlOperation[] = []
     for (const file of this.filesServing(answered)) {
       const places = this.places.get(file) ?? new Set<string>()
       if (places.has(place)) continue
       this.places.set(file, places.add(place))
-      for (const { opType, field } of this.rowsByFile.get(file) ?? [])
-        operations.push({ kind: 'graphql_sdl', transport, opType, field })
+      for (const { opType, field, args } of this.rowsByFile.get(file) ?? [])
+        operations.push({ operation: { kind: 'graphql_sdl', transport, opType, field }, args })
     }
     return { origin, operations }
   }

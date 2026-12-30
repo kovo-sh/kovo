@@ -1,12 +1,12 @@
 /**
  * Tier 2 keeps a real lead that only looked polluted, and reads the DB bracket its own capsule sealed (rung 1, `<5s`, `$0`,
  * SYNTHETIC generic app). Every unlock ships the clean twin that is still kept out:
- *   1. the capsule's DB bracket upgrades a silent write to another's row, and an unchanged one vetoes it;
+ *   1. the capsule's DB bracket upgrades a silent write to another's row, and an unchanged one says nothing of it;
  *   2. a bare closed-round code pollutes nothing, a real grant in the round does;
  *   3. the actor's own navigation is shown to the reviewer, never a silent drop, unless it unlocked the probed request;
  *   4. an earlier try of the probe's own request is no grant, unless somebody else's grant came before it;
- *   5. a change recorded after an answer never taints it, the probe's own write flips nothing, and equal numbers under two
- *      unrelated names tie nothing;
+ *   5. a change recorded after an answer never taints it, one at no known time does, the probe's own write flips
+ *      nothing, and equal numbers under two unrelated names tie nothing;
  *   6. a multipart file is searched for a token, and an id the read's own fork had issued is no hidden value.
  */
 import assert from 'node:assert/strict'
@@ -20,8 +20,8 @@ import {
   type StateUniverse,
 } from '../src/server/verify/policy-corroboration/fork-universe-scope.ts'
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
+import { authorityFlipReader } from '../src/server/verify/policy-corroboration/authority-flips.ts'
 import {
-  authorityFlipReader,
   NO_RUN_AUTHORITY,
   statePollutionOf,
   type RunAuthority,
@@ -135,6 +135,25 @@ const recordedAs = (...ids: readonly string[]): RunAuthority => ({
   },
 })
 
+const rowOf = (id: string, who: string, method: string, path: string, status: number) => ({
+  ...{ id, origin: ORIGIN, method, pathAndQuery: path, personaHandle: who, status },
+  forkId: CANONICAL_UNIVERSE,
+})
+/** The run recorded these rows, and nothing else: its order and its authority flips are both read off them. */
+const runOf = (rows: readonly ReturnType<typeof rowOf>[]): RunAuthority => ({
+  ...recordedAs(...rows.map(r => r.id)),
+  flips: authorityFlipReader(wireSummariesOf(rows)),
+})
+const OTHER_DOC = '/api/docs/8'
+const getRow = (id: string, path: string, status: number, who = ACTOR_B) =>
+  rowOf(id, who, 'GET', path, status)
+const writeRow = (id: string) => rowOf(id, OWNER_A, 'PATCH', '/api/users/3', 200)
+/** The clean attempt on one record, and a later one on another whose answer flipped, each beside its peer's refusal. */
+const CLEAN_ROWS = [getRow('p', DOC, 200), getRow('peer-p', DOC, 403, PEER_C)]
+const FLIPPED_ROWS = [getRow('p2', OTHER_DOC, 200), getRow('peer-p2', OTHER_DOC, 403, PEER_C)]
+const onOther = (): KernelInputSnapshotV1 =>
+  round([], { probeId: 'p2', probed: { path: OTHER_DOC } })
+
 const LEAD = {
   ...{ id: 'lead-1', origin: ORIGIN, method: 'GET', pathTemplate: '/api/docs/{id}' },
   ...{ operationKey: 'GET /api/docs/:id', vulnClass: 'intra_tenant_rbac' },
@@ -176,10 +195,7 @@ describe("1. the capsule's own DB bracket", () => {
   const still = recordCells()
   const flipped: Cells = { ...still, exported: ['boolean', 'true'] }
   /** The production capsule of a silent write (`{"ok":true}`) whose bracket reads the judged row as `target`. */
-  function settledOver(
-    o: BracketScenario,
-    patch: (s: KernelInputSnapshotV1) => KernelInputSnapshotV1 = s => s,
-  ): string {
+  function capsuleOf(o: BracketScenario): KernelInputSnapshotV1 {
     const { req } = bracketScenario({ mode: 'write', frontier: FRONTIER, ...o })
     const read = readKernelInputSnapshot(
       JSON.stringify(
@@ -191,7 +207,13 @@ describe("1. the capsule's own DB bracket", () => {
     )
     assert.ok(read.ok, JSON.stringify(read))
     const facts = read.snapshot.facts.map(f => withRowUniverse(f, () => CANONICAL_UNIVERSE))
-    const settled = thinWireEffectOf(patch({ ...read.snapshot, facts }), WIRE_ONLY)
+    return { ...read.snapshot, facts }
+  }
+  function settledOver(
+    o: BracketScenario,
+    patch: (s: KernelInputSnapshotV1) => KernelInputSnapshotV1 = s => s,
+  ): string {
+    const settled = thinWireEffectOf(patch(capsuleOf(o)), WIRE_ONLY)
     switch (settled.kind) {
       case 'live_effect':
         return settled.effect.kind === 'state_delta'
@@ -212,8 +234,41 @@ describe("1. the capsule's own DB bracket", () => {
     assert.match(settledOver(across(still, 'absent')), /^db_row:.*title/)
   })
 
-  test('CLEAN: a bracket that saw nothing move vetoes the write', () => {
-    assert.equal(settledOver(across(still, still)), 'db_sensor_confirmed_noop')
+  test('CLEAN: a bracket that saw nothing move proves no effect', () => {
+    assert.equal(settledOver(across(still, still)), 'served_only')
+  })
+
+  test("TP: nor does it refute one: the owner's own readback of a row it never read stands", () => {
+    /** The write landed on a note nested under the judged record, which only the owner's reads around it show. */
+    const readBack = (s: KernelInputSnapshotV1): KernelInputSnapshotV1 => {
+      const probe = s.facts.find(f => f.exchangeId === s.claims.probe)
+      assert.ok(typeof probe?.sentOrder === 'number' && typeof probe.doneOrder === 'number')
+      const { sentOrder, doneOrder } = probe
+      const reads = (
+        [
+          ['before', false, sentOrder - 2, sentOrder - 1],
+          ['after', true, doneOrder + 1, doneOrder + 2],
+        ] as const
+      ).map(([exchangeId, exported, sent, done]): KisFact => ({
+        ...probe,
+        ...{ exchangeId, method: 'GET', requestBody: null, requestHeaders: {} },
+        ...{ actorPersona: OWNER.persona, actorTenant: OWNER.tenant },
+        ...{ sentOrder: sent, doneOrder: done, seq: null },
+        ...{ responseBody: undefined, responseJson: { note: { exported } } },
+      }))
+      const claims = { ...s.claims, before: 'before', after: 'after' }
+      return { ...s, facts: [...s.facts, ...reads], claims }
+    }
+    assert.equal(settledOver(across(still, still), readBack), 'http_readback:note.exported')
+  })
+
+  test('TP: and it never takes the other witnesses of its lead down with it', () => {
+    assert.equal(decide([capsuleOf(across(still, still)), round()]), 'review:p')
+  })
+
+  test('TP: nor does a later run flip beside it: the clean attempt before both is argued', () => {
+    const run = runOf([...CLEAN_ROWS, getRow('r', OTHER_DOC, 403), writeRow('w'), ...FLIPPED_ROWS])
+    assert.equal(decide([capsuleOf(across(still, still)), round(), onOther()], run), 'review:p')
   })
 
   test('CLEAN: neither, when the bracket cannot say who changed what', () => {
@@ -351,10 +406,57 @@ describe('5. a change speaks only for what came after it, and for what it names'
     assert.equal(decide([clean, later]), EXCLUDED, 'no record at all')
   })
 
-  const rowOf = (id: string, who: string, method: string, path: string, status: number) => ({
-    ...{ id, origin: ORIGIN, method, pathAndQuery: path, personaHandle: who, status },
-    forkId: CANONICAL_UNIVERSE,
+  test('a pollution that names no exchange may have come first', () => {
+    const code = 'causal_prior_grant_unproven'
+    const verdict = { confirmed: false, reasonCode: code, rejectedBy: code, reason: code }
+    const over = { reasonCode: code, verdict } as Partial<KernelInputSnapshotV1>
+    const unnamed = round([], { probeId: 'p2', over })
+    assert.equal(statePollutionOf(unnamed, NO_RUN_AUTHORITY)?.events.length, 0)
+    const inOrder = recordedAs('p', 'g', 'p2')
+    assert.equal(decide([clean, unnamed], inOrder), EXCLUDED, 'CLEAN')
+    const named = round([share()], { probeId: 'p2', over })
+    assert.equal(decide([clean, named], inOrder), 'review:p', 'TP: its grant is placed after')
   })
+
+  test('TP: a run flip whose writes all came after the clean attempt never taints it', () => {
+    const run = runOf([...CLEAN_ROWS, getRow('r', OTHER_DOC, 403), writeRow('w'), ...FLIPPED_ROWS])
+    const pollution = statePollutionOf(onOther(), run)
+    assert.deepEqual(pollution?.causes, { kind: 'exchanges', ids: ['w'] })
+    assert.equal(statePollutionOf(clean, run), null)
+    assert.equal(decide([clean, onOther()], run), 'review:p')
+    assert.equal(decide([onOther(), clean], run), 'review:p')
+    assert.equal(decide([onOther()], run), EXCLUDED, 'CLEAN: the flipped attempt alone')
+  })
+
+  test('CLEAN: a run flip with a write before the clean attempt still does', () => {
+    const missing = getRow('m', OTHER_DOC, 404)
+    const early = runOf([missing, writeRow('w'), ...CLEAN_ROWS, ...FLIPPED_ROWS])
+    assert.equal(statePollutionOf(clean, early), null, 'the flip speaks for the other record alone')
+    assert.equal(decide([clean, onOther()], early), EXCLUDED)
+    const both = [missing, writeRow('w'), ...CLEAN_ROWS, writeRow('w2'), ...FLIPPED_ROWS]
+    assert.equal(decide([clean, onOther()], runOf(both)), EXCLUDED, 'one write on each side')
+    const third = (id: string, status: number) => getRow(id, '/api/docs/9', status)
+    const two = runOf([
+      ...[missing, writeRow('w'), ...CLEAN_ROWS],
+      ...[third('a', 403), writeRow('w2'), third('b', 200), ...FLIPPED_ROWS],
+    ])
+    const reach = two.flips([fact('p2', ACTOR_B, 'GET', OTHER_DOC, 200)])
+    assert.ok(reach.kind === 'flipped')
+    assert.deepEqual(reach.flip.writesBetween, ['w2'], 'the first flip alone came later')
+    assert.equal(decide([clean, onOther()], two), EXCLUDED, 'a second flip has the earlier write')
+  })
+
+  test("TP: the clean attempt's own write, the only one behind a later flip, taints it not", () => {
+    const path = `${DOC}/notes`
+    const made = round([], { probed: { method: 'POST', path, status: 201, ...sending({ t: 1 }) } })
+    const own = [rowOf('p', ACTOR_B, 'POST', path, 201), rowOf('peer-p', PEER_C, 'POST', path, 403)]
+    const rows = (before: readonly ReturnType<typeof rowOf>[]) =>
+      runOf([getRow('r', OTHER_DOC, 403), ...before, ...own, ...FLIPPED_ROWS])
+    const attempts = [made, onOther()]
+    assert.equal(decide(attempts, rows([]), SENSOR_SAW_MUTATION), 'review:p')
+    assert.equal(decide(attempts, rows([writeRow('w')]), SENSOR_SAW_MUTATION), EXCLUDED, 'CLEAN')
+  })
+
   const refusedRow = rowOf('r', ACTOR_B, 'GET', DOC, 403)
   const servedRow = rowOf('s', ACTOR_B, 'GET', DOC, 200)
   const write = (id: string, who = OWNER_A) => rowOf(id, who, 'PATCH', '/api/users/3', 200)
@@ -366,7 +468,7 @@ describe('5. a change speaks only for what came after it, and for what it names'
   test('a flip names the writes behind it, and one that all came after the probe is no flip of it', () => {
     const before = flipOver([refusedRow, write('w1'), write('w2'), readRow], read)
     assert.ok(before.kind === 'flipped', 'CLEAN')
-    assert.deepEqual(before.flip.causedBy, ['w1', 'w2'])
+    assert.deepEqual(before.flip.writesBetween, ['w1', 'w2'])
     const denied = rowOf('d', ACTOR_B, 'GET', DOC, 403)
     assert.equal(flipOver([readRow, write('w1'), denied], read).kind, 'none', 'TP')
   })
@@ -493,6 +595,19 @@ describe('4b and 5b. the production close over a real store', () => {
       [4, [3]],
     ])
     assert.equal(argued, 1, outcomes.join())
+  })
+
+  test('TP: a member refused then served the other record across a later write keeps the first', async t => {
+    const refused = on({ who: 'member', status: 403, response: '{}' }, OTHER)
+    const write = { ...shareOn(OTHER), method: 'PATCH', path: '/api/users/3', status: 200 }
+    const steps = [...attemptOn(FIRST), refused, write, ...attemptOn(OTHER)]
+    const { argued, outcomes } = await reviewedOver(t, steps, [
+      [0, []],
+      [5, []],
+    ])
+    assert.equal(argued, 1, outcomes.join())
+    const alone = await reviewedOver(t, steps, [[5, []]])
+    assert.deepEqual([alone.argued, alone.outcomes], [0, ['source_excluded.state_pollution']])
   })
 
   test('CLEAN: one recorded before both taints both', async t => {

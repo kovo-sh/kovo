@@ -98,8 +98,8 @@ export const DEFAULT_ORIGIN_WIRE_REFILL_RPS = 0
 export const DEFAULT_TARPIT_THRESHOLD_MS = 15_000
 // kovo-cap: physical:TARPIT_TIMEOUT_STREAK — k wire timeouts in a row (each already bounded by the request deadline).
 const TARPIT_CONSECUTIVE_TIMEOUTS = 3
-// kovo-cap: physical:HOST_TIMEOUT_STREAK — engine sends trip after 2 consecutive deadline timeouts (`KOVO_V9_MAX_CONSECUTIVE_TIMEOUTS`).
-const HOST_CONSECUTIVE_TIMEOUTS = 2
+// kovo-cap: physical:HOST_TIMEOUT_STREAK — engine sends trip after 4 consecutive deadline timeouts (`KOVO_V9_MAX_CONSECUTIVE_TIMEOUTS`).
+const HOST_CONSECUTIVE_TIMEOUTS = 4
 // kovo-cap: physical:HOST_TIMEOUT_STREAK_CEILING — operator-configured streak clamp.
 const HOST_CONSECUTIVE_TIMEOUTS_CEILING = 50
 /** Engine per-request deadline (`KOVO_V9_HTTP_TIMEOUT_MS`), clamped like the broker's own `[1s, 60s]` request timeout. */

@@ -10,7 +10,7 @@
  *
  * Also the dispatch-worker velocity preamble's validation contract (PERF-50 A2): the honest ~60-90s self-check runtime
  * + 600000ms tool timeout, `node --test` only (never vitest), the INCONCLUSIVE hand-off, the coordinator-owned checks
- * a worker must not re-run, and a sim-gate step conditional on sim / kernel-prop / chaos / kernel paths.
+ * a worker must not re-run; and no coding or repair prompt asks for the simulation gate (the merge gate owns it).
  *
  * Also the drainer's kernel-lease classification (infra-a7057139de; gates opus routing, kernel review, allowKernel):
  * the compiled-once `kernelFileMatcher` / per-pass memoized `kernelLeaseOf` must agree with the old per-pair rule
@@ -30,6 +30,7 @@ import {
   parseDeliverableCheck,
   validateMustExistRules,
 } from '../scripts/lib/cutover-manifest-check.mts'
+import { forbiddenReason } from '../scripts/lib/claude-hooks.mts'
 import { buildVelocityPreamble } from '../scripts/lib/dispatch-velocity-preamble.mts'
 import {
   KERNEL_PATHS,
@@ -43,7 +44,8 @@ import { spawnAsync } from './helpers/spawn-async.ts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const greening = pathToFileURL(join(REPO_ROOT, 'scripts/lib/kovo-dispatch-greening.mjs')).href
-const { fileInLease } = (await import(greening)) as {
+const { buildGreeningDag, fileInLease } = (await import(greening)) as {
+  buildGreeningDag: (o: { failures: object[]; prefix: string }) => { prompts: { text: string }[] }
   fileInLease: (file: string, lease: readonly string[]) => boolean
 }
 const { loadKernelManifest } = (await import(
@@ -52,6 +54,16 @@ const { loadKernelManifest } = (await import(
 const CHECK_WORKER_BRIEF = join(REPO_ROOT, 'scripts/check-worker-brief.mjs')
 const { main: checkWorkerBrief } = (await import(pathToFileURL(CHECK_WORKER_BRIEF).href)) as {
   main: CliMain
+}
+const { buildHealPrompt } = await import('../scripts/lib/ci-heal-prompt.mts')
+const { buildOpusReviewRepairPrompt, SEAM_CONTRACT_PREAMBLE } = (await import(
+  '../scripts/lib/kovo-dispatch-velocity.mjs' as string
+)) as {
+  buildOpusReviewRepairPrompt: (branch: string, findings: object[]) => string
+  SEAM_CONTRACT_PREAMBLE: string
+}
+const { buildFixBrief } = (await import('../scripts/run-babysitter.mjs' as string)) as {
+  buildFixBrief: (o: object) => string
 }
 const roots: string[] = []
 after(() => roots.forEach(r => rmSync(r, { recursive: true, force: true })))
@@ -373,18 +385,56 @@ describe('dispatch-worker velocity preamble validation contract', () => {
       assert.match(text, new RegExp(`coordinator-owned \`--base main\` checks \\(.*\`${check}\``))
   })
 
-  it('sim-gate is conditional on sim / kernel-prop / chaos / kernel paths in both checkout shapes', () => {
-    for (const text of [preamble(true), preamble(false)]) {
+  it('no coding or repair prompt asks for the simulation gate; the preamble names the edited suites instead', () => {
+    const file = 'src/lib/target.ts'
+    const greeningDag = buildGreeningDag({
+      failures: [
+        { label: 'unit', status: 1, tail: [`${file}: error`], ratchet: null, pure: false },
+      ],
+      prefix: 'green',
+    })
+    assert.equal(greeningDag.prompts.length, 1)
+    const preambles = { 'preamble, self-check': preamble(true), 'preamble, older': preamble(false) }
+    const prompts: Record<string, string> = {
+      ...preambles,
+      seam: SEAM_CONTRACT_PREAMBLE,
+      'opus repair': buildOpusReviewRepairPrompt('agents/x', [
+        { severity: 'P0', ruleId: 'R1', file, line: 1, proof: 'unwired', edge: '' },
+      ]),
+      greening: greeningDag.prompts[0]!.text,
+      'ci heal': buildHealPrompt({
+        dossier: { runId: '1', headSha: 'c', url: '', failedJobs: [], suspectCommits: [] },
+        attempt: 1,
+        maxAttempts: 3,
+        branch: 'main',
+        stream: 'x',
+      }),
+      'worker-gate hook':
+        forbiddenReason(['bash', 'scripts/worker-gate.sh'], () => assert.fail('no git needed')) ??
+        '',
+      babysitter: buildFixBrief({
+        tag: 'run-x',
+        command: ['node', 'scripts/widget.mts'],
+        verdict: {
+          verdict: 'ABORT_STRUCTURAL',
+          rootCause: 'stall',
+          fileLine: `${file}:1`,
+          fixSummary: 'close it',
+          recommendedFixLease: [file],
+        },
+        logPath: 'run.log',
+      }),
+    }
+    for (const [name, text] of Object.entries(prompts)) {
+      assert.doesNotMatch(text, /sim-gate/, name)
+      assert.match(text, /worker-self-check\.sh --fix|node --test/, `${name} still names a check`)
+    }
+    for (const [name, text] of Object.entries(preambles))
       assert.match(
         text,
-        /\+ `bash scripts\/sim-gate\.sh` ONLY when the diff touches `tests\/sim\/`, `tests\/kernel-prop\/`, `tests\/chaos\/`/,
+        /`tests\/sim\/`, `tests\/kernel-prop\/`, `tests\/chaos\/` or a `tests\/stateful-sim-\*` file, run that file with `node --test`; leave the full simulation gate to the merge gate\./,
+        name,
       )
-      assert.doesNotMatch(
-        text,
-        /\+ `bash scripts\/sim-gate\.sh`\./,
-        'never an unconditional sim-gate step',
-      )
-    }
   })
 })
 

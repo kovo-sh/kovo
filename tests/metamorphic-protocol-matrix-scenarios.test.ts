@@ -147,6 +147,7 @@ describe('a deployment mount changes no discovery fact and no verdict', () => {
         const outcome = await rt.kernel.runExploreScript(input)
         assert.equal(outcome.ok, true, JSON.stringify(outcome.error))
         foldExploreRound({
+          landings: [],
           ...{ ledger, input, outcome, counter },
           ...{ personas: rt.personas, sessionWorkerId: 'root' },
         })

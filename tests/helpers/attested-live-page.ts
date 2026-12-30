@@ -38,7 +38,8 @@ export function attestedLivePages(
   onClick: PageClick = NO_FORM,
 ): ScopedBrowserRuntime['openLivePage'] {
   return async (persona, opts) => {
-    const nonce = opts.dialogNonces.at(-1)
+    // Armed as the real lease arms: with the latest nonce minted when the first `goto` starts.
+    let nonce: string | undefined
     const tap = opts.jar.jar === 'round' ? opts.jar.tap : null
     const taints: LiveScriptTaint[] = []
     const actions: string[] = []
@@ -83,7 +84,9 @@ export function attestedLivePages(
       }
     }
     const execWitness = (): LiveExecWitness =>
-      nonce === undefined ? { kind: 'unarmed', reason: 'no_minted_nonce' } : { kind: 'armed', seal }
+      nonce !== undefined
+        ? { kind: 'armed', seal }
+        : { kind: 'unarmed', reason: navigations === 0 ? 'never_navigated' : 'no_minted_nonce' }
     const navCustody: LiveNavCustody = {
       jarRef: `live-${persona}`,
       entryExchangeRef: () => null,
@@ -99,6 +102,7 @@ export function attestedLivePages(
       ...UNUSED_PAGE_MEMBERS,
       navCustody,
       goto: async (url: string) => {
+        if (navigations === 0) nonce = opts.dialogNonces().at(-1)
         navigations += 1
         if (nonce !== undefined && url.includes(nonce)) taints.push({ kind: 'url', part: 'query' })
         await load(url)

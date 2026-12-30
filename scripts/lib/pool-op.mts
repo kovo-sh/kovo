@@ -5,15 +5,14 @@
  *  - Not parked (host-parked.mts `hostParked`: a pool node, a developer checkout): `here()` runs in this process. It
  *    `require`s the operation's module, so no static import of the caller reaches a package.
  *  - Parked: the operation's module (`script`, a pool-op-main.mts CLI) runs on ONE pool node in ONE round trip through
- *    post-job-remote-offload.mts `runOnPoolNodeAtRef` at this checkout's own HEAD: the code that answers is the code this
- *    host runs, never the judged branch's copy. `tree` names the commit it reads as its working tree, `refs` the other
- *    commits it reads; all of them ship as `--extra-ref`.
+ *    post-job-remote-offload.mts `runOnPoolNodeAtRef` at `refs/heads/main`: landed code answers, never the copy of the
+ *    branch it formats or judges (also when a room asks from its own worktree). `tree` names the commit it reads as its
+ *    working tree, `refs` the other commits it reads; all of them ship as `--extra-ref`.
  *
  * There is no fallback: no node, an unreachable node, a crash, or an answer that does not decode is `no_verdict`, an
  * infrastructure fault. Callers never read it as clean and never blame a branch for it.
  */
 import { spawnSync } from 'node:child_process'
-import { dirname } from 'node:path'
 import { hostParked } from './host-parked.mts'
 import { offloadWithCapacityWait } from './post-job-capacity-wait.mts'
 import { packJson, POOL_OP_ANSWER, type PoolOpRequest, unpackJson } from './pool-op-wire.mts'
@@ -31,8 +30,8 @@ type Env = Record<string, string | undefined>
 const POOL_OP_TIMEOUT_MS = 120_000
 /** Typecheck-sized, placed in the `merge-gate` workload class (as the kernel checks, kernel-check-offload.mts). */
 const POOL_OP_JOB_KIND = 'merge-train-check'
-/** The checkout this code runs from: its HEAD is the code a pool node answers with. */
-const CODE_ROOT = dirname(dirname(import.meta.dirname))
+/** The code a pool node answers with. */
+const LANDED = 'refs/heads/main'
 
 export type PoolOpAnswer<O> =
   | { readonly kind: 'answered'; readonly value: O }
@@ -127,8 +126,7 @@ function onPoolNode<O>(op: PoolOp<O>, ports: PoolOpPorts): PoolOpAnswer<O> {
   try {
     if (ports.scheduler === spawnPoolScheduler && !poolServesRepo(op.repo, env))
       return noVerdict('fault', `the pool does not serve ${op.repo}`)
-    const code = commitOf(CODE_ROOT, 'HEAD', env)
-    const baseRef = commitOf(op.repo, code, env)
+    const baseRef = commitOf(op.repo, LANDED, env)
     const tree = treeCommit(op, env)
     const refs = [...new Set([...(tree ? [tree] : []), ...op.refs])]
       .map(r => commitOf(op.repo, r, env))

@@ -11,6 +11,7 @@ import { runKernelGuardedPreMerge } from './kovo-dispatch-kernel-guard.mjs'
 import { defaultGit } from './kovo-dispatch-kernel-overlap.mts'
 import { preMergeSeamResult, runPreMergeChain } from './kovo-dispatch-preflight-review.mjs'
 import { detachResumeWorktree, reattachResumeWorktree } from './kovo-dispatch-repo-context.mts'
+import { hostParked } from './host-parked.mts'
 import { externalSalvageSkip } from './kovo-dispatch-repo.mts'
 import { runJobDone, runPreGateOxfmtAll } from './kovo-dispatch-results.mjs'
 import { BRANCH_PREFIX } from './kovo-dispatch-usage.mts'
@@ -43,11 +44,12 @@ interface GateDeps {
 /**
  * job-done PRE_GATE_OXFMT safety net: with no local worktree (a remote branch pulled back, or a resumed
  * branch from an older worker-exec), check `job.branch` out in a throwaway worktree (node_modules
- * symlinked), run the same pre-gate there, and always remove it in `finally`.
+ * symlinked), run the same pre-gate there, and always remove it in `finally`. A parked host
+ * (host-parked.mts) needs no checkout: the pre-gate formats the branch on a pool node.
  */
 export function preGateOxfmtWithScratch(
   job: PreGateOxfmtJob,
-  deps: PreGateOxfmtDeps & { readonly repoRoot?: string } = {},
+  deps: PreGateOxfmtDeps = {},
 ): PreGateOxfmtResult {
   const exists = deps.exists ?? existsSync
   const say = deps.say ?? (() => {})
@@ -55,7 +57,8 @@ export function preGateOxfmtWithScratch(
     job.mode !== 'implement' ||
     !job.branch ||
     (job.localWorktree && exists(job.localWorktree)) ||
-    !deps.repoRoot
+    !deps.repoRoot ||
+    hostParked(deps.env ?? process.env).kind !== 'open'
   ) {
     return runPreGateOxfmtAll(job, deps)
   }

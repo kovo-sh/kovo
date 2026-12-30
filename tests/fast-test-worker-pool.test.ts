@@ -125,14 +125,19 @@ describe('fast-test warm executor', { concurrency: true }, () => {
     mkdirSync(sandboxRoot)
     const pool = createWarmRunnerPool({
       heapRecycleBytes: FAST_TEST_WORKER_HEAP_RECYCLE_BYTES,
-      bootTimeoutMs: 60_000,
       sandboxRoot,
       repoGuardImports: [pathToFileURL(preload).href],
     })
     t.after(() => pool.close())
     const plain: WarmAffinity = { kind: 'plain' }
     const run = (file: string, affinity: WarmAffinity = plain, timeoutMs = 60_000) =>
-      pool.run({ file, extraEnv: {}, timeoutMs, affinity, gate: { kind: 'untraced' } })
+      pool.run({
+        file,
+        extraEnv: {},
+        limits: { stuckMs: timeoutMs, wallMs: timeoutMs },
+        affinity,
+        gate: { kind: 'untraced' },
+      })
     const probes = () =>
       readFileSync(log, 'utf8')
         .trim()

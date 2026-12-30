@@ -82,6 +82,7 @@ export function barrierQuiescePort(
     },
     snapshot: leaseToken => barrier.snapshotLease(leaseToken),
     holdDeadline: leaseToken => barrier.holdDeadlineMs(leaseToken),
+    renewHold: leaseToken => barrier.renewHold(leaseToken),
     assignmentOf: () => workerId,
   }
 }

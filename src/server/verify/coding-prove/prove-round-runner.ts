@@ -43,7 +43,7 @@ import { closeSettledRound, type ClosedRound } from './prove-host-gap.ts'
 import { recordChainNavigations } from './prove-browser-exec-settlement.ts'
 import { settleChainReceipt } from './prove-chain-settlement.ts'
 import { openRoundSandbox } from './prove-host-sandbox.ts'
-import { withSettlementPacing } from './prove-rate-limit-probe.ts'
+import { withRateLimitRoundOracle, withSettlementPacing } from './prove-rate-limit-probe.ts'
 import { pinRestoreVerificationSlot } from './prove-origin-state-epoch.ts'
 import {
   armQuietWindowAtRoundOpen,
@@ -500,19 +500,21 @@ async function quietWindowAttempt(
   ): Promise<ProveRoundAttempt> => {
     const notes = new Map<string, ProveScriptNote>()
     const out = pendingRoundOut()
-    const closed = await runIsolatedRound(
-      runner,
-      round,
-      input,
-      usedPlaintexts,
-      timeoutMs,
-      notes,
-      out,
-      cancel,
-      universe,
-      opening,
-      before,
-      hold,
+    const closed = await withRateLimitRoundOracle(input.oracle, () =>
+      runIsolatedRound(
+        runner,
+        round,
+        input,
+        usedPlaintexts,
+        timeoutMs,
+        notes,
+        out,
+        cancel,
+        universe,
+        opening,
+        before,
+        hold,
+      ),
     )
     return { ...closed, notes, exchanges: out.transcript, out }
   }
