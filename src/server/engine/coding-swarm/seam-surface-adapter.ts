@@ -538,13 +538,12 @@ export class RunSurfaceAdapter {
     s: Omit<SurfaceAnswer, 'authenticated' | 'phase' | 'universe' | 'wireObservedServedIdParams'>,
     hop: RouteHop | undefined,
   ): void {
-    const { origin, operation } = identity
-    const { method, path } = spelledOperation(operation.key)
     const authenticated = this.authenticated.has(s.persona)
     const out = this.ledger.recordExchange({
-      origin,
-      method,
-      path,
+      // As the hop was sent: the ledger keeps an action nothing has declared yet (`undeclared2xxActions`).
+      ...(hop === undefined
+        ? { origin: identity.origin, ...spelledOperation(identity.operation.key) }
+        : hopSpellingOf(hop)),
       ...s,
       // No tapped hop, no attested universe: the answer stays a fact and is compared with none.
       universe: hop?.fork ?? { kind: 'unattested' },

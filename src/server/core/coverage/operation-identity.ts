@@ -69,6 +69,16 @@ export const takesSentDispatch = (named: OperationParts, sentDispatch: string): 
   named.dispatch === sentDispatch ||
   (isQueryVariant(named) && isWithin(named.dispatch, sentDispatch))
 
+/** The action query a REST request sent that the operation it was read as leaves out (`null`: none). */
+export function undeclaredActionOf(
+  { method, path }: OperationSpelling,
+  readAs: SurfaceOperation,
+): string | null {
+  const sent = surfaceOperationOf(method, path, 'concrete')
+  if (sent === null || !isQueryVariant(sent) || isScriptEntry(sent.template)) return null
+  return sent.dispatch === readAs.dispatch ? null : sent.dispatch
+}
+
 /**
  * The named templates holding a literal segment that reads as an id on the wire (`/rpc/getUserByIdV2`), by the key such a
  * request folds to. A request spelling one of them out names that template; any other keeps its folded `:id` key.
