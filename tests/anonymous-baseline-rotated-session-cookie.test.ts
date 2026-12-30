@@ -9,6 +9,7 @@ import { randomBytes } from 'node:crypto'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { after, describe, it } from 'node:test'
+import { UNIVERSAL_PROVE_ORACLE } from '../src/server/verify/coding-prove/kovo-run-grammar.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 
 const disposers: Array<() => Promise<void> | void> = []
@@ -85,6 +86,19 @@ describe('query_differential baseline on a rotating single-use anonymous session
     const { origin, hops } = await rotatingSessionApp(true)
     const res = await prove(origin)
     assert.equal(res.confirmed, true, JSON.stringify({ res, hops }))
+  })
+
+  it('a bare round whose arms do not set raw429 stays on the rotating jar too', async () => {
+    const { origin, hops } = await rotatingSessionApp(true)
+    const rt = await createSeamScanRuntime({ target: origin })
+    disposers.push(() => rt.dispose())
+    await rt.kernel.runProofScript({ oracle: UNIVERSAL_PROVE_ORACLE, script: SCRIPT })
+    const arms = hops.filter(h => h.id !== null)
+    assert.ok(arms.length >= 3, JSON.stringify(hops))
+    assert.ok(
+      arms.every(h => h.isLive),
+      JSON.stringify(hops),
+    )
   })
 
   it('rejects the parameterized twin', async () => {

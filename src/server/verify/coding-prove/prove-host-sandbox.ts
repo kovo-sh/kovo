@@ -65,6 +65,7 @@ import { frameProveHttpResponse } from './prove-web-response.ts'
 import {
   dispatchPersonaOf,
   exploreSendsAs,
+  nonceRecipientOf,
   sandboxPersonasOf,
   type ProveHostCore,
 } from './prove-host-core.ts'
@@ -96,7 +97,7 @@ import {
 
 const SHARED_SUBJECT_USAGE =
   "kovo.users.disposableUser as the revoked subject, then kovo.probe(fn, { params: { revocationKind: '<kind>' } })"
-import { rateLimitHopSessionOf, roundRetryAfterPolicyOf } from './prove-rate-limit-probe.ts'
+import { roundRetryAfterPolicyOf } from './prove-rate-limit-probe.ts'
 import { dispatchExchange } from './prove-host-dispatch.ts'
 import { runProveWebsocket } from './prove-ws-dispatch.ts'
 import { dispatchBurst, type ProveBurstArm } from './prove-burst.ts'
@@ -290,8 +291,7 @@ export function openRoundSandbox(
     notes,
     console: new ProveConsoleBuffer(t => scrubMintedSecretsFromBody(t, state), core.onCounter),
     session: plan.session,
-    personaSessionOf: persona =>
-      rateLimitHopSessionOf(plan.session, personaSessions.sessionOf(persona), persona),
+    personaSessionOf: personaSessions.sessionOf,
     caller: input.caller ?? RUN_SESSION_CALLER,
     bindings: newProveRoundBindings(input.args ?? {}),
     ...newRoundExecLedgers(),
@@ -484,6 +484,7 @@ export function openRoundSandbox(
   const userPages = roundUserPages({
     browser,
     custody: browserCustody,
+    recipientOf: persona => nonceRecipientOf(core, persona),
     mask: t => scrubMintedSecretsFromBody(t, state),
     // `owner.secret(...)` fill values resolve through the round's ONE placeholder registry (`user.loginAs`'s).
     secrets: handshake.secretCustody,

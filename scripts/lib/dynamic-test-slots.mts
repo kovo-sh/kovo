@@ -13,7 +13,7 @@
  * BUSY_EWMA_ALPHA) and holds the slot count inside a one-slot hysteresis band, so a decaying load1 spike on a now-idle
  * node can no longer pin a shard at the floor (399 shard logs: 2.0-2.9 concurrent tests on 13-19 slot plans), and a
  * free-core count straddling an integer never flaps. `load1` only seeds the first window (warm-up) and is the whole
- * signal where procfs is absent (non-Linux).
+ * signal where procfs is absent. macOS measures the same windows from `os.cpus()` (host-counters.mts).
  *
  * The lane (landing | speculative | advisory) changes CPU / I/O priority, never the slot count: the ONE
  * lane -> nice / ionice mapping is scripts/lib/gate-priority-lane.sh (landing nice 0, advisory nice 10 + idle I/O).
@@ -57,6 +57,8 @@ import { availableParallelism, cpus, homedir, loadavg } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { isShardChild } from './flake-ledger-sink.mts'
+import { hostSystem, macCpuTimes } from './host-counters.mts'
+import { assertNever } from './merge-infra-verdict.mts'
 import type { GatePriorityLane } from './gate-priority-lane.mts'
 import { readLivePidLockHolder } from './pid-claim.mts'
 import { procTreeTicks } from './proc-tree-cpu.mts'
@@ -155,6 +157,19 @@ export function readProcStatCpu(path = '/proc/stat'): CpuTimes | null {
     throw err
   }
   return parseProcStatCpu(text)
+}
+
+/** This host's cumulative CPU times: `/proc/stat` on Linux, `os.cpus()` on macOS. */
+function hostCpuTimes(): CpuTimes | null {
+  const system = hostSystem()
+  switch (system) {
+    case 'linux':
+      return readProcStatCpu()
+    case 'darwin':
+      return macCpuTimes()
+    default:
+      return assertNever(system)
+  }
 }
 
 /** One sample of a load probe. */
@@ -350,7 +365,7 @@ export function hostCpuProbe(env: NodeJS.ProcessEnv = process.env): CpuProbe {
   return {
     cores: () => availableParallelism(),
     cpuTimes: () => {
-      const node = readProcStatCpu()
+      const node = hostCpuTimes()
       return node && { ...node, outranked: outranked.ticks() + speculative() }
     },
     load1: () => loadavg()[0],
@@ -359,7 +374,7 @@ export function hostCpuProbe(env: NodeJS.ProcessEnv = process.env): CpuProbe {
   }
 }
 
-/** Where a reading's busyCores came from: a measured window, the pre-window load1 seed, or load1 without procfs. */
+/** Where a reading's busyCores came from: a measured window (`proc-stat`, also for `os.cpus()` on macOS), the pre-window load1 seed, or load1 without procfs. */
 export type BusySource = 'proc-stat' | 'load1-warmup' | 'load1-no-procfs'
 
 export interface LiveSlotReading extends DynamicTestSlotsPlan {
@@ -542,7 +557,7 @@ export interface SlotHost {
   readonly isSpeculativeGate: (pid: number) => boolean
 }
 const slotHost = (dir: string, env: NodeJS.ProcessEnv): SlotHost => ({
-  nodeTimes: () => readProcStatCpu(),
+  nodeTimes: hostCpuTimes,
   holders: () => slotHolders(dir),
   treeTicks: procTreeTicks,
   inOutrankedSlice,

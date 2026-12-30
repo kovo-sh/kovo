@@ -7,11 +7,13 @@
  * another. The VM snapshot path adds one event per captured template, per served clone, per clone that failed alone, and one when the
  * run falls back to cold Docker boots, each under its channel's own name.
  *
+ * Each freeze of an installed lab adds one event with how long the lab stood still.
+ *
  * Each reason an installed lab got no private copy is one `coverage.precondition_unmet` event: the coverage gaps of the
  * report repeat its words (`coverage-gaps.ts`).
  */
 import { subscribe, unsubscribe } from 'node:diagnostics_channel'
-import { LAB_COPIES_REFUSED } from '../runtime/lab/lab-fork-adapter-installed.ts'
+import { LAB_COPIES_FROZEN, LAB_COPIES_REFUSED } from '../runtime/lab/lab-fork-adapter-installed.ts'
 import {
   FORK_LAUNCH_SETTLED,
   type ForkLaunchSettled,
@@ -60,6 +62,11 @@ type VmCloneFailed = {
 /** The `precondition` of an event that says why the run got no private copy of its lab. */
 export const LAB_COPY_PRECONDITION = 'a private copy of the lab'
 type LabCopiesRefused = { readonly runId: string; readonly reason: string }
+type LabCopiesFrozen = {
+  readonly runId: string
+  readonly pausedMs: number
+  readonly copiedBytes: number
+}
 type SnapshotColdDockerOnly = { readonly runId: string; readonly detail: string }
 
 /** Record `runId`'s launches and VM snapshot steps until the answered function is called. */
@@ -116,6 +123,12 @@ export function recordRunForkLaunches(
         ...{ forkId, mode, backend, outcome, launchMs },
         phases: phases.map(({ phase, startMs, ms }) => ({ phase, startMs, ms })),
       }),
+    ),
+    record<LabCopiesFrozen>(
+      LAB_COPIES_FROZEN,
+      LAB_COPIES_FROZEN,
+      'Installed lab frozen for its private copies.',
+      ({ pausedMs, copiedBytes }) => ({ pausedMs, copiedBytes }),
     ),
     record<OpaqueS0Frozen>(
       OPAQUE_S0_FROZEN,

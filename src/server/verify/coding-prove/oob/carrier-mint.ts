@@ -18,6 +18,7 @@ import { toReadbackJsonUrl } from '../../../boundary/transport/canary-broker-lis
 import type { ReadbackReplyBody } from '../../../boundary/transport/canary-broker-types.ts'
 import type { OobAddressClassAttestation } from '../../../kernel/support/oob-custody-trigger.ts'
 import { assertNever } from '../../../run-status.ts'
+import { sinkNoncePlaneMayCarry } from '../../../core/http/sink-nonce-plane.ts'
 import { extractHandles, replaceHandlesRaw } from '../prove-handle-subst.ts'
 import type {
   InternalSentinelPort,
@@ -334,6 +335,11 @@ function declaredReplyOf(
     const kinds = [...new Set(secret.map(h => mints.get(h)!.kind))].join(', ')
     return refuse(`may embed only oobCanary handles, got a ${kinds} handle`)
   }
+  // The broker serves this body to the target outside the round's exchanges, so a nonce in it would name no sender.
+  const carriesNonce = [...mints.values()].some(
+    m => m.kind === 'browserExecNonce' && sinkNoncePlaneMayCarry(text, m.plaintext),
+  )
+  if (carriesNonce) return refuse('may not carry a browserExecNonce, in any encoding')
   const latin1Mints = new Map(
     [...mints]
       .filter(([, m]) => m.kind === REPLY_INTERPOLATED_KIND)

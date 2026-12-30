@@ -14,7 +14,7 @@ import { overflowHalveWindow, providerOptionsFor, resolveProviderRuntimePolicy }
 import { redact } from '../redact.ts'
 import { recordProfileFailure, recordProfileSuccess, type ResolvedModelProfile } from '../runtime/llm/model-settings.ts'
 import { BudgetExceededError, classifyProviderFailure, LlmCallOverBudgetError, ProviderFailureError } from '../runtime/llm/provider.ts'
-import { createTelemetryEmitter, noProviderTestSeams } from '../runtime/llm/provider-core-options.ts'
+import { createTelemetryEmitter, type LlmPermitGrant, noProviderTestSeams } from '../runtime/llm/provider-core-options.ts'
 import { buildProviderModel, openProfileStream, type OpenProfileStream, pricesRoseSince } from '../runtime/llm/provider-core-stream.ts'
 import { recordAttemptFailure, settleFailedAttempt, settleServedAttempt } from '../runtime/llm/provider-attempt-settlement.ts'
 import { toolChoiceOptionOf } from '../runtime/llm/provider-wire-capabilities.ts'
@@ -30,6 +30,8 @@ import { attachTurnStopReason, turnStopReasonOf } from './turn-stop-reason.ts'
 import type { ContextMessage, Option7TurnDriver, Option7TurnRequest } from './engine-contracts.ts'
 import type { InvestigatorAction } from './tools/index.ts'
 import type { ProviderCircuitFailureKind } from '../runtime/llm/provider-circuit.ts'
+import { llmConcurrencyGovernorFor } from '../runtime/llm/llm-concurrency-governor.ts'
+import { isGovernorSaturated } from '../runtime/llm/provider-circuit-spillover.ts'
 import { runProviderCircuit } from './run-provider-circuit.ts'
 import { RunLimitError } from './run-limit-error.ts'
 import {
@@ -152,7 +154,13 @@ async function runCandidateAttempt(
       turnController.abort(new ProviderFailureError('The v9 model turn timed out.', { kind: 'stall', emitted: false, retryable: true, hard: false, profileId: candidate.id }))
     }, 'unref')
   }
-  const onPermitGranted = () => {
+  const onPermitGranted = (grant: LlmPermitGrant) => {
+    try {
+      deps.storage.event(deps.run.id, 'llm.permit_acquired', `${candidate.name} granted a permit after ${grant.permitWaitMs}ms.`, {
+        // The store redacts `sessionId`: the asset and branch name the conversation in the persisted row.
+        assetId: req.asset.assetId, branchId: req.branchId, turn: req.turn, profileId: candidate.id, ...grant, sessionId: sessionKey,
+      })
+    } catch { /* telemetry is additive */ }
     if (attempt.permitAtMs !== null) return // a same-call transport re-send keeps the first grant's guard
     attempt.permitAtMs = deps.runtime.monotonicNow()
     armHardGuard(attempt.permitAtMs, timeouts.totalTimeoutMs)
@@ -318,6 +326,11 @@ export function createV9TurnDriver(input: V9TurnDriverDeps): Option7TurnDriver {
   }
   /** A failover target is routable while its shared circuit is not cooling and it is outside its hard cooldown. */
   const isRoutable = (profileId: string): boolean => circuitRouter.getProviderState(profileId) !== 'OPEN' && !hardFailed.excludes(profileId)
+  /** One more call would queue: calls routed but not at the semaphore yet count, so a burst opened together still spreads. */
+  const isSaturated = (profileId: string): boolean => {
+    const unasked = [...(inFlight.get(profileId) ?? [])].filter(a => a.permitAtMs === null).length
+    return isGovernorSaturated(llmConcurrencyGovernorFor(profileId, deps.runtime).snapshot(), unasked)
+  }
   let lastAllCoolingEventMs: number | null = null // `monotonicNow()` may start at 0: never a zero sentinel
   const noteAllCooling = (req: Option7TurnRequest, profileIds: readonly string[]): void => {
     const now = deps.runtime.monotonicNow()
@@ -380,7 +393,7 @@ export function createV9TurnDriver(input: V9TurnDriverDeps): Option7TurnDriver {
     // Turn boundary: the only place a slow / aged fallback pin is released (`v9.option7.provider_failback_released`);
     // mid-turn re-routes below pass no session, so the KV prefix never moves inside a turn.
     const { ordered, allOpenFallback, failbackDemoted, failbackReleased } = circuitRouter.orderCandidates(
-      hardFailed.route(deps.pool), oneShotPlanner ? undefined : { sessionId: sessionKey },
+      hardFailed.route(deps.pool), oneShotPlanner ? undefined : { sessionId: sessionKey }, isSaturated,
     )
     noteFailbackDemotedLead(failback, req, failbackDemoted)
     noteFailbackPinReleased(failback, req, failbackReleased)
@@ -407,7 +420,7 @@ export function createV9TurnDriver(input: V9TurnDriverDeps): Option7TurnDriver {
         // Re-route the remaining hops through the shared run circuit: a sibling may have cooled one of them
         // while this turn's previous hop was in flight. All-cooling keeps ONE earliest-expiry hop (fail-available).
         const remaining = plan.slice(i)
-        const rerouted = circuitRouter.orderCandidates(remaining)
+        const rerouted = circuitRouter.orderCandidates(remaining, undefined, isSaturated)
         const next = rerouted.allOpenFallback ? rerouted.ordered.slice(0, 1) : rerouted.ordered
         const skipped = remaining.filter(c => !next.includes(c))
         if (skipped.length > 0) {

@@ -21,6 +21,8 @@ export const LLM_COUNTERS = {
   reasoningTokens: 'llm.reasoning_tokens',
   http429: 'llm.http_429',
   retryWaitMs: 'llm.retry_wait_ms',
+  /** Ms attempts queued for a permit of their profile's local concurrency governor. */
+  permitWaitMs: 'llm.permit_wait_ms',
   retries: 'llm.retries',
   profileFailovers: 'llm.profile_failovers',
   refusals: 'llm.refusals',

@@ -1,0 +1,155 @@
+/**
+ * The macOS side of every host counter a pool test shard reads (processes, CPU, memory, load, folders in use). Linux
+ * reads `/proc` where it always did; a reader asks `hostSystem()` once and takes one of the two. An unknown system, a
+ * command that fails and a value that does not parse are errors that name themselves, never a zero or a guess.
+ *
+ * Three forms, because the readers run in three places:
+ *   - TypeScript (`macCpuTimes`, `readMacProcessTable`): the test runner on the Mac;
+ *   - POSIX sh (`MAC_PROBE_READ_SH`, `MAC_PROBE_PS_SH`): the ssh probe, on a Mac with no checkout needed;
+ *   - CommonJS text (`MAC_PROCS_JS`): the clean-up scripts that ship to the node as `node -e`.
+ * The system folders are appended to PATH: `sysctl` and `lsof` live in /usr/sbin, which an ssh command may lack.
+ */
+import { execFileSync } from 'node:child_process'
+import { cpus } from 'node:os'
+
+export type HostSystem = 'linux' | 'darwin'
+
+/** The system whose counters to read; any other one throws. */
+export function hostSystem(platform: string = process.platform): HostSystem {
+  if (platform === 'linux' || platform === 'darwin') return platform
+  throw new Error(`unsupported_system_${platform}: host counters are known on linux and darwin`)
+}
+
+const MAC_SYSTEM_PATH = '/usr/sbin:/usr/bin:/sbin:/bin'
+/** Clock ticks a second in every CPU time here: what Linux `/proc` counts in (USER_HZ). */
+const TICKS_PER_SEC = 100
+
+/** Cumulative CPU ticks of all cores from `os.cpus()` (ms per core and state); macOS has no iowait or steal. */
+export function macCpuTimes(cores: ReturnType<typeof cpus> = cpus()): {
+  busy: number
+  total: number
+} {
+  let busy = 0
+  let idle = 0
+  for (const { times: t } of cores) {
+    busy += t.user + t.nice + t.sys + t.irq
+    idle += t.idle
+  }
+  const total = busy + idle
+  if (!Number.isFinite(total) || total <= 0)
+    throw new Error(`os.cpus() holds no CPU times (${cores.length} cores)`)
+  const ticks = (ms: number) => (ms * TICKS_PER_SEC) / 1000
+  return { busy: ticks(busy), total: ticks(total) }
+}
+
+export interface MacProcess {
+  readonly ppid: number
+  readonly pgrp: number
+  /** CPU of the process itself. macOS keeps no time of ended children here (Linux `cutime`). */
+  readonly ticks: number
+}
+
+/** `ps` TIME: `[[dd-]hh:]mm:ss[.cc]`; macOS lets the minutes run past 59 (`123:45.67`). */
+const PS_TIME_RE = /^(?:(?:(\d+)-)?(\d+):)?(\d+):(\d\d)(?:\.(\d\d))?$/
+const PS_ROW_RE = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s*$/
+
+/** Every process from one `ps -axo pid,ppid,pgid,time`. */
+export function readMacProcessTable(): Map<number, MacProcess> {
+  const text = execFileSync('ps', ['-axo', 'pid,ppid,pgid,time'], {
+    encoding: 'utf8',
+    env: { ...process.env, LC_ALL: 'C', PATH: `${process.env.PATH ?? ''}:${MAC_SYSTEM_PATH}` },
+    maxBuffer: Infinity,
+  })
+  const [header = '', ...rows] = text.trimEnd().split('\n')
+  if (!/^\s*PID\s+PPID\s+PGID\s+TIME\s*$/.test(header))
+    throw new Error(`unexpected ps header: ${JSON.stringify(header)}`)
+  const procs = new Map<number, MacProcess>()
+  for (const row of rows) {
+    const m = PS_ROW_RE.exec(row)
+    const t = m && PS_TIME_RE.exec(m[4]!)
+    if (!m || !t) throw new Error(`unparseable ps row: ${JSON.stringify(row)}`)
+    const [days, hours, minutes, seconds, hundredths] = t.slice(1).map(v => Number(v ?? 0))
+    const sec = ((days! * 24 + hours!) * 60 + minutes!) * 60 + seconds!
+    const ticks = sec * TICKS_PER_SEC + hundredths!
+    procs.set(Number(m[1]), { ppid: Number(m[2]), pgrp: Number(m[3]), ticks })
+  }
+  if (!procs.has(process.pid)) throw new Error('ps did not list this process')
+  return procs
+}
+
+/** `vm_stat` -> KB that can be had without swapping: free, inactive, speculative and purgeable pages. */
+const VM_STAT_AWK = [
+  '/page size of [0-9]+ bytes/{for(i=1;i<NF;i++)if($i=="of")z=$(i+1)}',
+  '/^Pages (free|inactive|speculative|purgeable):/{v=$NF;sub(/[.]$/,"",v);if(v!~/^[0-9]+$/)bad=1;s+=v;k++}',
+  'END{if(bad||k!=4||z+0<=0)exit 1;printf "%.0f\\n",s*z/1024}',
+].join(' ')
+
+/** `ps` rows with `etime` (`[[dd-]hh:]mm:ss`) rewritten to seconds. Zombies have no age and count nowhere: left out. */
+const PS_ETIME_AWK = [
+  '$4~/^Z/{next}',
+  '{c=$5;d=0;if(split(c,q,"-")==2){d=q[1];c=q[2]}m=split(c,q,":");',
+  'if($1$2$3!~/^[0-9]+$/||d!~/^[0-9]+$/||c!~/^[0-9]+(:[0-9][0-9])+$/||m>3){bad=1;exit}',
+  's=0;for(i=1;i<=m;i++)s=s*60+q[i];$5=s+d*86400;print;k++}',
+  'END{if(bad||!k)exit 1}',
+].join(' ')
+
+/** Sets `l1 l5 n t a` like the Linux probe; needs the probe's `fault <reason>` function, which ends the script. */
+export const MAC_PROBE_READ_SH = [
+  `PATH="$PATH:${MAC_SYSTEM_PATH}"; LC_ALL=C; export PATH LC_ALL`,
+  'num() { case "$2" in ""|.|*[!0-9.]*|*.*.*) fault "mac_$1";; esac; }',
+  'set -- $(sysctl -n vm.loadavg 2>/dev/null); l1=${2:-}; l5=${3:-}; num loadavg "$l1"; num loadavg "$l5"',
+  'n=$(sysctl -n hw.ncpu 2>/dev/null); num ncpu "$n"',
+  't=$(sysctl -n hw.memsize 2>/dev/null); num memsize "$t"; t=$((t / 1024))',
+  `a=$(vm_stat 2>/dev/null | awk '${VM_STAT_AWK}') || fault mac_vm_stat; num vm_stat "$a"`,
+  '[ "$a" -le "$t" ] || fault mac_vm_stat',
+].join('; ')
+
+/** Sets `ps_tree` (`pid ppid pgid stat age args`) and `ps_groups` (`pgid stat age args`), ages in seconds. */
+export const MAC_PROBE_PS_SH = [
+  'ps_tree=$(ps -ax -o pid= -o ppid= -o pgid= -o stat= -o etime= -o args= 2>/dev/null) || fault ps_failed',
+  `ps_tree=$(printf '%s\\n' "$ps_tree" | awk '${PS_ETIME_AWK}') || fault ps_unreadable`,
+  `ps_groups=$(printf '%s\\n' "$ps_tree" | awk '{sub(/^[0-9]+ [0-9]+ /,"");print}')`,
+].join('; ')
+
+/**
+ * CommonJS helpers for a script that runs on a Mac without a checkout:
+ *   - `macRead(bin, args, okCodes)`: stdout, or a throw;
+ *   - `macProcs()`: pid -> `{ pgid, uid, stat, start }`;
+ *   - `macCwds()`: pid -> working folder, of this user's processes. lsof exits 1 when it could not read some of them,
+ *     so a pid may be missing; an answer without this very process is no answer and throws.
+ */
+export const MAC_PROCS_JS = String.raw`
+const macEnv = { ...process.env, LC_ALL: 'C', PATH: (process.env.PATH || '') + ':${MAC_SYSTEM_PATH}' };
+function macRead(bin, args, okCodes) {
+  const r = require('node:child_process').spawnSync(bin, args, { encoding: 'utf8', env: macEnv, cwd: '/', maxBuffer: Infinity });
+  if (r.error || !okCodes.includes(r.status))
+    throw new Error('macOS ' + bin + ' failed (' + (r.error ? r.error.code : 'exit ' + r.status) + '): ' + String(r.stderr || '').trim());
+  return r.stdout;
+}
+function macProcs() {
+  const procs = new Map();
+  const cols = ['pid', 'pgid', 'uid', 'stat', 'lstart'].flatMap((c) => ['-o', c + '=']);
+  for (const line of macRead('ps', ['-ax', ...cols], [0]).split('\n')) {
+    if (!line.trim()) continue;
+    const m = /^\s*(\d+)\s+(\d+)\s+(-?\d+)\s+(\S+)\s+(\S.*\S)\s*$/.exec(line);
+    if (!m) throw new Error('unparseable ps row: ' + JSON.stringify(line));
+    procs.set(Number(m[1]), { pgid: Number(m[2]), uid: Number(m[3]), stat: m[4], start: m[5] });
+  }
+  if (!procs.has(process.pid)) throw new Error('ps did not list this process');
+  return procs;
+}
+function macCwds() {
+  const cwds = new Map();
+  let pid = null;
+  const args = ['-n', '-P', '-w', '-a', '-u', String(process.getuid()), '-d', 'cwd', '-F', 'pn'];
+  for (const line of macRead('lsof', args, [0, 1]).split('\n')) {
+    if (/^p\d+$/.test(line)) pid = Number(line.slice(1));
+    else if (line[0] === 'n' && pid !== null) {
+      // lsof prints an unprintable byte as an escape: such a path is not the real one, so the folder stays unknown.
+      if (line[1] === '/' && !line.includes('\\')) cwds.set(pid, line.slice(1));
+    } else if (line !== '' && line !== 'fcwd') throw new Error('unparseable lsof line: ' + JSON.stringify(line));
+  }
+  if (!cwds.has(process.pid)) throw new Error('lsof did not list this process: its answer cannot be trusted');
+  return cwds;
+}
+`

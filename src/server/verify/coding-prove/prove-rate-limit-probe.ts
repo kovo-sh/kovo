@@ -16,14 +16,16 @@
  * response would hand every arm a new one, so in a round that declares `xff_ratelimit_bypass`
  * ({@link withRateLimitRoundOracle}) an anonymous hop inside a `kovo.control` of an XFF arm slot rides the round's frozen
  * jar ({@link withRateLimitControlSlot}, {@link rateLimitHopSessionOf}): a snapshot of the round jar, taken on the first
- * such hop, that absorbs no response cookie. Other oracles share slot names such as `baseline`; their rounds keep the
- * normal jar, which absorbs every `Set-Cookie`.
+ * such hop, that absorbs no response cookie. A bare universal round declares no oracle, so there only an arm request that
+ * sets `raw429: true` rides the frozen jar. Other oracles share slot names such as `baseline`; their declared rounds, and
+ * a universal round's arms without `raw429`, keep the normal jar, which absorbs every `Set-Cookie`.
  */
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { roundReadbackJarSessionKey } from '../../broker-session-isolation.ts'
 import { isUnauthenticatedPersonaId } from '../../core/auth/unauthenticated-persona.ts'
 import type { RuntimeHttpRequest } from '../../core/ports/kovo-scan-runtime.ts'
 import { assertNever } from '../../run-status.ts'
+import { isUniversalProveOracle } from './kovo-run-grammar.ts'
 import { APP_STATED_LIMITS_ORACLE } from './prove-app-stated-limits-route.ts'
 import { modeRoles } from './prove-explicit-binding-keys.ts'
 import {
@@ -74,37 +76,61 @@ const XFF_ARM_SLOTS: ReadonlySet<string> = new Set(
   oracleModeContractsOf(XFF_RATELIMIT_ORACLE, undefined).flatMap(modeRoles),
 )
 
-/** Whether the running round declares `xff_ratelimit_bypass`, the one route whose arms share a frozen jar. */
-const xffRound = new AsyncLocalStorage<boolean>()
+/**
+ * Which anonymous hops of an XFF arm slot ride the frozen jar: `every_hop` when the round declares `xff_ratelimit_bypass`;
+ * `raw_429_hops` in a bare universal round, where only the hop's own `raw429` says that the arm measures a limiter;
+ * `none` under any other oracle.
+ */
+type AnonArmFreeze = 'every_hop' | 'raw_429_hops' | 'none'
 
-/** Run one whole proof round under its declared `oracle` (`undefined`: none declared, so no arm is ever frozen). */
-export const withRateLimitRoundOracle = <T>(
-  oracle: string | undefined,
-  run: () => Promise<T>,
-): Promise<T> =>
-  xffRound.run(oracle !== undefined && canonicalRouteOf(oracle) === XFF_RATELIMIT_ORACLE, run)
+const armFreezeOf = (oracle: string): AnonArmFreeze => {
+  if (isUniversalProveOracle(oracle)) return 'raw_429_hops'
+  return canonicalRouteOf(oracle) === XFF_RATELIMIT_ORACLE ? 'every_hop' : 'none'
+}
 
-/** Whether the running control is an XFF arm, whose anonymous hops ride the round's frozen jar. */
-const pinnedAnonArmJar = new AsyncLocalStorage<boolean>()
+/** The running round's freeze. */
+const roundArmFreeze = new AsyncLocalStorage<AnonArmFreeze>()
 
-/** Run the control filling `slot` (`null`: the unnamed one); an XFF round's arm slot pins its anonymous hops' jar. */
+/** Run one whole proof round under its `oracle` (a declared one, or the universal id of a bare `--prove`). */
+export const withRateLimitRoundOracle = <T>(oracle: string, run: () => Promise<T>): Promise<T> =>
+  roundArmFreeze.run(armFreezeOf(oracle), run)
+
+/** The running control's freeze: its round's inside an XFF arm slot, unset elsewhere. */
+const controlArmFreeze = new AsyncLocalStorage<AnonArmFreeze>()
+
+/** Run the control filling `slot` (`null`: the unnamed one); an XFF arm slot applies its round's freeze. */
 export const withRateLimitControlSlot = <T>(
   slot: string | null,
   run: () => Promise<T>,
 ): Promise<T> =>
-  xffRound.getStore() === true && slot !== null && XFF_ARM_SLOTS.has(slot)
-    ? pinnedAnonArmJar.run(true, run)
+  slot !== null && XFF_ARM_SLOTS.has(slot)
+    ? controlArmFreeze.run(roundArmFreeze.getStore() ?? 'none', run)
     : run()
 
-/** The session `persona`'s hop rides: the frozen jar of `roundSession` for a pinned anonymous arm, else `resolvedSession`. */
+/** Whether the running control freezes the anonymous jar of a hop sending `rawReq`. */
+function isFrozenArmHop(rawReq: PacedHop['rawReq']): boolean {
+  const freeze = controlArmFreeze.getStore() ?? 'none'
+  switch (freeze) {
+    case 'every_hop':
+      return true
+    case 'raw_429_hops':
+      return rawReq.raw429 === true
+    case 'none':
+      return false
+    default:
+      return assertNever(freeze)
+  }
+}
+
+/** The session `persona`'s hop rides: the round's frozen jar for a frozen anonymous arm, else the persona's own. */
 export const rateLimitHopSessionOf = (
-  roundSession: string,
-  resolvedSession: string,
+  state: Pick<RoundState, 'session' | 'personaSessionOf'>,
   persona: string,
+  rawReq: PacedHop['rawReq'],
 ): string =>
-  pinnedAnonArmJar.getStore() === true && isUnauthenticatedPersonaId(persona)
-    ? roundReadbackJarSessionKey(roundSession)
-    : resolvedSession
+  isUnauthenticatedPersonaId(persona) && isFrozenArmHop(rawReq)
+    ? roundReadbackJarSessionKey(state.session)
+    : state.personaSessionOf(persona)
 
 /** What {@link hopRetryAfterPolicyOf} reads of the hop. */
 interface PacedHop {

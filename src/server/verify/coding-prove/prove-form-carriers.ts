@@ -283,7 +283,7 @@ export function browserInputFilesOf(
       fail(`${at}[${j}] needs string name, mimeType and content for setInputFiles`)
     if (encoding !== 'utf8' && encoding !== 'base64')
       fail(`${at}[${j}].encoding must be 'utf8' or 'base64' for setInputFiles`)
-    const text = encoding === 'utf8' ? resolveText(content) : content
-    return { name: resolveText(name), mimeType, content: text, encoding }
+    // Base64 holds no handle to swap; it still passes the resolver, which records a sink nonce its bytes carry.
+    return { name: resolveText(name), mimeType, content: resolveText(content), encoding }
   })
 }

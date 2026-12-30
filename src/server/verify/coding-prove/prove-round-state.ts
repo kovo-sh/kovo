@@ -55,7 +55,7 @@ import type { ProveOobMint } from './prove-host-ports.ts'
 import type { WebauthnMintRecord } from './prove-webauthn-mint.ts'
 import { foldStatus, outcomeIsOk } from '../../protocol/wire-outcome.ts'
 import { machineCode } from './settlement-result.ts'
-import { wireSwapMint } from './prove-handle-subst.ts'
+import { type NonceEgressLedger, wireSwapMint } from './prove-handle-subst.ts'
 import type { ProveConsoleBuffer } from './prove-console.ts'
 import type { ProveRoundClock } from './prove-realm-microtasks.ts'
 import { newRoundOrderClock, type RoundOrderClock } from './prove-host-order.ts'
@@ -177,11 +177,15 @@ export interface BrowserAttestedCallback {
 export interface BrowserAttestationRecord {
   readonly navigationId: string
   /**
-   * Every (handle-resolved) URL the navigation drove, in order: the start URL, each `navigate` step's URL, then the
-   * page's final URL (fragments included; ALWAYS the last entry past the start, page-reported so page script can
-   * rewrite it, hence never delivery evidence for `carriesNonceOf`). The executing page is the one current at attestation time.
+   * Every (handle-resolved) URL the navigation loaded, in order, fragments included: the start URL the host drove, then
+   * each document Chromium committed. All of them are delivery evidence for `carriesNonceOf`.
    */
-  readonly navigatedUrls: readonly [string, ...string[]]
+  readonly committedUrls: readonly [string, ...string[]]
+  /**
+   * The page's own current URL when an isolated visit ended. Page script can rewrite it, so it is never delivery evidence.
+   * `null` for a live page, whose committed URLs already name every document.
+   */
+  readonly finalPageUrl: string | null
   /** `visit` = one navigation with no driven steps (start URL + page-reported final URL); `session` = stepped. */
   readonly entry: 'visit' | 'session'
   /** Host-observed: the armed nonce plaintext sat in live rendered markup (a tag / raw-text element), not escaped text. */
@@ -224,6 +228,12 @@ export interface BrowserAttestationRecord {
   /** `exchanges.length` when the navigation started: only these exchanges completed before it. */
   readonly priorExchangeCount: number
 }
+
+/** The URLs that name the pages a navigation showed: what it committed, then what the page itself reported last. */
+export const navigatedUrlsOf = (
+  rec: Pick<BrowserAttestationRecord, 'committedUrls' | 'finalPageUrl'>,
+): readonly [string, ...string[]] =>
+  rec.finalPageUrl === null ? rec.committedUrls : [...rec.committedUrls, rec.finalPageUrl]
 
 /** A round-owned websocket closed deterministically when the round is disposed. */
 export interface RoundSocketHandle {
@@ -316,6 +326,8 @@ export interface RoundState {
   readonly browserAttestations: BrowserAttestationRecord[]
   /** Host-minted `browser_exec` sink nonces of the round. */
   readonly browserExecNonces: BrowserExecNonceMintRecord[]
+  /** Every hand-over of those nonces, recorded before the text left the host. */
+  readonly nonceEgress: NonceEgressLedger
   /** Host-minted inline webhook keys of the round (each key is its own handle: the script signs with it). */
   readonly webhookKeys: HostMintedWebhookKey[]
   /** Passkeys of the round (never in `mints`: a host control that blanks mints keeps the credential it replays). */
@@ -484,6 +496,7 @@ export const newRoundExecLedgers = (): Pick<
   | 'wsLedger'
   | 'browserAttestations'
   | 'browserExecNonces'
+  | 'nonceEgress'
   | 'webhookKeys'
   | 'webauthnMints'
   | 'deltaMints'
@@ -508,6 +521,7 @@ export const newRoundExecLedgers = (): Pick<
   wsLedger: { ordinal: 0, inputs: new Map() },
   browserAttestations: [],
   browserExecNonces: [],
+  nonceEgress: { releases: [], breaches: [] },
   webhookKeys: [],
   webauthnMints: [],
   deltaMints: new Map(),

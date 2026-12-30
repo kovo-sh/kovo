@@ -33,15 +33,21 @@
  * the address as a correlation: the host substituted it into that request) and a `value_binding` edge to the consumer.
  * The decoy-first ablation still gates every edge; a receipt past the kernel hop bound refuses before the kernel.
  */
-import { createHash } from 'node:crypto'
+import { assertNever } from '../../../shared/run-status.ts'
 import { canonicalPersonaId } from '../../core/auth/unauthenticated-persona.ts'
-import type { LabPhysicalSensorRecord } from '../../core/ports/kernel-host-ports.ts'
 import { sha256Hex } from '../../composite-receipt.ts'
 import type { CausalEdgeBinding, HopReceipt } from '../../core/receipts/receipt-schemas.ts'
-import type { HostExchangeOrderStamp, HostOobCallbackFact } from '../../host-fact-log.ts'
-import { hostInstantOf, strictlyBeforeByHostOrder } from '../../kernel/support/host-order.ts'
+import type { HostOobCallbackFact } from '../../host-fact-log.ts'
 import { asJson, repeatsJsonKey } from '../../kernel/support/json-leaves.ts'
 import { getJsonAtPath } from '../../protocol/json-path-helpers.ts'
+import {
+  deliveryAddressOf,
+  deliveryIdOf,
+  sealedDigestOf,
+  sendWindowRefusalOf,
+  type DeliveryRecord,
+  type SendOrderPorts,
+} from '../policy-corroboration/delivery-attribution.ts'
 import { parseProveJsonPath } from './oracle-spec-registry.ts'
 import type {
   BuildableChainEdge,
@@ -50,24 +56,17 @@ import type {
   PlaneDeliverySource,
 } from './prove-chain-types.ts'
 import { chainAblationActorOf } from './prove-chain-ablation.ts'
-import { evidenceFactLog, type ProvePlaneCapturePort } from './prove-host-ports.ts'
+import type { ProvePlaneCapturePort } from './prove-host-ports.ts'
 import { personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
-import {
-  roundHostNsSpan,
-  roundHostOrder,
-  type HostOrderFields,
-  type RoundHostNsSpan,
-} from './prove-host-order.ts'
 import { declaredPersonaPrivilege } from './prove-persona-privilege.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundChainState, RoundState } from './prove-round-state.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
+import { sendOrderPortsOf } from './prove-send-order-ports.ts'
 import { sensorReachesClone } from './prove-sensor-clone-reach.ts'
 
 // kovo-cap: physical:COMPOSITE_RECEIPT_HOPS — the kernel composite receipt schema bound (`hops .max(8)`).
 const COMPOSITE_HOP_CEILING = 8
-
-const SINK_PREFIX = '/sink/'
 
 export const KOVO_BIND_FROM_HOP_USAGE =
   "kovo.bindFromHop(hopResponse, '/token' | 'data.id', { from?: 'body' | 'location' | 'smtp' | 'webhook' }) -> " +
@@ -119,16 +118,10 @@ export function bindRequestOf(raw: unknown): BindRequest {
 }
 
 /** Host ports of a cross-plane bind (built once per round from the run-scoped core). */
-export interface ChainPlaneBindPorts {
+export interface ChainPlaneBindPorts extends SendOrderPorts {
   /** The round now relies on `sensor`: one that reaches no template clone raises what the round needs of its fork. */
   readonly relyOn: (sensor: DeliveryRecord['kind']) => void
   readonly captures: ProvePlaneCapturePort
-  /** The run fact log's process host-order stamp of a recorded exchange (`undefined`: no fact log / unrecorded). */
-  readonly orderStampOf: (exchangeId: string) => HostExchangeOrderStamp | undefined
-  /** The round's own send / done host order of a recorded exchange (`null` stamps: not dispatched by this round). */
-  readonly roundOrderOf: (exchangeId: string) => HostOrderFields
-  /** The round's own process-clock send / done instants of a recorded exchange (`null`: not stamped by this round). */
-  readonly roundNsOf: (exchangeId: string) => RoundHostNsSpan | null
   /** Whether `persona` is a declared anonymous / low persona (never privileged or undeclared). */
   readonly nonPrivileged: (persona: string) => boolean
 }
@@ -139,9 +132,7 @@ export function chainPlaneBindPortsOf(core: ProveHostCore, state: RoundState): C
       if (!sensorReachesClone(sensor)) state.fork.boot = 'independent_only'
     },
     captures: core.planeCaptures,
-    orderStampOf: id => evidenceFactLog(core.evidence)?.getExchangeOrderStamp(id),
-    roundOrderOf: id => roundHostOrder(state, id),
-    roundNsOf: id => roundHostNsSpan(state, id),
+    ...sendOrderPortsOf(core, state),
     nonPrivileged: persona => {
       const privilege = declaredPersonaPrivilege(personaInfoOf(core, persona))
       return privilege === 'anon' || privilege === 'low'
@@ -157,13 +148,6 @@ interface DeliveryDocument {
   /** SMTP only: the inbox's decoded MIME links (document order). */
   readonly links: (() => readonly string[]) | null
 }
-
-type DeliveryRecord = Extract<
-  LabPhysicalSensorRecord,
-  { readonly kind: 'smtp_delivery' | 'webhook_delivery' }
->
-
-const sha256HexOfBytes = (bytes: Buffer): string => createHash('sha256').update(bytes).digest('hex')
 
 /** Group header pairs by lower-cased name (a repeated header keeps every value: never one scalar). */
 function headerMapOf(pairs: Iterable<readonly [string, string]>): Map<string, string[]> {
@@ -296,54 +280,6 @@ function actorAddressesOf(
   )
 }
 
-/** A stamp on the process host-order clock of one epoch (`null`: no such stamp, fails closed). */
-const processNsOf = (stamp: HostExchangeOrderStamp | undefined, epoch: string): bigint | null =>
-  stamp?.kind === 'stamped' && stamp.stamp.orderEpochId === epoch
-    ? BigInt(stamp.stamp.monotonicNs)
-    : null
-
-/** `a` strictly precedes `b` on the process host-order clock (exact bigint order; the span rule never inverts it). */
-const processBefore = (a: bigint, b: bigint): boolean =>
-  strictlyBeforeByHostOrder(
-    { span: hostInstantOf(Number(a)) },
-    { span: hostInstantOf(Number(b)) },
-    () => a < b,
-  )
-
-/**
- * An exchange's send floor on the process clock: the latest stamp of a round exchange that completed (round `done`)
- * before it was sent (round `sent`); `null` when none did, `'unordered'` when its own or such an exchange's stamp is
- * missing (fail closed).
- */
-function sendFloorOf(
-  state: PlaneCustodyState,
-  exchangeId: string,
-  epoch: string,
-  ports: ChainPlaneBindPorts,
-): bigint | null | 'unordered' {
-  const { sentOrder } = ports.roundOrderOf(exchangeId)
-  if (sentOrder === null) return 'unordered'
-  let floor: bigint | null = null
-  for (const ex of state.exchanges) {
-    const { doneOrder } = ports.roundOrderOf(ex.exchangeId)
-    if (doneOrder === null || doneOrder >= sentOrder) continue
-    const ns = processNsOf(ports.orderStampOf(ex.exchangeId), epoch)
-    if (ns === null) return 'unordered'
-    if (floor === null || ns > floor) floor = ns
-  }
-  return floor
-}
-
-/** The producer's round send instant on the process clock of `epoch` (`null`: unstamped, or another epoch). */
-function producerSendNsOf(
-  exchangeId: string,
-  epoch: string,
-  ports: Pick<ChainPlaneBindPorts, 'roundNsOf'>,
-): bigint | null {
-  const span = ports.roundNsOf(exchangeId)
-  return span === null || span.orderEpochId !== epoch ? null : BigInt(span.sentNs)
-}
-
 /**
  * Why a delivery at process instant `at` (epoch `epoch`) to `address` is NOT attributable to `producer` (`null`: it
  * is): see the module doc. Reads the round's exchanges as recorded so far (bind) or in full (settlement).
@@ -356,53 +292,37 @@ export function planeAttributionRefusalOf(
   ports: ChainPlaneBindPorts,
 ): string | null {
   if (state.chain.kind !== 'declared') return 'no proof chain is declared'
-  const epoch = delivery.orderEpochId
-  const at = BigInt(delivery.monotonicNs)
   const actor = actorAddressesOf(state, state.chain, producer, ports).get(address)
   if (actor === undefined)
     return `${address} is no host-minted actor address ${producer.exchangeId}'s request carried`
-  const floor = sendFloorOf(state, producer.exchangeId, epoch, ports)
-  if (floor === 'unordered' || processNsOf(ports.orderStampOf(producer.exchangeId), epoch) === null)
-    return `${producer.exchangeId} carries no process host-order send floor`
-  // The producer's own send instant on the same clock only RAISES its floor (a record before the send has another
-  // cause); the in-flight checks below keep the lower floor, so this never admits a delivery the floor refuses.
-  const sent = producerSendNsOf(producer.exchangeId, epoch, ports)
-  const producerFloor = sent !== null && (floor === null || sent > floor) ? sent : floor
-  if (producerFloor !== null && !processBefore(producerFloor, at))
-    return `the delivery landed before ${producer.exchangeId} was sent`
   const admitted = chainActorAdmission(state, state.chain, ports)
-  for (const ex of state.exchanges) {
-    if (ex.exchangeId === producer.exchangeId) continue
-    if (admitted(ex) && !ex.usedHandles.includes(actor.handle)) continue
-    const done = processNsOf(ports.orderStampOf(ex.exchangeId), epoch)
-    if (done !== null && floor !== null && !processBefore(floor, done)) continue
-    const other = sendFloorOf(state, ex.exchangeId, epoch, ports)
-    if (other === 'unordered' || other === null || processBefore(other, at)) {
-      const who = admitted(ex)
+  const contenders = state.exchanges.filter(
+    ex => !admitted(ex) || ex.usedHandles.includes(actor.handle),
+  )
+  const refused = sendWindowRefusalOf(
+    state.exchanges,
+    contenders,
+    producer.exchangeId,
+    delivery,
+    ports,
+  )
+  switch (refused?.kind) {
+    case undefined:
+      return null
+    case 'unordered':
+      return `${producer.exchangeId} carries no process host-order send floor`
+    case 'before_send':
+      return `the delivery landed before ${producer.exchangeId} was sent`
+    case 'may_overlap': {
+      const { hop } = refused
+      const who = admitted(hop)
         ? 'another carrier of the address'
-        : `non-chain-actor ${ex.actorPersona}`
-      return `${who} (${ex.exchangeId}) may have been in flight when the delivery landed`
+        : `non-chain-actor ${hop.actorPersona}`
+      return `${who} (${hop.exchangeId}) may have been in flight when the delivery landed`
     }
+    default:
+      return assertNever(refused, 'SendWindowRefusal')
   }
-  return null
-}
-
-/** The actor address a delivery is addressed to (`null`: some recipient / the sink path is not an actor address). */
-function deliveryAddressOf(
-  record: DeliveryRecord,
-  actor: ReadonlyMap<string, ActorAddress>,
-): string | null {
-  if (record.kind === 'smtp_delivery') {
-    const rcpts = record.rcptTo.map(r => r.trim().toLowerCase())
-    return rcpts.length > 0 && rcpts.every(r => actor.has(r)) ? rcpts[0]! : null
-  }
-  const pathname = record.path.split('?')[0] ?? ''
-  if (!pathname.startsWith(SINK_PREFIX)) return null
-  const segments = pathname
-    .slice(SINK_PREFIX.length)
-    .split('/')
-    .map(s => s.toLowerCase())
-  return segments.find(s => actor.has(s)) ?? null
 }
 
 /** A delivery's sealed bytes (digest-verified against its journal record) as a pointer document. */
@@ -431,7 +351,7 @@ function verifiedDocumentOf(
             { headers, contentType, body: bytes.toString('utf8'), links: null },
           ] as const
         })()
-  if (record.content.kind !== 'digest' || record.content.sha256 !== sha256HexOfBytes(bytes)) {
+  if (sealedDigestOf(record, bytes) === null) {
     throw refusal(
       'chain_plane_digest_mismatch',
       `${record.kind} #${record.hostOrder} bytes do not match its sealed sensor digest`,
@@ -485,13 +405,13 @@ export function readPlaneValue(
   }
   const answers: { readonly value: string; readonly source: PlaneDeliverySource }[] = []
   for (const record of captures.port.sensors.envelopeFor(kind).records) {
-    const address = deliveryAddressOf(record, actor)
+    const address = deliveryAddressOf(record, a => actor.has(a))
     if (address === null) continue
     if (planeAttributionRefusalOf(state, producer, address, record, ports) !== null) continue
     const where = `${plane} delivery #${record.hostOrder}`
     const value = deliveryLeafOf(verifiedDocumentOf(captures.port, record), segs, where)
     if (value.length === 0) continue
-    const deliveryId = `plane:${plane}:${record.orderEpochId}:${record.hostOrder}`
+    const deliveryId = deliveryIdOf(record)
     const source: PlaneDeliverySource = {
       kind: 'plane_delivery',
       plane,

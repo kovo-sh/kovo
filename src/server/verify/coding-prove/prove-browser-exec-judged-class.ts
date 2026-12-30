@@ -4,12 +4,22 @@
  * inert-mint gate, so both always agree on whether a round is judged stored or reflected.
  */
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
+import { sinkNoncePlaneMayCarry } from '../../core/http/sink-nonce-plane.ts'
+import { assertNever } from '../../run-status.ts'
+import { ANONYMOUS_PERSONA } from './persona-aliases.ts'
+import { browserPrincipalOf, type BrowserCredentialOf } from './prove-browser-principal.ts'
 import { effectiveProveArgs } from './prove-explicit-bindings.ts'
 import {
   bindPlantingWriteViewer,
   findHandlePlantingWrites,
   originatingPlantingWrites,
 } from './prove-browser-planting-write.ts'
+import {
+  nonceReleaseFactOf,
+  type NonceBreach,
+  type NonceRecipient,
+  type NonceReleaseFact,
+} from './prove-handle-subst.ts'
 import type {
   BrowserAttestationRecord,
   BrowserExecNonceMintRecord,
@@ -17,21 +27,18 @@ import type {
 } from './prove-round-state.ts'
 
 /**
- * The navigation delivered the variant input: a URL the script drove (start or `navigate` step), a host wire-tap
- * document-load hop (a server redirect it followed), or a value it typed carries the nonce. Past the start URL, the
- * trailing `navigatedUrls` entry is the page's own current URL (`page.url()`), which page script rewrites at will
- * (`history.replaceState`), so it never counts as delivery: only host-driven or wire-observed URLs do.
+ * The navigation delivered the variant input: a URL it committed (the start URL included), a host wire-tap document-load
+ * hop (a server redirect it followed), or a value it typed may carry the nonce, in any encoding. The page's own current
+ * URL (`finalPageUrl`) never counts: page script rewrites it at will (`history.replaceState`).
  */
 export const carriesNonceOf = (
   rec: BrowserAttestationRecord,
   mint: BrowserExecNonceMintRecord,
 ): boolean => {
-  const carries = (u: string) => u.includes(mint.nonce) || u.includes(mint.handle)
-  // The start URL always counts (the script drove it); past it, the trailing page-reported URL never does.
-  const [start, ...after] = rec.navigatedUrls
+  const carries = (u: string) => u.includes(mint.handle) || sinkNoncePlaneMayCarry(u, mint.nonce)
   return (
     rec.stepsCarryNonce ||
-    [start, ...after.slice(0, -1)].some(carries) ||
+    rec.committedUrls.some(carries) ||
     (rec.documentLoad?.hops ?? []).some(h => carries(h.url))
   )
 }
@@ -86,4 +93,119 @@ export function judgedVulnClassOf(
 ): string {
   const claimed = String(effectiveProveArgs(state.bindings)['vulnClass'] ?? input.oracle)
   return kernelVulnClassOf(claimed, write !== undefined, carriesNonceOf(probe, mint))
+}
+
+/** Why the cited write is not provably the only way the nonce left the host. */
+export type NonceEgressGap =
+  | NonceBreach['reason']
+  | 'released_to_other_principal'
+  | 'cross_site_route_carried_nonce'
+
+/** `sealed`: every release of the nonce before it executed went to the cited write's own writer. */
+export type StoredNonceEgress =
+  | { readonly kind: 'sealed'; readonly releases: readonly NonceReleaseFact[] }
+  | { readonly kind: 'unsealed'; readonly reason: NonceEgressGap }
+
+/**
+ * Provably one principal: the same persona, or two that rode one credential. A jar is only ever itself, because it may be
+ * signed in as anyone.
+ */
+function samePrincipal(
+  a: NonceRecipient,
+  b: NonceRecipient,
+  credentialOf: BrowserCredentialOf,
+): boolean {
+  if (a.kind === 'jar') return b.kind === 'jar' && a.jarId === b.jarId
+  if (a.kind !== 'persona' || b.kind !== 'persona') return a.kind === b.kind
+  if (a.persona === b.persona) return true
+  const x = browserPrincipalOf(a.persona, credentialOf, a.credentialFingerprint)
+  const y = browserPrincipalOf(b.persona, credentialOf, b.credentialFingerprint)
+  return (
+    x.kind === 'attested' &&
+    y.kind === 'attested' &&
+    x.credentials.some(c => y.credentials.includes(c))
+  )
+}
+
+/** Why `release` leaves another way the nonce could have reached the viewer (`null`: it is the writer's own, and landed). */
+function gapOf(
+  release: NonceReleaseFact,
+  writer: NonceRecipient,
+  credentialOf: BrowserCredentialOf,
+): NonceEgressGap | null {
+  if (release.recipient.kind === 'cross_site_page') return 'cross_site_route_carried_nonce'
+  if (!samePrincipal(writer, release.recipient, credentialOf)) return 'released_to_other_principal'
+  switch (release.via) {
+    // The writer's own page may hold what was typed into it; a hop or frame that takes it off the ledger is a breach.
+    case 'page_url':
+    case 'page_value':
+    case 'cross_site':
+      return null
+    case 'http':
+    case 'ws':
+    case 'page_replay':
+      return release.settledExchangeId === null ? 'unrecorded_nonce_release' : null
+    default:
+      return assertNever(release.via, 'NonceReleaseFact via')
+  }
+}
+
+/**
+ * Whether the host can account for every hand-over of the stored round's nonce. Only a release up to the judged
+ * execution counts: a later one cannot have caused it. A breach has no send time of its own, so it always counts.
+ */
+export function storedNonceEgressOf(
+  state: RoundState,
+  probe: BrowserAttestationRecord,
+  mint: BrowserExecNonceMintRecord,
+  write: RoundExchange,
+  credentialOf: BrowserCredentialOf,
+): StoredNonceEgress {
+  const executedAtMs = probe.callback?.attestedAtMs ?? Number.POSITIVE_INFINITY
+  const releases = state.nonceEgress.releases
+    .filter(r => r.handle === mint.handle && r.releasedAtMs <= executedAtMs)
+    .map(nonceReleaseFactOf)
+  const { actorPersona: persona, credentialFingerprint } = write
+  // The write's own release tells a jar from the anonymous persona; a write the script handed nothing to has none.
+  const writer: NonceRecipient =
+    releases.find(r => r.settledExchangeId === write.exchangeId)?.recipient ??
+    (persona === ANONYMOUS_PERSONA
+      ? { kind: 'anonymous' }
+      : { kind: 'persona', persona, credentialFingerprint: credentialFingerprint ?? null })
+  for (const release of releases) {
+    const reason = gapOf(release, writer, credentialOf)
+    if (reason !== null) return { kind: 'unsealed', reason }
+  }
+  const breach = state.nonceEgress.breaches.find(b => b.handle === mint.handle)
+  return breach === undefined
+    ? { kind: 'sealed', releases }
+    : { kind: 'unsealed', reason: breach.reason }
+}
+
+/** What the host saw, and the one next step, for a round whose nonce another channel could have delivered. */
+export function nonceEgressHint(reason: NonceEgressGap): string {
+  const seen = ((): string => {
+    switch (reason) {
+      case 'released_to_other_principal':
+        return 'another user, page or kovo.jar() was also handed the browserExecNonce before it executed'
+      case 'cross_site_route_carried_nonce':
+        return 'a kovo.crossSite() route or page was also handed the browserExecNonce before it executed'
+      case 'unrecorded_nonce_release':
+        return (
+          'a request or WebSocket that may have carried the browserExecNonce has no recorded exchange (it was refused, ' +
+          'aborted or failed, or a page sent socket frames after the nonce was typed into it)'
+        )
+      case 'uncommitted_hop_carried_nonce':
+        return (
+          'a page sent a request that may have carried the browserExecNonce and that the host could not record (binary ' +
+          'body, repeated query key, no answer or a static file)'
+        )
+      default:
+        return assertNever(reason, 'NonceEgressGap')
+    }
+  })()
+  return (
+    `The planting write may not be the only source of the executed payload: ${seen}. Mint a fresh browserExecNonce and send ` +
+    'it once, as one user, in one user.fetch(<write url>, <init>); then only open the page as the viewer.'
+  )
 }

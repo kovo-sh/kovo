@@ -168,6 +168,13 @@ export interface ProviderTestSeams {
 
 export const noProviderTestSeams: ProviderTestSeams = Object.freeze({})
 
+/** What one attempt waited for its AIMD permit, and the governor it found when it asked. */
+export interface LlmPermitGrant {
+  readonly permitWaitMs: number
+  readonly governorLimit: number
+  readonly governorQueued: number
+}
+
 export type ProviderOptions = {
   signal?: AbortSignal
   /** Clock + timer source of every provider wait, watchdog and cooldown (default: `liveHostRuntime`). */
@@ -216,7 +223,7 @@ export type ProviderOptions = {
   /** Called in real time on each upstream SSE data frame (resets no-token stall watchdogs). */
   onStreamActivity?: () => void
   /** Called once per attempt right after its process-wide AIMD permit is granted (time queued locally is not provider time). */
-  onPermitGranted?: () => void
+  onPermitGranted?: (grant: LlmPermitGrant) => void
   onProfileSuccess?: (profileId: string) => void
   onProfileFailure?: (
     profileId: string,
@@ -457,6 +464,7 @@ export interface ProviderAttemptState {
   outputStarted: boolean
   /** Whether the transport already emitted telemetry for this attempt. */
   telemetryRecorded: boolean
+  readonly permit: LlmPermitGrant
   /** The host's own event-loop delay from the permit grant to `release`. */
   readonly loopDelay: EventLoopDelayMonitor
 }

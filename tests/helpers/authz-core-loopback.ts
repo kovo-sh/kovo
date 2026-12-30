@@ -17,6 +17,7 @@ import {
   attestPrincipalValue,
   freezeObservedAuthCustodyFacts,
 } from '../../src/server/core/http/auth-custody-facts.ts'
+import type { ProvePlaneCapturePort } from '../../src/server/verify/coding-prove/prove-host-ports.ts'
 import type { ForkNeed, TemplateClone } from '../../src/server/core/ports/fork-entropy.ts'
 import type {
   LabForkOutcome,
@@ -153,6 +154,8 @@ export interface AuthzLoopbackRound {
   readonly serve?: () => Promise<AppCopy>
   /** Principals the operator's vault sign-ins attest (the in-process cell declares static personas, which attest none). */
   readonly attestedPrincipals?: readonly string[]
+  /** The lab mail and webhook planes the app delivers into (the cell's own unless given). */
+  readonly planeCaptures?: ProvePlaneCapturePort
 }
 
 const cloneOf = (cloneId: string): TemplateClone => ({
@@ -202,6 +205,7 @@ export async function proveOnForks(round: AuthzLoopbackRound) {
     { kind: 'shared', host },
     {
       target: live.origin,
+      ...(round.planeCaptures === undefined ? {} : { planeCaptures: round.planeCaptures }),
       personas: { olga: persona('olga', 'owner'), mia: persona('mia', 'member') },
       forkUniverse:
         universe === 'live'

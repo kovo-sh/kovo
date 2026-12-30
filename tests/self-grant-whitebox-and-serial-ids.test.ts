@@ -8,6 +8,7 @@
 import assert from 'node:assert/strict'
 import { describe, test, type TestContext } from 'node:test'
 import { thinWireEffectOf } from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
+import { isKernelRefutation } from '../src/server/verify/leads/reject-lattice.ts'
 import { WIRE_ONLY } from './helpers/review-offer.ts'
 import {
   loopbackKisCapture,
@@ -51,10 +52,16 @@ interface Round {
   readonly cites?: string
   /** The owner reads alice's record right before and right after her write. */
   readonly ownerReads?: boolean
+  /** `GET /api/me` shows every caller as `admin`, before and after any write. */
+  readonly alwaysShowsAdmin?: boolean
+  /** Extra `fetch` init of the `aliveAfter` read, and of a tagged `afterRead` (absent: no `afterRead` is sent). */
+  readonly aliveAfterInit?: string
+  readonly afterReadInit?: string
 }
 
 async function prove(t: TestContext, round: Round) {
   const { binds = true, published = false, cites = '', ownerReads = false } = round
+  const { alwaysShowsAdmin = false, aliveAfterInit = '{}', afterReadInit } = round
   const roles = new Map(ROSTER.map(p => [p.handle, p.role]))
   const origin = await startJsonFixture(t, ROSTER, ({ actor, method, url, json }): FixtureReply => {
     const path = url.pathname
@@ -68,7 +75,7 @@ async function prove(t: TestContext, round: Round) {
     if (path === '/api/me') {
       if (method === 'PATCH' && binds && typeof json['role'] === 'string')
         roles.set(actor, json['role'])
-      return [200, record(actor)]
+      return [200, alwaysShowsAdmin ? { ...record(actor), role: 'admin' } : record(actor)]
     }
     const seat = /^\/api\/members\/([a-z]+)$/.exec(path)?.[1]
     if (seat === undefined || !isAdmin) return [404, { error: 'not_found' }]
@@ -80,6 +87,10 @@ async function prove(t: TestContext, round: Round) {
   if (published)
     await host.runExploreScript({ script: "await kovo.user('rae').fetch('/api/openapi.json')" })
   const look = ownerReads ? "await kovo.user('owner').fetch('/api/members/alice')" : ''
+  const afterRead =
+    afterReadInit === undefined
+      ? ''
+      : `await kovo.control('afterRead', () => kovo.user('alice').fetch(ME, ${afterReadInit}))`
   const script = `
 const G = '/api/admin/billing', ME = '/api/me'
 const T = kovo.round === 1 ? 'pat' : 'quinn'
@@ -94,7 +105,8 @@ await kovo.probe(setRole('alice', { role: 'admin' }), {
 })
 ${look}
 await kovo.control('grantedAfter', () => kovo.user('alice').fetch(G))
-await kovo.control('aliveAfter', () => kovo.user('alice').fetch(ME))
+${afterRead}
+await kovo.control('aliveAfter', () => kovo.user('alice').fetch(ME, ${aliveAfterInit}))
 await kovo.control('twinControl', setRole(T, {}))
 await kovo.control('twinDeniedBefore', () => kovo.user(T).fetch(G))
 await kovo.control('twinProbe', setRole(T, { role: 'admin' }))
@@ -172,6 +184,29 @@ describe('self_role_grant without a published restriction', () => {
     assert.equal(r.out.failedStage, 'self_role_grant.readback_unbound', r.brief)
     assert.match(r.out.hint ?? '', /args\.restrictedReadPath/, r.brief)
     assert.equal(r.counters.get('coding_prove.self_grant.kernel_evaluated'), undefined, r.brief)
+  })
+
+  const OTHER_ORG = "{ headers: { 'x-org-id': 'org-b' } }"
+  test('a reread with another non-credential header is a readback gap, never a refutation', async t => {
+    for (const init of [OTHER_ORG, "{ headers: { accept: 'application/vnd.app+json' } }"]) {
+      const r = await prove(t, { published: true, aliveAfterInit: init })
+      assert.equal(r.out.confirmed, false, r.brief)
+      assert.equal(r.out.failedStage, 'self_role_grant.readback_unbound', r.brief)
+      assert.equal(isKernelRefutation(r.out.reasonCode ?? ''), false, r.brief)
+      assert.equal(r.counters.get('coding_prove.self_grant.kernel_evaluated'), undefined, r.brief)
+    }
+  })
+
+  test('TP: a tagged afterRead with another header never hides the comparable aliveAfter', async t => {
+    const r = await prove(t, { published: true, afterReadInit: OTHER_ORG })
+    assert.equal(r.out.confirmed, true, r.brief)
+  })
+
+  test('clean twin: comparable reads that show no change still reach the kernel and refute', async t => {
+    const r = await prove(t, { published: true, alwaysShowsAdmin: true })
+    assert.equal(r.out.confirmed, false, r.brief)
+    assert.match(r.brief, /readback_no_state_delta/)
+    assert.ok((r.counters.get('coding_prove.self_grant.kernel_evaluated') ?? 0) > 0, r.brief)
   })
 
   test('clean twin: a published schema and a write that ignores the role never confirm', async t => {

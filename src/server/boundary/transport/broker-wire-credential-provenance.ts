@@ -22,7 +22,7 @@ export const normalizeHeaders = (
 
 /**
  * Principal fingerprint of one wire exchange: hashes only the identity projection (forwarding credentials plus the
- * broker/vault-attested custody header names in `prov`). A broker-injected anti-forgery header is a `csrf_bind`
+ * broker-attested names in `prov`: vault custody headers and headers carrying a redeemed token). A broker-injected anti-forgery header is a `csrf_bind`
  * source, never attested custody, so rotating per-request tokens never split one principal.
  */
 export const computeWireCredentialFingerprint = (
@@ -31,7 +31,7 @@ export const computeWireCredentialFingerprint = (
   prov: WireCredentialProvenance,
 ): string => {
   const norm = normalizeHeaders(headers)
-  const attested = new Set(prov.vaultHeaderNames)
+  const attested = new Set([...prov.vaultHeaderNames, ...prov.callerAuthHeaderNames])
   const identityKeys = Object.keys(norm)
     .filter(k => isPrincipalCredentialHeader(k, attested))
     .sort()
@@ -58,6 +58,8 @@ export function buildWireCredentialProvenance(input: {
   session: string | null
   authMutated: boolean
   ephemeralObservedAuth?: boolean
+  /** Lowercased custom headers of the hop that carry a redeemed token (`redeemedHeaderNamesOf`). */
+  redeemedHeaderNames?: readonly string[]
 }): WireCredentialProvenance {
   const vaultHeaderSet = new Set(input.vaultHeaderNames.map(h => h.toLowerCase()))
   const vaultCookies = [...new Set(input.vaultCookieNames)].sort()
@@ -67,6 +69,7 @@ export function buildWireCredentialProvenance(input: {
 
   const headerNamesSet = new Set<string>()
   const callerAuthSet = new Set<string>()
+  const redeemed = new Set(input.redeemedHeaderNames)
 
   for (const key of Object.keys(input.outboundHeaders ?? {})) {
     const lower = key.toLowerCase()
@@ -82,7 +85,7 @@ export function buildWireCredentialProvenance(input: {
       headerNamesSet.add(lower)
       continue
     }
-    if (CREDENTIAL_HEADERS.has(lower)) {
+    if (CREDENTIAL_HEADERS.has(lower) || redeemed.has(lower)) {
       headerNamesSet.add(lower)
       callerAuthSet.add(lower)
     }
@@ -96,7 +99,8 @@ export function buildWireCredentialProvenance(input: {
   const hasSessionJar = jarCookies.length > 0
   const hasCallerAuth = callerAuthHeaders.length > 0
   const hasEphemeralObserved =
-    hasCallerAuth && input.ephemeralObservedAuth === true && callerAuthSet.has('authorization')
+    (input.ephemeralObservedAuth === true && callerAuthSet.has('authorization')) ||
+    [...callerAuthSet].some(name => redeemed.has(name))
 
   const sources: WireCredentialProvenance['sources'] = []
   if (hasPersonaVault) sources.push('persona_vault')

@@ -306,6 +306,10 @@ test('a new account sends the app one signed `user.created` with what Clerk says
     ],
   })
   assert.equal(added.data.clerkUserId, 'user_1')
+  assert.match(
+    added.message,
+    /Kovo created the Clerk user ada\+clerk_test@example\.com .* in your own/,
+  )
   assert.match(added.message, /the app answered HTTP 200\. That only says that the app took it/)
   assert.equal(engine.commands.filter(argv => argv.includes('exec')).length, 1)
   assert.equal(again(added), undefined)
@@ -344,6 +348,11 @@ test('a user Clerk had already gets a new password and the app `user.updated`', 
   const added = await persona(ADD)
   assert.equal(added.status, 'ok', added.message)
   assert.deepEqual(types(app), ['user.created', 'user.updated'])
+  assert.match(
+    added.message,
+    /Clerk had the user ada\+clerk_test@example\.com \(.*user_1\) already, and Kovo gave it a new password\. It is in your own Clerk/,
+  )
+  assert.doesNotMatch(added.message, /Kovo created/)
   assert.match(
     added.message,
     /If the app does not have it.*run the same command again: it sends `user\.created`/,
@@ -422,6 +431,28 @@ test('what the app answers is shown without the secrets of the lab, and cut afte
   assert.match(`${stdout}${stderr}`, /HTTP 500 key \[CLERK_WEBHOOK_SECRET\]/)
 })
 
+test('an HTML page as the answer is shown as its status and title, without markup', async t => {
+  const { app, secret, persona } = await lab(t)
+  const page = title =>
+    `<!DOCTYPE html>\n<html><head><style>x{}</style>${title}</head><body>${'<p>y</p>'.repeat(200)}</body></html>`
+  for (const [title, shown] of [
+    ['<title>\n 404: Not\n found</title>', '[HTML page: 404: Not found]'],
+    [`<title>${secret}</title>`, '[HTML page: [CLERK_WEBHOOK_SECRET]]'],
+    ['', '[HTML page without a title]'],
+  ]) {
+    app.answer = [404, page(title)]
+    const { data, message } = await persona(ADD)
+    const [{ answer }] = data.webhooks.deliveries
+    assert.equal(answer.body, shown)
+    assert.ok(answer.bodyChars > 600, 'the whole length')
+    assert.ok(message.includes(`user.created: HTTP 404 ${shown}. Common causes`), message)
+    assert.doesNotMatch(message, /<|style/)
+  }
+  app.answer = [400, 'no <html> here']
+  const plain = await persona(ADD)
+  assert.equal(plain.data.webhooks.deliveries[0].answer.body, 'no <html> here')
+})
+
 test("the signature has the time of the lab's engine, not of this computer", async t => {
   const { engine, app, persona } = await lab(t)
   engine.skewMs = -60 * 60_000
@@ -479,7 +510,7 @@ test('the secret is made once, as Svix writes one, and a lab file without it sto
   ])
   assert.match(
     settled.vendors[0].note,
-    /Kovo sends the app only `user\.created` and `user\.updated`/,
+    /Clerk cannot deliver webhooks into the lab, and Kovo sends the app only `user\.created` and `user\.updated`/,
   )
   assert.ok(home)
 
