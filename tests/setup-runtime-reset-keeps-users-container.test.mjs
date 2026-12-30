@@ -338,7 +338,10 @@ test('Windows: WSL was removed: the reset goes on and names the disk of the old 
   assert.ok(isReset(pc), said)
   assert.ok(existsSync(distroDiskOf(pc)), said)
   assert.ok(envelope.data.message.includes(`${distroDiskOf(pc)} (1 MB)`), said)
-  assert.match(said, /Only `kovo uninstall --purge` deletes it, together with everything else of Kovo/)
+  assert.match(
+    said,
+    /Only `kovo uninstall --purge` deletes it, together with everything else of Kovo/,
+  )
   const purged = await pc.cli('uninstall', '--purge', '--json')
   const sandbox = purged.envelope.data.steps.find(({ step }) => step === 'runtime_cleanup:win32')
   assert.equal(sandbox.result.kind, 'done', purged.said)
