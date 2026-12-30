@@ -84,6 +84,9 @@ import { updateCommand, updateKovo } from './install-behind.mjs'
  *   clerkFrom: string }} LabBootSecrets every value to scrub from the result; `clerkFrom`: where the Clerk keys live
  */
 
+/** What Kovo says first when a lab file is gone: write a new one only when there is no copy of the old one. */
+export const LAB_FILE_GONE = 'The lab file is gone. Put it back if there is a copy, for example in git.'
+
 /**
  * @param {LabBootStage} stage @param {LabBootFixBy} fixBy @param {FailedLabService[]} services @param {string} hint
  * @param {import('./lab-network.mjs').KovoFix[]} fixes @returns {LabBootFailure}

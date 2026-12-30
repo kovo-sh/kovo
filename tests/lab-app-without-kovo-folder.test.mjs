@@ -139,7 +139,7 @@ async function lost(t, folder, named) {
 
 /** The lab file is what is missing, whatever is in place of its folder. */
 const NO_LAB_FILE =
-  /Kovo could not read the lab file \.kovo\/lab\.compose\.yml: .*Run `kovo lab boot /
+  /Kovo could not read the lab file \.kovo\/lab\.compose\.yml: .*The lab file is gone\. Put it back if there is a copy, for example in git\. Else run `kovo lab boot /
 
 /** What is at `.kovo` in an app, and the names beside it: no reader may change that. */
 const seen = repo => {
@@ -182,8 +182,11 @@ test('a lab file with another name is gone: the boot that setup names first asks
   rmSync(join(pc.repo, file))
   const boot = `kovo lab boot --compose-file ${file} --json`
   await advises(pc, [
-    ['The lab file is gone. Run this: Kovo says which file to write', boot],
-    ['Once the lab file is back, run setup again: it goes on with the lab', SETUP],
+    [
+      'The lab file is gone. Put it back if there is a copy, for example in git. Else run this: Kovo says which file to write',
+      boot,
+    ],
+    ['Once the lab file is back, run setup again', SETUP],
   ])
   const booted = await pc.cli(...boot.split(' ').slice(1, -1))
   assert.ok(booted.data.message.includes(join(pc.repo, file)), booted.stdout)

@@ -26,6 +26,7 @@ import {
   unreachableHint,
 } from './lab-boot.mjs'
 import { blamingDeadEngine, containerStops } from './lab-boot-diagnostics.mjs'
+import { LAB_FILE_GONE } from './lab-boot-result.mjs'
 import { validateLabCompose } from './lab-compose-validate.mjs'
 import { SEED_AGAIN } from './lab-database.mjs'
 import { currentOverride, EGRESS_SERVICE, GATE_IMAGE, groupBlockedHosts, readOverride, runtimeEgressReport } from './lab-egress.mjs'
@@ -323,7 +324,7 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
     // Nothing else remembers the name of a lab file that is gone, so the command names it.
     const other = unusualLabFile(input.repo, spec.composeFile)
     const boot = other === null ? LAB_BOOT : kovoCommand(['lab', 'boot', '--compose-file', other, '--json'], ctx)
-    return { ...fail('validate', 'compose_file', [], `${unread} Run \`${boot}\` to boot the lab again.`), labFileGone: { boot } }
+    return { ...fail('validate', 'compose_file', [], `${unread} ${LAB_FILE_GONE} Else run \`${boot}\`: Kovo says which file to write.`), labFileGone: { boot } }
   }
   const compose = checkLabCompose(await askComposeVersion(engine), ctx.platform)
   if (compose.kind === 'unfit') return fail('validate', 'this_computer', [], compose.hint)

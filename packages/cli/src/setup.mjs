@@ -75,6 +75,7 @@ import {
   skippedFixes,
   STEP_COMMAND_RESUME,
 } from './setup-recovery.mjs'
+import { LAB_FILE_GONE } from './lab-boot-result.mjs'
 import { goneLabFileBoot, LAB_BOOT } from './setup-job-report.mjs'
 import {
   bootSource,
@@ -764,8 +765,8 @@ const restoreFixes = result => {
   const boot = goneLabFileBoot(result)
   if (boot !== null)
     return [
-      remediation('The lab file is gone. Run this: Kovo says which file to write', boot),
-      remediation('Once the lab file is back, run setup again: it goes on with the lab', STEP_COMMAND_RESUME),
+      remediation(`${LAB_FILE_GONE} Else run this: Kovo says which file to write`, boot),
+      remediation('Once the lab file is back, run setup again', STEP_COMMAND_RESUME),
     ]
   return [
     ...kovoFixes(result),
