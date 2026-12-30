@@ -11,6 +11,7 @@ import { updateKovo } from './install-behind.mjs'
 import {
   diagnoseOutOfMemory,
   diagnoseRegistryFault,
+  killedNote,
   ranOutOfTime,
   sandboxHost,
   stillStarting,
@@ -298,9 +299,10 @@ export async function diagnoseFailedUp(ctx, engine, failure) {
     return known(stage, 'kovo', services, stillStartingHint(slow, waitedMs, up), [
       { text: 'Go on with the start: nothing has to change first', command: 'kovo lab boot --json' },
     ])
+  const killed = killedNote(oom)
   const hint =
-    `The lab did not ${unhealthy ? 'become healthy' : 'start'}${again}: ${lastLine(up)}. ` +
-    `Fix ${shown} using the log tails, ${retry}.`
+    `The lab did not ${unhealthy ? 'become healthy' : 'start'}${again}: ${lastLine(up)}.${killed} ` +
+    `${killed === '' ? 'Fix' : 'If the log tails show another error, fix'} ${shown} using the log tails, ${retry}.`
   return { stage, fixBy: 'compose_file', services, hint, fixes: [], known: false }
 }
 
@@ -366,7 +368,8 @@ export async function diagnoseStoppedFake(ctx, engine, { attempt, home, shown, m
   const oom = await diagnoseOutOfMemory(engine, { what, texts: [logTail.join('\n')], boot, host: sandboxHost(home) })
   if (oom.kind === 'out_of_memory') return { kind: 'stopped', fixBy: oom.fixBy, services, hint: oom.hint }
   const { again, retry } = WORDS[attempt]
-  return { kind: 'stopped', services, ...blameFake(ctx, state, logTail, { did: `stopped just after it started${again}`, shown, retry }) }
+  const { fixBy, hint } = blameFake(ctx, state, logTail, { did: `stopped just after it started${again}`, shown, retry })
+  return { kind: 'stopped', services, fixBy, hint: hint + killedNote(oom) }
 }
 
 /**
