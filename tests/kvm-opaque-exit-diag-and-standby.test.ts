@@ -27,7 +27,7 @@ import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { ContainerSupervisor } from '../src/server/runtime/sandbox/container-supervisor.ts'
 import { FRESH_STATE, OWN_BOOT, testForkSizing } from './helpers/fork-db-ports.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 import { POOL_RUN, scriptedForkPool, settle } from './helpers/lab-fork-pool-harness.ts'
 
 const SECRET = 'q7Zk2mXv9LpR4tWs'
@@ -73,7 +73,10 @@ test('a fork whose container died before its hand-over says how it exited', asyn
   const { docker } = engine(() => true)
   const pool = new LabForkPool<StartedUniverse, ForkTemplateKey, PooledUniverse>({
     ...{ label: 'lab fork', now: () => 0, s0: new S0Ledger() },
-    exec: { run: argv => Promise.reject(new Error(`no engine to run ${argv.join(' ')}`)) },
+    exec: {
+      listSqliteFiles: noSqliteSearch,
+      run: argv => Promise.reject(new Error(`no engine to run ${argv.join(' ')}`)),
+    },
     ...{ originOf: () => 'http://127.0.0.1:3000', keyOf: () => ({ id: 'template-a' }) },
     ...{ gradeOf: () => 'independent_boot', sizing: testForkSizing() },
     survey: async () => ({ kind: 'forkable' }),
@@ -155,7 +158,14 @@ function startWorker(t: TestContext, docker: DockerRunner) {
   const stateDir = mkdtempSync(join(tmpdir(), 'kexd-'))
   t.after(() => rmSync(stateDir, { recursive: true, force: true }))
   const io = hostForkIo({
-    ...{ docker, exec: { run: argv => docker([...argv]), readSession: HERMETIC_READS } },
+    ...{
+      docker,
+      exec: {
+        run: argv => docker([...argv]),
+        listSqliteFiles: noSqliteSearch,
+        readSession: HERMETIC_READS,
+      },
+    },
     supervisor: new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid }),
   })
   const ledger: ForkLedger = { runId: POOL_RUN, created: [] }

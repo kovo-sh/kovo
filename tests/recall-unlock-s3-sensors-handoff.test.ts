@@ -35,6 +35,7 @@ import {
   readLabSensorsDescriptor,
 } from '../src/server/runtime/lab/lab-sensors-handoff.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 
 const dir = mkdtempSync(join(tmpdir(), 'kovo-s3-'))
 after(() => rmSync(dir, { recursive: true, force: true }))
@@ -254,6 +255,7 @@ async function scanHandoff(
   })
   assert.equal(env[LAB_SENSORS_FILE_ENV], undefined, 'the env entry is always consumed')
   const runner = new LabRunner({
+    listSqliteFiles: noSqliteSearch,
     docker: async () => '',
     stateDir: mkdtempSync(join(dir, 'lab-state-')),
   })

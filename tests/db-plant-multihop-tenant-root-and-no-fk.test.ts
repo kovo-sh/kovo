@@ -24,7 +24,7 @@ import {
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { printedRows } from './helpers/fake-sqlite3-cli.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
-import { sqliteListing } from './helpers/sqlite-archives.ts'
+import { sqliteFiles } from './helpers/sqlite-archives.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -64,8 +64,6 @@ function sqliteEngine(dbFile: string): DbPlantExecutor {
       if (argv[0] === 'ps') return argv.at(-1) === DOCKER_LABEL ? 'ctr-app\n' : ''
       if (argv[0] === 'inspect')
         return JSON.stringify(['/lab-app-1', ['DATABASE_URL=sqlite:///srv/app/lab.db'], '/srv'])
-      const listing = sqliteListing(argv, ['/srv/app/lab.db'])
-      if (listing !== null) return listing
       assert.equal(argv[2], 'sqlite3')
       const db = new DatabaseSync(dbFile)
       try {
@@ -79,6 +77,7 @@ function sqliteEngine(dbFile: string): DbPlantExecutor {
         db.close()
       }
     },
+    listSqliteFiles: sqliteFiles(['/srv/app/lab.db']),
     readSession: HERMETIC_READS,
   }
 }

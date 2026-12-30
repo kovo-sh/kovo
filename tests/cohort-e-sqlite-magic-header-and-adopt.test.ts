@@ -21,7 +21,7 @@ import { runLabSeedAdoption } from '../src/server/runtime/lab/lab-db-seed-adopti
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { runSqliteAuto } from './helpers/db-plant-adopt-sqlite-harness.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
-import { sqliteListing, treeListing } from './helpers/sqlite-archives.ts'
+import { sqliteFiles, treeFiles, treeProgram } from './helpers/sqlite-archives.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -56,8 +56,9 @@ describe('1. magic-header SQLite discovery', () => {
     const exec: DbPlantExecutor = {
       async run(argv) {
         assertSandboxRuleArgv(argv, 'lab')
-        return (await treeListing(argv, path => path)) ?? assert.fail(argv.join(' '))
+        return (await treeProgram(argv, path => path)) ?? assert.fail(argv.join(' '))
       },
+      listSqliteFiles: treeFiles(path => path),
       readSession: HERMETIC_READS,
     }
     const places = { workdir: app, mounts: [], ram: { tmpfs: [], shm: 'absent' } } as const
@@ -76,10 +77,9 @@ describe('2. zero inspected databases fail closed', () => {
         assertSandboxRuleArgv(argv, 'lab')
         if (argv[0] === 'ps') return 'ctr-app\n'
         if (argv[0] === 'inspect') return JSON.stringify(['/lab-app-1', [], '/srv'])
-        const listing = sqliteListing(argv, [])
-        if (listing !== null) return listing
         throw new Error(`unexpected ${argv.join(' ')}`)
       },
+      listSqliteFiles: sqliteFiles([]),
       readSession: HERMETIC_READS,
     }
     const outcome = await runLabSeedAdoption({

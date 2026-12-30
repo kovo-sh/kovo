@@ -56,10 +56,11 @@ import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts
 import { hostForkIo } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
 import { flagValues, pgForkEngine } from './helpers/pg-fork-server-engine.ts'
 import { closedSurvey } from './helpers/stack-survey.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 import { labRunLabels } from './helpers/lab-run-labels.ts'
 import { kovoOwned } from './helpers/owner-labels.ts'
 import { noSiblings } from './helpers/fork-db-ports.ts'
+import { listDockerSqliteFiles } from '../src/server/lab-proxy.ts'
 
 /** The engine's id of `network`, by which a closed stack names it. */
 const networkIdOf = async (docker: DockerRunner, network: string, signal: AbortSignal) =>
@@ -118,6 +119,7 @@ test('scripted: the isolation topology is one-way by construction and stop leave
   const { docker } = ingress
   const exec = {
     run: async (argv: readonly string[]) => engine.answer(argv) ?? '',
+    listSqliteFiles: noSqliteSearch,
     readSession: HERMETIC_READS,
   }
   const stateDir = scratchDir(t, 'kfpi-')
@@ -318,6 +320,7 @@ test(
     const supervisor = new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid })
     const exec = {
       run: (argv: readonly string[], s: AbortSignal) => docker([...argv], s),
+      listSqliteFiles: listDockerSqliteFiles,
       readSession: HERMETIC_READS,
     }
     const io: ForkIo = hostForkIo({ docker, exec, supervisor })

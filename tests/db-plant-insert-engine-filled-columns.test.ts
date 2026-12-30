@@ -24,7 +24,7 @@ import {
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { printedRows } from './helpers/fake-sqlite3-cli.ts'
 import { catalogAnswer, sqliteOfPostgres } from './helpers/db-row-stream.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -105,6 +105,7 @@ function pgExec(file: string, statements: string[]): DbPlantExecutor {
         db.close()
       }
     },
+    listSqliteFiles: noSqliteSearch,
     readSession: HERMETIC_READS,
   }
 }
@@ -166,6 +167,7 @@ describe('DbPlant.insertOwned engine-filled columns', () => {
           db.close()
         }
       },
+      listSqliteFiles: noSqliteSearch,
       readSession: HERMETIC_READS,
     })
     const docs = (await plant.introspect(signal)).tables.get('docs')!

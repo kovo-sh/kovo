@@ -35,6 +35,7 @@ import {
 import { FRESH_STATE, pooledLaunch, testForkSizing } from './helpers/fork-db-ports.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import { SEQUENTIAL, sequentialApp } from './helpers/sequential-app-loopback.ts'
+import { noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 
 useAuthzLoopbackHost()
 
@@ -171,7 +172,10 @@ describe('(d) the stock of an armed run on a host that clones', () => {
       ...{ s0: new S0Ledger(), label: 'lab fork', now: () => performance.now() },
       ...{ originOf: () => 'http://127.0.0.1:3000', primaryIdOf: () => undefined },
       start: async () => ({ kind: 'ready' }),
-      exec: { run: argv => Promise.reject(new Error(`no engine to run ${argv.join(' ')}`)) },
+      exec: {
+        listSqliteFiles: noSqliteSearch,
+        run: argv => Promise.reject(new Error(`no engine to run ${argv.join(' ')}`)),
+      },
       survey: async () => ({ kind: 'forkable' }),
       keyOf: () => ({ id: 'template-a' }),
       gradeOf: (_run, _started, _key, need) => {

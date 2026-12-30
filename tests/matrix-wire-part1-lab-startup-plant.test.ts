@@ -38,8 +38,8 @@ import { spawnAsync } from './helpers/spawn-async.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { printedRows } from './helpers/fake-sqlite3-cli.ts'
 import { catalogAnswer } from './helpers/db-row-stream.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
-import { shimListings, sqliteListing } from './helpers/sqlite-archives.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
+import { shimListings, sqliteFiles } from './helpers/sqlite-archives.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -111,8 +111,6 @@ function stubEngine(dbFile: string, argvLog: string[][]): DbPlantExecutor {
         const c = CONTAINERS[argv.at(-1)!]!
         return JSON.stringify([c.name, c.env, '/srv/app'])
       }
-      const listing = sqliteListing(argv, [CONTAINER_DB_FILE])
-      if (listing !== null) return listing
       assert.equal(verb, 'exec')
       if (argv[2] !== 'sqlite3')
         throw new Error(`Docker command failed (exec): ${argv[2]} not found`)
@@ -129,6 +127,10 @@ function stubEngine(dbFile: string, argvLog: string[][]): DbPlantExecutor {
       } finally {
         db.close()
       }
+    },
+    listSqliteFiles: (query, on) => {
+      argvLog.push([...query.argv])
+      return sqliteFiles([CONTAINER_DB_FILE])(query, on)
     },
     readSession: HERMETIC_READS,
   }
@@ -396,13 +398,6 @@ function containerEngine(
           '/srv/app',
           containers[argv.at(-1)!]!.mounts ?? null,
         ])
-      const of =
-        containers[(argv.find(arg => arg in containers || arg.includes(':/')) ?? '').split(':')[0]!]
-      const listing = sqliteListing(argv, [
-        ...(of?.unopened ?? []),
-        ...(of?.sqlite ? [of.sqlite.path] : []),
-      ])
-      if (listing !== null) return listing
       assert.equal(argv[0], 'exec')
       const env = new Map<string, string>()
       let i = 1
@@ -443,6 +438,13 @@ function containerEngine(
         return serverCatalog(cmd === 'psql' ? 'postgres' : 'mysql', argv.at(-1)!)
       }
       throw new Error(`Docker command failed (exec): ${cmd} not found`)
+    },
+    listSqliteFiles: (query, on) => {
+      argvLog.push([...query.argv])
+      const at = query.argv.find(arg => arg in containers || arg.includes(':/')) ?? ''
+      const of = containers[at.split(':')[0]!]
+      const files = [...(of?.unopened ?? []), ...(of?.sqlite ? [of.sqlite.path] : [])]
+      return sqliteFiles(files)(query, on)
     },
     readSession: HERMETIC_READS,
   }

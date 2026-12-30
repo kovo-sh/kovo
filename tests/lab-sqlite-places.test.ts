@@ -14,7 +14,7 @@ import type { AppMount } from '../src/server/runtime/lab-copy-gate/sqlite-files.
 import { findSqlite } from '../src/server/runtime/lab/lab-db-discovery.ts'
 import { isMeantBy } from '../src/server/runtime/lab/lab-sqlite-places.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
-import { treeListing } from './helpers/sqlite-archives.ts'
+import { treeFiles, treeProgram } from './helpers/sqlite-archives.ts'
 
 const app = (env: Readonly<Record<string, string>> = {}, inMemory: readonly string[] = []) => ({
   ...{ env: new Map(Object.entries(env)), config: { WorkingDir: '/srv' }, inMemory },
@@ -79,7 +79,8 @@ test('the gate takes the files for databases of the app that the live discovery 
       ram: { tmpfs: [], shm: 'absent' },
     },
     {
-      run: async argv => (await treeListing(argv, path => path)) ?? assert.fail(argv.join(' ')),
+      run: async argv => (await treeProgram(argv, path => path)) ?? assert.fail(argv.join(' ')),
+      listSqliteFiles: treeFiles(path => path),
       readSession: HERMETIC_READS,
     },
     t.signal,

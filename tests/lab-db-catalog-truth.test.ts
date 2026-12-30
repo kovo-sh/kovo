@@ -36,7 +36,7 @@ import { resolveLiveRowOwnership } from '../src/server/runtime/lab/lab-db-row-ow
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { printedRows, runFakeSqlite3Cli } from './helpers/fake-sqlite3-cli.ts'
 import { catalogAnswer, catalogRows, rowLines } from './helpers/db-row-stream.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 
 const root = mkdtempSync(join(tmpdir(), 'lab-db-catalog-truth-'))
 after(() => rmSync(root, { recursive: true, force: true }))
@@ -66,6 +66,7 @@ function sqliteLab(
           return ''
         })
       },
+      listSqliteFiles: noSqliteSearch,
       readSession: HERMETIC_READS,
     },
   )
@@ -284,6 +285,7 @@ describe('G2: the Postgres catalog', () => {
         memo = Buffer.from(/decode\('([0-9a-f]+)'/.exec(sql)![1]!, 'hex').toString('utf8')
         return ''
       },
+      listSqliteFiles: noSqliteSearch,
       readSession: HERMETIC_READS,
     })
     const cell = { table: 'items', pk: '1', column: 'memo' }

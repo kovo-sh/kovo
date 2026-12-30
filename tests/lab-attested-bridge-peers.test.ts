@@ -46,7 +46,7 @@ import {
   type PgForkEngineHost,
 } from './helpers/pg-fork-server-engine.ts'
 import { closedSurvey } from './helpers/stack-survey.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 import { bareRefusal } from './helpers/bare-refusal.ts'
 import { noSiblings } from './helpers/fork-db-ports.ts'
 
@@ -116,6 +116,7 @@ async function liveStack(t: TestContext, peers: readonly PgForkEngineHost[]) {
       calls.push([...argv])
       return engine.answer(argv) ?? assert.fail(argv.join(' '))
     },
+    listSqliteFiles: noSqliteSearch,
     readSession: HERMETIC_READS,
   }
   const io = hostForkIo({

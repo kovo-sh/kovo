@@ -36,7 +36,7 @@ import {
 import type { LiveUser, StackMountPlan } from '../src/server/runtime/lab/lab-fork-stack-mounts.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { ContainerSupervisor } from '../src/server/runtime/sandbox/container-supervisor.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 import { idOf } from './helpers/pg-fork-server-engine.ts'
 import { strangerOwned } from './helpers/owner-labels.ts'
 
@@ -87,7 +87,7 @@ async function closed(specs: readonly Spec[]): Promise<ClosedStack> {
       : JSON.stringify(argv.slice(3).map(id => docs.get(id)))
   const name = specs[0]?.name ?? ''
   const closure = await closeStack(
-    { run, readSession: HERMETIC_READS },
+    { run, listSqliteFiles: noSqliteSearch, readSession: HERMETIC_READS },
     {
       ...{ runId: 'run-mounts', primary: { name, id: idOf(name) }, hostOwnedMounts: [] },
       serverIds: new Set(specs.flatMap(spec => (spec.server ? [idOf(spec.name)] : []))),

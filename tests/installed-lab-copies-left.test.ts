@@ -16,6 +16,7 @@ import { removeLeftLabCopies } from '../src/server/runtime/lab/lab-copy-ledger.t
 import { spawnDisposable } from './helpers/disposable.ts'
 import { fakeLabCopyGate } from './helpers/fake-lab-copy-gate.ts'
 import type { FakeGate } from './helpers/fake-lab-copy-gate.ts'
+import { noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 
 const HOLDER = join(import.meta.dirname, 'helpers/lab-copy-holder.ts')
 
@@ -56,7 +57,7 @@ test('a server that starts has the copies of a killed one removed, and none of o
 
   const { arrived, go } = gate.hold('remove')
   const docker = async () => ''
-  const runner = new LabRunner({ docker, stateDir, env: {} })
+  const runner = new LabRunner({ listSqliteFiles: noSqliteSearch, docker, stateDir, env: {} })
   await runner.recoverOnStartup()
   // The start is over while the gate is still at it.
   await arrived

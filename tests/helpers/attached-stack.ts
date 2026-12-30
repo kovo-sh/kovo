@@ -15,7 +15,7 @@ import type { ForkSnapshots } from '../../src/server/runtime/lab/lab-fork-snapsh
 import { S0Ledger } from '../../src/server/runtime/lab/lab-s0-forkability.ts'
 import { HERMETIC_READS } from './hermetic-db-reads.ts'
 import type { ShimContainer, ShimTopology } from './sealed-egress-docker-shim.ts'
-import { sqliteListing } from './sqlite-archives.ts'
+import { sqliteFiles } from './sqlite-archives.ts'
 import { composeTopology, dockerShim } from './sealed-egress-lab.ts'
 import { COLD_DOCKER_ONLY, hostAttachForks } from './fork-db-ports.ts'
 
@@ -44,9 +44,9 @@ export function attached(
   const shim = dockerShim(t, topology)
   const state = { listing, discoveries: 0 }
   const exec: DbPlantExecutor = {
-    run: async (argv, signal) =>
-      (state.listing === 'empty' ? sqliteListing(argv, []) : null) ??
-      (await shim.run(argv, signal)),
+    run: shim.run,
+    listSqliteFiles: (query, signal) =>
+      (state.listing === 'empty' ? sqliteFiles([]) : shim.listSqliteFiles)(query, signal),
     readSession: HERMETIC_READS,
   }
   const docker = (argv: readonly string[], signal?: AbortSignal) =>

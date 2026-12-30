@@ -58,7 +58,7 @@ import { fromTest, spawnDisposable } from './helpers/disposable.ts'
 import { cachedWorkerPortabilityPlan } from '../src/server/runtime/sandbox/worker-backend-portability.ts'
 import { hostForkIo } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
 import { ROOTFUL_DOCKER_PLAN } from './helpers/relay-portability-plans.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 import { noSiblings } from './helpers/fork-db-ports.ts'
 import { kovoOwned } from './helpers/owner-labels.ts'
 
@@ -284,7 +284,7 @@ test('an aborted network create leaves the bridge ledgered and its block claimed
   })
   const io = hostForkIo({
     docker,
-    exec: { run: async () => '', readSession: HERMETIC_READS },
+    exec: { run: async () => '', listSqliteFiles: noSqliteSearch, readSession: HERMETIC_READS },
     supervisor,
   })
   const ledger: ForkLedger = { runId: 'run-abort', created: [] }

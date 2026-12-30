@@ -50,7 +50,7 @@ import type { DockerRunner } from '../src/server/runtime/lab/lab-proxy-spec.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { sha256OfParts } from '../src/server/runtime/lab/lab-s0-universe.ts'
 import { flagValues, pgForkEngine } from './helpers/pg-fork-server-engine.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 import { noSiblings } from './helpers/fork-db-ports.ts'
 
 const execFileAsync = promisify(execFile)
@@ -202,7 +202,11 @@ function harness(t: TestContext, onClone: (argv: readonly string[]) => Promise<v
   })
   const io = hostForkIo({
     docker,
-    exec: { run: (argv: readonly string[]) => docker([...argv]), readSession: HERMETIC_READS },
+    exec: {
+      run: (argv: readonly string[]) => docker([...argv]),
+      listSqliteFiles: noSqliteSearch,
+      readSession: HERMETIC_READS,
+    },
     supervisor,
   })
   return { io, calls, engine, servers }

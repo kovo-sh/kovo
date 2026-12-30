@@ -20,7 +20,7 @@ import {
   sqliteClientProbeArgv,
   type SqliteClientRung,
 } from './db-plant-sqlite-client.ts'
-import { firstBytes, folderOnDisk, namedFile } from './lab-sqlite-archive.ts'
+import { folderOnDisk, headsFound, namedFile, type SqliteFileQuery } from './lab-sqlite-archive.ts'
 import {
   type ContainerMount,
   type ContainerPlaces,
@@ -96,12 +96,21 @@ const isNotStarted = (err: unknown): boolean =>
   err instanceof EngineArgvExitError && (err.exitCode === 127 || err.exitCode === 126)
 
 const runAdmitted = async (
-  exec: DbPlantExecutor,
+  exec: Pick<DbPlantExecutor, 'run'>,
   argv: string[],
   signal: AbortSignal,
 ): Promise<string> => {
   assertSandboxRuleArgv(argv, 'lab')
   return exec.run(argv, signal)
+}
+
+const listAdmitted = async (
+  exec: DbPlantExecutor,
+  query: SqliteFileQuery,
+  signal: AbortSignal,
+): Promise<readonly string[]> => {
+  assertSandboxRuleArgv([...query.argv], 'lab')
+  return exec.listSqliteFiles(query, signal)
 }
 
 /** The absolute paths that a program prints, one a line. */
@@ -139,8 +148,10 @@ async function searchInside(
     ...['(', ...tests.flatMap((test, i) => (i === 0 ? test : ['-o', ...test])), ')'],
   ]
   const pruned = anyOf(PRUNED_TREES.map(({ test, pattern }) => [test, pattern]))
-  const find = (...rest: string[]): Promise<string> =>
-    inside('find', ...roots, '-xdev', ...pruned, '-prune', '-o', ...rest)
+  const below = [...roots, '-xdev', ...pruned, '-prune', '-o']
+  const find = (...rest: string[]): Promise<string> => inside('find', ...below, ...rest)
+  const sqliteFiles = (past: readonly string[], each: '+' | ';'): Promise<readonly string[]> =>
+    listAdmitted(exec, headsFound(container, [...below, ...past], each), signal)
   const isSearchable = (dir: string): Promise<boolean> =>
     inside('ls', '-d', '--', `${dir}/.`).then(
       () => true,
@@ -153,7 +164,7 @@ async function searchInside(
     errors.push(errText(err))
   }
   try {
-    const files = JSON.parse(await find(...firstBytes('+'))) as string[]
+    const files = await sqliteFiles([], '+')
     return { kind: 'listed', files, unreadable: [], unsearchable: [] }
   } catch (err) {
     failed(err)
@@ -167,9 +178,9 @@ async function searchInside(
     const folders = denied === null ? [] : ['-type', 'd', ...denied(1), '-prune']
     const past = denied === null ? [] : [...folders, '-o', '-type', 'f', ...denied(4), '-o']
     for (const each of denied === null ? ([';'] as const) : (['+', ';'] as const)) {
-      let files: string[]
+      let files: readonly string[]
       try {
-        files = JSON.parse(await find(...past, ...firstBytes(each))) as string[]
+        files = await sqliteFiles(past, each)
       } catch (err) {
         failed(err)
         continue
@@ -220,18 +231,16 @@ export async function findSqlite(
   const unread: string[] = []
   const awaited: string[] = []
   const notes: string[] = []
-  /** The SQLite files that the output of `argv` names, or why it was not read. */
-  const read = async (
-    argv: string[],
-    parse: (output: string) => string[] = listing => JSON.parse(listing) as string[],
-  ): Promise<readonly string[] | Error> => {
+  /** The names that a read gives, or why it failed. */
+  const read = async (names: Promise<readonly string[]>): Promise<readonly string[] | Error> => {
     try {
-      return parse(await runAdmitted(exec, argv, signal))
+      return await names
     } catch (err) {
       signal.throwIfAborted()
       return err instanceof Error ? err : new Error(String(err))
     }
   }
+  const listed = (query: SqliteFileQuery) => read(listAdmitted(exec, query, signal))
   const take = (paths: readonly string[]): void => {
     for (const path of paths) if (isSearched(path, meta)) found.add(path)
   }
@@ -261,7 +270,7 @@ export async function findSqlite(
       // The archive of a folder holds what is mounted below it, too.
       const outermost = onDisk.filter(root => !onDisk.some(over => root.startsWith(`${over}/`)))
       const readRoot = async (root: string): Promise<void> => {
-        const files = await read(folderOnDisk(meta.id, root))
+        const files = await listed(folderOnDisk(meta.id, root))
         if (files instanceof Error) unread.push(`${root}: ${files.message}`)
         else take(files.map(file => `${root}${belowTop(file)}`))
       }
@@ -278,19 +287,17 @@ export async function findSqlite(
     const isMeant = searched.some(file => isMeantBy(path, file))
     if (path === '/' || found.has(path)) continue
     let files: readonly string[] | Error
-    if (!isInMemory(path, meta)) files = await read(namedFile(meta.id, path))
+    if (!isInMemory(path, meta)) files = await listed(namedFile(meta.id, path))
     else if (search.kind === 'lacks') files = new Error('a file in memory, not looked at')
-    else {
-      const itself = ['find', '-L', path, '-prune', ...firstBytes('+')]
-      files = await read(['exec', meta.id, ...itself])
-    }
+    else files = await listed(headsFound(meta.id, ['-L', path, '-prune'], '+'))
     if (!(files instanceof Error)) {
       if (files.length === 0) {
         if (!isMeant) notes.push(`${who} is no SQLite file`)
         continue
       }
       // One file that is also reached by a link is one database.
-      const real = await read(['exec', meta.id, 'readlink', '-f', path], linesOf)
+      const readlink = ['exec', meta.id, 'readlink', '-f', path]
+      const real = await read(runAdmitted(exec, readlink, signal).then(linesOf))
       if (real instanceof Error || !real.some(file => found.has(file))) found.add(path)
     } else if (!isNoSuchFile(files)) unread.push(`${who}: ${files.message}`)
     else if (!isMeant) awaited.push(`${who} names no SQLite file that is there`)
@@ -320,7 +327,7 @@ export type SqliteClientResolution =
  */
 export async function resolveSqliteClient(
   conn: Extract<DbConnection, { engine: 'sqlite' }>,
-  exec: DbPlantExecutor,
+  exec: Pick<DbPlantExecutor, 'run'>,
   signal: AbortSignal,
 ): Promise<SqliteClientResolution> {
   const probes: SqliteClientProbe[] = []
@@ -372,7 +379,7 @@ type HelperRetry =
 async function helperAsContainerUser(
   conn: Extract<DbConnection, { engine: 'sqlite' }>,
   detail: string,
-  exec: DbPlantExecutor,
+  exec: Pick<DbPlantExecutor, 'run'>,
   signal: AbortSignal,
 ): Promise<HelperRetry> {
   try {

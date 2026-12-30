@@ -62,7 +62,7 @@ import {
   type FixtureRequest,
   type LoopbackPersona,
 } from './helpers/universal-prove-loopback.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -160,6 +160,7 @@ function sqlitePortOf(file: string, onQuery: () => void) {
           return printedRows(db, sql)
         })
       },
+      listSqliteFiles: noSqliteSearch,
       readSession: HERMETIC_READS,
     },
     connections: async () => ({

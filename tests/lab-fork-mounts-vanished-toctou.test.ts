@@ -23,7 +23,7 @@ import { ContainerSupervisor } from '../src/server/lab-runner.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { hostForkIo } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
 import { wholeInspect } from './helpers/whole-inspect.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 import { bareRefusal } from './helpers/bare-refusal.ts'
 
 const idOf = (name: string): string =>
@@ -71,6 +71,7 @@ function engine(
       if (missing !== undefined) throw new Error(fail(missing))
       return JSON.stringify(ids.map(id => docs.get(id)))
     },
+    listSqliteFiles: noSqliteSearch,
     readSession: HERMETIC_READS,
   }
   return { exec, calls }
@@ -140,6 +141,7 @@ test('a failing fallback ps is unattested; an unattested sibling mount in the fa
       }
       throw new Error(`Error: No such container: ${VANISHED}`)
     },
+    listSqliteFiles: noSqliteSearch,
     readSession: HERMETIC_READS,
   }
   assert.equal((await run(psFails)).kind, 'unattested')
@@ -164,6 +166,7 @@ test('an aborted caller still rejects from the fallback', async () => {
       ac.abort()
       throw new Error('aborted')
     },
+    listSqliteFiles: noSqliteSearch,
     readSession: HERMETIC_READS,
   }
   await assert.rejects(
@@ -344,7 +347,11 @@ async function admit(input: {
     ownerPid: process.pid,
   })
   const admission = await admitIsolatedFork(
-    hostForkIo({ docker: answer, exec: { run: answer, readSession: HERMETIC_READS }, supervisor }),
+    hostForkIo({
+      docker: answer,
+      exec: { run: answer, listSqliteFiles: noSqliteSearch, readSession: HERMETIC_READS },
+      supervisor,
+    }),
     {
       runId: 'run-a',
       primary: PRIMARY,

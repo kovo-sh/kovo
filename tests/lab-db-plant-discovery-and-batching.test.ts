@@ -34,8 +34,8 @@ import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts
 import { spawnAsync } from './helpers/spawn-async.ts'
 import { printedRows } from './helpers/fake-sqlite3-cli.ts'
 import { catalogAnswer, rowLines, sqliteOfPostgres } from './helpers/db-row-stream.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
-import { shimListings, sqliteListing } from './helpers/sqlite-archives.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
+import { shimListings, sqliteFiles } from './helpers/sqlite-archives.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -92,11 +92,10 @@ describe('batched SQL execution', () => {
         if (argv[0] === 'ps') return 'ctr-app\n'
         if (argv[0] === 'inspect')
           return JSON.stringify(['/lab-app-1', ['DATABASE_URL=sqlite:///data/app.db'], '/', null])
-        const listing = sqliteListing(argv, ['/data/app.db'])
-        if (listing !== null) return listing
         assert.equal(argv[2], 'sqlite3', JSON.stringify(argv))
         return runSqlite(dbFile, argv.at(-1)!)
       },
+      listSqliteFiles: sqliteFiles(['/data/app.db']),
       readSession: HERMETIC_READS,
     }
     const outcome = await runLabDbPlantStartup({
@@ -204,12 +203,14 @@ describe('SQLite volume and placeholder discovery', () => {
               { Destination: '/etc/app-ro', RW: false },
             ],
           ])
-        const listing = sqliteListing(argv, Object.keys(files))
-        if (listing !== null) return listing
         assert.equal(argv[2], 'sqlite3')
         const file = files[argv.at(-2)!]
         if (file === undefined) throw new Error(`unable to open database "${argv.at(-2)}"`)
         return runSqlite(file, argv.at(-1)!)
+      },
+      listSqliteFiles: (query, on) => {
+        log.push([...query.argv])
+        return sqliteFiles(Object.keys(files))(query, on)
       },
       readSession: HERMETIC_READS,
     }
@@ -247,10 +248,9 @@ describe('SQLite volume and placeholder discovery', () => {
             '/app',
             [],
           ])
-        const listing = sqliteListing(argv, [])
-        if (listing !== null) return listing
         throw new Error(`unexpected ${argv.join(' ')}`)
       },
+      listSqliteFiles: sqliteFiles([]),
       readSession: HERMETIC_READS,
     }
     const outcome = await runLabDbPlantStartup({
@@ -308,6 +308,7 @@ describe('multi-database Postgres', () => {
         )
         return runSqlite(appDb, sqliteOfPostgres(sql))
       },
+      listSqliteFiles: noSqliteSearch,
       readSession: HERMETIC_READS,
     }
     const outcome = await runLabDbPlantStartup({

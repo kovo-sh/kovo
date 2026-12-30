@@ -58,7 +58,7 @@ import { flagValues, idOf, pgForkEngine } from './helpers/pg-fork-server-engine.
 import type { PgForkEngineHost } from './helpers/pg-fork-server-engine.ts'
 import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
 import { hostForkIo } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 import { bareRefusal } from './helpers/bare-refusal.ts'
 import { hostAttachForks, hostBootedForks, FRESH_STATE } from './helpers/fork-db-ports.ts'
 
@@ -176,7 +176,11 @@ async function booted(
     },
   })
   await serveForkSocket(fromTest(t), proxyDir, CANNED_OK)
-  const exec = { run: (argv: readonly string[]) => docker([...argv]), readSession: HERMETIC_READS }
+  const exec = {
+    run: (argv: readonly string[]) => docker([...argv]),
+    listSqliteFiles: noSqliteSearch,
+    readSession: HERMETIC_READS,
+  }
   const template: LabForkTemplate = {
     runArgs: {
       ...{ containerName: PRIMARY.name, networkName: NETWORK, runId: RUN, serviceName: 'app' },
@@ -338,7 +342,11 @@ async function attached(t: TestContext, opts: AttachedOptions) {
     watchForkSensors: async () => async () => undefined,
     s0: new S0Ledger(),
     docker,
-    exec: { run: (argv, on) => docker([...argv], on), readSession: HERMETIC_READS },
+    exec: {
+      run: (argv, on) => docker([...argv], on),
+      listSqliteFiles: noSqliteSearch,
+      readSession: HERMETIC_READS,
+    },
     discover: async () => ({ kind: 'discovered', conns: [conn] }),
     supervisor,
     healthTimeoutMs: 3_000,

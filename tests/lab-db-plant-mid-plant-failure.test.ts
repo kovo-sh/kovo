@@ -16,7 +16,7 @@ import { runLabDbPlantStartup } from '../src/server/runtime/lab/lab-db-plant-sta
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { printedRows } from './helpers/fake-sqlite3-cli.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
-import { sqliteListing } from './helpers/sqlite-archives.ts'
+import { sqliteFiles } from './helpers/sqlite-archives.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -50,8 +50,6 @@ function stubEngine(dbFile: string, failIdentity: () => void): DbPlantExecutor {
           [`DATABASE_URL=sqlite://${CONTAINER_DB_FILE}`],
           '/srv/app',
         ])
-      const listing = sqliteListing(argv, [CONTAINER_DB_FILE])
-      if (listing !== null) return listing
       assert.equal(verb, 'exec')
       if (argv[2] !== 'sqlite3')
         throw new Error(`Docker command failed (exec): ${argv[2]} not found`)
@@ -68,6 +66,7 @@ function stubEngine(dbFile: string, failIdentity: () => void): DbPlantExecutor {
         db.close()
       }
     },
+    listSqliteFiles: sqliteFiles([CONTAINER_DB_FILE]),
     readSession: HERMETIC_READS,
   }
 }

@@ -12,7 +12,11 @@ import { execFileSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
-import { runEngineArgv } from '../src/server/runtime/lab/container-engine-runner.ts'
+import {
+  listSqliteFiles,
+  runEngineArgv,
+} from '../src/server/runtime/lab/container-engine-runner.ts'
+import type { DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
 import { inspectContainerMeta } from '../src/server/runtime/lab/lab-db-anchor.ts'
 import { findSqlite } from '../src/server/runtime/lab/lab-db-discovery.ts'
 import { folderOnDisk } from '../src/server/runtime/lab/lab-sqlite-archive.ts'
@@ -21,9 +25,11 @@ import { strangerOwned } from './helpers/owner-labels.ts'
 
 const skip =
   process.env['KOVO_REQUIRE_DOCKER_TESTS'] === '1' ? false : 'KOVO_REQUIRE_DOCKER_TESTS unset'
-const run = (argv: readonly string[], signal: AbortSignal): Promise<string> =>
-  runEngineArgv(argv, signal, 'lab', process.env)
-const exec = { run, readSession: HERMETIC_READS }
+const exec: DbPlantExecutor = {
+  run: (argv, signal) => runEngineArgv(argv, signal, 'lab', process.env),
+  listSqliteFiles: (query, signal) => listSqliteFiles(query, signal, process.env),
+  readSession: HERMETIC_READS,
+}
 const docker = (...args: string[]): string => execFileSync('docker', args, { encoding: 'utf8' })
 
 const write = (path: string, start = 'SQLite format 3\\000'): string =>
@@ -150,6 +156,9 @@ test(
   async t => {
     const name = start(t, 'alpine:3.24.0', '/usr/bin:/bin')
     docker('rm', '-f', name)
-    await assert.rejects(run(folderOnDisk(name, '/tmp/app'), t.signal), /No such container/)
+    await assert.rejects(
+      exec.listSqliteFiles(folderOnDisk(name, '/tmp/app'), t.signal),
+      /No such container/,
+    )
   },
 )

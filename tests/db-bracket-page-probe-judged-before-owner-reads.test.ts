@@ -43,7 +43,7 @@ import { listenDisposable } from './helpers/disposable.ts'
 import { printedRows, runFakeSqlite3Cli } from './helpers/fake-sqlite3-cli.ts'
 import { FORK_IDLE, FRESH_FORK_POD } from './helpers/fork-db-ports.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
@@ -158,6 +158,7 @@ async function prove(t: TestContext, guard: Guard, script: string) {
           assertSandboxRuleArgv(argv, 'lab')
           return runFakeSqlite3Cli(argv, dir, (db, sql) => printedRows(db, sql))
         },
+        listSqliteFiles: noSqliteSearch,
         readSession: HERMETIC_READS,
       },
       connections: async () => ({

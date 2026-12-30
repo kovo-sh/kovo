@@ -34,6 +34,7 @@ import {
   type LoopbackPersona,
 } from './helpers/universal-prove-loopback.ts'
 import { newSharedRoundForkLedger } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
+import { noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -58,7 +59,10 @@ function labOf(t: TestContext, survey: S0Finding, origin = 'http://127.0.0.1:300
     label: 'lab fork',
     now: () => 0,
     s0: new S0Ledger(),
-    exec: { run: argv => Promise.reject(new Error(`no engine to run ${argv.join(' ')}`)) },
+    exec: {
+      listSqliteFiles: noSqliteSearch,
+      run: argv => Promise.reject(new Error(`no engine to run ${argv.join(' ')}`)),
+    },
     originOf: () => origin,
     keyOf: () => ({ id: 'template-a' }),
     gradeOf: () => 'independent_boot',

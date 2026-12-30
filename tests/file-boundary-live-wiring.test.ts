@@ -30,6 +30,7 @@ import { mintLabFsSentinel } from '../src/server/runtime/lab/oss-onboarder.ts'
 import { closeSharedUntrustedComputePool } from '../src/server/runtime/sandbox/untrusted-compute-pool.ts'
 import { writeLabFsSentinelDescriptor } from './helpers/fs-sentinel-descriptor.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 
 const ORIGIN = 'http://127.0.0.1:41873'
 const HANDOFF_MODULE = pathToFileURL(
@@ -150,7 +151,12 @@ test('compose stack: every service container receives the run sentinel mounts', 
     await closeSharedUntrustedComputePool()
   })
   using _env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
-  const runner = new LabRunner({ docker: fake.docker, stateDir: join(work, 'state'), env: {} })
+  const runner = new LabRunner({
+    listSqliteFiles: noSqliteSearch,
+    docker: fake.docker,
+    stateDir: join(work, 'state'),
+    env: {},
+  })
   await runner.startLabTarget({
     runId: 'run-fsb-compose',
     environment: 'local-lab',
@@ -191,7 +197,12 @@ test('origin mismatch: the descriptor hand-off is refused and nothing attaches',
   const path = join(mount.hostDir, 'handoff.json')
   writeLabFsSentinelDescriptor(path, mount, ORIGIN)
   const env: NodeJS.ProcessEnv = { [LAB_FS_SENTINEL_FILE_ENV]: path }
-  const runner = new LabRunner({ docker: async () => '', stateDir: join(work, 'state'), env: {} })
+  const runner = new LabRunner({
+    listSqliteFiles: noSqliteSearch,
+    docker: async () => '',
+    stateDir: join(work, 'state'),
+    env: {},
+  })
   const origins = ['http://127.0.0.1:41874']
   const scan = acquireScanFsSentinel({ bootLab: false, origins, baseDir: work, env, runner })
   assert.equal(scan.refused, 'origin_mismatch')

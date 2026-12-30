@@ -37,7 +37,7 @@ import {
   testForkSizing,
 } from './helpers/fork-db-ports.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 import { idOf } from './helpers/pg-fork-server-engine.ts'
 import { wholeInspect } from './helpers/whole-inspect.ts'
 import { hostForkIo } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
@@ -70,6 +70,7 @@ function engineOf(t: TestContext) {
     docker,
     exec: {
       run: (argv: readonly string[], s: AbortSignal) => docker([...argv], s),
+      listSqliteFiles: noSqliteSearch,
       readSession: HERMETIC_READS,
     },
     supervisor: new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid }),

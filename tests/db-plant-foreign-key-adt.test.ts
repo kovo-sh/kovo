@@ -27,7 +27,7 @@ import { compositeRowPk } from '../src/server/core/ids/custody-ids.ts'
 import { keyedRowSelect } from '../src/server/runtime/lab/lab-db-row-frontier.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { printedRows, runFakeSqlite3Cli } from './helpers/fake-sqlite3-cli.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 
 const signal = new AbortController().signal
 const dir = mkdtempSync(join(tmpdir(), 'kovo-fk-adt-'))
@@ -50,6 +50,7 @@ async function lab(ddl: string) {
         return ''
       })
     },
+    listSqliteFiles: noSqliteSearch,
     readSession: HERMETIC_READS,
   }
   const plant = createDbPlant({ engine: 'sqlite', container: 'lab-db', file }, executor)

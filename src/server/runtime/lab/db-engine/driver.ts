@@ -180,7 +180,11 @@ export type DbClientMode =
 
 export interface DbEngineWire {
   /** The client `conn`'s container ships; rejects naming every candidate when it ships none. */
-  resolve(conn: DbConnection, exec: DbPlantExecutor, signal: AbortSignal): Promise<ResolvedClient>
+  resolve(
+    conn: DbConnection,
+    exec: Pick<DbPlantExecutor, 'run'>,
+    signal: AbortSignal,
+  ): Promise<ResolvedClient>
   /** The structured engine argv (no shell, no host network), pinned to one wire encoding and time zone. */
   argv(conn: DbConnection, client: ResolvedClient, mode: DbClientMode): string[]
   /** One statement for a `session` client, then `sentinel` on a line of its own. */

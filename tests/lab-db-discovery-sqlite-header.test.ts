@@ -22,7 +22,7 @@ import {
 } from '../src/server/runtime/lab/lab-db-plant-startup.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
-import { treeListing } from './helpers/sqlite-archives.ts'
+import { treeFiles, treeProgram } from './helpers/sqlite-archives.ts'
 
 const root = mkdtempSync(join(tmpdir(), 'kovo-lab-db-header-'))
 after(() => rmSync(root, { recursive: true, force: true }))
@@ -56,6 +56,7 @@ function labContainer(opts: {
   write(TEXT_DB, 'application/json;json\ntext/plain;txt\n')
   write('/data/short.db', 'SQLite')
   write('/data/empty.db', '')
+  const notFound = () => new EngineArgvExitError('exec: "find": executable file not found', 127, '')
   const exec: DbPlantExecutor = {
     async run(argv) {
       assertSandboxRuleArgv(argv, 'lab')
@@ -65,11 +66,8 @@ function labContainer(opts: {
           ...['/lab-app-1', [], '/app', [{ Destination: '/data', RW: true }]],
           ...[null, null, 'none'], // no networks, no tmpfs, no `/dev/shm`
         ])
-      if (opts.archive === 'refused') {
-        if (argv[0] === 'cp') throw new Error('the engine is busy')
-        throw new EngineArgvExitError('exec: "find": executable file not found', 127, '')
-      }
-      const listing = await treeListing(argv, host)
+      if (opts.archive === 'refused') throw notFound()
+      const listing = await treeProgram(argv, host)
       if (listing !== null) return listing
       if (argv[2] === 'sqlite3') {
         const file = argv.at(-2)!
@@ -77,6 +75,10 @@ function labContainer(opts: {
         return '' // an empty catalog: `no_tables`
       }
       throw new Error(`unexpected ${argv.join(' ')}`)
+    },
+    listSqliteFiles: async (query, on) => {
+      if (opts.archive !== 'refused') return treeFiles(host)(query, on)
+      throw query.shows === 'heads' ? notFound() : new Error('the engine is busy')
     },
     readSession: HERMETIC_READS,
   }

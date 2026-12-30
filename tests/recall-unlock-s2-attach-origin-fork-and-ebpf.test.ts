@@ -40,7 +40,7 @@ import { loopbackApp, withForkIngress } from './helpers/fork-ingress-engine.ts'
 import { flagValues, pgForkEngine } from './helpers/pg-fork-server-engine.ts'
 import type { PgForkEngineHost } from './helpers/pg-fork-server-engine.ts'
 import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 import { bareRefusal } from './helpers/bare-refusal.ts'
 import { hostAttachForks, FRESH_STATE, databasesOf } from './helpers/fork-db-ports.ts'
 
@@ -180,7 +180,11 @@ function harness(
     watchForkSensors: async () => async () => undefined,
     s0: new S0Ledger(),
     docker: engine.docker,
-    exec: { run: (argv, signal) => engine.docker([...argv], signal), readSession: HERMETIC_READS },
+    exec: {
+      run: (argv, signal) => engine.docker([...argv], signal),
+      listSqliteFiles: noSqliteSearch,
+      readSession: HERMETIC_READS,
+    },
     discover: async () =>
       Array.isArray(live)
         ? { kind: 'discovered', conns: live }
@@ -839,7 +843,7 @@ test('LabRunner: attach scope rides the attach forks and binds eBPF sensors to t
     { env: [], user: '1000:1000', mounts: [], networks: ['app-a_default'] },
     1,
   )
-  const runner = new LabRunner({ docker: engine.docker, stateDir })
+  const runner = new LabRunner({ listSqliteFiles: noSqliteSearch, docker: engine.docker, stateDir })
   t.after(() => runner.stopAll())
   assert.deepEqual(labRunAttachScope(false, ORIGIN), { kind: 'attach_origin', origin: ORIGIN })
   assert.deepEqual(labRunAttachScope(true, ORIGIN), { kind: 'lab' })

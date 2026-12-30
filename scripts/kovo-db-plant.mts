@@ -55,7 +55,10 @@ import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { parseArgs } from 'node:util'
 import { z } from 'zod'
-import { runEngineArgv } from '../src/server/runtime/lab/container-engine-runner.ts'
+import {
+  listSqliteFiles,
+  runEngineArgv,
+} from '../src/server/runtime/lab/container-engine-runner.ts'
 import {
   type LabRuntimeRequest,
   type LabRuntimeResolution,
@@ -65,6 +68,7 @@ import {
   createDbPlant,
   type DbConnection,
   type DbPlant,
+  type DbPlantExecutor,
   type DbPlantRequest,
 } from '../src/server/runtime/lab/db-plant.ts'
 import {
@@ -269,12 +273,7 @@ async function runMatrixCheckpoint(
   const rows: MatrixCheckpointRow[] = []
   for (const bug of bugs) {
     const key = JSON.stringify(bug.db)
-    const plant =
-      plants.get(key) ??
-      createDbPlant(connectionOf(bug.db, env), {
-        run: (argv, runSignal) => runEngineArgv(argv, runSignal, 'lab', env),
-        readSession: { kind: 'startup_one_shot' },
-      })
+    const plant = plants.get(key) ?? createDbPlant(connectionOf(bug.db, env), engineExec(env))
     plants.set(key, plant)
     try {
       rows.push(await checkpointBug(bug, plant, signal))
@@ -327,9 +326,10 @@ type PlantRequest =
 /** The plant step of one `--auto` run: never requested (read-only default), or the startup plant's outcome. */
 type AutoPlantStep = { readonly kind: 'not_requested' } | LabDbPlantStartupOutcome
 
-const engineExec = (env: NodeJS.ProcessEnv) => ({
-  run: (argv: readonly string[], signal: AbortSignal) => runEngineArgv(argv, signal, 'lab', env),
-  readSession: { kind: 'startup_one_shot' as const },
+const engineExec = (env: NodeJS.ProcessEnv): DbPlantExecutor => ({
+  run: (argv, signal) => runEngineArgv(argv, signal, 'lab', env),
+  listSqliteFiles: (query, signal) => listSqliteFiles(query, signal, env),
+  readSession: { kind: 'startup_one_shot' },
 })
 
 /** `autoScope` result: a lab scope, or a failed / malformed engine CLI call (never folded into `outside_lab`). */

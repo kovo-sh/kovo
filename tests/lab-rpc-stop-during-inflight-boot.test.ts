@@ -16,6 +16,7 @@ import { LabRunner } from '../src/server/lab-runner.ts'
 import { mintLabFsSentinel, removeLabFsSentinel } from '../src/server/runtime/lab/oss-onboarder.ts'
 import type { Store } from '../src/server/store.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 
 function gatedDocker() {
   const live = new Set<string>()
@@ -81,7 +82,11 @@ function startGatedBoot(t: TestContext, prefix: string) {
   writeFileSync(join(repoDir, 'server.js'), 'module.exports = {}\n')
   const env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
   const docker = gatedDocker()
-  const runner = new LabRunner({ docker: docker.runner, stateDir: join(workspace, 'state') })
+  const runner = new LabRunner({
+    listSqliteFiles: noSqliteSearch,
+    docker: docker.runner,
+    stateDir: join(workspace, 'state'),
+  })
   const fsSentinelMount = mintLabFsSentinel({ baseDir: workspace })
   t.after(async () => {
     await runner.stopAll().catch(() => undefined)

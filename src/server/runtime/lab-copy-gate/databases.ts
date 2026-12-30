@@ -193,8 +193,7 @@ export async function serverLoginsOf(
 }
 
 /** Runs the readers' `exec` commands through the API, in the one container they are for. */
-const executorIn = (engine: Engine, container: string): DbPlantExecutor => ({
-  readSession: { kind: 'startup_one_shot' },
+const executorIn = (engine: Engine, container: string): Pick<DbPlantExecutor, 'run'> => ({
   run: async (argv, signal) => {
     let at = 1
     const env: string[] = []

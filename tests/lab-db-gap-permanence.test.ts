@@ -27,8 +27,8 @@ import { discoverKovoLabDbConnections } from '../src/server/runtime/lab/lab-db-s
 import { bindLabDbSnapshotPort } from '../src/server/runtime/lab/lab-db-snapshot-binding.ts'
 import { resolveLiveLabLogContext } from '../src/server/runtime/lab/target-log-discovery.ts'
 import { printedRows, runFakeSqlite3Cli } from './helpers/fake-sqlite3-cli.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
-import { sqliteListing } from './helpers/sqlite-archives.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
+import { sqliteFiles } from './helpers/sqlite-archives.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -55,6 +55,7 @@ function portOf(files: readonly string[], gapsAt: (discovery: number) => readonl
           return printedRows(db, sql)
         })
       },
+      listSqliteFiles: noSqliteSearch,
       readSession: HERMETIC_READS,
     },
     connections: async () => ({
@@ -126,9 +127,8 @@ describe('the run keeps a settled discovery only', () => {
       ...{ workdir: root, mounts: [], ram: { tmpfs: [], shm: 'absent' }, endpoints: [] },
     }
     const exec: DbPlantExecutor = {
-      run: async argv =>
-        sqliteListing(argv, files) ??
-        runFakeSqlite3Cli(argv, root, (db, sql) => printedRows(db, sql)),
+      run: async argv => runFakeSqlite3Cli(argv, root, (db, sql) => printedRows(db, sql)),
+      listSqliteFiles: sqliteFiles(files),
       readSession: HERMETIC_READS,
     }
     let discoveries = 0
@@ -169,6 +169,7 @@ describe('an unread container is a transient gap', () => {
       if (argv[0] === 'ps') return `${DB}\n`
       return argv.some(a => a.startsWith('[{{json .Id}}')) ? neighbours() : 'null'
     },
+    listSqliteFiles: noSqliteSearch,
     readSession: HERMETIC_READS,
   })
   const listed = (): string => JSON.stringify([DB, { n: { NetworkID: NET, Aliases: ['db'] } }])

@@ -51,6 +51,7 @@ import { hostForkIo } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 import { labRunLabels } from './helpers/lab-run-labels.ts'
 import { noSiblings } from './helpers/fork-db-ports.ts'
+import { listDockerSqliteFiles } from '../src/server/lab-proxy.ts'
 
 const execFileAsync = promisify(execFile)
 const REQUIRE_DOCKER = process.env.KOVO_REQUIRE_DOCKER_TESTS === '1'
@@ -233,6 +234,7 @@ async function liveForkRoundTrip(t: TestContext, flavor: Flavor): Promise<void> 
   const supervisor = new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid })
   const exec = {
     run: (argv: readonly string[], s: AbortSignal) => docker([...argv], s),
+    listSqliteFiles: listDockerSqliteFiles,
     readSession: HERMETIC_READS,
   }
   const io: ForkIo = hostForkIo({ docker, exec, supervisor })

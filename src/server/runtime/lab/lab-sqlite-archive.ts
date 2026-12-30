@@ -2,24 +2,42 @@
  * The two ways to read the first bytes of a live lab's files (`layer: runtime`): the container's own `find` and `head`, and, for an
  * image that ships none, tar archives of the engine, by the reader shared with the lab copy gate (`lab-copy-gate/tar-files.ts`).
  *
- * Either output is long (a line for each file, or all that is in it) and binary: the engine runner (`container-engine-runner.ts`)
- * reads it as it comes and keeps only {@link sqliteListingOf}. The engine hands out no first bytes of files without the rest.
+ * Either output is long (a line for each file, or all that is in it) and binary, so it is never held: whoever runs a
+ * {@link SqliteFileQuery} (`DbPlantExecutor.listSqliteFiles`) hands its output to {@link sqliteFilesShownBy} as it comes. The engine
+ * hands out no first bytes of files without the rest.
  */
+import { assertNever } from '../../../shared/run-status.ts'
 import { isSqliteFile, SQLITE_MAGIC, sqliteFilesIn } from '../lab-copy-gate/tar-files.ts'
 
+/** An engine command that shows files of a container with their first bytes, and the form it shows them in. */
+export interface SqliteFileQuery {
+  /** `heads`: what `head -v` prints. `folder`: an archive of a folder. `file`: an archive of what should be one file. */
+  readonly shows: 'heads' | 'folder' | 'file'
+  readonly argv: readonly string[]
+}
+
 const FIRST_BYTES = ['-type', 'f', '-size', '+15c', '-exec', 'head', '-c', '16', '-v', '{}']
-/** The end of a `find` that has `head` print the first 16 bytes of files, many at once (`+`) or one by one (`;`). */
-export const firstBytes = (each: '+' | ';'): string[] => [...FIRST_BYTES, each]
+/** A `find` that has `head` print the first 16 bytes of the files `where` leaves, many at once (`+`) or one by one (`;`). */
+export const headsFound = (
+  container: string,
+  where: readonly string[],
+  each: '+' | ';',
+): SqliteFileQuery => ({
+  shows: 'heads',
+  argv: ['exec', container, 'find', ...where, ...FIRST_BYTES, each],
+})
 
 /** A folder of a container, with what is mounted below it. */
-export const folderOnDisk = (container: string, folder: string): string[] => [
-  ...['cp', `${container}:${folder}`, '-'],
-]
+export const folderOnDisk = (container: string, folder: string): SqliteFileQuery => ({
+  shows: 'folder',
+  argv: ['cp', `${container}:${folder}`, '-'],
+})
 
 /** The one file a setting names, through any link. */
-export const namedFile = (container: string, file: string): string[] => [
-  ...['cp', '-L', `${container}:${file}`, '-'],
-]
+export const namedFile = (container: string, file: string): SqliteFileQuery => ({
+  shows: 'file',
+  argv: ['cp', '-L', `${container}:${file}`, '-'],
+})
 
 /**
  * The SQLite files of a `head -v` output: `==> <path> <==`, then what the file starts with. The 16 bytes of a file never hold the
@@ -40,15 +58,21 @@ async function sqliteHeadsIn(output: AsyncIterable<Buffer>): Promise<string[]> {
 }
 
 /**
- * What is kept of the output of one of the commands above: the SQLite files in it, as a JSON list of the names it gives them. Null
- * for any other command. Rejects when an archive is cut; a whole one counts whatever the command says at its end.
+ * The SQLite files in the output of a query, by the names it gives them (`itself` for the one of a `file`). Rejects when an archive
+ * is cut; a whole one counts whatever the command says at its end.
  */
-export function sqliteListingOf(
-  argv: readonly string[],
+export async function sqliteFilesShownBy(
+  { shows }: SqliteFileQuery,
   output: AsyncIterable<Buffer>,
-): Promise<string> | null {
-  const isHeads = argv[0] === 'exec' && argv.slice(-11, -1).join(' ') === FIRST_BYTES.join(' ')
-  if (!isHeads && argv[0] !== 'cp') return null
-  if (argv[1] === '-L') return isSqliteFile(output).then(is => JSON.stringify(is ? ['itself'] : []))
-  return (isHeads ? sqliteHeadsIn : sqliteFilesIn)(output).then(files => JSON.stringify(files))
+): Promise<readonly string[]> {
+  switch (shows) {
+    case 'heads':
+      return sqliteHeadsIn(output)
+    case 'folder':
+      return sqliteFilesIn(output)
+    case 'file':
+      return (await isSqliteFile(output)) ? ['itself'] : []
+    default:
+      return assertNever(shows)
+  }
 }

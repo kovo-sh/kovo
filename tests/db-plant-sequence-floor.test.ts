@@ -19,8 +19,8 @@ import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts
 import { rowLines } from './helpers/db-row-stream.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
 import { printedRows } from './helpers/fake-sqlite3-cli.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
-import { shimListings, sqliteListing } from './helpers/sqlite-archives.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
+import { shimListings, sqliteFiles } from './helpers/sqlite-archives.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 const signal = new AbortController().signal
@@ -33,8 +33,6 @@ function sqliteExec(file: string, writes: string[]): DbPlantExecutor {
   return {
     async run(argv) {
       assertSandboxRuleArgv(argv, 'lab')
-      const listing = sqliteListing(argv, [CONTAINER_DB_FILE])
-      if (listing !== null) return listing
       assert.equal(argv[2], 'sqlite3')
       const db = new DatabaseSync(file)
       try {
@@ -50,6 +48,7 @@ function sqliteExec(file: string, writes: string[]): DbPlantExecutor {
         db.close()
       }
     },
+    listSqliteFiles: sqliteFiles([CONTAINER_DB_FILE]),
     readSession: HERMETIC_READS,
   }
 }
@@ -187,6 +186,7 @@ function scripted(
       writes.push(sql)
       return ''
     },
+    listSqliteFiles: noSqliteSearch,
     readSession: HERMETIC_READS,
   }
   return { exec, writes, reads }

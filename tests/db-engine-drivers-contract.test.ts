@@ -26,7 +26,7 @@ import {
 } from '../src/server/runtime/lab/db-plant.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { catalogAnswer } from './helpers/db-row-stream.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 
 const ENGINES: readonly DbEngine[] = ['postgres', 'mysql', 'mariadb', 'sqlite']
 const { postgres, mysql, sqlite } = DRIVERS
@@ -251,6 +251,7 @@ describe('operands and values', () => {
             if (answer === null && sql !== '--version') asked.push(sql)
             return Promise.resolve(answer ?? '')
           },
+          listSqliteFiles: noSqliteSearch,
           readSession: HERMETIC_READS,
         },
       )
@@ -515,7 +516,7 @@ describe('client wire', () => {
       probed.push(bin)
       return bins.includes(bin) ? Promise.resolve('') : Promise.reject(new Error(`no ${bin}`))
     }
-    return { probed, run, readSession: HERMETIC_READS }
+    return { probed, run, listSqliteFiles: noSqliteSearch, readSession: HERMETIC_READS }
   }
 
   test('resolveMysqlFamilyBin takes the engine’s own spelling first, for each tool', async t => {

@@ -34,7 +34,10 @@ import {
   listenDisposableStream,
   spawnDisposable as spawnOnHost,
 } from '../src/server/runtime/disposable-handles.ts'
-import { runEngineArgv } from '../src/server/runtime/lab/container-engine-runner.ts'
+import {
+  listSqliteFiles,
+  runEngineArgv,
+} from '../src/server/runtime/lab/container-engine-runner.ts'
 import type { DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
 import { discoverAttachLiveDbs } from '../src/server/runtime/lab/lab-fork-adapter-attach.ts'
 import { hostForkSnapshots } from '../src/server/runtime/lab/lab-fork-snapshot-host.ts'
@@ -253,6 +256,7 @@ async function clonesOfAppA(t: TestContext): Promise<void> {
     runEngineArgv(argv, signal, role ?? 'lab', env)
   const run: DbPlantExecutor = {
     run: (argv, signal) => engine([...argv], signal),
+    listSqliteFiles: (query, on) => listSqliteFiles(query, on, env),
     readSession: { kind: 'startup_one_shot' },
   }
   const stateDir = join(dir, 'state')

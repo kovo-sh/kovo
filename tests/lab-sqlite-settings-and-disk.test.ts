@@ -6,11 +6,12 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
+import type { DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
 import { EngineArgvExitError } from '../src/server/runtime/lab/engine-argv-exit-error.ts'
 import { candidateConnections } from '../src/server/runtime/lab/lab-db-plant-startup.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
-import { sqliteListing } from './helpers/sqlite-archives.ts'
+import { realPath, sqliteFiles } from './helpers/sqlite-archives.ts'
 
 interface App {
   readonly env?: Readonly<Record<string, string>>
@@ -23,11 +24,21 @@ interface App {
 /** What discovery says of an app in `/srv` with a volume at `/data`. */
 async function discovered(t: TestContext, { env = {}, files, tmpfs = [], image }: App) {
   t.mock.method(console, 'warn', () => undefined)
-  const run = async (argv: readonly string[]): Promise<string> => {
+  const admitted = (argv: readonly string[]): void => {
     assertSandboxRuleArgv(argv, 'lab')
     if (argv[0] === 'exec' && image === 'without_find')
       throw new EngineArgvExitError(`exec: "${argv[2]}": not found in $PATH`, 127, '')
-    return sqliteListing(argv, files) ?? assert.fail(argv.join(' '))
+  }
+  const exec: DbPlantExecutor = {
+    run: async argv => {
+      admitted(argv)
+      return realPath(argv) ?? assert.fail(argv.join(' '))
+    },
+    listSqliteFiles: async (query, on) => {
+      admitted(query.argv)
+      return sqliteFiles(files)(query, on)
+    },
+    readSession: HERMETIC_READS,
   }
   const { conns, gaps, notes } = await candidateConnections(
     {
@@ -35,7 +46,7 @@ async function discovered(t: TestContext, { env = {}, files, tmpfs = [], image }
       ...{ mounts: [{ destination: '/data', writable: true }], endpoints: [] },
       ram: { tmpfs, shm: 'mounted' },
     },
-    { run, readSession: HERMETIC_READS },
+    exec,
     t.signal,
   )
   return {

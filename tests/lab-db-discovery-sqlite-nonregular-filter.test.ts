@@ -15,7 +15,7 @@ import { after, describe, test } from 'node:test'
 import { labDbConnections } from '../src/server/runtime/lab/lab-db-plant-startup.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
-import { treeListing } from './helpers/sqlite-archives.ts'
+import { treeFiles, treeProgram } from './helpers/sqlite-archives.ts'
 
 const root = mkdtempSync(join(tmpdir(), 'kovo-nonreg-'))
 after(() => rmSync(root, { recursive: true, force: true }))
@@ -41,10 +41,14 @@ function container(...named: readonly string[]) {
       if (argv[0] === 'ps') return 'ctr-app\n'
       if (argv[0] === 'inspect')
         return JSON.stringify(['/app-a-web-1', env, '/app', [], null, null, 'none'])
-      return (await treeListing(argv, host)) ?? assert.fail(argv.join(' '))
+      return (await treeProgram(argv, host)) ?? assert.fail(argv.join(' '))
     }
     const signal = AbortSignal.timeout(4_000)
-    const all = await labDbConnections({ run, readSession: HERMETIC_READS }, scope, signal)
+    const all = await labDbConnections(
+      { run, listSqliteFiles: treeFiles(host), readSession: HERMETIC_READS },
+      scope,
+      signal,
+    )
     assert.ok(all.kind === 'connections', JSON.stringify(all))
     assert.deepEqual(all.unreachable, [], 'a setting that means nothing is no gap')
     const files = all.conns.map(conn => (conn.engine === 'sqlite' ? conn.file : conn.engine))

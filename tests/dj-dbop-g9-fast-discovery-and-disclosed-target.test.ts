@@ -37,8 +37,8 @@ import { bindProberIdentityPort } from '../src/server/verify/fact-log-prober-ide
 import { listenDisposable } from './helpers/disposable.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { printedRows } from './helpers/fake-sqlite3-cli.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
-import { sqliteListing, treeListing } from './helpers/sqlite-archives.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
+import { sqliteFiles, treeFiles, treeProgram } from './helpers/sqlite-archives.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -77,25 +77,35 @@ function appTree(): string {
 
 describe('G9-1: batched `head -c 16 -v` SQLite discovery', () => {
   const places = { mounts: [], ram: { tmpfs: [], shm: 'absent' } } as const
-  /** What is found in `workdir` when `answer` is the engine, and the programs it was asked for, in order. */
-  const find = async (workdir: string, answer: (argv: readonly string[]) => unknown) => {
+  const tree = treeFiles(path => path)
+  const program = async (argv: readonly string[]) =>
+    (await treeProgram(argv, path => path)) ?? assert.fail(argv.join(' '))
+  /** What is found in `workdir` when the engine answers by `list` and `run`, and the programs it was asked for, in order. */
+  const find = async (
+    workdir: string,
+    list: DbPlantExecutor['listSqliteFiles'] = tree,
+    run: DbPlantExecutor['run'] = program,
+  ) => {
     const log: (readonly string[])[] = []
-    const run = async (argv: readonly string[]): Promise<string> => {
+    const asked = (argv: readonly string[]): void => {
       assertSandboxRuleArgv(argv, 'lab')
       log.push(argv)
-      return String(await answer(argv))
+    }
+    const exec: DbPlantExecutor = {
+      run: async (argv, on) => (asked(argv), run(argv, on)),
+      listSqliteFiles: async (query, on) => (asked(query.argv), list(query, on)),
+      readSession: HERMETIC_READS,
     }
     const meta = { id: 'ctr-app', env: new Map<string, string>(), workdir, ...places }
-    const found = await findSqlite(meta, { run, readSession: HERMETIC_READS }, signal)
+    const found = await findSqlite(meta, exec, signal)
     return { found, log, programs: log.map(argv => (argv[0] === 'exec' ? argv[2] : argv[0])) }
   }
-  const real = (argv: readonly string[]) => treeListing(argv, path => path)
   const only = (files: readonly string[]) => ({ files, unread: [], awaited: [], notes: [] })
   const databasesOf = (app: string) => [join(app, 'data', 'app.db'), join(app, 'data', 'store')]
 
   it('one find batches headers through head: extensionless SQLite found, mimics and pruned trees not', async () => {
     const app = appTree()
-    const { found, log } = await find(app, real)
+    const { found, log } = await find(app)
     assert.deepEqual(found, only(databasesOf(app)))
     assert.equal(log.length, 1)
     assert.deepEqual(log[0]!.slice(-7), ['-exec', 'head', '-c', '16', '-v', '{}', '+'])
@@ -103,16 +113,17 @@ describe('G9-1: batched `head -c 16 -v` SQLite discovery', () => {
 
   it('an image without find, or with a head that prints no first bytes, is read from outside, and is asked once', async () => {
     const app = appTree()
-    const noFind = await find(app, argv => {
-      if (argv[0] === 'cp') return real(argv)
-      throw new EngineArgvExitError('exec: "find": executable file not found in $PATH', 127, '')
-    })
+    const listing =
+      (why: Error): typeof tree =>
+      async (query, on) => {
+        if (query.shows === 'heads') throw why
+        return tree(query, on)
+      }
+    const gone = 'exec: "find": executable file not found in $PATH'
+    const noFind = await find(app, listing(new EngineArgvExitError(gone, 127, '')))
     assert.deepEqual(noFind.programs, ['find', 'cp'])
-    const noHead = await find(app, argv => {
-      if (argv[0] === 'cp') return real(argv)
-      if (argv.includes('-xdev')) throw new Error("head: invalid option -- 'v'")
-      return ''
-    })
+    const noFirstBytes = listing(new Error("head: invalid option -- 'v'"))
+    const noHead = await find(app, noFirstBytes, async () => '')
     assert.deepEqual(noHead.programs, ['find', 'find', 'cp'])
     for (const [{ found }, program] of [
       [noFind, 'find'],
@@ -124,10 +135,12 @@ describe('G9-1: batched `head -c 16 -v` SQLite discovery', () => {
   })
 
   it('a real EACCES failure of the root user fails closed, its Permission denied diagnostic kept', async () => {
-    const { found, programs } = await find('/srv/app', argv => {
-      if (argv[2] === 'id') return '0\n'
-      if (argv[3] === '/dev/null') return '==> /dev/null <==\n'
+    const denied = async () => {
       throw new Error("find: '/srv/app/private': Permission denied")
+    }
+    const { found, programs } = await find('/srv/app', denied, async argv => {
+      if (argv[2] === 'id') return '0\n'
+      return argv[3] === '/dev/null' ? '==> /dev/null <==\n' : denied()
     })
     assert.deepEqual(found.files, [])
     assert.match(found.unread.join(), /^find: .*Permission denied/)
@@ -142,7 +155,9 @@ describe('G9-1: batched `head -c 16 -v` SQLite discovery', () => {
     writeAt(join(app, 'data', 'secret.key'), Buffer.alloc(32))
     for (const path of [locked, folder, join(app, 'data', 'secret.key')]) chmodSync(path, 0)
     t.after(() => chmodSync(folder, 0o700))
-    const { found, log } = await find(app, argv => (argv[0] === 'cp' ? '["itself"]' : real(argv)))
+    const { found, log } = await find(app, async (query, on) =>
+      query.shows === 'file' ? ['itself'] : tree(query, on),
+    )
     const [plain, store] = databasesOf(app)
     assert.deepEqual(found, {
       ...only([plain!, locked, store!]),
@@ -177,10 +192,11 @@ describe('G9-2: concurrent container inspection and candidate discovery', () => 
           const id = argv.at(-1)!
           return slow(id, JSON.stringify([`/lab-${id}`, [], '/srv', [], {}]))
         }
-        const id = argv[1]!.split(':')[0]!
-        const listing = sqliteListing(argv, [`/srv/${id}.db`])
-        if (listing !== null) return slow(id, listing)
         throw new Error(`unexpected ${argv.join(' ')}`)
+      },
+      async listSqliteFiles(query, on) {
+        const id = query.argv[1]!
+        return slow(id, await sqliteFiles([`/srv/${id}.db`])(query, on))
       },
       readSession: HERMETIC_READS,
     }
@@ -278,6 +294,7 @@ function sqliteExecutor(): DbPlantExecutor {
         db.close()
       }
     },
+    listSqliteFiles: noSqliteSearch,
     readSession: HERMETIC_READS,
   }
 }

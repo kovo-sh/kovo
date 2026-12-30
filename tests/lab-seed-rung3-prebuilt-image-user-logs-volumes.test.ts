@@ -23,6 +23,7 @@ import { resolveLabServiceUser } from '../src/server/runtime/lab/lab-service-lau
 import { newLabLaunchProfile } from '../src/server/runtime/lab/lab-launch-profile.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
+import { noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 
 const scratch = mkdtempSync(join(tmpdir(), 'kovo-lab-prebuilt-'))
 after(() => rmSync(scratch, { recursive: true, force: true }))
@@ -66,6 +67,7 @@ async function launch(input: {
 }) {
   const engine = fakeEngine(input.imageUser ?? '')
   const runner = new LaunchProbe({
+    listSqliteFiles: noSqliteSearch,
     docker: engine.docker,
     stateDir: join(scratch, 'state'),
     env: input.env ?? {},
