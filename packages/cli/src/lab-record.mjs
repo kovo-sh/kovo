@@ -14,9 +14,12 @@ import { readPrivateFile } from './private-file.mjs'
  *   record of an older Kovo, and `composeFile`: the lab file's repo-relative
  *   POSIX path, so a restore re-runs the boot policy on the current lab file (records without them restore nothing)
  * @typedef {{ projectId: string, origin: string, restore: LabRestoreSpec | null, hostPorts: number[],
- *   database: import('./lab-database.mjs').LabDatabase }} LabRecord
+ *   database: import('./lab-database.mjs').LabDatabase, untoldUsers: UntoldUsers }} LabRecord
  *   `hostPorts`: the lab ports forwarded from host 127.0.0.1 on the Kovo VM (`recordLabHostPorts`); a fresh boot
  *   clears them until its ports are published again
+ * @typedef {{ kind: 'none' } | { kind: 'all' } | { kind: 'personas', ids: string[] }} UntoldUsers the accounts made in Clerk that the
+ *   app has forgotten with its data and has not been told of since (`lab-clerk-events.mjs`), by Kovo's own id; `all`: every one the
+ *   project has, because Kovo could not read which those are
  */
 
 const labsDir = home => join(home, 'labs')
@@ -34,6 +37,12 @@ function parseRestore(raw) {
   return strings && isStringArray(args) ? { args, override, service, network, alias, root, copied, composeFile } : null
 }
 
+/** The record of an older Kovo has none. @returns {UntoldUsers} */
+function parseUntoldUsers(raw) {
+  if (raw?.kind === 'all') return { kind: 'all' }
+  return raw?.kind === 'personas' && isStringArray(raw.ids) && raw.ids.length > 0 ? { kind: 'personas', ids: raw.ids } : { kind: 'none' }
+}
+
 /**
  * The lab a previous boot registered (`<kovoHome>/labs/<project>.json`); `restore` is null for records written
  * before Kovo recorded how to restart the lab.
@@ -48,7 +57,10 @@ export function readLabRecord(home, project) {
   const origin = typeof parsed.origin === 'string' && URL.canParse(parsed.origin) ? new URL(parsed.origin).origin : ''
   const ports = Array.isArray(parsed.hostPorts) ? parsed.hostPorts : []
   const hostPorts = ports.filter(p => Number.isInteger(p) && p > 0 && p < 65536)
-  return { projectId: parsed.projectId, origin, restore: parseRestore(parsed.restore), hostPorts, database: parseLabDatabase(parsed.database) }
+  return {
+    projectId: parsed.projectId, origin, restore: parseRestore(parsed.restore), hostPorts, database: parseLabDatabase(parsed.database),
+    untoldUsers: parseUntoldUsers(parsed.untoldUsers),
+  }
 }
 
 /** The compose projects of the labs with a record file, whatever is in it. @param {string} home @returns {string[]} */

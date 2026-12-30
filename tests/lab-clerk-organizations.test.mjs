@@ -725,7 +725,7 @@ async function refusingLab(t, clerk, options) {
 }
 const commands = envelope => envelope.remediation.map(r => r.command)
 const TODAY =
-  /refused the session \(expired\).*The sign-in itself worked, so the sign-in page and the secret are not the problem/
+  /refused the session\. .*The sign-in itself worked, so the sign-in page and the secret are not the problem/
 
 test('a refused session of an account that Clerk has in no organization names that cause and how the account joins one', async t => {
   const clerk = fakeClerk()
