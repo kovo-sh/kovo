@@ -60,7 +60,7 @@ interface OtherWaysToConnectProps {
 }
 
 /**
- * Secondary connection paths (read-only PAT, custom GitHub App / Enterprise) behind one
+ * Secondary connection paths (read-only PAT, custom GitHub App) behind one
  * collapsed disclosure, so the GitHub App sign-in stays the single prominent action.
  * Opens by default only when no App sign-in is available.
  */
@@ -71,7 +71,7 @@ export function OtherWaysToConnect(props: OtherWaysToConnectProps) {
       <Disclosure defaultOpen={!status.githubDeviceFlowConfigured || changedElsewhere}>
         <DisclosureTrigger className={SUBTLE_DISCLOSURE_TRIGGER}>
           Other ways to connect
-          <span className="font-normal text-fg-subtle">Read-only token · Enterprise</span>
+          <span className="font-normal text-fg-subtle">Read-only token · Custom app</span>
         </DisclosureTrigger>
         <DisclosureContent
           className="flex flex-col gap-3.5 pt-2.5"
@@ -151,12 +151,12 @@ function CustomAppConnectSection({
   return (
     <div className="flex flex-col gap-2 border-t border-line pt-3" data-slot="github-custom-app">
       <span className="text-[12.5px] leading-[18px] text-fg-muted">
-        <strong className="font-medium text-fg">Custom GitHub App / Enterprise.</strong>{' '}
+        <strong className="font-medium text-fg">Custom GitHub App.</strong>{' '}
         {status.clientIdSource === 'env'
           ? 'A custom GitHub App Client ID is active via KOVO_GITHUB_CLIENT_ID. Enter a Client ID below to override it for this sign-in.'
           : status.clientIdSource === 'vault'
             ? 'A custom GitHub App Client ID is saved on this machine. Enter another Client ID below to switch apps.'
-            : 'By default, Kovo uses the official Kovo Security GitHub App. Enter a custom Client ID only for GitHub Enterprise Server or custom organization apps.'}
+            : 'By default, Kovo uses the official Kovo Security GitHub App. Enter a Client ID only if your organization has its own GitHub App on github.com.'}
       </span>
       <div className="flex items-center gap-2">
         <Input
