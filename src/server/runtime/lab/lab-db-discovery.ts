@@ -9,7 +9,7 @@
  */
 import { posix } from 'node:path'
 import { assertNever } from '../../../shared/run-status.ts'
-import { belowTop, SQLITE_MAGIC } from '../lab-copy-gate/tar-files.ts'
+import { belowTop } from '../lab-copy-gate/tar-files.ts'
 import { EngineArgvExitError } from './container-engine-runner.ts'
 import type { DbConnection, DbPlantExecutor } from './db-plant.ts'
 import {
@@ -20,7 +20,7 @@ import {
   sqliteClientProbeArgv,
   type SqliteClientRung,
 } from './db-plant-sqlite-client.ts'
-import { folderOnDisk, namedFile } from './lab-sqlite-archive.ts'
+import { firstBytes, folderOnDisk, namedFile } from './lab-sqlite-archive.ts'
 import {
   type ContainerMount,
   type ContainerPlaces,
@@ -104,20 +104,6 @@ const runAdmitted = async (
   return exec.run(argv, signal)
 }
 
-/** The end of a `find` that has `head` print the first 16 bytes of files, many at once (`+`) or one by one (`;`). */
-const firstBytes = (each: '+' | ';'): string[] => [
-  ...['-type', 'f', '-size', '+15c', '-exec', 'head', '-c', '16', '-v', '{}', each],
-]
-/**
- * The SQLite files of a `head -v` listing: `==> <path> <==`, then what the file starts with. The 16 bytes of a file never hold the
- * end of such a line and a whole SQLite header, so nothing that is in a file adds one.
- */
-const sqliteListedIn = (listing: string): string[] =>
-  listing
-    .split(` <==\n${SQLITE_MAGIC.toString('latin1')}`)
-    .slice(0, -1)
-    .map(before => before.slice(before.lastIndexOf('==> ') + 4))
-
 /** The absolute paths that a program prints, one a line. */
 const linesOf = (output: string): string[] =>
   output.split('\n').filter(line => line.startsWith('/'))
@@ -138,8 +124,8 @@ type SqliteSearch =
 /**
  * Lists the SQLite files below `roots` by one `find` with `-xdev`: each folder's own filesystem only. When that fails, one
  * question tells an image without the programs from a container whose user may not open everything. For the latter it runs
- * again past the folders that user has no search permission on (POSIX `id` and `find -perm`), each attested by its own failing
- * `ls -d <dir>/.`, and at last with one `head` per file, so that one file nobody may read hides no other.
+ * again past what that user has no permission for (POSIX `id` and `find -perm`), each such folder attested by its own failing
+ * `ls -d <dir>/.`, and at last with one `head` per file, so that one file it may not read hides no other.
  */
 async function searchInside(
   container: string,
@@ -167,7 +153,7 @@ async function searchInside(
     errors.push(errText(err))
   }
   try {
-    const files = sqliteListedIn(await find(...firstBytes('+')))
+    const files = JSON.parse(await find(...firstBytes('+'))) as string[]
     return { kind: 'listed', files, unreadable: [], unsearchable: [] }
   } catch (err) {
     failed(err)
@@ -177,27 +163,26 @@ async function searchInside(
     // `find` ends well here whether or not there is a `head` that prints first bytes.
     const answer = await inside('find', '/dev/null', '-exec', 'head', '-c', '16', '-v', '{}', ';')
     if (!answer.includes('==> /dev/null <==')) return { kind: 'lacks', program: 'head' }
-    const denied = await unsearchableBy(inside)
-    const past = denied === null ? [] : ['-type', 'd', ...denied, '-prune', '-o']
+    const denied = await deniedTo(inside)
+    const folders = denied === null ? [] : ['-type', 'd', ...denied(1), '-prune']
+    const past = denied === null ? [] : [...folders, '-o', '-type', 'f', ...denied(4), '-o']
     for (const each of denied === null ? ([';'] as const) : (['+', ';'] as const)) {
       let files: string[]
       try {
-        files = sqliteListedIn(await find(...past, ...firstBytes(each)))
+        files = JSON.parse(await find(...past, ...firstBytes(each))) as string[]
       } catch (err) {
         failed(err)
         continue
       }
-      const pathsOf = async (...rest: string[]): Promise<string[]> => linesOf(await find(...rest))
-      const unsearchable =
-        denied === null ? [] : await pathsOf('-type', 'd', ...denied, '-prune', '-print')
+      const unsearchable = denied === null ? [] : linesOf(await find(...folders, '-print'))
       // `ls` itself has to run (every user may search the root folder) for its failure to be the OS that refuses.
       let isAttested = unsearchable.length === 0 || (await isSearchable(''))
       for (const dir of unsearchable) isAttested &&= !(await isSearchable(dir))
       if (!isAttested) break
       const named = anyOf(SQLITE_FILE_EXTENSIONS.map(extension => ['-name', `*.${extension}`]))
       const isDenied = ['!', '-exec', 'test', '-r', '{}', ';', '-print']
-      const unreadable =
-        each === '+' ? [] : await pathsOf(...past, '-type', 'f', ...named, ...isDenied)
+      const beside = denied === null ? [] : [...folders, '-o']
+      const unreadable = linesOf(await find(...beside, '-type', 'f', ...named, ...isDenied))
       return { kind: 'listed', files, unreadable, unsearchable }
     }
   } catch (err) {
@@ -207,21 +192,21 @@ async function searchInside(
 }
 
 /**
- * The `find` test of a folder that the container's user has no search (`x`) permission on, by POSIX permission classes: the owner
+ * The `find` test of what the container's user has no search (1) or read (4) permission on, by POSIX permission classes: the owner
  * class for its own, the group class for one of its groups, else other. Null for root, whom no permission stops.
  */
-async function unsearchableBy(
+async function deniedTo(
   inside: (...argv: string[]) => Promise<string>,
-): Promise<string[] | null> {
+): Promise<((bit: 1 | 4) => string[]) | null> {
   const uid = (await inside('id', '-u')).trim()
   const gids = (await inside('id', '-G')).trim().split(' ')
   // @syntactic-regex: wire-grammar decimal ids of POSIX `id` — a word there would be a test of `find`
   if (uid === '0' || ![uid, ...gids].every(id => /^\d+$/.test(id))) return null
   const inGroup = ['(', ...gids.flatMap((gid, i) => [...(i ? ['-o'] : []), '-group', gid]), ')']
-  return [
-    ...['(', '-user', uid, '!', '-perm', '-100'],
-    ...['-o', '!', '-user', uid, ...inGroup, '!', '-perm', '-010'],
-    ...['-o', '!', '-user', uid, '!', ...inGroup, '!', '-perm', '-001', ')'],
+  return bit => [
+    ...['(', '-user', uid, '!', '-perm', `-${bit}00`],
+    ...['-o', '!', '-user', uid, ...inGroup, '!', '-perm', `-0${bit}0`],
+    ...['-o', '!', '-user', uid, '!', ...inGroup, '!', '-perm', `-00${bit}`, ')'],
   ]
 }
 
@@ -297,7 +282,7 @@ export async function findSqlite(
     else if (search.kind === 'lacks') files = new Error('a file in memory, not looked at')
     else {
       const itself = ['find', '-L', path, '-prune', ...firstBytes('+')]
-      files = await read(['exec', meta.id, ...itself], sqliteListedIn)
+      files = await read(['exec', meta.id, ...itself])
     }
     if (!(files instanceof Error)) {
       if (files.length === 0) {

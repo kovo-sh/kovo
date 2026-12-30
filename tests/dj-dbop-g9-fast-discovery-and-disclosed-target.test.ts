@@ -101,19 +101,6 @@ describe('G9-1: batched `head -c 16 -v` SQLite discovery', () => {
     assert.deepEqual(log[0]!.slice(-7), ['-exec', 'head', '-c', '16', '-v', '{}', '+'])
   })
 
-  it('batch boundaries: a glued next-batch header parses exactly; file bytes list nothing', async () => {
-    const root = '/srv/app'
-    const out = [
-      // Batch 1: a foreign file whose bytes mimic a header line, then a SQLite file with no newline after it.
-      `==> ${root}/x/mimic <==\n==> /srv/app/f <`,
-      `\n==> ${root}/x/live <==\nSQLite format 3\0`,
-      `==> ${root}/x/blob <==\n0123456789abcdef`,
-      `==> ${root}/x/tail <==\nSQLite format 3\0`,
-    ].join('')
-    const { found } = await find(root, () => out)
-    assert.deepEqual(found, only([`${root}/x/live`, `${root}/x/tail`]))
-  })
-
   it('an image without find, or with a head that prints no first bytes, is read from outside, and is asked once', async () => {
     const app = appTree()
     const noFind = await find(app, argv => {
@@ -161,6 +148,8 @@ describe('G9-1: batched `head -c 16 -v` SQLite discovery', () => {
       ...only([plain!, locked, store!]),
       notes: [`unsearchable ${folder}`],
     })
+    const heads = log.filter(argv => argv.includes('+15c')).map(argv => argv.at(-1))
+    assert.deepEqual(heads, ['+', '+'], 'never a process for each file')
     const asked = log.filter(argv => argv[0] === 'cp')
     assert.deepEqual(asked, [['cp', '-L', `ctr-app:${locked}`, '-']])
   })

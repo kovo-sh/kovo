@@ -1,11 +1,15 @@
 /**
- * The commands that show a live lab's SQLite files as tar archives (`layer: runtime`), for an image that ships no program to search
- * with. Kovo reads the archives by the reader it shares with the lab copy gate (`lab-copy-gate/tar-files.ts`).
+ * The two ways to read the first bytes of a live lab's files (`layer: runtime`): the container's own `find` and `head`, and, for an
+ * image that ships none, tar archives of the engine, by the reader shared with the lab copy gate (`lab-copy-gate/tar-files.ts`).
  *
- * An archive is as large as what is in it, and binary: the engine runner (`container-engine-runner.ts`) reads it as it comes and
- * keeps only {@link archiveListingOf}. The engine has no way to hand out the first bytes of files without the rest.
+ * Either output is long (a line for each file, or all that is in it) and binary: the engine runner (`container-engine-runner.ts`)
+ * reads it as it comes and keeps only {@link sqliteListingOf}. The engine hands out no first bytes of files without the rest.
  */
-import { isSqliteFile, sqliteFilesIn } from '../lab-copy-gate/tar-files.ts'
+import { isSqliteFile, SQLITE_MAGIC, sqliteFilesIn } from '../lab-copy-gate/tar-files.ts'
+
+const FIRST_BYTES = ['-type', 'f', '-size', '+15c', '-exec', 'head', '-c', '16', '-v', '{}']
+/** The end of a `find` that has `head` print the first 16 bytes of files, many at once (`+`) or one by one (`;`). */
+export const firstBytes = (each: '+' | ';'): string[] => [...FIRST_BYTES, each]
 
 /** A folder of a container, with what is mounted below it. */
 export const folderOnDisk = (container: string, folder: string): string[] => [
@@ -18,15 +22,33 @@ export const namedFile = (container: string, file: string): string[] => [
 ]
 
 /**
- * What is kept of the archive that one of the commands above writes: the SQLite files in it, as a JSON list of their names there.
- * Null for any other command. Rejects when the archive is cut; a whole one counts whatever the command says at its end.
+ * The SQLite files of a `head -v` output: `==> <path> <==`, then what the file starts with. The 16 bytes of a file never hold the
+ * end of such a line and a whole SQLite header, so nothing that is in a file adds one.
  */
-export function archiveListingOf(
+async function sqliteHeadsIn(output: AsyncIterable<Buffer>): Promise<string[]> {
+  const found: string[] = []
+  let text = ''
+  for await (const chunk of output) {
+    const parts = (text + chunk.toString('latin1')).split(
+      ` <==\n${SQLITE_MAGIC.toString('latin1')}`,
+    )
+    const lastPath = (part: string): string => part.slice(Math.max(0, part.lastIndexOf('==> ')))
+    text = lastPath(parts.pop() ?? '')
+    for (const part of parts) found.push(Buffer.from(lastPath(part).slice(4), 'latin1').toString())
+  }
+  return found
+}
+
+/**
+ * What is kept of the output of one of the commands above: the SQLite files in it, as a JSON list of the names it gives them. Null
+ * for any other command. Rejects when an archive is cut; a whole one counts whatever the command says at its end.
+ */
+export function sqliteListingOf(
   argv: readonly string[],
-  archive: AsyncIterable<Buffer>,
+  output: AsyncIterable<Buffer>,
 ): Promise<string> | null {
-  if (argv[0] !== 'cp') return null
-  if (argv[1] === '-L')
-    return isSqliteFile(archive).then(is => JSON.stringify(is ? ['itself'] : []))
-  return sqliteFilesIn(archive).then(files => JSON.stringify(files))
+  const isHeads = argv[0] === 'exec' && argv.slice(-11, -1).join(' ') === FIRST_BYTES.join(' ')
+  if (!isHeads && argv[0] !== 'cp') return null
+  if (argv[1] === '-L') return isSqliteFile(output).then(is => JSON.stringify(is ? ['itself'] : []))
+  return (isHeads ? sqliteHeadsIn : sqliteFilesIn)(output).then(files => JSON.stringify(files))
 }

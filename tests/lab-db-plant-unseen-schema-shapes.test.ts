@@ -33,7 +33,6 @@ import { runLabSeedAdoption } from '../src/server/runtime/lab/lab-db-seed-adopti
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { printedRows } from './helpers/fake-sqlite3-cli.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
-import { headListing } from './helpers/sqlite-archives.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -76,7 +75,7 @@ function lab(dbFile: string, sidecar: Sidecar = 'none'): DbPlantExecutor {
           ? JSON.stringify(['/lab-app-1', [`DATABASE_URL=sqlite://${CONTAINER_DB_FILE}`], '/srv'])
           : JSON.stringify(['/lab-side-1', ['WORKER=1'], '/opt/side'])
       if (argv[1] === 'ctr-side') return sidecarExec(argv.slice(2), sidecar)
-      if (argv[2] === 'find') return headListing([CONTAINER_DB_FILE])
+      if (argv[2] === 'find') return JSON.stringify([CONTAINER_DB_FILE])
       assert.equal(argv[2], 'sqlite3')
       return runSql(dbFile, argv.at(-1)!)
     },
@@ -99,7 +98,8 @@ function sidecarExec(cmd: readonly string[], sidecar: Sidecar): string {
   if (args[0] === '/dev/null') return '==> /dev/null <==\n'
   if (!args.includes('-perm')) throw new Error("find: '/opt/side/private': Permission denied")
   // The permission-pruned listing: no database file, one pruned directory.
-  return args.includes('head') ? '' : '/opt/side/private\n'
+  if (args.includes('test')) return ''
+  return args.includes('head') ? '[]' : '/opt/side/private\n'
 }
 
 function db(schema: string): string {

@@ -5,7 +5,8 @@
  */
 import { execFileSync, spawnSync } from 'node:child_process'
 import { posix } from 'node:path'
-import { archiveListingOf } from '../../src/server/runtime/lab/lab-sqlite-archive.ts'
+import { Readable } from 'node:stream'
+import { sqliteListingOf } from '../../src/server/runtime/lab/lab-sqlite-archive.ts'
 
 /** The path an archive command is about; null for another command. */
 export const archivedPath = (argv: readonly string[]): string | null => {
@@ -20,7 +21,7 @@ export const searchedRoots = (argv: readonly string[]): readonly string[] | null
     : null
 
 /** What `find` and `head` print of the SQLite `files`. */
-export const headListing = (files: readonly string[]): string =>
+const headListing = (files: readonly string[]): string =>
   files.map(file => `==> ${file} <==\nSQLite format 3\0`).join('\n')
 
 /** The answer to a listing command over a container that holds the SQLite `files`; null when `argv` is another command. */
@@ -28,12 +29,12 @@ export function sqliteListing(argv: readonly string[], files: readonly string[])
   const below = (folder: string) =>
     files.filter(file => file === folder || file.startsWith(`${folder}/`))
   const roots = searchedRoots(argv)
-  if (roots !== null) return headListing([...new Set(roots.flatMap(below))])
+  if (roots !== null) return JSON.stringify([...new Set(roots.flatMap(below))])
   const isFind = argv[2] === 'find' && argv[3] === '-L'
   const path = isFind ? argv[4] : archivedPath(argv)
   if (path === null || path === undefined) return null
   if (isFind || argv[1] === '-L') {
-    if (files.includes(path)) return isFind ? headListing([path]) : JSON.stringify(['itself'])
+    if (files.includes(path)) return JSON.stringify([isFind ? path : 'itself'])
     throw new Error(`Error response from daemon: Could not find the file ${path} in container x`)
   }
   return JSON.stringify(below(path).map(file => posix.basename(path) + file.slice(path.length)))
@@ -57,7 +58,8 @@ export async function treeListing(
         : word,
     )
     const output = execFileSync(program, mapped, { encoding: 'utf8', stdio: 'pipe' })
-    return output.replaceAll(hostOf('/'), '/')
+    const shown = Buffer.from(output.replaceAll(hostOf('/'), '/'))
+    return sqliteListingOf(argv, Readable.from([shown])) ?? shown.toString()
   }
   const path = archivedPath(argv)
   if (path === null) return null
@@ -70,7 +72,7 @@ export async function treeListing(
   }
   // `tar` packs an empty archive when there is nothing at the path; the engine says so.
   if (String(stderr).includes('Cannot stat')) throw new Error(String(stderr))
-  return archiveListingOf(argv, archive())
+  return sqliteListingOf(argv, archive())
 }
 
 /** Source of a `docker` program (its words in `argv`) that answers the listing commands over the SQLite `files`, and exits. */
