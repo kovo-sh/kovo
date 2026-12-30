@@ -70,11 +70,7 @@ const WARN_STRIP =
 /** Inline Verify Fix failure under the action row (replaces the far-away toast-only failure). */
 function VerifyFixError({ reason, onRetry }: { reason: string; onRetry: () => void }) {
   return (
-    <div
-      role="alert"
-      data-testid="verify-fix-error"
-      className={cn(WARN_STRIP, 'mb-2.5')}
-    >
+    <div role="alert" data-testid="verify-fix-error" className={cn(WARN_STRIP, 'mb-2.5')}>
       <Icon name="alert" className="mt-0.5 flex-none text-warn" />
       <p className="m-0! min-w-0 flex-1 break-words text-[12px]! leading-[17px]! text-fg-muted!">
         <b className="font-medium text-fg">Couldn&rsquo;t queue Verify Fix</b> — {reason}
@@ -107,7 +103,8 @@ export function PatchOverBudgetNotice({ f, reason }: { f: FindingRow; reason: st
     <div role="status" data-slot="patch-over-budget" className={cn(WARN_STRIP, 'flex-wrap')}>
       <Icon name="alert" className="mt-0.5 flex-none text-warn" />
       <p className="m-0! min-w-0 flex-1 basis-[200px] text-[12px]! leading-[17px]! text-fg-muted!">
-        <b className="font-medium text-fg">{reason}</b> Copy the fix prompt for your own coding agent
+        <b className="font-medium text-fg">{reason}</b> Copy the fix prompt for your own coding
+        agent
         {canVerifyFix(f) ? ', then run Verify Fix.' : '.'}
       </p>
       <button

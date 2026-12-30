@@ -495,7 +495,9 @@ export function ReportDoc({ rep, versions, setVersion }: { rep: Rep; versions: n
                 </button>}
                 {live && <button type="button" className={GHOST_MAX} onClick={() => links.finding(f.id)}>Open in Findings<Icon name="arrowR" /></button>}
               </div>
-              {canPatch && live && overBudgetReason && <div className="mt-1.5"><PatchOverBudgetNotice f={live} reason={overBudgetReason} /></div>}
+              {canPatch && live && overBudgetReason && <div className="mt-1.5">
+                <PatchOverBudgetNotice f={live} reason={overBudgetReason} />
+              </div>}
             </td>
           </tr>}
         </Fragment>
