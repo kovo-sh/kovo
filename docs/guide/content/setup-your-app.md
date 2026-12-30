@@ -57,9 +57,7 @@ their place, so no real payment is made and no real email is sent.
 These parts are not covered yet:
 
 - **Supabase:** Realtime, Edge Functions and image transformations.
-- **Clerk:** sign-in with Google or another provider. Clerk's webhooks cannot reach the lab, so Kovo itself tells your app about the
-  users, organizations and memberships it creates. Webhooks about deletions, sessions, invitations and changes made in Clerk's own
-  dashboard are not covered.
+- **Clerk:** sign-in with Google or another provider, and webhooks.
 - **Firebase:** Kovo's test accounts sign in with an email and a password, but not yet with Google or a mailed link. Kovo does not test
   signing up or changing an account. Google's emulators can stand in for Firestore and the other databases, but Kovo cannot yet sign in
   to an app whose pages use Firestore or the Realtime Database directly.
