@@ -49,9 +49,7 @@
   ],
   "baselinedExports": [
     "src/server/core/budgets/run-safety-budgets-lab.ts::LAB_CACHE_MAX_BYTES",
-    "src/server/core/ports/guest-witness-ports.ts::appendWitnessCapture",
     "src/server/core/ports/guest-witness-ports.ts::hostFenceIntervalOf",
-    "src/server/core/ports/guest-witness-ports.ts::hostMonotonicNsOf",
     "src/server/core/ports/guest-witness-ports.ts::outOfScopeSqlTableOf",
     "src/server/core/ports/kernel-host-ports.ts::VERIFY_RPC_CONTAINER_DIR",
     "src/server/core/ports/kernel-host-ports.ts::VERIFY_RPC_CONTEXT_ENV",
@@ -82,19 +80,7 @@
       "expires": "2027-01-08"
     },
     {
-      "key": "src/server/core/ports/guest-witness-ports.ts::appendWitnessCapture",
-      "owner": "kvmw-w0-ports",
-      "ticket": "KVMW-W1-GUEST-VM",
-      "expires": "2027-01-31"
-    },
-    {
       "key": "src/server/core/ports/guest-witness-ports.ts::hostFenceIntervalOf",
-      "owner": "kvmw-w0-ports",
-      "ticket": "KVMW-W1-GUEST-VM",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/core/ports/guest-witness-ports.ts::hostMonotonicNsOf",
       "owner": "kvmw-w0-ports",
       "ticket": "KVMW-W1-GUEST-VM",
       "expires": "2027-01-31"

@@ -175,9 +175,10 @@ test('the pod mounts the volume on the clone of the backend, and its database is
   assert.deepEqual(flagValues(backend, '--network'), [`container:${app}`])
   assert.deepEqual(flagValues(backend, '--user'), ['1001:1001'])
   const [mount = '', ...others] = flagValues(backend, '--mount')
-  assert.deepEqual(others, [])
+  assert.deepEqual(others, ['type=bind,source=/run/kovo-witness,target=/run/kovo-witness'])
   assert.match(mount, /^type=volume,source=kovo-[^,]+,target=\/config,volume-subpath=kovo-clone$/)
   assert.deepEqual(pod.containers, [app, clone])
+  assert.deepEqual(pod.witness, { kind: 'mounted', netnsPids: [42, 42] })
   assert.deepEqual(pod.sql, {
     kind: 'sql',
     connections: [{ engine: 'sqlite', container: clone, file: LIVE.file }],

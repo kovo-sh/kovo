@@ -17,7 +17,7 @@
  *   - A read-only volume nothing writes, which a cold fork shares with the live stack, is copied in once for each user that
  *     mounts it, without what that one may not open ({@link entriesLeftOut}), and only that user's containers mount the
  *     copy ({@link importSlices}). The run's sentinel binds never enter the guest: neither its launch argv nor any
- *     copy holds one.
+ *     copy holds one. The app, its servers and siblings mount the guest's own witness directory instead.
  *   - The guest has one bridge for each live network, as a cold fork has. A live peer the clones relay gets a stand-in on
  *     each it is on: a container that only sleeps, under the peer's live names there, whose ports lead to the relays of
  *     whichever clone it wakes in ({@link startPeer}).
@@ -52,9 +52,10 @@ import { backendOf } from './lab-fork-run-s0.ts'
 import type { RunS0 } from './lab-fork-run-s0.ts'
 import type { ForkSqlState } from './lab-s0-universe.ts'
 import { admissionMounts, appOwnMounts } from './lab-fork-shared-mounts.ts'
-import type { RunningPod, SnapshotCandidate, SnapshotPod } from './lab-fork-snapshot.ts'
+import type { PodWitness, RunningPod, SnapshotCandidate, SnapshotPod } from './lab-fork-snapshot.ts'
 import type { ForkVolumeName, FrozenSource, SourceKey } from './lab-fork-stack-closure.ts'
 import type { StackMountSource } from './lab-fork-stack-mounts.ts'
+import { witnessMountsOn } from './lab-fork-witness-mount.ts'
 import {
   LAB_MOUNT_CLONE_ROOT,
   LAB_MOUNT_CLONE_SUBPATH,
@@ -353,6 +354,7 @@ async function startPod(
   const [isolation, copies] = await settleForkSteps([isolate(), sources], step, signal)
   const { mounts, droppedMounts } = podMountsOf(candidate)
   const ownMounts = appOwnMounts(mounts, s0.app, copies)
+  const witnessMounts = witnessMountsOn(engine.endpoint, mounts)
   // The app may dial a peer as it starts.
   const standIns = { bridges: isolation.bridges, image: helperImage }
   const relays: string[] = []
@@ -360,7 +362,7 @@ async function startPod(
   const launch = target.runArgs({
     ...{ runId, containerName, isolation, ownMounts, droppedMounts },
     ...{ forkUser: s0.app.user, rootfs: s0.app.rootfs },
-    ...{ addedMounts: [], owner: host.supervisor.ownerExtraLabels() },
+    ...{ addedMounts: witnessMounts, owner: host.supervisor.ownerExtraLabels() },
   })
   const argv = runOnGuestImage(launch, appImage, images)
   const on = { name: containerName, further: isolation.appBridges }
@@ -377,11 +379,27 @@ async function startPod(
     { origin, healthPath, timeoutMs, containerName },
     signal,
   )
-  const beside = [...clonesIn(whole), ...relays]
+  const clones = clonesIn(whole)
+  const witness = await witnessOf(engine, witnessMounts, app.pid, clones, signal)
   return {
-    containers: [containerName, ...beside],
+    containers: [containerName, ...clones, ...relays],
+    witness,
     sql: guestSqlOf(forkSqlOf({ runId, forkId, s0, containerName }, whole), images),
   }
+}
+
+/** What the clones' witness watches: the network of the app and of each container beside it that runs. */
+async function witnessOf(
+  engine: Pick<VmGuestEngine, 'docker'>,
+  appMounts: readonly string[],
+  appPid: number,
+  clones: readonly string[],
+  signal: AbortSignal,
+): Promise<PodWitness> {
+  if (appMounts.length === 0) return { kind: 'occupied' }
+  const read = clones.map(async container => (await stateOf(engine, container, signal))[0])
+  const pids = await settleForkSteps(read, 'processes of the pod', signal)
+  return { kind: 'mounted', netnsPids: [appPid, ...pids.filter(pid => pid > 0)] }
 }
 
 /**
@@ -526,6 +544,17 @@ const asMountClone = (relayImage: string): Pick<VolumeImport, 'seed' | 'entry' |
   mountedAt: posix.join(VOLUME_READER_DIR, LAB_MOUNT_CLONE_SUBPATH),
 })
 
+async function stateOf(
+  engine: Pick<VmGuestEngine, 'docker'>,
+  container: string,
+  signal: AbortSignal,
+): Promise<z.infer<typeof inspected>> {
+  const format = '[{{json .State.Pid}},{{json .NetworkSettings.Networks}}]'
+  const argv = ['inspect', '--type', 'container', '--format', format, container]
+  assertSandboxRuleArgv(argv, 'lab')
+  return inspected.parse(JSON.parse(await engine.docker(argv, signal)))
+}
+
 /**
  * The guest's pid of `container`, and its address on `bridge`. One that has none, as it stopped or never ran, rejects with
  * its state and the end of its logs: the guest ends with the failed capture, and they are gone with it.
@@ -536,10 +565,7 @@ export async function endpointOf(
   bridge: string,
   signal: AbortSignal,
 ): Promise<{ readonly pid: number; readonly ip: string }> {
-  const format = '[{{json .State.Pid}},{{json .NetworkSettings.Networks}}]'
-  const argv = ['inspect', '--type', 'container', '--format', format, container]
-  assertSandboxRuleArgv(argv, 'lab')
-  const [pid, networks] = inspected.parse(JSON.parse(await engine.docker(argv, signal)))
+  const [pid, networks] = await stateOf(engine, container, signal)
   const ip = networks?.[bridge]?.IPAddress
   if (pid > 0 && ip) return { pid, ip }
   signal.throwIfAborted()

@@ -114,3 +114,23 @@ export const TARGET_LOG_READ_TIMEOUT_MS = 5_000
 /** Rows of one `mysql.general_log` read (newest first, reversed host-side); the read reports `truncated` at it. */
 // kovo-cap: physical:TARGET_SQL_LOG_ROWS (in-container client output bound)
 export const TARGET_SQL_LOG_MAX_ROWS = 200
+
+// ---- VM guest control protocol and witness (`runtime/lab/vm/vm-guest-agent.ts`, `runtime/lab/vm/vm-guest-witness.ts`) ----
+/** Size of a guest's witness tmpfs: a clone's drops are RAM of its own, and this bounds them. */
+// kovo-cap: physical:VM_GUEST_WITNESS_BYTES (guest RAM bound; a full one reads as `truncated`)
+export const VM_GUEST_WITNESS_BYTES = 4 * 1024 * KIB
+/** Inodes of that tmpfs. */
+// kovo-cap: physical:VM_GUEST_WITNESS_INODES (guest RAM bound; a full one reads as `truncated`)
+export const VM_GUEST_WITNESS_INODES = 256
+/** Drops and requests one armed directory holds; the next one latches `entry_ceiling` for good. */
+// kovo-cap: physical:VM_GUEST_WITNESS_ENTRIES (half the inodes, so it is reached before a drop fails for want of one)
+export const VM_GUEST_WITNESS_MAX_ENTRIES = VM_GUEST_WITNESS_INODES / 2
+/** One frame from a guest: a whole witness at JSON's worst (`\u0001` for one byte), and what surrounds it. */
+// kovo-cap: physical:VM_GUEST_FRAME (host memory bound per reply; a longer one is refused unread)
+export const VM_GUEST_FRAME_MAX_BYTES = 6 * VM_GUEST_WITNESS_BYTES + 64 * KIB
+/** One frame to a guest, whose length is read before its MAC can be. */
+// kovo-cap: physical:VM_GUEST_REQUEST (guest memory bound per unauthenticated dial)
+export const VM_GUEST_REQUEST_MAX_BYTES = 64 * KIB
+/** How long either end of a guest control connection waits for the next byte. */
+// kovo-cap: physical:VM_GUEST_IO_TIMEOUT (a silent peer holds a socket and a thread no longer)
+export const VM_GUEST_IO_TIMEOUT_MS = 60_000
