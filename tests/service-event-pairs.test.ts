@@ -380,6 +380,128 @@ test('ended-session: after sign-out no renewal, and the last token works until i
   assert.equal(await status(app, '/api/profile', NOBODY), 401)
 })
 
+/**
+ * What a kept proof of a sign-in opens, as a header: every route that gives a user's data, and the other user's note.
+ * `mine` is a note of the user the proof names, `theirs` one of the other user.
+ */
+const opened = async (
+  app: RunningApp,
+  headers: Record<string, string>,
+  { mine, theirs }: { mine: string; theirs: string },
+): Promise<number[]> =>
+  Promise.all(
+    ['/api/profile', '/api/notes', `/api/notes/${mine}`, `/api/notes/${theirs}`].map(
+      async path => (await fetch(app.origin + path, { headers, redirect: 'manual' })).status,
+    ),
+  )
+const OWN_DATA = [200, 200, 200, 404]
+const NOTHING = [401, 401, 401, 401]
+
+/** The one note in what a user's proof lists, which is that user's own. */
+async function noteOf(
+  app: RunningApp,
+  headers: Record<string, string>,
+  name: string,
+): Promise<string> {
+  const response = await fetch(`${app.origin}/api/notes`, { headers })
+  const { notes } = (await response.json()) as { notes: { id: string; text: string }[] }
+  assert.deepEqual(
+    notes.map(({ text }) => text),
+    [`Private note of ${name}`],
+  )
+  return notes[0]!.id
+}
+
+async function assertAboutSessions(app: RunningApp): Promise<void> {
+  const response = await get(app, '/about-sessions', NOBODY)
+  assert.equal(response.status, 200)
+  assert.match(await response.text(), /stays valid until its time is over, which is up to a minute/)
+}
+
+test('ended-session-json: after sign-out no new token, and the last one works until its 60 seconds end', async () => {
+  let now = Date.now()
+  await using app = await startLab('ended-session-json/main', {}, () => now)
+  await assertAboutSessions(app)
+  const renew = async (session: string): Promise<{ authorization: string }> => {
+    const { token, ...rest } = await read(app, '/session/renew', session)
+    assert.deepEqual([typeof token, rest], ['string', {}])
+    return { authorization: `Bearer ${token}` }
+  }
+  const [session, other] = [await signIn(app, 'alice'), await signIn(app, 'mallory')]
+  const [alice, mallory] = [await renew(session), await renew(other)]
+  const mine = await noteOf(app, alice, 'Alice Example')
+  const theirs = await noteOf(app, mallory, 'Mallory Example')
+  const notes = { mine, theirs }
+  assert.deepEqual(await opened(app, alice, notes), OWN_DATA)
+  assert.deepEqual(await opened(app, mallory, { mine: theirs, theirs: mine }), OWN_DATA)
+  assert.deepEqual(
+    await opened(app, { cookie: session }, notes),
+    NOTHING,
+    'only a token opens them',
+  )
+  assert.deepEqual(await opened(app, {}, notes), NOTHING)
+  assert.deepEqual(
+    await opened(app, { authorization: `${alice.authorization}x` }, notes),
+    NOTHING,
+    'a changed token',
+  )
+
+  assert.equal((await postForm(app, '/sign-out', {}, session)).status, 303)
+  const refused = await get(app, '/session/renew', session)
+  assert.equal(refused.status, 401)
+  assert.deepEqual(await refused.json(), { error: 'sign in first' })
+  now += 59_000
+  assert.deepEqual(await opened(app, alice, notes), OWN_DATA)
+  now += 2_000
+  assert.deepEqual(await opened(app, alice, notes), NOTHING)
+  assert.equal(await status(app, '/session/renew', session), 401)
+  assert.deepEqual(
+    await opened(app, await renew(other), { mine: theirs, theirs: mine }),
+    OWN_DATA,
+    'Mallory is still signed in',
+  )
+})
+
+test('ended-session-pair: a kept token cookie works alone until its 60 seconds end, a kept session cookie never', async () => {
+  let now = Date.now()
+  await using app = await startLab('ended-session-pair/main', {}, () => now)
+  await assertAboutSessions(app)
+  const [both, other] = [await signIn(app, 'alice'), await signIn(app, 'mallory')]
+  const [session = '', token = '', ...more] = both.split('; ')
+  assert.match(session, /^session=./)
+  assert.match(token, /^token=./)
+  assert.deepEqual(more, [])
+  const mine = await noteOf(app, { cookie: both }, 'Alice Example')
+  const theirs = await noteOf(app, { cookie: other }, 'Mallory Example')
+  const notes = { mine, theirs }
+  assert.deepEqual(await opened(app, { cookie: both }, notes), OWN_DATA)
+  assert.deepEqual(await opened(app, { cookie: other }, { mine: theirs, theirs: mine }), OWN_DATA)
+  assert.deepEqual(await opened(app, {}, notes), NOTHING)
+  assert.deepEqual(await opened(app, { cookie: `${token}x` }, notes), NOTHING, 'a changed token')
+  assert.equal(await status(app, '/session/renew', session), 303)
+  assert.equal(await status(app, '/', both), 200)
+
+  const signedOut = await postForm(app, '/sign-out', {}, both)
+  assert.equal(signedOut.status, 303)
+  assert.equal(cookiesOf(signedOut), 'session=; token=')
+  assert.ok(signedOut.headers.getSetCookie().every(line => line.endsWith('; Max-Age=0')))
+  assert.equal(await status(app, '/session/renew', both), 401)
+  assert.deepEqual(await opened(app, { cookie: session }, notes), NOTHING)
+  now += 59_000
+  assert.deepEqual(await opened(app, { cookie: token }, notes), OWN_DATA)
+  now += 2_000
+  for (const kept of [token, session, both]) {
+    assert.deepEqual(await opened(app, { cookie: kept }, notes), NOTHING)
+    assert.equal(await status(app, '/session/renew', kept), 401)
+  }
+  const renewed = cookiesOf(await get(app, '/session/renew', other))
+  assert.deepEqual(
+    await opened(app, { cookie: renewed }, { mine: theirs, theirs: mine }),
+    OWN_DATA,
+    'Mallory is still signed in',
+  )
+})
+
 /** What Alice, Mallory, the administrator and a reader without a sign-in get, for the apps that end Alice's sessions. */
 async function sessionsAndRecord(app: RunningApp) {
   const [alice, mallory, admin] = [
