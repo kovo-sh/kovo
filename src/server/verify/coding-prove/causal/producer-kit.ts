@@ -19,6 +19,7 @@ import type {
   CausalProofRequest,
   CrossTenantDeltaRequest,
 } from '../../../kernel/index.ts'
+import { mintEvaluationId, tapsOfEvaluation } from '../prove-evaluation-identity.ts'
 import type { ProveHostCore } from '../prove-host-core.ts'
 import { roundHostClockSpan, roundHostNsSpan } from '../prove-host-order.ts'
 import {
@@ -148,7 +149,10 @@ export function evaluateCausalProofWithKis(
 ): CausalProofFacadeResult {
   const result = core.kernel.evaluateCausalProof(request)
   if (core.kernelSnapshots.kind === 'bound')
-    core.kernelSnapshots.onCausalProofEvaluated(request, result)
+    tapsOfEvaluation(core.kernelSnapshots, mintEvaluationId()).onCausalProofEvaluated(
+      request,
+      result,
+    )
   else core.onCounter?.(`coding_prove.kis_unavailable.${core.kernelSnapshots.reason}`)
   return result
 }

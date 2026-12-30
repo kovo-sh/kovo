@@ -67,6 +67,7 @@ import {
 import { pinCanonicalRound } from './prove-auto-fork.ts'
 import { FORK_COUNTER } from './prove-fork-checkout.ts'
 import { forkNeedOf } from './prove-sensor-clone-reach.ts'
+import { countHostSensors } from './prove-host-sensor-digest.ts'
 import { countForkIsolation, type AttestedForkIsolation } from './prove-fork-isolation.ts'
 import { enterSettlementFork, releaseRoundFork } from './prove-fork-universe.ts'
 import { settleRoundIsolation } from './prove-round-quiesce.ts'
@@ -358,6 +359,7 @@ async function runIsolatedRound(
           runner.settle(core, state, input, usedPlaintexts),
         )
         roundOut.forkIsolation = countForkIsolation(state, core.onCounter)
+        countHostSensors(core, state)
         return close(result)
       }),
     ).catch(async (err: unknown): Promise<RoundExecutionResult> => {
