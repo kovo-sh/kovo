@@ -346,9 +346,7 @@ test('the claim check asks no guarded sibling of an escaping defect, and is told
   assert.ok(clause)
   assert.match(clause, /no guarded access-control sibling is needed/)
   assert.match(clause, /never public_lookup_or_form_defaults/)
-  assert.match(clause, /yet storedExecution is none$/)
-  // Whether an editor is intended is the reviewer's to settle, from the whole repository.
-  assert.ok(!check.includes('an intentional HTML'))
+  assert.match(clause, /yet storedExecution is none, or the cited lines show an intentional HTML/)
   assert.match(
     defenseAttorneySystemPromptOf().replace(/\s+/g, ' '),
     /never an intentional HTML, CMS, widget or template editor/,

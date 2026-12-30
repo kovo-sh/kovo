@@ -7,8 +7,9 @@
  * run-wide `prior` steps, by the longest prefix that fits, so they shorten neither an exchange the claim rests on nor a
  * read that shows who a party is; then the identity reads with them; and only then every body.
  *
- * The rest is counted (`hostOmittedCharacters`). The reviewer could read it and the check cannot, so it is unknown: a claim
- * only it could settle is `not_established`, which goes back to the reviewer as a question, never `contradicted`.
+ * The rest is counted (`hostOmittedCharacters`), and `read_probe_body` returns it (`fact-check-tools.ts`). What the check has
+ * not read is unknown: a claim only it could settle is `not_established`, which goes back to the reviewer as a question,
+ * never `contradicted`.
  */
 import { assertNever } from '../../../shared/run-status.ts'
 import {
@@ -231,9 +232,9 @@ const noticeOf = (scope: CutScope, inline: number, chars: number): readonly stri
       ? '.'
       : `, and at most the first ${chars} of ${boundedBodiesOf(scope)}.`),
   'A body it shortened is marked cut: its citedExcerpts are later parts of that body, around what CLAIMS quote or the',
-  'host planted, verbatim, each at its offset, and its hostOmittedCharacters counts the characters not shown. The reviewer',
-  'could read those, you cannot. What they hold is unknown: it refutes no claim, and a claim that states as fact what only',
-  'they could show is one the evidence neither shows nor refutes (not_established).',
+  'host planted, verbatim, each at its offset, and its hostOmittedCharacters counts the characters not shown. When a claim',
+  'turns on those, read_probe_body returns them. What the ones you have not read hold is unknown: it refutes no claim, and',
+  'a claim that states as fact what only they could show is one the evidence neither shows nor refutes (not_established).',
 ]
 
 /** `probe` in a request whose other text already takes `otherBytes`; what `claims` quote of its bodies is cut last. */
