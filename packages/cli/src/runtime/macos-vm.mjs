@@ -121,12 +121,14 @@ async function startInTurn(ctx, paths, args, ask) {
   const scans = await ctx.interruptedScans()
   const hold = holdRestart({ why: first.reason, dockerAnswers: await ctx.serverReachesDocker(), scans })
   if (hold !== null) return blocked(paths, hold.reason, hold.remediation)
+  const stays = await ctx.beforeRestart()
   const stop = ['stop', '--profile', COLIMA_PROFILE]
   log(ctx, `${first.reason}. Restarting the VM.`)
   const killed = (await colima(ctx, paths, stop, COLIMA_STOP_TIMEOUT_MS)).code !== 0
   if (killed) {
     const forced = await colima(ctx, paths, [...stop, '--force'], COLIMA_STOP_TIMEOUT_MS)
     if (forced.code !== 0) {
+      stays()
       const title = 'Restart this computer, then run setup again'
       const reason = `Kovo's VM runs but does not work (${first.reason}), and Kovo could not stop it: ${colimaError(forced)}`
       return blocked(paths, reason, { title, command: RESUME_COMMAND })

@@ -4,9 +4,13 @@
  * of its own when somebody names it. A folder made anew at the same real path is the same place.
  * When the last start itself used another folder and the lab's own one is back, Kovo asks whose lab it is, and a yes starts it. It asks
  * the same, once, about every lab whose last start did not write down where the path led, whatever the times of its folder are.
+ * A lab without any record of which Docker has a container or a volume is such a lab too: its first start did not end. Without them it is
+ * a first boot, which setup does itself.
  * The real commands run; the engine keeps one container per lab, and a boot or a restore is a stand-in that writes down its start.
  */
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { once } from 'node:events'
 import {
   existsSync,
   mkdirSync,
@@ -23,6 +27,7 @@ import {
 import { dirname, join, win32 } from 'node:path'
 import test from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
+import { JOB_SCHEMA, JOB_STARTING, publishJob } from '../packages/cli/src/background-job.mjs'
 import { LAB_COMPOSE_FILE, labBoot, labProjectName } from '../packages/cli/src/lab-boot.mjs'
 import {
   folderNow,
@@ -31,14 +36,16 @@ import {
   recordStart,
   rememberLabFolder,
 } from '../packages/cli/src/lab-folders.mjs'
-import { readLabRecord, writeLabRecord } from '../packages/cli/src/lab-record.mjs'
+import { readLabRecord, recordPath, writeLabRecord } from '../packages/cli/src/lab-record.mjs'
 import { labRestore } from '../packages/cli/src/lab-restore.mjs'
 import { beginStart } from '../packages/cli/src/lab-stop.mjs'
 import { otherPlace } from '../packages/cli/src/nested-labs.mjs'
 import { linksOn } from '../packages/cli/src/path-containment.mjs'
-import { startStoppedLabs } from '../packages/cli/src/setup-jobs.mjs'
+import { labBootTask, labJobName, startStoppedLabs } from '../packages/cli/src/setup-jobs.mjs'
+import { leftByOlderKovo, nothingFromOlderKovo } from './helpers/older-kovo.mjs'
 import { harness } from './helpers/cli-setup-harness.ts'
 import { SYSTEMS } from './helpers/kovo-machines.mjs'
+import { startForTest } from './helpers/spawn-async.ts'
 
 const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' })
 const SKIP_KEY = ['setup', '--skip-model-key']
@@ -47,10 +54,23 @@ const SKIP_KEY = ['setup', '--skip-model-key']
 function engineOf(homedir) {
   /** @type {Map<string, boolean>} whether it runs, by project */
   const labs = new Map()
+  /** The volume of a lab, by project. @type {Map<string, string>} */
+  const volumes = new Map()
+  /** The listing that Docker does not answer. @type {{ to: string | null }} */
+  const deaf = { to: null }
   const docker = async args => {
     const cmd = args.join(' ')
+    if (deaf.to !== null && cmd.startsWith(deaf.to))
+      return { code: 1, stdout: '', stderr: 'the Docker daemon is not there' }
+    if (cmd.startsWith('volume ls'))
+      return ok(
+        [...volumes].flatMap(([name, of]) => (cmd.includes(name) ? [`${of}\n`] : [])).join(''),
+      )
+    if (cmd.startsWith('volume rm'))
+      for (const [name, of] of volumes) if (args.includes(of)) volumes.delete(name)
     const project = [...labs.keys()].find(name => cmd.includes(name))
     if (args[0] === 'stop' && project) labs.set(project, false)
+    if (args[0] === 'rm' && project) labs.delete(project)
     if (args[0] === 'ps' && project && cmd.includes(`com.docker.compose.project=${project}`))
       return ok(labs.get(project) || args[1].includes('a') ? `web-of-${project}\n` : '')
     if (cmd.startsWith('container inspect') && project) {
@@ -67,7 +87,7 @@ function engineOf(homedir) {
     ...{ homedir, env: {}, now: () => 0, sleep: async () => {}, err: () => {} },
     runner: async () => ok(),
   }
-  return { labs, engine: { docker, compose: async () => ok(), sandbox } }
+  return { labs, volumes, deaf, engine: { docker, compose: async () => ok(), sandbox } }
 }
 
 function writeLab(repo) {
@@ -95,7 +115,7 @@ async function finished(t, { git = false, prepare = () => {} } = {}) {
   const shop = join(code, 'shop')
   writeLab(shop)
   if (git) mkdirSync(join(code, '.git'))
-  const { labs, engine } = engineOf(h.home)
+  const { labs, volumes, deaf, engine } = engineOf(h.home)
   /** Each start of a lab: which kind, and of which app folder. */
   const starts = []
   const start =
@@ -120,15 +140,30 @@ async function finished(t, { git = false, prepare = () => {} } = {}) {
     // The real choice of a folder, not the harness's fixed one.
     ...{ resolveChoice: undefined, listCandidates: undefined },
     labEngine: () => engine,
-    labLive: async (_ctx, _engine, _home, repo) =>
-      isRunning(repo) ? { kind: 'live' } : { kind: 'down', reason: 'it exited' },
+    labLive: async (_ctx, _engine, _home, repo) => {
+      if (!existsSync(recordPath(h.home, labProjectName(repo)))) return { kind: 'unrecorded' }
+      return isRunning(repo) ? { kind: 'live' } : { kind: 'down', reason: 'it exited' }
+    },
     ...{ labBoot: start('boot'), labRestore: start('restore') },
   })
   const cli = (...args) => h.cli([...args, '--json'], { cwd: top, runner: async () => ok() })
   const done = await cli(...SKIP_KEY, '--app-folder', shop)
   assert.equal(done.data.complete, true, done.stdout)
   assert.deepEqual(starts.splice(0), [['boot', shop]])
-  return { ...h, h, cli, engine, isRunning, shop, starts, top, project: labProjectName(shop) }
+  return {
+    ...h,
+    h,
+    cli,
+    labs,
+    volumes,
+    deaf,
+    engine,
+    isRunning,
+    shop,
+    starts,
+    top,
+    project: labProjectName(shop),
+  }
 }
 
 const boot = (pc, ...more) => pc.cli('lab', 'boot', '--repo', pc.shop, ...more)
@@ -466,6 +501,20 @@ test('the refusal for a swapped path names the lab file of the other folder when
   assert.deepEqual(await offered('--compose-file', '.kovo/slip.yml'), [command])
 })
 
+/** What runs behind a link is stopped, with its containers kept, and setup asks whose lab it is. */
+async function setupStopsIt(pc, now) {
+  const asked = await pc.cli('setup')
+  assert.equal(asked.envelope.status, 'needs_human', asked.stdout)
+  const said = asked.envelope.warnings.filter(({ code }) => code === 'lab_stopped')
+  assert.equal(said.length, 1, asked.stdout)
+  assert.ok(
+    said[0].message.startsWith(`The lab of ${pc.shop} runs, and its path leads to ${now} now: `),
+    said[0].message,
+  )
+  assert.doesNotMatch(asked.stdout, /Docker started/)
+  assert.deepEqual([pc.labs.get(pc.project), pc.starts], [false, []])
+}
+
 for (const [what, makeOlder] of Object.entries(OLDER)) {
   for (const git of [true, false])
     test(`${git ? 'in a git repository' : 'outside of git'}: a link that is newer than the lab of an older Kovo is asked about (on record: ${what})`, async t => {
@@ -473,11 +522,9 @@ for (const [what, makeOlder] of Object.entries(OLDER)) {
       makeOlder(pc)
       renameSync(dirname(pc.shop), join(pc.top, 'disk'))
       symlinkSync(join(pc.top, 'disk'), dirname(pc.shop))
-      // What runs goes on, and nothing is written down.
-      assert.equal((await pc.cli('setup')).data.complete, true)
+      await setupStopsIt(pc, join(pc.top, 'disk/shop'))
       assert.equal(writtenPlace(pc), null)
 
-      pc.engine.docker(['stop', pc.project])
       const command = `kovo lab boot --repo ${pc.shop} --same-app --json`
       for (const [args, status] of [
         [['status'], 'ok'],
@@ -586,12 +633,14 @@ for (const [record, makeOlder] of Object.entries(OLDER))
       const led = change(pc)
       const project = readLabRecord(pc.home, pc.project)
       const running = labNotes(pc.home)
-      // One that runs is left running.
-      const runs = await pc.cli('setup')
-      assert.equal(runs.data.complete, true, runs.stdout)
-      assert.deepEqual([pc.isRunning(pc.shop), labNotes(pc.home)], [true, running])
-
-      pc.engine.docker(['stop', pc.project])
+      // One that runs is left running in a plain folder only.
+      if (led.links.length > 0) await setupStopsIt(pc, led.now)
+      else {
+        const runs = await pc.cli('setup')
+        assert.equal(runs.data.complete, true, runs.stdout)
+        assert.deepEqual([pc.isRunning(pc.shop), labNotes(pc.home)], [true, running])
+        pc.engine.docker(['stop', pc.project])
+      }
       markStoppedByDown(pc.home, pc.project, pc.shop)
       const before = labNotes(pc.home)
       const said = []
@@ -972,9 +1021,10 @@ test('after a yes whose boot failed, setup does not restore what the start with 
   const pc = await startedWithOther(t)
   const { labBoot: boots } = pc.h.setup
   pc.h.setup.labBoot = async () => {
-    // Nothing of the other app is left to restore, and none of it runs, before the boot begins.
-    assert.equal(readLabRecord(pc.home, pc.project).restore, null)
+    // None of the other app runs before the start begins, and nothing of it is left to restore after that.
     assert.equal(pc.isRunning(pc.shop), false)
+    await beginStart(pc.engine, pc.home, pc.project, pc.shop, LAB_COMPOSE_FILE)
+    assert.equal(readLabRecord(pc.home, pc.project).restore, null)
     throw new Error('the build failed')
   }
   assert.equal((await boot(pc, '--same-app')).envelope.status, 'lab_boot_failed')
@@ -1060,6 +1110,7 @@ test('kovo up neither starts a lab without a record of its folder, nor one that 
   rememberLabFolder(pc.home, project, shop)
   writeLabRecord(pc.home, project, recordOf(shop))
   markStoppedByDown(pc.home, project, shop)
+  nothingFromOlderKovo(pc.home)
   const staysOff = async said => {
     const before = labNotes(pc.home)
     const up = await pc.cli('up', '--no-wait', '--json')
@@ -1099,4 +1150,306 @@ test('the links on a Windows path are found on every drive, and the command is o
   const place = otherPlace({ platform: 'win32' }, pc.home, pc.shop)
   assert.equal(place.kind, 'back')
   assert.match(place.fixes[0].command, /^kovo lab boot --repo \S+ --same-app --json$/)
+})
+
+/** What can be at the path of a lab. `to`: where the path leads then, below the top. */
+const AT_PATH = {
+  'its folder, untouched': { put: () => {}, to: 'code/shop', link: false },
+  'a folder made anew': {
+    put: pc => {
+      renameSync(pc.shop, `${pc.shop}-before`)
+      writeLab(pc.shop)
+    },
+    ...{ to: 'code/shop', link: false },
+  },
+  'a link to another app': { put: linkOther, to: 'other', link: true },
+}
+/** What Docker has of a lab whose first start ended early. */
+const LEFT = {
+  'only a volume': pc => pc.volumes.set(pc.project, `${pc.project}_data`),
+  'only a stopped container': pc => pc.labs.set(pc.project, false),
+}
+/** Where setup finds the lab: it has booted one before, or its lab step is still to come. */
+const STEPS = { 'a finished setup': 'done', 'the lab step of setup': 'pending' }
+
+/** The lab step of setup is still to come. */
+function openLabStep(pc) {
+  const state = JSON.parse(readFileSync(pc.stateFile, 'utf8'))
+  for (const open of ['lab_boot', 'ready']) state.steps[open] = { status: 'pending' }
+  writeFileSync(pc.stateFile, JSON.stringify(state))
+}
+
+/** Kovo has no record of the lab. `leave`: what Docker has of it. */
+async function unrecorded(t, { leave = () => {}, step, name }) {
+  const pc = await finished(t)
+  pc.labs.delete(pc.project)
+  for (const path of [recordPath(pc.home, pc.project), startedIn(pc)]) rmSync(path)
+  leftByOlderKovo(pc.home)
+  leave(pc)
+  AT_PATH[name].put(pc)
+  if (step === 'pending') openLabStep(pc)
+  return pc
+}
+const hasNoRecord = pc =>
+  assert.deepEqual(
+    [pc.starts, existsSync(recordPath(pc.home, pc.project)), existsSync(startedIn(pc))],
+    [[], false, false],
+  )
+
+/** The answer asks the user about this lab, and nothing has started. `runs`: its containers run. */
+function asksUser(pc, command, { data, envelope, stdout }, name, runs = false) {
+  assert.equal(envelope.status, command === 'status' ? 'ok' : 'needs_human', stdout)
+  const why = `its first start did not end, ${runs ? 'its containers run, ' : ''}and Kovo did not write down where the path led`
+  const { to, link } = AT_PATH[name]
+  for (const text of [
+    `whether the lab of ${pc.shop} still belongs to the folder at that path: ${why}`,
+    `It leads to ${join(pc.top, to)} now. Is that the app`,
+    ...(link ? [`${pc.shop} is a link to ${join(pc.top, to)}`] : []),
+  ])
+    assert.ok(data.message.includes(text), `${data.message}\n\n${text}`)
+  assert.deepEqual([data.live, data.complete], [{ kind: 'lab_folder_unclear' }, false])
+  assert.equal(data.next.kind, 'needs_human')
+  assert.equal(envelope.remediation[0].command, `kovo lab boot --repo ${pc.shop} --same-app --json`)
+}
+async function askEach(pc, commands, name, runs) {
+  for (const command of commands) asksUser(pc, command, await pc.cli(command), name, runs)
+}
+
+/** The command of the question starts the lab and writes the record; from then on setup is content. */
+async function bootStarts(pc, name) {
+  const answer = await boot(pc, '--same-app')
+  assert.equal(answer.envelope.status, 'ok', answer.stdout)
+  assert.deepEqual(pc.starts.splice(0), [['boot', pc.shop]])
+  assert.equal(writtenPlace(pc), join(pc.top, AT_PATH[name].to))
+  const done = await pc.cli('setup')
+  assert.equal(done.data.complete, true, done.stdout)
+  assert.deepEqual(pc.starts, [])
+}
+async function setupBoots(pc) {
+  const done = await pc.cli('setup')
+  assert.equal(done.data.complete, true, done.stdout)
+  assert.deepEqual(pc.starts, [['boot', pc.shop]])
+}
+/** The record of a boot job of the lab, whose process is `pid`. */
+const jobOf = (pc, pid) =>
+  publishJob(pc.home, labJobName(pc.shop), {
+    ...{ schema: JOB_SCHEMA, pid, identity: null, startedAt: Date.now(), kind: 'running' },
+    task: labBootTask(pc.shop, {
+      ...{ composeFile: LAB_COMPOSE_FILE, service: null, port: null, projectId: null },
+      ...{ learnBuildHosts: false, force: false },
+    }),
+    progress: JOB_STARTING,
+  })
+
+for (const [where, step] of Object.entries(STEPS))
+  for (const name of Object.keys(AT_PATH)) {
+    for (const [left, leave] of Object.entries(LEFT)) {
+      const what = `${where}, a lab without any record, with ${left} in Docker and ${name} at its path`
+
+      test(`${what}: Kovo asks the user, and a typed boot starts it`, async t => {
+        const pc = await unrecorded(t, { leave, step, name })
+        await askEach(pc, ['status', 'setup', 'setup', 'status'], name)
+        hasNoRecord(pc)
+        await bootStarts(pc, name)
+      })
+
+      test(`${what}: a boot job that was killed is not started again`, async t => {
+        for (const first of ['status', 'setup']) {
+          const pc = await unrecorded(t, { leave, step, name })
+          jobOf(pc, spawnSync(process.execPath, ['--version']).pid)
+          await askEach(pc, [first, 'setup', 'status'], name)
+          hasNoRecord(pc)
+          await bootStarts(pc, name)
+        }
+      })
+    }
+
+    test(`${where}, a lab without any record, with nothing in Docker and ${name} at its path: setup boots it`, async t => {
+      const pc = await unrecorded(t, { step, name })
+      assert.doesNotMatch((await pc.cli('status')).stdout, /lab_folder_unclear/)
+      await setupBoots(pc)
+    })
+
+    test(`${where}, a first start whose containers still run, with ${name} at its path: Kovo asks the user, and ${AT_PATH[name].link ? 'setup stops them' : 'leaves them'}`, async t => {
+      const pc = await unrecorded(t, { leave: pc => pc.labs.set(pc.project, true), step, name })
+      const { link } = AT_PATH[name]
+      await askEach(pc, ['status'], name, true)
+      assert.equal(pc.isRunning(pc.shop), true)
+      await askEach(pc, ['setup', 'setup', 'status'], name, !link)
+      hasNoRecord(pc)
+      assert.equal(pc.isRunning(pc.shop), !link)
+      await bootStarts(pc, name)
+    })
+  }
+
+for (const [where, step] of Object.entries(STEPS)) {
+  const name = 'its folder, untouched'
+
+  for (const listing of ['ps -aq', 'ps -q', 'volume ls'])
+    test(`${where}: nothing starts while Docker does not answer \`${listing}\` about a lab without any record`, async t => {
+      const leave = listing === 'ps -q' ? LEFT['only a stopped container'] : undefined
+      const pc = await unrecorded(t, { leave, step, name })
+      pc.deaf.to = listing
+      for (const command of ['status', 'setup', 'status']) {
+        const { data, envelope, stdout } = await pc.cli(command)
+        assert.equal(envelope.status, command === 'setup' ? 'error' : 'ok', stdout)
+        // Setup first sees to it that Docker does not start the lab by itself.
+        const isHeldFirst = command === 'setup' && listing === 'ps -aq'
+        assert.match(
+          data.message,
+          isHeldFirst
+            ? /Docker may start the lab of .* by itself, .*: the Docker daemon is not there/
+            : /did not start the lab of .*: the Docker daemon is not there/,
+        )
+        assert.deepEqual([data.complete, data.next.command], [false, 'kovo setup --json'])
+        assert.doesNotMatch(stdout, /kovo lab boot|stopped on purpose/)
+      }
+      hasNoRecord(pc)
+      pc.deaf.to = null
+      if (leave === undefined) await setupBoots(pc)
+      else await askEach(pc, ['setup'], name)
+    })
+
+  for (const isRecorded of [false, true])
+    test(`${where}: a boot job that is killed while setup waits for it ${isRecorded ? 'starts again when its start is on record' : 'does not start again without a start record'}`, async t => {
+      const pc = await unrecorded(t, { leave: LEFT['only a stopped container'], step, name })
+      if (isRecorded) recordStart(pc.home, pc.project, pc.shop, LAB_COMPOSE_FILE)
+      const waits = ['-e', 'setInterval(() => {}, 1000)']
+      const options = { cwd: pc.top, env: process.env }
+      const { child: job } = startForTest(t, process.execPath, waits, options)
+      jobOf(pc, job.pid)
+      const sleep = async () => {
+        if (job.exitCode !== null || job.signalCode !== null) return
+        job.kill('SIGKILL')
+        await once(job, 'exit')
+      }
+      const setup = { cwd: pc.top, runner: async () => ok(), sleep }
+      const answer = await pc.h.cli(['setup', '--json'], setup)
+      assert.equal(job.signalCode, 'SIGKILL')
+      if (isRecorded) {
+        assert.equal(answer.data.complete, true, answer.stdout)
+        assert.equal(pc.starts.length, 1)
+      } else {
+        asksUser(pc, 'setup', answer, name)
+        hasNoRecord(pc)
+        await bootStarts(pc, name)
+      }
+    })
+
+  test(`${where}: a first boot that failed after its start was written down is booted again by setup`, async t => {
+    const pc = await unrecorded(t, { leave: LEFT['only a stopped container'], step, name })
+    recordStart(pc.home, pc.project, pc.shop, LAB_COMPOSE_FILE)
+    assert.doesNotMatch((await pc.cli('status')).stdout, /lab_folder_unclear/)
+    await setupBoots(pc)
+  })
+
+  for (const [left, leave] of Object.entries(LEFT)) {
+    /** The folder there is not the one of the last start, which is on record. */
+    const asksAboutFolder = async (pc, commands) => {
+      for (const command of commands) {
+        const { data, envelope, stdout } = await pc.cli(command)
+        assert.equal(envelope.status, command === 'status' ? 'ok' : 'needs_human', stdout)
+        assert.match(data.message, /The folder at \S+ is not the one the lab was started with/)
+        assert.deepEqual(data.live, { kind: 'lab_folder_unclear' })
+        assert.equal(envelope.remediation[0].command, `kovo lab boot --repo ${pc.shop} --json`)
+      }
+      assert.deepEqual(pc.starts, [])
+      const booted = await boot(pc)
+      assert.equal(booted.envelope.status, 'ok', booted.stdout)
+      assert.deepEqual(pc.starts, [['boot', pc.shop]])
+    }
+
+    test(`${where}: with ${left} of a first boot that failed, and a folder made anew at its path, Kovo asks the user`, async t => {
+      const pc = await unrecorded(t, { leave, step, name })
+      recordStart(pc.home, pc.project, pc.shop, LAB_COMPOSE_FILE)
+      AT_PATH['a folder made anew'].put(pc)
+      await asksAboutFolder(pc, ['status', 'setup', 'status'])
+    })
+  }
+
+  test(`${where}: a first boot that failed and left nothing in Docker is booted again with a folder made anew`, async t => {
+    const pc = await unrecorded(t, { step, name })
+    recordStart(pc.home, pc.project, pc.shop, LAB_COMPOSE_FILE)
+    AT_PATH['a folder made anew'].put(pc)
+    await setupBoots(pc)
+  })
+
+  test(`${where}: the volume of the app's folder alone, which a boot makes before it starts, holds back no first boot`, async t => {
+    const leave = pc => pc.volumes.set(pc.project, `${pc.project}_kovo-app-folder`)
+    await setupBoots(await unrecorded(t, { leave, step, name }))
+  })
+
+  test(`${where}: after kovo lab down setup boots the lab that it left off`, async t => {
+    const pc = await unrecorded(t, { leave: LEFT['only a volume'], step, name })
+    LEFT['only a stopped container'](pc)
+    await askEach(pc, ['setup'], name)
+    const down = await pc.cli('lab', 'down', '--repo', pc.shop)
+    assert.equal(down.envelope.status, 'ok', down.stdout)
+    assert.deepEqual([pc.labs.size, pc.volumes.size], [0, 0])
+    await setupBoots(pc)
+  })
+}
+
+for (const isSame of [true, false])
+  test(`the lab step of setup, a lab with a full record whose containers are gone and whose volume is there: ${isSame ? 'setup boots it' : 'with another folder at its path Kovo asks the user'}`, async t => {
+    const pc = await finished(t)
+    pc.labs.delete(pc.project)
+    LEFT['only a volume'](pc)
+    const state = JSON.parse(readFileSync(pc.stateFile, 'utf8'))
+    for (const open of ['lab_boot', 'ready']) state.steps[open] = { status: 'pending' }
+    writeFileSync(pc.stateFile, JSON.stringify(state))
+    if (isSame) return setupBoots(pc)
+    AT_PATH['a folder made anew'].put(pc)
+    const asked = await pc.cli('setup')
+    assert.equal(asked.envelope.status, 'needs_human', asked.stdout)
+    assert.match(asked.data.message, /The folder at \S+ is not the one the lab was started with/)
+    assert.deepEqual(pc.starts, [])
+    assert.equal((await boot(pc)).envelope.status, 'ok')
+    assert.deepEqual(pc.starts, [['boot', pc.shop]])
+  })
+
+for (const [where, step] of Object.entries(STEPS))
+  for (const [left, leave] of Object.entries(LEFT))
+    test(`${where}: with ${left} of a lab with a full record, and another folder at its path, setup and status ask the user`, async t => {
+      const pc = await finished(t)
+      pc.labs.delete(pc.project)
+      leave(pc)
+      AT_PATH['a folder made anew'].put(pc)
+      if (step === 'pending') openLabStep(pc)
+      for (const command of ['status', 'setup', 'setup', 'status']) {
+        const { data, envelope, stdout } = await pc.cli(command)
+        assert.equal(envelope.status, command === 'setup' ? 'needs_human' : 'ok', stdout)
+        assert.match(data.message, /The folder at \S+ is not the one the lab was started with/)
+        assert.deepEqual([data.live, data.complete], [{ kind: 'lab_folder_unclear' }, false])
+        assert.equal(envelope.remediation[0].command, `kovo lab boot --repo ${pc.shop} --json`)
+      }
+      assert.deepEqual(pc.starts, [])
+      // Its own folder is back: it comes back by itself.
+      rmSync(pc.shop, { recursive: true })
+      renameSync(`${pc.shop}-before`, pc.shop)
+      const back = await pc.cli('setup')
+      assert.equal(back.data.complete, true, back.stdout)
+      assert.equal(pc.starts.length, 1)
+    })
+
+test('a restore that has begun already does not start a lab without any record either', async t => {
+  for (const leave of Object.values(LEFT)) {
+    const pc = await unrecorded(t, { leave, step: 'done', name: 'a link to another app' })
+    const compose = async args => (args.includes('stop') ? ok() : assert.fail(args.join(' ')))
+    const result = await labRestore(
+      {
+        ...{ cwd: pc.shop, now: () => 0, sleep: async () => {}, platform: 'linux', env: {} },
+        runner: async () => ok(),
+      },
+      {
+        ...{ repo: pc.shop, home: pc.home, engine: { ...pc.engine, compose } },
+        onProgress: () => {},
+        rpc: async method => assert.fail(method),
+        enableLocalLab: async () => assert.fail('nothing to start'),
+      },
+    )
+    assert.equal(result.kind, 'failed', JSON.stringify(result))
+    assert.ok(result.hint.includes(`whether the lab of ${pc.shop} still belongs`), result.hint)
+    hasNoRecord(pc)
+  }
 })

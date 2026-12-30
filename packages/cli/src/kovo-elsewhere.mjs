@@ -12,7 +12,7 @@ import { selectedLinuxEngine } from './setup-state.mjs'
 import { resolveStackConfig } from './stack-engine.mjs'
 import { dataVolumeName } from './stack-files.mjs'
 import { isStackContainer, readEngine, stackVolumeOwner } from './stack-owner.mjs'
-import { CliError } from './util.mjs'
+import { capital, CliError } from './util.mjs'
 
 /**
  * @typedef {import('./runtime/last-docker.mjs').LastDocker} LastDocker
@@ -122,9 +122,6 @@ const holdsText = ({ name, holds, volume }) =>
 const lookText = (ctx, last, other) =>
   `To look at that one, ${moveSteps(ctx, last, other.own)}. The same way leads back, and nothing is merged or deleted.`
 
-/** @param {string} text */
-const sentence = text => `${text.slice(0, 1).toUpperCase()}${text.slice(1)}`
-
 /**
  * For `kovo status`, which agents call often: it asks no Docker.
  * @param {object} ctx @param {string} home @returns {Promise<{ code: string, message: string }[]>}
@@ -134,7 +131,7 @@ export async function elsewhereWarnings(ctx, home) {
   if (last === null) return []
   return (await kovoOnRecord(ctx, home)).map(other => ({
     code: 'kovo_elsewhere',
-    message: `Kovo runs in ${nameOf(ctx, last)}. ${sentence(holdsText(other))}. ${lookText(ctx, last, other)}`,
+    message: `Kovo runs in ${nameOf(ctx, last)}. ${capital(holdsText(other))}. ${lookText(ctx, last, other)}`,
   }))
 }
 
@@ -148,7 +145,7 @@ export async function elsewhereAfterUninstall(ctx, home, progress) {
       progress.start(`asking ${name} whether it holds a Kovo too`)
       return answer()
     })
-    return others.filter(({ own }) => !own).map(other => `${sentence(holdsText(other))}. This uninstall left it alone.`)
+    return others.filter(({ own }) => !own).map(other => `${capital(holdsText(other))}. This uninstall left it alone.`)
   } catch (error) {
     // A setup record that cannot be read never stops an uninstall.
     if (!isProbeFailure(error)) throw error
@@ -193,7 +190,7 @@ async function whereChecks(ctx, home, ask) {
     const others = await kovoElsewhere(ctx, home, ask)
     const stays = `${nameOf(ctx, last)}. Kovo stays there, whatever other Docker runs`
     if (others.length > 0) {
-      return row(WARN, `${stays}. ${others.map(other => sentence(holdsText(other))).join('. ')}`,
+      return row(WARN, `${stays}. ${others.map(other => capital(holdsText(other))).join('. ')}`,
         others.map(other => lookText(ctx, last, other)).join(' '))
     }
     return row(PASS, `${stays}. To move it, ${moveSteps(ctx, last, last.kind === 'users')}; its data does not move along`)

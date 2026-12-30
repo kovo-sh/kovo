@@ -135,7 +135,7 @@ import {
   bringLabUp, diagnoseFailedUp, diagnoseStoppedFake, leftRunning, readServiceStates, serviceStates,
 } from './lab-up-failure.mjs'
 import { checkVendorFakes, fakedVendorHosts, fakeVendorRoutes } from './lab-vendors.mjs'
-import { mayRunHere, startApart, stopLedElsewhere } from './nested-labs.mjs'
+import { mayRunHere, placeToStart, startApart, stopLedElsewhere } from './nested-labs.mjs'
 import { checkLabCompose } from './runtime/docker-tools.mjs'
 import { normalizeRemediation } from './setup-recovery.mjs'
 import { withAmount } from './terminal-progress.mjs'
@@ -210,7 +210,7 @@ async function bootAndReport(ctx, input) {
   /** @type {BootSink} */
   const egress = { reports: [], runtime: null, registries: [], credentialChecks: [], buildHosts: { kind: 'not_built' }, begun: false }
   const repo = resolve(ctx.cwd, input.repo)
-  const at = { home: input.home, repo, otherFolder: /** @type {const} */ ('start') }
+  const at = { home: input.home, repo, otherFolder: /** @type {const} */ ('start'), sameApp: input.sameApp }
   const { result, stopped } = await blamingDeadEngine(input.engine, engine =>
     startApart(ctx, { ...at, engine }, ({ reason, fixes }) => failed('start', 'kovo', [], reason, fixes), () =>
       bootLab(ctx, { ...input, engine }, secrets, egress)))
@@ -426,9 +426,11 @@ async function bootLab(ctx, input, secrets, egress) {
   // the server's project already seeded with this origin.
   const knownId = readLabRecord(input.home, project)?.projectId ?? input.knownProjectId
   const beside = async () => {
-    const apart = await mayRunHere(ctx, engine, input.home, repo)
+    const apart = await mayRunHere(ctx, engine, input.home, repo, input.sameApp)
     return apart.kind === 'free' ? mayStartLab(ctx, engine, input.rpc, input.home, { project, projectId: knownId, model }) : apart
   }
+  const early = await placeToStart(ctx, engine, input.home, repo, input.sameApp)
+  if (early.kind === 'refused') return failed('start', 'kovo', [], early.reason, early.fixes)
   const alone = await beside()
   if (alone.kind === 'refused') return failed('start', 'kovo', [], alone.reason, alone.fixes)
   const seeded = await onceSeeds()
@@ -440,7 +442,10 @@ async function bootLab(ctx, input, secrets, egress) {
   if (uncopied.kind === 'held') return failed('start', 'kovo', [], uncopied.reason)
   // Waiting for a private copy to end uses up none of the lab's time.
   deadline += ctx.now() - outAt
-  const begun = await beginStart(engine, input.home, project, repo, shown)
+  // The images took their time, and so can that copy: what is started is what the user said yes to.
+  const here = await placeToStart(ctx, engine, input.home, repo, input.sameApp)
+  if (here.kind === 'refused') return failed('start', 'kovo', [], here.reason, here.fixes)
+  const begun = await beginStart(engine, input.home, project, repo, shown, here.place)
   if (begun.kind === 'failed') return failed('start', 'kovo', [], redactText(begun.reason))
   egress.begun = true
   const mounts = labMounts(full.model, { root: labRoot, repo: repoDir, files: appFilesNow })

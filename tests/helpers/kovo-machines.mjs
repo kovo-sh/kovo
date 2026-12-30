@@ -33,9 +33,11 @@ export function put(file, text = '') {
 
 /**
  * The Docker in Kovo's machine. `world.containers`: what runs, by name, with its labels; `world.did`: what happened, in order.
+ * `world.engine`: false while the machine is on and this Docker is off in it. A start of the machine starts it on Linux and on a Mac; on
+ * Windows only Kovo's launcher does.
  * @returns {(args: string[]) => object}
  */
-const dockerIn = world => args => {
+export const dockerIn = world => args => {
   const drop = (project, what) => {
     let some = false
     for (const [name, labels] of world.containers)
@@ -43,7 +45,7 @@ const dockerIn = world => args => {
     if (some) world.did.push(what)
   }
   const { containers } = world
-  if (world.broken) return failed('Cannot connect to the Docker daemon')
+  if (world.broken || world.engine === false) return failed('Cannot connect to the Docker daemon')
   if (args[0] === 'info') return ok('29.0.0\n')
   if (args[0] === 'version')
     return ok(JSON.stringify({ Server: { Version: '29.0.0', ApiVersion: '1.47' } }))
@@ -80,8 +82,13 @@ const dockerIn = world => args => {
   return ok(rows.map(row => `${row}\n`).join(''))
 }
 
-/** A computer where Kovo was set up in its own sandbox, and runs with a lab. `system(world, homedir)` answers its programs. */
-function computer(t, platform, system) {
+/**
+ * A computer where Kovo was set up in its own sandbox, and runs with a lab. `system(world, homedir)` answers its programs.
+ * `world.looks`: false while the look whether that Docker runs, inside the WSL distro, fails.
+ * `world.lists`: what WSL answers instead of the list of the distros that run.
+ * `world.setup`: setup's ports that a test replaces.
+ */
+export function computer(t, platform, system) {
   t.mock.method(globalThis, 'fetch', async url => assert.fail(`no download expected: ${url}`))
   const homedir = mkdtempSync(join(tmpdir(), 'kovo-down-'))
   t.after(() => rmSync(homedir, { recursive: true, force: true }))
@@ -93,7 +100,7 @@ function computer(t, platform, system) {
   const steps = { ...state.steps, preflight: done, runtime: done, start: done }
   saveSetupState(home, { ...state, steps, runtime: { setting: 'vm', engine: 'vm' } })
   const world = {
-    ...{ on: true, stops: true, silent: false, did: [], calls: [] },
+    ...{ on: true, engine: true, stops: true, silent: false, did: [], calls: [] },
     containers: new Map([
       ['kovo-kovo-1', { [PROJECT]: 'kovo' }],
       [`${LAB}-web-1`, { [PROJECT]: LAB }],
@@ -120,6 +127,7 @@ function computer(t, platform, system) {
       runner: world.runner,
       stdout: text => (stdout += text),
       stderr: text => (stderr += text),
+      setup: world.setup,
     })
     await world.settled?.()
     const envelope = args.includes('--json') ? JSON.parse(stdout) : null
@@ -207,7 +215,7 @@ function linux(t) {
         })
       })
       writeFileSync(vm.pidfile, `${child.pid}\n`)
-      world.on = true
+      Object.assign(world, { on: true, engine: true })
     }
     writeFileSync(vm.runState, JSON.stringify({ sshPort: 2222, accel: 'kvm', forwards: [] }))
     writeFileSync(vm.dockerSocket, '')
@@ -229,6 +237,7 @@ function linux(t) {
       if (cmd === 'id') return ok(args[0] === '-u' ? '1000\n' : 'ana\n')
       if (cmd.includes('ld-musl')) {
         if (args.some(arg => arg.endsWith('/qemu-img'))) return ok('file format: qcow2')
+        await world.settled()
         world.did.push('the machine started')
         start()
         await world.ready()
@@ -275,6 +284,8 @@ function mac(t) {
       assert.equal(args[args.indexOf('--profile') + 1], 'kovo', 'only its own profile')
       if (args[0] === 'start') {
         world.did.push('the machine started')
+        // Colima leaves a machine that is on as it is.
+        if (!world.on) world.engine = true
         world.on = true
         put(p.kovoSocket)
       }
@@ -284,7 +295,7 @@ function mac(t) {
         world.on = false
         rmSync(p.kovoSocket, { force: true })
       }
-      if (args[0] === 'status') return world.on ? ok() : failed('not running')
+      if (args[0] === 'status') return world.on && !world.noColima ? ok() : failed('not running')
       return ok('kovo-chromium-userns: unrestricted\n')
     }
   })
@@ -296,6 +307,7 @@ function windows(t) {
     const docker = dockerIn(world)
     const wsl = (args, input = '') => {
       if (args[0] === '--list') {
+        if (world.lists && args.includes('--running')) return world.lists
         const kovo = !args.includes('--running') || world.on
         return ok([...'Ubuntu\r\n', ...(kovo ? 'kovo\r\n' : '')].join('\0'))
       }
@@ -303,7 +315,7 @@ function windows(t) {
         assert.equal(args[1], 'kovo', "never the user's own distros")
         if (world.stops !== true) return failed('Error code: Wsl/Service/E_UNEXPECTED')
         world.did.push('the machine stopped')
-        world.on = false
+        Object.assign(world, { on: false, engine: false })
         return ok()
       }
       assert.deepEqual(args.slice(0, 2), ['-d', 'kovo'], 'never `wsl --shutdown`')
@@ -312,7 +324,15 @@ function windows(t) {
       world.on = true
       if (looksAtDrives(args)) return NO_DRIVES
       if (args.includes('docker')) return docker(args.slice(args.indexOf('docker') + 1))
-      if (String(input).startsWith('exec 9>')) world.did.push('its Docker stopped')
+      if (String(input).startsWith('exec 9>')) {
+        world.did.push('its Docker stopped')
+        world.engine = false
+      }
+      if (String(input).startsWith('pgrep')) {
+        if (world.looks === false) return failed('Wsl/Service/E_UNEXPECTED')
+        return ok(world.engine ? 'stays\n' : 'starts\n')
+      }
+      if (args.at(-1).includes('kovo-dockerd-up')) world.engine = true
       return ok()
     }
     return (cmd, args, options) => {

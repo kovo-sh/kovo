@@ -5,7 +5,7 @@ import { ENGINE_VERSION_ARGS, engineAnswer } from './docker-answer.mjs'
 import { BUILDX_VERSION, COMPOSE_VERSION, DOCKER_VERSION, managedDocker, programRuns } from './linux-clients.mjs'
 import { engineEnv } from './linux-engine.mjs'
 import { NEVER_RAN, usersDockerMissing } from './last-docker.mjs'
-import { answeringFolder, isSideFolder, sameFolder } from './linux-engine-folder.mjs'
+import { answeringFolder, engineRunsOn, isSideFolder, sameFolder } from './linux-engine-folder.mjs'
 import { exists, identity, linuxArch, linuxPaths, readOrNull, run, runtimeDir } from './linux-host.mjs'
 import { chromiumFix, describeBlocked, hostFixes, userThenSetup } from './linux-root-fixes.mjs'
 
@@ -151,6 +151,34 @@ export async function engineThatAnswers(ctx) {
       return { kind: 'none' }
     case 'blocked':
       return { kind: 'unknown', reason: found.reason }
+    default:
+      return assertNever(found)
+  }
+}
+
+/**
+ * Is Kovo's own engine off, and the one that a start or an install would start? Not while a Docker answers that Kovo would use, also when
+ * a client program is missing for it, and not while Kovo's own runs without an answer: a start only waits for that one. Only looks.
+ * @param {RuntimeCtx} ctx @param {import('./last-docker.mjs').LastDocker} last @returns {Promise<boolean>}
+ */
+export async function ownEngineOff(ctx, last) {
+  const found = await probe(ctx, last)
+  switch (found.kind) {
+    case 'stopped':
+    case 'absent': {
+      const { dataRoot } = linuxPaths(ctx.homedir)
+      if (await engineRunsOn(ctx, dataRoot)) return false
+      // An install puts the programs back and starts the engine on the data that is there. Without data there is nothing to start in it.
+      return found.kind === 'stopped' || last.kind === 'own' || exists(ctx, dataRoot)
+    }
+    case 'ready':
+    case 'needs_buildx':
+    case 'needs_compose':
+    case 'users_down':
+      return false
+    case 'blocked':
+      // Kovo could not look. The one that is on record counts as off.
+      return last.kind === 'own'
     default:
       return assertNever(found)
   }

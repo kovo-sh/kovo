@@ -3,7 +3,17 @@
 // copy. Hermetic: the real CLI, jobs and runtime over temp homes, with a fake Colima that keeps its settings as the real one
 // does (v0.10.3), a fake Docker in it and a fake Kovo server.
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import * as fsp from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -24,6 +34,7 @@ import { materializeStack } from '../packages/cli/src/stack.mjs'
 import { createContext } from '../packages/cli/src/util.mjs'
 import { encodePayload } from '../packages/cli/src/wire.mjs'
 import { sessionToken } from './helpers/cli-setup-harness.ts'
+import { dockerOf } from './helpers/lab-docker.mjs'
 
 const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' })
 const failed = (stderr = '') => ({ code: 1, stdout: '', stderr })
@@ -210,6 +221,7 @@ test('a new sandbox shares no folders, from its first start and at every later o
       },
       interruptedScans: async () => assert.fail('nothing is stopped'),
       serverReachesDocker: async () => assert.fail('nothing is stopped'),
+      beforeRestart: async () => assert.fail('nothing is stopped'),
     })
   const result = await install()
   assert.equal(result.kind, 'ready', result.reason)
@@ -313,7 +325,7 @@ test("setup's start does the same and brings the lab back, which gets a copy of 
   assert.equal(result.kind, 'ready', result.reason)
   assert.match(result.note, RESTARTED)
   assert.deepEqual(pc.world.did, ['lab stopped', 'machine off', 'machine on', 'Kovo up'])
-  assert.deepEqual(spawned, [{ kind: 'lab_restore', repo: pc.repo }])
+  assert.deepEqual(spawned, [{ kind: 'lab_restore', repo: pc.repo, sameApp: null }])
 
   const got = []
   const restored = { kind: 'failed', stage: 'start', services: [], hint: 'the end of this test' }
@@ -336,6 +348,69 @@ test("setup's start does the same and brings the lab back, which gets a copy of 
   assert.deepEqual(got, [`copied ${pc.repo}`, { kind: 'vm', path: pc.repo }])
 })
 
+/** The VM also has a lab of `desk`, at rest, of which an older Kovo recorded no folder. Docker takes no change of it until it restarts. */
+function withOldLab(pc) {
+  const top = realpathSync(pc.homedir)
+  const [desk, other] = ['desk', 'other'].map(name => join(top, name))
+  for (const repo of [desk, other]) put(join(repo, '.kovo/compose.yml'), 'services: {}\n')
+  const project = labProjectName(desk)
+  const labs = dockerOf(pc.homedir)
+  labs.up(project)
+  labs.shutdown()
+  labs.world.update = 'refuses'
+  put(join(pc.home, 'labs', `${project}.folder`), desk)
+  put(
+    join(pc.home, 'labs', `${project}.json`),
+    JSON.stringify({ projectId: 'p', origin: 'http://web:3000', restore: null }),
+  )
+  const { runner } = pc.host
+  pc.host.runner = async (cmd, args) => {
+    const wasOn = pc.world.on
+    const words = args.slice(args.indexOf(pc.p.docker) + 1)
+    if (['--host', '--config'].includes(words[0])) words.splice(0, 2)
+    const isLab = wasOn && words.some(word => word.includes(project))
+    if (isLab)
+      return words[0] === 'compose' ? labs.engine.compose(words) : labs.engine.docker(words)
+    const answer = await runner(cmd, args)
+    if (!wasOn && pc.world.on) {
+      labs.world.update = null
+      labs.boot()
+      pc.world.did.push(`desk runs: ${labs.runs(project)}`)
+    }
+    if (words[0] !== 'ps' || answer.code !== 0) return answer
+    return { ...answer, stdout: answer.stdout + (await labs.engine.docker(words)).stdout }
+  }
+  return { desk, other, isRunning: () => labs.runs(project) }
+}
+
+test('before that restart Kovo asks about a lab behind a link and stops nothing, and after it says what Docker started', async t => {
+  const pc = mac(t)
+  const { desk, other, isRunning } = withOldLab(pc)
+  renameSync(desk, `${desk}-before`)
+  symlinkSync(other, desk)
+  const asked = await pc.cli('up', '--no-wait', '--json')
+  assert.equal(asked.envelope.status, 'needs_human', asked.said)
+  assert.ok(asked.envelope.data.message.includes(`${desk} is a link to ${other}`), asked.said)
+  assert.deepEqual([pc.world.did, isRunning()], [[], false])
+
+  rmSync(desk)
+  renameSync(`${desk}-before`, desk)
+  const up = await pc.cli('up', '--no-wait', '--json')
+  assert.equal(up.envelope.status, 'ok', up.said)
+  const did = ['lab stopped', 'machine off', 'machine on', 'desk runs: true', 'Kovo up']
+  assert.deepEqual([pc.world.did, isRunning()], [did, false])
+  assert.ok(
+    up.envelope.warnings.some(
+      ({ code, message }) =>
+        code === 'lab_stopped' &&
+        /^Docker started the lab of \S.*desk together with itself.*may have run on this lab's data/.test(
+          message,
+        ),
+    ),
+    up.said,
+  )
+})
+
 test('a Kovo that runs well is started again by setup only while its sandbox is set up to share folders', async t => {
   for (const older of [true, false]) {
     const pc = mac(t, { older })
@@ -349,10 +424,19 @@ test('a Kovo that runs well is started again by setup only while its sandbox is 
       spawnJob: () => async () => process.pid,
     }
     const state = JSON.parse(readFileSync(join(pc.home, 'setup-state.json'), 'utf8'))
-    await reviveStack(local, pc.home, state, deps, 0, step => steps.push(step), {
-      onRunning: 'report',
-      keep: () => true,
-    })
+    await reviveStack(
+      local,
+      pc.home,
+      state,
+      deps,
+      0,
+      step => steps.push(step),
+      {
+        onRunning: 'report',
+        keep: () => true,
+      },
+      () => {},
+    )
     assert.deepEqual(steps, older ? ['start'] : [], `older: ${older}`)
   }
 })
@@ -420,6 +504,19 @@ test('a sandbox that does not stop, or still has folders after the restart, is r
   const started = (await startJob(keeps)).result
   assert.equal(started.kind, 'ready', started.reason)
   assert.match(started.note, /still shares folders .* a restart without them did not help/)
+})
+
+test('a sandbox that did not stop for that restart: the lab that stopped for it comes back with the next start', async t => {
+  const pc = mac(t)
+  recordLab(pc)
+  rememberFolder(pc)
+  pc.world.stops = false
+  assert.equal((await startJob(pc)).result.kind, 'error')
+  assert.deepEqual(pc.world.did, ['lab stopped'])
+  pc.world.stops = true
+  const { result, spawned } = await startJob(pc)
+  assert.equal(result.kind, 'ready', result.reason)
+  assert.deepEqual(spawned, [{ kind: 'lab_restore', repo: pc.repo, sameApp: null }])
 })
 
 // ---- The way of an app into it ----

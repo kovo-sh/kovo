@@ -194,13 +194,17 @@ export async function endBegunStart(ctx) {
 
 /**
  * A stop of the service that an earlier command began goes on without that command (Ctrl+C). Wait for its end: until then the engine
- * is no longer one to use, and not yet one to start.
+ * is no longer one to use, and not yet one to start. The caller starts it then.
  * @param {RuntimeCtx} ctx @returns {ReturnType<typeof stopService>}
  */
 export async function endBegunStop(ctx) {
   if (!(await exists(ctx, linuxPaths(ctx.homedir).unit))) return { kind: 'stopped' }
   const active = await run(ctx, 'systemctl', ['--user', 'is-active', SERVICE_NAME])
-  return active.stdout.trim() === 'deactivating' ? stopService(ctx, 'stop') : { kind: 'stopped' }
+  if (active.stdout.trim() !== 'deactivating') return { kind: 'stopped' }
+  const stays = await ctx.beforeRestart()
+  const stop = await stopService(ctx, 'stop')
+  if (stop.kind === 'failed') stays()
+  return stop
 }
 
 /**

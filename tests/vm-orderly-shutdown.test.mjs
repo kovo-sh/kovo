@@ -22,7 +22,7 @@ import { removeVm, startVm, stopVm, vmPaths } from '../packages/cli/src/runtime/
 import { shutdownWarning } from '../packages/cli/src/lab-shutdown-warning.mjs'
 import { lockRecord } from '../packages/cli/src/setup-lock.mjs'
 import { initialSetupState, saveSetupState } from '../packages/cli/src/setup-state.mjs'
-import { createContext } from '../packages/cli/src/util.mjs'
+import { CliError, createContext } from '../packages/cli/src/util.mjs'
 import { FAKE_DOCKER } from './helpers/fake-lab-docker.mjs'
 import { spawnAsync, startForTest, THE_TEST_RUNS } from './helpers/spawn-async.ts'
 
@@ -213,7 +213,7 @@ sh '${guest}/power-off' >/dev/null 2>&1 &
   const ctx = {
     ...{ homedir: home, env: { PATH: env.PATH }, exec, log: () => {} },
     ...{ sleep: () => new Promise(resolve => setImmediate(resolve)) },
-    ...{ now: () => Date.now(), notice: () => {} },
+    ...{ now: () => Date.now(), notice: () => {}, beforeRestart: async () => () => {} },
     fs: {
       ...fsp,
       open: async (path, flags) =>
@@ -261,7 +261,7 @@ exit $code`,
   shim('systemd-notify', `echo "ready: $1 $NOTIFY_SOCKET" >>'${home}/delay'`)
   shim('busctl', `[ -e '${home}/shutdown-comes' ] && echo 'b true' || echo 'b false'`)
   return {
-    ...{ home, p, world, units, containers, save, stopUnit },
+    ...{ home, p, ctx, world, units, containers, save, stopUnit },
     /** What the delay unit did with its lock. */
     delayLog: () => readFileSync(join(home, 'delay'), 'utf8').trim().split('\n'),
     /**
@@ -636,6 +636,7 @@ function runningVm(
     env: {},
     log: () => {},
     now: () => NOON + vm.now,
+    beforeRestart: async () => () => {},
     notice: ({ label }) => vm.labels.push(label),
     sleep: async ms => {
       vm.now += ms
@@ -739,6 +740,19 @@ test('a command that waits while another one stops the VM says which, since when
   const who = `(process ${child.pid}), which has been working on Kovo's VM since 12:00`
   assert.ok(vm.labels[0].includes(`${who}. It is waiting for Kovo's VM to shut down`), vm.labels[0])
   assert.match(vm.labels[1], /kill -KILL 4242/)
+})
+
+test('a start while the guest still stops its labs stops and starts nothing while the user has to answer first', async t => {
+  const pc = computer(t)
+  await pc.start()
+  pc.world.stopping = 3
+  const question = new CliError('whose lab is it?', { status: 'needs_human' })
+  pc.ctx.beforeRestart = async () => {
+    throw question
+  }
+  await assert.rejects(pc.start(), question)
+  assert.equal(pc.world.launches, 1)
+  assert.ok(pc.world.stopping > 0, 'nobody waited for the end')
 })
 
 test('a start while the guest still stops its labs waits for the end, then boots the VM again', async t => {
