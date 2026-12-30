@@ -610,8 +610,7 @@ function sweepOrderOf(
   const likelyOf = ({ plan, twins }: ViewerTour): readonly string[] => {
     const loadedOnly = new Set(plan.loadedOnlyUrls)
     const likely = plan.urls.filter(url => !loadedOnly.has(url))
-    const hung = (url: string) =>
-      twins.get(url)?.attestation.hydration?.kind === 'budget_exhausted'
+    const hung = (url: string) => twins.get(url)?.attestation.hydration?.kind === 'budget_exhausted'
     return [
       ...likely.filter(url => twins.has(url) && !hung(url)),
       ...likely.filter(hung),

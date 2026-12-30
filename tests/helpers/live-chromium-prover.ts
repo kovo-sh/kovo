@@ -57,7 +57,7 @@ export interface LiveProverApp {
 }
 
 /** Registers the file's `before` / `after` hooks: one browser and broker for every test. */
-export function liveChromiumProver(scratchPrefix: string) {
+export function liveChromiumProver(scratchPrefix: `kovo-${string}-`) {
   process.env.KOVO_ALLOW_LOCAL_LAB = '1'
   const broker = new SealedRunBroker({ rejectUnauthorized: false })
   const storeDir = storeScratchDir(scratchPrefix)

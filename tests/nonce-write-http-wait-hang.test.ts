@@ -117,7 +117,7 @@ describe('a hung twin page and the planting write', { concurrency: true }, () =>
   })
 
   chromiumIt('clean twin: the escaping app is refuted, never confirmed', async t => {
-    const app = { escapes: true, hangs: HUNG_SIBLING }
+    const app = { escapes: true, hangs: { paths: ['/live'], until: 'planted' } } as const
     const { out, dump, heldMs } = await prove(t, app, plantAfterReading('/live', '/posts'))
     assert.ok(heldMs < ROUND_TIMEOUT_MS / 2, `held ${heldMs}ms: ${dump}`)
     assert.deepEqual([out.confirmed, out.reasonCode], [false, 'binding_not_invoked'], dump)
