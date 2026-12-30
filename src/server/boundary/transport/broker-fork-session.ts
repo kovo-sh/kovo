@@ -138,8 +138,9 @@ export interface ForkSentinelResult {
 }
 
 /**
- * Record a hop that may have ended the shared session on its own fork, whatever its answer was classed as: a sign-out
- * often answers with a redirect, to the login page included. A refused write changed nothing.
+ * Record a hop that may have ended the shared session on its own fork, whatever its answer was classed as. A refused
+ * write changed nothing. An undeclared write answered with a redirect is either: a sign-out and a refusal of somebody
+ * signed out both lead to the login page, so it is no proof that the clone held the session ({@link refusesNobody}).
  */
 export function noteForkWrite(
   latches: ForkLoginLatches,
@@ -154,7 +155,10 @@ export function noteForkWrite(
   const refused = signal.expired
     ? !redirected
     : !callerRevocation && exchange.status >= 400 && exchange.status < 500
-  if (!refused) latches.noteTouched(key)
+  if (refused) return
+  const bounced = redirected || (exchange.status >= 300 && exchange.status < 400)
+  if (bounced && !callerRevocation) latches.noteRedirectedWrite(key)
+  else latches.noteTouched(key)
 }
 
 /**
@@ -179,7 +183,22 @@ export async function runForkSessionSentinel(
   // A dead fork login nobody could replace denies nobody.
   const dead = recovery?.kind === 'failed'
   const lost = carry !== null && carry.latches.carryOf(carry.key).kind === 'lost'
-  return { recovery, evidence: dead || lost ? 'void' : 'valid' }
+  const unproven =
+    carry !== null && recovery?.kind !== 'recovered' && (await refusesNobody(x, carry))
+  return { recovery, evidence: dead || lost || unproven ? 'void' : 'valid' }
+}
+
+/**
+ * Whether a refusal on a fork with a redirected write may be the answer to somebody never signed in there: it is, until a
+ * page proves that the clone held the session. The doubt is this fork's alone, so no loss is settled for its siblings.
+ */
+async function refusesNobody(x: PersonaSessionSentinel, carry: ForkCarry): Promise<boolean> {
+  const { latches, key } = carry
+  const { status } = x.exchange
+  if (status < 400 || status >= 500 || !latches.onlyRedirected(key)) return false
+  // The comparison's own reads arrive here without `autoReauth`: they never start another one.
+  if (x.autoReauth) await comparePages(x, carry, 'unisolatable_static_persona')
+  return latches.carryOf(key).kind !== 'carried'
 }
 
 /** The carry status one hop of the shared session reads and settles. */
@@ -300,22 +319,30 @@ async function settleUnhealed(
   reason: LostReason,
 ): Promise<void> {
   if (carry === null) return
-  const { latches, key, reads } = carry
-  const { method, template, pathAndQuery } = x.exchange
-  if (!latches.isTouched(key)) {
-    const visited = latches.visitedPage(key)
-    const pages: readonly (ForkPage | null)[] = [
-      signInPageOf(x, reads),
-      visited && { kind: 'visited', ...visited, answer: null },
-      method === 'GET' ? { kind: 'visited', template, pathAndQuery, answer: reads.own } : null,
-    ]
-    for (const page of pages)
-      if (page !== null && latches.carryOf(key).kind === 'undecided')
-        await comparePage(x, carry, page, reason)
-  }
+  const { latches, key } = carry
+  if (!latches.isTouched(key)) await comparePages(x, carry, reason)
   const status: ForkSessionCarryStatus =
     latches.carryOf(key).kind === 'lost' ? { kind: 'lost', reason } : UNDECIDED
   reportCarry(x, carry, latches.settleCarry(key, status))
+}
+
+/** Compare every page known to the hop, until one decides. */
+async function comparePages(
+  x: PersonaSessionSentinel,
+  carry: ForkCarry,
+  reason: LostReason,
+): Promise<void> {
+  const { latches, key, reads } = carry
+  const { method, template, pathAndQuery } = x.exchange
+  const visited = latches.visitedPage(key)
+  const pages: readonly (ForkPage | null)[] = [
+    signInPageOf(x, reads),
+    visited && { kind: 'visited', ...visited, answer: null },
+    method === 'GET' ? { kind: 'visited', template, pathAndQuery, answer: reads.own } : null,
+  ]
+  for (const page of pages)
+    if (page !== null && latches.carryOf(key).kind === 'undecided')
+      await comparePage(x, carry, page, reason)
 }
 
 /** The page of the persona's sign-in; the exchange's own answer serves when it asked for that very page. */
@@ -326,7 +353,10 @@ function signInPageOf({ exchange }: PersonaSessionSentinel, reads: ForkPageReads
   return { kind: 'signed_in', template: page, pathAndQuery: page, answer: own ? reads.own : null }
 }
 
-/** Compare one page with its signed-out answer (`compareSignedOut`), once per `S_0` and persona. */
+/**
+ * Compare one page with its signed-out answer (`compareSignedOut`), once per `S_0` and persona. On a fork whose session a
+ * redirected write may have ended, only proof that it was held counts; anything else leaves the page to be asked again.
+ */
 async function comparePage(
   x: PersonaSessionSentinel,
   carry: ForkCarry,
@@ -335,15 +365,23 @@ async function comparePage(
 ): Promise<void> {
   const { latches, key, reads } = carry
   const lost: ForkSessionCarryStatus = { kind: 'lost', reason }
+  const redirected = latches.onlyRedirected(key)
+  const compare = async (): Promise<ForkSessionCarryStatus> => {
+    // The shared session was served this page before, and nobody signed out is: it was held, whatever ended it since.
+    if (redirected && page.kind === 'visited' && page.answer === null)
+      if ((await reads.read('signed_out', page.pathAndQuery)).expired) return { kind: 'carried' }
+    const first = page.answer ?? (await reads.read('persona', page.pathAndQuery))
+    if (page.kind === 'signed_in' && first.expired) return lost
+    const compared = await compareSignedOut(first.answer, {
+      signedIn: async () => (await reads.read('persona', page.pathAndQuery)).answer,
+      signedOut: async () => (await reads.read('signed_out', page.pathAndQuery)).answer,
+    })
+    return carryVerdict(page.kind, first, compared, lost)
+  }
   const ask = async (): Promise<ForkSessionCarryStatus | null> => {
     try {
-      const first = page.answer ?? (await reads.read('persona', page.pathAndQuery))
-      if (page.kind === 'signed_in' && first.expired) return lost
-      const compared = await compareSignedOut(first.answer, {
-        signedIn: async () => (await reads.read('persona', page.pathAndQuery)).answer,
-        signedOut: async () => (await reads.read('signed_out', page.pathAndQuery)).answer,
-      })
-      return carryVerdict(page.kind, first, compared, lost)
+      const found = await compare()
+      return redirected && found.kind !== 'carried' ? null : found
     } catch (err) {
       if (err instanceof KillSwitchTrippedError) throw err
       x.host.event(

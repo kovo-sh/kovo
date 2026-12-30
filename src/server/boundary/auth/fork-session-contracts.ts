@@ -68,6 +68,8 @@ interface HeldCarry {
   readonly judged: Set<string>
   /** Forks the shared session wrote on: what it is answered there may be its own doing, so nothing is judged there. */
   readonly touched: Set<string>
+  /** Forks a write was redirected on: a sign-out and a write refused to nobody signed in are answered alike. */
+  readonly redirected: Set<string>
   /** The latest page that did not turn the shared session away. */
   visited: ForkVisitedPage | null
   /** The comparison under way (never rejects). */
@@ -137,8 +139,20 @@ export class ForkLoginLatches {
     this.#held(key).touched.add(key.forkId)
   }
 
+  /** A write of the shared session was redirected on the key's fork: it may have ended the session, or found none. */
+  noteRedirectedWrite(key: ForkCarryKey): void {
+    this.#held(key).redirected.add(key.forkId)
+  }
+
+  /** Whether the shared session ended or may have ended on the key's fork: a loss there says nothing of its siblings. */
   isTouched(key: ForkCarryKey): boolean {
-    return this.#held(key).touched.has(key.forkId)
+    return this.#held(key).touched.has(key.forkId) || this.onlyRedirected(key)
+  }
+
+  /** Whether redirected writes are all that says the key's fork ever held the session. */
+  onlyRedirected(key: ForkCarryKey): boolean {
+    const { touched, redirected } = this.#held(key)
+    return redirected.has(key.forkId) && !touched.has(key.forkId)
   }
 
   noteVisited(key: ForkCarryKey, page: ForkVisitedPage): void {
@@ -155,7 +169,7 @@ export class ForkLoginLatches {
     const id = carryId(key)
     const held = run.get(id) ?? {
       ...{ status: null, visited: null, asking: null },
-      ...{ judged: new Set<string>(), touched: new Set<string>() },
+      ...{ judged: new Set<string>(), touched: new Set<string>(), redirected: new Set<string>() },
     }
     run.set(id, held)
     return held
