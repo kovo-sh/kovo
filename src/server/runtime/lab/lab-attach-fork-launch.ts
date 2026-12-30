@@ -7,7 +7,7 @@
  *     volume's target (so `<volTarget>/sub/app.db` qualifies); the fork then mounts its own clone of the volume.
  *   - Run argv: the volume clone replaces the live volume's `--mount` exactly once ({@link forkVolumeMountArgs}),
  *     so the fork never mounts the live data volume; every other mount of the primary (its private cache / session /
- *     var volumes, anonymous image `VOLUME`s, host binds) is the fork's own clone (`lab-fork-app-mounts.ts`), `readonly`
+ *     var volumes, anonymous image `VOLUME`s, host binds) is the fork's own clone (`lab-fork-opaque-clone.ts`), `readonly`
  *     where the primary holds it read-only (a read-only volume with no writer is itself, `readonly`); every primary
  *     tmpfs is the fork's own fresh `--tmpfs` ({@link attachTmpfsMounts}, `nosuid,nodev`); a Postgres fork joins
  *     only its own bridge, unpublished.
@@ -316,7 +316,7 @@ export function buildAttachForkRunArgs(input: {
   /** The streamed SQLite fork snapshot's mount (its private host dir at `/kovo-sqlite-fork`, or its file). */
   readonly staged: StagedForkMount
   readonly volume: AttachForkVolumeMount
-  /** The fork's own replacement of every other mount (`cloneForkAppMounts`, its sentinel binds). */
+  /** The fork's own replacement of every other mount (`appOwnMounts`, its sentinel binds). */
   readonly ownMounts: readonly ForkOwnMount[]
   /** Fork-owned `--mount` values with no live counterpart (a fork-owned FS sentinel pair). */
   readonly addedMounts: readonly string[]

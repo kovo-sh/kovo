@@ -1,5 +1,5 @@
 /**
- * Rung 1 (real engine) for the mounts a fork app launches with (`lab-fork-app-mounts.ts`): a container DOES connect to a
+ * Rung 1 (real engine) for the mounts a fork app launches with (`lab-fork-stack-mounts.ts`, `lab-fork-opaque-clone.ts`): a container DOES connect to a
  * live unix socket through a `readonly` bind (why no live bind is ever shared), while in the fork's own clone of
  * that bind, or of a volume, the copied socket refuses, files are the fork's to write (a read-only mount's stay read-only)
  * and the live source never changes; a socket created on the live bind after the clone never appears in it.
@@ -29,7 +29,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { promisify } from 'node:util'
-import { DEFAULT_UNPRIVILEGED_LAB_USER, LAB_PROXY_IMAGE_DEFAULT } from '../src/server/lab-proxy.ts'
+import { LAB_PROXY_IMAGE_DEFAULT } from '../src/server/lab-proxy.ts'
 import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import { ContainerSupervisor } from '../src/server/lab-runner.ts'
 import { listenDisposableStream } from '../src/server/runtime/disposable-handles.ts'
@@ -38,11 +38,17 @@ import type {
   AttachForkVolumeClone,
   AttachMount,
 } from '../src/server/runtime/lab/lab-attach-fork-launch.ts'
-import { copyAppMount, reapForkClones } from '../src/server/runtime/lab/lab-fork-app-mounts.ts'
 import { LabForkMountCache } from '../src/server/runtime/lab/lab-fork-mount-cache.ts'
+import { closeStack } from '../src/server/runtime/lab/lab-fork-stack-closure.ts'
+import {
+  copyStackSource,
+  planStackMounts,
+} from '../src/server/runtime/lab/lab-fork-stack-mounts.ts'
+import type { StackSourceCopy } from '../src/server/runtime/lab/lab-fork-stack-mounts.ts'
 import {
   LabVolumeCloneError,
   mountCloneValue,
+  reapForkClones,
 } from '../src/server/runtime/lab/lab-fork-volume-clone.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { freezeAndCloneMounts } from './helpers/fork-app-mounts.ts'
@@ -89,6 +95,13 @@ const docker: DockerRunner = async (args, signal, role) => {
 const CONNECT_JS =
   "const s=require('net').connect(process.argv[1],()=>{console.log('connected');s.end()});" +
   "s.on('error',e=>console.log(e.code))"
+
+/** The `--mount` value that gives a live container `mount`. */
+const mountArg = (mount: AttachMount): string => {
+  const source = mount.kind === 'volume' ? mount.name : mount.source
+  const access = mount.readOnly ? ',readonly' : ''
+  return `type=${mount.kind},source=${source},target=${mount.target}${access}`
+}
 
 /** Runs independent probes at once; a failure surfaces only after every container exited, so the volume reap never races one. */
 async function together(...probes: readonly (() => Promise<void>)[]): Promise<void> {
@@ -189,23 +202,17 @@ async function forkMountRoundTrip(t: TestContext): Promise<void> {
   }
 
   await together(premise, seedLive, seedRoot, seedSecret)
-  // A container the engine lists: a survey that raced an unrelated removal asks whether the primary is still there.
+  // The live app holding every one of them.
+  const mounts = [bind, file, volume, rooted, roBind, secret]
   const primaryName = `kovo-lab-primary-${runId}`
-  t.after(() => raw(['container', 'rm', '--force', primaryName]))
+  await using primary = new AsyncDisposableStack()
+  primary.defer(async () => void (await raw(['container', 'rm', '--force', primaryName])))
   const primaryId = await docker(
     [
-      ...[
-        'create',
-        '--name',
-        primaryName,
-        '--pull=never',
-        '--network',
-        'none',
-        '--user',
-        '1000:1000',
-      ],
-      ...['--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--read-only'],
-      ...['--log-driver', 'none', '--label', label, image, 'true'],
+      ...['run', '--detach', '--name', primaryName, '--pull=never', '--network', 'none'],
+      ...['--user', '1000:1000', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges'],
+      ...['--log-driver', 'none', ...mounts.flatMap(m => ['--mount', mountArg(m)])],
+      ...['--entrypoint', 'sleep', '--', image, '600'],
     ],
     signal,
   )
@@ -224,7 +231,7 @@ async function forkMountRoundTrip(t: TestContext): Promise<void> {
   const own = await freezeAndCloneMounts(
     io,
     {
-      ...{ runId, mounts: [bind, file, volume, rooted, roBind, secret], forkUser: '1000:1000' },
+      ...{ runId, mounts },
       primaryUser: { kind: 'non_root', user: '1000:1000' },
       primary: { name: primaryName, id: primaryId.trim() },
       imageName: image,
@@ -234,7 +241,8 @@ async function forkMountRoundTrip(t: TestContext): Promise<void> {
     signal,
   )
   assert.equal(own.at(-1)?.value, `type=volume,source=${secretVolume},target=/root,readonly`)
-  assert.equal(clones.length, own.length - 1, 'the writer-free read-only volume has no clone')
+  // The directory it holds writable and read-only is one copy, and the writer-free read-only volume has none.
+  assert.equal(clones.length, own.length - 2)
   const [dirClone = '', fileClone = '', volumeClone = '', rootClone = '', roClone = ''] = own.map(
     o => o.value,
   )
@@ -267,6 +275,7 @@ async function forkMountRoundTrip(t: TestContext): Promise<void> {
   assert.equal(await node(rootClone, edit, '/etc/apt/apt.conf.d/new'), '+fork')
 
   assert.equal(held.length, clones.length, 'each clone was made of its own S_0 copy')
+  assert.equal(dirClone.split(',')[1], roClone.split(',')[1])
   for (const made of [clones, held]) await reapForkClones(io, runId, made, run => run(), signal)
   const left = await raw(['volume', 'ls', '--format', '{{.Name}}', '--filter', `label=${label}`])
   assert.deepEqual(
@@ -304,12 +313,17 @@ const engineCli: DockerRunner = async (args, signal, role) => {
   }
 }
 
-/** One run's real engine, copying mounts for the fork user a root primary's app gets. */
+/** Who the clones of an app that runs as root run as. */
+const OWNER = '65532:65532'
+
+/** One run's real engine, copying the one mount of a live app that runs as root, or as `OWNER`. */
 function copyRig(t: TestContext) {
   const signal = AbortSignal.timeout(50_000)
   const runId = `kfro-${process.pid}-${Date.now().toString(36)}`
   const label = `dev.kovo.run=${runId}`
+  const apps: string[] = []
   t.after(async () => {
+    if (apps.length > 0) await raw(['rm', '--force', ...apps])
     const left = await raw(['volume', 'ls', '--quiet', '--filter', `label=${label}`])
     const volumes = left.split('\n').filter(Boolean)
     if (volumes.length > 0) await raw(['volume', 'rm', '--force', ...volumes])
@@ -327,12 +341,11 @@ function copyRig(t: TestContext) {
   const stateDir = scratchDir(t, 'kfro-state-')
   const supervisor = new ContainerSupervisor({ docker, stateDir, env: {} })
   const io = { docker: engineCli, supervisor }
-  const owned = { runId, user: DEFAULT_UNPRIVILEGED_LAB_USER, imageName: LAB_PROXY_IMAGE_DEFAULT }
   return {
     ...{ label, signal },
     streamed: () => streamed,
     onStream: (then: () => void) => void (onStream = then),
-    sh: async (mount: string, script: string, user = DEFAULT_UNPRIVILEGED_LAB_USER) => {
+    sh: async (mount: string, script: string, user = OWNER) => {
       const argv = ['run', ...HARDENED, '--user', user, '--label', label, '--mount', mount]
       return (await docker([...argv, LAB_PROXY_IMAGE_DEFAULT, 'sh', '-c', script], signal)).trim()
     },
@@ -340,15 +353,42 @@ function copyRig(t: TestContext) {
       await raw(['volume', 'create', '--label', label, ...options, `${name}-${runId}`])
       return { kind: 'volume', name: `${name}-${runId}`, target: ROOT_ONLY_DIR, readOnly: false }
     },
-    copy: (live: AttachMount, primary: 'root' | 'non_root', within = signal) => {
-      const primaryUser =
-        primary === 'root'
-          ? ({ kind: 'root' } as const)
-          : ({ kind: 'non_root', user: owned.user } as const)
-      return copyAppMount(io, { ...owned, primaryUser }, live, [], within)
+    copy: async (live: AttachMount, primary: 'root' | 'non_root', within = signal) => {
+      const name = `kovo-lab-holder-${runId}-${apps.length}`
+      apps.push(name)
+      const run = ['run', '--detach', '--name', name, '--pull=never', '--network', 'none']
+      const hardened = ['--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--user', OWNER]
+      const holding = ['--mount', mountArg(live), LAB_PROXY_IMAGE_DEFAULT, 'sleep', '600']
+      const id = (await raw([...run, ...hardened, ...holding])).trim()
+      const exec = {
+        run: (argv: readonly string[]) => raw(argv, signal),
+        readSession: HERMETIC_READS,
+      }
+      const closure = await closeStack(exec, {
+        ...{ runId, primary: { name, id }, hostOwnedMounts: [], signal },
+        ...{ serverIds: new Set<string>(), externalBridgePeerIds: new Set<string>() },
+        mountCache: new LabForkMountCache(),
+      })
+      if (closure.kind === 'unsettled') assert.fail(`${closure.fault}: ${closure.detail}`)
+      const { stack } = closure
+      const [app = assert.fail('no app')] = stack.members
+      // Who it runs as is the plan's to be told: no test container runs as root for it.
+      const user = primary === 'root' ? { uid: 0, gid: 0 } : { uid: 65532, gid: 65532 }
+      const plan = await planStackMounts(exec, { stack, users: new Map([[app.id, user]]), signal })
+      if (plan.kind === 'refused') return plan
+      const [source] = plan.sources.values()
+      assert.ok(source !== undefined && source.kind !== 'writer_free_ro')
+      const input = { runId, helperImage: LAB_PROXY_IMAGE_DEFAULT, signal: within }
+      return copyStackSource(io, input, source, [])
     },
     containers: async () => (await raw(['ps', '-aq', '--filter', `label=${label}`])).trim(),
   }
+}
+
+/** The `S_0` volume of a copy that was made. */
+function copiedTo(copy: StackSourceCopy): string {
+  assert.ok(copy.kind === 'copied', JSON.stringify(copy))
+  return copy.s0Volume
 }
 
 const REAL = { skip: gap !== null && !REQUIRE_DOCKER ? gap : false, timeout: 60_000 }
@@ -366,9 +406,9 @@ test(
     assert.equal(await r.sh(seeded, stat), '0 700')
     await assert.rejects(r.sh(seeded, `ls ${ROOT_ONLY_DIR}`), /Permission denied/)
 
-    const { volume } = await r.copy(live, 'root')
+    const volume = copiedTo(await r.copy(live, 'root'))
     assert.equal(r.streamed(), 2, 'one reader and one writer')
-    const owner = DEFAULT_UNPRIVILEGED_LAB_USER.split(':')[0]
+    const owner = OWNER.split(':')[0]
     const clone = mountCloneValue(volume, ROOT_ONLY_DIR)
     const file = `${ROOT_ONLY_DIR}/aux-cache`
     assert.equal(
@@ -393,7 +433,7 @@ test(
     // The image's `/etc`: links and readable files beside `0600` and `0640` ones of root.
     const seeded = `type=volume,source=${live.name},target=/etc`
     await assert.rejects(r.sh(seeded, 'cat /etc/.pwd.lock'), /Permission denied/)
-    const { volume } = await r.copy(live, 'root')
+    const volume = copiedTo(await r.copy(live, 'root'))
     assert.equal(r.streamed(), 2)
     const tree = "cd /srv && find . -printf '%P %y %m %l\\n' | sort"
     const before = await r.sh(`type=volume,source=${live.name},target=/srv,readonly`, tree)
@@ -401,7 +441,7 @@ test(
     assert.match(before, / l 777 \S+$/m)
     const clone = mountCloneValue(volume, '/srv')
     assert.equal(await r.sh(clone, tree), before)
-    assert.equal(await r.sh(clone, 'find /srv ! -user 65534 -o -type f ! -readable'), '')
+    assert.equal(await r.sh(clone, 'find /srv ! -user 65532 -o -type f ! -readable'), '')
   },
 )
 
@@ -418,15 +458,23 @@ test(
     writeFileSync(key, 'secret', { mode: 0o600 })
     const bind: AttachMount = { kind: 'bind', source: key, target: '/srv/key', readOnly: false }
     const options = ['type=none', 'o=bind', `device=${dir}`].flatMap(o => ['--opt', o])
-    const denied = (err: unknown): boolean => err instanceof LabVolumeCloneError
+    const refused = async (copy: Promise<StackSourceCopy>): Promise<void> => {
+      const { kind, detail } = { detail: '', ...(await copy) }
+      assert.equal(kind, 'refused')
+      assert.match(detail, /holds an entry 65532:65532 may not read/)
+    }
     await together(
-      () => assert.rejects(r.copy(bind, 'root'), denied),
-      async () => assert.rejects(r.copy(await r.volume('bind-backed', ...options), 'root'), denied),
+      () => refused(r.copy(bind, 'root')),
+      async () =>
+        assert.rejects(
+          r.copy(await r.volume('bind-backed', ...options), 'root'),
+          (err: unknown) => err instanceof LabVolumeCloneError,
+        ),
       async () => {
         const live = await r.volume('secret-dir')
         assert.ok(live.kind === 'volume')
         await r.sh(`type=volume,source=${live.name},target=${ROOT_ONLY_DIR}`, ':')
-        await assert.rejects(r.copy(live, 'non_root'), denied)
+        await refused(r.copy(live, 'non_root'))
       },
     )
     assert.equal(r.streamed(), 0, 'no reader ever started')

@@ -1,7 +1,8 @@
 /**
- * The engine-blind `S_0` freeze of live siblings (`lab-fork-opaque-sibling.ts`) on a real engine: a journaled writer is
+ * The engine-blind `S_0` freeze of a closed stack (`lab-fork-opaque-sibling.ts`) on a real engine: a journaled writer is
  * copied as one instant, two runs never pause it at once, and an abort, a refusal or a SIGKILL never leaves it paused. The app's
- * own mounts are copied under the same pause, and a fork isolation starts from those copies.
+ * own mounts are copied under the same pause, a volume it shares with a sibling once, and a fork isolation starts from
+ * those copies: what one of its containers writes the other reads, and nothing reaches the live stack.
  *
  * Gate: runs only with `KOVO_REQUIRE_DOCKER_TESTS=1`, where a missing daemon or image FAILS the cases; unset, they are
  * named skips. The fast tier's per-case wall cap would kill a real freeze on a loaded host and leave its live sibling
@@ -25,27 +26,35 @@ import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import { spawnDisposable } from '../src/server/runtime/disposable-handles.ts'
 import { EngineArgvExitError } from '../src/server/runtime/lab/container-engine-runner.ts'
 import { LOCAL_CONTAINER_HOST } from '../src/server/runtime/lab/lab-container-processes.ts'
+import type { ContainerHost } from '../src/server/runtime/lab/lab-container-processes.ts'
 import {
   hostForkIo,
   startForkIsolation,
   stopForkIsolation,
 } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
 import type { ForkLedger } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
-import { startOpaqueSiblingClones } from '../src/server/runtime/lab/lab-fork-opaque-clone.ts'
-import { LabForkMountCache } from '../src/server/runtime/lab/lab-fork-mount-cache.ts'
+import { mirroredBridges } from '../src/server/runtime/lab/lab-fork-cloned-server-contracts.ts'
 import {
-  dropOpaqueS0,
-  freezeOpaqueSiblings,
-} from '../src/server/runtime/lab/lab-fork-opaque-sibling.ts'
+  cloneStackSources,
+  forkMountValue,
+  startOpaqueSiblingClones,
+} from '../src/server/runtime/lab/lab-fork-opaque-clone.ts'
+import { bridgePeersOf, runOnBridges } from '../src/server/runtime/lab/lab-fork-pg-bridge.ts'
+import { sourceKeyOfMount } from '../src/server/runtime/lab/lab-fork-host-paths.ts'
+import { closeStack } from '../src/server/runtime/lab/lab-fork-stack-closure.ts'
+import type { StackClosure } from '../src/server/runtime/lab/lab-fork-stack-closure.ts'
+import { LabForkMountCache } from '../src/server/runtime/lab/lab-fork-mount-cache.ts'
+import { dropOpaqueS0, freezeStackS0 } from '../src/server/runtime/lab/lab-fork-opaque-sibling.ts'
 import type {
   FreezeInput,
   FreezeIo,
   FreezeOutcome,
   OpaqueS0,
 } from '../src/server/runtime/lab/lab-fork-opaque-sibling.ts'
-import { isCloneSourceDenied } from '../src/server/runtime/lab/lab-fork-volume-clone.ts'
 import { volumeReaderArgv } from '../src/server/runtime/lab/lab-volume-tar-stream.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
+import type { AttachForkVolumeClone } from '../src/server/runtime/lab/lab-attach-fork-launch.ts'
+import { reapForkClones } from '../src/server/runtime/lab/lab-fork-volume-clone.ts'
 import {
   ContainerSupervisor,
   readLabRunRecord,
@@ -114,12 +123,7 @@ function isOneInstant(slots: readonly number[]): boolean {
   )
 }
 
-/** An app with nothing to copy is neither read nor paused. */
-const APP_USER = {
-  user: '1000:1000',
-  primaryUser: { kind: 'non_root', user: '1000:1000' },
-} as const
-const NO_APP_MOUNTS: FreezeInput['app'] = { id: 'f'.repeat(64), ...APP_USER, mounts: [] }
+const APP_USER = { kind: 'non_root', user: '1000:1000' } as const
 
 const HARDENED = ['--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--pull=never']
 
@@ -144,9 +148,19 @@ interface Rig {
   /** Start a sibling of the target (never labelled as Kovo's); returns its full id. */
   sibling(over?: SiblingShape): Promise<{ readonly id: string; readonly volume: string }>
   io(intercept?: (args: string[], signal?: AbortSignal) => Promise<void> | void): FreezeIo
-  input(ids: readonly [string, ...string[]], over?: Partial<FreezeInput>): FreezeInput
+  /** The stack around the rig's own app, which mounts nothing, or around sibling `app`, all of whose mounts are copied. */
+  close(app?: string, runId?: string): Promise<StackClosure>
+  input(over?: Partial<FreezeInput>, app?: string): Promise<FreezeInput>
+  /** Start a clone of every sibling of `s0` on a fresh bridge, over the fork's own copies. */
+  clones(io: FreezeIo, s0: OpaqueS0, cleanup: AsyncDisposableStack): Promise<StartedClones>
   /** Volumes and containers labelled for `runId`, and `kovo-lab-s0` images named in `seen`. */
   leftovers(runId?: string): Promise<string[]>
+}
+
+interface StartedClones {
+  readonly network: string
+  /** Runs `script` in the clone of live container `id`. */
+  readonly inClone: (id: string, ...command: readonly string[]) => Promise<string>
 }
 
 interface SiblingShape {
@@ -166,6 +180,10 @@ async function rig(t: TestContext): Promise<Rig> {
   const volumes = new Set<string>()
   const seen: string[][] = []
   await raw(['network', 'create', '--internal', network])
+  const app = `opaque-app-${tag}`
+  siblings.push(app)
+  const idle = ['run', '--detach', '--name', app, ...HARDENED, '--user', '1000:1000']
+  await raw([...idle, '--network', network, IMAGE, 'sleep', '600'])
   t.after(async () => {
     // Force-removing a paused container works; its volumes go after every container.
     if (siblings.length > 0) await raw(['rm', '--force', '--volumes', ...siblings])
@@ -175,8 +193,26 @@ async function rig(t: TestContext): Promise<Rig> {
   })
   const labelled = (kind: string[], id: string) =>
     raw([...kind, '-q', '--filter', `label=dev.kovo.run=${id}`])
+  const exec = {
+    run: (argv: readonly string[], signal: AbortSignal) => raw(argv, signal),
+    readSession: HERMETIC_READS,
+  }
+  const closing = async (signal: AbortSignal, of: string, id: string) => {
+    const [engineId = '', name = ''] = (
+      await raw(['inspect', '--type', 'container', '--format', '{{.Id}} {{.Name}}', of])
+    )
+      .trim()
+      .split(' ')
+    return {
+      ...{ runId: id, primary: { id: engineId, name: name.slice(1) }, hostOwnedMounts: [], signal },
+      ...{ serverIds: new Set<string>(), externalBridgePeerIds: new Set<string>() },
+      mountCache: new LabForkMountCache(),
+    }
+  }
+  const close = async (of = app, id = runId) =>
+    closeStack(exec, await closing(AbortSignal.timeout(60_000), of, id))
   return {
-    ...{ stateDir, network, runId, seen },
+    ...{ stateDir, network, runId, seen, close },
     sibling: async ({ user = '1000:1000', volume, flags = [] } = {}) => {
       const name = `opaque-kv-${tag}-${siblings.length}`
       const data = volume ?? `opaque-data-${tag}-${siblings.length}`
@@ -204,13 +240,45 @@ async function rig(t: TestContext): Promise<Rig> {
       }
       return { docker, exec, supervisor }
     },
-    input: (ids, over = {}) => ({
-      siblings: ids.map(containerId => ({ containerId, netnsOwner: { kind: 'own' } as const })),
-      ...{ runId, networkName: network, helperImage: IMAGE },
-      ...{ host: LOCAL_CONTAINER_HOST, mountCache: new LabForkMountCache() },
-      ...{ app: NO_APP_MOUNTS, sentinel: undefined, signal: AbortSignal.timeout(60_000) },
-      ...over,
-    }),
+    input: async (over = {}, of = app) => {
+      const attested = await closing(AbortSignal.timeout(60_000), of, over.runId ?? runId)
+      const closure = await closeStack(exec, attested)
+      if (closure.kind === 'unsettled') assert.fail(`${closure.fault}: ${closure.detail}`)
+      const { stack } = closure
+      const mounts = of === app ? [] : (stack.members[0]?.mounts ?? [])
+      return {
+        ...{ ...attested, stack, app: { primaryUser: APP_USER, mounts }, helperImage: IMAGE },
+        ...{ host: LOCAL_CONTAINER_HOST, ...over },
+      }
+    },
+    clones: async (io, s0, cleanup) => {
+      const forkNetwork = `${network}-fork-${randomBytes(2).toString('hex')}`
+      await raw(['network', 'create', '--internal', forkNetwork])
+      cleanup.defer(async () => void (await raw(['network', 'rm', forkNetwork])))
+      const signal = AbortSignal.timeout(60_000)
+      const copies: AttachForkVolumeClone[] = []
+      cleanup.defer(() => reapForkClones(io, runId, copies, run => run(), signal))
+      const stack = { runId, sources: s0.sources, helperImage: IMAGE }
+      const sources = await cloneStackSources(io, stack, copies, signal)
+      const ledger: ForkLedger = { runId, created: [] }
+      cleanup.defer(() => stopForkIsolation(hostForkIo(io), ledger))
+      const networkId = (await raw(['network', 'inspect', '--format', '{{.Id}}', network])).trim()
+      const bridges = mirroredBridges([{ networkName: networkId, bridge: forkNetwork }])
+      const start = { siblings: s0.siblings, bridges, sources, helperImage: IMAGE, env: {} }
+      const { clones } = await startOpaqueSiblingClones(
+        hostForkIo(io),
+        { ...start, readyTimeoutMs: 30_000, signal },
+        ledger,
+      )
+      return {
+        network: forkNetwork,
+        inClone: async (id, ...command) => {
+          const clone = clones.find(({ live }) => live.id === id)
+          assert.ok(clone, `no clone of ${id}`)
+          return raw(['exec', clone.container, ...command])
+        },
+      }
+    },
     leftovers: async (id = runId) => {
       const images = seen.flatMap(args => (args[0] === 'commit' ? args.slice(-1) : []))
       const kept = await Promise.all(
@@ -225,6 +293,15 @@ async function rig(t: TestContext): Promise<Rig> {
 function frozen(outcome: FreezeOutcome): OpaqueS0 {
   if (outcome.kind === 'refused') assert.fail(`refused ${outcome.reason}: ${outcome.detail}`)
   return outcome.s0
+}
+
+/** The `S_0` volume of what live container `id` mounts at `target`, or of its one mount. */
+function copyAt(s0: OpaqueS0, id: string, target?: string): string {
+  const mounts = s0.siblings.find(({ live }) => live.id === id)?.mounts ?? s0.app.mounts
+  const mount = mounts.find(m => target === undefined || m.target === target)
+  const source = mount === undefined ? undefined : s0.sources.get(sourceKeyOfMount(mount))
+  assert.ok(source !== undefined && source.kind !== 'writer_free_ro', `${target} was not copied`)
+  return source.s0Volume
 }
 
 const isCopy = (args: readonly string[]): boolean =>
@@ -253,10 +330,9 @@ describe('opaque sibling freeze', { skip, concurrency: 4 }, () => {
 
     const io = r.io()
     for (let round = 0; round < 5; round++) {
-      const s0 = frozen(await freezeOpaqueSiblings(io, r.input([id])))
+      const s0 = frozen(await freezeStackS0(io, await r.input()))
       assert.equal(await isPaused(id), false)
-      const [sibling] = s0.siblings
-      const source = `${sibling?.mounts[0]?.volume},volume-subpath=kovo-clone`
+      const source = `${copyAt(s0, id)},volume-subpath=kovo-clone`
       assert.ok((await readSlots(source)).every(isOneInstant), 'torn S_0')
       assert.ok(s0.pausedMs > 0)
       await dropOpaqueS0(io, r.runId, s0.held)
@@ -274,42 +350,33 @@ describe('opaque sibling freeze', { skip, concurrency: 4 }, () => {
     const r = await rig(t)
     const { id } = await r.sibling({ flags: ['--env', 'ROOTFS_WRITE=kept'] })
     const io = r.io()
-    const s0 = frozen(await freezeOpaqueSiblings(io, r.input([id])))
-    const again = frozen(await freezeOpaqueSiblings(io, r.input([id])))
-    assert.match(s0.digest, /^[0-9a-f]{64}$/)
+    const s0 = frozen(await freezeStackS0(io, await r.input()))
+    const again = frozen(await freezeStackS0(io, await r.input()))
+    assert.match(s0.digest ?? '', /^[0-9a-f]{64}$/)
     assert.equal(s0.siblings[0]?.user, '1000:1000')
     assert.match(s0.siblings[0]?.image ?? '', /^kovo-lab-s0:/, 'the changed rootfs was committed')
     assert.deepEqual(s0.siblings[0]?.readiness, { kind: 'tcp_ports', ports: [7777] })
     await dropOpaqueS0(io, r.runId, again.held)
 
-    const forkNetwork = `${r.network}-fork`
-    await raw(['network', 'create', '--internal', forkNetwork])
-    t.after(() => raw(['network', 'rm', forkNetwork]))
-    const ledger: ForkLedger = { runId: r.runId, created: [] }
-    const start = {
-      ...{ siblings: s0.siblings, network: forkNetwork, helperImage: IMAGE, env: {} },
-      readyTimeoutMs: 30_000,
+    {
+      await using cleanup = new AsyncDisposableStack()
+      const { network, inClone } = await r.clones(io, s0, cleanup)
+      const inNode = (script: string) => inClone(id, 'node', '-e', script)
+      assert.equal(
+        await inNode("process.stdout.write(require('fs').readFileSync('/tmp/rootfs-state'))"),
+        'kept',
+      )
+      await inNode("require('fs').writeFileSync('/home/node/slot-0', 'fork write')")
+      const live = ['exec', id, 'cat', '/home/node/slot-0']
+      assert.equal(await raw(live), '000000000007')
+      const dial = `require('net').connect(7777,'app-a-kv').on('data',d=>process.stdout.write(d))`
+      const dialer = ['run', '--rm', ...HARDENED, '--network', network, '--user', '1000:1000']
+      assert.equal(await raw([...dialer, IMAGE, 'node', '-e', dial]), 'live')
     }
-    const signal = AbortSignal.timeout(60_000)
-    const started = await startOpaqueSiblingClones(hostForkIo(io), { ...start, signal }, ledger)
-    const [clone] = started.clones
-    assert.ok(clone)
-    const inClone = (script: string) => raw(['exec', clone.container, 'node', '-e', script])
-    assert.equal(
-      await inClone("process.stdout.write(require('fs').readFileSync('/tmp/rootfs-state'))"),
-      'kept',
-    )
-    await inClone("require('fs').writeFileSync('/home/node/slot-0', 'fork write')")
-    const live = ['exec', id, 'cat', '/home/node/slot-0']
-    assert.equal(await raw(live), '000000000007')
-    const dial = `require('net').connect(7777,'app-a-kv').on('data',d=>process.stdout.write(d))`
-    const dialer = ['run', '--rm', ...HARDENED, '--network', forkNetwork, '--user', '1000:1000']
-    assert.equal(await raw([...dialer, IMAGE, 'node', '-e', dial]), 'live')
-    await stopForkIsolation(hostForkIo(io), ledger)
     await dropOpaqueS0(io, r.runId, s0.held)
 
     await raw(['exec', id, 'sh', '-c', 'printf 8 > /home/node/slot-3'])
-    const changed = frozen(await freezeOpaqueSiblings(io, r.input([id])))
+    const changed = frozen(await freezeStackS0(io, await r.input()))
     assert.notEqual(changed.digest, s0.digest)
     await dropOpaqueS0(io, r.runId, changed.held)
     assert.deepEqual(await r.leftovers(), [])
@@ -325,43 +392,39 @@ describe('opaque sibling freeze', { skip, concurrency: 4 }, () => {
       if (isCopy(args) && args.some(arg => arg.includes(app.volume)))
         pausedTogether = (await isPaused(app.id)) && (await isPaused(sibling.id))
     })
-    const mount = {
-      kind: 'volume',
-      name: app.volume,
-      target: '/home/node',
-      readOnly: false,
-    } as const
-    const input = r.input([sibling.id], {
-      app: { id: app.id, ...APP_USER, mounts: [mount] },
-    })
-    const s0 = frozen(await freezeOpaqueSiblings(io, input))
+    const s0 = frozen(await freezeStackS0(io, await r.input({}, app.id)))
     assert.ok(pausedTogether, 'both were paused while the app mount was copied')
     assert.deepEqual([await isPaused(app.id), await isPaused(sibling.id)], [false, false])
-    const [copied] = s0.appMounts
-    assert.deepEqual(copied?.live, mount)
-    const kept = `${copied?.volume},volume-subpath=kovo-clone`
+    assert.deepEqual(
+      s0.app.mounts.map(mount => sourceKeyOfMount(mount)),
+      [`volume:${app.volume}`],
+    )
+    const kept = `${copyAt(s0, app.id)},volume-subpath=kovo-clone`
     const before = await readSlots(kept)
     assert.ok(before.every(isOneInstant), 'torn app mount')
 
     const ledger: ForkLedger = { runId: r.runId, created: [] }
     const forkIo = hostForkIo(io)
+    const signal = AbortSignal.timeout(60_000)
+    const copies: AttachForkVolumeClone[] = []
+    const fork = { runId: r.runId, sources: s0.sources, helperImage: IMAGE }
     const isolation = await startForkIsolation(
       forkIo,
       {
         ...{ runId: r.runId, servers: [], siblings: s0.siblings, helperImage: IMAGE, env: {} },
-        ...{ peers: [], resolver: { kind: 'engine_internal' }, readyTimeoutMs: 30_000 },
-        signal: AbortSignal.timeout(60_000),
+        ...{ peers: [], resolver: { kind: 'engine_internal' }, readyTimeoutMs: 30_000, signal },
+        sources: cloneStackSources(io, fork, copies, signal),
+        appNetworks: [(await raw(['network', 'inspect', '-f', '{{.Id}}', r.network])).trim()],
       },
       ledger,
     )
     const dial = `require('net').connect(7777,'app-a-kv').on('data',d=>process.stdout.write(d))`
     const dialer = ['run', '--rm', ...HARDENED, '--network', isolation.network]
     assert.equal(await raw([...dialer, '--user', '1000:1000', IMAGE, 'node', '-e', dial]), 'live')
-    assert.deepEqual(
-      isolation.siblings.map(({ live }) => live.id),
-      [sibling.id],
-    )
+    // The rig's own idle app is a sibling of this one too.
+    assert.ok(isolation.siblings.some(({ live }) => live.id === sibling.id))
     await stopForkIsolation(forkIo, ledger)
+    await reapForkClones(io, r.runId, copies, run => run(), signal)
     assert.deepEqual(ledger.created, [])
     assert.deepEqual(await readSlots(kept), before, 'no live write and no fork reached S_0')
     await dropOpaqueS0(io, r.runId, s0.held)
@@ -373,32 +436,40 @@ describe('opaque sibling freeze', { skip, concurrency: 4 }, () => {
     const r = await rig(t)
     const a = await r.sibling()
     const b = await r.sibling({ volume: a.volume })
-    const alone = await freezeOpaqueSiblings(r.io(), r.input([a.id]))
-    await assertRefused(r, alone, 'sibling_volume_writer_unquiesced', a.id)
     const io = r.io()
-    const s0 = frozen(await freezeOpaqueSiblings(io, r.input([a.id, b.id])))
+    const s0 = frozen(await freezeStackS0(io, await r.input()))
     assert.equal(s0.held.volumes.length, 1)
+    assert.equal(copyAt(s0, a.id), copyAt(s0, b.id))
     await dropOpaqueS0(io, r.runId, s0.held)
   })
 
-  test("a running container sharing the sibling's volumes blocks the freeze only when it can write", async t => {
+  test('a container that starts to share a volume while it is copied breaks the freeze only when it can write', async t => {
     const r = await rig(t)
     const sibling = await r.sibling()
-    /** A sleeper shaped as the SQLite helper is, over `sibling`'s volumes in `mode`. */
-    const sharing = async (mode: '' | ':ro') => {
-      const run = ['run', '--detach', '--rm', ...HARDENED, '--network', 'none', '--read-only']
-      const from = ['--user', '1000:1000', '--volumes-from', `${sibling.id}${mode}`]
-      const id = await raw([...run, ...from, IMAGE, 'sleep', '300'])
-      return { [Symbol.asyncDispose]: async () => void (await raw(['rm', '--force', id.trim()])) }
+    const late: string[] = []
+    // Before the rig's own hook, which removes the volume they hold.
+    await using sharers = new AsyncDisposableStack()
+    sharers.defer(async () => void (late.length > 0 && (await raw(['rm', '--force', ...late]))))
+    /** An engine under which a container in `mode` over `sibling`'s volumes starts with the first copy. */
+    const joinedBy = (mode: '' | ':ro') => {
+      let started = false
+      return r.io(async args => {
+        if (started || !isCopy(args)) return
+        started = true
+        const run = ['run', '--detach', '--rm', ...HARDENED, '--network', 'none', '--read-only']
+        const from = ['--user', '1000:1000', '--volumes-from', `${sibling.id}${mode}`]
+        late.push((await raw([...run, ...from, IMAGE, 'sleep', '300'])).trim())
+      })
     }
-    {
-      await using _writer = await sharing('')
-      const outcome = await freezeOpaqueSiblings(r.io(), r.input([sibling.id]))
-      await assertRefused(r, outcome, 'sibling_volume_writer_unquiesced', sibling.id)
-    }
-    await using _reader = await sharing(':ro')
-    const io = r.io()
-    const s0 = frozen(await freezeOpaqueSiblings(io, r.input([sibling.id])))
+    const input = await r.input()
+    const outcome = await freezeStackS0(joinedBy(''), input)
+    await assertRefused(r, outcome, 's0_quiesce_broken', sibling.id)
+    assert.match(outcome.kind === 'refused' ? outcome.detail : '', /may have written volume:/)
+    await raw(['rm', '--force', ...late.splice(0)])
+
+    const again = await r.input()
+    const io = joinedBy(':ro')
+    const s0 = frozen(await freezeStackS0(io, again))
     await dropOpaqueS0(io, r.runId, s0.held)
   })
 
@@ -412,47 +483,28 @@ describe('opaque sibling freeze', { skip, concurrency: 4 }, () => {
     const flags = [...file, '--volume', `${canary}:/kovo-canary:ro`]
     const [a, b] = [await r.sibling({ flags }), await r.sibling({ flags: file })]
     const io = r.io()
-    const input = r.input([a.id, b.id])
+    const input = await r.input()
     await using cleanup = new AsyncDisposableStack()
-    const s0 = frozen(await freezeOpaqueSiblings(io, input))
+    const s0 = frozen(await freezeStackS0(io, input))
     cleanup.defer(() => dropOpaqueS0(io, r.runId, s0.held))
     assert.equal(s0.held.volumes.length, 4, 'two data volumes, one shared file, one directory')
-    const mountsOf = (id: string) => s0.siblings.find(({ live }) => live.id === id)?.mounts ?? []
-    const copyAt = (id: string, target: string) => {
-      const mount = mountsOf(id).find(m => m.target === target)
-      assert.equal(mount?.readOnly, true)
-      return mount.volume
-    }
-    assert.equal(copyAt(a.id, '/harness/entry.sh'), copyAt(b.id, '/harness/entry.sh'))
+    const readOnlyMounts = s0.siblings.flatMap(({ mounts }) => mounts.filter(m => m.readOnly))
+    assert.equal(readOnlyMounts.length, 3)
+    assert.equal(copyAt(s0, a.id, '/harness/entry.sh'), copyAt(s0, b.id, '/harness/entry.sh'))
 
     // What the host writes later reaches neither S_0 nor a clone of it, but another freeze sees it.
     writeFileSync(entry, '#!/bin/sh\necho later\n')
-    const changedFile = frozen(await freezeOpaqueSiblings(io, input))
+    const changedFile = frozen(await freezeStackS0(io, input))
     await dropOpaqueS0(io, r.runId, changedFile.held)
     writeFileSync(join(canary, 'nested', 'seed'), 'later')
-    const changedBoth = frozen(await freezeOpaqueSiblings(io, input))
+    const changedBoth = frozen(await freezeStackS0(io, input))
     await dropOpaqueS0(io, r.runId, changedBoth.held)
     const digests = [s0.digest, changedFile.digest, changedBoth.digest]
     assert.equal(new Set(digests).size, 3, 'the digest names the file and the directory')
 
-    const forkNetwork = `${r.network}-fork`
-    await raw(['network', 'create', '--internal', forkNetwork])
-    cleanup.defer(async () => void (await raw(['network', 'rm', forkNetwork])))
-    const ledger: ForkLedger = { runId: r.runId, created: [] }
-    cleanup.defer(() => stopForkIsolation(hostForkIo(io), ledger))
-    const start = { siblings: s0.siblings, network: forkNetwork, helperImage: IMAGE, env: {} }
-    const signal = AbortSignal.timeout(60_000)
-    const bounds = { readyTimeoutMs: 30_000, signal }
-    const { clones } = await startOpaqueSiblingClones(
-      hostForkIo(io),
-      { ...start, ...bounds },
-      ledger,
-    )
-    const inClone = async (id: string, script: string) => {
-      const clone = clones.find(({ live }) => live.id === id)
-      assert.ok(clone)
-      return (await raw(['exec', clone.container, 'sh', '-c', script])).trim()
-    }
+    const clones = await r.clones(io, s0, cleanup)
+    const inClone = async (id: string, script: string) =>
+      (await clones.inClone(id, 'sh', '-c', script)).trim()
     for (const { id } of [a, b]) {
       assert.equal(await inClone(id, '/harness/entry.sh'), 'frozen')
       await assert.rejects(inClone(id, 'echo x >> /harness/entry.sh'), /Read-only file system/)
@@ -475,17 +527,16 @@ describe('opaque sibling freeze', { skip, concurrency: 4 }, () => {
     const { id } = await r.sibling({ flags })
     const io = r.io()
     await using cleanup = new AsyncDisposableStack()
-    const s0 = frozen(await freezeOpaqueSiblings(io, r.input([id])))
+    const s0 = frozen(await freezeStackS0(io, await r.input()))
     cleanup.defer(() => dropOpaqueS0(io, r.runId, s0.held))
     const reads = { '/entry.sh': '/entry.sh', '/kovo-canary': 'cat /kovo-canary/seed' }
     const helper = ['run', '--rm', ...HARDENED, '--network', 'none', '--user', '1000:1000']
     for (const [target, read] of Object.entries(reads)) {
-      const from = s0.siblings[0]?.mounts.find(mount => mount.target === target)
-      assert.equal(from?.readOnly, true)
+      const volume = copyAt(s0, id, target)
       const guest = `opaque-guest-${randomBytes(4).toString('hex')}`
       cleanup.defer(async () => void (await raw(['volume', 'rm', '--force', guest])))
       const reader = volumeReaderArgv(
-        { volume: from.volume, mountedAt: '/kovo-from', entry: 'kovo-clone' },
+        { volume, mountedAt: '/kovo-from', entry: 'kovo-clone' },
         { image: IMAGE, name: `${guest}-reader`, labels: [] },
       )
       assertSandboxRuleArgv(reader, 'lab')
@@ -508,12 +559,12 @@ describe('opaque sibling freeze', { skip, concurrency: 4 }, () => {
     const r = await rig(t)
     const { id } = await r.sibling({ flags: ['--env', 'BUSY=1'] })
     const runs = [r.runId, `${r.runId}-b`]
+    const input = await r.input()
     const outcomes = await Promise.all(
       runs.map(async runId => {
         const io = r.io()
-        const s0 = frozen(await freezeOpaqueSiblings(io, r.input([id], { runId })))
-        const [mount] = s0.siblings[0]?.mounts ?? []
-        const slots = await readSlots(`${mount?.volume},volume-subpath=kovo-clone`)
+        const s0 = frozen(await freezeStackS0(io, { ...input, runId }))
+        const slots = await readSlots(`${copyAt(s0, id)},volume-subpath=kovo-clone`)
         await dropOpaqueS0(io, runId, s0.held)
         return slots.every(isOneInstant)
       }),
@@ -536,8 +587,8 @@ describe('opaque sibling freeze', { skip, concurrency: 4 }, () => {
       pausedAtAbort = await isPaused(id)
       setTimeout(() => abort.abort(reason), 50)
     })
-    const input = r.input([id], { signal: abort.signal })
-    await assert.rejects(freezeOpaqueSiblings(io, input), () => abort.signal.aborted)
+    const input = await r.input({ signal: abort.signal })
+    await assert.rejects(freezeStackS0(io, input), () => abort.signal.aborted)
     assert.ok(pausedAtAbort)
     assert.equal(await isPaused(id), false)
     assert.deepEqual(await r.leftovers(), [])
@@ -548,6 +599,8 @@ describe('opaque sibling freeze', { skip, concurrency: 4 }, () => {
     const r = await rig(t)
     const { id } = await r.sibling({ flags: ['--env', 'ROOTFS_WRITE=kept'] })
     const script = join(r.stateDir, 'freezer.mts')
+    const [primary] = (await r.input()).stack.members
+    const attested = { primary: { id: primary?.id, name: primary?.name } }
     const helper = new URL('./helpers/hermetic-db-reads.ts', import.meta.url).href
     writeFileSync(
       script,
@@ -555,7 +608,8 @@ describe('opaque sibling freeze', { skip, concurrency: 4 }, () => {
 import { promisify } from 'node:util'
 import { LOCAL_CONTAINER_HOST } from ${JSON.stringify(srcUrl('lab/lab-container-processes.ts'))}
 import { LabForkMountCache } from ${JSON.stringify(srcUrl('lab/lab-fork-mount-cache.ts'))}
-import { freezeOpaqueSiblings } from ${JSON.stringify(srcUrl('lab/lab-fork-opaque-sibling.ts'))}
+import { freezeStackS0 } from ${JSON.stringify(srcUrl('lab/lab-fork-opaque-sibling.ts'))}
+import { closeStack } from ${JSON.stringify(srcUrl('lab/lab-fork-stack-closure.ts'))}
 import { ContainerSupervisor } from ${JSON.stringify(srcUrl('sandbox/container-supervisor.ts'))}
 import { HERMETIC_READS } from ${JSON.stringify(helper)}
 const run = promisify(execFile)
@@ -566,19 +620,27 @@ const docker = async (args) => {
   return stdout
 }
 setInterval(() => {}, 1000)
-await freezeOpaqueSiblings(
+const exec = { run: argv => docker([...argv]), readSession: HERMETIC_READS }
+const attested = {
+  ...${JSON.stringify({ runId: r.runId, primary: attested.primary, hostOwnedMounts: [] })},
+  serverIds: new Set(),
+  externalBridgePeerIds: new Set(),
+  mountCache: new LabForkMountCache(),
+  signal: new AbortController().signal,
+}
+const { stack } = await closeStack(exec, attested)
+await freezeStackS0(
   {
     docker,
-    exec: { run: argv => docker([...argv]), readSession: HERMETIC_READS },
+    exec,
     supervisor: new ContainerSupervisor({ docker, stateDir: ${JSON.stringify(r.stateDir)}, env: {} }),
   },
   {
-    ...${JSON.stringify({ runId: r.runId, siblings: [{ containerId: id, netnsOwner: { kind: 'own' } }], networkName: r.network, helperImage: IMAGE })},
-    app: ${JSON.stringify(NO_APP_MOUNTS)},
-    sentinel: undefined,
+    ...attested,
+    stack,
+    app: ${JSON.stringify({ primaryUser: APP_USER, mounts: [] })},
+    helperImage: ${JSON.stringify(IMAGE)},
     host: LOCAL_CONTAINER_HOST,
-    mountCache: new LabForkMountCache(),
-    signal: new AbortController().signal,
   },
 )
 `,
@@ -615,7 +677,7 @@ await freezeOpaqueSiblings(
 
     // The dead process's lock died with it.
     const io = r.io()
-    const s0 = frozen(await freezeOpaqueSiblings(io, r.input([id])))
+    const s0 = frozen(await freezeStackS0(io, await r.input()))
     await dropOpaqueS0(io, r.runId, s0.held)
   })
 
@@ -625,59 +687,73 @@ await freezeOpaqueSiblings(
     const io = r.io(async args => {
       if (isCopy(args)) await raw(['unpause', id])
     })
-    const outcome = await freezeOpaqueSiblings(io, r.input([id]))
+    const outcome = await freezeStackS0(io, await r.input())
     await assertRefused(r, outcome, 's0_quiesce_broken', id)
   })
 
   test('a sibling somebody already paused is refused, and stays paused', async t => {
     const r = await rig(t)
     const { id } = await r.sibling()
+    const input = await r.input()
     await raw(['pause', id])
-    const outcome = await freezeOpaqueSiblings(r.io(), r.input([id]))
+    // Closed now, the stack says so itself; one paused since it was closed is found by the freeze.
+    const closure = await r.close()
+    assert.equal(closure.kind === 'unsettled' && closure.fault, 's0_freeze_refused')
+    const outcome = await freezeStackS0(r.io(), input)
     assert.equal(outcome.kind === 'refused' && outcome.reason, 's0_quiesce_broken')
     assert.equal(await isPaused(id), true)
     assert.ok(!r.seen.some(([verb]) => verb === 'unpause'))
   })
 
-  test('siblings no unprivileged clone or container pause covers are refused before any pause', async t => {
-    const r = await rig(t)
-    const root = await r.sibling({ user: '0:0', flags: ['--cap-add', 'DAC_OVERRIDE'] })
-    const asRoot = await freezeOpaqueSiblings(r.io(), r.input([root.id]))
-    await assertRefused(r, asRoot, 'sibling_runs_as_root', root.id)
-
-    const bound = await r.sibling({ flags: ['--volume', `${r.stateDir}:/etc/app-a`] })
-    const withBind = await freezeOpaqueSiblings(r.io(), r.input([bound.id]))
-    await assertRefused(r, withBind, 'sibling_host_bind_unquiesced', bound.id)
-
-    // Read-only binds are copied, but one writable bind among them still refuses the sibling.
-    const readOnly = ['--volume', `${r.stateDir}:/canary:ro`]
-    const mixed = await r.sibling({ flags: [...readOnly, '--volume', `${r.stateDir}:/state:rw`] })
-    const withBoth = await freezeOpaqueSiblings(r.io(), r.input([mixed.id]))
-    await assertRefused(r, withBoth, 'sibling_host_bind_unquiesced', mixed.id)
-    assert.match(
-      withBoth.kind === 'refused' ? withBoth.detail : '',
-      /binds a host path at \/state,/,
-    )
-
-    // An engine socket is no file to copy, read-only or not.
-    const withSocket = join(r.stateDir, 'engine.sock')
-    writeFileSync(withSocket, '')
-    const socket = await r.sibling({ flags: ['--volume', `${withSocket}:/engine.sock:ro`] })
-    const withEngine = await freezeOpaqueSiblings(r.io(), r.input([socket.id]))
-    await assertRefused(r, withEngine, 'sibling_host_bind_unquiesced', socket.id)
-    assert.match(withEngine.kind === 'refused' ? withEngine.detail : '', /container-engine socket/)
-
-    const plain = await r.sibling()
-    const host = {
-      ...LOCAL_CONTAINER_HOST,
-      resolveCgroup: async (_docker: unknown, container: string) => ({
-        ...({ kind: 'unmapped', reason: 'cgroup_v1_or_hybrid' } as const),
-        ...{ container, detail: 'pid 7 is not in a single unified cgroup-v2 hierarchy' },
-      }),
+  test('siblings no container pause covers are refused before any pause', async t => {
+    /** One sibling with `flags`, frozen on `host`. */
+    const refusedOver = async (
+      reason: string,
+      detail: RegExp,
+      flags: (stateDir: string) => readonly string[],
+      over: Partial<FreezeInput> = {},
+    ) => {
+      const r = await rig(t)
+      const { id } = await r.sibling({ flags: flags(r.stateDir) })
+      const outcome = await freezeStackS0(r.io(), await r.input(over))
+      await assertRefused(r, outcome, reason, id)
+      assert.match(outcome.kind === 'refused' ? outcome.detail : '', detail)
+      assert.ok(!r.seen.some(([verb]) => verb === 'pause'))
     }
-    const onV1 = await freezeOpaqueSiblings(r.io(), r.input([plain.id], { host }))
-    await assertRefused(r, onV1, 's0_quiesce_unsupported', plain.id)
-    assert.ok(!r.seen.some(([verb]) => verb === 'pause'))
+    const unstopped = /binds host path .*, which no container pause stops writes to/
+    await refusedOver('sibling_host_bind_unquiesced', unstopped, dir => [
+      ...['--volume', `${dir}:/etc/app-a`],
+    ])
+    // Read-only binds are copied, but one writable bind among them still refuses the sibling.
+    await refusedOver('sibling_host_bind_unquiesced', unstopped, dir => {
+      mkdirSync(join(dir, 'state'))
+      return ['--volume', `${dir}/state:/canary:ro`, '--volume', `${dir}/state:/state:rw`]
+    })
+    // An engine socket is no file to copy, read-only or not.
+    await refusedOver('sibling_host_bind_unquiesced', /container-engine socket/, dir => {
+      writeFileSync(join(dir, 'engine.sock'), '')
+      return ['--volume', `${join(dir, 'engine.sock')}:/engine.sock:ro`]
+    })
+    const resolveCgroup: ContainerHost['resolveCgroup'] = async (_docker, container) => ({
+      ...{ kind: 'unmapped', reason: 'cgroup_v1_or_hybrid', container },
+      detail: 'pid 7 is not in a single unified cgroup-v2 hierarchy',
+    })
+    const host = { ...LOCAL_CONTAINER_HOST, resolveCgroup }
+    await refusedOver('s0_quiesce_unsupported', /cgroup-v2/, () => [], { host })
+  })
+
+  test("a sibling that runs as root is cloned as an unprivileged user, who owns the copy of root's own files", async t => {
+    const r = await rig(t)
+    const { id } = await r.sibling({ user: '0:0', flags: ['--cap-add', 'DAC_OVERRIDE'] })
+    await raw(['exec', id, 'sh', '-c', 'umask 077; printf secret > /home/node/key'])
+    const io = r.io()
+    await using cleanup = new AsyncDisposableStack()
+    const s0 = frozen(await freezeStackS0(io, await r.input()))
+    cleanup.defer(() => dropOpaqueS0(io, r.runId, s0.held))
+    const { inClone } = await r.clones(io, s0, cleanup)
+    assert.equal((await inClone(id, 'id', '-u')).trim(), '65532')
+    const own = "cat /home/node/key; stat -c ' %u %a' /home/node/key"
+    assert.equal((await inClone(id, 'sh', '-c', own)).trim(), 'secret 65532 600')
   })
 
   test("a volume holding another user's entry is refused; a healthcheck exec as root is not", async t => {
@@ -686,58 +762,54 @@ await freezeOpaqueSiblings(
     // An engine `exec` shares the cgroup but is no process of the sibling's own.
     await raw(['exec', '--detach', '--user', '0:0', id, 'sleep', '30'])
     const io = r.io()
-    const s0 = frozen(await freezeOpaqueSiblings(io, r.input([id])))
+    const s0 = frozen(await freezeStackS0(io, await r.input()))
     await dropOpaqueS0(io, r.runId, s0.held)
 
     const asRoot = ['run', '--rm', ...HARDENED, '--cap-add', 'DAC_OVERRIDE', '--user', '0:0']
     const mount = ['--network', 'none', '--mount', `type=volume,source=${volume},target=/v`]
     await raw([...asRoot, ...mount, IMAGE, 'touch', '/v/root-owned'])
-    const outcome = await freezeOpaqueSiblings(r.io(), r.input([id]))
+    const outcome = await freezeStackS0(r.io(), await r.input())
     await assertRefused(r, outcome, 'sibling_multi_uid', id)
     assert.match(outcome.kind === 'refused' ? outcome.detail : '', /uid 0 owns \/root-owned/)
   })
 
-  test("a read-only volume holding another user's 0600 file is frozen and readable; a host file is not", async t => {
-    const r = await rig(t)
-    const seed = `${r.network}-init`
-    // A finished init container of another uid; the image's sticky `/tmp` seeds the volume, so that uid may write it.
-    const init = ['run', '--name', seed, ...HARDENED, '--network', 'none', '--user', '1654:1654']
-    t.after(async () => {
-      await raw(['rm', '--force', seed])
-      await raw(['volume', 'rm', '--force', seed])
-    })
-    const write = 'umask 077; mkdir /tmp/keys; printf secret > /tmp/keys/key; printf top > /tmp/top'
-    const into = ['--mount', `type=volume,source=${seed},target=/tmp`]
-    await raw([...init, ...into, IMAGE, 'sh', '-c', write])
-    const { id } = await r.sibling({
-      flags: ['--mount', `type=volume,source=${seed},target=/keys,readonly`],
-    })
-    await assert.rejects(raw(['exec', id, 'cat', '/keys/top']), /Permission denied/)
+  test("another user's 0600 file, in a read-only volume or on the host, is never read for a sibling that may not", async t => {
+    /** A sibling of uid 1000 reading a volume that a finished init container of another uid filled by `write`. */
+    const reader = async (write: string) => {
+      const r = await rig(t)
+      const seed = `${r.network}-init`
+      // The image's sticky `/tmp` seeds the volume, so that uid may write it.
+      const init = ['run', '--name', seed, ...HARDENED, '--network', 'none', '--user', '1654:1654']
+      const into = ['--mount', `type=volume,source=${seed},target=/tmp`]
+      await raw([...init, ...into, IMAGE, 'sh', '-c', write])
+      const { id } = await r.sibling({
+        flags: ['--mount', `type=volume,source=${seed},target=/keys,readonly`],
+      })
+      t.after(async () => {
+        await raw(['rm', '--force', seed, id])
+        await raw(['volume', 'rm', '--force', seed])
+      })
+      return { r, id }
+    }
+    const closed = await reader('umask 077; printf top > /tmp/top')
+    await assert.rejects(raw(['exec', closed.id, 'cat', '/keys/top']), /Permission denied/)
+    const denied = await freezeStackS0(closed.r.io(), await closed.r.input())
+    await assertRefused(closed.r, denied, 'sibling_multi_uid', closed.id)
+    assert.match(denied.kind === 'refused' ? denied.detail : '', /holds an entry 1000:1000 may not/)
 
-    const io = r.io()
+    const open = await reader('printf top > /tmp/top; chmod 644 /tmp/top')
+    const io = open.r.io()
     await using cleanup = new AsyncDisposableStack()
-    const s0 = frozen(await freezeOpaqueSiblings(io, r.input([id])))
-    cleanup.defer(() => dropOpaqueS0(io, r.runId, s0.held))
-    assert.equal(await isPaused(id), false)
-    const forkNetwork = `${r.network}-fork`
-    await raw(['network', 'create', '--internal', forkNetwork])
-    cleanup.defer(async () => void (await raw(['network', 'rm', forkNetwork])))
-    const ledger: ForkLedger = { runId: r.runId, created: [] }
-    cleanup.defer(() => stopForkIsolation(hostForkIo(io), ledger))
-    const start = { siblings: s0.siblings, network: forkNetwork, helperImage: IMAGE, env: {} }
-    const bounds = { readyTimeoutMs: 30_000, signal: AbortSignal.timeout(60_000) }
-    const started = await startOpaqueSiblingClones(hostForkIo(io), { ...start, ...bounds }, ledger)
-    const [clone] = started.clones
-    assert.ok(clone)
-    const inClone = (script: string) => raw(['exec', clone.container, 'sh', '-c', script])
-    assert.equal(await inClone('cat /keys/keys/key /keys/top'), 'secrettop')
-    assert.equal(await inClone("stat -c '%u %a' /keys/top"), '1000 600\n')
-    await assert.rejects(inClone('echo x > /keys/top'), /Read-only file system/)
-    await cleanup.disposeAsync()
-    assert.deepEqual(await r.leftovers(), [])
+    const s0 = frozen(await freezeStackS0(io, await open.r.input()))
+    cleanup.defer(() => dropOpaqueS0(io, open.r.runId, s0.held))
+    const { inClone } = await open.r.clones(io, s0, cleanup)
+    assert.equal(await inClone(open.id, 'cat', '/keys/top'), 'top')
+    const write = inClone(open.id, 'sh', '-c', 'echo x > /keys/top')
+    await assert.rejects(write, /Read-only file system/)
 
     // This user's own 0600 host file, bound into a sibling of another uid whose data volume that uid owns.
     assert.notEqual(process.getuid?.(), 1654)
+    const r = await rig(t)
     const key = join(r.stateDir, 'secret-key')
     writeFileSync(key, 'secret', { mode: 0o600 })
     const data = `${r.network}-data`
@@ -749,10 +821,168 @@ await freezeOpaqueSiblings(
       ...{ user: '1654:1654', volume: data },
       flags: ['--volume', `${key}:/etc/secret-key:ro`],
     })
-    // Still the failure of the unprivileged `cp`: a root reader would have copied it, or failed as itself.
-    await assert.rejects(freezeOpaqueSiblings(r.io(), r.input([bound.id])), isCloneSourceDenied)
-    assert.equal(await isPaused(bound.id), false)
+    const outcome = await freezeStackS0(r.io(), await r.input())
+    await assertRefused(r, outcome, 'sibling_multi_uid', bound.id)
+    assert.match(outcome.kind === 'refused' ? outcome.detail : '', /bind:.* may not read/)
+  })
+
+  test('app-web-worker on two networks: one copy of their volume, both bridges, and no write to the live stack', async t => {
+    const r = await rig(t)
+    const tag = randomBytes(4).toString('hex')
+    const [uploads, back] = [`stack-uploads-${tag}`, `stack-back-${tag}`]
+    const names = ['web', 'worker', 'migrate', 'mail'].map(name => `stack-${name}-${tag}`)
+    const [web = '', worker = '', migrate = '', mail = ''] = names
+    // Before the rig's own hook, which removes the first network.
+    await using stack = new AsyncDisposableStack()
+    stack.defer(async () => {
+      await raw(['rm', '--force', '--volumes', ...names])
+      await raw(['volume', 'rm', '--force', uploads])
+      await raw(['network', 'rm', back])
+    })
+    await raw(['network', 'create', '--internal', back])
+    const base = [...HARDENED, '--user', '1000:1000']
+    const seeded = `type=volume,source=${uploads},target=/home/node`
+    const seed = 'mkdir -p /home/node/jobs; printf live > /home/node/jobs/kept'
+    await raw([
+      'run',
+      '--name',
+      migrate,
+      ...base,
+      '--network',
+      'none',
+      '--mount',
+      seeded,
+      IMAGE,
+      'sh',
+      '-c',
+      seed,
+    ])
+    const listen = "require('net').createServer(s=>s.end('ok')).listen(7000,'0.0.0.0')"
+    await raw([
+      'run',
+      '-d',
+      '--name',
+      web,
+      ...base,
+      '--network',
+      r.network,
+      '--mount',
+      seeded,
+      IMAGE,
+      'sleep',
+      '600',
+    ])
+    await raw(['network', 'connect', back, web])
+    // It sees one directory of the volume, and is on the second network alone.
+    const jobs = `type=volume,source=${uploads},target=/jobs,volume-subpath=jobs`
+    const queue = ['--network', back, '--network-alias', 'queue', '--expose', '7000']
+    await raw([
+      'run',
+      '-d',
+      '--name',
+      worker,
+      ...base,
+      ...queue,
+      '--mount',
+      jobs,
+      IMAGE,
+      'node',
+      '-e',
+      listen,
+    ])
+    const at = ['--network', back, '--network-alias', 'mailer']
+    const mailId = (
+      await raw(['run', '-d', '--name', mail, ...base, ...at, IMAGE, 'node', '-e', listen])
+    ).trim()
+
+    const io = r.io()
+    const attested = { externalBridgePeerIds: new Set([mailId]) }
+    const webId = (await raw(['inspect', '-f', '{{.Id}}', web])).trim()
+    const signal = AbortSignal.timeout(90_000)
+    const close = async () => {
+      const closure = await closeStack(io.exec, {
+        ...{ runId: r.runId, primary: { id: webId, name: web }, hostOwnedMounts: [], signal },
+        ...{ ...attested, serverIds: new Set<string>(), mountCache: new LabForkMountCache() },
+      })
+      if (closure.kind === 'unsettled') assert.fail(`${closure.fault}: ${closure.detail}`)
+      return closure.stack
+    }
+    const input = async (): Promise<FreezeInput> => {
+      const stack = await close()
+      const app = { primaryUser: APP_USER, mounts: stack.members[0]?.mounts ?? [] }
+      return {
+        ...{ runId: r.runId, stack, app, ...attested, hostOwnedMounts: [], helperImage: IMAGE },
+        ...{ host: LOCAL_CONTAINER_HOST, mountCache: new LabForkMountCache(), signal },
+      }
+    }
+    const first = await input()
+    assert.deepEqual(
+      first.stack.stoppedWriters.map(({ name }) => name),
+      [migrate],
+    )
+    // The finished init container runs once more while its volume is copied: no one instant.
+    let rerun = false
+    const disturbed = r.io(async args => {
+      if (rerun || !isCopy(args)) return
+      rerun = true
+      await raw(['start', '--attach', migrate])
+    })
+    const broken = await freezeStackS0(disturbed, first)
+    assert.equal(broken.kind === 'refused' && broken.reason, 's0_quiesce_broken')
+    assert.match(broken.kind === 'refused' ? broken.detail : '', /ran again while volume:/)
+    assert.deepEqual([await isPaused(web), await isPaused(worker)], [false, false])
+
+    await using cleanup = new AsyncDisposableStack()
+    const again = await input()
+    const s0 = frozen(await freezeStackS0(io, again))
+    cleanup.defer(() => dropOpaqueS0(io, r.runId, s0.held))
+    assert.equal(s0.held.volumes.length, 1, 'the shared volume was copied once')
+    const { peers, refused } = bridgePeersOf(again.stack, [])
+    assert.deepEqual([peers.map(({ name }) => name), refused], [[mail], []])
+
+    const forkIo = hostForkIo(io)
+    const copies: AttachForkVolumeClone[] = []
+    cleanup.defer(() => reapForkClones(io, r.runId, copies, run => run(), signal))
+    const fork = { runId: r.runId, sources: s0.sources, helperImage: IMAGE }
+    const sources = cloneStackSources(io, fork, copies, signal)
+    const ledger: ForkLedger = { runId: r.runId, created: [] }
+    cleanup.defer(() => stopForkIsolation(forkIo, ledger))
+    const { netns } = again.stack.members[0] ?? assert.fail('no primary')
+    assert.ok(netns.kind === 'segments')
+    const isolation = await startForkIsolation(
+      forkIo,
+      {
+        ...{ runId: r.runId, servers: [], siblings: s0.siblings, helperImage: IMAGE, env: {} },
+        ...{ peers, resolver: { kind: 'engine_internal' }, readyTimeoutMs: 30_000, signal },
+        ...{ sources, appNetworks: netns.endpoints.map(({ network }) => network) },
+      },
+      ledger,
+    )
+    assert.equal(isolation.appBridges.length, 1)
+    assert.equal(copies.length, 1, 'the app and the worker share the fork copy')
+    const app = `kovo-lab-fork-${randomBytes(6).toString('hex')}`
+    ledger.created.push({ kind: 'container', name: app })
+    const own = forkMountValue(await sources, s0.app.mounts[0] ?? assert.fail('no app mount'))
+    const run = ['run', '--detach', '--name', app, '--network', isolation.network, ...base]
+    const launch = [...run, '--log-driver', 'none', '--mount', own, IMAGE, 'sleep', '600']
+    await runOnBridges(io.docker, launch, { name: app, further: isolation.appBridges }, signal)
+
+    const clone = isolation.siblings.find(({ live }) => live.name === worker)?.container ?? ''
+    await raw(['exec', app, 'sh', '-c', 'printf forked > /home/node/jobs/new'])
+    assert.equal(await raw(['exec', clone, 'cat', '/jobs/new']), 'forked')
+    await raw(['exec', clone, 'sh', '-c', 'printf done > /jobs/kept'])
+    assert.equal(await raw(['exec', app, 'cat', '/home/node/jobs/kept']), 'done')
+    const ls = await raw(['exec', web, 'sh', '-c', 'ls /home/node/jobs; cat /home/node/jobs/kept'])
+    assert.equal(ls, 'kept\nlive', 'the live volume never changed')
+    // The worker's clone, and the attested live sidecar, on the bridge that mirrors their network.
+    const dial = (host: string) =>
+      `require('net').connect(7000,'${host}').on('data',d=>process.stdout.write(d)).on('error',e=>console.log(e.code))`
+    for (const host of ['queue', 'mailer'])
+      assert.equal(await raw(['exec', app, 'node', '-e', dial(host)]), 'ok', host)
+    // A container on the first bridge alone reaches neither, as on the live network it mirrors.
+    const apart = ['run', '--rm', ...base, '--network', isolation.network, IMAGE, 'node', '-e']
+    assert.match(await raw([...apart, dial('queue')]), /ENOTFOUND|EAI_AGAIN/)
+    await cleanup.disposeAsync()
     assert.deepEqual(await r.leftovers(), [])
-    assert.equal(readLabRunRecord(r.stateDir, r.runId), null)
   })
 })

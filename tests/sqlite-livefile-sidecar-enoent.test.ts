@@ -58,7 +58,7 @@ import {
   hostAttachForks,
   hostBootedForks,
   FRESH_STATE,
-  NO_SIBLINGS,
+  noSiblings,
 } from './helpers/fork-db-ports.ts'
 
 const RUN = 'run-p34'
@@ -353,7 +353,7 @@ test('a PostgreSQL server clone tolerates no vanished journal', async t => {
       servers,
       peers: [],
       resolver,
-      ...NO_SIBLINGS,
+      ...noSiblings(NETWORK),
       readyTimeoutMs: 3_000,
     }
     const ledger: ForkLedger = { runId: RUN, created: [] }

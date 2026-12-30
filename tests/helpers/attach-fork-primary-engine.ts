@@ -25,7 +25,7 @@ export const PRIMARY_IMAGE = `sha256:${'c'.repeat(64)}`
 export const DATA_MOUNT = { Type: 'volume', Name: 'app-a_state', Destination: '/data', RW: true }
 const ORIGIN = 'http://127.0.0.1:18080'
 const PRIMARY_ID = 'a'.repeat(64)
-const DB_ID = 'b'.repeat(64)
+export const DB_ID = 'b'.repeat(64)
 
 export const nameOfRun = (argv: readonly string[]): string => argv[argv.indexOf('--name') + 1] ?? ''
 export const isForkRun = (argv: readonly string[]): boolean =>

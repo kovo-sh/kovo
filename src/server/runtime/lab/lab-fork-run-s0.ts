@@ -7,17 +7,26 @@ import { channel } from 'node:diagnostics_channel'
 import { assertNever } from '../../../shared/run-status.ts'
 import { LOCAL_CONTAINER_HOST } from './lab-container-processes.ts'
 import type { AttachMount, PrimaryUser } from './lab-attach-fork-launch.ts'
-import { splitAppMounts } from './lab-fork-app-mounts.ts'
-import type { FrozenAppMount } from './lab-fork-app-mounts.ts'
 import { forkVolumeIo } from './lab-fork-cloned-server.ts'
 import type { ClonedServerS0, ForkIo } from './lab-fork-cloned-server.ts'
 import { limitBytes } from './lab-fork-memory.ts'
-import type { LabForkMountCache } from './lab-fork-mount-cache.ts'
-import { freezeOpaqueSiblings } from './lab-fork-opaque-sibling.ts'
-import type { FreezeInput, HeldOpaqueS0, OpaqueSiblingS0 } from './lab-fork-opaque-sibling.ts'
+import { freezeStackS0 } from './lab-fork-opaque-sibling.ts'
+import type {
+  FreezeInput,
+  FrozenApp,
+  HeldOpaqueS0,
+  OpaqueSiblingS0,
+} from './lab-fork-opaque-sibling.ts'
+import { splitDatabaseOf } from './lab-fork-shared-mounts.ts'
+import type {
+  CanonicalMount,
+  FrozenSource,
+  LiveNetworkId,
+  SourceKey,
+} from './lab-fork-stack-closure.ts'
+import { heldMountOf } from './lab-fork-stack-mounts.ts'
 import type { FrozenSqliteS0 } from './lab-fork-sqlite-s0.ts'
 import { DEFAULT_LAB_MEMORY_LIMIT, mirrorContainerQuotas } from './lab-runner-boot.ts'
-import type { LabFsSentinelMount } from './lab-runner-types.ts'
 import { unsettled } from './lab-s0-forkability.ts'
 import type { UnsettledFinding } from './lab-s0-forkability.ts'
 import type { LabDbGap } from './lab-db-anchor.ts'
@@ -48,12 +57,19 @@ export type SqlS0 =
 export interface RunS0 {
   readonly sql: SqlS0
   readonly siblings: readonly OpaqueSiblingS0[]
-  readonly appMounts: readonly FrozenAppMount[]
+  readonly app: FrozenApp
+  /** Everything the app and its siblings mount, each source once: a fork makes one copy of each for all of them. */
+  readonly sources: ReadonlyMap<SourceKey, FrozenSource>
+  /** The live networks the app is on, its first one first; none on rootless Podman's `pasta`. */
+  readonly appNetworks: readonly LiveNetworkId[]
   /** Minted by the freeze: a template sealed under another one is not of this run's `S_0`. */
   readonly s0StateDigest: FrozenStateDigest
 }
 
-/** One message per freeze that copied siblings or app mounts: `{ by, runId, siblings, appMounts, pausedMs }`. */
+/**
+ * One message per freeze that copied siblings or app mounts: `{ by, runId, siblings, appMounts, sharedSources, pausedMs }`
+ * (`sharedSources`: the sources several of the app and its siblings mount, each copied once).
+ */
 const opaqueFrozen = channel('lab.fork.opaque_s0_frozen')
 
 export const serversOf = (sql: SqlS0): readonly ClonedServerS0[] =>
@@ -87,62 +103,74 @@ export function limitEstimateBytes(
 }
 
 /** The parts of `S_0` no driver dumped, and what they hold on the engine. */
-interface FrozenOpaque {
+interface FrozenOpaque extends Pick<RunS0, 'siblings' | 'app' | 'sources' | 'appNetworks'> {
   readonly kind: 'frozen'
-  readonly siblings: readonly OpaqueSiblingS0[]
-  readonly appMounts: readonly FrozenAppMount[]
   /** `null`: neither a sibling nor a mount was copied. */
   readonly digest: Sha256Hex | null
   readonly held: HeldOpaqueS0
 }
 
-/** Freeze the live `siblings` and the app's `mounts` as one instant; nothing is paused when there is neither. */
+/**
+ * Freeze the siblings of the closed `stack` and the app's `mounts` as one instant; nothing is paused when there is
+ * neither. `replacedMounts` are the app's own that its SQLite fork copies apart.
+ */
 export async function freezeOpaqueS0(
   io: ForkIo,
-  input: {
-    readonly runId: string
-    readonly primary: { readonly name: string; readonly id: string }
+  input: Omit<FreezeInput, 'app' | 'host'> & {
     readonly forkUser: string
     readonly primaryUser: PrimaryUser
     readonly mounts: readonly AttachMount[]
-    readonly siblings: FreezeInput['siblings']
-    readonly sentinel: LabFsSentinelMount | undefined
-    readonly networkName: string
-    readonly helperImage: string
-    readonly mountCache: LabForkMountCache
-    readonly signal: AbortSignal
+    readonly replacedMounts: readonly AttachMount[]
   },
 ): Promise<FrozenOpaque | UnsettledFinding> {
-  const { runId, primary, forkUser: user, primaryUser, mounts, ...others } = input
-  const { siblings: planned, ...rest } = others
-  const { mountCache, signal } = input
-  const { shared, toCopy } = await splitAppMounts(io.live.exec, {
-    ...{ runId, primary, mounts, mountCache, signal },
-  })
-  if (planned.length === 0 && toCopy.length === 0) {
-    const held = { volumes: [], images: [] }
-    return { kind: 'frozen', siblings: [], appMounts: shared, digest: null, held }
+  const { forkUser, primaryUser, mounts: live, replacedMounts, ...rest } = input
+  const { runId, stack } = input
+  const [primary, ...others] = stack.members
+  if (primary === undefined) throw new Error('lab fork: a closed stack has no primary')
+  const mounts: CanonicalMount[] = []
+  for (const mount of live) {
+    const held = heldMountOf(primary.mounts, mount)
+    if (held === undefined) {
+      const access = mount.readOnly ? 'read-only' : 'writable'
+      const detail = `primary ${primary.name} holds no ${access} mount at ${mount.target}`
+      return unsettled('fork_mounts_unattested', detail)
+    }
+    mounts.push(held)
   }
-  const outcome = await freezeOpaqueSiblings(forkVolumeIo(io), {
-    ...{ ...rest, runId, siblings: planned, host: LOCAL_CONTAINER_HOST },
-    app: { id: primary.id, user, primaryUser, mounts: toCopy },
+  const split = splitDatabaseOf(stack, replacedMounts)
+  if (split !== null) return unsettled('fork_mounts_unattested', split)
+  const { netns } = primary
+  const appNetworks = netns.kind === 'segments' ? netns.endpoints.map(({ network }) => network) : []
+  if (mounts.length === 0 && !others.some(({ role }) => role === 'sibling')) {
+    const app = { user: forkUser, mounts }
+    const held = { volumes: [], images: [] }
+    return {
+      ...{ kind: 'frozen', siblings: [], app, sources: new Map(), appNetworks, digest: null, held },
+    }
+  }
+  const outcome = await freezeStackS0(forkVolumeIo(io), {
+    ...{ ...rest, app: { primaryUser, mounts }, host: LOCAL_CONTAINER_HOST },
   })
   if (outcome.kind === 'refused')
     return unsettled('s0_freeze_refused', `${outcome.reason}: ${outcome.detail}`)
-  const { siblings, appMounts, digest, pausedMs, held } = outcome.s0
-  opaqueFrozen.publish({
-    ...{ by: 1, runId, siblings: siblings.map(({ live }) => live.name) },
-    ...{ appMounts: appMounts.length, pausedMs },
-  })
-  return { kind: 'frozen', siblings, appMounts: [...shared, ...appMounts], digest, held }
+  const { siblings, app, sources, digest, pausedMs, held } = outcome.s0
+  const shared = [...sources.keys()].filter(
+    key => (stack.sources.get(key)?.holders.length ?? 0) > 1,
+  )
+  if (digest !== null)
+    opaqueFrozen.publish({
+      ...{ by: 1, runId, siblings: siblings.map(({ live }) => live.name) },
+      ...{ appMounts: mounts.length, sharedSources: shared.length, pausedMs },
+    })
+  return { kind: 'frozen', siblings, app, sources, appNetworks, digest, held }
 }
 
 /** The run's whole `S_0`. */
 export function composeRunS0(
   sql: SqlS0,
-  { siblings, appMounts, digest }: Pick<FrozenOpaque, 'siblings' | 'appMounts' | 'digest'>,
+  { siblings, app, sources, appNetworks, digest }: Omit<FrozenOpaque, 'kind' | 'held'>,
 ): RunS0 {
-  return { sql, siblings, appMounts, s0StateDigest: stateDigestOf(sql, digest) }
+  return { sql, siblings, app, sources, appNetworks, s0StateDigest: stateDigestOf(sql, digest) }
 }
 
 function stateDigestOf(sql: SqlS0, manifestDigest: Sha256Hex | null): FrozenStateDigest {

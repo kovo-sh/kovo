@@ -311,17 +311,23 @@ test('attach fork (Postgres): hardened fork behind the run fork.sock against the
   const run = forkRunOf(engine.calls)
   assert.ok(run)
   assertHardened(run)
-  // A root primary (`id -u` = 0) forks as the unprivileged lab user, ONLY on its own `--internal` bridge.
-  assert.equal(run[run.indexOf('--user') + 1], '65534:65534')
-  const [forkNet] = engine.pg.networks
-  assert.ok(forkNet && engine.pg.networks.length === 1)
-  assert.deepEqual(flagValues(run, '--network'), [forkNet])
+  // A root primary (`id -u` = 0) forks as an unprivileged user, ONLY on its own `--internal` bridges.
+  assert.equal(run[run.indexOf('--user') + 1], '65532:65532', 'who owns the copy of its checkout')
+  // One bridge for each network of the primary: it is created on the first, and joins the other before it starts.
+  assert.equal(engine.pg.networks.length, 2)
+  const [forkNet = ''] = flagValues(run, '--network')
+  assert.ok(engine.pg.networks.includes(forkNet))
+  const backendNet = engine.pg.networks.find(network => network !== forkNet) ?? ''
+  const commands = engine.calls.map(argv => argv.join(' '))
+  const joinedAt = commands.indexOf(`network connect ${backendNet} ${fork.containerName}`)
+  assert.ok(engine.calls.indexOf(run) < joinedAt)
+  assert.ok(joinedAt < commands.indexOf(`start ${fork.containerName}`))
   // The env rides verbatim: `db` resolves on the bridge to the fork's own clone of the live server.
   assert.ok(run.includes('DATABASE_URL=postgres://app:pw@db:5432/appdb'))
   const [clone] = engine.pg.clones
   assert.ok(clone && engine.pg.clones.length === 1)
   assertSandboxRuleArgv(clone, 'lab')
-  assert.deepEqual(flagValues(clone, '--network'), [forkNet])
+  assert.deepEqual(flagValues(clone, '--network'), [backendNet], 'only where the live server is')
   assert.ok(flagValues(clone, '--network-alias').includes('db'), 'the clone answers the live alias')
   const cloneName = clone[clone.indexOf('--name') + 1]!
   assert.deepEqual(databasesOf(fork).connections, [{ ...LIVE_PG, container: cloneName }])
@@ -331,7 +337,10 @@ test('attach fork (Postgres): hardened fork behind the run fork.sock against the
   assert.deepEqual(flagValues(proxy, '--network'), [...engine.ingress.holders])
   assert.ok(!proxy.includes('--publish'))
   const proxyName = proxy[proxy.indexOf('--name') + 1]!
-  assert.deepEqual(engine.pg.connects, [['network', 'connect', forkNet, proxyName]])
+  assert.deepEqual(engine.pg.connects, [
+    ['network', 'connect', backendNet, fork.containerName],
+    ['network', 'connect', forkNet, proxyName],
+  ])
   assert.deepEqual(engine.ingress.routed(), [`FORK ${fork.forkId} -> 10.89.0.10:3000`])
   assert.deepEqual(run.slice(-3), [`sha256:${'c'.repeat(64)}`, 'node', 'server.js'])
   const named = readLabRunRecord(h.stateDir, 'run-attach-pg')?.containerNames ?? []
@@ -349,7 +358,7 @@ test('attach fork (Postgres): hardened fork behind the run fork.sock against the
       engine.calls.some(a => a[0] === 'container' && a[1] === 'rm' && a.includes(name)),
       `${name} is reaped through ContainerSupervisor`,
     )
-  assert.deepEqual(engine.pg.removedNetworks, [forkNet])
+  assert.deepEqual([...engine.pg.removedNetworks].sort(), [forkNet, backendNet].sort())
   assert.equal(engine.ingress.holders.size, 0, 'the proxy goes with the run')
   assert.deepEqual([...engine.pg.removedVolumes].sort(), [...engine.pg.volumes].sort())
   assert.equal(readLabRunRecord(h.stateDir, 'run-attach-pg'), null)
@@ -554,7 +563,7 @@ test('attach fork (Postgres sibling cluster) fails closed: a sibling listing gap
 })
 
 const forkRunOf = (calls: readonly string[][]): string[] | undefined =>
-  calls.find(argv => argv[0] === 'run' && argv[1] === '--detach')
+  calls.find(argv => (argv[0] === 'run' && argv[1] === '--detach') || argv[0] === 'create')
 const mountsOf = (argv: readonly string[]): string[] =>
   argv.flatMap((a, i) => (argv[i - 1] === '--mount' ? [a] : []))
 const helpersOf = (calls: readonly string[][], volume: string): string[][] =>
@@ -824,7 +833,7 @@ test('attach fork fails closed: root-owned SQLite and a primary docker.sock bind
     ),
     {
       kind: 'unavailable',
-      reason: 'fork_volume_clone_failed',
+      reason: 's0_freeze_refused',
     },
   )
   assert.equal(forkRunOf(sock.calls), undefined, 'a docker.sock bind is refused before docker run')
@@ -1174,8 +1183,9 @@ test('attach fork (multi-DB Postgres): each server forks onto its own clone; a m
     [DB_ID, twin.container],
   )
   await h2.router.disposeRun('run-m2')
-  // A SQLite DB among several is reachable without any env value: refused, whatever container holds it.
-  const mixed = fakeEngine(t, PG_SHAPE, port)
+  // A SQLite DB among several is reachable without any env value: refused where a process of the host may write it too.
+  const data = { Type: 'bind', Source: checkoutDir(t), Destination: '/data', RW: true }
+  const mixed = fakeEngine(t, { ...PG_SHAPE, mounts: [data] }, port)
   const h4 = harness(t, mixed, [LIVE_PG, LIVE_SQLITE])
   assert.deepEqual(
     bareRefusal(

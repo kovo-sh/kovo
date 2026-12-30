@@ -307,7 +307,7 @@ export function pgClonedServerLaunch(input: {
   readonly extraEnv: Readonly<Record<string, string>>
   readonly primaryContainer: { readonly name: string; readonly id: string }
   readonly live: LabUniverseMembers
-  readonly isolation: ForkIsolation
+  readonly isolation: Pick<ForkIsolation, 'clones'>
 }): {
   readonly rewrite: Extract<LabForkDbEnvLaunch, { kind: 'cloned_server' }>
   readonly connections: LabUniverseMembers

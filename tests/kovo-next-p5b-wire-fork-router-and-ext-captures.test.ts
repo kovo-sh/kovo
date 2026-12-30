@@ -343,7 +343,10 @@ test('the fork primary argv is SANDBOX-RULE compliant, unaliased and labelled ro
 
 /** The live server answers only its container name; its `kovo-db-tap` front answers the service alias `db`. */
 const RUN_PROXY = 'kovo-lab-proxy-0011aabbcc'
-const TAP = { container: 'kovo-lab-dbtap-0123456789ab', aliases: ['db'] }
+const TAP: PgForkEngineHost = {
+  ...{ container: 'kovo-lab-dbtap-0123456789ab', aliases: ['db'] },
+  labels: { 'dev.kovo.lab': '1', 'dev.kovo.run': 'run-fork-a', 'dev.kovo.role': 'db-tap' },
+}
 
 async function routerHarness(
   t: TestContext,

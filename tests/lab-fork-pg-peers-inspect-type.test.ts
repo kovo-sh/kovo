@@ -26,15 +26,14 @@ import {
   startForkIsolation,
   stopForkIsolation,
 } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
-import { LabForkMountCache } from '../src/server/runtime/lab/lab-fork-mount-cache.ts'
-import { attestPgForkPeers } from '../src/server/runtime/lab/lab-fork-pg-peers.ts'
 import { PG_ADAPTER, type PgLiveConnection } from '../src/server/runtime/lab/lab-fork-pg-server.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { hostForkIo } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
 import { idOf, pgForkEngine } from './helpers/pg-fork-server-engine.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 import { inspectedMeta } from './helpers/inspected-meta.ts'
-import { NO_SIBLINGS } from './helpers/fork-db-ports.ts'
+import { noSiblings } from './helpers/fork-db-ports.ts'
+import { surveyStack } from './helpers/stack-survey.ts'
 
 const RUN_ID = 'run-pit'
 const LIVE_NET = 'app-a_default'
@@ -51,13 +50,11 @@ const RELAY_ID = idOf(RELAY)
 const signal = (): AbortSignal => AbortSignal.timeout(5_000)
 
 type Answer = (argv: readonly string[]) => string | undefined
-
-const listsLiveNet = (argv: readonly string[]): boolean =>
-  argv[0] === 'network' && argv[1] === 'inspect' && argv.at(-1) === LIVE_NET
-const inspects =
-  (id: string) =>
-  (argv: readonly string[]): boolean =>
-    argv[0] === 'inspect' && argv.at(-1) === id
+/** The listing a survey starts with. */
+const lists: (argv: readonly string[]) => boolean = argv =>
+  argv.join(' ') === 'ps --all --quiet --no-trunc'
+const inspects = (id: string) => (argv: readonly string[]) =>
+  argv[0] === 'inspect' && argv.includes(id)
 const noSuch = (id: string): never => {
   throw new Error(`Docker command failed (inspect): Error: no such container ${id}`)
 }
@@ -108,27 +105,29 @@ async function stack(t: TestContext) {
   const attest = (answer: Answer) => {
     calls.length = 0
     over.answer = answer
-    return attestPgForkPeers(exec, {
-      runId: RUN_ID,
-      networkName: LIVE_NET,
-      primary: PRIMARY,
-      servers: [s0],
-      siblings: new Set<string>(),
-      externalBridgePeerIds: new Set(),
-      mountCache: new LabForkMountCache(),
-      signal: signal(),
-    })
+    const input = { runId: RUN_ID, primary: PRIMARY, servers: [s0], signal: signal() }
+    return surveyStack(exec, input)
   }
   return { io, engine, calls, over, s0, attest }
 }
 
-/** The live network's member map: the full stack on the first listing, `then` on every later one. */
-function relisting(then: Record<string, unknown>): Answer {
+const ALL = [PRIMARY.id, idOf(LIVE.container), RELAY_ID]
+/** The full stack on the first listing, `then` on every later one. */
+function relisting(then: readonly string[]): Answer {
   let listings = 0
-  return argv => (listsLiveNet(argv) && ++listings > 1 ? JSON.stringify(then) : undefined)
+  return argv => (lists(argv) ? (++listings > 1 ? then : ALL).join('\n') : undefined)
 }
-
-const NO_PEERS = { bridgeable: [], freezable: [], unreachable: [], unattested: [] }
+type Survey = Awaited<ReturnType<typeof surveyStack>>
+/** The stack is the primary and its server alone: the relay without a service name is nothing a fork could miss. */
+function assertNoPeers(survey: Survey): void {
+  assert.ok(!('kind' in survey), JSON.stringify(survey))
+  assert.deepEqual([survey.peers, survey.siblings, survey.refused], [[], [], []])
+}
+const detailOf = (survey: Survey): string => {
+  assert.ok('kind' in survey, 'the stack closed')
+  assert.equal(survey.fault, 'fork_peers_unattested')
+  return survey.detail
+}
 
 test('container inspects are typed, so an engine resolving a bare id as an image still attests the relay', async t => {
   const s = await stack(t)
@@ -138,13 +137,13 @@ test('container inspects are typed, so an engine resolving a bare id as an image
       throw new Error(`normalizing image: normalizing name "${argv.at(-1)}": invalid repository`)
     return undefined
   }
-  assert.deepEqual(await s.attest(podman), NO_PEERS)
-  const inspected = s.calls.filter(a => a[0] === 'inspect')
-  assert.deepEqual(inspected, [
-    ['inspect', '--type', 'container', '--format', '{{json .}}', RELAY_ID],
-  ])
+  assertNoPeers(await s.attest(podman))
+  assert.deepEqual(
+    s.calls.filter(a => a[0] === 'inspect'),
+    [['inspect', '--type', 'container', ...ALL]],
+  )
   for (const argv of s.calls) assertSandboxRuleArgv(argv, 'lab')
-  assert.equal(s.calls.filter(listsLiveNet).length, 1, 'no re-list while every member inspects')
+  assert.equal(s.calls.filter(lists).length, 1, 'no re-list while every container inspects')
 })
 
 test('the database anchor reads container facts through a typed inspect', async () => {
@@ -162,74 +161,50 @@ test('the database anchor reads container facts through a typed inspect', async 
 
 test('a vanished peer is skipped after one fresh listing without it', async t => {
   const s = await stack(t)
-  const relist = relisting({ [idOf(LIVE.container)]: { Name: LIVE.container } })
-  const attested = await s.attest(argv =>
-    inspects(RELAY_ID)(argv) ? noSuch(RELAY_ID) : relist(argv),
+  const relist = relisting(ALL.filter(id => id !== RELAY_ID))
+  assertNoPeers(
+    await s.attest(argv => (inspects(RELAY_ID)(argv) ? noSuch(RELAY_ID) : relist(argv))),
   )
-  assert.deepEqual(attested, NO_PEERS)
-  assert.equal(s.calls.filter(listsLiveNet).length, 2)
+  assert.equal(s.calls.filter(lists).length, 2)
 })
 
-test('a peer still listed, replaced under its name, or failing otherwise stays unattested', async t => {
+test('a peer still listed, or failing otherwise, stays unattested', async t => {
   const s = await stack(t)
-  const uninspectable = new RegExp(`^${RELAY} \\(uninspectable: `)
-  const gone: readonly Record<string, unknown>[] = [
-    { [RELAY_ID]: { Name: RELAY } },
-    { [RELAY_ID]: {} },
-    { [idOf('replacement')]: { Name: RELAY } },
-  ]
-  for (const listing of gone) {
-    const relist = relisting(listing)
-    const { unattested } = await s.attest(argv =>
-      inspects(RELAY_ID)(argv) ? noSuch(RELAY_ID) : relist(argv),
-    )
-    assert.equal(unattested.length, 1, JSON.stringify(listing))
-    assert.match(unattested[0] ?? '', uninspectable)
-    assert.equal(s.calls.filter(listsLiveNet).length, 2, 'exactly one re-list')
-  }
+  const still = relisting(ALL)
+  const listed = await s.attest(argv => (inspects(RELAY_ID)(argv) ? noSuch(RELAY_ID) : still(argv)))
+  assert.match(detailOf(listed), new RegExp(`listed container ${RELAY_ID}`))
   // Any other failure never counts as gone, even when a fresh listing would no longer hold the peer.
-  const relist = relisting({})
-  const { unattested } = await s.attest(argv => {
+  const relist = relisting([PRIMARY.id])
+  const failing = await s.attest(argv => {
     if (inspects(RELAY_ID)(argv)) throw new Error('Cannot connect to the Docker daemon')
     return relist(argv)
   })
-  assert.match(unattested[0] ?? '', uninspectable)
-  assert.equal(s.calls.filter(listsLiveNet).length, 1, 'no re-list')
-  // A re-list the codec cannot read rejects the attestation.
-  let listings = 0
-  await assert.rejects(
-    s.attest(argv => {
-      if (inspects(RELAY_ID)(argv)) return noSuch(RELAY_ID)
-      return listsLiveNet(argv) && ++listings > 1 ? '[]' : undefined
-    }),
-    /no container map/,
-  )
+  assert.match(detailOf(failing), /Cannot connect to the Docker daemon/)
+  assert.equal(s.calls.filter(lists).length, 1, 'no re-list')
 })
 
-test('a listed peer whose inspect names no endpoint on the network stays unattested', async t => {
+test('a container on the network of the stack that names no id of it stays unattested', async t => {
   const s = await stack(t)
-  const attested = await s.attest(argv =>
-    inspects(RELAY_ID)(argv)
-      ? JSON.stringify({ Id: RELAY_ID, Name: `/${RELAY}`, NetworkSettings: { Networks: {} } })
-      : undefined,
-  )
-  assert.deepEqual(attested, {
-    ...NO_PEERS,
-    unattested: [`${RELAY} (no endpoint on ${LIVE_NET})`],
+  const survey = await s.attest(argv => {
+    if (!inspects(RELAY_ID)(argv)) return undefined
+    const docs = JSON.parse(s.engine.answer(argv) ?? '') as {
+      Id: string
+      NetworkSettings: { Networks: Record<string, { NetworkID?: string }> }
+    }[]
+    for (const doc of docs)
+      if (doc.Id === RELAY_ID) delete doc.NetworkSettings.Networks[LIVE_NET]?.NetworkID
+    return JSON.stringify(docs)
   })
+  assert.match(detailOf(survey), new RegExp(`${RELAY} has no network id on ${LIVE_NET}`))
 })
 
-test('a vanished live server the engine lists without a name is never skipped', async t => {
+test('a vanished live server is never skipped: a fork has a clone of it, and its app may still dial the live one', async t => {
   const s = await stack(t)
   const dbId = idOf(LIVE.container)
-  let listings = 0
-  const { unattested } = await s.attest(argv => {
-    if (inspects(dbId)(argv)) return noSuch(dbId)
-    if (listsLiveNet(argv)) return JSON.stringify(++listings > 1 ? {} : { [dbId]: {} })
-    return undefined
-  })
-  assert.equal(unattested.length, 1)
-  assert.match(unattested[0] ?? '', /uninspectable: .*no such container/)
+  const relist = relisting(ALL.filter(id => id !== dbId))
+  const survey = await s.attest(argv => (inspects(dbId)(argv) ? noSuch(dbId) : relist(argv)))
+  assert.ok(!('kind' in survey), JSON.stringify(survey))
+  assert.deepEqual(survey.refused, [`${LIVE.container} (on no network of the stack now)`])
 })
 
 for (const connected of [true, false])
@@ -242,7 +217,7 @@ for (const connected of [true, false])
       s.io,
       {
         ...{ runId: RUN_ID, servers: [s.s0], peers: [], resolver: { kind: 'engine_internal' } },
-        ...{ ...NO_SIBLINGS, readyTimeoutMs: 2_000, signal: signal() },
+        ...{ ...noSiblings(LIVE_NET), readyTimeoutMs: 2_000, signal: signal() },
       },
       ledger,
     )

@@ -16,6 +16,9 @@
  *     restarting, or in the network namespace of the host or of no known container, and any engine answer that is
  *     incomplete.
  *
+ *   - A running container the walk does not reach, in the network namespace of the host or of nobody the engine names, is
+ *     reported as {@link UnplacedContainer}: no network lists it, yet a service of the target may be dialed there.
+ *
  * Sources compare by {@link sourceKeyOfMount}, and host paths by overlap. A host path that reaches into a volume's own
  * directory on the host is `hasSharedPgMount`'s to find (`lab-fork-pg-mounts.ts`).
  */
@@ -37,7 +40,7 @@ import type { CanonicalMount, ForkMountsRead, SourceKey } from './lab-fork-host-
 import type { LabForkMountCache } from './lab-fork-mount-cache.ts'
 import type { OpaqueReadiness } from './lab-fork-opaque-readiness.ts'
 import { overlaps } from './lab-fork-pg-mounts.ts'
-import { joinsNetns } from './lab-netns-owner.ts'
+import { joinsNetns, netnsOwnerOf } from './lab-netns-owner.ts'
 import { LAB_LABELS } from './lab-proxy-spec.ts'
 import { unsettled } from './lab-s0-forkability.ts'
 import type { LabForkFault, UnsettledFinding } from './lab-s0-forkability.ts'
@@ -50,7 +53,8 @@ export type { CanonicalMount, SourceKey } from './lab-fork-host-paths.ts'
 
 /** Set by {@link closeStack} alone: a {@link StackS0} carries it over from the closed stack it froze. */
 const CLOSED_STACK: unique symbol = Symbol('closed_stack')
-declare const PAUSED_CUT: unique symbol
+/** Set by {@link frozenCopyOf} alone. */
+const PAUSED_CUT: unique symbol = Symbol('paused_cut')
 
 /** A live container's full 64-hex engine id. */
 export type LiveContainerId = string & { readonly __brand: 'LiveContainerId' }
@@ -107,6 +111,25 @@ export type FrozenSource =
     }
   | { readonly kind: 'writer_free_ro'; readonly key: SourceKey; readonly liveVolume: string }
 
+type CopiedVolume = Extract<FrozenSource, { readonly kind: 'copied_volume' }>
+type CopiedBind = Extract<FrozenSource, { readonly kind: 'copied_bind' }>
+
+/** `source` as its copy `s0Volume` holds it, made while every container that writes the source was paused. */
+export function frozenCopyOf(
+  source:
+    | Pick<CopiedVolume, 'kind' | 'key' | 'liveVolume' | 'ownerUser' | 'allHoldersRoot'>
+    | Pick<CopiedBind, 'kind' | 'key' | 'canonicalSource' | 'ownerUser'>,
+  s0Volume: S0VolumeName,
+): CopiedVolume | CopiedBind {
+  const { key, ownerUser } = source
+  if (source.kind === 'copied_bind') {
+    const { kind, canonicalSource } = source
+    return { kind, key, canonicalSource, s0Volume, ownerUser, [PAUSED_CUT]: true }
+  }
+  const { kind, liveVolume, allHoldersRoot } = source
+  return { kind, key, liveVolume, s0Volume, ownerUser, allHoldersRoot, [PAUSED_CUT]: true }
+}
+
 /** One database a fork observes, once however many members open it. */
 export type PhysicalDbObserver =
   | {
@@ -155,6 +178,13 @@ export interface ClosedStackMember {
   readonly role: 'primary' | 'server' | 'sibling'
   readonly netns: ClosedNetns
   readonly mounts: readonly CanonicalMount[]
+  /** `Config.Labels` as inspected: the walk itself reads only Kovo's own. */
+  readonly labels: Readonly<Record<string, unknown>>
+}
+
+/** A running container outside the stack whose network namespace is the host's, or one no listed container owns. */
+export interface UnplacedContainer extends Pick<ClosedStackMember, 'name' | 'labels'> {
+  readonly netns: 'host' | 'unknown'
 }
 
 /** A running container the walk reached and did not pass: none of the target's, so no fork clones it. */
@@ -185,6 +215,7 @@ export interface ClosedStack {
   /** Who mounts each source of the stack, and whether any of them writes it. */
   readonly sources: ReadonlyMap<SourceKey, StackSourceUse>
   readonly boundary: readonly StackBoundary[]
+  readonly unplaced: readonly UnplacedContainer[]
   readonly stoppedWriters: readonly StoppedWriter[]
 }
 
@@ -299,8 +330,10 @@ async function readEngine(
       assertSandboxRuleArgv(argv, 'lab')
       const docs = JSON.parse((await exec.run(argv, signal)).trim()) as unknown
       if (!Array.isArray(docs)) throw new Error('inspect answered no list of containers')
-      const answered = docs.map(asRecord)
-      if (answered.length !== ids.length || !ids.every((id, at) => answered[at]?.Id === id))
+      const byId = Map.groupBy(docs.map(asRecord), doc => doc.Id)
+      // A document counts only for the id it names, never for its position.
+      const answered = ids.flatMap(id => byId.get(id) ?? [])
+      if (docs.length !== ids.length || new Set(answered).size !== ids.length)
         throw new Error(`inspect answered ${ids.length} containers otherwise`)
       return answered
     },
@@ -363,7 +396,8 @@ function boundaryKindOf(
   const labels = labelsOfDoc(doc)
   if (labels[LAB_LABELS.lab] !== '1') return null
   if (labels[LAB_LABELS.run] !== runId) return 'other_kovo_run'
-  const service = labels[LAB_LABELS.service] !== undefined
+  // A clone of a committed image has the live service's label emptied, not gone.
+  const service = asString(labels[LAB_LABELS.service]) !== ''
   return service && labels[LAB_LABELS.role] !== 'db-tap' ? null : 'run_infrastructure'
 }
 
@@ -459,11 +493,30 @@ function demandQuiescedShares(members: readonly Container[], serverIds: Readonly
 }
 
 /** The sources of `members` that `container` mounts writable, by the keys the members know them by. */
-const sourcesWrittenBy = (container: Container, members: readonly Container[]): SourceKey[] => {
+const sourcesWrittenBy = (
+  container: Container,
+  members: readonly Pick<ClosedStackMember, 'mounts'>[],
+): SourceKey[] => {
   const writes = container.mounts.filter(mount => !mount.readOnly)
   const held = members.flatMap(member => member.mounts)
   const written = held.filter(mount => writes.some(own => sameData(own, mount)))
   return [...new Set(written.map(sourceKeyOfMount))]
+}
+
+/** Every container of `live` that is not `placed` and is in no network namespace a listed container owns. */
+function unplacedAmong(
+  live: readonly Container[],
+  placed: ReadonlySet<Container>,
+): UnplacedContainer[] {
+  return live.flatMap(container => {
+    const { name, doc } = container
+    const owned = (at: Container): boolean => live.some(other => other !== at && joins(at, other))
+    const { kind } = netnsOwnerOf(container, live)
+    if (placed.has(container) || kind === 'own' || kind === 'joined') return []
+    // Podman names a namespace by its path; the container it belongs to may still be known.
+    if (kind === 'ns_path' && owned(container)) return []
+    return [{ name, labels: labelsOfDoc(doc), netns: kind === 'host' ? 'host' : 'unknown' }]
+  })
 }
 
 function stoppedWritersOf(
@@ -516,7 +569,8 @@ function closedStackOf(engine: readonly Container[], input: CloseStackInput): Cl
   const closed = members.map((member): ClosedStackMember => {
     const { id, name, mounts } = member
     const role = member === primary ? 'primary' : serverIds.has(id) ? 'server' : 'sibling'
-    return { id, name, role, mounts, netns: netnsOf(member, live, inStack) }
+    const labels = labelsOfDoc(member.doc)
+    return { id, name, role, mounts, labels, netns: netnsOf(member, live, inStack) }
   })
   const networks = closed.flatMap(({ netns }) =>
     netns.kind === 'segments' ? netns.endpoints.map(({ network }) => network) : [],
@@ -530,6 +584,7 @@ function closedStackOf(engine: readonly Container[], input: CloseStackInput): Cl
       ...{ kind, id: at.id, name: at.name, endpoints: endpointsOf(at) },
       role: asString(labelsOfDoc(at.doc)[LAB_LABELS.role]) || null,
     })),
+    unplaced: unplacedAmong(live, new Set([...members, ...boundary.map(({ at }) => at)])),
     stoppedWriters: stoppedWritersOf(
       engine.filter(({ state }) => state === 'stopped'),
       members,
@@ -549,4 +604,36 @@ export async function closeStack(
     const fault = err instanceof StackRefusal ? err.fault : 'fork_peers_unattested'
     return unsettled(fault, err instanceof Error ? err.message : String(err))
   }
+}
+
+/**
+ * Who, outside the paused `stack`, may have written one of its sources since it was closed, or `null`: a container that
+ * was not there or not reported then, or a stopped writer that ran meanwhile (or left, so nobody can say). Every container
+ * is read again; an engine answer that settles nothing says so.
+ */
+export async function strayWriterOf(
+  exec: DbPlantExecutor,
+  input: CloseStackInput,
+  { members, stoppedWriters }: ClosedStack,
+): Promise<string | null> {
+  const paused = new Set<string>(members.map(({ id }) => id))
+  const unseen = new Map<string, StoppedWriter>(stoppedWriters.map(w => [w.id, w]))
+  try {
+    for (const container of await readEngine(exec, input)) {
+      const { id, name, state, doc } = container
+      const [source] = paused.has(id) ? [] : sourcesWrittenBy(container, members)
+      if (source === undefined) continue
+      const before = unseen.get(id)
+      if (before === undefined) return `${name} may have written ${source} while it was copied`
+      const { StartedAt, FinishedAt } = asRecord(doc.State)
+      const same = StartedAt === before.startedAt && FinishedAt === before.finishedAt
+      if (state !== 'stopped' || !same) return `${name} ran again while ${source} was copied`
+      unseen.delete(id)
+    }
+  } catch (err) {
+    input.signal.throwIfAborted()
+    return err instanceof Error ? err.message : String(err)
+  }
+  const [gone] = unseen.values()
+  return gone === undefined ? null : `${gone.name}, which writes a copied source, left meanwhile`
 }

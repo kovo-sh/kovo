@@ -16,8 +16,6 @@ import type { TestContext } from 'node:test'
 import type { StandingUnforkableReason } from '../src/server/core/ports/target-forkability.ts'
 import type { DbConnection } from '../src/server/runtime/lab/db-plant.ts'
 import { isUp } from '../src/server/runtime/lab/lab-container-lifecycle.ts'
-import { LabForkMountCache } from '../src/server/runtime/lab/lab-fork-mount-cache.ts'
-import { attestPgForkPeers } from '../src/server/runtime/lab/lab-fork-pg-peers.ts'
 import { netnsOwnerOf, portClaimantsAmong } from '../src/server/runtime/lab/lab-netns-owner.ts'
 import type { DockerRunner } from '../src/server/runtime/lab/lab-proxy-spec.ts'
 import {
@@ -31,6 +29,7 @@ import { hostAttachForks } from './helpers/fork-db-ports.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 import type { ShimContainer, ShimTopology } from './helpers/sealed-egress-docker-shim.ts'
 import { composeTopology, dockerShim } from './helpers/sealed-egress-lab.ts'
+import { surveyStack } from './helpers/stack-survey.ts'
 import { withEnv } from './helpers/with-env.ts'
 
 const optIn = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
@@ -103,8 +102,9 @@ test('an attached stack without a database that joins several networks is no rep
     moreNetworks: [{ name: 'side', members: [WEB.id, side.id] }],
   })
   assert.ok(reading.kind === 'unsettled', JSON.stringify(reading))
-  assert.equal(reading.fault, 'fork_peers_unattested')
-  assert.match(reading.detail, /joins several networks/)
+  // Its fork mirrors both networks. The scripted engine cannot freeze what is on them, which says nothing about it.
+  assert.equal(reading.fault, 's0_freeze_refused')
+  assert.match(reading.detail, /^s0_quiesce_/)
 })
 
 test('a paused primary is s0_quiesce_broken, never up and never a replaced one', async t => {
@@ -160,79 +160,53 @@ test('the owner of a network namespace is one of five kinds, followed through ev
   )
 })
 
-/** What the peer survey of `web` finds unattested; `cached`: the engine's facts are known from an earlier survey. */
-async function unattestedOf(
-  t: TestContext,
-  containers: readonly ShimContainer[],
-  cached: 'cached' | 'uncached',
-): Promise<readonly string[]> {
-  const mountCache = new LabForkMountCache()
-  if (cached === 'cached')
-    for (const { id, name, networkMode } of containers)
-      mountCache.remember(id, {
-        ...{ name, rawMounts: [], networkMode: networkMode ?? FULL.network },
-        labels: id === WEB.id ? { 'com.docker.compose.project': 'app-drift' } : {},
-      })
-  const exec = { run: dockerShim(t, { ...FULL, containers }).run, readSession: HERMETIC_READS }
-  const { unattested, freezable } = await attestPgForkPeers(exec, {
-    ...{ runId: RUN, networkName: FULL.network, servers: [], siblings: new Set<string>() },
-    primary: { id: WEB.id, name: WEB.name },
-    ...{ externalBridgePeerIds: new Set<string>(), mountCache, signal: t.signal },
-  })
-  assert.deepEqual(freezable, [])
-  return unattested
-}
-
-test('a paused service in the network of the primary is left to the freeze, which refuses it as paused', async t => {
-  const backend = { ...beside('1', `container:${WEB.id}`), paused: true }
-  const shim = dockerShim(t, { ...FULL, containers: [WEB, backend] })
-  const { freezable, unattested } = await attestPgForkPeers(
-    { run: shim.run, readSession: HERMETIC_READS },
-    {
-      ...{ runId: RUN, networkName: FULL.network, servers: [], siblings: new Set<string>() },
-      primary: { id: WEB.id, name: WEB.name },
-      externalBridgePeerIds: new Set<string>(),
-      ...{ mountCache: new LabForkMountCache(), signal: t.signal },
-    },
+/** The survey of the stack around `WEB` among `containers`. */
+const surveyOf = (t: TestContext, containers: readonly ShimContainer[]) =>
+  surveyStack(
+    { run: dockerShim(t, { ...FULL, containers }).run, readSession: HERMETIC_READS },
+    { runId: RUN, primary: { id: WEB.id, name: WEB.name }, signal: t.signal },
   )
-  assert.deepEqual(unattested, [])
-  assert.deepEqual(freezable, [
-    { name: backend.name, containerId: backend.id, service: null, netnsOwner: { kind: 'primary' } },
-  ])
+
+test('a paused service in the network of the primary refuses the stack as paused', async t => {
+  const backend = { ...beside('1', `container:${WEB.id}`), paused: true }
+  assert.deepEqual(await surveyOf(t, [WEB, backend]), {
+    ...{ kind: 'unsettled', fault: 's0_freeze_refused' },
+    detail: `s0_quiesce_broken: ${backend.name} is already paused`,
+  })
 })
 
 const ON_HOST = '(it runs in the network of the host)'
 const UNKNOWN = '(the owner of its network is unknown)'
 
-// `cached` pins the survey after the first one: a cached `host` or `ns:` mode is not a network of its own.
-for (const cached of ['uncached', 'cached'] as const) {
-  test(`a container on the host's network that is no part of the stack never blocks a fork (${cached})`, async t => {
-    const agent = beside('1', 'host', UNLABELLED)
-    const helper = beside('2', `container:${agent.id}`, UNLABELLED)
-    const foreign = beside('3', 'host', { project: 'app-b' })
-    const foreignPath = beside('4', 'ns:/run/netns/b', { project: 'app-b' })
-    const strangers = [agent, helper, foreign, foreignPath]
-    assert.deepEqual(await unattestedOf(t, [WEB, ...strangers], cached), [])
-  })
+test("a container on the host's network that is no part of the stack never blocks a fork", async t => {
+  const agent = beside('1', 'host', UNLABELLED)
+  const helper = beside('2', `container:${agent.id}`, UNLABELLED)
+  const foreign = beside('3', 'host', { project: 'app-b' })
+  const foreignPath = beside('4', 'ns:/run/netns/b', { project: 'app-b' })
+  const survey = await surveyOf(t, [WEB, agent, helper, foreign, foreignPath])
+  assert.ok(!('kind' in survey), JSON.stringify(survey))
+  assert.deepEqual([survey.refused, survey.siblings], [[], []])
+})
 
-  test(`a member of the stack on the host's network, or on one a path names, is unattested (${cached})`, async t => {
-    const onHost = beside('1', 'host')
-    const onPath = beside('2', 'ns:/run/netns/a')
-    const unnamed = beside('3', 'ns:/run/netns/a', UNLABELLED)
-    assert.deepEqual(await unattestedOf(t, [WEB, onHost, onPath, unnamed], cached), [
-      `${onHost.name} ${ON_HOST}`,
-      `${onPath.name} ${UNKNOWN}`,
-      `${unnamed.name} ${UNKNOWN}`,
-    ])
-    for (const [networkMode, why] of [
-      ['host', ON_HOST],
-      ['ns:/run/netns/a', UNKNOWN],
-    ] as const)
-      assert.deepEqual(await unattestedOf(t, [{ ...WEB, networkMode }], cached), [
-        `${WEB.name} ${why}`,
-      ])
-  })
-}
+test("a service of the stack on the host's network, or on one a path names, is unattested", async t => {
+  const onHost = beside('1', 'host')
+  const onPath = beside('2', 'ns:/run/netns/a')
+  const unnamed = beside('3', 'ns:/run/netns/a', UNLABELLED)
+  const survey = await surveyOf(t, [WEB, onHost, onPath, unnamed])
+  assert.ok(!('kind' in survey), JSON.stringify(survey))
+  assert.deepEqual(survey.siblings, [])
+  assert.deepEqual(survey.refused, [
+    `${onHost.name} ${ON_HOST}`,
+    `${onPath.name} ${UNKNOWN}`,
+    `${unnamed.name} ${UNKNOWN}`,
+  ])
+  for (const networkMode of ['host', 'ns:/run/netns/a']) {
+    const lost = await surveyOf(t, [{ ...WEB, networkMode }])
+    assert.ok('kind' in lost)
+    assert.equal(lost.fault, 'fork_peers_unattested')
+    assert.match(lost.detail, new RegExp(`${WEB.name} runs in network namespace ${networkMode}`))
+  }
+})
 
 test('the S_0 reading of a bridge stack: forkable beside a host-network stranger, unattested with a host-network service', async t => {
   const stranger = beside('1', 'host', UNLABELLED)

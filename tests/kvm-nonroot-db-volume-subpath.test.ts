@@ -35,7 +35,7 @@ import {
 import type { DockerRunner } from '../src/server/runtime/lab/lab-proxy-spec.ts'
 import { sha256OfParts } from '../src/server/runtime/lab/lab-s0-universe.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
-import { NO_SIBLINGS } from './helpers/fork-db-ports.ts'
+import { noSiblings } from './helpers/fork-db-ports.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 import { flagValues } from './helpers/pg-fork-server-engine.ts'
 
@@ -131,7 +131,14 @@ async function isolated(
   const { clones } = await startForkIsolation(
     io,
     {
-      ...{ runId, servers: [server], peers: [], resolver, ...NO_SIBLINGS, helperImage },
+      ...{
+        runId,
+        servers: [server],
+        peers: [],
+        resolver,
+        ...noSiblings('app-a_default'),
+        helperImage,
+      },
       ...{ readyTimeoutMs: 20_000, signal: t.signal },
     },
     ledger,

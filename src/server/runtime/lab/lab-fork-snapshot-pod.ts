@@ -12,8 +12,9 @@
  *     another uid: the copy is then laid out as an app mount's, in a directory the unprivileged writer makes itself
  *     ({@link importDatabases}).
  *   - A SQLite file of a sibling is in that sibling's volumes, and reaches the guest with them.
- *   - App mounts and the siblings' volumes come from their `S_0` copies, under the user each one was copied for.
- *   - A read-only volume nothing writes, which a cold fork shares with the primary, is copied in as it stands. The run's
+ *   - What the app and its siblings mount comes from the one `S_0` copy of each source, under the user it was copied for,
+ *     and the pod clones it once more for all of them, as a cold fork does ({@link importSources}).
+ *   - A read-only volume nothing writes, which a cold fork shares with the live stack, is copied in as it stands. The run's
  *     sentinel binds never enter the guest: neither its launch argv nor any copy holds one.
  *   - A live peer the clones relay gets a stand-in: a container that only sleeps, under the peer's live names, whose ports
  *     lead to the relays of whichever clone it wakes in ({@link startPeer}).
@@ -32,11 +33,10 @@ import { spawnEngineArgv } from './container-engine-runner.ts'
 import { SQLITE_HELPER_IMAGE } from './db-plant-sqlite-client.ts'
 import type { DbConnection } from './db-plant.ts'
 import { waitForForkHealthOrExit } from './lab-attach-fork-launch.ts'
-import type { ForkOwnMount, StagedForkMount } from './lab-attach-fork-launch.ts'
-import { frozenMountOf, ownMountIn } from './lab-fork-app-mounts.ts'
+import type { StagedForkMount } from './lab-attach-fork-launch.ts'
 import { bridgeMirroring, mirroredBridges } from './lab-fork-cloned-server-contracts.ts'
 import type { MirroredBridges } from './lab-fork-cloned-server-contracts.ts'
-import { startForkIsolation } from './lab-fork-cloned-server.ts'
+import { forkVolumeIo, startForkIsolation } from './lab-fork-cloned-server.ts'
 import type { ClonedServerS0, ForkIo, ForkLedger } from './lab-fork-cloned-server.ts'
 import { forkDbOf } from './lab-fork-coordinator.ts'
 import type { ForkRunInput } from './lab-fork-coordinator.ts'
@@ -47,12 +47,22 @@ import {
   copySqliteS0,
 } from './lab-fork-launch-pipeline.ts'
 import type { BoundForkDb, ForkDb } from './lab-fork-launch-pipeline.ts'
+import { sourceKeyOfMount } from './lab-fork-host-paths.ts'
+import { cloneStackSources } from './lab-fork-opaque-clone.ts'
 import { forkOriginAt } from './lab-fork-origin.ts'
 import { backendOf, serversOf } from './lab-fork-run-s0.ts'
+import type { RunS0 } from './lab-fork-run-s0.ts'
 import { launchedForkSql } from './lab-fork-sibling-sqlite.ts'
 import type { ForkSqlState } from './lab-s0-universe.ts'
-import { admissionMounts } from './lab-fork-shared-mounts.ts'
+import { admissionMounts, appOwnMounts } from './lab-fork-shared-mounts.ts'
 import type { RunningPod, SnapshotCandidate, SnapshotPod } from './lab-fork-snapshot.ts'
+import { frozenCopyOf } from './lab-fork-stack-closure.ts'
+import type {
+  FrozenSource,
+  NonRootUidGid,
+  S0VolumeName,
+  SourceKey,
+} from './lab-fork-stack-closure.ts'
 import {
   LAB_MOUNT_CLONE_ROOT,
   LAB_MOUNT_CLONE_SUBPATH,
@@ -279,31 +289,37 @@ async function startPod(
       if (made.kind === 'network') releaseLabNetworkSubnet(made.name)
   })
   const step = `VM pod of run ${runId}`
+  const helperImage = guestImageOf(images, candidate.relayImage)
   const isolated = {
-    ...{ runId, peers: [], signal },
+    ...{ runId, peers: [], signal, appNetworks: s0.appNetworks },
     resolver: { kind: 'engine_internal' },
     siblings: s0.siblings.map(s => ({ ...s, image: guestImageOf(images, s.image) })),
-    ...{ helperImage: guestImageOf(images, candidate.relayImage), env: candidate.env },
-    readyTimeoutMs: target.healthTimeoutMs,
+    ...{ helperImage, env: candidate.env, readyTimeoutMs: target.healthTimeoutMs },
   } as const
+  const copySources = async () => {
+    const held = { runId, sources: await importSources(transfer, candidate), helperImage }
+    return cloneStackSources(forkVolumeIo(guest), held, [], signal)
+  }
+  const sources = copySources()
   const isolate = async () => {
     const app = { image: target.image, relayImage: candidate.relayImage, containerName }
     const { bound, servers: held } = await importDatabases(transfer, db, app)
-    await importSiblings(transfer, candidate)
     const servers = held.map(({ spec, ...s0 }) => {
       return { ...s0, spec: { ...spec, image: guestImageOf(images, spec.image) } }
     })
-    const isolation = await startForkIsolation(guest, { ...isolated, servers }, ledger)
+    const isolation = await startForkIsolation(guest, { ...isolated, servers, sources }, ledger)
     return { imported: bound, isolation }
   }
-  const [{ imported, isolation }, { ownMounts, droppedMounts }] = await settleForkSteps(
-    [isolate(), importAppMounts(candidate, transfer, db)],
+  const [{ imported, isolation }, copies] = await settleForkSteps(
+    [isolate(), sources],
     step,
     signal,
   )
+  const { mounts, droppedMounts } = podMountsOf(candidate, db)
+  const ownMounts = appOwnMounts(mounts, s0.app, copies)
   // The app may dial a peer as it starts.
   const bridges = mirroredBridges([{ networkName: target.networkName, bridge: isolation.network }])
-  const standIns = { bridges, image: guestImageOf(images, candidate.relayImage) }
+  const standIns = { bridges, image: helperImage }
   for (const peer of peers) await startPeer(engine, peer, standIns, signal)
   const build = { runId, containerName, clones: [] }
   const bound =
@@ -314,7 +330,7 @@ async function startPod(
   const { rewrite, volume, sql } = bound
   const launch = target.runArgs({
     ...{ runId, containerName, rewrite, isolation, volume, ownMounts, droppedMounts },
-    staged: await stageInGuest(transfer, bound, target.forkUser),
+    ...{ staged: await stageInGuest(transfer, bound, s0.app.user), forkUser: s0.app.user },
     ...{ addedMounts: [], owner: host.supervisor.ownerExtraLabels() },
   })
   const argv = runOnGuestImage(launch, target.image, images)
@@ -364,58 +380,54 @@ async function startPeer(
     await engine.routePeer({ pid, port, relayIp: VM_GUEST_RELAY_IP, relayPort }, signal)
 }
 
-/** Put the copy of every sibling's volumes in the guest, each owned by the one user that wrote it (a shared one, once). */
-async function importSiblings(
-  transfer: PodTransfer,
-  { s0, relayImage }: SnapshotCandidate,
-): Promise<void> {
-  const users = new Map(s0.siblings.flatMap(s => s.mounts.map(m => [m.volume, s.user] as const)))
-  for (const [volume, user] of users)
-    await transfer.volume({
-      volume,
-      user,
-      ...asMountClone(relayImage),
-      mountedAt: VOLUME_READER_DIR,
-    })
+/** Who mounts a volume the clones would share live: its one user, or one that is none of them when they are several. */
+function readerOf(key: SourceKey, { app, siblings }: Pick<RunS0, 'app' | 'siblings'>): string {
+  const reads = ({ mounts }: Pick<RunS0['app'], 'mounts'>) =>
+    mounts.some(mount => sourceKeyOfMount(mount) === key)
+  const users = new Set([app, ...siblings].filter(reads).map(({ user }) => user))
+  const [reader, ...others] = users
+  return reader === undefined || others.length > 0 ? DEFAULT_UNPRIVILEGED_LAB_USER : reader
 }
 
-/**
- * The `S_0` copy of every app mount, which the pod mounts as it is (nothing else in the guest reads it); and the live
- * mounts the pod goes without, the run's sentinel binds.
- */
-async function importAppMounts(
-  { target, s0, relayImage, sentinelSpec }: SnapshotCandidate,
-  transfer: PodTransfer,
+/** Put every source of the stack in the guest, each once, and answer them as the pod's clones are then copied from it. */
+async function importSources(
+  transfer: Pick<PodTransfer, 'volume'>,
+  { s0, relayImage }: Pick<SnapshotCandidate, 's0' | 'relayImage'>,
+): Promise<ReadonlyMap<SourceKey, FrozenSource>> {
+  const inGuest = new Map<SourceKey, FrozenSource>()
+  for (const [key, source] of s0.sources) {
+    const laidOut = asMountClone(relayImage)
+    if (source.kind !== 'writer_free_ro') {
+      // A copy already is laid out as a mount's clone.
+      const { s0Volume: volume, ownerUser: user } = source
+      await transfer.volume({ volume, user, ...laidOut, mountedAt: VOLUME_READER_DIR })
+      inGuest.set(key, source)
+      continue
+    }
+    const { liveVolume } = source
+    const ownerUser = readerOf(key, s0) as NonRootUidGid
+    await transfer.volume({ volume: liveVolume, user: ownerUser, ...laidOut })
+    // Nothing of the live stack is in the guest, nor ever wrote it: there it is a copy like the others.
+    const copied = { key, liveVolume, ownerUser, allHoldersRoot: false } as const
+    inGuest.set(key, frozenCopyOf({ kind: 'copied_volume', ...copied }, liveVolume as S0VolumeName))
+  }
+  return inGuest
+}
+
+/** The app's mounts in the pod, and the live ones it goes without: the run's sentinel binds. */
+function podMountsOf(
+  { target, sentinelSpec }: Pick<SnapshotCandidate, 'target' | 'sentinelSpec'>,
   db: ForkDb,
-): Promise<Pick<ForkRunInput, 'ownMounts' | 'droppedMounts'>> {
-  const { forkUser: user } = target
+): Pick<ForkRunInput, 'droppedMounts'> & {
+  readonly mounts: SnapshotCandidate['target']['mounts']
+} {
   const rewrite = db.kind === 'sqlite' ? db.staging.rewrite : null
   const cloned = rewrite?.kind === 'exact_volume_clone' ? rewrite.volume : null
   const { primaryMounts: mounts, replacedMounts } = admissionMounts(target.mounts, {
     ...{ cloned, sentinel: sentinelSpec },
   })
   const carried = new Set([...mounts, ...replacedMounts])
-  const droppedMounts = target.mounts.filter(mount => !carried.has(mount))
-  const laidOut = asMountClone(relayImage)
-  const imported = new Set<string>()
-  const ownMounts: ForkOwnMount[] = []
-  for (const live of mounts) {
-    const frozen = frozenMountOf(s0.appMounts, live)
-    if (frozen === undefined) throw new Error(`the target changed: S_0 has no ${live.target}`)
-    const shared = frozen.kind === 'shared'
-    const volume = shared ? frozen.live.name : frozen.volume
-    // A copy already is laid out as a mount's clone; the guest's copy of a shared volume becomes one.
-    if (!imported.has(volume))
-      await transfer.volume({
-        volume,
-        user,
-        ...laidOut,
-        ...(shared ? {} : { mountedAt: VOLUME_READER_DIR }),
-      })
-    imported.add(volume)
-    ownMounts.push(ownMountIn(volume, live))
-  }
-  return { ownMounts, droppedMounts }
+  return { mounts, droppedMounts: target.mounts.filter(mount => !carried.has(mount)) }
 }
 
 /** The databases {@link importDatabases} put in a guest. */

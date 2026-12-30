@@ -26,7 +26,13 @@ import { ContainerSupervisor } from '../src/server/lab-runner.ts'
 import { LabForkMountCache } from '../src/server/runtime/lab/lab-fork-mount-cache.ts'
 import { EngineArgvExitError } from '../src/server/runtime/lab/container-engine-runner.ts'
 import type { AttachForkVolumeClone } from '../src/server/runtime/lab/lab-attach-fork-launch.ts'
-import { cloneFrozenAppMounts } from '../src/server/runtime/lab/lab-fork-app-mounts.ts'
+import { cloneStackSources } from '../src/server/runtime/lab/lab-fork-opaque-clone.ts'
+import { frozenCopyOf } from '../src/server/runtime/lab/lab-fork-stack-closure.ts'
+import type {
+  NonRootUidGid,
+  S0VolumeName,
+  SourceKey,
+} from '../src/server/runtime/lab/lab-fork-stack-closure.ts'
 import {
   inspectClonedServerSpec,
   startForkIsolation,
@@ -46,7 +52,7 @@ import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts
 import { sha256OfParts } from '../src/server/runtime/lab/lab-s0-universe.ts'
 import { flagValues, idOf, pgForkEngine } from './helpers/pg-fork-server-engine.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
-import { NO_SIBLINGS } from './helpers/fork-db-ports.ts'
+import { noSiblings } from './helpers/fork-db-ports.ts'
 
 const execFileAsync = promisify(execFile)
 const signal = (): AbortSignal => AbortSignal.timeout(4_000)
@@ -228,39 +234,43 @@ function harness(t: TestContext, onClone: (argv: readonly string[]) => Promise<v
   return { io, calls, engine, servers }
 }
 
-const MOUNTS = ['/srv/a', '/srv/b', '/srv/c'].map(target => ({
-  ...{ kind: 'bind' as const, source: `/opt/app-a${target}`, target, readOnly: false },
-}))
-const APP_MOUNTS = {
-  ...{ runId: RUN, mounts: MOUNTS, forkUser: '1000:1000', imageName: 'kovo-relay:local' },
-  frozen: MOUNTS.map(live => ({
-    ...{ kind: 'copied' as const, live, volume: `app-a-s0${live.target.replaceAll('/', '-')}` },
-  })),
+const PATHS = ['/srv/a', '/srv/b', '/srv/c']
+const FROZEN = PATHS.map(canonicalSource =>
+  frozenCopyOf(
+    {
+      ...{ kind: 'copied_bind', key: `bind:${canonicalSource}` as SourceKey, canonicalSource },
+      ownerUser: '1000:1000' as NonRootUidGid,
+    },
+    `app-a-s0${canonicalSource.replaceAll('/', '-')}` as S0VolumeName,
+  ),
+)
+const STACK = {
+  ...{ runId: RUN, helperImage: 'kovo-relay:local' },
+  sources: new Map(FROZEN.map(source => [source.key, source])),
 }
 
-test('app mounts copy side by side, one /tmp volume per helper, and stay in mount order', async t => {
-  const h = harness(t, rendezvous(MOUNTS.length))
+test('a stack copies its sources side by side, one /tmp volume per helper, and keeps their order', async t => {
+  const h = harness(t, rendezvous(PATHS.length))
   const clones: AttachForkVolumeClone[] = []
-  const own = await cloneFrozenAppMounts(forkVolumeIo(h.io), APP_MOUNTS, clones, signal())
+  const own = await cloneStackSources(forkVolumeIo(h.io), STACK, clones, signal())
   const helpers = h.calls.filter(isCloneHelper)
-  assert.equal(helpers.length, MOUNTS.length)
+  assert.equal(helpers.length, PATHS.length)
   for (const argv of helpers) {
     const [, into = '', ...more] = flagValues(argv, '--mount')
     assert.ok(into.endsWith(',target=/tmp') && more.length === 0, into)
   }
   assert.deepEqual(
-    own.map(o => o.live),
-    MOUNTS,
-  )
-  assert.deepEqual(
-    own.map(o => o.value.split(',')[1]),
-    clones.map(c => `source=${c.volume.volumeName}`),
+    [...own],
+    FROZEN.map(({ key }, at) => [
+      key,
+      { kind: 'fork_copy', volume: clones[at]?.volume.volumeName },
+    ]),
   )
 })
 
 test('a failed mount copy surfaces only after every sibling copy ended, as the typed clone failure', async t => {
   for (const failing of [['s0-srv-a'], ['s0-srv-a', 's0-srv-b']]) {
-    const meet = rendezvous(MOUNTS.length)
+    const meet = rendezvous(PATHS.length)
     let ended = 0
     const h = harness(t, async argv => {
       await meet()
@@ -271,15 +281,15 @@ test('a failed mount copy surfaces only after every sibling copy ended, as the t
     })
     const clones: AttachForkVolumeClone[] = []
     await assert.rejects(
-      cloneFrozenAppMounts(forkVolumeIo(h.io), APP_MOUNTS, clones, signal()),
+      cloneStackSources(forkVolumeIo(h.io), STACK, clones, signal()),
       (err: unknown) => err instanceof LabVolumeCloneError && /disk full/.test(err.message),
     )
-    assert.equal(ended, MOUNTS.length - failing.length, 'no copy still runs when the caller reaps')
-    assert.equal(clones.length, MOUNTS.length, 'every volume is the caller to reap')
+    assert.equal(ended, PATHS.length - failing.length, 'no copy still runs when the caller reaps')
+    assert.equal(clones.length, PATHS.length, 'every volume is the caller to reap')
   }
 })
 
-test('several failures: a caller abort stays that abort, and an unremoved helper is never hidden', async () => {
+test('several failures: a caller abort stays that abort, an unremoved helper is never hidden, a shared one is one', async () => {
   const caller = new AbortController()
   const gone = new Error('caller gone')
   caller.abort(gone)
@@ -291,6 +301,9 @@ test('several failures: a caller abort stays that abort, and an unremoved helper
     settleForkSteps(rejected(gone, unremoved), 'cow', caller.signal),
     (err: unknown) => err instanceof AggregateError && err.errors.includes(unremoved),
   )
+  // Two steps that waited for the one copy that failed.
+  const live = new AbortController().signal
+  await assert.rejects(settleForkSteps(rejected(other, other), 'cow', live), other)
 })
 
 async function frozenServers(h: ReturnType<typeof harness>) {
@@ -314,7 +327,14 @@ test('cloned servers boot side by side, index-aligned, and are reaped by phase',
   const servers = await frozenServers(h)
   const ledger: ForkLedger = { runId: RUN, created: [] }
   const resolver = { kind: 'engine_internal' } as const
-  const input = { runId: RUN, servers, peers: [], resolver, ...NO_SIBLINGS, readyTimeoutMs: 3_000 }
+  const input = {
+    runId: RUN,
+    servers,
+    peers: [],
+    resolver,
+    ...noSiblings(NETWORK),
+    readyTimeoutMs: 3_000,
+  }
   const isolation = await startForkIsolation(h.io, { ...input, signal: signal() }, ledger)
   assert.deepEqual(
     isolation.clones.map(c => c.live.container),
@@ -345,7 +365,14 @@ test('one failed server clone leaves no sibling still booting, and everything is
   const servers = await frozenServers(h)
   const ledger: ForkLedger = { runId: RUN, created: [] }
   const resolver = { kind: 'engine_internal' } as const
-  const input = { runId: RUN, servers, peers: [], resolver, ...NO_SIBLINGS, readyTimeoutMs: 3_000 }
+  const input = {
+    runId: RUN,
+    servers,
+    peers: [],
+    resolver,
+    ...noSiblings(NETWORK),
+    readyTimeoutMs: 3_000,
+  }
   await assert.rejects(
     startForkIsolation(h.io, { ...input, signal: signal() }, ledger),
     LabVolumeCloneError,

@@ -7,13 +7,13 @@
  *     primary forks as the unprivileged lab user, which cannot share a root-owned SQLite file (`sqlite_root_owned`).
  *   - Databases: the stack's live databases, each server expanded to its siblings, without a SQLite file private to a
  *     sibling (`lab-fork-private-sqlite.ts`); a discovery gap is unsettled. A stack
- *     no database is found in forks without one, but is never refused for good over its own mounts or networks: no label
+ *     no database is found in forks without one, but is never refused for good over its own mounts: no label
  *     lists an attached stack whole, so a database may have been missed.
  *   - Data: a SQLite file on a writable named volume of the primary forks into a clone of that volume; one on a tmpfs, a
  *     bind or the rootfs is streamed out once, and copied into a private host dir each fork mounts (`lab-attach-sqlite-stage.ts`); one on a
  *     volume of a sibling is cloned with that sibling (`lab-fork-sibling-sqlite.ts`), and any other container's stays
  *     `sqlite_tmpfs_unshareable`. Server engines keep the env verbatim.
- *   - Container: ONLY the fork's own `--internal` bridge, never the stack's network; no live alias, no compose label, no
+ *   - Container: ONLY the fork's own `--internal` bridges, one in place of each network of the stack, never a live one; no live alias, no compose label, no
  *     published port. The run's attach proxy (`lab-fork-ingress-proxy.ts`) carries its ingress.
  *   - A run is attached to one origin while its universe lives; another one is refused.
  */
@@ -25,7 +25,6 @@ import { DEFAULT_UNPRIVILEGED_LAB_USER } from '../../lab-proxy.ts'
 import type { DbPlantExecutor } from './db-plant.ts'
 import { buildAttachForkRunArgs, liveDirOf } from './lab-attach-fork-launch.ts'
 import type { AttachForkTemplate } from './lab-attach-fork-launch.ts'
-import { resolveAttachForkNetwork } from './lab-attach-fork-network.ts'
 import { readAttachForkTemplate } from './lab-attach-fork-template.ts'
 import {
   ATTACH_SQLITE_FORK_MOUNT,
@@ -150,7 +149,6 @@ export interface AttachLabForkDeps extends LabForkCoordinatorDeps {
 /** What a run's start read of the attached stack. */
 interface AttachFacts {
   readonly template: AttachForkTemplate
-  readonly network: string
   readonly primaryData: AttachSqliteData
   /**
    * The path every fork of the run is health-probed on: the one the lab health check saw the origin answer on, or its
@@ -311,14 +309,7 @@ export class AttachLabForks {
       return standing('engine_unforkable', detail)
     }
     const { template } = read
-    const joined = await resolveAttachForkNetwork(exec, {
-      ...{ runId, template, sql, bridgePeerIds, signal },
-    })
-    if (joined.kind === 'unsettled') return joined
-    if (joined.kind === 'ambiguous')
-      return standing('attach_network_ambiguous', 'the primary joins several networks of its stack')
     const conns = sql.kind === 'none' ? [] : sql.connections
-    const network = joined.name
     // Several selected DBs are all server engines (`selectForkDbConnections`): only a lone SQLite DB has primary data.
     const [conn] = conns
     const primaryData: AttachSqliteData =
@@ -330,13 +321,13 @@ export class AttachLabForks {
     const healthPath = originBootFactsOf(origin)?.healthPath ?? '/'
     // An attached stack runs no kovo-db-tap: its servers answer their own names.
     return {
-      ...{ kind: 'attested', sql, networkName: network, primary, fronts: () => [] },
-      facts: { template, network, primaryData, healthPath },
+      ...{ kind: 'attested', sql, primary, fronts: () => [] },
+      facts: { template, primaryData, healthPath },
     }
   }
 
   #target(runId: string, facts: AttachFacts): ForkTarget {
-    const { template, network, healthPath } = facts
+    const { template, healthPath } = facts
     const forkUser =
       template.user.kind === 'non_root' ? template.user.user : DEFAULT_UNPRIVILEGED_LAB_USER
     return {
@@ -348,8 +339,7 @@ export class AttachLabForks {
       forkUser,
       primaryUser: template.user,
       mounts: template.mounts,
-      networkName: network,
-      otherNetworks: template.networks.filter(n => n !== network),
+      networkName: template.networks[0] ?? '',
       externalBridgePeerIds: this.bridgePeersOf(runId),
       resolver: { kind: 'engine_internal' }, // no run sinkhole: the fork resolves as its live primary does
       originBase: template.originBase,
@@ -361,7 +351,6 @@ export class AttachLabForks {
         buildAttachForkRunArgs({
           ...input,
           template,
-          forkUser,
           forkNetwork: isolation.network,
           env: this.#deps.env,
         }),

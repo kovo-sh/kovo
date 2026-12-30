@@ -3,8 +3,8 @@
  * `lab-fork-coordinator.ts`), and the teardown of whatever it built.
  *
  *   - Stages ({@link runLaunchPipeline}): once the fork is admitted, everything that needs nothing of the others runs side
- *     by side: the run's ingress, the fork's bridge with its database servers and siblings, its own copy of a SQLite `S_0`
- *     and its own copy of every app mount. A failed one is thrown only once all of them settled, so no teardown races a
+ *     by side: the run's ingress, the fork's bridges with its database servers and siblings, its own copy of a SQLite `S_0`
+ *     and its own one copy of everything the app and its siblings mount. A failed one is thrown only once all of them settled, so no teardown races a
  *     copy. Then the live stack is admitted again, right before `docker run`.
  *   - Timing: each stage publishes one `lab.fork.phase_ms` record; stages that ran side by side overlap. The launch's end
  *     publishes them all again as one `lab.fork.launch_settled` record, whether it worked or not.
@@ -25,7 +25,6 @@ import {
   type AttachForkVolumeMount,
   type StagedForkMount,
 } from './lab-attach-fork-launch.ts'
-import { cloneFrozenAppMounts, reapForkClones } from './lab-fork-app-mounts.ts'
 import {
   forkVolumeIo,
   relayImageOf,
@@ -46,6 +45,8 @@ import type { LabForkDbEnvLaunch } from './lab-fork-db-env.ts'
 import { exposeFork } from './lab-fork-ingress-proxy.ts'
 import type { ForkIngressBinding } from './lab-fork-ingress-proxy.ts'
 import { forkBoundExecutor, readForkVitality } from './lab-fork-lifetime.ts'
+import { cloneStackSources } from './lab-fork-opaque-clone.ts'
+import { runOnBridges } from './lab-fork-pg-bridge.ts'
 import { admitIsolatedFork, readmitIsolatedFork } from './lab-fork-pg-route.ts'
 import type { IsolatedForkInput } from './lab-fork-pg-route.ts'
 import type {
@@ -54,6 +55,7 @@ import type {
   PoolLaunchOutcome,
 } from './lab-fork-pool-types.ts'
 import {
+  appOwnMounts,
   forkFsSentinelOf,
   mintForkSentinelWriteDir,
   removeForkSentinelWriteDir,
@@ -62,7 +64,7 @@ import type { ForkSentinelWriteDir } from './lab-fork-shared-mounts.ts'
 import { launchedForkSql } from './lab-fork-sibling-sqlite.ts'
 import type { LaunchingForkSql } from './lab-fork-sibling-sqlite.ts'
 import type { FrozenSqliteS0 } from './lab-fork-sqlite-s0.ts'
-import { settleForkSteps } from './lab-fork-volume-clone.ts'
+import { reapForkClones, settleForkSteps } from './lab-fork-volume-clone.ts'
 import type { LabDataCloneLayout } from './lab-fork-volume-clone.ts'
 import { labDataVolumeName } from './lab-proxy-container-args.ts'
 import { backendOf } from './lab-fork-run-s0.ts'
@@ -91,7 +93,7 @@ export interface ForkBuild {
   claimed: boolean
   /** The bridge, cloned servers, sinkhole and bridged endpoints. */
   readonly ledger: ForkLedger
-  /** Every per-fork copy of the primary's volumes and binds, named before it exists. */
+  /** Every per-fork copy of what the stack mounts, named before it exists. */
   readonly clones: AttachForkVolumeClone[]
   sentinelDir: ForkSentinelWriteDir | null
 }
@@ -225,32 +227,33 @@ async function runLaunchStages(
   const sentinel = mintForkSentinelWriteDir(deps.fsSentinelFor(runId), target.mounts)
   build.sentinelDir = sentinel.kind === 'private_write_dir' ? sentinel : null
   const helperImage = relayImageOf(deps.relayImage)
-  const app = {
-    ...{ runId, mounts: launch.admission.primaryMounts, frozen: s0.appMounts },
-    ...{ forkUser: target.forkUser, imageName: helperImage },
-  }
+  const dbBinding =
+    db.kind === 'sqlite'
+      ? timed('db_copy', () => copySqliteS0(deps, launch, db)).then(bound => () => bound)
+      : Promise.resolve((own: ForkIsolation) => bindIsolatedDb(target, db, own))
+  const stack = { runId, sources: s0.sources, helperImage }
+  const copied = timed('mounts', () => cloneStackSources(forkVolumeIo(deps), stack, clones, signal))
   const isolated = {
-    ...{ runId, peers, resolver: target.resolver, signal },
-    ...{ siblings: s0.siblings, helperImage, env: runtimeConfigEnv() },
+    ...{ runId, peers, resolver: target.resolver, signal, sources: copied },
+    ...{ appNetworks: s0.appNetworks, siblings: s0.siblings, helperImage, env: runtimeConfigEnv() },
     servers: db.kind === 'cloned_server' ? db.servers : [],
     readyTimeoutMs: healthTimeoutMs,
   }
-  const [binding, isolation, bindDb, ownMounts] = await settleForkSteps(
+  const [binding, isolation, bindDb, sources] = await settleForkSteps(
     [
       timed('ingress', () => launch.openIngress(signal)),
       timed('isolation', () => startForkIsolation(deps, isolated, ledger)),
-      db.kind === 'sqlite'
-        ? timed('db_copy', () => copySqliteS0(deps, launch, db)).then(bound => () => bound)
-        : Promise.resolve((own: ForkIsolation) => bindIsolatedDb(target, db, own)),
-      timed('mounts', () => cloneFrozenAppMounts(forkVolumeIo(deps), app, clones, signal)),
+      dbBinding,
+      copied,
     ],
     `lab fork ${forkId} launch`,
     signal,
   )
+  const ownMounts = appOwnMounts(launch.admission.primaryMounts, s0.app, sources)
   const { rewrite, sql, volume, staged } = bindDb(isolation)
   const { sentinelDir } = build
   const argv = target.runArgs({
-    ...{ runId, containerName, rewrite, isolation, volume, staged },
+    ...{ runId, containerName, rewrite, isolation, volume, staged, forkUser: s0.app.user },
     ownMounts: [...ownMounts, ...(sentinelDir?.own ?? [])],
     addedMounts: sentinelDir?.added ?? [],
     droppedMounts: [],
@@ -262,7 +265,7 @@ async function runLaunchStages(
   supervisor.claimArtifact(runId, { kind: 'container', name: containerName, scope: 'fork' })
   build.claimed = true
   const whole = await timed('app_boot', async () => {
-    await docker(argv, signal)
+    await runOnBridges(docker, argv, { name: containerName, further: isolation.appBridges }, signal)
     return isolation.joinPrimary(containerName)
   })
   const exposed = {

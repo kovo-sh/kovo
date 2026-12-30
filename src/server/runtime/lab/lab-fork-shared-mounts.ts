@@ -2,8 +2,9 @@
 /**
  * A fork's mounts beside its live primary's (`layer: runtime`, read by
  * `lab-fork-coordinator.ts`): a fork never reaches anything a live service holds. Both paths admit a fork over the live
- * mounts it replaces ({@link admissionMounts}) and launch it with its own copy of each (`lab-fork-app-mounts.ts`), so it
- * shares, `readonly`, only the host-minted read sentinel, one regular file, and a read-only volume nothing can write.
+ * mounts it replaces ({@link admissionMounts}) and launch it with the fork's own copy of each ({@link appOwnMounts}), the
+ * same one its siblings' clones mount, so it shares, `readonly`, only the host-minted read sentinel, one regular file, and
+ * a read-only volume nothing can write.
  *
  *   - FS sentinel: an armed run binds `<hostDir>/write -> writeDir` writable into EVERY live service. A fork swaps that
  *     one bind for a fresh `<hostDir>/fork-*` dir of its own at the same `writeDir` ({@link mintForkSentinelWriteDir})
@@ -22,7 +23,13 @@ import { runtimeConfigEnv } from '../../core/config/index.ts'
 import { toMountArg } from '../sandbox/mount-manifest.ts'
 import { isSameMount, ownMountFor } from './lab-attach-fork-launch.ts'
 import type { AttachForkVolumeMount, AttachMount, ForkOwnMount } from './lab-attach-fork-launch.ts'
-import { readableMountsOfArgs } from './lab-fork-pg-route.ts'
+import { sourceKeyOfMount } from './lab-fork-host-paths.ts'
+import { forkMountValue } from './lab-fork-opaque-clone.ts'
+import type { ForkSources } from './lab-fork-opaque-clone.ts'
+import type { FrozenApp } from './lab-fork-opaque-sibling.ts'
+import { readableMountsOfArgs } from './lab-fork-mount-argv.ts'
+import type { ClosedStack } from './lab-fork-stack-closure.ts'
+import { heldMountOf } from './lab-fork-stack-mounts.ts'
 import { forkVolumeMountArgs } from './lab-fork-volume-clone.ts'
 import type { LabPrimaryVolume } from './lab-runner-base.ts'
 import type { LabFsSentinelMount } from './lab-runner-types.ts'
@@ -80,8 +87,8 @@ export function liveSentinelMounts(spec: LabFsSentinelMount | undefined): readon
 }
 
 /**
- * The live primary's mounts as one fork admission weighs them: the data volume its DB fork replaces (`cloned`), and
- * every other mount but the run's host-minted sentinel binds.
+ * The live primary's mounts as one fork admission weighs them: the data volume its DB fork replaces (`cloned`), the
+ * run's host-minted sentinel binds, which no fork copies, and every other mount.
  */
 export function admissionMounts(
   mounts: readonly AttachMount[],
@@ -89,19 +96,58 @@ export function admissionMounts(
     readonly cloned: LabPrimaryVolume | null
     readonly sentinel: LabFsSentinelMount | undefined
   },
-): { readonly primaryMounts: AttachMount[]; readonly replacedMounts: AttachMount[] } {
+): {
+  readonly primaryMounts: AttachMount[]
+  readonly replacedMounts: AttachMount[]
+  readonly hostOwnedMounts: readonly AttachMount[]
+} {
   const { cloned } = input
-  const sentinel = liveSentinelMounts(input.sentinel)
+  const hostOwnedMounts = liveSentinelMounts(input.sentinel)
   const replaced = (m: AttachMount): boolean =>
     cloned !== null &&
     m.kind === 'volume' &&
     m.name === cloned.volumeName &&
     posix.normalize(m.target) === posix.normalize(cloned.dataDir)
   return {
-    primaryMounts: mounts.filter(m => !replaced(m) && !sentinel.some(s => isSameMount(s, m))),
+    primaryMounts: mounts.filter(
+      m => !replaced(m) && !hostOwnedMounts.some(own => isSameMount(own, m)),
+    ),
     replacedMounts: mounts.filter(replaced),
+    hostOwnedMounts,
   }
 }
+
+/**
+ * Who else in the stack mounts a volume the fork's own SQLite copy replaces, or null. That copy is made apart from the
+ * others' (`lab-fork-sqlite-s0.ts`), so the clones would no longer see each other's writes in it.
+ */
+export function splitDatabaseOf(
+  { members, sources }: ClosedStack,
+  replacedMounts: readonly AttachMount[],
+): string | null {
+  for (const live of replacedMounts) {
+    const held = heldMountOf(members[0]?.mounts ?? [], live)
+    const holders = held === undefined ? [] : (sources.get(sourceKeyOfMount(held))?.holders ?? [])
+    const others = members.filter(({ id, role }) => role !== 'primary' && holders.includes(id))
+    if (others.length > 0)
+      return `the volume of its SQLite file is also mounted by ${others.map(m => m.name).join(', ')}`
+  }
+  return null
+}
+
+/** The app's own replacement of each of its `mounts`, out of the one copy the fork holds of every source. */
+export const appOwnMounts = (
+  mounts: readonly AttachMount[],
+  app: FrozenApp,
+  sources: ForkSources,
+): ForkOwnMount[] =>
+  mounts.map(live => {
+    const held = heldMountOf(app.mounts, live)
+    if (held === undefined) throw new Error(`lab fork: S_0 holds no mount at ${live.target}`)
+    // The launch applies the app's own subpath, as it does to any other value.
+    const whole = held.kind === 'volume' ? { ...held, subpath: null } : held
+    return { live, value: forkMountValue(sources, whole) }
+  })
 
 /**
  * A booted fork's launch mounts: the live argv with the data volume swapped for its clone (exactly once,

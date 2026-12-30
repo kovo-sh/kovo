@@ -3,7 +3,7 @@
  * the guest image built beside it (`vm-guest-image.ts`), probed once per process and only when a run forks. The probe
  * hashes every file it would run or boot, and starts nothing.
  *
- * A host that has all of it clones every target but those {@link lossOrPeersOf} names, which stay on cold Docker with the reason.
+ * A host that has all of it clones every target but those on several networks and those {@link lossOrPeersOf} names, which stay on cold Docker with the reason.
  * A run's filesystem sentinel and sinkhole do not hold it back: no host-bound sensor counts as reaching a clone, so a
  * round that relies on one takes an independent boot (`prove-sensor-clone-reach.ts`). Each clone gets its own host streams
  * of what the run has ({@link relayedOf}). Of the services the app itself dials over the lab network, a sidecar of the
@@ -28,6 +28,7 @@ import { hasActiveCanaryRelayBinding } from '../../core/ports/canary-relay-bindi
 import type { ForkPgResolverPlan } from './lab-fork-pg-bridge.ts'
 import { networkEndpoint } from './lab-fork-pg-peers.ts'
 import type { PgForkBridgePeer } from './lab-fork-pg-peers.ts'
+import { serversOf } from './lab-fork-run-s0.ts'
 import { snapshotPodOf } from './lab-fork-snapshot-pod.ts'
 import { VM_SNAPSHOT_ENGINE } from './lab-fork-snapshot.ts'
 import type {
@@ -386,6 +387,17 @@ async function peerTargetsOf(
   return { kind: 'reached', targets, standIns }
 }
 
+/** Whether every server and sibling of a stack whose app is on one network is on that one alone. */
+const onNoOtherNetwork = ({ appNetworks, sql, siblings }: SnapshotCandidate['s0']): boolean => {
+  const joined = [
+    ...serversOf(sql).flatMap(({ spec }) => spec.networks.map(({ networkName }) => networkName)),
+    ...siblings.flatMap(({ netnsOwner }) =>
+      netnsOwner.kind === 'own' ? netnsOwner.endpoints.map(({ network }) => network) : [],
+    ),
+  ]
+  return joined.every(network => network === appNetworks[0])
+}
+
 /**
  * What a cold fork of the candidate has that keeps it from being cloned, or what they have for its peers. Whether the live
  * stack would admit a cold fork at this moment is not asked: a clone is made of `S_0` alone and shares nothing with it.
@@ -395,7 +407,10 @@ async function lossOrPeersOf(
   sinkholeIp: LabBridgeIpv4 | null,
   relays: RunRelayLookup,
 ): Promise<string | ReachedPeers> {
-  const { target, peers } = candidate
+  const { target, peers, s0 } = candidate
+  // The guest routes to an app on one network, and has one stand-in per peer.
+  if (s0.appNetworks.length !== 1 || !onNoOtherNetwork(s0))
+    return 'networks: a clone holds a stack of one network only'
   const resolverLoss = resolverLossOf(target.resolver, sinkholeIp)
   if (resolverLoss !== null) return resolverLoss
   if (target.originBase.bind !== '127.0.0.1')

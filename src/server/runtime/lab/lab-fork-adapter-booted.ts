@@ -26,7 +26,7 @@ import type {
 import { rewriteForkDbEnv, selectForkDbConnections } from './lab-fork-db-env.ts'
 import { forkOriginBase } from './lab-fork-origin.ts'
 import type { ForkPgResolverPlan } from './lab-fork-pg-bridge.ts'
-import { primaryMountsOfArgs } from './lab-fork-pg-route.ts'
+import { primaryMountsOfArgs } from './lab-fork-mount-argv.ts'
 import type { PgServerFronts } from './lab-fork-pg-route.ts'
 import { withoutPrivateSiblingSqlite } from './lab-fork-private-sqlite.ts'
 import { bootedForkMountArgs, readonlyMountArgs } from './lab-fork-shared-mounts.ts'
@@ -85,7 +85,8 @@ export interface BootedLabForkDeps extends LabForkCoordinatorDeps {
  */
 export function buildLabForkRunArgs(
   { runArgs }: Pick<LabForkTemplate, 'runArgs'>,
-  input: Omit<ForkRunInput, 'runId' | 'staged' | 'owner'>,
+  // A booted lab runs every service as one unprivileged user, so the fork's is the launch's own.
+  input: Omit<ForkRunInput, 'runId' | 'staged' | 'owner' | 'forkUser'>,
 ): string[] {
   const { rewrite, isolation, volume, ownMounts, addedMounts, droppedMounts } = input
   const mounts = bootedForkMountArgs(runArgs.mountArgs, {
@@ -150,7 +151,7 @@ async function attestBootedLab(
   if (discovery.kind === 'gaps') return unsettled(discovery.reason, discovery.gaps.join('; '))
   const template = templateFor(runId)
   if (template === undefined) return retargeting(runId)
-  const { primaryContainer: primary, runArgs } = template
+  const { primaryContainer: primary } = template
   const live = await withoutPrivateSiblingSqlite(exec, { primary, conns: discovery.conns, signal })
   const selected = selectForkDbConnections(live)
   if (selected.kind === 'unavailable') {
@@ -158,8 +159,7 @@ async function attestBootedLab(
     return ambiguousDbFinding(exec, { runId, primary, holders, signal })
   }
   const { sql } = selected
-  const { networkName } = runArgs
-  return { kind: 'attested', sql, networkName, primary, fronts: dbFronts(runId), facts: null }
+  return { kind: 'attested', sql, primary, fronts: dbFronts(runId), facts: null }
 }
 
 function bootedTarget(
@@ -186,7 +186,6 @@ function bootedTarget(
     primaryUser: { kind: 'non_root', user: runArgs.user },
     mounts: booted.mounts,
     networkName: runArgs.networkName,
-    otherNetworks: [], // a booted lab's primary joins its run bridge only
     externalBridgePeerIds: new Set(), // a booted lab's bridge carries only its own relays
     resolver,
     originBase: forkOriginBase(template.liveOrigin),

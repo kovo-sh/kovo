@@ -28,6 +28,13 @@ import { discoverAttachLiveDbs } from '../src/server/runtime/lab/lab-fork-adapte
 import { forkVolumeIo, hostForkIo } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
 import type { ForkDbStaging } from '../src/server/runtime/lab/lab-fork-coordinator.ts'
 import { rewriteForkDbEnv } from '../src/server/runtime/lab/lab-fork-db-env.ts'
+import { frozenCopyOf } from '../src/server/runtime/lab/lab-fork-stack-closure.ts'
+import type {
+  LiveContainerId,
+  NonRootUidGid,
+  S0VolumeName,
+  SourceKey,
+} from '../src/server/runtime/lab/lab-fork-stack-closure.ts'
 import type { OpaqueSiblingS0 } from '../src/server/runtime/lab/lab-fork-opaque-sibling.ts'
 import {
   attachSqliteData,
@@ -166,11 +173,11 @@ test('a backend no fork holds a clone of refuses the target for good', async t =
   }
   const refused = await unclonedHolderOf(shim, {
     ...input,
-    siblings: [{ containerId: WORKER.id }],
+    siblings: [{ id: WORKER.id as LiveContainerId }],
   })
   assert.ok(refused?.kind === 'standing', JSON.stringify(refused))
   assert.equal(refused.reason, UNSHAREABLE.reason)
-  const siblings = [{ containerId: WORKER.id }, { containerId: BACKEND.id }]
+  const siblings = [WORKER, BACKEND].map(({ id }) => ({ id: id as LiveContainerId }))
   assert.equal(await unclonedHolderOf(shim, { ...input, siblings }), null)
 })
 
@@ -206,9 +213,26 @@ const frozenBackend: OpaqueSiblingS0 = {
     quotas: { memoryBytes: UNLIMITED, cpus: UNLIMITED, pids: UNLIMITED },
   },
   netnsOwner: { kind: 'primary' },
-  mounts: [{ volume: S0_VOLUME, subpath: null, target: '/config', readOnly: false }],
+  inheritedLabels: [],
+  mounts: [
+    { kind: 'volume', name: CONFIG.name, subpath: null, target: '/config', readOnly: false },
+  ],
   readiness: { kind: 'process_up' },
 }
+const KEY = `volume:${CONFIG.name}` as SourceKey
+/** The one copy of the volume, as every clone of the run is made from. */
+const SOURCES = new Map([
+  [
+    KEY,
+    frozenCopyOf(
+      {
+        ...{ kind: 'copied_volume', key: KEY, liveVolume: CONFIG.name, allHoldersRoot: false },
+        ownerUser: '1001:1001' as NonRootUidGid,
+      },
+      S0_VOLUME as S0VolumeName,
+    ),
+  ],
+])
 const RELAY = 'relay:1'
 
 /** A guest's engine that runs whatever it is given; a `docker` on `PATH` stands for both ends of a volume stream. */
@@ -248,7 +272,7 @@ const sqliteS0 = (
   siblings = [frozenBackend],
 ) =>
   frozenInSibling(forkVolumeIo(engine.io), {
-    ...{ runId: 'run-sib', helperImage: RELAY, signal, siblings },
+    ...{ runId: 'run-sib', helperImage: RELAY, signal, siblings, sources: SOURCES },
     ...{ s0: mintSqliteS0(LIVE), staging: stagingInSibling() },
   })
 
@@ -291,7 +315,8 @@ test('the pod mounts the volume on the clone of the backend, and its database is
     ...{ peers: [], sentinelSpec: undefined },
     s0: {
       sql: { kind: 'sqlite', s0: await sqliteS0(engine, t.signal) },
-      ...{ appMounts: [], siblings: [frozenBackend] },
+      ...{ siblings: [frozenBackend], sources: SOURCES, appNetworks: ['net-app-a'] },
+      app: { user: '1000:1000', mounts: [] },
     },
     target: {
       ...{ image: 'front:1', env: {}, extraEnv: {}, forkUser: '1000:1000', mounts: [] },

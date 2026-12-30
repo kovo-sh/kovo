@@ -41,6 +41,7 @@ import {
   labContainerRmArgs,
 } from '../sandbox/container-supervisor-reaper.ts'
 import { EngineArgvExitError } from './container-engine-runner.ts'
+import type { AttachForkVolumeClone, AttachForkVolumeIo } from './lab-attach-fork-launch.ts'
 import type { DockerRunner } from './lab-proxy-spec.ts'
 import { assertSafeLabImageReference, LAB_LABELS } from './lab-proxy-spec.ts'
 import type { LabPrimaryVolume } from './lab-runner-base.ts'
@@ -331,7 +332,8 @@ export async function removeCloneHelper(
 
 /**
  * Every value of the fork `steps` running side by side, in order, once ALL of them settled: a failed one never leaves a
- * sibling still creating what the caller's teardown is about to remove. A lone failure is thrown as it is, and several
+ * sibling still creating what the caller's teardown is about to remove. A lone failure is thrown as it is (also when
+ * several steps waited for the one that failed), and several
  * failed volume clones stay a {@link LabVolumeCloneError}. The caller's own abort stays that abort, unless a cut-off
  * helper was not removed ({@link removeCloneHelper}).
  */
@@ -340,9 +342,10 @@ export async function settleForkSteps<T extends readonly unknown[] | []>(
   context: string,
   signal: AbortSignal,
 ): Promise<{ -readonly [K in keyof T]: Awaited<T[K]> }> {
-  const failures: unknown[] = []
+  const seen = new Set<unknown>()
   for (const step of await Promise.allSettled(steps))
-    if (step.status === 'rejected') failures.push(step.reason)
+    if (step.status === 'rejected') seen.add(step.reason)
+  const failures = [...seen]
   if (failures.length === 0) return Promise.all(steps) // every one settled above
   const unreaped = failures.some(err => err instanceof AggregateError)
   if (failures.length === 1 || (signal.aborted && !unreaped)) throw failures[0]
@@ -409,4 +412,27 @@ export async function removeForkVolume(
   signal: AbortSignal,
 ): Promise<void> {
   await docker(['volume', 'rm', '--force', '--', forkVolume.volumeName], signal)
+}
+
+/**
+ * Remove a gone fork's clone volumes side by side, each through `step` (one failure never keeps the rest). Every named one is
+ * removed, also when its `volume create` rejected: an abort can land after the engine made it. A removed one leaves
+ * `clones`, so a retry sees only what is left.
+ */
+export async function reapForkClones(
+  io: AttachForkVolumeIo,
+  runId: string,
+  clones: AttachForkVolumeClone[],
+  step: (run: () => Promise<void>) => Promise<void>,
+  signal: AbortSignal,
+): Promise<void> {
+  const reap = (clone: AttachForkVolumeClone): Promise<void> =>
+    step(async () => {
+      const { volumeName } = clone.volume
+      await removeForkVolume(io.docker, clone.volume, signal)
+      const artifact = { kind: 'volume', name: volumeName, scope: 'fork' } as const
+      io.supervisor.releaseArtifact(runId, artifact, 'removed')
+      clones.splice(clones.indexOf(clone), 1)
+    })
+  await settleForkSteps(clones.map(reap), 'lab fork clone volume removals', signal)
 }

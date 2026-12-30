@@ -1,40 +1,60 @@
-/** One fork's app mounts end to end, as a run makes them: what `S_0` shares, its copy of the rest, then the fork's clones. */
+/** One fork's app mounts end to end, as a run makes them: the closed stack frozen, then the fork's one copy of each source. */
 import type { DbPlantExecutor } from '../../src/server/runtime/lab/db-plant.ts'
 import type {
   AttachForkVolumeClone,
-  AttachForkVolumeIo,
   AttachMount,
+  ForkOwnMount,
   PrimaryUser,
 } from '../../src/server/runtime/lab/lab-attach-fork-launch.ts'
-import {
-  cloneFrozenAppMounts,
-  copyAppMount,
-  splitAppMounts,
-} from '../../src/server/runtime/lab/lab-fork-app-mounts.ts'
+import type { ContainerHost } from '../../src/server/runtime/lab/lab-container-processes.ts'
 import type { LabForkMountCache } from '../../src/server/runtime/lab/lab-fork-mount-cache.ts'
-import { settleForkSteps } from '../../src/server/runtime/lab/lab-fork-volume-clone.ts'
+import { cloneStackSources } from '../../src/server/runtime/lab/lab-fork-opaque-clone.ts'
+import { freezeStackS0 } from '../../src/server/runtime/lab/lab-fork-opaque-sibling.ts'
+import type { FreezeIo } from '../../src/server/runtime/lab/lab-fork-opaque-sibling.ts'
+import { appOwnMounts } from '../../src/server/runtime/lab/lab-fork-shared-mounts.ts'
+import { closeStack } from '../../src/server/runtime/lab/lab-fork-stack-closure.ts'
+import { heldMountOf } from '../../src/server/runtime/lab/lab-fork-stack-mounts.ts'
+import { SCRIPTED_HOST } from './whole-inspect.ts'
+
+/** No `S_0` came out of the stack: why, as its run would refuse the fork. */
+export class StackNotFrozen extends Error {}
 
 export async function freezeAndCloneMounts(
-  io: AttachForkVolumeIo & { readonly exec: DbPlantExecutor },
+  io: FreezeIo & { readonly exec: DbPlantExecutor },
   input: {
     readonly runId: string
     readonly primary: { readonly name: string; readonly id: string }
     readonly mounts: readonly AttachMount[]
     readonly mountCache: LabForkMountCache
-    readonly forkUser: string
     readonly primaryUser: PrimaryUser
     readonly imageName: string
+    /** Where the siblings' processes are read (default: a scripted host). */
+    readonly host?: ContainerHost
   },
   /** The `S_0` volumes, then the fork's own. */
   { held, clones }: Readonly<Record<'held' | 'clones', AttachForkVolumeClone[]>>,
   signal: AbortSignal,
-) {
-  const { runId, forkUser, primaryUser, imageName, mounts } = input
-  const { shared, toCopy } = await splitAppMounts(io.exec, { ...input, signal })
-  const owned = { runId, user: forkUser, primaryUser, imageName }
-  const copies = toCopy.map(mount => copyAppMount(io, owned, mount, held, signal))
-  const copied = await settleForkSteps(copies, 'test S_0 mounts', signal)
-  const frozen = [...shared, ...copied]
-  const fork = { runId, mounts, frozen, forkUser, imageName }
-  return cloneFrozenAppMounts(io, fork, clones, signal)
+): Promise<ForkOwnMount[]> {
+  const { runId, primary, primaryUser, imageName: helperImage, mounts, mountCache } = input
+  const attested = {
+    ...{ runId, primary, mountCache, signal, hostOwnedMounts: [] },
+    ...{ serverIds: new Set<string>(), externalBridgePeerIds: new Set<string>() },
+  }
+  const closure = await closeStack(io.exec, attested)
+  if (closure.kind === 'unsettled') throw new StackNotFrozen(`${closure.fault}: ${closure.detail}`)
+  const { stack } = closure
+  const own = mounts.map(mount => {
+    const mounted = heldMountOf(stack.members[0]?.mounts ?? [], mount)
+    if (mounted === undefined) throw new Error(`the engine attests no mount at ${mount.target}`)
+    return mounted
+  })
+  const frozen = await freezeStackS0(io, {
+    ...{ ...attested, stack, app: { primaryUser, mounts: own }, helperImage },
+    host: input.host ?? SCRIPTED_HOST,
+  })
+  if (frozen.kind === 'refused') throw new StackNotFrozen(`${frozen.reason}: ${frozen.detail}`)
+  const { app, sources, held: made } = frozen.s0
+  held.push(...made.volumes)
+  const fork = { runId, sources, helperImage }
+  return appOwnMounts(mounts, app, await cloneStackSources(io, fork, clones, signal))
 }

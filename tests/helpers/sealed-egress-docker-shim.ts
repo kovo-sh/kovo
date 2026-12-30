@@ -148,9 +148,11 @@ function containerDoc(c: ShimContainer, at: number, topology: ShimTopology): Doc
       ...{ Status: c.state, Running: running || restarting, Restarting: restarting },
       Paused: c.paused ?? false,
       ...{ ExitCode: c.exitCode ?? 0, Pid: 0, StartedAt: c.startedAt ?? '2026-01-01T00:00:00Z' },
+      FinishedAt: running ? '0001-01-01T00:00:00Z' : '2026-01-01T00:00:05Z',
     },
     Config: {
       ...{ Image: c.image, Env: c.env, Labels: labelsOf(c), User: '1000:1000' },
+      Hostname: c.id.slice(0, 12),
       ...{ Entrypoint: c.entrypoint ?? null, Cmd: c.cmd ?? null, WorkingDir: '/app' },
     },
     HostConfig: {

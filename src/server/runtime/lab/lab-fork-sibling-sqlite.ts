@@ -19,7 +19,8 @@ import type { ForkDbStaging } from './lab-fork-coordinator.ts'
 import type { LabForkSqliteSiblingVolume } from './lab-fork-db-env.ts'
 import type { OpaqueSiblingS0 } from './lab-fork-opaque-sibling.ts'
 import { contentDigestOf } from './lab-fork-opaque-volumes.ts'
-import type { PgForkFreezablePeer } from './lab-fork-pg-peers.ts'
+import { sourceKeyOfMount } from './lab-fork-host-paths.ts'
+import type { ClosedStackMember, FrozenSource, SourceKey } from './lab-fork-stack-closure.ts'
 import type { FrozenSqliteS0, SqliteS0 } from './lab-fork-sqlite-s0.ts'
 import type { LabPrimaryData } from './lab-runner-base.ts'
 import { standingOnPrimary } from './lab-s0-forkability.ts'
@@ -96,14 +97,14 @@ export async function unclonedHolderOf(
     readonly runId: string
     readonly primary: { readonly name: string; readonly id: string }
     readonly staging: ForkDbStaging
-    readonly siblings: readonly Pick<PgForkFreezablePeer, 'containerId'>[]
+    readonly siblings: readonly Pick<ClosedStackMember, 'id'>[]
     readonly signal: AbortSignal
   },
 ): Promise<RefusedFinding | null> {
   const { staging, siblings, runId, primary, signal } = input
   if (staging.kind !== 'in_sibling') return null
   const { sibling } = staging.rewrite
-  if (siblings.some(({ containerId }) => containerId === sibling.container.id)) return null
+  if (siblings.some(({ id }) => id === sibling.container.id)) return null
   const refusal = { proof: 'primary', reason: 'sqlite_tmpfs_unshareable' } as const
   return standingOnPrimary(exec, { runId, primary, refusal, signal })
 }
@@ -115,16 +116,18 @@ export async function frozenInSibling(
     readonly s0: SqliteS0
     readonly staging: InSibling
     readonly siblings: readonly OpaqueSiblingS0[]
+    readonly sources: ReadonlyMap<SourceKey, FrozenSource>
   },
 ): Promise<FrozenSqliteS0> {
-  const { s0, siblings } = input
+  const { s0, siblings, sources } = input
   const { container, volumeName: liveVolume, dataDir } = input.staging.rewrite.sibling
   const holder = siblings.find(({ live }) => live.id === container.id)
-  const copy = holder?.mounts.find(m => !m.readOnly && posix.normalize(m.target) === dataDir)
-  if (holder === undefined || copy === undefined)
+  const mount = holder?.mounts.find(m => !m.readOnly && m.target === posix.join(dataDir, '.'))
+  const copy = mount === undefined ? undefined : sources.get(sourceKeyOfMount(mount))
+  if (copy?.kind !== 'copied_volume')
     throw new Error(`lab fork: S_0 holds no copy of ${dataDir} of ${container.name}`)
-  const { volume } = copy
-  const held = { name: volume, user: holder.user, layout: 'clone_subpath' } as const
+  const { s0Volume: volume, ownerUser: user } = copy
+  const held = { name: volume, user, layout: 'clone_subpath' } as const
   const digest = await contentDigestOf(io, input, held)
   return { ...s0, copy: { kind: 'sibling_volume', liveVolume, volume }, digest }
 }

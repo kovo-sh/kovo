@@ -16,7 +16,8 @@ import { WebSocketSession } from '../src/server/boundary/transport/transport.ts'
 import { LabForkMountCache } from '../src/server/runtime/lab/lab-fork-mount-cache.ts'
 import { attestEngineLocality } from '../src/server/runtime/lab/lab-fork-host-paths.ts'
 import { otherContainerMounts } from '../src/server/runtime/lab/lab-fork-pg-mounts.ts'
-import { attestPgForkPeers } from '../src/server/runtime/lab/lab-fork-pg-peers.ts'
+import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { closedSurvey } from './helpers/stack-survey.ts'
 import { trustedLoopbackCert } from './helpers/loopback-tls-cert.ts'
 import {
   composeTopology,
@@ -224,21 +225,11 @@ test('the docker shim answers a standing topology and a one-off `compose run` co
       .split('\n')
       .filter(Boolean)
   }
-  const peers = () =>
-    attestPgForkPeers(shim, {
-      runId: 'run-w0',
-      networkName: withOneOff.network,
-      primary: web,
-      servers: [],
-      siblings: new Set<string>(),
-      externalBridgePeerIds: new Set(),
-      mountCache: new LabForkMountCache(),
-      signal,
-    })
-  const refusedNames = async () => {
-    const { bridgeable, freezable, unreachable, unattested } = await peers()
-    assert.deepEqual(bridgeable, [])
-    return [...[...freezable, ...unreachable].map(peer => peer.name), ...unattested]
+  const siblingNames = async () => {
+    const exec = { run: shim.run, readSession: HERMETIC_READS }
+    const survey = await closedSurvey(exec, { runId: 'run-w0', primary: web, signal })
+    assert.deepEqual([survey.peers, survey.refused], [[], []])
+    return survey.siblings.map(([name]) => name)
   }
 
   // `docker` resolves to the shim through PATH, as a production spawn would find it.
@@ -264,13 +255,13 @@ test('the docker shim answers a standing topology and a one-off `compose run` co
     signal,
   })
   assert.equal(mounts.kind, 'attested')
-  // Kovo's own peer reader settles every member; how it ranks the one-off is the forkability stream's to decide.
-  assert.ok((await refusedNames()).some(name => name.startsWith(oneOff.name)))
+  // Kovo's own stack reader settles every member, the one-off included.
+  assert.ok((await siblingNames()).includes(oneOff.name))
 
   // The one-off exits: only the standing siblings are left.
   shim.setTopology(standing)
   await assert.rejects(shim.run(['inspect', oneOff.id], signal), /No such container/)
-  assert.deepEqual((await refusedNames()).sort(), siblings.map(c => c.name).sort())
+  assert.deepEqual(await siblingNames(), siblings.map(c => c.name).sort())
 })
 
 test('the docker shim injects a failure or a hang on the matching call only, and refuses writes', async t => {

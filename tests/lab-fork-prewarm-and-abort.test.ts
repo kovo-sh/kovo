@@ -637,7 +637,11 @@ function attachEngine(
     return ''
   }
   const { docker } = withForkIngress(fromTest(t), run as DockerRunner, loopbackApp(forkHostPort))
-  return { calls, docker, exec: { run, readSession: HERMETIC_READS } satisfies DbPlantExecutor }
+  const exec: DbPlantExecutor = {
+    run: (args, signal) => docker([...args], signal),
+    readSession: HERMETIC_READS,
+  }
+  return { calls, docker, exec }
 }
 
 test('attach SQLite: prewarm + fork share one start; disposeRun mid standby launch leaks nothing; resume forks', async t => {

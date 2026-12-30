@@ -36,7 +36,6 @@ import type {
   PrimaryUser,
   StagedForkMount,
 } from './lab-attach-fork-launch.ts'
-import { frozenMountOf } from './lab-fork-app-mounts.ts'
 import { forkVolumeIo, relayImageOf } from './lab-fork-cloned-server.ts'
 import type {
   ClonedServerS0,
@@ -82,6 +81,7 @@ import type { ForkFsSentinel } from './lab-fork-shared-mounts.ts'
 import { frozenInSibling, unclonedHolderOf } from './lab-fork-sibling-sqlite.ts'
 import { mintSqliteS0, sqliteS0Pairs, SqliteS0Store } from './lab-fork-sqlite-s0.ts'
 import type { SqliteS0 } from './lab-fork-sqlite-s0.ts'
+import { heldMountOf } from './lab-fork-stack-mounts.ts'
 import type { AttestedCleanS0Heap } from './vm/vm-clone-gates.ts'
 import { LabVolumeCloneError } from './lab-fork-volume-clone.ts'
 import { RunForkTemplate } from './lab-fork-snapshot.ts'
@@ -187,6 +187,8 @@ export interface ForkRunInput {
   readonly runId: string
   readonly containerName: string
   readonly rewrite: LabForkDbEnvLaunch
+  /** Who the fork runs as: the owner of the copies it mounts (`FrozenApp.user`). */
+  readonly forkUser: string
   readonly isolation: Pick<ForkIsolation, 'network' | 'resolver'>
   readonly volume: AttachForkVolumeMount
   readonly ownMounts: readonly ForkOwnMount[]
@@ -208,9 +210,8 @@ export interface ForkTarget {
   readonly forkUser: string
   readonly primaryUser: PrimaryUser
   readonly mounts: readonly AttachMount[]
-  /** The network whose names the fork bridge mirrors, and the primary's others (none of them mirrored). */
+  /** The primary's first network (empty: none), whose attested peers a VM clone reaches. */
   readonly networkName: string
-  readonly otherNetworks: readonly string[]
   readonly externalBridgePeerIds: ReadonlySet<string>
   readonly resolver: ForkPgResolverPlan
   readonly originBase: ForkOriginBase
@@ -225,7 +226,6 @@ export interface ForkTarget {
 export interface AttestedForkUniverse<Facts> {
   readonly kind: 'attested'
   readonly sql: ForkSqlState
-  readonly networkName: string
   readonly primary: { readonly name: string; readonly id: string }
   /** The host-known fronts of a live server. */
   readonly fronts: PgServerFronts
@@ -490,17 +490,17 @@ export class LabForkCoordinator<Facts, K extends ForkTemplateKey> {
     if (plan.kind !== 'planned') return this.#refusedOver(planned, plan)
     if (planned.kind === 'sqlite') {
       const { staging } = planned.planned
-      const holder = { runId, primary: target.primary, staging, siblings: plan.siblings, signal }
+      const siblings = plan.stack.members.filter(({ role }) => role === 'sibling')
+      const holder = { runId, primary: target.primary, staging, siblings, signal }
       const uncloned = await unclonedHolderOf(this.#deps.live.exec, holder)
       if (uncloned !== null) return uncloned
     }
+    const { primaryMounts: mounts, replacedMounts, hostOwnedMounts } = admission
+    const { forkUser, primaryUser, externalBridgePeerIds } = target
     const opaque = await this.#cloneFaultAsFinding(() =>
       freezeOpaqueS0(metered, {
-        ...{ runId, primary: target.primary, forkUser: target.forkUser, signal },
-        ...{ mounts: admission.primaryMounts, siblings: plan.siblings },
-        ...{ networkName: target.networkName, mountCache: this.#mountCache },
-        primaryUser: target.primaryUser,
-        sentinel: this.#deps.fsSentinelFor(runId),
+        ...{ runId, stack: plan.stack, mounts, replacedMounts, hostOwnedMounts },
+        ...{ forkUser, primaryUser, externalBridgePeerIds, mountCache: this.#mountCache, signal },
         helperImage: relayImageOf(this.#deps.relayImage),
       }),
     )
@@ -527,12 +527,12 @@ export class LabForkCoordinator<Facts, K extends ForkTemplateKey> {
   async #planSql(
     io: ForkIo,
     runId: string,
-    { sql, networkName, fronts, primary, facts }: AttestedForkUniverse<Facts>,
+    { sql, fronts, primary, facts }: AttestedForkUniverse<Facts>,
     signal: AbortSignal,
   ): Promise<SqlPlan | RefusedFinding> {
     if (sql.kind === 'none') return sql
     const { connections: live, gaps } = sql
-    const servers = await inspectForkServers(io, { live, networkName, fronts, signal })
+    const servers = await inspectForkServers(io, { live, fronts, signal })
     if (servers.kind === 'servers') return { ...servers, live, gaps }
     const [conn, ...others] = live
     if (conn.engine !== 'sqlite' || others.length > 0 || gaps.length > 0) {
@@ -549,7 +549,7 @@ export class LabForkCoordinator<Facts, K extends ForkTemplateKey> {
     io: ForkIo,
     runId: string,
     plan: SqlPlan,
-    { siblings }: Pick<RunS0, 'siblings'>,
+    frozen: Pick<RunS0, 'siblings' | 'sources'>,
     signal: AbortSignal,
   ): Promise<SqlS0 | UnsettledFinding> {
     switch (plan.kind) {
@@ -566,12 +566,12 @@ export class LabForkCoordinator<Facts, K extends ForkTemplateKey> {
         const { staging, target } = planned
         const of = { runId, s0, helperImage: relayImageOf(this.#deps.relayImage), signal }
         const app = { primaryId: target.primary.id, imageName: target.image }
-        const frozen = await this.#cloneFaultAsFinding(() =>
+        const copy = await this.#cloneFaultAsFinding(() =>
           staging.kind === 'in_sibling'
-            ? frozenInSibling(forkVolumeIo(io), { ...of, staging, siblings })
+            ? frozenInSibling(forkVolumeIo(io), { ...of, staging, ...frozen })
             : this.#sqlite.freeze(forkVolumeIo(io), { ...of, ...app, staging }),
         )
-        return 'kind' in frozen ? frozen : { kind: 'sqlite', s0: frozen }
+        return 'kind' in copy ? copy : { kind: 'sqlite', s0: copy }
       }
       default:
         return assertNever(plan)
@@ -696,11 +696,11 @@ export class LabForkCoordinator<Facts, K extends ForkTemplateKey> {
     { sql, siblings }: { readonly sql: SqlS0 | SqlPlan; readonly siblings: RunS0['siblings'] },
     signal: AbortSignal,
   ): IsolatedForkInput {
-    const { networkName, otherNetworks, primary, externalBridgePeerIds } = target
+    const { primary, externalBridgePeerIds } = target
     const sentinel = this.#deps.fsSentinelFor(runId)
     const cloned = sql.kind === 'sqlite' ? this.#clonedNow(target, sql.s0) : null
     return {
-      ...{ runId, networkName, otherNetworks, primary, externalBridgePeerIds, signal },
+      ...{ runId, primary, externalBridgePeerIds, signal },
       servers: 'servers' in sql ? sql.servers : [],
       siblings: new Set(siblings.map(({ live }) => live.id)),
       mountCache: this.#mountCache,
@@ -730,7 +730,7 @@ export class LabForkCoordinator<Facts, K extends ForkTemplateKey> {
     const db = forkDbOf(s0.sql, target, forkId)
     if (db.kind === 'unavailable') return db
     const admission = this.#admission(runId, target, s0, signal)
-    const drifted = admission.primaryMounts.find(m => frozenMountOf(s0.appMounts, m) === undefined)
+    const drifted = admission.primaryMounts.find(m => heldMountOf(s0.app.mounts, m) === undefined)
     if (drifted !== undefined)
       return forkRefusal('fork_primary_drifted', `S_0 holds no mount at ${drifted.target}`)
     const build: ForkBuild = {
