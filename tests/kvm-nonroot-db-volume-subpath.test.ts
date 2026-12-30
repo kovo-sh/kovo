@@ -163,7 +163,7 @@ test('a server image with a root-owned data mount is unpacked and served under t
   assert.deepEqual(copies, [
     {
       ...{ volume: 'app-a-s0', user: USER, seed: { image: 'relay:1', dir: '/tmp' } },
-      ...{ entry: 'kovo-clone', mountedAt: '/kovo-from/kovo-clone', denied: 'ends_stream' },
+      ...{ entry: 'kovo-clone', mountedAt: '/kovo-from/kovo-clone' },
     },
   ])
   const { copy, serve, volume } = await isolated(t, answersAll, server, 'relay:1')
@@ -184,7 +184,7 @@ test('a server image that chowned its data mount keeps its volume root', async t
   assert.deepEqual(copies, [
     {
       ...{ volume: 'app-a-s0', user: USER, seed: { image: 'db-a:1', dir: MOUNT } },
-      ...{ entry: '.', mountedAt: '/kovo-from', denied: 'ends_stream' },
+      ...{ entry: '.', mountedAt: '/kovo-from' },
     },
   ])
   const { copy, serve, volume } = await isolated(t, answersAll, server, 'relay:1')
