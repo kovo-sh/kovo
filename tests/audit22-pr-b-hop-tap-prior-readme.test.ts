@@ -128,6 +128,7 @@ describe('(a) pre-ledger scrub and host-probe filter', () => {
       surfacePath: '/api/notes/:id?q', // the parameter's name, never its value
       ...{ opId: 'GET /api/notes/:id', persona: 'alice', status: 200, exchangeId: 'x1' },
       redirectLocationTemplate: null,
+      redirectCarriesValue: false,
       allowedMethods: [],
       formActions: [],
       wireObservedServedIdParams: [],

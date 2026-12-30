@@ -69,7 +69,7 @@ export function operationKeyOf(f: KisFact, snapshotOpId: string | null): LeadOpe
   const opId = protocolOpIdOf(decodedRequestOf(f).opId) || snapshotOpId
   const known = keys.get(opId)
   if (known !== undefined) return known
-  const key = canonicalLeadOperationKey(f.method, f.path, opId)
+  const key = canonicalLeadOperationKey(f.method, pathAndQueryOf(f), opId)
   keys.set(opId, key)
   return key
 }

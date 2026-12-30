@@ -21,6 +21,7 @@ import {
 } from './operation-identity.ts'
 import {
   surfaceOutcomeOf,
+  type DeclaredParamSlot,
   type MountObservation,
   type MountRecordResult,
   type ObservedMountFact,
@@ -49,6 +50,8 @@ interface OperationEntry {
   /** One row per `proofSlot`. */
   readonly proofs: Map<string, SurfaceProof>
   readonly undeclared2xxActions: Set<string>
+  /** One slot per location and name. */
+  readonly paramSlots: Map<string, DeclaredParamSlot>
   liveExemplar: string | null
 }
 
@@ -95,6 +98,7 @@ const answerSlot = (a: SurfaceAnswer): string =>
     a.persona,
     a.status,
     a.locationTemplate,
+    a.locationCarriesValue === true,
     a.wireObservedServedIdParams,
     a.attestedOwners.toSorted(),
   ])
@@ -124,6 +128,7 @@ const recordOf = (e: OperationEntry): SurfaceOperationRecord => ({
   answers: [...e.answers.values()],
   proofs: [...e.proofs.values()],
   undeclared2xxActions: [...e.undeclared2xxActions],
+  paramSlots: [...e.paramSlots.values()],
   liveExemplar: e.liveExemplar,
 })
 
@@ -163,6 +168,12 @@ export class RunSurfaceLedger {
     if (result.kind === 'rejected') return this.reject(result.reason)
     this.entryOf(result.identity).sources.add(discovery.source)
     return { kind: 'recorded', key: result.identity.key }
+  }
+
+  /** The request parameters a spec declares on an operation already recorded. */
+  recordParamSlots(key: ScopedOperationKey, slots: readonly DeclaredParamSlot[]): void {
+    const held = this.operations.get(key)?.paramSlots
+    for (const { name, location } of slots) held?.set(`${location}:${name}`, { name, location })
   }
 
   /** The anchored source file spells the words of this `source_attested` route. */
@@ -328,6 +339,7 @@ export class RunSurfaceLedger {
       answers: new Map(),
       proofs: new Map(),
       undeclared2xxActions: new Set(),
+      paramSlots: new Map(),
       liveExemplar: null,
     }
     this.operations.set(identity.key, entry)

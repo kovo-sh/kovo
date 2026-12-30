@@ -175,14 +175,15 @@ describe('reviewer contract', () => {
   // in `system` alone, the explicitly open branch that impact, data scope and open reads honor, and the sibling filter the
   // actor can clear, which restricts nobody, and the stored script the host saw run in another user's browser, which
   // all three texts now name with its own basis, and, in `system` alone, the write sent without credentials that changed
-  // what a signed-in persona reads, and, in the claim check alone, the policy rules it could not settle without the
-  // repository, which left it, and, in the tool, the bases another premise alone offers, which left it), not
+  // what a signed-in persona reads, the read sent without credentials of a record refused elsewhere, and an actor's own
+  // sign-in answer, and, in the claim check alone, the policy rules it could not settle without the repository, which
+  // left it, and, in the tool, the bases another premise alone offers, which left it), not
   // re-measured on held-out decoys. The inherited and unfiltered-option checks are now
   // only in the claim check: a replay measured their `system` paragraph costing recall, so it was deleted.
   test('the access_control texts are pinned byte for byte', () => {
     const sha = (text: string) => createHash('sha256').update(text).digest('hex')
     assert.deepEqual(TEXTS.map(sha), [
-      'badcd754b3e03420969171c5ab25d6050ed412d4492b144bbbb3fd4e7becfed5',
+      '3ac4b66544d0cf86b469bac50bb2ce52213f50eca788a5e66afb6d3fcb9aa2a9',
       'a8c6de3fe3fbe79422dec9cc73ee2fa97d24b5638ae14a39d4125ce4a63d5c1e',
       'b9b9408a5eab4a9a0277c59235cb475d9368379fffe6273121340f721400d9b2',
     ])

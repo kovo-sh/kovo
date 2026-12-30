@@ -120,6 +120,8 @@ import { registerLabVendorRoutes, vendorRoutesRequest } from './lab-vendor-route
 import {
   labIssuerHosts, planLabIdp, probeLabIdp, signInReports, signInRoutes, signInWarnings,
 } from './lab-idp.mjs'
+import { checkFirebaseLab, firebaseReports, withFirebaseFiles, withFirebaseRoutes, withLabFirebase } from './lab-firebase.mjs'
+import { probeLabFirebase } from './lab-firebase-checks.mjs'
 import {
   pullSupabaseImages, supabaseProbe, supabaseReports, withLabSupabase,
   supabaseGateway, withSupabaseCallback,
@@ -264,7 +266,7 @@ async function bootLab(ctx, input, secrets, egress) {
   if (source.kind === 'blocked') return notCopied(source)
   clearCopyDue(input.home, files.project)
   const labRoot = source.path
-  const { repoDir, composePath, shown, project, git, signInFile, supabase, prepared, vendors, clerk, clerked } = files
+  const { repoDir, composePath, shown, project, git, signInFile, supabase, firebase, prepared, vendors, clerk, clerked } = files
   const envFiles = LAB_ENV_FILES.map(file => file.split('/')).filter(segments => {
     const file = join(repoDir, ...segments)
     return existsSync(file) && statSync(file).isFile()
@@ -294,6 +296,8 @@ async function bootLab(ctx, input, secrets, egress) {
   const { model } = read
   const policy = validateLabCompose(model, { root: labRoot, hostRoot: repoDir, project, text, shown })
   if (policy.kind === 'refused') return refuse(failed('validate', 'compose_file', policy.services, policy.hint))
+  const strict = checkFirebaseLab(firebase, model)
+  if (strict.kind === 'refused') return refuse(failed('validate', 'compose_file', strict.services, strict.hint))
   const folder = engineJoin(labRoot, shown.split('/').slice(0, -1))
   const held = holdLabModel(engine, input.home, bound, { folder, model, envTexts: file.envTexts })
   const { lab } = held
@@ -339,7 +343,7 @@ async function bootLab(ctx, input, secrets, egress) {
   const names = labImageNames(model, project)
   const toDownload = await missingServiceImages(engine, model, names)
   const downloads = toDownload.length > 0 ? 1 : 0
-  const checks = (emulate.probes.length > 0 ? 1 : 0) + (signInFile.kind === 'on' ? 1 : 0)
+  const checks = [emulate.probes.length > 0, signInFile.kind === 'on', firebase.kind === 'on'].filter(Boolean).length
   const total = builds.length + pulls + downloads + 5 + checks + (supabase.kind === 'on' ? 2 : 0)
   let step = 1
   const stage = label => {
@@ -348,7 +352,7 @@ async function bootLab(ctx, input, secrets, egress) {
     return progress
   }
   // A faked vendor's hosts route to its sidecar, never out: settle them first, then the hosts the lab may reach.
-  const idpRoutes = signInRoutes(signInFile)
+  const idpRoutes = withFirebaseRoutes(firebase, signInRoutes(signInFile))
   const fakedHosts = [...(await fakedVendorHosts(repoDir, vendors)), ...idpRoutes]
   const faked = new Set(fakedHosts.map(f => f.host))
   const externalServices = clerked.externalServices.filter(s => !faked.has(s.host))
@@ -385,12 +389,14 @@ async function bootLab(ctx, input, secrets, egress) {
   const extPlace = await prepareLabExt(engine, project)
   if (extPlace.kind === 'failed') return failed('start', 'kovo', [], extPlace.reason)
   const routes = [...(await fakeVendorRoutes(repoDir, vendors, emulate.probes)), ...idpRoutes]
-  const transparent = planTransparentMode(input.home, project, routes, ctx.now())
+  const appHosts = Object.keys(model.services).map(service => labAlias(project, service))
+  const leading = planTransparentMode(input.home, project, routes, ctx.now())
+  const transparent = withFirebaseFiles(leading, firebase, { appHosts, signIn: signInFile })
   const own = { origin: targets[0].origin, inRepo: path => engineJoin(labRoot, path.split('/')) }
   const named = withLabNames(aliasesOverride(targets), model, s => labAlias(project, s))
   const standIns = withStandInData(withSeedHash(withLabImages(named, model, names), repoDir, sidecars), model, sidecars)
   const full = withLabSupabase(standIns, model, supabase, own)
-  const aliases = withLabExt(full.aliases, full.model, extPlace.place, idp)
+  const aliases = withLabFirebase(withLabExt(full.aliases, full.model, extPlace.place, idp), model, firebase, transparent)
   const recorded = egressOverride(aliases, full.model, externalServices, plan.subnets.lab, transparent)
   const place = { root: labRoot, hostRoot: repoDir, platform: process.platform, copied: source.kind !== 'host' }
   const mounted = await mountAppPaths(engine, held, {
@@ -592,6 +598,13 @@ async function bootLab(ctx, input, secrets, egress) {
     if (proof.kind === 'failed') return failed('health', proof.fixBy, [], redactText(proof.hint) + (await stopAccepting(proof.checks)))
   }
 
+  if (firebase.kind === 'on') {
+    stage("checking that the lab's Firebase sign-in service refuses forged credentials")
+    const proof = await probeLabFirebase(ctx, engine, { project, deadline })
+    egress.credentialChecks.push(...proof.checks)
+    if (proof.kind === 'failed') return failed('health', 'kovo', [], redactText(proof.hint) + (await stopAccepting(proof.checks)))
+  }
+
   stage('registering the lab with Kovo')
   const registered = await registerLabProject(input.rpc, knownId, origin, basename(repoDir), supabaseGateway(repoDir, supabase))
   if (registered.kind === 'failed') return failed('register', 'kovo', [], registered.reason)
@@ -642,7 +655,7 @@ async function bootLab(ctx, input, secrets, egress) {
     kind: 'ready', origin, projectId: registered.projectId, services, externalServices, warnings, blockedHosts: [],
     baseImageRegistries: [], credentialChecks: [],
     vendors: [
-      ...clerked.vendors, LAB_MAIL_REPORT, ...signInReports(signInFile), ...supabaseReports(supabase),
+      ...clerked.vendors, LAB_MAIL_REPORT, ...signInReports(signInFile), ...supabaseReports(supabase), ...firebaseReports(firebase),
       ...notCoveredReports(prepared.notCovered),
     ],
     database,

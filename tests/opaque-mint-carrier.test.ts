@@ -204,7 +204,7 @@ test('a cut binary body is no carrier, at compile time', () => {
 test('lead selection: only the counterparty bytes make a rejected read a control gap', () => {
   const classOf = (round?: Round) => {
     const s = roundOf(round)
-    return selectionClassOf(s, probeIn(s), 'flash_suppliable')
+    return selectionClassOf(s, probeIn(s), 'flash_suppliable', 'missing_anon')
   }
   assert.equal(classOf(), 'control_gap')
   assert.equal(classOf({ probe: servedBytes(archiveWith('own rows')) }), 'flash_suppliable')

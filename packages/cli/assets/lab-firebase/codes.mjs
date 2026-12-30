@@ -28,7 +28,7 @@ export function checkContinueUrl(address, allowed) {
  *   now: () => number, log: (line: string) => void }} lab
  */
 export function createCodes({ settings, keys, store, now, log }) {
-  const { smtp, project } = settings
+  const { smtp, project, authDomain } = settings
 
   /** @param {CodeType} type @param {string} oobCode @param {string | undefined} continueUrl */
   function linkOf(type, oobCode, continueUrl) {
@@ -39,7 +39,7 @@ export function createCodes({ settings, keys, store, now, log }) {
       ...(continueUrl === undefined ? {} : { continueUrl }),
       lang: 'en',
     })
-    return `https://${project}.firebaseapp.com/__/auth/action?${query}`
+    return `https://${authDomain}/__/auth/action?${query}`
   }
 
   /** @param {CodeType} type @param {string} email @param {string} link */

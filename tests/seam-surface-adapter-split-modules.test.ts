@@ -117,6 +117,11 @@ describe('surface readings', () => {
     )
     assert.deepEqual(tally.openWork, {
       untriedWritesCount: 0,
+      unsentMutatingCount: 1,
+      unsettledWritesCount: 0,
+      unprovedReadsCount: 1,
+      unprovedRedirectsCount: 0,
+      unplacedGraphqlCount: 0,
       unreadSiblingsTotal: 2,
       unreadSiblingDirCount: 1,
       unreadDirsCount: 1,

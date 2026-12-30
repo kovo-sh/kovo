@@ -67,6 +67,7 @@ import {
 import {
   rootFooterFactsOf,
   rootFrontierOf,
+  surfaceGapDigestOf,
   type RootFrontier,
   type RootSurface,
   type RootSurfaceHost,
@@ -146,6 +147,8 @@ export type { OracleClassSplit } from './root-finish-telemetry.ts'
 /** One batch of worker events as the Root is pushed it: with what is left to try, named, as of the push. */
 export interface RootEventPush extends PendingWorkerEventBatch {
   readonly frontier: RootFrontier
+  /** `surfaceGapDigestOf` (`null`: a worker still runs, or nothing is open). */
+  readonly gapDigest: string | null
 }
 
 /** The pool's events as the Root's session reads them. */
@@ -283,11 +286,14 @@ export class RootOrchestrator {
 
   /** Bind the events of the run's worker pool, before the Root's session starts. */
   bindWorkerEvents(events: RootWorkerEventsPort): void {
-    const { host } = this.o
+    const { board, host } = this.o
     this.events = {
       peekEvents: () => {
         const batch = events.peekEvents()
-        return batch === null ? null : { ...batch, frontier: rootFrontierOf(host.surfaceTally()) }
+        if (batch === null) return null
+        const tally = host.surfaceTally()
+        const gapDigest = surfaceGapDigestOf(batch, tally, board.leads.openRows().length)
+        return { ...batch, frontier: rootFrontierOf(tally), gapDigest }
       },
       ackEvents: batchId => events.ackEvents(batchId),
       parkUntilEvent: signal => events.parkUntilEvent(signal),

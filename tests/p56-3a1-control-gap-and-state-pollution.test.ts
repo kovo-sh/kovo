@@ -131,9 +131,13 @@ const DELTA: Round = {
 
 const probeOf = (s: KernelInputSnapshotV1): KisFact =>
   s.facts.find(f => f.exchangeId === s.claims.probe)!
-const classOf = (round: Round, cls: LeadRejectClass): LeadRejectClass => {
+const classOf = (
+  round: Round,
+  cls: LeadRejectClass,
+  code = 'missing_witness_role',
+): LeadRejectClass => {
   const s = roundOf(round)
-  return selectionClassOf(s, probeOf(s), cls)
+  return selectionClassOf(s, probeOf(s), cls, code)
 }
 
 describe('1. the class a rejected attempt is selected under', () => {
@@ -152,10 +156,18 @@ describe('1. the class a rejected attempt is selected under', () => {
 
     test(`CLEAN: a refuted, tainted or already admitted ${kind} keeps its class`, () => {
       for (const cls of [
-        ...['refuted', 'integrity', 'premise_gap', 'unseedable_custody'],
+        ...['premise_gap', 'unseedable_custody'],
         ...['safety_blocked_destructive', 'taxonomy_unclassified', 'structural_block'],
       ] as LeadRejectClass[])
         assert.equal(classOf(round, cls), cls)
+      for (const [cls, code] of [
+        ['refuted', 'attacker_already_entitled'],
+        ['refuted', 'actor_role_not_below_required'],
+        ['integrity', 'canary_provenance_tainted'],
+      ] as const) {
+        assert.equal(classifyKernelRejectCode(code), cls)
+        assert.equal(classOf(round, cls, code), cls, code)
+      }
     })
 
     test(`CLEAN: a ${kind} says nothing about a claim off the state plane`, () => {

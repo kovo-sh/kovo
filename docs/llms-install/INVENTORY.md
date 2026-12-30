@@ -246,9 +246,9 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - EX-45 [ref:external-services] Read the email the lab's app sent. «run `kovo lab mail --json`» «`--latest` for only the newest message with its text»
 - EX-46 [ref:external-services] Services get no proxy; the fakes' credential checks are in the boot data. «Services get no proxy settings» «`data.credentialChecks`»
 - EX-47 [ref:external-services] Mail through Resend uses the `resend` fake: one minted key, no other setting, read with `kovo lab mail`. «RESEND_API_KEY: ${KOVO_RESEND_API_KEY}» «Each email it accepts goes to the lab's mail catcher»
-- EX-49 [ref:external-services] Firebase: Google's emulators in a container, offline, with the app's own rules and the right database name. «**Use a project id that starts with `demo-`**» «**Make every emulator listen on `0.0.0.0`**» «**Load the app's own rules files**» «A database of any other name has no rules at all»
+- EX-49 [ref:external-services] Firebase's databases, Storage and Functions: Google's emulators in a container, without `auth`, offline, with the app's own rules and the right database name. «**Use a project id that starts with `demo-`**» «**Make every emulator listen on `0.0.0.0`**» «**Load the app's own rules files**» «A database of any other name has no rules at all»
 - EX-50 [ref:external-services] Firebase emulators: a health check each, and data saved regularly. «**Give each emulator a health check**» «a computer restart ends the emulators before they save»
-- EX-51 [ref:external-services] What does not work with Firebase yet: signing in, so no token accounts and no signed-in scan. «Kovo cannot sign in to a Firebase app.» «accepts tokens that nobody issued» «do not scan the app signed in»
+- EX-51 [ref:external-services] What does not work with Firebase yet: Kovo's own browser signing in, so no token accounts and no signed-in scan. «Kovo's own browser cannot sign in to a Firebase app.» «accepts tokens that nobody issued» «do not scan the app signed in through Firebase»
 - EX-52 [ref:external-services] A second address of the app: the boot adds what the lab file names, `kovo lab address` any other container. «kovo lab address http://auth:9000 --json» «Kovo takes only the lab's own containers»
 - EX-54 [ref:external-services] A vendor API that nobody fakes: a small server of your own, when the app has an address setting. «For a vendor API that nobody fakes, you can write a small server yourself»
 - EX-55 [ref:own-stand-ins] When a stand-in is worth it, and when to leave the service off. «**Write one** when the app stores or shows data of that service per user or per team» «**Leave the service off**» «Never change app code for it.»
@@ -286,7 +286,24 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - SB-19 [ref:supabase] A database made from SQL files instead of the migrations, and the newer migrations. «name it in `schemaFiles`» «set `migrationsAfter` to the last version the file holds»
 - SB-20 [ref:supabase] The app's own Auth mails. «If `config.toml` sets `auth.email.template.<name>`, copy it» «After you edit a template, boot the lab again.»
 
-Images Kovo pins for it (`SUPABASE_IMAGES` in `packages/cli/src/lab-supabase.mjs`; the versions the Supabase CLI pinned on
+## Firebase sign-in (reference)
+
+- FB-01 [core] When the app signs people in with Firebase, read the Firebase page. «When the app signs people in with Firebase, also read `kovo guide firebase`»
+- FB-02 [ref:external-services] The vendor page leads to the Firebase page, and leaves the `auth` emulator out. «Turn it on as `kovo guide firebase` says»
+- FB-03 [ref:firebase] The app stays as it is; no service of its own, never the real project. «it goes on calling Google's addresses» «never point the lab at the user's real Firebase project»
+- FB-04 [ref:firebase] Kovo's browser cannot sign in there yet: another way for the test accounts, or say so. «**Kovo's own browser cannot sign in there yet.**» «the scan covers only what a visitor without an account reaches»
+- FB-05 [ref:firebase] Copy the app's three public values; never the user's service account key. «the service takes exactly this web key» «**Never copy the user's service account key**»
+- FB-06 [ref:firebase] The sign-in methods the lab has; Google not yet. «`google` is refused for now»
+- FB-07 [ref:firebase] Accounts are made at the first start only. «`accounts` are made at the lab's first start» «After a change to `accounts`, run `kovo lab down --json`»
+- FB-08 [ref:firebase] The app's server finds the lab's service account key at one path. «GOOGLE_APPLICATION_CREDENTIALS: /etc/kovo-firebase/service-account.json»
+- FB-09 [ref:firebase] Never the emulator's variable. «**Never set `FIREBASE_AUTH_EMULATOR_HOST`.**» «Kovo refuses to boot such a lab.»
+- FB-10 [ref:firebase] Older `firebase-admin`: what fails, and that the app is not changed for it. «Use `firebase-admin` 14 or newer» «tell the user what stays untested»
+- FB-11 [ref:firebase] Mail goes to the catcher, and its links open in the lab. «Its links open in the lab» «set it to the lab's address of the app»
+- FB-12 [ref:firebase] What the lab does not have, and the emulators for the databases. «**Firestore, the Realtime Database, Storage and Functions are not part of it.**»
+- FB-13 [ref:firebase] The checks at every boot. «One that is accepted, or one unclear answer, fails the boot.»
+- FB-14 [ref:lab-file] The reserved names. «a service or alias named `kovo-firebase` and a volume named `kovo-firebase-data`»
+
+Images Kovo pins for Supabase (`SUPABASE_IMAGES` in `packages/cli/src/lab-supabase.mjs`; the versions the Supabase CLI pinned on
 2026-12-07): `supabase/postgres` 17.12.0.006 and 15.20.0.006, `supabase/gotrue` v2.199.0, `supabase/storage-api` v1.104.6, `postgrest/postgrest` v16.7,
 `kong` 2.8.1.
 

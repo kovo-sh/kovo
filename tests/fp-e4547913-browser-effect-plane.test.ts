@@ -121,7 +121,10 @@ describe('clean twin: a same-site effect is no cross-site browser effect', () =>
 
     test(`${oracle}: the delta does not select the rejected attempt as a control gap`, () => {
       const { snapshot, probe } = sameSiteWrite(oracle, 'owner-b')
-      assert.equal(selectionClassOf(snapshot, probe, 'flash_suppliable'), 'flash_suppliable')
+      assert.equal(
+        selectionClassOf(snapshot, probe, 'flash_suppliable', 'missing_anon'),
+        'flash_suppliable',
+      )
     })
 
     test(`${oracle}: a same-site served read never promotes to Tier 2`, () => {
@@ -151,6 +154,9 @@ test('TP twin: a cross-tenant write its owner reads back still promotes to Tier 
     const s = thinWireEffectOf(snapshot, WIRE_ONLY)
     assert.ok(s.kind === 'live_effect' && s.effect.kind === 'state_delta', oracle)
     assert.deepEqual(s.effect.changed, ['.theme'])
-    assert.equal(selectionClassOf(snapshot, probe, 'flash_suppliable'), 'control_gap')
+    assert.equal(
+      selectionClassOf(snapshot, probe, 'flash_suppliable', 'missing_anon'),
+      'control_gap',
+    )
   }
 })
