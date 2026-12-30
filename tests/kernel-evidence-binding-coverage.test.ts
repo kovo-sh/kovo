@@ -543,9 +543,7 @@ function analyzeCoverage(
     layer,
     sites: sorted,
     bound: new Set(sorted.filter(id => reaches(id, new Set()))),
-    oracleFilesWithoutImport: files
-      .filter(f => isOracleEntry(f) && !unitImportsBinding(f))
-      .sort(),
+    oracleFilesWithoutImport: files.filter(f => isOracleEntry(f) && !unitImportsBinding(f)).sort(),
     selections,
     unboundSelections: [...new Set(selections.filter(x => !x.bound).map(x => x.fn))].sort(),
   }
@@ -809,10 +807,7 @@ describe('kernel evidence-binding coverage guard (@kernel)', () => {
       // Helper leaves carry no import of their own and are never listed.
       [`${ORACLE_DIR}split-bound/types.ts`, leafBody],
       // Entry and every leaf omit the module.
-      [
-        `${ORACLE_DIR}split-unbound.ts`,
-        entry("import { check } from './split-unbound/planes.ts'"),
-      ],
+      [`${ORACLE_DIR}split-unbound.ts`, entry("import { check } from './split-unbound/planes.ts'")],
       [`${ORACLE_DIR}split-unbound/planes.ts`, leafBody],
       // A binding leaf credits only an entry that imports a value from it.
       [`${ORACLE_DIR}split-no-edge.ts`, 'export const run = r => r.ok\n'],
