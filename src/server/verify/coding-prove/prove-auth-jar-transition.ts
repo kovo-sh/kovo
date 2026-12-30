@@ -54,6 +54,7 @@ import { refuseRedirectResponse } from './prove-fetch-init.ts'
 import { forkFreshStateOf } from './prove-fork-universe.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { dispatchPreparedExchange, prepareJarExchange } from './prove-host-dispatch.ts'
+import { sealedRoundFactOf } from './prove-handshake-ledger.ts'
 import { roundHostOrder } from './prove-host-order.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
 import type { PreparedExchange } from './prove-prepared-exchange.ts'
@@ -580,7 +581,7 @@ export function sealAuthJarTransition(
       )
     }
     if (ceremonyDone < span.sent) continue
-    const priorWire = factLog?.getExchange(ex.exchangeId)?.wireAuthCustody
+    const priorWire = factLog && sealedRoundFactOf(ex, factLog)?.wireAuthCustody
     if (!priorWire) {
       return unattested(
         'wire_auth_custody_unprojected',
@@ -641,4 +642,48 @@ export function sealAuthJarTransition(
       transitionedCookies: Object.freeze([firstCookie, ...otherCookies] as const),
     }),
   }
+}
+
+/** One login exchange sealed between the jar reads right before and right after it. */
+export type JarLoginSeal =
+  | {
+      readonly kind: 'attested'
+      readonly fact: AuthCredentialTransitionFact
+      readonly before: RecordedProveExchange
+      readonly after: RecordedProveExchange
+    }
+  /** Both reads ran, but the login issued no credential (a refused login). */
+  | {
+      readonly kind: 'nothing_minted'
+      readonly after: RecordedProveExchange
+      readonly detail: string
+    }
+  | Extract<AuthJarTransitionSeal, { kind: 'unattested' }>
+
+/**
+ * {@link sealAuthJarTransition} of a single login exchange: its jar's own ledger names the request sent right before it
+ * (`before`) and right after it (`after`), so a script binds the login alone. A login on no jar, or without both
+ * neighbours, is unattested.
+ */
+export function sealJarLogin(
+  core: ProveHostCore,
+  state: RoundState,
+  login: RecordedProveExchange,
+): JarLoginSeal {
+  const ids = ROUND_AUTH_JARS.get(state)?.byExchangeId.get(login.exchangeId)?.exchangeIds
+  if (ids === undefined)
+    return unattested('arms_not_on_same_jar', `login ${login.exchangeId} ran on no kovo.jar()`)
+  const at = ids.indexOf(login.exchangeId)
+  const hopAt = (i: number) => state.exchanges.find(ex => ex.exchangeId === ids[i])
+  const [before, after] = [hopAt(at - 1), hopAt(at + 1)]
+  if (before === undefined || after === undefined)
+    return unattested(
+      'arms_not_on_same_jar',
+      `login ${login.exchangeId} needs one read right before it and one right after it on its own kovo.jar()`,
+    )
+  const sealed = sealAuthJarTransition(core, state, { before, ceremony: [login], after })
+  if (sealed.kind === 'attested') return { ...sealed, before, after }
+  return sealed.reason === 'probe_minted_no_credential'
+    ? { kind: 'nothing_minted', after, detail: sealed.detail }
+    : sealed
 }

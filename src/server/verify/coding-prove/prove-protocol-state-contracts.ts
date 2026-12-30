@@ -95,7 +95,7 @@ const STEP_UP_IN_SESSION_EFFECTS = [
 ] as const
 
 /**
- * Every `step_up_bypass` `effect` param the settlement recognises (`credential_rotation` only to refuse it by name), in the settlement's switch order (`prove-protocol-step-up-settlement.ts`
+ * Every `step_up_bypass` `effect` param the settlement shapes, in its switch order (`prove-protocol-step-up-settlement.ts`
  * checks it `satisfies` the kernel effect union, so a kernel effect rename is a compile error here).
  */
 export const STEP_UP_EFFECT_VALUES = [
@@ -104,10 +104,10 @@ export const STEP_UP_EFFECT_VALUES = [
   'credential_rotation',
 ] as const
 
-/** The settleable `effect` values as the usage hint names them, and what each readback may send. */
+/** The `effect` values as the usage hint names them, and what each readback may send. */
 const STEP_UP_EFFECT_USAGE =
-  `params.effect in_session: ${STEP_UP_IN_SESSION_EFFECTS.join(' | ')}; login stage: session_elevation ` +
-  '(credential_rotation is not settleable). beforeRead and afterRead send 1 read request each: fetch form / CSRF ' +
+  `params.effect in_session: ${STEP_UP_IN_SESSION_EFFECTS.join(' | ')}; login stage: session_elevation; ` +
+  'password change: credential_rotation. beforeRead and afterRead send 1 read request each: fetch form / CSRF ' +
   'tokens in kovo.setup'
 
 export const CROSS_OP_FACTOR_GUARD_GAP =
