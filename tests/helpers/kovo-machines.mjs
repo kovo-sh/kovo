@@ -273,6 +273,10 @@ function mac(t) {
     return (cmd, args) => {
       if (cmd === 'sw_vers') return ok('15.1\n')
       if (cmd === 'sysctl') return ok('1\n')
+      if (cmd === 'ps')
+        return ok(
+          `ps\n${world.on ? 'limactl hostagent --pidfile /_lima/colima-kovo/ha.pid\n' : ''}`,
+        )
       const at = args.indexOf(p.docker)
       if (at >= 0) {
         if (args.includes('buildx')) return ok('v1\n')

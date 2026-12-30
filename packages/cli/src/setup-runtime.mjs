@@ -14,7 +14,7 @@ import { engineThatAnswers } from './runtime/linux.mjs'
 import { haltEngine } from './runtime/linux-engine.mjs'
 import { probeKvm, recordKvmGroupAsk } from './runtime/linux-kvm.mjs'
 import {
-  endWslKeeper, lastDocker, linuxVmStatus, machineStandsStill, otherDockers, ownSandboxHere, runtimeCommandContext, stopMachine,
+  endWslKeeper, lastDocker, linuxVmStatus, machineProvenOff, otherDockers, ownSandboxHere, runtimeCommandContext, stopMachine,
 } from './runtime/index.mjs'
 import { machineHere } from './runtime/own-machine.mjs'
 import { isKovos, stopLabs } from './sandbox-folders.mjs'
@@ -23,12 +23,13 @@ import { uncheckedWarning } from './scan-worker.mjs'
 import { RUNTIME_JOB, START_JOB } from './setup-job-poll.mjs'
 import { dropRuntimeReady, installRuntimeJob, stepJobStatus } from './setup-jobs.mjs'
 import { completed, failed, remediation, runtimeOutcome, STEP_COMMAND_RESUME } from './setup-recovery.mjs'
+import { redactText } from './fix-prompt.mjs'
 import { cannotScan } from './container-limits.mjs'
 import {
   initialSetupState, isPassed, linuxEngine, recordedSandbox, saveSetupState, selectedLinuxEngine, selectRuntime,
 } from './setup-state.mjs'
 import { recordStartedStack } from './stack-fingerprint.mjs'
-import { ManagedEngineError, OtherKovoError, downStack, resolveStackConfig, runStackDocker, stackPaths } from './stack.mjs'
+import { OtherKovoError, downStack, resolveStackConfig, runStackDocker, stackPaths } from './stack.mjs'
 import { isStackContainer, readEngine } from './stack-owner.mjs'
 import { assertNever, CliError, isQuestion } from './util.mjs'
 
@@ -309,7 +310,8 @@ export function withNote(emit, note) {
 /**
  * Stop the sandbox Kovo is leaving: its machine (its stack stops with it), or the native stack (frees the dashboard port)
  * and then Kovo's own rootless Docker daemon. Installed files stay, so switching back is quick. On a Mac and on Windows the machine
- * stays on while something runs in it that is not Kovo's, as with `kovo down`.
+ * stays on while something runs in it that is not Kovo's, as with `kovo down`. It stops only when it is proven to be off, or when Docker in
+ * it lists only Kovo's containers. When Kovo does not know, nothing stops, and this throws.
  * @param {object} ctx @param {string} home @param {'vm' | 'native'} engine @returns {Promise<SandboxStop>}
  */
 async function stopSandbox(ctx, home, engine) {
@@ -318,7 +320,7 @@ async function stopSandbox(ctx, home, engine) {
   if (engine === 'vm') {
     const there = { ...ctx }
     // Nothing of the user's runs in a machine that is off. The look at the labs can start it, and then it goes off again.
-    const mayBeInUse = ctx.platform !== 'linux' && !(await machineStandsStill(ctx, home))
+    const mayBeInUse = ctx.platform !== 'linux' && !(await machineProvenOff(ctx))
     const stop = async () => {
       const why = mayBeInUse ? await stopBesideUsersOwn(there, home) : null
       if (why !== null) {
@@ -345,25 +347,45 @@ async function stopSandbox(ctx, home, engine) {
 }
 
 /**
- * Where something that is not Kovo's runs in Kovo's machine, stop only the labs and Kovo there.
- * @param {object} ctx @param {string} home @returns {Promise<string | null>} why the machine stays on; null: nothing stopped yet, and
- *   the machine may
+ * Where something that is not Kovo's runs in Kovo's machine, stop only the labs and Kovo there. Throws, and the machine stays on, when
+ * Kovo does not know what runs there, or cannot stop them.
+ * @param {object} ctx @param {string} home @returns {Promise<string | null>} why the machine stays on; null: nothing stopped yet, and all
+ *   that runs in the machine is Kovo's
  */
 async function stopBesideUsersOwn(ctx, home) {
   const config = resolveStackConfig(ctx, home)
-  let why
-  try {
-    why = await usersOwnInMachine(ctx, config, isKovos(config))
-  } catch (error) {
-    // Its Docker does not start, so it runs nothing.
-    if (error instanceof ManagedEngineError) return null
-    throw error
+  const found = await usersOwnInMachine(ctx, config, isKovos(config))
+  switch (found.kind) {
+    case 'only_kovos':
+      return null
+    case 'unknown':
+      throw machineStaysOn(ctx, `Kovo does not know whether something that is not Kovo's runs in it, because ${found.why}`)
+    case 'users': {
+      const labRuns = await stopLabs(ctx, config)
+      if (labRuns !== null) throw machineStaysOn(ctx, labRuns)
+      try {
+        if (existsSync(stackPaths(home).compose)) await stopStack(ctx, home)
+      } catch (error) {
+        if (isQuestion(error)) throw error
+        const reason = redactText(error instanceof Error ? error.message : String(error)).replace(/\.$/, '')
+        throw machineStaysOn(ctx, `${found.why}, and Kovo could not stop itself there (${reason})`)
+      }
+      return found.why
+    }
+    default:
+      return assertNever(found, 'content of the machine')
   }
-  if (why === null) return null
-  const labRuns = await stopLabs(ctx, config)
-  if (labRuns !== null) throw new CliError(`Kovo did not leave ${machineHere(ctx)}: ${labRuns}.`)
-  if (existsSync(stackPaths(home).compose)) await stopStack(ctx, home)
-  return why
+}
+
+/** @param {object} ctx @param {string} why a clause without its period */
+function machineStaysOn(ctx, why) {
+  const machine = machineHere(ctx)
+  const command = 'kovo setup --json'
+  return new CliError(`Kovo did not leave ${machine}, which stays on, and nothing was reset: ${why}.`, {
+    hint: `Run \`${command}\` to repair it, then run the same command again. If that does not help, restart this computer, which ends ` +
+      `${machine} and everything in it, and run the same command again.`,
+    remediation: [{ code: 'sandbox_not_ready', message: `Repair ${machine}`, command }],
+  })
 }
 
 /** @param {object} ctx @param {string} home */
