@@ -144,9 +144,7 @@ function settledOf(facts: readonly KisFact[], over: Partial<KernelInputSnapshotV
   if (settled.kind === 'refused') return settled.reason
   if (settled.kind === 'source_only') return settled.witness.kind
   const { effect } = settled
-  return effect.kind === 'state_delta'
-    ? `${effect.plane}:${effect.changed.join(',')}`
-    : effect.kind
+  return effect.kind === 'state_delta' ? `${effect.plane}:${effect.changed.join(',')}` : effect.kind
 }
 
 describe("2. a counterparty's record that stood still until the write", () => {
