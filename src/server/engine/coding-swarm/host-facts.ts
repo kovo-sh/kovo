@@ -48,7 +48,7 @@ export type RootFooterKey =
 
 /** One-line meaning of every Root footer segment (the static legend; 1:1 with {@link RootFooterKey}, render order). */
 const ROOT_PROGRESS_LEGEND: Readonly<Record<RootFooterKey, string>> = {
-  left: '$<usd> (<pct>% of the budget) you and your workers may still spend / <sec>s left',
+  left: '$<usd> (<pct>%) / <sec>s you and your workers may still use (% of the whole budget)',
   active_children: 'running sub-workers',
   open_leads:
     'unclaimed, unsettled leads (untagged: names no oracle); served_2xx: those with a verified --at whose route ' +
