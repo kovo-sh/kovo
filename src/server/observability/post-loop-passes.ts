@@ -14,6 +14,8 @@ import {
   type ReviewersReady,
   type ReviewResult,
 } from './post-loop-review.ts'
+import { END_ENDED_EVENT, endEndedSchema } from './loop-end.ts'
+import { reviewPartsIn, reviewSteps, type ReviewStep } from './post-loop-review-steps.ts'
 import type { FactCheck, LeadOrigin, TranscriptRow } from './post-loop-verdict-records.ts'
 import { NOT_RECORDED, type NotRecorded, type RunTimelineEvent } from './step-record.ts'
 
@@ -83,6 +85,8 @@ export interface PostLoopPass {
   readonly reviewers: ReviewersReady | null
   readonly review: StepState
   readonly leads: readonly LeadReviewRow[]
+  /** What each review spent its time on, by `reviewId`; none for a review whose turns were not recorded. */
+  readonly reviewSteps: Readonly<Record<string, readonly ReviewStep[]>>
 }
 
 const NOT_REACHED = { kind: 'not_reached' } as const
@@ -186,18 +190,20 @@ export function findPassStep(
 }
 
 /** Every packet one planned review was argued under: its own, and the one it was reopened under. */
-const packetsOfReview = (bodies: Bodies, packetSha256: string): ReadonlySet<string> =>
+const packetsOfReview = (
+  reopenings: readonly BodyOf<'review_reopened'>[],
+  packetSha256: string,
+): ReadonlySet<string> =>
   new Set([
     packetSha256,
-    ...allOf(bodies, 'review_reopened').flatMap(body =>
-      body.reopens === packetSha256 ? [body.packetSha256] : [],
-    ),
+    ...reopenings.flatMap(body => (body.reopens === packetSha256 ? [body.packetSha256] : [])),
   ])
 
 /** `live`: this close is still under way, so a review without an end is running. */
 export function leadRows(attemptId: string, bodies: Bodies, live: boolean): LeadReviewRow[] {
   const settled = new Map(allOf(bodies, 'review_settled').map(body => [body.packetSha256, body]))
   const opened = new Map(allOf(bodies, 'review_opened').map(body => [body.packetSha256, body]))
+  const reopenings = allOf(bodies, 'review_reopened')
   const turns = Map.groupBy(allOf(bodies, 'review_turn'), turn => turn.packetSha256)
   const origins = new Map(
     lastOf(bodies, 'lead_origins')?.leads.map(({ leadId, ...origin }) => [leadId, origin]),
@@ -218,7 +224,7 @@ export function leadRows(attemptId: string, bodies: Bodies, live: boolean): Lead
       advisoryFlaw: advisoryFlawOf(result.kind),
       ...(end?.timing.kind === 'ran' ? timesOf(end.timing) : { startedAt, durationMs: null }),
       factCheck: end?.factCheck ?? null,
-      turns: [...packetsOfReview(bodies, packetSha256)].flatMap(packet =>
+      turns: [...packetsOfReview(reopenings, packetSha256)].flatMap(packet =>
         (turns.get(packet) ?? []).map(turn => turn.transcript),
       ),
     }
@@ -239,12 +245,44 @@ function reviewState(bodies: Bodies, leads: readonly LeadReviewRow[], live: bool
   return live && lastOf(bodies, 'review_opened') ? { kind: 'running' } : NOT_REACHED
 }
 
-/** The records of every close, oldest first. */
+function stepsByReview(
+  bodies: Bodies,
+  leads: readonly LeadReviewRow[],
+  loopEndedAt: number | null,
+): PostLoopPass['reviewSteps'] {
+  const partsOf = reviewPartsIn(bodies)
+  return Object.fromEntries(
+    leads.flatMap(({ reviewId, packetSha256, startedAt, durationMs, result: { kind } }) => {
+      if (reviewId === null || packetSha256 === null || startedAt === null) return []
+      if (kind === 'merged' || kind === 'not_reached') return []
+      const span = { startedAt, durationMs, result: kind }
+      const steps = reviewSteps(partsOf(packetSha256), span, loopEndedAt)
+      return steps.length ? [[reviewId, steps]] : []
+    }),
+  )
+}
+
+const loopEndTimes = endEndedSchema
+  .pick({ attemptId: true, startedAt: true, durationMs: true })
+  .strip()
+
+/** The records of every close, oldest first. `loopEndedAt`: when the loop before each close had ended, if that was recorded. */
 export function readReviewBodies(events: readonly RunTimelineEvent[]) {
   const attempts = new Map<string, ReviewBody[]>()
+  const loopEnds = new Map<string, number>()
+  /** A close and its loop have attempt IDs of their own: the loop that ended last before the plan is the close's. */
+  const loopOf = new Map<string, string>()
+  let latestLoop: string | null = null
   const lostByAttempt = new Map<string, number>()
   let unreadableRecords = 0
   for (const event of events) {
+    if (event.kind === END_ENDED_EVENT) {
+      const { data: end } = loopEndTimes.safeParse(event.detail)
+      if (!end) continue // the loop's own reader counts it
+      latestLoop = end.attemptId
+      const endedAt = end.startedAt + end.durationMs
+      loopEnds.set(latestLoop, Math.max(loopEnds.get(latestLoop) ?? -Infinity, endedAt))
+    }
     if (event.kind !== REVIEW_EVENT) continue
     const parsed = reviewRecordSchema.safeParse(event.detail)
     if (!parsed.success) {
@@ -255,9 +293,13 @@ export function readReviewBodies(events: readonly RunTimelineEvent[]) {
     const bodies = attempts.get(attemptId) ?? []
     attempts.set(attemptId, bodies)
     bodies.push(body)
+    if (body.kind === 'leads_planned' && latestLoop !== null) loopOf.set(attemptId, latestLoop)
     lostByAttempt.set(attemptId, Math.max(lostByAttempt.get(attemptId) ?? 0, lostWrites))
   }
-  return { attempts, lostByAttempt, unreadableRecords }
+  const loopEndedAt = new Map(
+    [...loopOf].map(([attemptId, loop]) => [attemptId, loopEnds.get(loop) ?? null]),
+  )
+  return { attempts, loopEndedAt, lostByAttempt, unreadableRecords }
 }
 
 /**
@@ -273,12 +315,12 @@ export function buildPostLoopPasses(
   readonly lostByAttempt: ReadonlyMap<string, number>
   readonly unreadableRecords: number
 } {
-  const { attempts, lostByAttempt, unreadableRecords } = readReviewBodies(events)
+  const { attempts, loopEndedAt, lostByAttempt, unreadableRecords } = readReviewBodies(events)
   const passes = [...attempts].map(([attemptId, bodies]): PostLoopPass => {
     const live = attemptId === liveAttempt
     const leads = leadRows(attemptId, bodies, live)
     const skipped = lastOf(bodies, 'review_skipped')
-    const pass: PostLoopPass = {
+    const pass: Omit<PostLoopPass, 'reviewSteps'> = {
       attemptId,
       disconnect: passRows(attemptId, bodies, DISCONNECT_STEPS),
       prepare: passRows(attemptId, bodies, PREPARE_STEPS),
@@ -287,7 +329,9 @@ export function buildPostLoopPasses(
       review: reviewState(bodies, leads, live),
       leads,
     }
-    return cleanTexts(pass, clean)
+    // The steps hold no recorded text.
+    const reviewSteps = stepsByReview(bodies, leads, loopEndedAt.get(attemptId) ?? null)
+    return { ...cleanTexts(pass, clean), reviewSteps }
   })
   return { passes, lostByAttempt, unreadableRecords }
 }
