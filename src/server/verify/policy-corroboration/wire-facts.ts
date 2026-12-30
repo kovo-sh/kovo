@@ -68,6 +68,7 @@ export {
 export {
   EFFECT_MINT,
   mintsOf,
+  ownDataHandlesOf,
   claimReferencedIds,
   probeReachOf,
   priorRunExchangesOf,

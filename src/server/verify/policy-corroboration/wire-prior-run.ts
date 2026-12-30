@@ -8,17 +8,51 @@ import { isSafeMethod } from '../../core/http/method-semantics.ts'
 import { canonicalLeadOperationKey } from '../../core/url/lead-operation-key.ts'
 import type { HostCanaryPurpose } from '../../kernel/support/formatted-canary-custody.ts'
 import { isOpenGrantSegment } from '../../kernel/support/tenancy-visibility-helpers.ts'
-import type { KernelInputSnapshotV1, KisCanary, KisFact } from '../replay/kernel-input-snapshot.ts'
+import {
+  kisOracleIdentityOf,
+  type KernelInputSnapshotV1,
+  type KisCanary,
+  type KisFact,
+} from '../replay/kernel-input-snapshot.ts'
+import { authzCoreOf } from '../replay/kis-authz-core-shape.ts'
 import { NO_DECLARED_ROUTES } from './declared-route-words.ts'
 import { mayHaveReached, ranOnForeignFork } from './fork-universe-scope.ts'
 import { readsAsIssued } from './issued-capability.ts'
 import { perFact } from './per-fact-memo.ts'
 import { foldedName, leafKeyOf, pathSegmentsOf } from './referent-names.ts'
-import { decodedRequestOf } from './wire-request.ts'
+import { settledQuestionOf } from './verdict-facts-shared.ts'
 import { statusMayHaveLanded, responseLeavesOf } from './wire-answer.ts'
+import { dominatesOnWire, isRestrictedOnWire } from './wire-peer-rank.ts'
+import { decodedRequestOf, principalOf } from './wire-request.ts'
 
 /** The mint purpose of a prober's own mutation marker: proof of its write's effect, never of a restriction. */
 export const EFFECT_MINT: HostCanaryPurpose = 'attacker_mutation'
+
+/**
+ * The capsule claims that its probe was served the data of another owner: the core of a foreign round, or an oracle whose
+ * routes pair a caller with an owner of another tenant. A role, scope or field claim is none.
+ */
+function claimsForeignRead(snapshot: KernelInputSnapshotV1): boolean {
+  const probe = snapshot.facts.find(f => f.exchangeId === snapshot.claims.probe)
+  if (probe === undefined || !decodedRequestOf(probe).isReadOperation) return false
+  if (authzCoreOf(snapshot)?.family === 'authz_effect') return true
+  const question = settledQuestionOf(kisOracleIdentityOf(snapshot))
+  return question.kind === 'access_control' && question.actor === 'cross_tenant'
+}
+
+/**
+ * The handles whose data is the own data of `f`'s sender: its own, and under a claim of a foreign read every other handle
+ * of its account. A second handle may be a token of narrower scope, and what it was served past that scope is a finding on
+ * its own account too. So no other claim merges the two, nor does a wire that restricts the sender or ranks a handle above it.
+ */
+export function ownDataHandlesOf(snapshot: KernelInputSnapshotV1, f: KisFact): ReadonlySet<string> {
+  const { handle, account } = principalOf(snapshot, f)
+  const own = new Set(handle === null ? [] : [handle])
+  if (account.size < 2 || !claimsForeignRead(snapshot)) return own
+  const isNarrower =
+    isRestrictedOnWire(snapshot, f) || [...account].some(h => dominatesOnWire(snapshot, h, f))
+  return isNarrower ? own : account
+}
 
 /** `counterparty`: owned by another recorded principal; `own`: the actor's, or an effect marker; else unattributed. */
 type MintCustody = 'counterparty' | 'own' | 'unattributed'
@@ -26,9 +60,9 @@ type MintCustody = 'counterparty' | 'own' | 'unattributed'
 function mintCustodyOf(
   snapshot: KernelInputSnapshotV1,
   mint: KisCanary,
-  probe: KisFact,
+  own: ReadonlySet<string>,
 ): MintCustody {
-  if (mint.purpose === EFFECT_MINT || mint.ownerPersona === probe.actorPersona) return 'own'
+  if (mint.purpose === EFFECT_MINT || own.has(mint.ownerPersona)) return 'own'
   const recorded =
     snapshot.personas.some(p => p.handle === mint.ownerPersona) ||
     snapshot.facts.some(f => f.actorPersona === mint.ownerPersona)
@@ -41,9 +75,10 @@ function mintCustodyOf(
  */
 export function mintsOf(snapshot: KernelInputSnapshotV1, probe: KisFact): Map<string, MintCustody> {
   const out = new Map<string, MintCustody>()
+  const own = ownDataHandlesOf(snapshot, probe)
   for (const mint of snapshot.canaries)
     if (mint.value !== '' && out.get(mint.value) !== 'own')
-      out.set(mint.value, mintCustodyOf(snapshot, mint, probe))
+      out.set(mint.value, mintCustodyOf(snapshot, mint, own))
   const victim = snapshot.claims.victimCanary
   if (typeof victim === 'string' && victim !== '' && !out.has(victim))
     out.set(victim, 'unattributed')

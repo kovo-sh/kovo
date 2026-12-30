@@ -16,6 +16,7 @@ import type { DecodedRequest, ProtocolRequestInput } from '../../protocol/operat
 import { readRequestArgs } from '../../protocol/request-args-reading.ts'
 import { exactObjectArgs } from './exact-object-args.ts'
 import { perFact } from './per-fact-memo.ts'
+import { accountHandlesOf } from './shared-account.ts'
 import type { WireTarget } from '../leads/run-wire-rows.ts'
 import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
 import {
@@ -95,6 +96,8 @@ export function pathAndQueryOf(f: KisFact): string {
 export interface Principal {
   readonly handle: string | null
   readonly tenant: string | null
+  /** Every recorded handle the host attests as this principal's account, its own included (`shared-account.ts`). */
+  readonly account: ReadonlySet<string>
 }
 
 /** The principal of a fact: its own sealed tenant, else the capsule's provisioned persona row. */
@@ -103,6 +106,7 @@ export function principalOf(snapshot: KernelInputSnapshotV1, f: KisFact): Princi
   return {
     handle: f.actorPersona,
     tenant: f.actorTenant ?? row?.tenantRef ?? null,
+    account: f.actorPersona === null ? new Set() : accountHandlesOf(snapshot, f.actorPersona),
   }
 }
 
