@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url'
 import { resolveRemoteTarget, runKovoPathsCli } from '../scripts/lib/kovo-paths.mts'
 import { ownNodeRegistry } from '../scripts/lib/pool-node-registry.mts'
 import { reapLocalOrphans } from '../scripts/lib/pool-orphan-reaper.mts'
+import { runRemoteJob } from '../scripts/lib/pool-remote-job.mts'
 import { loadPoolConfig } from '../scripts/lib/pool-registry.mts'
 import { writeNodeLifecycle } from '../scripts/lib/pool-registry-write.mts'
 import { spawnAsync } from './helpers/spawn-async.ts'
@@ -75,28 +76,29 @@ const JOBS: Readonly<Record<string, readonly string[]>> = {
   'checks of the pre-queue check': ['remote-gate', ...SHARD],
 }
 
-test('every job but a test-only shard is refused by name, ssh alias and pool node name, before any ssh', async t => {
-  const refused = async (what: string, ...args: string[]) => {
-    const r = await run(t, ...args)
-    assert.equal(r.status, 75, `${what}: ${r.stderr}`)
-    assert.match(r.stderr, REFUSED, what)
-    assert.equal(r.ssh, '', `${what}: no node was contacted`)
-  }
+test('every job but a test-only shard is refused before any ssh; an ordinary node still takes it', async t => {
   await Promise.all(
     Object.entries(JOBS).flatMap(([what, [cmd = '', ...rest]]) => [
-      ...(what === 'generic job' ? MAC_IDS : [MAC.host]).map(host =>
-        refused(`${what} @${host}`, cmd, '--host', host, ...rest),
-      ),
-      // The same job on an ordinary node goes ahead.
+      run(t, cmd, '--host', MAC.host, ...rest).then(r => {
+        assert.equal(r.status, 75, `${what}: ${r.stderr}`)
+        assert.match(r.stderr, REFUSED, what)
+        assert.equal(r.ssh, '', `${what}: no node was contacted`)
+      }),
       run(t, cmd, '--host', LINUX.host, ...rest).then(r => {
         assert.doesNotMatch(r.stderr, /FORBIDDEN/)
         assert.match(r.ssh, /linux-a-ssh/, what)
       }),
     ]),
   )
-  // An explicit checkout or another address is no way around it.
-  const placed = ['--node-name', MAC.name, '--remote-repo', '~/x', '--cmd', 'true']
-  await refused('placed by name', 'remote-exec', '--host', '10.0.0.9', ...placed)
+})
+
+test('name, ssh alias and pool node name are all refused, also beside another address or checkout', async () => {
+  const env = { KOVO_COMPUTE_POOL: POOL }
+  for (const id of MAC_IDS) {
+    await assert.rejects(runRemoteJob({ host: id, cmd: 'true', env }), REFUSED)
+    const placed = { host: '10.0.0.9', nodeName: id, remoteRepoDir: '~/x', cmd: 'true', env }
+    await assert.rejects(runRemoteJob(placed), REFUSED)
+  }
 })
 
 test('a test-only shard reaches the machine, in its own checkout; the flag is for that run alone', async t => {
@@ -257,8 +259,6 @@ test('a process list the reaper cannot read is an error, never 0', async t => {
   ] as const) {
     const r = await reapOnMac(t, rows, uname)
     assert.deepEqual(r.killed, [])
-    assert.deepEqual(r.said, [
-      `[pool-scheduler] ORPHAN_KF_REAP_FAILED node=mac-a reason=${reason}`,
-    ])
+    assert.deepEqual(r.said, [`[pool-scheduler] ORPHAN_KF_REAP_FAILED node=mac-a reason=${reason}`])
   }
 })
