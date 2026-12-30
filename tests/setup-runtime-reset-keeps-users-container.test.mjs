@@ -5,7 +5,7 @@
  * The real commands and runtimes run on the stand-in computers of `helpers/lab-computer.mjs`.
  */
 import assert from 'node:assert/strict'
-import { rmSync, writeFileSync } from 'node:fs'
+import { existsSync, rmSync, writeFileSync } from 'node:fs'
 import * as fs from 'node:fs/promises'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -13,6 +13,7 @@ import { guestWallCommand, labWallScript } from '../packages/cli/src/runtime/lab
 import { linuxPaths } from '../packages/cli/src/runtime/linux-host.mjs'
 import { vmPaths, vmProvenOff } from '../packages/cli/src/runtime/linux-vm.mjs'
 import { macPaths } from '../packages/cli/src/runtime/macos-host.mjs'
+import { wslIsGone } from '../packages/cli/src/runtime/windows-features.mjs'
 import { loadSetupState, setupStatePath } from '../packages/cli/src/setup-state.mjs'
 import { recordStartedStack } from '../packages/cli/src/stack-fingerprint.mjs'
 import { PROJECT, SYSTEMS } from './helpers/kovo-machines.mjs'
@@ -193,6 +194,13 @@ const BROKEN = {
         (cmd === colimaOf(pc).colima && args[0] === 'status') || args.includes(colimaOf(pc).docker),
       /could not ask Docker in it what still runs/,
     ],
+    'Docker in the machine does not answer': [
+      pc => {
+        pc.world.broken = true
+        return () => false
+      },
+      /could not ask Docker in it what still runs.*needs a restart, which would end what runs in it/s,
+    ],
     'the setup file is gone, and the docker command reaches another Docker': [
       pc => {
         rmSync(join(pc.home, 'setup-state.json'))
@@ -316,4 +324,62 @@ test("Windows: wsl does not list the distros that run: a container of the user's
   assert.equal(pc.world.on, true, said)
   assert.deepEqual([...pc.world.containers.keys()], ['my-registry'], said)
   assert.match(said, STAYS_ON)
+})
+
+// ---- Windows without a WSL that works ----
+
+const distroDiskOf = pc => join(pc.homedir, '.kovo', 'wsl', 'ext4.vhdx')
+const isReset = pc => loadSetupState(pc.home, 0).steps.start.status !== 'done'
+
+test('Windows: WSL was removed: the reset goes on and names the disk of the old distro, which a purge deletes', async t => {
+  const pc = { ...(await windowsWithDocker(t)), leave: RESET }
+  Object.assign(pc.world, { on: false, engine: false, noWsl: true })
+  const { said, envelope } = await reset(pc)
+  assert.ok(isReset(pc), said)
+  assert.ok(existsSync(distroDiskOf(pc)), said)
+  assert.ok(envelope.data.message.includes(`${distroDiskOf(pc)} (1 MB)`), said)
+  assert.match(said, /Only `kovo uninstall --purge` deletes it, together with everything else of Kovo/)
+  const purged = await pc.cli('uninstall', '--purge', '--json')
+  const sandbox = purged.envelope.data.steps.find(({ step }) => step === 'runtime_cleanup:win32')
+  assert.equal(sandbox.result.kind, 'done', purged.said)
+  assert.equal(existsSync(distroDiskOf(pc)), false, purged.said)
+})
+
+test('Windows: a WSL that is there and fails does not say that the distro is off: nothing is reset', async t => {
+  const pc = { ...(await windowsWithDocker(t)), leave: RESET }
+  const { runner } = pc.world
+  pc.world.runner = async (cmd, ...rest) => (cmd === 'wsl' ? FAILS : runner(cmd, ...rest))
+  const { said, envelope } = await reset(pc)
+  assert.equal(envelope.status, 'error', said)
+  assert.match(said, /which stays on, and nothing was reset/)
+  assert.equal(isReset(pc), false)
+})
+
+test('Windows: while WSL does not answer, nothing is reset, and nothing is once it is ended', async t => {
+  const pc = { ...(await windowsWithDocker(t)), leave: RESET }
+  const { runner } = pc.world
+  const asked = Promise.withResolvers()
+  const ended = Promise.withResolvers()
+  pc.world.runner = async (cmd, ...rest) => {
+    if (cmd !== 'wsl') return runner(cmd, ...rest)
+    asked.resolve()
+    return ended.promise
+  }
+  const answer = reset(pc)
+  await asked.promise
+  assert.equal(isReset(pc), false)
+  ended.resolve({ code: 1, stdout: '', stderr: '' })
+  const { said, envelope } = await answer
+  assert.equal(envelope.status, 'error', said)
+  assert.equal(isReset(pc), false)
+})
+
+test('Windows: WSL is gone only when Windows was asked to the end and has neither its service nor its processes', async () => {
+  const gone = (stdout, code = 0) =>
+    wslIsGone({ exec: async () => ({ code, stdout, stderr: '' }), log: () => {} })
+  assert.equal(await gone('KOVO_WSL=looked\r\n'), true)
+  assert.equal(await gone('KOVO_WSL=service LxssManager\r\nKOVO_WSL=looked\r\n'), false)
+  assert.equal(await gone('KOVO_WSL=process vmmemWSL\r\nKOVO_WSL=looked\r\n'), false)
+  assert.equal(await gone(''), false)
+  assert.equal(await gone('KOVO_WSL=looked\r\n', 1), false)
 })
