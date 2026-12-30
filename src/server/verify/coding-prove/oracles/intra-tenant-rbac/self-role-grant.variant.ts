@@ -58,7 +58,7 @@ import {
 import { noteQuietWindowRace } from '../../prove-quiet-window.ts'
 import type { RecordedProveExchange } from '../../prove-rejection-diagnostics.ts'
 import { isHttp2xx } from '../../prove-request-targets.ts'
-import { superiorReadbackRecipe } from '../../prove-rbac-next-witness.ts'
+import { readbackAdviceLines, readbackAdviceOf } from '../../prove-rbac-next-witness.ts'
 import { rbacRefusalOf } from '../../prove-rbac-refusal-class.ts'
 import {
   inferPathTemplate,
@@ -573,7 +573,8 @@ async function settleSelfGrantSlots(
     const [probe, superior] = [s('probe'), s('superiorControl')]
     adjudicateRoundProbe(state, probe, slot.values())
     const reader = personaInfoOf(core, superior.actorPersona)
-    const recipe = superiorReadbackRecipe(probe, state.exchanges, [reader])
+    const choice = { kind: 'readers', relation: 'superior', personas: [reader] } as const
+    const advice = readbackAdviceOf(probe, state.exchanges, choice)
     return buffer.settle(port => {
       port.onCounter?.(POLICY_OPEN_COUNTER)
       return rejectOn(
@@ -582,7 +583,7 @@ async function settleSelfGrantSlots(
         'premise_unbound',
         `${EFFECT_POLICY_OPEN}: ${probe.actorPersona} was refused G and opened it after this write, but no published ` +
           `schema restricts the field (${schema.gap}), so the source decides whether the write is allowed` +
-          (recipe === null ? '' : `\n${recipe}`),
+          readbackAdviceLines(advice),
       )
     })
   }
