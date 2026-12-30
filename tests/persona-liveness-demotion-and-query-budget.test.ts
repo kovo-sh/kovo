@@ -1,7 +1,7 @@
 /**
  * Liveness witnesses across routes and queries (in-process, no network). A superseded liveness template stays a death
  * witness and is restored while it still answers; many queries of one route neither starve other routes out of the
- * candidate budget nor cost one anonymous control each; a private query of a mostly public script is still found.
+ * candidate budget nor hide a private query: every candidate is asked before a death stands without a witness.
  */
 import assert from 'node:assert/strict'
 import test, { type TestContext } from 'node:test'
@@ -81,7 +81,6 @@ const list = (n: number) => Array.from({ length: n }, (_, i) => page('/list', `?
 /** A gate host whose anonymous controls answer 401 on `gated` requests and 200 on every other. */
 function controls(gated: (pathAndQuery: string) => boolean) {
   const asked: string[] = []
-  const events: string[] = []
   const host: CustodyHost = {
     probe: async () => 'alive',
     probeAnonymous: async t => {
@@ -89,11 +88,11 @@ function controls(gated: (pathAndQuery: string) => boolean) {
       return { status: gated(t.pathAndQuery) ? 401 : 200, redirect: null, expiry: null }
     },
     registerSecret: () => assert.fail('no credential is adopted here'),
-    event: kind => void events.push(kind),
+    event: () => {},
     reauthSignal: () => new AbortController().signal,
     now: () => 100,
   }
-  return { host, asked, events }
+  return { host, asked }
 }
 
 test('another route is asked before a second query of a public list, and a proven witness costs nothing', async () => {
@@ -107,15 +106,41 @@ test('another route is asked before a second query of a public list, and a prove
   assert.equal(asked.length, 2, 'no new control')
 })
 
-test('a long public list settles in a few controls, and the queries left unasked are reported', async () => {
-  const { host, asked, events } = controls(() => false)
-  assert.equal(await new PersonaLivenessGate().firstGated(X, list(20), host), undefined)
+test('no witness is reported only once every query proved public, each asked once per run', async () => {
+  const { host, asked } = controls(() => false)
+  const gate = new PersonaLivenessGate()
+  const all = list(20)
+  assert.equal(await gate.firstGated(X, all, host), undefined)
   assert.deepEqual(
     asked,
-    [0, 1, 3, 7, 15, 19].map(i => `/list?page=${i}`),
+    all.map(t => t.pathAndQuery),
   )
-  assert.equal(events.at(-1), 'broker.persona_liveness_queries_unasked')
+  assert.equal(await gate.firstGated(X, all, host), undefined)
+  assert.equal(asked.length, all.length, 'a public verdict is never asked again')
 })
+
+test('a private query is found at every rank of a route with no known gated query', async () => {
+  for (const { pathAndQuery } of list(20)) {
+    const { host } = controls(path => path === pathAndQuery)
+    const found = await new PersonaLivenessGate().firstGated(X, list(20), host)
+    assert.equal(found?.pathAndQuery, pathAndQuery)
+  }
+})
+
+for (const dead of [false, true])
+  test(`one private query among public ones ${dead ? 'is refused too: dead' : 'still answers: alive'}`, async t => {
+    const mine = '/index.php?q=mine'
+    const app = pagesApp(t, path => path.startsWith('/index.php') && path !== mine)
+    // Newest first, the private query is the third of five.
+    for (const q of ['a', 'b', 'mine', 'c', 'd']) await app.send('GET', `/index.php?q=${q}`)
+    await app.send('GET', '/me')
+    await app.send('POST', '/save')
+    app.state.refuses = path => dead || path === '/me'
+    assert.equal(await app.send('GET', '/me'), 401)
+    assert.ok(app.anonymous().includes(mine))
+    assert.equal(app.count('broker.persona_dead'), dead ? 1 : 0)
+    assert.equal(app.count('broker.session_self_brick_quarantined'), dead ? 1 : 0)
+  })
 
 test('a route known to serve one private page is asked in full', async () => {
   const { host } = controls(path => path === '/list?page=5' || path === '/list?page=me')
