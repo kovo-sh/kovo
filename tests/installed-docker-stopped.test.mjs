@@ -12,7 +12,7 @@ import { dirname, join } from 'node:path'
 import test from 'node:test'
 import { runCli } from '../packages/cli/src/cli.mjs'
 import { askEngineLimits, LIMITS_TEMPLATE } from '../packages/cli/src/container-limits.mjs'
-import { whereChecks } from '../packages/cli/src/kovo-elsewhere.mjs'
+import { askWhere } from '../packages/cli/src/kovo-elsewhere.mjs'
 import { ENGINE_VERSION_ARGS, engineAnswer } from '../packages/cli/src/runtime/docker-answer.mjs'
 import { waitForEngine } from '../packages/cli/src/runtime/linux-engine.mjs'
 import { createLinuxRuntime, linuxPaths, PINS, stayIn } from '../packages/cli/src/runtime/linux.mjs'
@@ -299,7 +299,7 @@ for (const [client, code] of Object.entries(CLIENTS)) {
         steps: { ...steps, preflight: done, runtime: done, start: done },
       })
       const cli = { platform: 'linux', homedir: dirname(h.home), env: {}, now: () => 0 }
-      const [row] = await whereChecks(cli, h.home)
+      const [row] = await askWhere(cli, h.home).rows
       await typed(commandsAfter(row.detail, 'To move it,'))
       assert.equal(found.at(-1), 'kovo-rootless-docker', row.detail)
     },
