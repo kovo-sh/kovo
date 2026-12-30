@@ -291,7 +291,17 @@ describe('3. stored browser execution settles over noisy pages', () => {
       },
     })
     const io = { args: {} }
-    const { state } = openRoundSandbox(core, 1, 1, io, new Set(), new Map(), [], PROOF_ROUND_IO, null)
+    const { state } = openRoundSandbox(
+      core,
+      1,
+      1,
+      io,
+      new Set(),
+      new Map(),
+      [],
+      PROOF_ROUND_IO,
+      null,
+    )
     const browser = roundBrowserOf(core, state)
     assert.ok(browser.kind === 'bound')
     await browser.port.visitPage('bob', `${target}/feed`, {
