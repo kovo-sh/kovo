@@ -4,7 +4,9 @@
 // The script is the real one, with a fake runc in a temp home: no Docker, systemd or real home.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
+import { once } from 'node:events'
 import {
+  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -22,6 +24,7 @@ import { startEngine, updateUnit } from '../packages/cli/src/runtime/linux-engin
 import { linuxPaths } from '../packages/cli/src/runtime/linux-host.mjs'
 import { leftContainersScript } from '../packages/cli/src/runtime/linux-left-containers.mjs'
 import { composeUpFailure } from '../packages/cli/src/stack-engine.mjs'
+import { startForTest } from './helpers/spawn-async.ts'
 
 const IDENT = { user: 'ana', uid: '1000' }
 const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' })
@@ -37,8 +40,15 @@ const save = (name, state) => { fs.writeFileSync(file(name) + '.new', JSON.strin
 const did = what => fs.appendFileSync(process.env.DID, what + '\\n')
 if (command === 'list') {
   console.log('ID   PID   STATUS   BUNDLE   CREATED   OWNER')
-  const silent = name => { const state = read(name); return state.fake.silent > 0 && (save(name, { ...state, fake: { ...state.fake, silent: state.fake.silent - 1 } }), state.fake.silent < 3) }
-  for (const name of fs.readdirSync(root).filter(name => !silent(name))) console.log(name + '   ' + (read(name).fake.pid ?? 7) + '   ' + read(name).fake.status + '   /b   2026-01-01T00:00:00Z   root')
+  for (const name of fs.readdirSync(root)) {
+    let state
+    // The containers end side by side: another one can be deleted since the folder was read.
+    try { state = read(name) } catch (error) { if (error.code === 'ENOENT') continue; throw error }
+    const { fake } = state
+    if (fake.silent > 0) save(name, { ...state, fake: { ...fake, silent: fake.silent - 1 } })
+    if (fake.silent > 0 && fake.silent < 3) continue
+    console.log(name + '   ' + (fake.pid ?? 7) + '   ' + fake.status + '   /b   2026-01-01T00:00:00Z   root')
+  }
 } else if (command === 'kill') {
   const state = read(id)
   did(id + ' ' + signal)
@@ -161,6 +171,55 @@ test('no container of an engine that runs is touched', t => {
   const ended = spawnSync('true')
   writeFileSync(join(pc.xdg, 'docker.pid'), String(ended.pid))
   pc.run()
+  assert.deepEqual(pc.left(), [])
+})
+
+/** A live process that waits, with `args` in its command line. */
+async function waits(t, program, args = []) {
+  const options = { cwd: tmpdir(), env: process.env }
+  // The `:` keeps the shell from becoming `sleep`.
+  const { child } = startForTest(t, program, ['-c', 'echo up; sleep 60; :', ...args], options)
+  const ended = once(child, 'exit')
+  await once(child.stdout, 'data')
+  return { child, ended }
+}
+
+/** A live shim: the script knows it by its program. */
+function shim(t, pc) {
+  const program = join(pc.p.bin, 'containerd-shim-runc-v2')
+  copyFileSync('/bin/sh', program)
+  return waits(t, program)
+}
+
+const alive = ({ child }) => child.exitCode === null && child.signalCode === null
+
+test("no shim or container is touched while Kovo's engine runs in another runtime dir", async t => {
+  const pc = computer(t)
+  pc.container('db', { status: 'running', endsWith: 'SIGTERM' })
+  const own = await shim(t, pc)
+  const engine = await waits(t, '/bin/sh', [pc.p.dockerd, '--data-root', pc.p.dataRoot])
+  // No docker.pid here: the engine has its own in the runtime dir it started with.
+  pc.run()
+  await new Promise(resolve => setTimeout(resolve, 100))
+  assert.equal(alive(own), true, 'the shim of the live engine')
+  assert.deepEqual([pc.did(), pc.left()], [[], ['db']])
+
+  engine.child.kill('SIGKILL')
+  await engine.ended
+  pc.run()
+  assert.deepEqual(await own.ended, [null, 'SIGKILL'], 'the shim outlived its engine')
+  assert.deepEqual(pc.left(), [])
+})
+
+test('an engine that starts while the script waits for a container keeps its shims', async t => {
+  const pc = computer(t)
+  pc.container('deaf', { status: 'running' }, { config: { StopTimeout: 1 } })
+  const own = await shim(t, pc)
+  const starts = `#!/bin/sh\nprintf ${process.pid} >"$XDG_RUNTIME_DIR/docker.pid"\n`
+  writeFileSync(join(pc.home, 'bin', 'sleep'), starts, { mode: 0o755 })
+  pc.run()
+  await new Promise(resolve => setTimeout(resolve, 100))
+  assert.equal(alive(own), true)
   assert.deepEqual(pc.left(), [])
 })
 
