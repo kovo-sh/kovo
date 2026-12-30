@@ -37,6 +37,8 @@ const no = (stderr = '') => ({ code: 1, stdout: '', stderr })
  * ends it, how many of the next lists it is silent in, and its process (`-`: nothing). In `sh`, as it runs for each look of the script.
  */
 const FAKE_RUNC = `#!/bin/sh
+# Its own programs, also where a case leaves the script under test almost none.
+PATH=/usr/bin:/bin
 root=$2 command=$3 id=$4 signal=$5
 state() { { read -r status ends silent process <"$root/$1/fake"; } 2>/dev/null; }
 save() { echo "$status $ends $silent $process" >"$root/$1/fake.new" && mv "$root/$1/fake.new" "$root/$1/fake"; }
