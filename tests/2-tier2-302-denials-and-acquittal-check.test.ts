@@ -11,6 +11,7 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { CANONICAL_UNIVERSE } from '../src/server/core/ids/exchange-universe.ts'
 import { siblingFactIndexOf } from '../src/server/orchestration/judged-observed-denials.ts'
+import { ownOperationOf } from '../src/server/orchestration/judged-wire-join.ts'
 import { decodedWireOf, type RunWireSummary } from '../src/server/verify/leads/run-wire-rows.ts'
 import {
   defenseCaseDocOf,
@@ -282,5 +283,51 @@ describe('3. a write case names the owner the record had before the write', () =
     assert.equal(ownerOf([{ ...BEFORE, path: '/records/6' }, WRITE]), 'none')
     const move: Hit = { who: OWNER, path: `${RECORD}/notes`, status: 204, method: 'POST' }
     assert.equal(ownerOf([BEFORE, move, WRITE]), 'none')
+  })
+})
+
+describe('4. one script serving many pages', () => {
+  const ownOf = (pathTemplate: string, routeTemplate: string, pathAndQuery: string): boolean =>
+    ownOperationOf({ method: 'GET', pathTemplate })({
+      ...{ method: 'GET', routeTemplate, opId: '', pathAndQuery },
+    })
+  const LEDGER = '/index.php?page=ledger'
+
+  test('TP: a refusal of another page is no operation of the lead, however its route is declared', () => {
+    assert.equal(ownOf(LEDGER, '/index.php', '/index.php?page=audit&id=7'), false)
+    assert.equal(ownOf(LEDGER, '/index.php?page=audit', '/index.php?page=audit'), false)
+  })
+
+  test('CLEAN: the same page, a page nobody named and a REST filter stay the lead’s own', () => {
+    assert.equal(ownOf(LEDGER, '/index.php', '/index.php?page=ledger&id=8'), true)
+    assert.equal(ownOf(LEDGER, '/index.php', '/index.php?id=8'), true)
+    assert.equal(ownOf('/index.php', '/index.php', '/index.php?page=audit'), true)
+    assert.equal(ownOf('/records', '/records', '/records?sort=asc'), true)
+  })
+
+  test('TP: through the production index the other page’s refusal is kept, the lead’s own is not', () => {
+    const hits = (page: string): readonly Hit[] => [
+      { who: ACTOR, path: `/index.php?page=${page}`, status: 403 },
+      { who: OWNER, path: `/index.php?page=${page}`, status: 200, body: SERVED },
+    ]
+    const rows = [...hits('audit'), ...hits('ledger')].map((h, wireSeq): RunWireSummary => {
+      const row = {
+        ...{ origin: ORIGIN, method: 'GET', pathAndQuery: h.path, status: h.status },
+        ...{ personaHandle: h.who, requestHeaders: {}, requestBody: undefined },
+      }
+      const wire = decodedWireOf({ ...row, responseHeaders: {}, responseBody: h.body ?? '' })
+      assert.ok(wire !== null)
+      const at = { id: `x${wireSeq}`, wireSeq, forkId: CANONICAL_UNIVERSE, finalOrigin: null }
+      return { ...wire, ...at, ...row }
+    })
+    const facts = siblingFactIndexOf({
+      ...{ rows, personas: TENANTS, identities: new Map(), flips: authorityFlipReader(rows) },
+      routes: [{ origin: ORIGIN, method: 'GET', pathTemplate: '/index.php' }],
+      readExchange: () => null,
+    })({ origin: ORIGIN, method: 'GET', pathTemplate: LEDGER })
+    assert.deepEqual(
+      facts.flatMap(f => ('refused' in f ? [f.refused.path] : [])),
+      ['/index.php?page=audit'],
+    )
   })
 })

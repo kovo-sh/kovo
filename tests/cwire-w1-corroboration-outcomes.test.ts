@@ -7,6 +7,7 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import {
   authorityFlipsOf,
+  flipReaching,
   type AuthorityRow,
 } from '../src/server/verify/policy-corroboration/authority-flips.ts'
 import { CANONICAL_UNIVERSE } from '../src/server/core/ids/exchange-universe.ts'
@@ -176,6 +177,34 @@ test('a peer login redirect or a lapsed session (401) is an authentication guard
     [404, 409, 422].map(status => denials(status)),
     [0, 0, 0],
   )
+})
+
+test('authority flips: only a safe read speaks for its family; an unsafe method for its own target', () => {
+  const at = { origin: ORIGIN, forkId: CANONICAL_UNIVERSE }
+  const flipOf = (method: string) =>
+    authorityFlipsOf(
+      wireSummariesOf([
+        { ...at, id: 'a', method, pathAndQuery: '/items', personaHandle: 'member_a', status: 403 },
+        {
+          ...{ ...at, id: 'w', method: 'PUT', pathAndQuery: '/members' },
+          ...{ personaHandle: 'admin_a', status: 200 },
+        },
+        { ...at, id: 'b', method, pathAndQuery: '/items', personaHandle: 'member_a', status: 200 },
+      ]),
+    )
+  const reached = (method: string, path: string): boolean =>
+    flipReaching(
+      flipOf(method),
+      [fact({ exchangeId: 'p', actorPersona: 'member_a', origin: ORIGIN, method: 'GET', path })],
+      () => undefined,
+    ) !== undefined
+  assert.deepEqual(
+    ['GET', 'POST', 'DELETE'].map(m => flipOf(m)[0]?.reach),
+    ['resource_family', 'exact_target', 'exact_target'],
+  )
+  assert.equal(reached('GET', '/items/7'), true)
+  assert.equal(reached('POST', '/items/7'), false)
+  assert.equal(reached('POST', '/items'), true, 'the refused request itself is still polluted')
 })
 
 test('authority flips: 403 / 2xx moves the policy line, 404 -> 2xx one target; 401 and 410 speak for neither', () => {

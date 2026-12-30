@@ -27,6 +27,7 @@ import {
   statePollutionOf,
   type RunAuthority,
 } from '../src/server/verify/policy-corroboration/state-pollution.ts'
+import { isLivePrgProbe } from '../src/server/verify/leads/lead-prg-probe.ts'
 import { thinWireEffectOf } from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
 import { selectUnifiedReviewCandidates } from '../src/server/verify/policy-corroboration/unified-intake.ts'
 import { probeReachOf } from '../src/server/verify/policy-corroboration/wire-facts.ts'
@@ -233,6 +234,21 @@ describe("1. the capsule's own DB bracket", () => {
   test("TP: a changed or deleted row of the owner's is a live effect on the `db_row` plane", () => {
     assert.equal(settledOver(across(still, flipped)), 'db_row:exported')
     assert.match(settledOver(across(still, 'absent')), /^db_row:.*title/)
+  })
+
+  test('TP: a redirect elsewhere answers a write the bracket shows; CLEAN: not one it saw move nothing', () => {
+    const isLive = (o: BracketScenario): boolean => {
+      const s = capsuleOf(o)
+      const location = 'https://portal.app-b.test/records'
+      const facts = s.facts.map(f =>
+        f.exchangeId === s.claims.probe ? { ...f, status: 302, responseHeaders: { location } } : f,
+      )
+      const probe = facts.find(f => f.exchangeId === s.claims.probe)
+      assert.ok(probe !== undefined)
+      return isLivePrgProbe({ ...s, facts }, probe, [])
+    }
+    assert.equal(isLive(across(still, flipped)), true)
+    assert.equal(isLive(across(still, still)), false)
   })
 
   test('CLEAN: a bracket that saw nothing move proves no effect', () => {

@@ -3,7 +3,8 @@
  * decoded-read probe beside a script-authored denied `control`, the host sends a bare anonymous ablation (`setup`) and
  * `header` | `query` | `body` (JSON leaf or form pair) wrong-value replays, so the untouched kernel's R4-H-7 ablation stage and value-gated
  * carrier stage judge real wire facts. Clean twins (permit-all, CSRF-guarded public POST, value-gated API key) reject
- * (0 FP); the value-agnostic bypass twin still confirms; a write probe is never replayed.
+ * (0 FP); the value-agnostic bypass twin still confirms; an anonymous `POST` write gets the bare
+ * ablation alone, and only when nothing it added may be a valid secret.
  */
 import assert from 'node:assert/strict'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
@@ -209,6 +210,97 @@ test('CSRF-guarded public POST clean twin: a write probe gets no host replay and
   assert.equal(count('bare_ablation_sent'), 0)
   assert.equal(count('wrong_value_control.sent'), 0)
   assert.ok(!seen.some(s => WRONG_TOKEN.test(JSON.stringify(s.headers))))
+})
+
+const EXPORTS = '/api/admin/exports'
+/**
+ * An owner-evidenced round over a write whose denied control already carries a tag, so the script itself never sent the
+ * bare request: only the ablation and the carrier check are left to decide it.
+ */
+const taggedWrite = (name: string, value: string, method = 'POST', who = 'anon'): string => {
+  const sent = (headers: object): string =>
+    `fetch('${EXPORTS}', ${JSON.stringify({ method, headers, json: { text: 'fixture' } })})`
+  const tag = { 'x-request-tag': 'qa' }
+  return `
+    await kovo.users.owner.fetch('/owner-records', { method: 'POST', json: { reference: '${OWNER_REFERENCE}' } });
+    await kovo.users.owner.${sent({})};
+    await kovo.control(() => kovo.users.${who}.${sent(tag)});
+    await kovo.probe(() => kovo.users.${who}.${sent({ ...tag, [name]: value })});`
+}
+const opensOn =
+  (name: string, value: string, denied = 401): Handler =>
+  (req, res) =>
+    req.headers[name] === value
+      ? json(res, 200, { admin: true, ...RECORDS })
+      : json(res, denied, DENIED)
+
+test('vulnerable twin: an anonymous POST that a forged address or an unsigned token opens confirms on the host ablation', async t => {
+  const bypasses = [
+    ['x-forwarded-for', '127.0.0.1'],
+    ['authorization', `Bearer ${UNSIGNED_JWT}`],
+  ] as const
+  const check = async ([name, value]: (typeof bypasses)[number]): Promise<void> => {
+    const { out, seen, count } = await runLoopback(
+      t,
+      opensOn(name, value),
+      taggedWrite(name, value),
+    )
+    assert.equal(out.confirmed, true, JSON.stringify(out))
+    assert.equal(count('bare_ablation_sent'), 2, 'once per proof round')
+    assert.equal(
+      count('wrong_value_control.sent'),
+      0,
+      'a write is never replayed with a wrong value',
+    )
+    const bare = seen.filter(s => s.path === EXPORTS && isBare(s) && !(name in s.headers))
+    assert.equal(bare.length, 2)
+    assert.ok(
+      bare.every(s => s.body === '{"text":"fixture"}'),
+      'the body stays verbatim',
+    )
+  }
+  await Promise.all(bypasses.map(check))
+})
+
+test('anonymous POST clean twins: a public write, and one a valid key opens, reject (0 FP)', async t => {
+  // Only the tag is refused, so the control sabotaged itself.
+  const open = await runLoopback(
+    t,
+    (req, res) =>
+      req.headers['x-request-tag'] === 'qa' && req.headers['x-forwarded-for'] === undefined
+        ? json(res, 403, DENIED)
+        : json(res, 200, { admin: true, ...RECORDS }),
+    taggedWrite('x-forwarded-for', '127.0.0.1'),
+  )
+  assert.equal(open.out.confirmed, false, JSON.stringify(open.out))
+  assert.ok(open.count('bare_ablation.granted') >= 1)
+
+  const keyed = [
+    ['x-acme-secret', 'tenant-key-1'],
+    ['x-forwarded-for', 'tenant-key-1'],
+    ['x-original-url', '/api/admin/exports?key=tenant-key-1'],
+  ] as const
+  const check = async ([name, value]: (typeof keyed)[number]): Promise<void> => {
+    const { out, count } = await runLoopback(t, opensOn(name, value), taggedWrite(name, value))
+    assert.equal(out.confirmed, false, `${name}: ${JSON.stringify(out)}`)
+    assert.equal(count('bare_ablation_sent'), 0, name)
+    assert.ok(count('causal_arms.write_carrier_untested') >= 1, name)
+  }
+  await Promise.all(keyed.map(check))
+})
+
+test('a signed-in or PUT write, or an undenied control, gets no bare ablation', async t => {
+  const forged = ['x-forwarded-for', '127.0.0.1'] as const
+  const rounds = [
+    [taggedWrite(...forged, 'PUT'), 401],
+    [taggedWrite(...forged, 'POST', 'owner'), 401],
+    [taggedWrite(...forged), 422],
+  ] as const
+  const check = async ([script, denied]: (typeof rounds)[number]): Promise<void> => {
+    const { count } = await runLoopback(t, opensOn(...forged, denied), script)
+    assert.equal(count('bare_ablation_sent'), 0, script)
+  }
+  await Promise.all(rounds.map(check))
 })
 
 test('no host arm without a script-authored denied control', async t => {

@@ -170,11 +170,11 @@ export function opensAuthorityOn(snapshot: KernelInputSnapshotV1, probe: KisFact
   return window !== null && isAloneInCapsule(snapshot, window, () => true)
 }
 
+/** A flip that refused by status or type is a policy line whatever its method: a protocol read may be sent over `POST`. */
 const isFlipOf =
   ({ before, after }: ReadWindow) =>
   (flip: AuthorityFlip): boolean =>
     flip.direction === 'granted' &&
-    flip.reach === 'resource_family' &&
     flip.refusedExchangeId === before.exchangeId &&
     flip.servedExchangeId === after.exchangeId
 

@@ -47,7 +47,6 @@ import {
 import {
   authorityFlipReader,
   authorityRecordOf,
-  type AuthorityFlipReader,
 } from '../verify/policy-corroboration/authority-flips.ts'
 import type { RunAuthority } from '../verify/policy-corroboration/state-pollution.ts'
 import {
@@ -248,12 +247,6 @@ export function readRunEvidence(
   const declared = kept(() => declaredRouteReaderOf(routes()))
   const declaredRoute: DeclaredRouteReader = request => declared.get()(request)
   const forkScoped = new Set<string>()
-  const readFlips: AuthorityFlipReader = facts => {
-    const reach = flips.get()(facts)
-    const [probe] = facts
-    if (reach.kind === 'other_universe' && probe !== undefined) forkScoped.add(probe.exchangeId)
-    return reach
-  }
   let reader: KisExchangeReader | null = null
 
   /** The capsule as it was sealed, decoded once per history; `null`: unreadable. */
@@ -382,7 +375,7 @@ export function readRunEvidence(
     sealed: sealed.get,
     wire: wire.get,
     authority: {
-      flips: readFlips,
+      flips: facts => flips.get()(facts),
       record: record.get,
       onForkScoped: probeExchangeId => void forkScoped.add(probeExchangeId),
       declaredRoute,

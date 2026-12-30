@@ -54,6 +54,20 @@ const isDirectoryIndex = (pathname: string): boolean =>
   isScriptEntry(pathname) && (pathname === '/' || pathname.split('/').at(-1)!.startsWith('index.'))
 
 /**
+ * The literal `?name=value` pairs (sorted) that tell two redirect targets on one path apart; `''`: none. Id-shaped, opaque
+ * and credential-shaped values are left out. So is a value holding a path, unless a directory index dispatches on it: a
+ * sign-in page is told where to return to (`/session/new?next=/items`), which makes it no other page.
+ */
+export const redirectQueryOf = (url: URL): string =>
+  queryOf(
+    pairsIn(
+      [...url.searchParams].filter(
+        ([, value]) => isDirectoryIndex(url.pathname) || !value.includes('/'),
+      ),
+    ),
+  )
+
+/**
  * Whether a script request's query names its action undeclared: a `POST` to any script entry, a `GET` to a directory index
  * only.
  */

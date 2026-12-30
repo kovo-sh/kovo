@@ -148,6 +148,9 @@ export function redirectDenialIndexOf({
       read.set(origin, facts)
     }
     const isOwn = ownOperationOf(lead)
-    return facts.filter(d => !isOwn(d.method, d.routeTemplate, ''))
+    return facts.filter(
+      ({ method, routeTemplate, refused }) =>
+        !isOwn({ method, routeTemplate, opId: '', pathAndQuery: refused.path }),
+    )
   }
 }

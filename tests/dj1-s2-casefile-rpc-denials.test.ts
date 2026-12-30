@@ -41,7 +41,7 @@ const ROUTES = [
 }))
 
 /** A recorded broker row with its state universe (`null`: unattested, as offline fixtures are). */
-type BrokerRow = BrokerExchangeOriginLike & { readonly forkId: string | null }
+type BrokerRow = BrokerExchangeOriginLike & { readonly id: string; readonly forkId: string | null }
 
 const rpcInput = (id: string): string => `input=${encodeURIComponent(JSON.stringify({ id }))}`
 const row = (
@@ -50,6 +50,7 @@ const row = (
   personaHandle: string,
   status: number,
 ): BrokerRow => ({
+  id: `${method} ${pathAndQuery} ${personaHandle} ${status}`,
   ...{ origin: ORIGIN, method, pathAndQuery, personaHandle, status },
   forkId: null,
 })
