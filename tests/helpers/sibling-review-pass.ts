@@ -22,7 +22,12 @@ import {
   type AttorneyBrief,
   type AttorneyInvocation,
   type AttorneyPort,
+  type Tier2JudgedPass,
 } from '../../src/server/verify/policy-corroboration/attorney-runner.ts'
+import {
+  NO_FIRST_REVIEWS,
+  type FirstReviews,
+} from '../../src/server/verify/policy-corroboration/first-review.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../../src/server/verify/policy-corroboration/lexical-liveness.ts'
 import { NO_RUN_AUTHORITY } from '../../src/server/verify/policy-corroboration/state-pollution.ts'
 import {
@@ -81,6 +86,8 @@ export async function passOf(
     readonly lanes?: number
     readonly spanClaims?: AttorneyPort['spanClaims']
     readonly wall?: AbortController
+    /** The reviews the scan opened before this pass (none by default). */
+    readonly firstReviewsOf?: (pass: Tier2JudgedPass) => FirstReviews
   } = {},
 ) {
   const scratch = mkdtempSync(join(tmpdir(), 'kovo-ta4-m4-'))
@@ -103,7 +110,7 @@ export async function passOf(
   )
   const timeline = new PostLoopReviewRecorder(trace, () => 'failed_timeout')
   timeline.leadOrigins(() => []) // as every live close does before its pass
-  const summary = await runTier2JudgedPass({
+  const pass: Tier2JudgedPass = {
     timeline,
     repo,
     leads: Object.entries(leads).map(([id, { route }]) => ({
@@ -132,7 +139,8 @@ export async function passOf(
     lanes: options.lanes ?? 4,
     onProviderStrain: () => () => undefined,
     signal: wall.signal,
-  })
+  }
+  const summary = await runTier2JudgedPass(pass, options.firstReviewsOf?.(pass) ?? NO_FIRST_REVIEWS)
   const reviews = Object.fromEntries(Object.entries(briefs).map(([id, b]) => [id, b.length]))
   const endOf = (id: string) => summary.abstentions.find(a => a.lead.id === id)
   const rows = () => {
