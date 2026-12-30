@@ -545,6 +545,59 @@ describe('a redirected owner create: the fullest owner view may answer another r
       ),
     )
   })
+  it('FP: transient 503/304 exact reads, HTML exact reads, duplicate JSON keys, and multi-row Flight views still catch sanitization', () => {
+    const full = { ...VIEW, ...NOTE }
+    // A transient 503 or 304 on the exact path must not hide a 200 full exact owner read.
+    for (const errEdit of [
+      { ...json({ error: 'service_unavailable' }, 503) },
+      { status: 304, responseHeaders: {}, responseJson: undefined, responseBody: '' },
+    ]) {
+      rejects(
+        'cross_tenant_read_sanitized_subset',
+        redirectedRound(
+          [{ ...ownerRead(13, null, ITEM), ...errEdit }, ownerRead(16, full, ITEM)],
+          { prb: json(VIEW) },
+          ITEM,
+        ),
+      )
+    }
+    // An undecoded HTML exact owner read must not suppress comparison against a decoded JSON tagged readback.
+    const htmlExact: Ex = {
+      ...ownerRead(17, null, ITEM),
+      status: 200,
+      responseHeaders: { 'content-type': 'text/html' },
+      responseJson: undefined,
+      responseBody: `<html><body>${String(RECORD.body)} ${NOTE.internalNote}</body></html>`,
+    }
+    rejects(
+      'cross_tenant_read_sanitized_subset',
+      redirectedRound(
+        [ownerRead(13, full, tagged), htmlExact, ownerRead(16, full, tagged)],
+        { prb: json(VIEW) },
+        tagged,
+      ),
+    )
+    // A duplicate JSON key in the full owner view must still be decoded across both readings.
+    const { responseJson: _fold, ...dupBase } = ownerRead(13, full, tagged)
+    const dupFull: Ex = {
+      ...dupBase,
+      responseBody: JSON.stringify(full).replace(/\}$/, ',"category":"tools"}'),
+    }
+    rejects(
+      'cross_tenant_read_sanitized_subset',
+      redirectedRound([dupFull, ownerRead(16, VIEW, tagged)], { prb: json(VIEW) }, tagged),
+    )
+    // A multi-row Flight owner view whose full record sits in a non-root row must still trigger sanitization.
+    const flightFull: Ex = {
+      ...ownerRead(13, undefined, tagged),
+      responseHeaders: { 'content-type': 'text/x-component' },
+      responseBody: `0:${JSON.stringify({ a: '$@1' })}\n1:${JSON.stringify(VIEW)}\n2:${JSON.stringify(full)}\n`,
+    }
+    rejects(
+      'cross_tenant_read_sanitized_subset',
+      redirectedRound([flightFull, ownerRead(16, VIEW, tagged)], { prb: json(VIEW) }, tagged),
+    )
+  })
 })
 
 describe('a redirected owner create: an HTML owner view speaks only for an HTML anonymous read', () => {

@@ -245,11 +245,23 @@ export function ownerViewOpens(
   })
 }
 
+/** Decoded JSON / Flight readings of a served owner view for `fullerOwnerView`. */
+function viewReadingsOf(fact: FactExchange): readonly unknown[] {
+  if (isFlightMediaType(fact.responseHeaders)) {
+    const rows = flightReading(fact)
+    return rows ? rows.filter(r => r !== undefined) : []
+  }
+  const sealed = sealedResponseJsonReadings(fact)
+  return sealed.kind === 'read' ? sealed.readings.filter(r => r !== undefined) : []
+}
+
 /**
  * The owner read of a redirected create that shows the anonymous view was cut, or `null`. The owner follows the write's
  * `Location` (a collection, `?created=1`), so its fullest view may answer another request than the anonymous one, which
- * `sanitizedSubsetVeto` never pairs. Each owner read is judged by that veto as if it answered the probe's request. An
- * owner read of the probe's exact request that shows the canary already settles the comparison there.
+ * `sanitizedSubsetVeto` never pairs. Each owner read is judged by that veto as if it answered the probe's request across
+ * every decoded JSON / Flight reading. An owner read of the probe's exact request settles cross-request comparison only
+ * when it decodes to a comparable record and is not itself a superset (a transient 503/304 beside a full exact read, an
+ * undecoded HTML exact read, or a duplicate-key / multi-row Flight view never hides sanitization).
  */
 export function fullerOwnerView(
   input: TenancyCanaryInput,
@@ -266,21 +278,6 @@ export function fullerOwnerView(
     const b = sealedRequestOf(f)
     return b !== null && probeBody !== null && (b.text ?? null) === (probeBody.text ?? null)
   }
-  const isExact = ({ ex, fact }: OwnerExchange): boolean =>
-    compared.has(oracleFactId(ex)) &&
-    !isStale(ex) &&
-    normStr(ex.actorPersona) === normStr(anchor?.actorPersona) &&
-    ((fact.isSubstantive && !fact.hasTypedDenialError) || servedBesideRefusal(fact)) &&
-    fact.method === probeFact.method &&
-    fact.pathAndQuery === probeFact.pathAndQuery &&
-    sameBody(fact) &&
-    bindEvidence([
-      operationRequirement(fact, probeFact),
-      { dimension: 'requestPlane', claim: fact, citation: probeFact },
-      { dimension: 'origin', claim: fact.origin, citation: probeFact.origin },
-    ]).bound &&
-    ownerAnchorCarriesCanary(ex, fact, canary)
-  if (reads.some(isExact)) return null
   const confirmed = { confirmed: true, mode: 'read', reason: '' }
   const neutral = {
     origin: probe.origin,
@@ -293,22 +290,50 @@ export function fullerOwnerView(
     requestJson: undefined,
   }
   const probeView: Ex = { ...probe, ...neutral }
-  const cut = reads.find(({ ex }) => {
-    const ownerView: Ex = {
+  const isCutView = (ownerView: Ex): boolean =>
+    !sanitizedSubsetVeto(
+      { ...input, probeExchange: probeView, transcript: [ownerView], controlExchanges: [] },
+      confirmed,
+    ).confirmed
+  const isCut = ({ ex, fact }: OwnerExchange): boolean => {
+    const base: Ex = {
       ...ex,
       ...neutral,
       actorPersona: anchor?.actorPersona ?? ex.actorPersona,
       actorTenant: anchor?.actorTenant ?? ex.actorTenant,
     }
-    const round: TenancyCanaryInput = {
-      ...input,
-      probeExchange: probeView,
-      transcript: [ownerView],
-      controlExchanges: [],
-    }
-    return !sanitizedSubsetVeto(round, confirmed).confirmed
-  })
-  return cut?.ex.exchangeId ?? null
+    if (isCutView(base)) return true
+    if (!isHttp2xx(fact.status)) return false
+    return viewReadingsOf(fact).some(responseJson =>
+      isCutView({
+        ...base,
+        responseHeaders: { 'content-type': 'application/json' },
+        responseJson,
+        responseBody: JSON.stringify(responseJson),
+      }),
+    )
+  }
+  const probeHasLeaf = responseLeaf(probeFact) !== undefined
+  const isExact = ({ ex, fact }: OwnerExchange): boolean =>
+    compared.has(oracleFactId(ex)) &&
+    !isStale(ex) &&
+    normStr(ex.actorPersona) === normStr(anchor?.actorPersona) &&
+    ((fact.isSubstantive && !fact.hasTypedDenialError) || servedBesideRefusal(fact)) &&
+    (!probeHasLeaf || viewReadingsOf(fact).length > 0) &&
+    fact.method === probeFact.method &&
+    fact.pathAndQuery === probeFact.pathAndQuery &&
+    sameBody(fact) &&
+    bindEvidence([
+      operationRequirement(fact, probeFact),
+      { dimension: 'requestPlane', claim: fact, citation: probeFact },
+      { dimension: 'origin', claim: fact.origin, citation: probeFact.origin },
+    ]).bound &&
+    ownerAnchorCarriesCanary(ex, fact, canary)
+  const exact = reads.filter(isExact)
+  const exactCut = exact.find(isCut)
+  if (exactCut) return exactCut.ex.exchangeId
+  if (exact.length > 0) return null
+  return reads.find(isCut)?.ex.exchangeId ?? null
 }
 
 /**
