@@ -102,8 +102,8 @@ const confirms = (name: string, entries: Entry[]) => {
   assert.equal(r.confirmed, true, `${name}: ${r.reason}`)
   assert.equal(r.evidence.siblingGuardExchangeId, 'g', name)
 }
-const denied403 = (step: Extra = {}) =>
-  entry('g', 'setup', 403, 'disabled', { pathAndQuery: SIBLING, requestBody: SENT, ...step })
+const denied401 = (step: Extra = {}) =>
+  entry('g', 'setup', 401, 'sign in', { pathAndQuery: SIBLING, requestBody: SENT, ...step })
 const at = (e: Entry, startedAt: number, endedAt: number): Entry =>
   ({ ...e, startedAt, endedAt }) as Entry
 
@@ -116,9 +116,17 @@ describe('K1E: authenticated PRG create as the sibling guard witness', () => {
     }
     const g401 = entry('g', 'setup', 401, 'no', { pathAndQuery: SIBLING, requestBody: SENT })
     confirms('anonymous 401', [g401, create(), ...reads()])
-    confirms('anonymous 403', [denied403(), create(), ...reads()])
     confirms('JSON item', [bounce(), create(), ...reads(JSON.stringify({ id: 123, name: CANARY }))])
     confirms('trailing slash', [bounce(), create('/items/123/'), ...reads(PAGE, '/items/123/')])
+  })
+
+  test('R3-05 FP 5: an anonymous 403 (a CSRF refusal on an open form) proves no sign-in -> REJECTED', () => {
+    for (const text of ['<p>CSRF verification failed. CSRF cookie not set.</p>', 'Forbidden', '']) {
+      const g = denied401()
+      Object.assign(g.step, { status: 403, body: text })
+      rejects(`403 ${text}`, [g, create(), ...reads()])
+    }
+    confirms('the same round with a 401', [denied401(), create(), ...reads()])
   })
 
   test('TP: an unrelated earlier list, other canary and unrelated Referer -> CONFIRMED', () => {
@@ -150,17 +158,17 @@ describe('K1E: authenticated PRG create as the sibling guard witness', () => {
       ['header', plant('', { requestHeaders: { 'x-name': CANARY } })],
       ['repeated JSON key', plant('{"name":"a","name":"b"}')],
     ] as const) {
-      rejects(`planted before: ${name}`, [e, denied403(), create(), ...reads()])
-      rejects(`planted after: ${name}`, [denied403(), create(), ...reads()], [e])
+      rejects(`planted before: ${name}`, [e, denied401(), create(), ...reads()])
+      rejects(`planted after: ${name}`, [denied401(), create(), ...reads()], [e])
     }
     // The reviewer's shape: the public control planted it on a page of another collection.
     const w = '/workspaces/w42'
-    rejects('existing workspace', [plant(SENT), denied403(), create(w), ...reads(PAGE, w)])
+    rejects('existing workspace', [plant(SENT), denied401(), create(w), ...reads(PAGE, w)])
   })
 
   test('R3-05 FP 2: a caller-chosen redirect target is no new object -> REJECTED', () => {
     const headers = { 'content-type': FORM, referer: `${ORIGIN}${CREATED}` }
-    const g = denied403({ requestHeaders: headers })
+    const g = denied401({ requestHeaders: headers })
     const a = create()
     Object.assign(a.step.requestHeaders, headers)
     rejects('Referer', [g, a, ...reads()])
@@ -190,7 +198,7 @@ describe('K1E: authenticated PRG create as the sibling guard witness', () => {
       again(200, '<h1>Item 123</h1>'),
     ])
     for (const path of ['/errors/err-403', '/errors/403', '/errors/ref-8842', '/items/err-403'])
-      rejects(`persistent ${path}`, [denied403(), create(path), ...reads(PAGE, path)])
+      rejects(`persistent ${path}`, [denied401(), create(path), ...reads(PAGE, path)])
     rejects('denial page', [bounce(), create('/forbidden'), ...reads(PAGE, '/forbidden')])
     const query = `${CREATED}?error=1`
     rejects('error query', [bounce(), create(query), ...reads(PAGE, query)])
@@ -199,7 +207,7 @@ describe('K1E: authenticated PRG create as the sibling guard witness', () => {
   test('R3-05 FP 4: an exchange in flight during the create is not after it -> REJECTED', () => {
     const list = (body: string) => authed('l', 200, body, { method: 'GET', pathAndQuery: '/items' })
     const round = (listed: Entry): Entry[] => [
-      at(denied403(), 1, 5),
+      at(denied401(), 1, 5),
       at(create(), 10, 20),
       listed,
       at(follow(), 30, 40),

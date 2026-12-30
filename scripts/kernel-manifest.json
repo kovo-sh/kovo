@@ -5515,10 +5515,12 @@
     {
       "file": "src/server/kernel/support/id-segment.ts",
       "reasons": [
-        "kernel_directory"
+        "call_graph_reachable"
       ],
       "matchedExports": [],
-      "reachableFrom": []
+      "reachableFrom": [
+        "src/server/proof-receipt.ts::verifyReceipt"
+      ]
     },
     {
       "file": "src/server/kernel/support/identity-binding-cred-plane.ts",

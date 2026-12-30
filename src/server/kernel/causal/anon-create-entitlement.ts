@@ -24,8 +24,8 @@
  *      before/after authenticated readback of the probe's own exact route path (`anonCanaryReadback`);
  *   5. non-public premise: a host-recorded credential-free 401/403 or 302/303/307/308 login/SSO bounce that is
  *      auth-dependent (a wire-authenticated replay of that same request apart from host-attested credentials is
- *      served a non-soft-denied 2xx, or a PRG create two ordered reads confirm (`isConfirmedCreate`); a 403 that
- *      blocks every caller proves nothing) on a same-verb direct sibling: a
+ *      served a non-soft-denied 2xx, or, beside a 401 or login bounce, a PRG create two ordered reads confirm
+ *      (`isConfirmedCreate`); a 403 that blocks every caller proves nothing) on a same-verb direct sibling: a
  *      plain (no dot segment / escape) route with exactly the probe's parent namespace (at least two non-version
  *      segments), which proves that namespace authenticates this kind of operation (never a cross-verb or deeper
  *      sub-route: public write + private read is by design), plus the shared `must_be_non_public` stage (any other
@@ -549,6 +549,8 @@ function createdObjectOf(a: AnonCreateEntry): { readonly url: URL; readonly id: 
 /**
  * K1E: the authenticated twin `a` of the denied `e` was accepted by a Post-Redirect-Get create. A redirect alone may be
  * a refusal, so every condition holds, on host order (`x` is after `a` only when `a` was done before `x` was sent):
+ *   0. `e` was refused for want of a sign-in (401 or a login bounce). A 403 never says so: a form open to everyone
+ *      answers 403 to a cookieless post that fails its CSRF check, and accepts the same post beside any session;
  *   1. `a` redirects to a new object of the collection it posted to (`createdObjectOf`);
  *   2. the caller never chose that id: no request plane of `a` (target, headers such as `Referer`, decoded body) names
  *      it, and neither does `e`'s answer nor either plane of any exchange not provably after `a` (one in flight counts);
@@ -562,6 +564,8 @@ function isConfirmedCreate(
   e: AnonCreateEntry,
   entries: readonly AnonCreateEntry[],
 ): boolean {
+  const refusal = anonWitnessOutcomeOf(foldTranscriptEntryOutcome(e))
+  if (refusal !== 'unauthenticated' && !isAuthSinkBounce(e)) return false
   const created = createdObjectOf(a)
   const body = carrierBodyOf(stepBodyText(a.step))
   if (!created || body.kind !== 'observed') return false
