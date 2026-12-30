@@ -17,6 +17,7 @@ import {
 import {
   nonceReleaseFactOf,
   type NonceBreach,
+  type NonceBreachSender,
   type NonceRecipient,
   type NonceReleaseFact,
 } from './prove-handle-subst.ts'
@@ -151,8 +152,20 @@ function gapOf(
 }
 
 /**
- * Whether the host can account for every hand-over of the stored round's nonce. Only a release up to the judged
- * execution counts: a later one cannot have caused it. A breach has no send time of its own, so it always counts.
+ * The breach is a static resource (an avatar URL that repeats the stored name) the judged page itself asked for once its
+ * document was answered: that document already held whatever executed, so the request planted nothing in it.
+ */
+function askedByJudgedDocument(
+  sender: Extract<NonceBreachSender, { kind: 'page' }>,
+  probe: BrowserAttestationRecord,
+): boolean {
+  const judged = probe.documentLoad?.hops.at(-1)?.exchangeId ?? null
+  return judged !== null && sender.documentRef === judged && sender.persona === probe.persona
+}
+
+/**
+ * Whether the host can account for every hand-over of the stored round's nonce. Only a release or breach sent up to the
+ * judged execution counts: a later one cannot have caused it. A breach of a page the host cannot name always counts.
  */
 export function storedNonceEgressOf(
   state: RoundState,
@@ -162,8 +175,9 @@ export function storedNonceEgressOf(
   credentialOf: BrowserCredentialOf,
 ): StoredNonceEgress {
   const executedAtMs = probe.callback?.attestedAtMs ?? Number.POSITIVE_INFINITY
+  const beforeExecution = (sentAtMs: number): boolean => sentAtMs <= executedAtMs
   const releases = state.nonceEgress.releases
-    .filter(r => r.handle === mint.handle && r.releasedAtMs <= executedAtMs)
+    .filter(r => r.handle === mint.handle && beforeExecution(r.releasedAtMs))
     .map(nonceReleaseFactOf)
   const { actorPersona: persona, credentialFingerprint } = write
   // The write's own release tells a jar from the anonymous persona; a write the script handed nothing to has none.
@@ -176,7 +190,12 @@ export function storedNonceEgressOf(
     const reason = gapOf(release, writer, credentialOf)
     if (reason !== null) return { kind: 'unsealed', reason }
   }
-  const breach = state.nonceEgress.breaches.find(b => b.handle === mint.handle)
+  const breach = state.nonceEgress.breaches.find(
+    ({ handle, sender, sentAtMs }) =>
+      handle === mint.handle &&
+      (sender.kind === 'unattributed' ||
+        (beforeExecution(sentAtMs) && !askedByJudgedDocument(sender, probe))),
+  )
   return breach === undefined
     ? { kind: 'sealed', releases }
     : { kind: 'unsealed', reason: breach.reason }
