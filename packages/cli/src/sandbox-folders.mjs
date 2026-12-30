@@ -39,12 +39,12 @@ function scanInTheWay(scans) {
 }
 
 /** Kovo's stack, which runs meanwhile, its scan workers and its labs. @param {StackConfig} config */
-const isKovos = ({ project }) => (/** @type {import('./sandbox-stop.mjs').RunningContainer} */ container) =>
+export const isKovos = ({ project }) => (/** @type {import('./sandbox-stop.mjs').RunningContainer} */ container) =>
   container.labels[PROJECT_LABEL] === project || labProjectOf(container) !== undefined || isKovoLabelled(container.labels) ||
   LAB_COPY_LABEL in container.labels
 
 /** Stop the labs, which come back at the next step. @returns {Promise<string | null>} why one still runs, as a clause */
-async function stopLabs(ctx, config) {
+export async function stopLabs(ctx, config) {
   const labs = await stopRunningLabs(ctx, labEngine(ctx, config.home, config), config.home, true)
   if (labs.kind === 'failed') return `Docker in it did not list the labs (${redactText(labs.reason)})`
   const failed = labs.labs.flatMap(({ name, stop }) => (stop.kind === 'failed' ? [`${name} (${redactText(stop.reason)})`] : []))
