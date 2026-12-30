@@ -135,6 +135,25 @@ const recordedAs = (...ids: readonly string[]): RunAuthority => ({
   },
 })
 
+const rowOf = (id: string, who: string, method: string, path: string, status: number) => ({
+  ...{ id, origin: ORIGIN, method, pathAndQuery: path, personaHandle: who, status },
+  forkId: CANONICAL_UNIVERSE,
+})
+/** The run recorded these rows, and nothing else: its order and its authority flips are both read off them. */
+const runOf = (rows: readonly ReturnType<typeof rowOf>[]): RunAuthority => ({
+  ...recordedAs(...rows.map(r => r.id)),
+  flips: authorityFlipReader(wireSummariesOf(rows)),
+})
+const OTHER_DOC = '/api/docs/8'
+const getRow = (id: string, path: string, status: number, who = ACTOR_B) =>
+  rowOf(id, who, 'GET', path, status)
+const writeRow = (id: string) => rowOf(id, OWNER_A, 'PATCH', '/api/users/3', 200)
+/** The clean attempt on one record, and a later one on another whose answer flipped, each beside its peer's refusal. */
+const CLEAN_ROWS = [getRow('p', DOC, 200), getRow('peer-p', DOC, 403, PEER_C)]
+const FLIPPED_ROWS = [getRow('p2', OTHER_DOC, 200), getRow('peer-p2', OTHER_DOC, 403, PEER_C)]
+const onOther = (): KernelInputSnapshotV1 =>
+  round([], { probeId: 'p2', probed: { path: OTHER_DOC } })
+
 const LEAD = {
   ...{ id: 'lead-1', origin: ORIGIN, method: 'GET', pathTemplate: '/api/docs/{id}' },
   ...{ operationKey: 'GET /api/docs/:id', vulnClass: 'intra_tenant_rbac' },
@@ -245,6 +264,11 @@ describe("1. the capsule's own DB bracket", () => {
 
   test('TP: and it never takes the other witnesses of its lead down with it', () => {
     assert.equal(decide([capsuleOf(across(still, still)), round()]), 'review:p')
+  })
+
+  test('TP: nor does a later run flip beside it: the clean attempt before both is argued', () => {
+    const run = runOf([...CLEAN_ROWS, getRow('r', OTHER_DOC, 403), writeRow('w'), ...FLIPPED_ROWS])
+    assert.equal(decide([capsuleOf(across(still, still)), round(), onOther()], run), 'review:p')
   })
 
   test('CLEAN: neither, when the bracket cannot say who changed what', () => {
@@ -394,10 +418,45 @@ describe('5. a change speaks only for what came after it, and for what it names'
     assert.equal(decide([clean, named], inOrder), 'review:p', 'TP: its grant is placed after')
   })
 
-  const rowOf = (id: string, who: string, method: string, path: string, status: number) => ({
-    ...{ id, origin: ORIGIN, method, pathAndQuery: path, personaHandle: who, status },
-    forkId: CANONICAL_UNIVERSE,
+  test('TP: a run flip whose writes all came after the clean attempt never taints it', () => {
+    const run = runOf([...CLEAN_ROWS, getRow('r', OTHER_DOC, 403), writeRow('w'), ...FLIPPED_ROWS])
+    const pollution = statePollutionOf(onOther(), run)
+    assert.deepEqual(pollution?.causes, { kind: 'exchanges', ids: ['w'] })
+    assert.equal(statePollutionOf(clean, run), null)
+    assert.equal(decide([clean, onOther()], run), 'review:p')
+    assert.equal(decide([onOther(), clean], run), 'review:p')
+    assert.equal(decide([onOther()], run), EXCLUDED, 'CLEAN: the flipped attempt alone')
   })
+
+  test('CLEAN: a run flip with a write before the clean attempt still does', () => {
+    const missing = getRow('m', OTHER_DOC, 404)
+    const early = runOf([missing, writeRow('w'), ...CLEAN_ROWS, ...FLIPPED_ROWS])
+    assert.equal(statePollutionOf(clean, early), null, 'the flip speaks for the other record alone')
+    assert.equal(decide([clean, onOther()], early), EXCLUDED)
+    const both = [missing, writeRow('w'), ...CLEAN_ROWS, writeRow('w2'), ...FLIPPED_ROWS]
+    assert.equal(decide([clean, onOther()], runOf(both)), EXCLUDED, 'one write on each side')
+    const third = (id: string, status: number) => getRow(id, '/api/docs/9', status)
+    const two = runOf([
+      ...[missing, writeRow('w'), ...CLEAN_ROWS],
+      ...[third('a', 403), writeRow('w2'), third('b', 200), ...FLIPPED_ROWS],
+    ])
+    const reach = two.flips([fact('p2', ACTOR_B, 'GET', OTHER_DOC, 200)])
+    assert.ok(reach.kind === 'flipped')
+    assert.deepEqual(reach.flip.causedBy, ['w2'], 'the first flip alone came later')
+    assert.equal(decide([clean, onOther()], two), EXCLUDED, 'a second flip has the earlier write')
+  })
+
+  test("TP: the clean attempt's own write, the only one behind a later flip, taints it not", () => {
+    const path = `${DOC}/notes`
+    const made = round([], { probed: { method: 'POST', path, status: 201, ...sending({ t: 1 }) } })
+    const own = [rowOf('p', ACTOR_B, 'POST', path, 201), rowOf('peer-p', PEER_C, 'POST', path, 403)]
+    const rows = (before: readonly ReturnType<typeof rowOf>[]) =>
+      runOf([getRow('r', OTHER_DOC, 403), ...before, ...own, ...FLIPPED_ROWS])
+    const attempts = [made, onOther()]
+    assert.equal(decide(attempts, rows([]), SENSOR_SAW_MUTATION), 'review:p')
+    assert.equal(decide(attempts, rows([writeRow('w')]), SENSOR_SAW_MUTATION), EXCLUDED, 'CLEAN')
+  })
+
   const refusedRow = rowOf('r', ACTOR_B, 'GET', DOC, 403)
   const servedRow = rowOf('s', ACTOR_B, 'GET', DOC, 200)
   const write = (id: string, who = OWNER_A) => rowOf(id, who, 'PATCH', '/api/users/3', 200)
@@ -536,6 +595,19 @@ describe('4b and 5b. the production close over a real store', () => {
       [4, [3]],
     ])
     assert.equal(argued, 1, outcomes.join())
+  })
+
+  test('TP: a member refused then served the other record across a later write keeps the first', async t => {
+    const refused = on({ who: 'member', status: 403, response: '{}' }, OTHER)
+    const write = { ...shareOn(OTHER), method: 'PATCH', path: '/api/users/3', status: 200 }
+    const steps = [...attemptOn(FIRST), refused, write, ...attemptOn(OTHER)]
+    const { argued, outcomes } = await reviewedOver(t, steps, [
+      [0, []],
+      [5, []],
+    ])
+    assert.equal(argued, 1, outcomes.join())
+    const alone = await reviewedOver(t, steps, [[5, []]])
+    assert.deepEqual([alone.argued, alone.outcomes], [0, ['source_excluded.state_pollution']])
   })
 
   test('CLEAN: one recorded before both taints both', async t => {
