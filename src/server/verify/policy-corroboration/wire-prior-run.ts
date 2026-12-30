@@ -186,12 +186,24 @@ function pathWordsOf(facts: readonly KisFact[]): PathWords {
 type RecordKinds = { readonly kind: 'any' } | { readonly kind: 'of'; readonly names: string[] }
 
 /**
+ * How sure a tie must be. `possible`: doubt ties, for a reader that vetoes or shows. `stated`: doubt over an action word
+ * ties nothing, for a reader that credits an effect.
+ */
+type TieBar = 'possible' | 'stated'
+
+/**
  * A path referent may be an action on the collection before it (`/docs/share/7`), so each word before it that holds records
  * counts too. When a write addresses the id and no word there holds records (`/share/7`), nothing says which kind it is.
+ * Both are doubt: at the `stated` bar the referent speaks for itself alone.
  */
-function recordKindsOf({ referent, under, reading }: NamedValue, words: PathWords): RecordKinds {
+function recordKindsOf(
+  { referent, under, reading }: NamedValue,
+  words: PathWords,
+  bar: TieBar,
+): RecordKinds {
   if (referent === null) return { kind: 'any' }
   const own = singularOf(referent)
+  if (bar === 'stated') return { kind: 'of', names: [own] }
   const holding = under.map(singularOf).filter(word => words.holding.has(word))
   if (reading === 'written' && holding.length === 0 && !words.holding.has(own))
     return { kind: 'any' }
@@ -204,10 +216,10 @@ function recordKindsOf({ referent, under, reading }: NamedValue, words: PathWord
  * the names must agree (`docs/7`, `docId: 7`, `parent_doc: 7`). An id key whose kind is no path collection of the capsule
  * (`resource_id`) may refer to any record, and a value nothing names may too (fail closed).
  */
-function mayBeOneObject(a: NamedValue, b: NamedValue, words: PathWords): boolean {
+function mayBeOneObject(a: NamedValue, b: NamedValue, words: PathWords, bar: TieBar): boolean {
   if (a.value !== b.value) return false
   if (readsAsIssued(a.value)) return true
-  const [x, y] = [recordKindsOf(a, words), recordKindsOf(b, words)]
+  const [x, y] = [recordKindsOf(a, words, bar), recordKindsOf(b, words, bar)]
   if (x.kind === 'any' || y.kind === 'any') return true
   if (x.names.some(n => y.names.some(m => n.includes(m) || m.includes(n)))) return true
   return [a, b].some(
@@ -218,7 +230,10 @@ function mayBeOneObject(a: NamedValue, b: NamedValue, words: PathWords): boolean
 /** Whether a recorded exchange names, targets or returns the probe's actor, respectively an id the probe names. */
 export interface ProbeReach {
   readonly actor: (f: KisFact) => boolean
+  /** On doubt `true`: for a veto or a row to show, never to credit an effect. */
   readonly object: (f: KisFact) => boolean
+  /** `object` without the doubt over a write's action word: for crediting an effect. */
+  readonly statedObject: (f: KisFact) => boolean
 }
 
 /**
@@ -238,16 +253,18 @@ export function probeReachOf(snapshot: KernelInputSnapshotV1, probe: KisFact): P
   )
   const probed = Map.groupBy(requestNamesOf(probe), ({ value }) => value)
   const namedBy = (f: KisFact): readonly NamedValue[] => [...requestNamesOf(f), ...answerNamesOf(f)]
+  const names = (f: KisFact, bar: TieBar): boolean => {
+    if (targets(f, v => probed.has(v))) return true
+    const shared = namedBy(f).filter(({ value }) => probed.has(value))
+    if (shared.length === 0) return false
+    const words = pathWordsOf([...snapshot.facts, f])
+    return shared.some(a => (probed.get(a.value) ?? []).some(b => mayBeOneObject(a, b, words, bar)))
+  }
   return {
     actor: f =>
       targets(f, v => actorIds.has(v)) || namedBy(f).some(({ value }) => actorIds.has(value)),
-    object: f => {
-      if (targets(f, v => probed.has(v))) return true
-      const shared = namedBy(f).filter(({ value }) => probed.has(value))
-      if (shared.length === 0) return false
-      const words = pathWordsOf([...snapshot.facts, f])
-      return shared.some(a => (probed.get(a.value) ?? []).some(b => mayBeOneObject(a, b, words)))
-    },
+    object: f => names(f, 'possible'),
+    statedObject: f => names(f, 'stated'),
   }
 }
 

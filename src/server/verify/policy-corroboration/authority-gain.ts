@@ -91,7 +91,7 @@ function bearsOnRead(snapshot: KernelInputSnapshotV1, write: KisFact, read: KisF
   if (inFlippedFamily(read.path, write.path) || inFlippedFamily(write.path, read.path)) return true
   // The refusal's own body names nothing the reader asked for.
   const { responseBody: _body, responseJson: _json, ...asked } = read
-  if (probeReachOf(snapshot, write).object(asked)) return true
+  if (probeReachOf(snapshot, write).statedObject(asked)) return true
   if (read.actorPersona === null) return false
   const identities = identitiesOf(snapshot, read.actorPersona)
   const inPath = pathIdsOf(write).map(id => id.slice(id.indexOf(':') + 1))
