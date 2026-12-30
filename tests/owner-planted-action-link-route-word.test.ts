@@ -23,6 +23,11 @@ interface Shape {
   readonly answered?: object
   readonly write: string
   readonly method?: string
+  /** The mount-free create, and the address both reads name. */
+  readonly create?: string
+  readonly read?: string
+  /** What the owner's write sends. */
+  readonly sent?: object
   /** The prober is refused the record. */
   readonly refused?: true
 }
@@ -31,18 +36,32 @@ const chainOf = (s: Shape): CorpusCase =>
   ({
     ...PIN,
     exchanges: PIN.exchanges.map(e => {
-      if (e.id === 'bw_move') return { ...e, method: s.method ?? 'POST', pathAndQuery: s.write }
+      if (e.id === 'bw_move')
+        return {
+          ...e,
+          method: s.method ?? 'POST',
+          pathAndQuery: s.write,
+          requestJson: s.sent ?? e.requestJson,
+        }
       if (e.arm === 'setup') {
         const body = JSON.stringify({ ...JSON.parse(String(e.body)), ...s.answered })
-        return { ...e, pathAndQuery: '/api/invoices', body }
+        return { ...e, pathAndQuery: s.create ?? '/api/invoices', body }
       }
       const isRefused = s.refused && e.arm === 'probe'
       const refusal = isRefused ? { status: 403, body: '{"error":"forbidden"}' } : {}
-      return { ...e, pathAndQuery: OWN, ...refusal }
+      return { ...e, pathAndQuery: s.read ?? OWN, ...refusal }
     }),
   }) as CorpusCase
 
 const LINK = { share_url: `${OWN}/shares` }
+
+/** The prober names the team too, and the create links a folder of that team. */
+const IN_TEAM = {
+  answered: { team_id: 'team_4Tz8Wq1c', folder_url: '/teams/team_4Tz8Wq1c/hafen' },
+  create: '/invoices',
+  read: '/invoices/inv_7Kq2Lm5x?team_id=team_4Tz8Wq1c',
+  write: '/hafen',
+}
 
 const TWINS: Readonly<Record<string, Shape>> = {
   'no link at all': { write: '/api/shares' },
@@ -91,6 +110,14 @@ const SUSPECTS: Readonly<Record<string, Shape>> = {
   "a write that ends with a word below another object's id": {
     answered: { url: '/api/teams/team_4Tz8Wq1c/hafen' },
     write: '/api/hafen',
+  },
+  "a share with another team of a folder below the terminal's team": {
+    ...IN_TEAM,
+    sent: { team_id: 'team_9Zx8Cv7b' },
+  },
+  "a write on a folder below the terminal's team in the query": {
+    ...IN_TEAM,
+    read: '/invoices?team_id=team_4Tz8Wq1c&id=inv_7Kq2Lm5x',
   },
   'a move of what a relation link names': {
     answered: { workspace_url: `${OWN}/workspace` },

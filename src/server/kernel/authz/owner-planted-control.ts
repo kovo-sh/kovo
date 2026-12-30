@@ -358,14 +358,16 @@ function containerWordsOf(
 }
 
 /**
- * `text` without its last segment where it is a link that ends right behind one of `ids` (`/notes/<id>/shares`): that word
- * names what the link does with the object, or the list below it. A longer tail, a query or a fragment may name a container.
+ * `text` without its last segment where it is a link one word below the planted object's own address `own` (the create's
+ * path and the new id: `/notes/<id>/shares`): that word names what the link does with the object, or the list below it. A
+ * longer tail, a query or a fragment may name a container, and so may a word below any other object (`/teams/<id>/hafen`).
  */
-const withoutActionWord = (text: string, ids: readonly string[]): string => {
-  const segments = linkSegments(text)
-  const [id, action] = segments?.slice(-2) ?? []
-  const isAction = id !== undefined && !!action && ids.includes(id)
-  return isAction && text.endsWith(`/${id}/${action}`) ? text.slice(0, -action.length - 1) : text
+const withoutActionWord = (text: string, own: readonly string[]): string => {
+  const segments = linkSegments(text) ?? []
+  const action = segments[own.length]
+  const isBelow = segments.length === own.length + 1 && own.every((v, i) => v === segments[i])
+  const isAction = isBelow && !!action && text.endsWith(`/${own.at(-1)}/${action}`)
+  return isAction ? text.slice(0, -action.length - 1) : text
 }
 
 /**
@@ -406,7 +408,13 @@ export function namesOnlySiblings(
   const path = asked.address
   const isPost = requestOf(e).method === 'POST'
   const shownContainers = containersIn(answered)
-  const endContainers = containersIn(new Set([...answered].map(v => withoutActionWord(v, targets))))
+  // A terminal that names a second answered id may name a container by it, so no link is then the object's own.
+  const [target, ...others] = targets
+  const created = linkSegments(entryRawPath(setup))
+  const isOneTarget = target !== undefined && others.length === 0 && created !== null
+  const endContainers = isOneTarget
+    ? containersIn(new Set([...answered].map(v => withoutActionWord(v, [...created, target]))))
+    : shownContainers
   const isRouteText = (v: string, i: number): boolean => {
     const containers = isPost && i === path.length - 1 ? endContainers : shownContainers
     const word = v.toLowerCase()
