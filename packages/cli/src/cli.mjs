@@ -180,17 +180,19 @@ Projects, runs and findings do not move along: they stay in the old one, and the
 With --json, the envelope holds only what comes next; add --full for every step's record and details.`,
   },
   status: {
-    options: { ...DIR, url: str, json: bool, full: bool },
+    options: { ...DIR, url: str, json: bool, full: bool, watch: bool },
     // `full`: the stack report is all there is, so nothing of it is left out.
-    load: flags => (flags.url ? Promise.all([runs(), import('./stack.mjs')]) : import('./setup-status.mjs')),
+    load: flags => (flags.url && !flags.watch ? Promise.all([runs(), import('./stack.mjs')]) : import('./setup-status.mjs')),
     run: (code, ctx, flags, overrides) => {
       if (!Array.isArray(code)) return code.cmdSetupStatus(ctx, flags, overrides.setup)
       const [{ agentCommand }, { cmdStatus }] = code
       return agentCommand(ctx, { ...flags, full: true }, 'status', emit => cmdStatus(ctx, flags, emit))
     },
-    help: `Usage: kovo status [--json] [--full] [--dir <path>]
+    help: `Usage: kovo status [--watch | --json] [--full] [--dir <path>]
 
 Show setup progress and the next command. Pass --url <url> for the stack health report.
+With --watch, your terminal shows the steps live while setup runs somewhere else, such as in your coding agent. It ends when
+setup is complete or needs you, or with Ctrl+C, and changes nothing.
 With --json, the envelope holds only what comes next; add --full for every step's record and details.`,
   },
   wait: {

@@ -96,7 +96,12 @@ export async function cmdLabBoot(caller, given, overrides = {}) {
     const flags = kept === null ? given : { ...bootFlags(kept), ...given }
     // The user's yes goes with the boot, and only the start writes it down: whatever ends the boot before that leaves the lab as it is.
     const sameApp = flags['same-app'] ? yesTo(repo) : kept?.sameApp ?? null
-    const ctx = sameApp === null ? caller : { ...caller, sameApp }
+    /** @type {number | null} */
+    let bootMs = null
+    const onJobEnded = (/** @type {number} */ tookMs) => {
+      bootMs = tookMs
+    }
+    const ctx = { ...caller, onJobEnded, ...(sameApp === null ? {} : { sameApp }) }
     /** What had to stop before this lab may run. @type {string[]} */
     let settled = []
     const composeFile = flags['compose-file'] ?? LAB_COMPOSE_FILE
@@ -246,7 +251,7 @@ export async function cmdLabBoot(caller, given, overrides = {}) {
     const result = poll.kind === 'finished' ? poll.result : { kind: 'error', reason: poll.reason, fixes: [] }
     const data = { ...labData(result), source }
     const outcome = labOutcome(result, data, ctx)
-    if (selectedRepo === repo) recordLabBoot(home, outcome, ctx.now)
+    if (selectedRepo === repo) recordLabBoot(home, outcome, ctx.now, bootMs)
     else recordOtherLabBoot(home, repo, outcome, ctx.now)
     if (result.kind === 'needs_human' || result.kind === 'vendor_choice')
       return emit('needs_human', result.reason, data, outcome.fixes)
