@@ -232,7 +232,9 @@ function attachLeadRoute(
   if (typeof parsed === 'string') return refuse(parsed)
   const { origin, route, routePath, oracle, at, param, words } = parsed
   if (at !== null || words.length > 0)
-    return refuse('takes only --route and --oracle (or --param): the lead keeps its text and its anchor')
+    return refuse(
+      'takes only --route and --oracle (or --param): the lead keeps its text and its anchor',
+    )
   if (route === null) return refuse(`missing --route: ${LEAD_ROUTE_HINT}`)
   if (!isOneEndpoint(route))
     return refuse(`--route '${route}' is not one endpoint: ${LEAD_ROUTE_HINT}`)
@@ -292,11 +294,7 @@ const leadLine = (r: BoardLeadRow): string =>
   `[${leadStateLabel(r.state)}] ${renderSwarmBoardEvent(r.lead)}${besideOf(r)}`
 
 /** A lead the caller holds, with what the wire has answered on its route so far. */
-function heldLeadLine(
-  row: BoardLeadRow,
-  board: SwarmBoard,
-  wire: readonly LeadWireRow[],
-): string {
+function heldLeadLine(row: BoardLeadRow, board: SwarmBoard, wire: readonly LeadWireRow[]): string {
   const { lead, state } = row
   const observed = `observed_wire=${observedWireOf(board.leads.rowsOnRoute(wire, lead))}`
   return `held by you: [${leadStateLabel(state)}] ${observed} ${renderSwarmBoardEvent(lead)}${besideOf(row)}`
@@ -518,7 +516,8 @@ function leadFlagsOf(tail: readonly string[]): LeadFlags | string {
     } else if (flag === '--param') {
       if (param !== null) return 'duplicate --param: post one lead per input'
       const named = namedInputOf(value)
-      if (named.name === '' || value.includes(' ')) return `--param '${value}' is not one input name`
+      if (named.name === '' || value.includes(' '))
+        return `--param '${value}' is not one input name`
       param = named
     } else break
   }

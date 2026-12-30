@@ -18,10 +18,7 @@
  *
  * Run-scoped and bounded: a member leaves on settle and an empty group is deleted.
  */
-import {
-  normalizeMutatedInput,
-  type MutatedInput,
-} from '../../core/dedup/finding-fingerprint.ts'
+import { normalizeMutatedInput, type MutatedInput } from '../../core/dedup/finding-fingerprint.ts'
 import type { LiveMaxSubWorkers } from '../../core/budgets/run-safety-budgets-workload.ts'
 import { createKvPrefixGuard, type KvPrefixGuard } from '../live-turn-kv-prefix.ts'
 import type { ContextMessage } from '../engine-contracts.ts'
@@ -103,24 +100,16 @@ export type LeadInput =
 /** A lead as a confirmation is matched to it. */
 export type SettleableLead = LeadAnchor & { readonly input: LeadInput }
 
-/** The input scope of a lead naming `oracle`, posted with `named` (`null`: the poster named no input). */
+/**
+ * The input scope of a lead naming `oracle`, posted with `named` (`null`: the poster named no input). Only a flaw that shows
+ * at a sink is one input's; a flaw in state or across sites is the operation's.
+ */
 export function leadInputOf(oracle: string | null, named: MutatedInput | null): LeadInput {
-  const family = resolveOracleRoute(oracle)?.proofFamily ?? 'unspecified'
-  switch (family) {
-    case 'authz':
-    case 'protocol_state':
-    case 'usage_limit':
-    case 'cross_site':
-      return { kind: 'whole_operation' }
-    case 'input_execution':
-    case 'header_contract':
-    case 'unspecified': {
-      const input = normalizeMutatedInput(named)
-      return input === null ? { kind: 'unstated' } : { kind: 'named', input }
-    }
-    default:
-      return assertNever(family, 'ProofFamily')
-  }
+  const route = resolveOracleRoute(oracle)
+  if (route !== null && route.spec.effectPlane !== 'sink_boundary')
+    return { kind: 'whole_operation' }
+  const input = normalizeMutatedInput(named)
+  return input === null ? { kind: 'unstated' } : { kind: 'named', input }
 }
 
 /** `body:name`, or the bare name when no location is stated. */

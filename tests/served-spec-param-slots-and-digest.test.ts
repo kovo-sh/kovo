@@ -170,7 +170,14 @@ test('an introspection answer gives its root fields, each input cycle expanded o
   assert.deepEqual(parseGraphqlIntrospectionOperations(INTROSPECTION), [
     {
       ...{ opType: 'query', field: 'notes' },
-      args: ['where', 'where.title', 'where.and', 'where.owner', 'where.owner.id', 'where.owner.notes'],
+      args: [
+        'where',
+        'where.title',
+        'where.and',
+        'where.owner',
+        'where.owner.id',
+        'where.owner.notes',
+      ],
     },
     { opType: 'mutation', field: 'editNote', args: ['id', 'input', 'input.ownerId'] },
   ])
@@ -196,6 +203,8 @@ test('a served introspection answer puts its operations and arguments on the pat
   ])
   const edit = ledger.coverage().operations.find(o => o.op.endsWith(':editNote'))
   assert.deepEqual([edit?.state, edit?.sources], ['unsent', ['served_spec']])
-  const open = ledger.frontier().find(i => i.kind === 'operation' && i.op.route.endsWith(':editNote'))
+  const open = ledger
+    .frontier()
+    .find(i => i.kind === 'operation' && i.op.route.endsWith(':editNote'))
   assert.match(JSON.stringify(open), /"input\.ownerId"/)
 })

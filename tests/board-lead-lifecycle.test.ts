@@ -482,8 +482,7 @@ describe('what a wire answer rules out', () => {
     const h = harness(t)
     h.ok('w1', ...lead('bola', 'no owner check'))
     h.ok('w2', 'claim', '1')
-    const read = (id: number, persona = 'p1') =>
-      [persona, `GET /api/projects/${id}`, 200] as const
+    const read = (id: number, persona = 'p1') => [persona, `GET /api/projects/${id}`, 200] as const
     const gone = ['p2', ITEM, 404] as const
     h.explore('w2', 'r1', gone)
     h.explore('w2', 'r2', read(8), gone)

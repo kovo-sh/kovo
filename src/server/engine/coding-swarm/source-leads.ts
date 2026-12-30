@@ -26,11 +26,7 @@ import {
   type LeadAcquittal,
   type LeadWireRead,
 } from './board-lead-lifecycle.ts'
-import {
-  leadWireAnswerOf,
-  type LeadWireRow,
-  type LeadWireUniverse,
-} from './lead-wire-answer.ts'
+import { leadWireAnswerOf, type LeadWireRow, type LeadWireUniverse } from './lead-wire-answer.ts'
 import type { MinimalSwarmRuntime, MinimalWorkerOptions } from './worker-loop.ts'
 import type { SwarmBoard } from './swarm-board.ts'
 import { toCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
@@ -79,7 +75,16 @@ function wireRowOf(line: string, onUnparsable: () => void): LeadWireRow | null {
   const op = parseVariantOperationKey(spelled) ?? named
   const answer = leadWireAnswerOf(status)
   const universe = universeOf(r['fork'])
-  return { workerId, roundId, origin, op, path: sentPathOf(r['wireRoute']), persona, universe, answer }
+  return {
+    workerId,
+    roundId,
+    origin,
+    op,
+    path: sentPathOf(r['wireRoute']),
+    persona,
+    universe,
+    answer,
+  }
 }
 
 /** The host-written route ledger rows past byte `cursor` (no file yet: no round has run). */

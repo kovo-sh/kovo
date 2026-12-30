@@ -663,7 +663,8 @@ export class SwarmBoard {
     const operationKey = c.operationKey === null ? null : parseVariantOperationKey(c.operationKey)
     const settles = provedOracleRefsOf(c)
     const mutation = provedMutationOf(c)
-    const op = operationKey === null ? null : confirmationDedupKey(c, operationKey, settles, mutation)
+    const op =
+      operationKey === null ? null : confirmationDedupKey(c, operationKey, settles, mutation)
     if (this.receipts.has(c.receiptId) || (op !== null && this.operations.has(op))) return null
     const capsule: ConfirmedCapsule =
       this.receiptPlane.kind === 'bound'

@@ -1,5 +1,8 @@
 /** The `SwarmBoard` confirmation dedup key: two receipts are one confirmation only when every part of it is equal. */
-import { normalizeMutatedInput, type MutationIdentity } from '../../core/dedup/finding-fingerprint.ts'
+import {
+  normalizeMutatedInput,
+  type MutationIdentity,
+} from '../../core/dedup/finding-fingerprint.ts'
 import type { CanonicalOperationKey } from '../../core/url/lead-operation-key.ts'
 import type { OracleRef } from '../../verify/coding-prove/prove-oracle-routing.ts'
 import type { SwarmConfirmationInput } from './shared-plane-receipts.ts'

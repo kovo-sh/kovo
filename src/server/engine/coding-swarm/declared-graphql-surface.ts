@@ -140,7 +140,10 @@ export function parseGraphqlIntrospectionOperations(json: unknown): GraphqlRootF
  * The path a GraphQL answer came from (`null`: not one). A schema dump a plain `GET` downloads carries the same JSON, but
  * says nothing of where its operations are served.
  */
-export function introspectedPathOf(ex: { readonly method: string; readonly path: string }): string | null {
+export function introspectedPathOf(ex: {
+  readonly method: string
+  readonly path: string
+}): string | null {
   const url = URL.parse(ex.path, 'http://path.invalid')
   if (url === null) return null
   return ex.method.toUpperCase() === 'POST' || url.searchParams.has('query') ? url.pathname : null

@@ -49,7 +49,11 @@ import {
   UNANCHORED_LEAD,
   type LeadAnchor,
 } from '../../src/server/engine/coding-swarm/swarm-board.ts'
-import { confirmationSettlesLead, leadInputOf, type SettleableLead } from '../../src/server/engine/coding-swarm/worker-prefix-fork.ts'
+import {
+  confirmationSettlesLead,
+  leadInputOf,
+  type SettleableLead,
+} from '../../src/server/engine/coding-swarm/worker-prefix-fork.ts'
 import { runRunSession } from '../../src/server/orchestration/run-session.ts'
 import { createLlmTurnSource } from '../../src/server/orchestration/run-session-turn-sources.ts'
 import { listenDisposable } from '../../src/server/runtime/disposable-handles.ts'

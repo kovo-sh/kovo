@@ -48,7 +48,15 @@ function harness() {
   }
   const claim = (workerId: string, seq: number) => run(workerId, 'claim', String(seq)).exitCode
   const acquit = (workerId: string, seq: number) => {
-    rows.push({ origin: ORIGIN, workerId, roundId: 'r1', op: ROUTE, path: null, persona: 'bob', ...REFUSED })
+    rows.push({
+      origin: ORIGIN,
+      workerId,
+      roundId: 'r1',
+      op: ROUTE,
+      path: null,
+      persona: 'bob',
+      ...REFUSED,
+    })
     ok(workerId, 'acquit', String(seq), '--basis', 'wire', '--round', 'r1', 'refused')
   }
   const confirm = (workerId: string) =>

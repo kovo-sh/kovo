@@ -125,6 +125,38 @@ function accessRefutationOf({ cited, round, recorded }: CitedWire): readonly Lea
 
 const RESEND = 'send the probe again with kovo-run and cite the [r<N>] it answers'
 
+/** What rules out a lead of one class, in words, and the round's exchanges that do (`null`: none does). */
+interface RefutationRule {
+  readonly takes: string
+  readonly exchanges: readonly LeadWireRow[] | null
+}
+
+/** The rule of the class of flaw the lead's route settles; `null`: the host knows no route by that name. */
+function refutationRuleOf(oracle: string | null, wire: CitedWire): RefutationRule | null {
+  const route = resolveOracleRoute(oracle)
+  if (route === null) return null
+  const { cited } = wire
+  const citedIf = (...kinds: readonly LeadWireAnswer['kind'][]) =>
+    cited.some(r => kinds.includes(r.answer.kind)) ? cited : null
+  if (route.proofFamily === 'authz')
+    return {
+      takes:
+        'an access-control lead takes a 401 / 403 to a persona this same request never served, or its 404 beside ' +
+        "another persona's 2xx GET of the same path in that round",
+      exchanges: accessRefutationOf(wire),
+    }
+  if (route.proofFamily === 'input_execution')
+    return {
+      takes:
+        'a lead on an input that executes takes a 2xx answer to a request that carried the input',
+      exchanges: citedIf('served'),
+    }
+  return {
+    takes: 'it takes an answer that served the request or denied it access',
+    exchanges: citedIf('served', 'access_denied'),
+  }
+}
+
 /** Whether the cited round rules out a lead naming `oracle` on `route`, and on which exchanges. */
 export function wireRefutationOf(
   oracle: string | null,
@@ -133,52 +165,22 @@ export function wireRefutationOf(
   wire: CitedWire,
 ): WireRefutation {
   const { cited } = wire
+  const refuse = (reason: string): WireRefutation => ({ kind: 'refused', reason })
   const drawn = drawnBy(cited)
   if (cited.every(r => r.answer.kind === 'undecided'))
-    return {
-      kind: 'refused',
-      reason:
-        `the target decided nothing on ${route} in round ${roundId} (${drawn}), so that ` +
+    return refuse(
+      `the target decided nothing on ${route} in round ${roundId} (${drawn}), so that ` +
         `round rules nothing out: ${RESEND}`,
-    }
-  const family = resolveOracleRoute(oracle)?.proofFamily ?? 'unspecified'
-  const rule = (exchanges: readonly LeadWireRow[] | null, takes: string): WireRefutation =>
-    exchanges !== null
-      ? { kind: 'refuted', exchanges }
-      : {
-          kind: 'refused',
-          reason: `round ${roundId} drew ${drawn} on ${route}, which rules nothing out: ${takes}; ${RESEND}`,
-        }
-  const citedIf = (...kinds: readonly LeadWireAnswer['kind'][]) =>
-    cited.some(r => kinds.includes(r.answer.kind)) ? cited : null
-  switch (family) {
-    case 'authz':
-      return rule(
-        accessRefutationOf(wire),
-        'an access-control lead takes a 401 / 403 to a persona this same request never served, or its 404 beside ' +
-          "another persona's 2xx GET of the same path in that round",
+    )
+  const rule = refutationRuleOf(oracle, wire)
+  if (rule === null)
+    return refuse(
+      'the lead names no oracle the host knows, so no status can be read against it: cite the guard with ' +
+        '--basis source, or post the flaw with --oracle <id> (kovo-run --help lists them)',
+    )
+  return rule.exchanges === null
+    ? refuse(
+        `round ${roundId} drew ${drawn} on ${route}, which rules nothing out: ${rule.takes}; ${RESEND}`,
       )
-    case 'input_execution':
-      return rule(
-        citedIf('served'),
-        'a lead on an input that executes takes a 2xx answer to a request that carried the input',
-      )
-    case 'protocol_state':
-    case 'header_contract':
-    case 'usage_limit':
-    case 'cross_site':
-      return rule(
-        citedIf('served', 'access_denied'),
-        'it takes an answer that served the request or denied it access',
-      )
-    case 'unspecified':
-      return {
-        kind: 'refused',
-        reason:
-          'the lead names no oracle the host knows, so no status can be read against it: cite the guard with ' +
-          '--basis source, or post the flaw with --oracle <id> (kovo-run --help lists them)',
-      }
-    default:
-      return assertNever(family, 'ProofFamily')
-  }
+    : { kind: 'refuted', exchanges: rule.exchanges }
 }

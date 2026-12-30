@@ -151,7 +151,11 @@ function poolOf(o: {
       run.abort(err)
     },
   })
-  const launch = (workerId: string, lead: SettleableLead = UNANCHORED_LEAD, group?: string): void => {
+  const launch = (
+    workerId: string,
+    lead: SettleableLead = UNANCHORED_LEAD,
+    group?: string,
+  ): void => {
     const area = group ?? workerId
     if (group !== undefined)
       assert.equal(board.claimAttempt(workerId, area, { group, k: 4 }).kind, 'claimed')
