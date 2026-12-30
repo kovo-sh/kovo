@@ -19,7 +19,7 @@ import { readPrivateFile } from './private-file.mjs'
  *   clears them until its ports are published again
  * @typedef {{ kind: 'none' } | { kind: 'all' } | { kind: 'personas', ids: string[] }} UntoldUsers the accounts made in Clerk that the
  *   app has forgotten with its data and has not been told of since (`lab-clerk-events.mjs`), by Kovo's own id; `all`: every one the
- *   project has, because Kovo could not read which those are
+ *   project has: the lab started on new data, or Kovo could not read which those are
  */
 
 const labsDir = home => join(home, 'labs')
@@ -43,16 +43,20 @@ function parseUntoldUsers(raw) {
   return raw?.kind === 'personas' && isStringArray(raw.ids) && raw.ids.length > 0 ? { kind: 'personas', ids: raw.ids } : { kind: 'none' }
 }
 
+/** What the record file holds; nothing without one. @param {string} home @param {string} project @returns {Record<string, any>} */
+function readRaw(home, project) {
+  const file = recordPath(home, project)
+  return (existsSync(file) ? JSON.parse(readPrivateFile(file)) : null) ?? {}
+}
+
 /**
  * The lab a previous boot registered (`<kovoHome>/labs/<project>.json`); `restore` is null for records written
  * before Kovo recorded how to restart the lab.
  * @param {string} home @param {string} project @returns {LabRecord | null}
  */
 export function readLabRecord(home, project) {
-  const file = recordPath(home, project)
-  if (!existsSync(file)) return null
-  const parsed = JSON.parse(readPrivateFile(file))
-  if (!isProjectId(parsed?.projectId)) return null
+  const parsed = readRaw(home, project)
+  if (!isProjectId(parsed.projectId)) return null
   // An older record may spell a default port (`http://app:80`), which no browser origin does.
   const origin = typeof parsed.origin === 'string' && URL.canParse(parsed.origin) ? new URL(parsed.origin).origin : ''
   const ports = Array.isArray(parsed.hostPorts) ? parsed.hostPorts : []
@@ -95,5 +99,21 @@ export function recordLabHostPorts(home, project, hostPorts) {
 
 /** @param {string} home @param {string} project @param {LabRecord} record */
 export function writeLabRecord(home, project, record) {
-  writeFileDurable(recordPath(home, project), `${JSON.stringify(record, null, 2)}\n`, 0o600)
+  writeRaw(home, project, record)
 }
+
+/** @param {string} home @param {string} project @param {object} record */
+const writeRaw = (home, project, record) =>
+  writeFileDurable(recordPath(home, project), `${JSON.stringify(record, null, 2)}\n`, 0o600)
+
+/**
+ * Who the app has not been told of, also for a lab that no boot has registered yet: its first start may have failed.
+ * @param {string} home @param {string} project @returns {UntoldUsers}
+ */
+export const readUntoldUsers = (home, project) => parseUntoldUsers(readRaw(home, project).untoldUsers)
+
+/**
+ * Write down only that. Without a project the file is still no {@link LabRecord}: {@link readLabRecord} says null, as before.
+ * @param {string} home @param {string} project @param {UntoldUsers} untoldUsers
+ */
+export const writeUntoldUsers = (home, project, untoldUsers) => writeRaw(home, project, { ...readRaw(home, project), untoldUsers })

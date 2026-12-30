@@ -74,7 +74,7 @@ import { engineJoin, unreachableHint } from './lab-boot-reach.mjs'
 import { failed } from './lab-boot-result.mjs'
 import { planTransparentMode } from './lab-ca.mjs'
 import { recordReadyLab, takeLabOut } from './lab-copy-gate.mjs'
-import { clerkWebhookProblem, forgottenClerkUsers } from './lab-clerk-events.mjs'
+import { clerkWebhookProblem, forgottenClerkUsers, noteNewData } from './lab-clerk-events.mjs'
 import { clerkSignIn, KOVO_CLERK_KEYS, registerLabSignIn, tellClerkOrigin } from './lab-clerk.mjs'
 import { labDatabase, labDataPlaces } from './lab-database.mjs'
 import { planLabSubnets, readHostRoutes } from './lab-dns.mjs'
@@ -95,7 +95,7 @@ import {
   LAB_PROBE_ATTEMPT_TIMEOUT_MS,
   probeOrigin,
 } from './lab-network.mjs'
-import { readLabRecord, writeLabRecord } from './lab-record.mjs'
+import { readLabRecord, readUntoldUsers, writeLabRecord } from './lab-record.mjs'
 import { registerLabProject } from './lab-register.mjs'
 import {
   checkLabSourcesCommittable,
@@ -451,6 +451,7 @@ async function bootLab(ctx, input, secrets, egress) {
   const boot = { project, before, since: await engineTime(engine) }
   const upLab = tellingStops(lab, project, old => (old === null ? input.onProgress(starting) : sayWaiting(`waiting for ${old} to stop`)))
   if (again.kind !== 'none') input.onProgress(starting)
+  const isNew = noteNewData(input.home, project, repoDir, { volumes, before })
   const closed = await closeLabToHost(ctx, engine, { project, model, lab: upLab, override, deadline })
   // Never leave a lab running with a way around the gate.
   if (closed.kind === 'open') return failed('start', 'kovo', [], closed.reason + (await stop()))
@@ -636,9 +637,8 @@ async function bootLab(ctx, input, secrets, egress) {
   if (linked.kind === 'failed') return failed('register', 'kovo', [], linked.reason)
   const seen = { root: labRoot, copied: place.copied, composeFile: shown }
   const restore = { args: base, override: recorded, service, network: network.name, alias, ...seen }
-  const untoldBefore = readLabRecord(input.home, project)?.untoldUsers ?? { kind: 'none' }
   const forgotten = await forgottenClerkUsers(ctx, input.rpc, {
-    repo: repoDir, projectId: registered.projectId, volumes, before, recorded: untoldBefore,
+    repo: repoDir, projectId: registered.projectId, isNew, recorded: readUntoldUsers(input.home, project),
   })
   const record = { projectId: registered.projectId, origin, restore, hostPorts: [], database, untoldUsers: forgotten.untold }
   // Copying the code deletes the server's old copy first, and a restore never copies. So until the copy is complete the record
