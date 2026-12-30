@@ -47,9 +47,10 @@ export const PERSON_WORDS = Object.freeze([
   // The lab
   ['If the user wants it back, start it with', 'If you want it back, start it with'],
   ['Start the lab, if the user wants that', 'Start the lab, if you want that'],
-  ['if the user says that it belongs to this app', 'if it belongs to this app'],
-  ['if the user says that it is the same app', 'if it is the same app'],
   ['until the user confirms the folder', 'until you confirm the folder'],
+  ["If the user has put the lab's own folder back, it is the right one again, and only the user's yes is missing.",
+    "If you have put the lab's own folder back, it is the right one again, and only your yes is missing."],
+  ["if the user says that it is the lab's own", "if it is the lab's own"],
   ["Kovo keeps the user's yes for", 'Kovo keeps your yes for'],
   ['If the user can do neither', 'If you can do neither'],
   ['only if the user wants that', 'only if you want that'],
