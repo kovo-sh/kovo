@@ -1,16 +1,21 @@
 /**
- * A lab with both Firebase's sign-in service and Kovo's stand-in for Google's own sign-in, which share two of Google's hosts: the
+ * A lab with both Firebase's sign-in service and Kovo's stand-in for Google's own sign-in, which share three of Google's hosts: the
  * real Firebase service in front of the real stand-in (`kovo-ext`), on loopback. An ordinary sign-in with Google works through it,
  * and everything a boot asks the stand-in to refuse is still refused.
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { labIdpCli, signInAt, startIdpLab } from './helpers/lab-idp-lab.ts'
+import type { LabVendorRoutes } from '../src/domain.ts'
+import { hasLabIdp, labIdpRequest } from '../src/server/boundary/auth/lab-idp-sign-in.ts'
+import { asksLabFirebase } from '../src/server/boundary/egress/lab-firebase-service.ts'
+import { LAB_IDP_SIGN_IN_PATH } from '../src/server/core/auth/lab-idp-challenge.ts'
+import { labIdpCli, signInAt, startIdpLab, type IdpLab } from './helpers/lab-idp-lab.ts'
 
 const { startRig }: any = await import('./helpers/lab-firebase-rig.mjs' as string)
 const { SHARED_HOSTS }: any = await import(
   '../packages/cli/assets/lab-firebase/hosts.mjs' as string
 )
+const { withFirebaseRoutes }: any = await import('../packages/cli/src/lab-firebase.mjs' as string)
 const ADA = { email: 'ada@app-a.test', password: 'lab-ada-1' }
 const APP = 'http://web:3000'
 
@@ -25,7 +30,16 @@ test("the lab's stand-in for Google works and refuses as before behind the Fireb
   const redirectUri = client.redirectUris[0] ?? assert.fail('no redirect address')
   const asked = { client_id: client.clientId, redirect_uri: redirectUri, state: 's' }
   const query = new URLSearchParams({ ...asked, response_type: 'code', scope: 'openid email' })
-  const back = await signInAt(google, `https://accounts.google.com/o/oauth2/v2/auth?${query}`, ADA)
+  /** Google's sign-in window, asked the way a lab with both leads there. */
+  const window = {
+    ask: async (href: string, init: { method?: string } = {}) => {
+      const { host, pathname, search } = new URL(href)
+      const more = { method: 'GET', ...init }
+      const { status, headers, text } = await firebase.ask(host, pathname + search, more)
+      return { status, location: headers.location ?? null, body: text }
+    },
+  } as unknown as IdpLab
+  const back = await signInAt(window, `https://accounts.google.com/o/oauth2/v2/auth?${query}`, ADA)
   const form = {
     grant_type: 'authorization_code',
     code: new URL(back.location ?? '').searchParams.get('code') ?? '',
@@ -52,4 +66,24 @@ test("the lab's stand-in for Google works and refuses as before behind the Fireb
     assert.ok([400, 401, 403].includes(status), `${name}: ${host}${path} ${status}`)
   }
   assert.equal((await firebase.accessToken()).status, 200, 'the service account beside it')
+})
+
+test("Google's sign-in window stays that of the stand-in to Kovo's browsers, and without one belongs to nobody", () => {
+  const google = { kind: 'on', providers: [{ kind: 'google' }], accounts: [] }
+  const firebase = { kind: 'on', authDomain: 'app-a.firebaseapp.com' }
+  const routesWith = (signIn: object): LabVendorRoutes => ({
+    kind: 'gate',
+    proxy: { host: '10.0.0.2', port: 3128 },
+    caPem: null,
+    hosts: withFirebaseRoutes(firebase, labIdpCli.signInRoutes(signIn)),
+  })
+  const page = new URL(`https://accounts.google.com${LAB_IDP_SIGN_IN_PATH}?request=r`)
+  const isFirebases = (routes: LabVendorRoutes) =>
+    asksLabFirebase({ routes, host: 'accounts.google.com' }, page)
+  const both = routesWith(google)
+  assert.equal(isFirebases(both), false)
+  assert.ok(hasLabIdp(both))
+  assert.equal(labIdpRequest(both, page.href), 'r')
+  // Every browser is refused there (`firebaseCallOf` knows no call of that host).
+  assert.equal(isFirebases(routesWith({ kind: 'off' })), true)
 })

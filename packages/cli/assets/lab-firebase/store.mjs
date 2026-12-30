@@ -44,6 +44,8 @@ export function openStore(dir, firstUsers) {
   }
 
   return {
+    /** Every user, by id. */
+    users: () => [...data.users.values()].sort((a, b) => (a.localId < b.localId ? -1 : 1)),
     /** @param {string} localId */
     user: localId => data.users.get(localId) ?? null,
     /** @param {string} email in small letters */
