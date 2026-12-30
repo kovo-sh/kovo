@@ -62,6 +62,24 @@ describe('GET front-controller dispatch', () => {
   })
 })
 
+describe('bracketed form keys', () => {
+  it('name distinct handlers of a script, and the key reads back unchanged', () => {
+    for (const op of ['GET /index.php?task[]=export', 'POST /api.cgi?user[role]=edit']) {
+      assert.equal(key(op), op)
+      assert.equal(key(`${op}&id=7`), op)
+      const [method, path] = op.split(' ') as [string, string]
+      assert.equal(canonicalLeadOperationKey(method, path), op)
+    }
+    assert.equal(read('POST', '/api.cgi?user%5Brole%5D=edit'), '?user[role]=edit')
+    assert.notEqual(key('POST /api.cgi?op[a]=run'), key('POST /api.cgi?op[b]=run'))
+  })
+
+  it('a key holding an id, an opaque token or no name at all names no handler', () => {
+    for (const q of ['row[42]=open', 'row[aB3dE5gH7jK9mN2p]=open', '[]=open', 'a b[c]=open'])
+      assert.equal(read('POST', `/index.php?${q}`), '', q)
+  })
+})
+
 describe('what the GET reading leaves alone', () => {
   it('a POST still dispatches on any script entry', () => {
     assert.equal(read('POST', '/index.php?action=remove&id=7'), '?action=remove')

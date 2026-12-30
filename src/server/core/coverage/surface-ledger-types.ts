@@ -42,7 +42,7 @@ export interface SurfaceSighting {
   readonly status: number
   /** The scrubbed route a `3xx` answer pointed at (`null`: no redirect, or no `Location`). */
   readonly locationTemplate: string | null
-  /** The redirect handed over a query or fragment value (`redirectCarriesValue`); left out: none, or no tapped hop shows it. */
+  /** The redirect handed over a query or fragment value (`RedirectTargetFact.carriesValue`); left out: none, or no tapped hop shows it. */
   readonly locationCarriesValue?: true | undefined
   /**
    * The query or body parameters whose sent value was the id of an object the app had already served, sorted and distinct (names

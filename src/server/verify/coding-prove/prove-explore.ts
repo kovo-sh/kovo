@@ -80,7 +80,7 @@ import {
   type KovoExploreState,
 } from './prove-explore-state.ts'
 import type { VmRejectionScope } from './vm-rejection-scope.ts'
-import { redirectLocationTemplateOf } from '../../core/http/redirect-location.ts'
+import { redirectTargetOf } from '../../core/http/redirect-location.ts'
 import { redirectCanaryOriginOf } from './prove-explore-redirect-canary.ts'
 import {
   foreignCanaryHitsOf,
@@ -417,7 +417,7 @@ export function summarizeExploreExchange(
   if (preview.clippedBytes > 0) onClipped?.()
   const canaryOrigin = redirectCanaryOriginOf(ex, redirectCanaryOrigins)
   const requestUrl = `${ex.origin}${ex.pathAndQuery}`
-  const location = redirectLocationTemplateOf(
+  const redirectTarget = redirectTargetOf(
     { status: ex.status, headers: ex.responseHeaders, requestUrl },
     part => exploreWirePathOf(part, x.text),
   )
@@ -443,7 +443,7 @@ export function summarizeExploreExchange(
       preview.clippedBytes > 0 ? `${preview.text}… [+${preview.clippedBytes} bytes]` : preview.text,
     ...(ex.requestBody !== undefined ? { requestBody: bodyDigestOf(ex.requestBody) } : {}),
     ...(canaryOrigin ? { redirectCanaryOrigin: canaryOrigin } : {}),
-    ...(location === null ? {} : { redirectLocationTemplate: location }),
+    ...(redirectTarget === null ? {} : { redirectTarget }),
     bodyDigest: `sha256:${createHash('sha256').update(body, 'utf8').digest('hex')}`,
     foreignCanaryHits,
     ...archived,

@@ -27,6 +27,7 @@ import type {
   SurfaceDiscoverySource,
 } from '../../core/coverage/surface-ledger-types.ts'
 import { canonicalMethod } from '../../core/http/method-semantics.ts'
+import { locationTemplateOf } from '../../core/http/redirect-location.ts'
 import { toCanonicalOrigin, type CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type {
   ExploreForeignCanaryHit,
@@ -125,7 +126,9 @@ export interface RunSurfaceAdapterOptions {
 
 /** `SurfaceSighting.locationCarriesValue` of a tapped hop. */
 const carriedValueOf = (hop: RouteHop | undefined): Pick<SurfaceAnswer, 'locationCarriesValue'> =>
-  hop?.redirectCarriesValue === true ? { locationCarriesValue: true } : {}
+  hop?.redirectTarget && hop.redirectTarget.kind !== 'unparsable' && hop.redirectTarget.carriesValue
+    ? { locationCarriesValue: true }
+    : {}
 
 /** Run-scoped: one per run, shared by every worker. */
 export class RunSurfaceAdapter {
@@ -529,8 +532,8 @@ export class RunSurfaceAdapter {
       }
       if (hop === undefined) this.countVerb(method) // a tapped hop was counted when it landed (`recordHop`)
       const { persona, status, bodyDigest, bytes, exchangeId } = ex
-      const locationTemplate =
-        hop === undefined ? (ex.redirectLocationTemplate ?? null) : hop.redirectLocationTemplate
+      const redirectTarget = hop === undefined ? (ex.redirectTarget ?? null) : hop.redirectTarget
+      const locationTemplate = locationTemplateOf(redirectTarget)
       lines.push(
         JSON.stringify({
           workerId,
@@ -542,6 +545,7 @@ export class RunSurfaceAdapter {
           bytes,
           bodyDigest,
           redirectLocationTemplate: locationTemplate,
+          redirectTarget,
           ...hopFactsOf(hop),
           origin: url.origin,
         }),
@@ -597,7 +601,7 @@ export class RunSurfaceAdapter {
     this.priors.add(hop, workerId, roundId)
     const identified = this.ledger.identityOf(hopSpellingOf(hop))
     if (identified.kind === 'rejected') return this.counter('route_ledger.unparsable_exchange_path')
-    const locationTemplate = hop.redirectLocationTemplate
+    const locationTemplate = locationTemplateOf(hop.redirectTarget)
     // A proof hop is read for no canary here: its round's verdict names the owners (`SurfaceProve.attestedOwners`).
     const by = {
       ...{ persona, status, locationTemplate, attestedOwners: [] },

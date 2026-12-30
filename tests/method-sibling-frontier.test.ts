@@ -229,6 +229,23 @@ describe('server-declared Allow methods', () => {
   })
 })
 
+describe('forms that name their handler by a bracketed key', () => {
+  it('stay one open row each until that very handler is reached', t => {
+    const h = harness(t)
+    const form = (key: string) => `<form method="post" action="/index.php?${key}=run"></form>`
+    h.hop('GET', '/tasks', 200, { html: `${form('task[export]')}${form('task[purge]')}` })
+    const open = () =>
+      h.adapter
+        .frontier()
+        .flatMap(i => (i.kind === 'unsent_sibling' ? [i.op.route] : []))
+        .sort()
+    const [exporting, purging] = ['export', 'purge'].map(k => `POST /index.php?task[${k}]=run`)
+    assert.deepEqual(open(), [exporting, purging])
+    h.hop('POST', '/index.php?task%5Bexport%5D=run', 200)
+    assert.deepEqual(open(), [purging])
+  })
+})
+
 describe('through the real engine and wire', () => {
   it('spills both facts from the sends the script made, and sends nothing of its own', async t => {
     const wire: string[] = []
