@@ -103,6 +103,9 @@ export interface HopSecretCarriers {
   readonly wireBodyCarrier: string | undefined
 }
 
+/** The carriers one send of a prepared hop substitutes into. */
+type HopSecretText = Pick<HopSecretCarriers, 'resolvedHref' | 'resolvedHeaders' | 'resolvedBody'>
+
 /** One send's wire headers / body and the labeled record form of what the host substituted in them. */
 export interface HopWireForm {
   readonly headers: NonNullable<HeaderBag>
@@ -115,8 +118,11 @@ export type HopSecretDraw =
   | { readonly kind: 'none' }
   | {
       readonly kind: 'carried'
-      /** The hop's wire form right now (a factor code drawn anew once its time step is over); throws as `prepare` does. */
-      readonly draw: () => HopWireForm
+      /**
+       * The wire form right now of `sent`: the prepared hop, or its chain ablation decoy (the same placeholders beside
+       * another chain value). A factor code is drawn anew once its time step is over; throws as `prepare` does.
+       */
+      readonly draw: (sent: HopSecretText) => HopWireForm
       /** Personas whose valid factor code the hop carries. */
       readonly factorPersonas: readonly string[]
       /** Whether the hop carries any `stepUpFactor` handle. */
@@ -141,7 +147,12 @@ export function prepareHopSecrets(plane: HopSecretPlane, hop: HopSecretCarriers)
   const personas = factorPersonasIn(plane.custody, texts)
   return Object.freeze({
     kind: 'carried',
-    draw: () => substituteHopVaultSecrets(plane, hop, factors),
+    draw: ({ resolvedHref, resolvedHeaders, resolvedBody }) =>
+      substituteHopVaultSecrets(
+        plane,
+        { ...hop, resolvedHref, resolvedHeaders, resolvedBody },
+        factors,
+      ),
     factorPersonas: personas.derived,
     carriesFactor: personas.derived.length + personas.decoy.length > 0,
   })
