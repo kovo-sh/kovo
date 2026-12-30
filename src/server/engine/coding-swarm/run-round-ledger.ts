@@ -98,9 +98,12 @@ export class RunRoundLedger {
     this.introspecting.add(sending)
   }
 
-  /** Settles once no introspection send is under way. */
+  /** Settles once no introspection send is under way and every path noted since the last round was asked too. */
   async settleIntrospection(): Promise<void> {
     while (this.introspecting.size > 0) await Promise.all(this.introspecting)
+    await this.d.routeLedger.introspection
+      .drain()
+      .catch(() => this.d.counter('prove.projection_failed.graphql_introspection'))
   }
 
   private async prove(
