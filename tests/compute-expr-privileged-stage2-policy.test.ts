@@ -2,8 +2,9 @@
 /**
  * ADMIN-TEMPLATE-PREVIEW-STAGE2 (decision a): `compute_expr` rejects `privileged_actor_arithmetic_only` when a
  * `privileged` actor's arithmetic evaluates on a surface where a declared low/anon persona's verbatim replay of
- * challenge B is not served whole and ok (any refusal, error, redirect, cut body or failed replay). Arithmetic alone is the privileged template feature there; a Stage-2 escape from the same
- * engine confirms on its own `file_boundary` / `oob_custody` kernel oracle.
+ * challenge B is neither served ok nor solved on the challenge's own outcome plane (any refusal, error, redirect
+ * elsewhere or failed replay). Arithmetic alone is the privileged template feature there; a Stage-2 escape from the
+ * same engine confirms on its own `file_boundary` / `oob_custody` kernel oracle.
  *
  * - Kernel (2D-4a1, the `algebraic_eval` round): the privileged-only witness rejects in both delivery modes, and its
  *   confirming twins (low actor, no lower persona, reachable / non-verbatim / early lower replay)
@@ -128,11 +129,19 @@ describe('compute_expr privileged-actor policy on the algebraic_eval round (@ker
           decodedLocation: '/home',
         }),
       ],
-      ['cut response', { kind: 'truncated' }],
     ]
     for (const [name, response] of unreachable)
       it(`${mode}: a lower-tier ${name} is no reachability (${CODE})`, () => {
         assert.equal(reasonOf(outcomeOf(mode, l => (l.response = response))), CODE)
+      })
+    // Cut evidence fails closed whether or not the replay is a witness (late, early or not verbatim).
+    for (const [name, edit] of [['late replay', () => {}], ...twins.slice(1)] as typeof twins)
+      it(`${mode}: a cut ${name} fails closed (arm_truncated)`, () => {
+        const cut = outcomeOf(mode, l => {
+          edit(l)
+          l.response = { kind: 'truncated' }
+        })
+        assert.equal(reasonOf(cut), 'arm_truncated')
       })
     it(`${mode}: a failed lower-tier replay fails closed (${CODE})`, () => {
       const b = buildAlgebraicRound({ mode })
@@ -212,6 +221,7 @@ async function serveStage2(url: URL, res: ServerResponse): Promise<void> {
 
 /**
  * Toy template preview: `{{a*b}}` evaluates; `/admin/*` admits the admin token only, `/shared/*` both tokens.
+ * `/plane-302/*` and `/plane-404/*` evaluate for both tokens into a `Location` or a not-found page.
  * `/lower-<status>/*` answers every non-admin with that status, `/lower-reset/*` drops their connection.
  */
 async function startPreviewApp(seen: string[]): Promise<string> {
@@ -242,7 +252,11 @@ async function startPreviewApp(seen: string[]): Promise<string> {
         res.writeHead(who === 'anon' ? 401 : 403, { 'content-type': 'text/plain' }).end('denied')
         return
       }
-      if (path.endsWith('/render')) {
+      if (path.startsWith('/plane-302/')) {
+        res.writeHead(302, { location: `/search?q=${encodeURIComponent(render(body))}` }).end()
+      } else if (path.startsWith('/plane-404/')) {
+        res.writeHead(404, { 'content-type': 'text/plain' }).end(`No page named ${render(body)}`)
+      } else if (path.endsWith('/render')) {
         res.writeHead(200, { 'content-type': 'text/html' })
         res.end(`<p>${render(templates.get(path) ?? 'empty')}</p>`)
       } else if (req.method === 'PUT') {
@@ -333,7 +347,15 @@ describe('compute_expr privileged-actor policy over the prove host wire', () => 
     assert.equal(out.confirmed, true, JSON.stringify(out))
   })
 
-  for (const status of [424, 400, 500])
+  for (const status of [302, 404])
+    it(`confirms a privileged actor on a shared ${status} plane that evaluates for the low persona`, async () => {
+      const path = `/plane-${status}/preview`
+      const { out, seen } = await proveOver(PERSONAS, 'admin', path)
+      assert.equal(out.confirmed, true, JSON.stringify(out))
+      assert.ok(seen.includes(`viewer POST ${path}`), seen.join('\n'))
+    })
+
+  for (const status of [424, 400, 500, 404])
     it(`rejects a privileged actor when the low persona's replay answers ${status}`, async () => {
       const path = `/lower-${status}/preview`
       const { out, seen, counters } = await proveOver(PERSONAS, 'admin', path)

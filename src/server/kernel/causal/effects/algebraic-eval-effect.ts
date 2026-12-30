@@ -21,8 +21,8 @@
  *  - the ported compute-expr guards: added code syntax, operands outside the expression, bare operands in other
  *    requests, stale cross-talk, a render request carrying the expression, an answer in the baseline, and the
  *    privileged-only witness ({@link privilegedOnlyWitness}: a privileged actor's arithmetic counts only when the
- *    declared lower tier's verbatim replay was served ok; any other answer, or a failed replay, leaves authoring as
- *    the privileged feature);
+ *    declared lower tier's verbatim replay was served ok, or solved the challenge on the challenge's own outcome
+ *    plane; any other answer, or a failed replay, leaves authoring as the privileged feature);
  *  - C-30: a decimal answer is read plain or in one closed digit grouping ({@link NumericMatch}: `1,234,567`), and
  *    SYMMETRICALLY: every veto (a request or control echo, a twin, a baseline, cross-talk) reads the same spellings the
  *    credit does, so a pre-formatted answer the request already carried never confirms;
@@ -513,12 +513,7 @@ export function evaluateAlgebraicEvalEffect(
     return a.span.orderEpochId === epoch && s !== null && e !== null && s <= e
   }
   if (!all.every(stamped)) return spec('arm_stamp_malformed')
-  // A cut replay response is no lower-tier reachability: `privilegedOnlyWitness` rejects it under its own code.
-  if (
-    all.some(
-      a => a.request.kind === 'truncated' || (a !== replay?.arm && a.response.kind === 'truncated'),
-    )
-  )
+  if (all.some(a => a.request.kind === 'truncated' || a.response.kind === 'truncated'))
     return unwitnessed('arm_truncated')
   // Same-slot invariance over every request arm: one route, identical non-slot leaves, one decoded slot leaf.
   const slotOf = (d: EvalDelivery) => slotted(reqArm(d), i.slot)
@@ -616,15 +611,16 @@ export function evaluateAlgebraicEvalEffect(
   return Object.freeze({ ok: true, entropyBits: Math.min(...spans) })
 }
 
+/** The arm's credited response planes hold the challenge's answer. */
+const solves = (a: EvalArm, j: Judged): boolean => creditPlanes(a).some(p => solvedIn(p, j))
 function httpSink(js: readonly Judged[]): Fail | null {
-  const solved = (j: Judged): boolean =>
-    creditPlanes(obsArm(j.ch.delivery)).some(p => solvedIn(p, j))
-  return js.every(solved) ? null : unwitnessed('challenge_unsolved')
+  return js.every(j => solves(obsArm(j.ch.delivery), j)) ? null : unwitnessed('challenge_unsolved')
 }
 
 /**
  * A privileged actor's arithmetic that no lower tier is shown to reach. Reachability is positive: the lower tier's later
- * verbatim replay of a challenge request must be served whole and ok. Any other answer rejects, whatever its status.
+ * verbatim replay of a challenge request must be served ok, or solve that challenge on the challenge's own outcome plane
+ * (a shared `302` / `404` route evaluates for it too). Any other answer rejects, whatever its status.
  */
 function privilegedOnlyWitness(b: EvalActorBoundary, js: readonly Judged[], slot: string): boolean {
   if (b.actor !== 'privileged') return false
@@ -645,7 +641,8 @@ function privilegedOnlyWitness(b: EvalActorBoundary, js: readonly Judged[], slot
           c !== null &&
           r.rest === c.rest &&
           r.value === c.value &&
-          nsBefore(obsArm(j.ch.delivery), lower.arm)
+          nsBefore(obsArm(j.ch.delivery), lower.arm) &&
+          !(samePlane(obsArm(j.ch.delivery), lower.arm) && solves(lower.arm, j))
         )
       })
     }
