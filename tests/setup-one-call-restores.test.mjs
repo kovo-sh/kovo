@@ -7,6 +7,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import { recordStart } from '../packages/cli/src/lab-folders.mjs'
 import { readJob } from '../packages/cli/src/background-job.mjs'
 import { LAB_COMPOSE_FILE, labProjectName } from '../packages/cli/src/lab-boot.mjs'
 import { writeLabRecord } from '../packages/cli/src/lab-record.mjs'
@@ -418,6 +419,7 @@ async function refusedRestart(t, stderr) {
     ...{ alias: 'app-a-web', root: repo, composeFile: '.kovo/lab.compose.yml' },
   }
   const projectId = '00000000-0000-4000-8000-0000000000eb'
+  recordStart(home, project, repo, restore.composeFile)
   writeLabRecord(home, project, {
     projectId,
     origin: 'http://app-a-web:3000',

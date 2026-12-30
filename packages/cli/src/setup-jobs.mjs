@@ -22,8 +22,9 @@ import { labLive, labRestore, loopbackPortOpen } from './lab-restore.mjs'
 import { shutdownWarning } from './lab-shutdown-warning.mjs'
 import { labMadeOf, recordStanding } from './lab-standing.mjs'
 import { labVmDeps } from './lab-vm.mjs'
+import { holdOldLabs } from './lab-without-record.mjs'
 import { liveProof } from './live-proof.mjs'
-import { labsComingBack } from './nested-labs.mjs'
+import { labsComingBack, withSaid } from './nested-labs.mjs'
 import { removeOlderImages } from './older-images.mjs'
 import { outsideFetch } from './outside-request.mjs'
 import { recordingPull } from './pulled-image-ids.mjs'
@@ -36,7 +37,7 @@ import { closeSandboxFolders } from './sandbox-folders.mjs'
 import { engineLimits, sandboxUse } from './sandbox-use.mjs'
 import { scanWorkerReady } from './scan-worker.mjs'
 import { appendSetupLog } from './setup-log.mjs'
-import { appRepo, labJobName } from './setup-job-poll.mjs'
+import { labJobName } from './setup-job-poll.mjs'
 import { localConnection, normalizeRemediation } from './setup-recovery.mjs'
 import { labRecorded, labRecovery } from './setup-revival.mjs'
 import { isPassed, loadSetupState } from './setup-state.mjs'
@@ -63,7 +64,7 @@ export {
   markFailureShown, progressText, runningJobData, setupJobStatus, setupRunStatus, stepJobStatus, UAC_THEN,
 } from './setup-job-report.mjs'
 export {
-  dropReadyOfDownLab, labLiveness, labReturn, labWarnings, reviveLab, reviveStack, setupLabTask, startRevival, takeRestoreWarnings,
+  dropReadyOfDownLab, labHeld, labLiveness, labReturn, labWarnings, reviveLab, reviveStack, setupLabTask, setupLabWay, startRevival, takeRestoreWarnings,
   unreadRestoreWarnings,
 } from './setup-revival.mjs'
 
@@ -231,18 +232,18 @@ export async function runJobTask(ctx, home, name, task, deps, startedAt) {
   const onSource = source => {
     if (task.kind === 'lab_boot') record = { ...record, task: { ...task, source } }
   }
+  /** What the user has to know however this job ends. @type {string[]} */
+  const said = []
   /** @type {JobResult} */
   let result
   /** @type {Awaited<ReturnType<typeof takeLabRecovery>>} */
   let lab = null
   try {
-    result = await executeTask(ctx, home, task, deps, onProgress, onSource)
+    result = await executeTask(ctx, home, task, deps, onProgress, onSource, said)
     if (task.kind === 'start' && result.kind === 'ready') {
       lab = await takeLabRecovery(ctx, home, deps, onProgress)
-      const { off } = await startStoppedLabs(ctx, home, deps, lab === null ? null : lab.repo)
-      // Of its own app's lab setup speaks itself.
-      const others = off.filter(({ repo }) => repo !== appRepo(loadSetupState(home, ctx.now()))).map(({ reason }) => reason)
-      if ('note' in result) result = { ...result, note: joinNotices([result.note, ...others]) ?? null }
+      // Of those that stay off, the setup call that finds this job done speaks (`lab-without-record.mjs`).
+      await startStoppedLabs(ctx, home, deps, lab === null ? null : lab.repo)
     }
     // The lab's job goes on from here and checks at its own end.
     if (lab === null) await checkScans(ctx, home, task, result, deps, onProgress)
@@ -251,12 +252,21 @@ export async function runJobTask(ctx, home, name, task, deps, startedAt) {
     const reason = redactText(/** @type {any} */ (error)?.message ?? error, { max: Number.POSITIVE_INFINITY })
     result = { kind: 'error', reason, fixes: errorFixes(error) }
   }
+  if (said.length > 0) result = alsoSaying(task, result, said)
   logFailure(home, task, result)
   if (record.task.kind === 'lab_boot') result = { .../** @type {LabJobResult} */ (result), source: record.task.source }
   publishJob(home, name, { ...record, kind: 'finished', result })
   // Only now: setup knows when a kept lab last booted from the mark alone, until its own state has a boot or a restore.
   if (task.kind === 'lab_restore' && result.kind === 'ready') clearKeptByUninstall(home, labProjectName(task.repo))
   if (lab !== null) await runJobTask(ctx, home, lab.name, lab.task, deps, lab.startedAt)
+}
+
+/** The end of a job, with more to say. @param {JobTask} task @param {JobResult} result @param {string[]} said @returns {JobResult} */
+function alsoSaying(task, result, said) {
+  const text = said.join(' ')
+  if (result.kind === 'error') return { ...result, reason: `${result.reason} ${text}` }
+  if (task.kind === 'lab_boot') return withSaid(/** @type {any} */ (result), said)
+  return result.kind === 'ready' && 'note' in result ? { ...result, note: joinNotices([text, result.note]) ?? null } : result
 }
 
 /**
@@ -320,7 +330,7 @@ async function takeLabRecovery(ctx, home, deps, onProgress) {
  * @returns {Promise<ReturnType<typeof labsComingBack>>}
  */
 export async function startStoppedLabs(ctx, home, deps, skip) {
-  const { starting, off } = labsComingBack(home)
+  const { starting, off } = labsComingBack(ctx, home)
   const repos = starting.filter(repo => repo !== skip)
   for (const repo of repos) {
     // From before the lab was stopped.
@@ -344,13 +354,16 @@ const serverRpc = (ctx, home, deps) =>
   connectedLabRpc(ctx, { connect: () => localConnection(ctx, home), remint: () => remintSession(ctx, home, deps) })
 
 /** @param {JobTask} task @returns {Promise<StartResult | LabJobResult | RuntimeJobResult>} */
-async function executeTask(ctx, home, task, deps, onProgress, onSource) {
+async function executeTask(ctx, home, task, deps, onProgress, onSource, said) {
   if (task.kind === 'lab_boot' || task.kind === 'lab_restore') clearStoppedByDown(home, labProjectName(task.repo))
   if (task.kind === 'lab_boot') clearKeptByUninstall(home, labProjectName(task.repo))
   switch (task.kind) {
     case 'lab_boot': {
       // `kovo down` stopped Kovo with its machine, and a lab boots with a server only: the user did not have to start that first.
       const off = await offSinceDown(ctx, home)
+      // Before anything else of Kovo starts: this boot may start Docker, and Docker other labs with it. The one of this job is not among them.
+      const held = await holdOldLabs(ctx, () => deps.labEngine(ctx, home), home)
+      said.push(...held.said, ...held.failed)
       if (off || serverOutdated(ctx, home)) {
         /** @type {Tell} */
         const say = (label, amount) => onProgress(withAmount({ label, step: 0, total: null }, amount))
@@ -435,6 +448,8 @@ async function executeTask(ctx, home, task, deps, onProgress, onSource) {
       const runtime = await deps.runtime({ ...ctx, onRuntimeNotice }, false).ensureRunning()
       if (runtime.kind !== 'ready') return { kind: 'runtime_issue', result: runtime }
       const local = { ...ctx, stackRuntime: runtime }
+      // Before anything else of Kovo starts. What Docker does not confirm, the setup call that finds this job done asks again and says.
+      said.push(...(await holdOldLabs(local, () => deps.labEngine(local, home), home)).said)
       const where = { engine: runtime.engine, host: runtime.dockerHost }
       const closed = await closeSandboxFolders(local, resolveStackConfig(local, home, {}, { forUp: true }),
         async () => (await deps.sandboxUse(local, home)).scans,

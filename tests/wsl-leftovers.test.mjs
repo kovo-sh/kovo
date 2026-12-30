@@ -10,6 +10,7 @@ import * as fsp from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import { recordStart } from '../packages/cli/src/lab-folders.mjs'
 import { labProjectName, RELAY_LABEL } from '../packages/cli/src/lab-engine.mjs'
 import { trackLabWrites } from '../packages/cli/src/lab-files.mjs'
 import { PROJECT_LABEL } from '../packages/cli/src/lab-network.mjs'
@@ -203,6 +204,7 @@ function withLabs(t, platform = 'linux') {
     }
     const record = { projectId: 'project-1', origin: 'http://web:3000', restore, hostPorts: [] }
     writeLabRecord(h.home, project, record)
+    recordStart(h.home, project, repo, restore.composeFile)
     start(project)
   }
   const runs = repo => [...world.running.values()].some(l => l.project === labProjectName(repo))

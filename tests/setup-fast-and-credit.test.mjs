@@ -8,6 +8,7 @@ import assert from 'node:assert/strict'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
+import { recordStart } from '../packages/cli/src/lab-folders.mjs'
 import { identityOf } from '../packages/cli/src/process-identity.mjs'
 import { JOB_SCHEMA, JOB_WAIT_MS, publishJob } from '../packages/cli/src/background-job.mjs'
 import { labProjectName } from '../packages/cli/src/lab-boot.mjs'
@@ -89,6 +90,7 @@ async function finished(t) {
   const projectId = '11111111-1111-4111-8111-111111111111'
   const record = { projectId, origin: LAB_ORIGIN, restore: null, hostPorts: [] }
   writeFileSync(join(h.home, 'labs', `${labProjectName(h.repo)}.json`), JSON.stringify(record))
+  recordStart(h.home, labProjectName(h.repo), h.repo, null)
   const host = fakeHost()
   const call = async (args, overrides = {}) => {
     const result = await h.cli([...args, '--json'], {

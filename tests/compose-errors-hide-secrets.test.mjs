@@ -22,6 +22,7 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import { recordStart } from '../packages/cli/src/lab-folders.mjs'
 import { runCli } from '../packages/cli/src/cli.mjs'
 import {
   labAlias,
@@ -130,6 +131,7 @@ function computer(t) {
     services: { web: service, api: service },
     networks: { default: { name: `${project}_default` } },
   }
+  recordStart(h.home, project, h.repo, LAB_COMPOSE_FILE)
   writeLabRecord(h.home, project, {
     ...{
       projectId: '11111111-1111-4111-8111-111111111111',
@@ -216,7 +218,7 @@ function computer(t) {
   const kovo = async (...args) => {
     let out = ''
     const say = text => (out += text)
-    const setup = { ...h.setup, labBoot, gitTopLevel: async () => null }
+    const setup = { ...h.setup, labBoot, labEngine, gitTopLevel: async () => null }
     const onLab = args[0] === 'lab' ? ['--repo', h.repo] : []
     const code = await runCli([...args, ...onLab], { ...host, stdout: say, stderr: say, setup })
     return { out, code }

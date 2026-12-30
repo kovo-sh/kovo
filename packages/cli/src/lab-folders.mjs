@@ -12,13 +12,15 @@
 //                              replaces the lab
 //   <project>.started-in     which folder and lab file the lab was last started with: the path of the folder can lead to another one
 //                              later. A lab that an older Kovo started has none, or one without the lab file or the real path, until
-//                              its next start
+//                              its next start; without the real path Kovo does not start it by itself ({@link staysOff})
+//   docker-started           Kovo started its own Docker while there were labs without a start record, and Docker may have started those
+//                              together with itself. It goes once Kovo has looked (`lab-without-record.mjs`)
 //   <project>.restarts       the restart policies that a stop took from the lab's containers, by container; its next start puts them back
 import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, join, parse, resolve } from 'node:path'
 import { writeFileDurable } from './durable-write.mjs'
-import { readLabRecord } from './lab-record.mjs'
-import { canonicalPath, pathWithin } from './path-containment.mjs'
+import { readLabRecord, recordedLabs, recordPath } from './lab-record.mjs'
+import { canonicalPath, pathWithin, stepsWithin } from './path-containment.mjs'
 
 const FOLDER = '.folder'
 const STOPPED = '.stopped-by-down'
@@ -26,6 +28,7 @@ const STOPPED_BY_USER = '.stopped-by-user'
 const KEPT = '.kept-by-uninstall'
 const STARTED_IN = '.started-in'
 const RESTARTS = '.restarts'
+const DOCKER_STARTED = 'docker-started'
 
 /** @param {string} home @param {string} name */
 const file = (home, name) => join(home, 'labs', name)
@@ -59,6 +62,9 @@ export function forgetLabFolders(home) {
 
 /** @param {string} home @param {string} project @param {string | null} repo */
 export const markStoppedByDown = (home, project, repo) => writeFileDurable(file(home, `${project}${STOPPED}`), repo ?? '', 0o600)
+
+/** Did `kovo down` stop this lab, and nobody start it since? @param {string} home @param {string} project */
+export const isStoppedByDown = (home, project) => existsSync(file(home, `${project}${STOPPED}`))
 
 /** The lab starts again, or the user moved on from it. @param {string} home @param {string} project */
 export const clearStoppedByDown = (home, project) => rmSync(file(home, `${project}${STOPPED}`), { force: true })
@@ -145,26 +151,113 @@ function leadsTo(path) {
   return at.reason === 'dangling symlink' ? resolve(dirname(at.path), readlinkSync(at.path)) : null
 }
 
+/** The links on the way to `path`, each with the place it names. @param {string} path @returns {{ link: string, target: string }[]} */
+export function linksOn(path) {
+  const at = canonicalPath(path)
+  if (at.kind === 'unresolvable' && at.reason !== 'dangling symlink') return []
+  const { root } = parse(resolve(path))
+  const steps = at.kind === 'unresolvable' ? [at.path] : existsSync(root) ? stepsWithin(root, resolve(path), process.platform) : []
+  return steps.flatMap(link =>
+    lstatSync(link, { throwIfNoEntry: false })?.isSymbolicLink() ? [{ link, target: resolve(dirname(link), readlinkSync(link)) }] : [])
+}
+
 /** @param {string} a @param {string} b both with every link followed */
 const isSamePath = (a, b) => pathWithin(a, b, process.platform) && pathWithin(b, a, process.platform)
 
-/** @typedef {{ then: string | null, now: string }} LedElsewhere real paths; `then` is null when an older Kovo did not write it down */
+/**
+ * The record of the lab's last start; null without one, and for one that does not say which real folder that was.
+ * @param {string} home @param {string} project @returns {(FolderMark & { real: string }) | null}
+ */
+function startedIn(home, project) {
+  const path = file(home, `${project}${STARTED_IN}`)
+  const started = existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : null
+  return typeof started?.real === 'string' ? started : null
+}
+
+/**
+ * Was this lab started, and does nothing say in which real folder? @param {string} home @param {string} project
+ */
+export const hasNoStartRecord = (home, project) => existsSync(recordPath(home, project)) && startedIn(home, project) === null
+
+/**
+ * The labs without a record of the real folder of their last start: those that were started, and the folders in which Kovo prepared a lab
+ * and wrote down no start. Of these Docker may have containers of a first start that did not end, or nothing at all.
+ * @param {string} home @returns {{ started: string[], prepared: string[] }} their projects
+ */
+export function labsWithoutRecord(home) {
+  // Other files of a lab end in `.json` too: `<project>.standing.json`.
+  const started = recordedLabs(home).filter(project => !project.includes('.') && hasNoStartRecord(home, project))
+  const known = rememberedLabFolders(home).map(({ project }) => project)
+  return { started, prepared: known.filter(project => startedIn(home, project) === null && !started.includes(project)) }
+}
+
+/** Call before Kovo starts its own Docker. @param {string} home */
+export const noteDockerStart = home => writeFileDurable(file(home, DOCKER_STARTED), '', 0o600)
+
+/** Did Kovo start its own Docker since it last looked at the labs without a start record? @param {string} home */
+export const isDockerStartNoted = home => existsSync(file(home, DOCKER_STARTED))
+
+/** @param {string} home */
+export const forgetDockerStart = home => rmSync(file(home, DOCKER_STARTED), { force: true })
+
+/**
+ * Has no start of this lab looked where its folder really is? Else a missing place says that the system did not tell, and the next start
+ * would not know more. @param {string} home @param {string} project
+ */
+export function neverLooked(home, project) {
+  const path = file(home, `${project}${STARTED_IN}`)
+  return !existsSync(path) || !('real' in JSON.parse(readFileSync(path, 'utf8')))
+}
+
+/** @typedef {{ then: string, now: string }} LedElsewhere real paths: at the last start of the lab, and now */
 
 /**
  * Where the path of the lab leads now, when that is not where it led at the last start; else null. A folder that was made anew at the
- * same real path is none of these ({@link hasOtherFolder}). Without the real path of the last start, a path counts that is itself a link
- * to another folder now.
+ * same real path is none of these ({@link hasOtherFolder}).
+ * @param {string} home @param {string} project @param {string} repo @returns {LedElsewhere | null}
+ */
+export function leftItsPlace(home, project, repo) {
+  const then = startedIn(home, project)?.real
+  const now = leadsTo(repo)
+  return then === undefined || now === null || isSamePath(then, now) ? null : { then, now }
+}
+
+/** @param {string} repo @param {string} real where it leads */
+const isItself = (repo, real) => isSamePath(resolve(repo), real)
+
+/**
+ * {@link leftItsPlace} for a start that somebody asks for: a path that leads to itself, with every link followed, is the lab's own place,
+ * whatever the record says.
  * @param {string} home @param {string} project @param {string} repo @returns {LedElsewhere | null}
  */
 export function ledElsewhere(home, project, repo) {
-  const path = file(home, `${project}${STARTED_IN}`)
-  if (!existsSync(path)) return null
-  const now = leadsTo(repo)
-  if (now === null) return null
-  const then = JSON.parse(readFileSync(path, 'utf8')).real ?? null
-  if (then !== null) return isSamePath(then, now) ? null : { then, now }
-  const isLink = lstatSync(repo, { throwIfNoEntry: false })?.isSymbolicLink() === true
-  return isLink && hasOtherFolder(home, project, repo) ? { then, now } : null
+  const led = leftItsPlace(home, project, repo)
+  return led !== null && isItself(repo, led.now) ? null : led
+}
+
+/**
+ * @typedef {{ kind: 'left_its_place' } & LedElsewhere | { kind: 'no_start_record' | 'other_folder', now: string | null, runs?: true }} StaysOff
+ *   `now`: where the path of the lab leads, null when the system does not say; `other_folder`: a first start that did not end was with
+ *   another folder at the same path; `runs`: containers of such a start run
+ */
+
+/** Whether the lab's last start is on record with the real folder. @param {string} home @param {string} project */
+export const hasStartRecord = (home, project) => startedIn(home, project) !== null
+
+/** @param {string} repo @returns {StaysOff} */
+export const noStartRecord = repo => ({ kind: 'no_start_record', now: leadsTo(repo) })
+
+/**
+ * Why Kovo does not start this lab by itself, as far as it is written down; null when nothing there keeps it off. Of a lab that has neither
+ * record, only Docker knows whether an earlier start left something (`whyOff` in `nested-labs.mjs`).
+ * @param {string} home @param {string} project @param {string} repo @returns {StaysOff | null}
+ */
+export function staysOff(home, project, repo) {
+  if (startedIn(home, project) !== null) {
+    const led = leftItsPlace(home, project, repo)
+    return led === null ? null : { kind: 'left_its_place', ...led }
+  }
+  return hasNoStartRecord(home, project) ? noStartRecord(repo) : null
 }
 
 /**
@@ -185,11 +278,10 @@ export const wasStarted = (home, project) => existsSync(file(home, `${project}${
  * @param {string} home @param {string} project @param {string} repo
  */
 export function hasOtherFolder(home, project, repo) {
-  const path = file(home, `${project}${STARTED_IN}`)
-  if (!existsSync(path)) return false
+  const then = startedIn(home, project)
+  if (then === null) return false
   const now = folderMark(repo)
   if (typeof now === 'string') return now === 'gone'
-  const then = /** @type {FolderMark} */ (JSON.parse(readFileSync(path, 'utf8')))
   return ['file', 'born'].some(key => then[key] !== null && now[key] !== null && then[key] !== now[key])
 }
 

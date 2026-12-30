@@ -23,7 +23,7 @@ import test from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
 import { labProjectName } from '../packages/cli/src/lab-engine.mjs'
-import { markKeptByUninstall } from '../packages/cli/src/lab-folders.mjs'
+import { markKeptByUninstall, recordStart } from '../packages/cli/src/lab-folders.mjs'
 import { writeLabRecord } from '../packages/cli/src/lab-record.mjs'
 import { runtimeFor } from '../packages/cli/src/runtime/index.mjs'
 import { engineProcess, ensureRunning, linuxPaths } from '../packages/cli/src/runtime/linux.mjs'
@@ -385,6 +385,7 @@ function keptLab(t, listing) {
   }
   const record = { projectId: 'project-1', origin: 'http://web:3000', restore, hostPorts: [] }
   writeLabRecord(h.home, project, record)
+  recordStart(h.home, project, h.repo, restore.composeFile)
   markKeptByUninstall(h.home, project)
   h.setup.labEngine = () => ({ docker: async () => listing })
   const setup = () => h.cli(['setup', '--json', '--skip-model-key', '--app-current'])

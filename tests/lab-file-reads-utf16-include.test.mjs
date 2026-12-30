@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import test from 'node:test'
 import yaml from 'js-yaml'
+import { recordStart } from '../packages/cli/src/lab-folders.mjs'
 import { judgeLabReads, labFilesOutside } from '../packages/cli/src/lab-file-reads.mjs'
 import { labRestore } from '../packages/cli/src/lab-restore.mjs'
 import { labProjectName } from '../packages/cli/src/lab-engine.mjs'
@@ -100,6 +101,7 @@ test('a restore refuses such a file before it reads or writes one, and asks Comp
   const home = join(at.top, 'home')
   const project = labProjectName(at.repo)
   const restore = { root: at.repo, composeFile: SHOWN, args: [], override: '{"services":{}}' }
+  recordStart(home, project, at.repo, SHOWN)
   writeLabRecord(home, project, {
     projectId: 'p',
     origin: 'http://web:3000',

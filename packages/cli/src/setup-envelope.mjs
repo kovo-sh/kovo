@@ -71,6 +71,10 @@ export async function onboardingCommand(ctx, flags, command, run) {
   try {
     return await run(emit)
   } catch (error) {
+    if (error?.exitCode === AGENT_EXIT_CODES.needs_human) {
+      const fixes = error.remediation.map(({ message, command }) => remediation(message, command))
+      return emit('needs_human', redactText(error.message, { max: Number.POSITIVE_INFINITY }), {}, fixes)
+    }
     const status = error?.exitCode === 8 ? 'usage' : error?.exitCode === 4 ? 'env_missing' : 'error'
     const hint = error?.hint
     return emit(

@@ -11,7 +11,11 @@ import { join, resolve } from 'node:path'
 import test from 'node:test'
 import { publishJob, readJob } from '../packages/cli/src/background-job.mjs'
 import { labProjectName } from '../packages/cli/src/lab-engine.mjs'
-import { isKeptByUninstall, markKeptByUninstall } from '../packages/cli/src/lab-folders.mjs'
+import {
+  isKeptByUninstall,
+  markKeptByUninstall,
+  recordStart,
+} from '../packages/cli/src/lab-folders.mjs'
 import { writeLabRecord } from '../packages/cli/src/lab-record.mjs'
 import { labJobName } from '../packages/cli/src/setup-job-poll.mjs'
 import { resolveStackConfig } from '../packages/cli/src/stack-engine.mjs'
@@ -43,6 +47,7 @@ function keptLab(t) {
   }
   const record = { projectId: 'project-1', origin: 'http://web:3000', restore, hostPorts: [] }
   writeLabRecord(h.home, project, record)
+  recordStart(h.home, project, h.repo, restore.composeFile)
   markKeptByUninstall(h.home, project)
   const docker = { listing: ok('c0ffee\n') }
   const restores = []

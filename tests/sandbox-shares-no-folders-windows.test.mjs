@@ -19,6 +19,7 @@ import * as fsp from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import test from 'node:test'
+import { recordStart } from '../packages/cli/src/lab-folders.mjs'
 import { JOB_SCHEMA, publishJob, readJob } from '../packages/cli/src/background-job.mjs'
 import { runCli } from '../packages/cli/src/cli.mjs'
 import { dropLabModel, holdLabModel } from '../packages/cli/src/lab-app-mounts.mjs'
@@ -386,6 +387,7 @@ function recordLab(c) {
   const record = { projectId, origin: 'http://web:3000', restore }
   put(join(c.home, 'labs', `${c.LAB}.json`), JSON.stringify(record))
   put(join(c.home, 'labs', `${c.LAB}.folder`), c.repo)
+  recordStart(c.home, c.LAB, c.repo, restore.composeFile)
 }
 
 test("setup's start does the same and brings the lab back", POSIX, async t => {

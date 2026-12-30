@@ -4,6 +4,7 @@
 // `setup-job-report.mjs`.
 import { awaitJob, dropOutdatedReady, isStop, markRead, peekJob, readJob } from './background-job.mjs'
 import { labProjectName, LAB_PROJECT_PREFIX } from './lab-boot.mjs'
+import { whyOff } from './nested-labs.mjs'
 import * as windows from './runtime/windows.mjs'
 import { assertNever } from './util.mjs'
 
@@ -104,15 +105,15 @@ export const dropRuntimeReady = (home, now) => dropOutdatedReady(home, RUNTIME_J
 
 /**
  * {@link awaitJob} for `kovo setup`: a job that was killed did not fail, so the call that finds out starts it again and tells the
- * user. Only once: a job killed again after that is reported, or setup would start it for ever.
+ * user. Only once: a job killed again after that is reported, or setup would start it for ever. Not at all when `mayRestart` says no.
  * @template {JobTask} T
  * @param {JobCtx} ctx @param {string} home @param {string} name @param {T} task @param {Parameters<typeof awaitJob>[4]} options
- * @returns {Promise<JobPoll<JobResultOf<T>>>}
+ * @param {() => Promise<boolean>} mayRestart @returns {Promise<JobPoll<JobResultOf<T>>>}
  */
-async function awaitOrRestart(ctx, home, name, task, options) {
+async function awaitOrRestart(ctx, home, name, task, options, mayRestart) {
   const again = readJob(home, name)?.task?.again === true
   const poll = await awaitJob(ctx, home, name, task, options)
-  if (poll.kind !== 'crashed' || again || ctx.onJobRestarted === undefined) return poll
+  if (poll.kind !== 'crashed' || again || ctx.onJobRestarted === undefined || !(await mayRestart())) return poll
   ctx.onJobRestarted(poll.reason.replace(/\.$/, ', so setup started it again.'))
   return awaitJob(ctx, home, name, { ...task, again: true }, options)
 }
@@ -127,7 +128,7 @@ async function awaitOrRestart(ctx, home, name, task, options) {
 export function pollTask(ctx, home, task, deps, deadline, reader) {
   const name = task.kind === 'start' ? START_JOB : RUNTIME_JOB
   const options = { spawnJob: deps.spawnJob(ctx, deps), deadline, yieldOn: waitsOnHuman, keep: () => false, onRunning: onRunning(reader) }
-  return awaitOrRestart(ctx, home, name, task, options)
+  return awaitOrRestart(ctx, home, name, task, options, async () => true)
 }
 
 /**
@@ -161,7 +162,10 @@ export async function pollLabTask(ctx, home, task, deps, deadline, reader) {
   const keep = reader === 'window' ? leftForAgent : () => false
   const options = { spawnJob: deps.spawnJob(ctx, deps), deadline, yieldOn: waitsOnHuman, keep, onRunning: onRunning(reader) }
   // The window leaves a killed job for the agent, like a failed one.
-  const poll = await (reader === 'window' ? awaitJob : awaitOrRestart)(ctx, home, name, task, options)
+  const mayRestart = async () => (await whyOff(() => deps.labEngine(ctx, home), home, task.repo)) === null
+  const poll = await (reader === 'window'
+    ? awaitJob(ctx, home, name, task, options)
+    : awaitOrRestart(ctx, home, name, task, options, mayRestart))
   if (reader === 'window' && poll.kind !== 'running' && readJob(home, name)?.task?.kind === 'lab_restore')
     markRead(home, name, ctx.now(), end => !isStop(end))
   return poll

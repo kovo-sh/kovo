@@ -142,6 +142,8 @@ async function finished(t) {
   writeLab(h.repo)
   const project = labProjectName(h.repo)
   const { lab, engine, canStart } = engineWith(project, h.home)
+  // Its first boot makes the container.
+  Object.assign(lab, { running: false, there: false })
   const world = { restores: 0, boots: 0 }
   const start = async kind => {
     world[kind]++

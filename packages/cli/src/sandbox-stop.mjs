@@ -7,7 +7,7 @@
 import { runningJobs } from './background-job.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { lastLine, PROJECT_LABEL } from './lab-network.mjs'
-import { endWslKeeper, machineStandsStill, offSinceDown, stopMachine } from './runtime/index.mjs'
+import { endWslKeeper, lastDocker, machineStandsStill, offSinceDown, runtimeFor, stopMachine } from './runtime/index.mjs'
 import { machineHere, machineOf, markMachineOff } from './runtime/own-machine.mjs'
 import { activeSetupRun } from './setup-lock.mjs'
 import { loadSetupState } from './setup-state.mjs'
@@ -77,6 +77,17 @@ export async function machineOff(ctx, home) {
   if (await offSinceDown(ctx, home)) return 'down'
   const engine = lastEngine(home, loadSetupState(home, ctx.now()))
   return engine !== null && machineOf(engine) !== null && (await machineStandsStill(ctx, home)) ? 'other' : null
+}
+
+/**
+ * Is Kovo's own Docker off, so that the next command that needs it starts it? It starts nothing. A Docker of the user's is never Kovo's.
+ * @param {object} ctx @param {string} home
+ */
+export async function ownDockerOff(ctx, home) {
+  if ((await machineOff(ctx, home)) !== null) return true
+  // Only on Linux Kovo's own Docker can run without a machine.
+  if (ctx.platform !== 'linux' || lastDocker(ctx, home).kind !== 'own') return false
+  return (await runtimeFor({ ...ctx, env: { ...ctx.env, KOVO_HOME: home } }, false).detect()).kind !== 'ready'
 }
 
 /** @param {'down' | 'other'} off @param {{ platform: string }} ctx */

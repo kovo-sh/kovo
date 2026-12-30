@@ -20,6 +20,7 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import test from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
+import { recordStart } from '../packages/cli/src/lab-folders.mjs'
 import { JOB_SCHEMA, publishJob } from '../packages/cli/src/background-job.mjs'
 import { runCli } from '../packages/cli/src/cli.mjs'
 import { keptData, keptDataChecks } from '../packages/cli/src/kept-data.mjs'
@@ -114,6 +115,7 @@ function computer(t) {
       }
       const { origin, projectId } = readyLab(repo)
       writeLabRecord(h.home, project, { projectId, origin, restore, hostPorts: [] })
+      recordStart(h.home, project, repo, LAB_FILE)
       return up(repo)
     },
     labRestore: async (_ctx, { repo }) => {

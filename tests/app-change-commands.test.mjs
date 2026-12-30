@@ -8,6 +8,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync }
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import test from 'node:test'
+import { recordStart } from '../packages/cli/src/lab-folders.mjs'
 import { gitTopLevel } from '../packages/cli/src/app-pick.mjs'
 import { downloadLabel, missingImages } from '../packages/cli/src/image-prefetch.mjs'
 import { LAB_COMPOSE_FILE, labProjectName } from '../packages/cli/src/lab-boot.mjs'
@@ -51,6 +52,7 @@ function apps(t) {
       const projectId = `project-${basename(repo)}`
       const record = { projectId, origin: 'http://web:3000', restore: null, hostPorts: [] }
       writeLabRecord(h.home, labProjectName(repo), record)
+      recordStart(h.home, labProjectName(repo), repo, LAB_COMPOSE_FILE)
       return {
         ...{ kind: 'ready', origin: 'http://web:3000', projectId, blockedHosts: [] },
         services: [{ name: 'web', healthy: true }],

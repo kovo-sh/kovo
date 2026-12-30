@@ -9,6 +9,8 @@ import {
 import { ServerMismatchError, assertImagePin, describePin, serverMismatchEnvelope } from './server-pin.mjs'
 import { pinnedNote, updateWay } from './install-behind.mjs'
 import { installUpdate } from './install-update.mjs'
+import { labEngine } from './lab-engine.mjs'
+import { holdOldLabs, refuseThroughLink } from './lab-without-record.mjs'
 import { maybePrintUpdateHint } from './stack-release.mjs'
 import {
   assertChromiumSandbox, assertDockerPreflights, compose, composeUpFailure, dockerFailure, materializeStack, pullProxyImage,
@@ -123,21 +125,23 @@ const sameVersion = ({ healthy, tag }) =>
  * `remediation` has the command that gets a newer Kovo.
  */
 export async function cmdUpgrade(ctx, flags) {
-  if (!flags.json) return upgradeStack(ctx, flags)
+  if (!flags.json) return upgradeStack(ctx, flags, ({ message }) => ctx.err(`[kovo] ${message}`))
   const started = ctx.now()
+  /** @type {{ code: string, message: string }[]} */
+  const warnings = []
   const envelope = (status, data, remediation) => ({
     schemaVersion: AGENT_SCHEMA_VERSION,
     command: 'upgrade',
     status,
     exitCode: AGENT_EXIT_CODES[status],
     data,
-    warnings: [],
+    warnings,
     remediation,
     telemetry: { durationMs: Math.max(0, Math.floor(ctx.now() - started)), runId: null },
   })
   let summary
   try {
-    summary = await upgradeStack(ctx, flags)
+    summary = await upgradeStack(ctx, flags, warning => warnings.push(warning))
   } catch (error) {
     if (error instanceof ServerMismatchError) {
       return emitAgentEnvelope(serverMismatchEnvelope('upgrade', error, Math.max(0, Math.floor(ctx.now() - started))), { write: ctx.write })
@@ -145,6 +149,8 @@ export async function cmdUpgrade(ctx, flags) {
     if (!(error instanceof CliError)) throw error
     const status = error.exitCode === 8 ? 'usage' : error.exitCode === 4 ? 'env_missing' : 'error'
     const message = redactText(error.message, { max: Number.POSITIVE_INFINITY })
+    if (error.exitCode === AGENT_EXIT_CODES.needs_human)
+      return emitAgentEnvelope(envelope('needs_human', { message }, error.remediation), { write: ctx.write })
     const fixes = error.hint ? [{ code: 'next_step', message: redactText(error.hint), command: null }] : []
     return emitAgentEnvelope(envelope(status, { message }, fixes), { write: ctx.write })
   }
@@ -188,8 +194,11 @@ async function dropOlderImages(ctx, home, log) {
   if (older.kind === 'done' && older.removed.length > 0) log(`[kovo] Removed older Kovo images: ${older.removed.join(', ')}.`)
 }
 
-/** Upgrade in place; with `--json` the caller wraps the returned summary in a `kovo.agent/v1` envelope. */
-async function upgradeStack(ctx, flags) {
+/**
+ * Upgrade in place; with `--json` the caller wraps the returned summary in a `kovo.agent/v1` envelope.
+ * @param {object} ctx @param {any} flags @param {(warning: { code: string, message: string }) => void} warn
+ */
+async function upgradeStack(ctx, flags, warn) {
   const home = resolveHome(ctx, flags.dir)
   const config = resolveStackConfig(ctx, home, flags, { forUp: true })
   const timeoutSec = parseIntOption('timeout', flags.timeout ?? '180', { min: 1, max: 3600 })
@@ -216,6 +225,11 @@ async function upgradeStack(ctx, flags) {
     return AGENT_EXIT_CODES.env_missing
   }
   requireStack(config)
+  await refuseThroughLink(ctx, home, null)
+  // Before anything else of Kovo starts.
+  const old = await holdOldLabs(ctx, () => labEngine(ctx, home, config), home)
+  for (const message of old.said) warn({ code: 'lab_stopped', message })
+  for (const message of old.failed) warn({ code: 'lab_may_start', message })
   const before = readState(home)
   const previousTag = before.tag ?? null
 

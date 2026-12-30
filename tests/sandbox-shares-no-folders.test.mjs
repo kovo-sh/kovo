@@ -8,6 +8,7 @@ import * as fsp from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import test from 'node:test'
+import { recordStart } from '../packages/cli/src/lab-folders.mjs'
 import { JOB_SCHEMA, publishJob, readJob } from '../packages/cli/src/background-job.mjs'
 import { runCli } from '../packages/cli/src/cli.mjs'
 import { labProjectName } from '../packages/cli/src/lab-boot.mjs'
@@ -287,7 +288,7 @@ async function startJob(pc, scans = { kind: 'none' }) {
 }
 
 /** Kovo has written the lab down, so it can start it again. */
-const recordLab = pc =>
+const recordLab = pc => {
   put(
     join(pc.home, 'labs', `${pc.LAB}.json`),
     JSON.stringify({
@@ -299,6 +300,8 @@ const recordLab = pc =>
       },
     }),
   )
+  recordStart(pc.home, pc.LAB, pc.repo, '.kovo/compose.yml')
+}
 const rememberFolder = pc => put(join(pc.home, 'labs', `${pc.LAB}.folder`), pc.repo)
 
 test("setup's start does the same and brings the lab back, which gets a copy of its app", async t => {

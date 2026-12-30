@@ -5,8 +5,9 @@ import { dropOutdatedReady, peekJob, readJob } from './background-job.mjs'
 import { LAB_COMPOSE_FILE, labProjectName } from './lab-boot.mjs'
 import { labBootConsent } from './lab-boot-consent.mjs'
 import { redactText } from './fix-prompt.mjs'
-import { isRestorable, isStoppedByUser, keptLabBootedAt, ledElsewhere } from './lab-folders.mjs'
+import { isRestorable, isStoppedByUser, keptLabBootedAt, leftItsPlace, staysOff } from './lab-folders.mjs'
 import { lastLine, PROJECT_LABEL } from './lab-network.mjs'
+import { whyOff } from './nested-labs.mjs'
 import { machineSetToShare, offSinceDown } from './runtime/index.mjs'
 import { restartNotice } from './runtime/sick-vm.mjs'
 import { serverOutdated } from './server-pin.mjs'
@@ -42,12 +43,14 @@ import { assertNever } from './util.mjs'
  * @typedef {{ code: string, message: string }} Warning an envelope warning
  * @typedef {{ kind: 'live', warnings: Warning[] } | { kind: 'running', poll: Extract<JobPoll, { kind: 'running' }> }
  *   | { kind: 'failed', result: LabJobResult } | Extract<import('./lab-boot-consent.mjs').LabBootConsent, { kind: 'ask' }>
- *   | StoppedLab} LabRevival
- *   `live`: `warnings` of the job that brought it back, for the user; `ask`: the lab has to be booted again, and its files changed since its last boot
+ *   | StoppedLab | JobError} LabRevival
+ *   `live`: `warnings` of the job that brought it back, for the user; `ask`: the lab has to be booted again, and its files changed since its last boot;
+ *   `error`: Docker did not say whether Kovo may start it
  */
 
-/** @typedef {{ kind: 'stopped', repo: string }} StoppedLab Kovo does not start it by itself (`setup-lab-stopped.mjs` says why): the user stopped
- *   it, or its path leads to another folder now */
+/** @typedef {{ kind: 'stopped', repo: string, off: import('./lab-folders.mjs').StaysOff | null }} StoppedLab Kovo does not start it by
+ *   itself (`setup-lab-stopped.mjs` says why): its path leads to another folder now, or its last start is not written down (`off`), or the
+ *   user stopped it */
 /** @typedef {(step: 'start' | 'lab_boot') => void} Announce called once a revival starts or joins a step's job */
 
 /**
@@ -106,7 +109,24 @@ export const labRecorded = state => (isPassed(state.steps.lab_boot) ? appRepo(st
 const labJobRunning = (home, repo, now) => peekJob(home, labJobName(repo), now)?.kind === 'running'
 
 /** Its path leads to another folder than at its last start, and no job is starting it. @param {string} home @param {string} repo @param {number} now */
-const leadsAway = (home, repo, now) => !labJobRunning(home, repo, now) && ledElsewhere(home, labProjectName(repo), repo) !== null
+const leadsAway = (home, repo, now) => !labJobRunning(home, repo, now) && leftItsPlace(home, labProjectName(repo), repo) !== null
+
+/** Kovo does not start this lab by itself. @param {string} home @param {string} repo */
+const waitsForUser = (home, repo) => isStoppedByUser(home, labProjectName(repo)) || staysOff(home, labProjectName(repo), repo) !== null
+
+/** @param {string} home @param {string} repo @returns {StoppedLab} */
+const stoppedLab = (home, repo) => ({ kind: 'stopped', repo, off: staysOff(home, labProjectName(repo), repo) })
+
+/**
+ * What keeps Kovo from starting this lab by itself, whatever its job left; null when nothing does. Docker is asked about a lab without any
+ * record (`whyOff`), so call it only while Kovo's machine is on. `error`: Docker did not say.
+ * @param {JobCtx} ctx @param {string} home @param {string} repo @param {JobDeps} deps @returns {Promise<StoppedLab | JobError | null>}
+ */
+export async function labHeld(ctx, home, repo, deps) {
+  const off = await whyOff(() => deps.labEngine(ctx, home), home, repo)
+  if (off === null) return null
+  return off.kind === 'unknown' ? { kind: 'error', reason: off.reason, fixes: [] } : { kind: 'stopped', repo, off }
+}
 
 /**
  * Is the lab setup booted running? The one answer `kovo status` and `kovo setup` share (no booted lab: nothing is down).
@@ -114,15 +134,18 @@ const leadsAway = (home, repo, now) => !labJobRunning(home, repo, now) && ledEls
  * needs no full probe, and a full probe that finds the lab live records that proof (containers read before the probe:
  * one that restarts meanwhile breaks it).
  * @param {JobCtx} ctx @param {string} home @param {SetupState} state @param {JobDeps} deps @param {number} deadline
- * @returns {Promise<import('./lab-restore.mjs').LabLiveness | { kind: 'job_running' } | StoppedLab>}
+ * @returns {Promise<import('./lab-restore.mjs').LabLiveness | { kind: 'job_running' } | StoppedLab | JobError>}
  */
 export async function labLiveness(ctx, home, state, deps, deadline) {
   const repo = labRecorded(state)
   if (repo === null) return { kind: 'live' }
-  if (leadsAway(home, repo, ctx.now())) return { kind: 'stopped', repo }
+  if (leadsAway(home, repo, ctx.now())) return stoppedLab(home, repo)
   const live = await probeLab(ctx, home, repo, deps, deadline)
+  // How a boot that somebody asked for ended is told first.
+  const held = live.kind === 'unrecorded' && liveLabBoot(home, repo, ctx.now()) === null ? await labHeld(ctx, home, repo, deps) : null
+  if (held !== null) return held
   const isDown = live.kind === 'down' || live.kind === 'unrecorded'
-  return isDown && isStoppedByUser(home, labProjectName(repo)) ? { kind: 'stopped', repo } : live
+  return isDown && waitsForUser(home, repo) ? stoppedLab(home, repo) : live
 }
 
 /**
@@ -148,7 +171,7 @@ async function probeLab(ctx, home, repo, deps, deadline) {
 async function labLivenessDroppingReady(ctx, home, state, deps, deadline) {
   const live = await labLiveness(ctx, home, state, deps, deadline)
   const repo = labRecorded(state)
-  if (repo !== null && ['down', 'unrecorded', 'stopped'].includes(live.kind)) dropOutdatedReady(home, labJobName(repo), ctx.now())
+  if (repo !== null && ['down', 'unrecorded', 'stopped', 'error'].includes(live.kind)) dropOutdatedReady(home, labJobName(repo), ctx.now())
   return live
 }
 
@@ -210,17 +233,17 @@ export const setupLabBoot = (state, repo) =>
  * The one rule for the lab of `repo` while it is not known to run, however the user comes back to it (another app before, a new
  * install, `kovo down`): Kovo restores a lab whose record says that a boot completed, because a boot runs the seeds again on the
  * data that was kept, and boots any other. A lab whose files changed since its last boot is somebody's work: only `kovo lab boot`
- * says that it is ready. One that the user stopped waits until somebody asks for it, and one whose path leads to another folder now is
- * the lab of another app. A job at work goes on.
+ * says that it is ready. One that the user stopped, or whose folder Kovo cannot vouch for (`staysOff`), waits until somebody asks
+ * for it. A job at work goes on. What Docker has of a lab without a record is not asked here ({@link setupLabWay}).
  * @param {string} home @param {SetupState} state @param {string} repo @param {number} now
  * @returns {{ kind: 'restore' } | { kind: 'boot' } | AskFirst | StoppedLab}
  */
 function labWay(home, state, repo, now) {
-  if (leadsAway(home, repo, now)) return { kind: 'stopped', repo }
+  if (leadsAway(home, repo, now)) return stoppedLab(home, repo)
   if (liveLabBoot(home, repo, now)) return { kind: 'boot' }
   if (labJobRunning(home, repo, now)) return { kind: 'restore' }
   const project = labProjectName(repo)
-  if (isStoppedByUser(home, project)) return { kind: 'stopped', repo }
+  if (waitsForUser(home, repo)) return stoppedLab(home, repo)
   const bootedAt = labBootedAt(state, repo) ?? keptLabBootedAt(home, project)
   const consent = labBootConsent(bootedAt === null ? state : lastLabBoot({ ...state, labBootedAt: bootedAt }), repo)
   if (consent.kind === 'ask') return consent
@@ -239,15 +262,27 @@ export function labReturn(home, state, now) {
 }
 
 /**
- * What setup's lab step starts, by {@link labWay}. A lab whose containers are gone, with the sandbox for example, is booted; when
+ * {@link labWay} for setup's lab step, and for `kovo status` before it: {@link labHeld} comes first, unless a job is at work or the end of
+ * a boot is still to be told.
+ * @param {JobCtx} ctx @param {string} home @param {SetupState} state @param {string} repo @param {JobDeps} deps
+ * @returns {Promise<ReturnType<typeof labWay> | JobError>}
+ */
+export async function setupLabWay(ctx, home, state, repo, deps) {
+  const hasJob = labJobRunning(home, repo, ctx.now()) || liveLabBoot(home, repo, ctx.now()) !== null
+  const held = hasJob ? null : await labHeld(ctx, home, repo, deps)
+  return held ?? labWay(home, state, repo, ctx.now())
+}
+
+/**
+ * What setup's lab step starts, by {@link setupLabWay}. A lab whose containers are gone, with the sandbox for example, is booted; when
  * Docker does not say whether they are, nothing starts. A job that runs or ended unread is what the caller polls, so Docker is
  * not asked.
  * @param {JobCtx} ctx @param {string} home @param {SetupState} state @param {string} repo @param {JobDeps} deps
  * @returns {Promise<Extract<JobTask, { kind: 'lab_boot' | 'lab_restore' }> | AskFirst | StoppedLab | JobError>}
  */
 export async function setupLabTask(ctx, home, state, repo, deps) {
-  const way = labWay(home, state, repo, ctx.now())
-  if (way.kind === 'ask' || way.kind === 'stopped') return way
+  const way = await setupLabWay(ctx, home, state, repo, deps)
+  if (way.kind === 'ask' || way.kind === 'stopped' || way.kind === 'error') return way
   if (way.kind === 'boot') return setupLabBoot(state, repo)
   const project = labProjectName(repo)
   const job = peekJob(home, labJobName(repo), ctx.now())
@@ -266,7 +301,7 @@ export async function setupLabTask(ctx, home, state, repo, deps) {
  * the start job and `kovo setup` share. A "ready" the lab's job left unread before the lab went down is dropped.
  * @param {JobCtx} ctx @param {string} home @param {SetupState} state @param {JobDeps} deps @param {number} deadline
  * @returns {Promise<{ kind: 'live' } | { kind: 'job', task: Extract<JobTask, { kind: 'lab_boot' | 'lab_restore' }> }
- *   | AskFirst | StoppedLab>}
+ *   | AskFirst | StoppedLab | JobError>}
  */
 export async function labRecovery(ctx, home, state, deps, deadline) {
   const repo = labRecorded(state)
@@ -276,6 +311,7 @@ export async function labRecovery(ctx, home, state, deps, deadline) {
     case 'live':
       return { kind: 'live' }
     case 'stopped':
+    case 'error':
       return live
     case 'job_running':
     case 'down':
@@ -300,7 +336,8 @@ export async function reviveLab(local, home, state, deps, deadline, announce, re
   if (recovery.kind === 'live') return { kind: 'live', warnings: takeRestoreWarnings(home, state, local.now()) }
   if (recovery.kind !== 'job') return recovery
   announce('lab_boot')
-  return labRevival(await pollLabTask(local, home, recovery.task, deps, deadline, reader))
+  const poll = await pollLabTask(local, home, recovery.task, deps, deadline, reader)
+  return (poll.kind === 'crashed' ? await labHeld(local, home, recovery.task.repo, deps) : null) ?? labRevival(poll)
 }
 
 /**

@@ -23,6 +23,7 @@ import { hasCopyGate } from './lab-copy-gate.mjs'
 import { labEngine } from './lab-engine.mjs'
 import { labsToBringBack } from './lab-folders.mjs'
 import { stopRunningLabs } from './lab-stop.mjs'
+import { holdOldLabs, labsOffWarnings, refuseThroughLink } from './lab-without-record.mjs'
 import { allowWslUp, keepThisWslUp, letThisWslStop, offSinceDown } from './runtime/index.mjs'
 import { closeSandboxFolders } from './sandbox-folders.mjs'
 import { machineStopText, offText, stopOwnMachine } from './sandbox-stop.mjs'
@@ -208,13 +209,13 @@ export async function startStack(ctx, flags) {
 
 /**
  * Start the restore of the labs `kovo down` stopped, each in its background job.
- * @returns {Promise<{ starting: string[], off: { repo: string, reason: string }[] }>} their app folders, and those of labs that stay off
+ * @returns {Promise<string[]>} their app folders
  */
 async function bringLabsBack(ctx, home, overrides) {
-  if (labsToBringBack(home).length === 0) return { starting: [], off: [] }
+  if (labsToBringBack(home).length === 0) return []
   // Loaded here only: the setup jobs are built on this module.
   const { jobDeps, startStoppedLabs } = await import('./setup-jobs.mjs')
-  return startStoppedLabs(ctx, home, { ...jobDeps, ...overrides }, null)
+  return (await startStoppedLabs(ctx, home, { ...jobDeps, ...overrides }, null)).starting
 }
 
 /**
@@ -239,12 +240,22 @@ async function closeFolders(ctx, flags) {
 /** @param {{ setup?: object }} [overrides] setup port overrides for hermetic tests */
 export async function cmdUp(ctx, flags, overrides = {}) {
   const started = ctx.now()
-  const folders = await closeFolders(ctx, flags)
+  const planned = resolveStackConfig(ctx, resolveHome(ctx, flags.dir), flags, { forUp: true })
+  const engineOf = () => (overrides.setup?.labEngine ?? labEngine)(ctx, planned.home, planned)
+  await refuseThroughLink(ctx, planned.home, null)
+  // Before anything else of Kovo starts.
+  const old = await holdOldLabs(ctx, engineOf, planned.home)
+  const oldSays = [
+    ...old.said.map(message => ({ code: 'lab_stopped', message })),
+    ...old.failed.map(message => ({ code: 'lab_may_start', message })),
+  ]
   let config, summary
   try {
-    ({ config, summary } = await startStack(ctx, flags))
-    summary.warnings.unshift(...folders)
+    const folders = await closeFolders(ctx, flags)
+    ;({ config, summary } = await startStack(ctx, flags))
+    summary.warnings.unshift(...folders, ...oldSays)
   } catch (error) {
+    if (oldSays.length > 0) error.message = [error.message, ...oldSays.map(({ message }) => message)].join(' ')
     if (!(flags.json && error instanceof ServerMismatchError)) throw error
     const envelope = serverMismatchEnvelope('up', error, Math.max(0, Math.floor(ctx.now() - started)))
     return emitAgentEnvelope(envelope, { write: ctx.write })
@@ -257,8 +268,8 @@ export async function cmdUp(ctx, flags, overrides = {}) {
       if (!flags.json) ctx.err(`[kovo] Could not mint a pairing link: ${error.message}`)
     }
   }
-  const { starting: labs, off } = await bringLabsBack(ctx, summary.dir, overrides.setup)
-  summary.warnings.push(...off.map(({ reason }) => ({ code: 'lab_led_elsewhere', message: reason })))
+  const labs = await bringLabsBack(ctx, summary.dir, overrides.setup)
+  summary.warnings.push(...(await labsOffWarnings(ctx, engineOf, summary.dir, null)))
   const result = { ...summary, pairingUrl: pairing?.url ?? null, pairingExpiresAt: pairing?.expiresAt ?? null, labs }
   if (flags.json) return emitAgentEnvelope(upEnvelope(result, Math.max(0, Math.floor(ctx.now() - started))), { write: ctx.write })
   emitUp(ctx, result)
@@ -293,7 +304,8 @@ function emitUp(ctx, summary) {
     ctx.out('  Sign in    : run `kovo login` once the stack is healthy')
   }
   for (const lab of summary.labs) ctx.out(`  Lab        : ${lab} (starting again in the background)`)
-  for (const { code, message } of summary.warnings) if (code === 'lab_led_elsewhere') ctx.out(`  Lab        : ${message}`)
+  for (const { code, message } of summary.warnings)
+    if (code.startsWith('lab_')) ctx.out(`  Lab        : ${message}`)
   ctx.out(`  Stack dir  : ${summary.dir}`)
   ctx.out('')
 }

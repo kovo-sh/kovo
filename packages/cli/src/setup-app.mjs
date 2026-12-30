@@ -7,7 +7,9 @@ import { redactText } from './fix-prompt.mjs'
 import { currentPlace, folderPlace, placeRefusal } from './folder-place.mjs'
 import { httpRequest } from './http.mjs'
 import { labProjectName } from './lab-engine.mjs'
+import { markStoppedByDown } from './lab-folders.mjs'
 import { readLabRecord } from './lab-record.mjs'
+import { labsComingBack } from './nested-labs.mjs'
 import { outsideRequest, proxyUse } from './outside-request.mjs'
 import { rpcCall } from './rpc.mjs'
 import { isPassed, saveSetupState, withoutLeftLab, withOtherApp } from './setup-state.mjs'
@@ -144,7 +146,10 @@ export async function stopLeftLabs(ctx, home, state, deps, say) {
   let next = state
   for (const path of state.leftLabs ?? []) {
     const project = labProjectName(path)
+    // `kovo down` stopped it, and Kovo does not start it by itself: it stays on the list of those, which setup, `kovo up` and status name.
+    const isNamed = labsComingBack(ctx, home).off.some(({ repo }) => repo === path)
     const stop = await deps.restLab(ctx, deps.labEngine(ctx, home), home, project, 'end')
+    if (isNamed) markStoppedByDown(home, project, path)
     if (stop.kind === 'failed') {
       say(`Kovo could not stop the lab of ${path} (${redactText(stop.reason)}); the next \`kovo setup --json\` tries again.`)
       continue

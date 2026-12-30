@@ -14,6 +14,7 @@ import {
   heldRestarts,
   labsToBringBack,
   markStoppedByDown,
+  recordStart,
   rememberLabFolder,
 } from '../packages/cli/src/lab-folders.mjs'
 import { writeLabRecord } from '../packages/cli/src/lab-record.mjs'
@@ -159,6 +160,7 @@ function addLab({ state }, home, repo, running) {
   }
   const projectId = '00000000-0000-4000-8000-0000000000eb'
   writeLabRecord(home, lab, { projectId, origin: 'http://web:3000', restore, hostPorts: [] })
+  recordStart(home, lab, repo, restore.composeFile)
   return lab
 }
 

@@ -304,11 +304,11 @@ test('two names of one folder are one folder, and a link on the way is followed'
   isReady(await pc.app('else/other').boot())
 })
 
-/** Both labs run, as an older Kovo left them. */
-async function bothRun(pc, names = ['shop', 'shop/api']) {
+/** Both labs run, as an older Kovo left them. `started`: with a record of their last start, which a restore asks for. */
+async function bothRun(pc, names = ['shop', 'shop/api'], started = false) {
   const labs = await both(pc, ...names)
   for (const lab of labs) {
-    lab.isOlder()
+    if (!started) lab.isOlder()
     lab.runs()
   }
   return labs
@@ -319,7 +319,7 @@ const saidOf = ({ warnings }) =>
 for (const start of ['boot', 'restore'])
   test(`of two nested labs that run already, the next ${start} stops the inner one and says so once`, async t => {
     const pc = apps(t)
-    const [outer, inner] = await bothRun(pc)
+    const [outer, inner] = await bothRun(pc, undefined, start === 'restore')
     inner.policy('always')
     const result = await outer[start]()
     isReady(result)
@@ -333,7 +333,7 @@ for (const start of ['boot', 'restore'])
 
 test('a restore of the inner one of two that run stops it, and names the outer one', async t => {
   const pc = apps(t)
-  const [outer, inner] = await bothRun(pc)
+  const [outer, inner] = await bothRun(pc, undefined, true)
   const result = await inner.restore()
   isRefusedFor(pc, result, outer)
   assert.match(result.hint, /Kovo stopped the lab of \S+\/shop\/api and kept its data/)
@@ -553,6 +553,15 @@ for (const [how, { policy, rest }] of Object.entries({
     // It stays so after the outer lab has stopped, until Kovo starts it: with the same container and networks.
     isHeld(inner)
     for (const start of ['restore', 'boot']) {
+      if (start === 'restore' && how.endsWith('of an older Kovo')) {
+        // Without a record of its last start, only a boot starts it.
+        assert.match(
+          (await inner.restore()).hint,
+          /Kovo has no record of the folder it was last started with/,
+        )
+        isHeld(inner)
+        continue
+      }
       isReady(await inner[start]())
       assert.equal(inner.isRunning(), true)
       for (const part of ['Id', 'NetworkSettings', 'HostConfig'])
@@ -566,7 +575,7 @@ for (const [how, { policy, rest }] of Object.entries({
 
 test('a nested lab that Kovo stops because both run starts only through Kovo', async t => {
   const pc = apps(t)
-  const [outer, inner] = await bothRun(pc)
+  const [outer, inner] = await bothRun(pc, undefined, true)
   isRefusedFor(pc, await inner.restore(), outer)
   isHeld(inner)
   assert.equal(outer.isRunning(), true)

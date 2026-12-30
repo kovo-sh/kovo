@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs'
 import * as fs from 'node:fs/promises'
 import { arch } from 'node:os'
 import { redactText } from '../fix-prompt.mjs'
+import { labsWithoutRecord, noteDockerStart } from '../lab-folders.mjs'
 import { outsideFetch } from '../outside-request.mjs'
 import { resolveHome } from '../rpc.mjs'
 import { loadSetupState, recordedSandbox, selectedLinuxEngine, setupStatePath } from '../setup-state.mjs'
@@ -70,18 +71,30 @@ function hostFor(ctx, interactive) {
 }
 
 /**
- * The sandbox runtime of this system. Once its engine runs, the machine is no longer off (`own-machine.mjs`).
+ * The sandbox runtime of this system. Once its engine runs, the machine is no longer off (`own-machine.mjs`). A start of Kovo's own Docker
+ * is noted when Docker may start a lab with it that Kovo has to look at (`../lab-without-record.mjs`).
  * @param {ReturnType<import('../util.mjs').createContext>} ctx @param {boolean} interactive
  */
 export function runtimeFor(ctx, interactive) {
   const runtime = systemRuntime(ctx, interactive)
   /** @template {() => Promise<{ kind: string }>} F @param {F} start @returns {F} */
   const starting = start => /** @type {F} */ (async () => {
+    await noteStart(ctx)
     const result = await start()
     if (result.kind === 'ready') clearMachineOff(ctx)
     return result
   })
   return { ...runtime, ensureRunning: starting(runtime.ensureRunning), install: starting(runtime.install) }
+}
+
+/** Before a start of the engine, which may run already. */
+async function noteStart(ctx) {
+  const home = resolveHome(ctx)
+  const { started, prepared } = labsWithoutRecord(home)
+  if (started.length + prepared.length === 0) return
+  // Loaded here only: it is built on the stack commands, which run on this module.
+  const { ownDockerOff } = await import('../sandbox-stop.mjs')
+  if (await ownDockerOff(ctx, home)) noteDockerStart(home)
 }
 
 /**

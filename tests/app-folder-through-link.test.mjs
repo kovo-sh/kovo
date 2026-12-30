@@ -5,11 +5,12 @@ import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import test from 'node:test'
 import { labProjectName } from '../packages/cli/src/lab-engine.mjs'
-import { rememberLabFolder } from '../packages/cli/src/lab-folders.mjs'
+import { recordStart, rememberLabFolder } from '../packages/cli/src/lab-folders.mjs'
 import { writeLabRecord } from '../packages/cli/src/lab-record.mjs'
 import { labForCwd, resolveProject } from '../packages/cli/src/project-resolve.mjs'
 import { exportRunToRepo } from '../packages/cli/src/run-export.mjs'
 import { harness } from './helpers/cli-setup-harness.ts'
+import { idleSandbox } from './helpers/idle-sandbox.ts'
 
 const PROJECT = '11111111-2222-4333-8444-555555555555'
 const SETUP = ['setup', '--json', '--skip-model-key']
@@ -24,7 +25,10 @@ function computer(t) {
     return { kind: 'stopped' }
   }
   // Docker answers, and has no container of a lab.
-  h.setup.labEngine = () => ({ docker: async () => ({ code: 0, stdout: '', stderr: '' }) })
+  h.setup.labEngine = () => ({
+    docker: async () => ({ code: 0, stdout: '', stderr: '' }),
+    sandbox: idleSandbox(h.home),
+  })
   mkdirSync(join(h.repo, '.git'))
   mkdirSync(join(h.repo, '.kovo'))
   mkdirSync(join(h.repo, 'src'))
@@ -44,6 +48,7 @@ function recordLab(home, repo, projectId = PROJECT) {
   }
   mkdirSync(join(home, 'labs'), { recursive: true })
   writeLabRecord(home, project, { projectId, origin: 'http://web:3000', restore, hostPorts: [] })
+  recordStart(home, project, repo, restore.composeFile)
 }
 
 const ctxAt = cwd => ({ cwd, platform: 'linux', now: () => Date.now() })

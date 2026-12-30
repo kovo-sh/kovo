@@ -8,6 +8,7 @@ import assert from 'node:assert/strict'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
+import { recordStart } from '../packages/cli/src/lab-folders.mjs'
 import { labProjectName } from '../packages/cli/src/lab-boot.mjs'
 import { harness } from './helpers/cli-setup-harness.ts'
 
@@ -27,6 +28,7 @@ async function finished(t) {
     ...{ network: `${project}_default`, root: h.repo, composeFile: '.kovo/lab.compose.yml' },
   }
   mkdirSync(join(h.home, 'labs'), { recursive: true })
+  recordStart(h.home, project, h.repo, restore.composeFile)
   writeFileSync(
     join(h.home, 'labs', `${project}.json`),
     JSON.stringify({ projectId: 'project-1', origin: ORIGIN, restore, hostPorts: [] }),
