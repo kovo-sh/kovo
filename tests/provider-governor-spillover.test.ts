@@ -174,12 +174,10 @@ describe('saturated primary pin', () => {
     serve('primary', 3_000, 'warm')
     const releasePrimary = await hold(governor('primary'), 1)
     const turn = (lastPermitWaitMs: number) =>
-      router.orderCandidates(
-        pool,
-        'warm',
-        id => isGovernorSaturated(governor(id).snapshot()),
-        { lastPermitWaitMs, servedPromptTokens },
-      )
+      router.orderCandidates(pool, 'warm', id => isGovernorSaturated(governor(id).snapshot()), {
+        lastPermitWaitMs,
+        servedPromptTokens,
+      })
     const lead = (lastPermitWaitMs: number) => turn(lastPermitWaitMs).ordered[0]?.id
     return { ...base, releasePrimary, turn, lead }
   }

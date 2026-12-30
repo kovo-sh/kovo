@@ -387,8 +387,7 @@ export class ProviderCircuitBreakerRouter {
   /** Whether a warm conversation may move to `id`: healthy, and not measured slow next to its pin. */
   private absorbsPin(id: string, pinnedId: string, now: number): boolean {
     return (
-      this.isHealthy(id, now) &&
-      this.fallbackVerdict(id, pinnedId, now)?.reason !== 'slow_fallback'
+      this.isHealthy(id, now) && this.fallbackVerdict(id, pinnedId, now)?.reason !== 'slow_fallback'
     )
   }
 
