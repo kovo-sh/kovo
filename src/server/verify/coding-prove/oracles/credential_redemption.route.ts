@@ -48,12 +48,16 @@ await kovo.probe(() => list(r), { params: { secretLeafPath: '/client_secret', cr
     },
   ],
   menuRank: 200,
+  credentialMintRoles: ['redeem', 'ownRedeem'],
   isolation: { kind: 'plant_scoped' },
   nonAuthz: true,
   effectPlane: 'state',
   anonControlPolicy: 'host_role_legs',
   preProbeIntent: 'none',
 }
+
+// The host reads mint roles from the raw row. Keep them out of the compiled catalog's object spread.
+Object.defineProperty(spec, 'credentialMintRoles' satisfies keyof RouteRow, { enumerable: false })
 
 /** Universal `kovo-run --prove` candidate: the secret-serving write and both redemptions are bound around the probe. */
 export const canSettle: RouteCanSettle = f =>

@@ -57,6 +57,7 @@ function candidatesOf(
       oobMints: [],
       settleSeries: [],
       browserExecNonces: [],
+      webauthnMints: [],
       exchanges,
       proveCalls: [{ probe: 'p', control: null, setup: null, witness, twins: { kind: 'none' } }],
     },

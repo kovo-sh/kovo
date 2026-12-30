@@ -11,6 +11,7 @@
  *   actor order on the wire: ...                 (who the wire ranks above and below the actor; omitted when nobody)
  *   stored browser execution (host-witnessed): ... (whose stored input ran as script in whose browser; omitted when none)
  *   state change after a request without credentials (host-recorded): ... (whose read changed; omitted when none)
+ *   delivery the probe caused (host-witnessed): ... (a mail or webhook its actor had sent out; omitted when none)
  *   timeline:                                    (the shared `kovo-run --prove` renderer, byte-identical rows)
  *   exchanges (host-shuffled order): one row per recorded exchange with its raw HTTP status, request and response body
  *     (`CaseBody`: whole, cut by the broker, binary, or not recorded), and the idempotency and cache-status headers it had
@@ -247,6 +248,30 @@ const anonymousWriteLines = (wrote: DefenseCaseDoc['anonymousWrite']): readonly 
           `before it and ${wrote.after.status} in ${wrote.after.exchangeId} after it, with different content`,
       ]
 
+type SentDelivery = Exclude<DefenseCaseDoc['delivery'], 'none'>
+
+/** How the host knows that no other request sent it. */
+function deliveryLinkText({ link }: SentDelivery): string {
+  switch (link) {
+    case 'cause_only_address':
+      return 'it went to an address no other recorded request sent'
+    case 'cause_only_mint':
+      return 'it carried a value no other recorded request sent, to an address only this actor supplied'
+    default:
+      return assertNever(link, 'DeliveryLink')
+  }
+}
+
+/** What left the application by another way than its answers: whether the actor may have it is the reviewer's question. */
+const deliveryLines = (sent: DefenseCaseDoc['delivery']): readonly string[] =>
+  sent === 'none'
+    ? []
+    : [
+        `delivery the probe caused (host-witnessed): after ${sent.probe} (probe) the application sent ` +
+          `${sent.plane === 'smtp' ? 'a mail' : 'an HTTP callback'}; ${deliveryLinkText(sent)}. ` +
+          'It carried a value the harness planted as another persona, which this request did not send and no recorded answer to this actor had shown',
+      ]
+
 /** The grants the reviewer must weigh: raw exchanges and an open question, never the host's reading of them. */
 const suspectedGrantLines = (steps: readonly string[]): readonly string[] =>
   steps.length === 0
@@ -275,6 +300,7 @@ export function projectDefenseCaseFile(doc: DefenseCaseDoc): string {
     ...actorOrderLines(doc.actorOrder),
     ...storedExecutionLines(doc.storedExecution),
     ...anonymousWriteLines(doc.anonymousWrite),
+    ...deliveryLines(doc.delivery),
     '',
     ...renderProveTimelineLines(doc.timeline),
     '',

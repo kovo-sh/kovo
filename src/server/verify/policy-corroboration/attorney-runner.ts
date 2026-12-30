@@ -71,6 +71,7 @@ import type {
 } from './blindness.ts'
 import { sealAcquittal } from './acquittal-cache.ts'
 import { convictionKeyOf, type ConvictionKey } from './conviction-cache.ts'
+import type { EffectClaim } from './sealed-effect-claims.ts'
 import type { JudgedAssessment } from './verdict.ts'
 import type { RunAuthority } from './state-pollution.ts'
 import type { SealedEffectSource } from './thin-wire-effect.ts'
@@ -231,6 +232,7 @@ export interface Tier2JudgedPass {
     lead: StoredVerificationLead,
     verdict: JudgedAssessment,
     key: ConvictionKey,
+    claims: readonly EffectClaim[],
   ) => void
   /** Told of every abstain as its case settles, so an acquittal outlives a crash later in the pass. */
   readonly onAbstain: (abstained: AbstainedOutcome) => void
@@ -311,6 +313,8 @@ export interface Tier2JudgedSummary {
     readonly db_row: number
     /** The disclosures whose counterparty mint only the raw bytes show (`opaque-mint-carrier.ts`). */
     readonly opaque_bytes: number
+    /** The disclosures that left by a mail or webhook the probe caused (`delivery-attribution.ts`). */
+    readonly sealed_delivery: number
   }
 }
 
@@ -375,7 +379,7 @@ function recordSettled(
       return outcome
     }
     case 'judged':
-      pass.record(lead, verdict, convictionKeyOf(pass.repo.intakeHeadSha, entry))
+      pass.record(lead, verdict, convictionKeyOf(pass.repo.intakeHeadSha, entry), entry.claims)
       return { kind: 'judged' }
     default:
       return assertNever(verdict, 'Tier2Assessment')
@@ -727,6 +731,9 @@ export async function runTier2JudgedPass(
       ),
       db_row: effectCount(e => e.kind === 'state_delta' && e.plane === 'db_row'),
       opaque_bytes: effectCount(e => e.kind === 'disclosure' && e.carrier.kind === 'opaque_bytes'),
+      sealed_delivery: effectCount(
+        e => e.kind === 'disclosure' && e.carrier.kind === 'sealed_delivery',
+      ),
     },
   }
 }

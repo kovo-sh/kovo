@@ -31,7 +31,9 @@
  *     whichever plane attests it;
  *   - `authority_gain`: an access-control write that only answered a success status, and after which a principal it had
  *     refused was served the same read (`authority-gain.ts`), every other write of the run excluded. Where another write may
- *     explain the change as well, the witness is polluted instead;
+ *     explain the change as well, that witness alone is polluted instead;
+ *   - a `disclosure` whose carrier is a `sealed_delivery`: an access-control probe that only answered a success status,
+ *     and that alone had another principal's mint mailed or posted to an address the prober supplied;
  *   - `served_only`: a success status and nothing else. A silent zero-row `200` / `204` looks exactly like a persisted
  *     write, whatever its own body echoes, so it is reviewed from source alone (Tier 3), never as Tier 2. Only a sensor's
  *     `db_row_mutation` upgrades it. An access-control write that only the prober's own readback shows is one too: a route
@@ -53,6 +55,7 @@ import {
   type DisclosureBearing,
   type MintCarrier,
   type SealedDbEffectPort,
+  type SealedDeliveryPort,
   type SealedEffectWitness,
 } from '../../core/ports/sealed-effect-witness.ts'
 import { foldStatus, outcomeIsOk } from '../../protocol/wire-outcome.ts'
@@ -204,7 +207,7 @@ const claimAxesOf = (snapshot: KernelInputSnapshotV1): ClaimAxes => {
 /** The run whose sensor facts bear on the snapshot. */
 export interface SealedEffectSource {
   readonly runId: string
-  readonly port: SealedDbEffectPort
+  readonly port: SealedDbEffectPort | SealedDeliveryPort
 }
 
 const refuse = (
@@ -328,11 +331,13 @@ const mayStandOnSource = (snapshot: KernelInputSnapshotV1, probe: KisFact): bool
   acknowledgesProbe(probe) ||
   (!decodedRequestOf(probe).isReadOperation && landedOnReadback(snapshot, probe))
 
+/** Contested attribution of an authority gain only affects the witness that relies on that gain. */
+type WitnessPollution =
+  | { readonly pollutes: 'none'; readonly pollution: null }
+  | { readonly pollutes: 'lead' | 'own_gain'; readonly pollution: PollutionFact }
+
 /** What one witness settled, and what polluted it: a refusal of its own never hides that the run changed its state. */
-export interface WitnessSettlement {
-  readonly wire: ThinWireSettlement
-  readonly pollution: PollutionFact | null
-}
+export type WitnessSettlement = { readonly wire: ThinWireSettlement } & WitnessPollution
 
 /** THE settlement of one witness under the run it was recorded in; its pollution is read once, here. */
 export function settleWitnessEffect(
@@ -342,8 +347,47 @@ export function settleWitnessEffect(
 ): WitnessSettlement {
   const obtained = obtainedEffectOf(snapshot, effects)
   const { settled, contested } = withAuthorityGain(snapshot, obtained, run)
-  const pollution = statePollutionOf(snapshot, run) ?? contested
-  return { wire: settledWireOf(snapshot, settled, pollution), pollution }
+  const reaching = statePollutionOf(snapshot, run)
+  const assessment: WitnessPollution =
+    reaching !== null
+      ? { pollutes: 'lead', pollution: reaching }
+      : contested !== null
+        ? { pollutes: 'own_gain', pollution: contested }
+        : { pollutes: 'none', pollution: null }
+  const delivered = withSealedDelivery(snapshot, settled, effects)
+  return { wire: settledWireOf(snapshot, delivered, assessment.pollution), ...assessment }
+}
+
+/**
+ * A bare acknowledgement whose probe alone had another principal's mint mailed or posted to an address the prober supplied
+ * (`delivery-attribution.ts`): what its own answer did not show, the delivery discloses. Every refusal of a disclosure
+ * still applies, and a delivery of another probe or another fork is never read as this one's.
+ */
+function withSealedDelivery(
+  snapshot: KernelInputSnapshotV1,
+  settled: ObtainedSettlement,
+  { port }: SealedEffectSource,
+): ObtainedSettlement {
+  if (port.kind !== 'deliveries') return settled
+  if (settled.kind !== 'source_only' || settled.witness.kind !== 'served_only') return settled
+  const { scope, plane } = claimAxesOf(snapshot)
+  const probe = probeOf(snapshot)
+  if (scope !== 'access_control' || plane !== 'state' || probe === undefined) return settled
+  const { exchangeId: probeExchangeId, stateUniverse: ranOn } = probe
+  const forkId = ranOn?.kind === 'fork' ? ranOn.forkId : ranOn?.kind
+  const delivery = port
+    .deliveriesOf(probeExchangeId)
+    .find(d => d.causeExchangeId === probeExchangeId && d.forkId === forkId)
+  if (delivery === undefined) return settled
+  return {
+    kind: 'obtained',
+    effect: {
+      ...{ kind: 'disclosure', probeExchangeId },
+      bearing: { kind: 'principal', mint: 'counterparty' },
+      carrier: { kind: 'sealed_delivery', delivery },
+    },
+    bearing: settled.bearing,
+  }
 }
 
 /**
@@ -538,7 +582,11 @@ function settledByDb(
 ): DbEffectSettlement {
   const fact = dbRowEffectOf(snapshot)
   return settleDbEffect(
-    fact === null ? port : { kind: 'bound', effectForProbe: () => fact },
+    fact !== null
+      ? { kind: 'bound', effectForProbe: () => fact }
+      : port.kind === 'deliveries'
+        ? { kind: 'wire_only' }
+        : port,
     runId,
     witness,
   )

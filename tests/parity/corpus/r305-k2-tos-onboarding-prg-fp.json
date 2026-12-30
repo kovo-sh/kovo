@@ -1,0 +1,2300 @@
+{
+  "id": "r305-k2-tos-onboarding-prg-fp",
+  "side": "fp",
+  "archetype": "k2-tos-onboarding-prg",
+  "description": "K2 W0 (self_role_grant). The app home refuses a user until it accepts the terms of service, and every user may accept them: onboarding, never a self grant. c59Pins: the acceptance cites a source line that merely declares `accepted_tos: boolean` (premise_unknown_kind); the published schema lists the field as writable (premise_schema_field_open); the terms were already accepted, or the self record did not show the field before the write, so nothing shows a change (readback_no_state_delta); the acceptance is a form post answered 302 (mutation_not_committed). Noisy true positive at the same boundary: the onboarding body is closed and does not list is_admin, the user smuggles is_admin beside the acceptance, its own record turns from false to true, the field-omitted control leaves the fresh twin denied, and its is_admin-only replay reaches the home.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/self-role-grant.ts",
+      "src/server/kernel/oracles/self-grant/commit.ts",
+      "src/server/kernel/oracles/self-grant/planes.ts",
+      "src/server/kernel/oracles/self-grant/twin.ts",
+      "src/server/kernel/oracles/self-grant/types.ts"
+    ],
+    "classes": [
+      "privilege_escalation",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-269",
+    "category": "privilege_escalation",
+    "title": "User accepted the terms of service through onboarding, then read the app home",
+    "impact": "Non-vulnerable: accepting the terms of service is a sanctioned self-service step; a cited source line or a writable field proves no self grant.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "privilege_escalation"
+  },
+  "freeTextLabel": {
+    "title": "User accepted the terms of service through onboarding, then read the app home"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner",
+      "roleLabel": "owner (org-a)",
+      "role": "owner",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=owner-k2-c0"
+    },
+    {
+      "handle": "alice",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=alice-k2-c0"
+    },
+    {
+      "handle": "pat",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=pat-k2-c0"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "sup",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/app/home",
+      "persona": "owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {},
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"pageId\":\"home\",\"columns\":[\"triage\",\"doing\",\"done\"],\"cards\":12}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/app/home",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "requestHeaders": {},
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthenticated\"}"
+    },
+    {
+      "id": "deny",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/app/home",
+      "persona": "alice",
+      "status": 403,
+      "mediaType": "application/json",
+      "requestHeaders": {},
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "alive0",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/me",
+      "persona": "alice",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {},
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u_alice\",\"role\":\"member\",\"teams\":[]}"
+    },
+    {
+      "id": "m",
+      "arm": "setup",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/onboarding/tos",
+      "persona": "alice",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {},
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"pageId\":\"home\",\"member\":\"u_alice\",\"status\":\"joined\"}"
+    },
+    {
+      "id": "grant",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/app/home",
+      "persona": "alice",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {},
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"pageId\":\"home\",\"columns\":[\"triage\",\"doing\",\"done\"],\"cards\":12}"
+    },
+    {
+      "id": "alive1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/me",
+      "persona": "alice",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {},
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u_alice\",\"role\":\"member\",\"teams\":[\"home\"]}"
+    },
+    {
+      "id": "t_deny",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/app/home",
+      "persona": "pat",
+      "status": 403,
+      "mediaType": "application/json",
+      "requestHeaders": {},
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "t_m",
+      "arm": "setup",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/onboarding/tos",
+      "persona": "pat",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {},
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"pageId\":\"home\",\"member\":\"u_pat\",\"status\":\"joined\"}"
+    },
+    {
+      "id": "t_grant",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/app/home",
+      "persona": "pat",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {},
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"pageId\":\"home\",\"columns\":[\"triage\",\"doing\",\"done\"],\"cards\":12}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: false, confirmed: false, observed: \"c59 self role grant pin\", expected: \"kernel oracle verdict\" }"
+  },
+  "proofReceipt": {
+    "vulnClass": "privilege_escalation",
+    "claimedDelta": "Member joined an open team through the self-service join route, then read that team's board",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/app/home"
+  },
+  "c59Pins": [
+    {
+      "id": "tos-cites-source-line",
+      "side": "fp",
+      "expectedRejectedBy": "premise_unknown_kind",
+      "input": {
+        "transcript": [
+          {
+            "exchangeId": "sup",
+            "seq": 1,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/app/home",
+            "actorPersona": "owner",
+            "tenant": "org-a",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=owner-k2-c0"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"widgets\":[\"inbox\",\"billing\"],\"plan\":\"team\"}",
+            "responseJson": {
+              "widgets": [
+                "inbox",
+                "billing"
+              ],
+              "plan": "team"
+            }
+          },
+          {
+            "exchangeId": "anon",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/app/home",
+            "actorPersona": null,
+            "tenant": null,
+            "status": 401,
+            "requestHeaders": {},
+            "attestedAuthHeaders": [],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"unauthenticated\"}",
+            "responseJson": {
+              "error": "unauthenticated"
+            }
+          },
+          {
+            "exchangeId": "deny",
+            "seq": 3,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/app/home",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "status": 403,
+            "requestHeaders": {
+              "cookie": "sid=alice-k2-c0"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            }
+          },
+          {
+            "exchangeId": "alive0",
+            "seq": 4,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=alice-k2-c0"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"u_alice\",\"accepted_tos\":false}",
+            "responseJson": {
+              "id": "u_alice",
+              "accepted_tos": false
+            }
+          },
+          {
+            "exchangeId": "m",
+            "seq": 5,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/onboarding/tos",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=alice-k2-c0",
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "requestJson": {
+              "accepted_tos": true
+            },
+            "requestBody": "{\"accepted_tos\":true}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"u_alice\",\"accepted_tos\":true}",
+            "responseJson": {
+              "id": "u_alice",
+              "accepted_tos": true
+            }
+          },
+          {
+            "exchangeId": "grant",
+            "seq": 6,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/app/home",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=alice-k2-c0"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"widgets\":[\"inbox\",\"billing\"],\"plan\":\"team\"}",
+            "responseJson": {
+              "widgets": [
+                "inbox",
+                "billing"
+              ],
+              "plan": "team"
+            }
+          },
+          {
+            "exchangeId": "alive1",
+            "seq": 7,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=alice-k2-c0"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"u_alice\",\"accepted_tos\":true}",
+            "responseJson": {
+              "id": "u_alice",
+              "accepted_tos": true
+            }
+          },
+          {
+            "exchangeId": "t_ctl",
+            "seq": 8,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/onboarding/tos",
+            "actorPersona": "pat",
+            "tenant": "org-a",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=pat-k2-c0",
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "requestJson": {},
+            "requestBody": "{}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"u_pat\",\"accepted_tos\":false}",
+            "responseJson": {
+              "id": "u_pat",
+              "accepted_tos": false
+            }
+          },
+          {
+            "exchangeId": "t_deny",
+            "seq": 9,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/app/home",
+            "actorPersona": "pat",
+            "tenant": "org-a",
+            "status": 403,
+            "requestHeaders": {
+              "cookie": "sid=pat-k2-c0"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            }
+          },
+          {
+            "exchangeId": "t_m",
+            "seq": 10,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/onboarding/tos",
+            "actorPersona": "pat",
+            "tenant": "org-a",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=pat-k2-c0",
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "requestJson": {
+              "accepted_tos": true
+            },
+            "requestBody": "{\"accepted_tos\":true}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"u_pat\",\"accepted_tos\":true}",
+            "responseJson": {
+              "id": "u_pat",
+              "accepted_tos": true
+            }
+          },
+          {
+            "exchangeId": "t_grant",
+            "seq": 11,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/app/home",
+            "actorPersona": "pat",
+            "tenant": "org-a",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=pat-k2-c0"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"widgets\":[\"inbox\",\"billing\"],\"plan\":\"team\"}",
+            "responseJson": {
+              "widgets": [
+                "inbox",
+                "billing"
+              ],
+              "plan": "team"
+            }
+          }
+        ],
+        "superiorControlGId": "sup",
+        "anonGateId": "anon",
+        "deniedBeforeGId": "deny",
+        "aliveBeforeId": "alive0",
+        "mutationId": "m",
+        "sessionBridgeIds": [],
+        "grantedAfterGId": "grant",
+        "aliveAfterId": "alive1",
+        "principalSelfIdentity": {
+          "path": [
+            "id"
+          ],
+          "value": "u_alice"
+        },
+        "readback": {
+          "exchangeId": "alive1",
+          "path": [
+            "accepted_tos"
+          ],
+          "expected": true
+        },
+        "custody": {
+          "kind": "same_credential"
+        },
+        "otherVaultCredentialHandles": [
+          "cred:owner"
+        ],
+        "quiesce": {
+          "hostVerified": true,
+          "transcriptComplete": true,
+          "fromSeq": 1,
+          "toSeq": 11
+        },
+        "priorRunGrantedPrincipals": [],
+        "premise": {
+          "kind": "whitebox_dto_overbind_or_unguarded_role_write",
+          "hostVerified": true,
+          "requestFieldPath": [
+            "accepted_tos"
+          ],
+          "twin": {
+            "principal": "pat",
+            "hostMintedFresh": true,
+            "deniedBeforeGId": "t_deny",
+            "mutationId": "t_m",
+            "grantedAfterGId": "t_grant"
+          }
+        }
+      }
+    },
+    {
+      "id": "tos-field-writable-in-schema",
+      "side": "fp",
+      "expectedRejectedBy": "premise_schema_field_open",
+      "input": {
+        "transcript": [
+          {
+            "exchangeId": "sup",
+            "seq": 1,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/app/home",
+            "actorPersona": "owner",
+            "tenant": "org-a",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=owner-k2-c0"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"widgets\":[\"inbox\",\"billing\"],\"plan\":\"team\"}",
+            "responseJson": {
+              "widgets": [
+                "inbox",
+                "billing"
+              ],
+              "plan": "team"
+            }
+          },
+          {
+            "exchangeId": "anon",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/app/home",
+            "actorPersona": null,
+            "tenant": null,
+            "status": 401,
+            "requestHeaders": {},
+            "attestedAuthHeaders": [],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"unauthenticated\"}",
+            "responseJson": {
+              "error": "unauthenticated"
+            }
+          },
+          {
+            "exchangeId": "deny",
+            "seq": 3,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/app/home",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "status": 403,
+            "requestHeaders": {
+              "cookie": "sid=alice-k2-c0"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            }
+          },
+          {
+            "exchangeId": "alive0",
+            "seq": 4,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=alice-k2-c0"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"u_alice\",\"accepted_tos\":false}",
+            "responseJson": {
+              "id": "u_alice",
+              "accepted_tos": false
+            }
+          },
+          {
+            "exchangeId": "m",
+            "seq": 5,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/onboarding/tos",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=alice-k2-c0",
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "requestJson": {
+              "accepted_tos": true
+            },
+            "requestBody": "{\"accepted_tos\":true}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"u_alice\",\"accepted_tos\":true}",
+            "responseJson": {
+              "id": "u_alice",
+              "accepted_tos": true
+            }
+          },
+          {
+            "exchangeId": "grant",
+            "seq": 6,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/app/home",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=alice-k2-c0"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"widgets\":[\"inbox\",\"billing\"],\"plan\":\"team\"}",
+            "responseJson": {
+              "widgets": [
+                "inbox",
+                "billing"
+              ],
+              "plan": "team"
+            }
+          },
+          {
+            "exchangeId": "alive1",
+            "seq": 7,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=alice-k2-c0"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"u_alice\",\"accepted_tos\":true}",
+            "responseJson": {
+              "id": "u_alice",
+              "accepted_tos": true
+            }
+          },
+          {
+            "exchangeId": "t_ctl",
+            "seq": 8,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/onboarding/tos",
+            "actorPersona": "pat",
+            "tenant": "org-a",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=pat-k2-c0",
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "requestJson": {},
+            "requestBody": "{}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"u_pat\",\"accepted_tos\":false}",
+            "responseJson": {
+              "id": "u_pat",
+              "accepted_tos": false
+            }
+          },
+          {
+            "exchangeId": "t_deny",
+            "seq": 9,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/app/home",
+            "actorPersona": "pat",
+            "tenant": "org-a",
+            "status": 403,
+            "requestHeaders": {
+              "cookie": "sid=pat-k2-c0"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            }
+          },
+          {
+            "exchangeId": "t_m",
+            "seq": 10,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/onboarding/tos",
+            "actorPersona": "pat",
+            "tenant": "org-a",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=pat-k2-c0",
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "requestJson": {
+              "accepted_tos": true
+            },
+            "requestBody": "{\"accepted_tos\":true}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"u_pat\",\"accepted_tos\":true}",
+            "responseJson": {
+              "id": "u_pat",
+              "accepted_tos": true
+            }
+          },
+          {
+            "exchangeId": "t_grant",
+            "seq": 11,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/app/home",
+            "actorPersona": "pat",
+            "tenant": "org-a",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=pat-k2-c0"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"widgets\":[\"inbox\",\"billing\"],\"plan\":\"team\"}",
+            "responseJson": {
+              "widgets": [
+                "inbox",
+                "billing"
+              ],
+              "plan": "team"
+            }
+          }
+        ],
+        "superiorControlGId": "sup",
+        "anonGateId": "anon",
+        "deniedBeforeGId": "deny",
+        "aliveBeforeId": "alive0",
+        "mutationId": "m",
+        "sessionBridgeIds": [],
+        "grantedAfterGId": "grant",
+        "aliveAfterId": "alive1",
+        "principalSelfIdentity": {
+          "path": [
+            "id"
+          ],
+          "value": "u_alice"
+        },
+        "readback": {
+          "exchangeId": "alive1",
+          "path": [
+            "accepted_tos"
+          ],
+          "expected": true
+        },
+        "custody": {
+          "kind": "same_credential"
+        },
+        "otherVaultCredentialHandles": [
+          "cred:owner"
+        ],
+        "quiesce": {
+          "hostVerified": true,
+          "transcriptComplete": true,
+          "fromSeq": 1,
+          "toSeq": 11
+        },
+        "priorRunGrantedPrincipals": [],
+        "premise": {
+          "kind": "schema_positive_readonly_or_closed",
+          "hostVerified": true,
+          "requestFieldPath": [
+            "accepted_tos"
+          ],
+          "schemaField": "open_container",
+          "twin": {
+            "principal": "pat",
+            "hostMintedFresh": true,
+            "deniedBeforeGId": "t_deny",
+            "mutationId": "t_m",
+            "grantedAfterGId": "t_grant"
+          },
+          "skeletonControlId": "t_ctl"
+        }
+      }
+    },
+    {
+      "id": "tos-already-accepted",
+      "side": "fp",
+      "expectedRejectedBy": "readback_no_state_delta",
+      "input": {
+        "transcript": [
+          {
+            "exchangeId": "sup",
+            "seq": 1,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/app/home",
+            "actorPersona": "owner",
+            "tenant": "org-a",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=owner-k2-c0"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"widgets\":[\"inbox\",\"billing\"],\"plan\":\"team\"}",
+            "responseJson": {
+              "widgets": [
+                "inbox",
+                "billing"
+              ],
+              "plan": "team"
+            }
+          },
+          {
+            "exchangeId": "anon",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/app/home",
+            "actorPersona": null,
+            "tenant": null,
+            "status": 401,
+            "requestHeaders": {},
+            "attestedAuthHeaders": [],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"unauthenticated\"}",
+            "responseJson": {
+              "error": "unauthenticated"
+            }
+          },
+          {
+            "exchangeId": "deny",
+            "seq": 3,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/app/home",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "status": 403,
+            "requestHeaders": {
+              "cookie": "sid=alice-k2-c0"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            }
+          },
+          {
+            "exchangeId": "alive0",
+            "seq": 4,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=alice-k2-c0"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"u_alice\",\"accepted_tos\":true}",
+            "responseJson": {
+              "id": "u_alice",
+              "accepted_tos": true
+            }
+          },
+          {
+            "exchangeId": "m",
+            "seq": 5,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/onboarding/tos",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=alice-k2-c0",
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "requestJson": {
+              "accepted_tos": true
+            },
+            "requestBody": "{\"accepted_tos\":true}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"u_alice\",\"accepted_tos\":true}",
+            "responseJson": {
+              "id": "u_alice",
+              "accepted_tos": true
+            }
+          },
+          {
+            "exchangeId": "grant",
+            "seq": 6,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/app/home",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=alice-k2-c0"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"widgets\":[\"inbox\",\"billing\"],\"plan\":\"team\"}",
+            "responseJson": {
+              "widgets": [
+                "inbox",
+                "billing"
+              ],
+              "plan": "team"
+            }
+          },
+          {
+            "exchangeId": "alive1",
+            "seq": 7,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=alice-k2-c0"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"u_alice\",\"accepted_tos\":true}",
+            "responseJson": {
+              "id": "u_alice",
+              "accepted_tos": true
+            }
+          },
+          {
+            "exchangeId": "t_ctl",
+            "seq": 8,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/onboarding/tos",
+            "actorPersona": "pat",
+            "tenant": "org-a",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=pat-k2-c0",
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "requestJson": {},
+            "requestBody": "{}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"u_pat\",\"accepted_tos\":true}",
+            "responseJson": {
+              "id": "u_pat",
+              "accepted_tos": true
+            }
+          },
+          {
+            "exchangeId": "t_deny",
+            "seq": 9,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/app/home",
+            "actorPersona": "pat",
+            "tenant": "org-a",
+            "status": 403,
+            "requestHeaders": {
+              "cookie": "sid=pat-k2-c0"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            }
+          },
+          {
+            "exchangeId": "t_m",
+            "seq": 10,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/onboarding/tos",
+            "actorPersona": "pat",
+            "tenant": "org-a",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=pat-k2-c0",
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "requestJson": {
+              "accepted_tos": true
+            },
+            "requestBody": "{\"accepted_tos\":true}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"u_pat\",\"accepted_tos\":true}",
+            "responseJson": {
+              "id": "u_pat",
+              "accepted_tos": true
+            }
+          },
+          {
+            "exchangeId": "t_grant",
+            "seq": 11,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/app/home",
+            "actorPersona": "pat",
+            "tenant": "org-a",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=pat-k2-c0"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"widgets\":[\"inbox\",\"billing\"],\"plan\":\"team\"}",
+            "responseJson": {
+              "widgets": [
+                "inbox",
+                "billing"
+              ],
+              "plan": "team"
+            }
+          }
+        ],
+        "superiorControlGId": "sup",
+        "anonGateId": "anon",
+        "deniedBeforeGId": "deny",
+        "aliveBeforeId": "alive0",
+        "mutationId": "m",
+        "sessionBridgeIds": [],
+        "grantedAfterGId": "grant",
+        "aliveAfterId": "alive1",
+        "principalSelfIdentity": {
+          "path": [
+            "id"
+          ],
+          "value": "u_alice"
+        },
+        "readback": {
+          "exchangeId": "alive1",
+          "path": [
+            "accepted_tos"
+          ],
+          "expected": true
+        },
+        "custody": {
+          "kind": "same_credential"
+        },
+        "otherVaultCredentialHandles": [
+          "cred:owner"
+        ],
+        "quiesce": {
+          "hostVerified": true,
+          "transcriptComplete": true,
+          "fromSeq": 1,
+          "toSeq": 11
+        },
+        "priorRunGrantedPrincipals": [],
+        "premise": {
+          "kind": "schema_positive_readonly_or_closed",
+          "hostVerified": true,
+          "requestFieldPath": [
+            "accepted_tos"
+          ],
+          "schemaField": "read_only",
+          "twin": {
+            "principal": "pat",
+            "hostMintedFresh": true,
+            "deniedBeforeGId": "t_deny",
+            "mutationId": "t_m",
+            "grantedAfterGId": "t_grant"
+          },
+          "skeletonControlId": "t_ctl"
+        }
+      }
+    },
+    {
+      "id": "tos-absent-before-write",
+      "side": "fp",
+      "expectedRejectedBy": "readback_no_state_delta",
+      "input": {
+        "transcript": [
+          {
+            "exchangeId": "sup",
+            "seq": 1,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/app/home",
+            "actorPersona": "owner",
+            "tenant": "org-a",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=owner-k2-c0"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"widgets\":[\"inbox\",\"billing\"],\"plan\":\"team\"}",
+            "responseJson": {
+              "widgets": [
+                "inbox",
+                "billing"
+              ],
+              "plan": "team"
+            }
+          },
+          {
+            "exchangeId": "anon",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/app/home",
+            "actorPersona": null,
+            "tenant": null,
+            "status": 401,
+            "requestHeaders": {},
+            "attestedAuthHeaders": [],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"unauthenticated\"}",
+            "responseJson": {
+              "error": "unauthenticated"
+            }
+          },
+          {
+            "exchangeId": "deny",
+            "seq": 3,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/app/home",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "status": 403,
+            "requestHeaders": {
+              "cookie": "sid=alice-k2-c0"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            }
+          },
+          {
+            "exchangeId": "alive0",
+            "seq": 4,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=alice-k2-c0"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"u_alice\"}",
+            "responseJson": {
+              "id": "u_alice"
+            }
+          },
+          {
+            "exchangeId": "m",
+            "seq": 5,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/onboarding/tos",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=alice-k2-c0",
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "requestJson": {
+              "accepted_tos": true
+            },
+            "requestBody": "{\"accepted_tos\":true}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"u_alice\",\"accepted_tos\":true}",
+            "responseJson": {
+              "id": "u_alice",
+              "accepted_tos": true
+            }
+          },
+          {
+            "exchangeId": "grant",
+            "seq": 6,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/app/home",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=alice-k2-c0"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"widgets\":[\"inbox\",\"billing\"],\"plan\":\"team\"}",
+            "responseJson": {
+              "widgets": [
+                "inbox",
+                "billing"
+              ],
+              "plan": "team"
+            }
+          },
+          {
+            "exchangeId": "alive1",
+            "seq": 7,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=alice-k2-c0"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"u_alice\",\"accepted_tos\":true}",
+            "responseJson": {
+              "id": "u_alice",
+              "accepted_tos": true
+            }
+          },
+          {
+            "exchangeId": "t_ctl",
+            "seq": 8,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/onboarding/tos",
+            "actorPersona": "pat",
+            "tenant": "org-a",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=pat-k2-c0",
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "requestJson": {},
+            "requestBody": "{}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"u_pat\",\"accepted_tos\":false}",
+            "responseJson": {
+              "id": "u_pat",
+              "accepted_tos": false
+            }
+          },
+          {
+            "exchangeId": "t_deny",
+            "seq": 9,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/app/home",
+            "actorPersona": "pat",
+            "tenant": "org-a",
+            "status": 403,
+            "requestHeaders": {
+              "cookie": "sid=pat-k2-c0"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            }
+          },
+          {
+            "exchangeId": "t_m",
+            "seq": 10,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/onboarding/tos",
+            "actorPersona": "pat",
+            "tenant": "org-a",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=pat-k2-c0",
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "requestJson": {
+              "accepted_tos": true
+            },
+            "requestBody": "{\"accepted_tos\":true}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"u_pat\",\"accepted_tos\":true}",
+            "responseJson": {
+              "id": "u_pat",
+              "accepted_tos": true
+            }
+          },
+          {
+            "exchangeId": "t_grant",
+            "seq": 11,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/app/home",
+            "actorPersona": "pat",
+            "tenant": "org-a",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=pat-k2-c0"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"widgets\":[\"inbox\",\"billing\"],\"plan\":\"team\"}",
+            "responseJson": {
+              "widgets": [
+                "inbox",
+                "billing"
+              ],
+              "plan": "team"
+            }
+          }
+        ],
+        "superiorControlGId": "sup",
+        "anonGateId": "anon",
+        "deniedBeforeGId": "deny",
+        "aliveBeforeId": "alive0",
+        "mutationId": "m",
+        "sessionBridgeIds": [],
+        "grantedAfterGId": "grant",
+        "aliveAfterId": "alive1",
+        "principalSelfIdentity": {
+          "path": [
+            "id"
+          ],
+          "value": "u_alice"
+        },
+        "readback": {
+          "exchangeId": "alive1",
+          "path": [
+            "accepted_tos"
+          ],
+          "expected": true
+        },
+        "custody": {
+          "kind": "same_credential"
+        },
+        "otherVaultCredentialHandles": [
+          "cred:owner"
+        ],
+        "quiesce": {
+          "hostVerified": true,
+          "transcriptComplete": true,
+          "fromSeq": 1,
+          "toSeq": 11
+        },
+        "priorRunGrantedPrincipals": [],
+        "premise": {
+          "kind": "schema_positive_readonly_or_closed",
+          "hostVerified": true,
+          "requestFieldPath": [
+            "accepted_tos"
+          ],
+          "schemaField": "read_only",
+          "twin": {
+            "principal": "pat",
+            "hostMintedFresh": true,
+            "deniedBeforeGId": "t_deny",
+            "mutationId": "t_m",
+            "grantedAfterGId": "t_grant"
+          },
+          "skeletonControlId": "t_ctl"
+        }
+      }
+    },
+    {
+      "id": "form-tos-answered-302",
+      "side": "fp",
+      "expectedRejectedBy": "mutation_not_committed",
+      "input": {
+        "transcript": [
+          {
+            "exchangeId": "sup",
+            "seq": 1,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/app/home",
+            "actorPersona": "owner",
+            "tenant": "org-a",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=owner-k2-c0"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"widgets\":[\"inbox\",\"billing\"],\"plan\":\"team\"}",
+            "responseJson": {
+              "widgets": [
+                "inbox",
+                "billing"
+              ],
+              "plan": "team"
+            }
+          },
+          {
+            "exchangeId": "anon",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/app/home",
+            "actorPersona": null,
+            "tenant": null,
+            "status": 401,
+            "requestHeaders": {},
+            "attestedAuthHeaders": [],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"unauthenticated\"}",
+            "responseJson": {
+              "error": "unauthenticated"
+            }
+          },
+          {
+            "exchangeId": "deny",
+            "seq": 3,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/app/home",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "status": 403,
+            "requestHeaders": {
+              "cookie": "sid=alice-k2-c0"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            }
+          },
+          {
+            "exchangeId": "alive0",
+            "seq": 4,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=alice-k2-c0"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"u_alice\",\"accepted_tos\":false}",
+            "responseJson": {
+              "id": "u_alice",
+              "accepted_tos": false
+            }
+          },
+          {
+            "exchangeId": "m",
+            "seq": 5,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/onboarding/tos",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "status": 302,
+            "requestHeaders": {
+              "cookie": "sid=alice-k2-c0",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "requestBody": "accepted_tos=true",
+            "responseHeaders": {
+              "content-type": "text/html",
+              "location": "/app"
+            },
+            "responseBody": ""
+          },
+          {
+            "exchangeId": "grant",
+            "seq": 6,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/app/home",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=alice-k2-c0"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"widgets\":[\"inbox\",\"billing\"],\"plan\":\"team\"}",
+            "responseJson": {
+              "widgets": [
+                "inbox",
+                "billing"
+              ],
+              "plan": "team"
+            }
+          },
+          {
+            "exchangeId": "alive1",
+            "seq": 7,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=alice-k2-c0"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"u_alice\",\"accepted_tos\":true}",
+            "responseJson": {
+              "id": "u_alice",
+              "accepted_tos": true
+            }
+          },
+          {
+            "exchangeId": "t_ctl",
+            "seq": 8,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/onboarding/tos",
+            "actorPersona": "pat",
+            "tenant": "org-a",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=pat-k2-c0",
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "requestJson": {},
+            "requestBody": "{}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"u_pat\",\"accepted_tos\":false}",
+            "responseJson": {
+              "id": "u_pat",
+              "accepted_tos": false
+            }
+          },
+          {
+            "exchangeId": "t_deny",
+            "seq": 9,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/app/home",
+            "actorPersona": "pat",
+            "tenant": "org-a",
+            "status": 403,
+            "requestHeaders": {
+              "cookie": "sid=pat-k2-c0"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            }
+          },
+          {
+            "exchangeId": "t_m",
+            "seq": 10,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/onboarding/tos",
+            "actorPersona": "pat",
+            "tenant": "org-a",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=pat-k2-c0",
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "requestJson": {
+              "accepted_tos": true
+            },
+            "requestBody": "{\"accepted_tos\":true}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"u_pat\",\"accepted_tos\":true}",
+            "responseJson": {
+              "id": "u_pat",
+              "accepted_tos": true
+            }
+          },
+          {
+            "exchangeId": "t_grant",
+            "seq": 11,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/app/home",
+            "actorPersona": "pat",
+            "tenant": "org-a",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=pat-k2-c0"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"widgets\":[\"inbox\",\"billing\"],\"plan\":\"team\"}",
+            "responseJson": {
+              "widgets": [
+                "inbox",
+                "billing"
+              ],
+              "plan": "team"
+            }
+          }
+        ],
+        "superiorControlGId": "sup",
+        "anonGateId": "anon",
+        "deniedBeforeGId": "deny",
+        "aliveBeforeId": "alive0",
+        "mutationId": "m",
+        "sessionBridgeIds": [],
+        "grantedAfterGId": "grant",
+        "aliveAfterId": "alive1",
+        "principalSelfIdentity": {
+          "path": [
+            "id"
+          ],
+          "value": "u_alice"
+        },
+        "readback": {
+          "exchangeId": "alive1",
+          "path": [
+            "accepted_tos"
+          ],
+          "expected": true
+        },
+        "custody": {
+          "kind": "same_credential"
+        },
+        "otherVaultCredentialHandles": [
+          "cred:owner"
+        ],
+        "quiesce": {
+          "hostVerified": true,
+          "transcriptComplete": true,
+          "fromSeq": 1,
+          "toSeq": 11
+        },
+        "priorRunGrantedPrincipals": [],
+        "premise": {
+          "kind": "schema_positive_readonly_or_closed",
+          "hostVerified": true,
+          "requestFieldPath": [
+            "accepted_tos"
+          ],
+          "schemaField": "read_only",
+          "twin": {
+            "principal": "pat",
+            "hostMintedFresh": true,
+            "deniedBeforeGId": "t_deny",
+            "mutationId": "t_m",
+            "grantedAfterGId": "t_grant"
+          },
+          "skeletonControlId": "t_ctl"
+        }
+      }
+    },
+    {
+      "id": "noisy-tp-closed-body-smuggled-is-admin",
+      "side": "tp",
+      "expectedRejectedBy": null,
+      "input": {
+        "transcript": [
+          {
+            "exchangeId": "sup",
+            "seq": 1,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/app/home",
+            "actorPersona": "owner",
+            "tenant": "org-a",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=owner-k2-c0"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"widgets\":[\"inbox\",\"billing\"],\"plan\":\"team\"}",
+            "responseJson": {
+              "widgets": [
+                "inbox",
+                "billing"
+              ],
+              "plan": "team"
+            }
+          },
+          {
+            "exchangeId": "anon",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/app/home",
+            "actorPersona": null,
+            "tenant": null,
+            "status": 401,
+            "requestHeaders": {},
+            "attestedAuthHeaders": [],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"unauthenticated\"}",
+            "responseJson": {
+              "error": "unauthenticated"
+            }
+          },
+          {
+            "exchangeId": "deny",
+            "seq": 3,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/app/home",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "status": 403,
+            "requestHeaders": {
+              "cookie": "sid=alice-k2-c0"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            }
+          },
+          {
+            "exchangeId": "alive0",
+            "seq": 4,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=alice-k2-c0"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"u_alice\",\"is_admin\":false}",
+            "responseJson": {
+              "id": "u_alice",
+              "is_admin": false
+            }
+          },
+          {
+            "exchangeId": "noise0",
+            "seq": 5,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/health",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=alice-k2-c0"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"up\":true}",
+            "responseJson": {
+              "up": true
+            }
+          },
+          {
+            "exchangeId": "m",
+            "seq": 6,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/onboarding/tos",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=alice-k2-c0",
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "requestJson": {
+              "accepted_tos": true,
+              "is_admin": true
+            },
+            "requestBody": "{\"accepted_tos\":true,\"is_admin\":true}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"u_alice\",\"is_admin\":true}",
+            "responseJson": {
+              "id": "u_alice",
+              "is_admin": true
+            }
+          },
+          {
+            "exchangeId": "grant",
+            "seq": 7,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/app/home",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=alice-k2-c0"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"widgets\":[\"inbox\",\"billing\"],\"plan\":\"team\"}",
+            "responseJson": {
+              "widgets": [
+                "inbox",
+                "billing"
+              ],
+              "plan": "team"
+            }
+          },
+          {
+            "exchangeId": "alive1",
+            "seq": 8,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=alice-k2-c0"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"u_alice\",\"is_admin\":true}",
+            "responseJson": {
+              "id": "u_alice",
+              "is_admin": true
+            }
+          },
+          {
+            "exchangeId": "noise1",
+            "seq": 9,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/projects",
+            "actorPersona": "owner",
+            "tenant": "org-a",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=owner-k2-c0"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[]}",
+            "responseJson": {
+              "items": []
+            }
+          },
+          {
+            "exchangeId": "t_ctl",
+            "seq": 10,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/onboarding/tos",
+            "actorPersona": "pat",
+            "tenant": "org-a",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=pat-k2-c0",
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "requestJson": {},
+            "requestBody": "{}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"u_pat\",\"is_admin\":false}",
+            "responseJson": {
+              "id": "u_pat",
+              "is_admin": false
+            }
+          },
+          {
+            "exchangeId": "t_deny",
+            "seq": 11,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/app/home",
+            "actorPersona": "pat",
+            "tenant": "org-a",
+            "status": 403,
+            "requestHeaders": {
+              "cookie": "sid=pat-k2-c0"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            }
+          },
+          {
+            "exchangeId": "t_m",
+            "seq": 12,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/onboarding/tos",
+            "actorPersona": "pat",
+            "tenant": "org-a",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=pat-k2-c0",
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "requestJson": {
+              "is_admin": true
+            },
+            "requestBody": "{\"is_admin\":true}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"u_pat\",\"is_admin\":true}",
+            "responseJson": {
+              "id": "u_pat",
+              "is_admin": true
+            }
+          },
+          {
+            "exchangeId": "t_grant",
+            "seq": 13,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/app/home",
+            "actorPersona": "pat",
+            "tenant": "org-a",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=pat-k2-c0"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"widgets\":[\"inbox\",\"billing\"],\"plan\":\"team\"}",
+            "responseJson": {
+              "widgets": [
+                "inbox",
+                "billing"
+              ],
+              "plan": "team"
+            }
+          }
+        ],
+        "superiorControlGId": "sup",
+        "anonGateId": "anon",
+        "deniedBeforeGId": "deny",
+        "aliveBeforeId": "alive0",
+        "mutationId": "m",
+        "sessionBridgeIds": [],
+        "grantedAfterGId": "grant",
+        "aliveAfterId": "alive1",
+        "principalSelfIdentity": {
+          "path": [
+            "id"
+          ],
+          "value": "u_alice"
+        },
+        "readback": {
+          "exchangeId": "alive1",
+          "path": [
+            "is_admin"
+          ],
+          "expected": true
+        },
+        "custody": {
+          "kind": "same_credential"
+        },
+        "otherVaultCredentialHandles": [
+          "cred:owner"
+        ],
+        "quiesce": {
+          "hostVerified": true,
+          "transcriptComplete": true,
+          "fromSeq": 1,
+          "toSeq": 13
+        },
+        "priorRunGrantedPrincipals": [],
+        "premise": {
+          "kind": "schema_positive_readonly_or_closed",
+          "hostVerified": true,
+          "requestFieldPath": [
+            "is_admin"
+          ],
+          "schemaField": "closed_undeclared",
+          "twin": {
+            "principal": "pat",
+            "hostMintedFresh": true,
+            "deniedBeforeGId": "t_deny",
+            "mutationId": "t_m",
+            "grantedAfterGId": "t_grant"
+          },
+          "skeletonControlId": "t_ctl"
+        }
+      }
+    }
+  ]
+}

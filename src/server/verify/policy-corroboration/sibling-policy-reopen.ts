@@ -9,9 +9,9 @@
  *   - A conviction or an acquittal that cited every pooled line settles as it is. One that did not earns ONE fresh review,
  *     which is shown the pool, whatever it or its siblings concluded. What that review answers settles the case; there is no
  *     third. An undecided answer settles at once: `attorney-conversation.ts` already asked it again.
- *   - An acquittal whose sibling convicted, each having cited every line the other did, contradicts it over one reading, and
- *     no unread line will reopen either. The acquittal earns that same one second review, shown the same pool and not told
- *     that a sibling disagreed. The conviction stands: only lines it never read reopen one.
+ *   - An acquittal that cited lines of the handler its sibling's conviction calls unguarded contradicts it over that handler,
+ *     whatever else either cited. The acquittal earns that same one second review, shown the same pool and not told that a
+ *     sibling disagreed. The conviction stands: only lines it never read reopen one.
  *   - An acquittal given before the run ended (`first-review.ts`) earns the same one second review when its case has since
  *     gained a sibling fact it was not shown; one whose resource gained neither a fact nor a citation settles as it is.
  *   - A second review that answered nothing leaves the first answer standing, an acquittal unsealed: a resumed run asks again.
@@ -111,15 +111,20 @@ export type SiblingEnd = { readonly inspected: readonly CommittedSpanCoord[] } &
   | { readonly kind: 'settled' }
 )
 
-/** An acquittal beside a conviction, each of which cited every line the other did. */
+const overlaps = (a: CommittedSpanCoord, b: CommittedSpanCoord): boolean =>
+  a.path === b.path && a.startLine <= b.endLine && b.startLine <= a.endLine
+
+/**
+ * An acquittal beside a conviction that share a handler span: lines the conviction cited as the unguarded path, and the
+ * acquittal under either role (one that found the handler guarded cites it as the restriction).
+ */
 function isContradicted(first: WaveOneReviewOutcome, sibling: SiblingEnd): boolean {
   if (!isAcquittal(first) || sibling.kind === 'settled') return false
-  const [own, other] = [first.review.inspected, sibling.first.review.inspected]
-  return (
-    sibling.first.review.verdict.tier === 'judged' &&
-    other.every(span => isInspected(span, own)) &&
-    own.every(span => isInspected(span, other))
-  )
+  const { verdict, reply } = sibling.first.review
+  if (verdict.tier !== 'judged' || reply === null) return false
+  // Every citation of a conviction is verified (`reviewer-reply.ts`), so these are committed lines.
+  const handlers = reply.citations.filter(c => c.role === 'unguarded_path')
+  return handlers.some(h => first.review.inspected.some(span => overlaps(h, span)))
 }
 
 /**

@@ -68,6 +68,9 @@ VIOLATION. EXPLICIT_RESTRICTION_VIOLATED requires production code proving one of
       authority of a different or higher-ranked principal, and no role check or other active grant on the path admits this
       actor. (d) alone needs no guarded sibling; any other record, however sensitive, needs (a), (b) or (c). [redacted] in
       the case file is the host's own mark: read in the source whether the application serves the real value or a mask.
+PRIMARY ENTITY. In (a) to (c) the restriction must bind the entity this operation itself reads or changes, or a sub-resource
+of it that a recorded refusal denied this actor. One on that entity counts wherever production code enforces it. One on the
+choices another model's form or dropdown offers, or on an unrelated child record embedded in the response, does not.
 ${ROLE_RULES}IMPACT. Each of (a), (b) and (c) also requires impact on the branch this exchange actually executed (the one its method,
 path, query and body select):
 - That branch changes state, or its response exposes records or fields the restriction withholds that are tenant-private

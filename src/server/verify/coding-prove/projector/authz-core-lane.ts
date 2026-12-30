@@ -44,6 +44,7 @@ import {
   type SourceOnlyWitness,
   type ThinWireRefusalReason,
   type ThinWireSettlement,
+  type SealedEffectSource,
 } from '../../policy-corroboration/thin-wire-effect.ts'
 import { isUnjudged } from '../unjudged-reason.ts'
 import { sealAttestedRound, type AttestedRound, type AuthzCoreBuild } from './attested-round.ts'
@@ -137,9 +138,13 @@ const provesRefusedWrite = ({ confirmed, receipt }: RoundExecutionResult): boole
 export type LiveIntake = ThinWireSettlement | { readonly kind: 'unread' }
 
 /** Reads the capsule `capture` seals. It only words a hint, so a capsule that cannot be sealed or read is `unread`. */
-export function liveIntakeOf(capture: () => KernelInputSnapshotV1, runId: string): LiveIntake {
+export function liveIntakeOf(
+  capture: () => KernelInputSnapshotV1,
+  runId: string,
+  port: SealedEffectSource['port'] = { kind: 'wire_only' },
+): LiveIntake {
   try {
-    return thinWireEffectOf(capture(), { runId, port: { kind: 'wire_only' } })
+    return thinWireEffectOf(capture(), { runId, port })
   } catch (err) {
     process.emitWarning(
       `live intake of an open policy unread (${err instanceof Error ? err.name : typeof err})`,

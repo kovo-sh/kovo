@@ -127,7 +127,7 @@ export function jobDoneHeavyPlacer(
   return s => placeJobDoneHeavy({ ...s, scheduler, clock })
 }
 
-/** The pre-gate oxfmt pass (light, always local) at host-wide concurrency 1 across job-done processes. */
+/** A pre-gate oxfmt pass on this host (one with packages; a merge host's runs on a pool node: pool-oxfmt.mts) at host-wide concurrency 1 across job-done processes. */
 export function withPreGateOxfmtLock<T>(fn: () => T, env: Env): T {
   return withLocalPostJobLock('pre-gate-oxfmt', fn, env)
 }

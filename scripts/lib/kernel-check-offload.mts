@@ -61,7 +61,7 @@ const CHECKER_INPUTS = ['scripts', ':(top,glob)package*.json'] as const
  * landing's own check is not held behind waiting gates); its 5-min lease TTL is stretched to the check's
  * `timeoutMs` by pool-lease-hold `holdLeaseForWork` while `remote-exec` blocks.
  */
-const KERNEL_CHECK_JOB_KIND = 'merge-train-check'
+export const KERNEL_CHECK_JOB_KIND = 'merge-train-check'
 /** The dispatch-row detail of a kernel check the pool never placed in its budget: an infra fault, not a verdict. */
 export const KERNEL_CHECK_UNPLACED = 'kernel-check-unplaced'
 
@@ -160,7 +160,7 @@ function remoteCommand(s: KernelCheckSpec): RemoteCommand {
  * the candidate snapshot (`--root .`), and removes the trusted checkout. Any setup failure is a nonzero exit (a failed
  * check, never a pass). Only a checker under `scripts/` (one of CHECKER_INPUTS) has a trusted copy at `base`.
  */
-function trustedBaseCommand(base: string, script: string, args: readonly string[]): string {
+export function trustedBaseCommand(base: string, script: string, args: readonly string[]): string {
   const t = '"$KOVO_TRUSTED_BASE"'
   const add = `git -c core.hooksPath=/dev/null worktree add -q --detach ${t} ${shellQuote(base)} >&2`
   const run = ['node', `${t}/${shellQuote(script)}`, ...args.map(shellQuote)].join(' ')
@@ -169,6 +169,20 @@ function trustedBaseCommand(base: string, script: string, args: readonly string[
     `trap 'rc=$?; git worktree remove --force ${t} >&2 || exit ${INFRA_FAULT_EXIT}; exit "$rc"' EXIT; ` +
     `[ -n "$KOVO_REPO_DIR" ] && ln -s "$KOVO_REPO_DIR/node_modules" ${t}/node_modules && ${run}`
   )
+}
+
+/** `transport` whose remote-exec also ships the commits `refs` (each outside the shipped commit's ancestry). */
+export function withExtraRefs(
+  transport: SchedulerSpawn,
+  refs: readonly string[],
+  env: Env,
+): SchedulerSpawn {
+  // Preserve the shared transport's identity check that disarms SSH in test processes.
+  const testTransport =
+    transport === spawnPoolScheduler && (underTestRunner() || underTestRunner(env, []))
+  if (refs.length === 0 || testTransport) return transport
+  const flags = refs.flatMap(ref => ['--extra-ref', ref])
+  return (args, opts) => transport(args[0] === 'remote-exec' ? [...args, ...flags] : args, opts)
 }
 
 const unframe = (r: RunResult): RunResult => unframeOutput(r, 'remote kernel check')
@@ -202,16 +216,8 @@ export function runKernelCheck(s: KernelCheckSpec): KernelCheckRun {
     const route = remoteCommand(s)
     if ('reason' in route) return { where: 'unplaced', cause: 'routing', reason: route.reason }
     const argv = framedRemoteArgv(route.cmd)
-    const transport = s.scheduler
-    const extraRef = route.extraRef
-    // Preserve the shared transport's identity check that disarms SSH in test processes.
-    const testTransport =
-      transport === spawnPoolScheduler && (underTestRunner() || underTestRunner(s.env, []))
-    const scheduler: SchedulerSpawn =
-      extraRef === null || testTransport
-        ? transport
-        : (args, opts) =>
-            transport(args[0] === 'remote-exec' ? [...args, '--extra-ref', extraRef] : args, opts)
+    const extraRefs = route.extraRef === null ? [] : [route.extraRef]
+    const scheduler = withExtraRefs(s.scheduler, extraRefs, s.env)
     const remote = { ...command, argv, scheduler }
     const status = gitOk(s.cwd, ['status', '--porcelain', '--untracked-files=normal'], s.env)
     const head = gitOk(s.cwd, ['rev-parse', '--verify', 'HEAD'], s.env)

@@ -26,7 +26,7 @@ import {
   bindLiveAttorney,
   type Tier2AttorneyBinder,
 } from '../src/server/orchestration/run-session-judged.ts'
-import { runJudgedPass, type JudgedPassSession } from './helpers/judged-pass.ts'
+import { reviewWallAfter, runJudgedPass, type JudgedPassSession } from './helpers/judged-pass.ts'
 import { settleRunSessionLeads } from '../src/server/orchestration/run-session-leads.ts'
 import { exportReportSarif } from '../src/server/sarif-export.ts'
 import { Store } from '../src/server/store.ts'
@@ -277,9 +277,10 @@ test('the pass seals a .git-less intake lazily, deletes the store when it settle
 
 test('the pass wall never cuts the shared seal; a plain git failure is a repo_unpinned skip', async t => {
   const { session, events } = await fixture(t)
-  // A 1 ms run wall: the intake is still sealed (under the run's own signal), and only the pass itself runs out.
+  // A review wall that ends after 1 ms: the intake is still sealed (under the run's own signal), and only the pass itself runs out.
   const pinned: string[] = []
-  await runJudgedPass({ ...session, maxDurationMs: 1 }, input => {
+  const graph = { ...session.graph, runtime: reviewWallAfter(1) }
+  await runJudgedPass({ ...session, graph }, input => {
     pinned.push(input.repo.intakeHeadSha)
     return stub([])(input)
   })

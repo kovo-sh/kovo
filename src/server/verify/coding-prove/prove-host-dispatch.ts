@@ -111,7 +111,11 @@ import {
   temporalSubsetBaselineOf,
 } from './prove-round-state.ts'
 import { execMintsWireOf } from './prove-exec-mints.ts'
-import { hopRetryAfterPolicyOf, retryAfterWireOf } from './prove-rate-limit-probe.ts'
+import {
+  hopRetryAfterPolicyOf,
+  rateLimitHopSessionOf,
+  retryAfterWireOf,
+} from './prove-rate-limit-probe.ts'
 import {
   forkDialWireOf,
   hopCustodyOf,
@@ -376,7 +380,7 @@ async function prepareHop(
     wireArm: 'hop' as const,
     dial,
     plant,
-    sessionKey: state.personaSessionOf(persona),
+    sessionKey: rateLimitHopSessionOf(state, persona, rawReq),
     hopRole: role,
     dbPreWindow,
     hostCookieCustody: lone,
@@ -486,6 +490,9 @@ async function sendAdmittedExchange(
           ...(admission.kind === 'round_lease' ? { leaseToken: admission.leaseToken } : {}),
           // This round's host canary ledger so far: the egress attests these inside binary upload bytes.
           roundMints: state.canaries.map(c => c.plaintext),
+          ...(wire.secrets.kind === 'substituted'
+            ? { hostVaultSecrets: wire.secrets.masks.map(m => m.value) }
+            : {}),
           ...execMintsWireOf(state),
           ...routeStampOf(state, p),
           // A round-0 explore hop rides its dial's `ExploreCustody`: shared recon (non-destructive) or an S_0 fork.

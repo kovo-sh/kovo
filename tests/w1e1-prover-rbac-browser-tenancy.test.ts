@@ -231,6 +231,7 @@ describe('3. stored browser execution settles over noisy pages', () => {
     ({ exchangeId, method, usedHandles }) as unknown as RecordedProveExchange
   const receiptOf = browserExecArmReceiptOf({
     browserExecNonces: [{ handle: 'h-nonce' }],
+    webauthnMints: [],
   } as unknown as Parameters<typeof browserExecArmReceiptOf>[0])
   const DOC = hop('doc', 'GET')
   const BEACON = hop('beacon', 'POST')

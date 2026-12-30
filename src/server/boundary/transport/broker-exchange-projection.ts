@@ -44,6 +44,7 @@ import { vaultCookiesAt } from './broker-hop-cookie-merge.ts'
 import { headerCI } from '../../core/http/header-read.ts'
 import { captureJarCookiesAndCsrf, type JarCaptureOpts } from './broker-exchange-cookie-stage.ts'
 import type { Grant } from './broker.ts'
+import { VAULT_SECRET_CARRIED_EVENT, vaultSecretAbsentFrom } from './broker-redeemed-admission.ts'
 import type { RedirectOutcome } from './broker-redirect-outcome.ts'
 import { forkHopSessionOf } from './broker-fork-session.ts'
 import type { CsrfWireCarriers } from './broker-csrf-wire-binding.ts'
@@ -124,6 +125,40 @@ export abstract class BrokerExchangeProjectionBase extends BrokerExchangeHopCust
       tenant: personaHandle ? (grant.personas?.get(personaHandle)?.tenantRef ?? null) : null,
       headerProfile: this.transportConfig.headerProfile,
     }
+  }
+
+  /**
+   * Whether no hop of the exchange carried a persona vault secret on any carrier (`vaultSecretAbsentFrom`). A persona's
+   * own request always reads `false`: its credential may ride a jar rotation the vault no longer spells.
+   */
+  private attestVaultSecretAbsent(
+    s: ExchangeHopState,
+    req: BrokerHttpRequest,
+    grant: Grant,
+    redirectPaths: readonly string[],
+  ): boolean {
+    if (s.includePersona) return false
+    const absent = vaultSecretAbsentFrom(
+      {
+        headers: { ...req.headers, ...s.outboundHeaders },
+        urls: [
+          new URL(req.pathAndQuery, s.url),
+          s.url,
+          ...redirectPaths.map(path => new URL(path, s.url)),
+        ],
+        body: s.wireRequestBody,
+      },
+      this.personaVaultValues(req, grant),
+    )
+    const runKey = this.resolveScopeRunKey(req, grant)
+    if (!absent)
+      (this.options.storage ?? grant.storage)?.event(
+        runKey === 'default' ? null : runKey,
+        VAULT_SECRET_CARRIED_EVENT,
+        'An anonymous request carried a persona vault secret, or a body the host cannot read.',
+        { runId: runKey },
+      )
+    return absent
   }
 
   /**
@@ -232,13 +267,15 @@ export abstract class BrokerExchangeProjectionBase extends BrokerExchangeHopCust
     })
     const hopInput = this.hopWireAuthInput(s, req, grant, effectiveSecrets)
     // COUNCIL-ARM-IDENTITY W1 (E1): the pre-redaction wire-auth atoms + the arm identity minted from them.
-    const { wireAuth, armIdentity } = projectHopWireAuth(
+    const { wireAuth: projected, armIdentity } = projectHopWireAuth(
       this.wireAuthCustody,
       store,
       runKey,
       hopInput,
       hops.redirectHopArmIdentities,
     )
+    const vaultSecretAbsent = this.attestVaultSecretAbsent(s, req, grant, hops.redirectPaths)
+    const wireAuth = { ...projected, vaultSecretAbsent }
     // C100 M2 (E1): every projected exchange lands on the run's ONE HMAC-sealed wire-event axis (secret-free payload).
     const principalCredentialFingerprint = computeCredentialFingerprint(
       outboundHeaders,

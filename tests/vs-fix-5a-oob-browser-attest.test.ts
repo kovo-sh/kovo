@@ -277,6 +277,7 @@ describe('(a) OOB drain window + carrier callback re-read', () => {
         redeemedTokens: NO_REDEEMED_TOKEN_BROKER,
         oobCustody: stalePort,
         sourceRepo: { kind: 'unavailable', reason: 'test_no_source_repo' },
+        declaredRoutes: { kind: 'unavailable', reason: 'test_no_declared_routes' },
         kernelSnapshots: { kind: 'unavailable', reason: 'test_no_kis_store' },
         getRoleDenialWitnesses: NO_ROLE_DENIAL_WITNESSES,
         forkRoleWitnesses: { kind: 'unavailable', reason: 'test_no_role_denial_ledger' },

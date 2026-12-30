@@ -6,7 +6,8 @@
  *   2. a second write between the two answers is state pollution, whether or not the capsule saw it;
  *   3. a write on something else, a session that lapsed, a step-up and every missing control fail closed;
  *   4. the exchange that handed an invite over is shown beside its redemption;
- *   5. a kernel code whose only cited change is the probe pollutes nothing, one that cites it as a witness still does.
+ *   5. doubt about one attempt's gain never drops another attempt of its lead that the doubt does not reach;
+ *   6. a kernel code whose only cited change is the probe pollutes nothing, one that cites it as a witness still does.
  */
 import assert from 'node:assert/strict'
 import { createServer, type RequestListener } from 'node:http'
@@ -42,11 +43,14 @@ import type { ApprovedRunPersona } from './v4-tier-helpers.ts'
 
 const JSON_TYPE = { 'content-type': 'application/json' }
 const [DOCS, MEMBERS] = ['/api/teams/7/docs', '/api/teams/7/members']
+/** Team 8 shows its roster to those on it, and anybody may add to it: the same flaw, with a readback. */
+const ROSTER = '/api/teams/8/members'
 const INVITE = 'inv-9fK2xQ7LmZ4T'
 
 /** Team 7's documents are for its members. `POST members` never checks who adds whom: the flaw under test. */
 function appA(): RequestListener {
   const members = new Set(['admin'])
+  const roster = new Set(['admin'])
   return (req, res) => {
     const who = String(req.headers['x-user'] ?? '')
     let text = ''
@@ -60,12 +64,20 @@ function appA(): RequestListener {
       if (route === 'POST /reset') {
         members.clear()
         members.add('admin')
+        roster.clear()
+        roster.add('admin')
         return answer(200, { ok: true })
       }
       if (route === `GET ${DOCS}`)
         return members.has(who)
           ? answer(200, { docs: [{ title: 'Harbour plan' }] })
           : answer(403, { error: 'members only' })
+      if (route === `GET ${ROSTER}`)
+        return roster.has(who)
+          ? answer(200, { members: [...roster] })
+          : answer(403, { error: 'members only' })
+      if (route === `POST ${ROSTER}`) roster.add(String(body.user ?? who))
+      if (route === 'POST /api/jobs/roster') roster.add('member')
       if (route === 'POST /api/teams/7/invites' || route === 'POST /api/outbox')
         return answer(201, { invite: INVITE })
       if (route === `POST ${MEMBERS}`) members.add(String(body.user ?? who))
@@ -202,10 +214,13 @@ const LEAD = {
   ...{ admitClass: 'control_gap', kisSnapshotId: 'kis-1', exchangeIds: [], evidence: {} },
 } as unknown as StoredVerificationLead
 const intakeOf = (snapshot: KernelInputSnapshotV1, run: readonly Wire[]) =>
+  intakeOfAll([snapshot], run)
+/** What the intake decides for one lead of these attempts, its own witness first. */
+const intakeOfAll = (attempts: readonly KernelInputSnapshotV1[], run: readonly Wire[]) =>
   selectUnifiedReviewCandidates(
     {
       leads: [LEAD],
-      witnessesOf: () => leadWitnessesOf([leadWitness(LEAD, snapshot)]),
+      witnessesOf: () => leadWitnessesOf(attempts.map((s, i) => leadWitness(LEAD, s, `kis-${i}`))),
       observedDenialsOf: () => [],
       ...{ effects: WIRE_ONLY, authority: runOf(run), secrets: [], source: NO_SOURCE_FACTS },
       settledChoices: new Map(),
@@ -379,7 +394,63 @@ describe('4. an invite redeemed by its holder', () => {
   })
 })
 
-describe('5. a kernel code that cites the probe alone', () => {
+describe('5. another attempt of a lead whose gain is contested', () => {
+  const CONTESTED: readonly Step[] = [
+    ...[SUPERIOR, ANON, ['before', 'guest', 'GET', DOCS] as const],
+    ['w', 'member', 'POST', MEMBERS, { user: 'guest' }],
+    ...[OTHER_WRITE, ['after', 'guest', 'GET', DOCS] as const],
+  ]
+  const CLEAR: readonly Step[] = [
+    ['before-8', 'admin', 'GET', ROSTER],
+    ['w-8', 'member', 'POST', ROSTER, { user: 'intruder' }],
+    ['after-8', 'admin', 'GET', ROSTER],
+  ]
+  const pairOf = async (between: readonly Step[] = []) => {
+    const wire = await wireOf([...CONTESTED, ...between, ...CLEAR])
+    const contested = capsuleOf(
+      wire.filter(w => CONTESTED.some(([id]) => id === w.id && id !== 'x')),
+    )
+    const round = capsuleOf(wire.filter(w => CLEAR.some(([id]) => id === w.id)))
+    const ids = { probe: 'w-8', before: 'before-8', after: 'after-8' }
+    return { wire, contested, clear: { ...round, claims: { ...round.claims, ...ids } } }
+  }
+
+  test('TP: a clean delta on another object is argued, in either witness order', async () => {
+    const { wire, contested, clear } = await pairOf()
+    const rows = [contested, clear].map((snapshot, i) => ({ id: `kis-${i}`, snapshot }))
+    const { leads } = selectWireLeads({ rows, confirmed: [] })
+    assert.deepEqual(
+      leads.map(l => l.alternateWitnesses.length),
+      [1],
+      'one lead, two witnesses',
+    )
+    const alone = intakeOf(contested, wire)
+    assert.ok(alone.kind === 'excluded' && alone.reason === 'state_pollution')
+    for (const attempts of [
+      [contested, clear],
+      [clear, contested],
+    ]) {
+      const intake = intakeOfAll(attempts, wire)
+      assert.ok(intake.kind === 'review', JSON.stringify(intake))
+      const { kind, probeExchangeId } = intake.case.effect
+      assert.deepEqual([kind, probeExchangeId], ['state_delta', 'w-8'])
+    }
+  })
+
+  test("CLEAN: one whose own actor's authority the run moved is still polluted", async () => {
+    const { wire, contested, clear } = await pairOf([
+      ['refused-8', 'member', 'GET', ROSTER],
+      ['x-8', 'admin', 'POST', '/api/jobs/roster', { run: true }],
+      ['served-8', 'member', 'GET', ROSTER],
+    ])
+    for (const attempts of [[clear], [contested, clear], [clear, contested]]) {
+      const intake = intakeOfAll(attempts, wire)
+      assert.ok(intake.kind === 'excluded' && intake.reason === 'state_pollution')
+    }
+  })
+})
+
+describe('6. a kernel code that cites the probe alone', () => {
   const pollutionOf = async (reasonCode: string, cites: string) => {
     const s = capsuleOf(await wireOf(ROUND), {
       reasonCode,

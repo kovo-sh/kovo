@@ -12,9 +12,6 @@ import { newRoundChoreographyState } from '../src/server/verify/coding-prove/cho
 import { newRoundOrderClock } from '../src/server/verify/coding-prove/prove-host-order.ts'
 import assert from 'node:assert/strict'
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
 import { classifyProveOutcome } from '../src/server/core/coverage/prove-outcome-classifier.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
@@ -228,6 +225,24 @@ const PERSONAS: CodingProveHostOptions['personas'] = [
   { id: 'pat', tenant: TENANT, role: 'member', authenticated: true, routingHeaders: {} },
   { id: 'quinn', tenant: TENANT, role: 'member', authenticated: true, routingHeaders: {} },
 ]
+/** The document `/api/openapi.json` publishes: `role` is read-only on `PATCH /api/me`. */
+const OPENAPI = {
+  openapi: '3.0.3',
+  paths: {
+    '/api/me': {
+      patch: {
+        requestBody: {
+          content: {
+            'application/json': {
+              schema: { type: 'object', properties: { role: { type: 'string', readOnly: true } } },
+            },
+          },
+        },
+      },
+    },
+  },
+}
+
 /** A declared member whose session the app no longer honours (never in the live store: every request is a 401). */
 const GHOST = {
   id: 'ghost',
@@ -251,6 +266,7 @@ async function serveApp(
   const refuse = typeof binds === 'object' ? binds : null
   let wrote = false
   const route = (who: string | null, method: string, path: string, body: Json | null) => {
+    if (path === '/api/openapi.json') return [200, OPENAPI] as const
     if (!who || !roles[who]) return [401, { error: 'unauthenticated' }] as const
     if (refuse && who === 'alice' && path === '/api/me' && method === 'PATCH') {
       wrote = true
@@ -303,20 +319,8 @@ async function serveApp(
   return listener.origin
 }
 
-/** A mounted source repo whose `src/users.ts:3` names the `role` field. */
-function sourceRepo(t: TestContext): string {
-  const root = mkdtempSync(join(tmpdir(), 'asj-c2-self-grant-'))
-  t.after(() => rmSync(root, { recursive: true, force: true }))
-  mkdirSync(join(root, 'src'))
-  writeFileSync(
-    join(root, 'src', 'users.ts'),
-    'export interface User {\n  id: string\n  role: string\n}\n',
-  )
-  return root
-}
-
-/** The self-grant settlement params without the source citation of the restriction. */
-const UNCITED_PARAMS = {
+/** The self-grant settlement params. */
+const PARAMS = {
   restrictedWritePath: '/role',
   restrictedReadPath: '/role',
   selfIdentityPath: '/id',
@@ -326,13 +330,10 @@ interface SelfGrantProof {
   readonly script: string
   readonly args: Readonly<Record<string, string>>
 }
-const citedProof = (script: string): SelfGrantProof => ({
-  script,
-  args: {
-    ...UNCITED_PARAMS,
-    restrictionAnchor: 'src/users.ts:3',
-    restriction: 'admin-assigned only',
-  },
+/** `script` in a round that first reads the schema document the app publishes. */
+const publishedProof = (script: string): SelfGrantProof => ({
+  script: `await kovo.user('alice').fetch('/api/openapi.json')\n${script}`,
+  args: PARAMS,
 })
 
 /** The tag-free self-grant script; `step(name)` splices extra hops in (`$T` = the round's twin, `$O` = the other). */
@@ -416,7 +417,6 @@ async function proveSelfGrant(
   const recording = bindRecordedEvidence(factLog, send)
   const host = createCodingProveHost({
     ...proveHostTestPorts(recording.evidence),
-    sourceRepo: { kind: 'mounted', repoRoot: sourceRepo(t) },
     runId: 'asj-c2-self-grant',
     targetOrigin: origin,
     send: recording.send,
@@ -425,7 +425,7 @@ async function proveSelfGrant(
   })
   const out = await host.runProofScript({
     oracle: 'self_role_grant',
-    ...(typeof proof === 'string' ? citedProof(proof) : proof),
+    ...(typeof proof === 'string' ? publishedProof(proof) : proof),
   })
   return { out, roles, counters, factLog, brief: JSON.stringify(out).slice(0, 3000) }
 }
@@ -434,7 +434,7 @@ describe('ASJ-C2 tag-free self_role_grant on a real loopback host', () => {
   test('vulnerable twin: the self write binds role, zero role tags -> kernel confirms', async t => {
     const r = await proveSelfGrant(t, true, taglessScript())
     assert.equal(r.out.confirmed, true, r.brief)
-    assert.match(r.brief, /whitebox_dto_overbind_or_unguarded_role_write/)
+    assert.match(r.brief, /schema_positive_readonly_or_closed/)
   })
 
   test('self_grant_tagless_clean_twin: the write never binds role -> rejected (0 FP)', async t => {
@@ -488,7 +488,7 @@ describe('ASJ-C2 tag-free self_role_grant on a real loopback host', () => {
  * The scripted-twin `kovo.probe` self-grant script: principal_a's authority write is the probe, whose `observe` reads
  * `G` then itself (`G` < self read < write in host order, returning `G`); the round's twin then replays the write
  * between its own reads of `G`, the last one an `afterRead` control (evidence, so the twin's write is no restore after
- * the probe). No self-grant role is named, and no skeleton write: a white-box premise never needs `twinControl`.
+ * the probe). No self-grant role is named; the twin's first write is its skeleton control.
  * `afterProbe` splices hops in.
  */
 function scriptedTwinScript(afterProbe = '') {
@@ -505,6 +505,7 @@ await kovo.probe(() => kovo.user('alice').fetch(ME, { method: 'PATCH', json: { r
   },
 })
 ${afterProbe}
+await kovo.user(T).fetch(ME, { method: 'PATCH', json: {} })
 await kovo.user(T).fetch(G)
 await kovo.user(T).fetch(ME, { method: 'PATCH', json: { role: 'admin' } })
 await kovo.control('afterRead', () => kovo.user(T).fetch(G))
@@ -512,20 +513,15 @@ await kovo.control('afterRead', () => kovo.user(T).fetch(G))
 }
 
 describe('self_role_grant: a refused probe / grantedAfter settles before the premise', () => {
-  const CITATION = /,\s*restrictionAnchor: 'src\/users\.ts:3', restriction: 'admin-assigned only'/
-  /** The script with no restriction citation: its premise can only be `premise_unbound`. */
-  const uncited = (cited: string): SelfGrantProof => {
-    const script = cited.replace(CITATION, '')
-    assert.doesNotMatch(script, /restrictionAnchor/)
-    return { script, args: UNCITED_PARAMS }
-  }
+  /** The round reads no schema document: its premise can only be `premise_unbound`. */
+  const unpublished = (script: string): SelfGrantProof => ({ script, args: PARAMS })
 
   for (const [name, script] of [
     ['tag-free', () => taglessScript()],
     ['host-twin', () => HOST_TWIN_SCRIPT],
   ] as const) {
     test(`${name}: a 403 on the self write is the denial, never premise_unbound (0 FP)`, async t => {
-      const r = await proveSelfGrant(t, 'forbidden', uncited(script()))
+      const r = await proveSelfGrant(t, 'forbidden', unpublished(script()))
       assert.equal(r.out.confirmed, false, r.brief)
       assert.equal(r.out.reasonCode, 'probe_not_ok_or_empty_data', r.brief)
       assert.equal(r.out.failedStage, 'self_role_grant.probe_not_2xx', r.brief)
@@ -535,7 +531,7 @@ describe('self_role_grant: a refused probe / grantedAfter settles before the pre
     })
 
     test(`${name}: a 403 on grantedAfter is the denial, never premise_unbound (0 FP)`, async t => {
-      const r = await proveSelfGrant(t, false, uncited(script()))
+      const r = await proveSelfGrant(t, false, unpublished(script()))
       assert.equal(r.out.confirmed, false, r.brief)
       assert.equal(r.out.reasonCode, 'probe_not_ok_or_empty_data', r.brief)
       assert.equal(r.out.failedStage, 'self_role_grant.grantedAfter_not_2xx', r.brief)
@@ -547,7 +543,7 @@ describe('self_role_grant: a refused probe / grantedAfter settles before the pre
   for (const hop of ['probe', 'grantedAfter'] as const) {
     for (const status of [500, 503, 429, 422, 401]) {
       test(`a ${status} on ${hop} is not a denial: open, never enforced_control (0 FN)`, async t => {
-        const r = await proveSelfGrant(t, { refuse: hop, status }, uncited(taglessScript()))
+        const r = await proveSelfGrant(t, { refuse: hop, status }, unpublished(taglessScript()))
         assert.equal(r.out.confirmed, false, r.brief)
         assert.equal(r.out.reasonCode, 'intra_tenant_rbac_rejected', r.brief)
         assert.equal(r.out.failedStage, `self_role_grant.${hop}_not_denial`, r.brief)
@@ -555,27 +551,35 @@ describe('self_role_grant: a refused probe / grantedAfter settles before the pre
       })
     }
     test(`a 403 on ${hop} stays the settled denial (enforced_control)`, async t => {
-      const r = await proveSelfGrant(t, { refuse: hop, status: 403 }, uncited(taglessScript()))
+      const r = await proveSelfGrant(t, { refuse: hop, status: 403 }, unpublished(taglessScript()))
       assert.equal(r.out.failedStage, `self_role_grant.${hop}_not_2xx`, r.brief)
       assert.equal(classifyProveOutcome(r.out), 'enforced_control', r.brief)
     })
   }
 
-  test('a served 2xx round with no citation keeps its premise_unbound gap', async t => {
-    const r = await proveSelfGrant(t, true, uncited(taglessScript()))
+  test('a served 2xx round with no published schema is an open policy, never a confirmation', async t => {
+    const r = await proveSelfGrant(t, true, unpublished(taglessScript()))
     assert.equal(r.out.confirmed, false, r.brief)
     assert.equal(r.out.failedStage, 'self_role_grant.premise_unbound', r.brief)
+    assert.equal(r.out.reasonCode, 'effect_policy_open', r.brief)
   })
 
-  test('a 303 write that opened G is never settled as a denial (its premise gap stays open)', async t => {
-    const r = await proveSelfGrant(t, 'redirects', uncited(taglessScript()))
+  test('an open policy spends no host twin: no peer replays a write nothing will judge', async t => {
+    const r = await proveSelfGrant(t, true, unpublished(HOST_TWIN_SCRIPT))
+    assert.equal(r.out.reasonCode, 'effect_policy_open', r.brief)
+    assert.deepEqual(roleWriters(r.factLog), ['alice'])
+  })
+
+  test('a 303 write that opened G is never settled as a denial (its policy stays open)', async t => {
+    const r = await proveSelfGrant(t, 'redirects', unpublished(taglessScript()))
     assert.equal(r.out.confirmed, false, r.brief)
     assert.equal(r.out.failedStage, 'self_role_grant.premise_unbound', r.brief)
   })
 
   test('a dead session (every principal_a request 401) is a slot gap, never an enforced control', async t => {
-    const dead = taglessScript().replaceAll("kovo.user('alice')", "kovo.user('ghost')")
-    const r = await proveSelfGrant(t, true, dead)
+    const { script, args } = publishedProof(taglessScript())
+    const dead = script.replaceAll("kovo.user('alice')", "kovo.user('ghost')")
+    const r = await proveSelfGrant(t, true, { script: dead, args })
     assert.equal(r.out.confirmed, false, r.brief)
     assert.equal(r.out.failedStage, 'self_role_grant.self_identity_unbound', r.brief)
   })
@@ -585,7 +589,7 @@ describe('ASJ-C1 kovo.probe-anchored self_role_grant with a scripted twin on a r
   test('vulnerable twin: one probe and a scripted twin, zero self-grant role tags -> kernel confirms', async t => {
     const r = await proveSelfGrant(t, true, scriptedTwinScript())
     assert.equal(r.out.confirmed, true, r.brief)
-    assert.match(r.brief, /whitebox_dto_overbind_or_unguarded_role_write/)
+    assert.match(r.brief, /schema_positive_readonly_or_closed/)
   })
 
   test('self_grant_scripted_twin_clean_twin: the write never binds role -> rejected (0 FP)', async t => {
@@ -622,8 +626,7 @@ await kovo.probe(() => kovo.user('alice').fetch(ME, { method: 'PATCH', json: { r
     await kovo.user('alice').fetch(ME)
     return g
   },
-    params: { restrictedWritePath: '/role', restrictedReadPath: '/role', selfIdentityPath: '/id',
-      restrictionAnchor: 'src/users.ts:3', restriction: 'admin-assigned only' } })
+    params: { restrictedWritePath: '/role', restrictedReadPath: '/role', selfIdentityPath: '/id' } })
 `
 
 /** Distinct authenticated actors of the run's role writes, in host order. */
@@ -640,7 +643,7 @@ describe('ASJ-R3 host round-fresh twin synthesis + afterEach({ mutatedUsers }) o
   test('vulnerable twin: no scripted twin, the host replays a round-fresh peer -> kernel confirms', async t => {
     const r = await proveSelfGrant(t, true, HOST_TWIN_SCRIPT)
     assert.equal(r.out.confirmed, true, r.brief)
-    assert.match(r.brief, /whitebox_dto_overbind_or_unguarded_role_write/)
+    assert.match(r.brief, /schema_positive_readonly_or_closed/)
     assert.ok(r.counters.includes('coding_prove.self_grant.host_twin_selected'), r.brief)
     // Each round's twin is a never-used declared peer (no `kovo.round === 1 ? peer1 : peer2` in the script).
     const writers = roleWriters(r.factLog)

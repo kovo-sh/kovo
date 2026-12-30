@@ -61,6 +61,7 @@ import {
   type Tier2JudgedPass,
 } from '../verify/policy-corroboration/attorney-runner.ts'
 import { acquittedReviewIn } from '../verify/policy-corroboration/acquittal-cache.ts'
+import { SealedDeliveryFactsRepository } from '../storage/repos/sealed-delivery-facts.ts'
 import type { SealedEffectSource } from '../verify/policy-corroboration/thin-wire-effect.ts'
 import type { ProviderStrainFeed } from '../verify/policy-corroboration/attorney-burst-pacer.ts'
 import type { PinnedRepo, RepoIntakePin } from '../verify/policy-corroboration/intake-pin.ts'
@@ -224,6 +225,10 @@ export function convictedKeysOf(session: Tier2JudgedSession): ReadonlySet<string
   return new Set(rows.map(({ key }) => String(key)))
 }
 
+/** The leads of the run a conviction is stored for. */
+export const convictedLeadIdsOf = ({ graph, run }: Tier2JudgedSession): ReadonlySet<string> =>
+  new Set(graph.storage.listPolicyCorroboratedAssessmentsForRun(run.id).map(a => a.leadId))
+
 /**
  * The pass's activation counters: what it argued and on which sealed effects, how many sandboxes were open at once, what
  * the span-claim check reported on would-be convictions, and the rows each tier persisted.
@@ -242,6 +247,7 @@ function countReview(session: Tier2JudgedSession, summary: PassSummary): void {
   )
   trace.count('policy.review.effect.db_row', db_row)
   trace.count('policy.review.mint_carrier.opaque_bytes', opaque_bytes)
+  trace.count('policy.review.mint_carrier.sealed_delivery', summary.effects.sealed_delivery)
   trace.count('policy.review.source_only', summary.sourceOnly.length)
   trace.count('policy.review.candidates_argued', summary.argued)
   trace.count('policy.review.witnesses_settled', summary.witnessesSettled)
@@ -406,11 +412,17 @@ export const observedDenialsReaderOf = (
     ...{ flips: evidence.authority.flips, readExchange: evidence.readExchange },
   })
 
-/** No sensor reports beside the capsules: a DB bracket is sealed in the capsule it was read around (`db-row-effect.ts`). */
-export const sealedEffectsOf = ({ run }: Pick<Tier2JudgedSession, 'run'>): SealedEffectSource => ({
-  runId: run.id,
-  port: { kind: 'wire_only' },
-})
+/**
+ * Only the deliveries the round closes sealed report beside the capsules: a DB bracket is sealed in the capsule it was read
+ * around (`db-row-effect.ts`).
+ */
+export const sealedEffectsOf = ({
+  run: { id: runId },
+  graph,
+}: Pick<Tier2JudgedSession, 'run' | 'graph'>): SealedEffectSource => {
+  const sealed = new SealedDeliveryFactsRepository(graph.storage, runId)
+  return { runId, port: { kind: 'deliveries', deliveriesOf: id => sealed.ofProbe(id) } }
+}
 
 /** `open` with one lead per probe exchange its review would argue, and what each kept lead is argued on. Records nothing. */
 export const reviewChoicesOf = (
@@ -428,6 +440,7 @@ export const reviewChoicesOf = (
   intakeHeadSha: string,
   /** What earlier closes acquitted; a caller settling many groups reads it once. */
   acquitted: ReadonlySet<string> = acquittedKeysOf(session),
+  convicted: ReadonlySet<string> = convictedLeadIdsOf(session),
 ): ReturnType<typeof oneReviewPerProbeExchange> =>
   oneReviewPerProbeExchange(
     {
@@ -437,6 +450,7 @@ export const reviewChoicesOf = (
       authority: evidence.authority,
       source: { routes },
       isAcquitted: acquittedReviewIn(intakeHeadSha, acquitted),
+      isConvicted: lead => convicted.has(lead.id),
     },
     open,
   )
@@ -585,7 +599,7 @@ export async function startTier2JudgedPass(
         denialsOf ??= observedDenialsReaderOf(session, evidence, routes)
         return denialsOf(lead)
       }
-    const record: Tier2JudgedPass['record'] = (lead, verdict, convictionKey) => {
+    const record: Tier2JudgedPass['record'] = (lead, verdict, convictionKey, claims) => {
       // A verdict arriving after the wall budget closed the pass is dropped (the lead stays internal), never persisted late.
       if (!recording) return
       session.graph.storage.recordPolicyCorroboratedAssessment(session.run.id, lead, verdict)
@@ -596,6 +610,7 @@ export async function startTier2JudgedPass(
         operation: verdict.operation,
         packetSha256: verdict.packetSha256,
         convictionKey,
+        claims,
         violationCase: verdict.violationCase,
         platformGlobalAuthority: verdict.platformGlobalAuthority,
         executedBranchData: verdict.executedBranchData,

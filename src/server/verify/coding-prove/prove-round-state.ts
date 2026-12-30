@@ -26,8 +26,7 @@ import type { HostDeltaMint } from '../../kernel/causal/delta-witness.ts'
 import type { CausalPrimitiveMiss } from '../../kernel/causal/evaluator-helpers.ts'
 import type { TenancyCanaryVerdict } from '../../kernel/index.ts'
 import type { KernelCitations } from '../../kernel/support/kernel-citations.ts'
-import type { KernelHandleCollision } from '../../kernel/primitives/index.ts'
-import type { ObligationUnsat } from '../../kernel/primitives/index.ts'
+import type { KernelHandleCollision, ObligationUnsat } from '../../kernel/primitives/index.ts'
 import type { HostMintedBooleanPair } from '../../kernel/support/boolean-pair.ts'
 import type { HostMintedExpressionChallenge } from '../../core/receipts/receipt-records.ts'
 import type { HostMintedBooleanPairChallenge } from '../../kernel/support/boolean-parity-core.ts'
@@ -53,6 +52,7 @@ import { roundReadbackJarSessionKey } from '../../broker-session-isolation.ts'
 import type { RuntimeHostOmitCredentialAtom } from '../../core/ports/kovo-scan-runtime-http.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 import type { ProveOobMint } from './prove-host-ports.ts'
+import type { WebauthnMintRecord } from './prove-webauthn-mint.ts'
 import { foldStatus, outcomeIsOk } from '../../protocol/wire-outcome.ts'
 import { machineCode } from './settlement-result.ts'
 import { wireSwapMint } from './prove-handle-subst.ts'
@@ -318,6 +318,8 @@ export interface RoundState {
   readonly browserExecNonces: BrowserExecNonceMintRecord[]
   /** Host-minted inline webhook keys of the round (each key is its own handle: the script signs with it). */
   readonly webhookKeys: HostMintedWebhookKey[]
+  /** Passkeys of the round (never in `mints`: a host control that blanks mints keeps the credential it replays). */
+  readonly webauthnMints: WebauthnMintRecord[]
   /**
    * Typed-state-delta host mint ledger keyed by mint handle: only mints whose every wire code point was drawn
    * uniformly from the declared alphabet (`canaryDeltaMintOf`), so the kernel never credits fixed punctuation.
@@ -483,6 +485,7 @@ export const newRoundExecLedgers = (): Pick<
   | 'browserAttestations'
   | 'browserExecNonces'
   | 'webhookKeys'
+  | 'webauthnMints'
   | 'deltaMints'
   | 'openWsSockets'
   | 'chain'
@@ -506,6 +509,7 @@ export const newRoundExecLedgers = (): Pick<
   browserAttestations: [],
   browserExecNonces: [],
   webhookKeys: [],
+  webauthnMints: [],
   deltaMints: new Map(),
   openWsSockets: new Set(),
   chain: { kind: 'undeclared' },

@@ -17,6 +17,8 @@
  *     whatever was served between them, keep pinned sessions off that provider for `stickyCooldownMs` while a sibling of
  *     the SAME model is `CLOSED`, undemoted and not measured slow: one cold prefill there costs less than a stall per
  *     pinned session. The sibling's success re-pins the session. With no such sibling the pin keeps leading.
+ *   - Governor spillover (`provider-circuit-spillover.ts`): a session without a leading pin skips a lead whose permits are all
+ *     taken for a healthy sibling with one free. A warm pin never spills, nor is it released onto a saturated lead.
  *   - Per-provider sliding-window circuit breaker (`CLOSED` -> `OPEN` -> `HALF_OPEN` -> `CLOSED`):
  *     trips ONLY on `>= consecutiveFailureThreshold` consecutive provider errors (429 / quota / auth /
  *     5xx / stall / stream drop / other) inside `windowMs`, on a windowed error rate, or on an explicit
@@ -85,6 +87,11 @@ import {
   shouldTrip,
   tripBackoffMs,
 } from './provider-circuit-record.ts'
+import {
+  neverSaturated,
+  type ProviderSaturationCheck,
+  spillSaturatedLead,
+} from './provider-circuit-spillover.ts'
 import { checkStreamDropEpisode } from './provider-contracts.ts'
 import {
   compareFallbackLatency,
@@ -266,11 +273,13 @@ export class ProviderCircuitBreakerRouter {
   /**
    * Order `orderProfiles` candidates: sticky pin first when routable, `OPEN` / probe-busy `HALF_OPEN`
    * candidates shed (counted as avoided retries), and a fail-available earliest-cooldown fallback
-   * when nothing is routable. Claims the `HALF_OPEN` probe slot if the first candidate needs one.
+   * when nothing is routable. Claims the `HALF_OPEN` probe slot if the first candidate needs one. `isProviderSaturated`
+   * tells which profiles would queue the call locally.
    */
   orderCandidates<T extends ProviderCircuitCandidate>(
     candidates: readonly T[],
     session?: SessionKeyInput,
+    isProviderSaturated: ProviderSaturationCheck = neverSaturated,
   ): ProviderCircuitOrderResult<T> {
     const sessionKey = this.resolveSessionKey(session)
     if (!candidates.length) {
@@ -292,7 +301,7 @@ export class ProviderCircuitBreakerRouter {
       now,
       id => this.rankDemotedUntilMs(candidates, id, now),
     )
-    const routable: T[] = []
+    let routable: T[] = []
     const shed: T[] = []
     let openSkipped = 0
     for (const candidate of ranked) {
@@ -307,6 +316,7 @@ export class ProviderCircuitBreakerRouter {
     this.totals.avoidedRetries += openSkipped
     const pinned = sessionKey ? this.sessionAffinity.get(sessionKey) : undefined
     let failbackReleased: ProviderFailbackRelease | null = null
+    let ledByPin = false
     if (sessionKey !== null && pinned !== undefined) {
       // KV-warm stickiness: a routable pin leads even when a higher-priority candidate has recovered (no mid-session
       // failback). A shed pin falls through to candidate order; the turn's next successful hop re-pins the session.
@@ -323,8 +333,10 @@ export class ProviderCircuitBreakerRouter {
         // The pin itself moves only when the sibling serves (`recordSuccess`).
         this.totals.stickyFailovers++
         routable.unshift(...routable.splice(shiftIdx, 1))
+        ledByPin = true
       } else if (
         isFallbackPin &&
+        !isProviderSaturated(routable[0].id) &&
         (failbackReleased = this.releaseFallbackPin(sessionKey, pinned, routable[0].id, now)) !==
           null
       ) {
@@ -332,8 +344,11 @@ export class ProviderCircuitBreakerRouter {
       } else {
         this.totals.stickyHits++
         if (pinnedIdx > 0) routable.unshift(...routable.splice(pinnedIdx, 1))
+        ledByPin = true
       }
     }
+    if (!ledByPin)
+      routable = spillSaturatedLead(routable, isProviderSaturated, id => this.isHealthy(id, now))
     const first = routable[0]
     this.claimFirstSample(first.id, now)
     const probeProviderId =
