@@ -41,7 +41,8 @@ export function labStoppedAnswer(ctx, { repo, off: place }) {
     const next = { kind, step, reason, action, command: LAB_BOOT }
     return { message: reason, next, live: { kind: /** @type {const} */ ('lab_stopped') }, fixes }
   }
-  const again = remediation(`Continue setup once the ${place.kind === 'elsewhere' ? 'folder is back' : 'lab runs'}`, STEP_COMMAND_RESUME)
+  const isBackFirst = place.kind === 'elsewhere' || !existsSync(repo)
+  const again = remediation(`Continue setup once ${isBackFirst ? 'the folder is back' : 'the folder is confirmed'}`, STEP_COMMAND_RESUME)
   if (place.kind !== 'elsewhere') {
     const which = place.kind === 'back' ? 'belongs to' : 'was started with'
     const question = existsSync(repo) ? `whether this is the app the lab ${which}` : 'where the folder of the app is'

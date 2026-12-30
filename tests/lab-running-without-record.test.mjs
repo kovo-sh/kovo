@@ -34,6 +34,7 @@ import {
 import { writeLabRecord } from '../packages/cli/src/lab-record.mjs'
 import { beginStart, stopRunningLabs } from '../packages/cli/src/lab-stop.mjs'
 import { labJobName, runJobTask } from '../packages/cli/src/setup-jobs.mjs'
+import { loadSetupState, saveSetupState } from '../packages/cli/src/setup-state.mjs'
 import { createContext } from '../packages/cli/src/util.mjs'
 import { harness } from './helpers/cli-setup-harness.ts'
 import { SYSTEMS } from './helpers/kovo-machines.mjs'
@@ -698,7 +699,7 @@ test("setup's own lab: untouched while it runs, off after a restart, back with o
   pc.restart()
   for (const command of ['status', 'setup', 'status']) {
     const answer = await pc.kovo(command)
-    assert.equal(answer.envelope.status, command === 'status' ? 'ok' : 'needs_human', answer.stdout)
+    assert.equal(answer.envelope.status, 'needs_human', answer.stdout)
     assert.equal(answer.data.live.kind, 'lab_folder_unclear')
     names(answer, pc.shop)
   }
@@ -860,4 +861,96 @@ test('while Kovo is off, status asks Docker nothing about these labs', async t =
   pc.asked.length = 0
   await pc.kovo('status')
   assert.deepEqual([pc.asked, pc.changes], [[], []])
+})
+
+/** What is at the path of a lab without a start record: how it got there, after Kovo has asked about the swapped folder too. */
+const AT_PATH = {
+  'its folder, never moved': () => {},
+  'a link to another app': (pc, repo) => {
+    renameSync(repo, `${repo}-before`)
+    symlinkSync(join(pc.top, 'other'), repo)
+  },
+  'its folder, back in its place': async (pc, repo, ask) => {
+    AT_PATH['a link to another app'](pc, repo)
+    await ask()
+    rmSync(repo)
+    renameSync(`${repo}-before`, repo)
+  },
+}
+const CONFIRM = "Confirm the folder, if the user says that it is the lab's own"
+const BACK = "it is the right one again, and only the user's yes is missing."
+/** The question stands once in the answer, with the command for a yes, and says when only that yes is missing. */
+function asksOnce(answer, repo, at) {
+  assert.equal(answer.envelope.exitCode, 0)
+  names(answer, repo)
+  const said = saidOf(answer)
+  assert.equal(count(said, 'Is that the app this lab was started with?'), 1, said)
+  assert.equal(count(said, BACK), at === 'a link to another app' ? 0 : 1, said)
+}
+
+/** Kovo may have stopped it before, behind the link, and then only the containers' own start is left. */
+function letRun(pc, repo, runs) {
+  const project = labProjectName(repo)
+  if (!runs) return pc.stop(project)
+  pc.asOlderKovoLeftIt(project)
+  pc.up(project)
+  assert.equal(pc.runs(project), true)
+}
+
+for (const [at, put] of Object.entries(AT_PATH))
+  for (const runs of [true, false]) {
+    const what = `a lab that ${runs ? 'runs' : 'is off'}, with ${at} at its path`
+
+    test(`${what}: status, setup and kovo lab boot ask the same question once, and offer to confirm the folder`, async t => {
+      for (const isOpen of [true, false]) {
+        const pc = await computer(t)
+        const repo = pc.shop
+        writeLab(join(pc.top, 'other'))
+        drop(pc, repo)
+        if (isOpen) {
+          const state = loadSetupState(pc.home, 0)
+          const open = { lab_boot: { status: 'pending' }, ready: { status: 'pending' } }
+          saveSetupState(pc.home, { ...state, steps: { ...state.steps, ...open } })
+        }
+        await put(pc, repo, () => pc.kovo('setup'))
+        letRun(pc, repo, runs)
+        // The lab of a finished setup runs on in a plain folder: that is a warning, and no command waits for the user.
+        const goesOn = runs && !isOpen && at !== 'a link to another app'
+        for (const command of ['status', 'setup', 'status', 'lab boot']) {
+          const isBoot = command === 'lab boot'
+          const answer = await pc.kovo(...(isBoot ? ['lab', 'boot', '--repo', repo] : [command]))
+          asksOnce(answer, repo, at)
+          const { status, remediation } = answer.envelope
+          assert.equal(status, goesOn && !isBoot ? 'ok' : 'needs_human', answer.stdout)
+          if (status === 'ok') continue
+          assert.deepEqual(
+            [remediation[0].message, remediation[0].command],
+            [CONFIRM, `kovo lab boot --repo ${repo} --same-app --json`],
+          )
+          assert.ok(!remediation.some(({ message }) => /Start the lab/.test(message)))
+        }
+        assert.deepEqual(pc.events, [])
+      }
+    })
+
+    test(`${what}: kovo up asks the same question once`, async t => {
+      const pc = upComputer(t)
+      writeLab(join(pc.top, 'other'))
+      drop(pc, pc.desk)
+      await put(pc, pc.desk, () => pc.kovo())
+      letRun(pc, pc.desk, runs)
+      asksOnce(await pc.kovo(), pc.desk, at)
+    })
+  }
+
+test('status asks about another folder at the path of a lab that runs with a start record, as the next setup does', async t => {
+  const pc = await computer(t)
+  REPLACED['a plain folder']({ ...pc, desk: pc.shop })
+  const steps = ['Confirm the folder that is there now', 'Start the lab with the folder that is there now']
+  for (const [i, command] of ['status', 'setup'].entries()) {
+    const { envelope, stdout } = await pc.kovo(command)
+    assert.equal(envelope.status, 'needs_human', stdout)
+    const [{ message, command: boot }] = envelope.remediation
+    assert.deepEqual([message, boot], [steps[i], `kovo lab boot --repo ${pc.shop} --json`])
+  }
 })
