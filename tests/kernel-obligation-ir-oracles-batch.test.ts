@@ -144,6 +144,8 @@ describe('C78-W3C R3-05 independent review: oob-custody closed-window boundary t
   const shift = ctrl.endedAtMs + 100 - recorded.probe.startedAtMs
   const probe = {
     ...recorded.probe,
+    // Host-attested member custody: the carrier-writer gate admits only an attested unprivileged writer.
+    carrierWriterPrivilege: 'member' as const,
     startedAtMs: recorded.probe.startedAtMs + shift,
     endedAtMs: recorded.probe.endedAtMs + shift,
     observedUntilMs: recorded.probe.observedUntilMs + shift,

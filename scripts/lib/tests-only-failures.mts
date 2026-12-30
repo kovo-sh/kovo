@@ -1,8 +1,8 @@
 /**
- * What a pre-queue test shard on a tests-only machine (pool-registry `testsOnly`) proved, and the files it keeps
- * getting wrong. Such a machine lacks Docker, KVM or Linux itself, so only a file whose every case ran and passed there
- * counts as checked. Any other file is `open`: `pre-enqueue-sharded.mts` runs it again on another pool node, and that
- * run decides.
+ * What a test shard on a tests-only machine (pool-registry `testsOnly`) proved, and the files it keeps getting wrong.
+ * Such a machine lacks Docker, KVM or Linux itself, so only a file whose every case ran and passed there counts as
+ * checked. Any other file is `open`: the pre-queue check (`pre-enqueue-sharded.mts`) or the merge gate
+ * (`tests-only-gate.mts`) runs it again on another pool node, and that run decides.
  *
  * Receipt: `suites` (one row per file the runner finished, `suiteCasesField`). A file skipped cases when it has fewer
  * passed than total cases, or none at all. A receipt without rows (an older checkout, or a red run that names no file)
@@ -38,7 +38,7 @@ const isCount = (v: unknown): v is number => Number.isInteger(v) && (v as number
 function readRow(v: unknown): SuiteCases | null {
   const o = v as Partial<SuiteCases> | null
   if (typeof o?.file !== 'string' || typeof o.ok !== 'boolean') return null
-  if (!isCount(o.tests) || !isCount(o.pass)) return null
+  if (!isCount(o.tests) || !isCount(o.pass) || o.pass > o.tests) return null
   const skipped = Math.max(0, o.tests - o.pass, isCount(o.skipped) ? o.skipped : 0)
   const reason = typeof o.reason === 'string' ? o.reason : ''
   return { file: o.file, ok: o.ok, tests: o.tests, pass: o.pass, skipped, reason }
@@ -72,17 +72,23 @@ export interface OpenFile {
   readonly reason: string
 }
 
-/** The files of `handed` that the conclusive receipt `r` of a tests-only machine does not prove. */
+/**
+ * The files of `handed` that the conclusive receipt `r` of a tests-only machine does not prove. A receipt with two rows
+ * for one file proves none.
+ */
 export function openFiles(
   r: { readonly ok: boolean; readonly suites?: readonly SuiteCases[] },
   handed: readonly string[],
 ): OpenFile[] {
-  const rows = new Map((r.suites ?? []).map(s => [s.file, s]))
+  const suites = r.suites ?? []
+  const rows = new Map(suites.map(s => [s.file, s]))
+  const doubled = rows.size !== suites.length
   // Red without a failing file: the fault is the machine's or the tree's, so no pass in it counts.
   const unnamed = !r.ok && !handed.some(f => rows.get(f)?.ok === false)
   return handed.flatMap((file): OpenFile[] => {
     const row = rows.get(file)
-    if (!row || unnamed) return [{ file, why: 'unrun', reason: 'no result for this file' }]
+    if (!row || unnamed || doubled)
+      return [{ file, why: 'unrun', reason: 'no result for this file' }]
     if (!row.ok) return [{ file, why: 'failed', reason: row.reason }]
     if (row.tests > 0 && row.skipped === 0) return []
     return [{ file, why: 'skipped', reason: `${row.skipped} of ${row.tests} cases skipped` }]
@@ -106,8 +112,8 @@ export interface SecondRunRow {
   /** The tests-only machine's failure, or how many cases it skipped. */
   readonly reason: string
   readonly first: Machine
-  /** The deciding machine; `skipped`: the cases it skipped too. */
-  readonly second: Machine & { readonly skipped: number }
+  /** The deciding machine; `skipped`: the cases it skipped too (null: a merge gate's log does not say). */
+  readonly second: Machine & { readonly skipped: number | null }
 }
 
 type Env = Readonly<Record<string, string | undefined>>
@@ -183,7 +189,9 @@ export function recordSecondRun(o: {
   readonly first: Machine
   readonly second: Machine
   readonly open: readonly OpenFile[]
-  readonly suites: readonly SuiteCases[]
+  readonly suites: readonly (Pick<SuiteCases, 'file' | 'ok'> & {
+    readonly skipped: number | null
+  })[]
 }): void {
   const ran = new Map(o.suites.map(s => [s.file, s]))
   const path = secondRunRecordPath(o.env)
@@ -211,7 +219,7 @@ export function recordSecondRun(o: {
     for (const r of rows)
       o.say(
         `TESTS_ONLY_SECOND_RUN file=${r.file} why=${r.why} first=${r.first.node} second=${r.second.node} ` +
-          `second_skipped=${r.second.skipped} reason=${JSON.stringify(r.reason)}`,
+          `second_skipped=${r.second.skipped ?? 'unknown'} reason=${JSON.stringify(r.reason)}`,
       )
   } catch (err) {
     o.say(`TESTS_ONLY_RECORD_FAILED path=${path} (${String(err)})`)

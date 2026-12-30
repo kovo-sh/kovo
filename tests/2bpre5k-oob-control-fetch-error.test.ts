@@ -67,6 +67,8 @@ const store = (urls: readonly string[], a: Answer = { kind: 'ok' }): Raw => ({
   origin: ORIGIN,
   method: 'POST',
   pathAndQuery: '/api/webhooks',
+  // Host-attested member custody: the carrier-writer gate admits only an attested unprivileged writer.
+  role: 'member',
   requestHeaders: plane('attacker'),
   requestBody: JSON.stringify({ urls }),
   ...answer(a, 201, { id: 'w-1' }),
@@ -75,6 +77,7 @@ const trigger = (a: Answer = { kind: 'ok' }): Raw => ({
   origin: ORIGIN,
   method: 'POST',
   pathAndQuery: '/api/notes/n-1/sync',
+  role: 'member',
   requestHeaders: plane('owner'),
   requestBody: '{}',
   ...answer(a, 200, { ok: true }),

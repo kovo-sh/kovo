@@ -51,6 +51,8 @@ function scenario(sentinelSends: number) {
       method: 'POST',
       pathAndQuery: '/fetch',
       status: 202,
+      actor: 'alice',
+      actorPrivilege: 'member',
       requestHeaders: { 'content-type': 'application/json' },
       rawRequestBody: JSON.stringify(body),
       responseHeaders: { 'content-type': 'application/json' },

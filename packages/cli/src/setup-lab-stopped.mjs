@@ -80,8 +80,8 @@ export async function askToStartLab(deps, home, { repo, off }) {
   const project = labProjectName(repo)
   // Of a folder that is another one, or none, there is nothing to ask here: only a boot may start the lab. The answer names the command.
   if (off !== null && off.kind !== 'unclear' && (off.kind !== 'unfinished' || !existsSync(repo))) return { kind: 'no' }
-  const { links } = leadsNow(repo)
-  const onTheWay = links.length > 0 ? `. On that path, ${linksText(links)}` : ''
+  const led = leadsNow(repo)
+  const onTheWay = led.kind === 'read' && led.links.length > 0 ? `. On that path, ${linksText(led.links)}` : ''
   const began = off?.kind === 'unclear' ? `An older Kovo started the lab of ${repo}` : `The first start of the lab of ${repo} did not end`
   const question = off !== null
     ? `${began}${onTheWay}, and that path leads to ${off.now} now. Is that the same app, and may Kovo start its lab?`

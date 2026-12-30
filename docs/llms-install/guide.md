@@ -9,6 +9,10 @@ once: they do not change while this Kovo is installed.
 - **The user cannot see Kovo's output.** Coding agents collapse tool output, so only text you write in your own reply
   reaches the user. Whenever Kovo gives a link or a command the user must act on (sign-in link, dashboard link,
   credits page, admin command), write it out in full in your own reply.
+- **Show the user where setup stands.** An answer of `kovo setup`, `kovo status` or `kovo wait` can hold `data.overview`: the
+  steps of setup, drawn by Kovo. When `data.overviewChanged` is `true` (a step has ended, the user has to do something, or
+  setup is complete), copy `data.overview` as it is into your reply, in a code block. When it is `false`, leave it out: never
+  show it on every check, and never draw a version of your own.
 - Kovo owns setup progress, not you. It saves progress in `~/.kovo/setup-state.json`. Never edit that file.
 - Pass `--json`. Each command prints exactly one `kovo.agent/v1` JSON envelope on stdout. Never parse stderr. Only
   `kovo guide` is for reading: leave `--json` out there.

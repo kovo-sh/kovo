@@ -47,7 +47,7 @@ function harness() {
     return out.text
   }
   const claim = (workerId: string, seq: number) => run(workerId, 'claim', String(seq)).exitCode
-  const acquit = (workerId: string, seq: number) => {
+  const tryAcquit = (workerId: string, seq: number) => {
     rows.push({
       origin: ORIGIN,
       workerId,
@@ -57,7 +57,11 @@ function harness() {
       persona: 'bob',
       ...REFUSED,
     })
-    ok(workerId, 'acquit', String(seq), '--basis', 'wire', '--round', 'r1', 'refused')
+    return run(workerId, 'acquit', String(seq), '--basis', 'wire', '--round', 'r1', 'refused')
+  }
+  const acquit = (workerId: string, seq: number) => {
+    const out = tryAcquit(workerId, seq)
+    assert.equal(out.exitCode, 0, out.text)
   }
   const confirm = (workerId: string) =>
     board.markConfirmed({
@@ -68,7 +72,7 @@ function harness() {
     board.recordWorkerLifecycle(workerId, { phase: 'stopped', cause })
   const states = () =>
     leads.rows().map(({ state: s }) => (s.kind === 'claimed' ? `${s.kind} ${s.workerId}` : s.kind))
-  return { board, leads, open, post, claim, ok, acquit, confirm, stop, states }
+  return { board, leads, open, post, claim, ok, tryAcquit, acquit, confirm, stop, states }
 }
 
 describe('one claim per lead', () => {
@@ -169,5 +173,32 @@ describe('closing a lead', () => {
     h.claim('w5', a)
     h.acquit('w5', a)
     assert.deepEqual([h.states(), h.open()], [['acquitted', 'open'], [b]])
+  })
+
+  it('a denial acquits a lead with no oracle only when it names no input: the handler may never have read one', () => {
+    const cases = [
+      { flags: [], exitCode: 0, state: 'acquitted' },
+      { flags: ['--param', 'body:template'], exitCode: 2, state: 'claimed w2' },
+      {
+        flags: ['--param', 'body:template', '--oracle', 'command_injection'],
+        exitCode: 2,
+        state: 'claimed w2',
+      },
+      {
+        flags: ['--param', 'body:org_id', '--oracle', ORACLE],
+        exitCode: 0,
+        state: 'acquitted',
+      },
+    ]
+    for (const { flags, exitCode, state } of cases) {
+      const h = harness()
+      h.ok('w1', 'lead', 'src', '--route', ROUTE, ...flags, 'the value reaches the renderer')
+      const [seq] = h.open()
+      assert.equal(h.claim('w2', seq!), 0)
+      const out = h.tryAcquit('w2', seq!)
+      assert.equal(out.exitCode, exitCode, `${flags.join(' ')}: ${out.text}`)
+      assert.deepEqual(h.states(), [state])
+      if (flags.length === 2) assert.match(out.text, /names input 'body:template' but no oracle/)
+    }
   })
 })

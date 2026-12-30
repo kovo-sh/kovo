@@ -30,7 +30,12 @@ import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 type TargetMode = 'vulnerable' | 'clean' | 'blind'
 
 const PERSONAS = {
-  alice: { headers: { authorization: 'Bearer alice-oob-token' }, tenant: 't-a', role: 'member' },
+  alice: {
+    headers: { authorization: 'Bearer alice-oob-token' },
+    tenant: 't-a',
+    role: 'member',
+    privilege: 'member',
+  },
 } as const
 
 const OOB_SCRIPT = `

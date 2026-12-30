@@ -36,10 +36,9 @@ export function whoAsks({ keys, now }, { authorization, inAddress }) {
       return isInTime ? { kind: 'user', claims } : refused(tokenRanOut())
     }
     case 'other': {
-      const grant = keys.readAccessToken(token, now())
-      if (grant === null) return refused(wrongCredential())
-      // `cloud-platform`, which lets a token sign too, is the one scope of the lab's tokens that Firestore takes.
-      return grant.canSign ? { kind: 'administrator' } : refused(scopeMissing())
+      const access = keys.readAccessToken(token, 'firestore', now())
+      if (access === 'refused') return refused(wrongCredential())
+      return access === 'opens' ? { kind: 'administrator' } : refused(scopeMissing())
     }
     default:
       throw new Error(`unexpected token ${JSON.stringify(idToken)}`)

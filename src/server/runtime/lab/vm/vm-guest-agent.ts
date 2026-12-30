@@ -1,10 +1,11 @@
 /**
  * Host side of the guest control protocol, over the VM's loopback `hostfwd` port. Any local process can dial that port, so
- * both directions are authenticated with a per-snapshot key. One connection carries one operation:
+ * both directions are authenticated with a per-snapshot key. One connection carries one operation, in frames that start
+ * with their length (`vm-guest-frame.ts`):
  *
- *   guest -> host  {"v":1,"challenge":"<hex>"}
- *   host  -> guest {"body":"<json>","mac":"<hex>"}   body = { op, nonce, ... }, mac over (request, challenge, body)
- *   guest -> host  {"body":"<json>","mac":"<hex>"}   mac over (reply, challenge, nonce, body)
+ *   guest -> host  {"v":2,"challenge":"<hex>"}
+ *   host  -> guest <32-byte mac><json>   { op, nonce, ... }, mac over (request, challenge, json)
+ *   guest -> host  <32-byte mac><json>   mac over (reply, challenge, nonce, json)
  *
  * Sibling clones share the frozen key and random state, so a guest's challenge may repeat; the host's nonce is fresh per
  * operation and its reply MAC binds it, so a reply recorded from a sibling or an earlier call never verifies.
@@ -12,16 +13,24 @@
  */
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import { chmodSync } from 'node:fs'
-import { maxHeaderSize } from 'node:http'
 import { connect } from 'node:net'
 import type { Socket } from 'node:net'
 import { z } from 'zod'
 import { assertNever } from '../../../../shared/run-status.ts'
+import {
+  VM_GUEST_FRAME_MAX_BYTES,
+  VM_GUEST_IO_TIMEOUT_MS,
+} from '../../../core/budgets/run-safety-budgets-lab.ts'
 import type { TeardownHost } from '../../../core/fx/run-scope.ts'
+import type {
+  RawWitnessCapture,
+  VmGuestWitnessOp,
+} from '../../../core/ports/guest-witness-ports.ts'
 import { listenDisposableStream } from '../../disposable-handles.ts'
 import { ENGINE_ENDPOINT } from '../lab-cgroup-resolver.ts'
 import type { VmGuestDockerRunner } from '../lab-cgroup-resolver.ts'
 import type { DockerRunner } from '../lab-proxy-spec.ts'
+import { VmGuestFrameReader, encodeVmGuestFrame } from './vm-guest-frame.ts'
 import type { VmMachineShape } from './vm-machine-spec.ts'
 
 export interface VmGuestAgentTarget {
@@ -53,13 +62,29 @@ type VmGuestOperation =
   | ({ readonly op: 'app_route' } & VmGuestAppRoute)
   | ({ readonly op: 'peer_route' } & VmGuestPeerRoute)
   | { readonly op: 'docker_forward' }
+  | (VmGuestWitnessOp & { readonly generationId: string })
 
-const helloSchema = z.strictObject({ v: z.literal(1), challenge: z.hex().min(32) })
-const sealedSchema = z.strictObject({ body: z.string(), mac: z.hex().length(64) })
+const helloSchema = z.strictObject({ v: z.literal(2), challenge: z.hex().min(32) })
+const MAC_BYTES = 32
 const nanoseconds = z.coerce.bigint().positive()
 const clockReply = z.strictObject({ ok: z.literal(true), realtimeNs: nanoseconds })
 const generationReply = z.strictObject({ ok: z.literal(true), generationId: z.guid() })
 const acceptedReply = z.strictObject({ ok: z.literal(true) })
+const fenceReply = z.strictObject({
+  ok: z.literal(true),
+  nextSeq: z.number().int().nonnegative(),
+  capture: z.discriminatedUnion('kind', [
+    z.strictObject({
+      kind: z.literal('complete'),
+      dropEntries: z.array(z.strictObject({ name: z.string(), bytesUtf8: z.string() })),
+      loopbackRequests: z.array(z.strictObject({ target: z.string(), bodyUtf8: z.string() })),
+    }),
+    z.strictObject({
+      kind: z.literal('truncated'),
+      reason: z.enum(['entry_ceiling', 'oversized', 'non_regular', 'non_utf8', 'fence_failed']),
+    }),
+  ]),
+})
 
 /** The MAC both sides compute: JSON framing keeps the parts unambiguous. */
 export function vmGuestMac(
@@ -70,52 +95,6 @@ export function vmGuestMac(
   return createHmac('sha256', key)
     .update(JSON.stringify(['kovo-vm-guest/1', direction, ...parts]))
     .digest('hex')
-}
-
-/** Reads newline-terminated frames and hands the untouched rest back; a frame is bounded by `http.maxHeaderSize`. */
-class LineReader {
-  readonly #socket: Socket
-  #buffer = Buffer.alloc(0)
-
-  constructor(socket: Socket) {
-    this.#socket = socket
-  }
-
-  async next(): Promise<unknown> {
-    for (;;) {
-      const lf = this.#buffer.indexOf(0x0a)
-      if (lf >= 0) {
-        const line = this.#buffer.toString('utf8', 0, lf)
-        this.#buffer = this.#buffer.subarray(lf + 1)
-        return JSON.parse(line) as unknown
-      }
-      if (this.#buffer.length > maxHeaderSize)
-        throw new Error(`vm guest agent: no frame within ${maxHeaderSize} bytes`)
-      this.#buffer = Buffer.concat([this.#buffer, await this.#chunk()])
-    }
-  }
-
-  rest(): Buffer {
-    return this.#buffer
-  }
-
-  #chunk(): Promise<Buffer> {
-    const socket = this.#socket
-    return new Promise((resolve, reject) => {
-      const settle = (act: () => void): void => {
-        socket.pause()
-        socket.off('data', onData).off('error', onError).off('end', onClose).off('close', onClose)
-        act()
-      }
-      const onData = (chunk: Buffer): void => settle(() => resolve(chunk))
-      const onError = (err: Error): void => settle(() => reject(err))
-      const onClose = (): void =>
-        settle(() => reject(new Error('vm guest agent: connection closed before its reply')))
-      if (socket.destroyed || socket.readableEnded) return onClose()
-      socket.on('data', onData).on('error', onError).on('end', onClose).on('close', onClose)
-      socket.resume()
-    })
-  }
 }
 
 interface GuestExchange<T> {
@@ -142,18 +121,22 @@ async function exchange<T>(
   // Kept for the socket's whole life: between two reads nothing else listens for its error.
   socket.on('error', () => socket.destroy())
   try {
-    const reader = new LineReader(socket)
-    const { challenge } = helloSchema.parse(await reader.next())
+    const reader = new VmGuestFrameReader(socket, {
+      maxFrameBytes: VM_GUEST_FRAME_MAX_BYTES,
+      idleTimeoutMs: VM_GUEST_IO_TIMEOUT_MS,
+    })
+    const { challenge } = helloSchema.parse(JSON.parse((await reader.next()).toString('utf8')))
     const nonce = randomBytes(32).toString('hex')
     const body = JSON.stringify({ ...operation, nonce })
     const mac = vmGuestMac(target.key, 'request', [challenge, body])
-    socket.write(`${JSON.stringify({ body, mac })}\n`)
-    const sealed = sealedSchema.parse(await reader.next())
-    const want = vmGuestMac(target.key, 'reply', [challenge, nonce, sealed.body])
-    if (!timingSafeEqual(Buffer.from(sealed.mac, 'hex'), Buffer.from(want, 'hex')))
+    socket.write(encodeVmGuestFrame(Buffer.from(mac, 'hex'), Buffer.from(body)))
+    const sealed = await reader.next()
+    const [seal, answer] = [sealed.subarray(0, MAC_BYTES), sealed.toString('utf8', MAC_BYTES)]
+    const want = Buffer.from(vmGuestMac(target.key, 'reply', [challenge, nonce, answer]), 'hex')
+    if (seal.length !== want.length || !timingSafeEqual(seal, want))
       throw new Error(`vm guest agent: ${operation.op} reply is not authentic`)
-    const reply = schema.parse(JSON.parse(sealed.body))
-    return { socket, reply, rest: reader.rest() }
+    const reply = schema.parse(JSON.parse(answer))
+    return { socket, reply, rest: reader.release() }
   } catch (err) {
     socket.destroy()
     throw err
@@ -263,6 +246,31 @@ export async function routeVmGuestPeer(
 ): Promise<void> {
   const operation = { op: 'peer_route', pid, port, relayIp, relayPort } as const
   await ask(target, operation, acceptedReply, signal)
+}
+
+/** A clone's agent, and the generation id its guest reported after the restore: it refuses a witness operation of another. */
+export interface VmGuestWitnessTarget {
+  readonly agent: VmGuestAgentTarget
+  readonly generationId: string
+}
+
+/** Arm a witness directory, or plant a sentinel; rejects when the guest did not do all of it. */
+export async function prepareVmGuestWitness(
+  { agent, generationId }: VmGuestWitnessTarget,
+  operation: Extract<VmGuestWitnessOp, { readonly op: 'witness_arm' | 'sentinel_plant' }>,
+  signal: AbortSignal,
+): Promise<void> {
+  await ask(agent, { ...operation, generationId }, acceptedReply, signal)
+}
+
+/** What one armed directory holds after `sinceSeq`. */
+export async function fenceVmGuestWitness(
+  { agent, generationId }: VmGuestWitnessTarget,
+  operation: Extract<VmGuestWitnessOp, { readonly op: 'witness_fence' }>,
+  signal: AbortSignal,
+): Promise<{ readonly nextSeq: number; readonly capture: RawWitnessCapture }> {
+  const { nextSeq, capture } = await ask(agent, { ...operation, generationId }, fenceReply, signal)
+  return { nextSeq, capture }
 }
 
 /**

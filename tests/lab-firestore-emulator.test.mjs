@@ -178,6 +178,31 @@ test('a lab waits for another one that downloads the file, and a lab without Fir
   assert.deepEqual(await get(), { kind: 'ready' })
   assert.equal(calls.filter(([verb]) => verb === 'wait').length, 2)
   assert.match(said[0][0], /waiting for another lab to download/)
+  // The other lab may run, or have been stopped between making its container and starting it.
+  for (const [state, ends] of [
+    ['created', 0],
+    ['running', 3],
+  ]) {
+    let left = state
+    let waits = 0
+    const engineCalls = []
+    const docker = async args => {
+      engineCalls.push(args)
+      if (args[0] === 'image') return ok('id')
+      if (args[0] === 'run') return left === null ? printed({ kind: 'here' }) : busy
+      // One that runs is waited for until it ends, and Docker then removes it by itself (`--rm`).
+      if (args[0] === 'wait' && left === 'running' && ++waits === ends) left = null
+      if (args[0] !== 'rm') return ok()
+      assert.deepEqual(args, ['rm', 'kovo-firestore-emulator-download'], 'without force')
+      if (left === 'running') return no('cannot remove container: container is running')
+      left = null
+      return ok()
+    }
+    const engine = { docker, sandbox: { sleep: async () => {} } }
+    assert.deepEqual(await getFirestoreEmulator(engine, OVERRIDE, () => {}), { kind: 'ready' })
+    const runs = engineCalls.filter(([verb]) => verb === 'run').length
+    assert.equal(runs, state === 'created' ? 2 : ends + 1, state)
+  }
   const none = dockerWith([])
   assert.deepEqual(await none.get('{"services":{"web":{}}}'), { kind: 'ready' })
   assert.deepEqual(none.calls, [])

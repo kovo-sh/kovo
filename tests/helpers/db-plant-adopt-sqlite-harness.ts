@@ -9,6 +9,7 @@ import { delimiter, join } from 'node:path'
 import type { TestContext } from 'node:test'
 import { DatabaseSync } from 'node:sqlite'
 import { loadPersonaBundleFile } from '../../src/server/runtime/lab/persona-bundle.ts'
+import { fakeNodeTool } from './fake-tool.ts'
 import { spawnAsync } from './spawn-async.ts'
 import { shimListings } from './sqlite-archives.ts'
 
@@ -26,11 +27,9 @@ const bundleEntry = (handle: string) => ({
 })
 
 function installDockerShim(dir: string, dbFile: string): void {
-  const shim = join(dir, 'docker')
-  writeFileSync(
-    shim,
-    `#!/usr/bin/env node
-const { DatabaseSync } = require('node:sqlite')
+  fakeNodeTool(
+    join(dir, 'docker'),
+    `const { DatabaseSync } = require('node:sqlite')
 const argv = process.argv.slice(2)
 if (argv[0] === 'ps') { process.stdout.write('ctr-app\\n'); process.exit(0) }
 if (argv[0] === 'inspect') {
@@ -46,7 +45,6 @@ else db.exec(sql)
 db.close()
 `,
   )
-  chmodSync(shim, 0o755)
 }
 
 /** One `--auto` adoption run: the explicit `--adopt-markers` file (`null`: none) and each persona's bundle markers. */

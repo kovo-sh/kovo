@@ -1,7 +1,8 @@
 // A strict Firestore for a Kovo lab: this server at Google's address `firestore.googleapis.com`, in front of Google's own emulator,
 // which nobody else reaches. The emulator judges the app's rules as the real service does and is far looser around them, so this
 // server decides everything else: who asks (`who.mjs`), which calls there are (`calls.mjs`), what may stand in them and in an answer
-// (`messages.mjs`), and in which words it is refused (`refusals.mjs`). A request is read, judged and written anew.
+// (`messages.mjs`), and in which words it is refused (`refusals.mjs`). A request is judged by its headers, then its message is read and
+// judged, and then it is written anew.
 // What the real service answers: `tests/fixtures/firestore-expected.json`.
 // Start: `node server.mjs <settings.json>`:
 //   { "project": "app-a", "keysDir": "/keys", "rulesFile": "/etc/app.rules", "rulesName": "firestore.rules",
@@ -13,6 +14,7 @@ import https from 'node:https'
 import { fileURLToPath } from 'node:url'
 import { readJsonFile } from '../lab-firebase/files.mjs'
 import { readKeys } from '../lab-firebase/keys.mjs'
+import { readMessageBody } from '../lab-firebase/read-message.mjs'
 import { checkNames, isForAdministrator, readAddress, readAsked } from './calls.mjs'
 import { createEmulator } from './emulator.mjs'
 import { FIRESTORE_HOST, RULES_REFUSED } from './names.mjs'
@@ -48,13 +50,6 @@ function forPage({ method, headers }) {
   }
 }
 
-/** @param {import('node:http').IncomingMessage} req */
-async function readBody(req) {
-  const chunks = []
-  for await (const chunk of req) chunks.push(chunk)
-  return Buffer.concat(chunks).toString('utf8')
-}
-
 /**
  * @param {{ settings: Settings, now?: () => number, log?: (line: string) => void, onLost: () => void }} lab `onLost`: the emulator
  *   ended, and nothing may be answered any more
@@ -79,8 +74,11 @@ export async function startLabFirestore({ settings, now = Date.now, log = consol
   /** @param {string} call @param {string} who @param {number} status @param {string} code @param {object} body @returns {Answer} */
   const jsonAnswer = (call, who, status, code, body) => ({ call, who, status, code, type: JSON_TYPE, body: JSON.stringify(body) })
 
-  /** @param {import('node:http').IncomingMessage} req @param {string} text @returns {Promise<Answer>} */
-  async function answerTo(req, text) {
+  /**
+   * The address, the token and the names in the address stand in the headers, so whoever is refused over them costs no memory: Node
+   * throws away what of a message nobody read. @param {import('node:http').IncomingMessage} req @returns {Promise<Answer>}
+   */
+  async function answerTo(req) {
     let call = 'unknown'
     let who = '-'
     let streams = false
@@ -93,10 +91,13 @@ export async function startLabFirestore({ settings, now = Date.now, log = consol
       who = asker.kind
       if (asker.kind === 'refused') throw asker.refusal
       checkNames(address, project)
+      const text = address.call.body === null ? '' : (await readMessageBody(req)).toString('utf8')
       const asked = readAsked(address, text, reader)
       if (isForAdministrator(asked) && asker.kind !== 'administrator') throw notAllowed()
       return jsonAnswer(call, who, 200, 'OK', await emulator.ask(asked, asker))
     } catch (error) {
+      // The app went away in the middle of its message: there is nobody to answer.
+      if (req.errored) throw error
       const what = error instanceof Error ? error.name : 'unknown'
       if (!(error instanceof Refusal)) log(`lab-firestore call=${JSON.stringify(call)} failed: ${what}`)
       const refusal = error instanceof Refusal ? error : fault()
@@ -106,11 +107,10 @@ export async function startLabFirestore({ settings, now = Date.now, log = consol
 
   const server = https.createServer({ cert: readFileSync(listen.certFile), key: readFileSync(listen.keyFile) }, async (req, res) => {
     try {
-      const text = await readBody(req)
       const headers = { ...NOT_KEPT, ...forPage(req) }
       if (req.method === 'OPTIONS') return void res.writeHead(200, headers).end()
       const isHere = String(req.headers.host).toLowerCase().replace(/:\d+$/, '') === FIRESTORE_HOST
-      const { call, who, status, code, type, body } = isHere ? await answerTo(req, text) : NOTHING
+      const { call, who, status, code, type, body } = isHere ? await answerTo(req) : NOTHING
       log(`lab-firestore call=${JSON.stringify(call)} who=${who} status=${status} code=${code}`)
       res.writeHead(status, { ...headers, 'content-type': type }).end(body)
     } catch (error) {

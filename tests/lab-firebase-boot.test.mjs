@@ -60,6 +60,7 @@ function firebaseLab(t, block = BLOCK) {
       emulatorId: 'emul0001',
     },
     ...{ download: { kind: 'here' }, open: [], rows: [], upFails: false, stopped: [] },
+    failed: [{ Service: 'kovo-firestore', State: 'exited', ExitCode: 1, Health: '' }],
   }
   const engine = withEgressFakes({
     kovoProject: 'kovo',
@@ -68,13 +69,13 @@ function firebaseLab(t, block = BLOCK) {
       if (args.includes('up')) state.overrides.push(options?.input?.toString() ?? '')
       if (args.includes('config')) return ok(JSON.stringify(model))
       if (args.includes('ps')) {
-        const failed = { Service: 'kovo-firestore', State: 'exited', ExitCode: 1, Health: '' }
         const rows = [{ Service: 'web', State: 'running', Health: '' }]
         return ok(
-          [...rows, ...(state.upFails ? [failed] : [])].map(r => JSON.stringify(r)).join('\n'),
+          [...rows, ...(state.upFails ? state.failed : [])].map(r => JSON.stringify(r)).join('\n'),
         )
       }
-      if (args.includes('logs')) return ok(state.log)
+      if (args.includes('logs'))
+        return ok(typeof state.log === 'string' ? state.log : (state.log[args.at(-1)] ?? ''))
       if (args.includes('up') && state.upFails)
         return { code: 1, stdout: '', stderr: 'container kovo-firestore exited (1)' }
       return ok()
@@ -363,6 +364,53 @@ test('a lab with Firestore starts once the emulator is there and hidden, and say
   assert.match(slip.hint, /rules have a mistake: firestore\.rules, line 2, column 62: Missing 'if'/)
   state.log = 'kovo-firestore-1  | something else\n'
   assert.equal((await boot()).fixBy, 'kovo')
+
+  // What the server and the emulator beside it look like, and who is blamed, with whose log.
+  const failing = (Service, State, Health = '') => ({
+    ...{ Service, State, Health },
+    ExitCode: State === 'exited' ? 1 : 0,
+  })
+  const java = 'Error: Invalid or corrupt jarfile'
+  const [server, emulator] = ['kovo-firestore', 'kovo-firestore-emulator']
+  const crash = { [server]: '', [emulator]: `${emulator}-1  | ${java}\n` }
+  const mistake = {
+    [server]: `${server}-1  | lab-firestore rules refused: firestore.rules, line 1, column 1: x\n`,
+  }
+  const gone = failing(emulator, 'exited')
+  const starting = failing(emulator, 'running', 'starting')
+  for (const [rows, log, name, says] of [
+    [
+      [failing(server, 'exited'), gone],
+      crash,
+      emulator,
+      /^Google's Firestore emulator.*did not start/,
+    ],
+    [
+      [failing(server, 'running', 'starting'), gone],
+      crash,
+      emulator,
+      /^Google's Firestore emulator/,
+    ],
+    [
+      [failing(server, 'running', 'starting'), starting],
+      crash,
+      emulator,
+      /^Google's Firestore emul/,
+    ],
+    [[failing(server, 'exited'), starting], mistake, server, /rules have a mistake/],
+    [[failing(server, 'exited'), gone], mistake, server, /rules have a mistake/],
+    [[failing(server, 'exited'), starting], {}, server, /^Kovo's Firestore did not start/],
+  ])
+    for (const failed of [rows, rows.toReversed()]) {
+      Object.assign(state, { failed, log })
+      const { services, hint } = await boot()
+      assert.deepEqual(
+        services.map(service => service.name),
+        [name],
+      )
+      assert.match(hint, says)
+      if (name === emulator) assert.match(services[0].logTail.join('\n'), new RegExp(java))
+    }
   state.upFails = false
 
   assert.equal((await boot()).kind, 'ready')

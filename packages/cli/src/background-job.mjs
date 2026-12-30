@@ -44,7 +44,8 @@ const BOOT_SLACK_MS = 5_000
  *   `identity`: which process instance `pid` is (`process-identity.mjs`); null when the OS did not tell, or in a
  *   record an older CLI wrote
  * @typedef {JobOwner & { kind: 'running', progress: JobProgress, read?: true }} RunningRecord
- * @typedef {JobOwner & { kind: 'finished', result: JobResult, read?: true }} FinishedRecord `read`: the user already knows
+ * @typedef {JobOwner & { kind: 'finished', result: JobResult, finishedAt?: number, read?: true }} FinishedRecord `finishedAt`: absent in
+ *   one that an older Kovo wrote, and for a job that did not run to its end. `read`: the user already knows
  *   this end ({@link markRead}); a record without it is unread. A `running` record has it only once its job crashed,
  *   and what that job was starting still has to come back
  * @typedef {RunningRecord | FinishedRecord} JobRecord
@@ -52,6 +53,7 @@ const BOOT_SLACK_MS = 5_000
  *   | { kind: 'finished', record: FinishedRecord }} JobView
  * @typedef {{ now: () => number, sleep: (ms: number) => Promise<void> }} JobClock
  * @typedef {(running: { progress: JobProgress, startedAt: number }) => void} OnJobProgress hears what the job does at each look at it
+ * @typedef {(tookMs: number) => void} OnJobEnded hears how long a job worked, when its end is handed out and that is known
  * @typedef {(home: string, name: string, task: JobTask, startedAt: number) => Promise<number>} SpawnJob starts the
  *   job and returns its pid; the job itself publishes progress and its result with {@link publishJob}
  */
@@ -268,7 +270,7 @@ function recordStarted(home, name, task, startedAt, pid) {
 /**
  * Start job `name` unless one is live, then wait until it finishes or `deadline` passes.
  * @template {JobTask} T
- * @param {JobClock & { onJobProgress?: OnJobProgress }} ctx
+ * @param {JobClock & { onJobProgress?: OnJobProgress, onJobEnded?: OnJobEnded }} ctx
  * @param {string} home @param {string} name the job of `task`: one name only ever runs tasks that store
  *   the same results @param {T} task JSON-safe task description
  * @param {{ spawnJob: SpawnJob, deadline: number, yieldOn: (progress: JobProgress) => boolean,
@@ -289,13 +291,19 @@ export async function awaitJob(ctx, home, name, task, { spawnJob, deadline, yiel
     const view = viewJob(home, name, ctx.now())
     if (view.kind === 'finished' || view.kind === 'crashed') {
       const end = /** @type {Exclude<JobPoll<import('./setup-jobs.mjs').JobResultOf<T>>, { kind: 'running' }>} */ (jobEnd(view))
-      if (keep(end)) return end
+      const { record } = view
+      const handOut = () => {
+        if (record.kind === 'finished' && record.finishedAt !== undefined)
+          ctx.onJobEnded?.(Math.max(0, Math.floor(record.finishedAt - record.startedAt)))
+        return end
+      }
+      if (keep(end)) return handOut()
       // Hand the end to one caller; a concurrent caller sees no record and starts a fresh job.
       const removal = removeEnded(home, name, view.record, ctx.now())
-      if (removal === 'removed') return end
+      if (removal === 'removed') return handOut()
       if (removal === 'replaced') continue
       // Out of time while another caller holds the claim: report the end and leave its record for the next call.
-      if (ctx.now() >= until) return end
+      if (ctx.now() >= until) return handOut()
       await ctx.sleep(JOB_POLL_MS)
       continue
     }

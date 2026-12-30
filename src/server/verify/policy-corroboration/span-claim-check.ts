@@ -407,13 +407,16 @@ while anonymousWrite is none, every cited restriction guards a different entity,
 unguarded_path lines change (this route is then a narrower dedicated one), or another kind of operation (an update,
 delete or decision guard cited against a create, including a create inside a container); when restrictionBasis is
 cross_principal_auth_material (no guarded sibling is needed: the cited restriction lines that accept the datum as live
-authentication or authorization authority establish the check) yet no cited restriction line accepts it as \
-such, or the CITED
-SPANS or the PROBE show that it is the actor's own, that the application masks or withholds its value \
-([redacted] in the PROBE is the host's own mark and shows neither), that only an actorIdentity, ownerIdentity or \
-slot=setup body holds the datum while the probe's own exchange
-neither exposes nor changes it, or that a role check or other active grant admits this actor; \
-when restrictionBasis is
+authentication or authorization authority establish the check) yet no cited restriction line accepts it as such, or the
+CITED SPANS or the PROBE show that it is the actor's own, that the application masks or withholds its value ([redacted]
+in the PROBE is the host's own mark and shows neither), that only an actorIdentity, ownerIdentity or slot=setup body
+holds the datum while the probe's own exchange neither exposes nor changes it, or that an active grant on the path both
+authorizes managing that target in scope and holds or dominates the target principal or granted tier; when
+restrictionBasis is self_privilege_elevation (no guarded sibling is needed: cited restriction lines enforcing the
+written role or privilege binding as higher authorization authority establish the check) yet the PROBE is a read, no
+cited restriction line enforces that binding above the actor's current tier, the CITED SPANS or PROBE show only
+own-account credential maintenance, intentional self-service enrollment or feature opt-in, downgrading or revoking a
+privilege, re-sending a tier the actor already holds, or ordinary profile fields; when restrictionBasis is
 unescaped_stored_sink (no guarded access-control sibling is needed: cited lines that render the stored value unescaped, or
 that treat it as an ordinary text field or escape it elsewhere, establish the check, and a script the PROBE's storedExecution
 witnessed is tenant_private_or_state_change, never public_lookup_or_form_defaults, whatever the recorded body holds) yet

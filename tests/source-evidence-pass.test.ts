@@ -972,6 +972,7 @@ describe('clean-twin FP pins: closed facts, sticky admissions, executable restri
         'same_entity_read_restricted',
         'same_entity_same_operation_restricted',
         'cross_principal_auth_material',
+        'self_privilege_elevation',
       ],
       requirementBasis: ['executable_production_code'],
     }
