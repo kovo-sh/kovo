@@ -235,6 +235,7 @@ describe('3. an excluded lead keeps what polluted it', () => {
     assert.deepEqual(pollution, [
       {
         ...{ code: SEALED_GRANT_BEFORE_PROBE, events: [SHARED], forkScope: ['live_target'] },
+        scope: 'principal_authority',
         causes: { kind: 'exchanges', ids: ['g'] },
       },
     ])
@@ -263,6 +264,7 @@ describe('3. an excluded lead keeps what polluted it', () => {
     assert.deepEqual(pollution, [
       {
         ...{ code: PERSONA_AUTHORITY_CHANGED, events: [event], forkScope: [] },
+        scope: 'principal_authority',
         causes: { kind: 'exchanges', ids: ['w'] },
       },
     ])
