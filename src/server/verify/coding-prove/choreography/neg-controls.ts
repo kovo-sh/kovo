@@ -41,6 +41,7 @@ import {
   thirdTenantPeerOf,
 } from '../support/prove-armer-helpers.ts'
 import type { TenancyCanaryInput } from '../../../kernel/index.ts'
+import { isSessionUnattested } from '../../../kernel/fact-graph/types.ts'
 import { isAnonExchange } from '../../../kernel/support/tenant-identity.ts'
 import { isReplaySafeReadMethod } from '../../../core/http/method-semantics.ts'
 import type { PersonaTenancy } from '../../../kernel/causal/neg-control.ts'
@@ -407,9 +408,12 @@ export type ForeignPeerControlOutcome =
     }
   | { readonly ok: false; readonly reason: 'replay_failed'; readonly error: string }
   | {
-      /** DJ-BL3: the peer's denial rode a wire the echo gate left an attested placeholder literal on. */
+      /**
+       * DJ-BL3: the peer's denial rode a wire the echo gate left an attested placeholder literal on; or the broker tagged
+       * its hop as stale or its session as doubted (`isSessionUnattested`), so the refusal is session loss.
+       */
       readonly ok: false
-      readonly reason: 'peer_placeholder_unfilled'
+      readonly reason: 'peer_placeholder_unfilled' | 'peer_session_unattested'
       readonly peerPersona: string
       readonly exchangeId: string
     }
@@ -481,7 +485,7 @@ export async function armForeignTenantPeerControl(
         status: ex.status,
         exchangeId: ex.exchangeId,
       }
-    const miss = peerHopPlaceholderMiss(ex)
+    const miss = isSessionUnattested(ex) ? 'peer_session_unattested' : peerHopPlaceholderMiss(ex)
     if (miss !== null)
       return { ok: false, reason: miss, peerPersona: peer, exchangeId: ex.exchangeId }
     const tenancy = derivePersonaTenancy(deps.personaMap, peer, input.proberPersona)
@@ -506,7 +510,9 @@ export async function armForeignTenantPeerControl(
   // R3-05: any foreign-tenant principal served on the exact request voids the control (no cherry-picked denial).
   const served = recorded.find(e => !isPeerDenialStatus(e.status))
   if (served !== undefined) return settle('recorded', served.actorPersona, served)
-  const denied = recorded.findLast(e => isControlFirstControlOf(e, input.probe)) ?? recorded[0]
+  // A stale or session-doubted refusal denies nobody: it is never cited, and never displaces a sound denial.
+  const sound = recorded.filter(e => !isSessionUnattested(e))
+  const denied = sound.findLast(e => isControlFirstControlOf(e, input.probe)) ?? sound[0]
   if (denied !== undefined) return settle('recorded', denied.actorPersona, denied)
   const peer = thirdTenantPeerOf(
     deps.personaMap,

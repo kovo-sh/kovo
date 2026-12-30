@@ -47,7 +47,29 @@ export interface FactBinaryCustody {
   readonly truncated: boolean
 }
 
-export interface RawFactExchangeInput {
+/**
+ * The broker's tags of a hop whose session proves nothing about access: `evidenceInvalid` (sent under a superseded
+ * credential generation) and `sessionDoubt` (a fork refused a persona nothing shows was signed in there). A refusal
+ * carrying either is session loss, never an access-control denial. Absent = no tag; a tag only ever vetoes credit.
+ */
+export interface SessionEvidenceTags {
+  readonly evidenceInvalid?: 'stale_generation'
+  readonly sessionDoubt?: true
+}
+/** The tags as any record may carry them (untyped JSON: every value but an absent one is a tag). */
+type RecordedSessionTags = { readonly [K in keyof SessionEvidenceTags]?: unknown }
+const isTagged = (v: unknown): boolean => v !== undefined && v !== null && v !== false
+
+/** The one projection of the session tags onto the next record of a hop (an absent tag adds no key). */
+export const sessionEvidenceTagsOf = (ex: RecordedSessionTags): SessionEvidenceTags => ({
+  ...(isTagged(ex.evidenceInvalid) ? { evidenceInvalid: 'stale_generation' } : {}),
+  ...(isTagged(ex.sessionDoubt) ? { sessionDoubt: true } : {}),
+})
+/** Whether the hop's session is unproven, so its refusal denies nobody. */
+export const isSessionUnattested = (ex: RecordedSessionTags): boolean =>
+  isTagged(ex.evidenceInvalid) || isTagged(ex.sessionDoubt)
+
+export interface RawFactExchangeInput extends SessionEvidenceTags {
   readonly exchangeId: FactExchangeId
   readonly seq: number
   readonly timestampMs?: number | null
@@ -189,7 +211,7 @@ export interface BuildEvidenceFactGraphInput {
 /** Raw prove-host stamp custody of one exchange (`FactExchange.hostOrderStamp`). */
 export type HostOrderStamp = 'stamped' | 'unstamped' | 'malformed'
 
-export interface FactExchange {
+export interface FactExchange extends SessionEvidenceTags {
   readonly exchangeId: FactExchangeId
   readonly seq: number
   readonly timestampMs: number | null

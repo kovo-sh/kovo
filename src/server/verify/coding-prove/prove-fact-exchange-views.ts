@@ -6,7 +6,11 @@
  */
 import type { HostArmIdentity } from '../../core/ports/arm-identity-port.ts'
 import type { WireAuthCustodyPlane } from '../../core/ports/kernel-host-ports.ts'
-import type { MintedCanaryInput, RawFactExchangeInput } from '../../kernel/fact-graph/types.ts'
+import {
+  sessionEvidenceTagsOf,
+  type MintedCanaryInput,
+  type RawFactExchangeInput,
+} from '../../kernel/fact-graph/types.ts'
 import { liveFactArmIdentityOf } from '../replay/kis-arm-identity.ts'
 import { kernelBodySourceOf, kernelOrderOf, kernelWireCoreOf } from './prove-exchange-views.ts'
 import type { HostOrderFields } from './prove-host-order.ts'
@@ -70,6 +74,8 @@ export function roundFactExchanges(
       wireAuthCustody: wireAuthCustodyPlane(factLog, fact, core.onCounter),
       armIdentity: recordedArmIdentityOf(fact),
       ...(ex.absentAnonControls ? { absentAnonControls: ex.absentAnonControls } : {}),
+      // A refusal the broker tagged as session loss must reach the kernel tagged: it denies nobody.
+      ...sessionEvidenceTagsOf(ex),
     }
   })
   const plumbed = out.filter(f => f.wireAuthCustody.kind === 'projected').length

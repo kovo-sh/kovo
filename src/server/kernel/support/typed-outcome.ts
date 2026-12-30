@@ -7,7 +7,7 @@
 import type { ProtocolTransport } from '../../protocol/operation-ir.ts'
 import type { AttestedExchangeRef } from '../../../shared/brands.ts'
 import type { EvidenceView, LiveSealSource } from '../evidence-view/types.ts'
-import type { FactExchange } from '../fact-graph/types.ts'
+import { isSessionUnattested, type FactExchange } from '../fact-graph/types.ts'
 import { sharesAttestedForgeryToken } from './forgery-plane-drift.ts'
 import { credentialHeaderEntries, nonCredHeadersMatch } from './request-credentials.ts'
 import { omitsRequestSlot, type RequestSlotCarrier, type SlotRequest } from './jwt-wire-carrier.ts'
@@ -343,6 +343,7 @@ export type DenialPremiseGap =
   | 'edge_challenge_not_authz'
   | 'login_wall_only'
   | 'gone'
+  | 'session_unattested'
   | 'unsealed'
 
 /** A sealed control outcome that credits a denial (an authorization denial or a non-gone not-found). */
@@ -623,6 +624,7 @@ function anonContrastGap(
  * the probe made, with nothing but the principal changed. Returns `no_premise` with the first failing check:
  *   - `unsealed`: either arm is foreign, cloned or the same exchange, or does not fold; or the `principal` bind is
  *     unobserved and no anonymous arm is attested beside a credentialed one (`anonContrastGap`);
+ *   - `session_unattested`: the broker tagged the control's hop as stale or its session as doubted, so it denied nobody;
  *   - `header_plane_drift`: bidirectional non-credential request-header parity fails (`nonCredHeadersMatch`: a control
  *     that drops or adds an anti-forgery, origin, mode or role-selector header);
  *   - `request_drift` (R3-05): sealed origin, object, operation, exact wire-order query pairs or raw request body differ;
@@ -653,6 +655,7 @@ export function assessBoundDenialControl(
   const c = foldSealedOutcome(p.view, control.ref)
   if (c.kind === 'unsealed' || foldSealedOutcome(p.view, probe.ref).kind === 'unsealed')
     return noPremise('unsealed')
+  if (isSessionUnattested(control.fact)) return noPremise('session_unattested')
   const plane = headerPlaneOf(probe, swap)
   if (plane === null || !nonCredHeadersMatch(control.fact, plane))
     return noPremise('header_plane_drift')

@@ -371,7 +371,7 @@ export type OracleExchange = TenancyCanaryExchange | IntraTenantRbacExchange
 // DJ-RCP S3: + the hop's sealed `jarLineage` (absent on legacy snapshots stays absent -> `legacy_absent`, never bridged).
 export type KisWindowStamps = Pick<
   TenancyCanaryExchange,
-  'factLogSeq' | 'evidenceInvalid' | 'attestedAuthHeaders' | 'absentAnonControls'
+  'factLogSeq' | 'evidenceInvalid' | 'sessionDoubt' | 'attestedAuthHeaders' | 'absentAnonControls'
 > & { readonly jarLineage?: JarLineage } & Partial<HostUniverseStamp> // P46: absent only at rest; hydrate states `unattested`
 /** The sealed fact of one kernel exchange view (every capture's one projection). */
 export function kisFactOf(ex: OracleExchange): KisFact {

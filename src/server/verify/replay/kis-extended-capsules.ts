@@ -19,6 +19,7 @@ import {
   type HeaderContractVerdict,
   type RefusedThenDoneInput,
 } from '../../kernel/index.ts'
+import { sessionEvidenceTagsOf } from '../../kernel/fact-graph/types.ts'
 import type { WireHeadersLike } from '../../kernel/wire-leaves.ts'
 import type { ArmIdentitySchema } from '../../core/ports/arm-identity-port.ts'
 import {
@@ -558,6 +559,7 @@ function rawLedgerFactOf(e: KisRawLedgerFact, schema: ArmIdentitySchema): KisFac
     // COUNCIL-ARM-IDENTITY W1 (systemic-7f3a7c1298): the arm's sealed identity rides its fact, version-gated.
     ...kisArmIdentityOf(e, schema),
     ...orderOf(e),
+    ...sessionEvidenceTagsOf(e),
   }
 }
 
