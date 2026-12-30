@@ -50,13 +50,14 @@ export const OOB_MINT_USAGE =
   "carrier: 'imds' substitutes to a live callback inside the run's internal cloud-metadata credentials URL " +
   '(<imds>/i/<sentinel>/<token>/latest/meta-data/iam/...), so a blind server-side fetch that echoes nothing back ' +
   "still proves the internal boundary; carrier: 'internal' substitutes to a live callback under a fresh internal " +
-  'service sentinel (<internal>/s/<sentinel>/<token>, any method / appended path; it serves a secret the probe ' +
-  'response may echo) for fetchers that POST / append their own path; https / internal_https are live / internal over ' +
+  'service sentinel (<internal>/s/<sentinel>/<token>, any method / appended path, serving a secret the probe ' +
+  'response must echo: a blind hit never confirms) for fetchers that POST / append their own path; ' +
+  'https / internal_https are live / internal over ' +
   "TLS (self-signed: only for fetchers that skip certificate checks); carrier: 'internal_tcp' substitutes to " +
   'tcp://<internal>:<port>/<sentinel>/<token>, a private raw-TCP port whose first line is a secret banner (a target ' +
-  'echoing it proves a readback; a connection that also sends the URL proves the blind internal boundary); ' +
+  'must echo it: a blind connection never confirms); ' +
   "carrier: 'redirect' substitutes to a live callback the broker answers with a 3xx into a host-held private " +
-  'sentinel (a webhook that follows it proves the internal redirect boundary; one that does not stays blind; a ' +
+  'sentinel (the probe response must echo the followed body: a blind followed redirect never confirms; a ' +
   "co-hosted broker also needs a refused direct twin: a carrier: 'internal' URL in the SAME slot / route, sent before the probe); " +
   'inert substitutes to a non-routable twin ' +
   'URL (https://<token>.invalid/, recorded inert at mint, it never calls back) — send it verbatim in ' +
@@ -259,7 +260,7 @@ export type RoundOobMint =
   | { readonly kind: 'minted'; readonly mint: ProveOobMint }
   | { readonly kind: 'unbacked'; readonly reason: string }
 
-/** Mint a real broker canary for a proof round. */
+/** Mint a real broker canary for a round (an explore round only observes its callbacks). */
 export function mintRoundOobCanary(
   port: ProveOobCustodyPort,
   carrier: ProveOobCarrier,

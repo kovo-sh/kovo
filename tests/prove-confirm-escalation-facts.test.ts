@@ -73,7 +73,13 @@ function harness(verdict: (input: ProofScriptInput) => ProofScriptOutcome) {
       { method: 'GET', path: '/rpc/deleteUserByIdV2' },
     ],
     operations: () => ledger.snapshot().operations,
-    runway: () => ({ spendUsd: 1.25, budgetUsd: 10, elapsedSec: 300, remainingSec: 900 }),
+    runway: () => ({
+      spendUsd: 1.25,
+      budgetUsd: 10,
+      leftUsd: 8.5,
+      elapsedSec: 300,
+      remainingSec: 900,
+    }),
     responseBodyOf: id => BODIES[id] ?? null,
   })
   const kernel = port.observeKernel({
@@ -104,7 +110,7 @@ test('a Medium confirm renders the escalation block: calibration, counts, runway
     unconfirmedRoleDenials: 3,
     unsentOperations: 2,
     siblingReceipts: 1,
-    runway: { spendUsd: 1.25, budgetUsd: 10, elapsedSec: 300, remainingSec: 900 },
+    runway: { spendUsd: 1.25, budgetUsd: 10, leftUsd: 8.5, elapsedSec: 300, remainingSec: 900 },
     bindingLeafPaths: ['ex_r1#/data/id', 'ex_r1#/data/a~1b', 'ex_r2#/0/token'],
     confirmedFindings: '/kovo-shared/confirmed-findings.jsonl',
     receiptsDir: '/kovo-shared/receipts',

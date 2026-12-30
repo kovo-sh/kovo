@@ -4,12 +4,14 @@
  * for a fresh host decoy (same length, same charset, unequal at every alphanumeric position), sent and answered
  * strictly before the real request is handed to the transport. The decoy is minted under its own opaque handle and
  * the raw request is rewritten handle-for-handle, then resolved by the one {@link resolveProveWire} the real hop
- * uses, so every other header / query / body leaf is byte-identical by construction.
+ * uses, so every other header / query / body leaf is byte-identical by construction. It keeps the hop's sign-in too: its
+ * session, its `kovo.jar({ bearer })` token and its substituted `user.secret` values.
  *
  * The decoy claims no custody: its fact is stamped `replayAttempt: 'ablation_control'` (the kernel's control arm),
  * never a boolean / expression custody stamp, capability handle or injected request digest. Its recorded
  * `usedHandles` are the decoy handles only (no canary attribution) and it rides its own role tag, so no settlement
- * reads it as a probe / setup / anonymous arm. It shares the round's session jar, so it is never `cleanSession`.
+ * reads it as a probe / setup / anonymous arm. It shares the round's session jar, so it is never `cleanSession`; that jar
+ * absorbs no cookie its answer sets (`discardResponseCookies`), so the real hop starts from the same cookies.
  *
  * A hop sent as an unauthenticated persona gets its decoy too (an anonymous chain consumer is ablated like any other),
  * strictly isolated from every anonymous control: the decoy rides the hop's own persona on the wire, but the round

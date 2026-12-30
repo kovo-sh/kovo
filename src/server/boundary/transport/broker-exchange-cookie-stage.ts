@@ -88,6 +88,18 @@ export function setCookieLinesOf(response: Pick<RawHttpResponse, 'headers'>): re
   return raw === undefined ? [] : Array.isArray(raw) ? raw : [raw]
 }
 
+/** The cookie values of a response no jar absorbs, for this exchange's own redaction (a jar would have registered them). */
+export function discardedCookieSecrets(
+  response: Pick<RawHttpResponse, 'headers'>,
+  url: URL,
+): readonly NamedSecret[] {
+  return parseSetCookieHeaderEntries(response.headers, url).flatMap(({ action, entry }) =>
+    action === 'delete' || entry.cookie.value.length < 4
+      ? []
+      : [{ placeholder: `[redacted:discarded:${entry.cookie.name}]`, value: entry.cookie.value }],
+  )
+}
+
 /**
  * Remember a slot the server cleared, so a page open on this jar drops it too. Bounded like the jar's own cookies: past
  * the ceiling the oldest slot is forgotten (an open page then keeps observing that one stale cookie) and reported.

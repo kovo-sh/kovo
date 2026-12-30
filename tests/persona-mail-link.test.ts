@@ -183,6 +183,64 @@ describe('the write gate and a mailed link', () => {
   })
 })
 
+describe('the write gate and the button behind a mailed link', () => {
+  const APP = 'https://app-a.example'
+  const TOKEN = 'a1b2c3d4e5f60718293a4b5c6d7e8f90'
+  let hops = 0
+  const ask = (path: string, method: string, target: 'page_navigation' | 'subresource') =>
+    readSignInRequest({
+      ...{ id: `press-${++hops}`, method, url: new URL(path, APP), destination: 'exact', target },
+      ...{ headers: asRawCallerHeaders({}), body: { kind: 'none' } },
+      declaredHeaders: { operator: asRawCallerHeaders({}), lab: [] },
+    })
+  const answered = { kind: 'answered', status: 200, redirect: null } as const
+  const answer = { ...answered, delivery: { kind: 'not_inspected' } } as const
+
+  /** A gate whose link was opened, in the step of the press; `pressed` first when the host did. */
+  async function inPress(run: (gate: SignInCustodyGate, press: () => void) => Promise<void>) {
+    const gate = new SignInCustodyGate({ allowLocalLab: true })
+    const url = `${APP}/verify?token=${TOKEN}`
+    await gate.withSubmit({ kind: 'mailed_link', url }, 5, async ({ press }) => {
+      press()
+      const opened = await ask(url, 'GET', 'page_navigation')
+      await gate.onBeforeRequest(opened)
+      gate.onBeforeResponse(opened, answer)
+    })
+    await gate.withSubmit({ kind: 'mailed_link_button', tokens: [TOKEN] }, 5, step =>
+      run(gate, step.press),
+    )
+  }
+
+  test('nothing is written before the press, not even with the token', async () => {
+    await inPress(async gate => {
+      for (const target of ['page_navigation', 'subresource'] as const) {
+        const write = await ask(`/confirm?token=${TOKEN}`, 'POST', target)
+        assert.equal((await gate.onBeforeRequest(write)).kind, 'refuse', target)
+      }
+    })
+  })
+
+  for (const [what, path, method, target] of [
+    ['the form it sends', '/confirm', 'POST', 'page_navigation'],
+    ['the page it goes to', '/confirm', 'GET', 'page_navigation'],
+    ['a write with the token', `/confirm?token=${TOKEN}`, 'POST', 'subresource'],
+    ['a read with the token', `/confirm?token=${TOKEN}`, 'GET', 'subresource'],
+  ] as const)
+    test(`the answer to ${what} ends the step, and nothing is written after it`, async () => {
+      await inPress(async (gate, press) => {
+        press()
+        const sent = await ask(path, method, target)
+        assert.equal((await gate.onBeforeRequest(sent)).kind, 'continue')
+        gate.onBeforeResponse(sent, answer)
+        for (const [again, by] of [
+          [`/confirm?token=${TOKEN}`, 'subresource'],
+          ['/logout', 'page_navigation'],
+        ] as const)
+          assert.equal((await gate.onBeforeRequest(await ask(again, 'POST', by))).kind, 'refuse')
+      })
+    })
+})
+
 test('the catcher gives the messages after an id, with the text of an HTML one line per element', async () => {
   const [dataDir, projectId] = [mkdtempSync(join(DATA, 'lab-')), 'project-a']
   const folder = join(dataDir, 'lab-ext', 'lab-a')

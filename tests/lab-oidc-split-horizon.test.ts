@@ -24,6 +24,7 @@ import { LabExtResolverMap } from '../src/server/runtime/lab/lab-ext-resolver.ts
 import { LabExternalServicesHost } from '../src/server/runtime/lab/lab-external-host.ts'
 import type { LabExternalEndpoints } from '../src/server/runtime/lab/lab-external-host.ts'
 import { testRunSensorJournal } from './helpers/lab-run-sensor-journal.ts'
+import { noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 
 const ISSUER = 'http://mock-idp:8080'
 const EXT_ORIGIN = 'http://kovo-ext:8081'
@@ -246,7 +247,11 @@ describe('LabRunner -> LiveRunSession -> bindLiveSeamCrossSiteOrigin resolver wi
   test('a bound run map reaches the cross-site opener; stop closes the ext host with no leaked listener', async () => {
     const handlesBefore = serverHandles()
     const { runDir, runHost, runEndpoints } = await startRunHost()
-    const runner = new LabRunner({ docker: async () => '', stateDir: join(runDir, 'state') })
+    const runner = new LabRunner({
+      listSqliteFiles: noSqliteSearch,
+      docker: async () => '',
+      stateDir: join(runDir, 'state'),
+    })
     try {
       let closes = 0
       const bound = await runner.bindExternalServices(
@@ -335,7 +340,11 @@ describe('LabRunner -> LiveRunSession -> bindLiveSeamCrossSiteOrigin resolver wi
   test('a refused canonical origin closes the handed-in host and binds nothing', async () => {
     const handlesBefore = serverHandles()
     const { runDir, runHost, runEndpoints } = await startRunHost()
-    const runner = new LabRunner({ docker: async () => '', stateDir: join(runDir, 'state') })
+    const runner = new LabRunner({
+      listSqliteFiles: noSqliteSearch,
+      docker: async () => '',
+      stateDir: join(runDir, 'state'),
+    })
     try {
       await assert.rejects(
         runner.bindExternalServices(

@@ -19,7 +19,7 @@ import { thinWireEffectOf } from '../../src/server/verify/policy-corroboration/t
 import { printedRows, runFakeSqlite3Cli } from './fake-sqlite3-cli.ts'
 import { FORK_IDLE, FRESH_FORK_POD } from './fork-db-ports.ts'
 import { forkableAtS0 } from './forkable-at-s0.ts'
-import { HERMETIC_READS } from './hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './hermetic-db-reads.ts'
 import { WIRE_ONLY } from './review-offer.ts'
 import {
   loopbackKisCapture,
@@ -199,6 +199,7 @@ export async function prove(
           assertSandboxRuleArgv(argv, 'lab')
           return runFakeSqlite3Cli(argv, dir, (db, sql) => printedRows(db, sql))
         },
+        listSqliteFiles: noSqliteSearch,
         readSession: HERMETIC_READS,
       },
       connections: async () => ({

@@ -15,7 +15,14 @@ import {
   type ObservedAuthCustodyFacts,
 } from '../src/server/core/http/auth-custody-facts.ts'
 import { createKernel } from '../src/server/kernel/index.ts'
+import { newRoundChoreographyState } from '../src/server/verify/coding-prove/choreography/round-choreography-state.ts'
+import { newProveRoundBindings } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
+import { createProveHostKernel } from '../src/server/verify/coding-prove/prove-host-ports.ts'
+import { newRoundOrderClock } from '../src/server/verify/coding-prove/prove-host-order.ts'
+import { settleIdentityBindingCall } from '../src/server/verify/coding-prove/prove-identity-binding-settlement.ts'
+import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { createHostFactLog } from '../src/server/verify/coding-prove/support/host-tenancy-helpers.ts'
+import { testProveHostCore } from './helpers/prove-host-test-ports.ts'
 
 const fixture = (name: string): GoldenFixture =>
   JSON.parse(readFileSync(join(FIXTURES_DIR, `${name}.json`), 'utf8')) as GoldenFixture
@@ -130,4 +137,141 @@ test('only operator-attested principals, configured JSON login targets and minte
   assert.deepEqual(facts.authLifecycleNamespaces, ['cookie:sid', 'header:authorization'])
   assert.deepEqual([facts.idpOrigins, facts.publicRoutes], [[], []])
   assert.ok(Object.isFrozen(facts))
+})
+
+const b64url = (v: unknown) => Buffer.from(JSON.stringify(v), 'utf8').toString('base64url')
+const jwt = (sub: string) => `${b64url({ alg: 'HS256' })}.${b64url({ sub })}.c2lnLXNoYXBl`
+const VICTIM_ID = 'user-victim-71'
+const TOKENS: Readonly<Record<string, string>> = {
+  victim: 'Bearer vic-key-2b8d4e6f1a9c',
+  caller: 'Bearer cal-tok-7f3e9a2c4b1d',
+}
+
+/** Static victim personas, each attesting {@link VICTIM_ID} through another vault credential and no login email. */
+const STATIC_VICTIMS: Readonly<Record<string, ResolvedPersona>> = {
+  'JWT sub': persona({ secret: jwt(VICTIM_ID) }),
+  'Basic user-id': persona({
+    authKind: 'header',
+    headerName: 'Authorization',
+    secret: `Basic ${Buffer.from(`${VICTIM_ID}:pw-synthetic`, 'utf8').toString('base64')}`,
+  }),
+  'declared principal': persona({
+    secret: 'opaque-key-5f20d9e1',
+    principalIdentifier: VICTIM_ID,
+  }),
+}
+
+/**
+ * Settle an account-binding round on the real kernel: after the victim's canary write, the caller's binding step makes
+ * its own `/me` return the victim's record, identified there by `self`.
+ */
+function settleBinding(victim: ResolvedPersona, self: Readonly<Record<string, string>>) {
+  const canary = 'kovo_ct3_5d2e8b1f7a3c9e60'
+  const handle = '__KOVO_MINT_ct3__'
+  const key = Object.keys(self)[0]!
+  const bound = { ...self, bio: canary }
+  const hops = [
+    { persona: 'victim', method: 'PATCH', path: '/me', body: { bio: canary }, reply: bound },
+    {
+      persona: 'caller',
+      method: 'GET',
+      path: '/me',
+      reply: { [key]: 'caller-own-identity', bio: 'hi' },
+      role: 'baseline',
+    },
+    {
+      persona: 'caller',
+      method: 'POST',
+      path: '/v2/ops',
+      body: { ref: 'or_77c1a9e2' },
+      reply: { ok: true },
+      role: 'probe',
+    },
+    { persona: 'caller', method: 'GET', path: '/me', reply: bound, role: 'afterRead' },
+  ]
+  const exchanges = hops.map((h, i) => ({
+    exchangeId: `ct3-ex-${i + 1}`,
+    seq: i + 1,
+    origin: 'http://127.0.0.1:4255',
+    method: h.method,
+    path: h.path,
+    pathAndQuery: h.path,
+    query: {},
+    requestHeaders: { authorization: TOKENS[h.persona]! },
+    requestBody: h.body ? JSON.stringify(h.body) : '',
+    requestJson: h.body ?? null,
+    status: 200,
+    responseHeaders: { 'content-type': 'application/json' },
+    responseBody: JSON.stringify(h.reply),
+    responseJson: h.reply,
+    actorPersona: h.persona,
+    actorTenant: h.persona,
+    actorRole: 'member',
+    credentialFingerprint: `fp-${h.persona}`,
+    ...(h.role ? { roleTag: h.role } : {}),
+    usedHandles: i === 0 ? [handle] : [],
+  }))
+  const counters: string[] = []
+  const core = testProveHostCore({
+    runId: 'run-ct3',
+    targetOrigin: 'http://127.0.0.1:4255',
+    kernel: createProveHostKernel(),
+    evidence: {
+      kind: 'recorded',
+      factLog: createHostFactLog({
+        authCustodyFacts: deriveVaultAuthCustodyFacts(new Map([['victim', victim]])),
+      }),
+      recordedIds: new Set<string>(),
+    },
+    onCounter: (name: string) => counters.push(name),
+  })
+  const state = {
+    choreography: newRoundChoreographyState(),
+    hostClock: newRoundOrderClock(),
+    round: 1,
+    exchanges,
+    canaries: [{ handle, kind: 'victimCanary', plaintext: canary }],
+    bindings: newProveRoundBindings({}),
+    seq: 100,
+  } as unknown as RoundState
+  const result = settleIdentityBindingCall(core, state, { oracle: 'identity_binding', script: '' })
+  return { result, counters }
+}
+const UNMATCHED = 'coding_prove.identity_binding.flow_identity_unattested'
+
+for (const [name, victim] of Object.entries(STATIC_VICTIMS)) {
+  test(`TP twin: a static persona's ${name} is attested and settles the flow that carries it`, () => {
+    const facts = deriveVaultAuthCustodyFacts(new Map([['victim', victim]]))
+    assert.deepEqual(facts.attestedPrincipalValues, [attestPrincipalValue(VICTIM_ID)])
+    const { result, counters } = settleBinding(victim, { id: VICTIM_ID })
+    assert.equal(result.confirmed, true, JSON.stringify(result))
+    assert.ok(!counters.includes(UNMATCHED))
+  })
+
+  test(`clean twin: an attested ${name} never vouches for another identity the flow carries`, () => {
+    const others: readonly Readonly<Record<string, string>>[] = [
+      { email: 'unattested@org-b.test' },
+      { id: `${VICTIM_ID}0` },
+    ]
+    for (const self of others) {
+      const { result, counters } = settleBinding(victim, self)
+      assert.equal(result.confirmed, false, JSON.stringify(self))
+      assert.equal(result.reasonCode, 'binding_not_identity_flow', JSON.stringify(result))
+      assert.ok(counters.includes(UNMATCHED), JSON.stringify(counters))
+    }
+  })
+}
+
+test('a persona that attests one identity twice contributes one digest; an opaque credential none', () => {
+  const both = persona({
+    loginConfig: { adapter: 'json', email: 'owner@org-a.test' },
+    secret: jwt('owner@org-a.test'),
+  })
+  const facts = deriveVaultAuthCustodyFacts(
+    new Map([
+      ['both', both],
+      ['opaque', persona({ secret: 'opaque-key-5f20d9e1' })],
+    ]),
+  )
+  assert.deepEqual(facts.attestedPrincipalValues, [attestPrincipalValue('owner@org-a.test')])
 })

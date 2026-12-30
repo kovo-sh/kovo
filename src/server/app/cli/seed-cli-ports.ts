@@ -39,6 +39,7 @@ import { isTextOnlySettle, readAssistantOutput } from '../../engine/live-transcr
 import type { V9LiveMetrics } from '../../engine/live-bootstrap.ts'
 import { createV9TurnDriver } from '../../engine/live-turn-driver.ts'
 import type { InvestigatorAction } from '../../engine/tools/index.ts'
+import type { DbPlantExecutor } from '../../runtime/lab/db-plant.ts'
 import {
   composeLabDbPlantPort,
   type LabDbPlantStartupPort,
@@ -90,6 +91,7 @@ export interface SeedDockerCli {
    * discarded: exec output may carry seeded secrets).
    */
   status(args: readonly string[], signal: AbortSignal): Promise<number>
+  readonly listSqliteFiles: DbPlantExecutor['listSqliteFiles']
 }
 
 /** The `LabRunner` surface the seed lab port needs: fresh boots and the shared container supervisor. */
@@ -173,8 +175,10 @@ async function runHostTool(
  */
 export function createSeedDockerCli(
   output: (args: string[], signal?: AbortSignal) => Promise<string>,
+  listSqliteFiles: DbPlantExecutor['listSqliteFiles'],
 ): SeedDockerCli {
   return {
+    listSqliteFiles,
     output: (args, signal) => output([...args], signal),
     status: async (args, signal) => {
       assertSandboxRuleArgv(args, 'lab')
@@ -502,6 +506,7 @@ export function createSeedLabPort(input: {
         dbPlant: composeLabDbPlantPort(
           {
             run: (argv, s) => docker.output([...argv], s),
+            listSqliteFiles: docker.listSqliteFiles,
             readSession: { kind: 'startup_one_shot' },
           },
           boot.composeProject,

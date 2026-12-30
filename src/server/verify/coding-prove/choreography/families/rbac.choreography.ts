@@ -27,11 +27,7 @@
 import { EFFECT_POLICY_OPEN } from '../../../../core/ports/reject-reason-codes.ts'
 import { settleOnAuthzCore } from '../../projector/authz-core-lane.ts'
 import { reconfirmRefusal } from '../refusal-reconfirm.ts'
-import {
-  declaredPersonaRole,
-  isDenialWitness,
-  rankRole,
-} from '../../../../core/auth/persona-rank.ts'
+import { isDenialWitness } from '../../../../core/auth/persona-rank.ts'
 import type {
   ProofScriptInput,
   RbacPremiseQuery,
@@ -61,13 +57,13 @@ import { quiesceWindowReject, type ProveQuiesceWindow } from '../../prove-prior-
 import { ambiguousProbeTagRejection, probeSlotOf } from '../../prove-probe-tag.ts'
 import { roundQuiesceWindowOf } from '../../prove-quiet-window.ts'
 import {
-  MISSING_ROLE_PREMISE_CODE,
   probeServedFactOf,
+  RBAC_PROBE_NOT_SERVED_CODE,
   rbacRejectHintHead,
   writeDenialFactsNote,
   writeDenialFactsOf,
 } from '../../prove-rbac-hints.ts'
-import { observedServedNote, superiorReadbackRecipe } from '../../prove-rbac-next-witness.ts'
+import { observedServedNote, rbacReadbackAdvice } from '../../prove-rbac-next-witness.ts'
 import { recordIntentReviewCell, type IntentReviewOutcome } from '../../prove-rbac-intent-sink.ts'
 import {
   ledgerWitnessesOf,
@@ -123,7 +119,7 @@ export const choreography: JudgedChoreography = {
     const pass = openJudgeBuffer(core)
     const standing = await settleTenantWideRbac(pass, core, state, input)
     const priorRun = () => priorRunGrantsOf(core, state.exchanges).priorRunGrants
-    const recipe = () => readbackRecipeOf(rbacRunScopedDeps(core, state.fork), state.exchanges)
+    const recipe = () => rbacReadbackAdvice(rbacRunScopedDeps(core, state.fork), state.exchanges)
     return settleOnAuthzCore(buffer, core, state, 'wire_rbac', pass, standing, priorRun, recipe)
   },
 }
@@ -165,7 +161,7 @@ export interface ProveRbacSettlementResult {
   readonly reasonCode: string
   readonly hint?: string | undefined
   /**
-   * Typed facts carried as the rejection witness: the premise gap a `missing_role_restriction_premise` hint renders
+   * Typed facts carried as the rejection witness: the facts an open-policy or unserved-probe hint renders
    * (with its advisory peer / cross-tenant pivots).
    */
   readonly facts?: RoundRejectFacts | undefined
@@ -217,7 +213,7 @@ export interface PeerWritePivot extends RolePremisePeerPivot {
 }
 
 /**
- * Peer pivot of a `missing_role_restriction_premise` gap: the same-tenant personas paired against the probe at the
+ * Peer pivot of an open role policy: the same-tenant personas paired against the probe at the
  * kernel's own equal non-elevated peer tier (`assessPeerTier`). Read vs write comes from the shared protocol decoder's
  * decoded operation (`isReadOperation`: a POST-carried GraphQL query / RPC read is a read), never the raw HTTP verb.
  * `null` when no peer qualifies.
@@ -289,29 +285,6 @@ async function smallDomainK6Verdict(
       receipt: { oracle: 'intra_tenant_rbac', causalFamily: result.family, exchangeIds },
     }
   }
-}
-
-/**
- * {@link superiorReadbackRecipe} of the round's one tagged probe. The reader only words a hint, so a declared role above
- * the prober's names one too: a write nobody was refused leaves no denial for the settlement's own order to read.
- */
-function readbackRecipeOf(
-  deps: RbacPremiseQueryDeps,
-  exchanges: readonly RecordedProveExchange[],
-): string | null {
-  const slot = probeSlotOf(exchanges)
-  if (slot.kind !== 'one' || slot.probe.actorTenant === null) return null
-  const { probe } = slot
-  const order = settlementPersonaOrder(deps)
-  const rankOf = (p: TypedPersonaPrivilege): number => rankRole(declaredPersonaRole(p))
-  const own = rankOf(deps.personaInfoOf(probe.actorPersona))
-  const superiors = deps.personas.filter(
-    p =>
-      p.tenant === probe.actorTenant &&
-      ((own >= 0 && rankOf(p) > own) ||
-        order.outranks(p.id, probe.actorPersona, probe.actorTenant)),
-  )
-  return superiorReadbackRecipe(probe, exchanges, superiors)
 }
 
 /**
@@ -452,12 +425,12 @@ export async function settleProveIntraTenantRbac(
       crossTenantPivot,
       wireEffectSealed: false,
     }
-    const code = isAllowed ? EFFECT_POLICY_OPEN : MISSING_ROLE_PREMISE_CODE
+    const code = isAllowed ? EFFECT_POLICY_OPEN : RBAC_PROBE_NOT_SERVED_CODE
     const why = isAllowed
       ? gap.denialWitnessCount === 0
         ? 'the target served the lower-role probe and never refused it'
         : 'the target served the lower-role probe; the host also recorded role denials on this origin and tenant'
-      : 'no role restriction was observed'
+      : 'the target did not serve the lower-role probe, so this round shows no allow to judge'
     const hint =
       rbacRejectHintHead(why, gap, probe, template, served) +
       (isAllowed ? writeDenialFactsNote(gap) : '') +

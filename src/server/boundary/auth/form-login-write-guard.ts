@@ -9,8 +9,8 @@
  *   pass, without a count. That ends for good when the host types its first value or starts its first step, or when the
  *   page writes or goes to an identity provider, whichever is first: between two steps the page may be signed in by a login
  *   nobody recognised, so there only reads pass. A credential header or a value a provider gave is refused before that too.
- * - Only what the app's own scripts send is anonymous, in the page or in a frame of the app's, never a navigation: a form that submits itself before the host pressed
- *   anything (a hidden sign-out or consent form) would take the browser off the page it is to sign in on.
+ * - Only what the app's own scripts send is anonymous, in the page or in a frame of the app's, never a navigation: a form that
+ *   submits itself before the host pressed anything (a hidden sign-out or consent form) would take the browser off its page.
  * - Why the page may not write whenever it likes: a run signs in while its target is sealed, and a long-polling fallback or
  *   an API call of a signed-in page would act for the persona there. A browser that was not seen to be empty, as one that
  *   may still hold a session, is therefore never `anonymous`: before its first step only reads pass.
@@ -22,12 +22,15 @@
  *   answer ends the step before the page gets it, unless it is an error or leads to an identity provider.
  * - Opening the link the app mailed the account is the host's own navigation and commits the sign-in like a pressed form
  *   does, although it is a read: that exact URL, once. Its step lets no write leave.
+ * - The page of a mailed link may sign in only when its one button is pressed. That press is a step of its own: what commits is
+ *   the navigation it starts, or a request with the token of the link. Until the press that page only reads.
  * - Any other write may be a sign-in the gate cannot recognise, so a step lets ONE of them leave. It is refused as well
  *   when an earlier step's answer gave a value it carries, in a header, a cookie, its URL or its body. A commit is never
  *   refused for such a value in its URL or body, nor for the write before it: a nonce fetched first is part of a login.
  * - A header made for a credential signs a write on sight. The exceptions are exact values the host knows beforehand: the
  *   app's own (`loginConfig.headers`), the public client headers Kovo minted for the lab's gateway, on that origin alone
- *   (`domain/lab-gateway.ts`), and the typed account as RFC 7617 `Basic`. `readSignInRequest` leaves the first two out.
+ *   (`domain/lab-gateway.ts`), and the typed account as RFC 7617 `Basic`. `readSignInRequest` leaves the first two out. One
+ *   more is learned: the token of the lab's Firebase service, on the one hand-off below.
  * - A page may stand still at a refused write although the identity provider has accepted the secret: a provider's library
  *   that tells the app before it stores the session. That write stays refused. The gate only remembers that the provider
  *   answered the secret without an HTTP error, that a write was refused since, and which values came with that answer or
@@ -38,11 +41,13 @@
  *   password outside the app. `lab-firebase-service.ts` names its calls and judges what stands where in them; here is when:
  *   - The sign-in by password leaves in a step in which the host typed that password, sent by a script of the app's pages: it is
  *     what the step is for. No form, redirect or frame of another site sends one: a library never does.
- *   - The two reads (the signed-in account, the project) pass in every phase, though one is a POST: they change nothing, and a
- *     library asks both when its page opens. Every other call is refused, before the sign-in too.
+ *   - The reads (the signed-in account, the project) pass in every phase, though one is a POST: they change nothing, and a
+ *     library asks both when its page opens. A renewal of the session is a read too: it needs a token the service gave this
+ *     browser, changes nothing in the account or the app, and gives only a newer token of the same account, which is known
+ *     here before the page has it. Every other call is refused, before the sign-in too.
  *   - From the moment the password left, the page writes nothing, unless the service answers with an error. One hand-off leaves,
- *     because apps swap the token for a cookie of their own: it carries a token the service gave (`sign-in-account-service.ts`).
- *     It is a commit like the hand-off after an identity provider, and like that one it may be tried again after an error.
+ *     because apps swap the token for a cookie of their own, or make the person then: it carries a token the service gave
+ *     (`sign-in-account-service.ts`), the first or a renewed one, in its `Authorization`, query or body. It is a commit like the hand-off after an identity provider, tried again after an error too.
  *
  * What still passes:
  * 1. After a login the gate cannot recognise (SRP, a client-side hash) in one step, which upgrades a cookie or a token the
@@ -50,7 +55,7 @@
  * 2. After an identity provider that gave nothing the gate saw, the first write to the app is taken for the hand-off,
  *    whatever it is: one write per visit to the provider.
  */
-import { isReplaySafeReadMethod, canonicalMethod } from '../../core/http/method-semantics.ts'
+import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { firebaseCallOf, refusedFirebaseCall } from '../egress/lab-firebase-service.ts'
 import { carriedForms } from './issued-session-headers.ts'
@@ -61,6 +66,7 @@ import {
   fragmentValues,
   headerCarriedValues,
   isTypedBasic,
+  repeatsWrite,
   type SignInDestination,
   type SignInRequest,
 } from './sign-in-write-surface.ts'
@@ -74,6 +80,8 @@ export type SignInStepIntent =
   | { readonly kind: 'mfa'; readonly typed: string }
   /** Open the link the app mailed the account: nothing is typed. */
   | { readonly kind: 'mailed_link'; readonly url: string }
+  /** Press the one button of the page that link opened. `tokens`: the parts of the link that are one. */
+  | { readonly kind: 'mailed_link_button'; readonly tokens: readonly string[] }
 
 /** What an answer gave the page; the gate is told only what {@link SignInCustodyGate.inspects} asked for. */
 export type SignInDelivery =
@@ -151,6 +159,8 @@ type RequestRole =
   | { readonly kind: 'identity_provider'; readonly spends: boolean }
   /** The sign-in at the app's own service: the step waits for its answer as for one of the app. */
   | { readonly kind: 'account_service' }
+  /** A read of that service whose answer holds tokens: nothing waits for it. */
+  | { readonly kind: 'renewal' }
 
 interface Dispatched {
   readonly step: HostStep | null
@@ -205,18 +215,18 @@ export interface SignInStepHandle {
   press(): void
 }
 
-/** Whether a redirect of `method` by `status` repeats the method (Fetch §4.4, step 12). */
-function repeatsWrite(method: string, status: number): boolean {
-  if (status === 307 || status === 308) return true
-  return (status === 301 || status === 302) && canonicalMethod(method) !== 'POST'
-}
+const toApp = ({ role }: Dispatched): boolean =>
+  role.kind !== 'identity_provider' && role.kind !== 'renewal'
 
-const toApp = ({ role }: Dispatched): boolean => role.kind !== 'identity_provider'
-
-/** Whether `request` is the host opening the mailed link of `step`: the page going to exactly that URL, for the first time. */
-function opensMailedLink(request: SignInRequest, { intent, press }: HostStep): boolean {
-  if (intent.kind !== 'mailed_link' || press !== 'pressed') return false
+/**
+ * Whether `request` is the host opening the mailed link of `step`, the page going to exactly that URL for the first time, or
+ * where the page goes first once the host pressed the button behind it.
+ */
+function followsMailedLink(request: SignInRequest, { intent, press }: HostStep): boolean {
+  if (press !== 'pressed') return false
   if (request.target !== 'page_navigation' || request.method !== 'GET') return false
+  if (intent.kind === 'mailed_link_button') return true
+  if (intent.kind !== 'mailed_link') return false
   const [asked, mailed] = [new URL(request.url), new URL(intent.url)]
   asked.hash = mailed.hash = ''
   return asked.href === mailed.href
@@ -235,6 +245,8 @@ export class SignInCustodyGate {
   /** The sign-in's page is on an origin that is not the app's. */
   #away = false
   #wrote = false
+  /** How often what the host typed in the step under way has left. */
+  #typedSent = 0
   /** Values the browser had sent before anything gave them: no answer issued those. */
   readonly #sent = new Set<string>()
   /** What the app's own sign-in service in the lab gave the page. */
@@ -262,12 +274,8 @@ export class SignInCustodyGate {
   ): Promise<T> {
     this.#assertSigningIn()
     const step: HostStep = {
-      ...{
-        kind: 'submitting',
-        intent,
-        over: new AbortController(),
-        stopped: new AbortController(),
-      },
+      ...{ kind: 'submitting', intent },
+      ...{ over: new AbortController(), stopped: new AbortController() },
       ...{ latch: { kind: 'open' }, press: 'awaited', wroteSincePress: false },
       ...{ wrote: false, wroteUncommitted: false, spent: false, closing: false },
     }
@@ -413,8 +421,7 @@ export class SignInCustodyGate {
   #dispatch(request: SignInRequest, step: HostStep | null, role: RequestRole): SignInRequestRuling {
     const opaque = request.body === 'opaque_stream'
     this.#dispatched.set(request.id, { step, role, opaque, answered: false })
-    for (const value of [...headerCarriedValues(request), ...request.carried]) this.#sent.add(value)
-    return CONTINUE
+    return this.#pass(request)
   }
 
   /** Whether any write was let go, whoever's it was: it may have changed something. */
@@ -422,11 +429,20 @@ export class SignInCustodyGate {
     return this.#wrote
   }
 
+  /** Whether what the host typed leaves again after this call: a page that sends it got past everything refused before. */
+  typedLeavesLater(): () => boolean {
+    const before = this.#typedSent
+    return () => this.#typedSent > before
+  }
+
   /** Whether `request` may leave now; a held one is answered once it may, or never may. */
   async onBeforeRequest(request: SignInRequest): Promise<SignInRequestRuling> {
     const read = isReplaySafeReadMethod(request.method)
     const ruling = await this.#rule(request, read)
-    if (!read && ruling.kind === 'continue') this.#wrote = true
+    if (ruling.kind === 'refuse') return ruling
+    if (!read) this.#wrote = true
+    const step = this.#phase
+    if (step.kind === 'submitting' && this.#carriesTyped(request, step)) this.#typedSent += 1
     return ruling
   }
 
@@ -476,6 +492,7 @@ export class SignInCustodyGate {
     if (call === null) return refuse(refusedFirebaseCall(request.url))
     if (request.target !== 'subresource')
       return refuse("no script of the app's own pages asked for it")
+    if (call === 'renewal') return this.#dispatch(request, null, { kind: 'renewal' })
     if (call !== 'password_sign_in') return this.#pass(request)
     if (step === null || step.closing) return refuse(step === null ? NO_STEP : STEP_OVER)
     if (step.intent.kind !== 'secret' || !this.#carriesTyped(request, step))
@@ -518,7 +535,7 @@ export class SignInCustodyGate {
 
   /**
    * A read passes in every phase. One that carries the typed secret signs in like a write, and so does the host opening
-   * the mailed link; an account name does not.
+   * the mailed link or pressing the button behind it; an account name does not.
    */
   async #read(request: SignInRequest): Promise<SignInRequestRuling> {
     for (let held = false; ; held = true) {
@@ -526,7 +543,7 @@ export class SignInCustodyGate {
       if (held && (step.kind !== 'submitting' || step.closing)) return this.#refuse(STILL_WAITING)
       if (step.kind !== 'submitting' || step.intent.kind === 'identifier')
         return this.#pass(request)
-      const opens = opensMailedLink(request, step)
+      const opens = followsMailedLink(request, step)
       if (!opens && !this.#carriesTyped(request, step)) return this.#pass(request)
       if (this.#underWay().length === 0) {
         if (opens) {
@@ -556,6 +573,9 @@ export class SignInCustodyGate {
   #carriesTyped(request: SignInRequest, step: HostStep): boolean {
     const { intent } = step
     if (intent.kind === 'handoff' || intent.kind === 'mailed_link' || step.spent) return false
+    // Nothing is typed there: what the button hands over is the link's own token.
+    if (intent.kind === 'mailed_link_button')
+      return step.press !== 'awaited' && intent.tokens.some(token => request.carried.has(token))
     return (
       request.carried.has(intent.typed) ||
       request.headers.some(
@@ -646,9 +666,12 @@ export class SignInCustodyGate {
     // The link signs in, and no write of the page it is opened from does.
     if (step.intent.kind === 'mailed_link')
       return this.#refuse(null, 'only the mailed link signs this account in')
+    const behindLink = step.intent.kind === 'mailed_link_button'
+    if (behindLink && step.press === 'awaited')
+      return this.#refuse(null, 'Kovo had not pressed the button of the page yet')
     const typed = this.#carriesTyped(request, step)
     const signed = credentialHeaderLines(request).find(
-      ([, value]) => !(typed && signsWithTyped(value, step.intent)),
+      line => !(typed && signsWithTyped(line[1], step.intent)) && !this.#accountService.signs(line),
     )
     if (signed) return this.#refuse(signedWith(signed[0]))
     if (this.#accountService.asked)
@@ -672,7 +695,8 @@ export class SignInCustodyGate {
       // Nobody saw what the provider gave, so this may be it.
       if (this.#fromIdp.size === 0) return { kind: 'commit', by: 'idp_handoff' }
     }
-    if (step.intent.kind === 'mfa' || this.#epoch === 'secret_committed')
+    // The answer to the link itself was no sign-in when its page has a button for that.
+    if (step.intent.kind === 'mfa' || (this.#epoch === 'secret_committed' && !behindLink))
       return this.#refuse('Kovo had already typed a secret, and it did not carry the next one')
     if ([...request.carried].flatMap(carriedForms).some(value => this.#fromApp.has(value)))
       return this.#refuse('its URL or body carried a value an earlier answer had given')
@@ -762,6 +786,11 @@ export class SignInCustodyGate {
         this.#index(this.#fromIdp, this.#accountService.given())
         this.#handoff = { kind: 'open', signedIn: false }
         if (step !== null) step.spent = true
+        return
+      case 'renewal':
+        if (status >= 400 || delivery.kind !== 'read') return
+        this.#accountService.renewed(delivery.values)
+        this.#index(this.#fromIdp, delivery.values)
         return
       case 'anonymous':
         return

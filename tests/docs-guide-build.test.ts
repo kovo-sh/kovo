@@ -10,14 +10,17 @@ import { execFileAsync, startForTest } from './helpers/spawn-async.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const GUIDE = join(ROOT, 'docs', 'guide')
-const SETUP = ['setup', 'setup-your-computer', 'setup-your-app', 'setup-everyday', 'setup-help']
+const SETUP = ['setup', 'usage']
+/** Pages that are gone, whose addresses lead to where their text is now. */
+const MOVED = ['setup-your-computer', 'setup-your-app', 'setup-everyday', 'setup-help']
 const NAMES = ['index', ...SETUP, 'roadmap', 'vulnerabilities', 'sdk', 'goals', 'glossary']
 const PAGES = NAMES.map(p => `${p}.html`)
-const GENERATED = [...PAGES, 'data/generated.json']
+const GENERATED = [...PAGES, ...MOVED.map(p => `${p}.html`), 'data/generated.json']
 const read = (dir: string, file: string): string => readFileSync(join(dir, file), 'utf8')
 
 test('docs/guide ships exactly its pages and their data, with no review page or home paths', () => {
-  assert.deepEqual(globSync('*.html', { cwd: GUIDE }).sort(), [...PAGES].sort())
+  const shipped = [...globSync('*.html', { cwd: GUIDE }), 'data/generated.json']
+  assert.deepEqual(shipped.sort(), [...GENERATED].sort())
   assert.ok(JSON.parse(read(GUIDE, 'data/generated.json')).sdk.members.length > 0)
   const files = globSync('**/*.{html,json,js,css,md,svg}', { cwd: GUIDE })
   assert.ok(files.length > GENERATED.length)
@@ -44,22 +47,39 @@ test('every page link and asset is relative and resolves inside docs/guide', () 
   }
 })
 
-test('the top bar has Setup after Overview, and each Setup page lists all of them', () => {
+test('the top bar has Setup and Usage after Overview, and both list their headings beside the text', () => {
   const labels = [...read(GUIDE, 'components/kovo-topbar.js').matchAll(/label: '([^']+)'/g)]
   assert.deepEqual(
-    labels.slice(0, 2).map(m => m[1]),
-    ['Overview', 'Setup'],
+    labels.slice(0, 3).map(m => m[1]),
+    ['Overview', 'Setup', 'Usage'],
   )
   for (const page of SETUP) {
     const html = read(GUIDE, `${page}.html`)
-    assert.match(html, /<kovo-topbar active="setup">/)
-    const nav = /<nav class="section-nav"[\s\S]*?<\/nav>/.exec(html)![0]
-    assert.deepEqual(
-      [...nav.matchAll(/href="\.\/([^"]+)\.html"/g)].map(m => m[1]),
-      SETUP,
-    )
-    assert.equal(/href="\.\/([^"]+)\.html" aria-current="page"/.exec(nav)?.[1], page)
+    assert.ok(html.includes(`<kovo-topbar active="${page}">`), page)
+    assert.ok(html.includes('<kovo-toc>'), page)
   }
+})
+
+test('the address of a page that is gone leads to a heading that exists', () => {
+  for (const page of MOVED) {
+    const html = read(GUIDE, `${page}.html`)
+    const [, to = '', id = ''] = /content="0; url=\.\/([a-z]+\.html)#([a-z-]+)"/.exec(html) ?? []
+    assert.ok(read(GUIDE, to).includes(`id="${id}"`), `${page}: ${to}#${id}`)
+    assert.ok(html.includes(`<a href="./${to}#${id}">`), page)
+  }
+})
+
+test('a command that differs by system has one tab for each, and shows both without scripts', () => {
+  const html = SETUP.map(page => read(GUIDE, `${page}.html`)).join('')
+  const groups = html.split('<div class="os-tabs">').slice(1)
+  assert.equal(groups.length, 3)
+  for (const group of groups) {
+    const systems = (role: string): string[] =>
+      [...group.matchAll(new RegExp(`role="${role}" data-system="([a-z]+)"`, 'g'))].map(m => m[1]!)
+    assert.deepEqual(systems('tab'), ['unix', 'windows'])
+    assert.deepEqual(systems('tabpanel'), ['unix', 'windows'])
+  }
+  assert.doesNotMatch(html, /role="tabpanel"[^>]* hidden/)
 })
 
 test('the committed Setup pages are what build-docs makes of their sources', async t => {
@@ -69,7 +89,7 @@ test('the committed Setup pages are what build-docs makes of their sources', asy
     cwd: ROOT,
     signal: t.signal,
   })
-  for (const page of SETUP)
+  for (const page of [...SETUP, ...MOVED])
     assert.equal(read(GUIDE, `${page}.html`), read(out, `${page}.html`), `npm run docs:build`)
 })
 
@@ -111,7 +131,7 @@ test('docs-dev serves the pages and keeps the review queue outside the repo', as
     await res.arrayBuffer()
     return res.status
   }
-  const routes = ['/', '/overview', ...NAMES.slice(1).map(p => `/${p}`)]
+  const routes = ['/', '/overview', ...[...NAMES.slice(1), ...MOVED].map(p => `/${p}`)]
   const assets = ['/rfd.css', '/favicon.svg', '/components/index.js', '/data/generated.json']
   for (const path of [...routes, ...PAGES.map(p => `/${p}`), ...assets, '/review'])
     assert.equal(await status(path), 200, path)

@@ -15,7 +15,7 @@ import { adoptDistro, earlierDisk, provisionDistro } from './windows-distro.mjs'
 import * as folders from './windows-folders.mjs'
 import { ensureDistroBuildx, ensureDistroDockerd, stopDistroDockerd, toWslPath, wslRuntime } from './windows-engine.mjs'
 import {
-  elevate, registeredDistros, VM_PLATFORM, windowsFeatures, WSL_COMPONENT, wslInUse, wslPackage,
+  elevate, registeredDistros, VM_PLATFORM, windowsFeatures, WSL_COMPONENT, wslInUse, wslIsGone, wslPackage,
 } from './windows-features.mjs'
 import {
   blocked, DISTRO, distroDir, distroDisk, exists, kovoDir, listsKovo, RESUME_COMMAND, run, tellPart, wslFailure, wslText,
@@ -25,7 +25,7 @@ export {
   APP_ID, notify, registerResumeTask, RESUME_TASK, resumeLauncher, unregisterResumeTask,
 } from './windows-desktop.mjs'
 export { importRepo } from './windows-distro.mjs'
-export { distroStopped, toWslPath, wslComposeArgv } from './windows-engine.mjs'
+export { distroStopped, startsDockerd, toWslPath, wslComposeArgv } from './windows-engine.mjs'
 export { feedDistro } from './windows-files.mjs'
 export { setToShare, sharedFolders } from './windows-folders.mjs'
 export { restartNow, UAC_WAITING, WINDOWS_BUSY } from './windows-features.mjs'
@@ -265,6 +265,12 @@ async function installUnless(ctx, find) {
 export const ownSandboxHere = ctx => ctx.fs.access(distroDisk(ctx)).then(() => true, () => false)
 
 /**
+ * Would a first setup start a distro of Kovo's that is there? Not when Docker Desktop answers, which the setup takes. It starts nothing.
+ * @param {RuntimeCtx} ctx
+ */
+export const setupStartsDistro = async ctx => (await ownSandboxHere(ctx)) && (await detectDesktop(ctx)) === null
+
+/**
  * The Docker that Kovo does not run in, and that may hold a Kovo too: Docker Desktop, or Kovo's distro. It starts neither.
  * @param {RuntimeCtx} ctx @param {Exclude<import('./last-docker.mjs').LastDocker, { kind: 'none' }>} last
  * @returns {Promise<import('./last-docker.mjs').OtherDocker[]>}
@@ -280,10 +286,29 @@ export async function otherDockers(ctx, last) {
   return [{ own: true, engine: 'wsl-kovo', seenHome: toWslPath, docker: (await distroRuns(ctx)) ? docker : null }]
 }
 
-/** Does the `kovo` distro run? No other `wsl` command can tell: each starts it. @param {RuntimeCtx} ctx @returns {Promise<boolean>} */
+/** In no other answer of WSL: `Error code: Wsl/Service/E_UNEXPECTED`. The words around it are translated. */
+const WSL_ERROR = /\bWsl\//
+
+/**
+ * Does the `kovo` distro run? No other `wsl` command can tell: each starts it. Without `--quiet`, WSL also exits with a code when no distro
+ * runs, but names no error then. @param {RuntimeCtx} ctx @returns {Promise<boolean | null>} null: the look failed
+ */
 export async function distroRuns(ctx) {
   const running = await run(ctx, 'wsl', ['--list', '--running', '--quiet'])
-  return running.code === 0 && listsKovo(running)
+  if (running.code === 0) return listsKovo(running)
+  if (!WSL_ERROR.test(wslFailure(running))) return false
+  ctx.log(`windows: could not list the running distros: ${wslFailure(running)}`)
+  return null
+}
+
+/**
+ * Is the `kovo` distro off for certain? A list that WSL gave, and that does not name it, says so, and else only that this computer has no
+ * WSL: a `wsl` that does not start names no error of WSL either ({@link distroRuns}).
+ * @param {RuntimeCtx} ctx @returns {Promise<boolean>} false: it runs, or that is not known
+ */
+export async function distroProvenOff(ctx) {
+  const running = await run(ctx, 'wsl', ['--list', '--running', '--quiet'])
+  return running.code === 0 ? !listsKovo(running) : wslIsGone(ctx)
 }
 
 /**
@@ -302,6 +327,8 @@ export async function stop(ctx) {
 async function terminateDistro(ctx) {
   const end = await run(ctx, 'wsl', ['--terminate', DISTRO], { timeoutMs: TERMINATE_TIMEOUT_MS })
   if (end.code !== 0) {
+    // Windows can still list the distro of a WSL that is gone.
+    if (await distroProvenOff(ctx)) return null
     // WSL also refuses a distro it does not know, and one that is not registered does not run.
     const distros = await registeredDistros(ctx)
     return distros !== null && !distros.includes(DISTRO) ? null : wslFailure(end)

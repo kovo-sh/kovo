@@ -3,7 +3,7 @@
  * checked against the SANDBOX-RULE, and {@link copyRig} freezes the one mount of a live app and counts the helpers of the
  * root reader's tar stream.
  *
- * Gate: with `KOVO_REQUIRE_DOCKER_TESTS=1` a missing daemon or image FAILS the case; unset, it is a named skip. Every
+ * Gate: the cases run only with `KOVO_REQUIRE_DOCKER_TESTS=1`, where a missing daemon or image fails them. Every
  * container runs non-root, `--cap-drop ALL`, `no-new-privileges`, on `--network none`; every volume carries the run label
  * and `t.after` reaps whatever is left.
  */
@@ -15,10 +15,10 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { TestContext } from 'node:test'
 import { promisify } from 'node:util'
-import { LAB_PROXY_IMAGE_DEFAULT } from '../../src/server/lab-proxy.ts'
+import { LAB_PROXY_IMAGE_DEFAULT, listDockerSqliteFiles } from '../../src/server/lab-proxy.ts'
 import type { DockerRunner } from '../../src/server/lab-proxy.ts'
 import { ContainerSupervisor } from '../../src/server/lab-runner.ts'
-import { EngineArgvExitError } from '../../src/server/runtime/lab/container-engine-runner.ts'
+import { EngineArgvExitError } from '../../src/server/runtime/lab/engine-argv-exit-error.ts'
 import type { AttachMount } from '../../src/server/runtime/lab/lab-attach-fork-launch.ts'
 import { LabForkMountCache } from '../../src/server/runtime/lab/lab-fork-mount-cache.ts'
 import { closeStack } from '../../src/server/runtime/lab/lab-fork-stack-closure.ts'
@@ -81,9 +81,11 @@ export async function together(...probes: readonly (() => Promise<void>)[]): Pro
   if (failed) throw failed.reason
 }
 
-const gap = await gapOf(LAB_PROXY_IMAGE_DEFAULT)
+const gap = REQUIRE_DOCKER ? await gapOf(LAB_PROXY_IMAGE_DEFAULT) : null
 /** The `skip` of a case that needs the engine and the proxy image. */
-export const ENGINE_SKIP = gap !== null && !REQUIRE_DOCKER ? gap : false
+export const ENGINE_SKIP = REQUIRE_DOCKER
+  ? false
+  : 'live Docker contract: set KOVO_REQUIRE_DOCKER_TESTS=1 to run'
 export const requireEngine = (): void =>
   assert.equal(gap, null, `KOVO_REQUIRE_DOCKER_TESTS=1 but ${gap}`)
 
@@ -171,6 +173,7 @@ export function copyRig(t: TestContext) {
       const id = (await raw([...run, ...hardened, ...holding])).trim()
       const exec = {
         run: (argv: readonly string[]) => raw(argv, signal),
+        listSqliteFiles: listDockerSqliteFiles,
         readSession: HERMETIC_READS,
       }
       const closure = await closeStack(exec, {

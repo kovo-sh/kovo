@@ -6,6 +6,7 @@ import { activeDockerEndpoint } from './docker-socket.mjs'
 import { PROXY_SOCK_TARGET } from './doctor-isolation.mjs'
 import { firstLine } from './doctor-scan-checks.mjs'
 import { localLabConsent, stackDockerSocket } from './stack.mjs'
+import { isQuestion } from './util.mjs'
 
 const ENGINE_PROFILE_TIMEOUT_MS = 3_000
 /** `stackDockerSocket` source for the engine inside the kovo WSL distro (its socket is not reachable from Windows). */
@@ -175,6 +176,7 @@ export async function doctorRuntimeProfile(ctx, config, probes) {
     const profile = await engineProfile(probes.dockerCtx, socketEngineReader(socketPath, controller.signal))
     return { status: 'profiled', allowLocalLab, socketPath, profile }
   } catch (error) {
+    if (isQuestion(error)) throw error
     const timeout = controller.signal.aborted
     return {
       status: timeout ? 'timeout' : 'unavailable',

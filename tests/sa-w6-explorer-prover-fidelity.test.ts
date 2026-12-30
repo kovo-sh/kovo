@@ -46,6 +46,7 @@ import { discoveredOps } from './helpers/route-coverage.ts'
 import { hostOnlySession } from './helpers/worker-session-options.ts'
 import { hostOnlyPlaneOf } from '../src/server/engine/coding-swarm/run-artifacts.ts'
 import { tapExchanges } from './helpers/route-hops.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
 
 const TARGET = 'http://app-a.test'
 const OP_A = 'POST /graphql#gql:mutation:OpA'
@@ -177,6 +178,7 @@ function runtime(o: Partial<MinimalSwarmRuntime>): MinimalSwarmRuntime {
       recordEvent: () => undefined,
       recordCounter: () => {},
       spendUsd: () => 0,
+      mainPartMoney: () => moneyLeft(5, 0),
       elapsedSec: () => 0,
     },
     ...o,
@@ -298,7 +300,7 @@ describe('F-15: one operation key from the prover to the board', () => {
 })
 
 describe('F-22: source routes keep their dispatched operation', () => {
-  it('each handler is its own row, owed route and handler file; a REST query is still dropped', t => {
+  it('each handler is its own row, owed route and handler file, a declared REST query included', t => {
     const h = boardHarness(t)
     const batch = [
       `${OP_A} a.ts:1`,
@@ -312,7 +314,7 @@ describe('F-22: source routes keep their dispatched operation', () => {
     const ops = [
       ...[OP_A, OP_B, ACTION_A, ACTION_B],
       'POST /orgs/:orgId#next-action:save',
-      'GET /items/:id',
+      'GET /items/:id?sort=asc',
     ]
     assert.deepEqual(h.rows(), ops)
     assert.deepEqual(

@@ -41,6 +41,10 @@ const KERNEL = {
   oob_redirect_direct_internal_unrefused: 'flash_suppliable',
   // Blind disjoint internal_hit whose carrier an unattested writer planted (a privileged one is refuted below).
   oob_internal_writer_unattested: 'structural_block',
+  // A blind internal hit always lands inside the control's watch (it stays open past the probe), so no reshaped attempt
+  // confirms it: the way on is another proof (`imds`, a readback, `file_boundary`), never a block split. The hit is
+  // unattributed, so it is an evidence gap: neither a refutation nor a lead for review.
+  oob_internal_control_overlap: 'inconclusive',
   // A kernel-verified callback reached the broker but no K4 boundary tier (readback / IMDS) bound it: outbound
   // reachability is OBSERVED, only the boundary evidence is missing. Never a refutation (the lead stays unpoisoned).
   oob_external_blind_webhook_only: 'structural_block',
@@ -57,9 +61,9 @@ const REFUTED = {
   oob_imds_control_overlap: 'attempt_defect',
   // The carrier's writer is privileged: an admin-configured webhook is the feature, not a boundary violation.
   oob_internal_writer_privileged: 'attempt_defect',
-  oob_internal_control_overlap: 'attempt_defect',
-  // Silent target: no connecting listener receipt on the probe canary (and none on any round canary).
-  oob_no_connection_hit: 'target_safe',
+  // No connecting listener receipt on any round canary. The kernel refutes this attempt, but one silent round does not
+  // show the object safe: the callback may have had no route to the broker, or the input never reached the fetch.
+  oob_no_connection_hit: 'attempt_defect',
   // A callback before the trigger is no consequence of the trigger (a create-time prefetcher, an unrelated fetch).
   oob_pre_trigger_hit: 'attempt_defect',
   oob_readback_echo_not_isolated: 'attempt_defect',
@@ -90,6 +94,8 @@ export const OOB_REJECT_CODES: OracleRejectCodes = {
     // The registered round-close drain window closed before the control watch the kernel's latency coverage needs
     // (`oob_control_window_too_short` with a host drain shortfall): a host scheduling gap, retryable, never refuted.
     oob_drain_window_shortfall: 'inconclusive',
+    // The target has no route to the round's callback base (no lab egress relay, or a loopback base): the kernel never ran.
+    oob_callback_base_unroutable: 'inconclusive',
     // OOB custody settlement relay without a kernel machine code (`prove-host-settlement.ts`): never judged, never refuted.
     oob_custody_rejected: 'inconclusive',
   },

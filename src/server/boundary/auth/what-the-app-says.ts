@@ -9,24 +9,110 @@ import { decodeHtmlCharRefs } from '../../core/http/html-char-refs.ts'
 import type { ResolvedPersona } from '../custody/vault.ts'
 import { readRecord } from '../transport/persona-self-principal.ts'
 import { bearerCredentialValue, isTokenLike, percentDecoded } from './credential-values.ts'
-import type { AppFact } from './app-fact.ts'
+import type { AppFact, AppSays } from './app-fact.ts'
 import type { AnswersSeen, CheckAnswer } from './signed-out-differential.ts'
 
-/** What a check page says of the account; empty when it says nothing that a signed-out visitor does not get too. */
-export type AppSays = readonly AppFact[]
+/** An entry of a list that is not about the account. */
+interface Stranger {
+  /** It has an address, so it is somebody and not something. */
+  readonly isPerson: boolean
+}
 
 interface Value {
   /** The keys that lead to it in a JSON answer; null for a text of a page. */
   readonly path: readonly string[] | null
   readonly text: string
+  /** The entry it stands in, when that one is not about the account. */
+  readonly of: Stranger | null
 }
 
-/** Every value of a JSON answer with its place; the items of a list share the place of the list. */
-function jsonValues(json: unknown, path: readonly string[]): Value[] {
-  if (json === null || json === '') return []
-  if (Array.isArray(json)) return json.flatMap(item => jsonValues(item, path))
-  if (typeof json !== 'object') return [{ path, text: String(json) }]
-  return Object.entries(json).flatMap(([key, value]) => jsonValues(value, [...path, key]))
+/** Whether a text of the answer names the account. */
+type Names = (text: string) => boolean
+
+const isObject = (json: unknown): json is object => typeof json === 'object' && json !== null
+
+/** Every plain value in `json`, as text. */
+const textsIn = (json: unknown): string[] =>
+  isObject(json)
+    ? Object.values(json).flatMap(textsIn)
+    : json === null || json === ''
+      ? []
+      : [String(json)]
+
+/** The plain fields of a record, without its id and its dates: every record has those. */
+const fieldsOf = (record: object): string[] =>
+  Object.entries(record)
+    .filter(([key, value]) => key !== 'id' && !isObject(value) && !isInstant(String(value)))
+    .map(([key]) => key)
+
+/** The fields of the account's own record; null where no record is known to be the account's. */
+type OwnFields = readonly string[] | null
+
+/** The fields of each record in `json` that names the account itself; one in a list there is an entry, not the account's. */
+function ownFields(json: unknown, names: Names): OwnFields {
+  if (!isObject(json) || Array.isArray(json)) return null
+  const values = Object.values(json)
+  const isOwn = values.some(value => !isObject(value) && textsIn(value).some(names))
+  const found = [isOwn ? fieldsOf(json) : null, ...values.map(value => ownFields(value, names))]
+  const known = found.filter(fields => fields !== null)
+  return known.length === 0 ? null : known.flat()
+}
+
+/** The user's id where `readRecord` reads it, at the top or in the one object that the answer wraps, and the fields beside it. */
+function recordWithId(body: string, mediaType: string): { id: Value; fields: string[] } | null {
+  if (readRecord(body, mediaType) === null) return null
+  const json = JSON.parse(body) as Record<string, unknown>
+  const [[key, inner] = ['', null], ...others] = Object.entries(json)
+  const [path, record] =
+    others.length === 0 && isObject(inner)
+      ? [[key, 'id'], inner as Record<string, unknown>]
+      : [['id'], json]
+  return { id: { path, text: String(record.id), of: null }, fields: fieldsOf(record) }
+}
+
+// @syntactic-regex: rfc RFC 5321 §4.1.2 Mailbox
+const MAILBOX = /^[^\s@/]+@[^\s@/]+$/
+/** An address of somebody; the broker shows the sign-in name of another account as its placeholder. */
+const isAddress = (text: string): boolean => MAILBOX.test(text) || text.includes('[persona:')
+
+/**
+ * The stranger that `entry` is, which does not name the account; null for what the account has, such as a role or a
+ * membership. Only the account's record (`own`: its fields) can have such a thing, and an entry with an address, or with two
+ * fields of that record, is another one of its kind. A plain text is a stranger only as an address.
+ */
+function strangerOf(entry: unknown, own: OwnFields): Stranger | null {
+  const isPerson = textsIn(entry).some(isAddress)
+  if (isPerson || !isObject(entry)) return isPerson ? { isPerson } : null
+  if (own === null) return { isPerson }
+  const shared = fieldsOf(entry).filter(field => own.includes(field))
+  return shared.length > 1 ? { isPerson } : null
+}
+
+/**
+ * Every value of a JSON answer with its place; the items of a list share the place of the list. Where one entry of a list names
+ * the account, the others are strangers. `own`: the fields of the account's record around it.
+ */
+function jsonValues(
+  json: unknown,
+  path: readonly string[],
+  names: Names,
+  own: OwnFields,
+  of: Stranger | null = null,
+): Value[] {
+  if (!isObject(json)) return textsIn(json).map(text => ({ path, text, of }))
+  if (!Array.isArray(json))
+    return Object.entries(json).flatMap(([key, value]) =>
+      jsonValues(value, [...path, key], names, own, of),
+    )
+  if (of !== null) return json.flatMap(entry => jsonValues(entry, path, names, own, of))
+  const named = json.map(entry => textsIn(entry).some(names))
+  return json.flatMap((entry, at) => {
+    if (named[at]) return jsonValues(entry, path, names, ownFields(entry, names))
+    const stranger = named.includes(true)
+      ? { isPerson: textsIn(entry).some(isAddress) }
+      : strangerOf(entry, own)
+    return jsonValues(entry, path, names, own, stranger)
+  })
 }
 
 /** What a page holds beside its text. */
@@ -40,13 +126,15 @@ const pageValues = (html: string): Value[] =>
     .replace(NO_TEXT, '\n')
     .replace(TAG, '\n')
     .split('\n')
-    .map(part => ({ path: null, text: decodeHtmlCharRefs(part, 'text').trim() }))
+    .map(part => ({ path: null, text: decodeHtmlCharRefs(part, 'text').trim(), of: null }))
 
-function valuesOf(text: string): Value[] {
+/** `byId`: the fields of the record that has the user's id, which is the account's where no record names the account. */
+function valuesOf(text: string, names: Names, byId: OwnFields): Value[] {
   const start = text.trimStart()[0]
   if (start !== '{' && start !== '[') return pageValues(text)
   try {
-    return jsonValues(JSON.parse(text), [])
+    const json: unknown = JSON.parse(text)
+    return jsonValues(json, [], names, ownFields(json, names) ?? byId)
   } catch {
     return pageValues(text)
   }
@@ -172,36 +260,45 @@ export function appSays(
   mediaType: string,
 ): AppSays {
   const [first, ...later] = account
-  if (first === undefined) return []
+  if (first === undefined) return { facts: [], listsOthers: false }
   const read = nameReader(persona)
+  const names: Names = text => read(oneLine(text)).own
   const keyOf = ({ path, text }: Value): string => JSON.stringify([path, oneLine(text)])
-  const keysOf = (answer: CheckAnswer) => new Set(valuesOf(bodyOf(answer)).map(keyOf))
+  const keysOf = (answer: CheckAnswer) => new Set(valuesOf(bodyOf(answer), names, null).map(keyOf))
   const again = later.map(keysOf)
   const signedOut = nobody.map(keysOf)
-  const id = readRecord(bodyOf(first), mediaType)?.id
+  const isOfAccount = (value: Value): boolean => {
+    const key = keyOf(value)
+    return again.every(keys => keys.has(key)) && !signedOut.some(keys => keys.has(key))
+  }
+  // An id that changes each time, or that a signed-out visitor gets too, is not the user's.
+  const withId = recordWithId(bodyOf(first), mediaType)
+  const record = withId !== null && isOfAccount(withId.id) ? withId : null
+  const idKey = record === null ? null : keyOf(record.id)
   const { redirectPath } = first
   const address = redirectPath?.split('?')[0]
-  const values = [
+  const values: Value[] = [
     ...(address === undefined || nobody.some(answer => answer.redirectPath === redirectPath)
       ? []
-      : [{ path: ['address'], text: address }]),
-    ...valuesOf(bodyOf(first)).filter(value => {
-      const key = keyOf(value)
-      return again.every(keys => keys.has(key)) && !signedOut.some(keys => keys.has(key))
-    }),
+      : [{ path: ['address'], text: address, of: null }]),
+    ...valuesOf(bodyOf(first), names, record?.fields ?? null).filter(isOfAccount),
   ]
+  const strangers = new Set(values.flatMap(({ of }) => (of === null ? [] : [of])))
+  const listsPeople = [...strangers].some(({ isPerson }) => isPerson)
   const facts = new Map<string, AppFact>()
   for (const value of values) {
+    if (value.of !== null) continue
     const { text, raw, own } = read(oneLine(value.text))
     // A value the broker took out says nothing, not even whether another account has the same.
     if (text === '' || isRedacted(text) || isInstant(text)) continue
-    // `readRecord` reads the user's id at the top, or in the one object that the answer wraps.
-    const isId = text === id && value.path?.at(-1) === 'id'
+    // Beside a list of people the id may be their team's.
+    const isId = keyOf(value) === idKey && !listsPeople
     facts.set(keyOf(value), {
       name: value.path === null ? null : shownName(value.path, read),
       ...{ text: mayBeSecret(text) ? null : text, own: own || isId },
       digest: createHash('sha256').update(raw).digest('hex'),
     })
   }
-  return [...facts.values()]
+  const said = [...facts.values()]
+  return { facts: said, listsOthers: strangers.size > 1 && !said.some(({ own }) => own) }
 }

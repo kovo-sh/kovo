@@ -32,7 +32,7 @@ import { CLERK_ENV } from './lab-clerk.mjs'
 import { oldClerkLibrary } from './lab-clerk-library.mjs'
 import { clerkFrontendHost, readLabSecrets, readManifestObject, writeLabManifest } from './lab-repo-config.mjs'
 import { LAB_ENV_FILE } from './lab-repo-copy.mjs'
-import { labScopedEmit, resolveLabRepo } from './lab-repo.mjs'
+import { labCommandEmit, resolveLabRepo } from './lab-repo.mjs'
 import {
   askVendors, choiceMeanings, lacking, recommendation, recommendedUse, settleVendor, testModeOffer, usesText, useTest, vendorOptions,
 } from './lab-vendor-advice.mjs'
@@ -41,6 +41,7 @@ import { classifyVendorKey, mintFakeKeys, mintWebhookSecret, saveLabSecrets } fr
 import { readHiddenLine } from './openrouter-auth.mjs'
 import { resolveHome } from './rpc.mjs'
 import { onboardingCommand } from './setup-envelope.mjs'
+import { personText } from './setup-person.mjs'
 import { remediation } from './setup-recovery.mjs'
 import { loadSetupState } from './setup-state.mjs'
 import { kovoCommand } from './user-command.mjs'
@@ -411,7 +412,7 @@ export async function cmdLabVendor(ctx, flags, overrides = {}, positionals = [])
     const deps = { gitTopLevel, ...overrides }
     const home = resolveHome(ctx)
     const lab = await resolveLabRepo(ctx, home, flags, deps, loadSetupState(home, ctx.now()))
-    const emit = labScopedEmit(plainEmit, lab)
+    const emit = labCommandEmit(plainEmit, lab, { command: 'vendor', flags, positionals: positionals, folderFlag: '--repo' })
     const promptKey = deps.promptVendorKey ?? terminalKeyPrompt
     const chosen = await chooseVendor(lab.repo, name, /** @type {VendorUse} */ (flags.use), promptKey, args => ctx.runner('git', args, {}))
     switch (chosen.kind) {
@@ -436,7 +437,7 @@ export async function askLabVendors(repo, output, git) {
   const settled = await settleLabVendors(repo, git)
   if (settled.kind !== 'ask') return
   for (const q of settled.questions) {
-    output.write(`${q.question}\n`)
+    output.write(`${personText(q.question)}\n`)
     const rl = createInterface({ input: process.stdin, output: process.stderr })
     const picks = q.options.map(o => o.use).join('/')
     const answer = (await rl.question(`${picks} [${q.recommended}]: `)).trim().toLowerCase() || q.recommended
@@ -447,6 +448,6 @@ export async function askLabVendors(repo, output, git) {
       continue
     }
     const chosen = await chooseVendor(repo, q.vendor, option.use, terminalKeyPrompt, git)
-    output.write(`${chosen.kind === 'recorded' ? chosen.message : chosen.reason}\n`)
+    output.write(`${personText(chosen.kind === 'recorded' ? chosen.message : chosen.reason)}\n`)
   }
 }

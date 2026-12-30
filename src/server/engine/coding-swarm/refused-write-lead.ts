@@ -1,12 +1,9 @@
 /**
  * RECALL-UNLOCK S1: a shared explore/recon hop's destructive write refused before the wire
- * (`shared_recon_destructive_refused`) becomes an open board obligation instead of dying inside the worker's script:
- * a host-authored lead anchored on the exact `METHOD /routeShape`, so the Root sees it as an unclaimed lead and routes
- * it to an isolated `kovo-run --prove` round (or `kovo.fork()` only while the host attests a forkable universe), and a
- * later method-exact confirmation settles it. Raw method + route shape + host fork fact only (no verdict, no gate); an
- * identical refusal is deduplicated by the board's lead key.
+ * (`shared_recon_destructive_refused`) becomes one open row of the run's `RefusedWriteFrontier` (the Root's
+ * `refused_writes`) instead of dying inside the worker's script. The frontier is its only record: no board lead repeats it.
+ * Raw method + route shape only (no verdict, no gate). Also the host's fork fact (`forkFactOf`).
  */
-import { parseCanonicalOperationKey } from '../../core/url/lead-operation-key.ts'
 import { normalizeRouteShape } from '../../core/coverage/obligation-priority.ts'
 import { canonicalMethod } from '../../core/http/method-semantics.ts'
 import type {
@@ -20,7 +17,6 @@ import {
   checkoutRefusalOf,
 } from '../../verify/coding-prove/prove-fork-checkout.ts'
 import type { ProveForkUniversePort } from '../../verify/coding-prove/prove-host-ports.ts'
-import { assertNever } from './seam-contracts.ts'
 import type { SwarmBoard } from './swarm-board.ts'
 
 /** One refused shared-explore write no isolated round has sent since. */
@@ -117,57 +113,21 @@ export function forkFactOf(universe: ProveForkUniversePort | undefined): Refused
   return latestCheckout.get(universe) ?? { kind: 'fork_available' }
 }
 
-/** The isolated re-send a refused write's lead directs to, gated on the host fork fact. */
-function isolatedAlternativeOf(fork: RefusedWriteForkFact): string {
-  switch (fork.kind) {
-    case 'fork_available':
-      return 'open obligation: re-send it in an isolated kovo-run --prove round or kovo.fork().'
-    case 'fork_unavailable':
-      return (
-        `fork unavailable (${fork.reason}); open obligation: re-send it in an isolated kovo.probe(...) round ` +
-        '(kovo-run --prove).'
-      )
-    default:
-      return assertNever(fork, 'RefusedWriteForkFact')
-  }
-}
-
-/** The lead text of one refused shared-explore write (raw facts + the host-attested isolated-round alternative). */
-export const refusedWriteLeadText = (
-  method: string,
-  routeShape: string,
-  fork: RefusedWriteForkFact,
-): string =>
-  `[refused_write] ${method} ${routeShape}: shared explore refused it before the wire ` +
-  `(shared_recon_destructive_refused); ${isolatedAlternativeOf(fork)}`
-
 /**
- * The worker's `refusedWrites` sink: one route-anchored board lead per refused write, targeted at the route shape's own
- * area and stored (`source: 'refused_write'`, never a worker's `board_lead`) as it is appended by that worker's
- * `SourceLeadEmitter` (`board.refused_write_posted` / `_duplicate`; a refusal after the board's disposal is only counted), and one
- * open `RefusedWriteFrontier` row.
+ * The worker's `refusedWrites` sink: one open `RefusedWriteFrontier` row per refused `METHOD /routeShape`
+ * (`board.refused_write_registered`), never a board lead. `_board` and `_workerId` are unread, kept so existing callers
+ * still compile.
  */
 export function refusedWriteLeadSink(
-  board: SwarmBoard,
+  _board: SwarmBoard,
   frontier: RefusedWriteFrontier,
-  workerId: string,
+  _workerId: string,
   counter: (name: string) => void,
 ): RefusedWriteSink {
   return {
-    refusedWrite(method, routeShape, fork) {
+    refusedWrite(method, routeShape) {
       frontier.register(method, routeShape)
-      if (board.isDisposed()) return counter('board.refused_write_after_dispose')
-      const route = parseCanonicalOperationKey(`${method} ${routeShape}`)
-      if (route === null) throw new Error(`refused write '${routeShape}' is not a rooted path`)
-      const anchor = { origin: null, route, oracle: null }
-      const post = board.postLead(
-        workerId,
-        routeShape,
-        refusedWriteLeadText(method, routeShape, fork),
-        { kind: 'host_refused_write' },
-        anchor,
-      )
-      counter(`board.refused_write_${post.kind}`)
+      counter('board.refused_write_registered')
     },
   }
 }

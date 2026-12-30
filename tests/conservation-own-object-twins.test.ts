@@ -38,7 +38,7 @@ import {
   testForkSql,
   databasesOf,
 } from './helpers/fork-db-ports.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 import { parseKernelInputSnapshot } from './helpers/kis-inline-read.ts'
 import { brandWitnessed } from './helpers/parity-universal-impact-pin.ts'
@@ -193,6 +193,7 @@ const forkDbOf: Parameters<typeof boundForkUniverse>[1] = fork =>
   bindLabDbSnapshotPort({
     exec: {
       run: async argv => runFakeSqlite3Cli(argv, dir, printedRows),
+      listSqliteFiles: noSqliteSearch,
       readSession: HERMETIC_READS,
     },
     connections: async () => ({ conns: [...databasesOf(fork).connections], gaps: [] }),

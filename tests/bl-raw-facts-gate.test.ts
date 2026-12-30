@@ -188,6 +188,7 @@ describe('justification line and generated briefs', () => {
       buildOrphanRepairBrief({ ...orphan, failure } as unknown as QueueEntry, {
         tail: '',
         kernelFiles: [],
+        preEnqueue: null,
       }),
       buildFlakyBrief(
         { test: 'tests/x.test.ts', origin: 'flake_ledger', cases: [] } as unknown as FlakyTestRow,

@@ -26,6 +26,7 @@ import {
   WORKER_WORKFLOW_LINE,
 } from '../src/server/engine/coding-swarm/swarm-prompt-doctrine.ts'
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
 
 const NOW = 1_000_000
 
@@ -57,6 +58,7 @@ function harness() {
     personaExchanges: () => [],
     ...emptySurfaceHost(),
     spendUsd: () => 0.25,
+    mainPartMoney: () => moneyLeft(20, 0.25),
     elapsedSec: () => 30,
     counter: name => void counters.push(name),
   }

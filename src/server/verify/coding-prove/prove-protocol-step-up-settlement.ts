@@ -4,9 +4,9 @@
  * custody adapter (`stepUpContractCustodyRequest`, host-attested factor twin; a round binding the cross-op
  * `guardedFactorless` instead of the same-op `wrongFactor` is refused up front); `session_elevation` shapes the 7-arm login
  * elevation request only when `sealAuthJarTransition` attests a fresh `kovo.jar()` wire credential transition from
- * `beforeRead -> probe -> afterRead` and `identityPath` binds the enrolled principal on the wire; `credential_rotation` still fails closed up front with a named custody gap. The
- * caller owns param parsing and error typing (`StepUpSettlementParams`), so a malformed / absent `effect` keeps its
- * original fail-closed position.
+ * `beforeRead -> probe -> afterRead` and `identityPath` binds the enrolled principal on the wire; `credential_rotation`
+ * is refused up front (`ROTATION_FRESH_SESSION_GAP`). The caller owns param parsing and error typing
+ * (`StepUpSettlementParams`), so a malformed / absent `effect` keeps its original fail-closed position.
  */
 import { safeJsonParse } from '../../core/ports/store-primitives.ts'
 import type { HostFactLog } from '../../host-fact-log.ts'
@@ -135,14 +135,14 @@ const SESSION_ELEVATION_IDENTITY_GAP =
   'principal id (e.g. /id); afterRead must serve the same value there and the credential-free beforeRead must not'
 
 /**
- * C56 M10a rotation needs recorded anonymous login twins (original / old-credential replay / canary-credential twin)
- * whose responses the host attests as minting a session for the probe principal, plus a host-minted `passwordCanary`.
- * `persona_login` mints are broker-internal (no recorded request body to twin) and no password-canary mint exists, so
- * settlement refuses the effect up front rather than shaping unattested login arms.
+ * A password change without the current password is a defect only if the target does not accept a recent sign-in instead,
+ * which is a correct design. A rotation may only run as a user this round signed in (`passwordCanaryCustody`), so its
+ * session is always fresh, and no arm shows what the target asks of an old one. Vulnerable and correct targets then
+ * answer every request alike, whatever the sign-in method, so settlement refuses the effect up front.
  */
-const ROTATION_LOGIN_CUSTODY_GAP =
-  "effect 'credential_rotation' is not settleable: the host attests no session minted by a recorded anonymous " +
-  'login exchange and mints no passwordCanary, so the original / old / new credential login twins are unattested'
+const ROTATION_FRESH_SESSION_GAP =
+  "effect 'credential_rotation' is not settleable: the round just signed this user in, and a correct target may accept " +
+  'a recent sign-in instead of the current password; no arm shows what it asks of an older session'
 
 /** Step-up arms in the shaper's slot order (wrong factor, anonymous control, before, factorless probe, after). */
 const STEP_UP_ARMS = STEP_UP_IN_SESSION_ARMS
@@ -208,7 +208,7 @@ export function shapeStepUp(
     case 'credential_rotation':
       return {
         reasonCode: 'missing_protocol_state_custody',
-        gap: ROTATION_LOGIN_CUSTODY_GAP,
+        gap: ROTATION_FRESH_SESSION_GAP,
         subGap: null,
       }
     default:

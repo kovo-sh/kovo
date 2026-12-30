@@ -25,7 +25,9 @@ import {
   readSignInState,
   runDir,
 } from '../packages/cli/src/openrouter-signin.mjs'
+import { PERSON_WORDS } from '../packages/cli/src/person-words.mjs'
 import { personFix, personText } from '../packages/cli/src/setup-person.mjs'
+import { initialSetupState, saveSetupState } from '../packages/cli/src/setup-state.mjs'
 import {
   addToUserPath,
   READ_USER_PATH,
@@ -221,6 +223,127 @@ test('commands for agents become the ones people type', () => {
   assert.equal(personFix({ text: 'Look', command: null }).command, null)
 })
 
+/** The text of a module, with strings that are written over several lines in one piece, and without comments. */
+const spoken = file =>
+  read(join('packages/cli/src', file))
+    .replace(/^\s*\/?\*.*$|\/\/ .*$/gm, '')
+    .replace(/\\(['"`])/g, '$1')
+    .replace(/(['"`])\s*\+\s*(['"`])/g, '')
+
+/**
+ * Modules whose words reach a person through `personText`: all but the ones about runs, test accounts and live apps, which print
+ * by themselves. Only `kovo persona` says what `lab-clerk-organizations.mjs` has.
+ */
+const spokenFiles = () =>
+  readdirSync(join(import.meta.dirname, '../packages/cli/src'), { recursive: true })
+    .map(String)
+    .filter(file => file.endsWith('.mjs') && file !== 'person-words.mjs')
+    .filter(
+      file => !/^(?:cli|runs?|run-.*|live-.*|persona.*|lab-clerk-organizations)\.mjs$/.test(file),
+    )
+
+/** Only in \`data\`, which nobody sees without \`--json\`, or in the answer that only an agent gets. */
+const ONLY_DATA = [
+  'Ask the user whether to start the lab.',
+  'Ask the user ${question}.',
+  'Ask the user which folder Kovo should test.',
+  'Ask the user how the lab should reach each vendor.',
+  'Only if the user asks for the dashboard',
+  'Only if the user asks for it',
+  'The agent continues setup',
+]
+
+test('every sentence for an agent in setup and the lab has one for a person', () => {
+  const speech =
+    /\b(?:ask|tell|show) the user\b(?! (?:when|that has))|\bif the user\b|\bthe user (?:runs|types|wants|says|picks|picked|confirms|can|may|must|opens|ran|has done)\b|\bthe user's (?:own|choice|yes)\b|their own terminal|\bthe agent\b|\bagents:/gi
+  let all = ''
+  const left = []
+  for (const file of spokenFiles()) {
+    let text = spoken(file)
+    all += text
+    for (const words of [...PERSON_WORDS.map(([agent]) => agent), ...ONLY_DATA])
+      text = text.replaceAll(words, '')
+    for (const { index } of text.matchAll(speech))
+      left.push(`${file}: ${text.slice(Math.max(0, index - 60), index + 80)}`)
+  }
+  assert.deepEqual(left, [])
+  for (const [agent, person] of PERSON_WORDS) {
+    assert.ok(all.includes(agent), `no module says any more: ${agent}`)
+    assert.equal(personText(personText(agent)), personText(agent), 'it is said once')
+    assert.doesNotMatch(person, /the user|the agent|their own/)
+  }
+})
+
+test('a finished lab boot offers the commit to a person, and asks an agent to ask', async t => {
+  const h = harness(t)
+  mkdirSync(join(h.repo, '.kovo'))
+  mkdirSync(join(h.repo, '.git'))
+  writeFileSync(join(h.repo, '.kovo', 'lab.json'), '{}\n')
+  writeFileSync(join(h.repo, '.kovo', 'lab.compose.yml'), 'services: {}\n')
+  h.setup.askLabVendors = async () => {}
+  const person = await h.cli(['lab', 'boot'])
+  assert.equal(person.code, 0, person.stderr)
+  assert.match(person.stdout, / If you commit it, anyone can boot the same lab\. Secrets stay in/)
+  assert.doesNotMatch(person.stdout, /ask the user|"/)
+  assert.match(person.stdout, /\(kovo setup\)/)
+  const { data } = await h.cli(['lab', 'boot', '--json'])
+  assert.match(
+    data.message,
+    / If you have not asked yet, ask the user \(and never commit for them\): "/,
+  )
+  // Without a terminal, only the setup state says who is there.
+  const pipe = { setup: { interactive: false } }
+  assert.match((await h.cli(['lab', 'boot'], pipe)).stdout, / If you commit it, /)
+  saveSetupState(h.home, {
+    ...initialSetupState(Date.now()),
+    driver: { kind: 'agent', since: new Date().toISOString() },
+  })
+  assert.match((await h.cli(['lab', 'boot'], pipe)).stdout, /ask the user \(and never commit/)
+  assert.match((await h.cli(['lab', 'boot'])).stdout, / If you commit it, /)
+})
+
+test('once the lab file is written, setup in a terminal asks whether to start the lab', async t => {
+  const wrote = async (t, answer) => {
+    const h = harness(t)
+    const boot = h.setup.labBoot
+    h.setup.labBoot = async () => ({ kind: 'lab_file_missing', path: '.kovo/lab.compose.yml' })
+    h.setup.askLabVendors = async () => {}
+    const first = await h.cli(['setup', '--app-current', '--skip-model-key'])
+    assert.equal(first.code, 0, first.stderr)
+    mkdirSync(join(h.repo, '.kovo'))
+    writeFileSync(join(h.repo, '.kovo', 'lab.compose.yml'), 'services: {}\n')
+    h.setup.labBoot = boot
+    const asked = []
+    h.setup.ask = async (question, onLeft) => {
+      asked.push(question)
+      return answer === null ? (onLeft(), '') : answer
+    }
+    return { h, asked, booted: () => h.calls.includes('lab_boot') }
+  }
+  for (const yes of ['', 'Y']) {
+    const { h, asked, booted } = await wrote(t, yes)
+    const out = await h.cli(['setup'])
+    assert.equal(out.code, 0, out.stderr)
+    assert.match(asked[0], /\(\.kovo\/lab\.compose\.yml\)\. Start the lab now\? \[Y\/n\]\n> $/)
+    assert.equal(asked.length, 1)
+    assert.ok(booted())
+    assert.match(out.stdout, /Kovo is ready/)
+    assert.doesNotMatch(out.stdout + out.stderr, /did not boot the lab/)
+  }
+  // Ctrl+C at the question is no yes, although Enter is one.
+  for (const no of ['n', null]) {
+    const { h, asked, booted } = await wrote(t, no)
+    const out = await h.cli(['setup'])
+    assert.equal(asked.length, 1)
+    assert.ok(!booted())
+    assert.match(out.stdout, /Setup did not boot the lab on its own/)
+    assert.match(out.stdout, /\(kovo lab boot\)/)
+    const { data } = await h.cli(['setup', '--json'])
+    assert.equal(asked.length, 1, 'an agent is never asked here')
+    assert.match(data.message, /Setup did not boot the lab on its own/)
+  }
+})
+
 test('setup without an agent names no command for agents; with one it does', async t => {
   for (const platform of ['linux', 'win32']) {
     const h = harness(t, platform)
@@ -232,7 +355,7 @@ test('setup without an agent names no command for agents; with one it does', asy
     assert.doesNotMatch(alone.stderr, /--json|coding agent/)
     assert.doesNotMatch((await h.cli(['status'])).stdout, /--json/)
     const agent = await h.cli(['setup', '--json'], { setup: { browserSignIn: waitingSignIn } })
-    assert.equal(agent.envelope.remediation[0].command, 'kovo setup --json')
+    assert.equal(agent.envelope.remediation[0].command, 'kovo wait --json')
     const after = await h.cli(['setup'], { setup: { browserSignIn: waitingSignIn } })
     assert.match(
       after.stderr,

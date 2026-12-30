@@ -22,6 +22,7 @@
  */
 import { SQLITE_OPEN_PROBE } from './db-engine/sqlite-open-probe.ts'
 import type { DbConnection } from './db-plant.ts'
+import { LAB_SQLITE_HELPER_ROLE, labHelperRunLabels } from './lab-proxy-spec.ts'
 import { UNLOGGED } from './sandbox-rule-log-driver.ts'
 
 /** Which client runs a SQLite connection's statements (`helper_container.user`: numeric non-root `uid:gid`). */
@@ -207,10 +208,11 @@ const scriptArgs = (conn: SqliteConnection, sql: string, access: SqliteAccess): 
 
 /**
  * The hardened helper `run` prefix: the only shape SANDBOX-RULE admits `--volumes-from` in (`-i`: a stdin session). A
- * `read` cannot write the app's volumes; a `write` can, and so rightly blocks an `S_0` freeze while it runs.
+ * `read` cannot write the app's volumes; a `write` can, and so rightly blocks an `S_0` freeze while it runs. In a booted
+ * lab it carries the run's labels, so a fork never takes Kovo's own helper for a service of the target.
  */
 function helperRun(
-  { container, helperImage = SQLITE_HELPER_IMAGE }: SqliteConnection,
+  { container, helperImage = SQLITE_HELPER_IMAGE, runId }: SqliteConnection,
   user: string,
   access: SqliteAccess,
   stdin: 'closed' | 'open' = 'closed',
@@ -219,6 +221,7 @@ function helperRun(
     'run',
     ...(stdin === 'open' ? ['-i'] : []),
     '--rm',
+    ...(runId === undefined ? [] : labHelperRunLabels(runId, LAB_SQLITE_HELPER_ROLE)),
     '--network',
     'none',
     '--read-only',

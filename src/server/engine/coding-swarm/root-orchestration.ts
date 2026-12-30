@@ -424,7 +424,7 @@ export class RootOrchestrator {
       activeWorkers: active,
       idleSlots: Math.max(0, this.liveMaxChildren().maxChildren - active),
       spendUsd: o.host.spendUsd(),
-      budgetUsd: o.cfg.budgetUsd,
+      money: o.host.mainPartMoney(),
       elapsedSec,
       windowSec: coordinatorWindowSec(elapsedSec, o.cfg.deadlineMs ?? null, o.now()),
     })
@@ -433,11 +433,10 @@ export class RootOrchestrator {
 
   /** The Root's live surface as its fact projections read it (`root-surface-facts.ts`). */
   private surface(): RootSurface {
-    const { board, cfg, host } = this.o
+    const { board, host } = this.o
     return {
       host,
       board,
-      budgetUsd: cfg.budgetUsd,
       maxChildren: this.liveMaxChildren().maxChildren,
       secondsLeft: this.secondsLeft(),
       routeCoverageFile: this.coverage?.file ?? null,
@@ -643,18 +642,20 @@ export class RootOrchestrator {
   }
 
   /**
-   * The topology a spawn is sized by right now: the opening wave from the USD budget under the host-memory agent
+   * The topology a spawn is sized by right now: the lanes the main part's money left affords under the host-memory agent
    * ceiling (never a per-second window clause). A worker is charged a container only while its workspace owns one.
    */
   private topologyNow(): ResolvedMaxSubWorkers {
     const { cfg, host, hostMemory } = this.o
     const { containerless, opensIn } = host.workerLeases()
+    const money = host.mainPartMoney()
+    const leftUsd = money.kind === 'limited' ? money.leftUsd : undefined
     const hostCeiling = resolveSwarmAgentHostCeiling(hostMemory, {
       containerized: 1 + host.activeChildren() - containerless,
       containerless,
       nextAgent: opensIn === 'lazy_shared_pool' ? 'containerless' : 'containerized',
     })
-    return resolveMaxSubWorkers(cfg.concurrencyTopology, cfg.budgetUsd, hostCeiling, {
+    return resolveMaxSubWorkers(cfg.concurrencyTopology, leftUsd, hostCeiling, {
       RUN_WORKER_CONCURRENCY_DEFAULTS,
       RUN_WORKER_CONCURRENCY_HARD_CEILINGS,
     })
@@ -662,11 +663,9 @@ export class RootOrchestrator {
 
   /** Live sub-worker ceiling: the topology, re-sized by the realized burn over the live runway. */
   private liveMaxChildren(): LiveMaxSubWorkers {
-    const budget = this.o.cfg.budgetUsd
-    const budgetLeftUsd =
-      budget > 0 && Number.isFinite(budget) ? Math.max(0, budget - this.o.host.spendUsd()) : null
+    const money = this.o.host.mainPartMoney()
     return resolveBurnBoundMaxSubWorkers(this.topologyNow(), this.burnMeter.burn(), {
-      budgetLeftUsd,
+      budgetLeftUsd: money.kind === 'limited' ? money.leftUsd : null,
       secondsLeft: this.secondsLeft(),
     })
   }

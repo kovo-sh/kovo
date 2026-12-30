@@ -35,6 +35,7 @@ import {
   type WitnessedWireExchange,
 } from '../../kernel/wire-leaves.ts'
 import { ECON_CONTROL_READBACK_ROLES, ECON_READBACK_ROLES } from './prove-econ-slot-roles.ts'
+import { mintEvaluationId, tapsOfEvaluation } from './prove-evaluation-identity.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { resolveOracleRoute } from './prove-oracle-routing.ts'
 import { requestTargetsOf } from './prove-request-targets.ts'
@@ -302,7 +303,11 @@ export function settleEconomicConservation(
     core.onCounter?.('coding_prove.conservation.own_object_twins')
   const kis = core.kernelSnapshots
   if (kis.kind === 'bound')
-    kis.onScenarioOracleEvaluated({ family: 'economic_conservation', input: shaped.input, verdict })
+    tapsOfEvaluation(kis, mintEvaluationId()).onScenarioOracleEvaluated({
+      family: 'economic_conservation',
+      input: shaped.input,
+      verdict,
+    })
   else core.onCounter?.(`coding_prove.kis_unavailable.${kis.reason}`)
   const resolvedPath = normalizePathTemplate(shaped.probe.path)
   if (!verdict.confirmed)

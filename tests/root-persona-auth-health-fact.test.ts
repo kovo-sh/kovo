@@ -22,6 +22,7 @@ import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import { tallyLedgerSend } from '../src/server/engine/coding-swarm/swarm-floor.ts'
 import { createSwarmRunLedger } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
 
 const NOW = 1_000_000
 const SECRET_COOKIE = 'sid=s3cr3t-cookie-value'
@@ -64,6 +65,7 @@ function harness(ledger: ReturnType<typeof createSwarmRunLedger>) {
     personaExchanges: () => [],
     ...emptySurfaceHost(),
     spendUsd: () => 1,
+    mainPartMoney: () => moneyLeft(6, 1),
     elapsedSec: () => 60,
     counter: name => void counters.push(name),
   }

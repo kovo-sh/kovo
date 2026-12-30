@@ -32,6 +32,7 @@ import { listenDisposable } from './helpers/disposable.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { liveRoutes } from './helpers/route-coverage.ts'
 import { EMPTY_TALLY } from './helpers/root-surface-host.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
 
 const TC = 'kovo_tc_0123456789abcdef0123456789abcdef'
 const RB = 'kovo_rb_fedcba9876543210fedcba9876543210'
@@ -200,7 +201,7 @@ describe('(b) explore paths carry no canary and no handle', () => {
 
 describe('(c) uncollected_reports footer fact', () => {
   const facts = (uncollectedReports: number): RootFooterFacts => ({
-    budgetUsd: 10,
+    money: moneyLeft(10, 0),
     spendUsd: 0,
     secondsLeft: null,
     activeChildren: 0,

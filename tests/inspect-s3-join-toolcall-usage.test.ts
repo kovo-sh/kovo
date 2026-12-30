@@ -43,6 +43,7 @@ import {
   unwiredPremiseQuery,
 } from './helpers/kernel-port-test-factory.ts'
 import { hostOnlySession } from './helpers/worker-session-options.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
 
 const TARGET = 'http://app.test'
 const SESSION = 's-w1'
@@ -129,6 +130,7 @@ describe('INSPECT S3: toolCallId <-> round <-> exchange join and per-turn usage'
         recordEvent: () => undefined,
         recordCounter: () => {},
         spendUsd: () => 0,
+        mainPartMoney: () => moneyLeft(50, 0),
         elapsedSec: () => 1,
       },
       surface: { read: () => null },

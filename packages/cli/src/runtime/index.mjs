@@ -2,51 +2,40 @@
 import { existsSync } from 'node:fs'
 import * as fs from 'node:fs/promises'
 import { arch } from 'node:os'
-import { redactText } from '../fix-prompt.mjs'
+import * as oldLabs from '../lab-without-record.mjs'
 import { outsideFetch } from '../outside-request.mjs'
 import { resolveHome } from '../rpc.mjs'
+import { interruptedScans, serverReachesDocker } from '../sandbox-use.mjs'
 import { loadSetupState, recordedSandbox, selectedLinuxEngine, setupStatePath } from '../setup-state.mjs'
 import { lastEngine, readStarted, startedEngine } from '../stack-started.mjs'
 import { CliError } from '../util.mjs'
+import { runtimeCommandContext } from './command-context.mjs'
 import { NEVER_RAN, OWN_DOCKER } from './last-docker.mjs'
 import * as linux from './linux.mjs'
 import { exists } from './linux-host.mjs'
+import { nodeVmNet, vmProvenOff } from './linux-vm.mjs'
 import { createVmRuntime, VM_PORTS } from './linux-vm-runtime.mjs'
 import * as macos from './macos.mjs'
 import { clearMachineOff, isKovosEngine, isMarkedOff, machineOf } from './own-machine.mjs'
 import * as windows from './windows.mjs'
-import { wslenvWithoutPaths } from './windows-host.mjs'
 import { engineInUse } from './reused-docker.mjs'
 import { endKeeper, keeperNews, keeperState, keepWslUp, turnKeeperOff, turnKeeperOn, windowsDriveNote } from './wsl-guest.mjs'
 
 export { systemDocker } from './linux.mjs'
-
-/** Use the CLI's environment and runner for native runtime commands. */
-export function runtimeCommandContext(ctx) {
-  return {
-    exec: (command, args, options) => {
-      const env = { ...ctx.env, ...options?.env }
-      return ctx.runner(command, args, { ...options, env: env.WSLENV ? { ...env, WSLENV: wslenvWithoutPaths(env.WSLENV) } : env })
-    },
-    log: line => {
-      if (ctx.env.KOVO_DEBUG) ctx.err(redactText(line))
-    },
-  }
-}
-
-/** Run Windows PowerShell without a profile or terminal input. */
-export function runWindowsPowerShell(ctx, script, options = {}) {
-  return runtimeCommandContext(ctx).exec(
-    'powershell',
-    ['-NoProfile', '-NonInteractive', '-Command', script],
-    options,
-  )
-}
+export { runtimeCommandContext, runWindowsPowerShell } from './command-context.mjs'
 
 /** @typedef {Extract<Awaited<ReturnType<typeof linux.install | typeof macos.install | typeof windows.install>>, {kind:'ready'}>
  *   | import('./linux-vm-runtime.mjs').VmReady} ReadyRuntime */
 
-/** The runtime host ports over the CLI context. @param {boolean} interactive */
+/** Setup only looks into the machine that it is leaving. @returns {Promise<never>} */
+const noRestart = async () => {
+  throw new Error('the machine needs a restart, which would end what runs in it')
+}
+
+/**
+ * The runtime host ports over the CLI context. `ctx.leavesEngine`: setup is leaving Kovo's machine.
+ * @param {boolean} interactive
+ */
 function hostFor(ctx, interactive) {
   return {
     ...runtimeCommandContext(ctx),
@@ -61,24 +50,33 @@ function hostFor(ctx, interactive) {
     notice: ctx.onRuntimeNotice ?? (event => {
       if (event.kind === 'progress' && event.total === null) ctx.err(`[kovo] ${event.label}`)
     }),
-    // Loaded here only: it is built on the stack commands, which run on this module.
-    interruptedScans: async () => (await import('../sandbox-use.mjs')).interruptedScans(ctx, resolveHome(ctx)),
-    serverReachesDocker: async () => (await import('../sandbox-use.mjs')).serverReachesDocker(ctx, resolveHome(ctx)),
+    interruptedScans: async () => interruptedScans(ctx, resolveHome(ctx)),
+    serverReachesDocker: async () => serverReachesDocker(ctx, resolveHome(ctx)),
+    beforeRestart: ctx.leavesEngine === undefined ? async () => oldLabs.beforeDockerRestart(ctx, resolveHome(ctx)) : noRestart,
     // Setup's sandbox job asks the Kovo server; without it, whether a scan runs is not known.
     sandboxUse: ctx.sandboxUse ?? (async () => ({ project: '', scans: { kind: 'unknown', reason: 'nothing asked the Kovo server' } })),
   }
 }
 
 /**
- * The sandbox runtime of this system. Once its engine runs, the machine is no longer off (`own-machine.mjs`).
+ * The sandbox runtime of this system. Once its engine runs, the machine is no longer off (`own-machine.mjs`). Every start of Kovo's own
+ * Docker goes through here, so here Kovo asks before it and looks after it (`lab-without-record.mjs`): Docker may start a lab together
+ * with itself of which Kovo does not know the folder.
  * @param {ReturnType<import('../util.mjs').createContext>} ctx @param {boolean} interactive
+ * @param {() => void} [onStart] called when nothing holds the start back
  */
-export function runtimeFor(ctx, interactive) {
+export function runtimeFor(ctx, interactive, onStart = () => {}) {
   const runtime = systemRuntime(ctx, interactive)
   /** @template {() => Promise<{ kind: string }>} F @param {F} start @returns {F} */
   const starting = start => /** @type {F} */ (async () => {
+    const home = resolveHome(ctx)
+    await oldLabs.beforeDockerStart(ctx, home)
+    onStart()
     const result = await start()
-    if (result.kind === 'ready') clearMachineOff(ctx)
+    if (result.kind === 'ready') {
+      clearMachineOff(ctx)
+      await oldLabs.afterDockerStart(ctx, home, /** @type {ReadyRuntime} */ (result))
+    }
     return result
   })
   return { ...runtime, ensureRunning: starting(runtime.ensureRunning), install: starting(runtime.install) }
@@ -169,7 +167,10 @@ function setupEngine(home, setup) {
   }
 }
 
-/** @param {ReturnType<import('../util.mjs').createContext>} ctx @param {boolean} interactive */
+/**
+ * `ctx.leavesEngine`: the sandbox that setup is leaving, which a damaged record does not name on Linux.
+ * @param {ReturnType<import('../util.mjs').createContext> & { leavesEngine?: 'vm' }} ctx @param {boolean} interactive
+ */
 function systemRuntime(ctx, interactive) {
   const host = hostFor(ctx, interactive)
   const homedir = () => ctx.homedir
@@ -181,7 +182,7 @@ function systemRuntime(ctx, interactive) {
   }
   switch (ctx.platform) {
     case 'linux':
-      return linuxRuntime(selectedLinuxEngine(home), { ...host, homedir: ctx.homedir }, lastOr(linux))
+      return linuxRuntime(ctx.leavesEngine ?? selectedLinuxEngine(home), { ...host, homedir: ctx.homedir }, lastOr(linux))
     case 'darwin':
       return ownCleanup(macos, lastOr, { ...host, homedir })
     case 'win32':
@@ -291,7 +292,7 @@ export async function stopMachine(ctx) {
   }
 }
 
-/** Does the machine Kovo's own Docker runs in run now? It only looks. @returns {Promise<boolean>} */
+/** Does the machine Kovo's own Docker runs in run now? It only looks. @returns {Promise<boolean | null>} null: the look failed */
 async function machineRuns(ctx) {
   const host = hostFor(ctx, false)
   const homedir = () => ctx.homedir
@@ -302,6 +303,25 @@ async function machineRuns(ctx) {
       return macos.vmRuns({ ...host, homedir })
     case 'win32':
       return windows.distroRuns({ ...host, homedir, arch: arch() })
+    default:
+      return false
+  }
+}
+
+/**
+ * Is Kovo's machine off for certain, so that nothing runs in it? It only looks.
+ * @returns {Promise<boolean>} false: it runs, or that is not known
+ */
+export async function machineProvenOff(ctx) {
+  const host = hostFor(ctx, false)
+  const homedir = () => ctx.homedir
+  switch (ctx.platform) {
+    case 'linux':
+      return vmProvenOff({ ...host, homedir: ctx.homedir, net: nodeVmNet() })
+    case 'darwin':
+      return macos.vmProvenOff({ ...host, homedir })
+    case 'win32':
+      return windows.distroProvenOff({ ...host, homedir, arch: arch() })
     default:
       return false
   }
@@ -334,11 +354,17 @@ export async function machineSetToShare(ctx, engine) {
   return machine.kind === 'mac' ? macos.setToShareFolders(machine.host) : windows.setToShare(machine.host)
 }
 
-/** Start the machine {@link machineFolders} finds folders in anew, without them. @param {string} engine */
-export async function closeMachineFolders(ctx, engine) {
-  const machine = machineOfEngine(ctx, engine)
-  if (machine === null) throw new CliError(`Kovo has no machine of its own for the engine ${engine}.`)
-  return (machine.kind === 'mac' ? macos : windows).closeFolders(machine.host)
+/**
+ * Start the machine {@link machineFolders} finds folders in anew, without them. That starts its Docker too: Kovo asks before it and looks
+ * after it, as {@link runtimeFor} does. @param {string} home @param {ReadyRuntime} runtime of that machine
+ */
+export async function closeMachineFolders(ctx, home, runtime) {
+  const machine = machineOfEngine(ctx, runtime.engine)
+  if (machine === null) throw new CliError(`Kovo has no machine of its own for the engine ${runtime.engine}.`)
+  oldLabs.beforeDockerRestart(ctx, home)
+  const closed = await (machine.kind === 'mac' ? macos : windows).closeFolders(machine.host)
+  if (closed.kind !== 'blocked') await oldLabs.afterDockerStart(ctx, home, runtime)
+  return closed
 }
 
 /** The stack of a Kovo home without a setup runs on the system's Docker; Windows has none. @param {string} home */
@@ -367,7 +393,48 @@ export const offSinceDown = async (ctx, home) => isMarkedOff(ctx) && inMachine(c
  * machine at all is the caller's to know on a Mac, where the user's own Docker may have it (`../sandbox-stop.mjs`).
  * @param {string} home
  */
-export const machineStandsStill = async (ctx, home) => inMachine(ctx, home) && !(await machineRuns(ctx))
+export const machineStandsStill = async (ctx, home) => inMachine(ctx, home) && (await machineRuns(ctx)) === false
+
+/**
+ * {@link machineStandsStill}, or does it run with its Docker off, which the next command starts there? Only the WSL distro does that. In a
+ * virtual machine that runs, Kovo starts no Docker: it restarts the machine (`beforeRestart`). It starts nothing, so it does not look into
+ * a distro that may be off. @param {string} home
+ */
+export async function machineDockerOff(ctx, home) {
+  const runs = inMachine(ctx, home) ? await machineRuns(ctx) : null
+  return runs === false || (runs === true && ctx.platform === 'win32' && windows.startsDockerd(hostFor(ctx, false)))
+}
+
+/**
+ * Would a setup that knows of no earlier Docker start Kovo's machine, which stands still, with what is in it? Not when there is none yet,
+ * and on a Mac and on Windows not when it finds a Docker of the user's that answers. It starts nothing.
+ * @returns {Promise<boolean>}
+ */
+export async function setupStartsMachine(ctx) {
+  const host = hostFor(ctx, false)
+  const homedir = () => ctx.homedir
+  switch (ctx.platform) {
+    case 'linux':
+      return (await linuxVmStatus(ctx)).kind !== 'absent'
+    case 'darwin':
+      return macos.setupStartsVm({ ...host, homedir })
+    case 'win32':
+      return windows.setupStartsDistro({ ...host, homedir, arch: arch() })
+    default:
+      return false
+  }
+}
+
+/**
+ * Is Kovo's own Docker without a machine, which only Linux has, off, and the one that this Kovo home would start? It starts nothing.
+ * @param {string} home @param {import('./last-docker.mjs').LastDocker} last
+ */
+export async function nativeDockerOff(ctx, home, last) {
+  if (ctx.platform !== 'linux' || inMachine(ctx, home)) return false
+  // The stack of such a home runs on the system's Docker.
+  if (last.kind === 'none' && onSystemDocker(ctx, home)) return false
+  return linux.ownEngineOff(linuxHost(ctx), last)
+}
 
 /**
  * Uninstall without --purge: stop Kovo's own sandbox, make sure that nothing starts it again, and keep its data, which a later

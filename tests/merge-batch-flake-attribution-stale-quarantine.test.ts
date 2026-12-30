@@ -61,7 +61,7 @@ test('a reach nobody could compute clears nothing: the red gate does not land', 
     reach: () => ({ kind: 'no_verdict', reason: 'no pool node answered' }),
   }
   const verdict = attributeGateFailure(gate(`${summary(1)}${FAIL_LINES}`), M, unanswered)
-  assert.equal(verdict.kind, 'keep')
+  assert.equal(verdict.kind, 'unanswered')
   assert.match(JSON.stringify(verdict), /no pool node answered/)
 })
 

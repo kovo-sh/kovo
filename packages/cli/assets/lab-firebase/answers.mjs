@@ -1,7 +1,7 @@
 // How the lab's Firebase sign-in service says no, and how it reads a request. What is allowed and refused comes from the
-// recorded answers of the real service (`tests/fixtures/firebase-expected.json`). A field Google knows but the record says
-// nothing about is refused by name, so an app that needs it fails where it can be seen. No answer repeats text of the
-// request: where the real service does, the text is left out here.
+// recorded answers of the real service (`tests/fixtures/firebase-expected.json`, `firebase-administrator-expected.json`). A
+// field Google knows but the record says nothing about is refused by name, so an app that needs it fails where it can be seen.
+// No answer repeats text of the request: where the real service does, the text is left out here.
 
 /** A refusal: thrown by a call, sent by the server. `code` is the word libraries read, `detail` the fixed text after it. */
 export class Refusal extends Error {
@@ -36,6 +36,10 @@ export const noAdministrator = () =>
   new Refusal(`Request is missing required authentication credential. ${SIGN_IN_HELP}`, { status: 401, name: 'UNAUTHENTICATED' })
 export const wrongAdministrator = () =>
   new Refusal(`Request had invalid authentication credentials. ${SIGN_IN_HELP}`, { status: 401, name: 'UNAUTHENTICATED' })
+export const noProject = () => new Refusal('PROJECT_NOT_FOUND')
+export const noServiceAccount = () => new Refusal('Not found; Gaia id not found', { status: 404, name: 'NOT_FOUND' })
+/** @param {string} text */
+export const notPermitted = text => new Refusal(text, { status: 403, name: 'PERMISSION_DENIED' })
 
 /** Fields the libraries add to calls that change nothing about the answer. */
 const NO_MEANING = new Set(['clientType'])

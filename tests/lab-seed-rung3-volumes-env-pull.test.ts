@@ -31,6 +31,7 @@ import {
   type SeedLabRunner,
 } from '../src/server/app/cli/seed-cli-ports.ts'
 import { formatSeedCliHelp } from '../src/server/app/cli/seed-cli-args.ts'
+import { noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 
 const scratch = mkdtempSync(join(tmpdir(), 'kovo-lab-rung3-'))
 after(() => rmSync(scratch, { recursive: true, force: true }))
@@ -202,7 +203,12 @@ describe('early lab container exit', () => {
       if (args[0] === 'logs') return 'starting gitapp\nfatal: cannot create /data/git\n'
       return ''
     })
-    const runner = new LaunchProbe({ docker, stateDir: join(scratch, 'state'), env: {} })
+    const runner = new LaunchProbe({
+      listSqliteFiles: noSqliteSearch,
+      docker,
+      stateDir: join(scratch, 'state'),
+      env: {},
+    })
     const repo = mkdtempSync(join(scratch, 'repo-'))
     await assert.rejects(
       runner.launch({
@@ -293,6 +299,7 @@ describe('kovo seed pin image pull', () => {
     let pulled = false
     const calls: string[][] = []
     const docker: SeedDockerCli = {
+      listSqliteFiles: noSqliteSearch,
       output: async args => {
         assertSandboxRuleArgv(args, 'lab')
         calls.push([...args])
@@ -326,6 +333,7 @@ describe('kovo seed pin image pull', () => {
     )
 
     const offline: SeedDockerCli = {
+      listSqliteFiles: noSqliteSearch,
       output: async args => {
         throw new Error(`Docker command failed (${args[0]}): offline`)
       },

@@ -22,7 +22,8 @@ once: they do not change while this Kovo is installed.
   `remediation[].message` out in full in your reply and wait until they say it is done. Only then run the `command` of
   a later entry; running that one first only brings the same answer again.
 - Never put secrets on argv, and never ask the user to paste a key, password or token into the chat.
-- Kovo never blocks waiting for the user, so call `kovo setup --json` again whenever it asks you to check back. A call
+- Only `kovo wait` waits for the user (step 2, "Waiting for the key"). No other command does, so call `kovo setup --json`
+  again whenever it asks you to check back. A call
   that checks on work already running, or on a finished setup, returns within a few seconds. A call that starts long
   work (preparing the sandbox, starting Kovo, booting the lab) waits up to about 25 seconds for it, and the first check
   of Kovo and the lab after a restart or an update can take as long. Only one `kovo setup` runs at a time: if you lost one (for example your tool call was
@@ -82,13 +83,20 @@ case not listed here.
 - **Admin dialog (Windows).** "Windows will ask for admin permission once, to turn on WSL. Please click Yes within
   about 2 minutes; the dialog closes by itself after that." Then keep checking every 30 seconds.
 - **OpenRouter sign-in.** Explain first, then the link: relay `data.message` word for word, with the full
-  `data.signInUrl` in it. Kovo opens no browser; never open the link for the user unless they ask. Wait about 20 seconds
-  and run `kovo setup --json` again until the sign-in is approved; you do not need to ask the user to tell you. If a
-  later run returns a fresh `data.signInUrl`, write that new link out in full again. Every answer of setup and status
-  says in `data.modelKey.kind` where the key stands: at the first `received` (Kovo saves it as soon as it runs) or
-  `saved`, tell the user at once that their key arrived, and do not offer the sign-in again.
+  `data.signInUrl` in it. A last paragraph that starts with "Agent:" is for you: leave it out. Kovo opens no browser; never
+  open the link for the user unless they ask. Then wait (next point). If a later run returns a fresh `data.signInUrl`, write
+  that new link out in full again.
+- **Waiting for the key.** First write the link (or the line of a remote session) out in your reply; only then run
+  `kovo wait --json`. It ends by itself when the key is there, when it was refused, or when the link has ended, so the
+  user does not have to tell you. If your tool can run a command in the background and tells you when it ends, do that.
+  Else run it in the foreground with the longest time limit your tool allows, and again when it was cut off: that harms
+  nothing. If the same answer also asks the user about the app or a restart, do not wait: they reply in the chat anyway.
+  Its answer is that of `kovo status --json`, with what happened: go on with its `data.next.command`. Every answer
+  of wait, setup and status says in `data.modelKey.kind` where the key stands: at the first `received` (Kovo saves it as
+  soon as it runs) or `saved`, tell the user at once that their key arrived, and do not offer the sign-in again. A Kovo
+  that does not know the command `wait`: wait about 20 seconds and run `kovo setup --json` again, until the key is there.
 - **Remote session (`data.remote` is `true`).** The user creates a key and runs one line in their own terminal: relay
-  `data.message` and `remediation[0].command` in full. Never run `--key-prompt` yourself, never ask the user to paste
+  `data.message` and `remediation[0].command` in full, then wait as above. Never run `--key-prompt` yourself, never ask the user to paste
   the key into the chat, and never pipe a key the user pasted. Details: "Setting up on a remote machine (SSH)" in
   `kovo guide troubleshooting`.
 - **Low credit (a `model_credit_low` or `model_credit_below_cap` warning).** It comes right after the key step, in the
@@ -214,6 +222,8 @@ Setup ends here in the chat, not in the dashboard. When `kovo setup --json` retu
    `model_credit_below_cap`, the user's OpenRouter balance is below that cap: the scan still starts and stops when
    credit runs out. Tell the user its text in your reply (it names the credits link and the exact lower-cap command),
    and let them choose: add credit, or run the scan with the lower cap.
+   How small a budget may be depends on the model's prices: it must pay for the first calls and for judging what they
+   find. `budget_too_small` in `warnings[]` says about how much that is. The scan starts all the same; tell the user.
 3. Set up the test accounts: **read** `kovo guide test-accounts`
    Pick the accounts from the app's code, create them in the lab or ask for them, and check each with
    `kovo persona test <handle> --json`. `rate_limited` is not an `error`: keep the account, wait as `data.message` says,

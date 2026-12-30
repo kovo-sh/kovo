@@ -5,7 +5,8 @@
  *
  * Dropped, fail closed: a request the redirected persona was itself served at any point (a passing answer, or a lapsed
  * session), a row whose persona's authority over the route flipped, and a redirect to where an anonymous caller of the
- * same route is sent too (then it says "signed out", whatever that page is called).
+ * same route is sent too (then it says "signed out", whatever that page is called) or, when one of the route's anonymous
+ * redirects cannot be read, may be sent.
  */
 import type { PublicPersona } from '../../domain/persona.ts'
 import { headerCI } from '../core/http/header-read.ts'
@@ -54,6 +55,11 @@ interface RouteReads {
   >
   readonly anonymous: RunWireSummary[]
 }
+
+/** Where a route sends anonymous callers; `unreadable`: one of those redirects cannot be read, so any target may be it. */
+type SignedOutTargets =
+  | { readonly kind: 'known'; readonly targets: ReadonlySet<string | null> }
+  | { readonly kind: 'unreadable' }
 
 /** The returned reader reads one origin's candidates back on its first lead. */
 export function redirectDenialIndexOf({
@@ -108,17 +114,21 @@ export function redirectDenialIndexOf({
   const targetOf = (fact: KisFact): string | null =>
     URL.parse(headerCI(fact.responseHeaders, 'location') ?? '', `${fact.origin}${fact.path}`)
       ?.href ?? null
+  const signedOutTargetsOf = (anonymous: RouteReads['anonymous']): SignedOutTargets => {
+    const targets = new Set<string | null>()
+    for (const { id } of anonymous) {
+      const bounce = readExchange(id)
+      if (bounce === null) return { kind: 'unreadable' }
+      targets.add(targetOf(bounce))
+    }
+    return { kind: 'known', targets }
+  }
   const denialsOf = ({ routeTemplate, requests, anonymous }: RouteReads): RedirectDenialFact[] => {
     /** Where the route sends an anonymous caller, read only once a refusal is at stake. */
-    let signedOut: ReadonlySet<string | null> | null = null
-    const isSignedOutTarget = (fact: KisFact): boolean => {
-      signedOut ??= new Set(
-        anonymous.flatMap(({ id }) => {
-          const bounce = readExchange(id)
-          return bounce === null ? [] : [targetOf(bounce)]
-        }),
-      )
-      return signedOut.has(targetOf(fact))
+    let signedOut: SignedOutTargets | null = null
+    const mayBeSignedOutTarget = (fact: KisFact): boolean => {
+      signedOut ??= signedOutTargetsOf(anonymous)
+      return signedOut.kind === 'unreadable' || signedOut.targets.has(targetOf(fact))
     }
     return [...requests.values()].flatMap(({ redirected, served }) =>
       redirected.flatMap((row, i): RedirectDenialFact[] => {
@@ -132,7 +142,7 @@ export function redirectDenialIndexOf({
         const [redirect, answer] = [readExchange(row.id), readExchange(peer.id)]
         if (redirect === null || answer === null) return []
         const refusal = redirectRefusalOf(routeTemplate, redirect, answer)
-        if (refusal === null || isSignedOutTarget(redirect)) return []
+        if (refusal === null || mayBeSignedOutTarget(redirect)) return []
         const at = { method: 'GET', routeTemplate, refused, served: observed(peer) }
         return [{ kind: 'redirect_denial', ...at, ...refusal }]
       }),

@@ -2,30 +2,22 @@
  * Async twins of `spawnSync` / `execFileSync` so a test can overlap independent child processes with `Promise.all`
  * instead of blocking the event loop on each one in turn. Each child leads its own process group, torn down by the
  * test's `t.after` (SIGTERM, then SIGKILL after a grace) even when an assertion throws before a sibling settles.
- * Node builtins only: pure script tests importing this helper never pull `src/server/runtime/**` into their graph.
+ * Its imports are Node builtins and one script module that itself has only builtins: pure script tests importing this
+ * helper never pull `src/server/runtime/**` into their graph.
  */
 import { spawn, type ChildProcess, type SpawnOptions } from 'node:child_process'
+import { once } from 'node:events'
 import type { TestContext } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
+import { signalGroupOrThrow } from '../../scripts/lib/process-group-reaper.mts'
 
 /** Wait between `SIGTERM` and `SIGKILL` to a child's process group, and after `SIGKILL` before failing teardown. */
 const GROUP_KILL_GRACE_MS = 2_000
 const GROUP_EXIT_POLL_MS = 20
 
-/** `false` once the group is gone (`ESRCH`); any other error (e.g. `EPERM`) surfaces. */
-function signalGroup(pid: number, signal: NodeJS.Signals | 0): boolean {
-  try {
-    process.kill(-pid, signal)
-    return true
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ESRCH') return false
-    throw error
-  }
-}
-
 async function groupExited(pid: number, waitMs: number): Promise<boolean> {
   const deadline = Date.now() + waitMs
-  while (signalGroup(pid, 0)) {
+  while (signalGroupOrThrow(pid, 0)) {
     if (Date.now() >= deadline) return false
     await delay(GROUP_EXIT_POLL_MS)
   }
@@ -43,11 +35,14 @@ function spawnGroupForTest(
   t.after(async () => {
     const pid = child.pid
     if (pid === undefined) return
-    if (!signalGroup(pid, 'SIGTERM') || (await groupExited(pid, GROUP_KILL_GRACE_MS))) return
-    if (!signalGroup(pid, 'SIGKILL') || (await groupExited(pid, GROUP_KILL_GRACE_MS))) return
-    throw new Error(
-      `spawnAsync: process group ${pid} survived SIGKILL for ${GROUP_KILL_GRACE_MS}ms`,
-    )
+    const endedBy = async (signal: NodeJS.Signals): Promise<boolean> =>
+      !signalGroupOrThrow(pid, signal) || (await groupExited(pid, GROUP_KILL_GRACE_MS))
+    if (!(await endedBy('SIGTERM')) && !(await endedBy('SIGKILL')))
+      throw new Error(
+        `spawnAsync: process group ${pid} survived SIGKILL for ${GROUP_KILL_GRACE_MS}ms`,
+      )
+    // On macOS a group is gone before its finished leader is collected: the test still ends after the child's exit.
+    if (child.exitCode === null && child.signalCode === null) await once(child, 'exit')
   })
   return child
 }
@@ -173,6 +168,18 @@ export function startForTest(
   child.once('error', error => (text += String(error)))
   return { child, output: () => text }
 }
+
+/**
+ * The program of a node child (`startForTest` with `stdin: 'pipe'`) that must not outlive this process, SIGKILL included: it
+ * lives, whatever else it does, until the pipe this process holds ends.
+ */
+export const UNTIL_THE_TEST_ENDS = `process.stdin.resume().once('close', () => process.exit())`
+
+/**
+ * The same for a shell script that waits: a condition, true while this process is there. It looks at the test and never at the
+ * script's own parent, so a program can still outlive the one that started it. `kill` is part of the shell: no process starts.
+ */
+export const THE_TEST_RUNS = `kill -0 ${process.pid} 2>/dev/null`
 
 /** `execFileSync` semantics: resolves with stdout and rejects (with stderr) unless the child exits 0. */
 export async function execFileAsync(

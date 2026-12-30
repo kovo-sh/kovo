@@ -21,6 +21,7 @@ import {
   statSync,
 } from 'node:fs'
 import { delimiter, isAbsolute, join, resolve } from 'node:path'
+import { signalGroupOrThrow } from './process-group-reaper.mts'
 
 export type SpawnCommand =
   | { readonly ok: true; readonly path: string }
@@ -105,13 +106,9 @@ export function unresolvedSpawnReason(cmd: string, reason: string, cwd: string):
 export const REVIEWER_KILL_GRACE_MS = 2_000
 export const DRIVER_KILL_GRACE_MS = REVIEWER_KILL_GRACE_MS + 3_000
 
-/** Signal a whole process group (pgid = leader pid); an already-gone group (ESRCH) is not an error. */
+/** Signal a whole process group (pgid = leader pid); an already-gone group is not an error. */
 export function signalGroup(pid: number, signal: NodeJS.Signals): void {
-  try {
-    process.kill(-pid, signal)
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException)?.code !== 'ESRCH') throw err
-  }
+  signalGroupOrThrow(pid, signal)
 }
 
 /** `transportError`: the driver never ran (spawn failure), so a re-run may succeed where this one could not. */

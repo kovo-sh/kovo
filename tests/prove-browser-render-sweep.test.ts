@@ -351,6 +351,32 @@ describe('cross-principal render sweep', () => {
     assert.deepEqual(await dropped(() => null), { kept: 0, reasons: ['round_clock_unarmed'] })
   })
 
+  it('(c) twins of pages the round read leave the write room for as much as one more visit', async () => {
+    const clock = { now: 0 }
+    const { port, visits } = fakePort(clock, () => ({}))
+    const tookMs: number[] = []
+    const timed: RenderSweepBrowserPort = {
+      visit: async req => {
+        const from = clock.now
+        clock.now += 95
+        const visit = await port.visit(req)
+        tookMs.push(clock.now - from)
+        return visit
+      },
+    }
+    const ledger = Array.from({ length: 40 }, (_, i) => exchange('bob', 'GET', `/page-${i}`))
+    const { h, counters } = host(ledger, timed, () => Math.max(0, 1_000 - clock.now))
+    const twins = await capturePrewriteTwins(h, 'alice', 'POST /comments')
+    const leftMs = 1_000 - clock.now
+    const longestMs = Math.max(...tookMs)
+    assert.ok(leftMs >= longestMs, `left ${leftMs}ms, one visit took ${longestMs}ms`)
+    // It stops for the write alone: one more visit would have left less than that.
+    assert.ok(leftMs < 2 * longestMs, `left ${leftMs}ms, one visit took ${longestMs}ms`)
+    assert.equal(twins?.of('bob').size, visits.length)
+    assert.equal(counters.length, 40 - visits.length)
+    assert.ok(counters.every(c => c.endsWith('.prewrite_twin_dropped.left_to_write')))
+  })
+
   it('(c) twins captured after the write reached the ledger never pair', async () => {
     const { port } = fakePort({ now: 1_000 }, () => ({}))
     const write = exchange('alice', 'POST', '/both', 201)

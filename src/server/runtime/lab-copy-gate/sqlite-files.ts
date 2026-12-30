@@ -6,11 +6,12 @@
 import { posix } from 'node:path'
 import { isSearched, mountHolding, sqliteFilesNamedIn } from '../lab/lab-sqlite-places.ts'
 import type { ContainerPlaces } from '../lab/lab-sqlite-places.ts'
-import { SQLITE_SIDE_FILES, sqliteFilesIn } from './databases.ts'
+import { SQLITE_SIDE_FILES } from './databases.ts'
 import type { Engine } from './engine.ts'
 import { isMissing } from './engine.ts'
 import type { Original } from './original.ts'
 import { asList, asText } from './refusal.ts'
+import { belowTop, sqliteFilesIn } from './tar-files.ts'
 import type { Owner, Workshop } from './workshop.ts'
 
 export interface SqliteFile {
@@ -44,12 +45,6 @@ export interface FoundSqlite {
   readonly leftOut: readonly string[]
 }
 
-/** What follows the name of the archived file or folder itself: the engine calls everything in an archive by that name. */
-const belowTop = (path: string): string => {
-  const slash = path.indexOf('/')
-  return slash < 0 ? '' : path.slice(slash)
-}
-
 /**
  * Which of the SQLite files `own` (in the container's own files) and `mounted` (by tree, read through the first mount of
  * it) are databases of the app, by the one rule of the live discovery (`lab/lab-sqlite-places.ts`). Each is named once, by the
@@ -70,7 +65,7 @@ export function databasesOf(
     mounts: mounts.map(({ target, readOnly }) => ({ destination: target, writable: !readOnly })),
     ram: { tmpfs: inMemory, shm: 'absent' },
   }
-  const named = new Set(sqliteFilesNamedIn(env, workdir))
+  const named = sqliteFilesNamedIn(env, workdir)
   const isOfApp = (name: string): boolean => named.has(name) || isSearched(name, places)
 
   const databases: AppSqlite[] = []

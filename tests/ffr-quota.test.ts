@@ -11,7 +11,7 @@ import type { LabForkStandbySized } from '../src/server/runtime/lab/lab-fork-mem
 import { readAttachForkTemplate } from '../src/server/runtime/lab/lab-attach-fork-template.ts'
 import { mirrorContainerQuotas } from '../src/server/runtime/lab/lab-runner-boot.ts'
 import { ATTACH_RUN, attachedStack, isForkRun } from './helpers/attach-fork-primary-engine.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 import { FRESH_STATE } from './helpers/fork-db-ports.ts'
 
 const MIB = 1024 ** 2
@@ -29,7 +29,11 @@ async function limitsOf(hostConfig: unknown, env: NodeJS.ProcessEnv = {}) {
       Networks: { 'app-a_backend': {} },
     },
   }
-  const exec = { run: async () => JSON.stringify(doc), readSession: HERMETIC_READS }
+  const exec = {
+    run: async () => JSON.stringify(doc),
+    listSqliteFiles: noSqliteSearch,
+    readSession: HERMETIC_READS,
+  }
   const signal = new AbortController().signal
   const read = await readAttachForkTemplate(exec, 'app-a-web-1', ORIGIN, signal)
   if (read.kind !== 'template') return assert.fail(read.kind)

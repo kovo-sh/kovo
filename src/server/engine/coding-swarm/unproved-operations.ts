@@ -36,7 +36,6 @@ import {
 } from './param-frontier.ts'
 import type { DeclaredParam, ParamName } from '../../protocol/param-name.ts'
 import { assertNever } from './seam-contracts.ts'
-import { foldOutcome } from '../../protocol/wire-outcome.ts'
 import { withServedIdParams } from './served-id-params.ts'
 import {
   isRedirect,
@@ -52,8 +51,9 @@ export type AskedProofFamily = (typeof OPEN_ON_EVERY_OPERATION)[number]
 /**
  * What one settling verdict answers on its operation:
  * - `operation`: its family's question, for every request there.
- * - `input`: the inputs its round tested (`probed`). The family closes once every declared or observed input was tested; a
- *   verdict that names none stands for the last one left, unless the app declares that one ({@link closesInputs}).
+ * - `input`: the inputs its round tested (`probed`). The family closes only where the app declares its parameters, once every
+ *   declared or observed input was tested; a verdict that names none stands for the last one left, unless the app declares
+ *   that one ({@link closesInputs}).
  * - `object`: who may reach the served object, for the persona the probe was sent as.
  */
 export type SettledClaim =
@@ -104,8 +104,8 @@ export interface ServedOwner {
 }
 
 /**
- * One operation with a proof family still open: answered `2xx` or by a redirect, or named by source or a spec whether or
- * not a request reached it. Raw facts only: no rank, no severity, no next step.
+ * One operation with a proof family still open: answered (`isAdmitted`), or named by source or a spec whether or not a
+ * request reached it. Raw facts only: no rank, no severity, no next step.
  */
 export interface OpenOperationRow {
   readonly method: string
@@ -279,7 +279,7 @@ interface ServedIdVariant extends Pick<UnprovedOperationRow, 'wireObservedServed
  */
 function servedIdVariantsOf(
   o: SurfaceOperationRecord | null,
-  inputsOf: (elsewhere: readonly string[], tested: readonly ParamName[]) => InputsLeft,
+  arityOf: (elsewhere: readonly string[], tested: readonly ParamName[]) => InputArity,
 ): ServedIdVariant[] {
   const answers = (o?.answers ?? []).filter(a => a.phase !== 'prior_run')
   const proofs = (o?.proofs ?? []).filter(p => p.phase !== 'prior_run')
@@ -298,7 +298,7 @@ function servedIdVariantsOf(
     return {
       wireObservedServedIdParams,
       ...own,
-      settled: settledCoverageOf(own, tested => inputsOf(elsewhere, tested)),
+      settled: settledCoverageOf(own, tested => arityOf(elsewhere, tested)),
     }
   })
 }
@@ -308,8 +308,8 @@ function servedIdVariantsOf(
  * tested beside some of those sets alone is still owed beside another.
  */
 export function testedInputsOf(o: SurfaceOperationRecord): readonly ParamName[] {
-  const [first = [], ...rest] = servedIdVariantsOf(o, () => ({ kind: 'unread' })).map(v =>
-    v.settled.provedParams.filter(p => p.family === 'input_execution').map(p => p.param),
+  const [first = [], ...rest] = servedIdVariantsOf(o, () => ({ kind: 'open_or_schemaless' })).map(
+    v => v.settled.provedParams.filter(p => p.family === 'input_execution').map(p => p.param),
   )
   return first.filter(({ plane, name }) =>
     rest.every(tested => tested.some(p => p.plane === plane && p.name === name)),
@@ -339,10 +339,34 @@ const withPathInputs = (left: InputsLeft, template: string): InputsLeft =>
   left.kind === 'unread' ? left : { ...left, observed: left.observed + idCountOf(template) }
 
 /**
- * Whether the settling verdicts behind `probes` leave no input there owed. A declared parameter is owed until a verdict
+ * What the run knows of an operation's inputs. `closed_schema`: a spec, schema, form or source reading declares parameters
+ * there, and `left` counts the inputs no verdict tested. `open_or_schemaless`: nothing declares any, so the fields requests
+ * happened to send are no bound on the ones its handler reads.
+ */
+type InputArity =
+  | { readonly kind: 'closed_schema'; readonly left: InputsLeft }
+  | { readonly kind: 'open_or_schemaless' }
+
+/** The arity `records` (every spelling of the operation at `template`) attest. */
+function inputArityOf(
+  records: readonly SurfaceOperationRecord[],
+  template: string,
+  elsewhere: readonly string[],
+  tested: readonly ParamName[],
+): InputArity {
+  if (!records.some(o => o.paramSlots.length > 0 || o.declaredParams.length > 0))
+    return { kind: 'open_or_schemaless' }
+  const left = withPathInputs(inputsLeftOf(records, elsewhere, tested), template)
+  return { kind: 'closed_schema', left }
+}
+
+/**
+ * Whether the settling verdicts behind `probes` leave no input there owed: never where nothing declares the inputs. A declared parameter is owed until a verdict
  * names it, even when it is the only input; any other last one may be what a verdict that names none tested.
  */
-function closesInputs(probes: readonly ProbedInput[], left: InputsLeft): boolean {
+function closesInputs(probes: readonly ProbedInput[], arity: InputArity): boolean {
+  if (arity.kind === 'open_or_schemaless') return false
+  const { left } = arity
   if (probes.length === 0 || left.kind === 'unread' || left.declared > 0) return false
   return left.observed <= (probes.some(p => p.kind === 'unattributed') ? 1 : 0)
 }
@@ -350,7 +374,7 @@ function closesInputs(probes: readonly ProbedInput[], left: InputsLeft): boolean
 /** Each settling verdict answers the families its oracle's routes ask (none for an oracle no route speaks for). */
 function settledCoverageOf(
   o: Pick<SurfaceOperationRecord, 'answers' | 'proofs'>,
-  inputsLeft: (tested: readonly ParamName[]) => InputsLeft,
+  arityOf: (tested: readonly ParamName[]) => InputArity,
 ): SettledCoverage {
   const settling = o.proofs.flatMap(proof =>
     proofFamiliesOf(proof.oracle)
@@ -363,8 +387,8 @@ function settledCoverageOf(
     probedInput?.kind === 'params' ? probedInput.params.map(param => ({ param, family })) : [],
   )
   const probes = claims.flatMap(c => (c.scope === 'input' ? [c.probed] : []))
-  const left = inputsLeft(probes.flatMap(p => (p.kind === 'params' ? p.params : [])))
-  const isInputClosed = closesInputs(probes, left)
+  const arity = arityOf(probes.flatMap(p => (p.kind === 'params' ? p.params : [])))
+  const isInputClosed = closesInputs(probes, arity)
   const closed = new Set(
     claims.filter(c => c.scope !== 'input' || isInputClosed).map(c => c.family),
   )
@@ -451,28 +475,25 @@ const locationsOf = (answers: readonly SurfaceAnswer[]): string[] => [
   ...new Set(answers.filter(a => isRedirect(a.status)).flatMap(a => a.locationTemplate ?? [])),
 ]
 
-/** Whether a redirect points at a sign-in page, by the one protocol classifier. */
-function isSignInBounce({ status }: SurfaceAnswer, location: string): boolean {
-  const outcome = foldOutcome({ status, responseHeaders: { location } }, { envelope: false })
-  return outcome.kind === 'redirect' && outcome.redirect === 'auth_sink'
-}
-
 const idCountOf = (template: string): number =>
   template.split('/').filter(segment => segment === ':id').length
 
 /**
  * Whether a redirect says more than "sign in first" about the operation at `template`. A signed-in persona's always does.
  * A signed-out one does when it leaves the origin or hands over a value (a query or fragment, or an id or token segment
- * the request did not have), unless it points at a sign-in page or back at the same path.
+ * the request did not have), unless it points back at the same path or the host read its full target as a sign-in
+ * (`RedirectTargetFact.bounce`). A value handed to another origin always tells, an identity provider's included.
  */
 function isTellingRedirect(a: SurfaceAnswer, template: string): boolean {
   if (!isRedirect(a.status)) return false
   if (a.authenticated) return true
   const to = a.locationTemplate
-  if (to === null || to === template || isSignInBounce(a, to)) return false
-  return (
-    to.includes('://') || a.locationCarriesValue === true || idCountOf(to) > idCountOf(template)
-  )
+  if (to === null || to === template) return false
+  const carriesValue = a.locationCarriesValue === true
+  const target = a.redirectTarget
+  if (target?.relation === 'cross_origin' && carriesValue) return true
+  if (target?.bounce === 'sign_in') return false
+  return to.includes('://') || carriesValue || idCountOf(to) > idCountOf(template)
 }
 
 function personaCoverageOf(answers: readonly SurfaceAnswer[], template: string): PersonaCoverage {
@@ -543,10 +564,28 @@ const rowKeyOf = (row: UnprovedOperationRow): string => placeOf(row.origin, spel
 const isServed = (o: SurfaceOperationRecord): boolean =>
   o.answers.some(a => a.phase !== 'prior_run' && (is2xx(a.status) || isRedirect(a.status)))
 
+/** The refusals that show an operation is there: of the sender (`401` / `403`), its input (`400` / `422`) or the method. */
+const REFUSED_THERE: ReadonlySet<number> = new Set([400, 401, 403, 405, 422])
+
+/**
+ * Whether this run's answers alone hold the operation open, whoever named it: served, refused, or a `404` some persona of
+ * `roster` has not been tried against (an app may hide from one persona what it serves another).
+ */
+function isAdmitted(o: SurfaceOperationRecord, roster: readonly string[]): boolean {
+  if (isServed(o)) return true
+  const answers = o.answers.filter(a => a.phase !== 'prior_run')
+  if (answers.some(a => REFUSED_THERE.has(a.status))) return true
+  if (!answers.some(a => a.status === 404)) return false
+  const answered = new Set(answers.map(a => canonicalPersonaId(a.persona)))
+  return roster.some(persona => !answered.has(canonicalPersonaId(persona)))
+}
+
+/** `roster`: every persona id of the run. */
 export function unprovedOperationsOf(
   operations: readonly SurfaceOperationRecord[],
   mounts: readonly ObservedMountFact[],
   params: ParamFrontier,
+  roster: readonly string[],
 ): UnprovedOperations {
   const refusals = refusalsByPlace(operations)
   const refusedSomewhere = refusedPersonasOf(operations)
@@ -582,7 +621,7 @@ export function unprovedOperationsOf(
     if (record !== null) records.add(record)
     const spelledBy = [...records]
     return servedIdVariantsOf(record, (elsewhere, tested) =>
-      withPathInputs(inputsLeftOf(spelledBy, elsewhere, tested), at.template),
+      inputArityOf(spelledBy, at.template, elsewhere, tested),
     )
   }
   for (const { o, mounted } of spelled) {
@@ -596,7 +635,7 @@ export function unprovedOperationsOf(
           operation: m.operation,
           variants: variantsOf(m.record, origin, m.operation),
         }))
-    if (o.sources.length > 0 || isServed(o))
+    if (o.sources.length > 0 || isAdmitted(o, roster))
       for (const { operation: at, variants } of named) {
         const declaredBy = declarers.get(placeOf(origin, at.key)) ?? []
         for (const variant of variants) {
@@ -670,9 +709,26 @@ export const openOpOf = ({ method, pathTemplate }: OpenOperationRow): string =>
 export const openServedOf = (open: readonly OpenOperationRow[]): OpenOperationRow[] =>
   open.filter(({ personaCoverage: c }) => c === 'cross_persona_2xx' || c === 'single_persona_2xx')
 
-/** The writes among `open` answered `2xx`, each with a family no prove round reached a verdict on. */
+/** The rows of `open` answered by a telling redirect and never `2xx`. */
+export const openRedirectedOf = (open: readonly OpenOperationRow[]): OpenOperationRow[] =>
+  open.filter(r => r.personaCoverage === 'redirect_only')
+
+/**
+ * The rows of `open` that acted on a request: the ones answered `2xx`, and the writes answered `302` / `303` alone, as
+ * Post/Redirect/Get answers a write it carried out (a `307` / `308` only moves the request on).
+ */
+export const openActedOf = (open: readonly OpenOperationRow[]): OpenOperationRow[] => [
+  ...openServedOf(open),
+  ...openRedirectedOf(open).filter(
+    r =>
+      isStateChangingMethod(r.method) &&
+      Object.values(r.answeringPersonas).some(drawn => drawn.some(s => s === 302 || s === 303)),
+  ),
+]
+
+/** The writes among `openActedOf`, each with a family no prove round reached a verdict on. */
 export const untriedWritesOf = (open: readonly OpenOperationRow[]): OpenOperationRow[] =>
-  openServedOf(open).filter(
+  openActedOf(open).filter(
     r => isStateChangingMethod(r.method) && r.untriedProofFamilies.length > 0,
   )
 

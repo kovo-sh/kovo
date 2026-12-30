@@ -11,7 +11,7 @@ import { type Manifest, recordDiskReserve } from './manifest.ts'
 import { dataDirOf } from './run-copy.ts'
 
 const DAY_MS = 86_400_000
-export const GIB_BYTES = 1024 ** 3
+const GIB_BYTES = 1024 ** 3
 
 export const DEFAULT_DEST = '~/.local/share/kovo-run-viewer/runs'
 export const DEFAULT_MIN_FREE_GB = '50'

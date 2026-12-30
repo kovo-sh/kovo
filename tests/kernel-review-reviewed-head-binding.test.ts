@@ -2,27 +2,40 @@
  * R3-05 head binding (kovo-dispatch-kernel-review.mjs): a review PASS, its reviewer-session record and its memo cover
  * exactly the head the reviewer audited. A kernel commit landing on the branch during the post-review fast guard, the
  * post-review gates or the train-parity check fails the chain closed, records nothing for the new head, and the retry reviews that commit.
- * Hermetic: temp git repo and state dirs; reviewer sessions are a spawn shim, every gate and the train-parity child
- * run the REAL check-kernel-review.ts.
- * The chain is synchronous (spawnSync), so in one process the cases can only queue: this file is also the entry that
- * runs ONE case (`--review-case <name> <root>`), and each case gets its own process, repo and state dirs. Not worker threads:
- * their forks all copy one shared address space and end up slower than the queue.
+ * Hermetic: temp git repo and state dirs per case; reviewer sessions are a spawn shim, every gate and the train-parity step
+ * run the REAL check-kernel-review.ts in this process (tests/helpers/kernel-review-rig.ts) and once as the real child,
+ * which must answer the same (exit 1: kernel-review-first-gate.test.ts, through the enqueue). The cases run one after the
+ * other: a process per case spent most of its CPU on loading the same modules, and all at once held over 4 GB.
  */
 import assert from 'node:assert/strict'
 import { spawnSync, type SpawnSyncOptions } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
-import { describe, test, type TestContext } from 'node:test'
+import { after, before, describe, test } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { spawnTetheredAsync } from './helpers/spawn-async.ts'
+import { runReviewScriptsInProcess } from './helpers/kernel-review-rig.ts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const CHECKER = join(REPO_ROOT, 'scripts/check-kernel-review.ts')
 type Chain = {
   runKernelReviewChain: (job: object, deps: object) => { ok: boolean; reason?: string }
 }
-let krv: Chain
+const krv = (await import(
+  pathToFileURL(join(REPO_ROOT, 'scripts/lib/kovo-dispatch-kernel-review.mjs')).href
+)) as Chain
+const scripts = runReviewScriptsInProcess([
+  'scripts/check-kernel-review.ts exit 0',
+  'scripts/lib/kovo-dispatch-kernel-review.mjs exit 0',
+])
 
 const K1 = 'src/server/kernel/alpha.ts'
 const K2 = 'src/server/kernel/beta.ts'
@@ -58,8 +71,8 @@ function cleanEnv(state: string): NodeJS.ProcessEnv {
   }
 }
 
-/** main (manifest {K1,K2}) + agents/feat: a K1 change and the review pin + Reviewed-by commit (= `reviewed`). */
-function setup(root: string) {
+/** The repo in `root/repo`, with the environment and commands of its case. */
+function repoIn(root: string) {
   const repo = join(root, 'repo')
   const env = cleanEnv(root)
   const git = (...args: string[]) => {
@@ -76,6 +89,12 @@ function setup(root: string) {
     git('commit', '-q', '--allow-empty', '-m', msg)
     return git('rev-parse', 'HEAD')
   }
+  return { repo, env, git, write, commit }
+}
+
+/** main (manifest {K1,K2}) + agents/feat: a K1 change and the review pin + Reviewed-by commit (= `reviewed`). */
+function prepare(root: string) {
+  const { repo, git, write, commit } = repoIn(root)
   mkdirSync(repo)
   git('init', '-q', '-b', 'main')
   write(MANIFEST, JSON.stringify({ version: 1, files: [K1, K2] }))
@@ -95,7 +114,14 @@ function setup(root: string) {
     `review: independent kernel review pin ${CASE_ID}\n\nReviewer verdict: pass. full audit\n\n` +
       `Reviewed-by: claude-opus-5-6 ${CASE_ID}\nAuthor-model: claude-opus-5-6`,
   )
-  return { repo, env, git, write, commit, main, reviewed }
+  return { repo, main, reviewed }
+}
+type Prepared = ReturnType<typeof prepare>
+
+/** A case's own copy of the prepared repo. */
+function setup(root: string, { repo, main, reviewed }: Prepared) {
+  cpSync(repo, join(root, 'repo'), { recursive: true, preserveTimestamps: true })
+  return { ...repoIn(root), main, reviewed }
 }
 type Repo = ReturnType<typeof setup>
 
@@ -382,34 +408,16 @@ function reviewCase(name: string, run: (s: Repo) => void) {
   }
 }
 
-const CASE_FLAG = '--review-case'
-const passedLine = (name: string) => `REVIEW_CASE_PASSED ${name}`
-/** Runs one case in its own process; it passes only on exit 0 plus the line printed after its last assertion. */
-async function inOwnProcess(t: TestContext, name: string): Promise<void> {
-  const root = mkdtempSync(join(tmpdir(), 'kovo-krbind-'))
-  const args = [fileURLToPath(import.meta.url), CASE_FLAG, name, root]
-  const ran = spawnTetheredAsync(t, process.execPath, args, {
-    cwd: process.cwd(),
-    signal: t.signal,
-  })
-  // Registered after the spawn's own teardown, so the case's process group is gone before its files are.
-  t.after(() => rmSync(root, { recursive: true, force: true }))
-  const { status, signal, stdout, stderr } = await ran
-  assert.equal(status, 0, `case process ended with ${signal ?? status}:\n${stdout}\n${stderr}`)
-  assert.ok(stdout.split('\n').includes(passedLine(name)), `case never finished:\n${stdout}`)
-}
-
-const flagAt = process.argv.indexOf(CASE_FLAG)
-if (flagAt < 0)
-  describe('a kernel review pass is bound to the reviewed head', { concurrency: true }, () => {
-    for (const name of reviewCases.keys()) test(name, t => inOwnProcess(t, name))
-  })
-else {
-  const [name = '', root = ''] = process.argv.slice(flagAt + 1)
-  const run = reviewCases.get(name)
-  assert.ok(run && root, `unknown case or no root: ${name}`)
-  const chain = pathToFileURL(join(REPO_ROOT, 'scripts/lib/kovo-dispatch-kernel-review.mjs')).href
-  krv = (await import(chain)) as Chain
-  run(setup(root))
-  console.log(passedLine(name))
-}
+describe('a kernel review pass is bound to the reviewed head', () => {
+  const scratch = mkdtempSync(join(tmpdir(), 'kovo-krbind-'))
+  after(() => rmSync(scratch, { recursive: true, force: true }))
+  let prepared: Prepared
+  before(() => void (prepared = prepare(scratch)))
+  for (const [name, run] of reviewCases)
+    test(name, t => {
+      const root = mkdtempSync(join(tmpdir(), 'kovo-krbind-'))
+      t.after(() => rmSync(root, { recursive: true, force: true }))
+      run(setup(root, prepared))
+    })
+  after(() => assert.deepEqual(scripts.unproven(), [], 'never compared with the real process'))
+})

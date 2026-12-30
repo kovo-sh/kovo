@@ -134,8 +134,9 @@ function distinctDeclaredRoutes(routes: readonly OpenapiRouteRow[]): OpenapiRout
 }
 
 /**
- * The repo specs' rows, one per in-scope server that deploys the operation (`placeDeclaredRoute`). `openapi-routes.jsonl`
- * lists exactly these.
+ * The repo specs' rows, one per in-scope server that deploys the operation (`placeDeclaredRoute`). An operation whose
+ * servers name no host may be deployed on any of the run's origins, so it is a row on each; beside a server that does name
+ * one, a relative server is the target's. `openapi-routes.jsonl` lists exactly these.
  */
 export function repoSpecRows(
   records: readonly RouteGuardIRRecord[],
@@ -145,9 +146,9 @@ export function repoSpecRows(
   const inScope = new Set(origins.map(o => o.toLowerCase()))
   return distinctDeclaredRoutes(
     records.flatMap(r =>
-      placeDeclaredRoute(r, [target], o => inScope.has(o.toLowerCase())).routes.map(route =>
-        openapiRouteRow(r, route, target),
-      ),
+      placeDeclaredRoute(r, r.mounts.some(m => m.kind === 'absolute') ? [target] : origins, o =>
+        inScope.has(o.toLowerCase()),
+      ).routes.map(route => openapiRouteRow(r, route, target)),
     ),
   )
 }
@@ -219,7 +220,7 @@ function bumpDeclaredGraphql(
 }
 
 export interface SeamSurfaceDeps {
-  /** Timer source of the code-graph stage wait. */
+  /** Unread since the plane stopped waiting for the code graph; kept so existing callers still compile. */
   readonly runtime: HostRuntime
   /** White-box repository root; `null` => black-box (no topology, nothing seeded). */
   readonly repoRoot: string | null
@@ -240,9 +241,9 @@ export interface SeamSurfaceBinding {
   readonly port: KovoScanRuntime['surface']
   /**
    * Write the topology docs (white-box only), the stamped external report and the seed manifest (any mode) into the
-   * run-shared plane's host dir; write failures and seed-manifest refusals throw. White-box: also builds the code
-   * graph and resolves once it is published (`code-graph.md` on disk BEFORE the Root's turn 1), or fails open on a
-   * build error, `signal` abort or the registered stage-wait ceiling (`awaitCodeGraphStage`); never rejects for it.
+   * run-shared plane's host dir; write failures and seed-manifest refusals throw. White-box: also starts the code-graph
+   * build and never waits for it: sessions open on its `pending` status line, and a later sub-worker's opening carries
+   * the published summary. Never rejects for the graph.
    */
   seedSharedPlane(sharedDir: string, signal: AbortSignal): Promise<void>
   /** Teardown: abort every code-graph build still running (parser threads terminated), then join them (never rejects). */
@@ -293,7 +294,7 @@ export function createSeamSurface(deps: SeamSurfaceDeps): SeamSurfaceBinding {
   const closing = new AbortController() // aborted by `drainCodeGraph`: a graph nobody will query is not worth a wait
   return {
     port: { read },
-    async seedSharedPlane(sharedDir, signal) {
+    async seedSharedPlane(sharedDir) {
       if (deps.externalReport !== null) {
         const report = deps.externalReport
         timeline.workspace.trace({
@@ -352,7 +353,6 @@ export function createSeamSurface(deps: SeamSurfaceDeps): SeamSurfaceBinding {
       const build = stageCodeGraph(repoRoot, sharedDir, deps.bump, closing.signal, timeline)
       builds.add(build)
       void build.finally(() => builds.delete(build))
-      await awaitCodeGraphStage(deps.runtime, build, signal, deps.bump)
     },
     async drainCodeGraph() {
       closing.abort(new Error('the run surface is closing'))

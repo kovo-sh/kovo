@@ -13,9 +13,9 @@
  * order = broker record order, `sameObjectDenialOn`), one for the very same request and in the same state universe first
  * (`row.forkId`). Lab forks copy the live target, so a baseline refusal on one pairs with a serve on another; what a run
  * itself changed must not, so a row whose persona's authority over that route flipped anywhere in the run
- * (`RunAuthority.flips`) takes no part, refused or served. A refusal of an object nobody was served is no denial (the object may not exist); a
+ * (`RunAuthority.flips`) is no side of a pair, refused or served. A refusal of an object nobody was served is no denial (the object may not exist); a
  * REST read naming no object has no such doubt, so its lone 403 is kept unpaired (`UnpairedDenialFact`), unless the same
- * persona was also served that read. A 404 is kept as the raw `not_found` fact it is (`denialOutcomeOf`), never credited as an authorization
+ * persona was also served that read, a serve after its authority flipped included. A 404 is kept as the raw `not_found` fact it is (`denialOutcomeOf`), never credited as an authorization
  * refusal. The case file picks, per route and persona, the refusal
  * naming the probed object. An exchange the broker followed to another origin never
  * witnesses its request origin, and a row without a host-injected persona is never an identity (skipped).
@@ -96,6 +96,8 @@ interface RouteGroup {
   readonly refused: Map<string, Map<string, IndexedExchange>>
   /** Every distinct served exchange, keyed by persona handle + object + path + universe (insertion = broker record order). */
   readonly served: Map<string, IndexedExchange>
+  /** The serves a flip of their own persona bears on, keyed alike: they only show a refusal was lifted, never pair with one. */
+  readonly servedAfterFlip: Map<string, IndexedExchange>
 }
 
 /** `objectKey`: the object a protocol call names in its body, which its path cannot tell (`RunWireSummary.target`). */
@@ -124,8 +126,8 @@ function requestKindOf(template: string, path: string, wire: DecodedWire): Route
 
 /**
  * A `403` on a REST read naming no object, or only a query (the case file shows that one only when it filters by an id the
- * probed record held), which never served the refused persona either (that would be a passing refusal,
- * no line). A `401` is a lapsed session, and a refused write may lack its anti-forgery token.
+ * probed record held), which never served the refused persona either, before or after a role grant (that
+ * would be a passing refusal, no line). A `401` is a lapsed session, and a refused write may lack its anti-forgery token.
  */
 const isLoneRefusal = (
   g: RouteGroup,
@@ -137,7 +139,9 @@ const isLoneRefusal = (
   asked.names !== 'object_denial' &&
   asked.isReadOperation &&
   foldStatus(fact.status).kind === 'forbidden' &&
-  ![...g.served.values()].some(s => s.fact.persona.handle === handle && isSameObject(fact, s.fact))
+  ![...g.served.values(), ...g.servedAfterFlip.values()].some(
+    s => s.fact.persona.handle === handle && isSameObject(fact, s.fact),
+  )
 
 /** Build the run's denial index once; the returned reader selects one lead's sibling denials (pure). */
 export function observedDenialIndexOf(
@@ -164,7 +168,9 @@ export function observedDenialIndexOf(
     const method = row.method.toUpperCase()
     const path = row.pathAndQuery
     const route = declaredRouteOf(origin, method, path, opId)
-    if (route.kind !== 'unique' || isFlipped(handle, row)) continue
+    if (route.kind !== 'unique') continue
+    const flipped = isFlipped(handle, row)
+    if (flipped && refused) continue
     const key = JSON.stringify([origin, method, route.identity, opId])
     let group = groups.get(key)
     if (group === undefined) {
@@ -175,6 +181,7 @@ export function observedDenialIndexOf(
         opId,
         refused: new Map(),
         served: new Map(),
+        servedAfterFlip: new Map(),
       }
       groups.set(key, group)
     }
@@ -193,7 +200,8 @@ export function observedDenialIndexOf(
       group.refused.set(handle, mine)
     } else {
       const servedKey = JSON.stringify([handle, path, objectKey, row.forkId])
-      if (!group.served.has(servedKey)) group.served.set(servedKey, seen)
+      const serves = flipped ? group.servedAfterFlip : group.served
+      if (!serves.has(servedKey)) serves.set(servedKey, seen)
     }
   }
   const denials: OriginDenial[] = []

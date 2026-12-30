@@ -18,7 +18,8 @@ import { argumentReadingsOf } from './exact-object-args.ts'
 import { isOwnerRefusedRead } from './owner-refused-read.ts'
 import type { OwnerReference, PreWriteRecord } from './pre-write-owner.ts'
 import { namingIdentitiesOf, standaloneRecordsOf } from './prober-recipient.ts'
-import { foldedName, isIdListKey, referentOf } from './referent-names.ts'
+import { foldedName, isIdListKey, pathSegmentsOf, referentOf } from './referent-names.ts'
+import { sharesAccount } from './shared-account.ts'
 import type { ObservedDenialFact } from './sibling-facts.ts'
 import {
   decodedRequestOf,
@@ -33,7 +34,8 @@ import {
 } from './wire-facts.ts'
 
 /**
- * Whether the actor owned the record a write changed, before the write:
+ * Whether the actor owned the record a write changed, before the write. The handles of one attested account (`sharesAccount`)
+ * are one persona here: an owner's session and its API token own the same records.
  *   - `is_owner`: the record named the actor and no other recorded persona, and it is certain that it named an account;
  *   - `is_owner_refused_read`: the same, yet the application refused the actor a read of it (`owner-refused-read.ts`);
  *   - `is_owner_moving_record`: the record named the actor alone, but the write sets one of the record's references to another value;
@@ -54,7 +56,7 @@ type PersonaProbe = KisFact & { readonly actorPersona: string }
 /** The pre-write exchange created the record: a write whose path does not name the record's own id yet. */
 const createdRecord = (stated: KisFact, objectIds: ReadonlySet<string>): boolean =>
   !decodedRequestOf(stated).isReadOperation &&
-  !stated.path.split('/').some(segment => objectIds.has(selfIdNorm(segment)))
+  !pathSegmentsOf(stated.path).some(segment => objectIds.has(selfIdNorm(segment)))
 
 const objectIdsOf = ({ bindings, innermost }: RequestObject): ReadonlySet<string> =>
   new Set([...(innermost === null ? [] : (bindings.get(innermost) ?? []))].map(selfIdNorm))
@@ -137,26 +139,32 @@ export function actorOwnerRelationOf(
   const objectIds = objectIdsOf(probed)
   const holdersOf = ({ value }: OwnerReference): readonly string[] =>
     [...principalIds].flatMap(([handle, ids]) => (ids.has(value) ? [handle] : []))
-  const named = new Set(references.flatMap(holdersOf))
-  /** `persona` alone is named, and by an account reference: it created the record, or its only reference is no bare serial. */
-  const isCertainOwner = (persona: string): boolean => {
-    if (named.size !== 1 || !named.has(persona)) return false
-    if (stated.actorPersona === persona && createdRecord(stated, objectIds)) return true
+  const named = [...new Set(references.flatMap(holdersOf))]
+  /** `handle` is of one account with every named handle. */
+  const isOfNamedAccount = (handle: string): boolean =>
+    named.every(holder => sharesAccount(snapshot, holder, handle))
+  /** One account alone is named, and by an account reference: it created the record, or its only reference is no bare serial. */
+  const isCertainOwner = (): boolean => {
+    if (named.length === 0 || !named.every(isOfNamedAccount)) return false
+    const creator = stated.actorPersona
+    if (creator !== null && isOfNamedAccount(creator) && createdRecord(stated, objectIds))
+      return true
     const [only, ...others] = references
     return (
       only !== undefined &&
       others.length === 0 &&
-      (!isNumericSegment(only.value) || nestedAccountOf(snapshot, stated, persona, only))
+      (!isNumericSegment(only.value) ||
+        named.some(holder => nestedAccountOf(snapshot, stated, holder, only)))
     )
   }
-  if (named.has(probe.actorPersona)) {
-    if (!isCertainOwner(probe.actorPersona)) return 'may_be_owner'
+  if (named.some(holder => sharesAccount(snapshot, holder, probe.actorPersona))) {
+    if (!isOfNamedAccount(probe.actorPersona) || !isCertainOwner()) return 'may_be_owner'
     if (movesRecord(probe, before, objectIds)) return 'is_owner_moving_record'
     return isOwnerRefusedRead(snapshot, probe, probed, stated)
       ? 'is_owner_refused_read'
       : 'is_owner'
   }
-  return [...named].some(isCertainOwner) ? 'is_not_owner' : 'unstated'
+  return isCertainOwner() ? 'is_not_owner' : 'unstated'
 }
 
 /**

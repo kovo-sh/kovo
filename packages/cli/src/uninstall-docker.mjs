@@ -17,8 +17,8 @@
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import {
-  containerOwner, engineTime, imagesKovoUsed, isKovoImage, isOtherLabImage, isProxyImage, kovoSince, networkOwner, otherKovo,
-  readImages, volumeOwner,
+  containerOwner, engineTime, imagesKovoUsed, isKovoImage, isOtherLabImage, isProxyImage, isSharedVolume, kovoSince, networkOwner,
+  otherKovo, readImages, volumeOwner,
 } from './docker-leftovers.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { labEngine, sandboxOf } from './lab-engine.mjs'
@@ -35,7 +35,7 @@ import { dataVolumeName, pulledImages, stackPaths } from './stack-files.mjs'
 import { isForeign, isKovoLabelled, isStackContainer, leftAloneNote, onlyOtherKovo, readEngine, stackThings } from './stack-owner.mjs'
 import { lastEngine } from './stack-started.mjs'
 import { printedCommand } from './user-command.mjs'
-import { commandOnPath } from './util.mjs'
+import { commandOnPath, isQuestion } from './util.mjs'
 
 /** @param {StepResult} result */
 export const isFailure = result => result.kind === 'failed' || result.kind === 'left_behind'
@@ -231,10 +231,15 @@ export function dockerPurge(ctx, { home, config, ownedRuntime }) {
         return DOCKER_GONE
       }
       // An engine that started says itself whose it is.
-      if (!(started ? own : await ranInOwnSandbox())) return unreachable(error, left)
+      if (!(started ? own : await ranInOwnSandbox())) {
+        if (isQuestion(error)) throw error
+        return unreachable(error, left)
+      }
       own = ownIsBroken = true
       await addSystemDocker(false)
       const why = redactText(error?.message ?? error, { max: Number.POSITIVE_INFINITY })
+      // The question before a start of it has no use: all in it goes, and nothing has to run for that.
+      if (isQuestion(error)) return { kind: 'skipped', reason: "Kovo's own sandbox is deleted without starting it." }
       return { kind: 'skipped', reason: `Kovo's own sandbox does not work, so it is deleted without stopping Kovo in it first. (${why})` }
     }
     if (own) await addSystemDocker(false)
@@ -301,7 +306,7 @@ export function dockerPurge(ctx, { home, config, ownedRuntime }) {
       return lab !== undefined && inScope(scope, own => own === lab)
     }
     const isStacks = v => {
-      if (labProjectOf(v) !== undefined) return false
+      if (labProjectOf(v) !== undefined || isSharedVolume(v)) return false
       const owner = volumeOwner(v, state, scoped)
       return owner === 'ours' || (owner === 'unsure' && proven.has(v.name))
     }
@@ -329,11 +334,27 @@ export function dockerPurge(ctx, { home, config, ownedRuntime }) {
       ...item('labs', {
         containers: namesOf(state.containers.filter(ofLab)),
         networks: namesOf(state.networks.filter(ofLab)),
-        volumes: namesOf(state.volumes.filter(ofLab)),
+        volumes: namesOf(state.volumes.filter(v => ofLab(v) || (isSharedVolume(v) && volumeOwner(v, state, scoped) === 'ours'))),
       }),
       ...item('kovo', { containers: namesOf(holders), networks: [], volumes: stacks }),
       ...(other === null ? [] : [{ kind: /** @type {const} */ ('other_kovo'), folder: other }]),
     ]
+  }
+
+  /**
+   * The images of Kovo and of its labs, which an uninstall without `--purge` leaves in the user's Docker: often the most of what stays.
+   * @param {Docker} docker @param {(args: string[]) => string} command @param {import('./lab-scope.mjs').LabScope} scope
+   */
+  const imagesStay = async (docker, command, scope) => {
+    try {
+      const images = (await readImages(docker)).filter(image => isKovoImage(image) && !isOtherLabImage(image, scope))
+      if (images.length === 0) return null
+      return `Kovo's images stay in your Docker, too: ${listed(images)}. To delete them, once no container uses them: ` +
+        `\`${command(['image', 'rm', ...images.flatMap(imageRefs)])}\`.`
+    } catch (error) {
+      return `Kovo's images stay in your Docker, too, but Docker did not list them (${redactText(error?.message ?? error)}). ` +
+        `\`${command(['image', 'ls'])}\` does.`
+    }
   }
 
   /** The labs step of an uninstall without `--purge`, once its stack is down. @returns {Promise<StepResult>} */
@@ -352,7 +373,8 @@ export function dockerPurge(ctx, { home, config, ownedRuntime }) {
     if (running.length > 0) return { kind: 'failed', detail: `Kovo could not stop ${running.join('; ')}.` }
     const kept = labs.length > 0 ? labsKeptNote(labs) : null
     const others = keptLabsNote(scope)
-    report.notes.push(...[kept, others].filter(note => note !== null))
+    const images = state === null ? null : await imagesStay(docker, args => printedCommand('docker', argsOn(runtime, args), ctx), scope)
+    report.notes.push(...[kept, others, images].filter(note => note !== null))
     const and = others === null ? '' : ` ${others}`
     if (labs.length > 0) return { kind: 'done', detail: `Stopped and kept ${labs.length} lab(s).${and}` }
     return { kind: 'skipped', reason: `This Kovo had no lab.${and}` }
@@ -452,6 +474,9 @@ async function removeData({ docker, command, down, names }, report) {
   const left = nowThings(state)
   const note = leftAloneNote(stackThings(state, names).filter(isForeign))
   if (note !== null) report.notes.push(note)
+  const shared = state.volumes.filter(v => isSharedVolume(v) && volumeOwner(v, state, names) === 'foreign').map(v => v.name)
+  if (shared.length > 0)
+    report.notes.push(`The volume ${shared.join(', ')} stays in Docker: the labs of the other Kovo there use it too.`)
   /** @type {{ line: string, fix: Fix }[]} */
   const lines = []
   /**

@@ -30,6 +30,7 @@ import { bash, ORIGIN, progressOf, runRootOverCorpus } from './helpers/code-grap
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
 import { judgedVerdictOf } from './helpers/proof-settlement.ts'
 import { factBoundBoard } from './helpers/swarm-board-test-factory.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
 
 const LIVE: SightingUniverse = { kind: 'canonical' }
 const fork = (forkId: string): SightingUniverse => ({ kind: 'fork', forkId })
@@ -94,11 +95,11 @@ function harness(dirs: readonly string[] = []) {
           () => ledger.snapshot().operations,
         ),
       spendUsd: () => 0,
+      mainPartMoney: () => moneyLeft(10, 0),
       elapsedSec: () => 0,
       counter: () => {},
     },
     board,
-    budgetUsd: 10,
     maxChildren: 4,
     secondsLeft: null,
     routeCoverageFile: null,
@@ -249,7 +250,7 @@ describe('(c) open_leads served_2xx', () => {
     assert.match(segment('open_leads'), / served_2xx=1 /)
   })
 
-  it('the production engine names a verified lead until it is ruled out, on an append-only tail', async t => {
+  it('the production engine names a verified lead until it is claimed, on an append-only tail', async t => {
     const repo = writeCodeGraphCorpus()
     t.after(() => rmSync(repo, { recursive: true, force: true }))
     const ledger = new RunSurfaceLedger()
@@ -262,7 +263,7 @@ describe('(c) open_leads served_2xx', () => {
             '--oracle intra_tenant_rbac any signed-in user deletes',
         ),
         bash('kovo-board claim 1'),
-        bash('kovo-board acquit 1 --basis source --at app/views.py:16 login_required guards it'),
+        bash('kovo-board acquit 1 --basis source login_required guards it'),
         ['finish_scan', { disposition: 'inconclusive', summary: 'done' }],
       ],
       undefined,

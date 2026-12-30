@@ -52,6 +52,7 @@ test('a rate limit is read from the status and standard headers, with the wait e
   assert.deepEqual(read(429, { 'Retry-After': '3600' }), { status: 429, retryAfterSec: 3600 })
   const date = new Date(now + 90_000).toUTCString()
   assert.deepEqual(read(503, { 'retry-after': date }), { status: 503, retryAfterSec: 90 })
+  assert.deepEqual(read(429, { 'X-Retry-After': '10' }), { status: 429, retryAfterSec: 10 })
   assert.deepEqual(read(429, {}), { status: 429, retryAfterSec: null })
   assert.equal(read(401, { 'x-ratelimit-reset': '60' }), null)
   assert.equal(read(200, { 'retry-after': '5' }), null)

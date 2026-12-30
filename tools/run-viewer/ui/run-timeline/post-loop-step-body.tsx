@@ -21,7 +21,7 @@ type Lead = Extract<
 const NOT_RECORDED = 'not recorded'
 
 export function PostLoopStepBody({ page }: { page: PostLoopPage }) {
-  const { detail, runId } = page
+  const { detail, runId, row } = page
   if (detail === null) return null
   switch (detail.kind) {
     case 'coverage_recorded':
@@ -31,6 +31,7 @@ export function PostLoopStepBody({ page }: { page: PostLoopPage }) {
         <AttemptsBody
           detail={detail}
           runId={runId}
+          stepId={row.stepId}
           about={'about' in page ? page.about : { agents: {}, rejectClasses: {} }}
         />
       )

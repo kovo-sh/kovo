@@ -955,7 +955,7 @@ describe('intra_tenant_rbac settlement: refused-then-done route (real kernel)', 
     round[3] = { ...round[3]!, seq: 4 }
     const { out } = await settle(round)
     assert.equal(out.confirmed, false)
-    assert.equal(out.reasonCode, 'missing_role_restriction_premise')
+    assert.equal(out.reasonCode, 'rbac_probe_not_served')
     assert.notEqual(out.failedStage, 'probe_denied_by_target')
     assert.equal(out.facts?.kind === 'role_premise_gap' && out.facts.probeServed, false)
     assert.ok(
@@ -985,7 +985,7 @@ describe('intra_tenant_rbac settlement: refused-then-done route (real kernel)', 
     round[3] = { ...round[3]!, seq: 4 }
     const { out } = await settle(round)
     assert.equal(out.confirmed, false)
-    assert.equal(out.reasonCode, 'missing_role_restriction_premise')
+    assert.equal(out.reasonCode, 'rbac_probe_not_served')
     assert.ok(out.hint?.endsWith(' refused_then_done=foreign_activity_in_window'), String(out.hint))
   })
   test('no bound run fact log (single-worker transcript) fails closed before the kernel', async () => {
@@ -1012,7 +1012,7 @@ describe('intra_tenant_rbac settlement: refused-then-done route (real kernel)', 
     ] as const) {
       const { out, counters } = await settle([...round], QUIET, marker)
       assert.equal(out.confirmed, false)
-      assert.equal(out.reasonCode, 'missing_role_restriction_premise')
+      assert.equal(out.reasonCode, 'rbac_probe_not_served')
       assert.ok(!out.hint?.includes('refused_then_done'), String(out.hint))
       assert.ok(!counters.some(c => c.includes('refused_then_done')), counters.join('\n'))
     }

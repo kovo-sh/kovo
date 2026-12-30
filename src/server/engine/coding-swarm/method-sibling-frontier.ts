@@ -78,10 +78,13 @@ export interface MethodSiblings {
   readonly unsentForms: readonly UnsentFormRow[]
 }
 
+/** A form's action, and the literal pairs its body sends (`FormAction`). */
+type DeclaredFormAction = OperationSpelling & { readonly formPairs: readonly string[] }
+
 /** What one answered hop declares (`RouteHop`; `[]`: nothing). */
 interface AnswerDeclarations {
   readonly allowedMethods: readonly string[]
-  readonly formActions: readonly OperationSpelling[]
+  readonly formActions: readonly DeclaredFormAction[]
   readonly exchangeId: string
 }
 
@@ -174,7 +177,7 @@ export class MethodSiblingFrontier {
   observe(
     at: OperationIdentity,
     answer: AnswerDeclarations,
-    identityOf: (action: OperationSpelling) => OperationIdentityResult,
+    identityOf: (action: DeclaredFormAction) => OperationIdentityResult,
   ): void {
     this.observeMethods(at, answer.allowedMethods, answer.exchangeId)
     for (const action of answer.formActions) {

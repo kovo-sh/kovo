@@ -1,7 +1,7 @@
 /**
  * Everything that happens between two model calls of a session, in its one order:
  *
- *   park (a Root that yielded to its workers) -> `beginTurn` -> abort check -> board delta -> overflow checkpoint and its
+ *   park (a Root that yielded to its workers) -> `beginTurn` -> abort check -> board delta and wire answers -> overflow checkpoint and its
  *   resume facts -> turn admission -> worker events -> `[host progress]` line -> the model call.
  *
  * Parking comes before `beginTurn`, so idle time is never recorded as turn latency. Worker events come after the
@@ -9,7 +9,11 @@
  * prefix stays byte-identical. A sub-worker runs the same boundary; it never parks and has no worker events.
  */
 import type { TurnProgress } from '../../core/budgets/turn-gate.ts'
+import { parseVariantOperationKey } from '../../core/url/lead-operation-key.ts'
+import type { BoardLeadHost, BoardLeadRow } from './board-lead-lifecycle.ts'
+import type { LeadWireRow } from './lead-wire-answer.ts'
 import * as role from './root-session.ts'
+import { anchoredRouteOf } from './scoped-operation-spelling.ts'
 import { renderSwarmBoardEvent, type SwarmBoardEvent } from './swarm-board.ts'
 import type { SwarmLlmResponse } from './swarm-llm-types.ts'
 import { renderCheckpointResumeFacts } from './worker-checkpoint-state.ts'
@@ -28,6 +32,31 @@ export interface TurnBoundaryDeps {
   readonly beginTurn: () => void
   /** Its latest persisted explore round (`r<N>`), or `null`. */
   readonly latestRound: () => string | null
+  /** The run's host-written route ledger past a cursor. */
+  readonly readWire: BoardLeadHost['readWire']
+}
+
+/** One answer the host recorded on an exact route, as a session is shown it. */
+export interface HostWireFeedbackTuple {
+  readonly route: string
+  /** The persona that sent it (`<persona> lab_fork`: against a fork, never the live target). */
+  readonly principal: string
+  readonly status: number
+  /** `w<N>:r<M>`: who sent it, in which round. */
+  readonly roundId: string
+}
+
+/** Distinct recorded answers by {@link answerKeyOf}. */
+type WireAnswers = Map<string, LeadWireRow>
+
+/** The recorded answers a session follows, folded from the route ledger as it grows. */
+interface WireFeedbackState {
+  cursor: number
+  /** Board head at the latest look: a lead posted since may name a route answered earlier. */
+  head: number
+  readonly pending: WireAnswers
+  /** In the current conversation already. */
+  readonly shown: WireAnswers
 }
 
 /** What a session was already shown, carried from one boundary to the next. */
@@ -38,12 +67,14 @@ export interface TurnBoundaryState {
   roleProgress: role.RoleProgressState
   /** The worker-event batch the current conversation holds and no turn has acted on. */
   pushedBatch: string | null
+  readonly wire: WireFeedbackState
 }
 
 export const freshTurnBoundary = (): TurnBoundaryState => ({
   seenResets: 0,
   roleProgress: role.FRESH_ROLE_PROGRESS,
   pushedBatch: null,
+  wire: { cursor: 0, head: 0, pending: new Map(), shown: new Map() },
 })
 
 /** Ask the model, or end the session. */
@@ -59,7 +90,7 @@ export async function runRootTurnBoundary(
   await role.parkIfYielded(o.role, o.signal)
   d.beginTurn()
   if (o.signal.aborted) return { kind: 'stop', reason: 'aborted' }
-  await deliverBoardDelta(d)
+  await deliverBoardDelta(d, state)
   await session.checkpointIfOverflowing()
   if (session.checkpointResets !== state.seenResets) await appendResumeFacts(d, state)
   if (!o.admitTurn()) return { kind: 'stop', reason: 'budget' }
@@ -68,12 +99,15 @@ export async function runRootTurnBoundary(
   return { kind: 'ask' }
 }
 
-/** Append the role's unseen board events (one `user` message) and advance the session's board cursor. */
-export async function deliverBoardDelta({
-  o,
-  session,
-  swarmCounter,
-}: Pick<TurnBoundaryDeps, 'o' | 'session' | 'swarmCounter'>): Promise<readonly SwarmBoardEvent[]> {
+/**
+ * Append the role's unseen board events (one `user` message) and advance the session's board cursor, then the answers other
+ * workers drew on the routes of the leads it follows (one more).
+ */
+export async function deliverBoardDelta(
+  d: Pick<TurnBoundaryDeps, 'o' | 'session' | 'swarmCounter' | 'readWire'>,
+  { wire }: Pick<TurnBoundaryState, 'wire'>,
+): Promise<readonly SwarmBoardEvent[]> {
+  const { o, session, swarmCounter } = d
   const { cursor, events } = role.unseenBoardEvents(o, session.seenSeq, swarmCounter)
   if (events.length > 0) {
     const title = `Board update (#${session.seenSeq + 1}..#${cursor}):`
@@ -81,7 +115,78 @@ export async function deliverBoardDelta({
     await session.append({ role: 'user', content })
   }
   session.seenSeq = cursor
+  const answers = unseenWireAnswers(d, wire)
+  const content = formatHostWireFeedbackTuples(answers)
+  if (content !== null) {
+    swarmCounter('board.wire_feedback_delivered', answers.length)
+    await session.append({ role: 'user', content })
+  }
   return events
+}
+
+/** Two rows are one answer when everything but the round that drew them is equal. */
+const answerKeyOf = ({ origin, op, persona, answer, universe }: LeadWireRow): string =>
+  JSON.stringify([origin, op, persona, answer.status, universe.kind])
+
+/** The exact operation a row was recorded on, with its origin when the lead names one. */
+const feedbackTupleOf = (
+  { workerId, roundId, origin, op, persona, answer, universe }: LeadWireRow,
+  { lead }: BoardLeadRow,
+): HostWireFeedbackTuple => {
+  const route = parseVariantOperationKey(op)
+  const spelled = route === null ? null : anchoredRouteOf({ origin: lead.origin && origin, route })
+  return {
+    route: spelled ?? op,
+    principal: universe.kind === 'fork' ? `${persona} lab_fork` : persona,
+    status: answer.status,
+    roundId: `${workerId}:${roundId}`,
+  }
+}
+
+/**
+ * The recorded answers of other workers on exactly the routes of the leads this session follows (its own; every lead for
+ * the Root), each distinct one once per conversation. An answer nobody's lead names waits for a lead that does.
+ */
+function unseenWireAnswers(
+  { o: { board, role: session, workerId }, readWire }: Pick<TurnBoundaryDeps, 'o' | 'readWire'>,
+  wire: WireFeedbackState,
+): readonly HostWireFeedbackTuple[] {
+  const { rows, cursor } = readWire(wire.cursor)
+  wire.cursor = cursor
+  const known = wire.pending.size
+  for (const row of rows) {
+    const key = answerKeyOf(row)
+    if (row.workerId !== workerId && !wire.shown.has(key) && !wire.pending.has(key))
+      wire.pending.set(key, row)
+  }
+  if (wire.pending.size === 0 || (wire.pending.size === known && wire.head === board.head))
+    return []
+  wire.head = board.head
+  const followed = board.leads
+    .rows()
+    .filter(({ lead }) => session.kind === 'root' || lead.workerId === workerId)
+  return followed.flatMap(row =>
+    board.leads.rowsOnRoute([...wire.pending.values()], row.lead).map(answer => {
+      const key = answerKeyOf(answer)
+      wire.pending.delete(key)
+      wire.shown.set(key, answer)
+      return feedbackTupleOf(answer, row)
+    }),
+  )
+}
+
+/**
+ * The recorded answers as raw facts, one line each (`null`: none): the exact route, who sent it, the status, the round. The
+ * host adds no reading of its own, so one persona's 403 never stands for another route, persona or object.
+ */
+export function formatHostWireFeedbackTuples(
+  tuples: readonly HostWireFeedbackTuple[],
+): string | null {
+  if (tuples.length === 0) return null
+  return [
+    '[host wire] answers other workers drew on the routes of your leads (each holds for that request alone):',
+    ...tuples.map(t => `${t.route}: ${t.principal} ${t.status} (${t.roundId})`),
+  ].join('\n')
 }
 
 /**
@@ -106,6 +211,10 @@ async function appendResumeFacts(
   state.seenResets = session.checkpointResets
   state.roleProgress = role.FRESH_ROLE_PROGRESS
   state.pushedBatch = null
+  const { pending, shown } = state.wire
+  for (const [key, row] of shown) pending.set(key, row)
+  shown.clear()
+  state.wire.head = 0
   const content = renderCheckpointResumeFacts({
     reset: state.seenResets,
     latestRound: latestRound(),

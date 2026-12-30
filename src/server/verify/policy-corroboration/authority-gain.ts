@@ -12,7 +12,7 @@
  * so it stays the reviewer's question. An exchange that handed the write a value it presents is shown beside it
  * (`issuancesBehind`).
  */
-import { REDACTED } from '../../../secret-redaction.ts'
+import { assertNever } from '../../../shared/run-status.ts'
 import { selfIdNorm } from '../../kernel/support/response-leaves.ts'
 import { foldStatus, outcomeIsOk } from '../../protocol/wire-outcome.ts'
 import { routeEffectPlaneOf } from '../coding-prove/prove-oracle-routing.ts'
@@ -30,7 +30,15 @@ import {
   type AuthorityRecord,
 } from './authority-flips.ts'
 import type { DeclaredRouteReader } from './declared-route-words.ts'
-import { handedNothingTo, NO_OWN_STATE } from './fork-universe-scope.ts'
+import {
+  foldedMintsOf,
+  handedNothingTo,
+  isIncomparable,
+  NO_OWN_STATE,
+  presentedValuesOf,
+  redactionSourceOf,
+  type RedactionSource,
+} from './fork-universe-scope.ts'
 import { surelyBefore } from './grant-candidates.ts'
 import { namingIdentitiesOf, recordedPrincipalIdsOf } from './prober-recipient.ts'
 import {
@@ -48,6 +56,7 @@ import {
   isAnonymousKisFact,
   isPolicyRefusalOf,
   isTypedForbiddenFact,
+  mintedValuesOf,
   outcomeExchangeOf,
   probeReachOf,
 } from './wire-facts.ts'
@@ -109,7 +118,8 @@ function bearsOnRead(snapshot: KernelInputSnapshotV1, write: KisFact, read: KisF
 /**
  * The write proves who its sender is: it signed in, or it submits a sealed value no recorded answer handed out (a password,
  * a one-time code). Stepping up with one's own factor is the application's own policy at work. A value some answer did hand
- * out is an invite or a link, which the reviewer weighs.
+ * out is an invite or a link, which the reviewer weighs. One the host minted (a password the probe sets on somebody else's
+ * account) is no factor of anybody's; a placeholder may hide any value, so it always counts as one (fail closed).
  */
 function submitsOwnFactor(snapshot: KernelInputSnapshotV1, write: KisFact): boolean {
   if (write.actorPersona !== null && isSignInAnswer(snapshot, write.actorPersona, write))
@@ -119,11 +129,26 @@ function submitsOwnFactor(snapshot: KernelInputSnapshotV1, write: KisFact): bool
   const shown = snapshot.facts.flatMap(f =>
     f !== write && typeof f.responseBody === 'string' ? [f.responseBody.toLowerCase()] : [],
   )
+  const presented = presentedValuesOf(write)
+  const mints = foldedMintsOf(mintedValuesOf(snapshot))
+  const isFactor = (sent: string, source: RedactionSource): boolean => {
+    switch (source) {
+      case 'host_mint':
+        return false
+      case 'vault_secret':
+        return true
+      case 'unknown':
+        return isIncomparable(sent) || !shown.some(body => body.includes(sent))
+      default:
+        return assertNever(source, 'RedactionSource')
+    }
+  }
   return scalars.some(([, v]) => {
     if (typeof v !== 'string') return false
-    if (v.includes(REDACTED)) return true
-    const sent = v.toLowerCase()
-    return showsSealedCredential(sent) && !shown.some(body => body.includes(sent))
+    const sent = v.trim().toLowerCase()
+    if (!isIncomparable(sent) && !showsSealedCredential(sent)) return false
+    if (presented === null) return true
+    return isFactor(sent, redactionSourceOf(sent, 'request_non_vault', presented, mints))
   })
 }
 

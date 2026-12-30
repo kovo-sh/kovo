@@ -228,8 +228,7 @@ describe('board acquittals', () => {
       })
     const wire = (workerId: string, seq: string, round: string) =>
       run(workerId, 'acquit', seq, '--basis', 'wire', '--round', round, 'empty list').exitCode
-    const source = (seq: string) =>
-      run('w2', 'acquit', seq, '--basis', 'source', '--at', `${FILE}:1`, 'org check')
+    const source = (seq: string) => run('w2', 'acquit', seq, '--basis', 'source', 'org check')
     const states = () => board.leads.rows().map(r => r.state.kind)
     return { board, run, post, answer, wire, source, states }
   }
@@ -238,11 +237,12 @@ describe('board acquittals', () => {
     const h = harness(t)
     for (const text of ['read by id', 'read through the export job']) h.post(text)
     h.run('w2', 'claim', '1')
-    assert.equal(h.source('1').exitCode, 0)
+    h.answer('w2', 'r1')
+    assert.equal(h.wire('w2', '1', 'r1'), 0)
     assert.deepEqual(h.states(), ['acquitted', 'open'])
     h.run('w2', 'claim', '2')
-    h.answer('w2', 'r1')
-    assert.equal(h.wire('w2', '2', 'r1'), 0)
+    h.answer('w2', 'r2')
+    assert.equal(h.wire('w2', '2', 'r2'), 0)
     assert.deepEqual(h.states(), ['acquitted', 'acquitted'])
   })
 
@@ -269,32 +269,42 @@ describe('board acquittals', () => {
     assert.equal(h.wire('w2', '1', 'r9'), 0)
   })
 
-  it('on source: a rejected proof does not block it, a wire anomaly on its route does', t => {
+  it('on source: refused, whatever the wire said', t => {
     const h = harness(t)
     h.post('thin check')
     h.run('w2', 'claim', '1')
-    h.board.leads.observeProof('w2', ['r1'], OPEN_REJECT)
-    assert.equal(h.source('1').exitCode, 0)
+    const out = h.source('1')
+    assert.equal(out.exitCode, 2)
+    assert.match(out.text, /acquit_source_disabled/)
+    assert.deepEqual(h.states(), ['claimed'])
+  })
+
+  it('on wire, for a lead naming no oracle: only an anomaly that served the claim contests a denial', t => {
+    const h = harness(t)
+    const postBare = (text: string) => h.run('w1', 'lead', 'src', '--route', ROUTE, text)
     const anomaly = (kind: WireAnomalyKind) =>
       h.board.leads.observeAnomaly({
         ...{ kind, route: operationKey(ROUTE), detail: 'split', exchangeIds: ['x1'] },
         servedBy: { origin: ORIGIN, target: true },
         origin: { kind: 'round', workerId: 'w1', roundId: 'r1' },
       })
-    // A coverage fact bars nothing.
-    anomaly('unexplored_template')
-    h.post('second hypothesis')
-    h.run('w2', 'claim', '2')
-    assert.equal(h.source('2').exitCode, 0)
-    h.post('third hypothesis')
-    h.run('w2', 'claim', '3')
-    anomaly('principal_split')
-    const blocked = h.source('3')
+    // A denial is what a status split shows, and an unexplored template is a coverage fact.
+    for (const kind of ['principal_split', 'authentication_split', 'unexplored_template'] as const)
+      anomaly(kind)
+    postBare('no owner check')
+    h.run('w2', 'claim', '1')
+    h.answer('w2', 'r1')
+    assert.equal(h.wire('w2', '1', 'r1'), 0)
+    anomaly('foreign_canary')
+    postBare('second hypothesis')
+    h.post('one that names its oracle')
+    for (const seq of ['2', '3']) h.run('w2', 'claim', seq)
+    h.answer('w2', 'r2')
+    const blocked = h.run('w2', ...['acquit', '2', '--basis', 'wire', '--round', 'r2', 'refused'])
     assert.equal(blocked.exitCode, 2)
-    assert.match(
-      blocked.text,
-      /already answered anomalously on .* \(principal_split exchanges=x1\)/,
-    )
+    assert.match(blocked.text, /already answered anomalously on .* \(foreign_canary exchanges=x1\)/)
+    assert.equal(h.wire('w2', '3', 'r2'), 0)
+    assert.deepEqual(h.states(), ['acquitted', 'claimed', 'acquitted'])
   })
 })
 

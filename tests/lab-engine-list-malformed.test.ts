@@ -14,7 +14,7 @@ import {
 } from '../src/server/runtime/lab/lab-engine-list.ts'
 import { inspectClonedServerSpec } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
 import { PG_ADAPTER } from '../src/server/runtime/lab/lab-fork-pg-server.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 import { pgForkEngine } from './helpers/pg-fork-server-engine.ts'
 import { surveyStack } from './helpers/stack-survey.ts'
 import { wholeInspect } from './helpers/whole-inspect.ts'
@@ -35,6 +35,7 @@ const engineOf = (inspected: unknown): DbPlantExecutor => ({
     if (argv[0] === 'network') return JSON.stringify({ [ID]: { Name: 'app-a-web-1' } })
     return JSON.stringify(inspected)
   },
+  listSqliteFiles: noSqliteSearch,
   readSession: HERMETIC_READS,
 })
 const docOf = (over: object, endpoint: object = {}) => ({
@@ -67,7 +68,7 @@ const surveyOf = (web: object, peer: object) => {
     return JSON.stringify(docs)
   }
   const input = { runId: 'r', primary: { name: 'app-a-web-1', id: ID }, signal }
-  return surveyStack({ run, readSession: HERMETIC_READS }, input)
+  return surveyStack({ run, listSqliteFiles: noSqliteSearch, readSession: HERMETIC_READS }, input)
 }
 
 test('a primary whose .Mounts is no list is unattested, never a primary without mounts', async () => {
@@ -129,6 +130,7 @@ test('a live server whose .Mounts or names are no list is never cloned', async (
           edit(doc)
           return JSON.stringify(doc)
         },
+        listSqliteFiles: noSqliteSearch,
         readSession: HERMETIC_READS,
       },
       {

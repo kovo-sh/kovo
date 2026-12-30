@@ -33,12 +33,8 @@ import {
   SHARED_FACTS_FILE,
   SOURCE_ROUTES_FILE,
 } from './shared-plane-readme.ts'
-import {
-  renderSwarmBoardEvent,
-  UNANCHORED_LEAD,
-  type LeadAnchor,
-  type SwarmBoard,
-} from './swarm-board.ts'
+import { anchoredRouteOf } from './scoped-operation-spelling.ts'
+import { renderSwarmBoardEvent, type LeadAnchor, type SwarmBoard } from './swarm-board.ts'
 // Type-only: `tool-surface.ts` imports `KOVO_BOARD_USAGE` from here, so a value import back would be an ESM cycle.
 import type { SourceAnchorPacket, SourceRouteSink } from './source-route-sink.ts'
 import type { CodingSwarmToolOutput } from './tool-surface.ts'
@@ -49,14 +45,14 @@ import { mutatedInputLabel, type LeadInput } from './worker-prefix-fork.ts'
  * The ONE copy: the `bash` tool schema (`tool-surface.ts`) and the usage error both render it.
  */
 export const KOVO_BOARD_USAGE =
-  "kovo-board note <text> | kovo-board fact [--prelude | --route 'METHOD /path' --oracle <id>] <text> | " +
+  "kovo-board note <text> | kovo-board fact [--route 'METHOD /path' --oracle <id>] <text> | " +
   "kovo-board lead <area> [--route 'METHOD /path'] [--at <file:line>] [--oracle <id>] [--param <name>] <text> " +
-  '(--route, --at or both) | kovo-board leads [--open] | kovo-board open | ' +
-  "kovo-board claim (<lead#> | 'METHOD /path' | <dir>/) | " +
+  '(--route, --at or both; --route takes another in-scope origin as METHOD http://host/path or --origin <origin>) | kovo-board leads [--open] | kovo-board open | ' +
+  "kovo-board claim (<lead#> | 'METHOD /path' | '<opType> <field>' | <dir>/) | " +
   "kovo-board attach <lead#> --route 'METHOD /path' [--oracle <id>] [--param <name>] | " +
-  'kovo-board acquit <lead#> (--basis source --at <file:line> | --basis wire --round r<N>) <text> | ' +
+  'kovo-board acquit <lead#> --basis wire --round r<N> <text> | ' +
   'kovo-board route METHOD[,METHOD] /path --at <file:line> ' +
-  '[--params (query|body):<name>,... [--params-at <file:line>]...] [guard] ' +
+  '[--origin <origin>] [--params (query|body):<name>,... [--params-at <file:line>]...] [guard] ' +
   '(or - with stdin rows: METHOD[,METHOD] /path file:line [--params ...] [guard])'
 
 /** The `usageError` exit-2 shape of `tool-surface.ts` (not imported: `tool-surface.ts` imports this module). */
@@ -76,14 +72,15 @@ const LEAD_ROUTE_HINT =
  * Root, rendered `#N lead`; only a confirmation of the exact route settles it) on the run's one `SwarmBoard`. For
  * `note` and `fact` every word (an area included) is the text.
  *
- * `fact --prelude` also offers the fact to the write-once app prelude every sub-worker opens with. `lead --at file:line`
+ * `fact --prelude` is refused: the app prelude every sub-worker opens with holds host facts only. `lead --at file:line`
  * is refused unless the line exists in `/repos`; its area defaults to that file. With an
- * anchor, `--route` may wait: the unrouted lead stays open until `attach` names its request or `acquit` closes it.
+ * anchor, `--route` may wait: the unrouted lead stays open until `attach` names its request.
  * A lead with neither is refused. `route` registers one line of source-declared routes, or a stdin batch of them, with `sources` (`GET,POST /path` is one operation per method);
  * `--params` declares the parameters its handler reads.
  *
  * `leads` lists the whole run's leads with their state (`--open`: the open ones and those this worker holds),
- * `open` lists the operations and source directories nobody else holds, `claim` takes a lead or one of those rows for
+ * `open` lists the operations, unplaced GraphQL root fields and source directories nobody else holds,
+ * `claim` takes a lead or one of those rows for
  * this worker until it stops, and `acquit` rules a held lead out on a basis the host checks, for the live board only.
  * Every post is a team coordination note: only a sealed prove round enters Tier 1 confirmation or Tier 2 policy review.
  * A refused verb exits 2 and changes nothing.
@@ -101,19 +98,10 @@ export function runKovoBoardCommand(
   if (kind === 'open') return listOpenWork(board, workerId, rest, sources)
   if (kind === 'claim') return claimBoardRow(board, workerId, rest, sources, host)
   if (kind === 'attach') return attachLeadRoute(board, workerId, rest, sources)
-  if (kind === 'acquit') return acquitBoardLead(board, workerId, rest, stdin, sources, host)
+  if (kind === 'acquit') return acquitBoardLead(board, workerId, rest, stdin, host)
   if (kind === 'route') return registerSourceRoutes(sources, workerId, boardTextOf(rest, stdin))
-  if (
-    kind === 'fact' &&
-    rest[0] === '--prelude' &&
-    (rest[1] === '--route' || rest[1] === '--oracle')
-  )
-    return boardUsageError(
-      'kovo-board fact --prelude: a prelude fact is app-wide (drop --route / --oracle)',
-    )
-  if (kind === 'fact' && rest[0] === '--prelude')
-    return postPreludeFact(board, workerId, boardTextOf(rest.slice(1), stdin), sources)
-  if (kind === 'fact') return postBoardFact(board, workerId, rest, stdin)
+  if (kind === 'fact' && rest[0] === '--prelude') return boardUsageError(PRELUDE_REFUSED)
+  if (kind === 'fact') return postBoardFact(board, workerId, rest, stdin, sources)
   if (kind === 'note') {
     const text = boardTextOf(rest, stdin)
     if (!text.trim()) return boardUsageError(`kovo-board ${kind}: empty text`)
@@ -128,6 +116,11 @@ export function runKovoBoardCommand(
   return boardUsageError(`usage: ${KOVO_BOARD_USAGE}`)
 }
 
+/** The app prelude opens every sub-worker as fact, so no worker's own words are ever frozen into it. */
+const PRELUDE_REFUSED =
+  `kovo-board fact --prelude: refused: ${KOVO_SHARED_DIR}/${APP_PRELUDE_FILE} holds host facts only; nothing was posted. ` +
+  'Share it with kovo-board fact <text>'
+
 /** `kovo-board lead`: a host-verified `--at` anchor heads the text and is kept for the worker spawned on the lead. */
 function postBoardLead(
   board: SwarmBoard,
@@ -137,7 +130,7 @@ function postBoardLead(
   sources: SourceRouteSink,
 ): CodingSwarmToolOutput {
   const named = rest[0]!.startsWith('--') ? null : rest[0]!.trim()
-  const parsed = leadFlagsOf(named === null ? rest : rest.slice(1))
+  const parsed = leadFlagsOf(named === null ? rest : rest.slice(1), sources)
   if (typeof parsed === 'string') return boardUsageError(`kovo-board lead: ${parsed}`)
   const { origin, route, routePath, oracle, at, param } = parsed
   // A flag after the text is text, so a late --route would be lost without a word.
@@ -164,7 +157,8 @@ function postBoardLead(
   const anchor = packet === null ? '' : `${packet.path}:${packet.line}`
   const text = packet === null ? words : `at ${anchor}: ${words}`
   // Registered first: a post is matched to the run's confirmations at once, by the variants declared so far.
-  const registered = route === null ? '' : registerLeadRoute(sources, workerId, route, packet)
+  const registered =
+    route === null ? '' : registerLeadRoute(sources, workerId, { origin, route }, packet)
   const { kind, event: e } = board.postLead(
     workerId,
     targetArea,
@@ -205,10 +199,11 @@ const isOneEndpoint = (route: NonNullable<LeadAnchor['route']>): boolean => {
 function registerLeadRoute(
   sources: SourceRouteSink,
   workerId: string,
-  route: NonNullable<LeadAnchor['route']>,
+  anchor: Pick<LeadAnchor, 'origin' | 'route'>,
   packet: SourceAnchorPacket | null,
 ): string {
-  if (packet === null) return ''
+  const route = anchoredRouteOf(anchor)
+  if (packet === null || route === null) return ''
   const row = `${route.replace(' ', '\t')}\t${packet.path}:${packet.line}`
   const registered = sources.registerRoutes(workerId, row)
   return registered.kind === 'refused'
@@ -227,7 +222,7 @@ function attachLeadRoute(
     boardUsageError(`kovo-board attach: ${reason}; nothing was attached`)
   const seq = leadSeqOf(rest[0])
   if (seq === null) return refuse(`name one lead number; ${COMPOUND_NUMBER_HINT}`)
-  const parsed = leadFlagsOf(rest.slice(1))
+  const parsed = leadFlagsOf(rest.slice(1), sources)
   if (typeof parsed === 'string') return refuse(parsed)
   const { origin, route, routePath, oracle, at, param, words } = parsed
   if (at !== null || words.length > 0)
@@ -242,11 +237,10 @@ function attachLeadRoute(
   let registered = ''
   const out = board.leads.attachRoute(seq, workerId, lead => {
     // Before the post, as in `postBoardLead`.
-    registered = registerLeadRoute(sources, workerId, route, packet)
+    registered = registerLeadRoute(sources, workerId, { origin, route }, packet)
     const anchor = { origin, route, oracle: oracle ?? lead.oracle }
-    const text = board.uncutTextOf(lead)
     // The text keeps its author: routing a lead never turns a host note into a worker's claim.
-    const { targetArea, authorship, input } = lead
+    const { targetArea, authorship, input, text } = lead
     const named = param ?? (input.kind === 'named' ? input.input : null)
     return board.postLead(
       ...([workerId, targetArea, text, authorship, anchor, routePath, lead.seq, named] as const),
@@ -254,18 +248,19 @@ function attachLeadRoute(
   })
   if (out.kind === 'refused') return refuse(out.reason)
   const { lead, state } = out.routed
+  const on = anchoredRouteOf({ origin, route })
   // The claim moved under its holder, who learns the new number before its next turn.
   if (state.kind === 'claimed' && state.workerId !== workerId)
     board.postMessage(
       workerId,
       state.workerId,
-      `#${seq} is now lead #${lead.seq} on [${route}]; you hold the claim on #${lead.seq}`,
+      `#${seq} is now lead #${lead.seq} on [${on}]; you hold the claim on #${lead.seq}`,
     )
   if (packet !== null) sources.followLead(lead.seq, packet)
   const unread = source.kind === 'refused' ? `; source not read: ${source.reason}` : ''
   return {
     exitCode: 0,
-    text: `#${seq} is now lead #${lead.seq} on [${route}] (${leadStateLabel(state)})${unread}${registered}`,
+    text: `#${seq} is now lead #${lead.seq} on [${on}] (${leadStateLabel(state)})${unread}${registered}`,
   }
 }
 
@@ -340,7 +335,7 @@ function frontierStateOf(
   return holder === workerId ? 'held_by_you' : 'held_by_other'
 }
 
-/** `kovo-board open`: one tab-separated `OP` / `DIR` row per piece of open work no other worker holds (`frontierItemsOf`). */
+/** `kovo-board open`: one tab-separated `OP` / `GQL` / `DIR` row per piece of open work no other worker holds (`frontierItemsOf`). */
 function listOpenWork(
   board: SwarmBoard,
   workerId: string,
@@ -358,7 +353,7 @@ function listOpenWork(
   return { exitCode: 0, text: lines.join('\n') || 'no open work' }
 }
 
-/** `kovo-board claim`: a lead by its number, else an operation or a source directory by the name `open` prints. */
+/** `kovo-board claim`: a lead by its number, else an operation, a GraphQL root field or a source directory by the name `open` prints. */
 function claimBoardRow(
   board: SwarmBoard,
   workerId: string,
@@ -414,7 +409,12 @@ function claimBoardLead(
   return { exitCode: 0, text: lines.join('\n') }
 }
 
-/** The leading `--basis` / `--at` / `--round` flags of an acquittal (each at most once), then its text. */
+/** Reading source rules nothing out: only an answer the host recorded does. */
+const SOURCE_ACQUIT_REFUSED =
+  'acquit_source_disabled: reading source rules no lead out; send a negative control with kovo-run and cite it with ' +
+  '--basis wire --round r<N>'
+
+/** The leading `--basis` / `--round` flags of an acquittal (each at most once), then its text. */
 function acquittalOfferOf(
   tail: readonly string[],
   stdin: string | undefined,
@@ -423,21 +423,17 @@ function acquittalOfferOf(
   let i = 0
   for (; i < tail.length; i += 2) {
     const flag = tail[i]!
-    if (flag !== '--basis' && flag !== '--at' && flag !== '--round') break
+    if (flag !== '--basis' && flag !== '--round') break
     if (flags.has(flag)) return `duplicate ${flag}`
     flags.set(flag, tail[i + 1]?.trim() ?? '')
   }
   const text = boardTextOf(tail.slice(i), stdin).trim()
-  const [basis, at, roundId] = [flags.get('--basis'), flags.get('--at'), flags.get('--round')]
-  if (basis !== 'source' && basis !== 'wire') return 'name --basis source or --basis wire'
+  const [basis, roundId] = [flags.get('--basis'), flags.get('--round')]
+  if (basis === 'source') return SOURCE_ACQUIT_REFUSED
+  if (basis !== 'wire') return 'name --basis wire'
+  if (!roundId) return '--basis wire takes exactly --round r<N>'
   if (text === '') return 'say what rules the lead out after the flags'
-  if (basis === 'source')
-    return at && roundId === undefined
-      ? { kind: 'source', at, text }
-      : '--basis source takes exactly --at <file:line>'
-  return roundId && at === undefined
-    ? { kind: 'wire', roundId, text }
-    : '--basis wire takes exactly --round r<N>'
+  return { roundId, text }
 }
 
 /** `kovo-board acquit <lead#> --basis ... <text>`. */
@@ -446,7 +442,6 @@ function acquitBoardLead(
   workerId: string,
   rest: readonly string[],
   stdin: string | undefined,
-  sources: SourceRouteSink,
   host: BoardLeadHost,
 ): CodingSwarmToolOutput {
   const seq = leadSeqOf(rest[0])
@@ -456,7 +451,7 @@ function acquitBoardLead(
     )
   const offer = acquittalOfferOf(rest.slice(1), stdin)
   if (typeof offer === 'string') return boardUsageError(`kovo-board acquit: ${offer}`)
-  const out = board.leads.acquit(seq, workerId, offer, sources, host)
+  const out = board.leads.acquit(seq, workerId, offer, host)
   if (out.kind === 'refused')
     return boardUsageError(`kovo-board acquit: ${out.reason}; nothing was acquitted`)
   const { route, oracle, scope } = out.acquittal
@@ -464,7 +459,7 @@ function acquitBoardLead(
   return {
     exitCode: 0,
     text:
-      `acquitted #${seq} for [${pair}] on ${offer.kind} evidence (scope=${scope}: board posts are team ` +
+      `acquitted #${seq} for [${pair}] on wire evidence (scope=${scope}: board posts are team ` +
       'coordination notes only; only sealed prove rounds enter Tier 1 confirmation or Tier 2 policy review)',
   }
 }
@@ -487,10 +482,10 @@ function namedInputOf(value: string): MutatedInput {
   return { kind: 'param', name: value }
 }
 
-/** Leading `--route "METHOD /path"` / `--oracle <oracle>` / `--at <file:line>` / `--param <name>` flags (each at most once), then text. */
-function leadFlagsOf(tail: readonly string[]): LeadFlags | string {
-  let route: LeadAnchor['route'] = null
-  let routePath: string | null = null
+/** Leading `--route "METHOD [origin]/path"` / `--origin <origin>` / `--oracle <oracle>` / `--at <file:line>` / `--param <name>` flags (each at most once), then text. */
+function leadFlagsOf(tail: readonly string[], sources: SourceRouteSink): LeadFlags | string {
+  let spelled: string | null = null
+  let named: string | null = null
   let oracle: string | null = null
   let at: string | null = null
   let param: MutatedInput | null = null
@@ -499,12 +494,11 @@ function leadFlagsOf(tail: readonly string[]): LeadFlags | string {
     const flag = tail[i]
     const value = tail[i + 1]?.trim() ?? ''
     if (flag === '--route') {
-      if (route !== null) return 'duplicate --route'
-      const named = parseSourceOperationKey(value)
-      if (named === null)
-        return `--route '${value}' is not "METHOD /path" (usage: ${KOVO_BOARD_USAGE})`
-      route = withSpelledVariant(named, value)
-      routePath = splitLeadOperationKey(value).path
+      if (spelled !== null) return 'duplicate --route'
+      spelled = value
+    } else if (flag === '--origin') {
+      if (named !== null) return 'duplicate --origin'
+      named = value
     } else if (flag === '--oracle') {
       if (oracle !== null) return 'duplicate --oracle'
       if (value === '' || value.includes(' ')) return `--oracle '${value}' is not one oracle id`
@@ -514,14 +508,28 @@ function leadFlagsOf(tail: readonly string[]): LeadFlags | string {
       at = value
     } else if (flag === '--param') {
       if (param !== null) return 'duplicate --param: post one lead per input'
-      const named = namedInputOf(value)
-      if (named.name === '' || value.includes(' '))
+      const input = namedInputOf(value)
+      if (input.name === '' || value.includes(' '))
         return `--param '${value}' is not one input name`
-      param = named
+      param = input
     } else break
   }
-  // `--route` takes a bare `METHOD /path`: the poster names no origin.
-  return { origin: null, route, routePath, oracle, at, param, words: tail.slice(i) }
+  const words = tail.slice(i)
+  if (spelled === null) {
+    if (named !== null) return `--origin '${named}' needs --route`
+    return { ...{ origin: null, route: null, routePath: null }, oracle, at, param, words }
+  }
+  // A flag after the text is text: a late --origin would leave the route on any origin without a word.
+  if (named === null && words.includes('--origin')) return 'write --origin before the text'
+  const read = sources.readOperation(splitLeadOperationKey(spelled), named)
+  if (read.kind === 'refused') return `--route '${spelled}': ${read.reason}`
+  const bare = `${read.method} ${read.path}`
+  const key = parseSourceOperationKey(bare)
+  if (key === null) return `--route '${spelled}' is not "METHOD /path" (usage: ${KOVO_BOARD_USAGE})`
+  // A bare `METHOD /path` names no origin: the route alone decides.
+  const origin = read.kind === 'scoped' ? read.origin : null
+  const route = withSpelledVariant(key, bare)
+  return { origin, route, routePath: read.path, oracle, at, param, words }
 }
 
 /** `kovo-board route`: the valid rows, each refused one named beside them; exit 2 when none is valid. */
@@ -567,8 +575,9 @@ function postBoardFact(
   workerId: string,
   rest: readonly string[],
   stdin: string | undefined,
+  sources: SourceRouteSink,
 ): CodingSwarmToolOutput {
-  const parsed = leadFlagsOf(rest)
+  const parsed = leadFlagsOf(rest, sources)
   if (typeof parsed === 'string') return boardUsageError(`kovo-board fact: ${parsed}`)
   if (parsed.at !== null || parsed.param !== null)
     return boardUsageError(
@@ -583,7 +592,7 @@ function postBoardFact(
   })
   if (e === null)
     return { exitCode: 0, text: 'fact already on the board (exact-text duplicate; not re-posted)' }
-  const scope = [parsed.route, parsed.oracle].filter(v => v !== null).join(' ')
+  const scope = [anchoredRouteOf(parsed), parsed.oracle].filter(v => v !== null).join(' ')
   return {
     exitCode: 0,
     text: factPostedLine(e.seq) + (scope === '' ? '' : ` scoped to [${scope}]`),
@@ -592,28 +601,3 @@ function postBoardFact(
 
 const factPostedLine = (seq: number): string =>
   `posted fact #${seq} (delivered to every sibling worker; mirrored to ${KOVO_SHARED_DIR}/${SHARED_FACTS_FILE})`
-
-/** `kovo-board fact --prelude`: a shared fact whose scrubbed text is also offered to the write-once app prelude. */
-function postPreludeFact(
-  board: SwarmBoard,
-  workerId: string,
-  text: string,
-  sources: SourceRouteSink,
-): CodingSwarmToolOutput {
-  if (!text.trim()) return boardUsageError('kovo-board fact --prelude: empty text')
-  if (!sources.isBound())
-    return boardUsageError('kovo-board fact --prelude: no run plane is bound; nothing was posted')
-  const e = board.postFact(workerId, text, UNANCHORED_LEAD)
-  if (e?.kind !== 'note')
-    return {
-      exitCode: 0,
-      text: 'fact already on the board (exact-text duplicate; not re-posted, prelude unchanged)',
-    }
-  const frozen = sources.freezePrelude(e.text)
-  const file = `${KOVO_SHARED_DIR}/${APP_PRELUDE_FILE}`
-  const prelude =
-    frozen?.prior === 'unfrozen'
-      ? `froze it into ${file} (sha256=${frozen.sha256}), which opens every later sub-worker`
-      : `${file} was already frozen, so it is unchanged`
-  return { exitCode: 0, text: `${factPostedLine(e.seq)}; ${prelude}` }
-}

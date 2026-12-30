@@ -35,7 +35,7 @@ import type { DockerRunner } from '../src/server/runtime/lab/lab-proxy-spec.ts'
 import { sha256OfParts } from '../src/server/runtime/lab/lab-s0-universe.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { noSiblings } from './helpers/fork-db-ports.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 import { flagValues } from './helpers/pg-fork-server-engine.ts'
 import { kovoOwned } from './helpers/owner-labels.ts'
 
@@ -118,7 +118,11 @@ async function isolated(
   t.after(() => rmSync(stateDir, { recursive: true, force: true }))
   const io = hostForkIo({
     docker: recorded,
-    exec: { run: argv => recorded([...argv]), readSession: HERMETIC_READS },
+    exec: {
+      run: argv => recorded([...argv]),
+      listSqliteFiles: noSqliteSearch,
+      readSession: HERMETIC_READS,
+    },
     supervisor: new ContainerSupervisor({ docker: recorded, stateDir, ownerPid: process.pid }),
   })
   const runId = `dbsub-${process.pid}`
@@ -163,7 +167,7 @@ test('a server image with a root-owned data mount is unpacked and served under t
   assert.deepEqual(copies, [
     {
       ...{ volume: 'app-a-s0', user: USER, seed: { image: 'relay:1', dir: '/tmp' } },
-      ...{ entry: 'kovo-clone', mountedAt: '/kovo-from/kovo-clone', denied: 'ends_stream' },
+      ...{ entry: 'kovo-clone', mountedAt: '/kovo-from/kovo-clone' },
     },
   ])
   const { copy, serve, volume } = await isolated(t, answersAll, server, 'relay:1')
@@ -184,7 +188,7 @@ test('a server image that chowned its data mount keeps its volume root', async t
   assert.deepEqual(copies, [
     {
       ...{ volume: 'app-a-s0', user: USER, seed: { image: 'db-a:1', dir: MOUNT } },
-      ...{ entry: '.', mountedAt: '/kovo-from', denied: 'ends_stream' },
+      ...{ entry: '.', mountedAt: '/kovo-from' },
     },
   ])
   const { copy, serve, volume } = await isolated(t, answersAll, server, 'relay:1')

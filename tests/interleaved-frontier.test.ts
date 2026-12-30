@@ -18,6 +18,7 @@ import {
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import { readyCodeGraph } from './helpers/ready-code-graph.ts'
 import { tappedHop } from './helpers/route-hops.ts'
+import { declareClosedSchema } from './helpers/closed-schema.ts'
 
 const ORIGIN = 'https://app-a.test'
 const CANONICAL = { kind: 'canonical' } as const
@@ -43,6 +44,7 @@ function surface(files: readonly string[] = []) {
   }
   return {
     adapter,
+    ledger,
     source: (...ops: string[]) =>
       adapter.declareSource(
         ops.map(spelled).map(({ method, path }) => ({ method, pathTemplate: path })),
@@ -129,13 +131,14 @@ describe('the interleaved frontier', () => {
   it('prints that no write was sent, until one is', () => {
     const s = surface()
     s.answer('GET /items/7', 'mia', 200)
-    s.answer('GET /notes/7', 'mia', 403)
-    s.answer('GET /notes/7', 'max', 404)
+    // No refusal of a persona, and nobody is left to try: no operation row of its own.
+    s.answer('GET /notes/7', 'mia', 500)
+    for (const persona of ['max', ADMIN.id]) s.answer('GET /notes/7', persona, 404)
     s.answer('GET /plain', 'mia', 200)
     assert.match(s.line('GET /items/:id'), /\tanswered=mia:200\t.*\tstateChangingSent=none$/)
     assert.equal(
       s.line('GET /notes/:id'),
-      `OP\tGET /notes/:id @${ORIGIN}\topen\tgetStatuses=403/404\tstateChangingSent=none`,
+      `OP\tGET /notes/:id @${ORIGIN}\topen\tgetStatuses=500/404\tstateChangingSent=none`,
     )
     assert.doesNotMatch(s.line('GET /plain'), /stateChangingSent/)
     for (const path of ['/items/7', '/notes/7']) s.answer(`DELETE ${path}`, 'mia', 405)
@@ -146,6 +149,7 @@ describe('the interleaved frontier', () => {
   it('keeps an object path whose GET is settled in every family while no write was sent there', () => {
     const s = surface()
     s.answer('GET /items/7', 'mia', 200)
+    declareClosedSchema(s.ledger, ORIGIN, 'GET /items/7')
     for (const oracle of ['intra_tenant_rbac', 'header_contract', 'xss_stored'])
       s.judge('GET /items/7', 'mia', oracle)
     assert.deepEqual(

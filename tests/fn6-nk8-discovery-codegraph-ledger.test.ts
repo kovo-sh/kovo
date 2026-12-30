@@ -41,6 +41,7 @@ import { UNRECORDED_TURN0 } from '../src/server/observability/turn0-timeline.ts'
 import { copyTreeCow } from '../src/server/runtime/lab/lab-runner-repo-sandbox.ts'
 import { assertSanitizedLabBuildContext } from '../src/server/runtime/lab/lab-build-executor.ts'
 import { verdictRecorder } from './helpers/verdict-recorder.ts'
+import { codeGraphSettled } from './helpers/code-graph-settled.ts'
 
 const TARGET = 'http://app-a.test'
 const SECOND = 'http://api.app-a.test'
@@ -239,6 +240,7 @@ async function booted(t: TestContext, files: Readonly<Record<string, string>>) {
     bump,
   })
   await surface.seedSharedPlane(plane, new AbortController().signal)
+  await codeGraphSettled(plane)
   await surface.drainCodeGraph()
   const adapter = adapterOver(new RunSurfaceLedger(), bump)
   adapter.seedDeclaredRoutes(planeOpenapiRoutesOf(plane))
@@ -254,6 +256,7 @@ async function booted(t: TestContext, files: Readonly<Record<string, string>>) {
       method: 'POST',
       opId: `POST ${path}`,
       surfacePath: path,
+      formPairs: [],
       wireRoute: path.split('#', 1)[0]!,
       persona: 'bob',
       status,
@@ -262,6 +265,11 @@ async function booted(t: TestContext, files: Readonly<Record<string, string>>) {
       allowedMethods: [],
       formActions: [],
       wireObservedServedIdParams: [],
+      // The answer executed every root field the opId names.
+      graphqlEnvelope: {
+        ...{ kind: 'graphql_envelope', hasData: true, hasErrors: false, forbiddenPaths: [] },
+        dataKeys: path.split(':').at(-1)!.split(','),
+      },
       fork: { kind: 'canonical' },
     } as Parameters<RunSurfaceAdapter['recordHop']>[0])
   }

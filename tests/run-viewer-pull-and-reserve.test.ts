@@ -18,6 +18,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { test, type TestContext } from 'node:test'
+import { setTimeout } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
@@ -121,13 +122,13 @@ function fleet(t: TestContext) {
     calls.push(call)
   }
   const runner: PullRunner = {
-    ssh(worker, command) {
+    async ssh(worker, command) {
       note(`ssh ${worker} ${command}`)
       if (!existsSync(home(worker))) return offline
       const at = { cwd: home(worker), env: env(worker), encoding: 'utf8' } as const
       return spawnSync('sh', ['-c', command], at)
     },
-    rsync(args) {
+    async rsync(args) {
       note(`rsync ${args.join(' ')}`)
       const local = args.map(arg => arg.replace(/^(worker-\d):/, (_, worker) => `${home(worker)}/`))
       return spawnSync('rsync', local, { encoding: 'utf8' })
@@ -145,7 +146,7 @@ function fleet(t: TestContext) {
   return { dir, dest, home, calls, state, env, pull }
 }
 
-test('runs are cleaned on their worker, fetched, listed, and only then removed from its staging folder', t => {
+test('runs are cleaned on their worker, fetched, listed, and only then removed from its staging folder', async t => {
   const { dest, home, calls, state, pull } = fleet(t)
   const id = addRun(join(home('worker-1'), 'nightly'), 'cell-1')
   const other = addRun(join(home('worker-3'), 'nightly'), 'cell-2')
@@ -157,7 +158,7 @@ test('runs are cleaned on their worker, fetched, listed, and only then removed f
   }
 
   // worker-2 is offline.
-  const { workers, problems, diskReserve } = pull(['worker-1', 'worker-2', 'worker-3'])
+  const { workers, problems, diskReserve } = await pull(['worker-1', 'worker-2', 'worker-3'])
   assert.deepEqual(
     workers.map(({ worker, pulled }) => [worker, pulled]),
     [
@@ -170,7 +171,12 @@ test('runs are cleaned on their worker, fetched, listed, and only then removed f
   assert.match(problems[0]!, /^worker-2: .*255: no route to host$/)
   assert.equal(diskReserve, null)
 
-  const [first, second, third, fourth, fifth] = calls
+  // All are swept first; then one is fetched from after the other.
+  assert.deepEqual(
+    calls.slice(0, 3).map(call => /^ssh (\S+) node .*sweep\.mts/.exec(call)?.[1]),
+    ['worker-1', 'worker-2', 'worker-3'],
+  )
+  const [first, second, third, fourth, fifth] = [calls[0], ...calls.slice(3)]
   assert.match(first!, /^ssh worker-1 node .*\/collect\/sweep\.mts --roots '~\/nightly' --dest ~\//)
   assert.match(first!, / --from worker-1 --min-free-gb 0 --json$/)
   assert.match(second!, /^rsync .* worker-1:share\/staging\/manifest\.json /)
@@ -193,7 +199,7 @@ test('runs are cleaned on their worker, fetched, listed, and only then removed f
 
   // Nothing new: the staging list alone says so, and no run is cleaned or sent again.
   const before = calls.length
-  const again = pull(['worker-1', 'worker-3'])
+  const again = await pull(['worker-1', 'worker-3'])
   assert.deepEqual([again.workers.map(({ pulled }) => pulled), again.problems], [[0, 0], []])
   assert.ok(
     calls
@@ -203,7 +209,7 @@ test('runs are cleaned on their worker, fetched, listed, and only then removed f
   assert.deepEqual(readManifest(dest), manifest)
 })
 
-test('a report that turns up after its run was fetched is fetched alone, once, and only when it names the run', t => {
+test('a report that turns up after its run was fetched is fetched alone, once, and only when it names the run', async t => {
   const { dest, home, calls, pull } = fleet(t)
   const app = join(home('worker-1'), 'nightly/app-a')
   const id = addRun(app, 'white_box/agentic')
@@ -211,13 +217,13 @@ test('a report that turns up after its run was fetched is fetched alone, once, a
     writeFileSync(join(app, 'report.json'), JSON.stringify({ apps: [{ runId, note: LOGIN }] }))
   const here = join(dest, 'runs', id, 'report.json')
   report(randomUUID())
-  assert.equal(pull(['worker-1']).workers[0]!.pulled, 1)
+  assert.equal((await pull(['worker-1'])).workers[0]!.pulled, 1)
   assert.equal(existsSync(here), false)
   const before = lstatSync(join(dest, 'runs', id, 'kovo.sqlite')).ino
 
   report(id)
   const from = calls.length
-  const { workers, problems } = pull(['worker-1'])
+  const { workers, problems } = await pull(['worker-1'])
   assert.deepEqual([workers[0]!.pulled, problems], [0, []])
   const text = readFileSync(here, 'utf8')
   assert.equal(JSON.parse(text).apps[0].runId, id)
@@ -230,18 +236,18 @@ test('a report that turns up after its run was fetched is fetched alone, once, a
   const staged = join(home('worker-1'), STAGING, 'reports', `${id}.json`)
   const { mtimeMs } = lstatSync(staged)
   const next = calls.length
-  assert.deepEqual(pull(['worker-1']).problems, [])
+  assert.deepEqual((await pull(['worker-1'])).problems, [])
   assert.ok(calls.slice(next).every(call => !call.includes(`${id}.json`)))
   assert.equal(lstatSync(staged).mtimeMs, mtimeMs)
 
   // One that is about another run is not taken over.
   rmSync(here)
   writeFileSync(staged, JSON.stringify({ apps: [{ runId: randomUUID() }] }))
-  assert.match(pull(['worker-1']).problems.join(), /does not name it/)
+  assert.match((await pull(['worker-1'])).problems.join(), /does not name it/)
   assert.equal(existsSync(here), false)
 })
 
-test('a run another machine delivered first is kept once, and older-format lines are not taken over', t => {
+test('a run another machine delivered first is kept once, and older-format lines are not taken over', async t => {
   const { dest, home, pull } = fleet(t)
   const id = addRun(join(home('worker-1'), 'nightly'), 'cell-1')
   cpSync(join(home('worker-1'), 'nightly'), join(home('worker-2'), 'nightly'), { recursive: true })
@@ -249,13 +255,13 @@ test('a run another machine delivered first is kept once, and older-format lines
   const [older, listedHere, locked] = [randomUUID(), randomUUID(), randomUUID()]
   recordRun(dest, notCopied(listedHere, 'older format'))
 
-  pull(['worker-1'])
+  await pull(['worker-1'])
   const { lastDeliveryAt } = readManifest(dest).machines['worker-1']!
   const staging = join(home('worker-2'), STAGING)
   mkdirSync(staging, { recursive: true })
   recordRun(staging, notCopied(older, 'older format'))
   recordRun(staging, notCopied(locked, 'logins could not be loaded'))
-  const { workers, problems } = pull(['worker-2'])
+  const { workers, problems } = await pull(['worker-2'])
   assert.deepEqual(problems, [])
   assert.deepEqual([workers[0]!.pulled, workers[0]!.alreadyCollected], [0, 1])
   assert.equal(existsSync(join(staging, 'runs', id)), false)
@@ -266,7 +272,7 @@ test('a run another machine delivered first is kept once, and older-format lines
   assert.equal(machines['worker-1']?.lastDeliveryAt, lastDeliveryAt)
 })
 
-test('no login folder, side file or uncleaned copy is fetched, and a refused copy stays on its worker', t => {
+test('no login folder, side file or uncleaned copy is fetched, and a refused copy stays on its worker', async t => {
   const { dest, home, calls, state, pull } = fleet(t)
   const root = join(home('worker-1'), 'nightly')
   const [unmarked, broken, fine] = [addRun(root, 'a'), addRun(root, 'b'), addRun(root, 'c')]
@@ -279,7 +285,7 @@ test('no login folder, side file or uncleaned copy is fetched, and a refused cop
     writeFileSync(join(staged(fine), 'credentials/key'), LOGIN)
     writeFileSync(join(staged(fine), 'kovo.sqlite-wal'), '')
   }
-  const { workers, problems } = pull(['worker-1'])
+  const { workers, problems } = await pull(['worker-1'])
   assert.equal(workers[0]!.pulled, 1)
   assert.equal(problems.length, 2, problems.join('\n'))
   assert.match(
@@ -295,14 +301,14 @@ test('no login folder, side file or uncleaned copy is fetched, and a refused cop
   assert.equal(existsSync(join(dest, '.incoming/worker-1')), false)
 })
 
-test('a lost connection ends that worker only', t => {
+test('a lost connection ends that worker only', async t => {
   const { home, state, pull } = fleet(t)
   addRun(join(home('worker-1'), 'nightly'), 'cell-1')
   addRun(join(home('worker-2'), 'nightly'), 'cell-2')
   state.before = call => {
     if (call.includes('rsync') && call.includes('worker-1:')) throw new Error('connection lost')
   }
-  const { workers, problems } = pull(['worker-1', 'worker-2'])
+  const { workers, problems } = await pull(['worker-1', 'worker-2'])
   assert.deepEqual(problems, ['worker-1: connection lost'])
   assert.deepEqual(
     workers.map(({ pulled }) => pulled),
@@ -310,13 +316,57 @@ test('a lost connection ends that worker only', t => {
   )
 })
 
-test('fetching does not start at the floor, and goes on once there is space', t => {
+test('all workers are swept at once, one is fetched from at a time, and both times are kept', async t => {
+  const dest = join(tempDir(t), 'runs')
+  const workers = ['worker-1', 'worker-2', 'worker-3']
+  const events: string[] = []
+  const allStarted = Promise.withResolvers<void>()
+  let [sweeping, fetching] = [0, 0]
+  const summary = '{"refused":0,"problems":[],"diskReserve":null}'
+  const runner: PullRunner = {
+    async ssh(worker, command) {
+      if (!command.includes('sweep.mts')) return { status: 0, stdout: '', stderr: '' }
+      sweeping += 1
+      if (sweeping === workers.length) allStarted.resolve()
+      // Never settles unless the others start before this one is over.
+      await allStarted.promise
+      if (worker === 'worker-1') await setTimeout(30)
+      events.push(`swept ${worker}`)
+      return { status: 0, stdout: summary, stderr: '' }
+    },
+    async rsync(args) {
+      fetching += 1
+      assert.equal(fetching, 1)
+      await setTimeout(20)
+      fetching -= 1
+      events.push(`fetched ${/ (worker-\d):/.exec(args.join(' '))?.[1]}`)
+      return { status: 0, stdout: '', stderr: '' }
+    },
+    statfs: () => ({ bavail: 100 * GIB, bsize: 1 }),
+  }
+  const request = { workers, roots: '~/nightly', staging: '~/staging', remoteRepo: '~/repo' }
+  const result = await pullSweep({ ...request, dest, minFreeGb: 0 }, runner)
+  assert.deepEqual(result.problems, [])
+  assert.deepEqual(events, [
+    ...['swept worker-2', 'swept worker-3', 'swept worker-1'],
+    ...['fetched worker-1', 'fetched worker-2', 'fetched worker-3'],
+  ])
+  assert.deepEqual(
+    result.workers.map(({ worker, rsyncMs }) => [worker, rsyncMs > 0]),
+    workers.map(worker => [worker, true]),
+  )
+  // Its own sweep only, not the wait for its turn: the last worker waited for two others.
+  const [first, , last] = result.workers
+  assert.ok(first!.sweepMs > last!.sweepMs, JSON.stringify(result.workers))
+})
+
+test('fetching does not start at the floor, and goes on once there is space', async t => {
   const { dest, home, calls, state, pull } = fleet(t)
   const root = join(home('worker-1'), 'nightly')
   addRun(root, 'cell-1')
   addRun(root, 'cell-2')
   state.freeBytes = 50 * GIB
-  const full = pull(['worker-1'], { minFreeGb: 50 })
+  const full = await pull(['worker-1'], { minFreeGb: 50 })
   assert.deepEqual([calls, full.workers, full.problems], [[], [], []])
   const noted = readManifest(dest).diskReserve
   assert.deepEqual(noted, full.diskReserve)
@@ -327,19 +377,19 @@ test('fetching does not start at the floor, and goes on once there is space', t 
   assert.ok(!Number.isNaN(Date.parse(noted!.checkedAt)))
 
   // The floor goes to the worker as well, whose real disk must not decide this test.
-  const roomy = pull(['worker-1'], { minFreeGb: 0 })
+  const roomy = await pull(['worker-1'], { minFreeGb: 0 })
   assert.deepEqual([roomy.diskReserve, roomy.workers[0]?.pulled], [null, 2])
   assert.equal(readManifest(dest).diskReserve?.diskReserveReached, false)
 })
 
-test('a floor reached between two runs leaves the second one on its worker', t => {
+test('a floor reached between two runs leaves the second one on its worker', async t => {
   const { dest, home, state, pull } = fleet(t)
   const root = join(home('worker-1'), 'nightly')
   const ids = [addRun(root, 'cell-1'), addRun(root, 'cell-2')]
   state.before = call => {
     if (call.includes('rm -rf')) state.freeBytes = 0
   }
-  const { workers, diskReserve, problems } = pull(['worker-1', 'worker-2'])
+  const { workers, diskReserve, problems } = await pull(['worker-1', 'worker-2'])
   assert.deepEqual(problems, [])
   assert.deepEqual(
     workers.map(({ worker, pulled }) => [worker, pulled]),
@@ -407,10 +457,13 @@ test('sweep.mts reports the floor without failing, and both commands refuse a fl
       assert.equal(command(name, floor).status, 2, `${name} ${floor}`)
 })
 
-test('a worker with its own checkout path is swept from there, the others from the shared one', t => {
+test('a worker with its own checkout path is swept from there, the others from the shared one', async t => {
   const { home, calls, pull } = fleet(t)
   for (const worker of ['worker-1', 'worker-2']) mkdirSync(home(worker))
-  pull(['worker-1', 'worker-2'], { remoteRepo: '~/shared', remoteRepos: { 'worker-1': '~/own' } })
+  await pull(['worker-1', 'worker-2'], {
+    remoteRepo: '~/shared',
+    remoteRepos: { 'worker-1': '~/own' },
+  })
   const sweeps = calls
     .filter(call => call.includes('sweep.mts'))
     .map(call => call.split('/tools/')[0])
@@ -479,10 +532,29 @@ cd "$HOME" && exec sh -c "$*"
     )
   const byOption = pullSecond(['--worker-repo', `worker-2=${REPO}`], 'worker-2=~/none')
   assert.equal(byOption.status, 0, byOption.stderr)
+  const [timed] = JSON.parse(byOption.stdout).workers
+  assert.ok(timed.sweepMs > 0 && timed.rsyncMs > 0, byOption.stdout)
   assert.equal(readManifest(dest).runs[second]?.from, 'worker-2')
   const byVariable = pullSecond([], `worker-1=~/none, worker-2=${REPO}`)
   assert.equal(byVariable.status, 0, byVariable.stderr)
   assert.equal(pullSecond([], '').status, 1)
+  // As the timer's unit runs it.
+  const plain = spawnSync(
+    process.execPath,
+    [
+      ...[join(VIEWER, 'collect/pull-sweep.mts'), '--workers', 'worker-1,worker-2'],
+      ...['--roots', '~/nightly', '--remote-repo', REPO, '--dest', dest, '--min-free-gb', '0'],
+    ],
+    { encoding: 'utf8', env: { ...devbox, PATH: `${dirname(shim)}:${devbox.PATH}` } },
+  )
+  for (const worker of ['worker-1', 'worker-2'])
+    assert.match(
+      plain.stdout,
+      new RegExp(
+        `^${worker}: pulled 0, already here 0, sweep \\d+\\.\\ds, rsync \\d+\\.\\ds$`,
+        'm',
+      ),
+    )
 })
 
 test('a --worker-repo for a machine that is not fetched from is refused, by both commands', t => {

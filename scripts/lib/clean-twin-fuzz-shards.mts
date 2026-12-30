@@ -320,9 +320,6 @@ interface ScopedLane {
  *   belong to one client the actor numbered itself, cross-referenced or nested in the served tree);
  * - `cross-account-enrollment`: the `crossAccountEnrollmentPins` TP rounds, rewritten only by the enrollment family (an
  *   existing persona, an owner secret or consent, a control that also gets in, another account's session);
- * - `browser-exec-peer-denied`: the app-frame `browser_exec` TPs whose control is the peer's denial, rewritten only by
- *   the Family AN unread-request mutators (an exchange whose request body the view never reads whole, interposed before
- *   a control re-presenting the peer's rendered token);
  * - `db-frame`: the host DB row brackets, whose planted-row seal a JSON capsule cannot carry (`DB_FRAME_EVALUATORS`
  *   re-seals it).
  * A lane that replayed no mutant checked nothing and throws (the CLI exits 2), unless its judge is deleted (`LANE_JUDGE`).
@@ -376,7 +373,6 @@ export function fuzzScopedSeeds(
     | 'forcedLogout'
     | 'credentialRedemption'
     | 'enrollment'
-    | 'browserExecPeerDenied'
   >,
   facade: object = kernel,
 ): FuzzReport {
@@ -506,14 +502,6 @@ export function fuzzScopedSeeds(
       fixtures: corpus.forcedLogout,
       mutators: CLEAN_TWIN_MUTATORS.filter(m =>
         FORCED_LOGOUT_CATEGORIES.has(mutatorCategoryOf(m.name)),
-      ),
-      evaluate: evaluateFuzzSubject,
-    },
-    {
-      lane: 'browser-exec-peer-denied',
-      fixtures: corpus.browserExecPeerDenied,
-      mutators: CLEAN_TWIN_MUTATORS.filter(
-        m => mutatorCategoryOf(m.name) === 'r305_an_unread_request_before_control',
       ),
       evaluate: evaluateFuzzSubject,
     },

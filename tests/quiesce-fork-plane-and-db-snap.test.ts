@@ -52,7 +52,7 @@ import { listenDisposable } from './helpers/disposable.ts'
 import { printedRows, runFakeSqlite3Cli } from './helpers/fake-sqlite3-cli.ts'
 import { testProveHostCore } from './helpers/prove-host-test-ports.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -308,6 +308,7 @@ describe('whole-lab scope read', () => {
           runFakeSqlite3Cli(argv, dir, (d, sql) => {
             return printedRows(d, sql)
           }),
+        listSqliteFiles: noSqliteSearch,
         readSession: HERMETIC_READS,
       },
       connections: async () => ({

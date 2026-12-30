@@ -30,6 +30,7 @@ import { Store } from '../src/server/store.ts'
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
 import { pushedFrontier } from './helpers/worker-events.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
 
 const A = 'http://app-a.test'
 const DIGEST = 'a'.repeat(64)
@@ -126,6 +127,7 @@ function rootOver() {
     ...emptySurfaceHost(),
     surfaceTally: () => adapter.tally(),
     spendUsd: () => 1,
+    mainPartMoney: () => moneyLeft(10, 1),
     elapsedSec: () => 60,
     counter: () => {},
   }

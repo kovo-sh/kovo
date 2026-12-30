@@ -34,7 +34,7 @@ import {
   FRESH_STATE,
   testForkSql,
 } from './helpers/fork-db-ports.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 
 const ORIGIN = 'http://127.0.0.1:4100'
 const SIGNAL = (): AbortSignal => AbortSignal.timeout(4_000)
@@ -188,7 +188,10 @@ describe('lab fork pool: a claimed standby launch that fails is retried cold and
       label: 'lab fork',
       now: () => performance.now(),
       start: async () => ({ kind: 'ready' }),
-      exec: { run: argv => Promise.reject(new Error(`no engine to run ${argv.join(' ')}`)) },
+      exec: {
+        listSqliteFiles: noSqliteSearch,
+        run: argv => Promise.reject(new Error(`no engine to run ${argv.join(' ')}`)),
+      },
       survey: async () => ({ kind: 'forkable' }),
       keyOf: () => ({ id: 'template' }),
       gradeOf: () => 'independent_boot',
@@ -304,6 +307,7 @@ describe('otherContainerMounts: this run’s own cloned fork servers never refus
                   Mounts: [{ Type: 'volume', Name: '', Destination: '/data', RW: true }],
                 },
               ]),
+        listSqliteFiles: noSqliteSearch,
         readSession: HERMETIC_READS,
       },
       {

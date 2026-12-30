@@ -10,6 +10,7 @@ import {
 import { StrictMode, useCallback } from 'react'
 import { createRoot } from 'react-dom/client'
 import { FILTER_NAMES, type RunsSearch, withFilters } from '../shared.ts'
+import { CopyPromptPage } from './copy-prompt-button.tsx'
 import { RunPage, WithRun, type RunSearch } from './run-page.tsx'
 import { RunsPage } from './runs-page.tsx'
 import { noteAsked } from './use-runs-list.ts'
@@ -107,7 +108,11 @@ const timelineRoute = createRoute({
     )
     return (
       <WithRun runId={runId}>
-        {run => <RunPage run={run} search={search} onSearch={update} />}
+        {run => (
+          <CopyPromptPage run={run} agentId={search.agent ?? null}>
+            <RunPage run={run} search={search} onSearch={update} />
+          </CopyPromptPage>
+        )}
       </WithRun>
     )
   },

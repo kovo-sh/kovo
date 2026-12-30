@@ -35,6 +35,7 @@ import type { ProveHostCore } from '../prove-host-core.ts'
 import { evidenceFactLog } from '../prove-host-ports.ts'
 import { capsuleCustodyOf } from '../prove-prior-run-custody.ts'
 import type { PriorRunGrant } from '../prove-prior-run-grants.ts'
+import { readbackAdviceLines, type ReadbackAdvice } from '../prove-rbac-next-witness.ts'
 import type { RoundExecutionResult, RoundState } from '../prove-round-state.ts'
 import { withRejectFacts } from '../prove-reject-facts-types.ts'
 import { machineCode, rejectedSettlement } from '../prove-terminal-evidence.ts'
@@ -61,10 +62,8 @@ export type AuthzCoreFamily = 'authz_effect' | 'wire_rbac'
  */
 type PriorRunReader = () => readonly PriorRunGrant[]
 
-/** The script that would witness the round's write, read only when nothing did (`null`: the round lacks no such read). */
-export type ReadbackRecipe = () => string | null
-
-const recipeLinesOf = (recipe: string | null): string => (recipe === null ? '' : `\n${recipe}`)
+/** The script that would witness the round's write, or why there is none; read only when nothing witnessed it. */
+export type ReadbackRecipe = () => ReadbackAdvice
 
 /** A core over one built input: its evaluation on the kernel facade, and the capsule of that very input. */
 interface CoreJudge {
@@ -273,7 +272,7 @@ const policyOpen = (
   hint:
     `${EFFECT_POLICY_OPEN} [${reason}]: the wire shows no refusal of this operation, so the source decides who may do ` +
     `this. ${liveIntakeHintOf(intake)} ${standing.hint ?? ''}`.trim() +
-    recipeLinesOf(lacksEffect(intake) ? readbackRecipe() : null),
+    (lacksEffect(intake) ? readbackAdviceLines(readbackRecipe()) : ''),
 })
 
 /**
@@ -288,8 +287,14 @@ export function settleOnAuthzCore(
   pass: JudgeBuffer,
   standing: RoundExecutionResult,
   priorRun: PriorRunReader,
-  readbackRecipe: ReadbackRecipe,
+  adviseReadback: ReadbackRecipe,
 ): RoundExecutionResult {
+  const count = (name: string): void => core.onCounter?.(`coding_prove.authz.${family}.${name}`)
+  const readbackRecipe: ReadbackRecipe = () => {
+    const advice = adviseReadback()
+    count(`readback.${advice.kind === 'recipe' ? 'recipe' : `none.${advice.reason}`}`)
+    return advice
+  }
   const prepared = pass.seal(standing)
   /** Joins the preparation's evaluations to the round's own pass, with every effect they hold. */
   const keep = (): RoundExecutionResult =>
@@ -300,12 +305,11 @@ export function settleOnAuthzCore(
     standing.reasonCode === EFFECT_POLICY_OPEN && !standing.confirmed
       ? buffer.relay(keep(), was => ({
           ...was,
-          hint: `${was.hint ?? ''}${recipeLinesOf(readbackRecipe())}`,
+          hint: `${was.hint ?? ''}${readbackAdviceLines(readbackRecipe())}`,
         }))
       : keep()
   const round = sealAttestedRound(core, state)
   if (round === null) return stand()
-  const count = (name: string): void => core.onCounter?.(`coding_prove.authz.${family}.${name}`)
   const reading = readingOf(core, round, family, priorRun)
   const opened = (reason: PolicyOpenReason, readIntake: () => LiveIntake): RoundExecutionResult => {
     // The open policy is the served probe's; the refused write that landed is proved on the wire without it.

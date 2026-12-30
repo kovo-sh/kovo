@@ -14,7 +14,7 @@ import { assertNever } from '../../../shared/run-status.ts'
 import { unansweredNavigation, type UnansweredNavigation } from './sign-in-lab-reachability.ts'
 import type { PageOpening } from './sign-in-observation.ts'
 import { navigatesWindow } from './sign-in-page-activity.ts'
-import type { SignInBlockedRequest, SignInRefuser } from './sign-in-seen.ts'
+import type { HeldBackRequest, SignInBlockedRequest, SignInRefuser } from './sign-in-seen.ts'
 
 /** A request the sign-in browser's own router stopped before it reached the proxy. */
 export interface RefusedHop {
@@ -39,6 +39,7 @@ interface ProxyDenial {
 
 /** A request the judge of the page's writes refused, or a redirect that would have repeated one. */
 export interface RefusedWrite extends ProxyDenial {
+  readonly method: string
   /** It may have been the sign-in itself; anything else the page sent in the background took nothing away. */
   readonly lostSignIn: boolean
 }
@@ -46,6 +47,8 @@ export interface RefusedWrite extends ProxyDenial {
 /** What the CDP gate refused, by the rule that refused it: each kind holds only what its own rule can tell. */
 export type SignInGateRefusal =
   | (RefusedWrite & { readonly kind: 'write' })
+  /** At a sign-in service of the lab. `gotPast`: what Kovo typed has left since, so the page got past it and it cost nothing. */
+  | (RefusedWrite & { readonly kind: 'at_service'; readonly gotPast: () => boolean })
   /** Where a redirect led is no address this sign-in may go to, whatever its method; what refused it says who can change that. */
   | ({ readonly kind: 'redirect' } & Pick<RefusedHop, 'url' | 'reason' | 'refusedBy' | 'overHttps'>)
   /** The lab lists that outside host, and the request was no part of the page that Kovo loads from one. */
@@ -59,23 +62,34 @@ const COSTS: readonly RefusalCost[] = ['nothing', 'maybe', 'secret']
 
 /** One refusal of Kovo's own, whatever part of Kovo made it. */
 interface Refusal extends ProxyDenial {
+  /** Null for all but a {@link RefusedWrite}. */
+  readonly method: string | null
   readonly refusedBy: SignInRefuser
   readonly overHttps: boolean
   /** The router knows it; for every other refusal the page tells it, and null until then. */
   readonly resourceType: string | null
   readonly cost: RefusalCost
+  /** Asked once the sign-in is over: `cost` was nothing after all. */
+  readonly gotPast: () => boolean
   readonly unresolvedNavigation: boolean
 }
 
 const at = ({ href, origin }: URL) => ({ url: href, origin, code: 'scope_denied' as const })
-const PLAIN = { resourceType: null, overHttps: false, unresolvedNavigation: false } as const
+const PLAIN = {
+  ...{ method: null, resourceType: null, overHttps: false, unresolvedNavigation: false },
+  gotPast: () => false,
+} as const
 
 function gateRefusal(refusal: SignInGateRefusal): Refusal {
   switch (refusal.kind) {
     case 'write': {
-      const { url, origin, code, reason, lostSignIn } = refusal
+      const { method, url, origin, code, reason, lostSignIn } = refusal
       const cost = lostSignIn ? 'maybe' : 'nothing'
-      return { ...PLAIN, url, origin, code, reason, cost, refusedBy: 'write_gate' }
+      return { ...PLAIN, method, url, origin, code, reason, cost, refusedBy: 'write_gate' }
+    }
+    case 'at_service': {
+      const { gotPast } = refusal
+      return { ...gateRefusal({ ...refusal, kind: 'write' }), gotPast }
     }
     case 'redirect': {
       const { url, reason, refusedBy, overHttps } = refusal
@@ -96,7 +110,8 @@ function gateRefusal(refusal: SignInGateRefusal): Refusal {
 function hopRefusal(hop: RefusedHop): Refusal {
   const { url, reason, resourceType, refusedBy, overHttps, unresolvedNavigation } = hop
   const cost = hop.carriesSecret ? 'secret' : overHttps ? 'maybe' : 'nothing'
-  return { ...at(url), reason, resourceType, refusedBy, overHttps, unresolvedNavigation, cost }
+  const known = { resourceType, overHttps, unresolvedNavigation }
+  return { ...PLAIN, ...known, ...at(url), reason, refusedBy, cost }
 }
 
 /** An address the sign-in went to without getting a page, and why. */
@@ -153,6 +168,11 @@ export interface SignInBlockRecorder {
   checkpoint(): () => void
   /** Every request Kovo refused, without `hidden` (`HiddenValues.everywhere`). */
   blockedRequests(hidden: readonly string[]): SignInBlockedRequest[]
+  /**
+   * The requests of the page that its judge kept from an origin that `counts`, without `hidden`: for a sign-in that worked. What
+   * a control led to in vain, or the page got past, took nothing away.
+   */
+  heldBack(hidden: readonly string[], counts: (origin: string) => boolean): HeldBackRequest[]
   /** The sign-in page's own navigation the router stopped because its host resolved to no address, or null. */
   unresolvedNavigation(): UnansweredNavigation | null
   /** Every address the sign-in went to in vain: those of windows, and of requests a control led to. */
@@ -209,6 +229,10 @@ function coveredRequests(
   )
 }
 
+/** By rule, code, method, origin and path: a refused poll is sent again and again, each time with another query. */
+const keyOf = ({ refusedBy, code, method, origin, url }: Refusal): string =>
+  [refusedBy, code, method, origin + new URL(url).pathname].join(' ')
+
 const costOf = (cost: RefusalCost): number => COSTS.indexOf(cost)
 
 export function createSignInBlockRecorder(): SignInBlockRecorder {
@@ -219,9 +243,7 @@ export function createSignInBlockRecorder(): SignInBlockRecorder {
   let attempt = newAttempt()
   const note = (sight: SignInSight): void => void record.push({ sight, attempt })
   const noteRefusal = (refusal: Refusal): void => {
-    // By rule, code, origin and path: a refused poll is sent again and again, each time with another query.
-    const { pathname } = new URL(refusal.url)
-    const key = [refusal.refusedBy, refusal.code, refusal.origin + pathname].join(' ')
+    const key = keyOf(refusal)
     const index = attempt.refusals.get(key)
     const known = index === undefined ? undefined : record[index]?.sight
     if (index === undefined || known?.kind !== 'refused') {
@@ -242,19 +264,19 @@ export function createSignInBlockRecorder(): SignInBlockRecorder {
       // Fail closed: only a request the page announced can attest that the refusal took something it needed.
       const [asked] =
         refusal.resourceType === null ? coveredRequests(refusalScope(refusal), resourceTypes) : []
-      const { cost } = refusal
+      const cost = refusal.gotPast() ? 'nothing' : refusal.cost
       const resourceType = refusal.resourceType ?? asked?.resourceType ?? null
       const couldStop =
         cost === 'secret' ||
         (cost === 'maybe' && resourceType !== null && canStopSignIn(resourceType))
       const url = asked?.url ?? refusal.url
       const { ledNowhere } = during
-      const key = [refusal.refusedBy, refusal.code, refusal.origin + new URL(refusal.url).pathname]
-      const known = seen.get(key.join(' '))
+      const key = keyOf(refusal)
+      const known = seen.get(key)
       const counts =
         known === undefined ||
         (known.ledNowhere === ledNowhere ? couldStop && !known.couldStop : known.ledNowhere)
-      if (counts) seen.set(key.join(' '), { ...refusal, resourceType, url, couldStop, ledNowhere })
+      if (counts) seen.set(key, { ...refusal, resourceType, url, couldStop, ledNowhere })
     }
     return [...seen.values()]
   }
@@ -360,9 +382,9 @@ export function createSignInBlockRecorder(): SignInBlockRecorder {
     blockedRequests(hidden) {
       const said = refusals().map((refusal): SignInBlockedRequest & { cost: RefusalCost } => {
         const { resourceType, url, code, reason, couldStop, refusedBy, overHttps } = refusal
-        const { ledNowhere, cost } = refusal
+        const { method, ledNowhere, cost } = refusal
         return {
-          ...{ resourceType, url: shownAddress(url, hidden), code },
+          ...{ method, resourceType, url: shownAddress(url, hidden), code },
           ...{ reason: hideValues(reason, hidden, []), needed: couldStop && !ledNowhere },
           ...{ refusedBy, overHttps, ledNowhere, cost },
         }
@@ -371,6 +393,13 @@ export function createSignInBlockRecorder(): SignInBlockRecorder {
       const first = (blocked: { cost: RefusalCost }) => Number(blocked.cost === 'secret')
       return said.sort((a, b) => first(b) - first(a)).map(({ cost: _, ...blocked }) => blocked)
     },
+    heldBack: (hidden, counts) =>
+      refusals().flatMap(({ method, url, origin, reason, ledNowhere, gotPast }) => {
+        const shown = shownAddress(url, hidden)
+        if (method === null || shown === null || ledNowhere || gotPast() || !counts(origin))
+          return []
+        return [{ method, url: shown, reason: hideValues(reason, hidden, []) }]
+      }),
   }
 }
 

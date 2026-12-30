@@ -305,7 +305,10 @@ class TimedLoginManager extends PersonaAuthManager {
     await sleep(50)
     this.inFlight -= 1
     if (handle === this.failHandle) throw new Error(`login failed for ${handle}`)
-    return { personaId, handle, adapterUsed: 'browser_session', headerType: 'cookie', pageGets: [] }
+    return {
+      ...{ personaId, handle, adapterUsed: 'browser_session', headerType: 'cookie' },
+      ...{ pageGets: [], heldBack: [] },
+    }
   }
 }
 

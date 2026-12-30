@@ -6,6 +6,7 @@ import { assertNever } from '../../../../src/shared/run-status.ts'
 import { fmtN, plural } from '../../../../src/components/run/format.ts'
 import { Icon } from '../../../../src/components/run/icons.tsx'
 import { cn } from '../../../../src/components/run/tw.ts'
+import { CopyPromptButton } from '../copy-prompt-button.tsx'
 import { Block, Facts, NOTE, Table, Text, type FactRow } from './detail-parts.tsx'
 import { LoopEndBody } from './loop-end-body.tsx'
 import { LoopStepBody } from './loop-step-body.tsx'
@@ -18,6 +19,7 @@ import {
   resultLabel,
   stepTimeTexts,
 } from './model.ts'
+import { failedStepSubject } from './prompt-subjects.ts'
 import { StatusLabel } from './timeline-table.tsx'
 
 type Detail = NonNullable<Exclude<TimelineStepPage, { phase: string }>['detail']>
@@ -66,7 +68,7 @@ export function StepDetailView({
           ]}
         />
       </div>
-      <Outcome state={row.state} />
+      <Outcome page={page} />
       {'turn' in page ? (
         <LoopStepBody page={page} renderFile={renderFile} />
       ) : 'phase' in page ? (
@@ -108,7 +110,8 @@ const CUT_OFF: Record<Extract<LoopState, { kind: 'stopped' }>['reason'], string>
   empty_replies: 'The agent was stopped because the model kept replying with nothing.',
 }
 
-function Outcome({ state }: { state: (TimelineStepPage | LoopStepPage)['row']['state'] }) {
+function Outcome({ page }: { page: TimelineStepPage | LoopStepPage }) {
+  const { state } = page.row
   switch (state.kind) {
     case 'succeeded':
     case 'from_transcript':
@@ -125,19 +128,30 @@ function Outcome({ state }: { state: (TimelineStepPage | LoopStepPage)['row']['s
           This step did not finish: the run stopped before the host recorded an end.
         </p>
       )
-    case 'failed':
+    case 'failed': {
+      const { error } = state
       return (
         <Block title="Error">
           <div className="rounded-control bg-danger-soft px-3 py-2.5 text-danger" role="alert">
             <p className="m-0 font-mono text-[12px] font-medium [overflow-wrap:anywhere]">
-              {[state.error.name, state.error.code].filter(Boolean).join(' · ')}
+              {[error.name, error.code].filter(Boolean).join(' · ')}
             </p>
             <p className="m-0 mt-1 whitespace-pre-wrap text-[12.5px] leading-[19px] [overflow-wrap:anywhere]">
-              {state.error.message}
+              {error.message}
             </p>
           </div>
+          {/* A step of an agent's turn gets its prompt in the chat, with the turn before it. */}
+          {!('turn' in page) && (
+            <div>
+              <CopyPromptButton
+                about={page.row.name}
+                subject={() => failedStepSubject(page, error)}
+              />
+            </div>
+          )}
         </Block>
       )
+    }
     default:
       return assertNever(state)
   }

@@ -11,7 +11,11 @@
  * A spent wait stays `unplaced` (`cause: 'capacity'`, the reason names the budget); the caller fails closed. Only a
  * repo the pool serves (post-job-placement `poolServesRepo`) can ever be shipped to a remote, so a capacity miss on any
  * other repo (a temp fixture) is a routing miss at once: no later pick could place it.
+ *
+ * A `critical` pick that waits stands on the admission board (pool-critical-waiter.mts), so lower jobs yield to it. That
+ * waiter stays between the picks and is gone however the wait ends: placed, spent, not served or thrown.
  */
+import { openCriticalWait } from './pool-critical-waiter.mts'
 import { POST_JOB_WAIT_PROBE_MS, poolServesRepo, type WaitClock } from './post-job-placement.mts'
 import type { OffloadOutcome } from './post-job-remote-offload.mts'
 
@@ -23,6 +27,8 @@ export interface CapacityWaitSpec {
   /** The worktree the offloaded command ships (its repo decides whether the pool can serve it at all). */
   readonly cwd: string
   readonly env: Env
+  /** The job kind `offload` picks for (its admission-board waiter's job). */
+  readonly jobKind: string
   /** The command's run timeout; also the budget of the capacity wait (from the first pick). */
   readonly timeoutMs: number
   /** The wait's clock (production: post-job-placement `wallClock`). */
@@ -35,6 +41,16 @@ export function offloadWithCapacityWait(
   s: CapacityWaitSpec,
   offload: () => OffloadOutcome,
 ): OffloadOutcome {
+  // pickRemote leases (and so posts) as this process, on the board of the same env.
+  const close = openCriticalWait(s.jobKind, process.pid, { env: s.env })
+  try {
+    return pickUntilPlaced(s, offload)
+  } finally {
+    close()
+  }
+}
+
+function pickUntilPlaced(s: CapacityWaitSpec, offload: () => OffloadOutcome): OffloadOutcome {
   const start = s.clock.now()
   for (let attempt = 1; ; attempt++) {
     const out = offload()

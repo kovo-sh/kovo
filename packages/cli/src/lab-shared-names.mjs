@@ -15,7 +15,7 @@ import { labFileOf, namedLabBoot } from './lab-state.mjs'
 import { labFolder } from './lab-stop.mjs'
 import { inspected } from './stack-owner.mjs'
 import { kovoCommand } from './user-command.mjs'
-import { isNonTerminalRunStatus } from './util.mjs'
+import { isNonTerminalRunStatus, isQuestion } from './util.mjs'
 
 /**
  * @typedef {import('./lab-network.mjs').LabEngine} LabEngine
@@ -44,6 +44,7 @@ async function visibleNames(engine, kovoId) {
   try {
     containers = await inspected(engine.docker, 'running containers', [...RUNNING], [...DESCRIBE])
   } catch (error) {
+    if (isQuestion(error)) throw error
     return { kind: 'failed', reason: String(error?.message ?? error) }
   }
   const theirs = containers.filter(({ Project }) => Project.startsWith(LAB_PROJECT_PREFIX))
@@ -188,6 +189,7 @@ export async function mayStartLab(ctx, engine, rpc, home, { project, projectId, 
     }
     return { kind: 'free' }
   } catch (error) {
+    if (isQuestion(error)) throw error
     return refused(`Kovo could not check which addresses its projects have: ${redactText(error?.message ?? error)}.`)
   }
 }

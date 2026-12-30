@@ -20,6 +20,7 @@
  *
  * Zero framework hints, zero ranked probe-class checklists and no tenancy-only bias: the model decides from the facts.
  */
+import type { MainPartMoney } from '../../core/ports/llm-spend.ts'
 import { assertNever, type TargetMode } from './seam-contracts.ts'
 import { OPENAPI_ROUTES_DOC } from './shared-plane-readme.ts'
 
@@ -118,7 +119,10 @@ export function renderRootBrief(f: RootBriefFacts): string {
       'outstanding proof family (answering personas and statuses, coverage; single_persona_2xx: nobody else was served there ' +
       'in the same state, so replay the same request as another persona, and as the served persona on an object of another ' +
       'tenant, owner or higher role: a lower-ranked persona being refused never shows the served one is authorized), a method its server declared that nobody sent, or an object path only GET ' +
-      'was sent to (stateChangingSent=none). DIR: an indexed source directory with readFiles/indexedFiles and anchoredFiles: raw counts, never proof that it was reviewed. ' +
+      "was sent to (stateChangingSent=none). GQL: a root field the repo's GraphQL schema declares whose serving path no " +
+      'answered request has shown (graphqlSeenAt: the paths that answered GraphQL, where to try it, never proof that it is ' +
+      "served there; unsentParams: its arguments), claimed as '<opType> <field>'. " +
+      'DIR: an indexed source directory with readFiles/indexedFiles and anchoredFiles: raw counts, never proof that it was reviewed. ' +
       "kovo-board claim 'METHOD /path' or kovo-board claim <dir>/ takes a row for one session; a stopped worker's rows " +
       'reopen by themselves.',
     'Warm workers pull their own next row from it once their area is covered: keep them running rather than handing rows ' +
@@ -167,7 +171,7 @@ export interface NarrationOnlyFacts {
   readonly activeWorkers: number
   readonly idleSlots: number
   readonly spendUsd: number
-  readonly budgetUsd: number
+  readonly money: MainPartMoney
   readonly elapsedSec: number
   /** Total run window in seconds (`null`: no deadline). */
   readonly windowSec: number | null
@@ -186,9 +190,14 @@ export function coordinatorWindowSec(
 /** The ONE `[host notice]` line appended as a new user message after a tool-less Root turn (KV prefix untouched). */
 export function renderNarrationOnlyNotice(f: NarrationOnlyFacts): string {
   const window = f.windowSec === null ? 'none' : `${f.windowSec}s`
+  const spent = `$${f.spendUsd.toFixed(2)}`
+  const money =
+    f.money.kind === 'unlimited'
+      ? `spend=${spent}/unbounded`
+      : `spent=${spent} of budget=$${f.money.budgetUsd.toFixed(2)} left=$${f.money.leftUsd.toFixed(2)}`
   return (
     `[host notice] No tool called (narration only). active_workers=${f.activeWorkers} ` +
     `idle_slots=${f.idleSlots} ` +
-    `spend=$${f.spendUsd.toFixed(2)}/$${f.budgetUsd.toFixed(2)} elapsed=${Math.round(f.elapsedSec)}s/${window}.`
+    `${money} elapsed=${Math.round(f.elapsedSec)}s/${window}.`
   )
 }

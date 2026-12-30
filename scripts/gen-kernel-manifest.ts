@@ -162,6 +162,9 @@ export const CONFIRMATION_ENTRY_ROOTS: ReadonlyArray<{
   { file: 'src/server/kernel/support/econ-binding.ts', symbols: ['ranBetweenReads', 'rbPair', 'ctlRead', 'ctlBound'] },
   // QA-6BADE8AAD: the underpaid_fulfillment observed baseline, also called from `hydrateV8OracleInput`.
   { file: 'src/server/kernel/support/observed-baseline.ts', symbols: ['baselineSettlement', 'observedShortfall'] },
+  // D17 M1: the sink nonce codec the stored browser-exec gate reads page URLs with (that gate is reached through the
+  // causal effect table, a value, so the call-graph walk never descends into it).
+  { file: 'src/server/core/http/sink-nonce-plane.ts', symbols: ['sinkNoncePlaneMayCarry'] },
 ])
 
 /**

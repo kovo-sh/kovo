@@ -96,6 +96,7 @@ describe('the order of kovo-board open', () => {
       ...['POST /drafts', 'PUT /shared/:id'], // one persona served, the write first; beside a 2xx
       ...['GET /mine/:id', 'POST /refused'], // one persona served; refused, nothing served beside it
       ...['GET /unsent', 'POST /alone'], // neither was served nor has a served sibling
+      'GET /declares', // answered `405`, and bob has not been tried
       'PATCH /declares', // only an `Allow` header names it
     ])
   })

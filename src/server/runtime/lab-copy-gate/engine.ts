@@ -44,6 +44,12 @@ interface Call {
   readonly signal?: AbortSignal
 }
 
+/** A command in a container: its words, and what it finds in its environment besides. */
+export interface Command {
+  readonly cmd: readonly string[]
+  readonly env: readonly string[]
+}
+
 export interface ExecResult {
   readonly exitCode: number
   readonly stdout: string
@@ -62,18 +68,30 @@ async function bodyOf(stream: Readable): Promise<Buffer> {
   return Buffer.concat(chunks)
 }
 
-/** Splits an exec's one stream into its output and its errors: 8-byte frame headers (stream, 3 zero bytes, length). */
-function demultiplexed(raw: Buffer): { readonly stdout: Buffer; readonly stderr: Buffer } {
-  const out: Buffer[] = []
-  const err: Buffer[] = []
-  let at = 0
-  while (at < raw.length) {
-    const end = at + 8 <= raw.length ? at + 8 + raw.readUInt32BE(at + 4) : Infinity
-    if (end > raw.length) throw new Error('the engine cut the output of a command')
-    ;(raw[at] === 2 ? err : out).push(raw.subarray(at + 8, end))
-    at = end
-  }
-  return { stdout: Buffer.concat(out), stderr: Buffer.concat(err) }
+/**
+ * Splits an exec's one stream into its output and its errors, piece by piece as they come: 8-byte frame headers (stream, 3
+ * zero bytes, length), which the stream may cut anywhere.
+ */
+async function demultiplexed(
+  stream: Readable,
+  take: Readonly<Record<'stdout' | 'stderr', (piece: Buffer) => void>>,
+): Promise<void> {
+  let header = Buffer.alloc(0)
+  let left = 0
+  for await (const chunk of stream)
+    for (let rest = chunk as Buffer; rest.length > 0;) {
+      const part = rest.subarray(0, left > 0 ? left : 8 - header.length)
+      rest = rest.subarray(part.length)
+      if (left > 0) {
+        left -= part.length
+        take[header[0] === 2 ? 'stderr' : 'stdout'](part)
+      } else {
+        header = Buffer.concat([header, part])
+        if (header.length === 8) left = header.readUInt32BE(4)
+      }
+      if (header.length === 8 && left === 0) header = Buffer.alloc(0)
+    }
+  if (header.length > 0) throw new Error('the engine cut the output of a command')
 }
 
 export class Engine {
@@ -182,23 +200,34 @@ export class Engine {
     return measured.result()
   }
 
-  /** Runs `cmd` in a running container and waits for its end. */
-  async exec(
+  /** Runs `cmd` in a running container and waits for its end. Each piece of its output goes to `take` and is not kept. */
+  async run(
     container: string,
-    command: { readonly cmd: readonly string[]; readonly env: readonly string[] },
+    command: Command,
+    take: (piece: Buffer) => void,
     signal: AbortSignal,
-  ): Promise<ExecResult> {
+  ): Promise<Omit<ExecResult, 'stdout'>> {
     const { Id } = (await this.post(['containers', container, 'exec'], {
       ...{ AttachStdout: true, AttachStderr: true, Cmd: command.cmd, Env: command.env },
     })) as { readonly Id: string }
     const start = { Detach: false, Tty: false }
     const path = ['exec', Id, 'start']
-    const raw = await bodyOf(await this.#open({ method: 'POST', path, json: start, signal }))
-    const { stdout, stderr } = demultiplexed(raw)
+    const errors: Buffer[] = []
+    const stream = await this.#open({ method: 'POST', path, json: start, signal })
+    await demultiplexed(stream, { stdout: take, stderr: piece => errors.push(piece) })
+    // This answer names no length, so one that the caller cut off ends like a whole one.
+    signal.throwIfAborted()
     const { ExitCode } = (await this.get(['exec', Id, 'json'])) as { readonly ExitCode: unknown }
     if (typeof ExitCode !== 'number') throw new Error('the engine names no exit code of a command')
+    return { exitCode: ExitCode, stderr: Buffer.concat(errors).toString('utf8') }
+  }
+
+  /** {@link run}, with the whole output as text. */
+  async exec(container: string, command: Command, signal: AbortSignal): Promise<ExecResult> {
+    const output: Buffer[] = []
+    const ended = await this.run(container, command, piece => output.push(piece), signal)
     const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
-    return { exitCode: ExitCode, stdout: text.decode(stdout), stderr: stderr.toString('utf8') }
+    return { ...ended, stdout: text.decode(Buffer.concat(output)) }
   }
 }
 

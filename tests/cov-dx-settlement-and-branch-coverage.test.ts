@@ -37,6 +37,7 @@ import type { ProveRejectionFacts } from '../src/server/verify/coding-prove/prov
 import { listenDisposable } from './helpers/disposable.ts'
 import { exportedArtifactLiveHost } from './helpers/exported-artifact-live-host.ts'
 import { tappedHop } from './helpers/route-hops.ts'
+import { declareClosedSchema } from './helpers/closed-schema.ts'
 
 const TENANT = { owner: 'tenant-a', outsider: 'tenant-b' } as const
 type Who = keyof typeof TENANT
@@ -307,10 +308,20 @@ describe('source-declared query-parameter branches', () => {
 
   it('pagination, sort and undeclared parameters collapse onto the bare operation', t => {
     const s = surface(t)
-    s.register('GET /items/:id?page=2&sort=asc', 'GET /items/:id?filter=open')
-    for (const query of ['', '?page=3', '?sort=desc&filter=a', '?source_id=4'])
+    s.register('GET /items/:id?page=2')
+    for (const query of ['', '?page=3', '?sort=desc&filter=a', '?sort=asc', '?source_id=4'])
       s.send(`/items/7${query}`)
     assert.deepEqual(s.ops(), ['GET /items/:id sent'])
+  })
+
+  it('a pair source declares on a read is its own operation', t => {
+    const s = surface(t)
+    s.register('GET /items/:id?page=2&sort=asc', 'GET /items/:id?filter=open')
+    s.send('/items/7?page=3&filter=open')
+    assert.deepEqual(s.ops().toSorted(), [
+      'GET /items/:id?filter=open sent',
+      'GET /items/:id?sort=asc unsent',
+    ])
   })
 
   it('a branch the anchored file never spells is refused by name, beside the valid row', t => {
@@ -377,6 +388,7 @@ describe('a verdict retires its own proof family only', () => {
     const s = surface(t)
     s.register(OP)
     s.send('/items/7')
+    declareClosedSchema(s.ledger, A, 'GET /items/7')
     assert.deepEqual(s.partlyJudged(), [])
     s.reject('/items/7', 'xss_stored')
     assert.deepEqual(s.openSource(), [OP], 'a script-execution verdict says nothing about access')

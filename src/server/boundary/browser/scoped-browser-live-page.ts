@@ -110,8 +110,8 @@ import {
   WireTapNavLedger,
   type CdpNavAttach,
   type DeniedRequest,
-  type RootNavAttempt,
 } from './wire-tap-nav-ledger.ts'
+import { LiveNavFailure, rootNavAttemptEventOf } from './live-nav-failure.ts'
 import { isGrantedLabOrigin } from '../auth/lab-secure-cookie.ts'
 import { openLiveEntryCustody, type LiveEntryCustody } from './scoped-browser-live-page-entry.ts'
 import { LiveExecAttestation } from './scoped-browser-live-attest.ts'
@@ -322,28 +322,15 @@ export async function openIsolatedLivePage(
   const withheld = new WithheldPageRequests()
   const tapGuard = withheld.watch(req.requestGuard, () => hopRequestStore.getStore())
   const navRequests = new CdpNavRequestListener()
+  const navFailure = new LiveNavFailure(scrub)
   const navLedger = new WireTapNavLedger(
-    (attempt: RootNavAttempt) => {
-      const { denied } = attempt
+    attempt =>
       storage?.event(
         req.runId,
         LIVE_NAV_ROOT_ATTEMPT_RECORDED,
         'Live page root navigation attempt recorded.',
-        {
-          url: scrub(denied.url),
-          origin: scrub(denied.origin),
-          userinfo: denied.userinfo,
-          frame: denied.navigation.kind,
-          reason: denied.reason,
-          documentSeq: attempt.documentSeq,
-          activation: attempt.activation,
-          hostInterventionsBeforeNav: attempt.hostInterventionsBeforeNav,
-          interventionsByKind: attempt.interventionsByKind,
-          navAtSeq: attempt.navAtSeq,
-          requested: attempt.requested,
-        },
-      )
-    },
+        rootNavAttemptEventOf(attempt, scrub),
+      ),
     url => navRequests.requestedOf(url),
   )
   // A round-bound hop's send tick and clock, keyed by the hop's own admission object (one fresh object per hop).
@@ -376,6 +363,7 @@ export async function openIsolatedLivePage(
   )
   const onDenied = (denied: DeniedRequest): void => {
     if (deniesOrigin(denied)) blockedOrigins.add(denied.origin)
+    navFailure.noteDenied(denied)
     entry.recordAttempt(navLedger.recordDenied(denied))
   }
   // Every live page runs the app a visitor would: the scripts its documents reference load, whether or not the round
@@ -520,6 +508,7 @@ export async function openIsolatedLivePage(
         ...captured,
         readOnlyPrivileged: tier <= 1 ? { primaryHref: nav.href } : null,
         onDenied,
+        onHopWait: (url, err) => navFailure.noteWait(url, err),
         onRecord: (record, event, raw) => {
           const exchange = event.exchange
           const isStatic = isStaticResourceType(record.resourceType)
@@ -685,11 +674,17 @@ export async function openIsolatedLivePage(
             signal.throwIfAborted()
             witness.noteScriptNavigation()
           }
-          return respond(await latch.run(() => page.goto(target.href, options)))
+          return respond(
+            await latch.run(() =>
+              navFailure.run(target.href, () => page.goto(target.href, options)),
+            ),
+          )
         },
         reload: async options => {
           if (root) witness.noteScriptNavigation()
-          return respond(await latch.run(() => page.reload(options)))
+          return respond(
+            await latch.run(() => navFailure.run(page.url(), () => page.reload(options))),
+          )
         },
         url: () => scrub(page.url()),
         content: async () => scrub(await latch.run(() => page.content())),

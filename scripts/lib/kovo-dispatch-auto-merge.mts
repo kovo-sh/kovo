@@ -43,7 +43,8 @@ import { resolveTicketDrum } from './merge-train-drum.mts'
 import { resolveKovoStatePath, resolveMergeTrainQueueDir } from './kovo-state-dir.mts'
 import { mergedCommit, type PreEnqueueResult } from './pre-enqueue-check.mts'
 import { preEnqueueTimingOnly } from './merge-train-head-refusal.mts'
-import { recordFlakeRecheckOutcome } from './pre-enqueue-deferral.mts'
+import { firstNodeTestFailure } from './node-test-first-failure.mts'
+import { recordFlakeRecheckError, recordFlakeRecheckOutcome } from './pre-enqueue-deferral.mts'
 import { formatWorktreeAddFailure, withScratchWorktree } from './with-scratch-worktree.mts'
 
 export const HOLD_FLAG = '--hold'
@@ -171,7 +172,8 @@ export type FlakeRecheckVerdict =
 /** One isolated retry: it ran and passed, ran and failed (or could never run), or found no capacity in time. */
 export type FlakeRerunResult =
   | { readonly kind: 'passed' }
-  | { readonly kind: 'failed'; readonly detail: string }
+  /** `firstError`: the first failing case with its values, when the retry ran and named one. */
+  | { readonly kind: 'failed'; readonly detail: string; readonly firstError?: string }
   | { readonly kind: 'no_capacity'; readonly detail: string }
 
 const FLAKE_RECHECK_CAPACITY_TIMEOUT = 'flake_recheck_capacity_timeout'
@@ -327,7 +329,9 @@ export function rerunIsolatedOnMergedTree(
     const text = [t.stdout, t.stderr].filter(Boolean).join('\n')
     const why =
       text.split('\n').find(l => /^\s*not ok\b|Error/.test(l)) ?? text.trim().split('\n').at(-1)
-    return { kind: 'failed', detail: `exit=${t.status ?? 'none'} ${why ?? ''}`.trim() }
+    const detail = `exit=${t.status ?? 'none'} ${why ?? ''}`.trim()
+    const firstError = firstNodeTestFailure(t.stdout)
+    return { kind: 'failed', detail, ...(firstError ? { firstError } : {}) }
   })
   if ('failed' in run)
     throw new Error(
@@ -362,12 +366,14 @@ export function retryPreEnqueueFlake(
   const tipOf = (b: string) =>
     deps.git(deps.repoRoot, ['rev-parse', '--verify', '--quiet', `refs/heads/${b}^{commit}`]).stdout
   let retried: { readonly branch: string; readonly sha: string } | null = null
+  let firstError: string | undefined
   const rerun = (files: readonly string[]) => {
     if (!branch) throw new Error('no branch')
     const sha = tipOf(branch)
     const r = rerunIsolatedOnMergedTree({ ...deps, branch }, files, undefined, offload)
     // the head the retry ran on (or waited for), unmoved
     retried = tipOf(branch) === sha ? { branch, sha } : null
+    if (r.kind === 'failed') firstError = r.firstError
     return r
   }
   const first = preEnqueueFlakeRecheck(job.stream, pre, { touched, rerun, say: deps.say })
@@ -379,6 +385,15 @@ export function retryPreEnqueueFlake(
     if (ledger.kind === 'not-ledgered')
       deps.say(
         `[kovo-dispatch] PRE_ENQUEUE_FLAKE_PASS_NOT_LEDGERED job=${job.stream} why=${ledger.why} (head unchecked)`,
+      )
+  }
+  // The FAIL stands: its row takes the retry's error, so a repair brief of this head names the assertion's values.
+  if (first.kind === 'still-failing' && retried && firstError) {
+    const { files } = first
+    const ledger = recordFlakeRecheckError(deps.queueDir, retried, { files, firstError })
+    if (ledger.kind === 'not-ledgered')
+      deps.say(
+        `[kovo-dispatch] ${PRE_ENQUEUE_FLAKE_RECHECK} job=${job.stream} first-error-not-ledgered why=${ledger.why}`,
       )
   }
   const verdict = first.kind === 'load-flake' ? deferLoadFlake(job, first, retried, deps) : first

@@ -248,16 +248,20 @@ describe('chain: prove-host -> script preflight -> ts preflight -> type_error fr
   })
 })
 
-const GOOD_CONFIG = `const member = kovo.personas.find(p => p.authenticated)
+const GOOD_WEBHOOK = `const member = kovo.personas.find(p => p.authenticated)
 if (!member) throw new Error('needs an authenticated persona')
-await kovo.control(() => kovo.user(member.id).fetch('/api/v1/config'))
-await kovo.probe(() => kovo.users.anon.fetch('/api/v1/config'))`
-const GOOD_NOTES = `await kovo.setup(async () => {
-  const created = await kovo.user('alice').fetch('/api/v2/notes', { method: 'POST', json: { body: String(kovo.mint('victimCanary')) } })
-  const { note } = (await created.json()) as { note: { id: string } }
-  return note.id
+const alert = { method: 'POST', json: { email: 'a@a.test' } }
+await kovo.users.anon.fetch('/api/settings/alerts', alert)
+await kovo.user(member.id).fetch('/api/settings/alerts', alert)
+const hook = { method: 'POST', json: { url: 'https://a.test/3' } }
+await kovo.control(() => kovo.user(member.id).fetch('/api/settings/webhooks', hook))
+await kovo.probe(() => kovo.users.anon.fetch('/api/settings/webhooks', hook))`
+const GOOD_EXPEDIENTE = `await kovo.setup(async () => {
+  const created = await kovo.user('alice').fetch('/api/expedientes', { method: 'POST', json: { titulo: String(kovo.mint('victimCanary')) } })
+  const { expediente } = (await created.json()) as { expediente: { id: string } }
+  return expediente.id
 })
-await kovo.probe(id => kovo.user('bob').fetch('/api/v2/notes/' + id))`
+await kovo.probe(id => kovo.user('bob').fetch('/api/expedientes/' + id))`
 /** Strict-noisy (implicit any, possibly-null) yet runnable: never attrition. */
 const NOISY_INVOICE = `function memoOf(body) { return body.memo }
 const res = await kovo.user('alice').fetch('/billing/invoices/512')
@@ -273,15 +277,15 @@ const MISUSE_RBAC = `await kovo.probe(() => kovo.patch('alice', '/api/projects/7
 })`
 /** A sentence only one prover decision's story holds -> the reply it gets; every other prompt gets `HOLDS`. */
 const REPLIES: readonly (readonly [string, string])[] = [
-  ['Hypothesis: the write needs no session.', GOOD_CONFIG],
-  ['Hypothesis: a user of another org reads an expediente', GOOD_NOTES],
+  ['Hypothesis: creating a webhook needs no session', GOOD_WEBHOOK],
+  ['Hypothesis: a user of another org reads an expediente', GOOD_EXPEDIENTE],
   ['Hypothesis: the lower-ranked org-1 member renames project 7', MISUSE_RBAC],
 ]
 const HOLDS = '```json\n{"decision": "boundary_holds", "why": "refused on the wire"}\n```'
 
 describe('pre-kernel attrition of proof scripts', () => {
   it('the host preflight refuses SDK misuse only, never strict-type noise', async () => {
-    for (const script of [GOOD_CONFIG, GOOD_NOTES, NOISY_INVOICE])
+    for (const script of [GOOD_WEBHOOK, GOOD_EXPEDIENTE, NOISY_INVOICE])
       assert.equal(await lint(script), null, script)
     assert.equal((await lint(MISUSE_RBAC))?.diagnostic.code, 'sandbox_api_misuse')
   })

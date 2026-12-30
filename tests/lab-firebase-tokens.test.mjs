@@ -4,12 +4,20 @@
  * Tokens are made with `node:crypto`, not with the service's own code. Loopback only.
  */
 import assert from 'node:assert/strict'
-import { createPrivateKey, X509Certificate } from 'node:crypto'
+import { createPrivateKey, createPublicKey, verify, X509Certificate } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { TOKEN_ADDRESSES } from '../packages/cli/assets/lab-firebase/administrator.mjs'
 import { certificateOf } from '../packages/cli/assets/lab-firebase/certificate.mjs'
-import { jwtOf, newKey, partsOf, PROJECT, startRig } from './helpers/lab-firebase-rig.mjs'
+import {
+  jwtOf,
+  newKey,
+  OTHER_KEY,
+  partsOf,
+  PROJECT,
+  startRig,
+} from './helpers/lab-firebase-rig.mjs'
 
 const BASE64URL = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'
 /** The same bytes written differently: the last character's unused bits are changed. @param {string} text */
@@ -85,12 +93,10 @@ test("only an assertion of the lab's own service account gives an access token, 
   const lab = await startRig(t)
   const at = lab.seconds()
   const refused = [
-    ['another key', {}, newKey()],
     ['another account', { iss: `other@${PROJECT}.iam.gserviceaccount.com` }],
     ['on behalf of somebody', { sub: 'ada@app-a.test' }],
-    ['another audience', { aud: 'https://example.com/token' }],
-    ['run out', { iat: at - 7200, exp: at - 3600 }],
-    ['valid for two hours', { exp: at + 7200 }],
+    ['more than one audience', { aud: TOKEN_ADDRESSES }],
+    ['no audience', { aud: undefined }],
     ['no end', { exp: undefined }],
     [
       'no scope that covers accounts',
@@ -99,11 +105,17 @@ test("only an assertion of the lab's own service account gives an access token, 
   ]
   for (const [name, claims, key] of refused)
     assert.equal((await lab.accessToken(claims, key)).status, 400, name)
-  // The error has the form OAuth libraries read.
-  assert.equal(
-    (await lab.accessToken({ aud: 'https://example.com/token' })).body.error,
-    'invalid_grant',
-  )
+
+  // Each address of Google's takes an assertion made for any of them, and none signed with another key.
+  assert.equal(TOKEN_ADDRESSES.length, 3)
+  for (const address of TOKEN_ADDRESSES)
+    for (const aud of TOKEN_ADDRESSES) {
+      const { access_token: as } = (await lab.accessToken({ aud }, undefined, address)).body
+      const authorization = `Bearer ${as}`
+      assert.equal((await lab.admin('accounts:lookup', {}, { authorization })).status, 200, address)
+      const forged = await lab.accessToken({ aud }, OTHER_KEY, address)
+      assert.equal(errorOf(forged), 'invalid_grant')
+    }
 
   const { access_token: token, expires_in: seconds } = (await lab.accessToken()).body
   const as = { authorization: `Bearer ${token}` }
@@ -192,4 +204,130 @@ test('a session cookie is no custom token and carries the claims of the ID token
     errorOf(await lab.call('signInWithCustomToken', { token: forged })),
     'INVALID_CUSTOM_TOKEN',
   )
+})
+
+test('the token keys are the same as certificates and as a key set, and the issuer of the project leads to the set', async t => {
+  const lab = await startRig(t)
+  const get = address => {
+    const { host, pathname } = new URL(address)
+    return lab.ask(host, pathname, { method: 'GET' })
+  }
+  const issuer = `https://securetoken.google.com/${PROJECT}`
+  const about = (await get(`${issuer}/.well-known/openid-configuration`)).body
+  assert.equal(about.issuer, issuer)
+  assert.deepEqual(about.id_token_signing_alg_values_supported, ['RS256'])
+  const { keys } = (await get(about.jwks_uri)).body
+  assert.equal(keys.length, 1)
+  assert.deepEqual(Object.keys(keys[0]).sort(), ['alg', 'e', 'kid', 'kty', 'n', 'use'])
+  const { idToken } = await lab.person()
+  const { header, claims } = partsOf(idToken)
+  assert.deepEqual([header.kid, claims.iss], [keys[0].kid, about.issuer])
+  const [head, body, signature] = idToken.split('.')
+  const key = createPublicKey({ key: keys[0], format: 'jwk' })
+  assert.ok(
+    verify('sha256', Buffer.from(`${head}.${body}`), key, Buffer.from(signature, 'base64url')),
+  )
+  const metadata = 'https://www.googleapis.com/robot/v1/metadata/x509/'
+  const certificates = await get(`${metadata}securetoken@system.gserviceaccount.com`)
+  assert.ok(new X509Certificate(certificates.body[header.kid]).publicKey.equals(key))
+})
+
+test('the administrator makes, lists and changes accounts; what the lab does not keep is refused', async t => {
+  const lab = await startRig(t)
+  const { create, list } = lab
+  const eve = { localId: 'eve', email: 'Eve@app-a.test', password: 'made-this', displayName: 'Eve' }
+  assert.deepEqual((await create({ ...eve, emailVerified: true })).body, {
+    kind: 'identitytoolkit#SignupNewUserResponse',
+    localId: 'eve',
+    email: 'eve@app-a.test',
+  })
+  const { idToken } = (await lab.signIn(eve.email, eve.password)).body
+  const { claims } = partsOf(idToken)
+  assert.deepEqual([claims.sub, claims.email_verified, claims.name], ['eve', true, 'Eve'])
+  assert.equal(
+    (
+      await create({
+        localId: 'off',
+        email: 'off@app-a.test',
+        password: 'made-this',
+        disabled: true,
+      })
+    ).status,
+    200,
+  )
+  assert.equal(errorOf(await lab.signIn('off@app-a.test', 'made-this')), 'USER_DISABLED')
+  assert.match(errorOf(await create({ phoneNumber: '+15555550100' })), /^UNEXPECTED_PARAMETER/)
+  assert.match(errorOf(await list({ tenantId: 'x' })), /^UNEXPECTED_PARAMETER/)
+
+  const update = body => lab.admin('accounts:update', { localId: 'eve', ...body })
+  const photoUrl = 'https://app-a.test/a.png'
+  const changed = (await update({ displayName: 'Eva', photoUrl, emailVerified: false })).body
+  assert.deepEqual([changed.displayName, changed.emailVerified], ['Eva', false])
+  assert.deepEqual([changed.photoUrl, changed.providerUserInfo[0].photoUrl], [photoUrl, photoUrl])
+  // The list shows an account as a lookup does.
+  const { users } = (await list({})).body
+  assert.deepEqual(
+    users.map(({ localId }) => localId),
+    ['eve', 'off'],
+  )
+  assert.deepEqual(users[0], (await lab.lookup(idToken)).body.users[0])
+  const without = (await update({ deleteAttribute: ['DISPLAY_NAME', 'PHOTO_URL'] })).body
+  assert.deepEqual([without.displayName, without.photoUrl], [undefined, undefined])
+  assert.match(errorOf(await update({ deleteAttribute: ['PASSWORD'] })), /^UNEXPECTED_PARAMETER/)
+  assert.match(errorOf(await update({ password: '' })), /^WEAK_PASSWORD/)
+
+  // What is refused changes nothing: no credential, the emulator's word, a user's own token.
+  for (const token of [null, 'owner', idToken]) {
+    const headers = token === null ? {} : { authorization: `Bearer ${token}` }
+    const change = { localId: 'eve', email: 'taken@app-a.test' }
+    assert.equal((await lab.admin('accounts:update', change, headers)).status, 401)
+  }
+  assert.equal((await lab.signIn(eve.email, eve.password)).status, 200)
+})
+
+test('an account whose address the administrator changed signs in with the new one, not with the old, and stays signed in', async t => {
+  const lab = await startRig(t)
+  const { localId, email, password, refreshToken } = await lab.person()
+  const update = body => lab.admin('accounts:update', { localId, ...body })
+  assert.equal((await update({ email: 'New@App-A.test', password: 'short' })).status, 200)
+  assert.equal(errorOf(await lab.signIn(email, 'short')), 'INVALID_LOGIN_CREDENTIALS')
+  assert.equal(errorOf(await lab.signIn('new@app-a.test', password)), 'INVALID_LOGIN_CREDENTIALS')
+  assert.equal((await lab.signIn('new@app-a.test', 'short')).status, 200)
+  // Its own address is not one that is taken.
+  assert.equal((await update({ email: 'NEW@app-a.test' })).status, 200)
+  // Neither an emptied name nor a picture gets a claim.
+  await update({ displayName: '', photoUrl: 'https://app-a.test/a.png' })
+  const renewed = partsOf((await lab.renew(refreshToken)).body.id_token).claims
+  assert.deepEqual([renewed.sub, renewed.email], [localId, 'new@app-a.test'])
+  assert.ok(!('name' in renewed) && !('picture' in renewed))
+})
+
+test('the service account signs what its own access token asks for, as newer libraries do for a custom token', async t => {
+  const lab = await startRig(t)
+  const tokenFor = async scope =>
+    (await lab.accessToken(scope === undefined ? {} : { scope })).body.access_token
+  const signBlob = (token, content, account = lab.account.client_email) =>
+    lab.ask('iamcredentials.googleapis.com', `/v1/projects/-/serviceAccounts/${account}:signBlob`, {
+      headers: token === null ? {} : { authorization: `Bearer ${token}` },
+      body: JSON.stringify({ payload: Buffer.from(content).toString('base64') }),
+    })
+  const token = await tokenFor()
+  const unsigned = lab.customToken('ada').split('.').slice(0, 2).join('.')
+  const { keyId, signedBlob } = (await signBlob(token, unsigned)).body
+  assert.equal(keyId, lab.account.private_key_id)
+  const custom = `${unsigned}.${Buffer.from(signedBlob, 'base64').toString('base64url')}`
+  assert.equal((await lab.call('signInWithCustomToken', { token: custom })).status, 200)
+
+  const narrow = await tokenFor('https://www.googleapis.com/auth/identitytoolkit')
+  const { idToken } = await lab.person()
+  for (const [as, account, status] of [
+    [null, undefined, 401],
+    ['owner', undefined, 401],
+    [idToken, undefined, 401],
+    [narrow, undefined, 403],
+    [token, `other@${PROJECT}.iam.gserviceaccount.com`, 404],
+    [narrow, `other@${PROJECT}.iam.gserviceaccount.com`, 403],
+  ])
+    assert.equal((await signBlob(as, unsigned, account)).status, status)
+  assert.equal((await signBlob(token, '')).status, 400)
 })

@@ -19,7 +19,7 @@ import {
 import { parseKernelInputSnapshot } from './helpers/kis-inline-read.ts'
 import { liveKisSink } from '../src/server/verify/replay/live-kis-sink.ts'
 import { withKisReadBack } from './helpers/kis-read-back.ts'
-import type { KisSnapshotId } from '../src/server/verify/adjudicator/v11-claim-adjudicator.ts'
+import type { SnapshotId } from '../src/server/verify/coding-prove/prove-evaluation-identity.ts'
 
 // ---- method semantics -----------------------------------------------------------------------------------------
 
@@ -232,7 +232,7 @@ test('KernelCallRecorder: persisted capsules keep Map / Set request values, sani
   sink.onResult({
     saved: true,
     oracle: 'access_control',
-    snapshotId: 'kis_1' as KisSnapshotId,
+    snapshotId: 'kis_1' as SnapshotId,
     readBack: { probe: null, parity: { kind: 'match' } },
   })
   assert.deepEqual(store.events, [

@@ -62,7 +62,7 @@ import {
   type FixtureRequest,
   type LoopbackPersona,
 } from './helpers/universal-prove-loopback.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -160,6 +160,7 @@ function sqlitePortOf(file: string, onQuery: () => void) {
           return printedRows(db, sql)
         })
       },
+      listSqliteFiles: noSqliteSearch,
       readSession: HERMETIC_READS,
     },
     connections: async () => ({
@@ -233,6 +234,8 @@ describe('a probe fork brackets its OWN database, never the live one (CF-01)', (
     // The probe's row delta is sealed in the fork's universe (Seam Edge `E12`).
     // The counter reads the sealed witness itself: a whole delta, not a truncated or refused one.
     assert.equal(r.count('db_mutation_witness.sealed.complete'), 1, r.dump)
+    // The round's sensor digest reads that witness. The row's owner is unresolved here, so no foreign write is claimed.
+    assert.equal(r.count('sensors.db_diff.mutated_unattributed'), 1, r.dump)
   })
 
   it('a fork where no third tenant owns a row opens no write bracket, and still reads no live DB', async t => {

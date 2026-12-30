@@ -29,7 +29,8 @@ export const JOB_WAIT_MS = 25_000
 export const JOB_STARTING = Object.freeze({ label: 'starting', step: 0, total: null })
 /** Shortest wait even when the call's budget is spent, so quick jobs still finish in the same call. */
 const JOB_MIN_WAIT_MS = 1_000
-const JOB_POLL_MS = 500
+/** How often a caller that waits looks at the job. */
+export const JOB_POLL_MS = 500
 /** `os.uptime()` has whole-second precision. */
 const BOOT_SLACK_MS = 5_000
 
@@ -44,7 +45,8 @@ const BOOT_SLACK_MS = 5_000
  *   record an older CLI wrote
  * @typedef {JobOwner & { kind: 'running', progress: JobProgress, read?: true }} RunningRecord
  * @typedef {JobOwner & { kind: 'finished', result: JobResult, read?: true }} FinishedRecord `read`: the user already knows
- *   this end ({@link markRead}); a record without it is unread. A `running` record has it only once its job crashed
+ *   this end ({@link markRead}); a record without it is unread. A `running` record has it only once its job crashed,
+ *   and what that job was starting still has to come back
  * @typedef {RunningRecord | FinishedRecord} JobRecord
  * @typedef {{ kind: 'absent' } | { kind: 'running', record: RunningRecord } | { kind: 'crashed', record: RunningRecord }
  *   | { kind: 'finished', record: FinishedRecord }} JobView
@@ -193,10 +195,12 @@ function removeEnded(home, name, ended, now) {
  * before (e.g. a reboot) and {@link awaitJob} must start a fresh job instead of handing it out. A failure stays: its
  * reader has not seen it yet. While another caller holds the claim, that caller is the one taking the result.
  * @param {string} home @param {string} name @param {number} now
+ * @returns {JobResult | null} the "ready" that this caller took: what it has to tell the user, nobody has said
  */
-export function dropOutdatedReady(home, name, now) {
+export function takeOutdatedReady(home, name, now) {
   const view = viewJob(home, name, now)
-  if (view.kind === 'finished' && view.record.result?.kind === 'ready') removeEnded(home, name, view.record, now)
+  if (view.kind !== 'finished' || view.record.result?.kind !== 'ready') return null
+  return removeEnded(home, name, view.record, now) === 'removed' && view.record.read !== true ? view.record.result : null
 }
 
 /** @typedef {(end: Exclude<JobPoll, { kind: 'running' }>) => boolean} EndTest which ends of a job a caller means */

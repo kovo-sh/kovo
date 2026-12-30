@@ -1,4 +1,4 @@
-/** The Setup pages of the docs site against the CLI they describe: commands, quoted messages, limits and install lines. */
+/** The Setup and Usage pages of the docs site against the CLI they describe: commands, quoted messages, limits and install lines. */
 import assert from 'node:assert/strict'
 import { globSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -10,7 +10,7 @@ import { MIN_CREDIT_USD, SIGN_IN_TIMEOUT_MS } from '../packages/cli/src/openrout
 
 const ROOT = resolve(import.meta.dirname, '..')
 const read = file => readFileSync(join(ROOT, file), 'utf8')
-const PAGES = globSync('setup*.html', { cwd: join(ROOT, 'docs/guide') }).sort()
+const PAGES = ['setup.html', 'usage.html']
 const docs = new Map(PAGES.map(page => [page, parseHTML(read(`docs/guide/${page}`)).document]))
 const words = text => text.replace(/\s+/g, ' ').trim()
 const textOf = page => words(docs.get(page).querySelector('article').textContent)
@@ -43,7 +43,6 @@ async function parsed(args) {
 }
 
 test('every kovo command on the Setup pages exists with its flags', async () => {
-  assert.equal(PAGES.length, 5)
   for (const page of PAGES) {
     const calls = kovoCalls(page)
     assert.ok(calls.length > 0, page)
@@ -79,7 +78,7 @@ test('messages in curly quotes are words of the CLI', () => {
   const quotes = PAGES.flatMap(page =>
     [...textOf(page).matchAll(/“([^”]+)”/g)].map(match => ({ page, quote: match[1] })),
   )
-  assert.ok(quotes.length > 5)
+  assert.ok(quotes.length > 0)
   for (const { page, quote } of quotes) assert.ok(source.includes(quote), `${page}: “${quote}”`)
 })
 
@@ -88,14 +87,12 @@ test('the limits on the Setup pages are those of the CLI and its guide', () => {
     ['guide', 'troubleshooting', 'lab-file'].map(p => read(`docs/llms-install/${p}.md`)).join('\n'),
   )
   const facts = [
-    ['setup.html', `The link works for ${SIGN_IN_TIMEOUT_MS / 60_000} minutes`, null],
-    ['setup-help.html', `the link works for ${SIGN_IN_TIMEOUT_MS / 60_000} minutes`, null],
-    ['setup-help.html', `at least $${MIN_CREDIT_USD.toFixed(2)}`, null],
+    ['setup.html', `It works for ${SIGN_IN_TIMEOUT_MS / 60_000} minutes`, null],
+    ['usage.html', `at least $${MIN_CREDIT_USD.toFixed(2)}`, null],
     ['setup.html', 'within about 2 minutes', 'within about 2 minutes'],
-    ['setup-your-app.html', 'up to 25 minutes', 'up to 25 minutes'],
-    ['setup-help.html', '20 minutes or more', '20 minutes or more'],
-    ['setup-help.html', 'over 30 minutes', 'over 30 minutes'],
-    ['setup-help.html', 'Docker Engine 26.0', 'Docker Engine 26.0'],
+    ['usage.html', 'up to 25 minutes', 'up to 25 minutes'],
+    ['usage.html', 'over 30 minutes', 'over 30 minutes'],
+    ['setup.html', 'Docker Engine 26.0', 'Docker Engine 26.0'],
   ]
   for (const [page, onPage, inGuide] of facts) {
     assert.ok(textOf(page).includes(onPage), `${page}: ${onPage}`)
@@ -103,19 +100,25 @@ test('the limits on the Setup pages are those of the CLI and its guide', () => {
   }
 })
 
-test('the install lines use the addresses the installers give for themselves', () => {
-  for (const page of ['setup.html', 'setup-everyday.html']) {
-    const text = textOf(page)
-    for (const [file, line] of [
-      ['install/install.sh', 'curl -fsSL https://kovo.sh/install.sh | sh -s -- --no-setup'],
-      ['install/install.ps1', 'irm https://kovo.sh/install.ps1 | iex'],
-    ]) {
-      assert.ok(read(file).includes(line), `${file}: ${line}`)
-      assert.ok(text.includes(line), `${page}: ${line}`)
-    }
-    assert.ok(text.includes("$env:KOVO_INSTALL_NO_SETUP='1'"), page)
+test('the install lines are those of the page for coding agents, with options the installers know', () => {
+  const start = read('docs/llms-install.md')
+  const address = name => {
+    const found = [...start.matchAll(/https:\/\/\S+\/install\.(?:sh|ps1)/g)].map(match => match[0])
+    const [one, ...more] = found.filter(url => url.endsWith(`/${name}`))
+    assert.ok(one && more.length === 0, `docs/llms-install.md: one address of ${name}`)
+    return one
   }
+  const ref = /\| KOVO_INSTALL_REF=(\S+) sh /.exec(start)?.[1]
+  const sh = `curl -fsSL ${address('install.sh')} | ${ref ? `KOVO_INSTALL_REF=${ref} ` : ''}sh -s -- --no-setup`
+  const ps1 = `$env:KOVO_INSTALL_NO_SETUP='1'; ${ref ? `$env:KOVO_INSTALL_REF='${ref}'; ` : ''}irm ${address('install.ps1')} | iex`
+  for (const line of [sh, ps1]) assert.ok(textOf('setup.html').includes(line), line)
+  assert.ok(read('install/install.sh').includes('| sh -s -- --no-setup'))
+  assert.ok(read('install/install.sh').includes('KOVO_INSTALL_REF'))
   assert.ok(read('install/install.ps1').includes("KOVO_INSTALL_NO_SETUP -eq '1'"))
+  assert.ok(read('install/install.ps1').includes('$env:KOVO_INSTALL_REF'))
+  // While the installers take Kovo from a branch, npm's release has no `setup` yet, and Setup says what to use instead.
+  const notOut = 'This works from Kovo 0.0.7 on. Until that is out, use the installer below.'
+  assert.equal(textOf('setup.html').includes(notOut), ref !== undefined, notOut)
   const prompt = 'Install Kovo by following https://kovo.sh/llms-install.md'
   assert.ok(textOf('setup.html').includes(prompt))
   assert.ok(read('install/README.md').includes(prompt))

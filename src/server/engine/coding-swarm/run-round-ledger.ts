@@ -62,6 +62,8 @@ export class RunRoundLedger {
   readonly transportErrors = new ProveTransportErrorLedger()
   readonly rejects = new ProveRejectTally()
   private readonly d: RunRoundLedgerDeps
+  /** Introspection sends still under way: no round waits for them, the run's end does. */
+  private readonly introspecting = new Set<Promise<void>>()
 
   constructor(d: RunRoundLedgerDeps) {
     this.d = d
@@ -86,6 +88,22 @@ export class RunRoundLedger {
         runExploreScript: input => this.explore(input, sessionWorkerId),
       },
     }
+  }
+
+  /** Send what the round's GraphQL answers opened, behind the round: its verdict never waits for the target again. */
+  private introspect(projections: RoundProjections): void {
+    const sending = projections
+      .settle('graphql_introspection', () => this.d.routeLedger.introspection.drain())
+      .finally(() => this.introspecting.delete(sending))
+    this.introspecting.add(sending)
+  }
+
+  /** Settles once no introspection send is under way and every path noted since the last round was asked too. */
+  async settleIntrospection(): Promise<void> {
+    while (this.introspecting.size > 0) await Promise.all(this.introspecting)
+    await this.d.routeLedger.introspection
+      .drain()
+      .catch(() => this.d.counter('prove.projection_failed.graphql_introspection'))
   }
 
   private async prove(
@@ -117,6 +135,7 @@ export class RunRoundLedger {
     projections.run('route_ledger', undefined, () => routeLedger.settleProve(disposition))
     projections.run('refused_writes', undefined, () => refusedWrites.settleProveHops(hops))
     projections.run('reject_tally', undefined, () => this.rejects.settle(input, outcome))
+    this.introspect(projections)
     await projections.settle('route_coverage', this.d.spillRouteCoverage)
     return outcome
   }
@@ -148,6 +167,7 @@ export class RunRoundLedger {
         routeLedger.foldServedSpecs({ exchanges, exchangesDir, plane: shared.dir })
       })
     }
+    this.introspect(projections)
     // `/kovo-shared/route-coverage.json` after every round fold and settled prove (`RouteCoverageSpill`)
     await projections.settle('route_coverage', this.d.spillRouteCoverage)
     return projections.annotate(folded)

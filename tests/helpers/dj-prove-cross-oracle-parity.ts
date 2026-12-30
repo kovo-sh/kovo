@@ -13,23 +13,27 @@
  * kind that admits a candidate on a mint-free replayed round (derived from the generated index, never a hand list),
  * i.e. an author declaring that witness on the clean-twin transcript.
  *
- * Sharding: a round is ~10 ms of real host CPU (a fresh proof realm, the sandbox toolkit, settlement; each realm drain
- * also starts and joins a V8 watchdog thread, so a round stretches further on an oversubscribed host) and the corpus x
- * variants product is ~40k rounds, so no single file fits the fast gate. Shard `k` of `N` (`SHARD_COUNT`) owns the FP
- * fixtures whose corpus file name hashes (sha256, first 32 bits) to `k` modulo `N`, and replays each under EVERY
- * variant. A shard replays in-process (no per-shard worker threads): the fast-test scheduler already runs the shard
+ * Sharding: the corpus x variants product is ~40k rounds, so no single file fits the fast gate. The FP fixtures split into
+ * `CELL_COUNT` cells (sha256 of the corpus file name, first 32 bits, modulo `CELL_COUNT`), each one suite with its own
+ * pins; shard file `k` of `N` (`SHARD_COUNT`) runs the cells congruent to `k` modulo `N`, every fixture under EVERY
+ * variant. `N` divides `CELL_COUNT`, so shard `k` owns exactly the fixtures whose name hashes to `k` modulo `N`: the
+ * formula the test selector uses (`parityShardOf`). A file holds several cells because each process pays seconds before
+ * its first cheap round (module load, a cold type checker, cold JIT code, one script check per persona set); a cell is
+ * the unit of non-vacuity, so fuller files never loosen "every admitted candidate settles" to a larger fixture set.
+ * A shard replays in-process (no per-shard worker threads): the fast-test scheduler already runs the shard
  * files in parallel, so a per-shard fan-out would oversubscribe the host N x. `tests/dj-prove-cross-oracle-parity.test.ts`
- * pins the partition (the shard files present are exactly 0..N-1, every FP fixture in exactly one non-empty shard).
+ * pins the partition (the shard files present are exactly 0..N-1, every FP fixture in exactly one non-empty cell of
+ * exactly one shard).
  *
  * Why `N` is a literal, not a listing of `tests/`: the gate's test selector ties a suite to every path below a
  * directory it lists, so a shard listing `tests/` re-ran all shards on ANY test-file change. Only the cheap partition
  * pin lists `tests/` (adding / deleting a shard file selects it, and it fails until `SHARD_COUNT` matches); the shards
  * observe exactly their static import closure and `tests/parity/corpus`.
  *
- * Pinned per shard and variant: 0 confirmed rounds AND 0 single candidates confirming (no `settled` /
+ * Pinned per cell and variant: 0 confirmed rounds AND 0 single candidates confirming (no `settled` /
  * `ambiguous_multi_oracle` counter fires: an FP transcript never confirms under ANY applicable candidate, so the set
  * rejection is never what saves it), plus non-vacuity: every candidate a variant admits is settled on at least one
- * fixture of the shard. Hermetic (in-process replay transport, no socket), `$0`.
+ * fixture of the cell. Hermetic (in-process replay transport, no socket), `$0`.
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -345,8 +349,18 @@ export async function replayRound(fx: CorpusFixture, v: Variant): Promise<RoundR
 /** Shard test files: `dj-prove-cross-oracle-parity-shard-<k>.test.ts`, `k` a decimal index. */
 const SHARD_FILE = /^dj-prove-cross-oracle-parity-shard-(0|[1-9][0-9]*)\.test\.ts$/
 
-/** Shard count `N`: the partition pin requires the shard files present to be exactly 0..N-1 (adding one bumps it). */
-export const SHARD_COUNT = 72
+/**
+ * Shard count `N`: the partition pin requires the shard files present to be exactly 0..N-1 (adding one bumps it). The
+ * largest file took 14 s at best on a busy host; when corpus growth takes a file past 15 s, use the next divisor of
+ * `CELL_COUNT`.
+ */
+export const SHARD_COUNT = 18
+
+/**
+ * Suites the FP corpus splits into, each non-vacuous on its own; a multiple of `SHARD_COUNT` (partition pin). The suite
+ * titles count cells (`shard <cell> / 72`), so a case keeps its name however many files run them.
+ */
+export const CELL_COUNT = 72
 
 /** The shard indices present in `tests/`, ascending (the partition pin requires them to be exactly 0..N-1). */
 export function discoverShardIndices(): readonly number[] {
@@ -358,18 +372,51 @@ export function discoverShardIndices(): readonly number[] {
     .sort((a, b) => a - b)
 }
 
-/** The shard owning corpus file `fileName` among `shards` shards. */
-export const shardOf = (fileName: string, shards: number): number =>
-  createHash('sha256').update(fileName).digest().readUInt32BE(0) % shards
+const nameHash = (fileName: string): number =>
+  createHash('sha256').update(fileName).digest().readUInt32BE(0)
 
-/** Corpus FP fixtures (non-empty transcript) among the corpus files `keep` selects, by sorted file name. */
-export function loadFpFixtures(keep: (fileName: string) => boolean): readonly CorpusFixture[] {
-  return readdirSync(CORPUS_DIR)
-    .filter(f => f.endsWith('.json') && keep(f))
-    .sort()
-    .map(f => JSON.parse(readFileSync(join(CORPUS_DIR, f), 'utf8')) as CorpusFixture)
-    .filter(f => f.side === 'fp' && f.exchanges.length > 0)
+/** The shard owning corpus file `fileName` among `shards` shards. */
+export const shardOf = (fileName: string, shards: number): number => nameHash(fileName) % shards
+
+/** One FP corpus fixture and the hash of its file name, which places it in its shard and cell. */
+export interface FpFixtureFile {
+  readonly hash: number
+  readonly fixture: CorpusFixture
 }
+
+/** Corpus FP fixtures (non-empty transcript) of the corpus files whose name hash `keep` selects, by sorted file name. */
+export function loadFpFixtures(keep: (hash: number) => boolean): readonly FpFixtureFile[] {
+  return readdirSync(CORPUS_DIR)
+    .filter(f => f.endsWith('.json'))
+    .sort()
+    .map(f => ({ f, hash: nameHash(f) }))
+    .filter(({ hash }) => keep(hash))
+    .map(({ f, hash }) => ({
+      hash,
+      fixture: JSON.parse(readFileSync(join(CORPUS_DIR, f), 'utf8')) as CorpusFixture,
+    }))
+    .filter(({ fixture }) => fixture.side === 'fp' && fixture.exchanges.length > 0)
+}
+
+/** One cell of a shard and the FP fixtures it replays. */
+export interface ShardCell {
+  readonly cell: number
+  readonly own: readonly CorpusFixture[]
+}
+
+/**
+ * The cells shard `shard` runs over the loaded `files`: the one assignment both the shard files and the partition pin
+ * read. A cell owning no fixture is still listed, so its suite fails instead of vanishing.
+ */
+export const shardCells = (shard: number, files: readonly FpFixtureFile[]): readonly ShardCell[] =>
+  Array.from({ length: CELL_COUNT }, (_, cell) => cell)
+    .filter(cell => cell % SHARD_COUNT === shard)
+    .map(cell => ({
+      cell,
+      own: files
+        .filter(f => f.hash % SHARD_COUNT === shard && f.hash % CELL_COUNT === cell)
+        .map(f => f.fixture),
+    }))
 
 /** A round where ANY candidate confirmed (alone: `settled`; several: `ambiguous_multi_oracle`). */
 const candidateConfirmed = (r: RoundRow): boolean =>
@@ -381,7 +428,7 @@ const candidateConfirmed = (r: RoundRow): boolean =>
 
 /**
  * Evaluate without the V8 watchdog while the enclosing suite runs. `node:vm` starts and joins one OS thread per
- * evaluation with a `timeout` (~14 a round, ~23k a shard), each a wait on the host's run queue: about a fifth of a
+ * evaluation with a `timeout` (~14 a round), each a wait on the host's run queue: about a fifth of a
  * shard's wall time on a quiet host and up to a third on a loaded one, against the runner's file deadline. The replay
  * scripts are finite loops this harness generates ({@link replayScript}); the round clock stays armed, and a hang still
  * fails at the runner's deadline. `tests/esa-sandbox-microtask-and-quiesce.test.ts` pins the watchdog itself.
@@ -403,23 +450,35 @@ function withoutVmWatchdogThreads(): void {
   })
 }
 
-/**
- * Register shard `shardFileUrl`'s pins: one replay test per FP fixture, then one test per variant over the replayed
- * rows, all in-process and in sequence (rounds are CPU-bound; interleaving them on one thread only stretches each round
- * against its round clock). The replay is never one hook or test: the runner's per-test timeout then bounds one
- * fixture (and names it), not the whole shard. A fixture whose replay fails or times out fails its own test and adds no
- * partial rows.
- */
+/** Register every cell of shard `shardFileUrl`, in-process and in sequence. */
 export function defineCrossOracleParityShard(shardFileUrl: string): void {
   const file = basename(fileURLToPath(shardFileUrl))
   const shard = Number(SHARD_FILE.exec(file)?.[1] ?? Number.NaN)
-  const shards = SHARD_COUNT
-  const own = loadFpFixtures(f => shardOf(f, shards) === shard)
-  describe(`DJ-PROVE S4 shard ${shard} / ${shards}: every FP corpus fixture x every applicable universal candidate: 0 / N FP`, () => {
+  const cells = shardCells(
+    shard,
+    loadFpFixtures(hash => hash % SHARD_COUNT === shard),
+  )
+  // A misnamed or out-of-range file owns no cell: it must fail, never pass with nothing to run.
+  assert.ok(cells.length > 0, `${file}: shard ${shard} of ${SHARD_COUNT} owns no cell`)
+  for (const cell of cells) defineCell(file, shard, cell)
+}
+
+/**
+ * Register one cell's pins: one replay test per FP fixture, then one test per variant over the replayed
+ * rows, all in-process and in sequence (rounds are CPU-bound; interleaving them on one thread only stretches each round
+ * against its round clock). The replay is never one hook or test: the runner's per-test timeout then bounds one
+ * fixture (and names it), not the whole cell. A fixture whose replay fails or times out fails its own test and adds no
+ * partial rows.
+ */
+function defineCell(file: string, shard: number, { cell, own }: ShardCell): void {
+  describe(`DJ-PROVE S4 shard ${cell} / ${CELL_COUNT}: every FP corpus fixture x every applicable universal candidate: 0 / N FP`, () => {
     withoutVmWatchdogThreads()
     test('shard is one of the contiguous discovered shards and owns FP fixtures', () => {
-      assert.ok(Number.isInteger(shard) && shard < shards, `${file}: shard ${shard} of ${shards}`)
-      assert.ok(own.length > 0, `${file}: owns no FP corpus fixture`)
+      assert.ok(
+        Number.isInteger(shard) && shard < SHARD_COUNT && cell % SHARD_COUNT === shard,
+        `${file}: cell ${cell} of shard ${shard} of ${SHARD_COUNT}`,
+      )
+      assert.ok(own.length > 0, `${file}: cell ${cell} owns no FP corpus fixture`)
     })
     const rowsOf = new Map<Variant, RoundRow[]>(VARIANTS.map(v => [v, []]))
     for (const fx of own)

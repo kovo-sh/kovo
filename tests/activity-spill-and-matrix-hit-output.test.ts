@@ -35,6 +35,7 @@ import {
   type MinimalSwarmRuntime,
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import { hostOnlySession } from './helpers/worker-session-options.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
 
 const TARGET = 'http://app.test'
 const dirs: string[] = []
@@ -168,6 +169,7 @@ describe('worker explore round: route-observation spill, structural facts, no sc
         recordEvent: () => undefined,
         recordCounter: (n, d = 1) => void counters.set(n, (counters.get(n) ?? 0) + d),
         spendUsd: () => 0,
+        mainPartMoney: () => moneyLeft(50, 0),
         elapsedSec: () => 1,
       },
       surface: { read: () => null },

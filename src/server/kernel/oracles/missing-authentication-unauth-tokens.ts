@@ -17,6 +17,7 @@ import {
 } from '../support/decoded-request-plane.ts'
 import type { DeclaredProbeRoute, TenancyCanaryExchange } from '../support/tenancy-types.ts'
 import type { EvidenceView } from '../evidence-view/types.ts'
+import { credentialHeaderEntries } from '../support/request-credentials.ts'
 import { sealedRequestBody } from '../support/tenancy-wire-primitives.ts'
 import { stripErrorSubtrees } from '../support/tenancy-response-leaf-primitives.ts'
 import { buildOracleFactGraph } from '../support/shared-authz-bedrock.ts'
@@ -58,14 +59,37 @@ export type ProbeToken = { readonly at: 'segment' | 'key' | 'value'; readonly te
 /** The raw path segments of `f`'s request path. */
 const rawSegments = (f: FactExchange): string[] => objPath(f).split('/').filter(Boolean)
 /**
+ * The owner anchor provably authenticated in request headers alone, and sent every pair of `pairs` (`name\nvalue`)
+ * itself. A cookie (or query) credential on it means the create may sit behind a guard that never reads those headers.
+ * The live recorder scrubs a vault credential off the headers, so an anchor whose credential neither plane shows fails.
+ */
+function anchorOnHeaderPlane(anchorFact: FactExchange, pairs: ReadonlySet<string>): boolean {
+  const sent = new Set(
+    Object.entries(anchorFact.requestHeaders).map(
+      ([k, v]) => `${k.trim().toLowerCase()}\n${v.trim()}`,
+    ),
+  )
+  const atoms = (anchorFact.wireAuthCustody?.wireCredentialAtoms ?? []).map(a => a.carrier)
+  const names = [
+    ...credentialHeaderEntries(anchorFact).map(([k]) => k),
+    ...anchorFact.attestedAuthHeaders,
+  ]
+  const carriers = [...atoms, ...names.map(k => (k === 'cookie' ? 'cookie' : 'header'))]
+  return (
+    [...pairs].every(p => sent.has(p)) && carriers.length > 0 && carriers.every(c => c === 'header')
+  )
+}
+/**
  * `f` is a wire-proven followed login bounce ({@link followedLoginBounceLandings}) that speaks for the probe's own auth
  * layer. An app may guard its HTML pages by cookie and its API by a header, and the page guard ignores that header, so
  * a bounce there says nothing about it. The bounce must therefore be on the owner anchor's operation with the same
  * query reading (and no extra query parameter the probe omitted), the probe's path must be the bounced path itself or
  * its direct child naming `victimId` (`POST /posts` then `GET /posts/7`, never `POST /app` then `GET /app/api?id=7`),
  * and the bounce must hold on both the full round graph (keeping every veto wide) and `freshAuthGraph` (so every
- * credited landing and divergent principal is fresh on the probe's own authority). The caller checks `f`'s strict
- * credential-free identity, authority and header parity.
+ * credited landing and divergent principal is fresh on the probe's own authority). The owner anchor must also have used
+ * the probe's credential plane ({@link anchorOnHeaderPlane} over the probe's header `pairs`): a cookie-guarded parent
+ * page bounces a request whose API key its child download accepts. The caller checks `f`'s strict credential-free
+ * identity, authority and header parity.
  */
 export function bouncedOnProbePlane(
   f: FactExchange,
@@ -74,6 +98,7 @@ export function bouncedOnProbePlane(
   anchorFact: FactExchange,
   probeFact: FactExchange,
   victimId: string | null,
+  pairs: ReadonlySet<string>,
 ): boolean {
   const bounced = rawSegments(f),
     probed = rawSegments(probeFact)
@@ -88,6 +113,7 @@ export function bouncedOnProbePlane(
   const freshFact = freshAuthGraph.exchangesById.get(f.exchangeId)
   return (
     f.operationKey === anchorFact.operationKey &&
+    anchorOnHeaderPlane(anchorFact, pairs) &&
     sameQueryReading(f.pathAndQuery, anchorFact.pathAndQuery) &&
     (!fHasQuery || sameQueryReading(f.pathAndQuery, probeFact.pathAndQuery)) &&
     bounced.length > 0 &&
@@ -436,7 +462,7 @@ export function unissuedCapabilityGap(
  * The probe's path-segment tokens its declared route spells out, compared by position: a word sealed for one position
  * never clears another segment, and a route of another length clears none. Query, body and protocol tokens are never one.
  */
-function declaredLiterals(
+export function declaredLiterals(
   probeFact: FactExchange,
   toks: readonly ProbeToken[],
   declaredRoute: DeclaredProbeRoute,

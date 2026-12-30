@@ -52,7 +52,9 @@ export const AREA_WORKER_LINE =
   'policy review. ' +
   'With the lead settled, read on until your area is covered. ' +
   'Area covered and budget left: stay in this session and pull the next row yourself. `kovo-board open` lists the ' +
-  "operations and source directories nobody else holds; `kovo-board claim 'METHOD /path'` or " +
+  'operations, declared root fields with no known path (GQL rows; graphqlSeenAt: the paths to try the field on) ' +
+  "and source directories nobody else holds; `kovo-board claim 'METHOD /path'`, " +
+  "`kovo-board claim '<opType> <field>'` or " +
   '`kovo-board claim <dir>/` takes one (a refusal names its holder: take another). ' +
   'Close with what you read, what is still unread, and each lead: confirmed, ruled out by an observed differential, or ' +
   'open and what blocked it (with the guard file:line you read).'

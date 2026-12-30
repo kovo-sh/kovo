@@ -9,6 +9,7 @@
  */
 import { assertNever } from '../../../shared/run-status.ts'
 import { ownAnswerReason } from '../egress/gateway-headers.ts'
+import { comparableAddress } from './account-address.ts'
 import type { CapturedExchange } from './credential-provenance.ts'
 import { bearerCredentialValue, cookieCredentialValue, isTokenLike } from './credential-values.ts'
 import { asRawCallerHeaders } from '../../core/http/header-planes.ts'
@@ -22,7 +23,11 @@ import type {
   SignInUnansweredRequest,
   TypedSecretAnswer,
 } from './sign-in-seen.ts'
-import { carriesTypedSecret, readSignInRequest } from './sign-in-write-surface.ts'
+import {
+  carriesTypedSecret,
+  readSignInRequest,
+  type SignInRequest,
+} from './sign-in-write-surface.ts'
 import { searchSecrets } from '../egress/secret-search.ts'
 import { sanitizedOriginPath } from './session-liveness-refusal.ts'
 
@@ -68,6 +73,27 @@ function mayCarrySecret(exchange: CapturedExchange): boolean {
   }
 }
 
+/** Whether somebody but Kovo's own proxy answered. */
+const isAnswered = ({ url, status, responseHeaders }: CapturedExchange): boolean =>
+  URL.canParse(url) && status !== undefined && ownAnswerReason(url, responseHeaders) === null
+
+/** What a captured request carried. A body that was not read says nothing. */
+export const requestOf = ({
+  method,
+  url,
+  requestHeaders,
+  requestBody,
+}: CapturedExchange): Promise<SignInRequest> =>
+  readSignInRequest({
+    ...{ id: url, method, url: new URL(url), destination: 'exact', target: 'subresource' },
+    headers: asRawCallerHeaders(requestHeaders),
+    body:
+      requestBody.kind === 'text'
+        ? { kind: 'bytes', bytes: Buffer.from(requestBody.text) }
+        : { kind: requestBody.kind === 'empty' ? 'none' : 'opaque_stream' },
+    declaredHeaders: { operator: asRawCallerHeaders({}), lab: [] },
+  })
+
 /**
  * What the app and its identity provider answered to the password or code in `secrets`: a form that sent nothing, or an answer
  * of Kovo's own proxy, refused nobody. `sinceTyped`: the exchanges since the last value was typed.
@@ -80,28 +106,16 @@ export async function typedSecretAnswer(input: {
   readonly responderOf: (origin: string) => SignInResponder | null
 }): Promise<TypedSecretAnswer> {
   const { exchanges, sinceTyped, account, secrets, responderOf } = input
-  const answered = ({ url, status, responseHeaders }: CapturedExchange): boolean =>
-    URL.canParse(url) && status !== undefined && ownAnswerReason(url, responseHeaders) === null
-  for (const exchange of exchanges.filter(answered)) {
-    const { requestBody } = exchange
-    const request = await readSignInRequest({
-      ...{ id: exchange.url, method: exchange.method, url: new URL(exchange.url) },
-      headers: asRawCallerHeaders(exchange.requestHeaders),
-      ...{ destination: 'exact', target: 'subresource' },
-      // A body that was not read says nothing here, and counts as one that may have carried it below.
-      body:
-        requestBody.kind === 'text'
-          ? { kind: 'bytes', bytes: Buffer.from(requestBody.text) }
-          : { kind: requestBody.kind === 'empty' ? 'none' : 'opaque_stream' },
-      declaredHeaders: { operator: asRawCallerHeaders({}), lab: [] },
-    })
+  for (const exchange of exchanges.filter(isAnswered)) {
+    // A body that was not read counts as one that may have carried it below.
+    const request = await requestOf(exchange)
     if (secrets.some(typed => carriesTypedSecret(request, { typed, account })))
       return { kind: 'secret_answered' }
   }
   if (secrets.length === 0) return { kind: 'nothing_sent' }
   const { everywhere } = hiddenValues(secrets, [account])
   const unseen = sinceTyped.exchanges
-    .filter(exchange => answered(exchange) && mayCarrySecret(exchange))
+    .filter(exchange => isAnswered(exchange) && mayCarrySecret(exchange))
     .flatMap(({ method, url, status = 0 }) => {
       const responder = responderOf(new URL(url).origin)
       return responder === null
@@ -111,6 +125,20 @@ export async function typedSecretAnswer(input: {
   const request = unseen.findLast(({ status }) => status >= 400) ?? unseen.at(-1)
   if (request !== undefined) return { kind: 'unseen', request }
   return sinceTyped.whole ? { kind: 'nothing_sent' } : { kind: 'unseen', request: null }
+}
+
+/** Whether the last answered request that carried one of `secrets` carried the name of `account` too. */
+export async function secretWentWithAccount(
+  exchanges: readonly CapturedExchange[],
+  secrets: readonly string[],
+  account: string,
+): Promise<boolean> {
+  for (const exchange of exchanges.filter(isAnswered).toReversed()) {
+    const request = await requestOf(exchange)
+    if (!secrets.some(typed => carriesTypedSecret(request, { typed, account }))) continue
+    return [...request.carried].map(comparableAddress).includes(comparableAddress(account))
+  }
+  return false
 }
 
 /** What no text of a sign-in may show. */
@@ -297,6 +325,20 @@ export function appWords(text: string | undefined, hidden: HiddenValues): AppWor
   }
 }
 
+/** An answer of `responder` as Kovo shows it. Only an error answer has words. */
+export function answerShown(
+  exchange: CapturedExchange,
+  responder: SignInResponder,
+  hidden: HiddenValues,
+): SignInErrorResponse {
+  const { method, status = 0 } = exchange
+  const asked = { method, url: shownAddress(exchange.url, hidden.everywhere), status }
+  const why = ownAnswerReason(exchange.url, exchange.responseHeaders)
+  if (why !== null) return { responder: 'kovo_proxy', askedOf: responder, ...asked, why }
+  const words = appWords(status < 400 ? undefined : exchange.responseBody, hidden)
+  return { responder, ...asked, ...words }
+}
+
 /**
  * The HTTP error answers (status >= 400) to requests that carried a typed sign-in value, in wire order. `responderOf`
  * names the app or identity-provider owner of a request origin, or null for any other origin (never reported).
@@ -316,14 +358,7 @@ export function signInErrorResponses(input: {
     const responder = input.responderOf(new URL(exchange.url).origin)
     if (responder === null) continue
     if (!requestBodySlots(exchange).some(([, value]) => typed.has(value))) continue
-    const { method, status } = exchange
-    const asked = { method, url: shownAddress(exchange.url, hidden.everywhere), status }
-    const why = ownAnswerReason(exchange.url, exchange.responseHeaders)
-    out.push(
-      why === null
-        ? { responder, ...asked, ...appWords(exchange.responseBody, hidden) }
-        : { responder: 'kovo_proxy', askedOf: responder, ...asked, why },
-    )
+    out.push(answerShown(exchange, responder, hidden))
   }
   return out
 }

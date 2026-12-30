@@ -247,3 +247,35 @@ test('a session refused after a good sign-in is not called expired; the outcome 
   assert.doesNotMatch(env.data.message, /expired/)
   assert.equal(env.data.check.outcome, 'expired')
 })
+
+test('what Kovo held back of a sign-in that worked is said once, whether the check passes or not', async t => {
+  const why = 'the sign-in had already been answered, so the POST was not sent'
+  const asked = { method: 'POST', url: `${ORIGIN}/api/records`, reason: why }
+  const lost = { session: 'signed_in', heldBack: [asked] }
+  const said = 'Kovo held back POST /api/records ('
+  const lacks = 'so the app may lack what it would have made.'
+  for (const outcome of ['ok', 'inconclusive']) {
+    const { env } = await personaTest(t, [row('ada')], { ada: { outcome, ...lost } })
+    assert.equal(env.status, outcome)
+    assert.ok(env.data.message.includes(`While ada signed in, ${said}`), env.data.message)
+    assert.ok(env.data.message.includes(lacks), env.data.message)
+    assert.deepEqual(env.data.check.heldBack, [asked])
+  }
+  const several = {
+    ada: { outcome: 'ok', ...lost },
+    alice: { outcome: 'ok', heldBack: [asked, { ...asked, method: 'PUT' }] },
+    bob: { outcome: 'inconclusive', ...lost },
+  }
+  const people = () => HANDLES.map(handle => row(handle))
+  const { env } = await personaTest(t, people(), several)
+  assert.equal(count(env.data.message, said), 1)
+  assert.ok(env.data.message.includes(`While ada, bob signed in, ${said}`), env.data.message)
+  assert.match(env.data.message, /While alice signed in, .* and 1 more request of the page/)
+  // A terminal shows no data, so it has the reason.
+  const { stderr } = await personaTest(t, people(), several, false)
+  assert.ok(stderr.includes(`${said}${why}), ${lacks}`), stderr)
+  // An older server says nothing of it, and neither does Kovo.
+  const older = await personaTest(t, [row('ada')], { ada: { outcome: 'ok' } })
+  assert.doesNotMatch(older.env.data.message, /held back/)
+  assert.deepEqual(older.env.data.check.heldBack, [])
+})

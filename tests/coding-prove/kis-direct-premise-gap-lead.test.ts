@@ -10,6 +10,7 @@ import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { after, before, describe, it } from 'node:test'
+import { mintEvaluationId } from '../../src/server/verify/coding-prove/prove-evaluation-identity.ts'
 import { seamKernelSnapshotPort } from '../../src/server/engine/coding-swarm/seam-role-witness-port.ts'
 import { createSeamTrace } from '../../src/server/core/ports/run-graph.ts'
 import { settleRunSessionLeads } from '../../src/server/orchestration/run-session-leads.ts'
@@ -147,7 +148,7 @@ describe('a codec-less kernel rejection and its review lead', () => {
       assert.ok(kis.port.kind === 'bound')
       const sealed = async (reasonCode: string): Promise<boolean> => {
         const probe = `probe-${reasonCode}`
-        if (kis.port.kind === 'bound') kis.port.onDirectKernelEvaluated([probe])
+        if (kis.port.kind === 'bound') kis.port.onDirectKernelEvaluated([probe], mintEvaluationId())
         await kis.captureHostGap({
           oracle: 'protocol_state',
           reasonCode,
@@ -171,7 +172,7 @@ describe('a codec-less kernel rejection and its review lead', () => {
           claims: { probe, anonControls: [], controls: [], transcript: [probe] },
           canaries: [],
         })
-        return kis.linkage.linkOf(probe).kind === 'linked'
+        return kis.linkage.linkOf(probe, false).kind === 'linked'
       }
       for (const code of [
         'authority_twin_mass_assign_restricted_premise_unbound',

@@ -1,6 +1,6 @@
 /**
- * Recall stack regressions: shard 0 of the table (`tests/helpers/tp-scenarios/recall-stack-table.ts`), the pin that the
- * shard files together run every unit exactly once, and the prove-hop projection the CSRF scenarios rest on.
+ * Recall stack regressions: every shard of the table (`tests/helpers/tp-scenarios/recall-stack-table.ts`), the pin that
+ * the shards together run every unit exactly once, and the prove-hop projection the CSRF scenarios rest on.
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
@@ -12,24 +12,18 @@ import { assessEnvelopeCompleteness } from '../src/server/kernel/evidence-view/w
 import { sendBrokerProveHop } from '../src/server/verify/replay/broker-prove-hop.ts'
 import {
   defineRecallStackShard,
-  discoverShardIndices,
   planTable,
   SHARD_COUNT,
-  shardUnits,
   unitKey,
 } from './helpers/tp-scenarios/recall-stack-table.ts'
 
-await defineRecallStackShard(import.meta.url)
+const plan = await planTable()
+const registered = Array.from({ length: SHARD_COUNT }, (_, shard) =>
+  defineRecallStackShard(plan, shard),
+)
 
-test('the shard files are contiguous and run every scenario unit exactly once', async () => {
-  const indices = discoverShardIndices()
-  assert.deepEqual(
-    indices,
-    Array.from({ length: SHARD_COUNT }, (_, i) => i),
-    'after adding or deleting a shard file, set SHARD_COUNT in recall-stack-table.ts',
-  )
-  const plan = await planTable()
-  const shards = indices.map(i => shardUnits(plan, i).map(unitKey))
+test('the shards run every scenario unit exactly once', () => {
+  const shards = registered.map(units => units.map(unitKey))
   assert.ok(
     shards.every(s => s.length > 0),
     'empty shard',

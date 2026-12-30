@@ -167,6 +167,7 @@ async function prove(t: TestContext, twin: Twin, script: string, oracle = 'brows
         }),
         v9CrossOriginRead: null,
         v9CrossSiteOrigin: bindLiveSeamCrossSiteOrigin(browser, grant, [origin], new Map()),
+        hostPassiveIntrospect: { kind: 'unavailable' },
         v9TargetLogs: { kind: 'unavailable', reason: 'no_lab_target' },
         v9DbSnapshot: { kind: 'unavailable', reason: 'no_lab_db' },
         v9PlaneCaptures: { kind: 'unavailable', reason: 'no_lab_ext' },

@@ -146,30 +146,43 @@ export async function startRig(t, settings = {}) {
         body: new URLSearchParams(form).toString(),
       }),
     renew: refreshToken => rig.token({ grant_type: 'refresh_token', refresh_token: refreshToken }),
-    /** An administrator's call. @param {string} name `accounts:…` or `createSessionCookie` @param {object} body */
-    async admin(name, body, headers) {
-      if (headers === undefined && (accessToken === null || accessToken.until <= seconds()))
-        accessToken = {
-          token: (await rig.accessToken()).body.access_token,
-          until: seconds() + 3600,
-        }
-      const path = `/v1/projects/${PROJECT}${name.startsWith('accounts:') ? '/' : ':'}${name}`
-      const as = headers ?? { authorization: `Bearer ${accessToken?.token}` }
+    /** What the administrator shows. */
+    async administrator() {
+      if (accessToken === null || accessToken.until <= seconds()) {
+        const { access_token: token, expires_in: lasts } = (await rig.accessToken()).body
+        accessToken = { token, until: seconds() + lasts }
+      }
+      return { authorization: `Bearer ${accessToken.token}` }
+    },
+    /** An administrator's call. @param {string} name `accounts…` or `createSessionCookie` @param {object} body */
+    async admin(name, body, headers, project = PROJECT) {
+      const path = `/v1/projects/${project}${name.startsWith('accounts') ? '/' : ':'}${name}`
       return ask('identitytoolkit.googleapis.com', path, {
-        headers: as,
+        headers: headers ?? (await rig.administrator()),
         body: JSON.stringify(body),
       })
     },
-    accessToken(claims = {}, key = accountKey) {
+    /** A new account, made by the administrator. @param {object} body */
+    create: (body, headers, project) => rig.admin('accounts', body, headers, project),
+    /** One page of the list of accounts. @param {Record<string, string>} query */
+    list: async (query, headers) =>
+      ask(
+        'identitytoolkit.googleapis.com',
+        `/v1/projects/${PROJECT}/accounts:batchGet?${new URLSearchParams(query)}`,
+        { method: 'GET', headers: headers ?? (await rig.administrator()) },
+      ),
+    /** An access token, asked for at `address` with an assertion made for it. */
+    accessToken(claims = {}, key = accountKey, address = account.token_uri) {
+      const { host, pathname } = new URL(address)
       const iat = seconds()
       const about = {
         iss: account.client_email,
-        aud: account.token_uri,
+        aud: address,
         scope: 'https://www.googleapis.com/auth/cloud-platform',
       }
       const assertion = jwtOf({ typ: 'JWT' }, { ...about, iat, exp: iat + 3600, ...claims }, key)
       const form = { grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion }
-      return ask('oauth2.googleapis.com', '/token', { body: new URLSearchParams(form).toString() })
+      return ask(host, pathname, { body: new URLSearchParams(form).toString() })
     },
     /** A custom token as the official library makes it. @param {string} uid @param {object} [changes] */
     customToken(uid, changes = {}, { header = {}, key = accountKey } = {}) {

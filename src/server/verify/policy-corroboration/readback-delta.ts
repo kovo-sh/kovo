@@ -9,8 +9,10 @@
  * `isBouncedControl`), and one of:
  *   - a changed leaf holding a value the probe itself sent (`CreditedWriteValue`; a clock or a counter that moved on its
  *     own is no delta);
- *   - the very object the probe acted on (`actedObjectOf`) turning from served to `404` / `410`;
- *   - a leaf of that object that stood still over two reads before the probe, with no write between them, and shows
+ *   - the very object the probe acted on (`actedObjectOf`), or a part of it (`showsPartOf`), turning from served to
+ *     `404` / `410`: a whole binary body is served state too, though it shows no leaf (`servedStateOf`);
+ *   - a leaf of that object, or of another principal's object that an earlier write put into the container the probe acted
+ *     on (`isHeldByActedContainer`), that stood still over two reads before the probe, with no write between them, and shows
  *     another value after it (`movedLeavesOf`): one read before attests nothing about a leaf that drifts on its own.
  *
  * Under an access-control claim the principal must not be the prober reading what may be its own row
@@ -35,6 +37,7 @@ import {
 } from '../replay/kernel-input-snapshot.ts'
 import { clockOf } from './counterparty-witness.ts'
 import { comparableReadWith, ranOnForeignFork } from './fork-universe-scope.ts'
+import { completeBinaryOf } from './opaque-mint-carrier.ts'
 import {
   cannotReleaseMint,
   isPlainServedWrite,
@@ -136,6 +139,20 @@ function readsActedObject(read: KisFact, probe: KisFact): boolean {
 }
 
 /**
+ * `read` shows a part of the very REST object the write `probe` acted on (`/files/42/stream` of `/files/42`), naming the
+ * same path ids. A part tells of its object only by vanishing with it: any other change of it may be the part's own.
+ */
+function showsPartOf(read: KisFact, probe: KisFact): boolean {
+  if (read.origin !== probe.origin) return false
+  if ([read, probe].some(f => decodedRequestOf(f).transport !== 'rest')) return false
+  const ids = pathIdsOf(read)
+  const [shown, acted] = [read, probe].map(f => pathSegmentsOf(f.path).join('/'))
+  return (
+    ids.length > 0 && shown!.startsWith(`${acted!}/`) && isDeepStrictEqual(ids, pathIdsOf(probe))
+  )
+}
+
+/**
  * How `read` shows the object the write `probe` acted on. `path`: both address it (`readsActedObject`). `sent_id`: its path
  * carries an id the probe sent in its query or body (`POST /items/delete {"ids":[7]}` of `/items/7`). `unnamed`: neither.
  */
@@ -152,6 +169,45 @@ export function actedObjectOf(
   if (read.origin !== probe.origin) return 'unnamed'
   const tie = sentIdTieOf(snapshot, read, probe)
   return tie === 'stated' || tie === least ? 'sent_id' : 'unnamed'
+}
+
+/** The path of the innermost record a REST request addresses (`/carts/9` of `/carts/9/checkout`); `null`: it names none. */
+function containerPathOf(f: KisFact): string | null {
+  if (decodedRequestOf(f).transport !== 'rest') return null
+  const folded = canonicalLeadOperationKey(f.method, f.path).split('/')
+  const at = folded.lastIndexOf(':id')
+  return at < 0
+    ? null
+    : pathSegmentsOf(f.path)
+        .slice(0, at + 1)
+        .join('/')
+}
+
+/**
+ * `before` is another principal's read of an object that an earlier served write of the round put into the very record the
+ * probe acted on (`POST /carts/9/items {"productId":7}`, then `POST /carts/9/checkout`, of `/products/7`). The probe names
+ * no such object itself, so only a leaf that stood still before it is credited (`movedLeavesOf`), never a value it sent.
+ */
+function isHeldByActedContainer(
+  snapshot: KernelInputSnapshotV1,
+  { before, precedes }: ReadWindow,
+  probe: KisFact,
+): boolean {
+  const container = containerPathOf(probe)
+  if (container === null || before.actorPersona === probe.actorPersona) return false
+  const inRound = roundReaderOf(snapshot)
+  return snapshot.facts.some(
+    w =>
+      w !== probe &&
+      inRound(w) &&
+      w.origin === probe.origin &&
+      comparableReadWith(probe, w) &&
+      !decodedRequestOf(w).isReadOperation &&
+      outcomeIsOk(foldStatus(w.status)) &&
+      precedes(w, probe) &&
+      containerPathOf(w) === container &&
+      sentIdTieOf(snapshot, before, w) === 'stated',
+  )
 }
 
 /**
@@ -329,20 +385,26 @@ function showsCounterpartyState(
   )
 }
 
-/** The served `leaves` of `f` carry another principal's host mint that its request never sent. */
-export function carriesCounterpartyMint(
+/** Every host mint of another principal that the served `leaves` of `f` carry and its request never sent. */
+export function counterpartyMintsOf(
   snapshot: KernelInputSnapshotV1,
   f: KisFact,
   leaves: ReadonlyMap<string, string>,
-): boolean {
+): readonly string[] {
   const request = requestTextOf(f)
-  return [...mintsOf(snapshot, f)].some(
-    ([mint, custody]) =>
-      custody === 'counterparty' &&
-      !request.includes(mint.toLowerCase()) &&
-      leafCarries(leaves, mint),
+  return [...mintsOf(snapshot, f)].flatMap(([mint, custody]) =>
+    custody === 'counterparty' && !request.includes(mint.toLowerCase()) && leafCarries(leaves, mint)
+      ? [mint]
+      : [],
   )
 }
+
+/** The served `leaves` of `f` carry another principal's host mint that its request never sent. */
+export const carriesCounterpartyMint = (
+  snapshot: KernelInputSnapshotV1,
+  f: KisFact,
+  leaves: ReadonlyMap<string, string>,
+): boolean => counterpartyMintsOf(snapshot, f, leaves).length > 0
 
 /**
  * The probe's operation sent anonymously and turned away to the login page: the server asked who is calling, so it wrote
@@ -358,11 +420,16 @@ const isBouncedControl = (snapshot: KernelInputSnapshotV1, f: KisFact, probe: Ki
 export const sentScalarsOf = (f: KisFact): readonly ScalarLeaf[] | null =>
   scalarsWithinCeiling(decodedRequestOf(f).args)
 
-/** Every read target of a signed-in principal that was read on both sides of the probe, on the probe's own state. */
-export function readWindowsOf(snapshot: KernelInputSnapshotV1, probe: KisFact): ReadWindow[] {
+/** Whether a fact is of the capsule's own round: a run-wide one no claim cites shares no clock with it. */
+function roundReaderOf(snapshot: KernelInputSnapshotV1): (f: KisFact) => boolean {
   const cited = claimReferencedIds(snapshot)
   const runWide = new Set((snapshot.claims.priorRunGrants ?? []).filter(id => !cited.has(id)))
-  const inRound = (f: KisFact): boolean => !runWide.has(f.exchangeId)
+  return f => !runWide.has(f.exchangeId)
+}
+
+/** Every read target of a signed-in principal that was read on both sides of the probe, on the probe's own state. */
+export function readWindowsOf(snapshot: KernelInputSnapshotV1, probe: KisFact): ReadWindow[] {
+  const inRound = roundReaderOf(snapshot)
   const precedes = (a: KisFact, b: KisFact): boolean => surelyBefore(a, b, inRound(a) && inRound(b))
   const reach = probeReachOf(snapshot, probe)
   const reads = snapshot.facts.filter(
@@ -402,15 +469,23 @@ export function readWindowsOf(snapshot: KernelInputSnapshotV1, probe: KisFact): 
   })
 }
 
+/** What a read that turned to gone shows of the probe's object: `part`, only a sub-resource of it (`showsPartOf`). */
+type GoneObject = ActedObject | 'part'
+
+/** What `before` served, by the names of its leaves; a whole binary body has none. `[]`: nothing that can be read whole. */
+const servedStateOf = (before: KisFact, was: readonly ScalarLeaf[] | null): readonly string[] =>
+  was?.map(([path]) => path.join('.')) ?? (completeBinaryOf(before) === null ? [] : ['$binary'])
+
 /**
- * The object the probe acted on is gone. One it only named by an id it sent must have stood still on both sides: every read
- * no write separates from the nearest agrees.
+ * The object the probe acted on is gone. One it only named by an id it sent, or whose part alone was read, must have stood
+ * still on both sides: every read no write separates from the nearest agrees.
  */
-function isDeleted(acted: ActedObject, window: ReadWindow): boolean {
+function isDeleted(acted: GoneObject, window: ReadWindow): boolean {
   switch (acted) {
     case 'path':
       return true
     case 'sent_id':
+    case 'part':
       return flipped(window, f => outcomeIsOk(foldStatus(f.status)), isGone)
     case 'unnamed':
       return false
@@ -430,9 +505,11 @@ export function firstDeltaOf(
   const reach = probeReachOf(snapshot, probe)
   for (const window of readWindowsOf(snapshot, probe)) {
     const { befores, afters, before, after, between, mayBeSeparated, precedes } = window
-    // The target must show the probed object: its own path, or a view that names it before or after the write.
-    if (!window.reads.some(f => f.path === probe.path || reach.statedObject(f))) continue
     if (!outcomeIsOk(foldStatus(before.status)) || !bears(before)) continue
+    // The target must show the probed object: its own path, or a view that names it before or after the write.
+    const isNamed = window.reads.some(f => f.path === probe.path || reach.statedObject(f))
+    const isHeld = between.length === 0 && isHeldByActedContainer(snapshot, window, probe)
+    if (!isNamed && !isHeld) continue
     const cannotExplainMint = (w: KisFact): boolean =>
       precedes(w, probe)
         ? isPlainServedWrite(w)
@@ -453,14 +530,17 @@ export function firstDeltaOf(
       ...(isPageOfAnother ? mints.map(mint => ({ kind: 'host_mint', mint }) as const) : []),
     ]
     const was = stateLeavesOf(before)
-    if (was === null) continue
     const acted = isAlone ? actedObjectOf(snapshot, before, probe, 'stated') : 'unnamed'
-    const deltaOf = (): string[] => {
-      if (isGone(after)) return isDeleted(acted, window) ? was.map(([path]) => path.join('.')) : []
+    const deltaOf = (): readonly string[] => {
+      if (isGone(after)) {
+        const isPart = isAlone && acted === 'unnamed' && showsPartOf(before, probe)
+        return isDeleted(isPart ? 'part' : acted, window) ? servedStateOf(before, was) : []
+      }
+      if (was === null) return []
       const now = outcomeIsOk(foldStatus(after.status)) ? stateLeavesOf(after) : null
       if (now === null) return []
-      const written = writtenLeavesOf(was, now, credited)
-      if (written.length > 0 || acted !== 'path') return written
+      const written = isNamed ? writtenLeavesOf(was, now, credited) : []
+      if (written.length > 0 || (acted === 'unnamed' && !isHeld)) return written
       // Every read no write separates from the one nearest the probe shows the same state, or the leaf drifts.
       const quietWith = (near: KisFact, all: readonly KisFact[]): readonly KisFact[] =>
         all.filter(f => f !== near && !mayBeSeparated(f, near))

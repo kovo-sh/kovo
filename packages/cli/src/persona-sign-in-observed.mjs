@@ -26,7 +26,14 @@ import { assertNever } from './util.mjs'
  * @typedef {Omit<ServerObservation, 'pageLoad' | 'cause'> & { pageLoad: SignInPageLoad | null, cause: SignInCause | null }} SignInObservation
  *   what this CLI could read: `pageLoad` is null from a server that predates it, `cause` from one older or newer than this CLI
  * @typedef {{ text: string, command: string | null }} Fix
+ * @typedef {{ kind: 'read', hosts: string[] } | { kind: 'unread', reason: string }} RefusedToApp the outside
+ *   hosts the lab's gate refused to the app's own server while Kovo signed in
+ * @typedef {{ firebase: boolean, refusedToApp: RefusedToApp }} SignInLab `firebase`: Google's sign-in addresses lead to Kovo's
+ *   service, and only inside the lab
  */
+
+/** Of a project without a lab, or one whose cause does not ask. @type {SignInLab} */
+export const NO_LAB = Object.freeze({ firebase: false, refusedToApp: Object.freeze({ kind: 'read', hosts: [] }) })
 
 const STEPS = /** @type {const} */ (['open_sign_in', 'provider_control', 'identifier', 'password', 'mail', 'one_time_code', 'completion'])
 const PAGE_LOADS = /** @type {const} */ (['finished', 'timed_out', 'failed'])
@@ -69,6 +76,7 @@ function parseBlockedRequest(raw) {
   const r = /** @type {Record<string, unknown>} */ (raw)
   if (typeof r.code !== 'string' || typeof r.reason !== 'string') return null
   return {
+    method: typeof r.method === 'string' ? r.method : null,
     resourceType: typeof r.resourceType === 'string' ? r.resourceType : null,
     url: typeof r.url === 'string' ? r.url : null, code: r.code, reason: r.reason,
     needed: r.needed === true,
@@ -96,6 +104,13 @@ function readAnswer({ answer }) {
   const read = parseErrorResponse(answer)
   return read === null || read.responder === 'kovo_proxy' ? null : { answer: read }
 }
+/** @param {Record<string, unknown>} raw */
+const readUnfinished = raw => ({
+  service: typeof raw.service === 'string' ? raw.service : null,
+  took: raw.took === 'code' ? /** @type {const} */ ('code') : /** @type {const} */ ('password'),
+  answer: readAnswer(raw)?.answer ?? null,
+  missingHosts: Array.isArray(raw.missingHosts) ? raw.missingHosts.filter(host => typeof host === 'string') : [],
+})
 /** @param {Record<string, unknown>} raw */
 function readRefused({ refused, requests, lost }) {
   const read = parseBlockedRequest(refused)
@@ -129,12 +144,14 @@ const CAUSE_READERS = {
   },
   no_session_after_provider: readNothing,
   no_way_back_from_provider: ({ address }) => ({ address: typeof address === 'string' ? address : null }),
+  app_did_not_finish: readUnfinished,
   no_account_at_provider: readNothing,
   other_way_in: ({ provider }) => (typeof provider === 'string' && URL.canParse(provider) ? { provider } : null),
   sdk_outdated: readAnswer,
   error_answer: readAnswer,
   secret_not_judged: ({ answer }) => (typeof answer === 'object' && answer !== null ? { answer: /** @type {any} */ (answer) } : null),
   credentials_refused: readNothing,
+  password_asked_again: readNothing,
   no_form: readScripts,
   no_provider_control: readScripts,
   no_secret_step: readScripts,
@@ -349,14 +366,73 @@ function updateFirst(update) {
  * What to do about a write Kovo's own rule refused: a newer Kovo need not change that rule, so the way that works now comes
  * first, and an update is named only when there is one.
  * @param {string[]} handles @param {string} projectId @param {import('./install-update.mjs').InstallUpdate} update
+ * @param {boolean} firebase {@link NO_WAY_BY_HAND} holds
+ * @returns {Fix[]}
  */
-function addAnotherWay(handles, projectId, update) {
+function addAnotherWay(handles, projectId, update, firebase) {
   const newer = update.kind === 'available' ? `. ${update.what} is out and may sign it in by itself: \`${update.command}\`` : ''
+  const refused = "Kovo's own rule for what a sign-in page may send refused what data.check.signIn.blockedRequests lists, so do not "
+    + 'change --login-url or the secret. '
+  if (firebase) {
+    return [{
+      text: `${refused}${NO_WAY_BY_HAND[0].toUpperCase()}${NO_WAY_BY_HAND.slice(1)}. If the app can do without that request until it has `
+        + `handed over the token, change that in the app and test again${newer}`,
+      command: null,
+    }]
+  }
   return removeEach(handles, projectId,
-    "Kovo's own rule for what a sign-in page may send refused what data.check.signIn.blockedRequests lists, so do not change "
-      + '--login-url or the secret. Add the account another way: ask the user to sign in to it once in their own browser and export '
+    refused + 'Add the account another way: ask the user to sign in to it once in their own browser and export '
       + "Playwright's storageState.json, remove the persona, then add it again with --storage-state <file> (or --kind cookie with "
       + `its session cookie)${newer}`)
+}
+
+/**
+ * In a lab with a `firebase` block Google's addresses lead to Kovo's service inside the lab alone: the user's own browser asks the
+ * real Google, which knows none of the lab's accounts.
+ */
+const NO_WAY_BY_HAND = "tell the user that Kovo cannot sign in to this account: a session made by hand does not help, because the lab's "
+  + "Firebase answers nobody's own browser"
+
+/** Where the app's data is when it signs its users in with Firebase and keeps their profiles there. */
+const FIRESTORE = 'firestore.googleapis.com'
+
+/**
+ * Outside hosts that the page or the app's server asked in vain while Kovo signed in: the sign-in may wait for them for good.
+ * @param {readonly string[]} hosts @returns {Fix[]}
+ */
+function missingHostsFix(hosts) {
+  if (hosts.length === 0) return []
+  const others = hosts.filter(host => host !== FIRESTORE)
+  const firestore = others.length === hosts.length ? '' : `${FIRESTORE} is the app's database, for which Kovo has nothing: run Google's `
+    + 'Firebase Emulator Suite in the lab, as "Firebase" in `kovo guide external-services` says. '
+  const rest = others.length === 0 ? '' : `Give the lab a stand-in for each of ${others.join(', ')} that the sign-in needs (leave out `
+    + 'analytics and ads), as `kovo guide external-services` says. '
+  return [{
+    text: `The app may wait for an answer that this lab cannot give. ${firestore}${rest}Then boot the lab and test again`,
+    command: 'kovo lab boot --json',
+  }]
+}
+
+/**
+ * The account is signed in where it is judged, and the app made nothing of it.
+ * @param {Extract<SignInCause, { kind: 'app_did_not_finish' }>} cause @param {string} again
+ * @param {SignInLab} lab @returns {Fix[]}
+ */
+function unfinishedFix({ service, took, answer, missingHosts }, again, { firebase, refusedToApp }) {
+  const asked = refusedToApp.kind === 'read' ? refusedToApp.hosts : []
+  const missing = missingHostsFix([...new Set([...missingHosts, ...asked])])
+  const said = answer === null
+    ? 'See in the app what it does after that'
+    : `See why the app answered ${requestText(answer)} with HTTP ${answer.status}`
+      + (answer.status < 400 ? '' : ' (its message is in data.check.signIn.errorResponses)')
+  const checks = firebase ? ", and that it checks tokens as `kovo guide firebase` says" : ''
+  const own = {
+    text: `${service ?? 'The app'} accepted the ${took === 'code' ? 'one-time code' : 'password'}, so do not change the secret or `
+      + `--login-url. ${said}: read its log with \`kovo lab logs\`${checks}. Then test again`,
+    command: again,
+  }
+  // An app that got the token and refused it says more than a host it asked beside that.
+  return answer !== null && answer.status >= 400 ? [own, ...missing] : [...missing, own]
 }
 
 /**
@@ -389,9 +465,10 @@ function originToAllow(url, ctx) {
  * @param {SignInObservation} o @param {string[]} handles every persona that stopped this way @param {string} projectId
  * @param {import('./install-update.mjs').InstallUpdate | null} update whether a newer Kovo exists; null unless {@link blockedByKovo}
  * @param {{ platform: string }} [ctx] the shell its commands are for
+ * @param {SignInLab} [lab]
  * @returns {Fix[] | null}
  */
-export function signInObservationFix(o, handles, projectId, update, ctx = THIS_COMPUTER) {
+export function signInObservationFix(o, handles, projectId, update, ctx = THIS_COMPUTER, lab = NO_LAB) {
   const { cause } = o
   if (cause === null) return null
   const again = kovoCommand(['persona', 'test', ...handles, '--project', projectId], ctx)
@@ -449,7 +526,7 @@ export function signInObservationFix(o, handles, projectId, update, ctx = THIS_C
         + flag)
     }
     case 'write_refused':
-      return addAnotherWay(handles, projectId, known())
+      return addAnotherWay(handles, projectId, known(), lab.firebase)
     case 'refused_by_kovo': {
       // Nothing in the persona can fix that.
       const [next, command] = updateFirst(known())
@@ -457,7 +534,8 @@ export function signInObservationFix(o, handles, projectId, update, ctx = THIS_C
         text: 'Kovo itself refused what data.check.signIn.blockedRequests lists, so do not change --login-url or the secret. '
           + "If its reason says that the lab's address answers only http, the app leads to https: make the app use its http address in "
           + 'the lab, boot it and test again. If it says that an address does not resolve, correct that address in the app or start '
-          + `its service in the lab, and test again. For any other reason: ${next} add the account with --storage-state <file> or --kind cookie`,
+          + `its service in the lab, and test again. For any other reason: ${next} `
+          + (lab.firebase ? NO_WAY_BY_HAND : 'add the account with --storage-state <file> or --kind cookie'),
         command,
       }]
     }
@@ -474,6 +552,8 @@ export function signInObservationFix(o, handles, projectId, update, ctx = THIS_C
           + "the lab one that the provider may lead back to (in the provider's settings, or where the app names its return address), then test again",
         command: again,
       }]
+    case 'app_did_not_finish':
+      return unfinishedFix(cause, again, lab)
     case 'no_account_at_provider':
       return remove("The lab's sign-in provider does not have this account with this password: add it under `signIn.accounts` in "
         + '.kovo/lab.json and boot the lab again, then remove the persona and add it again with the same password')
@@ -508,8 +588,8 @@ export function signInObservationFix(o, handles, projectId, update, ctx = THIS_C
       return [...listScriptHosts(cause.scriptHosts), ...remove(
         "Kovo sent no form that asks for a mail, so the app's mail log has nothing to say. Find the page whose form takes only the "
           + 'address, then remove the persona and add it again with --login-url <absolute URL of that page>. If the app has no such page, '
-          + "ask the user to sign in once in their own browser and export Playwright's storageState.json, and add the account with "
-          + '--storage-state <file>')]
+          + (lab.firebase ? NO_WAY_BY_HAND : "ask the user to sign in once in their own browser and export Playwright's "
+            + 'storageState.json, and add the account with --storage-state <file>'))]
     case 'button_off':
       return [...listScriptHosts(cause.scriptHosts), {
         text: "The sign-in form's button stayed switched off, so Kovo sent nothing and the secret is not the problem: open "
@@ -526,6 +606,11 @@ export function signInObservationFix(o, handles, projectId, update, ctx = THIS_C
       return remove('The app asked for a one-time code Kovo cannot answer for this persona: in a lab running Clerk in test '
         + 'mode, remove the persona and add it again with --create-in-clerk (a +clerk_test address Kovo answers with '
         + "Clerk's development code); otherwise turn the code step off for this test user in the app")
+    case 'password_asked_again':
+      return remove('Either the password is wrong, or the app did not look at it where the page asked for the address. Check it once by '
+        + 'hand: sign in to the app with the same address and password. If the app refuses them, remove the persona and add it again with '
+        + 'the right secret. If they work and the page that asks for the password has an address of its own, remove the persona and add '
+        + 'it again with --login-url <absolute URL of that page>')
     // The outcome's own remediation: a refused secret, a wait, or an address Kovo's policy kept the credentials from.
     case 'credentials_refused':
     case 'rate_limited':

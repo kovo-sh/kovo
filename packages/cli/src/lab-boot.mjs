@@ -62,7 +62,7 @@ import {
   runtimeEgressReport,
   withAskers,
 } from './lab-egress.mjs'
-import { closeLabToHost } from './lab-host-wall.mjs'
+import { closeLabToHost, labNetworkNames } from './lab-host-wall.mjs'
 import { judgeKeptVolumes } from './lab-kept-volumes.mjs'
 import { buildHostsNote } from './lab-build-hosts.mjs'
 import { appFiles } from './lab-app-files.mjs'
@@ -124,6 +124,8 @@ import {
 } from './lab-idp.mjs'
 import { checkFirebaseLab, firebaseReports, withFirebaseFiles, withFirebaseRoutes, withLabFirebase } from './lab-firebase.mjs'
 import { probeLabFirebase } from './lab-firebase-checks.mjs'
+import { firestoreEmptied, stopHalfFirestore } from './lab-firestore.mjs'
+import { getFirestoreEmulator, proveEmulatorHidden } from './lab-firestore-emulator.mjs'
 import {
   pullSupabaseImages, supabaseProbe, supabaseReports, withLabSupabase,
   supabaseGateway, withSupabaseCallback,
@@ -135,7 +137,7 @@ import {
   bringLabUp, diagnoseFailedUp, diagnoseStoppedFake, leftRunning, readServiceStates, serviceStates,
 } from './lab-up-failure.mjs'
 import { checkVendorFakes, fakedVendorHosts, fakeVendorRoutes } from './lab-vendors.mjs'
-import { mayRunHere, startApart, stopLedElsewhere } from './nested-labs.mjs'
+import { mayRunHere, placeToStart, startApart, stopLedElsewhere } from './nested-labs.mjs'
 import { checkLabCompose } from './runtime/docker-tools.mjs'
 import { normalizeRemediation } from './setup-recovery.mjs'
 import { withAmount } from './terminal-progress.mjs'
@@ -210,7 +212,7 @@ async function bootAndReport(ctx, input) {
   /** @type {BootSink} */
   const egress = { reports: [], runtime: null, registries: [], credentialChecks: [], buildHosts: { kind: 'not_built' }, begun: false }
   const repo = resolve(ctx.cwd, input.repo)
-  const at = { home: input.home, repo, otherFolder: /** @type {const} */ ('start') }
+  const at = { home: input.home, repo, otherFolder: /** @type {const} */ ('start'), sameApp: input.sameApp }
   const { result, stopped } = await blamingDeadEngine(input.engine, engine =>
     startApart(ctx, { ...at, engine }, ({ reason, fixes }) => failed('start', 'kovo', [], reason, fixes), () =>
       bootLab(ctx, { ...input, engine }, secrets, egress)))
@@ -348,7 +350,8 @@ async function bootLab(ctx, input, secrets, egress) {
   const toDownload = await missingServiceImages(engine, model, names)
   const downloads = toDownload.length > 0 ? 1 : 0
   const checks = [emulate.probes.length > 0, signInFile.kind === 'on', firebase.kind === 'on'].filter(Boolean).length
-  const total = builds.length + pulls + downloads + 5 + checks + (supabase.kind === 'on' ? 2 : 0)
+  const hasFirestore = firebase.kind === 'on' && firebase.firestore.kind === 'on'
+  const total = builds.length + pulls + downloads + 5 + checks + (supabase.kind === 'on' ? 2 : 0) + (hasFirestore ? 1 : 0)
   let step = 1
   const stage = label => {
     const progress = { label, step: ++step, total }
@@ -402,6 +405,11 @@ async function bootLab(ctx, input, secrets, egress) {
   const full = withLabSupabase(standIns, model, supabase, own)
   const aliases = withLabFirebase(withLabExt(full.aliases, full.model, extPlace.place, idp), model, firebase, transparent)
   const recorded = egressOverride(aliases, full.model, externalServices, plan.subnets.lab, transparent)
+  if (hasFirestore) {
+    stage("checking Google's Firestore emulator")
+    const ready = await getFirestoreEmulator(engine, recorded, onDownload)
+    if (ready.kind === 'failed') return failed('start', ready.fixBy, [], ready.reason)
+  }
   const place = { root: labRoot, hostRoot: repoDir, platform: process.platform, copied: source.kind !== 'host' }
   const mounted = await mountAppPaths(engine, held, {
     home: input.home, project, model, override: recorded, composeFile: shown, place, onDownload,
@@ -426,9 +434,11 @@ async function bootLab(ctx, input, secrets, egress) {
   // the server's project already seeded with this origin.
   const knownId = readLabRecord(input.home, project)?.projectId ?? input.knownProjectId
   const beside = async () => {
-    const apart = await mayRunHere(ctx, engine, input.home, repo)
+    const apart = await mayRunHere(ctx, engine, input.home, repo, input.sameApp)
     return apart.kind === 'free' ? mayStartLab(ctx, engine, input.rpc, input.home, { project, projectId: knownId, model }) : apart
   }
+  const early = await placeToStart(ctx, engine, input.home, repo, input.sameApp)
+  if (early.kind === 'refused') return failed('start', 'kovo', [], early.reason, early.fixes)
   const alone = await beside()
   if (alone.kind === 'refused') return failed('start', 'kovo', [], alone.reason, alone.fixes)
   const seeded = await onceSeeds()
@@ -440,7 +450,10 @@ async function bootLab(ctx, input, secrets, egress) {
   if (uncopied.kind === 'held') return failed('start', 'kovo', [], uncopied.reason)
   // Waiting for a private copy to end uses up none of the lab's time.
   deadline += ctx.now() - outAt
-  const begun = await beginStart(engine, input.home, project, repo, shown)
+  // The images took their time, and so can that copy: what is started is what the user said yes to.
+  const here = await placeToStart(ctx, engine, input.home, repo, input.sameApp)
+  if (here.kind === 'refused') return failed('start', 'kovo', [], here.reason, here.fixes)
+  const begun = await beginStart(engine, input.home, project, repo, shown, here.place)
   if (begun.kind === 'failed') return failed('start', 'kovo', [], redactText(begun.reason))
   egress.begun = true
   const mounts = labMounts(full.model, { root: labRoot, repo: repoDir, files: appFilesNow })
@@ -452,6 +465,7 @@ async function bootLab(ctx, input, secrets, egress) {
   const boot = { project, before, since: await engineTime(engine) }
   const upLab = tellingStops(lab, project, old => (old === null ? input.onProgress(starting) : sayWaiting(`waiting for ${old} to stop`)))
   if (again.kind !== 'none') input.onProgress(starting)
+  await stopHalfFirestore(engine, project, override)
   const isNew = noteNewData(input.home, project, repoDir, { volumes, before })
   const closed = await closeLabToHost(ctx, engine, { project, model, lab: upLab, override, deadline })
   // Never leave a lab running with a way around the gate.
@@ -609,6 +623,11 @@ async function bootLab(ctx, input, secrets, egress) {
     egress.credentialChecks.push(...proof.checks)
     if (proof.kind === 'failed') return failed('health', 'kovo', [], redactText(proof.hint) + (await stopAccepting(proof.checks)))
   }
+  if (hasFirestore) {
+    const hidden = await proveEmulatorHidden(ctx, engine, { project, networks: labNetworkNames(model), deadline })
+    if (hidden.kind !== 'hidden')
+      return failed('health', 'kovo', [], redactText(hidden.reason) + (await stop() || ' Kovo stopped the lab.'))
+  }
 
   stage('registering the lab with Kovo')
   const registered = await registerLabProject(input.rpc, knownId, origin, basename(repoDir), supabaseGateway(repoDir, supabase))
@@ -654,17 +673,18 @@ async function bootLab(ctx, input, secrets, egress) {
   const to = { home: input.home, kovoId: kovo.id, projectId: registered.projectId, repo: repoDir }
   const addressed = await addNamedAddresses(ctx, engine, input.rpc, to, lent)
   const lost = await lostStandInData(engine, { project, probes: emulate.probes, after: { kind: 'boot' } })
+  const emptied = await firestoreEmptied(engine, { project, override, attempt: 'boot', before })
   const noCopies = await recordReadyLab(engine, input.home, uncopied, { project, service, origin })
   const warnings = [
-    ...withoutOverriddenVendorKeys(prepared.warnings, model), ...signInWarnings(signInFile), ...addressed, ...lost,
+    ...withoutOverriddenVendorKeys(prepared.warnings, model), ...signInWarnings(signInFile), ...addressed, ...lost, ...emptied,
     ...noCopies, ...clerkWarnings, ...forgotten.warnings,
   ]
   return {
     kind: 'ready', origin, projectId: registered.projectId, services, externalServices, warnings, blockedHosts: [],
     baseImageRegistries: [], credentialChecks: [],
     vendors: [
-      ...clerked.vendors, LAB_MAIL_REPORT, ...signInReports(signInFile), ...supabaseReports(supabase), ...firebaseReports(firebase),
-      ...notCoveredReports(prepared.notCovered),
+      ...clerked.vendors, LAB_MAIL_REPORT, ...signInReports(signInFile), ...supabaseReports(supabase),
+      ...firebaseReports(firebase, signInRoutes(signInFile)), ...notCoveredReports(prepared.notCovered),
     ],
     database,
     buildHosts: { kind: 'not_built' },

@@ -21,6 +21,7 @@ import { writeCodeGraphCorpus } from './helpers/code-graph-corpus.ts'
 import { bash, progressOf, runRootOverCorpus } from './helpers/code-graph-root-run.ts'
 import { judgedVerdictOf } from './helpers/proof-settlement.ts'
 import { readyCodeGraph } from './helpers/ready-code-graph.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
 
 const TARGET = 'http://app-a.test'
 const sha256 = (value: unknown): string =>
@@ -192,7 +193,7 @@ describe('the unproved facts', () => {
     for (const persona of ['alice', 'bob']) answer('DELETE', '/keys/7', persona, 204)
     answer('GET', '/keys', 'bob', 403)
     const facts = (): RootFooterFacts => ({
-      ...{ budgetUsd: 10, spendUsd: 0, secondsLeft: null },
+      ...{ money: moneyLeft(10, 0), spendUsd: 0, secondsLeft: null },
       ...{ maxChildren: 0, activeChildren: 0, idleSlots: 0 },
       labCopy: { kind: 'idle' },
       openLeads: { authz: 0, nonAuthz: 0, untagged: 0 },

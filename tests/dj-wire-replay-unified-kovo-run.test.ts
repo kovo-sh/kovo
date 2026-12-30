@@ -54,6 +54,7 @@ import {
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
 import { hostOnlySession } from './helpers/worker-session-options.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const TARGET = 'http://app.test'
@@ -191,6 +192,7 @@ async function runScriptedWorker(
       recordEvent: () => undefined,
       recordCounter: (name: string) => void counters.push(name),
       spendUsd: () => 0,
+      mainPartMoney: () => moneyLeft(50, 0),
       elapsedSec: () => 1,
     },
     surface: { read: () => null },
@@ -439,7 +441,9 @@ describe('5. flash-dx-eval decision points: heredoc replies (real CLI over a loo
       for (const id of Object.keys(SCRIPTS))
         assert.deepEqual(
           failures.get(id),
-          variant === 'good' ? [] : ['ast-assert:missing_call', 'grader:prove_mark_count'],
+          variant === 'good'
+            ? []
+            : ['ast-assert:missing_call', 'grader:proof_rejected:universal_no_candidate'],
           id,
         )
     })

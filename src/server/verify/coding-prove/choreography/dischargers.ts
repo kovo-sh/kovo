@@ -1,7 +1,7 @@
 /**
  * Live `HostGoal` settlement brokers (`layer: verify`; host sends only, the untouched kernel re-judges every transcript
- * through the caller's `rejudge`). A broker that re-sends the round's ONE tagged probe does so at most once per round
- * (one round-scoped guard shared by all of them, so the tactic loop's termination stays structural): probe1 stays in the round ledger untagged
+ * through the caller's `rejudge`). A broker that re-sends the round's ONE tagged probe does so at most once per candidate
+ * (one guard shared by the candidate's brokers, so the tactic loop's termination stays structural): probe1 stays in the round ledger untagged
  * (an earlier write the kernel still sees, e.g. as an `otherWrites` intruder of any window it lands in) and probe2 rides
  * the round's own probe-hop pipeline, so every pre-probe host arm (CONTROL_FIRST: the credential-free anonymous replay,
  * the third-tenant peer control, the post-control re-read) is sent exactly as for a script probe hop, in strict host
@@ -112,7 +112,7 @@ export function liveSettlementBrokerPorts(
   }
 }
 
-/** The round's ONE probe re-send, shared by every candidate's brokers (`SettlingRound.probeResend`). */
+/** One candidate's ONE probe re-send, shared by its brokers: no sibling reads that bracket's tags, so none is spent by it. */
 export interface ProbeResend {
   spent: boolean
 }
@@ -173,7 +173,7 @@ async function hostSends(
 }
 
 /**
- * {@link hostSends} of a broker that re-sends the round's probe: spends the round's one probe re-send and drops the
+ * {@link hostSends} of a broker that re-sends the round's probe: spends the candidate's one probe re-send and drops the
  * first bracket's arm demands, so the fresh bracket sends its own controls before probe2 and its own readbacks after it.
  */
 function rebracket(

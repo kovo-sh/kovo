@@ -21,6 +21,7 @@ import {
 } from '../src/server/engine/coding-swarm/swarm-prompt-doctrine.ts'
 import { EMPTY_TALLY, emptySurfaceHost } from './helpers/root-surface-host.ts'
 import { pushedFrontier } from './helpers/worker-events.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
 
 const NOW = 1_000_000
 const dirs: string[] = []
@@ -53,6 +54,7 @@ function harness(o: { active: number }) {
     }),
     surfaceTally: () => ({ ...EMPTY_TALLY, discovered: 9, wireSent: 4, unsent: 6, live: 3 }),
     spendUsd: () => 0.25,
+    mainPartMoney: () => moneyLeft(2, 0.25),
     elapsedSec: () => 30,
     counter: () => {},
   }

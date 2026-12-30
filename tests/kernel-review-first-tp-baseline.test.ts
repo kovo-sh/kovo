@@ -11,6 +11,10 @@ import {
   NO_REPAIR,
   HARMLESS,
 } from './helpers/kernel-review-first-repo.ts'
+import { runReviewScriptsInProcess } from './helpers/kernel-review-rig.ts'
+import { enqueueInProcess } from './helpers/kernel-review-rig-enqueue.ts'
+
+runReviewScriptsInProcess()
 
 const TP_BASELINE = 'scripts/tp-invariance-baseline.json'
 /** A fuzzer with the real one's contract: it records each TP corpus case, or refuses with exit 1 and writes nothing. */
@@ -42,7 +46,7 @@ function tpBranch(t: Parameters<typeof kernelRepo>[0], baseline = '[]') {
 }
 const REFRESH = 'chore(tp-invariance): refresh the baseline for the new TP corpus case'
 
-test('a TP case the reviewer adds: the host commits the refreshed baseline alone, before its review commit', t => {
+test('a TP case the reviewer adds: the host commits the refreshed baseline alone, before its review commit', async t => {
   const s = tpBranch(t)
   const { r, log } = s.review([() => (s.pin(), s.tpPin(), verdictLine('pass'))])
   assert.equal(r.ok, true, `${r.reason}\n${log}`)
@@ -55,7 +59,7 @@ test('a TP case the reviewer adds: the host commits the refreshed baseline alone
   assert.equal(s.git('status', '--porcelain'), '')
   // The recorded review ends at the tip: the same branch is not reviewed again, and it enqueues.
   assert.match(s.review([]).log, /KERNEL_REVIEW_MEMO_HIT/)
-  const q = s.enqueue()
+  const q = await enqueueInProcess(s)
   assert.equal(q.status, 0, q.stderr)
   assert.equal(q.ticket?.sha, s.tip())
 })

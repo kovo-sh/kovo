@@ -24,7 +24,7 @@ import { classifyRowWithFrontier } from '../src/server/runtime/lab/lab-db-row-fr
 import { resolveLiveRowOwnership } from '../src/server/runtime/lab/lab-db-row-ownership.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { printedRows, runFakeSqlite3Cli } from './helpers/fake-sqlite3-cli.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 
 const signal = new AbortController().signal
 const dir = mkdtempSync(join(tmpdir(), 'r5-composite-fk-'))
@@ -41,6 +41,7 @@ const executor: DbPlantExecutor = {
       return printedRows(db, sql)
     })
   },
+  listSqliteFiles: noSqliteSearch,
   readSession: HERMETIC_READS,
 }
 

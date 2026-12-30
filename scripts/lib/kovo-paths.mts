@@ -49,6 +49,8 @@ type LoadPool = (o: {
   env: Env
   includeBrokerNodes: true
   includeTestsOnlyNodes: true
+  includeDisabled?: true
+  warn?: () => void
 }) => readonly PoolNodeConfig[]
 
 /** Names existing readers already consume, exported beside LAYOUT_ENV by the remote prelude. */
@@ -211,6 +213,8 @@ export interface RemoteRunTarget {
   readonly repoDir: string
   readonly nodeName: string
   readonly layout: PoolLayout
+  /** The `testsOnly` entry this target names, by whatever name (tests-only-trust.mts `nodeTrust` reads it). */
+  readonly testsOnlyEntry: PoolNodeConfig | null
 }
 
 /**
@@ -218,7 +222,7 @@ export interface RemoteRunTarget {
  * registry node when known). Unregistered ad-hoc hosts get the canonical layout and their host as identity. A target
  * naming a `brokerNode: true` entry throws BROKER_NODE_FORBIDDEN, and one naming a `testsOnly: true` entry throws
  * TESTS_ONLY_NODE_FORBIDDEN unless the caller runs a test-only shard (`allowTestsOnly`; pool-registry
- * `assertDispatchTarget`).
+ * `assertDispatchTarget`). A parked (`disabled`) `testsOnly: true` entry counts as well.
  */
 export function resolveRemoteTarget({
   host,
@@ -235,7 +239,17 @@ export function resolveRemoteTarget({
   loadPool: LoadPool
   allowTestsOnly?: boolean
 }): RemoteRunTarget {
-  const nodes = loadPool({ env, includeBrokerNodes: true, includeTestsOnlyNodes: true })
+  const all = { env, includeBrokerNodes: true, includeTestsOnlyNodes: true } as const
+  const parked = () => loadPool({ ...all, includeDisabled: true, warn: () => {} }) // the live read printed them
+  const live = loadPool(all)
+  const named = (n: PoolNodeConfig) =>
+    [n.name, n.host, n.poolNodeName].some(
+      id => id !== undefined && (id === host || id === nodeName),
+    )
+  // A machine parked after its shard was placed is still that machine.
+  const nodes = live.some(named)
+    ? live
+    : [...live, ...parked().filter(n => n.testsOnly === true && named(n))]
   assertDispatchTarget(nodes, { host, nodeName, allowTestsOnly })
   const node =
     (nodeName === null ? null : findRemoteNode(nodes, nodeName)) ?? findRemoteNode(nodes, host)
@@ -249,6 +263,7 @@ export function resolveRemoteTarget({
     repoDir,
     nodeName: node ? poolNodeIdentity(node) : (nodeName ?? host),
     layout: { ...node?.layout, repo: repoDir },
+    testsOnlyEntry: nodes.find(n => n.testsOnly === true && named(n)) ?? null,
   }
 }
 

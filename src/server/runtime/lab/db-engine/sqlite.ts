@@ -306,7 +306,7 @@ function sqliteConn(conn: DbConnection): SqliteConnection {
 
 async function resolve(
   conn: DbConnection,
-  exec: DbPlantExecutor,
+  exec: Pick<DbPlantExecutor, 'run'>,
   signal: AbortSignal,
 ): Promise<ResolvedClient> {
   const file = sqliteConn(conn)
@@ -323,6 +323,8 @@ function argv(conn: DbConnection, client: ResolvedClient, mode: DbClientMode): s
       return sqliteSessionArgv(sqliteConn(conn), client)
     case 'one_shot':
       return sqliteClientArgv(sqliteConn(conn), client, mode.sql, mode.access)
+    case 'row_by_row':
+      throw new Error('lab db driver: a SQLite client keeps the whole answer')
     case 'server_settings':
     case 'unlogged':
       throw new Error(`lab db driver: a SQLite file has no server (${mode.kind})`)

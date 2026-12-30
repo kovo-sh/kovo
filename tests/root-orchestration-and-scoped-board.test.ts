@@ -51,6 +51,7 @@ import { emptySurfaceHost } from './helpers/root-surface-host.ts'
 import { HOST_ONLY_TEST_WORKSPACES } from './helpers/inert-scan-runtime-ports.ts'
 import { FINISHED } from './helpers/swarm-board-test-factory.ts'
 import { UNMETERED_OUTAGE } from './helpers/outage-account.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
 
 const FORKABLE = { kind: 'fork_available' } as const
 
@@ -85,6 +86,7 @@ function harness(topology: KovoConcurrencyTopology, provesRun = 0) {
     personaExchanges: () => [],
     ...emptySurfaceHost(),
     spendUsd: () => 0.25,
+    mainPartMoney: () => moneyLeft(2, 0.25),
     elapsedSec: () => 30,
     counter: name => void counters.push(name),
   }
@@ -221,7 +223,7 @@ describe('RootOrchestrator control tools', () => {
     assert.equal(
       n.notice,
       '[host notice] No tool called (narration only). active_workers=0 ' +
-        'idle_slots=1 spend=$0.25/$2.00 elapsed=30s/630s.',
+        'idle_slots=1 spent=$0.25 of budget=$2.00 left=$1.75 elapsed=30s/630s.',
     )
     assert.equal(root.disposition, null)
     const fin = await root.dispatch(call('finish_scan', { disposition: 'budget', summary: 's' }))
@@ -322,7 +324,7 @@ describe('raw board lead counts', () => {
 describe('W5-5: Root refused writes, whole-target leads, delta-only lead delivery', () => {
   const ORIGIN = 'http://127.0.0.1:4013'
 
-  it("the Root's refused DELETE becomes a board lead and a tier0Open obligation (root_agent caller)", async () => {
+  it("the Root's refused DELETE becomes a tier0Open obligation, never a board lead (root_agent caller)", async () => {
     const board = new SwarmBoard(() => assert.fail('no truncation expected'))
     const frontier = new RefusedWriteFrontier()
     const counters: string[] = []
@@ -356,12 +358,8 @@ describe('W5-5: Root refused writes, whole-target leads, delta-only lead deliver
     )
     recordSharedReconRefusal(refusal, caller, 'DELETE', '/api/items/12', FORKABLE)
     assert.deepEqual(frontier.rows(), [{ method: 'DELETE', pathTemplate: '/api/items/{id}' }])
-    const leads = boardLeadRows(board.readDeltaSince(0).events)
-    assert.deepEqual(
-      leads.map(l => [l.workerId, l.targetArea, l.route]),
-      [['root', 'api/items/{id}', 'DELETE /api/items/{id}']],
-    )
-    assert.deepEqual(counters, ['board.refused_write_posted'])
+    assert.deepEqual(boardLeadRows(board.readDeltaSince(0).events), [])
+    assert.deepEqual(counters, ['board.refused_write_registered'])
   })
 
   it("a 'whole-target' lead reaches running sub-area verify workers", () => {
@@ -444,6 +442,6 @@ describe('W5-5: Root refused writes, whole-target leads, delta-only lead deliver
       encoding: 'utf8',
     })
     assert.equal(r.status, 0, r.stderr)
-    assert.match(r.stdout, /"root":3140,"child_verify":1951/)
+    assert.match(r.stdout, /"root":3149,"child_verify":1951/)
   })
 })

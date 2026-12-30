@@ -35,6 +35,7 @@ import {
   transportDeadOrigins,
 } from '../src/server/orchestration/planner/exec-recon-planner-state.ts'
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
 
 const NOW = 1_000_000
 const PERSONAS = [
@@ -70,6 +71,7 @@ function harness(ledger: Ledger, o: { proves?: number } = {}) {
     personaExchanges: () => [],
     ...emptySurfaceHost(),
     spendUsd: () => state.spend,
+    mainPartMoney: () => moneyLeft(10, state.spend),
     elapsedSec: () => 120,
     counter: name => void counters.push(name),
   }

@@ -175,6 +175,7 @@ describe('TP: a grant only the window ties to the probe is shown, not dropped', 
       code: SEALED_GRANT_BEFORE_PROBE,
       events: ['POST /api/folders/31/shares -> 201'],
       forkScope: ['live_target'],
+      scope: 'principal_authority',
       causes: { kind: 'exchanges', ids: ['g'] },
     }
     assert.deepEqual(told, [{ ...pollution, exchangeIds: ['g'] }])
@@ -262,6 +263,7 @@ describe('CLEAN: what the host can attest still keeps the lead out of review', (
       assert.deepEqual(entry.pollution, [
         {
           ...{ code: PERSONA_AUTHORITY_CHANGED, events: [event], forkScope: [] },
+          scope: 'principal_authority',
           causes: { kind: 'exchanges', ids: ['w'] },
         },
       ])

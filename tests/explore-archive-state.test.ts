@@ -37,6 +37,7 @@ import {
 import { PROVE_SCRIPT_IO_BUDGETS } from '../src/server/verify/coding-prove/prove-io-budgets.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import { openVmRejectionScope } from '../src/server/verify/coding-prove/vm-rejection-scope.ts'
+import { UNARMED_SENSORS } from './helpers/unarmed-sensors.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { ProveRoundClock } from '../src/server/verify/coding-prove/prove-realm-microtasks.ts'
 
@@ -122,6 +123,7 @@ function openRound() {
       consoleSnapshot: () => [],
       redirectCanaryOrigins: () => new Set<string>(),
       personaCanaries: () => [],
+      sensors: () => UNARMED_SENSORS,
       scrub: (t: string) => t,
     }
   }

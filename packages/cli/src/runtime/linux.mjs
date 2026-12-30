@@ -45,7 +45,7 @@ export {
 export { endLinger, engineProcess, systemdUnit } from './linux-engine.mjs'
 export { cleanup, retireEngine } from './linux-engine-removal.mjs'
 export { APPARMOR_PROFILE_NAME, linuxPaths, RESUME_COMMAND, SERVICE_NAME, shQuote } from './linux-host.mjs'
-export { detect, engineThatAnswers, systemDocker } from './linux-probe.mjs'
+export { detect, engineThatAnswers, ownEngineOff, systemDocker } from './linux-probe.mjs'
 export { apparmorProfile, keptPackages } from './linux-root-fixes.mjs'
 
 /**
@@ -76,7 +76,9 @@ export { apparmorProfile, keptPackages } from './linux-root-fixes.mjs'
  *   log(line: string): void,
  *   interactive: boolean,
  *   notice(event: RuntimeNotice): void,
- * }} RuntimeCtx `now`: the wall clock
+ *   beforeRestart(): Promise<() => void>,
+ * }} RuntimeCtx `now`: the wall clock; `beforeRestart`: before an engine that is on stops and starts again. It throws when the user has
+ *   to answer something first, and answers what to call when the engine did not stop
  * @typedef {{ kind: 'progress', label: string, step: number, total: number | null }
  *   | { kind: 'engine_restarting', names: string }} RuntimeNotice `total: null`: a wait that Kovo does not limit, so every command
  *   says it to its user. `engine_restarting`: the engine stops now, with Kovo and its lab
@@ -213,6 +215,7 @@ async function bringUp(ctx, last) {
   const current = await runtimeDir(ctx, ident.uid)
   /** @type {{ mode: string, xdg: string }} */
   let started = { mode: 'background', xdg: current }
+  if (alive && recorded !== current) await ctx.beforeRestart()
   if (!alive || recorded !== current) {
     try {
       if (alive) {
@@ -309,7 +312,11 @@ async function withLimits(ctx, engine, pinTable, last) {
       const stop = await mayStopForLimits(ctx, engine, gap.names)
       if (stop.kind !== 'may_stop') return askEngineRestart(ctx, stop, gap.names)
       const again = await oneInstall(ctx, async () => {
-        if (!(await stopOwnEngine(ctx, stop.own))) return null
+        const stays = await ctx.beforeRestart()
+        if (!(await stopOwnEngine(ctx, stop.own))) {
+          stays()
+          return null
+        }
         ctx.log(`linux runtime: starting the engine again so that it can limit containers (${gap.names})`)
         return prepareEngine(ctx, pinTable, last)
       })

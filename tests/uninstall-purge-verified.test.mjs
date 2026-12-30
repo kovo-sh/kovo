@@ -25,6 +25,9 @@ const { createContext } = await load('util.mjs')
 const { pulledImages, resolveStackConfig, runStackDocker } = await load('stack.mjs')
 const { linuxPaths } = await load('runtime/linux.mjs')
 const { initialSetupState, saveSetupState } = await load('setup-state.mjs')
+const { emulatorService, getFirestoreEmulator } = await load('lab-firestore-emulator.mjs')
+const { FIRESTORE_EMULATOR_SERVICE, FIRESTORE_EMULATOR_VOLUME } =
+  await load('lab-firebase-names.mjs')
 
 const PROJECT = 'com.docker.compose.project'
 const DATA = 'kovo_kovo_data'
@@ -761,4 +764,46 @@ test('the only Kovo purges a lab with a record and one without', async t => {
   assert.equal(answer.status, 'ok', JSON.stringify(answer))
   assert.deepEqual(namesWith(engine, 'kovo-lab-'), [])
   assertOnlyTheUsers(engine)
+})
+
+/** The volume as a lab boot with `firebase.firestore` really makes it: from the arguments of its `docker volume create`. */
+async function bootFirestoreLab(engine) {
+  const docker = async args => {
+    if (args[0] === 'volume' && args[1] === 'create') {
+      const [key, value] = args[args.indexOf('--label') + 1].split('=')
+      engine.state.volumes.push(volume(args.at(-1), { [key]: value }))
+    }
+    return { code: 0, stdout: args[0] === 'run' ? '{"kind":"downloaded"}' : 'id', stderr: '' }
+  }
+  const services = { [FIRESTORE_EMULATOR_SERVICE]: emulatorService({}) }
+  const got = await getFirestoreEmulator({ docker }, JSON.stringify({ services }), () => {})
+  assert.deepEqual(got, { kind: 'ready' })
+  assert.ok(engine.names('volumes').includes(FIRESTORE_EMULATOR_VOLUME))
+}
+
+test('the volume with the Firestore emulator, which all labs share, goes with the only Kovo', async t => {
+  const kovo = installed(t)
+  const engine = reusedDocker(kovo.home)
+  await bootFirestoreLab(engine)
+  const answer = await kovo.kovo(engine)
+  assert.equal(answer.status, 'ok', JSON.stringify(answer))
+  assertOnlyTheUsers(engine)
+  assert.ok(!existsSync(kovo.home))
+})
+
+test('beside another Kovo the shared volume stays, is named, and does not fail the purge', async t => {
+  const kovo = installed(t)
+  const engine = reusedDocker(kovo.home, {
+    containers: [otherServer('kovo-2-kovo-1', 'kovo-2', 'kovo')],
+  })
+  twoLabs(kovo.home, engine)
+  await bootFirestoreLab(engine)
+  const answer = await kovo.kovo(engine)
+  assert.equal(answer.status, 'ok', JSON.stringify(answer))
+  assert.ok(engine.names('volumes').includes(FIRESTORE_EMULATOR_VOLUME))
+  assert.match(
+    answer.data.message,
+    /The volume kovo-firestore-emulator stays in Docker: the labs of/,
+  )
+  assert.ok(!existsSync(kovo.home))
 })

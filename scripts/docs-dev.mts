@@ -63,6 +63,7 @@ const SEC_HEADERS = {
 const PAGES = [
   'index',
   'setup',
+  'usage',
   'setup-your-computer',
   'setup-your-app',
   'setup-everyday',

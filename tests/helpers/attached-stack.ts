@@ -1,7 +1,7 @@
 /**
  * An attached stack over the real attach router, pool and DB discovery, through a real `docker` child process
- * (`sealed-egress-docker-shim.ts`); only `exec` in a container, which the shim does not model, is answered here (an empty
- * file listing).
+ * (`sealed-egress-docker-shim.ts`); only archives of a container, which the shim does not model, are answered here (no
+ * SQLite file in them).
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -15,6 +15,7 @@ import type { ForkSnapshots } from '../../src/server/runtime/lab/lab-fork-snapsh
 import { S0Ledger } from '../../src/server/runtime/lab/lab-s0-forkability.ts'
 import { HERMETIC_READS } from './hermetic-db-reads.ts'
 import type { ShimContainer, ShimTopology } from './sealed-egress-docker-shim.ts'
+import { sqliteFiles } from './sqlite-archives.ts'
 import { composeTopology, dockerShim } from './sealed-egress-lab.ts'
 import { COLD_DOCKER_ONLY, hostAttachForks } from './fork-db-ports.ts'
 
@@ -43,8 +44,9 @@ export function attached(
   const shim = dockerShim(t, topology)
   const state = { listing, discoveries: 0 }
   const exec: DbPlantExecutor = {
-    run: async (argv, signal) =>
-      argv[0] === 'exec' && state.listing === 'empty' ? '' : shim.run(argv, signal),
+    run: shim.run,
+    listSqliteFiles: (query, signal) =>
+      (state.listing === 'empty' ? sqliteFiles([]) : shim.listSqliteFiles)(query, signal),
     readSession: HERMETIC_READS,
   }
   const docker = (argv: readonly string[], signal?: AbortSignal) =>

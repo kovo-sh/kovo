@@ -1,7 +1,7 @@
 /**
  * Private copies of an installed lab, seen from the server: the real port over the contract of the lab copy gate, whose other
  * side is a small one in this process (`helpers/fake-lab-copy-gate.ts`). The same with the real gate, a real shop and real
- * proofs: `installed-lab-copies-docker.test.ts`.
+ * proofs: `installed-lab-copies-*docker.test.ts`.
  */
 import assert from 'node:assert/strict'
 import { subscribe, unsubscribe } from 'node:diagnostics_channel'

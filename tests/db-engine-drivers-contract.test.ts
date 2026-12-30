@@ -26,7 +26,7 @@ import {
 } from '../src/server/runtime/lab/db-plant.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { catalogAnswer } from './helpers/db-row-stream.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 
 const ENGINES: readonly DbEngine[] = ['postgres', 'mysql', 'mariadb', 'sqlite']
 const { postgres, mysql, sqlite } = DRIVERS
@@ -251,6 +251,7 @@ describe('operands and values', () => {
             if (answer === null && sql !== '--version') asked.push(sql)
             return Promise.resolve(answer ?? '')
           },
+          listSqliteFiles: noSqliteSearch,
           readSession: HERMETIC_READS,
         },
       )
@@ -477,6 +478,18 @@ describe('client wire', () => {
     assert.equal(admitted(mysql, server('mysql'), mariadb, oneShot).at(-1), '--execute=SELECT 1')
   })
 
+  test('a client that reads row by row keeps no answer, and one that would is refused', () => {
+    const mode: DbClientMode = { kind: 'row_by_row', sql: 'SELECT 1' }
+    assert.equal(
+      admitted(postgres, server('postgres'), psql, mode).at(-1),
+      "--command=COPY (SELECT 1) TO STDOUT WITH (FORMAT csv, QUOTE E'\\x01', DELIMITER E'\\x02')",
+    )
+    assert.deepEqual(admitted(mysql, server('mysql'), mariadb, mode).slice(-2), [
+      ...['--quick', '--execute=SELECT 1'],
+    ])
+    assert.throws(() => sqlite.wire.argv(file, cli, mode), /keeps the whole answer/)
+  })
+
   test('SQLite reads are read-only on every rung, and a file has no server to configure', () => {
     assert.ok(admitted(sqlite, file, cli, { kind: 'session' }).includes('-readonly'))
     assert.ok(admitted(sqlite, file, cli, oneShot).includes('-readonly'))
@@ -515,7 +528,7 @@ describe('client wire', () => {
       probed.push(bin)
       return bins.includes(bin) ? Promise.resolve('') : Promise.reject(new Error(`no ${bin}`))
     }
-    return { probed, run, readSession: HERMETIC_READS }
+    return { probed, run, listSqliteFiles: noSqliteSearch, readSession: HERMETIC_READS }
   }
 
   test('resolveMysqlFamilyBin takes the engine’s own spelling first, for each tool', async t => {

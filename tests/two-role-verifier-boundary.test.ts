@@ -240,7 +240,7 @@ describe('(a) an Explorer lead shown live is promoted', () => {
   })
 })
 
-describe('(b) a noisy lead is acquitted on the board', () => {
+describe('(b) a noisy lead is never acquitted from source', () => {
   it('only an executable guard line of the pinned tree is a live citation', async t => {
     const fx = await startTwoRoleFixture(t, 'vulnerable')
     const pin = await pinRepoIntake(fx.repoDir, `${fx.dir}/pins`, livePhase2Signal())
@@ -270,7 +270,7 @@ describe('(b) a noisy lead is acquitted on the board', () => {
     assert.deepEqual(decisions, [])
   })
 
-  it('a Verifier acquits on the guard line for the live board only; the post stays stored and opens no review', async t => {
+  it('a Verifier citing the guard line is refused; the post stays stored and opens no review', async t => {
     const fx = await startTwoRoleFixture(t, 'vulnerable')
     const run = await openTwoRoleRun(t, host, fx)
     const path = 'src/teams/delete.mjs'
@@ -298,17 +298,12 @@ describe('(b) a noisy lead is acquitted on the board', () => {
     ]
     assert.equal(board.kovoBoard('w-explorer', ...lead, 'Any tenant may delete it.').exitCode, 0)
     assert.equal(board.kovoBoard('w-verifier', 'claim', '1').exitCode, 0)
-    for (const line of [comment, comment + 1])
-      assert.equal(board.kovoBoard('w-verifier', ...acquitAt(line)).exitCode, 2)
     const out = board.kovoBoard('w-verifier', ...acquitAt(guard))
-    assert.equal(out.exitCode, 0, out.text)
-    assert.deepEqual(board.states(), ['acquitted'], 'no lead is left unassigned')
+    assert.equal(out.exitCode, 2, out.text)
+    assert.match(out.text, /acquit_source_disabled/)
+    assert.deepEqual(board.states(), ['claimed'], 'a refused acquittal keeps the claim')
     board.dispose()
-    const acquittals = run.eventsOf('coding_swarm.board.lead_acquitted')
-    assert.deepEqual(
-      acquittals.map(e => e.detail['scope']),
-      ['board_local'],
-    )
+    assert.deepEqual(run.eventsOf('coding_swarm.board.lead_acquitted'), [])
     assert.equal(run.storedLeads().length, 1)
     assert.deepEqual(await run.close(NO_REVIEWER), [])
     assert.deepEqual(hopsOn(fx.live, '/api'), [])
@@ -459,22 +454,19 @@ describe('(e) a defect only the wire shows is still proved', () => {
   })
 
   for (const twin of ['vulnerable', 'clean'] as const)
-    it(`${twin}: a lead acquitted on the guard's own line stays stored, and no review argues it without a live effect`, async t => {
+    it(`${twin}: a claimed lead on a guarded route stays stored, and no review argues it without a live effect`, async t => {
       const fx = await startTwoRoleFixture(t, twin)
       const run = await openTwoRoleRun(t, host, fx)
       const board = run.openBoard()
-      const guards = 'src/middleware/guards.mjs'
-      const guard = lineOf(fx.tree, guards, 'row.tenant !== ctx.me.tenant')
       const lead = ['--route', 'GET /api/exports/:id', '--oracle', 'cross_tenant_read']
       for (const argv of [
         ['lead', 'src/exports', ...lead, 'Is the guard mounted?'],
         ['claim', '1'],
-        ['acquit', '1', '--basis', 'source', '--at', `${guards}:${guard}`, 'the guard refuses'],
       ]) {
         const out = board.kovoBoard('w-verifier', ...argv)
         assert.equal(out.exitCode, 0, out.text)
       }
-      assert.deepEqual(board.states(), ['acquitted'])
+      assert.deepEqual(board.states(), ['claimed'])
       board.dispose()
       assert.equal(run.storedLeads().length, 1)
       assert.deepEqual(await run.close(NO_REVIEWER), [])
@@ -512,7 +504,7 @@ describe('(e) a defect only the wire shows is still proved', () => {
         ...[`src/app.mjs:${guard}`, 'the guard wraps the handler'],
       )
       assert.equal(out.exitCode, 2, out.text)
-      assert.match(out.text, view === 'whitebox' ? /answered anomalously/ : /no source checkout/)
+      assert.match(out.text, /acquit_source_disabled/)
       assert.equal(board.states()[0], 'claimed')
       board.dispose()
       assert.deepEqual(run.eventsOf('coding_swarm.board.lead_acquitted'), [])

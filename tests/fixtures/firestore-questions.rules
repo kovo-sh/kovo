@@ -1,0 +1,151 @@
+rules_version = '2';
+// The rules the questions of tests/helpers/firestore-questions are asked with. Every collection starts with kc_ and holds made-up data.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() { return request.auth != null; }
+    function isOwner(userId) { return signedIn() && request.auth.uid == userId; }
+    function myRole() { return get(/databases/$(database)/documents/kc_users/$(request.auth.uid)).data.role; }
+    function isAdmin() { return signedIn() && myRole() == 'admin'; }
+    function unchanged(field) { return !(field in request.resource.data) || request.resource.data[field] == resource.data[field]; }
+    function onlyChanged(fields) { return request.resource.data.diff(resource.data).changedKeys().hasOnly(fields); }
+    function hasAnyRole(roles) { return request.auth != null && request.auth.token.roles.hasAny(roles); }
+
+    // ---- open and owner
+    match /kc_open/{id} { allow read, write: if true; }
+    match /kc_signed/{id} { allow read, write: if signedIn(); }
+    match /kc_notes/{id} {
+      allow get, list: if signedIn() && resource.data.owner == request.auth.uid;
+      allow create: if signedIn() && request.resource.data.owner == request.auth.uid;
+      allow update: if signedIn() && resource.data.owner == request.auth.uid && request.resource.data.owner == resource.data.owner;
+      allow delete: if signedIn() && resource.data.owner == request.auth.uid;
+    }
+
+    // ---- users, with the role in the user's own document
+    match /kc_users/{userId} {
+      allow read: if isOwner(userId) || isAdmin();
+      allow create: if isOwner(userId) && request.resource.data.role in ['member', 'manager', 'admin']
+                    && request.resource.data.keys().hasAll(['email', 'role']);
+      allow update: if (isOwner(userId) || isAdmin()) && unchanged('role') && unchanged('email') && unchanged('plan');
+      allow delete: if false;
+      match /saved/{id} { allow read, create, update, delete: if isOwner(userId) || isAdmin(); }
+    }
+    match /kc_posts/{id} {
+      allow read: if signedIn();
+      allow update: if signedIn() && ((resource.data.userId == request.auth.uid && unchanged('userId') && onlyChanged(['content', 'likes']))
+                    || (resource.data.userId != request.auth.uid && unchanged('userId') && unchanged('content') && onlyChanged(['likes'])));
+      match /kc_comments/{comment} { allow write: if false; }
+      match /kc_replies/{reply} { allow read: if signedIn(); }
+    }
+    match /kc_offers/{id} {
+      allow read: if signedIn();
+      allow create: if signedIn() && myRole() == 'manager' && request.resource.data.managerId == request.auth.uid;
+    }
+    match /kc_requests/{id} {
+      allow read: if signedIn() && (isAdmin() || resource.data.userId == request.auth.uid
+        || get(/databases/$(database)/documents/kc_offers/$(resource.data.offerId)).data.managerId == request.auth.uid);
+    }
+    match /kc_chats/{chat} {
+      allow read: if signedIn() && request.auth.uid in resource.data.participants;
+      allow create: if signedIn() && request.auth.uid in request.resource.data.participants && request.resource.data.participants.size() == 2;
+      match /messages/{message} {
+        allow read: if signedIn() && request.auth.uid in get(/databases/$(database)/documents/kc_chats/$(chat)).data.participants;
+        allow update: if signedIn() && request.auth.uid in get(/databases/$(database)/documents/kc_chats/$(chat)).data.participants
+                      && request.resource.data.read == true && onlyChanged(['read']);
+      }
+    }
+    match /kc_calls/{id} {
+      allow read: if signedIn() && (resource.data.callerId == request.auth.uid || resource.data.calleeId == request.auth.uid);
+    }
+
+    // ---- entries: types and lengths of the fields
+    match /kc_entries/{id} {
+      allow read, update: if signedIn();
+      allow create: if signedIn() && request.resource.data.createdBy == request.auth.uid
+                    && (request.resource.data.text is string || request.resource.data.text == null)
+                    && ((request.resource.data.images is list && request.resource.data.images.size() <= 4) || request.resource.data.images == null);
+      allow delete: if signedIn() && (resource.data.createdBy == request.auth.uid || request.auth.uid == 'nobody');
+    }
+    match /kc_wild/{document=**} { allow read, write: if signedIn(); }
+
+    // ---- roles from the token, and one rule over everything
+    match /{document=**} { allow read, write: if hasAnyRole(['ADMIN', 'OWNER']); }
+    match /kc_settings/{docId} {
+      allow read: if request.auth.token.roles.size() > 0;
+      match /{document=**} { allow read: if request.auth.token.roles.size() > 0; }
+    }
+    match /kc_settings/settings/users/{userId} { allow get, update, delete: if request.auth != null && (request.auth.uid == resource.id || request.auth.uid == userId); }
+
+    // ---- open to read, closed to write
+    match /kc_public/{document=**} { allow read: if true; allow write: if request.auth.uid != null; }
+
+    // ---- get and list apart, and what a rule may demand of a query
+    match /kc_getonly/{id} { allow get: if true; }
+    match /kc_listonly/{id} { allow list: if true; }
+    match /kc_limited/{id} { allow list: if request.query.limit <= 10; }
+
+    // ---- other documents
+    match /kc_teams/{team} {
+      allow read: if signedIn() && exists(/databases/$(database)/documents/kc_teams/$(team)/people/$(request.auth.uid));
+      allow update: if signedIn() && !exists(/databases/$(database)/documents/kc_banned/$(request.auth.uid));
+    }
+    match /kc_grants/{uid} { allow read, write: if isOwner(uid); }
+    match /kc_vault/{id} { allow read, write: if signedIn() && get(/databases/$(database)/documents/kc_grants/$(request.auth.uid)).data.role == 'admin'; }
+    match /kc_flagged/{id} { allow read: if get(/databases/$(database)/documents/kc_flags/door).data.open == true; }
+    function flag(name) { return get(/databases/$(database)/documents/kc_flags/$(name)).data.open; }
+    match /kc_lookups/ten { allow get: if flag('a') && flag('b') && flag('c') && flag('d') && flag('e') && flag('f') && flag('g') && flag('h') && flag('i') && flag('j'); }
+    match /kc_lookups/eleven { allow get: if flag('a') && flag('b') && flag('c') && flag('d') && flag('e') && flag('f') && flag('g') && flag('h') && flag('i') && flag('j') && flag('k'); }
+    match /kc_lookups/same { allow get: if flag('a') && flag('a') && flag('a') && flag('a') && flag('a') && flag('a') && flag('a') && flag('a') && flag('a') && flag('a') && flag('a') && flag('a'); }
+
+    match /kc_lookups/seven1 { allow get: if flag('a') && flag('b') && flag('c') && flag('d') && flag('e') && flag('f') && flag('g'); }
+    match /kc_lookups/seven2 { allow get: if flag('h') && flag('i') && flag('j') && flag('k') && flag('l') && flag('m') && flag('n'); }
+    match /kc_lookups/seven3 { allow get: if flag('o') && flag('p') && flag('q') && flag('r') && flag('s') && flag('t') && flag('u'); }
+
+    // ---- roles in the token
+    match /kc_claim_admin/{id} { allow get: if request.auth.token.admin == true; }
+    match /kc_claim_not_admin/{id} { allow get: if request.auth.token.admin != true; }
+    match /kc_claim_email/{id} { allow get: if request.auth.token.email == resource.data.email; }
+    match /kc_claim_verified/{id} { allow get: if request.auth.token.email_verified; }
+    match /kc_claim_password/{id} { allow get: if request.auth.token.firebase.sign_in_provider == 'password'; }
+
+    // ---- what a write may change
+    match /kc_affected/{id} { allow update: if signedIn() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['text']); }
+    match /kc_changed/{id} { allow update: if signedIn() && onlyChanged(['text']); }
+    match /kc_length/{id} { allow create: if request.resource.data.text is string && request.resource.data.text.size() <= 5; }
+    match /kc_stamp/{id} { allow create: if request.resource.data.createdAt == request.time; }
+    match /kc_counter/{id} { allow update: if request.resource.data.n == resource.data.n + 1; }
+    match /kc_likes/{id} {
+      allow update: if signedIn() && request.resource.data.likes.toSet().difference(resource.data.likes.toSet()).hasOnly([request.auth.uid])
+                    && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['likes']);
+    }
+    match /kc_until/{id} { allow get: if request.time < resource.data.until; }
+
+    // ---- errors inside a rule. The document read holds a = 1 and s = 'x'; there is no field "none".
+    match /kc_error/missing { allow get: if resource.data.none == 1; }
+    match /kc_error/missing_not_equal { allow get: if resource.data.none != 1; }
+    match /kc_error/error_or_true { allow get: if resource.data.none == 1 || resource.data.a == 1; }
+    match /kc_error/true_or_error { allow get: if resource.data.a == 1 || resource.data.none == 1; }
+    match /kc_error/not_error { allow get: if !(resource.data.none == 1); }
+    match /kc_error/not_error_and_false { allow get: if !(resource.data.none == 1 && resource.data.a == 2); }
+    match /kc_error/not_false_and_error { allow get: if !(resource.data.a == 2 && resource.data.none == 1); }
+    match /kc_error/two_statements { allow get: if resource.data.none == 1; }
+    match /kc_error/{id} { allow get: if id == 'two_statements' && resource.data.a == 1; }
+    match /kc_error/with_default { allow get: if resource.data.get('none', 'x') == 'x'; }
+    match /kc_error/in_data { allow get: if !('none' in resource.data); }
+    match /kc_error/other_kind { allow get: if !(resource.data.s == 1); }
+    match /kc_error/less_other_kind { allow get: if !(resource.data.s < 1); }
+    match /kc_error/int_double { allow get: if resource.data.a == 1.0; }
+    match /kc_error/missing_document { allow get: if get(/databases/$(database)/documents/kc_flags/nobody) == null; }
+    match /kc_error/missing_document_data { allow get: if get(/databases/$(database)/documents/kc_flags/nobody).data.open == true || resource.data.a == 1; }
+    match /kc_error/uid_not_null { allow get: if request.auth.uid != null; }
+    match /kc_error/uid_not_equal { allow get: if request.auth.uid != 'nobody'; }
+
+    // ---- wildcards
+    match /kc_wide/{document=**} { allow read: if true; }
+    match /kc_wide/{id} { allow read: if false; }
+
+    // ---- the same collection name in several places
+    match /{path=**}/kc_comments/{id} { allow read: if signedIn(); }
+    match /{path=**}/kc_items/{id} { allow read: if signedIn() && resource.data.owner == request.auth.uid; }
+  }
+}

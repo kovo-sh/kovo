@@ -4,7 +4,7 @@
  *   - a Root that only replies or re-issues `finish_scan` while workers run parks without a model call;
  *   - a settled worker's report is pushed exactly once per conversation, survives both checkpoint kinds and an
  *     empty-response reset until a turn acted on it, and holds `finish_scan` until then;
- *   - a confirmation, a board note and a 300 s silence wake a parked Root; a fact and a lead do not;
+ *   - a confirmation, a board note, a lead and a 300 s silence wake a parked Root; a fact does not;
  *   - an abort and a spent budget release the park; a Root without workers never parks;
  *   - there is no wait tool: spawn, sleep, push with the frontier lists, second wave, finish; older records still parse.
  */
@@ -31,6 +31,7 @@ import { UNRECORDED_AGENT } from '../src/server/observability/loop-timeline.ts'
 import { ProviderFailureError } from '../src/server/runtime/llm/provider-core-errors.ts'
 import { MAX_PROVE_ROUND_TIMEOUT_MS } from '../src/server/run-safety-budgets.ts'
 import { inertScanRuntimePorts, UNRECORDED_LOOP } from './helpers/inert-scan-runtime-ports.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
 import { testKernelPort } from './helpers/kernel-port-test-factory.ts'
 import { inlineSandboxExecResult } from './helpers/sandbox-exec-result.ts'
 import { virtualHostRuntime } from './helpers/virtual-host-runtime.ts'
@@ -165,6 +166,7 @@ function start(w: World) {
       recordEvent: () => undefined,
       recordCounter: (n, d = 1) => void counters.set(n, (counters.get(n) ?? 0) + d),
       spendUsd: w.spendUsd ?? (() => 0),
+      mainPartMoney: () => moneyLeft(w.cfg?.budgetUsd ?? 50, w.spendUsd?.() ?? 0),
       elapsedSec: () => 1,
     },
     runScratchDir: w.runScratchDir ?? null,
@@ -212,7 +214,7 @@ const reportsAfter =
   }
 
 describe('event-driven Root', () => {
-  it('(1) a text-only reply parks with no model call until a worker exits; facts and leads never wake it', async () => {
+  it('(1) a text-only reply parks with no model call until a worker exits; a fact never wakes it', async () => {
     const [post, exit] = [gate(), gate()]
     const run = start({
       root: n =>
@@ -224,10 +226,7 @@ describe('event-driven Root', () => {
         w1: async n => {
           if (n === 0) {
             await post.opened
-            return reply('', [
-              bash('kovo-board fact "ids are uuids"'),
-              bash("kovo-board lead src/a --route 'GET /api/a' owner check skipped"),
-            ])
+            return reply('', [bash('kovo-board fact "ids are uuids"')])
           }
           await exit.opened
           return reply('REPORT w1')
@@ -246,8 +245,33 @@ describe('event-driven Root', () => {
     assert.match(run.added(2), /\[worker events e1\] reports=1 running=0/)
     assert.match(run.added(2), /REPORT w1/)
     assert.match(run.added(2), /ids are uuids/, 'the fact arrives with the next turn')
-    assert.match(run.added(2), /open_lead .*owner check skipped/)
     assert.equal(run.c('root.narration_only'), 0, 'a yield is not idle narration')
+    assertKvPrefix(run.roots())
+  })
+
+  it('(1b) a lead wakes a parked Root with its board line while its poster keeps running', async () => {
+    const [post, exit] = [gate(), gate()]
+    const run = start({
+      root: n =>
+        n === 0 ? reply('', [spawn('src/a')]) : n < 3 ? reply('Waiting.') : reply('', [FINISH]),
+      workers: {
+        w1: async n => {
+          await (n === 0 ? post : exit).opened
+          return n === 0
+            ? reply('', [bash("kovo-board lead src/a --route 'GET /api/a' owner check skipped")])
+            : reply('REPORT w1')
+        },
+      },
+    })
+    await until('parked', () => run.c('root.parked') === 1)
+    post.open()
+    await until('parked again', () => run.c('root.parked') === 2)
+    assert.equal(run.roots().length, 3, 'one turn per lead')
+    assert.match(run.added(2), /#\d+ lead \(w1\) -> src\/a \[GET \/api\/a\]: owner check skipped/)
+    assert.equal(pushesIn(run.roots()[2]!).length, 0, 'w1 still runs')
+    exit.open()
+    await run.result
+    assert.doesNotMatch(run.added(3), /open_lead /, 'a lead read as its board line is not repeated')
     assertKvPrefix(run.roots())
   })
 

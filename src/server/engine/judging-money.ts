@@ -120,6 +120,11 @@ export class JudgingMoney {
     return this.open.size > 0 || this.isOpening
   }
 
+  /** Whether the run has found anything to judge so far. */
+  get hasCases(): boolean {
+    return this.waiting.size + this.open.size + this.judged.size > 0
+  }
+
   /** One call of a judging was charged. */
   charged(conversation: JudgingConversation, usd: number): void {
     const id = conversation.kind === 'judge' ? conversation.caseId : conversation.checkId

@@ -3,6 +3,8 @@
  * non-root primary; an abort while its stream starts stays that abort and leaves no helper behind.
  *
  * Gate and containment: `helpers/lab-fork-real-docker.ts`.
+ *
+ * @landing-docker-images node:24-bookworm-slim
  */
 import assert from 'node:assert/strict'
 import { chmodSync, realpathSync, writeFileSync } from 'node:fs'

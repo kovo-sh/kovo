@@ -6,7 +6,7 @@
  *
  * The live target is never set aside (a later fork may copy it), nor is anything of an unattested universe (fail closed).
  */
-import { REDACTED } from '../../../secret-redaction.ts'
+import { isSensitiveHttpHeaderName, REDACTED } from '../../../secret-redaction.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { CREDENTIAL_HEADERS } from '../../core/http/credential-headers.ts'
 import { hasMediaType, headerCI } from '../../core/http/header-read.ts'
@@ -34,7 +34,8 @@ import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snap
 import type { KisProberIdentity } from '../replay/kernel-input-custody-codec.ts'
 import { toOracleExchange } from '../replay/kernel-input-snapshot-hydrator.ts'
 import { kisQueryPairsOf } from '../replay/kis-capsule-arms.ts'
-import { showsSealedCredential } from '../replay/kis-fingerprint.ts'
+import { fingerprintOf, sealCredential, showsSealedCredential } from '../replay/kis-fingerprint.ts'
+import { wholeJsonPrefixOf } from './cut-json-prefix.ts'
 import {
   linkWithoutDeclaredWords,
   pathWithoutDeclaredWords,
@@ -263,7 +264,7 @@ const presentedByLinksOf = perFact(() => new Map<string, Presented | null>())
  * (never a header name). `null`: its arguments cannot be read whole. `path` and `queryLinks`: the request's path and query
  * values, or what is left of them; each query value also counts whole, as it was sent.
  */
-function presentedValuesOf(
+export function presentedValuesOf(
   f: KisFact,
   path = f.path,
   queryLinks = queryValuesOf(f),
@@ -363,9 +364,15 @@ type ShownAnswer =
       readonly mayRedeem: (v: string) => boolean
     }
 
+const issuesCredentialHeader = (f: KisFact): boolean =>
+  [...CREDENTIAL_HEADERS].some(name => headerCI(f.responseHeaders, name) !== '')
+
+/** `v` could redeem something: no short id, no bare origin. */
+const isRedeemable = (v: string): boolean =>
+  opaqueRun(v) && !isSignedShortInt(v) && !isBareOrigin(v)
+
 const shownAnswerOf = perFact((f): ShownAnswer => {
-  if ([...CREDENTIAL_HEADERS].some(name => headerCI(f.responseHeaders, name) !== ''))
-    return { kind: 'hands_on', clause: 'issued_credential_header' }
+  if (issuesCredentialHeader(f)) return { kind: 'hands_on', clause: 'issued_credential_header' }
   const answered = shownValuesOf(f)
   if (answered === null) return { kind: 'hands_on', clause: 'unreadable_answer' }
   const sent = requestTextOf(f)
@@ -377,8 +384,7 @@ const shownAnswerOf = perFact((f): ShownAnswer => {
     hidesValue: values.some(
       v => v.includes(REDACTED) || (showsSealedCredential(v) && !sent.includes(v)),
     ),
-    mayRedeem: v =>
-      opaqueRun(v) && !isSignedShortInt(v) && !isBareOrigin(v) && own?.values.has(v) !== true,
+    mayRedeem: v => isRedeemable(v) && own?.values.has(v) !== true,
   }
 })
 
@@ -388,21 +394,26 @@ interface IssuedValues {
   readonly texts: readonly string[]
 }
 
+/** Each shown value whole, what it names as a link, and its words. */
+const tokensOf = (values: readonly string[]): string[] => [
+  ...values.flatMap(wholeValuesOf),
+  ...values.flatMap(v => v.split(/\s+/)),
+]
+
 /** Read apart from `shownAnswerOf`: only an answer compared with a read needs them. */
 const issuedValuesOf = perFact((f): IssuedValues => {
   const shown = shownAnswerOf(f)
   if (shown.kind === 'hands_on') return { whole: new Set(), texts: [] }
   const { values, mayRedeem } = shown
-  const words = values.flatMap(v => v.split(/\s+/))
   const text = values.join('\n')
   return {
-    whole: new Set([...values.flatMap(wholeValuesOf), ...words].filter(mayRedeem)),
+    whole: new Set(tokensOf(values).filter(mayRedeem)),
     texts: [text, percentDecode(text)],
   }
 })
 
 /** A value the seal hid without a fingerprint, or one inside a text no seal could decode: it equals no recorded value. */
-const isIncomparable = (v: string): boolean =>
+export const isIncomparable = (v: string): boolean =>
   v.includes(REDACTED) || (showsSealedCredential(v) && v.includes('%'))
 
 /** Whether the state `read` ran on had itself issued the folded value `v` before `read` was sent. */
@@ -417,13 +428,48 @@ function maySend(f: KisFact, v: string): boolean {
   return presented === null || [...presented.values, ...presented.files].some(s => s.includes(v))
 }
 
-/** What the run knows of its own state beside one capsule. */
-export interface RunStateHistory {
-  /**
-   * The run's exchanges on the live target and on the reads' own forks, each naming its universe (`withRowUniverse`). It
-   * must hold every one the run recorded: a request left out may be the one that carried a value in.
-   */
+/**
+ * The values a JSON answer the broker cut had shown whole before the cut (`wholeJsonPrefixOf`), none of which its request
+ * may have sent. They only credit the answer's own state with having issued one: as evidence of what another fork showed,
+ * a cut answer stays unreadable (`shownAnswerOf`), since the part nobody saw may show anything.
+ */
+const prefixShownTokensOf = perFact((f): ReadonlySet<string> => {
+  const isCutText = carriesBrokerCutMark(f.responseHeaders) && f.responseBinary === undefined
+  if (!isCutText || f.responseBody === undefined || issuesCredentialHeader(f)) return new Set()
+  const parsed = parseJsonSafe(wholeJsonPrefixOf(f.responseBody) ?? undefined)
+  const shown = (parsed.ok ? jsonScalarsOf(parsed.value) : null) ?? []
+  return new Set(tokensOf(shown).filter(v => isRedeemable(v) && !maySend(f, v)))
+})
+
+/** `f` without its credential headers: they say who sent it, and no answer lists them back. */
+const besideCredentialHeadersOf = perFact((f): KisFact => ({
+  ...f,
+  requestHeaders: Object.fromEntries(
+    Object.entries(f.requestHeaders ?? {}).filter(([name]) => !isSensitiveHttpHeaderName(name)),
+  ),
+}))
+
+/** `maySend`, or `f` sent a value the seal hid somewhere it could be stored: that one may be `v`. */
+const mayCarry = (f: KisFact, v: string): boolean =>
+  maySend(f, v) ||
+  [...(presentedValuesOf(besideCredentialHeadersOf(f))?.values ?? [])].some(isIncomparable)
+
+/** What the run recorded that may have changed or shown the state a set of reads ran on. It must leave no exchange out. */
+export interface RecordedState {
+  /** Every exchange on the live target and on the reads' own forks, each naming its universe (`withRowUniverse`). */
   readonly facts: readonly KisFact[]
+  /**
+   * Every exchange of no attested universe. It may have run on any state, so it vouches for no value, and a value it may
+   * have sent is known to no state; what it cannot have sent stays as known as without it.
+   */
+  readonly unattestedSenders: readonly KisFact[]
+}
+
+/** No run is recorded, or its record cannot be read whole. */
+export const NO_RECORDED_STATE: RecordedState = { facts: [], unattestedSenders: [] }
+
+/** What the run knows of its own state beside one capsule. */
+export interface RunStateHistory extends RecordedState {
   /** `a` completed before `b` was sent, on the run's own record: the stamps of two capsules never compare. */
   readonly recordedBefore: (a: KisFact, b: KisFact) => boolean
   /** Who the run's principals are (handles, emails), set up before any fork was copied. Only an attested entry counts. */
@@ -432,16 +478,25 @@ export interface RunStateHistory {
 
 /** The history of a capsule read on its own: its facts alone say what its state showed. */
 const NO_RUN_HISTORY: RunStateHistory = {
-  facts: [],
+  ...NO_RECORDED_STATE,
   recordedBefore: () => false,
   personaIdentities: [],
 }
+
+/** The host stamped when `f` was sent and when it completed. */
+const isStamped = (f: KisFact): boolean =>
+  typeof f.sentOrder === 'number' && typeof f.doneOrder === 'number'
+
+/** The answer of `f` showed `v` whole, and its request had not sent it. */
+const hasIssued = (f: KisFact, v: string): boolean =>
+  issuedValuesOf(f).whole.has(v) || prefixShownTokensOf(f).has(v)
 
 /**
  * What `facts` and the run's `history` show of each read's own state. A value is known to it when an earlier exchange of
  * one attested state (the read's own fork, or the live target it was copied from) showed it and had not sent it. A value
  * some request may have carried into that state first (minted on another fork, stored here, then listed) is not, nor is
- * one no order places. The identity of a provisioned principal stands on every copy, so no exchange need show it.
+ * one no order places, nor one an exchange of no attested universe may have sent, whenever it ran. An answer the broker
+ * cut still issues what it showed whole (`prefixShownTokensOf`). The identity of a provisioned principal stands on every copy, so no exchange need show it.
  */
 export function ownStateReaderOf(
   facts: readonly KisFact[],
@@ -452,8 +507,21 @@ export function ownStateReaderOf(
   const earlier = history.facts.filter(f => !inCapsule.has(f.exchangeId))
   const recorded = [...facts, ...earlier]
   const outside = new Set(earlier)
-  const precedes = (a: KisFact, b: KisFact): boolean =>
-    outside.has(a) || outside.has(b) ? history.recordedBefore(a, b) : isBefore(a, b)
+  const unattested = [
+    ...recorded.filter(f => stateUniverseOf(f).kind === 'unattested'),
+    ...history.unattestedSenders,
+  ]
+  /**
+   * `a` completed before `b` was sent. The host stamps of one round decide wherever they compare, overlapping requests
+   * included; any other pair (an earlier write the capsule carries, an exchange outside it) stands on the run's record.
+   */
+  const precedes = (a: KisFact, b: KisFact): boolean => {
+    if (!outside.has(a) && !outside.has(b)) {
+      if (isBefore(a, b)) return true
+      if (isBefore(b, a) || (isStamped(a) && isStamped(b))) return false
+    }
+    return history.recordedBefore(a, b)
+  }
   const identities = new Set(
     history.personaIdentities.flatMap(p =>
       p.kind === 'attested' ? p.identities.map(id => id.trim().toLowerCase()) : [],
@@ -469,7 +537,8 @@ export function ownStateReaderOf(
     if (isIncomparable(v) || stateUniverseOf(read).kind === 'unattested') return false
     if (identities.has(v)) return true
     const own = ownStateOf(read)
-    const issuers = own.filter(f => precedes(f, read) && issuedValuesOf(f).whole.has(v))
+    const issuers = own.filter(f => precedes(f, read) && hasIssued(f, v))
+    if (issuers.length === 0 || unattested.some(f => mayCarry(f, v))) return false
     return issuers.some(i => own.every(f => f === i || precedes(i, f) || !maySend(f, v)))
   }
 }
@@ -531,6 +600,26 @@ function bareWordOf(v: string): string {
   return v.slice(from, to)
 }
 
+/** Tells of a value `read` presents, whole or inside a file, whether `f` showed it and it may have come from there. */
+function shownReaderOf(
+  f: KisFact,
+  read: KisFact,
+  mayRedeem: (v: string) => boolean,
+  isKnown: OwnStateReader,
+): { readonly isShown: (v: string) => boolean; readonly isInFiles: (p: Presented) => boolean } {
+  const { whole, texts } = issuedValuesOf(f)
+  const isForeign = ranOnForeignFork(f, [read])
+  const mayCross = (v: string): boolean => !isForeign || (readsAsIssued(v) && !isKnown(read, v))
+  const isShown = (v: string): boolean =>
+    (whole.has(v) || (mayRedeem(v) && texts.some(t => namesToken(t, v)))) && mayCross(v)
+  const isInFiles = ({ files }: Presented): boolean => {
+    const inFile = (v: string): boolean =>
+      mayRedeem(v) && files.some(file => file.includes(v)) && mayCross(v)
+    return files.length > 0 && [...whole].some(v => inFile(v) || inFile(bareWordOf(v)))
+  }
+  return { isShown, isInFiles }
+}
+
 /** Whether one of `reads` presents a value `f` showed, or cannot be read whole while `f` showed one that could redeem. */
 function presentedClauseOf(
   f: KisFact,
@@ -539,20 +628,12 @@ function presentedClauseOf(
   mayRedeem: (v: string) => boolean,
   isKnown: OwnStateReader,
 ): 'unreadable_read' | 'shown_value_presented' | null {
-  const { whole, texts } = issuedValuesOf(f)
-  if (whole.size === 0) return null
+  if (issuedValuesOf(f).whole.size === 0) return null
   for (const read of reads) {
     const presented = presentedBy(read)
     if (presented === null) return 'unreadable_read'
-    const isForeign = ranOnForeignFork(f, [read])
-    const mayCross = (v: string): boolean => !isForeign || (readsAsIssued(v) && !isKnown(read, v))
-    const isShown = (v: string): boolean =>
-      (whole.has(v) || (mayRedeem(v) && texts.some(t => namesToken(t, v)))) && mayCross(v)
-    if ([...presented.values].some(isShown)) return 'shown_value_presented'
-    const inFile = (v: string): boolean =>
-      mayRedeem(v) && presented.files.some(file => file.includes(v)) && mayCross(v)
-    if (presented.files.length > 0 && [...whole].some(v => inFile(v) || inFile(bareWordOf(v))))
-      return 'shown_value_presented'
+    const { isShown, isInFiles } = shownReaderOf(f, read, mayRedeem, isKnown)
+    if ([...presented.values].some(isShown) || isInFiles(presented)) return 'shown_value_presented'
   }
   return null
 }
@@ -569,6 +650,41 @@ export const handedNothingTo = (
 ): boolean =>
   presentedValuesOf(f)?.files.length === 0 && handoverClauseOf(f, [read], routes, isKnown) === null
 
+/**
+ * The values `read` presents that `page` showed, when `page` is a form page its sender merely opened on the very state
+ * `read` ran on. `null`: it is no such page, or one of the two cannot be read whole, a file upload included.
+ */
+export function formPageValuesOf(
+  page: KisFact,
+  read: KisFact,
+  routes: DeclaredRouteReader,
+  isKnown: OwnStateReader,
+): readonly string[] | null {
+  if (!isInertFormPage(page) || !comparableReadWith(read, page)) return null
+  const shown = shownAnswerOf(page)
+  const presented = presentedByOf(routes)(read)
+  if (shown.kind === 'hands_on' || presented === null || presented.files.length > 0) return null
+  if (presentedValuesOf(page)?.files.length !== 0) return null
+  return [...presented.values].filter(shownReaderOf(page, read, shown.mayRedeem, isKnown).isShown)
+}
+
+/**
+ * The values `read` presents that the answer of `f` showed and that could redeem something, whatever universe each ran on.
+ * `null`: one of the two cannot be read whole, or hides a value that equals nothing and so may be another one.
+ */
+export function handedValuesOf(
+  f: KisFact,
+  read: KisFact,
+  routes: DeclaredRouteReader,
+): readonly string[] | null {
+  const shown = shownAnswerOf(f)
+  const presented = presentedByOf(routes)(read)
+  if (shown.kind === 'hands_on' || presented === null || presented.files.length > 0) return null
+  if (presentedValuesOf(f)?.files.length !== 0 || shown.values.some(isIncomparable)) return null
+  if ([...presented.planes.request_non_vault].some(isIncomparable)) return null
+  return [...presented.values].filter(shownReaderOf(f, read, shown.mayRedeem, NO_OWN_STATE).isShown)
+}
+
 /** Where a value one request presents came from, when the answer it is held against hid a value that equals nothing. */
 type PresentedTokenOrigin =
   /** The host minted it: no answer can have issued it. */
@@ -580,28 +696,61 @@ type PresentedTokenOrigin =
   /** Nothing recorded says where it came from: the hidden value may be it. */
   | 'unattributed_capability'
 
-/**
- * Where the value `v` that `read` presents on `plane` came from. `mints`: the host's own, folded. A placeholder equals
- * nothing, so only the plane it was sent on can attribute one: the same text beside a vault header stays unattributed.
- */
-function presentedTokenOriginOf(
+/** Whose value a request presents, as far as the host itself can say; a hidden one is hidden for the same reason. */
+export type RedactionSource =
+  /** The host minted it, and it is recorded as minted or as the seal of that mint. */
+  | 'host_mint'
+  /** The host's vault filled the header it is in, or it equals a value the vault put on the same request. */
+  | 'vault_secret'
+  /** Nobody the host knows: a bare placeholder outside a vault header always, whatever stands beside it. */
+  | 'unknown'
+
+/** `mints`: the host's own values, folded, each also as its seal (`foldedMintsOf`). */
+export function redactionSourceOf(
   v: string,
   plane: PresentedPlane,
-  read: KisFact,
   { planes }: Presented,
   mints: ReadonlySet<string>,
-  isKnown: OwnStateReader,
-): PresentedTokenOrigin {
+): RedactionSource {
   switch (plane) {
     case 'vault_auth_header':
-      return 'vault_session'
+      return 'vault_secret'
     case 'request_non_vault':
-      if (isIncomparable(v)) return 'unattributed_capability'
-      if (mints.has(v)) return 'host_canary'
-      if (planes.vault_auth_header.has(v)) return 'vault_session'
-      return isKnown(read, v) ? 'own_universe_shown' : 'unattributed_capability'
+      // First: a placeholder equals nothing, not even a mint or a vault value that is recorded as one too.
+      if (isIncomparable(v)) return 'unknown'
+      if (mints.has(v)) return 'host_mint'
+      return planes.vault_auth_header.has(v) ? 'vault_secret' : 'unknown'
     default:
       return assertNever(plane, 'PresentedPlane')
+  }
+}
+
+export const foldedMintsOf = (hostMints: readonly string[]): ReadonlySet<string> =>
+  new Set(
+    hostMints
+      .map(mint => mint.trim())
+      .flatMap(mint => [mint, sealCredential(mint, fingerprintOf)])
+      .map(mint => mint.toLowerCase()),
+  )
+
+/** Where the value `v` that `read` presents came from, `source` being what the host says of it. */
+function presentedTokenOriginOf(
+  v: string,
+  source: RedactionSource,
+  read: KisFact,
+  isKnown: OwnStateReader,
+): PresentedTokenOrigin {
+  switch (source) {
+    case 'host_mint':
+      return 'host_canary'
+    case 'vault_secret':
+      return 'vault_session'
+    case 'unknown':
+      return !isIncomparable(v) && isKnown(read, v)
+        ? 'own_universe_shown'
+        : 'unattributed_capability'
+    default:
+      return assertNever(source, 'RedactionSource')
   }
 }
 
@@ -641,7 +790,7 @@ export function hidValueNonePresented(
   if (presentedClauseOf(f, reads, presentedBy, mayRedeem, isKnown) !== null) return false
   const hidesIncomparable = values.some(isIncomparable)
   const sealed = [...issuedValuesOf(f).whole].filter(showsSealedCredential)
-  const mints = new Set(hostMints.map(mint => mint.trim().toLowerCase()))
+  const mints = foldedMintsOf(hostMints)
   return reads.every(read => {
     const presented = presentedBy(read)
     if (presented === null || presented.files.length > 0) return false
@@ -652,11 +801,11 @@ export function hidValueNonePresented(
     const mayBeIssued = (v: string): boolean =>
       isIncomparable(v) || (mayRedeem(v) && readsAsIssued(v))
     return !PRESENTED_PLANES.some(plane =>
-      [...presented.planes[plane]].some(
-        v =>
-          mayBeIssued(v) &&
-          mayBeHidden(presentedTokenOriginOf(v, plane, read, presented, mints, isKnown)),
-      ),
+      [...presented.planes[plane]].some(v => {
+        if (!mayBeIssued(v)) return false
+        const source = redactionSourceOf(v, plane, presented, mints)
+        return mayBeHidden(presentedTokenOriginOf(v, source, read, isKnown))
+      }),
     )
   })
 }

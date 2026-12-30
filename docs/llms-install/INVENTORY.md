@@ -32,7 +32,7 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - GR-05 [core] A `remediation[].command` is exact: run it as written. «it is an exact `kovo …` command. Run it as written»
 - GR-06 [core] A line the user runs in their own terminal: relay it, never run it. «relay this in full, never run it yourself»
 - GR-07 [core] Never put secrets on argv; never ask the user to paste a key into the chat. «Never put secrets on argv, and never ask the user to paste a key»
-- GR-08 [core] Which setup calls return within seconds and which wait; Kovo never blocks waiting for the user. «returns within a few seconds» «waits up to about 25 seconds for it» «Kovo never blocks waiting for the user»
+- GR-08 [core] Which setup calls return within seconds and which wait; only `kovo wait` waits for the user. «returns within a few seconds» «waits up to about 25 seconds for it» «Only `kovo wait` waits for the user»
 - GR-09 [core] One setup at a time; after losing one, check status first. «Only one `kovo setup` runs at a time» «run `kovo status --json` before starting another»
 - GR-10 [core] Only test apps the user owns or may test. «Only test apps the user owns or is authorized to test.»
 - GR-11 [core] Never run the app's code on the host. «Never run the app's code on the host yourself.»
@@ -101,7 +101,11 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - S2-20 [cli:runtime/windows-features.mjs] The waiting message while the dialog is open. «Waiting for you to approve the Windows permission prompt»
 - S2-21 [core] Explain the OpenRouter sign-in first, then the link; the user opens it. «Explain first, then the link: relay `data.message` word for word» «never open the link for the user unless they ask»
 - S2-22 [cli:cli.mjs] The sign-in link stays valid for 15 minutes. «it continues in the background (15 minutes)»
-- S2-23 [core] Check back every 20 seconds; relay a fresh link in full. «Wait about 20 seconds» «write that new link out in full again»
+- S2-23 [core] Relay a fresh link in full. «write that new link out in full again»
+- S2-56 [core] First the link in the reply, then `kovo wait --json`: in the background if the tool tells when it ends, else in the foreground, again when cut off. «only then run `kovo wait --json`» «If your tool can run a command in the background and tells you when it ends, do that.» «again when it was cut off»
+- S2-57 [core] A Kovo without `kovo wait`: check back every 20 seconds. «wait about 20 seconds and run `kovo setup --json` again, until the key is there»
+- S2-58 [cli:setup-envelope.mjs] The answer with the link, or the line for the key, tells the agent to show it first and then to wait. «Agent: first write all of the text above, with its link or command in full, in your own reply to the user»
+- S2-59 [cli:agent-wait.mjs] While an agent waits, the user reads that it goes on by itself. «Your coding agent goes on by itself. If it does not, write there: continue the Kovo setup.»
 - S2-24 [cli:openrouter-signin.mjs] The waiting message repeats the link. «Waiting for the OpenRouter sign-in. Sign in and approve Kovo: »
 - S2-25 [cli:openrouter-auth.mjs] OpenRouter rejected the key: sign in again or use another key. «OpenRouter rejected that key; sign in again or paste a different key.»
 - S2-26 [ref:troubleshooting] A user's own key goes in through stdin. «`kovo setup --json --key-stdin` reads it from stdin»
@@ -234,7 +238,7 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - EX-62 [ref:external-services] Clerk is the exception to "a fake first": test mode with an app Kovo creates; what it needs, covers and does not. «**Clerk is the exception:**» «advise test mode, not the fake» «**It needs** internet» «5 sign-ins started in 10 seconds» «lives 60 seconds»
 - EX-63 [ref:external-services] An old Clerk library needs the user's own development keys. «with `@clerk/nextjs` 4, 5 or 6» «asks for the user's own Clerk development keys»
 - EX-64 [ref:external-services] In a new Clerk app every account needs an organization. «every user has to belong to one» «give every account a `--tenant` and a `--privilege`»
-- EX-65 [ref:external-services] See from the app's code whether it needs Clerk's events, and where Kovo sends them. «a route that calls `verifyWebhook`» «then writes to the app's database» «"webhookUrl": "http://web:3000/api/webhooks/clerk"»
+- EX-65 [ref:external-services] See from the app's code whether it needs Clerk's events, and where Kovo sends them. «a route that calls `verifyWebhook`» «then writes to the app's database» «"webhookUrl": "http://web:3000/api/webhooks/clerk"» «no member until it gets `organizationMembership.created`» «a handler for deletions, sessions, invitations or changes made in Clerk's own dashboard is not tested»
 - EX-37 [ref:test-accounts] Accounts created in the user's own Clerk instance stay there. «in the user's own Clerk development instance and stays there until they delete it»
 - EX-38 [ref:external-services] Seed a recurring price; paid test accounts only through the fake. «`kovo persona subscribe`» «It works only with Kovo's fake»
 - EX-39 [ref:external-services] Every vendor feature id, what it covers and whether the fake has it (`tests/llms-install-vendor-ids.test.mjs` compares the table with the code). «| Vendor | Feature id» «with the ids in the table below»
@@ -249,7 +253,7 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - EX-47 [ref:external-services] Mail through Resend uses the `resend` fake: one minted key, no other setting, read with `kovo lab mail`. «RESEND_API_KEY: ${KOVO_RESEND_API_KEY}» «Each email it accepts goes to the lab's mail catcher»
 - EX-49 [ref:external-services] Firebase's databases, Storage and Functions: Google's emulators in a container, without `auth`, offline, with the app's own rules and the right database name. «**Use a project id that starts with `demo-`**» «**Make every emulator listen on `0.0.0.0`**» «**Load the app's own rules files**» «A database of any other name has no rules at all»
 - EX-50 [ref:external-services] Firebase emulators: a health check each, and data saved regularly. «**Give each emulator a health check**» «a computer restart ends the emulators before they save»
-- EX-51 [ref:external-services] What does not work with Firebase yet: Kovo's own browser signing in, so no token accounts and no signed-in scan. «Kovo's own browser cannot sign in to a Firebase app.» «accepts tokens that nobody issued» «do not scan the app signed in through Firebase»
+- EX-51 [ref:external-services] Never Firebase's `auth` emulator; and the apps Kovo's browser cannot sign in to yet. «accepts tokens that nobody issued» «Kovo's own browser cannot sign in to an app whose page needs Firestore or the Realtime Database.»
 - EX-52 [ref:external-services] A second address of the app: the boot adds what the lab file names, `kovo lab address` any other container. «kovo lab address http://auth:9000 --json» «Kovo takes only the lab's own containers»
 - EX-54 [ref:external-services] A vendor API that nobody fakes: a small server of your own, when the app has an address setting. «For a vendor API that nobody fakes, you can write a small server yourself»
 - EX-55 [ref:own-stand-ins] When a stand-in is worth it, and when to leave the service off. «**Write one** when the app stores or shows data of that service per user or per team» «**Leave the service off**» «Never change app code for it.»
@@ -298,12 +302,17 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - FB-07 [ref:firebase] Accounts are made at the first start only. «`accounts` are made at the lab's first start» «After a change to `accounts`, run `kovo lab down --json`»
 - FB-08 [ref:firebase] The app's server finds the lab's service account key at one path. «GOOGLE_APPLICATION_CREDENTIALS: /etc/kovo-firebase/service-account.json»
 - FB-09 [ref:firebase] Never the emulator's variable. «**Never set `FIREBASE_AUTH_EMULATOR_HOST`.**» «Kovo refuses to boot such a lab.»
-- FB-10 [ref:firebase] Older `firebase-admin`: what fails, and that the app is not changed for it. «Use `firebase-admin` 14 or newer» «tell the user what stays untested»
+- FB-10 [ref:firebase] The app keeps its `firebase-admin`; what `updateUser` changes, which calls the lab refuses, and that the app is not changed for it. «11, 12, 13 and 14 all work» «A server that checks tokens with a plain JWT library works too» «`updateUser` changes the email address» «**It refuses** a phone number of an account» «tell the user what stays untested»
 - FB-11 [ref:firebase] Mail goes to the catcher, and its links open in the lab. «Its links open in the lab» «set it to the lab's address of the app»
-- FB-12 [ref:firebase] What the lab does not have, and the emulators for the databases. «**Firestore, the Realtime Database, Storage and Functions are not part of it.**»
+- FB-12 [ref:firebase] What the lab does not have, and the emulators for the databases. «**The Realtime Database, Storage and Functions are not part of it**»
 - FB-13 [ref:firebase] The checks at every boot. «One that is accepted, or one unclear answer, fails the boot.»
-- FB-14 [ref:lab-file] The reserved names. «a service or alias named `kovo-firebase` and a volume named `kovo-firebase-data`»
-- FB-15 [ref:firebase] What Kovo's browser sends to the service, and the one write after the sign-in. «Its pages may sign the account in once, read the account and read the project's settings.» «After the sign-in the page may write once, to the app»
+- FB-14 [ref:lab-file] The reserved names. «a service or alias named `kovo-firebase` and a volume named `kovo-firebase-data`» «a service or alias named `kovo-firestore` or `kovo-firestore-emulator`»
+- FB-15 [ref:firebase] What Kovo's browser sends to the service, and the one write after the sign-in. «Its pages may sign the account in once, read the account and read the project's settings.» «After the sign-in the page may write once, to the app» «as `Authorization` (`Bearer ...`) or as a value in the body or the query»
+- FB-16 [ref:firebase] An app whose page needs Firestore or the Realtime Database: no signed-in scan, and what to tell the user. «cannot be signed in to yet.**» «Whether one user can reach the data of another stays untested.»
+- FB-17 [ref:firebase] A request that Kovo held back although the account signed in: what the app may lack, and the seed for it. «`data.check.heldBack` lists each one with its reason» «let the lab's seed make it»
+- FB-18 [ref:firebase] Firestore in the lab: for which apps to turn it on, and what does not work with it yet. «**Turn it on only when the app asks Firestore from its server in plain calls**» «or tell the user what stays untested»
+- FB-19 [ref:firebase] Its rules file is the app's own; where the text is when the repo has none; never the emulator's variable. «**Never write rules yourself**» «Firebase console, Firestore, Rules» «**Never set `FIRESTORE_EMULATOR_HOST`**»
+- FB-20 [ref:external-services] The vendor page leads there for plain calls, and to Google's emulator for the rest. «Kovo runs it, see "Firestore" in `kovo guide firebase`»
 
 Images Kovo pins for Supabase (`SUPABASE_IMAGES` in `packages/cli/src/lab-supabase.mjs`; the versions the Supabase CLI pinned on
 2026-12-07): `supabase/postgres` 17.12.0.006 and 15.20.0.006, `supabase/gotrue` v2.199.0, `supabase/storage-api` v1.104.6, `postgrest/postgrest` v16.7,
@@ -372,18 +381,20 @@ Images Kovo pins for Supabase (`SUPABASE_IMAGES` in `packages/cli/src/lab-supaba
 - PA-30 [cli:persona-sign-in-check.mjs] `inconclusive` for a login account: an API that ignores the session needs a token account. «a token account works»
 - PA-37 [ref:test-accounts] An undecided check never signs in twice; `--fresh` does. «Kovo then reuses the session of its last sign-in instead of signing in again»
 - PA-38 [ref:test-accounts] A throttled test is a wait, not an error. «Status `rate_limited` (exit 11) is not an `error`»
-- PA-39 [ref:test-accounts] Every account of the lab file in one command, with its tenant and privilege from `persona` there. «kovo persona add --all-lab-accounts» «Kovo does not guess a tenant or privilege»
+- PA-39 [ref:test-accounts] Every account of the lab file in one command, with its tenant and privilege from `persona` there. «kovo persona add --all-lab-accounts» «Kovo does not guess a tenant or privilege» «`supabase.accounts` or `firebase.accounts`»
 - PA-40 [ref:test-accounts] Admins an app names by Clerk user id: add, set, boot again. «add the account, put its id (`data.clerkUserId` in the answer) in that setting»
 - PA-46 [ref:test-accounts] Clerk's organizations come from the tenant and the privilege; five members in each. «organization that has the name of its `--tenant`» «allows 5 members in each organization» «remove it and add it again»
 - PA-47 [ref:test-accounts] The end of a Clerk sign-in needs no change in the app. «a `ClerkProvider` on the page that `--login-url` names is enough» «change nothing in the app for this»
 - PA-48 [cli:persona-sign-in-check.mjs] A session the app refused, of an account in no Clerk organization while Clerk has them on: the likely cause, and how it joins one. «a new Clerk app treats such a user as signed out» «while `uses` of `vendors.clerk` in .kovo/lab.json does not list `organizations`»
+- PA-51 [ref:test-accounts] When the app's code compares the Clerk role with a word of its own: `--clerk-role`, and what it does in whose Clerk app; permissions are not guessed. «When one is neither `org:admin` nor `org:member`» «--clerk-role org:manager» «Kovo adds no role and leaves members the role they have» «a role that Kovo made has none»
 - PA-49 [ref:test-accounts] An app with a users table of its own hears of each account; after new lab data the answers of boot and setup name the command that tells it again, until the app took the event. «`data.webhooks.deliveries`» «`clerk_users_not_in_app` in `data.warnings`» «until the app took `user.created` for it» «run the same `kovo persona add ... --create-in-clerk` command again for each account, without removing it first»
 - PA-50 [ref:test-accounts] The first sentence of a test of several accounts counts what Kovo knows; "cannot tell yet" is no failed sign-in. «is no failed sign-in»
 - PA-41 [ref:test-accounts] A role refusal on a page named for one test keeps the last good one. «that good test stays and the account still counts»
 - PA-42 [ref:test-accounts] A form behind a button needs no `--login-url`; several forms, or a window over the control. «Kovo presses the page's controls and uses the one that opens the form» «Kovo names them and types nothing» «turn that window off for the lab»
 - PA-43 [ref:test-accounts] An agency with client companies: companies are tenants, staff one `superadmin` inside one of them. «name each **company** as a tenant» «Kovo compares roles only inside one tenant»
 - PA-44 [ref:test-accounts] Compare the role the app says with the label. «`data.checks[].appSays`» «get the same answer about themselves»
-- PA-45 [ref:test-accounts] A mailed-link account on a page that also has a password form. «Kovo sends the one that takes the address alone»
+- PA-45 [ref:test-accounts] A mailed-link account on a page that also has a password form. «Kovo sends the one that takes the address alone» «Kovo presses the page's controls, such as a tab, to find that form»
+- PA-52 [ref:test-accounts] The page behind a mailed link may have one button; what Kovo leaves alone there. «one form without a field, with one button that leads to the app» «it presses nothing and says what the page shows» «a script that signs in by a write of its own does not work»
 
 ## Live app (reference)
 
@@ -408,6 +419,7 @@ Images Kovo pins for Supabase (`SUPABASE_IMAGES` in `packages/cli/src/lab-supaba
 - S5-21 [core] Say how long a scan takes. «"The scan runs for up to 25 minutes, and then Kovo checks what it found, which can take as long again."»
 - S5-04 [core] The dashboard budget chips. «pick the matching `$10`, `$25` or `$50` budget chip»
 - S5-20 [core] Credit below the scan cap: the scan still starts; tell the user the warning and let them choose. «`model_credit_below_cap`» «the scan still starts and stops when credit runs out»
+- S5-23 [core] The rule for the smallest sensible budget; tell the user the warning, the scan still starts. «it must pay for the first calls and for judging what they» «`budget_too_small`»
 - S5-05 [core] Set up and test the accounts (test-accounts page). «**read** `kovo guide test-accounts`» «`kovo persona test <handle> --json`»
 - S5-06 [core] Run the first scan with every account. «`kovo scan --persona ada --persona alice --persona bob --json`»
 - S5-07 [core] Never mention approval questions before a lab scan. «Do not mention approval questions to the user before a lab scan» «Kovo approves the lab's risky requests itself.»

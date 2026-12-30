@@ -32,6 +32,7 @@ import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import { testKernelPort } from './helpers/kernel-port-test-factory.ts'
 import { virtualHostRuntime } from './helpers/virtual-host-runtime.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
 
 const TARGET = 'http://app.test'
 const COOLDOWN_MS = FAILURE_POLICY.cooldown.transient.firstFailureMs
@@ -85,6 +86,7 @@ function runtimeOver(
       recordEvent: () => undefined,
       recordCounter: count,
       spendUsd: () => 0,
+      mainPartMoney: () => moneyLeft(1, 0),
       elapsedSec: () => clock.monotonicNow() / 1000,
     },
     surface: { read: () => null },

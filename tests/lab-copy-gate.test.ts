@@ -27,7 +27,6 @@ import {
   seesEveryDatabase,
   serverDigest,
   serverLoginsOf,
-  sqliteFilesIn,
   sqliteRows,
   unlessLocked,
 } from '../src/server/runtime/lab-copy-gate/databases.ts'
@@ -37,7 +36,7 @@ import { LabCopyGate } from '../src/server/runtime/lab-copy-gate/gate.ts'
 import { Journal } from '../src/server/runtime/lab-copy-gate/journal.ts'
 import { Refused } from '../src/server/runtime/lab-copy-gate/refusal.ts'
 import { namesUnsafeJournal } from '../src/server/runtime/lab-copy-gate/sqlite-files.ts'
-import { tarFiles } from '../src/server/runtime/lab-copy-gate/tar-files.ts'
+import { sqliteFilesIn, tarFiles } from '../src/server/runtime/lab-copy-gate/tar-files.ts'
 import { Workshop } from '../src/server/runtime/lab-copy-gate/workshop.ts'
 import type { Log } from '../src/server/runtime/lab-copy-gate/workshop.ts'
 import { fromTest } from './helpers/disposable.ts'
@@ -285,9 +284,14 @@ class Client extends Engine {
     this.says = says
   }
 
-  override async exec(_container: string, { cmd }: { readonly cmd: readonly string[] }) {
+  override async run(
+    _container: string,
+    { cmd }: { readonly cmd: readonly string[] },
+    take: (piece: Buffer) => void,
+  ) {
     const { exitCode, text } = this.says(cmd.at(-1) ?? '')
-    return { exitCode, stdout: exitCode === 0 ? text : '', stderr: exitCode === 0 ? '' : text }
+    if (exitCode === 0) take(Buffer.from(text))
+    return { exitCode, stderr: exitCode === 0 ? '' : text }
   }
 }
 const root = { engine: 'mysql', user: 'root', database: 'app', password: '' } as const

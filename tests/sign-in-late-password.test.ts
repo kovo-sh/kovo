@@ -1,14 +1,13 @@
 /**
- * Real Chromium: a password step that comes a moment after the address. While the page may still show it, Kovo waits for it
- * within the time of the step: the field is there and slides in, or the address form left and nothing took its place yet. A
- * page that went on to something else never asks, and that is said as soon as it is known.
+ * Real Chromium: a password step that comes a moment after the address. Kovo waits for it within the time of the step, whatever
+ * the page shows meanwhile: one that is only loading cannot be told from one that went on without a password.
  *
  * Defensive QA verification only: loopback-only benign sign-in lab.
  */
 import assert from 'node:assert/strict'
 import { describe, test, type TestContext } from 'node:test'
 import { PersonaAuthError } from '../src/server/boundary/auth/persona-auth-types.ts'
-import { ACCOUNT, signInAt } from './helpers/form-login-driver.ts'
+import { ACCOUNT, signInAt, type DriveOptions } from './helpers/form-login-driver.ts'
 import { chromiumGap, SESSION_COOKIE } from './helpers/real-sign-in-browser.ts'
 import { signInFlowApp, type FlowRoute } from './helpers/sign-in-flow-app.ts'
 
@@ -32,7 +31,12 @@ const page = (button: 'on' | 'off', run: string, more = '') => `<main id="app">
     ${run}
   </script>`
 
-async function signIn(t: TestContext, body: string, routes: Record<string, FlowRoute> = {}) {
+async function signIn(
+  t: TestContext,
+  body: string,
+  routes: Record<string, FlowRoute> = {},
+  drive: DriveOptions = {},
+) {
   const app = await signInFlowApp(t, {
     'GET /login': { headers: VISITOR, body },
     'POST /enter': (_req, sent) =>
@@ -42,7 +46,7 @@ async function signIn(t: TestContext, body: string, routes: Record<string, FlowR
     ...routes,
   })
   const startedMs = Date.now()
-  const ended = await signInAt(app.origin, { timeoutMs: LIMIT_MS })
+  const ended = await signInAt(app.origin, { timeoutMs: LIMIT_MS, ...drive })
   const tookMs = Date.now() - startedMs
   t.diagnostic(`${ended instanceof Error ? ended.message : 'signed in'} | ${tookMs} ms`)
   return { ended, tookMs, writes: app.writes }
@@ -97,6 +101,16 @@ describe('a password step that comes late', { concurrency: 4 }, () => {
         assert.deepEqual(went.writes, ['POST /enter'])
       })
   }
+
+  test('is drawn by a timer while the page says that it is loading', async t => {
+    if (SKIP !== null) return t.skip(SKIP)
+    const loading = `leave(); app.append('Loading'); after(2_000, ask)`
+    for (const body of [
+      page('off', `after(${LEAVES_MS}, () => { ${loading} })`),
+      page('on', `onPress(() => { ${loading} })`),
+    ])
+      assertSignedIn(await signIn(t, body))
+  })
 
   test('is loaded while the page says that it is loading', async t => {
     if (SKIP !== null) return t.skip(SKIP)
@@ -168,16 +182,19 @@ describe('a password step that comes late', { concurrency: 4 }, () => {
     const welcome = `after(${LEAVES_MS}, () => { leave(); app.append('Welcome') })`
     const went = await signIn(t, page('off', welcome))
     assertNeverAsked(went)
-    assert.ok(
-      went.tookMs < LIMIT_MS,
-      `it is known before the step's time is over: ${went.tookMs} ms`,
-    )
+    assert.ok(went.tookMs < 2 * LIMIT_MS, `the step's time passes once: ${went.tookMs} ms`)
     const elsewhere = `after(${LEAVES_MS}, () => { location.href = '/welcome' })`
     const left = await signIn(t, page('off', elsewhere), {
       'GET /welcome': { headers: VISITOR, body: '<h1>Welcome</h1>' },
     })
     assertNeverAsked(left)
-    assert.ok(left.tookMs < LIMIT_MS, `${left.tookMs} ms`)
+    assert.ok(left.tookMs < 2 * LIMIT_MS, `the step's time passes once: ${left.tookMs} ms`)
+  })
+
+  test('never comes in the time of the step: the page is still loading then', async t => {
+    if (SKIP !== null) return t.skip(SKIP)
+    const run = `after(${LEAVES_MS}, () => { leave(); app.append('Loading'); after(${2 * LIMIT_MS}, ask) })`
+    assertNeverAsked(await signIn(t, page('off', run)))
   })
 
   test('never comes: a hidden password field alone is no question for it', async t => {
@@ -191,5 +208,104 @@ describe('a password step that comes late', { concurrency: 4 }, () => {
     assertNeverAsked(
       await signIn(t, page('on', "onPress(() => { leave(); app.append('Welcome') })")),
     )
+  })
+})
+
+/** A form that makes an account stands in the page beside the one to sign in with. */
+describe('the password field of another form', { concurrency: 4 }, () => {
+  const JOIN = `<form method="post" action="/join">${EMAIL}
+    <input name="password" type="password" autocomplete="new-password"><button type="submit">Join</button></form>`
+  /** Nothing in its fields says that it makes an account. */
+  const PLAIN_JOIN = `<form method="post" action="/join"><input name="nick">
+    <input name="password" type="password"><button type="submit">Join</button></form>`
+  const ADDRESS = `<form method="post" action="/start">${EMAIL}<button>Go on</button></form>`
+  const SECRET = '<input name="secret" type="password">'
+  const enter: FlowRoute = (_req, sent) =>
+    new URLSearchParams(sent).get('secret') === ACCOUNT.password
+      ? { status: 303, headers: { ...SESSION_COOKIE, location: '/home' } }
+      : { status: 303, headers: { location: '/login' } }
+  const APP: Record<string, FlowRoute> = {
+    'POST /start': { status: 303, headers: { location: '/password' } },
+    'GET /password': {
+      body: `${JOIN}<form method="post" action="/enter">${SECRET}<button>Sign in</button></form>`,
+    },
+    'POST /enter': enter,
+  }
+
+  for (const [where, body] of Object.entries({
+    'after the address form': ADDRESS + JOIN,
+    'before the address form': JOIN + ADDRESS,
+    'before the address form, and nothing marks it': PLAIN_JOIN + ADDRESS,
+  }))
+    for (const passwordField of ['secret', undefined])
+      test(`stands ${where}, the account's field ${passwordField ? '' : 'not '}declared`, async t => {
+        if (SKIP !== null) return t.skip(SKIP)
+        const went = await signIn(t, body, APP, { ...(passwordField ? { passwordField } : {}) })
+        assertSignedIn(went)
+        assert.deepEqual(went.writes, ['POST /start', 'POST /enter'])
+        assert.ok(went.tookMs < LIMIT_MS, `no step waits for the other form: ${went.tookMs} ms`)
+      })
+
+  test('stands beside a one-page form without the declared field: nothing is sent', async t => {
+    if (SKIP !== null) return t.skip(SKIP)
+    const onePage = `<form method="post" action="/enter">${EMAIL}${PASSWORD}<button>Sign in</button></form>`
+    for (const body of [onePage, JOIN + onePage]) {
+      const { ended, writes } = await signIn(t, body, APP, { passwordField: 'secret' })
+      assert.ok(ended instanceof PersonaAuthError, JSON.stringify(ended))
+      assert.match(ended.message, /Declared login passwordField "secret" was not found/)
+      assert.deepEqual(writes, [])
+    }
+  })
+
+  test('stays in the page after the sign-in worked: the account is signed in', async t => {
+    if (SKIP !== null) return t.skip(SKIP)
+    const own = `<form id="in">${EMAIL}${SECRET}<button>Sign in</button></form><script>
+      document.getElementById('in').addEventListener('submit', async event => {
+        event.preventDefault()
+        const form = event.target
+        await fetch('/enter', { method: 'POST', body: new URLSearchParams(new FormData(form)) })
+        form.remove()
+      })</script>`
+    for (const join of [JOIN, PLAIN_JOIN]) {
+      const went = await signIn(t, join + own, {
+        'POST /enter': (_req, sent) =>
+          new URLSearchParams(sent).get('secret') === ACCOUNT.password
+            ? { headers: SESSION_COOKIE }
+            : { status: 401 },
+      })
+      assertSignedIn(went)
+      assert.deepEqual(went.writes, ['POST /enter'])
+      assert.ok(went.tookMs < LIMIT_MS, `no step waits for the other form: ${went.tookMs} ms`)
+    }
+  })
+
+  test('is all that is left when no password is asked for: Kovo does not type there', async t => {
+    if (SKIP !== null) return t.skip(SKIP)
+    const welcome = { body: `<h1>Welcome</h1>${PLAIN_JOIN}`, headers: VISITOR }
+    const { ended, writes } = await signIn(
+      t,
+      PLAIN_JOIN + ADDRESS,
+      { ...APP, 'GET /password': welcome },
+      { timeoutMs: 3_000 },
+    )
+    assert.ok(ended instanceof PersonaAuthError, JSON.stringify(ended))
+    assert.match(ended.message, /never asked for its password/)
+    assert.deepEqual(writes, ['POST /start'])
+  })
+
+  test('says nothing against a refusal: the form Kovo filled in shows again', async t => {
+    if (SKIP !== null) return t.skip(SKIP)
+    // Some apps mark the field of their own sign-in as one for a new password, so that no browser fills it in.
+    const marked = SECRET.replace('>', ' autocomplete="new-password">')
+    const refuse = { status: 303, headers: { location: '/login' } }
+    for (const body of [
+      `<form method="post" action="/enter">${EMAIL}${marked}<button>Sign in</button></form>`,
+      ADDRESS + JOIN,
+    ]) {
+      const routes = { ...APP, 'POST /enter': refuse }
+      const { ended } = await signIn(t, body, routes, { timeoutMs: 3_000 })
+      assert.ok(ended instanceof PersonaAuthError, JSON.stringify(ended))
+      assert.equal(ended.code, 'INVALID_CREDENTIALS', ended.message)
+    }
   })
 })

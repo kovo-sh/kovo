@@ -122,11 +122,38 @@ export type DenyReason =
   /** A document 3xx whose `Location` was out of grant, non-http(s) or unparseable: dropped before Chromium. */
   | { readonly kind: 'redirect_refused' }
   /** Broker failure (timeout, network error, circuit, budget, body-ceiling truncation): the page got an abort. */
-  | { readonly kind: 'broker_failed'; readonly code: string }
+  | {
+      readonly kind: 'broker_failed'
+      readonly code: string
+      /** The concrete error behind `code`; it may quote target text, so redact it before egress. */
+      readonly detail: string
+    }
   | { readonly kind: 'synthetic_fulfill'; readonly scheme: SyntheticScheme }
   /** Hash-only Apollo APQ answered locally with `PersistedQueryNotFound`. */
   | { readonly kind: 'apq_negotiated' }
   | { readonly kind: 'malformed_url' }
+
+/** A denial as one diagnostic line (its `detail` is not yet redacted). */
+export function denyReasonText(reason: DenyReason): string {
+  switch (reason.kind) {
+    case 'policy':
+      return `host policy ${reason.code}${reason.offGrant ? ', origin outside the grant' : ''}`
+    case 'request_guard':
+      return `request guard ${reason.code}`
+    case 'redirect_refused':
+      return 'redirect target refused'
+    case 'broker_failed':
+      return `broker_failed ${reason.code}: ${reason.detail}`
+    case 'synthetic_fulfill':
+      return `${reason.scheme}: answered by the host`
+    case 'apq_negotiated':
+      return 'persisted query answered by the host'
+    case 'malformed_url':
+      return 'malformed URL'
+    default:
+      return assertNever(reason, 'DenyReason')
+  }
+}
 
 /** One request the host refused (or answered itself), as the WireTap saw it. */
 export interface DeniedRequest {

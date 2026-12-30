@@ -14,6 +14,7 @@ import { SwarmBoard, type LeadAnchor } from '../src/server/engine/coding-swarm/s
 import { operationKey } from './helpers/branded-seams.ts'
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
 import { FINISHED } from './helpers/swarm-board-test-factory.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
 
 const ANCHOR: LeadAnchor = {
   origin: null,
@@ -43,6 +44,7 @@ function rootHarness() {
     personaExchanges: () => [],
     ...emptySurfaceHost(),
     spendUsd: () => 0,
+    mainPartMoney: () => moneyLeft(20, 0),
     elapsedSec: () => 1,
     counter: () => {},
   }

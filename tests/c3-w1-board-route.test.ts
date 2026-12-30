@@ -1,9 +1,9 @@
 /**
- * C3 W1 `kovo-board route` / `lead --at` / `fact --prelude` (Rung 1, no mocks inside Kovo):
+ * C3 W1 `kovo-board route` / `lead --at` / refused `fact --prelude` (Rung 1, no mocks inside Kovo):
  *   - an anchor naming a missing file, a line past its end or a path outside the checkout exits 2 and writes nothing;
  *   - a batch lands in `source-routes.jsonl` and the route ledger only: the board and `board_messages` stay empty;
  *   - `lead --at` verifies the anchor and persists one anchored lead (no unserved line cache is promised);
- *   - `fact --prelude` posts the fact and freezes it into the app prelude once;
+ *   - `fact --prelude` is refused: no worker's words reach the app prelude;
  *   - the production engine binds the sink: a scripted Root registers routes end to end.
  */
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
@@ -41,6 +41,7 @@ import { discoveredOps } from './helpers/route-coverage.ts'
 import { hostOnlyPlaneOf } from '../src/server/engine/coding-swarm/run-artifacts.ts'
 import { toCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import { operationKey } from './helpers/branded-seams.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
 
 const TARGET = 'http://app-a.test'
 const VIEW = 'app/views/preview.py'
@@ -276,26 +277,15 @@ describe('kovo-board lead --at', () => {
 })
 
 describe('kovo-board fact --prelude', () => {
-  it('posts the fact and freezes it into the prelude; a later one is a plain fact', t => {
+  it('is refused with the plain form to use, posts nothing and freezes nothing', t => {
     const h = harness(t)
-    const prelude = () => readFileSync(join(h.hostDir, APP_PRELUDE_FILE), 'utf8')
-    const first = h.run(['fact', '--prelude', 'CSRF token in meta[name=csrf]'])
-    assert.equal(first.exitCode, 0)
-    assert.match(
-      first.text,
-      /^posted fact #1 .*froze it into \/kovo-shared\/app-prelude\.md \(sha256=/,
-    )
-    assert.ok(prelude().endsWith('CSRF token in meta[name=csrf]'))
-    const frozen = prelude()
-    const later = h.run(['fact', '--prelude', '-'], 'JWT in X-Auth')
-    assert.equal(later.exitCode, 0)
-    assert.match(later.text, /already frozen/)
-    assert.equal(prelude(), frozen)
-    assert.deepEqual(
-      h.mirrored.map(f => f.text),
-      ['CSRF token in meta[name=csrf]', 'JWT in X-Auth'],
-    )
-    assert.equal(h.run(['fact', '--prelude'], undefined).exitCode, 2)
+    for (const text of ['CSRF token in meta[name=csrf]', 'global 403 on /admin/*']) {
+      const out = h.run(['fact', '--prelude', text])
+      assert.equal(out.exitCode, 2)
+      assert.match(out.text, /holds host facts only; nothing was posted.*kovo-board fact <text>/)
+    }
+    assert.equal(existsSync(join(h.hostDir, APP_PRELUDE_FILE)), false)
+    assert.deepEqual(h.mirrored, [])
     assert.deepEqual(h.boardMessages(), [])
   })
 })
@@ -368,6 +358,7 @@ describe('production wiring', () => {
         recordEvent: () => undefined,
         recordCounter: (n, d = 1) => void counters.set(n, (counters.get(n) ?? 0) + d),
         spendUsd: () => 0,
+        mainPartMoney: () => moneyLeft(50, 0),
         elapsedSec: () => 1,
       },
       runScratchDir: null,

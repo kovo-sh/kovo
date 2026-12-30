@@ -54,7 +54,7 @@ test('without node_modules the fetch job runs up to the worker it cannot reach',
 test('without node_modules the updater runs up to the fetch it cannot make', t => {
   const dir = aloneIn(t, UPDATE)
   const app = join(dir, 'app')
-  const args = ['--app', app, '--roots', join(dir, 'runs'), '--auth', 'none', '--notify-url', '']
+  const args = ['--app', app, '--roots', join(dir, 'runs'), '--auth', 'none']
   args.push('--live', `unix:${dir}/live.sock`, '--live-host', 'viewer.example.test')
   const { status, stderr } = start(dir, UPDATE, args)
   assert.equal(status, 1, stderr)

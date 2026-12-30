@@ -9,6 +9,7 @@ import { LAB_PROJECT_PREFIX, lastLine, PROJECT_LABEL, SERVICE_LABEL } from './la
 import { recordedLabs } from './lab-record.mjs'
 import { COPY_GATE_SERVICE } from './stack-files.mjs'
 import { kovoBeside, readEngine } from './stack-owner.mjs'
+import { isQuestion } from './util.mjs'
 
 /**
  * @typedef {import('./lab-network.mjs').RunResult} RunResult
@@ -92,8 +93,8 @@ async function imageLab(docker, image) {
 }
 
 /**
- * Put right what a gate left that is gone or lost its journal. It throws nothing, so a stop of the stack never ends here; what it
- * could not do is said.
+ * Put right what a gate left that is gone or lost its journal. It throws only a question for the user, so a stop of the stack never ends
+ * here for another reason; what it could not do is said.
  * @param {Leftovers} stack @returns {Promise<boolean>} whether nothing of this Kovo's is left
  */
 export async function clearLeftovers({ home, docker, project, names, say }) {
@@ -111,7 +112,10 @@ export async function clearLeftovers({ home, docker, project, names, say }) {
     beside ??= readEngine(docker).then(state => kovoBeside(state, names))
     return (await beside) === null
   }
-  const removed = await removeCopyPieces(docker, isOurs).catch(error => ({ kind: /** @type {const} */ ('failed'), reason: error.message }))
+  const removed = await removeCopyPieces(docker, isOurs).catch(error => {
+    if (isQuestion(error)) throw error
+    return { kind: /** @type {const} */ ('failed'), reason: error.message }
+  })
   if (removed.kind === 'failed') say(`[kovo] Kovo could not remove what is left of private copies of your labs: ${removed.reason}`)
   return running.kind === 'done' && removed.kind === 'done'
 }

@@ -28,6 +28,7 @@ import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import { UNRECORDED_TURN0 } from '../src/server/observability/turn0-timeline.ts'
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
 import { tappedHop } from './helpers/route-hops.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
 
 const TARGET = 'http://app-a.test'
 const NOTES = 'src/notes/handlers.ts'
@@ -86,7 +87,12 @@ async function run(t: TestContext) {
     ...{ authenticatedPersonaSends: () => [], personaExchanges: () => [] },
     ...emptySurfaceHost(),
     surfaceTally: () => adapter.tally(),
-    ...{ spendUsd: () => 1, elapsedSec: () => 60, counter: () => {} },
+    ...{
+      spendUsd: () => 1,
+      mainPartMoney: () => moneyLeft(10, 1),
+      elapsedSec: () => 60,
+      counter: () => {},
+    },
   }
   const root = new RootOrchestrator({
     cfg: { budgetUsd: 10, deadlineMs: 600_000, concurrencyTopology: { explicitOverride: 2 } },

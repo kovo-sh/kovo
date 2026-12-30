@@ -2,9 +2,10 @@
 // this is how the agent opens a sign-up, invite or password-reset link. The Kovo server reads the catcher's own records
 // (`src/server/runtime/lab/lab-mail.ts`); the CLI only asks and prints.
 import { gitTopLevel } from './app-pick.mjs'
-import { labProjectName, readLabRecord } from './lab-boot.mjs'
+import { labProjectName } from './lab-engine.mjs'
+import { readLabRecord } from './lab-record.mjs'
 import { ANSI_ESCAPES } from './lab-network.mjs'
-import { labScopedEmit, resolveLabRepo } from './lab-repo.mjs'
+import { labCommandEmit, resolveLabRepo } from './lab-repo.mjs'
 import { resolveConnection, resolveHome, rpcCall } from './rpc.mjs'
 import { onboardingCommand } from './setup-envelope.mjs'
 import { remediation } from './setup-recovery.mjs'
@@ -32,7 +33,7 @@ export async function cmdLabMail(ctx, flags, overrides = {}) {
   return onboardingCommand(ctx, flags, 'lab mail', async plainEmit => {
     const home = resolveHome(ctx)
     const lab = await resolveLabRepo(ctx, home, flags, { gitTopLevel, ...overrides }, loadSetupState(home, ctx.now()))
-    const emit = labScopedEmit(plainEmit, lab)
+    const emit = labCommandEmit(plainEmit, lab, { command: 'mail', flags, positionals: [], folderFlag: '--repo' })
     const boot = [remediation('Boot the lab, then have the app send its email', 'kovo lab boot')]
     const record = readLabRecord(home, labProjectName(lab.repo))
     if (record === null) return emit('error', 'Kovo has booted no lab for this app, so there is no email to read.', {}, boot)

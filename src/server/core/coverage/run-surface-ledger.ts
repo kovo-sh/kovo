@@ -115,6 +115,7 @@ const answerSlot = (a: SurfaceAnswer): string =>
     a.status,
     a.locationTemplate,
     a.locationCarriesValue === true,
+    a.redirectTarget?.bounce ?? null,
     a.wireObservedServedIdParams,
     a.attestedOwners.toSorted(),
   ])
@@ -171,8 +172,11 @@ export class RunSurfaceLedger {
   }
 
   /** The operation a concrete request names, given every template recorded so far. */
-  identityOf(request: OperationSpelling): OperationIdentityResult {
-    return concreteIdentityOf(request, this.templates)
+  identityOf(
+    request: OperationSpelling,
+    formPairs: readonly string[] = [],
+  ): OperationIdentityResult {
+    return concreteIdentityOf(request, this.templates, formPairs)
   }
 
   /**
@@ -186,7 +190,7 @@ export class RunSurfaceLedger {
   recordDiscovery(discovery: SurfaceDiscovery): SurfaceRecordResult {
     const result = this.discoveredIdentityOf(discovery)
     if (result.kind === 'rejected') return this.reject(result.reason)
-    this.entryOf(result.identity).sources.add(discovery.source)
+    this.addSource(this.entryOf(result.identity), discovery.source)
     return { kind: 'recorded', key: result.identity.key }
   }
 
@@ -248,10 +252,14 @@ export class RunSurfaceLedger {
     return { kind: 'recorded', key: result.identity.key }
   }
 
-  recordExchange(exchange: SurfaceExchange): SurfaceExchangeResult {
+  /** `formPairs`: the declarable pairs of the request's form body (`declarableFormPairsOf`), read here and never kept. */
+  recordExchange(
+    exchange: SurfaceExchange,
+    formPairs: readonly string[] = [],
+  ): SurfaceExchangeResult {
     const { origin: _o, method: _m, path: _p, liveExemplar, ...sighting } = exchange
     if (sighting.exchangeId.trim() === '') return this.reject('unbound_exchange')
-    const result = this.identityOf(exchange)
+    const result = this.identityOf(exchange, formPairs)
     if (result.kind === 'rejected') return this.reject(result.reason)
     const entry = this.entryOf(result.identity)
     entry.liveExemplar ??= liveExemplar
@@ -266,11 +274,11 @@ export class RunSurfaceLedger {
   }
 
   /** One settled kernel round. A `confirmed` verdict naming a blank host receipt is a caller bug. */
-  recordProve(prove: SurfaceProve): SurfaceRecordResult {
+  recordProve(prove: SurfaceProve, formPairs: readonly string[] = []): SurfaceRecordResult {
     const { origin: _o, method: _m, path: _p, ...settled } = prove
     if (settled.verdict.kind === 'confirmed' && settled.verdict.receiptId.trim() === '')
       throw new Error('surface ledger: a confirmed prove carries a host receipt id')
-    const result = this.identityOf(prove)
+    const result = this.identityOf(prove, formPairs)
     if (result.kind === 'rejected') return this.reject(result.reason)
     const { proofs } = this.entryOf(result.identity)
     const row: SurfaceProof = { phase: 'live', ...settled, attempts: 1 }
@@ -348,7 +356,7 @@ export class RunSurfaceLedger {
       if (undeclaredSentCount > 0)
         this.paramEntryOf(identity.key).undeclaredSentCount += undeclaredSentCount
       for (const at of handlers) entry.handlers.add(at)
-      for (const s of sources) entry.sources.add(s)
+      for (const s of sources) this.addSource(entry, s)
       entry.spelledInSource ||= spelledInSource
       for (const a of answers) {
         const answer: SurfaceAnswer = { ...a, phase: restoredPhaseOf(a.phase) }
@@ -408,6 +416,23 @@ export class RunSurfaceLedger {
         return this.identityOf(discovery)
       default:
         return assertNever(discovery.source)
+    }
+  }
+
+  /** Only what an app's source or spec names is declared; a query some request sent is not. */
+  private addSource(entry: OperationEntry, source: SurfaceDiscovery['source']): void {
+    entry.sources.add(source)
+    const { origin, operation } = entry.identity
+    switch (source) {
+      case 'declared_spec':
+      case 'served_spec':
+      case 'source_attested':
+        return this.templates.get(origin)?.declare(operation)
+      case 'wire_index':
+      case 'auth_custody':
+        return
+      default:
+        return assertNever(source)
     }
   }
 

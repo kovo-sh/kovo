@@ -154,7 +154,7 @@ export interface ClosedStackMember {
 }
 
 /** A running container outside the stack whose network namespace is the host's, or one no listed container owns. */
-export interface UnplacedContainer extends Pick<ClosedStackMember, 'name' | 'labels'> {
+export interface UnplacedContainer extends Pick<ClosedStackMember, 'id' | 'name' | 'labels'> {
   readonly netns: 'host' | 'unknown'
 }
 
@@ -480,13 +480,13 @@ function unplacedAmong(
   placed: ReadonlySet<Container>,
 ): UnplacedContainer[] {
   return live.flatMap(container => {
-    const { name, doc } = container
+    const { id, name, doc } = container
     const owned = (at: Container): boolean => live.some(other => other !== at && joins(at, other))
     const { kind } = netnsOwnerOf(container, live)
     if (placed.has(container) || kind === 'own' || kind === 'joined') return []
     // Podman names a namespace by its path; the container it belongs to may still be known.
     if (kind === 'ns_path' && owned(container)) return []
-    return [{ name, labels: labelsOfDoc(doc), netns: kind === 'host' ? 'host' : 'unknown' }]
+    return [{ id, name, labels: labelsOfDoc(doc), netns: kind === 'host' ? 'host' : 'unknown' }]
   })
 }
 

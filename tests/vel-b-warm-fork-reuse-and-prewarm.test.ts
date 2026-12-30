@@ -18,6 +18,7 @@ import type {
 } from '../src/server/runtime/lab/lab-fork-pool-types.ts'
 import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
 import { FRESH_STATE, pooledLaunch, testForkSizing } from './helpers/fork-db-ports.ts'
+import { noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 
 const settle = (): Promise<void> => new Promise(resolve => setImmediate(resolve))
 const RUN = 'run-vel-b'
@@ -34,7 +35,10 @@ function pool(t: TestContext, forkBytes = GIB, hostBytes = 64 * GIB) {
     label: 'lab fork',
     now: () => 0,
     start: async () => ({ kind: 'ready' }),
-    exec: { run: argv => Promise.reject(new Error(`no engine to run ${argv.join(' ')}`)) },
+    exec: {
+      listSqliteFiles: noSqliteSearch,
+      run: argv => Promise.reject(new Error(`no engine to run ${argv.join(' ')}`)),
+    },
     survey: async () => ({ kind: 'forkable' }),
     keyOf: () => ({ id: 'template' }),
     gradeOf: () => 'independent_boot',

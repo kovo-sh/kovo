@@ -5,6 +5,7 @@
  * `403` / `404` is never buried behind the policy question.
  */
 import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
+import type { RejectReasonCode } from '../../core/ports/reject-reason-codes.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import { oracleFactId } from '../../kernel/fact-graph/oracle-fact-adapter.ts'
 import { buildOracleFactGraph } from '../../kernel/support/shared-authz-bedrock.ts'
@@ -12,7 +13,8 @@ import { toRbacExchange } from './prove-exchange-views.ts'
 import type { RolePremiseGapFacts } from './prove-reject-facts-types.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 
-export const MISSING_ROLE_PREMISE_CODE = 'missing_role_restriction_premise'
+/** The target did not serve the lower-role probe: no allow was observed, which says nothing about a role restriction. */
+export const RBAC_PROBE_NOT_SERVED_CODE = 'rbac_probe_not_served' satisfies RejectReasonCode
 
 /** Raw facts of the settled probe: `probe=<METHOD> <template> status=<n> typedDenial=<bool>`. */
 const probeFacts = (

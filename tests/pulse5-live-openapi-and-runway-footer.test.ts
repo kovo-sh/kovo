@@ -140,7 +140,7 @@ describe('live wire OpenAPI feedback', () => {
     )
   })
 
-  it('publishes every multiplexed sibling once, also where the ledger keys them as one operation', () => {
+  it('publishes every multiplexed sibling once, and the ledger keys each as its own operation', () => {
     const h = harness()
     const post = (name: string) => ({ post: { parameters: [{ name, in: 'query' }] } })
     const get = (name: string) => ({ get: { parameters: [{ name, in: 'query' }] } })
@@ -156,7 +156,8 @@ describe('live wire OpenAPI feedback', () => {
     h.fold([h.ex('/openapi.json', 200, spec)])
     h.fold([h.ex('/openapi.json', 200, spec)])
     assert.deepEqual(discoveredOps(h.ledger), [
-      'GET /reports',
+      'GET /reports?view=all',
+      'GET /reports?view=own',
       'POST /index.php?action=approve',
       'POST /index.php?action=export',
     ])

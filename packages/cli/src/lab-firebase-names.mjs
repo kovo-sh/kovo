@@ -1,4 +1,4 @@
-// The names of the lab's Firebase sign-in service (`lab-firebase.mjs`) that other parts of the lab need too. Imports nothing.
+// The names of the lab's Firebase services (`lab-firebase.mjs`) that other parts of the lab need too. Imports nothing.
 
 /** The service, and what a lab file may not call anything of its own. */
 export const FIREBASE_SERVICE = 'kovo-firebase'
@@ -6,3 +6,10 @@ export const FIREBASE_SERVICE = 'kovo-firebase'
 export const FIREBASE_VOLUME = 'kovo-firebase-data'
 /** Where every service of the lab file finds the lab's service account key. */
 export const SERVICE_ACCOUNT_PATH = '/etc/kovo-firebase/service-account.json'
+/** Kovo's Firestore server (`lab-firestore.mjs`), and Google's emulator behind it (`lab-firestore-emulator.mjs`). */
+export const FIRESTORE_SERVICE = 'kovo-firestore'
+export const FIRESTORE_EMULATOR_SERVICE = 'kovo-firestore-emulator'
+/** The volume with the emulator's file, one for all labs. */
+export const FIRESTORE_EMULATOR_VOLUME = 'kovo-firestore-emulator'
+/** On a volume that all labs of an engine share: it names no lab, and only this label tells an uninstall what it is. */
+export const SHARED_LABEL = 'dev.kovo.shared'

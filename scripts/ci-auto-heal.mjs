@@ -114,6 +114,7 @@ import { commitHealState, loadState, saveState, updateHealState, writeFileAtomic
 import { VERDICT_FLIP_RE } from './lib/ci-heal-land.mts'
 import { failingFilesOf, handFixedFiles, healHandoffFate, uncoveredJobs } from './lib/ci-heal-train-fate.mts'
 import { redact } from './lib/log-redact.mts'
+import { signalGroupOrThrow } from './lib/process-group-reaper.mts'
 
 export { LOCAL_CASE_TIMEOUT_MS, LOCAL_FILE_TIMEOUT_MS } from './lib/ci-heal-local-verify.mts'
 // Heal / R3-05 review briefs live in lib/ci-heal-prompt.mts (re-exported for existing importers).
@@ -138,7 +139,7 @@ export function defaultExec(cmd, args, opts = {}) {
   // group is reaped afterwards and `tsx` / `node --test` grandchildren never outlive the budget as orphans.
   const detached = opts.timeout !== undefined
   const r = spawnSync(cmd, args, { cwd: opts.cwd, encoding: 'utf8', maxBuffer, stdio, env: opts.env, timeout: opts.timeout, detached })
-  if (detached && r.pid) killProcessGroup(r.pid)
+  if (detached) signalGroupOrThrow(r.pid, 'SIGKILL')
   if (opts.reportStderr && r.stderr) process.stderr.write(redact(r.stderr))
   // A signal kill (incl. `timeout`) has status null: never report it as exit 0. A budget kill says so loudly.
   const timedOut = r.error?.code === 'ETIMEDOUT'
@@ -148,14 +149,6 @@ export function defaultExec(cmd, args, opts = {}) {
     : closeExit(r.status, r.signal, timedOut ? `${opts.timeout}ms` : '')
   const bufferExceeded = r.error?.code === 'ENOBUFS' // stdout was cut at maxBuffer
   return { code: r.status ?? 1, stdout: r.stdout ?? '', stderr, timedOut, childExit, bufferExceeded }
-}
-
-function killProcessGroup(pid) {
-  try {
-    process.kill(-pid, 'SIGKILL')
-  } catch (err) {
-    if (err?.code !== 'ESRCH') throw err
-  }
 }
 
 export function verifyTimedOutFilesLocally(input) {

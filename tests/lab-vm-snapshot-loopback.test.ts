@@ -59,6 +59,7 @@ import {
   provisionedCloningHost,
   published,
 } from './helpers/vm-host-artifacts.ts'
+import { listDockerSqliteFiles } from '../src/server/lab-proxy.ts'
 
 const RUN_ID = 'run-vm-loopback'
 const DB_IMAGE = 'postgres:16-alpine'
@@ -395,6 +396,7 @@ for (const [where, dbFile] of [
         runEngineArgv(argv, signal, role ?? 'lab', process.env)
       const run: DbPlantExecutor = {
         run: (argv, signal) => engine([...argv], signal),
+        listSqliteFiles: listDockerSqliteFiles,
         readSession: { kind: 'startup_one_shot' },
       }
       const stateDir = join(dir, 'state')

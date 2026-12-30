@@ -15,7 +15,7 @@ import {
   type ExploreRoundCustody,
 } from '../../verify/coding-prove/prove-fork-universe.ts'
 import { markupTraceOf, type SinkLanding } from '../../verify/coding-prove/prove-markup-trace.ts'
-import type { V9Option7ExecutionSeam } from '../index.ts'
+import type { HostPassiveIntrospectBinding, V9Option7ExecutionSeam } from '../index.ts'
 import type { Phase0ServedDocument } from './phase0-served-spec-rows.ts'
 
 declare module '../index.ts' {
@@ -43,10 +43,15 @@ export interface SwarmHostFacts {
   readonly exploreCustody: ExploreRoundCustody['custody']
   /** Every page a marker of an accepted write showed up on so far (`markupTraceOf` the run's fact log; append-only). */
   sinkLandings(): readonly SinkLanding[]
+  /** The host's introspection send to a path that answered as GraphQL. */
+  readonly hostPassiveIntrospect: HostPassiveIntrospectBinding
 }
 
 /** The seam members the host facts read. */
-type HostFactsSeam = Pick<V9Option7ExecutionSeam, 'transcript' | 'v9ForkUniverse' | 'v9LabCopy'> & {
+type HostFactsSeam = Pick<
+  V9Option7ExecutionSeam,
+  'transcript' | 'v9ForkUniverse' | 'v9LabCopy' | 'hostPassiveIntrospect'
+> & {
   readonly swarmRuntime?: Pick<
     NonNullable<V9Option7ExecutionSeam['swarmRuntime']>,
     'personas' | 'phase0SpecDocuments' | 'labDataStores' | 'factLog'
@@ -96,5 +101,6 @@ export function seamHostFactsOf(seam: HostFactsSeam, target: string): SwarmHostF
     labDataStores: seam.swarmRuntime?.labDataStores ?? [],
     exploreCustody: seamExploreCustodyOf(seam.v9ForkUniverse, target),
     sinkLandings: () => (factLog === null ? [] : markupTraceOf(factLog).landings(vaultSecrets())),
+    hostPassiveIntrospect: seam.hostPassiveIntrospect,
   }
 }

@@ -147,7 +147,7 @@ async function settleUniversal(candidates: readonly Candidate[]) {
       oracle: c.oracle,
       settle: async () => {
         const result = await c.settleOnce()
-        settled.push({ result, plan: c.plan, tactics: tables[i]! })
+        settled.push({ candidateKey: c.oracle, result, plan: c.plan, tactics: tables[i]! })
         return result
       },
     }))
@@ -332,6 +332,7 @@ describe('(1) universal round: NeedFreshRebracket via the live broker', () => {
 describe('(2) only a 0-confirmation pass discharges a broker', () => {
   const refuse = () => async () => assert.fail('a settled or ambiguous pass never sends a hop')
   const open: SettledCandidate = {
+    candidateKey: 'cross_tenant_write',
     // SYNTHETIC: a candidate whose own reject still names a dischargeable goal.
     result: {
       confirmed: false,

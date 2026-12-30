@@ -21,8 +21,10 @@ import type {
   CloseStackInput,
   ClosedStack,
 } from '../src/server/runtime/lab/lab-fork-stack-closure.ts'
+import { bridgePeersOf } from '../src/server/runtime/lab/lab-fork-pg-bridge.ts'
+import { labHelperRunLabels } from '../src/server/runtime/lab/lab-proxy-spec.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 import { idOf } from './helpers/pg-fork-server-engine.ts'
 
 const RUN_ID = 'run-closure'
@@ -90,7 +92,7 @@ async function close(
   }
   const name = specs[0]?.name ?? ''
   return closeStack(
-    { run, readSession: HERMETIC_READS },
+    { run, listSqliteFiles: noSqliteSearch, readSession: HERMETIC_READS },
     {
       ...{ runId: RUN_ID, primary: { name, id: idOf(name) }, serverIds: new Set<string>() },
       ...{ externalBridgePeerIds: new Set<string>(), hostOwnedMounts: [] },
@@ -245,6 +247,39 @@ test('a running writer no fork may pause refuses the stack; one that only reads 
   await refused('fork_mounts_unattested', /SQL server worker/, [WEB, WORKER], { serverIds })
   const onHost = { ...WORKER, mode: 'host' }
   await refused('fork_peers_unattested', /namespace host/, [WEB, onHost])
+})
+
+test('a SQLite helper of this run is its infrastructure; an unlabelled one or one of another run is not', async () => {
+  const labelsOf = (run: string) =>
+    Object.fromEntries(
+      labHelperRunLabels(run, 'sqlite-helper')
+        .filter(arg => arg !== '--label')
+        .map(label => label.split('=')),
+    )
+  const helper = (labels: Spec['labels'] = {}, RW = false): Spec => ({
+    ...{ name: 'helper', mode: 'none', nets: { none: [] }, labels },
+    mounts: [vol('uploads', '/var/uploads', RW)],
+  })
+  const boundaryOf = (stack: ClosedStack) => stack.boundary.map(({ kind, role }) => [kind, role])
+
+  const own = await closed([WEB, helper(labelsOf(RUN_ID))])
+  assert.deepEqual(namesOf(own), ['web'])
+  assert.deepEqual(boundaryOf(own), [['run_infrastructure', 'sqlite-helper']])
+  assert.deepEqual(bridgePeersOf(own, []), { peers: [], refused: [] })
+
+  // A sibling of the target: `S_0` has to hold a copy of it, or the fork is refused.
+  const unlabelled = await closed([WEB, helper()])
+  assert.deepEqual(namesOf(unlabelled), ['helper', 'web'])
+  assert.deepEqual(unlabelled.boundary, [])
+
+  const other = await closed([WEB, helper(labelsOf('run-other'))])
+  assert.deepEqual(boundaryOf(other), [['other_kovo_run', 'sqlite-helper']])
+  // The labels excuse no writer, whichever run it is of.
+  for (const run of [RUN_ID, 'run-other'])
+    await refused('fork_mounts_unattested', /helper.*writes volume:uploads/, [
+      WEB,
+      helper(labelsOf(run), true),
+    ])
 })
 
 test('a writable host path two containers share refuses, nested paths too; the host-minted sentinel does not count', async () => {

@@ -25,6 +25,7 @@ import {
   RUN_WORKER_CONCURRENCY_HARD_CEILINGS,
 } from '../src/server/run-safety-budgets.ts'
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
 
 const TABLES = { RUN_WORKER_CONCURRENCY_DEFAULTS, RUN_WORKER_CONCURRENCY_HARD_CEILINGS }
 const NOW = 1_000_000
@@ -66,6 +67,7 @@ function harness(budgetUsd: number, windowSec: number, topology?: KovoConcurrenc
     personaExchanges: () => [],
     ...emptySurfaceHost(),
     spendUsd: () => clock.spend,
+    mainPartMoney: () => moneyLeft(budgetUsd, clock.spend),
     elapsedSec: () => clock.sec,
     counter: name => void counters.push(name),
   }

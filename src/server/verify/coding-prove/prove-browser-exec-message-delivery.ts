@@ -266,6 +266,7 @@ function navigationOf(
     bindingInstalled: facts.bindingInstalled,
     bindingInvoked: facts.invokingCalls > 0,
     carriesNonce,
+    committedUrls: [load.wire.url],
     witnesses: facts.callbacks.map(c => ({
       context: c.channel,
       nonce,

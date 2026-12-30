@@ -28,6 +28,7 @@
     "src/server/core/http/method-semantics.ts",
     "src/server/core/http/next-flight.ts",
     "src/server/core/http/rfc-transport-headers.ts",
+    "src/server/core/http/sink-nonce-plane.ts",
     "src/server/core/http/sse-parser.ts",
     "src/server/core/http/stream-horizon.ts",
     "src/server/core/http/wire-failure-token.ts",
@@ -431,6 +432,7 @@
     "src/server/kernel/support/schemeful-site.ts",
     "src/server/kernel/support/scoped-capability-lattice.ts",
     "src/server/kernel/support/secondary-fk-leaf.ts",
+    "src/server/kernel/support/served-body-reading.ts",
     "src/server/kernel/support/session-boundary.ts",
     "src/server/kernel/support/session-custody.ts",
     "src/server/kernel/support/settled-order-ceiling.ts",
@@ -1306,6 +1308,17 @@
         "src/server/proof-receipt.ts::verifyReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
+    },
+    {
+      "file": "src/server/core/http/sink-nonce-plane.ts",
+      "reasons": [
+        "call_graph_reachable",
+        "confirmation_entrypoint"
+      ],
+      "matchedExports": [
+        "sinkNoncePlaneMayCarry"
+      ],
+      "reachableFrom": []
     },
     {
       "file": "src/server/core/http/sse-parser.ts",
@@ -6504,6 +6517,21 @@
       ],
       "matchedExports": [],
       "reachableFrom": []
+    },
+    {
+      "file": "src/server/kernel/support/served-body-reading.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/oracle-invariants.ts::assessAuthorizationImpact",
+        "src/server/oracle-invariants.ts::assessImpactEvidence",
+        "src/server/oracle-invariants.ts::assessPublicness",
+        "src/server/oracle-invariants.ts::assessReadDisclosure",
+        "src/server/proof-receipt.ts::verifyReceipt",
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
+      ]
     },
     {
       "file": "src/server/kernel/support/session-boundary.ts",

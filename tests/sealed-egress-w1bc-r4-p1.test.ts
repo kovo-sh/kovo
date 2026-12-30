@@ -372,6 +372,40 @@ describe('a form login in a page that writes in the background', () => {
     void t
   })
 
+  test("a renewal the lab's Firebase refuses cost the sign-in nothing once what Kovo typed left after it", async t => {
+    const app = 'http://127.0.0.1:9'
+    const host = 'securetoken.googleapis.com'
+    const routes = { ...VENDOR, hosts: [{ host, vendor: 'firebase', label: 'Firebase' }] }
+    const url = `https://${host}/v1/token`
+    const neededAfter = async (...steps: readonly ('typed' | 'renewal')[]) => {
+      const { writes, blocks, ask, route } = await guardedSignIn(t, app, routes)
+      blocks.attach({
+        on: (_event: string, listener: (request: unknown) => void) =>
+          listener({ url: () => url, resourceType: () => 'fetch' }),
+      } as unknown as AuthBrowserPage)
+      const renews = async () =>
+        assert.deepEqual(
+          await route({
+            ...{ url: () => url, method: () => 'POST', headers: () => ({ origin: app }) },
+            postDataBuffer: () => Buffer.from('grant_type=refresh_token&refresh_token=stale'),
+          }),
+          ['abort:blockedbyclient'],
+        )
+      await writes.withSubmit(SIGN_IN, 5, async () => {
+        for (const step of steps)
+          if (step === 'renewal') await renews()
+          else await ask({ url: `${app}/login`, body: '{"password":"p-1"}' })
+      })
+      const [refused, ...more] = blocks.blockedRequests([])
+      assert.deepEqual([refused?.url, more.length], [url, 0])
+      return refused?.needed
+    }
+    assert.equal(await neededAfter('renewal', 'typed'), false)
+    assert.equal(await neededAfter('typed', 'renewal'), true)
+    assert.equal(await neededAfter('renewal', 'typed', 'renewal'), true)
+    assert.equal(await neededAfter('renewal'), true)
+  })
+
   test('a faked vendor page nobody could reach still leaves the app its hand-off', async t => {
     const app = 'http://127.0.0.1:9'
     const { writes, ask, answer, route } = await guardedSignIn(t, app, VENDOR)

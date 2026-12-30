@@ -56,6 +56,7 @@ import { atomOmissionRefusal, withheldAtomsOf, withoutOmittedQuery } from './bro
 import { wireCredentialAtomsOf } from './wire-auth-atoms.ts'
 import { redeemedHeaderNamesOf } from './broker-redeemed-admission.ts'
 import { headerCI } from '../../core/http/header-read.ts'
+import { sessionScopeOf } from '../../core/auth/principal-binding.ts'
 import type { WireCsrfBinding } from '../../core/ports/kernel-host-ports.ts'
 import type { HostArmIdentity } from '../../core/ports/arm-identity-port.ts'
 import { mintRedirectHopArmIdentity } from './broker-arm-identity.ts'
@@ -116,6 +117,7 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
     const req = withoutOmittedQuery(asked)
     const fresh: Partial<H1HopState> = {
       ...this.newExchangeHopState(grant),
+      discardResponseCookies: req.discardResponseCookies === true,
       askedPathAndQuery: asked.pathAndQuery,
       livenessAblatedAtomHmac: null,
       isCrossOriginHop: false,
@@ -428,7 +430,7 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
   /**
    * After a `401` in a part of the app the page never used: ask the app by harmless reads which credentials it takes there
    * (`learnPlace`). True when the request was sent with others than those, so it goes out once more; otherwise the refusal is
-   * the answer. A fork, a race and a request with a credential or cookies of its own are never asked for.
+   * the answer. A fork, a race, a frozen jar and a request with a credential or cookies of its own are never asked for.
    */
   private async askCredentialPlace(
     s: H1HopState,
@@ -440,7 +442,13 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
     const persona = grant.personas?.get(personaHandle ?? '')
     const asks = sent !== null && mayAskAfter(sent) && options.credentialPlace === undefined
     if (!asks || s.response.status !== 401 || !persona || !personaHeaders) return false
-    if (options.raceBurst || req.forkDial || req.pinnedJarSnapshot || req.hostCookieSlotSwap)
+    if (
+      options.raceBurst ||
+      req.forkDial ||
+      req.pinnedJarSnapshot ||
+      req.hostCookieSlotSwap ||
+      sessionScopeOf(req.session)?.kind === 'frozen_jar'
+    )
       return false
     if (req.allowSessionDestructive || s.wireCredentialProvenance.callerAuthHeaderNames.length > 0)
       return false
