@@ -1,6 +1,6 @@
 // Resumable onboarding. The state file contains progress only: a key that waits for the Kovo server has its own (`pendingKeyFile`).
 import { rmSync } from 'node:fs'
-import { AGENT_EXIT_CODES } from './agent-envelope.mjs'
+import { agentExitCode } from './agent-envelope.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { buildHostsNote } from './lab-build-hosts.mjs'
 import { databaseNote } from './lab-database.mjs'
@@ -49,6 +49,7 @@ import { recordSignInFailure, settleSkippedSignIn } from './signin-failure.mjs'
 import {
   chatIsBack,
   handleRestart,
+  leaveAnswer,
   notifyStopped,
   setupSurface,
   WINDOW_MARGIN,
@@ -111,7 +112,7 @@ import { explicitApp, setupDeps } from './setup-deps.mjs'
 /** The guide gives an agent this sentence for the user (docs/llms-install/guide.md); whoever runs setup without one reads it here. */
 const ADMIN_PROMPT = 'Windows may ask for admin permission once, to turn on WSL. Please click Yes within about 2 minutes; the ' +
   'dialog closes by itself after that.'
-/** @typedef {keyof typeof AGENT_EXIT_CODES} Status */
+/** @typedef {import('./agent-envelope.mjs').AgentStatus} Status */
 
 export { onboardingCommand } from './setup-envelope.mjs'
 export { cmdUninstall } from './setup-uninstall.mjs'
@@ -157,7 +158,10 @@ export async function cmdSetup(ctx, flags, overrides = {}) {
     })
     /** @type {{ code: string, message: string }[]} */
     let others = []
-    const say = (status, message, data = {}, fixes = [], warnings = []) => plainEmit(status, message, data, fixes, [...warnings, ...others])
+    const say = (status, message, data = {}, fixes = [], warnings = []) => {
+      if (windowed) leaveAnswer(home, status)
+      return plainEmit(status, message, data, fixes, [...warnings, ...others])
+    }
     const emit = chosenAppEmit(withInstallBehind(say, ctx), ctx, deps, home)
     const interactive = surface.kind === 'terminal'
     const named = explicitApp(flags)
@@ -236,7 +240,7 @@ export async function cmdSetup(ctx, flags, overrides = {}) {
     }
     const recordEmit = (status, message, data = {}, fixes = [], ...rest) => {
       stop = { status, message, data }
-      if (goesOn(data)) return AGENT_EXIT_CODES[status]
+      if (goesOn(data)) return agentExitCode('setup', status)
       const say = withNews
       withNews = emit
       signIn = alone() && asksToSignIn(home, stop)

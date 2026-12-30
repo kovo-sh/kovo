@@ -12,8 +12,9 @@ once: they do not change while this Kovo is installed.
 - Kovo owns setup progress, not you. It saves progress in `~/.kovo/setup-state.json`. Never edit that file.
 - Pass `--json`. Each command prints exactly one `kovo.agent/v1` JSON envelope on stdout. Never parse stderr. Only
   `kovo guide` is for reading: leave `--json` out there.
-- Branch on the envelope `status` (or the exit code; they always agree). `data.message` carries the situational steps
-  (the envelope has no top-level `message`).
+- Branch on the envelope `status`. An exit code other than 0 means that something failed. `needs_human` and
+  `lab_file_needed` are the normal next step and end with 0: repair nothing then. Only `kovo scan` ends with 3 on
+  `needs_human`, so that a build stops. `data.message` carries the situational steps (the envelope has no top-level `message`).
 - When `remediation[].command` is set, it is an exact `kovo …` command. Run it as written (one that updates Kovo
   is an installer or npm line instead), except a line Kovo says the user runs in their own terminal (a hidden key or secret prompt): relay this in full, never run it yourself.
   For a line with `sudo`, `doas`, `su` or `pkexec`, only `adminLine` in `data` says who runs it (step 2, "One-time sandbox script").
@@ -56,12 +57,12 @@ status is `ok` and `data.complete` is `true`. `data.message` says why setup stop
 | Exit | `status`          | What to do                                                                                |
 | ---- | ----------------- | ----------------------------------------------------------------------------------------- |
 | `0`  | `ok`              | `data.complete` is `true`: setup is done, go to step 5. Otherwise: still working (below). |
-| `3`  | `needs_human`     | Tell the user the one action in plain words. Re-run `kovo setup --json` (below).          |
+| `0`  | `needs_human`     | Tell the user the one action in plain words. Re-run `kovo setup --json` (below).          |
+| `0`  | `lab_file_needed` | The lab file is not written yet. Write it (step 4), then boot the lab.                    |
 | `4`  | `env_missing`     | Run `remediation[].command`. An entry without one comes first: the user does it. Re-run.  |
 |      |                   | An installer line there means that Kovo's Node.js is gone: run it, then the same command. |
 | `5`  | `lab_boot_failed` | Fix the lab file (step 4). Re-run `kovo lab boot --json`, then `kovo setup --json`.       |
-| `10` | `lab_file_needed` | Not a failure: the lab file is not written yet. Write it (step 4), then boot the lab.     |
-| `11` | `rate_limited`    | Not a failure: the app is throttling sign-ins (step 5). Wait, then test again.            |
+| `11` | `rate_limited`    | The app is throttling sign-ins (step 5): not tested yet. Wait, then test again.           |
 | `8`  | `usage`           | You typed the command wrong. Fix it and re-run.                                           |
 | `1`  | `error`           | Show the user `data.message` and `remediation`. Re-run once. If it fails again, stop.     |
 

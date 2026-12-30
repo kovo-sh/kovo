@@ -2,7 +2,7 @@
 // Never runs an in-process scanner: every step is a server function call on the running server.
 import { randomUUID } from 'node:crypto'
 import { mkdirSync, writeFileSync } from 'node:fs'
-import { AGENT_EXIT_CODES } from './agent-envelope.mjs'
+import { agentExitCode } from './agent-envelope.mjs'
 import { dirname, isAbsolute, resolve } from 'node:path'
 import { SEVERITY_RANK, findingProjection, isListedFinding, isReportableFinding, redactText } from './fix-prompt.mjs'
 import { LEVEL_NAMES, LIVE_VERIFIED } from './finding-levels.mjs'
@@ -453,7 +453,7 @@ function needsConfirmation(ctx, emit, target, limits) {
   }
   ctx.err(message)
   for (const fix of remediation) ctx.err(fix.command ? `  ${fix.text} ${fix.command}` : `  ${fix.text}`)
-  return AGENT_EXIT_CODES.needs_human
+  return agentExitCode('scan', 'needs_human')
 }
 
 /** Scan status by gate exit code: 0 clean, 2 reportable findings >= --fail-on, 1 incomplete run. */
@@ -718,7 +718,7 @@ function runHeld(ctx, emit, runId, data, hold, extra) {
   }
   ctx.err(question)
   for (const fix of next) ctx.err(`  ${fix.text}: ${fix.command}`)
-  return AGENT_EXIT_CODES.needs_human
+  return agentExitCode('scan', 'needs_human')
 }
 
 /**

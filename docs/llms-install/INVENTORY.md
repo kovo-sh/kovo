@@ -28,7 +28,7 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - GR-01 [core] The user cannot see Kovo's output: write every link or command they act on in your own reply. «**The user cannot see Kovo's output.**» «write it out in full in your own reply»
 - GR-02 [core] Kovo owns progress; never edit the state file. «It saves progress in `~/.kovo/setup-state.json`. Never edit that file.»
 - GR-03 [core] One JSON envelope on stdout; never parse stderr. «Each command prints exactly one `kovo.agent/v1` JSON envelope on stdout. Never parse stderr.»
-- GR-04 [core] Branch on `status` or the exit code. «Branch on the envelope `status` (or the exit code; they always agree).»
+- GR-04 [core] Branch on `status`; an exit code other than 0 is a failure. «Branch on the envelope `status`. An exit code other than 0 means that something failed.» «are the normal next step and end with 0: repair nothing then» «Only `kovo scan` ends with 3 on `needs_human`»
 - GR-05 [core] A `remediation[].command` is exact: run it as written. «it is an exact `kovo …` command. Run it as written»
 - GR-06 [core] A line the user runs in their own terminal: relay it, never run it. «relay this in full, never run it yourself»
 - GR-07 [core] Never put secrets on argv; never ask the user to paste a key into the chat. «Never put secrets on argv, and never ask the user to paste a key»
@@ -83,11 +83,11 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - S2-05 [ref:troubleshooting] `--full` adds every step's record. «`kovo setup --json --full`»
 - S2-06 [core] `--resume` is the same as plain setup. «A `kovo setup --json --resume` command is the same as `kovo setup --json`»
 - S2-07 [core] Exit 0 `ok`: done or still working. «`data.complete` is `true`: setup is done, go to step 5.»
-- S2-08 [core] Exit 3 `needs_human`. «Tell the user the one action in plain words.»
+- S2-08 [core] Exit 0 `needs_human`: the normal next step is the user's. «Tell the user the one action in plain words.»
 - S2-09 [core] Exit 4 `env_missing`. «`env_missing` | Run `remediation[].command`.»
 - S2-10 [core] Exit 5 `lab_boot_failed`. «`lab_boot_failed` | Fix the lab file (step 4).»
-- S2-45 [core] Exit 10 `lab_file_needed`: the normal next step after the app is chosen. «Not a failure: the lab file is not written yet.»
-- S2-47 [core] Exit 11 `rate_limited`: the app throttles sign-ins; wait, then test again. «Not a failure: the app is throttling sign-ins» «`rate_limited` is not an `error`»
+- S2-45 [core] Exit 0 `lab_file_needed`: the normal next step after the app is chosen. «The lab file is not written yet. Write it (step 4)»
+- S2-47 [core] Exit 11 `rate_limited`: the app throttles sign-ins; wait, then test again. «The app is throttling sign-ins (step 5): not tested yet.» «`rate_limited` is not an `error`»
 - S2-46 [core] Say what the sandbox script changes. «Relay the numbered list of changes in `data.message`»
 - S2-11 [core] Exit 8 `usage`. «You typed the command wrong.»
 - S2-12 [core] Exit 1 `error`: show, retry once, then stop. «Re-run once. If it fails again, stop.»

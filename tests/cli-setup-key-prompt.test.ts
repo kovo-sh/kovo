@@ -86,7 +86,7 @@ test('setup --key-prompt without a TTY returns needs_human telling the user to r
   const result = await cli(['setup', '--json', '--key-prompt'], {
     setup: { promptKey: async () => ({ kind: 'no_tty' }) },
   })
-  assert.equal(result.code, 3)
+  assert.equal(result.code, 0)
   assert.equal(result.envelope?.status, 'needs_human')
   assert.match(
     result.data.message,
@@ -111,7 +111,7 @@ test('setup --key-prompt with an invalid key stops before any setup step', async
   const result = await cli(['setup', '--json', '--key-prompt'], {
     setup: { promptKey: async () => ({ kind: 'invalid' }) },
   })
-  assert.equal(result.code, 3)
+  assert.deepEqual([result.envelope?.status, result.code], ['needs_human', 0])
   assert.match(result.data.message, /not an OpenRouter key/)
   assert.deepEqual(calls, [])
 })

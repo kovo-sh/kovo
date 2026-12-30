@@ -1,10 +1,13 @@
 // The "Kovo setup" window (packages/cli/assets/windows/resume.ps1) stays calm when setup stopped in a normal state,
-// and turns red only for a real failure. PowerShell is not available here, so the script text is read.
+// and turns red only for a real failure. PowerShell is not available here, so the script text is read;
+// what setup leaves for it comes from the real setup over fakes.
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
-import { AGENT_EXIT_CODES } from '../packages/cli/src/agent-envelope.mjs'
+import { AGENT_EXIT_CODES, agentExitCode } from '../packages/cli/src/agent-envelope.mjs'
+import { acquireSetupLock } from '../packages/cli/src/setup-lock.mjs'
+import { parkedWindows } from './helpers/cli-setup-harness.ts'
 
 const ROOT = join(import.meta.dirname, '..')
 const script = readFileSync(
@@ -22,22 +25,41 @@ function between(start, end) {
   return rest.slice(0, stop)
 }
 
-const mapping = between('function Get-SetupEnding($ExitCode, [bool]$Finished) {\n', '\n}\n')
-const byCode = new Map(
-  [...mapping.matchAll(/^ {4}(\d+|default) \{ return '(\w+)' \}$/gm)].map(m => [m[1], m[2]]),
+const mapping = between(
+  'function Get-SetupEnding($ExitCode, [string]$Status, [bool]$Finished) {\n',
+  '\n}\n',
 )
-const ending = code => byCode.get(String(code)) ?? byCode.get('default')
+const byStatus = new Map(
+  [...mapping.matchAll(/^ {4}(?:'(\w+)'|default) \{ return '(\w+)' \}$/gm)].map(m => [
+    m[1] ?? 'default',
+    m[2],
+  ]),
+)
+/** `Get-SetupEnding` for a run that did not record `ready`. */
+function ending(status, code) {
+  if (code !== 0) return 'failed'
+  return status === 'ok' ? 'agent' : (byStatus.get(status) ?? byStatus.get('default'))
+}
 
-test('every CLI exit code has the intended ending in the setup window', () => {
+test('every status of setup has the intended ending in the setup window', () => {
+  assert.ok(
+    mapping.startsWith("  if ($null -eq $ExitCode -or $ExitCode -ne 0) { return 'failed' }\n"),
+  )
   assert.match(
     mapping,
-    /^ {4}0 \{ if \(\$Finished\) \{ return 'ready' \} else \{ return 'agent' \} \}$/m,
+    /^ {4}'ok' \{ if \(\$Finished\) \{ return 'ready' \} else \{ return 'agent' \} \}$/m,
   )
-  const { ok, ...others } = AGENT_EXIT_CODES
-  assert.equal(ok, 0)
   assert.deepEqual(
-    Object.fromEntries(Object.entries(others).map(([status, code]) => [status, ending(code)])),
+    [...byStatus.keys()],
+    ['needs_human', 'lab_file_needed', 'default'],
+    'one line for each status that is no failure',
+  )
+  assert.deepEqual(
+    Object.fromEntries(
+      Object.keys(AGENT_EXIT_CODES).map(s => [s, ending(s, agentExitCode('setup', s))]),
+    ),
     {
+      ok: 'agent',
       error: 'failed',
       findings_or_reproduced: 'failed',
       needs_human: 'person',
@@ -48,25 +70,51 @@ test('every CLI exit code has the intended ending in the setup window', () => {
       usage: 'failed',
       interrupted: 'failed',
       lab_file_needed: 'agent',
-      rate_limited: 'agent',
+      rate_limited: 'failed',
     },
   )
-  assert.equal(ending(255), 'failed', 'an unknown code is a failure')
-  assert.match(mapping, /^ {2}if \(\$null -eq \$ExitCode\) \{ return 'failed' \}$/m)
+  assert.equal(ending('', 0), 'failed', 'setup that left no answer is a failure')
 })
 
-test('the calm codes are exactly the ones the install guide calls "Not a failure"', () => {
-  const documented = [...guide.matchAll(/^\| `(\d+)` +\| `\w+` +\| Not a failure:/gm)].map(m =>
-    Number(m[1]),
-  )
-  const calm = Object.values(AGENT_EXIT_CODES).filter(
-    code => code !== 0 && ending(code) === 'agent',
-  )
-  assert.deepEqual(
-    documented.sort((a, b) => a - b),
-    calm.sort((a, b) => a - b),
-  )
+test('the window reads the status setup left in this run, never one of an earlier run', () => {
+  const name = "Join-Path $kovoHome 'run\\setup-answer.json'"
+  assert.ok(script.includes(`$answerFile = ${name}\n`))
+  const removed = script.indexOf('Remove-Item -LiteralPath $wayBackFile, $answerFile -Force')
+  const ran = script.indexOf('& $Node $Cli setup --resume')
+  const read = script.indexOf('Get-SetupEnding $code (Read-SetupStatus)')
+  assert.ok(removed > 0 && removed < ran && ran < read, `${removed} ${ran} ${read}`)
 })
+
+for (const labBreaks of [false, true])
+  test(`setup leaves the window the status of its last answer; the lab ${labBreaks ? 'breaks' : 'boots'}`, async t => {
+    const h = parkedWindows(t)
+    const answerFile = join(h.home, 'run', 'setup-answer.json')
+    await h.cli(['setup', '--json', '--skip-model-key', '--app-current'])
+    assert.ok(!existsSync(answerFile), 'an agent reads the envelope')
+    /** What the window shows after a run of setup in it. */
+    const shown = async (setup = {}) => {
+      rmSync(answerFile, { force: true })
+      const { code } = await h.cli(['setup', '--resume'], {
+        env: { KOVO_SETUP_WINDOW: '1' },
+        setup,
+      })
+      const { status } = JSON.parse(readFileSync(answerFile, 'utf8'))
+      return [status, code, ending(status, code)]
+    }
+    assert.deepEqual(await shown(), ['needs_human', 0, 'person'], 'Windows has not restarted yet')
+    h.state.rebooted = true
+    const missing = { kind: 'lab_file_missing', path: '.kovo/lab.compose.yml', said: '' }
+    assert.deepEqual(await shown({ labBoot: async () => missing }), ['lab_file_needed', 0, 'agent'])
+    const lock = acquireSetupLock(h.home, Date.now(), process.ppid)
+    assert.equal(lock.kind, 'acquired')
+    assert.deepEqual(await shown(), ['needs_human', 0, 'person'], 'another setup is running')
+    lock.release()
+    if (labBreaks) {
+      const broken = { kind: 'error', reason: 'The lab broke.', fixes: [] }
+      const failed = ['lab_boot_failed', 5, 'failed']
+      assert.deepEqual(await shown({ labBoot: async () => broken }), failed)
+    } else assert.deepEqual((await shown()).slice(0, 2), ['ok', 0])
+  })
 
 test('a normal stop sends the user back to the agent in a neutral colour, without an exit code', () => {
   const calm = between("if ($ending -eq 'agent') {\n", '\n} else {\n')
@@ -91,7 +139,7 @@ test('only a failure is red and names the exit code; a step for the user is yell
 test('the window says ready only when this run recorded `ready`', () => {
   assert.ok(
     script.includes(
-      "$ending = Get-SetupEnding $code ($readyAt -ne '' -and $readyAt -ne $readyAtStart)",
+      "$ending = Get-SetupEnding $code (Read-SetupStatus) ($readyAt -ne '' -and $readyAt -ne $readyAtStart)",
     ),
   )
   assert.match(

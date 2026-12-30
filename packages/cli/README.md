@@ -58,11 +58,13 @@ kovo up --no-wait && kovo status
 kovo scan --origin https://staging.example.com --fail-on high --sarif kovo.sarif
 ```
 
-Exit codes:
+Exit codes of `kovo scan`:
 
 - `0`: the run completed with no verified findings at or above `--fail-on` (default `high`).
 - `2`: the run has verified findings at or above `--fail-on`.
 - `1`: an error, timeout, auth failure, or incomplete run.
+- `3`: the scan waits for a person: a live app nobody confirmed yet, an approval, a spent budget, or a pause.
+- `8`: invalid arguments.
 
 Findings that Kovo saw on the running app and judged, but did not prove, never change the exit code. They are in the report and
 in `data.liveVerified` of `--json`.

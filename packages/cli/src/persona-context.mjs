@@ -1,6 +1,6 @@
 // What every `kovo persona` command starts from: its usage errors and human output, the server connection, the project it
 // acts on (and that project's lab), and the persona it names.
-import { AGENT_EXIT_CODES } from './agent-envelope.mjs'
+import { agentExitCode } from './agent-envelope.mjs'
 import { readLabRecord } from './lab-boot.mjs'
 import { personaViews, resolvePersonaRefs } from './persona-scan.mjs'
 import { resolveProject } from './project-resolve.mjs'
@@ -23,7 +23,7 @@ export function textEmit(ctx) {
     const print = status === 'ok' ? ctx.out : ctx.err
     print(message)
     for (const fix of fixes) print(fix.command ? `  ${fix.text}: ${fix.command}` : `  ${fix.text}`)
-    return AGENT_EXIT_CODES[status]
+    return agentExitCode('persona', status)
   }
 }
 

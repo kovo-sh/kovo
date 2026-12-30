@@ -268,7 +268,7 @@ test('a key that OpenRouter refuses while another setup runs is reported and not
   const lock = otherSetup(h)
   const out = await h.type(KEY, { prepareOpenRouter: async () => REFUSED })
   lock.release()
-  assert.equal(out.code, 3)
+  assert.equal(out.code, 0)
   assert.match(out.stderr, /^OpenRouter did not accept that key\. Run this line again/)
   assert.ok(!kept(h))
 })
