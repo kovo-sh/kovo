@@ -70,7 +70,7 @@ function exchange(o: {
     rawRequestUrl: `${origin}${pathAndQuery}`,
     rawRequestHeaders: {},
     rawRequestBody: o.body,
-    requestHeaders: {},
+    requestHeaders: o.body === undefined ? {} : { 'content-type': 'application/json' },
     requestBody: o.body,
     requestJson: o.body === undefined ? undefined : JSON.parse(o.body),
     status: 200,
