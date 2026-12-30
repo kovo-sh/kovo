@@ -9,10 +9,11 @@
  *   uncommitted --live hop--> live
  *   uncommitted --proof round's first hop / kovo.fork--> prove_auto_fork --settlement--> fork_settling
  *   prove_auto_fork | fork_settling --round drained--> fork_spent
+ *   fork_settling --twin transition: main fork disposed--> fork_spent --twin fork installed--> fork_settling
  *   uncommitted --twins / explore kovo.fork entry--> fork_scope --scope closed--> fork_spent
  *   fork_scope (twins, attested unforkable target) --> twins_live --scope closed--> live
  *   uncommitted | live --explore checkout installed--> explore_fork --explore released--> fork_spent
- * A round once on a fork never dials the live target again (`fork_spent` is terminal for its wire).
+ * A round once on a fork never dials the live target again (only a twin transition ever leaves `fork_spent`).
  */
 import { assertNever } from '../../../shared/run-status.ts'
 import { templateIdOf, type CheckedOutForkEntropy } from '../../core/ports/fork-entropy.ts'

@@ -81,7 +81,7 @@ import {
   rejectedSettlement,
 } from '../../prove-terminal-evidence.ts'
 import { settlementPathParamsOf } from '../../prove-settlement-path-param.ts'
-import { attestTwinFreshness } from '../../prove-twin-freshness.ts'
+import { attestTwinFreshness, twinRunLogOf } from '../../prove-twin-freshness.ts'
 import { replayProveWireBody } from '../../prove-recorded-wire-body.ts'
 import { resolveCausalSlot, type CausalSlotRefusal } from '../../prove-causal-slot-resolver.ts'
 import { assertNever } from '../../../../../shared/run-status.ts'
@@ -210,6 +210,7 @@ function twinFreshnessOf(
   selfIdentity: TwinSelfIdentityRead | null,
 ): TwinFreshnessAttestation {
   const info = personaInfoOf(core, twinProbe.actorPersona)
+  const factLog = evidenceFactLog(core.evidence)
   return attestTwinFreshness({
     twin: {
       persona: twinProbe.actorPersona,
@@ -217,7 +218,7 @@ function twinFreshnessOf(
       custodyId: info.id,
     },
     openEpochs: priorRunGrantEpochFacts(roundEpochLedgerOf(core, state.fork), twinProbe.origin),
-    runLog: evidenceFactLog(core.evidence)?.orderedExchanges() ?? null,
+    runLog: factLog ? twinRunLogOf(factLog, state, core.onCounter) : null,
     round: state.exchanges,
     twinProbeSeq: twinProbe.seq,
     selfIdentity,
