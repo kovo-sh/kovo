@@ -3,10 +3,10 @@
  * for a group whose members have all finished but are not collected yet, so there it means that the group is gone.
  */
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { test } from 'node:test'
 import { deliverSignal, signalGroupOrThrow } from '../scripts/lib/process-group-reaper.mts'
+import { spawnDisposable } from './helpers/disposable.ts'
 
 const PID = 31337
 
@@ -62,8 +62,7 @@ test('a child that never started has no group: nothing is signalled', () => {
 })
 
 test('a real live group is ended and reports sent; after its exit it reports gone', async t => {
-  const child = spawn('sleep', ['60'], { detached: true, stdio: 'ignore' })
-  t.after(() => void child.kill('SIGKILL'))
+  const { child } = spawnDisposable(t, 'sleep', ['60'], { stdio: 'ignore' })
   await once(child, 'spawn')
   const exited = once(child, 'exit')
   assert.equal(signalGroupOrThrow(child.pid, 'SIGKILL'), true)
