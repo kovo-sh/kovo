@@ -24,7 +24,7 @@ export const signInFacts = (over: Partial<SignInFacts>): SignInFacts => ({
     blockedRequests: [],
   },
   ...{ limited: null, secret: { kind: 'nothing_sent' }, codeTyped: false, mailed: false },
-  ...{ provider: 'not_asked', otherWayIn: null },
+  ...{ provider: 'not_asked', whereabouts: { kind: 'not_at_provider' }, otherWayIn: null },
   ...over,
 })
 

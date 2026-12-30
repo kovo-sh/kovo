@@ -191,6 +191,19 @@ const ROWS: { readonly [Kind in SignInCause['kind']]: Row } = {
     message: /^It stopped/,
     advice: [/^The lab's sign-in provider accepted the account.*`kovo lab logs`/, AGAIN],
   },
+  no_way_back_from_provider: {
+    seen: {
+      ...{ step: 'completion', stop: told('INVALID_CREDENTIALS'), secret: HAD_IT },
+      whereabouts: { kind: 'at_provider', address: 'https://id.example.test/done' },
+    },
+    code: 'AUTH_FAILED',
+    message:
+      /^The account seems signed in at the identity provider.*no way back to the app.*https:\/\/id\.example\.test\/done/,
+    advice: [
+      /do not change the secret: .*https:\/\/id\.example\.test\/done and never came back/,
+      AGAIN,
+    ],
+  },
   no_account_at_provider: {
     seen: { step: 'identifier', stop: told('INVALID_CREDENTIALS'), provider: 'asked' },
     code: 'INVALID_CREDENTIALS',
@@ -330,6 +343,23 @@ describe('the order of the causes', () => {
     assert.equal(kindOf({ networkChanged, blockedRequests: [elsewhere] }), 'origin_not_allowed')
     assert.equal(kindOf({ networkChanged, stop: told('MFA_REQUIRED') }), 'code_step')
     assert.equal(kindOf({ networkChanged, limited: LIMITED }), 'rate_limited')
+  })
+
+  test('a library the provider calls too old goes before any advice on the account', () => {
+    const seen = { ...STAYED, errorResponses: [refusal({ codes: ['clerk_js_outdated'] })] }
+    assert.equal(kindOf({ ...seen, otherWayIn: 'http://mock-idp:8080' }), 'sdk_outdated')
+    assert.equal(kindOf({ ...seen, provider: 'asked' }), 'sdk_outdated')
+  })
+
+  test('a provider that still asks for something was not content with what Kovo typed', () => {
+    const at = { kind: 'at_provider', address: 'https://id.example.test/in' } as const
+    const asks = { identifier: false, password: false, oneTimeCode: false, ssoLink: false }
+    for (const input of ['identifier', 'password', 'oneTimeCode'] as const)
+      assert.equal(
+        kindOf({ ...STAYED, whereabouts: at, inputs: { ...asks, [input]: true } }),
+        'credentials_refused',
+      )
+    assert.equal(kindOf({ ...STAYED, whereabouts: at, inputs: null }), 'credentials_refused')
   })
 
   test('a password the app refused after a change of the network is a refusal', () => {

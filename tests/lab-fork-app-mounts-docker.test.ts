@@ -205,7 +205,7 @@ async function forkMountRoundTrip(t: TestContext): Promise<void> {
         '1000:1000',
       ],
       ...['--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--read-only'],
-      ...['--label', label, image, 'true'],
+      ...['--log-driver', 'none', '--label', label, image, 'true'],
     ],
     signal,
   )

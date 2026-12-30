@@ -317,7 +317,7 @@ async function cloneCommand(
   })
   const signal = AbortSignal.timeout(5_000)
   const spec = await inspectClonedServerSpec(adapter, exec, {
-    ...{ live, networkName: 'app-a_default', fronts: () => [], signal },
+    ...{ live, networkNames: ['app-a_default'], fronts: () => [], signal },
   })
   const supervisor = new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid })
   await freezeServerS0(adapter, hostForkIo({ docker, exec, supervisor }), {

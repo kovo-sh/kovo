@@ -220,6 +220,17 @@ Kovo starts it as a background process. Scans work the same way, but after a res
 `kovo` command. `~/.kovo/logs/setup.log` has the reason, in the line with `engine=background`. The `engine-process` row of
 `kovo doctor` describes the engine that is in use, also when that is another Docker on this computer.
 
+## Kovo's Docker on Linux was killed
+
+When the computer runs out of memory, Linux can kill Kovo's Docker. systemd starts it again, and Kovo comes back without a
+command. The lab needs one: `kovo setup --json`. Without systemd, that command starts Kovo's Docker again too. The containers
+outlive a Docker that was killed, so before the new one starts, each of them, the databases too, gets its own stop signal and its
+own stop time to end. The data stays.
+
+If setup says that a container from before still stands in the way, setup alone does not help. Relay the first
+`remediation[]` entry, then run `kovo setup --json`. For Kovo's own Docker, that entry stops it, and its next start ends what is
+left. Kovo ends nothing in a Docker of the user's own: there a restart of the computer helps.
+
 ## Logging out of Linux
 
 On Linux the Kovo VM keeps running when the user logs out, so a long scan goes on. For that, Kovo turns on "lingering" for

@@ -15,7 +15,7 @@
  */
 import type { IncomingHttpHeaders } from 'node:http'
 import { isLocalLabAutoApprovalOrigin } from '../../core/ports/floor-and-load.ts'
-import { cookieNameRequiresSecure } from '../custody/lab-cookie-origin.ts'
+import { cookieNameRequiresSecure, laxWithoutSecure } from '../custody/lab-cookie-origin.ts'
 import { custodySetCookieLines } from '../custody/set-cookie-lines.ts'
 import { isTrustworthyCookieOrigin } from '../custody/vault-bundle.ts'
 import { cookieCodec } from './auth-credential-codec.ts'
@@ -32,22 +32,27 @@ const requiresSecure = (line: string): boolean =>
 
 /**
  * One `Set-Cookie` line without its `Secure` attribute (the leading `name=value` pair is never an attribute), nor a CHIPS
- * `Partitioned`, which browsers refuse without `Secure`. No cross-site probe gains the cookie: without `Secure`, a
- * `SameSite=None` cookie is never seeded, and a `Lax` one rides cross-site only top-level, inside its own partition.
+ * `Partitioned`, which browsers refuse without `Secure`. They refuse `SameSite=None` without it as well, so the browser
+ * gets `Lax`, under which it still sends the cookie when a sign-in provider's page leads back to the app.
+ *
+ * No cross-site probe gains the cookie. The line says that the app sent `None` (`wasSentAsNone`), and custody records that:
+ * a `None` cookie without `Secure` is never seeded into a cross-site page, and no finding reads `Lax` off it. A cookie the
+ * app itself sent as `Lax` rides cross-site only top-level, inside its own partition.
  */
 function withoutSecureAttribute(line: string): string {
   const [pair = '', ...attributes] = line.split(';')
-  const kept = attributes.filter(attr => {
-    const name = attr.split('=', 1)[0]!.trim().toLowerCase()
-    return name !== 'secure' && name !== 'partitioned'
-  })
-  return [pair, ...kept].join(';')
+  const nameOf = (attr: string): string => attr.split('=', 1)[0]!.trim().toLowerCase()
+  const kept = attributes.filter(
+    attr => nameOf(attr) !== 'secure' && nameOf(attr) !== 'partitioned',
+  )
+  const lostSecure = attributes.some(attr => nameOf(attr) === 'secure')
+  return [pair, ...(lostSecure ? laxWithoutSecure(kept) : kept)].join(';')
 }
 
 /**
  * Auth proxy response transform: on a plain-HTTP, non-loopback response from a lab credential origin
- * (`isLabOrigin`), drop `Secure` from each `Set-Cookie` line whose name does not require it. Any other response is
- * returned unchanged.
+ * (`isLabOrigin`), drop `Secure` from each `Set-Cookie` line whose name does not require it, and hand its `SameSite=None`
+ * on as `Lax`. Any other response is returned unchanged.
  */
 export function keepLabSecureCookies(
   isLabOrigin: (origin: string) => boolean,

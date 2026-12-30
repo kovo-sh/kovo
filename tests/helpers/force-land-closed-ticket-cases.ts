@@ -1,4 +1,6 @@
 /**
+ * The cases of `tests/merge-train-ticket-closed-during-landing-*.test.ts`, one file per landing path.
+ *
  * One rule for "this ticket is being landed" (infra-6ac4d73ebb, infra-59d6a441c9), for force-land and for merge-batch:
  * the queue lock is free while the push runs, and the ticket is noted as being landed, so a drop, a hold or a new head
  * of that branch is refused with the reason instead of being accepted and then ignored. Other tickets change as usual.
@@ -10,20 +12,45 @@
  */
 import assert from 'node:assert/strict'
 import { type TestContext, test } from 'node:test'
-import { dropBranch, enqueueBranch, withQueue } from '../scripts/lib/merge-train-queue-store.mts'
-import { markLanded } from '../scripts/lib/merge-train-settlement.mts'
-import {
-  LANDING_PATHS,
-  type LandingPath,
-  NEW_HEAD,
-  OTHER,
-  landingRig,
-} from './helpers/force-land-during-push.ts'
-import { FORCE_LAND_BRANCH as BRANCH } from './helpers/force-land-in-process.ts'
+import { dropBranch, enqueueBranch, withQueue } from '../../scripts/lib/merge-train-queue-store.mts'
+import { markLanded } from '../../scripts/lib/merge-train-settlement.mts'
+import { type LandingPath, NEW_HEAD, OTHER, landingRig } from './force-land-during-push.ts'
+import { FORCE_LAND_BRANCH as BRANCH } from './force-land-in-process.ts'
 
 const REFUSED = /agents\/tool is being landed at [0-9a-f]{12} by pid \d+ since \S+/
 
-for (const path of LANDING_PATHS)
+const UNLANDED: Record<LandingPath, string> = {
+  force_land: 'failed',
+  batch: 'in_flight',
+  fast_lane: 'queued',
+}
+
+/** The landing process killed inside its push; the note it left is on disk, and no reader takes it for a live one. */
+function killed(t: TestContext, path: LandingPath, when: 'pre-receive' | 'post-receive') {
+  const s = landingRig(t, path)
+  const before = s.ticketOf(BRANCH)
+  const revive = s.dieDuringPush(when)
+  const dead = s.land()
+  assert.equal(dead.signal, 'SIGKILL', dead.stderr)
+  revive()
+  const left = s.stored()
+  assert.deepEqual([left.state, left.landingBy?.sha], ['in_flight', s.sha])
+  assert.deepEqual(s.ticketOf(BRANCH), before, 'read as it stood before the landing')
+  assert.equal(before?.state, UNLANDED[path])
+  return s
+}
+
+const HOUR_MS = 3_600_000
+/** An operator hold on the rig's branch, set `ageH` hours ago, waiting for a branch nobody queued or works on. */
+function holdSince(file: string, ageH: number) {
+  const at = new Date(Date.now() - ageH * HOUR_MS).toISOString()
+  withQueue(file, q => {
+    q.holds = [{ branch: BRANCH, untilLanded: 'agents/never-queued', reason: 'wait', at }]
+  })
+}
+
+/** Every case on one landing path. */
+export function closedTicketCases(path: LandingPath): void {
   test(`${path}: a drop, a hold and a new head during the push are refused, and the landing is recorded`, t => {
     const s = landingRig(t, path)
     s.askDuringPush()
@@ -49,28 +76,6 @@ for (const path of LANDING_PATHS)
     assert.deepEqual([again.enqueued, again.state], [true, 'queued'])
   })
 
-const UNLANDED: Record<LandingPath, string> = {
-  force_land: 'failed',
-  batch: 'in_flight',
-  fast_lane: 'queued',
-}
-
-/** The landing process killed inside its push; the note it left is on disk, and no reader takes it for a live one. */
-function killed(t: TestContext, path: LandingPath, when: 'pre-receive' | 'post-receive') {
-  const s = landingRig(t, path)
-  const before = s.ticketOf(BRANCH)
-  const revive = s.dieDuringPush(when)
-  const dead = s.land()
-  assert.equal(dead.signal, 'SIGKILL', dead.stderr)
-  revive()
-  const left = s.stored()
-  assert.deepEqual([left.state, left.landingBy?.sha], ['in_flight', s.sha])
-  assert.deepEqual(s.ticketOf(BRANCH), before, 'read as it stood before the landing')
-  assert.equal(before?.state, UNLANDED[path])
-  return s
-}
-
-for (const path of LANDING_PATHS) {
   test(`${path}: an owner killed before its push blocks nothing, and the ticket still lands`, t => {
     const s = killed(t, path, 'pre-receive')
     assert.equal(s.originMain(), s.base)
@@ -102,18 +107,7 @@ for (const path of LANDING_PATHS) {
     assert.equal(s.stored().landingBy, undefined)
     assert.equal(s.originMain(), tip)
   })
-}
 
-const HOUR_MS = 3_600_000
-/** An operator hold on the rig's branch, set `ageH` hours ago, waiting for a branch nobody queued or works on. */
-function holdSince(file: string, ageH: number) {
-  const at = new Date(Date.now() - ageH * HOUR_MS).toISOString()
-  withQueue(file, q => {
-    q.holds = [{ branch: BRANCH, untilLanded: 'agents/never-queued', reason: 'wait', at }]
-  })
-}
-
-for (const path of LANDING_PATHS) {
   test(`${path}: a standing hold stops the landing before its push`, t => {
     const s = landingRig(t, path)
     holdSince(s.queueFile, 1)

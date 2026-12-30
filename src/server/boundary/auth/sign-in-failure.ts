@@ -63,6 +63,8 @@ interface FailedSignIn {
   readonly step: SignInStep
   readonly policy: AuthOriginPolicy
   readonly observer: AuthWireObserver
+  /** The page has not come back from the identity provider that answered what Kovo typed (`standsAtProvider`). */
+  readonly atProvider: boolean
   readonly blocks: SignInBlockRecorder
   /** Every value typed into the page. */
   readonly typed: readonly string[]
@@ -126,6 +128,16 @@ function unrefusedFormMessage(
     default:
       return assertNever(answer)
   }
+}
+
+/** The identity provider was content with what Kovo typed, and the browser never came back to the app. */
+function noWayBackMessage(address: string | null, windows: readonly FailedWindow[]): string {
+  const note = failedWindowsNote(windows)
+  return (
+    'The account seems signed in at the identity provider, which answered without an HTTP error and no longer asks for ' +
+    `anything Kovo types, but there was no way back to the app: the browser stopped at ${address ?? 'a page without a web address'}, ` +
+    `and the app gave it no session.${note === '' ? '' : ` ${note}`}`
+  )
 }
 
 /** The app answered an error to something Kovo typed, and never got the password or code. */
@@ -246,6 +258,13 @@ export function describeCause(
     // Nobody refused the account.
     case 'no_session_after_provider':
       return { code: 'AUTH_FAILED', message: inFull(own) }
+    case 'no_way_back_from_provider': {
+      const said = noWayBackMessage(cause.address, beside.windows)
+      return {
+        code: 'AUTH_FAILED',
+        message: saidInFull(facts, { ...beside, windows: [] }, said, null),
+      }
+    }
     case 'secret_not_judged': {
       const cover = beside.cover === null ? '' : ` ${coverMessage(beside.cover)}`
       const said = unrefusedFormMessage(loginUrl, cause.answer) + cover
@@ -283,9 +302,7 @@ export function describeCause(
 
 /** The app had the secret and refused its form: the account may be one of the lab's sign-in provider. */
 const refusedForm = (cause: SignInCause, { stop, secret }: SignInFacts): boolean =>
-  (cause.kind === 'credentials_refused' ||
-    cause.kind === 'error_answer' ||
-    cause.kind === 'sdk_outdated') &&
+  (cause.kind === 'credentials_refused' || cause.kind === 'error_answer') &&
   stop.kind === 'told' &&
   stop.code === 'INVALID_CREDENTIALS' &&
   secret.kind === 'secret_answered'
@@ -374,9 +391,14 @@ export async function describeSignInFailure(failed: FailedSignIn): Promise<Perso
     everywhere,
   )
   const stop = stopOf(failed.error, everywhere)
+  // A way back that Kovo refused, or that led nowhere, leaves the browser on an error page of its own.
+  const lastWindow = blocks.failedWindows(everywhere).findLast(({ inWindow }) => inWindow)
   const known: SignInFacts = {
     ...{ step, stop, notRunning, opening, codeTyped, mailed },
     ...{ inputs: seen.inputs, showedNone: seen.showedNone, provider: blocks.provider() },
+    whereabouts: failed.atProvider
+      ? { kind: 'at_provider', address: seen.url ?? lastWindow?.address ?? null }
+      : { kind: 'not_at_provider' },
     errorResponses: signInErrorResponses({ exchanges, typed, responderOf, secrets }),
     blockedRequests: blocks.blockedRequests(everywhere),
     networkChanged,

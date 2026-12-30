@@ -14,6 +14,9 @@ import { vmArch } from '../../packages/cli/src/runtime/vm-artifacts.mjs'
 import { withFileLock } from '../../scripts/lib/file-lock.mts'
 import { probeCloningHost } from '../../src/server/runtime/lab/lab-fork-snapshot-host.ts'
 import type { RunRelayLookup } from '../../src/server/runtime/lab/lab-fork-snapshot-host.ts'
+import type { SnapshotCandidate } from '../../src/server/runtime/lab/lab-fork-snapshot.ts'
+import { peerRoutesForStack } from '../../src/server/runtime/lab/lab-podman-peer-route.ts'
+import type { GuestPeerRoute } from '../../src/server/runtime/lab/lab-podman-peer-route.ts'
 import type { VmArch } from '../../src/server/runtime/lab/sandbox-rule-vm.ts'
 import { LabRunExtServices } from '../../src/server/runtime/lab/lab-run-ext-services.ts'
 import { provisionVmGuestImage } from '../../src/server/runtime/lab/vm/vm-guest-image.ts'
@@ -29,9 +32,26 @@ export const VM_CACHE = join(VM_HOME, '.kovo')
 
 /** The relays of a run with neither a sinkhole nor external services, whose guests route to no live peer. */
 export const NO_RUN_RELAYS: RunRelayLookup = {
-  peerRoute: { kind: 'none' },
+  peerRoutes: new Map(),
   sinkholeIpFor: () => undefined,
   extServices: new LabRunExtServices(),
+}
+
+/** `route` for the peers on the network of `candidate`. */
+export const routedBy = (
+  { target: { networkName } }: SnapshotCandidate,
+  route: GuestPeerRoute,
+): Pick<RunRelayLookup, 'peerRoutes'> => ({ peerRoutes: new Map([[networkName, route]]) })
+
+/** The route production finds to the peers on the network of `candidate`. */
+export async function peerRouteOf(
+  { io, target: { networkName }, env, signal }: SnapshotCandidate,
+  interfaces?: Parameters<typeof peerRoutesForStack>[1],
+): Promise<GuestPeerRoute> {
+  const stack = { networkNames: [networkName], exec: io.live.exec, env, signal }
+  const routes = await peerRoutesForStack(stack, interfaces)
+  assert.deepEqual([...routes.keys()], [networkName])
+  return routes.get(networkName) ?? assert.fail('no route')
 }
 
 /** Suites run side by side on one host: one provisions, the others wait and find it intact. A dead holder's lock is reclaimed. */

@@ -4,6 +4,7 @@
  */
 import { assertNever } from '../../../shared/run-status.ts'
 import { normalizeOrigin } from '../../core/dedup/finding-fingerprint.ts'
+import { isSafeMethod } from '../../core/http/method-semantics.ts'
 import type {
   RuntimeTemplateProvenance,
   RuntimeWireTemplate,
@@ -98,4 +99,26 @@ export function pathWithoutDeclaredWords(request: KisFact, routes: DeclaredRoute
   if (words.length !== segments.length) return request.path
   const kept = segments.filter((segment, i) => segment !== words[i])
   return `/${kept.join('/')}${url.search}${url.hash}`
+}
+
+/**
+ * A query value that is a link into the request's own origin (`?next=/admin/settings`), without the segments the declared
+ * route it leads to spells out. The link is read as the safe read that carried it, so one on a write stays as sent. So does
+ * any value that is no rooted path, a link to another host (`//host/path`) and one to no declared route.
+ */
+export function linkWithoutDeclaredWords(
+  link: string,
+  request: KisFact,
+  routes: DeclaredRouteReader,
+): string {
+  if (!isSafeMethod(request.method) || !link.startsWith('/')) return link
+  if (reachedUrlOf(link)?.origin !== PATH_BASE) return link
+  const {
+    query: _query,
+    queryPairs: _pairs,
+    requestBody: _body,
+    requestHeaders: _headers,
+    ...sent
+  } = request
+  return pathWithoutDeclaredWords({ ...sent, path: link }, routes)
 }

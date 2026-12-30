@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Connect your app — Kovo Docs</title>
+<meta name="color-scheme" content="light dark">
+<link rel="icon" type="image/svg+xml" href="./favicon.svg">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<script>(function(){try{var p=localStorage.getItem('kovo-rfd-theme');document.documentElement.dataset.theme=(p==='light'||p==='dark')?p:(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');}catch(_){document.documentElement.dataset.theme='dark';}})();</script>
+<link rel="stylesheet" href="./rfd.css">
+</head>
+<body>
+
+<kovo-topbar active="setup"></kovo-topbar>
+
+<section class="rfd-hero">
+  <div class="container">
+    <div class="rfd-hero-inner">
+      <h1>Connect your app</h1>
+      <p class="rfd-hero-sub">The private copy of your app, its test accounts, and the first scan.</p>
+    </div>
+  </div>
+</section>
+
+<div class="rfd-body-wrap">
+  <div class="container">
+    <div class="rfd-body-cols">
+      <article class="asciidoc-body">
+        <nav class="section-nav" aria-label="Setup"><ol><li><a href="./setup.html">Install Kovo</a></li><li><a href="./setup-your-computer.html">What Kovo puts on your computer</a></li><li><a href="./setup-your-app.html" aria-current="page">Connect your app</a></li><li><a href="./setup-everyday.html">Everyday use</a></li><li><a href="./setup-help.html">When something goes wrong</a></li></ol></nav>
+<h2 id="lab">The lab</h2>
+
+<p>The lab is a private copy of your app that runs in Kovo's sandbox. Kovo tests this copy, not the app that your users see.</p>
+
+<p>Your agent sets it up. It reads your code and writes a file that says how to start the app and its database: <code>.kovo/lab.compose.yml</code>. It is a Docker Compose file. Kovo then starts the app, and your agent corrects the file until the app answers.</p>
+
+<p>At the end, your agent may ask whether to commit the <code>.kovo</code> folder. Then your teammates can start the same lab. Secrets are in <code>.kovo/.env</code>, and Kovo tells Git to leave that file out.</p>
+
+<p>If a lab cannot run your app, Kovo can also test a live one. This is the last resort. Kovo first asks you whether it is a staging or a production app, and whether you own it or may test it.</p>
+
+<h2 id="network">What the lab can reach</h2>
+
+<p>The running lab reaches nothing on the internet, unless a host is on its list. The list is in <code>.kovo/lab.json</code>, so you can read it. Your agent adds only what the app needs.</p>
+
+<p>There is one difference while the app is being built. The first build may download from any public host, and Kovo writes down which ones it used. Later builds can reach only those and the common package registries.</p>
+
+<p>The lab cannot reach your computer, not even a server that runs there on <code>localhost</code>.</p>
+
+<h2 id="databases">Databases</h2>
+
+<p>The lab starts your app's own kind of database, empty, and fills it with made-up data. Never use a copy of your real data.</p>
+
+<p>Any database that runs in a container works, for example Postgres, MySQL, MariaDB, SQLite or MongoDB.</p>
+
+<p>All tests of a scan use this one database. Kovo can prove a problem when the answers of your app show it. It cannot prove a change that only the database shows.</p>
+
+<h2 id="services">Outside services</h2>
+
+<p>Your app may call other companies' services. In the lab, a stand-in usually answers in their place, so no real payment is made and no real email is sent.</p>
+
+<div class="rfd-table-wrap"><table class="rfd-table"><thead><tr><th>Service</th><th>In the lab</th></tr></thead><tbody>
+<tr><td>Email</td><td>Kovo catches every message, and nobody receives it. <code>kovo lab mail</code> shows them.</td></tr>
+<tr><td>Sign-in with Google, Microsoft or OpenID Connect</td><td>Kovo has a stand-in with made-up accounts.</td></tr>
+<tr><td>Amazon S3, GitHub, Resend, Slack, Stripe</td><td>Kovo has a stand-in for the most used features. If your app needs another one, your agent asks you what to do.</td></tr>
+<tr><td>Supabase</td><td>Kovo runs Supabase's own database, sign-in, storage and data API in the lab. It never uses your hosted project.</td></tr>
+<tr><td>Clerk</td><td>The lab uses Clerk's test mode, with your development keys or a test app that Kovo creates. This needs the internet, but no Clerk account.</td></tr>
+<tr><td>Anything else</td><td>Your agent can write a small stand-in, use the service's own test mode, or leave it out.</td></tr>
+</tbody></table></div>
+
+<p>These parts are not covered yet:</p>
+
+<ul>
+<li><strong>Supabase:</strong> Realtime, Edge Functions and image transformations.</li>
+<li><strong>Clerk:</strong> sign-in with Google or another provider, and webhooks.</li>
+<li><strong>Firebase:</strong> Google's emulators can run in the lab, but Kovo cannot sign in. A scan covers only what a visitor without an account can reach.</li>
+</ul>
+
+<p>The report names what was left out, under “Not tested”.</p>
+
+<h2 id="accounts">Test accounts</h2>
+
+<p>The most serious problems show up only when somebody is signed in. For example: can one customer read the invoices of another?</p>
+
+<p>Kovo needs at least two test accounts for this, because it uses one to try to reach the data of the other. If your app has roles, such as admin and member, a third account shows whether a member can do what only an admin may.</p>
+
+<p>Your agent picks the accounts from your code and creates them in the lab, with made-up passwords. Never use your own real account.</p>
+
+<p>Before the scan, Kovo checks that each account can sign in. You can do this too. With accounts named <code>ada</code> and <code>bob</code>:</p>
+
+<pre><code class="language-sh">kovo persona test ada bob</code></pre>
+
+<p>If your agent cannot create an account, it gives you a command that asks for the password in your own terminal. Do not write the password in the chat.</p>
+
+<h2 id="scan">The first scan</h2>
+
+<p>Your agent starts the scan and tells you the spending limit first. The money goes to OpenRouter, for the AI model.</p>
+
+<div class="rfd-table-wrap"><table class="rfd-table"><thead><tr><th>Say</th><th>The scan spends at most</th></tr></thead><tbody>
+<tr><td>quick</td><td>$10</td></tr>
+<tr><td>nothing</td><td>$25</td></tr>
+<tr><td>deep</td><td>$50</td></tr>
+</tbody></table></div>
+
+<p>This is a limit, not a price. When the scan reaches it, it pauses and asks you.</p>
+
+<p>A scan runs for up to 25 minutes. Then Kovo checks what it found, which can take as long again.</p>
+
+<p>By hand, a quick scan with two accounts is:</p>
+
+<pre><code class="language-sh">kovo scan --persona ada --persona bob --budget quick</code></pre>
+
+<h2 id="findings">Read what it found</h2>
+
+<p>Your agent lists the findings in the chat, the most serious first. There are two kinds:</p>
+
+<ul>
+<li><strong>Verified:</strong> Kovo proved the problem on the running app.</li>
+<li><strong>Seen live, but not proven:</strong> Kovo saw it on the running app and judged that it is a problem. Check first whether your app is meant to work this way.</li>
+</ul>
+
+<p>The report is in the folder of your app, in <code>.kovo/runs</code>. It names each finding with the address in your app, the proof, and how to repeat it. Git leaves this folder out.</p>
+
+<h2 id="fix">Fix it and check the fix</h2>
+
+<ol>
+<li>Ask your agent to fix a finding. Your agent can read the findings directly when you add Kovo to it as an MCP server. Ask it to add <code>kovo mcp</code>.</li>
+<li>Let it start the lab again, so that the lab runs the new code: <code>kovo lab boot</code>.</li>
+<li>Ask it to verify the fix, or click <strong>Verify fix</strong> at the finding in the dashboard.</li>
+</ol>
+
+<p>Kovo then repeats the recorded proof and says whether the problem is still there. This works for verified findings that have a recorded proof. For all others, scan again after the fix.</p>
+        <footer class="rfd-footer">
+          <span>Kovo Engineering Docs</span>
+          <span><a href="./setup-your-computer.html">&larr; What Kovo puts on your computer</a> &middot; <a href="./setup-everyday.html">Everyday use &rarr;</a></span>
+        </footer>
+      </article>
+      <kovo-toc></kovo-toc>
+    </div>
+  </div>
+</div>
+
+<kovo-review-drawer></kovo-review-drawer>
+<script type="module" src="./components/index.js"></script>
+</body>
+</html>

@@ -141,7 +141,8 @@ the source shows that it applies what only another service or an authorized call
 privileged change to a user's account, access or records) and the executed branch verifies neither a signature or shared secret
 nor the caller (restrictionBasis same_entity_same_operation_restricted, executedBranchPolicy restricted_or_bypassed,
 executedBranchData tenant_private_or_state_change); cite the handler as unguarded_path and the code that keeps the changed
-state from anonymous callers, a read guard included, as restriction. It is INTENTIONALLY_OPEN_OR_UNSPECIFIED if the branch requires something only the rightful caller holds (a
+state from anonymous callers, a read guard included, as restriction. It is
+INTENTIONALLY_OPEN_OR_UNSPECIFIED if the branch requires something only the rightful caller holds (a
 signature, a secret or single-use token, a capability, a passphrase or a secret URL), or if anyone is meant to send the request:
 a public submission or message, a sign-up, a password-reset request, a failed sign-in that locks an account, or an answer that
 deliberately hides whether an account exists. A handler anyone may use is no violation because only signed-in users read what it

@@ -410,7 +410,7 @@ test('workspace + DB fork: disjoint scratch roots and a distinct fork bridge / v
     const signal = AbortSignal.timeout(5_000)
     const spec = await inspectClonedServerSpec(PG_ADAPTER, exec, {
       live: LIVE,
-      networkName: LIVE_NET,
+      networkNames: [LIVE_NET],
       fronts: () => [],
       signal,
     })

@@ -29,7 +29,7 @@ import type { LabBridgeIpv4 } from '../sandbox-rule-dns.ts'
 import { assertVmHostPath } from '../sandbox-rule-vm.ts'
 import type { VmGuestForward } from './vm-machine-spec.ts'
 import { openPodmanPeerRelay } from './vm-podman-peer-relay.ts'
-import type { PodmanNetnsBridge } from './vm-podman-peer-relay.ts'
+import type { PodmanNetnsBridge, PodmanPeerSegment } from './vm-podman-peer-relay.ts'
 
 /** Where every guest reaches its clone's host relays (inside slirp's own 10.0.2.0/24). */
 export const VM_GUEST_RELAY_IP = '10.0.2.100'
@@ -44,13 +44,15 @@ export const VM_GUEST_RELAY_PORTS = {
 
 /** One TCP endpoint of a host-attested live peer, on the bridge the live primary dials it on. */
 export interface ClonePeerTarget {
+  /** The live network whose bridge {@link ip} is on. */
+  readonly networkName: string
   readonly name: string
   readonly ip: string
   readonly port: number
 }
 
 /**
- * How the host reaches the bridge of the live peers.
+ * How the host reaches the bridge of one live network's peers.
  *
  *   - `host_bridge`: it is an interface of this host, and this process dials the peers itself.
  *   - `podman_rootless_netns`: it is in rootless Podman's network namespace, and a child of each clone dials them there.
@@ -59,8 +61,13 @@ export type ClonePeerTransport =
   | { readonly kind: 'host_bridge' }
   | ({ readonly kind: 'podman_rootless_netns' } & PodmanNetnsBridge)
 
-/** A live peer as a guest's containers find it: its live names, and the clone's relay behind each of its ports. */
+/** The way to the peers of each live network, by its name: no network's peers are dialed over another's bridge. */
+export type ClonePeerTransports = ReadonlyMap<string, ClonePeerTransport>
+
+/** A live peer as a guest's containers find it on one network: its live names there, and the relay behind each port. */
 export interface GuestPeer {
+  /** The live network it is a peer on: only the guest bridge that mirrors this one has it. */
+  readonly networkName: string
   readonly name: string
   readonly aliases: readonly string[]
   readonly ports: readonly { readonly port: number; readonly relayPort: number }[]
@@ -134,34 +141,42 @@ export interface CloneRelaySources {
   } | null
   /** Every endpoint of the live peers the operator's sensors descriptor attests: nothing else of the host is relayed. */
   readonly peers: readonly ClonePeerTarget[]
-  /** The way to all of {@link peers}. */
-  readonly peerTransport: ClonePeerTransport
+  /** The way to {@link peers}, which has an entry for the network of each. */
+  readonly peerTransports: ClonePeerTransports
 }
 
 /** Listen on each peer's socket for as long as `scope` lives, and answer what ends the processes that do. */
 async function servePeers(
   scope: RunScope,
-  { peerTransport: transport, env }: Pick<CloneRelaySources, 'peerTransport'> & { env: ConfigEnv },
+  { peerTransports, env }: Pick<CloneRelaySources, 'peerTransports'> & { env: ConfigEnv },
   rows: readonly { readonly target: ClonePeerTarget; readonly socketPath: string }[],
 ): Promise<() => Promise<void>> {
-  const noHelpers = async (): Promise<void> => undefined
-  if (rows.length === 0) return noHelpers
-  switch (transport.kind) {
-    case 'host_bridge':
-      for (const { target, socketPath } of rows) {
-        const onConnection = (client: Socket): void => splicePeer(client, target)
-        await listenDisposableStream(scope, onConnection, { socketPath, allowHalfOpen: true })
-        chmodSync(socketPath, 0o600)
+  const segments: PodmanPeerSegment[] = []
+  for (const networkName of new Set(rows.map(({ target }) => target.networkName))) {
+    const own = rows.filter(({ target }) => target.networkName === networkName)
+    const transport = peerTransports.get(networkName)
+    if (transport === undefined) throw new Error(`no way leads to the peers on ${networkName}`)
+    switch (transport.kind) {
+      case 'host_bridge':
+        for (const { target, socketPath } of own) {
+          const onConnection = (client: Socket): void => splicePeer(client, target)
+          await listenDisposableStream(scope, onConnection, { socketPath, allowHalfOpen: true })
+          chmodSync(socketPath, 0o600)
+        }
+        break
+      case 'podman_rootless_netns': {
+        const { kind: _, ...bridge } = transport
+        const peers = own.map(({ socketPath, target: { ip, port } }) => ({ socketPath, ip, port }))
+        segments.push({ bridge, peers })
+        break
       }
-      return noHelpers
-    case 'podman_rootless_netns': {
-      const { kind: _, ...bridge } = transport
-      const peers = rows.map(({ socketPath, target: { ip, port } }) => ({ socketPath, ip, port }))
-      return openPodmanPeerRelay(scope, { bridge, peers, env })
+      default:
+        assertNever(transport)
     }
-    default:
-      return assertNever(transport)
   }
+  return segments.length === 0
+    ? async () => undefined
+    : openPodmanPeerRelay(scope, { segments, env })
 }
 
 /** Bind every host stream the run has for one clone; a failure leaves nothing listening and no directory behind. */

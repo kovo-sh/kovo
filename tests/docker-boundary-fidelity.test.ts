@@ -157,6 +157,7 @@ describe('docker boundary fidelity: static parity (no Docker needed)', () => {
       '--network none',
       '--cap-drop ALL',
       '--security-opt no-new-privileges',
+      '--log-driver none',
     ]) {
       assert.ok(pairs.has(want), `worker create args carry ${want}`)
     }

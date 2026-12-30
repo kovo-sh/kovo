@@ -23,13 +23,13 @@ import {
 } from '../src/server/core/ports/canary-relay-binding.ts'
 import { listenDisposableStream } from '../src/server/runtime/disposable-handles.ts'
 import { eligibleOn } from '../src/server/runtime/lab/lab-fork-snapshot-host.ts'
-import type { GuestPeerRoute } from '../src/server/runtime/lab/lab-fork-snapshot-host.ts'
+import type { GuestPeerRoute } from '../src/server/runtime/lab/lab-podman-peer-route.ts'
 import type { SnapshotCandidate } from '../src/server/runtime/lab/lab-fork-snapshot.ts'
 // Registers the OOB relay module a broker is built with, as the composition root does.
 import '../src/server/store.ts'
 import { attachedSqliteLab } from './helpers/attached-sqlite-lab.ts'
 import { FRESH_STATE } from './helpers/fork-db-ports.ts'
-import { NO_RUN_RELAYS, published } from './helpers/vm-host-artifacts.ts'
+import { NO_RUN_RELAYS, published, routedBy } from './helpers/vm-host-artifacts.ts'
 
 const launcher = { argv: [], env: {} }
 const host: Parameters<typeof eligibleOn>[0] = {
@@ -105,7 +105,7 @@ async function relayLab(t: TestContext) {
         io: { ...io, live: { ...io.live, exec: { ...io.live.exec, run } } },
         peers: [{ ...peer, attestedBy }],
       },
-      { ...NO_RUN_RELAYS, peerRoute },
+      { ...NO_RUN_RELAYS, ...routedBy(candidate, peerRoute) },
     )
   }
   /** A listener no broker of this process holds: the farm's demultiplexer. */
@@ -140,7 +140,8 @@ describe('a canary relay beside the target', () => {
     await listenBound()
     const out = await ask(ROUTED)
     assert.ok(out.kind === 'eligible' && out.plan.relayed.kind === 'run_services')
-    assert.deepEqual(out.plan.relayed.peers, [{ name: NAME, ip: '10.89.0.9', port: 8080 }])
+    const live = { networkName: 'app-a_default', name: NAME, ip: '10.89.0.9', port: 8080 }
+    assert.deepEqual(out.plan.relayed.peers, [live])
     assert.ok(existsSync(socketPath), 'the live socket of the broker is left alone')
   })
 

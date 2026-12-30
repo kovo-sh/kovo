@@ -27,7 +27,12 @@ import test from 'node:test'
 import type { TestContext } from 'node:test'
 import { PersonaAuthError, PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
 import { testPersonaAuth } from '../src/server/boundary/auth/persona-auth-probe.ts'
-import { keepLabSecureCookies } from '../src/server/boundary/auth/lab-secure-cookie.ts'
+import { cookieCodec } from '../src/server/boundary/auth/auth-credential-codec.ts'
+import { attestIssuedSameSite } from '../src/server/boundary/auth/issued-same-site.ts'
+import {
+  keepLabSecureCookies,
+  keepLabSecureCookiesOf,
+} from '../src/server/boundary/auth/lab-secure-cookie.ts'
 import { LOGIN_AFFORDANCES } from '../src/server/boundary/auth/login-affordances.ts'
 import { createProjectPersona } from '../src/server/boundary/custody/vault.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
@@ -155,6 +160,40 @@ test('outside the lab scope the Secure attribute is untouched (non-lab, https, a
   assert.deepEqual(keep(new URL('http://app:3000/login'), headers)['set-cookie'], [
     'sid=lab_session_0123456789abcdef; Path=/; HttpOnly; SameSite=Lax',
   ])
+})
+
+test('the record keeps the attribute the app sent, whichever sign-in read the line', () => {
+  const url = new URL('http://app-a:3000/login')
+  const recordOf = (line: string) => {
+    const answer = new Response(null, { headers: { 'set-cookie': line } })
+    const handed = keepLabSecureCookiesOf(answer, { url, labOrigin: true })
+    const [record] = cookieCodec.readSetCookie(handed.headers, url)
+    // A browser's jar tells the attribute it holds the cookie under, and nothing of the one that was sent.
+    const jar = record && { ...record, issuedSameSite: undefined }
+    const responseHeaders = { 'set-cookie': handed.headers.getSetCookie() }
+    const exchange = {
+      ...{ method: 'POST', url: url.href, requestHeaders: {}, responseHeaders },
+      requestBody: { kind: 'empty' } as const,
+    }
+    const [attested] = attestIssuedSameSite(jar ? [jar] : [], [exchange], [])
+    return [record?.sameSite, record?.issuedSameSite, attested?.issuedSameSite]
+  }
+  assert.deepEqual(recordOf('sid=v1; Secure; SameSite=None'), ['Lax', 'None', 'None'])
+  assert.deepEqual(recordOf('sid=v1; samesite = NONE ; secure; Partitioned'), [
+    'Lax',
+    'None',
+    'None',
+  ])
+  // The last attribute of a name counts.
+  assert.deepEqual(recordOf('sid=v1; SameSite=None; Secure; SameSite=Strict'), [
+    'Strict',
+    'Strict',
+    'Strict',
+  ])
+  assert.deepEqual(recordOf('sid=v1; Secure; SameSite=Lax'), ['Lax', 'Lax', 'Lax'])
+  assert.deepEqual(recordOf('sid=v1; Secure'), [undefined, 'omitted', 'omitted'])
+  // The app's own mistake stays one: no browser keeps this cookie anywhere.
+  assert.deepEqual(recordOf('sid=v1; SameSite=None'), ['None', undefined, undefined])
 })
 
 /**

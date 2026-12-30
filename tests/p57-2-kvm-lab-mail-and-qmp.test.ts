@@ -45,7 +45,11 @@ describe('the mail catcher beside the target', () => {
     detail: `bridged_peer: ${NAME} (${why})`,
   })
   const COLD = coldFor('no bridge route to guest')
-  const ROUTED: RunRelayLookup = { ...NO_RUN_RELAYS, peerRoute: { kind: 'live_bridge_relay' } }
+  const NETWORK = 'app-a_default'
+  const ROUTED: RunRelayLookup = {
+    ...NO_RUN_RELAYS,
+    peerRoutes: new Map([[NETWORK, { kind: 'live_bridge_relay' }]]),
+  }
 
   /** A real candidate of `app-a`, and a mail front whose sockets are in the host directory `dir`. */
   async function mailLab(t: TestContext) {
@@ -116,7 +120,7 @@ describe('the mail catcher beside the target', () => {
     assert.ok(out.kind === 'eligible' && out.plan.relayed.kind === 'run_services')
     assert.deepEqual(
       out.plan.relayed.peers,
-      [2525, 8080].map(port => ({ name: NAME, ip: '10.89.0.9', port })),
+      [2525, 8080].map(port => ({ networkName: NETWORK, name: NAME, ip: '10.89.0.9', port })),
     )
     const nowhere = { ...front, NetworkSettings: { Ports: {}, Networks: {} } }
     const [network] = Object.keys(front.NetworkSettings.Networks)

@@ -65,6 +65,10 @@ function fakeHost(t, { bin = [], sbin = [], files = {}, engineLog = '' } = {}) {
       mkdir: async () => {},
       chmod: async () => {},
       writeFile: async (path, text) => void contents.set(path, text),
+      rename: async (from, to) => {
+        contents.set(to, contents.get(from))
+        contents.delete(from)
+      },
       rm: async path => void contents.delete(path),
     },
     exec: async (cmd, args, opts) => {

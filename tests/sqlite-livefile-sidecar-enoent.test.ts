@@ -341,7 +341,7 @@ test('a PostgreSQL server clone tolerates no vanished journal', async t => {
       readSession: HERMETIC_READS,
     }
     const supervisor = new ContainerSupervisor({ docker, stateDir: b.dir, ownerPid: process.pid })
-    const live = { live: LIVE_PG, networkName: NETWORK, fronts: () => [], signal: signal() }
+    const live = { live: LIVE_PG, networkNames: [NETWORK], fronts: () => [], signal: signal() }
     const spec = await inspectClonedServerSpec(PG_ADAPTER, exec, live)
     const volume = 'kovo-lab-pgs0-0011aabbccdd'
     const digest = sha256OfParts([volume])

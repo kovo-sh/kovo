@@ -246,14 +246,14 @@ async function liveForkRoundTrip(t: TestContext, flavor: Flavor): Promise<void> 
   }
   const spec = await inspectClonedServerSpec(adapter, exec, {
     live,
-    networkName: liveNet,
+    networkNames: [liveNet],
     fronts: () => [],
     signal,
   })
   assert.equal(spec.flavor, flavor.engine)
   assert.equal(spec.user, DB_USER)
   assert.equal(spec.dataDirectory, '/var/lib/mysql')
-  assert.ok(spec.aliases.includes('db'))
+  assert.ok(spec.networks[0]?.aliases.includes('db'))
   assert.equal(spec.login.user, 'root', 'the attested root password runs every read and the dump')
   assert.equal(spec.accounts.kind, 'dumped_grants')
   // A primary sharing the live config file: admitted only while both sides are read-only.
@@ -412,7 +412,7 @@ async function liveForkRoundTrip(t: TestContext, flavor: Flavor): Promise<void> 
         'SET PERSIST validate_password.policy = LOW',
       ].join('; '),
     )
-    const input = { live, networkName: liveNet, fronts: () => [], signal }
+    const input = { live, networkNames: [liveNet], fronts: () => [], signal }
     const withComponent = await inspectClonedServerSpec(adapter, exec, input)
     await assert.rejects(
       freezeServerS0(adapter, io, { runId, spec: withComponent, identities: [live], signal }),

@@ -89,6 +89,7 @@ function controls(gated: (pathAndQuery: string) => boolean) {
     registerSecret: () => assert.fail('no credential is adopted here'),
     event: () => {},
     reauthSignal: () => new AbortController().signal,
+    callerAborted: () => false,
     now: () => 100,
   }
   return { host, asked }

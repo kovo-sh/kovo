@@ -1,7 +1,7 @@
 /**
  * SANDBOX-RULE `--log-driver` (`layer: runtime`). An engine logs a container's output unless told not to, and rootless
  * Podman's default is the system journal: whatever a container prints (a volume streamed as `tar`, the rows of a query)
- * would stay on the host after the run. So every `run` names its driver, and no builder can forget it:
+ * would stay on the host after the run. So every `run` and `create` names its driver, and no builder can forget it:
  *   - {@link UNLOGGED}: a container whose output only its attached CLI, or nobody, reads;
  *   - {@link LOGGED}: a container whose log Kovo reads on purpose (a target, a clone of its servers).
  */

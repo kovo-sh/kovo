@@ -595,7 +595,7 @@ describe('the eligibility of a run on this host', () => {
     t.after(() => removeLabFsSentinel(mount))
     const extHost = NO_CLONE_HOST
     const relaysOf = (ip: typeof sinkholeIp | undefined, ext: typeof extHost | undefined) => ({
-      peerRoute: { kind: 'none' as const },
+      peerRoutes: new Map(),
       sinkholeIpFor: () => ip,
       extServices: {
         extHostFor: () => ext,

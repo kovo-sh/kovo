@@ -13,6 +13,8 @@ import { clearLeftovers } from './lab-copy-leftovers.mjs'
 import { ANSI_ESCAPES, LAB_BOOT_LOG_TAIL_LINES } from './lab-network.mjs'
 import { onSystemDocker, runtimeCommandContext, runtimeFor, systemDocker } from './runtime/index.mjs'
 import { isUserBusFailure, kvmGroupRoute, NO_USER_BUS, USER_BUS_HINT } from './runtime/linux-session.mjs'
+import { engineStop } from './runtime/linux-engine.mjs'
+import { isLeftContainer } from './runtime/linux-left-containers.mjs'
 import { VM_ENGINE } from './runtime/linux-vm-runtime.mjs'
 import { isKovosEngine, isMarkedOff, machineHere, machineOf } from './runtime/own-machine.mjs'
 import { restartNotice } from './runtime/sick-vm.mjs'
@@ -418,22 +420,50 @@ export async function stoppedDistroError(ctx, config, failure) {
 }
 
 /**
- * Why no container starts at all, when it is this login. @typedef {'user_bus' | 'user_session' | 'other'} StartFault
+ * Why a container does not start, when it is this login or what an earlier Docker left.
+ * @typedef {'user_bus' | 'user_session' | 'left_container' | 'other'} StartFault
  * @param {{ stdout?: string, stderr?: string }} res @returns {StartFault}
  */
 function startFaultOf(res) {
   const text = `${res.stderr ?? ''}\n${res.stdout ?? ''}`
   if (isUserBusFailure(text)) return 'user_bus'
+  if (isLeftContainer(text)) return 'left_container'
   return /\/sys\/fs\/cgroup\/user\.slice\/user-\d+\.slice/.test(text) ? 'user_session' : 'other'
 }
 
-/** `compose up` failures; a missing user session ({@link noUserSessionError}) or user bus gets a plain message. */
+/**
+ * A container of a Docker that ended hard still runs, or its state is left, and the Docker of now cannot end it. The start of Kovo's own
+ * Docker does (`linux-left-containers.mjs`); in another one Kovo ends nothing, and a new start of the computer is what helps.
+ * @returns {Promise<CliError>}
+ */
+async function leftContainerError(ctx) {
+  const command = 'kovo setup --json'
+  const { engine } = await (ctx.stackRuntime ?? runtimes.get(ctx) ?? systemDocker())
+  const own = engine === 'kovo-rootless-docker'
+  const host = { ...runtimeCommandContext(ctx), env: ctx.env, fs: fsp, homedir: ctx.homedir }
+  const stop = own ? await engineStop(host) : 'restart this computer'
+  const first = stop[0].toUpperCase() + stop.slice(1)
+  return new CliError(
+    `Docker could not start Kovo: ${own ? "Kovo's Docker" : 'the Docker on this computer'} ended without an orderly stop (killed, or out `
+      + 'of memory), and a container from before still stands in the way. Setup alone does not change that.',
+    {
+      hint: `${first}, then run \`${command}\`. Kovo's data stays.`,
+      remediation: [
+        { code: 'left_container', message: first, command: null },
+        { code: 'next_step', message: 'Then start Kovo again', command },
+      ],
+    },
+  )
+}
+
+/** `compose up` failures; one with a cause that Kovo knows ({@link StartFault}) gets a plain message. */
 export async function composeUpFailure(ctx, res) {
   const { startFault = startFaultOf(res) } = res
   if (startFault === 'user_bus') {
     const remediation = [{ code: 'no_user_bus', message: USER_BUS_HINT, command: 'kovo setup --json' }]
     return new CliError(NO_USER_BUS, { hint: USER_BUS_HINT, remediation })
   }
+  if (startFault === 'left_container') return leftContainerError(ctx)
   if (startFault === 'other') return dockerFailure('`docker compose up -d`', res)
   const user = userInfo().username
   return noUserSessionError(user, await kvmGroupRoute({ ...runtimeCommandContext(ctx), env: ctx.env, fs: fsp }, user))
