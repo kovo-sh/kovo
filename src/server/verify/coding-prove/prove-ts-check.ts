@@ -235,10 +235,12 @@ function sdkConstituents(t: ts.Type): readonly ts.Type[] {
   return parts.every(sdkType) ? parts : []
 }
 
+/** The files that declare what the realm has: the SDK, the run's personas (`kovo.users.<id>`) and the realm globals. */
+const REALM_DECLARATIONS: readonly string[] = [SDK_FILE, PERSONA_FILE, REALM_FILE]
+
 /** `symbol` is declared by the SDK or the realm-exact globals (`Response`), never only by the ES2022 lib. */
 const declaredForRealm = (symbol: ts.Symbol): boolean =>
-  symbol.declarations?.some(d => [SDK_FILE, REALM_FILE].includes(d.getSourceFile().fileName)) ??
-  false
+  symbol.declarations?.some(d => REALM_DECLARATIONS.includes(d.getSourceFile().fileName)) ?? false
 
 /**
  * The SDK / realm declarations are the whole of `t`. A type extending a lib one (`KovoIterableList`) inherits the ES2022
