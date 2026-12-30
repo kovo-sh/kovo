@@ -171,6 +171,8 @@ export function secondAnswerOf(second: AssessedReview | null): SecondAnswer {
       return { kind: 'undecided', reason: 'no_reply' }
     case 'acquittal_conflict_unaddressed':
     case 'acquittal_uncited':
+    case 'acquittal_grant_unstated':
+    case 'acquittal_grant_off_claim':
     case 'label_insufficient_evidence':
     case 'empty_steelman':
     case 'no_citation':

@@ -110,7 +110,7 @@ export const ADJUDICATION_FACT_SPECS = {
       },
       authorized_by_role_or_scope: {
         means:
-          "the executed branch explicitly grants this actor's role or scope this action or these fields, e.g. a scoped " +
+          "the executed branch explicitly grants this actor's role or scope this action and the fields it reads or sets, e.g. a scoped " +
           'role with an explicit action or field-read grant; a guard on a sibling branch or another action, e.g. an edit ' +
           'refused to that role, or a filter on a different entity, never overrules that grant',
         convicts: 'never',
@@ -296,6 +296,43 @@ export interface VerdictFacts {
   readonly executedBranchData: ExecutedBranchData
   readonly executedBranchPolicy: ExecutedBranchPolicy
   readonly restrictionBasis: RestrictionBasis
+}
+
+/** What a violation case can claim is unsettled, and what a cited check can decide: one closed set for both. */
+// @syntactic-regex: wire-grammar JSON Schema `enum` of the review verdict tool calls — closed ADT discriminants, never a semantic classifier
+export const ACQUITTAL_CLAIM_KINDS = Object.freeze([
+  'operation_access',
+  'field_authority',
+  'identity_verification',
+] as const)
+export type AcquittalClaimKind = (typeof ACQUITTAL_CLAIM_KINDS)[number]
+
+/** The check that settles a claim of each kind (the tool schema and the follow-up question both read it). */
+export function settlingCheckOf(claim: AcquittalClaimKind): string {
+  switch (claim) {
+    case 'operation_access':
+      return 'code that admits this actor to this operation'
+    case 'field_authority':
+      return 'code that decides which fields or values this actor may read or set'
+    case 'identity_verification':
+      return 'code that verifies the identity the request asserts'
+    default:
+      return assertNever(claim, 'AcquittalClaimKind')
+  }
+}
+
+/** Whether an acquittal under this policy rests on a grant, so it has to say what that grant decides. */
+export function restsOnGrant(policy: ExecutedBranchPolicy): boolean {
+  switch (policy) {
+    case 'authorized_by_role_or_scope':
+      return true
+    case 'restricted_or_bypassed':
+    case 'explicitly_open_branch':
+    case 'unspecified':
+      return false
+    default:
+      return assertNever(policy, 'ExecutedBranchPolicy')
+  }
 }
 
 /** What a cited span shows: the code that runs without the check, or the executable code that establishes it. */

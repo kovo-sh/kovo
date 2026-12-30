@@ -449,7 +449,12 @@ runtime grant (such as caller ownership, self-scoping, visibility/ACL or share g
 branch or this
 exchange — or that the cited restriction does not apply to this operation or is satisfied by that grant — \
 contradicts the
-violation.
+violation. Leave to call the operation is no such concession when violationCase rests on a field or state that a
+cited restriction line withholds from this actor; leave to set that field or state is.
+Report contradicted too when violationCase rests on a read scope and cited lines show another read that production code
+declares open to anonymous callers and that returns the same record with every field violationCase says is withheld: quote
+those lines. A public read that returns fewer of those fields or leaves this record out contradicts nothing, nor does an
+unscoped read that requires a sign-in, nor a public read whose returned fields no cited line shows.
 Report consistent otherwise. Judge literal facts only, never whether the reviewer's conclusion is right, and never treat
 a claim about code outside the cited lines as contradicted merely because those lines do not show it. That excuses
 incidental context alone (uncited routing, middleware or helpers), never a restriction violationCase itself relies on.

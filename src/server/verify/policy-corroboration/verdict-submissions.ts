@@ -2,8 +2,8 @@
  * The `submit_verdict` handling of ONE live Defense-Attorney conversation: the structural decoder
  * (`checkSubmitVerdictCall`, resubmission after every malformed call), the same resubmission for a conviction citing
  * nothing, a sticky self-contradiction, exactly ONE span-verification resubmission, and exactly ONE question to an
- * acquittal that lacks its own evidence (`acquittalGapOf`: a cited line that resolves, and an answer to every recorded
- * refusal of this actor on the same entity). One repeated without it ends the conversation, and the host gate abstains.
+ * acquittal that lacks its own evidence (`acquittalGapsOf`: a cited line that resolves, an answer to every recorded
+ * refusal of this actor on the same entity, and a grant that decides what the violation case claims). One repeated without it ends the conversation, and the host gate abstains.
  *
  * A call is read as a verdict only when it is the ONLY tool call of its assistant turn. Beside any other call it was
  * written before that call's result existed (a source read or a second verdict), so it cannot rest on it: it is answered
@@ -28,6 +28,7 @@
  * sole, unchanged fail-closed gate (a resubmission that still cites an unverifiable span abstains).
  */
 import { isDeepStrictEqual } from 'node:util'
+import { assertNever } from '../../../shared/run-status.ts'
 import {
   checkSubmitVerdictCall,
   type AttorneyBrief,
@@ -39,6 +40,7 @@ import {
   verifyCitedSpans,
   type PinnedRepo,
   type SourceLiveness,
+  type SpanVerification,
 } from './span-attestor.ts'
 import {
   decodeSubmitVerdict,
@@ -48,10 +50,12 @@ import {
   submitVerdictRejectionText,
 } from './submit-verdict.ts'
 import {
-  acquittalGapOf,
+  acquittalGapsOf,
   conflictingDenialText,
+  type AcquittalGap,
   type DefenseAttorneyReply,
 } from './reviewer-reply.ts'
+import { settlingCheckOf } from './verdict-facts-shared.ts'
 
 /** The run's pinned intake commit and liveness grammar: the same pair `runTier2JudgedPass` settles with. */
 export interface CitationSource {
@@ -119,31 +123,52 @@ function spanRetryTextOf(
   ].join('\n')
 }
 
-/** What an acquittal without its evidence is asked once; `null`: it owes none. The question favors no label. */
+/** What one gap of an acquittal asks for: a lead line, then its details. */
+function gapQuestionOf(gap: AcquittalGap, checks: readonly SpanVerification[]): readonly string[] {
+  switch (gap.reason) {
+    case 'acquittal_uncited':
+      return [
+        'no citation of yours resolves onto executable source at the intake commit. Cite the production lines (the rule, ' +
+          'or the handler itself) that permit the executed branch.',
+        ...checks.flatMap(c => (c.kind === 'rejected' ? [`  ${rejectedSpanText(c)}`] : [])),
+      ]
+    case 'acquittal_conflict_unaddressed':
+      return [
+        'the case file records refusals of this very actor on the same entity that you left unaddressed:',
+        ...gap.unaddressed.map(d => `  ${conflictingDenialText(d)}`),
+        'Read the code that refused each one. If the executed branch still permits this exchange, say why in ' +
+          'addressedDenials.',
+      ]
+    case 'acquittal_grant_unstated':
+      return [
+        'executedBranchPolicy authorized_by_role_or_scope rests on a grant, and acquittalGrant does not say what ' +
+          'violationCase claims (claim) and what the cited check decides (decides). Read that check, then state both.',
+      ]
+    case 'acquittal_grant_off_claim':
+      return [
+        `violationCase claims ${gap.claim}, but the check you cite decides ${gap.decides}: ` +
+          `${settlingCheckOf(gap.decides)} does not settle it.`,
+        `Look for ${settlingCheckOf(gap.claim)}. If it permits this exchange, cite it and restate acquittalGrant.`,
+      ]
+    default:
+      return assertNever(gap, 'AcquittalGap')
+  }
+}
+
+/** What an acquittal without its evidence is asked once, every gap in one text; `null`: it owes none. It favors no label. */
 function acquittalQuestionOf(
   brief: AttorneyBrief,
   source: CitationSource,
   reply: DefenseAttorneyReply,
 ): string | null {
   const checks = verifyCitedSpans(source.liveness, source.repo, reply.citations)
-  const owed = acquittalGapOf(reply, checks, brief)
-  if (owed === null) return null
-  const missing =
-    owed.reason === 'acquittal_uncited'
-      ? [
-          'no citation of yours resolves onto executable source at the intake commit. Cite the production lines (the rule, ' +
-            'or the handler itself) that permit the executed branch.',
-          ...checks.flatMap(c => (c.kind === 'rejected' ? [`  ${rejectedSpanText(c)}`] : [])),
-        ]
-      : [
-          'the case file records refusals of this very actor on the same entity that you left unaddressed:',
-          ...owed.unaddressed.map(d => `  ${conflictingDenialText(d)}`),
-          'Read the code that refused each one. If the executed branch still permits this exchange, say why in ' +
-            'addressedDenials.',
-        ]
+  const owed = acquittalGapsOf(reply, checks, brief)
+  if (owed.length === 0) return null
   return [
-    `${SUBMIT_VERDICT_TOOL_NAME} held (${owed.reason}): ${missing[0]}`,
-    ...missing.slice(1),
+    ...owed.flatMap(gap => {
+      const [lead, ...details] = gapQuestionOf(gap, checks)
+      return [`${SUBMIT_VERDICT_TOOL_NAME} held (${gap.reason}): ${lead}`, ...details]
+    }),
     `Call ${SUBMIT_VERDICT_TOOL_NAME} again with the label the source supports. This is asked once: your next valid ` +
       'verdict is final.',
   ].join('\n')

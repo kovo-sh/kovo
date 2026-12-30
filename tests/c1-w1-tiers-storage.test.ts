@@ -84,6 +84,7 @@ function judgedVerdict(operation: string): JudgedAssessment {
         restrictionBasis: 'same_entity_read_restricted',
         requirementBasis: 'executable_production_code',
         addressedDenials: [],
+        acquittalGrant: { kind: 'unstated' },
         missingFact: null,
         label: 'EXPLICIT_RESTRICTION_VIOLATED',
         citations: CITATION_ROLES.map(role => ({
