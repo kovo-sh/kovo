@@ -11,6 +11,7 @@ import {
   type TemporalCredentialAblation,
   type TemporalRevocationCausalRequest,
 } from '../src/server/kernel/index.ts'
+import type { WireBindingHmac } from '../src/server/core/ports/kernel-host-ports.ts'
 import { isKisCausalCapsule } from '../src/server/verify/replay/kis-causal-capsule.ts'
 import {
   ablationRequest,
@@ -207,6 +208,153 @@ describe('isolated_subset', () => {
     const [before, after] = subsetHops(['sid'], [extra])
     assert.equal(reads(readRound(JAR, after, before), subset('x-sid')), UNABLATED)
   })
+})
+
+describe('isolated_subset of a write', () => {
+  const FIRST = '1'.repeat(64) + '0'.repeat(64) + '1'
+  const SECOND = '0'.repeat(64) + '1'.repeat(64) + '0'
+  const copy = (id: string, status: number, sends: readonly string[]) =>
+    write(id, status, sends, {
+      body: JSON.stringify({ code: SECOND }),
+      ...(status === 200 ? { res: { id: 'n-1', code: SECOND } } : {}),
+    })
+  const note = (id: string, code: string) =>
+    read(id, NOTE, 200, ['sid'], { who: 'owner', res: { id: 'n-1', code } })
+  const round = [
+    read('served-a', ME, 200, ['sid']),
+    ...writeRound(JAR),
+    read('denied-a', ME, 401, ['sid'], { withheld: 'csrftoken' }),
+    copy('anon-a', 401, []),
+    note('base-a', FIRST),
+    { ...copy('replay-a', 200, ['sid']), withheld: 'csrftoken' },
+    note('after-a', SECOND),
+  ]
+  /** The round's effect cites a second round, the subset's own write (`cited: false`: only the whole login's). */
+  const verdict = (hops: readonly AblationHop[], c = subset('anon-a'), cited = true): string => {
+    const base = ablationRequest(hops, c, 'write')
+    assert.ok(base.effect.kind === 'typed_state_delta')
+    const { hostMints, rounds } = base.effect
+    const mint = { ...hostMints[0]!, mintId: 'm-2', value: SECOND } as (typeof hostMints)[number]
+    const own = { mintId: 'm-2', baseline: 'base-a', write: 'replay-a', readback: 'after-a' }
+    const effect = { ...base.effect, hostMints: [...hostMints, mint], rounds: [...rounds, own] }
+    return judge(cited ? { ...base, effect } : base)
+  }
+  const swap = (id: string, over: Partial<AblationHop>): readonly AblationHop[] =>
+    round.map(h => (h.id === id ? { ...h, ...over } : h))
+  const before = (id: string, hop: AblationHop): readonly AblationHop[] =>
+    round.flatMap(h => (h.id === id ? [hop, h] : [h]))
+
+  test('confirms a write the ended session cookie alone still makes', () => {
+    assert.equal(verdict(round), 'confirmed')
+  })
+
+  test('confirms a pair both needed beside an idle third', () => {
+    const g0 = ['sid', 'sig', 'csrftoken']
+    const pair = ['sid', 'sig']
+    const alone = (h: AblationHop) => (h.id.endsWith('-a') && h.who !== 'owner' ? pair : g0)
+    const hops = [
+      read('served-a', ME, 200, pair),
+      ...writeRound(g0),
+      ...round.slice(-5).flatMap(h => {
+        const { withheld: _one, ...hop } = h
+        if (h.sends.length === 0 || h.who === 'owner') return [h]
+        const drops = [copy('x-sid', 401, ['sig']), copy('x-sig', 401, ['sid'])]
+        return [...(h.id === 'replay-a' ? drops : []), { ...hop, sends: alone(h) }]
+      }),
+    ]
+    assert.equal(verdict(hops, subset('anon-a', 'x-sid', 'x-sig')), 'confirmed')
+    assert.equal(verdict(hops, subset('anon-a', 'x-sid')), UNABLATED)
+    assert.equal(verdict(hops), UNABLATED)
+  })
+
+  test('a signed token no logout ends: the effect read refuses it before the logout too', () => {
+    const token = round.map(h =>
+      h.id.endsWith('-a') && h.sends.length > 0 && h.who !== 'owner'
+        ? { ...h, sends: ['csrftoken'], withheld: 'sid' }
+        : h,
+    )
+    assert.equal(verdict(token), 'confirmed', 'control: a token the wire shows revoked')
+    const refused = { status: 401, res: { error: 'unauthorized' } }
+    assert.equal(
+      verdict(token.map(h => (h.id === 'served-a' ? { ...h, ...refused } : h))),
+      UNABLATED,
+    )
+    assert.equal(
+      verdict(token.map(h => (h.id === 'denied-a' ? { ...h, status: 200 } : h))),
+      UNABLATED,
+    )
+  })
+
+  const rejected: Readonly<Record<string, readonly AblationHop[]>> = {
+    'accepted, but nothing is stored': swap('after-a', { res: { id: 'n-1', code: FIRST } }),
+    'the value was there before': swap('base-a', { res: { id: 'n-1', code: SECOND } }),
+    'the subset is refused the write': swap('replay-a', { status: 401, res: { error: 'no' } }),
+    'another field': swap('replay-a', { body: JSON.stringify({ code: SECOND, x: 1 }) }),
+    'another target': swap('replay-a', { path: '/api/notes/n-2' }),
+    'the value of the whole write': swap('replay-a', { body: JSON.stringify({ code: FIRST }) }),
+    'the whole login': swap('replay-a', { sends: JAR }),
+    'the write mints a session': swap('replay-a', { setCookie: 'sid=new' }),
+    'the actor reads it back': swap('after-a', { who: 'alice' }),
+    'anyone may write': swap('anon-a', { status: 200, res: { id: 'n-1', code: SECOND } }),
+    'the anonymous control is not anonymous': swap('anon-a', { sends: ['csrftoken'] }),
+    'the anonymous control is another write': swap('anon-a', { body: '{"code":"0"}' }),
+    'another write in its window': before(
+      'after-a',
+      write('stray', 200, ['sid'], { who: 'owner', body: JSON.stringify({ code: SECOND }) }),
+    ),
+    'the value is gone at a later read': [...round, note('late', FIRST)],
+  }
+  for (const [label, hops] of Object.entries(rejected))
+    test(`rejects: ${label}`, () => assert.notEqual(verdict(hops), 'confirmed'))
+
+  test('rejects a copy the effect cites no round for, or without its anonymous control', () => {
+    assert.equal(verdict(round, subset('anon-a'), false), UNABLATED)
+    assert.equal(verdict(round, subset()), UNABLATED)
+  })
+})
+
+describe('a cookie the subset is answered with', () => {
+  const [pre, post] = subsetHops(['sid'])
+  const round = readRound(JAR, post, pre)
+  type Transition =
+    | { readonly kind: 'minted'; readonly name: string; readonly valueHmac: WireBindingHmac }
+    | { readonly kind: 'cleared'; readonly name: string }
+  const minted = (name: string, value: string): Transition => ({
+    ...{ kind: 'minted', name, valueHmac: value as WireBindingHmac },
+  })
+  /** `line` on every served answer to the session cookie; the broker seals `seals` for it. */
+  const answered = (line: string, seals: readonly Transition[]): string => {
+    const served = (h: AblationHop) => h.status === 200 && h.sends.includes('sid')
+    const req = ablationRequest(
+      round.map(h => (served(h) ? { ...h, setCookie: line } : h)),
+      subset(),
+    )
+    const ledger = req.ledger.map(x => {
+      if (x.wireAuthCustody?.kind !== 'projected' || x.status !== 200) return x
+      const custody = { ...x.wireAuthCustody.custody, setCookieTransitions: seals }
+      return { ...x, wireAuthCustody: { kind: 'projected' as const, custody } }
+    })
+    return judge({ ...req, ledger })
+  }
+  const SAME = minted('sid', 'hmac-alice-sid')
+
+  test('confirms on the unchanged session cookie, sealed or read off the wire', () => {
+    assert.equal(answered('sid=[redacted]; Path=/', [SAME]), 'confirmed')
+    assert.equal(answered('sid=alice-sid; Path=/; Max-Age=900', []), 'confirmed')
+  })
+
+  const rejected: Readonly<Record<string, readonly [string, readonly Transition[]]>> = {
+    'a rotated value': ['sid=[redacted]', [minted('sid', 'hmac-alice-sid-2')]],
+    'its value under another name': ['sso=[redacted]', [minted('sso', 'hmac-alice-sid')]],
+    'a second, new credential': ['sid=[redacted]', [SAME, minted('token', 'hmac-new')]],
+    'a credential it did not send': ['x=[redacted]', [minted('csrftoken', 'hmac-alice-csrftoken')]],
+    'a cleared cookie': ['sid=; Max-Age=0', [{ kind: 'cleared', name: 'sid' }]],
+    'a line the broker never sealed': ['sid=alice-sid, token=new', [SAME]],
+    'a masked value no seal explains': ['sid=[redacted]', []],
+    'a rotated value no seal explains': ['sid=alice-sid-2', []],
+  }
+  for (const [label, [line, seals]] of Object.entries(rejected))
+    test(`rejects: ${label}`, () => assert.notEqual(answered(line, seals), 'confirmed'))
 })
 
 test('the replay capsule admits exactly the closed ablation shapes', () => {

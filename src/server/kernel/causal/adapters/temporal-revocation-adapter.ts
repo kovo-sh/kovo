@@ -67,6 +67,7 @@ import {
 } from '../evaluator.ts'
 import type { NegControl } from '../neg-control.ts'
 import type { PremiseHandoff } from '../premise-chain.ts'
+import { evaluateTypedStateDelta } from '../delta-witness.ts'
 import { codecDocumentOf } from '../sealed-owner-read.ts'
 import type { WireCredentialAtom } from '../../../core/ports/kernel-host-ports.ts'
 import { boundedCanonicalEqual } from '../../support/bounded-json-walk.ts'
@@ -81,6 +82,7 @@ import {
   type CausalAdapterFail,
 } from './non-authz-causal-adapter.ts'
 import { sealedBodyText } from '../../wire-leaves.ts'
+import { setCookieAttributes, setCookieLines } from '../../../core/http/html-wire-codec.ts'
 import { matchAuthWireSink } from '../../../core/http/auth-custody-facts.ts'
 import {
   isSingleLocationUri,
@@ -93,7 +95,7 @@ import {
   TARGET_AXIS,
   wholeOkRead,
 } from '../../support/delete-held.ts'
-import { hasNoCredential } from '../../support/request-credentials.ts'
+import { hasNoCredential, isMaskedWireValue } from '../../support/request-credentials.ts'
 import { classifySessionBoundary } from '../../support/session-boundary.ts'
 import { idTokens } from '../../support/shared-authz-bedrock.ts'
 import { requestPathSegments } from '../../support/object-address.ts'
@@ -143,8 +145,9 @@ export interface TemporalRevocationEvidence {
 /**
  * Which credentials of G0 the replay needed, by wire answers. `single_atom`: G0 is one credential, which the anonymous
  * control already left out. `leave_one_out`: the replayed request, sent once without each credential of G0 between the
- * effect and the replay, was refused every time. `isolated_subset` (reads only): a proper subset of G0 alone was served
- * before the revocation, refused after it, and then served the replayed read; `ablations` leave one of several out.
+ * effect and the replay, was refused every time. `isolated_subset`: a proper subset of G0 alone was served before the
+ * revocation, refused after it, and then served the replayed request; `ablations` leave one of several out. A replayed
+ * write is sent with a host value of its own: the effect cites a round for it, and `ablations` its anonymous control.
  */
 export type TemporalCredentialAblation<A> =
   | { readonly kind: 'single_atom' }
@@ -420,13 +423,46 @@ const setsNoCookie = (p: FactEvidenceProjection, arm: CustodyArm): boolean => {
   return !('kind' in cookies) && cookies.length === 0
 }
 
+/**
+ * Whether the answer mints no credential: it sets no cookie, or only sends back cookies `arm` itself sent, each under
+ * its own name with its value unchanged (a rolling session's new expiry). Broker custody decides by value HMAC when it
+ * sealed any `Set-Cookie`, one for every recorded line; else the sealed `Cookie` and `Set-Cookie` values do. A cleared,
+ * renamed, changed, masked or unread cookie is no such answer.
+ */
+function mintsNoCredential(p: FactEvidenceProjection, arm: CustodyArm): boolean {
+  const wire = p.view.wireHeaders(arm.ref, 'response', 'set-cookie')
+  if ('kind' in wire) return false
+  const lines = wire.flatMap(l => setCookieLines(p.view.read(l)))
+  const sealed = arm.fact.wireAuthCustody?.setCookieTransitions ?? []
+  if (sealed.length > 0) {
+    const held = arm.fact.wireAuthCustody?.wireCredentialAtoms ?? []
+    const unchanged = (name: string, value: string) =>
+      held.some(a => a.carrier === 'cookie' && a.name === name && a.valueHmac === value)
+    return (
+      sealed.length >= lines.length &&
+      sealed.every(t => t.kind === 'minted' && unchanged(t.name, t.valueHmac))
+    )
+  }
+  if (wire.length === 0) return true
+  const cookies = p.view.wireHeaders(arm.ref, 'request', 'cookie')
+  if ('kind' in cookies || lines.length === 0) return false
+  const sent = new Set(cookies.flatMap(c => p.view.read(c).split(';')).map(pair => pair.trim()))
+  return lines.every(line => {
+    const cookie = setCookieAttributes(line)
+    if (cookie === null || cookie.value === '' || isMaskedWireValue(cookie.value)) return false
+    return sent.has(`${cookie.name}=${cookie.value}`)
+  })
+}
+
 /** `a` sent `b`'s very request (target, operation, whole body and other headers), credentials apart. */
 function sameRequest(p: FactEvidenceProjection, a: CustodyArm, b: CustodyArm): boolean {
   const line = requestLine(p, a)
   if (line === null || line !== requestLine(p, b)) return false
-  const axes = ['origin', 'object', 'operation', 'requestPlane'] as const
-  return !('kind' in p.view.bind(a.ref, b.ref, axes, { baseline: null }))
+  return !('kind' in p.view.bind(a.ref, b.ref, REQUEST_AXES, { baseline: null }))
 }
+const REQUEST_AXES = ['origin', 'object', 'operation', 'requestPlane'] as const
+/** Two writes of different host values: their equal text, values apart, binds the object no axis can read. */
+const VALUED_AXES = ['origin', 'operation', 'requestPlane'] as const
 
 /**
  * Whether `ablations` prove every credential of `g` necessary: one arm per credential, each `replay`'s very request
@@ -502,21 +538,163 @@ function credentialAblationGate(
         ? null
         : unablated()
     case 'isolated_subset':
-      return e.effect.kind === 'read_replay_post_revoke'
-        ? isolatedSubsetGate(p, e, w, c, { g0, anon, ownBefore: e.effect.ownBefore })
-        : unablated()
+      return isolatedSubsetGate(p, e, w, c, { g0, anon })
     default:
       return assertNever(c)
   }
 }
+
+type TypedDelta = Extract<CausalEffect, { readonly kind: 'typed_state_delta' }>
+
+/** The rounds of `effect` that `write` made, or (`others`) every other one, each with its own host mint. */
+function roundsOf(effect: TypedDelta, write: CustodyArm, of: 'write' | 'others'): TypedDelta {
+  const rounds = effect.rounds.filter(
+    r => (r.write.fact.exchangeId === write.fact.exchangeId) === (of === 'write'),
+  )
+  const hostMints = effect.hostMints.filter(m => rounds.some(r => r.mintId === m.mintId))
+  return { ...effect, rounds, hostMints }
+}
+
+/**
+ * The effect G0's own replay is judged on. A write sent with a part of G0 is judged apart ({@link subsetWriteShown}).
+ * An earlier send of the replayed read, by G0 and answered with no new credential, is the read itself: a rolling
+ * session's unchanged `Set-Cookie` on it is no write in the replay's window.
+ */
+function replayEffectOf(
+  p: FactEvidenceProjection,
+  e: TemporalRevocationEvidence,
+): TemporalRevocationEvidence['effect'] {
+  const { effect, postRevokeReplay: replay, credentialAblation: c } = e
+  if (effect.kind === 'read_replay_post_revoke') {
+    const g0 = atomSetOf(replay)
+    const resent = new Set(
+      p.facts.flatMap(f => {
+        const x = p.arm(f)
+        const same =
+          x !== null &&
+          g0 !== null &&
+          sameAtoms(atomSetOf(x), g0) &&
+          sameRequest(p, x, replay) &&
+          decodedRead(p, x) &&
+          wholeOkRead(p, x) &&
+          mintsNoCredential(p, x)
+        return same ? [f.exchangeId] : []
+      }),
+    )
+    return { ...effect, otherWrites: effect.otherWrites.filter(id => !resent.has(id)) }
+  }
+  return c.kind === 'isolated_subset' && effect.kind === 'typed_state_delta'
+    ? roundsOf(effect, c.replaySubset, 'others')
+    : effect
+}
+
+const standingKindOf = (e: TemporalRevocationEvidence) =>
+  e.revocationScope.kind === 'grant_or_share_revoke' ? 'revoked_access_grant' : 'revoked_grant'
+
+/**
+ * Whether the write sent with the subset alone changed the entity. A bare `2xx` shows none: the target may accept a
+ * write it never makes. The evaluator judges the whole login's write; this one is that write but for its host value,
+ * between two reads that are the evaluator's own readback again (so of the same entity, by the same other principal):
+ *  - its 128-bit value is absent before it and stored after it, in every later such read too;
+ *  - no other write of the ledger, the whole login's included, touches that window;
+ *  - the same write without any credential was cleanly refused after the subset's own refusal and before it.
+ */
+function subsetWriteShown(
+  p: FactEvidenceProjection,
+  e: TemporalRevocationEvidence,
+  effect: TypedDelta,
+  c: IsolatedSubset,
+  anonSubset: CustodyArm,
+): boolean {
+  const { deniedAfterSubset: denied, replaySubset: write } = c
+  const whole = roundsOf(effect, write, 'others')
+  const [round, ...more] = roundsOf(effect, write, 'write').rounds
+  const replayed = whole.rounds.find(
+    r => r.write.fact.exchangeId === e.postRevokeReplay.fact.exchangeId,
+  )
+  if (round === undefined || more.length > 0 || replayed === undefined) return false
+  const { baseline, readback } = round
+
+  const persona = (arm: CustodyArm): string | null => {
+    const custody = probeCredentialCustodyOf(p, arm)
+    return custody.kind === 'host_issued' ? custody.binding.personaHandle : null
+  }
+  const unvalued = (arm: CustodyArm, mintId: string): string | null => {
+    const [mint, ...others] = effect.hostMints.filter(m => m.mintId === mintId)
+    if (mint?.kind !== 'string' || others.length > 0) return null
+    const parts = requestLine(p, arm)?.split(mint.value) ?? []
+    return parts.length < 2 ? null : JSON.stringify(parts)
+  }
+  const sent = unvalued(write, round.mintId)
+  const sameWrite =
+    servedWrite(p, write) &&
+    persona(write) !== null &&
+    persona(write) === persona(e.postRevokeReplay) &&
+    sent !== null &&
+    sent === unvalued(e.postRevokeReplay, replayed.mintId) &&
+    !('kind' in p.view.bind(write.ref, e.postRevokeReplay.ref, VALUED_AXES, { baseline: null }))
+  const controlled =
+    attestedAnonymous(anonSubset) &&
+    deniedOnWire(p, anonSubset) &&
+    isCleanClientRejection(p, anonSubset) &&
+    sameRequest(p, anonSubset, write) &&
+    strictlyBefore(p, denied, anonSubset) &&
+    strictlyBefore(p, anonSubset, write)
+  if (!sameWrite || !controlled) return false
+
+  const observer = atomSetOf(replayed.readback)
+  const observes = (arm: CustodyArm): boolean =>
+    observer !== null &&
+    observer.size > 0 &&
+    sameAtoms(atomSetOf(arm), observer) &&
+    sameRequest(p, arm, replayed.readback) &&
+    decodedRead(p, arm)
+  const outside = (id: string): boolean => {
+    const arm = p.facts.flatMap(f => (f.exchangeId === id ? [p.arm(f)] : []))[0] ?? null
+    return arm !== null && (strictlyBefore(p, arm, baseline) || strictlyBefore(p, readback, arm))
+  }
+  const others = [...effect.otherWrites, ...whole.rounds.map(r => r.write.fact.exchangeId)]
+  const bracketed =
+    [baseline, readback].every(a => observes(a) && wholeOkRead(p, a)) &&
+    strictlyBefore(p, effect.create, baseline) &&
+    strictlyBefore(p, baseline, write) &&
+    strictlyBefore(p, write, readback) &&
+    others.every(outside)
+  if (!bracketed) return false
+
+  const stored = (after: CustodyArm): boolean =>
+    evaluateTypedStateDelta({
+      createResponse: codecDocumentOf(p, effect.create),
+      entityPath: effect.entityPath,
+      fieldPath: effect.fieldPath,
+      hostMints: effect.hostMints,
+      rounds: [
+        {
+          mintId: round.mintId,
+          baseline: codecDocumentOf(p, baseline),
+          readback: codecDocumentOf(p, after),
+        },
+      ],
+    }).ok
+  const later = p.facts.flatMap(f => {
+    const arm = p.arm(f)
+    return arm !== null && strictlyBefore(p, readback, arm) && observes(arm) ? [arm] : []
+  })
+  return [readback, ...later].every(stored)
+}
+
+type IsolatedSubset = Extract<
+  TemporalCredentialAblation<CustodyArm>,
+  { readonly kind: 'isolated_subset' }
+>
 
 /** A proper subset of G0 is itself a revoked grant: served before the revoke, refused after it, then served again. */
 function isolatedSubsetGate(
   p: FactEvidenceProjection,
   e: TemporalRevocationEvidence,
   w: ServedThenDenied,
-  c: Extract<TemporalCredentialAblation<CustodyArm>, { readonly kind: 'isolated_subset' }>,
-  round: { readonly g0: AtomSet; readonly anon: CustodyArm; readonly ownBefore: CustodyArm },
+  c: IsolatedSubset,
+  round: { readonly g0: AtomSet; readonly anon: CustodyArm },
 ): CausalAdapterFail | null {
   const { servedBeforeSubset: before, deniedAfterSubset: denied, replaySubset: replay } = c
   const { g0, anon } = round
@@ -524,7 +702,9 @@ function isolatedSubsetGate(
   if (subset === null || subset.size === 0 || subset.size >= g0.size) return unablated()
   const arms = [before, denied, replay]
   // The credentials sent decide the subset: the custody names a withheld one whenever exactly one was left out.
-  const isolated = arms.every(a => sameAtoms(atomSetOf(a), subset) && decodedRead(p, a))
+  const isolated =
+    arms.every(a => sameAtoms(atomSetOf(a), subset)) &&
+    [before, denied].every(a => decodedRead(p, a))
   if (!isolated || ![...subset.keys()].every(k => g0.has(k))) return unablated()
   if (anonControlGate(p, anon, arms) !== null) return unablated()
   const scope = e.revocationScope
@@ -536,17 +716,31 @@ function isolatedSubsetGate(
   const effectShown =
     [before, denied].every(a => sameRequest(p, a, w.servedBefore)) &&
     servedOk(p, before) &&
-    setsNoCookie(p, before) &&
+    mintsNoCredential(p, before) &&
     effectRefusalMiss(p, denied, scope.kind === 'grant_or_share_revoke', anon) === null
-  const [own, served] = [codecDocumentOf(p, round.ownBefore), codecDocumentOf(p, replay)]
+  if (!ordered || !effectShown || !mintsNoCredential(p, replay)) return unablated()
+  if (e.effect.kind !== 'read_replay_post_revoke') {
+    // The write's own anonymous control leads its ablations; one credential alone needs no other.
+    const [anonSubset, ...drops] = c.ablations
+    const at = { effect: denied, replay, anon, read: false }
+    const necessary =
+      subset.size === 1 ? drops.length === 0 : everyAtomNecessary(p, subset, drops, at)
+    return e.effect.kind === 'typed_state_delta' &&
+      anonSubset !== undefined &&
+      necessary &&
+      subsetWriteShown(p, e, e.effect, c, anonSubset)
+      ? null
+      : unablated()
+  }
+  const [own, served] = [codecDocumentOf(p, e.effect.ownBefore), codecDocumentOf(p, replay)]
   const replayed =
+    decodedRead(p, replay) &&
     sameRequest(p, replay, e.postRevokeReplay) &&
     wholeOkRead(p, replay) &&
-    setsNoCookie(p, replay) &&
     own.kind === 'json' &&
     served.kind === 'json' &&
     boundedCanonicalEqual(own.root, served.root)
-  if (!ordered || !effectShown || !replayed) return unablated()
+  if (!replayed) return unablated()
   if (deniedAfterReplay(p, replay)) return revocationMiss('revocation_denied_after_replay')
   // One credential alone needs no further ablation: the anonymous control already left it out.
   const necessary =
@@ -928,15 +1122,17 @@ export function adaptTemporalRevocation(
   if (deniedAfterReplay(p, e.postRevokeReplay))
     return revocationMiss('revocation_denied_after_replay')
   // C104a W1: G0 is host-issued; the evaluator re-derives that from the replay's wire custody and re-checks the witness.
-  const kind =
-    e.revocationScope.kind === 'grant_or_share_revoke' ? 'revoked_access_grant' : 'revoked_grant'
-  const standing = { kind, revoke: e.revoke, deniedAfter: w.deniedAfter } as const
+  const standing = {
+    kind: standingKindOf(e),
+    revoke: e.revoke,
+    deniedAfter: w.deniedAfter,
+  } as const
   return evaluateCausalProof(
     {
       claim: { dimension: 'authn', probe: e.postRevokeReplay },
       control: e.control,
       entitlement: { kind: 'credential_custody', standing },
-      effect: e.effect,
+      effect: replayEffectOf(p, e),
       premises: e.premises,
     },
     p,
