@@ -125,8 +125,9 @@ const attestedRan = (r: ShardResult): string[] | null =>
  *
  * Tests-only machines (pool-registry `testsOnly`) take test-only shards, late joins and test shards' retries; never the
  * checks. Files one of them failed, skipped cases of or left without a result run again at once on another pool node
- * through that same retry path (tests-only-failures.mts), beside the running siblings, and only that run counts. When it
- * gives no verdict the whole check stays inconclusive.
+ * through that same retry path (tests-only-failures.mts), beside the running siblings, and only that run counts. When no
+ * other node takes them, the primary runs them after its own shard. A file it fails fails the branch; one it skips cases
+ * of too stays open. When the second run gives no verdict the whole check stays inconclusive.
  */
 async function dispatchPreEnqueue(req: Request): Promise<FanoutResult> {
   const pool = shardPeers(req.primary, process.env)
@@ -152,6 +153,8 @@ async function dispatchPreEnqueue(req: Request): Promise<FanoutResult> {
   let keptOff: ReadonlySet<string> = new Set()
   /** Test runs outside the stream that hold a node now: a failed branch waits for them, so it names their files too. */
   const placedRuns = new Set<Promise<unknown>>()
+  /** The primary's test runs in turn: its streamed shard, then each second run that no other node took. */
+  let primaryTests: Promise<unknown> = Promise.resolve()
   /** The first second run that ended without a verdict: the check can no longer pass. */
   let unsettled: ShardResult | null = null
   /** The slow test files of every settled run, by file (a re-run replaces the run it repeats). */
@@ -348,6 +351,26 @@ async function dispatchPreEnqueue(req: Request): Promise<FanoutResult> {
       say,
     })
 
+  /** `files` on the primary, after its own shard; a file it leaves open as well is no verdict. */
+  const secondRunOnPrimary = (
+    files: readonly string[],
+    settle: (tree: TreeRun) => ShardResult,
+  ): Promise<ShardResult> => {
+    const settled = primaryTests.then(async () => {
+      const tree = await run(req.primary, files)
+      if (!tree) return cancelled()
+      const result = settle(tree)
+      if (result.kind === 'inconclusive' || !result.value.ok) return result
+      const still = openFiles(result.value, files).map(o => o.file)
+      return still.length
+        ? inconclusive('no_verdict', `${req.primary.node} left open too: ${still.join(', ')}`)
+        : result
+    })
+    primaryTests = settled
+    placedRuns.add(settled)
+    return settled.finally(() => placedRuns.delete(settled))
+  }
+
   /** The second run of a tests-only machine's `open` files; it decides for all the files that machine was handed. */
   const secondRun = async (
     shard: number,
@@ -357,23 +380,21 @@ async function dispatchPreEnqueue(req: Request): Promise<FanoutResult> {
     const files = open.map(o => o.file)
     const why = `${files.length} of ${tree.files.length} file(s) open after tests-only node ${tree.node.node}`
     const started = performance.now()
-    const result = await retry(
-      shard,
-      files,
-      tree.node,
-      inconclusive('no_verdict', why),
-      ordinary,
-      again => {
-        const settled = settleTree(again)
-        if (settled.kind === 'conclusive') {
-          const { tip, merged, repo } = req
-          const [first, second] = [machine(tree.node), machine(again.node)]
-          const suites = settled.value.suites ?? []
-          recordSecondRun({ repo, tip, merged, env: process.env, say, first, second, open, suites })
-        }
-        return settled
-      },
-    )
+    let ran = false
+    const settle = (again: TreeRun): ShardResult => {
+      ran = true
+      const settled = settleTree(again)
+      if (settled.kind === 'conclusive') {
+        const { tip, merged, repo } = req
+        const [first, second] = [machine(tree.node), machine(again.node)]
+        const suites = settled.value.suites ?? []
+        recordSecondRun({ repo, tip, merged, env: process.env, say, first, second, open, suites })
+      }
+      return settled
+    }
+    const none = inconclusive('no_verdict', why)
+    const other = await retry(shard, files, tree.node, none, ordinary, settle)
+    const result = ran ? other : await secondRunOnPrimary(files, settle)
     say(
       `PRE_ENQUEUE_SECOND_RUN shard=${shard} first=${tree.node.node} files=${files.length} ` +
         `verdict=${result.kind === 'inconclusive' ? 'none' : result.value.ok ? 'pass' : 'fail'} ` +
@@ -526,7 +547,10 @@ async function dispatchPreEnqueue(req: Request): Promise<FanoutResult> {
           { kind: 'tests', files: s.head, stream: s.token },
           s.logPath,
         )
-        if (!s.leaseId) return handle
+        if (!s.leaseId) {
+          primaryTests = handle.done
+          return handle
+        }
         pendingLeases.delete(s.leaseId)
         return { done: onShardLease(s.leaseId, () => handle.done), cancel: () => handle.cancel() }
       },
