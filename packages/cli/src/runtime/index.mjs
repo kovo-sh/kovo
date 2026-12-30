@@ -27,7 +27,15 @@ export { runtimeCommandContext, runWindowsPowerShell } from './command-context.m
 /** @typedef {Extract<Awaited<ReturnType<typeof linux.install | typeof macos.install | typeof windows.install>>, {kind:'ready'}>
  *   | import('./linux-vm-runtime.mjs').VmReady} ReadyRuntime */
 
-/** The runtime host ports over the CLI context. @param {boolean} interactive */
+/** Setup only looks into the machine that it is leaving. @returns {Promise<never>} */
+const noRestart = async () => {
+  throw new Error('the machine needs a restart, which would end what runs in it')
+}
+
+/**
+ * The runtime host ports over the CLI context. `ctx.leavesEngine`: setup is leaving Kovo's machine.
+ * @param {boolean} interactive
+ */
 function hostFor(ctx, interactive) {
   return {
     ...runtimeCommandContext(ctx),
@@ -44,7 +52,7 @@ function hostFor(ctx, interactive) {
     }),
     interruptedScans: async () => interruptedScans(ctx, resolveHome(ctx)),
     serverReachesDocker: async () => serverReachesDocker(ctx, resolveHome(ctx)),
-    beforeRestart: async () => oldLabs.beforeDockerRestart(ctx, resolveHome(ctx)),
+    beforeRestart: ctx.leavesEngine === undefined ? async () => oldLabs.beforeDockerRestart(ctx, resolveHome(ctx)) : noRestart,
     // Setup's sandbox job asks the Kovo server; without it, whether a scan runs is not known.
     sandboxUse: ctx.sandboxUse ?? (async () => ({ project: '', scans: { kind: 'unknown', reason: 'nothing asked the Kovo server' } })),
   }
@@ -159,13 +167,8 @@ function setupEngine(home, setup) {
   }
 }
 
-/** Setup only looks into the VM that it is leaving. @returns {Promise<never>} */
-const noRestart = async () => {
-  throw new Error('the VM needs a restart, which would end what runs in it')
-}
-
 /**
- * `ctx.leavesEngine`: the Linux sandbox that setup is leaving, which a damaged record does not name.
+ * `ctx.leavesEngine`: the sandbox that setup is leaving, which a damaged record does not name on Linux.
  * @param {ReturnType<import('../util.mjs').createContext> & { leavesEngine?: 'vm' }} ctx @param {boolean} interactive
  */
 function systemRuntime(ctx, interactive) {
@@ -178,10 +181,8 @@ function systemRuntime(ctx, interactive) {
     return last.kind === 'none' ? runtime : runtime.stayIn(last)
   }
   switch (ctx.platform) {
-    case 'linux': {
-      const leaving = ctx.leavesEngine === undefined ? {} : { beforeRestart: noRestart }
-      return linuxRuntime(ctx.leavesEngine ?? selectedLinuxEngine(home), { ...host, ...leaving, homedir: ctx.homedir }, lastOr(linux))
-    }
+    case 'linux':
+      return linuxRuntime(ctx.leavesEngine ?? selectedLinuxEngine(home), { ...host, homedir: ctx.homedir }, lastOr(linux))
     case 'darwin':
       return ownCleanup(macos, lastOr, { ...host, homedir })
     case 'win32':

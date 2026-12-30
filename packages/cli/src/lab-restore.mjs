@@ -32,7 +32,7 @@ import { currentOverride, EGRESS_SERVICE, GATE_IMAGE, groupBlockedHosts, readOve
 import { dropEndedStarts } from './lab-held-files.mjs'
 import { labRunning } from './lab-helpers.mjs'
 import { labImageNames, recordingPulls, reviseLabImages } from './lab-image-names.mjs'
-import { closeLabToHost } from './lab-host-wall.mjs'
+import { closeLabToHost, labNetworkNames } from './lab-host-wall.mjs'
 import { judgeKeptVolumes } from './lab-kept-volumes.mjs'
 import { askComposeVersion } from './lab-engine.mjs'
 import { labFilesOutside, readLabFile } from './lab-file-reads.mjs'
@@ -51,6 +51,8 @@ import { LAB_ENV_FILE } from './lab-repo-copy.mjs'
 import { checkFirebaseLab, firebaseReports, recordsFirebase } from './lab-firebase.mjs'
 import { probeLabFirebase } from './lab-firebase-checks.mjs'
 import { readLabFirebase } from './lab-firebase-config.mjs'
+import { firestoreEmptied, stopHalfFirestore } from './lab-firestore.mjs'
+import { getFirestoreEmulator, proveEmulatorHidden } from './lab-firestore-emulator.mjs'
 import { readLabSignIn, signInReports, signInRoutes } from './lab-idp.mjs'
 import { awaitLabelledOneShots, labelledOneShots, oneShotsToRefill, runsOneShots } from './lab-oneshot.mjs'
 import {
@@ -444,6 +446,8 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
     if (ready.kind === 'failed')
       return fail('start', ready.fixBy, [{ name: 'supabase images', healthy: false, logTail: ready.logTail }], ready.hint)
   }
+  const emulator = await getFirestoreEmulator(engine, override, onDownload)
+  if (emulator.kind === 'failed') return fail('start', emulator.fixBy, [], emulator.reason)
   const upLab = tellingStops(lab, project, old =>
     input.onProgress(old === null ? starting : { ...starting, label: `${starting.label}: waiting for ${old} to stop` }))
   if (downloaded) input.onProgress(starting)
@@ -455,6 +459,7 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
   if (here.kind === 'refused') return { ...fail('start', 'kovo', [], here.reason), fixes: here.fixes }
   const begun = await beginStart(engine, input.home, project, hostRoot, spec.composeFile, here.place)
   if (begun.kind === 'failed') return fail('start', 'kovo', [], redactText(begun.reason))
+  await stopHalfFirestore(engine, project, override)
   // The time the lab has to start, as in a boot: a long download, or a private copy that has to end first, uses up none of it.
   const deadline = ctx.now() + file.leftMs
   const closed = await closeLabToHost(ctx, engine, { project, model, lab: upLab, override, deadline })
@@ -560,6 +565,11 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
     credentialChecks.push(...proof.checks)
     if (proof.kind === 'failed')
       return { ...fail('health', 'kovo', [], `${redactText(proof.hint)} ${REBOOT}.${await stop()}`), credentialChecks }
+    if (firebase.firestore.kind === 'on') {
+      const hidden = await proveEmulatorHidden(ctx, engine, { project, networks: labNetworkNames(model), deadline })
+      if (hidden.kind !== 'hidden')
+        return { ...fail('health', 'kovo', [], `${redactText(hidden.reason)} ${REBOOT}.${await stop()}`), credentialChecks }
+    }
   }
   const ready = readyServices(await serviceStates(lab))
   // Committed vendor-key warnings belong to `kovo lab boot`, which reads the repo; a restart reuses the booted lab. The
@@ -567,11 +577,12 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
   const { attempts, warnings } = await runtimeEgressReport(lab, override)
   const blockedHosts = groupBlockedHosts(attempts, 'ready')
   const lost = await lostStandInData(engine, { project, probes, after: { kind: 'restart', before: boot.before } })
+  const emptied = await firestoreEmptied(engine, { project, override, attempt: 'restart', before: boot.before })
   const refilled = started.refilled ? [moved !== null ? REFILLED_BY_MOVE : mounted.remade ? REFILLED_BY_MOUNTS : REFILLED] : []
   const { origin, projectId } = record
   const noCopies = await recordReadyLab(engine, input.home, uncopied, { project, service: spec.service, origin })
   standsAgain()
-  const told = [...refilled, ...started.doubts.map(notRefilled), ...lost, ...warnings, ...noCopies]
+  const told = [...refilled, ...started.doubts.map(notRefilled), ...lost, ...emptied, ...warnings, ...noCopies]
   return {
     kind: 'ready', origin, projectId, services: ready, externalServices, warnings: told, vendors, ...NOTHING_BUILT, blockedHosts,
     credentialChecks, database: record.database,

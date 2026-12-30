@@ -80,6 +80,7 @@ test('column widths', async t => {
   const grid = page.getByRole('treegrid')
   const root = page.locator('[data-row="root"]')
   const failedRow = page.locator('[data-row="root.turn-1"]')
+  const guide = page.locator('[data-column-guide]')
   const overflow = () => grid.evaluate(el => el.scrollWidth - el.clientWidth)
   const openRun = async () => {
     await page.goto(runUrl)
@@ -104,7 +105,7 @@ test('column widths', async t => {
   }
   let initial: Widths = {}
 
-  await t.test('a drag moves its own column, and no row is drawn again for it', async () => {
+  await t.test('a drag moves a guide, and its own column once it ends', async () => {
     await openRun()
     assert.ok((await page.locator('[data-row]').count()) > FAILED_TURNS)
     initial = await timeline.widths()
@@ -128,9 +129,18 @@ test('column widths', async t => {
       observer.observe(el, { subtree: true, childList: true, attributes: true })
       Object.assign(window, { seen, observer })
     })
+    assert.equal(await guide.count(), 0)
     await page.mouse.down()
+    const start = (await guide.boundingBox())!
+    near(start.x + start.width / 2, x, 'the guide starts on the line')
     await page.mouse.move(x + 60, y + 40, { steps: 30 })
-    sameWidths(await timeline.widths(), { ...initial, Result: initial.Result! + 60 }, 'dragging')
+    assert.deepEqual(await timeline.widths(), initial, 'no column moves during the drag')
+    const moved = (await guide.boundingBox())!
+    near(moved.x, start.x + 60, 'the guide follows the pointer')
+    const table = (await grid.boundingBox())!
+    near(moved.y, table.y, 'the guide starts at the top of the table')
+    near(moved.height, table.height, 'the guide is as high as the table')
+    await checkLayout('widths-dragging')
     const changedRows = await page.evaluate(() => {
       const { seen, observer } = window as unknown as {
         seen: string[]
@@ -140,12 +150,46 @@ test('column widths', async t => {
       return seen.length
     })
     assert.equal(changedRows, 0)
+    assert.equal(await saved(page, TIMELINE_KEY), null, 'nothing is kept before the end')
     await page.mouse.up()
 
     const after = await timeline.widths()
+    assert.equal(await guide.count(), 0, 'the guide is gone')
     sameWidths(after, { ...initial, Result: initial.Result! + 60 }, 'dragged')
+    const kept = JSON.parse((await saved(page, TIMELINE_KEY))!) as Record<string, number>
+    near(kept.result!, after.Result!, 'the width that is kept')
+    const said = Number(await line.getAttribute('aria-valuenow'))
+    near(said, after.Result!, 'the headers are measured again')
     assert.ok(after.Waterfall! < initial.Waterfall!, 'Waterfall gives the room')
     await assertRowsFollow()
+  })
+
+  await t.test('the table’s own element changes once per drag, when it ends', async () => {
+    const before = await timeline.widths()
+    const { x, y } = await timeline.middle('Name')
+    await page.mouse.move(x, y)
+    await grid.evaluate(el => {
+      const styles: (string | null)[] = []
+      const read = () => styles.push(el.getAttribute('style'))
+      new MutationObserver(read).observe(el, { attributes: true })
+      Object.assign(window, { styles })
+    })
+    const styles = () =>
+      page.evaluate(() => (window as unknown as { styles: (string | null)[] }).styles)
+    await page.mouse.down()
+    for (const by of [15, 30, -900, 45]) {
+      await page.mouse.move(x + by, y + 40, { steps: 5 })
+      await settleUi(page)
+      assert.deepEqual(await styles(), [], `dragged by ${by}`)
+      if (by !== -900) continue
+      const min = Number(await timeline.line('Name').getAttribute('aria-valuemin'))
+      const at = (await guide.boundingBox())!
+      near(at.x + at.width / 2, x - before.Name! + min, 'the guide stops at the header')
+    }
+    await page.mouse.up()
+    sameWidths(await timeline.widths(), { ...before, Name: before.Name! + 45 }, 'dragged')
+    assert.equal((await styles()).length, 1)
+    await timeline.drag('Name', -45)
   })
 
   await t.test('neither a click nor a drag on a line opens a row or a chat', async () => {

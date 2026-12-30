@@ -22,9 +22,21 @@ export function emailAddress(text) {
   return email
 }
 
-/** @param {string} text @param {number} now */
+const weakPassword = () => new Refusal('WEAK_PASSWORD', { detail: 'Password should be at least 6 characters' })
+
+/** A password of a new account, or one that its user sets. @param {string} text @param {number} now */
 export function newPassword(text, now) {
-  if (text.length < 6) throw new Refusal('WEAK_PASSWORD', { detail: 'Password should be at least 6 characters' })
+  if (text.length < 6) throw weakPassword()
+  return hashPassword(text, now)
+}
+
+/**
+ * A password that the administrator gives an account there is already. Here a short one is taken, as recorded with 5 characters.
+ * Nobody asked with an empty one: it stays refused.
+ * @param {string} text @param {number} now
+ */
+export function passwordByAdministrator(text, now) {
+  if (text === '') throw weakPassword()
   return hashPassword(text, now)
 }
 
@@ -55,6 +67,7 @@ export function newUser(now, given) {
     email: null,
     emailVerified: false,
     displayName: null,
+    photoUrl: null,
     password: null,
     google: null,
     claims: null,
@@ -65,6 +78,21 @@ export function newUser(now, given) {
     lastRefreshAt: null,
     ...given,
   }
+}
+
+/**
+ * The account that a visitor or the administrator asks for, or the refusal. This is the one place that decides what is said first:
+ * the form of the address, an id that is taken, a weak password, an address that is taken. Recorded is that the address that is
+ * taken comes last, after a weak password (for both) and after an id (for the administrator).
+ * @param {import('./store.mjs').Store} store @param {number} now
+ * @param {Partial<Omit<User, 'password'>> & { password?: string }} asked an id that is empty counts as none
+ */
+export function requestedUser(store, now, { localId, email, password, ...rest }) {
+  const address = typeof email === 'string' ? emailAddress(email) : null
+  if (localId && store.user(localId) !== null) throw new Refusal('DUPLICATE_LOCAL_ID')
+  const hashed = password === undefined ? null : newPassword(password, now)
+  if (address !== null && store.userByEmail(address) !== null) throw new Refusal('EMAIL_EXISTS')
+  return newUser(now, { ...(localId ? { localId } : {}), email: address, password: hashed, ...rest })
 }
 
 /** The accounts of the settings. @param {import('./settings.mjs').FirstAccount[]} accounts @param {number} now @returns {User[]} */
@@ -88,12 +116,17 @@ export function firstUsers(accounts, now) {
   return users
 }
 
+/** What is empty is shown as an empty text, what was never set or was taken away is left out. @param {User} user */
+const nameAndPhoto = ({ displayName, photoUrl }) => ({
+  ...(displayName === null ? {} : { displayName }),
+  ...(photoUrl === null ? {} : { photoUrl }),
+})
+
 /** @param {User} user */
 function providersOf(user) {
-  const name = user.displayName === null ? {} : { displayName: user.displayName }
   const providers = []
   if (user.password !== null && user.email !== null)
-    providers.push({ providerId: 'password', ...name, federatedId: user.email, email: user.email, rawId: user.email })
+    providers.push({ providerId: 'password', ...nameAndPhoto(user), federatedId: user.email, email: user.email, rawId: user.email })
   if (user.google !== null) {
     const { sub, email, displayName } = user.google
     const googleName = displayName === null ? {} : { displayName }
@@ -105,17 +138,16 @@ function providersOf(user) {
 /** The parts of an account that every answer about it shares. @param {User} user */
 const basics = user => ({
   localId: user.localId,
-  ...(user.email === null ? {} : { email: user.email }),
-  ...(user.displayName === null ? {} : { displayName: user.displayName }),
+  ...(user.email === null ? {} : { email: user.email, emailVerified: user.emailVerified }),
+  ...nameAndPhoto(user),
   ...(user.password === null ? {} : { passwordHash: HASH_REDACTED }),
-  emailVerified: user.emailVerified,
   ...providersOf(user),
 })
 
 /** @param {User[]} users */
 export const lookupAnswer = users => ({ kind: 'identitytoolkit#GetAccountInfoResponse', ...listed(users) })
 
-/** One page of all accounts. @param {User[]} users @param {string | null} nextPageToken null: the last page */
+/** One page of all accounts. @param {User[]} users @param {string | null} nextPageToken null: nothing follows */
 export const pageAnswer = (users, nextPageToken) => ({
   kind: 'identitytoolkit#DownloadAccountResponse',
   ...listed(users),

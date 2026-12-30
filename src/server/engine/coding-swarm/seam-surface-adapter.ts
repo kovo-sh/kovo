@@ -114,6 +114,7 @@ import {
 } from './surface-spelling.ts'
 import { tracedSinksOf, type SightedExchange } from './traced-sinks.ts'
 import { unprovedOperationsOf } from './unproved-operations.ts'
+import { unplacedGraphqlRowsOf } from './unplaced-graphql-frontier.ts'
 import { isMissingFile, readFrom, wireIndexFrameOf } from './wire-index-tail.ts'
 import { workerWorkCountsOf, type WorkerScope } from './worker-open-work.ts'
 
@@ -595,6 +596,7 @@ export class RunSurfaceAdapter {
       ...this.siblings.read(operations, mounts),
       open: unprovedOperationsOf(operations, mounts, this.params, this.personas).open,
       unsentParamsOf: ({ origin, route }) => this.params.coverageOn([], origin, route, []).unsent,
+      unplacedGraphql: unplacedGraphqlRowsOf(this.graphql.unplaced(), operations),
       dirs: this.codeGraph.dirRows(this.ledger.anchoredFiles()),
       sibling2xxOf: this.siblings.sibling2xxOf(operations),
       tracedSinks: this.tracedSinks(),

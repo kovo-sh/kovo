@@ -80,6 +80,7 @@ function brokerTable(sends: DischargerTactic[], only: DischargerTactic): Dischar
     t === only
       ? {
           kind: 'broker' as const,
+          phase: 'read_only_prep' as const,
           discharge: async () => {
             sends.push(t)
             return { kind: 'sent' as const }

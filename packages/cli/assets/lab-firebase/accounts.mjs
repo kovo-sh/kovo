@@ -6,7 +6,7 @@ import { readFields, Refusal } from './answers.mjs'
 import { checkContinueUrl } from './codes.mjs'
 import { readCustomToken } from './custom-tokens.mjs'
 import { hashPassword } from './store.mjs'
-import { emailAddress, lookupAnswer, newPassword, newUser, updateAnswer } from './users.mjs'
+import { emailAddress, lookupAnswer, newPassword, newUser, requestedUser, updateAnswer } from './users.mjs'
 
 /**
  * @typedef {import('./store.mjs').User} User
@@ -101,9 +101,7 @@ export function createAccountCalls({ settings, keys, store, sessions, codes, goo
       if (!email) throw new Refusal('MISSING_EMAIL')
       const address = emailAddress(email)
       if (!password) throw new Refusal('MISSING_PASSWORD')
-      const hashed = newPassword(password, now())
-      if (store.userByEmail(address) !== null) throw new Refusal('EMAIL_EXISTS')
-      const user = newUser(now(), { email: address, password: hashed })
+      const user = requestedUser(store, now(), { email: address, password })
       return { kind: 'identitytoolkit#SignupNewUserResponse', email: address, ...signIn(user, 'password'), localId: user.localId }
     },
 

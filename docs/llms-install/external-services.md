@@ -429,9 +429,12 @@ Upstash's other services (QStash, Vector, Workflow) are other APIs, which it doe
 **Sign-in:** Kovo runs a strict copy of Firebase's sign-in service. Turn it on as `kovo guide firebase` says, and leave the `auth`
 emulator out.
 
-**Firestore, the Realtime Database, Storage and Functions:** Kovo has nothing for them. Run Google's [Firebase Emulator
-Suite](https://firebase.google.com/docs/emulator-suite) as a container in the lab, without `auth`. These rules come from the labs of
-two real apps and from Google's documents:
+**Firestore**, when the app's server asks it in plain calls (`firebase/firestore/lite` or REST): Kovo runs it, see "Firestore" in
+`kovo guide firebase`.
+
+**Firestore in any other way, the Realtime Database, Storage and Functions:** Kovo has nothing for them yet. Run Google's [Firebase
+Emulator Suite](https://firebase.google.com/docs/emulator-suite) as a container in the lab, without `auth`. These rules come from the labs
+of two real apps and from Google's documents:
 
 - **Use a project id that starts with `demo-`** (such as `demo-app-a`), for the emulators and in the app's Firebase settings, `projectId`
   of the `firebase` block included. Such a project has nothing real behind it, so the emulators stay offline.

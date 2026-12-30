@@ -133,6 +133,7 @@ test('a request Kovo refused owns the fix, unless the app answered an error', ()
     errorResponses: [],
     blockedRequests: [
       {
+        method: null,
         resourceType: 'script',
         url: `${ORIGIN}/app.js`,
         code: 'scope_denied',

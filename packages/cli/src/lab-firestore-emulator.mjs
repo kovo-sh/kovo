@@ -1,0 +1,250 @@
+// Google's Firestore emulator in a lab (`firebase.firestore` in `.kovo/lab.json`). It judges security rules as the real service does,
+// and takes any token and the word `owner` as administrator, so only Kovo's own server may reach it (`lab-firestore.mjs`).
+//
+//   file     Kovo never passes it on: a container that runs once gets it from Google into a volume that all labs share, and checks its
+//            size and its SHA-256 at every boot and restart (`assets/lab-firestore/fetch-emulator.mjs`). Size and hash are those that
+//            Google publishes for its own tools (`src/emulator/downloadableEmulatorInfo.json` of `firebase-tools`)
+//   java     a pinned image of Eclipse Temurin, which holds nothing of Kovo's or of the app's
+//   apart    it shares the network space of `kovo-firestore` and listens on 127.0.0.1 there. {@link proveEmulatorHidden} proves from
+//            each lab network, at every boot and restart, that nothing but that server answers under the name
+//
+// It keeps its data in memory. What an app stored there is gone when it stops.
+import { readFileSync } from 'node:fs'
+import { missingImages, ociArch } from './image-prefetch.mjs'
+import { FAKE_TLS_PORT, GATE_IMAGE, readOverride } from './lab-egress.mjs'
+import { HELPER_HEALTH_TIMING } from './lab-ext.mjs'
+import { FIRESTORE_EMULATOR_SERVICE, FIRESTORE_EMULATOR_VOLUME, FIRESTORE_SERVICE } from './lab-firebase-names.mjs'
+import { lastLine, LAB_PROBE_ATTEMPT_TIMEOUT_MS, LAB_PROBE_PAUSE_MS, output, serviceContainer } from './lab-network.mjs'
+import { ownDownloadFailure, pullImage } from './lab-own-images.mjs'
+import { RETRY_PAUSES_MS } from './stack-release.mjs'
+import { knownAmount } from './terminal-progress.mjs'
+
+/**
+ * @typedef {import('./lab-network.mjs').LabEngine} LabEngine
+ * @typedef {import('./lab-own-images.mjs').OnDownload} OnDownload
+ * @typedef {import('../assets/lab-firestore/fetch-emulator.mjs').KnownFile} KnownFile
+ * @typedef {{ kind: 'ready' } | { kind: 'failed', fixBy: 'network' | 'this_computer' | 'kovo', reason: string }} EmulatorReady
+ * @typedef {{ kind: 'hidden' } | { kind: 'reachable' | 'unproven', reason: string }} HiddenProof `reachable`: the lab must not run
+ */
+
+/** @type {Readonly<KnownFile>} */
+export const EMULATOR_FILE = Object.freeze({
+  url: 'https://storage.googleapis.com/firebase-preview-drop/emulator/cloud-firestore-emulator-v1.23.0.jar',
+  name: 'cloud-firestore-emulator-v1.23.0.jar',
+  size: 139_904_327,
+  sha256: '05fc86a1b77fd2c2cb145b54a23755a48fdd990699aff2916b8d560bff55867a',
+})
+export const JAVA_IMAGE = 'eclipse-temurin:25.0.5_8-jre-noble@sha256:23481dc33a759b79d62814ceb1ec27a0d1a84da9d7aab0609577427176fbb1b7'
+/** @type {Partial<Record<string, number>>} */
+const JAVA_MB = { amd64: 110, arm64: 108 }
+const WHAT = "Google's Firestore emulator"
+const JAVA_WHAT = `the Java that ${WHAT} runs on`
+const FILE_LABEL = `${WHAT} (${Math.round(EMULATOR_FILE.size / 1e6)} MB)`
+
+/** Where the emulator listens, in the network space of `kovo-firestore`: its calls, and its second port for the page of Google's tools. */
+export const EMULATOR_ADDRESS = Object.freeze({ host: '127.0.0.1', port: 8080 })
+const WEBSOCKET_PORT = 8081
+const FOLDER = '/emulator'
+/** On the emulator: the file it runs, so that a restart gets the one its boot recorded, also when an updated Kovo knows another. */
+const FILE_OF_SERVICE = 'sh.kovo.lab-firestore-emulator-file'
+
+const HARDENED = Object.freeze({ init: true, read_only: true, cap_drop: ['ALL'], security_opt: ['no-new-privileges:true'] })
+const LISTENING = `exec 3<>/dev/tcp/${EMULATOR_ADDRESS.host}/${EMULATOR_ADDRESS.port}`
+
+/**
+ * The emulator as compose runs it. @param {Record<string, string>} labels those of `kovo-firestore`: whatever makes that container
+ * anew makes this one anew too, which would else stay in the network space of the old one
+ */
+export const emulatorService = labels => ({
+  ...HARDENED,
+  image: JAVA_IMAGE,
+  user: '1000:1000',
+  network_mode: `service:${FIRESTORE_SERVICE}`,
+  // Java writes there what it unpacks for itself.
+  tmpfs: ['/tmp'],
+  entrypoint: [
+    'java', '-jar', `${FOLDER}/${EMULATOR_FILE.name}`, '--host', EMULATOR_ADDRESS.host, '--port', String(EMULATOR_ADDRESS.port),
+    '--websocket_port', String(WEBSOCKET_PORT),
+  ],
+  labels: { ...labels, [FILE_OF_SERVICE]: JSON.stringify(EMULATOR_FILE) },
+  volumes: [{ type: 'volume', source: FIRESTORE_EMULATOR_VOLUME, target: FOLDER, read_only: true, volume: { nocopy: true } }],
+  healthcheck: { test: ['CMD', 'bash', '-c', LISTENING], ...HELPER_HEALTH_TIMING },
+})
+/** The volume all labs share. It is no lab's own, so no `kovo lab down` removes it. */
+export const EMULATOR_VOLUMES = Object.freeze({
+  [FIRESTORE_EMULATOR_VOLUME]: { external: true, name: FIRESTORE_EMULATOR_VOLUME },
+})
+
+/** Its name keeps two starts from writing the same file. */
+const FETCH_CONTAINER = 'kovo-firestore-emulator-download'
+const FILE_VARIABLE = 'KOVO_KNOWN_FILE'
+/** In the image this folder belongs to the user `node`, and a new volume there takes that over: the container needs no root. */
+const FETCH_FOLDER = '/home/node'
+const FETCH_ARGS = Object.freeze([
+  'run', '--rm', '-i', '--name', FETCH_CONTAINER, '--init', '--user', 'node', '--read-only', '--cap-drop', 'ALL', '--security-opt',
+  'no-new-privileges', '--volume', `${FIRESTORE_EMULATOR_VOLUME}:${FETCH_FOLDER}`,
+  // Docker hands the engine client's proxy to a container as variables, which Node reads only when told to.
+  '--env', 'NODE_USE_ENV_PROXY=1',
+])
+
+/** @param {string} line @returns {any} null: no JSON */
+function jsonLine(line) {
+  try {
+    return JSON.parse(line)
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Whatever a lab with this override needs of the emulator: its image, and its file, checked. A lab without it needs nothing.
+ * @param {LabEngine} engine @param {string} override what `compose up` gets @param {OnDownload} onDownload
+ * @returns {Promise<EmulatorReady>}
+ */
+export async function getFirestoreEmulator(engine, override, onDownload) {
+  const service = readOverride(override).services?.[FIRESTORE_EMULATOR_SERVICE]
+  if (service === undefined) return { kind: 'ready' }
+  const downloads = await missingImages(args => engine.docker(args), [service.image], () => JAVA_MB[ociArch()] ?? null)
+  if (downloads.length > 0) {
+    const pulled = await pullImage(engine, { what: JAVA_WHAT, downloads, index: 0, platform: null, namedBy: 'kovo', onDownload })
+    if (pulled.code !== 0) return { kind: 'failed', ...ownDownloadFailure(JAVA_WHAT, service.image, pulled) }
+  }
+  return getFile(engine, JSON.parse(service.labels[FILE_OF_SERVICE]), onDownload)
+}
+
+/** @param {LabEngine} engine @param {KnownFile} file @param {OnDownload} onDownload @returns {Promise<EmulatorReady>} */
+async function getFile(engine, file, onDownload) {
+  const again = 'run `kovo lab boot --json` again'
+  const failed = (fixBy, reason) => ({ kind: /** @type {const} */ ('failed'), fixBy, reason })
+  const { hostname } = new URL(file.url)
+  const head = `Kovo could not get ${FILE_LABEL} from Google (${hostname})`
+  const made = await engine.docker(['volume', 'create', '--label', 'dev.kovo.shared=firestore-emulator', FIRESTORE_EMULATOR_VOLUME])
+  if (made.code !== 0) return failed('this_computer', `Kovo could not make the volume for ${WHAT}: ${lastLine(made)}.`)
+  const program = readFileSync(new URL('../assets/lab-firestore/fetch-emulator.mjs', import.meta.url), 'utf8')
+  const input = Buffer.from(`${program}\nawait fetchAsContainer('${FILE_VARIABLE}', '${FETCH_FOLDER}')\n`)
+  const args = [
+    ...FETCH_ARGS, '--env', `${FILE_VARIABLE}=${JSON.stringify(file)}`, '--entrypoint', 'node', GATE_IMAGE, '--input-type=module', '-',
+  ]
+  const onLine = line => {
+    const done = jsonLine(line)?.done
+    if (Number.isInteger(done)) onDownload(`downloading ${FILE_LABEL}`, knownAmount(done, file.size, 'bytes'))
+  }
+  for (let attempt = 0; ; ) {
+    const res = await engine.docker(args, { input, onLine })
+    if (res.code !== 0) {
+      if (/\bis already in use\b/.test(output(res))) {
+        onDownload(`waiting for another lab to download ${FILE_LABEL}`, null)
+        // It may have ended meanwhile, and then there is nothing to wait for.
+        await engine.docker(['wait', FETCH_CONTAINER])
+        await engine.sandbox.sleep(LAB_PROBE_PAUSE_MS)
+        continue
+      }
+      const why = `the container for it did not run (${lastLine(res)})`
+      return failed('this_computer', `${head}: ${why}. Nothing is wrong with the lab file: ${again}.`)
+    }
+    /** @type {import('../assets/lab-firestore/fetch-emulator.mjs').Fetched | null} */
+    const result = jsonLine(res.stdout.trim().split('\n').at(-1) ?? '')
+    if (result === null) return failed('kovo', `${head}: the container for it said nothing.`)
+    if (result.kind !== 'failed') return { kind: 'ready' }
+    switch (result.why) {
+      case 'connection':
+        if (attempt < RETRY_PAUSES_MS.length) {
+          onDownload(`downloading ${FILE_LABEL}: the connection failed, trying again`, null)
+          await engine.sandbox.sleep(RETRY_PAUSES_MS[attempt++])
+          continue
+        }
+        return failed(
+          'network',
+          `${head}: ${result.said}. This is a network fault, usually a passing one, and nothing is wrong with the lab file: ${again}. If ` +
+            "it keeps failing the same way, ask the user to check this computer's internet connection (proxy, VPN, firewall).",
+        )
+      case 'refused':
+        return failed('network', `${head}: ${result.said}. Nothing is wrong with the lab file: ${again} later.`)
+      case 'other_file':
+        return failed(
+          'network',
+          `${head}: what came is not the file Kovo knows (${result.said}), so Kovo did not keep it. Something between this computer and ` +
+            `Google may change downloads, such as a proxy or a virus scanner. Nothing is wrong with the lab file: ${again}.`,
+        )
+      case 'folder':
+        return failed('this_computer', `${head}: it could not be written (${result.said}). Check that the disk is not full, then ${again}.`)
+      default:
+        throw new Error(`unexpected download result ${JSON.stringify(result)}`)
+    }
+  }
+}
+
+/** Prints every TCP port that listens in this network space (`/proc/net/tcp`, state 0A). */
+const PORTS_SCRIPT = [
+  "const fs = process.getBuiltinModule('node:fs')",
+  "const rows = ['tcp', 'tcp6'].flatMap(name => fs.readFileSync('/proc/net/' + name, 'utf8').split('\\n').slice(1))",
+  'const listening = rows.map(row => row.trim().split(/\\s+/)).filter(row => row[3] === "0A")',
+  "const ports = listening.map(row => parseInt(row[1].split(':')[1], 16))",
+  'console.log(JSON.stringify([...new Set(ports)].sort((a, b) => a - b)))',
+].join('\n')
+
+/** Tries each port of a host: `open` when it answers, `closed` when the host itself refuses, else `unclear`. */
+const TRY_SCRIPT = [
+  "const net = process.getBuiltinModule('node:net')",
+  'const { host, ports, waitMs } = JSON.parse(process.argv[1])',
+  'const tried = port => new Promise(done => {',
+  '  const socket = net.connect({ host, port })',
+  '  const end = result => { socket.destroy(); done([port, result]) }',
+  "  socket.setTimeout(waitMs, () => end('unclear'))",
+  "  socket.on('connect', () => end('open'))",
+  "  socket.on('error', error => end(error.code === 'ECONNREFUSED' ? 'closed' : 'unclear'))",
+  '})',
+  'Promise.all(ports.map(tried)).then(all => console.log(JSON.stringify(Object.fromEntries(all))))',
+].join('\n')
+
+/**
+ * Prove from a container on each lab network that the server answers there and the emulator behind it does not, on any port that
+ * listens beside the server's: the emulator opens more than it says. Whatever is not clear is asked again until the deadline.
+ * @param {{ now: () => number, sleep: (ms: number) => Promise<void> }} ctx @param {LabEngine} engine
+ * @param {{ project: string, networks: string[], deadline: number }} lab `networks`: their names on the engine
+ * @returns {Promise<HiddenProof>}
+ */
+export async function proveEmulatorHidden(ctx, engine, { project, networks, deadline }) {
+  const unproven = why => ({
+    kind: /** @type {const} */ ('unproven'),
+    reason: `Kovo could not check that nothing in the lab reaches ${WHAT} past Kovo's own server: ${why}.`,
+  })
+  /** @returns {Promise<HiddenProof>} */
+  const once = async () => {
+    const server = await serviceContainer(engine, project, FIRESTORE_SERVICE)
+    if (server.kind === 'failed') return unproven(server.reason)
+    const listed = await engine.docker(['exec', server.id, 'node', '-e', PORTS_SCRIPT])
+    const ports = listed.code === 0 ? jsonLine(listed.stdout) : null
+    if (!Array.isArray(ports)) return unproven(lastLine(listed))
+    if (![FAKE_TLS_PORT, EMULATOR_ADDRESS.port, WEBSOCKET_PORT].every(port => ports.includes(port)))
+      return unproven('it does not listen where Kovo started it')
+    if (networks.length === 0) return unproven('the lab has no network')
+    for (const network of networks) {
+      const asked = JSON.stringify({ host: FIRESTORE_SERVICE, ports, waitMs: LAB_PROBE_ATTEMPT_TIMEOUT_MS })
+      const res = await engine.docker([
+        'run', '--rm', '--network', network, '--init', '--user', 'node', '--read-only', '--cap-drop', 'ALL', '--security-opt',
+        'no-new-privileges', '--entrypoint', 'node', GATE_IMAGE, '-e', TRY_SCRIPT, asked,
+      ])
+      const said = res.code === 0 ? jsonLine(res.stdout) : null
+      if (said === null) return unproven(lastLine(res))
+      const others = ports.filter(port => port !== FAKE_TLS_PORT)
+      const open = others.filter(port => said[port] === 'open')
+      if (open.length > 0)
+        return {
+          kind: 'reachable',
+          reason:
+            `${WHAT} answers in the lab network ${network} (port ${open.join(', ')}), past Kovo's own server. It takes ` +
+            'tokens that nobody signed, so every finding about the data of this lab would be worthless. This is not a mistake in ' +
+            'the lab file.',
+        }
+      if (said[FAKE_TLS_PORT] !== 'open') return unproven(`Kovo's own server does not answer in the lab network ${network}`)
+      if (others.some(port => said[port] !== 'closed')) return unproven(`a port gave no clear answer in the lab network ${network}`)
+    }
+    return { kind: 'hidden' }
+  }
+  for (;;) {
+    const proof = await once()
+    if (proof.kind !== 'unproven' || deadline - ctx.now() <= 0) return proof
+    await ctx.sleep(LAB_PROBE_PAUSE_MS)
+  }
+}

@@ -322,7 +322,8 @@ export async function installFormLoginRouteGuard(
       const destination = vendorDestinationOf(parsed) ?? 'idp'
       const refusedWrite = (reason: string, lostSignIn: boolean): void =>
         guard.onRefusedWrite({
-          ...{ kind: 'at_service', url: parsed.href, origin: parsed.origin, code: 'scope_denied' },
+          ...{ kind: 'at_service', method, url: parsed.href, origin: parsed.origin },
+          code: 'scope_denied',
           ...{ reason: `${reason}, so the ${method} was not sent`, lostSignIn, gotPast },
         })
       let gotPast = (): boolean => false
@@ -363,7 +364,7 @@ export async function installFormLoginRouteGuard(
             if (ruling.kind === 'continue') return await fulfill(answer)
             const { href, origin } = parsed
             guard.onRefusedWrite({
-              ...{ kind: 'write', url: href, origin, code: 'redirect_blocked' },
+              ...{ kind: 'write', method, url: href, origin, code: 'redirect_blocked' },
               reason: ruling.reason,
               lostSignIn: true,
             })
@@ -394,7 +395,7 @@ export async function installFormLoginRouteGuard(
       })
       if (unjudged)
         guard.onRefusedWrite({
-          ...{ kind: 'write', url: reqUrl, origin: parsed.origin, code: 'scope_denied' },
+          ...{ kind: 'write', method, url: reqUrl, origin: parsed.origin, code: 'scope_denied' },
           reason: `this browser lets nobody judge its writes, so the ${method} was not sent`,
           lostSignIn: true,
         })
@@ -576,7 +577,7 @@ export async function browserSessionLoginStrategy(
       },
       { recovery: 'none' as const },
     ),
-    pageGets: [],
+    ...{ pageGets: [], heldBack: [] },
     session: initial.session,
   }
 }

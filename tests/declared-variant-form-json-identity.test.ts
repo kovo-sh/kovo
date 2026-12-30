@@ -94,7 +94,7 @@ function harness(...declared: string[]) {
     unsentWrites: () => {
       const answered = operations().filter(o => o.answers.length > 0)
       const sent = new Set<string>(answered.map(o => o.identity.operation.key))
-      const routes = adapter.frontier().flatMap(i => (i.kind === 'source_dir' ? [] : [i.op.route]))
+      const routes = adapter.frontier().flatMap(i => ('op' in i ? [i.op.route] : []))
       return routes.filter(route => route.startsWith('POST ') && !sent.has(route)).sort()
     },
   }

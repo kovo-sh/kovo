@@ -428,7 +428,7 @@ test('live session heads have deterministic SHA-256 prefixes across run facts', 
     kernel: { listOracles: () => oracleNames.slice(1) },
   }
   const expected = {
-    root: '6965a95241b21ee8fbb31ed17e1fbad6a8a314e303ba01505f96479cf62680e4',
+    root: 'de8e3d36d2aa0876b96ed35b7644e02af3dc90a31868581b19105071f6779da0',
     child_verify: '1274738b201e88b230b6dec90b16daae251261509796039333c73fb53db71833',
   }
   const split = (prompt: string) => {

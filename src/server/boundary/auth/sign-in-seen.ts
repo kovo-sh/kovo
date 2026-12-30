@@ -96,7 +96,17 @@ export interface AcceptedSecret {
   readonly answer: SignInErrorResponse | null
 }
 
+/** A request of the page that Kovo held back while the account signed in all the same: the app may lack what it makes. */
+export interface HeldBackRequest {
+  readonly method: string
+  /** `origin + pathname`. */
+  readonly url: string
+  readonly reason: string
+}
+
 export interface SignInBlockedRequest {
+  /** Null when what refused it was not told: only the judge of what the page may send always is. */
+  readonly method: string | null
   /**
    * Chromium's resource type of the request (`script`, `fetch`, …); null when the page never announced a request the
    * refusal covers (a speculative preconnect, say): then nothing attests the page needed it.
@@ -201,6 +211,11 @@ export type SignInCause =
       readonly answer: Exclude<TypedSecretAnswer, { kind: 'secret_answered' }>
     }
   | { readonly kind: 'credentials_refused' }
+  /**
+   * The app got the password in one request with the address, and then asks for the password alone: it is wrong, or the app did
+   * not look at it there.
+   */
+  | { readonly kind: 'password_asked_again' }
   | ({ readonly kind: 'no_form' } & MissedScripts)
   | ({ readonly kind: 'no_provider_control' } & MissedScripts)
   /** The app took the address or name and showed neither a password nor a code field. */

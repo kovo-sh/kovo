@@ -13,6 +13,7 @@ import {
   type ExportedArtifactMode,
 } from '../prove-causal-exported-artifact-producer.ts'
 import { causalMissRejection } from '../causal/producer-kit.ts'
+import { ownExportSteering } from '../exported-artifact-own-export.ts'
 import { withRejectFacts } from '../prove-reject-facts-types.ts'
 import { resolveOracleRoute } from '../prove-oracle-routing.ts'
 import type { RoundExecutionResult } from '../prove-round-state.ts'
@@ -96,11 +97,14 @@ export function settlePreparedExportedArtifact(
       ? 'coding_prove.exported_artifact_read.causal_confirmed'
       : `coding_prove.exported_artifact_read.causal_rejected.${result.rejectCode}`,
   )
-  if (!result.ok)
+  if (!result.ok) {
+    const rejection = causalMissRejection(probePath, result)
+    const steering = ownExportSteering(request, result)
     return withRejectFacts(
-      causalMissRejection(probePath, result),
+      steering === null ? rejection : { ...rejection, hint: `${rejection.hint} ${steering}` },
       grantWindowIntrudersOf(request, result) ?? canaryEchoesOf(request, result),
     )
+  }
   return confirmedSettlement(result.verdict, probePath, result.verdict.reason, {
     oracle: EXPORTED_ARTIFACT_DOWNLOAD_ORACLE,
     mode,

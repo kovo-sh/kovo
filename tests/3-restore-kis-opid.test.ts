@@ -7,6 +7,7 @@ import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { describe, test } from 'node:test'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
+import { mintEvaluationId } from '../src/server/verify/coding-prove/prove-evaluation-identity.ts'
 import { seamKernelSnapshotPort } from '../src/server/engine/coding-swarm/seam-role-witness-port.ts'
 import { createKernel } from '../src/server/kernel/index.ts'
 import { rejectTuplesFromSnapshots } from '../src/server/verify/diagnostics/counterfactual-diff.ts'
@@ -154,7 +155,12 @@ test('a causal capsule, whose arms live outside its facts, is stored under its p
   const { port, close } = seamKernelSnapshotPort(seam, 'run', () => {}, 1024 * 1024)
   assert.ok(port.kind === 'bound')
   const request = createdRecordDisclosure()
-  port.onCausalProofEvaluated(request, createKernel().evaluateCausalProof(request))
+  port.onCausalProofEvaluated(
+    request,
+    createKernel().evaluateCausalProof(request),
+    undefined,
+    mintEvaluationId(),
+  )
   await close()
   assert.equal(stored.length, 1)
   assert.match(stored[0] ?? '', /^[A-Z]+ \/\S+$/)

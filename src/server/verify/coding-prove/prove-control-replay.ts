@@ -347,6 +347,21 @@ export interface TwinnedChallengeReplay {
   readonly challenge: HostEvalDelivery
 }
 
+/** Runs `read` as many times as the recorded render series did, at the poll's pacing; the last read is the render. */
+export async function settledReplayRead(
+  state: RoundState,
+  renderReads: number,
+  read: () => Promise<RecordedRoundExchange>,
+): Promise<RecordedRoundExchange> {
+  let render = await read()
+  for (let n = 1; n < renderReads; n++) {
+    // An aborted round's wait resolves early and its next read hop throws (fail closed).
+    await HOST_SETTLE_TIMER.wait(PROVE_SETTLE_POLL_INTERVAL_MS, effectiveRoundSignal(state.signal))
+    render = await read()
+  }
+  return render
+}
+
 /**
  * `algebraic_eval` host twin auto-replay: re-send the recorded challenge delivery `src` (whose request carries
  * `exprHandle`) three times in host order, each awaited before the next: `exprHandle` swapped for the byte-exact
@@ -373,15 +388,9 @@ export async function replayTwinnedChallenge(
       src.render.rawRequestUrl,
       createdIdSwapsOf(src.store, store, src.render),
     )
-    let render = await replayExchange(core, state, { ...src.render, rawRequestUrl }, [])
-    for (let read = 1; read < renderReads; read++) {
-      // An aborted round's wait resolves early and its next read hop throws (fail closed).
-      await HOST_SETTLE_TIMER.wait(
-        PROVE_SETTLE_POLL_INTERVAL_MS,
-        effectiveRoundSignal(state.signal),
-      )
-      render = await replayExchange(core, state, { ...src.render, rawRequestUrl }, [])
-    }
+    const render = await settledReplayRead(state, renderReads, () =>
+      replayExchange(core, state, { ...src.render, rawRequestUrl }, []),
+    )
     return { kind: 'stored', store, render }
   }
   const separatorTwin = await resend([[exprHandle, twins.separatorHandle]])

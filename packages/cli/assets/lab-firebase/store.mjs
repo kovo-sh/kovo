@@ -7,7 +7,7 @@ import { readJsonFile, writeJsonFile } from './files.mjs'
 
 /**
  * @typedef {{ salt: string, hash: string, updatedAt: number }} Password `updatedAt` in milliseconds
- * @typedef {{ localId: string, email: string | null, emailVerified: boolean, displayName: string | null,
+ * @typedef {{ localId: string, email: string | null, emailVerified: boolean, displayName: string | null, photoUrl: string | null,
  *   password: Password | null, google: { sub: string, email: string, displayName: string | null } | null,
  *   claims: string | null, disabled: boolean, validSince: number, createdAt: number, lastLoginAt: number | null,
  *   lastRefreshAt: number | null }} User `claims`: the administrator's, as JSON text; `validSince` in seconds, the other
@@ -32,7 +32,11 @@ export function openStore(dir, firstUsers) {
   const write = (/** @type {Data} */ data) => writeJsonFile(path, { users: [...data.users.values()], codes: data.codes })
   const saved = readJsonFile(path)
   /** @type {Data} */
-  let data = { users: new Map((saved?.users ?? firstUsers()).map(user => [user.localId, user])), codes: saved?.codes ?? [] }
+  let data = {
+    // A folder from before accounts had pictures does not name them.
+    users: new Map((saved?.users ?? firstUsers()).map(user => [user.localId, { photoUrl: null, ...user }])),
+    codes: saved?.codes ?? [],
+  }
   if (saved === undefined) write(data)
 
   /** @param {(draft: Data) => void} edit */
@@ -53,11 +57,16 @@ export function openStore(dir, firstUsers) {
     /** @param {string} sub */
     userByGoogle: sub => [...data.users.values()].find(user => user.google?.sub === sub) ?? null,
 
-    /** Put a user in place. A new password ends the codes to reset the old one. @param {User} user */
+    /**
+     * Put a user in place. A new password ends the codes to reset the old one, a new address all codes sent to the old.
+     * @param {User} user
+     */
     put(user) {
       change(draft => {
-        if (user.password !== (draft.users.get(user.localId)?.password ?? null))
+        const before = draft.users.get(user.localId)
+        if (user.password !== (before?.password ?? null))
           draft.codes = draft.codes.filter(code => code.type !== 'PASSWORD_RESET' || code.email !== user.email)
+        if (before !== undefined && before.email !== user.email) draft.codes = draft.codes.filter(code => code.email !== before.email)
         draft.users.set(user.localId, user)
       })
       return user

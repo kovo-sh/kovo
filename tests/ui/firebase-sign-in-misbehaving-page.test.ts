@@ -178,7 +178,7 @@ test('of all a page tries before, in and after the step, one sign-in, its reads 
     t,
     `const idToken = tokens.idToken
      await post('/api/audit', '{}')
-     await post('/api/signed', '{}', { authorization: 'Bearer ' + idToken })
+     await post('/api/signed', '{}', { authorization: 'Bearer ' + idToken + 'x' })
      await post('/api/session', JSON.stringify({ idToken }))
      await post('/api/session', JSON.stringify({ idToken, again: true }))
      await post('/api/audit', '{}')`,
@@ -197,6 +197,59 @@ test('of all a page tries before, in and after the step, one sign-in, its reads 
     session?.bundle?.cookies?.some(({ name }) => name === 'sid'),
     'the swapped cookie',
   )
+})
+
+test('an app that makes the person in its first call gets that call, and a second write is held back and named', async t => {
+  const lab = await startFirebaseLab(t)
+  const cookie = { 'set-cookie': 'sid=firebase_cookie_0123456789abcdef; Path=/; HttpOnly' }
+  /** The tokens whose person the app made. */
+  const made: string[] = []
+  const app = await startApp(t, {
+    'GET /login': () => ({
+      body: `<form id="login"><input name="email" type="email"><input name="password" type="password"><button>Go</button></form>
+        <script>document.getElementById('login').addEventListener('submit', async event => {
+          event.preventDefault()
+          const { email, password } = Object.fromEntries(new FormData(event.target))
+          const { idToken } = await (await fetch(${JSON.stringify(SIGN_IN)}, { method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ email, password, returnSecureToken: true }) })).json()
+          const call = path => fetch(path, { method: 'POST', headers: { authorization: 'Bearer ' + idToken } }).catch(() => null)
+          await call('/api/session')
+          await call('/api/records/' + idToken)
+          location.href = '/home'
+        })</script>`,
+    }),
+    'POST /api/session': ({ headers }) => {
+      made.push(String(headers.authorization))
+      return { headers: cookie, body: '{}' }
+    },
+    'GET /api/me': ({ headers }) =>
+      headers.cookie?.includes('sid=firebase_cookie_0123456789abcdef')
+        ? { headers: { 'content-type': 'application/json' }, body: '{"id":"ada"}' }
+        : { status: 401, body: '{}' },
+  })
+  const kovo = kovoProject(t, lab, app)
+  await kovo.signIn('ada', ADA)
+  for (const [path, outcome] of [
+    ['/api/me', 'ok'],
+    ['/about', 'inconclusive'],
+  ] as const) {
+    ;[lab.arrived, app.writes, made].forEach(list => (list.length = 0))
+    const result = await kovo.check('ada', path)
+    assert.equal(result.outcome, outcome, result.authHint)
+    const { idToken, refreshToken } = JSON.parse(lab.arrived[0]?.answer ?? '')
+    assert.deepEqual(made, [`Bearer ${idToken}`])
+    assert.deepEqual(app.writes, ['POST /api/session '])
+    const [held, ...more] = result.heldBack
+    assert.deepEqual(
+      [held?.method, held?.url, more.length],
+      ['POST', `${app.origin}/api/records/[redacted]`, 0],
+    )
+    assert.match(held?.reason ?? '', /so the POST was not sent$/)
+    assert.equal(result.signIn, null)
+    for (const secret of [idToken, refreshToken, ADA.password])
+      assert.ok(!JSON.stringify(result).includes(secret))
+  }
 })
 
 test("a scan's browser reads the account of the saved session, and nothing a page tries there arrives", async t => {
