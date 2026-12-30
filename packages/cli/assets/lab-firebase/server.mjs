@@ -1,6 +1,6 @@
 // A strict Firebase sign-in service for a Kovo lab: it answers the calls of the real one (`identitytoolkit`,
-// `securetoken`) as recorded in `tests/fixtures/firebase-expected.json`, and a few calls of an app's server as Google
-// describes them (`administrator.mjs`), so an app that signs its users in with Firebase runs without a Google account.
+// `securetoken`) and those of an app's server (`administrator.mjs`) as recorded in `tests/fixtures/firebase-expected.json` and
+// `firebase-administrator-expected.json`, so an app that signs its users in with Firebase runs without a Google account.
 // The app keeps calling Google's host names; the lab leads them here, with a certificate the app trusts. Mailed links open
 // a page of its own on the project's `authDomain`. Any other address answers 404, or goes to the lab's stand-in for Google
 // where the host is shared with it (`hosts.mjs`): this file is the one place that splits them.
@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url'
 import { createAccountCalls } from './accounts.mjs'
 import { ACTION_PATH, createActionPage } from './action-page.mjs'
 import { createAdministrator, TOKEN_ADDRESSES } from './administrator.mjs'
-import { noWebKey, Refusal, wrongWebKey } from './answers.mjs'
+import { noProject, noWebKey, Refusal, wrongWebKey } from './answers.mjs'
 import { certificateOf } from './certificate.mjs'
 import { createCodes } from './codes.mjs'
 import { createGoogle } from './google.mjs'
@@ -96,14 +96,17 @@ function createRoutes({ settings, now, log }) {
     if (given.some(key => key !== keys.webKey)) throw wrongWebKey()
     return answer(asked)
   }
-  /** @param {string} project @param {Route['answer']} answer @returns {Route['answer']} */
-  const forAdministrator = (project, answer) => asked => {
+  /**
+   * @param {string} project @param {Route['answer']} answer @param {() => Refusal} elsewhere the refusal in another project
+   * @returns {Route['answer']}
+   */
+  const forAdministrator = (project, answer, elsewhere) => asked => {
     administrator.check(asked.headers.authorization)
-    if (project !== settings.project) throw noWebKey()
+    if (project !== settings.project) throw elsewhere()
     return answer(asked)
   }
   /** @param {string} project @param {import('./accounts.mjs').Call} call */
-  const asAdministrator = (project, call) => forAdministrator(project, ({ body }) => call(json(body)))
+  const asAdministrator = (project, call, elsewhere = noWebKey) => forAdministrator(project, ({ body }) => call(json(body)), elsewhere)
   /** @type {Route} */
   const aboutProject = {
     call: 'projects',
@@ -117,7 +120,7 @@ function createRoutes({ settings, now, log }) {
   function administratorCall(path) {
     const [, of] = /^\/v1\/projects\/([^/:]+)\/accounts$/.exec(path) ?? []
     if (of !== undefined) {
-      const create = asAdministrator(of, administrator.create)
+      const create = asAdministrator(of, administrator.create, noProject)
       const answer = asked => {
         // Without a credential Google looks for a web key here, and says no as it does where that is missing.
         if (!asked.headers.authorization) throw noWebKey()
@@ -138,7 +141,7 @@ function createRoutes({ settings, now, log }) {
       if (method === 'GET') {
         const [, project] = /^\/v1\/projects\/([^/:]+)\/accounts:batchGet$/.exec(path) ?? []
         if (project !== undefined) {
-          const answer = forAdministrator(project, ({ url }) => administrator.batchGet(url.searchParams))
+          const answer = forAdministrator(project, ({ url }) => administrator.batchGet(url.searchParams), noWebKey)
           return { call: 'admin accounts:batchGet', answer }
         }
         return path === '/v1/projects' ? aboutProject : undefined
@@ -177,7 +180,7 @@ function createRoutes({ settings, now, log }) {
     if (!TOKEN_ADDRESSES.includes(address)) return undefined
     const form = new URLSearchParams(body)
     if (settings.googleStandIn !== null && !administrator.asksAsAccount(form)) return undefined
-    return { call: 'access token', answer: () => administrator.accessToken(form, address) }
+    return { call: 'access token', answer: () => administrator.accessToken(form) }
   }
 
   /** @param {string} host @param {string} method @param {string} path @param {string} body @returns {Route | undefined} */
