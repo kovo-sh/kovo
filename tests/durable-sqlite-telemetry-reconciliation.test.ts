@@ -24,6 +24,7 @@ import {
 } from '../src/server/core/ports/llm-telemetry.ts'
 import { buildCodingSwarmRuntimeFromSeam } from '../src/server/engine/coding-swarm/seam-runtime-bridge.ts'
 import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
+import { HostFactLog } from '../src/server/host-fact-log.ts'
 import {
   disposeRunTokenTelemetry,
   lookupRunTokenTelemetry,
@@ -89,7 +90,7 @@ function bridgeSeam(
     allowedOrigins: [TARGET],
     swarmRuntime: {
       persistSwarmLead: () => {},
-      factLog: { size: 0, orderedExchanges: () => [], getExchange: () => undefined },
+      factLog: new HostFactLog(),
     },
     transcript: { directory: tempDir(t, 'kovo-durable-telemetry-tx-'), sessionId: 'session-1' },
   }
