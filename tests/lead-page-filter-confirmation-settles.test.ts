@@ -56,6 +56,21 @@ function harness(t: TestContext) {
     return out.text
   }
   let seq = 0
+  /** Board one confirmed receipt whose probe sent `op`, keyed as `prove-host` and the worker loop key it; `null`: a duplicate. */
+  const boarded = (op: string): string | null => {
+    const [method, pathAndQuery] = split(op)
+    const { method: probeMethod, dispatch: probeDispatch } = variantIdentityOf({
+      ...{ origin: A, method, pathAndQuery, rawRequestUrl: `${A}${pathAndQuery}` },
+      requestHeaders: {},
+    })
+    const pathTemplate = pathAndQuery.split('?')[0]!
+    const probe = { pathTemplate, probeMethod, probeDispatch, probeProtocolOp: null }
+    const confirmed = board.markConfirmed({
+      ...{ kind: 'floor', workerId: 'w1', oracle: 'bola', receiptId: `rc${++seq}` },
+      ...{ operationKey: confirmedSubjectOf(probe, undefined), origin: toCanonicalOrigin(A) },
+    })
+    return confirmed?.kind === 'confirmed' ? confirmed.operationKey : null
+  }
   return {
     ok,
     lead: (op: string, ...flags: string[]) =>
@@ -72,21 +87,8 @@ function harness(t: TestContext) {
         exchanges: tapExchanges(adapter, A, [exchange]),
       })
     },
-    /** One confirmed receipt whose probe sent `op`, keyed as `prove-host` and the worker loop key it. */
-    confirm: (op: string) => {
-      const [method, pathAndQuery] = split(op)
-      const { method: probeMethod, dispatch: probeDispatch } = variantIdentityOf({
-        ...{ origin: A, method, pathAndQuery, rawRequestUrl: `${A}${pathAndQuery}` },
-        requestHeaders: {},
-      })
-      const pathTemplate = pathAndQuery.split('?')[0]!
-      const probe = { pathTemplate, probeMethod, probeDispatch, probeProtocolOp: null }
-      const confirmed = board.markConfirmed({
-        ...{ kind: 'floor', workerId: 'w1', oracle: 'bola', receiptId: `rc${++seq}` },
-        ...{ operationKey: confirmedSubjectOf(probe, undefined), origin: toCanonicalOrigin(A) },
-      })
-      assert.ok(confirmed)
-    },
+    confirm: (op: string) => assert.ok(boarded(op)),
+    boarded,
     states: () => board.leads.rows().map(r => r.state.kind),
   }
 }
@@ -120,6 +122,15 @@ describe('a lead on a REST path posted with a query nobody declared', () => {
     h.lead('GET /orders?sort=name')
     h.confirm('GET /items')
     assert.deepEqual(h.states(), ['settled_confirmed', 'open'])
+  })
+
+  it('is one confirmation per read, whatever undeclared pairs it was proved with', t => {
+    const h = harness(t)
+    h.declare('GET /items?view=edit')
+    assert.equal(h.boarded('GET /items?sort=name'), 'GET /items')
+    for (const query of ['?sort=date', '?next=Billing/View.php', ''])
+      assert.equal(h.boarded(`GET /items${query}`), null, 'already on the board')
+    assert.equal(h.boarded('GET /items?view=edit&sort=name'), 'GET /items?view=edit')
   })
 
   it('stays open on a write until a proof sent its pair: it may name an action', t => {
