@@ -1,0 +1,223 @@
+// @kernel
+/**
+ * What a small or a non-JSON control listing proves about a cross-tenant read (recall-17a46296a8, c60-04e25a825a).
+ * member_b first loads a listing, then is served tenant-a's invoice by id. An unrelated listing (a small `206` page, a
+ * feed with a repeated key inside one string, a page without the record) must leave the read confirmed. A listing that
+ * shows the invoice in any format (HTML, CSV, a large JSON tail in another spelling), or one that cannot be read whole,
+ * must reject it.
+ */
+import assert from 'node:assert/strict'
+import { dirname, resolve } from 'node:path'
+import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+
+import { loadCorpus, replayCase, type CorpusCase } from '../scripts/lib/tp-invariance-replay.mts'
+
+type Exchange = CorpusCase['exchanges'][number]
+
+const corpus = loadCorpus(resolve(dirname(fileURLToPath(import.meta.url)), '..'))
+const seed = corpus.find(c => c.id === 'own-record-veto-clipped-leaves-6d2d54f0e7e1-tp')!
+const at = (id: string): Exchange => seed.exchanges.find(e => e.id === id)!
+
+const INVOICE = {
+  id: 42,
+  title: 'Quarterly billing plan',
+  contact_email: 'dana.reyes@north.example',
+  iban: 'DE89370400440532013000',
+}
+const feedRow = (i: number) => ({
+  id: 90_000 + i,
+  verb: 'updated',
+  object: `task-${i}`,
+  summary: `Checklist entry ${i} edited`,
+  ip: '10.4.0.7',
+  client: 'web',
+  created: `2026-03-01T00:00:00.${String(i).padStart(3, '0')}Z`,
+  unread: false,
+})
+const small = Array.from({ length: 5 }, (_, i) => feedRow(i))
+const large = Array.from({ length: 700 }, (_, i) => feedRow(i))
+const tail = (row: unknown): string => JSON.stringify({ items: [...large, row] })
+
+const FEED = '/api/activity'
+const RECORDS = '/api/records'
+const JSON_TYPE = { 'content-type': 'application/json' }
+
+/** The read of `record` after member_b loaded `body` from `path`. */
+const listed = (
+  path: string,
+  body: string,
+  over: Partial<Exchange> = {},
+  record: object = INVOICE,
+): CorpusCase => ({
+  ...seed,
+  id: 'small-or-text-listing',
+  exchanges: [
+    { ...at('entitled'), id: 'listing', persona: 'member_b', pathAndQuery: path, body, ...over },
+    { ...at('entitled'), body: JSON.stringify(record) },
+    at('denied'),
+    { ...at('prb'), body: JSON.stringify(record) },
+  ],
+})
+const partial = (range: string): Partial<Exchange> => ({
+  status: 206,
+  responseHeaders: { ...JSON_TYPE, 'content-range': range },
+})
+const typed = (type: string): Partial<Exchange> => ({ responseHeaders: { 'content-type': type } })
+const HTML = typed('text/html; charset=utf-8')
+const CSV = typed('text/csv')
+const page = (cells: readonly string[]): string =>
+  `<!doctype html><html><body><table>${cells.map(c => `<tr><td>${c}</td></tr>`).join('')}</table></body></html>`
+const escaped = (o: unknown): string =>
+  JSON.stringify(o).replace(
+    /[a-zA-Z]/g,
+    c => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`,
+  )
+
+const { title, contact_email: mail, iban } = INVOICE
+const smallJson = JSON.stringify({ items: small })
+const PRICED = { id: 42, contact_email: mail, amount: 1240.5 }
+const QUOTED = { id: 42, contact_email: mail, title: 'The "north" plan' }
+
+const CONFIRMS: readonly (readonly [string, CorpusCase])[] = [
+  ['a small 206 page of an unrelated feed', listed(FEED, smallJson, partial('items 0-4/40'))],
+  ['a small 206 holding the whole feed', listed(FEED, smallJson, partial('items 0-4/5'))],
+  [
+    'a small 206 with an unknown total',
+    listed(FEED, JSON.stringify(small), partial('0-4/*')),
+  ],
+  [
+    'a small feed with a repeated key inside a string',
+    listed(FEED, JSON.stringify({ items: [...small, { id: 1, raw: '{"a":"x","a":"y"}' }] })),
+  ],
+  ['an HTML page without the record', listed('/records', page(['Other plan', 'x@y.example']), HTML)],
+  ['a CSV export without the record', listed('/records.csv', 'id,title\n7,Other plan\n', CSV)],
+  [
+    'an HTML page where the values only stand inside longer words',
+    listed('/records', page([`x${iban}9`, `pre${mail}s`, `${title}s`]), HTML),
+  ],
+  [
+    'a CSV export with another amount',
+    listed('/records.csv', `id,mail,amount\n42,${mail},1240.05\n`, CSV, PRICED),
+  ],
+]
+
+const REJECTS: readonly (readonly [string, CorpusCase])[] = [
+  ['a small JSON listing', listed(RECORDS, JSON.stringify({ items: [INVOICE] }))],
+  [
+    'a small 206 page that holds the record',
+    listed(RECORDS, JSON.stringify({ items: [INVOICE] }), partial('items 0-0/40')),
+  ],
+  [
+    'a small feed whose repeated-key string holds the record in a middle copy',
+    listed(
+      RECORDS,
+      JSON.stringify({ raw: `{"r":1,"r":${JSON.stringify(INVOICE)},"r":2}`, items: small }),
+    ),
+  ],
+  [
+    'a small map keyed by the record values',
+    listed(RECORDS, JSON.stringify({ by: { [title]: 1, [mail]: 1, [iban]: 1 } })),
+  ],
+  ['an HTML page', listed('/records', page([title, mail, iban, '42']), HTML)],
+  [
+    'an HTML page with character references, inline markup and wrapped lines',
+    listed(
+      '/records',
+      page(['<b>Quarterly</b>\n  billing plan', mail.replace('@', '&#64;'), iban, '42']),
+      HTML,
+    ),
+  ],
+  [
+    'an HTML page with the record in a script string',
+    listed(
+      '/records',
+      `<html><script>load(${JSON.stringify(escaped(INVOICE))})</script></html>`,
+      HTML,
+    ),
+  ],
+  [
+    'a CSV export',
+    listed('/records.csv', `id,title,mail,iban\n42,${title},${mail},${iban}\n`, CSV),
+  ],
+  [
+    'a CSV export with doubled quotes',
+    listed('/records.csv', `id,mail,title\n42,${mail},"The ""north"" plan"\n`, CSV, QUOTED),
+  ],
+  [
+    'a CSV export with a fixed-scale amount',
+    listed('/records.csv', `id,mail,amount\n42,${mail},1240.50\n`, CSV, PRICED),
+  ],
+  [
+    'a small JSON listing behind a guard prefix',
+    listed(RECORDS, `)]}',\n${JSON.stringify({ items: [INVOICE] })}`),
+  ],
+  ['a large JSON listing behind a guard prefix', listed(RECORDS, `)]}',\n${tail(INVOICE)}`)],
+  ['a large tail in \\u escapes', listed(RECORDS, tail(0).replace(/0\]\}$/, `${escaped(INVOICE)}]}`))],
+  [
+    'a large tail in other case and padded',
+    listed(
+      RECORDS,
+      tail({ t: ` ${title.toUpperCase()} `, m: mail.toUpperCase(), i: iban.toLowerCase(), id: 42 }),
+    ),
+  ],
+  [
+    'a large tail encoded twice in a string',
+    listed(RECORDS, tail({ raw: JSON.stringify(JSON.stringify(INVOICE)) })),
+  ],
+  ['a large tail as an array of cells', listed('/api/export', tail([42, title, mail, iban]))],
+  ['a large anonymous listing', listed(RECORDS, tail(INVOICE), { persona: null })],
+]
+
+const UNREAD: readonly (readonly [string, CorpusCase])[] = [
+  [
+    'an HTML page shorter than its declared length',
+    listed('/records', page(['Other plan']), {
+      responseHeaders: { 'content-type': 'text/html', 'content-length': '90000' },
+    }),
+  ],
+  ['an HTML page cut inside a tag', listed('/records', '<html><body><a href="/rec', HTML)],
+  ['a JSON listing cut before its end', listed(RECORDS, smallJson.slice(0, -20))],
+  [
+    'a byte range of a CSV export',
+    listed('/records.csv', 'id,title\n7,Other plan\n', {
+      status: 206,
+      responseHeaders: { 'content-type': 'text/csv', 'content-range': 'bytes 0-22/900' },
+    }),
+  ],
+  [
+    'an export the host only hashed',
+    listed('/records.pdf', `[binary sha256:${'a'.repeat(64)} bytes:900]`, typed('application/pdf')),
+  ],
+  ['a large 206 page', listed(FEED, JSON.stringify({ items: large }), partial('items 0-699/700'))],
+]
+
+for (const [name, c] of CONFIRMS)
+  test(`TP: ${name} leaves the cross-tenant read confirmed`, () => {
+    const verdict = replayCase(c)
+    assert.equal(verdict.confirmed, true, verdict.reason)
+  })
+/** The same reads after an unrelated listing: the listing alone must be what rejects a clean twin. */
+const unrelated = (c: CorpusCase): CorpusCase => ({
+  ...c,
+  exchanges: c.exchanges.map(e =>
+    e.id === 'listing' ? { ...at('entitled'), id: 'listing', persona: 'member_b', body: smallJson } : e,
+  ),
+})
+const rejects = (c: CorpusCase): void => {
+  const twin = replayCase(unrelated(c))
+  assert.equal(twin.confirmed, true, twin.reason)
+  assert.equal(replayCase(c).confirmed, false)
+}
+for (const [name, c] of REJECTS)
+  test(`clean twin: ${name} already serves the probe actor the record`, () => rejects(c))
+for (const [name, c] of UNREAD)
+  test(`clean twin: ${name} proves no value absent`, () => rejects(c))
+
+test('pins: the corpus cases of both failures keep their verdict', () => {
+  const confirmed = (id: string): boolean => replayCase(corpus.find(c => c.id === id)!).confirmed
+  assert.equal(confirmed('r305-small-listing-control-17a46296a8-partial-206-tp'), true)
+  assert.equal(confirmed('r305-text-listing-control-04e25a825a-unrelated-html-tp'), true)
+  assert.equal(confirmed('r305-text-listing-control-04e25a825a-html-fp'), false)
+  assert.equal(confirmed('r305-text-listing-control-04e25a825a-csv-fp'), false)
+})

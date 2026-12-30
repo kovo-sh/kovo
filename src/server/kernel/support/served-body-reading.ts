@@ -2,7 +2,11 @@
  * What one step's response body served, and whether that reading proves a value absent.
  */
 
+import { decodeRecordedBody } from '../../core/http/body-observation.ts'
+import { headerCI } from '../../core/http/header-read.ts'
+import { decodeHtmlWireCharRefs, htmlWireValues } from '../../core/http/html-wire-codec.ts'
 import {
+  orderedJsonReading,
   parseWireJsonText,
   readSpelledLeaf,
   spelledJsonReading,
@@ -10,7 +14,15 @@ import {
 import { decodeRawWireJson, frameResponseWireBody } from '../evidence-view/wire-completeness.ts'
 import { isSuccessStatus } from './non-public-wire-stage.ts'
 import type { ImpactStep } from '../ir/oracle-invariants-types.ts'
-import { type LeafReading, leaves, NO_LEAVES, normVal } from '../../proof-kernel/owner-binding.ts'
+import { htmlVetoText } from '../wire-html-leaves.ts'
+import { namesToken } from './response-leaves.ts'
+import {
+  deRedactIdentityValue,
+  type LeafReading,
+  leaves,
+  NO_LEAVES,
+  normVal,
+} from '../../proof-kernel/owner-binding.ts'
 
 /** RFC 9110 15.3.7: a `206 Partial Content` slice never proves a value absent from the whole representation. */
 const HTTP_PARTIAL_CONTENT = 206
@@ -64,10 +76,11 @@ export const valuesOf = (reading: LeafReading): string[] => reading.seen.map(([,
 /**
  * Every value carried by a complete, unique-key wire JSON text: scalar leaves (both verbatim wire numerals such as
  * 64-bit IDs or fixed-scale decimals and their JS number readings), object keys, and any JSON document embedded in a
- * string leaf. Returns `null` (fail closed as `unread`) when an embedded JSON string repeats a key or exceeds the
- * registered walk ceiling. The stack is explicit, so neither size nor depth hides a value.
+ * string leaf. An embedded document that repeats a key is still one string of a unique-key body: every copy counts as
+ * served. Returns `null` (fail closed as `unread`) when such a document sits in a body past the walk budget
+ * (`pastBudget`) or is itself past a registered ceiling. The stack is explicit, so neither size nor depth hides a value.
  */
-function wholeWireJsonValues(text: string): Set<string> | null {
+function wholeWireJsonValues(text: string, pastBudget: boolean): Set<string> | null {
   const root = parseWireJsonText(text)
   if (root.kind !== 'unique') return null
   const out = new Set<string>(),
@@ -93,7 +106,11 @@ function wholeWireJsonValues(text: string): Set<string> | null {
       if (lead === '{' || lead === '[' || lead === '"') {
         const inner = parseWireJsonText(trimmed)
         if (inner.kind === 'unique') stack.push(spelledJsonReading(inner))
-        else if (inner.kind === 'duplicate_key' || inner.reason === 'budget_exceeded') return null
+        else if (inner.kind === 'duplicate_key') {
+          const copies = leaves(orderedJsonReading(inner))
+          if (pastBudget || copies.kind === 'exhausted') return null
+          for (const v of valuesOf(copies)) out.add(v)
+        } else if (inner.reason === 'budget_exceeded') return null
       } else if (
         (lead === '-' || (lead !== undefined && lead >= '0' && lead <= '9')) &&
         (trimmed.includes('.') || trimmed.includes('e') || trimmed.includes('E'))
@@ -122,34 +139,105 @@ function wholeWireJsonValues(text: string): Set<string> | null {
   return out
 }
 
-/** What a control was served: every value (`whole`), or a body that may hold any value beside the ones read (`unread`). */
+/**
+ * What a control was served: every value it holds (`whole`; `texts` are bodies with no value boundaries, such as a page
+ * or a CSV export), or a body that may hold any value beside the ones read (`unread`).
+ */
 export type ControlReading =
-  | { readonly kind: 'whole'; readonly values: ReadonlySet<string> }
+  | {
+      readonly kind: 'whole'
+      readonly values: ReadonlySet<string>
+      readonly texts: readonly string[]
+    }
   | { readonly kind: 'unread' }
 
-const EMPTY_CONTROL: ControlReading = Object.freeze({ kind: 'whole', values: new Set<string>() })
+const UNREAD: ControlReading = Object.freeze({ kind: 'unread' })
+const whole = (values: Iterable<string>, texts: readonly string[] = []): ControlReading => ({
+  kind: 'whole',
+  values: new Set(values),
+  texts,
+})
+
+/** Whether the control may have been served `v` (normalized). In a text a value counts where it stands as a token. */
+export function controlServes(got: ControlReading, v: string): boolean {
+  if (got.kind === 'unread' || got.values.has(v)) return true
+  if (v === '' || got.texts.length === 0) return false
+  // @syntactic-regex: wire-grammar WHATWG white space, rendered as one space
+  const spellings = new Set([v, v.replace(/\s+/g, ' ')])
+  return got.texts.some(t => [...spellings].some(s => t.includes(s) && namesToken(t, s)))
+}
+
+/** One level of JSON / script string escapes read in place (`\u0040`, `\/`, `\"`). */
+const unescaped = (text: string): string =>
+  text.replace(
+    // @syntactic-regex: wire-grammar RFC 8259 §7 string escapes
+    /\\(?:u([\da-f]{4})|(["\\/])|[bfnrt])/gi,
+    (_, hex: string | undefined, char: string | undefined) =>
+      hex === undefined ? (char ?? ' ') : String.fromCharCode(Number.parseInt(hex, 16)),
+  )
+
+/** The decimals a text spells, as the number a JSON leaf reads: a page or an export keeps a fixed scale (`120.50`). */
+const decimalsIn = (text: string): string[] =>
+  // @syntactic-regex: wire-grammar RFC 8259 §6 number with a fraction
+  [...text.matchAll(/(?<![\p{L}\p{N}.])\d+\.\d+(?![\p{L}\p{N}]|\.\d)/gu)].flatMap(m => {
+    const number = String(Number(m[0]))
+    return text[m.index - 1] === '-' ? [number, `-${number}`] : [number]
+  })
+
+/**
+ * A complete body that is no JSON, as sent and as it reads: string escapes undone (a script may hold JSON inside a
+ * string literal, so twice), doubled CSV quotes folded, markup rendered with its text runs joined and one space apart.
+ * Bytes the host only hashed, a page cut inside a tag and a JSON document cut before its end stay `unread`.
+ */
+function textReading(st: ImpactStep, text: string): ControlReading {
+  if (decodeRecordedBody(text).kind !== 'text') return UNREAD
+  const type = headerCI(st.responseHeaders, 'content-type').toLowerCase()
+  const page = htmlWireValues(text)
+  if (page.truncated && (text.startsWith('<') || type.includes('html'))) return UNREAD
+  if (text.startsWith('{') || text.startsWith('[')) {
+    const json = parseWireJsonText(text)
+    if (json.kind === 'invalid_or_truncated' && json.reason !== 'malformed') return UNREAD
+  }
+  const host = leaves(st.json)
+  if (host.kind === 'exhausted') return UNREAD
+  const once = unescaped(text)
+  const runs = page.values.flatMap(v => (v.kind === 'text' ? [v.raw] : [])).join(' ')
+  // @syntactic-regex: wire-grammar WHATWG inter-element white space, rendered as one space
+  const spaced = decodeHtmlWireCharRefs(runs).replace(/\s+/g, ' ')
+  const spelled = [text, once, unescaped(once), text.replaceAll('""', '"'), spaced]
+  const texts = new Set([...spelled, htmlVetoText(text)].map(deRedactIdentityValue))
+  return whole([...valuesOf(host), ...[...texts].flatMap(decimalsIn)], [...texts])
+}
 
 /**
  * Counter-evidence reading of a control. A listing past the leaf-walk budget is still complete on the wire, so its raw
  * body is read to the end: a record in its tail counts as served, and a listing that lacks a value proves it absent, on
  * whatever route. A route comparison could do neither: a search or a dashboard serves the records of other collections.
- * A cut, partial (`206`) or repeated-key body, or an over-budget record with no whole raw body behind it, stays `unread`
- * (fail closed).
+ * A partial (`206`) JSON listing within the walk budget takes away the values it holds, as any small page does; past it,
+ * or as text cut at a byte range, it is `unread`. So is a cut or repeated-key body, or an over-budget record with no
+ * whole raw body behind it (fail closed).
  */
 export function controlReading(st: ImpactStep): ControlReading {
-  if (!isSuccessStatus(st.status)) return EMPTY_CONTROL
-  if (isPartialControl(st)) return { kind: 'unread' }
+  if (!isSuccessStatus(st.status)) return whole([])
   const raw = decodeStepBodyJson(st)
   if (raw !== null) {
     if (raw.decoded.ok) {
-      const wire = wholeWireJsonValues(raw.trimmed)
-      return wire === null ? { kind: 'unread' } : { kind: 'whole', values: wire }
+      const pastBudget = leaves(raw.decoded.value).kind === 'exhausted'
+      if (pastBudget && isPartialControl(st)) return UNREAD
+      const wire = wholeWireJsonValues(raw.trimmed, pastBudget)
+      return wire === null ? UNREAD : whole(wire)
     }
-    if (raw.decoded.reason === 'json_duplicate_key' || raw.decoded.reason === 'envelope_truncated')
-      return { kind: 'unread' }
+    switch (raw.decoded.reason) {
+      case 'json_duplicate_key':
+      case 'envelope_truncated':
+        return UNREAD
+      case 'json_malformed':
+        return isPartialControl(st) ? UNREAD : textReading(st, raw.trimmed)
+      default: // a bodiless response: the host's own reading below is all there is
+    }
   }
   const bounded = leaves(st.json)
-  return bounded.kind === 'complete'
-    ? { kind: 'whole', values: new Set(valuesOf(bounded)) }
-    : { kind: 'unread' }
+  return bounded.kind === 'complete' && !(isPartialControl(st) && st.json === undefined)
+    ? whole(valuesOf(bounded))
+    : UNREAD
 }
