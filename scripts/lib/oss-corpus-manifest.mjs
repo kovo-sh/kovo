@@ -250,14 +250,20 @@ export function loadHeldOutRepoSlugs() {
 }
 
 /**
- * Run label -> `{ cohort, heldOut }` via exact slug / repo-name join (no substring matching). Fail-closed: an
- * unmatched or ambiguous label (several slugs share the key) is `{ cohort: null, heldOut: true }`.
+ * Run label -> `{ cohort, heldOut, cleanTwin }` via exact slug / repo-name join (no substring matching). `cleanTwin`
+ * follows the declared `cleanTwinOf` link, so a twin pinned to another cohort stays a negative control. Fail-closed: an
+ * unmatched or ambiguous label (several slugs share the key) is `{ cohort: null, heldOut: true, cleanTwin: null }`.
  */
 export function resolveLabelCohort(manifest, label) {
   const key = String(label).toLowerCase()
   const hits = Object.keys(manifest.repos).filter(slug => repoLabelKeys(slug).includes(key))
-  if (hits.length !== 1) return { cohort: null, heldOut: true }
-  return { cohort: manifest.repos[hits[0]].cohort, heldOut: isHeldOutRepo(manifest, hits[0]) }
+  if (hits.length !== 1) return { cohort: null, heldOut: true, cleanTwin: null }
+  const entry = manifest.repos[hits[0]]
+  return {
+    cohort: entry.cohort,
+    heldOut: isHeldOutRepo(manifest, hits[0]),
+    cleanTwin: entry.cohort === 'clean_twin' || Boolean(entry.cleanTwinOf),
+  }
 }
 
 /** Fail-closed guard for offline code-review audits: every `isHeldOutRepo` repo is refused. */

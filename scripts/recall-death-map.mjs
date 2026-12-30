@@ -539,7 +539,11 @@ export async function buildReport({
     }
     m.ubCeiling = exactJoin(m.target, ub)
     m.groundTruthCeiling = exactJoin(m.target, gt)
-    m.pairRole = classifyPairMember({ target: m.target, cohort: m.cohort })
+    m.pairRole = classifyPairMember({
+      target: m.target,
+      cohort: m.cohort,
+      cleanTwin: m.cleanTwin,
+    })
     if (m.heldOut) {
       targets.push(firewallHeldOut(m, index + 1))
       continue
@@ -584,12 +588,10 @@ function missingControlCount(inputs, targets, manifest) {
     if (pairRole === PAIR_ROLES.target) members.add(slug)
     if (pairRole === PAIR_ROLES.cleanTwin) controls.add(slug)
   }
-  return repoEntries.filter(([slug, { cleanTwinOf }]) => {
-    if (!members.has(cleanTwinOf) || controls.has(slug)) return false
-    const { cohort } = resolveLabelCohort(manifest, slug)
-    // An ambiguous declaration cannot establish complete control coverage.
-    return cohort === null || cohort === PAIR_ROLES.cleanTwin
-  }).length
+  // A declared twin is a required control in every cohort it can be pinned to.
+  return repoEntries.filter(
+    ([slug, { cleanTwinOf }]) => members.has(cleanTwinOf) && !controls.has(slug),
+  ).length
 }
 
 /** Confirmed false positives and unreadable controls take precedence over incomplete coverage. */
