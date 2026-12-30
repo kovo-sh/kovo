@@ -128,10 +128,7 @@ function lab(t, { volumes = NESTED, isCopy = false } = {}) {
               'com.docker.compose.project': project,
             },
           },
-          HostConfig: {
-            ...{ Memory: 0, MemorySwap: 0 },
-            RestartPolicy: { Name: 'no', MaximumRetryCount: 0 },
-          },
+          HostConfig: { RestartPolicy: { Name: 'no', MaximumRetryCount: 0 } },
           NetworkSettings: { Networks: {} },
           State: { Status: 'created', ExitCode: 0, StartedAt: NEVER, FinishedAt: NEVER, Error: '' },
         })
@@ -205,9 +202,6 @@ function lab(t, { volumes = NESTED, isCopy = false } = {}) {
         for (const container of all)
           if (args.includes(container.Id) && container.State.Status === 'running') end(container, 0)
       }
-      if (args[0] === 'update' && args[1] === '--memory-swap')
-        for (const { Id, HostConfig } of all)
-          if (args.includes(Id)) HostConfig.MemorySwap = Number(args[2])
       if (args[0] === 'network' && args.includes(KOVO_STARTS_IT))
         for (const { Id, NetworkSettings } of all)
           if (args.includes(Id)) {

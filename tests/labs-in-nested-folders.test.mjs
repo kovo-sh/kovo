@@ -26,6 +26,8 @@ import { labRestore } from '../packages/cli/src/lab-restore.mjs'
 import { labsToBringBack } from '../packages/cli/src/lab-folders.mjs'
 import { stopRunningLabs } from '../packages/cli/src/lab-stop.mjs'
 import { linuxPaths } from '../packages/cli/src/runtime/linux-host.mjs'
+import { jobDeps, startStoppedLabs } from '../packages/cli/src/setup-jobs.mjs'
+import { createContext } from '../packages/cli/src/util.mjs'
 import { harness } from './helpers/cli-setup-harness.ts'
 import { noProjects, withEgressFakes } from './helpers/lab-egress-engine.ts'
 
@@ -437,6 +439,27 @@ for (const git of [true, false]) {
     const missing = await lab.boot()
     assert.equal(missing.kind, 'lab_file_missing')
     assert.match(missing.said, /is another one than at the last start/)
+  })
+
+  test(`${where}: with another folder at the path, the printed boots name a lab file that is not the usual one`, async t => {
+    const pc = apps(t)
+    const [lab] = await both(pc, 'code/shop')
+    if (git) mkdirSync(join(pc.top, 'code/.git'))
+    const composeFile = '.kovo/other.yml'
+    const hasOtherFile = () =>
+      renameSync(join(lab.repo, LAB_COMPOSE_FILE), join(lab.repo, composeFile))
+    hasOtherFile()
+    isReady(await lab.boot({ composeFile }))
+    exchange(pc, lab)
+    hasOtherFile()
+    const start = `\`kovo lab boot --repo ${lab.repo} --compose-file ${composeFile} --json\``
+    const restored = await lab.restore()
+    assert.equal(restored.kind, 'failed', JSON.stringify(restored))
+    assert.ok(restored.hint.includes(`the folder that is there now: ${start}`), restored.hint)
+    assert.equal(`\`${restored.fixes[0].command}\``, start)
+    const [said] = saysOtherFolder(await lab.boot({ composeFile }))
+    const down = `\`kovo lab down --repo ${lab.repo} --json\``
+    assert.ok(said.includes(`run ${down}, which deletes the lab's data, and then ${start}`), said)
   })
 
   test(`${where}: a lab whose path leads elsewhere while it starts does not go on running`, async t => {
@@ -884,4 +907,75 @@ test('with a noted swap limit of 0, a container with a memory limit gets the one
   assert.deepEqual(noted, { [lab.container().Id]: 0 })
   isReady(await lab.boot())
   assert.equal(lab.container().HostConfig.MemorySwap, 12e8)
+})
+
+test('status says that a lab Kovo refused to bring back after kovo down stays off, and which command starts it', async t => {
+  const pc = withCli(t)
+  const first = await pc.lab('setup', '--skip-model-key', '--app-folder', pc.h.repo)
+  assert.equal(first.data.complete, true, JSON.stringify(first))
+  // Setup's lab, and one of another app.
+  const labs = ['repo', 'other'].map(pc.app)
+  for (const lab of labs) isReady(await lab.boot())
+  const labLive = async () =>
+    labs[0].isRunning() ? { kind: 'live' } : { kind: 'down', reason: 'it exited' }
+  Object.assign(pc.h.setup, {
+    labLive,
+    labRestore: (at, input) => labRestore(at, { ...input, rpc: noProjects }),
+  })
+  const { homedir, home } = pc
+  const ctx = createContext({
+    ...clock,
+    homedir,
+    env: { KOVO_HOME: home },
+    runner: async () => ok(),
+  })
+  /** What the next `kovo up` does with the labs. */
+  const comeBack = async () =>
+    assert.equal(
+      (await startStoppedLabs(ctx, home, { ...jobDeps, ...pc.h.setup }, null)).starting.length,
+      2,
+    )
+  const said = async () => {
+    const { warnings } = await pc.lab('status')
+    return warnings.filter(({ code }) => code === 'lab_stays_off').map(({ message }) => message)
+  }
+
+  await down(pc)()
+  await comeBack()
+  assert.deepEqual([labs.map(lab => lab.isRunning()), await said()], [[true, true], []])
+
+  await down(pc)()
+  const file = lab => join(lab.repo, LAB_COMPOSE_FILE)
+  const good = readFileSync(file(labs[0]), 'utf8')
+  for (const lab of labs) writeFileSync(file(lab), `${good}    env_file: ../../beside.env\n`)
+  await comeBack()
+  assert.deepEqual(labsToBringBack(home), [])
+  for (const lab of labs) isHeld(lab)
+  // Each time somebody asks, and once for each lab.
+  for (const messages of [await said(), await said()]) {
+    assert.equal(messages.length, 2, messages.join('\n'))
+    for (const { repo } of labs) {
+      const start =
+        `Kovo could not bring back the lab of ${repo}, which stays off until it is started with ` +
+        `\`kovo lab boot --repo ${repo} --json\`: Kovo refuses this lab file: `
+      assert.equal(messages.filter(text => text.startsWith(start)).length, 1, messages.join('\n'))
+    }
+  }
+
+  // That command starts the lab, and does not only tell the old failure.
+  for (const lab of labs) writeFileSync(file(lab), good)
+  const tasks = []
+  const { spawnJob } = pc.h.setup
+  pc.h.setup.spawnJob =
+    (...port) =>
+    (jobHome, name, task, startedAt) => {
+      tasks.push(task.kind)
+      return spawnJob(...port)(jobHome, name, task, startedAt)
+    }
+  pc.h.setup.labBoot = () => labs[1].boot()
+  await pc.lab('lab', 'boot', '--repo', labs[1].repo)
+  assert.deepEqual([tasks, labs[1].isRunning()], [['lab_boot'], true])
+  const left = await said()
+  assert.equal(left.length, 1, left.join('\n'))
+  assert.ok(left[0].includes(labs[0].repo))
 })

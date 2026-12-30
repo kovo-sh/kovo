@@ -80,11 +80,9 @@ export async function standInLab(t, { edit = () => {}, report = null } = {}) {
         return ok(
           JSON.stringify({
             ...{ id: SHORT_ID, policy: { Name: 'no' }, state: { Status: 'running' } },
-            ...{ memory: 0, swap: state.swap ?? 0 },
             networks: state.isHeld ? { [KOVO_STARTS_IT]: { NetworkID: '' } } : {},
           }),
         )
-      if (args[0] === 'update' && args[1] === '--memory-swap') state.swap = Number(args[2])
       if (args[0] === 'network' && args.includes(KOVO_STARTS_IT))
         state.isHeld = args[1] === 'connect'
       if (cmd.includes('.Config.Env')) return ok('["KOVO_ALLOW_LOCAL_LAB=1"]\n')

@@ -1,7 +1,7 @@
 /**
  * A lab that rests starts only through Kovo, on a real engine, for a lab with one service per restart policy that notes each of its
- * starts in the lab's volume. After `kovo lab stop`, after `kovo down`, after a boot that Kovo refuses, and after a stop by
- * something else beside a nested lab:
+ * starts in the lab's volume. After `kovo lab stop`, after `kovo down`, after a boot that Kovo refuses, and after a stop by something
+ * else beside a nested lab:
  *
  * - the containers and the volume stay, and no restart or crash of the engine and no `docker start` starts one of them;
  * - meanwhile the app's path leads to another folder, in which none of that makes, changes or removes anything;
@@ -47,8 +47,14 @@ const { containerStops }: any = await cli('lab-boot-diagnostics.mjs')
 const { GATE_IMAGE }: any = await cli('lab-egress.mjs')
 const { labProjectName }: any = await cli('lab-engine.mjs')
 const { rememberLabFolder }: any = await cli('lab-folders.mjs')
-const { beginStart, restLab, stopAndKeepLabs, stopRefusedLab, stopRunningLabs }: any =
-  await cli('lab-stop.mjs')
+const {
+  beginStart,
+  KOVO_STARTS_IT,
+  restLab,
+  stopAndKeepLabs,
+  stopRefusedLab,
+  stopRunningLabs,
+}: any = await cli('lab-stop.mjs')
 const { bringLabUp }: any = await cli('lab-up-failure.mjs')
 const { mayRunHere }: any = await cli('nested-labs.mjs')
 const { stopLeftLabs }: any = await cli('setup-app.mjs')
@@ -322,6 +328,12 @@ async function stopAndStart(t: TestContext, { env, image, again }: Engine) {
     const atRest = await starts()
     await stop()
     assert.deepEqual([await running(), await each(POLICY)], [[], noPolicies], how)
+    // Both locks: a swap limit that Docker refuses, and a network that it does not have.
+    const swaps = Object.values(await each('{{.HostConfig.MemorySwap}}'))
+    const nets = Object.values<string>(await each('{{json .NetworkSettings.Networks}}'))
+    const locks = nets.map(text => JSON.parse(text)[KOVO_STARTS_IT]?.NetworkID)
+    assert.deepEqual([swaps, locks], [SERVICES.map(() => '1'), SERVICES.map(() => '')], how)
+    assert.deepEqual([await each('{{.Id}}'), await starts()], [ids, atRest], `kept after ${how}`)
     leadsElsewhere()
     const before = listing(elsewhere)
     const byHand = async () => {
