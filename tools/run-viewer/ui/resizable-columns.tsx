@@ -1,11 +1,12 @@
 /**
  * Column widths the reader sets by dragging the lines between two headers, kept in the browser. The table that uses them
  * draws its own default widths until its element carries `data-resized`; from then on it lays its columns out by
- * `--column-<id>`, and gives what is left to its last column, which has no line. A drag changes only these properties on
- * that one element, so no row is drawn again by React.
+ * `--column-<id>`, and gives what is left to its last column, which has no line. These properties are on that one element,
+ * so React draws no row again. Still, the browser lays every row out again for a new width: a drag therefore moves only a
+ * guide over the table, and the column takes its width when the drag ends.
  */
 import { ContextMenu } from '@base-ui/react/context-menu'
-import { useLayoutEffect, useReducer, useRef, useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import type { KeyboardEvent, ReactElement, ReactNode, RefObject } from 'react'
 import { DropdownMenuContent, DropdownMenuItem } from '../../../src/components/ui/dropdown-menu.tsx'
 
@@ -99,9 +100,70 @@ function show<Id extends string>(
   table.dataset.resized = ''
 }
 
+/** The line a drag moves over the table, from the headers down to the last row in sight. */
+function guideOver(table: HTMLElement, id: string) {
+  const line = headerOf(table, id).querySelector('[data-column-line]')!.getBoundingClientRect()
+  // The runs list is longer than the box it scrolls in.
+  const bottom = Math.min(
+    ...[table, table.parentElement!].map(element => element.getBoundingClientRect().bottom),
+  )
+  const left = line.left + line.width / 2 - 1.5
+  const guide = document.createElement('div')
+  guide.dataset.columnGuide = id
+  guide.ariaHidden = 'true'
+  guide.className = 'pointer-events-none fixed left-0 z-20 w-[3px] bg-accent will-change-transform'
+  guide.style.top = `${line.top}px`
+  guide.style.height = `${Math.max(0, bottom - line.top)}px`
+  let by = 0
+  let frame = 0
+  const draw = () => {
+    frame = 0
+    guide.style.transform = `translateX(${left + by}px)`
+  }
+  draw()
+  document.body.append(guide)
+  return {
+    /** To this far from where the column's line is; drawn once a frame. */
+    moveBy: (next: number) => {
+      by = next
+      frame ||= requestAnimationFrame(draw)
+    },
+    remove: () => {
+      cancelAnimationFrame(frame)
+      guide.remove()
+    },
+  }
+}
+
+/** Measures the headers whenever their size changes, but not during a drag. */
+function headerSizes() {
+  const measures = new Map<Element, () => void>()
+  let observer: ResizeObserver | null = null // made with the first header: a render on a server has none
+  return {
+    watch: (header: Element, measure: () => void) => {
+      observer ??= new ResizeObserver(entries => {
+        for (const { target } of entries) measures.get(target)?.()
+      })
+      measures.set(header, measure)
+      observer.observe(header)
+      return () => {
+        measures.delete(header)
+        observer?.unobserve(header)
+      }
+    },
+    pause: () => observer?.disconnect(),
+    /** Also measures every header once, for what changed in the meantime. */
+    resume: () => {
+      for (const header of measures.keys()) observer?.observe(header)
+    },
+  }
+}
+
 export interface ResizableColumns<Id extends string> {
   /** For the element of the whole table. */
   readonly table: RefObject<HTMLElement | null>
+  /** Calls `measure` now and at each new size of a header, until the returned function is called. */
+  readonly watchHeader: (header: Element, measure: () => void) => () => void
   readonly startDrag: (id: Id, x: number) => void
   readonly drag: (x: number) => void
   readonly endDrag: () => void
@@ -118,17 +180,28 @@ export function useResizableColumns<Id extends string>(
   ids: readonly Id[],
 ): ResizableColumns<Id> {
   const table = useRef<HTMLElement>(null)
-  const [, redraw] = useReducer((count: number) => count + 1, 0)
+  const [sizes] = useState(headerSizes)
   const dragged = useRef<{
     readonly id: Id
     readonly x: number
     readonly min: number
     readonly from: Widths<Id>
+    readonly guide: ReturnType<typeof guideOver>
     to: Widths<Id> | null
   } | null>(null)
+  /** Takes the guide away, and returns the widths the drag asked for: null if it did not move. */
+  const stopDrag = () => {
+    const drag = dragged.current
+    if (!drag) return null
+    dragged.current = null
+    drag.guide.remove()
+    sizes.resume()
+    return drag.to
+  }
+  // A drag goes on neither in the other set of widths nor after the table is gone.
+  useLayoutEffect(() => () => void stopDrag(), [storageKey, ids])
   const widths = widthsOf(storageKey, ids)
   useLayoutEffect(() => {
-    dragged.current = null // a drag does not go on in the other set of widths
     const element = table.current!
     if (widths === null) return show(element, ids, null)
     // Widths saved with another font or by hand may be too small for a header.
@@ -143,28 +216,32 @@ export function useResizableColumns<Id extends string>(
       Math.ceil(headerOf(table.current!, id).getBoundingClientRect().width - 0.01)
     return Object.fromEntries(ids.map(id => [id, width(id)])) as Widths<Id>
   }
+  /** At once and without React: a drag that starts right after this one measures the new widths. */
   const change = (next: Widths<Id> | null) => {
     saveWidths(storageKey, next)
-    redraw()
+    show(table.current!, ids, next)
   }
   const setWidth = (id: Id, width: number) =>
     change({ ...drawn(), [id]: Math.max(minWidthOf(headerOf(table.current!, id)), width) })
   return {
     table,
+    watchHeader: sizes.watch,
     startDrag: (id, x) => {
-      const min = minWidthOf(headerOf(table.current!, id))
-      dragged.current = { id, x, min, from: drawn(), to: null }
+      stopDrag()
+      const element = table.current!
+      const min = minWidthOf(headerOf(element, id))
+      sizes.pause()
+      dragged.current = { id, x, min, from: drawn(), guide: guideOver(element, id), to: null }
     },
     drag: x => {
       const drag = dragged.current
       if (!drag || (drag.to === null && x === drag.x)) return
       const width = Math.max(drag.min, Math.round(drag.from[drag.id] + x - drag.x))
       drag.to = { ...drag.from, [drag.id]: width }
-      show(table.current!, ids, drag.to)
+      drag.guide.moveBy(width - drag.from[drag.id])
     },
     endDrag: () => {
-      const to = dragged.current?.to
-      dragged.current = null
+      const to = stopDrag()
       if (to) change(to)
     },
     widen: (id, by) => setWidth(id, drawn()[id] + by),
@@ -212,14 +289,12 @@ export function ColumnName<Id extends string>({
   const [range, setRange] = useState({ now: 0, min: 0, max: 0 })
   useLayoutEffect(() => {
     const header = line.current!.parentElement!
-    const observer = new ResizeObserver(() => {
+    return columns.watchHeader(header, () => {
       const now = Math.round(header.offsetWidth)
       const max = Math.max(now, columns.table.current?.clientWidth ?? 0)
       setRange({ now, min: minWidthOf(header), max })
     })
-    observer.observe(header)
-    return () => observer.disconnect()
-  }, [columns.table])
+  }, [columns.table, columns.watchHeader])
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.key !== 'Escape') event.stopPropagation() // the table's own keys act on its rows
     if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return
