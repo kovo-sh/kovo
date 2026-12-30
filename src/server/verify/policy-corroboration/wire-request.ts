@@ -174,6 +174,22 @@ function queryCopiesOf(
 }
 
 /**
+ * What a REST request asked beyond its path: its decoded arguments and every copy of each query name, key-sorted, host
+ * mints masked. It only tells the witnesses of one path apart: a refutation still speaks for the whole path
+ * (`probedObjectOf`). `null`: not REST, no argument, or arguments the host cannot read in full.
+ */
+export function restWitnessArgsKeyOf(snapshot: KernelInputSnapshotV1, f: KisFact): string | null {
+  const decoded = decodedRequestOf(f)
+  if (decoded.transport !== 'rest') return null
+  const args = objectArgsOf(f, decoded)
+  if (args === null) return null
+  const minted = mintedValuesOf(snapshot)
+  const query = Object.fromEntries(queryCopiesOf(f, minted))
+  if (Object.keys(args).length === 0 && Object.keys(query).length === 0) return null
+  return stableCanonicalJson({ args: maskMinted(args, minted), query })
+}
+
+/**
  * `f` names the probe's concrete object: the same request path, and every decoded argument `f` carries (every copy of a
  * repeated query name) equal to the probe's (host mints masked). When the path itself names no id, the object can only
  * be in the arguments, so both requests must carry the same ones. An argument the host cannot prove irrelevant, or a
