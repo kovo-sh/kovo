@@ -13,7 +13,10 @@ import {
   isOutsiderAudienceKey,
   shareyKey,
 } from '../../kernel/support/share-grant-visibility.ts'
-import { credentialHeaderEntries, hasNoCredential } from '../../kernel/support/request-credentials.ts'
+import {
+  credentialHeaderEntries,
+  hasNoCredential,
+} from '../../kernel/support/request-credentials.ts'
 import { inertSuccess, isGrantRouteWord } from '../../kernel/support/tenancy-third-party-reach.ts'
 import { percentDecode } from '../../kernel/support/tenancy-grant-scope-helpers.ts'
 import { namesToken } from '../../kernel/support/response-leaves.ts'
