@@ -111,7 +111,13 @@ describe('WireTap records an answered over-ceiling response as sent', () => {
       denyReason: undefined,
     })
     assert.deepEqual(got.settled, ['abort'], 'never fulfilled in part')
-    assert.deepEqual(got.codes, [{ kind: 'broker_failed', code: 'response_body_ceiling' }])
+    const [{ detail, ...refusal } = { detail: '' }, ...others] = got.codes.map(r => {
+      assert.ok(r.kind === 'broker_failed')
+      return r
+    })
+    assert.deepEqual(refusal, { kind: 'broker_failed', code: 'response_body_ceiling' })
+    assert.deepEqual(others, [])
+    assert.match(detail, /^BrowserResponseTruncated KOVO_BROWSER_RESPONSE_TRUNCATED: /)
     assert.deepEqual(got.endpoints, ['GET /api/export'])
     assert.deepEqual(got.params, ['format'])
   })

@@ -23,7 +23,7 @@ import { readDbScope } from '../src/server/runtime/lab/db-row-digest-stream.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { printedRows, runFakeSqlite3Cli } from './helpers/fake-sqlite3-cli.ts'
 import { catalogAnswer, rowLines, sqliteOfPostgres } from './helpers/db-row-stream.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 
 const root = mkdtempSync(join(tmpdir(), 'r5-lab-db-core-'))
 after(() => rmSync(root, { recursive: true, force: true }))
@@ -59,6 +59,7 @@ function sqlitePlant(
           return ''
         })
       },
+      listSqliteFiles: noSqliteSearch,
       readSession: HERMETIC_READS,
     },
   )
@@ -170,6 +171,7 @@ describe('R5C-01: binary primary keys', () => {
         log.push(sql)
         return rowLines([{ q: 0, c0: 'one' }])
       },
+      listSqliteFiles: noSqliteSearch,
       readSession: HERMETIC_READS,
     })
     await plant.readback({ table: 'docs', pk: KEY_A, column: 'body' }, signal)
@@ -274,6 +276,7 @@ describe('R5C-02 / R5C-06: the Postgres catalog', () => {
           db.close()
         }
       },
+      listSqliteFiles: noSqliteSearch,
       readSession: HERMETIC_READS,
     }
     return { plant: createDbPlant(server('postgres'), executor), billing }

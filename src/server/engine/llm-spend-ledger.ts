@@ -22,6 +22,7 @@ import type {
   LlmReservation,
   LlmSpendMeter,
   LlmSpendPart,
+  MainPartMoney,
   ProviderCallPurpose,
 } from '../core/ports/llm-spend.ts'
 import { OUTPUT_CEILING_LOWERED_EVENT, PRICE_LOOKUP_FAILED_EVENT } from '../core/ports/llm-spend.ts'
@@ -65,6 +66,8 @@ interface RunHolds {
   /** The kinds of call the run already has a trace of a lowered output ceiling for. */
   readonly tracedCeilings: Set<string>
   readonly judging: JudgingMoney
+  /** What the first call of an agent of the main part was set aside at, or refused at; `0`: none asked yet. */
+  firstCallUsd: number
 }
 
 const NOTHING: SpendWrite = { usd: 0, judgingUsd: 0, tokens: 0, turns: 0, releaseUsd: 0 }
@@ -89,6 +92,7 @@ class RunHoldsRegistry {
       longestReply: new Map(),
       tracedCeilings: new Set(),
       judging: new JudgingMoney(listed),
+      firstCallUsd: 0,
     }
     this.byRun.set(runId, holds)
     return holds
@@ -140,6 +144,16 @@ const costOf = ({ inputUsd, usdPerOutputToken }: LlmCallAsk, outputTokens: numbe
 const judgingKindOf = (purpose: ProviderCallPurpose): JudgingConversation['kind'] =>
   purpose === 'dedupe-judge' ? 'check' : 'judge'
 
+/** The money columns of a run row. */
+interface RunMoneyRow {
+  readonly budgetUsd: number
+  readonly spentUsd: number
+  readonly reservedUsd: number
+}
+
+/** What no call has spent or set aside yet, whoever may have it. */
+const unclaimedUsd = (row: RunMoneyRow): number => row.budgetUsd - row.spentUsd - row.reservedUsd
+
 const overBudget = (
   maxUsd: number,
   keepUsd: number,
@@ -147,7 +161,7 @@ const overBudget = (
 ): Error =>
   new LlmCallOverBudgetError(
     `The next model call may cost up to $${maxUsd.toFixed(4)}, and the run has ` +
-      `$${Math.max(0, at.budgetUsd - at.spentUsd - at.reservedUsd).toFixed(4)} left` +
+      `$${Math.max(0, unclaimedUsd(at)).toFixed(4)} left` +
       (keepUsd > 0 ? `, $${keepUsd.toFixed(4)} of it kept back to judge the findings.` : '.'),
   )
 
@@ -160,8 +174,24 @@ function moneyChanged(storage: Pick<Store, 'run'>, runId: string, holds: RunHold
 
 /** What judging may count on: its own calls under way are part of it, those of the main part are not. */
 function freeForJudging(storage: Pick<Store, 'run'>, runId: string, holds: RunHolds): number {
-  const { budgetUsd, spentUsd, reservedUsd } = storage.run(runId)
-  return budgetUsd - spentUsd - reservedUsd + holds.judging.underWayUsd
+  return unclaimedUsd(storage.run(runId)) + holds.judging.underWayUsd
+}
+
+/** What the main part may spend now: a call of it that costs more is refused, or waits for one under way to settle. */
+export function mainPartMoney(runId: string, row: RunMoneyRow): MainPartMoney {
+  const { budgetUsd } = row
+  if (!(budgetUsd > 0) || !Number.isFinite(budgetUsd)) return { kind: 'unlimited' }
+  const keptUsd = runHolds.of(runId).judging.keptUsd()
+  return { kind: 'limited', leftUsd: Math.max(0, unclaimedUsd(row) - keptUsd), budgetUsd }
+}
+
+/** What this run's own meter says of the least budget it needed (`scan-least-budget.ts`). */
+export function openingMoneyOf(runId: string, model: string) {
+  const { judging, known, firstCallUsd } = runHolds.of(runId)
+  return {
+    ...{ keptUsd: judging.leastUsd(), listed: known.get(model) ?? null, firstCallUsd },
+    hasCases: judging.hasCases,
+  }
 }
 
 /** The money kept back for judging one run, as the review coordinator and the close use it. */
@@ -374,6 +404,8 @@ export function runSpendMeter(
     counted: holds.counted,
     async reserve(ask, signal) {
       const maxUsd = costOf(ask, ask.outputTokens)
+      if (isMain && ask.purpose === 'worker' && holds.firstCallUsd === 0)
+        holds.firstCallUsd = maxUsd
       for (;;) {
         signal?.throwIfAborted()
         const keep = keepUsd()
@@ -390,7 +422,7 @@ export function runSpendMeter(
           // With its full ceiling this call never fits: what is left decides how much it may answer.
           const least = leastOutputOf(ask.purpose)
           if (least === null || least >= ask.outputTokens) throw overBudget(maxUsd, keep, answer)
-          const leftUsd = budgetUsd - spentUsd - reservedUsd - keep
+          const leftUsd = unclaimedUsd(answer) - keep
           // One token less than the money pays for, so that no rounding of the sum refuses it.
           const paid = Math.floor((leftUsd - ask.inputUsd) / ask.usdPerOutputToken) - 1
           const outputTokens = Math.min(ask.outputTokens, paid)

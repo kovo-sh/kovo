@@ -51,6 +51,7 @@ import {
   admitCutResponse, admitVisitSecrets, pageResponseOf, type PageResponse, type RawUpstreamResponse,
 } from './wire-tap-page-response.ts'
 import { hopFailureOf } from './wire-tap-hop-failure.ts'
+import { sendPageHop } from './wire-tap-hop-recovery.ts'
 import { openBrowserHopDispatch } from './wire-tap-dispatch-span.ts'
 import {
   bindDocumentNavigation, jarMirrorSecrets, mirrorJarDelta, tappedNavigationOf,
@@ -271,6 +272,8 @@ export interface WireTapSite {
   readonly frameBudget?: { chars: number }
   /** Every request the host refused or answered itself (scope, guard, broker failure, synthetic fulfill), in full. */
   readonly onDenied: (denied: DeniedRequest) => void
+  /** Passive sink: a round hop to `url` waits out an origin outage (`wire-tap-hop-recovery.ts`). */
+  readonly onHopWait?: (url: string, err: unknown) => void
   /**
    * `raw`: the broker's pre-redaction capture of `event.exchange`, for host custody only (`null`: none was delivered, or
    * the hop is asset hydration). It never rides the event or the record, which LLM-facing surfaces read.
@@ -584,9 +587,11 @@ async function sendThroughBroker(route: WireTapRoute, context: WireTapContext, s
   const hop = openBrowserHopDispatch({ grant: site.grant, url, method, assetHydration, universe: egressUniverseOf(scope.forkDial) })
   try {
     // A proof round's page re-enters the round's own exclusive hold on the origin instead of queueing behind it.
-    admission = await site.quiesceOf(url.origin)
-    const lease = brokerLeaseOf(admission)
-    const exchange = await site.broker.executeHttp({
+    const admitted = (admission = await site.quiesceOf(url.origin))
+    const lease = brokerLeaseOf(admitted)
+    // Documents keep their 3xx: Chromium follows, and the next hop is tapped again (`wire-tap-native-hops.ts`).
+    const followRedirects = resourceType !== 'document'
+    const send = () => site.broker.executeHttp({
       origin: url.origin,
       method: method as 'GET' | 'HEAD' | 'OPTIONS' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
       pathAndQuery: url.pathname + url.search,
@@ -598,13 +603,12 @@ async function sendThroughBroker(route: WireTapRoute, context: WireTapContext, s
         ? { browserInitiator: { kind: 'app_js', resourceType } }
         : {}),
       ...scope,
-      ...lease, hopCustody: admission.hopCustody, onQuiesceAdmitted: hop.onQuiesceAdmitted,
-      // Documents keep their 3xx: Chromium follows, and the next hop is tapped again (`wire-tap-native-hops.ts`).
-      followRedirects: resourceType !== 'document',
+      ...lease, hopCustody: admitted.hopCustody, onQuiesceAdmitted: hop.onQuiesceAdmitted,
+      followRedirects,
       egress: {
         plane: 'page_http',
         // The admission's round, never the jar's: a page on its own fork of the round's jar is still a hop of that round.
-        roundId: brokerRoundIdOf(admission.round),
+        roundId: brokerRoundIdOf(admitted.round),
         admitRepeatedWrite: async repeated => {
           if (await wireGuardRefuses(site.requestGuard, repeated))
             throw new Error('request_guard_refused: the visit guard refused a repeated write')
@@ -618,6 +622,10 @@ async function sendThroughBroker(route: WireTapRoute, context: WireTapContext, s
       // Fail closed: raw bytes without their redaction set could never be re-redacted at DOM egress.
       onRawResponse: raw => { capture.raw = Array.isArray(raw.redactionSecrets) ? raw : null },
     }, assetHydration ? assetScopedGrant(site.grant, url.origin) : site.grant, site.signal)
+    const exchange = await sendPageHop({
+      runtime: () => site.broker.runtime, runId: scope.runId, origin: url.origin, method, followRedirects,
+      admission: admitted, signal: site.signal, onWait: err => site.onHopWait?.(url.href, err),
+    }, send)
     // Only responses that rotate the jar (`Set-Cookie`, incl. on followed hops) need a Playwright cookie mirror; a guarded
     // visit's hop bound no jar (`brokerScopeOf`), so there is none to mirror (never the persona's live jar).
     if (!assetHydration && site.requestGuard.kind !== 'guarded' && rotatesJar(exchange)) {
@@ -657,7 +665,9 @@ async function sendThroughBroker(route: WireTapRoute, context: WireTapContext, s
     }, assetHydration ? null : capture.raw)
     if (refused !== null) {
       // Chromium would follow the raw 3xx itself, on a hop the broker never saw: the page gets a failed request.
-      site.onDenied(deniedRequestOf(url.href, req.navigation, { kind: 'broker_failed', code: refused.reasonCode }))
+      site.onDenied(deniedRequestOf(url.href, req.navigation, {
+        kind: 'broker_failed', code: refused.reasonCode, detail: `redirect refused (${refused.reasonCode})`,
+      }))
       await route.abort('blockedbyclient').catch(onAbortFailed)
       return
     }
@@ -675,7 +685,7 @@ async function sendThroughBroker(route: WireTapRoute, context: WireTapContext, s
   } catch (err) {
     const failure = hopFailureOf(err)
     tap?.(failure.outcome, persona)
-    site.onDenied(deniedRequestOf(url.href, req.navigation, { kind: 'broker_failed', code: failure.code }))
+    site.onDenied(deniedRequestOf(url.href, req.navigation, { kind: 'broker_failed', code: failure.code, detail: failure.detail }))
     site.onRecord({ ...base, url: redact(url.href, site.secrets), status: null }, {
       url, exchange: null, assetHydration, redirect: null, error: err, hop: { ...facts, admission },
     }, null)

@@ -9,7 +9,8 @@
  *     `Revert-of: <landing>` rewrite a part of it, and name it only for the stale-revert guard.
  * A fix is held while any commit that carries it stands: a closing commit, one with a `Fixes-post-merge: <id>` line (a
  * revert that repairs the finding another way carries one), or a copy of either. A closing commit that is a landing is
- * judged by the commits it brought.
+ * judged by the commits it brought, but for a try that the same landing took back and replaced: a later commit
+ * of the landing that stands changes one of its files.
  *
  * A finding whose fix was reverted is settled all the same when the faulty code went too (`faultGone`):
  *   - the commit that reverted the fix deletes the finding's file, and git finds it under no other name; or
@@ -203,8 +204,17 @@ export function fixReverts(root: string, release: Release, undoers: () => Undoer
       if (!isLanding(c)) return [undoneBy(c, absent)]
       const parts = broughtBy(c).filter(p => p !== c)
       if (parts.some(p => carriers.includes(p))) return [] // the fix itself is judged
-      // Nothing says which part is the fix, so one that was taken back counts.
-      return [[c, ...parts].map(p => undoneBy(p)).find(b => b !== null) ?? null]
+      const takenBack = new Map([c, ...parts].map(p => [p, undoneBy(p)]))
+      const reverts = new Set(takenBack.values())
+      const standing = parts.filter(
+        p => takenBack.get(p) === null && !reverts.has(p) && parentsOf(p).length === 1,
+      )
+      const files = (p: string) => [...filesOf([parentsOf(p)[0] ?? p, p])]
+      const triedAgain = (p: string) =>
+        standing.some(s => isLater(s, p) && files(s).some(file => files(p).includes(file)))
+      // Nothing says which part is the fix, so one that was taken back counts, but for a try the same landing replaced.
+      const lost = [...takenBack].find(([p, by]) => by && !(parts.includes(by) && triedAgain(p)))
+      return [lost?.[1] ?? null]
     })
     return settle(carriers[0] ?? '', by)
   }

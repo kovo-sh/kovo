@@ -12,21 +12,32 @@ import { windowsExe } from './windows-exe.mjs'
 
 const WIN = process.platform === 'win32'
 
+export const capital = (/** @type {string} */ text) => `${text.slice(0, 1).toUpperCase()}${text.slice(1)}`
+
 /** An expected, user-facing failure with an explicit exit code and an optional 1-line fix hint. */
 export class CliError extends Error {
   /**
    * @param {string} message
-   * @param {{ exitCode?: number, hint?: string, remediation?: { code: string, message: string, command: string }[] }} [options]
+   * @param {{ exitCode?: number, status?: 'needs_human' | null, hint?: string,
+   *   remediation?: { code: string, message: string, command: string }[] }} [options]
+   *   `status`: the command did not fail, it asks the user something first, and `agentExitCode` says what it ends with.
    *   `remediation`: the exact commands that resolve it
    */
-  constructor(message, { exitCode = 1, hint, remediation = [] } = {}) {
+  constructor(message, { exitCode = 1, status = null, hint, remediation = [] } = {}) {
     super(message)
     this.name = 'CliError'
     this.exitCode = exitCode
+    this.status = status
     this.hint = hint
     this.remediation = remediation
   }
 }
+
+/**
+ * Does this error ask the user something? Then the command answers with the question, and nobody on the way takes it for a failure.
+ * @param {unknown} error @returns {error is CliError}
+ */
+export const isQuestion = error => error instanceof CliError && error.status === 'needs_human'
 
 /**
  * Strip Kovo's own secret shapes (64-hex session/pairing secrets, `kovo_local=` / `bootstrap=` values).
@@ -218,6 +229,10 @@ export function createContext(overrides = {}) {
     out: line => out(`${line}\n`),
     err: line => err(`${line}\n`),
     write: s => out(s),
+    /** What this command has to tell about labs, whatever its answer is (`lab-news.mjs`). A copy of this context shares it. */
+    labNews: /** @type {import('./lab-news.mjs').LabNews[]} */ ([]),
+    /** The app folder of the lab that this command stops or removes (`lab-without-record.mjs`). */
+    takesDown: /** @type {string | null} */ (null),
   }
 }
 

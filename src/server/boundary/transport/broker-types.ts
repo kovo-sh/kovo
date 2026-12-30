@@ -211,6 +211,8 @@ export interface BrokerHttpRequest {
   disableAutoReauth?: boolean
   /** Rate-limit probe hop: never waits out a Retry-After and its own 429 never paces the origin (raw 429 evidence). */
   rawRateLimitProbe?: true
+  /** Host-only: the hop's session jar absorbs no `Set-Cookie` and no anti-forgery token of its response. */
+  readonly discardResponseCookies?: true
   probeClass?: string
   cacheVerify?: boolean
   traceId?: string

@@ -26,7 +26,7 @@ import {
 import type { LabForkFault } from '../src/server/runtime/lab/lab-s0-forkability.ts'
 import { ContainerSupervisor } from '../src/server/runtime/sandbox/container-supervisor.ts'
 import { hostAttachForks } from './helpers/fork-db-ports.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 import type { ShimContainer, ShimTopology } from './helpers/sealed-egress-docker-shim.ts'
 import { composeTopology, dockerShim } from './helpers/sealed-egress-lab.ts'
 import { surveyStack } from './helpers/stack-survey.ts'
@@ -83,7 +83,7 @@ async function forkabilityOf(
     watchForkSensors: async () => async () => undefined,
     s0: new S0Ledger(),
     docker,
-    exec: { run: shim.run, readSession: HERMETIC_READS },
+    exec: { run: shim.run, listSqliteFiles: noSqliteSearch, readSession: HERMETIC_READS },
     discover: async () => ({ kind: 'discovered', conns }),
     supervisor: new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid }),
     healthTimeoutMs: 1_000,
@@ -163,7 +163,11 @@ test('the owner of a network namespace is one of five kinds, followed through ev
 /** The survey of the stack around `WEB` among `containers`. */
 const surveyOf = (t: TestContext, containers: readonly ShimContainer[]) =>
   surveyStack(
-    { run: dockerShim(t, { ...FULL, containers }).run, readSession: HERMETIC_READS },
+    {
+      run: dockerShim(t, { ...FULL, containers }).run,
+      listSqliteFiles: noSqliteSearch,
+      readSession: HERMETIC_READS,
+    },
     { runId: RUN, primary: { id: WEB.id, name: WEB.name }, signal: t.signal },
   )
 
@@ -206,6 +210,28 @@ test("a service of the stack on the host's network, or on one a path names, is u
     assert.equal(lost.fault, 'fork_peers_unattested')
     assert.match(lost.detail, new RegExp(`${WEB.name} runs in network namespace ${networkMode}`))
   }
+})
+
+test('an attested engine id clears only its own container on the host or an unknown network', async t => {
+  const onHost = beside('1', 'host')
+  const onPath = beside('2', 'ns:/run/netns/a')
+  const { run } = dockerShim(t, { ...FULL, containers: [WEB, onHost, onPath] })
+  const refusedWith = async (...attested: readonly string[]) => {
+    const survey = await surveyStack(
+      { run, listSqliteFiles: noSqliteSearch, readSession: HERMETIC_READS },
+      {
+        ...{ runId: RUN, primary: { id: WEB.id, name: WEB.name }, signal: t.signal },
+        externalBridgePeerIds: new Set(attested),
+      },
+    )
+    assert.ok(!('kind' in survey), JSON.stringify(survey))
+    return survey.refused
+  }
+  assert.deepEqual(await refusedWith(onHost.id), [`${onPath.name} ${UNKNOWN}`])
+  assert.deepEqual(await refusedWith(onPath.id), [`${onHost.name} ${ON_HOST}`])
+  assert.deepEqual(await refusedWith(onHost.id, onPath.id), [])
+  // A name or a short id attests nothing.
+  assert.equal((await refusedWith(onHost.name, onPath.id.slice(0, 12))).length, 2)
 })
 
 test('the S_0 reading of a bridge stack: forkable beside a host-network stranger, unattested with a host-network service', async t => {

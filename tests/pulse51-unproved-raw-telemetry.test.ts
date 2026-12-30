@@ -12,6 +12,7 @@ import {
   type RootFooterFacts,
 } from '../src/server/engine/coding-swarm/root-finish-telemetry.ts'
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
 
 const A = 'http://app-a.test'
 const B = 'http://app-b.test'
@@ -49,7 +50,7 @@ function surface() {
 }
 
 const factsOf = (adapter: RunSurfaceAdapter): RootFooterFacts => ({
-  budgetUsd: 10,
+  money: moneyLeft(10, 0),
   spendUsd: 0,
   secondsLeft: null,
   activeChildren: 0,

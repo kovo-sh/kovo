@@ -161,6 +161,11 @@ const personaLoginConfigFields = z.object({
   signInVia: z.enum(['sso', ...labIdpKinds, ...mailSignIns]).optional(),
   // Which link or code of that mail, when it offers several: a part of the link, or the words right before the code.
   mailHint: z.string().trim().min(1).max(200).optional(),
+  // The account's role in its Clerk organization (`kovo persona add --clerk-role`), kept to add the account again as it was.
+  clerkRole: z
+    .string()
+    .regex(/^org:[a-z0-9_]+$/)
+    .optional(),
   loginUrl: personaLoginUrl.optional(),
   emailField: z.string().trim().min(1).max(64).optional(),
   passwordField: z.string().trim().min(1).max(64).optional(),

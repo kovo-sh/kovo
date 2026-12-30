@@ -29,21 +29,26 @@ interface DocPage {
   source: string
   page: string
   toc: boolean
-  /** Pages of one section list each other at the top. */
-  section: string | null
+}
+
+/** Pages that are gone: their addresses lead to where their text is now. */
+const MOVED: Readonly<Record<string, string>> = {
+  'setup-your-computer': 'usage.html#sandbox',
+  'setup-your-app': 'usage.html#scan-your-app',
+  'setup-everyday': 'usage.html#everyday',
+  'setup-help': 'usage.html#help-section',
 }
 
 /** Content source -> published page. */
 const PAGES: readonly DocPage[] = [
-  { source: 'architecture', page: 'index', toc: true, section: null },
-  ...['setup', 'setup-your-computer', 'setup-your-app', 'setup-everyday', 'setup-help'].map(
-    name => ({ source: name, page: name, toc: true, section: 'Setup' }),
-  ),
-  { source: 'limitations', page: 'roadmap', toc: true, section: null },
-  { source: 'catalog', page: 'vulnerabilities', toc: true, section: null },
-  { source: 'sdk', page: 'sdk', toc: true, section: null },
-  { source: 'development', page: 'goals', toc: false, section: null },
-  { source: 'glossary', page: 'glossary', toc: false, section: null },
+  { source: 'architecture', page: 'index', toc: true },
+  { source: 'setup', page: 'setup', toc: true },
+  { source: 'usage', page: 'usage', toc: true },
+  { source: 'limitations', page: 'roadmap', toc: true },
+  { source: 'catalog', page: 'vulnerabilities', toc: true },
+  { source: 'sdk', page: 'sdk', toc: true },
+  { source: 'development', page: 'goals', toc: false },
+  { source: 'glossary', page: 'glossary', toc: false },
 ]
 
 const { values: args } = parseArgs({ options: { out: { type: 'string' } } })
@@ -117,6 +122,37 @@ function compileTable(rows: string[]): string {
   return `<div class="rfd-table-wrap"><table class="rfd-table">${thead}<tbody>\n${trs.join('\n')}\n</tbody></table></div>`
 }
 
+/** The systems a command is written for; the page shows one of them, the same in all its tabs (`components/tabs.js`). */
+const SYSTEMS: Record<string, string> = {
+  'macOS / Linux': 'unix',
+  'Windows (PowerShell)': 'windows',
+}
+
+function compileTabs(md: string): string {
+  const parts = md
+    .split(/^== /m)
+    .slice(1)
+    .map(part => {
+      const [name = '', ...rest] = part.split('\n')
+      const system = SYSTEMS[name.trim()]
+      if (system === undefined) throw new Error(`build-docs: no tab is called "${name}"`)
+      return { name: name.trim(), system, html: compileMarkdown(rest.join('\n')) }
+    })
+  const buttons = parts.map(
+    ({ name, system }) =>
+      `<button type="button" role="tab" data-system="${system}">${escHtml(name)}</button>`,
+  )
+  // Without scripts every part stays visible under its own name.
+  const panels = parts.map(
+    ({ name, system, html }) =>
+      `<div role="tabpanel" data-system="${system}" aria-label="${escHtml(name)}">${html}</div>`,
+  )
+  return `<div class="os-tabs"><div role="tablist" aria-label="Your system">${buttons.join('')}</div>${panels.join('')}</div>`
+}
+
+const compileDetails = (summary: string, md: string): string =>
+  `<details><summary>${inlineMd(summary)}</summary>\n${compileMarkdown(md)}\n</details>`
+
 // Block Markdown compiler (handles headings with {#id}, fenced code, ul, ol, tables, paragraphs, and raw HTML/Web Components)
 function compileMarkdown(md: string): string {
   const lines = md.replace(/\r\n/g, '\n').split('\n')
@@ -147,6 +183,17 @@ function compileMarkdown(md: string): string {
       out.push(
         `<pre><code class="language-${escHtml(lang)}">${escHtml(codeLines.join('\n'))}</code></pre>`,
       )
+      continue
+    }
+
+    // `:::tabs` with one `== <system>` part each, or `:::details <summary>`, up to a line `:::`
+    const box = /^:::(tabs|details)(?:\s+(.+))?$/.exec(line)
+    if (box) {
+      const end = lines.indexOf(':::', i)
+      if (end === -1) throw new Error(`build-docs: no ::: ends "${line}"`)
+      const inner = lines.slice(i + 1, end).join('\n')
+      out.push(box[1] === 'tabs' ? compileTabs(inner) : compileDetails(box[2] ?? '', inner))
+      i = end + 1
       continue
     }
 
@@ -209,17 +256,24 @@ function compileMarkdown(md: string): string {
 
     // Unordered list
     if (/^\s*-\s+/.test(line)) {
-      const items: string[] = []
-      while (i < lines.length && /^\s*-\s+/.test(lines[i])) {
-        let item = lines[i].replace(/^\s*-\s+/, '')
-        i++
-        while (i < lines.length && /^\s{2,}\S/.test(lines[i]) && !/^\s*-\s+/.test(lines[i])) {
-          item += ' ' + lines[i].trim()
+      const indentOf = (text: string): number => text.search(/\S/)
+      const isItem = (text: string | undefined): text is string => /^\s*-\s+/.test(text ?? '')
+      const list = (indent: number): string => {
+        const items: string[] = []
+        while (isItem(lines[i]) && indentOf(lines[i]) >= indent) {
+          let item = lines[i].replace(/^\s*-\s+/, '')
           i++
+          while (i < lines.length && /^\s{2,}\S/.test(lines[i]) && !isItem(lines[i])) {
+            item += ' ' + lines[i].trim()
+            i++
+          }
+          const next = lines[i]
+          const inner = isItem(next) && indentOf(next) > indent ? `\n${list(indentOf(next))}` : ''
+          items.push(`<li>${inlineMd(item)}${inner}</li>`)
         }
-        items.push(`<li>${inlineMd(item)}</li>`)
+        return `<ul>\n${items.join('\n')}\n</ul>`
       }
-      out.push(`<ul>\n${items.join('\n')}\n</ul>`)
+      out.push(list(indentOf(line)))
       continue
     }
 
@@ -552,18 +606,7 @@ const PLACEHOLDERS: Record<string, string> = {
 const readPage = (source: string): ReturnType<typeof parseFrontmatter> =>
   parseFrontmatter(readFileSync(join(CONTENT_DIR, `${source}.md`), 'utf8'))
 
-/** The list of the section's pages, for the top of each of them. */
-function sectionNav({ page: current, section }: DocPage): string {
-  if (section === null) return ''
-  const links = PAGES.filter(doc => doc.section === section).map(({ source, page }) => {
-    const here = page === current ? ' aria-current="page"' : ''
-    return `<li><a href="./${page}.html"${here}>${escHtml(readPage(source).meta.title)}</a></li>`
-  })
-  return `<nav class="section-nav" aria-label="${escHtml(section)}"><ol>${links.join('')}</ol></nav>\n`
-}
-
-function renderDocPage(doc: DocPage): void {
-  const { source, page, toc } = doc
+function renderDocPage({ source, page, toc }: DocPage): void {
   const { meta, body } = readPage(source)
   let htmlBody = compileMarkdown(body)
   for (const [k, v] of Object.entries(PLACEHOLDERS)) {
@@ -610,7 +653,7 @@ function renderDocPage(doc: DocPage): void {
   <div class="container">
     <div class="rfd-body-cols${toc ? '' : ' no-toc'}">
       <article class="asciidoc-body">
-        ${sectionNav(doc)}${htmlBody}
+        ${htmlBody}
         <footer class="rfd-footer">
           <span>Kovo Engineering Docs</span>
           <span>${navFooterLinks.join(' &middot; ')}</span>
@@ -630,6 +673,22 @@ function renderDocPage(doc: DocPage): void {
 }
 
 for (const page of PAGES) renderDocPage(page)
+for (const [page, target] of Object.entries(MOVED))
+  writeFileSync(
+    join(OUT_DIR, `${page}.html`),
+    `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>This page has moved — Kovo Docs</title>
+<meta name="robots" content="noindex">
+<meta http-equiv="refresh" content="0; url=./${target}">
+</head>
+<body><p>This page has moved: <a href="./${target}">Use Kovo</a>.</p></body>
+</html>
+`,
+    'utf8',
+  )
 
 console.log(
   `Built ${PAGES.length} doc pages + data/generated.json in ${OUT_DIR} ` +

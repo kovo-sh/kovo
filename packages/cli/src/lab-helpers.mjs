@@ -1,12 +1,12 @@
 // Does all of a lab run? Docker starts an app with a restart policy again after a restart of the computer, and leaves what Kovo added to
-// its lab off: the network gate, the mail catcher, the stand-ins, Supabase, Firebase sign-in. The app then answers, but reaches none of
+// its lab off: the network gate, the mail catcher, the stand-ins, Supabase, Firebase. The app then answers, but reaches none of
 // them, so a scan would test a broken app. `labRunning` asks Docker once, for the liveness check of setup and status (`lab-restore.mjs`)
 // and for the proof they record (`live-proof.mjs`). The stop script of Kovo's Docker knows the same containers
 // (`runtime/linux-lab-shutdown.mjs`).
 import { EGRESS_SERVICE, readOverride, TRUST_SERVICE } from './lab-egress.mjs'
 import { SEED_HASH_LABEL } from './lab-emulate.mjs'
 import { LAB_EXT_SERVICE } from './lab-ext.mjs'
-import { FIREBASE_SERVICE } from './lab-firebase-names.mjs'
+import { FIREBASE_SERVICE, FIRESTORE_EMULATOR_SERVICE, FIRESTORE_SERVICE } from './lab-firebase-names.mjs'
 import { lastLine, PROJECT_LABEL, SERVICE_LABEL } from './lab-network.mjs'
 import { SERVICES } from './lab-supabase-names.mjs'
 
@@ -19,11 +19,11 @@ export const isInEveryLab = name =>
   [EGRESS_SERVICE, LAB_EXT_SERVICE, TRUST_SERVICE].includes(name)
 
 /**
- * What Kovo runs in a lab only because `.kovo/lab.json` asks for it, in place of a vendor the app uses: Firebase sign-in, Supabase.
+ * What Kovo runs in a lab only because `.kovo/lab.json` asks for it, in place of a vendor the app uses: Firebase, Supabase.
  * @param {string} name a service's
  */
 export const isVendorCopy = name =>
-  name === FIREBASE_SERVICE || SERVICES.some(service => service.name === name)
+  [FIREBASE_SERVICE, FIRESTORE_SERVICE, FIRESTORE_EMULATOR_SERVICE].includes(name) || SERVICES.some(service => service.name === name)
 
 /**
  * The names of the services that only Kovo adds and that run as long as the lab does, each after those it needs. The rest of what it
@@ -33,6 +33,8 @@ export const helperNames = () => [
   EGRESS_SERVICE,
   LAB_EXT_SERVICE,
   FIREBASE_SERVICE,
+  FIRESTORE_SERVICE,
+  FIRESTORE_EMULATOR_SERVICE,
   ...SERVICES.filter(({ oneShot }) => !oneShot).map(({ name }) => name),
 ]
 

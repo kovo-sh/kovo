@@ -1,15 +1,7 @@
 // An engine of Kovo that starts its labs again after a restart, for the tests of a stop during that: the start script runs for real in a
 // temp folder, only the docker program is a fake. `vmEngine`: the same in Kovo's VM, where ssh is a shell.
 import assert from 'node:assert/strict'
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -19,8 +11,8 @@ import { labsScript, launchScript } from '../../packages/cli/src/runtime/linux-l
 import { guestLabsCommand } from '../../packages/cli/src/runtime/linux-vm-shutdown.mjs'
 import { vmPaths } from '../../packages/cli/src/runtime/linux-vm.mjs'
 import { createContext, defaultRunner } from '../../packages/cli/src/util.mjs'
-import { FAKE_DOCKER } from './fake-lab-docker.mjs'
-import { startForTest } from './spawn-async.ts'
+import { containersIn, gatesIn, labDocker } from './cheap-starts-lab-docker.ts'
+import { startForTest, UNTIL_THE_TEST_ENDS } from './spawn-async.ts'
 
 export const onLinux = {
   skip: process.platform === 'linux' ? false : 'the script runs on Linux only',
@@ -34,47 +26,24 @@ export const LAB = 'kovo-lab-shop-1a2b'
 export function engine(t, { lab = LAB, others = {}, installed = labsScript } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-down-'))
   const p = linuxPaths(dir, {})
+  const gates = gatesIn(dir)
   let list = p.labsToStart
   /** The end of the start under way, also one that nobody here has started: it has this lock until then. */
   const startEnds = () => exec('flock', [`${list}.lock`, 'true'])
   t.after(async () => {
     // A test that failed half-way leaves a start that waits for this, and that writes here until it ends.
-    for (const name of readdirSync(dir)) if (name.startsWith('slow-')) rmSync(join(dir, name))
+    gates.clearAll()
     await startEnds()
     rmSync(dir, { recursive: true, force: true })
   })
   for (const folder of [p.bin, p.run]) mkdirSync(folder, { recursive: true })
-  writeFileSync(join(dir, 'docker.cjs'), FAKE_DOCKER, { mode: 0o755 })
-  const docker = `#!/bin/sh
-case "$1 $2 $4" in 'ps -aq id='*) echo "\${'$'}{4#id=}"; exit;; esac
-if [ "$1" = stop ]; then exit; fi
-if [ "$1" = start ]; then
-  shift
-  code=0
-  for id in "$@"; do
-    [ ! -e "${dir}/broken-$id" ] || { echo "port is already allocated" >&2; code=1; continue; }
-    while [ -e "${dir}/slow-$id" ]; do : >'${dir}/waits'; sleep 0.02; done
-    '${dir}/docker.cjs' start "$id"
-  done
-  exit $code
-fi
-exec '${dir}/docker.cjs' "$@"
-`
-  writeFileSync(p.docker, docker, { mode: 0o755 })
+  writeFileSync(p.docker, labDocker(dir), { mode: 0o755 })
   writeFileSync(p.labsScript, installed(p), { mode: 0o755 })
-  const file = join(dir, 'containers.json')
   const labOf = { a: lab, b: lab, c: lab, ...others }
-  const all = Object.entries(labOf).map(([id, project]) => ({
-    id,
-    project,
-    restart: 'unless-stopped',
-    running: false,
-    byHand: true,
-  }))
-  writeFileSync(file, JSON.stringify(all))
+  const { ids, running, remove } = containersIn(dir, labOf)
   const listed = `${Object.keys(labOf).join('\n')}\n`
   writeFileSync(p.labsToStart, listed)
-  const env = { PATH: '/usr/bin:/bin', XDG_RUNTIME_DIR: dir, FAKE_DOCKER: dir }
+  const env = { PATH: '/usr/bin:/bin', XDG_RUNTIME_DIR: dir }
   /** The runner of Kovo itself: the scripts of a stop talk with it. */
   const exec = (cmd, args, options) => defaultRunner(cmd, args, { ...options, cwd: dir, env })
   const until = async isSo => {
@@ -87,16 +56,15 @@ exec '${dir}/docker.cjs' "$@"
     sandbox: createContext({ homedir: dir, env, runner: exec }),
   }
   const ctx = { now: () => Date.now(), sleep: ms => delay(ms), log: () => {} }
-  const containers = () => JSON.parse(readFileSync(file, 'utf8'))
   return {
-    ...{ dir, p, port, ctx, exec, env, listed, containers, home: join(dir, '.kovo') },
+    ...{ dir, p, port, ctx, exec, env, listed, ids, running, remove, home: join(dir, '.kovo') },
     ...{ until, startEnds },
     /** The list is another file, as in the VM. */
     listIs: file => (list = file),
-    save: rows => writeFileSync(file, JSON.stringify(rows)),
     toStart: () => (existsSync(list) ? readFileSync(list, 'utf8').trim().split('\n') : []),
-    set: name => writeFileSync(mark(name), ''),
-    clear: name => rmSync(mark(name)),
+    /** `broken-b`: a file that says so; `slow-b` and any other: a gate, at which a program stops until it is cleared. */
+    set: name => (name.startsWith('broken-') ? writeFileSync(mark(name), '') : gates.set(name)),
+    clear: name => (name.startsWith('broken-') ? rmSync(mark(name)) : gates.clear(name)),
     script: verb => exec(p.labsScript, [verb]),
     down: () => stopRunningLabs(ctx, port, join(dir, '.kovo'), true),
     /** Docker launches a slow container. */
@@ -104,12 +72,28 @@ exec '${dir}/docker.cjs' "$@"
     /** While it does: a stop is in the queue, and so has the turn next. */
     stopQueues: () =>
       until(async () => (await exec('flock', ['-n', `${list}.queue`, 'true'])).code !== 0),
-    running: () =>
-      containers()
-        .filter(c => c.running)
-        .map(c => c.id),
   }
 }
+
+/**
+ * Kovo looks at the launch as often as ever, but between two things that a test does nothing about it changes: then only each sixtieth
+ * look (20 minutes on the {@link fastClock}) reads the processes, and the ones between get its answer. `happened`: how many things the
+ * test has done; without a count each look is a real one.
+ */
+function rareLooks(happened) {
+  let [looks, seen, answer] = [0, null, null]
+  return look => {
+    const now = happened?.()
+    if (now === undefined) return look()
+    if (now !== seen || looks++ % 60 === 0) {
+      if (now !== seen) looks = 1
+      seen = now
+      answer = look()
+    }
+    return answer
+  }
+}
+const GUEST_LOOK = launchScript('/var/lib/kovo/labs-to-start')
 
 /** The same engine, but in Kovo's VM: its list and its script are the guest's, and Kovo reaches them over ssh only. */
 export function vmEngine(t, clock = {}) {
@@ -130,20 +114,21 @@ export function vmEngine(t, clock = {}) {
       .replaceAll('/etc/init.d/', `${guest}/init-`)
   const vm = vmPaths(pc.dir)
   mkdirSync(vm.vm, { recursive: true })
-  const { child } = startForTest(
-    t,
-    process.execPath,
-    ['-e', 'setInterval(() => {}, 1000)', vm.disk],
-    { cwd: pc.dir },
-  )
+  const { child } = startForTest(t, process.execPath, ['-e', UNTIL_THE_TEST_ENDS, vm.disk], {
+    cwd: pc.dir,
+    stdin: 'pipe',
+  })
   writeFileSync(vm.pidfile, `${child.pid}\n`)
   writeFileSync(vm.runState, JSON.stringify({ sshPort: 2222, accel: 'kvm', forwards: [] }))
   /** `drops`: the connection of a take-off breaks once it is made. */
   const world = { answers: true, drops: false, pid: child.pid }
+  const looks = rareLooks(clock.happened)
   const inside = (command, options) => {
     const script = /^echo (\S+) \| base64 -d \| sh$/.exec(command)?.[1]
-    const text = inGuest(script === undefined ? command : Buffer.from(script, 'base64').toString())
-    return pc.exec('/usr/bin/env', [`PATH=${pc.p.bin}:/usr/bin:/bin`, 'sh', '-c', text], options)
+    const text = script === undefined ? command : Buffer.from(script, 'base64').toString()
+    const args = [`PATH=${pc.p.bin}:/usr/bin:/bin`, 'sh', '-c', inGuest(text)]
+    const run = () => pc.exec('/usr/bin/env', args, options)
+    return text === GUEST_LOOK ? looks(run) : run()
   }
   const runner = async (cmd, args, options) => {
     if (cmd !== 'ssh') return pc.exec(cmd, args, options)
@@ -170,12 +155,15 @@ export const NOON = new Date(2026, 11, 28, 12, 0, 30).getTime()
 /** A clock on which each wait of Kovo takes twenty times as long; `at(minutes)` runs `then` once that much time has gone. */
 export function fastClock() {
   const [said, due] = [[], []]
-  let now = NOON
+  let [now, happened] = [NOON, 0]
   const sleep = async ms => {
     now += 20 * ms
     for (const one of due.splice(0)) {
       if (now - NOON < one.minutes * MINUTE) due.push(one)
-      else await one.then()
+      else {
+        await one.then()
+        happened++
+      }
     }
   }
   const at = (minutes, then) => due.push({ minutes, then })
@@ -183,7 +171,7 @@ export function fastClock() {
     said,
     at,
     minutes: () => (now - NOON) / MINUTE,
-    clock: { now: () => now, sleep, err: line => said.push(line) },
+    clock: { now: () => now, sleep, err: line => said.push(line), happened: () => happened },
   }
 }
 
@@ -193,23 +181,18 @@ export const slowLine = command =>
 export const DONE = "[kovo] Kovo's Docker is done with that container; going on"
 export const FORCE = 'systemctl --user kill --signal=KILL kovo-docker.service kovodocker.slice'
 
-/**
- * The engine as a user service, on the fast clock, while it launches b. Kovo looks at the launch as often as ever, but nothing about
- * one that hangs for hours changes: past the first ten minutes only each twentieth look reads the processes, and the ones between
- * get its answer.
- */
+/** The engine as a user service, on the fast clock, while it launches b. */
 export async function launching(t, options) {
   const time = fastClock()
   const pc = engine(t, options)
   const look = launchScript(pc.p.labsToStart)
-  let [looks, answer] = [0, null]
+  const looks = rareLooks(time.clock.happened)
   const runner = async (cmd, args, options) => {
     if (cmd === 'systemctl') return { code: 0, stdout: 'active\n', stderr: '' }
     if (args.join(' ').includes('flock'))
       assert.ok(!options?.timeoutMs, 'the wait for the turn has no limit')
-    if (args.at(-1) !== look) return pc.exec(cmd, args, options)
-    if (time.minutes() <= 10 || looks++ % 20 === 0) answer = pc.exec(cmd, args, options)
-    return answer
+    const run = () => pc.exec(cmd, args, options)
+    return args.at(-1) === look ? looks(run) : run()
   }
   const port = { ...pc.port, sandbox: { ...pc.port.sandbox, runner, ...time.clock } }
   pc.set('slow-b')

@@ -22,7 +22,7 @@ import {
 import type { IsolatedForkInput } from '../src/server/runtime/lab/lab-fork-pg-route.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { bareRefusal } from './helpers/bare-refusal.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 import { idOf } from './helpers/pg-fork-server-engine.ts'
 import { wholeInspect } from './helpers/whole-inspect.ts'
 import type { LiveNetworkId } from '../src/server/runtime/lab/lab-fork-stack-closure.ts'
@@ -103,6 +103,7 @@ function engineOf(t: TestContext) {
     docker,
     exec: {
       run: (argv: Argv, s: AbortSignal) => docker([...argv], s),
+      listSqliteFiles: noSqliteSearch,
       readSession: HERMETIC_READS,
     },
     supervisor: new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid }),

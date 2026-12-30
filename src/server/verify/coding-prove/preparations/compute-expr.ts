@@ -69,7 +69,10 @@ async function replaySameExchange(
   return {
     ...{ kind: 'twinned', path, vulnClass, challenges },
     control: { kind: 'same_exchange', arm: benignEx },
-    actorBoundary: await attestComputeExprActorBoundary(core, state, secondEx),
+    actorBoundary: await attestComputeExprActorBoundary(core, state, {
+      kind: 'same_exchange',
+      arm: secondEx,
+    }),
     rejectionNote: null,
   }
 }
@@ -199,10 +202,16 @@ async function replayStored(
     delivery: { kind: 'stored', store, render: series.settled } as const,
     renderReads: series.reads,
   })
-  const challenges = await twinnedChallenges(core, state, [stored(first), stored(b.challenge)])
+  const [a, sibling] = [stored(first), stored(b.challenge)]
+  const challenges = await twinnedChallenges(core, state, [a, sibling])
   return {
     ...{ kind: 'twinned', path, vulnClass, control, challenges },
-    actorBoundary: await attestComputeExprActorBoundary(core, state, b.challenge.store),
+    actorBoundary: await attestComputeExprActorBoundary(core, state, {
+      ...a.delivery,
+      renderReads: a.renderReads,
+      exprHandle: first.mc.exprHandle,
+      mintFresh: () => mintSiblingChallenge(ctx, vulnClass, first.mc),
+    }),
     rejectionNote: b.verbatim ? CREATED_ID_UNMAPPED_NOTE : null,
   }
 }

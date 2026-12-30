@@ -20,6 +20,7 @@ export type BrowserCustodyOp =
   | 'popup_instrument'
   | 'popup_watch_close'
   | 'refresh_listener'
+  | 'request_body'
   | 'response_body'
   | 'route_abort'
   | 'route_fulfill'

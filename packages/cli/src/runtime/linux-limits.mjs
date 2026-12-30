@@ -46,7 +46,9 @@ export async function stopIdleEngine(ctx, engine) {
   // Labs that the service still starts run in it too.
   await endBegunStart(ctx)
   const containers = await runningContainers(ctx, engine)
-  return containers !== null && containers.length === 0 && stopOwnEngine(ctx, own)
+  if (containers === null || containers.length > 0) return false
+  await ctx.beforeRestart()
+  return stopOwnEngine(ctx, own)
 }
 
 /** @param {RuntimeCtx} ctx @param {Extract<Awaited<ReturnType<typeof engineProcess>>, { kind: 'user_service' | 'background' }>} own */

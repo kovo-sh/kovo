@@ -10,7 +10,8 @@ import { basename, dirname } from 'node:path'
 import { z } from 'zod'
 import { isIpLiteralHost } from '../../public-suffix.ts'
 import { LAB_ATTACH_BOOT_FACTS_PROBE_TIMEOUT_MS } from '../../run-safety-budgets.ts'
-import { EngineArgvExitError, runEngineArgv } from './container-engine-runner.ts'
+import { runEngineArgv } from './container-engine-runner.ts'
+import { EngineArgvExitError } from './engine-argv-exit-error.ts'
 import { labExtDir } from './lab-ext-lease.ts'
 
 /**

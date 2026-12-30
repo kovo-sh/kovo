@@ -25,7 +25,7 @@ import { openForkLifetime } from '../src/server/runtime/lab/lab-fork-lifetime.ts
 import { discoverLabForkLiveDbs } from '../src/server/runtime/lab/lab-fork-universe-discovery.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { catalogAnswer, rowLines } from './helpers/db-row-stream.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 import { loneScopeOf } from './helpers/db-scope-read.ts'
 
 test('lab DB snapshot binding exports only the port binders (no unwritten env scope handoff reader)', () => {
@@ -106,6 +106,7 @@ function lab(options: Lab = {}): { readonly exec: DbPlantExecutor; readonly sql:
       const at = argv.indexOf(WEB)
       return at >= 0 ? web(argv.slice(at + 1)) : mysql(argv)
     },
+    listSqliteFiles: noSqliteSearch,
     readSession: HERMETIC_READS,
   }
   return { exec, sql }
@@ -213,13 +214,14 @@ describe('introspect-first lab DB discovery', () => {
       },
     }
     try {
-      await createSqlClient(billing, { run: exec.run, readSession }).readSnapshot(
-        signal,
-        async run => {
-          await run('SELECT 1', 'read', signal)
-          await assert.rejects(run('DELETE FROM invoices', 'write', signal), /write refused/)
-        },
-      )
+      await createSqlClient(billing, {
+        run: exec.run,
+        listSqliteFiles: noSqliteSearch,
+        readSession,
+      }).readSnapshot(signal, async run => {
+        await run('SELECT 1', 'read', signal)
+        await assert.rejects(run('DELETE FROM invoices', 'write', signal), /write refused/)
+      })
     } finally {
       lifetime.abort(new Error('test over'))
     }

@@ -2,6 +2,7 @@
 import { useState } from 'react'
 import type { TimelineStepPage } from './shown-answers.ts'
 import { fmtN } from '../../../../src/components/run/format.ts'
+import { CopyPromptButton } from '../copy-prompt-button.tsx'
 import {
   attemptGroups,
   dropSentence,
@@ -12,6 +13,7 @@ import {
 } from './attempt-reasons.ts'
 import { Block, Code, Explained, Facts, NOTE, Table } from './detail-parts.tsx'
 import { AgentLink } from './panel-links.tsx'
+import { rejectedProofSubject } from './prompt-subjects.ts'
 
 type AttemptContext = Extract<TimelineStepPage, { about: unknown }>['about']
 type Detail = Extract<
@@ -30,10 +32,13 @@ const DISPOSITIONS: Record<Attempt['disposition'], string> = {
 export function AttemptsBody({
   detail: { evaluated, decisions },
   runId,
+  stepId,
   about,
 }: {
   detail: Detail
   runId: string
+  /** This page's step. */
+  stepId: string
   about: AttemptContext
 }) {
   const [shown, setShown] = useState(EVERY)
@@ -83,13 +88,20 @@ export function AttemptsBody({
             </label>
             <Table
               head={[
-                ...['Decision', 'Drop reason', 'Reject code', 'Agent', 'Operation', 'Oracle'],
-                ...['Loop request', 'Snapshot'],
+                ...['Decision', 'Prompt', 'Drop reason', 'Reject code', 'Agent', 'Operation'],
+                ...['Oracle', 'Loop request', 'Snapshot'],
               ]}
               rows={attempts
                 .filter(attempt => shown === EVERY || groupOf(attempt) === shown)
                 .map(attempt => [
                   DISPOSITIONS[attempt.disposition],
+                  <CopyPromptButton
+                    key="prompt"
+                    about={`rejected attempt ${attempt.kisSnapshotId}`}
+                    subject={(_page, signal) =>
+                      rejectedProofSubject({ runId, stepId, attempt, about }, signal)
+                    }
+                  />,
                   <DropReasonCell key="drop" attempt={attempt} />,
                   <Explained
                     key="code"

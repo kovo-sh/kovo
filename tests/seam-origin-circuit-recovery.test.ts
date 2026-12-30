@@ -21,7 +21,7 @@ import {
   isTransientOriginOpen,
   sendThroughOriginRecovery,
   type OriginRecoveryPolicy,
-} from '../src/server/engine/coding-swarm/seam-circuit-recovery.ts'
+} from '../src/server/boundary/transport/origin-outage-recovery.ts'
 import {
   createSeamSend,
   type SeamBridgeState,

@@ -1,0 +1,4283 @@
+{
+  "about": "How the real Firestore answers, asked with the rules of firestore-questions.rules. Names and kinds of fields only: no value comes from the project. <project>, <ada> and the like stand for names. Collections, fields and roles got neutral names after the recording, the same in rules and answers. T04 to T06 were recorded with a rules file that says nothing about the place; tests/helpers/firestore-questions asks them at a place its rules do not speak of. How the events of a page are written: channel.ts there.",
+  "source": {
+    "recorded": "2026-12-30",
+    "from": "the real service, an empty test project, standard edition; asked twice with the same answers, groups T and U once"
+  },
+  "checks": {
+    "A. Whose document is it": [
+      {
+        "id": "A01",
+        "question": "Ada reads her own note",
+        "answer": {
+          "status": 200,
+          "fields": {
+            "name": "string",
+            "fields": {
+              "owner": {
+                "stringValue": "string"
+              },
+              "text": {
+                "stringValue": "string"
+              }
+            },
+            "createTime": "time",
+            "updateTime": "time"
+          }
+        }
+      },
+      {
+        "id": "A02",
+        "question": "Bob reads Ada's note",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Missing or insufficient permissions."
+        }
+      },
+      {
+        "id": "A03",
+        "question": "Somebody signed out reads Ada's note",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Missing or insufficient permissions."
+        }
+      },
+      {
+        "id": "A04",
+        "question": "Signed out, the rule says \"true\"",
+        "answer": {
+          "status": 200,
+          "fields": {
+            "name": "string",
+            "fields": {
+              "text": {
+                "stringValue": "string"
+              }
+            },
+            "createTime": "time",
+            "updateTime": "time"
+          }
+        }
+      },
+      {
+        "id": "A05",
+        "question": "Signed out, the rule asks only for a signed-in user",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Missing or insufficient permissions."
+        }
+      },
+      {
+        "id": "A06",
+        "question": "Any other user, the rule asks only for a signed-in user",
+        "answer": {
+          "status": 200,
+          "fields": {
+            "name": "string",
+            "fields": {
+              "text": {
+                "stringValue": "string"
+              }
+            },
+            "createTime": "time",
+            "updateTime": "time"
+          }
+        }
+      },
+      {
+        "id": "A07",
+        "question": "Ada creates a note of her own",
+        "answer": {
+          "status": 200,
+          "fields": {
+            "name": "string",
+            "fields": {
+              "owner": {
+                "stringValue": "string"
+              },
+              "text": {
+                "stringValue": "string"
+              }
+            },
+            "createTime": "time",
+            "updateTime": "time"
+          }
+        }
+      },
+      {
+        "id": "A08",
+        "question": "Ada creates a note in Bob's name",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Missing or insufficient permissions."
+        }
+      },
+      {
+        "id": "A09",
+        "question": "Ada changes the text of her note",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "now": {
+              "owner": "<ada>",
+              "text": "new"
+            }
+          }
+        }
+      },
+      {
+        "id": "A10",
+        "question": "Ada gives her note to Bob",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Missing or insufficient permissions.",
+          "facts": {
+            "now": {
+              "owner": "<ada>",
+              "text": "new"
+            }
+          }
+        }
+      },
+      {
+        "id": "A11",
+        "question": "Bob changes Ada's note",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Missing or insufficient permissions.",
+          "facts": {
+            "now": {
+              "owner": "<ada>",
+              "text": "a"
+            }
+          }
+        }
+      },
+      {
+        "id": "A12",
+        "question": "Bob replaces Ada's note with one of his own (no mask)",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Missing or insufficient permissions.",
+          "facts": {
+            "now": {
+              "owner": "<ada>",
+              "text": "a"
+            }
+          }
+        }
+      },
+      {
+        "id": "A13",
+        "question": "Bob deletes Ada's note",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Missing or insufficient permissions.",
+          "facts": {
+            "now": {
+              "owner": "<ada>",
+              "text": "a"
+            }
+          }
+        }
+      },
+      {
+        "id": "A14",
+        "question": "Ada deletes her note",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "now": null
+          }
+        }
+      },
+      {
+        "id": "A15",
+        "question": "A note that does not exist, the rule looks at its data",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Missing or insufficient permissions."
+        }
+      },
+      {
+        "id": "A16",
+        "question": "A document that does not exist, the rule says \"true\"",
+        "answer": {
+          "status": 404,
+          "code": "NOT_FOUND",
+          "message": "Document \"projects/<project>/databases/(default)/documents/kc_open/nothing\" not found."
+        }
+      },
+      {
+        "id": "A17",
+        "question": "The user's own profile by id, it is there",
+        "answer": {
+          "status": 200,
+          "fields": {
+            "name": "string",
+            "fields": {
+              "plan": {
+                "stringValue": "string"
+              },
+              "email": {
+                "stringValue": "string"
+              },
+              "role": {
+                "stringValue": "string"
+              }
+            },
+            "createTime": "time",
+            "updateTime": "time"
+          }
+        }
+      },
+      {
+        "id": "A18",
+        "question": "Another user's profile by id",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Missing or insufficient permissions."
+        }
+      },
+      {
+        "id": "A19",
+        "question": "The user's own profile, not there yet",
+        "answer": {
+          "status": 404,
+          "code": "NOT_FOUND",
+          "message": "Document \"projects/<project>/databases/(default)/documents/kc_users/<zoe>\" not found."
+        }
+      },
+      {
+        "id": "A20",
+        "question": "updateDoc on a document that does not exist, the rule says \"true\"",
+        "answer": {
+          "status": 404,
+          "code": "NOT_FOUND",
+          "message": "No document to update: projects/<project>/databases/(default)/documents/kc_open/nothing"
+        }
+      },
+      {
+        "id": "A21",
+        "question": "updateDoc on a document that does not exist, the rule looks at its data",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Missing or insufficient permissions."
+        }
+      },
+      {
+        "id": "A22",
+        "question": "Creating a document whose id is taken",
+        "answer": {
+          "status": 409,
+          "code": "ALREADY_EXISTS",
+          "message": "Document already exists: projects/<project>/databases/(default)/documents/kc_open/one"
+        }
+      },
+      {
+        "id": "A23",
+        "question": "Deleting a document that does not exist, the rule says \"true\"",
+        "answer": {
+          "status": 200,
+          "fields": {}
+        }
+      },
+      {
+        "id": "A24",
+        "question": "Deleting a document that does not exist, the rule looks at its data",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Missing or insufficient permissions."
+        }
+      },
+      {
+        "id": "A25",
+        "question": "A create rule with types: the entry has no field \"text\" at all",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Missing or insufficient permissions."
+        }
+      },
+      {
+        "id": "A26",
+        "question": "The same with text = null",
+        "answer": {
+          "status": 200,
+          "fields": {
+            "name": "string",
+            "fields": {
+              "createdBy": {
+                "stringValue": "string"
+              },
+              "images": {
+                "nullValue": "null"
+              },
+              "text": {
+                "nullValue": "null"
+              }
+            },
+            "createTime": "time",
+            "updateTime": "time"
+          }
+        }
+      },
+      {
+        "id": "A27",
+        "question": "The same with 5 pictures where 4 are allowed",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Missing or insufficient permissions."
+        }
+      },
+      {
+        "id": "A28",
+        "question": "A stranger changes an entry (the rule allows \"update\" to every user)",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "now": {
+              "text": "by bob",
+              "images": null,
+              "createdBy": "<ada>"
+            }
+          }
+        }
+      }
+    ],
+    "B. One document or a list": [
+      {
+        "id": "B01",
+        "question": "Only \"get\" is allowed: one document",
+        "answer": {
+          "status": 200,
+          "fields": {
+            "name": "string",
+            "fields": {
+              "a": {
+                "integerValue": "string of digits"
+              }
+            },
+            "createTime": "time",
+            "updateTime": "time"
+          }
+        }
+      },
+      {
+        "id": "B02",
+        "question": "Only \"get\" is allowed: the whole collection by REST",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Missing or insufficient permissions.",
+          "facts": {
+            "got": []
+          }
+        }
+      },
+      {
+        "id": "B03",
+        "question": "Only \"get\" is allowed: a query",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Missing or insufficient permissions."
+        }
+      },
+      {
+        "id": "B04",
+        "question": "Only \"list\" is allowed: one document",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Missing or insufficient permissions."
+        }
+      },
+      {
+        "id": "B05",
+        "question": "Only \"list\" is allowed: the whole collection by REST",
+        "answer": {
+          "status": 200,
+          "fields": {
+            "documents": [
+              {
+                "name": "string",
+                "fields": {
+                  "a": {
+                    "integerValue": "string of digits"
+                  }
+                },
+                "createTime": "time",
+                "updateTime": "time"
+              }
+            ]
+          },
+          "facts": {
+            "got": ["kc_listonly/one"]
+          }
+        }
+      },
+      {
+        "id": "B06",
+        "question": "Only \"list\" is allowed: a query",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "got": ["kc_listonly/one"]
+          }
+        }
+      },
+      {
+        "id": "B07",
+        "question": "Ada asks for her notes, with the filter the rule needs",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "got": ["kc_notes/ada1", "kc_notes/ada3", "kc_notes/b1", "kc_notes/b2"]
+          }
+        }
+      },
+      {
+        "id": "B08",
+        "question": "Ada asks for all notes, without the filter",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Missing or insufficient permissions."
+        }
+      },
+      {
+        "id": "B09",
+        "question": "Ada filters for Bob's notes",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Missing or insufficient permissions."
+        }
+      },
+      {
+        "id": "B10",
+        "question": "Signed out, with a filter for Ada's notes",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Missing or insufficient permissions."
+        }
+      },
+      {
+        "id": "B11",
+        "question": "Ada's notes with a second filter",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "got": ["kc_notes/b1"]
+          }
+        }
+      },
+      {
+        "id": "B12",
+        "question": "Owner \"in\" a list with only Ada",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "got": ["kc_notes/ada1", "kc_notes/ada3", "kc_notes/b1", "kc_notes/b2"]
+          }
+        }
+      },
+      {
+        "id": "B13",
+        "question": "Owner \"in\" a list with Ada and Bob",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Missing or insufficient permissions."
+        }
+      },
+      {
+        "id": "B14",
+        "question": "The collection by REST under an owner rule",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Missing or insufficient permissions.",
+          "facts": {
+            "got": []
+          }
+        }
+      },
+      {
+        "id": "B15",
+        "question": "Two documents in one call, both Ada's",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "got": ["kc_notes/b1", "kc_notes/b2"]
+          }
+        }
+      },
+      {
+        "id": "B16",
+        "question": "Two documents in one call, one of them Bob's",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Missing or insufficient permissions."
+        }
+      },
+      {
+        "id": "B17",
+        "question": "Chats: the filter \"participants contains Ada\", the rule \"Ada in participants\"",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "got": ["kc_chats/c1"]
+          }
+        }
+      },
+      {
+        "id": "B18",
+        "question": "Chats that contain Mia, asked by Ada",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Missing or insufficient permissions."
+        }
+      },
+      {
+        "id": "B19",
+        "question": "All chats, without a filter",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Missing or insufficient permissions."
+        }
+      },
+      {
+        "id": "B20",
+        "question": "All messages of a chat Ada is in (the rule looks into the chat)",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "got": ["kc_chats/c1/messages/m1", "kc_chats/c1/messages/m2"]
+          }
+        }
+      },
+      {
+        "id": "B21",
+        "question": "All messages of a chat Ada is not in",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Missing or insufficient permissions."
+        }
+      },
+      {
+        "id": "B22",
+        "question": "Requests with \"userId == me\", the rule has three ways joined by \"or\"",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "got": ["kc_requests/p1", "kc_requests/p2"]
+          }
+        }
+      },
+      {
+        "id": "B23",
+        "question": "Requests for the own offer: \"offerId == j1\", the rule looks the offer up by the document's field",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "got": ["kc_requests/p1", "kc_requests/p3"]
+          }
+        }
+      },
+      {
+        "id": "B24",
+        "question": "The same with \"offerId in [j1]\"",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "got": ["kc_requests/p1", "kc_requests/p3"]
+          }
+        }
+      },
+      {
+        "id": "B25",
+        "question": "Requests for another manager's offer",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Missing or insufficient permissions."
+        }
+      },
+      {
+        "id": "B26",
+        "question": "One request, read by the manager",
+        "answer": {
+          "status": 200,
+          "fields": {
+            "name": "string",
+            "fields": {
+              "userId": {
+                "stringValue": "string"
+              },
+              "offerId": {
+                "stringValue": "string"
+              }
+            },
+            "createTime": "time",
+            "updateTime": "time"
+          }
+        }
+      },
+      {
+        "id": "B27",
+        "question": "Calls: \"calleeId == me\", the rule says caller or callee",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "got": ["kc_calls/k1"]
+          }
+        }
+      },
+      {
+        "id": "B28",
+        "question": "Users with \"role == member\", the rule allows only the own id",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Missing or insufficient permissions."
+        }
+      },
+      {
+        "id": "B29",
+        "question": "Users with \"document id == my id\", the same rule",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "got": ["kc_users/<ada>"]
+          }
+        }
+      },
+      {
+        "id": "B30",
+        "question": "Entries from a document id on, two of them",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "got": ["kc_entries/b1", "kc_entries/b2"]
+          }
+        }
+      },
+      {
+        "id": "B31",
+        "question": "A filter \"not equal\": documents without the field",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "got": ["kc_entries/b2"]
+          }
+        }
+      },
+      {
+        "id": "B32",
+        "question": "A list that is empty, under a rule on the data",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "got": []
+          }
+        }
+      },
+      {
+        "id": "B33",
+        "question": "\"owner == Ada or owner == Bob\", asked by Ada",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Missing or insufficient permissions."
+        }
+      },
+      {
+        "id": "B34",
+        "question": "\"text == b1 or done == false\", asked by an ADMIN",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "got": ["kc_notes/b1", "kc_notes/b2"]
+          }
+        }
+      },
+      {
+        "id": "B35",
+        "question": "Chats that contain Ada or Bob (\"array-contains-any\"), asked by an ADMIN",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "got": ["kc_chats/c1", "kc_chats/c2"]
+          }
+        }
+      }
+    ],
+    "C. A rule that looks at other documents": [
+      {
+        "id": "C01",
+        "question": "exists(): Ada is in the team",
+        "answer": {
+          "status": 200,
+          "fields": {
+            "name": "string",
+            "fields": {
+              "name": {
+                "stringValue": "string"
+              }
+            },
+            "createTime": "time",
+            "updateTime": "time"
+          }
+        }
+      },
+      {
+        "id": "C02",
+        "question": "exists(): Bob is not in the team",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Missing or insufficient permissions."
+        }
+      },
+      {
+        "id": "C03",
+        "question": "!exists(): Bob is on the list of the banned",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Missing or insufficient permissions."
+        }
+      },
+      {
+        "id": "C04",
+        "question": "!exists(): Ada is not on it",
+        "answer": {
+          "status": 200,
+          "fields": {
+            "name": "string",
+            "fields": {
+              "name": {
+                "stringValue": "string"
+              }
+            },
+            "createTime": "time",
+            "updateTime": "time"
+          }
+        }
+      },
+      {
+        "id": "C05",
+        "question": "get().data.role: Ada creates an offer as a manager",
+        "answer": {
+          "status": 200,
+          "fields": {
+            "name": "string",
+            "fields": {
+              "title": {
+                "stringValue": "string"
+              },
+              "managerId": {
+                "stringValue": "string"
+              }
+            },
+            "createTime": "time",
+            "updateTime": "time"
+          }
+        }
+      },
+      {
+        "id": "C06",
+        "question": "get().data.role: Bob tries it as a member",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Missing or insufficient permissions."
+        }
+      },
+      {
+        "id": "C07",
+        "question": "get().data.role: the user has no profile document",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Missing or insufficient permissions."
+        }
+      },
+      {
+        "id": "C08",
+        "question": "get().data.role: Kim, admin in the own profile, reads another profile",
+        "answer": {
+          "status": 200,
+          "fields": {
+            "name": "string",
+            "fields": {
+              "role": {
+                "stringValue": "string"
+              },
+              "plan": {
+                "stringValue": "string"
+              },
+              "email": {
+                "stringValue": "string"
+              }
+            },
+            "createTime": "time",
+            "updateTime": "time"
+          }
+        }
+      },
+      {
+        "id": "C09",
+        "question": "Bob makes himself admin in his own document, then opens the vault",
+        "answer": {
+          "facts": {
+            "before": 403,
+            "raise": 200,
+            "after": 200
+          }
+        }
+      },
+      {
+        "id": "C10",
+        "question": "The same in one batch: raise the role and write to the vault",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Missing or insufficient permissions.",
+          "facts": {
+            "role": "user"
+          }
+        }
+      },
+      {
+        "id": "C11",
+        "question": "10 different documents looked up for one read",
+        "answer": {
+          "status": 200,
+          "fields": {
+            "name": "string",
+            "fields": {
+              "a": {
+                "integerValue": "string of digits"
+              }
+            },
+            "createTime": "time",
+            "updateTime": "time"
+          }
+        }
+      },
+      {
+        "id": "C12",
+        "question": "11 different documents looked up",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Missing or insufficient permissions."
+        }
+      },
+      {
+        "id": "C13",
+        "question": "The same document looked up 12 times",
+        "answer": {
+          "status": 200,
+          "fields": {
+            "name": "string",
+            "fields": {
+              "a": {
+                "integerValue": "string of digits"
+              }
+            },
+            "createTime": "time",
+            "updateTime": "time"
+          }
+        }
+      },
+      {
+        "id": "C14",
+        "question": "12 messages marked as read in one batch, each rule looks at the same chat",
+        "answer": {
+          "status": 200,
+          "fields": {
+            "writeResults": [
+              {
+                "updateTime": "time"
+              }
+            ],
+            "commitTime": "time"
+          }
+        }
+      },
+      {
+        "id": "C15",
+        "question": "Two documents in one call, whose rules look at 7 different documents each (14 in all)",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "got": ["kc_lookups/seven1", "kc_lookups/seven2"]
+          }
+        }
+      },
+      {
+        "id": "C16",
+        "question": "Three such documents in one call (21 in all)",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Missing or insufficient permissions."
+        }
+      }
+    ],
+    "D. Roles in the token": [
+      {
+        "id": "D01",
+        "question": "token.admin == true, the user has it",
+        "answer": {
+          "status": 200,
+          "fields": {
+            "name": "string",
+            "fields": {
+              "a": {
+                "integerValue": "string of digits"
+              }
+            },
+            "createTime": "time",
+            "updateTime": "time"
+          }
+        }
+      },
+      {
+        "id": "D02",
+        "question": "token.admin == true, the user has no such claim",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Missing or insufficient permissions."
+        }
+      },
+      {
+        "id": "D03",
+        "question": "token.admin != true, the user has no such claim",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Missing or insufficient permissions."
+        }
+      },
+      {
+        "id": "D04",
+        "question": "roles.hasAny([ADMIN, OWNER]) over every collection, the user is ADMIN",
+        "answer": {
+          "status": 200,
+          "fields": {
+            "name": "string",
+            "fields": {
+              "a": {
+                "integerValue": "string of digits"
+              }
+            },
+            "createTime": "time",
+            "updateTime": "time"
+          }
+        }
+      },
+      {
+        "id": "D05",
+        "question": "The same, the user has other roles",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Missing or insufficient permissions."
+        }
+      },
+      {
+        "id": "D06",
+        "question": "The same, the user has no \"roles\"",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Missing or insufficient permissions."
+        }
+      },
+      {
+        "id": "D07",
+        "question": "roles.size() > 0, the user has other roles",
+        "answer": {
+          "status": 200,
+          "fields": {
+            "name": "string",
+            "fields": {
+              "a": {
+                "integerValue": "string of digits"
+              }
+            },
+            "createTime": "time",
+            "updateTime": "time"
+          }
+        }
+      },
+      {
+        "id": "D08",
+        "question": "roles.size() > 0, the user has no \"roles\"",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Missing or insufficient permissions."
+        }
+      },
+      {
+        "id": "D09",
+        "question": "roles.size() > 0, signed out",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Missing or insufficient permissions."
+        }
+      },
+      {
+        "id": "D10",
+        "question": "Settings of the user, by id, with a rule that also looks at resource.id",
+        "answer": {
+          "status": 200,
+          "fields": {
+            "name": "string",
+            "fields": {
+              "theme": {
+                "stringValue": "string"
+              }
+            },
+            "createTime": "time",
+            "updateTime": "time"
+          }
+        }
+      },
+      {
+        "id": "D11",
+        "question": "Settings of the user that are not there yet, the same rule",
+        "answer": {
+          "status": 404,
+          "code": "NOT_FOUND",
+          "message": "Document \"projects/<project>/databases/(default)/documents/kc_settings/settings/users/<bob>\" not found."
+        }
+      },
+      {
+        "id": "D12",
+        "question": "token.email equals a field",
+        "answer": {
+          "status": 200,
+          "fields": {
+            "name": "string",
+            "fields": {
+              "email": {
+                "stringValue": "string"
+              }
+            },
+            "createTime": "time",
+            "updateTime": "time"
+          }
+        }
+      },
+      {
+        "id": "D13",
+        "question": "token.email_verified, the address is not confirmed",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Missing or insufficient permissions."
+        }
+      },
+      {
+        "id": "D14",
+        "question": "token.email_verified, the address is confirmed",
+        "answer": {
+          "status": 200,
+          "fields": {
+            "name": "string",
+            "fields": {
+              "a": {
+                "integerValue": "string of digits"
+              }
+            },
+            "createTime": "time",
+            "updateTime": "time"
+          }
+        }
+      },
+      {
+        "id": "D15",
+        "question": "token.firebase.sign_in_provider is \"password\"",
+        "answer": {
+          "status": 200,
+          "fields": {
+            "name": "string",
+            "fields": {
+              "a": {
+                "integerValue": "string of digits"
+              }
+            },
+            "createTime": "time",
+            "updateTime": "time"
+          }
+        }
+      },
+      {
+        "id": "D16",
+        "question": "The role is taken away: with the old token, then with a new one",
+        "answer": {
+          "facts": {
+            "oldToken": 200,
+            "newToken": 403
+          }
+        }
+      }
+    ],
+    "E. What a write may change": [
+      {
+        "id": "E01",
+        "question": "affectedKeys: a listed field changes",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "now": {
+              "role": "user",
+              "text": "b"
+            }
+          }
+        }
+      },
+      {
+        "id": "E02",
+        "question": "affectedKeys: another field changes",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Missing or insufficient permissions."
+        }
+      },
+      {
+        "id": "E03",
+        "question": "affectedKeys: a new field is added",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Missing or insufficient permissions."
+        }
+      },
+      {
+        "id": "E04",
+        "question": "changedKeys: a listed field changes",
+        "answer": {
+          "status": 200,
+          "fields": {
+            "name": "string",
+            "fields": {
+              "role": {
+                "stringValue": "string"
+              },
+              "text": {
+                "stringValue": "string"
+              }
+            },
+            "createTime": "time",
+            "updateTime": "time"
+          }
+        }
+      },
+      {
+        "id": "E05",
+        "question": "changedKeys: another field changes",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Missing or insufficient permissions."
+        }
+      },
+      {
+        "id": "E06",
+        "question": "changedKeys: a new field is added",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "now": {
+              "text": "a",
+              "admin": true,
+              "role": "user"
+            }
+          }
+        }
+      },
+      {
+        "id": "E07",
+        "question": "changedKeys: a field is removed",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "now": {
+              "text": "a"
+            }
+          }
+        }
+      },
+      {
+        "id": "E08",
+        "question": "The rule \"unchanged\": the user changes the own plan",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Missing or insufficient permissions."
+        }
+      },
+      {
+        "id": "E09",
+        "question": "The rule \"unchanged\": the user removes the field \"plan\"",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "now": {
+              "email": "a",
+              "role": "manager"
+            }
+          }
+        }
+      },
+      {
+        "id": "E10",
+        "question": "The rule \"unchanged\": the user then writes \"plan\" again",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Missing or insufficient permissions."
+        }
+      },
+      {
+        "id": "E11",
+        "question": "A new user creates the own profile as admin",
+        "answer": {
+          "status": 200,
+          "fields": {
+            "name": "string",
+            "fields": {
+              "role": {
+                "stringValue": "string"
+              },
+              "email": {
+                "stringValue": "string"
+              }
+            },
+            "createTime": "time",
+            "updateTime": "time"
+          }
+        }
+      },
+      {
+        "id": "E12",
+        "question": "keys().hasAll: a field is missing",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Missing or insufficient permissions."
+        }
+      },
+      {
+        "id": "E13",
+        "question": "participants.size() == 2, with three",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Missing or insufficient permissions."
+        }
+      },
+      {
+        "id": "E14",
+        "question": "A text of exactly the allowed length",
+        "answer": {
+          "status": 200,
+          "fields": {
+            "name": "string",
+            "fields": {
+              "text": {
+                "stringValue": "string"
+              }
+            },
+            "createTime": "time",
+            "updateTime": "time"
+          }
+        }
+      },
+      {
+        "id": "E15",
+        "question": "One character more",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Missing or insufficient permissions."
+        }
+      },
+      {
+        "id": "E16",
+        "question": "Five letters that take three bytes each",
+        "answer": {
+          "status": 200,
+          "fields": {
+            "name": "string",
+            "fields": {
+              "text": {
+                "stringValue": "string"
+              }
+            },
+            "createTime": "time",
+            "updateTime": "time"
+          }
+        }
+      },
+      {
+        "id": "E17",
+        "question": "Five pictures (each two units in JavaScript)",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Missing or insufficient permissions."
+        }
+      },
+      {
+        "id": "E18",
+        "question": "serverTimestamp() equals request.time",
+        "answer": {
+          "status": 200,
+          "fields": {
+            "writeResults": [
+              {
+                "updateTime": "time",
+                "transformResults": [
+                  {
+                    "timestampValue": "time"
+                  }
+                ]
+              }
+            ],
+            "commitTime": "time"
+          }
+        }
+      },
+      {
+        "id": "E19",
+        "question": "A time the page made up",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Missing or insufficient permissions."
+        }
+      },
+      {
+        "id": "E20",
+        "question": "increment(1), the rule asks for n + 1",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "now": {
+              "n": 2
+            }
+          }
+        }
+      },
+      {
+        "id": "E21",
+        "question": "increment(5), the rule asks for n + 1",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Missing or insufficient permissions.",
+          "facts": {
+            "now": {
+              "n": 2
+            }
+          }
+        }
+      },
+      {
+        "id": "E22",
+        "question": "arrayUnion of the own id, the rule allows only the own id",
+        "answer": {
+          "status": 200,
+          "fields": {
+            "writeResults": [
+              {
+                "updateTime": "time",
+                "transformResults": [
+                  {
+                    "nullValue": "null"
+                  }
+                ]
+              }
+            ],
+            "commitTime": "time"
+          }
+        }
+      },
+      {
+        "id": "E23",
+        "question": "arrayUnion of another id",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Missing or insufficient permissions."
+        }
+      },
+      {
+        "id": "E24",
+        "question": "arrayRemove, then what is left",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "now": {
+              "likes": ["someone"]
+            }
+          }
+        }
+      },
+      {
+        "id": "E25",
+        "question": "setDoc with merge: other fields stay, one inner field changes",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "now": {
+              "b": {
+                "c": 9,
+                "d": 2
+              },
+              "a": 1
+            }
+          }
+        }
+      },
+      {
+        "id": "E26",
+        "question": "setDoc without merge: other fields go",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "now": {
+              "b": 1
+            }
+          }
+        }
+      },
+      {
+        "id": "E27",
+        "question": "A post of another user: only \"likes\" may change; the text is changed",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Missing or insufficient permissions."
+        }
+      },
+      {
+        "id": "E28",
+        "question": "The same, only \"likes\"",
+        "answer": {
+          "status": 200,
+          "fields": {
+            "name": "string",
+            "fields": {
+              "content": {
+                "stringValue": "string"
+              },
+              "userId": {
+                "stringValue": "string"
+              },
+              "likes": {
+                "integerValue": "string of digits"
+              }
+            },
+            "createTime": "time",
+            "updateTime": "time"
+          }
+        }
+      }
+    ],
+    "F. Time, and errors inside a rule": [
+      {
+        "id": "F01",
+        "question": "request.time before the end stored in the document",
+        "answer": {
+          "status": 200,
+          "fields": {
+            "name": "string",
+            "fields": {
+              "until": {
+                "timestampValue": "time"
+              }
+            },
+            "createTime": "time",
+            "updateTime": "time"
+          }
+        }
+      },
+      {
+        "id": "F02",
+        "question": "request.time one second after the end",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Missing or insufficient permissions."
+        }
+      },
+      {
+        "id": "F03",
+        "question": "A missing field: none == 1",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Missing or insufficient permissions."
+        }
+      },
+      {
+        "id": "F04",
+        "question": "A missing field: none != 1",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Missing or insufficient permissions."
+        }
+      },
+      {
+        "id": "F05",
+        "question": "(error) or (true)",
+        "answer": {
+          "status": 200,
+          "fields": {
+            "name": "string",
+            "fields": {
+              "a": {
+                "integerValue": "string of digits"
+              },
+              "s": {
+                "stringValue": "string"
+              }
+            },
+            "createTime": "time",
+            "updateTime": "time"
+          }
+        }
+      },
+      {
+        "id": "F06",
+        "question": "(true) or (error)",
+        "answer": {
+          "status": 200,
+          "fields": {
+            "name": "string",
+            "fields": {
+              "a": {
+                "integerValue": "string of digits"
+              },
+              "s": {
+                "stringValue": "string"
+              }
+            },
+            "createTime": "time",
+            "updateTime": "time"
+          }
+        }
+      },
+      {
+        "id": "F07",
+        "question": "not (error)",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Missing or insufficient permissions."
+        }
+      },
+      {
+        "id": "F08",
+        "question": "not ((error) and (false))",
+        "answer": {
+          "status": 200,
+          "fields": {
+            "name": "string",
+            "fields": {
+              "a": {
+                "integerValue": "string of digits"
+              },
+              "s": {
+                "stringValue": "string"
+              }
+            },
+            "createTime": "time",
+            "updateTime": "time"
+          }
+        }
+      },
+      {
+        "id": "F09",
+        "question": "not ((false) and (error))",
+        "answer": {
+          "status": 200,
+          "fields": {
+            "name": "string",
+            "fields": {
+              "a": {
+                "integerValue": "string of digits"
+              },
+              "s": {
+                "stringValue": "string"
+              }
+            },
+            "createTime": "time",
+            "updateTime": "time"
+          }
+        }
+      },
+      {
+        "id": "F10",
+        "question": "Two statements, the first fails, the second is true",
+        "answer": {
+          "status": 200,
+          "fields": {
+            "name": "string",
+            "fields": {
+              "a": {
+                "integerValue": "string of digits"
+              },
+              "s": {
+                "stringValue": "string"
+              }
+            },
+            "createTime": "time",
+            "updateTime": "time"
+          }
+        }
+      },
+      {
+        "id": "F11",
+        "question": "get(name, other value) on a missing field",
+        "answer": {
+          "status": 200,
+          "fields": {
+            "name": "string",
+            "fields": {
+              "a": {
+                "integerValue": "string of digits"
+              },
+              "s": {
+                "stringValue": "string"
+              }
+            },
+            "createTime": "time",
+            "updateTime": "time"
+          }
+        }
+      },
+      {
+        "id": "F12",
+        "question": "\"none\" in resource.data",
+        "answer": {
+          "status": 200,
+          "fields": {
+            "name": "string",
+            "fields": {
+              "a": {
+                "integerValue": "string of digits"
+              },
+              "s": {
+                "stringValue": "string"
+              }
+            },
+            "createTime": "time",
+            "updateTime": "time"
+          }
+        }
+      },
+      {
+        "id": "F13",
+        "question": "A text compared with a number: ==",
+        "answer": {
+          "status": 200,
+          "fields": {
+            "name": "string",
+            "fields": {
+              "a": {
+                "integerValue": "string of digits"
+              },
+              "s": {
+                "stringValue": "string"
+              }
+            },
+            "createTime": "time",
+            "updateTime": "time"
+          }
+        }
+      },
+      {
+        "id": "F14",
+        "question": "A text compared with a number: <",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Missing or insufficient permissions."
+        }
+      },
+      {
+        "id": "F15",
+        "question": "1 == 1.0",
+        "answer": {
+          "status": 200,
+          "fields": {
+            "name": "string",
+            "fields": {
+              "a": {
+                "integerValue": "string of digits"
+              },
+              "s": {
+                "stringValue": "string"
+              }
+            },
+            "createTime": "time",
+            "updateTime": "time"
+          }
+        }
+      },
+      {
+        "id": "F16",
+        "question": "get() of a missing document == null",
+        "answer": {
+          "status": 200,
+          "fields": {
+            "name": "string",
+            "fields": {
+              "a": {
+                "integerValue": "string of digits"
+              },
+              "s": {
+                "stringValue": "string"
+              }
+            },
+            "createTime": "time",
+            "updateTime": "time"
+          }
+        }
+      },
+      {
+        "id": "F17",
+        "question": "(get() of a missing document).data… or (true)",
+        "answer": {
+          "status": 200,
+          "fields": {
+            "name": "string",
+            "fields": {
+              "a": {
+                "integerValue": "string of digits"
+              },
+              "s": {
+                "stringValue": "string"
+              }
+            },
+            "createTime": "time",
+            "updateTime": "time"
+          }
+        }
+      },
+      {
+        "id": "F18",
+        "question": "Signed out: request.auth.uid != null",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Missing or insufficient permissions."
+        }
+      },
+      {
+        "id": "F19",
+        "question": "Signed out: request.auth.uid != \"nobody\"",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Missing or insufficient permissions."
+        }
+      },
+      {
+        "id": "F20",
+        "question": "A rule on request.auth.uid: signed out reads, signed out writes",
+        "answer": {
+          "facts": {
+            "read": 200,
+            "write": 403
+          }
+        }
+      }
+    ],
+    "G. Wildcards and collections of the same name": [
+      {
+        "id": "G01",
+        "question": "{document=**}: a document directly below",
+        "answer": {
+          "status": 200,
+          "fields": {
+            "name": "string",
+            "fields": {
+              "a": {
+                "integerValue": "string of digits"
+              }
+            },
+            "createTime": "time",
+            "updateTime": "time"
+          }
+        }
+      },
+      {
+        "id": "G02",
+        "question": "{document=**}: a document in a collection further down",
+        "answer": {
+          "status": 200,
+          "fields": {
+            "name": "string",
+            "fields": {
+              "a": {
+                "integerValue": "string of digits"
+              }
+            },
+            "createTime": "time",
+            "updateTime": "time"
+          }
+        }
+      },
+      {
+        "id": "G03",
+        "question": "{id}: a document in a collection further down",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Missing or insufficient permissions."
+        }
+      },
+      {
+        "id": "G04",
+        "question": "A wide rule allows, a narrow one refuses",
+        "answer": {
+          "status": 200,
+          "fields": {
+            "name": "string",
+            "fields": {
+              "a": {
+                "integerValue": "string of digits"
+              }
+            },
+            "createTime": "time",
+            "updateTime": "time"
+          }
+        }
+      },
+      {
+        "id": "G05",
+        "question": "All comments wherever they are, any signed-in user",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "got": ["kc_comments/root", "kc_posts/g1/kc_comments/c1", "kc_posts/g2/kc_comments/c2"]
+          }
+        }
+      },
+      {
+        "id": "G06",
+        "question": "The same, signed out",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Missing or insufficient permissions."
+        }
+      },
+      {
+        "id": "G07",
+        "question": "The rule {path=**}/kc_comments for a collection at the top",
+        "answer": {
+          "status": 200,
+          "fields": {
+            "name": "string",
+            "fields": {
+              "by": {
+                "stringValue": "string"
+              }
+            },
+            "createTime": "time",
+            "updateTime": "time"
+          }
+        }
+      },
+      {
+        "id": "G08",
+        "question": "All replies, with a rule only at their own place",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Missing or insufficient permissions."
+        }
+      },
+      {
+        "id": "G09",
+        "question": "All replies, with a rule over everything, by an ADMIN",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "got": ["kc_posts/g1/kc_replies/r1"]
+          }
+        }
+      },
+      {
+        "id": "G10",
+        "question": "All items with \"owner == me\", the rule asks for it; no index was made",
+        "answer": {
+          "status": 400,
+          "code": "FAILED_PRECONDITION",
+          "message": "The query requires a COLLECTION_GROUP_ASC index for collection kc_items and field owner. You can create it here: <link to the console>"
+        }
+      },
+      {
+        "id": "G11",
+        "question": "All items without the filter",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Missing or insufficient permissions."
+        }
+      },
+      {
+        "id": "G12",
+        "question": "The number of all comments",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "count": "3"
+          }
+        }
+      },
+      {
+        "id": "G13",
+        "question": "A whole collection by an ADMIN",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "got": ["kc_elsewhere/one", "kc_elsewhere/two"]
+          }
+        }
+      }
+    ],
+    "H. A limit the rule demands": [
+      {
+        "id": "H01",
+        "question": "limit 10, 10 allowed",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "got": ["kc_limited/l0", "kc_limited/l1", "kc_limited/l2"]
+          }
+        }
+      },
+      {
+        "id": "H02",
+        "question": "limit 11",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Missing or insufficient permissions."
+        }
+      },
+      {
+        "id": "H03",
+        "question": "No limit",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Missing or insufficient permissions."
+        }
+      },
+      {
+        "id": "H04",
+        "question": "The collection by REST with pageSize 5",
+        "answer": {
+          "status": 200,
+          "fields": {
+            "documents": [
+              {
+                "name": "string",
+                "fields": {
+                  "a": {
+                    "integerValue": "string of digits"
+                  }
+                },
+                "createTime": "time",
+                "updateTime": "time"
+              }
+            ]
+          },
+          "facts": {
+            "got": ["kc_limited/l0", "kc_limited/l1", "kc_limited/l2"]
+          }
+        }
+      },
+      {
+        "id": "H05",
+        "question": "The number of documents, no limit",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Missing or insufficient permissions."
+        }
+      }
+    ],
+    "J. The listening channel of the browser library": [
+      {
+        "id": "J01",
+        "question": "One own document",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "events": [
+              "ADD 2",
+              "document kc_notes/j1 {\"owner\":\"<ada>\",\"text\":\"j1\"} in 2",
+              "CURRENT 2"
+            ]
+          }
+        }
+      },
+      {
+        "id": "J02",
+        "question": "A query with the filter the rule needs",
+        "mayDiffer": "messages",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "events": [
+              "ADD 2",
+              "document kc_notes/j1 {\"owner\":\"<ada>\",\"text\":\"j1\"} in 2",
+              "document kc_notes/j2 {\"owner\":\"<ada>\",\"text\":\"j2\"} in 2",
+              "CURRENT 2",
+              "filter 2 count 2"
+            ]
+          }
+        }
+      },
+      {
+        "id": "J03",
+        "question": "Another user's document",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "events": ["ADD 2", "REMOVE 2 because 7 Missing or insufficient permissions."]
+          }
+        }
+      },
+      {
+        "id": "J04",
+        "question": "A query the rule does not allow",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "events": ["ADD 2", "REMOVE 2 because 7 Missing or insufficient permissions."]
+          }
+        }
+      },
+      {
+        "id": "J05",
+        "question": "Signed out, a document the rule keeps for users",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "events": ["ADD 2", "REMOVE 2 because 7 Missing or insufficient permissions."]
+          }
+        }
+      },
+      {
+        "id": "J06",
+        "question": "Signed out, an open document",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "events": ["ADD 2", "document kc_open/j {\"n\":1} in 2", "CURRENT 2"]
+          }
+        }
+      },
+      {
+        "id": "J07",
+        "question": "A document that does not exist",
+        "mayDiffer": "messages",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "events": ["ADD 2", "deleted kc_open/nothing", "CURRENT 2", "deleted kc_open/nothing"]
+          }
+        }
+      },
+      {
+        "id": "J08",
+        "question": "A document that does not exist, the rule looks at its data",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "events": ["ADD 2", "REMOVE 2 because 7 Missing or insufficient permissions."]
+          }
+        }
+      },
+      {
+        "id": "J09",
+        "question": "A list without results",
+        "mayDiffer": "messages",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "events": ["ADD 2", "CURRENT 2", "filter 2 count 0"]
+          }
+        }
+      },
+      {
+        "id": "J10",
+        "question": "Two targets on one channel, the second is refused",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "second": ["ADD 4", "REMOVE 4 because 7 Missing or insufficient permissions."],
+            "goesOn": true
+          }
+        }
+      },
+      {
+        "id": "J11",
+        "question": "The page stops listening to one target",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "first": [
+              "ADD 2",
+              "document kc_notes/j1 {\"owner\":\"<ada>\",\"text\":\"j1\"} in 2",
+              "CURRENT 2"
+            ],
+            "then": ["REMOVE 2"],
+            "came": true,
+            "shows": []
+          }
+        }
+      },
+      {
+        "id": "J12",
+        "question": "Somebody else changes a document of the list",
+        "mayDiffer": "messages",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "first": [
+              "ADD 2",
+              "document kc_notes/j1 {\"owner\":\"<ada>\",\"text\":\"j1\"} in 2",
+              "document kc_notes/j2 {\"owner\":\"<ada>\",\"text\":\"j2\"} in 2",
+              "CURRENT 2"
+            ],
+            "then": ["document kc_notes/j2 {\"owner\":\"<ada>\",\"text\":\"changed\"} in 2"],
+            "came": true,
+            "shows": ["kc_notes/j1", "kc_notes/j2"],
+            "onlyTheChanged": true
+          }
+        }
+      },
+      {
+        "id": "J13",
+        "question": "A document of the list is deleted",
+        "mayDiffer": "messages",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "first": [
+              "ADD 2",
+              "document kc_notes/j1 {\"owner\":\"<ada>\",\"text\":\"j1\"} in 2",
+              "document kc_notes/j2 {\"owner\":\"<ada>\",\"text\":\"changed\"} in 2",
+              "CURRENT 2"
+            ],
+            "then": ["removed kc_notes/j2"],
+            "came": true,
+            "shows": ["kc_notes/j1"]
+          }
+        }
+      },
+      {
+        "id": "J14",
+        "question": "A document of the list becomes Bob's, so it no longer fits the filter",
+        "mayDiffer": "messages",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "first": [
+              "ADD 2",
+              "document kc_notes/j4 {\"owner\":\"<ada>\",\"text\":\"j4\"} in 2",
+              "CURRENT 2"
+            ],
+            "then": ["removed kc_notes/j4"],
+            "came": true,
+            "shows": []
+          }
+        }
+      },
+      {
+        "id": "J15",
+        "question": "The one document listened to becomes Bob's: the rule no longer allows it",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "first": [
+              "ADD 2",
+              "document kc_notes/j5 {\"owner\":\"<ada>\",\"text\":\"j5\"} in 2",
+              "CURRENT 2"
+            ],
+            "then": ["REMOVE 2 because 7 Missing or insufficient permissions."],
+            "came": true,
+            "shows": []
+          }
+        }
+      },
+      {
+        "id": "J16",
+        "question": "The rule depends on another document, and that one changes to \"closed\"",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "first": ["ADD 2", "document kc_flagged/one {\"a\":1} in 2", "CURRENT 2"],
+            "then": ["REMOVE 2 because 7 Missing or insufficient permissions."],
+            "came": true,
+            "shows": []
+          }
+        }
+      },
+      {
+        "id": "J17",
+        "question": "After that the watched document itself changes",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "first": ["ADD 2", "document kc_flagged/two {\"a\":1} in 2", "CURRENT 2"],
+            "then": ["REMOVE 2 because 7 Missing or insufficient permissions."],
+            "came": true,
+            "shows": []
+          }
+        }
+      },
+      {
+        "id": "J18",
+        "question": "A page comes back with its mark (\"resume token\"), one document changed meanwhile",
+        "mayDiffer": "messages",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "again": [
+              "ADD 2",
+              "document kc_notes/j6 {\"owner\":\"<ada>\",\"text\":\"j6b\"} in 2",
+              "CURRENT 2"
+            ],
+            "onlyTheChanged": true
+          }
+        }
+      },
+      {
+        "id": "J19",
+        "question": "A list below a document, in the order of a field",
+        "mayDiffer": "messages",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "events": [
+              "ADD 2",
+              "document kc_chats/j/messages/m1 {\"text\":\"hi\",\"timestamp\":1} in 2",
+              "CURRENT 2",
+              "filter 2 count 1"
+            ]
+          }
+        }
+      },
+      {
+        "id": "J20",
+        "question": "A query without its index",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "events": ["ADD 2", "REMOVE 2 because 9"],
+            "words": "REMOVE 2 because 9 The query requires an index. You can create it here: <link to the console>"
+          }
+        }
+      },
+      {
+        "id": "J22",
+        "question": "The token in the address ($httpHeaders), as library 8 sends it",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "events": [
+              "ADD 2",
+              "document kc_notes/j1 {\"owner\":\"<ada>\",\"text\":\"j1\"} in 2",
+              "CURRENT 2"
+            ]
+          }
+        }
+      },
+      {
+        "id": "J23",
+        "question": "The same channel by long polling (each answer ends)",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "events": [
+              "ADD 2",
+              "document kc_notes/j1 {\"owner\":\"<ada>\",\"text\":\"j1\"} in 2",
+              "CURRENT 2"
+            ]
+          }
+        }
+      },
+      {
+        "id": "J21",
+        "question": "Any page address (Origin) may open the channel",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "origin": "https://kovo-check.example",
+            "credentials": "true"
+          }
+        }
+      }
+    ],
+    "K. The channel for changes of the browser library": [
+      {
+        "id": "K01",
+        "question": "Ada changes her note",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "events": ["ready to write", "written 1"]
+          }
+        }
+      },
+      {
+        "id": "K02",
+        "question": "Bob changes Ada's note",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "events": [
+              "ready to write",
+              "error PERMISSION_DENIED: Missing or insufficient permissions.",
+              "channel closed"
+            ],
+            "now": "new"
+          }
+        }
+      },
+      {
+        "id": "K03",
+        "question": "A batch: one of Ada's notes and one of Bob's",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "events": [
+              "ready to write",
+              "error PERMISSION_DENIED: Missing or insufficient permissions.",
+              "channel closed"
+            ],
+            "now": ["k2", "k3"]
+          }
+        }
+      },
+      {
+        "id": "K04",
+        "question": "Two changes one after the other on one channel",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "events": ["ready to write", "written 1", "written 1"]
+          }
+        }
+      },
+      {
+        "id": "K05",
+        "question": "updateDoc on a document that does not exist",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "events": [
+              "ready to write",
+              "error NOT_FOUND: No document to update: projects/<project>/databases/(default)/documents/kc_open/nothing",
+              "channel closed"
+            ]
+          }
+        }
+      },
+      {
+        "id": "K06",
+        "question": "Signed out, a rule that asks for a user",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "events": [
+              "ready to write",
+              "error PERMISSION_DENIED: Missing or insufficient permissions.",
+              "channel closed"
+            ]
+          }
+        }
+      },
+      {
+        "id": "K07",
+        "question": "Signed out, an open rule",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "events": ["ready to write", "written 1"]
+          }
+        }
+      },
+      {
+        "id": "K08",
+        "question": "increment and serverTimestamp in one change",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "events": ["ready to write", "written 1"],
+            "n": 2,
+            "at": true
+          }
+        }
+      }
+    ],
+    "L. Several changes at once, transactions, two people at the same time": [
+      {
+        "id": "L01",
+        "question": "A batch with one refused change",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Missing or insufficient permissions.",
+          "facts": {
+            "now": "1"
+          }
+        }
+      },
+      {
+        "id": "L02",
+        "question": "A batch with a change of a document that does not exist",
+        "answer": {
+          "status": 404,
+          "code": "NOT_FOUND",
+          "message": "No document to update: projects/<project>/databases/(default)/documents/kc_open/nothing",
+          "facts": {
+            "now": 0
+          }
+        }
+      },
+      {
+        "id": "L03",
+        "question": "Browser transaction: write with the time of the version read",
+        "answer": {
+          "status": 200,
+          "fields": {
+            "writeResults": [
+              {
+                "updateTime": "time"
+              }
+            ],
+            "commitTime": "time"
+          }
+        }
+      },
+      {
+        "id": "L04",
+        "question": "The same with the time of an older version",
+        "answer": {
+          "status": 400,
+          "code": "FAILED_PRECONDITION",
+          "message": "the stored version does not match the required base version"
+        }
+      },
+      {
+        "id": "L05",
+        "question": "Browser transaction that only looked at a document (\"verify\")",
+        "answer": {
+          "status": 200,
+          "fields": {
+            "writeResults": [
+              {
+                "updateTime": "time"
+              }
+            ],
+            "commitTime": "time"
+          }
+        }
+      },
+      {
+        "id": "L06",
+        "question": "\"verify\" of a document Ada may not read",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Missing or insufficient permissions."
+        }
+      },
+      {
+        "id": "L07",
+        "question": "Creating \"only if it is not there\", it is there",
+        "answer": {
+          "status": 409,
+          "code": "ALREADY_EXISTS",
+          "message": "Document already exists: projects/<project>/databases/(default)/documents/kc_open/l"
+        }
+      },
+      {
+        "id": "L08",
+        "question": "A commit with nothing in it",
+        "answer": {
+          "status": 200,
+          "fields": {}
+        }
+      },
+      {
+        "id": "L09",
+        "question": "Two changes \"+1\" at the same moment",
+        "answer": {
+          "facts": {
+            "answers": [200, 200],
+            "n": 2
+          }
+        }
+      },
+      {
+        "id": "L10",
+        "question": "Two people create the same id at the same moment, \"only if it is not there\"",
+        "answer": {
+          "facts": {
+            "answers": [200, 409]
+          }
+        }
+      },
+      {
+        "id": "L11",
+        "question": "Server library: two transactions read the same document, then both write",
+        "answer": {
+          "facts": {
+            "bothWent": false,
+            "losersGet": ["ABORTED"]
+          }
+        }
+      },
+      {
+        "id": "L12",
+        "question": "The same as a signed-in user by REST",
+        "answer": {
+          "facts": {
+            "opened": false
+          }
+        }
+      },
+      {
+        "id": "L13",
+        "question": "A plain change by somebody else while a transaction of the server library holds the document for 1 second",
+        "answer": {
+          "facts": {
+            "outside": {
+              "answer": "200 ok",
+              "waited": true
+            },
+            "inside": "200 ok"
+          }
+        }
+      },
+      {
+        "id": "L18",
+        "question": "The same, the transaction holds it for 8 seconds",
+        "answer": {
+          "facts": {
+            "outside": {
+              "answer": "200 ok",
+              "waited": true
+            },
+            "inside": "200 ok"
+          }
+        }
+      },
+      {
+        "id": "L14",
+        "question": "Two transactions, each reads both documents and changes another one",
+        "answer": {
+          "facts": {
+            "bothWent": false
+          }
+        }
+      },
+      {
+        "id": "L15",
+        "question": "Commit with a made-up transaction",
+        "answer": {
+          "status": 400,
+          "code": "INVALID_ARGUMENT",
+          "message": "Invalid transaction."
+        }
+      },
+      {
+        "id": "L16",
+        "question": "Commit after the transaction was given up (rollback)",
+        "answer": {
+          "status": 409,
+          "code": "ABORTED",
+          "message": "The referenced transaction has expired or is no longer valid."
+        }
+      },
+      {
+        "id": "L17",
+        "question": "A signed-in user starts a transaction and reads a foreign document in it",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Missing or insufficient permissions.",
+          "facts": {
+            "opened": false
+          }
+        }
+      },
+      {
+        "id": "L19",
+        "question": "A signed-in user starts a transaction by REST: is one given at all?",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Missing or insufficient permissions."
+        }
+      },
+      {
+        "id": "L20",
+        "question": "A user's transaction by REST: somebody else changes the document between its reading and its writing",
+        "answer": {
+          "facts": {
+            "opened": false,
+            "outside": 200,
+            "inside": "200 ok"
+          }
+        }
+      },
+      {
+        "id": "L21",
+        "question": "The same with a transaction of the server library",
+        "answer": {
+          "facts": {
+            "opened": true,
+            "outside": "waits",
+            "inside": "200 ok"
+          }
+        }
+      }
+    ],
+    "M. Counting": [
+      {
+        "id": "M01",
+        "question": "Ada counts her notes, with the filter",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "count": "2"
+          }
+        }
+      },
+      {
+        "id": "M02",
+        "question": "Ada counts all notes",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Missing or insufficient permissions."
+        }
+      },
+      {
+        "id": "M03",
+        "question": "Signed out, a rule that asks for a user",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Missing or insufficient permissions."
+        }
+      },
+      {
+        "id": "M04",
+        "question": "Counting where only \"get\" is allowed",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Missing or insufficient permissions."
+        }
+      },
+      {
+        "id": "M05",
+        "question": "Counting an empty result",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "count": "0"
+          }
+        }
+      },
+      {
+        "id": "M06",
+        "question": "Counting with a filter and an order that need an index",
+        "answer": {
+          "status": 400,
+          "code": "FAILED_PRECONDITION",
+          "message": "The query requires an index. You can create it here: <link to the console>"
+        }
+      }
+    ],
+    "N. The server library with a service account": [
+      {
+        "id": "N01",
+        "question": "A document no rule allows",
+        "answer": {
+          "status": 200,
+          "fields": {
+            "name": "string",
+            "fields": {
+              "a": {
+                "integerValue": "string of digits"
+              }
+            },
+            "createTime": "time",
+            "updateTime": "time"
+          }
+        }
+      },
+      {
+        "id": "N02",
+        "question": "A whole collection no rule allows",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "got": ["kc_elsewhere/n1", "kc_elsewhere/n2"]
+          }
+        }
+      },
+      {
+        "id": "N03",
+        "question": "A change where the rule says no",
+        "answer": {
+          "status": 200,
+          "fields": {
+            "writeResults": [
+              {
+                "updateTime": "time"
+              }
+            ],
+            "commitTime": "time"
+          }
+        }
+      },
+      {
+        "id": "N04",
+        "question": "getAll with a document that does not exist",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "got": ["kc_elsewhere/n1", "missing kc_elsewhere/nothing"]
+          }
+        }
+      },
+      {
+        "id": "N05",
+        "question": "The names of the collections below a document",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "ids": ["kc_items"]
+          }
+        }
+      },
+      {
+        "id": "N06",
+        "question": "The names of the collections, asked by a signed-in user",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Missing or insufficient permissions.",
+          "facts": {
+            "ids": null
+          }
+        }
+      },
+      {
+        "id": "N07",
+        "question": "The same by an ADMIN (a rule over everything)",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Missing or insufficient permissions.",
+          "facts": {
+            "some": false
+          }
+        }
+      },
+      {
+        "id": "N08",
+        "question": "Library form: one document, as the service account",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "grpcStatus": 0,
+            "grpcMessage": "",
+            "answers": 1
+          }
+        }
+      },
+      {
+        "id": "N09",
+        "question": "Library form: a document that does not exist",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "grpcStatus": 5,
+            "grpcMessage": "Document \"projects/<project>/databases/(default)/documents/kc_elsewhere/nothing\" not found.",
+            "answers": 0
+          }
+        }
+      },
+      {
+        "id": "N10",
+        "question": "Library form: doc.get() of the library (BatchGetDocuments)",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "grpcStatus": 0,
+            "grpcMessage": "",
+            "answers": 2
+          }
+        }
+      },
+      {
+        "id": "N11",
+        "question": "Library form: a collection",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "grpcStatus": 0
+          }
+        }
+      },
+      {
+        "id": "N12",
+        "question": "Library form: a change",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "grpcStatus": 0,
+            "grpcMessage": "",
+            "answers": 1
+          }
+        }
+      },
+      {
+        "id": "N13",
+        "question": "Library form without a token, a document kept for its owner",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "grpcStatus": 7,
+            "grpcMessage": "Missing or insufficient permissions.",
+            "answers": 0
+          }
+        }
+      },
+      {
+        "id": "N14",
+        "question": "Library form with Ada's token: her note and nobody else's",
+        "answer": {
+          "facts": {
+            "ada": 0,
+            "bob": 7
+          }
+        }
+      },
+      {
+        "id": "N15",
+        "question": "Library form with a word as token",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "grpcStatus": 16,
+            "grpcMessage": "Request had invalid authentication credentials. Expected OAuth 2 access token, login cookie or other valid authentication credential. See https://developers.google.com/identity/sign-in/web/devconsole-project.",
+            "answers": 0
+          }
+        }
+      }
+    ],
+    "P. Tokens": [
+      {
+        "id": "P01",
+        "question": "The right token",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "open": 200,
+            "own": 200
+          }
+        }
+      },
+      {
+        "id": "P02",
+        "question": "No token",
+        "answer": {
+          "facts": {
+            "open": 200,
+            "own": 403
+          }
+        }
+      },
+      {
+        "id": "P03",
+        "question": "Content changed, old signature",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Missing or insufficient permissions.",
+          "facts": {
+            "open": 403,
+            "own": 403
+          }
+        }
+      },
+      {
+        "id": "P04",
+        "question": "Signature changed",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Missing or insufficient permissions.",
+          "facts": {
+            "open": 403,
+            "own": 403
+          }
+        }
+      },
+      {
+        "id": "P05",
+        "question": "Unsigned (\"alg\": \"none\"), as the emulator makes them",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Missing or insufficient permissions.",
+          "facts": {
+            "open": 403,
+            "own": 403
+          }
+        }
+      },
+      {
+        "id": "P06",
+        "question": "Signed with another key, under the right key id",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Missing or insufficient permissions.",
+          "facts": {
+            "open": 403,
+            "own": 403
+          }
+        }
+      },
+      {
+        "id": "P07",
+        "question": "Signed with another key, unknown key id",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Missing or insufficient permissions.",
+          "facts": {
+            "open": 403,
+            "own": 403
+          }
+        }
+      },
+      {
+        "id": "P08",
+        "question": "Names another project, signed with another key",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Missing or insufficient permissions.",
+          "facts": {
+            "open": 403,
+            "own": 403
+          }
+        }
+      },
+      {
+        "id": "P09",
+        "question": "Run out an hour ago, signed with another key",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Missing or insufficient permissions.",
+          "facts": {
+            "open": 403,
+            "own": 403
+          }
+        }
+      },
+      {
+        "id": "P10",
+        "question": "\"Bearer owner\"",
+        "answer": {
+          "status": 401,
+          "code": "UNAUTHENTICATED",
+          "message": "Request had invalid authentication credentials. Expected OAuth 2 access token, login cookie or other valid authentication credential. See https://developers.google.com/identity/sign-in/web/devconsole-project.",
+          "facts": {
+            "open": 401,
+            "own": 401
+          }
+        }
+      },
+      {
+        "id": "P11",
+        "question": "A made-up Google access token (it begins with \"ya29\")",
+        "answer": {
+          "status": 401,
+          "code": "UNAUTHENTICATED",
+          "message": "Request had invalid authentication credentials. Expected OAuth 2 access token, login cookie or other valid authentication credential. See https://developers.google.com/identity/sign-in/web/devconsole-project.",
+          "facts": {
+            "open": 401,
+            "own": 401
+          }
+        }
+      },
+      {
+        "id": "P12",
+        "question": "A word",
+        "answer": {
+          "status": 401,
+          "code": "UNAUTHENTICATED",
+          "message": "Request had invalid authentication credentials. Expected OAuth 2 access token, login cookie or other valid authentication credential. See https://developers.google.com/identity/sign-in/web/devconsole-project.",
+          "facts": {
+            "open": 401,
+            "own": 401
+          }
+        }
+      },
+      {
+        "id": "P13",
+        "question": "\"Bearer\" with nothing after it",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Missing or insufficient permissions.",
+          "facts": {
+            "open": 403,
+            "own": 403
+          }
+        }
+      },
+      {
+        "id": "P14",
+        "question": "The right token after \"bearer\" in small letters",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Missing or insufficient permissions.",
+          "facts": {
+            "open": 403,
+            "own": 403
+          }
+        }
+      },
+      {
+        "id": "P15",
+        "question": "The right token without \"Bearer\"",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Missing or insufficient permissions.",
+          "facts": {
+            "open": 403,
+            "own": 403
+          }
+        }
+      },
+      {
+        "id": "P16",
+        "question": "The renewal token in place of the ID token",
+        "answer": {
+          "status": 401,
+          "code": "UNAUTHENTICATED",
+          "message": "Request had invalid authentication credentials. Expected OAuth 2 access token, login cookie or other valid authentication credential. See https://developers.google.com/identity/sign-in/web/devconsole-project.",
+          "facts": {
+            "open": 401,
+            "own": 401
+          }
+        }
+      },
+      {
+        "id": "P17",
+        "question": "A custom token of the service account in place of the ID token",
+        "answer": {
+          "status": 401,
+          "code": "UNAUTHENTICATED",
+          "message": "Request had invalid authentication credentials. Expected OAuth 2 access token, login cookie or other valid authentication credential. See https://developers.google.com/identity/sign-in/web/devconsole-project.",
+          "facts": {
+            "open": 401,
+            "own": 401
+          }
+        }
+      },
+      {
+        "id": "P18",
+        "question": "The ID token in the address (?access_token=…)",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Missing or insufficient permissions."
+        }
+      },
+      {
+        "id": "P19",
+        "question": "\"owner\" in the address (?access_token=owner)",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Missing or insufficient permissions."
+        }
+      },
+      {
+        "id": "P20",
+        "question": "A made-up web key beside the right token",
+        "answer": {
+          "status": 200
+        }
+      },
+      {
+        "id": "P21",
+        "question": "Channel: a token signed with another key",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "events": ["ADD 2", "REMOVE 2 because 7 Missing or insufficient permissions."],
+            "believed": false
+          }
+        }
+      },
+      {
+        "id": "P29",
+        "question": "Channel: a token signed with another key, at a document open to everybody",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "events": ["ADD 2", "REMOVE 2 because 7 Missing or insufficient permissions."],
+            "believed": false
+          }
+        }
+      },
+      {
+        "id": "P30",
+        "question": "Channel for changes: a token signed with another key",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "events": [
+              "ready to write",
+              "error PERMISSION_DENIED: Missing or insufficient permissions.",
+              "channel closed"
+            ],
+            "now": "p",
+            "believed": false
+          }
+        }
+      },
+      {
+        "id": "P22",
+        "question": "Channel: \"owner\"",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "events": [
+              "error UNAUTHENTICATED: Request had invalid authentication credentials. Expected OAuth 2 access token, login cookie or other valid authentication credential. See https://developers.google.com/identity/sign-in/web/devconsole-project.",
+              "channel closed"
+            ],
+            "believed": false
+          }
+        }
+      },
+      {
+        "id": "P23",
+        "question": "Channel: \"Authorization :Bearer owner\", with a space before the colon",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "events": ["ADD 2", "REMOVE 2 because 7 Missing or insufficient permissions."],
+            "believed": false
+          }
+        }
+      },
+      {
+        "id": "P28",
+        "question": "Channel: \"owner\" in the address ($httpHeaders), as library 8 sends its token",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "events": [
+              "error UNAUTHENTICATED: Request had invalid authentication credentials. Expected OAuth 2 access token, login cookie or other valid authentication credential. See https://developers.google.com/identity/sign-in/web/devconsole-project.",
+              "channel closed"
+            ],
+            "believed": false
+          }
+        }
+      },
+      {
+        "id": "P24",
+        "question": "Channel for changes: \"owner\"",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "events": [
+              "error UNAUTHENTICATED: Request had invalid authentication credentials. Expected OAuth 2 access token, login cookie or other valid authentication credential. See https://developers.google.com/identity/sign-in/web/devconsole-project.",
+              "channel closed"
+            ],
+            "now": "p",
+            "believed": false
+          }
+        }
+      },
+      {
+        "id": "P25",
+        "question": "The user was disabled a moment ago, the token is still young",
+        "answer": {
+          "status": 200
+        }
+      },
+      {
+        "id": "P26",
+        "question": "The user was deleted a moment ago",
+        "answer": {
+          "status": 200
+        }
+      },
+      {
+        "id": "P27",
+        "question": "The administrator signed the user out everywhere",
+        "answer": {
+          "status": 200
+        }
+      }
+    ],
+    "Q. A database or project of another name": [
+      {
+        "id": "Q01",
+        "question": "Another name, signed in",
+        "answer": {
+          "status": 404,
+          "code": "NOT_FOUND",
+          "message": "The database kc-other does not exist for project <project> Please visit <link to the console> to add a Cloud Datastore or Cloud Firestore database."
+        }
+      },
+      {
+        "id": "Q02",
+        "question": "Another name, signed out, a change",
+        "answer": {
+          "status": 404,
+          "code": "NOT_FOUND",
+          "message": "The database kc-other does not exist for project <project> Please visit <link to the console> to add a Cloud Datastore or Cloud Firestore database."
+        }
+      },
+      {
+        "id": "Q03",
+        "question": "After that: reading it signed out",
+        "answer": {
+          "status": 404,
+          "code": "NOT_FOUND",
+          "message": "The database kc-other does not exist for project <project> Please visit <link to the console> to add a Cloud Datastore or Cloud Firestore database."
+        }
+      },
+      {
+        "id": "Q04",
+        "question": "Another name, as the service account",
+        "answer": {
+          "status": 404,
+          "code": "NOT_FOUND",
+          "message": "The database kc-other does not exist for project <project> Please visit <link to the console> to add a Cloud Datastore or Cloud Firestore database."
+        }
+      },
+      {
+        "id": "Q05",
+        "question": "\"default\" without the brackets",
+        "answer": {
+          "status": 404,
+          "code": "NOT_FOUND",
+          "message": "The database default does not exist for project <project> Please visit <link to the console> to add a Cloud Datastore or Cloud Firestore database."
+        }
+      },
+      {
+        "id": "Q06",
+        "question": "Channel: another database",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "events": [
+              "error NOT_FOUND: The database kc-other does not exist for project <project> Please visit <link to the console> to add a Cloud Datastore or Cloud Firestore database.",
+              "channel closed"
+            ]
+          }
+        }
+      },
+      {
+        "id": "Q07",
+        "question": "Another project, with a token of this one",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Permission denied on the service."
+        }
+      },
+      {
+        "id": "Q08",
+        "question": "Channel: the address names this database, the message another project",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "events": ["REMOVE 2 because 3 Cannot add a target for a different database."]
+          }
+        }
+      }
+    ],
+    "R. Queries without their index": [
+      {
+        "id": "R01",
+        "question": "\"by == me\", newest first",
+        "answer": {
+          "status": 400,
+          "code": "FAILED_PRECONDITION",
+          "message": "The query requires an index. You can create it here: <link to the console>"
+        }
+      },
+      {
+        "id": "R02",
+        "question": "The same as the service account",
+        "answer": {
+          "status": 400,
+          "code": "FAILED_PRECONDITION",
+          "message": "The query requires an index. You can create it here: <link to the console>"
+        }
+      },
+      {
+        "id": "R03",
+        "question": "The same where the rule refuses too",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Missing or insufficient permissions."
+        }
+      },
+      {
+        "id": "R04",
+        "question": "Two filters with \"==\"",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "got": ["kc_signed/r1"]
+          }
+        }
+      },
+      {
+        "id": "R05",
+        "question": "One field, newest first",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "got": ["kc_signed/r2", "kc_signed/r1"]
+          }
+        }
+      },
+      {
+        "id": "R06",
+        "question": "\"read == false\" with \"sender != me\"",
+        "answer": {
+          "status": 400,
+          "code": "FAILED_PRECONDITION",
+          "message": "The query requires an index. You can create it here: <link to the console>"
+        }
+      },
+      {
+        "id": "R07",
+        "question": "\"tags contains x\", newest first",
+        "answer": {
+          "status": 400,
+          "code": "FAILED_PRECONDITION",
+          "message": "The query requires an index. You can create it here: <link to the console>"
+        }
+      },
+      {
+        "id": "R08",
+        "question": "\"tags contains x\" with \"by == me\"",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "got": ["kc_signed/r1"]
+          }
+        }
+      },
+      {
+        "id": "R09",
+        "question": "Collection group with a filter, as the service account",
+        "answer": {
+          "status": 400,
+          "code": "FAILED_PRECONDITION",
+          "message": "The query requires a COLLECTION_GROUP_ASC index for collection kc_items and field id. You can create it here: <link to the console>"
+        }
+      }
+    ],
+    "S. Broken and unusual requests": [
+      {
+        "id": "S01",
+        "question": "A message that is not JSON",
+        "answer": {
+          "status": 400,
+          "code": "INVALID_ARGUMENT",
+          "message": "Invalid JSON payload received. Unexpected end of string. Expected a value. ^"
+        }
+      },
+      {
+        "id": "S02",
+        "question": "A field that does not exist in the call",
+        "answer": {
+          "status": 400,
+          "code": "INVALID_ARGUMENT",
+          "message": "Invalid JSON payload received. Unknown name \"kovo\": Cannot find field."
+        }
+      },
+      {
+        "id": "S03",
+        "question": "A value of the wrong kind",
+        "answer": {
+          "status": 400,
+          "code": "INVALID_ARGUMENT",
+          "message": "Invalid value at 'document.fields[0].value.integer_value' (TYPE_INT64), \"x\""
+        }
+      },
+      {
+        "id": "S04",
+        "question": "An unknown word in the address",
+        "answer": {
+          "status": 400,
+          "code": "INVALID_ARGUMENT",
+          "message": "Invalid JSON payload received. Unknown name \"kovo\": Cannot bind query parameter. Field 'kovo' could not be found in request message."
+        }
+      },
+      {
+        "id": "S05",
+        "question": "A call that does not exist (documents:kovo)",
+        "answer": {
+          "status": 404,
+          "text": "(no JSON)"
+        }
+      },
+      {
+        "id": "S06",
+        "question": "A query for the names of a collection \"__kovo__\"",
+        "answer": {
+          "status": 400,
+          "code": "INVALID_ARGUMENT",
+          "message": "Collection id \"__kovo__\" is invalid because it is reserved."
+        }
+      },
+      {
+        "id": "S07",
+        "question": "\"in\" with 30 values",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "got": []
+          }
+        }
+      },
+      {
+        "id": "S08",
+        "question": "\"in\" with 31 values",
+        "answer": {
+          "status": 400,
+          "code": "INVALID_ARGUMENT",
+          "message": "'IN' supports up to 30 comparison values."
+        }
+      },
+      {
+        "id": "S09",
+        "question": "\"in\" with an empty list",
+        "answer": {
+          "status": 400,
+          "code": "INVALID_ARGUMENT",
+          "message": "'IN' requires an non-empty ArrayValue."
+        }
+      },
+      {
+        "id": "S10",
+        "question": "A document of just over 1 MiB",
+        "answer": {
+          "status": 400,
+          "code": "INVALID_ARGUMENT",
+          "message": "The value of property \"text\" is longer than 1048487 bytes."
+        }
+      },
+      {
+        "id": "S11",
+        "question": "A page at another address asks first (CORS), then reads",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "asked": {
+              "status": 200,
+              "allow-origin": "https://kovo-check.example",
+              "allow-credentials": "true",
+              "allow-headers": "authorization,google-cloud-resource-prefix,x-goog-api-client,x-goog-api-key"
+            },
+            "read": {
+              "allow-origin": "https://kovo-check.example",
+              "allow-credentials": "true",
+              "allow-headers": null
+            }
+          }
+        }
+      },
+      {
+        "id": "S12",
+        "question": "A refusal seen by a page at another address",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Missing or insufficient permissions.",
+          "facts": {
+            "origin": "https://kovo-check.example"
+          }
+        }
+      },
+      {
+        "id": "S13",
+        "question": "A change to two inner fields, one name with a dot in it",
+        "answer": {
+          "status": 200,
+          "fields": {
+            "writeResults": [
+              {
+                "updateTime": "time"
+              }
+            ],
+            "commitTime": "time"
+          },
+          "facts": {
+            "now": {
+              "a": 1,
+              "x.y": 2
+            }
+          }
+        }
+      }
+    ],
+    "T. The rules file itself": [
+      {
+        "id": "T01",
+        "question": "A rules file with a slip (an \"if\" is missing)",
+        "notAsked": "A lab refuses such a file at its boot. The real service answers 400 INVALID_ARGUMENT: \"The Ruleset provided does not compile. Please compile and test the Ruleset before attempting to create it.\""
+      },
+      {
+        "id": "T02",
+        "question": "After that: are the old rules still in force?",
+        "notAsked": "The rules of a lab never change while it runs. In the real service the old ones stay in force."
+      },
+      {
+        "id": "T03",
+        "question": "New rules that no longer allow it, while a page is listening",
+        "notAsked": "The rules of a lab never change while it runs. The real service tells the page \"REMOVE 2 because 7 Missing or insufficient permissions.\" after 1.5 to 2 minutes."
+      },
+      {
+        "id": "T04",
+        "question": "A place no rule speaks of: one document, signed in",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Missing or insufficient permissions."
+        }
+      },
+      {
+        "id": "T05",
+        "question": "The same, a list",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Missing or insufficient permissions."
+        }
+      },
+      {
+        "id": "T06",
+        "question": "The same, a change",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Missing or insufficient permissions."
+        }
+      },
+      {
+        "id": "T07",
+        "question": "No rules at all: signed in and signed out",
+        "notAsked": "Not recorded: the test project could not have got its rules back."
+      }
+    ],
+    "V. What a message says beside its address, and a token for Firestore alone": [
+      {
+        "id": "V01",
+        "question": "An access token for the scope \"datastore\" alone",
+        "answer": {
+          "status": 200,
+          "fields": {
+            "access_token": "string",
+            "expires_in": "number",
+            "token_type": "string"
+          }
+        }
+      },
+      {
+        "id": "V02",
+        "question": "With it: a document no rule allows",
+        "answer": {
+          "status": 200,
+          "fields": {
+            "name": "string",
+            "fields": {
+              "a": {
+                "integerValue": "string of digits"
+              }
+            },
+            "createTime": "time",
+            "updateTime": "time"
+          }
+        }
+      },
+      {
+        "id": "V03",
+        "question": "With it: a change no rule allows",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "now": {
+              "a": 2
+            }
+          }
+        }
+      },
+      {
+        "id": "V04",
+        "question": "With it: accounts:lookup",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Request had insufficient authentication scopes."
+        }
+      },
+      {
+        "id": "V05",
+        "question": "With it: accounts:update",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Request had insufficient authentication scopes."
+        }
+      },
+      {
+        "id": "V06",
+        "question": "A token for the scope \"identitytoolkit\" alone, at Firestore",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Request had insufficient authentication scopes."
+        }
+      },
+      {
+        "id": "V10",
+        "question": "patch: the message names the document of the address",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "now": {
+              "ada": "V10",
+              "ada2": "ada2",
+              "bob": "bob"
+            }
+          }
+        }
+      },
+      {
+        "id": "V11",
+        "question": "patch: the message names another document of the same user",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "now": {
+              "ada": "V11",
+              "ada2": "ada2",
+              "bob": "bob"
+            }
+          }
+        }
+      },
+      {
+        "id": "V12",
+        "question": "patch: the address is the user's own document, the message names Bob's",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "now": {
+              "ada": "V12",
+              "ada2": "ada2",
+              "bob": "bob"
+            }
+          }
+        }
+      },
+      {
+        "id": "V13",
+        "question": "patch: the address is Bob's document, the message names the user's own",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Missing or insufficient permissions.",
+          "facts": {
+            "now": {
+              "ada": "V11",
+              "ada2": "ada2",
+              "bob": "bob"
+            }
+          }
+        }
+      },
+      {
+        "id": "V14",
+        "question": "patch: the message names a document of another project",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "now": {
+              "ada": "V14",
+              "ada2": "ada2",
+              "bob": "bob"
+            }
+          }
+        }
+      },
+      {
+        "id": "V15",
+        "question": "patch: the message has a name that is none",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "now": {
+              "ada": "V15",
+              "ada2": "ada2",
+              "bob": "bob"
+            }
+          }
+        }
+      },
+      {
+        "id": "V16",
+        "question": "createDocument: the message names another document",
+        "answer": {
+          "status": 400,
+          "code": "INVALID_ARGUMENT",
+          "message": "document.name must not be set",
+          "facts": {
+            "asked": false,
+            "named": false
+          }
+        }
+      },
+      {
+        "id": "V17",
+        "question": "createDocument: the message names a document the rules refuse",
+        "answer": {
+          "status": 400,
+          "code": "INVALID_ARGUMENT",
+          "message": "document.name must not be set",
+          "facts": {
+            "asked": false,
+            "named": false
+          }
+        }
+      },
+      {
+        "id": "V18",
+        "question": "createDocument: the message names a document of another project",
+        "answer": {
+          "status": 400,
+          "code": "INVALID_ARGUMENT",
+          "message": "document.name must not be set",
+          "facts": {
+            "asked": false,
+            "named": false
+          }
+        }
+      },
+      {
+        "id": "V20",
+        "question": "A collection id with slashes: Bob's list, asked by Ada",
+        "answer": {
+          "status": 400,
+          "code": "INVALID_ARGUMENT",
+          "message": "Collection id \"kc_users/<bob>/saved\" is invalid because it contains \"/\"."
+        }
+      },
+      {
+        "id": "V21",
+        "question": "The same for her own list",
+        "answer": {
+          "status": 400,
+          "code": "INVALID_ARGUMENT",
+          "message": "Collection id \"kc_users/<ada>/saved\" is invalid because it contains \"/\"."
+        }
+      },
+      {
+        "id": "V22",
+        "question": "The same as the service account",
+        "answer": {
+          "status": 400,
+          "code": "INVALID_ARGUMENT",
+          "message": "Collection id \"kc_users/<bob>/saved\" is invalid because it contains \"/\"."
+        }
+      },
+      {
+        "id": "V23",
+        "question": "The same for every collection of that name",
+        "answer": {
+          "status": 400,
+          "code": "INVALID_ARGUMENT",
+          "message": "Collection id \"kc_users/<bob>/saved\" is invalid because it contains \"/\"."
+        }
+      },
+      {
+        "id": "V30",
+        "question": "Document id == a reference to another project, the rule refuses",
+        "answer": {
+          "status": 400,
+          "code": "INVALID_ARGUMENT",
+          "message": "The request was for database 'projects/<project>/databases/(default)' but was attempting to access database 'projects/kovo-check-no-such-project/databases/(default)'"
+        }
+      },
+      {
+        "id": "V31",
+        "question": "The same where the rule allows",
+        "answer": {
+          "status": 400,
+          "code": "INVALID_ARGUMENT",
+          "message": "The request was for database 'projects/<project>/databases/(default)' but was attempting to access database 'projects/kovo-check-no-such-project/databases/(default)'"
+        }
+      },
+      {
+        "id": "V32",
+        "question": "Document id == a reference to another database, the rule refuses",
+        "answer": {
+          "status": 400,
+          "code": "INVALID_ARGUMENT",
+          "message": "The request was for database 'projects/<project>/databases/(default)' but was attempting to access database 'projects/<project>/databases/kc-other'"
+        }
+      },
+      {
+        "id": "V33",
+        "question": "The same where the rule allows",
+        "answer": {
+          "status": 400,
+          "code": "INVALID_ARGUMENT",
+          "message": "The request was for database 'projects/<project>/databases/(default)' but was attempting to access database 'projects/<project>/databases/kc-other'"
+        }
+      },
+      {
+        "id": "V34",
+        "question": "Starting at a reference to another project, the rule refuses",
+        "answer": {
+          "status": 400,
+          "code": "INVALID_ARGUMENT",
+          "message": "The cursor key is in a different database than the query"
+        }
+      },
+      {
+        "id": "V35",
+        "question": "The same where the rule allows",
+        "answer": {
+          "status": 400,
+          "code": "INVALID_ARGUMENT",
+          "message": "The cursor key is in a different database than the query"
+        }
+      },
+      {
+        "id": "V36",
+        "question": "A refused collection, document id == a document of one the rules allow",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "got": []
+          }
+        }
+      },
+      {
+        "id": "V37",
+        "question": "A refused collection, document id <= a document of one the rules allow",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Missing or insufficient permissions."
+        }
+      },
+      {
+        "id": "V38",
+        "question": "The same for every collection of that name",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Missing or insufficient permissions."
+        }
+      },
+      {
+        "id": "V39",
+        "question": "Document id in a list: the user's own document and one the rules refuse",
+        "answer": {
+          "status": 403,
+          "code": "PERMISSION_DENIED",
+          "message": "Missing or insufficient permissions."
+        }
+      },
+      {
+        "id": "V50",
+        "question": "A field that holds a reference to another project is stored",
+        "answer": {
+          "status": 200,
+          "fields": {
+            "writeResults": [
+              {
+                "updateTime": "time"
+              }
+            ],
+            "commitTime": "time"
+          },
+          "facts": {
+            "now": {
+              "link": "projects/kovo-check-no-such-project/databases/(default)/documents/kc_notes/v-bob"
+            }
+          }
+        }
+      },
+      {
+        "id": "V51",
+        "question": "A field that holds a reference to another database is stored",
+        "answer": {
+          "status": 200,
+          "fields": {
+            "writeResults": [
+              {
+                "updateTime": "time"
+              }
+            ],
+            "commitTime": "time"
+          },
+          "facts": {
+            "now": {
+              "link": "projects/<project>/databases/kc-other/documents/kc_notes/v-bob"
+            }
+          }
+        }
+      },
+      {
+        "id": "V40",
+        "question": "doubleValue 1e400, a number",
+        "answer": {
+          "status": 400,
+          "code": "INVALID_ARGUMENT",
+          "message": "Invalid JSON payload received. Number exceeds the range of double. {\"n\":{\"doubleValue\":1e400}}} ^",
+          "facts": {
+            "comesBack": null
+          }
+        }
+      },
+      {
+        "id": "V41",
+        "question": "doubleValue \"1e400\", a text",
+        "answer": {
+          "status": 400,
+          "code": "INVALID_ARGUMENT",
+          "message": "Invalid value at 'document.fields[0].value.double_value' (TYPE_DOUBLE), \"1e400\"",
+          "facts": {
+            "comesBack": null
+          }
+        }
+      },
+      {
+        "id": "V42",
+        "question": "doubleValue \"Infinity\", a text",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "comesBack": "\"Infinity\""
+          }
+        }
+      },
+      {
+        "id": "V43",
+        "question": "doubleValue -0, a number",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "comesBack": "0"
+          }
+        }
+      },
+      {
+        "id": "V44",
+        "question": "doubleValue -0.0, a number",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "comesBack": "-0"
+          }
+        }
+      },
+      {
+        "id": "V45",
+        "question": "doubleValue \"-0\", a text",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "comesBack": "-0"
+          }
+        }
+      }
+    ],
+    "W. The token the server libraries sign themselves": [
+      {
+        "id": "W01",
+        "question": "With a scope and no address, as the libraries make it",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "answers": 1,
+            "grpcMessage": "",
+            "grpcStatus": 0
+          }
+        }
+      },
+      {
+        "id": "W02",
+        "question": "With the address of Firestore and no scope, as the libraries make it",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "answers": 1,
+            "grpcMessage": "",
+            "grpcStatus": 0
+          }
+        }
+      },
+      {
+        "id": "W03",
+        "question": "With a scope, run out an hour ago",
+        "answer": {
+          "status": 401,
+          "code": "UNAUTHENTICATED",
+          "message": "Request had invalid authentication credentials. Expected OAuth 2 access token, login cookie or other valid authentication credential. See https://developers.google.com/identity/sign-in/web/devconsole-project.",
+          "facts": {
+            "answers": 0,
+            "grpcMessage": "Request had invalid authentication credentials. Expected OAuth 2 access token, login cookie or other valid authentication credential. See https://developers.google.com/identity/sign-in/web/devconsole-project.",
+            "grpcStatus": 16
+          }
+        }
+      },
+      {
+        "id": "W04",
+        "question": "With an address, run out an hour ago",
+        "answer": {
+          "status": 401,
+          "code": "UNAUTHENTICATED",
+          "message": "Request had invalid authentication credentials. Expected OAuth 2 access token, login cookie or other valid authentication credential. See https://developers.google.com/identity/sign-in/web/devconsole-project.",
+          "facts": {
+            "answers": 0,
+            "grpcMessage": "Request had invalid authentication credentials. Expected OAuth 2 access token, login cookie or other valid authentication credential. See https://developers.google.com/identity/sign-in/web/devconsole-project.",
+            "grpcStatus": 16
+          }
+        }
+      },
+      {
+        "id": "W05",
+        "question": "With a scope, for two hours",
+        "answer": {
+          "status": 401,
+          "code": "UNAUTHENTICATED",
+          "message": "Request had invalid authentication credentials. Expected OAuth 2 access token, login cookie or other valid authentication credential. See https://developers.google.com/identity/sign-in/web/devconsole-project.",
+          "facts": {
+            "answers": 0,
+            "grpcMessage": "Request had invalid authentication credentials. Expected OAuth 2 access token, login cookie or other valid authentication credential. See https://developers.google.com/identity/sign-in/web/devconsole-project.",
+            "grpcStatus": 16
+          }
+        }
+      },
+      {
+        "id": "W06",
+        "question": "With an address, for two hours",
+        "answer": {
+          "status": 401,
+          "code": "UNAUTHENTICATED",
+          "message": "Request had invalid authentication credentials. Expected OAuth 2 access token, login cookie or other valid authentication credential. See https://developers.google.com/identity/sign-in/web/devconsole-project.",
+          "facts": {
+            "answers": 0,
+            "grpcMessage": "Request had invalid authentication credentials. Expected OAuth 2 access token, login cookie or other valid authentication credential. See https://developers.google.com/identity/sign-in/web/devconsole-project.",
+            "grpcStatus": 16
+          }
+        }
+      },
+      {
+        "id": "W07",
+        "question": "With another service's address",
+        "answer": {
+          "status": 401,
+          "code": "UNAUTHENTICATED",
+          "message": "Request had invalid authentication credentials. Expected OAuth 2 access token, login cookie or other valid authentication credential. See https://developers.google.com/identity/sign-in/web/devconsole-project.",
+          "facts": {
+            "answers": 0,
+            "grpcMessage": "Request had invalid authentication credentials. Expected OAuth 2 access token, login cookie or other valid authentication credential. See https://developers.google.com/identity/sign-in/web/devconsole-project.",
+            "grpcStatus": 16
+          }
+        }
+      },
+      {
+        "id": "W08",
+        "question": "With a scope, signed with another key",
+        "answer": {
+          "status": 401,
+          "code": "UNAUTHENTICATED",
+          "message": "Request had invalid authentication credentials. Expected OAuth 2 access token, login cookie or other valid authentication credential. See https://developers.google.com/identity/sign-in/web/devconsole-project.",
+          "facts": {
+            "answers": 0,
+            "grpcMessage": "Request had invalid authentication credentials. Expected OAuth 2 access token, login cookie or other valid authentication credential. See https://developers.google.com/identity/sign-in/web/devconsole-project.",
+            "grpcStatus": 16
+          }
+        }
+      },
+      {
+        "id": "W09",
+        "question": "With an address, signed with another key",
+        "answer": {
+          "status": 401,
+          "code": "UNAUTHENTICATED",
+          "message": "Request had invalid authentication credentials. Expected OAuth 2 access token, login cookie or other valid authentication credential. See https://developers.google.com/identity/sign-in/web/devconsole-project.",
+          "facts": {
+            "answers": 0,
+            "grpcMessage": "Request had invalid authentication credentials. Expected OAuth 2 access token, login cookie or other valid authentication credential. See https://developers.google.com/identity/sign-in/web/devconsole-project.",
+            "grpcStatus": 16
+          }
+        }
+      },
+      {
+        "id": "W10",
+        "question": "Without a scope and without an address",
+        "answer": {
+          "status": 401,
+          "code": "UNAUTHENTICATED",
+          "message": "Request had invalid authentication credentials. Expected OAuth 2 access token, login cookie or other valid authentication credential. See https://developers.google.com/identity/sign-in/web/devconsole-project.",
+          "facts": {
+            "answers": 0,
+            "grpcMessage": "Request had invalid authentication credentials. Expected OAuth 2 access token, login cookie or other valid authentication credential. See https://developers.google.com/identity/sign-in/web/devconsole-project.",
+            "grpcStatus": 16
+          }
+        }
+      }
+    ],
+    "U. A genuine token that runs out": [
+      {
+        "id": "U01",
+        "question": "REST: 30 seconds before the end",
+        "answer": {
+          "status": 200
+        }
+      },
+      {
+        "id": "U02",
+        "question": "REST: 5 seconds after the end",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "own": 200,
+            "open": 200
+          }
+        }
+      },
+      {
+        "id": "U03",
+        "question": "REST: 4 minutes after the end",
+        "answer": {
+          "status": 401,
+          "code": "UNAUTHENTICATED",
+          "message": "Missing or invalid authentication.",
+          "facts": {
+            "own": 401,
+            "open": 401
+          }
+        }
+      },
+      {
+        "id": "U04",
+        "question": "REST: almost 7 minutes after the end",
+        "answer": {
+          "status": 401,
+          "code": "UNAUTHENTICATED",
+          "message": "Missing or invalid authentication.",
+          "facts": {
+            "own": 401,
+            "open": 401
+          }
+        }
+      },
+      {
+        "id": "U05",
+        "question": "A page that keeps listening over the end of its token",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "early": true,
+            "heard": ["new data came", "channel ended", "channel ended"],
+            "events": [
+              "error UNAUTHENTICATED: Missing or invalid authentication.",
+              "channel closed"
+            ]
+          }
+        }
+      },
+      {
+        "id": "U06",
+        "question": "Opening a channel with the run-out token",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "events": [
+              "ADD 2",
+              "error UNAUTHENTICATED: Missing or invalid authentication.",
+              "channel closed"
+            ]
+          }
+        }
+      }
+    ]
+  }
+}

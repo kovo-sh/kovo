@@ -2,6 +2,7 @@
 import { Link } from '@tanstack/react-router'
 import { useEffect, useLayoutEffect, useRef } from 'react'
 import type { MouseEvent, ReactNode } from 'react'
+import { ColumnHeaderRow, ColumnName, useResizableColumns } from './resizable-columns.tsx'
 import { Notice } from './run-timeline/page-frame.tsx'
 import {
   fmtDate,
@@ -30,16 +31,20 @@ import { noteScroll, noteSeen, scrollTopFor, useRunsList } from './use-runs-list
 
 const CELL = 'border-b border-line px-2.5 py-1.5 align-top'
 /** A short value that stays on one line. */
-const SHORT_CELL = `${CELL} whitespace-nowrap shrink-0`
+const ONE_LINE_CELL = `${CELL} whitespace-nowrap shrink-0`
+/** The same in a column that the reader can make narrower than the value. */
+const SHORT_CELL = `${ONE_LINE_CELL} in-data-resized:overflow-hidden in-data-resized:text-ellipsis`
+/** Every column but the last, From, which gets the rest of the width once the reader has set the others. */
 const COLUMNS = [
-  ['Started', SHORT_CELL],
-  ['Benchmark', CELL],
-  ['App', CELL],
-  ['Version', SHORT_CELL],
-  ['Result', CELL],
-  ['Cost', `${SHORT_CELL} text-right`],
-  ['From', SHORT_CELL],
+  { id: 'started', name: 'Started' },
+  { id: 'benchmark', name: 'Benchmark' },
+  { id: 'app', name: 'App' },
+  { id: 'version', name: 'Version' },
+  { id: 'result', name: 'Result' },
+  { id: 'cost', name: 'Cost' },
 ] as const
+const COLUMN_IDS = COLUMNS.map(({ id }) => id)
+const WIDTHS_KEY = 'kovo-run-viewer.runs-column-widths'
 const FIELD = 'h-[26px] rounded-control border border-line-2 bg-raise px-2 text-[12.5px] text-fg'
 
 interface RunsPageProps {
@@ -308,16 +313,41 @@ export function PageBar({ list, onPage }: { list: RunsList; onPage: (page: numbe
 }
 
 export function RunsTable({ runs }: { runs: readonly RunRow[] }) {
+  const resizable = useResizableColumns(WIDTHS_KEY, COLUMN_IDS)
   return (
-    <table className="w-full min-w-[880px] border-separate border-spacing-0 text-left text-[12.5px]">
+    <table
+      ref={element => void (resizable.table.current = element)}
+      className={cn(
+        'w-full min-w-[880px] border-separate border-spacing-0 text-left text-[12.5px]',
+        'data-resized:min-w-[calc(var(--columns-width)+100px)] data-resized:table-fixed',
+      )}
+    >
+      <colgroup>
+        {COLUMN_IDS.map(id => (
+          <col key={id} style={{ width: `var(--column-${id})` }} />
+        ))}
+        <col />
+      </colgroup>
       <thead className="sticky top-0 bg-panel text-fg-subtle">
-        <tr>
-          {COLUMNS.map(([name, cell]) => (
-            <th key={name} scope="col" className={cn(cell, 'font-medium first:pl-[18px]')}>
-              {name}
+        <ColumnHeaderRow columns={resizable} row={<tr />}>
+          {COLUMNS.map(({ id, name }) => (
+            <th
+              key={id}
+              scope="col"
+              aria-label={name}
+              className={cn(
+                ONE_LINE_CELL,
+                'relative font-medium first:pl-[18px]',
+                id === 'cost' && 'text-right',
+              )}
+            >
+              <ColumnName columns={resizable} id={id} name={name} />
             </th>
           ))}
-        </tr>
+          <th scope="col" className={cn(ONE_LINE_CELL, 'font-medium')}>
+            From
+          </th>
+        </ColumnHeaderRow>
       </thead>
       <tbody>
         {runs.map(run => (
@@ -379,7 +409,7 @@ function Row({ run }: { run: RunRow }) {
   const openId = state.kind === 'open' ? runId : null
   return (
     <tr {...(openId === null ? { className: 'text-fg-subtle' } : OPENABLE_ROW)}>
-      <td className={cn(SHORT_CELL, 'pl-[18px] tabular-nums')}>
+      <td data-column="started" className={cn(SHORT_CELL, 'pl-[18px] tabular-nums')}>
         {openId !== null ? (
           <Link
             to="/runs/$runId"
@@ -393,23 +423,28 @@ function Row({ run }: { run: RunRow }) {
           <span title={runId ?? folder}>{started}</span>
         )}
       </td>
-      <td className={CELL}>
-        <div className="max-w-[220px] truncate" title={run.benchmark ?? undefined}>
+      <td data-column="benchmark" className={CELL}>
+        <div
+          className="max-w-[220px] truncate in-data-resized:max-w-none"
+          title={run.benchmark ?? undefined}
+        >
           {run.benchmark ?? <Missing />}
         </div>
       </td>
-      <td className={CELL}>
+      <td data-column="app" className={CELL}>
         <AppName app={run.app} />
       </td>
-      <td className={cn(SHORT_CELL, 'font-mono text-[12px]')}>{run.kovoVersion ?? <Missing />}</td>
-      <td className={cn(CELL, '[overflow-wrap:anywhere]')}>
+      <td data-column="version" className={cn(SHORT_CELL, 'font-mono text-[12px]')}>
+        {run.kovoVersion ?? <Missing />}
+      </td>
+      <td data-column="result" className={cn(CELL, '[overflow-wrap:anywhere]')}>
         <Result run={run} />
         <PlantedFlaw found={run.plantedFlawFound ?? null} />
       </td>
-      <td className={cn(SHORT_CELL, 'text-right tabular-nums')}>
+      <td data-column="cost" className={cn(SHORT_CELL, 'text-right tabular-nums')}>
         {run.costUsd === null ? <Missing /> : fmtUsd(run.costUsd)}
       </td>
-      <td className={SHORT_CELL}>{run.from ?? <Missing />}</td>
+      <td className={ONE_LINE_CELL}>{run.from ?? <Missing />}</td>
     </tr>
   )
 }
@@ -418,7 +453,10 @@ export function AppName({ app }: { app: string | null }) {
   const { name, variant } = splitCaseVariant(app)
   if (name === null) return <Missing />
   return (
-    <div className="flex max-w-[280px] items-center gap-1" title={app ?? undefined}>
+    <div
+      className="flex max-w-[280px] items-center gap-1 in-data-resized:max-w-none"
+      title={app ?? undefined}
+    >
       <span className="min-w-0 truncate">
         {name}
         {variant !== null && ' '}

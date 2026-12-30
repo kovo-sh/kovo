@@ -24,7 +24,7 @@ import { LabRunner } from '../src/server/lab-runner.ts'
 import { LabForkMountCache } from '../src/server/runtime/lab/lab-fork-mount-cache.ts'
 import type { DbConnection } from '../src/server/runtime/lab/db-plant.ts'
 import { dsnAliasAnchors, readDsn } from '../src/server/runtime/lab/lab-db-anchor-peers.ts'
-import { discoverSqliteFiles, parseRamMounts } from '../src/server/runtime/lab/lab-db-discovery.ts'
+import { findSqlite, parseRamMounts } from '../src/server/runtime/lab/lab-db-discovery.ts'
 import type { AttachMount } from '../src/server/runtime/lab/lab-attach-fork-launch.ts'
 import {
   admitIsolatedFork,
@@ -65,7 +65,9 @@ import {
   hostBootedForks,
   FRESH_STATE,
 } from './helpers/fork-db-ports.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
+import type { SqliteFileQuery } from '../src/server/runtime/lab/lab-sqlite-archive.ts'
+import { searchedRoots, sqliteFiles } from './helpers/sqlite-archives.ts'
 import { inspectedMeta } from './helpers/inspected-meta.ts'
 import { bareRefusal } from './helpers/bare-refusal.ts'
 import { hostForkIo } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
@@ -168,7 +170,7 @@ function surveyed(t: TestContext, topology: ShimTopology, opts: Surveyed = {}) {
   })
   const io = hostForkIo({
     docker: dockerOf(t, shim),
-    exec: { run: shim.run, readSession: HERMETIC_READS },
+    exec: { run: shim.run, listSqliteFiles: noSqliteSearch, readSession: HERMETIC_READS },
     supervisor: supervisorOf(t, shim),
   })
   const template = { present: true, origin: ORIGIN }
@@ -181,7 +183,7 @@ function surveyed(t: TestContext, topology: ShimTopology, opts: Surveyed = {}) {
       await opts.start?.(meter.docker(async () => ''))
       return { kind: 'ready' }
     },
-    exec: { run },
+    exec: { listSqliteFiles: noSqliteSearch, run },
     survey: (_runId, _started, exec, signal) =>
       findForkIsolation({ live: { ...io.live, exec } }, admission(signal)),
     originOf: () => template.origin,
@@ -305,7 +307,11 @@ describe('S_0 forkability of a compose stack', { concurrency: true }, () => {
     const held = new Set<string>()
     const outcomes = ['unsettled', 'failed', 'ready'] as const
     let starts = 0
-    const exec = { run: () => assert.fail('no engine command'), readSession: HERMETIC_READS }
+    const exec = {
+      run: () => assert.fail('no engine command'),
+      listSqliteFiles: noSqliteSearch,
+      readSession: HERMETIC_READS,
+    }
     const state = new LabForkPool<StartedUniverse, ForkTemplateKey, LaunchedForkUniverse>({
       ...{ s0: new S0Ledger(), originOf: () => ORIGIN, label: 'lab fork', now: () => 0, exec },
       start: async runId => {
@@ -369,7 +375,7 @@ describe('S_0 forkability of a compose stack', { concurrency: true }, () => {
     let forks = 0
     const state = new LabForkPool<StartedUniverse, ForkTemplateKey, LaunchedForkUniverse>({
       ...{ s0: new S0Ledger(), label: 'lab fork', now: () => 0 },
-      exec: { run: () => assert.fail('no engine command') },
+      exec: { listSqliteFiles: noSqliteSearch, run: () => assert.fail('no engine command') },
       originOf: () => template.origin,
       start: async () => {
         log.push('start')
@@ -730,7 +736,7 @@ describe('S_0 forkability through the coordinators', { concurrency: true }, () =
       watchForkSensors: async () => async () => undefined,
       s0: new S0Ledger(),
       docker: dockerOf(t, shim),
-      exec: { run: shim.run, readSession: HERMETIC_READS },
+      exec: { run: shim.run, listSqliteFiles: noSqliteSearch, readSession: HERMETIC_READS },
       discover: () => assert.fail('no discovery without a template'),
       supervisor: supervisorOf(t, shim),
       templateFor: () => void (asked += 1),
@@ -761,7 +767,7 @@ describe('S_0 forkability through the coordinators', { concurrency: true }, () =
       watchForkSensors: async () => async () => undefined,
       s0: new S0Ledger(),
       docker: dockerOf(t, shim),
-      exec: { run: shim.run, readSession: HERMETIC_READS },
+      exec: { run: shim.run, listSqliteFiles: noSqliteSearch, readSession: HERMETIC_READS },
       discover: async () => {
         if (conns === null) return assert.fail('no discovery without a primary')
         return { kind: 'discovered', conns }
@@ -989,7 +995,7 @@ describe('S_0 forkability through the coordinators', { concurrency: true }, () =
       watchForkSensors: async () => async () => undefined,
       s0: new S0Ledger(),
       docker: dockerOf(t, shim),
-      exec: { run: shim.run, readSession: HERMETIC_READS },
+      exec: { run: shim.run, listSqliteFiles: noSqliteSearch, readSession: HERMETIC_READS },
       discover: async () => discover(++discoveries, shim),
       supervisor: supervisorOf(t, shim),
       templateFor: () => ({
@@ -1068,7 +1074,11 @@ describe('S_0 forkability through the coordinators', { concurrency: true }, () =
     mkdirSync(repoDir)
     writeFileSync(join(repoDir, 'server.js'), '')
     const engine = bootedLabEngine(t)
-    const runner = new LabRunner({ docker: engine.docker, stateDir: join(dir, 'state') })
+    const runner = new LabRunner({
+      docker: engine.docker,
+      listSqliteFiles: engine.listSqliteFiles,
+      stateDir: join(dir, 'state'),
+    })
     t.after(async () => {
       await runner.stopAll()
       await disposeRunScope(runId)
@@ -1131,6 +1141,7 @@ describe('S_0 forkability through the coordinators', { concurrency: true }, () =
       const env = [`DATABASE_URL=mysql://app:s3cret@cache/app?${query}`]
       const exec = {
         run: dockerShim(t, { ...full, containers: [{ ...web, env }, cache] }).run,
+        listSqliteFiles: noSqliteSearch,
         readSession: HERMETIC_READS,
       }
       const meta = await inspectedMeta(exec, web.id, t.signal)
@@ -1152,6 +1163,7 @@ describe('S_0 forkability through the coordinators', { concurrency: true }, () =
       const env = [`DB_DSN=${value}`]
       const exec = {
         run: dockerShim(t, { ...full, containers: [{ ...web, env }, cache] }).run,
+        listSqliteFiles: noSqliteSearch,
         readSession: HERMETIC_READS,
       }
       const meta = await inspectedMeta(exec, web.id, t.signal)
@@ -1234,28 +1246,34 @@ describe('S_0 forkability through the coordinators', { concurrency: true }, () =
     const web = bootedContainer('web', { tmpfs: { '/tmp': 'rw,size=64m', '/run/app/': '' } })
     const shim = dockerShim(t, bootedTopology(web))
     const meta = await inspectedMeta(
-      { run: shim.run, readSession: HERMETIC_READS },
+      { run: shim.run, listSqliteFiles: noSqliteSearch, readSession: HERMETIC_READS },
       web.id,
       t.signal,
     )
-    const roots: string[][] = []
+    const roots: (readonly string[] | null)[] = []
     const exec = {
-      run: async (argv: readonly string[]) => {
-        roots.push(argv.slice(3, argv.indexOf('-xdev')))
-        return '/tmp/app.db\n'
+      run: async () => assert.fail(),
+      listSqliteFiles: (query: SqliteFileQuery, on: AbortSignal) => {
+        roots.push(searchedRoots(query.argv))
+        return sqliteFiles(['/tmp/app.db'])(query, on)
       },
       readSession: HERMETIC_READS,
     }
-    const found = { kind: 'files', files: ['/tmp/app.db'], unsearchable: [] }
-    assert.deepEqual(await discoverSqliteFiles(meta, exec, t.signal), found)
+    const found = { files: ['/tmp/app.db'], unread: [], awaited: [], notes: [] }
+    assert.deepEqual(await findSqlite(meta, exec, t.signal), found)
     const { tmpfs } = meta.ram
-    await discoverSqliteFiles({ ...meta, ram: { tmpfs, shm: 'absent' } }, exec, t.signal)
+    await findSqlite({ ...meta, ram: { tmpfs, shm: 'absent' } }, exec, t.signal)
     assert.deepEqual(roots, [
       ['/app', '/dev/shm', '/run/app', '/tmp'],
       ['/app', '/run/app', '/tmp'],
     ])
-    assert.equal(parseRamMounts(null, 'none').shm, 'absent')
-    assert.throws(() => parseRamMounts(['/tmp'], 'private'), /Tmpfs is not an object/)
+    assert.equal(parseRamMounts(null, 'none', null).shm, 'absent')
+    const mounted = [
+      { Type: 'tmpfs', Destination: '/mem', RW: true },
+      { Type: 'volume', Destination: '/data', RW: true },
+    ]
+    assert.deepEqual(parseRamMounts({ '/tmp': '' }, 'private', mounted).tmpfs, ['/tmp', '/mem'])
+    assert.throws(() => parseRamMounts(['/tmp'], 'private', null), /Tmpfs is not an object/)
   })
 
   test('LabRunner: a re-launch of the run on the same port never answers from the earlier boot', async t => {
@@ -1333,9 +1351,8 @@ describe('S_0 forkability through the coordinators', { concurrency: true }, () =
     t.after(() => rmSync(stateDir, { recursive: true, force: true }))
     const engine = dockerOf(t, shim)
     // The shim runs nothing inside a container: this one holds a SQLite file in memory, of which no fork gets a true copy.
-    const docker: DockerRunner = async (argv, signal) =>
-      argv[0] === 'exec' && argv.includes('find') ? '/app/ram/a.db\n' : engine(argv, signal)
-    const runner = new LabRunner({ docker, stateDir })
+    const listSqliteFiles = sqliteFiles(['/app/ram/a.db'])
+    const runner = new LabRunner({ docker: engine, listSqliteFiles, stateDir })
     t.after(() => disposeRunScope(runId))
     const attach = runner.forkPortFor(runId, { kind: 'attach_origin', origin })
     const first = await attach.forkability(t.signal)

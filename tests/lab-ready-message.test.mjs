@@ -1,5 +1,5 @@
 /**
- * The ready message of `kovo lab boot`: where the user opens the lab on this computer, and which addresses the app's pages
+ * The ready message of `kovo lab boot`, and what the closing message of `kovo setup` shares with it: where the user opens the lab on this computer, and which addresses the app's pages
  * may call that answer only inside the lab. Hermetic: a finished boot job in a temp home, no Docker and no network.
  */
 import assert from 'node:assert/strict'
@@ -8,11 +8,14 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
 import { pathToFileURL } from 'node:url'
+import { harness } from './helpers/cli-setup-harness.ts'
 
 const SRC = resolve(import.meta.dirname, '..', 'packages', 'cli', 'src')
 const load = file => import(pathToFileURL(join(SRC, file)).href)
 const { JOB_SCHEMA, publishJob } = await load('background-job.mjs')
+const { labClerkWiring } = await load('lab-clerk.mjs')
 const { LAB_MAIL_REPORT } = await load('lab-ext.mjs')
+const { firebaseReports } = await load('lab-firebase.mjs')
 const { signInReports } = await load('lab-idp.mjs')
 const { notCoveredReports } = await load('lab-repo-config.mjs')
 const { supabaseReports } = await load('lab-supabase.mjs')
@@ -147,4 +150,60 @@ test('each service the lab leaves out is named as untested, with why, and is no 
   assert.ok(message.includes(' WhatsApp is not in the lab (off), so untested.'), message)
   assert.ok(message.includes(' supabase is not in the lab (hosted), so untested.'), message)
   assert.ok(!message.includes(ONLY_IN_LAB), message)
+})
+
+test('the closing message of setup says what the lab does not cover in the words of the ready message, also in a later call', async t => {
+  const firebase = firebaseReports(
+    {
+      ...{ kind: 'on', projectId: 'demo-app', authDomain: 'demo-app.firebaseapp.com' },
+      firestore: { kind: 'off' },
+    },
+    [],
+  )
+  const clerkReport = {
+    vendor: 'clerk',
+    use: 'test',
+    decidedBy: 'user',
+    untested: ['webhooks'],
+    note: '',
+    routes: [],
+  }
+  const keys = {
+    kind: 'user_keys',
+    frontendHost: null,
+    publishableKey: null,
+    notes: ['the webhook handler is not tested'],
+  }
+  const clerk = labClerkWiring(keys, [clerkReport], []).vendors
+  const cases = [
+    { left: firebase, says: /Not in the lab, so untested: sign-in with Google through Firebase, / },
+    {
+      left: clerk,
+      says: / Clerk: using your Clerk development keys from \.kovo\/\.env\. the webhook handler is not tested\./,
+    },
+    { left: [], says: null },
+  ]
+  for (const { left, says } of cases) {
+    const vendors = [...NO_SIGN_IN, ...left]
+    // Setup has chosen no app there, so the commands in it name the folder.
+    const boot = (await readyMessage(t, vendors, [])).replace(/ --repo \S+/g, '')
+    const h = harness(t)
+    const { labBoot } = h.setup
+    h.setup.labBoot = async (...args) => ({
+      ...(await labBoot(...args)),
+      vendors: [LAB_MAIL_REPORT, ...vendors],
+    })
+    const first = await h.cli(['setup', '--json', '--skip-model-key', '--app-current'])
+    const later = await h.cli(['setup', '--json'])
+    for (const { data } of [first, later]) {
+      assert.equal(data.complete, true, data.message)
+      // The stand-ins that leave nothing out stay with the ready message of the boot.
+      assert.ok(!data.message.includes(LAB_MAIL_REPORT.note), data.message)
+      for (const { note } of left)
+        for (const message of [boot, data.message])
+          assert.equal(message.split(` ${note}.`).length, 2, message)
+      if (says === null) assert.doesNotMatch(data.message, /untested|not tested/)
+      else assert.match(data.message, says)
+    }
+  }
 })

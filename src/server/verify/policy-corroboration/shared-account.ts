@@ -4,7 +4,8 @@
  * response states: a workspace record names its owner to every member. Any doubt is "not one account":
  *   - a persona the host attested no identity for shares none;
  *   - one persona's identities must all be the other's too: a login of its own beside a shared value names somebody else;
- *   - a purely numeric value alone names nobody for certain (`5` is a user of one table and a workspace of another);
+ *   - a purely numeric value alone names nobody for certain: two issuers or subject tables both count from 1, and the vault
+ *     keeps a JWT `sub` without its issuer;
  *   - two personas of different known tenants are two principals, whatever login they share.
  */
 import { isNumericSegment } from '../../core/url/id-segment-shape.ts'

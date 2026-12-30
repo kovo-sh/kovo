@@ -45,6 +45,7 @@ import {
   routedBy,
 } from './helpers/vm-host-artifacts.ts'
 import { strangerOwned } from './helpers/owner-labels.ts'
+import { listDockerSqliteFiles } from '../src/server/lab-proxy.ts'
 
 const exec = promisify(execFile)
 
@@ -319,6 +320,7 @@ it(
     )
     const run: DbPlantExecutor = {
       run: (argv, signal) => engine([...argv], signal),
+      listSqliteFiles: listDockerSqliteFiles,
       readSession: { kind: 'startup_one_shot' },
     }
     const stateDir = join(dir, 'state')

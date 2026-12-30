@@ -54,9 +54,11 @@ import {
   PROXY_VARS,
   sortedUnique,
 } from './lab-egress-gate.mjs'
-import { LAB_EXT_ALIASES, LAB_EXT_SERVICE } from './lab-ext.mjs'
+import { HELPER_HEALTH_TIMING, LAB_EXT_ALIASES, LAB_EXT_SERVICE } from './lab-ext.mjs'
 import { LAB_EXT_VOLUME } from './lab-ext-state.mjs'
-import { FIREBASE_SERVICE, FIREBASE_VOLUME } from './lab-firebase-names.mjs'
+import {
+  FIREBASE_SERVICE, FIREBASE_VOLUME, FIRESTORE_EMULATOR_SERVICE, FIRESTORE_EMULATOR_VOLUME, FIRESTORE_SERVICE,
+} from './lab-firebase-names.mjs'
 import { standInVolumeNames } from './lab-stand-in-data.mjs'
 import { labDnsNames, labNetworkModeAllowed, locateLine } from './lab-compose-policy.mjs'
 import { closeToHost } from './lab-network.mjs'
@@ -216,16 +218,21 @@ export function egressViolations(model, text) {
       line: locateLine(text, ['services', name], [taken.dns]),
     })
   }
-  for (const [name, svc] of Object.entries(services(model))) {
-    if (!labDnsNames(name, svc ?? {}).some(n => n.dns.toLowerCase() === FIREBASE_SERVICE)) continue
-    out.push({
-      service: name,
-      path: `services.${name}`,
-      problem: `answers as ${FIREBASE_SERVICE}, a name Kovo gives the Firebase sign-in service it runs`,
-      fix: 'Remove the service and turn on `firebase` in .kovo/lab.json if the app signs in with Firebase, or rename it.',
-      line: locateLine(text, ['services', name], [FIREBASE_SERVICE]),
-    })
-  }
+  for (const [taken, what, fix] of [
+    [FIREBASE_SERVICE, 'the Firebase sign-in service it runs', '`firebase` in .kovo/lab.json if the app signs in with Firebase'],
+    [FIRESTORE_SERVICE, 'the Firestore it runs', '`firebase.firestore` in .kovo/lab.json if the app needs Firestore'],
+    [FIRESTORE_EMULATOR_SERVICE, 'the Firestore it runs', '`firebase.firestore` in .kovo/lab.json if the app needs Firestore'],
+  ])
+    for (const [name, svc] of Object.entries(services(model))) {
+      if (!labDnsNames(name, svc ?? {}).some(n => n.dns.toLowerCase() === taken)) continue
+      out.push({
+        service: name,
+        path: `services.${name}`,
+        problem: `answers as ${taken}, a name Kovo gives ${what}`,
+        fix: `Remove the service and turn on ${fix}, or rename it.`,
+        line: locateLine(text, ['services', name], [taken]),
+      })
+    }
   for (const [name, svc] of Object.entries(services(model))) {
     const taken = labDnsNames(name, svc ?? {}).find(n => SUPABASE_NAMES.test(n.dns))
     if (taken === undefined) continue
@@ -248,6 +255,7 @@ export function egressViolations(model, text) {
   for (const [key, what] of [
     [LAB_EXT_VOLUME, 'the records of its mail catcher and sign-in provider'],
     [FIREBASE_VOLUME, 'the accounts of its Firebase sign-in service'],
+    [FIRESTORE_EMULATOR_VOLUME, "Google's Firestore emulator"],
   ]) {
     if (!Object.hasOwn(model?.volumes ?? {}, key)) continue
     out.push({
@@ -310,8 +318,9 @@ const dnsOverride = servers => `${OVERRIDE}${servers}`
  *   (`planLabSubnets`) @param {TransparentPlan} transparent faked vendor hosts, the lab CA and the sidecars' leaves
  *   (`planTransparentMode`) @returns {string}
  *
- * `kovo-ext` and `kovo-firebase`, which Kovo added to `aliases` (`withLabExt`, `withLabFirebase`), join every lab network under their
- * names and get their certificates when they serve faked hosts; they have no proxy, no name server of Kovo's and no published port.
+ * `kovo-ext`, `kovo-firebase` and `kovo-firestore`, which Kovo added to `aliases` (`withLabExt`, `withLabFirebase`), join every lab
+ * network under their names and get their certificates when they serve faked hosts; they have no proxy, no name server of Kovo's and no
+ * published port. Google's emulator behind `kovo-firestore` joins none.
  * The lab's Supabase services (`withLabSupabase`) are in `model` too, so they get what every app service gets.
  */
 export function egressOverride(aliases, model, externalServices, nets, transparent) {
@@ -354,7 +363,8 @@ export function egressOverride(aliases, model, externalServices, nets, transpare
       ports.push({ target: listen, host_ip: LOOPBACK_BIND, protocol: 'tcp', ...published })
     }
   }
-  for (const [name, aliases] of /** @type {const} */ ([[LAB_EXT_SERVICE, LAB_EXT_ALIASES], [FIREBASE_SERVICE, []]])) {
+  const onNetworks = /** @type {const} */ ([[LAB_EXT_SERVICE, LAB_EXT_ALIASES], [FIREBASE_SERVICE, []], [FIRESTORE_SERVICE, []]])
+  for (const [name, aliases] of onNetworks) {
     const own = out[name]
     if (own === undefined) continue
     own.networks = Object.fromEntries(labNetworks.map(key => [key, { aliases: [...aliases] }]))
@@ -374,7 +384,7 @@ export function egressOverride(aliases, model, externalServices, nets, transpare
       [EGRESS_OUT_NETWORK]: {},
     },
     ports,
-    healthcheck: { test: ['CMD', 'node', '-e', GATE_HEALTH], interval: '1s', timeout: '2s', start_period: '60s' },
+    healthcheck: { test: ['CMD', 'node', '-e', GATE_HEALTH], ...HELPER_HEALTH_TIMING },
   }
   const ipam = net => ({ config: [{ subnet: net.subnet, ip_range: net.ipRange, gateway: net.gateway }] })
   const networks = {
@@ -409,7 +419,8 @@ export const readOverride = recorded =>
 
 /**
  * An override as an earlier boot recorded it ({@link egressOverride}), with what closes a lab to the computer today, and with an init
- * for the gate: an older Kovo ran it without one, and then each stop of the lab waited until Docker killed it.
+ * for the gate: an older Kovo ran it without one, and then each stop of the lab waited until Docker killed it. And with today's timing of
+ * the health checks, which an older Kovo ran every second for as long as the lab ran; only Kovo's own services have one in an override.
  * @param {string} recorded @param {(services: Record<string, any>) => void} revise changes its services in place first
  * @returns {string}
  */
@@ -417,6 +428,8 @@ export function currentOverride(recorded, revise = () => {}) {
   const doc = readOverride(recorded)
   revise(doc.services)
   if (doc.services[EGRESS_SERVICE] !== undefined) doc.services[EGRESS_SERVICE].init = true
+  for (const service of Object.values(doc.services))
+    if (service.healthcheck !== undefined) service.healthcheck = { test: service.healthcheck.test, ...HELPER_HEALTH_TIMING }
   closeToHost(doc)
   return overrideYaml(doc)
 }

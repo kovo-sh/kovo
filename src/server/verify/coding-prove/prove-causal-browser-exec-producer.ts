@@ -72,6 +72,8 @@ export interface CausalAttestedNavigation {
   readonly bindingInstalled: boolean
   /** Host-computed: the navigation request itself (URL incl. fragment, body, headers) carried the sink nonce. */
   readonly carriesNonce: boolean
+  /** Every URL the navigation committed, fragments included ({@link BrowserAttestationRecord.committedUrls}). */
+  readonly committedUrls: BrowserAttestationRecord['committedUrls']
   /**
    * `HostExecutionAttestor.snapshot()` taken when the navigation settled, re-derived from its record: refused armed-nonce
    * calls are not split out there, so every rejected call counts as an invocation ({@link invokingCalls}).
@@ -183,6 +185,7 @@ function sinkNavigationOf(
     bindingInstalled: nav.bindingInstalled,
     bindingInvoked: invokingCalls(nav) > 0,
     carriesNonce: nav.carriesNonce,
+    committedUrls: nav.committedUrls,
     witnesses: witnessed
       ? callbacks.map(c => ({
           context: witnessChannelOf(c.channel, nonce),

@@ -16,7 +16,7 @@ import { assertSandboxRuleArgv } from '../../src/server/runtime/lab/sandbox-rule
 import { removeEngineLeftovers } from './engine-leftovers.ts'
 import { labRunLabels } from './lab-run-labels.ts'
 import { spawnAsync } from './spawn-async.ts'
-import { HERMETIC_READS } from './hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './hermetic-db-reads.ts'
 
 /** A DB image's run contract: its server's numeric non-root `uid:gid`, env, and a readiness probe. */
 export type DbImage = {
@@ -160,6 +160,7 @@ export function engineRun(t: TestContext, engine: EngineProbe) {
   }
   const exec: DbPlantExecutor = {
     run: (argv, signal) => docker([...argv], signal),
+    listSqliteFiles: noSqliteSearch,
     readSession: HERMETIC_READS,
   }
   t.after(() => removeEngineLeftovers(bin, { labels: [runLabel], images: [] }))

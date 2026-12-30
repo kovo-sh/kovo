@@ -42,9 +42,6 @@ import { CLI_VERSION, compareVersions, INSTALL_DIR, installSource, isNpxRun, MIN
 /** Without these a folder is no Kovo: what the installers check. */
 const MAIN_FILES = Object.freeze(['package.json', join('bin', 'kovo.mjs'), join('src', 'cli.mjs')])
 
-/** Whether `kovo setup` has to install Kovo first. */
-export const needsInstall = () => isNpxRun()
-
 /** @param {string} cliDir @returns {Present} */
 function presentKovo(cliDir) {
   if (!MAIN_FILES.every(file => existsSync(join(cliDir, file)))) return { kind: 'none' }

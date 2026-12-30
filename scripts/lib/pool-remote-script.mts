@@ -80,6 +80,8 @@ interface RemoteGateScriptArgs {
   readonly tscSeedNames?: readonly string[]
   readonly gateMemoEntries?: readonly string[]
   readonly gateUnit?: Pick<RemoteGateUnit, 'seedLines' | 'pullLines'> | null
+  /** The node takes and returns warm caches (tests-only-trust.mts: never a tests-only node). */
+  readonly exchangesCaches?: boolean
 }
 interface RemoteJobScriptArgs {
   readonly remoteRepoDir?: string
@@ -291,6 +293,7 @@ export function buildRemoteGateScript(
     tscSeedNames = [],
     gateMemoEntries = [],
     gateUnit = null,
+    exchangesCaches = true,
   }: RemoteGateScriptArgs = {} as RemoteGateScriptArgs,
 ): string {
   const repoExpr = remotePathExpr(remoteRepoDir)
@@ -364,14 +367,14 @@ export function buildRemoteGateScript(
     ...remoteSeedExportLines(tscSeedNames),
     ...remoteGateCacheLines(),
     // Gate check memo PASSes for this tree ride in; this run's PASSes ride back on stderr (scripts/lib/remote-gate-memo.mts).
-    ...remoteGateMemoSeedLines(gateMemoEntries),
+    ...(exchangesCaches ? remoteGateMemoSeedLines(gateMemoEntries) : []),
     // A role-dispatched gate shadows the gate unit cache: signed PASSes ride in, this run's ride back (remote-gate-memo.mts).
     ...(gateUnit?.seedLines ?? []),
     REMOTE_GATE_RUN_PHASE_LINE,
     ...remoteGateRunLines(gateCmd),
-    ...remoteGateMemoPullLines(),
-    ...(gateUnit?.pullLines ?? []),
-    ...remoteSeedPullBackLines(),
+    ...(exchangesCaches
+      ? [...remoteGateMemoPullLines(), ...(gateUnit?.pullLines ?? []), ...remoteSeedPullBackLines()]
+      : []),
   )
   return lines.join('\n')
 }

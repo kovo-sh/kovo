@@ -296,6 +296,33 @@ test('a scan sends the token where the page did, and the answer says exactly wha
   assert.deepEqual(social.result.wireCredentialProvenance?.vaultHeaderNames, ['authorization'])
 })
 
+test('a request that must not sign in again still learns which credentials that part takes', async t => {
+  const app = await appA(t, { parts: { '/api': cookieOnly }, page: [['/live', 'token']] })
+  await app.signIn()
+  const { result, asked } = await app.send('/api/me', { disableAutoReauth: true })
+  assert.equal(result.status, 200)
+  assert.deepEqual(asked.map(show), [
+    'good cookie + good token',
+    'good cookie',
+    'nothing',
+    'good cookie',
+  ])
+  assert.equal(app.signIns(), 1)
+})
+
+test('a request that must not sign in again keeps its refusal once the session has ended', async t => {
+  const app = await appA(t, { parts: { '/api': cookieOnly }, page: [['/live', 'token']] })
+  await app.signIn()
+  app.endSession()
+  const { result, asked } = await app.send('/api/me', { disableAutoReauth: true })
+  assert.equal(result.status, 401)
+  assert.equal(app.signIns(), 1)
+  assert.ok(asked.every(({ cookie, token }) => cookie !== 'good' && token !== 'good'))
+  const again = await app.send('/api/me', { disableAutoReauth: true })
+  assert.equal(again.result.status, 401)
+  assert.equal(again.asked.length, 1, 'the same session is asked about once')
+})
+
 test('a part the page never used is asked about once, and a write there is accepted once', async t => {
   const app = await appA(t, ONE_TOKEN_PART)
   await app.signIn()

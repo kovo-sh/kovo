@@ -19,6 +19,7 @@ import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-h
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import { testKernelPort } from './helpers/kernel-port-test-factory.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const dirs: string[] = []
@@ -102,6 +103,7 @@ function runtimeOf(brain: Brain | null, runScratchDir: string | null) {
       recordEvent: () => undefined,
       recordCounter: (n, d = 1) => void counters.set(n, (counters.get(n) ?? 0) + d),
       spendUsd: () => 0,
+      mainPartMoney: () => moneyLeft(5, 0),
       elapsedSec: () => 1,
     },
     runScratchDir,

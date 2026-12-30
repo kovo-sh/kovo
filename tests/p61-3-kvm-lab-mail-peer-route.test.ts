@@ -39,7 +39,10 @@ import { hasActiveCanaryRelayBinding } from '../src/server/core/ports/canary-rel
 import { spawnDisposable as spawnOnHost } from '../src/server/runtime/disposable-handles.ts'
 import { LAB_PROXY_IMAGE_DEFAULT } from '../src/server/lab-proxy.ts'
 import type { DockerRunner } from '../src/server/lab-proxy.ts'
-import { runEngineArgv } from '../src/server/runtime/lab/container-engine-runner.ts'
+import {
+  listSqliteFiles,
+  runEngineArgv,
+} from '../src/server/runtime/lab/container-engine-runner.ts'
 import type { DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
 import { discoverAttachLiveDbs } from '../src/server/runtime/lab/lab-fork-adapter-attach.ts'
 import { eligibleOn, hostForkSnapshots } from '../src/server/runtime/lab/lab-fork-snapshot-host.ts'
@@ -719,6 +722,7 @@ for (const oobState of ['idle', 'active'] as const)
       runEngineArgv(argv, signal, role ?? 'lab', env)
     const run: DbPlantExecutor = {
       run: (argv, signal) => engine([...argv], signal),
+      listSqliteFiles: (query, on) => listSqliteFiles(query, on, env),
       readSession: { kind: 'startup_one_shot' },
     }
     const stateDir = join(dir, 'state')

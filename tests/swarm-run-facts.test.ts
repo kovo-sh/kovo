@@ -35,6 +35,7 @@ function telemetry(spendUsd = 0.25, elapsedSec = 12.5) {
       recordCounter: (name: string, delta = 1) =>
         void (counters[name] = (counters[name] ?? 0) + delta),
       spendUsd: () => spendUsd,
+      mainPartMoney: () => ({ kind: 'unlimited' as const }),
       elapsedSec: () => elapsedSec,
     },
   }

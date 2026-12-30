@@ -12,7 +12,8 @@
  *      pre-auth injection needs no session. An anonymous probe of an access-control question admits only where the
  *      claim is the anonymous serve itself and the capsule shows the same object denied to anonymous, a sealed
  *      readback shows that the credential-free write changed what a signed-in principal reads (`anonymousWriteEffectOf`),
- *      or a sealed refusal shows that the object whose owner's mint it disclosed is kept back (`objectExposureOf`);
+ *      a sealed refusal shows that the object whose owner's mint it disclosed is kept back (`objectExposureOf`), or the
+ *      kernel refused an exported file only on what its source must answer (`isExportLeftToSource`);
  *   2. no committed Tier 1 finding covers the operation (template-aware either way, opId-aware) for the question its class
  *      settles, or proved the very probe exchange under another oracle of the same contract. A kernel-confirmed capsule is
  *      one round of a proof, not a finding: alone it covers nothing;
@@ -102,6 +103,7 @@ import { confirmationCovers, leadOrigin, provedOperationOf } from './confirmed-o
 import { tenancySetupGapOf } from './reject-codes/tenancy.ts'
 import {
   isAccessControlCapsule,
+  isKernelJudged,
   leadHoldOf,
   refutationOf,
   type LeadHoldReach,
@@ -287,7 +289,8 @@ interface BoundRowSummary {
   readonly probeIsAnon: boolean
   /**
    * The capsule seals a signed-in reader's change, a refusal that shows the object is kept back (`objectExposureOf`),
-   * or, where the claim IS this anonymous serve, an anonymous denial of its object.
+   * or, where the claim IS this anonymous serve, an anonymous denial of its object, or an exported file that passed every
+   * wire check but the one only the source can answer (`isExportLeftToSource`).
    */
   readonly isProvenAnonCrossing: boolean
   readonly probeActorPersona: string | null
@@ -387,6 +390,16 @@ function anonFactsOf(
 const isWireRefused = (f: KisFact): boolean =>
   authDenialOf(foldOutcome(outcomeExchangeOf(f), { envelope: false })).kind === 'denied'
 
+/**
+ * A credential-free export download the kernel judged on the wire and refused only because the wire cannot say whether
+ * the file was meant to be public: its URL may be a secret link, or no other tenant was there to be refused.
+ */
+const isExportLeftToSource = (s: KernelInputSnapshotV1): boolean =>
+  isKernelJudged(s) &&
+  s.causal?.family === 'exported_artifact_read' &&
+  (s.failedStage === 'artifact_capability_url_unproven' ||
+    s.failedStage === 'single_tenant_scope_unattested')
+
 /** An exact request target: the canonical operation, its dispatch query kept, plus the concrete probed pathname. */
 const exactTargetKey = (op: string, path: string): string => JSON.stringify([op, path])
 
@@ -454,6 +467,7 @@ function boundSummaryOf(s: KernelInputSnapshotV1): BoundRowSummary | null {
     isProvenAnonCrossing:
       anonymousWriteEffect ||
       refusalId !== null ||
+      isExportLeftToSource(s) ||
       (witness.anonDeniedOnSameObject && !publicServeRefutes(s)),
     probeActorPersona: probe.actorPersona ?? null,
     target,

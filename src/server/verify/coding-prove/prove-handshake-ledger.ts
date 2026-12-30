@@ -13,12 +13,15 @@ import type {
   RoundlessHttpRequest,
   RuntimeHttpResponse,
 } from '../../core/ports/kovo-scan-runtime.ts'
+import { headerCI } from '../../core/http/header-read.ts'
+import type { HostExchangeFact, HostFactLog } from '../../host-fact-log.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { setCookieValuesOf } from './prove-host-persona-sessions.ts'
 import { nextHostTick } from './prove-host-order.ts'
 import { commitRoundExchange } from './prove-round-exchange-ledger.ts'
 import type { RoundState } from './prove-round-state.ts'
-import { queryPairsOf, queryRecordOf } from './prove-exchange-views.ts'
+import { EXCHANGE_ID_HEADER, queryPairsOf, queryRecordOf } from './prove-exchange-views.ts'
+import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 
 /** Live counter (Edge E2): one handshake hop was recorded onto the round's exchanges. */
 export const HANDSHAKE_LEDGER_RECORDED_COUNTER = 'coding_prove.auth_handshake.ledger_recorded'
@@ -33,6 +36,19 @@ const REDACTED_HANDSHAKE_SECRET = '[redacted:auth-handshake-ledger]'
  * bytes (a masked record can only lose content, so this never admits a verdict).
  */
 const LEDGER_SECRET_MIN_CHARS = 8
+
+/**
+ * The sealed run fact of a round exchange. A handshake hop sits on the round under its own ledger id, so its fact is the
+ * one the recording transport stamped on the answer, on the same operation; every other exchange is its own fact id.
+ */
+export function sealedRoundFactOf(
+  ex: RecordedProveExchange,
+  factLog: Pick<HostFactLog, 'getExchange'>,
+): Readonly<HostExchangeFact> | undefined {
+  if (ex.roleTag !== HANDSHAKE_HOP_ROLE) return factLog.getExchange(ex.exchangeId)
+  const fact = factLog.getExchange(headerCI(ex.responseHeaders, EXCHANGE_ID_HEADER))
+  return fact?.method === ex.method && fact.origin === ex.origin ? fact : undefined
+}
 
 /** One answered handshake hop: who sent it, the request as sent, the response, and its host order stamps. */
 export interface HandshakeHop {

@@ -3,6 +3,9 @@
  */
 import type { AuthBrowserLocator, AuthBrowserPage } from './auth-browser-driver.ts'
 
+/** Between two looks at what no locator can wait for. */
+export const POLL_MS = 50
+
 /**
  * Visible one-time-code input by its HTML autofill token, or by `otp` / `totp` as a word of its field name (at either
  * end, after a separator, or capitalized as in `smsOtpCode`), so `footprint` is none (never by label copy). Playwright's
@@ -52,9 +55,14 @@ export function seeing<T>(
   })
 }
 
-/** Whether the page shows any match of `selector`. */
-export const isShown = async (page: AuthBrowserPage, selector: string): Promise<boolean> =>
-  (await page.locator(selector).filter({ visible: true }).count()) > 0
+/** What a step looks for on the page: a match of a selector, or what only the forms around its matches tell (`SignInForms`). */
+export type Sought = string | { readonly shown: () => Promise<boolean> }
+
+/** Whether the page shows what is looked for. */
+export const isShown = async (page: AuthBrowserPage, sought: Sought): Promise<boolean> =>
+  typeof sought === 'string'
+    ? (await page.locator(sought).filter({ visible: true }).count()) > 0
+    : await sought.shown()
 
 /** Present in the DOM and, when the driver can tell, visible (a hidden autofill decoy is not the next step). */
 export async function isRenderedInput(locator: AuthBrowserLocator): Promise<boolean> {
@@ -68,22 +76,9 @@ export async function isEmptied(field: AuthBrowserLocator): Promise<boolean> {
   return await field.evaluateAll(([input]) => (input as HTMLInputElement | undefined)?.value === '')
 }
 
-/**
- * Whether the page shows its sign-in form. A signed-in page may keep a hidden password input (a change-password dialog); a
- * sign-in form that hid its password input again still renders its identifier.
- */
-export async function signInFormRendered(
-  page: AuthBrowserPage,
-  identifier: string,
-  password: string,
-): Promise<boolean> {
-  if ((await page.locator(password).count()) === 0) return false
-  return (await isShown(page, password)) || (await isShown(page, identifier))
-}
-
-/** One state a sign-in step waits for: the page shows a match of the selector, or shows none. */
+/** One state a sign-in step waits for: the page shows what is looked for, or shows none of it. */
 export interface StepWait {
-  readonly selector: string
+  readonly selector: Sought
   readonly state: 'visible' | 'hidden'
 }
 
@@ -96,17 +91,28 @@ export async function firstReached(
   waits: readonly StepWait[],
   timeoutMs: number,
 ): Promise<StepWait | null> {
-  return await Promise.any(
-    waits.map(async w => {
-      const shown = page.locator(w.selector).filter({ visible: true }).first()
-      await shown.waitFor({ state: w.state, timeout: timeoutMs })
-      return w
-    }),
-  ).catch((err: unknown) => {
-    // `Promise.any` rejects with an `AggregateError` only when every wait failed: none was reached.
-    if (err instanceof AggregateError) return null
-    throw err
-  })
+  const untilMs = Date.now() + timeoutMs
+  let over = false
+  const reach = async (wait: StepWait): Promise<StepWait> => {
+    const { selector, state } = wait
+    if (typeof selector === 'string') {
+      const shown = page.locator(selector).filter({ visible: true }).first()
+      await shown.waitFor({ state, timeout: timeoutMs })
+      return wait
+    }
+    while ((await selector.shown()) !== (state === 'visible')) {
+      if (over || Date.now() >= untilMs) throw new Error(`not ${state} in time`)
+      await page.waitForTimeout(POLL_MS)
+    }
+    return wait
+  }
+  return await Promise.any(waits.map(reach))
+    .catch((err: unknown) => {
+      // `Promise.any` rejects with an `AggregateError` only when every wait failed: none was reached.
+      if (err instanceof AggregateError) return null
+      throw err
+    })
+    .finally(() => (over = true))
 }
 
 /**

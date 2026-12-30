@@ -26,7 +26,7 @@ import {
   isMissingContainerError,
   labContainerRmArgs,
 } from '../sandbox/container-supervisor-reaper.ts'
-import { EngineArgvExitError } from './container-engine-runner.ts'
+import { EngineArgvExitError } from './engine-argv-exit-error.ts'
 import type { AttachForkVolumeClone, AttachForkVolumeIo } from './lab-attach-fork-launch.ts'
 import type { DockerRunner } from './lab-proxy-spec.ts'
 import { assertSafeLabImageReference, LAB_LABELS } from './lab-proxy-spec.ts'

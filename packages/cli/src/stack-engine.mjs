@@ -22,6 +22,7 @@ import { distroStopped } from './runtime/windows.mjs'
 import { giveFiles } from './runtime/windows-files.mjs'
 import { wslenvWithoutPaths, wslFailure } from './runtime/windows-host.mjs'
 import { recordingPull } from './pulled-image-ids.mjs'
+import { TOKEN_RE } from './rpc.mjs'
 import { reusedDockerDown } from './sandbox-left.mjs'
 import { recordEngine } from './stack-started.mjs'
 import { STACK_SETTINGS, stackEnvProblem, stackErrorTeller, stackLineTeller, stackSecrets } from './stack-compose-words.mjs'
@@ -159,11 +160,14 @@ async function engineRuntime(ctx, config) {
   if (onSystemDocker(ctx, config.home)) return systemDocker()
   let pending = runtimes.get(ctx)
   if (!pending) {
-    if (isMarkedOff(ctx)) ctx.err(`[kovo] Starting ${machineHere(ctx)}, which \`kovo down\` stopped. This takes a little longer.`)
+    const isOff = isMarkedOff(ctx)
+    const onStart = () => {
+      if (isOff) ctx.err(`[kovo] Starting ${machineHere(ctx)}, which \`kovo down\` stopped. This takes a little longer.`)
+    }
     // ensureRunning restarts Kovo's own stopped engine (e.g. after a reboot) so every stack command self-heals.
     // `--dir` may name another home than the environment: the Docker of that one counts.
     const ofHome = { ...ctx, env: { ...ctx.env, KOVO_HOME: config.home } }
-    pending = runtimeFor(ofHome, false).ensureRunning().then(async result => {
+    pending = runtimeFor(ofHome, false, onStart).ensureRunning().then(async result => {
       if (result.kind === 'ready') {
         const notice = restartNotice(result)
         // Kovo's own containers start with the VM; a lab does not.
@@ -483,4 +487,17 @@ export function noUserSessionError(user, kvm) {
       + '`sudo -u` or cron), so the engine cannot create container cgroups.',
     { hint },
   )
+}
+
+/** Read the owner session token from the running `kovo` container (`/data/local-session`). */
+export async function readContainerSessionToken(ctx, config) {
+  const res = await compose(ctx, config, ['exec', '-T', 'kovo', 'cat', '/data/local-session'])
+  const token = String(res.stdout ?? '').trim()
+  if (res.code !== 0 || !TOKEN_RE.test(token)) {
+    const failure = 'Could not read the Kovo session from the running container'
+    throw await stoppedDistroError(ctx, config, failure) ?? new CliError(`${failure}.`, {
+      hint: 'Is the stack running? Check `kovo status` / `kovo logs`.',
+    })
+  }
+  return token
 }

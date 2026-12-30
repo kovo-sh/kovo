@@ -9,7 +9,12 @@ import { CREDENTIAL_HEADERS, isRfcShapingHeader } from '../core/http/credential-
 import { assertNever } from '../../shared/run-status.ts'
 import { parseGraphqlRequestView } from './codecs/graphql.ts'
 import { decodeMultipartEnvelope, decodeRestRequest, headerCI } from './codecs/rest.ts'
-import { graphqlRootArgsOf, jsonLeafPathsOf, UNREAD_PARAMS } from './graphql-root-args.ts'
+import {
+  graphqlRootArgsOf,
+  graphqlRootCallsOf,
+  jsonLeafPathsOf,
+  UNREAD_PARAMS,
+} from './graphql-root-args.ts'
 import { toRequestView } from './operation-args.ts'
 import type { ProtocolRequestInput, ProtocolRequestView } from './operation-types.ts'
 import { type ParamName, paramNamesOf, type SentParams } from './param-name.ts'
@@ -29,7 +34,20 @@ const GRAPHQL_ENVELOPE_KEYS: ReadonlySet<string> = new Set([
 const fieldPathsOf = (fields: Readonly<Record<string, unknown>>): string[] =>
   Object.entries(fields).flatMap(([name, value]) => jsonLeafPathsOf(name, value))
 
-/** The field paths of a REST body, and whether all of it was read. */
+/**
+ * The field paths of a JSON body that is no object, and whether they name all of it: a list of objects is named by their
+ * fields, while a scalar, or a list item that is no object, is input no name stands for.
+ */
+function documentFieldsOf(value: unknown): {
+  readonly names: readonly string[]
+  readonly unread: boolean
+} {
+  const items: readonly unknown[] = Array.isArray(value) ? value : [value]
+  const records = items.filter(isRecord)
+  return { names: records.flatMap(fieldPathsOf), unread: records.length < items.length }
+}
+
+/** The field paths of a REST body, and whether they name all of it. */
 function bodyFieldsOf(view: ProtocolRequestView): {
   readonly names: readonly string[]
   readonly unread: boolean
@@ -41,10 +59,8 @@ function bodyFieldsOf(view: ProtocolRequestView): {
       return { names: [], unread: false }
     case 'fields':
       return { names: fieldPathsOf(args), unread: false }
-    case 'document': {
-      const items = Array.isArray(bodyRead.value) ? bodyRead.value : []
-      return { names: items.filter(isRecord).flatMap(fieldPathsOf), unread: false }
-    }
+    case 'document':
+      return documentFieldsOf(bodyRead.value)
     case 'unread':
       return { names: fieldPathsOf(args), unread: true }
     default:
@@ -174,7 +190,7 @@ const changedNamesOf = (pairs: readonly Pair[], base: readonly Pair[]): string[]
   return isRecord(changed) ? Object.keys(changed) : []
 }
 
-/** The body fields whose value differs; `null`: a body the host could not read whole. */
+/** The body fields whose value differs; `null`: a body the host could not read whole, or a change no field name stands for. */
 function changedBodyFieldsOf(
   view: ProtocolRequestView,
   base: ProtocolRequestView,
@@ -183,15 +199,20 @@ function changedBodyFieldsOf(
     const query: QueryPlane = queryPlaneOf('exact', [])
     const { args, bodyRead } = decodeRestRequest({ ...of, query })
     if (bodyRead.kind === 'unread') return null
-    return bodyRead.kind === 'document' ? bodyRead.value : args
+    return { value: bodyRead.kind === 'document' ? bodyRead.value : args }
   }
-  const [value, baseValue] = [read(view), read(base)]
-  if (value === null || baseValue === null) return null
-  const changed = changedPartOf(value, baseValue)
-  return (Array.isArray(changed) ? changed : [changed]).filter(isRecord).flatMap(fieldPathsOf)
+  const [sent, baseSent] = [read(view), read(base)]
+  if (sent === null || baseSent === null) return null
+  const changed = changedPartOf(sent.value, baseSent.value)
+  if (changed === SAME) return []
+  const { names, unread } = documentFieldsOf(changed)
+  return unread ? null : [...names]
 }
 
-/** The arguments whose variable differs between two sends of one document; `null`: the documents differ, or were not read. */
+/**
+ * The arguments some root field call received with another value in two sends of one document, defaults applied and each call
+ * compared with itself; `null`: the documents differ, or were not read.
+ */
 function changedArgsOf(view: ProtocolRequestView, base: ProtocolRequestView): string[] | null {
   const sole = (of: ProtocolRequestView) => {
     const read = parseGraphqlRequestView(of)
@@ -202,14 +223,15 @@ function changedArgsOf(view: ProtocolRequestView, base: ProtocolRequestView): st
   if (env?.query === undefined || env.query !== baseEnv?.query) return null
   const { query, operationName = null } = env
   if (operationName !== (baseEnv.operationName ?? null)) return null
-  const changed = changedPartOf(env.variables ?? {}, baseEnv.variables ?? {})
-  if (changed === SAME) return []
-  const argsWith = (variables: unknown) => graphqlRootArgsOf(query, variables, operationName)
-  // An argument the document itself spells is there whatever the variables hold.
-  const spelled = new Set(argsWith({}).flatMap(call => call.names.map(({ name }) => name)))
-  const calls = argsWith(changed)
-  if (calls.some(call => call.unread)) return null
-  return calls.flatMap(call => call.names.map(({ name }) => name)).filter(n => !spelled.has(n))
+  const [sent, baseSent] = [env, baseEnv].map(({ variables }) =>
+    graphqlRootCallsOf(query, variables, operationName),
+  )
+  if (!sent || !baseSent || sent.undecided || baseSent.undecided) return null
+  const baseArgs = new Map(baseSent.calls.map(({ at, args }) => [at, args]))
+  return sent.calls.flatMap(({ at, args }) => {
+    const changed = changedPartOf(args, baseArgs.get(at) ?? {})
+    return isRecord(changed) ? fieldPathsOf(changed) : []
+  })
 }
 
 /** One recorded request and whose headers and cookies it carried. */

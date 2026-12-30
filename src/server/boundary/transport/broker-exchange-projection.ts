@@ -42,7 +42,11 @@ import {
 } from './broker-types.ts'
 import { vaultCookiesAt } from './broker-hop-cookie-merge.ts'
 import { headerCI } from '../../core/http/header-read.ts'
-import { captureJarCookiesAndCsrf, type JarCaptureOpts } from './broker-exchange-cookie-stage.ts'
+import {
+  captureJarCookiesAndCsrf,
+  discardedCookieSecrets,
+  type JarCaptureOpts,
+} from './broker-exchange-cookie-stage.ts'
 import type { Grant } from './broker.ts'
 import { VAULT_SECRET_CARRIED_EVENT, vaultSecretAbsentFrom } from './broker-redeemed-admission.ts'
 import type { RedirectOutcome } from './broker-redirect-outcome.ts'
@@ -87,6 +91,10 @@ export abstract class BrokerExchangeProjectionBase extends BrokerExchangeHopCust
       }))
       const records = grant.personas?.get(s.personaHandle)?.session?.bundle?.cookies
       this.vaultCookieReissues.note(s.telemetryRunId ?? 'default', s.personaHandle, records, issued)
+    }
+    if (s.discardResponseCookies) {
+      s.extraSecrets.push(...discardedCookieSecrets(s.response, s.url))
+      return
     }
     if (s.jar) {
       const opts: JarCaptureOpts = {

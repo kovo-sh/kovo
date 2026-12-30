@@ -16,8 +16,12 @@ import {
   HARMLESS,
   finding,
 } from './helpers/kernel-review-first-repo.ts'
+import { runReviewScriptsInProcess } from './helpers/kernel-review-rig.ts'
+import { enqueueBothWays, enqueueInProcess } from './helpers/kernel-review-rig-enqueue.ts'
 
-test('the clean twin: claims the host cannot reproduce are notes; it passes and enqueues with nothing pending', t => {
+runReviewScriptsInProcess()
+
+test('the clean twin: claims the host cannot reproduce are notes; it passes and enqueues with nothing pending', async t => {
   const s = kernelRepo(t)
   s.write(ORACLE, HARMLESS)
   s.commit('feat: a 204 never confirms')
@@ -39,26 +43,26 @@ test('the clean twin: claims the host cannot reproduce are notes; it passes and 
   assert.match(s.trailers(), /^Reviewed-by: claude-opus-5-6 fp-review-first-case$/m)
   assert.doesNotMatch(s.trailers(), /Post-review:/)
 
-  const q = s.enqueue()
+  const q = await enqueueBothWays(s)
   assert.equal(q.status, 0, q.stderr)
   assert.equal(q.ticket?.sha, s.tip())
   assert.doesNotMatch(s.trailers(), /Post-review:/)
 })
 
-test('a non-kernel branch enqueues its own head, with no review and no checker', t => {
+test('a non-kernel branch enqueues its own head, with no review and no checker', async t => {
   const s = kernelRepo(t)
   s.write('src/server/plain.ts', 'export const a = 1\n')
   const head = s.commit('feat: no kernel file')
   const { r, log } = s.review([])
   assert.equal(r.ok, true)
   assert.match(log, /KERNEL_REVIEW_SKIP .*no confirmation-kernel files touched/)
-  const q = s.enqueue()
+  const q = await enqueueInProcess(s)
   assert.equal(q.status, 0, q.stderr)
   assert.equal(q.ticket?.sha, head)
   assert.doesNotMatch(q.stderr, /KERNEL_REVIEW_ENQUEUE/)
 })
 
-test('format-only and emit-equivalent kernel edits skip the review and still enqueue', t => {
+test('format-only and emit-equivalent kernel edits skip the review and still enqueue', async t => {
   for (const [name, text] of [
     ['comment only', `// what it confirms\n${oracle()}`],
     ['type only', oracle().replace('owner: string', 'owner: string; note?: string')],
@@ -69,7 +73,7 @@ test('format-only and emit-equivalent kernel edits skip the review and still enq
     const { r, log } = s.review([])
     assert.equal(r.ok, true, `${name}: ${log}`)
     assert.match(log, /KERNEL_REVIEW_SKIP/, name)
-    const q = s.enqueue()
+    const q = await enqueueInProcess(s)
     assert.equal(q.status, 0, `${name}: ${q.stderr}`)
   }
   const s = kernelRepo(t)

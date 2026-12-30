@@ -1,0 +1,4 @@
+{
+  "id": "r305-compute-expr-privileged-lower-reachability-fp",
+  "signature": "causal_eval_exec/algebraic_eval:causal_boundary_uncontrolled:privileged_actor_arithmetic_only"
+}

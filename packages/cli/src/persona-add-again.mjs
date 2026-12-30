@@ -1,12 +1,12 @@
 // The `kovo persona add` of an account once more, as a command to print. It needs nothing of the lab's boot, which prints it too.
 import { clerkTestAddress } from './lab-clerk.mjs'
-import { MAIL_SIGN_INS } from './lab-idp.mjs'
+import { MAIL_SIGN_INS } from './lab-persona-labels.mjs'
 
 /** The arguments of the same `persona add`, without a secret source. @param {Record<string, any>} flags @returns {string[]} */
 export function sameAdd(flags, project) {
   const args = ['persona', 'add', '--project', project.projectId]
   for (const name of ['handle', 'kind', 'email', 'username', 'login-url', 'sign-in-via', 'adapter', 'header-name', 'role', 'tenant', 'privilege',
-    'verify-path']) {
+    'clerk-role', 'verify-path']) {
     if (flags[name] !== undefined) args.push(`--${name}`, String(flags[name]))
   }
   for (const origin of flags.origin ?? []) args.push('--origin', origin)
@@ -27,6 +27,7 @@ export function storedAdd({ persona, login }, projectId, tenant) {
   return sameAdd({
     handle, kind: 'login', email: login.email, 'login-url': login.loginUrl, 'sign-in-via': byClerk ? undefined : login.signInVia,
     tenant, privilege: privilege ?? undefined, role: roleLabel === '' || roleLabel === privilege ? undefined : roleLabel,
+    'clerk-role': login.clerkRole,
     'verify-path': verifyPath ?? undefined,
   }, { projectId })
 }

@@ -20,6 +20,7 @@ import { updateCommand, updateKovo } from './install-behind.mjs'
  * @typedef {{ kind: 'ready', origin: string, projectId: string, services: LabService[], externalServices: ExternalService[],
  *     warnings: (LabWarning | import('./lab-egress.mjs').EgressWarning | import('./lab-idp.mjs').SignInWarning
  *       | import('./lab-restore.mjs').RefillWarning | import('./lab-stand-in-data.mjs').DataLostWarning
+ *       | import('./lab-firestore.mjs').FirestoreEmptyWarning
  *       | import('./lab-copy-gate.mjs').CopiesWarning
  *       | import('./lab-address.mjs').AddressWarning
  *       | import('./lab-clerk.mjs').ClerkWarning
@@ -58,7 +59,7 @@ import { updateCommand, updateKovo } from './install-behind.mjs'
  *   service: string | null, port: number | null,
  *   engine: LabEngine, rpc: LabRpc, home: string, enableLocalLab: EnableLocalLab,
  *   onProgress: (progress: LabProgress) => void, knownProjectId: string | null, learnBuildHosts: boolean, force: boolean,
- *   fetch: import('./lab-clerk.mjs').ClerkFetch,
+ *   sameApp: import('./lab-folders.mjs').SameApp | null, fetch: import('./lab-clerk.mjs').ClerkFetch,
  * }} LabBootInput `repo` is the host path; `labSource` copies the repo to where the engine reads it (when it cannot read
  *   the host path) and names that path: called after Kovo's last write to `.kovo/` (`lab-files.mjs`), and again when a file of the
  *   lab changed since (`lab-file-reads.mjs`);
@@ -66,8 +67,8 @@ import { updateCommand, updateKovo } from './install-behind.mjs'
  *   receives each stage (the background job publishes it for `kovo lab boot --json`); `knownProjectId` is the
  *   project setup already registered for this repo (reused when the lab record is gone), null when none;
  *   `learnBuildHosts`: `--learn-build-hosts`, learn the build hosts again (a lab with none recorded learns anyway); `force`: `--force`,
- *   start every service of the lab again; `fetch` reaches Clerk when the lab runs Clerk in test mode with no keys of the user's
- *   (`lab-clerk.mjs`), and asks registries how large an image is
+ *   start every service of the lab again; `sameApp`: the user's yes to the folder, which the start writes down; `fetch` reaches Clerk
+ *   when the lab runs Clerk in test mode with no keys of the user's (`lab-clerk.mjs`), and asks registries how large an image is
  * @typedef {import('./install-behind.mjs').InstallCtx & { cwd: string, env: Record<string, string | undefined>,
  *   now: () => number, sleep: (ms: number) => Promise<void>, runner: (command: string, args: string[], options?: object) => Promise<RunResult> }} LabCtx
  */
@@ -113,3 +114,11 @@ export function ownBuildFailed(ctx, name, services) {
     : [{ text: 'Update Kovo, if the network works and the build still fails', command: update.command }]
   return failed('build', 'kovo', services, hint, fixes)
 }
+
+/**
+ * What the lab does not cover, for every message that calls it ready: the line of each stand-in or service that leaves something untested,
+ * each with a leading space; '' when nothing is left out. The record of a boot can be without reports (a running app has no lab).
+ * @param {import('./lab-vendors.mjs').VendorReport[] | undefined} vendors
+ */
+export const notCoveredNote = (vendors = []) =>
+  vendors.filter(v => v.untested.length > 0).map(v => ` ${v.note}.`).join('')

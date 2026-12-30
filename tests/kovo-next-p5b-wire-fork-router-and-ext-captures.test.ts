@@ -69,7 +69,7 @@ import {
 import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
 import { NO_CLONE_HOST, testRunSensorJournal } from './helpers/lab-run-sensor-journal.ts'
 import { ROOTFUL_DOCKER_PLAN } from './helpers/relay-portability-plans.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 import { bareRefusal } from './helpers/bare-refusal.ts'
 import { hostBootedForks, FRESH_STATE, databasesOf } from './helpers/fork-db-ports.ts'
 
@@ -322,6 +322,7 @@ async function routerHarness(
         calls.push([...argv])
         return engine.answer(argv) ?? assert.fail(argv.join(' '))
       },
+      listSqliteFiles: noSqliteSearch,
       readSession: HERMETIC_READS,
     },
     discover: async () => ({ kind: 'discovered', conns: [LIVE_PG] }),
@@ -718,6 +719,7 @@ function fakePlaneCaptures(): LabExtHostPlaneCaptures {
 
 test('LabRunner.extPlaneCapturesFor serves the bound planes and is unbound before bind and after stop', async t => {
   const runner = new LabRunner({
+    listSqliteFiles: noSqliteSearch,
     docker: async () => '',
     stateDir: join(scratchDir(t, 'kfx-'), 'state'),
   })

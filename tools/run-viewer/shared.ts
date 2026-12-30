@@ -86,6 +86,11 @@ export interface RunHeader {
   readonly app: string | null
   readonly status: string
   readonly running: boolean
+  /** Null: not recorded. */
+  readonly startedAt: number | null
+  readonly kovoVersion: string | null
+  /** Where its files are: the machine the viewer runs on, and the folder there, with `~` for the home folder. */
+  readonly folder: { readonly machine: string; readonly path: string }
   /** ID of the newest recorded event. */
   readonly cursor: number
   readonly text: TextState

@@ -3,7 +3,11 @@
  * (custom CSRF header minted in a JSON body), JWT `exp` refresh scheduling, and the observed custody manifest's
  * exact-tuple allow/deny for a self-hosted IdP refresh endpoint. Pure loopback, no browser binary.
  */
-import { asAuthBrowserDriver, inFormField } from './helpers/auth-browser-driver-fake.ts'
+import {
+  asAuthBrowserDriver,
+  idleBrowserCdp,
+  inFormField,
+} from './helpers/auth-browser-driver-fake.ts'
 import type {
   AuthBrowserDriver,
   AuthBrowserPage,
@@ -700,6 +704,7 @@ function cookieOnlyBrowser(freshState: PlaywrightStorageState) {
           async newPage() {
             return page
           },
+          browser: idleBrowserCdp,
           async addInitScript() {},
           async route() {},
           async routeWebSocket() {},

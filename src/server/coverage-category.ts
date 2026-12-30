@@ -340,6 +340,8 @@ export function extractCoverageEvidenceMetadata(row: {
  *   - Closing route A (`no_issue_found`/`ruled_out`) NEVER overwrites an open `needs_follow_up` gap on route B.
  *   - Later closing route B itself (same route) cleanly replaces route B's `needs_follow_up`, allowing the
  *     category cell to advance once no open `needs_follow_up` routes remain.
+ *   - Demoting drops every `reported` route from both `routes` and `routeStatuses` (unless this merge gives it a
+ *     new status). Callers persist `routes`, so a later merge cannot backfill a demoted route with the cell status.
  */
 export function mergeRouteCoverageStatuses(input: {
   existingStatus?: CoverageClosureStatus | null
@@ -349,6 +351,8 @@ export function mergeRouteCoverageStatuses(input: {
   incomingStatus: CoverageClosureStatus
   allowDemotionFromReported?: boolean
 }): {
+  /** Every route the cell still covers, in recorded order. */
+  routes: string[]
   routeStatuses: Record<string, CoverageClosureStatus>
   derivedStatus: CoverageClosureStatus
   preservedExistingGap: boolean
@@ -368,9 +372,12 @@ export function mergeRouteCoverageStatuses(input: {
   }
 
   const incomingKey = input.incomingRoute ? normalizeRouteForCoverage(input.incomingRoute) : ''
+  const routes = new Set((input.existingRoutes ?? []).map(normalizeRouteForCoverage).filter(Boolean))
   if (input.allowDemotionFromReported) {
     for (const [k, st] of routeStatuses) {
-      if (st === 'reported') routeStatuses.delete(k)
+      if (st !== 'reported') continue
+      routeStatuses.delete(k)
+      routes.delete(k)
     }
   }
   if (incomingKey) {
@@ -379,6 +386,8 @@ export function mergeRouteCoverageStatuses(input: {
       routeStatuses.set(incomingKey, input.incomingStatus)
     }
   }
+
+  for (const key of routeStatuses.keys()) routes.add(key)
 
   const trackedValues = [...routeStatuses.values()]
   const existingHadNoRoutes = (input.existingRoutes?.length ?? 0) === 0
@@ -406,6 +415,7 @@ export function mergeRouteCoverageStatuses(input: {
   }
 
   return {
+    routes: [...routes],
     routeStatuses: Object.fromEntries(routeStatuses),
     derivedStatus,
     preservedExistingGap: derivedStatus === 'needs_follow_up' && input.incomingStatus !== 'needs_follow_up',

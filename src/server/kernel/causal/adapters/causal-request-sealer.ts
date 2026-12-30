@@ -78,11 +78,9 @@ import {
 } from '../../support/tenancy-grant-provenance.ts'
 import {
   adaptBlindExec,
-  adaptBrowserExec,
   adaptOobCustody,
   adaptSensitiveDisclosure,
   type CausalAdapterEvaluation,
-  type NonceDisposition,
   type OobControlTwin,
 } from './non-authz-causal-adapter.ts'
 import { adaptBrowserNavigationExec } from './browser-navigation-exec-adapter.ts'
@@ -225,24 +223,12 @@ export type StreamWireEventCausalRequest =
     })
 /**
  * A `browser_exec` request, tagged by how the payload reached the executing page (`delivery`; an untagged request fails
- * closed): `stored_write`, the actor's stored write another principal's frame load later executed (bounded);
+ * closed, as does the retired bounded `stored_write` of an old capsule):
  * `direct_navigation`, a reflected / DOM execution the probe navigation itself delivered (self-controlled `browser_sink`);
  * or `authorized_stored_write`, a `low` / `anon` writer's own write a distinct viewer executed (`browser_sink`).
  * Host Playwright `sinkCustody` is navigation / witness data only, its page identity read off the cited arms.
  */
 export type BrowserExecCausalRequest =
-  | (LedgerCited & {
-      readonly family: 'browser_exec'
-      readonly delivery: 'stored_write'
-      readonly boundary: CitedBoundary
-      readonly sink: CitedTypedStateDelta
-      readonly frame:
-        | { readonly kind: 'app_origin_frame'; readonly frameLoad: ArmId }
-        | { readonly kind: 'opaque_origin_frame' }
-        | { readonly kind: 'csp_violation_report'; readonly report: ArmId }
-      readonly nonce: NonceDisposition
-      readonly sinkCustody: BrowserSinkCustody
-    })
   | (LedgerCited & {
       readonly family: 'browser_exec'
       readonly delivery: 'direct_navigation'
@@ -462,7 +448,7 @@ function effect(e: CitedEffect, cite: Citation): CausalEffect {
   }
 }
 
-/** A `browser_exec` request on its delivery's adapter (an untagged delivery fails closed `delivery_untagged`). */
+/** A `browser_exec` request on its delivery's adapter (an untagged or retired one fails closed `delivery_untagged`). */
 function browserExec(
   req: BrowserExecCausalRequest,
   p: FactEvidenceProjection,
@@ -479,19 +465,9 @@ function browserExec(
     const e = { family, probe, controlTwin, delivery, sinkCustody, premises }
     return adaptBrowserNavigationExec(e, p)
   }
-  if (req.delivery !== 'stored_write') return malformed(family, 'delivery_untagged')
-  const f = req.frame
-  const frame =
-    f.kind === 'app_origin_frame'
-      ? { kind: f.kind, frameLoad: cite.arm(f.frameLoad) }
-      : f.kind === 'csp_violation_report'
-        ? { kind: f.kind, report: cite.arm(f.report) }
-        : f
-  const sink = typedStateDelta(req.sink, cite)
-  const { nonce } = req
-  return withBoundary(req.boundary, cite, boundary =>
-    adaptBrowserExec({ family, boundary, sink, frame, nonce, sinkCustody, premises }, p),
-  )
+  const untagged: never = req
+  void untagged
+  return malformed(family, 'delivery_untagged')
 }
 
 type NonCrossTenantRequest = Exclude<CausalProofRequest, CrossTenantCausalRequest>

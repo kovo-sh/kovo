@@ -11,6 +11,7 @@ import {
 import type { LabPublicHeader } from '../../../domain.ts'
 import { credentialRemainder, parseAuthCredentials } from '../../core/http/auth-credentials.ts'
 import { CREDENTIAL_HEADERS, isRfcShapingHeader } from '../../core/http/credential-headers.ts'
+import { canonicalMethod } from '../../core/http/method-semantics.ts'
 import { jsonLeaves } from './issued-session-headers.ts'
 import { requestBodySlots } from './observed-sign-in-operation.ts'
 
@@ -127,7 +128,7 @@ export async function readSignInRequest(input: {
 }
 
 /** What Kovo typed for an account: the secret and the account's name. */
-interface TypedAccount {
+export interface TypedAccount {
   readonly typed: string
   readonly account: string
 }
@@ -149,6 +150,20 @@ export function carriesTypedSecret(
     headers.some(([name, value]) => name === 'authorization' && isTypedBasic(value, account))
   )
 }
+
+/** Whether a header line is an `Authorization` that is one of `tokens`, whole, with or without a scheme before it. */
+export const isTokenLine = (
+  [name, value]: readonly [string, string],
+  tokens: readonly string[],
+): boolean =>
+  name === 'authorization' && tokens.includes(credentialRemainder(value) ?? value.trim())
+
+/** Whether `request` hands over one of `tokens`: as a whole value of its query or body, or as its `Authorization`. */
+export const handsOverToken = (
+  { carried, headers }: Pick<SignInRequest, 'carried' | 'headers'>,
+  tokens: readonly string[],
+): boolean =>
+  tokens.some(token => carried.has(token)) || headers.some(line => isTokenLine(line, tokens))
 
 /** Every `Cookie` pair the browser attached. */
 export function cookieValues(request: SignInRequest): string[] {
@@ -216,4 +231,10 @@ export function deliveredValues(answer: {
     .map(value => value.trim())
     .flatMap(value => [value, credentialRemainder(value) ?? value])
     .filter(Boolean)
+}
+
+/** Whether a redirect of `method` by `status` repeats the method (Fetch §4.4, step 12). */
+export function repeatsWrite(method: string, status: number): boolean {
+  if (status === 307 || status === 308) return true
+  return (status === 301 || status === 302) && canonicalMethod(method) !== 'POST'
 }

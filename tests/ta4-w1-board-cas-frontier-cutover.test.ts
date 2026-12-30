@@ -53,6 +53,7 @@ function harness(t: TestContext) {
     personas: [{ id: 'ada', authenticated: true }],
     onAnomaly: () => {},
   })
+  adapter.bindAllowedOrigins([A, A.replace('app-a', 'app-b')])
   adapter.bindCodeGraph(() => readyCodeGraph(FILES))
   const sources = new SourceRouteSink()
   sources.bind({

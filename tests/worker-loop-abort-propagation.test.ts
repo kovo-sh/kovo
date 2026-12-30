@@ -80,6 +80,7 @@ function workerRuntime(executed: string[], onExec: (command: string) => void): M
       recordEvent: () => undefined,
       recordCounter: () => {},
       spendUsd: () => 0,
+      mainPartMoney: () => ({ kind: 'unlimited' }),
       elapsedSec: () => 0,
     },
   }

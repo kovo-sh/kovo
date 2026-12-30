@@ -84,7 +84,7 @@ import {
   type SeamScanSharedHost,
 } from './seam-scan-runtime.ts'
 import { evidenceOf } from './lead-witness.ts'
-import { HERMETIC_READS } from './hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './hermetic-db-reads.ts'
 
 export type Twin = 'vulnerable' | 'clean'
 
@@ -397,6 +397,7 @@ export async function startTwoRoleFixture(t: Pick<TestContext, 'after'>, twin: T
                 return printedRows(db, sql)
               })
             },
+            listSqliteFiles: noSqliteSearch,
             readSession: HERMETIC_READS,
           },
           connections: async () => ({

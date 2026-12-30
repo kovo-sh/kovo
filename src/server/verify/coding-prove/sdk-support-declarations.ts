@@ -51,9 +51,9 @@ interface KovoHttpOptions {
    * and/or form / JSON / multipart field) plus same-origin Origin / Referer, so a script that writes no token may still
    * send a valid one (trace \`host:[...]\` lists the header names the host added). \`'omit'\`: the request goes out
    * exactly as written; every csrf_bypass \`probe\` slot needs it (a host-bound probe settles as carrying a valid
-   * token).
+   * token). \`{ from, to }\`: the host reads the token where \`from\` says and sends it where \`to\` says ({@link CsrfBinding}).
    */
-  csrf?: 'auto' | 'omit'
+  csrf?: 'auto' | 'omit' | CsrfBinding
   /** Return a \`429\` as it is and never wait out its \`Retry-After\`: for a script that measures the target's limiter. */
   raw429?: boolean
 }

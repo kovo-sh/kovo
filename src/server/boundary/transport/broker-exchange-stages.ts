@@ -628,6 +628,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
     return {
       wireDeadline: new ExchangeWireDeadline(this.runtime),
       includePersona: false,
+      discardResponseCookies: false,
       quiesceStamp: null,
       quiesceAdmitted: false,
       evidenceInvalid: null,

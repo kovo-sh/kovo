@@ -1,7 +1,7 @@
 /**
  * The private copies a server leaves that is killed: the next one that starts has their gate remove them, and nothing that
  * another process still holds. The servers are real processes, the gate is the small one of
- * `helpers/fake-lab-copy-gate.ts`; the same with real containers: `installed-lab-copies-docker.test.ts`.
+ * `helpers/fake-lab-copy-gate.ts`; the same with real containers: `installed-lab-copies-*docker.test.ts`.
  */
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
@@ -16,6 +16,7 @@ import { removeLeftLabCopies } from '../src/server/runtime/lab/lab-copy-ledger.t
 import { spawnDisposable } from './helpers/disposable.ts'
 import { fakeLabCopyGate } from './helpers/fake-lab-copy-gate.ts'
 import type { FakeGate } from './helpers/fake-lab-copy-gate.ts'
+import { noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 
 const HOLDER = join(import.meta.dirname, 'helpers/lab-copy-holder.ts')
 
@@ -56,7 +57,7 @@ test('a server that starts has the copies of a killed one removed, and none of o
 
   const { arrived, go } = gate.hold('remove')
   const docker = async () => ''
-  const runner = new LabRunner({ docker, stateDir, env: {} })
+  const runner = new LabRunner({ listSqliteFiles: noSqliteSearch, docker, stateDir, env: {} })
   await runner.recoverOnStartup()
   // The start is over while the gate is still at it.
   await arrived

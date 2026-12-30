@@ -15,6 +15,8 @@ import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surfac
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import { plainRejectHintOf } from '../src/server/verify/coding-prove/prove-reject-plain-text.ts'
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
+import { declareClosedSchema } from './helpers/closed-schema.ts'
 
 const A = 'http://app-a.test'
 const NOW = 1_000_000
@@ -104,6 +106,7 @@ function rootOver(dirs: readonly string[] = []) {
     liveSourceDirs: () => ({ kind: 'listed', dirs: new Set(dirs) }),
     surfaceTally: () => adapter.tally(),
     spendUsd: () => 4,
+    mainPartMoney: () => moneyLeft(10, 4),
     elapsedSec: () => 60,
     counter: () => {},
   }
@@ -142,7 +145,7 @@ function rootOver(dirs: readonly string[] = []) {
       unsent: c.unsent_mutating_ops.map(r => [r.op, r.sibling2xxPersonas]),
     }
   }
-  return { answer, prove, source, servedAt, root, launched, call, openWork, ops }
+  return { ledger, answer, prove, source, servedAt, root, launched, call, openWork, ops }
 }
 
 /** Reads before writes, so any verb ranking would move a row. */
@@ -243,7 +246,7 @@ describe('a source method nobody sent on a served path', () => {
 
 describe('the open_work segment', () => {
   it('counts the served writes of both lists nobody tried to prove, and is null once none is left', () => {
-    const { answer, prove, launched, openWork } = rootOver(['src/a/', 'src/b/'])
+    const { ledger, answer, prove, launched, openWork } = rootOver(['src/a/', 'src/b/'])
     assert.equal(openWork(), null)
     for (const p of ['mia', 'max']) {
       answer('GET /items', p, 200)
@@ -273,7 +276,9 @@ describe('the open_work segment', () => {
     prove('POST /items', 'max')
     for (const p of ['mia', 'max']) prove('GET /items', p)
     assert.equal(openWork(), others)
-    for (const op of ['GET /items', 'POST /items', 'DELETE /items/7'])
+    const ops = ['GET /items', 'POST /items', 'DELETE /items/7']
+    declareClosedSchema(ledger, A, ...ops)
+    for (const op of ops)
       for (const oracle of ['xss_stored', 'header_contract']) prove(op, 'mia', oracle)
     assert.equal(openWork(), null)
     assert.deepEqual(launched, [], 'the host starts no worker')

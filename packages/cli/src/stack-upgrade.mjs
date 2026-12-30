@@ -1,78 +1,29 @@
-// `kovo upgrade`: active-scan detection + in-place stack upgrade (pull what is missing, recreate, wait for /health).
+// `kovo upgrade`: in-place stack upgrade (pull what is missing, recreate, wait for /health).
 import { isDeepStrictEqual } from 'node:util'
-import { AGENT_SCHEMA_VERSION, agentExitCode, emitAgentEnvelope } from './agent-envelope.mjs'
+import { AGENT_SCHEMA_VERSION, agentExitCode } from './agent-envelope.mjs'
+import { detectActiveScans } from './active-scans.mjs'
 import { redactText } from './fix-prompt.mjs'
 import {
-  checkHealth, DEGRADED_DOCKER_HINT, degradedDockerRemediation, describeHealth, listWorkspace, normalizeServerUrl, resolveConnection,
-  resolveHome,
+  DEGRADED_DOCKER_HINT, degradedDockerRemediation, describeHealth, resolveHome,
 } from './rpc.mjs'
 import { ServerMismatchError, assertImagePin, describePin, serverMismatchEnvelope } from './server-pin.mjs'
 import { pinnedNote, updateWay } from './install-behind.mjs'
 import { installUpdate } from './install-update.mjs'
+import { labEngine } from './lab-engine.mjs'
+import { emitWithNews } from './lab-news.mjs'
+import { holdAndTell } from './lab-without-record.mjs'
+import { hasOlderImages, removeOlderImages } from './older-images.mjs'
+import { scanWorkerReady } from './scan-worker.mjs'
 import { maybePrintUpdateHint } from './stack-release.mjs'
 import {
   assertChromiumSandbox, assertDockerPreflights, compose, composeUpFailure, dockerFailure, materializeStack, pullProxyImage,
-  pullStackImages, readContainerSessionToken,
+  pullStackImages,
   recordServerPin, renderPinFile, requireStack, resolveStackConfig, runCompose, stackPaths, stoppedDistroError, waitForHealth, writeAtomic,
   writeState,
 } from './stack.mjs'
 import { kovoCommand } from './user-command.mjs'
-import { assertNever, CliError, isNonTerminalRunStatus, parseIntOption, readState } from './util.mjs'
+import { assertNever, CliError, isQuestion, parseIntOption, readState } from './util.mjs'
 import { DEFAULT_IMAGE_TAG, installSource } from './version.mjs'
-
-/**
- * The runs that have not ended or still have work under way. An older server does not say (`openRuns`), and a refusal would then
- * stop every first upgrade from it: there its newest runs must do. A run they leave out is interrupted, never misdirected.
- */
-function activeRuns(workspace) {
-  if (workspace.openRuns !== null) return workspace.openRuns.map(({ id, status }) => ({ id, status }))
-  const seen = new Map()
-  for (const run of [...workspace.recentRuns, ...workspace.projects.map(p => p?.latestRun)]) {
-    if (run && typeof run.id === 'string' && isNonTerminalRunStatus(run.status)) seen.set(run.id, { id: run.id, status: run.status })
-  }
-  return [...seen.values()]
-}
-
-/**
- * Ask the running server whether any scan has not finished (running, queued, waiting, paused, budget-paused).
- * A stopped stack reports `{ reachable: false }`, and an unauthenticated/failed lookup reports
- * `{ checked: false, reason }`. An insecure or malformed session.json throws, as everywhere else in the CLI.
- * Session: KOVO_TOKEN > saved session.json for this URL > the container's local session (local stack).
- */
-export async function detectActiveScans(ctx, config, flags = {}) {
-  let conn
-  try {
-    conn = flags.url ? { url: normalizeServerUrl(flags.url), origin: normalizeServerUrl(flags.url) } : { url: config.url, origin: config.origin }
-  } catch (error) {
-    return { reachable: false, checked: false, reason: redactText(error?.message ?? error, { max: 200 }), active: [] }
-  }
-  const health = await checkHealth(ctx, conn, { timeoutMs: 3_000 })
-  if (!health.ok) return { reachable: false, checked: true, reason: 'not running', active: [] }
-  let token = resolveConnection(ctx, { url: conn.url, home: config.home }).token
-  if (!token && !flags.url) {
-    try {
-      token = await readContainerSessionToken(ctx, config)
-    } catch {
-      token = undefined
-    }
-  }
-  return listActiveScans(ctx, conn, token)
-}
-
-/**
- * The scans that have not finished, from a server that answers.
- * @param {object} ctx @param {{ url: string, origin: string }} conn @param {string | undefined} token
- * @returns {Promise<{ reachable: true, checked: boolean, reason?: string, active: { id: string, status: string }[] }>}
- */
-export async function listActiveScans(ctx, conn, token) {
-  if (!token) return { reachable: true, checked: false, reason: 'not signed in', active: [] }
-  try {
-    const workspace = await listWorkspace(ctx, { ...conn, token })
-    return { reachable: true, checked: true, active: activeRuns(workspace) }
-  } catch (error) {
-    return { reachable: true, checked: false, reason: redactText(error?.message ?? error, { max: 200 }), active: [] }
-  }
-}
 
 /**
  * How to get a newer Kovo, for an upgrade that found the server at the version of this CLI already. Asks no network, so it does not
@@ -140,29 +91,30 @@ export async function cmdUpgrade(ctx, flags) {
     summary = await upgradeStack(ctx, flags)
   } catch (error) {
     if (error instanceof ServerMismatchError) {
-      return emitAgentEnvelope(serverMismatchEnvelope('upgrade', error, Math.max(0, Math.floor(ctx.now() - started))), { write: ctx.write })
+      return emitWithNews(ctx, serverMismatchEnvelope('upgrade', error, Math.max(0, Math.floor(ctx.now() - started))))
     }
     if (!(error instanceof CliError)) throw error
     const status = error.exitCode === 8 ? 'usage' : error.exitCode === 4 ? 'env_missing' : 'error'
     const message = redactText(error.message, { max: Number.POSITIVE_INFINITY })
+    if (error.status === 'needs_human') return emitWithNews(ctx, envelope('needs_human', { message }, error.remediation))
     const fixes = error.hint ? [{ code: 'next_step', message: redactText(error.hint), command: null }] : []
-    return emitAgentEnvelope(envelope(status, { message }, fixes), { write: ctx.write })
+    return emitWithNews(ctx, envelope(status, { message }, fixes))
   }
-  if (summary.kind === 'current') return emitAgentEnvelope(envelope('ok', { message: summary.message }, []), { write: ctx.write })
+  if (summary.kind === 'current') return emitWithNews(ctx, envelope('ok', { message: summary.message }, []))
   if (summary.kind === 'reinstall') {
     const fix = { code: 'next_step', message: `${summary.how}: ${summary.command}`, command: summary.command }
     const answer = summary.checked
       ? envelope('env_missing', { complete: false, message: summary.message }, [fix])
       : envelope('error', { message: summary.message }, [fix])
-    return emitAgentEnvelope(answer, { write: ctx.write })
+    return emitWithNews(ctx, answer)
   }
   if (summary.kind === 'unchanged') {
     const { newer, ...data } = summary
     const fixes = newer.command === null ? [] : [{ code: 'next_step', ...newer }]
-    return emitAgentEnvelope(envelope('ok', { ...data, message: `${sameVersion(summary)} ${newer.message}` }, fixes), { write: ctx.write })
+    return emitWithNews(ctx, envelope('ok', { ...data, message: `${sameVersion(summary)} ${newer.message}` }, fixes))
   }
   const message = `Kovo ${summary.healthy ? 'upgraded' : 'upgrading'} to ${summary.tag}.`
-  return emitAgentEnvelope(envelope('ok', { ...summary, message }, []), { write: ctx.write })
+  return emitWithNews(ctx, envelope('ok', { ...summary, message }, []))
 }
 
 /**
@@ -171,15 +123,12 @@ export async function cmdUpgrade(ctx, flags) {
  * @param {object} ctx @param {string} home @param {(line: string) => void} log
  */
 async function dropOlderImages(ctx, home, log) {
-  // Loaded here only: both are built on `stack.mjs`, which this module is a part of.
-  const { hasOlderImages, removeOlderImages } = await import('./older-images.mjs')
   if (!hasOlderImages(ctx, home)) return
-  const { scanWorkerReady } = await import('./scan-worker.mjs')
   let worker
   try {
     worker = await scanWorkerReady(ctx, home, null)
   } catch (error) {
-    if (!(error instanceof CliError)) throw error
+    if (!(error instanceof CliError) || isQuestion(error)) throw error
     worker = { kind: /** @type {const} */ ('failed'), reason: error.message }
   }
   if (worker.kind !== 'started')
@@ -216,6 +165,8 @@ async function upgradeStack(ctx, flags) {
     return agentExitCode('upgrade', 'env_missing')
   }
   requireStack(config)
+  // Before anything else of Kovo starts, also when Docker was on.
+  await holdAndTell(ctx, () => labEngine(ctx, home, config), home)
   const before = readState(home)
   const previousTag = before.tag ?? null
 

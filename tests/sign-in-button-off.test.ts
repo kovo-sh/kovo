@@ -12,6 +12,7 @@ import type {
   AuthBrowserPage,
 } from '../src/server/boundary/auth/auth-browser-driver.ts'
 import { PersonaAuthError } from '../src/server/boundary/auth/persona-auth-types.ts'
+import { signInByHand } from '../src/server/boundary/auth/sign-in-proof.ts'
 import { prepareSubmit } from '../src/server/boundary/auth/sign-in-submit.ts'
 import { ACCOUNT, signInAt } from './helpers/form-login-driver.ts'
 import { chromiumGap, SESSION_COOKIE } from './helpers/real-sign-in-browser.ts'
@@ -143,7 +144,7 @@ test('a button that turns on together with the password field sends no form with
         instead: '#password',
       },
       ...{ typeAgain: null, formPressedOpen: false, shown: text => text },
-      activity: { quiet: async () => {} },
+      byHand: signInByHand(false),
       covering: { cover: null, pressed: null, spentMs: 0 },
     },
   )

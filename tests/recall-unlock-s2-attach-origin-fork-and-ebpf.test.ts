@@ -40,7 +40,7 @@ import { loopbackApp, withForkIngress } from './helpers/fork-ingress-engine.ts'
 import { flagValues, pgForkEngine } from './helpers/pg-fork-server-engine.ts'
 import type { PgForkEngineHost } from './helpers/pg-fork-server-engine.ts'
 import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 import { bareRefusal } from './helpers/bare-refusal.ts'
 import { hostAttachForks, FRESH_STATE, databasesOf } from './helpers/fork-db-ports.ts'
 
@@ -180,7 +180,11 @@ function harness(
     watchForkSensors: async () => async () => undefined,
     s0: new S0Ledger(),
     docker: engine.docker,
-    exec: { run: (argv, signal) => engine.docker([...argv], signal), readSession: HERMETIC_READS },
+    exec: {
+      run: (argv, signal) => engine.docker([...argv], signal),
+      listSqliteFiles: noSqliteSearch,
+      readSession: HERMETIC_READS,
+    },
     discover: async () =>
       Array.isArray(live)
         ? { kind: 'discovered', conns: live }
@@ -629,7 +633,12 @@ test('attach fork (SQLite nested in a named volume, code-configured): whole volu
   assert.ok(digest && checked)
   const frozen = `type=volume,source=${s0Volume},volume-subpath=kovo-clone`
   assert.deepEqual(mountsOf(digest), [`${frozen},target=/kovo-s0,readonly`])
-  assert.deepEqual(checked.slice(-2), ['/kovo-s0/sub/app.db', '/kovo-check/kovo-sqlite/0.db'])
+  // The file is copied out at its live path: the frozen volume is where the live one is, so a symlink leads the same way.
+  assert.equal(
+    mountsOf(checked)[0],
+    `type=volume,source=${s0Volume},target=/var/lib/app,volume-subpath=kovo-clone,readonly`,
+  )
+  assert.deepEqual(checked.slice(-2), ['/var/lib/app/sub/app.db', '/kovo-check/kovo-sqlite/0.db'])
   assert.deepEqual(copies, [forkCopy])
   const launch = helpersOf(engine.calls, cloneName).filter(argv => argv !== forkCopy)
   assert.deepEqual(launch, [forkRunOf(engine.calls)], 'one helper fills the clone')
@@ -839,7 +848,7 @@ test('LabRunner: attach scope rides the attach forks and binds eBPF sensors to t
     { env: [], user: '1000:1000', mounts: [], networks: ['app-a_default'] },
     1,
   )
-  const runner = new LabRunner({ docker: engine.docker, stateDir })
+  const runner = new LabRunner({ listSqliteFiles: noSqliteSearch, docker: engine.docker, stateDir })
   t.after(() => runner.stopAll())
   assert.deepEqual(labRunAttachScope(false, ORIGIN), { kind: 'attach_origin', origin: ORIGIN })
   assert.deepEqual(labRunAttachScope(true, ORIGIN), { kind: 'lab' })

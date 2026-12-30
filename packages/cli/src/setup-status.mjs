@@ -6,187 +6,213 @@ import { elsewhereWarnings } from './kovo-elsewhere.mjs'
 import { recheckModelCredit, withCreditWarning } from './model-credit.mjs'
 import { resolveHome } from './rpc.mjs'
 import { keptData, withKeptData } from './kept-data.mjs'
-import { keyReceived, withReceivedKey } from './model-key-state.mjs'
+import { keyReceived, keyTurn, modelKeyState, withReceivedKey } from './model-key-state.mjs'
 import { isPassed, loadSetupState, statusData } from './setup-state.mjs'
 import { activeSetupRun } from './setup-lock.mjs'
 import { onboardingCommand } from './setup-envelope.mjs'
 import { labRecorded } from './setup-revival.mjs'
 import { restartStatusWithSignIn } from './signin-failure.mjs'
 import { RESTART_QUESTION, restartChoices, waitingRestartSignIn } from './setup-windows.mjs'
-import { localConnection, remediation, skippedFixes, STEP_COMMAND_RESUME } from './setup-recovery.mjs'
+import { localConnection, remediation, skippedFixes, STEP_COMMAND_RESUME, waitForKey } from './setup-recovery.mjs'
 import {
-  JOB_WAIT_MS, labLiveness, labReturn, markFailureShown, setupJobStatus, setupRunStatus, stepJobStatus, unreadRestoreWarnings,
+  askLeftQuestion, JOB_WAIT_MS, labLiveness, labReturn, markFailureShown, setupJobStatus, setupLabWay, setupRunStatus, stepJobStatus,
+  unreadRestoreWarnings,
 } from './setup-jobs.mjs'
 import { labsDueWarnings, labsLeftOffWarnings } from './nested-labs.mjs'
+import { labsOffWarnings } from './lab-without-record.mjs'
 import { serverStatus } from './server-pin.mjs'
 import { setupDeps } from './setup-deps.mjs'
 import { offSinceDown } from './runtime/index.mjs'
 import { offText } from './sandbox-stop.mjs'
-import { labStoppedAnswer } from './setup-lab-stopped.mjs'
+import { appRepo } from './setup-job-poll.mjs'
+import { labStoppedAnswer, labUnknownAnswer } from './setup-lab-stopped.mjs'
 import { uncheckedWarning } from './scan-worker.mjs'
 
 const STATUS = 'kovo status --json'
 const KEPT_LAB = 'Kovo kept the lab of this app with its data. Run setup to go on with it; it is not booted again.'
 
 /** @param {object} overrides setup port overrides for hermetic tests */
-export async function cmdSetupStatus(ctx, flags, overrides = {}) {
-  return onboardingCommand(ctx, flags, 'status', async plainEmit => {
-    const deps = { ...setupDeps, ...overrides }
-    const home = resolveHome(ctx, flags.dir)
-    const elsewhere = activeSetupRun(home) ? [] : await elsewhereWarnings(ctx, home)
-    const plain = (status, message, data = {}, fixes = [], warnings = []) =>
-      plainEmit(status, message, data, fixes, [...warnings, ...elsewhere])
-    const said = withKeptData(plain, await keptData(ctx))
-    const emit = withCreditWarning(chosenAppEmit(withInstallBehind(withGuide(said), ctx), ctx, deps, home), home, () => ctx.now())
-    const run = activeSetupRun(home)
-    // A finished background sign-in that failed is reported (and recorded) at once; no listener is started.
-    const onDisk = loadSetupState(home, ctx.now())
-    const loaded = run ? onDisk : (await recheckModelCredit(ctx, home, onDisk, deps.testModel)).state
-    const recorded = (run ? null : deps.recordListenerFailure(home, ctx.now())) ?? loaded
-    // A key that came since (a setup that was running could not record it): the sign-in is not offered again.
-    const received = keyReceived(home)
-    const state = received ? withReceivedKey(recorded) : recorded
-    // The pinned server image and the running one the last start verified (`kovo doctor` re-reads it live).
-    const lab = labReturn(home, state, ctx.now())
-    const data = { ...statusData(state, lab), server: serverStatus(ctx, home) }
-    if (run) {
-      // Records of the parked steps describe the previous run, not this one.
-      const steps = data.steps.map(rec =>
-        isPassed(rec)
-          ? rec
-          : { step: rec.step, status: rec.step === run.step ? 'running' : 'pending' },
-      )
-      const step = run.step ?? data.next.step ?? 'preflight'
-      const live = setupRunStatus(home, state, step, ctx.now())
+export const cmdSetupStatus = (ctx, flags, overrides = {}) =>
+  onboardingCommand(ctx, flags, 'status', emit => answerStatus(ctx, flags, overrides, emit))
+
+/**
+ * What `kovo status` says, given to `plainEmit`: `kovo wait` ends with the same answer.
+ * @param {object} overrides setup port overrides for hermetic tests @param {Function} plainEmit
+ */
+export async function answerStatus(ctx, flags, overrides, plainEmit) {
+  const deps = { ...setupDeps, ...overrides }
+  const home = resolveHome(ctx, flags.dir)
+  const elsewhere = activeSetupRun(home) ? [] : await elsewhereWarnings(ctx, home)
+  const plain = (status, message, data = {}, fixes = [], warnings = []) =>
+    plainEmit(status, message, data, fixes, [...warnings, ...elsewhere])
+  const said = withKeptData(plain, await keptData(ctx))
+  const emit = withCreditWarning(chosenAppEmit(withInstallBehind(withGuide(said), ctx), ctx, deps, home), home, () => ctx.now())
+  const run = activeSetupRun(home)
+  // A finished background sign-in that failed is reported (and recorded) at once; no listener is started.
+  const onDisk = loadSetupState(home, ctx.now())
+  const loaded = run ? onDisk : (await recheckModelCredit(ctx, home, onDisk, deps.testModel)).state
+  const recorded = (run ? null : deps.recordListenerFailure(home, ctx.now())) ?? loaded
+  // A key that came since (a setup that was running could not record it): the sign-in is not offered again.
+  const received = keyReceived(home)
+  // The browser sign-in has saved it already, and the next setup takes that up.
+  const saved = !isPassed(recorded.steps.model_key) && modelKeyState(ctx, home).kind === 'saved'
+  const state = received || saved ? withReceivedKey(recorded) : recorded
+  // The pinned server image and the running one the last start verified (`kovo doctor` re-reads it live).
+  const lab = labReturn(ctx, home, state, ctx.now())
+  const data = { ...statusData(state, lab), server: serverStatus(ctx, home) }
+  if (run) {
+    // Records of the parked steps describe the previous run, not this one.
+    const steps = data.steps.map(rec =>
+      isPassed(rec)
+        ? rec
+        : { step: rec.step, status: rec.step === run.step ? 'running' : 'pending' },
+    )
+    const step = run.step ?? data.next.step ?? 'preflight'
+    const live = setupRunStatus(home, state, step, ctx.now())
+    return emit(
+      'ok',
+      live.message,
+      {
+        ...data,
+        steps,
+        setupRun: { kind: 'running', ...run },
+        ...(live.job ? { job: live.job } : {}),
+        next: { kind: 'running', step, command: STATUS },
+      },
+      [remediation('Check setup progress', STATUS)],
+    )
+  }
+  // A job the last `kovo setup --json` call left running (the Windows sandbox job waits on the UAC dialog), also one
+  // that restores Kovo or the lab after every step has passed.
+  const job = state.restartPending ? null : setupJobStatus(home, state, ctx.now())
+  if (job?.kind === 'running') {
+    const next = { kind: 'running', step: job.step, command: STATUS }
+    return emit('ok', job.message, { ...data, complete: false, job: job.job, next }, [
+      remediation('Check setup progress', STATUS),
+    ])
+  }
+  if (!state.restartPending) askLeftQuestion(home, state, ctx.now())
+  const health = isPassed(state.steps.start) && !state.restartPending ? await deps.checkHealth(ctx, localConnection(ctx, home)) : null
+  /** What there is to say of setup's lab when Kovo does not start it by itself. */
+  let rests = null
+  const restsBy = found => {
+    if (found.kind === 'stopped') rests = labStoppedAnswer(ctx, found)
+    if (found.kind === 'error') rests = labUnknownAnswer(found.reason)
+  }
+  // Without the server the answer is about Kovo, and asking Docker could start its machine.
+  if (health?.ok && data.next.step === 'lab_boot' && appRepo(state) !== null)
+    restsBy(await setupLabWay(ctx, home, state, appRepo(state), deps))
+  if (job?.kind === 'crashed' && rests === null) {
+    markFailureShown(home, state, job.step, ctx.now(), { kind: 'crash' })
+    // Nothing runs any more (e.g. after a restart): polling status would wait forever, so send the agent to setup.
+    const next = { kind: 'run', step: job.step, command: STEP_COMMAND_RESUME }
+    return emit('ok', job.message, { ...data, complete: false, job: job.job, next }, [
+      remediation('Continue setup', STEP_COMMAND_RESUME),
+    ])
+  }
+  /** Labs that the next `kovo setup` stops, labs that stay off, and what a finished restore of the lab has to tell, which that setup still tells. */
+  let labSays = []
+  if (health !== null) {
+    // What is down now may be down because the job that was restoring it crashed: then say so.
+    const downBecause = (step, message) => {
+      const restore = stepJobStatus(home, state, step, ctx.now())
+      if (restore?.kind !== 'crashed') return { message, job: {} }
+      markFailureShown(home, state, step, ctx.now(), { kind: 'crash' })
+      return { message: restore.message, job: { job: restore.job } }
+    }
+    if (health.ok) {
+      const engineOf = () => deps.labEngine(ctx, home)
+      labSays = [
+        ...(await labsDueWarnings(ctx, engineOf, home, labRecorded(state))),
+        ...(await labsLeftOffWarnings(ctx, engineOf, home)),
+        ...(await labsOffWarnings(ctx, engineOf, home, [appRepo(state)])),
+      ]
+    }
+    const live = health.ok ? await labLiveness(ctx, home, state, deps, ctx.now() + JOB_WAIT_MS) : null
+    if (live !== null) restsBy(live)
+    if (live !== null && !['live', 'stopped', 'error'].includes(live.kind)) {
+      const command = STEP_COMMAND_RESUME
+      const [down, message] = live.kind === 'part_off'
+        ? [{ kind: 'lab_part_off', off: live.off }, `The lab app runs, but a part of its lab that Kovo runs is off: ${live.off.join(', ')} ` +
+          '(for example after a restart). A scan would test a broken app. Run setup to start it; the app keeps running.']
+        : [{ kind: 'lab_down' }, 'The lab app is not running (for example after a restart). Run setup to restore it.']
+      const why = downBecause('lab_boot', message)
       return emit(
         'ok',
-        live.message,
+        why.message,
+        { ...data, ...why.job, complete: false, live: down, next: { kind: 'run', step: 'lab_boot', command } },
+        [remediation('Restore the lab and continue setup', command)],
+        labSays,
+      )
+    }
+    if (!health.ok) {
+      const command = STEP_COMMAND_RESUME
+      const vm = await deps.vmState(ctx, home)
+      const off = await offSinceDown(ctx, home)
+      const stopped = vm === null || vm === 'running' ? '' : ` The Kovo VM is ${vm}; setup starts it.`
+      const where = vm === 'absent' ? ' The Kovo VM is no longer there; setup installs it again.' : stopped
+      // Not a crash that a stopped machine could have caused either: the user stopped Kovo.
+      const why = off
+        ? { message: `${offText(ctx)} That is no fault: run setup to start it again.`, job: {} }
+        : downBecause('start', 'Kovo is not running (for example after a restart). Run setup to start it again.')
+      return emit(
+        'ok',
+        `${why.message}${off ? '' : where}`,
         {
           ...data,
-          steps,
-          setupRun: { kind: 'running', ...run },
-          ...(live.job ? { job: live.job } : {}),
-          next: { kind: 'running', step, command: STATUS },
+          ...why.job,
+          complete: false,
+          live: vm === null ? { kind: 'down' } : { kind: 'down', vm },
+          next: { kind: 'run', step: 'start', command },
         },
-        [remediation('Check setup progress', STATUS)],
+        [remediation('Start Kovo again and continue setup', command)],
       )
     }
-    // A job the last `kovo setup --json` call left running (the Windows sandbox job waits on the UAC dialog), also one
-    // that restores Kovo or the lab after every step has passed.
-    const job = state.restartPending ? null : setupJobStatus(home, state, ctx.now())
-    if (job?.kind === 'running') {
-      const next = { kind: 'running', step: job.step, command: STATUS }
-      return emit('ok', job.message, { ...data, complete: false, job: job.job, next }, [
-        remediation('Check setup progress', STATUS),
-      ])
-    }
-    if (job?.kind === 'crashed') {
-      markFailureShown(home, state, job.step, ctx.now(), { kind: 'crash' })
-      // Nothing runs any more (e.g. after a restart): polling status would wait forever, so send the agent to setup.
-      const next = { kind: 'run', step: job.step, command: STEP_COMMAND_RESUME }
-      return emit('ok', job.message, { ...data, complete: false, job: job.job, next }, [
-        remediation('Continue setup', STEP_COMMAND_RESUME),
-      ])
-    }
-    /** Labs that the next `kovo setup` stops, labs that stay off, and what a finished restore of the lab has to tell, which that setup still tells. */
-    let labSays = []
-    /** What there is to say of setup's lab when the user stopped it. */
-    let rests = lab === 'stopped' && data.next.step === 'lab_boot' ? labStoppedAnswer(ctx, home, state.app.path) : null
-    if (isPassed(state.steps.start) && !state.restartPending) {
-      // What is down now may be down because the job that was restoring it crashed: then say so.
-      const downBecause = (step, message) => {
-        const restore = stepJobStatus(home, state, step, ctx.now())
-        if (restore?.kind !== 'crashed') return { message, job: {} }
-        markFailureShown(home, state, step, ctx.now(), { kind: 'crash' })
-        return { message: restore.message, job: { job: restore.job } }
-      }
-      const health = await deps.checkHealth(ctx, localConnection(ctx, home))
-      if (health.ok) {
-        const engineOf = () => deps.labEngine(ctx, home)
-        labSays = [...(await labsDueWarnings(ctx, engineOf, home, labRecorded(state))), ...(await labsLeftOffWarnings(ctx, engineOf, home))]
-      }
-      const live = health.ok ? await labLiveness(ctx, home, state, deps, ctx.now() + JOB_WAIT_MS) : null
-      if (live?.kind === 'stopped') rests = labStoppedAnswer(ctx, home, live.repo)
-      else if (live !== null && live.kind !== 'live') {
-        const command = STEP_COMMAND_RESUME
-        const [down, message] = live.kind === 'part_off'
-          ? [{ kind: 'lab_part_off', off: live.off }, `The lab app runs, but a part of its lab that Kovo runs is off: ${live.off.join(', ')} ` +
-            '(for example after a restart). A scan would test a broken app. Run setup to start it; the app keeps running.']
-          : [{ kind: 'lab_down' }, 'The lab app is not running (for example after a restart). Run setup to restore it.']
-        const why = downBecause('lab_boot', message)
-        return emit(
-          'ok',
-          why.message,
-          { ...data, ...why.job, complete: false, live: down, next: { kind: 'run', step: 'lab_boot', command } },
-          [remediation('Restore the lab and continue setup', command)],
-          labSays,
-        )
-      }
-      if (!health.ok) {
-        const command = STEP_COMMAND_RESUME
-        const vm = await deps.vmState(ctx, home)
-        const off = await offSinceDown(ctx, home)
-        const stopped = vm === null || vm === 'running' ? '' : ` The Kovo VM is ${vm}; setup starts it.`
-        const where = vm === 'absent' ? ' The Kovo VM is no longer there; setup installs it again.' : stopped
-        // Not a crash that a stopped machine could have caused either: the user stopped Kovo.
-        const why = off
-          ? { message: `${offText(ctx)} That is no fault: run setup to start it again.`, job: {} }
-          : downBecause('start', 'Kovo is not running (for example after a restart). Run setup to start it again.')
-        return emit(
-          'ok',
-          `${why.message}${off ? '' : where}`,
-          {
-            ...data,
-            ...why.job,
-            complete: false,
-            live: vm === null ? { kind: 'down' } : { kind: 'down', vm },
-            next: { kind: 'run', step: 'start', command },
-          },
-          [remediation('Start Kovo again and continue setup', command)],
-        )
-      }
-      labSays = [...labSays, ...(unreadRestoreWarnings(home, state) ?? [])]
-    }
-    if (data.complete && received) {
-      const next = { kind: 'run', step: 'model_key', command: STEP_COMMAND_RESUME }
-      return emit('ok', 'Run setup to save the new key.', { ...data, complete: false, next }, [
-        remediation('Save the new OpenRouter key', STEP_COMMAND_RESUME),
-      ])
-    }
-    // Setup's last check, as setup remembers it: only setup starts a scan worker.
-    const worker = data.complete ? await deps.scanWorkerRemembered(ctx, home) : null
-    if (data.complete && worker === null) {
-      const next = { kind: 'run', step: 'ready', command: STEP_COMMAND_RESUME }
-      return emit(
-        'ok',
-        'Setup is not complete: Kovo has not seen a scan worker start since its Docker engine or its server last changed. Run ' +
-          'setup to check it.',
-        { ...data, complete: false, next },
-        [remediation('Check that scans can run', STEP_COMMAND_RESUME)],
-        [...labSays, ...(rests === null ? [] : [{ code: rests.live.kind, message: rests.message }])],
-      )
-    }
-    const workerSays = worker?.kind === 'unchecked' ? [uncheckedWarning(worker.reason)] : []
-    if (rests !== null && !state.restartPending) {
-      const { message, next, live, fixes } = rests
-      return emit('ok', message, { ...data, complete: false, live, next }, [...fixes, ...skippedFixes(state)], [...labSays, ...workerSays])
-    }
-    const message = data.complete
-      ? 'Kovo setup is complete.'
-      : (data.next.reason ?? (data.next.step === 'lab_boot' && lab === 'restore' ? KEPT_LAB : `Next setup step: ${data.next.step}.`))
-    if (state.restartPending) {
-      // A sign-in front-loaded before the restart that failed leads, with its fixes before the restart choices.
-      const restart = restartStatusWithSignIn(state, RESTART_QUESTION, restartChoices)
-      const signIn = waitingRestartSignIn(home, state, ctx.now())
-      if (signIn.kind === 'none') return emit('ok', restart.message, data, restart.fixes)
-      return emit('ok', `${signIn.reason} ${restart.message}`, { ...data, signInUrl: signIn.url }, restart.fixes)
-    }
-    const fixes = data.complete
-        ? skippedFixes(state)
-        : data.next.kind === 'failed'
-          ? data.next.remediation
-          : [remediation('Continue setup', data.next.command), ...skippedFixes(state)]
-    if (data.next.kind === 'failed') markFailureShown(home, state, data.next.step, ctx.now(), { kind: 'failure', reason: data.next.reason })
-    return emit('ok', message, data, fixes, [...labSays, ...workerSays])
-  })
+    labSays = [...labSays, ...(unreadRestoreWarnings(home, state) ?? [])]
+  }
+  if (data.complete && received) {
+    const next = { kind: 'run', step: 'model_key', command: STEP_COMMAND_RESUME }
+    return emit('ok', 'Run setup to save the new key.', { ...data, complete: false, next }, [
+      remediation('Save the new OpenRouter key', STEP_COMMAND_RESUME),
+    ])
+  }
+  // Setup's last check, as setup remembers it: only setup starts a scan worker.
+  const worker = data.complete ? await deps.scanWorkerRemembered(ctx, home) : null
+  if (data.complete && worker === null) {
+    const next = { kind: 'run', step: 'ready', command: STEP_COMMAND_RESUME }
+    return emit(
+      'ok',
+      'Setup is not complete: Kovo has not seen a scan worker start since its Docker engine or its server last changed. Run ' +
+        'setup to check it.',
+      { ...data, complete: false, next },
+      [remediation('Check that scans can run', STEP_COMMAND_RESUME)],
+      [...labSays, ...(rests === null ? [] : [{ code: rests.live.kind, message: rests.message }])],
+    )
+  }
+  const workerSays = worker?.kind === 'unchecked' ? [uncheckedWarning(worker.reason)] : []
+  if (rests !== null && !state.restartPending) {
+    const { message, next, live, fixes } = rests
+    return emit('ok', message, { ...data, complete: false, live, next }, [...fixes, ...skippedFixes(state)], [...labSays, ...workerSays])
+  }
+  const message = data.complete
+    ? 'Kovo setup is complete.'
+    : (data.next.reason ?? (data.next.step === 'lab_boot' && lab === 'restore' ? KEPT_LAB : `Next setup step: ${data.next.step}.`))
+  if (state.restartPending) {
+    // A sign-in front-loaded before the restart that failed leads, with its fixes before the restart choices.
+    const restart = restartStatusWithSignIn(state, RESTART_QUESTION, restartChoices)
+    const signIn = waitingRestartSignIn(home, state, ctx.now())
+    if (signIn.kind === 'none') return emit('ok', restart.message, data, restart.fixes)
+    return emit('ok', `${signIn.reason} ${restart.message}`, { ...data, signInUrl: signIn.url }, restart.fixes)
+  }
+  if (data.next.kind === 'needs_human' && data.next.step === 'model_key' && keyTurn(ctx, home, false).kind === 'waiting') {
+    const wait = waitForKey(data.next.command)
+    return emit('ok', message, { ...data, next: { ...data.next, command: wait.command } }, [wait], [...labSays, ...workerSays])
+  }
+  const fixes = data.complete
+      ? skippedFixes(state)
+      : data.next.kind === 'failed'
+        ? data.next.remediation
+        : [remediation('Continue setup', data.next.command), ...skippedFixes(state)]
+  if (data.next.kind === 'failed') markFailureShown(home, state, data.next.step, ctx.now(), { kind: 'failure', reason: data.next.reason })
+  return emit('ok', message, data, fixes, [...labSays, ...workerSays])
 }

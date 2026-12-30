@@ -10,11 +10,13 @@ import type {
 } from '../sandbox/container-supervisor.ts'
 import {
   DEFAULT_UNPRIVILEGED_LAB_USER,
+  listDockerSqliteFiles,
   validateLabRunId,
   waitForHealthCheck,
   writeLabProxyTarget,
 } from '../../lab-proxy.ts'
 import type { DockerRunner } from '../../lab-proxy.ts'
+import type { DbPlantExecutor } from './db-plant.ts'
 import { LAB_PRIMARY_DEFAULT_MEMORY_BYTES } from '../../run-safety-budgets.ts'
 import { labDataVolumeName } from './lab-proxy-container-args.ts'
 import { LAB_LABELS, assertSafeLabNamedVolumeMount } from './lab-proxy-spec.ts'
@@ -282,6 +284,7 @@ function reportPatchRebuild(
 export abstract class LabRunnerBase {
   readonly supervisor: ContainerSupervisor
   protected readonly docker: DockerRunner
+  protected readonly listSqliteFiles: DbPlantExecutor['listSqliteFiles']
   protected readonly stateDir: string
   protected readonly env: NodeJS.ProcessEnv
 
@@ -304,6 +307,7 @@ export abstract class LabRunnerBase {
       this.supervisor = getSharedContainerSupervisor()
     }
     this.docker = options.docker ?? this.supervisor.docker
+    this.listSqliteFiles = options.listSqliteFiles ?? listDockerSqliteFiles
     this.env = options.env ?? this.supervisor.env
     this.stateDir = options.stateDir ?? this.supervisor.stateDir
   }
@@ -506,6 +510,7 @@ export abstract class LabRunnerBase {
     await recoverSqlLogArms(
       {
         run: (argv, signal) => this.docker([...argv], signal),
+        listSqliteFiles: this.listSqliteFiles,
         readSession: { kind: 'startup_one_shot' },
       },
       this.stateDir,

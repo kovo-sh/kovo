@@ -42,7 +42,12 @@ import {
 import { LEXICAL_SPAN_LIVENESS } from '../../verify/policy-corroboration/lexical-liveness.ts'
 import { loadJailedSourceLines } from '../source-tools.ts'
 import { claimNameOf, leadNamesOperation, type FrontierClaim } from './board-frontier.ts'
-import { leadRouteFor, withoutPageFilters, type DeclaredVariants } from './lead-page-filter.ts'
+import {
+  confirmedRouteOf,
+  leadRouteFor,
+  withoutPageFilters,
+  type DeclaredVariants,
+} from './lead-page-filter.ts'
 import { wireRefutationOf, type LeadWireRow } from './lead-wire-answer.ts'
 import { assertNever } from './seam-contracts.ts'
 import type { SourceAnchorPacket, SourceRouteSink } from './source-route-sink.ts'
@@ -277,6 +282,11 @@ export class BoardLeadLifecycle {
     return at.route === null ? at : { ...at, route: withoutPageFilters(at.route, this.declared) }
   }
 
+  /** The operation a confirmed proof is boarded under (`confirmedRouteOf`). */
+  confirmedRoute(operation: CanonicalOperationKey): CanonicalOperationKey {
+    return confirmedRouteOf(operation, this.declared)
+  }
+
   /** Whether a confirmation settles `lead`; one of another handler of its page script never does (`leadRouteFor`). */
   isSettledBy(lead: SettleableLead, c: AttemptConfirmation): boolean {
     return confirmationSettlesLead(this.leadAsSentBy(lead, c), c)
@@ -385,7 +395,7 @@ export class BoardLeadLifecycle {
     return { kind: 'claimed', row: claimed, wire }
   }
 
-  /** Take one operation or directory of the open work until its holder stops. */
+  /** Take one operation, GraphQL root field or directory of the open work until its holder stops. */
   claimFrontier(
     claim: FrontierClaim,
     workerId: string,
@@ -412,14 +422,14 @@ export class BoardLeadLifecycle {
   frontierHolderOf(claim: FrontierClaim, reader: string): string | null {
     const lease = this.frontier.get(claimNameOf(claim))
     if (lease !== undefined) return lease.workerId
-    if (claim.kind === 'source_dir') return null
+    if (claim.kind !== 'operation') return null
     const holders = this.rows().flatMap(({ lead, state }) =>
       state.kind === 'claimed' && leadNamesOperation(lead, claim) ? [state.workerId] : [],
     )
     return holders.find(h => h !== reader) ?? holders[0] ?? null
   }
 
-  /** Every held operation and directory, in claim order. */
+  /** Every held operation, GraphQL root field and directory, in claim order. */
   frontierLeases(): readonly FrontierLease[] {
     return [...this.frontier.values()]
   }

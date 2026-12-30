@@ -4,7 +4,7 @@
  */
 import type { OperationBoundaryOutcome } from '../../core/discovery/operation-ledger-types.ts'
 import { assertNever } from '../../../shared/run-status.ts'
-import { classifyBrokerFailure } from '../transport/broker-denial.ts'
+import { brokerFailureDetailOf, classifyBrokerFailure } from '../transport/broker-denial.ts'
 import type { AdmissionBudgetReasonCode } from '../transport/request-admission.ts'
 import { BrowserResponseTruncated } from './wire-tap-page-response.ts'
 
@@ -13,12 +13,22 @@ interface HopFailure {
   readonly code: string
 }
 
+/** A settled failure with the concrete error behind its code. */
+interface DetailedHopFailure extends HopFailure {
+  readonly detail: string
+}
+
 const unsent = (
   disposition: Exclude<OperationBoundaryOutcome['disposition'], 'sent'>,
   code: string,
 ): HopFailure => ({ outcome: { disposition, denyReason: code }, code })
 
-export function hopFailureOf(err: unknown): HopFailure {
+export const hopFailureOf = (err: unknown): DetailedHopFailure => ({
+  ...codedFailureOf(err),
+  detail: brokerFailureDetailOf(err),
+})
+
+function codedFailureOf(err: unknown): HopFailure {
   // The target answered: only the page was refused the body, so the endpoint stays an observed `sent` one.
   if (err instanceof BrowserResponseTruncated) {
     return {

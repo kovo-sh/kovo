@@ -30,6 +30,7 @@ import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import { testKernelPort } from './helpers/kernel-port-test-factory.ts'
 import { liveRuntimeAtWall } from './helpers/virtual-host-runtime.ts'
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
 
 const NOW = 1_000_000
 const ORIGIN = 'http://127.0.0.1:9'
@@ -64,6 +65,7 @@ function harness(spendUsd = 0.1) {
     surfaceTally: () => ledger.tally(),
     routeCoverage: () => ({ ...ledger.coverage(), anchoredDirs: [], unvisitedDirs: [] }),
     spendUsd: () => spendUsd,
+    mainPartMoney: () => moneyLeft(1, spendUsd),
     elapsedSec: () => 30,
     counter: name => void counters.push(name),
   }
@@ -178,6 +180,7 @@ async function runEngine(cfg: KovoEngineConfig, script: (n: number) => SwarmLlmR
       recordEvent: () => undefined,
       recordCounter: (n, d = 1) => void counters.set(n, (counters.get(n) ?? 0) + d),
       spendUsd: () => 0.1,
+      mainPartMoney: () => moneyLeft(1, 0.1),
       elapsedSec: () => 10,
     },
     runScratchDir: null,

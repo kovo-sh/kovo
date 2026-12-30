@@ -83,7 +83,7 @@ function appServing(...mounts: string[]) {
     },
     unproved: () => {
       const { operations, mounts: observed } = ledger.snapshot()
-      return unprovedOperationsOf(operations, observed, new ParamFrontier(ledger))
+      return unprovedOperationsOf(operations, observed, new ParamFrontier(ledger), [])
     },
     /** The routes the report found: the source one, under each mount it counts at. */
     report: () => {

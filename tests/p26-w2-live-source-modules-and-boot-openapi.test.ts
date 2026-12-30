@@ -23,7 +23,7 @@ import type {
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import { EMPTY_COVERAGE } from './helpers/root-surface-host.ts'
 import { unwiredPremiseQuery } from './helpers/kernel-port-test-factory.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 
 const TARGET = 'http://127.0.0.1:9'
 const dirs: string[] = []
@@ -93,6 +93,7 @@ async function runToTurn0(order: string[]): Promise<unknown> {
       recordEvent: () => undefined,
       recordCounter: () => undefined,
       spendUsd: () => 0,
+      mainPartMoney: () => ({ kind: 'unlimited' }),
       elapsedSec: () => 1,
     },
   } as unknown as MinimalSwarmRuntime
@@ -122,6 +123,7 @@ function attachedEngine(origin: string, test: readonly string[], argvs: string[]
       const ports = { '8080/tcp': [{ HostIp: '127.0.0.1', HostPort: port }] }
       return JSON.stringify(['c-app-a', ports, { 'com.docker.compose.project': 'app-a' }]) + '\n'
     },
+    listSqliteFiles: noSqliteSearch,
     readSession: HERMETIC_READS,
   }
 }

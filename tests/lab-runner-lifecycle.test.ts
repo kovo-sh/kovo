@@ -13,6 +13,7 @@ import { test } from 'node:test'
 import { LAB_PATHS, LabRunner } from '../src/server/lab-runner.ts'
 import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 
 function labScratchEntries(dir: string): string[] {
   const prefixes = [LAB_PATHS.repoPrefix, LAB_PATHS.proxyPrefix]
@@ -49,7 +50,7 @@ test('a Docker network failure after staging cleans repo + proxy dirs and releas
       throw new Error('fake network create failure')
     return ''
   }
-  const runner = new LabRunner({ docker, stateDir })
+  const runner = new LabRunner({ listSqliteFiles: noSqliteSearch, docker, stateDir })
   await assert.rejects(
     runner.startLabTarget({
       runId: 'run-lifecycle-net-throw',
@@ -78,7 +79,7 @@ test('overlapping startLabTarget(sameRunId) is single-flight: the second call is
     }
     return ''
   }
-  const runner = new LabRunner({ docker, stateDir })
+  const runner = new LabRunner({ listSqliteFiles: noSqliteSearch, docker, stateDir })
   const runId = 'run-lifecycle-overlap'
   const first = runner.startLabTarget({
     runId,

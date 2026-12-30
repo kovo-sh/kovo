@@ -3,8 +3,8 @@
 // (`<kovoHome>/labs/<project>.standing.json`); the next call gives that answer again when
 //
 //   made of   nothing changed since: the files of the app folder with `.kovo/` in it, the options and the Kovo version
-//   runs      every container is as healthy as it was then, and the app answers Kovo, asked at that moment and never taken
-//             from the record
+//   runs      every container is as healthy as it was then, and the app and each helper of Kovo's answer, asked at that moment and
+//             never taken from the record
 import { existsSync, readFileSync } from 'node:fs'
 import { relative, resolve } from 'node:path'
 import { peekJob } from './background-job.mjs'
@@ -12,6 +12,7 @@ import { writeFileDurable } from './durable-write.mjs'
 import { appFiles, filesHash } from './lab-app-files.mjs'
 import { readyServices } from './lab-boot.mjs'
 import { forgottenUsersNow, withoutForgottenUsers } from './lab-clerk-events.mjs'
+import { readOverride } from './lab-egress.mjs'
 import { labProjectName } from './lab-engine.mjs'
 import { readLabRecord } from './lab-record.mjs'
 import { labCompose, readManifestObject } from './lab-repo-config.mjs'
@@ -61,6 +62,21 @@ export function recordStanding(home, repo, madeOf, result) {
 }
 
 /**
+ * Whether every helper of Kovo's answers its own health check now. Docker asks one that runs every 10 s and calls it unhealthy after the
+ * third failure (`HELPER_HEALTH_TIMING`), so one that hangs is still `healthy` there for about 30 s.
+ * @param {import('./lab-network.mjs').LabEngine} engine @param {string} override the lab record's
+ * @param {Awaited<ReturnType<typeof serviceStates>>} states @param {number} timeoutMs what is left of the command's time
+ */
+async function helpersAnswer(engine, override, states, timeoutMs) {
+  const { services } = readOverride(override)
+  const asked = states.flatMap(({ service, name }) => {
+    const check = services[service]?.healthcheck
+    return check === undefined ? [] : [engine.docker(['exec', name, ...check.test.slice(1)], { timeoutMs })]
+  })
+  return (await Promise.all(asked)).every(said => said.code === 0)
+}
+
+/**
  * The answer of the last start, when the lab stands as that start left it; null when the lab has to be started.
  * @param {import('./setup-jobs.mjs').JobCtx} ctx @param {string} home @param {BootTask} task
  * @param {import('./setup-jobs.mjs').JobDeps} deps @param {number} deadline
@@ -84,10 +100,12 @@ export async function standingLab(ctx, home, task, deps, deadline) {
   if (!sameEntry || JSON.stringify(labMadeOf(ctx, task)) !== JSON.stringify(standing.madeOf)) return null
 
   const engine = deps.labEngine(ctx, home)
-  const services = readyServices(await serviceStates(labCompose(engine, { repo, project, args: restore.args, env: {} })))
+  const states = await serviceStates(labCompose(engine, { repo, project, args: restore.args, env: {} }))
+  const services = readyServices(states)
   const isHealthy = name => services.some(s => s.name === name && s.healthy)
   if (services.length === 0 || !standing.result.services.every(s => !s.healthy || isHealthy(s.name))) return null
   if ((await deps.labLive(ctx, engine, home, repo, deadline)).kind !== 'live') return null
+  if (!(await helpersAnswer(engine, restore.override, states, Math.max(1, deadline - ctx.now())))) return null
   if (chosen) saveLabEntry(home, project, entry)
   // Asked now, like the containers: the app may have been told of its users since.
   const forgotten = await forgottenUsersNow(ctx, home, repo, deps.labRpc(ctx, home, deps))

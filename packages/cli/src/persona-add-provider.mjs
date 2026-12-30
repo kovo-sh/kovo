@@ -2,13 +2,14 @@
 // a login account signs in through the provider or with what the app mails it.
 import { randomUUID } from 'node:crypto'
 import { clerkNotDone, createClerkUser, findClerkUser, personaClerk } from './lab-clerk.mjs'
-import { clerkWebhook, sendClerkUserEvent } from './lab-clerk-events.mjs'
-import { joinAsExistingUser, joinOrganization, membershipNote } from './lab-clerk-organizations.mjs'
+import { clerkWebhook, membershipEvent, organizationEvent, sendClerkEvents, userEvent } from './lab-clerk-events.mjs'
+import { joinAsExistingUser, joinOrganization, membershipNote, membershipNow, readyClerkRole } from './lab-clerk-organizations.mjs'
 import { labEngine } from './lab-engine.mjs'
-import { MAIL_SIGN_INS, readLabMailAccounts, readLabSignIn } from './lab-idp.mjs'
+import { readLabMailAccounts, readLabSignIn } from './lab-idp.mjs'
+import { MAIL_SIGN_INS } from './lab-persona-labels.mjs'
 import { madeInClerk, storedAdd } from './persona-add-again.mjs'
 import { personaLab } from './persona-context.mjs'
-import { emailAccountKey } from './persona-scan.mjs'
+import { emailAccountKey, personaViews } from './persona-scan.mjs'
 import { kovoCommand } from './user-command.mjs'
 import { CliError } from './util.mjs'
 
@@ -16,8 +17,11 @@ import { CliError } from './util.mjs'
  * @typedef {import('./persona-context.mjs').PersonaProject} PersonaProject
  * @typedef {import('./persona-add-input.mjs').SecretIo} SecretIo
  * @typedef {Extract<import('./lab-clerk.mjs').PersonaClerk, { kind: 'clerk' }>} ClerkOfLab
- * @typedef {(userId: string, type: import('./lab-clerk-events.mjs').ClerkUserEvent) =>
- *   Promise<import('./lab-clerk-events.mjs').ClerkEventReport>} ClerkUserTeller sends the lab's app one event about a user of Clerk
+ * @typedef {import('./lab-clerk-organizations.mjs').InOrganization} InOrganization
+ * @typedef {(events: import('./lab-clerk-events.mjs').ClerkEvent[]) =>
+ *   Promise<import('./lab-clerk-events.mjs').ClerkEventReport>} ClerkTeller sends the lab's app events about objects of Clerk
+ * @typedef {{ id: string, name: string, role: string }} ClerkOrganization the organization an account is in and its role there, as an
+ *   answer has it: `id` is Clerk's
  */
 
 /**
@@ -71,17 +75,38 @@ export async function viaSignInProvider(ctx, flags, home, project) {
 }
 
 /**
+ * `--clerk-role`, before anything is made for the account: the role has to be there when it gets it.
+ * @param {SecretIo} io @param {import('./lab-clerk.mjs').PersonaClerk} clerk @param {string | undefined} role @param {string} again the
+ *   same command @returns {Promise<string>} what to say of it
+ */
+export async function clerkRoleForPersona(io, clerk, role, again) {
+  if (role === undefined || clerk.kind === 'none') return ''
+  if (!clerk.organizations) {
+    throw new CliError('--clerk-role is a role in a Clerk organization, and Kovo puts no account in one while `uses` of `vendors.clerk` in '
+      + '.kovo/lab.json does not list `organizations`. Add it, boot the lab, then run the same command again. No persona was added.',
+    { hint: 'kovo lab boot --json' })
+  }
+  const ready = await readyClerkRole(io.fetch, clerk, role)
+  if (ready.kind === 'failed') throw clerkRefusal(ready, 'No persona was added', again)
+  return ready.kind === 'made' ? ` Kovo created the role ${role} in the lab's Clerk app. It has no permissions.` : ''
+}
+
+/** @param {string} tenant @param {InOrganization} membership @returns {ClerkOrganization} */
+const organizationOf = (tenant, { organizationId, role }) => ({ id: organizationId, name: tenant, role })
+
+/**
  * `--create-in-clerk`, after the persona is registered: create the user in the lab's Clerk app with the persona's
  * password and, when the app uses Clerk's organizations, make it a member of its tenant's. When Clerk refuses, the persona is
  * removed again, so no persona is left without a Clerk user that can sign in. A user Clerk already took stays there, and the same
  * command gives it a new password.
  * @param {SecretIo} io @param {ClerkOfLab} clerk
- * @param {{ email: string, password: string, tenant: string | null, privilege: string | null }} account
+ * @param {{ email: string, password: string, tenant: string | null, privilege: string | null, clerkRole: string | null }} account
  * @param {() => Promise<unknown>} removePersona @param {string} again the same command
- * @returns {Promise<{ id: string, created: boolean, organization: string }>} the user's id in Clerk, whether it is new there, and what
- *   to say of its organization
+ * @returns {Promise<{ id: string, created: boolean, note: string, organization: ClerkOrganization | null,
+ *   events: import('./lab-clerk-events.mjs').ClerkEvent[] }>} the user's id in Clerk, whether it is new there, its organization and what
+ *   to say of that, and what Clerk would send of all this
  */
-export async function createClerkUserForPersona(io, clerk, { email, password, tenant, privilege }, removePersona, again) {
+export async function createClerkUserForPersona(io, clerk, { email, password, tenant, privilege, clerkRole }, removePersona, again) {
   const refuse = async (/** @type {import('./lab-clerk.mjs').ClerkNotDone} */ failure) => {
     const undone = await removePersona().then(() => 'Kovo removed the persona it had just added',
       error => `Kovo could not remove the persona it had just added (${scrub(error?.message ?? error, password)}): remove it `
@@ -91,66 +116,111 @@ export async function createClerkUserForPersona(io, clerk, { email, password, te
   const user = await createClerkUser(io.fetch, clerk.secretKey, email, password)
   if (user.kind === 'failed') throw await refuse(user)
   const { id, created } = user
-  if (!clerk.organizations) return { id, created, organization: '' }
+  const events = [userEvent(created ? 'user.created' : 'user.updated', id)]
+  if (!clerk.organizations) return { id, created, note: '', organization: null, events }
   if (tenant === null) {
-    return { id, created, organization: ' Without --tenant it is in no Clerk organization, and a new Clerk app then treats it as signed '
-      + 'out: remove it and add it again with --tenant.' }
+    const note = ' Without --tenant it is in no Clerk organization, and a new Clerk app then treats it as signed out: remove it and add it '
+      + 'again with --tenant.'
+    return { id, created, note, organization: null, events }
   }
-  const membership = await joinOrganization(io.fetch, clerk.secretKey, id, { email, tenant, privilege })
+  const account = { email, tenant, privilege, clerkRole }
+  const membership = await joinOrganization(io.fetch, clerk, id, account)
   if (membership.kind === 'failed') throw await refuse(membership)
-  return { id, created, organization: membershipNote(tenant, membership, privilege) }
+  return {
+    id, created, note: membershipNote(clerk.devApp, account, membership), organization: organizationOf(tenant, membership),
+    events: [...events, ...membershipEvents(membership, id)],
+  }
+}
+
+/** What Clerk would send of a membership, in its order. @param {InOrganization} membership @param {string} userId */
+function membershipEvents(membership, userId) {
+  const { kind, organizationId } = membership
+  switch (kind) {
+    case 'joined':
+      return [
+        ...(membership.created ? [organizationEvent(organizationId)] : []),
+        membershipEvent('organizationMembership.created', organizationId, userId),
+      ]
+    case 'changed':
+      return [membershipEvent('organizationMembership.updated', organizationId, userId)]
+    case 'member':
+      return []
+    default:
+      throw new Error(`unexpected Clerk membership ${JSON.stringify(kind)}`)
+  }
 }
 
 /**
- * How `--create-in-clerk` tells the lab's app about the user it made in Clerk (`lab-clerk-events.mjs`), null when the lab file names no
+ * How `--create-in-clerk` tells the lab's app what it did in Clerk (`lab-clerk-events.mjs`), null when the lab file names no
  * address for that. Asked before anything is made. @param {Parameters<typeof labEngine>[0]} ctx @param {SecretIo} io
  * @param {ClerkOfLab} clerk @param {string} home @param {import('./project-resolve.mjs').ProjectLab} lab
- * @returns {ClerkUserTeller | null}
+ * @returns {ClerkTeller | null}
  */
-export function clerkUserTeller(ctx, io, clerk, home, lab) {
+export function clerkTeller(ctx, io, clerk, home, lab) {
   const hook = clerkWebhook(lab.repo)
   if (hook.kind === 'off') return null
-  return (userId, type) => {
-    const via = { fetch: io.fetch, engine: labEngine(ctx, home), lab, secretKey: clerk.secretKey, hook }
-    return sendClerkUserEvent(ctx, via, userId, type)
-  }
+  return events => sendClerkEvents(ctx, { fetch: io.fetch, engine: labEngine(ctx, home), lab, secretKey: clerk.secretKey, hook }, events)
 }
 
 /**
  * The persona that this very `persona add --create-in-clerk` added before, which a second run leaves as it is.
- * @param {import('./persona-scan.mjs').PersonaView[]} personas @param {Record<string, any>} flags @param {string} email in Clerk
+ * @param {any} detail `projectData()` of the project @param {Record<string, any>} flags @param {string} email in Clerk
  */
-export const addedBefore = (personas, flags, email) => personas.find(p =>
+export const addedBefore = (detail, flags, email) => personaViews(detail).find(p =>
   p.handle === flags.handle && p.signInWith === 'email' && p.accountKey === emailAccountKey(email)
-  && [[flags.tenant, p.tenantRef], [flags.privilege, p.privilege], [flags.role, p.roleLabel]]
-    .every(([asked, has]) => asked === undefined || asked === has))
+  && [
+    [flags.tenant, p.tenantRef], [flags.privilege, p.privilege], [flags.role, p.roleLabel],
+    [flags['clerk-role'], storedClerkRole(detail, p.id)],
+  ].every(([asked, has]) => asked === undefined || asked === has))
+
+/** The `--clerk-role` an account was added with, null without. @param {any} detail @param {string} personaId @returns {string | null} */
+export const storedClerkRole = (detail, personaId) =>
+  (detail?.personas ?? []).find((/** @type {any} */ p) => p?.id === personaId)?.loginConfig?.clerkRole ?? null
 
 /**
- * The same `persona add --create-in-clerk` once more, for an app that has to hear of the user again: it refused the event, or its data
- * was made anew. Nothing changes in Kovo or in Clerk.
- * @param {SecretIo} io @param {ClerkOfLab} clerk @param {ClerkUserTeller} tell
- * @param {{ handle: string, email: string, again: string, remove: string }} account `again`, `remove`: the commands to print
- * @returns {Promise<{ id: string, told: import('./lab-clerk-events.mjs').ClerkEventReport }>}
+ * The same `persona add --create-in-clerk` once more, for an app that has to hear of the account again: it refused an event, or its data
+ * was made anew. So it gets everything, also what Clerk had before. Nothing changes in Kovo or in Clerk.
+ * @param {SecretIo} io @param {ClerkOfLab} clerk @param {ClerkTeller} tell
+ * @param {{ handle: string, email: string, tenant: string | null, privilege: string | null, clerkRole: string | null, again: string,
+ *   remove: string }} account `again`, `remove`: the commands to print
+ * @returns {Promise<{ id: string, organization: ClerkOrganization | null, note: string,
+ *   told: import('./lab-clerk-events.mjs').ClerkEventReport }>}
  */
-export async function tellAppAgain(io, clerk, tell, { handle, email, again, remove }) {
+export async function tellAppAgain(io, clerk, tell, { handle, email, tenant, privilege, clerkRole, again, remove }) {
   const user = await findClerkUser(io.fetch, clerk.secretKey, email)
   if (user.kind === 'failed') throw clerkRefusal(clerkNotDone(`to look up ${email}`, user), `${handle} stays as it is`, again)
   if (user.kind === 'none') {
     throw new CliError(`${handle} is in the project already, but Clerk has no user ${email} any more, so there is nothing to tell the app. `
       + 'Remove it, then run the same command again: Kovo then creates the user.', { hint: remove })
   }
-  return { id: user.id, told: await tell(user.id, 'user.created') }
+  const { id } = user
+  const events = [userEvent('user.created', id)]
+  if (!clerk.organizations || tenant === null) return { id, organization: null, note: '', told: await tell(events) }
+  const membership = await membershipNow(io.fetch, clerk.secretKey, id, { email, tenant })
+  if (membership.kind === 'failed') throw clerkRefusal(membership, `${handle} stays as it is`, again)
+  if (membership.kind === 'none') {
+    const note = ` Clerk does not have it in an organization "${tenant}", so the app can hear only of the user. Remove the account and `
+      + 'add it again, and Kovo makes it a member.'
+    return { id, organization: null, note, told: await tell(events) }
+  }
+  const { organizationId } = membership
+  return {
+    id, organization: organizationOf(tenant, membership), note: membershipNote(clerk.devApp, { tenant, privilege, clerkRole }, membership),
+    told: await tell([...events, organizationEvent(organizationId), membershipEvent('organizationMembership.created', organizationId, id)]),
+  }
 }
 
 /**
- * What an answer of `persona add` says of the event: its status, `data.webhooks` and the command that sends it again.
- * @param {import('./lab-clerk-events.mjs').ClerkEventReport | null} told @param {string} again the same command
+ * What an answer of `persona add` says of the events: its status, `data.webhooks` and the command that sends them again.
+ * @param {import('./lab-clerk-events.mjs').ClerkEventReport | null} told @param {ClerkOrganization | null} organization
+ * @param {string} again the same command
  */
-export function toldApp(told, again) {
+export function toldApp(told, organization, again) {
   if (told === null) return { status: /** @type {const} */ ('ok'), said: '', data: {}, fixes: [] }
   const { webhooks, said } = told
   const failed = webhooks.state === 'failed'
   const text = 'After fixing the cause, run the same command again: it sends the app `user.created`'
+    + (organization === null ? '' : ', `organization.created` and `organizationMembership.created`')
   const fixes = failed ? [{ text, command: again }] : []
   return { status: failed ? /** @type {const} */ ('error') : /** @type {const} */ ('ok'), said, data: { webhooks }, fixes }
 }
@@ -158,13 +228,16 @@ export function toldApp(told, again) {
 /**
  * Before an account that Kovo does not create in Clerk is added: when Clerk has it, make it a member of its tenant's organization.
  * @param {SecretIo} io @param {import('./lab-clerk.mjs').PersonaClerk} clerk
- * @param {{ email: string, tenant: string | null, privilege: string | null }} account
- * @param {string} again the same command @returns {Promise<string>} what to say of it
+ * @param {{ email: string, tenant: string | null, privilege: string | null, clerkRole: string | null }} account
+ * @param {string} again the same command
+ * @returns {Promise<{ note: string, organization: ClerkOrganization | null }>} its organization, and what to say of it
  */
 export async function joinExistingClerkUser(io, clerk, account, again) {
   const membership = await joinAsExistingUser(io.fetch, clerk, account)
   if (membership.kind === 'failed') throw clerkRefusal(membership, 'No persona was added', again)
-  return membership.kind === 'not_needed' ? '' : membershipNote(/** @type {string} */ (account.tenant), membership, account.privilege)
+  if (membership.kind === 'not_needed' || clerk.kind === 'none') return { note: '', organization: null }
+  const tenant = /** @type {string} */ (account.tenant)
+  return { note: membershipNote(clerk.devApp, { ...account, tenant }, membership), organization: organizationOf(tenant, membership) }
 }
 
 /**
@@ -231,6 +304,7 @@ export const loginConfigOf = (flags, name, via) => ({
   adapter: flags.adapter ?? 'browser_session', ...name,
   ...(via.kind === 'no' ? {} : { signInVia: via.signInVia }),
   ...(via.kind === 'mail' && via.hint !== null ? { mailHint: via.hint } : {}),
+  ...(flags['clerk-role'] === undefined ? {} : { clerkRole: flags['clerk-role'] }),
   ...(flags['login-url'] === undefined ? {} : { loginUrl: flags['login-url'] }),
   ...(flags['verify-path'] === undefined ? {} : { verifyPath: flags['verify-path'] }),
 })

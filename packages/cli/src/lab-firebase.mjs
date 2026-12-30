@@ -11,14 +11,19 @@
 //   server     the app's own server signs in as the lab's service account, whose key every service of the lab file finds
 //              read-only at {@link SERVICE_ACCOUNT_PATH}. The user's own key has no part in it
 //   checks     `lab-firebase-checks.mjs`, at every boot and restart
+//   data       with `firestore` in the block the lab has a Firestore too (`lab-firestore.mjs`)
 import { createHash } from 'node:crypto'
-import { readdirSync, readFileSync } from 'node:fs'
 import { posix } from 'node:path'
 import { GOOGLE_SIGN_IN_HOST, OWN_HOSTS, SHARED_HOSTS } from '../assets/lab-firebase/hosts.mjs'
 import { parseSettings } from '../assets/lab-firebase/settings.mjs'
+import { FIRESTORE_HOST } from '../assets/lab-firestore/names.mjs'
 import { FAKE_TLS_PORT, GATE_IMAGE, readOverride, TRUST_DIR } from './lab-egress.mjs'
-import { LAB_EXT_HEALTH_TIMING, LAB_EXT_PIPES, LAB_EXT_SERVICE } from './lab-ext.mjs'
-import { FIREBASE_SERVICE, FIREBASE_VOLUME, SERVICE_ACCOUNT_PATH } from './lab-firebase-names.mjs'
+import { HELPER_HEALTH_TIMING, LAB_EXT_PIPES, LAB_EXT_SERVICE } from './lab-ext.mjs'
+import { FIREBASE_SERVICE, FIREBASE_VOLUME, FIRESTORE_SERVICE, SERVICE_ACCOUNT_PATH } from './lab-firebase-names.mjs'
+import {
+  FIRESTORE_EMULATOR_VARIABLE, FIRESTORE_NOT_COVERED, firestoreFiles, firestoreNote, firestoreServices,
+} from './lab-firestore.mjs'
+import { programFiles } from './lab-program-files.mjs'
 
 /**
  * @typedef {import('./lab-firebase-config.mjs').LabFirebase} LabFirebase
@@ -46,10 +51,14 @@ const NOT_COVERED = Object.freeze([
   'sign-in with Google through Firebase', 'phone sign-in', 'other sign-in providers', 'multi-factor sign-in', 'App Check', 'Firestore',
   'Realtime Database', 'Storage', 'Functions',
 ])
+/** @param {FirebaseOn} firebase */
+const notCovered = ({ firestore }) =>
+  firestore.kind === 'on' ? [...NOT_COVERED.filter(what => what !== 'Firestore'), ...FIRESTORE_NOT_COVERED] : [...NOT_COVERED]
 const EMULATOR_VARIABLE = 'FIREBASE_AUTH_EMULATOR_HOST'
 
 const sha256 = text => createHash('sha256').update(text).digest('hex')
-const blockHash = ({ block }) => sha256(JSON.stringify(block))
+/** Of the rules file its text counts, not only its name. */
+const blockHash = ({ block, firestore }) => sha256(JSON.stringify(firestore.kind === 'on' ? [block, firestore.rules] : block))
 
 /**
  * Where the lab's sign-in hosts lead: the routes of its sign-in provider, and those of Firebase, which take a host both have.
@@ -63,7 +72,9 @@ export function withFirebaseRoutes(firebase, signInRoutes) {
     // Only the app's server asks Firebase there. To Kovo's browsers it stays the sign-in page of the stand-in, which gets no password.
     return { vendor: 'firebase', label: LABEL, ...standIn, host, composeService: FIREBASE_SERVICE }
   })
-  return [...signInRoutes.filter(({ host }) => !hosts.includes(host)), ...own]
+  // Like the other hosts one of Firebase's to Kovo's browsers, which know no call there and so are refused every one.
+  const data = { vendor: 'firebase', label: 'Firestore', host: FIRESTORE_HOST, composeService: FIRESTORE_SERVICE }
+  return [...signInRoutes.filter(({ host }) => !hosts.includes(host)), ...own, ...(firebase.firestore.kind === 'on' ? [data] : [])]
 }
 
 /**
@@ -92,27 +103,20 @@ export function withFirebaseFiles(transparent, firebase, { appHosts, signIn }) {
     googleStandIn: signIn.kind === 'on' ? kovoExt('oidc.sock') : null,
   }
   parseSettings(settings)
-  const leaves = transparent.leaves.map(leaf =>
-    leaf.composeService !== FIREBASE_SERVICE
-      ? leaf
-      : {
-          ...leaf,
-          files: [
-            ...programFiles(),
-            { path: SETTINGS_FILE, content: JSON.stringify(settings) },
-            { path: 'firebase/tls-cert.pem', content: leaf.cert },
-            { path: 'firebase/tls-key.pem', content: leaf.key },
-          ],
-        })
+  const leaves = transparent.leaves.map(leaf => {
+    if (leaf.composeService === FIRESTORE_SERVICE) return { ...leaf, files: firestoreFiles(firebase, leaf) }
+    if (leaf.composeService !== FIREBASE_SERVICE) return leaf
+    return {
+      ...leaf,
+      files: [
+        ...programFiles('firebase', PROGRAM),
+        { path: SETTINGS_FILE, content: JSON.stringify(settings) },
+        { path: 'firebase/tls-cert.pem', content: leaf.cert },
+        { path: 'firebase/tls-key.pem', content: leaf.key },
+      ],
+    }
+  })
   return { ...transparent, leaves }
-}
-
-/** @returns {{ path: string, content: string }[]} */
-function programFiles() {
-  const assets = new URL('../assets/', import.meta.url)
-  const inFolder = path => readdirSync(new URL(path, assets)).filter(name => name.endsWith('.mjs')).sort().map(name => `${path}/${name}`)
-  const paths = PROGRAM.flatMap(path => (path.endsWith('.mjs') ? [path] : inFolder(path)))
-  return paths.map(path => ({ path: `firebase/${path}`, content: readFileSync(new URL(path, assets), 'utf8') }))
 }
 
 const LISTENING =
@@ -133,12 +137,17 @@ export function withLabFirebase(aliases, model, firebase, transparent) {
     type: 'volume', source: FIREBASE_VOLUME, target: posix.dirname(SERVICE_ACCOUNT_PATH), read_only: true,
     volume: { subpath: APP_FOLDER, nocopy: true },
   }
+  const waitedFor = [FIREBASE_SERVICE, ...(firebase.firestore.kind === 'on' ? [FIRESTORE_SERVICE] : [])]
   for (const name of Object.keys(model.services)) {
     const own = (services[name] ??= {})
-    own.depends_on = { ...own.depends_on, [FIREBASE_SERVICE]: { condition: 'service_healthy' } }
+    own.depends_on = { ...own.depends_on, ...Object.fromEntries(waitedFor.map(one => [one, { condition: 'service_healthy' }])) }
     own.volumes = [...(own.volumes ?? []), key]
   }
-  const files = transparent.kind === 'on' ? transparent.leaves.find(leaf => leaf.composeService === FIREBASE_SERVICE)?.files : undefined
+  /** What a service of Kovo's runs from: its container is made anew when that changes. @param {string} service */
+  const labelsOf = service => {
+    const files = transparent.kind === 'on' ? transparent.leaves.find(leaf => leaf.composeService === service)?.files : undefined
+    return { [BLOCK_LABEL]: blockHash(firebase), [FILES_LABEL]: sha256(JSON.stringify(files)) }
+  }
   services[FIREBASE_SERVICE] = {
     image: GATE_IMAGE,
     init: true,
@@ -147,11 +156,16 @@ export function withLabFirebase(aliases, model, firebase, transparent) {
     cap_drop: ['ALL'],
     security_opt: ['no-new-privileges:true'],
     entrypoint: ['node', `${PROGRAM_DIR}/lab-firebase/server.mjs`, `${TRUST_DIR}/${SETTINGS_FILE}`],
-    labels: { [BLOCK_LABEL]: blockHash(firebase), [FILES_LABEL]: sha256(JSON.stringify(files)) },
+    labels: labelsOf(FIREBASE_SERVICE),
     volumes: [{ type: 'volume', source: FIREBASE_VOLUME, target: HOME }],
-    healthcheck: { test: ['CMD', 'node', '-e', LISTENING], ...LAB_EXT_HEALTH_TIMING },
+    healthcheck: { test: ['CMD', 'node', '-e', LISTENING], ...HELPER_HEALTH_TIMING },
   }
   parsed.volumes = { ...parsed.volumes, [FIREBASE_VOLUME]: {} }
+  if (firebase.firestore.kind === 'on') {
+    const more = firestoreServices(firebase, labelsOf(FIRESTORE_SERVICE))
+    Object.assign(services, more.services)
+    Object.assign(parsed.volumes, more.volumes)
+  }
   return JSON.stringify(parsed)
 }
 
@@ -163,7 +177,8 @@ export function withLabFirebase(aliases, model, firebase, transparent) {
 export function recordsFirebase(override, firebase) {
   const recorded = readOverride(override).services?.[FIREBASE_SERVICE]?.labels?.[BLOCK_LABEL]
   if (recorded === (firebase.kind === 'on' ? blockHash(firebase) : undefined)) return { kind: 'same' }
-  return { kind: 'changed', what: '`firebase` in .kovo/lab.json changed since this lab was booted.' }
+  const orRules = firebase.kind === 'on' && firebase.firestore.kind === 'on' ? `, or its rules file ${firebase.firestore.rulesFile},` : ''
+  return { kind: 'changed', what: `\`firebase\` in .kovo/lab.json${orRules} changed since this lab was booted.` }
 }
 
 /**
@@ -173,14 +188,31 @@ export function recordsFirebase(override, firebase) {
  */
 export function checkFirebaseLab(firebase, model) {
   if (firebase.kind !== 'on') return { kind: 'fine' }
-  const names = Object.keys(model.services).filter(name => model.services[name]?.environment?.[EMULATOR_VARIABLE]).sort()
-  if (names.length === 0) return { kind: 'fine' }
-  const hint =
-    `${names.join(', ')} ${names.length === 1 ? 'sets' : 'set'} ${EMULATOR_VARIABLE}. With it Google's library takes tokens that ` +
-    'nobody signed, which production does not, so every finding about sign-in would be wrong. Remove it, also from env files the lab ' +
-    `uses: Kovo's Firebase sign-in service answers at Google's own addresses. The app's server signs in with ` +
-    `GOOGLE_APPLICATION_CREDENTIALS=${SERVICE_ACCOUNT_PATH}. Then retry.`
-  return { kind: 'refused', services: names.map(name => ({ name, healthy: false, logTail: [] })), hint }
+  /** @param {string} variable */
+  const setting = variable => Object.keys(model.services).filter(name => model.services[name]?.environment?.[variable]).sort()
+  /** @param {string[]} names @param {string} hint */
+  const refused = (names, hint) =>
+    ({ kind: /** @type {const} */ ('refused'), services: names.map(name => ({ name, healthy: false, logTail: [] })), hint })
+  /** @param {string[]} names @param {string} variable */
+  const subject = (names, variable) => `${names.join(', ')} ${names.length === 1 ? 'sets' : 'set'} ${variable}`
+  const signIn = setting(EMULATOR_VARIABLE)
+  if (signIn.length > 0)
+    return refused(
+      signIn,
+      `${subject(signIn, EMULATOR_VARIABLE)}. With it Google's library takes tokens that ` +
+        'nobody signed, which production does not, so every finding about sign-in would be wrong. Remove it, also from env files the lab ' +
+        `uses: Kovo's Firebase sign-in service answers at Google's own addresses. The app's server signs in with ` +
+        `GOOGLE_APPLICATION_CREDENTIALS=${SERVICE_ACCOUNT_PATH}. Then retry.`,
+    )
+  // Without `firestore` in the block the lab file may run Google's emulator itself (`kovo guide external-services`).
+  const data = firebase.firestore.kind === 'on' ? setting(FIRESTORE_EMULATOR_VARIABLE) : []
+  if (data.length === 0) return { kind: 'fine' }
+  return refused(
+    data,
+    `${subject(data, FIRESTORE_EMULATOR_VARIABLE)}. With it Google's library sends the word \`owner\` in place of a token, which only ` +
+      `Google's emulator takes for the administrator. Remove it, also from env files the lab uses: Kovo's Firestore answers at ` +
+      `${FIRESTORE_HOST}, as in production. Then retry.`,
+  )
 }
 
 /**
@@ -194,8 +226,8 @@ export function firebaseReports(firebase, signInRoutes) {
     `\`kovo lab mail --json\`. The key of the lab's own service account is at ${SERVICE_ACCOUNT_PATH} in every service: set ` +
     "GOOGLE_APPLICATION_CREDENTIALS to that path for the app's server. `accounts` of .kovo/lab.json are made at the lab's first start " +
     'only, and `kovo persona add --all-lab-accounts` adds them as test accounts. Kovo\'s own browser signs in there by password alone. ' +
-    `Not in the lab, so untested: ${NOT_COVERED.join(', ')}`
+    `Not in the lab, so untested: ${notCovered(firebase).join(', ')}${firestoreNote(firebase)}`
   const own = withFirebaseRoutes(firebase, []).filter(({ host }) => !signInRoutes.some(route => route.host === host))
-  const routes = own.map(({ host }) => `${host} -> Kovo's ${LABEL}`)
-  return [{ vendor: 'firebase', use: 'fake', decidedBy: 'kovo', untested: [...NOT_COVERED], note, routes }]
+  const routes = own.map(({ host, label }) => `${host} -> Kovo's ${label}`)
+  return [{ vendor: 'firebase', use: 'fake', decidedBy: 'kovo', untested: notCovered(firebase), note, routes }]
 }

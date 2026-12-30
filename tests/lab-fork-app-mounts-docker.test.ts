@@ -7,16 +7,18 @@
  * may not even list (root's `0700`), with no writer, is mounted as is instead of failing its copy.
  * What only the root reader may copy: `lab-fork-root-volume-copy-docker.test.ts` and its `-refusal-` sibling.
  *
- * Gate: with `KOVO_REQUIRE_DOCKER_TESTS=1` a missing daemon or image FAILS the case; unset, it is a named skip. Every
+ * Gate: it runs only with `KOVO_REQUIRE_DOCKER_TESTS=1`, where a missing daemon or image fails the case. Every
  * container runs non-root, `--cap-drop ALL`, `no-new-privileges`, on `--network none` (SANDBOX-RULE); every volume
  * carries the run label and `t.after` reaps whatever is left.
+ *
+ * @landing-docker-images node:24-bookworm-slim
  */
 import assert from 'node:assert/strict'
 import { chmodSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
-import { LAB_PROXY_IMAGE_DEFAULT } from '../src/server/lab-proxy.ts'
+import { LAB_PROXY_IMAGE_DEFAULT, listDockerSqliteFiles } from '../src/server/lab-proxy.ts'
 import { ContainerSupervisor } from '../src/server/lab-runner.ts'
 import { listenDisposableStream } from '../src/server/runtime/disposable-handles.ts'
 import type {
@@ -157,6 +159,7 @@ async function forkMountRoundTrip(t: TestContext): Promise<void> {
     docker,
     exec: {
       run: (argv: readonly string[], s?: AbortSignal) => docker([...argv], s),
+      listSqliteFiles: listDockerSqliteFiles,
       readSession: HERMETIC_READS,
     },
     supervisor: new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid }),

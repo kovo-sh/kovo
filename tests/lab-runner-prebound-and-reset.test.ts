@@ -15,6 +15,7 @@ import { LabRunner } from '../src/server/lab-runner.ts'
 import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import { resolveLabBootEnv } from '../src/server/runtime/lab/lab-runner-boot.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 
 function setup(t: { after(fn: () => void): void }) {
   const workspace = mkdtempSync(join(tmpdir(), 'kovo-lab-prebound-'))
@@ -79,7 +80,7 @@ test('forwarder is bound before the primary launch and $ref(origin:primary) reac
     }
     return ''
   }
-  const runner = new LabRunner({ docker, stateDir })
+  const runner = new LabRunner({ listSqliteFiles: noSqliteSearch, docker, stateDir })
   await assert.rejects(
     runner.startLabTarget({
       runId: 'run-prebound-origin',
@@ -119,7 +120,7 @@ test('a boot-env $ref needing live apply state fails closed before any container
     if (args[0] === 'run' && !args.includes('dev.kovo.role=net-sinkhole')) runs += 1
     return ''
   }
-  const runner = new LabRunner({ docker, stateDir })
+  const runner = new LabRunner({ listSqliteFiles: noSqliteSearch, docker, stateDir })
   await assert.rejects(
     runner.startLabTarget({
       runId: 'run-prebound-mint-ref',

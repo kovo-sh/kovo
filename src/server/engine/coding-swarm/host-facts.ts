@@ -48,7 +48,7 @@ export type RootFooterKey =
 
 /** One-line meaning of every Root footer segment (the static legend; 1:1 with {@link RootFooterKey}, render order). */
 const ROOT_PROGRESS_LEGEND: Readonly<Record<RootFooterKey, string>> = {
-  left: '$<usd> (<pct>%) / <sec>s budget and seconds left',
+  left: '$<usd> (<pct>%) / <sec>s you and your workers may still use (% of the whole budget)',
   active_children: 'running sub-workers',
   open_leads:
     'unclaimed, unsettled leads (untagged: names no oracle); served_2xx: those with a verified --at whose route ' +
@@ -126,7 +126,8 @@ export function renderRootProgressLegend(): string {
 
 /** One-line meaning of every list on the `frontier` row of a `[worker events]` push. */
 const ROOT_FRONTIER_LEGEND: Readonly<Record<keyof RootFrontier, string>> = {
-  untriedServedWrites: 'writes answered 2xx on which no access prove reached a verdict',
+  untriedServedWrites:
+    'writes answered 2xx, or only by a 302 / 303, on which no access prove reached a verdict',
   untriedFamilyWrites: 'the other such writes, each with its proof families still untried',
   unreadSiblingDirs:
     'directories of registered route handlers with source files no command or anchor named: dir, unreadCount, sample, ' +

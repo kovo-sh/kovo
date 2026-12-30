@@ -1,30 +1,15 @@
 // `kovo` command-line entry: argument parsing, help/version, dispatch, and exit-code policy.
 //   0 = success; 1 = error / timeout / auth failure / failed checks; 2 = scan found verified findings >= --fail-on.
 import { parseArgs } from 'node:util'
-import { runDoctor } from './doctor.mjs'
-import { cmdGuide } from './guide.mjs'
-import { cmdTargetClear, cmdTargetConfirm, cmdTargetShow } from './live-target.mjs'
-import { cmdMcp } from './mcp.mjs'
-import { cmdPersonaAdd, cmdPersonaList, cmdPersonaRemove, cmdPersonaTest } from './persona.mjs'
-import { SIGN_IN_VIA } from './persona-add-input.mjs'
-import { cmdPersonaSubscribe } from './persona-subscribe.mjs'
-import {
-  cmdRunsApprovals, cmdRunsApprove, cmdRunsBudget, cmdRunsDeny, cmdRunsPause, cmdRunsResume, cmdRunsStop,
-} from './run-control.mjs'
-import { agentCommand, cmdRunsExport, cmdRunsInspect, cmdRunsList, cmdScan } from './runs.mjs'
-import { installThenSetup, needsInstall } from './self-install.mjs'
-import { cmdSetup, cmdUninstall, onboardingCommand } from './setup.mjs'
-import { cmdLabBoot, cmdLabDown, cmdLabStop } from './setup-lab-commands.mjs'
-import { cmdSetupStatus } from './setup-status.mjs'
-import { cmdDown, cmdLogin, cmdLogs, cmdStatus, cmdUp, cmdUpgrade } from './stack.mjs'
-import { cmdLabAddress } from './lab-address.mjs'
-import { cmdLabLogs } from './lab-logs.mjs'
+import { agentExitCode } from './agent-envelope.mjs'
 import { LAB_BOOT_LOG_TAIL_LINES } from './lab-network.mjs'
-import { cmdLabMail } from './lab-mail.mjs'
-import { cmdLabVendor } from './lab-vendors.mjs'
+import { takeLabNews } from './lab-news.mjs'
+import { SIGN_IN_VIA } from './lab-persona-labels.mjs'
 import { helpFor, kovoCommand } from './user-command.mjs'
 import { CliError, createContext, redactSecrets } from './util.mjs'
-import { CLI_VERSION, DEFAULT_IMAGE_TAG, DEFAULT_KOVO_IMAGE, DEFAULT_WORKER_IMAGE, installSource, nodeRuntimeLabel, versionLabel } from './version.mjs'
+import {
+  CLI_VERSION, DEFAULT_IMAGE_TAG, DEFAULT_KOVO_IMAGE, DEFAULT_WORKER_IMAGE, installSource, isNpxRun, nodeRuntimeLabel, versionLabel,
+} from './version.mjs'
 import { namesKovoHere } from './which-kovo.mjs'
 
 const str = { type: 'string' }
@@ -40,6 +25,7 @@ Usage: kovo <command> [options]
 Setup:
   setup     Install the sandbox, connect OpenRouter, and choose an app
   status    Show setup progress (pass --url for stack health)
+  wait      Wait until you have signed in to OpenRouter or typed the key
   lab       Boot the selected app in its sandbox (boot | stop | down | logs | mail | vendor | address)
   uninstall Remove Kovo (pass --purge to remove its data)
 
@@ -71,10 +57,28 @@ Environment: KOVO_HOME (default ~/.kovo), KOVO_URL, KOVO_TOKEN, KOVO_DISABLE_UPD
 Exit codes:  0 ok · 1 error/timeout/auth · 2 scan found verified findings >= --fail-on · 3 scan waits for the user
              Every other command that only waits for your next step ends with 0: with --json, read "status".`
 
+/**
+ * The module of a command, with the vendors' service files, which it asks for while it works.
+ * @template M @param {Promise<M>} module @returns {Promise<M>}
+ */
+const withVendors = async module => {
+  const [loaded] = await Promise.all([module, import('./lab-vendor-catalog.mjs').then(catalog => catalog.loadVendorServices())])
+  return loaded
+}
+const [persona, runControl, runs, target] = [
+  () => import('./persona.mjs'), () => import('./run-control.mjs'), () => import('./runs.mjs'), () => import('./live-target.mjs'),
+]
+
+/**
+ * `load` imports all the code of a command, and `run` gets it first. An upgrade can replace the installed files while the command
+ * works, so nothing is imported later (`tests/kovo-cli.test.ts`). `offline`: it never asks the Kovo server.
+ */
 const COMMANDS = {
   guide: {
     options: { json: bool },
-    run: (ctx, flags, _overrides, _argv, positionals) => cmdGuide(ctx, flags, positionals),
+    offline: true,
+    load: () => import('./guide.mjs'),
+    run: ({ cmdGuide }, ctx, flags, _overrides, _argv, positionals) => cmdGuide(ctx, flags, positionals),
     positionals: 1,
     help: `Usage: kovo guide [<page>] [--json]
 
@@ -83,7 +87,8 @@ with this Kovo: no network and no setup are needed. The first line says where th
   },
   up: {
     options: { ...DIR, port: str, bind: str, tag: str, pull: bool, 'no-wait': bool, timeout: str, json: bool },
-    run: cmdUp,
+    load: () => import('./stack-up.mjs'),
+    run: ({ cmdUp }, ctx, flags, overrides) => cmdUp(ctx, flags, overrides),
     help: `Usage: kovo up [options]
 
 Materialize docker-compose.yml + docker/chromium-seccomp.json into the Kovo home, pull the pinned
@@ -101,7 +106,8 @@ Options:
   },
   upgrade: {
     options: { ...DIR, port: str, bind: str, tag: str, url: str, force: bool, 'no-wait': bool, timeout: str, json: bool },
-    run: cmdUpgrade,
+    load: () => import('./stack-upgrade.mjs'),
+    run: ({ cmdUpgrade }, ctx, flags) => cmdUpgrade(ctx, flags),
     help: `Usage: kovo upgrade [options]
 
 Move the server of an existing stack to the version of this CLI. When it has that version already,
@@ -128,7 +134,8 @@ Docker Compose without the CLI: \`KOVO_VERSION=<vX.Y.Z> docker compose up -d\` i
   },
   down: {
     options: { ...DIR, volumes: bool, json: bool },
-    run: (ctx, flags) => agentCommand(ctx, flags, 'down', emit => cmdDown(ctx, flags, emit)),
+    load: () => Promise.all([runs(), import('./stack.mjs')]),
+    run: ([{ agentCommand }, { cmdDown }], ctx, flags) => agentCommand(ctx, flags, 'down', emit => cmdDown(ctx, flags, emit)),
     help: `Usage: kovo down [--dir <path>] [--volumes] [--json]
 
 Stop the stack, every running lab, and the virtual machine or WSL distro that Kovo made for itself, so
@@ -142,14 +149,17 @@ its memory is free. Data volumes (projects, runs, findings) are kept unless --vo
       'skip-model-key': bool, 'model-key': bool, 'app-current': bool, 'app-folder': str, 'app-github': str, 'app-url': str,
       runtime: str, full: bool,
     },
-    run: (ctx, flags, overrides, argv) => (needsInstall() ? installThenSetup(ctx, flags, argv) : cmdSetup(ctx, flags, overrides.setup)),
+    // `npx @kovo-sh/cli setup` has to install Kovo first.
+    load: () => (isNpxRun() ? import('./self-install.mjs') : import('./setup.mjs')),
+    run: (code, ctx, flags, overrides, argv) =>
+      'installThenSetup' in code ? code.installThenSetup(ctx, flags, argv) : code.cmdSetup(ctx, flags, overrides.setup),
     help: `Usage: kovo setup [--json] [--full] [--resume]
 
 Install or resume the sandbox and Kovo stack, connect OpenRouter, and choose an app.
 \`npx @kovo-sh/cli setup\` first installs Kovo into ~/.kovo and puts \`kovo\` on the PATH.
 Use --app-current, --app-folder <path>, --app-github <url>, or --app-url <url> to select the app.
 With --json, setup never waits for the OpenRouter browser sign-in: it continues in the background (15 minutes);
-re-run \`kovo setup --json\` to check on it. In your own terminal, setup waits for the sign-in and goes on by itself.
+\`kovo wait --json\` ends when it is over. In your own terminal, setup waits for the sign-in and goes on by itself.
 Use --key-stdin to read an existing OpenRouter key from stdin.
 Use --key-prompt in your own terminal to type or paste a key at a hidden prompt (needs a TTY; agents never run it).
 Over SSH Kovo skips the browser sign-in (its localhost redirect cannot reach a remote browser): create a key at
@@ -172,13 +182,27 @@ With --json, the envelope holds only what comes next; add --full for every step'
   status: {
     options: { ...DIR, url: str, json: bool, full: bool },
     // `full`: the stack report is all there is, so nothing of it is left out.
-    run: (ctx, flags, overrides) => flags.url
-      ? agentCommand(ctx, { ...flags, full: true }, 'status', emit => cmdStatus(ctx, flags, emit))
-      : cmdSetupStatus(ctx, flags, overrides.setup),
+    load: flags => (flags.url ? Promise.all([runs(), import('./stack.mjs')]) : import('./setup-status.mjs')),
+    run: (code, ctx, flags, overrides) => {
+      if (!Array.isArray(code)) return code.cmdSetupStatus(ctx, flags, overrides.setup)
+      const [{ agentCommand }, { cmdStatus }] = code
+      return agentCommand(ctx, { ...flags, full: true }, 'status', emit => cmdStatus(ctx, flags, emit))
+    },
     help: `Usage: kovo status [--json] [--full] [--dir <path>]
 
 Show setup progress and the next command. Pass --url <url> for the stack health report.
 With --json, the envelope holds only what comes next; add --full for every step's record and details.`,
+  },
+  wait: {
+    options: { json: bool },
+    load: () => import('./wait.mjs'),
+    run: ({ cmdWait }, ctx, flags, overrides) => cmdWait(ctx, flags, overrides.setup),
+    help: `Usage: kovo wait [--json]
+
+Wait until you have signed in to OpenRouter, or typed the key in your own terminal. It ends when the key is there,
+when it was refused, and when the sign-in link has ended (after 15 minutes); with nothing to wait for, at once. It starts and
+changes nothing: you can stop it at any time, and several can wait at once.
+With --json, the envelope is that of \`kovo status --json\`, with what happened and the next command. It prints nothing before.`,
   },
   lab: {
     subcommands: {
@@ -187,31 +211,39 @@ With --json, the envelope holds only what comes next; add --full for every step'
           json: bool, repo: str, 'compose-file': str, service: str, port: str, plan: bool, 'learn-build-hosts': bool, force: bool,
           'same-app': bool,
         },
-        run: (ctx, flags, _positionals, overrides) => cmdLabBoot(ctx, flags, overrides.setup),
+        // In a terminal it asks about the vendors itself; else its background job does.
+        load: flags => (flags.json ? import('./setup-lab-commands.mjs') : withVendors(import('./setup-lab-commands.mjs'))),
+        run: ({ cmdLabBoot }, ctx, flags, _positionals, overrides) => cmdLabBoot(ctx, flags, overrides.setup),
       },
       stop: {
         options: { json: bool, 'app-folder': str },
-        run: (ctx, flags, _positionals, overrides) => cmdLabStop(ctx, flags, overrides.setup),
+        load: () => import('./setup-lab-commands.mjs'),
+        run: ({ cmdLabStop }, ctx, flags, _positionals, overrides) => cmdLabStop(ctx, flags, overrides.setup),
       },
       down: {
         options: { json: bool, repo: str, purge: bool },
-        run: (ctx, flags, _positionals, overrides) => cmdLabDown(ctx, flags, overrides.setup),
+        load: () => import('./setup-lab-commands.mjs'),
+        run: ({ cmdLabDown }, ctx, flags, _positionals, overrides) => cmdLabDown(ctx, flags, overrides.setup),
       },
       logs: {
         options: { json: bool, repo: str, tail: str, since: str },
-        run: (ctx, flags, positionals, overrides) => cmdLabLogs(ctx, flags, overrides.setup, positionals),
+        load: () => import('./lab-logs.mjs'),
+        run: ({ cmdLabLogs }, ctx, flags, positionals, overrides) => cmdLabLogs(ctx, flags, overrides.setup, positionals),
       },
       mail: {
         options: { json: bool, repo: str, to: str, latest: bool },
-        run: (ctx, flags, _positionals, overrides) => cmdLabMail(ctx, flags, overrides.setup),
+        load: () => import('./lab-mail.mjs'),
+        run: ({ cmdLabMail }, ctx, flags, _positionals, overrides) => cmdLabMail(ctx, flags, overrides.setup),
       },
       vendor: {
         options: { json: bool, repo: str, use: str },
-        run: (ctx, flags, positionals, overrides) => cmdLabVendor(ctx, flags, overrides.setup, positionals),
+        load: () => withVendors(import('./lab-vendors.mjs')),
+        run: ({ cmdLabVendor }, ctx, flags, positionals, overrides) => cmdLabVendor(ctx, flags, overrides.setup, positionals),
       },
       address: {
         options: { json: bool, repo: str },
-        run: (ctx, flags, positionals, overrides) => cmdLabAddress(ctx, flags, overrides.setup, positionals),
+        load: () => import('./lab-address.mjs'),
+        run: ({ cmdLabAddress }, ctx, flags, positionals, overrides) => cmdLabAddress(ctx, flags, overrides.setup, positionals),
         positionals: Infinity,
       },
     },
@@ -258,21 +290,24 @@ lab file's settings name as a URL and the app's own code serves.`,
   },
   uninstall: {
     options: { json: bool, purge: bool },
-    run: cmdUninstall,
+    load: () => import('./setup-uninstall.mjs'),
+    run: ({ cmdUninstall }, ctx, flags) => cmdUninstall(ctx, flags),
     help: `Usage: kovo uninstall [--purge] [--json]
 
 Stop Kovo and remove its CLI and PATH entries. Use --purge to also delete the managed sandbox, Kovo data, and images.`,
   },
   logs: {
     options: { ...DIR, service: str, follow: { type: 'boolean', short: 'f' }, tail: str, json: bool },
-    run: (ctx, flags) => agentCommand(ctx, flags, 'logs', emit => cmdLogs(ctx, flags, emit)),
+    load: () => Promise.all([runs(), import('./stack.mjs')]),
+    run: ([{ agentCommand }, { cmdLogs }], ctx, flags) => agentCommand(ctx, flags, 'logs', emit => cmdLogs(ctx, flags, emit)),
     help: `Usage: kovo logs [--dir <path>] [--service kovo|docker-proxy] [--follow] [--tail <n>] [--json]
 
 With --json: the newest lines (default ${LAB_BOOT_LOG_TAIL_LINES} per container) in one envelope, secrets left out; not with --follow.`,
   },
   login: {
     options: { ...DIR, ...CONN, json: bool, 'no-save': bool },
-    run: cmdLogin,
+    load: () => import('./stack.mjs'),
+    run: ({ cmdLogin }, ctx, flags) => cmdLogin(ctx, flags),
     help: `Usage: kovo login [--dir <path>] [--url <url>] [--token <hex>] [--json] [--no-save]
 
 Mint a fresh one-time (5-minute) browser sign-in link from the running stack and save the CLI
@@ -281,7 +316,8 @@ pass --url and --token (or KOVO_TOKEN).`,
   },
   doctor: {
     options: { ...DIR, url: str, json: bool },
-    run: runDoctor,
+    load: () => import('./doctor.mjs'),
+    run: ({ runDoctor }, ctx, flags) => runDoctor(ctx, flags),
     help: `Usage: kovo doctor [--dir <path>] [--url <url>] [--json]
 
 Checks: Node.js >= 20.11, Docker daemon, docker compose v2, stack files, /health, isolation
@@ -296,7 +332,8 @@ Exits 1 if any required check fails.`,
       budget: str, 'budget-usd': str, 'max-rps': str, wait: bool, 'no-wait': bool, timeout: str,
       sarif: str, markdown: str, json: bool, 'fail-on': str,
     },
-    run: cmdScan,
+    load: runs,
+    run: ({ cmdScan }, ctx, flags) => cmdScan(ctx, flags),
     help: `Usage: kovo scan --origin <url> [--origin <url> ...] [options]
 
 Create a project and run on the running Kovo server, approve the requested origins, wait for the
@@ -340,16 +377,58 @@ Exit codes: 0 complete with no verified findings >= --fail-on · 2 verified find
   },
   runs: {
     subcommands: {
-      list: { options: { ...DIR, ...CONN, project: str, limit: str, json: bool }, run: cmdRunsList },
-      inspect: { options: { ...DIR, ...CONN, json: bool }, run: cmdRunsInspect },
-      export: { options: { ...DIR, ...CONN, repo: str, format: str, out: str, json: bool }, run: cmdRunsExport },
-      approvals: { options: { ...DIR, ...CONN, json: bool }, run: cmdRunsApprovals },
-      approve: { options: { ...DIR, ...CONN, all: bool, scope: str, json: bool }, run: cmdRunsApprove, positionals: 2 },
-      deny: { options: { ...DIR, ...CONN, all: bool, json: bool }, run: cmdRunsDeny, positionals: 2 },
-      stop: { options: { ...DIR, ...CONN, json: bool }, run: cmdRunsStop },
-      pause: { options: { ...DIR, ...CONN, json: bool }, run: cmdRunsPause },
-      resume: { options: { ...DIR, ...CONN, json: bool }, run: cmdRunsResume },
-      budget: { options: { ...DIR, ...CONN, 'budget-usd': str, resume: bool, json: bool }, run: cmdRunsBudget },
+      list: {
+        options: { ...DIR, ...CONN, project: str, limit: str, json: bool },
+        load: runs,
+        run: ({ cmdRunsList }, ...given) => cmdRunsList(...given),
+      },
+      inspect: {
+        options: { ...DIR, ...CONN, json: bool },
+        load: runs,
+        run: ({ cmdRunsInspect }, ...given) => cmdRunsInspect(...given),
+      },
+      export: {
+        options: { ...DIR, ...CONN, repo: str, format: str, out: str, json: bool },
+        load: runs,
+        run: ({ cmdRunsExport }, ...given) => cmdRunsExport(...given),
+      },
+      approvals: {
+        options: { ...DIR, ...CONN, json: bool },
+        load: runControl,
+        run: ({ cmdRunsApprovals }, ...given) => cmdRunsApprovals(...given),
+      },
+      approve: {
+        options: { ...DIR, ...CONN, all: bool, scope: str, json: bool },
+        load: runControl,
+        run: ({ cmdRunsApprove }, ...given) => cmdRunsApprove(...given),
+        positionals: 2,
+      },
+      deny: {
+        options: { ...DIR, ...CONN, all: bool, json: bool },
+        load: runControl,
+        run: ({ cmdRunsDeny }, ...given) => cmdRunsDeny(...given),
+        positionals: 2,
+      },
+      stop: {
+        options: { ...DIR, ...CONN, json: bool },
+        load: runControl,
+        run: ({ cmdRunsStop }, ...given) => cmdRunsStop(...given),
+      },
+      pause: {
+        options: { ...DIR, ...CONN, json: bool },
+        load: runControl,
+        run: ({ cmdRunsPause }, ...given) => cmdRunsPause(...given),
+      },
+      resume: {
+        options: { ...DIR, ...CONN, json: bool },
+        load: runControl,
+        run: ({ cmdRunsResume }, ...given) => cmdRunsResume(...given),
+      },
+      budget: {
+        options: { ...DIR, ...CONN, 'budget-usd': str, resume: bool, json: bool },
+        load: runControl,
+        run: ({ cmdRunsBudget }, ...given) => cmdRunsBudget(...given),
+      },
     },
     help: `Usage:
   kovo runs list [--project <id>] [--limit <n>] [--json]
@@ -378,23 +457,33 @@ Common options: --url <url>, --token <hex>, --dir <path>`,
   },
   persona: {
     subcommands: {
-      list: { options: { ...DIR, ...CONN, project: str, json: bool }, run: cmdPersonaList },
+      list: {
+        options: { ...DIR, ...CONN, project: str, json: bool },
+        load: persona,
+        run: ({ cmdPersonaList }, ...given) => cmdPersonaList(...given),
+      },
       add: {
         options: {
           ...DIR, ...CONN, project: str, handle: str, role: str, tenant: str, privilege: str, kind: str, email: str, username: str,
           'login-url': str, 'sign-in-via': str, adapter: str, 'header-name': str, origin: { type: 'string', multiple: true },
           'verify-path': str, 'storage-state': str, 'secret-stdin': bool, 'secret-prompt': bool, json: bool,
-          'create-in-clerk': bool, 'all-lab-accounts': bool,
+          'create-in-clerk': bool, 'clerk-role': str, 'all-lab-accounts': bool,
         },
-        run: (ctx, flags, positionals, overrides) => cmdPersonaAdd(ctx, flags, positionals, overrides.personaIo),
+        load: persona,
+        run: ({ cmdPersonaAdd }, ctx, flags, positionals, overrides) => cmdPersonaAdd(ctx, flags, positionals, overrides.personaIo),
       },
-      remove: { options: { ...DIR, ...CONN, project: str, json: bool }, run: cmdPersonaRemove },
+      remove: {
+        options: { ...DIR, ...CONN, project: str, json: bool },
+        load: persona,
+        run: ({ cmdPersonaRemove }, ...given) => cmdPersonaRemove(...given),
+      },
       test: {
         options: {
           ...DIR, ...CONN, project: str, origin: str, 'verify-path': str, verify: str, 'verify-body': str,
           'verify-read-only': bool, fresh: bool, json: bool,
         },
-        run: (ctx, flags, positionals, overrides) => cmdPersonaTest(ctx, flags, positionals, overrides.personaIo),
+        load: persona,
+        run: ({ cmdPersonaTest }, ctx, flags, positionals, overrides) => cmdPersonaTest(ctx, flags, positionals, overrides.personaIo),
         positionals: Infinity,
       },
       subscribe: {
@@ -402,7 +491,8 @@ Common options: --url <url>, --token <hex>, --dir <path>`,
           ...DIR, ...CONN, project: str, price: str, 'checkout-path': str, 'trial-days': str, email: str, json: bool,
           'customer-metadata': { type: 'string', multiple: true }, 'subscription-metadata': { type: 'string', multiple: true },
         },
-        run: cmdPersonaSubscribe,
+        load: () => withVendors(import('./persona-subscribe.mjs')),
+        run: ({ cmdPersonaSubscribe }, ...given) => cmdPersonaSubscribe(...given),
       },
     },
     help: `Usage:
@@ -465,6 +555,9 @@ Options:
                         --verify-path and --origin go for all
   --create-in-clerk     Lab running Clerk in test mode: create the user in its Clerk app with a password Kovo
                         makes up and keeps (no secret needed)
+  --clerk-role <role>   The account's role in the Clerk organization of its --tenant, such as org:manager, when the
+                        app's code compares it with a word of its own (--create-in-clerk; default: org:admin for
+                        --privilege owner and admin, else org:member)
   --price <id>          Stripe price of the plan (subscribe)
   --customer-metadata, --subscription-metadata <k=v>
                         Fields the app links the Stripe customer or subscription to its user by (subscribe; repeatable)
@@ -477,10 +570,19 @@ Options:
     subcommands: {
       confirm: {
         options: { ...DIR, environment: str, 'owner-confirmed': bool, approvals: str, 'staging-unavailable': str, json: bool },
-        run: cmdTargetConfirm,
+        load: target,
+        run: ({ cmdTargetConfirm }, ...given) => cmdTargetConfirm(...given),
       },
-      show: { options: { ...DIR, json: bool }, run: cmdTargetShow },
-      clear: { options: { ...DIR, json: bool }, run: cmdTargetClear },
+      show: {
+        options: { ...DIR, json: bool },
+        load: target,
+        run: ({ cmdTargetShow }, ...given) => cmdTargetShow(...given),
+      },
+      clear: {
+        options: { ...DIR, json: bool },
+        load: target,
+        run: ({ cmdTargetClear }, ...given) => cmdTargetClear(...given),
+      },
     },
     help: `Usage:
   kovo target confirm <url> --environment staging|production --owner-confirmed --approvals review|auto
@@ -499,7 +601,8 @@ and the quick spend preset; production scans run read-only.`,
   },
   mcp: {
     options: { ...DIR, ...CONN },
-    run: cmdMcp,
+    load: () => import('./mcp.mjs'),
+    run: ({ cmdMcp }, ctx, flags) => cmdMcp(ctx, flags),
     help: `Usage: kovo mcp [--url <url>] [--token <hex>] [--dir <path>]
 
 Run a Model Context Protocol server on stdio (JSON-RPC 2.0, newline-delimited) so coding agents can
@@ -547,13 +650,27 @@ export async function runCli(argv, overrides = {}) {
   if (typeof overrides.latestRelease === 'function') plain.latestRelease = overrides.latestRelease
   const [command, ...rest] = argv
   // `npx @kovo-sh/cli setup` passes on the answer of the Kovo it installed, which names itself.
-  const ctx = command === 'setup' && needsInstall() ? plain : namesKovoHere(plain, COMMAND_NAMES)
+  const ctx = command === 'setup' && isNpxRun() ? plain : namesKovoHere(plain, COMMAND_NAMES)
   const help = text => plain.out(helpFor(plain, text))
   // With --json every command answers with one envelope, whatever goes wrong (never stderr text alone). A name that is no
   // command has none to answer for: exit 1 and stderr, as without --json.
   const json = rest.includes('--json') && Object.hasOwn(COMMANDS, command)
-  // Before a command runs, an error is one of its arguments.
-  let running = false
+  // Before a command runs, an error is one of its arguments. One while it is loaded means a broken install: Node.js tells it.
+  /** @type {'arguments' | 'loading' | 'running'} */
+  let stage = 'arguments'
+  /** @type {typeof import('./setup-envelope.mjs') | null} what tells an error of a running command with --json */
+  let envelope = null
+  const start = async (spec, flags, ...given) => {
+    stage = 'loading'
+    const [code, answers] = await Promise.all([
+      spec.load(flags),
+      json ? import('./setup-envelope.mjs') : null,
+      spec.offline ? null : import('./rpc.mjs').then(rpc => rpc.loadOffAnswer()),
+    ])
+    envelope = answers
+    stage = 'running'
+    return spec.run(code, ctx, flags, ...given)
+  }
   try {
     if (command === undefined || command === '--help' || command === '-h' || command === 'help') {
       help(MAIN_HELP)
@@ -584,8 +701,7 @@ export async function runCli(argv, overrides = {}) {
       const maxPositionals = subSpec.positionals ?? 1
       if (positionals.length > maxPositionals) throw new CliError(`Unexpected argument "${positionals[maxPositionals]}".`)
       // One shape for every subcommand: (ctx, flags, positionals, overrides); entries adapt it to their own signature.
-      running = true
-      return await subSpec.run(ctx, normalizeFlags(values), positionals, overrides)
+      return await start(subSpec, normalizeFlags(values), positionals, overrides)
     }
 
     const maxPositionals = spec.positionals ?? 0
@@ -597,23 +713,27 @@ export async function runCli(argv, overrides = {}) {
     if (positionals.length > maxPositionals) throw new CliError(`Unexpected argument "${positionals[maxPositionals]}".`)
     // One shape for every command: (ctx, flags, overrides, argv, positionals); entries that need a seam read it from overrides, and one that
     // hands its call on needs the options as they were typed.
-    running = true
-    return await spec.run(ctx, normalizeFlags(values), overrides, rest, positionals)
+    return await start(spec, normalizeFlags(values), overrides, rest, positionals)
   } catch (error) {
+    if (stage === 'loading') throw error
     if (json) {
       const subcommand = COMMANDS[command]?.subcommands?.[rest[0]] ? rest[0] : null
       const named = subcommand === null ? command : `${command} ${subcommand}`
+      const { onboardingCommand } = envelope ?? (await import('./setup-envelope.mjs'))
       return onboardingCommand(ctx, { json: true }, named, () => {
-        throw running || !(error instanceof CliError) ? error : new CliError(error.message, { exitCode: 8, hint: error.hint })
+        throw stage === 'running' || !(error instanceof CliError) ? error : new CliError(error.message, { exitCode: 8, hint: error.hint })
       })
     }
     if (error instanceof CliError) {
       ctx.err(`kovo: ${redactSecrets(error.message)}`)
       if (error.hint) ctx.err(`hint: ${error.hint}`)
-      return error.exitCode
+      return error.status === null ? error.exitCode : agentExitCode(command, error.status)
     }
     ctx.err(`kovo: unexpected error: ${redactSecrets(error?.message ?? error)}`)
     if (ctx.env.KOVO_DEBUG) ctx.err(redactSecrets(error?.stack ?? ''))
     return 1
+  } finally {
+    // A command without an envelope of its own.
+    for (const { message } of takeLabNews(ctx)) ctx.err(`[kovo] ${redactSecrets(message)}`)
   }
 }

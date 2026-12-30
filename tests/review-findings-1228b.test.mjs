@@ -6,9 +6,11 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import {
   chmodSync,
+  closeSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
   readdirSync,
   readFileSync,
   realpathSync,
@@ -31,7 +33,7 @@ import { sandboxOnDisk } from '../packages/cli/src/sandbox-disk.mjs'
 import { initialSetupState, saveSetupState } from '../packages/cli/src/setup-state.mjs'
 import { createContext, defaultRunner } from '../packages/cli/src/util.mjs'
 import { harness } from './helpers/cli-setup-harness.ts'
-import { execFileAsync, startForTest } from './helpers/spawn-async.ts'
+import { spawnTetheredAsync, startForTest, THE_TEST_RUNS } from './helpers/spawn-async.ts'
 import { recordStartedLab } from './helpers/started-lab.mjs'
 
 const SRC = resolve(import.meta.dirname, '..', 'packages', 'cli', 'src')
@@ -74,6 +76,7 @@ const toolPath = name =>
  * itself. Once it has said that it started, it starts no process: a child of it would look like an engine that still runs.
  */
 const ENGINE = `#!/bin/sh
+${THE_TEST_RUNS} || exit 1
 root=$ENGINE_ROOT
 while [ $# -gt 0 ]; do
   [ "$1" = --data-root ] && root=$2
@@ -92,13 +95,14 @@ esac
 trap 'rm -rf "$sock" "$XDG_RUNTIME_DIR/engine"; exit 0' TERM
 i=0
 until [ -e "$XDG_RUNTIME_DIR/trial-started" ] || [ -e "$XDG_RUNTIME_DIR/answer" ]; do
+  ${THE_TEST_RUNS} || exit 1
   [ -z "$WAITS_FOR_EVENT" ] && [ $i -ge 40 ] && break
   sleep 0.05
   i=$((i + 1))
 done
 printf %s "$root" >"$sock"
-if [ -n "$ENGINE_ROOT" ] && [ -z "$TRIAL_ENDS_LATE" ]; then : >"$XDG_RUNTIME_DIR/answered" & fi
-while [ -d "$XDG_RUNTIME_DIR" ]; do sleep 0.05; done
+if [ -n "$ENGINE_ROOT" ] && [ -z "$TRIAL_ENDS_LATE" ]; then echo >"$XDG_RUNTIME_DIR/answered"; fi
+while [ -d "$XDG_RUNTIME_DIR" ] && ${THE_TEST_RUNS}; do sleep 0.05; done
 `
 
 /** Kovo's docker client: a "socket" is a file with the data folder of the engine that answers there. */
@@ -132,8 +136,11 @@ function restarted(t, engineEnv = {}) {
   const tools = join(homedir, 'tools')
   for (const dir of [xdg, tools]) mkdirSync(dir)
   for (const name of TOOLS) symlinkSync(toolPath(name), join(tools, name))
-  // A pipe: who reads it waits, without a process, until the other end is opened and closed.
-  execFileSync('mkfifo', [join(xdg, 'answered')])
+  // A pipe: who reads it waits, without a process, for a line, or for the end of this test, which holds the other end.
+  const answered = join(xdg, 'answered')
+  execFileSync('mkfifo', [answered])
+  const held = openSync(answered, 'r+')
+  t.after(() => closeSync(held))
   put(p.dockerdRootless, ENGINE, 0o755)
   put(p.docker, CLIENT, 0o755)
   put(p.rootlesskit, '#!/bin/sh\nexec "$@"\n', 0o755)
@@ -183,11 +190,13 @@ const ctx = createContext({ homedir: process.argv[1], env: process.env, platform
 console.log(JSON.stringify(await runtimeFor(ctx, false).ensureRunning()))
 `
 
-/** A `kovo` command that needs the engine, as a process of its own. */
+/** A `kovo` command that needs the engine, as a process of its own, which ends with the test: it would start engines again. */
 async function kovoCommand(t, { homedir, env }) {
   const args = ['--input-type=module', '-e', COMMAND, homedir]
   const options = { cwd: homedir, env, signal: t.signal }
-  return JSON.parse(await execFileAsync(t, process.execPath, args, options))
+  const { status, stdout, stderr } = await spawnTetheredAsync(t, process.execPath, args, options)
+  assert.equal(status, 0, stderr)
+  return JSON.parse(stdout)
 }
 
 const onLinux = { skip: process.platform === 'linux' ? false : 'Kovo starts this engine on Linux' }
@@ -276,7 +285,7 @@ test(
   onLinux,
   async t => {
     const pc = restarted(t)
-    put(pc.p.dockerdRootless, '#!/bin/sh\nexec "$0"\n', 0o755)
+    put(pc.p.dockerdRootless, `#!/bin/sh\n${THE_TEST_RUNS} || exit\nexec "$0"\n`, 0o755)
     const own = { cwd: pc.homedir, env: pc.env }
     const { child } = startForTest(t, pc.p.dockerdRootless, [], own)
     put(pc.p.pidfile, `${child.pid}\n`)

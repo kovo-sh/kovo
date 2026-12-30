@@ -1,9 +1,9 @@
 /**
- * Which SQLite files of a container are databases of its app (`layer: runtime`): the one rule of the live discovery
- * (`lab-db-discovery.ts`, which searches a container with `find`) and of the lab copy gate (`lab-copy-gate/sqlite-files.ts`,
- * which reads the engine's archives). A leaf module: the gate runs with nothing installed beside it.
+ * Which SQLite files of a container are databases of its app (`layer: runtime`): the one rule of the live labs
+ * (`lab-db-discovery.ts`) and of the lab copy gate (`lab-copy-gate/sqlite-files.ts`). Both read archives of the container. A leaf
+ * module: the gate runs with nothing installed beside it.
  *
- *   - a file the container's settings name, wherever it is;
+ *   - a file the container's settings name, wherever it is (a setting only ever adds a place to look: it leaves no other file out);
  *   - a file below one of the folders the app keeps state in ({@link sqliteRootsOf}), on that folder's own filesystem, unless a
  *     folder of installed packages, of version control or of the system holds it, or Kovo made it itself.
  *
@@ -47,15 +47,13 @@ const at = (pattern: string): PrunedTree => ({ test: '-path', pattern })
 /**
  * Where package managers install third-party packages (npm, Python, Bundler) and version control keeps its own: files there ship
  * with a dependency, never runtime data. Then the virtual kernel filesystems and the OS image directories, matched exactly (a
- * root below one, e.g. a workdir `/usr/src/app`, is still walked; only the directory itself is pruned).
+ * root below one, e.g. a workdir `/usr/src/app`, is still searched; only the directory itself is pruned).
  */
 export const PRUNED_TREES: readonly PrunedTree[] = [
   ...[named('node_modules'), named('site-packages'), named('dist-packages'), named('.git')],
   at('*/vendor/bundle'),
   ...[at('/proc'), at('/sys'), at('/dev'), at('/usr'), at('/lib')],
 ]
-
-/** What `find` says of the folder `path`. */
 const fits = ({ test, pattern }: PrunedTree, path: string): boolean => {
   if (test === '-name') return posix.basename(path) === pattern
   return pattern.startsWith('*') ? path.endsWith(pattern.slice(1)) : path === pattern
@@ -79,10 +77,10 @@ export function sqliteRootsOf({ workdir, mounts, ram }: ContainerPlaces): readon
   return [...roots].sort()
 }
 
-/** An env value naming a SQLite file by URL scheme (`sqlite:` / `sqlite3:` / `file:`), resolved against the workdir. */
+/** An env value naming a SQLite file by URL scheme (`file:`, or one that starts with `sqlite`), resolved against the workdir. */
 function sqliteUrlFile(value: string, workdir: string): string | null {
   // @syntactic-regex: rfc RFC 8089 / RFC 3986 scheme + hier-part of a SQLite file URL — not a semantic classifier.
-  const match = /^(?:sqlite3?|file):(?:\/\/)?([^?#]+)/.exec(value.trim())
+  const match = /^(?:sqlite[a-z0-9+.-]*|file):(?:\/\/)?([^?#]+)/.exec(value.trim())
   const path = match?.[1]
   return path === undefined || path.length === 0 ? null : posix.resolve(workdir, path)
 }
@@ -100,23 +98,49 @@ const bareAbsolutePath = (value: string): string | null =>
     : null
 
 /**
- * SQLite files a container's env names: every SQLite / `file:` URL, plus bare absolute paths when the env declares the
- * SQLite engine (a value that is the bare engine token) or the path carries a SQLite file extension. Over-approximation
- * is safe: only a file that is a SQLite database counts.
+ * SQLite files a container's env names, each with the key that does: every SQLite / `file:` URL, plus bare absolute paths when
+ * the env declares the SQLite engine (a value that is the bare engine token) or the path carries a SQLite file extension.
+ * Over-approximation is safe: only a file that is a SQLite database counts.
  */
-export function sqliteFilesNamedIn(env: ReadonlyMap<string, string>, workdir: string): string[] {
-  const values = [...env.values()]
-  const declared = values.some(isSqliteToken)
-  const files = new Set<string>()
-  for (const value of values) {
+export function sqliteFilesNamedIn(
+  env: ReadonlyMap<string, string>,
+  workdir: string,
+): ReadonlyMap<string, string> {
+  const declared = [...env.values()].some(isSqliteToken)
+  const files = new Map<string, string>()
+  for (const [key, value] of env) {
     const url = sqliteUrlFile(value, workdir)
     const bare = url === null ? bareAbsolutePath(value) : null
     const ext = bare === null ? '' : posix.extname(bare).slice(1)
-    if (url !== null) files.add(url)
+    if (url !== null) files.set(url, key)
     else if (bare !== null && (declared || SQLITE_FILE_EXTENSIONS.includes(ext.toLowerCase())))
-      files.add(bare)
+      files.set(bare, key)
   }
-  return [...files].sort()
+  return files
+}
+
+/** What is plain at the start and the end of a name with an unexpanded placeholder in it. `$NAME` has no sign at its end. */
+const PLACEHOLDER =
+  // @syntactic-regex: wire-grammar a file name with a `%name%`, `${NAME}` or `$NAME` in it
+  /^([\p{L}\p{N} ._~+-]*)(?:[^\p{L}\p{N} ._~+-].*)?(?:\$\w+|[^\p{L}\p{N} ._~+-])([\p{L}\p{N} ._~+-]*)$/u
+
+/**
+ * Whether `file` can be the one that a setting means by `path`, though nothing is there: `file` ends like it. A part of `path` with a
+ * placeholder in it stands for any folders, or for any file name that starts and ends like it.
+ */
+export function isMeantBy(path: string, file: string): boolean {
+  const parts = file.split('/').reverse()
+  for (const [at, part] of path.slice(1).split('/').reverse().entries()) {
+    const own = parts[at] ?? ''
+    if (part === own) continue
+    const open = PLACEHOLDER.exec(part)
+    if (open === null) return false
+    if (at > 0) return true
+    const [, start = '', end = ''] = open
+    const isLongEnough = own.length >= start.length + end.length
+    if (end === '' || !isLongEnough || !own.startsWith(start) || !own.endsWith(end)) return false
+  }
+  return true
 }
 
 const isAtOrUnder = (path: string, folder: string): boolean =>
@@ -130,7 +154,13 @@ export function mountHolding(path: string, { mounts, ram }: ContainerPlaces): st
   return deepest
 }
 
-/** Whether a search from `root` leaves out what is at `path`: `find` tests every folder from its root down to the file. */
+/** Whether the container keeps what is at `path` in memory, where the engine shows an empty folder. */
+export function isInMemory(path: string, places: ContainerPlaces): boolean {
+  const mount = mountHolding(path, places)
+  return mount === null ? isAtOrUnder(path, SHM_DIR) : places.ram.tmpfs.includes(mount)
+}
+
+/** Whether a search from `root` leaves out what is at `path`, or a folder from its root down to it. */
 function isPruned(path: string, root: string): boolean {
   for (let folder = path; ; folder = posix.dirname(folder)) {
     if (PRUNED_TREES.some(tree => fits(tree, folder))) return true
@@ -138,7 +168,7 @@ function isPruned(path: string, root: string): boolean {
   }
 }
 
-/** Whether a search of the folders an app keeps state in, as `discoverSqliteFiles` makes it, comes to the file `path`. */
+/** Whether `path` is a database of the app when it is a SQLite file, though no setting names it. */
 export function isSearched(path: string, places: ContainerPlaces): boolean {
   const reaches = (root: string): boolean =>
     isAtOrUnder(path, root) &&

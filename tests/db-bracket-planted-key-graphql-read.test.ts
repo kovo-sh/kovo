@@ -18,7 +18,7 @@ import { bindLabDbSnapshotPort } from '../src/server/runtime/lab/lab-db-snapshot
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { bindProberIdentityPort } from '../src/server/verify/fact-log-prober-identity.ts'
 import { printedRows, runFakeSqlite3Cli } from './helpers/fake-sqlite3-cli.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 import {
   loopbackProveHost,
   startJsonFixture,
@@ -123,6 +123,7 @@ async function prove(t: TestContext, { plantedIn, guard }: Lab, script: string) 
         assertSandboxRuleArgv(argv, 'lab')
         return runFakeSqlite3Cli(argv, dir, printedRows)
       },
+      listSqliteFiles: noSqliteSearch,
       readSession: HERMETIC_READS,
     },
     connections: async () => ({

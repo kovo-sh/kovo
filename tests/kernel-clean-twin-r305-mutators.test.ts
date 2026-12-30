@@ -5,8 +5,8 @@
  * - Meta-tests on synthetic shape fixtures: every mutator (and every `PARAMETERIZED_MUTATOR_VARIANTS` point) applies,
  *   plants its own FP signal, and a mock kernel blind to exactly one signal is caught by exactly that mutator.
  * - Real kernel: the sweep of every parameter point over every confirmed corpus causal TP and the host DB row bracket
- *   seeds (0 FP, monotone) runs in the `tests/kernel-clean-twin-fuzzer-families-shard-<k>.test.ts` files, sharded by
- *   mutator family (`tests/helpers/clean-twin-family-shards.ts`).
+ *   seeds (0 FP, monotone) runs in `tests/kernel-clean-twin-fuzzer-families.test.ts`, sharded by mutator family
+ *   (`tests/helpers/clean-twin-family-shards.ts`).
  * - Auto-shrinker: a confirming chain shrinks to its single culprit step and the exchanges the confirmation rests on.
  */
 import assert from 'node:assert/strict'

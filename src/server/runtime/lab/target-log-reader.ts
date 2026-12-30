@@ -35,7 +35,11 @@ import {
   TARGET_LOG_READ_TIMEOUT_MS,
   TARGET_SQL_LOG_MAX_ROWS,
 } from '../../core/budgets/run-safety-budgets-lab.ts'
-import { runEngineArgvTail, type EngineArgvTail } from './container-engine-runner.ts'
+import {
+  listSqliteFiles,
+  runEngineArgvTail,
+  type EngineArgvTail,
+} from './container-engine-runner.ts'
 import type { DbConnection, DbPlantExecutor } from './db-plant.ts'
 import type { DockerRunner } from './lab-proxy-spec.ts'
 import { composeProjectLabels, labDbConnections } from './lab-db-plant-startup.ts'
@@ -60,11 +64,16 @@ export type { TargetLogReaderPort }
 /** Runs one admitted lab argv keeping the newest `maxBytes` of output (`logs` merges the container's stderr). */
 export interface TargetLogEngine {
   run(argv: readonly string[], signal: AbortSignal, maxBytes: number): Promise<EngineArgvTail>
+  /** Keeps nothing but the names, so no limit on output applies. */
+  readonly listSqliteFiles: DbPlantExecutor['listSqliteFiles']
 }
 
-/** The live engine binding: `runEngineArgvTail` under the `lab` role. */
+/** The live engine binding: the engine runner under the `lab` role. */
 export function labTargetLogEngine(env: NodeJS.ProcessEnv): TargetLogEngine {
-  return { run: (argv, signal, maxBytes) => runEngineArgvTail(argv, signal, 'lab', env, maxBytes) }
+  return {
+    run: (argv, signal, maxBytes) => runEngineArgvTail(argv, signal, 'lab', env, maxBytes),
+    listSqliteFiles: (query, signal) => listSqliteFiles(query, signal, env),
+  }
 }
 
 /**
@@ -487,6 +496,7 @@ export function createTargetLogReader(input: TargetLogReaderInput): TargetLogRea
       if (out.truncated) throw new Error(`engine output past ${TARGET_LOG_READ_MAX_BYTES} bytes`)
       return out.bytes.toString('utf8')
     },
+    listSqliteFiles: (query, signal) => engine.listSqliteFiles(query, signal),
     readSession: { kind: 'startup_one_shot' },
   }
   const arms = createSqlLogArms(exec, input.stateDir)

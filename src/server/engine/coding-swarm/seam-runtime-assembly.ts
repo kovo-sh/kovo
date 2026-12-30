@@ -11,7 +11,7 @@
  * Every helper takes the bridge's `SeamBridgeState`; the bridge's `close()` releases what they allocate.
  */
 import { hasUnsafeAdmissionPath } from '../../core/scope/policy.ts'
-import { isBrokerDenied } from '../../boundary/transport/broker-denial.ts'
+import { circuitScopeText, isBrokerDenied } from '../../boundary/transport/broker-denial.ts'
 import { BrokerCircuitOpen, BrokerThrottled } from '../../boundary/transport/broker-types.ts'
 import type {
   HopCustody,
@@ -66,7 +66,7 @@ import {
   resendScopeOf,
   resolveOriginRecoveryPolicies,
   sendThroughOriginRecovery,
-} from './seam-circuit-recovery.ts'
+} from '../../boundary/transport/origin-outage-recovery.ts'
 import {
   assertNever,
   runWorkspaceCounter,
@@ -210,9 +210,15 @@ function classifyRefusal(err: unknown, origin: string): SeamBrokerRefusal | null
   // `BrokerThrottled` fact (`code: 'BROKER_THROTTLED'`, `retryAfterMs`) so callers wait out the cooldown.
   if (err instanceof BrokerThrottled) return null
   if (err instanceof BrokerCircuitOpen)
-    return new SeamBrokerRefusal('BROKER_CIRCUIT_OPEN', origin, err.reason, err)
+    return new SeamBrokerRefusal(
+      'BROKER_CIRCUIT_OPEN',
+      origin,
+      err.reason,
+      err,
+      circuitScopeText(err),
+    )
   if (err instanceof HostQuarantinedError)
-    return new SeamBrokerRefusal('BROKER_CIRCUIT_OPEN', origin, err.reason, err)
+    return new SeamBrokerRefusal('BROKER_CIRCUIT_OPEN', origin, err.reason, err, 'scope=origin')
   if (isBrokerDenied(err))
     return new SeamBrokerRefusal('BROKER_DENIED', origin, err.reasonCode ?? null, err)
   // Pre-broker admission (zero wire bytes): a persona outside its origin scope is a principal-scope refusal; a
@@ -419,6 +425,7 @@ export function createSeamSend(
           : {}),
       ...(proveHop && req.disableAutoReauth === true ? { disableAutoReauth: true } : {}),
       ...(proveHop && req.rawRateLimitProbe === true ? { rawRateLimitProbe: true } : {}),
+      ...(proveHop && req.discardResponseCookies ? { discardResponseCookies: true } : {}),
       // DJ-AFL S3b: the prove host's own readback-bracket cookie custody; an explore hop never carries it.
       ...(proveHop && req.hostCookieCustody ? { hostCookieCustody: req.hostCookieCustody } : {}),
       // P5C: a `kovo.fork` round's hop dials its lab fork universe (canonical URL); an explore hop never carries it.

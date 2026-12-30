@@ -105,6 +105,15 @@ export type CitedActorBoundary =
       readonly actor: 'privileged'
       readonly lowerReplay:
         | { readonly kind: 'observed'; readonly privilege: 'low' | 'anon'; readonly arm: ArmId }
+        | {
+            readonly kind: 'observed_stored'
+            readonly privilege: 'low' | 'anon'
+            /** The fresh challenge only this store carries, in challenge A's syntax. */
+            readonly operands: HostOperands
+            readonly store: ArmId
+            readonly renders: readonly ArmId[]
+          }
+        | { readonly kind: 'replay_failed' }
         | { readonly kind: 'not_replayed' }
     }
 /** One host-sealed expression-evaluation round. */
@@ -211,9 +220,25 @@ const deliveryIds = (d: CitedEvalDelivery): ArmId[] =>
   d.kind === 'stored' ? [d.store, d.render] : [d.arm]
 const twinIds = (t: CitedTwin): ArmId[] => (t.kind === 'observed' ? deliveryIds(t.delivery) : [])
 
+/** The exchange ids of the lower-tier replay (none unless one reached the wire). */
+function lowerIds(b: CitedActorBoundary): ArmId[] {
+  if (b.actor !== 'privileged') return []
+  const r = b.lowerReplay
+  switch (r.kind) {
+    case 'observed':
+      return [r.arm]
+    case 'observed_stored':
+      return [r.store, ...r.renders]
+    case 'replay_failed':
+    case 'not_replayed':
+      return []
+    default:
+      throw new TypeError(`unhandled lower replay ${String(r satisfies never)}`)
+  }
+}
+
 /** Every exchange id the round cites (the probe, control, challenges, both twins and the lower-tier replay). */
 function citedIds(round: AlgebraicEvalRound): ArmId[] {
-  const b = round.actorBoundary
   return [
     round.probe,
     ...deliveryIds(round.control.delivery),
@@ -222,19 +247,36 @@ function citedIds(round: AlgebraicEvalRound): ArmId[] {
       ...twinIds(c.separatorTwin),
       ...twinIds(c.malformedTwin),
     ]),
-    ...(b.actor === 'privileged' && b.lowerReplay.kind === 'observed' ? [b.lowerReplay.arm] : []),
+    ...lowerIds(round.actorBoundary),
   ]
 }
 
 function actorOf(b: CitedActorBoundary, arm: (id: ArmId) => EvalArm): EvalActorBoundary {
   if (b.actor !== 'privileged') return { actor: b.actor }
   const r = b.lowerReplay
-  return r.kind === 'observed'
-    ? {
+  switch (r.kind) {
+    case 'observed':
+      return {
         actor: 'privileged',
         lowerReplay: { kind: 'observed', privilege: r.privilege, arm: arm(r.arm) },
       }
-    : { actor: 'privileged', lowerReplay: { kind: 'not_replayed' } }
+    case 'observed_stored':
+      return {
+        actor: 'privileged',
+        lowerReplay: {
+          kind: 'observed_stored',
+          privilege: r.privilege,
+          operands: r.operands,
+          store: arm(r.store),
+          renders: r.renders.map(arm),
+        },
+      }
+    case 'replay_failed':
+    case 'not_replayed':
+      return { actor: 'privileged', lowerReplay: { kind: r.kind } }
+    default:
+      throw new TypeError(`unhandled lower replay ${String(r satisfies never)}`)
+  }
 }
 
 /** Settles one sealed `algebraic_eval` round (module doc); pure: the same round always yields the same result. */

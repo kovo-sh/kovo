@@ -58,7 +58,7 @@ import {
 import { noteQuietWindowRace } from '../../prove-quiet-window.ts'
 import type { RecordedProveExchange } from '../../prove-rejection-diagnostics.ts'
 import { isHttp2xx } from '../../prove-request-targets.ts'
-import { superiorReadbackRecipe } from '../../prove-rbac-next-witness.ts'
+import { readbackAdviceLines, readbackAdviceOf } from '../../prove-rbac-next-witness.ts'
 import { rbacRefusalOf } from '../../prove-rbac-refusal-class.ts'
 import {
   inferPathTemplate,
@@ -305,9 +305,33 @@ function causalSlotGap(role: SelfGrantRole, arm: string, r: CausalSlotRefusal): 
 }
 
 /**
+ * Whether every write of a persona is setup: principal_a (the first writer the target refused a read before its first
+ * write) was refused a surface this persona is served 2xx and never refused, strictly after this persona's last write.
+ * A principal_a already served `G` has no such refusal, so its superior's writes are never set aside.
+ */
+function setupOnlyWriter(
+  writers: readonly (readonly RecordedProveExchange[])[],
+  isWrite: (e: RecordedProveExchange) => boolean,
+): (sent: readonly RecordedProveExchange[]) => boolean {
+  const refusedReads = (sent: readonly RecordedProveExchange[]) =>
+    sent.slice(0, sent.findIndex(isWrite)).filter(e => isHttpAuthDenied(e.status))
+  const principal = writers.find(sent => refusedReads(sent).length > 0)
+  if (principal === undefined) return () => false
+  return sent => {
+    const lastWrite = sent.findLast(isWrite)
+    if (sent === principal || lastWrite === undefined) return false
+    return refusedReads(principal).some(d => {
+      const onGate = sent.filter(e => !isWrite(e) && surfaceOf(e) === surfaceOf(d))
+      return lastWrite.seq < d.seq && onGate.length > 0 && onGate.every(e => isHttp2xx(e.status))
+    })
+  }
+}
+
+/**
  * The ten slots of a round that tags none of them, from wire facts alone (untagged authenticated exchanges, host
  * order). Personas are told apart by what they sent, never by name: the superior is the ONE persona that sent no
- * state-changing request (its one request is `superiorControl`, whose surface is `G`); principal_a is the persona whose
+ * state-changing request outside setup ({@link setupOnlyWriter}; its one other request is `superiorControl`, whose surface
+ * is `G`); principal_a is the persona whose
  * first write comes first (its one write is `probe`), the twin `P'` the other writer (its last write is `twinProbe`; a
  * write before it is the skeleton `twinControl`). principal_a's `G` reads before / after `probe` are `deniedBefore` / `grantedAfter`
  * and the one other surface it reads both before and after `probe` is its self read (`aliveBefore` / `aliveAfter`); a
@@ -330,14 +354,18 @@ function causalSelfGrantSlots(
   const jars = [...new Set(pool.map(e => lineage(e.actorPersona)))]
   const sentBy = (jar: string) => pool.filter(e => lineage(e.actorPersona) === jar)
   const firstWrite = (jar: string) => sentBy(jar).find(isWrite)?.seq
-  const writers = jars
+  const writing = jars
     .filter(j => firstWrite(j) !== undefined)
     .sort((a, b) => firstWrite(a)! - firstWrite(b)!)
-  const readers = jars.filter(j => firstWrite(j) === undefined)
+  const sentByWriter = new Map(writing.map(j => [j, sentBy(j)]))
+  const setupOnly = setupOnlyWriter([...sentByWriter.values()], isWrite)
+  const writers = writing.filter(j => !setupOnly(sentByWriter.get(j)!))
+  const readers = jars.filter(j => !writers.includes(j))
   if (readers.length !== 1)
     return gap(
-      `superiorControl: ${readers.length} personas sent no state-changing request (${readers.join(', ') || 'none'}); ` +
-        "the superior's one read of G must be the round's only write-free persona, or tag every slot",
+      `superiorControl: ${readers.length} personas sent no state-changing request outside setup (${readers.join(', ') || 'none'}); ` +
+        "exactly one persona, the superior, reads G once and sends any write before principal_a's refused read of G, " +
+        'or tag every slot',
     )
   if (writers.length !== 1 && writers.length !== 2)
     return gap(
@@ -376,7 +404,11 @@ function causalSelfGrantSlots(
     string,
     () => readonly RecordedProveExchange[],
   ])[] = [
-    ['superiorControl', "the superior's one request", () => sentBy(readers[0]!)],
+    [
+      'superiorControl',
+      "the superior's one request outside its setup writes",
+      () => sentBy(readers[0]!).filter(e => !isWrite(e)),
+    ],
     ['probe', "principal_a's one state-changing request", () => writesOf(p)],
     [
       'deniedBefore',
@@ -573,7 +605,8 @@ async function settleSelfGrantSlots(
     const [probe, superior] = [s('probe'), s('superiorControl')]
     adjudicateRoundProbe(state, probe, slot.values())
     const reader = personaInfoOf(core, superior.actorPersona)
-    const recipe = superiorReadbackRecipe(probe, state.exchanges, [reader])
+    const choice = { kind: 'readers', relation: 'superior', personas: [reader] } as const
+    const advice = readbackAdviceOf(probe, state.exchanges, choice)
     return buffer.settle(port => {
       port.onCounter?.(POLICY_OPEN_COUNTER)
       return rejectOn(
@@ -582,7 +615,7 @@ async function settleSelfGrantSlots(
         'premise_unbound',
         `${EFFECT_POLICY_OPEN}: ${probe.actorPersona} was refused G and opened it after this write, but no published ` +
           `schema restricts the field (${schema.gap}), so the source decides whether the write is allowed` +
-          (recipe === null ? '' : `\n${recipe}`),
+          readbackAdviceLines(advice),
       )
     })
   }

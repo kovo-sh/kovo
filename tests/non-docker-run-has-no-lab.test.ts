@@ -32,6 +32,7 @@ import type { ShimContainer } from './helpers/sealed-egress-docker-shim.ts'
 import { composeTopology, dockerShim } from './helpers/sealed-egress-lab.ts'
 import { newSharedRoundForkLedger } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 import { FRESH_STATE } from './helpers/fork-db-ports.ts'
+import { noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const SCRATCH = mkdtempSync(join(tmpdir(), 'kovo-no-lab-'))
@@ -96,6 +97,7 @@ function attachedRun(
 ) {
   const shim = dockerShim(t, topology)
   const runner = new LabRunner({
+    listSqliteFiles: noSqliteSearch,
     docker: (argv, signal) => shim.run(argv, signal ?? t.signal),
     stateDir: scratchDir(),
     env: { ...shim.env, [LAB_HOST_PROCESS_ORIGIN_ENV]: declared },

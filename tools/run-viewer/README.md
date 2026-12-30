@@ -36,9 +36,11 @@ folder, follows no links, and passes over dependencies, checkouts, logins and fo
 benchmark and app shown for a run are the first and last telling folder names on the way to it.
 
 The first sweep brings in all earlier runs; after that, a run already listed is passed over, whichever machine it came
-from. A run that cannot be copied is listed with the reason, and the sweep goes on. Runs in an older format, which
-lack a table or column that copying or showing them needs, are only counted (`olderFormatSkipped` with `--json`), not
-listed.
+from. A run that cannot be copied is listed with the reason, and the sweep goes on. Later sweeps count it but try it
+again only when its database, its logins or the file it stopped at has changed, or `COLLECTOR_VERSION` in
+`collect/failure-stamp.ts` was raised; a full disk is no such failure. The same goes for a report found later. Runs in
+an older format, which lack a table or column that copying or showing them needs, are only counted (`olderFormatSkipped`
+with `--json`), not listed.
 
 A sweep ends with its counts and the disk space used (`--json` for a script). Bytes per day are all the copies divided by
 the days since the first one, at least one day, so the number is high right after the first sweep.
@@ -84,9 +86,12 @@ never with its contents.
 
 `--auth token` installs the viewer with a shared token instead, on `127.0.0.1`.
 
-Fetching stops when the disk is down to `--min-free-gb`. Before that, when less than `--warn-free-gb` (default: 250) is
-free, the fetch job posts one message to `--warn-notify-url`, and another only after the space has recovered and run low
-again. `--warn-free-gb 0` turns this off. Stored runs are never compressed or deleted.
+The fetch job cleans runs on all workers at once and then fetches from one after the other. Its log gives the time each
+worker's sweep and `rsync` took (`sweepMs` and `rsyncMs` with `--json`).
+
+Fetching stops when the disk is down to `--min-free-gb`: install with `--min-free-gb 100` to stop at 100 GiB (default: 50).
+Stored runs are never compressed or deleted. The fetch job sends no low-space alerts: whatever monitors the machine watches
+its free space and warns before the stop is reached.
 
 ### Keeping it up to date
 
@@ -103,10 +108,9 @@ A failed update leaves the running release as it is, and `kovo-run-viewer-update
 `app/` folder says at which `stage` (`fetch`, `build`, `smoke` or `live`), why, and whether the viewer itself is down
 (`isViewerDown`).
 
-The updater also posts one message to `--notify-url` (default: the `session-visualizer-v2` room on this machine; `''` turns
-it off) for each version of `main` that fails, another if the viewer then goes down, and one when updates work again.
-Failed fetches are only announced once they have gone on for an hour (`--fetch-fail-debounce-sec`), unless the viewer is
-down too. `failure-notice.json` in the `app/` folder is there while a failure has been announced or fetches are failing.
+The updater tells nobody itself. While fetches fail, `failure-notice.json` in the `app/` folder holds the time of the first
+failure (`firstFetchFailureAt`), so that whoever reads `status.json` can ignore a short outage. The next fetch that works
+removes it.
 
 The updater and the fetch job need only Node on the devbox: `node_modules` is not needed in the checkout they run from. The
 updater sends the commit's files over `ssh` to the first of `--build-workers` it can reach. There `deploy/build-release.ts`,
@@ -130,6 +134,13 @@ the same, and `--auth none` refuses `--host`, `--port` and the settings of the o
 read the viewer through a teammate's browser, it answers only to the names in `--allowed-hosts` (`host` for any port, or
 `host:port`) and refuses requests other sites make, except a clicked link that opens a page in a tab. A request for another
 host name is refused with a link to the first name in the list, so put the address people use first, with its port.
+
+## Copy prompt
+
+What failed in a run has a "Copy prompt" button: a failed step, a rejected proof, a review that failed or whose verdict was not
+accepted, and a missed flaw. It copies the recorded error with the run, its Kovo version, its folder and what to find out, for a
+coding agent on the viewer's machine. No model is asked, and a run whose text is withheld has no such button. The text is made
+in `ui/copy-prompt.ts`.
 
 ## Known vulnerabilities
 

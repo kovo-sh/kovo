@@ -5,7 +5,7 @@ import { accessSync, constants, existsSync, readFileSync, realpathSync } from 'n
 import { basename, dirname, isAbsolute, join } from 'node:path'
 import { AGENT_SCHEMA_VERSION } from './agent-envelope.mjs'
 import { npmProgram } from './npm-program.mjs'
-import { runWindowsPowerShell } from './runtime/index.mjs'
+import { runWindowsPowerShell } from './runtime/command-context.mjs'
 import { fullPathKovo, shellQuote, windowsNotes, windowsProgram } from './user-command.mjs'
 import { assertNever, firstProgram, pathOf } from './util.mjs'
 import { CLI_VERSION, INSTALL_DIR, isNpxRun, isPlaced } from './version.mjs'

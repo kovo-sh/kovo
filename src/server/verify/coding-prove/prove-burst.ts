@@ -119,7 +119,7 @@ export async function dispatchBurst(
     core.onCounter?.('coding_prove.burst.arms', prepared.length)
     // Every factor code is drawn before the release: a step spent since its arm was prepared refuses the whole barrier
     // here, and no released arm waits for a code.
-    for (const p of prepared) if (p.secrets.kind === 'carried') p.secrets.draw()
+    for (const p of prepared) if (p.secrets.kind === 'carried') p.secrets.draw(p)
     // The release barrier: every send starts here, in this one synchronous turn. Each arm re-enters the exclusive lease,
     // so the broker admits the live arms together on bounded token debt instead of pacing them 1/rps apart (which would
     // serialize the race at the target and read as a false `parallel_within_limit`).

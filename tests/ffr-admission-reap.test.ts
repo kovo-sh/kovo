@@ -44,7 +44,7 @@ import {
   isForkRun,
   nameOfRun,
 } from './helpers/attach-fork-primary-engine.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 import { idOf } from './helpers/pg-fork-server-engine.ts'
 import { wholeInspect } from './helpers/whole-inspect.ts'
 import { bareRefusal } from './helpers/bare-refusal.ts'
@@ -130,6 +130,7 @@ function engineOf(t: TestContext, ...containers: readonly FakeContainer[]) {
   }
   const exec = {
     run: (argv: readonly string[]) => docker([...argv]),
+    listSqliteFiles: noSqliteSearch,
     readSession: HERMETIC_READS,
   }
   const supervisor = new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid })
@@ -308,7 +309,11 @@ function reapEngine(t: TestContext, held: Readonly<Record<string, readonly strin
     return ''
   }
   const supervisor = new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid })
-  const io = hostForkIo({ docker, supervisor, exec: { run: docker, readSession: HERMETIC_READS } })
+  const io = hostForkIo({
+    docker,
+    supervisor,
+    exec: { run: docker, listSqliteFiles: noSqliteSearch, readSession: HERMETIC_READS },
+  })
   return { io, left, removed, stuck }
 }
 

@@ -14,6 +14,7 @@ import { runLabDbPlantStartup } from '../src/server/runtime/lab/lab-db-plant-sta
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { printedRows, runFakeSqlite3Cli } from './helpers/fake-sqlite3-cli.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { sqliteFiles } from './helpers/sqlite-archives.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -32,6 +33,7 @@ const labExec = (file: string): DbPlantExecutor => ({
       return ''
     })
   },
+  listSqliteFiles: sqliteFiles([file]),
   readSession: HERMETIC_READS,
 })
 

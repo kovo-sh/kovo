@@ -9,6 +9,7 @@
  *     `board_messages` stays the evidenced-lead queue. A route whose words the anchored file spells is recorded as such
  *     (`sourceSpellsRoute`): the anchor alone proves a line, not the route a worker says is there. `--params` names the
  *     handler reads are declared on the route once the anchored files spell them (`source-param-verifier.ts`).
+ *     A row may name another in-scope origin (`METHOD http://svc-b/path`, or `--origin`); any other origin is refused.
  *   - `readAnchor` verifies one anchor and returns its repo-relative `path:line`.
  *   - `followLead` keeps a posted lead's anchor; `leadPacket` reads the lines around it for the worker spawned on it.
  *   - `anchoredDirs` lists the source directories a verified anchor of the run names (`anchored_dirs`).
@@ -41,8 +42,10 @@ import { dirOf } from './live-source-dirs.ts'
 import { namedSourcePathsOf } from './named-source-paths.ts'
 import type { RunSharedPlane } from './run-artifacts.ts'
 import { SOURCE_ROUTES_FILE } from './shared-plane-readme.ts'
+import { readScopedOperation, type ScopedOperationSpelling } from './scoped-operation-spelling.ts'
 import type { RunSurfaceAdapter } from './seam-surface-adapter.ts'
 import { verifySourceParams, type ParamSourceFile } from './source-param-verifier.ts'
+import { spellingOf } from './surface-spelling.ts'
 import type { SurfaceWorkCounts } from './surface-rows.ts'
 import type { WorkerScope } from './worker-open-work.ts'
 import { freezeAppPrelude, type AppPreludeFreeze } from './worker-prelude.ts'
@@ -93,7 +96,8 @@ interface SourceRouteRow {
   readonly method: string
   /**
    * `/template[?dispatch][#protocol-op]`: handlers multiplexed on one URL are distinct rows. A path keeps its
-   * declarable query (`declarableQueryOf`), or the bare parameter its handler branches on (`?source_id`).
+   * declarable query (`declarableQueryOf`), or the bare parameter its handler branches on (`?source_id`). Absolute
+   * (`http://svc-b/template`) for a route off the run's target.
    */
   readonly pathTemplate: string
   /** Repo-relative `path:line` of the handler. */
@@ -153,12 +157,12 @@ function fileSpells(load: SourceLoader, row: SourceRouteRow): boolean {
   const source = load(anchor.packet.path)
   return (
     source.ok &&
-    sourceSpellsRoute(row.pathTemplate, { path: anchor.packet.path, lines: source.lines })
+    sourceSpellsRoute(spellingOf(row, '').path, { path: anchor.packet.path, lines: source.lines })
   )
 }
 
 const ROUTE_ROW_FORM =
-  'not METHOD[,METHOD] /path file:line [--params plane:name,...] [--params-at file:line] [guard]'
+  'not METHOD[,METHOD] /path file:line [--origin scheme://host] [--params plane:name,...] [--params-at file:line] [guard]'
 
 const UNBOUND = 'no run is bound to the source-route sink'
 
@@ -210,6 +214,8 @@ function commaListOf(cells: readonly string[]): { list: string; rest: readonly s
 /** What follows a row's path; `list` is the unread `--params` value (`null`: not given). */
 interface RouteRowTail {
   readonly at: string
+  /** The unread `--origin` value (`null`: not given). */
+  readonly origin: string | null
   readonly list: string | null
   readonly paramsAt: readonly string[]
   readonly note: readonly string[]
@@ -218,6 +224,7 @@ interface RouteRowTail {
 /** The anchor and the flags of a row, in any order, then its guard note (`string`: why the row is refused). */
 function rowTailOf(cells: readonly string[]): RouteRowTail | string {
   let at = ''
+  let origin: string | null = null
   let list: string | null = null
   const paramsAt: string[] = []
   let rest = cells
@@ -228,6 +235,10 @@ function rowTailOf(cells: readonly string[]): RouteRowTail | string {
       const read = commaListOf(rest.slice(1))
       list = read.list
       rest = read.rest
+    } else if (cell === '--origin') {
+      if (origin !== null) return 'duplicate --origin: give one'
+      origin = value
+      rest = rest.slice(2)
     } else if (cell === '--params-at') {
       paramsAt.push(value)
       rest = rest.slice(2)
@@ -241,11 +252,11 @@ function rowTailOf(cells: readonly string[]): RouteRowTail | string {
   }
   if (at === '') return ROUTE_ROW_FORM
   // In the note a flag would be lost without a word (`--params=x` included).
-  const misplaced = rest.find(cell => cell.startsWith('--params'))
+  const misplaced = rest.find(cell => cell.startsWith('--params') || cell.startsWith('--origin'))
   if (misplaced !== undefined)
-    return `'${misplaced}' in the guard note: write --params <list> and --params-at <file:line> before it`
+    return `'${misplaced}' in the guard note: write --origin <origin>, --params <list> and --params-at <file:line> before it`
   if (list === null && paramsAt.length > 0) return '--params-at needs --params'
-  return { at, list, paramsAt, note: rest }
+  return { at, origin, list, paramsAt, note: rest }
 }
 
 /** The parameters `list` names, spelled by the handler's file or one of the `--params-at` files (`string`: the refusal). */
@@ -276,12 +287,16 @@ function rowCellsOf(raw: string): string[] {
 }
 
 /**
- * One `METHOD[,METHOD] /path [--at] file:line [--params list] [--params-at file:line] [guard note]` line, as one row per
+ * One `METHOD[,METHOD] /path [--at] file:line [--origin origin] [--params list] [--params-at file:line] [guard note]` line, as one row per
  * distinct method and declared branch parameter (`string`: why the whole line is refused, e.g. a branch its anchored file never spells).
  */
-function routeRowsOf(load: SourceLoader, raw: string): readonly SourceRouteRow[] | string {
+function routeRowsOf(
+  load: SourceLoader,
+  ledger: RunSurfaceAdapter,
+  raw: string,
+): readonly SourceRouteRow[] | string {
   const { list, rest } = commaListOf(rowCellsOf(raw))
-  const [path = '', ...cells] = rest
+  const [spelled = '', ...cells] = rest
   const tail = rowTailOf(cells)
   if (typeof tail === 'string') return tail
   const templates = new Map<string, readonly string[]>()
@@ -289,9 +304,13 @@ function routeRowsOf(load: SourceLoader, raw: string): readonly SourceRouteRow[]
   for (const token of list.split(',')) {
     const method = canonicalMethod(token)
     if (!isHttpMethod(method)) return `'${token.trim()}' in '${list}' is not an HTTP method`
+    const named = ledger.readOperation({ method, pathTemplate: spelled }, tail.origin)
+    if (named.kind === 'refused') return named.reason
+    const { path } = named
     const route = parseSourceOperationKey(`${method} ${path}`)
     if (route === null) return ROUTE_ROW_FORM
-    const template = splitLeadOperationKey(route).path
+    const rooted = splitLeadOperationKey(route).path
+    const template = named.kind === 'scoped' ? ledger.templateOn(named.origin, rooted) : rooted
     const declared = spelledDeclarableQueryOf(method, path)
     const names = declared === '' ? spelledParamNamesOf(path, 'source') : []
     for (const name of names) branches.add(name)
@@ -353,6 +372,19 @@ export class SourceRouteSink {
     return typeof load === 'string' ? refused(load) : anchorPacketOf(load, raw)
   }
 
+  /** Read an operation a worker named against the run's origins; while no run is bound none is in scope. */
+  readOperation(
+    op: { readonly method: string; readonly path: string },
+    origin: string | null,
+  ): ScopedOperationSpelling {
+    return this.state.kind === 'unbound'
+      ? readScopedOperation(op, origin, new Set())
+      : this.state.run.routeLedger.readOperation(
+          { method: op.method, pathTemplate: op.path },
+          origin,
+        )
+  }
+
   /** Register the valid lines of a batch (one row per method each names); an invalid line is reported, never written. */
   registerRoutes(workerId: string, batch: string): RouteRegistration {
     const load = this.loader()
@@ -363,7 +395,7 @@ export class SourceRouteSink {
     const reasons: string[] = []
     for (const [i, raw] of batch.split('\n').entries()) {
       if (raw.trim() === '') continue
-      const read = routeRowsOf(load, raw)
+      const read = routeRowsOf(load, routeLedger, raw)
       if (typeof read === 'string') reasons.push(`row ${i + 1}: ${read}`)
       else rows.push(...read)
     }
@@ -393,6 +425,7 @@ export class SourceRouteSink {
       this.rows.add(key)
       const file = handlerFileOf(r)
       this.dirs.add(dirOf(file))
+      // `areaOfRoute` names no origin, so only the target's routes answer it (an absolute template has no shape).
       const shape = shapeKeyOf(`${r.method} ${r.pathTemplate}`, 'exact')
       if (shape !== null && !this.handlers.has(shape)) this.handlers.set(shape, file)
     }

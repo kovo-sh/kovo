@@ -1,18 +1,20 @@
 /**
  * Which SQLite files of a container are databases of its app (`lab/lab-sqlite-places.ts`): the lab copy gate names each one
- * once, by a path the container itself finds it at, and takes for one just what the live discovery does. The live side is the
- * real `find` of this computer on a scratch tree; the gate on a real engine: `lab-copy-gate-sqlite-docker.test.ts`.
+ * once, by a path the container itself finds it at, and takes for one just what the live discovery does. The live side reads
+ * a scratch tree with the real `find`; the gate on a real engine: `lab-copy-gate-sqlite-docker.test.ts`. Then which file a setting
+ * means.
  */
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { databasesOf } from '../src/server/runtime/lab-copy-gate/sqlite-files.ts'
 import type { AppMount } from '../src/server/runtime/lab-copy-gate/sqlite-files.ts'
-import { discoverSqliteFiles } from '../src/server/runtime/lab/lab-db-discovery.ts'
+import { findSqlite } from '../src/server/runtime/lab/lab-db-discovery.ts'
+import { isMeantBy } from '../src/server/runtime/lab/lab-sqlite-places.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { treeFiles, treeProgram } from './helpers/sqlite-archives.ts'
 
 const app = (env: Readonly<Record<string, string>> = {}, inMemory: readonly string[] = []) => ({
   ...{ env: new Map(Object.entries(env)), config: { WorkingDir: '/srv' }, inMemory },
@@ -71,19 +73,20 @@ test('the gate takes the files for databases of the app that the live discovery 
   for (const path of [...kept, ...left]) write(join(data, path))
   const elsewhere = write(join(outside, 'z.db'))
 
-  const live = await discoverSqliteFiles(
+  const live = await findSqlite(
     {
-      ...{ id: 'app', workdir, mounts: [{ destination: data, writable: true }] },
+      ...{ id: 'app', env: new Map(), workdir, mounts: [{ destination: data, writable: true }] },
       ram: { tmpfs: [], shm: 'absent' },
     },
     {
-      run: async argv => execFileSync('find', argv.slice(3), { encoding: 'utf8' }),
+      run: async argv => (await treeProgram(argv, path => path)) ?? assert.fail(argv.join(' ')),
+      listSqliteFiles: treeFiles(path => path),
       readSession: HERMETIC_READS,
     },
     t.signal,
   )
   const wanted = [workdir, data].flatMap(dir => kept.map(path => join(dir, path))).sort()
-  assert.deepEqual(live, { kind: 'files', files: wanted, unsearchable: [] })
+  assert.deepEqual(live, { files: wanted, unread: [], awaited: [], notes: [] })
 
   const seen = databasesOf(
     { env: new Map(), config: { WorkingDir: workdir }, inMemory: [] },
@@ -110,4 +113,21 @@ test('a read-only mount and a folder of packages hold no database of the app, un
     [c, b],
     [a],
   ])
+})
+
+test('a setting means a file that ends like it, whatever placeholder it has', () => {
+  const cases: readonly (readonly [string, string, boolean])[] = [
+    ['/app.db', '/srv/app.db', true],
+    ['/data/app.db', '/srv/app.db', false],
+    ['/srv/my app.db', '/srv/my other app.db', false],
+    ['/%kernel.project_dir%/var/data_%kernel.environment%.db', '/srv/var/data_dev.db', true],
+    ['/%kernel.project_dir%/var/data_%kernel.environment%.db', '/srv/data_dev.db', false],
+    ['/srv/${DATA_DIR}/data_${APP_ENV}.db', '/mnt/deep/er/data_dev.db', true],
+    ['/srv/data_$APP_ENV.db', '/srv/data_dev.db', true],
+    ['/srv/data_$A-$B.db', '/srv/data_dev-1.db', true],
+    ['/srv/data_$APP_ENV.db', '/srv/data_dev.sqlite', false],
+    ['/srv/${DB_FILE}', '/srv/app.db', false],
+  ]
+  for (const [setting, file, isMeant] of cases)
+    assert.equal(isMeantBy(setting, file), isMeant, `${setting} ${file}`)
 })

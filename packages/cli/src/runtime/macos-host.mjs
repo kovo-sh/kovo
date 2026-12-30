@@ -38,8 +38,10 @@ const PROBE_TIMEOUT_MS = 15_000
  *   sleep: (ms: number) => Promise<void>,
  *   interruptedScans: () => Promise<import('./linux.mjs').ScanUse>,
  *   serverReachesDocker: () => Promise<boolean>,
+ *   beforeRestart: () => Promise<() => void>,
  * }} RuntimeCtx `interruptedScans`: the scans that a stop of the VM interrupts, asked without its engine; `serverReachesDocker`:
- *   the Kovo server, which runs in the VM, says that Docker answers it
+ *   the Kovo server, which runs in the VM, says that Docker answers it; `beforeRestart`: before a VM that is on stops and
+ *   starts again. It throws when the user has to answer something first, and answers what to call when the VM did not stop
  * @typedef {{ kind: 'fresh' } | { kind: 'reused' | 'beside_stopped', notice: string }} Reuse
  *   `reused`: setup kept a Kovo Colima VM (and its data disk) left by an earlier install; `notice` says so in plain words.
  *   `beside_stopped` (Linux): Kovo set up its own Docker because the one of this computer is not running.

@@ -2,8 +2,8 @@
 id: roadmap
 title: Kovo Platform Roadmap
 subtitle: What Kovo supports today and what is on the roadmap.
-prevLabel: Overview
-prevHref: ./
+prevLabel: Usage
+prevHref: ./usage.html
 nextLabel: Vulnerability Types
 nextHref: ./vulnerabilities.html
 ---

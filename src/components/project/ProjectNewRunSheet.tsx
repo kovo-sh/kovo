@@ -9,6 +9,7 @@ import {
   maxRpsPerOriginCeiling,
 } from '../../domain.ts'
 import { cn } from '../../lib/cn.ts'
+import { budgetWarning } from '../../shared/scan-budget.ts'
 import { useAction } from '../common.tsx'
 import { Icon } from '../run/icons.tsx'
 import { CONFIGURE_MODEL_LABEL, ModelRequiredCallout, useQuickAddModel } from '../settings/ModelRequiredGate.tsx'
@@ -217,6 +218,7 @@ export function ProjectNewRunSheet({
   const errorRef = useFocusedSubmitError(runAction.error, runAction.pending, submitRef)
 
   const limits = parseRunLimits({ budgetText, rateText, reqsText, unlimitedReqs })
+  const tooSmall = limits.budgetUsd === null ? null : budgetWarning(limits.budgetUsd, data.leastBudget)
   const shownErrors = {
     budget: touched.budget ? limits.errors.budget : undefined,
     rate: touched.rate ? limits.errors.rate : undefined,
@@ -493,6 +495,7 @@ export function ProjectNewRunSheet({
                   </div>
                 </div>
                 <FieldError id="budget-err" message={shownErrors.budget} />
+                {tooSmall && <p role="status" className="m-0 text-[11.5px] text-warn-text">{tooSmall}</p>}
               </div>
 
               <Disclosure className="border-t border-line pt-2.5" open={advancedOpen} onOpenChange={setAdvancedOpen}>

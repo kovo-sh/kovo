@@ -54,6 +54,7 @@ import { execFilePromise } from './pool-remote-run.mts'
 import { DEFAULT_SSH_TIMEOUT_MS, sshExec } from './pool-ssh-exec.mts'
 import type { SshExec, SshExecResult } from './pool-ssh-exec.mts'
 import { MAC_PROBE_PS_SH, MAC_PROBE_READ_SH } from './host-counters.mts'
+import { CI_BUSY_SH, nodeTrust, sshSession, visibleText } from './tests-only-trust.mts'
 
 export { DEFAULT_SSH_TIMEOUT_MS, sshExec }
 export type { SshExec }
@@ -259,28 +260,40 @@ const LINUX_PROBE_READ_SH = [
  * the heavy-process count (REMOTE_HEAVY_PROC_AWK: parity with countHeavyProcesses, scripts/lib/pool-heavy-procs.mjs).
  * Linux reads /proc, macOS its own commands (host-counters.mts); any other system is a fault.
  */
-export const REMOTE_PROBE_SCRIPT = [
-  'KOVO_POOL_PROBE=1',
-  `PATH="${REMOTE_PATH_PREFIX}:$PATH"; export PATH`,
-  `fault() { echo "${PROBE_FAULT_MARKER}$1"; exit 1; }`,
-  `os=$(uname -s); probe_exit=0; case "$os" in Linux) ${LINUX_PROBE_READ_SH};; ` +
-    `Darwin) echo "${PROBE_DARWIN_LINE}"; probe_exit=${DARWIN_PROBE_EXIT}; ${MAC_PROBE_READ_SH}; ${MAC_PROBE_PS_SH};; ` +
-    '*) fault "unsupported_system_$os";; esac',
-  'c=0; { command -v claude || [ -x "$HOME/.local/bin/claude" ]; } >/dev/null 2>&1 && c=1',
-  'dsock=/var/run/docker.sock; case "$DOCKER_HOST" in unix://*) dsock="${DOCKER_HOST#unix://}";; esac',
-  'd=0; command -v docker >/dev/null 2>&1 && [ -w "$dsock" ] && d=1',
-  REMOTE_KVM_PROBE_SH,
-  'pm=0; command -v podman >/dev/null 2>&1 && pm=1',
-  REMOTE_SCAN_LOCKS_SH,
-  `h=$(printf '%s\\n' "$ps_tree" | awk -v by=1 '${REMOTE_HEAVY_PROC_AWK}')`,
-  `b=$(printf '%s\\n' "$ps_groups" | awk '${REMOTE_BENCH_PROC_AWK}')`,
-  ...REMOTE_DISK_PROBE_SH,
-  '[ "$os" != Darwin ] || [ "$dk" -ge 0 ] || fault mac_df',
-  REMOTE_FAST_PSI_PROBE_SH,
-  // Field 13: live scan locks; 14: retired avg60 PSI (`-1`); 15: podman on PATH; fast pressure follows bench.
-  `echo "$l1 $l5 $n $t $a $c $d $k $h ${REMOTE_DISK_PROBE_FIELDS} $sl -1 $pm $b ${REMOTE_FAST_PSI_PROBE_FIELDS}"`,
-  'exit "$probe_exit"',
-].join('; ')
+const probeScript = (extra: readonly string[]): string =>
+  [
+    'KOVO_POOL_PROBE=1',
+    `PATH="${REMOTE_PATH_PREFIX}:$PATH"; export PATH`,
+    `fault() { echo "${PROBE_FAULT_MARKER}$1"; exit 1; }`,
+    `os=$(uname -s); probe_exit=0; case "$os" in Linux) ${LINUX_PROBE_READ_SH};; ` +
+      `Darwin) echo "${PROBE_DARWIN_LINE}"; probe_exit=${DARWIN_PROBE_EXIT}; ${MAC_PROBE_READ_SH}; ${MAC_PROBE_PS_SH};; ` +
+      '*) fault "unsupported_system_$os";; esac',
+    ...extra,
+    'c=0; { command -v claude || [ -x "$HOME/.local/bin/claude" ]; } >/dev/null 2>&1 && c=1',
+    'dsock=/var/run/docker.sock; case "$DOCKER_HOST" in unix://*) dsock="${DOCKER_HOST#unix://}";; esac',
+    'd=0; command -v docker >/dev/null 2>&1 && [ -w "$dsock" ] && d=1',
+    REMOTE_KVM_PROBE_SH,
+    'pm=0; command -v podman >/dev/null 2>&1 && pm=1',
+    REMOTE_SCAN_LOCKS_SH,
+    `h=$(printf '%s\\n' "$ps_tree" | awk -v by=1 '${REMOTE_HEAVY_PROC_AWK}')`,
+    `b=$(printf '%s\\n' "$ps_groups" | awk '${REMOTE_BENCH_PROC_AWK}')`,
+    ...REMOTE_DISK_PROBE_SH,
+    '[ "$os" != Darwin ] || [ "$dk" -ge 0 ] || fault mac_df',
+    REMOTE_FAST_PSI_PROBE_SH,
+    // Field 13: live scan locks; 14: retired avg60 PSI (`-1`); 15: podman on PATH; fast pressure follows bench.
+    `echo "$l1 $l5 $n $t $a $c $d $k $h ${REMOTE_DISK_PROBE_FIELDS} $sl -1 $pm $b ${REMOTE_FAST_PSI_PROBE_FIELDS}"`,
+    'exit "$probe_exit"',
+  ].join('; ')
+export const REMOTE_PROBE_SCRIPT = probeScript([])
+
+/**
+ * The probe of a tests-only Mac also asks its own CI. A running job is `ci_busy`: no new shard until a later probe finds
+ * the machine free. An answer that says neither, a missing command included, is a fault with its exit code.
+ */
+const CI_ASKING_PROBE_SCRIPT = probeScript([
+  CI_BUSY_SH,
+  'case "$ci" in 1) ;; 0) fault ci_busy;; 127) fault ci_busy_missing;; *) fault "ci_busy_exit_$ci";; esac',
+])
 
 /** Why a finished probe call names no usable node, or null. */
 function remoteProbeFault(res: SshExecResult): string | null {
@@ -330,8 +343,15 @@ export async function probeRemote(
 ): Promise<PoolNodeState> {
   const started = Date.now()
   const reaper = reap ? await loadOrphanReaper() : null
-  const script = reaper ? reaper.withOrphanReap(REMOTE_PROBE_SCRIPT) : REMOTE_PROBE_SCRIPT // e: reaper rides the probe ssh call
-  const res = await exec(node.host ?? node.name, script, { sshTimeoutMs })
+  const trust = nodeTrust(node)
+  const closed = trust.kind === 'tests-only'
+  const probe = closed && trust.asksCi ? CI_ASKING_PROBE_SCRIPT : REMOTE_PROBE_SCRIPT
+  const script = reaper ? reaper.withOrphanReap(probe) : probe // e: reaper rides the probe ssh call
+  const raw = await exec(node.host ?? node.name, script, {
+    sshTimeoutMs,
+    ...(closed ? { session: sshSession(trust, process.env) } : {}),
+  })
+  const res = closed ? { ...raw, stdout: visibleText(raw.stdout) } : raw
   if (reaper && reap) reaper.reportOrphanReap(node.name, res.stdout, res.error ?? null, reap.say)
   const fault = remoteProbeFault(res)
   const parsed = fault === null ? parseRemoteProbe(res.stdout) : null

@@ -51,7 +51,6 @@ import {
 import {
   JAR_VAULT_SECRET_SUBSTITUTED_COUNTER,
   maskHopVaultEcho,
-  NO_HOP_SECRETS,
   NO_HOP_VAULT_SECRETS,
   prepareHopSecrets,
   type HopSecretPlane,
@@ -61,11 +60,10 @@ import { jarBearerHeaders, NO_JAR_BEARER, readJarBearerAnswer } from './prove-au
 import { httpMisuse, refuseCredentialPlaceholders } from './prove-hop-placeholder-guard.ts'
 import { rideAutoReauth } from './prove-carrier-projection.ts'
 import { queryRecordOf } from './prove-exchange-views.ts'
-import type { ProveWireBody } from './prove-http-body.ts'
+import { hopCarriersOf, wirePlanesOf } from './prove-hop-carriers.ts'
 import {
   proveWireBodyHandleCarrier,
   proveWireBodyOf,
-  proveWireBodyScanText,
   proveWireBodyTranscript,
 } from './prove-recorded-wire-body.ts'
 import {
@@ -178,10 +176,8 @@ export async function dispatchPreparedExchange(
         // P5C: the decoy rides its hop's own dial; a forked twin's wire takes no extra hop.
         if (prepared.dial.kind === 'fork' && prepared.dial.role !== 'probe')
           throw new ChainAblationNotSent('fork_scope_unsupported')
-        const decoy: PreparedExchange = {
-          ...{ ...prepared, ...d, wireArm: 'chain_ablation_decoy' },
-          ...{ secrets: NO_HOP_SECRETS, jarBearer: NO_JAR_BEARER },
-        }
+        // The hop's own `secrets` and `jarBearer` ride along: a decoy refused for its sign-in proves nothing.
+        const decoy: PreparedExchange = { ...prepared, ...d, wireArm: 'chain_ablation_decoy' }
         const decoySent = await sendAdmittedExchange(core, state, decoy, admission).catch(err => {
           throw proveSendFailureOf(err, 'http')
         })
@@ -339,7 +335,7 @@ async function prepareHop(
   // form: a replay of a vault value refuses fail closed (zero hops), never re-sends or records the plaintext.
   // A `stepUpFactor` handle resolves on each leg instead, to the code valid when that leg is sent.
   const carriesFactor = [...usedHandles].some(h => factors.has(h))
-  // The chain's ablation decoy re-sends the hop without its secrets: a refused factor would pass for a refused value.
+  // The chain's ablation decoy would spend the one-time code first: a refused factor would pass for a refused value.
   if (carriesFactor && [...usedHandles].some(h => state.mints.get(h)?.kind === 'chainValue'))
     throw httpMisuse('a hop cannot carry both a stepUpFactor handle and a kovo.bindFromHop value')
   const check = () =>
@@ -412,27 +408,6 @@ const STEP_UP_FACTOR_DISPATCHED_COUNTER = 'coding_prove.step_up.factor_dispatche
 /** A recorded hop sealed the structured byte body it sent (`wireRequestBody`). */
 const WIRE_BODY_SEALED_COUNTER = 'coding_prove.wire_body.sealed'
 
-/** Every text a hop's secret placeholders could ride in. */
-const hopCarriersOf = (
-  url: string,
-  headers: Readonly<Record<string, string>>,
-  body: string | undefined,
-  wireBody: ProveWireBody | undefined,
-): readonly string[] => [
-  url,
-  ...Object.values(headers),
-  ...(body === undefined ? [] : [body]),
-  ...(wireBody ? [proveWireBodyHandleCarrier(wireBody)] : []),
-]
-
-/** Every text of the resolved request, byte bodies included. */
-const wirePlanesOf = (p: PreparedExchange): readonly string[] => [
-  p.resolvedHref,
-  ...Object.values(p.resolvedHeaders),
-  ...(p.resolvedBody === undefined ? [] : [p.resolvedBody]),
-  ...(p.resolvedWireBody ? [proveWireBodyScanText(p.resolvedWireBody)] : []),
-]
-
 /** The hop's surfaceable route; a decoy, fork replay or host cookie-custody readback is host-internal (no stamp). */
 function routeStampOf(
   state: RoundState,
@@ -454,7 +429,7 @@ async function drawHopWire(
   const { secrets } = p
   return secrets.kind === 'none'
     ? { headers: p.resolvedHeaders, body: p.resolvedBody, secrets: NO_HOP_VAULT_SECRETS }
-    : atUnspentFactorStep(core, state, p.signal, secrets.draw, pause)
+    : atUnspentFactorStep(core, state, p.signal, () => secrets.draw(p), pause)
 }
 
 /**
@@ -514,6 +489,8 @@ async function sendAdmittedExchange(
           ...(p.rawReq.csrf !== undefined ? { csrf: p.rawReq.csrf } : {}),
           ...(p.followRedirects ? { followRedirects: true } : {}),
           ...(p.disableAutoReauth ? { disableAutoReauth: true } : {}),
+          // The real hop must start from the cookies its decoy started from: what the decoy's answer sets is dropped.
+          ...(p.wireArm === 'chain_ablation_decoy' ? { discardResponseCookies: true } : {}),
           ...forkDialWireOf(p.dial),
           ...retryAfterWireOf(hopRetryAfterPolicyOf(state, p)),
           session: p.sessionKey,

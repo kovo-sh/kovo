@@ -59,6 +59,7 @@ import {
   type SwarmBoardReceiptPlane,
   type SwarmConfirmationInput,
 } from './shared-plane-receipts.ts'
+import { anchoredRouteOf } from './scoped-operation-spelling.ts'
 import {
   leadInputOf,
   mutatedInputLabel,
@@ -284,7 +285,7 @@ export function leaseAreasOverlap(a: string, b: string): boolean {
 /** ` [METHOD /path oracle input=name]`: the exact operation a lead / scoped fact names (`''` when it names none). */
 function anchorTagOf(a: LeadAnchor, input: LeadInput = UNANCHORED_LEAD.input): string {
   const named = input.kind === 'named' ? `input=${mutatedInputLabel(input.input)}` : null
-  const anchor = [a.route, a.oracle, named].filter(v => v !== null).join(' ')
+  const anchor = [anchoredRouteOf(a), a.oracle, named].filter(v => v !== null).join(' ')
   return anchor === '' ? '' : ` [${anchor}]`
 }
 
@@ -660,7 +661,8 @@ export class SwarmBoard {
     this.assertLive()
     if (c.receiptId.length === 0)
       throw new Error('SwarmBoard.markConfirmed: a kernel receipt id is required')
-    const operationKey = c.operationKey === null ? null : parseVariantOperationKey(c.operationKey)
+    const spelled = c.operationKey === null ? null : parseVariantOperationKey(c.operationKey)
+    const operationKey = spelled === null ? null : this.leads.confirmedRoute(spelled)
     const settles = provedOracleRefsOf(c)
     const mutation = provedMutationOf(c)
     const op =

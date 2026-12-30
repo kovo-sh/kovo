@@ -42,6 +42,13 @@ const legacyAnswerFields = {
   status: z.number().int(),
   locationTemplate: z.string().nullable(),
   locationCarriesValue: z.literal(true).optional(),
+  /** A row saved before it named what its redirect points at holds none. */
+  redirectTarget: z
+    .strictObject({
+      relation: z.enum(['same_origin', 'cross_origin']),
+      bounce: z.enum(['sign_in', 'none']),
+    })
+    .optional(),
   workerId: z.string(),
   roundId: z.string(),
   wireObservedServedIdParams,

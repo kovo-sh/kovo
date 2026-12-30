@@ -32,7 +32,7 @@ import { CLERK_ENV } from './lab-clerk.mjs'
 import { oldClerkLibrary } from './lab-clerk-library.mjs'
 import { clerkFrontendHost, readLabSecrets, readManifestObject, writeLabManifest } from './lab-repo-config.mjs'
 import { LAB_ENV_FILE } from './lab-repo-copy.mjs'
-import { labScopedEmit, resolveLabRepo } from './lab-repo.mjs'
+import { labCommandEmit, resolveLabRepo } from './lab-repo.mjs'
 import {
   askVendors, choiceMeanings, lacking, recommendation, recommendedUse, settleVendor, testModeOffer, usesText, useTest, vendorOptions,
 } from './lab-vendor-advice.mjs'
@@ -411,7 +411,7 @@ export async function cmdLabVendor(ctx, flags, overrides = {}, positionals = [])
     const deps = { gitTopLevel, ...overrides }
     const home = resolveHome(ctx)
     const lab = await resolveLabRepo(ctx, home, flags, deps, loadSetupState(home, ctx.now()))
-    const emit = labScopedEmit(plainEmit, lab)
+    const emit = labCommandEmit(plainEmit, lab, { command: 'vendor', flags, positionals: positionals, folderFlag: '--repo' })
     const promptKey = deps.promptVendorKey ?? terminalKeyPrompt
     const chosen = await chooseVendor(lab.repo, name, /** @type {VendorUse} */ (flags.use), promptKey, args => ctx.runner('git', args, {}))
     switch (chosen.kind) {

@@ -69,6 +69,29 @@ export async function wslPackage(ctx) {
   return version !== null && Number(version[1]) < WSL_MIN_MAJOR ? 'too_old' : 'usable'
 }
 
+/**
+ * WSL's distros run only through its service: `WSLService` of the package, or `LxssManager` of the WSL that is a part of Windows. Removing
+ * WSL removes the service. The two processes are that service and the virtual machine of WSL 2; other virtual machines have other names.
+ * https://github.com/microsoft/WSL/blob/0629695b0169b6148a5c7213688db8305aadbc83/msipackage/package.wix.in#L299
+ */
+const WSL_QUERY = "$ErrorActionPreference = 'Stop'; 'WSLService', 'LxssManager' | "
+  + "Where-Object { Test-Path -LiteralPath ('HKLM:\\SYSTEM\\CurrentControlSet\\Services\\' + $_) } | ForEach-Object { 'KOVO_WSL=service ' + $_ }; "
+  + "Get-Process | Where-Object { $_.ProcessName -in 'wslservice', 'vmmemWSL' } | ForEach-Object { 'KOVO_WSL=process ' + $_.ProcessName }; "
+  + "'KOVO_WSL=looked'"
+
+/**
+ * Is there no WSL on this computer, so that nothing can run in it? Windows says so, not `wsl`: that program is there without WSL too, and
+ * its failure does not tell a WSL that is gone from one that is broken ({@link wslPackage} calls both `absent`).
+ * @param {RuntimeCtx} ctx @returns {Promise<boolean>} false: WSL is there, or that could not be read
+ */
+export async function wslIsGone(ctx) {
+  const r = await run(ctx, 'powershell', [...PS, '-Command', WSL_QUERY])
+  if (r.code !== 0) ctx.log(`windows: could not look for WSL (code ${r.code}): ${r.stderr.trim()}`)
+  const found = [...r.stdout.matchAll(/^KOVO_WSL=(.*?)\r?$/gm)].map(([, what]) => what)
+  // `looked` is the last line of a look that got to its end.
+  return r.code === 0 && found.length === 1 && found[0] === 'looked'
+}
+
 /** Windows lists each distro of this user in the registry; unlike `wsl --list`, reading it tells "none" from a failure. */
 const DISTROS_QUERY = "$ErrorActionPreference = 'Stop'; $k = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Lxss'; "
   + "if (Test-Path -LiteralPath $k) { Get-ChildItem -LiteralPath $k | ForEach-Object { $_.GetValue('DistributionName') } | "

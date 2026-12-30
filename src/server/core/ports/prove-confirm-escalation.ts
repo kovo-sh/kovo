@@ -18,6 +18,8 @@ export interface ProofConfirmCalibration {
 export interface ProofConfirmRunway {
   readonly spendUsd: number
   readonly budgetUsd: number | null
+  /** What the main part may still spend of it (`MainPartMoney`). */
+  readonly leftUsd: number | null
   readonly elapsedSec: number
   readonly remainingSec: number | null
 }

@@ -24,7 +24,7 @@ import type { TestContext } from 'node:test'
 import { promisify } from 'node:util'
 import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import { spawnDisposable } from '../src/server/runtime/disposable-handles.ts'
-import { EngineArgvExitError } from '../src/server/runtime/lab/container-engine-runner.ts'
+import { EngineArgvExitError } from '../src/server/runtime/lab/engine-argv-exit-error.ts'
 import { LOCAL_CONTAINER_HOST } from '../src/server/runtime/lab/lab-container-processes.ts'
 import type { ContainerHost } from '../src/server/runtime/lab/lab-container-processes.ts'
 import {
@@ -61,6 +61,7 @@ import {
 } from '../src/server/runtime/sandbox/container-supervisor.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 import { kovoOwned, strangerOwned } from './helpers/owner-labels.ts'
+import { listDockerSqliteFiles } from '../src/server/lab-proxy.ts'
 
 const execFileAsync = promisify(execFile)
 const REQUIRE_DOCKER = process.env.KOVO_REQUIRE_DOCKER_TESTS === '1'
@@ -171,6 +172,8 @@ interface SiblingShape {
 }
 
 async function rig(t: TestContext): Promise<Rig> {
+  // No time limit of its own: the product bounds its waits, and the lane ends a suite that hangs.
+  const { signal } = t
   const root = join(homedir(), '.cache', 'kovo', 'tmp')
   mkdirSync(root, { recursive: true })
   const stateDir = mkdtempSync(join(root, 'opaque-freeze-'))
@@ -205,9 +208,10 @@ async function rig(t: TestContext): Promise<Rig> {
     raw([...kind, '-q', '--filter', `label=dev.kovo.run=${id}`])
   const exec = {
     run: (argv: readonly string[], signal: AbortSignal) => raw(argv, signal),
+    listSqliteFiles: listDockerSqliteFiles,
     readSession: HERMETIC_READS,
   }
-  const closing = async (signal: AbortSignal, of: string, id: string) => {
+  const closing = async (of: string, id: string) => {
     const [engineId = '', name = ''] = (
       await raw(['inspect', '--type', 'container', '--format', '{{.Id}} {{.Name}}', of])
     )
@@ -219,8 +223,7 @@ async function rig(t: TestContext): Promise<Rig> {
       mountCache: new LabForkMountCache(),
     }
   }
-  const close = async (of = app, id = runId) =>
-    closeStack(exec, await closing(AbortSignal.timeout(60_000), of, id))
+  const close = async (of = app, id = runId) => closeStack(exec, await closing(of, id))
   return {
     ...{ stateDir, network, runId, seen, close },
     sibling: async ({ user = '1000:1000', volume, flags = [] } = {}) => {
@@ -249,12 +252,13 @@ async function rig(t: TestContext): Promise<Rig> {
       const supervisor = new ContainerSupervisor({ docker, stateDir, env: {} })
       const exec = {
         run: (argv: readonly string[], signal: AbortSignal) => docker([...argv], signal),
+        listSqliteFiles: listDockerSqliteFiles,
         readSession: HERMETIC_READS,
       }
       return { docker, exec, supervisor }
     },
     input: async (over = {}, of = app) => {
-      const attested = await closing(AbortSignal.timeout(60_000), of, over.runId ?? runId)
+      const attested = await closing(of, over.runId ?? runId)
       const closure = await closeStack(exec, attested)
       if (closure.kind === 'unsettled') assert.fail(`${closure.fault}: ${closure.detail}`)
       const { stack } = closure
@@ -268,7 +272,6 @@ async function rig(t: TestContext): Promise<Rig> {
       const forkNetwork = `${network}-fork-${randomBytes(2).toString('hex')}`
       await raw(['network', 'create', '--internal', ...kovoOwned, forkNetwork])
       cleanup.defer(async () => void (await raw(['network', 'rm', forkNetwork])))
-      const signal = AbortSignal.timeout(60_000)
       const copies: AttachForkVolumeClone[] = []
       cleanup.defer(() => reapForkClones(io, runId, copies, run => run(), signal))
       const stack = { runId, sources: s0.sources, helperImage: IMAGE }
@@ -418,7 +421,7 @@ describe('opaque sibling freeze', { skip, concurrency: 4 }, () => {
 
     const ledger: ForkLedger = { runId: r.runId, created: [] }
     const forkIo = hostForkIo(io)
-    const signal = AbortSignal.timeout(60_000)
+    const { signal } = t
     const copies: AttachForkVolumeClone[] = []
     const fork = { runId: r.runId, sources: s0.sources, helperImage: IMAGE }
     const isolation = await startForkIsolation(
@@ -562,7 +565,7 @@ describe('opaque sibling freeze', { skip, concurrency: 4 }, () => {
         { volume, mountedAt: '/kovo-from', entry: 'kovo-clone' },
         {
           ...{ image: IMAGE, name: `${guest}-reader`, labels: [] },
-          reader: { kind: 'own_user', user: '1000:1000', denied: 'ends_stream' },
+          reader: { kind: 'own_user', user: '1000:1000' },
         },
       )
       assertSandboxRuleArgv(reader, 'lab')
@@ -637,7 +640,7 @@ import { LabForkMountCache } from ${JSON.stringify(srcUrl('lab/lab-fork-mount-ca
 import { freezeStackS0 } from ${JSON.stringify(srcUrl('lab/lab-fork-opaque-sibling.ts'))}
 import { closeStack } from ${JSON.stringify(srcUrl('lab/lab-fork-stack-closure.ts'))}
 import { ContainerSupervisor } from ${JSON.stringify(srcUrl('sandbox/container-supervisor.ts'))}
-import { HERMETIC_READS } from ${JSON.stringify(helper)}
+import { HERMETIC_READS, noSqliteSearch } from ${JSON.stringify(helper)}
 const run = promisify(execFile)
 // The kill leaves a docker command that still runs alive, and its container would come after the recovery: once the commit
 // is through, none starts and the others end before the parent hears of it.
@@ -656,7 +659,11 @@ const docker = async (args) => {
   return stdout
 }
 setInterval(() => {}, 1000)
-const exec = { run: argv => docker([...argv]), readSession: HERMETIC_READS }
+const exec = {
+  run: argv => docker([...argv]),
+  listSqliteFiles: noSqliteSearch,
+  readSession: HERMETIC_READS,
+}
 const attested = {
   ...${JSON.stringify({ runId: r.runId, primary: attested.primary, hostOwnedMounts: [] })},
   serverIds: new Set(),
@@ -951,7 +958,7 @@ await freezeStackS0(
     const io = r.io()
     const attested = { externalBridgePeerIds: new Set([mailId]) }
     const webId = (await raw(['inspect', '-f', '{{.Id}}', web])).trim()
-    const signal = AbortSignal.timeout(90_000)
+    const { signal } = t
     const close = async () => {
       const closure = await closeStack(io.exec, {
         ...{ runId: r.runId, primary: { id: webId, name: web }, hostOwnedMounts: [], signal },

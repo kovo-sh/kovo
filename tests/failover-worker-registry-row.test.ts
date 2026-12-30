@@ -32,6 +32,7 @@ import {
 } from '../scripts/lib/run-batch-failover-registry.mts'
 import { upsertWorkerRegistry } from '../scripts/lib/worker-registry.mjs'
 import { spawnDisposable } from './helpers/disposable.ts'
+import { THE_TEST_RUNS } from './helpers/spawn-async.ts'
 
 // kovo-dispatch-dag-lease ships no typings.
 const { activeRegistryHolds } = (await import(
@@ -96,7 +97,7 @@ function fixture(t: TestContext) {
       '  *__KOVO_PREFLIGHT__=*)',
       '    case "$*" in *node-a*) exit 255 ;; esac',
       `    : > "${dir}/b-started"`,
-      `    while [ ! -f "${dir}/release" ]; do sleep 0.05; done`,
+      `    while [ ! -f "${dir}/release" ] && ${THE_TEST_RUNS}; do sleep 0.05; done`,
       '    exit 255 ;;',
       'esac',
       `echo "${PROBE}"`,

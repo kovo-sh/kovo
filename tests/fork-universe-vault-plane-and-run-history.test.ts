@@ -166,7 +166,7 @@ describe('2. what the run already knew before the round', () => {
     fact(id, at, { responseBody: JSON.stringify([{ id: UUID }]) })
   const reader = (g: KisFact, p: KisFact, over: Partial<RunStateHistory>): OwnStateReader =>
     ownStateReaderOf([g, p], () => false, {
-      ...{ facts: [], recordedBefore, personaIdentities: [] },
+      ...{ facts: [], unattestedSenders: [], recordedBefore, personaIdentities: [] },
       ...over,
     })
   /** Both checks of a fork handover, for a read that sends `value`: `g` shows it, or hides something. */

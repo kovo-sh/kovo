@@ -14,11 +14,17 @@ import type {
   ExplorePriorSighting,
   RuntimeHttpRequest,
 } from '../../core/ports/kovo-scan-runtime.ts'
+import { creditReading, parseWireJsonText } from '../../core/json/wire-json.ts'
+import { readGraphqlOpId } from '../../protocol/graphql-op-id.ts'
+import { inspectGraphqlRequestSlots } from '../../protocol/operation-ir.ts'
 import { splitOperationSuffix, withOperationSuffix } from '../../protocol/operation-key.ts'
+import { classifyErrorObject, isRecord } from '../../protocol/wire-error.ts'
 import {
+  declarableFormPairsOf,
   declarableQueryOf,
   dispatchQueryOf,
   effectiveMethodOf,
+  queryPairsWhere,
   sentParamNamesOf,
   surfaceQueryOf,
 } from '../../core/http/request-dispatch-identity.ts'
@@ -34,6 +40,7 @@ import { assertNever } from './seam-contracts.ts'
 import type { ServedIdParamsOf } from './served-id-params.ts'
 import { countHostMarkers } from './shared-plane-surface.ts'
 import type { ParamName, SentParams } from '../../protocol/param-name.ts'
+import { sentFormFieldsOf } from '../../protocol/sent-form-fields.ts'
 
 /** Who sent a hop: a hop attributed at once (floor, proof round, direct send), or one its explore round claims. */
 type RouteHopLane =
@@ -42,8 +49,27 @@ type RouteHopLane =
 
 /** One operation a page's `<form>`s submit to, and the names of the fields they offer. */
 export interface FormAction extends OperationSpelling {
+  /** The host-free pairs the page fixed in the form's body, matched as a sent hop's are ({@link RouteHop.formPairs}). */
+  readonly formPairs: readonly string[]
   readonly fields: readonly ParamName[]
 }
+
+/**
+ * What a GraphQL response says its server executed. Root fields go by their schema name, whatever alias the request gave
+ * them; a batch is read as one, over all its slots.
+ */
+export type GraphqlResponseEnvelopeFact =
+  /** No GraphQL request, or an answer that is no GraphQL response (spec §7.1). */
+  | { readonly kind: 'none' }
+  | {
+      readonly kind: 'graphql_envelope'
+      readonly hasData: boolean
+      /** The selected root fields `data` carries. */
+      readonly dataKeys: readonly string[]
+      readonly hasErrors: boolean
+      /** The selected root fields a typed authorization error names in its `path`. */
+      readonly forbiddenPaths: readonly string[]
+    }
 
 /** One answered, scrubbed wire hop (raw host facts; never a raw header, body, mint, marker or REST query). */
 export interface RouteHop {
@@ -61,9 +87,14 @@ export interface RouteHop {
   readonly opId: string
   /**
    * The path of `opId` as the surface ledger reads it: with the sent pairs source may declare (`declarableQueryOf`) and
-   * the names (never the values) of a REST path's other parameters.
+   * the names (never the values) of a REST path's parameters.
    */
   readonly surfacePath: string
+  /**
+   * The host-free pairs of the request's form or JSON body source may declare (`declarableFormPairsOf`). Matched against the
+   * declared operations in memory; never written to a ledger line or shown.
+   */
+  readonly formPairs: readonly string[]
   readonly persona: string
   readonly status: number
   /** Where a `3xx` answer's `Location` points, scrubbed (`null`: no redirect, or no `Location`). */
@@ -74,6 +105,7 @@ export interface RouteHop {
   readonly formActions: readonly FormAction[]
   /** The query or body parameters that carried the id of an object the app had already served (`servedIdParamsReader`). */
   readonly wireObservedServedIdParams: readonly string[]
+  readonly graphqlEnvelope: GraphqlResponseEnvelopeFact
   readonly exchangeId: string
 }
 
@@ -207,9 +239,16 @@ function requestSpellingOf(
   const names = sentParamNamesOf(url).filter(name => hostFreeOf(name, mints) !== '')
   return {
     template: `${normalizePathTemplate(wireRoute)}${hostFreeOf(dispatchQueryOf(method, url), mints)}`,
-    query: surfaceQueryOf(hostFreeOf(declarableQueryOf(method, url), mints), names),
+    query: surfaceQueryOf(
+      queryPairsWhere(declarableQueryOf(method, url), pair => hostFreeOf(pair, mints) !== ''),
+      names,
+    ),
   }
 }
+
+/** The declarable pairs of a request's form or JSON body, without any that spells a host value. */
+const formPairsOf = (req: RuntimeHttpRequest, mints: readonly string[]): string[] =>
+  declarableFormPairsOf(sentFormFieldsOf(req)).filter(pair => hostFreeOf(pair, mints) !== '')
 
 /** The operations an answered page's forms submit to; an action no scrub can align is counted, never guessed. */
 function formActionsOf(
@@ -221,6 +260,7 @@ function formActionsOf(
   const mediaType = headerCI(h.responseHeaders, 'content-type')
   return extractHtmlFormActions(mediaType, h.responseBody, page).flatMap(action => {
     const { method, path, fields, unread } = action
+    const formPairs = action.formPairs.filter(pair => hostFreeOf(pair, mints) !== '')
     const url = new URL(`${page.origin}${path}`)
     const route = scrubWireRoute(url.pathname, mints)
     if (route === null) {
@@ -230,8 +270,62 @@ function formActionsOf(
     const { template, query } = requestSpellingOf(method, url, route, mints)
     if (unread) bump('route_ledger.form_fields_unread')
     const named = fields.filter(({ name }) => hostFreeOf(name, mints) !== '')
-    return [{ origin: page.origin, method, path: `${template}${query}`, fields: named }]
+    const at = { origin: page.origin, method, path: `${template}${query}` }
+    return [{ ...at, fields: named, formPairs }]
   })
+}
+
+// @syntactic-regex: wire-grammar GraphQL spec §7.1 Response Format — response member names, not a semantic wordlist
+const GRAPHQL_RESPONSE_KEYS: ReadonlySet<string> = new Set(['data', 'errors', 'extensions'])
+
+/** An execution result (GraphQL spec §7.1): `data`, `errors` or both, and nothing else but `extensions`. */
+const isGraphqlResult = (v: unknown): v is Readonly<Record<string, unknown>> =>
+  isRecord(v) &&
+  Object.keys(v).every(k => GRAPHQL_RESPONSE_KEYS.has(k)) &&
+  (isRecord(v.data) || (Array.isArray(v.errors) && v.errors.length > 0))
+
+/** `protocolOp`: the hop's host-free opId, so every root field name read here is host-free too. */
+function graphqlEnvelopeOf(
+  { req, responseBody }: AnsweredHop,
+  url: URL,
+  protocolOp: string,
+): GraphqlResponseEnvelopeFact {
+  const { kind } = readGraphqlOpId(protocolOp)
+  if (kind !== 'single' && kind !== 'batch') return { kind: 'none' }
+  const slots = inspectGraphqlRequestSlots({
+    origin: url.origin,
+    method: req.method,
+    path: `${url.pathname}${url.search}`,
+    headers: req.headers ?? {},
+    ...(req.body === undefined ? {} : { body: req.body }),
+  })
+  const answer = creditReading(parseWireJsonText(responseBody))
+  if (slots === null || answer === null) return { kind: 'none' }
+  // A batch is answered with an array, a single request never is.
+  if (Array.isArray(answer.value) !== (kind === 'batch')) return { kind: 'none' }
+  const results: readonly unknown[] = Array.isArray(answer.value) ? answer.value : [answer.value]
+  if (results.length !== slots.length || !results.every(isGraphqlResult)) return { kind: 'none' }
+  const dataKeys = new Set<string>()
+  const forbiddenPaths = new Set<string>()
+  for (const [i, { rootSelections }] of slots.entries()) {
+    const { data, errors } = results[i]!
+    const denied = (Array.isArray(errors) ? errors : []).flatMap((err: unknown) => {
+      const hit = classifyErrorObject(err)
+      const typed = hit?.outcome === 'denied' && hit.basis === 'code'
+      return typed && isRecord(err) && Array.isArray(err.path) ? [err.path[0]] : []
+    })
+    for (const { field, responseKey } of rootSelections) {
+      if (isRecord(data) && Object.hasOwn(data, responseKey)) dataKeys.add(field)
+      if (denied.includes(responseKey)) forbiddenPaths.add(field)
+    }
+  }
+  return {
+    kind: 'graphql_envelope',
+    hasData: results.some(r => isRecord(r.data)),
+    dataKeys: [...dataKeys],
+    hasErrors: results.some(r => Array.isArray(r.errors) && r.errors.length > 0),
+    forbiddenPaths: [...forbiddenPaths],
+  }
 }
 
 function tappedHopOf(h: AnsweredHop, bump: (name: string) => void): RouteHop | null {
@@ -269,6 +363,7 @@ function tappedHopOf(h: AnsweredHop, bump: (name: string) => void): RouteHop | n
     wireRoute,
     opId: `${method} ${withOperationSuffix(template, protocolOp)}`,
     surfacePath: withOperationSuffix(`${template}${query}`, protocolOp),
+    formPairs: formPairsOf(req, mints),
     persona,
     status,
     // A value no single segment holds folds the whole path (the redirect itself stays a fact).
@@ -281,6 +376,7 @@ function tappedHopOf(h: AnsweredHop, bump: (name: string) => void): RouteHop | n
       scrubbed === null ? [] : allowedMethodsOf(req.method, status, h.responseHeaders),
     formActions: formActionsOf(h, mints, bump),
     wireObservedServedIdParams: h.servedIdParamsOf(exchangeId),
+    graphqlEnvelope: graphqlEnvelopeOf(h, url, protocolOp),
     exchangeId,
   }
 }

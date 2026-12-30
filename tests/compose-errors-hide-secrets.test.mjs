@@ -216,7 +216,7 @@ function computer(t) {
   const kovo = async (...args) => {
     let out = ''
     const say = text => (out += text)
-    const setup = { ...h.setup, labBoot, gitTopLevel: async () => null }
+    const setup = { ...h.setup, labBoot, labEngine, gitTopLevel: async () => null }
     const onLab = args[0] === 'lab' ? ['--repo', h.repo] : []
     const code = await runCli([...args, ...onLab], { ...host, stdout: say, stderr: say, setup })
     return { out, code }

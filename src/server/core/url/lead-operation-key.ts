@@ -27,6 +27,7 @@ import { requestMethodOf } from '../http/request-method.ts'
 import {
   declaredBranchNamesOf,
   declarableQueryOf,
+  queryPairsWhere,
   dispatchQueryOf,
   isBranchName,
   sentParamNamesOf,
@@ -304,7 +305,13 @@ export function spelledDeclarableQueryOf(method: string, path: string): string {
   const { path: transport, opId } = splitOperationSuffix(path)
   if (opId !== '') return ''
   const template = normalizePathTemplate(foldHostMarkers(transport))
-  return hostFreeQueryOf(transport, template, url => declarableQueryOf(method, url))
+  // Pair by pair: a host marker in one option never hides the action spelled beside it.
+  return hostFreeQueryOf(transport, template, url =>
+    queryPairsWhere(
+      declarableQueryOf(method, url),
+      pair => foldHostMarkers(`?${pair}`) === `?${pair}`,
+    ),
+  )
 }
 
 /**
@@ -421,7 +428,7 @@ export interface SurfaceOperation extends OperationParts {
 /**
  * {@link parseCanonicalOperationKey} with parameter names erased, so `/orgs/{orgId}`, `/orgs/:org` and `/orgs/42` are one
  * operation; dispatch query and protocol op stay part of it. Only a `concrete` path also folds opaque-token ids, so the
- * template `/rpc/getUserByIdV2` stays literal. Unlike the keys above, `dispatch` also holds the literal action of a REST
+ * template `/rpc/getUserByIdV2` stays literal. Unlike the keys above, `dispatch` also holds the literal pairs of a REST
  * path (`POST /orders/:id?command=approve`) or page script (`GET /page.php?view=a/b`), or the branch selector of a
  * `source` one (`GET /items/new?source_id`). `OperationTemplateIndex` keeps such a query only where it was declared.
  * `null`: `method path` names no operation (fail closed).

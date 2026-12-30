@@ -9,7 +9,8 @@
  *  - executing contexts (`gen10-w1` / `peel4`): every tuple present (`omitted === 0`), each runtime and frame origin the
  *    frame load's (a sandboxed `about:srcdoc` runs opaque `"null"`; an unsandboxed one inherits the sealed top
  *    document), and one frame renders the probe page;
- *  - execution: reflected carries the nonce on the navigation, stored never does; clean twin installed, silent, inert;
+ *  - execution: reflected carries the nonce on the navigation, stored never does (nor does any URL its page committed or
+ *    any executing frame's URL, fragment included, in any encoding); clean twin installed, silent, inert;
  *  - stored writer: `low`, or `anon` whose sealed write carried zero broker credential atoms (never `privileged` /
  *    `undeclared`); the sealed write's request carries the witnessed sink nonce verbatim (`c60-79499b0bb3`);
  *  - load binding: each navigation's host-recorded document load is the sealed arm cited for it (probe: the executing
@@ -17,6 +18,7 @@
  *  - cross-origin message (DJ-CBR-1a): the veto-only `messageGate` (`browser-message-parity.ts`) over the host's sealed
  *    `postMessage` receipts of the probe and its clean twin.
  */
+import { sinkNoncePlaneMayCarry } from '../../../core/http/sink-nonce-plane.ts'
 import type { FactExchange } from '../../fact-graph/types.ts'
 import { pageOfHttpUrl, pageRoute } from '../../support/browser-page-route.ts'
 import { normalizeHttpOrigin } from '../../support/host-exchange-witness.ts'
@@ -51,6 +53,11 @@ export interface BrowserNavigation {
   readonly bindingInvoked: boolean
   /** Host-computed: the navigation request itself carried the sink nonce. */
   readonly carriesNonce: boolean
+  /**
+   * Every URL this navigation committed, fragments included (never the page's own current URL, which its script may
+   * rewrite). `undefined`: a capsule sealed before the host relayed them, which `carriesNonce` alone judges.
+   */
+  readonly committedUrls: readonly string[] | undefined
   readonly witnesses: readonly BrowserSinkWitness[]
   /** Every verified callback's tuple; `omitted` = tuples a ceiling dropped (only `0` attests). */
   readonly executingContexts: {
@@ -187,6 +194,20 @@ const WRITER_GATE: { readonly [K in BrowserWriterPrivilege]: WriterGate } = {
   undeclared,
 }
 /**
+ * D17: a URL the viewer's page committed, or an executing frame's, may hand the page the nonce (`location.hash` never
+ * reaches the wire), so the stored copy is not proven to be what ran. `contextGate` already admitted every frame URL.
+ */
+function storedUrlGate(nav: BrowserNavigation, nonce: string): BrowserParityFail | null {
+  const committed: unknown = nav.committedUrls ?? []
+  if (!Array.isArray(committed) || !committed.every(u => typeof u === 'string'))
+    return unwitnessed('sink_custody_malformed')
+  const urls = [...committed, ...nav.executingContexts.tuples.map(t => t.frameUrl)]
+  return urls.some(u => sinkNoncePlaneMayCarry(u, nonce))
+    ? unwitnessed('stored_render_carries_payload')
+    : null
+}
+
+/**
  * The execution arm's navigation payload and, stored only, the host-declared writer privilege. Only a stored execution
  * cites a sealed write (a reflected / DOM probe is the same principal's navigation, never a stored-write boundary).
  */
@@ -207,15 +228,18 @@ function armGate(
       const veto = messageGate(x.message, c.mint.nonce, origin, c.probe, c.twin)
       return veto === null ? null : miss(veto.rejectCode, veto.reason)
     }
-    case 'stored':
+    case 'stored': {
       if (write === null) return miss('causal_spec_malformed', 'execution_write_mismatch')
       if (c.probe.carriesNonce) return unwitnessed('stored_render_carries_payload')
+      const urls = storedUrlGate(c.probe, c.mint.nonce)
+      if (urls !== null) return urls
       // c60-79499b0bb3: the witnessed nonce is the one the sealed write planted, never an unrelated host mint.
       if (!write.carries(c.mint.nonce)) return unwitnessed('stored_write_lacks_sink_nonce')
       // A replayed capsule's unknown privilege reads as `undeclared` (a string own key only: never a prototype member,
       // never a non-string such as `['low']` that property-key coercion would read as `low`).
       const known = typeof x.writer === 'string' && Object.hasOwn(WRITER_GATE, x.writer)
       return (known ? WRITER_GATE[x.writer] : undeclared)(write.fact)
+    }
     default:
       return assertNever(x)
   }
@@ -262,36 +286,6 @@ export function browserSinkGate(
     return uncontrolled('clean_twin_fired')
   // c60-79499b0bb3: the silent Playwright twin is the visit whose document load is the sealed clean-twin arm.
   return twin.frameLoad === twinLoad.exchangeId ? null : uncontrolled('clean_twin_load_unbound')
-}
-
-/**
- * The writer-rank half of every actor-entitlement arm, structurally (no evaluator import: the `browser_sink` effect
- * imports this file). The adapter passes its `ActorEntitlement`, so a new entitlement arm fails `tsc` at that call.
- */
-type WriterEntitlement =
-  | { readonly kind: 'credential_custody' | 'existing_entity_anon_mutation' }
-  | { readonly kind: 'victim_tenancy'; readonly tenancy: string }
-  | { readonly kind: 'outranked_peer_denied'; readonly peerRole: string }
-  | { readonly kind: 'role_withheld_projection'; readonly victimRole: string }
-
-/**
- * Legacy `xss_stored_privileged_writer`: host persona custody puts the writer strictly below the sink's owner (a
- * privileged writer authors markup by design). The evaluator holds each arm too; this names the veto up front.
- */
-export function writerOutranked(ent: WriterEntitlement): boolean {
-  switch (ent.kind) {
-    case 'credential_custody':
-    case 'existing_entity_anon_mutation':
-      return true
-    case 'victim_tenancy':
-      return ent.tenancy === 'cross_tenant'
-    case 'outranked_peer_denied':
-      return ent.peerRole === 'outranks_actor'
-    case 'role_withheld_projection':
-      return ent.victimRole === 'outranks_actor'
-    default:
-      return assertNever(ent)
-  }
 }
 
 function assertNever(x: never): never {

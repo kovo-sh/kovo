@@ -3,7 +3,7 @@
  * hosts (`packages/cli/src/lab-firebase.mjs`): with Kovo's stand-in for Google's own sign-in and without. Temp dirs, no engine.
  */
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
@@ -63,7 +63,65 @@ test('the block gives what the service needs; what it leaves out is what a new F
         claims: { role: 'admin' },
       },
     ],
+    firestore: { kind: 'off' },
   })
+})
+
+const RULES =
+  "rules_version = '2';\nservice cloud.firestore { match /databases/{d}/documents {} }\n"
+const WITH_FIRESTORE = { ...BLOCK, firestore: { rules: 'config/firestore.rules' } }
+/** A repo with that block and these files, read. */
+function readWith(t, firestore, files = {}) {
+  const repo = tempDir(t)
+  mkdirSync(join(repo, '.kovo'))
+  mkdirSync(join(repo, 'config'))
+  for (const [name, text] of Object.entries(files)) writeFileSync(join(repo, name), text)
+  const manifest = { firebase: { ...BLOCK, firestore } }
+  writeFileSync(join(repo, '.kovo', 'lab.json'), JSON.stringify(manifest))
+  return readLabFirebase(repo)
+}
+const withFirestore = (t, rules = RULES) =>
+  readWith(t, WITH_FIRESTORE.firestore, { 'config/firestore.rules': rules })
+
+test('Firestore needs a rules file of the repo, and a mistake says what to do', t => {
+  const { firestore } = withFirestore(t)
+  assert.deepEqual(firestore, { kind: 'on', rulesFile: 'config/firestore.rules', rules: RULES })
+  const outside = tempDir(t)
+  writeFileSync(join(outside, 'secret.rules'), RULES)
+  const linked = tempDir(t)
+  mkdirSync(join(linked, '.kovo'))
+  symlinkSync(join(outside, 'secret.rules'), join(linked, 'linked.rules'))
+  const manifest = { firebase: { ...BLOCK, firestore: { rules: 'linked.rules' } } }
+  writeFileSync(join(linked, '.kovo', 'lab.json'), JSON.stringify(manifest))
+  const console = /Firebase console, Firestore, Rules/
+  for (const [result, says, more] of [
+    [readWith(t, true), /\.firestore must be an object such as/],
+    [readWith(t, {}), /rules names no file/, console],
+    [readWith(t, { rules: 'none.rules' }), /names none\.rules, which does not exist/, console],
+    [readWith(t, { rules: 'config' }), /names config, which is no file/, console],
+    [readWith(t, { rules: join(outside, 'secret.rules') }), /which does not exist/, console],
+    [readLabFirebase(linked), /names linked\.rules, which is outside the repo/, console],
+    [
+      withFirestore(t, ' '.repeat(256 * 1024 + 1)),
+      /larger than the 256 KB that Google takes/,
+      console,
+    ],
+    [readWith(t, { rules: 'a', indexes: 'b' }), /indexes is not there yet/],
+    [readWith(t, { rules: 'a', edition: 'b' }), /firestore has "edition"; it takes rules/],
+  ]) {
+    assert.equal(result.kind, 'invalid')
+    assert.match(result.reason, says)
+    if (more !== undefined) assert.match(result.reason, more)
+  }
+  assert.equal(withFirestore(t, ' '.repeat(256 * 1024)).kind, 'on')
+  const listed = [{ name: 'Data', host: 'firestore.googleapis.com', mode: 'test' }]
+  assert.equal(read(t, { firebase: BLOCK, externalServices: listed }).kind, 'on')
+  const repo = tempDir(t)
+  mkdirSync(join(repo, '.kovo'))
+  writeFileSync(join(repo, 'r'), RULES)
+  const both = { firebase: { ...BLOCK, firestore: { rules: 'r' } }, externalServices: listed }
+  writeFileSync(join(repo, '.kovo', 'lab.json'), JSON.stringify(both))
+  assert.match(readLabFirebase(repo).reason, /answers for firestore\.googleapis\.com, which/)
 })
 
 test('a wrong block is refused with words that say what is possible, and without its key or passwords', t => {
@@ -202,6 +260,7 @@ test('the service has no rights and no port, and only it gets its files; the app
     ['node', true, ['ALL'], ['no-new-privileges:true'], undefined, undefined],
   )
   assert.match(own.image, /^node:22-bookworm-slim@sha256:/)
+  assert.deepEqual([own.healthcheck.interval, own.healthcheck.start_interval], ['10s', '1s'])
   const mounts = own.volumes.map(v => [v.source, v.target, v.read_only === true])
   assert.deepEqual(mounts, [
     ['kovo-firebase-data', '/home/node', false],
@@ -250,6 +309,46 @@ test('the files it gets are a whole program', async t => {
   assert.ok(settings.allowedDomains.includes('app-a-web'))
 })
 
+test("Firestore's server is hardened like the sign-in service, and only it shares a network with the emulator", async t => {
+  const { services, volumes, leadsTo, configs } = started(t, withFirestore(t), NO_SIGN_IN)
+  assert.equal(leadsTo['firestore.googleapis.com'], 'kovo-firestore')
+  const { 'kovo-firestore': server, 'kovo-firestore-emulator': emulator } = services
+  for (const service of [server, emulator]) {
+    assert.deepEqual(
+      [service.read_only, service.cap_drop, service.security_opt, service.ports, service.cap_add],
+      [true, ['ALL'], ['no-new-privileges:true'], undefined, undefined],
+    )
+    assert.ok(!['root', '0', '0:0', undefined].includes(service.user))
+    assert.equal(service.mem_limit, undefined)
+  }
+  assert.equal(emulator.network_mode, 'service:kovo-firestore')
+  assert.equal(emulator.networks, undefined)
+  assert.equal(emulator.entrypoint[emulator.entrypoint.indexOf('--host') + 1], '127.0.0.1')
+  assert.match(emulator.image, /^eclipse-temurin:25\.0\.5_8-jre-noble@sha256:[0-9a-f]{64}$/)
+  assert.deepEqual(Object.keys(server.networks), ['default'])
+  assert.ok(emulator.volumes.every(volume => volume.read_only))
+  assert.ok(server.volumes.every(volume => volume.read_only))
+  assert.deepEqual(volumes['kovo-firestore-emulator'], {
+    external: true,
+    name: 'kovo-firestore-emulator',
+  })
+  assert.deepEqual(services.web.depends_on['kovo-firestore'], { condition: 'service_healthy' })
+
+  const dir = tempDir(t)
+  const copies = JSON.parse(
+    services['kovo-trust'].environment.KOVO_TRUST_COPY.replaceAll('$$', '$'),
+  )
+  const prefix = '/kovo/out/kovo-trust-kovo-firestore/firestore/'
+  for (const [from, to] of copies.filter(([, to]) => to.startsWith(prefix))) {
+    const file = join(dir, to.slice(prefix.length))
+    mkdirSync(dirname(file), { recursive: true })
+    writeFileSync(file, configs[from.split('/').at(-1)].content.replaceAll('$$', '$'))
+  }
+  const program = await import(pathToFileURL(join(dir, 'lab-firestore', 'server.mjs')).href)
+  assert.equal(typeof program.startLabFirestore, 'function')
+  assert.equal(readFileSync(join(dir, 'app.rules'), 'utf8'), RULES)
+})
+
 test('a restart knows a block that changed since the boot, was added or was taken out', t => {
   const firebase = read(t, { firebase: BLOCK })
   const { text } = started(t, firebase, NO_SIGN_IN)
@@ -261,8 +360,13 @@ test('a restart knows a block that changed since the boot, was added or was take
     [text, other],
     [text, { kind: 'off' }],
     [without, firebase],
+    [text, withFirestore(t)],
   ])
     assert.equal(recordsFirebase(recorded, now).kind, 'changed')
+  const data = started(t, withFirestore(t), NO_SIGN_IN).text
+  assert.deepEqual(recordsFirebase(data, withFirestore(t)), { kind: 'same' })
+  const edited = recordsFirebase(data, withFirestore(t, `${RULES}// a new line`))
+  assert.match(edited.what, /or its rules file config\/firestore\.rules, changed since/)
 })
 
 test("no lab file may take the service's name or the name of its volume", () => {
@@ -270,8 +374,15 @@ test("no lab file may take the service's name or the name of its volume", () => 
   assert.match(problems({ services: { 'kovo-firebase': {} } })[0], /answers as kovo-firebase/)
   const alias = { web: { networks: { default: { aliases: ['Kovo-Firebase'] } } } }
   assert.match(problems({ services: alias })[0], /answers as kovo-firebase/)
-  const volumes = { 'kovo-firebase-data': {} }
-  assert.match(problems({ services: {}, volumes })[0], /uses the volume name kovo-firebase-data/)
+  for (const name of ['kovo-firestore', 'kovo-firestore-emulator'])
+    assert.match(
+      problems({ services: { [name]: {} } })[0],
+      new RegExp(`answers as ${name}, a name`),
+    )
+  for (const name of ['kovo-firebase-data', 'kovo-firestore-emulator']) {
+    const [problem] = problems({ services: {}, volumes: { [name]: {} } })
+    assert.match(problem, new RegExp(`uses the volume name ${name}`))
+  }
 })
 
 test("a service that points Google's library at an emulator is refused, an empty setting is not", t => {
@@ -285,6 +396,13 @@ test("a service that points Google's library at an emulator is refused, an empty
   assert.match(refused.hint, /api sets FIREBASE_AUTH_EMULATOR_HOST.* nobody signed/)
   for (const value of ['', null])
     assert.deepEqual(checkFirebaseLab(firebase, lab(value)), { kind: 'fine' })
+
+  const data = { services: { api: { environment: { FIRESTORE_EMULATOR_HOST: 'db:8080' } } } }
+  const wrong = checkFirebaseLab(withFirestore(t), data)
+  assert.deepEqual(wrong.services, [{ name: 'api', healthy: false, logTail: [] }])
+  assert.match(wrong.hint, /api sets FIRESTORE_EMULATOR_HOST.* sends the word `owner`/)
+  // Without Kovo's Firestore the lab file may run an emulator of its own.
+  assert.deepEqual(checkFirebaseLab(firebase, data), { kind: 'fine' })
 })
 
 test('the ready message names the hosts, the path of the key and what is not covered, and no key', t => {
@@ -310,4 +428,11 @@ test('the ready message names the hosts, the path of the key and what is not cov
   assert.deepEqual(hosts, [...new Set(hosts)])
   assert.equal(hosts.length, 10)
   assert.ok(!JSON.stringify(report).includes(WEB_KEY))
+
+  const [data] = firebaseReports(withFirestore(t), signInRoutes(NO_SIGN_IN))
+  assert.ok(!data.untested.includes('Firestore'))
+  assert.ok(data.untested.includes('Realtime Database'))
+  for (const says of [/gRPC/, /listen/, /indexes/, /after a stop/, /Kovo's own browser/])
+    assert.ok(data.untested.some(what => says.test(what)) && says.test(data.note), String(says))
+  assert.ok(data.routes.includes("firestore.googleapis.com -> Kovo's Firestore"))
 })

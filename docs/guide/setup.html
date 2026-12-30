@@ -20,7 +20,7 @@
   <div class="container">
     <div class="rfd-hero-inner">
       <h1>Install Kovo</h1>
-      <p class="rfd-hero-sub">What you need, what you do, and how you know that it worked.</p>
+      <p class="rfd-hero-sub">Paste one line into your coding agent, or install by hand.</p>
     </div>
   </div>
 </section>
@@ -29,105 +29,111 @@
   <div class="container">
     <div class="rfd-body-cols">
       <article class="asciidoc-body">
-        <nav class="section-nav" aria-label="Setup"><ol><li><a href="./setup.html" aria-current="page">Install Kovo</a></li><li><a href="./setup-your-computer.html">What Kovo puts on your computer</a></li><li><a href="./setup-your-app.html">Connect your app</a></li><li><a href="./setup-everyday.html">Everyday use</a></li><li><a href="./setup-help.html">When something goes wrong</a></li></ol></nav>
-<div class="admonition warn">These pages are for Kovo 0.0.7 and later. That version is not released yet: with 0.0.6, the steps are different.</div>
-
-<p>Kovo looks for security problems in a web app that you own. It runs on your computer and tests a private copy of the app. Your coding agent does most of the setup, and you answer a few questions.</p>
-
-<p>Only test apps that you own or have permission to test. Only let Kovo start apps whose code you trust.</p>
-
-<h2 id="needs">What you need</h2>
-
-<div class="rfd-table-wrap"><table class="rfd-table"><thead><tr><th>What</th><th>What Kovo needs</th></tr></thead><tbody>
-<tr><td>System</td><td>Windows 11, or Windows 10 22H2 (build 19045). macOS 13 or newer. Linux.</td></tr>
-<tr><td>Processor</td><td>64-bit, x86 or ARM.</td></tr>
-<tr><td>Memory</td><td>8 GB or more. With less, Kovo warns you and goes on, but your app may run slowly or run out of memory.</td></tr>
-<tr><td>Free disk space</td><td>About 12 GB for a new install.</td></tr>
-<tr><td>Internet</td><td>For the downloads, and for the AI model during a scan.</td></tr>
-<tr><td>AI model</td><td>An account at <a href="https://openrouter.ai">OpenRouter</a> with some credit. Setup gives you a link to connect it.</td></tr>
-<tr><td>Git</td><td>Only if your app is a Git repository.</td></tr>
-</tbody></table></div>
-
-<p>You do not need Node.js or Docker. Kovo brings what is missing.</p>
-
-<p>On macOS 11 or 12, Kovo works only with a Docker that you already have, such as Docker Desktop or OrbStack.</p>
-
-<p>Some parts of Kovo do not use a proxy yet. If your computer reaches the internet only through one, setup can stop.</p>
-
-<h2 id="agent">Let your coding agent do it</h2>
-
-<p>This is the way for most people. Open your coding agent in the folder of your app, and paste this line:</p>
+        <p>Open your coding agent in the folder of your app and paste this line:</p>
 
 <pre><code class="language-text">Install Kovo by following https://kovo.sh/llms-install.md</code></pre>
 
-<p>Your agent runs the installer and the setup. It passes on every question that only you can answer.</p>
+<p>Your agent installs Kovo, starts a private copy of your app and tells you when it is done. You can stop at any time and say "continue the Kovo setup" later.</p>
 
-<p>You can stop at any time. Kovo remembers how far it got, so you can say "continue the Kovo setup" later, also in a new chat.</p>
+<h2 id="install-questions">What you will be asked</h2>
 
-<h2 id="questions">What you will be asked</h2>
+<ul>
+<li><strong>Connect OpenRouter.</strong> Open the link your agent gives you and approve Kovo. The AI model is paid from your credit at <a href="https://openrouter.ai">OpenRouter</a>.</li>
+<li><strong>Choose the app to test.</strong> The one in this folder, another folder, or a public GitHub repository. Only test apps that you own or may test.</li>
+<li><strong>Miscellaneous tasks that may be required for setup:</strong>
+<ul>
+<li>Windows: a permission, and sometimes a restart.</li>
+<li>Linux: sometimes one <code>sudo</code> command.</li>
+<li>Apps that use services such as Clerk or Stripe: which test version to use.</li>
+</ul></li>
+</ul>
 
-<p><strong>Windows: a permission, once.</strong> Windows asks for admin permission to turn on WSL, the part of Windows that runs Linux. Click Yes within about 2 minutes, because the dialog closes by itself. If WSL 2 already works, there is no dialog.</p>
+<h2 id="install-hand">Install by hand</h2>
 
-<p><strong>Windows: maybe a restart.</strong> Save your work first. You can restart now or later. After the restart, a Kovo window opens when you sign in. It goes on with the setup and says how to get back to your chat.</p>
+<p>Run this in the folder of your app. You need Node.js 20.11.0 or newer.</p>
 
-<p><strong>Linux: maybe one admin command.</strong> This can happen when your user cannot use <a href="./setup-your-computer.html#kvm">KVM</a>. Your agent first shows you each change and how to undo it. Then a system box asks for an administrator's password, or you run the command in your own terminal.</p>
+<p>This works from Kovo 0.0.7 on. Until that is out, use the installer below.</p>
 
-<p><strong>A link for the AI model.</strong> Open the link, sign in to OpenRouter and approve Kovo. The link works for 15 minutes, and you can always get a new one. Kovo stores the key by itself. Never paste a key into a chat.</p>
+<div class="os-tabs"><div role="tablist" aria-label="Your system"><button type="button" role="tab" data-system="unix">macOS / Linux</button><button type="button" role="tab" data-system="windows">Windows (PowerShell)</button></div><div role="tabpanel" data-system="unix" aria-label="macOS / Linux"><pre><code class="language-sh">npx @kovo-sh/cli setup</code></pre></div><div role="tabpanel" data-system="windows" aria-label="Windows (PowerShell)"><pre><code class="language-powershell">npx.cmd @kovo-sh/cli setup</code></pre></div></div>
 
-<p><strong>Which app to test.</strong> If your agent is in a Git repository, it offers that one first. You can also name a folder or the address of a public GitHub repository.</p>
+<p><strong>Without Node.js,</strong> run the installer as your normal user:</p>
 
-<p><strong>Which test version of a service to use.</strong> This comes only if your app needs something that Kovo's own stand-in for a service cannot do. See <a href="./setup-your-app.html#services">Connect your app</a>.</p>
+<div class="os-tabs"><div role="tablist" aria-label="Your system"><button type="button" role="tab" data-system="unix">macOS / Linux</button><button type="button" role="tab" data-system="windows">Windows (PowerShell)</button></div><div role="tabpanel" data-system="unix" aria-label="macOS / Linux"><pre><code class="language-sh">curl -fsSL https://raw.githubusercontent.com/kovo-sh/kovo/main/install/install.sh | KOVO_INSTALL_REF=main sh -s -- --no-setup</code></pre></div><div role="tabpanel" data-system="windows" aria-label="Windows (PowerShell)"><pre><code class="language-powershell">$env:KOVO_INSTALL_NO_SETUP=&#39;1&#39;; $env:KOVO_INSTALL_REF=&#39;main&#39;; irm https://raw.githubusercontent.com/kovo-sh/kovo/main/install/install.ps1 | iex</code></pre></div></div>
 
-<h2 id="by-hand">Install it by hand</h2>
+<p>Then open a new terminal in the folder of your app and run <code>kovo setup</code>. If it stops, run it again: it goes on where it was.</p>
 
-<p>You can also do it in a terminal. First install the <code>kovo</code> command as your normal user, without <code>sudo</code>.</p>
+<p>Setup needs a file that says how to start your app. A coding agent writes it for you. To write it yourself:</p>
 
-<p>macOS or Linux:</p>
+<ol>
+<li>Read <code>kovo guide lab-file</code> and write the file.</li>
+<li>Run <code>kovo lab boot</code>, and again until it says that the lab is healthy.</li>
+<li>Run <code>kovo setup</code> once more.</li>
+</ol>
 
-<pre><code class="language-sh">curl -fsSL https://kovo.sh/install.sh | sh -s -- --no-setup</code></pre>
+<h2 id="requirements">System requirements</h2>
 
-<p>Windows (PowerShell):</p>
+<div class="rfd-table-wrap"><table class="rfd-table"><thead><tr><th>What</th><th>What Kovo needs</th></tr></thead><tbody>
+<tr><td>System</td><td>Windows 11 or Windows 10 22H2 (build 19045), macOS 13 or newer, or Linux</td></tr>
+<tr><td>Processor</td><td>64-bit, x86 or ARM</td></tr>
+<tr><td>Memory</td><td>8 GB or more</td></tr>
+<tr><td>Free disk space</td><td>About 12 GB</td></tr>
+</tbody></table></div>
 
-<pre><code class="language-powershell">$env:KOVO_INSTALL_NO_SETUP=&#39;1&#39;; irm https://kovo.sh/install.ps1 | iex</code></pre>
+<p>You do not need Docker: Kovo brings what is missing. On macOS 11 or 12, Kovo works only with a Docker that you already have.</p>
 
-<p>Then open a new terminal in the folder of your app and start the setup:</p>
+<p>If your computer reaches the internet only through a proxy, setup can stop. Some parts of Kovo do not use one yet.</p>
 
-<pre><code class="language-sh">kovo setup</code></pre>
+<h2 id="special">Special cases</h2>
 
-<p>If you already have Node.js 20.11.0 or newer, one line does both. Run it in the folder of your app:</p>
+<h3 id="ssh">Over ssh</h3>
 
-<pre><code class="language-sh">npx @kovo-sh/cli setup</code></pre>
+<ul>
+<li><strong>OpenRouter:</strong> the link cannot get back to the other computer. Create a key at <a href="https://openrouter.ai/settings/keys">openrouter.ai/settings/keys</a> and type it into <code>kovo setup --key-prompt</code> in your own terminal.</li>
+<li><strong>Dashboard:</strong> ask your agent for the command that connects it to your browser.</li>
+</ul>
 
-<p>In PowerShell, type <code>npx.cmd</code> instead of <code>npx</code>.</p>
+<h3 id="wsl">Inside WSL</h3>
 
-<p>Setup asks its questions in the terminal. If it stops, run <code>kovo setup</code> again: it goes on where it was.</p>
+<p>If your app is in a Linux system in WSL, such as Ubuntu, install Kovo there, with the Linux steps. Keep the app in that system's own folders, such as <code>~/my-app</code>, because <code>/mnt/c</code> is slow.</p>
 
-<p>One part is real work by hand: a file that says how to start your app. A coding agent writes it for you. To write it yourself, run <code>kovo guide lab-file</code> to read how, and then <code>kovo lab boot</code> to start the app.</p>
+<h3 id="docker">With your own Docker</h3>
 
-<h2 id="done">How you know that it worked</h2>
+<p>On Windows and Mac, Kovo uses a Docker that is already running at the first setup, such as Docker Desktop. On Linux with KVM, Kovo uses its own virtual machine. To use your Docker there, run <code>kovo setup --runtime native</code>; <code>kovo setup --runtime vm</code> goes back.</p>
 
-<p>Your agent tells you that Kovo is installed and that your app is running in its lab. The lab is the private copy of your app.</p>
+<h2 id="if-setup-stops">If setup stops</h2>
 
-<p>You can also check it yourself:</p>
+<p>Run <code>kovo status</code>: it says what to do next.</p>
 
-<pre><code class="language-sh">kovo status</code></pre>
+<details><summary>The terminal does not know <code>kovo</code></summary>
+<p>Open a new terminal.</p>
+</details>
 
-<p>At the end of setup, it says “Kovo setup is complete.”</p>
+<details><summary>You have no OpenRouter account yet</summary>
+<p>Run <code>kovo setup --skip-model-key</code>. Everything works except scans, and you can connect OpenRouter later.</p>
+</details>
 
-<p>Next, your agent creates test accounts and starts the first scan. <a href="./setup-your-app.html#accounts">Connect your app</a> explains both.</p>
+<details><summary>The OpenRouter link has ended</summary>
+<p>It works for 15 minutes. Ask your agent for a new one, or run <code>kovo setup</code>.</p>
+</details>
 
-<h2 id="dashboard">The dashboard</h2>
+<details><summary>Windows: the permission was declined or timed out</summary>
+<p>Run <code>kovo setup</code> again and click Yes within about 2 minutes.</p>
+</details>
 
-<p>Kovo has a dashboard in the browser. You do not need it: your agent tells you the results in the chat.</p>
+<details><summary>Windows: virtualization is turned off</summary>
+<p>Turn on Intel VT-x or AMD-V in the BIOS or UEFI settings, then run <code>kovo setup</code> again.</p>
+</details>
 
-<p>To look at all the evidence, ask your agent for a dashboard link, or run:</p>
+<details><summary>Linux: Kovo asks for an administrator</summary>
+<p>Read the list of changes, then run the line that Kovo shows. When the script says “Kovo: done.”, run <code>kovo setup</code>.</p>
+</details>
 
-<pre><code class="language-sh">kovo login</code></pre>
-
-<p>The link works once and for 5 minutes. The dashboard is at <code>http://127.0.0.1:8000</code>, which only your own computer can open.</p>
+<details><summary>Your own Docker is too old</summary>
+<p>Kovo needs Docker Engine 26.0, Docker Compose 2.24.4 and buildx 0.13.0, or newer. Update Docker.</p>
+</details>
         <footer class="rfd-footer">
           <span>Kovo Engineering Docs</span>
-          <span><a href="./">&larr; Overview</a> &middot; <a href="./setup-your-computer.html">What Kovo puts on your computer &rarr;</a></span>
+          <span><a href="./">&larr; Overview</a> &middot; <a href="./usage.html">Usage &rarr;</a></span>
         </footer>
       </article>
       <kovo-toc></kovo-toc>

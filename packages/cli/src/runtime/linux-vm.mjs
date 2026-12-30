@@ -13,14 +13,16 @@
 import { createServer as createHttpServer } from 'node:http'
 import { createConnection, createServer as createNetServer } from 'node:net'
 import { join } from 'node:path'
+import { isQuestion } from '../util.mjs'
 import { readUsernsRepair, usernsRepairCommand } from './chromium-userns.mjs'
 import { guestWallCommand } from './lab-wall.mjs'
+import { commandLineOrNull, listDir } from './linux-host.mjs'
 import { probeKvm } from './linux-kvm.mjs'
 import {
   checkDisk, createDisk, exists, findDisk, newInstance, readOrNull, recordProvisioned, setDiskAside, startTurn,
 } from './linux-vm-disk.mjs'
 import { ensureDockerForward, notReadyText, socketAnswers, stopDockerForward, waitForDocker } from './linux-vm-docker.mjs'
-import { assertNever, cloudInitSeed, GUEST_NET_ID, livePid, qemuArgs } from './linux-vm-qemu.mjs'
+import { assertNever, cloudInitSeed, GUEST_NET_ID, livePid, namesDisk, qemuArgs } from './linux-vm-qemu.mjs'
 import { ENDS_AT_LOGOUT, outliveLogin } from './linux-vm-session.mjs'
 import { guestLabs, guestLabsCommand, guestStopLine, powerOffFirst } from './linux-vm-shutdown.mjs'
 import { commandFailure, ensureKeypair, ssh, SSH_TIMEOUT_MS } from './linux-vm-ssh.mjs'
@@ -57,11 +59,14 @@ import { sayChanges, turnLine } from './stop-wait.mjs'
  *   sleep(ms: number): Promise<void>,
  *   interruptedScans(): Promise<import('./linux.mjs').ScanUse>,
  *   serverReachesDocker(): Promise<boolean>,
+ *   beforeRestart(): Promise<() => void>,
  *   now(): number,
  *   log(line: string): void,
  *   notice(event: import('./linux.mjs').RuntimeNotice): void,
  * }} VmCtx `now`: the wall clock; `interruptedScans`: the scans that a stop of the VM interrupts, asked without its engine;
- *   `serverReachesDocker`: the Kovo server, which runs in the VM, says that Docker answers it
+ *   `serverReachesDocker`: the Kovo server, which runs in the VM, says that Docker answers it; `beforeRestart`: before
+ *   a VM that is on stops and starts again. It throws when the user has to answer something first,
+ *   and answers what to call when the VM did not stop
  * @typedef {{ argv: string[], env: Record<string, string> }} Launcher
  * @typedef {import('./vm-artifacts.mjs').VmArch} VmArch
  * @typedef {{ kind: 'ready', arch: VmArch, qemu: Launcher, qemuImg: Launcher, baseImage: string,
@@ -165,6 +170,8 @@ export async function startVm(ctx, artifacts, opts) {
       endTurn()
     }
   } catch (error) {
+    // A question for the user, which the command asks.
+    if (isQuestion(error)) throw error
     return failed(`Kovo VM start failed: ${error?.message ?? error}`, retry())
   }
 }
@@ -186,6 +193,7 @@ async function startInTurn(ctx, p, artifacts, opts) {
   const found = await vmStatus(ctx)
   if (found.kind === 'running' && (await guestLabs(ctx, p, await sshPortOf(ctx, p))).kind === 'stopping') {
     // The command that told it to shut down was interrupted, or somebody else did: starting the labs again now would cut that off.
+    await ctx.beforeRestart()
     const ended = await stopInTurn(ctx, p)
     if (ended.kind === 'failed') return failed(ended.reason, retry())
   }
@@ -200,6 +208,7 @@ async function startInTurn(ctx, p, artifacts, opts) {
     const why = 'Kovo has no record that its first start was completed'
     const held = await heldByScan(ctx, p, why, await ctx.interruptedScans())
     if (held !== null) return held
+    await ctx.beforeRestart()
     opts.onProgress('Restarting an unfinished VM.')
     const stopped = await stopInTurn(ctx, p)
     if (stopped.kind === 'failed') return failed(stopped.reason, retry())
@@ -223,6 +232,7 @@ async function restartSick(ctx, p, artifacts, opts, disk, why) {
   const scans = await ctx.interruptedScans()
   const held = await heldByScan(ctx, p, why, scans)
   if (held !== null) return held
+  await ctx.beforeRestart()
   opts.onProgress(`Restarting the Kovo VM (${why}).`)
   const stopped = await stopInTurn(ctx, p)
   if (stopped.kind === 'failed') {
@@ -398,6 +408,26 @@ export async function vmStatus(ctx) {
 }
 
 /**
+ * Is the VM off for certain? {@link livePid} also finds nothing when the pidfile is gone, so no process of this computer may name the disk.
+ * `/proc` can hide processes, so nobody may answer on QEMU's socket either.
+ * @param {{ fs: any, net: VmNet, homedir: string }} ctx @returns {Promise<boolean>} false: it runs, or that is not known
+ */
+export async function vmProvenOff(ctx) {
+  const p = vmPaths(ctx.homedir)
+  const pids = (await listDir(ctx, '/proc')).filter(name => /^\d+$/.test(name))
+  // This very process is in every list.
+  if (!pids.includes(String(process.pid))) return false
+  const commands = await Promise.all(pids.map(pid => commandLineOrNull(ctx, pid)))
+  if (commands.some(command => command !== null && namesDisk(p, command))) return false
+  try {
+    ;(await ctx.net.connectUnix(p.qmpSocket)).destroy()
+    return false
+  } catch (error) {
+    return ['ENOENT', 'ECONNREFUSED'].includes(error?.code)
+  }
+}
+
+/**
  * Forward host 127.0.0.1:hostPort to guestPort live via QMP. Idempotent for an identical mapping; a host port
  * already mapped elsewhere is re-pointed.
  * @param {VmCtx} ctx
@@ -417,7 +447,7 @@ export async function forwardPort(ctx, { hostPort, guestPort }) {
   if (existing?.guestPort === guestPort) return { kind: 'ok' }
   const reply = await withQmp(ctx, p, async session => {
     if (existing) {
-      const removed = await humanMonitorCommand(session, `hostfwd_remove ${GUEST_NET_ID} tcp:127.0.0.1:${hostPort}`)
+      const removed = await removeForward(session, hostPort)
       if (removed.kind === 'error') return removed
     }
     return humanMonitorCommand(session, `hostfwd_add ${GUEST_NET_ID} tcp:127.0.0.1:${hostPort}-:${guestPort}`)
@@ -426,6 +456,36 @@ export async function forwardPort(ctx, { hostPort, guestPort }) {
   const forwards = [...runState.forwards.filter(f => f.hostPort !== hostPort), { hostPort, guestPort }]
   await ctx.fs.writeFile(p.runState, `${JSON.stringify({ ...runState, forwards })}\n`, { mode: 0o600 })
   return { kind: 'ok' }
+}
+
+/** QEMU answers a removal with a sentence, also when it went well. A forward that is not there is as good as removed. */
+const FORWARD_GONE = /^host forwarding rule for \S+ (removed|not found)$/
+
+/** @param {import('./qmp.mjs').QmpSession} session @param {number} hostPort */
+async function removeForward(session, hostPort) {
+  const reply = await humanMonitorCommand(session, `hostfwd_remove ${GUEST_NET_ID} tcp:127.0.0.1:${hostPort}`)
+  return reply.kind === 'error' && FORWARD_GONE.test(reply.reason) ? { kind: /** @type {const} */ ('ok'), value: '' } : reply
+}
+
+/**
+ * Give every port of this computer back that {@link forwardPort} took, while the VM runs on: QEMU holds them, whatever ends in the guest.
+ * @param {VmCtx} ctx @returns {Promise<{ kind: 'ok' } | { kind: 'failed', reason: string }>}
+ */
+export async function closeForwards(ctx) {
+  const p = vmPaths(ctx.homedir)
+  const runState = await readRunState(ctx, p)
+  if (runState === null) return { kind: 'failed', reason: `${p.runState} is missing or damaged` }
+  let { forwards } = runState
+  const reply = await withQmp(ctx, p, async session => {
+    for (const { hostPort } of runState.forwards) {
+      const removed = await removeForward(session, hostPort)
+      if (removed.kind === 'error') return { ...removed, reason: `port ${hostPort}: ${removed.reason}` }
+      forwards = forwards.filter(f => f.hostPort !== hostPort)
+    }
+    return { kind: 'ok', value: '' }
+  })
+  await ctx.fs.writeFile(p.runState, `${JSON.stringify({ ...runState, forwards })}\n`, { mode: 0o600 })
+  return reply.kind === 'error' ? { kind: 'failed', reason: reply.reason } : { kind: 'ok' }
 }
 
 /**

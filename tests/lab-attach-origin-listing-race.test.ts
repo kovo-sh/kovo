@@ -6,6 +6,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
 import { resolveAttachContainersByOrigin } from '../src/server/runtime/lab/target-log-reader.ts'
+import { noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 
 const [APP, PASSING] = ['a'.repeat(64), '0f4f'.repeat(16)]
 const ORIGIN = 'http://127.0.0.1:3000'
@@ -28,7 +29,11 @@ const engine = (listed: readonly string[], gone: readonly string[], fault = GONE
     if (argv.some(arg => gone.includes(arg))) throw new Error(fault)
     return argv.includes(APP) ? DOC : ''
   }
-  return { run, readSession: { kind: 'startup_one_shot' } } as unknown as DbPlantExecutor
+  return {
+    run,
+    listSqliteFiles: noSqliteSearch,
+    readSession: { kind: 'startup_one_shot' },
+  } as unknown as DbPlantExecutor
 }
 const resolve = (exec: DbPlantExecutor) =>
   resolveAttachContainersByOrigin(exec, ORIGIN, AbortSignal.timeout(5_000))

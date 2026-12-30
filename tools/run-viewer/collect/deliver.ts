@@ -27,6 +27,7 @@ import {
   readManifest,
   recordRun,
   withCollectionLock,
+  withoutFailure,
 } from './manifest.ts'
 import { isMarkedCleaned, verifyCopy } from './run-copy.ts'
 
@@ -149,7 +150,7 @@ export function receiveDeliveries(dest: string): Received {
       attempt(`delivery from ${inbox.name}`, () => {
         for (const [runId, entry] of Object.entries(readManifest(dir).runs))
           attempt(`run ${runId} from ${inbox.name}`, () => {
-            if (receiveEntry(dest, dir, runId, entry)) runs += 1
+            if (receiveEntry(dest, dir, runId, withoutFailure(entry))) runs += 1
           })
       })
     }

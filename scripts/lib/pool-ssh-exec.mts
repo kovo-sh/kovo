@@ -8,6 +8,7 @@ import type { Readable } from 'node:stream'
 import { sharedSshMux, sshMuxOpts } from './gate-ssh-mux.mts'
 import { NODE_NAME_RE } from './pool-registry.mts'
 import { SSH_KILL_GRACE_MS } from './pool-remote-run.mts'
+import type { SshSession } from './tests-only-trust.mts'
 
 export const DEFAULT_SSH_TIMEOUT_MS = 3000
 
@@ -15,6 +16,8 @@ interface SshExecOpts {
   readonly sshTimeoutMs?: number
   readonly sshBin?: string
   readonly sshOpts?: readonly string[]
+  /** A tests-only node's closed session (tests-only-trust.mts); absent: this process's environment. */
+  readonly session?: SshSession
 }
 export interface SshExecResult {
   readonly code: number | null
@@ -44,6 +47,7 @@ export function sshExec(
     try {
       const argv = [
         ...sshOpts,
+        ...(opts.session?.opts ?? []),
         '-o',
         `ConnectTimeout=${connectSec}`,
         '-o',
@@ -52,7 +56,10 @@ export function sshExec(
         host,
         script,
       ]
-      child = spawn(sshBin, argv, { stdio: ['ignore', 'pipe', 'ignore'] })
+      child = spawn(sshBin, argv, {
+        stdio: ['ignore', 'pipe', 'ignore'],
+        ...(opts.session ? { env: opts.session.env } : {}),
+      })
     } catch (err) {
       r({ code: null, stdout: '', error: errCode(err) ?? 'spawn_failed' })
       return

@@ -12,6 +12,7 @@ import {
   KOVO_OWNER,
   type OwnerHost,
   ownerLabels,
+  SCAN_WORKER_OWNER,
   STRANGER_OWNER,
   sweepGoneOwners,
 } from '../scripts/lib/docker-owner-sweep.mts'
@@ -69,12 +70,20 @@ test('only what a gone process of this host owns is removed, of every kind', asy
     'network gone': owned(300, '7000'),
     'volume gone': owned(300, '7000', HERE, STRANGER_OWNER),
     'container reused-pid': owned(100, '4000'),
+    'container gone-scan-worker': owned(300, '7000', HERE, SCAN_WORKER_OWNER),
   }
   const spared = {
     'container alive': owned(100, '5000'),
     'network alive': owned(200, '6000', HERE, STRANGER_OWNER),
     'container no-start-time': owned(100, null),
     'container other-namespace': owned(300, '7000', 'pid:[4026532999]'),
+    'container scan-worker-alive': owned(100, '5000', HERE, SCAN_WORKER_OWNER),
+    'container scan-worker-other-namespace': owned(
+      300,
+      '7000',
+      'pid:[4026532999]',
+      SCAN_WORKER_OWNER,
+    ),
     'network no-namespace': owned(300, '7000', ''),
     'container no-labels': {},
     'network of-a-lab-run': { 'dev.kovo.lab': '1', 'dev.kovo.run': 'run-1' },
@@ -144,7 +153,7 @@ const SCRIPT = resolve(import.meta.dirname, '../scripts/lib/docker-owner-sweep.m
 async function script(t: TestContext, labels: Labels, rc = 0, engines = ['docker']) {
   const dir = mkdtempSync(join(tmpdir(), 'owner-sweep-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
-  const facts = [KOVO_OWNER, STRANGER_OWNER].flatMap(keys => [
+  const facts = [KOVO_OWNER, STRANGER_OWNER, SCAN_WORKER_OWNER].flatMap(keys => [
     ...[labels[keys.pid] ?? '', labels[keys.pidNs] ?? '', labels[keys.startTime] ?? ''],
   ])
   writeFileSync(

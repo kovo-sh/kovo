@@ -14,6 +14,8 @@ import {
   readdirSync,
   realpathSync,
   rmSync,
+  statSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs'
 import * as fsp from 'node:fs/promises'
@@ -30,41 +32,60 @@ const IDENT = { user: 'ana', uid: '1000' }
 const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' })
 const no = (stderr = '') => ({ code: 1, stdout: '', stderr })
 
-/** runc as the script uses it. What a container does with a signal is in `fake` of its state file. */
-const FAKE_RUNC = `#!${process.execPath}
-const fs = require('node:fs')
-const [, root, command, id, signal] = process.argv.slice(2)
-const file = name => root + '/' + name + '/state.json'
-const read = name => JSON.parse(fs.readFileSync(file(name), 'utf8'))
-const save = (name, state) => { fs.writeFileSync(file(name) + '.new', JSON.stringify(state)); fs.renameSync(file(name) + '.new', file(name)) }
-const did = what => fs.appendFileSync(process.env.DID, what + '\\n')
-if (command === 'list') {
-  console.log('ID   PID   STATUS   BUNDLE   CREATED   OWNER')
-  for (const name of fs.readdirSync(root)) {
-    let state
-    // The containers end side by side: another one can be deleted since the folder was read.
-    try { state = read(name) } catch (error) { if (error.code === 'ENOENT') continue; throw error }
-    const { fake } = state
-    if (fake.silent > 0) save(name, { ...state, fake: { ...fake, silent: fake.silent - 1 } })
-    if (fake.silent > 0 && fake.silent < 3) continue
-    console.log(name + '   ' + (fake.pid ?? 7) + '   ' + fake.status + '   /b   2026-01-01T00:00:00Z   root')
-  }
-} else if (command === 'kill') {
-  const state = read(id)
-  did(id + ' ' + signal)
-  if (signal === 'SIGKILL' || state.fake.endsWith === signal) state.fake.status = 'stopped'
-  save(id, state)
-} else if (command === 'resume') {
-  did(id + ' resume')
-  save(id, { ...read(id), fake: { ...read(id).fake, status: 'stopped' } })
-} else if (command === 'delete') {
-  if (read(id).fake.status !== 'stopped') { did(id + ' is deleted alive'); process.exit(1) }
-  did(id + ' deleted')
-  fs.rmSync(root + '/' + id, { recursive: true })
-} else throw new Error('unexpected ' + command)
+/**
+ * runc as the script uses it. What a container does with a signal is in the file `fake` beside its state: its status, the signal that
+ * ends it, how many of the next lists it is silent in, and its process (`-`: nothing). In `sh`, as it runs for each look of the script.
+ */
+const FAKE_RUNC = `#!/bin/sh
+# Its own programs, also where a case leaves the script under test almost none.
+PATH=/usr/bin:/bin
+root=$2 command=$3 id=$4 signal=$5
+state() { { read -r status ends silent process <"$root/$1/fake"; } 2>/dev/null; }
+save() { echo "$status $ends $silent $process" >"$root/$1/fake.new" && mv "$root/$1/fake.new" "$root/$1/fake"; }
+did() { echo "$*" >>"$DID"; }
+case $command in
+  list)
+    echo 'ID   PID   STATUS   BUNDLE   CREATED   OWNER'
+    for folder in "$root"/*/; do
+      name=\${folder%/}
+      name=\${name##*/}
+      # The containers end side by side: another one can be deleted since the folder was read.
+      state "$name" || continue
+      was=$silent
+      [ "$was" -eq 0 ] || { silent=$((was - 1)); save "$name"; }
+      [ "$was" -eq 0 ] || [ "$was" -ge 3 ] || continue
+      echo "$name   $process   $status   /b   2026-01-01T00:00:00Z   root"
+    done
+    ;;
+  kill)
+    state "$id" || exit
+    did "$id $signal"
+    [ "$signal" != SIGKILL ] && [ "$signal" != "$ends" ] || status=stopped
+    save "$id"
+    ;;
+  resume)
+    state "$id" || exit
+    did "$id resume"
+    status=stopped
+    save "$id"
+    ;;
+  delete)
+    state "$id" || exit
+    [ "$status" = stopped ] || { did "$id is deleted alive"; exit 1; }
+    did "$id deleted"
+    rm -r "$root/$id"
+    ;;
+  *) echo "unexpected $command" >&2; exit 1 ;;
+esac
 `
 
-function computer(t, { systemd = true } = {}) {
+/**
+ * The script looks at every process of this computer, twice in each run, and starts some programs for each: on a computer with many
+ * that is most of what a run costs. `the test's`: it looks in a folder with only the processes that the case names to it (`sees`),
+ * the real ones, by a link to each; the folder has the same place in a path. `all`: the script as it is.
+ * @param {{ systemd?: boolean, processes?: "the test's" | 'all' }} [options]
+ */
+function computer(t, { systemd = true, processes = "the test's" } = {}) {
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'kovo-outlive-')))
   t.after(() => rmSync(home, { recursive: true, force: true }))
   const p = linuxPaths(home, {})
@@ -73,20 +94,34 @@ function computer(t, { systemd = true } = {}) {
   for (const dir of [xdg, bin, p.bin]) mkdirSync(dir, { recursive: true })
   writeFileSync(join(p.bin, 'runc'), FAKE_RUNC, { mode: 0o755 })
   writeFileSync(p.leftScript, leftContainersScript(p), { mode: 0o755 })
+  mkdirSync(join(home, 'proc'))
+  const sees = pid => symlinkSync(`/proc/${pid}`, join(home, 'proc', String(pid)))
+  sees(process.pid)
+  const runScript = env => {
+    let file = p.leftScript
+    if (processes !== 'all') {
+      file = join(home, 'left-script')
+      const text = readFileSync(p.leftScript, 'utf8').replaceAll('/proc/', './proc/')
+      writeFileSync(file, text, { mode: statSync(p.leftScript).mode })
+    }
+    return spawnSync(file, [], { cwd: home, env, encoding: 'utf8' })
+  }
   writeFileSync(log, '')
   // A second of a stop time takes no second here.
   writeFileSync(join(bin, 'sleep'), '#!/bin/sh\necho second >>"$DID"\n', { mode: 0o755 })
   const env = { PATH: `${bin}:/usr/bin:/bin`, XDG_RUNTIME_DIR: xdg, DID: log }
   const did = () => readFileSync(log, 'utf8').split('\n').filter(Boolean)
   return {
-    ...{ home, p, xdg, states, builds, env, did },
+    ...{ home, p, xdg, states, builds, env, did, sees },
     /** @param {string} id @param {object} fake @param {{ config?: object | null, state?: object, root?: string }} [more] */
     container(id, fake, { config = {}, state, root = states } = {}) {
       const written = state ?? {
         cgroup_paths: { '': `/sys/fs/cgroup/user.slice/kovodocker.slice/docker-${id}.scope` },
       }
       mkdirSync(join(root, id), { recursive: true })
-      writeFileSync(join(root, id, 'state.json'), JSON.stringify({ ...written, fake }))
+      writeFileSync(join(root, id, 'state.json'), JSON.stringify(written))
+      const { status, endsWith = '-', silent = 0, pid = 7 } = fake
+      writeFileSync(join(root, id, 'fake'), `${status} ${endsWith} ${silent} ${pid}\n`)
       if (config === null) return
       const folder = join(p.dataRoot, 'containers', id)
       mkdirSync(folder, { recursive: true })
@@ -95,7 +130,7 @@ function computer(t, { systemd = true } = {}) {
     },
     left: () => (existsSync(states) ? readdirSync(states).sort() : []),
     run() {
-      const { status, stderr } = spawnSync(p.leftScript, [], { env, encoding: 'utf8' })
+      const { status, stderr } = runScript(env)
       assert.equal(status, 0, stderr)
       return { stderr, of: id => did().filter(line => line.startsWith(`${id} `)) }
     },
@@ -108,7 +143,7 @@ function computer(t, { systemd = true } = {}) {
         if (cmd === 'loginctl') return systemd ? ok('yes\n') : no('no loginctl')
         if (cmd === 'systemctl') return systemd ? ok() : no()
         if (cmd === p.leftScript) {
-          const run = spawnSync(cmd, args, { env: options.env, encoding: 'utf8' })
+          const run = runScript(options.env)
           return { code: run.status ?? 1, stdout: run.stdout, stderr: run.stderr }
         }
         if (cmd === 'sh' && args[1]?.startsWith('nohup')) {
@@ -169,6 +204,7 @@ test('no container of an engine that runs is touched', t => {
   assert.deepEqual([pc.did(), pc.left()], [[], ['db', 'done']])
 
   const ended = spawnSync('true')
+  pc.sees(ended.pid)
   writeFileSync(join(pc.xdg, 'docker.pid'), String(ended.pid))
   pc.run()
   assert.deepEqual(pc.left(), [])
@@ -176,9 +212,9 @@ test('no container of an engine that runs is touched', t => {
 
 /** A live process that waits, with `args` in its command line. */
 async function waits(t, program, args = []) {
-  const options = { cwd: tmpdir(), env: process.env }
-  // The `:` keeps the shell from becoming `sleep`.
-  const { child } = startForTest(t, program, ['-c', 'echo up; sleep 60; :', ...args], options)
+  // It ends with the pipe that the test holds, so also with a test that is killed.
+  const options = { cwd: tmpdir(), env: process.env, stdin: 'pipe' }
+  const { child } = startForTest(t, program, ['-c', 'echo up; read -r _', ...args], options)
   const ended = once(child, 'exit')
   await once(child.stdout, 'data')
   return { child, ended }
@@ -193,8 +229,8 @@ function shim(t, pc) {
 
 const alive = ({ child }) => child.exitCode === null && child.signalCode === null
 
-test("no shim or container is touched while Kovo's engine runs in another runtime dir", async t => {
-  const pc = computer(t)
+test("no shim or container is touched while Kovo's engine runs in another runtime dir, and then each ends, also without a `kill` program", async t => {
+  const pc = computer(t, { processes: 'all' })
   pc.container('db', { status: 'running', endsWith: 'SIGTERM' })
   const own = await shim(t, pc)
   const engine = await waits(t, '/bin/sh', [pc.p.dockerd, '--data-root', pc.p.dataRoot])
@@ -206,6 +242,15 @@ test("no shim or container is touched while Kovo's engine runs in another runtim
 
   engine.child.kill('SIGKILL')
   await engine.ended
+  // A small Linux has only the `kill` of its shell.
+  const small = join(pc.home, 'small')
+  mkdirSync(small)
+  for (const name of ['cut', 'grep', 'tail', 'tr'])
+    symlinkSync(
+      spawnSync('sh', ['-c', `command -v ${name}`], { encoding: 'utf8' }).stdout.trim(),
+      join(small, name),
+    )
+  pc.env.PATH = `${join(pc.home, 'bin')}:${small}`
   pc.run()
   assert.deepEqual(await own.ended, [null, 'SIGKILL'], 'the shim outlived its engine')
   assert.deepEqual(pc.left(), [])
@@ -215,6 +260,7 @@ test('an engine that starts while the script waits for a container keeps its shi
   const pc = computer(t)
   pc.container('deaf', { status: 'running' }, { config: { StopTimeout: 1 } })
   const own = await shim(t, pc)
+  pc.sees(own.child.pid)
   const starts = `#!/bin/sh\nprintf ${process.pid} >"$XDG_RUNTIME_DIR/docker.pid"\n`
   writeFileSync(join(pc.home, 'bin', 'sleep'), starts, { mode: 0o755 })
   pc.run()

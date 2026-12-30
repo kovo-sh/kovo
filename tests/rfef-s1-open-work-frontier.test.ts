@@ -36,6 +36,8 @@ import { ROOT_RUNWAY_FRAMING } from '../src/server/engine/coding-swarm/swarm-pro
 import { UNRECORDED_TURN0 } from '../src/server/observability/turn0-timeline.ts'
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
 import { pushedFrontier } from './helpers/worker-events.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
+import { declareClosedSchema } from './helpers/closed-schema.ts'
 
 const A = 'http://app-a.test'
 const CLASS = (name: string) => `<?php\nclass ${name} {\n  function run() { return 1; }\n}\n`
@@ -131,6 +133,7 @@ async function rootOver(t: TestContext, files = FILES) {
     ...emptySurfaceHost(),
     surfaceTally: () => adapter.tally(),
     spendUsd: () => 1,
+    mainPartMoney: () => moneyLeft(10, 1),
     elapsedSec: () => 60,
     counter: () => {},
   }
@@ -152,6 +155,7 @@ async function rootOver(t: TestContext, files = FILES) {
   let footer = FRESH_ROOT_FOOTER
   return {
     adapter,
+    ledger,
     answer,
     prove,
     finish: () => call('finish_scan', FINISH),
@@ -207,7 +211,7 @@ describe('open_work', () => {
   })
 
   it('an unarmed round leaves a write untried, a verdict retires it, and nothing is left once all is settled', async t => {
-    const { adapter, prove, read, progress, frontier, finish } = await appA(t)
+    const { adapter, ledger, prove, read, progress, frontier, finish } = await appA(t)
     assert.match(progress(), / open_work\(/)
     prove('POST /invoices', 'mia', UNARMED, 'missing_host_victim_canary')
     assert.match(openWorkOf(adapter) ?? '', /^untried_2xx_writes=1 unsettled_2xx_writes=1 /)
@@ -232,7 +236,9 @@ describe('open_work', () => {
     prove('POST /invoices', 'mia', SEALED, 'effect_policy_open')
     prove('GET /invoices', 'mia', SEALED, 'effect_policy_open')
     assert.equal(openWorkOf(adapter), OTHER_FAMILIES, 'an access seal settles no other family')
-    for (const op of ['POST /invoices', 'PATCH /accounts/7', 'GET /invoices'])
+    const ops = ['POST /invoices', 'PATCH /accounts/7', 'GET /invoices']
+    declareClosedSchema(ledger, A, ...ops)
+    for (const op of ops)
       for (const oracle of ['xss_stored', 'header_contract'])
         prove(op, 'mia', REFUTED, 'public_operation_veto', oracle)
     assert.equal(openWorkOf(adapter), null)

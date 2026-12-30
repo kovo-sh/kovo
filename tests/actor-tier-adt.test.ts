@@ -3,10 +3,10 @@
  *
  * - Compile-time: reading `lowerReplay` off a non-privileged tier and building a `privileged` tier without its replay
  *   outcome are `tsc` errors (`@ts-expect-error` pins fail the typecheck if either ever compiles cleanly).
- * - Adapter: `actorTierBoundary` is total and only a `replayed` privileged outcome reaches the kernel as a replay.
+ * - Adapter: `actorTierBoundary` is total and keeps every privileged replay outcome distinct.
  * - Kernel (`algebraic_eval` round, P2-2D-4a1): a privileged round whose lower-tier verbatim replay, rebuilt through
- *   the ADT, is auth-denied rejects `privileged_actor_arithmetic_only`; dropping the replay (no lower persona / failed
- *   replay) lifts that veto. Every recorded `c55-fp-compute-expr-privileged-preview` pin replays as a rejection.
+ *   the ADT, is auth-denied rejects `privileged_actor_arithmetic_only`, and so does a failed replay; only a run with
+ *   no lower persona lifts that veto. Every recorded `c55-fp-compute-expr-privileged-preview` pin replays as a rejection.
  * - Preamble: the run-invariant `any` preamble names `anonymous` before `b` before `a`.
  */
 import assert from 'node:assert/strict'
@@ -73,9 +73,15 @@ function privileged(
 /** The round's cited actor boundary from the ADT's boundary view (the producer's host path). */
 function cited(v: ActorBoundaryView<ComputeExprLowerReplay>): CitedActorBoundary {
   if (v.actorPrivilege !== 'privileged') return { actor: v.actorPrivilege }
-  return v.lowerReplay === null
-    ? { actor: 'privileged', lowerReplay: { kind: 'not_replayed' } }
-    : { actor: 'privileged', lowerReplay: { kind: 'observed', ...v.lowerReplay } }
+  const lower = v.lowerReplay
+  switch (lower.kind) {
+    case 'replayed':
+      return { actor: 'privileged', lowerReplay: { kind: 'observed', ...lower.replay } }
+    case 'replay_failed':
+      return { actor: 'privileged', lowerReplay: { kind: 'replay_failed' } }
+    case 'no_lower_persona':
+      return { actor: 'privileged', lowerReplay: { kind: 'not_replayed' } }
+  }
 }
 /**
  * A confirming round sent by a privileged actor plus a declared low persona's verbatim replay of its probe request,
@@ -91,7 +97,7 @@ function privilegedRound(tier: ActorTier<ComputeExprLowerReplay>): BuiltRound {
     request: structuredClone(probe.request),
     response: { kind: 'whole', outcome: { kind: 'auth_denied' }, text: 'forbidden', locations: [] },
   })
-  b.round.actorBoundary = cited(actorTierBoundary(tier))
+  b.round.actorBoundary = cited(actorTierBoundary(tier)) as BuiltRound['round']['actorBoundary']
   return b
 }
 
@@ -107,17 +113,17 @@ describe('ActorTier ADT adapter', () => {
     }
   })
 
-  it('surfaces a privileged replay only when it reached the wire', () => {
+  it('surfaces every privileged replay outcome unchanged', () => {
     const replay: ComputeExprLowerReplay = { privilege: 'low', arm: 'low-replay' }
-    assert.equal(actorTierBoundary(privileged({ kind: 'replayed', replay })).lowerReplay, replay)
     for (const outcome of [
+      { kind: 'replayed', replay },
       { kind: 'no_lower_persona' },
       { kind: 'replay_failed', cause: 'transport' },
       { kind: 'replay_failed', cause: 'error' },
     ] as const) {
       assert.deepEqual(actorTierBoundary(privileged(outcome)), {
         actorPrivilege: 'privileged',
-        lowerReplay: null,
+        lowerReplay: outcome,
       })
     }
   })
@@ -140,12 +146,12 @@ describe('ActorTier round trip keeps the privileged-preview FP rejecting (@kerne
     assert.equal(reasonOf(settleBuilt(b)), CODE)
   })
 
-  it('a dropped replay never reaches the kernel as a witness', () => {
-    for (const outcome of [
-      { kind: 'no_lower_persona' },
-      { kind: 'replay_failed', cause: 'transport' },
-    ] as const)
-      assert.equal(reasonOf(settleBuilt(privilegedRound(privileged(outcome)))), 'confirmed')
+  it('a run with no lower persona confirms; a failed replay fails closed', () => {
+    const settled = (outcome: LowerTierReplay<ComputeExprLowerReplay>): string =>
+      reasonOf(settleBuilt(privilegedRound(privileged(outcome))))
+    assert.equal(settled({ kind: 'no_lower_persona' }), 'confirmed')
+    for (const cause of ['transport', 'error'] as const)
+      assert.equal(settled({ kind: 'replay_failed', cause }), CODE)
   })
 })
 

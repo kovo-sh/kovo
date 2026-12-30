@@ -12,6 +12,8 @@ const PKG_DIR = resolve(import.meta.dirname, '..', 'packages', 'cli')
 const load = (rel: string): Promise<any> => import(pathToFileURL(join(PKG_DIR, rel)).href)
 const version = await load('src/version.mjs')
 const stack = await load('src/stack.mjs')
+const { cmdUp } = await load('src/stack-up.mjs')
+const { cmdUpgrade } = await load('src/stack-upgrade.mjs')
 const serverPin = await load('src/server-pin.mjs')
 const util = await load('src/util.mjs')
 
@@ -96,7 +98,7 @@ async function up(
   const home = tempHome(t)
   const docker = fakeDocker(labels)
   const { ctx, output } = context(source, docker, env)
-  const code = await stack.cmdUp(ctx, { dir: home, json: true, wait: false })
+  const code = await cmdUp(ctx, { dir: home, json: true, wait: false })
   return {
     code,
     out: parseAgentEnvelope(JSON.parse(output())) as any,
@@ -286,7 +288,7 @@ test('kovo upgrade on a git install refuses and points at the installer, pulling
   stack.materializeStack(home)
   const docker = fakeDocker({ [REVISION]: CLI_COMMIT })
   const { ctx, output } = context(EXACT, docker, { KOVO_OFFLINE: '1' })
-  const code = await stack.cmdUpgrade(ctx, { dir: home, json: true })
+  const code = await cmdUpgrade(ctx, { dir: home, json: true })
   assert.equal(code, 1)
   const out = JSON.parse(output())
   assert.equal(out.command, 'upgrade')
@@ -311,7 +313,7 @@ test('a refused image is never started: no compose up, no pin file, the last ver
 
   const docker = fakeDocker({ [REVISION]: OTHER_COMMIT, [VERSION]: 'v0.0.6' })
   const { ctx, output } = context(EXACT, docker)
-  const code = await stack.cmdUp(ctx, { dir: good.home, json: true, wait: false, tag: 'v0.0.6' })
+  const code = await cmdUp(ctx, { dir: good.home, json: true, wait: false, tag: 'v0.0.6' })
   assert.equal(code, 1)
   const out = JSON.parse(output())
   assert.equal(out.schemaVersion, 'kovo.agent/v1')

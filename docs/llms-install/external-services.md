@@ -429,9 +429,12 @@ Upstash's other services (QStash, Vector, Workflow) are other APIs, which it doe
 **Sign-in:** Kovo runs a strict copy of Firebase's sign-in service. Turn it on as `kovo guide firebase` says, and leave the `auth`
 emulator out.
 
-**Firestore, the Realtime Database, Storage and Functions:** Kovo has nothing for them. Run Google's [Firebase Emulator
-Suite](https://firebase.google.com/docs/emulator-suite) as a container in the lab, without `auth`. These rules come from the labs of
-two real apps and from Google's documents:
+**Firestore**, when the app's server asks it in plain calls (`firebase/firestore/lite` or REST): Kovo runs it, see "Firestore" in
+`kovo guide firebase`.
+
+**Firestore in any other way, the Realtime Database, Storage and Functions:** Kovo has nothing for them yet. Run Google's [Firebase
+Emulator Suite](https://firebase.google.com/docs/emulator-suite) as a container in the lab, without `auth`. These rules come from the labs
+of two real apps and from Google's documents:
 
 - **Use a project id that starts with `demo-`** (such as `demo-app-a`), for the emulators and in the app's Firebase settings, `projectId`
   of the `firebase` block included. Such a project has nothing real behind it, so the emulators stay offline.
@@ -587,9 +590,10 @@ user picks it.
   before. When `kovo persona test` says that Clerk's address does not answer, check the connection of the computer, not the app.
 - **It covers** sign-in with an email and a password, on a page of the app or on Clerk's hosted page, the session tokens, users and
   organizations. A Clerk session token lives 60 seconds; Kovo signs in again by itself, so do nothing about it.
-- **It does not cover** sign-in with Google or another provider, nor most webhooks: Clerk cannot deliver them into the lab. Kovo itself
-  sends the app `user.created` and `user.updated` (below); a handler for organizations, sessions or deletions is not tested. Clerk
-  also limits how fast accounts sign in: 5 sign-ins started in 10 seconds. Test the accounts in one command, not in several at once.
+- **It does not cover** sign-in with Google or another provider, nor every webhook: Clerk cannot deliver them into the lab. Kovo itself
+  tells the app about the users, organizations and memberships it makes (below); a handler for deletions, sessions, invitations or changes
+  made in Clerk's own dashboard is not tested. Clerk also limits how fast accounts sign in: 5 sign-ins started in 10 seconds. Test the
+  accounts in one command, not in several at once.
 - **An old Clerk library:** a new Clerk app refuses the sign-in page of an app with `@clerk/nextjs` 4, 5 or 6
   (`clerk_js_outdated`). When the app's lockfile names one, or without a lockfile its `package.json` allows no newer one, the
   question about Clerk says so, and `kovo lab boot` stops before it creates anything and asks for the
@@ -599,8 +603,9 @@ user picks it.
 **Does the app fill its own users table from Clerk's webhooks?** Look in its code for a route that calls `verifyWebhook` (of
 `@clerk/nextjs/webhooks`, `@clerk/backend/webhooks` and the like) or `new Webhook(...)` (of `svix` or `standardwebhooks`) and then writes
 to the app's database. Such an app does not know an account of Clerk until it gets `user.created`, so an account that signs in still has
-no user there. Add `webhooks` to `uses`, the variable the code reads the secret from, and the address of that route inside the lab, a
-service of the lab file with its port:
+no user there. One that keeps its teams the same way knows no member until it gets `organizationMembership.created`, and answers every
+team page with 403: list `organizations` in `uses` too. Add `webhooks` to `uses`, the variable the code reads the secret from, and the
+address of that route inside the lab, a service of the lab file with its port:
 
 ```json
 {
@@ -616,7 +621,7 @@ service of the lab file with its port:
 
 The boot writes a `whsec_` secret into `.kovo/.env` once. Pass it to the app in the lab file, under the name its code reads
 (`CLERK_WEBHOOK_SECRET: ${CLERK_WEBHOOK_SECRET}`; without an option, `verifyWebhook` reads `CLERK_WEBHOOK_SIGNING_SECRET`). From then on
-`kovo persona add --create-in-clerk` tells the app about each account, signed as Clerk signs, from inside the lab (see "Accounts by
+`kovo persona add --create-in-clerk` tells the app about each account and its organization, signed as Clerk signs, from inside the lab (see "Accounts by
 sign-in service" in `kovo guide test-accounts`). It works the same on the user's own Clerk keys: nothing of it goes to Clerk.
 
 Each boot takes the first keys it finds:
@@ -662,7 +667,8 @@ turns on organizations when `uses` lists `organizations`. It changes no setting 
 **Organizations.** Once a new Clerk app has them on, every user has to belong to one: until then the app answers the account as
 if it were signed out (401). So list `organizations` in `uses` when the app uses them, and give every account a `--tenant` and a
 `--privilege`: `kovo persona add` then puts it in the Clerk organization of that name, which Kovo creates when there is none
-(`kovo guide test-accounts`).
+(`kovo guide test-accounts`). When the app's code compares the Clerk role with a word of its own, such as `org:manager`, add
+`--clerk-role`.
 
 The ready message's Clerk line says whose keys the lab uses and where they live. `kovo lab down --purge` deletes the keys Kovo kept.
 

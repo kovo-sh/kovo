@@ -31,6 +31,7 @@ import {
   surfaceRow,
 } from './helpers/root-surface-host.ts'
 import { discoveredRoutes, liveRoutes, sentRoutes } from './helpers/route-coverage.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
 
 const TARGET = 'http://127.0.0.1:9'
 const NOW = 1_000_000
@@ -154,6 +155,7 @@ function rootOf(routes: RouteCoverageFacts) {
     surfaceTally: () => ({ ...EMPTY_TALLY, discovered: 1, wireSent: 1, unsent: 1, live: 1 }),
     routeCoverage: () => routes,
     spendUsd: () => 0.5,
+    mainPartMoney: () => moneyLeft(2, 0.5),
     elapsedSec: () => 100,
     counter: name => void counters.push(name),
   }

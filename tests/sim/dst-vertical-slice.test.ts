@@ -142,6 +142,17 @@ describe('the budget or the deadline ends a scan while three workers prove', () 
     }
   })
 
+  test('a budget that does not pay for the first call ends the scan with what it would have needed', async () => {
+    const s = await simulateScan({ ...spent, budgetUsd: 0.2 })
+    assert.equal(s.modelRequests.length, 0)
+    const endOf = ({ persisted }: SimScan): string =>
+      persisted.events.find(e => e.kind === 'run.main_part_stopped_at_budget')!.message
+    const message = endOf(s)
+    assert.match(message, /\$0\.00 of \$0\.20 spent\) before anything was judged or reported\./)
+    assert.match(message, /budget of \$0\.20 is too small for \S+: a scan needs about \$0\.\d\d /)
+    assert.match(endOf(await spentScan()), /The rest is kept to judge what it found\.$/)
+  })
+
   test('one seed replays one schedule; another seed is another schedule', async () => {
     // `again` is always a fresh run, so the comparison is between two independent scans.
     const [first, again] = [await spentScan(), await scan(spent)]

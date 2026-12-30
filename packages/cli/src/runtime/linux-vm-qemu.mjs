@@ -99,6 +99,9 @@ function optValue(value) {
   return value.replaceAll(',', ',,')
 }
 
+/** Is this the command line of a program on the VM's disk? @param {import('./linux-vm-disk.mjs').VmPaths} p @param {string} cmdline */
+export const namesDisk = (p, cmdline) => cmdline.includes(optValue(p.disk))
+
 /**
  * The QEMU pid from the pidfile, only while that process is alive AND is Kovo's VM (its argv names our disk).
  * @param {{ fs: Pick<import('./linux-vm.mjs').VmFs, 'readFile' | 'readlink'> }} ctx
@@ -108,7 +111,7 @@ export async function livePid(ctx, p) {
   const text = (await readOrNull(ctx, p.pidfile))?.trim()
   if (!text || !/^\d+$/.test(text)) return null
   const cmdline = await commandLineOrNull(ctx, text)
-  return cmdline !== null && cmdline.includes(optValue(p.disk)) ? Number(text) : null
+  return cmdline !== null && namesDisk(p, cmdline) ? Number(text) : null
 }
 
 /** @param {never} value @returns {never} */

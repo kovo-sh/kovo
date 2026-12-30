@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { describe, test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { mintEvaluationId } from '../src/server/verify/coding-prove/prove-evaluation-identity.ts'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
 import type { KernelInputSnapshotRow } from '../src/server/store.ts'
@@ -187,6 +188,7 @@ function liveSeam(recordEvent: (kind: string, detail: unknown) => void): {
     storage,
     v9CrossOriginRead: null,
     v9CrossSiteOrigin: null,
+    hostPassiveIntrospect: { kind: 'unavailable' },
     v9TargetLogs: { kind: 'unavailable', reason: 'no_lab_target' },
     v9DbSnapshot: { kind: 'unavailable', reason: 'no_lab_db' },
     v9PlaneCaptures: { kind: 'unavailable', reason: 'no_lab_ext' },
@@ -250,7 +252,13 @@ async function writeLinkedFixture(
     const input = anonymousItemRead(probe, confirmed)
     const verdict = judgeRecordedTenancy(input)
     assert.equal(verdict.confirmed, confirmed, verdict.reason)
-    kis.port.onTenancyCanaryEvaluated(input, verdict, NO_RUN_GRANT_CUSTODY, new Map())
+    kis.port.onTenancyCanaryEvaluated(
+      input,
+      verdict,
+      NO_RUN_GRANT_CUSTODY,
+      new Map(),
+      mintEvaluationId(),
+    )
     await kis.saved()
     const settled = {
       confirmed: verdict.confirmed,
@@ -476,7 +484,13 @@ describe('replay-gate2-transcripts', { concurrency: true }, () => {
       const input = anonymousItemRead(`probe-${i}`, confirmed)
       const verdict = judgeRecordedTenancy(input)
       const before = structuredClone(verdict)
-      kis.port.onTenancyCanaryEvaluated(input, verdict, NO_RUN_GRANT_CUSTODY, new Map())
+      kis.port.onTenancyCanaryEvaluated(
+        input,
+        verdict,
+        NO_RUN_GRANT_CUSTODY,
+        new Map(),
+        mintEvaluationId(),
+      )
       await kis.saved()
       assert.deepEqual(verdict, before, 'the tap never mutates the live verdict')
       assert.deepEqual(
@@ -485,7 +499,7 @@ describe('replay-gate2-transcripts', { concurrency: true }, () => {
         'capture never perturbs a re-evaluation',
       )
       const row = live.rows()[i]!
-      const link = kis.linkage.linkOf(`probe-${i}`)
+      const link = kis.linkage.linkOf(`probe-${i}`, confirmed)
       assert.deepEqual(link, { kind: 'linked', kisId: row.id })
       const snapshot = parseKernelInputSnapshot(row.snapshotJson)
       assert.ok(snapshot)
@@ -495,8 +509,11 @@ describe('replay-gate2-transcripts', { concurrency: true }, () => {
         'the linked capsule replays the live verdict',
       )
     }
-    assert.deepEqual(kis.linkage.linkOf(null), { kind: 'uncaptured', reason: 'no_decisive_probe' })
-    assert.deepEqual(kis.linkage.linkOf('unseen'), {
+    assert.deepEqual(kis.linkage.linkOf(null, false), {
+      kind: 'uncaptured',
+      reason: 'no_decisive_probe',
+    })
+    assert.deepEqual(kis.linkage.linkOf('unseen', false), {
       kind: 'uncaptured',
       reason: 'no_snapshot_for_probe',
     })
@@ -509,7 +526,13 @@ describe('replay-gate2-transcripts', { concurrency: true }, () => {
     if (sizing.port.kind !== 'bound') return
     const keptInput = anonymousItemRead('kept', false)
     const keptVerdict = judgeRecordedTenancy(keptInput)
-    sizing.port.onTenancyCanaryEvaluated(keptInput, keptVerdict, NO_RUN_GRANT_CUSTODY, new Map())
+    sizing.port.onTenancyCanaryEvaluated(
+      keptInput,
+      keptVerdict,
+      NO_RUN_GRANT_CUSTODY,
+      new Map(),
+      mintEvaluationId(),
+    )
     // The first run is still open, so this one saved on a thread of its own; the next one takes over a thread left idle.
     await sizing.close()
     await kis.close()
@@ -524,13 +547,19 @@ describe('replay-gate2-transcripts', { concurrency: true }, () => {
       const input = anonymousItemRead(probe, false)
       const verdict = judgeRecordedTenancy(input)
       const before = structuredClone(verdict)
-      clip.port.onTenancyCanaryEvaluated(input, verdict, NO_RUN_GRANT_CUSTODY, new Map())
+      clip.port.onTenancyCanaryEvaluated(
+        input,
+        verdict,
+        NO_RUN_GRANT_CUSTODY,
+        new Map(),
+        mintEvaluationId(),
+      )
       assert.deepEqual(verdict, before)
     }
     await clip.close()
     assert.equal(clippedRun.rows().length, 1)
-    assert.equal(clip.linkage.linkOf('kept').kind, 'linked')
-    assert.deepEqual(clip.linkage.linkOf('clipped-1'), {
+    assert.equal(clip.linkage.linkOf('kept', false).kind, 'linked')
+    assert.deepEqual(clip.linkage.linkOf('clipped-1', false), {
       kind: 'uncaptured',
       reason: 'storage_ceiling_clipped',
     })

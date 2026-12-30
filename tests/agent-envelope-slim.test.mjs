@@ -80,7 +80,9 @@ test('an SSH setup stopped at the key says each fact once; --full keeps every st
   const slim = await h.cli(['setup', '--json'], { env: SSH })
   assert.equal(slim.envelope?.status, 'needs_human')
   assert.equal(slim.code, 0)
-  assert.equal(slim.data.message, REMOTE_STEPS)
+  const [said, forAgent] = slim.data.message.split('\n\nAgent: ')
+  assert.equal(said, REMOTE_STEPS)
+  assert.match(forAgent, /^first write all of the text above, .* Only then run kovo wait --json/)
   assert.equal(
     slim.stdout.split(JSON.stringify(REMOTE_STEPS).slice(1, -1)).length - 1,
     1,
@@ -89,7 +91,7 @@ test('an SSH setup stopped at the key says each fact once; --full keeps every st
   assert.deepEqual(slim.data.next, {
     kind: 'needs_human',
     step: 'model_key',
-    command: 'kovo setup --json',
+    command: 'kovo wait --json',
   })
   assert.deepEqual(slim.data.done, ['preflight', 'runtime', 'start'])
   assert.deepEqual(slim.data.pending, ['model_key', 'app', 'lab_boot', 'ready'])
@@ -118,9 +120,11 @@ test('kovo status --json is slim, and kovo status --json --full returns the step
   assert.deepEqual(slim.data.next, {
     kind: 'needs_human',
     step: 'model_key',
-    command: 'kovo setup --json',
+    command: 'kovo wait --json',
   })
-  assert.equal(slim.data.message, REMOTE_STEPS)
+  const [said, forAgent] = slim.data.message.split('\n\nAgent: ')
+  assert.equal(said, REMOTE_STEPS)
+  assert.match(forAgent, /^first write all of the text above, .* Only then run kovo wait --json/)
   assert.equal(slim.data.steps, undefined)
   assert.equal(slim.data.complete, false)
   assert.equal(typeof slim.data.server, 'object', 'status keeps the server pin')
