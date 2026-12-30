@@ -288,7 +288,7 @@ export function fullerOwnerView(
     path: '/_kovo/view',
     query: {},
     requestHeaders: {},
-    attestedAuthHeaders: undefined,
+    attestedAuthHeaders: null,
     requestBody: undefined,
     requestJson: undefined,
   }
