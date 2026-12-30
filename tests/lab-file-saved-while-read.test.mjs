@@ -22,6 +22,7 @@ import yaml from 'js-yaml'
 import { labBoot, LAB_COMPOSE_FILE, labProjectName } from '../packages/cli/src/lab-boot.mjs'
 import { LAB_BOOT_WAIT_MS } from '../packages/cli/src/lab-engine.mjs'
 import { labRestore } from '../packages/cli/src/lab-restore.mjs'
+import { KOVO_STARTS_IT } from '../packages/cli/src/lab-stop.mjs'
 import { noProjects, withEgressFakes } from './helpers/lab-egress-engine.ts'
 
 const KOVO_ID = 'kovo00005a5e'
@@ -110,8 +111,21 @@ async function runningLab(t, { isCopy = false } = {}) {
         state.stops += 1
         state.runs = false
       }
-      if (cmd.includes('.RestartPolicy.Name'))
-        return ok(`${LAB_ID} no ${state.runs ? 'running' : 'exited'}\n`)
+      if (cmd.startsWith('container inspect'))
+        return ok(
+          JSON.stringify({
+            ...{ id: LAB_ID, policy: { Name: 'no', MaximumRetryCount: 0 }, mode: 'default' },
+            ...{
+              state: { Status: state.runs ? 'running' : 'exited' },
+              memory: 0,
+              swap: state.swap ?? 0,
+            },
+            networks: state.isHeld ? { [KOVO_STARTS_IT]: { NetworkID: '' } } : {},
+          }),
+        )
+      if (args[0] === 'update' && args[1] === '--memory-swap') state.swap = Number(args[2])
+      if (args[0] === 'network' && args.includes(KOVO_STARTS_IT))
+        state.isHeld = args[1] === 'connect'
       if (cmd.startsWith('ps -q --filter')) return ok(`${KOVO_ID}\n`)
       if (cmd.startsWith('ps -aq --filter') && cmd.endsWith(`project=${project}`))
         return ok(state.ups.length > 0 ? `${LAB_ID}\n` : '')

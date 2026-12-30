@@ -63,7 +63,7 @@ export const unusualLabFile = (repo, composeFile) =>
 
 /**
  * The command that boots the lab of the app folder it names, whatever lab the call around it is about.
- * @param {{ platform: NodeJS.Platform }} ctx @param {string} home @param {string} repo @param {string[]} [more] other flags
+ * @param {{ platform: string }} ctx @param {string} home @param {string} repo @param {string[]} [more] other flags
  * @param {string} [composeFile] when somebody has just named one
  */
 export function bootCommandFor(ctx, home, repo, more = [], composeFile = labFileOf(home, repo)) {
