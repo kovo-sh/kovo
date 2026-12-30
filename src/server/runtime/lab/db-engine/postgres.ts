@@ -309,6 +309,13 @@ const reads: DbCatalogReads = {
 /** The client's encoding and time zone, whatever the container's own environment. */
 const WIRE_PINS = ['--env', 'PGCLIENTENCODING=UTF8', '--env', 'PGTZ=UTC']
 
+/**
+ * `psql` keeps the whole answer of a `SELECT`, and none of a `COPY`. The two marks are characters JSON escapes, so no line of
+ * `streamRows` holds one, and CSV prints each as it is.
+ */
+const copiedOut = (select: string): string =>
+  `COPY (${select}) TO STDOUT WITH (FORMAT csv, QUOTE E'\\x01', DELIMITER E'\\x02')`
+
 function argv(conn: DbConnection, client: ResolvedClient, mode: DbClientMode): string[] {
   if (conn.engine !== 'postgres' || client.kind !== 'psql')
     throw new Error(`lab db driver: ${client.kind} on ${conn.engine} is no postgres client`)
@@ -322,6 +329,8 @@ function argv(conn: DbConnection, client: ResolvedClient, mode: DbClientMode): s
       return exec(['-i'], WIRE_PINS, [])
     case 'one_shot':
       return exec([], WIRE_PINS, [`--command=${mode.sql}`])
+    case 'row_by_row':
+      return exec([], WIRE_PINS, [`--command=${copiedOut(mode.sql)}`])
     case 'server_settings':
       return exec([], [], [`--command=${mode.sql}`])
     case 'unlogged':
