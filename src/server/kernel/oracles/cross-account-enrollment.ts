@@ -50,7 +50,12 @@ import {
   outcomeIsNotFound,
   outcomeIsRedirect,
 } from '../support/typed-outcome.ts'
-import { extractWireLeafSet, wireLeafValuesAt, type WireLeaf } from '../wire-leaves.ts'
+import {
+  extractWireLeafSet,
+  wireLeafValuesAt,
+  type WireBodyFormat,
+  type WireLeaf,
+} from '../wire-leaves.ts'
 
 /** One host-recorded arm: its wire planes, order stamps, egress identity, jar, state universe and sealed vault fact. */
 export interface EnrollmentArm extends ProtocolStateSealExchange {
@@ -360,6 +365,24 @@ function jsonShapeOf(node: unknown, path: readonly string[] = []): JsonShape {
   return { names: [...own, ...inner.flatMap(x => x.names)], voids: inner.flatMap(x => x.voids) }
 }
 
+/** Whether every field name of the body format is read: an element or record without a value leaves no leaf. */
+function showsNames(format: WireBodyFormat | 'none'): boolean {
+  switch (format) {
+    case 'none':
+    case 'json':
+    case 'form':
+    case 'multipart':
+      return true
+    case 'ndjson':
+    case 'flight':
+    case 'sse':
+    case 'xml':
+      return false
+    default:
+      return assertNever(format)
+  }
+}
+
 /**
  * Every request leaf by position, and every field name. A boolean, `null` or empty container is a `flag:` slot, never
  * equal to a string. A cookie slot is the HMAC of its value: the sealed identity shows no more.
@@ -400,8 +423,7 @@ function requestOf(
   }
   const out = new Map(slots)
   if (out.size !== slots.length || slots.some(([, v]) => isMaskedWireValue(v))) return null
-  const named = ['none', 'json', 'form', 'multipart'].includes(set.bodyFormat)
-  return { slots: out, names: named ? new Set(names) : null }
+  return { slots: out, names: showsNames(set.bodyFormat) ? new Set(names) : null }
 }
 
 const carries = (text: string | null, v: string): boolean => text === null || text.includes(v)
