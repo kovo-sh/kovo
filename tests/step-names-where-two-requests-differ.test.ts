@@ -115,7 +115,7 @@ test('a value of the address is still named beside another body', () => {
 })
 
 test('what is hidden stays hidden, in the names of the places too', () => {
-  const key = 'ghp_abcdefghijklmnopqrstuvwxyz0123456789'
+  const key = `ghp_${'A1b2C3d4E5'.repeat(4)}`
   const hidden = betweenJson({ in: { [key]: { a: 1, b: 1 } } }, { in: { [key]: { a: 2, b: 2 } } })
   assert.equal(hidden, 'other contents in `in.[redacted]`.')
   const one = (password: string) => ({ user: { password, name: 'n' } })
