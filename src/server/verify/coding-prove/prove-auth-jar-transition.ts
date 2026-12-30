@@ -10,27 +10,40 @@
  * the host substitutes them on the wire only (`prepareJarExchange`; the round records the labeled form) and the ledger
  * marks the hop, so a vault value never rides `beforeRead` or `afterRead` of a sealed transition.
  *
+ * `jar.fetch` calls of one jar are sent one at a time in call order (a per-jar FIFO queue), so each hop presents exactly
+ * the cookies the hops before it left.
+ *
  * `sealAuthJarTransition` proves from the host fact log's broker-projected `wireAuthCustody` (run-scoped HMAC atoms,
- * never script claims) that `before -> probe -> after` rode ONE `kovo.jar()` instance in strict order with zero
- * intervening jar exchanges, carried on `before` / `probe` only vault-free bootstrap cookies minted earlier on this jar
- * that rode `before` (`prove-auth-jar-atom-algebra.ts`), minted >= 1 strictly new fresh credential on `probe` (never
- * seen before `probe` in the round), and carried on `after` only those bootstrap atoms plus probe-minted ones with no
- * vault persona binding and no host-substituted vault value. Any gap fails closed (`kind: 'unattested'`).
+ * never script claims) that `before -> ceremony (1..N hops) -> after` rode ONE `kovo.jar()` instance in ONE universe (the
+ * live target or one fork), each hop answered before the next was sent on the host's `[sentOrder, doneOrder]` stamps,
+ * with every jar hop between `before` and `after` declared as a ceremony hop. The cookies each hop carried are explained
+ * by a path-aware replay (`prove-auth-jar-atom-algebra.ts`): `after` carries >= 1 strictly new ceremony-minted cookie,
+ * never seen earlier in the round, and no vault persona binding or host-substituted vault value. A ceremony hop MAY carry
+ * a vault value (a login replay); the fact says so (`ceremonyCarriedVaultSecret`). Any gap, a missing order stamp or an
+ * unobserved cookie path included, fails closed (`kind: 'unattested'`).
  */
 import { createHash } from 'node:crypto'
+import { normalizeCookiePath } from '../../boundary/transport/broker-jar-cookies.ts'
+import { custodySetCookieLines } from '../../boundary/custody/set-cookie-lines.ts'
 import { CREDENTIAL_HEADERS } from '../../core/http/credential-headers.ts'
-import type { WireBindingHmac } from '../../core/ports/kernel-host-ports.ts'
+import { headerCI } from '../../core/http/header-read.ts'
+import { setCookieAttributes } from '../../core/http/html-wire-codec.ts'
+import type { SetCookieTransition, WireBindingHmac } from '../../core/ports/kernel-host-ports.ts'
 import {
   sealJarAtomAlgebra,
   type JarAtomAlgebraGap,
+  type JarCeremony,
+  type JarCookieTransition,
   type JarWireHop,
 } from './prove-auth-jar-atom-algebra.ts'
 import type { ProofCleanupWarning } from '../../core/ports/kovo-scan-runtime.ts'
+import type { HostExchangeFact } from '../../host-fact-log.ts'
 import { postVerdictSubRound } from './choreography/spine.ts'
 import { armerCounterSinkOf } from './support/prove-armer-helpers.ts'
 import { ANONYMOUS_PERSONA } from './persona-aliases.ts'
 import { assertNoPostSyncSerialTwin } from './prove-actor-surface.ts'
 import { refuseRedirectResponse } from './prove-fetch-init.ts'
+import { forkFreshStateOf } from './prove-fork-universe.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { dispatchPreparedExchange, prepareJarExchange } from './prove-host-dispatch.ts'
 import { roundHostOrder } from './prove-host-order.ts'
@@ -62,30 +75,35 @@ export interface AuthJarTransitionFact {
   readonly sessionKey: string
   /** Pre-probe unauthenticated read exchange id on this jar. */
   readonly beforeExchangeId: string
-  /** Unauthenticated login / step-up probe exchange id on this jar whose response minted the credential. */
-  readonly probeExchangeId: string
-  /** Post-probe readback exchange id on this same jar carrying the probe-minted credential. */
+  /** The 1..N login / step-up exchange ids on this jar, in host order, whose responses minted the credential. */
+  readonly ceremonyExchangeIds: JarCeremony<string>
+  /** Whether a ceremony hop carried a host-substituted `user.secret` value (a login replay with a real credential). */
+  readonly ceremonyCarriedVaultSecret: boolean
+  /** Post-ceremony readback exchange id on this same jar carrying the ceremony-minted credential. */
   readonly afterExchangeId: string
-  /** Sorted run-scoped broker HMACs minted by `probeExchangeId` and carried by `afterExchangeId`. */
+  /** Sorted run-scoped broker HMACs minted by the ceremony and carried by `afterExchangeId`. */
   readonly carriedMintedHmacs: readonly WireBindingHmac[]
-  /** Sorted cookie names transitioned from absent (before & probe) to minted (probe) to carried (after). */
+  /** Sorted cookie names transitioned from absent (before) to minted (ceremony) to carried (after). */
   readonly transitionedCookies: readonly string[]
   /** Host-sealed credential fingerprint for `afterExchangeId`, distinct from every pre-probe / vault credential. */
   readonly elevatedCredentialFingerprint: string
 }
 
-/** Closed set of host-custody gaps why a `(before, probe, after)` triple does not seal an auth jar transition. */
+/** Closed set of host-custody gaps why `(before, ceremony, after)` arms do not seal an auth jar transition. */
 export type AuthJarTransitionGapReason =
   | 'no_auth_jar_opened'
   | 'arms_not_on_same_jar'
+  | 'host_order_unstamped'
   | 'jar_order_invalid'
   | 'intervening_jar_exchange'
+  | 'jar_universe_split'
   | 'wire_auth_custody_unprojected'
+  | 'cookie_path_unobserved'
   | JarAtomAlgebraGap
   | 'minted_credential_not_fresh'
   | 'after_bound_to_vault_persona'
 
-/** Result of sealing a `(before, probe, after)` transition on a round's `kovo.jar()` ledger. */
+/** Result of sealing a `(before, ceremony, after)` transition on a round's `kovo.jar()` ledger. */
 export type AuthJarTransitionSeal =
   | { readonly kind: 'attested'; readonly fact: AuthJarTransitionFact }
   | {
@@ -106,6 +124,8 @@ interface JarRecord {
   readonly exchangeIds: string[]
   /** Exchanges whose request carried >= 1 host-substituted `user.secret` vault value (a login replay). */
   readonly vaultSecretExchangeIds: Set<string>
+  /** Settles (never rejects) once every request queued on the jar so far is answered or failed. */
+  tail: Promise<void>
 }
 
 interface RoundAuthJarLedger {
@@ -119,6 +139,14 @@ const ROUND_AUTH_JARS = new WeakMap<RoundState, RoundAuthJarLedger>()
 
 const jarMisuse = (problem: string): ProveSandboxApiMisuseError =>
   new ProveSandboxApiMisuseError(`kovo.jar: ${problem}`, JAR_USAGE)
+
+/** Run `send` once every request queued on `jar` before it has settled (FIFO; a failed one never blocks the next). */
+function inJarOrder<T>(jar: JarRecord, send: () => Promise<T>): Promise<T> {
+  const turn = jar.tail.then(send)
+  const settled = (): void => undefined
+  jar.tail = turn.then(settled, settled)
+  return turn
+}
 
 /** Dependencies injected by `openRoundSandbox` to bind `kovo.jar()` to the round's real wire & frame spine. */
 export interface RoundAuthJarsDeps {
@@ -186,6 +214,7 @@ export function openRoundAuthJars(deps: RoundAuthJarsDeps): (...args: unknown[])
       sessionKey,
       exchangeIds: [],
       vaultSecretExchangeIds: new Set(),
+      tail: Promise.resolve(),
     }
     ledger.jars.set(jarId, record)
     core.onCounter?.('coding_prove.auth_jar.opened')
@@ -204,31 +233,33 @@ export function openRoundAuthJars(deps: RoundAuthJarsDeps): (...args: unknown[])
         const on = cleanup
           ? (afterEachRound ??= postVerdictSubRound(state, armerCounterSinkOf(core)))
           : state
-        const prepared = await prepareJarExchange(core, on, state, call.req)
-        const recorded = await dispatchPreparedExchange(core, on, {
-          ...prepared,
-          sessionKey: record.sessionKey,
-          disableAutoReauth: true,
-        })
-        if (cleanup) {
-          if (recorded.status < 200 || recorded.status > 299) {
-            cleanupWarnings.push({
-              kind: 'non_2xx',
-              round: state.round,
-              method: recorded.method,
-              path: scrubMintedSecretsFromBody(recorded.path, state),
-              status: recorded.status,
-            })
+        return inJarOrder(record, async () => {
+          const prepared = await prepareJarExchange(core, on, state, call.req)
+          const recorded = await dispatchPreparedExchange(core, on, {
+            ...prepared,
+            sessionKey: record.sessionKey,
+            disableAutoReauth: true,
+          })
+          if (cleanup) {
+            if (recorded.status < 200 || recorded.status > 299) {
+              cleanupWarnings.push({
+                kind: 'non_2xx',
+                round: state.round,
+                method: recorded.method,
+                path: scrubMintedSecretsFromBody(recorded.path, state),
+                status: recorded.status,
+              })
+            }
+          } else {
+            record.exchangeIds.push(recorded.exchangeId)
+            if (prepared.secrets.kind === 'carried')
+              record.vaultSecretExchangeIds.add(recorded.exchangeId)
+            ledger.byExchangeId.set(recorded.exchangeId, record)
           }
-        } else {
-          record.exchangeIds.push(recorded.exchangeId)
-          if (prepared.secrets.kind === 'carried')
-            record.vaultSecretExchangeIds.add(recorded.exchangeId)
-          ledger.byExchangeId.set(recorded.exchangeId, record)
-        }
-        const res = framed(recorded)
-        refuseRedirectResponse(call.redirect, recorded.status)
-        return res
+          const res = framed(recorded)
+          refuseRedirectResponse(call.redirect, recorded.status)
+          return res
+        })
       })
     }
 
@@ -245,46 +276,74 @@ const unattested = (
   detail,
 })
 
-/** Wire hops of `jar` strictly before index `end` in jar order (`null` = a hop lacks projected wire custody). */
-function jarHopsBefore(
-  factLog: ReturnType<typeof evidenceFactLog>,
-  jar: JarRecord,
-  end: number,
-): JarWireHop[] | null {
-  const hops: JarWireHop[] = []
-  for (const id of jar.exchangeIds.slice(0, end)) {
-    const wire = factLog?.getExchange(id)?.wireAuthCustody
-    if (!wire) return null
-    hops.push({
-      presented: wire.wireCredentialAtoms,
-      transitions: wire.setCookieTransitions,
-      vaultReplay: jar.vaultSecretExchangeIds.has(id) || wire.hostPersonaBinding.kind !== 'unbound',
-    })
+/**
+ * The hop's `Set-Cookie` transitions with the path each one stores or clears, or `null` when the recorded response
+ * header no longer shows the same cookies in the same order (cut by the broker, or an ambiguous fold): fail closed.
+ */
+function cookieTransitionsOf(
+  fact: HostExchangeFact,
+  transitions: readonly SetCookieTransition[],
+  requestPath: string,
+): JarCookieTransition[] | null {
+  if (transitions.length === 0) return []
+  if (fact.responseSetCookieHeaderTruncated === true) return null
+  const cookies = custodySetCookieLines(headerCI(fact.responseHeaders, 'set-cookie')).flatMap(
+    line => setCookieAttributes(line) ?? [],
+  )
+  if (cookies.length !== transitions.length) return null
+  const out: JarCookieTransition[] = []
+  for (const [i, t] of transitions.entries()) {
+    const cookie = cookies[i]
+    if (cookie?.name !== t.name) return null
+    out.push({ ...t, path: normalizeCookiePath(cookie.attributes.get('path'), requestPath) })
   }
-  return hops
+  return out
 }
 
-/** True iff host order stamps (when present on both) strictly place `a` before `b`. */
-function hostOrderPrecedes(
-  state: RoundState,
-  a: RecordedProveExchange,
-  b: RecordedProveExchange,
-): boolean {
-  if (!(a.seq < b.seq)) return false
-  const oa = roundHostOrder(state, a.exchangeId)
-  const ob = roundHostOrder(state, b.exchangeId)
-  if (
-    typeof oa.doneOrder === 'number' &&
-    typeof ob.sentOrder === 'number' &&
-    !(oa.doneOrder < ob.sentOrder)
-  ) {
-    return false
+/** One jar exchange as the atom algebra reads it, or the gap that leaves its wire custody unread. */
+function jarHopOf(
+  fact: HostExchangeFact | undefined,
+  jar: JarRecord,
+  exchangeId: string,
+):
+  | { readonly kind: 'read'; readonly hop: JarWireHop; readonly personaBound: boolean }
+  | Extract<AuthJarTransitionSeal, { kind: 'unattested' }> {
+  const wire = fact?.wireAuthCustody
+  if (!fact || !wire) {
+    return unattested(
+      'wire_auth_custody_unprojected',
+      `jar ${jar.jarId} exchange ${exchangeId} lacks projected broker wireAuthCustody`,
+    )
   }
-  return true
+  const requestPath = URL.canParse(fact.url) ? new URL(fact.url).pathname : null
+  const transitions =
+    requestPath === null ? null : cookieTransitionsOf(fact, wire.setCookieTransitions, requestPath)
+  if (requestPath === null || transitions === null) {
+    return unattested(
+      'cookie_path_unobserved',
+      `jar ${jar.jarId} exchange ${exchangeId} recorded no readable path for every cookie it set`,
+    )
+  }
+  const personaBound = wire.hostPersonaBinding.kind !== 'unbound'
+  const vaultReplay = jar.vaultSecretExchangeIds.has(exchangeId) || personaBound
+  return {
+    kind: 'read',
+    hop: { requestPath, presented: wire.wireCredentialAtoms, transitions, vaultReplay },
+    personaBound,
+  }
+}
+
+/** A stamped exchange's host order span, `null` when either stamp is absent (never a completion-`seq` guess). */
+function hostSpanOf(
+  state: RoundState,
+  exchangeId: string,
+): { readonly sent: number; readonly done: number } | null {
+  const { sentOrder, doneOrder } = roundHostOrder(state, exchangeId)
+  return sentOrder === null || doneOrder === null ? null : { sent: sentOrder, done: doneOrder }
 }
 
 /**
- * Seal a host-attested `AuthJarTransitionFact` for `(before, probe, after)` from the round's `kovo.jar()` ledger
+ * Seal a host-attested `AuthJarTransitionFact` for `(before, ceremony, after)` from the round's `kovo.jar()` ledger
  * and the host fact log's broker-projected `wireAuthCustody`. Fails closed on any missing or unverified custody fact.
  */
 export function sealAuthJarTransition(
@@ -292,7 +351,7 @@ export function sealAuthJarTransition(
   state: RoundState,
   arms: {
     readonly before: RecordedProveExchange
-    readonly probe: RecordedProveExchange
+    readonly ceremony: JarCeremony<RecordedProveExchange>
     readonly after: RecordedProveExchange
   },
 ): AuthJarTransitionSeal {
@@ -303,98 +362,123 @@ export function sealAuthJarTransition(
       'no kovo.jar() was opened in this round (record beforeRead -> probe -> afterRead on one kovo.jar())',
     )
   }
-  const beforeJar = ledger.byExchangeId.get(arms.before.exchangeId)
-  const probeJar = ledger.byExchangeId.get(arms.probe.exchangeId)
-  const afterJar = ledger.byExchangeId.get(arms.after.exchangeId)
-  if (!beforeJar || !probeJar || !afterJar || beforeJar !== probeJar || probeJar !== afterJar) {
+  const [firstHop, ...laterHops] = arms.ceremony
+  const ceremonyIds: JarCeremony<string> = [
+    firstHop.exchangeId,
+    ...laterHops.map(ex => ex.exchangeId),
+  ]
+  const beforeId = arms.before.exchangeId
+  const afterId = arms.after.exchangeId
+  const jar = ledger.byExchangeId.get(beforeId)
+  if (!jar || [...ceremonyIds, afterId].some(id => ledger.byExchangeId.get(id) !== jar)) {
     return unattested(
       'arms_not_on_same_jar',
       'beforeRead, probe, and afterRead must all run on the same kovo.jar() instance (never a vault persona session)',
     )
   }
-  const bi = probeJar.exchangeIds.indexOf(arms.before.exchangeId)
-  const pi = probeJar.exchangeIds.indexOf(arms.probe.exchangeId)
-  const ai = probeJar.exchangeIds.indexOf(arms.after.exchangeId)
-  if (
-    bi < 0 ||
-    pi <= bi ||
-    ai <= pi ||
-    !hostOrderPrecedes(state, arms.before, arms.probe) ||
-    !hostOrderPrecedes(state, arms.probe, arms.after)
-  ) {
+  // Every jar hop up to `after`: cookies any of them left behind can ride a later one.
+  const chain = jar.exchangeIds.slice(0, jar.exchangeIds.indexOf(afterId) + 1)
+  const spans = new Map<string, { readonly sent: number; readonly done: number }>()
+  for (const id of new Set([...chain, beforeId, ...ceremonyIds])) {
+    const span = hostSpanOf(state, id)
+    if (!span) {
+      return unattested(
+        'host_order_unstamped',
+        `jar ${jar.jarId} exchange ${id} has no host sentOrder / doneOrder stamps`,
+      )
+    }
+    spans.set(id, span)
+  }
+  const answeredInOrder = (ids: readonly string[]): boolean =>
+    ids.every((id, i) => {
+      const span = spans.get(id)
+      const next = i + 1 < ids.length ? spans.get(ids[i + 1]!) : null
+      return (
+        span !== undefined &&
+        span.sent < span.done &&
+        (next === null || (next !== undefined && span.done < next.sent))
+      )
+    })
+  if (!answeredInOrder(chain) || !answeredInOrder([beforeId, ...ceremonyIds, afterId])) {
     return unattested(
       'jar_order_invalid',
-      `jar ${probeJar.jarId} exchanges are not in strict host order beforeRead < probe < afterRead`,
+      `jar ${jar.jarId} exchanges are not in strict host order beforeRead < probe < afterRead`,
     )
   }
-  if (pi !== bi + 1 || ai !== pi + 1) {
+  const beforeAt = chain.indexOf(beforeId)
+  const declared = new Set<string>(ceremonyIds)
+  const undeclared = chain.slice(beforeAt + 1, -1).find(id => !declared.has(id))
+  if (undeclared !== undefined) {
     return unattested(
       'intervening_jar_exchange',
-      `jar ${probeJar.jarId} recorded an intervening exchange inside beforeRead -> probe -> afterRead`,
+      `jar ${jar.jarId} recorded exchange ${undeclared} inside beforeRead -> probe -> afterRead that is no ceremony hop`,
+    )
+  }
+  if (
+    forkFreshStateOf(
+      state.fork.scopes,
+      chain.map(exchangeId => ({ exchangeId })),
+    ).kind === 'split'
+  ) {
+    return unattested(
+      'jar_universe_split',
+      `jar ${jar.jarId} exchanges did not all run on the live target or on one fork`,
     )
   }
   // A host-substituted vault value is persona custody the broker never projects as a wire atom (any header / body
-  // carrier): `beforeRead` must start credential-free and `afterRead` may ride ONLY the probe-minted credential.
-  if (probeJar.vaultSecretExchangeIds.has(arms.before.exchangeId)) {
+  // carrier): `beforeRead` must start credential-free and `afterRead` may ride ONLY the ceremony-minted credential.
+  if (jar.vaultSecretExchangeIds.has(beforeId)) {
     return unattested(
       'pre_probe_jar_not_credential_free',
-      `beforeRead ${arms.before.exchangeId} carried a user.secret() vault value on jar ${probeJar.jarId}`,
+      `beforeRead ${beforeId} carried a user.secret() vault value on jar ${jar.jarId}`,
     )
   }
-  if (probeJar.vaultSecretExchangeIds.has(arms.after.exchangeId)) {
+  if (jar.vaultSecretExchangeIds.has(afterId)) {
     return unattested(
       'after_carries_non_probe_credential',
-      `afterRead ${arms.after.exchangeId} carried a user.secret() vault value on jar ${probeJar.jarId}`,
+      `afterRead ${afterId} carried a user.secret() vault value on jar ${jar.jarId}`,
     )
   }
   const factLog = evidenceFactLog(core.evidence)
-  const beforeFact = factLog?.getExchange(arms.before.exchangeId)
-  const probeFact = factLog?.getExchange(arms.probe.exchangeId)
-  const afterFact = factLog?.getExchange(arms.after.exchangeId)
-  const beforeWire = beforeFact?.wireAuthCustody
-  const probeWire = probeFact?.wireAuthCustody
-  const afterWire = afterFact?.wireAuthCustody
-  if (!beforeWire || !probeWire || !afterWire) {
-    return unattested(
-      'wire_auth_custody_unprojected',
-      'broker wireAuthCustody is absent on beforeRead, probe, or afterRead',
-    )
+  const hops: JarWireHop[] = []
+  for (const [i, id] of chain.entries()) {
+    const read = jarHopOf(factLog?.getExchange(id), jar, id)
+    if (read.kind === 'unattested') return read
+    if (i >= beforeAt && read.personaBound) {
+      return unattested(
+        'after_bound_to_vault_persona',
+        `jar ${jar.jarId} carried a vault persona binding instead of an isolated anonymous transition`,
+      )
+    }
+    hops.push(read.hop)
   }
-  if (
-    beforeWire.hostPersonaBinding.kind !== 'unbound' ||
-    probeWire.hostPersonaBinding.kind !== 'unbound' ||
-    afterWire.hostPersonaBinding.kind !== 'unbound'
-  ) {
-    return unattested(
-      'after_bound_to_vault_persona',
-      `jar ${probeJar.jarId} carried a vault persona binding instead of an isolated anonymous transition`,
-    )
-  }
-  const priorHops = jarHopsBefore(factLog, probeJar, bi)
-  if (!priorHops) {
-    return unattested(
-      'wire_auth_custody_unprojected',
-      `a jar ${probeJar.jarId} exchange before beforeRead lacks projected wireAuthCustody`,
-    )
-  }
-  // Pre-probe atoms are tolerated only as vault-free bootstrap mints of this jar riding beforeRead (pure wire algebra).
+  const [before, firstCeremonyHop, ...rest] = hops.slice(beforeAt)
+  const after = rest.pop()
+  if (!before || !firstCeremonyHop || !after)
+    throw new TypeError('kovo.jar: an ordered before -> ceremony -> after chain holds >= 3 hops')
   const algebra = sealJarAtomAlgebra({
-    priorHops,
-    before: beforeWire.wireCredentialAtoms,
-    probe: {
-      presented: probeWire.wireCredentialAtoms,
-      transitions: probeWire.setCookieTransitions,
-    },
-    after: afterWire.wireCredentialAtoms,
+    priorHops: hops.slice(0, beforeAt),
+    before,
+    ceremony: [firstCeremonyHop, ...rest],
+    after,
   })
   if (algebra.kind === 'unattested') {
-    return unattested(algebra.reason, `jar ${probeJar.jarId}: ${algebra.detail}`)
+    return unattested(algebra.reason, `jar ${jar.jarId}: ${algebra.detail}`)
   }
   const carriedMinted = algebra.carriedMinted
-  // Freshness: none of the carried minted HMACs may appear in any earlier exchange of this round.
+  // Freshness: no carried minted HMAC may appear in a round exchange sent before the ceremony was fully answered.
+  const ceremonyDone = spans.get(ceremonyIds.at(-1)!)!.done
   const priorHmacs = new Set<string>()
   for (const ex of state.exchanges) {
-    if (ex.seq >= arms.probe.seq) continue
+    if (declared.has(ex.exchangeId)) continue
+    const span = hostSpanOf(state, ex.exchangeId)
+    if (!span) {
+      return unattested(
+        'host_order_unstamped',
+        `round exchange ${ex.exchangeId} has no host sentOrder / doneOrder stamps`,
+      )
+    }
+    if (ceremonyDone < span.sent) continue
     const priorWire = factLog?.getExchange(ex.exchangeId)?.wireAuthCustody
     if (!priorWire) {
       return unattested(
@@ -411,7 +495,7 @@ export function sealAuthJarTransition(
   if (carriedMintedHmacs.some(h => priorHmacs.has(h))) {
     return unattested(
       'minted_credential_not_fresh',
-      `credential carried on afterRead ${arms.after.exchangeId} was already observed before probe ${arms.probe.exchangeId}`,
+      `credential carried on afterRead ${afterId} was already observed before the ceremony on jar ${jar.jarId} minted it`,
     )
   }
   const transitionedCookies = [...new Set(carriedMinted.map(a => a.name))].sort()
@@ -419,15 +503,16 @@ export function sealAuthJarTransition(
     .update(carriedMintedHmacs.join('\0'))
     .digest('hex')
     .slice(0, 32)}`
-  core.onCounter?.('coding_prove.auth_jar.sealed')
+  core.onCounter?.('coding_prove.auth_jar.ceremony_sealed')
   return {
     kind: 'attested',
     fact: Object.freeze({
-      jarId: probeJar.jarId,
-      sessionKey: probeJar.sessionKey,
-      beforeExchangeId: arms.before.exchangeId,
-      probeExchangeId: arms.probe.exchangeId,
-      afterExchangeId: arms.after.exchangeId,
+      jarId: jar.jarId,
+      sessionKey: jar.sessionKey,
+      beforeExchangeId: beforeId,
+      ceremonyExchangeIds: Object.freeze(ceremonyIds),
+      ceremonyCarriedVaultSecret: ceremonyIds.some(id => jar.vaultSecretExchangeIds.has(id)),
+      afterExchangeId: afterId,
       carriedMintedHmacs: Object.freeze(carriedMintedHmacs),
       transitionedCookies: Object.freeze(transitionedCookies),
       elevatedCredentialFingerprint,
