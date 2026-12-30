@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { test, type TestContext } from 'node:test'
-import { createTipChecks } from '../scripts/lib/merge-batch-spec-checks.mts'
+import { createTipChecks, passedRanges } from '../scripts/lib/merge-batch-spec-checks.mts'
 import { buildTipInChild } from '../scripts/lib/merge-train-compose-child.mts'
 import type { TrainKernelReview } from '../scripts/lib/merge-train-kernel-review.mts'
 import {
@@ -28,7 +28,7 @@ const mb = (await import(new URL('../scripts/merge-batch.mjs', import.meta.url).
   runMergeBatch: (
     o: object,
     deps: object,
-  ) => Promise<{ results: { branch: string; status: string; note: string }[] }>
+  ) => Promise<{ results: { branch: string; status: string; sha: string; note: string }[] }>
 }
 
 const PASS = { kind: 'pass', ok: true, note: '' }
@@ -221,6 +221,7 @@ test('a landing-tip review awaits the child on its own worktree, never one share
     stateDir: f.dir,
     landingChecks: async () => ({ ok: true, reason: '' }) as never,
     kernelReview: r => mb.defaultKernelReview(r, cli),
+    passed: passedRanges(),
   })
   const tip = f.sha('main')
   const [a, b] = await Promise.all(
@@ -231,9 +232,17 @@ test('a landing-tip review awaits the child on its own worktree, never one share
 })
 
 /** A landing batch of `feature`; `kernelReview` undefined leaves merge-batch's own default in place. */
-async function batch(t: TestContext, kernelReview?: () => object) {
+async function batch(
+  t: TestContext,
+  kernelReview?: (r: { base: string; worktree: string }) => object,
+  onMain = false,
+) {
   const lines = captureStderr(t)
   const f = gitFaultRepo(t, { conflict: false })
+  if (onMain) {
+    f.git('rebase', '-q', 'main', 'feature')
+    f.git('checkout', '-q', 'main')
+  }
   const s = await mb.runMergeBatch(
     {
       repo: f.repo,
@@ -261,6 +270,22 @@ test('an injected deps.kernelReview still overrides the child at preflight and a
   const refused = await batch(t, () => VIOLATION)
   assert.equal(refused.row.status, 'BLOCKED_KERNEL_REVIEW')
   assert.equal(refused.row.note, VIOLATION.note)
+})
+
+test('a branch already on top of main lands on its one preflight review: the tip is the very range it passed', async t => {
+  const ranges: string[] = []
+  const { row, lines } = await batch(
+    t,
+    ({ base, worktree }) => {
+      const head = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: worktree, encoding: 'utf8' })
+      ranges.push(`${base}..${head.stdout.trim()}`)
+      return PASS
+    },
+    true,
+  )
+  assert.equal(row.status, 'MERGED', lines.join(''))
+  assert.equal(ranges.length, 1)
+  assert.equal(ranges[0]!.split('..')[1], row.sha, 'the reviewed head is the landed tip')
 })
 
 test('without an injected review the preflight verdict comes from the child', async t => {
