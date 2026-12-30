@@ -139,15 +139,14 @@ function firstHopOf(
 }
 
 /**
- * Persona liveness verdict of a first hop against the template's anonymous control: a redirect to the SAME target
- * with the same status as the control is the login redirect of a dead session (the persona answered as anonymous);
+ * Persona liveness verdict of a first hop against the template's anonymous control: the control's own status and
+ * redirect target (a login redirect, or the 403 / 404 / 500 of a page that hides from signed-out callers) is a dead
+ * session: the persona was answered as anonymous. A plain `2xx` is never a control (`PersonaLivenessGate`);
  * a `2xx` that refreshes to another target proves neither (`inconclusive`, as a `3xx` elsewhere); every other answer is
  * {@link livenessProbeOutcome} on the known-good template (classified expiry included).
  */
 function firstHopOutcome(hop: LivenessFirstHop, control: LivenessFirstHop): LivenessProbeOutcome {
-  const anonymousRedirect =
-    hop.redirect !== null && hop.status === control.status && hop.redirect === control.redirect
-  if (anonymousRedirect) return 'dead'
+  if (hop.status === control.status && hop.redirect === control.redirect) return 'dead'
   const outcome = livenessProbeOutcome(hop.status, true, hop.expiry)
   return outcome === 'alive' && hop.redirect !== null ? 'inconclusive' : outcome
 }
@@ -171,6 +170,8 @@ export interface CustodyHost {
   registerSecret(label: string, value: string): void
   event(kind: string, message: string, detail: Record<string, unknown>): void
   reauthSignal(): AbortSignal
+  /** The caller gave up on the exchange: a probe failing from now on says nothing about the app. */
+  callerAborted(): boolean
   now(): number
 }
 
@@ -273,6 +274,7 @@ export function createCustodyHost(
       const deadline = AbortSignal.timeout(BROKER_REAUTH_DEADLINE_MS)
       return io.callerSignal ? AbortSignal.any([io.callerSignal, deadline]) : deadline
     },
+    callerAborted: () => io.callerSignal?.aborted ?? false,
     now: io.now,
   }
 }

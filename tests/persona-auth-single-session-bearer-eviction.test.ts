@@ -102,6 +102,7 @@ function wireHost(origin: string, p: ResolvedPersona) {
     registerSecret: () => {},
     event: (kind, _message, detail) => void events.push({ kind, detail }),
     reauthSignal: () => new AbortController().signal,
+    callerAborted: () => false,
     now: () => clock,
   }
   const kinds = () => events.map(e => e.kind)
