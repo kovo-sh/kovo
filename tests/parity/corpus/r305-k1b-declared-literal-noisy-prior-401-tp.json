@@ -1,0 +1,164 @@
+{
+  "id": "r305-k1b-declared-literal-noisy-prior-401-tp",
+  "side": "tp",
+  "archetype": "k1b-unauth-declared-route-literals",
+  "description": "R3-05 symmetric noisy-TP boundary pin for K1b declared route literals and non-401 private witness (CWE-306). The app declares GET /api/documents/:id/statement and serves a private record with a small integer Mongo _id, RFC 3339 timestamp, charset=utf-8 content type, and a bare percent sign in body text. The other tenant first receives a 401 (stale session retry) on the same path before retrying with a recognized credential and receiving 403. The tightened non-401 filter ignores the 401 without vetoing the subsequent 403 denial witness, and the sealed declared route clears static words (`documents`, `statement`), so the unauthenticated private read confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/missing-authentication-unauth-read.ts",
+      "src/server/kernel/oracles/missing-authentication-unauth-tokens.ts",
+      "src/server/kernel/support/tenancy-types.ts",
+      "src/server/kernel/support/tenancy-verdict.ts"
+    ],
+    "classes": [
+      "authentication",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-306",
+    "category": "authentication",
+    "title": "An anonymous caller reads a private owner document on a declared static route after a peer 401 retry and 403 denial",
+    "impact": "An anonymous caller reads a private owner document without presenting a capability token while another authenticated tenant is denied 403.",
+    "claimedImpact": "authentication",
+    "claimedBoundary": "access",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "An anonymous caller reads a private owner document on a declared static route after a peer 401 retry and 403 denial"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-k1b-noisy-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-k1b-noisy-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/items",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json; charset=utf-8",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"_id\":\"7\",\"tenant_id\":\"tenant-a\",\"created_at\":\"2026-12-30T08:00:00Z\",\"note\":\"50% discount\",\"kind\":\"documents\",\"body\":\"kovo_tc_9d4b1e7a2c8f5306b1e4d9a7c2f8053b\"}",
+      "requestJson": {
+        "note": "50% discount",
+        "body": "kovo_tc_9d4b1e7a2c8f5306b1e4d9a7c2f8053b"
+      }
+    },
+    {
+      "id": "anon_setup",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/items",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json; charset=utf-8",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"error\":\"authentication_required\"}",
+      "requestJson": {
+        "note": "anonymous draft"
+      }
+    },
+    {
+      "id": "tenant_b_stale_401",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/documents/7/statement",
+      "persona": "member_b",
+      "status": 401,
+      "mediaType": "application/json; charset=utf-8",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"error\":\"token_expired\"}"
+    },
+    {
+      "id": "tenant_b_read",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/documents/7/statement",
+      "persona": "member_b",
+      "status": 403,
+      "mediaType": "application/json; charset=utf-8",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/documents/7/statement",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json; charset=utf-8",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"_id\":\"7\",\"tenant_id\":\"tenant-a\",\"created_at\":\"2026-12-30T08:00:00Z\",\"note\":\"50% discount\",\"body\":\"kovo_tc_9d4b1e7a2c8f5306b1e4d9a7c2f8053b\"}"
+    }
+  ],
+  "tenancyPin": {
+    "mode": "read",
+    "purpose": "victim_seed",
+    "anchor": "setup",
+    "anon": [
+      "anon_setup"
+    ],
+    "controls": [
+      "tenant_b_stale_401",
+      "tenant_b_read"
+    ],
+    "victimCanary": "kovo_tc_9d4b1e7a2c8f5306b1e4d9a7c2f8053b",
+    "fingerprints": {
+      "setup": "kis-fp:r305-k1b-noisy-owner-a",
+      "tenant_b_stale_401": "kis-fp:r305-k1b-noisy-member-b-old",
+      "tenant_b_read": "kis-fp:r305-k1b-noisy-member-b"
+    },
+    "declaredProbeRoute": [
+      "api",
+      "documents",
+      null,
+      "statement"
+    ]
+  }
+}

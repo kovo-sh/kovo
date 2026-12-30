@@ -67,6 +67,7 @@
           "rank": 2,
           "globs": [
             "src/server/kernel/{authz,causal,fact-graph,invariants,primitives,support}/**",
+            "src/server/kernel/oracles/*/**",
             "src/server/proof-kernel/**",
             "src/server/{oracle-invariants,retry-governor,v8-oracle-hydrate}.ts"
           ]
@@ -74,7 +75,7 @@
         "k3": {
           "rank": 3,
           "globs": [
-            "src/server/kernel/oracles/**",
+            "src/server/kernel/oracles/*.ts",
             "src/server/{proof-receipt,v8-oracle-families,verify-claims}.ts"
           ],
           "forbidPeerOracleImports": true

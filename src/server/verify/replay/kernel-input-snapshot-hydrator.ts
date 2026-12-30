@@ -40,6 +40,7 @@ import { queryRecordOfPairs } from './kis-query-plane.ts'
 import type { KisCausalProofInput } from './kis-causal-capsule.ts'
 import { remintedWitness, resealWireExchange } from './kis-wire-witness.ts'
 import { encodeKisMintDraw } from './kis-mint-custody-codec.ts'
+import { hydrateKisDeclaredProbeRoute } from './kis-declared-route-codec.ts'
 import { hydrateKisTenantHierarchy } from './kis-tenant-hierarchy-codec.ts'
 
 /** Tenancy window stamps of one fact (absent stays absent; a sealed `jarLineage` re-frozen). */
@@ -283,6 +284,7 @@ export function hydrateTenancyCanaryInput(
     ...windowPremises(c),
     runGrantCustody: hydrateRunGrantCustody(s),
     tenantHierarchy: hydrateKisTenantHierarchy(c),
+    declaredProbeRoute: hydrateKisDeclaredProbeRoute(c, probe.path),
   }
 }
 

@@ -9,11 +9,12 @@ import { isHttp2xx } from '../fact-graph/predicates.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
 import { leafVisitor, walkJsonBounded } from '../support/bounded-json-walk.ts'
 import { evaluateObligationTree, need } from '../primitives/index.ts'
+import { assertNever } from '../wire-body-dispatch.ts'
 import {
   decodeUrlencodedPlane,
   requestPlanesWitnessAbsence,
 } from '../support/decoded-request-plane.ts'
-import type { TenancyCanaryExchange } from '../support/tenancy-types.ts'
+import type { DeclaredProbeRoute, TenancyCanaryExchange } from '../support/tenancy-types.ts'
 import type { EvidenceView } from '../evidence-view/types.ts'
 import { sealedRequestBody } from '../support/tenancy-wire-primitives.ts'
 import { stripErrorSubtrees } from '../support/tenancy-response-leaf-primitives.ts'
@@ -221,6 +222,10 @@ export function probeTokens(
   }
   return pairs(body.text, 'form') ? out : null
 }
+/** Why the anonymous probe may carry an issued or out-of-band capability ({@link unissuedCapabilityGap}). */
+export type UnissuedCapabilityGap =
+  | 'unauth_capability_provenance_unproven'
+  | 'unauth_path_segment_undeclared'
 /**
  * ORACLE-SHAPE-C unissued-capability provenance (fail closed): the anonymous probe may address the victim object by its
  * id anywhere (path segment, query or body value) but carries no other provenance-free text. (1) No segment or value
@@ -233,6 +238,9 @@ export function probeTokens(
  * short code), and then only a same-plane named-tenant denial credits the private witness (`assessUnauthPrivateWitness` (`missing-authentication-unauth-read.ts`)).
  * (4) Every path segment after the id segment is a path segment an authenticated victim-tenant request sent (owner-side
  * route vocabulary; an outsider control mirroring the probe, or an anonymous request, never vouches for a trailing read key).
+ * (5) A path segment the app's own declared route spells out ({@link declaredLiterals}) is a static word, so (1) and (4)
+ * pass it. A parameter of that route is still checked. The gap names the check that failed: (4) alone is
+ * `unauth_path_segment_undeclared`.
  */
 export function unissuedCapabilityGap(
   probeFact: FactExchange,
@@ -240,9 +248,10 @@ export function unissuedCapabilityGap(
   others: readonly Ex[],
   victimId: string | null,
   victimTenant: string,
-): boolean {
+  declaredRoute: DeclaredProbeRoute,
+): UnissuedCapabilityGap | null {
   const toks = probeTokens(probeFact, body, victimId)
-  if (!toks || !victimId) return true
+  if (!toks || !victimId) return 'unauth_capability_provenance_unproven'
   const isId = (t: string): boolean => t === victimId
   const facts = buildOracleFactGraph(others).exchanges,
     ownerSide = new Set(
@@ -297,7 +306,7 @@ export function unissuedCapabilityGap(
   const residue = toks.filter(t =>
     t.at === 'key' ? !keys.has(t.text) : t.at === 'value' && !isId(t.text),
   )
-  if (residue.some(t => capabilitySized(t.text))) return true
+  if (residue.some(t => capabilitySized(t.text))) return 'unauth_capability_provenance_unproven'
   if (
     residue.some(
       t =>
@@ -306,7 +315,7 @@ export function unissuedCapabilityGap(
         (servedUnobservable || servedScalars.has(t.text.trim().toLowerCase())),
     )
   )
-    return true
+    return 'unauth_capability_provenance_unproven'
   const route = new Set(
     facts
       .filter(f => ownerSide.has(f.exchangeId))
@@ -326,8 +335,9 @@ export function unissuedCapabilityGap(
   const shared = servedUnobservable
     ? new Set<ProbeToken>()
     : sharedTargetPrefix(probeFact, toks, others, servedBy, victimId, victimTenant)
+  const declared = declaredLiterals(probeFact, toks, declaredRoute)
   for (const t of toks) {
-    if (t.at === 'key' || isId(t.text) || shared.has(t)) continue
+    if (t.at === 'key' || isId(t.text) || shared.has(t) || declared.has(t)) continue
     if (capabilitySized(t.text)) issuedNeedles.push(t.text.trim())
     if (!route.has(t.text)) {
       for (const sub of segSubtokens(t.text))
@@ -338,17 +348,45 @@ export function unissuedCapabilityGap(
     issuedNeedles.length > 0 &&
     (servedUnobservable || !requestPlanesWitnessAbsence(servedPlanes, issuedNeedles))
   )
-    return true
-  const segs = toks.filter(t => t.at === 'segment').map(t => t.text)
-  const at = segs.indexOf(victimId)
-  if (at >= 0) return segs.slice(at + 1).some(sg => !route.has(sg))
-  if (toks.some(t => t.at === 'value' && t.text === victimId)) return false
+    return 'unauth_capability_provenance_unproven'
+  const segs = toks.filter(t => t.at === 'segment')
+  const at = segs.findIndex(t => t.text === victimId)
+  if (at >= 0)
+    return segs.slice(at + 1).some(t => !route.has(t.text) && !declared.has(t))
+      ? 'unauth_path_segment_undeclared'
+      : null
+  if (toks.some(t => t.at === 'value' && t.text === victimId)) return null
   // WRU-K1 (fail closed): a probe naming the victim id in no path segment and no query / body value (a listing, or a
-  // composite `appId/0` slot) vouches for none of its URL path: every segment must be owner-side route vocabulary.
+  // composite `appId/0` slot) vouches for none of its URL path: every segment must be owner-side route vocabulary. A
+  // declared route does not help here: a public listing has one too.
   return objPath(probeFact)
     .split('/')
     .filter(Boolean)
     .some(sg => !route.has(segDecoded(sg) ?? sg))
+    ? 'unauth_capability_provenance_unproven'
+    : null
+}
+/**
+ * The probe's path-segment tokens its declared route spells out, compared by position: a word sealed for one position
+ * never clears another segment, and a route of another length clears none. Query, body and protocol tokens are never one.
+ */
+function declaredLiterals(
+  probeFact: FactExchange,
+  toks: readonly ProbeToken[],
+  declaredRoute: DeclaredProbeRoute,
+): ReadonlySet<ProbeToken> {
+  switch (declaredRoute.kind) {
+    case 'unattested':
+      return new Set()
+    case 'attested': {
+      const pathToks = toks.slice(0, objPath(probeFact).split('/').filter(Boolean).length)
+      const { segments } = declaredRoute
+      if (pathToks.length !== segments.length) return new Set()
+      return new Set(pathToks.filter((t, i) => t.at === 'segment' && t.text === segments[i]))
+    }
+    default:
+      return assertNever(declaredRoute)
+  }
 }
 /** The decoded path segments of `f` (`null`: a malformed escape, never matched). */
 const decodedSegments = (f: FactExchange): (string | null)[] =>

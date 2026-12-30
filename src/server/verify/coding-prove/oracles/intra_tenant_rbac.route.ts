@@ -47,8 +47,10 @@ export const spec: RouteRow = {
   defaultMode: 'bfla',
   note:
     "Confirms only on the probe persona's own wire 403: of the same request in its canonical spelling before and after " +
-    'the probe, of a write that lands anyway, or of a read that its own raised role then opens. An action it was served ' +
-    'and never refused settles effect_policy_open: a lead the source review decides. Arm order: ' +
+    'the probe, of a write that lands anyway, or of a read that its own raised role then opens (self_role_grant: only a ' +
+    'field the published OpenAPI schema marks readOnly or omits from a closed body). An action it was served and never ' +
+    'refused, or a raised role no schema restricts, settles effect_policy_open: a lead the source review decides. Have ' +
+    'the superior read the written record before and after the write so that review sees the effect. Arm order: ' +
     'privilegedControl -> beforeRead -> probe -> afterRead ' +
     '(a distinct outranking persona 2xx on the same target, before any readback).',
   modes: [

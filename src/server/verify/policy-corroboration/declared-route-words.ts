@@ -10,8 +10,10 @@ import type {
   RuntimeWireTemplate,
 } from '../../core/ports/kovo-scan-runtime-http.ts'
 import { routeReaderOf } from '../../core/url/lead-operation-key.ts'
-import { erasedRoute } from '../../core/url/route-shape.ts'
+import { erasedRoute, matchesTemplate } from '../../core/url/route-shape.ts'
+import type { SurfaceOperationRecord } from '../../core/coverage/surface-ledger-types.ts'
 import { opaqueRun } from '../../kernel/support/tenancy-foreign-fork.ts'
+import type { DeclaredProbeRoute } from '../../kernel/support/tenancy-types.ts'
 import type { KisFact } from '../replay/kernel-input-snapshot.ts'
 import { decodedRequestOf } from './wire-request.ts'
 
@@ -70,6 +72,46 @@ export function declaredRouteReaderOf(routes: readonly HeldRoute[]): DeclaredRou
 }
 
 const segmentsOf = (path: string): string[] => path.split('/').filter(Boolean)
+
+/** The routes a run's workers read in the source whose words the host found there too (`spelledInSource`). */
+export const spelledRoutesOf = (
+  operations: readonly Pick<SurfaceOperationRecord, 'identity' | 'sources' | 'spelledInSource'>[],
+): readonly HeldRoute[] =>
+  operations
+    .filter(o => o.sources.includes('source_attested') && o.spelledInSource)
+    .map(({ identity: { origin, operation } }) => ({
+      ...{ origin, method: operation.method, pathTemplate: operation.template },
+      provenance: 'source_attested' as const,
+    }))
+
+/**
+ * The declared route of an anonymous probe, sealed for the confirmation kernel: each segment the one declared template
+ * spells, `null` for a parameter. A word counts only when every declared route of that operation the path also fits
+ * spells it there: beside `/share/:token`, a `/share/<word>` read in a seed file may name an issued token. A word too
+ * short for {@link sourceSpellsRoute} to look up is only the worker's word, so it counts from a spec alone.
+ */
+export function declaredProbeRouteOf(
+  probe: KisFact,
+  routes: readonly HeldRoute[],
+): DeclaredProbeRoute {
+  const template = declaredRouteReaderOf(routes)(probe)
+  const url = template === null ? null : reachedUrlOf(probe.path)
+  if (template === null || url === null) return { kind: 'unattested' }
+  const operation = operationKeyOf(probe.origin, probe.method)
+  const fitting = routes
+    .filter(r => writtenByApp(r) && operationKeyOf(r.origin, r.method) === operation)
+    .filter(r => matchesTemplate(r.pathTemplate, url.pathname))
+    .map(r => ({ words: segmentsOf(erasedRoute(r.pathTemplate)), provenance: r.provenance }))
+  const inSpec = fitting.some(r => r.provenance === 'declared')
+  const segments = segmentsOf(erasedRoute(template)).map((word, i) =>
+    word !== '{id}' &&
+    fitting.every(r => r.words[i] === word) &&
+    (inSpec || opaqueRun(word.toLowerCase()))
+      ? word
+      : null,
+  )
+  return segments.length === 0 ? { kind: 'unattested' } : { kind: 'attested', segments }
+}
 
 /**
  * Whether the source file a worker anchored a route at spells every word of it that could be a token (`opaqueRun`), in its

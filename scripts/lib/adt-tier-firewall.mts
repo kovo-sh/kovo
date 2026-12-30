@@ -23,6 +23,10 @@ const HOST_VERIFIED_FLAG = 'hostVerified'
 const HOST_VERIFIED_PREMISE_MINTERS: ReadonlySet<string> = new Set([
   `${SERVER}/core/host-verified-premise.ts`,
 ])
+/** Input types that demand the minted flag: they may name the brand, never write the flag. */
+const HOST_VERIFIED_PREMISE_CONSUMERS: ReadonlySet<string> = new Set([
+  `${SERVER}/kernel/oracles/self-grant/types.ts`,
+])
 const SOURCE_EVIDENCED_BRAND = 'SourceEvidencedVerdict'
 const LOWER_TIER_BRANDS: ReadonlySet<string> = new Set([
   'PolicyCorroboratedVerdict',
@@ -79,7 +83,11 @@ export function tierBrandRule(file: string, node: ts.Node): TierFirewallRule | n
     return 'structural-host-verified-write'
   }
   if (!ts.isIdentifier(node)) return null
-  if (node.text === HOST_VERIFIED_PREMISE && !HOST_VERIFIED_PREMISE_MINTERS.has(file)) {
+  if (
+    node.text === HOST_VERIFIED_PREMISE &&
+    !HOST_VERIFIED_PREMISE_MINTERS.has(file) &&
+    !HOST_VERIFIED_PREMISE_CONSUMERS.has(file)
+  ) {
     return 'host-verified-premise-mint'
   }
   if (CONFIRM_SEAM_FILES.has(file) && LOWER_TIER_BRANDS.has(node.text))
