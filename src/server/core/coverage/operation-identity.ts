@@ -110,13 +110,26 @@ export class OperationTemplateIndex {
     return bare === null ? null : this.branchOf(bare, spelledParamNamesOf(path, 'request'))
   }
 
-  /** The declared variant whose pairs `sent` holds: the one holding every other such variant's, else `null`. */
-  private declaredWithin(sent: SurfaceOperation, pathname: string): SurfaceOperation | null {
-    const held = [...(this.variants.get(sent.method)?.keys() ?? [])].flatMap(dispatch => {
+  /** Every pair of the query `path` spells that some declared variant of its script holds. */
+  declaredPairsOf(method: string, path: string): string[] {
+    const operation = this.resolveSpelled(method, path)
+    if (operation === null || !isQueryVariant(operation)) return []
+    const variants = this.variantsWithin(operation, path.split('?', 1)[0]!)
+    return variants.flatMap(v => v.dispatch.split('&'))
+  }
+
+  /** The declared variants whose pairs `sent` holds. */
+  private variantsWithin(sent: SurfaceOperation, pathname: string): SurfaceOperation[] {
+    return [...(this.variants.get(sent.method)?.keys() ?? [])].flatMap(dispatch => {
       if (!isWithin(dispatch, sent.dispatch)) return []
       const variant = this.resolveSpelled(sent.method, `${pathname}?${dispatch}`)
       return variant !== null && this.declaresVariant(variant) ? [variant] : []
     })
+  }
+
+  /** The declared variant whose pairs `sent` holds: the one holding every other such variant's, else `null`. */
+  private declaredWithin(sent: SurfaceOperation, pathname: string): SurfaceOperation | null {
+    const held = this.variantsWithin(sent, pathname)
     return held.find(v => held.every(other => isWithin(other.dispatch, v.dispatch))) ?? null
   }
 
