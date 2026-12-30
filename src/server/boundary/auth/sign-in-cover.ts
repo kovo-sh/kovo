@@ -154,8 +154,7 @@ export async function actOn(
   } catch (error) {
     const path = await clearPath(page, control, on.form)
     if (path.kind === 'clear') throw error
-    if (path.kind === 'opened')
-      return await actOn(page, control, { ...on, form: 'keep_open' }, act)
+    if (path.kind === 'opened') return await actOn(page, control, { ...on, form: 'keep_open' }, act)
     throw new CoveredFormError(on.could, { ...path.cover, element: on.shown(path.cover.element) })
   }
 }

@@ -264,7 +264,7 @@ export async function browserLoginStrategy(
         void showing.then(() => shown.abort())
         const answered = AbortSignal.any([over, shown.signal])
         await activity.quiet(answered, deps.timeoutMs, SIGN_IN_STEP_BUDGET.formSettleMs)
-        if (!answered.aborted && !activity.sentAnything()) 
+        if (!answered.aborted && !activity.sentAnything())
           throw new CoveredFormError('submit', covering.cover)
       }
       const reached = await showing

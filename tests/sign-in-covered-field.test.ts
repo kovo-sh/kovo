@@ -101,7 +101,10 @@ for (const [name, over] of [
   ['a window that makes the page inert', inertPage('on_escape')],
   [
     'a modal window that opens as Kovo types the password',
-    modal('on_escape', "document.forms[0].password.addEventListener('focus', show, { once: true })"),
+    modal(
+      'on_escape',
+      "document.forms[0].password.addEventListener('focus', show, { once: true })",
+    ),
   ],
 ] as const)
   test(`${name} is closed with Escape, and the form gets the whole account`, async t => {
