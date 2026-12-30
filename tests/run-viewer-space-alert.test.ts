@@ -32,7 +32,7 @@ function tempDir(t: TestContext): string {
   return dir
 }
 
-test('the reserve stops fetching at 100 GB, and not above it', t => {
+test('the reserve stops fetching at 100 GB, and not above it', async t => {
   const at = (freeGb: number) => () => ({ bavail: freeGb, bsize: GIB })
   const dest = tempDir(t)
   assert.equal(checkDiskReserve(dest, 100, 0, at(200)).diskReserveReached, false)
@@ -44,17 +44,17 @@ test('the reserve stops fetching at 100 GB, and not above it', t => {
         ...{ dest, minFreeGb: 100 },
       },
       {
-        ssh: worker => {
+        ssh: async worker => {
           asked.push(worker)
           return { status: 255, stdout: '', stderr: 'offline' }
         },
-        rsync: () => assert.fail('nothing to copy'),
+        rsync: async () => assert.fail('nothing to copy'),
         statfs: at(freeGb),
       },
     )
-  assert.equal(pull(100).diskReserve?.diskReserveReached, true)
+  assert.equal((await pull(100)).diskReserve?.diskReserveReached, true)
   assert.deepEqual(asked, [])
-  assert.equal(pull(101).diskReserve, null)
+  assert.equal((await pull(101)).diskReserve, null)
   assert.deepEqual(asked, ['worker-1'])
 })
 

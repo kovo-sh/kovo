@@ -23,6 +23,7 @@ import {
   text,
 } from '../json-shape.ts'
 import type { DiskReserve } from '../shared.ts'
+import { failureStamp, fileState } from './failure-stamp.ts'
 
 const MANIFEST_VERSION = 1
 /** How long a collection waits for the one before it; a large run takes minutes to clean. */
@@ -57,6 +58,8 @@ const collectedEntry = object(
     ...optionalLabels,
     /** The benchmark's report was collected too, with the copy or later. Absent: it was not, or an older Kovo collected it. */
     hasReport: literal(true),
+    /** Set while the report found later could not be added. Absent in lists of an older Kovo. */
+    reportFailure: failureStamp,
   },
 )
 const notCopiedEntry = object(
@@ -64,7 +67,11 @@ const notCopiedEntry = object(
     status: literal('not_copied'),
     ...{ runId: text, from: text, ...runLabels, reason: text, recordedAt: text },
   },
-  optionalLabels,
+  {
+    ...optionalLabels,
+    /** Absent: worth another try whatever has changed, or listed by an older Kovo. */
+    failure: failureStamp,
+  },
 )
 export type ManifestEntry = Read<typeof collectedEntry> | Read<typeof notCopiedEntry>
 export type RunLabels = Read<typeof labelsReader>
@@ -95,6 +102,22 @@ export function readManifest(dest: string): Manifest {
   if (!existsSync(path)) return { version: MANIFEST_VERSION, runs: {}, machines: {} }
   return readManifestJson(JSON.parse(readFileSync(path, 'utf8')))
 }
+
+/** {@link readManifest} for many looks at one list: the file is read again only once it has been replaced. */
+export function manifestReader(dest: string): () => Manifest {
+  let seen: { readonly state: string; readonly manifest: Manifest } | null = null
+  return () => {
+    const state = fileState(manifestPath(dest))
+    if (seen?.state !== state) seen = { state, manifest: readManifest(dest) }
+    return seen.manifest
+  }
+}
+
+/** `entry` for the list of another machine, where the files a failure is about are not. */
+export const withoutFailure = (entry: ManifestEntry): ManifestEntry =>
+  entry.status === 'collected'
+    ? { ...entry, reportFailure: undefined }
+    : { ...entry, failure: undefined }
 
 function writeManifest(dest: string, manifest: Manifest): void {
   writeFileAtomic(manifestPath(dest), `${JSON.stringify(manifest, null, 2)}\n`, 0o600)
@@ -157,21 +180,24 @@ export function ownerOnlyDir(dir: string): void {
 
 export class CollectionBusyError extends Error {}
 
-/** Run `fn` as the only collection writing to `dest`, creating the owner-only destination first. */
-export function withCollectionLock<T>(dest: string, fn: () => T): T {
+/** Become the only collection writing to `dest` until disposed of, creating the owner-only destination first. */
+export function collectionLock(dest: string): Disposable {
   ownerOnlyDir(dest)
   const path = join(dest, '.collect-lock.sqlite')
   const lock = new DatabaseSync(path, { timeout: LOCK_WAIT_MS })
   try {
     chmodSync(path, 0o600)
-    try {
-      lock.exec('BEGIN EXCLUSIVE')
-    } catch (error) {
-      if (!isSqliteBusyError(error)) throw error
-      throw new CollectionBusyError('another collection is still running', { cause: error })
-    }
-    return fn()
-  } finally {
+    lock.exec('BEGIN EXCLUSIVE')
+  } catch (error) {
     lock.close()
+    if (!isSqliteBusyError(error)) throw error
+    throw new CollectionBusyError('another collection is still running', { cause: error })
   }
+  return { [Symbol.dispose]: () => lock.close() }
+}
+
+/** Run `fn` with the {@link collectionLock} held. */
+export function withCollectionLock<T>(dest: string, fn: () => T): T {
+  using _ = collectionLock(dest)
+  return fn()
 }
