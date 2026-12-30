@@ -220,12 +220,12 @@ function requestShapeOf(args: readonly unknown[]): {
 /** The one `kovo.http` normalizer: `(persona, url | 'METHOD /path', init?)`, `(persona, req)`, `({ persona, url, ... })`
  *  (the senders resolve a `URL` to its href at the call, `urlArgumentOf`);
  *  `persona` is an id or a `KovoUser`. Unknown keys, conflicting carriers, 4+ args: misuse. A caller that sends exactly
- *  one request (a `kovo.sync` arm, a `kovo.jar()`) cannot read a token first, so a declared `csrf` binding is refused. */
+ *  one request (a `kovo.sync` arm) cannot read a token first, so a declared `csrf` binding is refused. */
 export function normalizeProveHttpCall(...args: unknown[]): NormalizedProveHttpCall {
   const { csrf, ...call } = normalizeUserFetchCall(...args)
   if (typeof csrf === 'object')
     throw misuse(
-      "\"csrf\" must be 'auto' or 'omit' in kovo.sync and kovo.jar(); a { from, to } binding works on a plain user.fetch",
+      "\"csrf\" must be 'auto' or 'omit' in kovo.sync; a { from, to } binding works on a plain user.fetch or jar.fetch",
     )
   return call
 }

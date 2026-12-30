@@ -63,8 +63,8 @@ import {
   type ProveScriptNote,
 } from './prove-sandbox-api.ts'
 import { canonicalPersonaId } from './persona-aliases.ts'
-import { bindCsrfRequest } from './prove-csrf-binding.ts'
-import { boundTokenStayedLiteral } from './prove-csrf-token-carrier.ts'
+import { bindCsrfRequest, type CsrfProofMode } from './prove-csrf-binding.ts'
+import { noteMaskedCsrfBinding } from './prove-csrf-binding-note.ts'
 import { refuseRedirectResponse } from './prove-fetch-init.ts'
 import { urlArgumentOf } from './prove-realm-shim-bridge.ts'
 import { frameProveHttpResponse } from './prove-web-response.ts'
@@ -359,6 +359,11 @@ export function openRoundSandbox(
       status: recorded.status,
     })
   }
+  // The probe of a `csrf_bypass` proof shows the write works without a token, so no binding ever adds one.
+  const csrfProofMode = (): CsrfProofMode =>
+    inDiffProbePhase() && (input.oracle === 'csrf_bypass' || input.mode === 'csrf_bypass')
+      ? 'csrf_absence'
+      : 'token_allowed'
   const http = (...scriptArgs: unknown[]) => {
     // Read at the call, as Fetch does: the gate normalizes later, when the script may have changed its `URL`.
     const args = scriptArgs.map((arg, i) => (i === 1 ? urlArgumentOf(arg) : arg))
@@ -367,11 +372,7 @@ export function openRoundSandbox(
     const captured = captureSyncArm(() => normalizeProveHttpCall(...args))
     if (captured !== null) return captured
     const cleanup = inAfterEachCleanup()
-    // The probe of a `csrf_bypass` proof shows the write works without a token, so no binding ever adds one.
-    const proofMode =
-      inDiffProbePhase() && (input.oracle === 'csrf_bypass' || input.mode === 'csrf_bypass')
-        ? 'csrf_absence'
-        : 'token_allowed'
+    const proofMode = csrfProofMode()
     return callGate(async () => {
       const call = normalizeUserFetchCall(...args)
       const on = cleanup
@@ -402,13 +403,7 @@ export function openRoundSandbox(
       assertNoPostSyncSerialTwin(state, sending)
       await readBeforeFirstArm(state, sending)
       const { recorded, res } = await send(bound.req, call.redirect === 'follow')
-      if (bound.kind === 'bound' && boundTokenStayedLiteral(recorded, bound.target))
-        recordProveNote(
-          notes,
-          'csrf_binding_masked',
-          `the target received the host's placeholder, not the token of ${bound.receipt.sourceExchangeId}, in ` +
-            `${bound.target.kind} "${bound.target.name}": the host sends this token only in its own CSRF carrier`,
-        )
+      noteMaskedCsrfBinding(notes, bound, recorded)
       refuseRedirectResponse(call.redirect, recorded.status)
       return res
     })
@@ -431,7 +426,8 @@ export function openRoundSandbox(
     core,
     state,
     scriptFile,
-    normalizeScoped: normalizeProveHttpCall,
+    normalizeScoped: normalizeUserFetchCall,
+    csrfProofMode,
     frameAt,
     gate: op => callGate(op),
     cleanupWarnings,

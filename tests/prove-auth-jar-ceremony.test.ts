@@ -33,6 +33,7 @@ import {
   sealAuthJarTransition,
   type AuthJarTransitionSeal,
 } from '../src/server/verify/coding-prove/prove-auth-jar-transition.ts'
+import type { CsrfBinding } from '../src/server/verify/coding-prove/prove-csrf-binding.ts'
 import { PROOF_ROUND_IO } from '../src/server/verify/coding-prove/prove-explore.ts'
 import { buildProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import {
@@ -41,7 +42,7 @@ import {
 } from '../src/server/verify/coding-prove/prove-host-order.ts'
 import { openRoundSandbox } from '../src/server/verify/coding-prove/prove-host-sandbox.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
-import { normalizeProveHttpCall } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
+import { normalizeUserFetchCall } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
 import { sendBrokerProveHop } from '../src/server/verify/replay/broker-prove-hop.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
@@ -283,17 +284,18 @@ async function openJarRound(t: Pick<TestContext, 'after'>, mode: LoginMode = 'fr
     core,
     state,
     scriptFile: 'proof.ts',
-    normalizeScoped: normalizeProveHttpCall,
+    normalizeScoped: normalizeUserFetchCall,
+    csrfProofMode: () => 'token_allowed',
     frameAt: () => recorded => recorded,
     gate: op => op(),
     cleanupWarnings: [],
   })
   const jar = () => {
     const opened = openJar()
-    const call = (path: string, json?: unknown) =>
+    const call = (path: string, json?: unknown, csrf?: CsrfBinding) =>
       opened.fetch(
         path,
-        json === undefined ? undefined : { method: 'POST', json },
+        json === undefined ? undefined : { method: 'POST', json, csrf },
       ) as Promise<RecordedProveExchange>
     return call
   }
@@ -364,6 +366,32 @@ describe('kovo.jar() login ceremonies over the real broker', () => {
   it('refuses a jar request inside the window that the ceremony does not declare', async t => {
     const round = await openJarRound(t)
     const { before, verify, after } = await twoStepLogin(round)
+    const { core, state } = round
+    assertGap(
+      sealAuthJarTransition(core, state, { before, ceremony: [verify], after }),
+      'intervening_jar_exchange',
+    )
+  })
+
+  /** A token read of `fromPath` (any response header serves as the token here), sent as `x-guard`. */
+  const guardFrom = (fromPath: string): CsrfBinding => ({
+    from: { kind: 'header', name: 'content-type', fromPath },
+    to: { kind: 'header', name: 'x-guard' },
+  })
+
+  it('a declared csrf token is read in the turn of its request, and that read is no ceremony hop', async t => {
+    const round = await openJarRound(t)
+    const call = round.jar()
+    const [before, verify, after] = await Promise.all([
+      call('/account'),
+      call('/auth/verify', {}, guardFrom('/auth/options')),
+      call('/account'),
+    ])
+    assert.deepEqual(
+      round.seen.map(s => s.path),
+      ['/account', '/auth/options', '/auth/verify', '/account'],
+    )
+    assert.deepEqual([verify.status, after.status], [200, 200], 'the read left its cookie on the jar')
     const { core, state } = round
     assertGap(
       sealAuthJarTransition(core, state, { before, ceremony: [verify], after }),
