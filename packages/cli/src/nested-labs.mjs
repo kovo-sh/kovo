@@ -19,7 +19,7 @@ import { markRead, readJob, runningJobs } from './background-job.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { labProjectName } from './lab-engine.mjs'
 import {
-  folderNow, hasNoStartRecord, hasOtherFolder, hasStartRecord, isStoppedByUser, isYesFor, labsToBringBack, leadsNow,
+  folderNow, hasNoStartRecord, hasOtherFolder, hasStartRecord, isStoppedByUser, isYesFor, labsToBringBack, leadsNow, mayLeadAway,
   placeAt, startedLabFile, stoppedByDownAt, wasStarted,
 } from './lab-folders.mjs'
 import { labJobOf } from './lab-held-files.mjs'
@@ -364,9 +364,10 @@ function keepsDataText(home, repo, { then, now }) {
 /**
  * @typedef {{ now: string, reason: string, fixes: { text: string, command: string }[] }} Said
  * @typedef {Said & ({ kind: 'elsewhere' | 'unclear' } | { kind: 'back', then: string })} OtherPlace `then`: the folder of the last start
- * @typedef {OtherPlace | Said & { kind: 'other_folder' | 'unfinished' | 'unknown_place' }} Off why Kovo does not start a lab by itself.
- *   `other_folder`: another folder, or none, is at the same path now; `unfinished`: nothing says which folder its first start used;
- *   `unknown_place`: the system does not say where the path leads
+ * @typedef {Said & { kind: 'unchecked' }} Unchecked nobody can say what is on the path of the lab, so nobody can say yes to it either
+ * @typedef {OtherPlace | Unchecked | Said & { kind: 'other_folder' | 'unfinished' | 'unknown_place' }} Off why Kovo does not start a lab
+ *   by itself. `other_folder`: another folder, or none, is at the same path now; `unfinished`: nothing says which folder its first start
+ *   used; `unknown_place`: the system does not say where the path leads
  * @typedef {{ kind: 'unknown', reason: string }} Unknown Docker did not say whether an earlier start left something of the lab
  * @typedef {{ asked?: string, sameApp?: SameApp | null }} Answer `asked`: the lab file that the command names, else the one Kovo knows;
  *   `sameApp`: the user's yes, which counts while the path leads where it led then
@@ -376,11 +377,26 @@ function keepsDataText(home, repo, { then, now }) {
 export const linksText = links => links.map(({ at, to }) => `${at} is a link to ${to}`).join(', and ')
 
 /**
- * Where a path with links on it leads, and by which, as a clause after "its path".
- * @param {ReturnType<typeof leadsNow>} led
+ * Where a path that may lead away (`mayLeadAway`) leads, and by which links, as a clause after "its path".
+ * @param {import('./lab-folders.mjs').LeadsNow} led
  */
-export const leadsText = ({ now, links }) =>
-  `${now === null ? 'leads through a link, and the system does not say where to' : `leads to ${now} now`}: ${linksText(links)}`
+export function leadsText(led) {
+  if (led.kind === 'unread') return `could not be checked, because ${led.why}`
+  const { now, links } = led
+  return `${now === null ? 'leads through a link, and the system does not say where to' : `leads to ${now} now`}: ${linksText(links)}`
+}
+
+/**
+ * Why no command starts a lab whose path nobody can check; null when Kovo can.
+ * @param {Pick<Ctx, 'platform'>} ctx @param {string} repo @returns {Unchecked | null}
+ */
+function whyUnchecked(ctx, repo) {
+  const led = leadsNow(repo)
+  if (led.kind === 'read') return null
+  const reason = `Kovo does not start the lab of ${repo}: its path ${leadsText(led)}. The lab goes on with its data once Kovo can check ` +
+    `that path again. If nobody needs the lab, \`${stopCommand(ctx, repo)}\` leaves it off for good.`
+  return { kind: 'unchecked', now: repo, reason, fixes: [] }
+}
 
 /**
  * Why Kovo does not start the lab of `repo` with the folder that is there now, and the commands for a boot; null when it may.
@@ -468,6 +484,8 @@ export const runsText = repo => `The lab of ${repo} runs, and Kovo does not star
  * @returns {Off}
  */
 export function whyOldOff(ctx, home, repo, runs, asked) {
+  const unchecked = whyUnchecked(ctx, repo)
+  if (unchecked !== null) return unchecked
   const off = whyNotByItself(ctx, home, repo, runs, asked)
   return runs ? { ...off, reason: `${runsText(repo)} ${off.reason}` } : off
 }
@@ -476,7 +494,8 @@ export function whyOldOff(ctx, home, repo, runs, asked) {
 function whyNotByItself(ctx, home, repo, runs, asked) {
   const place = otherPlace(ctx, home, repo, { asked })
   if (place !== null) return place
-  const { now, links } = leadsNow(repo)
+  const led = leadsNow(repo)
+  const { now, links } = led.kind === 'read' ? led : { now: null, links: [] }
   const other = refusedFolder(ctx, home, repo, runs)
   const isGone = !existsSync(repo)
   const gone = runs
@@ -562,23 +581,24 @@ export const whyOff = async (ctx, engineOf, home, repo, answer = {}) =>
   whyHeld(ctx, home, repo, answer) ?? whyNoBoot(ctx, engineOf, home, repo, answer)
 
 /**
- * Why a boot that somebody asks for does not start this lab before the user has answered; null when it may. {@link otherPlace}, and a lab
+ * Why a boot that somebody asks for does not start this lab before the user has answered; null when it may. A path that nobody can check
+ * is refused, also with the user's yes. Else {@link otherPlace}, and a lab
  * of which no start is on record while Docker has something of it: when its path leads through a link, or the user said yes to another
  * folder than the one that is there now. A plain folder counts as the lab's own.
  * @param {Pick<Ctx, 'platform'>} ctx @param {() => LabEngine} engineOf @param {string} home @param {string} repo @param {Answer} answer
  * @returns {Promise<Off | Unknown | null>}
  */
 export async function whyAsk(ctx, engineOf, home, repo, answer) {
-  const place = otherPlace(ctx, home, repo, answer)
+  const place = whyUnchecked(ctx, repo) ?? otherPlace(ctx, home, repo, answer)
   if (place !== null || wasStarted(home, labProjectName(repo))) return place
-  const isPlain = leadsNow(repo).links.length === 0 && (answer.sameApp ?? null) === null
+  const isPlain = !mayLeadAway(leadsNow(repo)) && (answer.sameApp ?? null) === null
   return isPlain ? null : whyNoBoot(ctx, engineOf, home, repo, answer)
 }
 
 /**
  * Is that a question for the user? Else Kovo refuses, or does not know. @param {Off | Unknown | null} off @returns {off is Off}
  */
-const isAsked = off => off !== null && off.kind !== 'elsewhere' && off.kind !== 'unknown'
+const isAsked = off => off !== null && !['elsewhere', 'unchecked', 'unknown'].includes(off.kind)
 
 /** @param {Off | Unknown | null} off @returns {Extract<StartCheck, { kind: 'refused' }> | null} */
 const refusal = off => (off === null ? null : { kind: 'refused', reason: off.reason, fixes: off.kind === 'unknown' ? [] : off.fixes })
@@ -649,6 +669,8 @@ function otherFolderText(ctx, home, repo) {
  *   before the look
  */
 export async function placeToStart(ctx, engine, home, repo, sameApp) {
+  const unchecked = refusal(whyUnchecked(ctx, repo))
+  if (unchecked !== null) return unchecked
   const place = placeAt(repo)
   const why = await whyAsk(ctx, () => engine, home, repo, { sameApp })
   if (isAsked(why)) return askInstead(ctx, engine, home, repo, why)
@@ -664,7 +686,7 @@ export const RAN_ON_DATA = "The app in that folder may have run on this lab's da
  * @param {Ctx} ctx @param {LabEngine} engine @param {string} home @param {string} repo @param {Off} off @returns {Promise<never>}
  */
 async function askInstead(ctx, engine, home, repo, off) {
-  const isLed = leadsNow(repo).links.length > 0
+  const isLed = mayLeadAway(leadsNow(repo))
   const ran = isLed && (await maybeRuns(engine, labProjectName(repo))) ? ` ${RAN_ON_DATA}.` : ''
   throw new CliError(`${off.reason}${ran}${isLed ? await restNow(ctx, engine, home, repo) : ''}`, {
     status: 'needs_human',

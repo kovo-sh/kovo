@@ -10,7 +10,7 @@ import { databaseNote } from './lab-database.mjs'
 import { purgeLabClerk } from './lab-clerk.mjs'
 import { forgottenUsersNote } from './lab-clerk-events.mjs'
 import {
-  clearStoppedByUser, hasNoStartRecord, isStoppedByUser, isYesFor, labFilePlace, leadsNow, markStoppedByUser,
+  clearStoppedByUser, hasNoStartRecord, isStoppedByUser, isYesFor, labFilePlace, leadsNow, markStoppedByUser, mayLeadAway,
   neverLooked, wasStarted, yesTo,
 } from './lab-folders.mjs'
 import { dropEndedStarts } from './lab-held-files.mjs'
@@ -194,16 +194,17 @@ export async function cmdLabBoot(host, given, overrides = {}) {
     let instead = isAboutJob() ? null : labFileInstead(home, repo, composeFile)
     if (instead === null) {
       // The user knows how the last boot ended (`kovo lab down` stopped it, or `kovo status` showed its failure): this call boots.
-      // Without the flag, a yes that Kovo keeps for this lab stays.
-      dropRead(home, labJobName(repo), ctx.now(), () => sameApp !== null || yesFor({}, home, repo) === null)
+      // A yes that the start had goes with it: where one is needed, Kovo asks again.
+      dropRead(home, labJobName(repo), ctx.now(), () => true)
       dropEndedRestore(ctx, home, repo)
       await dropReadyOfDownLab(ctx, home, state, repo, deps, deadline)
       if (!isAboutJob()) instead = labFileInstead(home, repo, composeFile)
     }
     // Asking a Docker that is off would start it: then the job of the boot asks, once Kovo is on.
-    const mayAsk = sameApp === null && !isAboutJob() && !wasStarted(home, project) && leadsNow(repo).links.length > 0 &&
+    const mayAsk = sameApp === null && !isAboutJob() && !wasStarted(home, project) && mayLeadAway(leadsNow(repo)) &&
       !(await ownDockerOff(ctx, home))
     const unasked = mayAsk ? await whyAsk(ctx, () => deps.labEngine(ctx, home), home, repo, { ...named, sameApp }) : null
+    if (unasked?.kind === 'unchecked') return refuse(unasked.reason, [])
     if (unasked?.kind === 'unknown') return refuse(unasked.reason, [remediation('Try again once Docker answers', LAB_BOOT)])
     if (unasked !== null) return emit('needs_human', unasked.reason, {}, unasked.fixes)
     if (instead !== null) {
