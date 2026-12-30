@@ -33,8 +33,7 @@ import { githubRpc } from '../src/server/app/rpc/github.ts'
 import { proLicenseTeamRpc } from '../src/server/app/rpc/pro-license-team.ts'
 import { runsRpc } from '../src/server/app/rpc/runs.ts'
 import { installTeamAuthTables } from '../src/server/storage/store-facade-migrations-team.ts'
-import { store as defaultStore } from '../src/server/store.ts'
-import type { Store } from '../src/server/store.ts'
+import { Store, store as defaultStore } from '../src/server/store.ts'
 import { listenOnFreePort } from './helpers/kovo-server.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
 
@@ -181,6 +180,20 @@ test('the team tables are additive and idempotent', () => {
     4,
   )
   client.close()
+})
+
+test('a database from before the team tables opens read-only, and gains them on a writable open', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'kovo-pro-old-db-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const old = openPrimedStore(dir)
+  old.client.exec(
+    'DROP TABLE user_sessions; DROP TABLE workspace_invites; DROP TABLE workspace_memberships; DROP TABLE users',
+  )
+  old.close()
+  new Store(dir, { readOnly: true }).close()
+  const upgraded = new Store(dir)
+  assert.equal(upgraded.teamAuth.hasMembers(), false)
+  upgraded.close()
 })
 
 test('without the Kovo server, handlers run in open-source mode and refuse once a license is configured', t => {
