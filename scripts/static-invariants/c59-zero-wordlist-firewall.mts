@@ -12,12 +12,9 @@ import { posix } from 'node:path'
 import ts from 'typescript-v6'
 import type { RepoInvariant, RepoInvariantContext } from '../check-repo-invariants.mts'
 
-const PURE = [
+const SELF_GRANT_LEAVES = 'src/server/kernel/oracles/self-grant'
+const PURE_ROOTS = [
   'src/server/kernel/oracles/self-role-grant.ts',
-  'src/server/kernel/oracles/self-grant/commit.ts',
-  'src/server/kernel/oracles/self-grant/planes.ts',
-  'src/server/kernel/oracles/self-grant/twin.ts',
-  'src/server/kernel/oracles/self-grant/types.ts',
   'src/server/kernel/oracles/resource-scoped-rbac.ts',
   'src/server/kernel/support/scoped-capability-lattice.ts',
   'src/server/core/auth/scoped-persona-rank.ts',
@@ -181,13 +178,17 @@ const importsRoleRank = (sf: ts.SourceFile): boolean =>
 function check(ctx: RepoInvariantContext): string[] {
   const out: string[] = []
   const legacy = legacyFiles(ctx)
+  const pureFiles = [
+    ...PURE_ROOTS,
+    ...ctx.files(SELF_GRANT_LEAVES).filter(rel => rel.endsWith('.ts')),
+  ]
   for (const [tier, files] of [
-    ['pure', PURE],
+    ['pure', pureFiles],
     ['producer', PRODUCERS],
   ] as const)
     for (const rel of files)
       for (const site of bannedSites(ctx.sourceFile(rel), tier)) out.push(`${rel}:${site}`)
-  const roots = [...PURE, ...PRODUCERS]
+  const roots = [...pureFiles, ...PRODUCERS]
   for (const rel of closureOf(ctx, roots)) {
     if (legacy.has(rel) || roots.some(root => root === rel)) continue
     for (const site of bannedSites(ctx.sourceFile(rel), 'closure'))
@@ -203,9 +204,10 @@ function check(ctx: RepoInvariantContext): string[] {
 }
 
 const LEGACY_SHARD = 'src/server/kernel/oracles/legacy-family-1.ts'
+const SELF_GRANT_LEAF_FIXTURE = `${SELF_GRANT_LEAVES}/leaf.ts`
 const CLEAN = {
   ...Object.fromEntries(
-    [...PURE, ...PRODUCERS].map(rel => [
+    [...PURE_ROOTS, SELF_GRANT_LEAF_FIXTURE, ...PRODUCERS].map(rel => [
       rel,
       '// owner admin /regex/ ROLE_RANK in a comment never counts\nexport const same = (a: R, b: R) => a.role === b.role\n',
     ]),
@@ -234,8 +236,9 @@ export const invariant: RepoInvariant = {
     clean: CLEAN,
     violating: {
       ...CLEAN,
-      [PURE[0]]:
+      [PURE_ROOTS[0]]:
         "export const r = /adm/i\nexport const s = new Set(['viewer'])\nexport const t = { owner: 3 }\n",
+      [SELF_GRANT_LEAF_FIXTURE]: "export const privileged = (p: P) => p.role === 'manager'\n",
       [PRODUCERS[1]]:
         "import '../../new-reader.ts'\nexport const f = (p: P) => p.role === 'manager'\n",
       'src/server/new-reader.ts':
