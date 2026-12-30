@@ -473,19 +473,16 @@ export function spanClaimUserMessageOf(input: SpanClaimCheckInput): string {
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   v !== null && typeof v === 'object' && !Array.isArray(v)
 
-/** A list's entries, or `null` when it is no list or an entry has other fields than `fields`, each a string. */
-function entriesOf<K extends string>(
-  raw: unknown,
-  fields: readonly K[],
-): readonly Readonly<Record<K, string>>[] | null {
-  if (!Array.isArray(raw)) return null
-  const isEntry = (entry: unknown): entry is Record<K, string> =>
+/** Whether a list's entry is a full one: exactly `fields`, each a string. */
+const isEntryOf =
+  <K extends string>(...fields: readonly K[]) =>
+  (entry: unknown): entry is Readonly<Record<K, string>> =>
     isRecord(entry) &&
     Object.keys(entry).length === fields.length &&
     fields.every(field => typeof entry[field] === 'string')
-  const entries: readonly unknown[] = raw
-  return entries.every(isEntry) ? entries : null
-}
+
+const isContradiction = isEntryOf('claim', 'opposingQuote', 'line')
+const isUnestablished = isEntryOf('claim', 'evidence')
 
 type ParsedReport =
   | { readonly kind: 'object'; readonly raw: Record<string, unknown> }
@@ -512,8 +509,9 @@ const isEmptyList = (raw: unknown): boolean => Array.isArray(raw) && raw.length 
  * Fail-closed decode of one `report_span_check` call's raw arguments: one variant of the union, by its `verdict` tag. The
  * schema cannot state another shape, but a model may still send one. `decode_failed` is asked again, so a call off the
  * union that names a contradiction with a quote from `quotable` (`quotableTextsOf`) stays `contradicted`: no second draw may
- * replace what the evidence shows. A contradiction that is no full entry, or quotes any other text, shows nothing and is
- * asked again. An empty list of another variant names nothing and is ignored.
+ * replace what the evidence shows. A contradiction that is no full entry, or quotes any other text, shows nothing: it is left
+ * out beside one that does, and a report of such entries alone is asked again. An empty list of another variant names nothing
+ * and is ignored.
  */
 export function decodeSpanClaimReport(
   rawArguments: string,
@@ -524,27 +522,30 @@ export function decodeSpanClaimReport(
   if (parsed.kind === 'unreadable') return undecoded(parsed.detail)
   const { verdict, contradictions = [], unestablished = [], ...unexpected } = parsed.raw
   if (verdict === 'contradicted' || listsEntries(contradictions)) {
-    const named = entriesOf(contradictions, ['claim', 'opposingQuote', 'line'])
-    if (named === null)
-      return undecoded(
-        `contradictions not a list of { claim, opposingQuote, line }: ${QUOTE_SOURCE_RULE}`,
+    if (isEmptyList(contradictions)) return { kind: 'contradicted', detail: '(no detail)' }
+    const listed: readonly unknown[] = Array.isArray(contradictions) ? contradictions : []
+    const named = listed.filter(isContradiction)
+    const texts = quotable()
+    const held = named.filter(e => unheldQuoteOf([e.opposingQuote], texts) === null)
+    if (held.length > 0) {
+      const lines = held.map(
+        e => `${e.claim.trim()} -> ${e.line.trim()}: ${e.opposingQuote.trim()}`,
       )
-    const unheld = unheldQuoteOf(
-      named.map(e => e.opposingQuote),
-      quotable(),
+      return { kind: 'contradicted', detail: lines.join('; ') }
+    }
+    const [unheld] = named
+    return undecoded(
+      unheld === undefined || named.length < listed.length
+        ? `contradictions not a list of { claim, opposingQuote, line }: ${QUOTE_SOURCE_RULE}`
+        : `opposingQuote ${JSON.stringify(unheld.opposingQuote)} is in no cited line and not in the PROBE: ${QUOTE_SOURCE_RULE}`,
     )
-    if (unheld !== null)
-      return undecoded(
-        `opposingQuote ${JSON.stringify(unheld)} is in no cited line and not in the PROBE: ${QUOTE_SOURCE_RULE}`,
-      )
-    const lines = named.map(e => `${e.claim.trim()} -> ${e.line.trim()}: ${e.opposingQuote.trim()}`)
-    return { kind: 'contradicted', detail: lines.join('; ') || '(no detail)' }
   }
   const [extra] = Object.keys(unexpected)
   if (extra !== undefined) return undecoded(`unexpected key ${extra}`)
   if (!isEmptyList(contradictions)) return undecoded('contradictions is not a list')
-  const open = entriesOf(unestablished, ['claim', 'evidence'])
-  if (open === null) return undecoded('unestablished not a list of { claim, evidence }')
+  const open: readonly unknown[] | null = Array.isArray(unestablished) ? unestablished : null
+  if (open === null || !open.every(isUnestablished))
+    return undecoded('unestablished not a list of { claim, evidence }')
   if (verdict === 'not_established' || (verdict === 'consistent' && open.length > 0)) {
     const lines = open.map(e => `${e.claim.trim()} -> ${e.evidence.trim()}`)
     return { kind: 'not_established', detail: lines.join('; ') || '(no detail)' }
