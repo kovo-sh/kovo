@@ -480,7 +480,8 @@ export function assessUnauthClaim(
  * public-by-design object never yields one). WRU-K1: an anonymous denial of the parent collection never credits — a
  * private listing says nothing about a public child (a published item under an owner-only collection).
  * R3-05: a tenant denial counts only after setup (not a pre-creation 404) while the object is unmutated; a non-victim
- * tenant 2xx read voids it.
+ * tenant 2xx read voids it. A `401` never counts: the server did not recognize that tenant's credential, so it says
+ * nothing about who may read the object.
  * QA 9f2b16c94 n10: every credit (setup denial, tenant denial) is on the probe's own origin and Host
  * authority (the setup denial also on the setup write's): another host's blanket 401 says nothing about this object.
  * Vetoes stay origin-blind (fail closed).
@@ -565,6 +566,7 @@ export function assessUnauthPrivateWitness(
       sameQueryReading(f.pathAndQuery, probeFact.pathAndQuery) &&
       sameBodyReading(f, probeFact) &&
       isDeniedOrNotFoundFact(f) &&
+      foldStatus(f.status).kind !== 'unauthenticated' &&
       (!residue ||
         (probePlane !== null && JSON.stringify(decodedPlane(v, f, victimId)) === probePlane))
     ) {
