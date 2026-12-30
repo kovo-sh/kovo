@@ -6,11 +6,18 @@
  * Defensive QA verification only: loopback-only benign sign-in lab.
  */
 import assert from 'node:assert/strict'
-import { test } from 'node:test'
+import { before, test } from 'node:test'
+import { chromium } from 'playwright-core'
 import { ADA, kovoProject, startApp } from '../helpers/firebase-sign-in-lab.ts'
 import { asProjectLab, startReviewLab } from '../helpers/firebase-sign-in-review-lab.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
+
+// A missing browser fails here, by name, and not as a sign-in that did not work.
+before(async () => {
+  const browser = await chromium.launch({ headless: true })
+  await browser.close()
+})
 
 const SESSION = 's:app-session/of+ada_0123456789abcdef'
 const LOGIN = `<!doctype html><form id="login"><input name="email" type="email">
