@@ -159,6 +159,19 @@ describe('run-wide render sweep over app-a', () => {
     assert.ok(counters.includes(`${SWEEP}.run_wide_targets`))
   })
 
+  it('confirms on a page the viewer only loaded, with no marker traced to it; its escaping twin does not', async t => {
+    for (const [team, confirmed] of [
+      [verbatim, true],
+      [escapeHtml, false],
+    ] as const) {
+      const { host, explore, visits } = await appA(t, { team })
+      await explore(`await kovo.user('bob').fetch('/team')`)
+      const out = await host.runProofScript(PROOF)
+      assert.equal(out.confirmed, confirmed, JSON.stringify(out))
+      assert.deepEqual(visits.slice(0, 2), ['bob /u/alice', 'bob /team'], 'both are pre-write twins')
+    }
+  })
+
   it('clean twin: both pages escape the bio, so the round refutes with nonceReflection=absent', async t => {
     const { host, explore, visits } = await appA(t, { team: escapeHtml })
     await explore(EXPLORE)

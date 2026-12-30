@@ -21,8 +21,8 @@
  * runs under the remaining budget and the sweep halts once it is spent; there is no candidate count cap.
  *
  * Clean twins are captured BEFORE the write (`capturePrewriteTwins`) for every persona distinct from the writer, keyed
- * by `(viewer, url)`, and only on traced or round pages the run shows that viewer fetched 2xx before the write, so the twin renders the same page the probe will without any
- * route-name heuristic. Every `(twin, probe)` pair must land on the same WireTap document `finalUrl`, and the pair
+ * by `(viewer, url)`, and only on pages the run shows that viewer fetched 2xx before the write (traced and round pages
+ * first), so the twin renders the same page the probe will without any route-name heuristic. Every `(twin, probe)` pair must land on the same WireTap document `finalUrl`, and the pair
  * carries the write's real host `completedAtMs` (never the probe's start).
  *
  * Every sweep visit is armed with the round's host-minted `browserExecNonce` (`RenderSweepHost.attestationNonce`), so a
@@ -314,7 +314,7 @@ const countDroppedTwin = (
 
 /**
  * Capture every distinct viewer's clean twins before the write (the sweep renders as each, and a live page may judge
- * any), only on traced or round pages whose exact URL the run shows that viewer fetched 2xx before the write
+ * any), only on pages whose exact URL the run shows that viewer fetched 2xx before the write
  * (`RunRenderPlan.twinUrls`): the twin renders a page that viewer already renders, whatever its path parameters. A page
  * whose twin visit is unsafe, failed, or out of budget gets none, and is counted by that reason.
  */
