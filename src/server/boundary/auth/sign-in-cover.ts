@@ -30,11 +30,17 @@ export type ClickPath =
   | { readonly kind: 'opened'; readonly closed: string }
   | { readonly kind: 'covered'; readonly cover: ClickCover }
 
+/** What takes a click meant for a control: its markup and title, and whether it is a part of the control's own form. */
+interface Over {
+  readonly element: string
+  readonly inOwnForm: boolean
+}
+
 /**
  * Runs in the page: what takes a click at the middle of the first element. Null when that is the element's own, or when
  * nothing lies over it and it takes no click by itself (disabled or inert).
  */
-function elementOver(elements: Element[], isShown: (element: Element) => boolean): string | null {
+function elementOver(elements: Element[], isShown: (element: Element) => boolean): Over | null {
   const [target] = elements
   if (target === undefined) return null
   target.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' })
@@ -80,7 +86,10 @@ function elementOver(elements: Element[], isShown: (element: Element) => boolean
   const title = over.getAttribute('aria-label') ?? heading?.textContent ?? ''
   const said = title.replace(/\s+/g, ' ').trim()
   const markup = `<${over.tagName.toLowerCase()}${attributes.join('')}>`
-  return said === '' ? markup : `${markup} ("${said}")`
+  return {
+    element: said === '' ? markup : `${markup} ("${said}")`,
+    inOwnForm: (target as HTMLInputElement).form?.contains(over) ?? false,
+  }
 }
 
 /** Runs in the page: whether Escape could close what holds the field. */
@@ -90,8 +99,16 @@ function insideDialog(elements: Element[]): boolean {
 }
 
 /** What takes the click on `control` right now, or null. */
-export const coverOf = (control: AuthBrowserLocator): Promise<string | null> =>
-  control.evaluateAll(seeing(elementOver))
+export const coverOf = async (control: AuthBrowserLocator): Promise<string | null> =>
+  (await control.evaluateAll(seeing(elementOver)))?.element ?? null
+
+/** Whether nobody can reach the form of `field` now: it is inert, or lies under something else, such as an open dialog. */
+export async function liesUnder(field: AuthBrowserLocator): Promise<boolean> {
+  if (await field.evaluateAll(fields => fields.some(one => one.closest('[inert]') !== null)))
+    return true
+  const over = await field.evaluateAll(seeing(elementOver))
+  return over !== null && !over.inOwnForm
+}
 
 /** Make sure a click on `control` can reach it: Escape is pressed once when something lies over it and `form` allows it. */
 export async function clearPath(

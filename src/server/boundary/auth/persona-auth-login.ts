@@ -89,7 +89,7 @@ import {
 import { reachSignInProvider } from './provider-control.ts'
 import { reachSignInForm } from './sign-in-form-control.ts'
 import { SignInNetwork } from './sign-in-network-change.ts'
-import { mailFormOn, mailNotRequested, SignInForms } from './sign-in-mail-form.ts'
+import { mailFormOn, mailNotRequested, SignInForms, type Typing } from './sign-in-mail-form.ts'
 import { openMailedLink } from './sign-in-mailed-link.ts'
 import { actOn, fillField, pressControl } from './sign-in-cover.ts'
 import { answerToPress, prepareSubmit, type SubmitCovering } from './sign-in-submit.ts'
@@ -209,8 +209,8 @@ export async function browserLoginStrategy(
   // Kovo opened the form with a press: Escape would close it again.
   let formPressedOpen = false
   let codeTyped = false
-  // Whether the form Kovo last typed the password into showed the address too, and whether the page then asks without one.
-  let typedBesideAddress = false
+  // The form Kovo last typed the password into, and whether the page then asks for the password without an address.
+  const typing: Typing = { into: null }
   let asksWithoutAddress = false
   const byHand = signInByHand(hasLabFirebase(labSignIn.vendorRoutes))
   const typeInto = async (
@@ -465,7 +465,7 @@ export async function browserLoginStrategy(
       if (asked === null || !(await isRenderedInput(asked.password))) return null
       const { password: passwordInput, identifier, within } = asked
       heldBefore ??= await heldNow()
-      typedBesideAddress = identifier !== null
+      typing.into = asked
       step = 'password'
       const typeAgain = async (): Promise<void> => {
         if (identifier !== null && (await isEmptied(identifier))) await fill(identifier, email)
@@ -781,7 +781,7 @@ export async function browserLoginStrategy(
       ...{ error, step, blocks, typed, responderOf, isLabFirebase, secretsIn, codeTyped },
       cover: covering.cover,
       ...{ typedSecrets: typedSecrets(), account: email },
-      asksPasswordAlone: typedBesideAddress && asksWithoutAddress,
+      ...{ typedInto: typing.into, asksWithoutAddress },
       ...{ mailed: mailed !== null, networkChanged: network.dropped() },
       droppedBeforeSecret: network.droppedBeforeSecret(),
       ...{ page: browser.page, policy: browser.policy, observer: browser.observer },

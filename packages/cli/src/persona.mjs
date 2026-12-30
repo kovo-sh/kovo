@@ -24,6 +24,7 @@ import { coverageFixes, personaCoverage, personaOrigins, personaViews } from './
 import {
   checkInTurn, checkSignIn, explainNoOrganization, knownRepeat, lostAccountsAdvice, markDuplicates, silentClerkAdvice,
 } from './persona-sign-in-check.mjs'
+import { nameOtherForms } from './persona-sign-in-forms.mjs'
 import { personaTestReport } from './persona-test-output.mjs'
 import { verifyTarget } from './persona-verify-request.mjs'
 import { resolveHome, rpcCall } from './rpc.mjs'
@@ -292,9 +293,10 @@ export function cmdPersonaTest(ctx, flags, positionals, io = PROCESS_IO) {
     const lab = checked.some(({ verdict }) => verdict.status === 'error') ? await personaLab(ctx, home, project) : null
     const clerk = lab === null ? { kind: /** @type {const} */ ('none') } : personaClerk(home, lab.name, lab.repo)
     const silent = await silentClerkAdvice(io.fetch, clerk, checked, project.projectId, ctx)
+    const advised = nameOtherForms(checked, now, project.projectId, ctx)
     const explained = lab === null || silent !== null
-      ? checked
-      : await explainNoOrganization(io.fetch, clerk, checked, now, { projectId: project.projectId, repo: lab.repo }, ctx)
+      ? advised
+      : await explainNoOrganization(io.fetch, clerk, advised, now, { projectId: project.projectId, repo: lab.repo }, ctx)
     const done = markDuplicates(before, after, explained, project.projectId)
     const report = personaTestReport(done, project.projectId, agentEmit === null ? 'terminal' : 'envelope', ctx)
     const record = lab === null ? null : readLabRecord(home, lab.name)

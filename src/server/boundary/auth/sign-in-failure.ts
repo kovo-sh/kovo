@@ -32,7 +32,7 @@ import {
 } from './sign-in-blocked-requests.ts'
 import { acceptedSecret } from './sign-in-accepted.ts'
 import { NoSessionError } from './sign-in-proof.ts'
-import { MailNotRequestedError } from './sign-in-mail-form.ts'
+import { MailNotRequestedError, type Typing } from './sign-in-mail-form.ts'
 import { signInCause, type SignInFacts, type SignInStop } from './sign-in-cause.ts'
 import { OTP_INPUT, SSO_HANDOFF_LINK, type LoginFieldSelector } from './sign-in-fields.ts'
 import {
@@ -52,6 +52,8 @@ import {
 } from './sign-in-observation.ts'
 import { signInRateLimit } from './sign-in-rate-limit.ts'
 import type {
+  FormChoice,
+  SeenForm,
   SignInCause,
   SignInObservation,
   SignInResponder,
@@ -78,8 +80,9 @@ interface FailedSignIn {
   readonly account: string
   /** What lay over the form when it was submitted, already without hidden values, or null. */
   readonly cover: ClickCover | null
-  /** Kovo typed the password beside the address, and the page then asked for the password without one. */
-  readonly asksPasswordAlone: boolean
+  readonly typedInto: Typing['into']
+  /** After Kovo typed the password, the page asked for it without an address. */
+  readonly asksWithoutAddress: boolean
   /** Kovo had a one-time code and typed it. */
   readonly codeTyped: boolean
   /** The account's mail came. */
@@ -369,6 +372,30 @@ const refusedForm = (cause: SignInCause, { stop, secret }: SignInFacts): boolean
   stop.code === 'INVALID_CREDENTIALS' &&
   secret.kind === 'secret_answered'
 
+/** The forms without anything hidden: a name that holds some of it is no name to give. */
+function shownForms({ typedInto, others }: FormChoice, hide: (text: string) => string): FormChoice {
+  const nameOf = (field: string | null) => (field === null || hide(field) === field ? field : '')
+  const shown = ({ emailField, passwordField, button }: SeenForm): SeenForm => ({
+    ...{ emailField: nameOf(emailField), passwordField: nameOf(passwordField) },
+    button: button === null ? null : hide(button),
+  })
+  return { typedInto: shown(typedInto), others: others.map(shown) }
+}
+
+/** A form as a person finds it in the page. */
+function formWords({ emailField, passwordField, button }: SeenForm): string {
+  const field = (kind: string, name: string | null): string[] =>
+    name === null ? [] : [`${kind} field ${name === '' ? 'without a name' : JSON.stringify(name)}`]
+  const fields = [...field('address', emailField), ...field('password', passwordField)]
+  const pressed = button === null ? 'no single button' : `the button ${JSON.stringify(button)}`
+  return `${fields.join(', ')} and ${pressed}`
+}
+
+/** A refused password says little of the account when it may have gone into the wrong form. */
+const choiceMessage = ({ typedInto, others }: FormChoice): string =>
+  ` The page showed ${others.length + 1} forms that could be the sign-in. Kovo typed the password into this one: ` +
+  `${formWords(typedInto)}. Kovo left out: ${others.map(formWords).join('; ')}.`
+
 /** The name of the field a value was typed into, without the record it is in (`user[password]`, `/user/password`). */
 const fieldName = ([slot]: ReturnType<typeof requestBodySlots>[number]): string =>
   slot.kind === 'form_field'
@@ -427,7 +454,9 @@ async function refusedSecret(
 export async function describeSignInFailure(failed: FailedSignIn): Promise<PersonaAuthError> {
   const { page, step, policy, observer, blocks, typed, responderOf, providerSearch } = failed
   const { emailField, passwordField, validatedLoginUrl, cover, codeTyped, mailed } = failed
-  const { networkChanged } = failed
+  const { networkChanged, typedInto } = failed
+  const typedBesideAddress = (typedInto?.identifier ?? null) !== null
+  const choice = typedInto?.choice ?? null
   const opening = blocks.opening()
   // The router stops a host without an address before the proxy sees it: then no answer of any kind opened the page.
   const navigation =
@@ -440,7 +469,7 @@ export async function describeSignInFailure(failed: FailedSignIn): Promise<Perso
   const settled = await observer.settleCustody()
   const { exchanges, sinceTyped } = settled
   const secrets = failed.secretsIn(exchanges)
-  const { everywhere } = hiddenValues(secrets, typed)
+  const { everywhere, asWords } = hiddenValues(secrets, typed)
   const seen = await observeSignInPage(
     ...([page, step] as const),
     {
@@ -491,7 +520,8 @@ export async function describeSignInFailure(failed: FailedSignIn): Promise<Perso
       responderOf,
     }),
     passwordAskedAlone:
-      failed.asksPasswordAlone &&
+      typedBesideAddress &&
+      failed.asksWithoutAddress &&
       (await secretWentWithAccount(exchanges, failed.typedSecrets, failed.account)),
     ...{ accepted, otherWayIn: null },
   }
@@ -512,11 +542,15 @@ export async function describeSignInFailure(failed: FailedSignIn): Promise<Perso
   }
   const first = signInCause(known)
   // It leaves the page, so it runs once everything else of it is known.
-  const facts = refusedForm(first, known)
-    ? { ...known, otherWayIn: await otherWayIn(providerSearch) }
-    : known
+  const refused = refusedForm(first, known)
+  const facts = refused ? { ...known, otherWayIn: await otherWayIn(providerSearch) } : known
   const cause = signInCause(facts)
-  const { code, message } = describeCause(cause, facts, beside)
+  const forms =
+    refused && choice !== null
+      ? shownForms(choice, text => hideValues(text, everywhere, asWords))
+      : null
+  const { code, message: said } = describeCause(cause, facts, beside)
+  const message = forms === null ? said : said + choiceMessage(forms)
   const { pageLoad, httpStatus } = pageLoadOf(opening)
   const toToken = accepted?.answer ?? null
   const isTold =
@@ -528,7 +562,7 @@ export async function describeSignInFailure(failed: FailedSignIn): Promise<Perso
     ...{ inputs: seen.inputs },
     errorResponses: isTold ? facts.errorResponses : [...facts.errorResponses, toToken],
     blockedRequests: neededByPage(facts.blockedRequests, seen),
-    ...{ providerControl: facts.otherWayIn, notRunning, cause },
+    ...{ providerControl: facts.otherWayIn, notRunning, forms, cause },
   }
   if (cause.kind === 'rate_limited')
     return new PersonaRateLimitedError(message, cause.retryAfterSec, observation)
