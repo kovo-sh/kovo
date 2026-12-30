@@ -131,7 +131,7 @@ function manualNav(url: string, status: number | null): BrowserAttestationRecord
   return {
     ...NOT_ATTESTED,
     navigationId: `s:nav:${url}`,
-    navigatedUrls: [url, url],
+    committedUrls: [url], finalPageUrl: url,
     entry: 'visit',
     stepsCarryNonce: false,
     persona: 'bob',

@@ -385,7 +385,7 @@ describe('browser_exec xss_no_sink_witness diagnostics', () => {
       // A reflected round: only the probe navigation carries the minted nonce (sealed loads: test fill).
       const page = `${APP}/page${roleTag === 'probe' ? `?q=${mint.nonce}` : ''}`
       custody.recordNavigation({
-        navigatedUrls: [page],
+        committedUrls: [page], finalPageUrl: null,
         documentLoad: sealedLoad(page, `doc-${roleTag}`),
         entry: 'visit',
         renderedMarkupCarriesNonce: false,

@@ -31,6 +31,8 @@ export function testBrowserCustody(remainingRoundMs: number | null = null): Prov
     navigations,
     resolveUrl: href => href,
     resolveText: text => text,
+    resolveMatcher: text => ({ hostMatcher: text }),
+    releaseReplay: () => undefined,
     exchangeCount: () => 0,
     remainingRoundMs: () => remainingRoundMs,
     openWriteSeal: openTestWriteSeal,

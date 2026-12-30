@@ -9,6 +9,7 @@
  *     through the host binding from a runtime origin the host read itself.
  *   - {@link ProveBrowserCustody} is the round's side: it swaps mint handles for plaintext and opens the write seal.
  */
+import type { HostMatcherText, NonceRecipient } from './prove-handle-subst.ts'
 import type { ProveSandboxMisuseCode } from '../leads/reject-lattice.ts'
 import type {
   RuntimeBrowserDocumentLoad,
@@ -40,10 +41,14 @@ export type ProveBrowserNavigation = Omit<BrowserAttestationRecord, 'navigationI
  * `HostBrowserTrace` into the host's evidence binding (`roundBrowserCustody`, `projectBrowserTrace`).
  */
 export interface ProveBrowserCustody {
-  /** Swap round mint handles in an already origin-checked absolute url (path, query and fragment). */
-  readonly resolveUrl: (href: string) => string
-  /** Swap round mint handles in a plain value (`attestationNonce`, fill / selectOption values). */
-  readonly resolveText: (text: string) => string
+  /** Swap round mint handles in an already origin-checked absolute url (path, query and fragment) `recipient` opens. */
+  readonly resolveUrl: (href: string, recipient: NonceRecipient) => string
+  /** Swap round mint handles in a value `recipient` receives (fill / selectOption values, a served route). */
+  readonly resolveText: (text: string, recipient: NonceRecipient) => string
+  /** Swap round mint handles in text a page is only searched with: no page receives it, so nothing is released. */
+  readonly resolveMatcher: (text: string) => HostMatcherText
+  /** A captured page request, already in plaintext, is about to be sent again as `recipient`. */
+  readonly releaseReplay: (planes: readonly string[], recipient: NonceRecipient) => void
   /** Recorded round exchanges so far: only these completed before a navigation that starts now. */
   readonly exchangeCount: () => number
   /** Milliseconds left on the round's one deadline (`ProveRoundClock`); `null` before the round clock arms. */

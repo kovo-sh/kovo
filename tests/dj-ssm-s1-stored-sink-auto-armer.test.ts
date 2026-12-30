@@ -320,7 +320,7 @@ async function manualSelfProbe(state: RoundState, persona: string, nonce: string
   if (visit.kind !== 'loaded') return
   recordBrowserAttestation(state, {
     ...visit.attestation,
-    ...{ navigatedUrls: [url, visit.finalUrl], entry: 'visit', stepsCarryNonce: false, persona },
+    ...{ committedUrls: [url], finalPageUrl: visit.finalUrl, entry: 'visit', stepsCarryNonce: false, persona },
     ...{
       roleTag: 'probe',
       attestationNonce: nonce,

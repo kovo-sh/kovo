@@ -173,7 +173,7 @@ test('kovo.http call and handle resolution keep prototype-named headers', () => 
   assert.deepEqual(ownProtoFields(call.req.headers), EXPECTED)
   const clean = normalizeProveHttpCall('member', { url: '/x', headers: { 'x-a': '1' } })
   assert.deepEqual(Object.entries(clean.req.headers ?? {}), [['x-a', '1']])
-  const wire = resolveProveWire('http://127.0.0.1:1', new Map(), {
+  const wire = resolveProveWire('http://127.0.0.1:1', new Map(), { kind: 'anonymous' }, {
     method: 'GET',
     url: '/x',
     headers: asRawCallerHeaders(protoHeaders()),

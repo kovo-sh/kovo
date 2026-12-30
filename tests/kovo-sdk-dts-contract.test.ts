@@ -107,7 +107,11 @@ async function openLoopbackCrossSite() {
     targetOrigin,
     allowedOrigins: [],
     hasPersona: () => false,
-    custody: { resolveUrl: (u: string) => u, resolveText: (t: string) => t },
+    custody: {
+      resolveUrl: (u: string) => u,
+      resolveText: (t: string) => t,
+      resolveMatcher: (t: string) => ({ hostMatcher: t }),
+    },
     mask: (t: string) => t,
     secrets: {
       placeholders: new Map(),

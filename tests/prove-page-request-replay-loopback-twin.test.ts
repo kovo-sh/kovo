@@ -115,7 +115,7 @@ async function capturedRequest(
   return view
 }
 
-const CTX = { roundId: 'round-a', allowedOrigins: [APP] }
+const CTX = { roundId: 'round-a', allowedOrigins: [APP], release: () => undefined }
 const failsClosed = (pattern: RegExp) => (err: unknown) =>
   err instanceof ProveSandboxApiMisuseError &&
   err.reasonCode === 'sandbox_api_misuse' &&
@@ -406,7 +406,7 @@ async function wireUsers(t: TestContext, roundId: string) {
       res.writeHead(200, { 'content-type': 'application/json' }).end('{}')
     })
   })
-  const ctx = { roundId, allowedOrigins: [app.origin] }
+  const ctx = { roundId, allowedOrigins: [app.origin], release: () => undefined }
   const users = kovoUsersApi({
     personas: PERSONA_VIEWS,
     http: async (_persona, raw) => {
@@ -425,7 +425,7 @@ async function wireUsers(t: TestContext, roundId: string) {
       newPage: async () => assert.fail('unused'),
       pages: () => [],
       waitForPage: async () => assert.fail('unused'),
-      replayRequest: (input, init) => resolvePageRequestReplay(input, init, ctx),
+      replayRequest: (_persona, input, init) => resolvePageRequestReplay(input, init, ctx),
     },
     loginAs: async () => assert.fail('unused'),
     freshSession: async () => assert.fail('unused'),

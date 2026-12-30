@@ -12,9 +12,15 @@ import { queryRecordOf } from './prove-exchange-views.ts'
 import {
   dispatchPersonaOf,
   exchangeCredentialFingerprintOf,
+  nonceRecipientOf,
   personaInfoOf,
   type ProveHostCore,
 } from './prove-host-core.ts'
+import {
+  recordNonceRelease,
+  settleNonceReleases,
+  type NonceRelease,
+} from './prove-handle-subst.ts'
 import { nextHostTick } from './prove-host-order.ts'
 import { NO_REALM_HANDLES, snapshotRealmInput } from './prove-realm-snapshot.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
@@ -82,6 +88,7 @@ export async function runProveWebsocket(
 ): Promise<CodingProveWsOutcome> {
   core.onCounter?.('coding_prove.ws.calls')
   const usedHandles = new Set<string>()
+  const planes: string[] = []
   // Every outbound piece (URL, headers, frames) resolves here: its handles are the conversation's custody set.
   const takeCustody = (t: string): void => {
     if (roundSecretCustodyOf(state).some(c => holdsSecretPlaceholder(c, t)))
@@ -90,14 +97,19 @@ export async function runProveWebsocket(
       )
     for (const handle of extractHandles(t, state.mints)) usedHandles.add(handle)
   }
+  // The substituted text is kept too: a nonce an app echoed back encoded rides it with no handle to name it.
+  const outbound = <T extends string>(resolved: T): T => {
+    planes.push(resolved)
+    return resolved
+  }
   const resolver: WsHandleResolver = {
     text: t => {
       takeCustody(t)
-      return replaceHandlesRaw(t, state.mints)
+      return outbound(replaceHandlesRaw(t, state.mints))
     },
     jsonText: t => {
       takeCustody(t)
-      return replaceHandlesJson(t, state.mints)
+      return outbound(replaceHandlesJson(t, state.mints))
     },
   }
   // Host queue, outside the realm watchdog: only a script-free host snapshot of the arguments is ever normalized.
@@ -124,10 +136,13 @@ export async function runProveWebsocket(
     wsPersonaOf(core, state, persona, 'canonical_only')
   let res: Awaited<ReturnType<CodingProveWsSend>>
   let sentOrder = 0
+  let releases: readonly NonceRelease[] = []
   const exchangeId = nextWsExchangeId(core, state)
   try {
     const quiesce = await wsQuiesceOf(core, state, req.origin, dial)
     sentOrder = nextHostTick(state)
+    const recipient = nonceRecipientOf(core, persona)
+    releases = recordNonceRelease(state, planes, recipient, 'ws', core.onCounter)
     res = await wsSend(
       req.persona ?? null,
       req,
@@ -146,7 +161,7 @@ export async function runProveWebsocket(
     state,
     persona,
     input,
-    { exchangeId, req, res, sentOrder, dial },
+    { exchangeId, req, res, sentOrder, dial, releases },
     usedHandles,
   )
   state.wsLedger.inputs.set(recorded.exchangeId, { input: { ...input, persona }, dial })
@@ -210,6 +225,8 @@ interface SettledWsConversation {
   /** BH83: host order stamp taken when the conversation was handed to the transport. */
   readonly sentOrder: number
   readonly dial: HopDial
+  /** The sink nonces the conversation released, recorded before it was handed to the transport. */
+  readonly releases: readonly NonceRelease[]
 }
 
 type WsAcceptance = Exclude<WriteAcceptance, { readonly kind: 'http' }>
@@ -253,7 +270,7 @@ function recordWebsocketExchange(
   state: RoundState,
   persona: string,
   input: CodingProveWsInput,
-  { exchangeId, req, res, sentOrder, dial }: SettledWsConversation,
+  { exchangeId, req, res, sentOrder, dial, releases }: SettledWsConversation,
   usedHandles: ReadonlySet<string>,
 ): RecordedRoundExchange {
   refuseUnattestedConversation(core, persona, res)
@@ -263,6 +280,7 @@ function recordWebsocketExchange(
   const pInfo = personaInfoOf(core, persona)
   const url = new URL(req.pathAndQuery, req.origin)
   const status = res.upgradeStatus ?? 0
+  const acceptance = wsAcceptanceOf(res)
   // The upgrade response is target-authored: its `x-kovo-exchange-id` is never a host fact-log id (SL4-04), so the
   // id is always host-minted and the header is dropped from the recorded view.
   const rawHeaders = Object.entries(input.headers ?? {}).map(([k, v]) => [k, String(v)] as const)
@@ -271,7 +289,7 @@ function recordWebsocketExchange(
     exchangeId,
     persona,
     usedHandles,
-    acceptance: wsAcceptanceOf(res),
+    acceptance,
     roleTag: input.role ? input.role : null,
     sentOrder,
     doneOrder,
@@ -306,6 +324,8 @@ function recordWebsocketExchange(
     }),
   })
   recordForkScope(state, recorded.exchangeId, { dial }, UNREAD_FORK_SESSION)
+  // A refused or broken conversation may still have delivered a frame: its release stays unsettled.
+  if (acceptance.kind === 'ws_conversation') settleNonceReleases(releases, recorded.exchangeId)
   return recorded
 }
 
@@ -378,9 +398,16 @@ export async function sendWsAnonReplay(
   // A JSON frame carries a secret in its JSON spelling, so it is blanked in that spelling.
   const spelled = jsonSpelledRoundOf(state)
   const spelledKeep = plan.keepSecrets.map(jsonStringSpelling)
+  // What the frames still say once blanked: a kept secret, or a nonce in an encoding blanking does not read.
+  const blanked: string[] = []
+  const outbound = <T extends string>(text: T): T => {
+    blanked.push(text)
+    return text
+  }
   const blank: WsHandleResolver = {
-    text: t => blankSecretsExcept(resolver.text(t), state, plan.keepSecrets) ?? '',
-    jsonText: t => blankSecretsExcept(resolver.jsonText(t), spelled, spelledKeep) as JsonText,
+    text: t => outbound(blankSecretsExcept(resolver.text(t), state, plan.keepSecrets) ?? ''),
+    jsonText: t =>
+      outbound(blankSecretsExcept(resolver.jsonText(t), spelled, spelledKeep) as JsonText),
   }
   core.onCounter?.('coding_prove.anon_control.ws_upgrade')
   try {
@@ -397,6 +424,13 @@ export async function sendWsAnonReplay(
     const dial = await wsHopDialOf(core, state, origin, { kind: 'inherit', dial: planned.dial })
     const quiesce = await wsQuiesceOf(core, state, origin, dial)
     const sentOrder = nextHostTick(state)
+    const releases = recordNonceRelease(
+      state,
+      [`${origin}${pathAndQuery}`, ...Object.values(framing ?? {}), ...blanked],
+      nonceRecipientOf(core, ANONYMOUS_PERSONA),
+      'ws',
+      core.onCounter,
+    )
     const res = await wsSend(
       null,
       req,
@@ -411,7 +445,7 @@ export async function sendWsAnonReplay(
       state,
       ANONYMOUS_PERSONA,
       input,
-      { exchangeId, req, res, sentOrder, dial },
+      { exchangeId, req, res, sentOrder, dial, releases },
       new Set(),
     )
     return { kind: 'recorded', exchange }

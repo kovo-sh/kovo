@@ -1885,7 +1885,7 @@ test('Check 21: the browser_exec recipe names the executing attestation call; a 
   for (const [roleTag, q] of [['probe', mint.nonce], ['control', 'plain']] as const) {
     const startedAtMs = Date.now()
     recordBrowserAttestation(state, {
-      navigatedUrls: [`${origin}/search?q=${q}`], documentLoad: sealedLoad(`${origin}/search?q=${q}`, `doc-${roleTag}`),
+      committedUrls: [`${origin}/search?q=${q}`], finalPageUrl: null, documentLoad: sealedLoad(`${origin}/search?q=${q}`, `doc-${roleTag}`),
       renderedMarkupTruncated: false,
       entry: 'visit', renderedMarkupCarriesNonce: false, stepsCarryNonce: false, persona: 'b',
       roleTag, attestationNonce: mint.nonce, callback: null, callbackCount: 0, rejectedAttempts: 0, startedAtMs,

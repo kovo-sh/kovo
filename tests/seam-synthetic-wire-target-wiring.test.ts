@@ -188,7 +188,7 @@ describe('a proof script', () => {
       ['/graphql?v=1#gql:query:viewer?tab=2', '/graphql?v=1&tab=2'],
     ] as const) {
       hits.splice(0)
-      const wire = resolveProveWire(origin, new Map(), {
+      const wire = resolveProveWire(origin, new Map(), { kind: 'anonymous' }, {
         method: 'POST',
         url,
         headers: asRawCallerHeaders(JSON_TYPE),
@@ -246,7 +246,7 @@ describe('a proof script', () => {
 
   it('records two actions of one page as two operations, so neither passes for the control of the other', () => {
     const recordedOp = (id: string, headers: Record<string, string> = {}): string => {
-      const wire = resolveProveWire('http://app.test', new Map(), {
+      const wire = resolveProveWire('http://app.test', new Map(), { kind: 'anonymous' }, {
         method: 'POST',
         url: `/settings#next-action:${id}`,
         headers: asRawCallerHeaders(headers),

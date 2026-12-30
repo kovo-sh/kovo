@@ -76,7 +76,7 @@ function visit(
   const startedAtMs = Date.now()
   const endedAtMs = startedAtMs + 5
   recordBrowserAttestation(state, {
-    navigatedUrls: [url],
+    committedUrls: [url], finalPageUrl: null,
     entry: 'visit',
     renderedMarkupCarriesNonce: attested,
     renderedMarkupTruncated: false,
