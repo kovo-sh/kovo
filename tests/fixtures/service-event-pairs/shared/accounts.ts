@@ -125,8 +125,6 @@ export function openAccounts<Name extends string>({ db, env }: Context, first: F
     },
     endSession: (request: Request) =>
       db.prepare('DELETE FROM sessions WHERE token = ?').run(cookie(request, 'session')),
-    endAllSessions: (user: User) =>
-      db.prepare('DELETE FROM sessions WHERE user_id = ?').run(user.id),
   }
 }
 

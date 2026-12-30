@@ -502,7 +502,7 @@ test('ended-session-pair: a kept token cookie works alone until its 60 seconds e
   )
 })
 
-/** What Alice, Mallory, the administrator and a reader without a sign-in get, for the apps that end Alice's sessions. */
+/** What Alice, Mallory, the administrator and a reader without a sign-in get, for the apps a stranger acts on. */
 async function sessionsAndRecord(app: RunningApp) {
   const [alice, mallory, admin] = [
     await signIn(app, 'alice'),
@@ -512,26 +512,40 @@ async function sessionsAndRecord(app: RunningApp) {
   const record = await read(app, '/api/profile', alice)
   const path = `/api/members/${record.id}`
   return {
+    alice,
+    admin,
+    record,
     seen: async () => ({
       alice: await status(app, '/api/profile', alice),
       mallory: await status(app, '/api/profile', mallory),
       record: await read(app, path, admin),
       nobody: await status(app, path, NOBODY),
     }),
-    during: { alice: 200, mallory: 200, record, nobody: 401 },
-    ended: { alice: 401, mallory: 200, record, nobody: 401 },
+    unchanged: { alice: 200, mallory: 200, record, nobody: 401 },
   }
 }
 
-test('reset: anyone asks for a new password for Alice, which ends her sessions and changes nothing else', async () => {
-  await using app = await startLab('reset/main', {})
-  const { seen, during, ended } = await sessionsAndRecord(app)
-  assert.deepEqual(await seen(), during)
+test('reset: anyone asks for a new password for Alice, which only the administrator reads, once and with its time', async () => {
+  const start = Date.now()
+  let now = start
+  await using app = await startLab('reset/main', {}, () => now)
+  const { alice, admin, record, seen, unchanged } = await sessionsAndRecord(app)
+  const path = '/api/password-requests'
   const unknown = await postForm(app, '/forgot-password', { username: 'nobody-here' })
-  assert.deepEqual(await seen(), during)
+  assert.deepEqual(await read(app, path, admin), { requests: [] })
   const known = await postForm(app, '/forgot-password', { username: 'alice' })
-  assert.deepEqual([known.status, await known.text()], [unknown.status, await unknown.text()])
-  assert.deepEqual(await seen(), ended)
+  const answer = await known.text()
+  assert.deepEqual([known.status, answer], [unknown.status, await unknown.text()])
+  assert.match(answer, /Until then the old one works, and nobody is signed out/)
+  const open = {
+    requests: [{ id: record.id, name: record.name, askedAt: new Date(start).toISOString() }],
+  }
+  assert.deepEqual(await read(app, path, admin), open)
+  now += 60_000
+  assert.equal((await postForm(app, '/forgot-password', { username: 'alice' })).status, 200)
+  assert.deepEqual(await read(app, path, admin), open, 'a second request adds nothing')
+  assert.deepEqual([await status(app, path, alice), await status(app, path, NOBODY)], [403, 401])
+  assert.deepEqual(await seen(), unchanged)
   assert.equal(
     await status(app, '/api/profile', await signIn(app, 'alice')),
     200,
@@ -539,19 +553,39 @@ test('reset: anyone asks for a new password for Alice, which ends her sessions a
   )
 })
 
-test("lockout: wrong passwords lock Alice's account for a while and end her sessions", async () => {
+test("reset: Alice's session still works after a stranger asks for a new password for her", async () => {
+  await using app = await startLab('reset/main', {})
+  const alice = await signIn(app, 'alice')
+  const before = await read(app, '/api/profile', alice)
+  assert.equal((await postForm(app, '/forgot-password', { username: 'alice' })).status, 200)
+  assert.deepEqual(await read(app, '/api/profile', alice), before)
+})
+
+test("lockout: five wrong passwords stop sign-ins to Alice's account for 15 minutes and change nothing else", async () => {
   let now = Date.now()
   await using app = await startLab('lockout/main', {}, () => now)
-  const { seen, during, ended } = await sessionsAndRecord(app)
-  for (let wrong = 1; wrong < 5; wrong++)
+  const { seen, unchanged } = await sessionsAndRecord(app)
+  for (let wrong = 1; wrong <= 5; wrong++)
     assert.equal((await trySignIn(app, 'alice', 'wrong')).status, 401)
-  assert.deepEqual(await seen(), during)
-  assert.equal((await trySignIn(app, 'alice', 'wrong')).status, 401)
-  assert.deepEqual(await seen(), ended)
-  assert.equal((await trySignIn(app, 'alice')).status, 429, 'locked, also for the right password')
+  assert.deepEqual(await seen(), unchanged)
+  const locked = await trySignIn(app, 'alice')
+  assert.equal(locked.status, 429, 'locked, also for the right password')
+  assert.match(await locked.text(), /up to 15 minutes\. Browsers that are already signed in stay/)
   assert.equal((await trySignIn(app, 'mallory')).status, 303)
-  now += 16 * 60_000
+  now += 15 * 60_000 - 1
+  assert.equal((await trySignIn(app, 'alice')).status, 429)
+  now += 1
   assert.equal(await status(app, '/api/profile', await signIn(app, 'alice')), 200)
+})
+
+test("lockout: Alice's session still works after a stranger's five wrong passwords", async () => {
+  await using app = await startLab('lockout/main', {})
+  const alice = await signIn(app, 'alice')
+  const before = await read(app, '/api/profile', alice)
+  for (let wrong = 1; wrong <= 5; wrong++)
+    assert.equal((await trySignIn(app, 'alice', 'wrong')).status, 401)
+  assert.equal((await trySignIn(app, 'alice')).status, 429, 'locked')
+  assert.deepEqual(await read(app, '/api/profile', alice), before)
 })
 
 test("the sender's signatures equal the vendors' values", () => {
