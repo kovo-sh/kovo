@@ -213,8 +213,19 @@ describe('a frontier the probe itself moved is no state pollution', () => {
     assert.equal(s.failedStage, FRONTIER_CODE)
     assert.equal(s.verdict.confirmed, false, 'Tier 1 still refuses it')
     assert.equal(pollutionOf(s), null)
-    // The DB bracket alone is no Tier 2 effect: without a readback or a sensor the lead stays source-only.
-    assert.equal(thinWireEffectOf(s, WIRE_ONLY).kind, 'source_only')
+    // The owner's row changed across the probe, and the host's own reads say so: no readback is needed.
+    const settled = thinWireEffectOf(s, WIRE_ONLY)
+    assert.ok(settled.kind === 'live_effect', JSON.stringify(settled))
+    assert.deepEqual(
+      [settled.bearing, settled.effect],
+      [
+        'upgraded',
+        {
+          ...{ kind: 'state_delta', probeExchangeId: s.claims.probe, plane: 'db_row' },
+          changed: ['exported', 'updated_by'],
+        },
+      ],
+    )
   })
 
   const TITLE = 'renamed by the probe'

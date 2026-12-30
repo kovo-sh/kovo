@@ -24,19 +24,7 @@ import { CANONICAL_UNIVERSE } from '../../core/ids/exchange-universe.ts'
 import { concreteRequestKeyOf, leadPathTemplateOf } from '../../core/url/lead-operation-key.ts'
 import { bareKernelRejectCode } from '../leads/reject-lattice.ts'
 import type { RunWireSummary, WireTarget } from '../leads/run-wire-rows.ts'
-import {
-  buildOracleFactGraph,
-  isEffectiveGrant,
-} from '../../kernel/support/share-grant-visibility.ts'
 import { oracleFactId } from '../../kernel/fact-graph/oracle-fact-adapter.ts'
-import { hasShareOrGrantInput, isTransportHeaderKey } from '../../kernel/fact-graph/predicates.ts'
-import type { FactExchange } from '../../kernel/fact-graph/types.ts'
-import { inertSuccess } from '../../kernel/support/tenancy-third-party-reach.ts'
-import {
-  isMethodOverridden,
-  isOpenGrantSegment,
-  safeReadGrantVerb,
-} from '../../kernel/support/tenancy-visibility-helpers.ts'
 import { foldStatus, outcomeIsOk } from '../../protocol/wire-outcome.ts'
 import { toOracleExchange } from '../replay/kernel-input-snapshot-hydrator.ts'
 import {
@@ -44,7 +32,6 @@ import {
   type KernelInputSnapshotV1,
   type KisFact,
 } from '../replay/kernel-input-snapshot.ts'
-import { isActorlessKisFact, kisQueryPairsOf } from '../replay/kis-capsule-arms.ts'
 import { counterpartyWitnessOf } from './counterparty-witness.ts'
 import { NO_DECLARED_ROUTES, type DeclaredRouteReader } from './declared-route-words.ts'
 import { isProbeOwnFrontierDrift } from './frontier-drift.ts'
@@ -56,16 +43,17 @@ import {
   ranOnForeignFork,
   type ForkScopeClause,
 } from './fork-universe-scope.ts'
-import { perFact } from './per-fact-memo.ts'
+import { grantCandidatesOf, surelyBefore, type GrantCandidate } from './grant-candidates.ts'
 import { factScopeOf } from './verdict-facts-shared.ts'
 import {
   claimReferencedIds,
   mayNameSameObject,
-  probeReachOf,
   statusMayHaveLanded,
   rankingReadsOf,
   wirePeerDenialsOf,
 } from './wire-facts.ts'
+
+export { isGrantOnWire, surelyBefore } from './grant-candidates.ts'
 
 /**
  * `principal_authority`: a grant, share, membership or role changed what a principal may do; `round_state`: some write or
@@ -102,12 +90,10 @@ const POLLUTION_CODES: Readonly<Record<string, PollutionScope>> = {
   intervening_mutations_not_excluded: 'round_state',
   intervening_victim_mutation: 'round_state',
   denied_commit_intervening_mutation: 'round_state',
-  // AuthZ kernel closed round: one refusal on a fork and on the live target. A hop the round did not name ran in the window.
-  // Its sibling `in_fork_intervening_safe_read` is left out: the kernel read every unlisted hop as a plain read or a
-  // refusal, so none moved the round's state. `windowGrantsOf` and `authorityFlipsOf` still scan such a round.
-  in_fork_intervening_mutation: 'round_state',
-  canonical_unlisted_hop: 'round_state',
-  wire_rbac_intervening_hop: 'round_state',
+  // The closed-round codes of the AuthZ kernel (`in_fork_intervening_mutation`, `in_fork_intervening_safe_read`,
+  // `canonical_unlisted_hop`, `wire_rbac_intervening_hop`) are left out: each says only that some hop the round did not name
+  // ran in its window. `windowGrantsOf` and `authorityFlipsOf` scan such a round for a hop that is a grant, and
+  // `readbackDeltaOf` credits no change another write may have caused.
   intervening_jar_exchange: 'round_state',
   anon_window_tainted: 'round_state',
   grant_window_write: 'round_state',
@@ -134,147 +120,6 @@ function pollutionCodesOf({ reasonCode, failedStage, verdict }: PollutionVerdict
   return [reasonCode, failedStage, verdict.reasonCode, verdict.rejectedBy, ...words]
     .flatMap(code => (code ? [bareKernelRejectCode(code)] : []))
     .filter(code => Object.hasOwn(POLLUTION_CODES, code))
-}
-
-/** `a` provably completed before `b` was sent: host stamps, else the sealed round order (never across scopes). */
-export function surelyBefore(a: KisFact, b: KisFact, sameRound: boolean): boolean {
-  if (typeof a.doneOrder === 'number' && typeof b.sentOrder === 'number')
-    return a.doneOrder < b.sentOrder
-  return sameRound && a.seq !== null && b.seq !== null && a.seq < b.seq
-}
-
-/** The kernel's own reading of `f` alone. Every later capsule of a run carries its earlier writes, so each is read once. */
-const sealedFactOf = perFact(f => {
-  const exchange = toOracleExchange(f)
-  return buildOracleFactGraph([exchange]).exchangesById.get(oracleFactId(exchange))
-})
-
-/** `f` is a share or an effective grant, or the host cannot tell (fail closed). */
-export function isGrantOnWire(f: KisFact): boolean {
-  if (f.isShareOrGrantMutation === true || f.shareGrant !== undefined) return true
-  const sealed = sealedFactOf(f)
-  return sealed === undefined || isEffectiveGrant(sealed, f.isShareOrGrantMutation)
-}
-
-/** The route of `read` spells a grant verb: a word, which alone shows no change. */
-const namesGrantRoute = (read: KisFact, sealed: FactExchange): boolean =>
-  safeReadGrantVerb(sealed, read.path.split('?', 1)[0] ?? '')
-
-/**
- * `read` carries a grant: a share input in its query, or a grant name on a query parameter or on a header the probe did
- * not send alike. An id, a cursor or a request id is none, whatever its value looks like.
- */
-function carriesGrantName(read: KisFact, sealed: FactExchange, probe: KisFact): boolean {
-  if (hasShareOrGrantInput({ pathAndQuery: sealed.pathAndQuery })) return true
-  const [, query = ''] = read.path.split('?', 2)
-  const sent = new Set(
-    Object.entries(probe.requestHeaders ?? {}).map(([k, v]) => `${k.toLowerCase()}: ${v}`),
-  )
-  const headers = Object.entries(read.requestHeaders ?? {}).filter(
-    ([k, v]) => !isTransportHeaderKey(k) && !sent.has(`${k.toLowerCase()}: ${v}`),
-  )
-  return [...new URLSearchParams(query), ...kisQueryPairsOf(read), ...headers].some(([name]) =>
-    isOpenGrantSegment(name),
-  )
-}
-
-/** The round a safe read is judged in. */
-interface ReadRound {
-  readonly probe: KisFact
-  readonly facts: readonly KisFact[]
-  readonly routes: DeclaredRouteReader
-  /** `a` provably completed before `b` was sent. */
-  readonly isBefore: (a: KisFact, b: KisFact) => boolean
-}
-
-/** The actor's same request as the probe was not served, and not provably after `read`: its authority may have moved. */
-const mayHaveUnlocked = (read: KisFact, { probe, facts, isBefore }: ReadRound): boolean =>
-  facts.some(
-    f =>
-      f !== probe &&
-      f.actorPersona === probe.actorPersona &&
-      f.origin === probe.origin &&
-      f.method.toUpperCase() === probe.method.toUpperCase() &&
-      f.path === probe.path &&
-      !outcomeIsOk(foldStatus(f.status)) &&
-      !isBefore(read, f),
-  )
-
-/**
- * The wire shows that the actor's own `GET` / `HEAD` may have conferred something: the host flagged a share, the request
- * wrote, carried a body or a grant name, the answer set a session or moved the client, it handed the probe a value, or
- * the probed request was refused before it. A word in its path and the format of its answer never do.
- */
-const confersOnWire = (read: KisFact, sealed: FactExchange, round: ReadRound): boolean =>
-  read.shareGrant !== undefined ||
-  !sealed.isReadOperation ||
-  isMethodOverridden(sealed) ||
-  (read.requestBody !== undefined && read.requestBody !== null && read.requestBody !== '') ||
-  !inertSuccess(sealed) ||
-  carriesGrantName(read, sealed, round.probe) ||
-  !handedNothingTo(read, round.probe, round.routes) ||
-  mayHaveUnlocked(read, round)
-
-/** An effective grant the probe may have run under. */
-interface GrantCandidate {
-  readonly grant: KisFact
-  /**
-   * `tied`: a recorded fact joins it to the probe (it names the actor or the object, the actor itself sent it, it handed
-   * the probe a value, or it cannot be read whole). `window_only`: nothing but its place in the round's window does, or
-   * the sealed value a foreign fork's answer showed and nobody presented (`windowGrantsOf`).
-   */
-  readonly tie: 'tied' | 'window_only'
-  /** `route_word`: the actor's own safe read, a grant by a verb in its route alone (`namesGrantRoute`). */
-  readonly basis: 'wire' | 'route_word'
-}
-
-/**
- * The sealed exchanges behind `SEALED_GRANT_BEFORE_PROBE`: each is an effective grant (the kernel's own `isEffectiveGrant`) that is
- * not provably sent after the probe and either names the probe actor, names the probed object, or landed inside the
- * round's window (not provably before its anchor). The claim's own arms are no grant to the actor, and a control replays
- * the probed operation, so it counts only when it names the actor. A run-wide sibling has no window: it must touch. A
- * safe-method read (RFC 9110 §9.2.1) changes nothing for anyone but its own sender (a redeemed link): another
- * principal's `GET` / `HEAD` is no grant, whatever its route or body names, unless the host flagged it as one.
- * The actor's own is one only on wire evidence that it conferred something (`confersOnWire`), or by a grant verb in its
- * route, which `windowGrantsOf` sets aside on a fork the probe never ran on.
- * Whatever universe each one ran on: `windowGrantsOf` scopes them to the round's own reads.
- */
-function grantCandidatesOf(
-  snapshot: KernelInputSnapshotV1,
-  routes: DeclaredRouteReader,
-): GrantCandidate[] {
-  const { claims, facts } = snapshot
-  const probe = facts.find(f => f.exchangeId === claims.probe)
-  // An actorless round's writes are its own arms: with no probe actor recorded, none is a grant to it.
-  if (probe === undefined || isActorlessKisFact(probe)) return []
-  const arms = new Set([claims.probe, claims.anchor, claims.before, claims.after])
-  const controls = new Set([claims.privilegedControl, ...claims.controls])
-  const openId = claims.anchor ?? claims.before ?? claims.privilegedControl
-  const open = facts.find(f => f.exchangeId === openId)
-  const cited = claimReferencedIds(snapshot)
-  const runWide = new Set((claims.priorRunGrants ?? []).filter(id => !cited.has(id)))
-  const reach = probeReachOf(snapshot, probe)
-  const inRound = (f: KisFact): boolean => !runWide.has(f.exchangeId)
-  const isBefore = (a: KisFact, b: KisFact): boolean => surelyBefore(a, b, inRound(a) && inRound(b))
-  const round = { probe, facts, routes, isBefore }
-  const candidateOf = (f: KisFact): GrantCandidate | null => {
-    if (arms.has(f.exchangeId)) return null
-    if (isBefore(probe, f)) return null
-    const mayGrant = !isSafeMethod(f.method) || f.isShareOrGrantMutation === true
-    if (!mayGrant && f.actorPersona !== probe.actorPersona) return null
-    const sealed = sealedFactOf(f)
-    if (sealed === undefined || !isEffectiveGrant(sealed, f.isShareOrGrantMutation)) return null
-    const isOnWire = mayGrant || confersOnWire(f, sealed, round)
-    if (!isOnWire && !namesGrantRoute(f, sealed)) return null
-    const basis = isOnWire ? 'wire' : 'route_word'
-    if (reach.actor(f)) return { grant: f, tie: 'tied', basis }
-    if (controls.has(f.exchangeId)) return null
-    if (reach.object(f)) return { grant: f, tie: 'tied', basis }
-    if (!inRound(f) || (open !== undefined && isBefore(f, open))) return null
-    const isUntied = f.actorPersona !== probe.actorPersona && handedNothingTo(f, probe, routes)
-    return { grant: f, tie: isUntied ? 'window_only' : 'tied', basis }
-  }
-  return facts.flatMap(f => candidateOf(f) ?? [])
 }
 
 /** What the round's claim rests on, each read of its own universe's state. */
@@ -360,6 +205,10 @@ function windowGrantsOf(
   ])
   const stateMovedBy = (g: KisFact): readonly KisFact[] =>
     movedBy(g).filter(r => evidenceScopeClauseOf(g, r, routes) !== 'hidden_value_shown')
+  const cited = claimReferencedIds(snapshot)
+  const runWide = new Set((snapshot.claims.priorRunGrants ?? []).filter(id => !cited.has(id)))
+  const isBefore = (a: KisFact, b: KisFact): boolean =>
+    surelyBefore(a, b, !runWide.has(a.exchangeId) && !runWide.has(b.exchangeId))
   const besideProbe = snapshot.facts.filter(f => !ranOnForeignFork(f, [probe]))
   const isUnpresented = (g: KisFact, clause: ForkScopeClause): boolean =>
     clause === 'hidden_value_shown' &&
@@ -367,6 +216,7 @@ function windowGrantsOf(
       g,
       [...new Set([...own, ...foreign, ...besideProbe])].filter(r => r !== g),
       routes,
+      isBefore,
     ) &&
     (stateMovedBy(g).length === 0 ||
       !restsOnMoved(snapshot, probe, [...new Set(candidates.flatMap(c => stateMovedBy(c.grant)))]))
@@ -414,6 +264,12 @@ export const pollutionDetailOf = (pollution: readonly PollutionFact[]): string =
 
 const rawEventOf = (f: KisFact): string => `${f.method.toUpperCase()} ${f.path} -> ${f.status}`
 
+/** The exchanges of the capsule that `pollution` names; none when its verdict or a run flip named no exchange. */
+export const pollutingFactsOf = (
+  { facts }: KernelInputSnapshotV1,
+  { events }: PollutionFact,
+): readonly KisFact[] => facts.filter(f => events.includes(rawEventOf(f)))
+
 /**
  * The capsule's own pollution: the code its verdict carries, else its own grant-window scan's; or `null`. Grants that are
  * all `window_only` go where `run.windowGrants` sends them; one tied grant beside them, or a kernel code, pollutes.
@@ -435,7 +291,9 @@ function capsulePollutionOf(
       ? []
       : citedFactsOf(snapshot).filter(f => f.exchangeId !== snapshot.claims.probe)
   const candidates =
-    cited.length > 0 || !restsOnAuthority ? [] : grantCandidatesOf(snapshot, run.declaredRoute)
+    cited.length > 0 || !restsOnAuthority
+      ? []
+      : grantCandidatesOf(snapshot, run.declaredRoute, run.recordedBefore)
   const kept = windowGrantsOf(snapshot, candidates, run.declaredRoute)
   const behind = cited.length > 0 ? cited : kept.map(({ grant }) => grant)
   if (code === undefined && behind.length === 0) {
@@ -478,6 +336,11 @@ export interface RunAuthority {
   readonly onForkScoped: (probeExchangeId: string) => void
   /** The declared route a recorded read names: the words it spells out are no token another fork leaked. */
   readonly declaredRoute: DeclaredRouteReader
+  /**
+   * `a` is on the run's own record before `b`. The stamps of two capsules never compare (each prove round counts its own
+   * ticks), so this order alone tells which of two rounds came first. `false`: the run did not record both.
+   */
+  readonly recordedBefore: (a: KisFact, b: KisFact) => boolean
   readonly windowGrants: WindowGrantReading
   /** `set_aside`: what the recorded wire settles by itself, asked only to tell what a pollution stands beside. */
   readonly pollution: 'weighed' | 'set_aside'
@@ -488,6 +351,7 @@ export const NO_RUN_AUTHORITY: RunAuthority = {
   flips: () => ({ kind: 'none' }),
   onForkScoped: () => undefined,
   declaredRoute: NO_DECLARED_ROUTES,
+  recordedBefore: () => false,
   windowGrants: { kind: 'pollute' },
   pollution: 'weighed',
 }
@@ -519,6 +383,7 @@ export function statePollutionOf(
 /** One recorded broker row, in broker record order. */
 export type AuthorityRow = Pick<
   RunWireSummary,
+  | 'id'
   | 'origin'
   | 'method'
   | 'pathAndQuery'
@@ -541,6 +406,8 @@ export interface AuthorityFlip {
   readonly target: WireTarget
   /** `resource_family`: a `403` / `2xx` flip, a policy line that moved; `exact_target`: a `404 -> 2xx`. */
   readonly reach: 'resource_family' | 'exact_target'
+  /** The served writes between the two answers, in record order: one of them moved the line. */
+  readonly causedBy: readonly string[]
   /** The raw recorded answers, naming no persona. */
   readonly event: string
 }
@@ -577,7 +444,7 @@ function inFlippedFamily(flipped: string, path: string): boolean {
  * closed). Within one universe a write counts whatever origin served it: the origins share one state plane.
  */
 export function authorityFlipsOf(rows: readonly AuthorityRow[]): readonly AuthorityFlip[] {
-  const live = new AuthorityTimeline(CANONICAL_UNIVERSE, new Map(), 0, [])
+  const live = new AuthorityTimeline(CANONICAL_UNIVERSE, new Map(), [], [])
   const timelines = new Map([[CANONICAL_UNIVERSE, live]])
   for (const row of rows) {
     if (row.forkId === null) {
@@ -611,6 +478,7 @@ interface PriorAnswer {
   readonly answer: AuthorityAnswer
   /** The raw status, as the flip's event shows it. */
   readonly shown: string
+  /** How many served writes the timeline held by then, this request's own included. */
   readonly writes: number
 }
 
@@ -619,17 +487,18 @@ class AuthorityTimeline {
   readonly flips: AuthorityFlip[]
   private readonly forkId: string
   private readonly last: Map<string, PriorAnswer>
-  private writes: number
+  /** The served writes so far, by id, in record order. */
+  private readonly writes: string[]
 
   constructor(
     forkId: string,
     last: ReadonlyMap<string, PriorAnswer>,
-    writes: number,
+    writes: readonly string[],
     flips: readonly AuthorityFlip[],
   ) {
     this.forkId = forkId
     this.last = new Map(last)
-    this.writes = writes
+    this.writes = [...writes]
     this.flips = flips.map(flip => ({ ...flip, forkId }))
   }
 
@@ -638,14 +507,14 @@ class AuthorityTimeline {
   }
 
   observe(row: AuthorityRow): void {
-    const { origin, method, pathAndQuery, personaHandle, status, opId, reading } = row
+    const { id, origin, method, pathAndQuery, personaHandle, status, opId, reading } = row
     const { objectKey, document } = row.target
     const answer = authorityAnswerOf(row)
     const inBand = reading === 'refused_document'
     const shown = inBand ? `${status} with a typed refusal` : `${status}`
-    const writesBefore = this.writes
+    const writesBefore = this.writes.length
     // An answer is stored with its own write counted, so no request is ever its own intervening write.
-    if (statusMayHaveLanded(status) && !isSafeMethod(method)) this.writes += 1
+    if (statusMayHaveLanded(status) && !isSafeMethod(method)) this.writes.push(id)
     if (!personaHandle || answer === null) return
     const request = concreteRequestKeyOf({
       personaHandle,
@@ -662,7 +531,7 @@ class AuthorityTimeline {
       const prior = this.last.get(scope)
       return prior !== undefined && writesBefore > prior.writes ? [prior] : []
     })
-    for (const scope of scopes) this.last.set(scope, { answer, shown, writes: this.writes })
+    for (const scope of scopes) this.last.set(scope, { answer, shown, writes: this.writes.length })
     const lineMoved = priors.find(
       prior =>
         (prior.answer === 'refused' && answer === 'served') ||
@@ -678,7 +547,10 @@ class AuthorityTimeline {
     const reach = lineMoved ? 'resource_family' : 'exact_target'
     const { forkId } = this
     const { target } = row
-    this.flips.push({ persona: personaHandle, origin, forkId, path, target, reach, event })
+    const causedBy = this.writes.slice(moved.writes, writesBefore)
+    this.flips.push({
+      ...{ persona: personaHandle, origin, forkId, path, target, reach, causedBy, event },
+    })
   }
 }
 
@@ -720,22 +592,50 @@ export type AuthorityFlipReader = (facts: readonly KisFact[]) => AuthorityFlipRe
  * Reads the run's flips for the `facts` a capsule rests on. When they all ran against ONE attested universe, only that
  * universe's flips count. Facts of several universes compare answers of different states, and an unattested one may be of
  * any, so those take every universe's flips and the run read as one timeline (fail closed).
+ *
+ * A flip bears on the `facts` (the probe first) only when one of the writes behind it may have come before one of them and
+ * is not the probe's own request, tried now or earlier: what the probe itself moved, or what moved after every answer the
+ * capsule rests on, explains none of them. A fact the run never recorded has no place, so every flip bears on it.
  */
-export function authorityFlipReader(
-  rows: readonly (AuthorityRow & { readonly id: string })[],
-): AuthorityFlipReader {
+export function authorityFlipReader(rows: readonly AuthorityRow[]): AuthorityFlipReader {
+  const placeOf = new Map(rows.map((r, i) => [r.id, i]))
   const rowOf = new Map(rows.map(r => [r.id, r]))
   const targetOf = (f: KisFact): WireTarget | undefined => rowOf.get(f.exchangeId)?.target
   const flips = authorityFlipsOf(rows)
   const pooled = [...authorityFlipsOf(rows.map(r => ({ ...r, forkId: null }))), ...flips]
+  // Read lazily: only the writes of the probe's own sender are ever compared.
+  const requestOf = (r: AuthorityRow): string =>
+    concreteRequestKeyOf({
+      ...{ personaHandle: r.personaHandle ?? '', origin: r.origin, method: r.method },
+      ...{ pathAndQuery: r.pathAndQuery, opId: r.opId, objectKey: r.target.objectKey },
+    })
+  const bearsOn = (facts: readonly KisFact[]): ((flip: AuthorityFlip) => boolean) => {
+    const places = facts.map(f => placeOf.get(f.exchangeId) ?? Infinity)
+    const last = Math.max(...places)
+    const [probe] = facts
+    const probed = probe === undefined ? undefined : rowOf.get(probe.exchangeId)
+    const tried = probed === undefined ? null : requestOf(probed)
+    const isOwnTry = (id: string): boolean => {
+      const row = rowOf.get(id)
+      return (
+        row !== undefined &&
+        !isSafeMethod(row.method) &&
+        row.personaHandle === probed?.personaHandle &&
+        requestOf(row) === tried
+      )
+    }
+    return ({ causedBy }) => causedBy.some(id => (placeOf.get(id) ?? 0) <= last && !isOwnTry(id))
+  }
   return facts => {
+    const bears = bearsOn(facts)
     const universes = new Set(facts.map(f => rowOf.get(f.exchangeId)?.forkId ?? null))
     const [universe = null] = universes
     const isolated = universes.size === 1 && universe !== null
-    const own = isolated ? flips.filter(flip => flip.forkId === universe) : pooled
+    const run = pooled.filter(bears)
+    const own = isolated ? flips.filter(flip => flip.forkId === universe && bears(flip)) : run
     const flip = flipReaching(own, facts, targetOf)
     if (flip !== undefined) return { kind: 'flipped', flip }
-    return isolated && flipReaching(pooled, facts, targetOf) !== undefined
+    return isolated && flipReaching(run, facts, targetOf) !== undefined
       ? { kind: 'other_universe' }
       : { kind: 'none' }
   }

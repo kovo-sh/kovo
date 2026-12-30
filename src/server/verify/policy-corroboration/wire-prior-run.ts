@@ -7,6 +7,9 @@ import type { HostCanaryPurpose } from '../../kernel/support/formatted-canary-cu
 import type { KernelInputSnapshotV1, KisCanary, KisFact } from '../replay/kernel-input-snapshot.ts'
 import { NO_DECLARED_ROUTES } from './declared-route-words.ts'
 import { mayHaveReached, ranOnForeignFork } from './fork-universe-scope.ts'
+import { readsAsIssued } from './issued-capability.ts'
+import { perFact } from './per-fact-memo.ts'
+import { foldedName, referentOf } from './referent-names.ts'
 import { decodedRequestOf } from './wire-request.ts'
 import { statusMayHaveLanded, responseLeavesOf } from './wire-answer.ts'
 
@@ -56,24 +59,83 @@ export function claimReferencedIds(snapshot: KernelInputSnapshotV1): Set<string>
   return out
 }
 
-/** Scalar leaves of a recorded request value (a JSON / form body, a query record), as text. */
-function scalarsOf(value: unknown, out: Set<string>): void {
-  if (typeof value === 'string' || typeof value === 'number') {
-    if (value !== '') out.add(String(value).toLowerCase())
-  } else if (Array.isArray(value)) for (const v of value) scalarsOf(v, out)
-  else if (value !== null && typeof value === 'object')
-    for (const v of Object.values(value)) scalarsOf(v, out)
+/** One value an exchange names, and what it names by it. */
+interface NamedValue {
+  readonly value: string
+  /** The folded name of the referent: a field, or a path collection. `null`: nothing recorded says. */
+  readonly referent: string | null
+  /** The field is an id key (`docId`): it refers to a record, whatever kind its name says. */
+  readonly isIdKey: boolean
 }
 
-/** The concrete ids a request names: its path segments that fold to `:id`, plus every decoded argument scalar. */
-function namedIdsOf(f: KisFact): Set<string> {
-  const out = new Set<string>()
+/** The literal segments of a path, folded, and each concrete id under the literal segment before it. */
+const pathNamesOf = perFact((f): { collections: readonly string[]; ids: readonly NamedValue[] } => {
   const folded = canonicalLeadOperationKey(f.method, f.path).split('/')
-  f.path.split('/').forEach((seg, i) => {
-    if (folded[i] === ':id') out.add(seg.toLowerCase())
-  })
-  scalarsOf(decodedRequestOf(f).args, out)
-  return out
+  const collections: string[] = []
+  const ids: NamedValue[] = []
+  for (const [i, seg] of f.path.split('/').entries())
+    if (folded[i] === ':id')
+      ids.push({ value: seg.toLowerCase(), referent: collections.at(-1) ?? null, isIdKey: false })
+    else if (i > 0 && seg !== '') collections.push(foldedName(seg))
+  return { collections, ids }
+})
+
+/**
+ * What the leaf at `path` names. A bare `id` is of the object holding it, else of the collection the request addresses; on a
+ * multiplexed endpoint neither names a kind of record (a root field is an operation), so nothing says.
+ */
+function namedAt(f: KisFact, path: string, value: string): NamedValue {
+  const last = (path.split('.').at(-1) ?? '').split('#', 1)[0]!
+  if (foldedName(last) === 'id') {
+    const isRest = decodedRequestOf(f).transport === 'rest'
+    const own = pathNamesOf(f).collections.at(-1) ?? null
+    return { value, referent: isRest ? (referentOf(path) ?? own) : null, isIdKey: true }
+  }
+  const referent = referentOf(path)
+  return { value, referent: referent ?? (foldedName(last) || null), isIdKey: referent !== null }
+}
+
+/** Every value the request of `f` names: its path ids and each decoded argument scalar. */
+const requestNamesOf = perFact((f): readonly NamedValue[] => {
+  const named = [...pathNamesOf(f).ids]
+  const walk = (value: unknown, path: string): void => {
+    if (typeof value === 'string' || typeof value === 'number') {
+      if (value !== '') named.push(namedAt(f, path, String(value).toLowerCase()))
+    } else if (Array.isArray(value)) for (const v of value) walk(v, path)
+    else if (value !== null && typeof value === 'object')
+      for (const [key, v] of Object.entries(value)) walk(v, `${path}.${key}`)
+  }
+  walk(decodedRequestOf(f).args, '')
+  return named
+})
+
+/** Every value the answer of `f` shows. A page names no field, so nothing says what a text on it refers to. */
+const answerNamesOf = perFact((f): readonly NamedValue[] => {
+  const answer = responseLeavesOf(f)
+  switch (answer.kind) {
+    case 'json':
+      return [...answer.leaves].map(([path, value]) => namedAt(f, path, value))
+    case 'markup':
+      return [...answer.leaves.values()].map(value => ({ value, referent: null, isIdKey: false }))
+    default:
+      return []
+  }
+})
+
+const singularOf = (name: string): string => (name.endsWith('s') ? name.slice(0, -1) : name)
+
+/**
+ * `a` and `b` may name one object: the same value, of what may be the same referent. A value that reads as issued (a UUID, a
+ * token) names one object wherever it stands. A small number or a word stands for something else in every field, so there
+ * the names must agree (`docs/7`, `docId: 7`, `parent_doc: 7`). An id key whose kind is no path collection of the capsule
+ * (`resource_id`) may refer to any record, and a value nothing names may too (fail closed).
+ */
+function mayBeOneObject(a: NamedValue, b: NamedValue, collections: ReadonlySet<string>): boolean {
+  if (a.value !== b.value) return false
+  if (a.referent === null || b.referent === null || readsAsIssued(a.value)) return true
+  const [x, y] = [singularOf(a.referent), singularOf(b.referent)]
+  if (x.includes(y) || y.includes(x)) return true
+  return [a, b].some(({ referent, isIdKey }) => isIdKey && !collections.has(singularOf(referent!)))
 }
 
 /** Whether a recorded exchange names, targets or returns the probe's actor, respectively an id the probe names. */
@@ -82,23 +144,36 @@ export interface ProbeReach {
   readonly object: (f: KisFact) => boolean
 }
 
+/**
+ * An actor is named by any value equal to one of its identifiers, whatever field holds it (`to`, `member`, `assignee`). An
+ * object is named by a value together with what it refers to (`mayBeOneObject`): two unrelated fields that both hold `1` tie
+ * nothing.
+ */
 export function probeReachOf(snapshot: KernelInputSnapshotV1, probe: KisFact): ProbeReach {
-  const names =
-    (wanted: ReadonlySet<string>) =>
-    (f: KisFact): boolean => {
-      const target = f.shareGrant?.target
-      if (target && wanted.has(target.toLowerCase())) return true
-      if ([...namedIdsOf(f)].some(id => wanted.has(id))) return true
-      const leaves = responseLeavesOf(f)
-      return (
-        (leaves.kind === 'json' || leaves.kind === 'markup') &&
-        [...leaves.leaves.values()].some(v => wanted.has(v))
-      )
-    }
-  const actorIds = [probe.actorPersona, ...(snapshot.claims.probeIdentifiers ?? [])]
+  const targets = (f: KisFact, isWanted: (value: string) => boolean): boolean => {
+    const target = f.shareGrant?.target
+    return Boolean(target) && isWanted(target!.toLowerCase())
+  }
+  const actorIds = new Set(
+    [probe.actorPersona, ...(snapshot.claims.probeIdentifiers ?? [])].flatMap(id =>
+      id ? [id.toLowerCase()] : [],
+    ),
+  )
+  const probed = Map.groupBy(requestNamesOf(probe), ({ value }) => value)
+  const known = snapshot.facts.flatMap(f => pathNamesOf(f).collections)
+  const namedBy = (f: KisFact): readonly NamedValue[] => [...requestNamesOf(f), ...answerNamesOf(f)]
   return {
-    actor: names(new Set(actorIds.flatMap(id => (id ? [id.toLowerCase()] : [])))),
-    object: names(namedIdsOf(probe)),
+    actor: f =>
+      targets(f, v => actorIds.has(v)) || namedBy(f).some(({ value }) => actorIds.has(value)),
+    object: f => {
+      if (targets(f, v => probed.has(v))) return true
+      const shared = namedBy(f).filter(({ value }) => probed.has(value))
+      if (shared.length === 0) return false
+      const collections = new Set([...known, ...pathNamesOf(f).collections].map(singularOf))
+      return shared.some(a =>
+        (probed.get(a.value) ?? []).some(b => mayBeOneObject(a, b, collections)),
+      )
+    },
   }
 }
 

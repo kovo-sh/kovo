@@ -15,6 +15,7 @@ import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.
 import { openReviewWall } from '../src/server/orchestration/pinned-repo-reviewer.ts'
 import { readRunEvidence, type RunEvidence } from '../src/server/orchestration/run-evidence.ts'
 import {
+  sealedEffectsOf,
   startTier2JudgedPass,
   type Tier2JudgedPlan,
 } from '../src/server/orchestration/run-session-judged.ts'
@@ -230,7 +231,7 @@ describe('1. one settlement per lead', () => {
         },
         ...{ record: () => undefined, onAbstain: () => undefined, secrets: [], lanes: 1 },
         ...{ liveness: LEXICAL_SPAN_LIVENESS, random: { kind: 'seeded', seed: 3 } },
-        effects: { runId: s.runId, port: session.graph.storage.sealedEffectFacts.port() },
+        effects: sealedEffectsOf(session),
         onProviderStrain: () => () => undefined,
         signal: new AbortController().signal,
       })
