@@ -216,6 +216,7 @@ describe('(b) foldExploreRound host notes', () => {
       runTag,
     })
     foldExploreRound({
+      landings: [],
       ledger,
       input: { script: '', archive: archive('r1') },
       outcome: outcome(tapExchanges(ledger, TARGET, [ex('admin', 'PATCH', '/api/items/1', 200)])),
@@ -224,6 +225,7 @@ describe('(b) foldExploreRound host notes', () => {
       counter: count,
     })
     const out = foldExploreRound({
+      landings: [],
       ledger,
       input: {
         script: '',
@@ -255,6 +257,7 @@ describe('(b) foldExploreRound host notes', () => {
     ])
     const bare = outcome([])
     const unbound = foldExploreRound({
+      landings: [],
       ledger,
       input: { script: '' },
       outcome: bare,

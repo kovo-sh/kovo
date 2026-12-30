@@ -15,6 +15,7 @@ import type { SwarmFloorPersona } from './swarm-floor.ts'
 import type { SurfaceAnswer } from '../../core/coverage/surface-ledger-types.ts'
 import type { RouteLedgerDelta, RunSurfaceAdapter } from './seam-surface-adapter.ts'
 import type { RouteLedgerFactKind } from './seam-surface-anomaly.ts'
+import type { SinkLanding } from '../../verify/coding-prove/prove-markup-trace.ts'
 
 const sightingOf = (s: SurfaceAnswer): string =>
   `${s.persona} ${s.status}${s.locationTemplate === null ? '' : ` -> ${s.locationTemplate}`} ${s.workerId}:${s.roundId}`
@@ -60,6 +61,13 @@ export function renderRoundRawFacts(f: RoundRawFacts): string {
   return `${head}${universe}`
 }
 
+/** `PATCH /api/me bio -> GET /team viewer=bob excerpt=`<td>[mint]&lt;</td>``: raw page bytes, no judgement of them. */
+function renderSinkLanding(l: SinkLanding): string {
+  const earlier = l.presentBeforeWrite ? ' present_before_write' : ''
+  const head = `${l.writeOp} ${l.field} -> GET ${l.sinkPage} viewer=${l.viewer ?? 'anonymous'}${earlier}`
+  return `${head} excerpt=\`${l.excerpt}\``
+}
+
 /**
  * Fold one finished explore round into the run's route ledger and append its raw facts to the round's host notes.
  * A round without a host archive binding has no round id or run plane: counted, returned unchanged.
@@ -69,6 +77,8 @@ export function foldExploreRound(o: {
   readonly input: ExploreScriptInput
   readonly outcome: ExploreScriptOutcome
   readonly personas: readonly SwarmFloorPersona[]
+  /** The run's marker landings; the round shows those of the pages it read itself, so each is shown once. */
+  readonly landings: readonly SinkLanding[]
   readonly sessionWorkerId: string
   readonly counter: (name: string) => void
 }): ExploreScriptOutcome {
@@ -89,6 +99,8 @@ export function foldExploreRound(o: {
   const roleOf = new Map(o.personas.map(p => [p.id, p.role]))
   const roleTags = [...new Set(personas.flatMap(p => roleOf.get(p) ?? []))]
   const diff = renderRouteLedgerDiff(delta)
+  const own = new Set(o.outcome.exchanges.map(ex => ex.exchangeId))
+  const landed = o.landings.filter(l => own.has(l.sinkExchangeId))
   const footer = renderRoundRawFacts({
     roundId,
     personas,
@@ -101,6 +113,7 @@ export function foldExploreRound(o: {
     notes: [
       ...o.outcome.notes,
       ...(diff === null ? [] : [{ label: 'host.route_ledger', detail: diff }]),
+      ...landed.map(l => ({ label: 'host.sink_trace', detail: renderSinkLanding(l) })),
       { label: 'host.round_facts', detail: footer },
     ],
   }
