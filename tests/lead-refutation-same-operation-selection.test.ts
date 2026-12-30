@@ -43,6 +43,10 @@ describe('an absent canary its owner was served', () => {
     ['by an update of the same path', { method: 'PUT' }],
     ['by a sub-resource read', { path: `${ITEM}/details` }],
     ['by the collection read', { path: '/api/v1/projects' }],
+    ['by an update under an escaped path', { method: 'PUT', path: '/api/v1/%70rojects/42' }],
+    ['by a read of another object under an escaped path', { path: '/api/v1/%70rojects/43' }],
+    ['by a read whose escaped slash is no separator', { path: '/api/v1/projects%2F42' }],
+    ['by a read that asked for more', { path: '/api/v1/%70rojects/42?view=full' }],
   ] as const) {
     it(`${why} refutes no sibling attempt`, () => {
       // The capsule's own operation id stands in for a REST fact's, so it must not merge two methods either.
@@ -60,5 +64,11 @@ describe('an absent canary its owner was served', () => {
       assert.deepEqual(refutes(snapshot), { reach: 'own_oracle', alone: true }, method)
       assert.equal(vetoesOf(snapshot).length, 1, method)
     }
+  })
+
+  it('by the same request under an escaped path shows the target safe', () => {
+    const snapshot = round({ path: '/api/v1/%70rojects/42' })
+    assert.deepEqual(refutes(snapshot), { reach: 'own_oracle', alone: true })
+    assert.equal(vetoesOf(snapshot).length, 1)
   })
 })

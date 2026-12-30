@@ -2,10 +2,12 @@
  * What one kernel-rejected attempt says about the other attempts on its object (`layer: verify`), read by the Tier 2 wire
  * selector (`lead-admission.ts`). Pure and synchronous over one sealed capsule.
  */
+import { isDeepStrictEqual } from 'node:util'
 import type { LeadRejectClass } from '../../../lead.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import type { NonceReflection } from '../../core/coverage/nonce-reflection.ts'
 import { carriesCanaryBytes } from '../../kernel/support/canary-bytes.ts'
+import { requestPathSegments } from '../../kernel/support/object-address.ts'
 import { foldStatus, outcomeIsOk } from '../../protocol/wire-outcome.ts'
 import { factScopeOf } from '../policy-corroboration/verdict-facts-shared.ts'
 import {
@@ -71,6 +73,25 @@ function victimSeedsOf(s: KernelInputSnapshotV1, probe: KisFact): readonly strin
 }
 
 /**
+ * `f` with its path spelled as the probe's when both decode to the same segments: a percent-escaped spelling is one more
+ * way to ask for the same object. Its query stays its own; any other path, or a malformed escape, is left as recorded.
+ */
+function inProbeSpelling(f: KisFact, probe: KisFact): KisFact {
+  const [sent, asked] = [requestPathSegments(f.path), requestPathSegments(probe.path)]
+  if (sent === null || asked === null || !isDeepStrictEqual(sent, asked)) return f
+  const query = f.path.indexOf('?')
+  const path = probe.path.split('?')[0]! + (query < 0 ? '' : f.path.slice(query))
+  return { ...f, path }
+}
+
+/** `f` is the request the probe repeats: the same method, operation and object, however its path is escaped. */
+function isProbeRequest(s: KernelInputSnapshotV1, f: KisFact, probe: KisFact): boolean {
+  if (f.method.toUpperCase() !== probe.method.toUpperCase()) return false
+  const asked = inProbeSpelling(f, probe)
+  return isSameOperation(asked, probe, s.opId) && namesProbedObject(s, asked, probe)
+}
+
+/**
  * Whether the sealed wire shows that the probe selected the object holding a victim canary: before the probe, another
  * authenticated persona was served the canary by the request the probe repeats (same operation, method and object).
  * Another operation's answer (a create or update echo, a list, a detail view) may show a field this one never returns, so
@@ -86,8 +107,7 @@ function probeSelectionOf(s: KernelInputSnapshotV1): ProbeSelection {
     if (isActorlessKisFact(f) || isAnonymousKisFact(s, f) || f.actorPersona === actorPersona)
       return false
     if (!outcomeIsOk(foldStatus(f.status))) return false
-    if (f.method.toUpperCase() !== probe.method.toUpperCase()) return false
-    if (!isSameOperation(f, probe, s.opId) || !namesProbedObject(s, f, probe)) return false
+    if (!isProbeRequest(s, f, probe)) return false
     const shown = responseTextOf(f)
     return seeds.some(seed => carriesCanaryBytes(shown, seed))
   })
