@@ -1,6 +1,6 @@
 /**
  * What an isolated PostgreSQL fork's own bridge carries beside its cloned servers (`layer: runtime`, the
- * `startForkIsolation` / `stopForkIsolation` steps of `lab-fork-cloned-server.ts`):
+ * `startForkIsolation` / `stopForkIsolation` steps of `lab-fork-cloned-server-isolation.ts`):
  *
  *   - {@link connectForkBridgePeers}: every attested bridgeable live peer (`lab-fork-pg-peers.ts`: the lab proxy's
  *     `kovo-egress` sink, a `kovo-ext` pipe; never a live compose sibling) is dual-homed onto the fork bridge under
@@ -23,7 +23,8 @@ import type { WorkerPortabilityPlan } from '../sandbox/container-runtime-profile
 import { startLabNetSinkhole } from './lab-net-sinkhole-sidecar.ts'
 import { parseNetworkInspectContainers } from './lab-network-inspect.ts'
 import type { PgForkBridgePeer } from './lab-fork-pg-peers.ts'
-import type { ForkIo, ForkLedger } from './lab-fork-cloned-server.ts'
+import type { ForkIo } from './lab-fork-cloned-server-contracts.ts'
+import type { ForkLedger } from './lab-fork-cloned-server-isolation.ts'
 import { releaseLabNetworkSubnet } from './lab-proxy-container-args.ts'
 import type { LabContainerResolver } from './lab-proxy-container-args.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
