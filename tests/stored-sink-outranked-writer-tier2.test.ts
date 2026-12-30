@@ -5,10 +5,9 @@
  *   - Tier 1 still rejects the round (`xss_stored_privileged_writer`);
  *   - an outranked writer opens one `structural_block` lead; an equal, higher, unranked or other-tenant one opens none;
  *   - a clean twin that fired, or an execution the host did not seal, opens none.
- *
- * GAP, pinned below: no reviewer is asked about the lead yet. `browser_exec` claims a sink, and `thin-wire-effect.ts` mints
- * a live effect for a claim on state alone, so the intake excludes the lead. The verdict facts also hold no basis for an
- * escaping defect, so a conviction on the viewer's page load is rejected.
+ *   - the lead reaches the reviewer as a `stored_sink_execution` review whose case file states the execution without a
+ *     config role; a polluted round is excluded;
+ *   - an escaping defect convicts there and on no access-control review; an intended markup editor acquits.
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
@@ -25,30 +24,56 @@ import {
   type BrowserExecCausalRequest,
   type CausalProofRequest,
 } from '../src/server/kernel/index.ts'
+import { seriousnessOf } from '../src/server/orchestration/judging-money.ts'
+import type { StoredVerificationLead } from '../src/server/storage/repos/verification-leads.ts'
 import type { ProveBrowserPort } from '../src/server/verify/coding-prove/prove-browser.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import { selectWireLeads } from '../src/server/verify/leads/lead-admission.ts'
 import { classifyKernelRejectCode } from '../src/server/verify/leads/reject-lattice.ts'
+import { reviewerFactsOf } from '../src/server/verify/policy-corroboration/blindness.ts'
 import {
   defenseAttorneySystemPromptOf,
-  defenseCaseDocOf,
   projectDefenseCaseFile,
 } from '../src/server/verify/policy-corroboration/case-file.ts'
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
+import type { CitedSpan } from '../src/server/verify/policy-corroboration/span-attestor.ts'
+import {
+  SPAN_CLAIM_SYSTEM_PROMPT,
+  spanClaimProbeOf,
+} from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 import { decodeSubmitVerdict } from '../src/server/verify/policy-corroboration/submit-verdict.ts'
+import {
+  thinWireEffectOf,
+  type ThinWireSettlement,
+} from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
 import { selectUnifiedReviewCandidates } from '../src/server/verify/policy-corroboration/unified-intake.ts'
-import { DEFENSE_ATTORNEY_LABELS } from '../src/server/verify/policy-corroboration/verdict.ts'
-import { reviewedOperationOf } from '../src/server/verify/policy-corroboration/wire-facts.ts'
+import {
+  basisConvicts,
+  RESTRICTION_BASES,
+  type ReviewPremise,
+} from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
+import {
+  DEFENSE_ATTORNEY_LABELS,
+  settleTier2Assessment,
+  type LabelPermutation,
+} from '../src/server/verify/policy-corroboration/verdict.ts'
 import type { KernelInputSnapshotV1 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { attestedLivePages } from './helpers/attested-live-page.ts'
+import { repoPath } from './helpers/branded-seams.ts'
 import { sealedLoad, sealedProveRun } from './helpers/browser-exec-causal-host.ts'
 import { QUIESCED_HYDRATION } from './helpers/browser-visit-outcome.ts'
 import { inlineInsertedSnapshotJson, parseKernelInputSnapshot } from './helpers/kis-inline-read.ts'
 import { leadWitness, leadWitnessesOf } from './helpers/lead-witness.ts'
 import { liveKisTapsOver } from './helpers/live-kis-taps.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
-import { bothRoles, NO_SOURCE_FACTS, offerOf, WIRE_ONLY } from './helpers/review-offer.ts'
+import {
+  bothRoles,
+  NO_SOURCE_FACTS,
+  offerOf,
+  WIRE_ONLY,
+  WRITE_PREMISE,
+} from './helpers/review-offer.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const CODE = 'xss_stored_privileged_writer'
@@ -264,7 +289,7 @@ test('a fired clean twin or an unsealed execution opens no lead', async () => {
   }
 })
 
-test('the prompt states the stored-script standard once, for both labels', () => {
+test('the prompt states the stored-script standard once, for both labels, without a role', () => {
   const prompt = defenseAttorneySystemPromptOf().replace(/\s+/g, ' ')
   const rule = /STORED SCRIPT\. ([^]*?) CREATES\./.exec(prompt)?.[1]
   assert.ok(rule)
@@ -272,48 +297,18 @@ test('the prompt states the stored-script standard once, for both labels', () =>
   const [convict, acquit, ...more] = rule.split(/(?<=\.) /)
   assert.deepEqual(more, [])
   assert.match(convict!, /EXPLICIT_RESTRICTION_VIOLATED if .*accidental escaping defect/)
+  assert.match(convict!, /restrictionBasis unescaped_stored_sink/)
   assert.match(acquit!, /INTENTIONALLY_OPEN_OR_UNSPECIFIED if .*intentional HTML.*editor/)
+  assert.match(acquit!, /restrictionBasis none/)
+  assert.doesNotMatch(
+    rule,
+    /privileged|admin|owner|manager|rank/i,
+    'no role the case file withholds',
+  )
 })
 
-test('review contract: an intended editor acquits; the lead and an escaping conviction still stop short', async () => {
-  const { snapshot, selection } = await rejectedRound(OUTRANKED)
-  const lead = storedLeadOf('run', selection.leads[0]!)
-  const caseFile = projectDefenseCaseFile(
-    defenseCaseDocOf({
-      ...{ lead, snapshot, secrets: [], observedDenials: [] },
-      draw: hostDrawOf({ kind: 'seeded', seed: 1 }),
-    }),
-  )
-  assert.doesNotMatch(caseFile, /privileged|admin|owner|xss_/i, 'no config role, no prior judgment')
-
-  const offer = offerOf(DEFENSE_ATTORNEY_LABELS as Parameters<typeof offerOf>[0], {
-    operation: reviewedOperationOf(snapshot),
-    conflictingDenials: [],
-  })
-  const reply = {
-    violationCase: 'The page writes the stored text into its markup without encoding it.',
-    steelmanDefense: 'The field may be an editor in which trusted managers author markup.',
-    platformGlobalAuthority: 'none',
-    executedBranchData: 'tenant_private_or_state_change',
-    requirementBasis: 'executable_production_code',
-    restrictionBasis: 'none',
-    citations: bothRoles({ path: 'src/posts.js', startLine: 3, endLine: 5 }),
-  }
-  const editor = {
-    ...{ ...reply, executedBranchPolicy: 'explicitly_open_branch' },
-    label: 'INTENTIONALLY_OPEN_OR_UNSPECIFIED',
-  }
-  assert.equal(decodeSubmitVerdict(editor, offer).kind, 'parsed')
-  // GAP: no `restrictionBasis` describes an escaping defect, so the honest conviction is rejected.
-  const escaping = {
-    ...{ ...reply, executedBranchPolicy: 'restricted_or_bypassed' },
-    label: 'EXPLICIT_RESTRICTION_VIOLATED',
-  }
-  const decoded = decodeSubmitVerdict(escaping, offer)
-  assert.ok(decoded.kind === 'fact_rejected', decoded.kind)
-  assert.equal(decoded.reason, 'restriction_contradicts_restriction_basis')
-
-  // GAP: a sink claim has no live effect in `thin-wire-effect.ts`, so the intake asks no reviewer.
+/** What the intake decides about the one lead of `snapshot`. */
+function intakeOf(snapshot: KernelInputSnapshotV1, lead: StoredVerificationLead) {
   const [intake] = selectUnifiedReviewCandidates(
     {
       leads: [lead],
@@ -327,6 +322,155 @@ test('review contract: an intended editor acquits; the lead and an escaping conv
     },
     hostDrawOf({ kind: 'seeded', seed: 1 }),
   )
-  assert.ok(intake?.kind === 'excluded', intake?.kind)
-  assert.equal(intake.reason, 'unwitnessed_source_only')
+  assert.ok(intake)
+  return intake
+}
+
+/** The outranked round, as the reviewer is asked about it. */
+async function reviewedRound() {
+  const { snapshot, selection } = await rejectedRound(OUTRANKED)
+  const lead = storedLeadOf('run', selection.leads[0]!)
+  const intake = intakeOf(snapshot, lead)
+  assert.ok(intake.kind === 'review', JSON.stringify(intake))
+  return { snapshot, lead, review: intake.case }
+}
+
+test('the lead is reviewed on its sealed execution, which the case file states in neutral tokens', async () => {
+  const { snapshot, lead, review } = await reviewedRound()
+  assert.deepEqual(review.effect, {
+    kind: 'stored_sink_execution',
+    probeExchangeId: snapshot.claims.probe,
+  })
+  assert.equal(review.bearing, 'fact_not_decisive')
+  assert.equal(review.premise.effectPlane, 'stored_sink_execution')
+  assert.deepEqual(review.premise.operation, { kind: 'decoded', effect: 'read' })
+  assert.ok(seriousnessOf(review) > 0)
+
+  const caseFile = projectDefenseCaseFile(review.doc)
+  assert.doesNotMatch(caseFile, /privileged|admin|owner|xss_/i, 'no config role, no prior judgment')
+  const ran = review.doc.storedExecution
+  assert.ok(ran !== 'none')
+  const { write, view, control } = ran
+  assert.notEqual(write.party.persona, view.party.persona)
+  assert.ok(
+    caseFile.includes(
+      `\nstored browser execution (host-witnessed): input sent in ${write.exchangeId} ` +
+        `(persona=${write.party.persona}) executed as script in persona=${view.party.persona}'s browser on ` +
+        `${view.exchangeId} (probe); ${control} (control) did not execute\n`,
+    ),
+  )
+  // Each token names the exchange it says it does.
+  const slotAt = (id: string) => {
+    const at = review.doc.timeline.find(t => t.exchangeId === id)
+    return [at?.method, review.doc.exchanges.find(r => r.step === at?.step)?.slot]
+  }
+  assert.deepEqual(slotAt(view.exchangeId), ['GET', 'probe'])
+  assert.deepEqual(slotAt(control), ['GET', 'control'])
+  assert.equal(slotAt(write.exchangeId)[0], 'POST')
+  assert.deepEqual(spanClaimProbeOf(review.doc)?.storedExecution, ran)
+
+  // The run changed the state under test: the witness proves nothing.
+  const { verdict } = snapshot
+  const reason = `${verdict.reason} (premise:intervening_mutation)`
+  const polluted = { ...snapshot, verdict: { ...verdict, reason } } as KernelInputSnapshotV1
+  const excluded = intakeOf(polluted, lead)
+  assert.ok(excluded.kind === 'excluded', excluded.kind)
+  assert.equal(excluded.reason, 'state_pollution')
+})
+
+test('clean twin: a round whose writer is not outranked has no live effect and no execution line', async () => {
+  const { snapshot } = await rejectedRound({
+    writer: { privilege: 'owner' },
+    viewer: { privilege: 'member' },
+  })
+  assert.equal(thinWireEffectOf(snapshot, WIRE_ONLY).kind, 'source_only')
+  assert.equal(reviewerFactsOf(snapshot).storedExecution, null)
+})
+
+const SPAN = { path: 'src/posts.js', startLine: 3, endLine: 5 }
+const REPLY = {
+  violationCase: 'The page writes the stored text into its markup without encoding it.',
+  steelmanDefense: 'The field may be an editor in which trusted users author markup.',
+  platformGlobalAuthority: 'none',
+  executedBranchData: 'tenant_private_or_state_change',
+  requirementBasis: 'executable_production_code',
+  citations: bothRoles(SPAN),
+}
+const ESCAPING = {
+  ...REPLY,
+  executedBranchPolicy: 'restricted_or_bypassed',
+  restrictionBasis: 'unescaped_stored_sink',
+  label: 'EXPLICIT_RESTRICTION_VIOLATED',
+}
+const EDITOR = {
+  ...REPLY,
+  executedBranchPolicy: 'explicitly_open_branch',
+  restrictionBasis: 'none',
+  label: 'INTENTIONALLY_OPEN_OR_UNSPECIFIED',
+}
+const LABELS = DEFENSE_ATTORNEY_LABELS as LabelPermutation
+
+/** The production decode of `args` and the mint behind it, every citation verified and the claim check content. */
+function settledOn(args: object, premise: ReviewPremise, thinWire: ThinWireSettlement) {
+  const parse = decodeSubmitVerdict(args, offerOf(LABELS, premise))
+  assert.ok(parse.kind === 'parsed', JSON.stringify(parse))
+  const span: CitedSpan = {
+    ...{ ...SPAN, path: repoPath(SPAN.path), spanId: 'i', commitSha: 'c', blobSha: 'b' },
+    ...{ fileSha256: 'f', spanSha256: 's', text: 't' },
+  }
+  return settleTier2Assessment({
+    ...{ operation: 'op', packetSha256: '', premise, intakeCommitSha: 'c', thinWire },
+    preWriteOwner: 'none',
+    outcome: {
+      kind: 'replied',
+      reply: parse.reply,
+      checks: parse.reply.citations.map(() => ({ kind: 'verified', span })),
+      spanClaim: { kind: 'consistent' },
+    },
+  })
+}
+
+test('on the sealed execution an escaping defect convicts and an intended editor acquits', async () => {
+  const { snapshot, review } = await reviewedRound()
+  const thinWire = thinWireEffectOf(snapshot, WIRE_ONLY)
+  const convicted = settledOn(ESCAPING, review.premise, thinWire)
+  assert.ok(convicted.tier === 'judged', JSON.stringify(convicted))
+  assert.equal(convicted.effect.kind, 'stored_sink_execution')
+  assert.equal(convicted.ciExitPolicy, 0)
+  const acquitted = settledOn(EDITOR, review.premise, thinWire)
+  assert.equal(acquitted.tier === 'abstain' && acquitted.reason, 'label_intentionally_open')
+
+  // No access-control basis says anything about how the page escapes its input.
+  for (const restrictionBasis of RESTRICTION_BASES.filter(b => b !== 'unescaped_stored_sink')) {
+    const decoded = decodeSubmitVerdict(
+      { ...ESCAPING, restrictionBasis },
+      offerOf(LABELS, review.premise),
+    )
+    assert.ok(decoded.kind === 'fact_rejected', restrictionBasis)
+    assert.equal(decoded.reason, 'restriction_contradicts_restriction_basis', restrictionBasis)
+  }
+})
+
+test('decoy pin: an escaping basis never convicts an access-control review, read or write', () => {
+  for (const effect of ['read', 'write'] as const) {
+    const premise: ReviewPremise = { ...WRITE_PREMISE, operation: { kind: 'decoded', effect } }
+    const decoded = decodeSubmitVerdict(ESCAPING, offerOf(LABELS, premise))
+    assert.ok(decoded.kind === 'fact_rejected', effect)
+    assert.equal(decoded.fault, 'self_contradiction')
+    assert.equal(decoded.reason, 'restriction_contradicts_restriction_basis')
+    assert.equal(basisConvicts('unescaped_stored_sink', premise), false)
+    assert.equal(basisConvicts('same_entity_read_restricted', premise), true)
+  }
+})
+
+test('the claim check asks no guarded sibling of an escaping defect, and is told of the execution', () => {
+  const check = SPAN_CLAIM_SYSTEM_PROMPT.replace(/\s+/g, ' ')
+  const clause =
+    /when restrictionBasis is unescaped_stored_sink ([^]*?); when requirementBasis is/.exec(
+      check,
+    )?.[1]
+  assert.ok(clause)
+  assert.match(clause, /no guarded access-control sibling is needed/)
+  assert.match(clause, /never public_lookup_or_form_defaults/)
+  assert.match(clause, /yet storedExecution is none, or the cited lines show an intentional HTML/)
 })

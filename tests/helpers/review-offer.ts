@@ -15,6 +15,7 @@ import type { LabelPermutation } from '../../src/server/verify/policy-corroborat
 
 export const WRITE_PREMISE: ReviewPremise = {
   operation: { kind: 'decoded', effect: 'write' },
+  effectPlane: 'state',
   conflictingDenials: [],
 }
 
@@ -50,6 +51,7 @@ export const BARE_PROBE: SpanClaimProbe = {
   ownerIdentity: [],
   preWriteOwner: 'none',
   actorOrder: { above: [], below: [] },
+  storedExecution: 'none',
 }
 
 /** A settled live effect (a whole served read). */

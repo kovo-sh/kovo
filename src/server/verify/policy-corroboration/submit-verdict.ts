@@ -19,8 +19,9 @@
  * `public_lookup_or_form_defaults` (no impact on that branch) or `explicitly_open_branch` (the source opens that branch
  * on purpose) is a self-contradicting `StructuredFactRejection`; so is `authorized_by_role_or_scope` (the executed branch
  * grants this actor's role or scope), any `restrictionBasis` the shared host truth table does not let convict
- * (`basisConvicts`: a read restriction, another principal's live authentication or authorization material, or for a
- * request the host decoded as a WRITE a restriction on the same action;
+ * (`basisConvicts`: a read restriction, another principal's live authentication or authorization material, for a
+ * request the host decoded as a WRITE a restriction on the same action, or, on a stored script the host saw run and there
+ * alone, an unescaped stored sink;
  * never a narrower dedicated route or a guard on another kind of operation), and any `requirementBasis` other than
  * `executable_production_code`. A conviction cites both sides: the `unguarded_path` lines and the
  * `restriction` lines. `missingFact` is optional: what an `INSUFFICIENT_EVIDENCE` lacks
@@ -109,7 +110,9 @@ const SELF_CONTRADICTIONS = {
     'restricts it; narrower_dedicated_surface means this route deliberately writes less than the guarded one; ' +
     'other_operation_kind_only means only another kind of operation is guarded; ' +
     'different_entity_only means the restriction you found governs another entity, which never proves ' +
-    'this one restricted, and a refusal of a different object is not a refusal of the probed one.',
+    'this one restricted, and a refusal of a different object is not a refusal of the probed one. ' +
+    'unescaped_stored_sink describes only a stored browser execution the case file states as host-witnessed, and an ' +
+    'access-control basis never describes one.',
   restriction_basis_operation_mismatch:
     'the host decoded the recorded request as a read, and a guard on writes of the entity says nothing ' +
     'about who may read it.',
@@ -182,7 +185,8 @@ EXPLICIT_RESTRICTION_VIOLATED: such a call is rejected and its fact stands for t
 each fact from the source before you submit. Cite the production source lines the label relies on: each citation is a path
 relative to /repos, a 1-based inclusive line range at the committed revision, and its role: unguarded_path (the code that
 runs without the check) or restriction (the executable code that establishes the check, or that accepts
-another principal's authentication or authorization material as authority). EXPLICIT_RESTRICTION_VIOLATED
+another principal's authentication or authorization material as authority, or, for a stored browser execution, that renders the
+stored value unescaped or treats it as ordinary text). EXPLICIT_RESTRICTION_VIOLATED
 cites both roles; one range may be cited once per role. Tests, comments, docs, OpenAPI
 text and blank lines never count as evidence.`.replaceAll('\n', ' ')
 
@@ -224,7 +228,7 @@ const addressedDenialsProperty = ({
 export function submitVerdictTool({
   labels,
   conflictingDenials,
-}: Omit<VerdictOffer, 'operation'>): SubmitVerdictToolSchema {
+}: Pick<VerdictOffer, 'labels' | 'conflictingDenials'>): SubmitVerdictToolSchema {
   return {
     name: SUBMIT_VERDICT_TOOL_NAME,
     description: SUBMIT_VERDICT_DESCRIPTION,
@@ -311,7 +315,11 @@ function addressedDenialsOf(
 }
 
 /** The contradiction a conviction draws from its own `key` fact (exhaustive: a new fact is a `tsc` error here). */
-function contradictionOf(key: SourceFactKey, facts: SourceReviewFacts): SelfContradictionReason {
+function contradictionOf(
+  key: SourceFactKey,
+  facts: SourceReviewFacts,
+  { effectPlane }: ReviewPremise,
+): SelfContradictionReason {
   switch (key) {
     case 'platformGlobalAuthority':
       return 'restriction_contradicts_platform_global_authority'
@@ -322,7 +330,10 @@ function contradictionOf(key: SourceFactKey, facts: SourceReviewFacts): SelfCont
         ? 'restriction_contradicts_role_or_scope_grant'
         : 'restriction_contradicts_executed_branch_policy'
     case 'restrictionBasis':
-      return basisConvicts(facts.restrictionBasis, { kind: 'decoded', effect: 'write' })
+      return basisConvicts(facts.restrictionBasis, {
+        operation: { kind: 'decoded', effect: 'write' },
+        effectPlane,
+      })
         ? 'restriction_basis_operation_mismatch'
         : 'restriction_contradicts_restriction_basis'
     case 'requirementBasis':
@@ -336,9 +347,10 @@ function contradictionOf(key: SourceFactKey, facts: SourceReviewFacts): SelfCont
 function contradictedBy(
   key: SourceFactKey,
   facts: SourceReviewFacts,
-  { operation }: ReviewPremise,
+  premise: ReviewPremise,
 ): StructuredFactRejection {
-  const reason = contradictionOf(key, facts)
+  const { operation } = premise
+  const reason = contradictionOf(key, facts, premise)
   const on =
     reason === 'restriction_basis_operation_mismatch' && operation.kind === 'decoded'
       ? ` on a ${operation.effect} operation`
@@ -436,7 +448,7 @@ export const selfContradictionOf = (parse: SubmitVerdictDecode): string | null =
  */
 export function submitVerdictRejectionText(
   parse: SubmitVerdictRejection,
-  { labels, conflictingDenials }: Omit<VerdictOffer, 'operation'>,
+  { labels, conflictingDenials }: Pick<VerdictOffer, 'labels' | 'conflictingDenials'>,
 ): string {
   const head = `${SUBMIT_VERDICT_TOOL_NAME} rejected (${parse.reason}: ${parse.detail}):`
   const tail = `Fix it and call ${SUBMIT_VERDICT_TOOL_NAME} again.`
@@ -458,7 +470,8 @@ export function submitVerdictRejectionText(
         return (
           `${head} EXPLICIT_RESTRICTION_VIOLATED cites the code that runs without the check (role unguarded_path) and the ` +
           "executable code that establishes it, or that accepts another principal's authentication or authorization material " +
-          `as authority (role restriction); when no such code exists, that label is wrong. ${tail}`
+          `as authority, or, for a stored browser execution, that renders the stored value unescaped or treats it as ordinary text ` +
+          `(role restriction); when no such code exists, that label is wrong. ${tail}`
         )
       default:
         return assertNever(parse, 'StructuredFactRejection')

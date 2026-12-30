@@ -937,7 +937,7 @@ describe('clean-twin FP pins: closed facts, sticky admissions, executable restri
   ) =>
     decodeSubmitVerdict(
       { ...DEFECT_ARGS, ...patch },
-      { labels: LABELS, operation, conflictingDenials: [] },
+      { labels: LABELS, operation, effectPlane: 'state', conflictingDenials: [] },
     )
 
   test('the schema offers the shared enum values, before the label', () => {

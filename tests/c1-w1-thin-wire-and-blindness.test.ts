@@ -496,6 +496,7 @@ describe('write-side guard basis', () => {
   const WRITE = offerOf(LABELS)
   const READ = offerOf(LABELS, {
     operation: { kind: 'decoded', effect: 'read' },
+    effectPlane: 'state',
     conflictingDenials: [],
   })
   const reasonOf = (args: object, offer = WRITE): string => {
@@ -505,7 +506,9 @@ describe('write-side guard basis', () => {
 
   test('the host truth table: a write restriction convicts a write, never a read the host decoded', () => {
     const convicting = (effect: 'read' | 'write') =>
-      RESTRICTION_BASES.filter(b => basisConvicts(b, { kind: 'decoded', effect }))
+      RESTRICTION_BASES.filter(b =>
+        basisConvicts(b, { operation: { kind: 'decoded', effect }, effectPlane: 'state' }),
+      )
     assert.deepEqual(convicting('read'), [
       'same_entity_read_restricted',
       'cross_principal_auth_material',
@@ -518,7 +521,11 @@ describe('write-side guard basis', () => {
     assert.equal(reasonOf(conviction()), 'parsed')
     assert.equal(reasonOf(conviction(), READ), 'restriction_basis_operation_mismatch')
     for (const basis of RESTRICTION_BASES.filter(
-      b => !basisConvicts(b, { kind: 'decoded', effect: 'write' }),
+      b =>
+        !basisConvicts(b, {
+          operation: { kind: 'decoded', effect: 'write' },
+          effectPlane: 'state',
+        }),
     ))
       assert.equal(
         reasonOf(conviction({ restrictionBasis: basis })),
@@ -627,6 +634,7 @@ test('the pass: a served-only write is never argued; a sensor-attested one settl
   assert.deepEqual(attested.summary.effects, {
     state_delta: 1,
     disclosure: 0,
+    stored_sink_execution: 0,
     admin_equals_member_identical_body: 0,
     db_row: 1,
     opaque_bytes: 0,

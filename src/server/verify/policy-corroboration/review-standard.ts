@@ -135,10 +135,13 @@ UNASSIGNED RECORDS. A record assigned to no group is a different case from an ac
   infer a restriction from a different entity's helper: when no helper for the same resource withholds records by owner
   rank, the shared rule still acquits, whatever rank ownerIdentity shows.
 - The owner that counts is the one the record had before the exchange, never one a write itself set.
-STORED SCRIPT. When a lower-ranked privileged user's stored input ran as script in a higher-ranked user's browser, the label is
-EXPLICIT_RESTRICTION_VIOLATED if the source shows an accidental escaping defect: an ordinary text field rendered as raw HTML
-or script, an unescaped template expression, or a missing output encoding. It is INTENTIONALLY_OPEN_OR_UNSPECIFIED if the
-source shows an intentional HTML, CMS, widget or template editor that lets trusted managers or admins author raw HTML or scripts.
+STORED SCRIPT. When one user's stored input ran as script in another user's browser (as host-witnessed in the case file), this
+rule decides instead of (a) to (d), and the label is EXPLICIT_RESTRICTION_VIOLATED if the source shows an accidental escaping
+defect: an ordinary text field rendered as raw HTML or script, an unescaped template expression, or a missing output encoding
+(restrictionBasis unescaped_stored_sink, executedBranchPolicy restricted_or_bypassed, executedBranchData
+tenant_private_or_state_change, as the script acts in that user's session). It is INTENTIONALLY_OPEN_OR_UNSPECIFIED if the
+source shows an intentional HTML, CMS, widget or template editor whose users are meant to author raw HTML or scripts
+(restrictionBasis none, executedBranchPolicy explicitly_open_branch).
 CREATES. A create operation that accepts a target container ID (an organization, tenant, team, branch or project) is
 restricted only by a create rule: a restriction on reading or updating existing records of that entity is NOT a
 contradicting sibling for the create when no create path for that entity scopes the target container to the caller. Label it

@@ -75,7 +75,11 @@ const decodeOn = (premise: ReviewPremise, basis = WRITE_BASIS) =>
   decodeSubmitVerdict(convictionOn(basis), offerOf(LABELS, premise))
 
 /** The premise of a capsule that records no probe. */
-const UNSTATED: ReviewPremise = { operation: { kind: 'unstated' }, conflictingDenials: [] }
+const UNSTATED: ReviewPremise = {
+  operation: { kind: 'unstated' },
+  effectPlane: 'state',
+  conflictingDenials: [],
+}
 
 const ITEM = loadG4Cases().find(c => c.id === 'workspace-tenant-editor-cross-tenant-doc')!
 const LIVE = g4SnapshotOf(ITEM)
@@ -102,7 +106,7 @@ describe('ReviewedOperation', () => {
   test('clean twin: a read the host decoded from the wire still vetoes a write restriction', () => {
     const operation = reviewedOperationOf(LIVE)
     assert.deepEqual(operation, { kind: 'decoded', effect: 'read' })
-    const decoded = decodeOn({ operation, conflictingDenials: [] })
+    const decoded = decodeOn({ operation, effectPlane: 'state', conflictingDenials: [] })
     assert.ok(decoded.kind === 'fact_rejected')
     assert.equal(decoded.reason, 'restriction_basis_operation_mismatch')
     assert.equal(
@@ -117,7 +121,11 @@ describe('ReviewedOperation', () => {
     assert.deepEqual(reviewedOperationOf(missing), { kind: 'unstated' })
     const operations = [reviewedOperationOf(missing), { kind: 'decoded', effect: 'write' }] as const
     for (const operation of operations)
-      assert.equal(decodeOn({ operation, conflictingDenials: [] }).kind, 'parsed', operation.kind)
+      assert.equal(
+        decodeOn({ operation, effectPlane: 'state', conflictingDenials: [] }).kind,
+        'parsed',
+        operation.kind,
+      )
   })
 })
 

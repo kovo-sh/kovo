@@ -104,6 +104,7 @@ function judgedVerdict(operation: string): JudgedAssessment {
     packetSha256: 'a'.repeat(64),
     premise: {
       operation: { kind: 'decoded', effect: 'read' },
+      effectPlane: 'state',
       conflictingDenials: [],
     },
     intakeCommitSha: 'c'.repeat(40),
