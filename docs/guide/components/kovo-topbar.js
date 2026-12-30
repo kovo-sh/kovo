@@ -4,6 +4,7 @@
 const NAV_ITEMS = [
   { id: 'overview', label: 'Overview', href: './' },
   { id: 'setup', label: 'Setup', href: './setup.html' },
+  { id: 'usage', label: 'Usage', href: './usage.html' },
   { id: 'roadmap', label: 'Roadmap', href: './roadmap.html' },
   { id: 'catalog', label: 'Vulnerability Types', href: './vulnerabilities.html' },
   { id: 'sdk', label: 'SDK', href: './sdk.html' },

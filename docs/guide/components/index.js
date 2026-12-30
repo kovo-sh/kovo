@@ -13,6 +13,7 @@ import './kovo-sdk-reference.js'
 import './kovo-glossary.js'
 import './kovo-prompt-reader.js'
 import './kovo-review-drawer.js'
+import './tabs.js'
 
 // Highlight all plain <pre><code> blocks across the page
 highlightAllCode(document)
