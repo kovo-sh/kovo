@@ -231,6 +231,7 @@ test('Tier 2 Judged persists a git-pinned verdict and exports it under policy_co
   assert.equal(determineExitCodeFromSarif(after.log, 'low', 'failed'), 1)
 
   // A replayed close is idempotent per (run, lead); a comment-line citation abstains and persists nothing new.
+  storage.setVerificationLeadDisposition(runId, stored!.leadId, 'reverify_requested')
   await runJudgedPass(session, stub([{ path: 'src/keys.js', startLine: 3, endLine: 3 }]))
   await runJudgedPass(session, stub([{ path: 'src/keys.js', startLine: 2, endLine: 2 }]))
   assert.equal(storage.listPolicyCorroboratedAssessmentsForRun(runId).length, 1)
