@@ -95,8 +95,7 @@ function countPathsByDir(
   paths: ReadonlySet<string>,
 ): Map<string, number> {
   const counts = countByDir(files.filter(f => paths.has(f)))
-  for (const dir of unwalkedDirs)
-    counts.set(dir, [...paths].filter(p => p.startsWith(dir)).length)
+  for (const dir of unwalkedDirs) counts.set(dir, [...paths].filter(p => p.startsWith(dir)).length)
   return counts
 }
 

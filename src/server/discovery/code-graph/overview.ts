@@ -77,9 +77,10 @@ export function readGraphSourceFiles(dbPath: string): GraphSource[] {
     return [
       ...indexed.map(({ path }): GraphSource => ({ path, coverage: { kind: 'indexed' } })),
       ...LISTED_ONLY_REASONS.flatMap(reason =>
-        rowsOf(gapsOf.all(reason), PATH).map(
-          ({ path }): GraphSource => ({ path, coverage: { kind: 'listed_only', reason } }),
-        ),
+        rowsOf(gapsOf.all(reason), PATH).map(({ path }): GraphSource => ({
+          path,
+          coverage: { kind: 'listed_only', reason },
+        })),
       ),
     ]
   } finally {
