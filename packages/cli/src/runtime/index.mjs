@@ -391,6 +391,37 @@ export const offSinceDown = async (ctx, home) => isMarkedOff(ctx) && inMachine(c
 export const machineStandsStill = async (ctx, home) => inMachine(ctx, home) && !(await machineRuns(ctx))
 
 /**
+ * Would a setup that knows of no earlier Docker start Kovo's machine, which stands still, with what is in it? Not when there is none yet,
+ * and on a Mac and on Windows not when it finds a Docker of the user's that answers. It starts nothing.
+ * @returns {Promise<boolean>}
+ */
+export async function setupStartsMachine(ctx) {
+  const host = hostFor(ctx, false)
+  const homedir = () => ctx.homedir
+  switch (ctx.platform) {
+    case 'linux':
+      return (await linuxVmStatus(ctx)).kind !== 'absent'
+    case 'darwin':
+      return macos.setupStartsVm({ ...host, homedir })
+    case 'win32':
+      return windows.setupStartsDistro({ ...host, homedir, arch: arch() })
+    default:
+      return false
+  }
+}
+
+/**
+ * Is Kovo's own Docker without a machine, which only Linux has, off, and the one that this Kovo home would start? It starts nothing.
+ * @param {string} home @param {import('./last-docker.mjs').LastDocker} last
+ */
+export async function nativeDockerOff(ctx, home, last) {
+  if (ctx.platform !== 'linux' || inMachine(ctx, home)) return false
+  // The stack of such a home runs on the system's Docker.
+  if (last.kind === 'none' && onSystemDocker(ctx, home)) return false
+  return linux.ownEngineOff(linuxHost(ctx), last)
+}
+
+/**
  * Uninstall without --purge: stop Kovo's own sandbox, make sure that nothing starts it again, and keep its data, which a later
  * install uses again.
  * @returns {Promise<{ kind: 'stopped', packages?: import('./linux.mjs').KeptPackage[] } | { kind: 'failed', reason: string }>}

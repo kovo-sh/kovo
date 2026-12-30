@@ -13,7 +13,7 @@
 import { createServer as createHttpServer } from 'node:http'
 import { createConnection, createServer as createNetServer } from 'node:net'
 import { join } from 'node:path'
-import { CliError } from '../util.mjs'
+import { isQuestion } from '../util.mjs'
 import { readUsernsRepair, usernsRepairCommand } from './chromium-userns.mjs'
 import { guestWallCommand } from './lab-wall.mjs'
 import { probeKvm } from './linux-kvm.mjs'
@@ -169,7 +169,7 @@ export async function startVm(ctx, artifacts, opts) {
     }
   } catch (error) {
     // A question for the user, which the command asks.
-    if (error instanceof CliError && error.status === 'needs_human') throw error
+    if (isQuestion(error)) throw error
     return failed(`Kovo VM start failed: ${error?.message ?? error}`, retry())
   }
 }

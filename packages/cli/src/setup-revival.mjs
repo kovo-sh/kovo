@@ -5,10 +5,10 @@ import { markRead, peekJob, readJob, takeOutdatedReady } from './background-job.
 import { labProjectName } from './lab-boot.mjs'
 import { labBootConsent } from './lab-boot-consent.mjs'
 import { redactText } from './fix-prompt.mjs'
-import { folderNow, isRestorable, isStoppedByUser, keptLabBootedAt } from './lab-folders.mjs'
+import { folderNow, hasNoStartRecord, isRestorable, isStoppedByUser, keptLabBootedAt } from './lab-folders.mjs'
 import { lastLine, PROJECT_LABEL } from './lab-network.mjs'
 import { labFileOf } from './lab-state.mjs'
-import { otherPlace, whyNoBoot, whyOff } from './nested-labs.mjs'
+import { whyHeld, whyNoBoot, whyOff } from './nested-labs.mjs'
 import { machineSetToShare, offSinceDown } from './runtime/index.mjs'
 import { restartNotice } from './runtime/sick-vm.mjs'
 import { serverOutdated } from './server-pin.mjs'
@@ -125,8 +125,17 @@ const leadsAway = (home, repo, now) => !labJobRunning(home, repo, now) && ['else
 /** @param {string} home @param {string} repo */
 const placeOf = (home, repo) => folderNow(home, labProjectName(repo), repo).kind
 
+/**
+ * Only somebody starts it: the user stopped it, or nothing says which folder it was last started with.
+ * @param {string} home @param {string} repo
+ */
+function waitsForUser(home, repo) {
+  const project = labProjectName(repo)
+  return isStoppedByUser(home, project) || hasNoStartRecord(home, project) || placeOf(home, repo) === 'unclear'
+}
+
 /** @param {JobCtx} ctx @param {string} home @param {string} repo @returns {StoppedLab} */
-const stoppedLab = (ctx, home, repo) => ({ kind: 'stopped', repo, off: otherPlace(ctx, home, repo) })
+const stoppedLab = (ctx, home, repo) => ({ kind: 'stopped', repo, off: whyHeld(ctx, home, repo) })
 
 /**
  * The question about a first start that did not end tells how its job ended: when that was killed, the next `kovo lab boot` starts one.
@@ -164,10 +173,8 @@ export async function labLiveness(ctx, home, state, deps, deadline) {
   const held = live.kind === 'unrecorded' && liveLabBoot(home, repo, ctx.now()) === null ? await labHeld(ctx, home, repo, deps) : null
   if (held !== null) return held
   const isDown = live.kind === 'down' || live.kind === 'part_off' || live.kind === 'unrecorded'
-  // What runs of a lab whose folder is unclear goes on; only a new start has to be asked for.
-  return isDown && (isStoppedByUser(home, labProjectName(repo)) || placeOf(home, repo) === 'unclear')
-    ? stoppedLab(ctx, home, repo)
-    : live
+  // One that runs is live: whether it may go on, `lab-without-record.mjs` decides. Only a new start has to be asked for.
+  return isDown && waitsForUser(home, repo) ? stoppedLab(ctx, home, repo) : live
 }
 
 /**
@@ -263,7 +270,7 @@ function labWay(ctx, home, state, repo, now) {
   if (liveLabBoot(home, repo, now)) return { kind: 'boot' }
   if (labJobRunning(home, repo, now)) return { kind: 'restore' }
   const project = labProjectName(repo)
-  if (isStoppedByUser(home, project) || placeOf(home, repo) === 'unclear') return stoppedLab(ctx, home, repo)
+  if (waitsForUser(home, repo)) return stoppedLab(ctx, home, repo)
   const bootedAt = labBootedAt(state, repo) ?? keptLabBootedAt(home, project)
   const last = bootedAt === null ? state : lastLabBoot({ ...state, labBootedAt: bootedAt })
   const consent = labBootConsent(last, repo, labFileOf(home, repo))

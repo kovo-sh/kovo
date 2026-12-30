@@ -1,8 +1,8 @@
 /**
  * A lab without a record of the real folder it was last started with starts only when somebody types `kovo lab boot`, also after Docker or
- * the computer starts again. `kovo setup` and `kovo up` see to that before anything else of Kovo starts: a lab that runs goes on without
- * its restart policies and off Kovo's start list, one that rests starts only through Kovo, and one that Docker started after `kovo down`
- * stops. The typed boot, with the user's yes (`--same-app`), gives the policies back and writes the record.
+ * the computer starts again. `kovo setup` and `kovo up` see to that before anything else of Kovo starts: a lab that runs in a plain folder
+ * goes on without its restart policies and off Kovo's start list, one that rests starts only through Kovo, and one that runs behind a link
+ * or that Docker started after `kovo down` stops. The typed boot, with the user's yes (`--same-app`), gives the policies back and writes the record.
  * The real commands run on a fake engine that keeps the containers of each lab and restarts them as Docker does; a boot or a restore is a
  * stand-in that begins its start for real. `lab-restart-policy-docker.test.ts` does the same on a real engine.
  */
@@ -374,7 +374,7 @@ for (const [command, make] of Object.entries(COMMANDS)) {
         rmSync(join(pc.home, 'labs', file))
     },
   }))
-    test(`${command}: a lab ${record} that runs behind a link goes on until Docker starts it, is stopped then, and a typed boot starts it`, async t => {
+    test(`${command}: a lab ${record} that runs behind a link is stopped at once and keeps its data, and a typed boot starts it`, async t => {
       const pc = await make(t)
       const project = labProjectName(pc.desk)
       forget(pc, pc.desk)
@@ -382,15 +382,11 @@ for (const [command, make] of Object.entries(COMMANDS)) {
       writeLab(other)
       renameSync(pc.desk, `${pc.desk}-before`)
       symlinkSync(other, pc.desk)
-      const goesOn = await pc.again()
-      assert.doesNotMatch(goesOn.stdout, /may have run on this lab/)
-      assert.deepEqual([pc.runs(project), pc.policies(project)], [true, NONE])
-      // As after a start of Kovo's own Docker that nobody has looked at yet.
-      noteDockerStart(pc.home)
       const answer = await pc.again()
       const said = saidOf(answer)
-      const ran = `Docker started the lab of ${pc.desk} together with itself, and Kovo has no record of the folder it was last started with. Its path leads to ${other} now: ${pc.desk} is a link to ${other}. The app in that folder may have run on this lab's data. Kovo stopped it and kept the data.`
+      const ran = `The lab of ${pc.desk} runs, and its path leads to ${other} now: ${pc.desk} is a link to ${other}. Kovo has no record of the folder it was last started with. The app in that folder may have run on this lab's data. Kovo stopped it and kept the data.`
       assert.equal(said.split(ran).length, 2, said)
+      assert.doesNotMatch(said, /Docker started/)
       names(answer, pc.desk)
       assert.ok(said.includes(`It leads to ${other} now`), said)
       assert.deepEqual([pc.runs(project), pc.policies(project)], [false, NONE])
@@ -738,19 +734,26 @@ test('status names a lab that is off after a restart, says while it runs that it
   names(await pc.kovo('status'), pc.desk)
 })
 
-test('status says of a lab without a start record that Docker started behind a link that the next setup stops it', async t => {
+test('status says of a lab without a start record that runs behind a link that the next setup stops it, and changes nothing', async t => {
   const pc = await computer(t)
   drop(pc, pc.desk)
   renameSync(pc.desk, `${pc.desk}-before`)
   symlinkSync(pc.shop, pc.desk)
-  namesRunning(await pc.kovo('status'), pc.desk)
-  noteDockerStart(pc.home)
   const before = pc.look(labProjectName(pc.desk))
-  assert.match(
-    saidOf(await pc.kovo('status')),
-    /desk is a link to \S+shop\. The next `kovo setup --json` stops it/,
-  )
-  assert.deepEqual([pc.changes, pc.look(labProjectName(pc.desk))], [[], before])
+  for (const [note, starts] of [
+    [() => {}, /The lab of \S+desk runs, and its path leads to \S+shop now: /],
+    [
+      () => noteDockerStart(pc.home),
+      /Docker started the lab of \S+desk together with itself, and /,
+    ],
+  ]) {
+    note()
+    const said = saidOf(await pc.kovo('status'))
+    assert.match(said, starts)
+    assert.match(said, /desk is a link to \S+shop\..* The next `kovo setup --json` stops it/)
+    assert.doesNotMatch(said, /goes on|does not start it again/)
+    assert.deepEqual([pc.changes, pc.look(labProjectName(pc.desk))], [[], before])
+  }
 })
 
 test('a lab that the user stopped is held too, and is not named', async t => {

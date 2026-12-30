@@ -6,11 +6,12 @@
 // A lab that Kovo stopped starts only through Kovo, which looks at its folder first ({@link startOnlyThroughKovo}). What brings one back
 // after `kovo down` is Kovo's own mark (`markStoppedByDown`), not the restart policy of its containers: they have none while they rest.
 // After an uninstall there is no Kovo to look at the folder, so there only the restart policies go.
+import { appFolders } from './app-folder.mjs'
 import { endJob, forgetEnded, runningJobs } from './background-job.mjs'
 import { BUILD_LABEL } from './lab-egress.mjs'
 import { labProjectName, RELAY_LABEL, stopInOrder } from './lab-engine.mjs'
 import {
-  clearStoppedByDown, clearStoppedByUser, heldRestarts, heldSwaps, holdRestarts, holdSwaps, isOwnFolder, labsToBringBack,
+  clearStoppedByDown, clearStoppedByUser, hasNoStartRecord, heldRestarts, heldSwaps, holdRestarts, holdSwaps, isOwnFolder, labsToBringBack,
   markKeptByUninstall, markStoppedByDown, recordStart, rememberedLabFolders,
 } from './lab-folders.mjs'
 import { dropEndedStarts, LAB_JOB_PREFIX, labJobOf } from './lab-held-files.mjs'
@@ -21,6 +22,7 @@ import { labsToStart, takeOffStartList } from './lab-start-list.mjs'
 import { osProcessPort } from './openrouter-signin.mjs'
 import { labBootedAt, loadSetupState } from './setup-state.mjs'
 import { inspected } from './stack-owner.mjs'
+import { isQuestion } from './util.mjs'
 
 /**
  * @typedef {import('./lab-network.mjs').LabEngine} LabEngine
@@ -153,7 +155,10 @@ export const restLab = async (ctx, engine, home, project, job) =>
  */
 export async function stopRefusedLab(ctx, engine, home, project) {
   // When Docker does not say, the stop does.
-  const containers = await labContainers(engine, project).catch(() => null)
+  const containers = await labContainers(engine, project).catch(error => {
+    if (isQuestion(error)) throw error
+    return null
+  })
   if (containers?.length === 0) return ''
   const ran = containers === null || containers.some(isOn)
   const stop = await held(engine, home, project, await restUnlocked(ctx, engine, home, project, 'ours', 'all_at_once'))
@@ -176,6 +181,7 @@ async function restUnlocked(ctx, engine, home, project, job, order) {
   try {
     hadPolicies = await takeRestarts(engine, home, project, await labContainers(engine, project))
   } catch (error) {
+    if (isQuestion(error)) throw error
     failure = String(error?.message ?? error)
   }
   // Also after a failure: what runs stops all the same.
@@ -276,6 +282,8 @@ export async function holdLab(engine, home, project) {
     if (containers.some(startsByPolicy) && (await labContainers(engine, project)).some(startsByPolicy))
       throw new Error("the containers of the lab still have a restart policy after Docker's yes")
   } catch (error) {
+    // Docker is not on, because Kovo asks the user first: nothing can start the lab.
+    if (isQuestion(error)) throw error
     return { runs, failure: String(error?.message ?? error) }
   }
   return { runs, failure: starts.kind === 'failed' ? starts.reason : null }
@@ -299,6 +307,7 @@ async function held(engine, home, project, stop) {
     await startOnlyThroughKovo(engine, home, project)
     return stop
   } catch (error) {
+    if (isQuestion(error)) throw error
     return noHalfStop(home, project, { kind: 'failed', reason: String(error?.message ?? error) })
   }
 }
@@ -330,6 +339,7 @@ export async function beginStart(engine, home, project, repo, labFile) {
       holdRestarts(home, project, {})
     }
   } catch (error) {
+    if (isQuestion(error)) throw error
     return { kind: 'failed', reason: String(error?.message ?? error) }
   }
   recordStart(home, project, repo, labFile)
@@ -373,8 +383,7 @@ export function labFolder(ctx, home, project) {
   const remembered = rememberedLabFolders(home).find(lab => lab.project === project)
   if (remembered !== undefined) return remembered.repo
   // A lab an older Kovo booted. The record has the path the sandbox sees, which is another one where the sandbox has a copy.
-  const { app } = loadSetupState(home, ctx.now())
-  const paths = [app === null || app.kind === 'url' ? null : app.path, readLabRecord(home, project)?.restore?.root ?? null]
+  const paths = [...appFolders(loadSetupState(home, ctx.now())), readLabRecord(home, project)?.restore?.root ?? null]
   return paths.find(path => path !== null && labProjectName(path) === project) ?? null
 }
 
@@ -396,7 +405,8 @@ export async function stopRunningLabs(ctx, engine, home, ownEngine) {
     if (readLabRecord(home, project) !== null) markStoppedByDown(home, project, repo)
     const stop = await stopLab(ctx, engine, home, project)
     const isMarked = labsToBringBack(home).some(lab => lab.project === project)
-    labs.push({ name: repo ?? project, stop, returns: isMarked && repo !== null && isOwnFolder(home, project, repo) })
+    const isKnown = repo !== null && !hasNoStartRecord(home, project) && isOwnFolder(home, project, repo)
+    labs.push({ name: repo ?? project, stop, returns: isMarked && isKnown })
   }
   await dropEndedStarts(ctx, home, null)
   return { kind: 'done', labs }

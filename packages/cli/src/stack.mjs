@@ -29,7 +29,7 @@ import { allowWslUp, keepThisWslUp, letThisWslStop, offSinceDown } from './runti
 import { closeSandboxFolders } from './sandbox-folders.mjs'
 import { machineStopText, offText, stopOwnMachine } from './sandbox-stop.mjs'
 import { kovoCommand } from './user-command.mjs'
-import { CliError, STATE_FILE, parseIntOption, readState } from './util.mjs'
+import { CliError, isQuestion, STATE_FILE, parseIntOption, readState } from './util.mjs'
 import {
   ServerMismatchError, assertImagePin, assertServerPin, nearestImageWarning, serverMismatchEnvelope, errorFixes,
 } from './server-pin.mjs'
@@ -74,6 +74,7 @@ export async function enableLocalLab(ctx, home) {
     await startStack({ ...ctx, env: { ...ctx.env, KOVO_LAB_COPIES: hasCopyGate(home) ? '1' : '' } }, { json: true, dir: home })
     return { kind: 'enabled' }
   } catch (error) {
+    if (isQuestion(error)) throw error
     const hint = error instanceof CliError && error.hint ? ` ${error.hint}` : ''
     const message = String(error?.message ?? error).replace(/\.$/, '')
     const reason = redactText(`Kovo could not restart with local labs enabled: ${message}.${hint}`, { max: Number.POSITIVE_INFINITY })
@@ -368,6 +369,8 @@ export async function cmdDown(ctx, flags, emit = null) {
   } catch (error) {
     // Only a `--json` call has something unsaid here. The envelope of a thrown error is cut at a length, so it is written whole.
     if (emit === null || said.length === 0) throw error
+    const words = [redactText(error?.message ?? error, { max: Number.POSITIVE_INFINITY }), ...said].join(' ')
+    if (isQuestion(error)) return emit('needs_human', words, {}, errorFixes(error))
     const fixes = error?.hint ? [{ text: redactText(error.hint), command: null }] : []
     return emit('error', `${redactText(error?.message ?? error)} ${said.join(' ')}`, {}, fixes)
   }

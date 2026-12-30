@@ -57,7 +57,7 @@ import {
 import { percentOf, withAmount } from './terminal-progress.mjs'
 import { recordStartedStack, startedStackUnchanged, stackFingerprint } from './stack-fingerprint.mjs'
 import { errorFixes, serverOutdated } from './server-pin.mjs'
-import { assertNever, createContext } from './util.mjs'
+import { assertNever, createContext, isQuestion } from './util.mjs'
 
 export { JOB_WAIT_MS } from './background-job.mjs'
 export {
@@ -65,7 +65,7 @@ export {
   waitsOnHuman,
 } from './setup-job-poll.mjs'
 export {
-  dropShownFailures, emitRunning, kovoFixes, LAB_BOOT, labBootEntry, labBootFixes, labData, labJobResult, labOutcome,
+  askLeftQuestion, dropShownFailures, emitRunning, kovoFixes, LAB_BOOT, labBootEntry, labBootFixes, labData, labJobResult, labOutcome,
   markFailureShown, progressText, runningJobData, setupJobStatus, setupRunStatus, stepJobStatus, UAC_THEN,
 } from './setup-job-report.mjs'
 export {
@@ -98,8 +98,9 @@ export {
  *   | { kind: 'runtime_issue', result: import('./setup-recovery.mjs').RuntimeIssue }
  *   | JobError} StartResult `note`: a sentence about this start that the user has to know. `labNews`: what
  *   it did to other labs; absent without any
- * @typedef {{ kind: 'error', reason: string, fixes: import('./lab-network.mjs').KovoFix[] }} JobError `fixes`: the
- *   commands that resolve it, before the job is retried
+ * @typedef {{ kind: 'error', reason: string, fixes: import('./lab-network.mjs').KovoFix[], status?: 'needs_human' }} JobError `fixes`:
+ *   the commands that resolve it, before the job is retried. `status`: the job did not fail, it asks the user (`CliError.status`), and
+ *   whoever reads its end asks that (`throwQuestion`); an error has none
  * @typedef {{ kind: 'cancelled', reason: string }} JobCancelled `kovo lab down` stopped the job (`lab-lock.mjs`)
  * @typedef {(Exclude<LabBootResult, { kind: 'ready' }> | JobError | JobCancelled
  *   | (Extract<LabBootResult, { kind: 'ready' }> & { hostPorts: import('./lab-vm.mjs').PublishResult }))
@@ -261,7 +262,8 @@ export async function runJobTask(caller, home, name, task, deps, startedAt) {
   } catch (error) {
     // Never cut: the cause of a Docker failure is at the end of its message.
     const reason = redactText(/** @type {any} */ (error)?.message ?? error, { max: Number.POSITIVE_INFINITY })
-    result = { kind: 'error', reason, fixes: errorFixes(error) }
+    const asks = isQuestion(error) ? { status: /** @type {const} */ ('needs_human') } : {}
+    result = { kind: 'error', reason, fixes: errorFixes(error), ...asks }
   }
   result = withNews(task, result, takeLabNews(ctx))
   logFailure(home, task, result)

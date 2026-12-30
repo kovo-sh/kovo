@@ -7,7 +7,7 @@ import { labProjectName, LAB_PROJECT_PREFIX } from './lab-boot.mjs'
 import { newsOf, tellLabNews } from './lab-news.mjs'
 import { whyOff } from './nested-labs.mjs'
 import * as windows from './runtime/windows.mjs'
-import { assertNever } from './util.mjs'
+import { assertNever, CliError } from './util.mjs'
 
 /**
  * @typedef {import('./setup-jobs.mjs').JobCtx} JobCtx
@@ -143,8 +143,21 @@ export async function pollTask(ctx, home, task, deps, deadline, reader) {
   const name = task.kind === 'start' ? START_JOB : RUNTIME_JOB
   const options = { spawnJob: deps.spawnJob(ctx, deps), deadline, yieldOn: waitsOnHuman, keep: () => false, onRunning: onRunning(reader) }
   const poll = await awaitOrRestart(ctx, home, name, task, options, async () => true)
-  if (poll.kind === 'finished') tellLabNews(ctx, newsOf(poll.result))
+  if (poll.kind === 'finished') {
+    tellLabNews(ctx, newsOf(poll.result))
+    throwQuestion(poll.result)
+  }
   return poll
+}
+
+/**
+ * A question that came up in a job is a question of the command that reads the end of that job, as if it had come up there.
+ * @param {JobResult} result
+ */
+export function throwQuestion(result) {
+  if (result.kind !== 'error' || result.status === undefined) return
+  const remediation = result.fixes.map(({ text, command }) => ({ code: 'next_step', message: text, command }))
+  throw new CliError(result.reason, { status: result.status, remediation })
 }
 
 /**
@@ -185,5 +198,6 @@ export async function pollLabTask(ctx, home, task, deps, deadline, reader) {
     : awaitOrRestart(ctx, home, name, task, options, mayRestart))
   if (reader === 'window' && poll.kind !== 'running' && readJob(home, name)?.task?.kind === 'lab_restore')
     markRead(home, name, ctx.now(), end => !isStop(end))
+  if (poll.kind === 'finished') throwQuestion(poll.result)
   return poll
 }

@@ -1,9 +1,9 @@
 // @ts-check
 // What setup's background jobs report: a running job's progress, a crashed or finished one's outcome with the commands that help,
 // and the envelope data of both. `kovo setup`, `kovo status` and `kovo lab boot` all take their words from here.
-import { dropRead, isStop, markRead, peekJob } from './background-job.mjs'
+import { dropRead, isStop, markRead, peekJob, readJob } from './background-job.mjs'
 import { blockedHostsSummary } from './lab-egress.mjs'
-import { appRepo, labJobName, RUNTIME_JOB, SETUP_AGAIN, START_JOB, waitsOnHuman } from './setup-job-poll.mjs'
+import { appRepo, labJobName, RUNTIME_JOB, SETUP_AGAIN, START_JOB, throwQuestion, waitsOnHuman } from './setup-job-poll.mjs'
 import { completed, failed, needsHuman, remediation } from './setup-recovery.mjs'
 import { isPassed, nextStep, stoppedData } from './setup-state.mjs'
 import { percentOf } from './terminal-progress.mjs'
@@ -93,6 +93,21 @@ export function markFailureShown(home, state, step, now, shown) {
     const reason = result.kind === 'failed' ? result.hint : result.kind === 'error' ? result.reason : null
     return reason === shown.reason
   })
+}
+
+/**
+ * `kovo status` asks what one of setup's jobs, which has ended since the last call, has to ask the user. Once: the next call may find it
+ * answered, and setup's own job asks again when it is not.
+ * @param {string} home @param {SetupState} state @param {number} now
+ */
+export function askLeftQuestion(home, state, now) {
+  for (const step of RESTORED_STEPS) {
+    const name = stepJobName(state, step)
+    const end = name === null ? null : peekJob(home, name, now)
+    if (name === null || end?.kind !== 'finished' || readJob(home, name)?.read === true) continue
+    markRead(home, name, now, left => left.kind === 'finished' && left.result.kind === 'error' && left.result.status !== undefined)
+    throwQuestion(end.result)
+  }
 }
 
 /**

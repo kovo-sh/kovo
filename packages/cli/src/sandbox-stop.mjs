@@ -7,7 +7,9 @@
 import { runningJobs } from './background-job.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { lastLine, PROJECT_LABEL } from './lab-network.mjs'
-import { endWslKeeper, lastDocker, machineStandsStill, offSinceDown, runtimeFor, stopMachine } from './runtime/index.mjs'
+import {
+  endWslKeeper, lastDocker, machineStandsStill, nativeDockerOff, offSinceDown, setupStartsMachine, stopMachine,
+} from './runtime/index.mjs'
 import { machineHere, machineOf, markMachineOff } from './runtime/own-machine.mjs'
 import { activeSetupRun } from './setup-lock.mjs'
 import { loadSetupState } from './setup-state.mjs'
@@ -80,17 +82,16 @@ export async function machineOff(ctx, home) {
 }
 
 /**
- * Is Kovo's own Docker off, so that the next command that needs it starts it? It starts nothing. A Docker of the user's is never Kovo's;
- * where no record says which one Kovo ran in, its machine counts.
+ * Is Kovo's own Docker off, so that the next command that needs it starts it? It starts nothing. A Docker of the user's is never Kovo's.
+ * Where no record says which one Kovo ran in, as after `kovo setup --reset`, the one that is on this computer counts, unless setup would
+ * take another one that answers.
  * @param {object} ctx @param {string} home
  */
 export async function ownDockerOff(ctx, home) {
-  if (await offSinceDown(ctx, home)) return true
-  const { kind } = lastDocker(ctx, home)
-  if (kind !== 'users' && (await machineStandsStill(ctx, home))) return true
-  // Only on Linux Kovo's own Docker can run without a machine.
-  if (ctx.platform !== 'linux' || kind !== 'own') return false
-  return (await runtimeFor({ ...ctx, env: { ...ctx.env, KOVO_HOME: home } }, false).detect()).kind !== 'ready'
+  const last = lastDocker(ctx, home)
+  if (last.kind === 'users') return false
+  if (await machineStandsStill(ctx, home)) return last.kind === 'own' || setupStartsMachine(ctx)
+  return nativeDockerOff(ctx, home, last)
 }
 
 /** @param {'down' | 'other'} off @param {{ platform: string }} ctx */

@@ -156,6 +156,32 @@ export async function engineThatAnswers(ctx) {
   }
 }
 
+/**
+ * Is Kovo's own engine off, and the one that a start or an install would start? Not while a Docker answers that Kovo would use, also when
+ * a client program is missing for it. Only looks.
+ * @param {RuntimeCtx} ctx @param {import('./last-docker.mjs').LastDocker} last @returns {Promise<boolean>}
+ */
+export async function ownEngineOff(ctx, last) {
+  const found = await probe(ctx, last)
+  switch (found.kind) {
+    case 'stopped':
+      return true
+    case 'absent':
+      // An install puts the programs back and starts the engine on the data that is there. Without data there is nothing to start in it.
+      return last.kind === 'own' || exists(ctx, linuxPaths(ctx.homedir).dataRoot)
+    case 'ready':
+    case 'needs_buildx':
+    case 'needs_compose':
+    case 'users_down':
+      return false
+    case 'blocked':
+      // Kovo could not look. The one that is on record counts as off.
+      return last.kind === 'own'
+    default:
+      return assertNever(found)
+  }
+}
+
 /** Are the programs the engine starts with there, and does the docker that asks it run? The install record alone can outlive them. */
 async function programsThere(ctx, p) {
   for (const path of [p.docker, p.dockerd, p.dockerdRootless, p.rootlesskit]) if (!(await exists(ctx, path))) return false

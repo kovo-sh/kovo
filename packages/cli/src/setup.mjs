@@ -108,7 +108,7 @@ import {
   stepJobStatus,
   takeRestoreWarnings,
 } from './setup-jobs.mjs'
-import { CliError } from './util.mjs'
+import { CliError, isQuestion } from './util.mjs'
 import { chosenAppEmit } from './chosen-app-emit.mjs'
 import { otherKovoWarnings } from './which-kovo.mjs'
 import { explicitApp, setupDeps } from './setup-deps.mjs'
@@ -269,8 +269,12 @@ export async function cmdSetup(ctx, flags, overrides = {}) {
         return code
       }
     } catch (error) {
-      shown.end('failed')
-      if (window) await notifyStopped(ctx, deps, { status: 'error', message: String(error?.message ?? error), data: {} }, home)
+      const status = isQuestion(error) ? 'needs_human' : 'error'
+      shown.end(stepEndOf(status, {}))
+      if (window) {
+        leaveAnswer(home, status)
+        await notifyStopped(ctx, deps, { status, message: String(error?.message ?? error), data: {} }, home)
+      }
       throw error
     } finally {
       typed = null

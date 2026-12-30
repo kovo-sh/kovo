@@ -35,7 +35,7 @@ export function put(file, text = '') {
  * The Docker in Kovo's machine. `world.containers`: what runs, by name, with its labels; `world.did`: what happened, in order.
  * @returns {(args: string[]) => object}
  */
-const dockerIn = world => args => {
+export const dockerIn = world => args => {
   const drop = (project, what) => {
     let some = false
     for (const [name, labels] of world.containers)
@@ -80,8 +80,11 @@ const dockerIn = world => args => {
   return ok(rows.map(row => `${row}\n`).join(''))
 }
 
-/** A computer where Kovo was set up in its own sandbox, and runs with a lab. `system(world, homedir)` answers its programs. */
-function computer(t, platform, system) {
+/**
+ * A computer where Kovo was set up in its own sandbox, and runs with a lab. `system(world, homedir)` answers its programs.
+ * `world.setup`: setup's ports that a test replaces.
+ */
+export function computer(t, platform, system) {
   t.mock.method(globalThis, 'fetch', async url => assert.fail(`no download expected: ${url}`))
   const homedir = mkdtempSync(join(tmpdir(), 'kovo-down-'))
   t.after(() => rmSync(homedir, { recursive: true, force: true }))
@@ -120,6 +123,7 @@ function computer(t, platform, system) {
       runner: world.runner,
       stdout: text => (stdout += text),
       stderr: text => (stderr += text),
+      setup: world.setup,
     })
     await world.settled?.()
     const envelope = args.includes('--json') ? JSON.parse(stdout) : null

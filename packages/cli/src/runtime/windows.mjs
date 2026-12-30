@@ -265,6 +265,12 @@ async function installUnless(ctx, find) {
 export const ownSandboxHere = ctx => ctx.fs.access(distroDisk(ctx)).then(() => true, () => false)
 
 /**
+ * Would a first setup start a distro of Kovo's that is there? Not when Docker Desktop answers, which the setup takes. It starts nothing.
+ * @param {RuntimeCtx} ctx
+ */
+export const setupStartsDistro = async ctx => (await ownSandboxHere(ctx)) && (await detectDesktop(ctx)) === null
+
+/**
  * The Docker that Kovo does not run in, and that may hold a Kovo too: Docker Desktop, or Kovo's distro. It starts neither.
  * @param {RuntimeCtx} ctx @param {Exclude<import('./last-docker.mjs').LastDocker, { kind: 'none' }>} last
  * @returns {Promise<import('./last-docker.mjs').OtherDocker[]>}

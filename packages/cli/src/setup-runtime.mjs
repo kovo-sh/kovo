@@ -23,7 +23,7 @@ import {
 import { recordStartedStack } from './stack-fingerprint.mjs'
 import { OtherKovoError, downStack, resolveStackConfig, runStackDocker, stackPaths } from './stack.mjs'
 import { isStackContainer, readEngine } from './stack-owner.mjs'
-import { assertNever, CliError } from './util.mjs'
+import { assertNever, CliError, isQuestion } from './util.mjs'
 
 /**
  * @typedef {import('./setup-state.mjs').SetupState} SetupState
@@ -133,6 +133,8 @@ export async function stopSandboxBeforeReset(ctx, flags, deps, home) {
   try {
     await deps.stopSandbox(ctx, home, previous)
   } catch (error) {
+    // Nothing is reset before the user has answered.
+    if (isQuestion(error)) throw error
     if (previous === 'vm' || (await engineThatAnswers(hostOf(ctx))).kind !== 'none') throw error
     // It may hang, and still be Kovo's own.
     await stopNativeDaemon(ctx)

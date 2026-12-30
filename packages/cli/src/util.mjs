@@ -32,6 +32,12 @@ export class CliError extends Error {
 }
 
 /**
+ * Does this error ask the user something? Then the command answers with the question, and nobody on the way takes it for a failure.
+ * @param {unknown} error @returns {error is CliError}
+ */
+export const isQuestion = error => error instanceof CliError && error.status === 'needs_human'
+
+/**
  * Strip Kovo's own secret shapes (64-hex session/pairing secrets, `kovo_local=` / `bootstrap=` values).
  * This is only the Kovo-specific base pass of the CLI redactor: any server- or target-derived text must go
  * through `redactText` (`fix-prompt.mjs`), which also covers headers, auth schemes, JWTs and token shapes.

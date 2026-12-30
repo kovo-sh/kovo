@@ -15,7 +15,8 @@ import { restartStatusWithSignIn } from './signin-failure.mjs'
 import { RESTART_QUESTION, restartChoices, waitingRestartSignIn } from './setup-windows.mjs'
 import { localConnection, remediation, skippedFixes, STEP_COMMAND_RESUME } from './setup-recovery.mjs'
 import {
-  JOB_WAIT_MS, labLiveness, labReturn, markFailureShown, setupJobStatus, setupLabWay, setupRunStatus, stepJobStatus, unreadRestoreWarnings,
+  askLeftQuestion, JOB_WAIT_MS, labLiveness, labReturn, markFailureShown, setupJobStatus, setupLabWay, setupRunStatus, stepJobStatus,
+  unreadRestoreWarnings,
 } from './setup-jobs.mjs'
 import { labsDueWarnings, labsLeftOffWarnings } from './nested-labs.mjs'
 import { labsOffWarnings } from './lab-without-record.mjs'
@@ -82,6 +83,7 @@ export async function cmdSetupStatus(ctx, flags, overrides = {}) {
         remediation('Check setup progress', STATUS),
       ])
     }
+    if (!state.restartPending) askLeftQuestion(home, state, ctx.now())
     const health = isPassed(state.steps.start) && !state.restartPending ? await deps.checkHealth(ctx, localConnection(ctx, home)) : null
     /** What there is to say of setup's lab when Kovo does not start it by itself. */
     let rests = null

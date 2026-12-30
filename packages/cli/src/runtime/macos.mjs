@@ -193,6 +193,17 @@ export const ownSandboxHere = async (ctx, paths = macPaths(ctx)) =>
   (await exists(ctx, paths.colimaProfileDir)) && (await isKovosMachine(ctx, paths))
 
 /**
+ * Would a first setup start a VM of Kovo's that is there: its folder, or only its data disk? Not when a Docker answers, which the setup
+ * takes. It starts nothing. @param {RuntimeCtx} ctx
+ */
+export async function setupStartsVm(ctx) {
+  const paths = macPaths(ctx)
+  if (!(await exists(ctx, paths.colimaProfileDir)) && !(await exists(ctx, paths.dataDisk))) return false
+  const found = await probeEngine(ctx, paths, await availableClis(ctx, paths), NEVER_RAN)
+  return found.kind !== 'ready' && !(found.kind === 'needs_program' && onlyClient(found, NEVER_RAN))
+}
+
+/**
  * The Dockers of this Mac that Kovo does not run in, and that may hold a Kovo too. It starts nothing.
  * @param {RuntimeCtx} ctx @param {Exclude<LastDocker, { kind: 'none' }>} last @returns {Promise<import('./last-docker.mjs').OtherDocker[]>}
  */

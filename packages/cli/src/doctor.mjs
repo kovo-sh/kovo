@@ -13,6 +13,7 @@ import {
   check, containerLimitsChecks, engineHost, FAIL, firstLine, foldersCheck, isProbeFailure, PASS, scanWorkerCheck, WARN,
 } from './doctor-scan-checks.mjs'
 import { emitWithNews } from './lab-news.mjs'
+import { refuseThroughLink } from './lab-without-record.mjs'
 import { keptData, keptDataChecks } from './kept-data.mjs'
 import { askWhere } from './kovo-elsewhere.mjs'
 import { DEGRADED_DOCKER_HINT, checkHealth, degradedDockerRemediation, describeHealth, resolveHome } from './rpc.mjs'
@@ -142,6 +143,8 @@ export async function runDoctor(ctx, flags) {
   if (!flags.url && (await offSinceDown(ctx, home))) return doctorWhileOff(ctx, flags)
   const started = ctx.now()
   const config = resolveStackConfig(ctx, home, flags)
+  // The checks below start Kovo's Docker, and each would take the question for its own failure.
+  await refuseThroughLink(ctx, home, null)
   const paths = stackPaths(home)
   const haveCompose = existsSync(paths.compose)
   const probes = runtimeProbes(ctx, config)

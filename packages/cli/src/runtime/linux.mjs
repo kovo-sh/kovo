@@ -45,7 +45,7 @@ export {
 export { endLinger, engineProcess, systemdUnit } from './linux-engine.mjs'
 export { cleanup, retireEngine } from './linux-engine-removal.mjs'
 export { APPARMOR_PROFILE_NAME, linuxPaths, RESUME_COMMAND, SERVICE_NAME, shQuote } from './linux-host.mjs'
-export { detect, engineThatAnswers, systemDocker } from './linux-probe.mjs'
+export { detect, engineThatAnswers, ownEngineOff, systemDocker } from './linux-probe.mjs'
 export { apparmorProfile, keptPackages } from './linux-root-fixes.mjs'
 
 /**

@@ -78,6 +78,11 @@ function refuses({ code, envelope }, { desk, other }) {
   assert.deepEqual([code, envelope.status], [0, 'needs_human'], JSON.stringify(envelope))
   const { message } = envelope.data
   assert.match(message, /Kovo did not start its Docker/)
+  // The question is all there is to say of the labs.
+  assert.deepEqual(
+    envelope.warnings.filter(({ code }) => code.startsWith('lab_')),
+    [],
+  )
   assert.ok(
     message.includes(`Kovo does not know whether the lab of ${desk} still belongs`),
     message,

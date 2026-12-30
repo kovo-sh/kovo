@@ -500,6 +500,20 @@ test('the refusal for a swapped path names the lab file of the other folder when
   assert.deepEqual(await offered('--compose-file', '.kovo/slip.yml'), [command])
 })
 
+/** What runs behind a link is stopped, with its containers kept, and setup asks whose lab it is. */
+async function setupStopsIt(pc, now) {
+  const asked = await pc.cli('setup')
+  assert.equal(asked.envelope.status, 'needs_human', asked.stdout)
+  const said = asked.envelope.warnings.filter(({ code }) => code === 'lab_stopped')
+  assert.equal(said.length, 1, asked.stdout)
+  assert.ok(
+    said[0].message.startsWith(`The lab of ${pc.shop} runs, and its path leads to ${now} now: `),
+    said[0].message,
+  )
+  assert.doesNotMatch(asked.stdout, /Docker started/)
+  assert.deepEqual([pc.labs.get(pc.project), pc.starts], [false, []])
+}
+
 for (const [what, makeOlder] of Object.entries(OLDER)) {
   for (const git of [true, false])
     test(`${git ? 'in a git repository' : 'outside of git'}: a link that is newer than the lab of an older Kovo is asked about (on record: ${what})`, async t => {
@@ -507,11 +521,9 @@ for (const [what, makeOlder] of Object.entries(OLDER)) {
       makeOlder(pc)
       renameSync(dirname(pc.shop), join(pc.top, 'disk'))
       symlinkSync(join(pc.top, 'disk'), dirname(pc.shop))
-      // What runs goes on, and nothing is written down.
-      assert.equal((await pc.cli('setup')).data.complete, true)
+      await setupStopsIt(pc, join(pc.top, 'disk/shop'))
       assert.equal(writtenPlace(pc), null)
 
-      pc.engine.docker(['stop', pc.project])
       const command = `kovo lab boot --repo ${pc.shop} --same-app --json`
       for (const [args, status] of [
         [['status'], 'ok'],
@@ -620,12 +632,14 @@ for (const [record, makeOlder] of Object.entries(OLDER))
       const led = change(pc)
       const project = readLabRecord(pc.home, pc.project)
       const running = labNotes(pc.home)
-      // One that runs is left running.
-      const runs = await pc.cli('setup')
-      assert.equal(runs.data.complete, true, runs.stdout)
-      assert.deepEqual([pc.isRunning(pc.shop), labNotes(pc.home)], [true, running])
-
-      pc.engine.docker(['stop', pc.project])
+      // One that runs is left running in a plain folder only.
+      if (led.links.length > 0) await setupStopsIt(pc, led.now)
+      else {
+        const runs = await pc.cli('setup')
+        assert.equal(runs.data.complete, true, runs.stdout)
+        assert.deepEqual([pc.isRunning(pc.shop), labNotes(pc.home)], [true, running])
+        pc.engine.docker(['stop', pc.project])
+      }
       markStoppedByDown(pc.home, pc.project, pc.shop)
       const before = labNotes(pc.home)
       const said = []
@@ -1249,11 +1263,14 @@ for (const [where, step] of Object.entries(STEPS))
       await setupBoots(pc)
     })
 
-    test(`${where}, a first start whose containers still run, with ${name} at its path: Kovo asks the user, and leaves them`, async t => {
+    test(`${where}, a first start whose containers still run, with ${name} at its path: Kovo asks the user, and ${AT_PATH[name].link ? 'setup stops them' : 'leaves them'}`, async t => {
       const pc = await unrecorded(t, { leave: pc => pc.labs.set(pc.project, true), step, name })
-      await askEach(pc, ['status', 'setup', 'setup', 'status'], name, true)
-      hasNoRecord(pc)
+      const { link } = AT_PATH[name]
+      await askEach(pc, ['status'], name, true)
       assert.equal(pc.isRunning(pc.shop), true)
+      await askEach(pc, ['setup', 'setup', 'status'], name, !link)
+      hasNoRecord(pc)
+      assert.equal(pc.isRunning(pc.shop), !link)
       await bootStarts(pc, name)
     })
   }

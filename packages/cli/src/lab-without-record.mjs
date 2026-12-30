@@ -2,11 +2,14 @@
 // Labs that have no record of the real folder they were last started with (`labsWithoutRecord`). Kovo does not start one by itself. Nothing
 // else does either after {@link holdOldLabs}, which setup, `kovo up`, `kovo upgrade` and a boot do before anything else of Kovo starts:
 //
-//   it runs    it goes on as it is, without its restart policies and off the list of what a start of Kovo's Docker starts again. So it
-//              is off after a restart of the computer. Its next stop closes it like one that rests
 //   it rests   its containers start only through Kovo (`startOnlyThroughKovo`)
-//   it runs although `kovo down` stopped it: Docker started it together with itself, and nobody looked at its folder. Kovo stops it
-//   it runs, and Kovo has started its own Docker since it last looked (`noteDockerStart`): the same
+//   it runs    in a plain folder it goes on as it is, without its restart policies and off the list of what a start of Kovo's Docker
+//              starts again. So it is off after a restart of the computer. Its next stop closes it like one that rests
+//   it runs, and Kovo stops it at once and keeps its data ({@link whyStop}):
+//              its path leads through a link: nothing says that the folder there now is the lab's. That holds for a link that was always
+//              there too: such a lab needs one typed boot
+//              `kovo down` had stopped it: Docker started it together with itself, and nobody looked at its folder
+//              Kovo has started its own Docker since it last looked (`noteDockerStart`): the same
 //
 // Docker can start such a lab together with itself, before Kovo can ask it anything. So while the path of one leads through a link, Kovo
 // does not start its own Docker. Every start of that Docker goes through `runtimeFor` (`runtime/index.mjs`), which asks before it
@@ -14,20 +17,22 @@
 //
 // `kovo lab boot` undoes all of that and writes the record (`beginStart`). A lab that a background job starts right now is that job's.
 import { existsSync } from 'node:fs'
+import { appFolders } from './app-folder.mjs'
 import { runningJobs } from './background-job.mjs'
 import { redactText } from './fix-prompt.mjs'
-import { labEngine } from './lab-engine.mjs'
+import { labEngine, labProjectName } from './lab-engine.mjs'
 import {
   forgetDockerStart, hasStartRecord, isDockerStartNoted, isKeptByUninstall, isStoppedByDown, isStoppedByUser, labsWithoutRecord, leadsNow,
-  noteDockerStart,
+  noteDockerStart, wasStarted,
 } from './lab-folders.mjs'
 import { labJobOf } from './lab-held-files.mjs'
 import { tellLabNews } from './lab-news.mjs'
 import { recordPath } from './lab-record.mjs'
 import { holdLab, isOn, labContainers, labFolder, stopLab } from './lab-stop.mjs'
-import { linksText, stopCommand, whyOldOff } from './nested-labs.mjs'
+import { leadsText, stopCommand, whyOldOff } from './nested-labs.mjs'
 import { ownDockerOff } from './sandbox-stop.mjs'
-import { CliError } from './util.mjs'
+import { loadSetupState } from './setup-state.mjs'
+import { CliError, isQuestion } from './util.mjs'
 
 /**
  * @typedef {import('./lab-network.mjs').LabEngine} LabEngine
@@ -42,10 +47,25 @@ function atRest(ctx, home, projects) {
   return projects.filter(project => !jobs.includes(labJobOf(project)))
 }
 
-/** Their projects, and those of which only Docker knows whether they were started. @param {Ctx} ctx @param {string} home */
+/**
+ * Their projects, and those of which only Docker knows whether they were started. Of the first start of setup's app by an older Kovo
+ * nothing at all may be on record: that counts where its path leads through a link.
+ * @param {Ctx} ctx @param {string} home
+ */
 function oldLabs(ctx, home) {
   const { started, prepared } = labsWithoutRecord(home)
-  return atRest(ctx, home, [...started, ...prepared])
+  const apps = setupApps(ctx, home).filter(repo => !wasStarted(home, labProjectName(repo)) && leadsNow(repo).links.length > 0)
+  return atRest(ctx, home, [...new Set([...started, ...prepared, ...apps.map(repo => labProjectName(repo))])])
+}
+
+/** The app folders that setup knows; none from a damaged setup file, which setup itself reports. @param {Ctx} ctx @param {string} home */
+function setupApps(ctx, home) {
+  try {
+    return appFolders(loadSetupState(home, ctx.now()))
+  } catch (error) {
+    if (error instanceof CliError) return []
+    throw error
+  }
 }
 
 const reasonOf = (/** @type {any} */ error) => redactText(error?.message ?? error)
@@ -106,21 +126,30 @@ export async function afterDockerStart(ctx, home, runtime) {
   if (isDockerStartNoted(home)) await holdAndTell(ctx, () => labEngine({ ...ctx, stackRuntime: runtime }, home), home)
 }
 
+/** @param {string} text */
+const capital = text => `${text.slice(0, 1).toUpperCase()}${text.slice(1)}`
+
 /** What to call a lab in a sentence. @param {Ctx} ctx @param {string} home @param {string} project */
 const nameOf = (ctx, home, project) => `the lab of ${labFolder(ctx, home, project) ?? project}`
 
 /**
- * Why one of these labs that runs has to stop, for the user; null when it goes on.
+ * Why one of these labs that runs has to stop, for the user; null when it goes on. That Docker started it is said only when Kovo knows it.
  * @param {Ctx} ctx @param {string} home @param {string} project
  */
 function whyStop(ctx, home, project) {
   const isDown = isStoppedByDown(home, project)
-  if (!isDown && !isDockerStartNoted(home)) return null
   const repo = labFolder(ctx, home, project)
-  const { now, links } = repo === null ? { now: null, links: [] } : leadsNow(repo)
-  const leads = now === null || links.length === 0 ? '' : ` Its path leads to ${now} now: ${linksText(links)}.`
-  const why = isDown ? 'although `kovo down` had stopped it' : 'and Kovo has no record of the folder it was last started with'
-  return `Docker started ${nameOf(ctx, home, project)} together with itself, ${why}.${leads}`
+  const led = repo === null ? null : leadsNow(repo)
+  const leads = led === null || led.links.length === 0 ? null : leadsText(led)
+  const byDocker = isDown || isDockerStartNoted(home)
+  if (!byDocker && leads === null) return null
+  const name = nameOf(ctx, home, project)
+  const unknown = hasStartRecord(home, project)
+    ? 'the folder at its path is not the one it was last started with'
+    : 'Kovo has no record of the folder it was last started with'
+  if (!byDocker) return `${capital(name)} runs, and its path ${leads}. ${capital(unknown)}.`
+  const why = isDown ? 'although `kovo down` had stopped it' : `and ${unknown}`
+  return `Docker started ${name} together with itself, ${why}.${leads === null ? '' : ` Its path ${leads}.`}`
 }
 
 /**
@@ -190,6 +219,7 @@ export async function labsOffWarnings(ctx, engineOf, home, named) {
     try {
       containers = await labContainers(engineOf(), project)
     } catch (error) {
+      if (isQuestion(error)) throw error
       const message = `Kovo could not check whether ${nameOf(ctx, home, project)} runs: ${reasonOf(error)}.`
       said.push({ code: 'lab_not_checked', message })
       continue
