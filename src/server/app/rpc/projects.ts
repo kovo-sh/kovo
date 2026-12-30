@@ -4,6 +4,7 @@ import { assetOriginForEnvironment, isLocalLabEnvEnabled } from '../../../domain
 import type { importProjectSpec } from '../../../domain.ts'
 import { listProjectPersonas } from '../../boundary/custody/vault.ts'
 import { personaAccessMatrix } from '../../persona-privilege.ts'
+import { leastScanBudget } from '../../orchestration/judging-money.ts'
 import { labRunAttachScope } from '../../runtime/lab/lab-fork-adapter-attach.ts'
 import { listModelProfiles, modelReady } from '../../runtime/llm/model-settings.ts'
 import { toClientProject } from '../../storage/store-projects-core.ts'
@@ -47,6 +48,8 @@ function projectData({ store, vcs }: ActionContext, data: { projectId: string })
     ...detail,
     project: toClientProject(detail.project),
     hasModel: modelReady(db),
+    /** The new-run form names it beside a smaller budget. */
+    leastBudget: leastScanBudget(db, data.projectId),
     hasGithubPat: githubPatStatus.configured,
     githubPatStatus,
     localLabEnvEnabled: isLocalLabEnvEnabled(),

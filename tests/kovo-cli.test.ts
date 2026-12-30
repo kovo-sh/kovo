@@ -983,7 +983,7 @@ function fakeSarif(findings: unknown[]) {
   return JSON.stringify({ version: '2.1.0', runs: [{ results }] })
 }
 
-function scanServer(t: { after: (fn: () => void) => void }, findings: unknown[], finalStatus = 'complete', budgetUsd = 1.5) {
+function scanServer(t: { after: (fn: () => void) => void }, findings: unknown[], finalStatus = 'complete', budgetUsd = 1.5, budgetWarning: string | null = null) {
   let scoped = false
   let polls = 0
   return fakeKovo(t, {
@@ -1000,7 +1000,7 @@ function scanServer(t: { after: (fn: () => void) => void }, findings: unknown[],
       assert.equal(data.budgetUsd, budgetUsd)
       assert.equal(data.maxRpsPerOrigin, 3)
       assert.match(String(data.goal), /Source repository for context: https:\/\/github\.com\/acme\/app/)
-      return { id: RUN_ID }
+      return { id: RUN_ID, budgetWarning }
     },
     runData: () => {
       polls += 1
@@ -1101,6 +1101,20 @@ test('kovo scan --no-wait returns the run id right after scope approval', async 
   assert.equal(r.stdout.trim(), RUN_ID)
   assert.ok(fake.calls.some(c => c.name === 'commandRun' && c.data.action === 'scope'))
   assert.ok(!fake.calls.some(c => c.name === 'exportSarifAction'))
+})
+
+test('kovo scan passes on that its budget is too small, once, and scans all the same', async t => {
+  const home = await confirmedHome(tempDir(t))
+  const text = 'This budget of $1.50 is too small for vendor/dear: a scan needs about $9.66 to do its work.'
+  const fake = await scanServer(t, [], 'complete', 1.5, text)
+  const args = ['scan', ...SCAN_ARGS, '--url', fake.url, '--token', TOKEN, '--dir', home, '--no-wait']
+  const json = await cli([...args, '--json'])
+  assert.equal(json.code, 0, json.stderr)
+  assert.deepEqual(JSON.parse(json.stdout).warnings, [{ code: 'budget_too_small', message: text }])
+  const plain = await cli(args)
+  assert.equal(plain.code, 0, plain.stderr)
+  assert.equal(plain.stderr.split(text).length, 2)
+  assert.ok(fake.calls.filter(c => c.name === 'commandRun' && c.data.action === 'scope').length >= 1)
 })
 
 test('kovo scan --budget deep sends $50 on createRun + scope and reports the preset in the JSON output', async t => {

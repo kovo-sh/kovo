@@ -107,6 +107,9 @@ import {
   type SwarmRunFailureSettlement,
 } from './coding-swarm/run-failure-settlement.ts'
 import type { RunHardStop } from './provider-stall-credit.ts'
+import { openingMoneyOf } from './llm-spend-ledger.ts'
+import { leastBudgetOf } from './scan-least-budget.ts'
+import { budgetTooSmall } from '../../shared/scan-budget.ts'
 
 export {
   bootstrapV9Routes,
@@ -181,6 +184,29 @@ export type LiveSeamLlmBinding = Extract<
 
 /** The live binding: the strict default every agentic seam root builds with (it asserts a tactical profile). */
 const LIVE_LLM_BINDING: LiveSeamLlmBinding = { kind: 'live' }
+
+/** Says that the budget of a run which found nothing to judge was too small from the start. `null`: it was not. */
+function tooSmallForRun(
+  runId: string,
+  budgetUsd: number,
+  profiles: readonly ResolvedModelProfile[],
+): string | null {
+  const [profile] = resolveProfilePoolForRole('tactical', profiles)
+  if (profile === undefined) return null
+  const { hasCases, ...money } = openingMoneyOf(runId, profile.model)
+  return hasCases ? null : budgetTooSmall(budgetUsd, leastBudgetOf({ profile, ...money }))
+}
+
+function mainPartStoppedMessage(
+  { spentUsd, budgetUsd }: Pick<Run, 'spentUsd' | 'budgetUsd'>,
+  tooSmall: string | null,
+): string {
+  const spent = `($${spentUsd.toFixed(2)} of $${budgetUsd.toFixed(2)} spent)`
+  const stopped = `The main part of the scan stopped at the budget ${spent}`
+  return tooSmall === null
+    ? `${stopped}. The rest is kept to judge what it found.`
+    : `${stopped} before anything was judged or reported. ${tooSmall}`
+}
 
 type SeamEventSink = (kind: string, message: string, detail: Record<string, unknown>) => void
 
@@ -344,12 +370,17 @@ export function buildV9LiveSeam(
       !failClosed &&
       (!failedError || reason === 'budget_exhausted' || reason === 'timed_out' || hasProgress)
     // The store pauses a run at its request budget. The USD budget ends only the main part: what it found is judged now.
-    const { status, budgetUsd, spentUsd, reservedUsd } = host.storage.run(run.id)
+    const { status, budgetUsd, spentUsd, reservedUsd, judgingUsd } = host.storage.run(run.id)
     const isPaused = status === 'budget_paused'
     if (markComplete && reason === 'budget_exhausted' && !isPaused)
       onEvent(
         MAIN_PART_STOPPED_AT_BUDGET_EVENT,
-        `The main part of the scan stopped at the budget ($${spentUsd.toFixed(2)} of $${budgetUsd.toFixed(2)} spent). The rest is kept to judge what it found.`,
+        mainPartStoppedMessage(
+          { spentUsd, budgetUsd },
+          metrics.confirmedPersisted > 0 || judgingUsd > 0
+            ? null
+            : tooSmallForRun(run.id, budgetUsd, host.profiles),
+        ),
         { spentUsd, reservedUsd, budgetUsd },
       )
     const { confirmedPersisted: confirmed, probesSent: probes } = metrics

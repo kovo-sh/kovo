@@ -4,7 +4,13 @@
  * bills the dearest that the bound allows, so every call shows whether the money set aside for it was enough.
  */
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
 import { describe, test, type TestContext } from 'node:test'
+import { DEFAULT_PROVIDER, newRun } from '../src/domain.ts'
+import { VERCEL_GATEWAY_PRESETS } from '../scripts/configure-model-pool.ts'
+import { createActionContext, type ActionContext } from '../src/server/app/action-context.ts'
+import { projectsRpc } from '../src/server/app/rpc/projects.ts'
+import { runsRpc } from '../src/server/app/rpc/runs.ts'
 import type {
   CountedInput,
   JudgingConversation,
@@ -31,6 +37,7 @@ import { CallInput, mostInputTokens, wirePartsOf } from '../src/server/runtime/l
 import type { Store } from '../src/server/store.ts'
 import { SPAN_CLAIM_TOOL_NAME } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import { driverOn, DUST_USD, profile, runWith } from './helpers/billing-provider.ts'
+import { seedEnabledModelProfile } from './helpers/seed-model-profile.ts'
 import { closeScan, stripped } from './helpers/close-scan.ts'
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
 import { backendOf, CONVICTS, modelServer } from './helpers/post-loop-close.ts'
@@ -592,5 +599,56 @@ describe('the Root plans with what the main part may still spend', () => {
       assert.deepEqual([early.active(), late.active()], [1, 0])
       const end = await late.call('finish_scan', { disposition: 'budget', summary: 'spent' })
       assert.equal(end, 'finished')
+    })
+})
+
+describe('a budget that is too small is named before the scan spends anything', () => {
+  type Prices = readonly [number, number, number]
+  const STANDARD: Prices = [
+    DEFAULT_PROVIDER.inputCostPerMtok,
+    DEFAULT_PROVIDER.cachedInputCostPerMtok,
+    DEFAULT_PROVIDER.outputCostPerMtok,
+  ]
+  /** The dearest model Kovo itself knows a price of. */
+  const dearest = VERCEL_GATEWAY_PRESETS.toSorted((a, b) => a.outputCostPerMtok - b.outputCostPerMtok).at(-1)!
+  const DEAREST: Prices = [
+    dearest.inputCostPerMtok,
+    dearest.cachedInputCostPerMtok,
+    dearest.outputCostPerMtok,
+  ]
+  const BUDGETS_USD = [0.05, 0.15, 1, 10]
+
+  for (const [name, model, prices, about, tooSmall] of [
+    ['the standard model', 'vendor/standard', STANDARD, '$0.06', [0.05]],
+    ['the dearest model Kovo knows', dearest.model, DEAREST, '$0.31', [0.05, 0.15]],
+    ['a model dearer than any of them', 'vendor/dear', [15, 1.5, 75], '$9.66', [0.05, 0.15, 1]],
+    ['a model saved without a price', 'vendor/unpriced', null, null, []],
+    ['a model that costs nothing', 'vendor/free', [0, 0, 0], null, []],
+  ] as const satisfies readonly (readonly [string, string, Prices | null, string | null, readonly number[]])[])
+    test(`${name}: ${tooSmall.join(', ') || 'no budget'} is too small`, async t => {
+      const { storage, runId } = await closeScan(t)
+      const { maxTokens } = DEFAULT_PROVIDER
+      await seedEnabledModelProfile(storage, { model, prices, maxTokens })
+      const execution = { runSupervisedBackgroundTask: async () => {} }
+      const ctx = createActionContext({
+        store: () => storage,
+        execution: () => execution as unknown as ReturnType<ActionContext['execution']>,
+        vcs: { authStatus: () => ({ configured: false }) } as unknown as ActionContext['vcs'],
+      })
+      const { projectId } = storage.run(runId)
+      const warned: number[] = []
+      for (const budgetUsd of BUDGETS_USD) {
+        const input = newRun.parse({ requestId: randomUUID(), projectId, goal: 'g' })
+        const created = await runsRpc.createRun(ctx, { ...input, budgetUsd })
+        assert.equal(storage.run(created.id).budgetUsd, budgetUsd, 'the run is there all the same')
+        if (created.budgetWarning === null) continue
+        warned.push(budgetUsd)
+        assert.ok(created.budgetWarning.includes(`too small for ${model}`), created.budgetWarning)
+        assert.ok(created.budgetWarning.includes(`needs about ${about} `), created.budgetWarning)
+        assert.match(created.budgetWarning, /starts all the same if you want it/)
+      }
+      assert.deepEqual(warned, tooSmall)
+      const { leastBudget } = projectsRpc.projectData(ctx, { projectId })
+      assert.equal(leastBudget === null, about === null, 'the form of the dashboard has the number')
     })
 })
