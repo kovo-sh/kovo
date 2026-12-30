@@ -186,7 +186,8 @@ export function firebaseReports(firebase) {
     `${LABEL}: Kovo runs a strict copy of Firebase's sign-in service for the project ${firebase.projectId}; mailed links are in ` +
     `\`kovo lab mail --json\`. The key of the lab's own service account is at ${SERVICE_ACCOUNT_PATH} in every service: set ` +
     "GOOGLE_APPLICATION_CREDENTIALS to that path for the app's server. `accounts` of .kovo/lab.json are made at the lab's first start " +
-    `only. Kovo's own browser cannot sign in there yet. Not in the lab, so untested: ${NOT_COVERED.join(', ')}`
+    'only, and `kovo persona add --all-lab-accounts` adds them as test accounts. Kovo\'s own browser signs in there by password alone. ' +
+    `Not in the lab, so untested: ${NOT_COVERED.join(', ')}`
   const routes = withFirebaseRoutes(firebase, []).map(({ host }) => `${host} -> Kovo's ${LABEL}`)
   return [{ vendor: 'firebase', use: 'fake', decidedBy: 'kovo', untested: [...NOT_COVERED], note, routes }]
 }

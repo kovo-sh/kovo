@@ -24,13 +24,14 @@ import {
   type SecondSignInNeeded,
   type SignedIn,
 } from './browser-login-session.ts'
+import { isLabFirebaseOrigin } from '../egress/lab-firebase-service.ts'
 import { openSignInBrowser, type SignInBrowser } from './sign-in-browser.ts'
 import { normalizePlaywrightStorageState, type MintedPersonaSession } from '../custody/vault.ts'
 import { cookieAppliesToOrigin } from '../custody/vault-bundle.ts'
 import { isMailSignIn, type PersonaLoginConfig } from '../../../domain.ts'
 import type { CapturedExchange } from './credential-provenance.ts'
 import { chooseSubmitControl, LOGIN_AFFORDANCES } from './login-affordances.ts'
-import { hiddenValues, hideValues } from './login-observation.ts'
+import { hiddenValues, hideValues, logDerivedSignIn } from './login-observation.ts'
 import {
   isOriginInScope,
   personaCookieRecords,
@@ -58,6 +59,7 @@ import {
   isRenderedInput,
   loginFieldSelector,
   OTP_INPUT,
+  signInFormRendered,
   SSO_HANDOFF_LINK,
   type LoginFieldSelector,
   type StepWait,
@@ -179,14 +181,8 @@ export async function browserLoginStrategy(
   }
   const emailField = loginFieldSelector(config.emailField, LOGIN_AFFORDANCES.identifier)
   const passwordField = loginFieldSelector(config.passwordField, LOGIN_AFFORDANCES.password)
-  // A signed-in page may keep a hidden password input (a change-password dialog); a sign-in form that hid its password
-  // input again still renders its identifier.
-  const signInFormRendered = async (p: AuthBrowserPage): Promise<boolean> => {
-    const passwords = p.locator(passwordField.selector)
-    if ((await passwords.count()) === 0) return false
-    if ((await passwords.filter({ visible: true }).count()) > 0) return true
-    return (await p.locator(emailField.selector).filter({ visible: true }).count()) > 0
-  }
+  const formRendered = (p: AuthBrowserPage) =>
+    signInFormRendered(p, emailField.selector, passwordField.selector)
   // A page without passwords is its sign-in page again when it is the same address and still asks for the email.
   const asksToSignInAgain = async (p: AuthBrowserPage): Promise<boolean> => {
     const at = new URL(p.url())
@@ -262,15 +258,19 @@ export async function browserLoginStrategy(
         await activity.quiet(submitting.over, deps.timeoutMs)
     })
   }
+  const isLabFirebase = whenCanonicalOrigin(origin =>
+    isLabFirebaseOrigin(labSignIn.vendorRoutes, origin),
+  )
   const responderOf = (origin: string): SignInResponder | null => {
     const normalized = normalizeScopeOrigin(origin)
     if (!normalized) return null
     const { policy } = opened()
     if (policy.personaOrigins.has(normalized)) return 'app'
-    return policy.idpOrigins.has(normalized) ? 'identity_provider' : null
+    if (policy.idpOrigins.has(normalized)) return 'identity_provider'
+    return isLabFirebase(normalized) ? 'identity_provider' : null
   }
 
-  // Faked vendor pages carry no persona credential: the typed password, TOTP seed and configured headers never leave.
+  // Never sent to a faked vendor page; the lab's own Firebase sign-in service gets the password (`lab-firebase-service.ts`).
   const vendorSecrets = [password, totpSeed, ...Object.values(ext.headers ?? {})]
   let usedTotpStep: number | null = null
   // The app's own token headers, as its signed-in page sent them: candidates until the app's answers prove them.
@@ -290,7 +290,11 @@ export async function browserLoginStrategy(
     ...(pass.kind === 'second' ? candidateValues(pass.first.byOrigin) : []),
     ...candidateValues(candidateHeaders(candidatesIn(exchanges))),
     ...(mailed === null ? [] : mailedSecrets(mailed)),
+    ...(browser?.writes.serviceTokens() ?? []),
   ]
+  /** What no address of this sign-in may show, in a message or a log. */
+  const hiddenNow = (exchanges: readonly CapturedExchange[]) =>
+    hiddenValues(secretsIn(exchanges), typed).everywhere
   /** A text of the page as Kovo may show it. */
   const shown = (text: string): string => {
     const { everywhere, asWords } = hiddenValues(secretsIn([]), typed)
@@ -327,6 +331,8 @@ export async function browserLoginStrategy(
     openedPage = blocks.openPage()
     const fresh = await openSignInBrowser({
       ...{ deps, request, vendorSecrets, blocks, signal: containment.signal },
+      // What the app's answers issued is read when the sign-in is over: until then, every bearer seen on the wire.
+      hidden: () => [...hiddenNow([]), ...(browser?.observer.snapshot().interceptedBearers ?? [])],
       loginUrl: loginTarget.url,
       declaredHeaders: {
         operator: asRawCallerHeaders(ext.headers ?? {}),
@@ -615,10 +621,7 @@ export async function browserLoginStrategy(
         }),
       )
     // The provider signed the account in, and the page still asks: it stands at a write Kovo refused.
-    if (
-      writes.stoppedAfterProvider() &&
-      ((await otpVisible(page)) || (await signInFormRendered(page)))
-    ) {
+    if (writes.stoppedAfterProvider() && ((await otpVisible(page)) || (await formRendered(page)))) {
       const urls = { appUrl: `${targetOrigin}/`, signInUrl: validatedLoginUrl }
       const opening = { ...urls, timeoutMs: deps.timeoutMs, assertLive, appCookies }
       await openSignedInAtProvider(signInBrowser, opening)
@@ -636,7 +639,7 @@ export async function browserLoginStrategy(
     // the login did not complete — rejected credentials, or any interactive challenge (CAPTCHA, anti-bot) blocking it.
     if (
       (proof.kind === 'mailed' && (await asksToSignInAgain(page))) ||
-      (new URL(page.url()).origin === loginTarget.url.origin && (await signInFormRendered(page)))
+      (new URL(page.url()).origin === loginTarget.url.origin && (await formRendered(page)))
     ) {
       await assertNoDroppedSecureCookie()
       const otherwise =
@@ -702,18 +705,15 @@ export async function browserLoginStrategy(
       )
     }
 
-    const signIn = deriveSignInOperation(capture.exchanges, password)
-    console.info(
-      JSON.stringify({
-        type: 'auth.sign_in_operation.derived',
-        ...{ persona: persona.handle, provedBy: proof.kind },
-        ...(signIn.kind === 'ok' ? { target: signIn.target } : { refused: signIn.reason }),
-      }),
-    )
+    logDerivedSignIn(deriveSignInOperation(capture.exchanges, password), {
+      ...{ persona: persona.handle, provedBy: proof.kind },
+      everywhere: hiddenNow(capture.exchanges),
+    })
     const session = browserLoginSession({
       ...{ settled, bearers: loginBearers, storageTokens, storageByOrigin },
       cookies: attestIssuedSameSite(cookieRecords, capture.exchanges, []),
       interceptedBearers: observer.snapshot().interceptedBearers,
+      serviceTokens: writes.serviceTokens(),
       exchanges: capture.exchanges,
       allowlist: persona.originAllowlist,
       fallbackOrigin: loginTarget.url.origin,

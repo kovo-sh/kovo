@@ -241,7 +241,7 @@ async function readsCookies(
       ...{ timeoutMs: 60_000, destinationOf: () => 'exact', refusesHop: async () => null },
       declaredHeaders: { operator: asRawCallerHeaders({}), lab: [] },
       ...{ observeRefusedWrite: () => undefined, onRefusedWrite: () => undefined },
-      listedHosts: new ListedHostGate(new Set(), 60_000),
+      ...{ listedHosts: new ListedHostGate(new Set(), 60_000), hidden: () => [] },
     },
   )
   assert.ok(gate.kind === 'attached')

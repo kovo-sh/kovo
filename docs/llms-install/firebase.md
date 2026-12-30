@@ -7,9 +7,10 @@ Kovo runs a strict copy of Firebase's sign-in service in the lab. The app stays 
 the lab leads them to the copy. You only turn it on. Never write a service for it in the lab file, and never point the lab at the
 user's real Firebase project.
 
-**Kovo's own browser cannot sign in there yet.** The app's users can sign up and in, and the app's server can check their tokens, but
-`kovo persona add` cannot use such an account. If the app has another way to sign in, use that one for the test accounts
-(`kovo guide test-accounts`). If not, tell the user that the scan covers only what a visitor without an account reaches.
+**Kovo's own browser signs in there with an email and a password.** List the test accounts under `accounts` below, and after the boot add
+them all with `kovo persona add --all-lab-accounts --json`, or one by one as any account with a password (`kovo guide test-accounts`).
+An account that signs in with a mailed link or with Google cannot be a test account yet. If the app offers nothing else, tell the user
+that the scan covers only what a visitor without an account reaches.
 
 ## Turn it on in `.kovo/lab.json`
 
@@ -26,9 +27,10 @@ user's real Firebase project.
         "email": "ada@app-a.test",
         "password": "lab-ada",
         "id": "ada",
-        "claims": { "role": "admin" }
+        "claims": { "role": "admin" },
+        "persona": { "tenant": "org-a", "privilege": "admin" }
       },
-      { "email": "bob@app-a.test", "password": "lab-bob" }
+      { "email": "bob@app-a.test", "password": "lab-bob", "persona": { "tenant": "org-b" } }
     ]
   }
 }
@@ -45,7 +47,9 @@ user's real Firebase project.
   documents say that production has it off.
 - `accounts` are made at the lab's first start, with made-up passwords of at least 6 characters. `id` is the user's `uid`: give one
   when the app's seed has rows that belong to it. `claims` are custom claims, `name` is the display name, and `"emailVerified": false`
-  makes an account whose address is not confirmed. After a change to `accounts`, run `kovo lab down --json` (it deletes the lab's
+  makes an account whose address is not confirmed. `persona` says who the account is to Kovo (`handle`, `tenant`, `privilege`, `role`),
+  for `--all-lab-accounts`; the service never gets it. An account with `"disabled": true` cannot sign in, so that command leaves it out.
+  After a change to `accounts`, run `kovo lab down --json` (it deletes the lab's
   data) and boot again.
 
 ## The app's own server
@@ -69,6 +73,17 @@ An app that reads the key from a variable of its own gets it from that file when
 - Use `firebase-admin` 14 or newer, or the library of another language. Older versions of `firebase-admin` can check tokens in the lab, but
   they ask for their own access at an address that the lab does not answer, so calls such as `revokeRefreshTokens`,
   `setCustomUserClaims` and `createSessionCookie` fail. Do not change the app for it: tell the user what stays untested.
+
+## What Kovo's browser sends there
+
+Its pages may sign the account in once, read the account and read the project's settings. Kovo refuses everything else at the service: a
+new account, a changed password or address, mail, and a renewed session. Kovo signs in again itself before a session ends, after an hour.
+So a scan does not test the app's pages for signing up or changing an account. Tell the user.
+
+After the sign-in the page may write once, to the app: apps swap the token for a cookie that way. The token has to be a value in the
+body or the query (`?token=...`) of that request, never a part of its path. If `kovo persona test` says that Kovo blocked a request the
+sign-in page needs, read its reason in `data.check.signIn.blockedRequests`: a page that sends the token as `Authorization` with a
+`POST`, or that saves something else before it goes on, cannot be signed in to yet.
 
 ## Mail
 

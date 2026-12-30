@@ -4,7 +4,8 @@
  * lab's egress gate with lab-CA TLS, so a signed-in persona follows the app to the fake checkout or billing portal.
  *
  * A vendor hop never enters the broker: it is not recorded, never evidence, never a finding, and carries no persona
- * credential (credentialless headers, and a hop holding any of the visit's secrets is refused before it is sent). The
+ * credential (credentialless headers, and a hop holding any of the visit's secrets is refused before it is sent), except
+ * that a saved session may be read at the lab's Firebase sign-in service (`boundary/egress/lab-firebase-service.ts`). The
  * visit's pre-send request guard still applies. Every other request keeps the ordinary WireTap pipeline.
  */
 import {
@@ -13,6 +14,9 @@ import {
   matchLabVendorHost,
   NO_LAB_VENDOR_ROUTES,
 } from '../egress/lab-vendor-route.ts'
+import type { FirebaseBrowser } from '../egress/lab-firebase-service.ts'
+import { personaTotpSeed, personaVaultSlotValue } from '../custody/vault-persona-slots.ts'
+import type { ResolvedPersona } from '../custody/vault-types.ts'
 import type { TappedNavigation } from './browser-session-hydration.ts'
 import { deniedRequestOf } from './wire-tap-nav-ledger.ts'
 import { wireGuardRefuses } from './wire-tap-request-guard.ts'
@@ -29,6 +33,17 @@ export interface LabVendorTappedRequest {
   readonly wireBody: TappedBody
   readonly navigation: TappedNavigation
 }
+
+/** A scan browser to the lab's Firebase sign-in service: what its accounts sign in with is never a token. */
+export const scanFirebaseBrowser = (
+  personas: ReadonlyMap<string, ResolvedPersona> | undefined,
+): FirebaseBrowser => ({
+  kind: 'scan',
+  passwords: () =>
+    [...(personas?.values() ?? [])]
+      .flatMap(persona => [personaVaultSlotValue(persona, 'password'), personaTotpSeed(persona)])
+      .filter(value => value !== null),
+})
 
 /** One vendor session (the vendor's own cookies) per browser context, released with the context. */
 const sessions = new WeakMap<WireTapContext, LabVendorSession>()

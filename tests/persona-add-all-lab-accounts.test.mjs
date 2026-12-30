@@ -246,3 +246,25 @@ test('`persona` is for Kovo alone: neither the sign-in fake nor Supabase Auth is
   assert.equal(supabase.kind, 'on', supabase.reason)
   assert.ok(!JSON.stringify(supabase.accounts).includes('persona'))
 })
+
+test('the accounts of the firebase block are added as password accounts; a disabled one is left out', async t => {
+  const persona = { tenant: 'org-a', privilege: 'admin' }
+  const accounts = [
+    { email: 'Ada@app-a.test', password: ADA, id: 'ada', persona },
+    { email: 'bob@app-a.test', password: BOB },
+    { email: 'gone@app-a.test', password: EVE, disabled: true },
+  ]
+  const firebase = { projectId: 'app-a', webKey: `AIza${'Ab1_-'.repeat(7)}`, accounts }
+  const lab = await labOf(t, { firebase })
+  const { code, rows } = await lab.add()
+  assert.equal(code, 0)
+  assert.deepEqual(results(rows), [
+    ['Ada@app-a.test', 'ada', 'added'],
+    ['bob@app-a.test', 'bob', 'added'],
+  ])
+  const [ada, bob] = lab.registered
+  assert.deepEqual([ada.secret, ada.tenantRef, ada.privilege], [ADA, 'org-a', 'admin'])
+  assert.deepEqual([bob.secret, bob.loginConfig.signInVia], [BOB, undefined])
+  lab.write({ firebase: { ...firebase, accounts: [{ ...accounts[0], persona: { boss: true } }] } })
+  assert.match((await lab.add()).out, /firebase\.accounts\[0\]\.persona has \\?"boss/)
+})

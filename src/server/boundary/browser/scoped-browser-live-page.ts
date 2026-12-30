@@ -85,7 +85,7 @@ import {
   tappedBodyOf,
 } from './wire-tap-resource-types.ts'
 import { admitVisitSecrets, pageResponseOf } from './wire-tap-page-response.ts'
-import { bindLabVendorSession } from './wire-tap-lab-vendor.ts'
+import { bindLabVendorSession, scanFirebaseBrowser } from './wire-tap-lab-vendor.ts'
 import type { LabVendorCustody } from './lab-vendor-relay.ts'
 import { LabVendorSession } from '../egress/lab-vendor-route.ts'
 import {
@@ -282,7 +282,7 @@ export async function openIsolatedLivePage(
   const blockedOrigins = new Set<string>()
   // One vendor session per context: its routed vendor requests and the relay's unrouted ones share the vendor cookies.
   const labVendor: LabVendorCustody = {
-    session: new LabVendorSession(),
+    session: new LabVendorSession(scanFirebaseBrowser(grant.personas)),
     secrets: () => secrets.map(s => s.value),
   }
   const wsPermits = new WsConnectPermits()
@@ -449,7 +449,7 @@ export async function openIsolatedLivePage(
           allowLocalLab,
           assetScope,
           getBlockedOrigins: () => blockedOrigins,
-          labVendor,
+          ...{ labVendor, signal },
           requestGuard: req.requestGuard,
           wsPermits,
         }),
