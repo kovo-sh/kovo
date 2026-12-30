@@ -31,6 +31,8 @@ export type SignInStop =
   | { readonly kind: 'told'; readonly code: PersonaAuthErrorCode; readonly message: string }
   | { readonly kind: 'headers_unproven'; readonly message: string }
   | { readonly kind: 'mail_not_requested'; readonly message: string }
+  /** A window over the form kept Kovo from typing or pressing: its message names it. */
+  | { readonly kind: 'covered'; readonly message: string }
   | {
       readonly kind: 'rate_limited'
       readonly limit: Pick<SignInRateLimit, 'message' | 'retryAfterSec'>
@@ -149,7 +151,8 @@ function missingAtStep({ step, blockedRequests, provider, mailed }: SignInFacts)
  *  5. A code step Kovo has no code for, whatever the app answered on the way there.
  *  6. A rate limit that any request ran into, except at a code step.
  *  7. A completed sign-in whose headers proved nothing.
- *  8. A mail the app was never asked for: an answer to the form Kovo sent instead says nothing of the account.
+ *  8. A mail the app was never asked for: an answer to the form Kovo sent instead says nothing of the account. A form that
+ *     Kovo could not act on, because a window lay over it.
  *  9. What became of the typed values and the provider: no answer, a library the provider calls too old, accepted (with or
  *     without a way back to the app), refused, an error answer. The last answer counts.
  * 10. A page load that failed, or a page that cannot be read.
@@ -192,6 +195,8 @@ export function signInCause(facts: SignInFacts): SignInCause {
   if (answer?.responder === 'kovo_proxy') return { kind: 'request_unanswered', request: answer }
   if (stop.kind === 'mail_not_requested')
     return { kind: 'mail_not_requested', ...missedScripts(facts.blockedRequests) }
+  // The step waited for nothing: Kovo never got to act on it.
+  if (stop.kind === 'covered') return { kind: 'unexplained' }
   // Before any advice on the account: a provider refuses the library of an app that is older than it allows, whoever signs in.
   if (answer?.codes.includes('clerk_js_outdated')) return { kind: 'sdk_outdated', answer }
   if (provider === 'accepted' && step === 'completion' && code !== null)

@@ -1,10 +1,12 @@
 /**
- * Another element of the page that lies over a control and takes its click (an announcement, a consent window). Kovo looks
- * where the click would land, presses Escape once when that cannot close the form itself, and names what stayed.
+ * Another element of the page that lies over a control and takes its click or its text (an announcement, a consent window).
+ * Kovo looks where a click would land, presses Escape once when that cannot close the form itself, and names what stayed.
+ * `actOn` is how the sign-in acts on a control, whatever the act is.
  */
 import type { AuthBrowserLocator, AuthBrowserPage } from './auth-browser-driver.ts'
 import { SIGN_IN_STEP_BUDGET } from '../../core/budgets/run-safety-budgets-auth.ts'
 import { PersonaAuthError } from './persona-auth-types.ts'
+import { brandAcrossModuleCopies } from '../../core/js/module-copy-brand.ts'
 
 const POLL_MS = 50
 
@@ -14,13 +16,22 @@ export interface ClickCover {
   readonly escape: 'pressed' | 'not_pressed'
 }
 
+/**
+ * What Escape could close: the field of the sign-in form that must stay open; `none` when no form is open yet; `keep_open`
+ * when it would surely close that form; `escape_pressed` when Kovo pressed it already.
+ */
+type FormToKeep = AuthBrowserLocator | 'none' | 'keep_open' | 'escape_pressed'
+
 /** `opened`: something lay over it and Escape closed that, so the page may offer other controls now. */
 export type ClickPath =
   | { readonly kind: 'clear' }
   | { readonly kind: 'opened' }
   | { readonly kind: 'covered'; readonly cover: ClickCover }
 
-/** Runs in the page: what takes a click at the middle of the first element, or null when that is the element's own. */
+/**
+ * Runs in the page: what takes a click at the middle of the first element. Null when that is the element's own, or when
+ * nothing lies over it and it takes no click by itself (disabled or inert).
+ */
 function elementOver(elements: Element[]): string | null {
   const [target] = elements
   if (target === undefined) return null
@@ -41,11 +52,18 @@ function elementOver(elements: Element[]): string | null {
     within = within.parentNode ?? (within instanceof ShadowRoot ? within.host : null)
   }
   if (hit.closest('label')?.control === target) return null
-  // Behind a modal dialog the page is inert, and the click lands on the page itself.
-  const modal = hit.contains(target) ? doc.querySelector('dialog:modal') : null
-  const own = hit.closest(
-    'dialog, [popover], [role="dialog"], [role="alertdialog"], [aria-modal="true"]',
+  // Behind a modal window the page is inert: the click lands on the page itself, or on a layer without a name.
+  const dialogs = 'dialog, [popover], [role="dialog"], [role="alertdialog"], [aria-modal="true"]'
+  const inert = target.closest('[inert]') !== null
+  const onPage = hit.contains(target)
+  const windows = [...doc.querySelectorAll(dialogs)].filter(
+    element => (inert || onPage) && !element.contains(target) && element.checkVisibility(),
   )
+  const modal =
+    windows.findLast(element => element.matches(':modal, [aria-modal="true"]')) ??
+    (inert ? windows.at(-1) : undefined)
+  if (modal === undefined && onPage && (inert || target.matches(':disabled'))) return null
+  const own = hit.closest(dialogs)
   const over = modal ?? (own === null || own.contains(target) ? hit : own)
   const names = over.id === '' ? ['class', 'role'] : ['id', 'role']
   const attributes = names.flatMap(name => {
@@ -69,17 +87,15 @@ function insideDialog(elements: Element[]): boolean {
 export const coverOf = (control: AuthBrowserLocator): Promise<string | null> =>
   control.evaluateAll(elementOver)
 
-/**
- * Make sure a click on `control` can reach it: Escape is pressed once when something lies over it. `form`: the field of the
- * sign-in form that must stay open, `keep_open` when Escape would surely close that form, `none` when no form is open yet.
- */
+/** Make sure a click on `control` can reach it: Escape is pressed once when something lies over it and `form` allows it. */
 export async function clearPath(
   page: AuthBrowserPage,
   control: AuthBrowserLocator,
-  form: AuthBrowserLocator | 'keep_open' | 'none',
+  form: FormToKeep,
 ): Promise<ClickPath> {
   let element = await coverOf(control)
   if (element === null) return { kind: 'clear' }
+  if (form === 'escape_pressed') return { kind: 'covered', cover: { element, escape: 'pressed' } }
   const closesForm =
     form === 'keep_open' || (form !== 'none' && (await form.evaluateAll(insideDialog)))
   if (closesForm || page.keyboard === undefined)
@@ -104,10 +120,58 @@ export function coverMessage({ element, escape }: ClickCover): string {
   )
 }
 
-/** The sign-in form could not be submitted because `cover` lies over it. */
-export function coveredFormError(cover: ClickCover): PersonaAuthError {
-  return new PersonaAuthError(
-    'AUTH_FAILED',
-    `Kovo could not submit the sign-in form, so the app refused nobody. ${coverMessage(cover)}`,
-  )
+/** What Kovo could not do to the sign-in form because `cover` lies over it. */
+export class CoveredFormError extends PersonaAuthError {
+  static {
+    brandAcrossModuleCopies(this, 'CoveredFormError')
+  }
+
+  constructor(could: 'open' | 'fill in' | 'submit', cover: ClickCover) {
+    super(
+      'AUTH_FAILED',
+      `Kovo could not ${could} the sign-in form, so the app refused nobody. ${coverMessage(cover)}`,
+    )
+  }
+}
+
+/**
+ * Do `act` on `control`. When it fails and something lies over the control, that is closed as `clearPath` decides and `act`
+ * is done once more, or the error names it. With nothing over the control the error stays as it is.
+ */
+export async function actOn(
+  page: AuthBrowserPage,
+  control: AuthBrowserLocator,
+  on: {
+    readonly could: 'open' | 'fill in' | 'submit'
+    readonly form: FormToKeep
+    /** A text of the page as Kovo may show it. */
+    readonly shown: (text: string) => string
+  },
+  act: () => Promise<void>,
+): Promise<void> {
+  try {
+    await act()
+  } catch (error) {
+    const path = await clearPath(page, control, on.form)
+    if (path.kind === 'clear') throw error
+    if (path.kind === 'opened')
+      return await actOn(page, control, { ...on, form: 'keep_open' }, act)
+    throw new CoveredFormError(on.could, { ...path.cover, element: on.shown(path.cover.element) })
+  }
+}
+
+/** Runs in the page: whether the first element is empty and the focus is elsewhere. */
+function leftEmpty([field]: Element[]): boolean {
+  if ((field as HTMLInputElement | undefined)?.value !== '') return false
+  return (field?.getRootNode() as Document | ShadowRoot).activeElement !== field
+}
+
+/**
+ * Fill `field` with `value`. A modal window over it keeps the focus and so takes the text, and the browser reports no error:
+ * here that is one.
+ */
+export async function fillField(field: AuthBrowserLocator, value: string): Promise<void> {
+  await field.fill(value, { timeout: 5_000 })
+  if ((await field.evaluateAll(leftEmpty)) && (await coverOf(field)) !== null)
+    throw new Error('The field stayed empty: a window over it kept the focus.')
 }

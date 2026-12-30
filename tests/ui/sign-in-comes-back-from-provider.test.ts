@@ -319,4 +319,7 @@ test('a library the provider calls too old is said as that, beside a control tha
     }),
   )
   assert.equal(failed.observation?.cause.kind, 'sdk_outdated', failed.message)
+  assert.equal(failed.code, 'AUTH_FAILED')
+  assert.match(failed.message, /^The Clerk library of the page .* nobody refused the account/)
+  assert.doesNotMatch(failed.message, /credentials|interactive challenge|cookie/)
 })

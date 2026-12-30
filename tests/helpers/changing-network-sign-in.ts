@@ -247,9 +247,9 @@ if (name in SCENES)
     const asked: string[] = []
     const counted = Object.entries(routes).map(([route, answer]): [string, FlowRoute] => [
       route,
-      async req => {
+      async (req, body) => {
         asked.push(route)
-        return typeof answer === 'function' ? await answer(req) : answer
+        return typeof answer === 'function' ? await answer(req, body) : answer
       },
     ])
     const app = await signInFlowApp(t, Object.fromEntries(counted))
