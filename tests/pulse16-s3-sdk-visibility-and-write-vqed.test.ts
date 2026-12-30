@@ -73,7 +73,7 @@ describe('persona roster lane tags', () => {
       persona('dave'),
       persona('owner', { role: 'owner' }),
       ANON,
-    ])
+    ], 'shared_recon_readonly')
     assert.deepEqual(labels, [
       'scout-a (tenant=t1, role=member) [explore-only]',
       'scout-b (tenant=t2, role=member) [explore-only]',
@@ -88,7 +88,7 @@ describe('persona roster lane tags', () => {
       persona('alice'),
       persona('bob', { tenant: 't2' }),
       persona('owner', { role: 'owner' }),
-    ])
+    ], 'shared_recon_readonly')
     assert.deepEqual(labels, [
       'alice (tenant=t1, role=member)',
       'bob (tenant=t2, role=member)',
@@ -102,7 +102,7 @@ describe('persona roster lane tags', () => {
       persona('bob', { tenant: 't2' }),
       persona('erin', { custody: 'prove_lane', role: 'admin' }),
       persona('frank', { custody: 'round_disposable_pool', role: 'owner', tenant: 't2' }),
-    ])
+    ], 'shared_recon_readonly')
     assert.deepEqual(labels, [
       'alice (tenant=t1, role=member)',
       'bob (tenant=t2, role=member)',
@@ -116,7 +116,7 @@ describe('persona roster lane tags', () => {
       persona('alice'),
       persona('bob', { tenant: 't2' }),
       persona('carol', { custody: 'prove_lane', tenant: 't3' }),
-    ])
+    ], 'shared_recon_readonly')
     assert.deepEqual(labels, [
       'alice (tenant=t1, role=member)',
       'bob (tenant=t2, role=member)',

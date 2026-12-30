@@ -38,7 +38,7 @@ export interface RunRoundLedgerDeps {
   readonly routeLedger: RunSurfaceAdapter
   readonly receiptCapsules: SharedReceiptCapsules
   readonly refusedWrites: RefusedWriteFrontier
-  /** Every non-dry-run kernel prove, split by oracle class. */
+  /** Every kernel prove that ran a round (no dry run, no preflight refusal), split by oracle class. */
   readonly provesRun: { authz: number; nonAuthz: number }
   readonly anchoredDirs: () => readonly string[]
   /** The checkout's live source directories, read once at run start. */
@@ -89,7 +89,9 @@ export class RunRoundLedger {
     if (input.dryRun === true) return srt.kernel.runProofScript(input)
     const outcome = liveness.classifyProve(await srt.kernel.runProofScript(input))
     // A universal (flagless `kovo.prove`) proof tallies under the oracle it settled through (unsettled: AuthZ).
-    if (isSwarmNonAuthzOracle(settledOracleOf(input.oracle, outcome))) provesRun.nonAuthz += 1
+    // A preflight refusal ran no round and sent no request: no prove to count.
+    if (outcome.preflightRefused === true) this.d.counter('coding_swarm.prove_refused_unsent')
+    else if (isSwarmNonAuthzOracle(settledOracleOf(input.oracle, outcome))) provesRun.nonAuthz += 1
     else provesRun.authz += 1
     this.transportErrors.settle(input, outcome)
     const disposition = proveDispositionOf(input, outcome)

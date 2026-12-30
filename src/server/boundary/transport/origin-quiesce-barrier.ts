@@ -334,6 +334,17 @@ class OriginQuiesceBarrier {
     return { kind: 'holding', deadlineMs: lease.holdDeadlineAt }
   }
 
+  /**
+   * Restart the revocation clock of the lease's live exclusive hold and return its new deadline. It never grants: a
+   * lease that holds nothing (revoked included) stays `not_holding`. For a lane no other worker can queue on (a round's
+   * private fork); on a shared lane a renewed hold would outlast its waiters' own ceiling.
+   */
+  renewHold(leaseToken: string): OriginQuiesceHoldDeadline {
+    const lease = this.#requireLease(leaseToken)
+    if (lease.lane.holder === lease && lease.holdDeadlineAt !== null) this.#armHoldClock(lease)
+    return this.holdDeadlineMs(leaseToken)
+  }
+
   snapshotLease(leaseToken: string): OriginQuiesceLeaseSnapshot {
     return this.#snapshot(this.#requireLease(leaseToken))
   }
@@ -463,12 +474,17 @@ class OriginQuiesceBarrier {
       lane.holder = lease
       lease.hold = waiter.exclusive
       this.#count(lease, 'exclusive_grants')
-      lease.holdDeadlineAt = this.#runtime.monotonicNow() + this.#holdMaxMs
-      lease.holdTimer = this.#runtime.schedule(this.#holdMaxMs, () => this.#revoke(lease), 'unref')
+      this.#armHoldClock(lease)
     } else {
       this.#count(lease, 'shared_grants')
     }
     this.#settleWaiter(waiter, this.#admit(lease, waiter.mutating, isPassive(waiter)))
+  }
+
+  #armHoldClock(lease: LeaseState): void {
+    lease.holdTimer?.dispose()
+    lease.holdDeadlineAt = this.#runtime.monotonicNow() + this.#holdMaxMs
+    lease.holdTimer = this.#runtime.schedule(this.#holdMaxMs, () => this.#revoke(lease), 'unref')
   }
 
   #failWaiter(waiter: Waiter, code: 'wait_timeout' | 'aborted'): void {

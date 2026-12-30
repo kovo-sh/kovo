@@ -60,7 +60,7 @@ describe('kovo.personas roster view', () => {
       info('zed'),
       info('pool-1', { lifecycle: 'round_owned_disposable' }),
       info('alice'),
-    ])
+    ], 'shared_recon_readonly')
     assert.deepEqual(
       views.map(v => [v.id, v.authenticated]),
       [
@@ -72,7 +72,7 @@ describe('kovo.personas roster view', () => {
   })
 
   it('keeps a run-configured anonymous entry as its own, never doubled', () => {
-    const views = sandboxPersonaViews([info('anonymous', { authenticated: false }), info('bob')])
+    const views = sandboxPersonaViews([info('anonymous', { authenticated: false }), info('bob')], 'shared_recon_readonly')
     assert.deepEqual(
       views.map(v => v.id),
       ['anonymous', 'bob'],

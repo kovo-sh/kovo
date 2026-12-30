@@ -64,7 +64,7 @@ import { urlArgumentOf } from './prove-realm-shim-bridge.ts'
 import { frameProveHttpResponse } from './prove-web-response.ts'
 import {
   dispatchPersonaOf,
-  exploreSendableIdsOf,
+  exploreSendsAs,
   sandboxPersonasOf,
   type ProveHostCore,
 } from './prove-host-core.ts'
@@ -134,7 +134,7 @@ import { roundUserPages } from './prove-playwright-page.ts'
 import { openLivePageWriteSeal } from './prove-live-page-write-seal.ts'
 import { appendChainHop, bindChainValueFromHop, declareRoundChain } from './prove-chain-ledger.ts'
 import { chainPlaneBindPortsOf } from './prove-chain-plane-capture.ts'
-import { autoForkPlanOf, runInFork } from './prove-fork-universe.ts'
+import { autoForkPlanOf, runExploreCustodyOf, runInFork } from './prove-fork-universe.ts'
 import { newRoundForkLedger } from './prove-fork-round-ledger.ts'
 import { roundSessionPlan } from './prove-round-session-plan.ts'
 import { openRoundAuthHandshake } from './prove-auth-handshake-round.ts'
@@ -513,7 +513,7 @@ export function openRoundSandbox(
       // This round's own external sign-in is explore-sendable here (`roundExternalSignInsOf`), as in `kovo.personas`.
       return sandboxPersonaViewOf(
         info,
-        exploreSendableIdsOf(core.personaMap.values()).has(info.id) ||
+        exploreSendsAs(core.personaMap.values(), runExploreCustodyOf(core).custody)(info.id) ||
           roundExternalSignInsOf(core.hostPersonaSessions, state).has(info.id),
         core.personaMap.values(),
       )

@@ -85,7 +85,7 @@ export type { RolePremiseGapFacts, RolePremisePeerPivot, RoundRejectFacts }
  * `browser_exec` sink nonce (`browserExecNonce`, settled from host-recorded browser attestations) and the
  * isolated-persona `passwordCanary`, the `field_scope_rls` owner-canary permutation `membershipDecoy`
  * and the host-custodied second-factor code `stepUpFactor` (held in the round's secret custody, never in `mints`), and the
- * inline `webhookKey` a forged delivery is signed with.
+ * inline `webhookKey` a forged delivery is signed with, and the `webauthnKeypair` passkey whose private key stays here.
  */
 export type ProveMintKind =
   | CatalogProveMintKind
@@ -95,6 +95,7 @@ export type ProveMintKind =
   | 'membershipDecoy'
   | 'stepUpFactor'
   | 'webhookKey'
+  | 'webauthnKeypair'
 
 /**
  * Ledger-only mint kinds: the per-arm plaintexts of a composite mint. They live in `RoundState.mints` (so handle

@@ -36,6 +36,7 @@ import {
   setCookiePairs,
   type HtmlToken,
 } from '../../core/http/html-wire-codec.ts'
+import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import type { WireJsonNode } from '../../core/json/wire-json.ts'
 import { requestPayloadOf } from '../../protocol/wire-payload.ts'
 import { ANONYMOUS_PERSONA, canonicalPersonaId } from './persona-aliases.ts'
@@ -213,7 +214,7 @@ function scriptIssued(tokens: readonly HtmlToken[], out: Issued): void {
  * (`r:<name>`, a token only when presented under the same request header name: {@link issuanceAttests}).
  * Strictly persona-scoped: another persona's (or the anonymous jar's) responses never attest.
  */
-function issuedTo(state: RoundState, at: RecordedRoundExchange, persona: string): Issued {
+function issuedTo(state: Pick<RoundState, 'exchanges'>, at: RecordedRoundExchange, persona: string): Issued {
   const out: Issued = new Map()
   for (const ex of state.exchanges) {
     if (ex.seq >= at.seq || ex.actorPersona !== persona) continue
@@ -228,6 +229,25 @@ function issuedTo(state: RoundState, at: RecordedRoundExchange, persona: string)
     markupIssued(ex.responseBody, out)
   }
   return out
+}
+
+/**
+ * Whether `write` sends an anti-forgery token its own persona's `reads` (recorded right before it) fetched: every read is
+ * replay-safe, and either each read issued a value the write presents, or the broker bound the persona's
+ * jar token on the write itself (`host_bound`). Decides only that the reads are the write's token preparation; it
+ * attests nothing about the token.
+ */
+export function carriesFetchedToken(
+  write: RecordedRoundExchange,
+  reads: readonly RecordedRoundExchange[],
+): boolean {
+  if (isReplaySafeReadMethod(write.method)) return false
+  if (!reads.every(r => isReplaySafeReadMethod(r.method))) return false
+  if (hostBoundToken(write)) return true
+  const sent = new Set(presentedLeaves(write, new Set()).map(tokenIdOf))
+  return reads.every(read =>
+    [...issuedTo({ exchanges: [read] }, write, write.actorPersona).keys()].some(id => sent.has(id)),
+  )
 }
 
 /**

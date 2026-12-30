@@ -21,7 +21,8 @@
 (a closed-registration target's operator pre-provisioned `round_owned_disposable` persona, vault-custodied like every
 persona): a full `kovo.users` entry no other round ever holds (round 2 rotates to the next pool user, a rate-limit proof
 keeps round 1's), never in `kovo.personas` / `all` / the slots; `undefined` when the pool is empty or none is configured.
- * `kovo.user(id)` is the same user looked up by its `kovo.personas` id (for a topology the slots do not name); an
+ * `kovo.user(id)` is the same user looked up by its `kovo.personas` id (for a topology the slots do not name), as is
+ * `kovo.users.<id>` for an id no member or built-in name takes (`bindsAsUsersKey`); an
  * unknown id fails fast with the known ids, and a roster id an explore round reserves for prove rounds fails fast as
  * `persona_reserved_for_prove`. Every user also drives live Playwright pages bound to its host-custodied jar
  * (`prove-playwright-page.ts`): `newPage(options?)`, `pages()` and `waitForEvent('page', options?)`.
@@ -61,7 +62,7 @@ import { normalizeFetchInit, refuseRedirectResponse } from './prove-fetch-init.t
 import { BURST_ARM_CEILING, type ProveBurstArm } from './prove-burst.ts'
 import type { KovoPage, UserPagesPort } from './prove-playwright-page.ts'
 import { enrolDiffArmPage } from './prove-diff.ts'
-import { registerUsersSlotMap } from './prove-users-slot-guard.ts'
+import { bindsAsUsersKey, registerUsersSlotMap } from './prove-users-slot-guard.ts'
 import { isPageRequestReplayInput } from './prove-page-request-replay.ts'
 import type { DisposableAccount } from './prove-disposable-pool.ts'
 
@@ -282,8 +283,7 @@ export function kovoUsersApi(deps: KovoUsersDeps): KovoUsers {
   // Never a roster entry (`all`, slots, `kovo.user(id)`): only this handle reaches the round's pool user.
   // A lazy getter: only a script that reads it claims a pool slot (`prove-disposable-pool.ts`).
   let disposableUser: { readonly user: SandboxUser | undefined } | null = null
-  // The realm copy fails fast on a non-member read (`kovo.users.find`, `kovo.users.<personaId>`).
-  const map: KovoUsers = Object.freeze({
+  const members: KovoUsers = {
     ...slots,
     all: Object.freeze(users),
     disposable: () => deps.disposable(),
@@ -294,7 +294,12 @@ export function kovoUsersApi(deps: KovoUsersDeps): KovoUsers {
       }
       return disposableUser.user
     },
-  })
+  }
+  // `kovo.users.<personaId>`: the same user `kovo.user(id)` returns, hidden so the map still enumerates its members only.
+  for (const user of users)
+    if (bindsAsUsersKey(user.id)) Object.defineProperty(members, user.id, { value: user })
+  // The realm copy fails fast on a read of any other name (`kovo.users.find`, an unknown id).
+  const map: KovoUsers = Object.freeze(members)
   return registerUsersSlotMap(
     map,
     users.map(u => u.id),

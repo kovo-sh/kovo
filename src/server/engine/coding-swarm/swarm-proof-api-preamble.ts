@@ -44,6 +44,7 @@ export const CODING_SWARM_PROOF_API_PREAMBLE: string = `Script API (kovo.* scrip
 - A script is the BODY of an async function with kovo as a global: NEVER top-level import / export or require().
   Live HTTP goes through user.fetch. By id: const alice = kovo.user('<id>') (ids come from
   kovo.personas = kovo.users.all); kovo.users.anon is the unauthenticated '${ANONYMOUS_PERSONA}' user.
+  kovo.users.<id> is the same user unless <id> is a slot or built-in name.
   await alice.fetch(url, { method, json }) returns a Response; standard console.log(...) prints.
 - Explore user.fetch sends as any persona on a lab fork; without a fork, [prove-only] personas send only inside
   a proof script (one that calls kovo.probe).
@@ -64,7 +65,9 @@ Proofs: mark the ONE probe once, in awaited blocks that run in this order, no or
   setup: creates the record under test and returns it; every kovo.probe thunk receives what it returned.
   control: the permitted or benign counterpart the probe is compared with: one request, or one newPage() visit.
   probe: the ONE request under test, or the write that plants a payload plus the newPage() visit that renders it.
+  A GET for the anti-CSRF token that write sends may come first in the same thunk.
   observe: the owner's read, run right before and after the probe.
+  kovo.probe returns { probe, control, before, after }, each a Response or null: const { probe } = await kovo.probe(fn)
   The host sends the anonymous, third-tenant and owner-read controls itself. Shape:
   await kovo.setup(async () =>
     (await (await alice.fetch('/api/items', { method: 'POST', json: {} })).json()) as { id: string })

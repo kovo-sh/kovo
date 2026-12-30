@@ -705,6 +705,11 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
     return this.originQuiesce.holdDeadlineMs(normalizeRunKey(runId), leaseToken)
   }
 
+  /** Restart the revocation clock of a quiesce lease's live exclusive hold (a round's private fork lane). */
+  renewQuiesceHold(runId: string, leaseToken: string): OriginQuiesceHoldDeadline {
+    return this.originQuiesce.renewHold(normalizeRunKey(runId), leaseToken)
+  }
+
   /** C93 M1: read-only per-worker quiesce telemetry of one run (barrier `telemetry()`) + its distinct worker buckets. */
   quiesceTelemetry(
     runId: string,

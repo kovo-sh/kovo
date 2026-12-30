@@ -28,6 +28,8 @@ function roundWithTrailingWrite(method: string, path: string, status: number, pr
     origin: ORIGIN,
     method: m,
     path: p,
+    ...{ pathAndQuery: p, rawRequestUrl: p },
+    ...{ query: {}, requestHeaders: {}, requestBody: undefined, requestJson: undefined },
     actorPersona: persona,
     status: s,
     ...(roleTag === undefined ? {} : { roleTag }),

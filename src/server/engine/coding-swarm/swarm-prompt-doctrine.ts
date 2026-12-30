@@ -21,7 +21,8 @@ import { ORACLE_SPEC_REGISTRY } from '../../verify/coding-prove/oracle-spec-regi
 import { ANONYMOUS_PERSONA } from '../../verify/coding-prove/persona-aliases.ts'
 import { personaCapabilityVerdicts } from '../../verify/coding-prove/prove-host.ts'
 import { NON_AUTHZ_PROVING_PATHS } from '../../verify/coding-prove/prove-oracle-routing.ts'
-import { exploreReconPersonasOf } from '../../verify/coding-prove/support/boot-persona-custody.ts'
+import type { ExploreRoundCustody } from '../../verify/coding-prove/prove-fork-universe.ts'
+import { exploreSendsAs } from '../../verify/coding-prove/prove-host-core.ts'
 import type { SwarmSessionRole } from './root-session.ts'
 import { renderRootProgressLegend } from './host-facts.ts'
 import { assertNever } from './seam-contracts.ts'
@@ -99,6 +100,8 @@ export interface WorkerPromptRuntime {
   readonly repo: KovoScanRuntime['repo']
   /** Where the lab keeps its data (`SwarmHostFacts.labDataStores`, which every hosted runtime carries); none: no line. */
   readonly labDataStores?: readonly string[]
+  /** `SwarmHostFacts.exploreCustody`, which every hosted runtime carries; none: the shared recon lane's tags. */
+  readonly exploreCustody?: ExploreRoundCustody['custody']
   readonly kernel: Pick<KovoScanRuntime['kernel'], 'listOracles'>
   readonly telemetry: Pick<KovoScanRuntime['telemetry'], 'recordCounter'>
 }
@@ -117,20 +120,24 @@ class WorkerPromptRuntimeError extends Error {
 
 /**
  * A persona's host custody lane: `explore-only` (a dedicated `recon_only` seat, never a prove actor), `prove-only`
- * (outside the explore lane `exploreReconPersonasOf`: an unforked explore send as it throws
- * `persona_reserved_for_prove`; a forked explore round's `user.fetch` admits it)
- * or `any` (both rounds send as it).
+ * (no explore round of the run may send as it, `exploreSendsAs`: only without a lab fork) or `any` (both rounds send as it).
  */
 export type PersonaPromptLane = 'explore-only' | 'prove-only' | 'any'
 
-/** One persona's custody lane, given the roster's explore recon lane ids. */
-const personaLaneOf = (p: SwarmFloorPersona, explore: ReadonlySet<string>): PersonaPromptLane =>
-  !explore.has(p.id) ? 'prove-only' : p.custody === 'recon_only' ? 'explore-only' : 'any'
+/** One persona's custody lane, given which ids the run's explore rounds send as. */
+const personaLaneOf = (
+  p: SwarmFloorPersona,
+  explores: (id: string) => boolean,
+): PersonaPromptLane =>
+  !explores(p.id) ? 'prove-only' : p.custody === 'recon_only' ? 'explore-only' : 'any'
 
 /** Every persona's roster label, lane-tagged over the whole roster (the recon lane is a roster-relative rule). */
-export function personaPromptLabels(personas: readonly SwarmFloorPersona[]): string[] {
-  const explore = new Set(exploreReconPersonasOf(personas).map(p => p.id))
-  return personas.map(p => personaPromptLabel(p, personaLaneOf(p, explore)))
+export function personaPromptLabels(
+  personas: readonly SwarmFloorPersona[],
+  custody: ExploreRoundCustody['custody'],
+): string[] {
+  const explores = exploreSendsAs(personas, custody)
+  return personas.map(p => personaPromptLabel(p, personaLaneOf(p, explores)))
 }
 
 /**
@@ -321,7 +328,9 @@ export function buildWorkerSystemPrompt(
     `Target: ${target}`,
     `In-scope origins: ${origins.join(', ')}`,
     'Configured personas (never invent credentials): ' +
-      (personas.length > 0 ? personaPromptLabels(personas).join(', ') : ANONYMOUS_PERSONA),
+      (personas.length > 0
+        ? personaPromptLabels(personas, rt.exploreCustody ?? 'shared_recon_readonly').join(', ')
+        : ANONYMOUS_PERSONA),
     rt.repo
       ? 'A read-only source checkout is mounted at /repos.'
       : 'Black-box run: no source checkout is mounted.',

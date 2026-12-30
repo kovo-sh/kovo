@@ -114,6 +114,11 @@ export class BrokerOriginQuiesce {
     return this.#registry.forRun(runKey).holdDeadlineMs(leaseToken)
   }
 
+  /** Restart the revocation clock of the lease's live exclusive hold (`OriginQuiesceBarrier.renewHold`). */
+  renewHold(runKey: string, leaseToken: string): OriginQuiesceHoldDeadline {
+    return this.#registry.forRun(runKey).renewHold(leaseToken)
+  }
+
   /** Close the lease window (dropping exclusivity) and return its final snapshot. */
   releaseLease(runKey: string, leaseToken: string): OriginQuiesceLeaseSnapshot {
     return this.#registry.forRun(runKey).releaseLease(leaseToken)

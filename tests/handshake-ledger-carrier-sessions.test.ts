@@ -74,6 +74,7 @@ function vaultOf(
     runtime: liveHostRuntime,
     mintRoundPersonaLogin: async () => mint,
     ...{ acquireQuiesceHold: unused, releaseQuiesceLease: unused, quiesceHoldDeadline: unused },
+    ...{ renewQuiesceHold: unused },
     ...{ yieldQuiesceLease: unused },
     ...{ releaseRoundSessionJar: unused, quiesceTelemetry: unused },
     ...{ snapshotQuiesceLease: unused, registerRedeemedTokenDigests: unused },

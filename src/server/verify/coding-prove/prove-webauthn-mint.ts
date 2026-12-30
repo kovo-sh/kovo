@@ -7,7 +7,7 @@
  *
  * Key source is an explicit ADT: `host_random` (live custody) or `seeded` (deterministic, replayable from a recorded
  * seed). The sign counter is per credential and strictly increasing; each mint emits
- * `coding_prove.mint.webauthn_keypair`.
+ * `coding_prove.mint.webauthn_keypair`. {@link mintRoundPasskey} is the script's view of one: the ceremonies' JSON alone.
  */
 import {
   createECDH,
@@ -20,6 +20,7 @@ import {
   type KeyObject,
 } from 'node:crypto'
 import type { ProveHostCore } from './prove-host-core.ts'
+import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 
 /** Where the P-256 private scalar comes from. `seeded` derives it (and the credential id) from the seed bytes. */
 export type WebauthnKeySource =
@@ -245,5 +246,115 @@ export function mintWebauthnCredential(
     publicKey,
     attest,
     assert,
+  }
+}
+
+/** What every credential JSON of the WebAuthn L3 `PublicKeyCredential.toJSON()` shape carries. */
+interface PasskeyCredentialJson<R> {
+  readonly id: string
+  readonly rawId: string
+  readonly type: 'public-key'
+  readonly authenticatorAttachment: 'platform'
+  readonly clientExtensionResults: Readonly<Record<string, never>>
+  readonly response: R
+}
+/** WebAuthn L3 `RegistrationResponseJSON`. */
+type PasskeyRegistrationJson = PasskeyCredentialJson<{
+  readonly clientDataJSON: string
+  readonly attestationObject: string
+  readonly authenticatorData: string
+  /** The public key as DER SubjectPublicKeyInfo. */
+  readonly publicKey: string
+  readonly publicKeyAlgorithm: number
+  readonly transports: readonly string[]
+}>
+/** WebAuthn L3 `AuthenticationResponseJSON`. */
+type PasskeyAssertionJson = PasskeyCredentialJson<{
+  readonly clientDataJSON: string
+  readonly authenticatorData: string
+  readonly signature: string
+  readonly userHandle?: string
+}>
+
+/** `kovo.mint('webauthnKeypair')`: public data and the two ceremonies; the private key stays in the host closure. */
+export interface RoundPasskey {
+  readonly id: string
+  readonly create: (options: unknown) => PasskeyRegistrationJson
+  readonly get: (options: unknown) => PasskeyAssertionJson
+}
+
+const PASSKEY_USAGE =
+  "const passkey = kovo.mint('webauthnKeypair'); passkey.create(creationOptionsJson) | passkey.get(requestOptionsJson) " +
+  "(each needs the target's base64url `challenge`)"
+const BASE64URL = /^[A-Za-z0-9_-]+={0,2}$/
+
+const passkeyMisuse = (problem: string): ProveSandboxApiMisuseError =>
+  new ProveSandboxApiMisuseError(`kovo.mint("webauthnKeypair"): ${problem}`, PASSKEY_USAGE)
+
+/** `raw` as a plain record; the `{ publicKey: options }` wrapper of `navigator.credentials` is unwrapped. */
+function ceremonyOptionsOf(raw: unknown): Readonly<Record<string, unknown>> {
+  const record = (v: unknown): v is Readonly<Record<string, unknown>> =>
+    v !== null && typeof v === 'object' && !Array.isArray(v)
+  if (!record(raw)) throw passkeyMisuse('options must be the options JSON the target served')
+  return record(raw['publicKey']) ? raw['publicKey'] : raw
+}
+
+/** The optional string `value` (`undefined`: absent). */
+function optionalText(value: unknown, name: string): string | undefined {
+  if (value === undefined || (typeof value === 'string' && value.length > 0)) return value
+  throw passkeyMisuse(`${name} must be a non-empty string`)
+}
+
+/** Mint one passkey for the round's script, its ceremonies bound to the run's target origin. */
+export function mintRoundPasskey(
+  core: Pick<ProveHostCore, 'onCounter' | 'targetOrigin'>,
+): RoundPasskey {
+  const credential = mintWebauthnCredential({ kind: 'host_random' }, core)
+  const { hostname, origin } = new URL(core.targetOrigin)
+  const id = credential.credentialIdB64u
+  let userHandle: string | undefined
+  const ceremonyOf = (options: Readonly<Record<string, unknown>>, rpId: unknown) => {
+    const { challenge } = options
+    if (typeof challenge !== 'string' || !BASE64URL.test(challenge))
+      throw passkeyMisuse('options.challenge must be a base64url string')
+    return {
+      rpId: optionalText(rpId, 'the relying party id') ?? hostname,
+      origin,
+      challenge: Buffer.from(challenge, 'base64url'),
+    }
+  }
+  const credentialJson = <R>(response: R): PasskeyCredentialJson<R> => ({
+    ...{ id, rawId: id, type: 'public-key', authenticatorAttachment: 'platform' },
+    ...{ clientExtensionResults: {}, response },
+  })
+  return {
+    id,
+    create: raw => {
+      const options = ceremonyOptionsOf(raw)
+      const rp = options['rp'] as { readonly id?: unknown } | null | undefined
+      const user = options['user'] as { readonly id?: unknown } | null | undefined
+      const made = credential.attest(ceremonyOf(options, rp?.id))
+      userHandle = optionalText(user?.id, 'user.id')
+      return credentialJson({
+        clientDataJSON: made.clientDataJSON.toString('base64url'),
+        attestationObject: made.attestationObject.toString('base64url'),
+        authenticatorData: made.authenticatorData.toString('base64url'),
+        publicKey: credential.publicKey
+          .export({ type: 'spki', format: 'der' })
+          .toString('base64url'),
+        publicKeyAlgorithm: COSE_ALG_ES256,
+        transports: ['internal'],
+      })
+    },
+    get: raw => {
+      const options = ceremonyOptionsOf(raw)
+      const signed = credential.assert(ceremonyOf(options, options['rpId']))
+      return credentialJson({
+        clientDataJSON: signed.clientDataJSON.toString('base64url'),
+        authenticatorData: signed.authenticatorData.toString('base64url'),
+        signature: signed.signature.toString('base64url'),
+        ...(userHandle === undefined ? {} : { userHandle }),
+      })
+    },
   }
 }

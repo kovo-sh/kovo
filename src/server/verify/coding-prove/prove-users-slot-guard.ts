@@ -1,11 +1,39 @@
 /**
  * `kovo.users` fail-fast slot guard (`layer: verify`). `kovo.users` is a fixed role-slot map (`owner`, `outsider`,
- * `peer`, `admin`, `anon`, `all`, plus the disposable members): NOT an array and NOT keyed by persona id. The realm
+ * `peer`, `admin`, `anon`, `all`, plus the disposable members), NOT an array. A persona id that is no member name
+ * ({@link bindsAsUsersKey}) also reads its user (`kovo.users.alice`), left out of the map's key enumeration. The realm
  * membrane guards the script's copy of a registered map like a response view: every own member (an unfilled slot
  * included, so `const { owner, admin } = kovo.users` still yields `undefined`) and every inherited `Object` member
  * reads through; any other string key throws a `TypeError` naming the exact fix instead of a silent `undefined` that
  * explodes one step later as `Cannot read properties of undefined (reading 'fetch')`.
  */
+import type { KovoUsers } from './prove-actor-surface.ts'
+
+/** Every own member of the map: a persona id spelled like one never replaces it. */
+const USERS_MEMBERS: Readonly<Record<keyof KovoUsers, true>> = {
+  owner: true,
+  outsider: true,
+  peer: true,
+  admin: true,
+  anon: true,
+  all: true,
+  disposable: true,
+  disposableUser: true,
+}
+
+/**
+ * Whether `kovo.users.<id>` reads the persona `id`: not when the name is a map member, one an object or array has (its
+ * read means that method), or one the language itself calls (`then`, `toJSON`). `kovo.user(id)` reads those ids.
+ */
+export const bindsAsUsersKey = (id: string): boolean =>
+  !Object.hasOwn(USERS_MEMBERS, id) &&
+  !(id in Object.prototype) &&
+  !(id in Array.prototype) &&
+  id !== 'then' &&
+  id !== 'toJSON'
+
+/** Whether `v` is a registered host `kovo.users` map (its hidden persona-id members cross the realm membrane). */
+export const isUsersSlotMap = (v: object): boolean => SLOT_MAP_PERSONA_IDS.has(v)
 
 /** Registered host `kovo.users` maps -> the run's `kovo.personas` ids. Weak: a round's map dies with the round. */
 const SLOT_MAP_PERSONA_IDS = new WeakMap<object, readonly string[]>()
@@ -42,7 +70,7 @@ export function usersSlotMapMiss(v: object): UsersSlotMiss | undefined {
     }
     if (ids.includes(key)) {
       return [
-        `${slotMap}, not keyed by persona id: ${read} is not defined; look the persona up by id`,
+        `${slotMap}: ${read} is not the persona of that id, a built-in name wins; look the persona up by id`,
         `kovo.user(${JSON.stringify(key)})`,
       ]
     }

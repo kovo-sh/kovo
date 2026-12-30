@@ -12,7 +12,7 @@
  *     of a name the sandbox realm does not define (`setInterval`, `new AbortController()`),
  *     `prove-ts-check.ts`, or phase blocks every round refuses for their order (`prove-ts-phase-shape-lint.ts`);
  *     every other strict diagnostic is an advisory line of the refusal, or of the round's own
- *     later `script_error` ({@link preflightAdvisoriesOf}).
+ *     later `script_error` / `sandbox_api_misuse` ({@link preflightAdvisoriesOf}).
  * An explore round's script passes the same compile + SDK surface check ({@link preflightExploreScript}).
  * Everything else (strictness, missing arms) is the round's own runtime error or the kernel's
  * raw rejection facts. `proofRegistryContractOf` is the `dryRun` view: the (oracle, mode) registry contract verbatim.
@@ -225,8 +225,9 @@ const advisoryLineOf = (w: TsPreflightFinding): string =>
   `advisory (not refused): ${tsPreflightLineOf(w)}`
 
 /**
- * The preflight's advisory warnings as rejection detail lines of a round whose script threw (`script_error`): the static
- * check admitted the script, but its warnings often name the line that threw. `[]` for any other rejection.
+ * The preflight's advisory warnings as rejection detail lines of a round whose script threw (`script_error`) or misused
+ * the SDK at run time (`sandbox_api_misuse`): the static check admitted the script, but its warnings often name the line
+ * that threw. `[]` for any other rejection.
  */
 export async function preflightAdvisoriesOf(
   script: string,
@@ -234,7 +235,7 @@ export async function preflightAdvisoriesOf(
   personas: KovoPersonaBinding,
   onCounter: PreflightCounter,
 ): Promise<readonly string[]> {
-  if (reasonCode !== 'script_error') return []
+  if (reasonCode !== 'script_error' && reasonCode !== 'sandbox_api_misuse') return []
   const { warnings } = await preflightProofTypeScript(script, 'body', personas, onCounter)
   return warnings.map(advisoryLineOf)
 }

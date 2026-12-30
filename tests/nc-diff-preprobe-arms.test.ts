@@ -49,11 +49,14 @@ function diffRound() {
   const records: DiffCallRecord[] = []
   let seq = 0
   const send = async (persona: string, method: string, path: string, handles: string[] = []) => {
-    const claimed = claimDiffProbeHop()
+    const claimed = claimDiffProbeHop(method)
     const id = `ex${++seq}`
     hops.push(`${id} ${persona} ${method} ${path}${claimed ? ' [probe hop]' : ''}`)
     if (claimed) hops.push(`  bound before the probe hop: ${JSON.stringify(bound)}`)
-    const ex = { exchangeId: id, method, path, actorPersona: persona, usedHandles: handles }
+    const ex = {
+      ...{ exchangeId: id, seq, method, path, actorPersona: persona, usedHandles: handles },
+      ...{ requestHeaders: {}, requestBody: undefined, pathAndQuery: path, responseHeaders: {}, responseBody: '' },
+    }
     recordScopedExchange(ex as unknown as RecordedProveExchange)
     return ex
   }
@@ -84,7 +87,7 @@ function diffRound() {
 describe('runDiffArms: slots staged and bound on the probe-hop claim', () => {
   it('claims only the probe phase first hop, with every owner slot already bound', async () => {
     const r = diffRound()
-    assert.equal(claimDiffProbeHop(), false, 'outside a phase nothing is claimed')
+    assert.equal(claimDiffProbeHop('GET'), false, 'outside a phase nothing is claimed')
     const out = await r.diff({
       setup: async () => (await r.send('alice', 'POST', '/notes', [OWNER_CANARY]), 'n1'),
       control: (id: unknown) => r.send('alice', 'PATCH', `/notes/${id}`),

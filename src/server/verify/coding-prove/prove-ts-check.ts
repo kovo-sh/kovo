@@ -269,7 +269,7 @@ function sdkOwnersOf(sdk: ts.SourceFile, name: string): readonly string[] {
 /** The `kovo.users` type and its repair (the same one `prove-users-slot-guard.ts` gives a dynamic key at run time). */
 const USERS_TYPE = 'KovoUsers'
 const USERS_HINT =
-  'kovo.users is a fixed slot map, not keyed by persona id: ' +
+  "kovo.users is a fixed slot map plus this run's persona ids: " +
   'kovo.user("<id>") (one persona by id) | kovo.users.all (every persona); '
 
 /** The `kovo.probe` result type: its members are responses, so a response member read off it is one level too high. */
