@@ -17,15 +17,15 @@ Only test apps that you own or have permission to test. Only let Kovo start apps
 
 ## What you need {#needs}
 
-| What | What Kovo needs |
-| --- | --- |
-| System | Windows 11, or Windows 10 22H2 (build {{NEEDS_WINDOWS_BUILD}}). macOS {{NEEDS_MACOS}} or newer. Linux. |
-| Processor | 64-bit, x86 or ARM. |
-| Memory | {{NEEDS_MEMORY_GB}} GB or more. With less, Kovo warns you and goes on, but your app may run slowly or run out of memory. |
-| Free disk space | About {{NEEDS_DISK_GB}} GB for a new install. |
-| Internet | For the downloads, and for the AI model during a scan. |
-| AI model | An account at [OpenRouter](https://openrouter.ai) with some credit. Setup gives you a link to connect it. |
-| Git | Only if your app is a Git repository. |
+| What            | What Kovo needs                                                                                                          |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| System          | Windows 11, or Windows 10 22H2 (build {{NEEDS_WINDOWS_BUILD}}). macOS {{NEEDS_MACOS}} or newer. Linux.                   |
+| Processor       | 64-bit, x86 or ARM.                                                                                                      |
+| Memory          | {{NEEDS_MEMORY_GB}} GB or more. With less, Kovo warns you and goes on, but your app may run slowly or run out of memory. |
+| Free disk space | About {{NEEDS_DISK_GB}} GB for a new install.                                                                            |
+| Internet        | For the downloads, and for the AI model during a scan.                                                                   |
+| AI model        | An account at [OpenRouter](https://openrouter.ai) with some credit. Setup gives you a link to connect it.                |
+| Git             | Only if your app is a Git repository.                                                                                    |
 
 You do not need Node.js or Docker. Kovo brings what is missing.
 

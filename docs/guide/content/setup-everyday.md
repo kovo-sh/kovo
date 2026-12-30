@@ -12,18 +12,18 @@ You can ask your agent for everything on this page, or type the command yourself
 
 ## What to say, and what to type {#commands}
 
-| What you want | Tell your agent | Command |
-| --- | --- | --- |
-| See whether Kovo runs | "Is Kovo running?" | `kovo status` |
-| Stop Kovo and free its memory | "Stop Kovo." | `kovo down` |
-| Start Kovo again | "Start Kovo." | `kovo setup` |
-| Scan again | "Scan my app with Kovo." | `kovo scan --persona ada --persona bob` |
-| See earlier scans | "Show my Kovo scans." | `kovo runs list` |
-| Open the dashboard | "Give me a dashboard link." | `kovo login` |
-| Start the lab with new code | "Boot the lab again." | `kovo lab boot` |
-| Stop only the lab | "Stop the lab, but keep its data." | `kovo lab stop` |
-| Empty the lab | "Delete the lab's data." | `kovo lab down` |
-| Find out what is wrong | "Run the Kovo doctor." | `kovo doctor` |
+| What you want                 | Tell your agent                    | Command                                 |
+| ----------------------------- | ---------------------------------- | --------------------------------------- |
+| See whether Kovo runs         | "Is Kovo running?"                 | `kovo status`                           |
+| Stop Kovo and free its memory | "Stop Kovo."                       | `kovo down`                             |
+| Start Kovo again              | "Start Kovo."                      | `kovo setup`                            |
+| Scan again                    | "Scan my app with Kovo."           | `kovo scan --persona ada --persona bob` |
+| See earlier scans             | "Show my Kovo scans."              | `kovo runs list`                        |
+| Open the dashboard            | "Give me a dashboard link."        | `kovo login`                            |
+| Start the lab with new code   | "Boot the lab again."              | `kovo lab boot`                         |
+| Stop only the lab             | "Stop the lab, but keep its data." | `kovo lab stop`                         |
+| Empty the lab                 | "Delete the lab's data."           | `kovo lab down`                         |
+| Find out what is wrong        | "Run the Kovo doctor."             | `kovo doctor`                           |
 
 Type the `kovo lab` and `kovo scan` commands in the folder of your app. `ada` and `bob` stand for your own test accounts:
 `kovo persona list` shows their names.

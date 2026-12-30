@@ -45,14 +45,14 @@ only the database shows.
 Your app may call other companies' services. In the lab, a stand-in usually answers in
 their place, so no real payment is made and no real email is sent.
 
-| Service | In the lab |
-| --- | --- |
-| Email | Kovo catches every message, and nobody receives it. `kovo lab mail` shows them. |
-| Sign-in with Google, Microsoft or OpenID Connect | Kovo has a stand-in with made-up accounts. |
-| {{LAB_STAND_INS}} | Kovo has a stand-in for the most used features. If your app needs another one, your agent asks you what to do. |
-| Supabase | Kovo runs Supabase's own database, sign-in, storage and data API in the lab. It never uses your hosted project. |
-| Clerk | The lab uses Clerk's test mode, with your development keys or a test app that Kovo creates. This needs the internet, but no Clerk account. |
-| Anything else | Your agent can write a small stand-in, use the service's own test mode, or leave it out. |
+| Service                                          | In the lab                                                                                                                                 |
+| ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| Email                                            | Kovo catches every message, and nobody receives it. `kovo lab mail` shows them.                                                            |
+| Sign-in with Google, Microsoft or OpenID Connect | Kovo has a stand-in with made-up accounts.                                                                                                 |
+| {{LAB_STAND_INS}}                                | Kovo has a stand-in for the most used features. If your app needs another one, your agent asks you what to do.                             |
+| Supabase                                         | Kovo runs Supabase's own database, sign-in, storage and data API in the lab. It never uses your hosted project.                            |
+| Clerk                                            | The lab uses Clerk's test mode, with your development keys or a test app that Kovo creates. This needs the internet, but no Clerk account. |
+| Anything else                                    | Your agent can write a small stand-in, use the service's own test mode, or leave it out.                                                   |
 
 These parts are not covered yet:
 
@@ -85,11 +85,11 @@ password in the chat.
 
 Your agent starts the scan and tells you the spending limit first. The money goes to OpenRouter, for the AI model.
 
-| Say | The scan spends at most |
-| --- | --- |
-| quick | {{BUDGET_QUICK}} |
-| nothing | {{BUDGET_STANDARD}} |
-| deep | {{BUDGET_DEEP}} |
+| Say     | The scan spends at most |
+| ------- | ----------------------- |
+| quick   | {{BUDGET_QUICK}}        |
+| nothing | {{BUDGET_STANDARD}}     |
+| deep    | {{BUDGET_DEEP}}         |
 
 This is a limit, not a price. When the scan reaches it, it pauses and asks you.
 

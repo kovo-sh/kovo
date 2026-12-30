@@ -13,12 +13,12 @@ Linux system or its own containers.
 
 ## The sandbox on each system {#sandbox}
 
-| Your system | What Kovo uses |
-| --- | --- |
-| Windows | Its own small Linux system inside WSL 2, named `kovo`. It is hidden, and it does not touch your other Linux systems. |
-| Mac | Its own small virtual machine. |
-| Linux with KVM | Its own small virtual machine. |
-| Linux without KVM | Docker: the one you already have, or else one that Kovo installs for your user only. |
+| Your system       | What Kovo uses                                                                                                       |
+| ----------------- | -------------------------------------------------------------------------------------------------------------------- |
+| Windows           | Its own small Linux system inside WSL 2, named `kovo`. It is hidden, and it does not touch your other Linux systems. |
+| Mac               | Its own small virtual machine.                                                                                       |
+| Linux with KVM    | Its own small virtual machine.                                                                                       |
+| Linux without KVM | Docker: the one you already have, or else one that Kovo installs for your user only.                                 |
 
 The sandbox uses memory while it runs. To get the memory back, run `kovo down`.
 
@@ -69,12 +69,12 @@ While Kovo is on, that Linux system keeps running, also when you close its windo
 
 ## Where things are {#places}
 
-| Place | What is there |
-| --- | --- |
-| `.kovo` in your home folder | The `kovo` command, settings, logs, and apps that Kovo cloned from GitHub. On Windows and Linux, Kovo's own sandbox with your scans is there too. |
-| `.colima` in your home folder (Mac) | The files of Kovo's own virtual machine, with your scans. |
-| Your own Docker, if Kovo uses it | Kovo's containers, and volumes with your scans and the data of the labs. |
-| `.kovo` in the folder of your app | The files that start the app in its lab, its test keys, and the reports of your scans. |
+| Place                               | What is there                                                                                                                                     |
+| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `.kovo` in your home folder         | The `kovo` command, settings, logs, and apps that Kovo cloned from GitHub. On Windows and Linux, Kovo's own sandbox with your scans is there too. |
+| `.colima` in your home folder (Mac) | The files of Kovo's own virtual machine, with your scans.                                                                                         |
+| Your own Docker, if Kovo uses it    | Kovo's containers, and volumes with your scans and the data of the labs.                                                                          |
+| `.kovo` in the folder of your app   | The files that start the app in its lab, its test keys, and the reports of your scans.                                                            |
 
 On Windows, your home folder is `C:\Users\<your name>`.
 
