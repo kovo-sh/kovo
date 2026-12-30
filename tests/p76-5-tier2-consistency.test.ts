@@ -438,7 +438,8 @@ describe('3. one report union tagged by its verdict', () => {
   })
 
   test('each variant decodes, and a report off the union never passes or earns a second draw', () => {
-    const decoded = (report: object) => decodeSpanClaimReport(JSON.stringify(report))
+    const decoded = (report: object) =>
+      decodeSpanClaimReport(JSON.stringify(report), () => ['a q b'])
     assert.deepEqual(decoded({ verdict: 'consistent' }), { kind: 'consistent' })
     assert.deepEqual(decoded({ verdict: 'contradicted', contradictions: [entry] }), {
       ...{ kind: 'contradicted', detail: 'c -> src/a.ts:3: q' },

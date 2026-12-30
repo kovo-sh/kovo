@@ -1,7 +1,8 @@
 /**
  * Rung-1 (<10s, $0, loopback only): a reviewer whose conviction came back with a claim the check found not established, and
  * who then answers a well-cited `INSUFFICIENT_EVIDENCE`, is asked once which fact is missing and may earn the one fresh
- * conversation, like any other. An ill-cited answer, a second one, and the withdrawal of a contradicted claim stay final.
+ * conversation, like any other, and so may one whose claim the check contradicted. An ill-cited answer, a second one, and a
+ * second finding stay final.
  */
 import assert from 'node:assert/strict'
 import { describe, test, type TestContext } from 'node:test'
@@ -116,9 +117,9 @@ describe('every other end stays final, although a conviction would follow', () =
       { reason: 'label_insufficient_evidence', sentBack: 1, clarified: 0, retried: 0 },
     ],
     [
-      'the withdrawal of a contradicted conviction',
-      [WRONG, CONTRADICTED, HEDGE],
-      { reason: 'label_insufficient_evidence', sentBack: 1, clarified: 0, retried: 0 },
+      'a second contradiction after the question',
+      [WRONG, CONTRADICTED, HEDGE, RIGHT, CONTRADICTED],
+      { reason: 'span_claim_mismatch', sentBack: 1, clarified: 1, retried: 0 },
     ],
     [
       'a second unestablished claim after the question',

@@ -151,13 +151,13 @@ describe('2. a relied-on restriction no cited span establishes convicts nothing'
     [
       'a filter on a different entity',
       LIST_INVOICES,
-      contradicted(CLAIM, '2| filters bills, another entity'),
+      contradicted(CLAIM, '2| export const invoices = (req, res) => res.json(bills.filter('),
       'span_claim_mismatch',
     ],
     [
       'a read-only filter cited against a create',
       LIST_OWN,
-      contradicted(CLAIM, '2| filters reads of keys, not creates'),
+      contradicted(CLAIM, '2| export const list = (req, res) => res.json(keys.filter('),
       'span_claim_mismatch',
     ],
     [
@@ -186,7 +186,10 @@ describe('2. a relied-on restriction no cited span establishes convicts nothing'
     const steelmanDefense =
       'The caller owns the row it just created, and the recipient sees it through an active share grant.'
     const patch = { ...CREATE_BASIS, steelmanDefense }
-    const report = contradicted('the create breaks the team scope', steelmanDefense)
+    const report = contradicted(
+      'the create breaks the team scope',
+      'insertKey(req.user.id, req.body)',
+    )
     const { bodies, end } = await reviewed(
       t,
       [CREATE, LIST_OWN],

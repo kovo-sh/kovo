@@ -68,7 +68,7 @@ describe('a scan closed for real over a medium judge', () => {
   const CONSISTENT: Report = { contradictions: [], verdict: 'consistent' }
   const CONTRADICTED: Report = {
     contradictions: [
-      { claim: 'line 1 is unguarded', opposingQuote: 'guarded', line: 'src/a.js:1' },
+      { claim: 'line 2 has no guard', opposingQuote: 'req.user.role', line: 'src/keys.js:2' },
     ],
     verdict: 'contradicted',
   }

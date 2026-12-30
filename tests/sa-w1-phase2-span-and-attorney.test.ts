@@ -126,7 +126,7 @@ test('F-11: a guard attribute is shown tagged, never live; a commented-out one s
 
 test('F-12: contradictions are a list; any entry beside consistent, or a malformed list, fails closed', () => {
   const decode = (contradictions: unknown, verdict: string) =>
-    decodeSpanClaimReport(JSON.stringify({ contradictions, verdict }))
+    decodeSpanClaimReport(JSON.stringify({ contradictions, verdict }), () => ['  #[IsGranted]'])
   const entry = {
     claim: 'line 3 has no guard',
     opposingQuote: '#[IsGranted]',
@@ -140,12 +140,10 @@ test('F-12: contradictions are a list; any entry beside consistent, or a malform
     })
   for (const malformed of ['', 'None', null])
     assert.equal(decode(malformed, 'consistent').kind, 'decode_failed', JSON.stringify(malformed))
-  // An entry of any shape is still an entry: never re-asked.
+  // An entry of another shape quotes nothing that can be checked: asked again, never read as consistent.
   for (const malformed of [['x'], [{ claim: 'x' }], [{ ...entry, extra: 1 }]])
-    assert.deepEqual(decode(malformed, 'consistent'), {
-      kind: 'contradicted',
-      detail: JSON.stringify(malformed),
-    })
+    for (const verdict of ['consistent', 'contradicted'])
+      assert.equal(decode(malformed, verdict).kind, 'decode_failed', JSON.stringify(malformed))
 })
 
 test('NA-02: one mount prefix is dropped; every escape still fails closed', async t => {

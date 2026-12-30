@@ -196,7 +196,10 @@ describe('span-claim check: retry after an unsettled claim, one live claim at a 
         function: {
           name: SPAN_CLAIM_TOOL_NAME,
           arguments: JSON.stringify({
-            contradictions: evidence === '' ? [] : [{ claim: 'line 3 is guarded', evidence }],
+            contradictions:
+              evidence === ''
+                ? []
+                : [{ claim: 'line 3 is guarded', opposingQuote: evidence, line: 'src/a.js:3' }],
             verdict,
           }),
         },
@@ -226,7 +229,7 @@ describe('span-claim check: retry after an unsettled claim, one live claim at a 
     }
     const check = liveSpanClaimCheckOf(
       () => llm,
-      (user: string) => ({ system: 's', user }),
+      (user: string) => ({ system: 's', user, quotable: () => ['line 3 has no guard'] }),
     )
     const verify = (claim: string, on: AbortSignal) => check.verify(claim, on, UNWATCHED_FACT_CHECK)
     return { verify, calls: () => calls }
