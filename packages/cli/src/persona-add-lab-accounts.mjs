@@ -1,11 +1,12 @@
 // `kovo persona add --all-lab-accounts`: every test account `.kovo/lab.json` lists, added in one command. The lab file already
 // holds each one's address and made-up password, so nobody types or passes one, and no answer shows one.
+import { joinAsExistingUser } from './lab-clerk-organizations.mjs'
 import { labSupabaseAccounts } from './lab-supabase-config.mjs'
 import { readLabSignIn } from './lab-idp.mjs'
 import { HANDLE_RE, parsePersonaLabels } from './lab-persona-labels.mjs'
 import { readManifestObject } from './lab-repo-config.mjs'
 import { mailAccountSecret } from './persona-add-input.mjs'
-import { loginConfigOf, newPersona, scrub, viaSignInProvider } from './persona-add-provider.mjs'
+import { labClerk, loginConfigOf, newPersona, scrub, viaSignInProvider } from './persona-add-provider.mjs'
 import { personaLab, usage } from './persona-context.mjs'
 import { coverageFixes, emailAccountKey, personaCoverage, personaViews } from './persona-scan.mjs'
 import { removeEach } from './persona-test-output.mjs'
@@ -77,10 +78,11 @@ function differs({ tenant, privilege, role }, persona) {
  * persona signs in with its address, whatever its handle, and stays as it is.
  * @param {Record<string, any>} flags checked by `checkAddFlags`
  * @param {{ project: import('./persona-context.mjs').PersonaProject, detail: any, origins: string[],
- *   reader: 'terminal' | 'envelope' }} target `detail`: `projectData()`; an envelope has each reason in its row
+ *   reader: 'terminal' | 'envelope', io: import('./persona-add-input.mjs').SecretIo }} target `detail`: `projectData()`; an envelope
+ *   has each reason in its row
  * @param {(status: string, message: string, data: unknown, fixes: import('./persona-test-output.mjs').Fix[]) => number} emit
  */
-export async function addLabAccounts(ctx, flags, conn, { project, detail, origins, reader }, emit) {
+export async function addLabAccounts(ctx, flags, conn, { project, detail, origins, reader, io }, emit) {
   const home = resolveHome(ctx, flags.dir)
   const lab = await personaLab(ctx, home, project)
   if (lab === null) {
@@ -92,14 +94,29 @@ export async function addLabAccounts(ctx, flags, conn, { project, detail, origin
       + '`supabase.accounts`. Add any other account by itself.', HINT)
   }
   const before = personaViews(detail)
+  const clerk = await labClerk(ctx, home, project)
   const wanted = new Set(accounts.map(a => a.labels.handle))
   const used = new Set(before.map(p => p.handle))
   /** @type {AccountRow[]} */
   const rows = []
+  /** Accounts that are new in the Clerk organization of their tenant. @type {string[]} */
+  const joined = []
+  /** @returns {Promise<string | null>} why Clerk refused, else null */
+  const join = async (/** @type {string} */ email, /** @type {string} */ handle, /** @type {string | null} */ tenant,
+    /** @type {string | null} */ privilege) => {
+    const membership = await joinAsExistingUser(io.fetch, clerk, { email, tenant, privilege })
+    if (membership.kind === 'joined') joined.push(handle)
+    return membership.kind === 'failed' ? membership.reason : null
+  }
   for (const { email, password, labels } of accounts) {
     const there = before.find(p => p.signInWith === 'email' && p.accountKey === emailAccountKey(email))
     if (there !== undefined) {
       const { handle, tenantRef, privilege } = there
+      const refused = await join(email, handle, tenantRef, privilege)
+      if (refused !== null) {
+        rows.push({ email, handle, result: 'failed', reason: `The account was there already, but ${refused}` })
+        continue
+      }
       rows.push({ email, handle, result: 'already_there', tenantRef, privilege, differs: differs(labels, there) })
       continue
     }
@@ -108,6 +125,11 @@ export async function addLabAccounts(ctx, flags, conn, { project, detail, origin
       const reason = `${handle === null ? 'No free handle comes from its address' : `Another account has the handle ${handle}`}: give it `
         + 'its own `persona.handle` in .kovo/lab.json.'
       rows.push({ email, handle, result: 'failed', reason })
+      continue
+    }
+    const refused = await join(email, handle, labels.tenant, labels.privilege)
+    if (refused !== null) {
+      rows.push({ email, handle, result: 'failed', reason: refused })
       continue
     }
     const via = await viaSignInProvider(ctx, { ...flags, email }, home, project)
@@ -128,7 +150,7 @@ export async function addLabAccounts(ctx, flags, conn, { project, detail, origin
   const failed = rows.flatMap(r => (r.result === 'failed' ? [r] : []))
   const changed = rows.flatMap(r => (r.result === 'already_there' && r.differs.length > 0 ? [r.handle] : []))
   const again = 'run this command again'
-  return emit(failed.length === 0 ? 'ok' : 'error', summary(rows, project.projectId, changed, reader),
+  return emit(failed.length === 0 ? 'ok' : 'error', summary(rows, project.projectId, changed, joined, reader),
     { projectId: project.projectId, accounts: rows, coverage }, [
       ...(failed.length === 0 ? [] : [{
         text: `Fix what stopped ${failed.map(r => r.email).join(', ')}, then ${again}: it adds only what is missing`, command: null,
@@ -145,8 +167,9 @@ function mailPassword(email) {
   return secret.value
 }
 
-/** @param {AccountRow[]} rows @param {string} projectId @param {string[]} changed @param {'terminal' | 'envelope'} reader */
-function summary(rows, projectId, changed, reader) {
+/** @param {AccountRow[]} rows @param {string} projectId @param {string[]} changed
+ * @param {string[]} joined @param {'terminal' | 'envelope'} reader */
+function summary(rows, projectId, changed, joined, reader) {
   const names = (/** @type {AccountRow['result']} */ result) => rows.filter(r => r.result === result).map(r => r.handle ?? r.email)
   const [added, there] = [names('added'), names('already_there')]
   const failed = rows.flatMap(r => (r.result === 'failed' ? [r] : []))
@@ -156,6 +179,7 @@ function summary(rows, projectId, changed, reader) {
       + `${added.length === 0 ? '' : `: ${added.join(', ')}`}.`,
     there.length === 0 ? '' : `Already there, not changed: ${there.join(', ')}.`,
     changed.length === 0 ? '' : `The lab file now gives another tenant or role to ${changed.join(', ')}.`,
+    joined.length === 0 ? '' : `In Clerk, Kovo made ${joined.join(', ')} a member of the organization of its tenant.`,
     unlabelled.length === 0 ? '' : `The lab file gives no tenant or privilege for ${unlabelled.join(', ')}: `
       + "they go in the account's `persona` there.",
     failed.length === 0 ? '' : `Not added: ${reader === 'terminal'

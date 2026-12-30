@@ -2,6 +2,7 @@
 // a login account signs in through the provider or with what the app mails it.
 import { randomUUID } from 'node:crypto'
 import { createClerkUser, personaClerk } from './lab-clerk.mjs'
+import { joinAsExistingUser, joinOrganization, membershipNote } from './lab-clerk-organizations.mjs'
 import { MAIL_SIGN_INS, readLabMailAccounts, readLabSignIn } from './lab-idp.mjs'
 import { personaLab } from './persona-context.mjs'
 import { CliError } from './util.mjs'
@@ -9,6 +10,7 @@ import { CliError } from './util.mjs'
 /**
  * @typedef {import('./persona-context.mjs').PersonaProject} PersonaProject
  * @typedef {import('./persona-add-input.mjs').SecretIo} SecretIo
+ * @typedef {Extract<import('./lab-clerk.mjs').PersonaClerk, { kind: 'clerk' }>} ClerkOfLab
  */
 
 /**
@@ -53,24 +55,48 @@ export async function viaSignInProvider(ctx, flags, home, project) {
 
 /**
  * `--create-in-clerk`, after the persona is registered: create the user in the lab's Clerk app with the persona's
- * password. When Clerk refuses, the persona is removed again, so no persona is left without a Clerk user (and no Clerk
- * user is ever left with a password nobody knows).
- * @param {SecretIo} io @param {string} secretKey @param {string} email @param {string} password
- * @param {() => Promise<unknown>} removePersona @returns {Promise<string>} the user's id in Clerk
+ * password and, when the app uses Clerk's organizations, make it a member of its tenant's. When Clerk refuses, the persona is
+ * removed again, so no persona is left without a Clerk user that can sign in. A user Clerk already took stays there, and the same
+ * command gives it a new password.
+ * @param {SecretIo} io @param {ClerkOfLab} clerk
+ * @param {{ email: string, password: string, tenant: string | null, privilege: string | null }} account
+ * @param {() => Promise<unknown>} removePersona
+ * @returns {Promise<{ id: string, organization: string }>} the user's id in Clerk, and what to say of its organization
  */
-export async function createClerkUserForPersona(io, secretKey, email, password, removePersona) {
-  const user = await createClerkUser(io.fetch, secretKey, email, password)
-  if (user.kind === 'ready') return user.id
-  const undone = await removePersona().then(() => 'Kovo removed the persona it had just added',
-    error => `Kovo could not remove the persona it had just added (${scrub(error?.message ?? error, password)}): remove it `
-      + 'with kovo persona remove')
-  throw new CliError(`${user.reason}. ${undone}.`, { hint: 'kovo persona add --help' })
+export async function createClerkUserForPersona(io, clerk, { email, password, tenant, privilege }, removePersona) {
+  const refuse = async (/** @type {string} */ reason) => {
+    const undone = await removePersona().then(() => 'Kovo removed the persona it had just added',
+      error => `Kovo could not remove the persona it had just added (${scrub(error?.message ?? error, password)}): remove it `
+        + 'with kovo persona remove')
+    return new CliError(`${reason}. ${undone}.`, { hint: 'kovo persona add --help' })
+  }
+  const user = await createClerkUser(io.fetch, clerk.secretKey, email, password)
+  if (user.kind === 'failed') throw await refuse(user.reason)
+  if (!clerk.organizations) return { id: user.id, organization: '' }
+  if (tenant === null) {
+    return { id: user.id, organization: ' Without --tenant it is in no Clerk organization, and a new Clerk app then treats it as signed '
+      + 'out: remove it and add it again with --tenant.' }
+  }
+  const membership = await joinOrganization(io.fetch, clerk.secretKey, user.id, { email, tenant, privilege })
+  if (membership.kind === 'failed') throw await refuse(membership.reason)
+  return { id: user.id, organization: membershipNote(tenant, membership, privilege) }
+}
+
+/**
+ * Before an account that Kovo does not create in Clerk is added: when Clerk has it, make it a member of its tenant's organization.
+ * @param {SecretIo} io @param {import('./lab-clerk.mjs').PersonaClerk} clerk
+ * @param {{ email: string, tenant: string | null, privilege: string | null }} account @returns {Promise<string>} what to say of it
+ */
+export async function joinExistingClerkUser(io, clerk, account) {
+  const membership = await joinAsExistingUser(io.fetch, clerk, account)
+  if (membership.kind === 'failed') throw new CliError(`${membership.reason}. No persona was added.`, { hint: 'kovo persona add --help' })
+  return membership.kind === 'not_needed' ? '' : membershipNote(/** @type {string} */ (account.tenant), membership, account.privilege)
 }
 
 /**
  * What `--create-in-clerk` did, and in whose Clerk instance. Without a registered sign-in provider (`signIn` null: no
  * publishable key at hand) it promises no answered code.
- * @param {Extract<import('./lab-clerk.mjs').PersonaClerk, { kind: 'clerk' }>} clerk @param {string} email
+ * @param {ClerkOfLab} clerk @param {string} email
  * @param {string} userId
  */
 export function clerkUserNote(clerk, email, userId) {

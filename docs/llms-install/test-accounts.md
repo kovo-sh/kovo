@@ -158,6 +158,14 @@ Clerk Frontend API (registered by `kovo lab boot` as the persona's sign-in provi
 Clerk instance (`https://<instance>.accounts.dev`, when the app redirects there) only to sign in; they are never
 scanned and never receive other credentials.
 
+**Clerk's organizations.** When `uses` of `vendors.clerk` in `.kovo/lab.json` lists `organizations`, the account also joins the Clerk
+organization that has the name of its `--tenant`. Kovo creates it when there is none, so to use one that the app's seed made, give its exact name.
+`--privilege owner` and `admin` become Clerk's `org:admin`, all others `org:member`. An outsider gets a tenant of its own, never
+none: in a new Clerk app an account without an organization is treated as signed out (401). An account that is in the
+organization already keeps the role it has there. A new Clerk app allows 5 members in each organization, and Kovo says so when Clerk refuses a sixth.
+In a Clerk app Kovo created, `kovo persona add` without `--create-in-clerk`, and `--all-lab-accounts`, do the same for every account
+that Clerk has already. An account an older Kovo added is in no organization: remove it and add it again.
+
 Clerk's Next.js library ends a sign-in with a POST to the app. Kovo does not send it, as it sends no write of a signed-in page:
 it opens the app's first page again, where the library picks up the session. So the app needs its `ClerkProvider` on that page
 (in the root layout, as Clerk's own guide has it).
