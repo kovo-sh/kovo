@@ -28,6 +28,7 @@ import {
   type KernelInputSnapshotV1,
   type KisFact,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
+import { brokerWireCustody } from './helpers/broker-wire-auth-custody.ts'
 import { closeScan, type RecordedHit } from './helpers/close-scan.ts'
 import { leadWitness, leadWitnessesOf } from './helpers/lead-witness.ts'
 import { ORIGIN as SCAN_ORIGIN } from './helpers/review-lead-premise-fixture.ts'
@@ -199,7 +200,17 @@ describe('1b. what may still tie a hidden value to the round', () => {
 
   test('TP: a value of known source is not the hidden one', () => {
     const auth = { authorization: 'Bearer Sess9f8e7d6c5b4a' }
-    const vaulted = { requestHeaders: auth, attestedAuthHeaders: ['authorization'] }
+    const wireAuthCustody = {
+      kind: 'projected' as const,
+      custody: brokerWireCustody('run')({
+        ...{ persona: ACTOR, headers: auth, url: new URL(DOC, ORIGIN), setCookie: [] },
+      }),
+    }
+    const vaulted = {
+      requestHeaders: auth,
+      attestedAuthHeaders: ['authorization'],
+      wireAuthCustody,
+    }
     assert.deepEqual(shownBeside(round([blank], { probed: vaulted })), ['g'], 'the vault session')
     excludedAs(round([blank], { probed: { requestHeaders: auth } }), 'hidden_value_shown', 'CLEAN')
     const both = { ...vaulted, requestHeaders: { ...auth, 'x-invite': 'ZQ81x' } }
