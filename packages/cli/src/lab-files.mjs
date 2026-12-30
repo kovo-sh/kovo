@@ -7,12 +7,12 @@
 // The keys written are only as good as the copy: when a boot or restore ends between the two, `<home>/labs/<project>.copy-due`
 // stays behind and the next restore makes the copy, although it finds every key in place.
 import { existsSync, lstatSync, readdirSync, rmSync, statSync } from 'node:fs'
-import { isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { join, resolve } from 'node:path'
 import { writeFileDurable } from './durable-write.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { labClerkWiring, prepareLabClerk } from './lab-clerk.mjs'
 import { LAB_COMPOSE_FILE, labAlias, labProjectName } from './lab-engine.mjs'
-import { rememberLabFolder } from './lab-folders.mjs'
+import { labFilePlace, rememberLabFolder } from './lab-folders.mjs'
 import { mintSignInClients, readLabSignIn } from './lab-idp.mjs'
 import { labEnvProblem, labSecretsToHide, prepareLabRepo } from './lab-repo-config.mjs'
 import { mintLabSupabase, SUPABASE_NAME } from './lab-supabase.mjs'
@@ -90,9 +90,9 @@ const refused = (fixBy, hint) => ({ kind: 'refused', fixBy, hint })
  */
 export async function writeLabFiles(ctx, input, secrets) {
   const repoDir = resolve(ctx.cwd, input.repo)
-  const composePath = isAbsolute(input.composeFile) ? input.composeFile : resolve(repoDir, input.composeFile)
-  const rel = relative(repoDir, composePath)
-  if (!rel.startsWith(`.kovo${sep}`) || rel.split(sep).includes('..')) {
+  const composePath = resolve(repoDir, input.composeFile)
+  const shown = labFilePlace(repoDir, input.composeFile)
+  if (shown === null) {
     const right = join(repoDir, LAB_COMPOSE_FILE)
     return refused('compose_file', `${composePath} is outside ${join(repoDir, '.kovo')}. Write the lab compose file to ${right}.`)
   }
@@ -123,6 +123,5 @@ export async function writeLabFiles(ctx, input, secrets) {
   const clerked = labClerkWiring(clerk, vendors, prepared.externalServices)
   secrets.clerk.push(...clerked.secrets)
   secrets.clerkFrom = clerked.from
-  const shown = rel.split(sep).join('/')
   return { kind: 'written', repoDir, composePath, shown, project, git, signInFile, supabase, prepared, vendors, clerk, clerked }
 }

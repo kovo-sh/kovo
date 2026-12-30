@@ -16,7 +16,7 @@
 //   <project>.restarts       the restart policies that a stop took from the lab's containers, by container; its next start puts them back
 //   <project>.swaps          the same for the swap limits of those that have a memory limit
 import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync } from 'node:fs'
-import { dirname, join, parse, resolve } from 'node:path'
+import { dirname, join, parse, relative, resolve, sep } from 'node:path'
 import { writeFileDurable } from './durable-write.mjs'
 import { readLabRecord } from './lab-record.mjs'
 import { canonicalPath, pathWithin, stepsWithin } from './path-containment.mjs'
@@ -39,6 +39,17 @@ function marked(home, ending) {
     .filter(name => name.endsWith(ending))
     .sort()
     .map(name => ({ project: name.slice(0, -ending.length), repo: readFileSync(file(home, name), 'utf8') }))
+}
+
+/**
+ * The one rule for where a lab file may be: under the `.kovo/` of its app, as its path reads, `..` resolved. A link counts where it is,
+ * not where it leads. A boot refuses any other place, and Kovo remembers no file there.
+ * @param {string} repo @param {string} composeFile absolute, or relative to `repo`
+ * @returns {string | null} relative to `repo`, `/`-separated; null when a boot refuses the place
+ */
+export function labFilePlace(repo, composeFile) {
+  const rel = relative(resolve(repo), resolve(repo, composeFile))
+  return rel.startsWith(`.kovo${sep}`) ? rel.split(sep).join('/') : null
 }
 
 /** Call before the first write to the `.kovo/` of `repo`. @param {string} home @param {string} project @param {string} repo */
