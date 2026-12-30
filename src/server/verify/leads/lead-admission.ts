@@ -32,7 +32,8 @@
  *   5. first admissible row per (operation, object selector, oracle) only (dedupe), a served or committed probe before one answered without
  *      a 2xx (`servedFirst`); every later same-oracle admissible row that probed a
  *      distinct `(operation, persona, object, REST arguments)` rides that lead as an alternate witness (`alternateWitnesses`),
- *      so a distinct target object is never dropped as a duplicate.
+ *      so a distinct target object is never dropped as a duplicate. So does a retry on the same object that ran in another
+ *      state universe, or sealed an effect the attempts kept in its own universe lack (`addsWitness`).
  * Every admitted lead persists: no count cap exists here or in the post-loop review. A causal capsule's oracle identity
  * is its causal family (`kisOracleIdentityOf`): one family's refutation never speaks for another family the same
  * `causal_authz` capsule tag carries. The same holds for the sub-oracles of `protocol_state` (`ClaimIdentity`).
@@ -92,6 +93,7 @@ import {
 } from '../policy-corroboration/probe-reachability.ts'
 import { anonymousWriteEffectOf } from '../policy-corroboration/anonymous-write-effect.ts'
 import { selectionClassOf } from './lead-admission-control-gap.ts'
+import { addsWitness, objectAttemptOf, type ObjectAttempt } from './lead-object-attempts.ts'
 import { isLivePrgProbe } from './lead-prg-probe.ts'
 import { reviewedContractOf } from '../policy-corroboration/verdict-facts-shared.ts'
 import { vetoDisjointSelection } from './lead-admission-contracts.ts'
@@ -278,6 +280,8 @@ interface BoundRowSummary {
   /** Which parameter binds the probe's object: it tells apart the leads of one operation (`leadKeyReaderOf`). */
   readonly selection: ObjectSelection
   readonly probeExchangeId: string
+  /** What tells this attempt from another one on the same object (`addsWitness`). */
+  readonly attempt: ObjectAttempt
   /** How far the probe got (`committed_prg`: a live authenticated Post-Redirect-Get mutation, `isLivePrgProbe`). */
   readonly reached: ProbeReachability
   readonly probeIsAnon: boolean
@@ -444,6 +448,7 @@ function boundSummaryOf(s: KernelInputSnapshotV1): BoundRowSummary | null {
     operationKey: op.slice(space + 1) as LeadOperationKey,
     selection: objectSelectionOf(s, probe),
     probeExchangeId: probe.exchangeId,
+    attempt: objectAttemptOf(s, probe, cls),
     reached: isLivePrgProbe(s, probe, anon) ? { kind: 'committed_prg' } : wireReachabilityOf(probe),
     probeIsAnon: isAnonymousKisFact(s, probe),
     isProvenAnonCrossing:
@@ -663,7 +668,7 @@ function selectFromSummaries(
     provedProbes.has(provedProbeKey(r.oracle, b))
   const leadKeyOf = leadKeyReaderOf(live.map(({ b }) => b))
   // One lead per (operation, object selector, oracle); further admissible rows on it that probed a distinct `(persona, object)` ride along
-  // as alternate witnesses (a replayed copy of an already kept object is a `duplicate_operation`, never an alternate).
+  // as alternate witnesses, as does a retry on a kept object that adds to it (`addsWitness`); any other is a `duplicate_operation`.
   const picks: {
     r: WireLeadRowSummary
     b: BoundRowSummary
@@ -672,7 +677,7 @@ function selectFromSummaries(
     alternates: WitnessRef[]
   }[] = []
   const byLead = new Map<string, (typeof picks)[number]>()
-  const objects = new Set<string>()
+  const objects = new Map<string, readonly ObjectAttempt[]>()
   const vetoed = new Map<
     string,
     { readonly claim: ClaimIdentity; readonly veto: WireVetoedOperation }
@@ -689,6 +694,7 @@ function selectFromSummaries(
     const lead = JSON.stringify([claim, operationKey])
     const pick = byLead.get(lead)
     const object = JSON.stringify([operationKey, witnessObjectKey(b)])
+    const kept = objects.get(object) ?? []
     const recordVeto = (target: ExactTarget): void =>
       void vetoed.set(JSON.stringify([claim, target]), {
         claim,
@@ -711,9 +717,9 @@ function selectFromSummaries(
     else if (b.publicServeRefutes && servedAnonTo(b)) veto('operation_anon_2xx')
     // A Stage E gap of its own: no lead rests on this attempt, but the wire refuted nothing, so it is no veto.
     else if (b.holdsLeads === 'self_only') drop(r, 'operation_kernel_refuted')
-    else if (pick !== undefined && objects.has(object)) drop(r, 'duplicate_operation')
+    else if (pick !== undefined && !addsWitness(kept, b.attempt)) drop(r, 'duplicate_operation')
     else if (pick !== undefined) {
-      objects.add(object)
+      objects.set(object, [...kept, b.attempt])
       pick.alternates.push({
         kind: 'sealed',
         kisSnapshotId: r.id,
@@ -723,7 +729,7 @@ function selectFromSummaries(
       })
       decisions.push(leadDecisionOf(r, { disposition: 'alternate' }))
     } else {
-      objects.add(object)
+      objects.set(object, [...kept, b.attempt])
       const fresh = { r, b, operationKey, cls, alternates: [] }
       byLead.set(lead, fresh)
       picks.push(fresh)
