@@ -2,6 +2,7 @@
 // their handles, and each account's entry carries only what the next step needs (the whole account view stays in
 // `kovo persona list`). Leaf module: no I/O.
 import { appSaysReport } from './persona-app-says.mjs'
+import { heldBackLines } from './persona-held-back.mjs'
 import { THIS_COMPUTER, kovoCommand } from './user-command.mjs'
 
 /**
@@ -16,7 +17,7 @@ import { THIS_COMPUTER, kovoCommand } from './user-command.mjs'
  * @typedef {'yes' | 'no' | 'cannot_tell' | 'page_refused' | 'not_checked'} SignsIn what Kovo knows of the sign-in. `page_refused`: it
  *   worked, but the check page did not let the account in or is not there; `not_checked`: Kovo or the app did not let the check happen
  * @typedef {{ persona: PersonaView, status: TestStatus, signsIn: SignsIn, check: import('./persona-sign-in-check.mjs').SignInCheck, say: Say,
- *   appSays: import('./persona-app-says.mjs').AppFact[] | null,
+ *   appSays: import('./persona-app-says.mjs').AppSays | null,
  *   note: AccountNote, rateLimit: import('./persona-sign-in-check.mjs').RateLimitWait | null, duplicateOf: string[] }} TestedPersona
  * @typedef {{ status: TestStatus, message: string, data: Record<string, unknown>, fixes: Fix[] }} TestReport
  */
@@ -59,16 +60,23 @@ function groupsOf(tested) {
 /** What the app says of the accounts that sign in. @param {TestedPersona[]} tested @param {string} projectId @param {{ platform: string }} ctx */
 const appSaysOf = (tested, projectId, ctx) =>
   appSaysReport(tested.flatMap(({ persona, check, appSays, duplicateOf }) =>
-    (appSays === null ? [] : [{ persona, page: `${check.method} ${check.origin}${check.path}`, facts: appSays, duplicateOf }])), projectId, ctx)
+    (appSays === null ? [] : [{ persona, page: `${check.method} ${check.origin}${check.path}`, ...appSays, duplicateOf }])), projectId, ctx)
 
-/** @param {TestedPersona} tested @param {string} projectId @param {{ platform: string }} ctx @returns {TestReport} */
-function reportOne(tested, projectId, ctx) {
+/** What the app may lack of these accounts. @param {TestedPersona[]} tested @param {'terminal' | 'envelope'} reader */
+const heldBackOf = (tested, reader) =>
+  heldBackLines(tested.map(({ persona, check }) => ({ handle: persona.handle, heldBack: check.heldBack })), reader)
+
+/**
+ * @param {TestedPersona} tested @param {string} projectId @param {'terminal' | 'envelope'} reader @param {{ platform: string }} ctx
+ * @returns {TestReport}
+ */
+function reportOne(tested, projectId, reader, ctx) {
   const { persona, status, check, say, note, duplicateOf } = tested
   const { message, fixes } = say([persona.handle])
   const app = appSaysOf([tested], projectId, ctx)
   const lines = [...app.lines.values()].map(line => ` The app says of ${line}.`)
   return {
-    status, message: [message, ...lines, ...app.notes.map(text => ` ${text}`), note.message].join(''),
+    status, message: [message, ...heldBackOf([tested], reader).map(text => ` ${text}`), ...lines, ...app.notes.map(text => ` ${text}`), note.message].join(''),
     fixes: [...fixes, ...app.fixes, ...note.fixes],
     data: { projectId, persona: testedPersona(persona), check, duplicateOf },
   }
@@ -116,7 +124,7 @@ function countOf(tested) {
  * @returns {TestReport}
  */
 export function personaTestReport(tested, projectId, reader, ctx = THIS_COMPUTER) {
-  if (tested.length === 1) return reportOne(tested[0], projectId, ctx)
+  if (tested.length === 1) return reportOne(tested[0], projectId, reader, ctx)
   const app = appSaysOf(tested, projectId, ctx)
   const failed = tested.filter(({ status }) => status !== 'ok')
   const groups = groupsOf(failed)
@@ -137,7 +145,7 @@ export function personaTestReport(tested, projectId, reader, ctx = THIS_COMPUTER
     : ['Compare what the app says of each account with how you added it' + (reader === 'envelope' ? ' (data.checks[].appSays).' : ':'),
       ...(reader === 'terminal' ? app.lines.values() : [])]
   const lines = [
-    countOf(tested) + sessions + same, ...told, ...app.notes, ...groups.map(({ message }) => message), ...(reader === 'terminal' ? notes : []),
+    countOf(tested) + sessions + same, ...heldBackOf(tested, reader), ...told, ...app.notes, ...groups.map(({ message }) => message), ...(reader === 'terminal' ? notes : []),
   ]
   return {
     status: worstOf(tested),

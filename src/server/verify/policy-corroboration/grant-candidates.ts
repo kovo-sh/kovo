@@ -48,6 +48,7 @@ import { argumentReadingsOf } from './exact-object-args.ts'
 import {
   handedNothingTo,
   handedValuesOf,
+  isIncomparable,
   NO_OWN_STATE,
   ownStateReaderOf,
   ranOnForeignFork,
@@ -95,27 +96,37 @@ const namesGrantRoute = (read: KisFact, sealed: FactExchange): boolean =>
 /** What `read` carries of a grant: nothing, a grant name beside plain words (`?share=true`), or one beside an issued value. */
 type GrantInput = 'none' | 'named' | 'names_issued_value'
 
+/** Every query pair recorded for `f`, on its path or beside it. */
+const queriedPairsOf = (f: KisFact): (readonly [string, string])[] => [
+  ...new URLSearchParams(f.path.split('?', 2)[1] ?? ''),
+  ...kisQueryPairsOf(f),
+]
+
 /**
  * A share input in the query, or a grant name on a query parameter or on a header the probe did not send alike. An id, a
  * cursor or a request id is none, whatever its value looks like. A share input counts by every value of its query, and a
- * credential on a grant route (`/invite/accept?token=`) is an issued value, sealed or not.
+ * credential on a grant route (`/invite/accept?token=`) is an issued value, sealed or not, unless the probe's query carries
+ * the same one (`?access_token=`): the read then conferred nothing by it. A redacted value equals none (fail closed).
  */
 function grantInputOf(read: KisFact, sealed: FactExchange, probe: KisFact): GrantInput {
   const sharesByQuery = hasShareOrGrantInput({ pathAndQuery: sealed.pathAndQuery })
-  const [route = '', query = ''] = read.path.split('?', 2)
+  const [route = ''] = read.path.split('?', 1)
   const sent = new Set(
     Object.entries(probe.requestHeaders ?? {}).map(([k, v]) => `${k.toLowerCase()}: ${v}`),
   )
   const headers = Object.entries(read.requestHeaders ?? {}).filter(
     ([k, v]) => !isTransportHeaderKey(k) && !sent.has(`${k.toLowerCase()}: ${v}`),
   )
-  const queried = [...new URLSearchParams(query), ...kisQueryPairsOf(read)]
+  const queried = queriedPairsOf(read)
   const named = [
     ...queried.filter(([name]) => sharesByQuery || isOpenGrantSegment(name)),
     ...headers.filter(([name]) => isOpenGrantSegment(name)),
   ]
+  const probed = queriedPairsOf(probe)
+  const isSentByProbe = (name: string, value: string): boolean =>
+    !isIncomparable(value) && probed.some(([k, v]) => k === name && v === value)
   const credentials = isOpenGrantSegment(route)
-    ? queried.filter(([name]) => isKisCredentialKey(name))
+    ? queried.filter(([name, value]) => isKisCredentialKey(name) && !isSentByProbe(name, value))
     : []
   const isIssued = (value: string): boolean =>
     value.includes(REDACTED) || readsAsIssued(value.toLowerCase())

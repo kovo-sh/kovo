@@ -544,17 +544,17 @@ test('the attempts page puts words before codes, names the agent, and groups by 
     )
   const head = cellsOf('th')
   assert.deepEqual(head, [
-    ...['Decision', 'Drop reason', 'Reject code', 'Agent', 'Operation', 'Oracle'],
-    ...['Loop request', 'Snapshot'],
+    ...['Decision', 'Prompt', 'Drop reason', 'Reject code', 'Agent', 'Operation'],
+    ...['Oracle', 'Loop request', 'Snapshot'],
   ])
   const cells = cellsOf('td')
-  const [first, second] = [cells.slice(0, 8), cells.slice(8, 16)]
-  assert.equal(first[1], 'The test request never got a successful answer probe_not_live_2xx')
+  const [first, second] = [cells.slice(0, 9), cells.slice(9, 18)]
+  assert.equal(first[2], 'The test request never got a successful answer probe_not_live_2xx')
   assert.match(html, /successful answer <small[^>]*>/)
-  assert.match(first[2]!, /^[A-Z][a-z ]+.* missing_state_readback$/)
-  assert.deepEqual([first[3], first[7]], ['Root (1 turn)', 's1'])
-  assert.equal(second[2], 'newer_code', 'a code no registry knows stands alone')
-  assert.equal(second[3], 'not recorded')
+  assert.match(first[3]!, /^[A-Z][a-z ]+.* missing_state_readback$/)
+  assert.deepEqual([first[4], first[8]], ['Root (1 turn)', 's1'])
+  assert.equal(second[3], 'newer_code', 'a code no registry knows stands alone')
+  assert.equal(second[4], 'not recorded')
 
   const groups = attemptGroups(decisions)
   assert.deepEqual(

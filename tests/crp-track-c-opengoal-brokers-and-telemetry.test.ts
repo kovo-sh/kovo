@@ -479,7 +479,7 @@ describe('(2) a universal round discharges several distinct tactics', () => {
       const settled: SettledCandidate[] = []
       const settleOne = async () => {
         const result = await judge()
-        settled.push({ result, plan: PLAN, tactics })
+        settled.push({ candidateKey: 'cross_tenant_read', result, plan: PLAN, tactics })
         return result
       }
       const candidates = [{ oracle: 'cross_tenant_read', settle: settleOne }]
@@ -527,6 +527,7 @@ describe('(2) a universal round discharges several distinct tactics', () => {
     const sends: string[] = []
     const count = (tactic: string) => ({
       kind: 'broker' as const,
+      phase: 'read_only_prep' as const,
       discharge: async () => (sends.push(tactic), { kind: 'sent' as const }),
     })
     const tactics = {
@@ -544,7 +545,10 @@ describe('(2) a universal round discharges several distinct tactics', () => {
       scope: 'coding_prove.universal.opengoal',
       pass: async () => {
         passes += 1
-        const settled = goals.map(spec => ({ result: missing(spec), plan: PLAN, tactics }))
+        const settled = goals.map(spec => ({
+          candidateKey: 'cross_tenant_read',
+          ...{ result: missing(spec), plan: PLAN, tactics },
+        }))
         return universalPassOf(out, settled)
       },
       onCounter: () => {},

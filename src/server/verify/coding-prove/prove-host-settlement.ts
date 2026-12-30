@@ -9,17 +9,18 @@
  * route row whose `canSettle(sealedFacts)` holds (`GENERATED_ROUTE_CAN_SETTLE`, menu order) settles through that same
  * declared path, and `settleUniversalSet` confirms iff exactly one oracle id confirms (fail closed otherwise). A kernel
  * v8 family (`oracles/<family>.candidate.ts`, or its route row) settles with its marked arms under its kernel role fields
- * (`GENERATED_CANDIDATE_ROLE_SLOTS`), and no candidate reads the `control` tags a sibling's settlement added
+ * (`GENERATED_CANDIDATE_ROLE_SLOTS`), and no candidate reads a role tag a sibling's settlement or broker added
  * (`choreography/transcript-overlay.ts`). Each candidate consumes its own copy of the
  * round's used canary plaintexts and fails alone when its own settlement send does; only the one confirmed oracle's additions are merged back.
  * A phase deadline ends only the candidates still unjudged: a sibling's confirmation stands (`standingSettlement`).
  *
  * Declared and universal rounds settle through the ONE `HostGoal` tactic loop (`choreography/spine.ts`): a pass
  * confirming NOTHING discharges a candidate's open goal through its live broker (`choreography/dischargers.ts`, each
- * tactic at most once per round) and the whole pass settles again over the grown transcript (a universal re-run never
+ * tactic at most once per candidate) and the whole pass settles again over the grown transcript (a universal re-run never
  * bypasses `ambiguous_multi_oracle`). A rejected round carries why the loop stopped (`withTacticLoopEnd`).
  */
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
+import { EFFECT_POLICY_OPEN } from '../../core/ports/reject-reason-codes.ts'
 import { resolveAutoArmerPlan } from './choreography/arm-plan.ts'
 import {
   dispatchArmedSettlement,
@@ -27,14 +28,11 @@ import {
   runOpenGoalTactics,
   type SettledCandidate,
   settlementTacticTableOf,
+  tacticsInView,
   universalPassOf,
   armRouteSettlements,
 } from './choreography/spine.ts'
-import {
-  liveSettlementBrokerPorts,
-  type ProbeResend,
-  settlementBrokersOf,
-} from './choreography/dischargers.ts'
+import { liveSettlementBrokerPorts, settlementBrokersOf } from './choreography/dischargers.ts'
 import {
   mayJudgeRound,
   RECORDED_ROLES,
@@ -94,7 +92,6 @@ export async function settleRound(
     state,
     roundPlaintexts: usedPlaintexts,
     tables: new Map(),
-    probeResend: { spent: false },
     onCounter,
   }
   if (!isUniversalProveOracle(called.oracle)) {
@@ -148,16 +145,17 @@ export async function settleRound(
         const roles = Object.hasOwn(GENERATED_CANDIDATE_ROLE_SLOTS, oracle)
           ? roleSlotOverlayOf(facts.arms, GENERATED_CANDIDATE_ROLE_SLOTS[oracle]!)
           : RECORDED_ROLES
+        const inView = <R>(send: () => Promise<R>): Promise<R> =>
+          state.choreography.transcript.settleAs(state, oracle, onCounter, send)
         const declared = async () => {
           const settled = await settleDeclared(round, input, own, roles)
-          settledOf.set(oracle, settled)
+          settledOf.set(oracle, { ...settled, tactics: tacticsInView(settled.tactics, inView) })
           return settled.result
         }
         const settle = async () => {
           const signal = effectiveRoundSignal(state.signal)
           try {
-            const { transcript } = state.choreography
-            const result = await transcript.settleAs(state, oracle, onCounter, declared)
+            const result = await inView(declared)
             if (!signal.aborted) judged.set(oracle, result)
             return result
           } catch (err) {
@@ -190,17 +188,30 @@ export async function settleRound(
     const settled = candidates.flatMap(c => settledOf.get(c.oracle) ?? [])
     return { ...universalPassOf(out, settled), plaintexts }
   }
+  let standing: string | null = null
   try {
     const loop = await runOpenGoalTactics({
       scope: 'coding_prove.universal.opengoal',
       pass,
       onCounter,
     })
+    standing = standingCandidateOf(loop.settled.out)
     return withTacticLoopEnd(consume(loop.settled.out, loop.settled.plaintexts), loop)
   } finally {
-    // No candidate is left to isolate: the round's diagnostics read every host arm under the tag it was sent with.
-    state.choreography.transcript.closeCandidates(state)
+    // No candidate is left to isolate: the round's diagnostics read the standing candidate's own arms, then its siblings'.
+    state.choreography.transcript.closeCandidates(state, standing)
   }
+}
+
+/**
+ * The candidate whose reading of the round its diagnostics and host gap keep: the settled one, else the one whose policy
+ * the wire left open (the claim the gap seals for review), else the one the rejection is attributed to.
+ */
+function standingCandidateOf({ witness }: RoundExecutionResult): string | null {
+  if (witness?.kind === 'settled') return witness.oracle
+  if (witness?.kind !== 'unconfirmed') return null
+  const open = witness.rejects.find(r => r.reasonCode === EFFECT_POLICY_OPEN)
+  return (open ?? witness.rejects[0])?.oracle ?? null
 }
 
 /** The round's param names, and the exchanges whose response served one of its owner canaries. */
@@ -221,8 +232,6 @@ interface SettlingRound {
   readonly roundPlaintexts: Set<string>
   /** Each candidate's live brokers, bound once (before its first settlement) by oracle + mode. */
   readonly tables: Map<string, DischargerTable>
-  /** The round's one probe re-send: whichever candidate's broker spends it, no other re-sends the probe. */
-  readonly probeResend: ProbeResend
   readonly onCounter: (name: string, delta?: number) => void
 }
 
@@ -256,7 +265,7 @@ async function settleDeclared(
       settlementBrokersOf(
         state,
         liveSettlementBrokerPorts(core, state, round.roundPlaintexts, called),
-        round.probeResend,
+        { spent: false },
       ),
       plan,
     )
@@ -264,7 +273,7 @@ async function settleDeclared(
   const result = await dispatchArmedSettlement(plan, armed, onCounter)
   if (plan.kind === 'resolved' && called.oracle.trim().toLowerCase() !== plan.route.canonical)
     onCounter('coding_prove.route_alias.settled')
-  return { result, plan, tactics }
+  return { candidateKey: key, result, plan, tactics }
 }
 
 /** Round 2 as the verdict reads it: a universal proof's round 2 must confirm round 1's oracle id (declared: as is). */

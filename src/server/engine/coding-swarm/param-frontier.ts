@@ -89,7 +89,7 @@ const pathKeyOf = ({ plane, name }: ParamName): string =>
   `${plane}:${name.replaceAll(']', '').replaceAll('[', '.')}`
 
 /** Every object `key` sits in, innermost first. */
-function* parentsOf(key: string): Generator<string> {
+export function* parentsOf(key: string): Generator<string> {
   for (let dot = key.lastIndexOf('.'); dot > 0; dot = key.lastIndexOf('.', dot - 1))
     yield key.slice(0, dot)
 }

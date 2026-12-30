@@ -1,0 +1,4 @@
+{
+  "id": "r305-d17-m1-channel-seals-fp",
+  "signature": "surviving_evaluator/causal:causal_effect_unwitnessed:sink_custody_malformed+causal_effect_unwitnessed:sink_nonce_delivered_off_probe+causal_effect_unwitnessed:stored_render_carries_payload+causal_spec_malformed:ledger_unsealed"
+}

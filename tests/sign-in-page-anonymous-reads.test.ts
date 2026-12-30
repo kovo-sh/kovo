@@ -368,7 +368,7 @@ test('a refused write stays listed after the control it came from led nowhere, a
   } as unknown as Parameters<typeof blocks.attach>[0])
   const refuse = (query: string, lostSignIn: boolean) =>
     blocks.onRefusedWrite({
-      kind: 'write',
+      ...{ kind: 'write', method: 'POST' },
       ...{ url: `http://app-a:3000/api/start${query}`, origin: 'http://app-a:3000' },
       ...{ code: 'scope_denied', reason: 'why', lostSignIn },
     })
@@ -379,8 +379,29 @@ test('a refused write stays listed after the control it came from led nowhere, a
     blocks.blockedRequests([]).map(({ needed }) => needed),
     [true],
   )
+  // A sign-in that worked names it, without what it hides, but nothing of another origin or that the page got past.
+  let past = false
+  const service = 'https://service.example.test'
+  blocks.onRefusedWrite({
+    ...{ kind: 'at_service', method: 'PUT', url: `${service}/me/secret-1?t=secret-1` },
+    ...{ origin: service, code: 'scope_denied', reason: 'no secret-1', lostSignIn: false },
+    gotPast: () => past,
+  })
+  const url = 'http://app-a:3000/api/start'
+  const start = { method: 'POST', url, reason: 'why' }
+  const heldBack = (of: string) => blocks.heldBack(['secret-1'], origin => origin.startsWith(of))
+  assert.deepEqual(heldBack('http://'), [start])
+  assert.deepEqual(heldBack('http'), [
+    start,
+    { method: 'PUT', url: `${service}/me/[redacted]`, reason: 'no [redacted]' },
+  ])
+  past = true
+  assert.deepEqual(heldBack('http'), [start])
   undo()
-  const [listed, ...more] = blocks.blockedRequests([])
+  assert.deepEqual(heldBack('http'), [])
+  const [listed, ...more] = blocks
+    .blockedRequests([])
+    .filter(({ url }) => !url?.startsWith(service))
   assert.deepEqual(
     [listed?.url, listed?.needed, listed?.reason, more.length],
     [...['http://app-a:3000/api/start', false, 'why', 0]],

@@ -16,9 +16,10 @@ The most serious problems show up only when somebody is signed in. Can one custo
 
 Kovo needs at least two accounts to find out. If your app has roles, add one account for each. Your agent creates them in the lab, with made-up passwords. Never use your own account.
 
-To check that accounts can sign in:
+To add an account of your app by hand, and to check that both can sign in:
 
 ```sh
+kovo persona add --handle ada --kind login --email ada@example.com --tenant ada --secret-prompt
 kovo persona test ada bob
 ```
 
@@ -84,11 +85,11 @@ Open a terminal in the folder of the other app and run:
 kovo setup --app-current
 ```
 
-The first app's lab stops, and its data stays. Go back the same way. You cannot change the app while a scan is running.
+Each app needs its own lab file. The first app's lab stops, and its data stays. Go back the same way. You cannot change the app while a scan is running.
 
 ### Update {#update}
 
-Your settings and data stay.
+Your settings and data stay. Until Kovo 0.0.7 is out, or if you installed without Node.js, run [the installer](./setup.html#install-hand) again and then `kovo setup`. Otherwise:
 
 :::tabs
 == macOS / Linux
@@ -104,15 +105,15 @@ npx.cmd @kovo-sh/cli@latest setup
 ```
 :::
 
-Until Kovo 0.0.7 is out, or if you installed without Node.js, run [the installer](./setup.html#install-hand) again and then `kovo setup`.
-
 ### Remove Kovo {#remove}
+
+Choose one. This keeps your data for a later install, which is several GB:
 
 ```sh
 kovo uninstall
 ```
 
-This keeps your data for a later install. To delete Kovo's data too, which you cannot undo:
+This deletes the data too, which you cannot undo:
 
 ```sh
 kovo uninstall --purge

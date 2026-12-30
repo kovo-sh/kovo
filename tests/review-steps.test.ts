@@ -519,6 +519,7 @@ test('the table draws waits pale and without a status, and the closed bar in two
           panelRowId: null,
           panelTurn: null,
           isStepOpen: false,
+          isPanelOpen: false,
           stepHref: String,
           onActivate: () => {},
         },

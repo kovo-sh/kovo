@@ -13,6 +13,7 @@ import { signInLab } from './persona-sign-in-lab.mjs'
 import { joinAgainFixes } from './persona-add-provider.mjs'
 import { withCheckProgress } from './persona-check-progress.mjs'
 import { parseAppSays } from './persona-app-says.mjs'
+import { parseHeldBack } from './persona-held-back.mjs'
 import { removeEach, subject } from './persona-test-output.mjs'
 import { normalizeOrigin } from './live-target.mjs'
 import { RpcServerError, rpcCall } from './rpc.mjs'
@@ -104,18 +105,20 @@ function signInRemediation(outcome, persona, handles, projectId, retry, name) {
 /**
  * @typedef {{ outcome: string, origin: string | null, path: string | null, method: 'GET' | 'POST' | null, httpStatus: number | null,
  *   retryAfterSec: number | null, session: 'reused' | 'signed_in' | null,
- *   signIn: import('./persona-sign-in-observed.mjs').ShownObservation | null, stillGoodAt: string | null }} SignInCheck
+ *   signIn: import('./persona-sign-in-observed.mjs').ShownObservation | null, stillGoodAt: string | null,
+ *   heldBack: import('./persona-held-back.mjs').HeldBackRequest[] }} SignInCheck
  *   `path` and `httpStatus`: the check page and its own status, null when it was never opened (a sign-in that failed first
  *   has its page and status in `signIn`); `outcome` is the server's, `page_refused`
  *   ({@link refusedAfterSignIn} `account`) or `page_missing` (404 or 405); `retryAfterSec`: the wait the server asked for on a `rate_limited` outcome, null when it named none;
  *   `session`: whether the check reused the session Kovo held or signed in, null for neither (a stored cookie or token, a
  *   sign-in that failed, or a server that does not say); `stillGoodAt`: the page of the last good check, when it still
- *   answers the session this page refused, so that check still counts
+ *   answers the session this page refused, so that check still counts; `heldBack`: what Kovo kept the page from sending in a sign-in
+ *   that worked (one that failed has it in `signIn`)
  * @typedef {import('./persona-test-output.mjs').Said & { facts: string | null }} SignInWords
  *   `facts`: what a repeated account's message says before its duplicate advice, when the message's own advice is about the
  *   secret, else null; never the words of an error the server threw, whose advice contradicts the duplicate's
  * @typedef {{ status: import('./persona-test-output.mjs').TestStatus, signsIn: import('./persona-test-output.mjs').SignsIn, check: SignInCheck,
- *   appSays?: import('./persona-app-says.mjs').AppFact[] | null, sessionRefusedAt?: string,
+ *   appSays?: import('./persona-app-says.mjs').AppSays | null, sessionRefusedAt?: string,
  *   say: (handles: string[]) => SignInWords }} SignInVerdict `say`: the words for every persona with this same verdict;
  *   `appSays`: what the check page of an `ok` one says of the account; `sessionRefusedAt`: the page that refused the session of an
  *   account that signed in
@@ -133,6 +136,7 @@ const SESSION_TEXT = Object.freeze({
 /** A check that never opened a page. @param {string} outcome @returns {SignInCheck} */
 const unopenedCheck = outcome => ({
   outcome, origin: null, path: null, method: null, httpStatus: null, retryAfterSec: null, session: null, signIn: null, stillGoodAt: null,
+  heldBack: [],
 })
 
 /**
@@ -245,6 +249,7 @@ export async function checkSignIn(ctx, conn, flags, target, project, persona, wo
     session: result?.session === 'reused' || result?.session === 'signed_in' ? result.session : null,
     signIn: shownObservation(signIn),
     stillGoodAt: typeof result?.stillGoodAt === 'string' ? result.stillGoodAt : null,
+    heldBack: parseHeldBack(result?.heldBack),
   }
   // The server's observation (`authHint`) is said once, in the message.
   const hint = typeof result?.authHint === 'string' && result.authHint ? result.authHint : null
@@ -334,12 +339,13 @@ export async function checkSignIn(ctx, conn, flags, target, project, persona, wo
   const refused = refusedAfterSignIn(check, persona)
   if (refused === 'account') {
     // The server's hint for a 403 blames the credentials, which the finished sign-in proved right.
+    const refusal = typeof result?.refusal === 'string' ? result.refusal : null
     return { status: 'error', signsIn: 'page_refused', check: { ...check, outcome: 'page_refused' }, say: handles => ({
       message: `${subject(handles)} signed in; ${where} refused ${handles.length === 1 ? 'this persona' : 'these personas'} `
-        + '(likely the role), so the sign-in page and the secret are not the problem.'
+        + `${refusal === null ? '(likely the role)' : `and said "${refusal}"`}, so the sign-in page and the secret are not the problem.`
         + (check.stillGoodAt === null ? '' : ` The last good check, on ${check.stillGoodAt}, still passes and still counts.`)
         + (unanswered === null ? '' : ` The app did not answer ${unanswered} in time.`),
-      fixes: nameOther(handles, 'Test a page this role may open'),
+      fixes: nameOther(handles, `Test a page this ${refusal === null ? 'role' : 'account'} may open`),
       facts: null,
     }) }
   }
@@ -405,7 +411,7 @@ export function markDuplicates(before, after, done, projectId) {
  */
 function turnedAway({ persona, verdict: { status, check } }) {
   const cause = check.signIn?.cause ?? null
-  const byApp = cause === null || ['credentials_refused', 'error_answer', 'no_secret_step', 'unexplained'].includes(cause)
+  const byApp = cause === null || ['credentials_refused', 'password_asked_again', 'error_answer', 'no_secret_step', 'unexplained'].includes(cause)
   const opened = check.origin !== null || check.signIn !== null
   return status === 'error' && opened && byApp && ['rejected', 'blocked', 'expired', 'failed'].includes(check.outcome)
     && refusedAfterSignIn(check, persona) === 'none'

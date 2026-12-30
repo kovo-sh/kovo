@@ -412,7 +412,7 @@ describe('the writes of a page that signs in at the service', () => {
       assert.match(await send(toApp('/api/audit', {})), ASKED)
       assert.match(await send(toApp('/login', { password: ADA.password })), ASKED)
       assert.match(await send(toApp('/', {}), 200, 'page_navigation'), ASKED)
-      const signed = toApp('/api/session', {}, { authorization: `Bearer ${ID_TOKEN}` })
+      const signed = toApp('/api/session', {}, { authorization: 'Bearer another-token' })
       assert.match(await send(signed), /^it was signed with a credential header/)
       const framed = toApp('/api/session', { idToken: ID_TOKEN })
       assert.match(await send(framed, 200, 'foreign_script'), /^nothing shows that/)
@@ -429,6 +429,48 @@ describe('the writes of a page that signs in at the service', () => {
       assert.match(await send(toApp('/api/session', { idToken: ID_TOKEN })), ASKED)
       assert.match(await send(toApp('/api/code', { code: '424242' })), ASKED)
     })
+  })
+
+  test('the token as `Authorization` is the one hand-off like one in the body, and no other header is', async () => {
+    const SIGNED = /^it was signed with a credential header/
+    const unsigned = [{ alg: 'none' }, { sub: ADA.localId }]
+      .map(part => `${Buffer.from(JSON.stringify(part)).toString('base64url')}.`)
+      .join('')
+    const by = (headers: object) => toApp('/api/session', { visit: 1 }, headers)
+    for (const right of [`Bearer ${ID_TOKEN}`, `bearer ${ID_TOKEN}`, ID_TOKEN]) {
+      const { gate, send } = signInPage()
+      await gate.withSubmit(SECRET, 5, async () => {
+        const authorization = right
+        assert.match(await send(by({ authorization })), SIGNED, 'before the service gave it')
+        assert.equal(await send(signsIn(ADA)), 'sent')
+        for (const wrong of [
+          { authorization: 'Bearer another-token' },
+          { authorization: `Bearer ${unsigned}` },
+          { authorization: `Bearer ${ID_TOKEN}x` },
+          { authorization: `Bearer ${ID_TOKEN}, Bearer another-token` },
+          { 'proxy-authorization': right },
+          { authorization: right, 'proxy-authorization': 'Bearer another-token' },
+        ])
+          assert.match(await send(by(wrong)), SIGNED, JSON.stringify(wrong))
+        // The right one in the body does not carry another one along.
+        const both = toApp('/api', { idToken: ID_TOKEN }, { authorization: 'Bearer another-token' })
+        assert.match(await send(both), SIGNED)
+        const abroad = { ...post(IDP, {}), headers: { ...JSON_TYPE, authorization } }
+        assert.match(await send(abroad), /only the app and that service get/)
+        assert.match(
+          await send(by({ authorization }), 200, 'foreign_script'),
+          /^nothing shows that/,
+        )
+        // The app may refuse the first one, as one in the body.
+        assert.equal(await send(by({ authorization }), 500), 'sent')
+        assert.equal(await send(by({ authorization })), 'sent')
+        assert.notEqual(await send(by({ authorization })), 'sent')
+      })
+      await gate.withSubmit({ kind: 'mfa', typed: '424242' }, 5, async () => {
+        assert.match(await send(by({ authorization: right })), ASKED)
+        assert.match(await send(toApp('/api/session', { idToken: ID_TOKEN })), ASKED)
+      })
+    }
   })
 
   test('a renewal passes as a read, and its token is the one hand-off too', async () => {
@@ -461,7 +503,7 @@ describe('the writes of a page that signs in at the service', () => {
       assert.deepEqual(gate.serviceTokens(), [ID_TOKEN, FRESH])
       assert.match(await send(post(IDP, { idToken: FRESH })), /only the app and that service get/)
       assert.match(await send(toApp('/api/audit', {})), ASKED)
-      const signed = toApp('/api/session', {}, { authorization: `Bearer ${FRESH}` })
+      const signed = toApp('/api/session', {}, { authorization: 'Bearer another-token' })
       assert.match(await send(signed), /^it was signed with a credential header/)
       assert.equal(await send(handOver(FRESH)), 'sent')
     })

@@ -19,6 +19,7 @@
  * script-supplied class never skips stored writer / viewer separation.
  */
 import { randomBytes } from 'node:crypto'
+import type { HostRuntime } from '../../core/fx/host-runtime.ts'
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
 import {
   browserExecVulnClassOf,
@@ -74,6 +75,7 @@ import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
 import { phaseRemainingMs } from './prove-settlement-clock.ts'
 import {
   capturePrewriteTwins,
+  type TwinCaptureKind,
   failedManualNavigationUrls,
   scopedRenderSweepPort,
   sweepCrossPrincipalRenders,
@@ -244,6 +246,7 @@ function attestedNavigationOf(
     endedAtMs: rec.endedAtMs,
     bindingInstalled: rec.binding.kind === 'attached',
     carriesNonce: carriesNonceOf(rec, mint),
+    committedUrls: rec.committedUrls,
     attestation: {
       binding: rec.binding,
       nonce: rec.attestationNonce,
@@ -527,15 +530,49 @@ export type RenderSweepWriteHop = Pick<
 >
 
 /**
+ * `budget` as it stands now, spent by elapsed time alone. The round clock stops while another hop of the script is on the
+ * wire (`holdForHttpWait`), so on that clock each hung twin page could take the whole budget again before the write leaves.
+ */
+function wallBoundedBudget(budget: RenderSweepBudget, runtime: HostRuntime): RenderSweepBudget {
+  const startedAt = runtime.monotonicNow()
+  const startedWithMs = budget.remainingMs()
+  return {
+    remainingMs: () => {
+      const left = budget.remainingMs()
+      if (left === null || startedWithMs === null) return null
+      return Math.min(left, startedWithMs - (runtime.monotonicNow() - startedAt))
+    },
+  }
+}
+
+/**
  * Before the round's first `browserExecNonce`-carrying non-read hop reaches the wire, capture `principal_b`'s clean
  * twins (armed with that nonce) so the settlement sweep can pair its post-write renders. A no-op on explore rounds,
  * read hops, hops carrying no sink nonce, and rounds that already captured. A planting hop sent while another one's
  * capture still renders waits for it, so no plant of the round reaches the wire under a twin.
  */
-export async function captureRenderSweepTwinsBeforeWrite(
+export function captureRenderSweepTwinsBeforeWrite(
   state: RoundState,
   hop: RenderSweepWriteHop,
   sweepOf: () => BrowserExecRenderSweep,
+): Promise<void> {
+  return captureTwinsBeforeWrite(state, hop, sweepOf, 'script_hop')
+}
+
+/** {@link captureRenderSweepTwinsBeforeWrite} for a page's own write, held under a `sweepOf` budget of the capture's own. */
+export function captureTwinsBeforePausedPageWrite(
+  state: RoundState,
+  hop: RenderSweepWriteHop,
+  sweepOf: () => BrowserExecRenderSweep,
+): Promise<void> {
+  return captureTwinsBeforeWrite(state, hop, sweepOf, 'paused_page_write')
+}
+
+async function captureTwinsBeforeWrite(
+  state: RoundState,
+  hop: RenderSweepWriteHop,
+  sweepOf: () => BrowserExecRenderSweep,
+  kind: TwinCaptureKind,
 ): Promise<void> {
   if (state.explore) return
   const mint = state.browserExecNonces.find(m => hop.usedHandles.has(m.handle))
@@ -562,8 +599,9 @@ export async function captureRenderSweepTwinsBeforeWrite(
   prewriteTwinsByRound.set(state, { kind: 'capturing', done: settled.promise })
   let twins: PrewriteTwinSet | null = null
   try {
-    const host = sweepHostOf(state, sweep, mint)
-    twins = await capturePrewriteTwins(host, hop.persona, decoded.operationKey)
+    const budget = wallBoundedBudget(sweep.budget, state.clock.runtime)
+    const host = sweepHostOf(state, { ...sweep, budget }, mint)
+    twins = await capturePrewriteTwins(host, hop.persona, decoded.operationKey, kind)
   } finally {
     if (twins === null) prewriteTwinsByRound.delete(state)
     else

@@ -151,6 +151,20 @@ export function carriesTypedSecret(
   )
 }
 
+/** Whether a header line is an `Authorization` that is one of `tokens`, whole, with or without a scheme before it. */
+export const isTokenLine = (
+  [name, value]: readonly [string, string],
+  tokens: readonly string[],
+): boolean =>
+  name === 'authorization' && tokens.includes(credentialRemainder(value) ?? value.trim())
+
+/** Whether `request` hands over one of `tokens`: as a whole value of its query or body, or as its `Authorization`. */
+export const handsOverToken = (
+  { carried, headers }: Pick<SignInRequest, 'carried' | 'headers'>,
+  tokens: readonly string[],
+): boolean =>
+  tokens.some(token => carried.has(token)) || headers.some(line => isTokenLine(line, tokens))
+
 /** Every `Cookie` pair the browser attached. */
 export function cookieValues(request: SignInRequest): string[] {
   return request.headers

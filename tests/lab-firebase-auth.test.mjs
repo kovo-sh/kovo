@@ -1,8 +1,8 @@
 /**
  * The lab's Firebase sign-in service (`packages/cli/assets/lab-firebase/`) against the recorded answers of the real one
- * (`tests/fixtures/firebase-expected.json`): every question is asked, and status, code, the text after the code, the names
- * and kinds of the fields, and the recorded facts are compared. Then what the record cannot show: mail, a valid Google
- * identity, a restart, and what the log says. Loopback only.
+ * (`tests/fixtures/firebase-expected.json`, `firebase-administrator-expected.json`): every question is asked, and status,
+ * code, the text after the code, the names and kinds of the fields, and the recorded facts are compared. Then what the
+ * record cannot show: mail, a valid Google identity, a restart, and what the log says. Loopback only.
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -14,6 +14,10 @@ import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { parseSettings } from '../packages/cli/assets/lab-firebase/settings.mjs'
 import { spawnDisposable } from './helpers/disposable.ts'
+import {
+  administratorQuestionsFor,
+  STAYS_DIFFERENT,
+} from './helpers/lab-firebase-administrator-questions.mjs'
 import { kindsOf, questionsFor } from './helpers/lab-firebase-questions.mjs'
 import {
   PROJECT,
@@ -24,9 +28,12 @@ import {
   writeTlsFiles,
 } from './helpers/lab-firebase-rig.mjs'
 
-const { checks } = JSON.parse(
-  readFileSync(new URL('./fixtures/firebase-expected.json', import.meta.url), 'utf8'),
-)
+const recordedIn = name =>
+  JSON.parse(readFileSync(new URL(`./fixtures/${name}`, import.meta.url), 'utf8')).checks
+const checks = {
+  ...recordedIn('firebase-expected.json'),
+  ...recordedIn('firebase-administrator-expected.json'),
+}
 const ALL_METHODS = ['password', 'emailLink', 'google']
 
 /** The recorded texts that repeat the request. The lab gives the part before it. */
@@ -35,9 +42,9 @@ const REPEATS_THE_REQUEST = [
   'Unsuccessful check authorization response from Google',
   'Invalid IdP response/credential',
   'Not a JSON Object',
+  'Not found; Gaia id not found',
 ]
-const detailOf = expected =>
-  REPEATS_THE_REQUEST.find(start => expected.detail?.startsWith(`${start}: `)) ?? expected.detail
+const withoutTheRequest = text => REPEATS_THE_REQUEST.find(start => text?.startsWith(start)) ?? text
 
 /** An answer in the form of the record. */
 function asRecorded({ status = null, body, text, facts }) {
@@ -51,6 +58,9 @@ function asRecorded({ status = null, body, text, facts }) {
       facts,
     }
   if (status === 200) return { status, code: null, fields: kindsOf(body), detail: undefined, facts }
+  // An access token's refusal: a code, and an `error_description` that is Kovo's own.
+  if (typeof body.error === 'string')
+    return { status, code: body.error, fields: undefined, detail: undefined, facts }
   const [code, ...detail] = body.error.message.split(' : ')
   return { status, code, fields: undefined, detail: detail[0], facts }
 }
@@ -60,26 +70,39 @@ test('every recorded question gets the recorded answer', async t => {
   const lab = await startRig(t, { signInMethods: ALL_METHODS, google: issuer.settings })
   const open = await startRig(t, { hideAddresses: false })
   const bare = await startRig(t)
-  const questions = questionsFor({ lab, open, bare, issuer })
+  const questions = {
+    ...questionsFor({ lab, open, bare, issuer }),
+    ...administratorQuestionsFor(await startRig(t)),
+  }
+  const different = new Set(Object.keys(STAYS_DIFFERENT))
   let asked = 0
   for (const [group, recorded] of Object.entries(checks))
     for (const expected of recorded) {
       const ask = questions[group]?.[expected.question]
       assert.ok(ask, `${group}: nobody asks "${expected.question}"`)
       const answer = asRecorded(await ask())
-      const { status, code, fields, facts } = expected
+      const { status, code, fields, detail, facts } = expected
       // Facts the record does not have for a question are extra here, not a difference.
-      const wanted = {
+      const recordedAnswer = {
         status,
-        code,
+        code: withoutTheRequest(code),
         fields,
-        detail: detailOf(expected),
+        detail: group === 'Access tokens' ? undefined : withoutTheRequest(detail),
         facts: facts ?? answer.facts,
       }
-      assert.deepEqual(answer, wanted, `${group}: ${expected.question}`)
+      const question = `${group}: ${expected.question}`
+      if (different.delete(expected.question)) {
+        const { reason, ...ours } = STAYS_DIFFERENT[expected.question]
+        assert.notDeepEqual(
+          answer,
+          recordedAnswer,
+          `${question} is as recorded: take it off the list`,
+        )
+        assert.deepEqual(answer, { ...recordedAnswer, ...ours }, `${question} (${reason})`)
+      } else assert.deepEqual(answer, recordedAnswer, question)
       asked++
     }
-  assert.equal(asked, Object.values(checks).flat().length)
+  assert.deepEqual([asked, different.size], [244 + 114, 0])
 })
 
 test('the old names of version 3 lead to the same calls', async t => {
@@ -207,7 +230,7 @@ test('codes by mail: reset, confirmation and sign-in, each used once', async t =
   assert.equal(mail.mails.length, 0)
 })
 
-test('a new code, a new password and a deleted account end the reset codes before them', async t => {
+test('a new code, a new password, a new address and a deleted account end the reset codes before them', async t => {
   const lab = await startRig(t)
   const use = oobCode => lab.call('resetPassword', { oobCode, newPassword: 'taken-over' })
   const { email, localId } = await lab.person()
@@ -220,8 +243,14 @@ test('a new code, a new password and a deleted account end the reset codes befor
   assert.equal((await use(codes[1])).status, 400)
   const { oobCode } = (await lab.link('PASSWORD_RESET', email)).body
   await lab.admin('accounts:delete', { localId })
-  await lab.call('signUp', { email, password: 'right-password' })
+  const next = (await lab.call('signUp', { email, password: 'right-password' })).body
   assert.equal((await use(oobCode)).status, 400)
+  // A code sent to an address that was changed since does not reach whoever gets that address next.
+  const sent = (await lab.link('PASSWORD_RESET', email)).body.oobCode
+  const elsewhere = { localId: next.localId, email: 'elsewhere@app-a.test' }
+  assert.equal((await lab.admin('accounts:update', elsewhere)).status, 200)
+  assert.equal((await lab.create({ email, password: 'right-password' })).status, 200)
+  assert.equal((await use(sent)).status, 400)
 })
 
 test('a sign-in link ends a password set by someone who never confirmed the address', async t => {
@@ -298,6 +327,11 @@ test('a restart keeps users, sessions, codes and keys; first accounts are not ma
   assert.equal((await lab.call('delete', { idToken: gone.idToken })).status, 200)
   const person = await lab.person()
   const { oobCode } = (await lab.link('PASSWORD_RESET', person.email)).body
+  // As a folder from before accounts had pictures.
+  const file = join(lab.dir, 'users.json')
+  const saved = JSON.parse(readFileSync(file, 'utf8'))
+  const users = saved.users.map(({ photoUrl, ...user }) => user)
+  writeFileSync(file, JSON.stringify({ ...saved, users }))
   await lab.restart()
   assert.equal((await lab.lookup(admin.idToken)).body.users[0].customAttributes, '{"role":"admin"}')
   assert.equal((await lab.renew(person.refreshToken)).status, 200)

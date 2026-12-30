@@ -56,12 +56,13 @@ import {
 import { PersonaRateLimitedError } from './persona-auth-types.ts'
 import { stillGoodAt } from './persona-role-refusal.ts'
 import { NOTHING_TYPED } from './login-observation.ts'
-import { describeRateLimit, rateLimitAnswer } from './sign-in-rate-limit.ts'
+import { describeRateLimit, ownWords, rateLimitAnswer } from './sign-in-rate-limit.ts'
 import { calibrationForRequest, detectSessionExpiry } from './session-liveness.ts'
 import { personaSignInFailureError } from './session-liveness-refusal.ts'
-import type { SignInObservation } from './sign-in-seen.ts'
+import type { HeldBackRequest, SignInObservation } from './sign-in-seen.ts'
 import { witnessPathsOn } from './signed-in-page-gets.ts'
-import { appSays, type AppSays } from './what-the-app-says.ts'
+import type { AppSays } from './app-fact.ts'
+import { appSays } from './what-the-app-says.ts'
 import {
   checkAnswer,
   compareMadeUp,
@@ -100,6 +101,8 @@ interface PersonaAuthTestResult {
   authHint: string
   /** What the browser sign-in saw when it failed (step, page, status, rendered inputs); null otherwise. */
   signIn: SignInObservation | null
+  /** What Kovo kept the page from sending in the sign-in of this check, which worked; one that failed has it in `signIn`. */
+  heldBack: readonly HeldBackRequest[]
   /** Seconds the server asked to wait on a `rate_limited` outcome; null when it named none, and on every other one. */
   retryAfterSec: number | null
   /** The session the check used: one Kovo already held, or a new sign-in's; null for a stored credential or no session. */
@@ -110,6 +113,8 @@ interface PersonaAuthTestResult {
   madeUp: Exclude<MadeUpDifferential['kind'], 'unreadable'> | null
   /** What the check page of a good check says of whoever is signed in; null for every other check. */
   appSays: AppSays | null
+  /** What the app itself said when it refused the check page (401 or 403); null when it said nothing quotable. */
+  refusal: string | null
   /** The page of the last good check, when it still answers a session the named page refused for its role; else null. */
   stillGoodAt: string | null
   /** What the app did not answer in time, in words, when that ended the check; else null. */
@@ -119,22 +124,25 @@ interface PersonaAuthTestResult {
 /** What a check sends: the persona's stored credential, or a sign-in's session (`hint` says how Kovo got it). */
 type CheckedSession =
   | { readonly kind: 'stored' }
-  | { readonly kind: 'reused' | 'signed_in'; readonly hint: string }
-
-/** A fresh sign-in either holds a session (`hint` names its adapter) or is itself the verdict of the check. */
-type FreshSignIn =
+  | { readonly kind: 'reused'; readonly hint: string }
   | {
       readonly kind: 'signed_in'
       readonly hint: string
+      readonly heldBack: readonly HeldBackRequest[]
+    }
+
+/** A fresh sign-in either holds a session (`hint` names its adapter) or is itself the verdict of the check. */
+type FreshSignIn =
+  | (Extract<CheckedSession, { kind: 'signed_in' }> & {
       /** `AuthenticateResult.pageGets` */
       readonly pageGets: readonly string[]
-    }
+    })
   | { readonly kind: 'verdict'; readonly result: PersonaAuthTestResult }
 
 /** What a check that never opened its page says of a session and the signed-out answers. */
 const NOTHING_CHECKED = {
   ...{ session: null, signedOut: null, madeUp: null, appSays: null, stillGoodAt: null },
-  unanswered: null,
+  ...{ heldBack: [], refusal: null, unanswered: null },
 } as const
 
 /**
@@ -382,7 +390,11 @@ async function signInAgain(
       custodyBefore,
       authManager.custodyTelemetry(),
     )
-    return { kind: 'signed_in', hint, pageGets: authRes.pageGets }
+    const secrets = personaSecrets(resolved)
+    const heldBack = authRes.heldBack.map(({ method, url, reason }) => ({
+      ...{ method, url: redact(url, secrets), reason: redact(reason, secrets) },
+    }))
+    return { kind: 'signed_in', hint, pageGets: authRes.pageGets, heldBack }
   } catch (err) {
     if (err instanceof KillSwitchTrippedError) throw err
     if (ks.isActive(tenantId)) ks.assertAllowed(tenantId)
@@ -647,6 +659,9 @@ async function checkSession(
     }
   }
 
+  const rejected = res.status === 401 || res.status === 403
+  const words = rejected && limited === null ? ownWords(res.body, NOTHING_TYPED) : null
+  const refusal = words === null ? null : redact(words, secrets)
   if (!hints.length) {
     if (res.status >= 200 && res.status < 300) {
       hints.push(
@@ -658,17 +673,19 @@ async function checkSession(
       // What was sent and what came back; a cause is not to be had from a refusal.
       const tried = describeTried(triedCredentials(scope, effectivePath, res))
       hints.push(tried ?? 'The app answered HTTP 401')
-    } else if (res.status === 401 || res.status === 403) {
-      hints.push('Rejected with auth error — verify credentials or session freshness')
+    } else if (rejected) {
+      // The app's own words, added below, come before a guess.
+      if (refusal === null)
+        hints.push('Rejected with auth error — verify credentials or session freshness')
     } else {
       hints.push(`HTTP ${res.status} (${res.mediaType || 'response'})`)
     }
   }
+  if (refusal !== null) hints.push(`The app said "${refusal}"`)
   if (loginAdapterHint) {
     hints.push(loginAdapterHint)
   }
 
-  const rejected = res.status === 401 || res.status === 403
   const outcome: PersonaAuthTestOutcome = ok
     ? 'ok'
     : inconclusive
@@ -690,11 +707,13 @@ async function checkSession(
     durationMs: totalDurationMs,
     authHint: redact(hints.join(' · '), secrets),
     signIn: null,
+    heldBack: session.kind === 'signed_in' ? session.heldBack : [],
     retryAfterSec: outcome === 'rate_limited' ? (limited?.retryAfterSec ?? null) : null,
     session: session.kind === 'stored' ? null : session.kind,
     signedOut,
     madeUp,
     appSays: says,
+    refusal,
     stillGoodAt: null,
     unanswered: check.unanswered,
   }

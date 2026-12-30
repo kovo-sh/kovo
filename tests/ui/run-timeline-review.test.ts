@@ -435,7 +435,7 @@ test('run timeline page: results and review', async t => {
       .locator('tbody tr')
       .evaluateAll(rows => rows.map(tr => [...tr.children].map(td => td.textContent)))
     assert.deepEqual(
-      cells.map(([decision, reason, , , , , request, snapshot]) => [
+      cells.map(([decision, , reason, , , , , request, snapshot]) => [
         ...[decision, reason, snapshot, request],
       ]),
       [

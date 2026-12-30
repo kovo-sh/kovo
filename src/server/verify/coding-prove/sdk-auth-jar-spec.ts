@@ -1,5 +1,5 @@
 /**
- * Ambient `kovo.d.ts` declarations for `kovo.jar()` and the `user.fetch` `csrf` binding (`layer: verify`; single-paragraph JSDoc), rendered by
+ * Ambient `kovo.d.ts` declarations for `kovo.jar()` and the `csrf` binding of `user.fetch` / `jar.fetch` (`layer: verify`; single-paragraph JSDoc), rendered by
  * `kovo-sdk-dts.ts`. Kept apart from their runtimes (`prove-auth-jar-transition.ts`, `prove-csrf-binding.ts`), so rendering the SDK text never loads
  * the prove host's dispatch stack.
  */
@@ -7,7 +7,7 @@ export const KOVO_AUTH_JAR_DECLARATIONS = [
   '/** Isolated host-custodied anonymous session for login / step-up transitions: cookies, plus the JSON token at the `bearer` pointer, ride later fetches (no manual cookies or auth headers; user.secret(slot) and disposable placeholders resolve in headers / body on the wire only). */',
   'interface KovoAuthJar {',
   '  readonly id: string',
-  "  fetch(url: string | URL, init?: Omit<KovoFetchInit, 'cookies' | 'redirect' | 'csrf'> & { csrf?: 'auto' | 'omit'; redirect?: 'manual' | 'error' }): Promise<KovoResponse>",
+  "  fetch(url: string | URL, init?: Omit<KovoFetchInit, 'cookies' | 'redirect'> & { redirect?: 'manual' | 'error' }): Promise<KovoResponse>",
   '}',
   '',
 ].join('\n')
@@ -18,7 +18,7 @@ export const KOVO_CSRF_BINDING_DECLARATIONS = `/**
  * never tries another name. \`fromPath\` / \`primePath\` is a path on the request's origin, fetched first with GET as the
  * same user (a recorded request). When that GET is refused or redirected (\`session_expired\`), or the named token is
  * missing (\`token_absent\`), the call throws and the request is not sent. The probe of a csrf_bypass proof never gets a
- * token. Not for \`kovo.sync\` or \`kovo.jar()\`. Share one as \`const csrf = { ... } satisfies CsrfBinding\`. Example:
+ * token. Not for \`kovo.sync\`. Share one as \`const csrf = { ... } satisfies CsrfBinding\`. Example:
  * \`csrf: { from: { kind: 'form_field', name: 'authenticity_token', fromPath: '/form' }, to: { kind: 'body_field', name: 'authenticity_token' } }\`
  */
 interface CsrfBinding {

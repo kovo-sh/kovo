@@ -22,6 +22,7 @@ import {
   liveSettlementBrokerPorts,
   settlementBrokersOf,
 } from '../../src/server/verify/coding-prove/choreography/dischargers.ts'
+import { armPlannedAnonReplay } from '../../src/server/verify/coding-prove/choreography/neg-controls.ts'
 import { roleSlotOverlayOf } from '../../src/server/verify/coding-prove/choreography/universal-set.ts'
 import { completeTenancyCausalArms } from '../../src/server/verify/coding-prove/choreography/refuters.ts'
 import {
@@ -338,9 +339,36 @@ describe('M4b: universal candidates never read a role tag a sibling set', () => 
       tagsOf(state.exchanges).includes('control'),
     )
     assert.equal(seen, false, 'a candidate that demands no such arm reads none')
-    transcript.closeCandidates(state)
+    transcript.closeCandidates(state, null)
     assert.deepEqual(tagsOf(state.exchanges), [...between, 'control'])
     assert.deepEqual(tagsOf(exchanges), clean, 'the recorded rows were never retagged')
+  })
+
+  test('a sibling reads the anonymous control already sent under its tag, and never sends it again', async t => {
+    const call = { oracle: 'cross_tenant_read', mode: 'read' }
+    const round = await openRound(t, recordsApp('vulnerable'), call)
+    const { core, state } = round
+    const { transcript } = state.choreography
+    const read = { method: 'GET', url: TARGET, role: 'probe' }
+    const probe = await dispatchExchange(core, state, 'attacker', read)
+    const anonTags = () => state.exchanges.filter(e => e.roleTag === 'anon').map(e => e.exchangeId)
+    const settle = (oracle: string) =>
+      transcript.settleAs(
+        state,
+        oracle,
+        () => {},
+        async () => {
+          const before = anonTags()
+          await armPlannedAnonReplay(core, state, call, probe)
+          return { before, after: anonTags() }
+        },
+      )
+    const first = await settle('candidate_a')
+    assert.equal(first.after.length, 1)
+    const sent = state.exchanges.length
+    assert.deepEqual(anonTags(), [], 'the round itself records the control untagged')
+    assert.deepEqual(await settle('candidate_b'), { before: [], after: first.after })
+    assert.equal(state.exchanges.length, sent, 'nothing was sent twice')
   })
 
   test('a settlement that throws still leaves its siblings a clean transcript', async () => {
@@ -361,8 +389,8 @@ describe('M4b: universal candidates never read a role tag a sibling set', () => 
       },
     )
     await assert.rejects(failed, /socket closed/)
-    // The round's own (script) control and every other slot stand.
-    assert.deepEqual(tagsOf(round.exchanges), ['control', 'probe', '-', 'afterRead'])
+    // The round's own (script) slots stand; no tag the settlement sent does, whatever its role.
+    assert.deepEqual(tagsOf(round.exchanges), ['control', 'probe', '-', '-'])
   })
 
   test('a deadline that outruns a candidate loses none of its rows, and a late mask reaches every copy', async () => {
