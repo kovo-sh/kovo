@@ -17,12 +17,13 @@ import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import { isPlainOkStatus } from '../../protocol/wire-outcome.ts'
 import { sealFactCustodyView } from '../evidence-view/custody-view.ts'
 import { oracleFactId } from '../fact-graph/oracle-fact-adapter.ts'
-import { isHttp2xx } from '../fact-graph/predicates.ts'
+import { isHttp2xx, servedBesideRefusal } from '../fact-graph/predicates.ts'
 import type { EvidenceFactGraph, FactExchange } from '../fact-graph/types.ts'
 import { anchorPublicOrShared } from './anchor-wire-control.ts'
 import { requestSends } from './canary-request-planes.ts'
 import { innermostCanaryObjectId, responseLeaf } from './canary-object-custody.ts'
-import { sealedResponseJsonReadings } from './principal-planes.ts'
+import { bindEvidence, operationRequirement } from './evidence-binding.ts'
+import { sealedRequestOf, sealedResponseJsonReadings } from './principal-planes.ts'
 import { sanitizedSubsetVeto } from './canary-sanitized-subset.ts'
 import { extractServerMintedLocationId } from './created-location-id.ts'
 import { authorityOf, factOf, isStale, rawHdr } from './missing-authentication-request-authority.ts'
@@ -141,18 +142,30 @@ interface OwnerExchange {
 export const ownerRecordOf = (write: OwnerWriteAnchor, anchorFact: FactExchange): FactExchange =>
   write.kind === 'redirected' ? write.readbackFact : anchorFact
 
+/** Known non-data Flight framing row prefixes (`next-flight.ts`: hints, client modules, framed `T` text chunks). */
+const isFrameworkFlightRow = (payload: string, text: string | undefined): boolean =>
+  payload === '' ||
+  payload.startsWith(':N') ||
+  payload.startsWith('I[') ||
+  payload.startsWith('HL[') ||
+  payload.startsWith('HS[') ||
+  payload.startsWith('HI[') ||
+  payload.startsWith('H[') ||
+  (payload === 'T' && text !== undefined)
+
 /** Every JSON row of a served Flight view after its decoded leaf, or `null` when any part of the view is unread. */
 function flightReading(fact: FactExchange): readonly unknown[] | null {
   const leaf = responseLeaf(fact)
   const text = sealFactCustodyView([fact])?.responseText(fact) ?? null
   const stream = text === null ? null : readFlightStream(text)
-  if (leaf === undefined || stream?.kind !== 'whole') return null
-  // React tags a framework row by an uppercase letter (`I[`, `HL[`, `T`) or `:` (`:N`); an unparsed other row is cut data.
-  const isTagged = (row: string): boolean =>
-    row.startsWith(':') || row.charAt(0) !== row.charAt(0).toLowerCase()
+  if (leaf === undefined || stream?.kind !== 'whole' || stream.unframed > 0) return null
   const docs = stream.rows
-    .filter(({ payload }) => payload !== '' && !isTagged(payload))
-    .map(({ payload }) => parseWireJsonText(payload))
+    .filter(({ payload, text: chunk }) => !isFrameworkFlightRow(payload, chunk))
+    .map(({ payload }) =>
+      parseWireJsonText(
+        payload.startsWith('D{') || payload.startsWith('W{') ? payload.slice(1) : payload,
+      ),
+    )
   if (docs.some(doc => doc.kind === 'invalid_or_truncated')) return null
   const rows = docs.flatMap(doc =>
     doc.kind === 'unique'
@@ -163,6 +176,13 @@ function flightReading(fact: FactExchange): readonly unknown[] | null {
   )
   return [leaf, ...rows]
 }
+
+const isJsonMediaType = (headers: FactExchange['responseHeaders']): boolean =>
+  Object.entries(headers ?? {}).some(([k, v]) => {
+    if (k.trim().toLowerCase() !== 'content-type') return false
+    const mt = (v.split(';', 1)[0] ?? '').trim().toLowerCase()
+    return mt === 'application/json' || mt.endsWith('+json')
+  })
 
 /**
  * `fact` once per reading the audience veto must face. A Flight (`text/x-component`) response keeps no parsed JSON: its
@@ -184,9 +204,14 @@ function audienceReadingsOf(
     return rows && [{ ...fact, responseJson: rows }]
   }
   const sealed = sealedResponseJsonReadings(fact)
-  return sealed.kind === 'cut'
-    ? null
-    : sealed.readings.map(responseJson => ({ ...fact, responseJson }))
+  if (sealed.kind === 'cut') return null
+  if (
+    isJsonMediaType(fact.responseHeaders) &&
+    sealed.readings.every(r => r === undefined) &&
+    (sealFactCustodyView([fact])?.responseText(fact)?.trim() ?? '') !== ''
+  )
+    return null
+  return sealed.readings.map(responseJson => ({ ...fact, responseJson }))
 }
 
 /**
@@ -231,18 +256,56 @@ export function fullerOwnerView(
   probeFact: FactExchange,
   owned: readonly OwnerExchange[],
 ): string | null {
-  const { victimCanary: canary } = input
+  const { victimCanary: canary, victimSetupExchange: anchor, probeExchange: probe } = input
   const reads = owned.filter(o => o.fact.isReadOperation)
+  const compared = new Set(
+    [...(input.transcript ?? []), ...(input.controlExchanges ?? [])].map(oracleFactId),
+  )
+  const probeBody = sealedRequestOf(probeFact)
+  const sameBody = (f: FactExchange): boolean => {
+    const b = sealedRequestOf(f)
+    return b !== null && probeBody !== null && (b.text ?? null) === (probeBody.text ?? null)
+  }
   const isExact = ({ ex, fact }: OwnerExchange): boolean =>
-    normStr(ex.actorPersona) === normStr(input.victimSetupExchange?.actorPersona) &&
+    compared.has(oracleFactId(ex)) &&
+    !isStale(ex) &&
+    normStr(ex.actorPersona) === normStr(anchor?.actorPersona) &&
+    ((fact.isSubstantive && !fact.hasTypedDenialError) || servedBesideRefusal(fact)) &&
     fact.method === probeFact.method &&
     fact.pathAndQuery === probeFact.pathAndQuery &&
+    sameBody(fact) &&
+    bindEvidence([
+      operationRequirement(fact, probeFact),
+      { dimension: 'requestPlane', claim: fact, citation: probeFact },
+      { dimension: 'origin', claim: fact.origin, citation: probeFact.origin },
+    ]).bound &&
     ownerAnchorCarriesCanary(ex, fact, canary)
   if (reads.some(isExact)) return null
   const confirmed = { confirmed: true, mode: 'read', reason: '' }
+  const neutral = {
+    origin: probe.origin,
+    method: 'GET',
+    path: '/_kovo/view',
+    query: {},
+    requestHeaders: {},
+    attestedAuthHeaders: undefined,
+    requestBody: undefined,
+    requestJson: undefined,
+  }
+  const probeView: Ex = { ...probe, ...neutral }
   const cut = reads.find(({ ex }) => {
-    const asProbe = { ...ex, path: probeFact.pathAndQuery, query: {} }
-    const round = { ...input, transcript: [asProbe], controlExchanges: [] }
+    const ownerView: Ex = {
+      ...ex,
+      ...neutral,
+      actorPersona: anchor?.actorPersona ?? ex.actorPersona,
+      actorTenant: anchor?.actorTenant ?? ex.actorTenant,
+    }
+    const round: TenancyCanaryInput = {
+      ...input,
+      probeExchange: probeView,
+      transcript: [ownerView],
+      controlExchanges: [],
+    }
     return !sanitizedSubsetVeto(round, confirmed).confirmed
   })
   return cut?.ex.exchangeId ?? null

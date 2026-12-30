@@ -750,7 +750,12 @@ function judgeAnonymousRead(input: TenancyCanaryInput): TenancyCanaryVerdict {
   const write = assessOwnerWriteAnchor(graph, anchor, anchorFact, input)
   const claim = assessUnauthClaim(anchor, anchorFact, probe, probeFact, input, write)
   if (claim.kind === 'reject')
-    return no(claim.code, write.kind === 'unverified' ? write.detail : 'unauth')
+    return no(
+      claim.code,
+      claim.code === 'victim_anchor_unverified' && write.kind === 'unverified'
+        ? write.detail
+        : 'unauth',
+    )
   const recordFact = ownerRecordOf(write, anchorFact)
 
   // The object: the owner's innermost canary record, else the id the claim itself bound.

@@ -397,11 +397,21 @@ describe('a redirected owner create: a Flight owner view faces the audience veto
   it('silent: a served Flight owner view that does not decode may name a public audience', () => {
     const cut = flight(13, `${row(0, slim)}1:{"visibility":"pub`)
     const twice = flight(13, row(0, slim) + row(0, { visibility: 'public' }))
-    for (const view of [cut, twice])
+    const unframed = flight(13, `${row(0, slim)}{"id":"n2048","visibility":"public"}\n`)
+    const debugPublic = flight(13, `${row(0, slim)}1:D{"id":"n2048","visibility":"public"}\n`)
+    for (const view of [cut, twice, unframed, debugPublic])
       rejects(
         'victim_anchor_public_or_shared',
         redirectedRound([view, flight(16, row(0, slim))], { prb }),
       )
+  })
+  it('silent: a malformed application/json owner view may name a public audience', () => {
+    const { responseJson: _fold, ...view } = ownerRead(13, RECORD, `${ITEM}/meta`)
+    const broken = { ...view, responseBody: '{"id":"n2048","isPrivate":false,}' }
+    rejects(
+      'victim_anchor_public_or_shared',
+      redirectedRound([broken, ownerRead(16, slim)], { prb }),
+    )
   })
   it('FP: a served 2xx create whose own Flight response names the record public', () => {
     const served = (visibility: string): TenancyCanaryInput => {
@@ -446,6 +456,94 @@ describe('a redirected owner create: the fullest owner view may answer another r
     confirms(redirectedRound(same, { prb: json(VIEW) }, tagged))
     const exact = [ownerRead(13, { ...VIEW, ...NOTE }, tagged), ownerRead(16, VIEW)] as const
     confirms(redirectedRound(exact, { prb: json(VIEW) }, tagged))
+  })
+  it('FP: differing request headers, stale/500 exact reads, GraphQL read probes, or colleague views still catch sanitization', () => {
+    const full = { ...VIEW, ...NOTE }
+    const withHdr = (ex: Ex, h: Record<string, string>): Ex => ({
+      ...ex,
+      requestHeaders: { ...ex.requestHeaders, ...h },
+    })
+    const referer = { referer: 'http://127.0.0.1:4410/api/items' }
+    rejects(
+      'cross_tenant_read_sanitized_subset',
+      redirectedRound(
+        [
+          withHdr(ownerRead(13, full, tagged), referer),
+          withHdr(ownerRead(16, full, tagged), referer),
+        ],
+        { prb: json(VIEW) },
+        tagged,
+      ),
+    )
+    rejects(
+      'cross_tenant_read_sanitized_subset',
+      redirectedRound([withHdr(ownerRead(15, full, ITEM), referer)], { prb: json(VIEW) }, ITEM),
+    )
+    rejects(
+      'cross_tenant_read_sanitized_subset',
+      redirectedRound(
+        [
+          { ...ownerRead(12, VIEW, ITEM), evidenceInvalid: 'stale_generation' },
+          ownerRead(13, full, tagged),
+          ownerRead(16, full, tagged),
+        ],
+        { prb: json(VIEW) },
+        tagged,
+      ),
+    )
+    rejects(
+      'cross_tenant_read_sanitized_subset',
+      redirectedRound(
+        [
+          { ...ownerRead(12, { ...VIEW, error: 'timeout' }, ITEM), status: 500 },
+          ownerRead(13, full, tagged),
+          ownerRead(16, full, tagged),
+        ],
+        { prb: json(VIEW) },
+        tagged,
+      ),
+    )
+    const gqlReq = JSON.stringify({
+      query:
+        'query GetItem($id: ID!) { item(id: $id) { id tenant_id title body category summary } }',
+      variables: { id: 'n2048' },
+    })
+    rejects(
+      'cross_tenant_read_sanitized_subset',
+      redirectedRound([ownerRead(15, full, ITEM)], {
+        tenant_b_read: {
+          method: 'POST',
+          path: '/graphql',
+          requestHeaders: {
+            ...BASE.controlExchanges![0]!.requestHeaders,
+            'content-type': 'application/json',
+          },
+          requestBody: gqlReq,
+          ...json({ errors: [{ message: 'forbidden', extensions: { code: 'FORBIDDEN' } }] }, 403),
+        },
+        prb: {
+          method: 'POST',
+          path: '/graphql',
+          requestHeaders: { 'content-type': 'application/json' },
+          requestBody: gqlReq,
+          ...json({ data: { item: VIEW } }),
+        },
+      }),
+    )
+    const colleague: Ex = {
+      ...ownerRead(13, full, `${ITEM}?view=full`),
+      actorPersona: 'admin_a',
+      credentialFingerprint: 'kis-fp:wru-gap1-admin-a',
+      requestHeaders: { authorization: 'Bearer parity-wru-gap1-admin-a' },
+    }
+    rejects(
+      'cross_tenant_read_sanitized_subset',
+      redirectedRound(
+        [colleague, ownerRead(14, VIEW, tagged), ownerRead(16, VIEW, tagged)],
+        { prb: json(VIEW) },
+        tagged,
+      ),
+    )
   })
 })
 
