@@ -192,11 +192,10 @@ describe('PARAM: the sealed object selector is part of the operation', () => {
       objectBoundOperationKey(rest, 'file_id'),
     ]
     const edit = objectBoundOperationKey(page, 'id')
-    assert.deepEqual([rest, doc, edit], [
-      'GET /open',
-      'GET /open?doc_id=:id',
-      'POST /index.php?action=edit&id=:id',
-    ])
+    assert.deepEqual(
+      [rest, doc, edit],
+      ['GET /open', 'GET /open?doc_id=:id', 'POST /index.php?action=edit&id=:id'],
+    )
     for (const [key, plain] of [
       [doc, rest],
       [edit, page],
@@ -226,7 +225,12 @@ describe('EVENT: a replaced effect is never silent', () => {
     write('ex1')
     assert.deepEqual(detailsOf(s, LEAD_EFFECT_REPLACED_EVENT), [])
     assert.equal(write('ex2').id, id)
-    const witness = { kind: 'sealed', admitClass: 'premise_gap', rejectCode: 'r', missingFact: null }
+    const witness = {
+      kind: 'sealed',
+      admitClass: 'premise_gap',
+      rejectCode: 'r',
+      missingFact: null,
+    }
     write('ex3', {
       witnessRefs: ['kis-ex3', 'kis-ex2'].map(kisSnapshotId => ({ ...witness, kisSnapshotId })),
     })

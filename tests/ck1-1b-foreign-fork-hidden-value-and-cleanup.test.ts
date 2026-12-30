@@ -265,7 +265,12 @@ describe('3. one review per argued probe, whatever else the leads recorded', () 
             attempts.get(lead)!.map((s, i) => leadWitness(lead, s, `kis-${lead.id}-${i}`)),
           ),
         ...{ observedDenialsOf: () => [], authority: NO_RUN_AUTHORITY },
-        ...{ effects: WIRE_ONLY, source: NO_SOURCE_FACTS, isAcquitted: () => false, isConvicted: () => false },
+        ...{
+          effects: WIRE_ONLY,
+          source: NO_SOURCE_FACTS,
+          isAcquitted: () => false,
+          isConvicted: () => false,
+        },
       },
       cases.map(([lead]) => lead),
     )

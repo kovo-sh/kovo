@@ -1,12 +1,16 @@
 /**
- * The query parameter a sealed attempt binds its object through (`/doc?doc_id=7`), so two object-bound actions of one path
- * are two operations. It is read by VALUE alone: the parameter must carry an object id the capsule itself attests, at the
- * position the host sealed it, or one the app issued in the owner's own create. No parameter name is special, and a display parameter (`?sort=name`) carries no such id.
+ * The query parameter a sealed attempt binds its object through (`/doc?doc_id=7`), so two object-bound actions of one
+ * path are two operations. It is read by VALUE alone: the parameter must carry an object id the capsule itself attests,
+ * at the position the host sealed it, or one the app issued in the owner's own create. No parameter name is special,
+ * and a display parameter (`?sort=name`) carries no such id.
  *
  * Fail closed: no attested id, or one that several parameters carry, names no selector and the attempt keeps the plain
  * operation. Pure over sealed facts.
  */
-import { objectBoundOperationKey, type LeadOperationKey } from '../../core/url/lead-operation-key.ts'
+import {
+  objectBoundOperationKey,
+  type LeadOperationKey,
+} from '../../core/url/lead-operation-key.ts'
 import { bindCreatedEntity, type CodecPath } from '../../kernel/causal/entity-binding.ts'
 import { parseJsonSafe } from '../../protocol/json-path-helpers.ts'
 import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
@@ -84,7 +88,9 @@ export function objectSelectionOf(
   const sent = new Set(pairs.map(([name]) => name))
   if (sent.size === 0) return { sent, sealed: null }
   const attested = attestedObjectIdsOf(snapshot)
-  const binding = new Set(pairs.flatMap(([name, value]) => (attested.has(value.toLowerCase()) ? [name] : [])))
+  const binding = new Set(
+    pairs.flatMap(([name, value]) => (attested.has(value.toLowerCase()) ? [name] : [])),
+  )
   const [only = null] = binding
   return { sent, sealed: binding.size === 1 ? only : null }
 }

@@ -45,7 +45,10 @@ import {
   type VerificationLead,
   type WitnessRef,
 } from '../../../lead.ts'
-import { canonicalLeadOperationKey, type LeadOperationKey } from '../../core/url/lead-operation-key.ts'
+import {
+  canonicalLeadOperationKey,
+  type LeadOperationKey,
+} from '../../core/url/lead-operation-key.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { bindEvidence, operationRequirement } from '../../kernel/support/evidence-binding.ts'
 import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
@@ -101,7 +104,11 @@ import {
   type RefutationReach,
   type RowRefutation,
 } from './lead-refutation.ts'
-import { leadKeyReaderOf, objectSelectionOf, type ObjectSelection } from './sealed-object-selector.ts'
+import {
+  leadKeyReaderOf,
+  objectSelectionOf,
+  type ObjectSelection,
+} from './sealed-object-selector.ts'
 import { stageEReadingOf } from './stage-e-reading.ts'
 import { isCrossPrincipalStoredExecution } from './stored-sink-outranked-writer.ts'
 import { assertNever } from '../../../shared/run-status.ts'

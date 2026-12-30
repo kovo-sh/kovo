@@ -699,12 +699,13 @@ function standsBefore(a: ArguedLead, b: ArguedLead): boolean {
 }
 
 /**
- * One review per sealed effect, carrying every claim made on it (`sealed-effect-claims.ts`): a proof seals the same exchange under several oracles, and two blind reviews of
- * it can only repeat or contradict each other. A review asks about its ONE argued probe, so an exchange it merely has on
- * record (an alternate witness, a control, another persona's request) never folds the lead that argues that exchange.
- * Only leads the intake would argue are folded (one it settles at `$0`, or an earlier close acquitted, neither folds nor
- * replaces another), and only within one normalized origin and operation: a batched exchange carries several. A lead the
- * operator asked to re-verify stands for its exchange first, then one already convicted, then the better witness (`isArguedBefore`), then the earlier
+ * One review per sealed effect, carrying every claim made on it (`sealed-effect-claims.ts`): a proof seals the same
+ * exchange under several oracles, and two blind reviews of it can only repeat or contradict each other. A review asks
+ * about its ONE argued probe, so an exchange it merely has on record (an alternate witness, a control, another
+ * persona's request) never folds the lead that argues that exchange. Only leads the intake would argue are folded (one
+ * it settles at `$0`, or an earlier close acquitted, neither folds nor replaces another), and only within one
+ * normalized origin and operation: a batched exchange carries several. A lead the operator asked to re-verify stands
+ * for its exchange first, then one already convicted, then the better witness (`isArguedBefore`), then the earlier
  * lead. The kept leads stay in order, each with the choice it was settled on.
  */
 export function oneReviewPerProbeExchange(

@@ -3,11 +3,12 @@
  * (yet) confirm. Leads never carry severity, a replay spec, or a verification tier, and never inflate
  * `findingCount` / `confirmedCount`. Exposed on the `Store` facade (`upsertVerificationLead`, ...).
  *
- * Identity: one row per `(runId, origin, operationKey, vulnClass, oracle)`; a repeat write brings the row to
- * the lead's current facts and witnesses, bumps `attemptCount` when it carries a new exchange or witness, and keeps the
- * id and operator disposition; one that states another sealed effect leaves an event (`LEAD_EFFECT_REPLACED_EVENT`); an unchanged lead writes nothing. The run close reconciles all its leads in one IMMEDIATE
- * transaction (`reconcileRunLeads`). A confirmed finding on the same
- * `(runId, origin, operationKey)` supersedes every open lead there (`FindingSink.confirm`).
+ * Identity: one row per `(runId, origin, operationKey, vulnClass, oracle)`; a repeat write brings the row to the lead's
+ * current facts and witnesses, bumps `attemptCount` when it carries a new exchange or witness, and keeps the id and
+ * operator disposition; one that states another sealed effect leaves an event (`LEAD_EFFECT_REPLACED_EVENT`); an
+ * unchanged lead writes nothing. The run close reconciles all its leads in one IMMEDIATE transaction
+ * (`reconcileRunLeads`). A confirmed finding on the same `(runId, origin, operationKey)` supersedes every open lead
+ * there (`FindingSink.confirm`).
  */
 import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
