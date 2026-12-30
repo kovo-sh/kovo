@@ -12,22 +12,18 @@ import { createServer, type IncomingMessage } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { test, type TestContext } from 'node:test'
 import { chromium } from 'playwright-core'
-import { cookieCodec } from '../src/server/boundary/auth/auth-credential-codec.ts'
-import { attestIssuedSameSite } from '../src/server/boundary/auth/issued-same-site.ts'
-import {
-  keepLabSecureCookies,
-  keepLabSecureCookiesOf,
-} from '../src/server/boundary/auth/lab-secure-cookie.ts'
-import { PersonaAuthError } from '../src/server/boundary/auth/persona-auth-types.ts'
-import { crossSiteSeedCookies } from '../src/server/boundary/browser/cross-site-browser-session.ts'
+import { cookieCodec } from '../../src/server/boundary/auth/auth-credential-codec.ts'
+import { keepLabSecureCookies } from '../../src/server/boundary/auth/lab-secure-cookie.ts'
+import { PersonaAuthError } from '../../src/server/boundary/auth/persona-auth-types.ts'
+import { crossSiteSeedCookies } from '../../src/server/boundary/browser/cross-site-browser-session.ts'
 import {
   custodyCookieOfRecord,
   playwrightCookieOf,
-} from '../src/server/boundary/custody/session-snapshot-codec.ts'
-import { ACCOUNT, signInAt, type DriveOptions } from './helpers/form-login-driver.ts'
-import { refreshBrowserSessionForTest } from './helpers/browser-session-test-factory.ts'
-import { chromiumGap } from './helpers/real-sign-in-browser.ts'
-import { routedProvider, signInFlowApp, type FlowRoute } from './helpers/sign-in-flow-app.ts'
+} from '../../src/server/boundary/custody/session-snapshot-codec.ts'
+import { ACCOUNT, signInAt, type DriveOptions } from '../helpers/form-login-driver.ts'
+import { refreshBrowserSessionForTest } from '../helpers/browser-session-test-factory.ts'
+import { chromiumGap } from '../helpers/real-sign-in-browser.ts'
+import { routedProvider, signInFlowApp, type FlowRoute } from '../helpers/sign-in-flow-app.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 const SKIP = await chromiumGap()
@@ -213,40 +209,6 @@ test('a session is renewed under such a cookie, and stays recorded as `None`', a
       ['sid', `${SESSION}-renewed`, none],
     ],
   )
-})
-
-test('the record keeps the attribute the app sent, whichever sign-in read the line', () => {
-  const url = new URL('http://app-a:3000/login')
-  const recordOf = (line: string) => {
-    const answer = new Response(null, { headers: { 'set-cookie': line } })
-    const handed = keepLabSecureCookiesOf(answer, { url, labOrigin: true })
-    const [record] = cookieCodec.readSetCookie(handed.headers, url)
-    // A browser's jar tells the attribute it holds the cookie under, and nothing of the one that was sent.
-    const jar = record && { ...record, issuedSameSite: undefined }
-    const responseHeaders = { 'set-cookie': handed.headers.getSetCookie() }
-    const exchange = {
-      ...{ method: 'POST', url: url.href, requestHeaders: {}, responseHeaders },
-      requestBody: { kind: 'empty' } as const,
-    }
-    const [attested] = attestIssuedSameSite(jar ? [jar] : [], [exchange], [])
-    return [record?.sameSite, record?.issuedSameSite, attested?.issuedSameSite]
-  }
-  assert.deepEqual(recordOf('sid=v1; Secure; SameSite=None'), ['Lax', 'None', 'None'])
-  assert.deepEqual(recordOf('sid=v1; samesite = NONE ; secure; Partitioned'), [
-    'Lax',
-    'None',
-    'None',
-  ])
-  // The last attribute of a name counts.
-  assert.deepEqual(recordOf('sid=v1; SameSite=None; Secure; SameSite=Strict'), [
-    'Strict',
-    'Strict',
-    'Strict',
-  ])
-  assert.deepEqual(recordOf('sid=v1; Secure; SameSite=Lax'), ['Lax', 'Lax', 'Lax'])
-  assert.deepEqual(recordOf('sid=v1; Secure'), [undefined, 'omitted', 'omitted'])
-  // The app's own mistake stays one: no browser keeps this cookie anywhere.
-  assert.deepEqual(recordOf('sid=v1; SameSite=None'), ['None', undefined, undefined])
 })
 
 test('an app whose library runs on its sign-in address alone signs in, and no write reaches it', async t => {
