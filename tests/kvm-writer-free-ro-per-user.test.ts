@@ -10,7 +10,7 @@
  * @landing-docker-images node:24-bookworm-slim
  */
 import assert from 'node:assert/strict'
-import { execFile, spawn } from 'node:child_process'
+import { execFile } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { subscribe, unsubscribe } from 'node:diagnostics_channel'
 import {
@@ -28,6 +28,8 @@ import { delimiter, join } from 'node:path'
 import { describe, test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { promisify } from 'node:util'
+import { RunScope } from '../src/server/core/fx/run-scope.ts'
+import { spawnDisposable } from '../src/server/runtime/disposable-handles.ts'
 import { hostForkIo } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
 import type { OpaqueSiblingS0 } from '../src/server/runtime/lab/lab-fork-opaque-sibling.ts'
 import { snapshotPodOf } from '../src/server/runtime/lab/lab-fork-snapshot-pod.ts'
@@ -380,12 +382,17 @@ console.log(JSON.stringify(open))`
     const here = (argv: readonly string[]): string[] =>
       argv.map(word => word.replace(`source=${VOLUME},`, `source=${live},`).replace(into, guest))
     await raw(...here(slice.seeding))
-    const reader = spawn('docker', here(slice.reader), { stdio: ['ignore', 'pipe', 'pipe'] })
-    const writer = spawn('docker', here(slice.writer), { stdio: ['pipe', 'ignore', 'pipe'] })
+    await using scope = new RunScope(t.signal)
+    const start = (argv: string[]) =>
+      spawnDisposable(scope, 'docker', argv, { stdio: 'pipe' }).child
+    const reader = start(here(slice.reader))
+    const writer = start(here(slice.writer))
+    assert.ok(reader.stdout && writer.stdin)
     reader.stdout.pipe(writer.stdin)
+    writer.stdout?.resume()
     const said: string[] = []
-    reader.stderr.on('data', chunk => said.push(String(chunk)))
-    writer.stderr.on('data', chunk => said.push(String(chunk)))
+    reader.stderr?.on('data', chunk => said.push(String(chunk)))
+    writer.stderr?.on('data', chunk => said.push(String(chunk)))
     const codes = await Promise.all(
       [reader, writer].map(child => new Promise(resolve => child.once('close', resolve))),
     )
