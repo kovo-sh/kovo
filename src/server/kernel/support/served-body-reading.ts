@@ -2,7 +2,6 @@
  * What one step's response body served, and whether that reading proves a value absent.
  */
 
-import { decodeRecordedBody } from '../../core/http/body-observation.ts'
 import { headerCI } from '../../core/http/header-read.ts'
 import { decodeHtmlWireCharRefs, htmlWireValues } from '../../core/http/html-wire-codec.ts'
 import {
@@ -76,14 +75,16 @@ export const valuesOf = (reading: LeafReading): string[] => reading.seen.map(([,
 /**
  * Every value carried by a complete, unique-key wire JSON text: scalar leaves (both verbatim wire numerals such as
  * 64-bit IDs or fixed-scale decimals and their JS number readings), object keys, and any JSON document embedded in a
- * string leaf. An embedded document that repeats a key is still one string of a unique-key body: every copy counts as
- * served. Returns `null` (fail closed as `unread`) when such a document sits in a body past the walk budget
- * (`pastBudget`) or is itself past a registered ceiling. The stack is explicit, so neither size nor depth hides a value.
+ * string leaf. An embedded document that repeats a key is still one string of a unique-key body: every copy is walked
+ * like any other document, and its text stays beside them for the numerals the copies respell. It is `unread` (fail
+ * closed) when such a document sits in a body past the walk budget (`pastBudget`) or is itself past a registered
+ * ceiling. The stack is explicit, so neither size nor depth hides a value.
  */
-function wholeWireJsonValues(text: string, pastBudget: boolean): Set<string> | null {
+function wholeWireJsonReading(text: string, pastBudget: boolean): ControlReading {
   const root = parseWireJsonText(text)
-  if (root.kind !== 'unique') return null
+  if (root.kind !== 'unique') return UNREAD
   const out = new Set<string>(),
+    texts: string[] = [],
     stack: unknown[] = [spelledJsonReading(root)]
   while (stack.length > 0) {
     const node = stack.pop()
@@ -94,7 +95,7 @@ function wholeWireJsonValues(text: string, pastBudget: boolean): Set<string> | n
     }
     if (typeof node === 'string') {
       const leaf = readSpelledLeaf(node)
-      if (leaf === null) return null
+      if (leaf === null) return UNREAD
       const { valueType, spelling } = leaf
       out.add(normVal(spelling))
       if (valueType === 'json_number') {
@@ -107,10 +108,13 @@ function wholeWireJsonValues(text: string, pastBudget: boolean): Set<string> | n
         const inner = parseWireJsonText(trimmed)
         if (inner.kind === 'unique') stack.push(spelledJsonReading(inner))
         else if (inner.kind === 'duplicate_key') {
-          const copies = leaves(orderedJsonReading(inner))
-          if (pastBudget || copies.kind === 'exhausted') return null
-          for (const v of valuesOf(copies)) out.add(v)
-        } else if (inner.reason === 'budget_exceeded') return null
+          const ordered = orderedJsonReading(inner)
+          if (pastBudget || leaves(ordered).kind === 'exhausted') return UNREAD
+          const copies = parseWireJsonText(JSON.stringify(ordered))
+          if (copies.kind !== 'unique') return UNREAD
+          stack.push(spelledJsonReading(copies))
+          texts.push(deRedactIdentityValue(trimmed))
+        } else if (inner.reason === 'budget_exceeded') return UNREAD
       } else if (
         (lead === '-' || (lead !== undefined && lead >= '0' && lead <= '9')) &&
         (trimmed.includes('.') || trimmed.includes('e') || trimmed.includes('E'))
@@ -136,12 +140,12 @@ function wholeWireJsonValues(text: string, pastBudget: boolean): Set<string> | n
       }
     }
   }
-  return out
+  return whole(out, texts)
 }
 
 /**
- * What a control was served: every value it holds (`whole`; `texts` are bodies with no value boundaries, such as a page
- * or a CSV export), or a body that may hold any value beside the ones read (`unread`).
+ * What a control was served: every value it holds (`whole`; `texts` have no value boundaries, such as a page or a CSV
+ * export), or a body that may hold any value beside the ones read (`unread`).
  */
 export type ControlReading =
   | {
@@ -187,10 +191,10 @@ const decimalsIn = (text: string): string[] =>
 /**
  * A complete body that is no JSON, as sent and as it reads: string escapes undone (a script may hold JSON inside a
  * string literal, so twice), doubled CSV quotes folded, markup rendered with its text runs joined and one space apart.
- * Bytes the host only hashed, a page cut inside a tag and a JSON document cut before its end stay `unread`.
+ * A page cut inside a tag and a JSON document cut before its end stay `unread`. An image, a font or a script bundle a
+ * page loads is ordinary traffic: it takes away only the values it spells, whatever bytes or words surround them.
  */
 function textReading(st: ImpactStep, text: string): ControlReading {
-  if (decodeRecordedBody(text).kind !== 'text') return UNREAD
   const type = headerCI(st.responseHeaders, 'content-type').toLowerCase()
   const page = htmlWireValues(text)
   if (page.truncated && (text.startsWith('<') || type.includes('html'))) return UNREAD
@@ -224,8 +228,7 @@ export function controlReading(st: ImpactStep): ControlReading {
     if (raw.decoded.ok) {
       const pastBudget = leaves(raw.decoded.value).kind === 'exhausted'
       if (pastBudget && isPartialControl(st)) return UNREAD
-      const wire = wholeWireJsonValues(raw.trimmed, pastBudget)
-      return wire === null ? UNREAD : whole(wire)
+      return wholeWireJsonReading(raw.trimmed, pastBudget)
     }
     switch (raw.decoded.reason) {
       case 'json_duplicate_key':

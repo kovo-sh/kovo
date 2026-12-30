@@ -76,6 +76,12 @@ const smallJson = JSON.stringify({ items: small })
 const PRICED = { id: 42, contact_email: mail, amount: 1240.5 }
 const QUOTED = { id: 42, contact_email: mail, title: 'The "north" plan' }
 
+/** A small feed row whose one string is a document repeating a key around `inner`. */
+const repeated = (inner: string): string =>
+  JSON.stringify({ items: small, raw: `{"r":1,"x":${inner},"r":2}` })
+const SCALED = { id: 42, contact_email: mail, amount: '1240.50' }
+const LONG_ID = { id: 42, contact_email: mail, ref: '9007199254740993' }
+
 const CONFIRMS: readonly (readonly [string, CorpusCase])[] = [
   ['a small 206 page of an unrelated feed', listed(FEED, smallJson, partial('items 0-4/40'))],
   ['a small 206 holding the whole feed', listed(FEED, smallJson, partial('items 0-4/5'))],
@@ -97,6 +103,17 @@ const CONFIRMS: readonly (readonly [string, CorpusCase])[] = [
     'a CSV export with another amount',
     listed('/records.csv', `id,mail,amount\n42,${mail},1240.05\n`, CSV, PRICED),
   ],
+  // R3-05 review: what any page loads beside its data. None of these may leave every value shared.
+  ['a logo image', listed('/logo.png', '\u0089PNG\r\n\u001a\n\0\0\0\rIHDR', typed('image/png'))],
+  ['a web font', listed('/inter.woff2', 'wOF2\0\u0001\0\0', typed('font/woff2'))],
+  [
+    'a script bundle that names a MIME header',
+    listed('/app.js', 'const h="Content-Transfer-Encoding";', typed('text/javascript')),
+  ],
+  [
+    'a repeated-key string around an unrelated encoded document',
+    listed(FEED, repeated(JSON.stringify(JSON.stringify({ id: 7, title: 'Other plan' })))),
+  ],
 ]
 
 const REJECTS: readonly (readonly [string, CorpusCase])[] = [
@@ -111,6 +128,27 @@ const REJECTS: readonly (readonly [string, CorpusCase])[] = [
       RECORDS,
       JSON.stringify({ raw: `{"r":1,"r":${JSON.stringify(INVOICE)},"r":2}`, items: small }),
     ),
+  ],
+  // R3-05 review: a repeated-key document is walked like any other, embedded documents and numerals included.
+  [
+    'a repeated-key string holding the record as an encoded document',
+    listed(RECORDS, repeated(JSON.stringify(JSON.stringify(INVOICE)))),
+  ],
+  [
+    'a repeated-key string inside a repeated-key string',
+    listed(RECORDS, repeated(JSON.stringify(`{"r":1,"r":${JSON.stringify(INVOICE)},"r":2}`))),
+  ],
+  [
+    'a repeated-key string with a fixed-scale number',
+    listed(RECORDS, repeated(`{"m":"${mail}","a":1240.50}`), {}, SCALED),
+  ],
+  [
+    'a repeated-key string with a fixed-scale decimal string',
+    listed(RECORDS, repeated(`{"m":"${mail}","a":"1240.50"}`), {}, PRICED),
+  ],
+  [
+    'a repeated-key string with a 64-bit number',
+    listed(RECORDS, repeated(`{"m":"${mail}","ref":9007199254740993}`), {}, LONG_ID),
   ],
   [
     'a small map keyed by the record values',
@@ -185,10 +223,6 @@ const UNREAD: readonly (readonly [string, CorpusCase])[] = [
       responseHeaders: { 'content-type': 'text/csv', 'content-range': 'bytes 0-22/900' },
     }),
   ],
-  [
-    'an export the host only hashed',
-    listed('/records.pdf', `[binary sha256:${'a'.repeat(64)} bytes:900]`, typed('application/pdf')),
-  ],
   ['a large 206 page', listed(FEED, JSON.stringify({ items: large }), partial('items 0-699/700'))],
 ]
 
@@ -221,4 +255,6 @@ test('pins: the corpus cases of both failures keep their verdict', () => {
   assert.equal(confirmed('r305-text-listing-control-04e25a825a-unrelated-html-tp'), true)
   assert.equal(confirmed('r305-text-listing-control-04e25a825a-html-fp'), false)
   assert.equal(confirmed('r305-text-listing-control-04e25a825a-csv-fp'), false)
+  assert.equal(confirmed('r305-listing-control-repeated-key-nested-record-fp'), false)
+  assert.equal(confirmed('r305-listing-control-page-assets-tp'), true)
 })
