@@ -40,25 +40,69 @@ type ModuleOperations = Partial<Record<Permission, readonly string[]>>
 /** Server functions by module. `administer` is the default; those are listed so the audit log can name them. */
 export const SERVER_FUNCTION_PERMISSIONS: Readonly<Record<string, ModuleOperations>> = {
   'src/actions.ts': {
-    sign_in: ['startGithubDeviceFlowAction', 'pollGithubDeviceFlowAction', 'cancelGithubDeviceFlowAction'],
+    sign_in: [
+      'startGithubDeviceFlowAction',
+      'pollGithubDeviceFlowAction',
+      'cancelGithubDeviceFlowAction',
+    ],
     // `readLabMail` is a read, but the mail holds live sign-in codes of the lab's test accounts.
-    operate: ['createRun', 'commandRun', 'generatePatchAction', 'startRunLabAction', 'stopRunLabAction', 'readLabMail'],
+    operate: [
+      'createRun',
+      'commandRun',
+      'generatePatchAction',
+      'startRunLabAction',
+      'stopRunLabAction',
+      'readLabMail',
+    ],
     administer: [
-      'testModel', 'checkScanWorker', 'saveModel', 'saveProvider', 'rotateProviderKey', 'removeProvider',
-      'toggleModelProfile', 'removeModelProfile', 'setModelProfilePriorities', 'updateWorkspaceAction',
-      'createProject', 'updateProjectAction', 'removeProject', 'addProjectAsset', 'updateProjectAssetAction',
-      'clearProjectAssetAccessPolicyAction', 'removeProjectAsset', 'updateProjectAssetScope',
-      'bulkUpdateProjectAssetScopeAction', 'bulkRemoveProjectAssetsAction', 'importProjectDns',
-      'importProjectAccessPolicy', 'importSpec', 'removeProjectSpec', 'saveGithubToken', 'clearGithubToken',
-      'syncGithubRepositories', 'registerPersona', 'updatePersona', 'removePersona', 'registerLabSignInProvider',
-      'registerLabVendorRoutes', 'registerLabGateway', 'recordPersonaEntitlement', 'payPersonaCheckout',
-      'testPersonaAuthAction', 'removeRun', 'updateProjectLabConfigAction', 'updateProjectSandboxAllowlistAction',
+      'testModel',
+      'checkScanWorker',
+      'saveModel',
+      'saveProvider',
+      'rotateProviderKey',
+      'removeProvider',
+      'toggleModelProfile',
+      'removeModelProfile',
+      'setModelProfilePriorities',
+      'updateWorkspaceAction',
+      'createProject',
+      'updateProjectAction',
+      'removeProject',
+      'addProjectAsset',
+      'updateProjectAssetAction',
+      'clearProjectAssetAccessPolicyAction',
+      'removeProjectAsset',
+      'updateProjectAssetScope',
+      'bulkUpdateProjectAssetScopeAction',
+      'bulkRemoveProjectAssetsAction',
+      'importProjectDns',
+      'importProjectAccessPolicy',
+      'importSpec',
+      'removeProjectSpec',
+      'saveGithubToken',
+      'clearGithubToken',
+      'syncGithubRepositories',
+      'registerPersona',
+      'updatePersona',
+      'removePersona',
+      'registerLabSignInProvider',
+      'registerLabVendorRoutes',
+      'registerLabGateway',
+      'recordPersonaEntitlement',
+      'payPersonaCheckout',
+      'testPersonaAuthAction',
+      'removeRun',
+      'updateProjectLabConfigAction',
+      'updateProjectSandboxAllowlistAction',
     ],
   },
   'src/actions-triage.ts': {
     operate: [
-      'triageFindingAction', 'reviewPatchProposalAction', 'dismissLeadAction',
-      'dismissSourceEvidencedFindingAction', 'reverifyLeadAction',
+      'triageFindingAction',
+      'reviewPatchProposalAction',
+      'dismissLeadAction',
+      'dismissSourceEvidencedFindingAction',
+      'reverifyLeadAction',
     ],
   },
   'src/actions-auth-capture.ts': {
@@ -67,22 +111,23 @@ export const SERVER_FUNCTION_PERMISSIONS: Readonly<Record<string, ModuleOperatio
   'src/actions-sources.ts': {
     administer: ['unlinkProjectRepoAction', 'resyncProjectRepoAction', 'updateProjectSpecAction'],
   },
-  'src/actions-telemetry.ts': { administer: ['setTelemetryConsentAction', 'resetTelemetryIdAction'] },
+  'src/actions-telemetry.ts': {
+    administer: ['setTelemetryConsentAction', 'resetTelemetryIdAction'],
+  },
   'src/actions-pro.ts': {
     sign_out: ['signOutAction'],
     own: ['activateLicenseAction', 'readAuditLogAction'],
-    administer: ['inviteMemberAction', 'revokeInviteAction', 'changeMemberRoleAction', 'removeMemberAction'],
+    administer: [
+      'inviteMemberAction',
+      'revokeInviteAction',
+      'changeMemberRoleAction',
+      'removeMemberAction',
+    ],
   },
 }
 
-const HANDLER_AUDITED: ReadonlySet<string> = new Set(['commandRun', ...proOperations()])
-
-function proOperations(): string[] {
-  return Object.values(SERVER_FUNCTION_PERMISSIONS['src/actions-pro.ts'] ?? {}).flat()
-}
-
-function auditMode(name: string, permission: Permission): Operation['audit'] {
-  if (HANDLER_AUDITED.has(name)) return 'handler'
+function auditMode(module: string, name: string, permission: Permission): Operation['audit'] {
+  if (module === 'src/actions-pro.ts' || name === 'commandRun') return 'handler'
   return permission === 'operate' || permission === 'administer' ? 'boundary' : 'none'
 }
 
@@ -93,11 +138,15 @@ export function serverFunctionId(module: string, name: string): string {
 
 const OPERATIONS_BY_ID: ReadonlyMap<string, Operation> = new Map(
   Object.entries(SERVER_FUNCTION_PERMISSIONS).flatMap(([module, permissions]) =>
-    (Object.entries(permissions) as [Permission, readonly string[]][]).flatMap(([permission, names]) =>
-      names.map(name => [
-        serverFunctionId(module, name),
-        { name, permission, audit: auditMode(name, permission) },
-      ] as const),
+    (Object.entries(permissions) as [Permission, readonly string[]][]).flatMap(
+      ([permission, names]) =>
+        names.map(
+          name =>
+            [
+              serverFunctionId(module, name),
+              { name, permission, audit: auditMode(module, name, permission) },
+            ] as const,
+        ),
     ),
   ),
 )
@@ -112,9 +161,14 @@ export function requestOperation(method: string, pathname: string): Operation {
   }
   // The capture stream shows a live signed-in browser, so even reading it is persona management.
   if (pathname.startsWith(AUTH_CAPTURE_PREFIX)) {
-    return { name: 'persona_sign_in_capture', permission: 'administer', audit: method === 'GET' ? 'none' : 'boundary' }
+    return {
+      name: 'persona_sign_in_capture',
+      permission: 'administer',
+      audit: method === 'GET' ? 'none' : 'boundary',
+    }
   }
-  if (method === 'GET' || method === 'HEAD') return { name: 'read', permission: 'read', audit: 'none' }
+  if (method === 'GET' || method === 'HEAD')
+    return { name: 'read', permission: 'read', audit: 'none' }
   const name = pathname.startsWith(SERVER_FN_PREFIX) ? 'unlisted_server_function' : pathname
   return { name, permission: 'administer', audit: 'boundary' }
 }
@@ -156,12 +210,19 @@ export interface RunScopeFacts {
  * `commandRun` carries every run command under one server function. Members may drive a run, but only an admin may take it
  * outside the project's hosts or change the project's saved scope.
  */
-export function runCommandDenial(actor: RequestActor, command: RunCommand, scope: () => RunScopeFacts): string | null {
+export function runCommandDenial(
+  actor: RequestActor,
+  command: RunCommand,
+  scope: () => RunScopeFacts,
+): string | null {
   if (accessDenial(actor, 'administer') === null) return null
   if (command.action === 'candidate') return 'Only an admin can add a host to the scope.'
   if (command.action !== 'scope') return null
-  if (command.saveProject) return 'Only an admin can save this scope to the project. Clear that option and try again.'
+  if (command.saveProject)
+    return 'Only an admin can save this scope to the project. Clear that option and try again.'
   const { projectOrigins, originOf } = scope()
-  const outside = command.assetIds.map(originOf).find(origin => origin !== undefined && !projectOrigins.has(origin))
+  const outside = command.assetIds
+    .map(originOf)
+    .find(origin => origin !== undefined && !projectOrigins.has(origin))
   return outside ? `Only an admin can approve ${outside}: it is not in the project’s scope.` : null
 }

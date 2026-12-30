@@ -16,9 +16,19 @@ import type { TestContext } from 'node:test'
 import { createKovoLocalServer } from '../scripts/serve.ts'
 import { newRun } from '../src/domain.ts'
 import { GlobalKillSwitch } from '../src/server/kill-switch.ts'
-import { activateLicense, licenseAllows, readLicense, verifyLicenseKey } from '../src/server/license.ts'
+import {
+  activateLicense,
+  licenseAllows,
+  readLicense,
+  verifyLicenseKey,
+} from '../src/server/license.ts'
 import { actionContext } from '../src/server/app/action-context.ts'
-import { accessDenial, requestOperation, SERVER_FUNCTION_PERMISSIONS, serverFunctionId } from '../src/server/app/rbac.ts'
+import {
+  accessDenial,
+  requestOperation,
+  SERVER_FUNCTION_PERMISSIONS,
+  serverFunctionId,
+} from '../src/server/app/rbac.ts'
 import { githubRpc } from '../src/server/app/rpc/github.ts'
 import { proLicenseTeamRpc } from '../src/server/app/rpc/pro-license-team.ts'
 import { runsRpc } from '../src/server/app/rpc/runs.ts'
@@ -36,10 +46,20 @@ const spki = (key: KeyObject) => key.export({ type: 'spki', format: 'der' }).toS
 const publicKeys = { k1: spki(signing.publicKey) }
 
 function mint(claims: Record<string, unknown> = {}, key = signing.privateKey): string {
-  const body = Buffer.from(JSON.stringify({
-    v: 1, kid: 'k1', id: 'lic_test', org: 'Acme Corp', email: 'cto@acme.com', plan: 'pro',
-    features: ['team_auth', 'audit_log', 'scheduler', 'slack_alerts'], iat: NOW - DAY, exp: NOW + 30 * DAY, ...claims,
-  })).toString('base64url')
+  const body = Buffer.from(
+    JSON.stringify({
+      v: 1,
+      kid: 'k1',
+      id: 'lic_test',
+      org: 'Acme Corp',
+      email: 'cto@acme.com',
+      plan: 'pro',
+      features: ['team_auth', 'audit_log', 'scheduler', 'slack_alerts'],
+      iat: NOW - DAY,
+      exp: NOW + 30 * DAY,
+      ...claims,
+    }),
+  ).toString('base64url')
   return `kovo_lic_v1.${body}.${sign(null, Buffer.from(`kovo_lic_v1.${body}`), key).toString('base64url')}`
 }
 
@@ -82,7 +102,13 @@ describe('license keys', () => {
     assert.equal(code(mint({ kid: 'constructor' })), 'unknown_kid')
     assert.equal(code(mint({ exp: NOW - 2 * DAY })), 'malformed')
     assert.equal(code(`${mint()}=`), 'malformed')
-    for (const junk of ['', 'kovo_lic_v1', 'kovo_lic_v1.e30', 'kovo_lic_v2.e30.e30', `${mint()}.x`]) {
+    for (const junk of [
+      '',
+      'kovo_lic_v1',
+      'kovo_lic_v1.e30',
+      'kovo_lic_v2.e30.e30',
+      `${mint()}.x`,
+    ]) {
       assert.equal(code(junk), 'malformed')
     }
   })
@@ -111,13 +137,19 @@ describe('role policy', () => {
     for (const [module, permissions] of Object.entries(SERVER_FUNCTION_PERMISSIONS)) {
       const source = readFileSync(module, 'utf8')
       for (const name of Object.values(permissions).flat()) {
-        assert.ok(source.includes(`export const ${name} = createServerFn(`), `${module} has no ${name}`)
+        assert.ok(
+          source.includes(`export const ${name} = createServerFn(`),
+          `${module} has no ${name}`,
+        )
       }
     }
   })
 
   test('an unlisted mutation needs an admin', () => {
-    const operation = requestOperation('POST', `/_serverFn/${serverFunctionId('src/actions-new.ts', 'newAction')}`)
+    const operation = requestOperation(
+      'POST',
+      `/_serverFn/${serverFunctionId('src/actions-new.ts', 'newAction')}`,
+    )
     assert.equal(operation.permission, 'administer')
     // The listed permission applies whatever the HTTP method.
     const saveModel = `/_serverFn/${serverFunctionId('src/actions.ts', 'saveModel')}`
@@ -127,8 +159,13 @@ describe('role policy', () => {
 
   test('viewer reads, member also operates, admin does everything', () => {
     const allowed = (role: 'admin' | 'member' | 'viewer') =>
-      (['read', 'operate', 'own', 'administer'] as const).filter(permission =>
-        accessDenial({ kind: 'member', member: { userId: 'u', githubLogin: 'a', role, createdAt: 0 } }, permission) === null)
+      (['read', 'operate', 'own', 'administer'] as const).filter(
+        permission =>
+          accessDenial(
+            { kind: 'member', member: { userId: 'u', githubLogin: 'a', role, createdAt: 0 } },
+            permission,
+          ) === null,
+      )
     assert.deepEqual(allowed('viewer'), ['read'])
     assert.deepEqual(allowed('member'), ['read', 'operate'])
     assert.deepEqual(allowed('admin'), ['read', 'operate', 'own', 'administer'])
@@ -139,7 +176,10 @@ test('the team tables are additive and idempotent', () => {
   const client = new DatabaseSync(':memory:')
   installTeamAuthTables({ client })
   installTeamAuthTables({ client })
-  assert.equal(client.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type = 'table'").get()?.n, 4)
+  assert.equal(
+    client.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type = 'table'").get()?.n,
+    4,
+  )
   client.close()
 })
 
@@ -175,17 +215,27 @@ interface FakeGithub {
 async function startFakeGithub(): Promise<FakeGithub> {
   const server = createServer((req, res) => {
     req.resume()
-    const json = (body: unknown) => res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(body))
+    const json = (body: unknown) =>
+      res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(body))
     if (req.url === '/login/device/code') {
       return json({
-        device_code: randomUUID(), user_code: 'ABCD-1234', verification_uri: 'https://github.test/login/device',
-        expires_in: 900, interval: 1,
+        device_code: randomUUID(),
+        user_code: 'ABCD-1234',
+        verification_uri: 'https://github.test/login/device',
+        expires_in: 900,
+        interval: 1,
       })
     }
     if (req.url === '/login/oauth/access_token') {
-      return json(github.account
-        ? { access_token: ACCESS_TOKEN, refresh_token: 'ghr_synthetic_refresh_token_01', token_type: 'bearer' }
-        : { error: 'authorization_pending' })
+      return json(
+        github.account
+          ? {
+              access_token: ACCESS_TOKEN,
+              refresh_token: 'ghr_synthetic_refresh_token_01',
+              token_type: 'bearer',
+            }
+          : { error: 'authorization_pending' },
+      )
     }
     if (req.url === '/user') {
       github.userRequests.push(req.headers.authorization ?? '')
@@ -198,45 +248,87 @@ async function startFakeGithub(): Promise<FakeGithub> {
   const address = server.address()
   if (!address || typeof address === 'string') throw new Error('No fake GitHub port.')
   const github: FakeGithub = {
-    baseUrl: `http://127.0.0.1:${address.port}`, account: null, userRequests: [], close: () => server.close(),
+    baseUrl: `http://127.0.0.1:${address.port}`,
+    account: null,
+    userRequests: [],
+    close: () => server.close(),
   }
   return github
 }
 
 /** The server functions these tests call, bound to the real handlers as `src/actions*.ts` binds them. */
 const HANDLERS: Record<string, { module: string; run: (data: never) => unknown }> = {
-  startGithubDeviceFlowAction: { module: 'src/actions.ts', run: data => githubRpc.startDeviceFlow(actionContext(), data) },
-  pollGithubDeviceFlowAction: { module: 'src/actions.ts', run: data => githubRpc.pollDeviceFlow(actionContext(), data) },
+  startGithubDeviceFlowAction: {
+    module: 'src/actions.ts',
+    run: data => githubRpc.startDeviceFlow(actionContext(), data),
+  },
+  pollGithubDeviceFlowAction: {
+    module: 'src/actions.ts',
+    run: data => githubRpc.pollDeviceFlow(actionContext(), data),
+  },
   commandRun: {
     module: 'src/actions.ts',
     // `runsRpc.commandRun` needs a model and a scan worker to start a scan, so `scope` goes to the store it would use.
-    run: (data: { action: string }) => data.action === 'scope'
-      ? actionContext().store().command(data as never)
-      : runsRpc.commandRun(actionContext(), data as never),
+    run: (data: { action: string }) =>
+      data.action === 'scope'
+        ? actionContext()
+            .store()
+            .command(data as never)
+        : runsRpc.commandRun(actionContext(), data as never),
   },
   updatePersona: { module: 'src/actions.ts', run: () => 'ran' },
   updateProjectAssetScope: { module: 'src/actions.ts', run: () => 'ran' },
   triageFindingAction: { module: 'src/actions-triage.ts', run: () => 'ran' },
-  getWorkspaceAccessAction: { module: 'src/actions-pro.ts', run: () => proLicenseTeamRpc.getWorkspaceAccess(actionContext()) },
-  activateLicenseAction: { module: 'src/actions-pro.ts', run: data => proLicenseTeamRpc.activateLicenseKey(actionContext(), data) },
-  listTeamAction: { module: 'src/actions-pro.ts', run: () => proLicenseTeamRpc.listTeam(actionContext()) },
-  inviteMemberAction: { module: 'src/actions-pro.ts', run: data => proLicenseTeamRpc.inviteMember(actionContext(), data) },
-  revokeInviteAction: { module: 'src/actions-pro.ts', run: data => proLicenseTeamRpc.revokeInvite(actionContext(), data) },
-  changeMemberRoleAction: { module: 'src/actions-pro.ts', run: data => proLicenseTeamRpc.changeMemberRole(actionContext(), data) },
-  removeMemberAction: { module: 'src/actions-pro.ts', run: data => proLicenseTeamRpc.removeMember(actionContext(), data) },
-  signOutAction: { module: 'src/actions-pro.ts', run: () => proLicenseTeamRpc.signOut(actionContext()) },
-  readAuditLogAction: { module: 'src/actions-pro.ts', run: data => proLicenseTeamRpc.readAuditLog(actionContext(), data) },
+  getWorkspaceAccessAction: {
+    module: 'src/actions-pro.ts',
+    run: () => proLicenseTeamRpc.getWorkspaceAccess(actionContext()),
+  },
+  activateLicenseAction: {
+    module: 'src/actions-pro.ts',
+    run: data => proLicenseTeamRpc.activateLicenseKey(actionContext(), data),
+  },
+  listTeamAction: {
+    module: 'src/actions-pro.ts',
+    run: () => proLicenseTeamRpc.listTeam(actionContext()),
+  },
+  inviteMemberAction: {
+    module: 'src/actions-pro.ts',
+    run: data => proLicenseTeamRpc.inviteMember(actionContext(), data),
+  },
+  revokeInviteAction: {
+    module: 'src/actions-pro.ts',
+    run: data => proLicenseTeamRpc.revokeInvite(actionContext(), data),
+  },
+  changeMemberRoleAction: {
+    module: 'src/actions-pro.ts',
+    run: data => proLicenseTeamRpc.changeMemberRole(actionContext(), data),
+  },
+  removeMemberAction: {
+    module: 'src/actions-pro.ts',
+    run: data => proLicenseTeamRpc.removeMember(actionContext(), data),
+  },
+  signOutAction: {
+    module: 'src/actions-pro.ts',
+    run: () => proLicenseTeamRpc.signOut(actionContext()),
+  },
+  readAuditLogAction: {
+    module: 'src/actions-pro.ts',
+    run: data => proLicenseTeamRpc.readAuditLog(actionContext(), data),
+  },
 }
 const READS = new Set(['getWorkspaceAccessAction', 'listTeamAction', 'readAuditLogAction'])
-const HANDLER_BY_ID = new Map(Object.entries(HANDLERS).map(([name, h]) => [serverFunctionId(h.module, name), h]))
+const HANDLER_BY_ID = new Map(
+  Object.entries(HANDLERS).map(([name, h]) => [serverFunctionId(h.module, name), h]),
+)
 
 const app = {
   async fetch(request: Request): Promise<Response> {
     const handler = HANDLER_BY_ID.get(new URL(request.url).pathname.replace('/_serverFn/', ''))
     if (!handler) return new Response('page', { headers: { 'content-type': 'text/html' } })
-    const data = request.method === 'POST'
-      ? await request.json()
-      : JSON.parse(new URL(request.url).searchParams.get('payload') ?? '{}')
+    const data =
+      request.method === 'POST'
+        ? await request.json()
+        : JSON.parse(new URL(request.url).searchParams.get('payload') ?? '{}')
     try {
       return Response.json((await handler.run(data as never)) ?? null)
     } catch (error) {
@@ -245,11 +337,18 @@ const app = {
   },
 }
 
-interface Reply { status: number; text: string; json: any; setCookie: string[] }
+interface Reply {
+  status: number
+  text: string
+  json: any
+  setCookie: string[]
+}
 
 describe('team workspace through the local server', () => {
   let github: FakeGithub
-  before(async () => { github = await startFakeGithub() })
+  before(async () => {
+    github = await startFakeGithub()
+  })
   after(() => github.close())
 
   async function workspace(t: TestContext) {
@@ -257,13 +356,21 @@ describe('team workspace through the local server', () => {
     const clock = { sec: NOW }
     github.account = null
     github.userRequests = []
-    const { local, origin } = await listenOnFreePort(port => createKovoLocalServer({
-      app, directory: store.directory, port, store, killSwitch: new GlobalKillSwitch(),
-      teamAuth: {
-        licensePublicKeys: publicKeys, githubBaseUrl: github.baseUrl, githubApiBaseUrl: github.baseUrl,
-        now: () => clock.sec * 1000,
-      },
-    }))
+    const { local, origin } = await listenOnFreePort(port =>
+      createKovoLocalServer({
+        app,
+        directory: store.directory,
+        port,
+        store,
+        killSwitch: new GlobalKillSwitch(),
+        teamAuth: {
+          licensePublicKeys: publicKeys,
+          githubBaseUrl: github.baseUrl,
+          githubApiBaseUrl: github.baseUrl,
+          now: () => clock.sec * 1000,
+        },
+      }),
+    )
     t.after(() => {
       local.server.closeAllConnections()
       local.server.close()
@@ -285,7 +392,11 @@ describe('team workspace through the local server', () => {
         for (const cookie of setCookie) session = cookie.split(';')[0]!
         const text = await res.text()
         let json: any = null
-        try { json = JSON.parse(text) } catch { /* plain-text answer */ }
+        try {
+          json = JSON.parse(text)
+        } catch {
+          /* plain-text answer */
+        }
         return { status: res.status, text, json, setCookie }
       }
       const call = (name: string, data: unknown = {}) => {
@@ -304,7 +415,8 @@ describe('team workspace through the local server', () => {
       }
       return { send, call, signIn }
     }
-    const audit = () => store.listTenantAuditLog('default').map(e => `${e.actor} ${e.action} ${e.outcome}`)
+    const audit = () =>
+      store.listTenantAuditLog('default').map(e => `${e.actor} ${e.action} ${e.outcome}`)
     return { store, clock, browser, audit, origin }
   }
 
@@ -318,6 +430,7 @@ describe('team workspace through the local server', () => {
     const viewer = ws.browser()
     await admin.call('inviteMemberAction', { githubLogin: '@Acme-Dev', role: 'member' })
     await admin.call('inviteMemberAction', { githubLogin: 'acme-audit', role: 'viewer' })
+    assert.match((await admin.call('inviteMemberAction', { githubLogin: 'not a login', role: 'admin' })).text, /GitHub username/)
     assert.equal((await member.signIn(2, 'acme-dev')).json.status, 'authorized')
     assert.equal((await viewer.signIn(3, 'acme-audit')).json.status, 'authorized')
     return { ...ws, admin, member, viewer }
@@ -330,14 +443,18 @@ describe('team workspace through the local server', () => {
     assert.equal((await owner.call('updatePersona')).json, 'ran')
     const access = (await owner.call('getWorkspaceAccessAction')).json
     assert.deepEqual(access, { actor: { kind: 'local_owner' }, license: { kind: 'oss' } })
-    assert.deepEqual((await owner.call('readAuditLogAction', { beforeSeq: null })).json, { kind: 'locked' })
+    assert.deepEqual((await owner.call('readAuditLogAction', { beforeSeq: null })).json, {
+      kind: 'locked',
+    })
     assert.deepEqual(audit(), [])
   })
 
   test('a refused license key reports why and leaves open-source mode on', async t => {
     const { browser } = await workspace(t)
     const owner = browser()
-    const refused = await owner.call('activateLicenseAction', { key: mint({}, stranger.privateKey) })
+    const refused = await owner.call('activateLicenseAction', {
+      key: mint({}, stranger.privateKey),
+    })
     assert.match(refused.text, /signature does not match/)
     assert.equal((await owner.call('updatePersona')).json, 'ran')
   })
@@ -358,7 +475,10 @@ describe('team workspace through the local server', () => {
     const signedIn = await owner.signIn(1, 'acme-owner')
     assert.equal(signedIn.json.status, 'authorized')
     assert.equal(signedIn.setCookie.length, 1)
-    assert.match(signedIn.setCookie[0]!, /^kovo_user=[0-9a-f]{64}; Path=\/; HttpOnly; SameSite=Strict; Max-Age=\d+$/)
+    assert.match(
+      signedIn.setCookie[0]!,
+      /^kovo_user=[0-9a-f]{64}; Path=\/; HttpOnly; SameSite=Strict; Max-Age=\d+$/,
+    )
     const access = (await owner.call('getWorkspaceAccessAction')).json
     assert.equal(access.actor.member.role, 'admin')
     assert.equal(access.actor.member.githubLogin, 'acme-owner')
@@ -398,7 +518,9 @@ describe('team workspace through the local server', () => {
     assert.ok(audit().includes('outsider team.sign_in denied'))
 
     // A revoked invite does not work; an open one does, once.
-    const invited = (await admin.call('inviteMemberAction', { githubLogin: 'outsider', role: 'viewer' })).json
+    const invited = (
+      await admin.call('inviteMemberAction', { githubLogin: 'outsider', role: 'viewer' })
+    ).json
     await admin.call('revokeInviteAction', { inviteId: invited.invites[0].id })
     assert.equal((await poll((await start()).json.flowId)).json.status, 'denied')
     await admin.call('inviteMemberAction', { githubLogin: 'outsider', role: 'viewer' })
@@ -417,26 +539,44 @@ describe('team workspace through the local server', () => {
     const { store, browser } = await team(t)
     assert.equal((await browser().signIn(77, 'acme-owner')).json.status, 'denied')
     assert.equal((await browser().signIn(1, 'acme-renamed')).json.status, 'authorized')
-    assert.ok(store.teamAuth.listMembers().some(m => m.githubLogin === 'acme-renamed' && m.role === 'admin'))
+    assert.ok(
+      store.teamAuth
+        .listMembers()
+        .some(m => m.githubLogin === 'acme-renamed' && m.role === 'admin'),
+    )
   })
 
   test('roles are enforced for server functions and server routes, and denials are audited', async t => {
     const { admin, member, viewer, audit, origin } = await team(t)
-    const statuses = async (name: string) =>
-      [(await admin.call(name)).status, (await member.call(name)).status, (await viewer.call(name)).status]
+    const statuses = async (name: string) => [
+      (await admin.call(name)).status,
+      (await member.call(name)).status,
+      (await viewer.call(name)).status,
+    ]
     assert.deepEqual(await statuses('triageFindingAction'), [200, 200, 403])
     assert.deepEqual(await statuses('updatePersona'), [200, 403, 403])
     assert.deepEqual(await statuses('updateProjectAssetScope'), [200, 403, 403])
     assert.deepEqual(await statuses('listTeamAction'), [200, 200, 200])
-    const reads = await Promise.all([admin, member, viewer].map(b => b.call('readAuditLogAction', { beforeSeq: null })))
-    assert.deepEqual(reads.map(r => r.status), [200, 403, 403])
-    assert.equal((await member.call('inviteMemberAction', { githubLogin: 'acme-new', role: 'admin' })).status, 403)
+    const reads = await Promise.all(
+      [admin, member, viewer].map(b => b.call('readAuditLogAction', { beforeSeq: null })),
+    )
+    assert.deepEqual(
+      reads.map(r => r.status),
+      [200, 403, 403],
+    )
+    assert.equal(
+      (await member.call('inviteMemberAction', { githubLogin: 'acme-new', role: 'admin' })).status,
+      403,
+    )
     assert.equal((await member.call('activateLicenseAction', { key: mint() })).status, 403)
     assert.equal((await member.call('startGithubDeviceFlowAction')).status, 403)
     assert.match((await viewer.call('updatePersona')).text, /read-only/)
     // Routes the server handles itself, before the app.
     assert.equal((await member.send('POST', '/_kovo/auth/pairing-link')).status, 403)
-    assert.equal((await member.send('POST', '/api/ops/kill-switch', { action: 'trip' })).status, 403)
+    assert.equal(
+      (await member.send('POST', '/api/ops/kill-switch', { action: 'trip' })).status,
+      403,
+    )
     const link = await admin.send('POST', '/_kovo/auth/pairing-link')
     assert.ok(link.json.url.startsWith(origin))
 
@@ -449,32 +589,58 @@ describe('team workspace through the local server', () => {
   test('a member runs Verify Fix and in-scope scans but cannot widen or save the scope', async t => {
     const { store, admin, member, viewer, audit } = await team(t)
     const project = store.createProject({
-      requestId: randomUUID(), name: 'app-a', seeds: ['https://app-a.example.com'], environment: 'public',
+      requestId: randomUUID(),
+      name: 'app-a',
+      seeds: ['https://app-a.example.com'],
+      environment: 'public',
       includeSubdomains: false,
     })
-    const run = store.createRun(newRun.parse({ requestId: randomUUID(), projectId: project.id, goal: 'QA', capabilityTier: 1 }))
+    const run = store.createRun(
+      newRun.parse({
+        requestId: randomUUID(),
+        projectId: project.id,
+        goal: 'QA',
+        capabilityTier: 1,
+      }),
+    )
     const command = (browser: typeof member, fields: Record<string, unknown>) =>
       browser.call('commandRun', { requestId: randomUUID(), runId: run.id, ...fields })
 
     assert.equal((await command(viewer, { action: 'rename_run', label: 'x' })).status, 403)
     assert.equal((await command(member, { action: 'rename_run', label: 'Nightly' })).status, 200)
     const candidate = { origin: 'https://other.example.com', source: 'manual', thirdParty: false }
-    assert.match((await command(member, { action: 'candidate', candidate })).text, /Only an admin can add a host/)
+    assert.match(
+      (await command(member, { action: 'candidate', candidate })).text,
+      /Only an admin can add a host/,
+    )
 
     store.command({ requestId: randomUUID(), runId: run.id, action: 'discover', consent: true })
     store.command({
-      requestId: randomUUID(), runId: run.id, action: 'candidate',
+      requestId: randomUUID(),
+      runId: run.id,
+      action: 'candidate',
       candidate: { origin: 'https://other.example.com', source: 'manual', thirdParty: false },
     })
     // Discovery itself is not under test: put the run where its scope review starts.
-    store.client.prepare("UPDATE runs SET phase = 'review', status = 'waiting' WHERE id = ?").run(run.id)
-    const assetId = (origin: string) => store.run(run.id).candidates.find(c => c.origin === origin)!.id
+    store.client
+      .prepare("UPDATE runs SET phase = 'review', status = 'waiting' WHERE id = ?")
+      .run(run.id)
+    const assetId = (origin: string) =>
+      store.run(run.id).candidates.find(c => c.origin === origin)!.id
     const seed = assetId('https://app-a.example.com')
-    const scope = (extra: Record<string, unknown>) => command(member, {
-      action: 'scope', consent: true, expectedScopeRevision: store.run(run.id).scopeRevision, assetIds: [seed], ...extra,
-    })
+    const scope = (extra: Record<string, unknown>) =>
+      command(member, {
+        action: 'scope',
+        consent: true,
+        expectedScopeRevision: store.run(run.id).scopeRevision,
+        assetIds: [seed],
+        ...extra,
+      })
     assert.match((await scope({ saveProject: true })).text, /Only an admin can save this scope/)
-    assert.match((await scope({ assetIds: [seed, assetId('https://other.example.com')] })).text, /other\.example\.com/)
+    assert.match(
+      (await scope({ assetIds: [seed, assetId('https://other.example.com')] })).text,
+      /other\.example\.com/,
+    )
     assert.deepEqual(store.run(run.id).approved, [])
     assert.equal((await scope({})).status, 200)
     assert.deepEqual(store.run(run.id).approved, [seed])
@@ -490,12 +656,19 @@ describe('team workspace through the local server', () => {
 
   test('the last admin cannot be demoted or removed', async t => {
     const { store, admin } = await team(t)
-    const id = (login: string) => store.teamAuth.listMembers().find(m => m.githubLogin === login)!.userId
+    const id = (login: string) =>
+      store.teamAuth.listMembers().find(m => m.githubLogin === login)!.userId
     const owner = id('acme-owner')
-    assert.match((await admin.call('changeMemberRoleAction', { userId: owner, role: 'viewer' })).text, /only admin/)
+    assert.match(
+      (await admin.call('changeMemberRoleAction', { userId: owner, role: 'viewer' })).text,
+      /only admin/,
+    )
     assert.match((await admin.call('removeMemberAction', { userId: owner })).text, /only admin/)
     await admin.call('changeMemberRoleAction', { userId: id('acme-dev'), role: 'admin' })
-    assert.equal((await admin.call('changeMemberRoleAction', { userId: owner, role: 'viewer' })).status, 200)
+    assert.equal(
+      (await admin.call('changeMemberRoleAction', { userId: owner, role: 'viewer' })).status,
+      200,
+    )
     // The new role applies to the very next request.
     assert.equal((await admin.call('updatePersona')).status, 403)
   })
@@ -508,7 +681,10 @@ describe('team workspace through the local server', () => {
     assert.equal((await admin.signIn(1, 'acme-owner')).json.status, 'authorized')
     assert.equal((await admin.call('getWorkspaceAccessAction')).json.license.kind, 'expired')
     assert.deepEqual(store.teamAuth.listMembers(), members)
-    assert.match((await admin.call('inviteMemberAction', { githubLogin: 'acme-new', role: 'viewer' })).text, /License expired/)
+    assert.match(
+      (await admin.call('inviteMemberAction', { githubLogin: 'acme-new', role: 'viewer' })).text,
+      /License expired/,
+    )
     assert.equal((await admin.call('updatePersona')).status, 200)
     assert.equal((await viewer.signIn(3, 'acme-audit')).json.status, 'authorized')
     assert.equal((await viewer.call('updatePersona')).status, 403)
@@ -516,7 +692,10 @@ describe('team workspace through the local server', () => {
 
     const renewed = mint({ exp: NOW + 90 * DAY })
     assert.equal((await admin.call('activateLicenseAction', { key: renewed })).json.kind, 'active')
-    assert.equal((await admin.call('inviteMemberAction', { githubLogin: 'acme-new', role: 'viewer' })).status, 200)
+    assert.equal(
+      (await admin.call('inviteMemberAction', { githubLogin: 'acme-new', role: 'viewer' })).status,
+      200,
+    )
   })
 
   test('sign-out ends the session on the server', async t => {
@@ -531,9 +710,12 @@ describe('team workspace through the local server', () => {
   test('the audit log pages newest first, names GitHub accounts and detects tampering', async t => {
     const { store, admin, audit } = await team(t)
     for (const entry of [
-      'local owner license.activated allowed', 'acme-owner team.sign_in allowed', 'acme-owner team.invite_created allowed',
+      'local owner license.activated allowed',
+      'acme-owner team.sign_in allowed',
+      'acme-owner team.invite_created allowed',
       'acme-dev team.sign_in allowed',
-    ]) assert.ok(audit().includes(entry), entry)
+    ])
+      assert.ok(audit().includes(entry), entry)
 
     for (let i = 0; i < 100; i += 1) await admin.call('updatePersona')
     const first = (await admin.call('readAuditLogAction', { beforeSeq: null })).json
@@ -542,11 +724,19 @@ describe('team workspace through the local server', () => {
     const older = (await admin.call('readAuditLogAction', { beforeSeq: first.olderThanSeq })).json
     assert.equal(older.olderThanSeq, null)
     const seqs = [...first.entries, ...older.entries].map((e: { seq: number }) => e.seq)
-    assert.deepEqual(seqs, [...seqs].sort((a, b) => b - a))
+    assert.deepEqual(
+      seqs,
+      [...seqs].sort((a, b) => b - a),
+    )
     assert.equal(seqs.length, first.chain.count)
 
     store.client.exec('DROP TRIGGER tenant_audit_log_no_update')
-    store.client.prepare("UPDATE tenant_audit_log SET actor = 'someone-else' WHERE seq = ?").run(seqs.at(-1)!)
-    assert.equal((await admin.call('readAuditLogAction', { beforeSeq: null })).json.chain.valid, false)
+    store.client
+      .prepare("UPDATE tenant_audit_log SET actor = 'someone-else' WHERE seq = ?")
+      .run(seqs.at(-1)!)
+    assert.equal(
+      (await admin.call('readAuditLogAction', { beforeSeq: null })).json.chain.valid,
+      false,
+    )
   })
 })

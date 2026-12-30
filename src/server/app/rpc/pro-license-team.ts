@@ -22,8 +22,8 @@ const TENANT = 'default'
 const AUDIT_PAGE_ROWS = 100
 const SESSION_COOKIE = 'kovo_user'
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000
-/** GitHub logins: letters, digits and hyphens, plus the underscore of enterprise-managed accounts. */
-const GITHUB_LOGIN_RE = /^[A-Za-z0-9](?:[A-Za-z0-9_-]{0,38})$/
+/** A GitHub login is one plain URL path segment (`github.com/<login>`), so it never holds a space, slash or `@`. */
+const isGithubLogin = (text: string): boolean => text !== '' && encodeURIComponent(text) === text
 
 export interface TeamAuthOptions {
   /** Replaces the pinned license signing keys (tests). */
@@ -74,7 +74,10 @@ function audit(store: Store, actor: RequestActor, entry: AuditEntry): void {
 }
 
 function cookieValue(header: string | undefined, name: string): string | null {
-  const pair = header?.split(';').map(part => part.trim()).find(part => part.startsWith(`${name}=`))
+  const pair = header
+    ?.split(';')
+    .map(part => part.trim())
+    .find(part => part.startsWith(`${name}=`))
   return pair?.slice(name.length + 1) || null
 }
 
@@ -83,7 +86,12 @@ function sessionCookie(value: string, maxAgeSec: number, origin: string): string
   return `${SESSION_COOKIE}=${value}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${maxAgeSec}${secure}`
 }
 
-function identify(store: Store, license: LicenseState, token: string | null, now: number): RequestActor {
+function identify(
+  store: Store,
+  license: LicenseState,
+  token: string | null,
+  now: number,
+): RequestActor {
   if (!licenseRequiresTeam(license)) return { kind: 'local_owner' }
   const member = token ? store.teamAuth.sessionMember(token, now) : null
   if (member) return { kind: 'member', member }
@@ -116,11 +124,15 @@ export function openTeamRequest(input: TeamRequestInput): TeamRequest {
       if (token) store.teamAuth.deleteSession(token)
       cookies.push(sessionCookie('', 0, origin))
     },
-    bind: base => createActionContext({
-      execution: base.execution,
-      store: () => (actor.kind === 'member' && operation.name === 'commandRun' ? commandStore(store, actor) : store),
-      vcs: signedOut ? { ...base.vcs, ...signIn } : base.vcs,
-    }),
+    bind: base =>
+      createActionContext({
+        execution: base.execution,
+        store: () =>
+          actor.kind === 'member' && operation.name === 'commandRun'
+            ? commandStore(store, actor)
+            : store,
+        vcs: signedOut ? { ...base.vcs, ...signIn } : base.vcs,
+      }),
   }
   return { actor, denial, scope, cookies, signIn }
 }
@@ -140,7 +152,12 @@ function auditRequest(
   }
   // A signed-out browser's page loads are not access attempts worth a permanent entry; its mutations are.
   if (actor.kind === 'member' || method !== 'GET') {
-    audit(store, actor, { ...entry, action: 'rbac.denied', resourceId: operation.name, outcome: 'denied' })
+    audit(store, actor, {
+      ...entry,
+      action: 'rbac.denied',
+      resourceId: operation.name,
+      outcome: 'denied',
+    })
   }
 }
 
@@ -149,7 +166,10 @@ function runScopeFacts(store: Store, runId: string): RunScopeFacts {
   const project = store.project(run.projectId)
   const originOf = (assetId: string) => run.candidates.find(asset => asset.id === assetId)?.origin
   const approved = run.approved.map(originOf).filter(origin => origin !== undefined)
-  return { projectOrigins: new Set([...project.seeds, ...project.defaultScope, ...approved]), originOf }
+  return {
+    projectOrigins: new Set([...project.seeds, ...project.defaultScope, ...approved]),
+    originOf,
+  }
 }
 
 /** The store as `commandRun` sees it: each run command is checked and audited under its own name before it applies. */
@@ -158,7 +178,12 @@ function commandStore(store: Store, actor: RequestActor): Store {
     const denial = runCommandDenial(actor, input, () => runScopeFacts(store, input.runId))
     const entry = { runId: input.runId, resourceKind: 'run', resourceId: input.runId }
     if (denial) {
-      audit(store, actor, { ...entry, action: 'rbac.denied', outcome: 'denied', detail: { command: input.action } })
+      audit(store, actor, {
+        ...entry,
+        action: 'rbac.denied',
+        outcome: 'denied',
+        detail: { command: input.action },
+      })
       throw new Error(denial)
     }
     const result = store.command(input, ...rest)
@@ -184,7 +209,9 @@ function commandStore(store: Store, actor: RequestActor): Store {
 function accessTokenIn(body: string): string | null {
   try {
     const parsed = JSON.parse(body) as { access_token?: unknown } | null
-    return typeof parsed?.access_token === 'string' && parsed.access_token ? parsed.access_token : null
+    return typeof parsed?.access_token === 'string' && parsed.access_token
+      ? parsed.access_token
+      : null
   } catch {
     return null // not JSON: the connector reports the upstream error itself
   }
@@ -202,7 +229,11 @@ async function fetchGithubIdentity(token: string, apiBaseUrl: string): Promise<G
   })
   if (!res.ok) throw new Error(`GitHub could not confirm your account (HTTP ${res.status}).`)
   const user = (await res.json()) as { id?: unknown; login?: unknown } | null
-  if (!Number.isSafeInteger(user?.id) || typeof user?.login !== 'string' || !GITHUB_LOGIN_RE.test(user.login)) {
+  if (
+    !Number.isSafeInteger(user?.id) ||
+    typeof user?.login !== 'string' ||
+    !isGithubLogin(user.login)
+  ) {
     throw new Error('GitHub returned an account without a valid id and login.')
   }
   return { githubUserId: user.id as number, githubLogin: user.login }
@@ -222,11 +253,12 @@ function teamSignIn(
   const apiBaseUrl = options.githubApiBaseUrl ?? DEFAULT_GITHUB_API_BASE_URL
 
   // A visitor's own client id is ignored: the connector would save it as the workspace's.
-  const startDeviceFlow: VcsProvider['startDeviceFlow'] = () => GITHUB_VCS_PROVIDER.startDeviceFlow({
-    dataDir: store.directory,
-    apiBaseUrl,
-    ...(options.githubBaseUrl ? { githubBaseUrl: options.githubBaseUrl } : {}),
-  })
+  const startDeviceFlow: VcsProvider['startDeviceFlow'] = () =>
+    GITHUB_VCS_PROVIDER.startDeviceFlow({
+      dataDir: store.directory,
+      apiBaseUrl,
+      ...(options.githubBaseUrl ? { githubBaseUrl: options.githubBaseUrl } : {}),
+    })
 
   const pollDeviceFlow = async (flowId: string): Promise<PollGithubDeviceFlowResult> => {
     let accessToken: string | null = null
@@ -235,7 +267,10 @@ function teamSignIn(
       const body = await res.text()
       accessToken = res.ok ? accessTokenIn(body) : null
       if (accessToken) return Response.json({ error: 'access_denied' }) // ends the connector's flow
-      return new Response(body || null, { status: res.status, headers: { 'content-type': 'application/json' } })
+      return new Response(body || null, {
+        status: res.status,
+        headers: { 'content-type': 'application/json' },
+      })
     }
     const polled = await GITHUB_VCS_PROVIDER.pollDeviceFlow(flowId, {
       dataDir: store.directory,
@@ -247,7 +282,8 @@ function teamSignIn(
     try {
       identity = await fetchGithubIdentity(accessToken, apiBaseUrl)
     } catch (error) {
-      const reason = error instanceof Error ? error.message : 'GitHub could not confirm your account.'
+      const reason =
+        error instanceof Error ? error.message : 'GitHub could not confirm your account.'
       return { status: 'denied', error: `${reason} Start sign-in again.` }
     }
     return completeSignIn(store, identity, now(), startSession)
@@ -263,20 +299,38 @@ function completeSignIn(
 ): PollGithubDeviceFlowResult {
   const { githubLogin, githubUserId } = identity
   const entry = {
-    tenantId: TENANT, actor: githubLogin, action: 'team.sign_in', resourceKind: 'user', resourceId: String(githubUserId),
+    tenantId: TENANT,
+    actor: githubLogin,
+    action: 'team.sign_in',
+    resourceKind: 'user',
+    resourceId: String(githubUserId),
   }
-  const token = store.transaction(() => {
-    const result = store.teamAuth.signIn(identity, now)
-    if (result.kind === 'not_invited') {
-      store.appendTenantAuditLog({ ...entry, outcome: 'denied', detail: { reason: 'not_invited' } })
-      return null
-    }
-    const { via, member } = result
-    store.appendTenantAuditLog({ ...entry, outcome: 'allowed', detail: { via, role: member.role } })
-    return store.teamAuth.createSession(member.userId, now, now + SESSION_TTL_MS)
-  }, { behavior: 'immediate' })
+  const token = store.transaction(
+    () => {
+      const result = store.teamAuth.signIn(identity, now)
+      if (result.kind === 'not_invited') {
+        store.appendTenantAuditLog({
+          ...entry,
+          outcome: 'denied',
+          detail: { reason: 'not_invited' },
+        })
+        return null
+      }
+      const { via, member } = result
+      store.appendTenantAuditLog({
+        ...entry,
+        outcome: 'allowed',
+        detail: { via, role: member.role },
+      })
+      return store.teamAuth.createSession(member.userId, now, now + SESSION_TTL_MS)
+    },
+    { behavior: 'immediate' },
+  )
   if (!token) {
-    return { status: 'denied', error: `Not invited to this workspace. Ask an admin to invite @${githubLogin}.` }
+    return {
+      status: 'denied',
+      error: `Not invited to this workspace. Ask an admin to invite @${githubLogin}.`,
+    }
   }
   startSession(token)
   return {
@@ -291,10 +345,18 @@ function completeSignIn(
 
 // --- Settings handlers ---
 
-function requestInfo(store: Store): { actor: RequestActor; options: LicenseOptions; license: LicenseState } {
+function requestInfo(store: Store): {
+  actor: RequestActor
+  options: LicenseOptions
+  license: LicenseState
+} {
   const scope = currentRequestScope()
   const options = scope?.license ?? {}
-  return { actor: scope?.actor ?? { kind: 'local_owner' }, options, license: readLicense(store, options) }
+  return {
+    actor: scope?.actor ?? { kind: 'local_owner' },
+    options,
+    license: readLicense(store, options),
+  }
 }
 
 /** Invites and role changes need a license that is active now. Removing access never does. */
@@ -318,13 +380,20 @@ function activateLicenseKey({ store }: ActionContext, data: { key: string }) {
   const result = activateLicense(db, data.key, options)
   if (result.kind === 'invalid') {
     audit(db, actor, {
-      action: 'license.rejected', resourceKind: 'license', outcome: 'denied', detail: { reason: result.code },
+      action: 'license.rejected',
+      resourceKind: 'license',
+      outcome: 'denied',
+      detail: { reason: result.code },
     })
     throw new Error(result.message)
   }
   const { id, org, plan, exp } = result.claims
   audit(db, actor, {
-    action: 'license.activated', resourceKind: 'license', resourceId: id, outcome: 'allowed', detail: { org, plan, exp },
+    action: 'license.activated',
+    resourceKind: 'license',
+    resourceId: id,
+    outcome: 'allowed',
+    detail: { org, plan, exp },
   })
   return { kind: result.kind }
 }
@@ -335,20 +404,32 @@ function listTeam({ store }: ActionContext) {
 }
 
 /** Apply a team change and its audit entry together, so neither exists without the other. */
-function changeTeam(db: Store, change: (actor: RequestActor, license: LicenseState) => AuditEntry): void {
+function changeTeam(
+  db: Store,
+  change: (actor: RequestActor, license: LicenseState) => AuditEntry,
+): void {
   const { actor, license } = requestInfo(db)
   db.transaction(() => audit(db, actor, change(actor, license)), { behavior: 'immediate' })
 }
 
 function inviteMember(ctx: ActionContext, data: { githubLogin: string; role: WorkspaceRole }) {
   const db = ctx.store()
-  const githubLogin = data.githubLogin.replace(/^@/, '')
-  if (!GITHUB_LOGIN_RE.test(githubLogin)) throw new Error('Enter a GitHub username, for example octocat.')
+  const githubLogin = data.githubLogin.startsWith('@') ? data.githubLogin.slice(1) : data.githubLogin
+  if (!isGithubLogin(githubLogin))
+    throw new Error('Enter a GitHub username, for example octocat.')
   changeTeam(db, (actor, license) => {
     requireTeamWrites(license)
-    const invite = db.teamAuth.createInvite({ githubLogin, role: data.role, invitedBy: actorName(actor), now: Date.now() })
+    const invite = db.teamAuth.createInvite({
+      githubLogin,
+      role: data.role,
+      invitedBy: actorName(actor),
+      now: Date.now(),
+    })
     return {
-      action: 'team.invite_created', resourceKind: 'invite', resourceId: invite.githubLogin, outcome: 'allowed',
+      action: 'team.invite_created',
+      resourceKind: 'invite',
+      resourceId: invite.githubLogin,
+      outcome: 'allowed',
       detail: { role: invite.role },
     }
   })
@@ -359,7 +440,12 @@ function revokeInvite(ctx: ActionContext, data: { inviteId: string }) {
   const db = ctx.store()
   changeTeam(db, () => {
     const invite = db.teamAuth.revokeInvite(data.inviteId, Date.now())
-    return { action: 'team.invite_revoked', resourceKind: 'invite', resourceId: invite.githubLogin, outcome: 'allowed' }
+    return {
+      action: 'team.invite_revoked',
+      resourceKind: 'invite',
+      resourceId: invite.githubLogin,
+      outcome: 'allowed',
+    }
   })
   return listTeam(ctx)
 }
@@ -370,7 +456,10 @@ function changeMemberRole(ctx: ActionContext, data: { userId: string; role: Work
     requireTeamWrites(license)
     const before = db.teamAuth.changeRole(data.userId, data.role)
     return {
-      action: 'team.role_changed', resourceKind: 'member', resourceId: before.githubLogin, outcome: 'allowed',
+      action: 'team.role_changed',
+      resourceKind: 'member',
+      resourceId: before.githubLogin,
+      outcome: 'allowed',
       detail: { from: before.role, to: data.role },
     }
   })
@@ -381,7 +470,12 @@ function removeMember(ctx: ActionContext, data: { userId: string }) {
   const db = ctx.store()
   changeTeam(db, () => {
     const before = db.teamAuth.removeMember(data.userId)
-    return { action: 'team.member_removed', resourceKind: 'member', resourceId: before.githubLogin, outcome: 'allowed' }
+    return {
+      action: 'team.member_removed',
+      resourceKind: 'member',
+      resourceId: before.githubLogin,
+      outcome: 'allowed',
+    }
   })
   return listTeam(ctx)
 }
@@ -391,7 +485,10 @@ function signOut({ store }: ActionContext) {
   const { actor } = requestInfo(db)
   if (actor.kind === 'member') {
     audit(db, actor, {
-      action: 'team.sign_out', resourceKind: 'user', resourceId: actor.member.userId, outcome: 'allowed',
+      action: 'team.sign_out',
+      resourceKind: 'user',
+      resourceId: actor.member.userId,
+      outcome: 'allowed',
     })
   }
   currentRequestScope()?.endSession()

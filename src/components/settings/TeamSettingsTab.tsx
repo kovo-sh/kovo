@@ -21,20 +21,39 @@ import { DANGER_OUTLINE_BTN } from './settings-ui-shared.tsx'
 type Team = Awaited<ReturnType<typeof listTeamAction>>
 type Role = Team['members'][number]['role']
 
-const ROLE_LABELS: Readonly<Record<Role, string>> = { admin: 'Admin', member: 'Member', viewer: 'Viewer' }
+const ROLE_LABELS: Readonly<Record<Role, string>> = {
+  admin: 'Admin',
+  member: 'Member',
+  viewer: 'Viewer',
+}
 const ROLES = Object.keys(ROLE_LABELS) as Role[]
-const ERROR_ROW = 'border-t border-line bg-danger-soft px-4 py-[9px] text-[12px] text-danger [overflow-wrap:anywhere]'
+const ERROR_ROW =
+  'border-t border-line bg-danger-soft px-4 py-[9px] text-[12px] text-danger [overflow-wrap:anywhere]'
 const ROW = 'flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-line px-4 py-2.5'
 
-function RoleSelect({ value, onChange, label, disabled }: {
+function RoleSelect({
+  value,
+  onChange,
+  label,
+  disabled,
+}: {
   value: Role
   onChange: (role: Role) => void
   label: string
   disabled: boolean
 }) {
   return (
-    <NativeSelect aria-label={label} value={value} disabled={disabled} onChange={event => onChange(event.target.value as Role)}>
-      {ROLES.map(role => <option key={role} value={role}>{ROLE_LABELS[role]}</option>)}
+    <NativeSelect
+      aria-label={label}
+      value={value}
+      disabled={disabled}
+      onChange={event => onChange(event.target.value as Role)}
+    >
+      {ROLES.map(role => (
+        <option key={role} value={role}>
+          {ROLE_LABELS[role]}
+        </option>
+      ))}
     </NativeSelect>
   )
 }
@@ -49,12 +68,18 @@ function ClaimWorkspace() {
         <div className="flex min-w-0 flex-1 flex-col gap-[3px]">
           <span className="text-[13px] font-medium text-fg">Sign in to become the admin</span>
           <p className="m-0 text-[12.5px] leading-[18px] text-fg-muted">
-            The first person to sign in becomes the admin and can invite others. Kovo reads your GitHub username and does not
-            keep access to your GitHub account. Until then, changes are paused.
+            The first person to sign in becomes the admin and can invite others. Kovo reads your
+            GitHub username and does not keep access to your GitHub account. Until then, changes are
+            paused.
           </p>
         </div>
         {!device.flow && (
-          <Button type="button" variant="default" disabled={device.starting} onClick={() => void device.start()}>
+          <Button
+            type="button"
+            variant="default"
+            disabled={device.starting}
+            onClick={() => void device.start()}
+          >
             {device.starting ? 'Starting…' : 'Sign in with GitHub'}
           </Button>
         )}
@@ -67,12 +92,19 @@ function ClaimWorkspace() {
           onCancel={() => void device.cancel()}
         />
       )}
-      {device.error && <div role="alert" className={ERROR_ROW}>{device.error}</div>}
+      {device.error && (
+        <div role="alert" className={ERROR_ROW}>
+          {device.error}
+        </div>
+      )}
     </Card>
   )
 }
 
-function InviteForm({ pending, onInvite }: {
+function InviteForm({
+  pending,
+  onInvite,
+}: {
   pending: boolean
   onInvite: (githubLogin: string, role: Role, onDone: () => void) => void
 }) {
@@ -87,16 +119,34 @@ function InviteForm({ pending, onInvite }: {
       }}
     >
       <div className="grid min-w-[180px] flex-1 gap-1.5">
-        <label htmlFor="invite-login" className="text-[12px] font-medium text-fg-muted">Invite by GitHub username</label>
-        <Input id="invite-login" className="w-full" placeholder="octocat" autoComplete="off" value={login} disabled={pending} onChange={event => setLogin(event.target.value)} />
+        <label htmlFor="invite-login" className="text-[12px] font-medium text-fg-muted">
+          Invite by GitHub username
+        </label>
+        <Input
+          id="invite-login"
+          className="w-full"
+          placeholder="octocat"
+          autoComplete="off"
+          value={login}
+          disabled={pending}
+          onChange={event => setLogin(event.target.value)}
+        />
       </div>
       <RoleSelect label="Role for the invite" value={role} onChange={setRole} disabled={pending} />
-      <Button type="submit" variant="default" disabled={pending || !login.trim()}>Invite</Button>
+      <Button type="submit" variant="default" disabled={pending || !login.trim()}>
+        Invite
+      </Button>
     </form>
   )
 }
 
-function MemberRoster({ me, active }: { me: { userId: string; githubLogin: string; role: Role }; active: boolean }) {
+function MemberRoster({
+  me,
+  active,
+}: {
+  me: { userId: string; githubLogin: string; role: Role }
+  active: boolean
+}) {
   const [team, setTeam] = useState<Team | null>(null)
   const [loadError, setLoadError] = useState('')
   const action = useAction()
@@ -105,47 +155,72 @@ function MemberRoster({ me, active }: { me: { userId: string; githubLogin: strin
   useEffect(() => {
     let cancelled = false
     listTeamAction().then(
-      next => { if (!cancelled) setTeam(next) },
-      () => { if (!cancelled) setLoadError('Kovo could not load the team. Reload the page to try again.') },
+      next => {
+        if (!cancelled) setTeam(next)
+      },
+      () => {
+        if (!cancelled) setLoadError('Kovo could not load the team. Reload the page to try again.')
+      },
     )
-    return () => { cancelled = true }
+    return () => {
+      cancelled = true
+    }
   }, [])
 
-  const apply = (change: () => Promise<Team>, onDone?: () => void) => void action.submit(change, next => {
-    setTeam(next)
-    onDone?.()
-  })
+  const apply = (change: () => Promise<Team>, onDone?: () => void) =>
+    void action.submit(change, next => {
+      setTeam(next)
+      onDone?.()
+    })
   const error = action.error || loadError
 
   return (
     <Card className="overflow-hidden border-line">
       <div className="flex flex-wrap items-center justify-between gap-2.5 px-4 py-3">
         <span className="text-[12.5px] text-fg-muted">
-          Signed in as <strong className="font-medium text-fg">@{me.githubLogin}</strong> · {ROLE_LABELS[me.role]}
+          Signed in as <strong className="font-medium text-fg">@{me.githubLogin}</strong> ·{' '}
+          {ROLE_LABELS[me.role]}
         </span>
-        <Button type="button" variant="outline" disabled={action.pending} onClick={() => void signOutAction().then(() => window.location.reload())}>
+        <Button
+          type="button"
+          variant="outline"
+          disabled={action.pending}
+          onClick={() => void signOutAction().then(() => window.location.reload())}
+        >
           Sign out
         </Button>
       </div>
       {admin && active && (
         <InviteForm
           pending={action.pending}
-          onInvite={(githubLogin, role, onDone) => apply(() => inviteMemberAction({ data: { githubLogin, role } }), onDone)}
+          onInvite={(githubLogin, role, onDone) =>
+            apply(() => inviteMemberAction({ data: { githubLogin, role } }), onDone)
+          }
         />
       )}
-      {!team && !loadError && <p className="m-0 border-t border-line px-4 py-3 text-[12.5px] text-fg-subtle">Loading team…</p>}
+      {!team && !loadError && (
+        <p className="m-0 border-t border-line px-4 py-3 text-[12.5px] text-fg-subtle">
+          Loading team…
+        </p>
+      )}
       <ul className="m-0 list-none p-0" aria-label="Members" data-testid="team-members">
         {team?.members.map(member => (
           <li key={member.userId} className={ROW}>
-            <span className="min-w-0 flex-1 truncate text-[12.5px] font-medium text-fg">@{member.githubLogin}</span>
+            <span className="min-w-0 flex-1 truncate text-[12.5px] font-medium text-fg">
+              @{member.githubLogin}
+            </span>
             {admin && active ? (
               <RoleSelect
                 label={`Role of @${member.githubLogin}`}
                 value={member.role}
                 disabled={action.pending}
-                onChange={role => apply(() => changeMemberRoleAction({ data: { userId: member.userId, role } }))}
+                onChange={role =>
+                  apply(() => changeMemberRoleAction({ data: { userId: member.userId, role } }))
+                }
               />
-            ) : <Badge variant="neutral">{ROLE_LABELS[member.role]}</Badge>}
+            ) : (
+              <Badge variant="neutral">{ROLE_LABELS[member.role]}</Badge>
+            )}
             {admin && member.userId !== me.userId && (
               <Button
                 type="button"
@@ -180,11 +255,16 @@ function MemberRoster({ me, active }: { me: { userId: string; githubLogin: strin
           </li>
         ))}
       </ul>
-      {error && <div role="alert" className={ERROR_ROW}>{error}</div>}
+      {error && (
+        <div role="alert" className={ERROR_ROW}>
+          {error}
+        </div>
+      )}
       {admin && (
         <p className="m-0 border-t border-line px-4 py-3 text-[12px] leading-[17px] text-fg-subtle">
-          Each new browser also needs a pairing link to reach this Kovo server. Create one with Pair device in the
-          sidebar and send it with the invite. They sign in with GitHub after opening it.
+          Each new browser also needs a pairing link to reach this Kovo server. Create one with Pair
+          device in the sidebar and send it with the invite. They sign in with GitHub after opening
+          it.
         </p>
       )}
     </Card>
@@ -195,19 +275,36 @@ function MemberRoster({ me, active }: { me: { userId: string; githubLogin: strin
 export function TeamSettingsTab({ access }: { access: WorkspaceAccess }) {
   const { actor, license } = access
   return (
-    <section className="flex flex-col gap-3.5" aria-labelledby="team-heading" data-testid="team-settings">
+    <section
+      className="flex flex-col gap-3.5"
+      aria-labelledby="team-heading"
+      data-testid="team-settings"
+    >
       <div>
-        <h2 id="team-heading" className="m-0 text-[16px] font-semibold leading-[22px] tracking-[-0.015em] text-fg">Team</h2>
+        <h2
+          id="team-heading"
+          className="m-0 text-[16px] font-semibold leading-[22px] tracking-[-0.015em] text-fg"
+        >
+          Team
+        </h2>
         <p className="m-0 mt-1 text-[12.5px] leading-[18px] text-fg-muted">
-          Viewers can read everything. Members can also run scans, triage findings and use Verify Fix. Admins can change everything.
+          Viewers can read everything. Members can also run scans, triage findings and use Verify
+          Fix. Admins can change everything.
         </p>
       </div>
-      {actor.kind === 'member' ? <MemberRoster me={actor.member} active={license.kind === 'active'} />
-        : actor.kind === 'local_owner' ? (
-          <Card className="border-line px-4 py-3.5 text-[12.5px] text-fg-muted" data-testid="team-locked">
-            Team sign-in needs a Kovo Pro license. Add a key in the License tab. Without one, Kovo works as before, with no sign-in.
-          </Card>
-        ) : <ClaimWorkspace />}
+      {actor.kind === 'member' ? (
+        <MemberRoster me={actor.member} active={license.kind === 'active'} />
+      ) : actor.kind === 'local_owner' ? (
+        <Card
+          className="border-line px-4 py-3.5 text-[12.5px] text-fg-muted"
+          data-testid="team-locked"
+        >
+          Team sign-in needs a Kovo Pro license. Add a key in the License tab. Without one, Kovo
+          works as before, with no sign-in.
+        </Card>
+      ) : (
+        <ClaimWorkspace />
+      )}
     </section>
   )
 }

@@ -7,6 +7,7 @@
  */
 import { createPublicKey, verify } from 'node:crypto'
 import { z } from 'zod'
+import { readLicenseKeyConfig } from './core/config/index.ts'
 import { readStoreSetting, writeStoreSetting } from './storage/repos/telemetry-settings.ts'
 import type { StoreSettingsClient } from './storage/repos/telemetry-settings.ts'
 
@@ -53,16 +54,21 @@ export interface LicenseOptions {
   readonly nowSec?: number
 }
 
-const INVALID_MESSAGES: Readonly<Record<LicenseErrorCode, string>> = {
-  malformed: 'This is not a valid Kovo license key. Paste the whole key, starting with kovo_lic_v1.',
-  unknown_kid: 'This license key was signed with a key this version of Kovo does not know. Update Kovo and try again.',
-  bad_signature: 'This license key’s signature does not match. Paste the key exactly as you received it.',
+function invalidMessage(code: LicenseErrorCode): string {
+  switch (code) {
+    case 'malformed':
+      return 'This is not a valid Kovo license key. Paste the whole key, starting with kovo_lic_v1.'
+    case 'unknown_kid':
+      return 'This version of Kovo does not know the key this license was signed with. Update Kovo and try again.'
+    case 'bad_signature':
+      return 'This license key’s signature does not match. Paste the key exactly as you received it.'
+  }
 }
 
 const invalid = (code: LicenseErrorCode): LicenseVerification => ({
   kind: 'invalid',
   code,
-  message: INVALID_MESSAGES[code],
+  message: invalidMessage(code),
 })
 
 /** Canonical unpadded base64url only: a second spelling of the same bytes is refused. */
@@ -94,8 +100,10 @@ export function verifyLicenseKey(token: string, options: LicenseOptions = {}): L
   const spki = Object.hasOwn(publicKeys, claims.kid) ? publicKeys[claims.kid] : undefined
   if (!spki) return invalid('unknown_kid')
   const key = createPublicKey({ key: Buffer.from(spki, 'base64'), format: 'der', type: 'spki' })
-  if (key.asymmetricKeyType !== 'ed25519') throw new Error(`License signing key ${claims.kid} is not Ed25519.`)
-  if (!verify(null, Buffer.from(`${PREFIX}.${body}`, 'utf8'), key, signatureBytes)) return invalid('bad_signature')
+  if (key.asymmetricKeyType !== 'ed25519')
+    throw new Error(`License signing key ${claims.kid} is not Ed25519.`)
+  if (!verify(null, Buffer.from(`${PREFIX}.${body}`, 'utf8'), key, signatureBytes))
+    return invalid('bad_signature')
 
   const nowSec = options.nowSec ?? Math.floor(Date.now() / 1000)
   if (nowSec >= claims.exp) return { kind: 'expired', claims }
@@ -107,7 +115,7 @@ export function verifyLicenseKey(token: string, options: LicenseOptions = {}): L
  * expires last wins, so renewing through either place takes effect.
  */
 export function readLicense(db: StoreSettingsClient, options: LicenseOptions = {}): LicenseState {
-  const tokens = [readStoreSetting(db, LICENSE_SETTING), process.env.KOVO_LICENSE_KEY?.trim()]
+  const tokens = [readStoreSetting(db, LICENSE_SETTING), readLicenseKeyConfig()]
   const found = tokens.filter(token => !!token).map(token => verifyLicenseKey(token ?? '', options))
   const genuine = found.filter(license => license.kind !== 'invalid')
   return genuine.sort((a, b) => b.claims.exp - a.claims.exp)[0] ?? found[0] ?? { kind: 'oss' }
@@ -122,7 +130,9 @@ export function activateLicense(
   const next = verifyLicenseKey(token, options)
   if (next.kind === 'invalid') return next
   if (next.kind === 'expired' && readLicense(db, options).kind === 'active') {
-    throw new Error('That license key has already expired. Your current key is still active and was kept.')
+    throw new Error(
+      'That license key has already expired. Your current key is still active and was kept.',
+    )
   }
   writeStoreSetting(db, LICENSE_SETTING, token.trim())
   return next

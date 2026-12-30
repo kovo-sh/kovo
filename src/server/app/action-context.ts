@@ -82,7 +82,9 @@ export function actionContext(): ActionContext {
   const scope = currentRequestScope()
   if (scope) return scope.bind(base)
   if (licenseRequiresTeam(readLicense(base.store()))) {
-    throw new Error('This workspace requires team sign-in, which only the Kovo server (npm start) provides.')
+    throw new Error(
+      'This workspace requires team sign-in, which only the Kovo server (npm start) provides.',
+    )
   }
   return base
 }

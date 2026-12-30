@@ -7,15 +7,17 @@ import { proLicenseTeamRpc } from './server/app/rpc/pro-license-team.ts'
 
 const role = z.enum(['admin', 'member', 'viewer'])
 
-export const getWorkspaceAccessAction = createServerFn({ method: 'GET' })
-  .handler(() => proLicenseTeamRpc.getWorkspaceAccess(actionContext()))
+export const getWorkspaceAccessAction = createServerFn({ method: 'GET' }).handler(() =>
+  proLicenseTeamRpc.getWorkspaceAccess(actionContext()),
+)
 
 export const activateLicenseAction = createServerFn({ method: 'POST' })
   .validator(z.object({ key: z.string().trim().min(1, 'Paste a license key.') }))
   .handler(({ data }) => proLicenseTeamRpc.activateLicenseKey(actionContext(), data))
 
-export const listTeamAction = createServerFn({ method: 'GET' })
-  .handler(() => proLicenseTeamRpc.listTeam(actionContext()))
+export const listTeamAction = createServerFn({ method: 'GET' }).handler(() =>
+  proLicenseTeamRpc.listTeam(actionContext()),
+)
 
 export const inviteMemberAction = createServerFn({ method: 'POST' })
   .validator(z.object({ githubLogin: z.string().trim(), role }))
@@ -33,8 +35,9 @@ export const removeMemberAction = createServerFn({ method: 'POST' })
   .validator(z.object({ userId: id }))
   .handler(({ data }) => proLicenseTeamRpc.removeMember(actionContext(), data))
 
-export const signOutAction = createServerFn({ method: 'POST' })
-  .handler(() => proLicenseTeamRpc.signOut(actionContext()))
+export const signOutAction = createServerFn({ method: 'POST' }).handler(() =>
+  proLicenseTeamRpc.signOut(actionContext()),
+)
 
 export const readAuditLogAction = createServerFn({ method: 'GET' })
   .validator(z.object({ beforeSeq: z.number().int().positive().nullable() }))

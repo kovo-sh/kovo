@@ -1,7 +1,15 @@
 /** Team members, invites and sign-in sessions (Kovo Pro), exposed on the `Store` facade as `store.teamAuth`. */
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
-import { decodeOptionalRow, decodeRow, decodeRows, sqlNullable, sqlNumber, sqlOneOf, sqlText } from './decode-row.ts'
+import {
+  decodeOptionalRow,
+  decodeRow,
+  decodeRows,
+  sqlNullable,
+  sqlNumber,
+  sqlOneOf,
+  sqlText,
+} from './decode-row.ts'
 import type { RowCodec } from './decode-row.ts'
 
 export const WORKSPACE_ROLES = ['admin', 'member', 'viewer'] as const
@@ -29,7 +37,11 @@ export interface TeamInvite {
 }
 
 export type TeamSignIn =
-  | { readonly kind: 'signed_in'; readonly via: 'first_admin' | 'invite' | 'membership'; readonly member: TeamMember }
+  | {
+      readonly kind: 'signed_in'
+      readonly via: 'first_admin' | 'invite' | 'membership'
+      readonly member: TeamMember
+    }
   | { readonly kind: 'not_invited' }
 
 export interface AuditPageEntry {
@@ -75,7 +87,8 @@ const MEMBER_SELECT = `SELECT u.id AS userId, u.github_login AS githubLogin, m.r
 const INVITE_SELECT = `SELECT id, github_login AS githubLogin, role, invited_by AS invitedBy, created_at AS createdAt
   FROM workspace_invites WHERE accepted_at IS NULL AND revoked_at IS NULL`
 
-const hashToken = (token: string): string => createHash('sha256').update(token, 'utf8').digest('hex')
+const hashToken = (token: string): string =>
+  createHash('sha256').update(token, 'utf8').digest('hex')
 
 export class TeamAuthRepository {
   private readonly source: TeamAuthSource
@@ -102,15 +115,24 @@ export class TeamAuthRepository {
   }
 
   listMembers(): TeamMember[] {
-    return decodeRows(memberCodec, this.client.prepare(`${MEMBER_SELECT} ORDER BY m.created_at, u.id`).all())
+    return decodeRows(
+      memberCodec,
+      this.client.prepare(`${MEMBER_SELECT} ORDER BY m.created_at, u.id`).all(),
+    )
   }
 
   listOpenInvites(): TeamInvite[] {
-    return decodeRows(inviteCodec, this.client.prepare(`${INVITE_SELECT} ORDER BY created_at, id`).all())
+    return decodeRows(
+      inviteCodec,
+      this.client.prepare(`${INVITE_SELECT} ORDER BY created_at, id`).all(),
+    )
   }
 
   private member(userId: string): TeamMember {
-    const row = decodeOptionalRow(memberCodec, this.client.prepare(`${MEMBER_SELECT} WHERE u.id = ?`).get(userId))
+    const row = decodeOptionalRow(
+      memberCodec,
+      this.client.prepare(`${MEMBER_SELECT} WHERE u.id = ?`).get(userId),
+    )
     if (!row) throw new Error('That person is not a member of this workspace.')
     return row
   }
@@ -122,11 +144,16 @@ export class TeamAuthRepository {
         .prepare('SELECT id FROM users WHERE github_user_id = ?')
         .get(identity.githubUserId) as { id: string } | undefined
       const membership = known
-        ? decodeOptionalRow(memberCodec, this.client.prepare(`${MEMBER_SELECT} WHERE u.id = ?`).get(known.id))
+        ? decodeOptionalRow(
+            memberCodec,
+            this.client.prepare(`${MEMBER_SELECT} WHERE u.id = ?`).get(known.id),
+          )
         : undefined
       const invite = decodeOptionalRow(
         inviteCodec,
-        this.client.prepare(`${INVITE_SELECT} AND github_login = ? COLLATE NOCASE`).get(identity.githubLogin),
+        this.client
+          .prepare(`${INVITE_SELECT} AND github_login = ? COLLATE NOCASE`)
+          .get(identity.githubLogin),
       )
       const first = !this.hasMembers()
       const grantedRole = first ? 'admin' : invite?.role
@@ -139,13 +166,21 @@ export class TeamAuthRepository {
            ON CONFLICT(github_user_id) DO UPDATE SET github_login = excluded.github_login`,
         )
         .run(userId, identity.githubUserId, identity.githubLogin, now)
-      if (membership || !grantedRole) return { kind: 'signed_in', via: 'membership', member: this.member(userId) }
+      if (membership || !grantedRole)
+        return { kind: 'signed_in', via: 'membership', member: this.member(userId) }
 
       this.client
         .prepare('INSERT INTO workspace_memberships (user_id, role, created_at) VALUES (?, ?, ?)')
         .run(userId, grantedRole, now)
-      if (invite) this.client.prepare('UPDATE workspace_invites SET accepted_at = ? WHERE id = ?').run(now, invite.id)
-      return { kind: 'signed_in', via: first ? 'first_admin' : 'invite', member: this.member(userId) }
+      if (invite)
+        this.client
+          .prepare('UPDATE workspace_invites SET accepted_at = ? WHERE id = ?')
+          .run(now, invite.id)
+      return {
+        kind: 'signed_in',
+        via: first ? 'first_admin' : 'invite',
+        member: this.member(userId),
+      }
     })
   }
 
@@ -155,7 +190,9 @@ export class TeamAuthRepository {
     this.write(() => {
       this.client.prepare('DELETE FROM user_sessions WHERE expires_at <= ?').run(now)
       this.client
-        .prepare('INSERT INTO user_sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)')
+        .prepare(
+          'INSERT INTO user_sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)',
+        )
         .run(hashToken(token), userId, expiresAt, now)
     })
     return token
@@ -164,7 +201,9 @@ export class TeamAuthRepository {
   /** The current member behind a session token, with the role as it is now. */
   sessionMember(token: string, now: number): TeamMember | null {
     const row = this.client
-      .prepare(`${MEMBER_SELECT} JOIN user_sessions s ON s.user_id = u.id WHERE s.token_hash = ? AND s.expires_at > ?`)
+      .prepare(
+        `${MEMBER_SELECT} JOIN user_sessions s ON s.user_id = u.id WHERE s.token_hash = ? AND s.expires_at > ?`,
+      )
       .get(hashToken(token), now)
     return decodeOptionalRow(memberCodec, row) ?? null
   }
@@ -173,25 +212,37 @@ export class TeamAuthRepository {
     this.client.prepare('DELETE FROM user_sessions WHERE token_hash = ?').run(hashToken(token))
   }
 
-  createInvite(input: { githubLogin: string; role: WorkspaceRole; invitedBy: string; now: number }): TeamInvite {
+  createInvite(input: {
+    githubLogin: string
+    role: WorkspaceRole
+    invitedBy: string
+    now: number
+  }): TeamInvite {
     return this.write(() => {
       const same = (login: string) => login.toLowerCase() === input.githubLogin.toLowerCase()
       if (this.listMembers().some(m => same(m.githubLogin))) {
         throw new Error(`@${input.githubLogin} is already a member of this workspace.`)
       }
       if (this.listOpenInvites().some(i => same(i.githubLogin))) {
-        throw new Error(`@${input.githubLogin} already has an open invite. Revoke it to invite them with another role.`)
+        throw new Error(
+          `@${input.githubLogin} already has an open invite. Revoke it to invite them with another role.`,
+        )
       }
       const id = randomUUID()
       this.client
-        .prepare('INSERT INTO workspace_invites (id, github_login, role, invited_by, created_at) VALUES (?, ?, ?, ?, ?)')
+        .prepare(
+          'INSERT INTO workspace_invites (id, github_login, role, invited_by, created_at) VALUES (?, ?, ?, ?, ?)',
+        )
         .run(id, input.githubLogin, input.role, input.invitedBy, input.now)
       return this.openInvite(id)
     })
   }
 
   private openInvite(id: string): TeamInvite {
-    const row = decodeOptionalRow(inviteCodec, this.client.prepare(`${INVITE_SELECT} AND id = ?`).get(id))
+    const row = decodeOptionalRow(
+      inviteCodec,
+      this.client.prepare(`${INVITE_SELECT} AND id = ?`).get(id),
+    )
     if (!row) throw new Error('That invite is no longer open.')
     return row
   }
@@ -206,7 +257,8 @@ export class TeamAuthRepository {
 
   private assertAnotherAdmin(target: TeamMember): void {
     if (target.role !== 'admin') return
-    if (this.count("SELECT count(*) AS n FROM workspace_memberships WHERE role = 'admin'") > 1) return
+    if (this.count("SELECT count(*) AS n FROM workspace_memberships WHERE role = 'admin'") > 1)
+      return
     throw new Error(`@${target.githubLogin} is the only admin. Make someone else an admin first.`)
   }
 
@@ -215,7 +267,9 @@ export class TeamAuthRepository {
     return this.write(() => {
       const before = this.member(userId)
       if (next !== 'admin') this.assertAnotherAdmin(before)
-      this.client.prepare('UPDATE workspace_memberships SET role = ? WHERE user_id = ?').run(next, userId)
+      this.client
+        .prepare('UPDATE workspace_memberships SET role = ? WHERE user_id = ?')
+        .run(next, userId)
       return before
     })
   }

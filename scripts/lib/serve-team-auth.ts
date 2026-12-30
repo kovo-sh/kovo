@@ -54,8 +54,13 @@ export async function admitTeamRequest(input: AdmitInput): Promise<Admission> {
   const status = request.actor.kind === 'anonymous' ? 401 : 403
   // TanStack Start turns a plain-text error response into the message the page shows.
   if (path.pathname.startsWith('/_serverFn/')) reject(res, status, request.denial)
-  else if (status === 401 && method === 'GET' && !shouldReturnJsonAuthError(path.pathname)) sendSignInPage(res)
-  else sendJson(res, status, { error: request.denial, code: status === 401 ? 'SIGN_IN_REQUIRED' : 'ROLE_FORBIDDEN' })
+  else if (status === 401 && method === 'GET' && !shouldReturnJsonAuthError(path.pathname))
+    sendSignInPage(res)
+  else
+    sendJson(res, status, {
+      error: request.denial,
+      code: status === 401 ? 'SIGN_IN_REQUIRED' : 'ROLE_FORBIDDEN',
+    })
   return { kind: 'handled' }
 }
 
@@ -140,14 +145,12 @@ $('start').onclick = async () => {
 
 function sendSignInPage(res: ServerResponse): void {
   const nonce = randomBytes(16).toString('base64')
-  res
-    .writeHead(401, {
-      'content-type': 'text/html; charset=utf-8',
-      'content-security-policy':
-        `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; img-src 'self'; ` +
-        "connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
-    })
-    .end(`<!doctype html><html lang="en"><head><meta charset="utf-8">
+  res.writeHead(401, {
+    'content-type': 'text/html; charset=utf-8',
+    'content-security-policy':
+      `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; img-src 'self'; ` +
+      "connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+  }).end(`<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>Sign in to Kovo</title>
 <link rel="icon" type="image/svg+xml" href="/favicon.svg"><style nonce="${nonce}">${SIGN_IN_STYLE}</style></head>
 <body><main><h1>Sign in to Kovo</h1>
