@@ -81,6 +81,9 @@ export interface ControlLegitimacyExchange {
   readonly body?: string | null
   readonly json?: unknown
   readonly timestampMs?: number
+  /** Host clock window (ms), when the host timed the exchange. */
+  readonly startedAt?: number
+  readonly endedAt?: number
   readonly wireCredentialProvenance?: Readonly<WireCredentialProvenance> | null
 }
 

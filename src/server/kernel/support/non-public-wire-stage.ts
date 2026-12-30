@@ -12,6 +12,7 @@ import { isHttp2xx, isHttpAuthDenied } from '../fact-graph/predicates.ts'
 import type { ImpactStep, ActorIdentity } from '../ir/oracle-invariants-types.ts'
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import { asJson, repeatsJsonKey } from './json-leaves.ts'
+import { hostSpanOf, strictlyBeforeByHostOrder } from './host-order.ts'
 import { isSyntheticProbeSentinelHeader } from './request-credentials.ts'
 import { canonicalizeReflectionText } from '../fact-graph/text-codecs.ts'
 import { collectJsonLeavesBounded } from './bounded-json-walk.ts'
@@ -273,6 +274,8 @@ export interface ProbeValueCarrier {
   readonly requestJson?: unknown
   readonly requestBody?: string | null
   readonly responseHeaders?: NonNullable<HeaderBag> | null
+  readonly startedAt?: number
+  readonly endedAt?: number
 }
 
 /** Sent request values: non-transport header `name=value`, query pair, top-level JSON body field (or whole body). */
@@ -503,16 +506,21 @@ function strippedRequest(c: ProbeValueCarrier): string | null {
 }
 
 /**
- * The denials of `candidates` recorded after `witness` in the host-ordered `window`. A denial seen only before it may be
- * from a time the route was still closed; one the window does not hold has no place in it and counts for nothing.
+ * The denials of `candidates` sent after `witness` was answered: ledger position in `window`, and the host clock spans
+ * must agree (`strictlyBeforeByHostOrder`). A denial seen only before the witness may be from a time the route was still closed;
+ * one that overlaps it, or that the window does not hold, counts for nothing.
  */
 export function denialsAfterWitness<T extends ProbeValueCarrier>(
   window: readonly T[],
   witness: T,
   candidates: readonly T[],
 ): readonly T[] {
-  const at = window.indexOf(witness)
-  return at < 0 ? [] : candidates.filter(c => window.indexOf(c) > at)
+  const rank = new Map(window.map((e, i) => [e, { i, span: hostSpanOf(e.startedAt, e.endedAt) }]))
+  const at = rank.get(witness)
+  return candidates.filter(c => {
+    const later = rank.get(c)
+    return !!at && !!later && strictlyBeforeByHostOrder(at, later, (x, y) => x.i < y.i)
+  })
 }
 
 /**

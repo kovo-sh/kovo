@@ -17,6 +17,7 @@ import {
 } from '../src/server/composite-receipt.ts'
 import { DEFAULT_ORACLE_SPEC_REGISTRY } from '../src/server/oracle-spec.ts'
 import {
+  denialsAfterWitness,
   isUnissuableCredentialValue,
   probeDifferentialValues,
   witnessUsesProbeBypassHeader,
@@ -262,6 +263,23 @@ test('witness 0 FP: only a denied bare request that is otherwise the same reques
     true,
     'only a trace id differs',
   )
+})
+
+test('witness 0 FP: the bare denial counts only when it was sent after the witness was answered', () => {
+  const at = (startedAt?: number, endedAt?: number) => ({
+    ...request({}),
+    ...(startedAt === undefined ? {} : { startedAt }),
+    ...(endedAt === undefined ? {} : { endedAt }),
+  })
+  const later = (w: ReturnType<typeof at>, d: ReturnType<typeof at>, window = [w, d]) =>
+    denialsAfterWitness(window, w, [d]).length === 1
+  assert.equal(later(at(), at()), true, 'untimed, later in the ledger')
+  assert.equal(later(at(1, 2), at(3, 4)), true, 'later on the clock too')
+  assert.equal(later(at(1, 3), at(2, 4)), false, 'overlapping')
+  assert.equal(later(at(1, 2), at()), false, 'only one is timed')
+  const [w, d] = [at(), at()]
+  assert.equal(later(w, d, [d, w]), false, 'earlier')
+  assert.equal(later(w, d, [w]), false, 'not in the window')
 })
 
 test('unsigned JWT: an empty signature is unissuable whichever copy of a repeated header key is read', () => {
