@@ -501,6 +501,11 @@ async function resumedWalk(
   })
   assert.deepEqual(first, { kind: 'kept' })
   between(witnesses)
+  const remembered = witnesses
+    .candidatesFor('run\0m')
+    .filter(w => witnesses.walkOutcomeOf('run\0m', livenessKey('run\0m', w.template)))
+    .map(w => w.template.template)
+    .sort()
   const asked: string[] = []
   const probe: CustodyHost['probe'] = async t => (asked.push(t.template), verdictOf(t.template))
   const again = await corroborateDeath(stores, x, suspected, 'every_page', { ...host, probe })
@@ -509,18 +514,20 @@ async function resumedWalk(
     .candidatesFor('run\0m')
     .filter(w => witnesses.walkOutcomeOf('run\0m', livenessKey('run\0m', w.template)))
   assert.deepEqual(left, [], 'a finished walk leaves no progress behind')
-  return { dead, asked: asked.sort(), events }
+  return { dead, remembered, asked, events }
 }
 
-test('a walk cut short resumes with the pages still open, and restarts once the persona showed life', async () => {
-  const all = ['/p0', '/p1', '/p2', '/p3', '/p4']
+test('a walk cut short resumes with the pages still open, then asks the others again, and restarts once the persona showed life', async () => {
+  // The three pages still open first, then the two the first walk asked: they may have healed since.
+  const resumed = ['/p2', '/p1', '/p0', '/p4', '/p3']
   const ended = await resumedWalk(() => 'dead')
-  assert.deepEqual([ended.dead, ended.asked], [true, ['/p0', '/p1', '/p2']])
-  // The dead answers of the first walk still count when every page left answers as signed out, and the reverse.
+  assert.deepEqual([ended.dead, ended.asked], [true, resumed])
+  assert.deepEqual(ended.remembered, ['/p3', '/p4'])
+  // A page of the first walk that is dead again counts when every page left answers as signed out, and the reverse.
   const deadFirst = await resumedWalk(p => (p === '/p4' ? 'dead' : 'as_signed_out'))
-  assert.deepEqual([deadFirst.dead, deadFirst.asked], [true, ['/p0', '/p1', '/p2']])
+  assert.deepEqual([deadFirst.dead, deadFirst.asked], [true, resumed])
   const undecided = await resumedWalk(() => 'as_signed_out')
-  assert.deepEqual([undecided.dead, undecided.asked], [false, ['/p0', '/p1', '/p2']])
+  assert.deepEqual([undecided.dead, undecided.asked], [false, resumed])
   assert.deepEqual(undecided.events, [
     'broker.persona_auth.death_corroboration_aborted',
     'broker.persona_auth.death_uncorroborated',
@@ -533,15 +540,18 @@ test('a walk cut short resumes with the pages still open, and restarts once the 
     (w: PersonaWitnessStore) => void w.recordOk(p4),
     (w: PersonaWitnessStore) => w.markOk(livenessKey('run\0m', p4)),
     (w: PersonaWitnessStore) => w.clearWalk('run\0m'),
-  ])
-    assert.deepEqual((await resumedWalk(() => 'dead', showLife)).asked, all)
+  ]) {
+    const restarted = await resumedWalk(() => 'dead', showLife)
+    assert.deepEqual(restarted.remembered, [])
+    assert.deepEqual(restarted.asked.sort(), ['/p0', '/p1', '/p2', '/p3', '/p4'])
+  }
   // Another persona's life says nothing about this one.
   const peer = { ...p4, personaKey: 'run\0mm' }
   const other = await resumedWalk(
     () => 'dead',
     w => void w.recordOk(peer),
   )
-  assert.deepEqual(other.asked, ['/p0', '/p1', '/p2'])
+  assert.deepEqual([other.remembered, other.asked], [['/p3', '/p4'], resumed])
   const disposed = await resumedWalk(
     () => 'dead',
     w => w.disposeRun('run'),
@@ -559,7 +569,7 @@ test('the custody forgets an unfinished walk on a heal, a 2xx of any method and 
     custody.observe({ ...p0, status: 200 }, reply, host)
     custody.witnesses.recordWalkOutcome('run\0m', key, 'dead')
     await then(custody, host)
-    return custody.witnesses.walkOutcomeOf('run\0m', key)
+    return custody.witnesses.walkOutcomeOf('run\0m', key)?.verdict
   }
   const post = { ...deadGet('/save'), method: 'POST', mutating: true }
   assert.equal(await known(() => {}), 'dead')

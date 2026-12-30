@@ -4,7 +4,8 @@
  * the match alone must not end it. Twin: a session that did end is still found dead when one page answers that way.
  *
  * And a long walk must end: a caller that gives up mid-walk leaves the death undecided, so the next refusals have to
- * finish the walk instead of starting it again.
+ * finish the walk instead of starting it again. A page asked before the caller gave up may have healed since, so it must
+ * refuse once more: 150 pages take five refusals, and no walk ever restarts from nothing.
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
@@ -77,7 +78,7 @@ test('twin: the session ended, one page answers 503 to everyone and the others r
   assert.equal(lab.count('broker.persona_dead'), 1)
 })
 
-test('the session ended after 150 pages: three refusals, each cut short at the request rate, find it dead', async t => {
+test('the session ended after 150 pages: five refusals, each cut short at the request rate, find it dead', async t => {
   let ended = false
   const lab = memberLab(t, (_req, signedIn) => (signedIn && !ended ? 200 : 401))
   for (let i = 0; i < 150; i++) {
@@ -85,7 +86,7 @@ test('the session ended after 150 pages: three refusals, each cut short at the r
     assert.equal((await lab.send('member', 'GET', `/p${i}`)).status, 200)
   }
   ended = true
-  for (let i = 0; i < 3 && lab.count('broker.persona_dead') === 0; i++)
+  for (let i = 0; i < 5 && lab.count('broker.persona_dead') === 0; i++)
     assert.equal((await lab.send('member', 'GET', `/p${i}`)).status, 401)
   assert.equal(lab.count('broker.persona_dead'), 1)
 })

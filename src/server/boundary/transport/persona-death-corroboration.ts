@@ -104,8 +104,9 @@ function* doublingWaves<T>(ordered: readonly T[]): Generator<readonly T[]> {
  * only double the load, and a resumed walk asks it again.
  *
  * A caller that gives up mid-walk leaves the death undecided (`kept`, reported): its cut-off probes are no live
- * witness, and the pages not asked yet may still answer. The answers and the controls it did get are kept, so the next
- * refusal asks only the pages still open and a long walk ends however often it is cut short.
+ * witness, and the pages not asked yet may still answer. The answers and the controls it did get are kept: the next
+ * refusal asks the pages still open first, then every remembered page once more, as an outage may have healed since. Only
+ * that second answer counts without asking again, so a long walk still ends however often it is cut short.
  *
  * Order: pages last answered `2xx` before refused ones (an outage that healed since may have refused those), and in
  * each, other routes before other queries of the refused route (they may share its refusal, yet are the only witnesses
@@ -154,17 +155,23 @@ export async function corroborateDeath(
       noSay ??= { witness, verdict }
     }
   }
-  const open = eligible.filter(w => {
+  const open: typeof eligible = []
+  const askAgain: LivenessTemplate[] = []
+  for (const w of eligible) {
     const known = s.witnesses.walkOutcomeOf(pk, livenessKey(pk, w.template))
-    if (known !== undefined) count(w.template, known)
-    return known === undefined
-  })
+    if (known === undefined) open.push(w)
+    else if (known.asked === 'once') askAgain.push(w.template)
+    else count(w.template, known.verdict)
+  }
   const tier = (status: WitnessedGetStatus, sameRoute: boolean) =>
     open
       .filter(w => w.status === status && refusedRoute(w.template) === sameRoute)
       .map(w => w.template)
-  const tiers = [tier('ok', false), tier('ok', true), tier('refused', false), tier('refused', true)]
-  for (const candidates of tiers)
+  const openTiers = [
+    ...[tier('ok', false), tier('ok', true)],
+    ...[tier('refused', false), tier('refused', true)],
+  ]
+  for (const candidates of [...openTiers, askAgain])
     for (const wave of doublingWaves(s.gate.orderByVerdict(pk, routeFair(candidates)))) {
       // Every control of the wave settles first, so its persona probes go out in priority order.
       const controls = await Promise.all(wave.map(w => s.gate.controlKind(x, w, host)))
