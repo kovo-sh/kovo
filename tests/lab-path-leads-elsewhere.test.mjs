@@ -432,6 +432,8 @@ for (const [what, makeOlder] of Object.entries(OLDER)) {
     async t => {
       const pc = await finished(t)
       makeOlder(pc)
+      // Where the clock of the file system is coarse (tmpfs), the new folder would get the time of the record.
+      await delay(20)
       renameSync(pc.shop, `${pc.shop}-before`)
       writeLab(pc.shop)
       // Work in the folder: from then on its last change is later than its birth.
