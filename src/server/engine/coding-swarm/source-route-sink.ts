@@ -334,7 +334,8 @@ export class SourceRouteSink {
   followLead(leadSeq: number, anchor: SourceAnchorPacket): void {
     this.leadAnchors.set(leadSeq, anchor)
     this.dirs.add(dirOf(anchor.path))
-    if (this.state.kind === 'bound') this.state.run.routeLedger.recordLeadFile(anchor.path)
+    if (this.state.kind === 'bound')
+      this.state.run.routeLedger.recordLeadAnchor(anchor.path, anchor.line)
   }
 
   /** One shell command that exited 0 (`words`: its quote-removed words): the source files it names count as read. */

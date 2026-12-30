@@ -28,7 +28,7 @@
  */
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
-import { kernelMembership } from './check-plain-object-wire-keys.mts'
+import { kernelMembership } from './kernel-manifest-membership.ts'
 import { readRedLock } from './lib/main-red-lock-ownership.mts'
 import { resolveKovoStateDir, resolveKovoStatePath } from './lib/kovo-state-dir.mts'
 import './lib/script-beacon.mts' // [stale-watch]

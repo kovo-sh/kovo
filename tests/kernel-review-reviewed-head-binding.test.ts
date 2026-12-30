@@ -100,7 +100,13 @@ function setup(root: string) {
 type Repo = ReturnType<typeof setup>
 
 type Step = 'session' | 'gate' | 'train-parity'
-/** The real chain; reviewer sessions are shimmed, `on(step)` runs just before each real checker child. */
+/** The two ways a session approves: this verdict line, or its own commit with this message. */
+const PASS_LINE = `KERNEL_REVIEW_VERDICT ${JSON.stringify({ verdict: 'pass', bypassCaseId: CASE_ID, summary: 'ok' })}`
+const REVIEW_COMMIT = `review: note\n\nReviewed-by: claude-opus-5-6 ${CASE_ID}\nAuthor-model: claude-opus-5-6`
+/**
+ * The real chain; reviewer sessions are shimmed, `on(step)` runs just before each real checker child. A session gives a
+ * pass verdict unless `sessionStdout` says otherwise ('' = a silent one).
+ */
 function runChain(
   s: Repo,
   on: (step: Step) => void = () => {},
@@ -112,7 +118,6 @@ function runChain(
   const spawn = (cmd: string, args: string[], opts: SpawnSyncOptions) => {
     if (cmd === 'git') return spawnSync(cmd, args, { ...opts, env: s.env })
     const line = args.join(' ')
-    if (line.includes('kernel-format-equivalence.ts')) return { status: 1, stdout: '', stderr: '' }
     if (args.includes('train-parity')) {
       on('train-parity')
       return node([...args, '--script', CHECKER], REPO_ROOT)
@@ -123,7 +128,7 @@ function runChain(
     }
     if (args.some(a => a.endsWith('dispatch-worker.mjs'))) {
       on('session')
-      return { status: 0, stdout: lane.sessionStdout ?? '', stderr: '' }
+      return { status: 0, stdout: lane.sessionStdout ?? PASS_LINE, stderr: '' }
     }
     return { status: 0, stdout: '', stderr: '' }
   }
@@ -224,7 +229,13 @@ function reviewCase(name: string, run: (s: Repo) => void) {
       `a kernel commit landing at the ${step} step fails closed and the retry reviews it`,
       s => {
         const { late, on } = lateCommit(s, step)
-        const run = runChain(s, on)
+        // At the gate step the session approves by its own commit: a verdict line would run the gate once more before.
+        const byCommit = step === 'gate'
+        const review = (at: Step) => {
+          if (byCommit && at === 'session') s.commit(REVIEW_COMMIT)
+          on(at)
+        }
+        const run = runChain(s, review, byCommit ? { sessionStdout: '' } : {})
         assert.ok(late.sha, `the ${step} step ran`)
         assert.equal(run.r.ok, false, run.log)
         assert.match(String(run.r.reason), reason)
@@ -249,9 +260,83 @@ function reviewCase(name: string, run: (s: Repo) => void) {
     assert.match(String(hit.r.reason), /branch moved before train parity completed/)
   })
 
-  const PASS_LINE = `KERNEL_REVIEW_VERDICT ${JSON.stringify({ verdict: 'pass', bypassCaseId: CASE_ID, summary: 'ok' })}`
+  /** The chain fails for want of a judgment, and leaves no session, memo or pass behind; returns the ledger's length. */
+  const assertUnjudged = (s: Repo, run: ReturnType<typeof runChain>, why: RegExp) => {
+    assert.equal(run.r.ok, false, run.log)
+    assert.match(
+      String(run.r.reason),
+      /reviewer session ended without a judgment of [0-9a-f]{12}: /,
+    )
+    assert.match(String(run.r.reason), why)
+    assert.match(run.log, /KERNEL_REVIEW_START/)
+    assert.doesNotMatch(
+      run.log,
+      /KERNEL_REVIEW_PASS|_RECORDED|KERNEL_REVIEW_AUTO_REVISE|reject_path/,
+    )
+    return ledger(s).length
+  }
+  const PROSE = 'I read the whole diff. It looks sound and the earlier pin still rejects.'
+  for (const [name, sessionStdout] of [
+    ['silent', ''],
+    ['prose-only', PROSE],
+  ] as const) {
+    reviewCase(`a ${name} session passes nothing on an earlier review's trailer and pin`, s => {
+      const run = runChain(s, undefined, { sessionStdout })
+      assert.equal(assertUnjudged(s, run, /no pass verdict line \(absent\) and no commit/), 0)
+      const retry = runChain(s)
+      assert.equal(retry.r.ok, true, retry.log)
+      assert.deepEqual(ledger(s), [{ branch: BRANCH, from: s.reviewed, to: s.reviewed }])
+    })
+
+    reviewCase(`a ${name} delta session never carries a full pass over a later kernel edit`, s => {
+      assert.equal(runChain(s).r.ok, true)
+      s.write(K2, 'export const k2 = 1\n')
+      const edit = s.commit('feat: kernel edit after the full pass')
+      const run = runChain(s, undefined, { sessionStdout })
+      assert.match(run.log, /KERNEL_REVIEW_START .*pass=delta/)
+      assert.equal(assertUnjudged(s, run, /no pass verdict line \(absent\) and no commit/), 1)
+      const retry = runChain(s)
+      assert.equal(retry.r.ok, true, retry.log)
+      const last = ledger(s).at(-1)
+      assert.deepEqual([last?.pass, last?.to, last?.files], ['delta', edit, [K2]])
+    })
+  }
+
+  const note = 'review: note\n\nAuthor-model: claude-opus-5-6'
+  const unjudgedCommits: ReadonlyArray<readonly [string, readonly string[], RegExp]> = [
+    ['a commit without the review trailer', [note], /last commit has no "Reviewed-by: claude-opus/],
+    ['a commit after its review commit', [REVIEW_COMMIT, note], /last commit has no "Reviewed-by/],
+    [
+      'a review commit naming no pin',
+      [REVIEW_COMMIT.replace(CASE_ID, 'fp-no-such-case')],
+      /names a bad case: missing or unparseable corpus pin/,
+    ],
+  ]
+  for (const [name, messages, why] of unjudgedCommits)
+    reviewCase(`a session without a verdict line that leaves ${name} passes nothing`, s => {
+      const commits = (step: Step) => {
+        if (step === 'session') for (const m of messages) s.commit(m)
+      }
+      const run = runChain(s, commits, { sessionStdout: '' })
+      assert.equal(assertUnjudged(s, run, why), 0)
+    })
+
+  reviewCase('a pass verdict never covers a foreign kernel commit landed during its session', s => {
+    const { late, on } = lateCommit(s, 'session')
+    const { r, log } = runChain(s, on)
+    assert.ok(late.sha)
+    assert.equal(r.ok, false, log)
+    assert.match(String(r.reason), /branch moved during the review: .*Author-model trailer/)
+    assert.deepEqual(ledger(s), [])
+  })
+
   const guardCases = [
-    { lane: 'unbound chain, no verdict line', job: {}, sessionStdout: '', guard: 'green' },
+    {
+      lane: 'unbound chain, own review commit and no verdict line',
+      job: {},
+      sessionStdout: '',
+      guard: 'green',
+    },
     {
       lane: 'sync overlap chain, pass verdict',
       job: { autoMerge: true, kernelLane: true },
@@ -266,7 +351,7 @@ function reviewCase(name: string, run: (s: Repo) => void) {
       const marker = plantGuardSuite(s, { lands, guard })
       const own: string[] = []
       const review = (step: Step) => {
-        if (step === 'session') own.push(s.commit('review: note\n\nAuthor-model: claude-opus-5-6'))
+        if (step === 'session') own.push(s.commit(sessionStdout ? note : REVIEW_COMMIT))
       }
       const chain = runChain(s, review, { job, sessionStdout })
       assert.ok(existsSync(marker), 'the guard suite ran')

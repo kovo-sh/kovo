@@ -79,6 +79,46 @@ test('attemptRedRevert: a merge-batch spawn fault is an INFRA_RETRY, and the ret
   assert.deepEqual([q.entries[0]?.state, q.entries[0]?.status], ['failed', 'REVERTED_RED'])
 })
 
+test('a revert gate killed before its verdict row is retried like one that never started; a red gate is final', async t => {
+  const { deps, git, red, revertRef, lines, gateCalls, clock } = rig(t)
+  const killed: RedRevertDeps = {
+    ...deps,
+    runMergeBatch: async branch => {
+      gateCalls.push(branch)
+      return { verdict: 'unreported', status: 'INVALID_SUMMARY rc=137 no json' }
+    },
+  }
+  for (const [attempt, backoffMs] of [
+    [1, 60_000],
+    [2, 120_000],
+  ] as const) {
+    const rec = await attemptRedRevert(killed)
+    assert.ok(rec?.outcome === 'INFRA_RETRY', `${JSON.stringify(rec)}\n${lines.join('\n')}`)
+    assert.deepEqual([rec.reason, rec.culprit, rec.attempt], ['fault', red, attempt])
+    assert.match(rec.detail, /INVALID_SUMMARY rc=137 no json fault=no_verdict/)
+    assert.equal(Date.parse(rec.retryAt) - clock.nowMs, backoffMs, 'the backoff of every fault')
+    assert.equal(git('for-each-ref', revertRef), '', 'the retry builds the branch again')
+    assert.equal(await attemptRedRevert(killed), null, 'not before the backoff is over')
+    assert.equal(gateCalls.length, attempt)
+    clock.nowMs += backoffMs + 1000
+  }
+  const landed = await attemptRedRevert(deps)
+  assert.ok(landed?.outcome === 'REVERTED', lines.join('\n'))
+  assert.equal(git('show', `main:${TEST_FILE}`), 'ok')
+
+  const other = rig(t)
+  const redGate: RedRevertDeps = {
+    ...other.deps,
+    runMergeBatch: async () => ({
+      ...{ verdict: 'reported', status: 'GATE_FAILED', sha: '', note: '', fault: null },
+    }),
+  }
+  const final = await attemptRedRevert(redGate)
+  assert.ok(final?.outcome === 'FAIL_CLOSED' && final.reason === 'land_failed')
+  other.clock.nowMs += 86_400_000
+  assert.equal(await attemptRedRevert(redGate), null)
+})
+
 test('a queue that cannot be written when the revert lands: the ticket stays owed until it is re-opened', async t => {
   const { deps, red, stateDir, queueFile, lockFile, lines, gateCalls, gate } = rig(t)
   const queue = readFileSync(queueFile, 'utf8')

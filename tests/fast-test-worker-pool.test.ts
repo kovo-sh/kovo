@@ -42,7 +42,12 @@ import {
   warmVerdict,
 } from '../scripts/lib/fast-test-worker-pool.mts'
 import { reapLocalOrphans } from '../scripts/lib/pool-orphan-reaper.mts'
-import { buildHermeticTestEnv, parseTapOutput, tracerImports } from '../scripts/runtime-profile.ts'
+import {
+  buildHermeticNodeTestArgs,
+  buildHermeticTestEnv,
+  parseTapOutput,
+  tracerImports,
+} from '../scripts/runtime-profile.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
 
 const REPO_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
@@ -262,6 +267,107 @@ describe('fast-test warm executor', { concurrency: true }, () => {
       'fast_tests.worker_recycles': 0,
       'fast_tests.affinity_evictions': 3,
     })
+  })
+
+  test('a skipped describe block is one skipped case; todo, empty and parent blocks add none', async t => {
+    const dir = makeTempDir(t, 'kovo-ftp-blocks-')
+    const file = join(dir, 'blocks.test.mjs')
+    const never = `() => { test('never named', () => {}) }`
+    writeFileSync(
+      file,
+      `import { describe, test } from 'node:test'\ntest('ran', () => {})\n` +
+        `describe('by option', { skip: 'no docker' }, ${never})\ndescribe.skip('by method', ${never})\n` +
+        `describe('outer', () => {\n  test('inner', () => {})\n  describe('nested', { skip: true }, ${never})\n})\n` +
+        `describe('only nested', () => { describe('deep', { skip: true }, ${never}) })\n` +
+        `describe('later', { todo: 'tracked' }, () => { test('todo case', () => {}) })\n` +
+        `describe('empty todo', { todo: true }, () => {})\ndescribe('empty', () => {})\n` +
+        `describe('parent', () => { test('leaf', { skip: true }, () => {}) })\n`,
+    )
+    const { NODE_TEST_CONTEXT: _ctx, ...env } = process.env
+    const run = await spawnAsync(t, process.execPath, buildHermeticNodeTestArgs(file), {
+      cwd: dir,
+      env,
+      signal: t.signal,
+    })
+    assert.equal(run.status, 0, `${run.stdout}\n${run.stderr}`)
+    assert.deepEqual(
+      parseTapOutput(run.stdout).cases.map(c => [c.name, c.status, c.type]),
+      [
+        ['ran', 'pass', 'test'],
+        ['by option', 'skipped', 'suite'],
+        ['by method', 'skipped', 'suite'],
+        ['outer > inner', 'pass', 'test'],
+        ['outer > nested', 'skipped', 'suite'],
+        ['only nested > deep', 'skipped', 'suite'],
+        ['later > todo case', 'todo', 'test'],
+        ['parent > leaf', 'skipped', 'test'],
+      ],
+    )
+  })
+
+  test('runner e2e: a skipped block is in the file row, and never makes a quarantined case inside it stale', async t => {
+    const dir = makeTempDir(t, 'kovo-ftp-skip-')
+    const [root, testsDir] = [join(dir, 'root'), join(dir, 'tests')]
+    mkdirSync(root)
+    mkdirSync(testsDir)
+    for (const sub of ['scripts', 'node_modules']) {
+      symlinkSync(join(REPO_ROOT, sub), join(root, sub), 'dir')
+    }
+    const block = `describe('needs docker', { skip: true }, () => { test('boots', () => {}) })\n`
+    const head = `import { describe, test } from 'node:test'\n`
+    writeFileSync(join(testsDir, 'beside.test.ts'), `${head}test('ran', () => {})\n${block}`)
+    writeFileSync(join(testsDir, 'whole.test.ts'), `${head}${block}`)
+    writeFileSync(
+      join(testsDir, 'pinned.test.ts'),
+      `// ${HDR}: own process\n${head}test('ran', () => {})\n${block}`,
+    )
+    const q = join(dir, 'QUARANTINE.json')
+    const entry = {
+      file: 'tests/whole.test.ts',
+      testName: 'needs docker > boots',
+      ownerStream: 'fix-flaky-whole',
+      reason: 'flaky boot',
+      expires: '2099-01-01',
+    }
+    writeFileSync(q, JSON.stringify({ version: 2, maxQuarantinedCases: 1, entries: [entry] }))
+    const runner = join(root, 'scripts/run-fast-tests.sh')
+    const args = [
+      '--suites-only',
+      '--json',
+      '--jobs',
+      '2',
+      '--tests-dir',
+      testsDir,
+      '--quarantine',
+      q,
+    ]
+    const res = await spawnAsync(t, 'bash', [runner, ...args], {
+      cwd: root,
+      env: {
+        ...process.env,
+        KOVO_FAST_TEST_TIMINGS: '0',
+        KOVO_FAST_TEST_COMPILE_CACHE: '0',
+        KOVO_NO_FLAKE_RETRY: '1',
+        KOVO_CACHE_DIR: join(dir, 'kovo-cache'),
+      },
+      signal: t.signal,
+    })
+    assert.equal(res.status, 0, `${res.stdout}\n${res.stderr}`)
+    const p = JSON.parse(res.stdout) as {
+      staleEntries: unknown[]
+      quarantined: number
+      totalSkip: number
+      files: Array<{ file: string; mode: string; tests: number; pass: number; skipped: number }>
+    }
+    assert.deepEqual([p.staleEntries, p.quarantined, p.totalSkip], [[], 1, 3])
+    assert.deepEqual(
+      p.files.map(f => [f.file, f.mode, f.tests, f.pass, f.skipped]),
+      [
+        ['tests/beside.test.ts', 'warm', 2, 1, 1],
+        ['tests/pinned.test.ts', 'isolated', 2, 1, 1],
+        ['tests/whole.test.ts', 'warm', 1, 0, 1],
+      ],
+    )
   })
 
   test('unit queue: one unit per file, affected first, then longest expected first', () => {

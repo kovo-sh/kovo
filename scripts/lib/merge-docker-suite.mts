@@ -22,6 +22,10 @@
  * The node passes the suite's output on while it runs, so what it printed is here whatever ends it; all of it goes to
  * stderr for a run without a pass, above the line that sums it up, and the check that asked keeps it (`keepLaneLog`).
  *
+ * `--lane` says who asks. A landing holds the merge lock, so its pick is `critical`; a pre-queue check's is `low` and yields
+ * to a landing's that waits (pool-scheduler-priority.mts), whatever lane that check's own job has. Each routing line of the
+ * suite ends with `caller=<lane> suite=<file>`.
+ *
  * `--require-kvm` (the suite's header carries `@landing-requires-kvm`, read by the caller): it boots real guests, so it runs
  * with `KOVO_REQUIRE_KVM_TESTS=1`, and a node without a usable `/dev/kvm` is no verdict (its cases would skip and pass).
  *
@@ -49,7 +53,17 @@ import {
   runRowTool,
   toolFail,
 } from './merge-train-manifest-conflict.mts'
+import type { TicketPriority } from './merge-train-priority.mts'
 import type { RowTool } from './merge-train-regen-registry.mts'
+import { withPlacementLane } from './pool-scheduler-priority.mts'
+
+/** Who asks for the suite, and the fleet lane of its pool pick. */
+const LANE_PRIORITY = {
+  landing: 'critical',
+  'pre-queue': 'low',
+} as const satisfies Readonly<Record<string, TicketPriority>>
+const isLane = (v: string | undefined): v is keyof typeof LANE_PRIORITY =>
+  v !== undefined && Object.hasOwn(LANE_PRIORITY, v)
 
 const TREE_IMAGE = 'kovo-worker:tree'
 const SOURCE_HASH_LABEL = '{{ index .Config.Labels "kovo.worker.source_hash" }}'
@@ -256,6 +270,7 @@ function main(argv: readonly string[]): number {
   const { values } = parseArgs({
     args: [...argv],
     options: {
+      lane: { type: 'string' },
       root: { type: 'string' },
       images: { type: 'string' },
       'require-kvm': { type: 'boolean', default: false },
@@ -263,10 +278,11 @@ function main(argv: readonly string[]): number {
       test: { type: 'string' },
     },
   })
-  const { root, images, test } = values
-  if (!root || !images || !test)
+  const { lane, root, images, test } = values
+  if (!isLane(lane) || !root || !images || !test)
     throw new Error(
-      'usage: merge-docker-suite.mts --root <worktree> --images "<ref> ..." [--require-kvm] [--require-podman] --test <file>',
+      'usage: merge-docker-suite.mts --lane <landing|pre-queue> --root <worktree> --images "<ref> ..." ' +
+        '[--require-kvm] [--require-podman] --test <file>',
     )
   const refs = images.split(' ').filter(Boolean)
   const [kvm, podman] = [values['require-kvm'], values['require-podman']].map(on =>
@@ -284,8 +300,10 @@ function main(argv: readonly string[]): number {
   }
   const log = (line: string) => void process.stderr.write(`${line}\n`)
   const say = (line: string) => log(`merge-docker-suite: ${test} ${line}`)
+  const env = withPlacementLane(process.env, LANE_PRIORITY[lane])
+  const route = (line: string) => log(`${line} caller=${lane} suite=${test}`)
   const run = (avoid: string | null): RowToolOutcome => {
-    const out = runRowTool(tool, resolve(root), process.env, avoid)
+    const out = runRowTool(tool, resolve(root), env, avoid, route)
     if (out.kind === 'failed')
       process.stderr.write(
         `== merge-docker-suite: ${test} printed on ${out.node ?? 'this host'}\n${out.output}\n`,

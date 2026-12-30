@@ -54,7 +54,7 @@ export interface RowStatus {
 }
 
 /** A row's recorded time. `unknown`: something under it never finished, so it has no end and no duration. */
-export type RowTime = { readonly kind: 'none' } | RecordedTime | SplitTime
+export type RowTime = { readonly kind: 'none' } | RecordedTime | SplitTime | PiecedTime
 interface RecordedTime {
   readonly kind: 'recorded'
   readonly startedAt: number
@@ -67,11 +67,20 @@ interface RecordedTime {
 export interface SplitTime extends RecordedTime {
   /** Oldest first, never two at once. */
   readonly waits: readonly Pick<RecordedTime, 'startedAt' | 'end'>[]
+  /** How much of the work was turns that read code alone. */
+  readonly readingCodeMs: number
+}
+/** The time of several stretches, from the start of the first to the end of the last. */
+export interface PiecedTime extends RecordedTime {
+  /** Oldest first, never two at once. */
+  readonly pieces: readonly { readonly startedAt: number; readonly endedAt: number }[]
+  /** The row's own time. A piece also spans what other rows count between two of its turns. */
+  readonly tookMs: number
 }
 
 export interface TimelineRow {
   readonly id: string
-  readonly level: 1 | 2 | 3 | 4
+  readonly level: 1 | 2 | 3 | 4 | 5
   readonly parentId: string | null
   readonly name: string
   readonly status: RowStatus
@@ -84,13 +93,22 @@ export interface TimelineRow {
     | { readonly kind: 'open_chat'; readonly agentId: string }
     /** A chat whose row has rows of its own under it. */
     | { readonly kind: 'open_chat'; readonly agentId: string; readonly expanded: boolean }
-    | { readonly kind: 'open_chat_part'; readonly agentId: string; readonly place: ChatPlace }
+    | OpenChatPart
+    | (OpenChatPart & { readonly expanded: boolean })
     | { readonly kind: 'none' }
 }
 
-/** A part of a chat (`data-part`), and the turn to open at when the chat does not show that part. */
+interface OpenChatPart {
+  readonly kind: 'open_chat_part'
+  readonly agentId: string
+  readonly place: ChatPlace
+}
+
+/**
+ * A part of a chat (`data-part`), and the turn to open at when the chat does not show that part. Null: the turn itself.
+ */
 export interface ChatPlace {
-  readonly part: string
+  readonly part: string | null
   readonly turn: number
 }
 
@@ -463,6 +481,7 @@ export function barOf(
 /** Null when the row has no duration to show. */
 export function durationOf(time: RowTime, now: number): number | null {
   if (time.kind === 'none' || time.end.kind === 'unknown') return null
+  if ('tookMs' in time) return time.tookMs
   return Math.max(0, (time.end.kind === 'running' ? now : time.end.at) - time.startedAt)
 }
 
@@ -498,13 +517,31 @@ export function splitOf(time: SplitTime, now: number) {
   return { totalMs, waitingMs, workMs: totalMs - waitingMs, parts }
 }
 
-/** The Time column. A closed row says how much of its time was waiting; an open one has its waits under it. */
+/** What a bar is drawn in; null for a bar in one piece. */
+export function barPartsOf(
+  time: Extract<RowTime, { kind: 'recorded' }>,
+  now: number,
+): readonly BarPart[] | null {
+  if ('waits' in time) return time.waits.length ? splitOf(time, now).parts : null
+  if (!('pieces' in time) || time.pieces.length < 2) return null
+  const { startedAt: from, pieces } = time
+  const percent = (ms: number) => (ms / Math.max(1, lastSeen(time) - from)) * 100
+  return pieces.map(({ startedAt, endedAt }) => ({
+    ...{ kind: 'work', left: percent(startedAt - from), width: percent(endedAt - startedAt) },
+  }))
+}
+
+/** The Time column. A closed review says how much of its time was reading code and waiting; an open one has rows for that. */
 export function timeText(row: TimelineRow, now: number): string {
   const { time } = row
   const total = fmtDuration(durationOf(time, now))
   if (!('waits' in time) || time.end.kind === 'unknown' || expandedOf(row)) return total
   const { workMs, waitingMs } = splitOf(time, now)
-  return waitingMs > 0 ? `${fmtSpan(workMs)} work, ${fmtSpan(waitingMs)} waiting` : total
+  const { readingCodeMs } = time
+  if (readingCodeMs === 0)
+    return waitingMs > 0 ? `${fmtSpan(workMs)} work, ${fmtSpan(waitingMs)} waiting` : total
+  const waiting = waitingMs > 0 ? `, ${fmtMinutes(waitingMs)} waiting` : ''
+  return `${fmtMinutes(workMs)} work (${fmtMinutes(readingCodeMs)} reading code)${waiting}`
 }
 
 export const hasRunningRow = (phases: RunTimeline['phases']): boolean =>
@@ -532,7 +569,7 @@ export type KeyAction =
   | { readonly kind: 'set_open'; readonly id: string; readonly open: boolean }
   | { readonly kind: 'open_step'; readonly stepId: string }
   | { readonly kind: 'open_chat'; readonly agentId: string }
-  | { readonly kind: 'open_chat_part'; readonly agentId: string; readonly place: ChatPlace }
+  | OpenChatPart
 
 /** Standard tree keys. Null when the key does nothing here. */
 export function keyAction(
@@ -691,6 +728,10 @@ export function fmtSpan(ms: number): string {
   if (minutes < 60) return `${minutes} min ${seconds % 60} s`
   return `${Math.floor(minutes / 60)} h ${minutes % 60} min`
 }
+
+/** Three times have to fit in one cell, so from a minute on each is in whole minutes. The rows below have the seconds. */
+const fmtMinutes = (ms: number): string =>
+  ms < 59_950 || ms >= 3_570_000 ? fmtSpan(ms) : `${Math.round(ms / 60_000)} min`
 
 export const fmtDuration = (ms: number | null): string => (ms === null ? '—' : fmtSpan(ms))
 

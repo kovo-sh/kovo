@@ -10,18 +10,23 @@
  *     cause, and at least one does (a typecheck / lint / static / kernel-check phase is never a flake);
  *   - the original sections name >= 1 failing test file, and each one RAN in a clean cross-host retry section: its
  *     `GATE_CROSS_HOST_RETRY` line says exit=0, failed_again=0, passed=files, a different host, nothing lost;
- *   - every failing test file is non-kernel (`test-impact-kernel-tests.mts`; unknown = kernel).
+ *   - every failing test file is non-kernel (`test-impact-kernel-tests.mts`; unknown = kernel). The verdict needs a parser:
+ *     a host without one asks a pool node, and no answer is a stop that names the infrastructure.
  * The gate log is the only record of the cross-host retry (no structured gate-result field carries it), so its
  * sections are parsed here: `==== shard <spec> @ <node> (exit N[, cross-host retry of <from>])`.
  * The queue side (one re-arm per head despite an unmoved main) is `flakeRetryRearms` (merge-train-head-refusal.mts).
  */
 import { existsSync, readFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { harvestGateFileMs } from './gate-shard-balance.mts'
 import { failingTestFilesFromGateLog } from './merge-batch-main-red.mts'
 import { parseFailedPhases } from './merge-gate-phases.mts'
 import { MERGE_STATUS } from './merge-status.mts'
 import { rootCauseFastOnly } from './kovo-dispatch-unrelated-flake.mts'
-import { kernelTestVerdicts, type KernelTestVerdict } from './test-impact-kernel-tests.mts'
+import { type PoolOpAnswer, type PoolOpPorts, runPoolOp } from './pool-op.mts'
+import type { KernelTestVerdict } from './test-impact-kernel-tests.mts'
+
+const require = createRequire(import.meta.url)
 
 export const KERNEL_FLAKE_RETRY = 'kernel_branch_flake_retry'
 
@@ -96,11 +101,13 @@ export interface FlakeMergeView {
   readonly logPath?: string | null
 }
 
+type KernelTestAnswer = PoolOpAnswer<ReadonlyMap<string, KernelTestVerdict>>
+
 export interface KernelFlakeRetryIo {
   /** The gate log's text, null when unreadable. */
   readonly readLog: (path: string) => string | null
-  /** Kernel verdict per failing test file (test-impact-kernel-tests.mts `kernelTestVerdicts`). */
-  readonly kernelTests: (tests: readonly string[]) => ReadonlyMap<string, KernelTestVerdict>
+  /** Kernel verdict per failing test file (kernel-tests-op.mts), or no verdict when no pool node answered. */
+  readonly kernelTests: (tests: readonly string[]) => KernelTestAnswer
 }
 
 /** Whether a kernel branch's failed merge is a re-enqueueable non-kernel cross-host flake (see module doc). */
@@ -116,7 +123,10 @@ export function kernelBranchFlakeRetry(
   if (log === null) return stop(`gate log unreadable: ${merge.logPath}`)
   const evidence = crossHostClearedFailures(log)
   if (evidence.kind === 'not-cleared') return stop(evidence.reason)
-  const verdicts = io.kernelTests(evidence.tests)
+  const answer = io.kernelTests(evidence.tests)
+  if (answer.kind === 'no_verdict')
+    return stop(`no kernel verdict on the failed tests (infrastructure): ${answer.reason}`)
+  const verdicts = answer.value
   const kernel = evidence.tests.flatMap(t => {
     const v = verdicts.get(t) ?? { kind: 'kernel' as const, why: 'unclassified' }
     return v.kind === 'kernel' ? [`${t} (${v.why})`] : []
@@ -156,8 +166,16 @@ export async function retryKernelBranchFlake<R>(
   return reenqueue(row)
 }
 
+const isVerdictRow = (row: unknown): row is [string, KernelTestVerdict] => {
+  if (!Array.isArray(row) || typeof row[0] !== 'string') return false
+  const v = (row[1] ?? {}) as { readonly kind?: unknown; readonly why?: unknown }
+  return v.kind === 'non-kernel' || (v.kind === 'kernel' && typeof v.why === 'string')
+}
+const verdictRows = (v: unknown): ReadonlyMap<string, KernelTestVerdict> | null =>
+  Array.isArray(v) && v.every(isVerdictRow) ? new Map(v) : null
+
 /** Production IO over the branch checkout at `root`: the gate log off disk, the kernel verdicts of `root`'s graph. */
-export function kernelFlakeRetryIo(root: string): KernelFlakeRetryIo {
+export function kernelFlakeRetryIo(root: string, ports?: PoolOpPorts): KernelFlakeRetryIo {
   return {
     readLog: path => {
       if (!existsSync(path)) return null
@@ -170,6 +188,25 @@ export function kernelFlakeRetryIo(root: string): KernelFlakeRetryIo {
         return null
       }
     },
-    kernelTests: tests => kernelTestVerdicts(root, tests),
+    kernelTests: tests =>
+      runPoolOp(
+        {
+          label: 'kernel-tests',
+          script: 'scripts/lib/kernel-tests-op.mts',
+          input: tests,
+          repo: root,
+          tree: 'worktree',
+          refs: [],
+          waitForCapacity: true,
+          here: () =>
+            new Map(
+              (
+                require('./kernel-tests-op.mts') as typeof import('./kernel-tests-op.mts')
+              ).kernelTestRows(root, tests),
+            ),
+          decode: verdictRows,
+        },
+        ports,
+      ),
   }
 }

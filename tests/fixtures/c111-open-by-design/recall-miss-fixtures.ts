@@ -29,7 +29,7 @@ import { KIS_INLINE_ONLY } from '../../../src/server/verify/replay/kis-v3-store-
 export const RECALL_MISS_ORIGIN = 'http://127.0.0.1:4410'
 
 /** A recorded broker row with its state universe (`null`: unattested, as offline fixtures are). */
-type BrokerRow = BrokerExchangeOriginLike & { readonly forkId: string | null }
+type BrokerRow = BrokerExchangeOriginLike & { readonly id: string; readonly forkId: string | null }
 
 /** One RPC twin: the sealed rows the selector reads and the run's recorded broker exchanges. */
 export interface RpcDenialTwin {
@@ -165,6 +165,7 @@ const rpcRead = (id: string): SealedKisRow =>
   ])
 
 const broker = (pathAndQuery: string, personaHandle: string, status: number): BrokerRow => ({
+  id: `${pathAndQuery} ${personaHandle} ${status}`,
   origin: RECALL_MISS_ORIGIN,
   method: 'GET',
   pathAndQuery,

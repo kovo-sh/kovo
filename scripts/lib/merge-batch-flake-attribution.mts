@@ -27,8 +27,9 @@
  *   - defaultFlakeAttributionIo(): git diffs against the gate base + the host checkout's kernel manifest.
  */
 import { readFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { join } from 'node:path'
-import { type TestReach, closureReach } from './merge-batch-blame.mts'
+import { closureReach, type ReachAnswer, type TestReach } from './merge-batch-blame.mts'
 import {
   failingCasesFromGateLog,
   failingTestFilesFromGateLog,
@@ -40,21 +41,53 @@ import { readGateFileManifest } from './gate-file-manifest.mts'
 import { assertNever } from './merge-infra-verdict.mts'
 import { parseFailedPhases } from './merge-gate-phases.mts'
 import { KERNEL_MANIFEST_REL, kernelLaneFilesTouched } from './kernel-lane.mts'
-import { computeImpactedTests } from './test-impact.ts'
+import { type PoolOpPorts, runPoolOp } from './pool-op.mts'
+import type { ReachFacts } from './test-reach-op.mts'
+
+const require = createRequire(import.meta.url)
+
+const isReachFacts = (v: unknown): v is ReachFacts => {
+  const r = (v ?? {}) as Partial<Record<keyof ReachFacts, unknown>>
+  return (
+    (r.mode === 'scoped' || r.mode === 'full') &&
+    typeof r.reason === 'string' &&
+    Array.isArray(r.closureTests) &&
+    r.closureTests.every(t => typeof t === 'string')
+  )
+}
 
 /**
- * The sound import-graph test reach of changed files in the `repo` checkout (test-impact `computeImpactedTests`, no
- * closure cap): merge-batch's blame ejection and this attribution read the same graph.
+ * The sound import-graph test reach of each member's changed files in the `repo` checkout (test-reach-op.mts):
+ * merge-batch's blame ejection and this attribution read the same graph. All members are answered in one operation, on
+ * a pool node when this host has no packages; without an answer nobody's reach is known (`no_verdict`).
  */
 export const testReachIn =
-  (repo: string) =>
-  (changed: readonly string[]): TestReach =>
-    closureReach(
-      computeImpactedTests(repo, changed, {
-        maxClosureRatio: 1,
-        kernelScope: 'pre-enqueue-closure',
-      }),
+  (repo: string, ports?: PoolOpPorts) =>
+  (changed: readonly (readonly string[])[]): ReachAnswer => {
+    if (changed.length === 0) return { kind: 'reached', reaches: [] }
+    const r = runPoolOp<ReachFacts[]>(
+      {
+        label: 'test-reach',
+        script: 'scripts/lib/test-reach-op.mts',
+        input: changed,
+        repo,
+        tree: 'worktree',
+        refs: [],
+        waitForCapacity: true,
+        here: () =>
+          (require('./test-reach-op.mts') as typeof import('./test-reach-op.mts')).testReaches(
+            repo,
+            changed,
+          ),
+        decode: v =>
+          Array.isArray(v) && v.length === changed.length && v.every(isReachFacts) ? v : null,
+      },
+      ports,
     )
+    return r.kind === 'answered'
+      ? { kind: 'reached', reaches: r.value.map(closureReach) }
+      : { kind: 'no_verdict', reason: r.reason }
+  }
 
 /** Greppable line of a failing test attributed away from the batch (`FLAKY_UNREACHABLE test=… batch=…`). */
 export const FLAKY_UNREACHABLE = 'FLAKY_UNREACHABLE'
@@ -78,6 +111,8 @@ export type TestAttribution =
   | { readonly kind: 'not_open_flaky' }
   | { readonly kind: 'kernel_test' }
   | { readonly kind: 'reachable'; readonly member: string; readonly why: string }
+  /** Nobody could compute the reach (no pool node answered): an infrastructure fault, never blame, never cleared. */
+  | { readonly kind: 'no_verdict'; readonly reason: string }
 
 export interface FlakeAttributionIo {
   /** Tests with an open FLAKY ledger record; throws on a malformed ledger (nothing is attributed). */
@@ -86,7 +121,8 @@ export interface FlakeAttributionIo {
   /** The kernel-lane paths among `changed` (every path when the manifest is unreadable: fail closed). */
   readonly kernelLane: (changed: readonly string[]) => readonly string[]
   readonly diff: (member: AttributionMember) => MemberDiff
-  readonly reach: (changed: readonly string[]) => TestReach
+  /** The reach of each changed-file list, all in one call. */
+  readonly reach: (changed: readonly (readonly string[])[]) => ReachAnswer
 }
 
 export function describeAttribution(v: TestAttribution): string {
@@ -99,39 +135,50 @@ export function describeAttribution(v: TestAttribution): string {
       return 'kernel / critical suite (never FLAKY)'
     case 'reachable':
       return `reachable from ${v.member} (${v.why})`
+    case 'no_verdict':
+      return `no reach verdict (infrastructure): ${v.reason}`
     default:
       return assertNever(v)
   }
 }
 
-/** One member's reach facts: unknown (unreadable / kernel-lane diff), or its diff + lazily computed closure reach. */
+/** One member's reach facts: unknown (unreadable / kernel-lane diff), or its diff. */
 type MemberFacts =
   | { readonly kind: 'unknown'; readonly why: string }
-  | {
-      readonly kind: 'known'
-      readonly changed: ReadonlySet<string>
-      readonly reach: () => TestReach
-    }
-
-/** Why a member with `facts` reaches `test`, or null (the import-graph reach is computed only when needed). */
-function reachWhy(test: string, facts: MemberFacts): string | null {
-  if (facts.kind === 'unknown') return facts.why
-  if (facts.changed.has(test)) return 'its diff touches the file'
-  const reach = facts.reach()
-  if (reach.kind === 'full') return `unknown reach: ${reach.reason}`
-  return reach.tests.has(test) ? 'import-graph closure' : null
-}
+  | { readonly kind: 'known'; readonly changed: readonly string[] }
 
 function memberFacts(m: AttributionMember, io: FlakeAttributionIo): MemberFacts {
   const d = io.diff(m)
   if (d.kind === 'unreadable') return { kind: 'unknown', why: d.reason }
   const kernel = io.kernelLane(d.files)
   if (kernel.length) return { kind: 'unknown', why: `kernel-lane diff ${kernel.join(',')}` }
-  let reach: TestReach | null = null
-  return { kind: 'known', changed: new Set(d.files), reach: () => (reach ??= io.reach(d.files)) }
+  return { kind: 'known', changed: d.files }
 }
 
-/** Per-test verdict for `tests` against `members` (each member's diff and reach computed once, only when needed). */
+/** The first member that reaches `test` with why, `flaky_unreachable` when none does. */
+function attributeTest(
+  test: string,
+  facts: readonly { readonly member: AttributionMember; readonly facts: MemberFacts }[],
+  reachOf: () => ReachAnswer,
+): TestAttribution {
+  const known = facts.flatMap(f => (f.facts.kind === 'known' ? [f.facts] : []))
+  for (const f of facts) {
+    const by = (why: string) => ({ kind: 'reachable', member: f.member.name, why }) as const
+    if (f.facts.kind === 'unknown') return by(f.facts.why)
+    if (f.facts.changed.includes(test)) return by('its diff touches the file')
+    const answer = reachOf()
+    if (answer.kind === 'no_verdict') return answer
+    const reach: TestReach = answer.reaches[known.indexOf(f.facts)]!
+    if (reach.kind === 'full') return by(`unknown reach: ${reach.reason}`)
+    if (reach.tests.has(test)) return by('import-graph closure')
+  }
+  return { kind: 'flaky_unreachable' }
+}
+
+/**
+ * Per-test verdict for `tests` against `members`. The import-graph reach is computed only when some test needs it, then
+ * for every member with a readable diff in one call.
+ */
 export function attributeTests(
   tests: readonly string[],
   members: readonly AttributionMember[],
@@ -147,18 +194,11 @@ export function attributeTests(
   }
   if (!candidates.length) return out
   if (!members.length) throw new Error('flake attribution needs >= 1 gated member')
-  const facts = members.map(m => ({ member: m, facts: memberFacts(m, io) }))
-  for (const t of candidates) {
-    let hit: TestAttribution = { kind: 'flaky_unreachable' }
-    for (const f of facts) {
-      const why = reachWhy(t, f.facts)
-      if (why !== null) {
-        hit = { kind: 'reachable', member: f.member.name, why }
-        break
-      }
-    }
-    out.set(t, hit)
-  }
+  const facts = members.map(member => ({ member, facts: memberFacts(member, io) }))
+  let answer: ReachAnswer | undefined
+  const reachOf = () =>
+    (answer ??= io.reach(facts.flatMap(f => (f.facts.kind === 'known' ? [f.facts.changed] : []))))
+  for (const t of candidates) out.set(t, attributeTest(t, facts, reachOf))
   return out
 }
 
@@ -392,7 +432,7 @@ export function defaultFlakeAttributionIo(o: {
   readonly baseSha: string
   readonly stateDir: string
   readonly isKernelTest: (file: string) => boolean
-  readonly reach: (changed: readonly string[]) => TestReach
+  readonly reach: FlakeAttributionIo['reach']
 }): FlakeAttributionIo {
   return {
     openFlakyTests: () => openFlakyTests(o.stateDir),

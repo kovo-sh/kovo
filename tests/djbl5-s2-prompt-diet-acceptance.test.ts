@@ -256,7 +256,11 @@ const fullFacts: RootFooterFacts = {
       unreadSiblingsTotal: 3,
       unreadSiblingDirCount: 2,
       unreadDirsCount: 1,
+      partlyReadDirsCount: 0,
+      unreadHandlersCount: 0,
     },
+    partlyReadDirs: [],
+    unreadHandlers: [],
     unreadSiblingDirs: [
       { dir: 'src/a/', unreadCount: 2, sample: 'src/a/b.ts', served2xxRoutes: 1 },
       { dir: 'src/c/', unreadCount: 1, sample: 'src/c/d.ts', served2xxRoutes: 0 },

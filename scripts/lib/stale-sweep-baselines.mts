@@ -4,8 +4,6 @@
  * Only two shapes are an entry of a path: an object key equal to it, and an array string equal to it (any depth). Any
  * other mention is reported as `odd`, so the planner holds the script instead of guessing what the entry means.
  */
-import ts from 'typescript-v6'
-
 const BASELINE_FILE = /^scripts\/[^/]*-baseline\.json$/
 
 /** Text of every baseline of a repo, by path. */
@@ -27,6 +25,52 @@ export interface BaselineEdit {
   readonly odd: ReadonlySet<string>
 }
 
+/** One JSON value or `key: value` property, with its offsets in the text. */
+interface JsonNode {
+  readonly start: number
+  readonly end: number
+  /** A string's text, or a property's key. */
+  readonly string: string | null
+  /** Members of an object or array, with the offsets just inside its brackets. */
+  readonly list: {
+    readonly items: readonly JsonNode[]
+    readonly from: number
+    readonly to: number
+  } | null
+  readonly value: JsonNode | null
+}
+
+/** The nodes of `text`, which `JSON.parse` accepts. */
+function jsonNodes(text: string): JsonNode {
+  const tokens = [...text.matchAll(/"(?:[^"\\]|\\.)*"|[{}[\],:]|[^\s{}[\],:"]+/g)]
+  let at = 0
+  const read = (): JsonNode => {
+    const { 0: token, index: start } = tokens[at++]!
+    const end = start + token.length
+    if (token !== '{' && token !== '[') {
+      const string = token.startsWith('"') ? (JSON.parse(token) as string) : null
+      if (string === null || tokens[at]?.[0] !== ':')
+        return { start, end, string, list: null, value: null }
+      at++
+      const value = read()
+      return { start, end: value.end, string, list: null, value }
+    }
+    const items: JsonNode[] = []
+    while (!/^[\]}]$/.test(tokens[at]![0]))
+      if (tokens[at]![0] === ',') at++
+      else items.push(read())
+    const close = tokens[at++]!.index
+    return {
+      start,
+      end: close + 1,
+      string: null,
+      list: { items, from: end, to: close },
+      value: null,
+    }
+  }
+  return read()
+}
+
 export function dropBaselineEntries(text: string, gone: ReadonlySet<string>): BaselineEdit {
   const paths = [...gone].filter(path => text.includes(path))
   const odd = new Set<string>()
@@ -38,38 +82,23 @@ export function dropBaselineEntries(text: string, gone: ReadonlySet<string>): Ba
     return { text, odd: new Set(paths) }
   }
 
-  const sf = ts.parseJsonText('baseline.json', text)
   const cuts: { from: number; to: number }[] = []
-  const cutFrom = (list: ts.NodeArray<ts.Node>, isGone: (node: ts.Node) => boolean): void => {
-    const kept = list.filter(node => !isGone(node))
-    if (kept.length === list.length) return
-    const last = kept.at(-1)
+  const isGone = (node: JsonNode): boolean => node.string !== null && gone.has(node.string)
+  const visit = (node: JsonNode): void => {
+    if (node.string !== null) for (const path of paths) if (names(node.string, path)) odd.add(path)
+    if (node.value) visit(node.value)
+    if (!node.list) return
+    const { items, from, to } = node.list
+    const kept = items.findLastIndex(item => !isGone(item))
     // Entries before a kept one go up to the next entry; the rest go with the comma before them.
-    for (const [i, node] of list.entries())
-      if (isGone(node) && last && node.pos < last.pos)
-        cuts.push({ from: node.getStart(sf), to: list[i + 1]!.getStart(sf) })
-    const tail = last ? last.end : list.pos
+    for (const [i, item] of items.entries())
+      if (!isGone(item)) visit(item)
+      else if (i < kept) cuts.push({ from: item.start, to: items[i + 1]!.start })
     // An emptied container also loses its inner whitespace.
-    const end = last ? list.at(-1)!.end : text.slice(list.end).search(/[\]}]/) + list.end
-    if (end > tail) cuts.push({ from: tail, to: end })
+    if (kept < 0 && items.length > 0) cuts.push({ from, to })
+    else if (kept < items.length - 1) cuts.push({ from: items[kept]!.end, to: items.at(-1)!.end })
   }
-  const visit = (node: ts.Node): void => {
-    if (ts.isStringLiteral(node))
-      for (const path of paths) if (names(node.text, path)) odd.add(path)
-    const isGone = (child: ts.Node): boolean =>
-      ts.isPropertyAssignment(child)
-        ? ts.isStringLiteral(child.name) && gone.has(child.name.text)
-        : ts.isStringLiteral(child) && gone.has(child.text)
-    const list = ts.isObjectLiteralExpression(node)
-      ? node.properties
-      : ts.isArrayLiteralExpression(node)
-        ? node.elements
-        : null
-    if (list === null) return void node.forEachChild(visit)
-    cutFrom(list, isGone)
-    for (const child of list) if (!isGone(child)) visit(child)
-  }
-  visit(sf)
+  visit(jsonNodes(text))
 
   let out = text
   for (const { from, to } of cuts.sort((a, b) => b.from - a.from))

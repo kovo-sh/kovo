@@ -675,15 +675,6 @@ function printReport(r: LayerBoundaryReport): void {
   if (r.wroteFileBaseline) console.log(`wrote ${r.wroteFileBaseline}`)
 }
 
-/**
- * main()'s exit vocabulary (callers grade this gate through it): 0 pass, 1 a layer violation (an unreadable config
- * fails closed as one); 2 usage names no verdict.
- */
-export const LAYER_BOUNDARIES_EXITS = gateExits({
-  verdicts: { 0: 'pass', 1: 'fail' },
-  faults: { usage: 2 },
-})
-
 export function main(): void {
   let opts: ReturnType<typeof parseArgs>
   try {

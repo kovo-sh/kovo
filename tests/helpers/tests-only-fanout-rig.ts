@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url'
 import type { PreEnqueueResult } from '../../scripts/lib/pre-enqueue-check.mts'
 import { formatPlanLine, PLAN_SCRIPT } from '../../scripts/lib/pre-enqueue-plan-overlap.mts'
 import { RESULT_MARKER } from '../../scripts/lib/pre-enqueue-tree-result.mts'
-import type { SecondRunRow } from '../../scripts/lib/tests-only-failures.mts'
+import type { SecondRunRow, SuiteCases } from '../../scripts/lib/tests-only-failures.mts'
 import { IDLE_PROBE, probeFixture } from './pool-probe-fixture.ts'
 import { spawnAsync } from './spawn-async.ts'
 
@@ -37,6 +37,8 @@ export const MAC_ENTRY = {
 export interface NodeScript {
   readonly fail?: 'first' | readonly string[]
   readonly skip?: 'first' | readonly string[]
+  /** Receipt rows it prints as they are, by file (a real runner's row). */
+  readonly rows?: Readonly<Record<string, SuiteCases>>
   /** Its test runs outside the stream (retries, second runs) end without a verdict. */
   readonly loseRetries?: boolean
   /** Its streamed run finishes its first list only after `<node>:<kind>` has started. */
@@ -99,6 +101,7 @@ if (kind === 'stream') {
 }
 const hit = (rule, file) => (rule === 'first' ? file === first : (rule ?? []).includes(file))
 const suites = files.map(file => {
+  if (me.rows?.[file]) return me.rows[file]
   const ok = !hit(me.fail, file)
   const pass = ok && !hit(me.skip, file) ? 2 : 1
   return { file, ok, tests: 2, pass, reason: ok ? '' : 'boom on ' + node }

@@ -8,6 +8,7 @@ import type {
   SurfaceOperationRecord,
 } from '../../core/coverage/surface-ledger-types.ts'
 import type { FrontierClaim, SourceDirRow } from './board-frontier.ts'
+import { dirOf } from './live-source-dirs.ts'
 import { mountedSpellingsOf, placeOf } from './mounted-source-spelling.ts'
 import { WHOLE_TARGET_LEASE_AREA } from './swarm-board.ts'
 import { wireWorkCountsOf } from './surface-readings.ts'
@@ -65,6 +66,10 @@ export function workerWorkCountsOf(
     unreadSiblingDirCount: unreadSiblingDirs.length,
     unreadDirsCount: dirs.filter(d => d.readFiles === 0 && d.anchoredFiles === 0 && isOwnDir(d))
       .length,
+    partlyReadDirsCount: tally.partlyReadDirs.filter(dir => isOwnDir({ dir })).length,
+    unreadHandlersCount: tally.unreadHandlers.filter(
+      ({ path }) => isInArea(path) || claimedDirs.has(dirOf(path)),
+    ).length,
   }
 }
 

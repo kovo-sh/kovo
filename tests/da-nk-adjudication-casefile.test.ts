@@ -144,7 +144,7 @@ describe('a sibling refusal under a trailing slash', () => {
       rows: [
         { personaHandle: 'member_a', status: 403, pathAndQuery: refusedPath },
         { personaHandle: 'owner_a', status: 200, pathAndQuery: servedPath },
-      ].map(r => ({ origin: ORIGIN, method: 'DELETE', forkId: null, ...r })),
+      ].map((r, i) => ({ id: `x${i}`, origin: ORIGIN, method: 'DELETE', forkId: null, ...r })),
       routes: [{ origin: ORIGIN, method: 'DELETE', pathTemplate: '/items/{itemId}/' }],
       personas: new Map([
         ['member_a', { tenantRef: 'tenant-a' }],

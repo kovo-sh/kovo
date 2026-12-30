@@ -19,7 +19,8 @@ import { redact } from '../../redact.ts'
 function dispatchPairOf(name: string, value: string): string | null {
   const segments = (value.startsWith('/') ? value.slice(1) : value).split('/')
   const words = value.includes('/') ? segments.flatMap(s => s.split(' ')) : segments
-  if (![name, ...words].every(s => s !== '' && encodeURIComponent(s) === s)) return null
+  if (!words.every(s => s !== '' && encodeURIComponent(s) === s)) return null
+  if (name === '' || (encodeURIComponent(name) !== name && !isBranchName(name))) return null
   // Read word by word: an id beside a word (`Plan 42/edit`) is still an id.
   const path = `/${words.join('/')}`
   const pair = `${name}=${value}`
@@ -52,6 +53,20 @@ export function dispatchPairsOf(url: URL): string[] {
  */
 const isDirectoryIndex = (pathname: string): boolean =>
   isScriptEntry(pathname) && (pathname === '/' || pathname.split('/').at(-1)!.startsWith('index.'))
+
+/**
+ * The literal `?name=value` pairs (sorted) that tell two redirect targets on one path apart; `''`: none. Id-shaped, opaque
+ * and credential-shaped values are left out. So is a value holding a path, unless a directory index dispatches on it: a
+ * sign-in page is told where to return to (`/session/new?next=/items`), which makes it no other page.
+ */
+export const redirectQueryOf = (url: URL): string =>
+  queryOf(
+    pairsIn(
+      [...url.searchParams].filter(
+        ([, value]) => isDirectoryIndex(url.pathname) || !value.includes('/'),
+      ),
+    ),
+  )
 
 /**
  * Whether a script request's query names its action undeclared: a `POST` to any script entry, a `GET` to a directory index
@@ -92,12 +107,24 @@ export function declarableQueryOf(method: string, url: URL): string {
   return queryOf(pairsIn([...url.searchParams].filter(([name]) => isActionParam(name))))
 }
 
-/** Whether a parameter name may name a branch: URL-literal text that reads as no id, opaque token or credential. */
-export const isBranchName = (name: string): boolean =>
-  name !== '' &&
-  encodeURIComponent(name) === name &&
-  normalizeRouteTemplate(`/${name}`) === `/${name}` &&
-  redact(name) === name
+/** URL-literal text the route normalizer reads no id or opaque token in. */
+const isLiteralWord = (word: string): boolean =>
+  encodeURIComponent(word) === word && normalizeRouteTemplate(`/${word}`) === `/${word}`
+
+/**
+ * Whether a parameter name may name a branch: literal text that reads as no id, opaque token or credential. A form key keeps
+ * its brackets (`filter[owner_id]`, `items[]`), each step read on its own: one holding an id (`items[42]`) names no branch.
+ */
+export function isBranchName(name: string): boolean {
+  const [head, ...steps] = name.split('[').flatMap(part => part.split(']'))
+  return (
+    head !== undefined &&
+    head !== '' &&
+    isLiteralWord(head) &&
+    steps.every(step => step === '' || isLiteralWord(step)) &&
+    redact(name) === name
+  )
+}
 
 const branchNamesOf = (url: URL, names: readonly string[]): string[] =>
   isScriptEntry(url.pathname) ? [] : [...new Set(names.filter(isBranchName))].sort()
@@ -112,7 +139,7 @@ export const declaredBranchNamesOf = (url: URL): string[] =>
     url.search
       .slice(1)
       .split('&')
-      .filter(pair => !pair.includes('=')),
+      .flatMap(pair => (pair.includes('=') ? [] : [...new URLSearchParams(pair).keys()])),
   )
 
 /** Every parameter name a request to a REST path sent, sorted, its values left out. */

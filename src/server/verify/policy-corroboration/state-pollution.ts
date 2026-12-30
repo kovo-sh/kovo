@@ -393,7 +393,7 @@ export interface RunAuthority {
   readonly flips: AuthorityFlipReader
   /** The exchanges and flips themselves; empty where no run is recorded around the capsule. */
   readonly record: () => AuthorityRecord
-  /** Told of a probe that kept its own settlement because the grant that would have polluted it ran on another fork. */
+  /** Told of a probe that kept its own settlement because the grant or flip that would have polluted it ran on another fork. */
   readonly onForkScoped: (probeExchangeId: string) => void
   /** The declared route a recorded read names: the words it spells out are no token another fork leaked. */
   readonly declaredRoute: DeclaredRouteReader
@@ -429,8 +429,13 @@ export const flipPollution = (
   causes: causesFrom(causedBy),
 })
 
-function flipPollutionOf({ flips }: RunAuthority, facts: readonly KisFact[]): PollutionFact | null {
+function flipPollutionOf(
+  { flips, onForkScoped }: RunAuthority,
+  facts: readonly KisFact[],
+): PollutionFact | null {
   const reach = flips(facts)
+  const [probe] = facts
+  if (reach.kind === 'other_universe' && probe !== undefined) onForkScoped(probe.exchangeId)
   return reach.kind === 'flipped' ? flipPollution(reach.flip, reach.causedBy) : null
 }
 

@@ -312,6 +312,11 @@ export type TestReach =
   | { readonly kind: 'closure'; readonly tests: ReadonlySet<string> }
   | { readonly kind: 'full'; readonly reason: string }
 
+/** The reach of each asked changed-file list, in order, or why nobody could compute any (an infrastructure fault). */
+export type ReachAnswer =
+  | { readonly kind: 'reached'; readonly reaches: readonly TestReach[] }
+  | { readonly kind: 'no_verdict'; readonly reason: string }
+
 /** Failing-test ownership of one ejected member: every failing file it reaches, and those no other member reaches. */
 export interface TestOwner<B> {
   readonly member: B
@@ -362,8 +367,8 @@ export type TestOwnership<B> =
 export type OwnedBranch = BatchBranch & { readonly carry?: boolean }
 
 export interface TestOwnershipIo {
-  /** Test reach of one member's changed files (merge-batch: test-impact `computeImpactedTests` on the repo). */
-  readonly reach: (changed: readonly string[]) => TestReach
+  /** Test reach of each member's changed files (merge-batch: `testReachIn` on the repo), all in one call. */
+  readonly reach: (changed: readonly (readonly string[])[]) => ReachAnswer
 }
 
 /**
@@ -372,8 +377,8 @@ export interface TestOwnershipIo {
  * A member with `full` (unknown) reach is a candidate for every failing file: it joins the owner set but never makes
  * a file exclusive, so it is solo-probed after a green re-gate, never blamed outright. The owner set is every member
  * claiming >= 1 failing file; it is ejected whole (`eject`). Any doubt is `ambiguous`: no failing file, an unreadable
- * diff, an unclaimed file, an owner set covering every member (nothing left to re-gate), or a carried owner. Reaches
- * are computed member by member (each one scans the repo graph) and stop at the first doubt.
+ * diff, no reach verdict (infrastructure), an unclaimed file, an owner set covering every member (nothing left to
+ * re-gate), or a carried owner. Reaches are computed in one call, for the members before the first unreadable diff.
  */
 export function attributeFailingTests<B extends OwnedBranch>(
   git: GitRunner,
@@ -409,19 +414,27 @@ export function attributeFailingTests<B extends OwnedBranch>(
         ? { branch: member.name, kind: 'full', reason: reach.reason, claimed }
         : { branch: member.name, kind: 'closure', tests: reach.tests.size, claimed }
     })
-  for (const b of group) {
-    let changed: Set<string>
+  const diffs: { readonly member: B; readonly changed: ReadonlySet<string> }[] = []
+  let unreadable: string | null = null
+  for (const member of group) {
     try {
-      changed = view.touched(b)
+      diffs.push({ member, changed: view.touched(member) })
     } catch (err) {
-      return ambiguous((err as Error).message, summary())
+      unreadable = (err as Error).message
+      break
     }
-    const reach = io.reach([...changed])
-    reaches.push({ member: b, reach })
-    if (reach.kind === 'full') candidates.add(b)
-    for (const [f, owners] of claims)
-      if (reach.kind === 'full' || changed.has(f) || reach.tests.has(f)) owners.push(b)
   }
+  const answer = io.reach(diffs.map(d => [...d.changed]))
+  if (answer.kind === 'no_verdict')
+    return ambiguous(unreadable ?? `no reach verdict (infrastructure): ${answer.reason}`)
+  for (const [i, { member, changed }] of diffs.entries()) {
+    const reach = answer.reaches[i]!
+    reaches.push({ member, reach })
+    if (reach.kind === 'full') candidates.add(member)
+    for (const [f, owners] of claims)
+      if (reach.kind === 'full' || changed.has(f) || reach.tests.has(f)) owners.push(member)
+  }
+  if (unreadable !== null) return ambiguous(unreadable, summary())
   const unclaimed = [...claims].filter(([, o]) => !o.length).map(([f]) => f)
   if (unclaimed.length) return ambiguous(`no member reaches ${unclaimed.join(',')}`, summary())
   const owners = group.filter(b => [...claims.values()].some(o => o.includes(b)))

@@ -230,6 +230,7 @@ async function dispatchPreEnqueue(req: Request): Promise<FanoutResult> {
         command,
         '--gate-role',
         'pre-enqueue',
+        ...(role.kind === 'tests' ? ['--test-only-shard'] : []),
         '--json',
       ],
       log,

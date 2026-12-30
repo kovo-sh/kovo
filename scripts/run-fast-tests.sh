@@ -1424,7 +1424,8 @@ function evaluateFileExecution(file, execRes) {
   const passingCases = parsed.cases.filter(c => c.status === 'pass')
   const skippedCases = parsed.cases.filter(c => c.status === 'skipped' || c.status === 'todo')
   const passingSet = new Set(passingCases.map(c => c.name))
-  const observedSet = new Set(parsed.cases.map(c => c.name))
+  // A skipped describe block hides the names of its cases, so it is no evidence that a quarantined case is gone.
+  const observedSet = new Set(parsed.cases.filter(c => c.type !== 'suite' || c.status !== 'skipped').map(c => c.name))
 
   const unlistedFailures = []
   const quarantinedFailures = []
@@ -1957,7 +1958,8 @@ const toolchain = toolchainMod.attestRunnerToolchain(repoRoot)
 
 // limitMs (stuck limit; UI: wall cap), loadPerCore (host load at the file's end): read by lib/pre-enqueue-slow-tests.mts.
 const fileRows = results.map(r => ({
-  file: r.file, ms: r.ms, cpuMs: r.cpuMs ?? null, tests: r.tests, pass: r.pass, ok: r.ok, mode: r.mode || 'isolated',
+  file: r.file, ms: r.ms, cpuMs: r.cpuMs ?? null, tests: r.tests, pass: r.pass, skipped: r.skipped, ok: r.ok,
+  mode: r.mode || 'isolated',
   limitMs: isUiTierFile(r.file) ? FILE_WALL_MS : FILE_STUCK_MS,
   loadPerCore: (r.host?.load1 ?? r.load1 ?? NaN) / availableParallelism(),
 }))

@@ -308,11 +308,19 @@ describe('4. a redirect to a query-routed page', () => {
     )
   })
 
-  test('clean twin: one page for both is a bounce, whatever query rides beside it', () => {
+  test('TP: one page naming another outcome in its query is not where anonymous was sent', () => {
+    assert.equal(select([write('/done?return=success0', '/done?return=error0')]).leads.length, 1)
+  })
+
+  test('clean twin: one page for both is a bounce, whatever id rides beside it', () => {
     for (const [to, anonTo] of [
       ['/index.php?page=welcome', '/index.php?page=welcome'],
       ['/index.php?page=welcome&id=7', '/index.php?page=welcome&id=8'],
-      ['/start?from=records', '/start?from=nowhere'],
+      ['/start?from=records', '/start?from=records'],
+      ['/start?from=records&id=7', '/start?from=records&id=8'],
+      ['/done?return=error0', '/done?return=error0'],
+      ['/session/new?next=/records/list', '/session/new?next=/records/save'],
+      ['/session/new?next=%2Frecords', '/session/new?next=records/save'],
     ] as const)
       assert.deepEqual(dropsOf([write(to, anonTo)]), { probe_not_live_2xx: 1 }, to)
   })

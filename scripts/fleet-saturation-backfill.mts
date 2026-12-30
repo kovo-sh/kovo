@@ -37,8 +37,7 @@ import {
   readBacklog,
   validateInput,
 } from './lib/coord-backlog.mts'
-import { scanBlHeuristicFiles } from './lib/bl-audit-debt.mts'
-import type { BlFileScan } from './lib/bl-audit-debt.mts'
+import { askBlDebt, type BlDebtRow } from './lib/bl-debt-ask.mts'
 import type { BacklogInput, BacklogItem } from './lib/coord-backlog.mts'
 import { signalDrainerWake } from './lib/drainer-wake.mts'
 import { isLiveOpenRun, readDagRuns } from './lib/dag-run-dir-reap.mts'
@@ -137,7 +136,7 @@ export function localYield(g: LocalGates, o: BackfillOptions): YieldReason | nul
 
 /** Non-kernel scanned files with `wordlistSets` >= 2 as repo-relative paths, descending count then path. */
 export function blCandidates(
-  scanned: readonly Pick<BlFileScan, 'file' | 'wordlistSets'>[],
+  scanned: readonly Pick<BlDebtRow, 'file' | 'wordlistSets'>[],
   kernelManifest: ReadonlySet<string>,
 ): BlCandidate[] {
   const out: BlCandidate[] = []
@@ -346,7 +345,9 @@ function runPass(o: Options, env: NodeJS.ProcessEnv): Summary {
   const scanRoot = join(o.repoDir, SCAN_ROOT)
   // A missing scan root is an unreadable checkout, never "no candidates".
   if (!existsSync(scanRoot)) throw new Error(`${scanRoot} does not exist`)
-  const candidates = blCandidates(scanBlHeuristicFiles(scanRoot), loadKernelManifest(o.repoDir))
+  const debt = askBlDebt(o.repoDir, scanRoot)
+  if (debt.kind === 'no_verdict') throw new Error(`no debt counts (infrastructure): ${debt.reason}`)
+  const candidates = blCandidates(debt.value, loadKernelManifest(o.repoDir))
   const liveLeases = readLiveDagLeases(paths.dagRuns)
   const input = { ...gates, fleet, liveLeases, candidates }
   const fleetFields = {

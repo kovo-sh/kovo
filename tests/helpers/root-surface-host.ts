@@ -47,8 +47,12 @@ export const EMPTY_TALLY: RouteLedgerTally = {
     unreadSiblingsTotal: 0,
     unreadSiblingDirCount: 0,
     unreadDirsCount: 0,
+    partlyReadDirsCount: 0,
+    unreadHandlersCount: 0,
   },
   unreadSiblingDirs: [],
+  partlyReadDirs: [],
+  unreadHandlers: [],
 }
 
 export const EMPTY_COVERAGE: RouteCoverageFacts = {
@@ -70,6 +74,7 @@ export const EMPTY_COVERAGE: RouteCoverageFacts = {
   unvisited_graph_dirs: null,
   unvisited_graph_files: null,
   source_dirs: null,
+  unread_handlers: null,
   anchoredDirs: [],
   unvisitedDirs: [],
 }

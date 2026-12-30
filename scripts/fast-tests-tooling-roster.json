@@ -17,9 +17,6 @@
     "tests/check-lossless-binding-firewall-json-first-body.test.ts": [
       "spawns"
     ],
-    "tests/dispatch-requires-preflight.test.ts": [
-      "spawns"
-    ],
     "tests/fast-test-timings-coverage.test.ts": [
       "spawns"
     ],
@@ -45,6 +42,9 @@
       "slow"
     ],
     "tests/kernel-evidence-firewall-ts7-parity.test.ts": [
+      "spawns"
+    ],
+    "tests/kernel-review-pool-offload.test.ts": [
       "spawns"
     ],
     "tests/kovo-dispatch-worker-exec-inbox.test.ts": [

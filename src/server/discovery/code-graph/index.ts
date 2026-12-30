@@ -10,6 +10,7 @@ export {
 } from './argv.ts'
 export { buildCodeGraph } from './builder.ts'
 export { codeGraphFailureReason } from './failure-reason.ts'
+export { readGraphHandlers, type GraphHandler } from './handlers.ts'
 export { readGraphSourceFiles, renderHeaderHeads, type GraphSource } from './overview.ts'
 export { runCodeGraphQuery } from './query.ts'
 export { routeFunctionOf, type AnchoredRoute } from './route-function.ts'

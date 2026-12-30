@@ -68,16 +68,6 @@ export function branchFixesTrailers(
   branch: string,
   { base = KERNEL_REVIEW_BASE, spawnSync = nodeSpawnSync }: BranchReadOptions = {},
 ): string[] | null {
-  return branchTrailerValues(repoRoot, branch, 'Fixes', { base, spawnSync })
-}
-
-/** Distinct `<trailer>:` values on `branch` commits since `base`; null when git fails or the log is unparseable. */
-export function branchTrailerValues(
-  repoRoot: string,
-  branch: string,
-  trailer: string,
-  { base = KERNEL_REVIEW_BASE, spawnSync }: { base?: string; spawnSync: SpawnFn },
-): string[] | null {
   const r = spawnSync(
     'git',
     ['-C', repoRoot, 'log', ...COMMIT_BODY_LOG_ARGS, `${base}..${branch}`],
@@ -87,7 +77,7 @@ export function branchTrailerValues(
     },
   )
   if (r.status !== 0) return null
-  const commits = parseCommitTrailerLog(String(r.stdout ?? ''), trailer)
+  const commits = parseCommitTrailerLog(String(r.stdout ?? ''), 'Fixes')
   if (!commits) return null
   return [...new Set(commits.flatMap(c => c.values).filter(Boolean))]
 }

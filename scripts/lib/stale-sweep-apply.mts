@@ -10,6 +10,7 @@ import { baselinesOf, dropBaselineEntries } from './stale-sweep-baselines.mts'
 import { ARCHIVE_PATH } from './stale-sweep-callers.mts'
 import { BEACON_HELPER, hasBeacon, withBeacon, withoutBeacon } from './stale-sweep-beacon.mts'
 import type { Verdict } from './stale-sweep-plan.mts'
+import type { SyntaxOf } from './stale-sweep-syntax.mts'
 import { git, gitText, type SweptRepo } from './stale-sweep-sources.mts'
 
 export const ARCHIVE_HEADER = 'path | last-used | sha | purpose\n--- | --- | --- | ---\n'
@@ -34,7 +35,12 @@ export function purposeOf(text: string): string {
   return '(no comment)'
 }
 
-export function applyPlan(repo: SweptRepo, plan: readonly Verdict[], now: number): ApplyResult {
+export function applyPlan(
+  repo: SweptRepo,
+  plan: readonly Verdict[],
+  now: number,
+  syntax: SyntaxOf,
+): ApplyResult {
   const { root, head, files, modes } = repo
   const branch = `agents/stale-scripts-${new Date(now).toISOString().slice(0, 10).replaceAll('-', '')}`
   const ref = `refs/heads/${branch}`
@@ -78,7 +84,12 @@ export function applyPlan(repo: SweptRepo, plan: readonly Verdict[], now: number
         beacons.set(verdict.path, withoutBeacon(text))
         continue
       }
-      const planted = withBeacon(repo.name, verdict.path, text)
+      const planted = withBeacon(
+        repo.name,
+        verdict.path,
+        text,
+        syntax(repo, verdict.path).beaconLine,
+      )
       if (planted === null || !hasBeacon(planted)) unplantable.push(verdict.path)
       else {
         beacons.set(verdict.path, planted)

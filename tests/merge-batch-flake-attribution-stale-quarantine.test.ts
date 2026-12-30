@@ -39,7 +39,10 @@ const io: FlakeAttributionIo = {
   isKernelTest: () => false,
   kernelLane: () => [],
   diff: () => ({ kind: 'changed', files: ['scripts/tool.mts'] }),
-  reach: () => ({ kind: 'closure', tests: new Set(['tests/tool.test.ts']) }),
+  reach: lists => ({
+    kind: 'reached',
+    reaches: lists.map(() => ({ kind: 'closure', tests: new Set(['tests/tool.test.ts']) })),
+  }),
 }
 const M = [{ name: 'b1', sha: 'a'.repeat(40) }]
 
@@ -50,6 +53,16 @@ test('a flaky-unreachable failure alone lands (positive control)', () => {
     kind: 'attributed',
     tests: [{ test: X, cases: [CASE] }],
   })
+})
+
+test('a reach nobody could compute clears nothing: the red gate does not land', () => {
+  const unanswered: FlakeAttributionIo = {
+    ...io,
+    reach: () => ({ kind: 'no_verdict', reason: 'no pool node answered' }),
+  }
+  const verdict = attributeGateFailure(gate(`${summary(1)}${FAIL_LINES}`), M, unanswered)
+  assert.equal(verdict.kind, 'keep')
+  assert.match(JSON.stringify(verdict), /no pool node answered/)
 })
 
 test('a stale quarantine entry, a runner FAIL: line or an unnamed failed file keeps the blame', () => {
