@@ -24,6 +24,7 @@ import type { DbConnection, DbPlantExecutor } from './db-plant.ts'
 import {
   helperUserOf,
   SQLITE_CLIENT_RUNGS,
+  SQLITE_HELPER_PROBE_USER,
   type SqliteClient,
   sqliteClientProbeArgv,
   type SqliteClientRung,
@@ -441,7 +442,8 @@ export type SqliteClientResolution =
 /**
  * Probes the ladder in order for `conn` and stops at the first rung whose probe exits 0: a client is admitted only
  * on its own successful run (no error-text classification). The helper rung is admitted only when its probe names
- * the file's numeric owner, which becomes the helper's run-as identity.
+ * the file's numeric owner, which becomes the helper's run-as identity; a helper probe that fails as `nobody` is tried
+ * once more as the container's own user (`helperAsContainerUser`).
  */
 export async function resolveSqliteClient(
   conn: Extract<DbConnection, { engine: 'sqlite' }>,
@@ -457,8 +459,17 @@ export async function resolveSqliteClient(
       out = await exec.run(argv, signal)
     } catch (err) {
       signal.throwIfAborted()
-      probes.push({ rung, code: 'absent', detail: errText(err) })
-      continue
+      const detail = errText(err)
+      const retried: HelperRetry =
+        rung === 'helper_container'
+          ? await helperAsContainerUser(conn, detail, exec, signal)
+          : { kind: 'absent', detail }
+      if (retried.kind === 'absent') {
+        probes.push({ rung, code: 'absent', detail: retried.detail })
+        continue
+      }
+      probes.push({ rung, code: 'available' })
+      return { kind: 'client', client: retried.client, probes }
     }
     const client = clientOf(rung, out)
     if (client === null) {
@@ -473,6 +484,42 @@ export async function resolveSqliteClient(
     return { kind: 'client', client, probes }
   }
   return { kind: 'no_sqlite_client', probes }
+}
+
+type HelperRetry =
+  | { readonly kind: 'client'; readonly client: SqliteClient }
+  | { readonly kind: 'absent'; readonly detail: string }
+
+/**
+ * The failed helper probe's one retry, as the container's configured user (`Config.User`): a data directory only its
+ * owner may search (`0700`) refuses `nobody` but not the app's own user. The helper then runs as the file's owner,
+ * unless that is another uid, which could not search the directory the retry just did. A user that is not a numeric
+ * `uid:gid`, or is root, keeps the original failure (`detail`).
+ */
+async function helperAsContainerUser(
+  conn: Extract<DbConnection, { engine: 'sqlite' }>,
+  detail: string,
+  exec: DbPlantExecutor,
+  signal: AbortSignal,
+): Promise<HelperRetry> {
+  try {
+    const inspect = ['inspect', '--type', 'container', '--format', '{{.Config.User}}']
+    const containerUser = helperUserOf(
+      await runAdmitted(exec, [...inspect, conn.container], signal),
+    )
+    if (containerUser === null || containerUser === SQLITE_HELPER_PROBE_USER)
+      return { kind: 'absent', detail }
+    const probe = sqliteClientProbeArgv(conn, 'helper_container', containerUser)
+    const out = await runAdmitted(exec, probe, signal)
+    const owner = helperUserOf(out)
+    if (owner === null) throw new Error(`probe printed no numeric owner (${out.trim()})`)
+    const sameUid = owner.split(':')[0] === containerUser.split(':')[0]
+    const user = sameUid && owner !== SQLITE_HELPER_PROBE_USER ? owner : containerUser
+    return { kind: 'client', client: { kind: 'helper_container', user } }
+  } catch (err) {
+    signal.throwIfAborted()
+    return { kind: 'absent', detail: `${detail}; container-user retry: ${errText(err)}` }
+  }
 }
 
 function clientOf(rung: SqliteClientRung, probeOut: string): SqliteClient | null {

@@ -328,9 +328,14 @@ export const sqliteScriptFrame = (sql: string, sentinel: string): string =>
 
 /**
  * The no-op argv proving `rung` runs in (or, for the helper, beside) `conn.container`; it exits 0 only when the
- * client and its SQLite module load. The helper probe prints the file's owner `uid:gid` as seen through the volumes.
+ * client and its SQLite module load. The helper probe prints the file's owner `uid:gid` as seen through the volumes; it
+ * runs as `probeUser` (numeric non-root `uid:gid`), which no other rung reads.
  */
-export function sqliteClientProbeArgv(conn: SqliteConnection, rung: SqliteClientRung): string[] {
+export function sqliteClientProbeArgv(
+  conn: SqliteConnection,
+  rung: SqliteClientRung,
+  probeUser: string = SQLITE_HELPER_PROBE_USER,
+): string[] {
   switch (rung) {
     case 'sqlite3_cli':
       return ['exec', conn.container, 'sqlite3', '-version']
@@ -349,7 +354,7 @@ export function sqliteClientProbeArgv(conn: SqliteConnection, rung: SqliteClient
       ]
     case 'helper_container':
       return [
-        ...helperRun(conn, SQLITE_HELPER_PROBE_USER, 'read'),
+        ...helperRun(conn, probeUser, 'read'),
         'python3',
         '-I',
         '-c',
@@ -370,8 +375,9 @@ export const SQLITE_CLIENT_RUNGS: readonly SqliteClientRung[] = [
 ]
 
 /**
- * The helper's run-as identity from the probe's `uid:gid` owner line: the owner itself when non-root (a root group
- * maps to `nogroup`), else the unprivileged probe identity (a root-owned file then stays read-only: writes fail closed).
+ * The helper's run-as identity from a `uid:gid` line (the probe's owner line, or a container's configured user): each
+ * id itself when non-root, else the unprivileged probe identity's (`nobody` / `nogroup`). A root-owned file keeps its
+ * non-root group, so a group-readable one stays readable; writes to it fail closed unless that group may write.
  * Null when the line is not one numeric `uid:gid`.
  */
 export function helperUserOf(ownerLine: string): string | null {
@@ -380,8 +386,7 @@ export function helperUserOf(ownerLine: string): string | null {
   if (!match) return null
   const [uid, gid] = [Number(match[1]), Number(match[2])]
   if (!Number.isSafeInteger(uid) || !Number.isSafeInteger(gid)) return null
-  if (uid === 0) return SQLITE_HELPER_PROBE_USER
-  return `${uid}:${gid === 0 ? 65534 : gid}`
+  return `${uid === 0 ? 65534 : uid}:${gid === 0 ? 65534 : gid}`
 }
 
 function assertNever(value: never): never {
