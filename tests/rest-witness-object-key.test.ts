@@ -90,8 +90,22 @@ const PAIRS: readonly (readonly [string, Sent, Sent])[] = [
   ['64-bit id', post('{"id":9007199254740992}'), post('{"id":9007199254740993}')],
   [
     'repeated query name',
-    { method: 'GET', path: '/api/items', queryPairs: [['id', '1'], ['id', '9']] },
-    { method: 'GET', path: '/api/items', queryPairs: [['id', '2'], ['id', '9']] },
+    {
+      method: 'GET',
+      path: '/api/items',
+      queryPairs: [
+        ['id', '1'],
+        ['id', '9'],
+      ],
+    },
+    {
+      method: 'GET',
+      path: '/api/items',
+      queryPairs: [
+        ['id', '2'],
+        ['id', '9'],
+      ],
+    },
   ],
 ]
 

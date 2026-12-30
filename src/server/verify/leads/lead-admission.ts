@@ -536,13 +536,7 @@ const witnessExchangesOf = (b: BoundRowSummary): readonly string[] => [
 
 /** The probed object a row witnesses for its claim: operation, probing persona, concrete path, named object and REST arguments. */
 const witnessObjectKey = (b: BoundRowSummary): string =>
-  JSON.stringify([
-    b.claim,
-    b.probeActorPersona,
-    b.target.path,
-    b.target.object,
-    b.witnessArgsKey,
-  ])
+  JSON.stringify([b.claim, b.probeActorPersona, b.target.path, b.target.object, b.witnessArgsKey])
 
 /** One probe exchange read for one contract, whatever actors the oracle reads it for. */
 const provedProbeKey = (oracle: string, b: BoundRowSummary): string =>
