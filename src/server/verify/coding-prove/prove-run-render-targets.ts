@@ -41,6 +41,10 @@ export interface RunRenderPlan {
   readonly guessedUrls: readonly string[]
   /** How many of `urls` only the run's log names. */
   readonly fromRunLog: number
+  /** The `urls` named only because the viewer loaded them at some point of the run: the least likely to show the write. */
+  readonly loadedOnlyUrls: readonly string[]
+  /** Pages left out because a GET of them ended a session: never opened, so the sweep reports them unread. */
+  readonly sessionEndUrls: readonly string[]
 }
 
 type WireRead = Pick<HostExchangeFact, 'origin' | 'pathAndQuery' | 'status'> & {
@@ -55,11 +59,20 @@ const urlOf = (e: Pick<WireRead, 'origin' | 'pathAndQuery'>): string =>
 const isGet = (e: { readonly method: string }): boolean => e.method.toUpperCase() === 'GET'
 
 /**
+ * What an answer says of the session its request carried. `cleared_on_redirect`: a sign-out and a login page's bounce of
+ * a dead cookie look the same on the wire, so only the page's other answers tell them apart (`sessionEndUrlsOf`).
+ */
+type SessionEndReading =
+  | { readonly kind: 'kept' }
+  | { readonly kind: 'ended' }
+  | { readonly kind: 'cleared_on_redirect'; readonly cookies: readonly string[] }
+
+/**
  * Whether this answer ended the session its request carried: `Clear-Site-Data`, or a deletion of the authenticating
  * cookie (any sent cookie when the host attested none) it did not set again. An error answer clears a dead session.
  */
-function endsSession(e: WireRead, authCookie: string | null): boolean {
-  if (e.status !== null && e.status >= 400) return false
+function sessionEndReadingOf(e: WireRead, authCookie: string | null): SessionEndReading {
+  if (e.status !== null && e.status >= 400) return { kind: 'kept' }
   const lines = setCookieLines(headerCI(e.responseHeaders, 'set-cookie'))
   const sent = new Set(
     lines.length === 0
@@ -77,27 +90,69 @@ function endsSession(e: WireRead, authCookie: string | null): boolean {
     if (cookie === null || !sent.has(cookie.name.toLowerCase())) continue
     ;(cookie.expired || cookie.value === '' ? deleted : fresh).add(cookie.name.toLowerCase())
   }
-  return (
-    sessionEndWireOf(
-      e.responseHeaders,
-      [...deleted].some(n => !fresh.has(n)),
-    ) !== null
-  )
+  const cookies = [...deleted].filter(n => !fresh.has(n))
+  const end = sessionEndWireOf(e.responseHeaders, cookies.length > 0)
+  if (end === null) return { kind: 'kept' }
+  const redirected = e.status !== null && e.status >= 300
+  return end.kind === 'auth_cookie_deleted' && redirected
+    ? { kind: 'cleared_on_redirect', cookies }
+    : { kind: 'ended' }
 }
 
-/** Every URL a GET of the run ended a session on: opening it again would sign the viewer out. */
+const attestedCookieOf = (f: Readonly<HostExchangeFact>): string | null =>
+  f.credentialPlacement?.authenticatingCookieName?.trim() || null
+
+/** Whether the request carried one of `cookies` (lower-cased names), by its header or the broker's own custody of it. */
+function carriedCookie(f: Readonly<HostExchangeFact>, cookies: readonly string[]): boolean {
+  const names = [
+    attestedCookieOf(f) ?? '',
+    ...cookieCodec
+      .parseCookieHeader(headerCI(f.requestHeaders ?? {}, 'cookie'), f.origin)
+      .map(c => c.name),
+    ...(f.wireAuthCustody?.wireCredentialAtoms ?? []).flatMap(a =>
+      a.carrier === 'cookie' ? [a.name] : [],
+    ),
+  ]
+  return names.some(n => cookies.includes(n.toLowerCase()))
+}
+
+/**
+ * Every URL a GET of the run ended a session on: opening it again would sign `viewer` out. A redirect that cleared a
+ * cookie counts unless the page also served `viewer` 2xx on that same cookie and kept it: a page that serves a live
+ * session is no sign-out, so the redirect was the bounce of a dead one.
+ */
 function sessionEndUrlsOf(
   facts: readonly Readonly<HostExchangeFact>[],
   round: readonly RecordedProveExchange[],
+  viewer: string,
 ): ReadonlySet<string> {
   const ended = new Set<string>()
-  for (const f of facts)
-    if (isGet(f) && endsSession(f, f.credentialPlacement?.authenticatingCookieName?.trim() || null))
-      ended.add(urlOf(f))
+  const redirected: { readonly url: string; readonly cookies: readonly string[] }[] = []
+  const note = (e: WireRead, authCookie: string | null): void => {
+    const reading = sessionEndReadingOf(e, authCookie)
+    switch (reading.kind) {
+      case 'kept':
+        return
+      case 'ended':
+        return void ended.add(urlOf(e))
+      case 'cleared_on_redirect':
+        return void redirected.push({ url: urlOf(e), cookies: reading.cookies })
+      default:
+        assertNever(reading, 'SessionEndReading')
+    }
+  }
+  for (const f of facts) if (isGet(f)) note(f, attestedCookieOf(f))
   // A round read the log holds too is judged there, by its attested cookie name.
   const logged = new Set(facts.map(f => f.exchangeId))
-  for (const e of round)
-    if (isGet(e) && !logged.has(e.exchangeId) && endsSession(e, null)) ended.add(urlOf(e))
+  for (const e of round) if (isGet(e) && !logged.has(e.exchangeId)) note(e, null)
+  if (redirected.length === 0) return ended
+  // A 2xx answer that cleared the cookie already put its URL in `ended`, which no load takes back.
+  const served = Map.groupBy(
+    facts.filter(f => f.actor === viewer && isHtmlPage(f)),
+    urlOf,
+  )
+  for (const { url, cookies } of redirected)
+    if (!served.get(url)?.some(f => carriedCookie(f, cookies))) ended.add(url)
   return ended
 }
 
@@ -173,13 +228,15 @@ export function runRenderTargetsOf(input: {
 }): RunRenderPlan {
   const { log, round, write, viewer } = input
   const facts = log?.orderedExchanges() ?? []
-  const ended = sessionEndUrlsOf(facts, round)
+  const ended = sessionEndUrlsOf(facts, round, viewer)
   const traced = log === undefined ? [] : tracedUrlsOf(log, operationKeyOf(write))
   const read = round.filter(e => isGet(e) && decodedRequestOf(e).isReadOperation).map(urlOf)
   const { named, guessed } = createdUrlsOf(write)
   const loaded = facts.filter(f => f.actor === viewer && isHtmlPage(f)).map(urlOf)
   const open = (urls: readonly string[]) => [...new Set(urls)].filter(u => !ended.has(u))
-  const urls = open([...traced, ...read, ...named, ...guessed, ...loaded])
+  const all = new Set([...traced, ...read, ...named, ...guessed, ...loaded])
+  const urls = open([...all])
+  const likely = new Set([...traced, ...read, ...named, ...guessed])
   const known = new Set([...traced, ...read, ...named, ...loaded])
   const ofRound = new Set([...read, ...named, ...guessed])
   const ownLoads = new Set([
@@ -192,6 +249,8 @@ export function runRenderTargetsOf(input: {
     standInUrls: open([...traced, ...read]).filter(u => ownLoads.has(u)),
     guessedUrls: guessed.filter(u => !known.has(u)),
     fromRunLog: urls.filter(u => !ofRound.has(u)).length,
+    loadedOnlyUrls: urls.filter(u => !likely.has(u)),
+    sessionEndUrls: [...all].filter(u => ended.has(u)),
   }
 }
 
@@ -237,6 +296,7 @@ export function unreadSweptPagesOf(
       }
       case 'inconclusive':
       case 'not_visited':
+      case 'session_end':
       case 'failed_manual_navigation':
         return guessed.has(c.url) ? [] : [c.url]
       default:
