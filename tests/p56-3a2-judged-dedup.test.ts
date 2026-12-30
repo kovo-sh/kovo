@@ -257,6 +257,7 @@ describe('which lead stands for a shared exchange', () => {
       {
         ...inputOver(lead => [attempts[lead.id]!]),
         isAcquitted: ({ lead }) => acquitted.includes(lead.id),
+        isConvicted: () => false,
       },
       leads,
     )

@@ -29,7 +29,7 @@
  *      (but for that corroborated read itself) on the probe's EXACT request target (operation + concrete pathname, any row; never a template-erased sibling
  *      object): a public object never admits. A non-authz capsule (header contract, browser execution, OOB custody,
  *      protocol state, ...) is never vetoed by an anonymous 2xx;
- *   5. first admissible row per (operation, oracle) only (dedupe), a served or committed probe before one answered without
+ *   5. first admissible row per (operation, object selector, oracle) only (dedupe), a served or committed probe before one answered without
  *      a 2xx (`servedFirst`); every later same-oracle admissible row that probed a
  *      distinct `(operation, persona, object)` rides that lead as an alternate witness (`alternateWitnesses`),
  *      so a distinct target object is never dropped as a duplicate.
@@ -45,7 +45,7 @@ import {
   type VerificationLead,
   type WitnessRef,
 } from '../../../lead.ts'
-import { canonicalLeadOperationKey } from '../../core/url/lead-operation-key.ts'
+import { canonicalLeadOperationKey, type LeadOperationKey } from '../../core/url/lead-operation-key.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { bindEvidence, operationRequirement } from '../../kernel/support/evidence-binding.ts'
 import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
@@ -101,6 +101,7 @@ import {
   type RefutationReach,
   type RowRefutation,
 } from './lead-refutation.ts'
+import { leadKeyReaderOf, objectSelectionOf, type ObjectSelection } from './sealed-object-selector.ts'
 import { stageEReadingOf } from './stage-e-reading.ts'
 import { isCrossPrincipalStoredExecution } from './stored-sink-outranked-writer.ts'
 import { assertNever } from '../../../shared/run-status.ts'
@@ -263,7 +264,10 @@ interface BoundRowSummary {
   readonly op: string
   readonly claim: ClaimIdentity
   readonly origin: string
-  readonly operationKey: string
+  /** The plain operation. What refutes, vetoes or confirms it speaks for every object selector on it. */
+  readonly operationKey: LeadOperationKey
+  /** Which parameter binds the probe's object: it tells apart the leads of one operation (`leadKeyReaderOf`). */
+  readonly selection: ObjectSelection
   readonly probeExchangeId: string
   /** How far the probe got (`committed_prg`: a live authenticated Post-Redirect-Get mutation, `isLivePrgProbe`). */
   readonly reached: ProbeReachability
@@ -423,7 +427,8 @@ function boundSummaryOf(s: KernelInputSnapshotV1): BoundRowSummary | null {
     op,
     claim: claimIdentityOf(op, nonCodecClaimOf(kisOracleIdentityOf(s))),
     origin: op.slice(0, space),
-    operationKey: op.slice(space + 1),
+    operationKey: op.slice(space + 1) as LeadOperationKey,
+    selection: objectSelectionOf(s, probe),
     probeExchangeId: probe.exchangeId,
     reached: isLivePrgProbe(s, probe, anon) ? { kind: 'committed_prg' } : wireReachabilityOf(probe),
     probeIsAnon: isAnonymousKisFact(s, probe),
@@ -632,15 +637,17 @@ function selectFromSummaries(
   const isProved = (r: WireLeadRowSummary, b: BoundRowSummary): boolean =>
     confirmed.some(c => confirmationCovers(c, b, r.oracle)) ||
     provedProbes.has(provedProbeKey(r.oracle, b))
-  // One lead per (operation, oracle); further admissible rows on it that probed a distinct `(persona, object)` ride along
+  const leadKeyOf = leadKeyReaderOf(live.map(({ b }) => b))
+  // One lead per (operation, object selector, oracle); further admissible rows on it that probed a distinct `(persona, object)` ride along
   // as alternate witnesses (a replayed copy of an already kept object is a `duplicate_operation`, never an alternate).
   const picks: {
     r: WireLeadRowSummary
     b: BoundRowSummary
+    operationKey: LeadOperationKey
     cls: LeadAdmitClass
     alternates: WitnessRef[]
   }[] = []
-  const byClaim = new Map<ClaimIdentity, (typeof picks)[number]>()
+  const byLead = new Map<string, (typeof picks)[number]>()
   const objects = new Set<string>()
   const vetoed = new Map<
     string,
@@ -654,8 +661,10 @@ function selectFromSummaries(
       continue
     }
     const { cls, claim } = b
-    const pick = byClaim.get(claim)
-    const object = witnessObjectKey(b)
+    const operationKey = leadKeyOf(b)
+    const lead = JSON.stringify([claim, operationKey])
+    const pick = byLead.get(lead)
+    const object = JSON.stringify([operationKey, witnessObjectKey(b)])
     const recordVeto = (target: ExactTarget): void =>
       void vetoed.set(JSON.stringify([claim, target]), {
         claim,
@@ -691,17 +700,17 @@ function selectFromSummaries(
       decisions.push(leadDecisionOf(r, { disposition: 'alternate' }))
     } else {
       objects.add(object)
-      const fresh = { r, b, cls, alternates: [] }
-      byClaim.set(claim, fresh)
+      const fresh = { r, b, operationKey, cls, alternates: [] }
+      byLead.set(lead, fresh)
       picks.push(fresh)
       decisions.push(leadDecisionOf(r, { disposition: 'kept' }))
     }
   }
-  const leads = picks.map(({ r, b, cls, alternates }) =>
+  const leads = picks.map(({ r, b, operationKey, cls, alternates }) =>
     mintVerificationLead({
       admitClass: cls,
       origin: b.origin,
-      operationKey: b.operationKey,
+      operationKey,
       family: r.oracle,
       oracle: r.oracle,
       reasonCode: r.reasonCode,
@@ -715,14 +724,15 @@ function selectFromSummaries(
     }),
   )
   // An admitted attempt on another object or persona keeps the claim open: only a claim with no lead left is vetoed.
-  const wireVetoes = [...vetoed.values()].flatMap(v => (byClaim.has(v.claim) ? [] : [v.veto]))
+  const open = new Set(picks.map(p => p.b.claim))
+  const wireVetoes = [...vetoed.values()].flatMap(v => (open.has(v.claim) ? [] : [v.veto]))
   return vetoDisjointSelection({
     ...{ leads, drops, unregisteredRejectCodes, wireVetoes, decisions },
     refutingCapsules: holding.length,
   })
 }
 
-/** The pure pre-close selector: one open lead per (operation, oracle) (every admitted lead, uncapped). */
+/** The pure pre-close selector: one open lead per (operation, object selector, oracle) (every admitted lead, uncapped). */
 export function selectWireLeads(input: WireLeadSelectionInput): WireLeadSelection {
   const acc = createWireLeadAccumulator()
   for (const row of input.rows) acc.add(row)

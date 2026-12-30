@@ -22,6 +22,7 @@
  * settles nothing, and only the close pass writes an advisory row. A run that streamed nothing closes on the same path.
  */
 import { readTier2AttorneyConfig } from '../core/config/index.ts'
+import { withoutObjectSelector } from '../core/url/lead-operation-key.ts'
 import type { HostTimer } from '../core/fx/host-runtime.ts'
 import { brandPhase2AbortSignal, type Phase2AbortSignal } from '../core/lifecycle/phase-signals.ts'
 import { judgingAccount } from '../engine/llm-spend-ledger.ts'
@@ -131,7 +132,7 @@ interface StreamedReview {
 
 type ReviewedLead = Pick<StoredVerificationLead, 'origin' | 'operationKey'>
 const operationIdOf = ({ origin, operationKey }: ReviewedLead): string =>
-  JSON.stringify([leadOrigin(origin), operationKey])
+  JSON.stringify([leadOrigin(origin), withoutObjectSelector(operationKey)])
 
 /** `null` once `signal` aborts, whatever `work` does then. */
 async function untilAborted<T>(signal: AbortSignal, work: Promise<T>): Promise<T | null> {
