@@ -309,7 +309,8 @@ export async function findSqlite(
       if (real instanceof Error || !real.some(file => found.has(file))) found.add(path)
     } else if (!isNoSuchFile(files)) unread.push(`${who}: ${files.message}`)
     else if (isMeant) continue
-    else if (isUnexpanded(path)) unread.push(`${who}: a placeholder that no file found fits`)
+    else if (isUnexpanded(path))
+      unread.push(`${who} names no SQLite file that is there: its placeholder is not resolved`)
     else awaited.push(`${who} names no SQLite file that is there`)
   }
   return { files: [...found].sort(), unread, awaited, notes }

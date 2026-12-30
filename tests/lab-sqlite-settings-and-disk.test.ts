@@ -151,7 +151,7 @@ test('a placeholder that no file found fits is an unread database, never a file 
       const env = { DATABASE_URL: `sqlite://${path}` }
       const { files, gaps } = await discovered(t, { env, files: ['/data/other.db'], image })
       assert.deepEqual(files, ['/data/other.db'], path)
-      const gap = 'DATABASE_URL: a placeholder that no file found fits'
+      const gap = 'DATABASE_URL names no SQLite file that is there: its placeholder is not resolved'
       assert.deepEqual(gaps, [`db_unreachable: sqlite discovery@app: ${gap}`], path)
     }
 })
