@@ -28,6 +28,7 @@ import { runSqliteAdopt } from './helpers/db-plant-adopt-sqlite-harness.ts'
 import { catalogAnswer, rowLines } from './helpers/db-row-stream.ts'
 import { printedRows } from './helpers/fake-sqlite3-cli.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { sqliteListing } from './helpers/sqlite-archives.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -87,7 +88,8 @@ function sqliteLab(name: string, mode: 'writable' | 'locked') {
         return argv.at(-1) === 'label=com.docker.compose.project=lab' ? 'ctr-app\n' : ''
       if (argv[0] === 'inspect')
         return JSON.stringify(['/lab-app-1', [`DATABASE_URL=sqlite://${DB_FILE}`], '/srv'])
-      if (argv[2] === 'find') return `${DB_FILE}\n`
+      const listing = sqliteListing(argv, [DB_FILE])
+      if (listing !== null) return listing
       assert.equal(argv[2], 'sqlite3')
       const sql = argv.at(-1)!
       return withDb(file, db => {

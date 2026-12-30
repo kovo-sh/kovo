@@ -26,6 +26,7 @@ import { runLabSeedAdoption } from '../src/server/runtime/lab/lab-db-seed-adopti
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { printedRows } from './helpers/fake-sqlite3-cli.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { sqliteListing } from './helpers/sqlite-archives.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -43,8 +44,13 @@ function lab(dbFile: string, sidecar: boolean): DbPlantExecutor {
       assertSandboxRuleArgv(argv, 'lab')
       if (argv[0] === 'ps') return argv.at(-1) === DOCKER_LABEL ? 'ctr-app\n' : ''
       if (argv[0] === 'inspect')
-        return JSON.stringify(['/lab-app-1', [`DATABASE_URL=sqlite://${PRIMARY_FILE}`], '/srv'])
-      if (argv[2] === 'find') return `${PRIMARY_FILE}\n${sidecar ? `${SIDECAR_FILE}\n` : ''}`
+        return JSON.stringify([
+          '/lab-app-1',
+          [`DATABASE_URL=sqlite://${PRIMARY_FILE}`, `TELEMETRY_DB=${SIDECAR_FILE}`],
+          '/srv',
+        ])
+      const listing = sqliteListing(argv, [PRIMARY_FILE, ...(sidecar ? [SIDECAR_FILE] : [])])
+      if (listing !== null) return listing
       assert.equal(argv[2], 'sqlite3')
       if (argv.includes(SIDECAR_FILE)) throw new Error('sqlite3: unable to open database file')
       const db = new DatabaseSync(dbFile)

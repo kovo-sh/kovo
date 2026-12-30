@@ -24,7 +24,7 @@ import { LabRunner } from '../src/server/lab-runner.ts'
 import { LabForkMountCache } from '../src/server/runtime/lab/lab-fork-mount-cache.ts'
 import type { DbConnection } from '../src/server/runtime/lab/db-plant.ts'
 import { dsnAliasAnchors, readDsn } from '../src/server/runtime/lab/lab-db-anchor-peers.ts'
-import { discoverSqliteFiles, parseRamMounts } from '../src/server/runtime/lab/lab-db-discovery.ts'
+import { findSqlite, parseRamMounts } from '../src/server/runtime/lab/lab-db-discovery.ts'
 import type { AttachMount } from '../src/server/runtime/lab/lab-attach-fork-launch.ts'
 import {
   admitIsolatedFork,
@@ -66,6 +66,7 @@ import {
   FRESH_STATE,
 } from './helpers/fork-db-ports.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { packsMemory, sqliteListing } from './helpers/sqlite-archives.ts'
 import { inspectedMeta } from './helpers/inspected-meta.ts'
 import { bareRefusal } from './helpers/bare-refusal.ts'
 import { hostForkIo } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
@@ -1230,7 +1231,7 @@ describe('S_0 forkability through the coordinators', { concurrency: true }, () =
     }
   })
 
-  test('SQLite discovery walks every tmpfs target, and /dev/shm unless the engine mounts none', async t => {
+  test('SQLite discovery reads every folder in memory, and /dev/shm unless the engine mounts none', async t => {
     const web = bootedContainer('web', { tmpfs: { '/tmp': 'rw,size=64m', '/run/app/': '' } })
     const shim = dockerShim(t, bootedTopology(web))
     const meta = await inspectedMeta(
@@ -1238,24 +1239,33 @@ describe('S_0 forkability through the coordinators', { concurrency: true }, () =
       web.id,
       t.signal,
     )
-    const roots: string[][] = []
+    const read: (readonly string[])[] = []
     const exec = {
       run: async (argv: readonly string[]) => {
-        roots.push(argv.slice(3, argv.indexOf('-xdev')))
-        return '/tmp/app.db\n'
+        read.push(packsMemory(argv) ? argv.slice(2) : argv)
+        return sqliteListing(argv, packsMemory(argv) ? ['/tmp/app.db'] : []) ?? assert.fail()
       },
       readSession: HERMETIC_READS,
     }
-    const found = { kind: 'files', files: ['/tmp/app.db'], unsearchable: [] }
-    assert.deepEqual(await discoverSqliteFiles(meta, exec, t.signal), found)
+    const found = { files: ['/tmp/app.db'], unread: [], notes: [] }
+    assert.deepEqual(await findSqlite(meta, exec, t.signal), found)
     const { tmpfs } = meta.ram
-    await discoverSqliteFiles({ ...meta, ram: { tmpfs, shm: 'absent' } }, exec, t.signal)
-    assert.deepEqual(roots, [
-      ['/app', '/dev/shm', '/run/app', '/tmp'],
-      ['/app', '/run/app', '/tmp'],
+    await findSqlite({ ...meta, ram: { tmpfs, shm: 'absent' } }, exec, t.signal)
+    const [disk, tar] = [
+      ['cp', `${web.id}:/app`, '-'],
+      ['tar', '-cf', '-'],
+    ]
+    assert.deepEqual(read, [
+      ...[disk, [...tar, '/dev/shm', '/run/app', '/tmp']],
+      ...[disk, [...tar, '/run/app', '/tmp']],
     ])
-    assert.equal(parseRamMounts(null, 'none').shm, 'absent')
-    assert.throws(() => parseRamMounts(['/tmp'], 'private'), /Tmpfs is not an object/)
+    assert.equal(parseRamMounts(null, 'none', null).shm, 'absent')
+    const mounted = [
+      { Type: 'tmpfs', Destination: '/mem', RW: true },
+      { Type: 'volume', Destination: '/data', RW: true },
+    ]
+    assert.deepEqual(parseRamMounts({ '/tmp': '' }, 'private', mounted).tmpfs, ['/tmp', '/mem'])
+    assert.throws(() => parseRamMounts(['/tmp'], 'private', null), /Tmpfs is not an object/)
   })
 
   test('LabRunner: a re-launch of the run on the same port never answers from the earlier boot', async t => {
@@ -1334,7 +1344,7 @@ describe('S_0 forkability through the coordinators', { concurrency: true }, () =
     const engine = dockerOf(t, shim)
     // The shim runs nothing inside a container: this one holds a SQLite file in memory, of which no fork gets a true copy.
     const docker: DockerRunner = async (argv, signal) =>
-      argv[0] === 'exec' && argv.includes('find') ? '/app/ram/a.db\n' : engine(argv, signal)
+      sqliteListing(argv, packsMemory(argv) ? ['/app/ram/a.db'] : []) ?? engine(argv, signal)
     const runner = new LabRunner({ docker, stateDir })
     t.after(() => disposeRunScope(runId))
     const attach = runner.forkPortFor(runId, { kind: 'attach_origin', origin })

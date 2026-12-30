@@ -1,0 +1,118 @@
+/**
+ * How the SQLite files of a live lab are found (`findSqlite`), in real containers and through the production engine runner: a
+ * database in a volume, one in the container's own files and one in memory, on GNU and BusyBox images, and with no program in
+ * reach of the container at all.
+ *
+ * Runs only under `KOVO_REQUIRE_DOCKER_TESTS=1`, and then a missing daemon or image fails it (never pulled).
+ *
+ * @landing-docker-images alpine:3.24.0 node:24-bookworm-slim
+ */
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
+import { test } from 'node:test'
+import type { TestContext } from 'node:test'
+import { runEngineArgv } from '../src/server/runtime/lab/container-engine-runner.ts'
+import { inspectContainerMeta } from '../src/server/runtime/lab/lab-db-anchor.ts'
+import { findSqlite } from '../src/server/runtime/lab/lab-db-discovery.ts'
+import { folderOnDisk } from '../src/server/runtime/lab/lab-sqlite-archive.ts'
+import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { strangerOwned } from './helpers/owner-labels.ts'
+
+const skip =
+  process.env['KOVO_REQUIRE_DOCKER_TESTS'] === '1' ? false : 'KOVO_REQUIRE_DOCKER_TESTS unset'
+const run = (argv: readonly string[], signal: AbortSignal): Promise<string> =>
+  runEngineArgv(argv, signal, 'lab', process.env)
+const exec = { run, readSession: HERMETIC_READS }
+const docker = (...args: string[]): string => execFileSync('docker', args, { encoding: 'utf8' })
+
+const write = (path: string, start = 'SQLite format 3\\000'): string =>
+  `mkdir -p "$(dirname ${path})" && printf '${start} and more' > ${path}`
+
+/** An idle unprivileged container in `/tmp/app`, with a volume at `/data` and memory at `/ram`; `path` is its `PATH`. */
+function start(t: TestContext, image: string, path: string, env: readonly string[] = []): string {
+  const name = `kovo-sqlite-find-${randomBytes(4).toString('hex')}`
+  t.after(() => {
+    docker('rm', '-f', '-v', name)
+    docker('volume', 'rm', '-f', name)
+  })
+  docker('volume', 'create', ...strangerOwned, name)
+  docker(
+    ...['run', '-d', ...strangerOwned, '--name', name, '--network', 'none', '--pull', 'never'],
+    ...['--user', '1000:1000', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges'],
+    ...['--volume', `${name}:/tmp/data`, '--tmpfs', '/ram:mode=1777', '--workdir', '/tmp/app'],
+    ...[`PATH=${path}`, ...env].flatMap(setting => ['--env', setting]),
+    ...['--entrypoint', '/bin/sleep', image, '300'],
+  )
+  return name
+}
+/** Runs `script` in it as root: the volume and the working directory are root's. */
+const prepare = (name: string, ...script: readonly string[]): string =>
+  docker(
+    ...['exec', '--user', '0', '--env', 'PATH=/usr/bin:/bin', name, '/bin/sh', '-c'],
+    script.join(' && '),
+  )
+
+async function found(t: TestContext, name: string) {
+  const id = docker('inspect', '--format', '{{.Id}}', name).trim()
+  const read = await inspectContainerMeta(exec, id, t.signal)
+  assert.ok(read.kind === 'inspected')
+  return findSqlite(read.meta, exec, t.signal)
+}
+
+for (const image of ['alpine:3.24.0', 'node:24-bookworm-slim']) {
+  test(`${image}: databases in a volume, in its own files and in memory`, { skip }, async t => {
+    const name = start(t, image, '/usr/bin:/bin')
+    prepare(
+      name,
+      write('/tmp/data/deep/volume.db'),
+      write('/tmp/app/own'),
+      write('/ram/memory.db'),
+      write('/dev/shm/shared.db'),
+      write('/tmp/app/text.db', 'plain text, no database'),
+      ': > /tmp/app/empty.db',
+      write('/tmp/app/node_modules/pkg/fixture.db'),
+      write('/tmp/elsewhere.db'),
+      'mkfifo /tmp/app/pipe.db',
+      'mkdir /tmp/app/folder.db',
+      // A folder that no process of the app may read stops no search.
+      'mkdir -m 700 /tmp/app/private',
+      write('/tmp/app/private/x', 'none'),
+    )
+    const files = [
+      '/dev/shm/shared.db',
+      '/ram/memory.db',
+      '/tmp/app/own',
+      '/tmp/data/deep/volume.db',
+    ]
+    assert.deepEqual(await found(t, name), { files, unread: [], notes: [] })
+  })
+
+  test(`${image}: nothing of it is run to find what is on its disk`, { skip }, async t => {
+    const settings = ['DATABASE_URL=sqlite+aiosqlite:////opt/state/link.db', 'DATA_DIR=/etc/x.db']
+    const name = start(t, image, '/nonexistent', settings)
+    prepare(
+      name,
+      write('/tmp/data/volume.db'),
+      write('/opt/state/real.db'),
+      'ln -s real.db /opt/state/link.db',
+      'ln -s /dev/null /etc/x.db',
+    )
+    const { files, unread, notes } = await found(t, name)
+    assert.deepEqual([files, unread], [['/opt/state/link.db'], []])
+    assert.equal(notes.length, 3, notes.join('\n'))
+    assert.match(notes[0] ?? '', /^in memory, not looked at: \/dev\/shm \/ram: .*tar/)
+    assert.equal(notes[1], 'DATA_DIR names no SQLite file that is there')
+    assert.equal(notes[2], 'left out /tmp/data/volume.db: the settings name /opt/state/link.db')
+  })
+}
+
+test(
+  'a folder of a container that is gone is an error, never an empty listing',
+  { skip },
+  async t => {
+    const name = start(t, 'alpine:3.24.0', '/usr/bin:/bin')
+    docker('rm', '-f', name)
+    await assert.rejects(run(folderOnDisk(name, '/tmp/app'), t.signal), /No such container/)
+  },
+)

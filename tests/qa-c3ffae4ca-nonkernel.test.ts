@@ -7,7 +7,6 @@
  *     a fresh row the plant itself inserted (real temp SQLite through the SANDBOX-RULE-admitted engine argv).
  */
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -18,6 +17,7 @@ import { runLabDbPlantStartup } from '../src/server/runtime/lab/lab-db-plant-sta
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { printedRows } from './helpers/fake-sqlite3-cli.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { sqliteListing } from './helpers/sqlite-archives.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -54,8 +54,8 @@ function labExec(file: string, statements: string[]): DbPlantExecutor {
       if (argv[0] === 'inspect')
         return JSON.stringify(['/lab-app-1', [`DATABASE_URL=sqlite://${file}`], '/'])
       assertSandboxRuleArgv(argv, 'lab')
-      if (argv[2] === 'od' || argv[2] === 'test')
-        return execFileSync(argv[2], argv.slice(3), { encoding: 'utf8' })
+      const listing = sqliteListing(argv, [file])
+      if (listing !== null) return listing
       const db = new DatabaseSync(argv.at(-2)!)
       try {
         const sql = argv.at(-1)!

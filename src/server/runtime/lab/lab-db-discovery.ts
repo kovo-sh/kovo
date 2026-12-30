@@ -1,25 +1,14 @@
 /**
  * Lab SQLite discovery primitives (`layer: runtime`, `lab-db-plant-startup.ts` sibling), engine- and app-neutral:
- *   - `discoverSqliteFiles`: SQLite files inside a container's writable mounts, tmpfs and working directory, listed by ONE
- *     structurally bounded `find` exec (`-xdev`: each root's own filesystem only, never `/`), pruning installed
- *     package-manager dependency trees (third-party package files, never the app's runtime data), VCS metadata and
- *     the kernel / OS image directories. A file is a candidate by its SQLite extension or, extension or not, by its
- *     physical 16-byte SQLite 3 header read in the same `find` by batched POSIX `head` (`-exec head -c 16 -v {} +`),
- *     or, when that listing fails and its retry below fails too (a minimal `head`), by one `od` per file. When a `find`
- *     fails (a directory the container's own user cannot search: `EACCES`), it re-runs once pruning exactly the
- *     directories that user has no search permission on (POSIX `id` + `find -user/-group/-perm`), and each pruned
- *     directory is OS-attested unsearchable by its own failing `ls -d <dir>/.` before it is excluded: no process of
- *     that user can open any file below it. Any other gap (non-numeric ids, the root user, a directory the model
- *     prunes but the OS still lets that user search) keeps the discovery `failed` (fail closed);
- *   - `sqliteCandidateFiles`: drops a candidate the container's own POSIX `test` attests exists and is no regular file
- *     (a directory, socket, FIFO or device an env value names), and one whose first 16 bytes are readable and are not the SQLite 3 file header
- *     (`SQLite format 3\0`), read by POSIX `od` in the app container; an unreadable header keeps the file (fail closed);
- *   - `resolveSqlitePaths`: env-named SQLite paths, where a path with an unexpanded config placeholder segment
- *     (`%name%`, `${NAME}`, `$NAME`) is resolved to the discovered files ending with its literal tail;
+ *   - `findSqlite`: the SQLite files of a container, found from outside by the 16 bytes each one starts with, in the archives
+ *     the engine hands out (`lab-sqlite-archive.ts`), and by the one rule of which file is data of the app
+ *     (`lab-sqlite-places.ts`). Only what is on the disk is a fact: a setting chooses among the files found and is a place to
+ *     look, and one that fits no file is a note, never a database;
  *   - `resolveSqliteClient`: the first SQLite client rung (`db-plant-sqlite-client.ts`) whose own no-op probe exits 0
  *     for one file, with a typed per-rung reason code (`available` / `absent`) for every rung it tried.
  */
 import { posix } from 'node:path'
+import { belowTop } from '../lab-copy-gate/tar-files.ts'
 import type { DbConnection, DbPlantExecutor } from './db-plant.ts'
 import {
   helperUserOf,
@@ -29,15 +18,18 @@ import {
   sqliteClientProbeArgv,
   type SqliteClientRung,
 } from './db-plant-sqlite-client.ts'
+import { folderOnDisk, foldersInMemory, namedFile } from './lab-sqlite-archive.ts'
 import {
+  chosenSqlite,
   type ContainerMount,
   type ContainerPlaces,
   type ContainerRamMounts,
-  PRUNED_TREES,
-  SQLITE_FILE_EXTENSIONS,
+  isInMemory,
+  isSearched,
+  literalEndOf,
+  sqliteFilesNamedIn,
   sqliteRootsOf,
 } from './lab-sqlite-places.ts'
-import { isLabUniverseScratchFile } from './lab-universe-scratch-file.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
 
 const errText = (err: unknown): string => (err instanceof Error ? err.message : String(err))
@@ -54,375 +46,101 @@ export function parseMounts(raw: unknown): ContainerMount[] {
   })
 }
 
-/** `inspect` `.HostConfig.Tmpfs` (null / absent: none) and `.HostConfig.IpcMode`. Throws on any other `Tmpfs` shape. */
-export function parseRamMounts(tmpfs: unknown, ipcMode: unknown): ContainerRamMounts {
-  const shm = ipcMode === 'none' ? 'absent' : 'mounted'
-  if (tmpfs === null || tmpfs === undefined) return { tmpfs: [], shm }
-  if (typeof tmpfs !== 'object' || Array.isArray(tmpfs))
+/**
+ * What a container keeps in memory: `inspect` `.HostConfig.Tmpfs` (null / absent: none), the `.Mounts` entries of type `tmpfs`,
+ * and `/dev/shm` by `.HostConfig.IpcMode`. Throws on any other `Tmpfs` shape.
+ */
+export function parseRamMounts(
+  tmpfs: unknown,
+  ipcMode: unknown,
+  mounts: unknown,
+): ContainerRamMounts {
+  if (tmpfs !== null && tmpfs !== undefined && (typeof tmpfs !== 'object' || Array.isArray(tmpfs)))
     throw new Error('container engine: .HostConfig.Tmpfs is not an object')
-  return { tmpfs: Object.keys(tmpfs), shm }
+  const mounted = (Array.isArray(mounts) ? mounts : []).filter(
+    (mount: { Type?: unknown }) => mount.Type === 'tmpfs',
+  ) as { Destination: string }[]
+  const targets = [...Object.keys(tmpfs ?? {}), ...mounted.map(mount => mount.Destination)]
+  return {
+    tmpfs: targets.map(target => posix.resolve('/', target)),
+    shm: ipcMode === 'none' ? 'absent' : 'mounted',
+  }
 }
 
-/**
- * `find` tail batching every regular file of >= 16 bytes into a handful of `head -c 16 -v` runs: each file's
- * `==> <path> <==` header line followed by its first 16 bytes (`headerListedFiles`).
- */
-const HEAD_HEADER_DUMP: readonly string[] = [
-  ...['-type', 'f', '-size', '+15c'],
-  ...['-exec', 'head', '-c', '16', '-v', '{}', '+'],
-]
-/** Minimal-container tail (a `head` without `-c` / `-v`): one `od` hex dump of the first 16 bytes per file path. */
-const OD_HEADER_DUMP: readonly string[] = [
-  ...['-type', 'f', '-size', '+15c', '-print'],
-  ...['-exec', 'od', '-A', 'n', '-t', 'x1', '-N', '16', '{}', ';'],
-]
+/** The SQLite databases of a container's app, and what could not be read or did not fit. */
+export interface FoundSqlite {
+  readonly files: readonly string[]
+  /** Reads that failed: a database may be there. */
+  readonly unread: readonly string[]
+  /** For the log only; none of them holds a value of the env. */
+  readonly notes: readonly string[]
+}
 
-export type SqliteDiscovery =
-  | {
-      readonly kind: 'files'
-      readonly files: readonly string[]
-      /** Directories OS-attested unsearchable by the container's own user, pruned from the listing (sorted). */
-      readonly unsearchable: readonly string[]
-    }
-  | { readonly kind: 'no_roots' }
-  | { readonly kind: 'failed'; readonly detail: string }
+/** The engine's own answer that a container has nothing at a path. */
+const isNoSuchFile = (err: unknown): boolean =>
+  // @syntactic-regex: wire-grammar OCI engine CLI stderr for an unknown path in a container — Docker / Podman
+  /could not find the file|no such file or directory|not a directory/i.test(errText(err))
 
-/**
- * SQLite files under the folders the container keeps state in (`sqliteRootsOf`), listed by ONE
- * `exec <ctr> find <roots> -xdev ( <pruned trees> ) -prune -o -type f ( -name *.db -o ... ) -print -o <header dump>`
- * (no shell, roots are absolute normalized paths): every SQLite-extension file, plus every other regular file whose
- * first 16 bytes are the SQLite 3 header (`headerListedFiles`).
- */
-export async function discoverSqliteFiles(
-  meta: ContainerPlaces & { readonly id: string },
+/** The databases of the app in the container `meta` ({@link chosenSqlite}), from archives of the folders it keeps state in. */
+export async function findSqlite(
+  meta: ContainerPlaces & { readonly id: string; readonly env: ReadonlyMap<string, string> },
   exec: DbPlantExecutor,
   signal: AbortSignal,
-): Promise<SqliteDiscovery> {
-  const sortedRoots = sqliteRootsOf(meta)
-  if (sortedRoots.length === 0) return { kind: 'no_roots' }
-  const names = SQLITE_FILE_EXTENSIONS.flatMap((ext, i) => [
-    ...(i === 0 ? [] : ['-o']),
-    '-name',
-    `*.${ext}`,
-  ])
-  const pruned = PRUNED_TREES.flatMap(({ test, pattern }, i) => [
-    ...(i === 0 ? [] : ['-o']),
-    test,
-    pattern,
-  ])
-  const find = (unsearchable: readonly string[], tail: readonly string[]): string[] => [
-    'exec',
-    meta.id,
-    'find',
-    ...sortedRoots,
-    '-xdev',
-    '(',
-    ...pruned,
-    ')',
-    '-prune',
-    '-o',
-    ...(unsearchable.length === 0 ? [] : ['-type', 'd', '(', ...unsearchable, ')', '-prune', '-o']),
-    ...tail,
-  ]
-  const parse = (out: string): string[] => headerListedFiles(out, sortedRoots)
-  const discoverWithTail = async (dump: readonly string[]): Promise<SqliteDiscovery> => {
-    const listFiles = ['-type', 'f', '(', ...names, ')', '-print', '-o', ...dump]
-    let first: string
-    try {
-      first = await runAdmitted(exec, find([], listFiles), signal)
-    } catch (err) {
-      signal.throwIfAborted()
-      return unsearchablePruned(meta.id, errText(err), find, listFiles, parse, exec, signal)
-    }
-    return { kind: 'files', files: parse(first), unsearchable: [] }
-  }
-  const batched = await discoverWithTail(HEAD_HEADER_DUMP)
-  if (batched.kind !== 'failed') return batched
-  // A `head` without `-c` / `-v` (minimal container userland): the same listing with one POSIX `od` per file. When
-  // that fails too, the failure keeps both diagnostics verbatim (fail closed).
-  const legacy = await discoverWithTail(OD_HEADER_DUMP)
-  return legacy.kind === 'failed'
-    ? { kind: 'failed', detail: `${batched.detail}; od header fallback: ${legacy.detail}` }
-    : legacy
-}
-
-const runAdmitted = (
-  exec: DbPlantExecutor,
-  argv: string[],
-  signal: AbortSignal,
-): Promise<string> => {
-  assertSandboxRuleArgv(argv, 'lab')
-  return exec.run(argv, signal)
-}
-
-/** Distinct normalized absolute paths of a `find -print` listing (sorted). */
-const pathsOf = (out: string): string[] =>
-  [...new Set(out.split('\n').filter(f => f.startsWith('/') && f === posix.normalize(f)))].sort()
-
-const hasSqliteExtension = (file: string): boolean =>
-  SQLITE_FILE_EXTENSIONS.includes(posix.extname(file).slice(1).toLowerCase())
-
-/** A path as `find` prints it: absolute, normalized, one line. */
-const isListedPath = (path: string): boolean =>
-  path.startsWith('/') && !path.includes('\n') && path === posix.normalize(path)
-
-const HEAD_OPEN = '==> '
-const HEAD_CLOSE = ' <==\n'
-/** The exact 16-byte SQLite 3 header (`SQLite format 3` + NUL): ASCII, so it decodes to exactly 16 characters. */
-const SQLITE_MAGIC = 'SQLite format 3\0'
-
-/** The `==> <path> <==` header lines of `head -v` output: each header's start, its end and the file path it names. */
-function headSections(out: string): { open: number; end: number; path: string }[] {
-  const sections: { open: number; end: number; path: string }[] = []
-  let from = 0
-  for (let close = out.indexOf(HEAD_CLOSE); close !== -1; close = out.indexOf(HEAD_CLOSE, from)) {
-    // The latest opener before the closer: a path never holds a newline, so the header is one line.
-    const open = out.lastIndexOf(HEAD_OPEN, close - HEAD_OPEN.length)
-    const path = open >= from ? out.slice(open + HEAD_OPEN.length, close) : ''
-    if (path.length > 0 && isListedPath(path)) {
-      sections.push({ open, end: close + HEAD_CLOSE.length, path })
-      from = close + HEAD_CLOSE.length
-    } else from = close + 1
-  }
-  return sections
-}
-
-/**
- * The `find -print` text after a non-SQLite `head` body. Within one `head` run the body is <= 16 bytes followed by
- * the newline before the next header; only the last body of a `head` run can be directly followed (no newline) by a
- * `-print` path line of a SQLite-extension file under a discovery root. That glued line starts at the latest such
- * position within the 16-byte window; a body too short to hold one (<= 16 characters plus a separator) is all file
- * bytes, so text inside a file never lists a path.
- */
-function afterForeignBody(body: string, roots: readonly string[]): string {
-  const window = SQLITE_MAGIC.length
-  if (body.length <= window || (body.length === window + 1 && body.endsWith('\n'))) return ''
-  const underRoot = (path: string): boolean =>
-    roots.some(r => path === r || path.startsWith(`${r}/`))
-  for (let i = Math.min(window, body.length - 1); i >= 0; i--) {
-    if (body[i] !== '/') continue
-    const nl = body.indexOf('\n', i)
-    const line = body.slice(i, nl === -1 ? body.length : nl)
-    if (hasSqliteExtension(line) && isListedPath(line) && underRoot(line)) return body.slice(i)
-  }
-  const nl = body.indexOf('\n', window)
-  return nl === -1 ? '' : body.slice(nl + 1)
-}
-
-/**
- * The files of a `discoverSqliteFiles` listing (sorted, distinct). `find -print` path lines (absolute) are followed
- * by their `od` hex-dump line(s) under the `od` tail; under the `head` tail each `==> <path> <==` header is followed
- * by that file's first 16 bytes. A SQLite-extension path line is kept as listed (its header is checked by
- * `sqliteCandidateFiles`); any other file only when its dumped header is exactly the SQLite 3 header (an `od` / `head`
- * failure dumps nothing: the file is not shown to be SQLite). A header-like text inside a file's 16 bytes can never
- * be followed by the 16-byte SQLite header, so file contents never add a file. Kovo's own `S_0`
- * copies (`isLabUniverseScratchFile`; an interrupted run orphans them) are never the app's database.
- */
-function headerListedFiles(out: string, roots: readonly string[]): string[] {
-  const kept: string[] = []
-  const sections = headSections(out)
-  listedLines(out.slice(0, sections[0]?.open ?? out.length), kept)
-  sections.forEach((section, k) => {
-    const body = out.slice(section.end, sections[k + 1]?.open ?? out.length)
-    if (body.startsWith(SQLITE_MAGIC)) {
-      kept.push(section.path)
-      listedLines(body.slice(SQLITE_MAGIC.length), kept)
-    } else listedLines(afterForeignBody(body, roots), kept)
-  })
-  return pathsOf(kept.join('\n')).filter(file => !isLabUniverseScratchFile(file))
-}
-
-/** `find -print` path lines, each optionally followed by its `od` hex-dump line(s), appended to `kept`. */
-function listedLines(text: string, kept: string[]): void {
-  let path: string | null = null
-  let dump = ''
-  const flush = (): void => {
-    if (path !== null && (hasSqliteExtension(path) || sqliteHeaderOf(dump) === 'sqlite'))
-      kept.push(path)
-  }
-  for (const line of text.split('\n')) {
-    if (line.startsWith('/')) {
-      flush()
-      path = line
-      dump = ''
-    } else dump += `${line}\n`
-  }
-  flush()
-}
-
-/** A decimal id as `id` prints it (`id -u` / `id -G`), else null. */
-const numericId = (token: string): string | null =>
-  token.length > 0 && [...token].every(ch => ch >= '0' && ch <= '9') ? token : null
-
-/**
- * The `find` expression of a directory the user `uid` (groups `gids`) has no search (`x`) permission on, by POSIX
- * permission classes: the owner class for its own files, the group class for a file of one of its groups, else other.
- */
-function unsearchableBy(uid: string, gids: readonly string[]): string[] {
-  const inGroup = ['(', ...gids.flatMap((g, i) => [...(i === 0 ? [] : ['-o']), '-group', g]), ')']
-  return [
-    ...['(', '-user', uid, '!', '-perm', '-100', ')'],
-    ...['-o', '(', '!', '-user', uid, ...inGroup, '!', '-perm', '-010', ')'],
-    ...['-o', '(', '!', '-user', uid, '!', ...inGroup, '!', '-perm', '-001', ')'],
-  ]
-}
-
-/**
- * The failed listing's one retry (module doc): the container user's ids, a listing pruning every directory that user
- * cannot search, and the pruned directories themselves, each attested unsearchable by its own failing `ls -d <dir>/.`.
- * Any step that does not hold returns the original failure.
- */
-async function unsearchablePruned(
-  container: string,
-  detail: string,
-  find: (unsearchable: readonly string[], tail: readonly string[]) => string[],
-  listFiles: readonly string[],
-  parse: (out: string) => string[],
-  exec: DbPlantExecutor,
-  signal: AbortSignal,
-): Promise<SqliteDiscovery> {
-  const failed: SqliteDiscovery = { kind: 'failed', detail }
-  try {
-    const uid = numericId((await runAdmitted(exec, ['exec', container, 'id', '-u'], signal)).trim())
-    const groups = (await runAdmitted(exec, ['exec', container, 'id', '-G'], signal))
-      .trim()
-      .split(' ')
-    const gids = groups.map(numericId).filter((g): g is string => g !== null)
-    // The root user searches every directory: its failure is no permission gap.
-    if (uid === null || uid === '0' || gids.length === 0 || gids.length !== groups.length)
-      return failed
-    const unsearchable = unsearchableBy(uid, gids)
-    const files = parse(await runAdmitted(exec, find(unsearchable, listFiles), signal))
-    const listDirs = ['-type', 'd', '(', ...unsearchable, ')', '-prune', '-print']
-    const dirs = pathsOf(await runAdmitted(exec, find([], listDirs), signal))
-    const searchable = (dir: string): Promise<boolean> =>
-      runAdmitted(exec, ['exec', container, 'ls', '-d', '--', `${dir}/.`], signal).then(
-        () => true,
-        () => (signal.throwIfAborted(), false),
-      )
-    // Positive control: `ls` itself runs (the root directory is searchable by every user), so a failing `ls` below
-    // is the OS refusing the search, never a missing tool.
-    if (!(await searchable(''))) return failed
-    for (const dir of dirs) if (await searchable(dir)) return failed
-    return { kind: 'files', files, unsearchable: dirs }
-  } catch (err) {
-    signal.throwIfAborted()
-    return { kind: 'failed', detail: `${detail}; unsearchable-directory retry: ${errText(err)}` }
-  }
-}
-
-/** The 16-byte header every SQLite 3 database file starts with (`SQLite format 3` + NUL), as lowercase hex bytes. */
-const SQLITE_HEADER_HEX = [...Buffer.from('SQLite format 3\0', 'latin1')].map(b =>
-  b.toString(16).padStart(2, '0'),
-)
-
-/**
- * What a file's first 16 bytes say: the SQLite 3 header, an empty file (SQLite opens it as an empty database),
- * readable bytes of another format, or no readable header (`od` absent, file missing / unreadable).
- */
-export type SqliteHeader = 'sqlite' | 'empty' | 'foreign' | 'unreadable'
-
-/** Classifies `od -A n -t x1 -N 16` output (whitespace-separated hex bytes) against the SQLite 3 header. */
-export function sqliteHeaderOf(odOut: string): SqliteHeader {
-  const bytes = odOut
-    .replaceAll('\n', ' ')
-    .split(' ')
-    .filter(t => t.length > 0)
-    .map(t => t.toLowerCase())
-  if (bytes.length === 0) return 'empty'
-  if (!bytes.every(b => b.length === 2 && [...b].every(c => '0123456789abcdef'.includes(c))))
-    return 'unreadable'
-  return bytes.length === SQLITE_HEADER_HEX.length &&
-    bytes.every((b, i) => b === SQLITE_HEADER_HEX[i])
-    ? 'sqlite'
-    : 'foreign'
-}
-
-/**
- * Whether `file` exists in the container and is not a regular file (symlinks followed): both `test ! -f` and `test -e`
- * must exit 0. Only successes count, so a missing `test` binary, a failed exec, a missing path and a dangling symlink
- * all read as "not shown" and keep the candidate.
- */
-async function attestedNonRegular(
-  container: string,
-  file: string,
-  exec: DbPlantExecutor,
-  signal: AbortSignal,
-): Promise<boolean> {
-  try {
-    await runAdmitted(exec, ['exec', container, 'test', '!', '-f', file], signal)
-    await runAdmitted(exec, ['exec', container, 'test', '-e', file], signal)
-    return true
-  } catch {
-    signal.throwIfAborted()
-    return false
-  }
-}
-
-/** The `EISDIR` text of an `od` that was given a directory, looked for outside the path the error quotes. */
-const isDirectoryError = (err: unknown, file: string): boolean =>
-  errText(err).replaceAll(file, '').includes('Is a directory')
-
-/**
- * The SQLite candidates of `container` worth introspecting: every file except one attested to be no regular file
- * (checked first: `od` would block on a FIFO) and one whose header was read and is not the SQLite 3 header
- * (neither can hold a SQLite table, so it is never a database to verify). One POSIX
- * `exec <ctr> od -A n -t x1 -N 16 <file>` per file (no SQLite client needed); a file whose header cannot be read stays
- * a candidate, so a genuine database that fails introspection still lands in `unreachable` (fail closed).
- */
-export async function sqliteCandidateFiles(
-  container: string,
-  files: readonly string[],
-  exec: DbPlantExecutor,
-  signal: AbortSignal,
-): Promise<string[]> {
-  const kept: string[] = []
-  for (const file of files) {
-    if (await attestedNonRegular(container, file, exec, signal)) continue
-    const argv = ['exec', container, 'od', '-A', 'n', '-t', 'x1', '-N', '16', file]
+): Promise<FoundSqlite> {
+  const found = new Set<string>()
+  const unread: string[] = []
+  const notes: string[] = []
+  /** The SQLite files in the archive `argv` writes, or why it was not read. */
+  const read = async (argv: string[]): Promise<readonly string[] | Error> => {
     assertSandboxRuleArgv(argv, 'lab')
-    let header: SqliteHeader
     try {
-      header = sqliteHeaderOf(await exec.run(argv, signal))
+      return JSON.parse(await exec.run(argv, signal)) as string[]
     } catch (err) {
       signal.throwIfAborted()
-      // A container without `test` still names a directory through `od` itself.
-      header = isDirectoryError(err, file) ? 'foreign' : 'unreadable'
+      return err instanceof Error ? err : new Error(String(err))
     }
-    if (header !== 'foreign') kept.push(file)
   }
-  return kept
-}
+  const take = (paths: readonly string[]): void => {
+    for (const path of paths) if (isSearched(path, meta)) found.add(path)
+  }
 
-/** A path segment an app config expands at runtime (`%name%`, `${NAME}`, `$NAME`): not a literal directory. */
-const isPlaceholderSegment = (segment: string): boolean =>
-  (segment.length > 2 && segment.startsWith('%') && segment.endsWith('%')) ||
-  segment.startsWith('$')
+  const roots = sqliteRootsOf(meta)
+  const inMemory = roots.filter(root => isInMemory(root, meta))
+  const onDisk = roots.filter(root => !inMemory.includes(root))
+  // The archive of a folder holds what is mounted below it, too.
+  const outermost = onDisk.filter(root => !onDisk.some(over => root.startsWith(`${over}/`)))
+  const searches = outermost.map(async root => {
+    const files = await read(folderOnDisk(meta.id, root))
+    if (files instanceof Error) unread.push(`${root}: ${files.message}`)
+    else take(files.map(file => `${root}${belowTop(file)}`))
+  })
+  let memory: readonly string[] | Error = []
+  if (inMemory.length > 0) memory = await read(foldersInMemory(meta.id, inMemory))
+  await Promise.all(searches)
+  if (memory instanceof Error)
+    notes.push(`in memory, not looked at: ${inMemory.join(' ')}: ${memory.message}`)
+  else take(memory.map(file => posix.join('/', file)))
 
-/**
- * The SQLite files to introspect: every literal env-named path, every discovered file, and each placeholder path
- * resolved to the discovered files ending with its literal tail (the segments after its last placeholder). A
- * placeholder path no discovered file resolves is reported, never opened as a literal path.
- */
-export function resolveSqlitePaths(
-  named: readonly string[],
-  discovered: readonly string[],
-): { files: string[]; unresolved: string[] } {
-  const files = new Set<string>(discovered)
-  const unresolved: string[] = []
-  for (const path of named) {
-    const segments = path.split('/')
-    const last = segments.findLastIndex(isPlaceholderSegment)
-    if (last === -1) {
-      files.add(path)
-      continue
+  for (const [path, key] of sqliteFilesNamedIn(meta.env, meta.workdir)) {
+    const isFitted = [...found].some(file => literalEndOf(meta.env.get(key) ?? '', file) > 0)
+    // A search came past `path` and it was not there: the setting means a file that was found, if one fits.
+    if (found.has(path) || (isFitted && isSearched(path, meta))) continue
+    if (isInMemory(path, meta)) {
+      if (memory instanceof Error) unread.push(`${key} names a file in memory: ${memory.message}`)
+    } else if (path !== '/') {
+      const files = await read(namedFile(meta.id, path))
+      if (files instanceof Error) {
+        if (!isNoSuchFile(files)) unread.push(`the file ${key} names: ${files.message}`)
+      } else if (files.length > 0) found.add(path)
     }
-    const tail = `/${segments.slice(last + 1).join('/')}`
-    const hits = tail === '/' ? [] : discovered.filter(f => f.endsWith(tail))
-    if (hits.length === 0) unresolved.push(path)
-    for (const hit of hits) files.add(hit)
+    if (!found.has(path) && !isFitted) notes.push(`${key} names no SQLite file that is there`)
   }
-  return { files: [...files].sort(), unresolved }
+  const all = [...found].sort()
+  const files = chosenSqlite(all, meta.env)
+  const others = all.filter(file => !files.includes(file))
+  if (others.length > 0)
+    notes.push(`left out ${others.join(' ')}: the settings name ${files.join(' ')}`)
+  return { files, unread, notes }
 }
 
 /** One ladder rung's probe verdict: the client loaded, or the probe exec failed (its error text, verbatim). */

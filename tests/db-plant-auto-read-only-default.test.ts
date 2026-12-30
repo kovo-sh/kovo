@@ -13,6 +13,7 @@ import { delimiter, join } from 'node:path'
 import { after, describe, test, type TestContext } from 'node:test'
 import { DatabaseSync } from 'node:sqlite'
 import { spawnAsync } from './helpers/spawn-async.ts'
+import { shimArchives } from './helpers/sqlite-archives.ts'
 
 const ORIGIN = 'http://127.0.0.1:4312'
 const CONTAINER_DB_FILE = '/srv/app/data/app.db'
@@ -57,6 +58,7 @@ if (argv[0] === 'inspect') {
   process.stdout.write(JSON.stringify(['/lab-app-1', ['DATABASE_URL=sqlite://${CONTAINER_DB_FILE}'], '/srv/app']))
   process.exit(0)
 }
+${shimArchives([CONTAINER_DB_FILE])}
 if (argv[0] !== 'exec' || argv[2] !== 'sqlite3' || argv.at(-2) !== ${JSON.stringify(CONTAINER_DB_FILE)}) process.exit(7)
 const db = new DatabaseSync(${JSON.stringify(dbFile)})
 const sql = argv.at(-1)

@@ -31,6 +31,7 @@ import {
 } from '../src/server/runtime/lab/lab-sensors-handoff.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { sqliteListing } from './helpers/sqlite-archives.ts'
 import { inspectedMeta } from './helpers/inspected-meta.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
@@ -142,7 +143,8 @@ function engine(...ctrs: readonly Ctr[]): DbPlantExecutor {
           .map(id => render(argv[at + 1]!, documentOf(ctrs.find(c => c.id === id)!)))
           .join('\n')
       }
-      if (verb === 'exec' && argv[2] === 'find') return '' // no SQLite file in any container
+      const listing = sqliteListing(argv, [])
+      if (listing !== null) return listing
       throw new Error(`no such command: ${argv.join(' ')}`)
     },
     readSession: HERMETIC_READS,

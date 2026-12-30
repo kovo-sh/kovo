@@ -16,6 +16,7 @@ import { after, test } from 'node:test'
 import { DatabaseSync } from 'node:sqlite'
 import { listenDisposable } from './helpers/disposable.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
+import { shimArchives } from './helpers/sqlite-archives.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -52,6 +53,7 @@ if (argv[0] === 'inspect') {
   process.exit(0)
 }
 const file = files[argv[1]]
+${shimArchives([CONTAINER_DB_FILE])}
 if (argv[0] !== 'exec' || file === undefined || argv[2] !== 'sqlite3' || argv.at(-2) !== ${JSON.stringify(CONTAINER_DB_FILE)}) process.exit(7)
 const db = new DatabaseSync(file)
 const sql = argv.at(-1)

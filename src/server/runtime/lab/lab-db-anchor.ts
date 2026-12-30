@@ -138,7 +138,7 @@ export async function inspectContainerMeta(
     env,
     workdir: typeof workdir === 'string' && workdir.startsWith('/') ? workdir : '/',
     mounts: parseMounts(mounts),
-    ram: parseRamMounts(tmpfs, ipcMode),
+    ram: parseRamMounts(tmpfs, ipcMode, mounts),
     endpoints: parseEndpoints(networks),
   }
   return { kind: 'inspected', meta }

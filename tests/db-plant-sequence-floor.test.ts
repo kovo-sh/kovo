@@ -20,6 +20,7 @@ import { rowLines } from './helpers/db-row-stream.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
 import { printedRows } from './helpers/fake-sqlite3-cli.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { shimArchives, sqliteListing } from './helpers/sqlite-archives.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 const signal = new AbortController().signal
@@ -32,6 +33,8 @@ function sqliteExec(file: string, writes: string[]): DbPlantExecutor {
   return {
     async run(argv) {
       assertSandboxRuleArgv(argv, 'lab')
+      const listing = sqliteListing(argv, [CONTAINER_DB_FILE])
+      if (listing !== null) return listing
       assert.equal(argv[2], 'sqlite3')
       const db = new DatabaseSync(file)
       try {
@@ -405,6 +408,7 @@ const { DatabaseSync } = require('node:sqlite')
 const argv = process.argv.slice(2)
 if (argv[0] === 'ps') { process.stdout.write(argv.includes('label=com.docker.compose.project=lab') ? 'ctr-app\\n' : ''); process.exit(0) }
 if (argv[0] === 'inspect') { process.stdout.write(JSON.stringify(['/lab-app-1', ['DATABASE_URL=sqlite://${CONTAINER_DB_FILE}'], '/srv'])); process.exit(0) }
+${shimArchives([CONTAINER_DB_FILE])}
 if (argv[0] !== 'exec' || argv[2] !== 'sqlite3') process.exit(7)
 const db = new DatabaseSync(${JSON.stringify(dbFile)})
 const sql = argv.at(-1)

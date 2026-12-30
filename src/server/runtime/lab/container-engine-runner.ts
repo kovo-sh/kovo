@@ -17,6 +17,7 @@ import {
   workerEngineCli,
   type EngineCli,
 } from '../sandbox/worker-backend-portability.ts'
+import { archiveListingOf } from './lab-sqlite-archive.ts'
 import { assertSandboxRuleArgv, type SandboxRuleRole } from './sandbox-rule.ts'
 import { brandAcrossModuleCopies } from '../../core/js/module-copy-brand.ts'
 
@@ -145,7 +146,8 @@ export async function runEngineArgv(
 
 /**
  * `runEngineArgv` keeping only the newest `maxBytes` of output (and of the failure stderr): a long log streams through
- * a bounded tail-keep ring instead of buffering whole, and the cut is reported (`truncated`), never silent.
+ * a bounded tail-keep ring instead of buffering whole, and the cut is reported (`truncated`), never silent. The output of a
+ * command that writes an archive is the listing of it (`archiveListingOf`).
  */
 export async function runEngineArgvTail(
   argv: readonly string[],
@@ -167,7 +169,13 @@ export async function runEngineArgvTail(
   const stderr = new TailBytes(maxBytes)
   // `logs` replays the container's stderr on the CLI's stderr: it is body output, merged in arrival order (`2>&1`).
   const stderrIsPayload = verb === 'logs'
-  child.stdout?.on('data', (chunk: Buffer) => stdout.push(chunk))
+  const listing = child.stdout && archiveListingOf(args, child.stdout)
+  if (listing === null) child.stdout?.on('data', (chunk: Buffer) => stdout.push(chunk))
+  /** Why the archive is not whole, null when it is or the command writes none. */
+  const cut = listing?.then(
+    files => (stdout.push(Buffer.from(files)), null),
+    (err: unknown) => (err instanceof Error ? err.message : String(err)),
+  )
   child.stderr?.on('data', (chunk: Buffer) => {
     stderr.push(chunk)
     if (stderrIsPayload) stdout.push(chunk)
@@ -175,8 +183,9 @@ export async function runEngineArgvTail(
   return await new Promise<EngineArgvTail>((resolvePromise, reject) => {
     if (signal) teardown.use(addAbortListener(signal, () => reject(signal.reason)))
     child.once('error', reject)
-    child.once('close', (code, exitSignal) => {
-      if (code === 0) {
+    child.once('close', async (code, exitSignal) => {
+      const archive = await cut
+      if (cut === undefined ? code === 0 : archive === null) {
         const bytes = stdout.bytes()
         return resolvePromise({
           bytes,
@@ -189,7 +198,7 @@ export async function runEngineArgvTail(
       const stderrText = stderrIsPayload ? '' : stderr.bytes().toString('utf8').trim()
       const detail = stderrIsPayload
         ? `${status} (container output withheld)`
-        : stderrText || status
+        : stderrText || archive || status
       const message = `Docker command failed (${verb}): ${detail}`
       reject(new EngineArgvExitError(message, code, stderrText))
     })

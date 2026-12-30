@@ -4,6 +4,7 @@
  * afterwards sees the lab Kovo planned. The lab proxy it starts is a real unix-socket HTTP server answering 200.
  */
 import { hostname, tmpdir } from 'node:os'
+import { packsMemory, sqliteListing } from './sqlite-archives.ts'
 import { wholeInspect } from './whole-inspect.ts'
 import { createServer } from 'node:http'
 import type { Server } from 'node:http'
@@ -172,15 +173,14 @@ export function bootedLabEngine(t: { after(fn: () => Promise<void>): void }): Bo
       )
       return JSON.stringify(Object.fromEntries(members.map(c => [c.id, { Name: c.name }])))
     }
-    if (verb === 'exec' && args[2] === 'find') {
-      const roots = args.slice(3, args.indexOf('-xdev'))
-      const { files = [] } =
-        [...containers.values()].find(c => c.id.startsWith(args[1] ?? '')) ?? {}
-      return files.filter(f => roots.some(root => f.startsWith(`${root}/`))).join('\n')
-    }
-    // Every listed path is a regular file, so `test ! -f` exits 1.
-    if (verb === 'exec' && args[2] === 'test')
-      throw new Error('Docker command failed (exec): exit 1')
+    const asked = args.find(arg => /^[0-9a-f]{64}(:|$)/.test(arg))?.slice(0, 64)
+    const { files = [], tmpfs = [] } = [...containers.values()].find(c => c.id === asked) ?? {}
+    // The engine shows what is in memory as an empty folder.
+    const memory = ['/dev/shm', ...tmpfs.map(target => target.split(':')[0] ?? '')]
+    const isShown = (file: string) =>
+      packsMemory(args) || !memory.some(dir => file.startsWith(`${dir}/`))
+    const listing = sqliteListing(args, files.filter(isShown))
+    if (listing !== null) return listing
     if (verb === 'container' && args[1] === 'rm') for (const name of args) containers.delete(name)
     return ''
   }

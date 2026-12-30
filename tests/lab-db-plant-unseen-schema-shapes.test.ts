@@ -6,8 +6,8 @@
  *   1. a partial UNIQUE index (`WHERE deleted_at IS NULL`) is never a table-wide unique key (`indpred` / `partial`);
  *   2. the plant writes its canary into the marker column only (sibling format kept);
  *   3. one row holding the marker in two columns adopts; two rows still refuse `row_ambiguous`;
- *   4. a `find` failing on a directory the container user cannot search is retried with that directory pruned and
- *      OS-attested (typed `unsearchable` provenance, no veto); any unattested gap still vetoes `database_unverified`;
+ *   4. a directory the container user cannot search vetoes nothing, since the engine reads the container; one the engine
+ *      gives no archive of still vetoes `database_unverified`;
  *   5. `owner_fk_unproven` carries `blockedBy` (unresolved outsiders + blocking tables) beside its `U1`-`U6` code;
  *   6. a 1:1 UNIQUE-FK companion row is an identity facet; a non-unique / partial-unique FK stays ambiguous;
  *   7. role-scoped principal tables (the same login value in two tables) stay ambiguous; a
@@ -22,7 +22,6 @@ import { after, describe, test } from 'node:test'
 import { DatabaseSync } from 'node:sqlite'
 import { DRIVERS } from '../src/server/runtime/lab/db-engine/driver.ts'
 import { createDbPlant, type DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
-import { discoverSqliteFiles } from '../src/server/runtime/lab/lab-db-discovery.ts'
 import { resolveIdentities } from '../src/server/runtime/lab/lab-db-plant-identity.ts'
 import {
   type LabPlantPersona,
@@ -33,6 +32,7 @@ import { runLabSeedAdoption } from '../src/server/runtime/lab/lab-db-seed-adopti
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { printedRows } from './helpers/fake-sqlite3-cli.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { sqliteListing } from './helpers/sqlite-archives.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -55,12 +55,12 @@ function runSql(dbFile: string, sql: string): string {
   }
 }
 
-/** How the sidecar container's SQLite discovery behaves (`none`: no sidecar container at all). */
-type Sidecar = 'none' | 'eacces_attested' | 'eacces_root_user' | 'eacces_searchable'
+/** Whether a sidecar container runs beside the app, and whether the engine hands out an archive of it. */
+type Sidecar = 'none' | 'readable' | 'unreadable'
 
 /**
- * A compose lab: `ctr-app` names the SQLite file by URL; `ctr-side` (a sidecar without any database) fails its plain
- * `find` on a directory its user cannot search, as `sidecar` says.
+ * A compose lab: `ctr-app` names the SQLite file by URL; `ctr-side`, when there is one, holds no database, and a directory
+ * its own user cannot search.
  */
 function lab(dbFile: string, sidecar: Sidecar = 'none'): DbPlantExecutor {
   return {
@@ -74,30 +74,16 @@ function lab(dbFile: string, sidecar: Sidecar = 'none'): DbPlantExecutor {
         return argv.at(-1) === 'ctr-app'
           ? JSON.stringify(['/lab-app-1', [`DATABASE_URL=sqlite://${CONTAINER_DB_FILE}`], '/srv'])
           : JSON.stringify(['/lab-side-1', ['WORKER=1'], '/opt/side'])
-      if (argv[1] === 'ctr-side') return sidecarExec(argv.slice(2), sidecar)
-      if (argv[2] === 'find') return `${CONTAINER_DB_FILE}\n`
+      const isSidecar = argv.some(arg => arg.startsWith('ctr-side'))
+      if (isSidecar && sidecar === 'unreadable')
+        throw new Error('Error response from daemon: open /opt/side/private: Permission denied')
+      const listing = sqliteListing(argv, isSidecar ? [] : [CONTAINER_DB_FILE])
+      if (listing !== null) return listing
       assert.equal(argv[2], 'sqlite3')
       return runSql(dbFile, argv.at(-1)!)
     },
     readSession: HERMETIC_READS,
   }
-}
-
-/** The sidecar's in-container commands: a plain `find` refused by `/opt/side/private` (mode 0700, another owner). */
-function sidecarExec(cmd: readonly string[], sidecar: Sidecar): string {
-  const [bin, ...args] = cmd
-  if (bin === 'id')
-    return args[0] === '-u' ? (sidecar === 'eacces_root_user' ? '0\n' : '999\n') : '999 0\n'
-  if (bin === 'ls') {
-    if (args.at(-1) === '/.') return '/.\n'
-    if (args.at(-1) === '/opt/side/private/.' && sidecar === 'eacces_searchable')
-      return `${args.at(-1)}\n`
-    throw new Error(`ls: cannot access '${args.at(-1)}': Permission denied`)
-  }
-  assert.equal(bin, 'find')
-  if (!args.includes('-perm')) throw new Error("find: '/opt/side/private': Permission denied")
-  // The permission-pruned listing: no database file, one pruned directory.
-  return args.includes('*.db') ? '' : '/opt/side/private\n'
 }
 
 function db(schema: string): string {
@@ -254,36 +240,17 @@ describe('4. an unsearchable sidecar directory', () => {
   const people = [persona('alice', ['alice@lab.test']), persona('bob', ['bob@lab.test'])]
   const req = [{ persona: 'alice', plaintext: M.c }]
 
-  test('discovery prunes the OS-attested directory and reports it as typed provenance', async () => {
-    const ram = { tmpfs: [], shm: 'absent' } as const
-    const meta = { id: 'ctr-side', workdir: '/opt/side', mounts: [], ram }
-    const exec: DbPlantExecutor = {
-      async run(argv) {
-        assertSandboxRuleArgv(argv, 'lab')
-        return sidecarExec(argv.slice(2), 'eacces_attested')
-      },
-      readSession: HERMETIC_READS,
-    }
-    assert.deepEqual(await discoverSqliteFiles(meta, exec, signal), {
-      kind: 'files',
-      files: [],
-      unsearchable: ['/opt/side/private'],
-    })
-  })
-
-  test('an attested unsearchable sidecar directory vetoes nothing', async () => {
-    const outcome = await adopt(db(SCHEMA), people, req, 'eacces_attested')
+  test('the engine reads it like any other: no database in it, and it vetoes nothing', async () => {
+    const outcome = await adopt(db(SCHEMA), people, req, 'readable')
     assert.deepEqual(outcome.unreachable, [])
     assert.deepEqual(outcome.rows.map(brief), ['adopted:notes:41:body'])
   })
 
-  test('clean twins: the root user, or a pruned directory the OS still lets it search, keep the veto', async () => {
-    for (const sidecar of ['eacces_root_user', 'eacces_searchable'] as const) {
-      const outcome = await adopt(db(SCHEMA), people, req, sidecar)
-      assert.equal(outcome.unreachable.length, 1, sidecar)
-      assert.match(outcome.unreachable[0]!, /^sqlite discovery@ctr-side: .*Permission denied/)
-      assert.deepEqual(outcome.rows.map(brief), ['refused:database_unverified'], sidecar)
-    }
+  test('clean twin: a sidecar the engine gives no archive of keeps the veto', async () => {
+    const outcome = await adopt(db(SCHEMA), people, req, 'unreadable')
+    assert.equal(outcome.unreachable.length, 1)
+    assert.match(outcome.unreachable[0]!, /^sqlite discovery@ctr-side: .*Permission denied/)
+    assert.deepEqual(outcome.rows.map(brief), ['refused:database_unverified'])
   })
 })
 

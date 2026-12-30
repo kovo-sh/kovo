@@ -1,15 +1,14 @@
 /**
  * Cohort E: SQLite discovery by physical file format, zero-database fail-closed adoption, and the explicit adoption
  * denominator. Rung 1, hermetic, `$0`, < 5s.
- *   1. `discoverSqliteFiles` keeps an extensionless file whose first 16 bytes are `SQLite format 3\0` (the container's
- *      `find` / `od` are the host's real POSIX binaries over a temp tree), never a non-SQLite file, and never a SQLite
- *      file inside a pruned tree (`.git`, `node_modules`);
+ *   1. `findSqlite` keeps an extensionless file whose first 16 bytes are `SQLite format 3\0` (the engine's archive is one
+ *      the host's real `tar` makes of a temp tree), never a non-SQLite file, and never a SQLite file inside a pruned
+ *      tree (`.git`, `node_modules`);
  *   2. `runLabSeedAdoption` with zero inspected databases refuses `database_unverified`, never `row_absent`;
  *   3. `kovo-db-plant --adopt-markers --adopt-bundle-markers` (real process) reports explicit adopted / requested and
  *      bundle adopted / requested on separate scopes (`adopted <= requested` each), matching `adoptionExitOf`.
  */
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -17,11 +16,12 @@ import { after, describe, test } from 'node:test'
 import { DatabaseSync } from 'node:sqlite'
 import { ADOPTION_PARTIAL_EXIT_CODE } from '../scripts/lib/db-plant-adopt.mts'
 import type { DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
-import { discoverSqliteFiles } from '../src/server/runtime/lab/lab-db-discovery.ts'
+import { findSqlite } from '../src/server/runtime/lab/lab-db-discovery.ts'
 import { runLabSeedAdoption } from '../src/server/runtime/lab/lab-db-seed-adoption-run.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { runSqliteAuto } from './helpers/db-plant-adopt-sqlite-harness.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { sqliteListing, treeListing } from './helpers/sqlite-archives.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -56,17 +56,13 @@ describe('1. magic-header SQLite discovery', () => {
     const exec: DbPlantExecutor = {
       async run(argv) {
         assertSandboxRuleArgv(argv, 'lab')
-        assert.equal(argv[2], 'find')
-        return execFileSync('find', argv.slice(3), { encoding: 'utf8' })
+        return (await treeListing(argv, path => path)) ?? assert.fail(argv.join(' '))
       },
       readSession: HERMETIC_READS,
     }
-    const found = await discoverSqliteFiles(
-      { id: 'ctr-app', workdir: app, mounts: [], ram: { tmpfs: [], shm: 'absent' } },
-      exec,
-      signal,
-    )
-    assert.deepEqual(found, { kind: 'files', files: [live], unsearchable: [] })
+    const places = { workdir: app, mounts: [], ram: { tmpfs: [], shm: 'absent' } } as const
+    const found = await findSqlite({ id: 'ctr-app', env: new Map(), ...places }, exec, signal)
+    assert.deepEqual(found, { files: [live], unread: [], notes: [] })
   })
 })
 
@@ -80,7 +76,8 @@ describe('2. zero inspected databases fail closed', () => {
         assertSandboxRuleArgv(argv, 'lab')
         if (argv[0] === 'ps') return 'ctr-app\n'
         if (argv[0] === 'inspect') return JSON.stringify(['/lab-app-1', [], '/srv'])
-        if (argv[2] === 'find') return ''
+        const listing = sqliteListing(argv, [])
+        if (listing !== null) return listing
         throw new Error(`unexpected ${argv.join(' ')}`)
       },
       readSession: HERMETIC_READS,

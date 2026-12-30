@@ -4,7 +4,6 @@
  * `$0`, < 5s over a real temp SQLite DB (node:sqlite) and a scripted Postgres catalog.
  */
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -20,6 +19,7 @@ import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts
 import { printedRows } from './helpers/fake-sqlite3-cli.ts'
 import { catalogAnswer, rowLines } from './helpers/db-row-stream.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { sqliteListing } from './helpers/sqlite-archives.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -46,7 +46,6 @@ function sqliteExec(argvLog: string[][]): DbPlantExecutor {
     async run(argv) {
       assertSandboxRuleArgv(argv, 'lab')
       argvLog.push([...argv])
-      if (argv[2] === 'od') return execFileSync('od', argv.slice(3), { encoding: 'utf8' })
       const db = new DatabaseSync(argv.at(-2)!)
       try {
         const sql = argv.at(-1)!
@@ -150,7 +149,7 @@ describe('runLabDbPlantStartup attributes rows through the port lookup', () => {
         if (argv[0] === 'ps') return 'ctr-app'
         if (argv[0] === 'inspect')
           return JSON.stringify(['/lab-app-1', [`DATABASE_URL=sqlite://${file}`], '/'])
-        return db.run(argv, s)
+        return sqliteListing(argv, [file]) ?? db.run(argv, s)
       },
       readSession: HERMETIC_READS,
     }
@@ -187,7 +186,7 @@ describe('runLabDbPlantStartup attributes rows through the port lookup', () => {
           if (argv[0] === 'ps') return 'ctr-app'
           if (argv[0] === 'inspect')
             return JSON.stringify(['/lab-app-1', [`DATABASE_URL=sqlite://${file}`], '/'])
-          return db.run(argv, s)
+          return sqliteListing(argv, [file]) ?? db.run(argv, s)
         },
         readSession: HERMETIC_READS,
       },

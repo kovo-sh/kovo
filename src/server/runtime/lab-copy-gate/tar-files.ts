@@ -1,7 +1,7 @@
 /**
- * The regular files in a tar stream of the engine (`layer: runtime`), each with its first bytes. The engine writes the
- * headers, but the names in them are the lab's: they are only ever compared or sent back to the engine as JSON or as a
- * query value.
+ * The regular files in a tar stream of a container (`layer: runtime`), each with its first bytes, and which of them are SQLite
+ * databases. The names in it are the lab's: they are only ever compared or sent back to the engine as JSON, as a query value or
+ * as one word of an admitted command. A leaf module: the lab copy gate and the live labs both read archives with it.
  */
 
 export interface TarFile {
@@ -48,7 +48,7 @@ function paxRecords(body: Buffer): ReadonlyMap<string, string> {
 /**
  * Every regular file of `stream` with the first `keep` bytes of it, in the archive's order. Reads the stream to its end, or
  * closes it when the caller stops earlier or an entry is broken: the engine answers nothing else about a container, not
- * even whether it runs, while an archive of it is still open.
+ * even whether it runs, while an archive of it is still open. An archive without its end marker was cut, and throws.
  */
 export async function* tarFiles(
   stream: AsyncIterable<Buffer>,
@@ -88,10 +88,15 @@ async function* filesOf(chunks: AsyncIterator<Buffer>, keep: number): AsyncGener
   }
   let pax: ReadonlyMap<string, string> = new Map()
   let longName: string | null = null
+  let ended = false
   for (;;) {
     const header = await take(BLOCK, BLOCK)
-    if (header === null) return
-    if (header.every(byte => byte === 0)) continue // the end marker, then padding
+    if (header === null) {
+      if (ended) return
+      throw new Error('a tar stream has no end marker')
+    }
+    ended = header.every(byte => byte === 0)
+    if (ended) continue // the end marker, then padding
     const type = String.fromCharCode(header[156] ?? 0)
     const paxSize = pax.get('size')
     const size = paxSize === undefined ? sizeOf(header) : Number(paxSize)
@@ -114,4 +119,28 @@ async function* filesOf(chunks: AsyncIterator<Buffer>, keep: number): AsyncGener
       longName = null
     }
   }
+}
+
+/** How a SQLite database file starts. */
+const SQLITE_MAGIC = Buffer.from('SQLite format 3\0', 'latin1')
+
+/** The paths of the SQLite databases in one tar stream, as it names them. */
+export async function sqliteFilesIn(stream: AsyncIterable<Buffer>): Promise<string[]> {
+  const found: string[] = []
+  for await (const { path, start } of tarFiles(stream, SQLITE_MAGIC.length))
+    if (start.equals(SQLITE_MAGIC)) found.push(path)
+  return found
+}
+
+/** Whether one tar stream is of a single file, and that a SQLite database. Of a folder no more is read than its first file. */
+export async function isSqliteFile(stream: AsyncIterable<Buffer>): Promise<boolean> {
+  for await (const { path, start } of tarFiles(stream, SQLITE_MAGIC.length))
+    return !path.includes('/') && start.equals(SQLITE_MAGIC)
+  return false
+}
+
+/** What follows the name of the archived file or folder itself: the engine calls everything in an archive by that name. */
+export const belowTop = (path: string): string => {
+  const slash = path.indexOf('/')
+  return slash < 0 ? '' : path.slice(slash)
 }
