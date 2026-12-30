@@ -13,6 +13,7 @@ import { bearerCredentialValue, isTokenLike } from './credential-values.ts'
 import { PersonaAuthError } from './persona-auth-types.ts'
 import { sanitizedOriginPath } from './session-liveness-refusal.ts'
 import type { SignInTimers } from './sign-in-page-activity.ts'
+import { fragmentValues } from './sign-in-write-surface.ts'
 
 /** How the account's mail is read: the lab's catcher, what the mail holds, and the lab file's hint. */
 export type SignInMail = Extract<SignInEmailCode, { kind: 'lab_mail' }>
@@ -23,16 +24,19 @@ export type MailedSecret =
 
 type MailReading = MailedSecret | { readonly kind: 'refused'; readonly reason: string }
 
-/** What of a mailed secret no text may show: the code, or the link and each part of it that is a token. */
-export function mailedSecrets(mailed: MailedSecret): string[] {
-  if (mailed.kind === 'code') return [mailed.code]
-  const { pathname, searchParams } = new URL(mailed.url)
-  const tokens = [...pathname.split('/'), ...searchParams.values()].filter(part => {
+/** Each part of a mailed link that is a token. */
+export function linkTokens(link: string): string[] {
+  const { pathname, searchParams, hash } = new URL(link)
+  const parts = [...pathname.split('/'), ...searchParams.values(), ...fragmentValues(hash)]
+  return parts.filter(part => {
     const value = bearerCredentialValue(part)
     return value !== null && isTokenLike(value)
   })
-  return [mailed.url, ...tokens]
 }
+
+/** What of a mailed secret no text may show: the code, or the link and its tokens. */
+export const mailedSecrets = (mailed: MailedSecret): string[] =>
+  mailed.kind === 'code' ? [mailed.code] : [mailed.url, ...linkTokens(mailed.url)]
 
 export const NO_LAB_MAIL =
   'This account signs in by a mailed link or code, which Kovo reads from the mail catcher of a lab it booted: it cannot ' +

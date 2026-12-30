@@ -393,7 +393,8 @@ Images Kovo pins for Supabase (`SUPABASE_IMAGES` in `packages/cli/src/lab-supaba
 - PA-42 [ref:test-accounts] A form behind a button needs no `--login-url`; several forms, or a window over the control. «Kovo presses the page's controls and uses the one that opens the form» «Kovo names them and types nothing» «turn that window off for the lab»
 - PA-43 [ref:test-accounts] An agency with client companies: companies are tenants, staff one `superadmin` inside one of them. «name each **company** as a tenant» «Kovo compares roles only inside one tenant»
 - PA-44 [ref:test-accounts] Compare the role the app says with the label. «`data.checks[].appSays`» «get the same answer about themselves»
-- PA-45 [ref:test-accounts] A mailed-link account on a page that also has a password form. «Kovo sends the one that takes the address alone»
+- PA-45 [ref:test-accounts] A mailed-link account on a page that also has a password form. «Kovo sends the one that takes the address alone» «Kovo presses the page's controls, such as a tab, to find that form»
+- PA-52 [ref:test-accounts] The page behind a mailed link may have one button; what Kovo leaves alone there. «one form without a field, with one button that leads to the app» «it presses nothing and says what the page shows» «a script that signs in by a write of its own does not work»
 
 ## Live app (reference)
 

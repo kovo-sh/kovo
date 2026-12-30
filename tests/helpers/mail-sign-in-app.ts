@@ -38,12 +38,16 @@ export async function mailSignInApp(
   secret: SignInMail['secret'],
   send: Mailer = normal => [normal],
   loginPage: string = EMAIL_PAGE,
+  /** The page behind the link, for an app that signs in only when somebody presses something there (`/confirm`). */
+  behindLink: ((token: string) => string) | null = null,
 ) {
   const catcher = new StubCatcher()
   /** Every token or code the app gave out, and the ones somebody used, in order. */
   const issued: string[] = []
   const used: string[] = []
   const landed: string[] = []
+  /** The token of each link that was opened, when a page stands behind it. */
+  const opened: string[] = []
   const live = new Set<string>()
   let origin = ''
   const issue = (): string => {
@@ -90,8 +94,16 @@ export async function mailSignInApp(
       }
       case 'GET /code':
         return page(CODE_PAGE)
-      case 'GET /verify':
+      case 'GET /verify': {
+        const token = url.searchParams.get('token') ?? ''
+        if (behindLink === null) return verify(token)
+        opened.push(token)
+        return page(behindLink(token))
+      }
+      case 'GET /confirm':
         return verify(url.searchParams.get('token') ?? '')
+      case 'POST /confirm':
+        return verify(new URLSearchParams(body).get('token') ?? '')
       case 'POST /verify':
         return verify(new URLSearchParams(body).get('code') ?? '')
       case 'GET /home':
@@ -109,5 +121,5 @@ export async function mailSignInApp(
   })
   /** A mail with a working link or code nobody asked for just now. */
   const deliverEarlier = (to: string): void => catcher.deliver(mailFor(issue(), to))
-  return { ...app, ...{ catcher, issued, used, landed, mail, deliverEarlier } }
+  return { ...app, ...{ catcher, issued, used, landed, opened, mail, deliverEarlier } }
 }

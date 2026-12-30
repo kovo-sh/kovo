@@ -22,6 +22,8 @@
  *   answer ends the step before the page gets it, unless it is an error or leads to an identity provider.
  * - Opening the link the app mailed the account is the host's own navigation and commits the sign-in like a pressed form
  *   does, although it is a read: that exact URL, once. Its step lets no write leave.
+ * - The page of a mailed link may sign in only when its one button is pressed. That press is a step of its own: what commits is
+ *   the navigation it starts, or a request with the token of the link. Until the press that page only reads.
  * - Any other write may be a sign-in the gate cannot recognise, so a step lets ONE of them leave. It is refused as well
  *   when an earlier step's answer gave a value it carries, in a header, a cookie, its URL or its body. A commit is never
  *   refused for such a value in its URL or body, nor for the write before it: a nonce fetched first is part of a login.
@@ -78,6 +80,8 @@ export type SignInStepIntent =
   | { readonly kind: 'mfa'; readonly typed: string }
   /** Open the link the app mailed the account: nothing is typed. */
   | { readonly kind: 'mailed_link'; readonly url: string }
+  /** Press the one button of the page that link opened. `tokens`: the parts of the link that are one. */
+  | { readonly kind: 'mailed_link_button'; readonly tokens: readonly string[] }
 
 /** What an answer gave the page; the gate is told only what {@link SignInCustodyGate.inspects} asked for. */
 export type SignInDelivery =
@@ -214,10 +218,15 @@ export interface SignInStepHandle {
 const toApp = ({ role }: Dispatched): boolean =>
   role.kind !== 'identity_provider' && role.kind !== 'renewal'
 
-/** Whether `request` is the host opening the mailed link of `step`: the page going to exactly that URL, for the first time. */
-function opensMailedLink(request: SignInRequest, { intent, press }: HostStep): boolean {
-  if (intent.kind !== 'mailed_link' || press !== 'pressed') return false
+/**
+ * Whether `request` is the host opening the mailed link of `step`, the page going to exactly that URL for the first time, or
+ * where the page goes first once the host pressed the button behind it.
+ */
+function followsMailedLink(request: SignInRequest, { intent, press }: HostStep): boolean {
+  if (press !== 'pressed') return false
   if (request.target !== 'page_navigation' || request.method !== 'GET') return false
+  if (intent.kind === 'mailed_link_button') return true
+  if (intent.kind !== 'mailed_link') return false
   const [asked, mailed] = [new URL(request.url), new URL(intent.url)]
   asked.hash = mailed.hash = ''
   return asked.href === mailed.href
@@ -526,7 +535,7 @@ export class SignInCustodyGate {
 
   /**
    * A read passes in every phase. One that carries the typed secret signs in like a write, and so does the host opening
-   * the mailed link; an account name does not.
+   * the mailed link or pressing the button behind it; an account name does not.
    */
   async #read(request: SignInRequest): Promise<SignInRequestRuling> {
     for (let held = false; ; held = true) {
@@ -534,7 +543,7 @@ export class SignInCustodyGate {
       if (held && (step.kind !== 'submitting' || step.closing)) return this.#refuse(STILL_WAITING)
       if (step.kind !== 'submitting' || step.intent.kind === 'identifier')
         return this.#pass(request)
-      const opens = opensMailedLink(request, step)
+      const opens = followsMailedLink(request, step)
       if (!opens && !this.#carriesTyped(request, step)) return this.#pass(request)
       if (this.#underWay().length === 0) {
         if (opens) {
@@ -564,6 +573,9 @@ export class SignInCustodyGate {
   #carriesTyped(request: SignInRequest, step: HostStep): boolean {
     const { intent } = step
     if (intent.kind === 'handoff' || intent.kind === 'mailed_link' || step.spent) return false
+    // Nothing is typed there: what the button hands over is the link's own token.
+    if (intent.kind === 'mailed_link_button')
+      return step.press !== 'awaited' && intent.tokens.some(token => request.carried.has(token))
     return (
       request.carried.has(intent.typed) ||
       request.headers.some(
@@ -654,6 +666,9 @@ export class SignInCustodyGate {
     // The link signs in, and no write of the page it is opened from does.
     if (step.intent.kind === 'mailed_link')
       return this.#refuse(null, 'only the mailed link signs this account in')
+    const behindLink = step.intent.kind === 'mailed_link_button'
+    if (behindLink && step.press === 'awaited')
+      return this.#refuse(null, 'Kovo had not pressed the button of the page yet')
     const typed = this.#carriesTyped(request, step)
     const signed = credentialHeaderLines(request).find(
       line => !(typed && signsWithTyped(line[1], step.intent)) && !this.#accountService.signs(line),
@@ -680,7 +695,8 @@ export class SignInCustodyGate {
       // Nobody saw what the provider gave, so this may be it.
       if (this.#fromIdp.size === 0) return { kind: 'commit', by: 'idp_handoff' }
     }
-    if (step.intent.kind === 'mfa' || this.#epoch === 'secret_committed')
+    // The answer to the link itself was no sign-in when its page has a button for that.
+    if (step.intent.kind === 'mfa' || (this.#epoch === 'secret_committed' && !behindLink))
       return this.#refuse('Kovo had already typed a secret, and it did not carry the next one')
     if ([...request.carried].flatMap(carriedForms).some(value => this.#fromApp.has(value)))
       return this.#refuse('its URL or body carried a value an earlier answer had given')
