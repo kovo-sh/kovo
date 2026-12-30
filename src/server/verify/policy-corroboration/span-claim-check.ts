@@ -30,6 +30,7 @@ import {
 import type { CaseForkLabel } from './case-fork-label.ts'
 import type { HostReviewFault, ReviewLimitEnd } from './host-review-fault.ts'
 import { fitProbe, requestBytesOf } from './span-claim-probe-fit.ts'
+import { QUOTE_SOURCE_RULE, unheldQuoteOf } from './span-claim-quotes.ts'
 import {
   ATTRIBUTE_OR_COMMENT_MARK,
   MASKED_SOURCE_MARK,
@@ -128,13 +129,13 @@ export interface SpanClaimCheckInput extends SourceReviewFacts {
 export type SpanClaimFinding =
   | { readonly kind: 'consistent' }
   /**
-   * The cited lines or the probe refute a claim: any report that names a contradiction.
+   * The cited lines or the probe refute a claim: any report whose contradictions all quote them.
    * The reviewer may correct it once, then all is checked again; the check itself is never asked again.
    */
   | { readonly kind: 'contradicted'; readonly detail: string }
   /** The evidence neither shows nor refutes a claim. The reviewer may drop or re-support it once, then all is checked again. */
   | { readonly kind: 'not_established'; readonly detail: string }
-  /** No report could be read. The check alone is asked again, never the reviewer. */
+  /** No report could be read, or one quotes what neither the cited lines nor the probe hold. The check alone is asked again, never the reviewer. */
   | { readonly kind: 'decode_failed'; readonly detail: string }
 
 /** How one check call ended: the model's settled report, or a limit of the pass before it. */
@@ -472,30 +473,19 @@ export function spanClaimUserMessageOf(input: SpanClaimCheckInput): string {
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   v !== null && typeof v === 'object' && !Array.isArray(v)
 
-/** A list's entries as text, or `null` when it is no list or an entry has other fields than `fields`, each a string. */
-function entryLinesOf<K extends string>(
+/** A list's entries, or `null` when it is no list or an entry has other fields than `fields`, each a string. */
+function entriesOf<K extends string>(
   raw: unknown,
   fields: readonly K[],
-  lineOf: (entry: Readonly<Record<K, string>>) => string,
-): readonly string[] | null {
+): readonly Readonly<Record<K, string>>[] | null {
   if (!Array.isArray(raw)) return null
   const isEntry = (entry: unknown): entry is Record<K, string> =>
     isRecord(entry) &&
     Object.keys(entry).length === fields.length &&
     fields.every(field => typeof entry[field] === 'string')
   const entries: readonly unknown[] = raw
-  return entries.every(isEntry) ? entries.map(lineOf) : null
+  return entries.every(isEntry) ? entries : null
 }
-
-const contradictionLinesOf = (raw: unknown): readonly string[] | null =>
-  entryLinesOf(
-    raw,
-    ['claim', 'opposingQuote', 'line'],
-    e => `${e.claim.trim()} -> ${e.line.trim()}: ${e.opposingQuote.trim()}`,
-  )
-
-const unestablishedLinesOf = (raw: unknown): readonly string[] | null =>
-  entryLinesOf(raw, ['claim', 'evidence'], e => `${e.claim.trim()} -> ${e.evidence.trim()}`)
 
 type ParsedReport =
   | { readonly kind: 'object'; readonly raw: Record<string, unknown> }
@@ -521,27 +511,43 @@ const isEmptyList = (raw: unknown): boolean => Array.isArray(raw) && raw.length 
 /**
  * Fail-closed decode of one `report_span_check` call's raw arguments: one variant of the union, by its `verdict` tag. The
  * schema cannot state another shape, but a model may still send one. `decode_failed` is asked again, so a call off the
- * union that names a contradiction stays `contradicted`: no second draw may replace what the check already named. An empty
- * list of another variant names nothing and is ignored.
+ * union that names a contradiction with a quote from `quotable` (`quotableTextsOf`) stays `contradicted`: no second draw may
+ * replace what the evidence shows. A contradiction that is no full entry, or quotes any other text, shows nothing and is
+ * asked again. An empty list of another variant names nothing and is ignored.
  */
-export function decodeSpanClaimReport(rawArguments: string): SpanClaimFinding {
+export function decodeSpanClaimReport(
+  rawArguments: string,
+  quotable: () => readonly string[],
+): SpanClaimFinding {
   const undecoded = (detail: string): SpanClaimFinding => ({ kind: 'decode_failed', detail })
   const parsed = parseReport(rawArguments)
   if (parsed.kind === 'unreadable') return undecoded(parsed.detail)
   const { verdict, contradictions = [], unestablished = [], ...unexpected } = parsed.raw
   if (verdict === 'contradicted' || listsEntries(contradictions)) {
-    const detail = contradictionLinesOf(contradictions)?.join('; ')
-    return {
-      kind: 'contradicted',
-      detail: (detail ?? JSON.stringify(contradictions)) || '(no detail)',
-    }
+    const named = entriesOf(contradictions, ['claim', 'opposingQuote', 'line'])
+    if (named === null)
+      return undecoded(
+        `contradictions not a list of { claim, opposingQuote, line }: ${QUOTE_SOURCE_RULE}`,
+      )
+    const unheld = unheldQuoteOf(
+      named.map(e => e.opposingQuote),
+      quotable(),
+    )
+    if (unheld !== null)
+      return undecoded(
+        `opposingQuote ${JSON.stringify(unheld)} is in no cited line and not in the PROBE: ${QUOTE_SOURCE_RULE}`,
+      )
+    const lines = named.map(e => `${e.claim.trim()} -> ${e.line.trim()}: ${e.opposingQuote.trim()}`)
+    return { kind: 'contradicted', detail: lines.join('; ') || '(no detail)' }
   }
   const [extra] = Object.keys(unexpected)
   if (extra !== undefined) return undecoded(`unexpected key ${extra}`)
   if (!isEmptyList(contradictions)) return undecoded('contradictions is not a list')
-  const open = unestablishedLinesOf(unestablished)
+  const open = entriesOf(unestablished, ['claim', 'evidence'])
   if (open === null) return undecoded('unestablished not a list of { claim, evidence }')
-  if (verdict === 'not_established' || (verdict === 'consistent' && open.length > 0))
-    return { kind: 'not_established', detail: open.join('; ') || '(no detail)' }
+  if (verdict === 'not_established' || (verdict === 'consistent' && open.length > 0)) {
+    const lines = open.map(e => `${e.claim.trim()} -> ${e.evidence.trim()}`)
+    return { kind: 'not_established', detail: lines.join('; ') || '(no detail)' }
+  }
   return verdict === 'consistent' ? { kind: 'consistent' } : undecoded(`verdict ${String(verdict)}`)
 }

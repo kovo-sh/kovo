@@ -13,7 +13,7 @@
  *      rule: the first ended `label_insufficient_evidence` although it cited both an `unguarded_path` and a
  *      `restriction`, even after it was asked once, in the conversation, which fact is missing (`insufficient-
  *      evidence-followup.ts`). No other end earns either: not an acquittal, not an uncited `INSUFFICIENT_EVIDENCE`,
- *      and no conversation whose conviction the span-claim check contradicted or withheld. The second runs the whole of steps 4
+ *      and no conversation whose conviction the span-claim check withheld for good. The second runs the whole of steps 4
  *      and 5; what it answers settles the case, and when it answers nothing the first answer stands. The caller sizes
  *      `lanes` to the cases it can pay for, and the live provider's health paces how many are open within it
  *      (`attorney-burst-pacer.ts`). No per-case step, turn or call cap exists; the pass ends at the caller's `signal`

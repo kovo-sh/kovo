@@ -140,20 +140,20 @@ describe('1. a contradicted conviction goes back once', () => {
       'span_claim_mismatch',
     ],
     ['the same call repeated', [WRONG, CONTRADICTED, WRONG], 'span_claim_mismatch'],
-    [
-      'a withdrawal to INSUFFICIENT_EVIDENCE, which earns no fresh conversation',
-      [
-        ...[WRONG, CONTRADICTED],
-        convicts('The evidence does not decide it.', { label: 'INSUFFICIENT_EVIDENCE' }),
-      ],
-      'label_insufficient_evidence',
-    ],
   ] as const
   for (const [name, script, reason] of FINAL)
     test(`CLEAN: ${name} is final`, async t => {
       const { end } = await reviewed(t, [...script, THIRD, CONSISTENT, CONSISTENT])
       assert.deepEqual(end, abstains(reason, script.length, 1))
     })
+
+  test('TP: a withdrawal to a well-cited INSUFFICIENT_EVIDENCE is asked once, and the conviction that follows is checked', async t => {
+    const hedge = convicts('The evidence does not decide it.', { label: 'INSUFFICIENT_EVIDENCE' })
+    const { end } = await reviewed(t, [WRONG, CONTRADICTED, hedge, THIRD, CONSISTENT])
+    assert.deepEqual(end, {
+      ...{ outcomes: { judged: 1 }, persisted: 1, requests: 5, sentBack: 1, retried: 0 },
+    })
+  })
 
   test('the correction quotes the finding and names no label', () => {
     for (const text of [contradictedCorrectionOf(LINE), unestablishedCorrectionOf(LINE)]) {
@@ -197,7 +197,7 @@ describe('3. a create is restricted only by a create rule', () => {
       contradictions: [
         {
           claim: 'reads of keys are restricted',
-          ...{ opposingQuote: 'list guards reads, not creates', line: 'src/keys.js:2' },
+          ...{ opposingQuote: 'res.json(keys)', line: 'src/keys.js:2' },
         },
       ],
       verdict: 'contradicted',

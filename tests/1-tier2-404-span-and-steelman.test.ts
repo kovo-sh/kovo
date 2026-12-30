@@ -104,7 +104,8 @@ const modelOf = (): SwarmLlmPort => ({
     const excused = EXCEPTION.every(rule => flat(system).includes(rule)) && (refused || scoped)
     const notes = probe.probedObjectNotFound.map(d => ({
       claim: 'the 404 denies this actor',
-      evidence: d.refused.path,
+      opposingQuote: d.refused.path,
+      line: 'probedObjectNotFound',
     }))
     const contradictions = excused ? [] : notes
     const verdict = contradictions.length > 0 ? 'contradicted' : 'consistent'
