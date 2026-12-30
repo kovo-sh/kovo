@@ -432,7 +432,13 @@ test('the ready message names the hosts, the path of the key and what is not cov
   const [data] = firebaseReports(withFirestore(t), signInRoutes(NO_SIGN_IN))
   assert.ok(!data.untested.includes('Firestore'))
   assert.ok(data.untested.includes('Realtime Database'))
-  for (const says of [/gRPC/, /listen/, /indexes/, /after a stop/, /Kovo's own browser/])
+  for (const says of [
+    /onSnapshot and BulkWriter on a server/,
+    /listen/,
+    /indexes/,
+    /after a stop/,
+    /Kovo's own browser/,
+  ])
     assert.ok(data.untested.some(what => says.test(what)) && says.test(data.note), String(says))
   assert.ok(data.routes.includes("firestore.googleapis.com -> Kovo's Firestore"))
 })

@@ -122,6 +122,11 @@ const CA_ENV = Object.freeze({
   REQUESTS_CA_BUNDLE: LAB_CA_BUNDLE_PATH,
   CURL_CA_BUNDLE: LAB_CA_BUNDLE_PATH,
 })
+/** gRPC reads none of those: in Python it brings its own list of certificates. This names another one, for the Node library too. */
+const GRPC_CA_VARIABLE = 'GRPC_DEFAULT_SSL_ROOTS_FILE_PATH'
+/** The certificates of a service. The lab file may name its own for gRPC. @param {any} svc of the compose model */
+const caEnv = svc =>
+  Object.hasOwn(svc.environment ?? {}, GRPC_CA_VARIABLE) ? CA_ENV : { ...CA_ENV, [GRPC_CA_VARIABLE]: LAB_CA_BUNDLE_PATH }
 const CA_CONFIG = 'kovo-lab-ca'
 const CA_BUNDLE_CONFIG = 'kovo-lab-ca-bundle'
 const fakeTlsConfig = composeService => `kovo-fake-tls-${composeService}`
@@ -344,7 +349,8 @@ export function egressOverride(aliases, model, externalServices, nets, transpare
     const own = (out[name] ??= {})
     // A proxy the lab file itself sets is the app's own business.
     const unset = RUNTIME_PROXY_VARS.filter(v => !Object.hasOwn(svc.environment ?? {}, v))
-    own.environment = { ...own.environment, ...Object.fromEntries(unset.map(v => [v, null])), ...(transparent.kind === 'on' ? CA_ENV : {}) }
+    const trusts = transparent.kind === 'on' ? caEnv(svc) : {}
+    own.environment = { ...own.environment, ...Object.fromEntries(unset.map(v => [v, null])), ...trusts }
     own.depends_on = { ...own.depends_on, [EGRESS_SERVICE]: { condition: 'service_healthy' } }
     if (transparent.kind === 'on') mountTrust(own, name, leaves)
     // A service sharing another's network namespace (`network_mode: service:x`) takes that service's name server.
