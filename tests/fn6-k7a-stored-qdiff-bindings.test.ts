@@ -8,7 +8,7 @@
  */
 import assert from 'node:assert/strict'
 import { createHash, randomUUID } from 'node:crypto'
-import { after, describe, test, type TestContext } from 'node:test'
+import { describe, test, type TestContext } from 'node:test'
 
 import {
   mutatorCategoryOf,
@@ -47,11 +47,6 @@ const corpus = loadPinCase('fn6-k7a-stored-created-id-clean-twin-fp')
 // ---- Section 1: the real prove host ----
 
 describe('C-43 stored created-object trigger through the real prove host (loopback)', () => {
-  const disposers: Array<() => Promise<void> | void> = []
-  after(async () => {
-    for (const fn of disposers.reverse()) await fn()
-  })
-
   type Carrier = 'json_path' | 'json_query' | 'location'
   type Mode = 'interpreted' | 'parameterized'
   /** `POST /api/reports` saves a filter as a new report; its run applies the filter (or matches it as data). */
@@ -104,9 +99,10 @@ describe('C-43 stored created-object trigger through the real prove host (loopba
     await run(await store(bp.trueArm));
     await run(await store(bp.falseArm));
   `
-  async function prove(target: string, carrier: Carrier) {
+  /** Its runtime closes with the case, so the next case's run takes over the loaded snapshot thread. */
+  async function prove(t: TestContext, target: string, carrier: Carrier) {
     const rt = await createSeamScanRuntime({ target })
-    disposers.push(() => rt.dispose())
+    t.after(() => rt.dispose())
     const out = await rt.kernel.runProofScript({
       oracle: 'query_differential',
       mode: 'sqli_boolean',
@@ -117,12 +113,16 @@ describe('C-43 stored created-object trigger through the real prove host (loopba
 
   for (const carrier of ['json_path', 'json_query', 'location'] as const) {
     test(`TP twin: a saved filter run by its created id confirms (${carrier})`, async t => {
-      const { out, windows } = await prove(await reportsApp(t, carrier, 'interpreted'), carrier)
+      const { out, windows } = await prove(t, await reportsApp(t, carrier, 'interpreted'), carrier)
       assert.equal(out.confirmed, true, JSON.stringify(out))
       assert.ok(windows > 0, `stored windows: ${windows}`)
     })
     test(`clean twin: a parameterized saved filter never confirms (${carrier})`, async t => {
-      const { out, windows } = await prove(await reportsApp(t, carrier, 'parameterized'), carrier)
+      const { out, windows } = await prove(
+        t,
+        await reportsApp(t, carrier, 'parameterized'),
+        carrier,
+      )
       assert.equal(out.confirmed, false, JSON.stringify(out))
       assert.ok(windows > 0, `stored windows: ${windows}`)
     })
