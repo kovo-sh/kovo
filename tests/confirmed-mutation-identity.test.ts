@@ -9,7 +9,11 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test, { type TestContext } from 'node:test'
-import { bindHostReceiptPersistence } from '../src/server/engine/coding-swarm/seam-host-receipt.ts'
+import {
+  bindHostReceiptPersistence,
+  hostReceiptMutationOf,
+  hostReceiptTargetOf,
+} from '../src/server/engine/coding-swarm/seam-host-receipt.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { HostMintedOracle } from '../src/server/kernel/support/host-mint-oracle.ts'
 import { Store } from '../src/server/store.ts'
@@ -149,6 +153,50 @@ test('an input the host cannot single out is unrecorded; an authorization claim 
   assert.deepEqual(h.confirm([plantedElsewhere, pathOnly]).mutation, unrecorded, 'another route')
   const read = h.confirm([query('id')], { oracle: 'cross_tenant_read', vulnClass: 'bola' })
   assert.deepEqual(read.mutation, { kind: 'whole_operation' })
+})
+
+test('a planted path names the one input that carried it; a second copy or an unread plane names none', () => {
+  const sentinelPath = '/tmp/kovo-fs-Ab12Cd/secret-0123456789ab'
+  const escape = encodeURIComponent(`../../..${sentinelPath}`)
+  const mutationOf = (probe: {
+    readonly path: string
+    readonly headers?: Record<string, string> | null
+    readonly body?: string
+  }) => {
+    const log = new HostFactLog({ runId: RUN })
+    const arm = { origin: ORIGIN, method: probe.body === undefined ? 'GET' : 'POST', status: 200 }
+    log.recordExchange({
+      ...{ ...arm, exchangeId: 'control', pathAndQuery: '/files?name=notes.txt&theme=light' },
+      requestHeaders: {},
+    })
+    log.recordExchange({
+      ...{ ...arm, exchangeId: 'variant', pathAndQuery: probe.path },
+      requestHeaders: probe.headers === undefined ? {} : probe.headers,
+      rawRequestBody: probe.body ?? null,
+    })
+    const exchangeIds = ['control', 'variant']
+    return hostReceiptMutationOf(
+      {
+        ...{ oracle: 'file_boundary', vulnClass: 'path_traversal', confirmed: true },
+        ...{ reasonCode: 'confirmed', exchangeIds, oobEventIds: [], settlement: 'two_round' },
+        target: hostReceiptTargetOf({ exchangeIds, sentinelPath }, 'variant'),
+      },
+      log,
+    )
+  }
+  const unrecorded = { kind: 'unrecorded' }
+  const single = `/files?name=${escape}&theme=light`
+  assert.deepEqual(mutationOf({ path: single }), input('name', 'query'))
+  const json = { 'content-type': 'application/json' }
+  const body = JSON.stringify({ file: sentinelPath, theme: 'light' })
+  assert.deepEqual(mutationOf({ path: '/files', headers: json, body }), input('file', 'body'))
+  const both = `/files?name=${escape}&theme=${escape}`
+  assert.deepEqual(mutationOf({ path: both }), unrecorded, 'two query slots')
+  const header = { 'x-file': sentinelPath }
+  assert.deepEqual(mutationOf({ path: single, headers: header }), unrecorded, 'a header beside it')
+  assert.deepEqual(mutationOf({ path: single, headers: null }), unrecorded, 'headers unrecorded')
+  assert.deepEqual(mutationOf({ path: `/files/${escape}` }), unrecorded, 'a path segment')
+  assert.deepEqual(mutationOf({ path: '/files?id=7' }), unrecorded, 'sent by an earlier request')
 })
 
 test('whole_operation and unrecorded keep the operation-wide fingerprint; an input extends it', () => {

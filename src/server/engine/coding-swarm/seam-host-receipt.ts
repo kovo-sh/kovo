@@ -116,9 +116,15 @@ export interface HostReceiptWebSocketEndpoint {
  * its finding names that request (never a readback hop either); every other route names its decisive probe exchange, else
  * the last cited exchange. `unattributed`: the round named a page or socket the host cannot read (fails closed).
  * `chain_composite`: the round settled through a kernel-confirmed composite chain (attributed to its last HTTP hop).
+ * `sentinel_probe`: a decisive probe exchange whose round crossed to a file or directory the host planted.
  */
 export type HostReceiptTarget =
   | { readonly kind: 'probe_exchange'; readonly exchangeId: string }
+  | {
+      readonly kind: 'sentinel_probe'
+      readonly exchangeId: string
+      readonly sentinel: PlantedSentinel
+    }
   | { readonly kind: 'executing_page'; readonly page: HostReceiptExecutingPage }
   | { readonly kind: 'websocket_endpoint'; readonly endpoint: HostReceiptWebSocketEndpoint }
   | { readonly kind: 'navigated_request'; readonly target: ProofNavigatedTarget }
@@ -126,7 +132,20 @@ export type HostReceiptTarget =
   | { readonly kind: 'unattributed' }
   | { readonly kind: 'chain_composite'; readonly chain: ConfirmedChainComposite }
 
+/** How a request names a host-planted path: its random parent directory alone, and that directory with its entry. */
+interface PlantedSentinel {
+  readonly directory: string
+  readonly location: string
+}
+
 const isNonEmptyString = (v: unknown): v is string => typeof v === 'string' && v.length > 0
+
+/** The sentinel a round's `sentinelPath` names; a path with no parent directory names none. */
+function plantedSentinelOf(raw: unknown): PlantedSentinel | null {
+  if (!isNonEmptyString(raw)) return null
+  const [directory, entry] = raw.split('/').slice(-2)
+  return directory && entry ? { directory, location: `${directory}/${entry}` } : null
+}
 
 function executingPageOf(raw: unknown): HostReceiptExecutingPage | null {
   if (raw === null || typeof raw !== 'object') return null
@@ -188,9 +207,11 @@ export function hostReceiptTargetOf(
     const target = navigatedTargetIn(confirmingRound['navigatedTarget'])
     return target ? { kind: 'navigated_request', target } : { kind: 'unattributed' }
   }
-  return probeExchangeId
-    ? { kind: 'probe_exchange', exchangeId: probeExchangeId }
-    : { kind: 'last_cited_exchange' }
+  if (!probeExchangeId) return { kind: 'last_cited_exchange' }
+  const sentinel = plantedSentinelOf(confirmingRound?.['sentinelPath'])
+  return sentinel
+    ? { kind: 'sentinel_probe', exchangeId: probeExchangeId, sentinel }
+    : { kind: 'probe_exchange', exchangeId: probeExchangeId }
 }
 
 /** Receipt prose of a composite chain or a 2-round confirmation (reason / severity rationale / recheck). */
@@ -358,6 +379,7 @@ function resolveReceiptTarget(
   const t = r.target
   switch (t.kind) {
     case 'probe_exchange':
+    case 'sentinel_probe':
       return ofExchange(factLog.getExchange(t.exchangeId), true)
     case 'last_cited_exchange':
       return ofExchange(recorded.at(-1), false)
@@ -444,6 +466,7 @@ function citesNoExchangeByConstruction(r: HostConfirmedProofReceipt): boolean {
     case 'websocket_endpoint':
       return settlesOnWebSocket(r)
     case 'probe_exchange':
+    case 'sentinel_probe':
     case 'navigated_request':
     case 'last_cited_exchange':
     case 'unattributed':
@@ -520,8 +543,30 @@ function codeLocationsOf(
   })
 }
 
-/** The test for the host-minted value a stamped arm mutated its request with; `null`: a baseline or an unstamped hop. */
-function mintedValueTestOf(fact: Readonly<HostExchangeFact>): ((value: string) => boolean) | null {
+/**
+ * The test for a planted path in the decisive probe's inputs. The probe must name its random directory exactly once across
+ * the whole recorded request: a second copy anywhere (header, path segment, file name) leaves the input ambiguous.
+ */
+function sentinelTestOf(
+  { directory, location }: PlantedSentinel,
+  { pathAndQuery, requestHeaders, rawRequestBody }: Readonly<HostExchangeFact>,
+): (value: string) => boolean {
+  const sent = [pathAndQuery, ...Object.values(requestHeaders ?? {}), rawRequestBody ?? '']
+  const copies = sent.reduce((n, text) => n + text.split(directory).length - 1, 0)
+  const single = requestHeaders !== null && copies === 1
+  return value => single && value.includes(location)
+}
+
+/**
+ * The test for the host-made value an arm mutated its request with: a stamped arm's minted value, or the planted path of
+ * a sentinel round's decisive probe. `null`: a baseline, a control or an unstamped hop.
+ */
+function mintedValueTestOf(
+  target: HostReceiptTarget,
+  fact: Readonly<HostExchangeFact>,
+): ((value: string) => boolean) | null {
+  if (target.kind === 'sentinel_probe' && fact.exchangeId === target.exchangeId)
+    return sentinelTestOf(target.sentinel, fact)
   const { hostBooleanPair: pair, hostExpressionChallenge: expression } = fact
   if (pair && pair.arm !== 'baseline') return value => value === pair.mintedValue
   if (expression) return value => value.includes(expression.expressionSyntax)
@@ -530,9 +575,10 @@ function mintedValueTestOf(fact: Readonly<HostExchangeFact>): ((value: string) =
 
 /**
  * What the confirming rounds mutated, read from host facts only: the one request slot of the recorded wire that carries
- * the host-minted value of every stamped arm on the attributed operation (never the `param` a script declared at mint
- * time). An authorization route or a composite chain is a claim about the operation. No stamped arm there (a second-order
- * proof plants on another route), a slot the wire does not single out, or arms on several slots is `unrecorded`.
+ * the host-minted value of every stamped arm, or the planted path of a sentinel round's decisive probe, on the attributed
+ * operation (never the `param` a script declared at mint time). An authorization route or a composite chain is a claim
+ * about the operation. No such arm there (a second-order proof plants on another route), a slot the wire does not single
+ * out, or arms on several slots is `unrecorded`.
  */
 function mutationIdentityOf(
   r: HostConfirmedProofReceipt,
@@ -545,7 +591,7 @@ function mutationIdentityOf(
   const pathOf = (pathAndQuery: string) => pathAndQuery.split('?', 1)[0]
   const slots = new Set<string | null>()
   for (const f of recorded) {
-    const carries = mintedValueTestOf(f)
+    const carries = mintedValueTestOf(r.target, f)
     if (
       carries === null ||
       f.origin !== target.origin ||
