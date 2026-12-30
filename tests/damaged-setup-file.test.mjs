@@ -1,6 +1,6 @@
 /**
- * Only setup reports that its file is damaged. `kovo up`, `kovo login` and `kovo logs` work without it, also with a lab of which only the
- * lab's own record names the app folder.
+ * Only setup reports that its file is damaged. On macOS and Windows, `kovo up`, `kovo login` and `kovo logs` work without it, also with a
+ * lab of which only the lab's own record names the app folder.
  * The real commands and runtimes run on the stand-in computers of `helpers/lab-computer.mjs`.
  */
 import assert from 'node:assert/strict'
