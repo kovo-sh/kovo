@@ -40,6 +40,7 @@ import {
   forkPageAnswer,
   type ForkPageAnswer,
   type ForkPageReads,
+  noteForkWrite,
   runForkSessionSentinel,
   signedInPageOf,
 } from './broker-fork-session.ts'
@@ -431,6 +432,8 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
       if (req.forkDial && forkLogin?.rodeShared && vaultCarried(exchange)) {
         const { forkId, s0Epoch } = req.forkDial
         const key = { runId: runKey, forkId, s0Epoch, personaHandle }
+        const callerRevocation = req.allowSessionDestructive === true
+        noteForkWrite(this.forkLogins, key, { exchange, signal: classified, callerRevocation })
         if (this.forkLogins.carryOf(key).kind === 'lost') s.evidenceInvalid = 'stale_generation'
       }
       return null
