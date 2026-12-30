@@ -12,8 +12,10 @@
  *     `bindEvidence`'s own call closure, which spans its operation leaf `observed-operation.ts` (its dimension
  *     delegates; normalizers and decoders are not decisions);
  *   - binding: the site reaches the binding layer through the kernel call graph (imports resolved across files).
- * New files under `src/server/kernel/oracles/` must import the evidence-binding module (validated live-shim split
- * targets are verbatim moves, not new files); the legacy set is down-only.
+ * New oracle entries (`src/server/kernel/oracles/*.ts`, layer `k3`) must import the evidence-binding module, directly or
+ * through a leaf module (`oracles/<dir>/**`, layer `k2`) they import a value from; leaves are helpers, not standalone
+ * oracles, and their citation sites are still checked one by one. Validated live-shim split targets are verbatim moves,
+ * not new files; the legacy set is down-only.
  * Conserved 1-to-1 live-shim keys: a validated `liveShimUntil` split (`scripts/path-moves.json`) moves `<from>::<fn>`
  * verbatim into one target, so every `<member>::<fn>` id compares under its group's canonical key (a baseline entry
  * keyed on `from` or on the target both match); two current ids colliding on one key fail closed.
@@ -41,6 +43,9 @@ const BIND_FN = `${BINDING_MODULE}::bindEvidence`
 const BINDING_LEAF = 'src/server/kernel/support/observed-operation.ts'
 const BINDING_IMPL = [BINDING_MODULE, BINDING_LEAF]
 const ORACLE_DIR = 'src/server/kernel/oracles/'
+/** `scripts/layer-map.json`: `oracles/*.ts` are `k3` oracle entries, `oracles/<dir>/**` their `k2` leaf modules. */
+const isOracleEntry = (file: string): boolean => posix.dirname(file) === ORACLE_DIR.slice(0, -1)
+const isOracleLeaf = (file: string): boolean => file.startsWith(ORACLE_DIR) && !isOracleEntry(file)
 const EVALUATOR_EXPORT_RE = /^evaluate[A-Z]\w*$/
 const SITE_NAME_RE = /^(?:evaluate|assess|verify|select|find)[A-Z]\w*$/
 const CITED_FIELD_RE = /^(?:\w*ExchangeIds?|steps|hops|cited\w*)$/
@@ -460,6 +465,7 @@ interface Coverage {
   readonly layer: ReadonlySet<string>
   readonly sites: readonly string[]
   readonly bound: ReadonlySet<string>
+  /** Oracle entries where neither the entry nor a leaf module it imports a value from imports the binding module. */
   readonly oracleFilesWithoutImport: readonly string[]
   readonly selections: readonly Selection[]
   /** Functions holding at least one selection that does not bind (sorted, unique). */
@@ -505,6 +511,16 @@ function analyzeCoverage(
     if (hit || stack.size === 0) memo.set(id, hit)
     return hit
   }
+  const valueImportsOf = (file: string): Set<string> => {
+    const ids = [...(irOf(file)?.imports.values() ?? [])]
+    return new Set(ids.map(id => id.slice(0, id.lastIndexOf('::'))))
+  }
+  /** An oracle unit is its entry plus the leaf modules the entry imports a value from (a type edge runs no check). */
+  const unitImportsBinding = (entry: string): boolean =>
+    irOf(entry)?.importsBindingModule !== false ||
+    [...valueImportsOf(entry)].some(
+      leaf => isOracleLeaf(leaf) && valueImportsOf(leaf).has(BINDING_MODULE),
+    )
   const sites = new Set(registeredEvaluators)
   for (const fn of fnById.values()) if (SITE_NAME_RE.test(fn.name) && fn.cites) sites.add(fn.id)
   const sorted = [...sites].sort()
@@ -528,7 +544,7 @@ function analyzeCoverage(
     sites: sorted,
     bound: new Set(sorted.filter(id => reaches(id, new Set()))),
     oracleFilesWithoutImport: files
-      .filter(f => f.startsWith(ORACLE_DIR) && irOf(f)?.importsBindingModule === false)
+      .filter(f => isOracleEntry(f) && !unitImportsBinding(f))
       .sort(),
     selections,
     unboundSelections: [...new Set(selections.filter(x => !x.bound).map(x => x.fn))].sort(),
@@ -705,7 +721,7 @@ describe('kernel evidence-binding coverage guard (@kernel)', () => {
     assert.deepEqual(
       cov.oracleFilesWithoutImport.filter(f => !listed.includes(f) && !splitMembers.has(f)),
       [],
-      `kernel oracle files must import ${BINDING_MODULE}`,
+      `kernel oracle entries must import ${BINDING_MODULE}, directly or through an imported leaf module`,
     )
     assert.deepEqual(
       listed.filter(f => !cov.oracleFilesWithoutImport.includes(f)),
@@ -777,6 +793,55 @@ describe('kernel evidence-binding coverage guard (@kernel)', () => {
     assert.ok(got.bound.has(ids(`${SUPPORT}fixture-transitive.ts`, 'selectFixtureReadback')))
     assert.ok(got.bound.has(ids(`${SUPPORT}fixture-via-alias.ts`, 'selectFixtureAliased')))
     assert.deepEqual(got.oracleFilesWithoutImport, [`${ORACLE_DIR}fixture-unbound.ts`])
+  })
+
+  it('an oracle entry passes through a binding leaf module, and still fails when entry and leaves all omit it', () => {
+    const bindImport = "import { bindEvidence } from '../../support/evidence-binding.ts'\n"
+    const leafBody = 'export const check = r => r.ok\nexport type Row = { ok: boolean }\n'
+    const entry = (importLine: string) => `${importLine}\nexport const run = r => check(r)\n`
+    const fixture = new Map<string, string>([
+      [BINDING_MODULE, repoSource(BINDING_MODULE)!],
+      [`${ORACLE_DIR}split-bound.ts`, entry("import { check } from './split-bound/planes.ts'")],
+      [
+        `${ORACLE_DIR}split-bound/planes.ts`,
+        `${bindImport}export const check = r => bindEvidence(r).bound\n`,
+      ],
+      // Helper leaves carry no import of their own and are never listed.
+      [`${ORACLE_DIR}split-bound/types.ts`, leafBody],
+      // Entry and every leaf omit the module.
+      [
+        `${ORACLE_DIR}split-unbound.ts`,
+        entry("import { check } from './split-unbound/planes.ts'"),
+      ],
+      [`${ORACLE_DIR}split-unbound/planes.ts`, leafBody],
+      // A binding leaf credits only an entry that imports a value from it.
+      [`${ORACLE_DIR}split-no-edge.ts`, 'export const run = r => r.ok\n'],
+      [`${ORACLE_DIR}split-no-edge/planes.ts`, `${bindImport}export const check = bindEvidence\n`],
+      [
+        `${ORACLE_DIR}split-type-edge.ts`,
+        "import type { Row } from './split-bound/planes.ts'\nexport const run = (r: Row) => r\n",
+      ],
+      // A leaf's type-only import of the binding module runs no binding.
+      [
+        `${ORACLE_DIR}split-type-leaf.ts`,
+        entry("import { check } from './split-type-leaf/planes.ts'"),
+      ],
+      [
+        `${ORACLE_DIR}split-type-leaf/planes.ts`,
+        `import type { Bound } from '../../support/evidence-binding.ts'\n${leafBody}`,
+      ],
+    ])
+    const got = analyzeCoverage(
+      [...fixture.keys()].filter(f => f !== BINDING_MODULE),
+      f => fixture.get(f) ?? null,
+      [],
+    )
+    assert.deepEqual(got.oracleFilesWithoutImport, [
+      `${ORACLE_DIR}split-no-edge.ts`,
+      `${ORACLE_DIR}split-type-edge.ts`,
+      `${ORACLE_DIR}split-type-leaf.ts`,
+      `${ORACLE_DIR}split-unbound.ts`,
+    ])
   })
 
   it('the per-selection scan flags raw request-identity selections even in a function that binds elsewhere', () => {
