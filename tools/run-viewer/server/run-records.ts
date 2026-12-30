@@ -9,6 +9,7 @@ import {
   lstatSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -18,6 +19,7 @@ import type { DatabaseSync } from 'node:sqlite'
 import { kovoCredentialsDir } from '../../../src/server/core/config/kovo-paths.ts'
 import { parseSessionId } from '../../../src/server/core/ids/custody-ids.ts'
 import { safeJsonParse } from '../../../src/server/core/ports/store-primitives.ts'
+import { reviewTranscriptDir } from '../../../src/server/orchestration/reviewer-conversation.ts'
 import type { NamedSecret } from '../../../src/server/redact.ts'
 import { sessionDbPath } from '../../../src/server/session-query/session-db.ts'
 import type { Store } from '../../../src/server/store.ts'
@@ -42,6 +44,14 @@ export function lookAtRun(dataDir: string, runId: string, workRoot: string) {
 function newestEvent(db: DatabaseSync, runId: string): number {
   const row = db.prepare('SELECT max(id) AS newest FROM events WHERE run_id = ?').get(runId)
   return Number(row?.newest ?? 0)
+}
+
+/** The sessions with a transcript in `dir`; none when the run saved no such folder. */
+function sessionNamesIn(dir: string): string[] {
+  if (!existsSync(dir)) return []
+  return readdirSync(dir).flatMap(name =>
+    name.endsWith('.sqlite') ? [name.slice(0, -'.sqlite'.length)] : [],
+  )
 }
 
 export class RunRecords {
@@ -157,25 +167,33 @@ export class RunRecords {
 
   /**
    * The transcript reader opens its files plainly, which would rewrite the `-shm` file beside a transcript that has one.
-   * Such a run is read through a private folder: a merged copy of those transcripts, and links to the rest.
+   * Such a run is read through a private folder: a merged copy of those transcripts, and links to the rest. It holds the
+   * reviewers' transcripts too, which lie in a folder of their own.
    */
   private transcriptRoot(): string {
     if (this.work !== null) return this.work
-    const files = this.sessionIds().flatMap(name => {
-      const sessionId = parseSessionId(name)
-      return sessionId === null ? [] : [sessionId]
-    })
+    /** Transcripts by their path in the data folder; `dir` is the folder in it that their reader is given. */
+    const pathsOf = (dir: string, names: readonly string[]) =>
+      names.flatMap(name => {
+        const sessionId = parseSessionId(name)
+        return sessionId === null ? [] : [sessionDbPath(dir, sessionId)]
+      })
+    const reviews = reviewTranscriptDir('', this.runId)
+    const files = [
+      ...pathsOf('', this.sessionIds()),
+      ...pathsOf(reviews, sessionNamesIn(join(this.dataDir, reviews, 'agent-sessions'))),
+    ]
     const hasSideFile = (path: string) =>
       ['-wal', '-shm', '-journal'].some(part => existsSync(path + part))
-    if (!files.some(file => hasSideFile(sessionDbPath(this.dataDir, file)))) return this.dataDir
+    if (!files.some(file => hasSideFile(join(this.dataDir, file)))) return this.dataDir
     const work = mkdtempSync(join(this.workRoot, 'run-'))
     this.work = work
     if (existsSync(kovoCredentialsDir(this.dataDir)))
       symlinkSync(kovoCredentialsDir(this.dataDir), kovoCredentialsDir(work), 'dir')
     for (const file of files) {
-      const source = sessionDbPath(this.dataDir, file)
+      const source = join(this.dataDir, file)
       if (!lstatSync(source, { throwIfNoEntry: false })?.isFile()) continue
-      const target = sessionDbPath(work, file)
+      const target = join(work, file)
       mkdirSync(dirname(target), { recursive: true, mode: 0o700 })
       if (!hasSideFile(source)) {
         symlinkSync(source, target)
