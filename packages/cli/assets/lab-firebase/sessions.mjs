@@ -2,7 +2,7 @@
 // nothing about it is stored: a session ends when its sign-in time lies before the user's `validSince`. Both are whole
 // seconds, as in the real service, so a sign-in within the second of the change counts as after it.
 import { Refusal } from './answers.mjs'
-import { isSignedBy, readJwt, signJwt } from './jwt.mjs'
+import { signJwt } from './jwt.mjs'
 
 /**
  * @typedef {import('./store.mjs').User} User
@@ -21,7 +21,6 @@ const COOKIE_SECONDS = { min: 300, max: 1_209_600 }
 /** @param {{ keys: import('./keys.mjs').LabKeys, store: import('./store.mjs').Store, now: () => number }} lab */
 export function createSessions({ keys, store, now }) {
   const seconds = () => Math.floor(now() / 1000)
-  const issuer = `https://securetoken.google.com/${keys.project}`
 
   /** @param {User} user @param {Session} session */
   function idTokenFor(user, session) {
@@ -35,7 +34,7 @@ export function createSessions({ keys, store, now }) {
       ...JSON.parse(user.claims ?? '{}'),
       ...session.claims,
       ...(user.displayName === null ? {} : { name: user.displayName }),
-      iss: issuer,
+      iss: keys.issuer,
       aud: keys.project,
       auth_time: session.authTime,
       user_id: user.localId,
@@ -59,17 +58,10 @@ export function createSessions({ keys, store, now }) {
 
   /** @param {string} token @returns {{ user: User, claims: Record<string, any> }} */
   function readIdToken(token) {
-    const jwt = readJwt(token)
-    if (
-      jwt === null ||
-      jwt.header.kid !== keys.idTokens.id ||
-      !isSignedBy(jwt, keys.idTokens.publicKey) ||
-      jwt.claims.iss !== issuer ||
-      jwt.claims.aud !== keys.project ||
-      !(seconds() < jwt.claims.exp + CLOCK_SECONDS)
-    )
-      throw new Refusal('INVALID_ID_TOKEN')
-    return { user: accountOf(jwt.claims.sub, jwt.claims.auth_time), claims: jwt.claims }
+    const read = keys.readIdToken(token)
+    if (read.kind !== 'genuine' || !(seconds() < read.claims.exp + CLOCK_SECONDS)) throw new Refusal('INVALID_ID_TOKEN')
+    const { claims } = read
+    return { user: accountOf(claims.sub, claims.auth_time), claims }
   }
 
   return {

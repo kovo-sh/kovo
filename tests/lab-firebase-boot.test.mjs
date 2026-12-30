@@ -1,6 +1,7 @@
 /**
  * `kovo lab boot` and a restart of a lab with a `firebase` block: the check of the service decides, a service on Google's emulator
- * is refused, and a changed block needs a boot. Real boots on a fake engine and temp dirs (no Docker, no network).
+ * is refused, and a changed block needs a boot. With `firestore` in the block the emulator's file, its place in the network and its rules
+ * decide too. Real boots on a fake engine and temp dirs (no Docker, no network).
  */
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -48,26 +49,66 @@ function firebaseLab(t, block = BLOCK) {
     services: { web },
     networks: { default: { name: `${project}_default` } },
   }
-  const state = { reports: [PASSES], checks: [], verbs: [], overrides: [], rpc: {} }
+  const state = {
+    ...{
+      reports: [PASSES],
+      checks: [],
+      verbs: [],
+      overrides: [],
+      rpc: {},
+      log: '',
+      emulatorId: 'emul0001',
+    },
+    ...{ download: { kind: 'here' }, open: [], rows: [], upFails: false, stopped: [] },
+  }
   const engine = withEgressFakes({
     kovoProject: 'kovo',
     compose: async (args, options) => {
       state.verbs.push(...['up', 'down'].filter(verb => args.includes(verb)))
       if (args.includes('up')) state.overrides.push(options?.input?.toString() ?? '')
       if (args.includes('config')) return ok(JSON.stringify(model))
-      if (args.includes('ps'))
-        return ok(JSON.stringify({ Service: 'web', State: 'running', Health: '' }))
+      if (args.includes('ps')) {
+        const failed = { Service: 'kovo-firestore', State: 'exited', ExitCode: 1, Health: '' }
+        const rows = [{ Service: 'web', State: 'running', Health: '' }]
+        return ok(
+          [...rows, ...(state.upFails ? [failed] : [])].map(r => JSON.stringify(r)).join('\n'),
+        )
+      }
+      if (args.includes('logs')) return ok(state.log)
+      if (args.includes('up') && state.upFails)
+        return { code: 1, stdout: '', stderr: 'container kovo-firestore exited (1)' }
       return ok()
     },
     docker: async (args, options) => {
       const cmd = args.join(' ')
+      if (args[0] === 'image' && cmd.includes('eclipse-temurin')) return ok('id\n')
+      if (cmd.includes('kovo-firestore-emulator-download'))
+        return ok(`${JSON.stringify(state.download)}\n`)
+      if (args[0] === 'exec' && cmd.includes('/proc/net/')) return ok('[8080,8081,9443]')
+      if (args[0] === 'run' && args.at(-1).startsWith('{"host":"kovo-firestore"')) {
+        const { ports } = JSON.parse(args.at(-1))
+        const answers = ports.map(p => [
+          p,
+          p === 9443 || state.open.includes(p) ? 'open' : 'closed',
+        ])
+        return ok(JSON.stringify(Object.fromEntries(answers)))
+      }
+      if (args[0] === 'stop') state.stopped.push(...args.slice(1))
+      if (args[0] === 'ps' && cmd.includes('=kovo-firestore-emulator'))
+        return ok(
+          args[1] === '-q' ? `${state.emulatorId}\n` : `${state.emulatorId} Up 3 hours (healthy)\n`,
+        )
+      if (args[0] === 'ps' && cmd.includes('=kovo-firestore ')) return ok()
+      if (args[0] === 'ps' && args[1] === '-aq') return ok(state.rows.map(row => row[0]).join('\n'))
+      if (args[0] === 'inspect' && cmd.includes('.State.OOMKilled'))
+        return ok(state.rows.map(row => row.join(' ')).join('\n'))
       if (args[0] === 'exec' && args.includes('fire0001')) {
         state.checks.push({ args, input: JSON.parse(options.input.toString()) })
         const report = state.reports.length > 1 ? state.reports.shift() : state.reports[0]
         return ok(JSON.stringify(typeof report === 'function' ? await report() : report))
       }
       if (cmd.startsWith('ps -q --filter'))
-        return ok(cmd.endsWith('=kovo-firebase') ? 'fire0001\n' : 'kovo0001\n')
+        return ok(/=kovo-fire(base|store)$/.test(cmd) ? 'fire0001\n' : 'kovo0001\n')
       if (cmd.includes('.Config.Env')) return ok('["KOVO_ALLOW_LOCAL_LAB=1"]\n')
       if (cmd.includes('.NetworkSettings.Networks')) return ok('{}\n')
       if (args[0] === 'exec' && args[2] === 'node') return ok('200\n')
@@ -101,7 +142,8 @@ function firebaseLab(t, block = BLOCK) {
     anew()
     return labRestore(clock, input)
   }
-  return { state, web, write, boot, restore }
+  const writeRules = text => writeFileSync(join(repo, 'firestore.rules'), text)
+  return { state, web, write, writeRules, boot, restore }
 }
 
 test("a boot and a restart check the service, and Kovo's browsers get its hosts", async t => {
@@ -258,4 +300,72 @@ test('a wrong block stops a boot, and a changed one a restart', async t => {
   }
   write(BLOCK)
   assert.equal((await boot()).kind, 'ready')
+})
+
+const WITH_FIRESTORE = { ...BLOCK, firestore: { rules: 'firestore.rules' } }
+
+test('a lab with Firestore starts once the emulator is there and hidden, and says when a restart emptied it', async t => {
+  const { state, web, write, writeRules, boot, restore } = firebaseLab(t)
+  writeRules('rules one')
+  write(WITH_FIRESTORE)
+  const empties = ({ warnings }) => warnings.filter(({ code }) => code === 'lab_firestore_empty')
+  const ready = await boot()
+  assert.equal(ready.kind, 'ready', JSON.stringify(ready))
+  assert.deepEqual(empties(ready), [])
+  assert.ok(readOverride(state.overrides.at(-1)).services['kovo-firestore-emulator'])
+  const { hosts } = state.rpc.registerLabVendorRoutes.routes
+  assert.equal(hosts.find(({ host }) => host === 'firestore.googleapis.com').vendor, 'firebase')
+
+  const never = '0001-01-01T00:00:00Z'
+  const row = finishedAt => ['emul0001', 'kovo-firestore-emulator', 'false', '0', finishedAt]
+  for (const [start, says] of [
+    [restore, /started empty.*kovo lab boot --force --json/],
+    [boot, /started empty.*only what the lab's seed has written/],
+  ]) {
+    state.rows = [row('2026-12-30T10:00:00Z')]
+    state.stopped = []
+    const again = await start()
+    assert.equal(again.kind, 'ready', JSON.stringify(again))
+    assert.equal(empties(again).length, 1)
+    assert.match(empties(again)[0].message, says)
+    // No server runs beside it, so the emulator is in a network space nobody is in.
+    assert.deepEqual(state.stopped, ['emul0001'])
+    state.rows = [row(never)]
+    assert.deepEqual(empties(await start()), [], 'it ran through')
+  }
+  state.rows = []
+
+  for (const start of [boot, restore]) {
+    state.open = [8081]
+    const open = await start()
+    assert.deepEqual([open.kind, open.stage, open.fixBy], ['failed', 'health', 'kovo'])
+    assert.match(open.hint, /answers in the lab network \S+ \(port 8081\)/)
+    assert.ok(state.verbs.includes('down'))
+    state.open = []
+
+    state.download = { kind: 'failed', why: 'other_file', said: 'its SHA-256 is a, not b' }
+    const other = await start()
+    assert.deepEqual([other.kind, other.stage, other.fixBy], ['failed', 'start', 'network'])
+    assert.match(other.hint, /not the file Kovo knows/)
+    assert.ok(!state.verbs.includes('up'))
+    state.download = { kind: 'here' }
+
+    web.environment = { FIRESTORE_EMULATOR_HOST: 'db:8080' }
+    assert.match((await start()).hint, /web sets FIRESTORE_EMULATOR_HOST/)
+    web.environment = {}
+  }
+
+  state.upFails = true
+  state.log =
+    "kovo-firestore-1  | lab-firestore rules refused: firestore.rules, line 2, column 62: Missing 'if'\n"
+  const slip = await boot()
+  assert.deepEqual([slip.kind, slip.stage, slip.fixBy], ['failed', 'start', 'compose_file'])
+  assert.match(slip.hint, /rules have a mistake: firestore\.rules, line 2, column 62: Missing 'if'/)
+  state.log = 'kovo-firestore-1  | something else\n'
+  assert.equal((await boot()).fixBy, 'kovo')
+  state.upFails = false
+
+  assert.equal((await boot()).kind, 'ready')
+  writeRules('rules two')
+  assert.match((await restore()).hint, /or its rules file firestore\.rules, changed.*kovo lab boot/)
 })

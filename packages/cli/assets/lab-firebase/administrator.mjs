@@ -49,12 +49,12 @@ export function createAdministrator({ settings, keys, store, sessions, codes, no
     return user
   }
 
-  /** @param {string | undefined} authorization the request's header @returns {{ exp: number, canSign?: boolean }} */
+  /** @param {string | undefined} authorization the request's header @returns {import('./keys.mjs').Grant} */
   function grantOf(authorization) {
     if (!authorization) throw noAdministrator()
     const [, token] = /^Bearer +(\S+)$/i.exec(authorization) ?? []
-    const grant = token === undefined ? null : keys.unseal('administrator', token)
-    if (grant === null || now() / 1000 >= grant.exp) throw wrongAdministrator()
+    const grant = token === undefined ? null : keys.readAccessToken(token, now())
+    if (grant === null) throw wrongAdministrator()
     return grant
   }
 

@@ -64,7 +64,7 @@ export async function startFirebaseLab(t: TestContext) {
     ...{ emailVerified: true, disabled: false },
   }))
   const rig = await startRig(t, { webKey: WEB_KEY, accounts })
-  const block = { kind: 'on', authDomain: 'app-a.firebaseapp.com' }
+  const block = { kind: 'on', authDomain: 'app-a.firebaseapp.com', firestore: { kind: 'on' } }
   const firebase = withFirebaseRoutes(block, []) as {
     host: string
     vendor: string
