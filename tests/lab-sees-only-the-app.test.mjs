@@ -55,8 +55,9 @@ function folders(t) {
 
 /**
  * A lab whose lab file Compose turns into `web` and `db` with these mounts. `calls`: what Compose was asked to do, each with the model
- * it read; `state.ran`: the containers of the last start, as `docker inspect` tells their mounts; `state.runs`: its one container. `copy`: where the engine has a copy
- * of the app, if it has; `kind`: what the source of the lab says it is, when the path does not tell.
+ * it read; `state.ran`: the containers of the last start, as `docker inspect` tells their mounts; `state.runs`: its one
+ * container. `copy`: where the engine has a copy of the app, if it has; `kind`: what the source of the lab
+ * says it is, when the path does not tell.
  */
 function lab(t, { volumes = {}, more = {}, text = 'services: {}\n', copy = null, kind = null }) {
   const at = folders(t)

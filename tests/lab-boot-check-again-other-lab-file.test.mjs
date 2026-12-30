@@ -190,7 +190,7 @@ function anotherFolder({ repo }, isLink) {
   return at
 }
 
-test('the question whether a folder is still the same app names the lab file: the one asked for, else the one of the last start', async t => {
+test('the question whether a folder is still the same app names the lab file asked for, else the one of the last start', async t => {
   for (const [asked, started] of [
     [[], OTHER],
     [['--compose-file', OTHER], USUAL],
