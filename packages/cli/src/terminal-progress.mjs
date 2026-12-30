@@ -228,13 +228,17 @@ export function liveBlock({ screen, print, onExit = realOnExit }) {
 
 /**
  * The steps of one command on `screen`. At most one is open.
- * @param {{ screen: Screen, print: (text: string) => void, margin: string, now: () => number, every?: Every, onExit?: OnExit }} port
- *   `print`: writes text and a line end; `margin`: goes before each line of a step
+ * @param {{ screen: Screen, print: (text: string) => void, margin: string, now: () => number, every?: Every, onExit?: OnExit,
+ *   goesOn?: string }} port
+ *   `print`: writes text and a line end; `margin`: goes before each line of a step; `goesOn`: what a person reads when Ctrl+C ends this
+ *   command while the background job of the open step goes on
  */
-export function stepLines({ screen, print, margin, now, every = realEvery, onExit = realOnExit }) {
+export function stepLines({ screen, print, margin, now, every = realEvery, onExit = realOnExit, goesOn = '' }) {
   /**
-   * `standing`: its first line is above a question the user got and is not redrawn; `peak`: the highest amount shown so far
-   * @type {{ step: Step, began: number, label: string | null, amount: Amount | null, peak: Amount | null, standing: boolean } | null}
+   * `standing`: its first line is above a question the user got and is not redrawn; `peak`: the highest amount shown so far;
+   * `hasJob`: a background job does it
+   * @type {{ step: Step, began: number, label: string | null, amount: Amount | null, peak: Amount | null, standing: boolean,
+   *   hasJob: boolean } | null}
    */
   let open = null
   /** The lines of the open step. */
@@ -301,14 +305,22 @@ export function stepLines({ screen, print, margin, now, every = realEvery, onExi
     forget()
   }
 
+  /** This command ends before its step does. */
+  const interrupted = () => {
+    if (open === null) return
+    const { hasJob } = open
+    end(hasJob ? 'running' : 'stopped')
+    if (hasJob && goesOn !== '') print(`${margin}${goesOn}`)
+  }
+
   return {
     /** Open `step`. One that is still open waits for it. @param {Step} step */
     begin(step) {
       end('left')
-      open = { step, began: now(), label: null, amount: null, peak: null, standing: false }
+      open = { step, began: now(), label: null, amount: null, peak: null, standing: false, hasJob: false }
       if (screen.kind === 'plain') print(step.line)
+      if (screen.kind !== 'silent') forget = onExit(interrupted)
       if (screen.kind !== 'console') return
-      forget = onExit(() => end('stopped'))
       stopFrames = every(FRAME_MS, () => {
         if (open === null || paused) return
         frame += 1
@@ -331,6 +343,10 @@ export function stepLines({ screen, print, margin, now, every = realEvery, onExi
       // The same work never goes back.
       open.amount = same && peak.done > amount.done ? peak : amount
       open.peak = open.amount ?? peak
+    },
+    /** A background job does the open step: it goes on when this command ends. */
+    hasJob() {
+      if (open !== null) open.hasJob = true
     },
     /** The open step is over. @param {StepEnd} how */
     end,

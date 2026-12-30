@@ -21,6 +21,7 @@ import {
   type ParsedTapResult,
 } from '../runtime-profile.ts'
 import { removeTestSandboxDir } from './fast-test-sandbox-cleanup.mts'
+import { signalGroupOrThrow } from './process-group-reaper.mts'
 import {
   type ChildExit,
   childVerdict,
@@ -131,15 +132,6 @@ const PROBE_SRC =
   'if(p)w(p,JSON.stringify(process.getActiveResourcesInfo()))})'
 const PROBE_IMPORT = `data:text/javascript,${encodeURIComponent(PROBE_SRC)}`
 
-function killGroup(pid: number | undefined): void {
-  if (pid === undefined) return
-  try {
-    process.kill(-pid, 'SIGKILL')
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code !== 'ESRCH') throw err
-  }
-}
-
 const liveGroups = new Set<number>()
 
 export function runScopedFile(file: string, timeoutSec: number): Promise<FileRunOutcome> {
@@ -167,14 +159,14 @@ export function runScopedFile(file: string, timeoutSec: number): Promise<FileRun
     let timedOut = false
     const timer = setTimeout(() => {
       timedOut = true
-      killGroup(pid)
+      signalGroupOrThrow(pid, 'SIGKILL')
     }, timeoutSec * 1000)
     let settled = false
     const settle = (exit: ChildExit): void => {
       if (settled) return
       settled = true
       clearTimeout(timer)
-      killGroup(pid)
+      signalGroupOrThrow(pid, 'SIGKILL')
       if (pid !== undefined) liveGroups.delete(pid)
       const tapText = existsSync(tapPath) ? readFileSync(tapPath, 'utf8') : ''
       const probe = existsSync(probePath) ? readFileSync(probePath, 'utf8') : '[]'
@@ -212,7 +204,7 @@ async function main(argv: readonly string[]): Promise<number> {
   if (files.length === 0) throw new Error('scoped mode needs --files a,b or --file f')
   for (const sig of ['SIGINT', 'SIGTERM'] as const) {
     process.once(sig, () => {
-      for (const pid of liveGroups) killGroup(pid)
+      for (const pid of liveGroups) signalGroupOrThrow(pid, 'SIGKILL')
       process.exit(130)
     })
   }

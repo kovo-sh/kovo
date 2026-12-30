@@ -13,6 +13,7 @@ import { readFileSync, readdirSync, rmSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { writeFileAtomic } from './atomic-write.mts'
+import { signalGroupOrThrow } from './process-group-reaper.mts'
 
 /** Per-shard no-output stall watchdog: any stdout/stderr chunk resets it. */
 export const STALL_TIMEOUT_SEC = 300
@@ -352,12 +353,9 @@ export function armReviewWatchdog({
     clearTimeout(stallTimer)
     clearTimeout(ceilingTimer)
     try {
-      process.kill(-child.pid, 'SIGKILL')
+      signalGroupOrThrow(child.pid, 'SIGKILL')
     } catch (err) {
-      if (err?.code !== 'ESRCH')
-        process.stderr.write(
-          `opus-diff-review: kill reviewer failed (${err.code || err.message})\n`,
-        )
+      process.stderr.write(`opus-diff-review: kill reviewer failed (${err.code || err.message})\n`)
     }
     onTimeout(reason)
   }

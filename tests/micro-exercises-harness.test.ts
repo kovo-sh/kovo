@@ -15,6 +15,7 @@ import { after, describe, it } from 'node:test'
 import { saveModelProfile } from '../src/server/runtime/llm/model-settings.ts'
 import { Store } from '../src/server/store.ts'
 import { EXERCISE_REGISTRY } from '../scripts/lib/micro-exercise-graduation.ts'
+import { signalGroupOrThrow } from '../scripts/lib/process-group-reaper.mts'
 import {
   ALL_MICRO_EXERCISES,
   exerciseKey,
@@ -34,19 +35,10 @@ const liveChildren = new Set<ChildProcess>()
 const SPAWN_BOUND_MS = 120_000
 const KILL_GRACE_MS = 2_000
 
-function signalGroup(child: ChildProcess, signal: NodeJS.Signals): void {
-  if (child.pid === undefined) return
-  try {
-    process.kill(-child.pid, signal)
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code !== 'ESRCH') throw e
-  }
-}
-
 /** SIGTERM the child's process group, then SIGKILL whatever survives the grace window. */
 async function teardownGroup(child: ChildProcess): Promise<void> {
   if (child.exitCode === null && child.signalCode === null) {
-    signalGroup(child, 'SIGTERM')
+    signalGroupOrThrow(child.pid, 'SIGTERM')
     let grace: NodeJS.Timeout | undefined
     await Promise.race([
       once(child, 'exit'),
@@ -56,7 +48,7 @@ async function teardownGroup(child: ChildProcess): Promise<void> {
     ])
     clearTimeout(grace)
   }
-  signalGroup(child, 'SIGKILL')
+  signalGroupOrThrow(child.pid, 'SIGKILL')
 }
 
 /** Track a child until it closes and bound it: past `SPAWN_BOUND_MS` its whole process group is torn down. */

@@ -322,12 +322,13 @@ async function composeContainers(
 /**
  * Every server database a lab container's metadata names, plus the SQLite files found in it (`findSqlite`); a MySQL / MariaDB
  * server whose env names no database yields every database its catalog lists (none listed: a gap). Each is verified later by
- * catalog introspection. `notes` go to the log here, too.
+ * catalog introspection. `notes` go to the log here, too. `runId`: the run that booted the container, if one did.
  */
 export async function candidateConnections(
   meta: ContainerMeta,
   exec: DbPlantExecutor,
   signal: AbortSignal,
+  runId?: string,
 ): Promise<{ conns: DbConnection[]; gaps: LabDbGap[]; notes: string[] }> {
   const engine = declaredServerEngine(meta.env)
   const conns: DbConnection[] = []
@@ -355,7 +356,9 @@ export async function candidateConnections(
     }
   }
   const sqlite = await findSqlite(meta, exec, signal)
-  for (const file of sqlite.files) conns.push({ engine: 'sqlite', container: meta.id, file })
+  const ofRun = runId === undefined ? {} : { runId }
+  for (const file of sqlite.files)
+    conns.push({ engine: 'sqlite', container: meta.id, file, ...ofRun })
   for (const what of sqlite.unread) gaps.push(dbUnreachable(`sqlite discovery@${at}: ${what}`))
   const awaited = sqlite.awaited.map(what => `sqlite discovery@${at}: ${what}`)
   for (const detail of awaited)

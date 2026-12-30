@@ -41,6 +41,7 @@ import {
   stampScriptCall,
 } from '../src/server/verify/coding-prove/unsat-callsite-table.ts'
 import { openVmRejectionScope } from '../src/server/verify/coding-prove/vm-rejection-scope.ts'
+import { UNARMED_SENSORS } from './helpers/unarmed-sensors.ts'
 
 // Fake sentinel credentials with URL-significant bytes so every encoded variant differs from the raw value.
 const AUTH_SENTINEL = 'tok/sentinel+auth=5f0c9a7e31d4'
@@ -155,6 +156,7 @@ function openRound(opts: { readonly hostRecorded?: boolean } = {}) {
       consoleSnapshot: () => [],
       redirectCanaryOrigins: () => new Set<string>(),
       personaCanaries: () => [],
+      sensors: () => UNARMED_SENSORS,
       // The host mint scrub: a minted plaintext never leaves the round.
       scrub: (t: string) => t.replaceAll(MINT_PLAINTEXT, '__KOVO_MINT_1__'),
     }

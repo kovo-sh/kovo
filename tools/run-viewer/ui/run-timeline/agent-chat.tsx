@@ -13,6 +13,7 @@ import {
   WF_NONE,
   WF_SPIN,
 } from '../../../../src/components/run/views/workflow-inspector-parts.tsx'
+import { CopyPromptButton } from '../copy-prompt-button.tsx'
 import type { ChatTurn } from './shown-answers.ts'
 import { AgentLifeLine, PageLink, RestartLine, type AgentLinks } from './agent-life-line.tsx'
 import { chatRows, turnsToPrefetch, unloadedTurns } from './chat-feed.ts'
@@ -34,6 +35,7 @@ import {
   type ToolCallCard,
 } from './model.ts'
 import { reviewStepsOf } from './post-loop-rows.ts'
+import { failedCommandSubject, modelCallFailedSubject, type StepPlace } from './prompt-subjects.ts'
 import {
   ReviewClosing,
   ReviewOpening,
@@ -49,6 +51,8 @@ import { useAgentChat } from './use-live-json.ts'
 const NEAR = 24
 
 interface CardLinks extends AgentLinks {
+  /** Whose chat it is. */
+  readonly agentId: string
   readonly stepHref: (stepId: string, turn: number) => string
   readonly onOpenStep: (stepId: string, turn: number) => void
 }
@@ -70,7 +74,6 @@ export function AgentChat({
   onClose,
 }: {
   runId: string
-  agentId: string
   title: string
   timeline: RunTimeline
   now: number
@@ -140,6 +143,7 @@ export function AgentChat({
     steps.map(step => (
       <AgentLifeLine
         key={step.row.stepId}
+        agentId={agentId}
         step={step}
         now={now}
         href={stepHref(step.row.stepId, at)}
@@ -314,6 +318,7 @@ export function AgentChat({
                 }}
               >
                 <Turn
+                  agentId={agentId}
                   turn={chatTurn}
                   // Only a running turn reads the clock, so a tick leaves every other turn alone.
                   now={isRunning(chatTurn) ? now : 0}
@@ -471,12 +476,13 @@ function Block({
         </>
       )
     case 'model':
-      return <Reply block={block} speaker={speaker} />
+      return <Reply block={block} speaker={speaker} agentId={links.agentId} turn={turn} />
     case 'restart': {
       const { row, detail } = block
       return (
         <RestartLine
-          {...{ row, detail, now }}
+          {...{ row, detail, now, turn }}
+          agentId={links.agentId}
           href={links.stepHref(row.stepId, turn)}
           onOpen={() => links.onOpenStep(row.stepId, turn)}
         />
@@ -511,10 +517,12 @@ function Block({
 function Reply({
   block: { row, detail },
   speaker,
+  agentId,
+  turn,
 }: {
   block: Extract<ChatBlock, { kind: 'model' }>
   speaker: string
-}) {
+} & Pick<StepPlace, 'agentId' | 'turn'>) {
   const { state } = row
   switch (state.kind) {
     case 'running':
@@ -531,6 +539,12 @@ function Reply({
         <Message from="agent" speaker={speaker}>
           <span className="font-medium text-danger">The model call failed</span>
           <FailureCallout text={errorText(state.error)} />
+          <CopyPromptButton
+            about={`the failed model call of turn ${turn}`}
+            subject={(page, signal) =>
+              modelCallFailedSubject(page, { agentId, turn, stepId: row.stepId }, signal)
+            }
+          />
         </Message>
       )
     case 'did_not_finish':
@@ -578,6 +592,14 @@ const errorText = ({
   message: string
 }) => `${code ?? name}: ${message}`
 
+/** For a call Kovo could not run to an answer. */
+const CopyFailedCommand = ({ name, ...place }: { name: string } & StepPlace) => (
+  <CopyPromptButton
+    about={`${name}, turn ${place.turn}`}
+    subject={(page, signal) => failedCommandSubject(page, place, signal)}
+  />
+)
+
 function ToolCard({
   card: {
     call: { row, detail },
@@ -585,6 +607,7 @@ function ToolCard({
   },
   turn,
   now,
+  agentId,
   stepHref,
   onOpenStep,
   agentHref,
@@ -645,10 +668,16 @@ function ToolCard({
       <span className="tabular-nums text-fg-subtle">{stepTimeTexts(row, now).join(' · ')}</span>
     </a>
   )
-  if (!startedAgent && !relayed.length) return card
+  const hasError = row.state.kind === 'failed'
+  if (!startedAgent && !relayed.length && !hasError) return card
   return (
     <div className="flex min-w-0 flex-col gap-1">
       {card}
+      {hasError && (
+        <span className="flex justify-end empty:hidden">
+          <CopyFailedCommand name={row.name} {...{ agentId, turn }} stepId={row.stepId} />
+        </span>
+      )}
       {relayed.length > 0 && (
         <ul
           aria-label="Kovo tools this command called"
@@ -659,6 +688,7 @@ function ToolCard({
               <RelayedLine
                 call={call}
                 now={now}
+                {...{ agentId, turn }}
                 href={stepHref(call.row.stepId, turn)}
                 onOpen={() => onOpenStep(call.row.stepId, turn)}
               />
@@ -705,12 +735,14 @@ function RelayedLine({
   now,
   href,
   onOpen,
+  agentId,
+  turn,
 }: {
   call: ToolCallCard['relayed'][number]
   now: number
   href: string
   onOpen: () => void
-}) {
+} & Pick<StepPlace, 'agentId' | 'turn'>) {
   const status = atomStatus(row)
   return (
     <span
@@ -727,6 +759,9 @@ function RelayedLine({
       <StatusLabel status={status} />
       <span className="tabular-nums text-fg-subtle">{stepTimeTexts(row, now).join(' · ')}</span>
       <ResultChip result={row.result} status={status} />
+      {row.state.kind === 'failed' && (
+        <CopyFailedCommand name={row.name} {...{ agentId, turn }} stepId={row.stepId} />
+      )}
     </span>
   )
 }

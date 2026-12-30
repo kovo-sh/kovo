@@ -17,11 +17,11 @@ import { restartStatusWithSignIn } from './signin-failure.mjs'
 import { RESTART_QUESTION, restartChoices, waitingRestartSignIn } from './setup-windows.mjs'
 import { localConnection, remediation, skippedFixes, STEP_COMMAND_RESUME, waitForKey } from './setup-recovery.mjs'
 import {
-  askLeftQuestion, JOB_WAIT_MS, labLiveness, labReturn, markFailureShown, setupLabWay, stepJobStatus, unreadRestoreWarnings,
+  askLeftQuestion, JOB_WAIT_MS, labHeld, labLiveness, labReturn, markFailureShown, setupLabWay, stepJobStatus, unreadRestoreWarnings,
   workNow,
 } from './setup-jobs.mjs'
 import { labsDueWarnings, labsLeftOffWarnings } from './nested-labs.mjs'
-import { labsOffWarnings } from './lab-without-record.mjs'
+import { labsOffWarnings, stopsToAsk } from './lab-without-record.mjs'
 import { serverStatus } from './server-pin.mjs'
 import { setupDeps } from './setup-deps.mjs'
 import { offSinceDown } from './runtime/index.mjs'
@@ -113,11 +113,14 @@ export async function answerStatus(ctx, flags, overrides, plainEmit) {
       labSays = [
         ...(await labsDueWarnings(ctx, engineOf, home, labRecorded(state))),
         ...(await labsLeftOffWarnings(ctx, engineOf, home)),
-        ...(await labsOffWarnings(ctx, engineOf, home, [appRepo(state)])),
+        ...(await labsOffWarnings(ctx, engineOf, home, [appRepo(state)], rests === null ? null : appRepo(state))),
       ]
     }
     const live = health.ok ? await labLiveness(ctx, home, state, deps, ctx.now() + JOB_WAIT_MS) : null
     if (live !== null) restsBy(live)
+    const booted = labRecorded(state)
+    if (live?.kind === 'live' && booted !== null && stopsToAsk(ctx, home, booted))
+      restsBy((await labHeld(ctx, home, booted, deps)) ?? live)
     if (live !== null && !['live', 'stopped', 'error'].includes(live.kind)) {
       const command = STEP_COMMAND_RESUME
       const [down, message] = live.kind === 'part_off'
@@ -166,7 +169,9 @@ export async function answerStatus(ctx, flags, overrides, plainEmit) {
   }
   // Setup's last check, as setup remembers it: only setup starts a scan worker.
   const worker = data.complete ? await deps.scanWorkerRemembered(ctx, home) : null
-  if (data.complete && worker === null) {
+  /** The question that setup would ask now: one about the folder of the lab. That the user stopped the lab is none. */
+  const isAsked = rests?.next.kind === 'needs_human' && rests.live.kind !== 'lab_stopped'
+  if (data.complete && worker === null && !isAsked) {
     const next = { kind: 'run', step: 'ready', command: STEP_COMMAND_RESUME }
     return emit(
       'ok',
@@ -180,7 +185,8 @@ export async function answerStatus(ctx, flags, overrides, plainEmit) {
   const workerSays = worker?.kind === 'unchecked' ? [uncheckedWarning(worker.reason)] : []
   if (rests !== null && !state.restartPending) {
     const { message, next, live, fixes } = rests
-    return emit('ok', message, { ...data, complete: false, live, next }, [...fixes, ...skippedFixes(state)], [...labSays, ...workerSays])
+    const answer = { ...data, complete: false, live, next }
+    return emit(isAsked ? 'needs_human' : 'ok', message, answer, [...fixes, ...skippedFixes(state)], [...labSays, ...workerSays])
   }
   const message = data.complete
     ? 'Kovo setup is complete.'

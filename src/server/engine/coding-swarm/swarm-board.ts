@@ -258,11 +258,8 @@ export function canonicalLeaseArea(raw: string): string | null {
   return segments.join('/')
 }
 
-/** W5-5: the whole-target wildcard area (the Root's own and its host wire-fact leads'): it overlaps every area. */
+/** W5-5: the whole-target wildcard area (the Root's own): it overlaps every area. */
 export const WHOLE_TARGET_LEASE_AREA = 'whole-target'
-
-/** The area of a host lead no worker's delta carries: only the Root (a full-board reader) sees it. */
-export const ROOT_ONLY_LEAD_AREA = 'root-only'
 
 /** Is `area` the whole-target wildcard (canonical or trimmed legacy text)? */
 export const isWholeTargetArea = (area: string): boolean =>
@@ -463,7 +460,7 @@ export class SwarmBoard {
     this.listener = listener
   }
 
-  /** `observer` sees each lead `workerId` appends inside its `postLead` call, whoever triggered it (a refused write too). */
+  /** `observer` sees each lead `workerId` appends inside its `postLead` call. */
   observeOwnLeads(workerId: string, observer: OwnLeadObserver): void {
     this.assertLive()
     this.ownLeadObservers.set(workerId, observer)
@@ -575,12 +572,6 @@ export class SwarmBoard {
     if (event.kind === 'note' && event.audience === 'lead')
       this.ownLeadObservers.get(workerId)?.(event, attachedFrom)
     return { kind: 'posted', event }
-  }
-
-  /** A posted lead's whole text, as on the board: what its durable record persists (redacted there). */
-  uncutTextOf(lead: { readonly seq: number; readonly text: string }): string {
-    this.assertLive()
-    return lead.text
   }
 
   /** A canonical whitespace-free path prefix as given, else the poster's spawn area, else the trimmed raw area. */
@@ -741,10 +732,8 @@ export class SwarmBoard {
     const own = this.spawnAreas.get(workerId)
     const overlapsOwn = (area: string | undefined): boolean =>
       area !== undefined && own !== undefined && leaseAreasOverlap(own, area)
-    const leadReaches = (targetArea: string): boolean =>
-      targetArea !== ROOT_ONLY_LEAD_AREA && overlapsOwn(targetArea)
     const relevant = (e: SwarmBoardEvent): boolean => {
-      if (e.kind === 'note') return noteReaches(e, workerId, leadReaches)
+      if (e.kind === 'note') return noteReaches(e, workerId, overlapsOwn)
       if (e.workerId === workerId) return false
       if (e.kind === 'confirmed') return true
       return overlapsOwn(e.phase === 'spawned' ? e.area : this.spawnAreas.get(e.workerId))

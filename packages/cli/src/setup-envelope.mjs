@@ -6,7 +6,7 @@ import { emitWithNews, takeLabNews } from './lab-news.mjs'
 import { withModelKey } from './model-key-state.mjs'
 import { resolveHome } from './rpc.mjs'
 import { isNewOverview, overviewLines, setupOverview } from './setup-overview.mjs'
-import { personFix, personText, setUpByPerson } from './setup-person.mjs'
+import { isReadByPerson, personFix, personText } from './setup-person.mjs'
 import { slimSetupData } from './setup-slim.mjs'
 import { remediation, withJsonFlag } from './setup-state.mjs'
 import { CHAT_MARKS, PLAIN_MARKS, screenOf } from './terminal-progress.mjs'
@@ -64,13 +64,13 @@ function emitOnboarding(
     )
   }
   const print = status === 'ok' ? ctx.out : ctx.err
-  const alone = setUpByPerson(resolveHome(ctx, flags.dir), ctx.now())
-  const words = text => (alone ? personText(text) : text)
+  const byPerson = isReadByPerson(ctx, resolveHome(ctx, flags.dir))
+  const words = text => (byPerson ? personText(text) : text)
   if (above.length > 0) print(`${above.join('\n')}\n`)
   print(words(message))
   for (const warning of [...warnings, ...takeLabNews(ctx)]) print(words(warning.message))
   const byHand = fixes.map(fix => fix.byHand ?? fix)
-  for (const item of alone ? byHand.map(personFix) : byHand) print(`  ${item.text}${item.command ? ` (${item.command})` : ''}`)
+  for (const item of byPerson ? byHand.map(personFix) : byHand) print(`  ${item.text}${item.command ? ` (${item.command})` : ''}`)
   return exitCode
 }
 

@@ -2,12 +2,14 @@
 import type { MouseEvent, ReactNode } from 'react'
 import type { AgentLifeStep, ChatStep } from './shown-answers.ts'
 import type { LongText } from '../../shared.ts'
+import { CopyPromptButton } from '../copy-prompt-button.tsx'
 import { LongTextView } from './long-text.tsx'
 import { assertNever } from '../../../../src/shared/run-status.ts'
 import { cn } from '../../../../src/components/run/tw.ts'
 import { Disclosure, DisclosureContent, DisclosureTrigger } from '../../../../src/components/ui/disclosure.tsx'
 import { deathOf, leadsText, posterText, receiptsText, RESTARTS, startText } from './agent-life.ts'
 import { atomStatus, stepTimeTexts } from './model.ts'
+import { agentDiedSubject } from './prompt-subjects.ts'
 import { StatusLabel } from './timeline-table.tsx'
 
 const TEXT = 'm-0 whitespace-pre-wrap [overflow-wrap:anywhere]'
@@ -49,12 +51,15 @@ export function PageLink({
 
 export function AgentLifeLine({
   step: { row, detail },
+  agentId,
   now,
   href,
   onOpen,
   ...links
 }: {
   step: AgentLifeStep
+  /** Whose chat it is. */
+  agentId: string
   now: number
   /** The step's own page. */
   href: string
@@ -66,7 +71,12 @@ export function AgentLifeLine({
     </PageLink>
   )
   return (
-    <SystemLine kind={detail.kind} {...{ row, now, href, onOpen }}>
+    <SystemLine
+      kind={detail.kind}
+      {...{ row, agentId, now, href, onOpen }}
+      turn={null}
+      report={detail.kind === 'agent_stopped' ? detail.report : null}
+    >
       <Facts detail={detail} death={deathOf(row)} ownPage={own} {...links} />
     </SystemLine>
   )
@@ -79,10 +89,10 @@ export function RestartLine({
   row,
   detail: { kind, reason, carriedOver },
   ...step
-}: { detail: Restarted } & StepLink) {
+}: { detail: Restarted; turn: number } & StepLink) {
   const failure = deathOf(row)
   return (
-    <SystemLine kind={kind} row={row} {...step}>
+    <SystemLine kind={kind} row={row} report={null} {...step}>
       <p className={TEXT}>{RESTARTS[reason]}</p>
       {failure !== null && <p className={TEXT}>{failure}</p>}
       {carriedOver !== null && <Folded title="Carried over" text={carriedOver} />}
@@ -92,6 +102,8 @@ export function RestartLine({
 
 interface StepLink {
   readonly row: ChatStep['row']
+  /** Whose chat it is. */
+  readonly agentId: string
   readonly now: number
   /** The step's own page. */
   readonly href: string
@@ -101,11 +113,22 @@ interface StepLink {
 function SystemLine({
   kind,
   row,
+  agentId,
+  turn,
+  report,
   now,
   href,
   onOpen,
   children,
-}: { kind: string; children: ReactNode } & StepLink) {
+}: {
+  kind: string
+  /** The turn it is in; null outside the turns. */
+  turn: number | null
+  /** What a stopped agent left behind: of a dead one, the full error. */
+  report: LongText | null
+  children: ReactNode
+} & StepLink) {
+  const { state } = row
   const status = atomStatus(row)
   return (
     <div
@@ -124,6 +147,14 @@ function SystemLine({
         <span className="tabular-nums text-fg-subtle">{stepTimeTexts(row, now).join(' · ')}</span>
       </span>
       {children}
+      {state.kind === 'failed' && (
+        <CopyPromptButton
+          about={`${agentId} failed to ${row.name}`}
+          subject={(page, signal) =>
+            agentDiedSubject(page, { agentId, turn, error: state.error, report }, signal)
+          }
+        />
+      )}
     </div>
   )
 }

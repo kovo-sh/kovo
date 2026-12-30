@@ -135,7 +135,7 @@ describe('a rank settles a role question only on a refusal inside the actor tena
   test('CLEAN: the same exchanges on an app that checks the role are never argued', async t => {
     const r = await decided(t, { ...MEMBER_ROUND, rotation: 'owner_only' })
     assert.equal(r.label, 'initial', 'the app refused the member')
-    assert.equal(r.reasonCode, 'missing_role_restriction_premise')
+    assert.equal(r.reasonCode, 'rbac_probe_not_served')
     assert.deepEqual(r.decisions, [], 'the refused probe admits no lead')
   })
 

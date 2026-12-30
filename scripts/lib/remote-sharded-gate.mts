@@ -115,6 +115,7 @@ import {
   type GateShardRole,
 } from './sharded-gate-check-lane.mts'
 import type { CrossHostRetry } from './sharded-gate-cross-host-retry.mts'
+import { signalGroupOrThrow } from './process-group-reaper.mts'
 import { recordShardFlakeRows } from './flake-ledger-sink.mts'
 import { drainUnhealthyGateNodes } from './gate-worker-health.mts'
 import { formatGateLogPlacement, writeGateLogPlacement } from './merge-gate-log-placement.mts'
@@ -1114,12 +1115,8 @@ export function spawnShardProcess(
     })
   }).finally(() => closeSync(fd))
   const signalGroup = (sig: NodeJS.Signals) => {
-    if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) return
-    try {
-      process.kill(-child.pid, sig)
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== 'ESRCH') throw err
-    }
+    if (child.exitCode !== null || child.signalCode !== null) return
+    signalGroupOrThrow(child.pid, sig)
   }
   return {
     done,

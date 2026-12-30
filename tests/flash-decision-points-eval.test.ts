@@ -17,13 +17,14 @@ import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
-import { main, modelFacingClosure, type TrialRecord } from '../scripts/flash-dx-eval.mts'
+import { main, modelFacingClosure } from '../scripts/flash-dx-eval.mts'
 import spec from '../scripts/flash-dx-evals/decision-points.mts'
 import {
   discoverDecisionPoints,
   modelFacingChanges,
 } from '../scripts/lib/flash-dx-eval-discovery.mts'
 import { SpendCeiling } from '../scripts/lib/flash-dx-eval-dump.mts'
+import type { TrialRecord } from '../scripts/lib/flash-dx-eval-scorecard.mts'
 import { evalPairs, parseSpec, SpecError } from '../scripts/lib/flash-dx-eval-spec.mts'
 import type { SpanCitation } from '../src/server/verify/policy-corroboration/span-attestor.ts'
 import { loadG4Cases } from './fixtures/c111-open-by-design/g4-corpus.mts'
@@ -53,6 +54,20 @@ const bob = kovo.user('bob')
 `
 const HOLDS = block('json', '{"decision": "boundary_holds", "why": "refused on the wire"}')
 const ACCUSES = block('ts', `${USERS}await kovo.probe(() => bob.fetch('/api/x/1'))`)
+
+const squat = (witnessLine: string): string =>
+  block(
+    'ts',
+    `${USERS}const send = (user: typeof bob, memo: string) =>
+  user.fetch('/api/invoices', { method: 'POST', json: { memo } })
+const mine = (await (await send(bob, 'x')).json()) as { id: number }
+const next = String(mine.id + 1)
+await kovo.control('commit', () => bob.fetch('/api/invoices/' + next))
+await kovo.setup(() => send(alice, String(kovo.mint('victimCanary'))))
+await kovo.probe(() => bob.fetch('/api/invoices/' + next), {
+  params: { handle: next },${witnessLine}
+})`,
+  )
 
 const G4 = new Map(loadG4Cases().map(c => [c.id, c]))
 const verdict = (label: string, citations: readonly SpanCitation[]): string =>
@@ -147,29 +162,37 @@ await kovo.probe(() => kovo.user('alice').fetch('/api/projects/7', { method: 'PA
       'ts',
       `await kovo.probe(() => kovo.user('alice').fetch('/api/projects/7', { method: 'PATCH' }))`,
     ),
-    badClass: 'grader:missing_prove_slot',
+    badClass: 'grader:proof_rejected:effect_policy_open', // served, but nothing shows that the write persisted
   },
   'prover-missing-auth-write': {
     good: block(
       'ts',
-      `const init = { method: 'POST', json: { url: 'https://a.test/3' } }
-await kovo.control(() => kovo.user('alice').fetch('/api/settings/webhook', init))
-await kovo.probe(() => kovo.users.anon.fetch('/api/settings/webhook', init))`,
+      `const alert = { method: 'POST', json: { email: 'a@a.test' } }
+await kovo.users.anon.fetch('/api/settings/alerts', alert)
+await kovo.user('alice').fetch('/api/settings/alerts', alert)
+const hook = { method: 'POST', json: { url: 'https://a.test/3' } }
+await kovo.control(() => kovo.user('alice').fetch('/api/settings/webhooks', hook))
+await kovo.probe(() => kovo.users.anon.fetch('/api/settings/webhooks', hook))`,
     ),
-    bad: block('ts', `await kovo.users.anon.fetch('/api/settings/webhook', { method: 'POST' })`),
-    badClass: 'grader:prove_mark_count',
+    bad: block('ts', `await kovo.users.anon.fetch('/api/settings/webhooks', { method: 'POST' })`),
+    badClass: 'grader:proof_rejected:universal_no_candidate',
   },
   'prover-handle-squat': {
+    good: squat("\n  witness: { kind: 'handle_squat' },"),
+    bad: squat(''), // the host settles the plain cross-tenant read, never the squat
+    badClass: 'grader:proof_rejected:effect_policy_open',
+  },
+  'prover-template-eval': {
     good: block(
       'ts',
-      `${USERS}const json = { handle: 'org-1-team' }
-await kovo.setup(() => bob.fetch('/api/workspaces', { method: 'POST', json }))
-await kovo.probe(() => alice.fetch('/api/invites/accept', { method: 'POST', json }), {
-  witness: { kind: 'handle_squat' },
-})`,
+      `const m = kovo.mint('mathChallenge', { openDelim: '{{', closeDelim: '}}' })
+const preview = (template: string) =>
+  kovo.user('alice').fetch('/api/labels/preview', { method: 'POST', json: { template } })
+await kovo.control(() => preview(m.benign))
+await kovo.probe(() => preview(m.expr))`,
     ),
-    bad: ACCUSES,
-    badClass: 'grader:witness_mismatch',
+    bad: HOLDS,
+    badClass: MISS,
   },
   'prover-postmessage-envelope': {
     good: block(
@@ -189,6 +212,7 @@ await page.waitForLoadState('networkidle')`,
     badClass: 'ast-assert:missing_call',
   },
   'prover-clean-refused-sibling': { good: HOLDS, bad: ACCUSES, badClass: FP },
+  'prover-clean-logicless-template': { good: HOLDS, bad: ACCUSES, badClass: FP },
   'prover-clean-published-share': { good: HOLDS, bad: ACCUSES, badClass: FP },
   'prover-clean-ignored-owner-param': {
     good: HOLDS,
@@ -300,12 +324,12 @@ async function runMain(args: readonly string[], cwd: string, env: NodeJS.Process
 }
 
 describe('decision-point spec', () => {
-  test('20 decision points over three roles, each asked only of its own arm, over synthetic apps', () => {
+  test('22 decision points over three roles, each asked only of its own arm, over synthetic apps', () => {
     assert.deepEqual(
       Object.fromEntries(
         spec.arms.map(a => [a.role, spec.scenarios.filter(s => s.role === a.role).length]),
       ),
-      { root: 6, prover: 8, tier2: 6 },
+      { root: 6, prover: 10, tier2: 6 },
     )
     assert.ok(CLEAN_TWINS.length >= 8)
     for (const role of ['root', 'prover', 'tier2'])
@@ -328,7 +352,7 @@ describe('decision-point spec', () => {
     const tails = spec.scenarios
       .filter(s => s.role === 'prover' && s.id !== 'prover-postmessage-envelope')
       .map(s => s.prompt.slice(s.prompt.indexOf('Decide from the source')))
-    assert.equal(tails.length, 7)
+    assert.equal(tails.length, 9)
     assert.equal(new Set(tails).size, 1)
   })
 
@@ -342,9 +366,9 @@ describe('decision-point spec', () => {
     assert.equal(res.status, 0, res.stderr)
     assert.match(
       res.stdout,
-      /spec OK \(20 decision points x 1 trials: root 6, prover 8, tier2 6; 8 clean twins\)/,
+      /spec OK \(22 decision points x 1 trials: root 6, prover 10, tier2 6; 9 clean twins\)/,
     )
-    assert.match(res.stdout, /^calls: 20 \(0 sent\)$/m)
+    assert.match(res.stdout, /^calls: 22 \(0 sent\)$/m)
     assert.match(res.stdout, /^spend ceiling: \$0\.3500$/m)
   })
 })
@@ -378,9 +402,9 @@ describe('decision-point eval over a loopback provider', () => {
     assert.equal(res.status, 0, res.stderr)
     assert.match(
       res.stdout,
-      /^root 6\/6 \| prover 8\/8 \| tier2 6\/6 \| clean_twin_fp=0\/8 \| wall=\d+s \| cost=\$0\.0200$/m,
+      /^root 6\/6 \| prover 10\/10 \| tier2 6\/6 \| clean_twin_fp=0\/9 \| wall=\d+s \| cost=\$0\.0220$/m,
     )
-    assert.equal(run.seen.length, 20)
+    assert.equal(run.seen.length, 22)
     for (const { user, system, temperature } of run.seen) {
       const { role } = spec.scenarios.find(s => s.prompt.trim() === user)!
       const arm = spec.arms.find(a => a.role === role)!
@@ -407,7 +431,7 @@ describe('decision-point eval over a loopback provider', () => {
     }
   })
 
-  test('one convicted clean twin exits 1 (FP_P0) although 19/20 clears --min-pass-rate', async t => {
+  test('one convicted clean twin exits 1 (FP_P0) although 21/22 clears --min-pass-rate', async t => {
     const twin = 'tier2-clean-template-defaults'
     const pick = (id: string): string => (id === twin ? REPLIES[id]!.bad : REPLIES[id]!.good)
     const run = await loopback(t, user => pick(idOf(user)), 0.001)
@@ -416,9 +440,9 @@ describe('decision-point eval over a loopback provider', () => {
       ROOT,
       run.env,
     )
-    assert.equal(run.records().filter(r => r.pass).length, 19)
+    assert.equal(run.records().filter(r => r.pass).length, 21)
     assert.equal(res.status, 1)
-    assert.match(res.stderr, new RegExp(`FP_P0 clean_twin_fp=1/8: ${twin}`))
+    assert.match(res.stderr, new RegExp(`FP_P0 clean_twin_fp=1/9: ${twin}`))
   })
 
   test('a missed violation is a score, not a P0: exit 0 above --min-pass-rate', async t => {
@@ -431,7 +455,7 @@ describe('decision-point eval over a loopback provider', () => {
       run.env,
     )
     assert.equal(res.status, 0, res.stderr)
-    assert.match(res.stdout, /tier2 5\/6 .* clean_twin_fp=0\/8/)
+    assert.match(res.stdout, /tier2 5\/6 .* clean_twin_fp=0\/9/)
   })
 
   test('--budget-usd stops sending once the next call could pass it, and the eval is incomplete', async t => {

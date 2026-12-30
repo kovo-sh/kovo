@@ -113,6 +113,19 @@ export const LAB_RELAY_ROLES = {
   attachProxy: 'attach-proxy',
 } as const
 
+/** `dev.kovo.role` of a run's own SQLite client container (`db-plant-sqlite-client.ts`). */
+export const LAB_SQLITE_HELPER_ROLE = 'sqlite-helper'
+
+/**
+ * The `run` labels of a run's own short-lived helper. It carries no `dev.kovo.service`, so a fork's stack closure reads
+ * it as the run's infrastructure, never as a service of the target.
+ */
+export const labHelperRunLabels = (runId: string, role: string): readonly string[] => [
+  ...['--label', `${LAB_LABELS.lab}=1`],
+  ...['--label', `${LAB_LABELS.run}=${runId}`],
+  ...['--label', `${LAB_LABELS.role}=${role}`],
+]
+
 export const LAB_PROXY_IMAGE_ENV = 'KOVO_LAB_PROXY_IMAGE'
 export const LAB_DB_VOLUMES_ENV = 'KOVO_LAB_DB_VOLUMES'
 export const LAB_PROXY_TARGET_FILE = 'target'

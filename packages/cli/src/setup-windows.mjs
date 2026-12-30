@@ -46,6 +46,9 @@ export function setupSurface(ctx, flags, tty) {
   return tty ? { kind: 'terminal' } : { kind: 'agent' }
 }
 
+/** Which step of setup this is: `[3/7]`. */
+export const stepNumber = (steps, step) => `[${steps.indexOf(step) + 1}/${steps.length}]`
+
 /** The margin of the resume window's banner. */
 export const WINDOW_MARGIN = '  '
 

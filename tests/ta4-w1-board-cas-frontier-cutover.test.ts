@@ -20,10 +20,7 @@ import {
 import { RouteCoverageSpill } from '../src/server/engine/coding-swarm/route-coverage-spill.ts'
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import { SourceRouteSink } from '../src/server/engine/coding-swarm/source-route-sink.ts'
-import {
-  ROOT_ONLY_LEAD_AREA,
-  UNANCHORED_LEAD,
-} from '../src/server/engine/coding-swarm/swarm-board.ts'
+import { UNANCHORED_LEAD } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import { stoppedWorkerHoldsNoClaim } from '../src/server/engine/coding-swarm/swarm-contracts.ts'
 import type { WorkerStopCause } from '../src/server/engine/coding-swarm/worker-stop-cause.ts'
 import { writeCodeGraphCorpus } from './helpers/code-graph-corpus.ts'
@@ -246,7 +243,7 @@ describe('kovo-board open', () => {
 describe("the Root's board delta", () => {
   const root = { kind: 'root', orchestrator: null as never, brief: '' } satisfies SwarmSessionRole
 
-  it('keeps every Root-only channel and drops only lifecycle and area leads', () => {
+  it('carries every lead as it is posted and drops only lifecycle', () => {
     const { board } = factBoundBoard()
     const by = { kind: 'model_authored' } as const
     board.recordWorkerLifecycle('w1', { phase: 'spawned', area: 'src' })
@@ -256,7 +253,7 @@ describe("the Root's board delta", () => {
     board.postSystemAlert('host', '[auth_degraded] ada')
     board.postMessage('w1', 'root', 'for the Root')
     board.postLead('w1', 'src', 'an area lead', by)
-    board.postLead('w1', ROOT_ONLY_LEAD_AREA, 'a Root-only lead', by)
+    board.postLead('w1', 'web', 'a second lead', by)
     board.markConfirmed({
       ...{ kind: 'floor', workerId: 'w1', oracle: 'cross_tenant_read', receiptId: 'r1' },
       ...{ operationKey: 'GET /items/:id', origin: null },
@@ -269,14 +266,14 @@ describe("the Root's board delta", () => {
       )
     const delta = unseenBoardEvents(s, 0, () => {})
     assert.equal(delta.cursor, board.head, 'a suppressed event is passed, never re-read')
-    const kept = ['board', 'fact', 'all_workers', 'worker', 'lead:root-only', 'confirmed']
+    const kept = ['board', 'fact', 'all_workers', 'worker', 'lead:src', 'lead:web', 'confirmed']
     assert.deepEqual(labels(delta), [...kept, 'attempt_group'])
 
-    // The area lead is not lost: the next wait delivers it, though the Root's cursor is past it.
+    // Each lead was read as its board line, so no push repeats it.
     const { opened } = board.leads.openSnapshot({ delivered: 0, read: board.head })
     assert.deepEqual(
       opened.map(l => l.text),
-      ['an area lead'],
+      [],
     )
     // A fresh context holds nothing yet, so its opening repeats nothing.
     assert.equal(openingBoardEvents(s, () => {}).events.length, board.head)
