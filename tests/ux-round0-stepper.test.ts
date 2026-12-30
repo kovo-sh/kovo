@@ -313,9 +313,8 @@ describe('Round-0 stage stepper, live telemetry, and collapsed traffic drawer', 
     const liveStatic = deriveRound0PipelineState(makeRound0Input({
       events: [{ kind: 'phase0.stage', detail: { stage: 'static_ast', hostsDone: 0, hostsTotal: 27, endpointsDiscovered: 12 } }],
     }))
-    // Phase 0 sends `static_ast` when the specs are read, so the host check is what runs next.
-    assert.equal(liveStatic.activeStepIndex, 1)
-    assert.equal(liveStatic.stageBadge, 'Stage 2/3 · Hosts')
+    assert.equal(liveStatic.activeStepIndex, 0)
+    assert.equal(liveStatic.stageBadge, 'Stage 1/3 · Specs')
 
     const liveCrawl = deriveRound0PipelineState(makeRound0Input({
       assignment: { requestsUsed: 148 },

@@ -314,7 +314,7 @@ function asNonNegInt(v: unknown): number {
 /**
  * Pure browser-safe derivation of the first stage's stepper, discovery counters, frameworks and
  * per-host signal table. The three steps are the ones `phase0-recon.ts` runs: it reads the declared
- * specs and the repository (`phase0.stage` `static_ast` marks the end), sends one root request per
+ * specs and the repository (`phase0.stage` `static_ast`), sends one root request per
  * host (`host_fingerprint`, one event per host), then saves the route list (`phase0.discovery`,
  * `phase0CompletedAt`). Runs without `phase0.stage` events fall back to what they recorded.
  */
@@ -494,8 +494,9 @@ export function deriveRound0PipelineState(input: Round0DerivationInput): Round0P
     mappedHosts = Math.min(totalHosts, rankedHosts)
   }
 
-  // `static_ast` is sent once the specs are read, so any stage event means the hosts are next.
-  const hostsStarted = latestStage !== null || endpoints > 0 || mappedHosts > 0 || requests > 0
+  // `static_ast` reports on step 1 itself, whatever it found; without a known stage, what the run recorded decides.
+  const hostsStarted = latestStage === 'host_fingerprint'
+    || (latestStage !== 'static_ast' && (endpoints > 0 || mappedHosts > 0 || requests > 0))
   const activeStepIndex = isComplete || phase0Done ? 2 : hostsStarted ? 1 : 0
 
   const frameworks = [...frameworksSet].sort((x, y) => x.localeCompare(y))
