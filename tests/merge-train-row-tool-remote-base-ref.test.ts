@@ -6,7 +6,7 @@
  * clean twin passes, and the failing tool's stderr reaches the outcome detail. A base that does not resolve here
  * stays a fault (never a pass), and a generated-reset ledger line keeps every line of its reason. A Docker suite that ran
  * out of time on its node (merge-docker-suite.mts) runs again on another one over the same route, and one whose landing
- * check is stopped, or fails on another suite, ends on its node. So does the merge gate of a candidate the train dropped (merge-batch-default-gate.mts
+ * check is stopped, or fails on another suite, ends on its node. All that such a suite printed is kept (`thenDockerSuites`). So does the merge gate of a candidate the train dropped (merge-batch-default-gate.mts
  * over the real `remote-gate`), with its lease and without a strike against the node.
  *
  * The same reset's shrink-only fence (ratchet-regen-fence.mts `fenceRatchetRegen`): a regen that both prunes and adds
@@ -42,6 +42,8 @@ import {
   seedShrinkOnlyCopy,
 } from '../scripts/lib/ratchet-regen-fence.mts'
 import { INFRA_FAULT_EXIT, SUITE_TIMED_OUT_EXIT } from '../scripts/lib/merge-infra-verdict.mts'
+import { spawnPoolScheduler } from '../scripts/lib/post-job-remote-offload.mts'
+import { thenDockerSuites } from '../scripts/lib/pre-enqueue-docker-suites.mts'
 import { KERNEL_REVIEW_CHILD_TIMEOUT_MS } from '../scripts/lib/merge-train-kernel-review.mts'
 import {
   runTrainChild,
@@ -335,7 +337,7 @@ test('a Docker suite that timed out on its node runs once more on another; with 
   assert.equal(twice.status, SUITE_TIMED_OUT_EXIT, twice.stderr)
   assert.deepEqual(twice.ranOn.toSorted(), [NODE, OTHER_NODE])
   // The node is told when the wait here ends, never a later moment.
-  const until = [...twice.stderr.matchAll(/until=(\d+)/g)].map(m => Number(m[1]) * 1000)
+  const until = [...twice.stderr.matchAll(/^until=(\d+)/gm)].map(m => Number(m[1]) * 1000)
   assert.equal(until.length, 2, twice.stderr)
   for (const at of until) {
     assert.ok(at > before)
@@ -344,6 +346,57 @@ test('a Docker suite that timed out on its node runs once more on another; with 
   const alone = suite([NODE], hung)
   assert.equal(alone.status, INFRA_FAULT_EXIT, alone.stderr)
   assert.deepEqual(alone.ranOn, [NODE, 'none'])
+})
+
+/** More lines than any summary of the suite keeps. */
+const PRINTED = Array.from({ length: 40 }, (_, i) => `the suite printed line ${i}`)
+const PRINTS = 'i=0; while [ $i -lt 40 ]; do echo "the suite printed line $i"; i=$((i+1)); done'
+
+for (const [name, exit] of [
+  ['fails', 1],
+  ['times out', SUITE_TIMED_OUT_EXIT],
+] as const)
+  test(`a suite that ${name} on its node before the branch is queued leaves all it printed in the merge logs`, t => {
+    const { dir, local, git, suiteRun } = sandbox(t, 1)
+    const main = git(local, 'rev-parse', 'HEAD')
+    const file = 'tests/a-docker.test.ts'
+    mkdirSync(join(local, 'tests'))
+    writeFileSync(join(local, file), '/**\n * @landing-docker-images x\n */\n')
+    git(local, 'add', '-A')
+    git(local, 'commit', '-qm', 'a suite')
+    const bin = join(dir, 'no-docker')
+    mkdirSync(bin)
+    writeFileSync(join(bin, 'docker'), '#!/bin/sh\nexit 1\n', { mode: 0o755 })
+    const call = suiteRun([NODE, OTHER_NODE], `${PRINTS}; exit ${exit}`)
+    const gate = join(dir, 'gate')
+    const env = { ...call.env, KOVO_GATE_STATE_DIR: gate, PATH: `${bin}:${process.env.PATH}` }
+    mkdirSync(join(dir, 'tmp'), { recursive: true })
+    const stats = { elapsedMs: 1, selected: 1, deferredBuild: 0, selection: 'all' }
+    const req = { repoRoot: local, main, merged: git(local, 'rev-parse', 'HEAD'), env }
+    const got = thenDockerSuites({ ok: true, tsc: 'ok', ...stats }, req, () => {})
+    assert.ok(!got.ok, JSON.stringify(got))
+    assert.deepEqual([got.reason, got.failedFiles], ['docker-suite', [file]])
+    const [log, ...more] = readdirSync(join(gate, 'merge-logs'))
+    assert.deepEqual(more, [])
+    assert.equal(got.log, `log=${join(gate, 'merge-logs', log!)}`)
+    const kept = readFileSync(join(gate, 'merge-logs', log!), 'utf8').split('\n')
+    // A timed-out suite ran on two nodes: both runs are there.
+    const runs = exit === SUITE_TIMED_OUT_EXIT ? [...PRINTED, ...PRINTED] : PRINTED
+    assert.deepEqual(
+      kept.filter(l => l.startsWith('the suite printed line ')),
+      runs,
+    )
+  })
+
+test('a pool run whose wait ran out still returns what the job had printed', t => {
+  const { local, env } = sandbox(t, 1)
+  const job = ['--host', NODE, '--node-name', NODE, '--repo', local, '--base-ref', 'HEAD']
+  const cmd = ['--branch', 'kovo-remote/x', '--cmd', 'echo printed so far >&2; sleep 1000']
+  const opts = { cwd: local, env, timeoutMs: 4000 }
+  const r = spawnPoolScheduler(['remote-exec', ...job, ...cmd, '--json'], opts)
+  assert.equal(r.status, null)
+  assert.match(r.stderr, /^printed so far$/m)
+  assert.match(r.stderr.trim().split('\n').at(-1) ?? '', /^pool-scheduler remote-exec: .*ETIMEDOUT/)
 })
 
 test('offloaded row check compares against the caller base, not the snapshot: a raised baseline is exit 1', t => {

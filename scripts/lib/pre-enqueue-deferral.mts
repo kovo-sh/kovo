@@ -71,7 +71,13 @@ export function preEnqueueDeferral(r: PreEnqueueResult): string | null {
 export type PreEnqueueVerdict =
   | { readonly kind: 'passed' }
   /** `failedFiles`: the check's failing files (`PreEnqueueFailure.failedFiles`; a recovered flake must match them). */
-  | { readonly kind: 'failed'; readonly reason: string; readonly failedFiles: readonly string[] }
+  | {
+      readonly kind: 'failed'
+      readonly reason: string
+      readonly failedFiles: readonly string[]
+      /** The check's `log=` field, when it keeps its full output (`PreEnqueueFailure.log`). */
+      readonly log?: string
+    }
   | { readonly kind: 'inconclusive'; readonly diagnostic: string }
 
 /** The pre-enqueue fact a queue ticket carries (`preEnqueue`): its head's latest check. */
@@ -136,7 +142,10 @@ const READ_ERROR_REFUSAL = 'ENQUEUE_REFUSED_PRE_ENQUEUE_UNREADABLE'
 
 /** The verdict a result carries; null for a plain skip (`disabled`, `no-changes`, `no-branch`): no check ran. */
 export function preEnqueueVerdictOf(r: PreEnqueueResult): PreEnqueueVerdict | null {
-  if (!r.ok) return { kind: 'failed', reason: r.reason, failedFiles: r.failedFiles }
+  if (!r.ok) {
+    const { reason, failedFiles, log } = r
+    return { kind: 'failed', reason, failedFiles, ...(log ? { log } : {}) }
+  }
   const diagnostic = preEnqueueDeferral(r)
   if (diagnostic !== null) return { kind: 'inconclusive', diagnostic }
   return r.skipped ? null : { kind: 'passed' }
@@ -197,13 +206,17 @@ function parseVerdict(v: unknown): PreEnqueueVerdict {
     kind?: unknown
     reason?: unknown
     failedFiles?: unknown
+    log?: unknown
     diagnostic?: unknown
   }
   if (o.kind === 'passed') return { kind: 'passed' }
   const files = o.failedFiles
   const isFiles = Array.isArray(files) && files.every(f => typeof f === 'string')
   if (o.kind === 'failed' && typeof o.reason === 'string' && isFiles)
-    return { kind: 'failed', reason: o.reason, failedFiles: files as string[] }
+    return {
+      ...{ kind: 'failed', reason: o.reason, failedFiles: files as string[] },
+      ...(typeof o.log === 'string' ? { log: o.log } : {}),
+    }
   if (o.kind === 'inconclusive' && typeof o.diagnostic === 'string')
     return { kind: 'inconclusive', diagnostic: o.diagnostic }
   throw new Error(`malformed verdict ${JSON.stringify(v)}`)
@@ -433,7 +446,8 @@ export function preEnqueueStanding(
   const { row } = read
   if (row.verdict.kind !== 'failed') return { kind: 'admitted', fact: factOf(row.verdict) }
   const main = trainMainAnchor(queueDir)
-  const at = `branch=${branch} sha=${sha.slice(0, 12)} reason=${row.verdict.reason} at=${row.at}`
+  const log = row.verdict.log ? ` ${row.verdict.log}` : ''
+  const at = `branch=${branch} sha=${sha.slice(0, 12)} reason=${row.verdict.reason} at=${row.at}${log}`
   if (sameMain(row.main, main))
     return {
       kind: 'refused',

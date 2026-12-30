@@ -19,18 +19,10 @@
  */
 import { spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  realpathSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { LOAD_DOCKER_LANE_SH } from './docker-landing-lane.mts'
+import { keepLaneLog, laneLogField, LOAD_DOCKER_LANE_SH } from './docker-landing-lane.mts'
 import { ensureKovoTmpEnv, resolveKovoTmpDir } from './kovo-tmpdir.mjs'
 import {
   type LandingPriority,
@@ -44,7 +36,6 @@ import {
 import type { TicketPriority } from './merge-train-priority.mts'
 import { assertNever, exitStatus } from './merge-infra-verdict.mts'
 import { runTrainChild } from './merge-train-kernel-review-child.mts'
-import { mergeLogFileName } from './merge-log-clock.mts'
 import { scheduleFullSweepAfterLanding } from './post-merge-full-sweep-owe.mts'
 import {
   isLocalNodeDisabled,
@@ -317,8 +308,6 @@ export async function runLandingChecks(req: LandingCheckRequest): Promise<Landin
   const wt = mkdtempSync(join(resolveKovoTmpDir(), 'kovo-merge-batch-landing-'))
   rmSync(wt, { recursive: true, force: true })
   const added = git(repo, ['worktree', 'add', '--quiet', '--detach', wt, tipSha])
-  const logDir = join(stateDir, 'merge-logs')
-  const logPath = join(logDir, mergeLogFileName(`landing-${tipSha.slice(0, 12)}`, Date.now()))
   if (!added.ok) {
     const reason = `landing checks: cannot check out ${tipSha.slice(0, 8)} (${added.err})`
     return { ok: false, fault: 'infra', reason, logPath: '' }
@@ -364,15 +353,15 @@ export async function runLandingChecks(req: LandingCheckRequest): Promise<Landin
         ? `BROKEN could not start: ${exit.message}`
         : stdout.trim().split('\n').pop() || ''
     if (code === 0 && last === 'OK') return { ok: true, reason: '' }
-    mkdirSync(logDir, { recursive: true })
-    writeFileSync(logPath, log)
+    const kept = keepLaneLog(stateDir, `landing-${tipSha.slice(0, 12)}`, log)
+    const lost = kept.kind === 'kept' ? '' : ` (${laneLogField(kept)})`
     // Exit 4 = a lane FAILED on the tip; anything else (BROKEN loader, UNAVAILABLE pool Layer 1, spawn error,
     // signal) produced no verdict.
     return {
       ok: false,
       fault: code === 4 && last.startsWith('FAILED ') ? 'lane' : 'infra',
-      reason: `landing checks: ${last.replace(/^(FAILED|BROKEN|UNAVAILABLE) /, '') || `exited ${code}`}`,
-      logPath,
+      reason: `landing checks: ${last.replace(/^(FAILED|BROKEN|UNAVAILABLE) /, '') || `exited ${code}`}${lost}`,
+      logPath: kept.kind === 'kept' ? kept.path : '',
     }
   } finally {
     git(repo, ['worktree', 'remove', '--force', wt])
