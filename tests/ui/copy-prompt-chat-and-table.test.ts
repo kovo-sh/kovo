@@ -233,13 +233,10 @@ test('the button on what failed in the turns of an agent', async t => {
     const icon = line.getByRole('button', { name: 'Copy prompt: Turn 2 of root', exact: true })
     assert.equal(await icon.textContent(), '')
     const opacity = (own: Locator, value: string) =>
-      own.evaluate(
-        async (el, wanted) => {
-          while (getComputedStyle(el).opacity !== wanted)
-            await new Promise(done => requestAnimationFrame(done))
-        },
-        value,
-      )
+      own.evaluate(async (el, wanted) => {
+        while (getComputedStyle(el).opacity !== wanted)
+          await new Promise(done => requestAnimationFrame(done))
+      }, value)
     await opacity(icon, '0')
     await line.hover()
     await opacity(icon, '1')
