@@ -93,8 +93,6 @@ export type DbConnection =
       readonly file: string
       /** The helper image as `container`'s own engine loaded it; absent: that engine takes the pinned ref. */
       readonly helperImage?: string
-      /** The Kovo run whose lab holds the file: its helpers carry that run's labels. Absent: no booted lab's. */
-      readonly runId?: string
     }
 
 /**
