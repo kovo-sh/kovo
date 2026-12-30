@@ -618,7 +618,7 @@ async function runSetup(ctx, flags, deps, home, surface, { show, over, addNews }
           break
         }
         const repo = state.app.path
-        await dropReadyOfDownLab(local, home, state, repo, deps, deadline, 'setup')
+        await dropReadyOfDownLab(local, home, state, repo, deps, deadline)
         let task = await setupLabTask(local, home, state, repo, deps)
         if (task.kind === 'stopped' && (await mayStart(repo))) task = await setupLabTask(local, home, state, repo, deps)
         if (task.kind === 'stopped') {

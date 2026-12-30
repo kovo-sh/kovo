@@ -3,7 +3,8 @@
 //                              outlives the lab, its record and a plain uninstall: only a purge deletes the list, with
 //                              all of `<kovoHome>`, once it has read which folders to name
 //   <project>.stopped-by-down  `kovo down` stopped this running lab; the next start of Kovo brings it back. It holds the app
-//                              folder, or nothing when Kovo does not know it
+//                              folder, or nothing when Kovo does not know it. It goes when a start begins (`beginStart`): until then
+//                              each start of Kovo tries again, or names the lab as staying off
 //   <project>.stopped-by-user  `kovo lab stop` stopped this lab: Kovo brings it back only once somebody asks for it. It goes when
 //                              `kovo lab boot` or another start begins, or when the lab is removed
 //   <project>.kept-by-uninstall  a plain `kovo uninstall` stopped this lab and kept it; setup restores it once its app is
