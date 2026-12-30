@@ -9,6 +9,8 @@ import { harness } from './helpers/cli-setup-harness.ts'
 
 const jobModule = '../packages/cli/src/background-job.mjs'
 const { publishJob } = await import(jobModule)
+const identityModule = '../packages/cli/src/process-identity.mjs'
+const { identityOf } = await import(identityModule)
 
 const CRLF = /1 script\(s\) in the app folder have Windows \(CRLF\) line endings/g
 const GIT_FIX = /Restore the scripts' committed line endings .*git .*rm --cached -q.*bin\/start/g
@@ -31,7 +33,10 @@ function slowSetup(t: TestContext, slow: (task: { kind: string }) => boolean, po
         if (!slow(task)) return run()
         waits = 0
         end = run
-        const owner = { schema: 'kovo.job/v1', pid: process.pid, identity: null, task, startedAt }
+        // As a real job records it. Without one, a job older than the computer's uptime counts as crashed, and this clock
+        // runs ahead of a computer that has just started (a CI runner).
+        const identity = identityOf(process.pid)
+        const owner = { schema: 'kovo.job/v1', pid: process.pid, identity, task, startedAt }
         const progress = { step: 1, total: null, label: 'building' }
         publishJob(home, name, { ...owner, kind: 'running', progress })
         return process.pid
