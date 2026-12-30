@@ -146,6 +146,23 @@ async function memoryOf({ engine }: Workshop, container: string): Promise<number
   return usage - (typeof spare === 'number' ? spare : 0)
 }
 
+/** Kovo's Firebase sign-in service in a lab (`packages/cli/src/lab-firebase-names.mjs`, which the server image does not have). */
+const FIREBASE_SERVICE = 'kovo-firebase'
+
+/**
+ * Why a lab that runs `services` beside its app has no copies. The label only picks the words: the lab is refused either way.
+ */
+async function otherService({ engine }: Workshop, services: readonly string[]): Promise<Refused> {
+  const filters = JSON.stringify({ label: [`com.docker.compose.service=${FIREBASE_SERVICE}`] })
+  const found = asList(await engine.get(['containers', 'json'], { filters })).map(asRecord)
+  return new Refused(
+    'other_service',
+    found.some(({ Id }) => services.includes(asText(Id)))
+      ? "The lab runs Kovo's Firebase sign-in service, which Kovo cannot copy yet. Without it the app of a copy could check no sign-in."
+      : 'The lab runs something beside one app and one database that Kovo can copy.',
+  )
+}
+
 export async function freeze(
   shop: Workshop,
   recorded: RecordedLab,
@@ -156,8 +173,7 @@ export async function freeze(
   const { engine } = shop
   const owner: Owner = { lab: recorded.lab, id }
   const [service, ...more] = recorded.services
-  const other = 'The lab runs something beside one app and one database that Kovo can copy.'
-  if (more.length > 0) throw new Refused('other_service', other)
+  if (more.length > 0) throw await otherService(shop, recorded.services)
 
   const inspected = async (container: string): Promise<unknown> => {
     const doc = await engine.get(['containers', container, 'json'])
@@ -168,7 +184,7 @@ export async function freeze(
   const app = originalOf(await inspected(recorded.app.container), 'app')
   const server = service === undefined ? null : originalOf(await inspected(service), 'database')
   const kind = server === null ? null : serverEngineOf(server.env)
-  if (server !== null && kind === null) throw new Refused('other_service', other)
+  if (server !== null && kind === null) throw await otherService(shop, recorded.services)
   for (const container of recorded.kovo) await inspected(container)
 
   const originals = server === null ? [app] : [app, server]
