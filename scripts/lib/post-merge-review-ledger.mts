@@ -698,7 +698,8 @@ export function foldLedger(records: readonly LedgerRecord[]): {
       // A closed finding stays closed, except a quarantine finding the sweep re-files because its entries are still
       // on main (quarantineResolvedOnMain false): a fresh attempt.
       const prev = findings.get(r.id)
-      if (!prev || prev.status !== 'closed' || isQuarantineFinding(r)) findings.set(r.id, { ...r, closings: [] })
+      if (!prev || prev.status !== 'closed' || isQuarantineFinding(r))
+        findings.set(r.id, { ...r, closings: [] })
     } else if (r.kind === 'close') {
       const f = findings.get(r.id)
       if (f && !closeAttested(f, r.verdict)) continue
@@ -838,7 +839,8 @@ export function closeFinding(
   const f = findings.find(x => x.id === id)
   if (!f) throw new Error(`unknown finding id ${id}`)
   if (verdict.kind === 'fix_reverted') {
-    if (f.status !== 'closed') throw new Error(`finding ${id} is ${f.status}: only a closed one takes a reason`)
+    if (f.status !== 'closed')
+      throw new Error(`finding ${id} is ${f.status}: only a closed one takes a reason`)
     if (f.closings.includes(by)) throw new Error(`finding ${id} is already closed by ${by}`)
   } else if (f.status !== 'open') throw new Error(`finding ${id} is already ${f.status}`)
   if (isQuarantineFinding(f) !== (verdict.kind === 'quarantine_left_main'))
