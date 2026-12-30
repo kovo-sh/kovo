@@ -13,6 +13,7 @@ import type { Answer, FirestorePlace, Row } from './lab.ts'
 import { messageQuestions } from './messages.ts'
 import { refusalQuestions } from './refusals.ts'
 import { rulesQuestions } from './rules.ts'
+import { selfSignedQuestions } from './self-signed.ts'
 import { tokenEndQuestions } from './token-end.ts'
 import type { Json } from './values.ts'
 import { sorted } from './values.ts'
@@ -63,6 +64,7 @@ export async function askFirestore(
     waysQuestions,
     refusalQuestions,
     messageQuestions,
+    selfSignedQuestions,
     tokenEndQuestions,
   ])
     await questions(lab, asks)

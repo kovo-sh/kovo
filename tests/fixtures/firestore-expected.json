@@ -4066,6 +4066,144 @@
         }
       }
     ],
+    "W. The token the server libraries sign themselves": [
+      {
+        "id": "W01",
+        "question": "With a scope and no address, as the libraries make it",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "answers": 1,
+            "grpcMessage": "",
+            "grpcStatus": 0
+          }
+        }
+      },
+      {
+        "id": "W02",
+        "question": "With the address of Firestore and no scope, as the libraries make it",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "answers": 1,
+            "grpcMessage": "",
+            "grpcStatus": 0
+          }
+        }
+      },
+      {
+        "id": "W03",
+        "question": "With a scope, run out an hour ago",
+        "answer": {
+          "status": 401,
+          "code": "UNAUTHENTICATED",
+          "message": "Request had invalid authentication credentials. Expected OAuth 2 access token, login cookie or other valid authentication credential. See https://developers.google.com/identity/sign-in/web/devconsole-project.",
+          "facts": {
+            "answers": 0,
+            "grpcMessage": "Request had invalid authentication credentials. Expected OAuth 2 access token, login cookie or other valid authentication credential. See https://developers.google.com/identity/sign-in/web/devconsole-project.",
+            "grpcStatus": 16
+          }
+        }
+      },
+      {
+        "id": "W04",
+        "question": "With an address, run out an hour ago",
+        "answer": {
+          "status": 401,
+          "code": "UNAUTHENTICATED",
+          "message": "Request had invalid authentication credentials. Expected OAuth 2 access token, login cookie or other valid authentication credential. See https://developers.google.com/identity/sign-in/web/devconsole-project.",
+          "facts": {
+            "answers": 0,
+            "grpcMessage": "Request had invalid authentication credentials. Expected OAuth 2 access token, login cookie or other valid authentication credential. See https://developers.google.com/identity/sign-in/web/devconsole-project.",
+            "grpcStatus": 16
+          }
+        }
+      },
+      {
+        "id": "W05",
+        "question": "With a scope, for two hours",
+        "answer": {
+          "status": 401,
+          "code": "UNAUTHENTICATED",
+          "message": "Request had invalid authentication credentials. Expected OAuth 2 access token, login cookie or other valid authentication credential. See https://developers.google.com/identity/sign-in/web/devconsole-project.",
+          "facts": {
+            "answers": 0,
+            "grpcMessage": "Request had invalid authentication credentials. Expected OAuth 2 access token, login cookie or other valid authentication credential. See https://developers.google.com/identity/sign-in/web/devconsole-project.",
+            "grpcStatus": 16
+          }
+        }
+      },
+      {
+        "id": "W06",
+        "question": "With an address, for two hours",
+        "answer": {
+          "status": 401,
+          "code": "UNAUTHENTICATED",
+          "message": "Request had invalid authentication credentials. Expected OAuth 2 access token, login cookie or other valid authentication credential. See https://developers.google.com/identity/sign-in/web/devconsole-project.",
+          "facts": {
+            "answers": 0,
+            "grpcMessage": "Request had invalid authentication credentials. Expected OAuth 2 access token, login cookie or other valid authentication credential. See https://developers.google.com/identity/sign-in/web/devconsole-project.",
+            "grpcStatus": 16
+          }
+        }
+      },
+      {
+        "id": "W07",
+        "question": "With another service's address",
+        "answer": {
+          "status": 401,
+          "code": "UNAUTHENTICATED",
+          "message": "Request had invalid authentication credentials. Expected OAuth 2 access token, login cookie or other valid authentication credential. See https://developers.google.com/identity/sign-in/web/devconsole-project.",
+          "facts": {
+            "answers": 0,
+            "grpcMessage": "Request had invalid authentication credentials. Expected OAuth 2 access token, login cookie or other valid authentication credential. See https://developers.google.com/identity/sign-in/web/devconsole-project.",
+            "grpcStatus": 16
+          }
+        }
+      },
+      {
+        "id": "W08",
+        "question": "With a scope, signed with another key",
+        "answer": {
+          "status": 401,
+          "code": "UNAUTHENTICATED",
+          "message": "Request had invalid authentication credentials. Expected OAuth 2 access token, login cookie or other valid authentication credential. See https://developers.google.com/identity/sign-in/web/devconsole-project.",
+          "facts": {
+            "answers": 0,
+            "grpcMessage": "Request had invalid authentication credentials. Expected OAuth 2 access token, login cookie or other valid authentication credential. See https://developers.google.com/identity/sign-in/web/devconsole-project.",
+            "grpcStatus": 16
+          }
+        }
+      },
+      {
+        "id": "W09",
+        "question": "With an address, signed with another key",
+        "answer": {
+          "status": 401,
+          "code": "UNAUTHENTICATED",
+          "message": "Request had invalid authentication credentials. Expected OAuth 2 access token, login cookie or other valid authentication credential. See https://developers.google.com/identity/sign-in/web/devconsole-project.",
+          "facts": {
+            "answers": 0,
+            "grpcMessage": "Request had invalid authentication credentials. Expected OAuth 2 access token, login cookie or other valid authentication credential. See https://developers.google.com/identity/sign-in/web/devconsole-project.",
+            "grpcStatus": 16
+          }
+        }
+      },
+      {
+        "id": "W10",
+        "question": "Without a scope and without an address",
+        "answer": {
+          "status": 401,
+          "code": "UNAUTHENTICATED",
+          "message": "Request had invalid authentication credentials. Expected OAuth 2 access token, login cookie or other valid authentication credential. See https://developers.google.com/identity/sign-in/web/devconsole-project.",
+          "facts": {
+            "answers": 0,
+            "grpcMessage": "Request had invalid authentication credentials. Expected OAuth 2 access token, login cookie or other valid authentication credential. See https://developers.google.com/identity/sign-in/web/devconsole-project.",
+            "grpcStatus": 16
+          }
+        }
+      }
+    ],
     "U. A genuine token that runs out": [
       {
         "id": "U01",
