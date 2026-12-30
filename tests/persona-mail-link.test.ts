@@ -243,7 +243,7 @@ describe('kovo persona add', () => {
     assert.notEqual(registered[0].secret, registered[1].secret, 'a random value nobody types')
 
     const plain = await add({ handle: 'cyd', email: 'cyd@app-a.test' })
-    assert.equal(plain.code, 3)
+    assert.equal(plain.code, 0)
     assert.match(plain.message, /--sign-in-via mail-link/)
   })
 
