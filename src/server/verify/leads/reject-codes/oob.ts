@@ -41,6 +41,9 @@ const KERNEL = {
   oob_redirect_direct_internal_unrefused: 'flash_suppliable',
   // Blind disjoint internal_hit whose carrier an unattested writer planted (a privileged one is refuted below).
   oob_internal_writer_unattested: 'structural_block',
+  // A blind internal hit always lands inside the control's watch (it stays open past the probe), so no reshaped attempt
+  // confirms it: the way on is another proof (`imds`, a readback, `file_boundary`), never a block split.
+  oob_internal_control_overlap: 'structural_block',
   // A kernel-verified callback reached the broker but no K4 boundary tier (readback / IMDS) bound it: outbound
   // reachability is OBSERVED, only the boundary evidence is missing. Never a refutation (the lead stays unpoisoned).
   oob_external_blind_webhook_only: 'structural_block',
@@ -57,7 +60,6 @@ const REFUTED = {
   oob_imds_control_overlap: 'attempt_defect',
   // The carrier's writer is privileged: an admin-configured webhook is the feature, not a boundary violation.
   oob_internal_writer_privileged: 'attempt_defect',
-  oob_internal_control_overlap: 'attempt_defect',
   // Silent target: no connecting listener receipt on the probe canary (and none on any round canary).
   oob_no_connection_hit: 'target_safe',
   // A callback before the trigger is no consequence of the trigger (a create-time prefetcher, an unrelated fetch).
