@@ -113,6 +113,7 @@ function engineHost(home, { containers = '' } = {}) {
     interactive: false,
     log: () => {},
     sleep: async () => {},
+    beforeRestart: async () => () => {},
     fetch: async url => assert.fail(`no download expected: ${url}`),
     fs: hostFiles(realpathSync(join(home, '..', '..'))),
     exec: async (cmd, args) => {

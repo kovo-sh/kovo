@@ -15,7 +15,7 @@
  */
 import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
-import { asAuthBrowserDriver } from './helpers/auth-browser-driver-fake.ts'
+import { asAuthBrowserDriver, idleBrowserCdp } from './helpers/auth-browser-driver-fake.ts'
 import type {
   AuthBrowserDriver,
   AuthBrowserRoute,
@@ -75,6 +75,7 @@ function makeStubBrowser(capture: {
     capture.launches += 1
     return asAuthBrowserDriver({
       newContext: async () => ({
+        browser: idleBrowserCdp,
         addInitScript: async () => undefined,
         route: async (_pattern, handler) => { capture.routeHandlers.push(handler) },
         routeWebSocket: async () => undefined,

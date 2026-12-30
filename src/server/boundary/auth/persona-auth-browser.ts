@@ -322,15 +322,18 @@ export async function installFormLoginRouteGuard(
       const destination = vendorDestinationOf(parsed) ?? 'idp'
       const refusedWrite = (reason: string, lostSignIn: boolean): void =>
         guard.onRefusedWrite({
-          ...{ kind: 'write', url: parsed.href, origin: parsed.origin, code: 'scope_denied' },
-          ...{ reason: `${reason}, so the ${method} was not sent`, lostSignIn },
+          ...{ kind: 'at_service', url: parsed.href, origin: parsed.origin, code: 'scope_denied' },
+          ...{ reason: `${reason}, so the ${method} was not sent`, lostSignIn, gotPast },
         })
+      let gotPast = (): boolean => false
       let asked: SignInRequest
       // Answered here, this hop never comes to the CDP gate: the write gate rules on it, and is told what the provider
       // gives the page, from here.
       try {
         asked = await readRouted(request, method, parsed, destination)
         const asking = await writes.onBeforeRequest(asked)
+        // From here on: a request that itself carries what was typed is not past its own refusal.
+        gotPast = writes.typedLeavesLater()
         if (asking.kind === 'refuse') {
           refusedWrite(asking.reason, asking.lostSignIn !== null)
           await abort('aborted')

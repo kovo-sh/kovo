@@ -24,7 +24,7 @@ import { OtherKovoError, UsersDockerDownError, downStack, resolveStackConfig, st
 import { DOCKER_GONE, dockerPurge, isFailure, OWN_ENGINE_REMOVED, removedForGood } from './uninstall-docker.mjs'
 import { steadyProgress } from './uninstall-progress.mjs'
 import { MARK_BEGIN, MARK_END } from './user-command.mjs'
-import { CliError } from './util.mjs'
+import { CliError, isQuestion } from './util.mjs'
 import { removeFromUserPath } from './windows-user-path.mjs'
 
 /** The shell rc files install.sh made itself (one absolute path per line), in `~/.kovo`. */
@@ -116,8 +116,12 @@ export async function uninstall(ctx, { purge }) {
   const record = async (step, fn) => {
     const label = stepLabel(step, purge)
     if (label !== null) ctx.progress.start(label)
-    const result = await runStep(fn)
-    ctx.progress.stop()
+    let result
+    try {
+      result = await runStep(fn)
+    } finally {
+      ctx.progress.stop()
+    }
     steps.push({ step, result })
     return result
   }
@@ -220,11 +224,12 @@ export function cliRemoved(steps, platform) {
   return steps.some(s => CLI_REMOVAL_STEPS.has(s.step) && (s.result.kind !== 'failed' || platform !== 'win32'))
 }
 
-/** @param {() => Promise<StepResult>} fn @returns {Promise<StepResult>} */
+/** Throws only a question for the user. @param {() => Promise<StepResult>} fn @returns {Promise<StepResult>} */
 async function runStep(fn) {
   try {
     return await fn()
   } catch (error) {
+    if (isQuestion(error)) throw error
     return { kind: 'failed', detail: String(error?.message ?? error) }
   }
 }
@@ -532,6 +537,7 @@ export async function uninstallLocal(ctx, home, purge) {
           await downStack(quiet, { dir: home, json: true }, async () => {})
           return { kind: 'done', detail: 'Stopped the Kovo stack.' }
         } catch (error) {
+          if (isQuestion(error)) throw error
           // This Kovo has nothing running there, so there is nothing to stop.
           if (error instanceof OtherKovoError) {
             docker.onlyOther(error.other)

@@ -41,6 +41,7 @@ import { readCodeGraphIndex } from './code-graph-plane.ts'
 import { leadPacketReader } from './anchor-packet-attach.ts'
 import type { SwarmHostFacts } from './swarm-host-facts.ts'
 import { renderRootBrief, type RootBriefFacts } from './coordinator-prompts.ts'
+import { createGraphqlIntrospectionProbe } from './graphql-introspection-probe.ts'
 import { openEngineScratch } from './engine-scratch.ts'
 import { ROUTE_COVERAGE_FILE } from './root-finish-telemetry.ts'
 import { reconcileBoardLedger } from './host-confirmation-boarding.ts'
@@ -251,6 +252,7 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
   let pool: SwarmWorkerPool | null = null
   let workspace: SwarmWorkspace | undefined
   let wireIndexFile: string | null = null
+  let settleIntrospection = async (): Promise<void> => {} // bound with the round ledger
   let closeCoverage = async (): Promise<void> => {} // bound with the run plane
   try {
     const admitTurn = createTurnGate({
@@ -274,6 +276,18 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
       wireIndexFile: () => wireIndexFile,
       spillRouteCoverage: () => orchestrator.flushRouteCoverage(),
     })
+    routeLedger.bindIntrospection(
+      createGraphqlIntrospectionProbe({
+        binding: srt.hostPassiveIntrospect,
+        fold: answer => {
+          const recorded = routeLedger.foldHostIntrospection(answer)
+          if (recorded > 0) orchestrator.spillRouteCoverage() // the round that opened it has already written its own
+          return recorded
+        },
+        counter,
+      }),
+    )
+    settleIntrospection = () => rounds.settleIntrospection()
     const art = rounds.runtimeFor(ROOT_ID)
     const toolOutputMaxBytes = resolveToolOutputMaxBytes(contextWindow)
     const failRun = (err: unknown): void => {
@@ -478,6 +492,7 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
       pool?.dispose()
       // A round an abandoned child left behind still settles on the ledgers, the board and the scratch below.
       await settleOpenRounds(ctx)
+      await settleIntrospection()
       // The run's last coverage totals: the drained proves are in.
       await closeCoverage().catch(() => counter('prove.projection_failed.route_coverage'))
       // The run-shared wire index after every scout round (read before the scratch / workspace is released).

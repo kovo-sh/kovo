@@ -1,7 +1,7 @@
 /**
  * The private copies a server leaves that is killed: the next one that starts has their gate remove them, and nothing that
  * another process still holds. The servers are real processes, the gate is the small one of
- * `helpers/fake-lab-copy-gate.ts`; the same with real containers: `installed-lab-copies-docker.test.ts`.
+ * `helpers/fake-lab-copy-gate.ts`; the same with real containers: `installed-lab-copies-*docker.test.ts`.
  */
 import assert from 'node:assert/strict'
 import { once } from 'node:events'

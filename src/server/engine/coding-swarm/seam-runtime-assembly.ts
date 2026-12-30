@@ -425,6 +425,7 @@ export function createSeamSend(
           : {}),
       ...(proveHop && req.disableAutoReauth === true ? { disableAutoReauth: true } : {}),
       ...(proveHop && req.rawRateLimitProbe === true ? { rawRateLimitProbe: true } : {}),
+      ...(proveHop && req.discardResponseCookies ? { discardResponseCookies: true } : {}),
       // DJ-AFL S3b: the prove host's own readback-bracket cookie custody; an explore hop never carries it.
       ...(proveHop && req.hostCookieCustody ? { hostCookieCustody: req.hostCookieCustody } : {}),
       // P5C: a `kovo.fork` round's hop dials its lab fork universe (canonical URL); an explore hop never carries it.

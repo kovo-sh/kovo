@@ -1,32 +1,28 @@
 /**
- * The TP-to-clean-twin monotonicity sweep on the untouched kernel, sharded by mutator family across the
- * `tests/kernel-clean-twin-fuzzer-families-shard-<k>.test.ts` files: every mutator point of the auto-discovered
- * registry over every confirmed corpus causal TP (`evaluateCausalProof` + `evaluateSnapshot`) and every host DB row
- * bracket seed rejects.
+ * The TP-to-clean-twin monotonicity sweep on the untouched kernel, sharded by mutator family into the test cases of
+ * `tests/kernel-clean-twin-fuzzer-families.test.ts`: every mutator point of the auto-discovered registry over every
+ * confirmed corpus causal TP (`evaluateCausalProof` + `evaluateSnapshot`) and every host DB row bracket seed rejects
+ * (judged by `family-sweep-rig.ts`).
  *
  * Shard `k` of `FAMILY_SHARD_COUNT` owns every family whose registry position is `k` modulo the count, so a new family
- * lands in a shard with no list to edit. A stride, not contiguous ranges: nearly all sweep time is in the first dozen
- * families (they apply to most seeds), which contiguous ranges would leave in one file. A family is never split, so a
- * shard judges alone whether its mutators reach a seed. `tests/kernel-clean-twin-fuzzer-families.test.ts` pins that the
- * shard files present are exactly 0..count-1 and together own the whole registry: to add a shard, copy a shard file to
- * the next index and raise the count.
+ * lands in a shard with no list to edit. A family is never split, so a shard judges alone whether its mutators reach a
+ * seed. One file runs every shard and pins the partition: loading the corpus costs a process as much as sweeping a shard,
+ * and the shards share the verdicts of the seeds the corpus records twice.
  */
 import assert from 'node:assert/strict'
-import { basename } from 'node:path'
 import { test } from 'node:test'
-import { fileURLToPath } from 'node:url'
 
 import {
   corpusCausalSeeds,
   DB_FRAME_EVALUATORS,
   dbFrameSeeds,
   evaluateEither,
-  IN_MEMORY_EVALUATORS,
 } from '../../scripts/lib/clean-twin-corpus-seeds.mts'
 import {
   chainsOf,
   monotonicityPoints,
   monotonicitySweep,
+  type FpSkeleton,
   type MonotonicityPoint,
 } from '../../scripts/lib/clean-twin-monotonicity.mts'
 import {
@@ -35,13 +31,10 @@ import {
   type MutatorName,
   type R305Family,
 } from '../../scripts/lib/clean-twin-mutator.mts'
+import { createSweepJudge } from './family-sweep-rig.ts'
 
-/** Shard test files: `kernel-clean-twin-fuzzer-families-shard-<k>.test.ts`, `k` a decimal index. */
-export const FAMILY_SHARD_FILE =
-  /^kernel-clean-twin-fuzzer-families-shard-(0|[1-9][0-9]*)\.test\.ts$/
-
-/** How many shard files there are (the partition pin requires exactly 0..N-1). */
-export const FAMILY_SHARD_COUNT = 4
+/** How many shards (test cases) the families are cut into. */
+const FAMILY_SHARD_COUNT = 4
 
 /**
  * Families A–L, the scope of the synthetic-shape meta-tests (`tests/kernel-clean-twin-r305-mutators.test.ts`) and of
@@ -100,38 +93,50 @@ const shardOf = (name: MutatorName): number =>
   FAMILIES.indexOf(mutatorCategoryOf(name)) % FAMILY_SHARD_COUNT
 
 /** Every sweep point (mutator at one parameter point) shard `shard` owns. */
-export const shardPoints = (shard: number): MonotonicityPoint[] =>
+const shardPoints = (shard: number): MonotonicityPoint[] =>
   monotonicityPoints().filter(p => shardOf(p.mutator) === shard)
 
-/** Register the sweep of the shard file `shardFileUrl`. */
-export function defineCleanTwinFamilyShard(shardFileUrl: string): void {
-  const file = basename(fileURLToPath(shardFileUrl))
-  const shard = Number(FAMILY_SHARD_FILE.exec(file)?.[1] ?? Number.NaN)
-  test(`real kernel, family shard ${shard} / ${FAMILY_SHARD_COUNT}: every point over every confirmed corpus TP and DB bracket seed rejects (0 FP)`, () => {
+/**
+ * A violation without its subject. Any violation fails the sweep, but `deepEqual` diffs what it is given: over the whole
+ * kernel requests of a few hundred violations that diff takes 10 GB. These fields name the mutant to replay.
+ */
+const namedViolation = (v: FpSkeleton) => ({
+  fixture: v.fixture,
+  chain: v.chain,
+  droppedExchanges: v.droppedExchanges,
+})
+
+/** Register every shard, over one corpus load and one judge. Returns the points each shard sweeps. */
+export function defineCleanTwinFamilyShards(): readonly (readonly MonotonicityPoint[])[] {
+  const judge = createSweepJudge()
+  let loaded: ReturnType<typeof corpusCausalSeeds> | null = null
+  return Array.from({ length: FAMILY_SHARD_COUNT }, (_, shard) => {
     const points = shardPoints(shard)
-    assert.ok(points.length > 0, `${file} owns no mutator family`)
-    const chains = chainsOf(points, 1)
-    const corpus = corpusCausalSeeds()
-    assert.ok(corpus.length > 0, 'no corpus causal seeds')
-    const causal = monotonicitySweep(corpus, s => evaluateEither(s, IN_MEMORY_EVALUATORS), chains)
-    assert.deepEqual(causal.skippedBaselines, [])
-    assert.deepEqual(causal.violations, [])
-    assert.ok(causal.checked > 0, 'vacuous corpus sweep')
-    const db = monotonicitySweep(
-      dbFrameSeeds().map(m => ({ fixture: m.seed, subject: m.subject })),
-      s => evaluateEither(s, DB_FRAME_EVALUATORS),
-      chains,
-    )
-    assert.deepEqual(db.skippedBaselines, [])
-    assert.deepEqual(db.violations, [])
-    const reached = new Set([
-      ...Object.keys(causal.checkedByMutator),
-      ...Object.keys(db.checkedByMutator),
-    ])
-    const mine = (n: MutatorName): boolean => shardOf(n) === shard
-    assert.deepEqual(
-      shapeMutatorNames().filter(n => mine(n) && !reached.has(n)),
-      UNREACHED_SHAPE_MUTATORS.filter(mine),
-    )
+    test(`real kernel, family shard ${shard} / ${FAMILY_SHARD_COUNT}: every point over every confirmed corpus TP and DB bracket seed rejects (0 FP)`, () => {
+      assert.ok(points.length > 0, `shard ${shard} owns no mutator family`)
+      const corpus = (loaded ??= corpusCausalSeeds())
+      assert.ok(corpus.length > 0, 'no corpus causal seeds')
+      const causal = monotonicitySweep(corpus, judge.evaluate, chainsOf(judge.tagged(points), 1))
+      assert.deepEqual(causal.skippedBaselines, [])
+      assert.deepEqual(causal.violations.map(namedViolation), [])
+      assert.ok(causal.checked > 0, 'vacuous corpus sweep')
+      const db = monotonicitySweep(
+        dbFrameSeeds().map(m => ({ fixture: m.seed, subject: m.subject })),
+        s => evaluateEither(s, DB_FRAME_EVALUATORS),
+        chainsOf(points, 1),
+      )
+      assert.deepEqual(db.skippedBaselines, [])
+      assert.deepEqual(db.violations.map(namedViolation), [])
+      const reached = new Set([
+        ...Object.keys(causal.checkedByMutator),
+        ...Object.keys(db.checkedByMutator),
+      ])
+      const mine = (n: MutatorName): boolean => shardOf(n) === shard
+      assert.deepEqual(
+        shapeMutatorNames().filter(n => mine(n) && !reached.has(n)),
+        UNREACHED_SHAPE_MUTATORS.filter(mine),
+      )
+    })
+    return points
   })
 }

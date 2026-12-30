@@ -9,6 +9,7 @@ import { rememberLabFolder } from '../packages/cli/src/lab-folders.mjs'
 import { labForCwd, resolveProject } from '../packages/cli/src/project-resolve.mjs'
 import { exportRunToRepo } from '../packages/cli/src/run-export.mjs'
 import { harness } from './helpers/cli-setup-harness.ts'
+import { idleSandbox } from './helpers/idle-sandbox.ts'
 import { recordStartedLab } from './helpers/started-lab.mjs'
 
 const PROJECT = '11111111-2222-4333-8444-555555555555'
@@ -24,7 +25,10 @@ function computer(t) {
     return { kind: 'stopped' }
   }
   // Docker answers, and has no container of a lab.
-  h.setup.labEngine = () => ({ docker: async () => ({ code: 0, stdout: '', stderr: '' }) })
+  h.setup.labEngine = () => ({
+    docker: async () => ({ code: 0, stdout: '', stderr: '' }),
+    sandbox: idleSandbox(h.home),
+  })
   mkdirSync(join(h.repo, '.git'))
   mkdirSync(join(h.repo, '.kovo'))
   mkdirSync(join(h.repo, 'src'))

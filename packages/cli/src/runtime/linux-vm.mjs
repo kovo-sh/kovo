@@ -13,6 +13,7 @@
 import { createServer as createHttpServer } from 'node:http'
 import { createConnection, createServer as createNetServer } from 'node:net'
 import { join } from 'node:path'
+import { isQuestion } from '../util.mjs'
 import { readUsernsRepair, usernsRepairCommand } from './chromium-userns.mjs'
 import { guestWallCommand } from './lab-wall.mjs'
 import { probeKvm } from './linux-kvm.mjs'
@@ -57,11 +58,14 @@ import { sayChanges, turnLine } from './stop-wait.mjs'
  *   sleep(ms: number): Promise<void>,
  *   interruptedScans(): Promise<import('./linux.mjs').ScanUse>,
  *   serverReachesDocker(): Promise<boolean>,
+ *   beforeRestart(): Promise<() => void>,
  *   now(): number,
  *   log(line: string): void,
  *   notice(event: import('./linux.mjs').RuntimeNotice): void,
  * }} VmCtx `now`: the wall clock; `interruptedScans`: the scans that a stop of the VM interrupts, asked without its engine;
- *   `serverReachesDocker`: the Kovo server, which runs in the VM, says that Docker answers it
+ *   `serverReachesDocker`: the Kovo server, which runs in the VM, says that Docker answers it; `beforeRestart`: before
+ *   a VM that is on stops and starts again. It throws when the user has to answer something first,
+ *   and answers what to call when the VM did not stop
  * @typedef {{ argv: string[], env: Record<string, string> }} Launcher
  * @typedef {import('./vm-artifacts.mjs').VmArch} VmArch
  * @typedef {{ kind: 'ready', arch: VmArch, qemu: Launcher, qemuImg: Launcher, baseImage: string,
@@ -165,6 +169,8 @@ export async function startVm(ctx, artifacts, opts) {
       endTurn()
     }
   } catch (error) {
+    // A question for the user, which the command asks.
+    if (isQuestion(error)) throw error
     return failed(`Kovo VM start failed: ${error?.message ?? error}`, retry())
   }
 }
@@ -186,6 +192,7 @@ async function startInTurn(ctx, p, artifacts, opts) {
   const found = await vmStatus(ctx)
   if (found.kind === 'running' && (await guestLabs(ctx, p, await sshPortOf(ctx, p))).kind === 'stopping') {
     // The command that told it to shut down was interrupted, or somebody else did: starting the labs again now would cut that off.
+    await ctx.beforeRestart()
     const ended = await stopInTurn(ctx, p)
     if (ended.kind === 'failed') return failed(ended.reason, retry())
   }
@@ -200,6 +207,7 @@ async function startInTurn(ctx, p, artifacts, opts) {
     const why = 'Kovo has no record that its first start was completed'
     const held = await heldByScan(ctx, p, why, await ctx.interruptedScans())
     if (held !== null) return held
+    await ctx.beforeRestart()
     opts.onProgress('Restarting an unfinished VM.')
     const stopped = await stopInTurn(ctx, p)
     if (stopped.kind === 'failed') return failed(stopped.reason, retry())
@@ -223,6 +231,7 @@ async function restartSick(ctx, p, artifacts, opts, disk, why) {
   const scans = await ctx.interruptedScans()
   const held = await heldByScan(ctx, p, why, scans)
   if (held !== null) return held
+  await ctx.beforeRestart()
   opts.onProgress(`Restarting the Kovo VM (${why}).`)
   const stopped = await stopInTurn(ctx, p)
   if (stopped.kind === 'failed') {

@@ -60,7 +60,7 @@ function goneNote(what, state) {
  * @returns {Promise<Recovery>}
  */
 async function installAgain(ctx, home, state, install) {
-  dropRuntimeReady(home, ctx.now())
+  dropRuntimeReady(ctx, home)
   const job = await install()
   if (job.kind === 'running') return { kind: 'installing', poll: job.poll }
   const { result } = job
@@ -98,7 +98,7 @@ export async function recoverSandbox(ctx, home, state, deps, install, say) {
       // They belong to the lost server.
       rmSync(sessionPath(home), { force: true })
       recordStartedStack(home, null)
-      dropRuntimeReady(home, ctx.now())
+      dropRuntimeReady(ctx, home)
       return { kind: 'reopened', state: next }
     }
     case 'programs_gone': {

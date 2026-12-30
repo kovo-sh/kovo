@@ -58,6 +58,11 @@ const LIMITED = {
   retryAfterSec: 60,
   stoppedSignIn: true,
 }
+/** Firebase took the password, and the app answered the token of it with an error. */
+const ACCEPTED = {
+  service: 'Firebase',
+  answer: refusal({ url: `${APP}/api/session`, message: 'Token has no email' }),
+} as const
 const HAD_IT = { kind: 'secret_answered' } as const
 /** The password form of the app stayed on its page. */
 const STAYED = { step: 'completion', stop: told('INVALID_CREDENTIALS'), secret: HAD_IT } as const
@@ -201,6 +206,24 @@ const ROWS: { readonly [Kind in SignInCause['kind']]: Row } = {
       /^The account seems signed in at the identity provider.*no way back to the app.*https:\/\/id\.example\.test\/done/,
     advice: [
       /do not change the secret: .*https:\/\/id\.example\.test\/done and never came back/,
+      AGAIN,
+    ],
+  },
+  app_did_not_finish: {
+    seen: {
+      ...{ ...STAYED, accepted: ACCEPTED },
+      blockedRequests: [
+        blocked({
+          ...{ url: 'https://firestore.googleapis.com/google.firestore.v1.Firestore/Listen' },
+          ...{ needed: false, refusedBy: 'origin_limit' },
+        }),
+      ],
+    },
+    code: 'AUTH_FAILED',
+    message:
+      /^Firebase accepted the password, .*: it then refused the account\. To POST http:\S+\/api\/session, .* HTTP 401\. .*firestore\.googleapis/,
+    advice: [
+      /^Firebase accepted the password, so do not change .* the app answered POST \/api\/session with HTTP 401/,
       AGAIN,
     ],
   },
@@ -373,6 +396,72 @@ describe('the order of the causes', () => {
     const stop = { kind: 'covered', message: 'A window lay over it.' } as const
     for (const step of ['open_sign_in', 'identifier', 'password', 'one_time_code'] as const)
       assert.equal(kindOf({ step, stop }), 'unexplained')
+  })
+
+  test('a service that took the password goes before every word on the credentials', () => {
+    const answer = (over: Partial<SignInResponderError>) => ({
+      accepted: { ...ACCEPTED, answer: { ...ACCEPTED.answer, ...over } },
+    })
+    const none = { accepted: { ...ACCEPTED, answer: null } }
+    for (const seen of [answer({}), answer({ status: 200 }), none]) {
+      assert.equal(kindOf({ ...STAYED, ...seen }), 'app_did_not_finish')
+      // Neither an error answer to the address alone, nor a provider's own form that was asked, is about the password now.
+      assert.equal(
+        kindOf({ ...STAYED, ...seen, errorResponses: [refusal()], provider: 'asked' }),
+        'app_did_not_finish',
+      )
+      assert.equal(kindOf({ ...STAYED, ...seen, limited: LIMITED }), 'rate_limited')
+      assert.equal(kindOf({ ...STAYED, ...seen, networkChanged: true }), 'network_changed')
+    }
+  })
+
+  test('that nobody refused an accepted account is said only when the app answered no error to its token', () => {
+    const said = (answer: SignInResponderError | null) =>
+      serverSays(signInFacts({ ...STAYED, accepted: { ...ACCEPTED, answer } })).message
+    const to = (status: number) => said(refusal({ url: `${APP}/api/session`, status }))
+    for (const status of [401, 403])
+      assert.match(to(status), /: it then refused the account\. To POST .* HTTP 40[13]\.$/)
+    for (const status of [400, 404, 422, 500]) {
+      assert.doesNotMatch(to(status), /refused/)
+      assert.ok(to(status).endsWith(`the app answered HTTP ${status}.`), to(status))
+    }
+    for (const message of [to(200), said(null)])
+      assert.match(message, /set no session\. Nobody refused the account\./)
+  })
+
+  test('what Kovo refused of an accepted sign-in is the cause, unless the app refused the one hand-off', () => {
+    const blockedRequests = [blocked({ refusedBy: 'write_gate' })]
+    const kind = (method: string, status: number) =>
+      kindOf({
+        ...{ ...STAYED, blockedRequests },
+        accepted: { ...ACCEPTED, answer: { ...ACCEPTED.answer, method, status } },
+      })
+    assert.equal(kind('POST', 401), 'app_did_not_finish')
+    assert.equal(kind('POST', 200), 'write_refused')
+    // A page may read with a token that Kovo kept it from handing over.
+    assert.equal(kind('GET', 401), 'write_refused')
+    // A page that went blank after it is not one that lacks its form.
+    const hiding = { showedNone: true, blockedRequests: [blocked({ needed: false })] }
+    assert.equal(kindOf({ ...STAYED, ...hiding, accepted: ACCEPTED }), 'app_did_not_finish')
+    assert.equal(kindOf({ ...STAYED, ...hiding }), 'refused_by_kovo')
+  })
+
+  test('headers that proved nothing are the cause unless the app answered an error to the token', () => {
+    const stop = { kind: 'headers_unproven', message: 'No proof.' } as const
+    const kind = (status: number) =>
+      kindOf({
+        ...{ step: 'completion', stop },
+        accepted: { ...ACCEPTED, answer: { ...ACCEPTED.answer, status } },
+      })
+    assert.equal(kind(403), 'app_did_not_finish')
+    assert.equal(kind(200), 'headers_unproven')
+  })
+
+  test('a token the app never answered for is a request without an answer', () => {
+    assert.equal(
+      kindOf({ ...STAYED, accepted: { service: 'Firebase', answer: UNANSWERED } }),
+      'request_unanswered',
+    )
   })
 
   test('a library the provider calls too old goes before any advice on the account', () => {

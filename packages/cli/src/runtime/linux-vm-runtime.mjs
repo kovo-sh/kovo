@@ -71,6 +71,7 @@ export function createVmRuntime(ports) {
     notice: host.notice,
     interruptedScans: host.interruptedScans,
     serverReachesDocker: host.serverReachesDocker,
+    beforeRestart: host.beforeRestart,
     log: host.log,
   })
   /** @param {VmHost} host @returns {VmReady} */

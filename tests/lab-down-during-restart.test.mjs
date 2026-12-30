@@ -34,7 +34,7 @@ import {
   slowLine,
   vmEngine,
 } from './helpers/lab-start-engine.mjs'
-import { startForTest } from './helpers/spawn-async.ts'
+import { startForTest, THE_TEST_RUNS } from './helpers/spawn-async.ts'
 
 describe('a stop while Docker starts the labs again', { concurrency: true }, () => {
   test(
@@ -336,7 +336,7 @@ describe('a stop while Docker starts the labs again', { concurrency: true }, () 
       // Another stop has the turn meanwhile.
       pc.set('held')
       const turn = `${pc.p.labsToStart}.turn`
-      const wait = `: >${pc.dir}/has-turn; while [ -e ${pc.dir}/held ]; do sleep 0.02; done`
+      const wait = `: >${pc.dir}/has-turn; while [ -e ${pc.dir}/held ] && ${THE_TEST_RUNS}; do sleep 0.02; done`
       const other = pc.exec('flock', [turn, 'sh', '-c', wait])
       await pc.until(() => existsSync(join(pc.dir, 'has-turn')))
       time.at(10, () => pc.clear('held'))

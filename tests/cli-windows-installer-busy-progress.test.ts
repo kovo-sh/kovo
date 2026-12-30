@@ -173,6 +173,7 @@ test(
       platform: 'win32',
       env: {},
       homedir: home,
+      now: Date.now,
       runner: (cmd: string, args: string[]) => exec(cmd, args),
       err: () => {},
       sleep: () => new Promise(resolve => setTimeout(resolve, 1)),

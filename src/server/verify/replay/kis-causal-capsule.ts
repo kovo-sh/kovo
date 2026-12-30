@@ -479,22 +479,11 @@ function isFamilyBody(family: FamilyRequest['family'], v: Record<string, unknown
             isRec(v.event.canary) &&
             isStr(v.event.canary.value)
     case 'browser_exec': {
-      const f = v.frame
-      const frame =
-        isRec(f) &&
-        (f.kind === 'opaque_origin_frame' ||
-          (f.kind === 'app_origin_frame' && isStr(f.frameLoad)) ||
-          (f.kind === 'csp_violation_report' && isStr(f.report)))
       const delivery =
-        v.delivery === 'direct_navigation' || v.delivery === 'authorized_stored_write'
-          ? isStr(v.probe) &&
-            isStr(v.controlTwin) &&
-            (v.delivery === 'direct_navigation' || isStr(v.write))
-          : v.delivery === 'stored_write' &&
-            isBoundary(v.boundary) &&
-            isDelta(v.sink) &&
-            frame &&
-            isKinded(v.nonce, 'settled_prior', 'prior_unsettled')
+        (v.delivery === 'direct_navigation' ||
+          (v.delivery === 'authorized_stored_write' && isStr(v.write))) &&
+        isStr(v.probe) &&
+        isStr(v.controlTwin)
       return (
         delivery &&
         isRec(v.sinkCustody) &&
@@ -650,9 +639,7 @@ export function causalRequestMints(c: KisCausalProofInput): readonly CausalMint[
     case 'stream_wire_event':
       return c.kind === 'async_poll' ? effectMints(c.effect) : host(c.event.canary.value)
     case 'browser_exec':
-      return c.delivery === 'stored_write'
-        ? [...deltaMints(c.sink), ...host(c.sinkCustody.mint.nonce)]
-        : host(c.sinkCustody.mint.nonce)
+      return host(c.sinkCustody.mint.nonce)
     case 'oob_custody': {
       const ctl = c.callback.control
       const canaries = [c.callback.canary, ...(ctl.kind === 'observed' ? [ctl.canary] : [])]
@@ -730,9 +717,7 @@ export function causalCapsuleClaimsOf(c: KisCausalProofInput): {
         disclosureAnon(c.disclosure),
       )
     case 'browser_exec':
-      return c.delivery === 'stored_write'
-        ? claims(c.boundary.probe, c.sink.create, boundaryControls(c.boundary))
-        : claims(c.probe, null, [c.controlTwin])
+      return claims(c.probe, null, [c.controlTwin])
     case 'stream_wire_event':
       return c.kind === 'async_poll'
         ? claims(

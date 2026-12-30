@@ -152,6 +152,8 @@ export type V9EngineHttpRequest = EngineHttpRequest & {
   readonly disableAutoReauth?: boolean
   /** Prove-host rate-limit probe hop: the broker returns a 429 as-is and never waits out its Retry-After. */
   readonly rawRateLimitProbe?: true
+  /** Prove-host ablation decoy: the session jar absorbs nothing of the response. */
+  readonly discardResponseCookies?: true
   /** DJ-AFL S3b prove-host readback bracket: raw `Cookie` fact custody (+ a frozen-fork cookie stand-in). */
   readonly hostCookieCustody?: RuntimeHostCookieCustody
   readonly forkDial?: RuntimeForkDial // P5C prove-host fork dial: the broker dials the fork, the URL stays canonical
@@ -357,6 +359,7 @@ export function toBrokerRequest(
       ...(typeof req.followRedirects === 'boolean' ? { followRedirects: req.followRedirects } : {}),
       ...(req.disableAutoReauth === true ? { disableAutoReauth: true } : {}),
       ...(req.rawRateLimitProbe === true ? { rawRateLimitProbe: true } : {}),
+      ...(req.discardResponseCookies === true ? { discardResponseCookies: true } : {}),
       hopCustody: req.hopCustody,
       ...(req.execMints !== undefined ? { execMints: req.execMints } : {}),
       ...(req.roundMints !== undefined ? { roundMints: req.roundMints } : {}),

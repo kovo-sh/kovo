@@ -25,7 +25,7 @@ import { commandLineOrNull, listDir, readOrNull } from '../packages/cli/src/runt
 import * as linux from '../packages/cli/src/runtime/linux.mjs'
 import { initialSetupState, saveSetupState } from '../packages/cli/src/setup-state.mjs'
 import { defaultRunner } from '../packages/cli/src/util.mjs'
-import { startForTest } from './helpers/spawn-async.ts'
+import { startForTest, THE_TEST_RUNS } from './helpers/spawn-async.ts'
 
 const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' })
 const fail = (stderr = '') => ({ code: 1, stdout: '', stderr })
@@ -45,7 +45,7 @@ sleep 0.4
 mkdir -p "$root/volumes" "$root/containers"
 : > "$root/volumes/metadata.db"
 echo "$$ $root" > "$XDG_RUNTIME_DIR/docker.sock"
-while :; do sleep 0.05; done
+while ${THE_TEST_RUNS}; do sleep 0.05; done
 `
 
 function put(file, text = '', mode = 0o644) {

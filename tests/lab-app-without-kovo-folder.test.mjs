@@ -33,9 +33,9 @@ import { SYSTEMS } from './helpers/kovo-machines.mjs'
 const ROOT_FILE = 'compose.yml'
 const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' })
 
-/** An engine that lists one container of the lab, which does not run. */
-const engineIn = homedir => ({
-  docker: async args => ok(args[0] === 'ps' && args.includes('-aq') ? 'web-1\n' : ''),
+/** An engine that lists one container of the lab, which does not run, while `isThere` says so. */
+const engineIn = (homedir, isThere = () => true) => ({
+  docker: async args => ok(args[0] === 'ps' && args.includes('-aq') && isThere() ? 'web-1\n' : ''),
   compose: async () => ok(),
   sandbox: {
     ...{ homedir, env: {}, now: () => 0, sleep: async () => {}, err: () => {} },
@@ -105,13 +105,14 @@ function rememberRootFile(home, repo) {
 async function wentDown(t, file = LAB_COMPOSE_FILE) {
   const h = harness(t)
   writeLab(h.repo, file)
-  const world = { live: true, down: 'down', kovo: true, restores: 0 }
+  const world = { live: true, down: 'down', kovo: true, restores: 0, there: false }
   Object.assign(h.setup, {
-    labEngine: () => engineIn(h.home),
+    labEngine: () => engineIn(h.home, () => world.there),
     labLive: async () =>
       world.live ? { kind: 'live' } : { kind: world.down, reason: 'it exited' },
     labBoot: async () => {
       recordBoot(h.home, h.repo, file)
+      world.there = true
       return READY
     },
     labRestore: async (...args) => {
@@ -285,7 +286,7 @@ for (const folder of Object.keys(FOLDERS)) {
     const h = harness(t)
     FOLDERS[folder](join(h.repo, '.kovo'))
     writeFileSync(join(h.repo, ROOT_FILE), 'services: {}\n')
-    Object.assign(h.setup, { labEngine: () => engineIn(h.home), labBoot })
+    Object.assign(h.setup, { labEngine: () => engineIn(h.home, () => false), labBoot })
     h.setup.labRestore = async () => assert.fail('no lab to restore')
     const cli = (...args) => h.cli([...args, '--json'], { runner: async () => ok() })
     const first = await cli('setup', '--skip-model-key', '--app-current')
@@ -314,7 +315,7 @@ for (const folder of Object.keys(FOLDERS)) {
       const project = labProjectName(pc.repo)
       rmSync(recordPath(pc.home, project))
       forgetStart(pc.home, project)
-      pc.world.down = 'unrecorded'
+      Object.assign(pc.world, { down: 'unrecorded', there: false })
       const status = await pc.cli('status')
       assert.deepEqual(status.data.live, { kind: 'lab_down' }, status.stdout)
       const setup = await pc.cli('setup')
@@ -360,7 +361,7 @@ for (const folder of Object.keys(FOLDERS)) {
     })
     assert.equal(code, 0, said)
     assert.deepEqual(JSON.parse(said).data.labs, [repo])
-    assert.deepEqual(tasks, [{ kind: 'lab_restore', repo }])
+    assert.deepEqual(tasks, [{ kind: 'lab_restore', repo, sameApp: null }])
     const { result } = readJob(pc.home, labJobName(repo))
     assert.deepEqual([result.kind, result.stage], ['failed', 'validate'], JSON.stringify(result))
     assert.match(result.hint, NO_LAB_FILE)

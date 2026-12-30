@@ -42,7 +42,7 @@ import {
   KIS_CAUSAL_SCHEMA_VERSION,
 } from '../src/server/verify/replay/kis-causal-capsule.ts'
 import { imdsTierCustody } from './helpers/oob-imds-tier-custody.ts'
-import { browserSinkCustody, SINK_NONCE } from './helpers/browser-sink-custody.ts'
+import { browserSinkCustody, SINK_NONCE, withSidPersona } from './helpers/browser-sink-custody.ts'
 
 const kernel = createKernel()
 const ORIGIN = 'https://app.example.test'
@@ -77,14 +77,6 @@ const twinBefore = (ledger: Ledger, probe: string, twin: Raw): Ledger => {
   assert.ok(at > 0)
   const out = [...ledger.slice(0, at), { origin: ORIGIN, ...twin, exchangeId: TWIN, seq: 0 }]
   return [...out, ...ledger.slice(at)].map((e, i) => ({ ...e, seq: i + 1 }))
-}
-/** P2-2A6: `ledger` with the browser's silent clean-twin page load (`twin`) recorded immediately before `probe`. */
-const CLEAN_TWIN = 'clean-twin-load'
-const cleanTwinBefore = (ledger: Ledger, probe: string, twin: Raw): Ledger => {
-  const at = ledger.findIndex(e => e.exchangeId === probe)
-  assert.ok(at > 0)
-  const row = { origin: ORIGIN, ...twin, exchangeId: CLEAN_TWIN, seq: 0 }
-  return [...ledger.slice(0, at), row, ...ledger.slice(at)].map((e, i) => ({ ...e, seq: i + 1 }))
 }
 /** Gap 2A H2: `ledger` with the owner's byte-identical baseline re-read recorded immediately before `probe`. */
 const reReadBefore = (ledger: Ledger, probe: string): Ledger => {
@@ -202,29 +194,25 @@ const intraTenant = (peerRole: 'outranks_actor' | 'same_rank' = 'outranks_actor'
     effect: sink,
     premises: [],
   }) satisfies CausalProofRequest
+/** `viewer`'s silent clean-twin load, the attacker's stored write, then `viewer`'s executing load. */
+const browserLedger = (viewer: string): Ledger =>
+  [frameLoad(viewer), patchNote('attacker', 200), frameLoad(viewer)].map((r, i) => ({
+    origin: ORIGIN,
+    ...withSidPersona(r),
+    exchangeId: id(i + 1),
+    seq: i + 1,
+  }))
 const browserExec = (frameBy = 'owner') =>
   ({
     family: 'browser_exec',
-    delivery: 'stored_write',
-    // Gap 2A Blocker 2: a cited cross-tenant typed delta confirms alone (`standalone`), so the owner re-reads after the
-    // pre-probe control (CONTROL_FIRST, anchored on the baseline).
-    ledger: cleanTwinBefore(
-      reReadBefore(ledgerOf([...deltaRaws('peer', 'attacker'), frameLoad(frameBy)]), id(4)),
-      id(4),
-      frameLoad(frameBy),
-    ),
-    boundary: crossBoundary,
-    sink,
-    frame: { kind: 'app_origin_frame', frameLoad: id(6) },
-    nonce: {
-      kind: 'settled_prior',
-      executedMintId: 'm-1',
-      runtimeOrigin: ORIGIN,
-      cleanTwin: { kind: 'silent', frameLoad: CLEAN_TWIN },
-    },
+    delivery: 'authorized_stored_write',
+    ledger: browserLedger(frameBy),
+    write: id(2),
+    probe: id(3),
+    controlTwin: id(1),
     sinkCustody: browserSinkCustody(ORIGIN, '/notes/n-1', {
-      frameLoad: id(6),
-      twinLoad: CLEAN_TWIN,
+      frameLoad: id(3),
+      twinLoad: id(1),
     }),
     premises: [],
   }) satisfies CausalProofRequest
@@ -816,8 +804,6 @@ function firstCitedArm(req: CausalProofRequest): string {
       return req.racers[0]
     case 'sensitive_disclosure':
       return req.boundary.probe
-    case 'browser_exec':
-      return req.delivery === 'stored_write' ? req.boundary.probe : req.probe
     case 'stream_wire_event':
       return req.carrier
     default:
@@ -880,8 +866,8 @@ const FAMILIES: readonly FamilyCase[] = [
     name: 'browser_exec',
     tp: () => browserExec(),
     twin: () => browserExec('attacker'),
-    twinCode: 'causal_effect_unwitnessed',
-    twinReason: 'frame_not_observer',
+    twinCode: 'causal_boundary_uncontrolled',
+    twinReason: 'frame_is_writer_self_render',
   },
   {
     name: 'oob_custody',
@@ -963,8 +949,8 @@ describe('kernel.evaluateCausalProof: one id-addressed request per family', () =
       })
 
   test('a host-declared id group member outside the ledger fails closed as arm_uncited', () => {
-    const req = browserExec()
-    const unrecorded = { ...req, sink: { ...req.sink, otherWrites: ['ex-99'] } }
+    const req = intraTenant()
+    const unrecorded = { ...req, effect: { ...req.effect, otherWrites: ['ex-99'] } }
     rejected(kernel.evaluateCausalProof(unrecorded), 'causal_spec_malformed', 'arm_uncited')
     const premise = {
       kind: 'same_epoch_union',

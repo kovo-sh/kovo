@@ -1,6 +1,7 @@
 // Onboarding command envelope: one-line agent JSON envelope or human text, with shared error handling.
-import { AGENT_SCHEMA_VERSION, agentExitCode, emitAgentEnvelope } from './agent-envelope.mjs'
+import { AGENT_SCHEMA_VERSION, agentExitCode } from './agent-envelope.mjs'
 import { redactText } from './fix-prompt.mjs'
+import { emitWithNews, takeLabNews } from './lab-news.mjs'
 import { withModelKey } from './model-key-state.mjs'
 import { resolveHome } from './rpc.mjs'
 import { personFix, personText, setUpByPerson } from './setup-person.mjs'
@@ -31,7 +32,8 @@ function emitOnboarding(
   const exitCode = agentExitCode(command, status)
   if (flags.json) {
     const shown = SETUP_COMMANDS.includes(command) && !flags.full ? slimSetupData(data) : data
-    return emitAgentEnvelope(
+    return emitWithNews(
+      ctx,
       {
         schemaVersion: AGENT_SCHEMA_VERSION,
         command,
@@ -50,14 +52,13 @@ function emitOnboarding(
           runId: data.runId ?? null,
         },
       },
-      { write: ctx.write },
     )
   }
   const print = status === 'ok' ? ctx.out : ctx.err
   const alone = setUpByPerson(resolveHome(ctx, flags.dir), ctx.now())
   const words = text => (alone ? personText(text) : text)
   print(words(message))
-  for (const warning of warnings) print(words(warning.message))
+  for (const warning of [...warnings, ...takeLabNews(ctx)]) print(words(warning.message))
   for (const item of alone ? fixes.map(personFix) : fixes) print(`  ${item.text}${item.command ? ` (${item.command})` : ''}`)
   return exitCode
 }
@@ -74,6 +75,10 @@ export async function onboardingCommand(ctx, flags, command, run) {
   try {
     return await run(emit)
   } catch (error) {
+    if (error?.status === 'needs_human') {
+      const fixes = error.remediation.map(fix => remediation(fix.message, fix.command))
+      return emit('needs_human', redactText(error.message, { max: Number.POSITIVE_INFINITY }), {}, fixes)
+    }
     const status = error?.exitCode === 8 ? 'usage' : error?.exitCode === 4 ? 'env_missing' : 'error'
     const hint = error?.hint
     return emit(

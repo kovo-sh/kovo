@@ -5,6 +5,7 @@
  *
  * Diagnosis only: nothing here decides whether a request may leave or whether a sign-in counts.
  */
+import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import type { PersonaAuthErrorCode } from './persona-auth-types.ts'
 import type { ProviderAnswer } from './sign-in-blocked-requests.ts'
 import {
@@ -14,6 +15,7 @@ import {
   type PageOpening,
 } from './sign-in-observation.ts'
 import type {
+  AcceptedSecret,
   LabAppNotRunning,
   MissedScripts,
   SignInBlockedRequest,
@@ -68,6 +70,8 @@ export interface SignInFacts {
   readonly refusedDespiteChange: boolean
   readonly limited: SignInRateLimit | null
   readonly secret: TypedSecretAnswer
+  /** Null also when the sign-in stopped before the app could have shown a session. */
+  readonly accepted: AcceptedSecret | null
   readonly codeTyped: boolean
   /** The account's mail came. */
   readonly mailed: boolean
@@ -86,15 +90,32 @@ const missedScripts = (blocked: readonly SignInBlockedRequest[]): MissedScripts 
   scriptHosts: [...new Set(blocked.flatMap(listable))],
 })
 
+/** The outside hosts a script of the page asked for data, which the lab does not have. */
+const missingHosts = (blocked: readonly SignInBlockedRequest[]): string[] => [
+  ...new Set(
+    blocked.flatMap(({ resourceType, refusedBy, url }) => {
+      const asked = resourceType === 'fetch' || resourceType === 'xhr'
+      const at = asked && refusedBy === 'origin_limit' ? URL.parse(url ?? '') : null
+      return at === null ? [] : [at.host]
+    }),
+  ),
+]
+
+/** The app got the token of an accepted secret by a write, the one hand-off, and answered an error. */
+const refusedHandOff = ({ accepted }: SignInFacts): boolean => {
+  const answer = accepted?.answer ?? null
+  return (
+    answer?.responder === 'app' && answer.status >= 400 && !isReplaySafeReadMethod(answer.method)
+  )
+}
+
 /** What Kovo refused of a sign-in that got no error answer: such an answer shows that it got further than that. */
-function refusedByKovo({
-  blockedRequests,
-  errorResponses,
-  showedNone,
-}: SignInFacts): SignInCause | null {
-  if (errorResponses.length > 0) return null
+function refusedByKovo(facts: SignInFacts): SignInCause | null {
+  const { blockedRequests, errorResponses, showedNone, accepted } = facts
+  if (errorResponses.length > 0 || refusedHandOff(facts)) return null
   const stopping = blockedRequests.filter(({ needed }) => needed)
-  const hiding = showedNone ? blockedRequests.filter(mayHideControls) : []
+  // A page that is empty after an accepted secret is no sign-in page that lacks its controls.
+  const hiding = showedNone && accepted === null ? blockedRequests.filter(mayHideControls) : []
   const [lost, some] =
     stopping.length > 0 ? (['sign_in', stopping] as const) : (['page_control', hiding] as const)
   const [refused] = some
@@ -151,15 +172,17 @@ function missingAtStep({ step, blockedRequests, provider, mailed }: SignInFacts)
  *     error answer or a form that stayed may only follow from it. Not where the way on is shut whatever the network does: an
  *     address the account may not use, a code step Kovo has no code for, a rate limit, a password refused before the change
  *     or despite it.
- *  4. A request Kovo itself refused, unless the app answered an error: that never reads as a refusal of the credentials.
+ *  4. A request Kovo itself refused, unless the app answered an error, to the one hand-off of a token too: that never reads as
+ *     a refusal of the credentials.
  *  5. A code step Kovo has no code for, whatever the app answered on the way there.
  *  6. A rate limit that any request ran into, except at a code step.
- *  7. A completed sign-in whose headers proved nothing.
+ *  7. A completed sign-in whose headers proved nothing, unless the app answered an error to the token they held.
  *  8. A mail the app was never asked for: an answer to the form Kovo sent instead says nothing of the account. A form that
  *     Kovo could not act on, because a window lay over it or, unless the provider calls the page's library too old, because
  *     its button stayed off or a press on it did nothing.
  *  9. What became of the typed values and the provider: no answer, a library the provider calls too old, accepted (with or
- *     without a way back to the app), refused, an error answer. The last answer counts.
+ *     without a way back to the app), refused, an error answer. The last answer counts. A token in the answer to what Kovo
+ *     typed last is a yes to that, whatever the form on the page says: what is missing is the app's part.
  * 10. A page load that failed, or a page that cannot be read.
  * 11. A form that stayed: whether the app had the secret to judge says if that is a refusal.
  * 12. What the step was still waiting for.
@@ -194,10 +217,13 @@ export function signInCause(facts: SignInFacts): SignInCause {
   if (lacksCode) return { kind: 'code_step' }
   if (limited !== null && code !== 'MFA_REQUIRED')
     return { kind: 'rate_limited', retryAfterSec: limited.retryAfterSec }
-  if (stop.kind === 'headers_unproven') return { kind: 'headers_unproven' }
+  const token = facts.accepted?.answer ?? null
+  if (stop.kind === 'headers_unproven' && (token === null || token.status < 400))
+    return { kind: 'headers_unproven' }
 
   const answer = facts.errorResponses.at(-1)
   if (answer?.responder === 'kovo_proxy') return { kind: 'request_unanswered', request: answer }
+  if (token?.responder === 'kovo_proxy') return { kind: 'request_unanswered', request: token }
   if (stop.kind === 'mail_not_requested')
     return { kind: 'mail_not_requested', ...missedScripts(facts.blockedRequests) }
   // The step waited for nothing: Kovo never got to act on it.
@@ -210,6 +236,13 @@ export function signInCause(facts: SignInFacts): SignInCause {
     return { kind: 'no_session_after_provider' }
   if (facts.whereabouts.kind === 'at_provider' && step === 'completion' && !stillAsks(facts))
     return { kind: 'no_way_back_from_provider', address: facts.whereabouts.address }
+  if (facts.accepted !== null)
+    return {
+      ...{ kind: 'app_did_not_finish', service: facts.accepted.service, answer: token },
+      // A code is typed after the password, and only the answer to what was typed last can be the yes.
+      took: facts.codeTyped ? 'code' : 'password',
+      missingHosts: missingHosts(facts.blockedRequests),
+    }
   if (provider === 'asked' && code === 'INVALID_CREDENTIALS')
     return { kind: 'no_account_at_provider' }
   if (facts.otherWayIn !== null) return { kind: 'other_way_in', provider: facts.otherWayIn }

@@ -85,14 +85,21 @@ An app that reads the key from a variable of its own gets it from that file when
 
 ## What Kovo's browser sends there
 
-Its pages may sign the account in once, read the account and read the project's settings. Kovo refuses everything else at the service: a
-new account, a changed password or address, mail, and a renewed session. Kovo signs in again itself before a session ends, after an hour.
-So a scan does not test the app's pages for signing up or changing an account. Tell the user.
+Its pages may sign the account in once, read the account and read the project's settings. While Kovo signs in, they may also ask for a
+fresh token (`getIdToken(true)`). Kovo refuses everything else at the service: a new account, a changed password or address, and mail.
+Kovo signs in again itself before a session ends, after an hour. So a scan does not test the app's pages for signing up or changing an
+account. In a scan no page gets a fresh token either: a page that asks for one on every visit stays signed in, but the call to its server
+that waits for that token is never made. Tell the user.
 
 After the sign-in the page may write once, to the app: apps swap the token for a cookie that way. The token has to be a value in the
 body or the query (`?token=...`) of that request, never a part of its path. If `kovo persona test` says that Kovo blocked a request the
 sign-in page needs, read its reason in `data.check.signIn.blockedRequests`: a page that sends the token as `Authorization` with a
-`POST`, or that saves something else before it goes on, cannot be signed in to yet.
+`POST`, or that saves something else before it goes on, cannot be signed in to yet. A session made by hand (`--storage-state`) does not
+help: outside the lab a browser asks the real Google.
+
+If `kovo persona test` says that Firebase accepted the password and the app did not finish its sign-in, do not change the password. The
+message has the app's answer to the token and the outside hosts that the page or the app's server asked in vain. An app that waits for
+Firestore needs Google's emulator: see "Firebase" in `kovo guide external-services`.
 
 ## Mail
 

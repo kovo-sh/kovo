@@ -2,7 +2,7 @@
 import { redactText } from './fix-prompt.mjs'
 import { checkHealth, listWorkspace, normalizeServerUrl, resolveConnection } from './rpc.mjs'
 import { readContainerSessionToken } from './stack-engine.mjs'
-import { isNonTerminalRunStatus } from './util.mjs'
+import { isNonTerminalRunStatus, isQuestion } from './util.mjs'
 
 /**
  * The runs that have not ended or still have work under way. An older server does not say (`openRuns`), and a refusal would then
@@ -36,7 +36,8 @@ export async function detectActiveScans(ctx, config, flags = {}) {
   if (!token && !flags.url) {
     try {
       token = await readContainerSessionToken(ctx, config)
-    } catch {
+    } catch (error) {
+      if (isQuestion(error)) throw error
       token = undefined
     }
   }

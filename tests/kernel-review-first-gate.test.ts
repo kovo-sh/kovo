@@ -28,8 +28,12 @@ import {
   OVER_VETO,
   finding,
 } from './helpers/kernel-review-first-repo.ts'
+import { runReviewScriptsInProcess } from './helpers/kernel-review-rig.ts'
+import { enqueueBothWays, enqueueInProcess } from './helpers/kernel-review-rig-enqueue.ts'
 
-test('a planted FP its script reproduces stops the branch: rejected, unreviewed, refused at enqueue', t => {
+runReviewScriptsInProcess()
+
+test('a planted FP its script reproduces stops the branch: rejected, unreviewed, refused at enqueue', async t => {
   const s = kernelRepo(t)
   s.write(ORACLE, PLANTED_FP)
   const head = s.commit('feat: equal texts confirm')
@@ -43,7 +47,7 @@ test('a planted FP its script reproduces stops the branch: rejected, unreviewed,
   assert.doesNotMatch(log, /KERNEL_REVIEW_UNREPRODUCED_REJECT|KERNEL_REVIEW_PASS/)
   assert.equal(s.tip(), head)
 
-  const q = s.enqueue()
+  const q = await enqueueBothWays(s)
   assert.equal(q.status, 1, q.stderr)
   assert.match(q.stderr, /KERNEL_REVIEW_ENQUEUE_REFUSED .*retryable=0/)
   assert.equal(q.ticket, undefined)
@@ -124,14 +128,14 @@ test('two rejections without a reproduced finding fail closed, with no third ses
   assert.equal(prompts.length, 2)
 })
 
-test('a stamped `Post-review: pending` is no review: the chain and the enqueue both refuse it', t => {
+test('a stamped `Post-review: pending` is no review: the chain and the enqueue both refuse it', async t => {
   const s = kernelRepo(t)
   s.write(ORACLE, HARMLESS)
   s.commit('feat\n\nPost-review: pending r305-feat-0123456789ab')
   const { r } = s.review([() => 'done, no verdict line'])
   assert.equal(r.ok, false)
   assert.match(r.reason ?? '', /"Post-review: pending" trailer is no review/)
-  const q = s.enqueue()
+  const q = await enqueueInProcess(s)
   assert.equal(q.status, 1, q.stderr)
   assert.match(q.stderr, /"Post-review: pending" trailer is no review/)
 })

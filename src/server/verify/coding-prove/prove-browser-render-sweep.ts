@@ -20,7 +20,8 @@
  * The only bound is the running phase's deadline (`remainingMs`, `phaseRemainingMs`): each visit
  * runs under the remaining budget and the sweep halts once it is spent; there is no candidate count cap.
  * So the order decides what a deadline cuts: pages the run merely loaded come after every viewer's likely pages, for the
- * twins and the sweep alike.
+ * twins and the sweep alike. The twins share the script's clock with the write they wait for, so they stop early enough
+ * to leave it room (`twinVisitRoomOf`); the sweep after the write runs on the settlement phase's own clock.
  *
  * Clean twins are captured BEFORE the write (`capturePrewriteTwins`) for every persona distinct from the writer, keyed
  * by `(viewer, url)`, and only on pages the run shows that viewer fetched 2xx before the write (traced and round pages
@@ -272,6 +273,8 @@ async function visitSafely(
   host: RenderSweepHost,
   persona: string,
   url: string,
+  /** The most of the remaining clock this visit may take. */
+  roomMs: number = Number.POSITIVE_INFINITY,
 ): Promise<VisitSettlement> {
   const remaining = host.budget.remainingMs()
   if (remaining === null) return { kind: 'halted', halt: 'round_clock_unarmed' }
@@ -281,7 +284,7 @@ async function visitSafely(
   const visit = await host.port.visit({
     persona,
     url,
-    timeoutMs: remaining,
+    timeoutMs: Math.min(remaining, roomMs),
     attestationNonce,
     guard: { kind: 'consult', consult: sweepGuard },
   })
@@ -329,12 +332,34 @@ const countDroppedTwin = (
   reason: RenderSweepInconclusive | Exclude<RenderSweepHalt, 'complete'> | 'left_to_write',
 ): void => host.emitCounter(`coding_prove.browser_render_sweep.prewrite_twin_dropped.${reason}`)
 
+/** What a pre-write capture has taken of the script clock so far, read on that clock. */
+interface TwinCaptureSpend {
+  /** Clock left when the capture began. */
+  readonly startedWithMs: number
+  /** The longest visit whose page settled: what one more page may cost. */
+  readonly longestSettledMs: number
+  /** A page never settled: it took all the clock its visit was given. */
+  readonly clockRanOut: boolean
+}
+
+/**
+ * How much of `remainingMs` the next twin visit may take; `0` leaves the rest to the write. A page the run merely loaded
+ * is unlikely to show the write, so it gets a twin only while the capture has taken less of the clock than it leaves. A
+ * likely page may take all of it, unless the pages before it show there is no room for its visit and as much again for the write.
+ */
+function twinVisitRoomOf(likely: boolean, remainingMs: number, spend: TwinCaptureSpend): number {
+  if (likely) return remainingMs < 2 * spend.longestSettledMs ? 0 : remainingMs
+  if (spend.clockRanOut) return 0
+  const spentMs = spend.startedWithMs - remainingMs
+  return Math.max(0, (remainingMs - spentMs) / 2)
+}
+
 /**
  * Capture every distinct viewer's clean twins before the write (the sweep renders as each, and a live page may judge
  * any), only on pages whose exact URL the run shows that viewer fetched 2xx before the write
  * (`RunRenderPlan.twinUrls`): the twin renders a page that viewer already renders, whatever its path parameters. A page
- * whose twin visit is unsafe, failed, or out of budget gets none, and is counted by that reason (`left_to_write`: an
- * earlier page never settled, so the rest of the clock is the write's).
+ * whose twin visit is unsafe, failed, or out of budget gets none, and is counted by that reason (`left_to_write`: the
+ * rest of the clock is the write's, `twinVisitRoomOf`).
  */
 export async function capturePrewriteTwins(
   host: RenderSweepHost,
@@ -359,19 +384,33 @@ export async function capturePrewriteTwins(
       o.plan.twinUrls.filter(url => !o.standInUrls.has(url)).map(url => ({ ...o, url })),
     ),
   ]
-  let clockRanOut = false
+  const remainingMs = (): number => host.budget.remainingMs() ?? 0
+  let spend: TwinCaptureSpend = {
+    startedWithMs: remainingMs(),
+    longestSettledMs: 0,
+    clockRanOut: false,
+  }
   capture: for (const { viewer, url, standInUrls, twins, standIns } of queue) {
-    // The write still has to leave on this clock: once a page never settled, what is left is not spent on unlikely pages.
-    if (clockRanOut && !standInUrls.has(url)) {
+    const likely = standInUrls.has(url)
+    const beforeMs = remainingMs()
+    const roomMs = twinVisitRoomOf(likely, beforeMs, spend)
+    // A spent or unarmed clock is `visitSafely`'s to report: it ends the capture.
+    if (beforeMs > 0 && roomMs === 0) {
       countDroppedTwin(host, 'left_to_write')
       continue
     }
-    const settled = await visitSafely(host, viewer, url)
+    const settled = await visitSafely(host, viewer, url, roomMs)
     switch (settled.kind) {
       case 'rendered':
         twins.set(url, settled.render)
-        if (standInUrls.has(url)) standIns.push(settled.render)
-        clockRanOut ||= settled.render.attestation.hydration?.kind === 'budget_exhausted'
+        if (likely) standIns.push(settled.render)
+        spend =
+          settled.render.attestation.hydration?.kind === 'budget_exhausted'
+            ? { ...spend, clockRanOut: true }
+            : {
+                ...spend,
+                longestSettledMs: Math.max(spend.longestSettledMs, beforeMs - remainingMs()),
+              }
         break
       case 'inconclusive':
         countDroppedTwin(host, settled.reason)

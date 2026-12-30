@@ -153,6 +153,7 @@ function computer(
     log: () => {},
     notice: event => pc.notices.push(event),
     sandboxUse: async () => ({ project: 'kovo', scans: { kind: 'none' } }),
+    beforeRestart: async () => () => {},
     sleep: async ms => pass(ms),
     fetch: async url => assert.fail(`no download expected: ${url}`),
     fs: {
@@ -222,6 +223,16 @@ for (const end of ['inactive', 'failed']) {
   })
 }
 
+test('an engine that has to stop so that it can limit containers runs on while the user has to answer first', async t => {
+  const pc = computer(t, { stopMs: SLOW, end: 'inactive' })
+  const question = new Error('whose lab is it?')
+  pc.ctx.beforeRestart = async () => {
+    throw question
+  }
+  await assert.rejects(linux.install(pc.ctx), question)
+  assert.deepEqual([pc.state, pc.cpu, pc.now], ['active', false, 0])
+})
+
 test('the repair of the data starts no second engine until the first has stopped', async t => {
   const pc = computer(t, { stopMs: SLOW })
   assert.equal(await tryEngineOn(pc.ctx, { user: 'ana', uid: '1000' }, pc.p.trialData), 'ended')
@@ -231,10 +242,13 @@ test('the repair of the data starts no second engine until the first has stopped
 
 test('a stop that fails at once is reported at once', async t => {
   const setup = computer(t, { refuses: true })
+  const said = []
+  setup.ctx.beforeRestart = async () => () => said.push('it did not stop')
   const asked = await linux.install(setup.ctx)
   assert.equal(asked.kind, 'blocked')
   assert.match(asked.reason, /Kovo could not stop it\./)
   assert.deepEqual([setup.now, setup.stops, setup.notices], [0, 1, [RESTARTING]])
+  assert.deepEqual(said, ['it did not stop'])
 
   const uninstall = computer(t, { refuses: true })
   const kept = await linux.retireEngine(uninstall.ctx)

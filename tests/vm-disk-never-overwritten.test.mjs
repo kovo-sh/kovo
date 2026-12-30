@@ -18,6 +18,7 @@ import { dirname, join } from 'node:path'
 import test from 'node:test'
 import * as macos from '../packages/cli/src/runtime/macos.mjs'
 import * as windows from '../packages/cli/src/runtime/windows.mjs'
+import { CliError } from '../packages/cli/src/util.mjs'
 import { harness } from './helpers/cli-setup-harness.ts'
 import {
   computer,
@@ -79,6 +80,18 @@ test('the record is lost while the VM runs: the disk stays', async t => {
   await started(pc)
   assert.equal(pc.disk(), 'qcow2 with the database')
   assert.ok(existsSync(pc.p.provisioned))
+})
+
+test('the record is lost while the VM runs: the VM runs on while the user has to answer first', async t => {
+  const pc = computer(t)
+  await started(pc)
+  rmSync(pc.p.provisioned)
+  const question = new CliError('whose lab is it?', { status: 'needs_human' })
+  pc.ctx.beforeRestart = async () => {
+    throw question
+  }
+  await assert.rejects(pc.start(), question)
+  assert.deepEqual(pc.world.events, ['start'])
 })
 
 test('a first start cut short while it installs Docker goes on with the same disk', async t => {
@@ -244,6 +257,7 @@ function mac(t, { disk, record }) {
     ...{ fs: fsp, homedir: () => home, env: {}, log: () => {}, interactive: false },
     sleep: async () => assert.fail('Docker answers at once'),
     interruptedScans: async () => assert.fail('nothing was running'),
+    beforeRestart: async () => assert.fail('nothing is stopped'),
     exec: async (cmd, args) => {
       if (cmd !== paths.colima) return started.length > 0 ? ok() : fail('Cannot connect')
       if (args[0] === 'start') {

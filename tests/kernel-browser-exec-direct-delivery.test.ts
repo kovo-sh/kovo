@@ -23,7 +23,10 @@ import {
   type CausalRejectCode,
 } from '../src/server/kernel/index.ts'
 import { evaluateSnapshot } from '../src/server/verify/diagnostics/counterfactual-diff.ts'
-import { causalKisVerdictOf } from '../src/server/verify/replay/kis-causal-capsule.ts'
+import {
+  causalKisVerdictOf,
+  isKisCausalCapsule,
+} from '../src/server/verify/replay/kis-causal-capsule.ts'
 import {
   captureCausalProofSnapshot,
   sanitizeKernelInputSnapshot,
@@ -354,6 +357,14 @@ describe('browser_exec direct_navigation: rejecting FP pins (one-fact twins of t
     >
     const r = settleCausalProofRequest(untagged as unknown as CausalProofRequest)
     rejected(r, 'causal_spec_malformed', 'delivery_untagged')
+  })
+
+  test('FP the retired bounded `stored_write` delivery of an old capsule is refused', () => {
+    const retired = { ...direct('reflected'), delivery: 'stored_write' }
+    const r = settleCausalProofRequest(retired as unknown as CausalProofRequest)
+    rejected(r, 'causal_spec_malformed', 'delivery_untagged')
+    assert.equal(isKisCausalCapsule(direct('reflected')), true)
+    assert.equal(isKisCausalCapsule(retired), false)
   })
 
   test('FP a probe or twin id outside the sealed ledger is uncited', () => {

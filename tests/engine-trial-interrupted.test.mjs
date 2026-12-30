@@ -19,20 +19,20 @@ import test from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { ensureRunning, linuxPaths } from '../packages/cli/src/runtime/linux.mjs'
 import { defaultRunner } from '../packages/cli/src/util.mjs'
-import { startForTest } from './helpers/spawn-async.ts'
+import { startForTest, THE_TEST_RUNS } from './helpers/spawn-async.ts'
 
 const LINUX = { skip: process.platform === 'linux' ? false : 'reads /proc' }
 const DAMAGE = 'damaged'
 
-/** Runs until it is stopped, or its home is gone. It ends on damaged data, and answers once `$HOME/hold` is not there. */
+/** Runs until it is stopped, or its home or the test is gone. It ends on damaged data, and answers once `$HOME/hold` is not there. */
 const ENGINE = `#!/bin/sh
 while [ "$1" != --data-root ]; do shift; done
 echo "$2" >>"$HOME/tried"
 [ -e "$2/${DAMAGE}" ] && { echo 'the data is damaged'; exit 1; }
 trap 'rm -f "$XDG_RUNTIME_DIR/serves"; exit 0' TERM
-while [ -e "$HOME/hold" ]; do sleep 0.02; done
+while [ -e "$HOME/hold" ] && ${THE_TEST_RUNS}; do sleep 0.02; done
 echo "$2" >"$XDG_RUNTIME_DIR/serves"
-while [ -d "$HOME" ]; do sleep 0.02; done
+while [ -d "$HOME" ] && ${THE_TEST_RUNS}; do sleep 0.02; done
 `
 const DOCKER = `#!/bin/sh
 case "$*" in *compose*|*buildx*|*--version*) echo v1; exit 0 ;; esac

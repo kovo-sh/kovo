@@ -46,6 +46,8 @@ export interface RefusedWrite extends ProxyDenial {
 /** What the CDP gate refused, by the rule that refused it: each kind holds only what its own rule can tell. */
 export type SignInGateRefusal =
   | (RefusedWrite & { readonly kind: 'write' })
+  /** At a sign-in service of the lab. `gotPast`: what Kovo typed has left since, so the page got past it and it cost nothing. */
+  | (RefusedWrite & { readonly kind: 'at_service'; readonly gotPast: () => boolean })
   /** Where a redirect led is no address this sign-in may go to, whatever its method; what refused it says who can change that. */
   | ({ readonly kind: 'redirect' } & Pick<RefusedHop, 'url' | 'reason' | 'refusedBy' | 'overHttps'>)
   /** The lab lists that outside host, and the request was no part of the page that Kovo loads from one. */
@@ -64,11 +66,16 @@ interface Refusal extends ProxyDenial {
   /** The router knows it; for every other refusal the page tells it, and null until then. */
   readonly resourceType: string | null
   readonly cost: RefusalCost
+  /** Asked once the sign-in is over: `cost` was nothing after all. */
+  readonly gotPast: () => boolean
   readonly unresolvedNavigation: boolean
 }
 
 const at = ({ href, origin }: URL) => ({ url: href, origin, code: 'scope_denied' as const })
-const PLAIN = { resourceType: null, overHttps: false, unresolvedNavigation: false } as const
+const PLAIN = {
+  ...{ resourceType: null, overHttps: false, unresolvedNavigation: false },
+  gotPast: () => false,
+} as const
 
 function gateRefusal(refusal: SignInGateRefusal): Refusal {
   switch (refusal.kind) {
@@ -76,6 +83,10 @@ function gateRefusal(refusal: SignInGateRefusal): Refusal {
       const { url, origin, code, reason, lostSignIn } = refusal
       const cost = lostSignIn ? 'maybe' : 'nothing'
       return { ...PLAIN, url, origin, code, reason, cost, refusedBy: 'write_gate' }
+    }
+    case 'at_service': {
+      const { gotPast } = refusal
+      return { ...gateRefusal({ ...refusal, kind: 'write' }), gotPast }
     }
     case 'redirect': {
       const { url, reason, refusedBy, overHttps } = refusal
@@ -96,7 +107,8 @@ function gateRefusal(refusal: SignInGateRefusal): Refusal {
 function hopRefusal(hop: RefusedHop): Refusal {
   const { url, reason, resourceType, refusedBy, overHttps, unresolvedNavigation } = hop
   const cost = hop.carriesSecret ? 'secret' : overHttps ? 'maybe' : 'nothing'
-  return { ...at(url), reason, resourceType, refusedBy, overHttps, unresolvedNavigation, cost }
+  const known = { resourceType, overHttps, unresolvedNavigation }
+  return { ...PLAIN, ...known, ...at(url), reason, refusedBy, cost }
 }
 
 /** An address the sign-in went to without getting a page, and why. */
@@ -242,7 +254,7 @@ export function createSignInBlockRecorder(): SignInBlockRecorder {
       // Fail closed: only a request the page announced can attest that the refusal took something it needed.
       const [asked] =
         refusal.resourceType === null ? coveredRequests(refusalScope(refusal), resourceTypes) : []
-      const { cost } = refusal
+      const cost = refusal.gotPast() ? 'nothing' : refusal.cost
       const resourceType = refusal.resourceType ?? asked?.resourceType ?? null
       const couldStop =
         cost === 'secret' ||

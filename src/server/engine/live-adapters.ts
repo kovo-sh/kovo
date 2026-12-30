@@ -3,6 +3,7 @@
  * `providerPool`, `RequestBroker` (`live-egress.ts`), the pure `shell_exec` `WorkerShellPool` (no `/kovo-rpc`),
  * the coding prove host's custody ports, and native `Store` persistence + `FindingSink` + terminal run closure.
  */
+import { randomBytes } from 'node:crypto'
 import { runSettleGraceMs } from '../core/budgets/run-safety-budgets-deadline.ts'
 import { runtimeConfigEnv } from '../core/config/index.ts'
 import { isSeamCounter } from '../core/ports/run-graph.ts'
@@ -43,6 +44,13 @@ import {
   deriveVaultProberIdentities,
   mergeAuthCustodyFacts,
 } from '../boundary/auth/vault-auth-custody-facts.ts'
+import {
+  brokerFailureDetailOf,
+  classifyBrokerFailure,
+} from '../boundary/transport/broker-denial.ts'
+import { readCompleteBrokerBody } from '../boundary/transport/broker-response-custody.ts'
+import { sessionScopeKey } from '../core/auth/principal-binding.ts'
+import { carriesBrokerCutMark } from '../core/http/stream-horizon.ts'
 import { projectLabDataStores } from '../boundary/custody/lab-vendor-routes.ts'
 import { deriveObservedAuthCustodyFacts } from '../boundary/auth/observed-custody-manifest.ts'
 import { bindProberIdentityPort } from '../verify/fact-log-prober-identity.ts'
@@ -56,7 +64,7 @@ import { createBrowserVisitRecorder } from './live-browser-visit-recorder.ts'
 import { llmConcurrencyGovernorTotals } from '../runtime/llm/llm-concurrency-governor.ts'
 import { bindBrokerOobCustody } from '../verify/coding-prove/oob/carrier-mint.ts'
 import type { HostExchangeCustodyMeta } from './exchange-custody-helpers.ts'
-import type { V9Option7ExecutionSeam, V9SeamLlm } from './index.ts'
+import type { HostPassiveIntrospectBinding, V9Option7ExecutionSeam, V9SeamLlm } from './index.ts'
 import {
   bootstrapV9Routes,
   computeV9DeadlineMs,
@@ -419,6 +427,48 @@ export function buildV9LiveSeam(
     })
   }
 
+  const hostPassiveIntrospect: HostPassiveIntrospectBinding = {
+    kind: 'bound',
+    sendIntrospection: async ({ origin, concretePath, auth, query }) => {
+      const limit = checkRunLimit(host, run.id, metrics, egress.deadlineMs)
+      if (limit !== null) return { kind: 'denied', reason: limit }
+      const session = sessionScopeKey({
+        kind: 'frozen_jar',
+        jarId: randomBytes(12).toString('hex'),
+      })
+      const as = auth.kind === 'anonymous' ? {} : { persona: auth.persona, session }
+      try {
+        const res = await host.broker.executeHttp(
+          {
+            ...{ origin, method: 'POST', pathAndQuery: concretePath },
+            headers: { 'content-type': 'application/json', accept: 'application/json' },
+            body: JSON.stringify({ query }),
+            ...as,
+            hopCustody: 'host_choreography',
+            egress: { plane: 'script_http', roundId: null },
+            ...{ followRedirects: false, disableAutoReauth: true },
+            ...{ runId: run.id, assignmentId: assignment.id, scopeRevision: run.scopeRevision },
+            secrets,
+          },
+          // For this send alone: the path answered as GraphQL, so its read-only document is admitted as a read.
+          { ...grant, confirmedGraphqlEndpoints: [`${origin}${concretePath}`] },
+          host.signal,
+        )
+        const { status } = res
+        const body = readCompleteBrokerBody(res)
+        return body.kind === 'truncated' || carriesBrokerCutMark(res.respHeaders)
+          ? { kind: 'truncated', status }
+          : { kind: 'complete', status, text: body.text }
+      } catch (err) {
+        const { kind } = classifyBrokerFailure(err)
+        const reason = redact(brokerFailureDetailOf(err), secrets)
+        return { kind: kind === 'denied' ? 'denied' : 'transport_error', reason }
+      } finally {
+        if (auth.kind === 'frozen_persona') host.broker.releaseRoundSessionJar(run.id, session)
+      }
+    },
+  }
+
   const phase0Specs = phase0ServedSpecsOf(host.storage, run.id, [...approvedOrigins])
   return {
     storage: host.storage,
@@ -445,6 +495,7 @@ export function buildV9LiveSeam(
       [...approvedOrigins],
       session.labExtResolverMap.virtualUpstreams(),
     ),
+    hostPassiveIntrospect,
     v9RepoDir,
     routes,
     allowedOrigins: [...approvedOrigins],

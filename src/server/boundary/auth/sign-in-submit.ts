@@ -17,14 +17,19 @@ import { PersonaAuthError } from './persona-auth-types.ts'
 import { pathOf } from './provider-control.ts'
 import { onceAborted } from './provider-session.ts'
 import { actOn, clearPath, CoveredFormError, type ClickCover } from './sign-in-cover.ts'
-import { firstReached, isShown, OTP_INPUT, type StepWait } from './sign-in-fields.ts'
+import {
+  firstReached,
+  isShown,
+  OTP_INPUT,
+  POLL_MS,
+  type Sought,
+  type StepWait,
+} from './sign-in-fields.ts'
 import type { SignInPageActivity } from './sign-in-page-activity.ts'
 import type { SignInStep } from './sign-in-seen.ts'
 import { SIGN_IN_STEP_BUDGET } from '../../core/budgets/run-safety-budgets-auth.ts'
 import { brandAcrossModuleCopies } from '../../core/js/module-copy-brand.ts'
 import { reportCustodyFailure } from '../browser/browser-custody-failure.ts'
-
-const POLL_MS = 50
 
 /** What kept the press of the step under way from its control. */
 export interface SubmitCovering {
@@ -47,6 +52,7 @@ interface PressedForm {
   /** Its button was switched off. */
   readonly off: boolean
   readonly times: 'once' | 'twice'
+  readonly byHand: string
   readonly typeAgain: (() => Promise<void>) | null
   /** Gets the same form ready for a press once more, within this time. */
   readonly prepare: (timeoutMs: number) => Promise<PreparedSubmit>
@@ -75,7 +81,7 @@ export class FormNotSentError extends PersonaAuthError {
 
   readonly why: NotSent['kind']
 
-  constructor(why: NotSent, button: FormButton | null, page: string) {
+  constructor(why: NotSent, button: FormButton | null, page: string, byHand: string) {
     const lacks = button?.lacks ?? null
     const filled =
       lacks === null
@@ -94,7 +100,7 @@ export class FormNotSentError extends PersonaAuthError {
       'AUTH_FAILED',
       `Kovo could not submit the sign-in form on ${page}, so the app refused nobody: ${what}, ${filled}. What helps: open ` +
         `that page in your own browser and see what ${waitsFor} (a script that has to load, a box to tick, another field). ` +
-        'If the sign-in cannot do without it, sign in by hand and add the account with `--storage-state <file>`.',
+        `If the sign-in cannot do without it, ${byHand}`,
     )
     this.why = why.kind
   }
@@ -108,7 +114,7 @@ async function formOrNextStep(
   page: AuthBrowserPage,
   filled: AuthBrowserLocator,
   look: () => Promise<FilledForm>,
-  instead: string,
+  instead: Sought,
   untilMs: number,
 ): Promise<FilledForm> {
   const left = (): number => Math.max(1, untilMs - Date.now())
@@ -142,18 +148,20 @@ export async function prepareSubmit(
     readonly persona: string
     readonly timeoutMs: number
     /** What makes the press needless once the page shows it, or null. */
-    readonly instead: string | null
+    readonly instead: Sought | null
     /** Types the step's values once more, for a page that emptied its form while Kovo waited; null where that may send them twice. */
     readonly typeAgain: (() => Promise<void>) | null
     /** Kovo opened the form with a press: Escape would close it again. */
     readonly formPressedOpen: boolean
     readonly covering: SubmitCovering
+    /** What is left when the form cannot be submitted (`signInByHand`). */
+    readonly byHand: string
     /** A text of the page as Kovo may show it. */
     readonly shown: (text: string) => string
   },
 ): Promise<PreparedSubmit> {
   const { within, step, persona, timeoutMs, instead, typeAgain } = submit
-  const { formPressedOpen, covering, shown } = submit
+  const { formPressedOpen, covering, byHand, shown } = submit
   const startedMs = Date.now()
   const look = () => filled.evaluateAll(describeFilledForm)
   let form = await look()
@@ -224,7 +232,7 @@ export async function prepareSubmit(
     if (instead !== null && (await isShown(p, instead))) return
     covering.pressed = {
       ...{ filled, url: p.url(), texts, cover: covering.cover, off: off !== null },
-      ...{ times: 'once', typeAgain, shown },
+      ...{ times: 'once', byHand, typeAgain, shown },
       prepare: async ms => await prepareSubmit(p, filled, { ...submit, timeoutMs: ms }),
     }
     submitting.press()
@@ -314,6 +322,7 @@ async function assertTaken(
     stayedOff ? { kind: 'button_off' } : { kind: 'form_not_sent', times: pressed.times },
     button === null ? null : { ...button, words: pressed.shown(button.words) },
     pathOf(page.url()) ?? 'a page without a web address',
+    pressed.byHand,
   )
 }
 
