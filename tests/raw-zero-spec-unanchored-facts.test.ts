@@ -16,6 +16,7 @@ import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surfac
 import { SourceRouteSink } from '../src/server/engine/coding-swarm/source-route-sink.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
 
 function harness(t: TestContext) {
   const dir = mkdtempSync(join(tmpdir(), 'p48-raw-'))
@@ -62,6 +63,7 @@ function harness(t: TestContext) {
       unvisitedDirs: [],
     }),
     spendUsd: () => 0,
+    mainPartMoney: () => moneyLeft(2, 0),
     elapsedSec: () => 1,
     counter: () => {},
   }

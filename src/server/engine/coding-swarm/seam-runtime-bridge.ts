@@ -52,6 +52,7 @@ import {
 } from '../../runtime/llm/token-telemetry.ts'
 import type { V9Option7ExecutionSeam, V9Option7RunRef } from '../index.ts'
 import type { TranscriptDurability } from '../live-transcript-writer.ts'
+import { mainPartMoney } from '../llm-spend-ledger.ts'
 import {
   COUNTERS_CHECKPOINT_EVENT,
   COUNTERS_CHECKPOINT_INTERVAL_MS,
@@ -487,9 +488,11 @@ export function buildCodingSwarmRuntimeFromSeam(
     operations: () => surfaceLedger.snapshot().operations,
     runway: () => {
       const { deadlineMs } = config
+      const money = runtime.telemetry.mainPartMoney()
       return {
         spendUsd: runtime.telemetry.spendUsd(),
         budgetUsd: Number.isFinite(config.budgetUsd) ? config.budgetUsd : null,
+        leftUsd: money.kind === 'limited' ? money.leftUsd : null,
         elapsedSec: Math.round(runtime.telemetry.elapsedSec()),
         remainingSec:
           deadlineMs === undefined
@@ -556,6 +559,10 @@ export function buildCodingSwarmRuntimeFromSeam(
         }
       },
       spendUsd: () => Math.max(seam.getMetrics().costUsd, seam.storage.run(run.id).spentUsd ?? 0),
+      mainPartMoney: () => {
+        const { budgetUsd = 0, spentUsd = 0, reservedUsd = 0 } = seam.storage.run(run.id)
+        return mainPartMoney(run.id, { budgetUsd, spentUsd, reservedUsd })
+      },
       elapsedSec: () => seam.getMetrics().elapsedMs / 1000,
     },
   }

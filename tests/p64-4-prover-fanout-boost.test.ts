@@ -34,6 +34,7 @@ import {
   RUN_WORKER_CONCURRENCY_HARD_CEILINGS,
 } from '../src/server/run-safety-budgets.ts'
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
 
 const TABLES = { RUN_WORKER_CONCURRENCY_DEFAULTS, RUN_WORKER_CONCURRENCY_HARD_CEILINGS }
 const SLOT = SWARM_AGENT_HOST_MEMORY_BOUNDS.bytesPerAgent
@@ -79,6 +80,7 @@ function sharedPoolRoot(slots: number) {
     authenticatedPersonaSends: () => [],
     personaExchanges: () => [],
     spendUsd: () => 0,
+    mainPartMoney: () => moneyLeft(15, 0),
     elapsedSec: () => 1,
     counter: name => void counters.push(name),
   }

@@ -134,6 +134,7 @@ async function runSteps(
       recordEvent: () => undefined,
       recordCounter: () => {},
       spendUsd: () => 0,
+      mainPartMoney: () => ({ kind: 'unlimited' }),
       elapsedSec: () => 1,
     },
     surface: { read: () => null },

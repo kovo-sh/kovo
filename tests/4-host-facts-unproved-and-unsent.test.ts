@@ -15,6 +15,7 @@ import {
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
 
 const A = 'http://app-a.test'
 const NOW = 1_000_000
@@ -101,6 +102,7 @@ function rootOver(dirs: readonly string[] = []) {
     liveSourceDirs: () => ({ kind: 'listed', dirs: new Set(dirs) }),
     surfaceTally: () => adapter.tally(),
     spendUsd: () => 4,
+    mainPartMoney: () => moneyLeft(10, 4),
     elapsedSec: () => 60,
     counter: () => {},
   }

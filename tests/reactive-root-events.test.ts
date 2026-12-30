@@ -31,6 +31,7 @@ import { UNRECORDED_AGENT } from '../src/server/observability/loop-timeline.ts'
 import { ProviderFailureError } from '../src/server/runtime/llm/provider-core-errors.ts'
 import { MAX_PROVE_ROUND_TIMEOUT_MS } from '../src/server/run-safety-budgets.ts'
 import { inertScanRuntimePorts, UNRECORDED_LOOP } from './helpers/inert-scan-runtime-ports.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
 import { testKernelPort } from './helpers/kernel-port-test-factory.ts'
 import { inlineSandboxExecResult } from './helpers/sandbox-exec-result.ts'
 import { virtualHostRuntime } from './helpers/virtual-host-runtime.ts'
@@ -165,6 +166,7 @@ function start(w: World) {
       recordEvent: () => undefined,
       recordCounter: (n, d = 1) => void counters.set(n, (counters.get(n) ?? 0) + d),
       spendUsd: w.spendUsd ?? (() => 0),
+      mainPartMoney: () => moneyLeft(w.cfg?.budgetUsd ?? 50, w.spendUsd?.() ?? 0),
       elapsedSec: () => 1,
     },
     runScratchDir: w.runScratchDir ?? null,

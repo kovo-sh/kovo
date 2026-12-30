@@ -306,13 +306,14 @@ function topologyCount(field: string, value: number | undefined): number | undef
 
 /**
  * Root Agent sub-worker topology: `explicitOverride` (total agents, clamped to `maxWorkerConcurrency + 1`, never
- * re-sized) > the scaled opening wave, the lanes the USD budget affords (`usdPerInitialLane`; zero when it cannot
- * afford one lane, unbounded budgets open at the host ceiling) bounded by the operator `maxAgents` cap and the
- * host-memory agent ceiling (`resolveSwarmAgentHostCeiling`). `max_children = max_agents - 1`. Pure.
+ * re-sized) > the scaled wave, the lanes `leftUsd` affords (`usdPerInitialLane`; zero when it cannot
+ * afford one lane, `undefined` = unbounded: the host ceiling) bounded by the operator `maxAgents` cap and the
+ * host-memory agent ceiling (`resolveSwarmAgentHostCeiling`). `max_children = max_agents - 1`;
+ * with nothing left to spend it is 0, also under an override. Pure.
  */
 export function resolveMaxSubWorkers(
   concurrencyTopology: KovoConcurrencyTopology | undefined,
-  budgetUsd: number | undefined,
+  leftUsd: number | undefined,
   hostAgentCeiling: number,
   tables: SubWorkerTopologyTables,
 ): ResolvedMaxSubWorkers {
@@ -321,7 +322,7 @@ export function resolveMaxSubWorkers(
   const cap = topologyCount('maxAgents', concurrencyTopology?.maxAgents)
   if (explicit !== undefined) {
     const maxAgents = Math.min(
-      explicit,
+      leftUsd === 0 ? 1 : explicit,
       tables.RUN_WORKER_CONCURRENCY_HARD_CEILINGS.maxWorkerConcurrency + 1,
     )
     const maxChildren = maxAgents - 1
@@ -333,9 +334,10 @@ export function resolveMaxSubWorkers(
       clamped: maxAgents < explicit,
     }
   }
-  const usd = finiteNonNegative(budgetUsd)
   const budgetLanes =
-    usd > 0 ? Math.floor(usd / d.usdPerInitialLane + 1e-9) : Number.POSITIVE_INFINITY
+    leftUsd === undefined
+      ? Number.POSITIVE_INFINITY
+      : Math.floor(finiteNonNegative(leftUsd) / d.usdPerInitialLane + 1e-9)
   const ceilingAgents = Math.min(
     Math.max(1, Math.floor(finiteNonNegative(hostAgentCeiling))),
     cap ?? Number.POSITIVE_INFINITY,

@@ -26,6 +26,7 @@ import type {
 } from '../../src/server/engine/coding-swarm/worker-loop.ts'
 import { inertScanRuntimePorts, UNRECORDED_LOOP } from './inert-scan-runtime-ports.ts'
 import { testKernelPort } from './kernel-port-test-factory.ts'
+import { moneyLeft } from './main-part-money.ts'
 
 export const ORIGIN = 'http://127.0.0.1:9'
 
@@ -128,6 +129,7 @@ export async function runRootOverCorpus(
       recordEvent: () => undefined,
       recordCounter: () => {},
       spendUsd: () => 0.1,
+      mainPartMoney: () => moneyLeft(1, 0.1),
       elapsedSec: () => 10,
     },
     runScratchDir: null,

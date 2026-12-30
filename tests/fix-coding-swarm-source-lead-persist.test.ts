@@ -41,6 +41,7 @@ import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
 import { bindSwarmLeadPersistence } from '../src/server/engine/live-adapters.ts'
 import { Store } from '../src/server/store.ts'
 import { hostOnlyPlaneOf } from '../src/server/engine/coding-swarm/run-artifacts.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const STORE_ORIGIN = 'https://source-lead-persist.example'
@@ -159,6 +160,7 @@ describe('coding-swarm source leads persist at emission time', () => {
         recordEvent: () => undefined,
         recordCounter: (n, d = 1) => void counters.set(n, (counters.get(n) ?? 0) + d),
         spendUsd: () => 0,
+        mainPartMoney: () => moneyLeft(50, 0),
         elapsedSec: () => 1,
       },
       runScratchDir: null,

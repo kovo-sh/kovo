@@ -39,6 +39,7 @@ import { WorkerTurnShape } from '../src/server/engine/coding-swarm/worker-turn-s
 import { readyCodeGraph } from './helpers/ready-code-graph.ts'
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
 import { tappedHop, type HopSpec } from './helpers/route-hops.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
 
 const A = 'http://app-a.test'
 const FILES = ['src/orders/a.ts', 'src/orders/b.ts', 'src/users/c.ts']
@@ -107,7 +108,12 @@ function run(t: TestContext) {
     ...{ authenticatedPersonaSends: () => [], personaExchanges: () => [] },
     ...emptySurfaceHost(),
     surfaceTally: () => adapter.tally(),
-    ...{ spendUsd: () => 1, elapsedSec: () => 60, counter: () => {} },
+    ...{
+      spendUsd: () => 1,
+      mainPartMoney: () => moneyLeft(10, 1),
+      elapsedSec: () => 60,
+      counter: () => {},
+    },
   }
   const root = new RootOrchestrator({
     cfg: { budgetUsd: 10, deadlineMs: 600_000, concurrencyTopology: { explicitOverride: 2 } },

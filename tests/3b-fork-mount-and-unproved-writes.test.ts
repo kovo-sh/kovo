@@ -17,6 +17,7 @@ import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surfac
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
 import { pushedFrontier } from './helpers/worker-events.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
 
 const A = 'http://app-a.test'
 const LIVE: SightingUniverse = { kind: 'canonical' }
@@ -184,6 +185,7 @@ describe('(b) a worker-events push names the served writes nobody tried to prove
       ...emptySurfaceHost(),
       surfaceTally: () => adapter.tally(),
       spendUsd: () => 1,
+      mainPartMoney: () => moneyLeft(10, 1),
       elapsedSec: () => 60,
       counter: name => void counters.push(name),
     }

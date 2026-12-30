@@ -11,6 +11,7 @@ import { createSwarmRoleMeter } from '../src/server/engine/coding-swarm/types.ts
 import type { MinimalSwarmRuntime } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import { testKernelPort } from './helpers/kernel-port-test-factory.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
 
 const TARGET = 'http://app.test'
 
@@ -53,6 +54,7 @@ async function runEngine(ports: Pick<MinimalSwarmRuntime, 'llm' | 'roleMeter'>) 
       recordEvent: () => undefined,
       recordCounter: (n, d = 1) => void counters.set(n, (counters.get(n) ?? 0) + d),
       spendUsd: () => 0,
+      mainPartMoney: () => moneyLeft(5, 0),
       elapsedSec: () => 1,
     },
     surface: { read: () => null },

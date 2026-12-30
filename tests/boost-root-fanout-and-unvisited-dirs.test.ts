@@ -31,13 +31,14 @@ import {
 } from '../src/server/engine/coding-swarm/swarm-prompt-doctrine.ts'
 import { ORACLE_SPEC_REGISTRY } from '../src/server/verify/coding-prove/oracle-spec-registry.ts'
 import { EMPTY_TALLY } from './helpers/root-surface-host.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
 
 const POINTER = 'route_coverage=/kovo-shared/route-coverage.json'
 
 const dirs = (n: number): string[] => Array.from({ length: n }, (_, i) => `src/m${i + 10}/`)
 
 const facts = (anchoredDirs: AnchoredDirShare): RootFooterFacts => ({
-  budgetUsd: 10,
+  money: moneyLeft(10, 0),
   spendUsd: 0,
   secondsLeft: 300,
   activeChildren: 0,

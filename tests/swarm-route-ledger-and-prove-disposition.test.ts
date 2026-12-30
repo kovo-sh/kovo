@@ -41,6 +41,7 @@ import {
 import { tapExchanges, tappedHop } from './helpers/route-hops.ts'
 import { answered2xxOps } from './helpers/route-coverage.ts'
 import { EMPTY_TALLY } from './helpers/root-surface-host.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
 
 const TARGET = 'http://127.0.0.1:9'
 const dirs: string[] = []
@@ -530,7 +531,7 @@ describe('(c2) what a verdict may retire', () => {
 
 describe('(d) Root reject_split footer and per-worker last_reject', () => {
   const footer = (rejectSplit: RootFooterFacts['rejectSplit']): RootFooterFacts => ({
-    budgetUsd: 10,
+    money: moneyLeft(10, 0),
     spendUsd: 0,
     secondsLeft: null,
     activeChildren: 0,

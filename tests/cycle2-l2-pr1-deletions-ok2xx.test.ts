@@ -184,6 +184,7 @@ describe('one ok2xxOps writer', () => {
         recordEvent: () => undefined,
         recordCounter: n => void counters.push(n),
         spendUsd: () => 0,
+        mainPartMoney: () => ({ kind: 'unlimited' }),
         elapsedSec: () => 1,
       },
     }

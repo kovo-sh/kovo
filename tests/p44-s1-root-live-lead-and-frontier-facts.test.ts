@@ -28,6 +28,7 @@ import type { SwarmLlmPort } from '../src/server/engine/coding-swarm/worker-loop
 import { createKvPrefixGuard } from '../src/server/engine/live-turn-kv-prefix.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
 
 const SCORING_OBJECTIVE_PIN =
   'Scoring: only a host-confirmed kernel verdict of a `kovo.probe` script confirms a defect; other rounds ' +
@@ -176,6 +177,7 @@ function harness(leadPacket: LeadPacketReader = () => null) {
     personaExchanges: () => [],
     ...emptySurfaceHost(),
     spendUsd: () => 0,
+    mainPartMoney: () => moneyLeft(20, 0),
     elapsedSec: () => 1,
     counter: name => void counters.push(name),
   }
