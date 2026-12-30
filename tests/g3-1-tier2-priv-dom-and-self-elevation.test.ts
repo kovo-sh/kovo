@@ -48,7 +48,7 @@ const READ_PREMISE: ReviewPremise = {
   ...WRITE_PREMISE,
   operation: { kind: 'decoded', effect: 'read' },
 }
-const changed = (...fields: string[]): ThinWireSettlement => ({
+const changed = (...fields: [string, ...string[]]): ThinWireSettlement => ({
   kind: 'live_effect',
   effect: { kind: 'state_delta', probeExchangeId: 'p', plane: 'http_readback', changed: fields },
   bearing: 'wire_only',
@@ -345,7 +345,9 @@ describe('3. every text states the same ceiling', () => {
 
   test('a role check excuses nothing by itself: the grant has to cover the target and its tier', () => {
     for (const text of [system, check]) {
-      assert.ok(!/no role check or other active grant|a role check or other active grant/.test(text))
+      assert.ok(
+        !/no role check or other active grant|a role check or other active grant/.test(text),
+      )
       assert.ok(text.includes('authorizes managing that target in scope and holds or dominates'))
     }
     assert.ok(system.includes('When (a) to (d) depends on an application role, rank or tier'))

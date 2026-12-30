@@ -510,7 +510,7 @@ export function submitVerdictRejectionText(
       case 'missing_role':
         return (
           `${head} EXPLICIT_RESTRICTION_VIOLATED cites the code that runs without the check (role unguarded_path) and the ` +
-          "executable code that establishes it, or that accepts the touched authentication or authorization material " +
+          'executable code that establishes it, or that accepts the touched authentication or authorization material ' +
           `as authority, or, for a stored browser execution, that renders the stored value unescaped or treats it as ordinary text ` +
           `(role restriction); when no such code exists, that label is wrong. ${tail}`
         )
