@@ -238,7 +238,9 @@ const spokenFiles = () =>
   readdirSync(join(import.meta.dirname, '../packages/cli/src'), { recursive: true })
     .map(String)
     .filter(file => file.endsWith('.mjs') && file !== 'person-words.mjs')
-    .filter(file => !/^(?:cli|runs?|run-.*|live-.*|persona.*|lab-clerk-organizations)\.mjs$/.test(file))
+    .filter(
+      file => !/^(?:cli|runs?|run-.*|live-.*|persona.*|lab-clerk-organizations)\.mjs$/.test(file),
+    )
 
 /** Only in \`data\`, which nobody sees without \`--json\`, or in the answer that only an agent gets. */
 const ONLY_DATA = [
