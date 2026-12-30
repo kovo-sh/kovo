@@ -61,14 +61,14 @@ without an account reaches. Whether one user can reach the data of another stays
 ## Firestore
 
 An app that keeps its data in Firestore may get that in the lab too: Google's own emulator, which judges the app's security rules as
-production does, behind a strict server of Kovo's that takes only the lab's own tokens. **Turn it on only when the app asks Firestore from
-its server in plain calls**: `firebase/firestore/lite`, or REST. These do not work with it yet:
+production does, behind a strict server of Kovo's that takes only the lab's own tokens. **Turn it on only when all that asks Firestore is
+one of these**: the app's server in plain calls (`firebase/firestore/lite`, or REST), or the app's pages (`firebase/firestore`). The pages
+work in a browser, listening (`onSnapshot`) included. Kovo's own browser is another matter: see the list. These do not work with it yet:
 
 - Google's libraries for servers (`firebase-admin`, `@google-cloud/firestore`), which speak gRPC;
-- pages that use `firebase/firestore`: it listens for changes, also for a single `getDoc`;
 - a query whose index is missing: the lab answers it, and production refuses it;
 - data after a stop: the emulator keeps nothing. Kovo says so when the lab starts again; `kovo lab boot --force --json` runs the seed again;
-- Kovo's own browser, which is refused every call there.
+- Kovo's own browser, which is refused every call there, so Kovo cannot sign in to an app whose page needs Firestore (above).
 
 For such an app leave the block out and run the emulator yourself ("Firebase" in `kovo guide external-services`), or tell the user what
 stays untested.

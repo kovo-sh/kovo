@@ -1,11 +1,12 @@
 /**
  * A small stand-in for Google's Firestore emulator: its words, its way to be told who asks, and three rules of
- * `tests/fixtures/firestore-questions.rules` written out here (`kc_open`, `kc_notes`, `kc_signed`). It is as loose as the real one about
- * tokens, and it keeps every request it gets, whole.
+ * `tests/fixtures/firestore-questions.rules` written out here (`kc_open`, `kc_notes`, `kc_signed`, `kc_flagged`). It is as loose as the
+ * real one about tokens, and it keeps every request it gets, whole. Its channels: `fake-firestore-channels.ts`.
  */
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import type { TestContext } from 'node:test'
+import { createFakeChannels } from './fake-firestore-channels.ts'
 import type { Json } from './firestore-questions/values.ts'
 
 export interface Received {
@@ -47,6 +48,10 @@ export async function startFakeEmulator(t: TestContext) {
     if (token === 'owner') return 'owner'
     return JSON.parse(Buffer.from(token.split('.')[1] ?? '', 'base64url').toString()).sub
   }
+  const isDoorOpen = () =>
+    [...documents].some(
+      ([name, { fields }]) => name.endsWith('/kc_flags/door') && fields.open?.booleanValue === true,
+    )
   const mayUse = (uid: string | null, name: string): void => {
     const collection = name.split('/')[5]
     const owner = documents.get(name)?.fields?.owner?.stringValue
@@ -54,6 +59,7 @@ export async function startFakeEmulator(t: TestContext) {
       uid === 'owner' ||
       collection === 'kc_open' ||
       (collection === 'kc_signed' && uid !== null) ||
+      (collection === 'kc_flagged' && isDoorOpen()) ||
       (collection === 'kc_notes' && uid !== null && owner === uid)
     if (!isAllowed) throw new Refused(denied)
   }
@@ -131,10 +137,23 @@ export async function startFakeEmulator(t: TestContext) {
       : { status: 200, body: document }
   }
 
+  const channels = createFakeChannels({
+    find: name => documents.get(name),
+    mayUse: (authorization, name) => {
+      try {
+        mayUse(uidOf(authorization), name)
+        return true
+      } catch (thrown) {
+        if (thrown instanceof Refused) return false
+        throw thrown
+      }
+    },
+  })
   const server = createServer(async (req, res) => {
     let text = ''
     for await (const chunk of req) text += String(chunk)
     const { method = '', url = '', headers } = req
+    if (channels.answer(url, text, headers.authorization, res)) return
     const got: Received = {
       ...{ method, path: url, authorization: headers.authorization },
       body: text === '' ? null : JSON.parse(text),
@@ -150,6 +169,7 @@ export async function startFakeEmulator(t: TestContext) {
     res
       .writeHead(said.status, { 'content-type': 'application/json' })
       .end(JSON.stringify(said.body))
+    if (method !== 'GET') channels.dataChanged()
   })
   await new Promise<void>(done => server.listen(0, '127.0.0.1', done))
   const stop = () => {
@@ -162,6 +182,7 @@ export async function startFakeEmulator(t: TestContext) {
     /** Every request but those for the rules. */
     received: () => received.filter(({ path }) => !path.endsWith(':securityRules')),
     all: received,
+    channels,
     /** What the next `PUT` of rules gets. */
     onRules: (said: Said) => void (rules = said),
     /** What the next call gets, whatever it asks. */

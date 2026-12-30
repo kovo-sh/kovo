@@ -3,6 +3,7 @@
 // what `who.mjs` has decided. Its own words never go on: a refusal by the rules quotes them.
 import net from 'node:net'
 import { changedDocuments } from './calls.mjs'
+import { openEmulatorChannel } from './emulator-channel.mjs'
 import * as refusals from './refusals.mjs'
 
 /**
@@ -160,8 +161,20 @@ export function createEmulator({ emulator: { host, port }, database, log, reader
     return { status: answer.status, body: jsonOrNull(await answer.text()) }
   }
 
+  /** @type {(() => void)[]} */
+  const onChange = []
   /** The answer to a request that was judged, read into a new one. @param {Asked} asked @param {Asker} asker @returns {Promise<object>} */
   async function ask(asked, asker) {
+    try {
+      return await answerTo(asked, asker)
+    } finally {
+      // Also after a refusal: one in words nobody knows may come after a change.
+      if (asked.call.changes) for (const tell of onChange) tell()
+    }
+  }
+
+  /** @param {Asked} asked @param {Asker} asker @returns {Promise<object>} */
+  async function answerTo(asked, asker) {
     const { status, body } = await send(asked, asker)
     const { answer, streams } = asked.call
     /** @param {string} what never holds text of the request, of the rules or of the answer */
@@ -184,5 +197,19 @@ export function createEmulator({ emulator: { host, port }, database, log, reader
     }
   }
 
-  return { hold, putRules, ask }
+  /**
+   * Why the emulator refused what a channel asked, in the real service's words. @param {Asked} asked
+   * @param {{ code?: number, message?: string }} cause
+   */
+  function refusalOf(asked, { code: number = 0, message = '' }) {
+    const said = refusals.codeOfNumber(number)
+    const known = said === null ? null : inRealWords(asked, database, { ...said, message })
+    if (known === null) log(`lab-firestore call="Listen": the emulator refused with ${number} in words that Kovo does not know`)
+    return known ?? refusals.fault()
+  }
+
+  /** A listening channel of its own for one asker. @param {Asker} asker @param {import('./emulator-channel.mjs').Heard} heard */
+  const listen = (asker, heard) => openEmulatorChannel({ host, port, database, headers: credentialOf(asker) }, heard)
+
+  return { hold, putRules, ask, refusalOf, listen, /** @param {() => void} tell */ whenChanged: tell => void onChange.push(tell) }
 }

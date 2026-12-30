@@ -1,6 +1,17 @@
 // How the lab's Firestore says no. The words are those of the real service, as recorded in `tests/fixtures/firestore-expected.json`.
 // Where Google's words were not recorded, the comment says so.
 
+/** Google's number of each code this server speaks of, as a channel says it (`google.rpc.Code`), and the HTTP status that goes with it. */
+const NUMBERS = /** @type {const} */ ({
+  INVALID_ARGUMENT: [3, 400], NOT_FOUND: [5, 404], ALREADY_EXISTS: [6, 409], PERMISSION_DENIED: [7, 403], FAILED_PRECONDITION: [9, 400],
+  ABORTED: [10, 409], UNIMPLEMENTED: [12, 501], INTERNAL: [13, 500], UNAUTHENTICATED: [16, 401],
+})
+/** The code and the HTTP status of a number, or null: this server does not speak of it. @param {number} number */
+export function codeOfNumber(number) {
+  const found = Object.entries(NUMBERS).find(([, [its]]) => its === number)
+  return found === undefined ? null : { code: found[0], status: found[1][1] }
+}
+
 /** A refusal: thrown wherever a request is judged, sent by the server. */
 export class Refusal extends Error {
   /** @param {number} status @param {string} code Google's name of the status @param {string} message */
@@ -8,6 +19,11 @@ export class Refusal extends Error {
     super(message)
     this.status = status
     this.code = code
+  }
+
+  /** Why one target of a channel ends. */
+  cause() {
+    return { code: NUMBERS[this.code][0], message: this.message }
   }
 
   body() {
@@ -46,6 +62,8 @@ export const mustNotBeSet = at => invalid(`${at} must not be set`)
 /** @param {string} database @param {string} asked the full names of the two */
 export const otherDatabase = (database, asked) =>
   invalid(`The request was for database '${database}' but was attempting to access database '${asked}'`)
+/** One target of a channel that leads elsewhere. */
+export const targetElsewhere = () => invalid('Cannot add a target for a different database.')
 export const cursorElsewhere = () => invalid('The cursor key is in a different database than the query')
 /** The real service quotes the text around the number after this. */
 export const beyondDouble = () => badPayload('Number exceeds the range of double.')

@@ -4,31 +4,40 @@
  *
  * - the 239 plain questions and those of group V get the real service's answers, words included, over the lab's own names, gate and
  *   certificates;
+ * - the 41 questions a page asks through its two channels do too, but for the messages that may differ;
  * - the app's server signs Ada in, reads her note and is refused Bob's; another service reaches Kovo's server and not the emulator;
+ * - in Chromium a page of `firebase/firestore`, of today and of version 8, signs Ada in, shows her note, hears of a change by somebody
+ *   else, changes it, and is refused Bob's; 50 pages that listen at once cost both containers what the test then says;
  * - the emulator alone is killed, then the server alone: a restart brings both back, empty, with the rules in force, and says so;
  * - a rules file with a mistake fails the boot with the line and the column;
  * - control: an emulator that listens on every address fails the boot; `kovo lab down` leaves the download, which all labs share.
  *
- * Runs only under `KOVO_REQUIRE_DOCKER_TESTS=1`, and then fails when there is no engine. It downloads two pinned images, Google's
- * emulator (140 MB, kept in a volume) and one pinned npm package. A container stands in for Kovo's server.
+ * Runs only under `KOVO_REQUIRE_DOCKER_TESTS=1`, and then fails when there is no engine or no browser. It downloads two pinned images,
+ * Google's emulator (140 MB, kept in a volume) and two pinned versions of one npm package. A container stands in for Kovo's server.
  */
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { request } from 'node:https'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import test, { type TestContext } from 'node:test'
 import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
-import { fetchThrough, FIRESTORE } from './helpers/firestore-lab.ts'
+import { fetchTo, FIRESTORE } from './helpers/firestore-lab.ts'
+import { LIBRARIES, startPages, type LibraryFiles } from './helpers/firestore-pages.ts'
 import {
   askFirestore,
   differences,
   type FirestorePlace,
 } from './helpers/firestore-questions/index.ts'
-import { askMessages, messageDifferences, PLAIN_QUESTIONS } from './helpers/firestore-slice.ts'
+import {
+  askMessages,
+  CHANNEL_QUESTIONS,
+  messageDifferences,
+  PLAIN_QUESTIONS,
+  withLooks,
+} from './helpers/firestore-slice.ts'
 import { strangerOwned } from './helpers/owner-labels.ts'
 
 const SRC = resolve(import.meta.dirname, '..', 'packages', 'cli', 'src')
@@ -134,7 +143,8 @@ async function startLab(t: TestContext) {
     writeFileSync(join(dir, 'Dockerfile'), [`FROM ${GATE_IMAGE}`, ...lines].join('\n'))
     await did('build', '-q', '-t', tag, dir)
   }
-  const install = 'npm install --ignore-scripts --no-audit --no-fund firebase@13.5.1'
+  const versions = `firebase@${LIBRARIES.new} old@npm:firebase@${LIBRARIES.old}`
+  const install = `npm install --ignore-scripts --no-audit --no-fund ${versions}`
   await build(app, ['WORKDIR /app', `RUN ${install}`, 'COPY --chmod=644 app.mjs .', 'USER node'], {
     'app.mjs': APP,
   })
@@ -212,38 +222,41 @@ async function startLab(t: TestContext) {
   const inside = (service: string, script: string) =>
     did('exec', container(service), 'node', '-e', script)
   const down = () => labDown(engine, home, project, 'remove')
-  return { home, project, stages, boot, down, restore, container, inside, writeRules, revise }
+  /** The library as pages load it, out of the app's own packages. */
+  const libraryFiles = async (): Promise<LibraryFiles> => {
+    const print = `const read = (dir, name) => require('fs').readFileSync('/app/node_modules/' + dir + '/firebase-' + name + '.js', 'utf8')
+      const files = [['new', 'firebase'], ['old', 'old']].flatMap(([as, dir]) => ['app', 'auth', 'firestore'].map(name => [as + '/' + name, read(dir, name)]))
+      process.stdout.write(JSON.stringify(Object.fromEntries(files)))`
+    return JSON.parse(await inside('web', print))
+  }
+  return {
+    ...{ home, project, stages, boot, down, restore, container, inside, writeRules, revise },
+    libraryFiles,
+  }
 }
 type Lab = Awaited<ReturnType<typeof startLab>>
 
+/** The port of this computer that leads to Google's addresses in the lab. */
+async function portInto({ container }: Lab): Promise<number> {
+  const published = await did('port', container('kovo-egress'))
+  return Number(/127\.0\.0\.1:(\d+)/.exec(published)?.[1])
+}
+
 /** The lab as the questions see it: every request goes in through the relay, with the lab's own certificates. */
-async function placeOf({ home, project, container, inside }: Lab): Promise<FirestorePlace> {
+async function placeOf(lab: Lab): Promise<FirestorePlace> {
+  const { home, project, inside } = lab
   const labs = join(home, 'labs')
   const folder = readdirSync(labs).find(name => name === `${project}.ca`) ?? assert.fail('no CA')
   const ca = readFileSync(join(labs, folder, 'ca.pem'))
-  const published = await did('port', container('kovo-egress'))
-  const port = Number(/127\.0\.0\.1:(\d+)/.exec(published)?.[1])
-  const ask = (host: string, path: string, { method, headers, body }: any): Promise<any> =>
-    new Promise((done, fail) => {
-      const to = { host: '127.0.0.1', port, servername: host, ca, agent: false } as const
-      const sent = { host, 'content-length': String(Buffer.byteLength(body)), ...headers }
-      const req = request({ ...to, path, method, headers: sent }, res => {
-        const chunks: Buffer[] = []
-        res.on('data', chunk => chunks.push(chunk)).on('error', fail)
-        res.on('end', () => {
-          const text = Buffer.concat(chunks).toString('utf8')
-          done({ status: res.statusCode, headers: res.headers, text })
-        })
-      })
-      req.on('error', fail).end(body)
-    })
+  const port = await portInto(lab)
+  const fetch = fetchTo(() => ({ port, ca }))
   const read = `process.stdout.write(require('fs').readFileSync('/etc/kovo-firebase/service-account.json'))`
   const account = JSON.parse(await inside('web', read))
   let at: number | null = null
   const now = () => at ?? Math.floor(Date.now() / 1000)
   let access = { token: '', until: 0 }
   return {
-    ...{ project: PROJECT, webKey: WEB_KEY, now, fetch: fetchThrough(ask) },
+    ...{ project: PROJECT, webKey: WEB_KEY, now, fetch },
     connect: () => assert.fail('this lab has no calls over HTTP/2'),
     serviceAccount: { email: account.client_email, key: account.private_key },
     administrator: async () => {
@@ -256,12 +269,13 @@ async function placeOf({ home, project, container, inside }: Lab): Promise<Fires
       const { createPrivateKey } = await import('node:crypto')
       const assertion = jwtOf({ typ: 'JWT' }, claims, createPrivateKey(account.private_key))
       const form = { grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion }
-      const answer = await ask('oauth2.googleapis.com', '/token', {
-        ...{ method: 'POST', body: new URLSearchParams(form).toString() },
+      const answer = await fetch('https://oauth2.googleapis.com/token', {
+        ...{ method: 'POST', body: new URLSearchParams(form) },
         headers: { 'content-type': 'application/x-www-form-urlencoded' },
       })
-      assert.equal(answer.status, 200, answer.text)
-      access = { token: JSON.parse(answer.text).access_token, until: iat + 3600 }
+      const text = await answer.text()
+      assert.equal(answer.status, 200, text)
+      access = { token: JSON.parse(text).access_token, until: iat + 3600 }
       return access.token
     },
     passUntil: async second => {
@@ -295,6 +309,77 @@ const tryPorts = (lab: Lab, ports: number[]) =>
       .on('connect', () => done('open')).on('error', error => done(error.code)))))
       .then(all => { console.log(JSON.stringify(all)); process.exit(0) })`,
   )
+
+/** Pages of the browser library, in the same lab as everything else. The lab's clock has not been moved yet. */
+async function inChromium(
+  t: TestContext,
+  lab: Lab,
+  place: FirestorePlace,
+  memory: (when: string) => Promise<void>,
+) {
+  const port = await portInto(lab)
+  const config = { apiKey: WEB_KEY, projectId: PROJECT, authDomain: `${PROJECT}.firebaseapp.com` }
+  const pages = await startPages(t, {
+    ...{ files: await lab.libraryFiles(), config, portOf: () => port },
+  })
+  const [adas, bobs] = ['kc_notes/ada', 'kc_notes/bob']
+  const somebodyWrites = async (text: string) => {
+    const headers = { authorization: `Bearer ${await place.administrator()}` }
+    const fields = { owner: { stringValue: ADA.id }, text: { stringValue: text } }
+    const more = { method: 'PATCH', headers, body: JSON.stringify({ fields }) }
+    assert.equal((await place.fetch(`${DOCUMENTS}/${adas}`, more)).status, 200)
+  }
+  for (const library of ['new', 'old'] as const) {
+    await somebodyWrites('first')
+    const page = await pages.open(library)
+    await page.signIn(ADA.email, ADA.password)
+    const took: string[] = []
+    const timed = async (what: string, step: () => Promise<unknown>) => {
+      const start = Date.now()
+      await step()
+      took.push(`${what} ${Date.now() - start} ms`)
+    }
+    await timed('her note', async () => {
+      await page.watch(adas)
+      await page.told('"first"')
+    })
+    await timed("somebody else's change", async () => {
+      await somebodyWrites('second')
+      await page.told('"second"')
+    })
+    await timed('her own change', async () =>
+      assert.equal(await page.change(adas, { text: 'third' }), null),
+    )
+    assert.deepEqual(await page.read(adas), { owner: ADA.id, text: 'third' })
+    assert.deepEqual(await page.list(ADA.id), ['ada'])
+    await timed("the refusal of Bob's", async () => {
+      await page.watch(bobs)
+      await page.told('refused "permission-denied"')
+    })
+    assert.equal(await page.read(bobs), 'permission-denied')
+    assert.equal(await page.change(bobs, { text: 'hers' }), 'permission-denied')
+    await somebodyWrites('fourth')
+    await page.told('"fourth"')
+    t.diagnostic(`firebase ${LIBRARIES[library]} in Chromium: ${took.join(', ')}`)
+    await page.leave()
+  }
+
+  await memory('before 50 pages')
+  const open = []
+  for (let i = 0; i < 50; i++) {
+    const page = await pages.open('new')
+    await page.signIn(ADA.email, ADA.password)
+    await page.watch(adas)
+    await page.told('"fourth"')
+    open.push(page)
+  }
+  const start = Date.now()
+  await somebodyWrites('to all')
+  await Promise.all(open.map(page => page.told('"to all"')))
+  t.diagnostic(`50 pages heard of a change after ${Date.now() - start} ms`)
+  await memory('with 50 open pages')
+  await Promise.all(open.map(page => page.leave()))
+}
 
 test(
   'a lab with Firestore answers as the real service does, and nobody gets past the server',
@@ -336,6 +421,8 @@ test(
     assert.deepEqual(await app('bob'), { code: 'permission-denied' })
     assert.equal(await tryPorts(lab, [9443, 8080, 8081]), '["open","ECONNREFUSED","ECONNREFUSED"]')
 
+    await inChromium(t, lab, place, memory)
+
     assert.equal(PLAIN_QUESTIONS.length, 239)
     const asked = Date.now()
     const rows = await askFirestore(place, PLAIN_QUESTIONS)
@@ -345,6 +432,13 @@ test(
     const messages = await askMessages(place)
     assert.equal(messages.length, 35)
     assert.deepEqual(messageDifferences(messages), [])
+    const listened = Date.now()
+    const channels = await askFirestore(withLooks(place), CHANNEL_QUESTIONS)
+    t.diagnostic(
+      `${channels.length} questions through channels in ${((Date.now() - listened) / 1000).toFixed(1)} s`,
+    )
+    assert.equal(channels.length, 22 + 8 + 7 + 2 + 2)
+    assert.deepEqual(differences(channels), [])
     await memory('after all questions')
     await lab.inside(
       'kovo-firebase',

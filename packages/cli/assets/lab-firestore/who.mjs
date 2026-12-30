@@ -5,20 +5,23 @@ import { notAllowed, scopeMissing, tokenRanOut, wrongCredential } from './refusa
 
 /**
  * @typedef {{ kind: 'visitor' } | { kind: 'user', claims: Record<string, any> } | { kind: 'administrator' }} Asker
- * @typedef {Asker | { kind: 'refused', refusal: import('./refusals.mjs').Refusal }} Who
+ * @typedef {Asker | { kind: 'refused', by: 'front' | 'firestore', refusal: import('./refusals.mjs').Refusal }} Who `by`: a plain call
+ *   ends either way. A channel is refused by Google's front at once, and by Firestore itself only when something is asked in it
+ * @typedef {{ authorization: string[], inAddress: boolean }} Given `authorization`: every such header; `inAddress`: a token stands in
+ *   the address, which is refused whatever it is
  */
 
 /** The real service took a token 5 seconds after its end and refused it 4 minutes after; between the two nobody asked. */
 export const TAKEN_AFTER_ITS_END_SECONDS = 5
 
-/** @param {import('./refusals.mjs').Refusal} refusal */
-const refused = refusal => ({ kind: /** @type {const} */ ('refused'), refusal })
+/** @param {import('./refusals.mjs').Refusal} refusal @returns {Who} */
+const refused = refusal => ({ kind: 'refused', by: 'firestore', refusal })
+/** @param {import('./refusals.mjs').Refusal} refusal @returns {Who} */
+const refusedAtOnce = refusal => ({ kind: 'refused', by: 'front', refusal })
 
 /**
  * @param {{ keys: import('../lab-firebase/keys.mjs').LabKeys, now: () => number }} lab
- * @param {{ authorization: string[], inAddress: boolean }} given `authorization`: every such header of the request; `inAddress`: a
- *   token stands in the address, which is refused whatever it is
- * @returns {Who}
+ * @param {Given} given @returns {Who}
  */
 export function whoAsks({ keys, now }, { authorization, inAddress }) {
   if (inAddress) return refused(notAllowed())
@@ -37,8 +40,8 @@ export function whoAsks({ keys, now }, { authorization, inAddress }) {
     }
     case 'other': {
       const access = keys.readAccessToken(token, 'firestore', now())
-      if (access === 'refused') return refused(wrongCredential())
-      return access === 'opens' ? { kind: 'administrator' } : refused(scopeMissing())
+      if (access === 'refused') return refusedAtOnce(wrongCredential())
+      return access === 'opens' ? { kind: 'administrator' } : refusedAtOnce(scopeMissing())
     }
     default:
       throw new Error(`unexpected token ${JSON.stringify(idToken)}`)

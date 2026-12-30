@@ -2,11 +2,11 @@
 // lab's calls use them, and the one reader of them, for what an app sends and for what the emulator answers. A message is read into a
 // new one, field by field: what is not named here does not get through, in either direction.
 import {
-  badPayload, badRequest, beyondDouble, collectionIsPath, cursorElsewhere, invalid, mustNotBeSet, notInLab, otherDatabase,
+  badPayload, badRequest, beyondDouble, collectionIsPath, cursorElsewhere, invalid, mustNotBeSet, notInLab, otherDatabase, targetElsewhere,
 } from './refusals.mjs'
 
 /**
- * @typedef {string | { list: string } | { map: string } | { ignored: string }} Kind a plain kind of {@link PLAIN}, a word of
+ * @typedef {string | { list: string } | { map: string } | { ignored: Kind }} Kind a plain kind of {@link PLAIN}, a word of
  *   {@link WORDS}, a name (`names` of {@link createReader}) or a message of {@link MESSAGES}; many of one; a table of them by free
  *   names; or one that has to be right and decides nothing, so it does not go on
  * @typedef {{ fields: Record<string, Kind>, oneOf: Record<string, string[]>, type: string | null,
@@ -18,7 +18,7 @@ import {
 const list = kind => ({ list: kind })
 /** @param {string} kind */
 const map = kind => ({ map: kind })
-/** @param {string} kind */
+/** @param {Kind} kind */
 const ignored = kind => ({ ignored: kind })
 /** The API knows the field and the lab has nothing for it yet. */
 const LATER = 'later'
@@ -130,6 +130,33 @@ const MESSAGES = {
   RollbackRequest: message({ transaction: 'bytes' }),
   ListCollectionIdsRequest: message({ pageSize: 'small', pageToken: 'text', readTime: LATER }),
 
+  // The two channels of the browser library: what a page sends, and what the emulator says to a listening one.
+  ListenRequest: message(
+    { database: 'text', addTarget: 'Target', removeTarget: 'small', labels: ignored(map('text')) },
+    { target_change: ['addTarget', 'removeTarget'] },
+  ),
+  Target: message(
+    {
+      query: 'QueryTarget', documents: 'DocumentsTarget', resumeToken: 'bytes', readTime: 'time', targetId: 'small', once: LATER,
+      expectedCount: ignored('small'),
+    },
+    { target_type: ['query', 'documents'], resume_type: ['resumeToken', 'readTime'] },
+  ),
+  QueryTarget: message({ parent: 'targetParent', structuredQuery: 'StructuredQuery' }),
+  DocumentsTarget: message({ documents: list('targetDocument') }),
+  WriteRequest: message({
+    database: 'text', streamId: LATER, writes: list('Write'), streamToken: 'bytes', labels: ignored(map('text')),
+  }),
+  ListenResponse: choice('response_type', {
+    targetChange: 'TargetChange', documentChange: 'DocumentChange', documentDelete: 'DocumentGone', documentRemove: 'DocumentGone',
+  }),
+  TargetChange: message({
+    targetChangeType: 'TargetChangeType', targetIds: list('small'), cause: 'Status', resumeToken: 'bytes', readTime: 'time',
+  }),
+  Status: message({ code: 'small', message: 'text', details: DROPPED }),
+  DocumentChange: message({ document: 'Document', targetIds: list('small'), removedTargetIds: list('small') }),
+  DocumentGone: message({ document: 'document', removedTargetIds: list('small'), readTime: 'time' }),
+
   Empty: message({}),
   ListDocumentsResponse: message({ documents: list('Document'), nextPageToken: 'text' }),
   BatchGetResponse: message({ found: 'Document', missing: 'document', transaction: 'bytes', readTime: 'time' }),
@@ -157,6 +184,7 @@ const WORDS = {
     type: 'StructuredQuery.UnaryFilter.Operator',
     words: ['OPERATOR_UNSPECIFIED', 'IS_NAN', 'IS_NULL', 'IS_NOT_NAN', 'IS_NOT_NULL'],
   },
+  TargetChangeType: { type: 'TargetChange.TargetChangeType', words: ['NO_CHANGE', 'ADD', 'REMOVE', 'CURRENT', 'RESET'] },
   Direction: { type: 'StructuredQuery.Direction', words: ['DIRECTION_UNSPECIFIED', 'ASCENDING', 'DESCENDING'] },
 }
 
@@ -228,12 +256,23 @@ export const areIds = ids => ids.every(id => id !== '' && id !== '.' && id !== '
 export function createReader(database) {
   const documents = `${database}/documents/`
 
+  /** The full name of a document of this database. @param {string} name */
+  function document(name) {
+    const ids = name.startsWith(documents) ? name.slice(documents.length).split('/') : []
+    if (ids.length === 0 || ids.length % 2 !== 0 || !areIds(ids)) throw badRequest()
+  }
+
   /** What a message may name, each judged as a text. @type {Record<string, (name: string, at: string) => void>} */
   const names = {
-    /** The full name of a document of this database. */
-    document(name) {
-      const ids = name.startsWith(documents) ? name.slice(documents.length).split('/') : []
-      if (ids.length === 0 || ids.length % 2 !== 0 || !areIds(ids)) throw badRequest()
+    document,
+    /** The same for a target of a channel, where another database has words of its own. */
+    targetDocument(name) {
+      if (!name.startsWith(documents)) throw targetElsewhere()
+      document(name)
+    },
+    /** What a query of a channel stands below: the database, or a document of it. */
+    targetParent(name) {
+      if (`${name}/` !== documents) names.targetDocument(name, '')
     },
     collection(name) {
       if (name.includes('/')) throw collectionIsPath(name)

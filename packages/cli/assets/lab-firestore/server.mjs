@@ -2,7 +2,7 @@
 // which nobody else reaches. The emulator judges the app's rules as the real service does and is far looser around them, so this
 // server decides everything else: who asks (`who.mjs`), which calls there are (`calls.mjs`), what may stand in them and in an answer
 // (`messages.mjs`), and in which words it is refused (`refusals.mjs`). A request is judged by its headers, then its message is read and
-// judged, and then it is written anew.
+// judged, and then it is written anew. Pages of the browser library ask through long-lived channels instead (`channels.mjs`).
 // What the real service answers: `tests/fixtures/firestore-expected.json`.
 // Start: `node server.mjs <settings.json>`:
 //   { "project": "app-a", "keysDir": "/keys", "rulesFile": "/etc/app.rules", "rulesName": "firestore.rules",
@@ -16,6 +16,7 @@ import { readJsonFile } from '../lab-firebase/files.mjs'
 import { readKeys } from '../lab-firebase/keys.mjs'
 import { readMessageBody } from '../lab-firebase/read-message.mjs'
 import { checkNames, isForAdministrator, readAddress, readAsked } from './calls.mjs'
+import { createChannels } from './channels.mjs'
 import { createEmulator } from './emulator.mjs'
 import { FIRESTORE_HOST, RULES_REFUSED } from './names.mjs'
 import { createReader } from './messages.mjs'
@@ -71,6 +72,8 @@ export async function startLabFirestore({ settings, now = Date.now, log = consol
   }
   for (const warning of rules.warnings) log(`lab-firestore rules warning: ${rulesName}, ${warning}`)
 
+  const channels = createChannels({ keys, now, project, database, emulator, reader, log })
+
   /** @param {string} call @param {string} who @param {number} status @param {string} code @param {object} body @returns {Answer} */
   const jsonAnswer = (call, who, status, code, body) => ({ call, who, status, code, type: JSON_TYPE, body: JSON.stringify(body) })
 
@@ -110,6 +113,7 @@ export async function startLabFirestore({ settings, now = Date.now, log = consol
       const headers = { ...NOT_KEPT, ...forPage(req) }
       if (req.method === 'OPTIONS') return void res.writeHead(200, headers).end()
       const isHere = String(req.headers.host).toLowerCase().replace(/:\d+$/, '') === FIRESTORE_HOST
+      if (isHere && (await channels.answer(req, res, headers))) return
       const { call, who, status, code, type, body } = isHere ? await answerTo(req) : NOTHING
       log(`lab-firestore call=${JSON.stringify(call)} who=${who} status=${status} code=${code}`)
       res.writeHead(status, { ...headers, 'content-type': type }).end(body)
@@ -133,6 +137,7 @@ export async function startLabFirestore({ settings, now = Date.now, log = consol
     close: () =>
       new Promise(resolve => {
         letGo()
+        channels.close()
         server.close(() => resolve(undefined))
         server.closeAllConnections()
       }),
