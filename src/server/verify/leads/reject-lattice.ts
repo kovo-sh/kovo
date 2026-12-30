@@ -26,6 +26,7 @@
  *                             probe it blocked reaches Tier 2 intake (an anon-public access claim still drops)
  */
 import { isLeadAdmitClass, type LeadAdmitClass, type LeadRejectClass } from '../../../lead.ts'
+import type { MissingAuthenticationRejectCode } from '../../kernel/causal/anon-create-entitlement.ts'
 import type { ProtocolStateOracleId } from '../../kernel/oracles/protocol-state-helpers.ts'
 import type { NonceReflection } from '../../core/coverage/nonce-reflection.ts'
 import type { SandboxEnvironmentCode } from '../../core/coverage/prove-outcome-classifier.ts'
@@ -167,6 +168,8 @@ export type RejectCodeWitness =
       readonly bodyless204WriteNoReadback: boolean
       /** The sealed capsule carries a host-verified role premise (`policyPremise.hostVerified === true`). */
       readonly policyPremiseVerified: boolean
+      /** A write sent with no credential changed what a signed-in principal reads (`anonymousWriteEffectOf`). */
+      readonly anonymousWriteEffect: boolean
       /** A privileged writer's stored input ran in a higher-ranked viewer's browser (`isOutrankedStoredExecution`). */
       readonly outrankedStoredExecution: boolean
     }
@@ -194,6 +197,15 @@ function readbacklessCeilingClass(c: string, witness: RejectCodeWitness): LeadRe
   if (readbackGap && witness.bodyless204WriteNoReadback) return 'structural_block'
   return c === 'markup_readback_unbound' ? 'structural_block' : null
 }
+
+/**
+ * What the kernel answers when a round holds no signed-in send of the probed operation to compare with. A receiver of
+ * another service's events has no signed-in caller, so beside a sealed effect only that control is missing. The kernel
+ * literals stay a script defect in every other round.
+ */
+const lacksSignedInTwin = (c: string): boolean =>
+  c === ('missing_arms' satisfies MissingAuthenticationRejectCode) ||
+  c === ('operation_mismatch' satisfies MissingAuthenticationRejectCode)
 
 const own = (table: object, key: string): boolean =>
   Object.prototype.hasOwnProperty.call(table, key)
@@ -274,6 +286,8 @@ function registeredClassOf(c: string, witness: RejectCodeWitness): LeadRejectCla
     const isOutranked = witness.kind === 'sealed_capsule' && witness.outrankedStoredExecution
     return isOutranked ? 'structural_block' : 'refuted'
   }
+  if (lacksSignedInTwin(c) && witness.kind === 'sealed_capsule' && witness.anonymousWriteEffect)
+    return 'control_gap'
   const ceiling = readbacklessCeilingClass(c, witness)
   if (ceiling !== null) return ceiling
   if (own(KERNEL_CODE_CLASS, c)) return classOfReading(KERNEL_CODE_CLASS[c]!)

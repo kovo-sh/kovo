@@ -214,12 +214,26 @@ describe('Tier 2 facts on causal / header_contract / scenario capsules', () => {
       outcome: 'rejected',
       reasonCode: 'causal_write_unarmed',
     } as KernelInputSnapshotV1
-    const { leads, drops } = selectWireLeads({
-      rows: [{ id: 'k', snapshot: rejected }],
-      confirmed: [],
+    const select = (snapshot: KernelInputSnapshotV1) =>
+      selectWireLeads({ rows: [{ id: 'k', snapshot }], confirmed: [] })
+    const unchanged = factById(rejected, 'ex-4')!
+    const { leads, drops } = select({
+      ...rejected,
+      facts: rejected.facts.map(f =>
+        f.exchangeId === 'ex-6'
+          ? { ...f, responseBody: unchanged.responseBody, responseJson: unchanged.responseJson }
+          : f,
+      ),
     })
     assert.equal(leads.length, 0)
     assert.deepEqual(Object.fromEntries(drops), { probe_anonymous_on_access_control: 1 })
+    // As recorded, the owner's private note holds the value the credential-free PATCH sent: a sealed effect, so a lead.
+    const landed = select(rejected)
+    assert.deepEqual(
+      landed.leads.map(l => [l.probeExchangeId, l.admitClass]),
+      [['ex-5', 'structural_block']],
+    )
+    assert.deepEqual([...landed.drops], [])
   })
 
   test('a header_contract capsule reads back its wire arms (path / query split, principal, Location)', () => {

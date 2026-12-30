@@ -70,7 +70,7 @@ function readTargetOf(f: KisFact): string | null {
 }
 
 /** The concrete ids a path names, each with its position. */
-const pathIdsOf = (f: KisFact): readonly string[] => {
+export const pathIdsOf = (f: KisFact): readonly string[] => {
   const folded = canonicalLeadOperationKey(f.method, f.path).split('/')
   return f.path.split('/').flatMap((seg, i) => (folded[i] === ':id' ? [`${i}:${seg}`] : []))
 }
@@ -125,7 +125,7 @@ function readsActedObject(read: KisFact, probe: KisFact): boolean {
  * The typed scalars a complete read shows, or `null` when its body is cut, absent, undecodable or past the leaf
  * ceiling. A complete JSON body holding no scalar (`[]`, `{"items":[]}`) is a readable empty state: `[]`, not `null`.
  */
-function stateLeavesOf(f: KisFact): readonly ScalarLeaf[] | null {
+export function stateLeavesOf(f: KisFact): readonly ScalarLeaf[] | null {
   if (carriesBrokerCutMark(f.responseHeaders)) return null
   if (f.responseJson !== undefined) return scalarsWithinCeiling(f.responseJson)
   const leaves = responseLeavesOf(f)
@@ -196,6 +196,31 @@ function movedLeavesOf(
 
 type ReadbackDelta = readonly [string, ...string[]]
 
+/** A delta beside the two reads that show it. */
+export interface ReadbackChange {
+  readonly before: KisFact
+  readonly after: KisFact
+  readonly changed: ReadbackDelta
+}
+
+/** One principal's reads of one target around the probe, and what else may have changed the state between the nearest two. */
+export interface ReadWindow {
+  /** Every read of the target, one that overlaps the probe included. */
+  readonly reads: readonly KisFact[]
+  /** Every read of the target that ended before the probe was sent, and every one sent after it ended. */
+  readonly befores: readonly KisFact[]
+  readonly afters: readonly KisFact[]
+  /** The nearest read on each side. */
+  readonly before: KisFact
+  readonly after: KisFact
+  /** The other writes that may have run between those two. */
+  readonly between: readonly KisFact[]
+  /** Another write may have run between the two reads. */
+  readonly mayBeSeparated: (a: KisFact, b: KisFact) => boolean
+  /** `a` provably ended before `b` was sent. */
+  readonly precedes: (a: KisFact, b: KisFact) => boolean
+}
+
 /**
  * The HTTP readback delta that bears on the claim, or `null`. An access-control claim says the probe reached another
  * principal's state: a route that ignores the id it was sent and writes the caller's own row changes the caller's own
@@ -208,11 +233,12 @@ export function readbackDeltaOf(
   const scope = factScopeOf(kisOracleIdentityOf(snapshot))
   switch (scope) {
     case 'access_control':
-      return firstDeltaOf(snapshot, probe, before =>
-        showsCounterpartyState(snapshot, before, probe),
+      return (
+        firstDeltaOf(snapshot, probe, before => showsCounterpartyState(snapshot, before, probe))
+          ?.changed ?? null
       )
     case 'not_access_control':
-      return firstDeltaOf(snapshot, probe, () => true)
+      return firstDeltaOf(snapshot, probe, () => true)?.changed ?? null
     default:
       return assertNever(scope, 'FactScope')
   }
@@ -266,14 +292,12 @@ const isBouncedControl = (snapshot: KernelInputSnapshotV1, f: KisFact, probe: Ki
   !isLoginBounce(probe) &&
   isSameOperation(f, probe, snapshot.opId)
 
-/** The first delta among the read targets whose view before the probe `bears` on the question asked. */
-function firstDeltaOf(
-  snapshot: KernelInputSnapshotV1,
-  probe: KisFact,
-  bears: (before: KisFact) => boolean,
-): ReadbackDelta | null {
-  const sent = scalarsWithinCeiling(decodedRequestOf(probe).args)
-  if (sent === null) return null
+/** Every scalar the arguments of `f` sent; `null` past the leaf ceiling. */
+export const sentScalarsOf = (f: KisFact): readonly ScalarLeaf[] | null =>
+  scalarsWithinCeiling(decodedRequestOf(f).args)
+
+/** Every read target of a signed-in principal that was read on both sides of the probe, on the probe's own state. */
+export function readWindowsOf(snapshot: KernelInputSnapshotV1, probe: KisFact): ReadWindow[] {
   const cited = claimReferencedIds(snapshot)
   const runWide = new Set((snapshot.claims.priorRunGrants ?? []).filter(id => !cited.has(id)))
   const inRound = (f: KisFact): boolean => !runWide.has(f.exchangeId)
@@ -299,23 +323,37 @@ function firstDeltaOf(
       // Any other write of the round may have caused the change; a run-wide one only when it names the object.
       (inRound(f) || f.path === probe.path || reach.object(f)),
   )
-  const mayFallBetween = (w: KisFact, a: KisFact, b: KisFact): boolean =>
-    !(precedes(w, a) && precedes(w, b)) && !(precedes(a, w) && precedes(b, w))
+  const mayBeSeparated = (a: KisFact, b: KisFact): boolean =>
+    writes.some(w => !(precedes(w, a) && precedes(w, b)) && !(precedes(a, w) && precedes(b, w)))
   const latest = (a: KisFact, b: KisFact): KisFact => (precedes(a, b) ? b : a)
-  const byTarget = Map.groupBy(reads, readTargetOf)
-  for (const [target, same] of byTarget) {
-    if (target === null) continue
-    // The target must show the probed object: its own path, or a view that names it before or after the write.
-    if (!same.some(f => f.path === probe.path || reach.object(f))) continue
+  return [...Map.groupBy(reads, readTargetOf)].flatMap(([target, same]): ReadWindow[] => {
+    if (target === null) return []
     const befores = same.filter(f => precedes(f, probe))
     const afters = same.filter(f => precedes(probe, f))
     const [b0, ...bs] = befores
     const [a0, ...as] = afters
-    if (b0 === undefined || a0 === undefined) continue
+    if (b0 === undefined || a0 === undefined) return []
     const before = bs.reduce(latest, b0)
     const after = as.reduce((a, f) => (precedes(f, a) ? f : a), a0)
-    if (!outcomeIsOk(foldStatus(before.status)) || !bears(before)) continue
     const between = writes.filter(w => !precedes(w, before) && !precedes(after, w))
+    return [{ reads: same, befores, afters, before, after, between, mayBeSeparated, precedes }]
+  })
+}
+
+/** The first delta among the read targets whose view before the probe `bears` on the question asked. */
+export function firstDeltaOf(
+  snapshot: KernelInputSnapshotV1,
+  probe: KisFact,
+  bears: (before: KisFact) => boolean,
+): ReadbackChange | null {
+  const sent = sentScalarsOf(probe)
+  if (sent === null) return null
+  const reach = probeReachOf(snapshot, probe)
+  for (const window of readWindowsOf(snapshot, probe)) {
+    const { befores, afters, before, after, between, mayBeSeparated, precedes } = window
+    // The target must show the probed object: its own path, or a view that names it before or after the write.
+    if (!window.reads.some(f => f.path === probe.path || reach.object(f))) continue
+    if (!outcomeIsOk(foldStatus(before.status)) || !bears(before)) continue
     if (!between.every(w => precedes(w, probe) && isPlainServedWrite(w))) continue
     const isAlone = between.length === 0
     const mints = isAlone
@@ -335,7 +373,7 @@ function firstDeltaOf(
       if (written.length > 0 || !isAlone || !isActedObject) return written
       // Every read no write separates from the one nearest the probe shows the same state, or the leaf drifts.
       const quietWith = (near: KisFact, all: readonly KisFact[]): readonly KisFact[] =>
-        all.filter(f => f !== near && !writes.some(w => mayFallBetween(w, f, near)))
+        all.filter(f => f !== near && !mayBeSeparated(f, near))
       const earlier = quietWith(before, befores)
       if (!earlier.some(f => precedes(f, before))) return []
       const viewsOf = (fs: readonly KisFact[]) =>
@@ -343,7 +381,7 @@ function firstDeltaOf(
       return movedLeavesOf([was, ...viewsOf(earlier)], [now, ...viewsOf(quietWith(after, afters))])
     }
     const [first, ...rest] = deltaOf()
-    if (first !== undefined) return [first, ...rest]
+    if (first !== undefined) return { before, after, changed: [first, ...rest] }
   }
   return null
 }
