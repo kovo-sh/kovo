@@ -61,7 +61,7 @@
     "pending": {
       "src/server/kernel/invariants/impact-step-binding.ts": 1,
       "src/server/kernel/invariants/state-witness.ts": 1,
-      "src/server/kernel/oracles/self-role-grant.ts": 1,
+      "src/server/kernel/oracles/self-grant/planes.ts": 1,
       "src/server/kernel/support/tenancy-visibility-helpers.ts": 1
     }
   }

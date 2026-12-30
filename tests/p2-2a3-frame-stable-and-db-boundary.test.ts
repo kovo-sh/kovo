@@ -25,6 +25,7 @@ import {
 } from '../src/server/kernel/causal/db-row-ownership.ts'
 import { frameStable } from '../src/server/kernel/causal/frame-stable.ts'
 import type { SelfGrantAuthorityPremise } from '../src/server/kernel/oracles/self-role-grant.ts'
+import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
 import {
   ACTOR,
   assertConfirmed,
@@ -267,16 +268,18 @@ const record = (w: Who): DbRowObservation =>
 const roleRow = (w: Who, role: string, seen = '2026-01-01'): DbRowObservation =>
   row('memberships', 'm-1', owned(w), { role: ['enum', role], seen_at: ['temporal', seen] })
 const PREMISE: SelfGrantAuthorityPremise = {
-  kind: 'whitebox_dto_overbind_or_unguarded_role_write',
+  kind: 'schema_positive_readonly_or_closed',
   requestFieldPath: ['role'],
+  schemaField: 'read_only',
+  skeletonControlId: 'tw-ctl',
   twin: {
     principal: 'twin',
-    hostMintedFresh: true,
+    hostMintedFresh: hostVerifiedPremiseForTest(),
     deniedBeforeGId: 'tw-denied',
     mutationId: 'tw-m',
     grantedAfterGId: 'tw-granted',
   },
-  hostVerified: true,
+  hostVerified: hostVerifiedPremiseForTest(),
 }
 const DELTA: SelfGrantDelta = {
   column: 'role',

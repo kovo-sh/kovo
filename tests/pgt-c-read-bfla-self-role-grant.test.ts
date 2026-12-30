@@ -303,13 +303,13 @@ describe('self_role_grant slot-shape dispatch through the real prove host', () =
   })
 
   // The before-denied -> self write -> after-allowed wire alone is also what a sanctioned self-service upgrade emits:
-  // without a host-verified restriction premise (runtime schema or cited source) the round stays a premise gap.
+  // without a published schema restricting the field the round is an open policy for the source review.
   for (const oracle of ['self_role_grant', 'intra_tenant_rbac']) {
-    test(`clean twin --prove ${oracle}: sanctioned self-service role write (wire-identical) stays a premise gap`, async t => {
+    test(`clean twin --prove ${oracle}: sanctioned self-service role write (wire-identical) is an open policy`, async t => {
       const r = await prove(await serve(t, app('self_service')), oracle, SCRIPT)
       assert.equal(r.out.confirmed, false, brief(r))
       const out = r.out as { reasonCode?: string; failedStage?: string }
-      assert.equal(out.reasonCode, 'missing_role_restriction_premise', brief(r))
+      assert.equal(out.reasonCode, 'effect_policy_open', brief(r))
       assert.equal(out.failedStage, 'self_role_grant.premise_unbound', brief(r))
     })
   }

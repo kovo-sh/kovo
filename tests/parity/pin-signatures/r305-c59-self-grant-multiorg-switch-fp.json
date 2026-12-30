@@ -1,4 +1,4 @@
 {
   "id": "r305-c59-self-grant-multiorg-switch-fp",
-  "signature": "surviving_evaluator/rbac_core:premise_switch_not_distinct+premise_target_tenant_artifact+twin_mutation_not_committed"
+  "signature": "surviving_evaluator/rbac_core:premise_unknown_kind+premise_write_not_causal+twin_mutation_not_committed"
 }
