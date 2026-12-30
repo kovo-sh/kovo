@@ -315,7 +315,7 @@ function recordingHost(verdict: 'alive' | 'dead') {
   return { host, events, probed }
 }
 
-test('corroborateDeath: the newest same-carrier, never-demoted, other GET of the persona decides', async () => {
+test('corroborateDeath: the newest same-carrier, never-public, other GET of the persona decides', async () => {
   const x = deadGet('/api/feed')
   const liveness = livenessOf(deadGet('/api/me'))
   const ok = (path: string, carrier = carrierOf(x)): CarriedLivenessTemplate => ({
@@ -334,34 +334,36 @@ test('corroborateDeath: the newest same-carrier, never-demoted, other GET of the
   const run = async (verdict: 'alive' | 'dead', gets: typeof okGets) => {
     const h = recordingHost(verdict)
     const lastAliveProbeAt = new Map<string, number>()
+    const templates = new Map([['run\0m', liveness]])
     const stores = {
+      liveness: templates,
       ...{ okGets: gets, demotedLiveness: new Set(['run\0m\0/api/demoted']), lastAliveProbeAt },
       ...{ gate: new PersonaLivenessGate(), attribution: new PersonaDeathAttribution() },
     }
     const dead = await corroborateDeath(stores, x, liveness, h.host)
-    return { dead, probed: h.probed, events: h.events, aliveAt: lastAliveProbeAt.get('run\0m') }
+    const aliveAt = lastAliveProbeAt.get('run\0m')
+    const template = templates.get('run\0m')?.template
+    return { dead, probed: h.probed, events: h.events, aliveAt, template }
   }
   assert.deepEqual(await run('alive', okGets), {
-    ...{ dead: false, probed: ['/api/new'], aliveAt: 100 },
+    ...{ dead: false, probed: ['/api/new'], aliveAt: 100, template: '/api/new' },
     events: ['broker.persona_auth.death_uncorroborated'],
   })
   assert.deepEqual(await run('dead', okGets), {
-    ...{ dead: true, probed: ['/api/new'], aliveAt: undefined, events: [] },
+    ...{ dead: true, probed: ['/api/new'], aliveAt: undefined, events: [], template: '/api/me' },
   })
   assert.deepEqual(await run('alive', new Map()), {
-    ...{ dead: true, probed: [], aliveAt: undefined },
+    ...{ dead: true, probed: [], aliveAt: undefined, template: '/api/me' },
     events: ['broker.persona_auth.death_witness_missing'],
   })
 })
 
-test('promoteLiveness: the superseded template is demoted, a repeat promotion is silent', () => {
+test('promoteLiveness: the refused GET supersedes the template, a repeat promotion is silent', () => {
   const { host, events } = recordingHost('dead')
   const liveness = new Map([['run\0m', livenessOf(deadGet('/api/me'))]])
-  const demotedLiveness = new Set<string>()
-  promoteLiveness({ liveness, demotedLiveness }, deadGet('/api/feed'), host)
-  promoteLiveness({ liveness, demotedLiveness }, deadGet('/api/feed'), host)
+  promoteLiveness(liveness, deadGet('/api/feed'), host)
+  promoteLiveness(liveness, deadGet('/api/feed'), host)
   assert.equal(liveness.get('run\0m')?.template, '/api/feed')
-  assert.deepEqual([...demotedLiveness], ['run\0m\0/api/me'])
   assert.deepEqual(events, ['broker.persona_liveness_template_promoted'])
 })
 

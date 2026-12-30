@@ -1,0 +1,156 @@
+/**
+ * Liveness witnesses across routes and queries (in-process, no network). A superseded liveness template stays a death
+ * witness and is restored while it still answers; many queries of one route neither starve other routes out of the
+ * candidate budget nor cost one anonymous control each; a private query of a mostly public script is still found.
+ */
+import assert from 'node:assert/strict'
+import test, { type TestContext } from 'node:test'
+import { credentialGeneration } from '../src/server/boundary/auth/persona-auth-types.ts'
+import type { CustodyExchange } from '../src/server/boundary/transport/persona-auth-custody-types.ts'
+import type { CustodyHost } from '../src/server/boundary/transport/persona-custody-host.ts'
+import type { CarriedLivenessTemplate } from '../src/server/boundary/transport/persona-death-corroboration.ts'
+import { PersonaLivenessGate } from '../src/server/boundary/transport/persona-liveness-gate.ts'
+import { admitOkGet } from '../src/server/boundary/transport/persona-ok-gets.ts'
+import { PERSONA_SESSION_KEEPER_LIMITS } from '../src/server/core/budgets/run-safety-budgets-auth.ts'
+import { LAB_ORIGIN, labPersona, personaBrokerLab, tick } from './helpers/persona-broker-lab.ts'
+
+/** Pages in `open` answer anyone; the rest need the cookie and are refused to everyone while `refuses` says so. */
+function pagesApp(t: TestContext, open: (pathAndQuery: string) => boolean = () => false) {
+  const state = { refuses: (_pathAndQuery: string): boolean => false }
+  const lab = personaBrokerLab(t, {
+    personas: [labPersona('member', 'cookie', 'sid=live')],
+    route: req => {
+      if (open(req.pathAndQuery)) return { status: 200 }
+      return { status: req.cookie !== 'sid=live' || state.refuses(req.pathAndQuery) ? 401 : 200 }
+    },
+  })
+  const send = async (method: 'GET' | 'POST', pathAndQuery: string) => {
+    const { status } = await lab.send('member', method, pathAndQuery)
+    await tick()
+    return status
+  }
+  const anonymous = () => lab.wire.filter(r => r.cookie === '').map(r => r.pathAndQuery)
+  return { ...lab, state, send, anonymous }
+}
+
+for (const dead of [false, true])
+  test(`distinct routes: /report answers 401, /home ${dead ? 'too: dead' : 'still answers: alive'}`, async t => {
+    const app = pagesApp(t)
+    await app.send('GET', '/home')
+    await app.send('GET', '/report')
+    await app.send('POST', '/save')
+    app.state.refuses = path => dead || path === '/report'
+    const mark = app.mark()
+    assert.equal(await app.send('GET', '/report'), 401)
+    assert.deepEqual(app.credentialedSince(mark), ['/report', '/home'])
+    assert.equal(app.count('broker.persona_dead'), dead ? 1 : 0)
+    assert.equal(app.count('broker.session_self_brick_quarantined'), dead ? 1 : 0)
+  })
+
+test('the restored template still detects a later real death', async t => {
+  const app = pagesApp(t)
+  await app.send('GET', '/home')
+  await app.send('GET', '/report')
+  app.state.refuses = path => path === '/report'
+  await app.send('GET', '/report')
+  await app.send('GET', '/report')
+  assert.equal(app.count('broker.persona_dead'), 0, 'a repeated refusal never kills it either')
+  app.state.refuses = () => true
+  app.advance(PERSONA_SESSION_KEEPER_LIMITS.minSoftRefreshIntervalMs)
+  const mark = app.mark()
+  await app.send('GET', '/never-seen')
+  assert.equal(app.credentialedSince(mark)[1], '/home', 'the restored template is the one probed')
+  assert.equal(app.count('broker.persona_dead'), 1)
+})
+
+test('a public script page newer than a private one never hides the private witness', async t => {
+  const app = pagesApp(t, path => path === '/index.php?q=about')
+  for (const path of ['/me', '/index.php?q=home', '/index.php?q=about']) await app.send('GET', path)
+  app.state.refuses = path => path === '/me'
+  assert.equal(await app.send('GET', '/me'), 401)
+  assert.deepEqual(app.anonymous(), ['/me', '/index.php?q=about', '/index.php?q=home'])
+  assert.equal(app.count('broker.persona_dead'), 0)
+})
+
+const X = { personaKey: 'run\0m', handle: 'm' }
+const page = (template: string, search = '') => ({
+  ...{ origin: LAB_ORIGIN, pathAndQuery: `${template}${search}`, template },
+})
+const list = (n: number) => Array.from({ length: n }, (_, i) => page('/list', `?page=${i}`))
+
+/** A gate host whose anonymous controls answer 401 on `gated` requests and 200 on every other. */
+function controls(gated: (pathAndQuery: string) => boolean) {
+  const asked: string[] = []
+  const events: string[] = []
+  const host: CustodyHost = {
+    probe: async () => 'alive',
+    probeAnonymous: async t => {
+      asked.push(t.pathAndQuery)
+      return { status: gated(t.pathAndQuery) ? 401 : 200, redirect: null, expiry: null }
+    },
+    registerSecret: () => assert.fail('no credential is adopted here'),
+    event: kind => void events.push(kind),
+    reauthSignal: () => new AbortController().signal,
+    now: () => 100,
+  }
+  return { host, asked, events }
+}
+
+test('another route is asked before a second query of a public list, and a proven witness costs nothing', async () => {
+  const { host, asked } = controls(path => path === '/account')
+  const gate = new PersonaLivenessGate()
+  const candidates = [...list(500), page('/account')]
+  assert.deepEqual(await gate.firstGated(X, candidates, host), page('/account'))
+  assert.deepEqual(asked, ['/list?page=0', '/account'])
+  const newer = [page('/list', '?page=new'), ...candidates]
+  assert.deepEqual(await gate.firstGated(X, newer, host), page('/account'))
+  assert.equal(asked.length, 2, 'no new control')
+})
+
+test('a long public list settles in a few controls, and the queries left unasked are reported', async () => {
+  const { host, asked, events } = controls(() => false)
+  assert.equal(await new PersonaLivenessGate().firstGated(X, list(20), host), undefined)
+  assert.deepEqual(
+    asked,
+    [0, 1, 3, 7, 15, 19].map(i => `/list?page=${i}`),
+  )
+  assert.equal(events.at(-1), 'broker.persona_liveness_queries_unasked')
+})
+
+test('a route known to serve one private page is asked in full', async () => {
+  const { host } = controls(path => path === '/list?page=5' || path === '/list?page=me')
+  const gate = new PersonaLivenessGate()
+  assert.equal(await gate.gated(X, page('/list', '?page=me'), host), true)
+  assert.deepEqual(await gate.firstGated(X, list(20), host), page('/list', '?page=5'))
+})
+
+test('many queries of one route never starve another route of the candidate budget', () => {
+  const { maxTemplates } = PERSONA_SESSION_KEEPER_LIMITS
+  const okGets = new Map<string, CarriedLivenessTemplate>()
+  const get = (template: string, search = ''): CustodyExchange => ({
+    ...{ runKey: 'run', ...X, persona: labPersona('m', 'bearer', 'tok_mmmmmmmmmmmm') },
+    ...page(template, search),
+    ...{ method: 'GET', mutating: false, status: 200, startedAt: 50 },
+    ...{ servedGeneration: credentialGeneration(0), callerAuthHeaders: [] },
+    wireCookies: { sent: new Map(), jarAdopts: false },
+  })
+  const has = (pathAndQuery: string) => okGets.has(`run\0m\0${pathAndQuery}`)
+  for (let i = 0; i < maxTemplates; i += 1)
+    assert.equal(admitOkGet(okGets, get('/list', `?page=${i}`)), true)
+  assert.equal(admitOkGet(okGets, get('/list', '?page=more')), false, 'its own surplus is omitted')
+  assert.equal(has('/list?page=more'), false)
+  assert.equal(admitOkGet(okGets, get('/account')), false, 'the displaced query is reported')
+  assert.equal(admitOkGet(okGets, get('/index.php', '?q=home')), false)
+  assert.equal(admitOkGet(okGets, get('/index.php', '?q=report')), false)
+  assert.equal(admitOkGet(okGets, get('/account')), true, 'a known request loses nothing')
+  assert.ok(['/account', '/index.php?q=home', '/index.php?q=report', '/list?page=0'].every(has))
+  assert.equal(has(`/list?page=${maxTemplates - 1}`), false, 'the crowded route gave up its newest')
+  assert.equal(okGets.size, maxTemplates)
+
+  // A budget full of distinct routes keeps them all.
+  okGets.clear()
+  for (let i = 0; i < maxTemplates; i += 1) admitOkGet(okGets, get(`/r${i}`))
+  assert.equal(admitOkGet(okGets, get('/late')), false)
+  assert.equal(has('/late'), false)
+  assert.ok(has('/r0') && has(`/r${maxTemplates - 1}`))
+})

@@ -104,8 +104,8 @@ test('true positive: the exact recorded request answering 401 on a dead session 
   const mark = app.mark()
   assert.equal(await app.get('/issues.json?key=abc'), 401)
   assert.equal(app.count('broker.persona_liveness_template_promoted'), 1)
-  // Own verdict on the exact request; a superseded liveness template is never a corroboration witness.
-  assert.deepEqual(app.credentialedSince(mark), ['/issues.json?key=abc'])
+  // Own verdict on the exact request, confirmed by the superseded (never refused) liveness template.
+  assert.deepEqual(app.credentialedSince(mark), ['/issues.json?key=abc', '/dashboard'])
   assert.equal(app.count('broker.persona_auth.degraded'), 1)
 })
 
