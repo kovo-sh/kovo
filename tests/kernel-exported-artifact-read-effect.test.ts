@@ -578,6 +578,8 @@ for (const [id, side] of [
   ['r305-k1-hardened-refusals-noisy-tp', 'tp'],
   ['r305-2b2-single-tenant-scope-unattested-fp', 'fp'],
   ['r305-w1k1r3-undeclared-prg-grant-fp', 'fp'],
+  ['r305-w1k1r3-earlier-chosen-file-name-fp', 'fp'],
+  ['r305-w1k1r3-earlier-request-noise-tp', 'tp'],
 ] as const) {
   const corpus = JSON.parse(
     readFileSync(new URL(`./parity/corpus/${id}.json`, import.meta.url), 'utf8'),

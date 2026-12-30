@@ -478,7 +478,7 @@ function redirectTarget(p: FactEvidenceProjection, arm: CustodyArm): string | nu
   return to === null ? null : `${to.origin}${to.pathname}`
 }
 
-/** The arm's response may show the canary in its body or any header (a `Location` echo); an unread plane does. */
+/** The arm's body may show the canary, or a header does (a `Location` echo); a header plane cut on the wire may too. */
 function responseOrHeadersShow(
   p: FactEvidenceProjection,
   arm: CustodyArm,
@@ -487,7 +487,7 @@ function responseOrHeadersShow(
   const headers = planeHeaderValues(p, arm, 'response')
   if (headers === null) return true
   return (
-    headers.some(v => textCarriesPercentDecoded(v, canary) !== false) ||
+    headers.some(v => textCarriesPercentDecoded(v, canary) === true) ||
     responseShows(p, arm, canary)
   )
 }

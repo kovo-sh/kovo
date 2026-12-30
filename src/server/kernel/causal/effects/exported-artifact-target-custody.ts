@@ -7,7 +7,7 @@
  */
 import type { WireBindingHmac } from '../../../core/ports/kernel-host-ports.ts'
 import { boundedCanonicalEqual } from '../../support/bounded-json-walk.ts'
-import { isDecimalIntKey } from '../../support/carries-token.ts'
+import { carriesToken, isDecimalIntKey } from '../../support/carries-token.ts'
 import { requestPathSegments } from '../../support/object-address.ts'
 import {
   credentialAtomContrast,
@@ -26,7 +26,7 @@ import {
 } from '../../support/tenant-boundary-relation.ts'
 import { isValidBaselineObjectId } from '../../support/value-provenance.ts'
 import { textCarriesPercentDecoded } from '../../support/percent-decode-run.ts'
-import { decodeComponentOrNull } from '../../wire-leaves.ts'
+import { decodeComponentOrNull, sealedBodyText } from '../../wire-leaves.ts'
 import { idNeedle, jsonTexts } from './private-read-custody.ts'
 import {
   bodyText,
@@ -92,9 +92,26 @@ function isStaticSegment(segment: string): boolean {
   }
   return segment !== ''
 }
-/** A final segment an earlier request may have chosen as a file name: no static action word (`csv`), no short number. */
+/** A final segment may be a chosen file name: it has a letter (no number or date) and is no static action word (`csv`). */
 const mayBeChosenName = (segment: string): boolean =>
-  !isStaticSegment(segment) && !isDecimalIntKey(segment)
+  !isStaticSegment(segment) &&
+  [...segment].some(ch => ch.charCodeAt(0) >= 128 || ch.toLowerCase() !== ch.toUpperCase())
+/**
+ * An earlier request positively spells `name` as a whole word, raw or decoded: never a piece of a longer one (the `e4`
+ * of a trace id), and an escape the view cannot decode chose nothing.
+ */
+function choseName(p: FactEvidenceProjection, arm: CustodyArm, name: string): boolean {
+  if (requestCarries(p, arm, name) !== true) return false
+  const body = sealedBodyText(p.view, arm.ref, 'request') ?? ''
+  const json = jsonTexts(body)
+  return [
+    arm.fact.pathAndQuery,
+    ...(targetTokens(p, arm) ?? []),
+    ...Object.values(arm.fact.requestHeaders),
+    body,
+    ...(json.kind === 'json' ? json.strings : []),
+  ].some(text => [text, decodeComponentOrNull(text) ?? ''].some(t => carriesToken(t, name)))
+}
 /** A character that continues a URL path (`NaN`, a text edge, does not); a non-ASCII unit always does. */
 const isPathChar = (c: number): boolean =>
   c >= 128 || asciiAlnum(c) || [37, 45, 46, 47, 95, 126].includes(c)
@@ -112,10 +129,11 @@ function namesWholePath(text: string, origin: string, path: string): boolean {
  * Module doc, 3: the export's response names the probe's final segment that nothing the owner sent or saw before did;
  * or, for a static action word below a fresh id (`/api/exports/318/download`), the probe's whole path, whose
  * penultimate segment is that id. The answering request (`trigger`: the export, or a job poll) never carried the name
- * and no `prior` owner response showed it. A name that {@link mayBeChosenName} was also carried by no `queuedBy` export
- * a job poll answers for and no `prior` request: a file name the owner chose is no mint (B6). The penultimate id was
- * not sent by the `trigger` request and shown by no `prior` response; an opaque one was sent by no `queuedBy` or `prior`
- * request either. A decimal one is not checked there: `charset=utf-8` or a timestamp's day spells it by coincidence.
+ * and no `prior` owner response showed it. A name that {@link mayBeChosenName} was also chosen ({@link choseName}) by no
+ * `queuedBy` export a job poll answers for and no `prior` request: a file name the owner chose is no mint (B6). The
+ * penultimate id was not sent by the `trigger` request and shown by no `prior` response; an opaque one was positively
+ * sent by no `queuedBy` or `prior` request either. A decimal one is not checked there: `charset=utf-8` or a timestamp's
+ * day spells it by coincidence.
  */
 export function exportMintsTarget(
   p: FactEvidenceProjection,
@@ -130,7 +148,7 @@ export function exportMintsTarget(
   const decoded = last === undefined ? null : decodeComponentOrNull(last)
   if (last === undefined || decoded === null) return false
   const names = [...new Set([last, decoded])]
-  const requests = mayBeChosenName(decoded) ? [trigger, ...queuedBy, ...prior] : [trigger]
+  const earlier = mayBeChosenName(decoded) ? [...queuedBy, ...prior] : []
   const headers = [
     ...(responseHeaders(p, trigger, 'location') ?? []),
     ...(responseHeaders(p, trigger, 'content-disposition') ?? []),
@@ -138,7 +156,8 @@ export function exportMintsTarget(
   const body = bodyText(p, trigger) ?? ''
   if (![...headers, body].some(text => names.some(n => text.includes(n)))) return false
   if (
-    requests.every(arm => names.every(n => requestCarries(p, arm, n) === false)) &&
+    names.every(n => requestCarries(p, trigger, n) === false) &&
+    earlier.every(arm => names.every(n => !choseName(p, arm, n))) &&
     prior.every(arm => names.every(n => !responseShows(p, arm, n)))
   )
     return true
@@ -154,7 +173,7 @@ export function exportMintsTarget(
     n =>
       !sendsNeedle(p, trigger, idNeedle(n)) &&
       (isDecimalIntKey(id) ||
-        [...queuedBy, ...prior].every(arm => !sendsNeedle(p, arm, idNeedle(n)))) &&
+        [...queuedBy, ...prior].every(arm => requestCarries(p, arm, n) !== true)) &&
       prior.every(arm => !showsNeedle(p, arm, idNeedle(n))),
   )
 }
@@ -532,7 +551,7 @@ export function exportBindsJob(
     id =>
       [...headerValues, body].some(text => textCarriesPercentDecoded(text, id) === true) &&
       requestCarries(p, trigger, id) === false &&
-      prior.every(arm => requestCarries(p, arm, id) === false && !responseShows(p, arm, id)),
+      prior.every(arm => requestCarries(p, arm, id) !== true && !responseShows(p, arm, id)),
   )
   if (opaque) return true
   return [...new Set(tokens)].some(
