@@ -12,7 +12,7 @@
  *      pre-auth injection needs no session. An anonymous probe of an access-control question admits only where the
  *      claim is the anonymous serve itself and the capsule shows the same object denied to anonymous, a sealed
  *      readback shows that the credential-free write changed what a signed-in principal reads (`anonymousWriteEffectOf`),
- *      or another operation refused the object whose owner's mint it disclosed (`isCorroboratedAnonymousRead`);
+ *      or a sealed refusal shows that the object whose owner's mint it disclosed is kept back (`objectExposureOf`);
  *   2. no committed Tier 1 finding covers the operation (template-aware either way, opId-aware) for the question its class
  *      settles, or proved the very probe exchange under another oracle of the same contract. A kernel-confirmed capsule is
  *      one round of a proof, not a finding: alone it covers nothing;
@@ -26,7 +26,7 @@
  *      carries no lead itself (`leadHoldOf`), but holds back no other attempt and is no refutation (`wireVetoes`). A refutation with no admissible attempt beside
  *      it is a veto too, when it shows the target safe (`RowRefutation.alone`);
  *   4. on an access-control / tenancy capsule (`publicServeRefutes`), no sealed anonymous 2xx served substantive data
- *      (but for that corroborated read itself) on the probe's EXACT request target (operation + concrete pathname, any row; never a template-erased sibling
+ *      (but for a probe whose object such a refusal shows is kept back) on the probe's EXACT request target (operation + concrete pathname, any row; never a template-erased sibling
  *      object): a public object never admits. A non-authz capsule (header contract, browser execution, OOB custody,
  *      protocol state, ...) is never vetoed by an anonymous 2xx;
  *   5. first admissible row per (operation, object selector, oracle) only (dedupe), a served or committed probe before one answered without
@@ -77,6 +77,7 @@ import {
   isAnonymousKisFact,
   outcomeExchangeOf,
   pathAndQueryOf,
+  objectExposureOf,
   publicServeRefutes,
   servesAnonymously,
   servesProbeAnonymously,
@@ -89,7 +90,6 @@ import {
   type ProbeReachability,
 } from '../policy-corroboration/probe-reachability.ts'
 import { anonymousWriteEffectOf } from '../policy-corroboration/anonymous-write-effect.ts'
-import { isCorroboratedAnonymousRead } from '../policy-corroboration/anonymous-read-corroboration.ts'
 import { selectionClassOf } from './lead-admission-control-gap.ts'
 import { isLivePrgProbe } from './lead-prg-probe.ts'
 import { reviewedContractOf } from '../policy-corroboration/verdict-facts-shared.ts'
@@ -281,7 +281,7 @@ interface BoundRowSummary {
   readonly reached: ProbeReachability
   readonly probeIsAnon: boolean
   /**
-   * The capsule seals a signed-in reader's change, a refusal of the same object elsewhere (`isCorroboratedAnonymousRead`),
+   * The capsule seals a signed-in reader's change, a refusal that shows the object is kept back (`objectExposureOf`),
    * or, where the claim IS this anonymous serve, an anonymous denial of its object.
    */
   readonly isProvenAnonCrossing: boolean
@@ -290,6 +290,8 @@ interface BoundRowSummary {
   readonly target: ExactTarget
   /** Every other sealed fact of the capsule on the probe's operation (the Judged pass truth table). */
   readonly sameOpExchangeIds: readonly string[]
+  /** The refusal that shows the probed object is kept back (`ObjectExposure`), or `null`. */
+  readonly refusalId: string | null
   /** The lattice class of the row's reject code under its own witness, or `control_gap` (`selectionClassOf`). */
   readonly cls: LeadRejectClass
   /** What this rejection refutes on its object: whose sibling attempts, and whether it vetoes alone. */
@@ -400,7 +402,8 @@ function boundSummaryOf(s: KernelInputSnapshotV1): BoundRowSummary | null {
   const { op, probe, sameOp } = probed
   const anon = anonFactsOf(s, probe, sameOp)
   const anonymousWriteEffect = anonymousWriteEffectOf(s, probe) !== null
-  const isCorroboratedRead = isCorroboratedAnonymousRead(s, probe)
+  const exposure = objectExposureOf(s, probe)
+  const refusalId = exposure.kind === 'withheld_elsewhere' ? exposure.refusalId : null
   const witness: RejectCodeWitness = {
     kind: 'sealed_capsule',
     anonDeniedOnSameObject: anon.some(
@@ -442,11 +445,12 @@ function boundSummaryOf(s: KernelInputSnapshotV1): BoundRowSummary | null {
     probeIsAnon: isAnonymousKisFact(s, probe),
     isProvenAnonCrossing:
       anonymousWriteEffect ||
-      isCorroboratedRead ||
+      refusalId !== null ||
       (witness.anonDeniedOnSameObject && !publicServeRefutes(s)),
     probeActorPersona: probe.actorPersona ?? null,
     target,
     sameOpExchangeIds: sameOp.map(f => f.exchangeId),
+    refusalId,
     cls,
     refutes,
     isAccessControl: isAccessControlCapsule(s),
@@ -467,7 +471,7 @@ function boundSummaryOf(s: KernelInputSnapshotV1): BoundRowSummary | null {
       ]
     }),
     anonScopedOut: scopedOut,
-    publicServeRefutes: publicServeRefutes(s) && !isCorroboratedRead,
+    publicServeRefutes: publicServeRefutes(s) && refusalId === null,
   }
 }
 
@@ -516,6 +520,15 @@ function isRefuted(refuted: ReadonlySet<string>, b: BoundRowSummary): boolean {
     reaching.some(object => refuted.has(refutationKey(claim, b, object))),
   )
 }
+
+/** The exchanges a lead rests on: its probe, the others on that operation, and the refusal that shows the object is kept back. */
+const witnessExchangesOf = (b: BoundRowSummary): readonly string[] => [
+  ...new Set([
+    b.probeExchangeId,
+    ...b.sameOpExchangeIds,
+    ...(b.refusalId === null ? [] : [b.refusalId]),
+  ]),
+]
 
 /** The probed object a row witnesses for its claim: operation, probing persona, concrete path and named object. */
 const witnessObjectKey = (b: BoundRowSummary): string =>
@@ -722,9 +735,7 @@ function selectFromSummaries(
       oracle: r.oracle,
       reasonCode: r.reasonCode,
       probeExchangeId: b.probeExchangeId,
-      witnesses: [
-        { kind: 'wire_probe_2xx', exchangeIds: [b.probeExchangeId, ...b.sameOpExchangeIds] },
-      ],
+      witnesses: [{ kind: 'wire_probe_2xx', exchangeIds: witnessExchangesOf(b) }],
       kisSnapshotId: r.id,
       alternateWitnesses: alternates,
       missingFact: r.missingFact,

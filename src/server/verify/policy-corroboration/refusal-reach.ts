@@ -23,7 +23,7 @@ export function wireCannotSettle(admitClass: LeadAdmitClass): boolean {
 export function vetoesEveryReview(reason: ThinWireRefusalReason): boolean {
   switch (reason) {
     case 'probe_unrecorded':
-    // Never minted for an anonymous read whose object another operation refused (`isCorroboratedAnonymousRead`).
+    // Never minted for an object a sealed refusal shows is kept back (`ObjectExposure`).
     case 'anonymous_public_object':
     case 'db_sensor_confirmed_noop':
       return true
