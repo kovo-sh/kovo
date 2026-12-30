@@ -20,6 +20,8 @@ export interface SpawnResult {
  * the executing node, so it is the canonical state layout with `~` as `$HOME` (never this host's resolved state dir).
  */
 export const ANTHROPIC_ENV_FILE = `${CANONICAL_LAYOUT.state.replace(/^~(?=\/)/, '$HOME')}/anthropic-env.sh`
+/** Loads that login into a session's shell on the node; a node without the file keeps its own `/login`. */
+export const ANTHROPIC_ENV_SH = `if [ -f "${ANTHROPIC_ENV_FILE}" ]; then . "${ANTHROPIC_ENV_FILE}"; fi`
 /** Shell words bound on the executing node (never re-quoted): its worktree and the materialized prompt. */
 const REMOTE_WORKTREE = '"$PWD"'
 const REMOTE_PROMPT = '"$KOVO_POST_JOB_PROMPT"'
@@ -64,7 +66,7 @@ function remoteSessionCommand(spec: RemoteSessionSource): string {
   const b64 = Buffer.from(spec.prompt, 'utf8').toString('base64')
   return [
     KOVO_TMPDIR_SHELL_PRELUDE,
-    `if [ -f "${ANTHROPIC_ENV_FILE}" ]; then . "${ANTHROPIC_ENV_FILE}"; fi`,
+    ANTHROPIC_ENV_SH,
     'KOVO_POST_JOB_PROMPT="$(mktemp "$KOVO_TMPDIR/kovo-post-job-XXXXXX")"',
     'KOVO_POST_JOB_OUT="$(mktemp "$KOVO_TMPDIR/kovo-post-job-out-XXXXXX")"',
     `trap 'rm -f "$KOVO_POST_JOB_PROMPT" "$KOVO_POST_JOB_OUT"' EXIT`,
