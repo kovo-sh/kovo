@@ -41,6 +41,7 @@ import {
   type EnvelopeReading,
   type EnvelopeScope,
 } from '../support/protocol-state-arms-view.ts'
+import { bindEvidence } from '../support/evidence-binding.ts'
 import { isMaskedWireValue, isVolatileTransportHeader } from '../support/request-credentials.ts'
 import {
   foldStatus,
@@ -958,6 +959,7 @@ const isFromKey = (k: Round, v: string, fingerprint: string): boolean =>
 
 const digestOf = (v: string): string => hash('sha256', v, 'hex')
 /** The auth schemes whose credentials may be a bare served value; any other word in front of one is an argument. */
+// @syntactic-regex: rfc RFC 9110 §11.1 auth-scheme — the registered names, and the two API-key spellings in use
 const AUTH_SCHEMES: ReadonlySet<string> = new Set(['bearer', 'basic', 'digest', 'token', 'apikey'])
 /** A header value; only the two RFC 9110 authorization fields have an auth scheme and one space in front of it. */
 function bareToken(lower: string, v: string): string {
@@ -1143,16 +1145,24 @@ function sameRead(k: Round, probe: Sealed, x: Sealed): boolean {
 
 function readGap(k: Round): Code | null {
   const { lineage, ownerPrivate, ownerMe, peerMe, ...i } = k.input
-  const single = (s: Sealed): boolean => {
+  const operationOf = (s: Sealed) => {
     const op = k.view.decodedOperation(s.ref)
-    return op.ok && op.value.isReadOperation && !isBatchOperation(op.value)
+    return op.ok ? op.value : null
+  }
+  const single = (s: Sealed): boolean => {
+    const op = operationOf(s)
+    return op !== null && op.isReadOperation && !isBatchOperation(op)
   }
   if (![k.me, k.read, ...k.publicReads].every(single)) return 'cae_read_not_single_operation'
   const mes = [ownerMe, peerMe, ...(lineage.kind === 'jar_registered' ? [lineage.actorMe] : [])]
   const brackets = [i.anonPrivate, i.peerPrivate, i.actorPrivate].flatMap(b => [b.before, b.after])
   const reads = [...[ownerPrivate, ...brackets].map(k.at), ...k.controls.map(c => c.privateRead)]
-  const bound =
-    mes.every(x => sameRead(k, k.me, k.at(x))) && reads.every(s => sameRead(k, k.read, s))
+  const repeats = (claim: Sealed, s: Sealed): boolean => {
+    const [asked, cited] = [operationOf(claim), operationOf(s)]
+    const operation = { dimension: 'operation', claim: asked, citation: cited } as const
+    return bindEvidence([operation]).bound && sameRead(k, claim, s)
+  }
+  const bound = mes.every(x => repeats(k.me, k.at(x))) && reads.every(s => repeats(k.read, s))
   return bound ? null : 'operation_unbound'
 }
 

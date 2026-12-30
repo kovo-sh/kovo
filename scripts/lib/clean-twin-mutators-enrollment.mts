@@ -186,7 +186,8 @@ const sendStaleValue = (v: VariantOf<'sendStaleValue'>): Mutate =>
     const decoy = decoyOf(r)
     const hops = [decoy.bootstrap, decoy.ceremony]
       .flatMap(xs => (Array.isArray(xs) ? xs : []))
-      .flatMap(x => r.armAt(x) ?? [])
+      .map(r.armAt)
+      .filter(isRec)
     const [login, read] = [hops.at(-1), r.armAt(decoy.privateRead)]
     if (v === 'actor_cookie') {
       const last = r.armAt(inputRec(r.input.actorPrivate).after)
