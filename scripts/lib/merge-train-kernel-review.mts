@@ -41,6 +41,7 @@ import {
   reviewOutcome,
 } from './merge-infra-verdict.mts'
 import { runKernelCheck } from './kernel-check-offload.mts'
+import { isTrainSpecialPath } from './kernel-lane.mts'
 import { wallClock } from './post-job-placement.mts'
 import { spawnPoolScheduler } from './post-job-remote-offload.mts'
 
@@ -240,7 +241,7 @@ export function trainKernelReview(opts: {
 
 /**
  * The one candidate-range R3-05 entry, run by the range CLI: diffs `<base>..HEAD`
- * in `worktree`, keeps the kernel-lane paths (`isSpecial` = kovo-dispatch-kernel-review `isTrainSpecialPath`),
+ * in `worktree`, keeps the kernel-lane paths (`isSpecial` = kernel-lane.mts `isTrainSpecialPath`),
  * and delegates to `trainKernelReview`. A missing checker or unreadable diff fails closed (`infra_fault`).
  */
 export function reviewCandidateRange(opts: {
@@ -308,15 +309,10 @@ export const TRAIN_KERNEL_REVIEW_EXITS = gateExits({
 })
 
 /** Range CLI: always the checker beside this module (BH16-01), never the candidate worktree's copy. */
-async function rangeCli(argv: readonly string[]): Promise<number> {
+function rangeCli(argv: readonly string[]): number {
   const worktree = resolve(requiredArg(argv, '--root'))
   const base = requiredArg(argv, '--base')
-  const lane = (await import(
-    new URL('./kovo-dispatch-kernel-review.mjs', import.meta.url).href
-  )) as {
-    isTrainSpecialPath: (path: string) => boolean
-  }
-  const verdict = reviewCandidateRange({ worktree, base, isSpecial: lane.isTrainSpecialPath })
+  const verdict = reviewCandidateRange({ worktree, base, isSpecial: isTrainSpecialPath })
   if (argv.includes('--json')) process.stdout.write(`${JSON.stringify(verdict)}\n`)
   else if (verdict.ok) process.stdout.write('kernel review: ok\n')
   else process.stderr.write(`kernel review: BLOCKED (${verdict.kind}) — ${verdict.note}\n`)
@@ -324,13 +320,10 @@ async function rangeCli(argv: readonly string[]): Promise<number> {
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === SELF) {
-  rangeCli(process.argv.slice(2)).then(
-    code => {
-      process.exitCode = code
-    },
-    (err: unknown) => {
-      process.stderr.write(`merge-train-kernel-review: ${(err as Error)?.message ?? err}\n`)
-      process.exitCode = 2
-    },
-  )
+  try {
+    process.exitCode = rangeCli(process.argv.slice(2))
+  } catch (err) {
+    process.stderr.write(`merge-train-kernel-review: ${(err as Error)?.message ?? err}\n`)
+    process.exitCode = 2
+  }
 }
