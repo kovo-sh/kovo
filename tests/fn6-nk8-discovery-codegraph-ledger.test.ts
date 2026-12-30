@@ -416,3 +416,19 @@ describe('every in-scope declared server is published', () => {
     )
   })
 })
+
+test('a file 18 directories deep is indexed; one past the walk ceiling is a named gap', t => {
+  const deep = (levels: number) =>
+    `${Array.from({ length: levels }, (_, i) => `d${i}`).join('/')}/handler.ts`
+  const root = repo(t, { [deep(18)]: 'export const a = 1\n', [deep(30)]: 'export const b = 1\n' })
+  const budgets = resolveDataAccessObligationScanBudgets({ env: {} })
+  const index = buildRepoSourceIndex(root, budgets, { exts: new Set(['.ts']) })
+  assert.deepEqual(
+    index.files.map(f => f.rel),
+    [deep(18)],
+  )
+  assert.deepEqual(
+    index.skipped.map(s => [s.rel.split('/').length, s.reason]),
+    [[budgets.maxDepth + 1, 'max_depth']],
+  )
+})
