@@ -70,7 +70,12 @@ import {
   PersonaDeathAttribution,
 } from './persona-death-attribution.ts'
 import { quarantineSuspect } from './persona-death-blame.ts'
-import { corroborateDeath, livenessOf, promoteLiveness } from './persona-death-corroboration.ts'
+import {
+  corroborateDeath,
+  livenessOf,
+  promoteLiveness,
+  type SuspectedDeath,
+} from './persona-death-corroboration.ts'
 import { personaSessionKeeperKey } from '../../broker-session-isolation.ts'
 import {
   NOT_RECOVERED,
@@ -86,6 +91,7 @@ import {
   PERSONA_LIVENESS_PROBE_CLASS,
   type SessionConcurrencyMode,
 } from './persona-custody-host.ts'
+import { assertNever } from '../../../shared/run-status.ts'
 import { jarSupersededVaultCookie } from './broker-jar-cookies.ts'
 import { livenessKey, sameLivenessRequest } from './persona-liveness-request.ts'
 import { PersonaWitnessStore } from './persona-ok-gets.ts'
@@ -325,7 +331,8 @@ export class PersonaAuthCustody {
    * interval) corroborated on every other witnessed GET, fall back to a still-live vault cookie the session jar had
    * superseded (`clearJar` drops the dead rotation), quarantine the blamed mutation, adopt an escrowed credential or
    * re-mint, else publish ONE degraded event for the current generation (a degraded persona that cannot re-mint is
-   * re-probed, cooled). A `403` liveness verdict is reported privilege drift, never death.
+   * re-probed, cooled). A template that has no say (`as_signed_out`) lets the other witnessed pages decide
+   * (`corroborateDeath`). A `403` liveness verdict is reported privilege drift, never death.
    */
   async recover(
     x: CustodyExchange,
@@ -350,13 +357,13 @@ export class PersonaAuthCustody {
     // A refused page is marked at once; only one that was `ok` until now becomes the template.
     if (isGet && ownVerdict === 'dead' && this.witnesses.markRefused(livenessKey(pk, x)))
       promoteLiveness(this.liveness, x, host)
-    const liveness = await this.gatedLiveness(x, host)
-    if (!liveness)
+    const template = await this.gatedLiveness(x, host)
+    if (!template)
       return ownVerdict === 'dead'
         ? this.pacedRemint(x, personaHeaders, reauth, host)
         : NOT_RECOVERED
     let verdict: LivenessProbeOutcome
-    if (isGet && sameLivenessRequest(liveness, x)) verdict = ownVerdict
+    if (isGet && sameLivenessRequest(template, x)) verdict = ownVerdict
     else {
       const last = this.lastAliveProbeAt.get(pk)
       if (
@@ -364,14 +371,28 @@ export class PersonaAuthCustody {
         host.now() - last < PERSONA_SESSION_KEEPER_LIMITS.minSoftRefreshIntervalMs
       )
         return NOT_RECOVERED
-      verdict = await this.gate.probe(x, liveness, null, host)
+      verdict = await this.gate.probe(x, template, null, host)
     }
-    if (verdict === 'alive') this.lastAliveProbeAt.set(pk, host.now())
-    if (verdict === 'drifted') this.reportPrivilegeDrift(x, liveness, host)
-    if (verdict !== 'dead') return NOT_RECOVERED
-    // A persona that cannot re-mint is about to die permanently: corroborate on every other witnessed GET first.
-    if (reauth?.kind !== 'remint' && !(await this.corroborateDeath(x, liveness, host)))
-      return NOT_RECOVERED
+    switch (verdict) {
+      case 'alive':
+        this.lastAliveProbeAt.set(pk, host.now())
+        return NOT_RECOVERED
+      case 'drifted':
+        this.reportPrivilegeDrift(x, template, host)
+        return NOT_RECOVERED
+      case 'inconclusive':
+        return NOT_RECOVERED
+      case 'dead':
+      case 'as_signed_out':
+        break
+      default:
+        return assertNever(verdict, 'LivenessProbeOutcome')
+    }
+    const decision = await this.decideDeath(x, { liveness: template, verdict }, reauth, host)
+    if (decision.kind === 'kept') return NOT_RECOVERED
+    // No page can tell: the exchange's own refusal decides, as for a persona without a liveness template.
+    if (decision.kind === 'no_say') return this.pacedRemint(x, personaHeaders, reauth, host)
+    const { liveness } = decision
     // Only the jar's rotation died so far: the vault's own cookie is judged on the wire before the persona is.
     if (personaHeaders && jarSupersededVaultCookie(x.wireCookies.sent, personaHeaders)) {
       clearJar(personaHeaders)
@@ -583,11 +604,17 @@ export class PersonaAuthCustody {
     return NOT_RECOVERED
   }
 
-  /** Whether every other witnessed GET confirms the dead liveness verdict (`persona-death-corroboration.ts`). */
-  private corroborateDeath(x: CustodyExchange, template: LivenessTemplate, host: CustodyHost) {
+  /** Whether the session is dead; a persona that cannot re-mint would die permanently, so every page is asked. */
+  private decideDeath(
+    x: CustodyExchange,
+    suspected: SuspectedDeath,
+    reauth: PersonaReauth | undefined,
+    host: CustodyHost,
+  ) {
     const { liveness, witnesses, lastAliveProbeAt, gate, attribution } = this
     const stores = { liveness, witnesses, lastAliveProbeAt, gate, attribution }
-    return corroborateDeath(stores, x, template, host)
+    const quorum = reauth?.kind === 'remint' ? 'one_page' : 'every_page'
+    return corroborateDeath(stores, x, suspected, quorum, host)
   }
 
   /** The persona's anonymously-gated liveness template (a public one yields to the newest gated witnessed GET). */
