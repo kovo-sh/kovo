@@ -10,7 +10,7 @@ const HASH_REDACTED = Buffer.from('REDACTED').toString('base64')
 /** Names of claims nobody can set, as recorded one at a time. */
 const RESERVED_CLAIMS = [
   'acr', 'amr', 'at_hash', 'aud', 'auth_time', 'azp', 'cnf', 'c_hash', 'exp', 'firebase', 'iat', 'iss', 'jti', 'nbf', 'nonce', 'sub',
-] // prettier-ignore
+]
 
 /** An address in small letters. Only plain ASCII ones, so nothing in it can steer the mail that goes to it. @param {string} text */
 export function emailAddress(text) {

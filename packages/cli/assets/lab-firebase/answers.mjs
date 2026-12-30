@@ -46,7 +46,7 @@ const NOT_RECORDED = new Set([
   'iOSBundleId', 'idToken', 'instanceId', 'linkDomain', 'linkProviderUserInfo', 'mfa', 'mfaInfo', 'newEmail', 'oldPassword',
   'pendingIdToken', 'pendingToken', 'phoneNumber', 'photoUrl', 'provider', 'recaptchaVersion', 'targetProjectId', 'tenantId',
   'upgradeToFederatedLogin', 'userIp',
-]) // prettier-ignore
+])
 
 /** @param {unknown} value @returns {value is Record<string, unknown>} */
 export const isObject = value => typeof value === 'object' && value !== null && !Array.isArray(value)
