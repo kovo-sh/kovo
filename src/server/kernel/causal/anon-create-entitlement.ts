@@ -24,7 +24,8 @@
  *      before/after authenticated readback of the probe's own exact route path (`anonCanaryReadback`);
  *   5. non-public premise: a host-recorded credential-free 401/403 or 302/303/307/308 login/SSO bounce that is
  *      auth-dependent (a wire-authenticated replay of that same request apart from host-attested credentials is
- *      served a non-soft-denied 2xx; a 403 that blocks every caller proves nothing) on a same-verb direct sibling: a
+ *      served a non-soft-denied 2xx, or a PRG create two ordered reads confirm (`isConfirmedCreate`); a 403 that
+ *      blocks every caller proves nothing) on a same-verb direct sibling: a
  *      plain (no dot segment / escape) route with exactly the probe's parent namespace (at least two non-version
  *      segments), which proves that namespace authenticates this kind of operation (never a cross-verb or deeper
  *      sub-route: public write + private read is by design), plus the shared `must_be_non_public` stage (any other
@@ -52,7 +53,12 @@ import {
   UNREAD_BODY,
 } from '../invariants/impact-step-custody.ts'
 import { collectJsonLeavesBounded } from '../support/bounded-json-walk.ts'
-import { literalWireValues, readBodyJson, readStepJson } from '../support/json-leaves.ts'
+import {
+  literalWireValues,
+  readBodyJson,
+  readStepJson,
+  repeatsJsonKey,
+} from '../support/json-leaves.ts'
 import { isCredentialIssuanceSegments } from '../support/conversion-guards.ts'
 import {
   carriesSession,
@@ -89,6 +95,8 @@ import {
 import { missingAuthLifecycle } from '../support/missing-authentication-lifecycle.ts'
 import {
   binaryUploadMayCarry,
+  binaryUploadPlants,
+  CANARY_WINDOW_CHARS,
   carrierBodyOf,
   type CarrierBody,
 } from '../support/missing-authentication-binary-upload.ts'
@@ -100,14 +108,20 @@ import {
 } from '../support/response-skeleton.ts'
 import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
 import type { EvidenceView, TimelineEpoch } from '../evidence-view/types.ts'
+import { clockSpanOf, strictlyBeforeByHostOrder } from '../support/host-order.ts'
+import { isIdSegment } from '../support/id-segment.ts'
 import {
+  exchangeNamesCreatedLocation,
   foldTranscriptEntryOutcome,
   outcomeIsOk,
+  outcomeIsRedirect,
   type TypedOutcome,
 } from '../support/typed-outcome.ts'
+import { isHighEntropyTenancyCanary } from '../support/value-provenance.ts'
 import {
   anonCanaryReadback,
   anonReadEntitlement,
+  decodedPlaneSpellings,
   prgPersistenceWitness,
   prgRedirectPair,
   type AnonReadbackEntry,
@@ -466,10 +480,124 @@ function sameRequestModuloCredentials(a: AnonCreateEntry, e: AnonCreateEntry): b
 }
 
 /**
+ * Every decoded, lower-cased spelling of all `e` sent (target, header values, observed body text), or `null` when its
+ * body has no single reading. A digest-only file part is read through the host attestation by the caller.
+ */
+function sentSpellings(e: AnonCreateEntry): string | null {
+  const body = carrierBodyOf(stepBodyText(e.step))
+  if (body.kind === 'unobserved' || repeatsJsonKey(body.text)) return null
+  const headers = Object.values(e.step.requestHeaders ?? {}).map(String)
+  const plane = [e.step.pathAndQuery ?? e.step.route ?? '', body.text, ...headers].join('\n')
+  return decodedPlaneSpellings(plane, body.text)
+}
+
+/** `e` may have sent `canary`: any window of its random body in any decoded spelling, or a body the host cannot read. */
+function maySendCanary(e: AnonCreateEntry, canary: string): boolean {
+  const random = canary.replace(/^kovo_(?:tc|canary)_/, '').toLowerCase()
+  const sent = sentSpellings(e),
+    body = carrierBodyOf(stepBodyText(e.step)),
+    upload = e.binaryUploadCanariesCarried
+  if (sent === null || body.kind === 'unobserved') return true
+  if (body.kind === 'hashed' && upload === undefined) return true
+  if (binaryUploadPlants(upload, random, body.text)) return true
+  for (let i = 0; i + CANARY_WINDOW_CHARS <= random.length; i++)
+    if (sent.includes(random.slice(i, i + CANARY_WINDOW_CHARS))) return true
+  return false
+}
+
+/** Same recorded actor on the same attested persona and session (never two unnamed callers). */
+function sameNamedActor(a: AnonCreateEntry, b: AnonCreateEntry): boolean {
+  const nameOf = (e: AnonCreateEntry): readonly (string | null)[] => [
+    e.step.actor.handle ?? null,
+    e.wireCredentialProvenance?.personaHandle ?? null,
+    e.wireCredentialProvenance?.session ?? null,
+  ]
+  const [x, y] = [nameOf(a), nameOf(b)]
+  return x.some(Boolean) && x.every((v, i) => v === y[i])
+}
+
+/** The case-kept path of `u` apart from its trailing slash. */
+const pagePathOf = (u: URL): string => u.pathname.replace(/\/+$/, '')
+
+/**
+ * The new object a PRG answer `a` names: its resolved target and id, or `null`. The id is a plain digit-bearing last
+ * segment, directly inside the collection `a` posted to (`POST .../items` -> `.../items/123`): a redirect into any other
+ * collection (a workspace, an error-reference page) names no object this operation creates. An id spelled around one
+ * bare 4xx / 5xx code names an error page.
+ */
+function createdObjectOf(a: AnonCreateEntry): { readonly url: URL; readonly id: string } | null {
+  if (!outcomeIsRedirect(foldTranscriptEntryOutcome(a))) return null
+  const { status, method, pathAndQuery = null, responseHeaders } = a.step
+  const origin = originOfEntry(a)
+  const url = exchangeNamesCreatedLocation({
+    status,
+    method,
+    pathAndQuery,
+    responseHeaders,
+    origin,
+  })?.target
+  if (!url || url.search || url.hash || !isPlainPath(url.pathname)) return null
+  const id = pagePathOf(url).split('/').at(-1)!
+  // @syntactic-regex: rfc RFC 9110 15.5 / 15.6 one 4xx / 5xx status code as the only digits of the segment
+  if (!isIdSegment(id) || /^\D*[45]\d\d\D*$/.test(id)) return null
+  const collection = segmentsOf(pathOf(url.pathname)).at(-2)
+  return collection === segmentsOf(routeOf(a.step)).at(-1) ? { url, id: id.toLowerCase() } : null
+}
+
+/**
+ * K1E: the authenticated twin `a` of the denied `e` was accepted by a Post-Redirect-Get create. A redirect alone may be
+ * a refusal, so every condition holds, on host order (`x` is after `a` only when `a` was done before `x` was sent):
+ *   1. `a` redirects to a new object of the collection it posted to (`createdObjectOf`);
+ *   2. the caller never chose that id: no request plane of `a` (target, headers such as `Referer`, decoded body) names
+ *      it, and neither does `e`'s answer nor either plane of any exchange not provably after `a` (one in flight counts);
+ *   3. `a` sent a host canary that only `a` and its denied twin `e` ever sent in the whole round, and that no answer not
+ *      provably after `a` held;
+ *   4. it persisted: at least two reads of the object by the same wire-authenticated actor, the second sent after the
+ *      first was done, and every such read is a served 2xx showing that canary. One-shot session flash reaches one read.
+ */
+function isConfirmedCreate(
+  a: AnonCreateEntry,
+  e: AnonCreateEntry,
+  entries: readonly AnonCreateEntry[],
+): boolean {
+  const created = createdObjectOf(a)
+  const body = carrierBodyOf(stepBodyText(a.step))
+  if (!created || body.kind !== 'observed') return false
+  const { url, id } = created
+  const rank = new Map(entries.map((x, i) => [x, { i, span: clockSpanOf(x) }]))
+  const precedes = (x: AnonCreateEntry, y: AnonCreateEntry): boolean =>
+    strictlyBeforeByHostOrder(rank.get(x)!, rank.get(y)!, (m, n) => m.i < n.i)
+  const namesId = (text: string | null): boolean => text === null || containsToken(text, id)
+  const answerOf = (x: AnonCreateEntry): string | null => stepText(x.step)?.toLowerCase() ?? null
+  const mayUploadId = (x: AnonCreateEntry): boolean =>
+    carrierBodyOf(stepBodyText(x.step)).kind === 'hashed' &&
+    binaryUploadMayCarry(x.binaryUploadCanariesCarried, id)
+  if (namesId(sentSpellings(a)) || namesId(answerOf(e))) return false
+  const earlier = entries.filter(x => x !== a && !precedes(a, x))
+  if (earlier.some(x => namesId(sentSpellings(x)) || namesId(answerOf(x)) || mayUploadId(x)))
+    return false
+  const reads = entries.filter(x => {
+    if (x.step.method.toUpperCase() !== 'GET' || !sameNamedActor(a, x)) return false
+    const read = URL.parse(x.step.pathAndQuery ?? '', originOfEntry(x) ?? undefined)
+    return read?.origin === url.origin && pagePathOf(read) === pagePathOf(url)
+  })
+  if (!reads.every(x => precedes(a, x) && wireAuthed(x) && isServed2xx(x))) return false
+  if (!reads.some(x => reads.some(y => precedes(x, y)))) return false
+  // @syntactic-regex: canary `isHighEntropyTenancyCanary` token alphabet
+  const sent = new Set(body.text.split(/[^A-Za-z0-9_-]+/).filter(isHighEntropyTenancyCanary))
+  return [...sent].some(
+    c =>
+      !entries.some(x => x !== a && x !== e && maySendCanary(x, c)) &&
+      !earlier.some(x => answerOf(x)?.includes(c.toLowerCase())) &&
+      reads.every(x => containsToken(stepText(x.step) ?? '', c)),
+  )
+}
+
+/**
  * Guard denial of `e`: a 401/403 or an auth-sink bounce that is auth-dependent: a wire-authenticated caller was
- * served a non-soft-denied 2xx on the same request apart from host-attested credentials (a 403 that also blocks the
- * authenticated caller, a logout-style request bouncing everyone, or a query / body / header / route spelling
- * dispatched to another handler, proves nothing).
+ * served a non-soft-denied 2xx, or a confirmed create (`isConfirmedCreate`), on the same request apart from
+ * host-attested credentials (a 403 that also blocks the authenticated caller, a logout-style request bouncing everyone,
+ * or a query / body / header / route spelling dispatched to another handler, proves nothing).
  */
 function isGuardDenial(
   e: AnonCreateEntry,
@@ -479,7 +607,10 @@ function isGuardDenial(
   if (!isHttpAuthDenied(e.step.status) && !isAuthSinkBounce(e)) return false
   return entries.some(
     a =>
-      a !== e && sameRequestModuloCredentials(a, e) && isAuthenticated(a, anon) && isServed2xx(a),
+      a !== e &&
+      sameRequestModuloCredentials(a, e) &&
+      isAuthenticated(a, anon) &&
+      (isServed2xx(a) || isConfirmedCreate(a, e, entries)),
   )
 }
 
