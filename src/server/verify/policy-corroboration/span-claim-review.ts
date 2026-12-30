@@ -21,9 +21,8 @@ ${SUBMIT_VERDICT_TOOL_NAME} rejected (span_claim_not_established): a separate ch
 and the recorded exchanges found nothing that establishes this claim, and nothing that refutes it (claim -> evidence):
   ${detail}
 Read that evidence again and decide anew. Drop the claim, or cite the lines or the recorded exchange that establish it. State
-only what they show, and choose the label the remaining evidence supports: when the violation rests on that claim and nothing
-establishes it, that is another label, not the same violation reworded. Then call ${SUBMIT_VERDICT_TOOL_NAME} again. This is the only
-correction: the whole check runs again on it, and any finding ends this review without a verdict.`
+only what they show, and choose the label the remaining evidence supports. Then call ${SUBMIT_VERDICT_TOOL_NAME} again. This is
+the only correction: the whole check runs again on it, and any finding ends this review without a verdict.`
 
 /** The one answer to a conviction with a claim the evidence contradicts: the exact finding, no hint of a label. */
 export const contradictedCorrectionOf = (detail: string): string => `\
@@ -31,9 +30,8 @@ ${SUBMIT_VERDICT_TOOL_NAME} rejected (span_claim_mismatch): a separate check of 
 and the recorded exchanges found evidence that contradicts them (claim -> evidence):
   ${detail}
 Read that evidence again and decide anew. State only what the cited lines and the recorded exchanges show, and choose the label
-the remaining evidence supports: when the violation rests on a contradicted claim, that is another label, not the same
-violation reworded. Then call ${SUBMIT_VERDICT_TOOL_NAME} again. This is the only correction: the whole check runs again on it, and
-any finding ends this review without a verdict.`
+the remaining evidence supports. Then call ${SUBMIT_VERDICT_TOOL_NAME} again. This is the only correction: the whole check runs
+again on it, and any finding ends this review without a verdict.`
 
 /** A decoded verdict with the check of each cited span (`checks`: one per citation, in order). */
 export const verdictCardOf = (
