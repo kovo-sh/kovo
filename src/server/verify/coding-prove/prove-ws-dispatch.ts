@@ -16,11 +16,7 @@ import {
   personaInfoOf,
   type ProveHostCore,
 } from './prove-host-core.ts'
-import {
-  recordNonceRelease,
-  settleNonceReleases,
-  type NonceRelease,
-} from './prove-handle-subst.ts'
+import { recordNonceRelease, settleNonceReleases, type NonceRelease } from './prove-handle-subst.ts'
 import { nextHostTick } from './prove-host-order.ts'
 import { NO_REALM_HANDLES, snapshotRealmInput } from './prove-realm-snapshot.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'

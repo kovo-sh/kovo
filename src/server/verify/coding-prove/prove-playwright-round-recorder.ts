@@ -204,12 +204,12 @@ async function beforeProbePageHop(
   await admitPageHop(state, () =>
     assertNoLivePrincipalWrite(core, state, { dial, method: hop.method, url: hop.url }),
   )
+  const query = losslessQueryOf(hop.url)
+  // The ledger never commits such a hop.
+  const uncommittable = query === null || hop.body.kind === 'bytes'
+  if (uncommittable) noteUncommittedHop(core, state, hop)
   // A safe read brokers no arm.
-  if (isReplaySafeReadMethod(hop.method)) {
-    if (losslessQueryOf(hop.url) === null || hop.body.kind === 'bytes')
-      noteUncommittedHop(core, state, hop)
-    return
-  }
+  if (isReplaySafeReadMethod(hop.method)) return
   const inherit: HopDialSource = { kind: 'inherit', dial }
   const persona = hop.persona ?? ANONYMOUS_PERSONA
   // The round's isolated `control` jar holds the anonymous principal's own anti-forgery pair before any anonymous arm
@@ -222,10 +222,8 @@ async function beforeProbePageHop(
     dial,
   }
   await acquireSurfaceCsrfPreWindow(core, state, surface)
-  const query = losslessQueryOf(hop.url)
-  if (query === null || hop.body.kind === 'bytes') noteUncommittedHop(core, state, hop)
-  // A hop the ledger never commits fails its phase closed; it is never a probe (no arms are brokered for it).
-  if (query === null || hop.body.kind === 'bytes') return
+  // An uncommitted hop fails its phase closed; it is never a probe (no arms are brokered for it).
+  if (uncommittable) return
   const signal = effectiveRoundSignal(state.signal)
   const body = hop.body.kind === 'text' ? hop.body.text : undefined
   const { usedHandles } = maskedRequestOf(state, hop, body)

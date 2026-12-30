@@ -97,7 +97,9 @@ export function judgedVulnClassOf(
 
 /** Why the cited write is not provably the only way the nonce left the host. */
 export type NonceEgressGap =
-  NonceBreach['reason'] | 'released_to_other_principal' | 'cross_site_route_carried_nonce'
+  | NonceBreach['reason']
+  | 'released_to_other_principal'
+  | 'cross_site_route_carried_nonce'
 
 /** `sealed`: every release of the nonce before it executed went to the cited write's own writer. */
 export type StoredNonceEgress =
@@ -194,7 +196,10 @@ export function nonceEgressHint(reason: NonceEgressGap): string {
           'aborted or failed, or a page sent socket frames after the nonce was typed into it)'
         )
       case 'uncommitted_hop_carried_nonce':
-        return 'a page sent the browserExecNonce in a request the host could not record (binary body, repeated query key, no answer, static file)'
+        return (
+          'a page sent a request that may have carried the browserExecNonce and that the host could not record (binary ' +
+          'body, repeated query key, no answer or a static file)'
+        )
       default:
         return assertNever(reason, 'NonceEgressGap')
     }

@@ -306,7 +306,7 @@ async function prepareHop(
   const factors = factorHandlesOf(secretPlane.custody)
   const { urlHandles, usedHandles } = hopMintHandlesOf(state.mints, factors, raw, core.onCounter)
   // A binary body's handle substitution refuses with its own reason (`binary_substitution_length_mismatch`).
-  const resolved = asMisuse(() => 
+  const resolved = asMisuse(() =>
     resolveProveWire(core.targetOrigin, state.mints, recipientOf(persona), raw),
   )
   const { resolvedHref, resolvedUrl, resolvedHeaders, resolvedBody } = resolved

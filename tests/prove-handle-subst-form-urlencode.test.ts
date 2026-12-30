@@ -55,13 +55,18 @@ test('form body: content-type parameters and case are ignored; unknown handles s
 
 test('resolveProveWire threads the hop content-type into body substitution', () => {
   const mints = new Map([[h, { handle: h, kind: 'chainValue' as const, plaintext: 'p q' }]])
-  const resolved = resolveProveWire('http://127.0.0.1', mints, { kind: 'anonymous' }, {
-    method: 'POST',
-    url: '/submit',
-    headers: asRawCallerHeaders({ 'content-type': FORM }),
-    wireBody: undefined,
-    body: `q=${h}`,
-  })
+  const resolved = resolveProveWire(
+    'http://127.0.0.1',
+    mints,
+    { kind: 'anonymous' },
+    {
+      method: 'POST',
+      url: '/submit',
+      headers: asRawCallerHeaders({ 'content-type': FORM }),
+      wireBody: undefined,
+      body: `q=${h}`,
+    },
+  )
   assert.equal(resolved.resolvedBody, 'q=p%20q')
   assert.equal(decodeForm(resolved.resolvedBody!).format, 'form')
 })

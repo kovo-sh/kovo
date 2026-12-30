@@ -105,7 +105,8 @@ function manualVisit(
   const startedAtMs = Date.now()
   recordBrowserAttestation(state, {
     ...factsOf(r, startedAtMs + 1),
-    committedUrls: [`${ORIGIN}${r.path}`], finalPageUrl: null,
+    committedUrls: [`${ORIGIN}${r.path}`],
+    finalPageUrl: null,
     entry: 'visit',
     stepsCarryNonce: false,
     persona,

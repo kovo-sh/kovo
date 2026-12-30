@@ -198,7 +198,8 @@ async function visit(
   const frameOrigin = frame === 'foreign_frame' ? 'http://127.0.0.2:9' : origin
   const attestedAtMs = frame === 'after_window' ? endedAtMs + 1_000 : endedAtMs
   recordBrowserAttestation(state, {
-    committedUrls: [`${origin}${path}`], finalPageUrl: null,
+    committedUrls: [`${origin}${path}`],
+    finalPageUrl: null,
     entry: 'visit',
     // Loopback "DOM": the armed nonce sits in live markup only inside an unescaped inline script.
     renderedMarkupCarriesNonce: callbackCount > 0,
@@ -614,7 +615,8 @@ describe('browser_exec binding_not_invoked CDP initiator split (measurement only
       // A reflected round: the probe navigation carries the minted nonce, the clean twin does not.
       const page = `https://app.fixture.test/page${roleTag === 'probe' ? `?q=${mint.nonce}` : ''}`
       custody.recordNavigation({
-        committedUrls: [page], finalPageUrl: null,
+        committedUrls: [page],
+        finalPageUrl: null,
         entry: 'visit',
         renderedMarkupCarriesNonce: false,
         renderedMarkupTruncated: false,

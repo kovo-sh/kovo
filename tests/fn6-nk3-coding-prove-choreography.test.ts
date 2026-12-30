@@ -127,7 +127,8 @@ describe('render sweep: every distinct viewer until one executes', () => {
   const refusedNav = (persona: string): BrowserAttestationRecord => ({
     ...facts(0),
     navigationId: `nav-${persona}`,
-    committedUrls: [`${ORIGIN}/feed`], finalPageUrl: `${ORIGIN}/feed`,
+    committedUrls: [`${ORIGIN}/feed`],
+    finalPageUrl: `${ORIGIN}/feed`,
     entry: 'visit',
     stepsCarryNonce: false,
     persona,

@@ -11,7 +11,6 @@ import { once } from 'node:events'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { after, before, describe, test } from 'node:test'
-import type { Page } from 'playwright-core'
 import type { IsolatedBrowserHost } from '../src/server/boundary/browser/scoped-browser-isolated-visit.ts'
 import { LiveExecAttestation } from '../src/server/boundary/browser/scoped-browser-live-attest.ts'
 import { openIsolatedLivePage } from '../src/server/boundary/browser/scoped-browser-live-page.ts'
@@ -235,6 +234,15 @@ describe('a stored round on the real host', () => {
     })
 })
 
+test('a declared callback reply never carries the nonce, although the script holds no handle for it', async () => {
+  const mint = `kovo.mint('oobCanary', {
+    reply: new Response(encoded, { headers: { 'content-type': 'text/plain' } }),
+  })`
+  const { outcome } = await storedRound('raw_posts', '', mint)
+  assert.equal(outcome.confirmed, false)
+  assert.match(outcome.hint ?? '', /may not carry a browserExecNonce/)
+})
+
 /** An open proof round with its nonce minted, the production page custody and the production round recorder. */
 function openRound(answers: readonly number[] = []) {
   const statuses = [...answers]
@@ -432,7 +440,9 @@ describe('text that is already plaintext', () => {
       ...{ scrub: (t: string) => t, latch: new LiveFailureLatch() },
       requestCustody: { kind: 'custodied', secrets: () => [] },
     } as unknown as Parameters<typeof liveWaitForRequest>[3]
-    const page = { waitForRequest: async () => request } as unknown as Page
+    const page = { waitForRequest: async () => request } as unknown as Parameters<
+      typeof liveWaitForRequest
+    >[0]
     const live = await liveWaitForRequest(page, () => true, undefined, guards)
     const view = { ...live, postDataJSON: () => null } as Awaited<
       ReturnType<KovoPage['waitForRequest']>

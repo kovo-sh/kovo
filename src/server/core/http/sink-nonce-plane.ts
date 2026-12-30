@@ -52,14 +52,25 @@ function percentStep(t: string, i: number): Step {
   }
 }
 
-const JS_SINGLE_ESCAPES: ReadonlyMap<string, string> = new Map([
-  ['b', '\b'],
-  ['f', '\f'],
-  ['n', '\n'],
-  ['r', '\r'],
-  ['t', '\t'],
-  ['v', '\v'],
-])
+/** A JS `SingleEscapeCharacter`'s value; any other non-escape character stands for itself. */
+function jsSingleEscape(c: string): string {
+  switch (c) {
+    case 'b':
+      return '\b'
+    case 'f':
+      return '\f'
+    case 'n':
+      return '\n'
+    case 'r':
+      return '\r'
+    case 't':
+      return '\t'
+    case 'v':
+      return '\v'
+    default:
+      return c
+  }
+}
 
 /**
  * A JS / JSON string-literal escape (ECMA-262 sloppy mode): `\xHH`, `\uHHHH`, `\u{H...}`, a legacy octal, a
@@ -88,7 +99,7 @@ function backslashStep(t: string, i: number): Step {
   }
   if (c === '\r') return ['', t[i + 2] === '\n' ? i + 3 : i + 2]
   if (c === '\n' || c === '\u2028' || c === '\u2029') return ['', i + 2]
-  return [JS_SINGLE_ESCAPES.get(c) ?? c, i + 2]
+  return [jsSingleEscape(c), i + 2]
 }
 
 /** An HTML numeric reference (`;` optional) or a named one of the WHATWG table. */
@@ -166,7 +177,8 @@ function cssUnescaped(t: string): string {
     const isEscapedChar = hexEnd === i + 1
     out += t.slice(copied, i)
     out += isEscapedChar ? next : scalarText(Number.parseInt(t.slice(i + 1, hexEnd), 16))
-    const spaced = !isEscapedChar && [' ', '\t', '\n'].includes(t[hexEnd] ?? '')
+    const after = t[hexEnd]
+    const spaced = after === ' ' || after === '\t' || after === '\n'
     i = isEscapedChar ? i + 2 : spaced ? hexEnd + 1 : hexEnd
     copied = i
   }

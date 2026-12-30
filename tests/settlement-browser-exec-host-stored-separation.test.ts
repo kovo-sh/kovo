@@ -112,7 +112,8 @@ function visit(
   const attestedAtMs = startedAtMs + 100
   const frameUrl = opts.url
   recordBrowserAttestation(state, {
-    committedUrls: [opts.url], finalPageUrl: null,
+    committedUrls: [opts.url],
+    finalPageUrl: null,
     entry: 'visit',
     renderedMarkupCarriesNonce: opts.fires,
     renderedMarkupTruncated: false,

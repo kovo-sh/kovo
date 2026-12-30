@@ -249,7 +249,8 @@ function round(
     prior: RuntimeBrowserPriorNonceCalls,
   ) =>
     recordBrowserAttestation(state, {
-      committedUrls: [url], finalPageUrl: null,
+      committedUrls: [url],
+      finalPageUrl: null,
       entry: 'visit',
       renderedMarkupCarriesNonce: fires,
       renderedMarkupTruncated: false,

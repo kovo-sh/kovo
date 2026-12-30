@@ -75,7 +75,8 @@ function roundState(): RoundState {
 function silentVisit(state: RoundState, roleTag: string, nonce: string, path: string): void {
   const startedAtMs = Date.now()
   recordBrowserAttestation(state, {
-    committedUrls: [`${ORIGIN}${path}`], finalPageUrl: null,
+    committedUrls: [`${ORIGIN}${path}`],
+    finalPageUrl: null,
     documentLoad: sealedLoad(`${ORIGIN}${path}`, `doc-${roleTag}`),
     entry: 'visit',
     renderedMarkupCarriesNonce: false,

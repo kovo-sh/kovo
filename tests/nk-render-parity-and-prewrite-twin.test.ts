@@ -126,7 +126,8 @@ function visit(
   const startedAtMs = Date.now()
   return recordBrowserAttestation(state, {
     ...factsOf(r, startedAtMs + 1),
-    committedUrls: [`${ORIGIN}${r.start}`], finalPageUrl: clientUrlOf(r),
+    committedUrls: [`${ORIGIN}${r.start}`],
+    finalPageUrl: clientUrlOf(r),
     entry: 'visit',
     stepsCarryNonce: false,
     persona: 'bob',

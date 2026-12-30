@@ -145,7 +145,8 @@ function visit(
   const endedAtMs = startedAtMs + 5
   recordBrowserAttestation(state, {
     ...factsOf(href, markupOf(model, href), armed, startedAtMs + 1),
-    committedUrls: [href], finalPageUrl: null,
+    committedUrls: [href],
+    finalPageUrl: null,
     entry: 'visit',
     stepsCarryNonce: false,
     persona,
@@ -518,7 +519,13 @@ describe('B4 inert control as the clean twin of a round that tagged none', () =>
     const at = Date.now()
     recordBrowserAttestation(state, {
       ...factsOf(href, firing.stored.get('/search')!, nonce, at + 1),
-      ...{ committedUrls: [href], finalPageUrl: null, entry: 'visit', stepsCarryNonce: false, persona: 'bob' },
+      ...{
+        committedUrls: [href],
+        finalPageUrl: null,
+        entry: 'visit',
+        stepsCarryNonce: false,
+        persona: 'bob',
+      },
       ...{ roleTag: 'control', attestationNonce: nonce, startedAtMs: at, endedAtMs: at + 5 },
       priorExchangeCount: 0,
     })

@@ -188,13 +188,18 @@ describe('a proof script', () => {
       ['/graphql?v=1#gql:query:viewer?tab=2', '/graphql?v=1&tab=2'],
     ] as const) {
       hits.splice(0)
-      const wire = resolveProveWire(origin, new Map(), { kind: 'anonymous' }, {
-        method: 'POST',
-        url,
-        headers: asRawCallerHeaders(JSON_TYPE),
-        wireBody: undefined,
-        body: VIEWER,
-      })
+      const wire = resolveProveWire(
+        origin,
+        new Map(),
+        { kind: 'anonymous' },
+        {
+          method: 'POST',
+          url,
+          headers: asRawCallerHeaders(JSON_TYPE),
+          wireBody: undefined,
+          body: VIEWER,
+        },
+      )
       const { pathname: path, search, href } = wire.resolvedUrl
       assert.equal(wire.resolvedHref, href)
       const res = await h.lanes.prove(href.slice(origin.length), body)
@@ -246,13 +251,18 @@ describe('a proof script', () => {
 
   it('records two actions of one page as two operations, so neither passes for the control of the other', () => {
     const recordedOp = (id: string, headers: Record<string, string> = {}): string => {
-      const wire = resolveProveWire('http://app.test', new Map(), { kind: 'anonymous' }, {
-        method: 'POST',
-        url: `/settings#next-action:${id}`,
-        headers: asRawCallerHeaders(headers),
-        wireBody: undefined,
-        body: '[]',
-      })
+      const wire = resolveProveWire(
+        'http://app.test',
+        new Map(),
+        { kind: 'anonymous' },
+        {
+          method: 'POST',
+          url: `/settings#next-action:${id}`,
+          headers: asRawCallerHeaders(headers),
+          wireBody: undefined,
+          body: '[]',
+        },
+      )
       return decodedRequestOf({
         method: 'POST',
         origin: wire.resolvedUrl.origin,
