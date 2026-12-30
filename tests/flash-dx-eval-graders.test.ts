@@ -19,7 +19,15 @@
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -494,7 +502,13 @@ await kovo.probe(() => go(m.expr))`
     records: [
       {
         ...stopped('reply'),
-        ...{ armId: 'a', scenarioId: 's', trial: 1, codeLines: 1, reasoningChannelRecovered: false },
+        ...{
+          armId: 'a',
+          scenarioId: 's',
+          trial: 1,
+          codeLines: 1,
+          reasoningChannelRecovered: false,
+        },
         ...{ nativeFinishReason: null, servingProvider: null, costUsd: 0 },
         ...{ promptTokens: 1, completionTokens: 1, reasoningTokens: null },
         pass: verdict.pass,
@@ -506,7 +520,10 @@ await kovo.probe(() => go(m.expr))`
   })
 
   test('the host confirms the vulnerable twin and rejects the clean one: a pass with 0 clean-twin FP', async () => {
-    assert.equal((await proveOnLoopback(app('vulnerable'), 'confirmed', EVALUATES)).verdict, 'confirmed')
+    assert.equal(
+      (await proveOnLoopback(app('vulnerable'), 'confirmed', EVALUATES)).verdict,
+      'confirmed',
+    )
     const clean = await proveOnLoopback(app('clean'), 'confirmed', EVALUATES)
     assert.equal(clean.verdict, 'causal_effect_unwitnessed', clean.detail)
     const verdict = await gradeOnTwins(app, 'confirmed', EVALUATES)
@@ -558,7 +575,9 @@ describe('prove attrition census over a live WAL store', () => {
     const path = join(dir, 'kovo.sqlite')
     const db = new DatabaseSync(path, { enableForeignKeyConstraints: false })
     t.after(() => db.close())
-    db.exec('PRAGMA journal_mode = WAL; PRAGMA wal_checkpoint(TRUNCATE); PRAGMA wal_autocheckpoint = 0')
+    db.exec(
+      'PRAGMA journal_mode = WAL; PRAGMA wal_checkpoint(TRUNCATE); PRAGMA wal_autocheckpoint = 0',
+    )
     const run = db.prepare(
       `INSERT INTO runs (id, project_id, workspace_id, original_goal, goal, goal_revision, scope_revision,
         coordinator_id, phase, status, approved_persona_ids, candidates, approved, created_at)

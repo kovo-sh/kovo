@@ -75,7 +75,8 @@ function decisionSummary(report: EvalReport): string {
   ].join(' | ')
 }
 
-export const pct = (n: number, d: number): string => (d === 0 ? '-' : `${Math.round((100 * n) / d)}%`)
+export const pct = (n: number, d: number): string =>
+  d === 0 ? '-' : `${Math.round((100 * n) / d)}%`
 export const usd = (n: number): string => `$${n.toFixed(4)}`
 const cell = (s: string): string => s.replace(/\|/g, '\\|').replace(/\s+/g, ' ')
 
