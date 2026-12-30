@@ -24,6 +24,7 @@ import {
   type ProviderRuntimePolicy,
 } from '../../provider-runtime-policy.ts'
 import { OPENROUTER_GENERATION_LOOKUP_TIMEOUT_MS } from '../../core/budgets/run-safety-budgets-llm.ts'
+import { liveHostRuntime } from '../../core/fx/host-runtime.ts'
 import { defaultRuntimeEnv } from '../../core/fx/runtime-env.ts'
 import { assertNever } from '../../run-status.ts'
 import {
@@ -32,6 +33,7 @@ import {
   maxCallCostUsd,
   providerId,
   resolveProviderTimeouts,
+  type LlmPermitGrant,
   type Protocol,
   type ProviderAttemptState,
   type ProviderConfig,
@@ -232,10 +234,16 @@ export async function openProfileStream(
 ): Promise<OpenProfileStream> {
   const budget = await reserveAttempt(settings, scenario, options, testSeams, call.transcript)
   const governor = options.governor ?? llmConcurrencyGovernorFor(settings.id ?? '', options.runtime)
+  const now = (options.runtime ?? liveHostRuntime).monotonicNow
   let releasePermit: () => void
+  let permit: LlmPermitGrant
   try {
     options.beforeCall?.()
+    const { limit: governorLimit, queued: governorQueued } = governor.snapshot()
+    const askedAtMs = now()
     releasePermit = await governor.acquire(options.signal)
+    const permitWaitMs = Math.max(0, Math.round(now() - askedAtMs))
+    permit = { permitWaitMs, governorLimit, governorQueued }
   } catch (error) {
     budget?.hold.release()
     throw error
@@ -247,11 +255,12 @@ export async function openProfileStream(
     budget?.hold.release()
   }
   try {
-    options.onPermitGranted?.()
+    options.onPermitGranted?.(permit)
     const attempt: ProviderAttemptState = {
       streamAccepted: false,
       outputStarted: false,
       telemetryRecorded: false,
+      permit,
       loopDelay,
       budget,
     }
