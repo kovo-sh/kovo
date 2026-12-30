@@ -8,6 +8,7 @@
  */
 import { REDACTED } from '../../../secret-redaction.ts'
 import { assertNever } from '../../../shared/run-status.ts'
+import { decodeRecordedBody } from '../../core/http/body-observation.ts'
 import { CREDENTIAL_HEADERS } from '../../core/http/credential-headers.ts'
 import { hasMediaType, headerCI } from '../../core/http/header-read.ts'
 import { htmlFormScopes, htmlWireValues } from '../../core/http/html-wire-codec.ts'
@@ -16,6 +17,7 @@ import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import { CANONICAL_UNIVERSE } from '../../core/ids/exchange-universe.ts'
 import { statusFramesNoContent } from '../../kernel/evidence-view/wire-completeness.ts'
 import { isTransportHeaderKey } from '../../kernel/fact-graph/predicates.ts'
+import { textMultipartOf } from '../../kernel/support/request-plane-diffs.ts'
 import { namesToken } from '../../kernel/support/response-leaves.ts'
 import {
   handleUniverseOf,
@@ -35,6 +37,7 @@ import { kisQueryPairsOf } from '../replay/kis-capsule-arms.ts'
 import { showsSealedCredential } from '../replay/kis-fingerprint.ts'
 import { pathWithoutDeclaredWords, type DeclaredRouteReader } from './declared-route-words.ts'
 import { argumentReadingsOf } from './exact-object-args.ts'
+import { readsAsIssued } from './issued-capability.ts'
 import { perFact } from './per-fact-memo.ts'
 import { responseLeavesOf } from './wire-answer.ts'
 import { decodedRequestOf, objectArgsOf, requestTextOf } from './wire-request.ts'
@@ -131,16 +134,50 @@ function headerValuesOf(value: string): string[] {
   return [value, ...words, ...words.map(w => w.slice(w.indexOf('=') + 1))]
 }
 
+/** The strings and numbers of a decoded JSON value, folded. `null`: past the registered walk budget. */
+function jsonScalarsOf(value: unknown): readonly string[] | null {
+  try {
+    return scalarLeaves(value).flatMap(([, v]) =>
+      typeof v === 'boolean' ? [] : [String(v).toLowerCase()],
+    )
+  } catch (err) {
+    if (err instanceof NonAuthzLeafDepthExceededError) return null
+    throw err
+  }
+}
+
+/**
+ * Every field of a declared `multipart/form-data` body, and what a field that holds a JSON document shows (none: another
+ * media type). `null`: a part is a file or no plain text, or the envelope is cut, unrecorded or has more than one reading.
+ */
+function formPartValuesOf(f: KisFact): readonly string[] | null {
+  if (!hasMediaType(f.requestHeaders, 'multipart/form-data')) return []
+  const { requestBody: body } = f
+  if (typeof body !== 'string' || body.includes('\uFFFD')) return null
+  if (decodeRecordedBody(body).kind !== 'text') return null
+  const form = textMultipartOf(headerCI(f.requestHeaders, 'content-type'), body)
+  if (form === null) return null
+  const values: string[] = []
+  for (const { value } of form.parts) {
+    const parsed = parseJsonSafe(value)
+    const scalars = parsed.ok ? jsonScalarsOf(parsed.value) : []
+    if (scalars === null) return null
+    values.push(value, ...scalars)
+  }
+  return values
+}
+
 /** What a request presents beside its path (`presentedValuesOf`). */
 const presentedBesidePathOf = perFact((f): readonly string[] | null => {
   const args = objectArgsOf(f, decodedRequestOf(f))
   const leaves = args === null ? null : argumentReadingsOf(args)
-  if (leaves === null) return null
+  const formParts = formPartValuesOf(f)
+  if (leaves === null || formParts === null) return null
   const headers = Object.entries(f.requestHeaders ?? {}).flatMap(([name, value]) =>
     isTransportHeaderKey(name) ? [] : headerValuesOf(String(value)),
   )
   const pairs = kisQueryPairsOf(f).map(([name, value]) => (value === '' ? name : value))
-  const values = [...pairs, ...headers, ...[...leaves.values()].flat()]
+  const values = [...pairs, ...headers, ...[...leaves.values()].flat(), ...formParts]
   return values.flatMap(wholeValuesOf)
 })
 
@@ -171,16 +208,7 @@ function shownValuesOf(f: KisFact): readonly string[] | null {
     f.responseBody === undefined && f.responseJson !== undefined
       ? { ok: true as const, value: f.responseJson }
       : parseJsonSafe(f.responseBody)
-  if (parsed.ok) {
-    try {
-      return scalarLeaves(parsed.value).flatMap(([, value]) =>
-        typeof value === 'boolean' ? [] : [String(value).toLowerCase()],
-      )
-    } catch (err) {
-      if (err instanceof NonAuthzLeafDepthExceededError) return null
-      throw err
-    }
-  }
+  if (parsed.ok) return jsonScalarsOf(parsed.value)
   if (f.responseBody?.trim() === '' || statusFramesNoContent(f.status)) return []
   const answer = responseLeavesOf(f)
   return answer.kind === 'markup' ? [...answer.leaves.values()] : null
@@ -285,7 +313,8 @@ const issuedValuesOf = perFact((f): IssuedValues => {
 /**
  * Whether `f` may have handed one of `reads` a value it sent, and how (`null`: it did not): a whole value the read
  * presents that `f` showed anywhere (a token inside a JSON message, a page or a link alike), never sent itself, and that
- * could redeem something (the kernel's `opaqueRun`: never a 1-3 digit id, a year or a short word; nor a bare origin). An
+ * could redeem something (the kernel's `opaqueRun`: never a 1-3 digit id, a year or a short word; nor a bare origin).
+ * Between two forks it must also read as issued (`readsAsIssued`): a date or a numbered name stands on every copy. An
  * answer or a read that cannot be read whole, or an answer that issued a credential (a sealed one no longer compares),
  * counts as handing one. A `Set-Cookie` does not: the host keeps each fork's sessions in that fork's own jar
  * (`forkSessionKey`). Nor does a word the read's declared route spells out (`pathWithoutDeclaredWords`): every client of
@@ -317,8 +346,10 @@ function handoverClauseOf(
   for (const read of reads) {
     const presented = presentedBy(read)
     if (presented === null) return 'unreadable_read'
+    const isForeign = ranOnForeignFork(f, [read])
     const isShown = (v: string): boolean =>
-      whole.has(v) || (mayRedeem(v) && texts.some(t => namesToken(t, v)))
+      (whole.has(v) || (mayRedeem(v) && texts.some(t => namesToken(t, v)))) &&
+      (!isForeign || readsAsIssued(v))
     if ([...presented].some(isShown)) return 'shown_value_presented'
   }
   return null
