@@ -243,6 +243,7 @@ function sweepHost(broker: RequestBroker, exchanges: RecordedProveExchange[]) {
     personas: ['alice', 'bob', 'carol'],
     credentialOf: p => `fp-${p}`,
     port: scopedRenderSweepPort(runtimeOver(broker), new AbortController().signal, emitCounter),
+    log: undefined,
     budget: { remainingMs: () => 5_000 },
     attestationNonce: 'cf04-sweep-nonce-0123456789',
     emitCounter,
@@ -274,7 +275,7 @@ describe('(a) an isolated render sweep renders on through Set-Cookie', () => {
     const { host, activations } = sweepHost(broker, exchanges)
     const candidates = await sweepAfterWrite(
       { ...host, exchanges },
-      await capturePrewriteTwins(host, 'alice'),
+      await capturePrewriteTwins(host, 'alice', 'POST /comments'),
     )
     assert.equal(candidates.find(c => c.kind === 'paired')?.probe.url, `${origin}/feed`)
     assert.ok(activations() > 0)
@@ -393,7 +394,7 @@ describe('(c) pre-write twins are keyed by (viewer, url)', () => {
   it('captures each distinct viewer its own twin of the same URL', async () => {
     const reads = ['alice', 'bob', 'carol'].map(p => exchange(p, 'GET', '/feed'))
     const { host } = sweepHost(new SealedRunBroker(), reads)
-    const twins = await capturePrewriteTwins(host, 'alice')
+    const twins = await capturePrewriteTwins(host, 'alice', 'POST /comments')
     for (const viewer of ['bob', 'carol'])
       assert.equal(twins?.of(viewer).get(`${origin}/feed`)?.persona, viewer)
     assert.equal(twins?.of('alice').size, 0, 'the writer is never its own twin viewer')
@@ -401,7 +402,7 @@ describe('(c) pre-write twins are keyed by (viewer, url)', () => {
 
   it('clean twin: a viewer that never read the page has no twin, whatever another viewer read', async () => {
     const { host } = sweepHost(new SealedRunBroker(), [exchange('carol', 'GET', '/feed')])
-    const twins = await capturePrewriteTwins(host, 'alice')
+    const twins = await capturePrewriteTwins(host, 'alice', 'POST /comments')
     assert.equal(twins?.of('carol').size, 1)
     assert.equal(twins?.of('bob').size, 0)
     const exchanges = [...host.exchanges]

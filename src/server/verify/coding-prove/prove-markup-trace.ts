@@ -59,6 +59,11 @@ export interface MarkupTrace {
    * secrets now; the fact log holds only placeholders for persona credentials, so it cannot recognise one a page prints.
    */
   landings(vaultSecrets: readonly NamedSecret[]): readonly SinkLanding[]
+  /**
+   * The landings of the last {@link landings} call, folding nothing: a reader that holds no vault secrets must never be
+   * the one to cut an excerpt, since a row keeps the redaction it was folded with.
+   */
+  readonly folded: readonly SinkLanding[]
 }
 
 // @syntactic-regex: canary `kovo_exp_` / `kovo_tc_` — host-minted seed grammar (prefix + lowercase hex draw)
@@ -192,6 +197,10 @@ class RunMarkupTrace implements MarkupTrace {
       this.foldPage(fact, vaultSecrets)
       this.foldWrite(fact)
     }
+    return this.found
+  }
+
+  get folded(): readonly SinkLanding[] {
     return this.found
   }
 

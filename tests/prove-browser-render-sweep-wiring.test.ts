@@ -345,6 +345,7 @@ function sweepOf(state: RoundState) {
     port: { visit: req => (visits.push(req.url), port.visit(req)) },
     personas: ['alice', 'bob'],
     credentialOf: p => `fp-${p}`,
+    log: undefined,
     budget: { remainingMs: () => 30_000 },
     openWriteSeal: openTestWriteSeal,
     emitCounter: () => undefined,

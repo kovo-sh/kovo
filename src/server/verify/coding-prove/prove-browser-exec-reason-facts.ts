@@ -5,7 +5,10 @@
  */
 import type { RuntimeBrowserSubresources } from '../../core/ports/kovo-scan-runtime.ts'
 import type { NonceReflection } from '../../core/coverage/nonce-reflection.ts'
-import { assertNever } from '../../run-status.ts'
+import { BINDING_NOT_INVOKED } from '../leads/reject-lattice.ts'
+import { redact, redactSignedUrlQueryParams } from '../../redact.ts'
+import type { SealedBrowserExecRound } from './prove-causal-browser-exec-producer.ts'
+import { exploreWirePathOf } from './prove-explore-path.ts'
 import { cspFact, nonceWireFactsOf, type NonceWireInput } from './prove-nonce-wire-facts.ts'
 import type { BrowserAttestationRecord } from './prove-round-state.ts'
 
@@ -80,4 +83,31 @@ export function kernelReasonFacts(
     return `bindingInstall=${probe.binding.reason} (${probe.binding.detail})`
   if (reason !== 'binding_not_invoked') return null
   return [nonceFacts({ probe, ...wireOf() }), subresourceFacts(probe)].filter(Boolean).join('; ')
+}
+
+/**
+ * A sealed round whose judged page never showed the nonce, held to every other page the write may show on: while one of
+ * them is unread (never reached, refused, clipped, or itself showing the nonce) the sink is `unattested`, never `absent`,
+ * and the reason names those pages.
+ */
+export function withUnreadPages(
+  sealed: SealedBrowserExecRound,
+  unreadOf: () => readonly string[],
+  scrub: (text: string) => string,
+): SealedBrowserExecRound {
+  if (sealed.kind !== 'armed' || sealed.nonceReflection !== 'absent') return sealed
+  const unread = unreadOf()
+  if (unread.length === 0) return sealed
+  const shown = unread.map(href => {
+    const { pathname, search } = new URL(href)
+    return exploreWirePathOf(`${pathname}${search}`, text =>
+      redactSignedUrlQueryParams(redact(scrub(text))),
+    )
+  })
+  const reasonFacts = (reason: string): string | null => {
+    const facts = sealed.reasonFacts(reason)
+    if (reason !== BINDING_NOT_INVOKED) return facts
+    return [...(facts === null ? [] : [facts]), `unreadPages=[${shown.join(', ')}]`].join('; ')
+  }
+  return { ...sealed, nonceReflection: 'unattested', reasonFacts }
 }

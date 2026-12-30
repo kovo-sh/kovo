@@ -1,8 +1,8 @@
 /**
  * Cross-principal `browser_exec` render-settlement sweep (`layer: verify`, C94 M1).
  *
- * After a host-observed planting write by `writer`, the host re-renders every wire-observed read template of the round
- * (`decodeProtocolRequest(...).isReadOperation` over the recorded exchanges) as each configured persona that is a
+ * After a host-observed planting write by `writer`, the host re-renders the run's pages (`runRenderTargetsOf`: where the
+ * write was traced to land, the round's reads, then the viewer's other HTML pages) as each configured persona that is a
  * DIFFERENT principal (`principal_b`: a host-attested credential sharing no fingerprint with the attested writer) until
  * one render with its own pre-write twin executes, so a stored variant input rendered on a page the script never
  * visited still reaches settlement as a writer / viewer-separated
@@ -21,7 +21,7 @@
  * runs under the remaining budget and the sweep halts once it is spent; there is no candidate count cap.
  *
  * Clean twins are captured BEFORE the write (`capturePrewriteTwins`) for every persona distinct from the writer, keyed
- * by `(viewer, url)`, and only on templates the ledger shows that viewer fetched 2xx before the write, so the twin renders the same page the probe will without any
+ * by `(viewer, url)`, and only on traced or round pages the run shows that viewer fetched 2xx before the write, so the twin renders the same page the probe will without any
  * route-name heuristic. Every `(twin, probe)` pair must land on the same WireTap document `finalUrl`, and the pair
  * carries the write's real host `completedAtMs` (never the probe's start).
  *
@@ -38,8 +38,9 @@ import type {
 } from '../../boundary/browser/wire-tap-request-guard.ts'
 import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
-import { slugSafeParentCollectionOf } from './choreography/path-parent.ts'
-import { decodedRequestOf, isHttp2xx } from './prove-request-targets.ts'
+import type { HostFactLog } from '../../host-fact-log.ts'
+import { runRenderTargetsOf, unreadSweptPagesOf } from './prove-run-render-targets.ts'
+import { isHttp2xx } from './prove-request-targets.ts'
 import { assertNever } from '../../run-status.ts'
 import { armedVisitFactsOf, type ArmedVisitFacts } from './prove-browser.ts'
 import {
@@ -47,7 +48,6 @@ import {
   findHandlePlantingWrites,
 } from './prove-browser-planting-write.ts'
 import type { BrowserAttestationRecord } from './prove-round-state.ts'
-import { createdLocationDocument } from './prove-redirect-create.ts'
 import {
   browserPrincipalOf,
   distinctPrincipals,
@@ -171,6 +171,8 @@ export type RenderSweepResult =
       readonly viewers: readonly string[]
       readonly halt: RenderSweepHalt
       readonly candidates: readonly RenderSweepCandidate[]
+      /** Pages the sweep did not read whole without the nonce (`unreadSweptPagesOf`): while any is left, nothing is `absent`. */
+      readonly unread: readonly string[]
     }
   | { readonly kind: 'no_distinct_principal' }
   | { readonly kind: 'write_not_observed' }
@@ -234,46 +236,6 @@ function wireViolation(event: RenderSweepWireEvent): RenderSweepInconclusive | n
 const sweepGuard = (event: RenderSweepWireEvent): RenderSweepWireVerdict =>
   wireViolation(event) === null ? 'proceed' : 'abort'
 
-const urlOf = (e: RecordedProveExchange): string => new URL(e.pathAndQuery, e.origin).href
-
-const isAccepted = (e: RecordedProveExchange): boolean => e.status >= 200 && e.status < 300
-
-/** Wire-observed GET read templates of the round, one per distinct render URL, in ledger order. */
-function readTemplates(exchanges: readonly RecordedProveExchange[]): RecordedProveExchange[] {
-  const seen = new Set<string>()
-  return exchanges.filter(e => {
-    if (e.method.toUpperCase() !== 'GET' || !decodedRequestOf(e).isReadOperation) return false
-    const url = urlOf(e)
-    if (seen.has(url)) return false
-    seen.add(url)
-    return true
-  })
-}
-
-/**
- * Render targets of a planting write beyond the round's read templates, read only from the write's own wire facts:
- * the document its custodied created `Location` names (`createdLocationDocument`) and its parent collection
- * (`slugSafeParentCollectionOf`), both on the write's origin. Every target still rides the guarded safe-method visit.
- */
-function createdTargetsOf(write: RecordedProveExchange): string[] {
-  const created = createdLocationDocument(write)
-  const paths = [
-    created === null
-      ? null
-      : `/${created.location.path.map(encodeURIComponent).join('/')}${queryOf(created.location.query)}`,
-    slugSafeParentCollectionOf(write.path),
-  ]
-  return paths.flatMap(p => (p === null ? [] : [new URL(p, write.origin).href]))
-}
-
-const queryOf = (q: Readonly<Record<string, string>>): string =>
-  Object.keys(q).length === 0 ? '' : `?${new URLSearchParams(q).toString()}`
-
-/** The sweep's render URLs: every read template, then the write's created document and parent collection (deduped). */
-const sweepTargetsOf = (host: RenderSweepHost, write: RecordedProveExchange): string[] => [
-  ...new Set([...readTemplates(host.exchanges).map(urlOf), ...createdTargetsOf(write)]),
-]
-
 /**
  * The configured personas that are a DIFFERENT principal than the writer (roster order): both host-attested with no
  * shared credential fingerprint, so a second label riding the writer's credential (or an unattested label) is never a
@@ -330,6 +292,8 @@ async function visitSafely(
 }
 
 export interface RenderSweepHost {
+  /** The run's fact log, whose pages widen the targets; `undefined` = unbound evidence: the round's own pages alone. */
+  readonly log: HostFactLog | undefined
   readonly exchanges: readonly RecordedProveExchange[]
   /** Configured persona handles the round may drive. */
   readonly personas: readonly string[]
@@ -350,26 +314,26 @@ const countDroppedTwin = (
 
 /**
  * Capture every distinct viewer's clean twins before the write (the sweep renders as each, and a live page may judge
- * any), only on read templates whose exact URL (so the same route template) the ledger shows that viewer fetched
- * 2xx before the write: the twin renders a page that viewer already renders, whatever its path parameters. A template
+ * any), only on traced or round pages whose exact URL the run shows that viewer fetched 2xx before the write
+ * (`RunRenderPlan.twinUrls`): the twin renders a page that viewer already renders, whatever its path parameters. A page
  * whose twin visit is unsafe, failed, or out of budget gets none, and is counted by that reason.
  */
 export async function capturePrewriteTwins(
   host: RenderSweepHost,
   writer: string,
+  /** Canonical operation of the write about to leave. */
+  operationKey: string,
 ): Promise<PrewriteTwinSet | null> {
   const viewers = distinctViewersOf(browserPrincipalOf(writer, host.credentialOf, null), host)
   if (viewers.length === 0) return null
-  // Called before the write reaches the wire: every ledger exchange precedes it.
-  const fetchedBeforeWriteBy = (persona: string, url: string) =>
-    host.exchanges.some(e => e.actorPersona === persona && isAccepted(e) && urlOf(e) === url)
+  // Called before the write reaches the wire: every exchange of the round and the run precedes it.
+  const write = { kind: 'sending', operationKey } as const
   const byViewer = new Map<string, Map<string, SweptRender>>()
-  const urls = readTemplates(host.exchanges).map(urlOf)
   capture: for (const viewer of viewers) {
     const twins = new Map<string, SweptRender>()
     byViewer.set(viewer, twins)
-    for (const url of urls) {
-      if (!fetchedBeforeWriteBy(viewer, url)) continue
+    const plan = runRenderTargetsOf({ log: host.log, round: host.exchanges, write, viewer })
+    for (const url of plan.twinUrls) {
       const settled = await visitSafely(host, viewer, url)
       switch (settled.kind) {
         case 'rendered':
@@ -440,7 +404,7 @@ const executedWithTwin = (c: RenderSweepCandidate): boolean =>
   c.kind === 'paired' && c.probe.attestation.callbackCount > 0
 
 /**
- * Re-render every wire-observed read template (plus the write's created document and parent collection) after the write
+ * Re-render every page the run names for the write (`runRenderTargetsOf`) after it
  * as each principal distinct from the writer's, in roster order, until one viewer's twin-paired render executes. Each
  * render pairs only with that viewer's own pre-write clean twin (same document `finalUrl` required). A template a
  * viewer's own manual navigation already loaded non-2xx (`failedManualNavigationUrls`) is not re-rendered as that viewer.
@@ -478,22 +442,29 @@ export async function sweepCrossPrincipalRenders(
     writeIndex >= prewrite.ledgerLength
       ? prewrite
       : null
-  const targets = sweepTargetsOf(host, planted.exchange)
+  const landed = { kind: 'landed', exchange: planted.exchange } as const
   const candidates: RenderSweepCandidate[] = []
   const swept: string[] = []
+  const guessed = new Set<string>()
+  const settle = (halt: RenderSweepHalt): RenderSweepResult => {
+    const unread = unreadSweptPagesOf(candidates, guessed)
+    return { kind: 'swept', viewers: swept, halt, candidates, unread }
+  }
   for (const viewer of viewers) {
     const twins = captured?.of(viewer) ?? new Map<string, SweptRender>()
-    const own = await sweepAsViewer(host, viewer, targets, {
+    const plan = runRenderTargetsOf({ log: host.log, round: host.exchanges, write: landed, viewer })
+    for (const url of plan.guessedUrls) guessed.add(url)
+    if (plan.fromRunLog > 0) host.emitCounter('coding_prove.browser_render_sweep.run_wide_targets')
+    const own = await sweepAsViewer(host, viewer, plan.urls, {
       write,
       twins,
       failed: failedManual.get(viewer) ?? new Set(),
     })
     swept.push(viewer)
     candidates.push(...own.candidates)
-    if (own.halt !== 'complete' || own.candidates.some(executedWithTwin))
-      return { kind: 'swept', viewers: swept, halt: own.halt, candidates }
+    if (own.halt !== 'complete' || own.candidates.some(executedWithTwin)) return settle(own.halt)
   }
-  return { kind: 'swept', viewers: swept, halt: 'complete', candidates }
+  return settle('complete')
 }
 
 /** One viewer's renders of every target, each settled against that viewer's own twins and failed navigations. */
