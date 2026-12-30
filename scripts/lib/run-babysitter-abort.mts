@@ -150,7 +150,7 @@ async function teardownLocal(
   return { groupSignals, localSwept: [...swept], denied: [...denied] }
 }
 
-/** `sshExec` of scripts/pool-scheduler.mjs. */
+/** `sshExec` of `pool-ssh-exec.mts`. */
 type RemoteExec = (
   host: string,
   script: string,
