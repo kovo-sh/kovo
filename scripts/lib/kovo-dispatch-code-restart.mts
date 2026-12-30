@@ -150,7 +150,9 @@ export function holdDispatchCode(): HeldCode {
       for (const s of SIGNALS) process.on(s, onSignal)
       try {
         if (freshness.check().stale && (await settledFingerprint(stop.signal)) !== loaded) {
-          log(`CODE_RESTART pid=${process.pid} passed=${handoff.passed}: going on with the new code`)
+          log(
+            `CODE_RESTART pid=${process.pid} passed=${handoff.passed}: going on with the new code`,
+          )
           for (const s of [process.stdout, process.stderr])
             if (s.writableNeedDrain) await once(s, 'drain')
           await nextTurn() // a signal caught while the tree was read reaches its listener first

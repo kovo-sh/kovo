@@ -9,13 +9,12 @@
  * landing of 2026-12-30 did.
  */
 import assert from 'node:assert/strict'
-import { execFileSync, spawn } from 'node:child_process'
+import { execFileSync } from 'node:child_process'
 import {
   copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
-  openSync,
   readFileSync,
   readdirSync,
   realpathSync,
@@ -30,6 +29,7 @@ import { fileURLToPath } from 'node:url'
 import { makeFixtureRepo } from './helpers/git-fixture-template.ts'
 import { hermeticHostEnv } from './helpers/hermetic-host-env.ts'
 import { IDLE_PROBE, probeFixture } from './helpers/pool-probe-fixture.ts'
+import { startForTest } from './helpers/spawn-async.ts'
 
 const REPO = resolve(import.meta.dirname, '..')
 const LOADED = `
@@ -62,7 +62,10 @@ function makeCheckout(): string {
   const text = readFileSync(probe, 'utf8')
   const fixed = "  if (source.kind === 'fixed')\n"
   assert.ok(text.includes(fixed))
-  writeFileSync(probe, text.replace(fixed, `  if (source.kind === 'fixed') await loadOrphanReaper()\n${fixed}`))
+  writeFileSync(
+    probe,
+    text.replace(fixed, `  if (source.kind === 'fixed') await loadOrphanReaper()\n${fixed}`),
+  )
   return at
 }
 /** Shared: the cases run one after the other, and each landing is one more change of the same two files. */
@@ -109,30 +112,22 @@ function host(t: TestContext) {
   const ledger = (): Row[] => {
     const file = join(state, 'dispatch-backpressure.jsonl')
     if (!existsSync(file)) return []
-    return readFileSync(file, 'utf8').trim().split('\n').map(l => JSON.parse(l) as Row)
+    return readFileSync(file, 'utf8')
+      .trim()
+      .split('\n')
+      .map(l => JSON.parse(l) as Row)
   }
-  const start = (args: string[], stdin?: string) => {
-    const input = stdin === undefined ? 'ignore' : openSync(stdin, 'r')
+  const start = (args: string[], stdin = '/dev/null') => {
     const argv = [join(CODE, 'scripts/kovo-dispatch.mjs'), ...args, '--queue-poll-ms', '50']
-    const child = spawn(process.execPath, argv, {
-      cwd: repo,
-      env,
-      detached: true,
-      stdio: [input, 'pipe', 'pipe'],
-    })
+    // The shell opens the dispatcher's standard input and becomes the dispatcher (`exec`: same pid).
+    const shell = ['-c', 'exec "$@" < "$0"', stdin, process.execPath, ...argv]
+    const { child } = startForTest(t, '/bin/sh', shell, { cwd: repo, env })
     const io = { out: '', err: '' }
-    child.stdout!.on('data', (c: Buffer) => (io.out += c))
-    child.stderr!.on('data', (c: Buffer) => (io.err += c))
+    child.stdout!.on('data', (c: string) => (io.out += c))
+    child.stderr!.on('data', (c: string) => (io.err += c))
     const ended = new Promise<{ code: number | null; signal: string | null }>(done =>
       child.on('close', (exit, signal) => done({ code: exit, signal })),
     )
-    t.after(() => {
-      try {
-        process.kill(-child.pid!, 'SIGKILL')
-      } catch (err) {
-        assert.equal((err as NodeJS.ErrnoException).code, 'ESRCH')
-      }
-    })
     const until = async (what: string, cond: () => boolean) => {
       while (!cond()) {
         t.signal.throwIfAborted()
@@ -182,7 +177,10 @@ describe('a dispatcher that waited', () => {
     const h = host(t)
     h.queue([50])
     // The brief comes from standard input: the new image reads it again.
-    const d = h.start(h.single().map(a => (a === h.brief ? '/dev/stdin' : a)), h.brief)
+    const d = h.start(
+      h.single().map(a => (a === h.brief ? '/dev/stdin' : a)),
+      h.brief,
+    )
     await d.until('the park', h.parked)
     moveCheckout()
     h.queue([])
@@ -204,7 +202,8 @@ describe('a dispatcher that waited', () => {
     const logs = [...d.io.out.matchAll(/LOG path=(.+)/g)].map(m => m[1]!)
     assert.equal(logs.length, 1, 'one dispatch log')
     const log = readFileSync(logs[0]!, 'utf8')
-    for (const mark of ['PRESSURE_PARK ', 'CODE_RESTART ', 'DONE exit=']) assert.ok(log.includes(mark))
+    for (const mark of ['PRESSURE_PARK ', 'CODE_RESTART ', 'DONE exit='])
+      assert.ok(log.includes(mark))
   })
 
   test('a signal while it restarts ends it with nothing started; one after it stops the job', async t => {
@@ -257,7 +256,11 @@ describe('a dispatcher that waited', () => {
     assert.equal(count(d.io.err, /QUEUE_WAIT /), 1)
     assert.doesNotMatch(d.io.err, /POOL-ERROR|does not provide an export/)
     const claims = join(h.state, 'dag-runs/.queue-claims')
-    assert.deepEqual(readdirSync(claims), [], 'the claim taken before the restart is released at exit')
+    assert.deepEqual(
+      readdirSync(claims),
+      [],
+      'the claim taken before the restart is released at exit',
+    )
   })
 
   test('--dag: a checkout that moves while a node is parked changes nothing for the live run', async t => {
