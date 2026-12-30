@@ -1,6 +1,6 @@
 /**
  * A lab that runs well keeps running while its app is worked on: an editor saves by renaming, a dev server writes logs, packages are
- * installed, a branch is checked out. Kovo stops it only when a file that Compose reads really changed, and says which. The checks of
+ * installed, a branch is checked out. While a file that Compose reads changes, Kovo looks again and says which one. The checks of
  * `lab-sees-only-the-app.test.mjs` hold meanwhile. The real boot, restore and liveness check run on a fake engine that keeps its
  * containers, and before and after each call to it something in the app's folder is saved, renamed and removed.
  * `lab-sees-only-the-app-docker.test.ts` does the same on a real engine.
@@ -30,7 +30,9 @@ const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' })
 const KOVO_ID = 'kovo0000ca11'
 const VOLUME = 'kovo-app-folder'
 const NEVER = '0001-01-01T00:00:00Z'
-const clock = { now: () => 0, sleep: async () => {} }
+/** Each wait takes a minute, so that a file that never stays the same uses up a start's time in a few looks. */
+let minutes = 0
+const clock = { now: () => minutes * 60_000, sleep: async () => void (minutes += 1) }
 const LAB = 'services:\n  web:\n    image: a\n    env_file: ../conf/app.env\n'
 const COMPLETED = 'service_completed_successfully'
 /** `web` may write to a folder and `db` to one below it; one seed runs once for the lab's data, the other at each boot. */
@@ -349,8 +351,8 @@ for (const [what, prepare] of Object.entries(STARTS))
       if (exchangeAt === 0) now()
       app.state.onRead = () => {
         reads += 1
-        // A save of a file that Compose reads is what makes Kovo look twice.
-        if (reads === 1) app.write('conf/app.env', 'A=1\n')
+        // A change of a file that Compose reads is what makes Kovo look twice.
+        if (reads === 1) app.write('conf/app.env', 'A=2\n')
         if (reads === exchangeAt) now()
       }
       Object.assign(app.state, { calls: [], runs: [] })
@@ -399,19 +401,19 @@ const EDITS = {
   ],
   'an env file that is written in place': [
     'conf/app.env',
-    (app, n) => app.write('conf/app.env', `A=${n}\n`),
+    (app, n) => app.write('conf/app.env', `A=${n + 1}\n`),
   ],
   'a checkout that makes the folder of an env file anew': [
     'conf/app.env',
-    app => {
+    (app, n) => {
       rmSync(join(app.repo, 'conf'), { recursive: true })
-      app.write('conf/app.env', 'A=1\n')
+      app.write('conf/app.env', `A=${n + 1}\n`)
     },
   ],
   'a folder that becomes a link to another one of the app': [
     'conf/app.env',
     (app, n) => {
-      app.write(`conf-${n}/app.env`, 'A=1\n')
+      app.write(`conf-${n}/app.env`, `A=${n + 1}\n`)
       rmSync(join(app.repo, 'conf'), { recursive: true })
       symlinkSync(`conf-${n}`, join(app.repo, 'conf'))
     },
@@ -419,7 +421,7 @@ const EDITS = {
   "the app's own env file": ['.env', (app, n) => app.write('.env', `B=${n}\n`)],
 }
 for (const [what, [file, edit]] of Object.entries(EDITS))
-  test(`Kovo looks once more, then names the file that changed: ${what}`, async t => {
+  test(`Kovo looks again until the file stays the same, and the lab runs on when it never does: ${what}`, async t => {
     const app = lab(t)
     app.write('.env', 'B=0\n')
     isReady(await app.boot())
@@ -434,10 +436,14 @@ for (const [what, [file, edit]] of Object.entries(EDITS))
       assert.deepEqual(starts(app.state.calls.slice(first, second)), [])
 
       app.state.onRead = () => edit(app, ++n)
+      Object.assign(app.state, { calls: [] })
+      const before = app.running()
       const result = await start()
-      assert.deepEqual([result.kind, result.fixBy, n], ['failed', 'kovo', 4], result.hint)
-      assert.ok(result.hint.includes(`${file} changed while Kovo read it`), result.hint)
-      assert.deepEqual(app.running(), [])
+      assert.deepEqual([result.kind, result.fixBy], ['failed', 'this_computer'], result.hint)
+      assert.ok(n > 4, 'more than two looks')
+      assert.ok(result.hint.startsWith(`${file} kept changing while Kovo read it`), result.hint)
+      assert.deepEqual([app.running(), starts(app.state.calls)], [before, []])
+      assert.ok(before.length > 0 && !app.state.calls.includes('docker stop'))
       app.state.onRead = () => {}
       isReady(await start())
     }

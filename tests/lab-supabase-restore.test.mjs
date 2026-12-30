@@ -1,7 +1,7 @@
 /**
  * `kovo lab restore` of a lab with a Supabase stack (`packages/cli/src/lab-restore.mjs`): like a boot, it proves that the
  * stack refuses forged credentials and lists it in the result. A stack that accepts one is stopped, and a lab file that asks
- * for another stack than the recorded one is refused. Fake engine and temp dirs only (no Docker, no network).
+ * for another stack than the recorded one is refused. A boot stops a stack that accepts one too. Fake engine and temp dirs only (no Docker, no network).
  */
 import assert from 'node:assert/strict'
 import { readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -59,6 +59,25 @@ test('any forged credential that gets a 2xx fails the restart, and the lab is st
   }
   const dead = await restore(a => ({ ...a, status: 0 }))
   assert.equal(dead.kind, 'failed', 'a stack that answers nothing proves nothing')
+})
+
+test('any forged credential that gets a 2xx fails the boot, and the lab is stopped', async t => {
+  const { boot, state } = await booted(t, MANIFEST)
+  const { credentialChecks } = await boot()
+  const gateway = credentialChecks.filter(c => c.service !== 'Supabase Postgres')
+  const controls = state.asked - gateway.length
+  for (const [i, check] of gateway.entries()) {
+    const failed = await boot((a, n) => (n === controls + i ? { ...a, status: 200 } : a))
+    assert.equal(failed.kind, 'failed', check.tried)
+    assert.ok(failed.hint.includes(check.tried), failed.hint)
+    assert.match(failed.hint, /Kovo stopped the lab; the data in its volumes stays\. Nothing/)
+    assert.deepEqual(state.verbs, ['up', 'down'])
+  }
+  // No clear answer: the lab goes on, and its logs say why.
+  const dead = await boot(a => ({ ...a, status: 0 }))
+  assert.equal(dead.kind, 'failed')
+  assert.match(dead.hint, /What runs of the lab goes on running \(web\)/)
+  assert.deepEqual(state.verbs, ['up'])
 })
 
 test("a public default of the Supabase CLI put into the lab's secrets is replaced before the restart", async t => {

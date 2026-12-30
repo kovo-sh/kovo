@@ -39,6 +39,7 @@
 import type { LiveDispatchOwners } from './merge-train-dispatch-owners.mts'
 import { liveDispatchOwns } from './merge-train-dispatch-owners.mts'
 import { assertTrainHostLocal } from './merge-train-host.mts'
+import { TICKET_BEING_LANDED } from './merge-train-landing-note.mts'
 import { ancestry, git, recordOrphanRepairFailure } from './merge-train-orphan-lock.mts'
 import type { QueueEntry } from './merge-train-orphan-sweep.mts'
 import { recordedLease } from './merge-train-orphan-ticket.mts'
@@ -135,8 +136,11 @@ interface HandOffIo {
 }
 
 const errText = (err: unknown) => (err instanceof Error ? err.message : String(err))
+/** The queue takes the same enqueue a moment later: its flock is held, or the ticket is being landed. */
 const isLockBusy = (err: unknown) =>
-  (err as { code?: unknown } | null)?.code === queueLib.QUEUE_LOCK_BUSY
+  [queueLib.QUEUE_LOCK_BUSY, TICKET_BEING_LANDED].some(
+    code => (err as { code?: unknown } | null)?.code === code,
+  )
 /** The `--target-branch` requeue retries a busy flock on the dispatcher's lock-wait budget (kovo-dispatch-dag-requeue). */
 const ownsLockBusyRetry = (as: HandOffCaller) =>
   as.kind === 'moved_head' && as.by === 'target-branch'

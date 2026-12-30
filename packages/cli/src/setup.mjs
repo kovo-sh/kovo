@@ -26,7 +26,7 @@ import {
   stoppedData,
 } from './setup-state.mjs'
 import { appPlaceRefusal, changeApp, stopLeftLabs } from './setup-app.mjs'
-import { settleBefore } from './nested-labs.mjs'
+import { settleBefore, writeDownFolders } from './nested-labs.mjs'
 import { askToStartLab, labStopped, labStoppedAnswer } from './setup-lab-stopped.mjs'
 import { labRecorded } from './setup-revival.mjs'
 import { pickNamedApp } from './named-app.mjs'
@@ -358,6 +358,8 @@ async function runSetup(ctx, flags, deps, home, surface, { show, over }, recordE
       }
     }
   }
+  // Before anything can start a lab.
+  writeDownFolders(ctx, home)
   const runtime = deps.runtime(ctx, interactive)
   if (state.restartPending && state.restart?.bootId === (await deps.bootId(ctx))) {
     state = { ...state, restart: withChat(ctx, surface, state.restart) }
@@ -591,7 +593,7 @@ async function runSetup(ctx, flags, deps, home, surface, { show, over }, recordE
         let task = await setupLabTask(local, home, state, repo, deps)
         if (task.kind === 'stopped' && (await mayStart(repo))) task = await setupLabTask(local, home, state, repo, deps)
         if (task.kind === 'stopped') {
-          outcome = labStopped(repo)
+          outcome = labStopped(local, home, repo)
           break
         }
         if (task.kind === 'ask') {
@@ -684,7 +686,7 @@ async function runSetup(ctx, flags, deps, home, surface, { show, over }, recordE
     if (stopped !== null) return stopped
   }
   if (rests !== null) {
-    const { message, next, live: stopped, fixes } = labStoppedAnswer(rests)
+    const { message, next, live: stopped, fixes } = labStoppedAnswer(local, home, rests)
     return emit('needs_human', message, { ...stoppedData(state, next), live: stopped }, [...fixes, ...skippedFixes(state)], workerWarnings)
   }
   // Only the dashboard origin: a `delivered` flag an older setup recorded no longer means anything.

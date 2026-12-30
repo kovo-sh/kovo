@@ -1,7 +1,7 @@
 // The repo a lab-scoped command (`kovo lab boot|down`) acts on, and the remediation that keeps acting on it.
 import { existsSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { appFolders, knownFolder } from './app-folder.mjs'
+import { appFolders, knownFolder, namedFolder } from './app-folder.mjs'
 import { userShellQuote } from './user-command.mjs'
 import { CliError } from './util.mjs'
 
@@ -30,7 +30,7 @@ export async function findLabRepo(ctx, home, flags, deps, state) {
   const selectedRepo = selected === null ? null : resolve(ctx.cwd, selected)
   const { platform } = ctx
   if (flags.repo !== undefined) {
-    const repo = known(flags.repo)
+    const repo = namedFolder(home, appFolders(state), resolve(ctx.cwd, flags.repo))
     const here = await findLabRepo(ctx, home, {}, deps, state)
     return { kind: 'flag', repo, selectedRepo, platform, otherHere: here?.repo !== repo }
   }

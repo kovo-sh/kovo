@@ -26,8 +26,10 @@ const reviewRows = (s: Fixture) =>
 function diedAfterPush(t: TestContext, prepare: (s: Fixture) => string) {
   const s = failedTicket(t, TOOL)
   const sha = prepare(s)
-  // hook < receive-pack < git push < the force-land process
-  const up = 'p=$$; for i in 1 2 3; do p=$(ps -o ppid= -p $p | tr -d " "); done'
+  // hook < receive-pack < git push < the force-land process. Where /bin/sh is dash (Ubuntu) one more shell stands between
+  // the first two of them and git push, so climb to the process that runs the verb instead of counting.
+  const verb = '*merge-train-queue.mjs" "force-land*'
+  const up = `p=$$; until case "$(ps -ww -o args= -p "$p")" in ${verb}) true;; *) [ "$p" -le 1 ];; esac; do p=$(ps -o ppid= -p "$p" | tr -d " "); done; [ "$p" -gt 1 ] || exit 1`
   const hook = join(s.origin, 'hooks', 'post-receive')
   writeFileSync(hook, `#!/bin/sh\n${up}\nkill -9 $p\n`, { mode: 0o755 })
   const dead = s.cli(BRANCH)

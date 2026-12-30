@@ -1,6 +1,7 @@
 // Finding a Docker engine on Linux: which one answers, with which client, and what it lacks. Only looks: nothing is installed,
 // started or stopped here (`linux.mjs` does that).
 import { join } from 'node:path'
+import { ENGINE_VERSION_ARGS, engineAnswer } from './docker-answer.mjs'
 import { BUILDX_VERSION, COMPOSE_VERSION, DOCKER_VERSION, managedDocker, programRuns } from './linux-clients.mjs'
 import { engineEnv } from './linux-engine.mjs'
 import { NEVER_RAN, usersDockerMissing } from './last-docker.mjs'
@@ -98,9 +99,8 @@ export async function probe(ctx, last) {
     const [cmd, ...base] = clientArgv(p, client)
     for (const endpoint of endpoints) {
       const env = engineEnv(ctx, endpoint)
-      const info = await run(ctx, cmd, [...base, 'info', '--format', '{{.ServerVersion}}'], env)
-      // Kovo's own docker program, when it is empty, succeeds and names no version: no engine answered.
-      if (info.code !== 0 || (client === p.docker && info.stdout.trim() === '')) continue
+      const info = await run(ctx, cmd, [...base, ...ENGINE_VERSION_ARGS], env)
+      if (engineAnswer(info).kind === 'silent') continue
       const folder = await answeringFolder(ctx, [cmd, ...base], env)
       if (folder !== null && isSideFolder(p, folder)) {
         ctx.log(`linux runtime: the engine at ${endpoint ?? 'CLI default endpoint'} serves ${folder}, not Kovo's data; not using it`)

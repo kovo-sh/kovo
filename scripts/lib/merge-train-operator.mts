@@ -5,6 +5,7 @@
  *   - drop (`drop --branch X --reason R`): settle every non-landed ticket of a superseded branch as `superseded` /
  *     DROPPED, so neither the consumer nor the orphan sweep (failed tickets only) touches it again; a batch that
  *     claimed it before the drop re-reads `liveClaimBranches` before publishing and never lands it.
+ * A ticket whose landing already runs (merge-train-landing-note.mts) takes neither a hold nor a drop: refused, exit 75.
  * Every hold's reason / target / age is surfaced: `HELD ...` on each claim pass that skips it and in `status`.
  *   - supersede (merge-train-orphan-sweep.mts, no CLI verb): a failed CONFLICT_DEFERRED ticket whose stream family
  *     (`streamFamilyOf`) already landed the same changed-file set on another branch settles through `applyDrop`.

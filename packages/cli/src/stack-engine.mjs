@@ -105,6 +105,15 @@ export class ManagedEngineError extends CliError {
   }
 }
 
+/** The Docker of the user's that Kovo runs in does not answer. */
+export class UsersDockerDownError extends CliError {
+  /** @param {Extract<import('./sandbox-left.mjs').SandboxLeft, { kind: 'reused_down' }>} down */
+  constructor({ cause, fix }) {
+    super(`${cause}.`, { hint: fix, remediation: [{ code: 'sandbox_not_ready', message: fix, command: 'kovo setup --json' }] })
+    this.name = 'UsersDockerDownError'
+  }
+}
+
 /**
  * Why a stack command could not get Kovo's managed engine running (`ensureRunning` returned non-ready). A restart without a reason is Windows'.
  * @param {EngineNotReady} result
@@ -161,9 +170,7 @@ async function engineRuntime(ctx, config) {
       }
       // A stopped Docker of the user's looks like none at all: `result` would then ask for what Kovo's own Docker needs.
       const down = await reusedDockerDown(ctx, config.home)
-      if (down === null) throw managedEngineError(result)
-      const remediation = [{ code: 'sandbox_not_ready', message: down.fix, command: 'kovo setup --json' }]
-      throw new CliError(`${down.cause}.`, { hint: down.fix, remediation })
+      throw down === null ? managedEngineError(result) : new UsersDockerDownError(down)
     })
     runtimes.set(ctx, pending)
   }

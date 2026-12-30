@@ -78,13 +78,60 @@ type PriceLookup =
   | { readonly kind: 'listed'; readonly rates: LlmCallRates }
   | { readonly kind: 'failed'; readonly why: string }
 
+/** One upstream of `GET /models/<model>/endpoints`; `tag` is its slug, `provider[/variant][/region][/tier]`. */
+interface ListedEndpoint {
+  readonly tag?: unknown
+  readonly provider_name?: unknown
+  readonly pricing?: Record<string, unknown>
+}
+
+const lowerCased = (value: unknown): string | null =>
+  typeof value === 'string' && value !== '' ? value.toLowerCase() : null
+
 /**
- * The dearest rates OpenRouter lists for `model` over all its upstream providers (`GET /models/<model>/endpoints`): it may
- * fail over to any of them inside one call.
+ * Whether a routing slug names `endpoint`. As OpenRouter documents it, a slug matches its own tag and every tag below it:
+ * `x` and `x/fp8` both match `x/fp8/us`. A bare slug may also be the display name (`Google` is tagged `google-vertex`).
+ */
+function slugMatches(slug: string, endpoint: ListedEndpoint): boolean {
+  const wanted = slug.toLowerCase()
+  const tag = lowerCased(endpoint.tag)
+  if (tag !== null && (tag === wanted || tag.startsWith(`${wanted}/`))) return true
+  return !wanted.includes('/') && lowerCased(endpoint.provider_name) === wanted
+}
+
+/**
+ * The endpoints `routing` lets serve a call: `only` first, then `ignore`. One without a tag cannot be ruled out by `only`.
+ * When nothing is left the listing was not understood, so all of them count: a price too high is safe, one too low is not.
+ */
+function routableEndpoints(
+  endpoints: readonly ListedEndpoint[],
+  routing: ProviderRouting | null | undefined,
+): readonly ListedEndpoint[] {
+  const { only = [], ignore = [] } = routing ?? {}
+  const left = endpoints.filter(endpoint => {
+    const named = (slug: string): boolean => slugMatches(slug, endpoint)
+    const allowed = only.length === 0 || lowerCased(endpoint.tag) === null || only.some(named)
+    return allowed && !ignore.some(named)
+  })
+  return left.length > 0 ? left : endpoints
+}
+
+/** Under which `LlmPriceList` keeps a profile's rates: the bare model, unless its routing narrows the upstreams. */
+function priceKey({ model, providerRouting }: PricedProfile): string {
+  const normalized = (slugs: readonly string[] = []): string[] =>
+    [...new Set(slugs.map(slug => slug.toLowerCase()))].sort()
+  const only = normalized(providerRouting?.only)
+  const ignore = normalized(providerRouting?.ignore)
+  if (only.length === 0 && ignore.length === 0) return model
+  return `${model} ${JSON.stringify({ only, ignore })}`
+}
+
+/**
+ * The dearest rates OpenRouter lists for the model (`GET /models/<model>/endpoints`) over the upstream providers the
+ * profile's routing allows: it may fail over to any of them inside one call.
  */
 async function lookUpDearestRates(
-  model: string,
-  apiKey: string,
+  { model, key: apiKey, providerRouting }: PricedProfile,
   fetchFn: WireFetch,
 ): Promise<PriceLookup> {
   try {
@@ -100,9 +147,10 @@ async function lookUpDearestRates(
       return { kind: 'failed', why: `HTTP ${response.status}` }
     }
     const { data } = (await response.json()) as {
-      data?: { endpoints?: ReadonlyArray<{ pricing?: Record<string, unknown> }> }
+      data?: { endpoints?: readonly ListedEndpoint[] }
     }
-    const prices = (data?.endpoints ?? []).map(endpoint => endpoint.pricing ?? {})
+    const routable = routableEndpoints(data?.endpoints ?? [], providerRouting)
+    const prices = routable.map(endpoint => endpoint.pricing ?? {})
     if (prices.length === 0) return { kind: 'failed', why: 'no provider listed' }
     const inputPerMtok = Math.max(
       ...prices.flatMap(p => [p.prompt, p.input_cache_read, p.input_cache_write].map(usdPerMtok)),
@@ -116,37 +164,38 @@ async function lookUpDearestRates(
   }
 }
 
-type PricedProfile = Pick<ProviderConfig, 'endpoint' | 'model' | 'key'>
+type PricedProfile = Pick<ProviderConfig, 'endpoint' | 'model' | 'key' | 'providerRouting'>
 
 /** Look the prices up now, once for all calls that ask meanwhile. A failure leaves a trace, and the next call asks again. */
 function askListedRates(
-  { model, key }: PricedProfile,
+  settings: PricedProfile,
   prices: LlmPriceList,
   fetchFn: WireFetch,
 ): Promise<LlmCallRates | null> {
-  const underWay = prices.asking.get(model)
+  const key = priceKey(settings)
+  const underWay = prices.asking.get(key)
   if (underWay !== undefined) return underWay
-  const asked = lookUpDearestRates(model, key, fetchFn).then(found => {
-    prices.asking.delete(model)
+  const asked = lookUpDearestRates(settings, fetchFn).then(found => {
+    prices.asking.delete(key)
     if (found.kind === 'failed') {
-      prices.lookupFailed(model, found.why)
+      prices.lookupFailed(settings.model, found.why)
       return null
     }
-    prices.known.set(model, found.rates)
+    prices.known.set(key, found.rates)
     return found.rates
   })
-  prices.asking.set(model, asked)
+  prices.asking.set(key, asked)
   return asked
 }
 
-/** The dearest listed rates of an OpenRouter profile; `null` on any other origin, and while they cannot be read. */
+/** The dearest listed rates an OpenRouter profile can be served at; `null` on any other origin, and while they cannot be read. */
 export async function dearestListedRates(
   settings: PricedProfile,
   prices: LlmPriceList,
   fetchFn: WireFetch,
 ): Promise<LlmCallRates | null> {
   if (new URL(settings.endpoint).origin !== OPENROUTER_ORIGIN) return null
-  return prices.known.get(settings.model) ?? askListedRates(settings, prices, fetchFn)
+  return prices.known.get(priceKey(settings)) ?? askListedRates(settings, prices, fetchFn)
 }
 
 /**
@@ -163,7 +212,7 @@ export async function listedRatesAfterRefusal(
 ): Promise<LlmCallRates | null> {
   if (new URL(settings.endpoint).origin !== OPENROUTER_ORIGIN) return null
   if (status !== 404 && status !== 503) return null
-  const known = prices.known.get(settings.model) ?? null
+  const known = prices.known.get(priceKey(settings)) ?? null
   // Another call may have looked since.
   return known !== null && known !== used ? known : askListedRates(settings, prices, fetchFn)
 }

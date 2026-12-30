@@ -70,7 +70,9 @@ export function createLandGroup(
     readonly say: (line: string) => void
     readonly set: SetRow
     readonly fault: FaultRow
-    readonly goneTickets: (tickets: readonly Member[]) => Map<string, string> | null
+    /** Notes the tickets as being landed, or says which may not publish (merge-batch-run-state.mts). */
+    readonly beginPublish: (tickets: readonly Member[]) => ReadonlyMap<string, string> | null
+    readonly endPublish: () => void
     readonly landedBase: () => string
     readonly blockRed: (group: readonly Member[], ctx: string) => void
     /** Reads the lock file on every call (--clear-red-lock-if). */
@@ -99,7 +101,8 @@ export function createLandGroup(
     say,
     set,
     fault,
-    goneTickets,
+    beginPublish,
+    endPublish,
     landedBase,
     blockRed,
     waiverNow,
@@ -236,8 +239,9 @@ export function createLandGroup(
     }
     // Flocked prepare (red lock / CAS / ff-feasibility / stamp) -> push -> local follow: origin never moves on a refusal.
     const tickets = res.group.filter(b => !b.carry)
-    // A ticket dropped / superseded while its batch gated never lands: re-read the claims under the queue lock.
-    const gone = goneTickets(tickets)
+    // A ticket dropped / superseded while its batch gated never lands: the claims are read again under the queue lock, and
+    // noted there as being landed, so no drop or new head is accepted between that read and the end of the push.
+    const gone = beginPublish(tickets)
     if (gone === null) return
     if (gone.size) {
       for (const b of tickets.filter(t => gone.has(t.name))) {
@@ -261,7 +265,7 @@ export function createLandGroup(
       passedAt: res.passedAt,
     }
     state.publishing = rec
-    const out = timing.time(rec, 'publish', () =>
+    const publish = () =>
       publisher.land(landing, stage =>
         timing.time(rec, 'ff', () =>
           moveBase(
@@ -275,8 +279,13 @@ export function createLandGroup(
             stage,
           ),
         ),
-      ),
-    )
+      )
+    let out: ReturnType<typeof publish>
+    try {
+      out = timing.time(rec, 'publish', publish)
+    } finally {
+      endPublish()
+    }
     if (out.kind === 'rejected') {
       const carry = { name: `origin/${opts.base}`, sha: out.originTip, carry: true } // origin's landings ride first
       if (externalRetries > 0) {

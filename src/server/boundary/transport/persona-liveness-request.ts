@@ -6,16 +6,21 @@
  */
 import type { LivenessTemplate } from './persona-custody-host.ts'
 
-const searchOf = (pathAndQuery: string): string => {
+/** The exact query of a request, `?` included (`''` = none). */
+export const searchOf = (pathAndQuery: string): string => {
   const at = pathAndQuery.indexOf('?')
   return at < 0 ? '' : pathAndQuery.slice(at)
 }
+
+/** Key of one persona's route: every exact query of it is this key plus its `searchOf`. */
+export const livenessRouteKey = (personaKey: string, template: string): string =>
+  `${personaKey}\0${template}`
 
 /** Key of every per-persona liveness store (verdicts, `2xx` GETs, demoted templates): template AND exact query. */
 export const livenessKey = (
   personaKey: string,
   x: Pick<LivenessTemplate, 'template' | 'pathAndQuery'>,
-): string => `${personaKey}\0${x.template}${searchOf(x.pathAndQuery)}`
+): string => livenessRouteKey(personaKey, x.template) + searchOf(x.pathAndQuery)
 
 /** `true` when `x` re-sends exactly the recorded liveness request `t` (same template AND byte-equal query). */
 export function sameLivenessRequest(

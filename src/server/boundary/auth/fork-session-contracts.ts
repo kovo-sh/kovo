@@ -8,6 +8,9 @@
  * It is learned only from a bounce the host healed by a login on the fork itself, and never signs in for a hop whose
  * rejection is the probe's own evidence ({@link expectsSessionEnd}). A failed login releases it: that hop rides the
  * clone's copy of the shared session, exactly as if nothing had been learned.
+ *
+ * The latches also hold whether the clones carry a persona's session at all ({@link ForkSessionCarryStatus}), once per
+ * `(run, S_0, persona)`. It is a status, never a gate: a `lost` one voids the answers as evidence and stops no hop.
  */
 import { defineContract, invariant, maskedFact } from '../../core/contracts/index.ts'
 import type { RuntimeForkDial } from '../../core/ports/kovo-scan-runtime-http.ts'
@@ -26,6 +29,51 @@ export interface ForkLoginKey {
   readonly personaHandle: string
 }
 
+/**
+ * Whether the clones of one `S_0` hold a persona's session. `signed_out_differential`: they do not, and a login on each
+ * fork may replace it. `unisolatable_static_persona`: the persona has no login to replay. `fork_login_failed`: it has one,
+ * and it failed. `undecided`: no answer so far proves either.
+ */
+export type ForkSessionCarryStatus =
+  | { readonly kind: 'carried' }
+  | {
+      readonly kind: 'lost'
+      readonly reason:
+        | 'signed_out_differential'
+        | 'unisolatable_static_persona'
+        | 'fork_login_failed'
+    }
+  | { readonly kind: 'undecided' }
+
+/** Whose carry status is held: a fork of an unattested `S_0` speaks for itself alone. */
+export interface ForkCarryKey extends ForkLoginKey {
+  readonly forkId: string
+}
+
+/** One settled change of a carry status (`prior`: `null` when nothing was recorded). */
+export interface ForkCarryChange {
+  readonly prior: ForkSessionCarryStatus | null
+  readonly status: ForkSessionCarryStatus
+}
+
+/** A `GET` a persona's shared session was answered on a fork. */
+export interface ForkVisitedPage {
+  readonly template: string
+  readonly pathAndQuery: string
+}
+
+interface HeldCarry {
+  status: ForkSessionCarryStatus | null
+  /** The pages already compared: each is asked once. */
+  readonly judged: Set<string>
+  /** Forks the shared session wrote on: what it is answered there may be its own doing, so nothing is judged there. */
+  readonly touched: Set<string>
+  /** The latest page that did not turn the shared session away. */
+  visited: ForkVisitedPage | null
+  /** The comparison under way (never rejects). */
+  asking: Promise<void> | null
+}
+
 /** What a caller declared about the session its hop rides. */
 export interface SessionIntent {
   readonly authMutation?: unknown
@@ -42,6 +90,76 @@ export const expectsSessionEnd = (req: SessionIntent): boolean =>
 /** The run-scoped `requiresForkLogin` latches of one broker. */
 export class ForkLoginLatches {
   readonly #byRun = new Map<string, Set<string>>()
+  readonly #carryByRun = new Map<string, Map<string, HeldCarry>>()
+
+  carryOf(key: ForkCarryKey): ForkSessionCarryStatus {
+    return this.#carryByRun.get(key.runId)?.get(carryId(key))?.status ?? { kind: 'undecided' }
+  }
+
+  /** Record `status`; `null` when it changes nothing. A proven `carried` is final, and doubt never replaces a verdict. */
+  settleCarry(key: ForkCarryKey, status: ForkSessionCarryStatus): ForkCarryChange | null {
+    const held = this.#held(key)
+    const prior = held.status
+    if (prior?.kind === 'carried' || (prior !== null && status.kind === 'undecided')) return null
+    if (prior?.kind === 'lost' && status.kind === 'lost' && prior.reason === status.reason)
+      return null
+    held.status = status
+    return { prior, status }
+  }
+
+  /**
+   * Compare `page` once and record what `ask` found (`null`: no answer, so it is asked again later). One comparison runs
+   * at a time: a concurrent hop waits for it, so none of its answers slips by before the status is known.
+   */
+  async checkOnce(
+    key: ForkCarryKey,
+    page: string,
+    ask: () => Promise<ForkSessionCarryStatus | null>,
+  ): Promise<ForkCarryChange | null> {
+    const held = this.#held(key)
+    while (held.asking !== null) await held.asking
+    if (held.status?.kind === 'carried' || held.judged.has(page)) return null
+    const { promise, resolve } = Promise.withResolvers<void>()
+    held.asking = promise
+    try {
+      const found = await ask()
+      if (found === null) return null
+      held.judged.add(page)
+      return this.settleCarry(key, found)
+    } finally {
+      held.asking = null
+      resolve()
+    }
+  }
+
+  /** The shared session wrote on the key's fork, or was declared to end there. */
+  noteTouched(key: ForkCarryKey): void {
+    this.#held(key).touched.add(key.forkId)
+  }
+
+  isTouched(key: ForkCarryKey): boolean {
+    return this.#held(key).touched.has(key.forkId)
+  }
+
+  noteVisited(key: ForkCarryKey, page: ForkVisitedPage): void {
+    this.#held(key).visited = page
+  }
+
+  visitedPage(key: ForkCarryKey): ForkVisitedPage | null {
+    return this.#held(key).visited
+  }
+
+  #held(key: ForkCarryKey): HeldCarry {
+    const run = this.#carryByRun.get(key.runId) ?? new Map<string, HeldCarry>()
+    this.#carryByRun.set(key.runId, run)
+    const id = carryId(key)
+    const held = run.get(id) ?? {
+      ...{ status: null, visited: null, asking: null },
+      ...{ judged: new Set<string>(), touched: new Set<string>() },
+    }
+    run.set(id, held)
+    return held
+  }
 
   /** Learn that the key's forks need a login of their own; `true` when that is new. */
   latch(key: ForkLoginKey): boolean {
@@ -68,6 +186,7 @@ export class ForkLoginLatches {
 
   disposeRun(runId: string): void {
     this.#byRun.delete(runId)
+    this.#carryByRun.delete(runId)
   }
 }
 
@@ -83,6 +202,9 @@ export const onSiblingClones = (a: CloneLineage, b: CloneLineage): boolean =>
 
 const latchId = (s0Epoch: string, personaHandle: string): string =>
   JSON.stringify([s0Epoch, personaHandle])
+
+const carryId = ({ s0Epoch, forkId, personaHandle }: ForkCarryKey): string =>
+  JSON.stringify([s0Epoch === null ? ['fork', forkId] : ['s0', s0Epoch], personaHandle])
 
 /** Check one settled fork login: `latched` when the latch asked for it, else a bounce with its `status` did. */
 export function noteForkLogin(login: {

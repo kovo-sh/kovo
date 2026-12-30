@@ -104,7 +104,9 @@ function moveSteps({ platform }, last, toOwn) {
   // With several of the user's on a Mac, setup takes the one their docker command uses.
   const that = platform === 'darwin' ? 'start that Docker and make it the one your `docker` command uses' : 'start that Docker'
   if (last.kind === 'own' || !toOwn) return `run \`kovo down\`, ${that}, ${setup}`
-  return `run \`kovo down\`, quit ${usersName(last.engine)}, ${setup}`
+  // Docker's socket unit starts it again for the first command that asks it.
+  const how = platform === 'linux' ? ' (with systemd: `sudo systemctl stop docker.socket docker.service`)' : ''
+  return `run \`kovo down\`, quit ${usersName(last.engine)}${how}, ${setup}`
 }
 
 /** Why Kovo does not know what is in a Docker. */

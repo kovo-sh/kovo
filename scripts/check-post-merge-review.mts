@@ -18,17 +18,18 @@
  *                                                                       ignoredConcurrentPending). Any open P0, review
  *                                                                       error, malformed line, or snapshot review past
  *                                                                       its own orphan backstop fails closed at once.
- *   ... --fail-on-open --commit <sha> [--json]                          the same check for a release cut from a
- *                                                                       `release/v*` branch: an open P0 filed against
+ *   ... --fail-on-open --commit <sha> [--json]                          the same check for a release of <sha>, on `main` or
+ *                                                                       on a `release/v*` branch: an open P0 filed against
  *                                                                       code git proves is not in <sha>'s history is
- *                                                                       excluded (EXCLUDED lines, `releaseScope` in
- *                                                                       JSON). Code it cherry-picked (`-x`) counts
- *                                                                       as in it. A closed P0 blocks too when <sha>
- *                                                                       holds its code but not its fix
- *                                                                       (fix_not_in_release). A commit on `main`
- *                                                                       excludes nothing: every open P0 blocks it
- *                                                                       (`onMain`). One git cannot place still blocks
- *                                                                       (unknown_ancestry), and so do review errors,
+ *                                                                       excluded (EXCLUDED lines, `releaseScope` in JSON).
+ *                                                                       Code it cherry-picked (`-x`) counts as in it. A
+ *                                                                       closed P0 blocks too when <sha> holds its code but
+ *                                                                       not its fix (fix_not_in_release). A P0 filed
+ *                                                                       against a revert also blocks when <sha> holds
+ *                                                                       neither the revert nor the reverted change: it may
+ *                                                                       hold the code the revert brought back
+ *                                                                       (restored_by_revert). One git cannot place still
+ *                                                                       blocks (unknown_ancestry), and so do review errors,
  *                                                                       pending reviews and unparsable lines.
  *                                                                       (scripts/lib/post-merge-review-release-scope.mts)
  *   node scripts/check-post-merge-review.mts --close <id> --by <sha>    close a finding with its fix-forward commit
@@ -61,7 +62,8 @@
  *                                                                       opus -> opus-cyber ladder; REPLAY lines name
  *                                                                       the `tier=` that produced the outcome.
  * Options: --state-dir <dir> (default: lib/kovo-state-dir.mts `gate`), --ledger <file>, --root <repo> (cwd).
- * A release cut runs `--fail-on-open`, so it fails closed until every post-merge P0 is closed.
+ * A release cut runs `--fail-on-open`: with `--commit` it fails closed on every P0 that commit may hold, without it on
+ * every open P0.
  * Exit: 0 ok, 1 open P0 / unresolved review error or pending review / malformed ledger / close or --commit rejected /
  * P0 left unowned / replay left errors / missing or unreadable ledger (--list-open, --fail-on-open), 2 usage error.
  * The dispatch / review / queue modules are imported lazily: the flip-gate backstop modes stay dependency-free.
@@ -231,8 +233,6 @@ interface GateScan extends LedgerScan {
   /** Present only with --commit. `blocking` also names the closed P0s whose fix the release lacks. */
   releaseScope?: {
     commit: string
-    /** The commit is on `main`, so no open P0 is excluded (null: git could not tell, and none is either). */
-    onMain: boolean | null
     blocking: Array<{ id: string } & Exclude<ReleaseScopeVerdict, { kind: 'excluded' }>>
     closedBlockingCount: number
     excludedCount: number
@@ -277,7 +277,6 @@ function gateScan(o: Opts, read = readRequiredLedger(o.ledger)): GateScan {
     open: scan.open.filter(f => !out.has(f.id)),
     releaseScope: {
       commit: o.commit,
-      onMain: judged.onMain,
       blocking,
       closedBlockingCount,
       excludedCount: excluded.length,
@@ -655,7 +654,6 @@ export async function main(
           (f.deferred ? ` deferred=${f.deferred.ticket}` : ''),
       )
     const scope = scan.releaseScope
-    if (scope?.onMain) out(`ON_MAIN ${scope.commit} is on main: every open P0 blocks it`)
     for (const b of scope?.blocking ?? []) out(`BLOCKING ${b.id} ${b.reason}: ${b.detail}`)
     for (const f of scope?.excluded ?? [])
       out(`EXCLUDED ${f.id} head=${f.head} not in release commit ${scope?.commit}`)

@@ -12,6 +12,7 @@ import type { TicketLanding } from './merge-batch-ticket-landing.mts'
 import { MERGE_STATUS } from './merge-status.mts'
 import { coalesceWindowMs } from './merge-train-coalesce.mts'
 import { enqueueRefusalOf, settleEnqueueRefusal } from './merge-train-enqueue-refusal.mts'
+import { TICKET_BEING_LANDED } from './merge-train-landing-note.mts'
 import { followFreshMergeWait } from './merge-train-fresh-wait.mts'
 import { branchLaneFacts, gitOut, mainHead } from './merge-train-git-facts.mts'
 import {
@@ -95,7 +96,8 @@ type EnqueueTipOpts = Omit<RemergeTicketOpts, 'drum' | 'resliceOf' | 'priority' 
   readonly resliceOf?: string | null
 }
 
-/** One `enqueueBranch`: `{ kind: 'busy' }` while the queue flock is held (retry), else the upserted `ticket`. */
+/** One `enqueueBranch`: `{ kind: 'busy' }` while the queue flock is held or the branch's older head is being landed
+ *  (retry), else the upserted `ticket`. */
 function tryEnqueueBranch(
   ticket: EnqueueTicket,
   o: { readonly file: string },
@@ -106,7 +108,8 @@ function tryEnqueueBranch(
     return { kind: 'ticket', ticket: enqueueBranch(ticket, o) }
   } catch (err) {
     const e = err as (Error & { code?: unknown }) | null | undefined
-    if (e?.code === QUEUE_LOCK_BUSY) return { kind: 'busy', message: e.message }
+    if (e?.code === QUEUE_LOCK_BUSY || e?.code === TICKET_BEING_LANDED)
+      return { kind: 'busy', message: e.message }
     throw err
   }
 }

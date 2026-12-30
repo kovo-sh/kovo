@@ -1,6 +1,7 @@
 // What Kovo says about the Docker it uses on Linux when that is one the user already had. The engine itself says whose it is, by
 // the folder of its data: the docker command alone does not, because either one can reach either engine.
 import { join } from 'node:path'
+import { ENGINE_VERSION_ARGS, engineAnswer } from './docker-answer.mjs'
 import { linuxPaths, realPath } from './linux-host.mjs'
 
 /** @typedef {(args: string[]) => Promise<{ code: number, stdout: string }>} Docker a docker command on the engine Kovo uses */
@@ -27,8 +28,8 @@ export async function engineInUse(docker, homedir) {
  */
 export async function reusedDockerNote(docker, homedir) {
   if ((await engineInUse(docker, homedir)).kind !== 'other') return null
-  const info = await docker(['info', '--format', '{{.ServerVersion}}'])
-  const major = info.code === 0 ? Number.parseInt(info.stdout.trim(), 10) : Number.NaN
+  const engine = engineAnswer(await docker([...ENGINE_VERSION_ARGS]))
+  const major = engine.kind === 'answers' ? Number.parseInt(engine.version, 10) : Number.NaN
   const old = major < ISOLATED_SINCE ? ` Docker Engine ${ISOLATED_SINCE} or newer isolates image builds better.` : ''
   return `Kovo uses the Docker you already have. Its containers have names that start with kovo.${old}`
 }
