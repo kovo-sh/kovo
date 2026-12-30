@@ -119,6 +119,7 @@ export async function executePlan(
   const env = ensureKovoTmpEnv(deps.env ?? process.env) // run-batch, hooks, remote-exec stay off /tmp tmpfs
   const stderr = deps.stderr ?? process.stderr
   const say = (l: string) => stderr.write(`${l}\n`)
+  for (const j of plan.jobs) if (j.branch) deps.mergeTrain?.jobStarted(j.branch) // a repair's plan: already started
   const parts = splitCodexRemotePlan(plan, splitLocalCliPlan) // one pool mode + node set per run-batch (remote CLI jobs alone)
   if (parts.length > 1 || parts[0] !== plan) return executePlanParts(plan, parts, opts, deps)
   const probe =

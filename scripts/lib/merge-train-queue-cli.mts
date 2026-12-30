@@ -17,7 +17,9 @@ import {
   sameHeadRefusal,
 } from './merge-train-head-refusal.mts'
 import { routeTrainCli } from './merge-train-host.mts'
+import { liveJobLines } from './merge-train-dispatch-owners.mts'
 import * as op from './merge-train-operator.mts'
+import { jobStartFor } from './merge-train-operator-drop.mts'
 import * as lane from './merge-train-priority.mts'
 import {
   dropBranch,
@@ -172,7 +174,7 @@ export async function cli(argv: readonly string[]): Promise<number> {
   }
   if (op.OPERATOR_COMMANDS.has(cmd)) {
     const usage = (line: string) => process.stderr.write(`${line}\n`)
-    return op.operatorCli(cmd, o, { setHold, dropBranch, log, usage })
+    return op.operatorCli(cmd, o, { setHold, dropBranch, liveJobs: liveJobLines, log, usage })
   }
   if (cmd === 'force-land') {
     const { forceLandCli } = await import('./merge-train-force-land.mts') // lands through merge-batch (imports us)
@@ -255,6 +257,7 @@ export async function cli(argv: readonly string[]): Promise<number> {
       mainSha: main,
       landing: DEFAULT_LANDING,
       repairBinding: repairBindingFor(process.env, branch), // set only inside an orphan repair's process tree
+      jobStartedAt: jobStartFor(process.env, branch), // null: somebody enqueues by hand
     }
     const r = enqueueBranch(ticket)
     // A docs-only ticket skips the priority line: it lands through the operator fast lane (merge-batch-docs-lane.mts).
