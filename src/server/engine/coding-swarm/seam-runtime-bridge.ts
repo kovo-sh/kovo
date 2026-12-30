@@ -75,6 +75,7 @@ import {
   untestedIn,
   writeSurfaceCheckpoint,
 } from './seam-surface-checkpoint.ts'
+import { spelledRoutesOf } from '../../verify/policy-corroboration/declared-route-words.ts'
 import { recordProveVerdict } from './seam-surface-adapter.ts'
 import {
   assertNever,
@@ -525,6 +526,13 @@ export function buildCodingSwarmRuntimeFromSeam(
                 planeDir: () => planeDir,
                 bump: st.bump,
               }),
+          {
+            kind: 'bound',
+            held: () => [
+              ...(seam.routes ?? []),
+              ...spelledRoutesOf(surfaceLedger.snapshot().operations),
+            ],
+          },
         ),
       ),
     ),

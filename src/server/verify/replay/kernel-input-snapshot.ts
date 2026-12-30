@@ -50,6 +50,11 @@ import type { HostUniverseStamp } from '../../kernel/support/tenancy-third-party
 import { isKisBindingLedger, isRec } from './kis-capsule-arms.ts'
 import { factsAndClaimListsDecode, resolveExchangeClaims } from './kis-exchange-claims-codec.ts'
 import {
+  decodeKisDeclaredProbeRoute,
+  encodeKisDeclaredProbeRoute,
+  type KisDeclaredProbeRoute,
+} from './kis-declared-route-codec.ts'
+import {
   decodeKisTenantHierarchy,
   encodeKisTenantHierarchy,
   type KisTenantHierarchy,
@@ -233,6 +238,8 @@ export interface KisClaims extends Pick<
   readonly readbackField?: string
   /** DJ-GFT S3: the sealed tenant hierarchy (`kis-tenant-hierarchy-codec.ts`); absent = unattested / legacy. */
   readonly tenantHierarchy?: KisTenantHierarchy
+  /** The sealed declared route of the probe (`kis-declared-route-codec.ts`); absent = unattested / legacy. */
+  readonly declaredProbeRoute?: KisDeclaredProbeRoute
 }
 /** One own-FK write of a captured witness: its fact id and host-minted own canary. */
 interface KisOwnFkWriteClaim {
@@ -551,6 +558,7 @@ export function captureTenancyCanarySnapshot(
       ...(w ? { secondaryFkAttachWitness: ownFkWitnessClaimOf(w) } : {}),
       ...windowPremises(input),
       ...encodeKisTenantHierarchy(input.tenantHierarchy),
+      ...encodeKisDeclaredProbeRoute(input.declaredProbeRoute),
     },
   })
 }
@@ -643,7 +651,8 @@ const envelopeDecodes = (s: {
 }): boolean =>
   factsAndClaimListsDecode(s.facts, { ...s.claims }) &&
   s.canaries.every(c => decodeKisPlantedRow(c).ok && decodeKisMintCustody(c).ok) &&
-  decodeKisTenantHierarchy(s.claims).kind !== 'malformed'
+  decodeKisTenantHierarchy(s.claims).kind !== 'malformed' &&
+  decodeKisDeclaredProbeRoute(s.claims).kind !== 'malformed'
 
 function validatedCapsule(raw: unknown): KernelInputSnapshotV1 | null {
   const v = isRec(raw) && raw.oracle === KIS_CAUSAL_ORACLE ? upcastKisCausalCapsule(raw) : raw

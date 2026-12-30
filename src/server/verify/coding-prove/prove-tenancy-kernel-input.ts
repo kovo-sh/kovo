@@ -30,7 +30,12 @@ import {
   type ProveCanaryMint,
   type OwnerBaselineBinding,
 } from './support/prove-exchange-custody-leaves.ts'
-import type { HostTenancySettlementInput } from '../../kernel/support/tenancy-types.ts'
+import type {
+  DeclaredProbeRoute,
+  HostTenancySettlementInput,
+} from '../../kernel/support/tenancy-types.ts'
+import { declaredProbeRouteOf } from '../policy-corroboration/declared-route-words.ts'
+import { kisFactOf } from '../replay/kernel-input-snapshot.ts'
 
 /** The settlement's bound round facts (every member required: an absent fact is an explicit `undefined` / `null`). */
 export interface TenancyKernelRoundFacts {
@@ -142,10 +147,11 @@ export function sealAnonymousRead(
   const priorRunIds = new Set(priorRunGrants.map(e => e.exchangeId))
   return {
     ...sealed,
-    // The host's fresh-tenant premise, sealed tenant hierarchy and custody pair override any input key (never script-
-    // or wire-borne).
+    // The host's fresh-tenant premise, sealed tenant hierarchy, declared probe route and custody pair override any input
+    // key (never script- or wire-borne).
     freshTenantAttestation: HOST_TENANTS_UNATTESTED,
     tenantHierarchy: tenantHierarchyOf(core),
+    declaredProbeRoute: sealedProbeRouteOf(core, probeExchange),
     runGrantCustody,
     victimCanary,
     ...(mutationCanary ? { mutationCanary } : {}),
@@ -161,6 +167,17 @@ export function sealAnonymousRead(
     transcript: [...byId.values()].filter(e => !priorRunIds.has(e.exchangeId)),
     priorRunGrants: priorRunGrants.map(held),
   }
+}
+
+/** The probe's declared route off the routes the run holds now (`unattested` when the host has none). */
+function sealedProbeRouteOf(core: ProveHostCore, probe: TenancyCanaryExchange): DeclaredProbeRoute {
+  const { declaredRoutes } = core
+  const sealed: DeclaredProbeRoute =
+    declaredRoutes.kind === 'bound'
+      ? declaredProbeRouteOf(kisFactOf(probe), declaredRoutes.held())
+      : { kind: 'unattested' }
+  core.onCounter?.(`coding_prove.tenancy.declared_probe_route.${sealed.kind}`)
+  return sealed
 }
 
 type AnonymousReadVerdict = ReturnType<JudgePort['kernel']['evaluateAnonymousPrivateRead']>

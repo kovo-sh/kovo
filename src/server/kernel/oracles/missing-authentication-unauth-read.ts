@@ -122,6 +122,7 @@ import {
   probeTokens,
   segDecoded,
   unissuedCapabilityGap,
+  type UnissuedCapabilityGap,
 } from './missing-authentication-unauth-tokens.ts'
 import {
   assessOwnerWriteAnchor,
@@ -144,7 +145,7 @@ const idSegmentAt = (path: string, id: string): number | undefined => {
 type UnauthRejectCode =
   | 'victim_anchor_unverified'
   | 'unauth_probe_not_credential_free'
-  | 'unauth_capability_provenance_unproven'
+  | UnissuedCapabilityGap
 
 const UNAUTHENTICATED = Object.freeze({ kind: 'unauthenticated' as const })
 const pairKey = (k: string, v: unknown): string => `${k.trim().toLowerCase()}\n${String(v).trim()}`
@@ -413,7 +414,7 @@ const rejectUnauth = (code: UnauthRejectCode): UnauthClaim => ({ kind: 'reject',
  * Anchor: `write`, judged by {@link assessOwnerWriteAnchor}. Probe (`unauth_probe_not_credential_free` otherwise):
  * wire-attested credential-free ({@link isCredentialFreeAnon}), no URL userinfo or unobservable body, every request header
  * pair wire-attested ({@link unauthHeaderProvenance}), and no principal header value the wire never attested (or bearer /
- * cookie part) in the decoded request. Provenance (`unauth_capability_provenance_unproven` otherwise):
+ * cookie part) in the decoded request. Provenance (the {@link UnissuedCapabilityGap} otherwise):
  * {@link unissuedCapabilityGap} for every path / query / body token (ORACLE-SHAPE-C: id in any position).
  */
 export function assessUnauthClaim(
@@ -452,10 +453,11 @@ export function assessUnauthClaim(
   )
   const binding = { anchor, anchorFact, probe, probeFact, input, round, principals }
   const boundId = fileBodyAnchorId(binding) ?? htmlHrefAnchorId(binding)
-  if (
-    unissuedCapabilityGap(probeFact, body, principals, id ?? boundId, normStr(anchor.actorTenant))
+  const gap = unissuedCapabilityGap(
+    ...([probeFact, body, principals, id ?? boundId, normStr(anchor.actorTenant)] as const),
+    input.declaredProbeRoute ?? { kind: 'unattested' },
   )
-    return rejectUnauth('unauth_capability_provenance_unproven')
+  if (gap !== null) return rejectUnauth(gap)
   const secrets = principals
     .filter(ex => !isAnonExchange(ex) || !!normStr(ex.credentialFingerprint))
     .flatMap(ex => principalHeaderValues(ex, prov.pairs).flatMap(credParts))

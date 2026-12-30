@@ -243,6 +243,8 @@ const KERNEL = {
   // provenance (an issued capability, or no peer-403 capability-URL witness). Both are re-scriptable controls.
   unauth_probe_not_credential_free: 'flash_suppliable',
   unauth_capability_provenance_unproven: 'flash_suppliable',
+  // A path segment after the object id that no owner request sent and no declared route spells out.
+  unauth_path_segment_undeclared: 'flash_suppliable',
   seed_principal_mismatch: 'flash_suppliable',
   anon_target_mismatch: 'flash_suppliable',
   victim_setup_exchange_id_mismatch: 'flash_suppliable',

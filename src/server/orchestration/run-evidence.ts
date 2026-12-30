@@ -52,6 +52,7 @@ import {
 import type { RunAuthority } from '../verify/policy-corroboration/state-pollution.ts'
 import {
   declaredRouteReaderOf,
+  spelledRoutesOf,
   type DeclaredRouteReader,
   type HeldRoute,
 } from '../verify/policy-corroboration/declared-route-words.ts'
@@ -193,13 +194,7 @@ export function heldRoutesOf(session: {
 }): readonly HeldRoute[] {
   const checkpoint = readSurfaceCheckpoint(session.graph.frontierStore)
   const operations = checkpoint.kind === 'loaded' ? checkpoint.surface.operations : []
-  const spelled = operations
-    .filter(o => o.sources.includes('source_attested') && o.spelledInSource)
-    .map(({ identity: { origin, operation } }) => ({
-      ...{ origin, method: operation.method, pathTemplate: operation.template },
-      provenance: 'source_attested' as const,
-    }))
-  return [...session.routes, ...spelled]
+  return [...session.routes, ...spelledRoutesOf(operations)]
 }
 
 /**
