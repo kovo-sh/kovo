@@ -248,7 +248,10 @@ function newCase(t: TestContext) {
   const exec = (cmd: string, args: readonly string[], env: NodeJS.ProcessEnv) =>
     spawnAsync(t, cmd, args, { cwd: process.cwd(), env, signal: t.signal })
 
+  let prepared: { changes: string; tip: string } | undefined
+
   async function git(...args: string[]): Promise<string> {
+    prepared = undefined
     const r = await exec('git', ['-C', repo, ...GIT_ID, ...args], process.env)
     assert.equal(r.status, 0, r.stderr)
     return r.stdout.trim()
@@ -263,13 +266,18 @@ function newCase(t: TestContext) {
     from = base,
   ) {
     const h = { ...HOST, ...host }
-    await git('checkout', '-q', '--detach', from)
-    for (const [file, text] of Object.entries(added)) put(join(repo, file), text)
-    for (const file of files) put(join(repo, file), 'changed\n')
-    for (const file of removed) rmSync(join(repo, file))
-    await git('add', '-A')
-    await git('commit', '-qm', 'tip')
-    const tip = await git('rev-parse', 'HEAD')
+    // Host and suite outcomes can vary over the same Git diff. Make that commit once per case.
+    const changes = JSON.stringify([from, files, removed, added])
+    if (prepared?.changes !== changes) {
+      await git('checkout', '-q', '--detach', from)
+      for (const [file, text] of Object.entries(added)) put(join(repo, file), text)
+      for (const file of files) put(join(repo, file), 'changed\n')
+      for (const file of removed) rmSync(join(repo, file))
+      await git('add', '-A')
+      await git('commit', '-qm', 'tip')
+      prepared = { changes, tip: await git('rev-parse', 'HEAD') }
+    }
+    const { tip } = prepared
     writeFileSync(calls, '')
     // The caller's shell options and call shape in merge-stream.sh.
     const script = `set -euo pipefail
