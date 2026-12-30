@@ -7,6 +7,9 @@
  *     remote or VM-backed one) is `remote`: a standing fact, every host path it names is unattestable. An engine that did
  *     not answer is `unsettled`: a fault of this moment, which says nothing about the target.
  *   - {@link canonicalHostPath}: how that host stores a path the engine names (symlinks resolved).
+ *   - {@link readForkMounts}: the one strict reader of an inspected container's mounts, for the stack closure
+ *     (`lab-fork-stack-closure.ts`). What it cannot read is `unattested`, never a guess: an entry without a boolean `RW` is
+ *     neither writable nor read-only. {@link sourceKeyOfMount} names the data behind a mount, always the whole volume.
  */
 import { lstatSync, realpathSync } from 'node:fs'
 import { hostname } from 'node:os'
@@ -15,6 +18,8 @@ import { z } from 'zod'
 import { runtimeConfigEnv } from '../../core/config/index.ts'
 import { resolveDoodScratchConfig } from '../sandbox/worker-backend-docker.ts'
 import type { DbPlantExecutor } from './db-plant.ts'
+import type { AttachMount } from './lab-attach-fork-launch.ts'
+import { readEngineList } from './lab-engine-list.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
 
 /** Whether the paths the engine reports are this process's own host paths. */
@@ -98,4 +103,125 @@ export function canonicalHostPath(path: string): string {
       at = posix.dirname(at)
     }
   }
+}
+
+/** The whole backing volume (`volume:<name>`) or canonical host path (`bind:<path>`) of a mount, never one subpath of it. */
+export type SourceKey = string & { readonly __brand: 'SourceKey' }
+
+/** One mount that holds data, its source as the host stores it and its target normalized. */
+export type CanonicalMount =
+  | {
+      readonly kind: 'volume'
+      readonly name: string
+      /** `HostConfig.Mounts[*].VolumeOptions.Subpath`, normalized; `null` when the whole volume is mounted. */
+      readonly subpath: string | null
+      readonly target: string
+      readonly readOnly: boolean
+    }
+  | {
+      readonly kind: 'bind'
+      readonly canonicalSource: string
+      readonly locality: 'local_realpath' | 'remote_normalized'
+      readonly target: string
+      readonly readOnly: boolean
+    }
+
+/** An inspected container's mounts, or why the engine's answer does not settle them. */
+export type ForkMountsRead =
+  | {
+      readonly kind: 'attested'
+      /** All but its tmpfs mounts (they share no source) and the host's own binds. */
+      readonly mounts: readonly CanonicalMount[]
+      /** Mounts of a type no fork can own a copy of. */
+      readonly unsupported: readonly { readonly type: string; readonly target: string }[]
+    }
+  | { readonly kind: 'unattested'; readonly detail: string }
+
+/** Two mounts with one key hold the same data, whichever subpath of the volume each shows. */
+export const sourceKeyOfMount = (mount: CanonicalMount): SourceKey =>
+  (mount.kind === 'volume' ? `volume:${mount.name}` : `bind:${mount.canonicalSource}`) as SourceKey
+
+const asRecord = (value: unknown): Record<string, unknown> =>
+  value !== null && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {}
+
+/** `path` without `.`, duplicate slashes or a trailing one. */
+function normalizedPath(path: string): string {
+  const plain = posix.normalize(path)
+  return plain.length > 1 && plain.endsWith('/') ? plain.slice(0, -1) : plain
+}
+
+/** The subpath a volume mounted at `target` was asked for; the engine answers it only among the requested mounts. */
+function volumeSubpath(requested: readonly unknown[], target: string): string | null {
+  const asked = requested
+    .map(asRecord)
+    .filter(({ Target: at }) => typeof at === 'string' && normalizedPath(at) === target)
+  if (asked.length > 1) throw new Error(`HostConfig.Mounts names ${target} more than once`)
+  const subpath = asRecord(asked[0]?.VolumeOptions).Subpath ?? ''
+  if (typeof subpath !== 'string') throw new Error(`the volume subpath at ${target} is no string`)
+  if (subpath.startsWith('/') || subpath.split('/').includes('..'))
+    throw new Error(`the volume subpath ${JSON.stringify(subpath)} at ${target} leaves its volume`)
+  const plain = subpath === '' ? '.' : normalizedPath(subpath)
+  return plain === '.' ? null : plain
+}
+
+/**
+ * The mounts of inspect document `doc` on an engine of settled `locality`, without the binds the host itself minted
+ * (`hostOwned`: the run's FS sentinel, which every service of a booted lab holds and no fork copies).
+ */
+export function readForkMounts(
+  doc: Readonly<Record<string, unknown>>,
+  locality: Exclude<EngineLocality, { readonly kind: 'unsettled' }>,
+  hostOwned: readonly AttachMount[],
+): ForkMountsRead {
+  const local = locality.kind === 'local'
+  const canonical = (path: string): string =>
+    local ? canonicalHostPath(path) : normalizedPath(path)
+  const mounts: CanonicalMount[] = []
+  const unsupported: { readonly type: string; readonly target: string }[] = []
+  const unattested = (detail: string): ForkMountsRead => ({ kind: 'unattested', detail })
+  const listed = readEngineList(doc.Mounts, '.Mounts')
+  if (listed.kind === 'malformed') return unattested(listed.detail)
+  const requested = readEngineList(asRecord(doc.HostConfig).Mounts, 'HostConfig.Mounts')
+  if (requested.kind === 'malformed') return unattested(requested.detail)
+  try {
+    for (const raw of listed.items) {
+      const { Type: type, Name: name, Source: source, Destination, RW } = asRecord(raw)
+      if (typeof type !== 'string' || type === '')
+        return unattested('a .Mounts entry names no Type')
+      if (typeof Destination !== 'string' || !posix.isAbsolute(Destination))
+        return unattested(`a ${type} mount names no absolute Destination`)
+      const target = normalizedPath(Destination)
+      if (type === 'tmpfs') continue
+      if (type !== 'volume' && type !== 'bind') {
+        unsupported.push({ type, target })
+        continue
+      }
+      if (typeof RW !== 'boolean') return unattested(`the ${type} mount at ${target} has no RW`)
+      const readOnly = !RW
+      if (type === 'volume') {
+        if (typeof name !== 'string' || name === '')
+          return unattested(`the volume mount at ${target} names no volume`)
+        const subpath = volumeSubpath(requested.items, target)
+        mounts.push({ kind: 'volume', name, subpath, target, readOnly })
+        continue
+      }
+      if (typeof source !== 'string' || !posix.isAbsolute(source))
+        return unattested(`the bind mount at ${target} names no absolute Source`)
+      const canonicalSource = canonical(source)
+      const minted = hostOwned.some(
+        own =>
+          own.kind === 'bind' &&
+          normalizedPath(own.target) === target &&
+          canonical(own.source) === canonicalSource,
+      )
+      if (minted) continue
+      const spelled = local ? 'local_realpath' : 'remote_normalized'
+      mounts.push({ kind: 'bind', canonicalSource, locality: spelled, target, readOnly })
+    }
+  } catch (err) {
+    return unattested(errDetail(err))
+  }
+  return { kind: 'attested', mounts, unsupported }
 }

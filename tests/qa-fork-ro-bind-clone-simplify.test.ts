@@ -198,5 +198,10 @@ test('re-admission re-inspects the primary: a recreate swapping :ro to rw, or a 
 test('the socket scan and env wordlist are gone; host-path attestation stays', () => {
   for (const gone of ['unixSocketEnvPaths', 'attestSocketFree', 'unattestedHostMount'])
     assert.ok(!(gone in hostPaths) && !(gone in pgMounts), gone)
-  assert.deepEqual(Object.keys(hostPaths).sort(), ['attestEngineLocality', 'canonicalHostPath'])
+  assert.deepEqual(Object.keys(hostPaths).sort(), [
+    'attestEngineLocality',
+    'canonicalHostPath',
+    'readForkMounts',
+    'sourceKeyOfMount',
+  ])
 })
