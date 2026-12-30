@@ -49,6 +49,9 @@ export function freeBlocks(networks: readonly unknown[]): string[] {
 /** Keeps the machine the engine runs on without an address on the network. */
 const NO_HOST_ADDRESS = 'com.docker.network.bridge.inhibit_ipv4'
 
+/** The engine's words for a block it gave to another network, also to one it is still making and does not list yet. */
+const BLOCK_TAKEN = 'Pool overlaps with other one'
+
 /** No way out, not even to the machine the engine runs on (as `lab-host-wall.mjs` makes them). */
 export async function makeClosedNetwork(
   engine: Engine,
@@ -56,6 +59,8 @@ export async function makeClosedNetwork(
   Labels: Readonly<Record<string, string>>,
 ): Promise<void> {
   const freeNow = async (): Promise<string[]> => freeBlocks(asList(await engine.get(['networks'])))
+  // None of these is drawn again, so this ends.
+  const taken = new Set<string>()
   for (let free = await freeNow(); ;) {
     if (free.length === 0) throw new Error('no block of the lab bridge pool is free')
     const Subnet = free[randomInt(free.length)] ?? ''
@@ -68,9 +73,12 @@ export async function makeClosedNetwork(
       })
       return
     } catch (err) {
-      free = await freeNow()
+      const freeAgain = await freeNow()
       // Another network may have taken the block meanwhile; anything else would happen again.
-      if (!(err instanceof EngineError) || free.includes(Subnet)) throw err
+      if (!(err instanceof EngineError)) throw err
+      if (freeAgain.includes(Subnet) && !err.message.includes(BLOCK_TAKEN)) throw err
+      taken.add(Subnet)
+      free = freeAgain.filter(block => !taken.has(block))
     }
   }
 }
