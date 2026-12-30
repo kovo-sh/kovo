@@ -36,6 +36,8 @@ export const noAdministrator = () =>
   new Refusal(`Request is missing required authentication credential. ${SIGN_IN_HELP}`, { status: 401, name: 'UNAUTHENTICATED' })
 export const wrongAdministrator = () =>
   new Refusal(`Request had invalid authentication credentials. ${SIGN_IN_HELP}`, { status: 401, name: 'UNAUTHENTICATED' })
+/** @param {string} text */
+export const notPermitted = text => new Refusal(text, { status: 403, name: 'PERMISSION_DENIED' })
 
 /** Fields the libraries add to calls that change nothing about the answer. */
 const NO_MEANING = new Set(['clientType'])

@@ -11,7 +11,7 @@ import { fromBase64Url } from './jwt.mjs'
 
 /**
  * @typedef {{ id: string, privateKey: import('node:crypto').KeyObject, publicKey: import('node:crypto').KeyObject }} SigningKey
- * @typedef {'renewal' | 'administrator'} SealPurpose
+ * @typedef {'renewal' | 'administrator' | 'page'} SealPurpose
  * @typedef {{ project: string, projectNumber: string, webKey: string, accountEmail: string, idTokens: SigningKey,
  *   cookies: SigningKey, account: SigningKey, seal: (purpose: SealPurpose, value: unknown) => string,
  *   unseal: (purpose: SealPurpose, text: string) => any }} LabKeys `unseal` gives null for anything `seal` did not make

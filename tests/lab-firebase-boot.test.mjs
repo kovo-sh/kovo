@@ -122,9 +122,12 @@ test("a boot and a restart check the service, and Kovo's browsers get its hosts"
   }
   const hosts = state.rpc.registerLabVendorRoutes.routes.hosts.map(h => h.host)
   assert.deepEqual(hosts, [
+    'accounts.google.com',
     'app-a.firebaseapp.com',
+    'iamcredentials.googleapis.com',
     'identitytoolkit.googleapis.com',
     'oauth2.googleapis.com',
+    'securetoken.google.com',
     'securetoken.googleapis.com',
     'www.googleapis.com',
   ])

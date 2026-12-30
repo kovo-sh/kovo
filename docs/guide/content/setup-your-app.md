@@ -59,7 +59,8 @@ These parts are not covered yet:
 - **Supabase:** Realtime, Edge Functions and image transformations.
 - **Clerk:** sign-in with Google or another provider, and webhooks.
 - **Firebase:** Kovo's test accounts sign in with an email and a password, but not yet with Google or a mailed link. Kovo does not test
-  signing up or changing an account. Google's emulators can stand in for Firestore and the other databases.
+  signing up or changing an account. Google's emulators can stand in for Firestore and the other databases, but Kovo cannot yet sign in
+  to an app whose pages use Firestore or the Realtime Database directly.
 
 The report names what was left out, under “Not tested”.
 
