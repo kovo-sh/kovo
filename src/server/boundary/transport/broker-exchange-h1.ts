@@ -47,7 +47,7 @@ import { KillSwitchTrippedError } from '../../kill-switch.ts'
 import { OriginQuiesceError } from './origin-quiesce-barrier.ts'
 import { reauthErrorClass } from '../auth/session-liveness.ts'
 import { credentialDigest, hopPlace, SHARED_LOGIN } from './broker-credential-place.ts'
-import { PERSONA_LIVENESS_PROBE_CLASS, readFirstHop } from './persona-custody-host.ts'
+import { readFirstHop } from './persona-custody-host.ts'
 import { readCompleteBrokerBody } from './broker-response-custody.ts'
 import type { Grant, RequestBroker } from './broker.ts'
 import { type CsrfWireCarriers, mergeCsrfWireCarriers } from './broker-csrf-wire-binding.ts'
@@ -439,11 +439,7 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
   ): Promise<boolean> {
     const { credentialPlace: sent, personaHandle, personaHeaders, url, signal } = s
     const persona = grant.personas?.get(personaHandle ?? '')
-    // A caller that takes a refusal as the answer gets no extra read; only an account check wants to know the reason.
-    const takesRefusal =
-      req.disableAutoReauth === true && req.probeClass !== PERSONA_LIVENESS_PROBE_CLASS
-    const asks =
-      !takesRefusal && sent !== null && mayAskAfter(sent) && options.credentialPlace === undefined
+    const asks = sent !== null && mayAskAfter(sent) && options.credentialPlace === undefined
     if (!asks || s.response.status !== 401 || !persona || !personaHeaders) return false
     if (options.raceBurst || req.forkDial || req.pinnedJarSnapshot || req.hostCookieSlotSwap)
       return false
