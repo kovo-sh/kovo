@@ -23,7 +23,10 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 import { chromium } from 'playwright'
-import { listenDisposableStream, spawnDisposable } from '../src/server/runtime/disposable-handles.ts'
+import {
+  listenDisposableStream,
+  spawnDisposable,
+} from '../src/server/runtime/disposable-handles.ts'
 import { fromTest } from './helpers/disposable.ts'
 import { idleSandbox } from './helpers/idle-sandbox.ts'
 
@@ -36,9 +39,7 @@ const { signInRoutes }: any = await cli('lab-idp.mjs')
 const egress: any = await cli('lab-egress.mjs')
 const { planTransparentMode }: any = await cli('lab-ca.mjs')
 const { LAB_UP_ARGS, labDown }: any = await cli('lab-boot.mjs')
-const { jwtOf, OTHER_KEY, partsOf }: any = await import(
-  './helpers/lab-firebase-rig.mjs' as string
-)
+const { jwtOf, OTHER_KEY, partsOf }: any = await import('./helpers/lab-firebase-rig.mjs' as string)
 
 const REQUIRE_DOCKER = process.env['KOVO_REQUIRE_DOCKER_TESTS'] === '1'
 const FIREBASE = '13.5.1'
