@@ -107,7 +107,8 @@ export function makeFetch(
   /** Emit one attempt's telemetry and mark the attempt recorded (no-op without a telemetry sink). */
   const recordAttempt = (event: Parameters<NonNullable<typeof emitTelemetry>>[0]): void => {
     if (!emitTelemetry) return
-    emitTelemetry(event)
+    // The permit wait belongs to the attempt, so only its first record carries it.
+    emitTelemetry(attempt.telemetryRecorded ? event : { ...attempt.permit, ...event })
     attempt.telemetryRecorded = true
   }
 
