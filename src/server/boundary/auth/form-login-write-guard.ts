@@ -47,7 +47,9 @@
  *     here before the page has it. Every other call is refused, before the sign-in too.
  *   - From the moment the password left, the page writes nothing, unless the service answers with an error. One hand-off leaves,
  *     because apps swap the token for a cookie of their own, or make the person then: it carries a token the service gave
- *     (`sign-in-account-service.ts`), the first or a renewed one, in its `Authorization`, query or body. It is a commit like the hand-off after an identity provider, tried again after an error too.
+ *     (`sign-in-account-service.ts`), the first or a renewed one, in its `Authorization`, query or body. It is a commit like the
+ *     hand-off after an identity provider, tried again after an error too. Once the app took it the same request may leave again,
+ *     between the steps too, until the sign-in is over.
  *
  * What still passes:
  * 1. After a login the gate cannot recognise (SRP, a client-side hash) in one step, which upgrades a cookie or a token the
@@ -60,28 +62,25 @@ import { assertNever } from '../../../shared/run-status.ts'
 import { firebaseCallOf, refusedFirebaseCall } from '../egress/lab-firebase-service.ts'
 import { carriedForms } from './issued-session-headers.ts'
 import { ACCOUNT_SERVICE_ASKED, AccountServiceTokens } from './sign-in-account-service.ts'
+import { SecretAtProvider } from './sign-in-secret-at-provider.ts'
+import {
+  carriesTyped,
+  followsMailedLink,
+  signsWithTyped,
+  type HostStep,
+  type SignInStepIntent,
+} from './sign-in-step.ts'
 import {
   cookieValues,
   credentialHeaderLines,
   fragmentValues,
   headerCarriedValues,
-  isTypedBasic,
   repeatsWrite,
   type SignInDestination,
   type SignInRequest,
 } from './sign-in-write-surface.ts'
 
-/** What the host is about to do in one step, and the value it typed for it. */
-export type SignInStepIntent =
-  /** Go to an identity provider, or answer it: nothing typed goes to the app. */
-  | { readonly kind: 'handoff' }
-  | { readonly kind: 'identifier'; readonly typed: string }
-  | { readonly kind: 'secret'; readonly typed: string; readonly account: string }
-  | { readonly kind: 'mfa'; readonly typed: string }
-  /** Open the link the app mailed the account: nothing is typed. */
-  | { readonly kind: 'mailed_link'; readonly url: string }
-  /** Press the one button of the page that link opened. `tokens`: the parts of the link that are one. */
-  | { readonly kind: 'mailed_link_button'; readonly tokens: readonly string[] }
+export type { SignInStepIntent } from './sign-in-step.ts'
 
 /** What an answer gave the page; the gate is told only what {@link SignInCustodyGate.inspects} asked for. */
 export type SignInDelivery =
@@ -103,13 +102,15 @@ export type SignInAnswer =
 
 /**
  * `reason`: why it may not leave. `lostSignIn`: the same when the refused write may have been the sign-in itself, or null
- * when it was not. `evidence`: the page sent it after a secret left, so its headers may hold the session.
+ * when it was not. `evidence`: the page sent it after a secret left, so its headers may hold the session. `makesNothing`: as in
+ * {@link SecretAtProvider.makesNothing}.
  */
 interface SignInRefusal {
   readonly kind: 'refuse'
   readonly reason: string
   readonly lostSignIn: string | null
   readonly evidence: boolean
+  readonly makesNothing: boolean
 }
 export type SignInRequestRuling = { readonly kind: 'continue' } | SignInRefusal
 export type SignInAnswerRuling =
@@ -134,26 +135,13 @@ type IdpHandoff =
   | { readonly kind: 'open'; readonly signedIn: boolean }
   | { readonly kind: 'used' }
 
-/**
- * What an identity provider said to the secret typed in the last step. `answered`: without an HTTP error, which may still be
- * a no in the body. `given`: what it first gave with that answer or after it. `stopped`: a write of the page to the app was
- * refused since, and the page has not gone on to another document.
- */
-type ProviderAnswer =
-  | { readonly kind: 'none' }
-  | { readonly kind: 'answered'; readonly given: Set<string>; readonly stopped: boolean }
-
-/** What an answer to a write that committed nothing leaves for the ones after it in the step. */
-type Latch =
-  | { readonly kind: 'open' }
-  | { readonly kind: 'refuse_with_cookies' }
-  | { readonly kind: 'refuse_all'; readonly reason: string }
-
 /** Why a request commits the sign-in. */
 type CommitBy = 'typed_value' | 'host_navigation' | 'idp_handoff'
 type RequestRole =
   | { readonly kind: 'commit'; readonly by: CommitBy }
   | { readonly kind: 'uncommitted' }
+  /** The hand-off of the app's own sign-in service once more; it belongs to no step. */
+  | { readonly kind: 'handed_over_again' }
   /** Sent by a script while the browser held nothing of the persona's. */
   | { readonly kind: 'anonymous' }
   | { readonly kind: 'identity_provider'; readonly spends: boolean }
@@ -168,28 +156,6 @@ interface Dispatched {
   readonly opaque: boolean
   /** Its answer has begun, so it left with the cookies of its own time; what the answer says may still be read. */
   answered: boolean
-}
-
-/**
- * One step the host drives, from its action's start until its answers are in or the wire ends the step. The object is the
- * fence: an answer counts only while the step its request left in is still the phase.
- */
-interface HostStep {
-  readonly kind: 'submitting'
-  readonly intent: SignInStepIntent
-  readonly over: AbortController
-  readonly stopped: AbortController
-  latch: Latch
-  /** The host has pressed; the first navigation by a write after that is its own. */
-  press: 'awaited' | 'pressed' | 'navigated'
-  wroteSincePress: boolean
-  wrote: boolean
-  /** The one write that commits nothing has left. */
-  wroteUncommitted: boolean
-  /** The typed value signed something already: it is no longer proof of a sign-in under way. */
-  spent: boolean
-  /** The host's action has returned: nothing new leaves, and what is under way is waited for. */
-  closing: boolean
 }
 
 type SignInPhase =
@@ -218,30 +184,13 @@ export interface SignInStepHandle {
 const toApp = ({ role }: Dispatched): boolean =>
   role.kind !== 'identity_provider' && role.kind !== 'renewal'
 
-/**
- * Whether `request` is the host opening the mailed link of `step`, the page going to exactly that URL for the first time, or
- * where the page goes first once the host pressed the button behind it.
- */
-function followsMailedLink(request: SignInRequest, { intent, press }: HostStep): boolean {
-  if (press !== 'pressed') return false
-  if (request.target !== 'page_navigation' || request.method !== 'GET') return false
-  if (intent.kind === 'mailed_link_button') return true
-  if (intent.kind !== 'mailed_link') return false
-  const [asked, mailed] = [new URL(request.url), new URL(intent.url)]
-  asked.hash = mailed.hash = ''
-  return asked.href === mailed.href
-}
-
-const signsWithTyped = (value: string, intent: SignInStepIntent): boolean =>
-  intent.kind === 'secret' && isTypedBasic(value, intent)
-
 /** The writes of ONE scripted sign-in: its driver says what it does, the CDP gate and the proxy ask. */
 export class SignInCustodyGate {
   readonly #policy: { readonly allowLocalLab: boolean }
   #phase: SignInPhase = { kind: 'unattested' }
   #epoch: AuthCausalEpoch = 'anonymous'
   #handoff: IdpHandoff = { kind: 'none' }
-  #provider: ProviderAnswer = { kind: 'none' }
+  readonly #provider = new SecretAtProvider()
   /** The sign-in's page is on an origin that is not the app's. */
   #away = false
   #wrote = false
@@ -280,7 +229,7 @@ export class SignInCustodyGate {
       ...{ wrote: false, wroteUncommitted: false, spent: false, closing: false },
     }
     this.#phase = step
-    this.#provider = { kind: 'none' }
+    this.#provider.forget()
     const press = (): void => {
       if (step.press === 'awaited') step.press = 'pressed'
     }
@@ -318,6 +267,7 @@ export class SignInCustodyGate {
     const ended = this.#phase
     this.#phase = { kind: 'signed_in' }
     if (ended.kind === 'submitting') this.#release(ended)
+    else this.#wake()
   }
 
   /** Only a completed sign-in on a local lab is handed to the operator's command. */
@@ -350,6 +300,8 @@ export class SignInCustodyGate {
   /** The proxy sees a plaintext write's method and URL only: it forwards one while some write may leave at all. */
   allowsPlaintextWriteNow(): boolean {
     const { kind } = this.#phase
+    // One that was let go between the steps may reach the proxy only once the sign-in is over.
+    if (this.#underWay().includes('handed_over_again')) return true
     // An anonymous write that was let go may reach the proxy only after the host started typing.
     if (kind === 'idle') return this.#underWay().includes('anonymous')
     return kind !== 'unattested' && kind !== 'signed_in'
@@ -362,12 +314,12 @@ export class SignInCustodyGate {
 
   /** Whether the page stands at a write refused here after an identity provider answered, without an error, what the host typed last. */
   stoppedAfterProvider(): boolean {
-    return this.#provider.kind === 'answered' && this.#provider.stopped
+    return this.#provider.stopped
   }
 
   /** Whether the page has not come back to the app since an identity provider answered, without an error, what the host typed last. */
   standsAtProvider(): boolean {
-    return this.#provider.kind === 'answered' && this.#away
+    return this.#provider.answered && this.#away
   }
 
   /**
@@ -375,14 +327,12 @@ export class SignInCustodyGate {
    * they are what the app's session holds, that answer was a yes.
    */
   cameWithProviderYes(values: readonly string[]): boolean {
-    const provider = this.#provider
-    if (provider.kind !== 'answered') return false
-    return values.flatMap(carriedForms).some(value => provider.given.has(value))
+    return this.#provider.gaveAny(values)
   }
 
   #noteStopped(): void {
-    if (this.#provider.kind !== 'answered') return
-    this.#provider = { ...this.#provider, stopped: true }
+    if (!this.#provider.answered) return
+    this.#provider.stands(true)
     if (this.#phase.kind === 'submitting') this.#phase.stopped.abort()
   }
 
@@ -442,7 +392,7 @@ export class SignInCustodyGate {
     if (ruling.kind === 'refuse') return ruling
     if (!read) this.#wrote = true
     const step = this.#phase
-    if (step.kind === 'submitting' && this.#carriesTyped(request, step)) this.#typedSent += 1
+    if (step.kind === 'submitting' && carriesTyped(request, step)) this.#typedSent += 1
     return ruling
   }
 
@@ -474,7 +424,7 @@ export class SignInCustodyGate {
     const returning = this.#away
     this.#away = request.destination !== 'exact'
     if (this.#away || !read) return
-    if (this.#provider.kind === 'answered') this.#provider = { ...this.#provider, stopped: false }
+    this.#provider.stands(false)
     const step = this.#phase
     // Another page is not the one that lost its sign-in; a refused form submit is, and leaves its page where it was.
     if (step.kind === 'idle') this.#phase = { kind: 'idle', lostSignIn: null }
@@ -495,7 +445,7 @@ export class SignInCustodyGate {
     if (call === 'renewal') return this.#dispatch(request, null, { kind: 'renewal' })
     if (call !== 'password_sign_in') return this.#pass(request)
     if (step === null || step.closing) return refuse(step === null ? NO_STEP : STEP_OVER)
-    if (step.intent.kind !== 'secret' || !this.#carriesTyped(request, step))
+    if (step.intent.kind !== 'secret' || !carriesTyped(request, step))
       return refuse('it did not carry the password Kovo had typed in this step')
     this.#reach('idp_active')
     this.#accountService.ask()
@@ -506,6 +456,11 @@ export class SignInCustodyGate {
   endsWith({ id }: SignInRequest): readonly AbortSignal[] {
     const sent = this.#dispatched.get(id)
     return sent?.role.kind === 'account_service' && sent.step ? [sent.step.over.signal] : []
+  }
+
+  /** Whether the app took a token of its own sign-in service: the page may hand one over again. */
+  handedOver(): boolean {
+    return this.#accountService.taken
   }
 
   /** The tokens the app's own sign-in service in the lab gave. */
@@ -529,7 +484,7 @@ export class SignInCustodyGate {
       this.#reach('idp_active')
       this.#handoff = { kind: 'open', signedIn: false }
     }
-    const spends = !read && step !== null && this.#carriesTyped(request, step)
+    const spends = !read && step !== null && carriesTyped(request, step)
     return this.#dispatch(request, step, { kind: 'identity_provider', spends })
   }
 
@@ -544,7 +499,7 @@ export class SignInCustodyGate {
       if (step.kind !== 'submitting' || step.intent.kind === 'identifier')
         return this.#pass(request)
       const opens = followsMailedLink(request, step)
-      if (!opens && !this.#carriesTyped(request, step)) return this.#pass(request)
+      if (!opens && !carriesTyped(request, step)) return this.#pass(request)
       if (this.#underWay().length === 0) {
         if (opens) {
           step.press = 'navigated'
@@ -567,27 +522,14 @@ export class SignInCustodyGate {
     const step = this.#phase
     if (step.kind !== 'submitting') return false
     const { kind } = step.intent
-    return (kind === 'secret' || kind === 'mfa') && this.#carriesTyped(request, step)
-  }
-
-  #carriesTyped(request: SignInRequest, step: HostStep): boolean {
-    const { intent } = step
-    if (intent.kind === 'handoff' || intent.kind === 'mailed_link' || step.spent) return false
-    // Nothing is typed there: what the button hands over is the link's own token.
-    if (intent.kind === 'mailed_link_button')
-      return step.press !== 'awaited' && intent.tokens.some(token => request.carried.has(token))
-    return (
-      request.carried.has(intent.typed) ||
-      request.headers.some(
-        ([name, value]) => name === 'authorization' && signsWithTyped(value, intent),
-      )
-    )
+    return (kind === 'secret' || kind === 'mfa') && carriesTyped(request, step)
   }
 
   async #writeOrStop(request: SignInRequest): Promise<SignInRequestRuling> {
     const ruling = await this.#write(request)
-    if (ruling.kind === 'refuse') this.#noteStopped()
-    return ruling
+    if (ruling.kind !== 'refuse') return ruling
+    this.#noteStopped()
+    return { ...ruling, makesNothing: this.#provider.makesNothing(request) }
   }
 
   async #write(request: SignInRequest): Promise<SignInRequestRuling> {
@@ -602,6 +544,21 @@ export class SignInCustodyGate {
         request.target === 'foreign_script'
       )
         return this.#refuse(null, 'nothing shows that the sign-in page itself sent it')
+      if (phase.kind === 'idle' || phase.kind === 'submitting') {
+        const after = this.#accountService.afterHandOff(request)
+        if (after.kind === 'refused') {
+          const free =
+            phase.kind === 'idle' ? phase.lostSignIn === null : phase.closing && phase.wrote
+          return this.#refuse(free ? null : after.reason, after.reason)
+        }
+        // It takes the cookies of its own time along, as a commit does.
+        if (after.kind === 'again' && this.#underWay().length === 0)
+          return this.#dispatch(request, null, { kind: 'handed_over_again' })
+        if (after.kind !== 'first') {
+          await this.#changed.promise
+          continue
+        }
+      }
       switch (phase.kind) {
         case 'anonymous':
           return this.#writeAnonymously(request)
@@ -632,7 +589,10 @@ export class SignInCustodyGate {
       if (ruled.kind === 'uncommitted') phase.wroteUncommitted = true
       if (phase.press !== 'awaited') phase.wroteSincePress = true
       if (ruled.kind === 'commit' && ruled.by === 'host_navigation') phase.press = 'navigated'
-      if (ruled.kind === 'commit' && ruled.by === 'idp_handoff') this.#handoff = { kind: 'used' }
+      if (ruled.kind === 'commit' && ruled.by === 'idp_handoff') {
+        this.#handoff = { kind: 'used' }
+        if (this.#accountService.asked) this.#accountService.handingOver(request)
+      }
       return this.#dispatch(request, phase, ruled)
     }
   }
@@ -655,7 +615,7 @@ export class SignInCustodyGate {
 
   #refuse(lostSignIn: string | null, reason = lostSignIn ?? NO_STEP): SignInRefusal {
     const evidence = this.#epoch !== 'anonymous' || this.#fromApp.size > 0
-    return { kind: 'refuse', reason, lostSignIn, evidence }
+    return { kind: 'refuse', reason, lostSignIn, evidence, makesNothing: false }
   }
 
   /** What `request` is to the step as things stand, or why it may not leave. */
@@ -669,7 +629,7 @@ export class SignInCustodyGate {
     const behindLink = step.intent.kind === 'mailed_link_button'
     if (behindLink && step.press === 'awaited')
       return this.#refuse(null, 'Kovo had not pressed the button of the page yet')
-    const typed = this.#carriesTyped(request, step)
+    const typed = carriesTyped(request, step)
     const signed = credentialHeaderLines(request).find(
       line => !(typed && signsWithTyped(line[1], step.intent)) && !this.#accountService.signs(line),
     )
@@ -737,6 +697,7 @@ export class SignInCustodyGate {
     if (answer.kind === 'lost') {
       if (step !== null && sent?.role.kind === 'commit')
         step.latch = { kind: 'refuse_all', reason: 'the answer to the sign-in never came' }
+      if (sent?.role.kind === 'commit') this.#accountService.handedOver(null)
       this.#wake()
       return CONTINUE
     }
@@ -748,7 +709,10 @@ export class SignInCustodyGate {
     if (sent === undefined) {
       const signsIn =
         delivery.kind === 'unreadable' || (delivery.kind === 'read' && delivery.setsCookie)
-      if (signsIn && this.#handoff.kind === 'open') this.#handoff = { kind: 'open', signedIn: true }
+      if (signsIn && this.#handoff.kind === 'open') {
+        this.#handoff = { kind: 'open', signedIn: true }
+        this.#provider.mayHoldOther()
+      }
     } else this.#learn(sent, step, answer)
     this.#wake()
     // The operator's own page may write at will (`#write`), so the hop a redirect repeats is admitted all the same.
@@ -768,12 +732,12 @@ export class SignInCustodyGate {
     switch (role.kind) {
       case 'identity_provider':
         if (role.spends && step !== null && status < 400 && step.intent.kind !== 'identifier')
-          this.#provider = { kind: 'answered', given: new Set(), stopped: false }
+          this.#provider.accepted()
         if (delivery.kind === 'read') {
           const fresh = delivery.values.filter(value => !this.#fromIdp.has(value))
-          if (this.#provider.kind === 'answered') this.#index(this.#provider.given, fresh)
+          this.#provider.gave(fresh.filter(value => !this.#sent.has(value)))
           this.#index(this.#fromIdp, delivery.values)
-        }
+        } else this.#provider.mayHoldOther()
         if (delivery.kind === 'unreadable' && step !== null)
           step.latch = {
             ...{ kind: 'refuse_all', reason: "an identity provider's answer could not be read" },
@@ -793,6 +757,7 @@ export class SignInCustodyGate {
         this.#index(this.#fromIdp, delivery.values)
         return
       case 'anonymous':
+      case 'handed_over_again':
         return
       case 'uncommitted':
         // A step that is over takes no more notice, and an error signs nobody in.
@@ -806,13 +771,14 @@ export class SignInCustodyGate {
         }
         return
       case 'commit':
+        this.#accountService.handedOver(status)
         if (status >= 400) {
           if (role.by === 'idp_handoff') this.#handoff = { kind: 'open', signedIn: false }
           return
         }
         if (redirect?.destination === 'idp') return
         // The app answered the sign-in itself.
-        this.#provider = { kind: 'none' }
+        this.#provider.forget()
         if (step === null) return
         if (
           step.intent.kind !== 'identifier' &&
