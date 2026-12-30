@@ -99,6 +99,8 @@ import {
 } from './missing-authn-causal-adapter.ts'
 import {
   adaptExportedArtifactRead,
+  citeExportedArtifactRead,
+  servesHeldBytes,
   type ExportedArtifactCausalRequest,
 } from './exported-artifact-causal-adapter.ts'
 import {
@@ -688,8 +690,16 @@ function settleSealed(
       const resolve = { ...cite, delta: (d: CitedTypedStateDelta) => typedStateDelta(d, cite) }
       return tag(adaptMissingAuthn(req, p, resolve, ledger, handoffs))
     }
-    case 'exported_artifact_read':
-      return tag(adaptExportedArtifactRead(req, p, cite, handoffs))
+    case 'exported_artifact_read': {
+      const { cite: c, named } = namingCitation(cite)
+      const cited = citeExportedArtifactRead(req, c)
+      // CO-T3: floored only once every arm (template peers included) is named.
+      const mayWrite = ledger.filter(a => !servesHeldBytes(p, a))
+      const otherWrites = ledgerWriteFloor(p, mayWrite, named)(cited.otherWrites, [])
+      return tag(
+        adaptExportedArtifactRead({ ...cited, otherWrites }, p, c.arm(req.probe), handoffs),
+      )
+    }
     default:
       return assertNever(req)
   }

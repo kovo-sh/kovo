@@ -208,6 +208,28 @@ test("a service of the stack on the host's network, or on one a path names, is u
   }
 })
 
+test('an attested engine id clears only its own container on the host or an unknown network', async t => {
+  const onHost = beside('1', 'host')
+  const onPath = beside('2', 'ns:/run/netns/a')
+  const { run } = dockerShim(t, { ...FULL, containers: [WEB, onHost, onPath] })
+  const refusedWith = async (...attested: readonly string[]) => {
+    const survey = await surveyStack(
+      { run, readSession: HERMETIC_READS },
+      {
+        ...{ runId: RUN, primary: { id: WEB.id, name: WEB.name }, signal: t.signal },
+        externalBridgePeerIds: new Set(attested),
+      },
+    )
+    assert.ok(!('kind' in survey), JSON.stringify(survey))
+    return survey.refused
+  }
+  assert.deepEqual(await refusedWith(onHost.id), [`${onPath.name} ${UNKNOWN}`])
+  assert.deepEqual(await refusedWith(onPath.id), [`${onHost.name} ${ON_HOST}`])
+  assert.deepEqual(await refusedWith(onHost.id, onPath.id), [])
+  // A name or a short id attests nothing.
+  assert.equal((await refusedWith(onHost.name, onPath.id.slice(0, 12))).length, 2)
+})
+
 test('the S_0 reading of a bridge stack: forkable beside a host-network stranger, unattested with a host-network service', async t => {
   const stranger = beside('1', 'host', UNLABELLED)
   const free = await forkabilityOf(t, { ...FULL, containers: [WEB, stranger] })

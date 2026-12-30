@@ -253,8 +253,6 @@ export function templatedExport(o: TemplateOpts = {}): ArtifactRequest {
     anonExportDenied: 'anonExport',
     anonSourceDenied: 'anonSource',
     anonSourceDeniedAfter: 'anonAfter',
-    outsiderSourceDenied: 'outSource',
-    outsiderExportDenied: 'outExport',
     target: o.target ?? {
       kind: 'cross_tenant_template',
       peerExport: 'peerExport',
@@ -262,7 +260,14 @@ export function templatedExport(o: TemplateOpts = {}): ArtifactRequest {
     },
     otherWrites: [],
     exportMint: { kind: 'sync' },
-    probeCustody: { kind: 'anonymous' },
+    probeCustody: {
+      kind: 'anonymous',
+      scope: {
+        kind: 'cross_tenant_refused',
+        outsiderSourceDenied: 'outSource',
+        outsiderExportDenied: 'outExport',
+      },
+    },
   }
 }
 

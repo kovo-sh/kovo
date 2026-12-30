@@ -40,6 +40,7 @@ type Attempt =
 
 function buildOn(worker: string, builders: Builders, commit: string, archive: string): Attempt {
   const program = `${builders.repoOf(worker)}/${VIEWER}/deploy/build-release.ts`
+  // No login shell, whose profile could print into the answer: `childEnv` finds npm there.
   const command = `node ${program} --app ${builders.dir} --commit ${commit}`
   const input = openSync(archive, 'r')
   try {

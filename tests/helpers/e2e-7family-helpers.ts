@@ -327,6 +327,7 @@ function reviewer(view: SynthRequestView, family: Family): PlannedSynthReply {
       open ? 'same_entity_read_restricted' : 'explicit_read_grant_or_write_only',
     ),
     label: open ? 'EXPLICIT_RESTRICTION_VIOLATED' : 'INTENTIONALLY_OPEN_OR_UNSPECIFIED',
+    ...(open ? {} : { acquittalGrant: { claim: 'operation_access', decides: 'operation_access' } }),
     citations: [cite(line + 1, 'unguarded_path'), cite(line, 'restriction')],
   })
 }

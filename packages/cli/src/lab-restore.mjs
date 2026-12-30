@@ -51,7 +51,7 @@ import { LAB_ENV_FILE } from './lab-repo-copy.mjs'
 import { checkFirebaseLab, firebaseReports, recordsFirebase } from './lab-firebase.mjs'
 import { probeLabFirebase } from './lab-firebase-checks.mjs'
 import { readLabFirebase } from './lab-firebase-config.mjs'
-import { readLabSignIn, signInReports } from './lab-idp.mjs'
+import { readLabSignIn, signInReports, signInRoutes } from './lab-idp.mjs'
 import { awaitLabelledOneShots, labelledOneShots, oneShotsToRefill, runsOneShots } from './lab-oneshot.mjs'
 import {
   mintLabSupabase, pullRecordedSupabaseImages, recordsSupabase, supabaseProbe, supabaseReports, SUPABASE_NAME,
@@ -282,8 +282,8 @@ async function restoreAndReport(ctx, input) {
   const clerk = storedLabClerk({ home: input.home, project: labProjectName(input.repo), repo: input.repo, vendors: vendors.vendors })
   if (clerk.kind === 'failed') return refused(clerk.reason)
   const reports = [
-    ...vendors.vendors, LAB_MAIL_REPORT, ...signInReports(signIn), ...supabaseReports(supabase), ...firebaseReports(firebase),
-    ...notCoveredReports(manifest.notCovered),
+    ...vendors.vendors, LAB_MAIL_REPORT, ...signInReports(signIn), ...supabaseReports(supabase),
+    ...firebaseReports(firebase, signInRoutes(signIn)), ...notCoveredReports(manifest.notCovered),
   ]
   const clerked = labClerkWiring(clerk, reports, manifest.externalServices)
   const secrets = { lab: labSecretsToHide(input.repo), clerk: clerked.secrets, clerkFrom: clerked.from }

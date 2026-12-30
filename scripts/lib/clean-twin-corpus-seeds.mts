@@ -63,6 +63,7 @@ import {
   MULTIPART_CSRF_PIN_KEY,
   multipartCsrfSeedsOf,
 } from './clean-twin-corpus-multipart-csrf-seeds.mts'
+import { ENROLLMENT_PIN_KEY, enrollmentSeedsOf } from './clean-twin-corpus-enrollment-seeds.mts'
 import { WIRE_RBAC_PIN_KEY, wireRbacSeedsOf } from './clean-twin-corpus-wire-rbac-seeds.mts'
 import { CRYPTO_SCOPE_KEY, cryptoScopeSeedsOf } from './clean-twin-corpus-crypto-scope-seeds.mts'
 import { PREREQUISITE_PIN_KEY, prerequisiteSeedsOf } from './clean-twin-corpus-prereq-seeds.mts'
@@ -310,6 +311,8 @@ export interface CorpusSeeds {
   readonly forcedLogout: FuzzFixture[]
   /** Every confirming `credentialRedemptionPins` base (`clean-twin-corpus-credential-redemption-seeds.mts`): Family BO's seeds. */
   readonly credentialRedemption: FuzzFixture[]
+  /** Every confirming TP `crossAccountEnrollmentPins` input (`clean-twin-corpus-enrollment-seeds.mts`): the enrollment family's seeds. */
+  readonly enrollment: FuzzFixture[]
   /** Every confirming TP `sqlContainmentPins` round (`clean-twin-corpus-sql-containment-seeds.mts`): Family AL's seeds. */
   readonly sqlContainment: FuzzFixture[]
   /** Every confirming TP multipart `r6k2Pins` input (`clean-twin-corpus-multipart-csrf-seeds.mts`): Family AW's seeds. */
@@ -371,6 +374,7 @@ export function loadAllCorpusSeeds(): CorpusSeeds {
   const conservation: FuzzFixture[] = []
   const forcedLogout: FuzzFixture[] = []
   const credentialRedemption: FuzzFixture[] = []
+  const enrollment: FuzzFixture[] = []
   const sqlContainment: FuzzFixture[] = []
   const multipartCsrf: FuzzFixture[] = []
   const wireRbac: FuzzFixture[] = []
@@ -399,6 +403,8 @@ export function loadAllCorpusSeeds(): CorpusSeeds {
       forcedLogout.push(...forcedLogoutSeedsOf(file, JSON.parse(text) as unknown))
     if (text.includes(CREDENTIAL_REDEMPTION_PIN_KEY))
       credentialRedemption.push(...credentialRedemptionSeedsOf(file, JSON.parse(text) as unknown))
+    if (text.includes(ENROLLMENT_PIN_KEY))
+      enrollment.push(...enrollmentSeedsOf(file, JSON.parse(text) as unknown))
     if (text.includes(SQL_CONTAINMENT_PIN_KEY))
       sqlContainment.push(...sqlContainmentSeedsOf(file, JSON.parse(text) as unknown))
     if (text.includes(MULTIPART_CSRF_PIN_KEY))
@@ -460,6 +466,7 @@ export function loadAllCorpusSeeds(): CorpusSeeds {
     conservation,
     forcedLogout,
     credentialRedemption,
+    enrollment,
     sqlContainment,
     multipartCsrf,
     wireRbac,

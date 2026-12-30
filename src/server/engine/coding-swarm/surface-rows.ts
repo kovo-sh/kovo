@@ -22,7 +22,7 @@ import type {
   UnprovedOperationRow,
   UnprovedTally,
 } from './unproved-operations.ts'
-import type { SourceDirRow } from './board-frontier.ts'
+import type { SourceDirRow, TracedSink } from './board-frontier.ts'
 import type { DeclaredGraphqlRow } from './declared-graphql-surface.ts'
 import type {
   GetOnlyPathRow,
@@ -202,6 +202,8 @@ export interface RouteLedgerTally {
   readonly codeGraph: UnvisitedGraphTally | null
   /** Declared GraphQL root fields no answered request has shown a path for yet. */
   readonly unplacedGraphql: readonly DeclaredGraphqlRow[]
+  /** Markers one persona's write stored and another persona's later read showed. */
+  readonly tracedSinks: readonly TracedSink[]
   readonly openWork: SurfaceWorkCounts
   /** The rows behind `openWork.unreadSiblingsTotal`, in path order (`[]` without a ready graph). */
   readonly unreadSiblingDirs: readonly UnreadSiblingDir[]

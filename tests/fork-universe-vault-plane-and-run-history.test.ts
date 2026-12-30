@@ -15,6 +15,7 @@ import {
   type RunStateHistory,
   type StateUniverse,
 } from '../src/server/verify/policy-corroboration/fork-universe-scope.ts'
+import type { WireBindingHmac } from '../src/server/core/ports/kernel-host-ports.ts'
 import type { KisFact } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 
 const LIVE: StateUniverse = { kind: 'canonical' }
@@ -41,8 +42,26 @@ const minted = (body: unknown, over: Partial<KisFact> = {}): KisFact =>
 const probed = (over: Partial<KisFact> = {}): KisFact =>
   fact('p', TWO, { method: 'POST', path: '/api/v1/users/42', ...over })
 const BEARER = { authorization: `Bearer ${HIDDEN}` }
+/** The broker's custody of one hop: header name to the value it recorded there, and the values the vault put on. */
+const custodyOf = (sent: Record<string, string>, vault: readonly string[]): Partial<KisFact> => ({
+  wireAuthCustody: {
+    kind: 'projected',
+    custody: {
+      wireCredentialAtoms: Object.entries(sent).map(([name, hmac]) => ({
+        ...{ carrier: 'header', name, valueHmac: hmac as WireBindingHmac },
+      })),
+      ...{ setCookieTransitions: [], livenessAblatedAtomHmac: null },
+      hostPersonaBinding:
+        vault.length === 0
+          ? { kind: 'unbound' }
+          : { kind: 'persona', personaHandle: 'member', atomHmacs: vault as WireBindingHmac[] },
+    },
+  },
+})
+/** A hop whose vault filled every header in `names`. */
 const vaulted = (requestHeaders: Record<string, string>, ...names: string[]): Partial<KisFact> => ({
   ...{ requestHeaders, attestedAuthHeaders: names },
+  ...custodyOf(Object.fromEntries(names.map(name => [name.toLowerCase(), 'own'])), ['own']),
 })
 
 /** No read presented what `g` hid: `g` is scoped out of the round. */
@@ -87,6 +106,34 @@ describe('1. the plane a hidden value was sent on', () => {
         if (name !== 'an unattested credential')
           assert.equal(scopedOut(from, probed(beside)), false, `${name}, beside the vault's`)
       }
+  })
+
+  test('CLEAN: a listed header the script set may carry the token fork 1 minted', () => {
+    const listed = { requestHeaders: BEARER, attestedAuthHeaders: ['authorization'] }
+    const redeemed = custodyOf({ authorization: 'minted' }, [])
+    assert.equal(scopedOut(g, probed({ ...listed, ...redeemed })), false, 'no vault on the hop')
+    assert.equal(scopedOut(g, probed(listed)), false, 'no custody recorded')
+    const unprojected = { kind: 'unprojected', reason: 'broker_unprojected' } as const
+    assert.equal(scopedOut(g, probed({ ...listed, wireAuthCustody: unprojected })), false)
+    // The broker records no value for a custom header that redeems a token; the vault's own header is listed beside it.
+    const both = {
+      requestHeaders: { ...BEARER, 'X-Invite': HIDDEN },
+      attestedAuthHeaders: ['x-invite', 'authorization'],
+    }
+    const signedIn = custodyOf({ authorization: 'own' }, ['own'])
+    assert.equal(scopedOut(g, probed({ ...both, ...signedIn })), false, 'beside the session')
+    const readable = { ...listed, requestHeaders: { authorization: 'Bearer Zk3Lq9XvB7nM2pR5' } }
+    assert.equal(scopedOut(g, probed({ ...readable, ...redeemed })), false, 'a readable token')
+  })
+
+  test('TP: the one label a round view gives the headers of the vault is the session', () => {
+    const labelled = {
+      requestHeaders: { 'persona-vault': HIDDEN },
+      attestedAuthHeaders: ['cookie', 'persona-vault'],
+    }
+    assert.ok(scopedOut(g, probed({ ...labelled, ...custodyOf({ 'x-session': 'own' }, ['own']) })))
+    const unbound = custodyOf({ 'x-session': 'minted' }, [])
+    assert.equal(scopedOut(g, probed({ ...labelled, ...unbound })), false, 'CLEAN: nothing bound')
   })
 
   test('CLEAN: a raw token nobody else showed, sent outside the vault header', () => {

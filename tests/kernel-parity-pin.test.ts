@@ -55,7 +55,9 @@ import { isJwtCausalPin, jwtCausalPinVerdict } from './helpers/jwt-causal-pin.ts
 import { isReaderGate, judgeRecordedRaceRound } from './helpers/parity-recorded-race-round.ts'
 import { withOwnerCase } from './helpers/auth-bypass-owner-evidence.ts'
 import { authBypassPinVerdict } from './helpers/parity-auth-bypass-pin.ts'
-import { survivingPinRoute } from './helpers/parity-surviving-evaluator-pin.ts'
+import {
+  crossAccountEnrollmentPinVerdict, hasCrossAccountEnrollmentPins, survivingPinRoute, type CrossAccountEnrollmentPin,
+} from './helpers/parity-surviving-evaluator-pin.ts'
 import { ModuleWorkerPool, workerFanout } from './helpers/module-worker-pool.ts'
 import { isAnonymousReadRound, judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 import { corpusTenancyInput, type PinnedCorpusCase } from './helpers/ep-corpus-tenancy-input.ts'
@@ -140,6 +142,8 @@ interface Case {
   causalEvalExecPins?: CausalEvalExecPin[]
   /** Self-describing file-boundary variants (replayed here under `paths.fileBoundary: true`; `parity-file-boundary-pin.ts`). */
   fileBoundaryPins?: FileBoundaryPin[]
+  /** Self-describing cross-account enrollment rounds (`paths.crossAccountEnrollment: true`; `parity-surviving-evaluator-pin.ts`). */
+  crossAccountEnrollmentPins?: CrossAccountEnrollmentPin[]
   /** Self-describing field-scope membership witness (auto-discovered; never listed in FIELD_SCOPE_PINS). */
   fieldScopeMembership?: { mints: { exchange: string; objectId: string }[] } & FieldScopeMembershipClaim['witness']
 }
@@ -689,6 +693,7 @@ function caseVerdict(c: Case): Verdict & { failedStage?: string; rejectedBy?: st
   if (hasUniversalImpactPins(c)) return universalImpactPinVerdict(c)
   if (hasCausalEvalExecPins(c)) return causalEvalExecPinVerdict(c)
   if (hasFileBoundaryPins(c)) return fileBoundaryPinVerdict(c)
+  if (hasCrossAccountEnrollmentPins(c)) return crossAccountEnrollmentPinVerdict(c)
   if (c.paths.composite) return compositeVerdict(c)
   if (isWebhookCase(c)) return webhookVerdict(c)
   if (hasOobBoundaryPins(c)) return oobBoundaryVerdict(c)
@@ -714,7 +719,7 @@ const needsHostMintedOracle = (c: Case): boolean => {
 const isPinnable = (c: Case): boolean =>
   c.side !== 'retest' && !needsHostMintedOracle(c) && Boolean(c.paths.composite || (c.paths.proofReceipt && c.proofReceipt))
     || isTenancyCase(c) || isIntraRbacCase(c.id) || hasIntraRbacPin(c) || isFieldScopeCase(c.id) || c.fieldScopeMembership !== undefined
-    || hasUniversalImpactPins(c) || hasCausalEvalExecPins(c) || hasFileBoundaryPins(c)
+    || hasUniversalImpactPins(c) || hasCausalEvalExecPins(c) || hasFileBoundaryPins(c) || hasCrossAccountEnrollmentPins(c)
 
 /**
  * Stage/rejecter signature per FP case: `<failedStage>/<rejectedBy|->` for composite receipts,
