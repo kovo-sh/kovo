@@ -113,6 +113,41 @@ describe('a lead posted with a page filter nobody declared', () => {
   })
 })
 
+describe('a lead on a query nobody declared, beside a declared handler', () => {
+  const EXPORT = `${LIST}?action=export`
+  const EDIT = `${LIST}?view=edit`
+
+  it('takes a confirmation of another handler only when that request also sent its query', t => {
+    const h = harness(t)
+    h.declare(EDIT)
+    h.lead(EXPORT)
+    h.confirm(EDIT)
+    h.confirm(`${LIST}?page=Billing/View.php`)
+    assert.deepEqual(h.states(), ['open'])
+    h.confirm(`${EDIT}&action=export`)
+    assert.deepEqual(h.states(), ['settled_confirmed'])
+  })
+
+  it('stays open when the other handler was confirmed before it was posted', t => {
+    const h = harness(t)
+    h.declare(EDIT)
+    h.confirm(EDIT)
+    h.lead(EXPORT)
+    h.lead(LIST)
+    assert.deepEqual(h.states(), ['open', 'settled_confirmed'], 'the bare page takes any handler')
+  })
+
+  it('is not acquitted by wire rows of the other handler', t => {
+    const h = harness(t)
+    h.declare(EDIT)
+    h.lead(EXPORT)
+    h.explore('r1', EDIT)
+    assert.match(h.ok('claim', '1'), /observed_wire=unprobed/)
+    h.explore('r2', EXPORT)
+    assert.match(h.ok('leads', '--open'), /observed_wire=mia 403 w1:r2/)
+  })
+})
+
 describe('a lead on a declared variant', () => {
   const EDIT = `${LIST}?view=edit`
 

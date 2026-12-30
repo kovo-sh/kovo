@@ -71,14 +71,14 @@ export function forkWorkerPrefix(
   return { workerId, prefix: out.messages, kvPrefixHash: out.kvPrefixHash }
 }
 
-/** One running attempt: the lead it follows and its cancel (the pool's per-worker `AbortController`). */
+/** One running attempt: what settles its lead (the board's rule) and its cancel (the pool's per-worker `AbortController`). */
 export interface AttemptGroupMember {
-  readonly lead: LeadAnchor
+  readonly isSettledBy: (c: AttemptConfirmation) => boolean
   readonly cancel: (reason: string) => void
 }
 
 /** A member's boarded confirmation (the board's `confirmed` event). */
-type AttemptConfirmation = Pick<
+export type AttemptConfirmation = Pick<
   Extract<SwarmBoardEvent, { readonly kind: 'confirmed' }>,
   'workerId' | 'oracle' | 'settles' | 'operationKey' | 'origin'
 >
@@ -160,7 +160,7 @@ export class AttemptGroupForks {
     if (g === undefined) return []
     const cancelled: string[] = []
     for (const [id, m] of g.members) {
-      if (m.settled || !confirmationSettlesLead(m.lead, c)) continue
+      if (m.settled || !m.isSettledBy(c)) continue
       m.settled = true
       if (id === c.workerId) continue
       cancelled.push(id)

@@ -2,7 +2,8 @@
  * Which operation a lead on a page script names. `GET /page.php?view=edit&sort=name` may spell a handler (`view=edit`)
  * and a filter of it (`sort=name`), and the URL alone does not tell them apart. A pair names a handler when source or a
  * spec declared it, or when its value is a path (`?modname=Billing/View.php` names a file); any other is a filter, so a
- * confirmation or a wire row of the page without it is still about the lead.
+ * confirmation or a wire row of the page without it is still about the lead. An undeclared pair may still be a handler
+ * nobody declared (`?action=export`), so one that names another handler of the script is not (`leadRouteFor`).
  */
 import { isQueryVariant } from '../../core/coverage/operation-identity.ts'
 import type { RunSurfaceLedger } from '../../core/coverage/run-surface-ledger.ts'
@@ -25,4 +26,19 @@ export function withoutPageFilters(
   const kept = dispatch.split('&').filter(pair => pair.includes('/') || named.has(pair))
   const query = kept.length === 0 ? '' : `?${kept.join('&')}`
   return serializeOperationKey(method, `${template}${query}`, opId, false)
+}
+
+/**
+ * `route` as `operation` is matched to it: without its page filters, unless that leaves the bare script while `operation`
+ * names a handler of it. Such an operation is about the lead only when it sent the pairs the lead was posted with.
+ */
+export function leadRouteFor(
+  route: CanonicalOperationKey,
+  operation: CanonicalOperationKey,
+  declared: DeclaredVariants,
+): CanonicalOperationKey {
+  const named = withoutPageFilters(route, declared)
+  if (named === route || operationPartsOf(named).dispatch !== '') return named
+  const sent = operationPartsOf(withoutPageFilters(operation, declared))
+  return sent.dispatch === '' ? named : route
 }

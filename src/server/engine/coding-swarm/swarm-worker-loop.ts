@@ -231,7 +231,7 @@ export class SwarmWorkerPool {
     const group = this.o.board.attemptGroupOf(spec.workerId)
     if (group !== null)
       this.forks.join(group, spec.workerId, {
-        lead: this.o.board.leads.operationNamedBy(spec.lead),
+        isSettledBy: c => this.o.board.leads.isSettledBy(spec.lead, c),
         cancel: reason => void this.stop(spec.workerId, reason),
       })
     const controller = new AbortController()

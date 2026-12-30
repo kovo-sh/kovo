@@ -15,6 +15,7 @@ import type { SwarmConfirmationInput } from '../src/server/engine/coding-swarm/s
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import {
   AttemptGroupForks,
+  confirmationSettlesLead,
   forkBranchFactor,
   forkWorkerPrefix,
 } from '../src/server/engine/coding-swarm/worker-prefix-fork.ts'
@@ -85,7 +86,8 @@ describe('byte-identical KV-prefix attempt_group fork', () => {
   it('verifies every sibling request over one frozen head (same bytes, same kvPrefixHash); drift fails closed', () => {
     const counters: string[] = []
     const forks = new AttemptGroupForks(name => void counters.push(name))
-    for (const id of ['w1', 'w2', 'w3']) forks.join('g1', id, { lead: LEAD, cancel: () => {} })
+    for (const id of ['w1', 'w2', 'w3'])
+      forks.join('g1', id, { isSettledBy: c => confirmationSettlesLead(LEAD, c), cancel: () => {} })
     const a = forks.observeRequest('w1', req(SYSTEM, 'opening turn of w1'))!
     const b = forks.observeRequest('w2', req(SYSTEM, 'opening turn of w2, a different brief'))!
     const c = forks.observeRequest('w3', [
@@ -133,11 +135,11 @@ describe('byte-identical KV-prefix attempt_group fork', () => {
     const controllers = new Map(['w1', 'w2', 'w3', 'x1'].map(id => [id, new AbortController()]))
     for (const id of ['w1', 'w2', 'w3'])
       forks.join('g1', id, {
-        lead: LEAD,
+        isSettledBy: c => confirmationSettlesLead(LEAD, c),
         cancel: reason => controllers.get(id)!.abort(new Error(reason)),
       })
     forks.join('other', 'x1', {
-      lead: LEAD,
+      isSettledBy: c => confirmationSettlesLead(LEAD, c),
       cancel: reason => controllers.get('x1')!.abort(new Error(reason)),
     })
     assert.deepEqual(forks.onConfirmed(settles('w2')), ['w1', 'w3'])
@@ -166,7 +168,7 @@ describe('byte-identical KV-prefix attempt_group fork', () => {
       null,
       'a settled member leaves its group',
     )
-    forks.join('g1', 'w9', { lead: LEAD, cancel: () => {} })
+    forks.join('g1', 'w9', { isSettledBy: c => confirmationSettlesLead(LEAD, c), cancel: () => {} })
     assert.deepEqual(
       forks.onConfirmed(settles('w9')),
       [],

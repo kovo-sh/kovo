@@ -28,7 +28,10 @@ import { renderProveRunPlainText } from '../src/server/engine/coding-swarm/kovo-
 import { OriginLivenessMonitor } from '../src/server/engine/coding-swarm/origin-liveness.ts'
 import { proveDispositionOf } from '../src/server/engine/coding-swarm/prove-rejection-disposition.ts'
 import { ProveRejectTally } from '../src/server/engine/coding-swarm/root-finish-telemetry.ts'
-import { AttemptGroupForks } from '../src/server/engine/coding-swarm/worker-prefix-fork.ts'
+import {
+  AttemptGroupForks,
+  confirmationSettlesLead,
+} from '../src/server/engine/coding-swarm/worker-prefix-fork.ts'
 import type {
   MinimalSwarmRuntime,
   SwarmLlmPort,
@@ -351,7 +354,8 @@ describe('(e) relabels and cancels keep what the worker needs', () => {
       ['w4', 'bola'],
     ] as const)
       forks.join('g', id, {
-        lead: { origin: null, route: operationKey(route), oracle },
+        isSettledBy: c =>
+          confirmationSettlesLead({ origin: null, route: operationKey(route), oracle }, c),
         cancel: () => void cancelled.push(id),
       })
     forks.onConfirmed({

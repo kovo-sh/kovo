@@ -7,7 +7,10 @@ import { describe, test, type TestContext } from 'node:test'
 import type { ProofScriptOutcome } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { settledOracleRefsOf } from '../src/server/engine/coding-swarm/seam-receipt-identity.ts'
 import { agenticConfirmationOf } from '../src/server/engine/coding-swarm/shared-plane-receipts.ts'
-import { AttemptGroupForks } from '../src/server/engine/coding-swarm/worker-prefix-fork.ts'
+import {
+  AttemptGroupForks,
+  confirmationSettlesLead,
+} from '../src/server/engine/coding-swarm/worker-prefix-fork.ts'
 import {
   confirmedOracleRefs,
   describeOracles,
@@ -153,7 +156,7 @@ describe('the board and the fork registry compare oracle classes', () => {
       ['w9', 'compute_expr'],
     ] as const)
       forks.join('g', id, {
-        lead: { origin: null, route: ROUTE_KEY, oracle },
+        isSettledBy: c => confirmationSettlesLead({ origin: null, route: ROUTE_KEY, oracle }, c),
         cancel: () => void cancelled.push(id),
       })
     const { oracle, settles: proved } = commandProof
