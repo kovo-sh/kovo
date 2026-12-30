@@ -29,6 +29,9 @@ const { initialSetupState, saveSetupState } = await load('setup-state.mjs')
 const PROJECT = 'com.docker.compose.project'
 const DATA = 'kovo_kovo_data'
 const LAB = 'kovo-lab-shop-0123abcd'
+/** The file of the Firestore emulator, which all labs of an engine share. */
+const SHARED = 'kovo-firestore-emulator'
+const SHARED_LABELS = { 'dev.kovo.shared': 'firestore-emulator' }
 const PURGE = 'kovo uninstall --purge --json'
 const BEFORE_KOVO = '2026-01-01T00:00:00Z'
 const KOVO_START = '2026-06-01T00:00:00Z'
@@ -344,7 +347,12 @@ const assertOnlyTheUsers = (engine, extra = {}) => {
 
 test('a lab that uses the data volume does not keep it: labs, stack, volumes and networks are gone, the rest is untouched', async t => {
   const kovo = installed(t)
-  const engine = reusedDocker(kovo.home)
+  // The emulator's file goes with the last lab that used it.
+  const emulator = { labels: { [PROJECT]: LAB }, volumes: [SHARED] }
+  const engine = reusedDocker(kovo.home, {
+    containers: [container(`${LAB}-emulator-1`, 'eclipse-temurin:25', emulator)],
+    volumes: [volume(SHARED, SHARED_LABELS)],
+  })
   const answer = await kovo.kovo(engine)
   assert.equal(answer.status, 'ok', JSON.stringify(answer))
   assert.match(answer.data.message, /^Kovo was uninstalled\./)
@@ -431,17 +439,25 @@ test("the user's own container on Kovo's volume is not removed: the answer names
 test("what carries Kovo's label but may be another Kovo's is named and left alone", async t => {
   const kovo = installed(t)
   const labels = { 'dev.kovo.run': 'other' }
+  const lab = { labels: { [PROJECT]: 'their-lab' }, volumes: [SHARED] }
   const engine = reusedDocker(kovo.home, {
-    containers: [container('kovo-dev-db', 'postgres:17', { labels })],
-    volumes: [volume('dev-db', labels)],
+    containers: [
+      container('kovo-dev-db', 'postgres:17', { labels }),
+      container('their-lab-emulator-1', 'eclipse-temurin:25', lab),
+    ],
+    volumes: [volume('dev-db', labels), volume(SHARED, SHARED_LABELS)],
   })
   const answer = await kovo.kovo(engine)
   assert.equal(answer.status, 'error')
   assert.deepEqual(
     answer.remediation.map(r => r.command),
-    ['docker rm -f -v kovo-dev-db', 'docker volume rm dev-db', PURGE],
+    ['docker rm -f -v kovo-dev-db', 'docker volume rm dev-db', `docker volume rm ${SHARED}`, PURGE],
   )
-  assertOnlyTheUsers(engine, { containers: ['kovo-dev-db'], volumes: ['dev-db'] })
+  assert.match(answer.data.message, /kovo-firestore-emulator \(it carries Kovo's label, but may/)
+  assertOnlyTheUsers(engine, {
+    containers: ['kovo-dev-db', 'their-lab-emulator-1'],
+    volumes: ['dev-db', SHARED],
+  })
 })
 
 test('Docker does not answer: nothing is deleted, no success is claimed, and the answer says how to finish', async t => {

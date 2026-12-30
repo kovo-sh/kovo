@@ -12,19 +12,34 @@ import { fromBase64Url, isSignedBy, readJwt } from './jwt.mjs'
 
 /**
  * @typedef {{ id: string, privateKey: import('node:crypto').KeyObject, publicKey: import('node:crypto').KeyObject }} SigningKey
- * @typedef {'renewal' | 'administrator' | 'page'} SealPurpose
+ * @typedef {'renewal' | 'access' | 'page'} SealPurpose
  * @typedef {{ kind: 'other' } | { kind: 'forged' } | { kind: 'genuine', claims: Record<string, any> }} IdToken `other`: does not
  *   even say that it is an ID token of Firebase; `genuine`: made by this lab, but it may have run out
- * @typedef {{ exp: number, canSign: boolean }} Grant what an access token gives; `canSign`: it has the scope `cloud-platform`
+ * @typedef {'accounts' | 'firestore' | 'signing'} Opened what an access token may open: the calls of the administrator at the sign-in
+ *   service, Firestore, and a signature of the service account
+ * @typedef {{ exp: number, opens: Opened[] }} Grant what stands in an access token
+ * @typedef {'opens' | 'scope_missing' | 'refused'} Access `scope_missing`: a good token, for something else; `refused`: no access token
+ *   of the service account, or one that has run out
  * @typedef {{ project: string, projectNumber: string, webKey: string, accountEmail: string, issuer: string, idTokens: SigningKey,
  *   cookies: SigningKey, account: SigningKey, seal: (purpose: SealPurpose, value: unknown) => string,
  *   unseal: (purpose: SealPurpose, text: string) => any, readIdToken: (token: string) => IdToken,
- *   readAccessToken: (token: string, now: number) => Grant | null }} LabKeys `unseal` gives null for anything `seal` did not
- *   make; `readAccessToken` for anything but an access token of the service account that is good at `now` (in ms)
+ *   accessToken: (scopes: string[], exp: number) => string | null,
+ *   readAccessToken: (token: string, what: Opened, now: number) => Access }} LabKeys `unseal` gives null for anything `seal` did not
+ *   make; `accessToken` for scopes that open nothing in the lab; `exp` in seconds, `now` in ms
  */
 
 /** What the issuer of every ID token of Firebase begins with, before the project's id. */
 const ISSUERS = 'https://securetoken.google.com/'
+
+/** What each scope opens, the one place that says it. @type {ReadonlyMap<string, readonly Opened[]>} */
+const OPENED_BY = new Map(
+  Object.entries({
+    'cloud-platform': ['accounts', 'firestore', 'signing'],
+    datastore: ['firestore'],
+    firebase: ['accounts'],
+    identitytoolkit: ['accounts'],
+  }).map(([name, opens]) => [`https://www.googleapis.com/auth/${name}`, /** @type {Opened[]} */ (opens)]),
+)
 
 const newRsaKey = () =>
   generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({ type: 'pkcs8', format: 'pem' }).toString()
@@ -135,9 +150,15 @@ function labKeys(secrets, webKey) {
       const isOurs = header.kid === idTokens.id && isSignedBy(jwt, idTokens.publicKey) && claims.iss === issuer && claims.aud === project
       return isOurs ? { kind: 'genuine', claims } : { kind: 'forged' }
     },
-    readAccessToken(token, now) {
-      const grant = keys.unseal('administrator', token)
-      return grant !== null && now / 1000 < grant.exp ? grant : null
+    accessToken(scopes, exp) {
+      const opens = [...new Set(scopes.flatMap(scope => OPENED_BY.get(scope) ?? []))]
+      return opens.length === 0 ? null : keys.seal('access', { exp, opens })
+    },
+    readAccessToken(token, what, now) {
+      /** @type {Grant | null} */
+      const grant = keys.unseal('access', token)
+      if (grant === null || now / 1000 >= grant.exp) return 'refused'
+      return grant.opens.includes(what) ? 'opens' : 'scope_missing'
     },
   }
   return keys

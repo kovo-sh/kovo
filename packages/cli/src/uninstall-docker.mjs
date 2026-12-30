@@ -22,6 +22,7 @@ import {
 } from './docker-leftovers.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { labEngine, sandboxOf } from './lab-engine.mjs'
+import { FIRESTORE_EMULATOR_VOLUME } from './lab-firebase-names.mjs'
 import { rememberedLabFolders } from './lab-folders.mjs'
 import { lastLine } from './lab-network.mjs'
 import { recordedLabs } from './lab-record.mjs'
@@ -306,7 +307,8 @@ export function dockerPurge(ctx, { home, config, ownedRuntime }) {
       return lab !== undefined && inScope(scope, own => own === lab)
     }
     const isStacks = v => {
-      if (labProjectOf(v) !== undefined) return false
+      // The file of the Firestore emulator is no data of the user's, so only a purge has to do with it.
+      if (labProjectOf(v) !== undefined || v.name === FIRESTORE_EMULATOR_VOLUME) return false
       const owner = volumeOwner(v, state, scoped)
       return owner === 'ours' || (owner === 'unsure' && proven.has(v.name))
     }

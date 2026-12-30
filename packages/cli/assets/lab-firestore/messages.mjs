@@ -1,31 +1,69 @@
 // The messages of the Firestore API (`google.firestore.v1`, https://firestore.googleapis.com/$discovery/rest?version=v1) as far as the
 // lab's calls use them, and the one reader of them, for what an app sends and for what the emulator answers. A message is read into a
 // new one, field by field: what is not named here does not get through, in either direction.
-import { badPayload, badRequest, invalid, notInLab } from './refusals.mjs'
+import {
+  badPayload, badRequest, beyondDouble, collectionIsPath, cursorElsewhere, invalid, mustNotBeSet, notInLab, otherDatabase,
+} from './refusals.mjs'
 
 /**
- * @typedef {string | { list: string } | { map: string }} Kind a plain kind of {@link PLAIN}, a word of {@link WORDS} or a message of
- *   {@link MESSAGES}; many of one; or a table of them by free names
- * @typedef {{ fields: Record<string, Kind>, oneOf: Record<string, string[]> }} Message `oneOf`: of these fields at most one may stand
+ * @typedef {string | { list: string } | { map: string } | { ignored: string }} Kind a plain kind of {@link PLAIN}, a word of
+ *   {@link WORDS}, a name (`names` of {@link createReader}) or a message of {@link MESSAGES}; many of one; a table of them by free
+ *   names; or one that has to be right and decides nothing, so it does not go on
+ * @typedef {{ fields: Record<string, Kind>, oneOf: Record<string, string[]>, type: string | null,
+ *   judge: (read: Record<string, any>, database: string) => void }} Message `oneOf`: of these fields at most one may stand; `type`:
+ *   Google's name of it, null when it is the one in {@link MESSAGES}; `judge`: refuses what only shows in the whole message
  */
 
 /** @param {string} kind */
 const list = kind => ({ list: kind })
 /** @param {string} kind */
 const map = kind => ({ map: kind })
+/** @param {string} kind */
+const ignored = kind => ({ ignored: kind })
 /** The API knows the field and the lab has nothing for it yet. */
 const LATER = 'later'
 /** Only the emulator says it, and it does not go on to the app. */
 const DROPPED = 'dropped'
 
 /** @param {Record<string, Kind>} fields @param {Record<string, string[]>} [oneOf] @returns {Message} */
-const message = (fields, oneOf = {}) => ({ fields, oneOf })
+const message = (fields, oneOf = {}) => ({ fields, oneOf, type: null, judge: () => {} })
 /** A message of which only one field may stand. @param {string} name @param {Record<string, Kind>} fields */
 const choice = (name, fields) => message(fields, { [name]: Object.keys(fields) })
+
+/** A document in a call whose address names it; the service sets its times. @param {Kind} name what the message may say of the name */
+const documentOfAddress = name => ({
+  ...message({ name, fields: map('Value'), createTime: ignored('time'), updateTime: ignored('time') }), type: 'Document',
+})
+
+/** The field of a query that is the document's id. */
+const DOCUMENT_ID = '__name__'
+/**
+ * The first other database that a value to compare ids with leads to, or undefined. A field of a document may hold such a reference; an
+ * id in a query may not. The emulator refuses it too, but only after the rules have spoken.
+ * @param {Record<string, any> | undefined} value a `Value`, also a list @param {string} database
+ */
+const otherDatabaseIn = (value, database) =>
+  [value, ...(value?.arrayValue?.values ?? [])]
+    .map(one => /^projects\/[^/]+\/databases\/[^/]+/.exec(one?.referenceValue ?? '')?.[0])
+    .find(its => its !== undefined && its !== database)
+
+/** @type {Message['judge']} */
+function judgeFilter({ field, value }, database) {
+  const other = field?.fieldPath === DOCUMENT_ID ? otherDatabaseIn(value, database) : undefined
+  if (other !== undefined) throw otherDatabase(database, other)
+}
+/** The values of a start or an end stand in the order of `orderBy`. @type {Message['judge']} */
+function judgeCursors({ orderBy = [], startAt, endAt }, database) {
+  for (const [i, { field }] of orderBy.entries())
+    if (field?.fieldPath === DOCUMENT_ID && [startAt, endAt].some(at => otherDatabaseIn(at?.values?.[i], database) !== undefined))
+      throw cursorElsewhere()
+}
 
 /** @type {Record<string, Message>} */
 const MESSAGES = {
   Document: message({ name: 'document', fields: map('Value'), createTime: 'time', updateTime: 'time' }),
+  CreatedDocument: documentOfAddress(ignored('unset')),
+  PatchedDocument: documentOfAddress(ignored('text')),
   Value: choice('value_type', {
     nullValue: 'null', booleanValue: 'flag', integerValue: 'whole', doubleValue: 'number', timestampValue: 'time', stringValue: 'text',
     bytesValue: 'bytes', referenceValue: 'text', geoPointValue: 'LatLng', arrayValue: 'ArrayValue', mapValue: 'MapValue',
@@ -52,16 +90,19 @@ const MESSAGES = {
     { transform_type: ['setToServerValue', 'increment', 'maximum', 'minimum', 'appendMissingElements', 'removeAllFromArray'] },
   ),
 
-  StructuredQuery: message({
-    select: 'Projection', from: list('CollectionSelector'), where: 'Filter', orderBy: list('Order'), startAt: 'Cursor', endAt: 'Cursor',
-    offset: 'small', limit: 'small', findNearest: LATER,
-  }),
+  StructuredQuery: {
+    ...message({
+      select: 'Projection', from: list('CollectionSelector'), where: 'Filter', orderBy: list('Order'), startAt: 'Cursor',
+      endAt: 'Cursor', offset: 'small', limit: 'small', findNearest: LATER,
+    }),
+    judge: judgeCursors,
+  },
   Projection: message({ fields: list('FieldReference') }),
   FieldReference: message({ fieldPath: 'text' }),
-  CollectionSelector: message({ collectionId: 'text', allDescendants: 'flag' }),
+  CollectionSelector: message({ collectionId: 'collection', allDescendants: 'flag' }),
   Filter: choice('filter_type', { compositeFilter: 'CompositeFilter', fieldFilter: 'FieldFilter', unaryFilter: 'UnaryFilter' }),
   CompositeFilter: message({ op: 'CompositeOperator', filters: list('Filter') }),
-  FieldFilter: message({ field: 'FieldReference', op: 'FieldOperator', value: 'Value' }),
+  FieldFilter: { ...message({ field: 'FieldReference', op: 'FieldOperator', value: 'Value' }), judge: judgeFilter },
   UnaryFilter: message({ op: 'UnaryOperator', field: 'FieldReference' }),
   Order: message({ field: 'FieldReference', direction: 'Direction' }),
   Cursor: message({ values: list('Value'), before: 'flag' }),
@@ -146,11 +187,13 @@ const PLAIN = {
       return number === undefined ? undefined : Number(number)
     },
   },
+  // Minus zero becomes 0, unlike at the real service: the emulator stores 0 even for the text `"-0"`, so nothing here can keep it.
   number: {
     type: 'TYPE_DOUBLE',
     read: value => {
       if (typeof value === 'number' || ['NaN', 'Infinity', '-Infinity'].includes(value)) return value
-      return typeof value === 'string' && /^-?\d+(\.\d+)?([eE][+-]?\d+)?$/.test(value) ? Number(value) : undefined
+      const number = typeof value === 'string' && /^-?\d+(\.\d+)?([eE][+-]?\d+)?$/.test(value) ? Number(value) : undefined
+      return Number.isFinite(number) ? number : undefined
     },
   },
   time: {
@@ -185,17 +228,28 @@ export const areIds = ids => ids.every(id => id !== '' && id !== '.' && id !== '
 export function createReader(database) {
   const documents = `${database}/documents/`
 
-  /** The full name of a document of this database, or a refusal. @param {unknown} value @param {string} at */
-  function documentName(value, at) {
-    if (typeof value !== 'string') throw wrongKind(at, 'TYPE_STRING', value)
-    const ids = value.startsWith(documents) ? value.slice(documents.length).split('/') : []
-    if (ids.length === 0 || ids.length % 2 !== 0 || !areIds(ids)) throw badRequest()
-    return value
+  /** What a message may name, each judged as a text. @type {Record<string, (name: string, at: string) => void>} */
+  const names = {
+    /** The full name of a document of this database. */
+    document(name) {
+      const ids = name.startsWith(documents) ? name.slice(documents.length).split('/') : []
+      if (ids.length === 0 || ids.length % 2 !== 0 || !areIds(ids)) throw badRequest()
+    },
+    collection(name) {
+      if (name.includes('/')) throw collectionIsPath(name)
+    },
+    /** Nothing: an empty text is a field left out. */
+    unset(name, at) {
+      if (name !== '') throw mustNotBeSet(at)
+    },
   }
 
   /** @param {unknown} value @param {Kind} kind @param {string} at where it stands, in Google's words @returns {unknown} */
   function readKind(value, kind, at) {
+    // `JSON.parse` makes this of a number that is too large, and of nothing else.
+    if (value === Infinity || value === -Infinity) throw beyondDouble()
     if (typeof kind === 'object') {
+      if ('ignored' in kind) return readKind(value, kind.ignored, at)
       if ('list' in kind) {
         if (!Array.isArray(value)) throw badRequest()
         return value.map((item, i) => readKind(item, kind.list, `${at}[${i}]`))
@@ -205,7 +259,11 @@ export function createReader(database) {
       for (const [i, [name, item]] of Object.entries(value).entries()) table[name] = readKind(item, kind.map, `${at}[${i}].value`)
       return table
     }
-    if (kind === 'document') return documentName(value, at)
+    if (Object.hasOwn(names, kind)) {
+      if (typeof value !== 'string') throw wrongKind(at, 'TYPE_STRING', value)
+      names[kind](value, at)
+      return value
+    }
     if (Object.hasOwn(WORDS, kind)) {
       const { type, words } = WORDS[kind]
       if (typeof value === 'string' && words.includes(value)) return value
@@ -224,10 +282,10 @@ export function createReader(database) {
    * @returns {Record<string, any>}
    */
   function readMessage(value, name, at) {
-    const { fields, oneOf } = MESSAGES[name]
+    const { fields, oneOf, type, judge } = MESSAGES[name]
     if (!isObject(value)) {
       if (at === '') throw badPayload('Unknown name "": Root element must be a message.')
-      throw wrongKind(at, `type.googleapis.com/google.firestore.v1.${name}`, value)
+      throw wrongKind(at, `type.googleapis.com/google.firestore.v1.${type ?? name}`, value)
     }
     const out = Object.create(null)
     for (const [given, inner] of Object.entries(value)) {
@@ -244,8 +302,10 @@ export function createReader(database) {
       for (const [group, members] of Object.entries(oneOf))
         if (members.includes(field) && members.some(member => Object.hasOwn(out, member)))
           throw invalid(`Invalid value at '${at}' (oneof), oneof field '${group}' is already set. Cannot set '${field}'`)
-      out[field] = inner === null ? null : readKind(inner, kind, `${at === '' ? '' : `${at}.`}${snakeCase(field)}`)
+      const read = inner === null ? null : readKind(inner, kind, `${at === '' ? '' : `${at}.`}${snakeCase(field)}`)
+      if (typeof kind === 'string' || !('ignored' in kind)) out[field] = read
     }
+    judge(out, database)
     return out
   }
 

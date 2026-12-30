@@ -2,7 +2,8 @@
  * A lab with `firebase.firestore` on a real engine: the real boot, Google's emulator behind Kovo's server, and an app with the unchanged
  * `firebase` library. One lab goes through all of it, in this order:
  *
- * - the 239 plain questions get the real service's answers, words included, over the lab's own names, gate and certificates;
+ * - the 239 plain questions and those of group V get the real service's answers, words included, over the lab's own names, gate and
+ *   certificates;
  * - the app's server signs Ada in, reads her note and is refused Bob's; another service reaches Kovo's server and not the emulator;
  * - the emulator alone is killed, then the server alone: a restart brings both back, empty, with the rules in force, and says so;
  * - a rules file with a mistake fails the boot with the line and the column;
@@ -27,7 +28,7 @@ import {
   differences,
   type FirestorePlace,
 } from './helpers/firestore-questions/index.ts'
-import { PLAIN_QUESTIONS } from './helpers/firestore-slice.ts'
+import { askMessages, messageDifferences, PLAIN_QUESTIONS } from './helpers/firestore-slice.ts'
 import { strangerOwned } from './helpers/owner-labels.ts'
 
 const SRC = resolve(import.meta.dirname, '..', 'packages', 'cli', 'src')
@@ -341,6 +342,9 @@ test(
     t.diagnostic(`${rows.length} questions in ${((Date.now() - asked) / 1000).toFixed(1)} s`)
     assert.equal(rows.length, 239)
     assert.deepEqual(differences(rows), [])
+    const messages = await askMessages(place)
+    assert.equal(messages.length, 35)
+    assert.deepEqual(messageDifferences(messages), [])
     await memory('after all questions')
     await lab.inside(
       'kovo-firebase',

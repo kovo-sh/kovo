@@ -4,6 +4,7 @@
 import { readFileSync } from 'node:fs'
 import { GATE_IMAGE } from './lab-egress.mjs'
 import { BUILDKIT_IMAGE } from './lab-build.mjs'
+import { FIRESTORE_EMULATOR_VOLUME } from './lab-firebase-names.mjs'
 import { PROJECT_LABEL } from './lab-network.mjs'
 import { inScope, isLab, labProjectOf } from './lab-scope.mjs'
 import { BUNDLED_COMPOSE } from './stack-files.mjs'
@@ -66,6 +67,9 @@ export async function readImages(docker) {
 export function volumeOwner(volume, state, names) {
   const lab = labProjectOf(volume)
   if (lab !== undefined) return labOwner(lab, names.labs)
+  // Every Kovo on this engine shares the emulator's file and loads it again when it is gone, so it only matters whether one uses it now.
+  if (volume.name === FIRESTORE_EMULATOR_VOLUME && isKovoLabelled(volume.labels))
+    return state.containers.some(c => c.volumes.includes(volume.name)) ? 'unsure' : 'ours'
   const owner = stackVolumeOwner(volume, state, names)
   return owner === 'foreign' && isKovoLabelled(volume.labels) ? 'unsure' : owner
 }

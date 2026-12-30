@@ -38,6 +38,14 @@ export const LAB_MAIL_REPORT = Object.freeze({
 export const LAB_EXT_DIR = '/kovo-ext'
 
 /**
+ * What a helper container is started with: no rights, no writes but to its volumes, and the engine's own init as PID 1, because a bare
+ * Node there ignores a signal it has no handler for, and hangs the teardown.
+ */
+export const HARDENED = Object.freeze({
+  init: /** @type {const} */ (true), read_only: /** @type {const} */ (true), cap_drop: ['ALL'], security_opt: ['no-new-privileges:true'],
+})
+
+/**
  * @param {{ image: string, entrypoint: string[], environment: Record<string, string>, folder: ExtMount }} run
  * @returns {ExtContainer}
  */
@@ -45,11 +53,7 @@ function container({ image, entrypoint, environment, folder }) {
   return {
     image,
     pull_policy: 'never',
-    // The engine's own init is PID 1: a bare Node there ignores a signal it has no handler for, and hangs the teardown.
-    init: true,
-    read_only: true,
-    cap_drop: ['ALL'],
-    security_opt: ['no-new-privileges:true'],
+    ...HARDENED,
     entrypoint,
     environment,
     volumes: [folder],
@@ -63,10 +67,18 @@ function container({ image, entrypoint, environment, folder }) {
  */
 export const HELPER_HEALTH_TIMING = Object.freeze({ interval: '10s', timeout: '2s', start_period: '60s', start_interval: '1s' })
 
-/** `node -e` check that the front accepts connections (it opens once the records are loaded). */
-const LISTENING =
-  `process.getBuiltinModule('node:net').connect(${LAB_EXT_PIPES[0].port},'127.0.0.1')` +
-  ".on('connect',()=>process.exit(0)).on('error',()=>process.exit(1))"
+/**
+ * The health check of a service on a Node image: its port accepts connections, and it opens that once it is ready.
+ * @param {number} port
+ */
+export const listensOn = port => ({
+  test: [
+    'CMD', 'node', '-e',
+    `process.getBuiltinModule('node:net').connect(${port},'127.0.0.1')` +
+      ".on('connect',()=>process.exit(0)).on('error',()=>process.exit(1))",
+  ],
+  ...HELPER_HEALTH_TIMING,
+})
 
 /**
  * The compose service of a booted lab. @param {{ image: string, volume: string, subpath: string, signIn: object | null }}
@@ -82,7 +94,7 @@ export function labExtService({ image, volume, subpath, signIn }) {
       environment: { KOVO_LAB_EXT: JSON.stringify({ signIn }).replaceAll('$', '$$$$') },
       folder: { type: 'volume', source: volume, target: LAB_EXT_DIR, volume: { subpath } },
     }),
-    healthcheck: { test: ['CMD', 'node', '-e', LISTENING], ...HELPER_HEALTH_TIMING },
+    healthcheck: listensOn(LAB_EXT_PIPES[0].port),
   }
 }
 

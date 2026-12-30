@@ -24,7 +24,6 @@ export const wrongCredential = () =>
       'credential. See https://developers.google.com/identity/sign-in/web/devconsole-project.',
   )
 export const tokenRanOut = () => new Refusal(401, 'UNAUTHENTICATED', 'Missing or invalid authentication.')
-/** Not recorded: Google's words of every API for a token without the scope. */
 export const scopeMissing = () => new Refusal(403, 'PERMISSION_DENIED', 'Request had insufficient authentication scopes.')
 export const otherProject = () => new Refusal(403, 'PERMISSION_DENIED', 'Permission denied on the service.')
 /** @param {string} database @param {string} project */
@@ -40,6 +39,16 @@ export const noDatabase = (database, project) =>
 export const invalid = message => new Refusal(400, 'INVALID_ARGUMENT', message)
 /** @param {string} why */
 export const badPayload = why => invalid(`Invalid JSON payload received. ${why}`)
+/** @param {string} id */
+export const collectionIsPath = id => invalid(`Collection id "${id}" is invalid because it contains "/".`)
+/** @param {string} at the field, in Google's words */
+export const mustNotBeSet = at => invalid(`${at} must not be set`)
+/** @param {string} database @param {string} asked the full names of the two */
+export const otherDatabase = (database, asked) =>
+  invalid(`The request was for database '${database}' but was attempting to access database '${asked}'`)
+export const cursorElsewhere = () => invalid('The cursor key is in a different database than the query')
+/** The real service quotes the text around the number after this. */
+export const beyondDouble = () => badPayload('Number exceeds the range of double.')
 /** Not recorded: Google's general words, for a request whose own were not. */
 export const badRequest = () => invalid('Request contains an invalid argument.')
 /** Kovo's words, never Google's: the real service has this and the lab does not. @param {string} what */

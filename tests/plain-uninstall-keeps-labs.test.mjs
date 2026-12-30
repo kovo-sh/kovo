@@ -495,6 +495,9 @@ function withoutLabs(t) {
 
 test("the answer names both volumes in the user's Docker, and how to delete them, in the text and in the JSON", async t => {
   const pc = withoutLabs(t)
+  // The emulator's file, which all labs share, holds nothing of the user's: it stays, and is not among the data.
+  const shared = { 'dev.kovo.shared': 'firestore-emulator' }
+  pc.engine.state.volume.push({ name: 'kovo-firestore-emulator', labels: shared })
   const before = volumesOf(pc.engine)
   const { message, kept } = (await pc.kovo('uninstall')).data
   assert.deepEqual(volumesOf(pc.engine), before)
