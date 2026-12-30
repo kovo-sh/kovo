@@ -91,11 +91,6 @@ const heldFor = (jar: JarSlots, a: WireCredentialAtom, requestPath: string): Hel
           cookiePathMatches(requestPath, c.path),
       )
 
-const firstStray = (jar: JarSlots, read: JarWireRead): WireCredentialAtom | null =>
-  read.presented.find(
-    a => !heldFor(jar, a, read.requestPath).some(c => c.source === 'bootstrap'),
-  ) ?? null
-
 /**
  * The first atom `read` presented that is NOT a bootstrap cookie of the jar after replaying `priorHops` (in jar order).
  * `null` = all bootstrap.
@@ -104,7 +99,10 @@ export function firstNonBootstrapAtom(
   priorHops: readonly JarWireHop[],
   read: JarWireRead,
 ): WireCredentialAtom | null {
-  return firstStray(replayPriorHops(priorHops), read)
+  const jar = replayPriorHops(priorHops)
+  const isBootstrap = (a: WireCredentialAtom): boolean =>
+    heldFor(jar, a, read.requestPath).some(c => c.source === 'bootstrap')
+  return read.presented.find(a => !isBootstrap(a)) ?? null
 }
 
 /** Seal `before -> ceremony -> after` on one jar; `priorHops` are the jar hops strictly before `before`. */
@@ -120,15 +118,14 @@ export function sealJarAtomAlgebra(input: {
     reason,
     detail,
   })
-  const jar = replayPriorHops(priorHops)
-  const stray = firstStray(jar, before)
+  const stray = firstNonBootstrapAtom(priorHops, before)
   if (stray) {
     return gap(
       'blocked_read_has_session',
       `beforeRead carried ${stray.carrier} "${stray.name}" not minted by a vault-free hop earlier on this jar`,
     )
   }
-  applyTransitions(jar, before, 'bootstrap')
+  const jar = replayPriorHops([...priorHops, before])
   const rodeBefore = new Set(before.presented.map(atomKey))
   // Every cookie value the jar was ever handed before the ceremony: re-issuing one is no new credential.
   const seen = new Set(
