@@ -13,27 +13,25 @@ export const KOVO_AUTH_JAR_DECLARATIONS = [
 ].join('\n')
 
 /** The declared `csrf` binding of `KovoFetchInit` (`prove-csrf-binding.ts` parses and applies it). */
-export const KOVO_CSRF_BINDING_DECLARATIONS = [
-  '/**',
-  ' * Where one request gets its anti-forgery token (`from`) and where it carries it (`to`), both named by you: the host',
-  " * never tries another name. `fromPath` / `primePath` is a path on the request's origin, fetched first with GET as the",
-  ' * same user (a recorded request). When that GET is refused or redirected (`session_expired`), or the named token is',
-  ' * missing (`token_absent`), the call throws and the request is not sent. The probe of a csrf_bypass proof never gets a',
-  ' * token. Not for `kovo.sync` or `kovo.jar()`. Example:',
-  " * `csrf: { from: { kind: 'form_field', name: 'authenticity_token', fromPath: '/form' }, to: { kind: 'body_field', name: 'authenticity_token' } }`",
-  ' */',
-  'interface CsrfBinding {',
-  '  from:',
-  '    /** The value as this round\'s responses set it; `primePath` names a GET that sets it. */',
-  "    | { kind: 'cookie'; name: string; primePath?: string }",
-  '    /** A response header of `fromPath`. */',
-  "    | { kind: 'header'; name: string; fromPath: string }",
-  "    /** The JSON string at a JSON Pointer (`'/csrf/token'`) or dotted path. */",
-  "    | { kind: 'json'; pointer: string; fromPath: string }",
-  '    /** `<input name>` (its `value`) or `<meta name>` (its `content`). */',
-  "    | { kind: 'form_field'; name: string; fromPath: string }",
-  '  /** `body_field`: a member of a JSON object, or a field of a url-encoded or multipart body. */',
-  "  to: { kind: 'header' | 'body_field' | 'query'; name: string }",
-  '}',
-  '',
-].join('\n')
+export const KOVO_CSRF_BINDING_DECLARATIONS = `/**
+ * Where one request gets its anti-forgery token (\`from\`) and where it carries it (\`to\`), both named by you: the host
+ * never tries another name. \`fromPath\` / \`primePath\` is a path on the request's origin, fetched first with GET as the
+ * same user (a recorded request). When that GET is refused or redirected (\`session_expired\`), or the named token is
+ * missing (\`token_absent\`), the call throws and the request is not sent. The probe of a csrf_bypass proof never gets a
+ * token. Not for \`kovo.sync\` or \`kovo.jar()\`. Share one as \`const csrf = { ... } satisfies CsrfBinding\`. Example:
+ * \`csrf: { from: { kind: 'form_field', name: 'authenticity_token', fromPath: '/form' }, to: { kind: 'body_field', name: 'authenticity_token' } }\`
+ */
+interface CsrfBinding {
+  from:
+    /** The value exactly as this round's responses set it; \`primePath\` names a GET that sets it. */
+    | { kind: 'cookie'; name: string; primePath?: string }
+    /** A response header of \`fromPath\`. */
+    | { kind: 'header'; name: string; fromPath: string }
+    /** The JSON string at a JSON Pointer (\`'/csrf/token'\`) or dotted path. */
+    | { kind: 'json'; pointer: string; fromPath: string }
+    /** \`<input name>\` (its \`value\`) or \`<meta name>\` (its \`content\`). */
+    | { kind: 'form_field'; name: string; fromPath: string }
+  /** \`body_field\`: a member of a JSON object, or a field of a url-encoded or multipart body. */
+  to: { kind: 'header' | 'body_field' | 'query'; name: string }
+}
+`

@@ -225,7 +225,7 @@ export function normalizeProveHttpCall(...args: unknown[]): NormalizedProveHttpC
   const { csrf, ...call } = normalizeUserFetchCall(...args)
   if (typeof csrf === 'object')
     throw misuse(
-      '"csrf" must be \'auto\' or \'omit\' in kovo.sync and kovo.jar(); a { from, to } binding works on a plain user.fetch',
+      "\"csrf\" must be 'auto' or 'omit' in kovo.sync and kovo.jar(); a { from, to } binding works on a plain user.fetch",
     )
   return call
 }

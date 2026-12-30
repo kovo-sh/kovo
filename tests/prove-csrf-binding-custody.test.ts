@@ -6,6 +6,7 @@
 import assert from 'node:assert/strict'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { describe, it, type TestContext } from 'node:test'
+import { brokerCsrfSecretLabel } from '../src/server/boundary/transport/broker-csrf-attestation.ts'
 import type { ProofScriptOutcome } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import {
   bindCsrfRequest,
@@ -55,7 +56,11 @@ function portOf(answer: CsrfSourceExchange, earlier: readonly CsrfSourceExchange
 }
 
 const FULL_PAGE = page({
-  responseHeaders: { 'x-guard': TOKEN, 'x-csrf-token': DECOY, 'set-cookie': `guard=${TOKEN}; Path=/` },
+  responseHeaders: {
+    'x-guard': TOKEN,
+    'x-csrf-token': DECOY,
+    'set-cookie': `guard=${TOKEN}; Path=/`,
+  },
 })
 const SOURCES: readonly (readonly [CsrfBindingSource, CsrfSourceExchange])[] = [
   [{ kind: 'cookie', name: 'guard', primePath: '/src' }, FULL_PAGE],
@@ -73,19 +78,27 @@ const SOURCES: readonly (readonly [CsrfBindingSource, CsrfSourceExchange])[] = [
 ]
 
 /** Each body carrier, and the token as that body's `guard` field. */
-const BODIES: readonly (readonly [Record<string, unknown>, (req: ProveHttpRequest) => unknown])[] = [
-  [{ json: { a: 1 } }, r => (r.json as Record<string, unknown>)['guard']],
-  [{ body: { a: 1 } }, r => (JSON.parse(r.body ?? '') as Record<string, unknown>)['guard']],
-  [{ form: { a: 1 } }, r => new URLSearchParams(r.body).get('guard')],
-  [{ multipart: [{ name: 'a', value: '1' }] }, r => r.multipartParts?.find(p => p.name === 'guard')?.value],
-]
+const BODIES: readonly (readonly [Record<string, unknown>, (req: ProveHttpRequest) => unknown])[] =
+  [
+    [{ json: { a: 1 } }, r => (r.json as Record<string, unknown>)['guard']],
+    [{ body: { a: 1 } }, r => (JSON.parse(r.body ?? '') as Record<string, unknown>)['guard']],
+    [{ form: { a: 1 } }, r => new URLSearchParams(r.body).get('guard')],
+    [
+      { multipart: [{ name: 'a', value: '1' }] },
+      r => r.multipartParts?.find(p => p.name === 'guard')?.value,
+    ],
+  ]
 
 const bound = async (
   binding: CsrfBinding,
   init: Record<string, unknown>,
   port: CsrfBindingPort,
 ): Promise<ProveHttpRequest> => {
-  const call = normalizeUserFetchCall('alice', '/w?x=1#f', { method: 'POST', ...init, csrf: binding })
+  const call = normalizeUserFetchCall('alice', '/w?x=1#f', {
+    method: 'POST',
+    ...init,
+    csrf: binding,
+  })
   return (await bindCsrfRequest('token_allowed', call.csrf, call.req, port)).req
 }
 
@@ -93,7 +106,11 @@ describe('every declared source reaches every declared target', () => {
   for (const [from, answer] of SOURCES) {
     it(`from ${from.kind}`, async () => {
       const { port, reads } = portOf(answer)
-      const header = await bound({ from, to: { kind: 'header', name: 'X-Send' } }, { json: {} }, port)
+      const header = await bound(
+        { from, to: { kind: 'header', name: 'X-Send' } },
+        { json: {} },
+        port,
+      )
       assert.equal(header.headers?.['X-Send'], TOKEN)
       const query = await bound({ from, to: { kind: 'query', name: 'g' } }, { json: {} }, port)
       assert.equal(query.url, `/w?x=1&g=${TOKEN}#f`)
@@ -136,7 +153,10 @@ describe('an unresolved source fails closed', () => {
   it('401, 403 and a redirect are session_expired', async () => {
     for (const [from] of SOURCES)
       for (const status of [401, 403, 302]) {
-        const headers = { ...FULL_PAGE.responseHeaders, ...(status === 302 ? { location: '/enter' } : {}) }
+        const headers = {
+          ...FULL_PAGE.responseHeaders,
+          ...(status === 302 ? { location: '/enter' } : {}),
+        }
         const found = await resolveCsrfBinding(
           from,
           portOf(page({ status, responseHeaders: headers })).port,
@@ -175,7 +195,10 @@ describe('an unresolved source fails closed', () => {
       assert.equal((await resolveCsrfBinding(cookie, port)).kind, 'token_absent', line)
       assert.deepEqual(reads, [], 'no primePath, no GET')
     }
-    assert.equal((await resolveCsrfBinding(cookie, portOf(page(), [FULL_PAGE]).port)).kind, 'resolved')
+    assert.equal(
+      (await resolveCsrfBinding(cookie, portOf(page(), [FULL_PAGE]).port)).kind,
+      'resolved',
+    )
   })
 })
 
@@ -215,7 +238,18 @@ describe('a binding is never applied where the token must be missing', () => {
       [{ from: { kind: 'guess' }, to }, /csrf\.from\.kind/],
     ] as const)
       assert.throws(() => parseCsrfBinding(raw), why)
-    assert.throws(() => normalizeProveHttpCall('alice', '/w', { csrf: binding }), /plain user\.fetch/)
+    assert.throws(
+      () => normalizeProveHttpCall('alice', '/w', { csrf: binding }),
+      /plain user\.fetch/,
+    )
+  })
+
+  it('a masked token is never sent in a query, where the broker cannot swap it', async () => {
+    const masked = `[redacted:${brokerCsrfSecretLabel('s-alice', 'guard', TOKEN)}]`
+    const { port } = portOf(page({ responseHeaders: { 'x-guard': masked } }))
+    const to = { kind: 'query', name: 'g' } as const
+    await assert.rejects(bound({ ...binding, to }, { json: {} }, port), /cannot send it in a query/)
+    assert.equal((await bound(binding, { json: {} }, port)).headers?.['x-send'], masked)
   })
 
   it('a masked token outside the carrier the broker fills is reported as literal', () => {
@@ -261,16 +295,22 @@ async function appFor(t: TestContext) {
       }
       if (leaf === 'token') return send(200, { guard: TOKEN }, { 'x-guard': TOKEN })
       if (leaf === 'known')
-        // Names the broker recognizes: it masks both tokens before the host reads them.
-        return send(200, `<form method="post"><input type="hidden" name="csrf_token" value="${TOKEN}"></form>`, {
-          'content-type': 'text/html',
-          'set-cookie': `XSRF-TOKEN=${TOKEN}; Path=/`,
-        })
+        // Names the broker recognizes and binds itself.
+        return send(
+          200,
+          `<form method="post"><input type="hidden" name="csrf_token" value="${TOKEN}"></form>`,
+          {
+            'content-type': 'text/html',
+            'set-cookie': `XSRF-TOKEN=${TOKEN}; Path=/`,
+          },
+        )
       if (leaf === 'gone') return send(302, {}, { location: '/enter' })
-      if (req.method === 'GET') return send(200, { profile: { bio: bios.get(variant) ?? 'initial' } })
+      if (req.method === 'GET')
+        return send(200, { profile: { bio: bios.get(variant) ?? 'initial' } })
       const form = new URLSearchParams(raw)
       const known = form.get('csrf_token') ?? (req.headers['x-xsrf-token'] as string | undefined)
-      const guard = form.get('guard') ?? known ?? (req.headers['x-guard'] as string | undefined) ?? null
+      const guard =
+        form.get('guard') ?? known ?? (req.headers['x-guard'] as string | undefined) ?? null
       seen.push({ path: req.url ?? '', guard })
       if (variant === 'clean' && guard !== TOKEN) return send(403, { error: 'guard' })
       bios.set(variant, form.get('bio') ?? '')
@@ -296,7 +336,7 @@ const csrfProof = (from: string, to: string): string => `
   const c = kovo.mint('mutationCanary')
   const url = kovo.args.base + '/profile'
   const victim = kovo.user('victim')
-  const csrf = { from: ${from}, to: ${to} }
+  const csrf = { from: ${from}, to: ${to} } satisfies CsrfBinding
   await kovo.control(() => victim.fetch(url, { method: 'POST', form: { bio: 'ctl-bio-1' }, csrf }))
   await kovo.control('unauthControl', () => kovo.user('anonymous').fetch(url, { method: 'POST', form: { bio: 'anon' }, csrf: 'omit' }))
   await kovo.control('beforeRead', () => victim.fetch(url))
@@ -312,8 +352,14 @@ describe('a declared binding through the prove host', () => {
     const { seen, prove } = await appFor(t)
     const vuln = await prove(csrfProof(FORM, FIELD), 'vuln')
     assert.equal(vuln.confirmed, true, JSON.stringify([vuln.reasonCode, vuln.hint]))
-    assert.ok(seen.some(s => s.guard === TOKEN), 'the control carried the bound token')
-    assert.ok(seen.some(s => s.guard === null), 'the probe carried none')
+    assert.ok(
+      seen.some(s => s.guard === TOKEN),
+      'the control carried the bound token',
+    )
+    assert.ok(
+      seen.some(s => s.guard === null),
+      'the probe carried none',
+    )
     const clean = await prove(csrfProof(FORM, FIELD), 'clean')
     assert.equal(clean.confirmed, false)
     assert.match(clean.reasonCode ?? '', /csrf_bypass_probe_rejected/, String(clean.hint))
@@ -332,32 +378,30 @@ describe('a declared binding through the prove host', () => {
     }
   })
 
-  it('a token the broker masks arrives live in the carrier the broker binds', async t => {
+  it('binds a token under a name the broker also binds, to that carrier or to another', async t => {
     const { seen, prove } = await appFor(t)
     const path = "kovo.args.base + '/known'"
+    const field = `{ kind: 'form_field', name: 'csrf_token', fromPath: ${path} }`
     for (const [from, to] of [
-      [`{ kind: 'form_field', name: 'csrf_token', fromPath: ${path} }`, "{ kind: 'body_field', name: 'csrf_token' }"],
+      [field, "{ kind: 'body_field', name: 'csrf_token' }"],
+      [field, "{ kind: 'header', name: 'x-guard' }"],
       [`{ kind: 'cookie', name: 'XSRF-TOKEN', primePath: ${path} }`, "{ kind: 'header', name: 'X-XSRF-TOKEN' }"],
     ] as const) {
       seen.length = 0
       const out = await prove(csrfProof(from, to), 'clean')
       assert.equal(seen[0]?.guard, TOKEN, JSON.stringify([from, out.reasonCode, out.hint]))
+      assert.doesNotMatch(JSON.stringify(out), /csrf_binding_masked/)
     }
-  })
-
-  it('a masked token named for a carrier the broker does not fill is reported in the outcome', async t => {
-    const { prove } = await appFor(t)
-    const from = "{ kind: 'form_field', name: 'csrf_token', fromPath: kovo.args.base + '/known' }"
-    const out = await prove(csrfProof(from, "{ kind: 'header', name: 'x-guard' }"), 'clean')
-    assert.equal(out.confirmed, false)
-    assert.match(JSON.stringify(out), /csrf_binding_masked/)
   })
 
   it('an unresolved token names its cause and sends no write', async t => {
     const { seen, prove } = await appFor(t)
     for (const [from, why] of [
       ["{ kind: 'form_field', name: 'nope', fromPath: kovo.args.base + '/form' }", /token_absent/],
-      ["{ kind: 'form_field', name: 'guard', fromPath: kovo.args.base + '/gone' }", /session_expired/],
+      [
+        "{ kind: 'form_field', name: 'guard', fromPath: kovo.args.base + '/gone' }",
+        /session_expired/,
+      ],
     ] as const) {
       const out = await prove(csrfProof(from, FIELD), 'clean')
       assert.equal(out.confirmed, false)

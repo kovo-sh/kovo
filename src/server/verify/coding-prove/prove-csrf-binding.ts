@@ -161,7 +161,7 @@ function sourceOf(raw: Readonly<Record<string, unknown>>): CsrfBindingSource {
         fromPath: pathOf(raw, 'fromPath'),
       }
     default:
-      throw misuse('"csrf.from.kind" must be \'cookie\', \'header\', \'json\' or \'form_field\'')
+      throw misuse("\"csrf.from.kind\" must be 'cookie', 'header', 'json' or 'form_field'")
   }
 }
 
@@ -176,7 +176,7 @@ function targetOf(raw: Readonly<Record<string, unknown>>): BoundFieldTarget {
     case 'query':
       return { kind, name: textOf(raw, at, 'name') }
     default:
-      throw misuse('"csrf.to.kind" must be \'header\', \'body_field\' or \'query\'')
+      throw misuse("\"csrf.to.kind\" must be 'header', 'body_field' or 'query'")
   }
 }
 
@@ -223,7 +223,10 @@ function resolvedFrom(
 ): CsrfBindingResolution {
   if (value === '') return absent(source, 'the named token is empty')
   if (value.startsWith('[redacted:') && attestedCsrfDigestOf(value) === null)
-    return absent(source, 'the named value is a credential the host masks, not an anti-forgery token')
+    return absent(
+      source,
+      'the named value is a credential the host masks, not an anti-forgery token',
+    )
   return { kind: 'resolved', value, source, receipt: { sourceExchangeId: exchangeId } }
 }
 

@@ -91,7 +91,10 @@ function literalPlaceholderKeysOf(ex: RecordedRoundExchange): ReadonlySet<string
  * Whether a token a declared `csrf` binding wrote to `target` reached the target as the host's placeholder text. The
  * broker fills a masked token only in the carrier it binds itself, so any other named carrier keeps the placeholder.
  */
-export function boundTokenStayedLiteral(ex: RecordedRoundExchange, target: BoundFieldTarget): boolean {
+export function boundTokenStayedLiteral(
+  ex: RecordedRoundExchange,
+  target: BoundFieldTarget,
+): boolean {
   const literal = literalPlaceholderKeysOf(ex)
   switch (target.kind) {
     case 'header':
