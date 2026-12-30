@@ -322,6 +322,7 @@ test('relays the prove host verdict: a non-confirmed receipt never reaches the s
     findingId: 'finding-1',
     created: true,
     calibration: { severity: 'medium', cvssScore: 6.5, primitive: 'path_traversal' },
+    mutation: { kind: 'unrecorded' },
   })
   assert.equal(confirms[0]?.receipt.verification.confirmed, true)
 })

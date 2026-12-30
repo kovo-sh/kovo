@@ -649,6 +649,7 @@ function persistHostConfirmedReceipt(
   const storing = plantingWriteOf(r, recorded)
   const plantingWrite = storing && plantingWriteAnchorOf(storing, secrets)
   const codeLocations = codeLocationsOf(deps.placeOf, target, storing)
+  const mutation = mutationIdentityOf(r, target, recorded)
   const ref = deps.sink.confirm({
     kind: 'kernel',
     ...(chain ? { composite: chain.grade } : {}),
@@ -656,7 +657,7 @@ function persistHostConfirmedReceipt(
     method,
     path: pathAndQuery,
     ...(opId ? { opId } : {}),
-    mutation: mutationIdentityOf(r, target, recorded),
+    mutation,
     vulnClass: r.vulnClass,
     sourceOrigins: [...new Set([origin, ...recorded.map(f => f.origin)])],
     receipt,
@@ -700,5 +701,5 @@ function persistHostConfirmedReceipt(
     cvssScore: confirmedCvssOf(severityInput)?.score ?? null,
     primitive: r.vulnClass,
   }
-  return { ...ref, calibration }
+  return { ...ref, calibration, mutation }
 }

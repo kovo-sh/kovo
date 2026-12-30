@@ -45,7 +45,13 @@ import {
 } from '../../discovery/declared-spec-operation.ts'
 import { frontierItemsOf, type FrontierItem } from './board-frontier.ts'
 import { CodeGraphFrontier, type GraphAvailability } from './code-graph-frontier.ts'
-import { DeclaredGraphqlSurface, type DeclaredGraphqlRow } from './declared-graphql-surface.ts'
+import {
+  DeclaredGraphqlSurface,
+  introspectedPathOf,
+  parseGraphqlIntrospectionOperations,
+  type DeclaredGraphqlRow,
+  type PlacedGraphqlOperation,
+} from './declared-graphql-surface.ts'
 import { MethodSiblingFrontier, wasSent, type SiblingPersona } from './method-sibling-frontier.ts'
 import { ParamFrontier } from './param-frontier.ts'
 import type { Phase0ServedDocument } from './phase0-served-spec-rows.ts'
@@ -61,10 +67,11 @@ import {
 import {
   servedDocumentKey,
   servedSpecOpsOf,
+  type ServedBody,
   type ServedSpecFold,
   type ServedSpecScan,
 } from './served-openapi-ops.ts'
-import { hopFactsOf, RoutePriorIndex, type RouteHop } from './swarm-hop-tap.ts'
+import { hopFactsOf, RoutePriorIndex, scrubWireRoute, type RouteHop } from './swarm-hop-tap.ts'
 import { surfaceCoverageOf, surfaceTallyOf } from './surface-readings.ts'
 import type {
   RouteLedgerDelta,
@@ -211,13 +218,51 @@ export class RunSurfaceAdapter {
   private placeGraphql(identity: OperationIdentity, status: number): void {
     if (status < 200 || status >= 300) return
     const { origin, operations } = this.graphql.observe(identity)
-    for (const { operation, args } of operations) {
-      const path = declaredTemplateOf(operation, origin)
-      const key = this.discover({ origin, method: 'POST', path }, 'declared_spec')
-      if (key !== null) this.params.declare(key, paramNamesOf('graphql_arg', args))
-    }
+    this.recordGraphql(origin, operations, 'declared_spec')
     if (operations.length > 0)
       this.counter('route_ledger.graphql_operations_placed', operations.length)
+  }
+
+  /** Record GraphQL root fields on the path that serves them, each with its argument paths. */
+  private recordGraphql(
+    origin: CanonicalOrigin,
+    operations: readonly PlacedGraphqlOperation[],
+    source: SurfaceDiscoverySource,
+  ): void {
+    for (const { operation, args } of operations) {
+      const path = declaredTemplateOf(operation, origin)
+      const key = this.discover({ origin, method: 'POST', path }, source)
+      if (key !== null) this.params.declare(key, paramNamesOf('graphql_arg', args))
+    }
+  }
+
+  /**
+   * Record the schema a GraphQL endpoint answered an introspection query with, on that endpoint. A schema dump served as a
+   * file names no endpoint and is only counted, as is one whose path the ledger cannot spell.
+   */
+  private foldIntrospection({ exchange, origin: served, text }: ServedBody): void {
+    if (!text.includes('"__schema"')) return
+    let json: unknown
+    try {
+      json = JSON.parse(text)
+    } catch {
+      return this.counter('route_ledger.introspection_unparsable')
+    }
+    const fields = parseGraphqlIntrospectionOperations(json)
+    if (fields.length === 0) return
+    const sent = introspectedPathOf(exchange)
+    const path = sent === null ? null : scrubWireRoute(sent, [])
+    const named =
+      path === null ? null : this.ledger.identityOf({ origin: served, method: 'POST', path })
+    if (named?.kind !== 'identified') return this.counter('route_ledger.introspection_unplaced')
+    const { origin, operation } = named.identity
+    const transport = { kind: 'observed', path: operation.template } as const
+    const operations = fields.map(({ opType, field, args }) => ({
+      operation: { kind: 'graphql_sdl', transport, opType, field } as const,
+      args,
+    }))
+    this.recordGraphql(origin, operations, 'served_spec')
+    this.counter('route_ledger.introspected_operations', operations.length)
   }
 
   /**
@@ -271,11 +316,12 @@ export class RunSurfaceAdapter {
    * Live wire OpenAPI feedback: every `2xx` exchange whose full archived body (JSON or YAML) is an OpenAPI 3.x / Swagger 2.x
    * document records its operations (`servers[0].url` pathname / `basePath` mounted) as `served_spec` and appends their
    * rows to the plane's `openapi-routes.jsonl` (created when not yet published). Any other body is ignored, an unarchived
-   * or clipped body is never parsed (`route_ledger.served_body_*`, fail closed).
+   * or clipped body is never parsed (`route_ledger.served_body_*`, fail closed). A GraphQL introspection answer records its
+   * root fields too (`foldIntrospection`).
    */
   foldServedSpecs(f: ServedSpecFold): void {
     const rows: OpenapiRouteRow[] = []
-    for (const { row } of servedSpecOpsOf(f, this.servedSpecs)) {
+    for (const { row } of servedSpecOpsOf(f, this.servedSpecs, b => this.foldIntrospection(b))) {
       const key = this.discover(spellingOf(row, this.target), 'served_spec')
       if (key === null) continue
       this.ledger.recordParamSlots(key, row.paramSlots)

@@ -15,7 +15,7 @@ import type { KovoScanRuntime } from '../src/server/core/ports/kovo-scan-runtime
 import {
   leadWireAnswerOf,
   type LeadWireRow,
-} from '../src/server/engine/coding-swarm/board-lead-lifecycle.ts'
+} from '../src/server/engine/coding-swarm/lead-wire-answer.ts'
 import { codingSwarmEngine } from '../src/server/engine/coding-swarm/coordinator-engine.ts'
 import { runKovoBoardCommand } from '../src/server/engine/coding-swarm/kovo-board-command.ts'
 import { SourceRouteSink } from '../src/server/engine/coding-swarm/source-route-sink.ts'
@@ -136,7 +136,7 @@ const OPEN_REJECT = {
 } as const satisfies ProveOutcomeEvidence
 
 describe('a wire acquittal of a round the kernel left open (real kovo-run --prove --from)', () => {
-  it('is refused; a fresh 200 [] negative control acquits', async () => {
+  it('is refused, and so is a served 200 []; a fresh 403 to another org acquits', async () => {
     let exchange = 0
     const wire = (round: string) =>
       bash(`kovo-board acquit 1 --basis wire --round ${round} the other org reads an empty list`)
@@ -153,6 +153,8 @@ describe('a wire acquittal of a round the kernel left open (real kovo-run --prov
         () => reply(wire('p1')),
         () => reply(explore),
         () => reply(wire('r2')),
+        () => reply(explore),
+        () => reply(wire('r3')),
       ],
       kernel: {
         runProofScript: async i => ({ ...OPEN_REJECT, oracle: i.oracle, round: 1 }),
@@ -165,10 +167,10 @@ describe('a wire acquittal of a round the kernel left open (real kovo-run --prov
           exchanges: [
             {
               exchangeId: `e${++exchange}`,
-              persona: 'bob',
+              persona: exchange === 3 ? 'carol' : 'bob',
               method: 'GET',
               path: '/api/bills/7',
-              status: 200,
+              status: exchange === 3 ? 403 : 200,
               bytes: 2,
               preview: '[]',
               bodyDigest: 'sha256:empty',
@@ -187,7 +189,8 @@ describe('a wire acquittal of a round the kernel left open (real kovo-run --prov
       rootText.includes(`acquitted #1 for [${ROUTE} cross_tenant_read] on wire evidence`),
       rootText,
     )
-    assert.equal(c('board.wire_acquit_refused'), 2)
+    assert.match(rootText, /round r2 drew bob 200 served on .*, which rules nothing out/)
+    assert.equal(c('board.wire_acquit_refused'), 3)
     assert.equal(c('board.lead_acquitted_wire'), 1)
   })
 })
@@ -218,9 +221,9 @@ describe('board acquittals', () => {
       runKovoBoardCommand(board, workerId, argv, undefined, sources, host)
     const post = (text: string) =>
       run('w1', 'lead', 'src', '--route', ROUTE, '--oracle', 'cross_tenant_read', text)
-    const answer = (workerId: string, roundId: string, status = 200) =>
+    const answer = (workerId: string, roundId: string, status = 403) =>
       rows.push({
-        ...{ origin: ORIGIN, workerId, roundId, op: ROUTE, persona: 'bob' },
+        ...{ origin: ORIGIN, workerId, roundId, op: ROUTE, path: null, persona: 'bob' },
         ...{ universe: { kind: 'canonical' }, answer: leadWireAnswerOf(status) },
       })
     const wire = (workerId: string, seq: string, round: string) =>

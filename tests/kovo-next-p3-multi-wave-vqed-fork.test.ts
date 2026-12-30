@@ -67,13 +67,18 @@ function rootHarness() {
 
 describe('byte-identical KV-prefix attempt_group fork', () => {
   const SYSTEM = 'run-constant worker system prompt'
-  const LEAD = { origin: null, route: operationKey('GET /api/items/:id'), oracle: 'bola' }
+  const WHOLE = { kind: 'whole_operation' } as const
+  const LEAD = {
+    ...{ origin: null, route: operationKey('GET /api/items/:id'), oracle: 'bola' },
+    input: WHOLE,
+  }
   const settles = (workerId: string) => ({
     workerId,
     oracle: 'bola',
     settles: confirmedOracleRefs('bola', []),
     operationKey: LEAD.route,
     origin: null,
+    mutation: WHOLE,
   })
 
   const PRELUDE = 'frozen app prelude'

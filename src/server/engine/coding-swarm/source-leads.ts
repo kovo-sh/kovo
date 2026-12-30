@@ -22,15 +22,17 @@ import {
 } from '../../core/url/lead-operation-key.ts'
 import { redact } from '../../redact.ts'
 import {
-  leadWireAnswerOf,
   type BoardLeadHost,
   type LeadAcquittal,
   type LeadWireRead,
+} from './board-lead-lifecycle.ts'
+import {
+  leadWireAnswerOf,
   type LeadWireRow,
   type LeadWireUniverse,
-} from './board-lead-lifecycle.ts'
+} from './lead-wire-answer.ts'
 import type { MinimalSwarmRuntime, MinimalWorkerOptions } from './worker-loop.ts'
-import { UNANCHORED_LEAD, type SwarmBoard } from './swarm-board.ts'
+import type { SwarmBoard } from './swarm-board.ts'
 import { toCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { ROUTE_LEDGER_FILE } from './seam-surface-adapter.ts'
 import type { SwarmSessionRole } from './root-session.ts'
@@ -49,6 +51,10 @@ function universeOf(fork: unknown): LeadWireUniverse {
   if (typeof fork !== 'string' || fork === '') return { kind: 'unattested' }
   return egressUniverseOf(fork === CANONICAL_UNIVERSE ? null : { forkId: fork })
 }
+
+/** The path a ledger line was sent on; `null` once it holds a folded segment, which may stand for any object. */
+const sentPathOf = (wireRoute: unknown): string | null =>
+  typeof wireRoute === 'string' && !wireRoute.split('/').includes(':id') ? wireRoute : null
 
 /** One `route-ledger.jsonl` line; `null` for a malformed row, one naming no origin included (it is no evidence on any route). */
 function wireRowOf(line: string, onUnparsable: () => void): LeadWireRow | null {
@@ -72,7 +78,8 @@ function wireRowOf(line: string, onUnparsable: () => void): LeadWireRow | null {
       : named
   const op = parseVariantOperationKey(spelled) ?? named
   const answer = leadWireAnswerOf(status)
-  return { workerId, roundId, origin, op, persona, universe: universeOf(r['fork']), answer }
+  const universe = universeOf(r['fork'])
+  return { workerId, roundId, origin, op, path: sentPathOf(r['wireRoute']), persona, universe, answer }
 }
 
 /** The host-written route ledger rows past byte `cursor` (no file yet: no round has run). */
@@ -172,7 +179,7 @@ export class SourceLeadEmitter {
     this.emit({
       source: 'final_reply',
       targetArea: null,
-      ...UNANCHORED_LEAD,
+      ...{ origin: null, route: null, oracle: null },
       routePath: null,
       text,
     })

@@ -10,6 +10,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it, type TestContext } from 'node:test'
 import type { ExploreScriptExchange } from '../src/server/core/ports/kovo-scan-runtime.ts'
+import type { MutationIdentity } from '../src/server/core/dedup/finding-fingerprint.ts'
+import { agenticConfirmationOf } from '../src/server/engine/coding-swarm/shared-plane-receipts.ts'
+import { confirmedOracleRefs } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import { ROOT_ONLY_LEAD_AREA } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import { SourceLeadEmitter } from '../src/server/engine/coding-swarm/source-leads.ts'
 import { SourceRouteSink } from '../src/server/engine/coding-swarm/source-route-sink.ts'
@@ -21,6 +24,7 @@ import {
 import type { MinimalSwarmRuntime } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import { bindSwarmLeadPersistence } from '../src/server/engine/live-adapters.ts'
 import { Store } from '../src/server/store.ts'
+import { hostProofOf } from './helpers/host-proof.ts'
 import { tapExchanges } from './helpers/route-hops.ts'
 import { FINISHED, factBoundBoard } from './helpers/swarm-board-test-factory.ts'
 
@@ -362,9 +366,10 @@ describe('acquit on source', () => {
           roundId: 'r1',
           origin: 'http://app-a.test',
           op: 'DELETE /api/projects/:id',
+          path: '/api/projects/7',
           persona: 'p2',
           universe: { kind: 'canonical' },
-          answer: { kind: 'decided', status: 403 },
+          answer: { kind: 'access_denied', status: 403 },
         },
       ],
       summary: 'the other org is refused',
@@ -382,7 +387,7 @@ describe('a route the wire answered anomalously', () => {
       ['p1', 'DELETE /api/projects/7', 204],
       ['p2', 'DELETE /api/projects/7', 204],
     )
-    h.ok('w1', ...lead('csrf', 'no token'))
+    h.ok('w1', ...lead('csrf_bypass', 'no token'))
     assert.equal(h.board.leads.rows().length, 2, 'the anomaly posts no lead of its own')
     assert.match(h.ok('w2', 'claim', '1'), /observed_wire=p1 204 w1:r1, p2 204 w1:r1/)
     h.ok('w2', 'claim', '2')
@@ -397,7 +402,11 @@ describe('a route the wire answered anomalously', () => {
     assert.equal(h.counters.get('board.wire_acquit_refused'), 3)
 
     h.explore('w2', 'r5', ['p2', 'DELETE /api/projects/8', 204])
-    h.ok('w2', 'acquit', '1', ...wire('r5'))
+    h.refused('w2', /drew p2 204 served on .* rules nothing out/, 'acquit', '1', ...wire('r5'))
+    h.explore('w2', 'r6', ['p2', 'DELETE /api/projects/7', 403])
+    h.refused('w2', /never served/, 'acquit', '1', ...wire('r6'))
+    h.explore('w2', 'r7', ['p2', 'DELETE /api/projects/9', 403])
+    h.ok('w2', 'acquit', '1', ...wire('r7'))
     // One hypothesis the wire refuted says nothing about its sibling: that one needs its own wire basis.
     h.refused('w2', /anomalously on/, 'acquit', '2', ...GUARD)
     h.ok('w2', 'acquit', '2', ...wire('r5'))
@@ -432,7 +441,7 @@ describe('a route the wire answered anomalously', () => {
       'w2',
       'r9',
       ['p2', 'DELETE /api/projects/7', 503],
-      ['p2', 'DELETE /api/projects/7', 404],
+      ['p2', 'DELETE /api/projects/7', 403],
     )
     h.ok('w2', ...wire('r9'))
     assert.equal(h.board.leads.rows()[0]?.state.kind, 'acquitted')
@@ -445,6 +454,133 @@ describe('a route the wire answered anomalously', () => {
     h.ok('w2', 'claim', '1')
     const offer = ['--basis', 'wire', '--round', 'r1', 'refused']
     h.refused('w2', /since you claimed the lead/, 'acquit', '1', ...offer)
+  })
+})
+
+describe('what a wire answer rules out', () => {
+  const wire = (round: string, seq = '1') =>
+    ['acquit', seq, '--basis', 'wire', '--round', round, 'refused'] as const
+  const ITEM = 'DELETE /api/projects/7'
+  const NOTHING = /rules nothing out/
+
+  it('an access-control lead stays open on a refused shape, a redirect and an owner it serves', t => {
+    const h = harness(t)
+    h.ok('w1', ...lead('bola', 'no owner check'))
+    h.ok('w2', 'claim', '1')
+    for (const [i, status] of [400, 415, 422, 409, 200, 302].entries()) {
+      h.explore('w2', `r${i}`, ['p1', ITEM, status])
+      h.refused('w2', NOTHING, ...wire(`r${i}`))
+    }
+    h.explore('w2', 'r8', ['p1', ITEM, 403])
+    h.refused('w2', NOTHING, ...wire('r8')) // p1 was served this very object in r4
+    assert.deepEqual(h.acquittals(), [])
+    h.explore('w2', 'r9', ['p1', ITEM, 200], ['p2', ITEM, 403])
+    h.ok('w2', ...wire('r9'))
+  })
+
+  it("a 404 needs another persona's served read of the same object in the same round", t => {
+    const h = harness(t)
+    h.ok('w1', ...lead('bola', 'no owner check'))
+    h.ok('w2', 'claim', '1')
+    const read = (id: number, persona = 'p1') =>
+      [persona, `GET /api/projects/${id}`, 200] as const
+    const gone = ['p2', ITEM, 404] as const
+    h.explore('w2', 'r1', gone)
+    h.explore('w2', 'r2', read(8), gone)
+    h.explore('w2', 'r3', read(7, 'p2'), gone)
+    h.explore('w2', 'r4', read(7))
+    for (const round of ['r1', 'r2', 'r3']) h.refused('w2', NOTHING, ...wire(round))
+    h.explore('w2', 'r5', read(7), gone)
+    h.ok('w2', ...wire('r5'))
+    const basis = h.acquittals()[0]?.['basis'] as { exchanges: { op: string; persona: string }[] }
+    assert.deepEqual(
+      basis.exchanges.map(e => [e.persona, e.op]),
+      [
+        ['p2', ROUTE],
+        ['p1', 'GET /api/projects/:id'],
+      ],
+    )
+  })
+
+  it('a lead on an executing input needs the input served, and an unknown oracle no status', t => {
+    const h = harness(t)
+    h.ok('w1', ...lead('sqli', 'raw id'))
+    h.ok('w1', ...lead('not_an_oracle', 'odd'))
+    for (const seq of ['1', '2']) h.ok('w2', 'claim', seq)
+    for (const [i, status] of [403, 404, 422].entries()) {
+      h.explore('w2', `r${i}`, ['p1', ITEM, status])
+      h.refused('w2', NOTHING, ...wire(`r${i}`))
+    }
+    h.explore('w2', 'r9', ['p1', ITEM, 200])
+    h.refused('w2', /names no oracle the host knows/, ...wire('r9', '2'))
+    h.ok('w2', ...wire('r9'))
+  })
+})
+
+describe('a lead names its input', () => {
+  const SEARCH = 'GET /api/search'
+  const named = (param: string | null, text: string, oracle = 'sqli') => [
+    ...['lead', 'src', '--route', SEARCH, '--oracle', oracle],
+    ...(param === null ? [] : ['--param', param]),
+    text,
+  ]
+  /** One host-published confirmation of `oracle` whose rounds mutated `mutation`. */
+  const confirm = (h: ReturnType<typeof harness>, receiptId: string, mutation: MutationIdentity) =>
+    h.board.markConfirmed(
+      agenticConfirmationOf(
+        hostProofOf(receiptId, mutation),
+        'w3',
+        {
+          ...{ oracle: 'query_differential', subject: SEARCH, origin: null, receiptId },
+          settles: confirmedOracleRefs('query_differential', ['sqli_boolean']),
+        },
+        'return 1',
+      ),
+    )
+  const on = (name: string, location = 'query'): MutationIdentity => ({
+    kind: 'input',
+    input: { kind: 'param', name, location },
+  })
+
+  it('a proof of one parameter never closes a sibling or an unstated lead, and shows on the latter', t => {
+    const h = harness(t)
+    const posted = (...argv: string[]) => h.ok('w1', ...argv)
+    posted(...named('sort', 'order by'))
+    posted(...named('query:q', 'like'))
+    posted(...named('body:q', 'like'))
+    assert.match(posted(...named(null, 'raw sql')), /names no input, so no proof settles it/)
+    const states = () => h.board.leads.rows().map(r => r.state.kind)
+
+    assert.ok(confirm(h, 'rcpt-1', on('q')))
+    assert.deepEqual(states(), ['open', 'settled_confirmed', 'open', 'open'])
+    assert.ok(confirm(h, 'rcpt-2', { kind: 'unrecorded' }))
+    assert.deepEqual(states(), ['open', 'settled_confirmed', 'open', 'open'])
+    assert.match(
+      h.ok('w2', 'leads', '--open'),
+      /#4 lead [^\n]*raw sql \(already confirmed here: receipt rcpt-1 input query:q, receipt rcpt-2 input not recorded\)$/,
+    )
+    assert.ok(confirm(h, 'rcpt-3', on('sort')), 'a second input of one operation is boarded')
+    assert.equal(confirm(h, 'rcpt-4', on('sort')), null)
+    assert.deepEqual(states(), ['settled_confirmed', 'settled_confirmed', 'open', 'open'])
+    // A lead posted later reads the earlier proofs the same way.
+    posted(...named('Q', 'late'))
+    posted(...named(null, 'late, unstated'))
+    assert.deepEqual(states().slice(4), ['settled_confirmed', 'open'])
+    assert.equal(h.board.leads.rows()[5]?.beside.length, 3)
+  })
+
+  it('one text on two inputs is two leads; an access-control lead is about the whole operation', t => {
+    const h = harness(t)
+    h.ok('w1', ...named('a', 'same'))
+    h.ok('w1', ...named('b', 'same'))
+    assert.match(h.ok('w1', ...named('b', 'same')), /already on the board as #2/)
+    assert.match(h.ok('w1', ...named('id', 'any row', 'bola')), /--param not kept/)
+    assert.deepEqual(
+      h.board.leads.rows().map(r => r.lead.input.kind),
+      ['named', 'named', 'whole_operation'],
+    )
+    h.refused('w1', /duplicate --param/, 'lead', 'src', '--param', 'a', '--param', 'b', 'x')
+    h.refused('w1', /--param is a lead flag/, 'fact', '--param', 'a', 'x')
   })
 })
 

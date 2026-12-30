@@ -9,7 +9,7 @@
  *     request of any sibling must re-send it byte for byte). A drifted head fails closed (throws): a fork never
  *     silently runs over a different prefix.
  *   - A member's kernel `CONFIRMED` receipt cancels exactly the running siblings whose own anchored lead (`spawn_worker`
- *     `lead`) it settles (`confirmationSettlesLead`: same operation and same oracle class): each
+ *     `lead`) it settles (`confirmationSettlesLead`: same operation, oracle class and input): each
  *     sibling's own `AbortController` (the pool's `stop_worker` path, so its report still reaches the Root). An
  *     unrelated confirmation, or a sibling whose lead names no route or no oracle, cancels nothing: the board's `attempt_group` fact
  *     already tells every sibling, and the model decides.
@@ -18,10 +18,19 @@
  *
  * Run-scoped and bounded: a member leaves on settle and an empty group is deleted.
  */
+import {
+  normalizeMutatedInput,
+  type MutatedInput,
+} from '../../core/dedup/finding-fingerprint.ts'
 import type { LiveMaxSubWorkers } from '../../core/budgets/run-safety-budgets-workload.ts'
 import { createKvPrefixGuard, type KvPrefixGuard } from '../live-turn-kv-prefix.ts'
 import type { ContextMessage } from '../engine-contracts.ts'
-import { oracleRefSettles, parseOracleRef } from '../../verify/coding-prove/prove-oracle-routing.ts'
+import {
+  oracleRefSettles,
+  parseOracleRef,
+  resolveOracleRoute,
+} from '../../verify/coding-prove/prove-oracle-routing.ts'
+import { assertNever } from './seam-contracts.ts'
 import { operationMatchesLeadRoute, type LeadAnchor, type SwarmBoardEvent } from './swarm-board.ts'
 import type { SwarmLlmMessage } from './swarm-llm-types.ts'
 
@@ -80,15 +89,75 @@ export interface AttemptGroupMember {
 /** A member's boarded confirmation (the board's `confirmed` event). */
 export type AttemptConfirmation = Pick<
   Extract<SwarmBoardEvent, { readonly kind: 'confirmed' }>,
-  'workerId' | 'oracle' | 'settles' | 'operationKey' | 'origin'
+  'workerId' | 'oracle' | 'settles' | 'operationKey' | 'origin' | 'mutation'
 >
 
+/** What a lead says is flawed in its operation. */
+export type LeadInput =
+  | { readonly kind: 'named'; readonly input: MutatedInput }
+  /** Its oracle is a claim about the operation itself (access control, protocol state), whatever input was sent. */
+  | { readonly kind: 'whole_operation' }
+  /** Its oracle is about one input and the poster named none. */
+  | { readonly kind: 'unstated' }
+
+/** A lead as a confirmation is matched to it. */
+export type SettleableLead = LeadAnchor & { readonly input: LeadInput }
+
+/** The input scope of a lead naming `oracle`, posted with `named` (`null`: the poster named no input). */
+export function leadInputOf(oracle: string | null, named: MutatedInput | null): LeadInput {
+  const family = resolveOracleRoute(oracle)?.proofFamily ?? 'unspecified'
+  switch (family) {
+    case 'authz':
+    case 'protocol_state':
+    case 'usage_limit':
+    case 'cross_site':
+      return { kind: 'whole_operation' }
+    case 'input_execution':
+    case 'header_contract':
+    case 'unspecified': {
+      const input = normalizeMutatedInput(named)
+      return input === null ? { kind: 'unstated' } : { kind: 'named', input }
+    }
+    default:
+      return assertNever(family, 'ProofFamily')
+  }
+}
+
+/** `body:name`, or the bare name when no location is stated. */
+export const mutatedInputLabel = ({ location, name }: MutatedInput): string =>
+  location === undefined ? name : `${location}:${name}`
+
+/** Whether a proof on `proved` is on the input a lead names; a location only one side states tells them apart in nothing. */
+function sameInput(named: MutatedInput, proved: MutatedInput): boolean {
+  const [a, b] = [normalizeMutatedInput(named), normalizeMutatedInput(proved)]
+  if (a === null || b === null || a.kind !== b.kind || a.name !== b.name) return false
+  return a.location === undefined || b.location === undefined || a.location === b.location
+}
+
 /**
- * Whether a confirmation settles the lead `anchor` names: its exact route (on its origin, when it names one) AND its
+ * Whether a confirmation settles a lead: it names the lead's route and oracle, and the host attests it on the lead's input.
+ * One parameter's proof says nothing of the next, so a lead that names no input stays open beside it.
+ */
+export function confirmationSettlesLead(lead: SettleableLead, c: AttemptConfirmation): boolean {
+  if (!confirmationNamesLead(lead, c)) return false
+  switch (lead.input.kind) {
+    case 'whole_operation':
+      return true
+    case 'unstated':
+      return false
+    case 'named':
+      return c.mutation.kind === 'input' && sameInput(lead.input.input, c.mutation.input)
+    default:
+      return assertNever(lead.input, 'LeadInput')
+  }
+}
+
+/**
+ * Whether a confirmation is of the route `anchor` names (on its origin, when it names one) AND its
  * oracle, compared as `OracleRef`s so an alias (`idor`) matches its route but a sibling class of the route never does
  * (a lead naming no oracle: never).
  */
-export function confirmationSettlesLead(anchor: LeadAnchor, c: AttemptConfirmation): boolean {
+export function confirmationNamesLead(anchor: LeadAnchor, c: AttemptConfirmation): boolean {
   if (anchor.route === null || anchor.oracle === null || c.operationKey === null) return false
   const named = parseOracleRef(anchor.oracle)
   if (!c.settles.some(proved => oracleRefSettles(named, proved))) return false

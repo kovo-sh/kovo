@@ -65,6 +65,7 @@ function artifact(script: string) {
   })
 }
 
+const WHOLE = { kind: 'whole_operation' } as const
 const CALIBRATED = { severity: 'high' as const, cvssScore: 7.7, primitive: 'cross_tenant_read' }
 
 test('every new confirmed row writes one capsule + index line; duplicates write nothing', t => {
@@ -84,7 +85,7 @@ test('every new confirmed row writes one capsule + index line; duplicates write 
 
   publishHostConfirmedProof(
     'run-capsules-a',
-    { findingId: 'rcpt-agentic-2', created: true, calibration: CALIBRATED },
+    { findingId: 'rcpt-agentic-2', created: true, calibration: CALIBRATED, mutation: WHOLE },
     artifact(SCRIPT),
   )
   const c = {
@@ -134,7 +135,7 @@ test('a sibling reads the host-persisted scriptSource back cleanly (credentials 
   const leaky = `${SCRIPT}\n// Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJib2IifQ.c2lnbmF0dXJlLXZhbHVl`
   publishHostConfirmedProof(
     'run-capsules-b',
-    { findingId: 'rcpt-3', created: true, calibration: CALIBRATED },
+    { findingId: 'rcpt-3', created: true, calibration: CALIBRATED, mutation: WHOLE },
     artifact(leaky),
   )
   const c = {
@@ -191,7 +192,7 @@ test('a host canary marker in a capsule refuses the write fail-closed', t => {
   })
   publishHostConfirmedProof(
     'run-capsules-c',
-    { findingId: 'rcpt-6', created: true, calibration: CALIBRATED },
+    { findingId: 'rcpt-6', created: true, calibration: CALIBRATED, mutation: WHOLE },
     planted,
   )
   const p = {
@@ -234,7 +235,7 @@ test('an uncalibrated persistence ref publishes no host proof; the README docume
   )
   publishHostConfirmedProof(
     'run-capsules-d',
-    { findingId: 'rcpt-8', created: true, calibration: CALIBRATED },
+    { findingId: 'rcpt-8', created: true, calibration: CALIBRATED, mutation: WHOLE },
     null,
   )
   assert.equal(h.board.takeHostProof('rcpt-7'), null)
