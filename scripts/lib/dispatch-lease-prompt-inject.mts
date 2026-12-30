@@ -21,9 +21,10 @@
 import { KERNEL_FENCE_GLOBS } from './dispatch-lease-overrun.mts'
 import {
   formatTurn0SymbolNeighborhood,
-  type SymbolMapLoad,
   TURN0_NEIGHBORHOOD_HEADING,
 } from './repo-symbol-neighborhood.mts'
+import type { Turn0Symbols } from './symbol-facts.mts'
+import type { SymbolMapLoad } from './symbol-map.mts'
 
 /** Heading of a kernel-leased (`--allow-kernel`) stream: its leased kernel files are a strict grant. */
 export const HOST_LEASE_HEADING = '## Strictly Scoped File Lease (Host-Injected from DAG)'
@@ -196,10 +197,8 @@ export function injectLeaseSectionIntoPrompt({
 }
 
 export type Turn0NeighborhoodInjectInput = LeasePromptInjectInput & {
-  /** Repository whose HEAD the symbol map describes. */
-  repoDir: string
-  /** Per-SHA symbol-map cache directory (`defaultSymbolMapCacheDir()` in production). */
-  cacheDir: string
+  /** The repository's import graph and outlines (symbol-facts.mts `turn0Symbols`, one per dispatch). */
+  symbols: Turn0Symbols
   /** UTF-8 byte budget for the resulting brief; a section that would exceed it is omitted, never truncated. */
   maxBytes: number
 }
@@ -238,8 +237,7 @@ const utf8Bytes = (text: string): number => Buffer.byteLength(text, 'utf8')
  * would exceed it is `omitted` with the byte counts.
  */
 export function injectLeaseWithTurn0Neighborhood({
-  repoDir,
-  cacheDir,
+  symbols,
   maxBytes,
   ...leaseInput
 }: Turn0NeighborhoodInjectInput): LeasePromptWithNeighborhood {
@@ -263,7 +261,7 @@ export function injectLeaseWithTurn0Neighborhood({
   let section: ReturnType<typeof formatTurn0SymbolNeighborhood>
   try {
     const lease = injection.kind === 'unioned' ? injection.lease : leaseInput.lease
-    section = formatTurn0SymbolNeighborhood({ repoDir, lease, cacheDir })
+    section = formatTurn0SymbolNeighborhood({ lease, symbols })
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err)
     return { injection, neighborhood: { kind: 'unavailable', code: 'symbol_map_error', message } }

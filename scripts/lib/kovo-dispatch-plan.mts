@@ -5,6 +5,7 @@
 
 import { readFileSync } from 'node:fs'
 import {
+  briefLeasePaths,
   formatLeaseBriefTelemetry,
   injectLeaseWithTurn0Neighborhood,
 } from './dispatch-lease-prompt-inject.mts'
@@ -27,8 +28,10 @@ import { auditBriefSection } from './kovo-dispatch-target-branch.mts'
 import { BRANCH_PREFIX, JOB_KIND, MAX_PROMPT_BYTES } from './kovo-dispatch-usage.mts'
 import { SEAM_CONTRACT_PREAMBLE, withSeamContractPreamble } from './kovo-dispatch-velocity.mjs'
 import { OWNER_LEASE_ORIGIN } from './merge-train-lease-source.mts'
-import { defaultSymbolMapCacheDir } from './repo-symbol-neighborhood.mts'
-import { jobGateFailureLines } from './worker-self-check-select.mts'
+import { concreteSourceFiles } from './repo-symbol-neighborhood.mts'
+import { turn0Symbols } from './symbol-facts.mts'
+import { defaultSymbolMapCacheDir } from './symbol-map.mts'
+import { jobGateFailureLines } from './worker-gate-failures-env.mts'
 import type { JobPlanOpts } from './kovo-dispatch-job-plan.mts'
 import type { RunBatchOptions } from '../run-batch.mjs'
 import type { TrackedIndex } from './dispatch-preflight.mts'
@@ -96,6 +99,24 @@ export function buildDispatchPlan(
   const leaseByStream = new Map(nodes.map(n => [n.job.stream, n.lease]))
   const allowLedgersByStream = new Map(nodes.map(n => [n.job.stream, n.allowLedgers !== false]))
   const originByStream = new Map(nodes.map(n => [n.job.stream, n.leaseOrigin])) // owner / derived
+  const briefLease = (promptFile: string): string[] => {
+    try {
+      return briefLeasePaths(readFile(promptFile))
+    } catch {
+      return [] // this only asks ahead: the job's own turn below reports its unreadable brief
+    }
+  }
+  // Every leased job's files are asked for together: at most one pool round trip per dispatch, not one per job.
+  const symbols = turn0Symbols(
+    { repoDir: ctx.repoRoot, cacheDir: defaultSymbolMapCacheDir() },
+    () =>
+      concreteSourceFiles(
+        opts.jobs.flatMap(j => {
+          const lease = leaseByStream.get(j.stream)
+          return lease ? [...lease, ...briefLease(j.promptFile)] : []
+        }),
+      ),
+  )
   const jobs = opts.jobs.map((job): PlannedJob => {
     let prompt
     try {
@@ -149,8 +170,7 @@ export function buildDispatchPlan(
         promptText: pre.prompt,
         lease: leaseGlobs,
         allowKernel: kernel.allowKernel === true,
-        repoDir: ctx.repoRoot,
-        cacheDir: defaultSymbolMapCacheDir(),
+        symbols,
         maxBytes: MAX_PROMPT_BYTES - Buffer.byteLength(suffix) - seamBytes,
       })
       process.stderr.write(`${formatLeaseBriefTelemetry(job.stream, leased)}\n`)

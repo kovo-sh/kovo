@@ -5,14 +5,16 @@
  * emit-equivalent edits on main keep the review; so does an edit no import path of the change reaches.
  *
  * Imports are read from git objects at the branch head, never the working tree. Any git failure is `unreadable`: the
- * caller treats the review as stale.
+ * caller treats the review as stale. Git alone settles most calls (no kernel file changed on main); only the rest asks the
+ * parser (kernel-behaviour-op.mts), in one operation.
  */
 import { spawnSync as nodeSpawnSync } from 'node:child_process'
-import { posix } from 'node:path'
-import ts from 'typescript-v6'
-import { loadCodeTreeAtRef, partitionEmitEquivalentKernelFiles } from './kernel-emit-equivalence.ts'
-import { partitionFormatEquivalentKernelFiles } from './kernel-format-equivalence.ts'
+import { createRequire } from 'node:module'
+import type { KernelBehaviourAnswer, KernelBehaviourQuestion } from './kernel-behaviour-op.mts'
+import { KernelCheckUnplacedError } from './kernel-check-offload.mts'
 import { KERNEL_MANIFEST_REL, kernelLaneFilesTouched } from './kernel-lane.mts'
+import { KERNEL_REVIEW_CHILD_TIMEOUT_MS } from './merge-train-kernel-review.mts'
+import { type PoolOpPorts, runPoolOp } from './pool-op.mts'
 
 export type StaleImports =
   | {
@@ -34,42 +36,69 @@ export interface StalenessQuery {
   readonly kernel: ReadonlySet<string>
 }
 
-const RESOLVE_SUFFIXES = ['', '.ts', '.mts', '.tsx', '/index.ts', '/index.mts'] as const
+const require = createRequire(import.meta.url)
 
-/** `roots` plus every file of `tree` they import, directly or not (relative specifiers; `.js` names its `.ts` source). */
-export function importClosure(
-  roots: readonly string[],
-  tree: ReadonlyMap<string, string>,
-): ReadonlySet<string> {
-  const seen = new Set<string>(roots)
-  const queue = [...roots]
-  for (let file = queue.pop(); file !== undefined; file = queue.pop()) {
-    const text = tree.get(file)
-    if (text === undefined) continue // deleted at the head: it imports nothing there
-    for (const { fileName } of ts.preProcessFile(text, true, true).importedFiles) {
-      if (!fileName.startsWith('.')) continue
-      const at = posix.join(posix.dirname(file), fileName)
-      const names = [at, at.replace(/js$/, 'ts')].flatMap(p => RESOLVE_SUFFIXES.map(s => p + s))
-      const target = names.find(p => tree.has(p))
-      if (target === undefined || seen.has(target)) continue
-      seen.add(target)
-      queue.push(target)
-    }
-  }
-  return seen
+const answerOf = (v: unknown): KernelBehaviourAnswer | null => {
+  const r = (v ?? {}) as { kind?: unknown; files?: unknown; reason?: unknown }
+  if (r.kind === 'unreadable' && typeof r.reason === 'string')
+    return { kind: 'unreadable', reason: r.reason }
+  if (r.kind !== 'files' || !Array.isArray(r.files)) return null
+  return r.files.every(f => typeof f === 'string') ? { kind: 'files', files: r.files } : null
 }
 
-/** The `files` whose `baseRef..headRef` edit changes behaviour: neither format- nor emit-equivalent (doubt = behavioural). */
+/**
+ * The parser's answer, on a pool node when this host has no packages. No answer throws KernelCheckUnplacedError: the
+ * review chain settles it as the infrastructure fault `kernel-check-unplaced`, never as a pass or a stale review.
+ */
+function askBehaviour(
+  repo: string,
+  q: KernelBehaviourQuestion,
+  refs: readonly string[],
+  ports: PoolOpPorts,
+): KernelBehaviourAnswer {
+  const r = runPoolOp<KernelBehaviourAnswer>(
+    {
+      label: `kernel-${q.kind}`,
+      script: 'scripts/lib/kernel-behaviour-op.mts',
+      input: q,
+      repo,
+      tree: 'none',
+      refs,
+      waitForCapacity: true,
+      timeoutMs: KERNEL_REVIEW_CHILD_TIMEOUT_MS,
+      here: () =>
+        (
+          require('./kernel-behaviour-op.mts') as typeof import('./kernel-behaviour-op.mts')
+        ).kernelBehaviour(repo, q),
+      decode: answerOf,
+    },
+    ports,
+  )
+  if (r.kind === 'no_verdict') throw new KernelCheckUnplacedError(r.reason)
+  return r.value
+}
+
+/**
+ * The `files` whose `base..head` edit (two commits of `repoRoot`) changes behaviour: neither format- nor emit-equivalent
+ * (doubt = behavioural).
+ */
 export function behaviouralKernelFiles(
-  range: { readonly rootDir: string; readonly baseRef: string; readonly headRef: string },
+  range: { readonly repoRoot: string; readonly base: string; readonly head: string },
   files: readonly string[],
+  ports: PoolOpPorts,
 ): readonly string[] {
   if (files.length === 0) return []
-  const { behavioral } = partitionFormatEquivalentKernelFiles({ ...range, kernelFiles: files })
-  return partitionEmitEquivalentKernelFiles({ ...range, kernelFiles: behavioral }).behavioral
+  const { repoRoot, base, head } = range
+  const answer = askBehaviour(
+    repoRoot,
+    { kind: 'behavioural', base, head, files },
+    [base, head],
+    ports,
+  )
+  return answer.kind === 'files' ? answer.files : files
 }
 
-export function staleKernelImports(q: StalenessQuery): StaleImports {
+export function staleKernelImports(q: StalenessQuery, ports: PoolOpPorts): StaleImports {
   const git = (...args: string[]): string | null => {
     const r = nodeSpawnSync('git', ['-C', q.repoRoot, ...args], {
       encoding: 'utf8',
@@ -94,14 +123,14 @@ export function staleKernelImports(q: StalenessQuery): StaleImports {
   if (onMain.length === 0) return read([])
   const roots = kernelChanged(`${to}...${q.head}`)
   if (!roots) return unreadable(`cannot diff ${q.base}...${q.head}`)
-  const tree = loadCodeTreeAtRef(q.repoRoot, q.head)
-  if (!tree.ok) return unreadable(tree.reason)
-  const imported = importClosure(roots, tree.value)
-  const range = { rootDir: q.repoRoot, baseRef: from, headRef: to }
-  return read(
-    behaviouralKernelFiles(
-      range,
-      onMain.filter(f => imported.has(f)),
-    ),
+  if (roots.length === 0) return read([]) // the branch changes no kernel file that could import one
+  const head = git('rev-parse', '--verify', `${q.head}^{commit}`)?.trim()
+  if (!head) return unreadable(`cannot resolve ${q.head}`)
+  const answer = askBehaviour(
+    q.repoRoot,
+    { kind: 'stale', from, to, head, onMain, roots },
+    [from, to, head],
+    ports,
   )
+  return answer.kind === 'files' ? read(answer.files) : unreadable(answer.reason)
 }

@@ -17,6 +17,7 @@ import type {
   SurfaceAnswer,
   SurfaceOperationRecord,
   SurfaceProof,
+  ProbedInput,
 } from '../../core/coverage/surface-ledger-types.ts'
 import { canonicalPersonaId } from '../../core/auth/unauthenticated-persona.ts'
 import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
@@ -25,7 +26,15 @@ import { splitLeadOperationKey, type SurfaceOperation } from '../../core/url/lea
 import type { ProofFamily } from '../../verify/coding-prove/oracle-spec-row-helpers.ts'
 import { proofFamiliesOf } from '../../verify/coding-prove/prove-oracle-routing.ts'
 import { refutedReadingOf } from '../../verify/leads/reject-lattice.ts'
-import { inputCountOf, type ParamFrontier, type UnsentParams } from './param-frontier.ts'
+import {
+  type InputsLeft,
+  inputsLeftOf,
+  type ParamCoverage,
+  type ParamFrontier,
+  type ProvedParam,
+  type UnsentParams,
+} from './param-frontier.ts'
+import type { DeclaredParam, ParamName } from '../../protocol/param-name.ts'
 import { assertNever } from './seam-contracts.ts'
 import { foldOutcome } from '../../protocol/wire-outcome.ts'
 import { withServedIdParams } from './served-id-params.ts'
@@ -43,8 +52,8 @@ export type AskedProofFamily = (typeof OPEN_ON_EVERY_OPERATION)[number]
 /**
  * What one settling verdict answers on its operation:
  * - `operation`: its family's question, for every request there.
- * - `input`: the one input its probe reached a sink through. The ledger does not hold which one, so it closes the family
- *   only where the operation has no second input.
+ * - `input`: the inputs its round tested (`probed`). The family closes once every declared or observed input was tested; a
+ *   verdict that names none stands for the last one left, unless the app declares that one ({@link closesInputs}).
  * - `object`: who may reach the served object, for the persona the probe was sent as.
  */
 export type SettledClaim =
@@ -52,7 +61,7 @@ export type SettledClaim =
       readonly scope: 'operation'
       readonly family: Exclude<ProofFamily, 'authz' | 'input_execution'>
     }
-  | { readonly scope: 'input'; readonly family: 'input_execution' }
+  | { readonly scope: 'input'; readonly family: 'input_execution'; readonly probed: ProbedInput }
   | { readonly scope: 'object'; readonly family: 'authz'; readonly persona: string }
 
 /**
@@ -127,8 +136,10 @@ export interface OpenOperationRow {
   readonly outstandingProofFamilies: readonly AskedProofFamily[]
   /** Those of them no prove round ended in a verdict on, for any persona (a round the host never armed is none). */
   readonly untriedProofFamilies: readonly AskedProofFamily[]
-  /** Parameters the app declares there that no request of any persona sent: it orders and settles nothing. */
+  /** Parameters the app declares there that no served request of any persona sent, nor a verdict tested. */
   readonly unsentParams: UnsentParams
+  /** Declared parameters a served request sent and no `input_execution` verdict of this row tested. */
+  readonly exploredOnlyParams: readonly DeclaredParam[]
 }
 
 /** An unproved operation answered `2xx`. */
@@ -215,9 +226,12 @@ const personasAnswered = (
   is: (status: number) => boolean,
 ): string[] => personasDrawing(liveAnswersOf(answers), is)
 
-function settledClaimOf(family: ProofFamily, persona: string): SettledClaim {
+function settledClaimOf(
+  family: ProofFamily,
+  { persona, probedInput = { kind: 'unattributed' } }: SurfaceProof,
+): SettledClaim {
   if (family === 'authz') return { scope: 'object', family, persona }
-  if (family === 'input_execution') return { scope: 'input', family }
+  if (family === 'input_execution') return { scope: 'input', family, probed: probedInput }
   return { scope: 'operation', family }
 }
 
@@ -265,7 +279,7 @@ interface ServedIdVariant extends Pick<UnprovedOperationRow, 'wireObservedServed
  */
 function servedIdVariantsOf(
   o: SurfaceOperationRecord | null,
-  inputsOf: (elsewhere: readonly string[]) => InputArity,
+  inputsOf: (elsewhere: readonly string[], tested: readonly ParamName[]) => InputsLeft,
 ): ServedIdVariant[] {
   const answers = (o?.answers ?? []).filter(a => a.phase !== 'prior_run')
   const proofs = (o?.proofs ?? []).filter(p => p.phase !== 'prior_run')
@@ -284,7 +298,7 @@ function servedIdVariantsOf(
     return {
       wireObservedServedIdParams,
       ...own,
-      settled: settledCoverageOf(own, inputsOf(elsewhere)),
+      settled: settledCoverageOf(own, tested => inputsOf(elsewhere, tested)),
     }
   })
 }
@@ -303,46 +317,44 @@ interface SettledCoverage {
   readonly outstanding: readonly AskedProofFamily[]
   /** {@link OpenOperationRow.untriedProofFamilies}. */
   readonly untried: readonly AskedProofFamily[]
+  /** Each parameter a settling verdict tested, once per family that verdict answers. */
+  readonly provedParams: readonly ProvedParam[]
 }
 
-/** Whether a row takes inputs beside the one a round probed (`several` too when the host could not read them all). */
-type InputArity = 'at_most_one' | 'several'
+/** `left` and the ids of the path: each is an input no verdict names, as no parameter does. */
+const withPathInputs = (left: InputsLeft, template: string): InputsLeft =>
+  left.kind === 'unread' ? left : { ...left, observed: left.observed + idCountOf(template) }
 
-/** `elsewhere`: the served-id parameters only the operation's other rows were sent, each those rows' own input. */
-function inputArityOf(
-  records: readonly SurfaceOperationRecord[],
-  template: string,
-  elsewhere: readonly string[],
-): InputArity {
-  const named = inputCountOf(records, elsewhere)
-  return named !== null && named + idCountOf(template) <= 1 ? 'at_most_one' : 'several'
-}
-
-/** Whether a claim leaves nothing of its family owed there (an `object` one: beside the personas still unjudged). */
-function closesFamily(claim: SettledClaim, inputs: InputArity): boolean {
-  switch (claim.scope) {
-    case 'operation':
-    case 'object':
-      return true
-    case 'input':
-      return inputs === 'at_most_one'
-    default:
-      return assertNever(claim, 'SettledClaim')
-  }
+/**
+ * Whether the settling verdicts behind `probes` leave no input there owed. A declared parameter is owed until a verdict
+ * names it, even when it is the only input; any other last one may be what a verdict that names none tested.
+ */
+function closesInputs(probes: readonly ProbedInput[], left: InputsLeft): boolean {
+  if (probes.length === 0 || left.kind === 'unread' || left.declared > 0) return false
+  return left.observed <= (probes.some(p => p.kind === 'unattributed') ? 1 : 0)
 }
 
 /** Each settling verdict answers the families its oracle's routes ask (none for an oracle no route speaks for). */
 function settledCoverageOf(
   o: Pick<SurfaceOperationRecord, 'answers' | 'proofs'>,
-  inputs: InputArity,
+  inputsLeft: (tested: readonly ParamName[]) => InputsLeft,
 ): SettledCoverage {
-  const claims = o.proofs.flatMap(proof =>
+  const settling = o.proofs.flatMap(proof =>
     proofFamiliesOf(proof.oracle)
       .filter(family => isSettling(proof, family))
-      .map(family => settledClaimOf(family, proof.persona)),
+      .map(family => ({ proof, family })),
   )
+  const claims = settling.map(({ proof, family }) => settledClaimOf(family, proof))
   const families = [...new Set(claims.map(c => c.family))]
-  const closed = new Set(claims.filter(c => closesFamily(c, inputs)).map(c => c.family))
+  const provedParams = settling.flatMap(({ proof: { probedInput }, family }) =>
+    probedInput?.kind === 'params' ? probedInput.params.map(param => ({ param, family })) : [],
+  )
+  const probes = claims.flatMap(c => (c.scope === 'input' ? [c.probed] : []))
+  const left = inputsLeft(probes.flatMap(p => (p.kind === 'params' ? p.params : [])))
+  const isInputClosed = closesInputs(probes, left)
+  const closed = new Set(
+    claims.filter(c => c.scope !== 'input' || isInputClosed).map(c => c.family),
+  )
   const probed = new Set(
     claims.flatMap(c => (c.scope === 'object' ? [canonicalPersonaId(c.persona)] : [])),
   )
@@ -358,7 +370,7 @@ function settledCoverageOf(
   )
   const untried = outstanding.filter(family => !tried.has(family))
   const unproved = OPEN_ON_EVERY_OPERATION.filter(family => !closed.has(family))
-  return { families, unproved, unjudgedPersonas, outstanding, untried }
+  return { families, unproved, unjudgedPersonas, outstanding, untried, provedParams }
 }
 
 /** The personas this session saw answered `2xx`, whatever state drew each answer, first-seen order. */
@@ -481,7 +493,7 @@ function openRowOf(
   origin: CanonicalOrigin,
   { key, template }: SurfaceOperation,
   { wireObservedServedIdParams, answers, proofs, settled }: ServedIdVariant,
-  unsentParams: UnsentParams,
+  coverage: ParamCoverage,
 ): OpenOperationRow | null {
   const outstandingProofFamilies = settled.outstanding
   if (outstandingProofFamilies.length === 0) return null
@@ -502,7 +514,8 @@ function openRowOf(
     servedOwners: servedOwnersOf(answers, settled),
     outstandingProofFamilies,
     untriedProofFamilies: settled.untried,
-    unsentParams,
+    unsentParams: coverage.unsent,
+    exploredOnlyParams: coverage.exploredOnly,
   }
 }
 
@@ -555,7 +568,9 @@ export function unprovedOperationsOf(
     const records = new Set(declarers.get(placeOf(origin, at.key)))
     if (record !== null) records.add(record)
     const spelledBy = [...records]
-    return servedIdVariantsOf(record, elsewhere => inputArityOf(spelledBy, at.template, elsewhere))
+    return servedIdVariantsOf(record, (elsewhere, tested) =>
+      withPathInputs(inputsLeftOf(spelledBy, elsewhere, tested), at.template),
+    )
   }
   for (const { o, mounted } of spelled) {
     const { origin, operation } = o.identity
@@ -571,9 +586,10 @@ export function unprovedOperationsOf(
     if (o.sources.length > 0 || isServed(o))
       for (const { operation: at, variants } of named) {
         const declaredBy = declarers.get(placeOf(origin, at.key)) ?? []
-        const unsentParams = params.unsentOn(declaredBy, origin, at.key)
         for (const variant of variants) {
-          const openRow = openRowOf(origin, at, variant, unsentParams)
+          const { provedParams } = variant.settled
+          const coverage = params.coverageOn(declaredBy, origin, at.key, provedParams)
+          const openRow = openRowOf(origin, at, variant, coverage)
           if (openRow !== null) open.set(rowKeyOf({ op: at.key, ...openRow }), openRow)
         }
       }

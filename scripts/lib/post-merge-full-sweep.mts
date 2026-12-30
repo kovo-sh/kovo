@@ -59,10 +59,12 @@ import {
   realpathSync,
   rmSync,
 } from 'node:fs'
+import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { isKernelOrCriticalTestFile } from '../test-tiers.ts'
-import { type MergeGraphSelection, selectMergeGateTests } from './gate-graph-select.mts'
+import type { FastImpactPorts } from './fast-impact-ports.mts'
+import type { MergeGraphSelection } from './gate-graph-select.mts'
 import { SHARD_FILE_RE } from './merge-batch-shard-files.mts'
 import { ensureKovoTmpEnv, resolveKovoTmpDir } from './kovo-tmpdir.mjs'
 import { linkWorktreeDeps } from './link-worktree-deps.mts'
@@ -104,7 +106,9 @@ import {
   verdictExitsReading,
 } from './merge-infra-verdict.mts'
 import type { TicketPriority } from './merge-train-priority.mts'
-import { computeImpactedTests, importGraphSession, type ImpactResult } from './test-impact.ts'
+import type { ImpactResult } from './test-impact.ts'
+
+const require = createRequire(import.meta.url)
 
 export { FAST_IMPACT_P0_LANE }
 export type { ScheduledSweep, SweepRecord }
@@ -250,30 +254,14 @@ export interface FastImpactRequest {
 const changedBetween = (cwd: string, base: string, tip: string): string[] =>
   gitOut(cwd, ['diff', '--name-only', '-z', '--no-renames', base, tip]).split('\0').filter(Boolean)
 
-/** The tip checkout's answers to the admission ports (`fast-impact-ports`, run where `tipExecutor` says). */
-interface FastImpactPorts {
-  readonly changedFiles: readonly string[]
-  readonly impact: ImpactResult
-  readonly selection: MergeGraphSelection
-  readonly missingGuards: readonly string[]
-}
-
-/** The admission ports evaluated inside checkout `root` (this module's copy there: the tip's on a pool node). */
-function portsInCheckout(root: string, baseSha: string): FastImpactPorts {
-  const changedFiles = changedBetween(root, baseSha, 'HEAD')
-  // One tree, one import-graph + repo-guard scan for both answers.
-  const graphs = importGraphSession()
-  return {
-    changedFiles,
-    impact: computeImpactedTests(root, changedFiles, {
-      kernelScope: 'pre-enqueue-closure',
-      maxClosureRatio: 1,
-      graphs,
-    }),
-    selection: selectMergeGateTests(root, changedFiles, baseSha, 'full', graphs),
-    missingGuards: FAST_IMPACT_GUARD_SUITES.filter(g => !existsSync(join(root, g))),
-  }
-}
+/** The admission ports of the tip checkout `root`; selecting parses it, so the selector loads only where one is. */
+const tipPorts = (root: string, baseSha: string): FastImpactPorts =>
+  (require('./fast-impact-ports.mts') as typeof import('./fast-impact-ports.mts')).portsInCheckout(
+    root,
+    changedBetween(root, baseSha, 'HEAD'),
+    baseSha,
+    FAST_IMPACT_GUARD_SUITES,
+  )
 
 const strings = (v: unknown): v is string[] =>
   Array.isArray(v) && v.every(x => typeof x === 'string')
@@ -317,14 +305,20 @@ async function planFastImpactOnPool(
     return { kind: 'full_sync', reason: `admission on a pool node failed: ${p.reason}` }
   const ports = portsOf(p.value, changedFiles)
   if (!ports) return { kind: 'full_sync', reason: `admission ports off-contract (${p.node})` }
-  return planFastImpactGate({
+  return planFromPorts(priorities, ports)
+}
+
+const planFromPorts = (
+  priorities: readonly (TicketPriority | null)[],
+  ports: FastImpactPorts,
+): FastImpactPlan =>
+  planFastImpactGate({
     priorities,
-    changedFiles,
+    changedFiles: ports.changedFiles,
     impact: () => ports.impact,
     select: () => ports.selection,
     exists: f => !ports.missingGuards.includes(f),
   })
-}
 
 /**
  * planFastImpactGate on the tip (no checkout for a non-p0 batch or a hard full-sync diff). `tipExecutor` decides
@@ -356,20 +350,7 @@ export async function planFastImpactInTip(req: FastImpactRequest): Promise<FastI
     rmSync(wt, { recursive: true, force: true })
     gitOut(req.repo, ['worktree', 'add', '--quiet', '--detach', wt, req.tipSha])
     linkWorktreeDeps(req.repo, wt)
-    const root = wt
-    const graphs = importGraphSession()
-    return planFastImpactGate({
-      priorities,
-      changedFiles,
-      impact: files =>
-        computeImpactedTests(root, files, {
-          kernelScope: 'pre-enqueue-closure',
-          maxClosureRatio: 1,
-          graphs,
-        }),
-      select: files => selectMergeGateTests(root, files, req.baseSha, 'full', graphs),
-      exists: f => existsSync(join(root, f)),
-    })
+    return planFromPorts(priorities, tipPorts(wt, req.baseSha))
   } catch (err) {
     return { kind: 'full_sync', reason: `admission error (fail-closed): ${(err as Error).message}` }
   } finally {
@@ -721,7 +702,7 @@ async function cli(argv: readonly string[]): Promise<number> {
   // A pool node's admission ports over its tip checkout (planFastImpactOnPool reads the plan line).
   if (cmd === 'fast-impact-ports' && /^[0-9a-f]{40}$/.test(baseSha) && rest.length === 2) {
     const { emitTipPlan } = await import('./remote-sharded-gate.mts')
-    emitTipPlan(portsInCheckout(process.cwd(), baseSha))
+    emitTipPlan(tipPorts(process.cwd(), baseSha))
     return 0
   }
   const [repo, base, stateDir] = ['repo', 'base', 'state-dir'].map(k => flags.get(k) ?? '')

@@ -225,11 +225,14 @@ export async function probeLocal(
 
 /**
  * `sl` = warm-farm scans that hold a node lock: `~/.cache/kovo/node-locks/<app>.lock/pid` names a live process. The scan's
- * shell removes its lock on exit; a lock whose process died counts for nothing.
+ * shell removes its lock on exit; a lock whose process died counts for nothing. ssh hands the probe to the user's login
+ * shell, and zsh (the macOS default) ends a script at a glob without a match: `sh` expands this one.
  */
 const REMOTE_SCAN_LOCKS_SH =
+  "sl=$(sh -c '" +
   'sl=0; for q in "$HOME"/.cache/kovo/node-locks/*.lock/pid; do [ -r "$q" ] || continue; read -r qp < "$q" || :; ' +
-  'case "$qp" in ""|*[!0-9]*) ;; *) kill -0 "$qp" 2>/dev/null && sl=$((sl + 1));; esac; done'
+  'case "$qp" in ""|*[!0-9]*) ;; *) kill -0 "$qp" 2>/dev/null && sl=$((sl + 1));; esac; done; echo "$sl"' +
+  "')"
 
 /** Stdout line of a probe that could not read a value: the node is offline with this reason. */
 const PROBE_FAULT_MARKER = 'KOVO_PROBE_FAULT '

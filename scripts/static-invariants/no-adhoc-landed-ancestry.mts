@@ -90,10 +90,6 @@ const ALLOWED: ReadonlyMap<string, AllowedScope> = new Map([
     not('incremental audit: the last audited sha must be in HEAD history for a delta run'),
   ],
   [
-    'scripts/lib/pool-trusted-tool.mts#runOnPool',
-    not('commits a pool run must ship beside its checkout'),
-  ],
-  [
     'scripts/lib/kernel-check-offload.mts#remoteCommand',
     not('bundle shipping: a base HEAD lacks is shipped as an extra ref to the remote'),
   ],

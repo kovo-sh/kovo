@@ -21,6 +21,7 @@ import type { ProofScriptInput } from '../../../src/server/core/ports/kovo-scan-
 import {
   answered,
   defineShardSliceSuite,
+  OVERLAPPING_CELLS,
   stackAxes,
   type CleanGuard,
   type LevelRef,
@@ -360,6 +361,7 @@ const IDIOM_SHARD: ShardSpec = {
   axes: stackAxes(IDIOM_QUIRK_AXES.map(a => a.axis)),
   conflicts: [],
   solo: [...FRONTIER_CELLS, ...STRESSOR_CELLS],
+  cellsInFlight: OVERLAPPING_CELLS,
   budgetMs: 30_000,
 }
 

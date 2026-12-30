@@ -7,6 +7,7 @@
  * (`"user":1`) may be a count or a flag, so it counts only when it is the one bare field of the record holding the id a
  * recorded persona's own self record states. Which reference is the owner is the reviewer's to read.
  */
+import { assertNever } from '../../../shared/run-status.ts'
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import { readOwnPrimaryId } from '../../kernel/support/shared-authz-bedrock.ts'
 import { selfIdNorm } from '../../kernel/support/response-leaves.ts'
@@ -16,7 +17,7 @@ import type { RequestObject } from './denial-object-binding.ts'
 import { isExactId, readOwnExactId } from './exact-id.ts'
 import { ranOnForeignFork } from './fork-universe-scope.ts'
 import { standaloneRecordsOf } from './prober-recipient.ts'
-import { foldedName, referentOf } from './referent-names.ts'
+import { foldedName, leafKeyOf, pathSegmentsOf } from './referent-names.ts'
 import { surelyBefore } from './state-pollution.ts'
 import { claimReferencedIds, decodedRequestOf, statusMayHaveLanded } from './wire-facts.ts'
 
@@ -45,7 +46,8 @@ export function pathObjectOf({ bindings, innermost }: RequestObject): PathObject
     : { collection: innermost.slice(1), id: selfIdNorm(id) }
 }
 
-const segmentsOf = (f: KisFact): string[] => f.path.split('/').filter(Boolean)
+/** The named segments of the request's path, its query left out. */
+export const segmentsOf = (f: KisFact): readonly string[] => pathSegmentsOf(f.path).filter(Boolean)
 
 /** The request's path runs through the object. */
 const touches = (f: KisFact, { collection, id }: PathObject): boolean =>
@@ -81,12 +83,23 @@ function referencesOf(
   }
   const bare: (readonly [name: string, value: string, isExact: boolean])[] = []
   for (const [key, value] of Object.entries(record)) {
-    const referent = referentOf(`.${key}`)
-    if (value !== null && typeof value === 'object' && !Array.isArray(value))
+    if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
       put(foldedName(key), readOwnExactId(value as JsonRecord) ?? '')
-    else if (referent !== null) put(referent, isExactId(value) ? selfIdNorm(value) : '')
-    else if (key.toLowerCase() !== 'id' && key.toLowerCase() !== '_id')
-      bare.push([foldedName(key), selfIdNorm(value), isExactId(value)])
+      continue
+    }
+    const leaf = leafKeyOf(`.${key}`)
+    switch (leaf.kind) {
+      case 'suffixed_id':
+        put(leaf.referent, isExactId(value) ? selfIdNorm(value) : '')
+        break
+      case 'plain':
+        bare.push([leaf.name ?? '', selfIdNorm(value), isExactId(value)])
+        break
+      case 'bare_id':
+        break
+      default:
+        assertNever(leaf, 'LeafKeyKind')
+    }
   }
   for (const [name, value, isExact] of bare)
     if (

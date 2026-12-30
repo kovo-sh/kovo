@@ -150,7 +150,7 @@ export function createGateHealthRecorder(opts: {
         opts.say(
           `GATE_HOST_SPECIFIC node=${e.node} files=${e.hostSpecific.join(',')} (passed on another host)`,
         )
-      appendHealthRows(opts.stateDir, rows, opts.say)
+      appendHealthRows(opts.stateDir, rows, opts.say, Date.parse(at))
       runs.length = 0
       return selectDrained(nodes, computeHealth(readHealthRows(opts.stateDir, opts.say)))
     },

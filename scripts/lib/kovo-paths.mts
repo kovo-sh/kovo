@@ -27,7 +27,7 @@ import {
   LAYOUT_KEYS,
   NODE_NAME_RE,
   PoolConfigError,
-  assertNotBrokerTarget,
+  assertDispatchTarget,
   envLayoutPath,
   expandHome,
   loadPoolConfig,
@@ -45,7 +45,11 @@ export {
 export type { LayoutKey, PoolLayout } from './pool-registry.mts'
 
 type Env = Record<string, string | undefined>
-type LoadPool = (o: { env: Env; includeBrokerNodes: true }) => readonly PoolNodeConfig[]
+type LoadPool = (o: {
+  env: Env
+  includeBrokerNodes: true
+  includeTestsOnlyNodes: true
+}) => readonly PoolNodeConfig[]
 
 /** Names existing readers already consume, exported beside LAYOUT_ENV by the remote prelude. */
 const READER_ENV_ALIASES: Readonly<Partial<Record<LayoutKey, string>>> = Object.freeze({
@@ -212,7 +216,9 @@ export interface RemoteRunTarget {
 /**
  * Resolve a remote run on ssh target `host` with ONE registry read (after placement: `nodeName` is the placed
  * registry node when known). Unregistered ad-hoc hosts get the canonical layout and their host as identity. A target
- * naming a `brokerNode: true` entry throws BROKER_NODE_FORBIDDEN (pool-registry `assertNotBrokerTarget`).
+ * naming a `brokerNode: true` entry throws BROKER_NODE_FORBIDDEN, and one naming a `testsOnly: true` entry throws
+ * TESTS_ONLY_NODE_FORBIDDEN unless the caller runs a test-only shard (`allowTestsOnly`; pool-registry
+ * `assertDispatchTarget`).
  */
 export function resolveRemoteTarget({
   host,
@@ -220,15 +226,17 @@ export function resolveRemoteTarget({
   remoteRepoDir,
   env,
   loadPool,
+  allowTestsOnly = false,
 }: {
   host: string
   nodeName: string | null
   remoteRepoDir: string | null | undefined
   env: Env
   loadPool: LoadPool
+  allowTestsOnly?: boolean
 }): RemoteRunTarget {
-  const nodes = loadPool({ env, includeBrokerNodes: true })
-  assertNotBrokerTarget(nodes, { host, nodeName })
+  const nodes = loadPool({ env, includeBrokerNodes: true, includeTestsOnlyNodes: true })
+  assertDispatchTarget(nodes, { host, nodeName, allowTestsOnly })
   const node =
     (nodeName === null ? null : findRemoteNode(nodes, nodeName)) ?? findRemoteNode(nodes, host)
   const repoDir = validateRemoteRepoDir(
@@ -295,7 +303,12 @@ export function runKovoPathsCli(
     const nodes =
       o.node === null || (o.poolConfig !== null && !text.trim())
         ? []
-        : loadPoolConfig({ env: registryEnv, includeDisabled: true, includeBrokerNodes: true })
+        : loadPoolConfig({
+            env: registryEnv,
+            includeDisabled: true,
+            includeBrokerNodes: true,
+            includeTestsOnlyNodes: true,
+          })
     const node = o.node === null ? null : (nodes.find(n => n.name === o.node) ?? null)
     if (o.cmd === 'prelude') {
       if (o.node === null) throw new PoolConfigError('prelude needs --node')

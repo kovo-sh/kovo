@@ -11,11 +11,10 @@ import {
   injectLeaseSectionIntoPrompt,
   injectLeaseWithTurn0Neighborhood,
 } from '../scripts/lib/dispatch-lease-prompt-inject.mts'
-import { resolveHeadSha } from '../scripts/lib/repo-symbol-neighborhood.mts'
-import {
-  formatNodeTestCommand,
-  outlineTopLevelSymbols,
-} from '../scripts/lib/turn0-symbol-outline.mts'
+import { turn0Symbols } from '../scripts/lib/symbol-facts.mts'
+import { resolveHeadSha } from '../scripts/lib/symbol-map.mts'
+import { formatNodeTestCommand } from '../scripts/lib/turn0-outline-text.mts'
+import { outlineTopLevelSymbols } from '../scripts/lib/turn0-symbol-outline.mts'
 import {
   type LeaseWidenRerun,
   decideLeaseWiden,
@@ -122,7 +121,7 @@ describe('Turn-0 brief: symbol outline + exact node --test command', () => {
     const cacheDir = mkdtempSync(join(tmpdir(), 'turn0-outline-'))
     t.after(() => rmSync(cacheDir, { recursive: true, force: true }))
     const headSha = resolveHeadSha(repoDir)
-    const outlined = 'scripts/lib/turn0-symbol-outline.mts'
+    const outlined = 'scripts/lib/turn0-outline-text.mts'
     // Seeded per-SHA map (a cache hit, no repo-wide build): one companion test and one non-runnable helper import it.
     const files = [outlined, 'tests/companion.test.ts', 'tests/helpers/h.ts']
     const map = { schema: 'kovo-symbol-map-v1', headSha, files, imports: [[], [0], [0]] }
@@ -132,8 +131,7 @@ describe('Turn-0 brief: symbol outline + exact node --test command', () => {
       promptText: '# Brief',
       lease: [outlined, 'scripts/lib/planned-not-yet-created.mts', leasedTest],
       allowKernel: false,
-      repoDir,
-      cacheDir,
+      symbols: turn0Symbols({ repoDir, cacheDir }, () => []),
       maxBytes: 1 << 20,
     })
     assert.equal(neighborhood.kind, 'appended')

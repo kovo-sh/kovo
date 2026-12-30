@@ -6,6 +6,7 @@
  * review ended, never how long the first one took.
  */
 import type { BodyOf, ReviewBody, ReviewResult } from './post-loop-review.ts'
+import { reviewPieces, type ReviewPiece, type ReviewTurnKindOf } from './post-loop-review-pieces.ts'
 
 type StepEnd =
   | { readonly kind: 'at'; readonly at: number }
@@ -20,6 +21,8 @@ interface WorkStep {
   readonly state: 'finished' | 'failed' | 'did_not_finish' | 'running'
   /** Where the chat shows it: a part of the page, and the turn to open at when the page does not have that part. */
   readonly place: { readonly part: string; readonly turn: number }
+  /** What its time went to; empty for a fact check, and for a review at its first turn. */
+  readonly pieces: readonly ReviewPiece[]
 }
 interface WaitStep {
   readonly kind: 'waiting'
@@ -104,6 +107,7 @@ export function reviewSteps(
   parts: readonly ReviewPart[],
   span: ReviewSpan,
   loopEndedAt: number | null,
+  kindOf: ReviewTurnKindOf,
 ): readonly ReviewStep[] {
   const from = Math.round(span.startedAt)
   const isRunning = span.result === 'running'
@@ -116,6 +120,7 @@ export function reviewSteps(
   const lastPart = parts.at(-1)!
   const activity = activityAfter(lastPart.records)
   const isLeftReviewing = activity === 'reviewing' && !isRunning
+  const within = (at: number) => Math.min(settledAt ?? Infinity, Math.max(from, at))
 
   const work: WorkStep[] = []
   let turnCount = 0
@@ -143,6 +148,7 @@ export function reviewSteps(
             part: factCheckPart(body.startedAt),
             turn: Math.max(1, turnCount + turns.length),
           },
+          pieces: [],
         })
       } else if (checks.length && body.kind === 'fact_check_ended')
         checks.push({
@@ -158,9 +164,26 @@ export function reviewSteps(
       const firstTurnAt = turns.length ? Math.min(...turns.map(turn => turn.startedAt)) : null
       const startedAt = reopening === null ? from : Math.round(firstTurnAt ?? reopening.at)
       const isLeft = isLast && isLeftReviewing
+      const endedAt = isUnderWay ? null : Math.max(...turns.map(endOf))
+      const whole = {
+        startedAt: within(startedAt),
+        endedAt: endedAt === null ? null : within(Math.max(startedAt, endedAt)),
+      }
+      const firstTurn = turnCount + 1
+      const pieces = reviewPieces(
+        whole,
+        turns.map((turn, place) => ({
+          ...{ kind: kindOf(turn.transcript), isFailed: turn.outcome.kind === 'failed' },
+          ...{ startedAt: Math.round(turn.startedAt), endedAt: endOf(turn) },
+          turn: firstTurn + place,
+        })),
+        checks.flatMap(({ startedAt: checkedAt, end }) =>
+          end.kind === 'at' ? [{ startedAt: checkedAt, endedAt: end.at }] : [],
+        ),
+      )
       work.push({
         ...{ kind: reopening === null ? 'first_review' : 'second_review', startedAt },
-        end: isUnderWay ? { kind: 'running' } : { kind: 'at', at: Math.max(...turns.map(endOf)) },
+        end: endedAt === null ? { kind: 'running' } : { kind: 'at', at: endedAt },
         state: isUnderWay
           ? 'running'
           : turns.at(-1)!.outcome.kind === 'failed'
@@ -173,7 +196,8 @@ export function reviewSteps(
         place:
           reopening === null
             ? { part: FIRST_REVIEW_PART, turn: 1 }
-            : { part: secondReviewPart(reopening.at), turn: turnCount + 1 },
+            : { part: secondReviewPart(reopening.at), turn: firstTurn },
+        pieces,
       })
     }
     work.push(...checks)
@@ -182,8 +206,6 @@ export function reviewSteps(
   }
   if (!work.some(({ kind }) => kind !== 'fact_check')) return []
 
-  const until = settledAt ?? Infinity
-  const within = (at: number) => Math.min(until, Math.max(from, at))
   const steps = work
     .map((step): WorkStep => {
       const { startedAt, end } = step

@@ -36,11 +36,14 @@ export interface AuthorityFlip {
   readonly path: string
   /** What the flipped request named (an `exact_target` flip speaks for it alone). */
   readonly target: WireTarget
-  /** `resource_family`: a `403` / `2xx` flip, a policy line that moved; `exact_target`: a `404 -> 2xx`. */
+  /**
+   * `resource_family`: a `403` / `2xx` flip of a safe read, a policy line that moved; `exact_target`: a `404 -> 2xx`, or
+   * any flip of an unsafe method, whose answer also turns on what it sent.
+   */
   readonly reach: 'resource_family' | 'exact_target'
   /** `granted`: refused, then served; `withdrawn`: served, then refused. */
   readonly direction: 'granted' | 'withdrawn'
-  /** The answer that withheld the target: a `403` or a clean typed refusal, or the `404` of an `exact_target` flip. */
+  /** The answer that withheld the target: a `403` or a clean typed refusal, or the `404` of a hidden target. */
   readonly refusedExchangeId: string
   readonly servedExchangeId: string
   /** Every served write of the universe between the two answers, in record order: one of them moved the line. */
@@ -74,7 +77,8 @@ export function inFlippedFamily(flipped: string, path: string): boolean {
  * (either order) with a served write of the run between the two (`concreteRequestKeyOf`: two calls of one `/rpc`
  * endpoint are two requests). A `401` is a lapsed session, never a policy line (RFC 9110 §15.5.2), so it neither opens
  * nor closes a flip. A `404` may hide an object (RFC 9110 §15.5.5) or predate it, so `404 -> 2xx` across a write speaks
- * only for that persona on that target; `2xx -> 404` is an ordinary delete.
+ * only for that persona on that target; `2xx -> 404` is an ordinary delete. A flip of an unsafe method speaks for its own
+ * target alone too: one refused `POST` says nothing of the reads beside it.
  *
  * Each universe has its own timeline, so one lab fork's write never explains another's answer. A fork is a copy of the
  * live target, so its timeline opens with what the live target saw before the fork's first exchange; nothing the live
@@ -184,7 +188,7 @@ class AuthorityTimeline {
     const event =
       `${method.toUpperCase()} ${path} answered one persona ${moved.shown}, then ${shown}, ` +
       'across a served write'
-    const reach = lineMoved ? 'resource_family' : 'exact_target'
+    const reach = lineMoved && isSafeMethod(method) ? 'resource_family' : 'exact_target'
     const { forkId } = this
     const { target } = row
     const writesBetween = this.writes.slice(moved.writes, writesBefore)
@@ -304,16 +308,17 @@ export function authorityFlipReader(
     const universes = new Set(facts.map(f => rowOf.get(f.exchangeId)?.forkId ?? null))
     const [universe = null] = universes
     const isolated = universes.size === 1 && universe !== null
-    const run = pooled.filter(bears)
-    const own = isolated ? flips.filter(flip => flip.forkId === universe && bears(flip)) : run
-    const reaching = own.filter(flip => flipReaching([flip], facts, targetOf) !== undefined)
+    // Reach is asked first: it compares the persona before anything else, and most flips are another's.
+    const applies = (flip: AuthorityFlip): boolean =>
+      flipReaching([flip], facts, targetOf) !== undefined && bears(flip)
+    const reaching = isolated
+      ? flips.filter(flip => flip.forkId === universe && applies(flip))
+      : pooled.filter(applies)
     const [flip] = reaching
     if (flip !== undefined) {
       const causedBy = new Set(reaching.flatMap(f => f.writesBetween.filter(isBearing)))
       return { kind: 'flipped', flip, causedBy: [...causedBy] }
     }
-    return isolated && flipReaching(run, facts, targetOf) !== undefined
-      ? { kind: 'other_universe' }
-      : { kind: 'none' }
+    return isolated && pooled.some(applies) ? { kind: 'other_universe' } : { kind: 'none' }
   }
 }

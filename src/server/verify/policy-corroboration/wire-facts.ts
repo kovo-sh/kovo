@@ -29,6 +29,7 @@ export {
   maskMinted,
   objectArgsOf,
   probedObjectOf,
+  restWitnessArgsKeyOf,
   argumentValuesOf,
   namesProbedObject,
   graphqlDocumentsOf,

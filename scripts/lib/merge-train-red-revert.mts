@@ -797,7 +797,7 @@ export async function defaultRedRevertDeps(
         ...{ verdict: 'reported', status: g.row.status, sha: g.row.sha, note: g.row.note ?? '' },
         fault: rowFault(g.row, io.stateDir),
       }
-    return { verdict: 'unreported', status: g.status, sha: '', note: '', fault: null }
+    return { verdict: 'unreported', status: g.status }
   }
   return {
     repo: opts.repo,

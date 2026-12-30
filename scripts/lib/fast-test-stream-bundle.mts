@@ -6,7 +6,7 @@
 import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
-import { bundleMissingFor, PRODUCTION_BUNDLE } from './preflight-test-select.ts'
+import { bundleMissingFor, PRODUCTION_BUNDLE } from './production-bundle.mts'
 
 /** `npm run build` failed on the tree (exit 1, or exit 0 without the bundle): the run's refusal, not a fault. */
 export class BundleBuildError extends Error {}

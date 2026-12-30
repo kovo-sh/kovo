@@ -109,7 +109,8 @@ describe('surface readings', () => {
     const verbsSent = new Map([['GET', 2]])
     const reading = { snapshot, params, siblings, unplaced: [], verbsSent }
     const siblingDirs = [{ dir: 'src/', unreadCount: 2, sample: 'src/a.ts' }]
-    const tally = surfaceTallyOf({ ...reading, graph, unread: { siblingDirs, dirCount: 1 } })
+    const unread = { siblingDirs, dirCount: 1, partlyReadDirs: [], handlers: [] }
+    const tally = surfaceTallyOf({ ...reading, graph, unread })
     assert.deepEqual(
       tally.unreadSiblingDirs,
       siblingDirs.map(d => ({ ...d, served2xxRoutes: 0 })),
@@ -129,6 +130,8 @@ describe('surface readings', () => {
       unreadSiblingsTotal: 2,
       unreadSiblingDirCount: 1,
       unreadDirsCount: 1,
+      partlyReadDirsCount: 0,
+      unreadHandlersCount: 0,
     })
     assert.deepEqual(
       [tally.discovered, tally.wireSent, tally.unsent, tally.live, tally.declaredSpecOps],
@@ -145,7 +148,10 @@ describe('surface readings', () => {
   })
 
   test('the coverage lists every operation and keeps an absent graph apart from an empty one', () => {
-    const reading = { snapshot, params, siblings, unplaced: [], sourceDirs: null }
+    const reading = {
+      ...{ snapshot, params, siblings, unplaced: [] },
+      ...{ sourceDirs: null, unreadHandlers: null },
+    }
     const none = surfaceCoverageOf({ ...reading, graph: null })
     assert.deepEqual(
       none.operations.map(o => [o.op, o.state]),

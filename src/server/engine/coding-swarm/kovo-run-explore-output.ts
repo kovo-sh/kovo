@@ -20,6 +20,7 @@ import type {
   RoundHarArtifact,
 } from '../../core/ports/kovo-scan-runtime.ts'
 import { assertNever } from '../../run-status.ts'
+import { locationTemplateOf, shownLocationOf } from '../../core/http/redirect-location.ts'
 import type { ProveExploreExchange } from '../../verify/coding-prove/prove-explore.ts'
 import { renderForeignCanaryHit } from '../../verify/coding-prove/prove-explore-foreign-canary.ts'
 import {
@@ -147,8 +148,8 @@ export function renderExploreRun(scriptId: string, out: ExploreScriptOutcome): s
   }
   out.exchanges.forEach((ex, i) => {
     const snippet = oneLine(ex.preview)
-    const to = ex.redirectLocationTemplate
-    const location = to === undefined ? '' : ` Location: ${oneLine(to)}`
+    const to = ex.redirectTarget
+    const location = to === undefined ? '' : ` Location: ${oneLine(shownLocationOf(to))}`
     const row = `${ex.persona} ${ex.method} ${ex.path} -> ${ex.status} (${ex.bytes} B)${location}`
     lines.push(...indentedLines(`#${i + 1} `, `${row}${snippet ? ` ${snippet}` : ''}`, '   '))
     const canary = ex.redirectCanaryOrigin
@@ -197,9 +198,12 @@ export function renderExploreOutput(
       bytes: ex.bytes,
       preview: ex.preview,
       ...(ex.redirectCanaryOrigin ? { redirectCanaryOrigin: ex.redirectCanaryOrigin } : {}),
-      ...(ex.redirectLocationTemplate === undefined
+      ...(ex.redirectTarget === undefined
         ? {}
-        : { redirectLocationTemplate: ex.redirectLocationTemplate }),
+        : {
+            redirectLocationTemplate: locationTemplateOf(ex.redirectTarget),
+            redirectTarget: ex.redirectTarget,
+          }),
       ...(ex.foreignCanaryHits ? { foreignCanaryHits: ex.foreignCanaryHits } : {}),
       ...(ex.archive
         ? {

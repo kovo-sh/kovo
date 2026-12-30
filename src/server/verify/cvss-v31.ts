@@ -170,6 +170,9 @@ const CLASS_PROFILES: Readonly<Record<string, Profile>> = {
     ctx.write ? { I: sensitiveOr(ctx, 'L') } : { C: sensitiveOr(ctx, 'L') },
   cryptographic_scope_replay: ctx => ({ PR: authPrivilege(ctx), C: 'H', I: 'H' }),
   temporal_revocation: ctx => ({ AC: 'H', PR: authPrivilege(ctx), C: 'H', I: 'H' }),
+  // Ends another user's live session (session state changed, access interrupted) and gives the actor no access: Medium. The
+  // kernel confirms only an anonymous or non-elevated actor.
+  forced_session_invalidation: ctx => ({ PR: providedPrivilege(ctx), I: 'L', A: 'L' }),
   webhook_forgery: () => ({ I: 'H' }),
   race_condition: ctx => ({ AC: 'H', PR: authPrivilege(ctx), I: 'H' }),
   price_tampering: ctx => ({ PR: authPrivilege(ctx), I: 'H' }),

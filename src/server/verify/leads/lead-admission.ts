@@ -31,7 +31,7 @@
  *      protocol state, ...) is never vetoed by an anonymous 2xx;
  *   5. first admissible row per (operation, object selector, oracle) only (dedupe), a served or committed probe before one answered without
  *      a 2xx (`servedFirst`); every later same-oracle admissible row that probed a
- *      distinct `(operation, persona, object)` rides that lead as an alternate witness (`alternateWitnesses`),
+ *      distinct `(operation, persona, object, REST arguments)` rides that lead as an alternate witness (`alternateWitnesses`),
  *      so a distinct target object is never dropped as a duplicate.
  * Every admitted lead persists: no count cap exists here or in the post-loop review. A causal capsule's oracle identity
  * is its causal family (`kisOracleIdentityOf`): one family's refutation never speaks for another family the same
@@ -79,6 +79,7 @@ import {
   pathAndQueryOf,
   objectExposureOf,
   publicServeRefutes,
+  restWitnessArgsKeyOf,
   servesAnonymously,
   servesProbeAnonymously,
   type ProbedObject,
@@ -288,6 +289,8 @@ interface BoundRowSummary {
   readonly probeActorPersona: string | null
   /** The exact object the probe reached. */
   readonly target: ExactTarget
+  /** The arguments of a REST probe (`restWitnessArgsKeyOf`): they tell witnesses apart, never what a refutation reaches. */
+  readonly witnessArgsKey: string | null
   /** Every other sealed fact of the capsule on the probe's operation (the Judged pass truth table). */
   readonly sameOpExchangeIds: readonly string[]
   /** The refusal that shows the probed object is kept back (`ObjectExposure`), or `null`. */
@@ -449,6 +452,7 @@ function boundSummaryOf(s: KernelInputSnapshotV1): BoundRowSummary | null {
       (witness.anonDeniedOnSameObject && !publicServeRefutes(s)),
     probeActorPersona: probe.actorPersona ?? null,
     target,
+    witnessArgsKey: restWitnessArgsKeyOf(s, probe),
     sameOpExchangeIds: sameOp.map(f => f.exchangeId),
     refusalId,
     cls,
@@ -530,9 +534,9 @@ const witnessExchangesOf = (b: BoundRowSummary): readonly string[] => [
   ]),
 ]
 
-/** The probed object a row witnesses for its claim: operation, probing persona, concrete path and named object. */
+/** The probed object a row witnesses for its claim: operation, probing persona, concrete path, named object and REST arguments. */
 const witnessObjectKey = (b: BoundRowSummary): string =>
-  JSON.stringify([b.claim, b.probeActorPersona, b.target.path, b.target.object])
+  JSON.stringify([b.claim, b.probeActorPersona, b.target.path, b.target.object, b.witnessArgsKey])
 
 /** One probe exchange read for one contract, whatever actors the oracle reads it for. */
 const provedProbeKey = (oracle: string, b: BoundRowSummary): string =>

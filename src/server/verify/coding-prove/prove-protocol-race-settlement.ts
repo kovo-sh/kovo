@@ -338,10 +338,20 @@ function numberLeavesOf(json: unknown): ReadonlyMap<string, NumberLeaf> {
   return out
 }
 
-/** Whether two reads of one surface serve exactly the same numbers at the same paths (no tolerance). */
-function sameNumbers(a: unknown, b: unknown): boolean {
+/**
+ * Whether two reads of one surface hold numbers at the same paths and agree (no tolerance) on the one at `statePath`, the
+ * only number the kernel reads: a server clock beside it may tick. An empty `statePath` names none, so all must agree.
+ */
+function sameNumbers(a: unknown, b: unknown, statePath: readonly string[]): boolean {
   const [x, y] = [numberLeavesOf(a), numberLeavesOf(b)]
-  return x.size === y.size && [...x].every(([key, leaf]) => y.get(key)?.value === leaf.value)
+  const named = statePath.length === 0 ? null : JSON.stringify(statePath)
+  return (
+    x.size === y.size &&
+    [...x].every(([key, { value }]) => {
+      const other = y.get(key)
+      return other !== undefined && (other.value === value || (named !== null && key !== named))
+    })
+  )
 }
 
 /**
@@ -353,9 +363,9 @@ export function movedStatePathOf(state: RoundState): readonly string[] {
   const serial = roundTwinsOf(state.proveCalls)?.runs.find(r => r.role === 'serial')
   if (serial === undefined) return []
   const read = (id: string): unknown => state.exchanges.find(e => e.exchangeId === id)?.responseJson
-  if (serial.afterConfirm !== null && !sameNumbers(read(serial.after), read(serial.afterConfirm)))
-    return []
-  const after = numberLeavesOf(read(serial.after))
+  const { after: afterId, afterConfirm } = serial
+  if (afterConfirm !== null && !sameNumbers(read(afterId), read(afterConfirm), [])) return []
+  const after = numberLeavesOf(read(afterId))
   const moved = [...numberLeavesOf(read(serial.before))].flatMap(([key, { path, value }]) => {
     const settled = after.get(key)
     return settled === undefined || settled.value === value ? [] : [path]
@@ -394,13 +404,15 @@ function settledTailOf(state: RoundState, after: RecordedRoundExchange): Settled
 }
 
 /**
- * Why `side`'s `after` readback is unsettled (`null`: its settled tail agrees, or it has none): both reads serve the same
- * numbers and list the same `witnesses` (the arms' persisted effects a mixed race counts).
+ * Why `side`'s `after` readback is unsettled (`null`: its settled tail agrees, or it has none): both reads serve the
+ * same number at `statePath` (empty: the same numbers everywhere) and list the same `witnesses` (the arms' persisted
+ * effects a mixed race counts).
  */
 function unsettledAfterOf(
   state: RoundState,
   side: 'parallel' | 'serial',
   after: RecordedRoundExchange | undefined,
+  statePath: readonly string[],
   witnesses: readonly string[],
 ): string | null {
   if (after === undefined) return null
@@ -413,7 +425,7 @@ function unsettledAfterOf(
     case 'read': {
       const [read, reread] = [after, tail.exchange]
       const pair = `the ${side} twin's after readback ${read.exchangeId} and its re-read ${reread.exchangeId}`
-      if (!sameNumbers(read.responseJson, reread.responseJson))
+      if (!sameNumbers(read.responseJson, reread.responseJson, statePath))
         return `${pair} serve different numbers`
       const lists = (ex: RecordedRoundExchange, w: string) => ex.responseBody.includes(w)
       return witnesses.every(w => lists(read, w) === lists(reread, w))
@@ -476,9 +488,10 @@ export function shapeSerialTwinRace(
   })
   if (unbound.length > 0)
     return { kind: 'fresh_state_unbound', gap: `${unbound.join('; ')}: ${FRESH_STATE_FIX}` }
+  const path = statePath()
   const unsettled = [
-    unsettledAfterOf(state, 'parallel', p.after, []),
-    unsettledAfterOf(state, 'serial', s.after, []),
+    unsettledAfterOf(state, 'parallel', p.after, path, []),
+    unsettledAfterOf(state, 'serial', s.after, path, []),
   ].filter(why => why !== null)
   if (unsettled.length > 0)
     return { kind: 'after_read_unsettled', gap: `${unsettled.join('; ')}: ${SETTLED_READ_FIX}` }
@@ -489,7 +502,7 @@ export function shapeSerialTwinRace(
     serial: serial.map(e => ({ exchangeId: idOf(e), status: e.status })),
     state: {
       kind: 'fresh_twins',
-      statePath: statePath(),
+      statePath: path,
       parallel: {
         freshStateId: p.freshState!.id,
         freshStateToken: p.freshState!.token,
@@ -678,7 +691,7 @@ export function shapeMixedOpRace(
   }
   const witnesses = runs.flatMap(r => r.arms.map(a => witnessOf(a)!))
   const unsettled = runs.flatMap(
-    (r, i) => unsettledAfterOf(state, kinds[i]!, r.after, witnesses) ?? [],
+    (r, i) => unsettledAfterOf(state, kinds[i]!, r.after, [], witnesses) ?? [],
   )
   if (unsettled.length > 0)
     return { kind: 'after_read_unsettled', gap: `${unsettled.join('; ')}: ${SETTLED_READ_FIX}` }

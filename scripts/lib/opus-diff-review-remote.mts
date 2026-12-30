@@ -4,7 +4,9 @@
  *
  * The coordinator's merge-queue daemon has no Claude login (no credentials file, no ANTHROPIC_* env), so a local
  * `claude -p` answers `Not logged in · Please run /login`. The remote headless nodes in the pool registry
- * (~/.config/kovo/compute-pool.json) already hold their own native `/login` custody and accept BatchMode ssh.
+ * (~/.config/kovo/compute-pool.json) hold the login their dispatched jobs use and accept BatchMode ssh: the env file a
+ * job sources on its node (post-job-remote-session.mts `ANTHROPIC_ENV_SH`), else the node's own `/login`. The probe and
+ * the review source the same file there; nothing of it is read back or sent.
  *
  * Route order (`planReviewRoutes`): the regular Opus standard-login routes first, the proxy only behind them.
  *   1. `--local` / KOVO_OPUS_REVIEW_LOCAL=1: local `claude` only.
@@ -45,6 +47,7 @@ import { resolveStateDir } from './post-merge-review-ledger.mts'
 import { REMOTE_PATH_PREFIX, remoteDirExpr, remoteLayoutDir, remoteTmpExpr } from './kovo-paths.mts'
 import { BROKER_NODE_REASON, isBrokerNode, loadPoolConfig } from './pool-registry.mts'
 import { remoteWorktreeLifecycle } from './pool-remote-run.mts'
+import { ANTHROPIC_ENV_SH } from './post-job-remote-session.mts'
 import type { PoolNodeConfig } from './pool-registry.mts'
 
 type Env = Record<string, string | undefined>
@@ -219,6 +222,7 @@ function buildRemoteReviewScript(
   const envArgs = Object.entries(killSwitchEnv).map(([k, v]) => `${k}=${shellQuote(v)}`)
   return [
     `PATH="${REMOTE_PATH_PREFIX}:$PATH"; export PATH`,
+    ANTHROPIC_ENV_SH,
     `REMOTE_REPO=${remoteDirExpr(repoDir)}`,
     `SHA=${shellQuote(reviewed.sha)}`,
     `KT=${tmpExpr}`,
@@ -235,7 +239,8 @@ function buildRemoteReviewScript(
 }
 
 /**
- * Remote probe: prints `<marker> <has login 0|1> [<has head 0|1> <has base 0|1>]`. A node without a Claude login stops
+ * Remote probe: prints `<marker> <has login 0|1> [<has head 0|1> <has base 0|1>]`. A node with neither the env file's
+ * login nor its own stops
  * there (no head shipped, no worktree, no `claude` start); a missing repo checkout exits setup.
  */
 function buildHeadProbeScript(
@@ -244,6 +249,7 @@ function buildHeadProbeScript(
   q: Scheduler['shellQuote'],
 ) {
   return [
+    ANTHROPIC_ENV_SH,
     `${CLAUDE_LOGIN_PRESENT_SH} || { echo "${REVIEW_HEAD_MARKER} 0"; exit 0; }`,
     `R=${remoteDirExpr(repoDir)}`,
     `git -C "$R" rev-parse --git-dir >/dev/null 2>&1 || exit ${REMOTE_SETUP_EXIT_CODE}`,

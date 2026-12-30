@@ -204,7 +204,8 @@ function LoadedTimeline({
   const [visit, setVisit] = useState(0)
   const openChatPart = useCallback(
     async (agentId: string, place: ChatPlace) => {
-      await onSearch({ agent: agentId, ...place, step: undefined })
+      const { part, turn } = place
+      await onSearch({ agent: agentId, turn, part: part ?? undefined, step: undefined })
       if (agentId === agent) setVisit(count => count + 1)
     },
     [agent, onSearch],
@@ -225,6 +226,7 @@ function LoadedTimeline({
           now={now}
           activeId={activeId}
           panelRowId={agent ?? step ?? null}
+          panelTurn={search.turn ?? null}
           isStepOpen={step !== undefined}
           onActivate={setActiveId}
           stepHref={stepId => stepHrefOf(runId, stepId, { open: openRows })}

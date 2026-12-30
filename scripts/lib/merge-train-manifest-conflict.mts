@@ -412,15 +412,16 @@ const stderrSay = (line: string) => void process.stderr.write(`${line}\n`)
 
 /**
  * A registry row's regen / check tool on its post-job host: the typed outcome, never flattened to text. `avoid`: the pool
- * node a first run of it ended on.
+ * node a first run of it ended on; `say` gets the routing lines.
  */
 export function runRowTool(
   tool: RowTool,
   wt: string,
   env: Env,
   avoid: string | null = null,
+  say: (line: string) => void = stderrSay,
 ): RowToolOutcome {
-  return runOnRowHost(toolCmd(env, tool), tool.host, wt, env, stderrSay, avoid)
+  return runOnRowHost(toolCmd(env, tool), tool.host, wt, env, say, avoid)
 }
 
 /**

@@ -177,7 +177,7 @@ export function shapeSessionLifecycle(
         transcript,
       }
       const cited = ROLES_OF[oracle].map(r => (r === 'victimAliveBefore' ? alive : first(r)))
-      return { request: wrap({ oracle, input }), cited, vulnClass: 'auth_bypass' }
+      return { request: wrap({ oracle, input }), cited, vulnClass: 'forced_session_invalidation' }
     }
     case 'credential_redemption': {
       // An untagged leak / redemption lineage is wire-derived from the bound own-credential probe (one derivation

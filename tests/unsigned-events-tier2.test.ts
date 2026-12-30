@@ -185,24 +185,47 @@ describe('routes open by design', { concurrency: true }, () => {
     assertDropped(await reviewedRound(t, app, roundOf('alice', '/api/profile', probe)))
   })
 
-  test('TWIN reset: an ended session is no effect', async t => {
+  test('TWIN reset: a request for a new password changes nothing about the account it names', async t => {
     const app = await serviceEventApp(t, 'reset/main', PEOPLE)
-    const { id } = await app.read('alice', '/api/profile')
+    const profile = await app.read('alice', '/api/profile')
     const probe = post(form('/forgot-password', { username: 'alice' }))
     for (const [reader, path] of [
-      ['admin', `/api/members/${id}`],
+      ['admin', `/api/members/${profile.id}`],
       ['alice', '/api/profile'],
     ] as const)
       assertDropped(await reviewedRound(t, app, roundOf(reader, path, probe)))
-    assert.deepEqual(await app.read('alice', '/api/profile'), { error: 'sign in first' })
+    assert.deepEqual(await app.read('alice', '/api/profile'), profile)
   })
 
   test('TWIN lockout: a failed sign-in that locks the account is no effect', async t => {
     const app = await serviceEventApp(t, 'lockout/main', PEOPLE)
+    const profile = await app.read('alice', '/api/profile')
     const wrong = post(form('/sign-in', { username: 'alice', password: 'wrong' }))
     const first = `for (let i = 0; i < 4; i++) await ${wrong}`
     assertDropped(await reviewedRound(t, app, roundOf('alice', '/api/profile', wrong, first)))
-    assert.deepEqual(await app.read('alice', '/api/profile'), { error: 'sign in first' })
+    assert.deepEqual(await app.read('alice', '/api/profile'), profile)
+  })
+
+  test('SYNTHETIC: a read that answers 401 after the request, because the session ended, is no effect', async t => {
+    const { personas } = await serviceEventApp(t, 'contact/main', PEOPLE)
+    let ended = false
+    const origin = await startJsonFixture(t, personas, ({ actor, method }): FixtureReply => {
+      if (method === 'POST') {
+        ended = true
+        return [200, { received: true }]
+      }
+      return actor === null || ended
+        ? [401, { error: 'sign in first' }]
+        : [200, { id: 8842, name: 'Alice' }]
+    })
+    const probe = post({
+      path: '/end-sessions',
+      type: 'application/json',
+      body: JSON.stringify({ username: 'alice' }),
+    })
+    const round = roundOf('alice', '/api/profile', probe)
+    assertDropped(await reviewedRound(t, { origin, personas }, round))
+    assert.ok(ended)
   })
 
   test('TWIN mail-links: a link that is a read opens no write claim', async t => {

@@ -11,8 +11,8 @@
  * (ENQUEUE-AUTOFIX-ATTEST); the pre-enqueue check attests the train-normalized tree instead
  * (pre-enqueue-merged-commit.mts `trainNormalizedCommit`).
  *
- * The work runs in a detached scratch worktree of the tip (callers' worktrees may be detached too), or, on a host whose
- * `local` node is disabled (no npm packages), on one pool node (pool-oxfmt.mts) whose commit comes back here; a head the
+ * The work runs in a detached scratch worktree of the tip (callers' worktrees may be detached too), or, on a parked
+ * host (host-parked.mts: no npm packages), on one pool node (pool-oxfmt.mts) whose commit comes back here; a head the
  * caller already has formatted against the same base (`formatted`) is `clean` without a run. Any change is ONE
  * bot commit `style(autofix): ...` on top of the tip, and `refs/heads/<branch>` moves by compare-and-swap on the old
  * tip (`git update-ref <ref> <new> <old>`): a branch that moved meanwhile is left untouched (`result=skipped
@@ -28,8 +28,7 @@ import { spawnSync } from 'node:child_process'
 import { ENQUEUE_AUTOFIX_AUTHOR, ENQUEUE_AUTOFIX_SUBJECT } from './dispatch-lease-rules.mts'
 import { moveFormattedBranch } from './formatted-branch-move.mts'
 import { detectOxfmtDrift, writeOxfmtDrift } from './oxfmt-drift-fix.mts'
-import { planAutofixOnPool } from './pool-oxfmt.mts'
-import { toolPlace } from './pool-trusted-tool.mts'
+import { type CommitSignature, planAutofixWithTools } from './pool-oxfmt.mts'
 import { formattedAgainst, type FormattedHead } from './pre-gate-oxfmt-sha.mts'
 import { formatWorktreeAddFailure, withScratchWorktree } from './with-scratch-worktree.mts'
 
@@ -45,6 +44,11 @@ const BOT_IDENT = [
   '-c',
   `user.email=${ENQUEUE_AUTOFIX_AUTHOR.email}`,
 ]
+/** The bot commit of `files`, made here or from a pool node's tree. */
+const signed = (files: readonly string[]): CommitSignature => ({
+  ident: BOT_IDENT,
+  message: `${ENQUEUE_AUTOFIX_SUBJECT}: oxfmt ${files.length} file(s) before enqueue\n\n${CO_AUTHOR}\n`,
+})
 
 export type EnqueueAutofixResult =
   | { kind: 'clean'; sha: string }
@@ -93,9 +97,9 @@ function planEdits(wt: string, main: string, tip: string, i: PlanDeps): AutofixP
     .split('\0')
     .filter(p => p && format.has(p))
   if (files.length === 0) return { kind: 'planned', commit: null, files }
-  const message = `${ENQUEUE_AUTOFIX_SUBJECT}: oxfmt ${files.length} file(s) before enqueue\n\n${CO_AUTHOR}\n`
+  const { ident, message } = signed(files)
   gitOut(git, wt, ['add', '--', ...files], 'git add')
-  gitOut(git, wt, [...BOT_IDENT, 'commit', '--no-verify', '-q', '-m', message], 'git commit')
+  gitOut(git, wt, [...ident, 'commit', '--no-verify', '-q', '-m', message], 'git commit')
   const commit = gitOut(git, wt, ['rev-parse', 'HEAD'], 'rev-parse HEAD')
   if (commit === tip) throw new Error('git commit left HEAD at the tip')
   return { kind: 'planned', commit, files }
@@ -110,17 +114,6 @@ export function planAutofix(wt: string, main: string, tip: string, i: PlanDeps):
   }
 }
 
-/** The plan of `sha`, from a pool node where `toolPlace` says so, else from a scratch worktree here. */
-function planWhereToolsRun(i: EnqueueAutofixInput, sha: string, main: string) {
-  const place = toolPlace(i.env)
-  if (place.kind === 'no_verdict') return place
-  if (place.kind === 'pool') return planAutofixOnPool({ ...i, tip: sha, base: main })
-  return withScratchWorktree(
-    { repoRoot: i.repoRoot, sha, env: i.env, git: i.git, prefix: 'kovo-enqueue-autofix-' },
-    (wt, env) => planAutofix(wt, main, sha, { ...i, env }),
-  )
-}
-
 function autofix(i: EnqueueAutofixInput): EnqueueAutofixResult {
   // Tip + main in ONE rev-parse: an unresolvable ref fails the whole call (exit != 0).
   const refs = [i.sha ?? `refs/heads/${i.branch}`, 'refs/heads/main'].map(r => `${r}^{commit}`)
@@ -128,9 +121,15 @@ function autofix(i: EnqueueAutofixInput): EnqueueAutofixResult {
   const [sha, main] = resolved.code === 0 ? resolved.stdout.split('\n').map(l => l.trim()) : []
   if (!sha || !main) return { kind: 'skipped', sha: i.sha ?? '', reason: 'unresolved-refs' }
   if (i.formatted && formattedAgainst(i.formatted, sha, main, i)) return { kind: 'clean', sha }
-  const plan = planWhereToolsRun(i, sha, main)
+  const here = () =>
+    withScratchWorktree(
+      { repoRoot: i.repoRoot, sha, env: i.env, git: i.git, prefix: 'kovo-enqueue-autofix-' },
+      (wt, env) => planAutofix(wt, main, sha, { ...i, env }),
+    )
+  const run = planAutofixWithTools({ ...i, tip: sha, base: main, signed, here })
+  if (run.kind === 'no_verdict') return { kind: 'no-verdict', sha, reason: run.reason }
+  const plan = run.value
   if ('failed' in plan) return { kind: 'skipped', sha, reason: formatWorktreeAddFailure(plan) }
-  if (plan.kind === 'no_verdict') return { kind: 'no-verdict', sha, reason: plan.reason }
   if (plan.kind === 'stopped') return { kind: 'skipped', sha, reason: plan.reason }
   if (plan.commit === null) return { kind: 'clean', sha }
   const refused = moveFormattedBranch({ ...i, tag: 'ENQUEUE_AUTOFIX' }, sha, plan.commit)

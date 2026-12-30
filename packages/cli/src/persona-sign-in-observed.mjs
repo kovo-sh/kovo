@@ -6,6 +6,7 @@
 // says it in one sentence and names the next step for that cause. It never chooses a cause itself: the type of the cause is
 // the server's own, so a kind without a reader and an advice here does not compile.
 
+import { OWN_HOSTS, SHARED_HOSTS } from '../assets/lab-firebase/hosts.mjs'
 import { pinnedNote } from './install-behind.mjs'
 import { removeEach } from './persona-test-output.mjs'
 import { THIS_COMPUTER, kovoCommand, userShellQuote } from './user-command.mjs'
@@ -140,6 +141,7 @@ const CAUSE_READERS = {
   mail_not_used: readNothing,
   mail_not_requested: readScripts,
   button_off: readScripts,
+  form_not_sent: readScripts,
   unexplained: readNothing,
 }
 
@@ -279,11 +281,26 @@ export function describeSignInObservation(o, words) {
   return `Kovo's sign-in browser stopped ${STEP_TEXT[o.step]} on ${page}${status}; ${foundInputs(o.inputs)}.${answers}${other}`
 }
 
+/** Whether `url` is a sign-in address of Firebase: Kovo's sign-in browser reaches one only in a lab that runs Kovo's own service. */
+function isLabFirebase(/** @type {string | null} */ url) {
+  const { host, pathname } = url !== null && URL.canParse(url) ? new URL(url) : { host: '', pathname: '' }
+  return OWN_HOSTS.includes(host) || (SHARED_HOSTS.includes(host) && pathname.startsWith('/identitytoolkit/'))
+}
+
 /**
  * The fix for an error answer, owned by whoever answered.
  * @param {SignInResponderError} r @param {string} again @returns {Fix[]}
  */
 function errorResponseFix(r, again) {
+  if (isLabFirebase(r.url)) {
+    return [{
+      text: `The HTTP ${r.status} is the answer of the lab's Firebase sign-in service to what Kovo typed. If it names the credentials, `
+        + 'the account needs the same email and password as in `firebase.accounts` of .kovo/lab.json: remove the persona and add it again. '
+        + "The lab makes those accounts at its first start only: after a change there, run `kovo lab down --json` (it deletes the lab's "
+        + 'data) and boot again. For any other answer, fix what it names in the `firebase` block. Then test again',
+      command: again,
+    }]
+  }
   const [whose, where] = r.responder === 'app'
     ? ["the app's", 'the app']
     : ["the identity provider's", "the app's identity provider settings"]
@@ -497,6 +514,12 @@ export function signInObservationFix(o, handles, projectId, update, ctx = THIS_C
       return [...listScriptHosts(cause.scriptHosts), {
         text: "The sign-in form's button stayed switched off, so Kovo sent nothing and the secret is not the problem: open "
           + `${o.url ?? 'the sign-in page'} in a browser, see what switches the button on, and correct that in the app. Then test again`,
+        command: again,
+      }]
+    case 'form_not_sent':
+      return [...listScriptHosts(cause.scriptHosts), {
+        text: 'The page sent nothing when Kovo submitted its sign-in form, so nobody refused the account and the secret is not the '
+          + `problem: open ${o.url ?? 'the sign-in page'} in a browser, see what the form waits for, and correct that in the app. Then test again`,
         command: again,
       }]
     case 'code_step':

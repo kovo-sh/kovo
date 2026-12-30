@@ -71,6 +71,8 @@ interface RemoteGateArgs {
   readonly sshTimeoutMs?: number
   readonly nodeName?: string
   readonly gateRole?: GateUnitRole | null
+  /** The gate command is a test-only shard: the one run a `testsOnly` node takes (kovo-paths `resolveRemoteTarget`). */
+  readonly testOnlyShard?: boolean
   readonly env?: NodeJS.ProcessEnv
   readonly stdout?: OutputSink
   readonly stderr?: OutputSink
@@ -126,6 +128,7 @@ async function runRemoteGateOverMux({
   sshTimeoutMs = DEFAULT_SSH_TIMEOUT_MS,
   nodeName,
   gateRole = null,
+  testOnlyShard = false,
   env = process.env,
   stdout = process.stdout,
   stderr = process.stderr,
@@ -144,6 +147,7 @@ async function runRemoteGateOverMux({
     remoteRepoDir,
     env,
     loadPool,
+    allowTestsOnly: testOnlyShard,
   })
   const targetRepoDir = target.repoDir
   if (branch) validateBranchName(branch)

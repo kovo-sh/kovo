@@ -1,20 +1,18 @@
 /**
  * The deterministic checks around an R3-05 reviewer session (kovo-dispatch-kernel-review.mjs): the pre-review
- * format-equivalence and `Kernel-move:` lanes, the post-review gates, and merge-train parity on the reviewed head.
+ * equivalence check, the post-review gates, and merge-train parity on the reviewed head.
  */
 import { fileURLToPath } from 'node:url'
 import { runKernelCheckResult } from './kernel-check-offload.mts'
 import { kernelGateFailure } from './kernel-gate-verdict.mts'
-import { isTrainSpecialPath, KERNEL_MANIFEST_REL, kernelLaneFilesTouched } from './kernel-lane.mts'
-import {
-  branchChangedFiles,
-  branchTrailerValues,
-  KERNEL_REVIEW_BASE,
-} from './kovo-dispatch-kernel-review-lane.mts'
+import { isTrainSpecialPath, kernelLaneFilesTouched } from './kernel-lane.mts'
+import { branchChangedFiles, KERNEL_REVIEW_BASE } from './kovo-dispatch-kernel-review-lane.mts'
 import type { SpawnFn } from './kovo-dispatch-review-commit.mts'
 import { behaviouralKernelFiles } from './kernel-review-staleness.mts'
+import { reviewerSessionsFile } from './kernel-reviewer-sessions.mts'
 import { ensureKovoTmpEnv } from './kovo-tmpdir.mjs'
 import { KERNEL_REVIEW_CHILD_TIMEOUT_MS } from './merge-train-kernel-review.mts'
+import { poolOpPorts } from './pool-op.mts'
 import { wallClock } from './post-job-placement.mts'
 import { spawnPoolScheduler } from './post-job-remote-offload.mts'
 
@@ -53,74 +51,25 @@ export function buildKernelCheckCommands(
 }
 
 /**
- * Pre-review format-equivalence check in the branch worktree. `true` ONLY when the CLI exits 0 and its JSON
- * verdict lists every touched kernel file as format-equivalent; anything else keeps the full review.
- */
-export function allKernelFilesFormatEquivalent(
-  job: KernelCheckJob,
-  kernelFiles: readonly string[],
-  { spawnSync, opts }: CheckDeps,
-): boolean {
-  const args = ['scripts/lib/kernel-format-equivalence.ts', '--base', KERNEL_REVIEW_BASE, '--json']
-  const r = worktreeKernelCheck(job, [process.execPath, ...args, ...kernelFiles], {
-    spawnSync,
-    opts,
-  })
-  if (r.status !== 0) return false
-  try {
-    const verdict = JSON.parse(String(r.stdout ?? ''))
-    const proven = new Set(Array.isArray(verdict?.formatEquivalent) ? verdict.formatEquivalent : [])
-    return verdict.behavioral?.length === 0 && kernelFiles.every(f => proven.has(f))
-  } catch {
-    return false // unparseable verdict: fail closed into the full review
-  }
-}
-
-/**
- * Pre-review `Kernel-move:` lane: `check-kernel-review.ts --base main --json` (the merge gate's own verdict) must exit
- * 0 with an AST-verified `kernelMove` (verifyKernelMoveGit: 0 violations, 0 demotions), a single-token ticket, and
- * every touched kernel file (bar the manifest) among the verified files. Returns the ticket, else `null`.
- */
-export function verifiedKernelMoveTicket(
-  job: KernelCheckJob,
-  kernelFiles: readonly string[],
-  { repoRoot, spawnSync, opts }: CheckDeps & { readonly repoRoot: string },
-): string | null {
-  // No `Kernel-move:` trailer on the branch: the checker could not take the move lane (no spawn).
-  const moves = branchTrailerValues(repoRoot, job.branch, 'Kernel-move', { spawnSync })
-  if (!moves?.length) return null
-  const args = ['scripts/check-kernel-review.ts', '--base', KERNEL_REVIEW_BASE, '--json']
-  const r = worktreeKernelCheck(job, [process.execPath, ...args], { spawnSync, opts })
-  if (r.status !== 0) return null
-  try {
-    const v = JSON.parse(String(r.stdout ?? ''))
-    const move = v?.kernelMove
-    const verified = new Set(Array.isArray(move?.verifiedFiles) ? move.verifiedFiles : [])
-    const clean = v.ok === true && v.violations?.length === 0 && !(v.kernelMoveFailures?.length > 0)
-    const ticket =
-      typeof move?.ticket === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:/-]{2,80}$/.test(move.ticket)
-    const covered = kernelFiles.every(f => f === KERNEL_MANIFEST_REL || verified.has(f))
-    return clean && ticket && covered ? move.ticket : null
-  } catch {
-    return null // unparseable verdict: fail closed into the full review
-  }
-}
-
-/**
  * Every touched kernel file is format- or emit-equivalent since the merge-base (the predicates the range gate itself exempts
- * from review), so the branch changes no kernel behaviour. Any doubt is `false`: the full review.
+ * from review), so the branch changes no kernel behaviour. Landed code decides (kernel-behaviour-op.mts), so a branch that edits a
+ * checker cannot skip its own review. Any doubt is `false`: the full review; no parser answer throws
+ * (kernel-review-staleness.mts).
  */
 export function onlyEquivalentKernelEdits(
   job: KernelCheckJob,
   kernelFiles: readonly string[],
-  { repoRoot, spawnSync }: Pick<CheckDeps, 'spawnSync'> & { readonly repoRoot: string },
+  { repoRoot, spawnSync, opts }: CheckDeps & { readonly repoRoot: string },
 ): boolean {
-  const args = ['-C', repoRoot, 'merge-base', KERNEL_REVIEW_BASE, job.branch]
-  const r = spawnSync('git', args, { encoding: 'utf8' })
-  const baseRef = String(r.stdout ?? '').trim()
-  if (r.status !== 0 || !baseRef) return false
-  const range = { rootDir: repoRoot, baseRef, headRef: job.branch }
-  return behaviouralKernelFiles(range, kernelFiles).length === 0
+  const git = (...args: string[]) => {
+    const r = spawnSync('git', ['-C', repoRoot, ...args], { encoding: 'utf8' })
+    return r.status === 0 ? String(r.stdout ?? '').trim() : ''
+  }
+  const base = git('merge-base', KERNEL_REVIEW_BASE, job.branch)
+  const head = git('rev-parse', '--verify', `${job.branch}^{commit}`)
+  if (!base || !head) return false
+  const range = { repoRoot, base, head }
+  return behaviouralKernelFiles(range, kernelFiles, poolOpPorts(opts.env)).length === 0
 }
 
 /** The one-line output tail a failure detail quotes. */
@@ -148,7 +97,11 @@ function worktreeKernelCheck(
     local: argv,
     remote: argv.slice(1),
     checker: 'worktree',
-    pinLocal: argv.includes('--delta-session') ? 'delta_session_host_ledger' : null,
+    pinLocal: null,
+    // `--delta-session` proves its chain against the sessions this host recorded, so they travel with the check.
+    stateFile: argv.includes('--delta-session')
+      ? reviewerSessionsFile(opts.env ?? process.env)
+      : null,
     timeoutMs: KERNEL_REVIEW_CHILD_TIMEOUT_MS,
     clock: wallClock,
     env: opts.env ?? process.env,
@@ -161,6 +114,12 @@ function worktreeKernelCheck(
     scheduler: spawnPoolScheduler,
     say: line => void process.stderr.write(`${line}\n`),
   })
+}
+
+/** The plain range gate of `job` as the host review commit runs it (kovo-dispatch-review-commit.mts). */
+export function kernelRangeGate(job: KernelCheckJob, deps: CheckDeps) {
+  const argv = buildKernelCheckCommands()[0]!
+  return { label: argv.slice(1).join(' '), run: () => worktreeKernelCheck(job, argv, deps) }
 }
 
 /** Re-attach the branch worktree when it is absent (remote jobs pull back only the branch). */

@@ -135,6 +135,21 @@ export const VULN_TAXONOMY_TAIL_ENTRIES: readonly VulnTaxonomyEntry[] = [
       'Propagate session/token revocation synchronously across every primary, streaming, and async surface.',
   },
   {
+    id: 'forced_session_invalidation',
+    aliases: ['forced_session_invalidation'],
+    canonicalCwe: 'CWE-613',
+    cweFamily: ['CWE-613'],
+    dedupeFamily: 'forced_session_invalidation',
+    reviewScope: 'not_access_control',
+    owaspCategory: 'auth-identity',
+    label: 'forced session termination',
+    plainTitle: 'Someone else can sign a user out',
+    impact:
+      'An unauthenticated or unauthorized request ended another user’s active session, so that user was signed out without asking and can be signed out again after each new sign-in.',
+    remediation:
+      'End only the session that the request itself proves it owns, and never pick the session to end from an identifier the caller supplies; ending another user’s session must require an explicit permission check.',
+  },
+  {
     id: 'race_condition',
     aliases: [
       'race',

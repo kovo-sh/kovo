@@ -188,6 +188,8 @@ export type SignInCause =
   | ({ readonly kind: 'mail_not_requested' } & MissedScripts)
   /** The form's one button stayed switched off, so nothing was sent: a script it waits for may be missing. */
   | ({ readonly kind: 'button_off' } & MissedScripts)
+  /** Kovo pressed the form's button and the page did nothing: no one had the account to judge. */
+  | ({ readonly kind: 'form_not_sent' } & MissedScripts)
   /** None of the above: the message says all there is. */
   | { readonly kind: 'unexplained' }
 

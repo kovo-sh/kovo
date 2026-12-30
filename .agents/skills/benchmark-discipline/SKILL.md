@@ -6,8 +6,6 @@ description: >-
 
 # Benchmark Discipline (4-Gate Warm-Farm Practice)
 
-Every gate separates proof-stack feasibility from LLM discovery before spending live tokens or editing production code.
-
 ## The 4 Gates
 
 ### Gate 0 — Pre-Sweep Direct GT Proof-Feasibility (`$0` Flash)

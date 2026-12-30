@@ -13,7 +13,7 @@
  */
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { WORKER_IMAGE_TAG } from '../../src/server/runtime/sandbox/mount-manifest.ts'
+import { WORKER_IMAGE_TAG } from '../../src/server/runtime/sandbox/worker-image-tag.ts'
 import { atomicWriteJsonSync } from './atomic-json.mts'
 import { withFileLockSync } from './file-lock.mts'
 import { resolveLocalPath } from './kovo-paths.mts'

@@ -1305,8 +1305,8 @@ CONTAINER_POOL_TEST="tests/attorney-sandbox-wipe-docker.test.ts"
 CONTAINER_POOL_PATHS_RE='^(src/server/orchestration/judged-attorney-sandbox\.ts|src/server/engine/worker-shell-pool\.ts'
 CONTAINER_POOL_PATHS_RE+="|src/server/engine/coding-swarm/seam-workspace\.ts|${CONTAINER_POOL_TEST//./\\.})$"
 
-# run_docker_fidelity <dir> <base_sha> <tip_sha>: 0 on PASS / no boundary diff, 75 (declared infra fault, no verdict) on
-# a host fault (git diff, node pin helper, cd, no pool node), else the suite's exit code (a boundary diff with no suite
+# run_docker_fidelity <dir> <base_sha> <tip_sha> <landing|pre-queue>: 0 on PASS / no boundary diff, 75 (declared infra fault,
+# no verdict) on a host fault (git diff, node pin helper, cd, no pool node), else the suite's exit code (a boundary diff with no suite
 # in the merged tree fails closed).
 # A lab fork or VM snapshot diff (WARM_FORK_DOCKER_PATHS_RE, or a tagged suite itself) first runs the tagged suites,
 # whatever the state of the kovo-worker image, on pool nodes when this host lacks what one needs: a Docker daemon, an
@@ -1319,11 +1319,13 @@ CONTAINER_POOL_PATHS_RE+="|src/server/engine/coding-swarm/seam-workspace\.ts|${C
 # The tagged suites run side by side, and the first one the tree under test fails (exit 1, a repeated timeout of its own
 # included) settles them all: the others are stopped, on their nodes too, and none starts again on a second node. A suite
 # without a verdict (75: no node, daemon or image, a lost transport) stops nothing.
+# The last argument is who asks, stated by the caller: on the pool a landing's suite is placed before a pre-queue one
+# (lib/merge-docker-suite.mts `--lane`, which gives no verdict (75) without it).
 # A failure leaves the suites that failed in DOCKER_FAILED_SUITES (none: the diff itself was refused before a suite ran);
 # a suite that was stopped is not among them.
 # merge-batch-landing.mts evals this text up to the first column-0 `}`: keep helpers nested (indented) in here.
 run_docker_fidelity() {
-  local dir="$1" base_sha="$2" tip_sha="$3" rc=0 files touched wf_touched pool_touched
+  local dir="$1" base_sha="$2" tip_sha="$3" lane="${4:-}" rc=0 files touched wf_touched pool_touched
   DOCKER_FAILED_SUITES=()
   if ! files="$(git -C "$dir" diff --name-only "$base_sha" "$tip_sha")"; then
     echo "merge-stream: docker boundary fidelity cannot diff ${base_sha:0:8}..${tip_sha:0:8}; no verdict (infra fault)" >&2
@@ -1423,7 +1425,8 @@ run_docker_fidelity() {
       local need=()
       (( kvm == 0 )) || need+=(--require-kvm)
       (( podman == 0 )) || need+=(--require-podman)
-      node "${SCRIPT_DIR}/lib/merge-docker-suite.mts" --root "$dir" --images "$2" ${need[@]+"${need[@]}"} --test "$1" >&2 ||
+      node "${SCRIPT_DIR}/lib/merge-docker-suite.mts" --lane "$lane" --root "$dir" --images "$2" \
+        ${need[@]+"${need[@]}"} --test "$1" >&2 ||
         suite_rc=$?
       (( suite_rc == 79 )) || return "$suite_rc" # 79: SUITE_TIMED_OUT_EXIT (lib/merge-infra-verdict.mts)
       if grep -qxF -e "$1" <<<"$files"; then
@@ -2197,7 +2200,7 @@ if (( TRAIN == 1 )); then
       stamp_gate_build "$BUILT_TIP"
     fi
     release_merge_gate_lease
-    run_docker_fidelity "$WORKTREE_DIR" "$CUR_BASE" "$BUILT_TIP" || check_rc=$?
+    run_docker_fidelity "$WORKTREE_DIR" "$CUR_BASE" "$BUILT_TIP" landing || check_rc=$?
     if (( check_rc != 0 )); then
       train_check_failed "$check_rc" "$NODE_TEST_EXITS_REF" "$label" "docker boundary fidelity on merged range" \
         " (docker boundary fidelity on merged range)"
@@ -2494,7 +2497,7 @@ fi
 
 # 4.4 Docker boundary fidelity lane (boundary diffs only; fail-closed on a Docker host, notice-only without Docker).
 df_rc=0
-run_docker_fidelity "$WORKTREE_DIR" "$BASE_SHA" "$MERGED_SHA" || df_rc=$?
+run_docker_fidelity "$WORKTREE_DIR" "$BASE_SHA" "$MERGED_SHA" landing || df_rc=$?
 if (( df_rc != 0 )); then
   fail_check "$df_rc" "$NODE_TEST_EXITS_REF" "GATE_FAILED" \
     "docker landing suites (${DOCKER_FAILED_SUITES[*]:-none ran})"

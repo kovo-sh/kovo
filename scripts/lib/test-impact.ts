@@ -32,10 +32,11 @@
  * Prints one JSON `ImpactResult`; always exits 0 for a computed result (2 on usage errors).
  */
 import { execFileSync } from 'node:child_process'
-import { existsSync, readFileSync, readdirSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { createRequire } from 'node:module'
 import { pathToFileURL } from 'node:url'
+import { FAST_TEST_RE, listFastTests } from './fast-test-inventory.mts'
 import {
   GRAPH_CODE_ROOTS,
   dataFileRoute,
@@ -56,6 +57,7 @@ import {
   type ReachScope,
 } from './test-impact-opaque.mts'
 
+export { listFastTests } from './fast-test-inventory.mts'
 export { kernelObservedFiles } from './test-impact-opaque.mts'
 export {
   dataFileRoute,
@@ -161,7 +163,6 @@ export interface ImpactResult {
 
 export const DEFAULT_MAX_CLOSURE_RATIO = 0.4
 
-const FAST_TEST_RE = /^tests\/(?:(?:sim|kernel-prop|chaos|coding-prove)\/)?[^/]+\.test\.ts$/
 /**
  * Always-on spine of every scoped (non-narrow) selection. The kernel suite (KERNEL_SUITE_RE) joins it whenever a
  * change is kernel-touched: a kernel/metadata file, any file below KERNEL_DIRS, or a kernel-observed dependency.
@@ -177,7 +178,6 @@ const ALWAYS_ON_SPINE: ReadonlySet<string> = new Set([
   'tests/sim/v9-cassette-replay.test.ts',
   'tests/sim/recall-default-on-replay.test.ts',
 ])
-const RUN_FAST_TESTS = 'scripts/run-fast-tests.sh'
 /** Confirmation-kernel source trees: every code file below them roots the kernel-dependency closure. */
 export const KERNEL_DIRS: readonly string[] = ['src/server/kernel', 'src/server/proof-kernel']
 /** Mandatory kernel/parity suite of a `pre-enqueue-closure` kernel diff (always-on of that lane). */
@@ -186,9 +186,6 @@ const KERNEL_SUITE_RE =
 /** `kernel-core` mandatory safety core (CPU-RADICAL-EFFICIENCY: a), beside every reverse importer of a manifest file. */
 const KERNEL_CORE_RE =
   /^tests\/(?:kernel-prop\/[^/]+|[^/]*(?:kernel|parity|contract|invariant|r305)[^/]*|verification-lead-lattice-and-admission)\.test\.ts$/
-/** Tier rows (`"tier|tests/x.test.ts|reason"`) in run-fast-tests.sh EXCLUDE_SPECS / UI_TIER_PINNED. */
-const TIER_ROW_RE = /^\s*"[a-z][a-z0-9-]*\|(tests\/[^|"]+\.test\.ts)\|/gm
-
 /** Changed paths that always force FULL (checked before the allowlist so the reason is specific). */
 const FULL_TRIGGERS: ReadonlyArray<readonly [RegExp, string]> = [
   [/^src\/server\/execution\.ts$/, 'execution hub (src/server/execution.ts)'],
@@ -241,35 +238,6 @@ function staleSpineEntry(
   return [...ALWAYS_ON_SPINE].find(
     t => !own.includes(t) || (changed.includes(t) && !universe.includes(t)),
   )
-}
-
-export function listFastTests(
-  root: string,
-  changed: readonly string[] = [],
-): { universe: string[]; excluded: Set<string> } {
-  const excluded = new Set<string>()
-  const runner = resolve(root, RUN_FAST_TESTS)
-  if (existsSync(runner)) {
-    for (const m of readFileSync(runner, 'utf8').matchAll(TIER_ROW_RE)) excluded.add(m[1])
-  }
-  const universe = new Set(
-    changed.filter(
-      f => /^tests\/.+\.test\.ts$/.test(f) && !excluded.has(f) && existsSync(resolve(root, f)),
-    ),
-  )
-  for (const sub of ['', 'sim/', 'kernel-prop/', 'chaos/', 'coding-prove/']) {
-    let names: string[]
-    try {
-      names = readdirSync(resolve(root, 'tests', sub))
-    } catch {
-      continue
-    }
-    for (const name of names) {
-      const rel = `tests/${sub}${name}`
-      if (FAST_TEST_RE.test(rel) && !excluded.has(rel)) universe.add(rel)
-    }
-  }
-  return { universe: [...universe].sort(), excluded }
 }
 
 /**

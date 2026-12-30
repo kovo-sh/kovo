@@ -15,6 +15,7 @@ import type { AddressInfo } from 'node:net'
 import { after, before, describe, test } from 'node:test'
 import { CANONICAL_UNIVERSE } from '../src/server/core/ids/exchange-universe.ts'
 import { selectWireLeads } from '../src/server/verify/leads/lead-admission.ts'
+import { isLivePrgProbe } from '../src/server/verify/leads/lead-prg-probe.ts'
 import { controlGapEffectOf } from '../src/server/verify/leads/lead-admission-control-gap.ts'
 import type { StoredVerificationLead } from '../src/server/storage/repos/verification-leads.ts'
 import {
@@ -257,6 +258,22 @@ describe('1. a member that adds itself to a team', () => {
       ...{ superiorServedExchangeId: 'superior', anonRefusedExchangeId: 'anon' },
     })
     assert.deepEqual(intake.suspectedGrantIds, [])
+  })
+
+  test('TP: a redirect that answers it elsewhere is a landed write; CLEAN: not when nothing opened', async () => {
+    const wire = await wireOf(ROUND)
+    const answered = (after: number): KernelInputSnapshotV1 => {
+      const snapshot = capsuleOf(wire)
+      const facts = snapshot.facts.map(f => {
+        if (f.exchangeId === 'after') return { ...f, status: after }
+        const responseHeaders = { location: 'https://portal.app-b.test/teams' }
+        return f.exchangeId === 'w' ? { ...f, status: 302, responseHeaders } : f
+      })
+      return { ...snapshot, facts }
+    }
+    const isLive = (s: KernelInputSnapshotV1): boolean => isLivePrgProbe(s, probeOf(s), [])
+    assert.equal(isLive(answered(200)), true)
+    assert.equal(isLive(answered(403)), false)
   })
 
   test('TP: so is one that lets somebody else in', async () => {

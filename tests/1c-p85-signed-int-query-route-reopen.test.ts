@@ -18,6 +18,7 @@ import {
 import {
   forkScopeClauseOf,
   handedNothingTo,
+  NO_OWN_STATE,
 } from '../src/server/verify/policy-corroboration/fork-universe-scope.ts'
 import type { KisFact } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import {
@@ -67,10 +68,11 @@ describe('1. a signed small integer', () => {
           shows(value),
           { ...read, stateUniverse: { kind: 'fork', forkId: 'fork-a' } },
           NONE,
+          NO_OWN_STATE,
         ),
     )
   const underPage = (value: string) =>
-    sending('o', value).map(read => forkScopeClauseOf(PAGE, [read], NONE))
+    sending('o', value).map(read => forkScopeClauseOf(PAGE, [read], NONE, NO_OWN_STATE))
 
   test('TP: `?o=-1` ties two exchanges no more than `?o=1` does', () => {
     for (const value of ['-1', '-42', '-999', '1']) {
@@ -85,7 +87,10 @@ describe('1. a signed small integer', () => {
       assert.deepEqual(underPage(value), ['hidden_value_shown', 'hidden_value_shown'], value)
     }
     for (const read of sending('o', '482913'))
-      assert.equal(forkScopeClauseOf(shows('482913'), [read], NONE), 'shown_value_presented')
+      assert.equal(
+        forkScopeClauseOf(shows('482913'), [read], NONE, NO_OWN_STATE),
+        'shown_value_presented',
+      )
   })
 })
 
@@ -94,7 +99,7 @@ describe('2. a declared route inside a query value', () => {
   const SETTINGS = '/crmwrkspcs/settings'
   const clausesOf = (routes: readonly HeldRoute[], next: string, shown = 'crmwrkspcs') =>
     sending('next', next).map(read =>
-      forkScopeClauseOf(shows(shown), [read], declaredRouteReaderOf(routes)),
+      forkScopeClauseOf(shows(shown), [read], declaredRouteReaderOf(routes), NO_OWN_STATE),
     )
   const HANDED = ['shown_value_presented', 'shown_value_presented']
 
@@ -149,6 +154,7 @@ describe('2. a declared route inside a query value', () => {
           shows('crmwrkspcs'),
           [{ ...link!, ...over }],
           declaredRouteReaderOf([declared(SETTINGS)]),
+          NO_OWN_STATE,
         ),
         'shown_value_presented',
       )

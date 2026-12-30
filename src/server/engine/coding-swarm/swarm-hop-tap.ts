@@ -27,10 +27,8 @@ import type { EgressUniverse } from '../../core/ports/universe-dial.ts'
 import type { OperationSpelling } from '../../core/coverage/operation-identity.ts'
 import { extractHtmlFormActions } from '../../core/http/csrf-extract.ts'
 import { headerCI, type HeaderBag } from '../../core/http/header-read.ts'
-import {
-  redirectCarriesValue,
-  redirectLocationTemplateOf,
-} from '../../core/http/redirect-location.ts'
+import { redirectTargetOf } from '../../core/http/redirect-location.ts'
+import type { RedirectTargetFact } from '../../core/http/redirect-target-types.ts'
 import { allowedMethodsOf } from './method-sibling-frontier.ts'
 import { assertNever } from './seam-contracts.ts'
 import type { ServedIdParamsOf } from './served-id-params.ts'
@@ -50,6 +48,8 @@ export interface FormAction extends OperationSpelling {
 /** One answered, scrubbed wire hop (raw host facts; never a raw header, body, mint, marker or REST query). */
 export interface RouteHop {
   readonly lane: RouteHopLane
+  /** A prove round sent it (its probe, a control or its setup), not an explore round, the floor or a direct send. */
+  readonly isProveRound: boolean
   readonly origin: string
   /** The universe the socket reached: the live target, or a host-checked-out lab fork of it. */
   readonly fork: EgressUniverse
@@ -66,10 +66,8 @@ export interface RouteHop {
   readonly surfacePath: string
   readonly persona: string
   readonly status: number
-  /** The scrubbed route a `3xx` answer's `Location` names (`null`: no redirect, or no `Location`). */
-  readonly redirectLocationTemplate: string | null
-  /** The `Location` handed over a query or fragment value, which the template leaves out (`redirectCarriesValue`). */
-  readonly redirectCarriesValue: boolean
+  /** Where a `3xx` answer's `Location` points, scrubbed (`null`: no redirect, or no `Location`). */
+  readonly redirectTarget: RedirectTargetFact | null
   /** The methods a `405` / `OPTIONS` answer's `Allow` header names (`allowedMethodsOf`; `[]`: it declared none). */
   readonly allowedMethods: readonly string[]
   /** The operations the answered page's `<form>`s submit to, scrubbed and spelled as a sent hop is (`[]`: none). */
@@ -264,6 +262,7 @@ function tappedHopOf(h: AnsweredHop, bump: (name: string) => void): RouteHop | n
   const redirect = { status, headers: h.responseHeaders, requestUrl: req.url }
   return {
     lane,
+    isProveRound: h.proveHop && lane.kind !== 'explore_round',
     origin: url.origin,
     fork: egressUniverseOf(req.forkDial),
     method,
@@ -273,11 +272,10 @@ function tappedHopOf(h: AnsweredHop, bump: (name: string) => void): RouteHop | n
     persona,
     status,
     // A value no single segment holds folds the whole path (the redirect itself stays a fact).
-    redirectLocationTemplate: redirectLocationTemplateOf(
+    redirectTarget: redirectTargetOf(
       redirect,
       part => scrubWireRoute(part, mints) ?? UNROUTABLE_EXPLORE_ROUTE,
     ),
-    redirectCarriesValue: redirectCarriesValue(redirect),
     // An answer no route could be read for says nothing about the path that stands in for it.
     allowedMethods:
       scrubbed === null ? [] : allowedMethodsOf(req.method, status, h.responseHeaders),

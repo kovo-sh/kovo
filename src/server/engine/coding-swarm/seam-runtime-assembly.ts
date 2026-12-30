@@ -23,6 +23,8 @@ import type {
   RuntimeTranscriptTurn,
 } from '../../core/ports/kovo-scan-runtime.ts'
 import type { ResolvedPersona } from '../../boundary/custody/vault.ts'
+import { personaTotpSeed } from '../../boundary/custody/vault-persona-slots.ts'
+import { parseTotpSeed } from '../../boundary/auth/totp.ts'
 import { declaredParentTenantOf } from '../../../domain.ts'
 import type { CodingProvePersonaInfo } from '../../verify/coding-prove/index.ts'
 import type { ProveExchangeStamper } from '../../verify/coding-prove/prove-exchange-custody.ts'
@@ -54,7 +56,8 @@ import type { LoopTimeline } from '../../observability/loop-timeline.ts'
 import { readTurnUsage } from '../../core/usage/turn-usage.ts'
 import { stripSyntheticOperationFragment } from '../../protocol/wire-target.ts'
 import { setContentType, wireBodyTextOf } from '../../protocol/request-body-encoder.ts'
-import { type SentParams, sentParamsOf } from '../../protocol/sent-params.ts'
+import { type RequestCustody, type SentParams, sentParamsOf } from '../../protocol/sent-params.ts'
+import { requestCustodyOf } from './prove-probed-input.ts'
 import { encodeWireMultipart } from '../../core/http/multipart-rfc2046.ts'
 import { recordSharedReconRefusal, SeamBrokerRefusal } from './broker-refusal.ts'
 import { forkFactOf } from './refused-write-lead.ts'
@@ -171,10 +174,17 @@ export function resolvePersonas(seam: V9Option7ExecutionSeam): {
         ...(signIn.kind === 'none' ? {} : { signIn }),
         // Lane custody (`exploreReconPersonasOf`): the recon lane explores, prove-lane / pool accounts stay out.
         ...(grant ? { custody: personaCustodyOf(grant) } : {}),
+        hasStepUpFactor: holdsStepUpFactor(grant),
       }
     }),
   ]
   return { summaries, prove }
+}
+
+/** Whether the vault can sign step-up codes for the persona (what `kovo.mint('stepUpFactor')` needs); never the seed. */
+function holdsStepUpFactor(grant: ResolvedPersona | undefined): boolean {
+  const seed = grant ? personaTotpSeed(grant) : null
+  return seed !== null && parseTotpSeed(seed) !== null
 }
 
 /**
@@ -290,9 +300,10 @@ function readableBodyOf(
 ): { readonly headers: Record<string, string>; readonly body: string | undefined } | null {
   const headers = { ...(req.headers ?? {}) }
   if (req.multipartParts !== undefined) {
-    // A file's content names no parameter; it is left out, so a large upload stays readable.
-    const parts = req.multipartParts.map(({ name, value }) => ({
-      ...{ name, contentType: null },
+    // A file's content names no parameter; it is left out, so a large upload stays readable. So are its header values.
+    const parts = req.multipartParts.map(({ name, value, filename, contentType }) => ({
+      ...{ name, contentType: contentType === undefined ? null : 'text/plain' },
+      ...(filename === undefined ? {} : { filename: 'file' }),
       content: value ?? '',
     }))
     const form = encodeWireMultipart(parts, SENT_PARAMS_BOUNDARY)
@@ -312,15 +323,17 @@ function readableBodyOf(
 function sentParamsOfHop(
   req: RuntimeHttpRequest,
   url: URL,
+  custody: RequestCustody,
   bump: SeamBridgeState['bump'],
 ): readonly SentParams[] {
   try {
     const readable = readableBodyOf(req)
     const mints = req.roundMints ?? []
-    const sent = sentParamsOf({
+    const request = {
       ...{ origin: url.origin, method: req.method, path: `${url.pathname}${url.search}` },
       ...(readable ?? { headers: req.headers }),
-    }).map((entry): SentParams => {
+    }
+    const sent = sentParamsOf(request, custody).map((entry): SentParams => {
       const names = entry.names.filter(({ name }) => scrubWireRoute(name, mints) === name)
       const isWhole = readable !== null && names.length === entry.names.length
       return { ...entry, names, unread: entry.unread || !isWhole }
@@ -460,7 +473,10 @@ export function createSeamSend(
     const answered = { persona, req, proveHop, status, responseHeaders: headers, exchangeId }
     const page = { pageUrl: res.landedUrl ?? req.url, responseBody: res.bodyText ?? '' }
     const hop = routeHopOf({ ...answered, ...page, operationKeyOf, servedIdParamsOf }, st.bump)
-    if (hop !== null) observe(hop, sentParamsOfHop(req, url, st.bump))
+    if (hop !== null) {
+      const custody = requestCustodyOf(st.seam.swarmRuntime?.factLog?.getExchange(exchangeId))
+      observe(hop, sentParamsOfHop(req, url, custody, st.bump))
+    }
     return toRuntimeResponse(st, res)
   }
   return {

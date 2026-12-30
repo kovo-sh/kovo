@@ -35,6 +35,7 @@ import {
   classifyAside,
   COMPILE_CACHE_ENV,
   fileInLease,
+  OPEN_REGISTRY,
   seedBaseRepo,
 } from './helpers/no-commits-fixture.ts'
 import { checkerClosure, seedGraderTree } from './helpers/pinned-grader-fixture.ts'
@@ -106,7 +107,7 @@ const job = (base: string, promptFile: string | null): NoCommitsJob => ({
 const deps = (f: ReturnType<typeof fixture>) => ({
   repoRoot: f.repo,
   git,
-  env: { ...COMPILE_CACHE_ENV, KOVO_TMPDIR: f.tmp, KOVO_POOL_OFF: '1' },
+  env: { ...COMPILE_CACHE_ENV, KOVO_TMPDIR: f.tmp, KOVO_COMPUTE_POOL: OPEN_REGISTRY },
   inLease: fileInLease,
   say: () => {},
   runHeavy: (): RunResult => {

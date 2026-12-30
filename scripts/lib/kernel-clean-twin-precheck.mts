@@ -149,6 +149,7 @@ function fuzzLane(
     remote: [lane.rel, ...lane.args],
     checker: 'worktree',
     pinLocal: null,
+    stateFile: null,
     timeoutMs: deps.timeoutMs,
     clock: deps.clock,
     env: deps.env,

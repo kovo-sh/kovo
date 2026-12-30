@@ -1,0 +1,195 @@
+/**
+ * Real Chromium: a password step that comes a moment after the address. While the page may still show it, Kovo waits for it
+ * within the time of the step: the field is there and slides in, or the address form left and nothing took its place yet. A
+ * page that went on to something else never asks, and that is said as soon as it is known.
+ *
+ * Defensive QA verification only: loopback-only benign sign-in lab.
+ */
+import assert from 'node:assert/strict'
+import { describe, test, type TestContext } from 'node:test'
+import { PersonaAuthError } from '../src/server/boundary/auth/persona-auth-types.ts'
+import { ACCOUNT, signInAt } from './helpers/form-login-driver.ts'
+import { chromiumGap, SESSION_COOKIE } from './helpers/real-sign-in-browser.ts'
+import { signInFlowApp, type FlowRoute } from './helpers/sign-in-flow-app.ts'
+
+process.env.KOVO_ALLOW_LOCAL_LAB = '1'
+const SKIP = await chromiumGap()
+const LIMIT_MS = 8_000
+/** Later than Kovo's look for the form, and than the text it types there. */
+const LEAVES_MS = 1_500
+const EMAIL = '<input name="email" type="email">'
+const PASSWORD = '<input name="password" type="password">'
+const VISITOR = { 'set-cookie': 'visitor=anonymous_visitor_0123456789abcdef; Path=/' }
+const page = (button: 'on' | 'off', run: string, more = '') => `<main id="app">
+  <form id="in" onsubmit="return false">${EMAIL}<button${button === 'off' ? ' disabled' : ''}>Go on</button></form>${more}</main>
+  <script>
+    const app = document.getElementById('app')
+    const after = (ms, run) => setTimeout(run, ms)
+    const PASSWORD_FORM = '<form id="secret" method="post" action="/enter">${PASSWORD}<button>Sign in</button></form>'
+    const leave = () => document.getElementById('in').remove()
+    const ask = () => app.insertAdjacentHTML('beforeend', PASSWORD_FORM)
+    const onPress = run => document.getElementById('in').addEventListener('submit', run)
+    ${run}
+  </script>`
+
+async function signIn(t: TestContext, body: string, routes: Record<string, FlowRoute> = {}) {
+  const app = await signInFlowApp(t, {
+    'GET /login': { headers: VISITOR, body },
+    'POST /enter': (_req, sent) =>
+      new URLSearchParams(sent).get('password') === ACCOUNT.password
+        ? { status: 303, headers: { ...SESSION_COOKIE, location: '/home' } }
+        : { status: 422 },
+    ...routes,
+  })
+  const startedMs = Date.now()
+  const ended = await signInAt(app.origin, { timeoutMs: LIMIT_MS })
+  const tookMs = Date.now() - startedMs
+  t.diagnostic(`${ended instanceof Error ? ended.message : 'signed in'} | ${tookMs} ms`)
+  return { ended, tookMs, writes: app.writes }
+}
+
+/** The session came, beside the cookie of every visitor. */
+function assertSignedIn({ ended }: Awaited<ReturnType<typeof signIn>>): void {
+  if (ended instanceof Error) throw ended
+  assert.match(ended.value, /sid=real_browser_session/)
+}
+
+function assertNeverAsked({ ended, writes }: Awaited<ReturnType<typeof signIn>>): void {
+  assert.ok(ended instanceof PersonaAuthError, JSON.stringify(ended))
+  assert.equal(ended.code, 'AUTH_FAILED', ended.message)
+  assert.match(ended.message, /never asked for its password/)
+  assert.equal(ended.observation?.cause.kind, 'no_secret_step')
+  assert.deepEqual(writes, [])
+}
+
+describe('a password step that comes late', { concurrency: 4 }, () => {
+  /** The step is in the page all the time, and moves in: until then it has no height. */
+  const SLIDES = `<style>#step { height: 0; overflow: hidden; visibility: hidden }
+    #step.in { height: 80px; visibility: visible }</style>
+    <div id="step"><form method="post" action="/enter">${PASSWORD}<button>Sign in</button></form></div>`
+  const slideIn = "document.getElementById('step').className = 'in'"
+  for (const lateMs of [300, 3_000]) {
+    const cases: Record<string, string> = {
+      'slides in after the press': page(
+        'on',
+        `onPress(() => after(${lateMs}, () => { leave(); ${slideIn} }))`,
+        SLIDES,
+      ),
+      'slides in after the address form left by itself': page(
+        'off',
+        `after(${LEAVES_MS}, () => { leave(); app.append('Welcome back'); after(${lateMs}, () => { ${slideIn} }) })`,
+        SLIDES,
+      ),
+      'is drawn after the press took the address form away': page(
+        'on',
+        `onPress(() => { leave(); after(${lateMs}, ask) })`,
+      ),
+      'is drawn after the address form left while its button was off': page(
+        'off',
+        `after(${LEAVES_MS}, () => { leave(); after(${lateMs}, ask) })`,
+      ),
+    }
+    for (const [what, body] of Object.entries(cases))
+      test(`${what}, ${lateMs} ms later`, async t => {
+        if (SKIP !== null) return t.skip(SKIP)
+        const went = await signIn(t, body)
+        assertSignedIn(went)
+        assert.deepEqual(went.writes, ['POST /enter'])
+      })
+  }
+
+  test('is loaded while the page says that it is loading', async t => {
+    if (SKIP !== null) return t.skip(SKIP)
+    const run = `after(${LEAVES_MS}, () => { leave(); app.append('One moment'); fetch('/step').then(ask) })`
+    const went = await signIn(t, page('off', run), {
+      'GET /step': { json: {}, afterMs: 3_000 },
+    })
+    assertSignedIn(went)
+  })
+
+  test('shows, and hides again until the app has answered the address', async t => {
+    if (SKIP !== null) return t.skip(SKIP)
+    const run = `onPress(() => {
+      leave(); ${slideIn}
+      after(500, () => { document.getElementById('step').className = '' })
+      after(2_500, () => { ${slideIn} })
+      fetch('/start', { method: 'POST', body: 'x' })
+    })`
+    assertSignedIn(
+      await signIn(t, page('on', run, SLIDES), { 'POST /start': { json: {}, afterMs: 1_500 } }),
+    )
+  })
+
+  test('is drawn after the address form went away and came back empty', async t => {
+    if (SKIP !== null) return t.skip(SKIP)
+    const again = `<form id="in" onsubmit="leave(); ask(); return false">${EMAIL}<button>Go on</button></form>`
+    const run = `after(${LEAVES_MS}, () => { leave(); after(1_000, () => app.insertAdjacentHTML('beforeend', '${again}')) })`
+    assertSignedIn(await signIn(t, page('off', run)))
+  })
+
+  test('shows while Kovo goes for the button: no form leaves with an empty password', async t => {
+    if (SKIP !== null) return t.skip(SKIP)
+    const body = `<form id="in" method="post" action="/enter">${EMAIL}<span></span><button>Go on</button></form>
+      <script>document.querySelector('button').addEventListener('mouseenter', () => {
+        document.querySelector('span').innerHTML = '${PASSWORD}' }, { once: true })</script>`
+    const went = await signIn(t, body)
+    assertSignedIn(went)
+    assert.deepEqual(went.writes, ['POST /enter'])
+  })
+
+  test('is told from the password field of another form that shows all the time', async t => {
+    if (SKIP !== null) return t.skip(SKIP)
+    const other = `<form method="post" action="/unlock"><input name="access" type="password"><button>Unlock</button></form>`
+    const own = `<form id="in" method="post" action="/enter">${EMAIL}<span hidden>${PASSWORD}</span><button>Go on</button></form>
+      <script>document.getElementById('in').addEventListener('submit', event => {
+        const step = document.querySelector('#in span')
+        if (!step.hidden) return
+        event.preventDefault()
+        setTimeout(() => { step.hidden = false }, 1_000)
+      })</script>`
+    const went = await signIn(t, own + other)
+    assertSignedIn(went)
+    assert.deepEqual(went.writes, ['POST /enter'])
+  })
+
+  test('a code field that comes instead is no reason to wait on', async t => {
+    if (SKIP !== null) return t.skip(SKIP)
+    const code = `<form method="post" action="/verify"><input name="code" autocomplete="one-time-code"><button>Sign in</button></form>`
+    const run = `after(${LEAVES_MS}, () => { leave(); after(300, () => app.insertAdjacentHTML('beforeend', '${code}')) })`
+    const went = await signIn(t, page('off', run), {
+      'POST /verify': { status: 303, headers: { ...SESSION_COOKIE, location: '/home' } },
+    })
+    assertSignedIn(went)
+    assert.ok(went.tookMs < LIMIT_MS, `${went.tookMs} ms`)
+  })
+
+  test('never comes: the page went on to something else without it', async t => {
+    if (SKIP !== null) return t.skip(SKIP)
+    const welcome = `after(${LEAVES_MS}, () => { leave(); app.append('Welcome') })`
+    const went = await signIn(t, page('off', welcome))
+    assertNeverAsked(went)
+    assert.ok(
+      went.tookMs < LIMIT_MS,
+      `it is known before the step's time is over: ${went.tookMs} ms`,
+    )
+    const elsewhere = `after(${LEAVES_MS}, () => { location.href = '/welcome' })`
+    const left = await signIn(t, page('off', elsewhere), {
+      'GET /welcome': { headers: VISITOR, body: '<h1>Welcome</h1>' },
+    })
+    assertNeverAsked(left)
+    assert.ok(left.tookMs < LIMIT_MS, `${left.tookMs} ms`)
+  })
+
+  test('never comes: a hidden password field alone is no question for it', async t => {
+    if (SKIP !== null) return t.skip(SKIP)
+    const run = `after(${LEAVES_MS}, () => { leave(); app.append('Welcome') })`
+    assertNeverAsked(await signIn(t, page('off', run, SLIDES)))
+  })
+
+  test('never comes after the press either', async t => {
+    if (SKIP !== null) return t.skip(SKIP)
+    assertNeverAsked(
+      await signIn(t, page('on', "onPress(() => { leave(); app.append('Welcome') })")),
+    )
+  })
+})

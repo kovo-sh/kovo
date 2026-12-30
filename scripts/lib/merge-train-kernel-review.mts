@@ -156,6 +156,7 @@ function runChild(c: CheckerChild, label: string): ChildReview {
     remote: c.remote,
     checker: 'trusted-host',
     pinLocal: c.trusted ? null : 'custom_checker_script',
+    stateFile: null,
     timeoutMs: timeout,
     clock: wallClock,
     env,

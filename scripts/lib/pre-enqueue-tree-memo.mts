@@ -16,6 +16,7 @@
  * the merge gate. A pool node's tree mode (`KOVO_POOL_REMOTE=1`) is unchanged.
  */
 import { spawnSync } from 'node:child_process'
+import { createRequire } from 'node:module'
 import { preEnqueueCommand } from './gate-batch-dispatch.mts'
 import { ensureKovoTmpEnv } from './kovo-tmpdir.mjs'
 import { conclusive, inconclusive, type InfraVerdict } from './merge-infra-verdict.mts'
@@ -46,6 +47,14 @@ const SEAMS: TreeMemoSeams = {
   check: checkMergedTree,
   statics: startPreEnqueueStaticRatchets,
 }
+
+const require = createRequire(import.meta.url)
+/**
+ * The merged tree's test scope (pre-enqueue-test-scope.mts), loaded where a tree is checked: selecting tests parses the
+ * tree, and a host that only places the check has no parser (pre-enqueue-check.mts defers there before it gets here).
+ */
+export const treeScope = (): typeof import('./pre-enqueue-test-scope.mts') =>
+  require('./pre-enqueue-test-scope.mts')
 
 export function memoCheckMergedTree(
   wt: string,

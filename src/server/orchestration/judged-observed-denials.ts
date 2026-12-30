@@ -75,7 +75,7 @@ type ProvisionedPersonaFacts = Pick<PublicPersona, 'tenantRef'>
 interface ObservedDenialIndexInput {
   /** Read once, in broker record order. */
   readonly rows: Iterable<
-    | (WireRow & { readonly finalOrigin?: string | null; readonly forkId: string | null })
+    | (WireRow & Pick<RunWireSummary, 'id' | 'forkId'> & { readonly finalOrigin?: string | null })
     | RunWireSummary
   >
   readonly routes: readonly Pick<GridRoute, 'origin' | 'method' | 'pathTemplate'>[]
@@ -243,7 +243,10 @@ export function observedDenialIndexOf(
     const origin = originOf(lead.origin)
     const isOwn = ownOperationOf(lead)
     return denials
-      .filter(d => d.origin === origin && !isOwn(d.fact.method, d.fact.routeTemplate, d.opId))
+      .filter(({ origin: at, opId, fact: { method, routeTemplate, refused } }) => {
+        const recorded = { method, routeTemplate, opId, pathAndQuery: refused.path }
+        return at === origin && !isOwn(recorded)
+      })
       .map(d => d.fact)
   }
 }

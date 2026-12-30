@@ -27,8 +27,7 @@ Follow the canonical 4-rung ladder in [`.agents/rules/test-ladder.md`](../../rul
 
 ## 3. Continuous AIMD Feeder
 
-- **Standing policy (locked):** feed continuously via `node scripts/recall-feeder.mjs run` against `pool-scheduler.mjs status` utilization; no wave barriers ([`parallelism-and-merging.md`](../room-manager/rules/parallelism-and-merging.md#sprint-velocity-defaults) item 5); queue checks per [`reference.md` §2](reference.md#2-the-5-standing-velocity-primitives-continuous-aimd-feeder).
-- **4 standing velocity primitives:** [`reference.md` §2](reference.md#2-the-4-standing-velocity-primitives-continuous-aimd-feeder).
+- **Standing policy (locked):** feed continuously via `node scripts/recall-feeder.mjs run` against `pool-scheduler.mjs status` utilization; no wave barriers ([`parallelism-and-merging.md`](../room-manager/rules/parallelism-and-merging.md#sprint-velocity-defaults) item 5); queue checks and the 4 standing velocity primitives: [`reference.md` §2](reference.md#2-the-4-standing-velocity-primitives-continuous-aimd-feeder).
 
 ## 4. Autonomous Opus bug-hunt & `kovo.sqlite` forensics factory
 

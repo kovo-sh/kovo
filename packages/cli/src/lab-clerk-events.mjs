@@ -17,7 +17,7 @@ import { clerkBackend, clerkNotDone, labFileClerk } from './lab-clerk.mjs'
 import { labProjectName } from './lab-engine.mjs'
 import { LAB_EXT_SERVICE } from './lab-ext.mjs'
 import { serviceContainer } from './lab-network.mjs'
-import { readLabRecord, writeLabRecord } from './lab-record.mjs'
+import { readLabRecord, readUntoldUsers, writeUntoldUsers } from './lab-record.mjs'
 import { labSecretsToHide, readLabSecrets } from './lab-repo-config.mjs'
 import { labSecretScrub } from './lab-secret-scrub.mjs'
 import { engineTime } from './lab-start-logs.mjs'
@@ -175,19 +175,31 @@ function untoldAccounts(detail, untold) {
 const untoldOf = ids => (ids.length === 0 ? { kind: 'none' } : { kind: 'personas', ids })
 
 /**
- * What a boot finds of the accounts Kovo has. On new data the app that Kovo told of them has forgotten them all (after
- * `kovo lab down`, say); on other data it still lacks those of the record.
+ * Call it just before a boot makes the first container or volume of the lab. On new data the app knows none of the accounts Kovo has
+ * (after `kovo lab down`, say). That is written down at once: however this boot ends, the next one finds what it made and takes the
+ * data for old. Only a lab that runs Clerk in test mode has such accounts; whether it wants the events may still be added to the lab file
+ * before the next boot.
+ * @param {string} home @param {string} lab its compose project @param {string} repo
+ * @param {{ volumes: import('./lab-boot-diagnostics.mjs').LabVolumes, before: import('./lab-boot-diagnostics.mjs').ContainerStops }} there
+ *   what there is of the lab before this start
+ * @returns {boolean} whether the data is new
+ */
+export function noteNewData(home, lab, repo, { volumes, before }) {
+  const isNew = volumes.kind === 'known' && volumes.names.length === 0 && before.kind === 'known' && before.rows.length === 0
+  if (isNew && labFileClerk(repo)?.use === 'test') writeUntoldUsers(home, lab, { kind: 'all' })
+  return isNew
+}
+
+/**
+ * What a boot finds of the accounts Kovo has: which of them the app still lacks.
  * @param {{ platform: string }} ctx @param {import('./lab-engine.mjs').LabRpc} rpc
- * @param {{ repo: string, projectId: string, volumes: import('./lab-boot-diagnostics.mjs').LabVolumes,
- *   before: import('./lab-boot-diagnostics.mjs').ContainerStops, recorded: import('./lab-record.mjs').UntoldUsers }} lab `volumes`,
- *   `before`: what was there of it before this start; `recorded`: what the record of the last boot has
+ * @param {{ repo: string, projectId: string, isNew: boolean, recorded: import('./lab-record.mjs').UntoldUsers }} lab
+ *   `isNew`: as {@link noteNewData} said; `recorded`: what the record has now
  * @returns {Promise<{ untold: import('./lab-record.mjs').UntoldUsers, warnings: ForgottenUsersWarning[] }>} `untold`: for the record
  */
-export async function forgottenClerkUsers(ctx, rpc, { repo, projectId, volumes, before, recorded }) {
-  const isNew = volumes.kind === 'known' && volumes.names.length === 0 && before.kind === 'known' && before.rows.length === 0
-  if (!isNew) return stillForgotten(ctx, rpc, { repo, projectId, untold: recorded, data: 'was made anew at an earlier boot' })
-  if (!tellsApp(repo)) return { untold: { kind: 'none' }, warnings: [] }
-  return stillForgotten(ctx, rpc, { repo, projectId, untold: { kind: 'all' }, data: 'is new' })
+export async function forgottenClerkUsers(ctx, rpc, { repo, projectId, isNew, recorded }) {
+  if (isNew && !tellsApp(repo)) return { untold: { kind: 'none' }, warnings: [] }
+  return stillForgotten(ctx, rpc, { repo, projectId, untold: recorded, data: isNew ? 'is new' : 'was made anew at an earlier boot' })
 }
 
 /** Whether the lab runs Clerk in test mode and wants its events. @param {string} repo */
@@ -245,10 +257,10 @@ export async function forgottenUsersNow(ctx, home, repo, rpc) {
  */
 export function recordToldUser(home, lab, detail, personaId, { webhooks }) {
   if (!webhooks.deliveries.some(({ type, state }) => type === 'user.created' && state === 'delivered')) return
-  const record = readLabRecord(home, lab)
-  if (record === null || record.untoldUsers.kind === 'none') return
-  const ids = untoldAccounts(detail, record.untoldUsers).map(({ persona }) => persona.id).filter(id => id !== personaId)
-  writeLabRecord(home, lab, { ...record, untoldUsers: untoldOf(ids) })
+  const untold = readUntoldUsers(home, lab)
+  if (untold.kind === 'none') return
+  const ids = untoldAccounts(detail, untold).map(({ persona }) => persona.id).filter(id => id !== personaId)
+  writeUntoldUsers(home, lab, untoldOf(ids))
 }
 
 /** @param {{ code: string }} warning */

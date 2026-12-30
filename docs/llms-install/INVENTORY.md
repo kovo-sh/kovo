@@ -292,7 +292,7 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - FB-01 [core] When the app signs people in with Firebase, read the Firebase page. «When the app signs people in with Firebase, also read `kovo guide firebase`»
 - FB-02 [ref:external-services] The vendor page leads to the Firebase page, and leaves the `auth` emulator out. «Turn it on as `kovo guide firebase` says»
 - FB-03 [ref:firebase] The app stays as it is; no service of its own, never the real project. «it goes on calling Google's addresses» «never point the lab at the user's real Firebase project»
-- FB-04 [ref:firebase] Kovo's browser cannot sign in there yet: another way for the test accounts, or say so. «**Kovo's own browser cannot sign in there yet.**» «the scan covers only what a visitor without an account reaches»
+- FB-04 [ref:firebase] Kovo's browser signs in there by password: the block's accounts, added in one command; without a password, say so. «**Kovo's own browser signs in there with an email and a password.**» «them all with `kovo persona add --all-lab-accounts --json`» «that the scan covers only what a visitor without an account reaches»
 - FB-05 [ref:firebase] Copy the app's three public values; never the user's service account key. «the service takes exactly this web key» «**Never copy the user's service account key**»
 - FB-06 [ref:firebase] The sign-in methods the lab has; Google not yet. «`google` is refused for now»
 - FB-07 [ref:firebase] Accounts are made at the first start only. «`accounts` are made at the lab's first start» «After a change to `accounts`, run `kovo lab down --json`»
@@ -303,6 +303,7 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - FB-12 [ref:firebase] What the lab does not have, and the emulators for the databases. «**Firestore, the Realtime Database, Storage and Functions are not part of it.**»
 - FB-13 [ref:firebase] The checks at every boot. «One that is accepted, or one unclear answer, fails the boot.»
 - FB-14 [ref:lab-file] The reserved names. «a service or alias named `kovo-firebase` and a volume named `kovo-firebase-data`»
+- FB-15 [ref:firebase] What Kovo's browser sends to the service, and the one write after the sign-in. «Its pages may sign the account in once, read the account and read the project's settings.» «After the sign-in the page may write once, to the app»
 
 Images Kovo pins for Supabase (`SUPABASE_IMAGES` in `packages/cli/src/lab-supabase.mjs`; the versions the Supabase CLI pinned on
 2026-12-07): `supabase/postgres` 17.12.0.006 and 15.20.0.006, `supabase/gotrue` v2.199.0, `supabase/storage-api` v1.104.6, `postgrest/postgrest` v16.7,
@@ -320,6 +321,7 @@ Images Kovo pins for Supabase (`SUPABASE_IMAGES` in `packages/cli/src/lab-supaba
 - BT-07 [ref:lab-file] What each `fixBy` means. «an app listening on `127.0.0.1` instead of `0.0.0.0`»
 - BT-08 [cli:lab-boot-reach.mjs] The unreachable-app message compares the two addresses. «inside Kovo, but »
 - BT-09 [cli:lab-boot-diagnostics.mjs] Out of memory: fixes in order. «Fixes, in order: 1) make the lab build lighter»
+- BT-20 [ref:troubleshooting] Exit code 137 alone is no lack of memory; boot again before a change of the memory. «It alone does not say that memory ran out» «look at the memory only if the container is killed again and nobody stopped it»
 - BT-10 [core] Several published ports: pick the app's one. «`kovo lab boot --json --service <name> --port <n>`» «Ask the user only if you cannot tell.»
 - BT-11 [ref:lab-file] `kovo lab down`. «`kovo lab down --json` stops the lab»
 - BT-12 [ref:lab-file] Which repo `kovo lab` acts on. «`data.labRepo`» «(`source` is `flag`, `cwd` or `setup_app`)»

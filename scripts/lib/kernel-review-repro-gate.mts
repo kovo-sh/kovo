@@ -9,7 +9,8 @@
  * the tree, the script and the shared node_modules; no child processes, network, workers or writes; REPRO_TIMEOUT_MS
  * wall clock). The last stdout line must be JSON `{ "confirmed": boolean }` with exit 0.
  *   - no script / non-zero exit / malformed / `confirmed !== true` at HEAD -> `hardening_advisory` P1,
- *     `repro_unverified` with the host diagnostic (nothing is dropped);
+ *     `repro_unverified` with the host diagnostic (nothing is dropped); a non-zero exit in a worktree that lacks an
+ *     installed package throws instead (`uninstalledPackages`: the import may have failed, not the claim);
  *   - a HEAD run with no exit of its own (timeout, spawn failure, signal: no answer from the repro) -> no host
  *     attestation, so `hardening_advisory` P1 with the distinct `repro_inconclusive` no-verdict diagnostic (a
  *     reviewer-authored repro that hangs or self-signals can never turn an unattested finding into a blocking P0);
@@ -21,7 +22,7 @@
  * verified; HEAD still confirms -> a note; base refutes too -> `pre_existing_monotone` (the base never had it); base fails,
  * faults or cannot be checked out -> stays P0 verified (fail closed).
  */
-import { existsSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { gitVerdict, trainGit } from './merge-infra-git.mts'
 import { closeTempWorktree, openTempWorktree } from './merge-infra-temp-worktree.mts'
@@ -150,6 +151,22 @@ function parseRepro(output: string): ReproRun {
   return { kind: 'failed', detail: `last stdout line is not {"confirmed": boolean}: ${tail(last)}` }
 }
 
+/**
+ * The packages `root`'s lockfile requires that are not on disk. A script's own output cannot tell a failed import from a
+ * failure of its own, this can: with none missing, a specifier that does not resolve is the script's mistake.
+ */
+function uninstalledPackages(root: string): readonly string[] {
+  const lock = join(root, 'package-lock.json')
+  if (!existsSync(lock)) return []
+  const { packages = {} } = JSON.parse(readFileSync(lock, 'utf8')) as {
+    packages?: Record<string, { optional?: boolean; devOptional?: boolean }>
+  }
+  return Object.entries(packages)
+    .filter(([at, p]) => at.startsWith('node_modules/') && !p.optional && !p.devOptional)
+    .map(([at]) => at)
+    .filter(at => !existsSync(join(root, at)))
+}
+
 const reproText = (r: ReproRun): string =>
   r.kind === 'failed' || r.kind === 'inconclusive' ? `${r.kind} (${r.detail})` : r.kind
 
@@ -201,6 +218,11 @@ export async function gateRepros(
     writeFileSync(reproPath, src)
     runs++
     const head = await runRepro(run, reproPath, worktree, env)
+    const uninstalled = head.kind === 'failed' ? uninstalledPackages(worktree) : []
+    if (uninstalled.length > 0)
+      throw new Error(
+        `repro ${head.kind} where ${uninstalled.join(', ')} is not installed: no answer`,
+      )
     // A fault is no answer from the repro: never a host attestation, so never a blocking P0 (G1). The finding stays
     // visible as a P1 with the fault surfaced as its own no-verdict diagnostic.
     if (head.kind === 'inconclusive')

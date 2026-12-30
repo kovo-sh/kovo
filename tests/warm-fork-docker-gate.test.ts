@@ -254,7 +254,10 @@ function newCase(t: TestContext) {
   const exec = (cmd: string, args: readonly string[], env: NodeJS.ProcessEnv) =>
     spawnAsync(t, cmd, args, { cwd: process.cwd(), env, signal: t.signal })
 
+  let prepared: { changes: string; tip: string } | undefined
+
   async function git(...args: string[]): Promise<string> {
+    prepared = undefined
     const r = await exec('git', ['-C', repo, ...GIT_ID, ...args], process.env)
     assert.equal(r.status, 0, r.stderr)
     return r.stdout.trim()
@@ -267,21 +270,27 @@ function newCase(t: TestContext) {
     removed: readonly string[] = [],
     added: Readonly<Record<string, string>> = {},
     from = base,
+    lane: 'landing' | 'pre-queue' = 'landing',
   ) {
     const h = { ...HOST, ...host }
-    await git('checkout', '-q', '--detach', from)
-    for (const [file, text] of Object.entries(added)) put(join(repo, file), text)
-    for (const file of files) put(join(repo, file), 'changed\n')
-    for (const file of removed) rmSync(join(repo, file))
-    await git('add', '-A')
-    await git('commit', '-qm', 'tip')
-    const tip = await git('rev-parse', 'HEAD')
+    // Host and suite outcomes can vary over the same Git diff. Make that commit once per case.
+    const changes = JSON.stringify([from, files, removed, added])
+    if (prepared?.changes !== changes) {
+      await git('checkout', '-q', '--detach', from)
+      for (const [file, text] of Object.entries(added)) put(join(repo, file), text)
+      for (const file of files) put(join(repo, file), 'changed\n')
+      for (const file of removed) rmSync(join(repo, file))
+      await git('add', '-A')
+      await git('commit', '-qm', 'tip')
+      prepared = { changes, tip: await git('rev-parse', 'HEAD') }
+    }
+    const { tip } = prepared
     writeFileSync(calls, '')
     // The caller's shell options and call shape in merge-stream.sh.
     const script = `set -euo pipefail
 text="$(awk '/^DOCKER_FIDELITY_TEST=/{p=1} p{print} p&&/^}$/{exit}' "$MS")"
 eval "\${text//$DEV_KVM/$KVM}"
-rc=0; run_docker_fidelity "$REPO" "$BASE" "$TIP" || rc=$?
+rc=0; run_docker_fidelity "$REPO" "$BASE" "$TIP" "$LANE" || rc=$?
 echo "rc=$rc"
 (( rc == 0 )) || echo "failed=\${DOCKER_FAILED_SUITES[*]}"`
     const r = await exec(join(tools, 'bash'), ['-c', script], {
@@ -298,6 +307,7 @@ echo "rc=$rc"
       REPO: repo,
       BASE: from,
       TIP: tip,
+      LANE: lane,
       INFO_RC: h.docker === 'up' ? '0' : '1',
       IMAGE: h.image,
       ENGINES: h.engines,
@@ -359,7 +369,7 @@ describe('merge-stream.sh run_docker_fidelity', { concurrency: true }, () => {
   for (const docker of ['down', 'absent'] as const) {
     test(`docker ${docker}: every suite runs on a pool node, whose exit is the verdict and never a skip`, async t => {
       const { repo, runner, gate } = newCase(t)
-      const at = `${runner} --root ${repo}`
+      const at = `${runner} --lane landing --root ${repo}`
       const handed = (runs: readonly string[], suites: readonly (readonly [string, string])[]) => {
         assert.equal(runs.length, suites.length, runs.join('\n'))
         for (const [k, [images, suite]] of suites.entries())
@@ -386,6 +396,29 @@ describe('merge-stream.sh run_docker_fidelity', { concurrency: true }, () => {
       }
     })
   }
+
+  test('a pool suite is asked for in the lane its caller states, and no lane is no verdict', async t => {
+    const { repo, runner, gate } = newCase(t)
+    for (const lane of ['landing', 'pre-queue'] as const) {
+      // A lab file, a pool file and a boundary file: every way to a pool node.
+      const files = [WARM_FILES[0]!, POOL_SUITE, `${LAB}/other.ts`]
+      const got = await gate(files, { docker: 'down' }, [], {}, base, lane)
+      assert.equal(got.rc, 0, got.err)
+      assert.equal(got.suites.length, 4, got.suites.join('\n'))
+      for (const run of got.suites)
+        assert.ok(run.includes(` ${runner} --lane ${lane} --root ${repo} `), run)
+    }
+    const args = ['--lane', '', '--root', repo, '--images', 'x', '--test', WARM_SUITE]
+    const r = spawnSync(process.execPath, [SUITE_RUNNER, ...args], { encoding: 'utf8' })
+    assert.equal(r.status, INFRA_FAULT_EXIT, r.stderr)
+    assert.match(r.stderr, /usage: .*--lane <landing\|pre-queue>/)
+  })
+
+  test('each landing in merge-stream.sh states the landing lane', () => {
+    const calls = readFileSync(MS, 'utf8').match(/^ *run_docker_fidelity "\$.*$/gm) ?? []
+    assert.equal(calls.length, 2, calls.join('\n'))
+    for (const call of calls) assert.match(call, /" landing \|\| /)
+  })
 
   for (const docker of ['up', 'down'] as const)
     test(`the first suite that fails stops the one still running (docker ${docker})`, async t => {
@@ -552,7 +585,16 @@ describe('merge-stream.sh run_docker_fidelity', { concurrency: true }, () => {
     const [limits, pids] = [join(home, 'limits'), join(home, 'pids')] as const
     const cut = `#!/usr/bin/env bash\necho "$1 $2 $3" >>"$LIMITS"\nexec "$REAL" "$1" "$2" 1 "\${@:4}"\n`
     put(join(bin, 'timeout'), cut, 0o755)
-    const argv = ['--root', repo, '--images', 'postgres:16-alpine', '--test', WARM_SUITE]
+    const argv = [
+      '--lane',
+      'landing',
+      '--root',
+      repo,
+      '--images',
+      'postgres:16-alpine',
+      '--test',
+      WARM_SUITE,
+    ]
     const r = await exec(process.execPath, [SUITE_RUNNER, ...argv], {
       ...{ ...process.env, NODE_TEST_CONTEXT: 'child-v8' },
       PATH: [bin, dockerBin, tools].join(delimiter),
@@ -652,7 +694,17 @@ kill -s TERM "$run"; wait "$run"`
       writeFileSync(calls, '')
       const r = await exec(
         process.execPath,
-        [SUITE_RUNNER, '--root', repo, '--images', images, '--test', WARM_SUITE],
+        [
+          SUITE_RUNNER,
+          '--lane',
+          'landing',
+          '--root',
+          repo,
+          '--images',
+          images,
+          '--test',
+          WARM_SUITE,
+        ],
         {
           ...process.env,
           PATH: `${h.docker === 'absent' ? '' : `${dockerBin}${delimiter}`}${tools}`,
@@ -733,6 +785,8 @@ kill -s TERM "$run"; wait "$run"`
     await git('commit', '-qm', 'a suite that boots guests')
     writeFileSync(calls, '')
     const argv = [
+      '--lane',
+      'landing',
       '--root',
       repo,
       '--images',
@@ -761,7 +815,16 @@ kill -s TERM "$run"; wait "$run"`
     const own = `kovo-worker:src-${workerHash.slice(0, 12)}`
     const run = async (image: Host['image'], buildRc = 0) => {
       writeFileSync(calls, '')
-      const argv = ['--root', repo, '--images', 'kovo-worker:tree', '--test', FIDELITY_SUITE]
+      const argv = [
+        '--lane',
+        'landing',
+        '--root',
+        repo,
+        '--images',
+        'kovo-worker:tree',
+        '--test',
+        FIDELITY_SUITE,
+      ]
       const env = {
         ...process.env,
         PATH: `${dockerBin}${delimiter}${tools}`,
@@ -797,7 +860,16 @@ kill -s TERM "$run"; wait "$run"`
     const [own, other] = [`kovo-worker:src-${workerHash.slice(0, 12)}`, 'kovo-worker:src-0ther']
     const removals = async (under: readonly string[]) => {
       writeFileSync(calls, '')
-      const argv = ['--root', repo, '--images', 'kovo-worker:tree', '--test', FIDELITY_SUITE]
+      const argv = [
+        '--lane',
+        'landing',
+        '--root',
+        repo,
+        '--images',
+        'kovo-worker:tree',
+        '--test',
+        FIDELITY_SUITE,
+      ]
       const env = {
         ...process.env,
         PATH: `${dockerBin}${delimiter}${tools}`,
@@ -836,7 +908,7 @@ kill -s TERM "$run"; wait "$run"`
       const [handed, ...others] = away.suites.toSorted((a, b) =>
         a.includes(runner) ? -1 : b.includes(runner) ? 1 : 0,
       )
-      const args = `--root ${repo} --images postgres:16-alpine --require-kvm --test ${GUEST_SUITE}`
+      const args = `--lane landing --root ${repo} --images postgres:16-alpine --require-kvm --test ${GUEST_SUITE}`
       assert.ok(handed?.endsWith(` ${runner} ${args}`), away.suites.join('\n'))
       assert.ok(
         others.every(run => WARM_RUNS.includes(run)),
@@ -858,7 +930,7 @@ kill -s TERM "$run"; wait "$run"`
     const here = await gate([WARM_FILES[0]!], { podman: 'rootless' }, [], added)
     assert.equal(here.rc, 0, here.err)
     assert.ok(here.suites.includes(`node require=1 context=unset --test ${GUEST_SUITE} kvm=1`))
-    const args = `--root ${repo} --images postgres:16-alpine --require-kvm --require-podman --test ${GUEST_SUITE}`
+    const args = `--lane landing --root ${repo} --images postgres:16-alpine --require-kvm --require-podman --test ${GUEST_SUITE}`
     for (const podman of ['absent', 'rootful', 'no_image'] as const) {
       const away = await gate([WARM_FILES[0]!], { podman }, [], added)
       assert.equal(away.rc, 0, away.err)
@@ -873,7 +945,15 @@ kill -s TERM "$run"; wait "$run"`
     await git('checkout', '-q', '--detach', base)
     const run = async (podman: Host['podman']) => {
       writeFileSync(calls, '')
-      const argv = ['--root', repo, '--images', 'postgres:16-alpine', '--require-podman']
+      const argv = [
+        '--lane',
+        'landing',
+        '--root',
+        repo,
+        '--images',
+        'postgres:16-alpine',
+        '--require-podman',
+      ]
       const r = await exec(process.execPath, [SUITE_RUNNER, ...argv, '--test', WARM_SUITE], {
         ...{ ...process.env, NODE_TEST_CONTEXT: 'child-v8' },
         PATH: [dockerBin, ...(podman === 'absent' ? [] : [podmanBin]), tools].join(delimiter),
@@ -929,7 +1009,7 @@ kill -s TERM "$run"; wait "$run"`
     const got = await gate([WARM_FILES[0]!], { engines: 'missing' })
     assert.equal(got.rc, 0, got.err)
     assert.equal(got.suites.length, 2)
-    for (const run of got.suites) assert.ok(run.includes(` ${runner} --root `), run)
+    for (const run of got.suites) assert.ok(run.includes(` ${runner} --lane landing --root `), run)
   })
 
   test('a merged tree without the isolation suite fails closed', async t => {
@@ -1020,7 +1100,7 @@ kill -s TERM "$run"; wait "$run"`
     for (const [file, boundary] of POOL_FILES) {
       test(`${on}: the wipe suite of ${file} runs on a pool node, never a skip`, async t => {
         const { repo, runner, gate } = newCase(t)
-        const handed = ` ${runner} --root ${repo} --images kovo-worker:tree --test ${POOL_SUITE}`
+        const handed = ` ${runner} --lane landing --root ${repo} --images kovo-worker:tree --test ${POOL_SUITE}`
         for (const poolRc of [0, 1, 75]) {
           const got = await gate([file], { ...host, poolRc })
           assert.equal(got.rc, poolRc, got.err)

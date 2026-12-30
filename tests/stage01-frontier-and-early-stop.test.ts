@@ -372,7 +372,7 @@ describe('6. what a sub-worker is told and what counts as read', () => {
     s.board.postLead('w1', 'src/orders', 'no owner check', { kind: 'model_authored' })
     assert.match(
       noticeOf(s, 'w1', 'src/orders'),
-      / Your open_work: untried_2xx_writes=1 unsent_mutating_ops=1 unsettled_2xx_writes=1 unproved_input_execution=1 unproved_header_contract=1 untried_input_execution_writes=1 untried_header_contract_writes=1 unread_siblings=1 in 1 dirs open_leads=1\.$/,
+      / Your open_work: untried_2xx_writes=1 unsent_mutating_ops=1 unsettled_2xx_writes=1 unproved_input_execution=1 unproved_header_contract=1 untried_input_execution_writes=1 untried_header_contract_writes=1 unread_siblings=1 in 1 dirs partly_read_dirs=1 open_leads=1\.$/,
     )
     assert.match(
       noticeOf(s, 'w2', 'src/users'),

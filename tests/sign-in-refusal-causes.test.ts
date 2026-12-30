@@ -93,7 +93,7 @@ async function gatedBrowser() {
   const { ask, blocks, context } = scriptedBrowser()
   const writes = new SignInCustodyGate({ allowLocalLab: true })
   await attachSignInCdpGate(context, {
-    ...{ writes, timeoutMs: 1_000 },
+    ...{ writes, timeoutMs: 1_000, hidden: () => [] },
     destinationOf: url => (url.origin === APP ? 'exact' : 'other'),
     refusesHop: async ({ url }) =>
       url.href === ELSEWHERE ? { reason: WHY, refusedBy: 'origin_limit', overHttps: false } : null,
@@ -123,7 +123,7 @@ async function routedBrowser(addresses: readonly string[], pinned: readonly stri
       }),
       vendor: { routes: { kind: 'none' }, session: new LabVendorSession(), secrets: [] },
       ...{ onRefusedWrite: blocks.onRefusedWrite, onRefusedHop: blocks.onRefusedHop },
-      listedOrigins: new Set(),
+      ...{ listedOrigins: new Set<string>(), hidden: () => [] },
     },
   )
   return { ask, blocks }

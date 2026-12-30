@@ -54,6 +54,7 @@ import {
   aboutAttempts,
   reviewChat,
   reviewCallPage,
+  reviewTurnKinds,
   type AttemptContext,
   type ReviewContext,
   type ReviewOutline,
@@ -81,7 +82,11 @@ export type DropReason = WireLeadDrop
 /** Why a lead of the review's plan went to no reviewer. */
 export type SkipReason = LeadSkipReason
 export type { LoopSpan } from '../../observability/loop-span.ts'
-export type { AgentLifeStep, LoopStepRow } from '../../observability/loop-timeline-reader.ts'
+export type {
+  AgentLifeStep,
+  FailedTurn,
+  LoopStepRow,
+} from '../../observability/loop-timeline-reader.ts'
 
 /** What the saved transcript says about time. Null: not recorded. */
 interface SavedTimes {
@@ -221,7 +226,7 @@ export function runTimelineResponse(openStore: () => Store, query: RunTimelineQu
   const review: ReviewContext = { store, runId, events, executing, clean, secretsOf, loop }
   switch (query.kind) {
     case 'timeline': {
-      const timeline = buildRunTimeline(events, executing, clean)
+      const timeline = buildRunTimeline(events, executing, clean, reviewTurnKinds(review))
       const saved = hasLoopRecords
         ? readUnrecordedAgents(store, runId, loop())
         : readSavedAgents(store, runId)

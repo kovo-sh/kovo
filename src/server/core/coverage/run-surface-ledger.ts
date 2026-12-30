@@ -7,7 +7,12 @@
  */
 import { posix } from 'node:path'
 import { assertNever } from '../../run-status.ts'
-import type { ParamName, SentParams } from '../../protocol/param-name-types.ts'
+import type {
+  DeclaredParam,
+  ParamDeclarationSource,
+  ParamName,
+  SentParams,
+} from '../../protocol/param-name-types.ts'
 import { toCanonicalOrigin, type CanonicalOrigin } from '../ports/floor-and-load.ts'
 import {
   concreteIdentityOf,
@@ -28,6 +33,7 @@ import {
   type ObservedMountFact,
   type OperationParams,
   type RunSurfaceSnapshot,
+  type SentParam,
   type SightingUniverse,
   type SurfaceAnswer,
   type SurfaceDiscovery,
@@ -59,10 +65,12 @@ interface OperationEntry {
 
 /** {@link OperationParams} while it grows, one name per plane and spelling. */
 interface ParamEntry {
-  readonly declared: Map<string, ParamName>
-  readonly sent: Map<string, ParamName>
+  readonly declared: Map<string, DeclaredParam>
+  readonly sent: Map<string, SentParam>
   unreadRequests: number
 }
+
+const paramSlot = ({ plane, name }: ParamName): string => `${plane}:${name}`
 
 const paramsOf = (e: ParamEntry | undefined): OperationParams => ({
   declaredParams: [...(e?.declared.values() ?? [])],
@@ -129,6 +137,7 @@ const proofSlot = (p: SurfaceProof): string =>
     p.verdict.kind === 'confirmed' ? p.verdict.receiptId : null,
     p.reasonCode,
     p.nonceReflection ?? 'unattested',
+    p.probedInput?.kind === 'params' ? p.probedInput.params.map(paramSlot).toSorted() : null,
   ])
 
 /** Whether a spec names the operation: the repo's own, or one the target served. */
@@ -157,8 +166,8 @@ export class RunSurfaceLedger {
   private readonly mounts = new Map<string, ObservedMountFact>()
   /** Repo-relative files holding at least one registered route. */
   private readonly routeFiles = new Set<string>()
-  /** Repo-relative files a followed lead's verified anchor names. */
-  private readonly leadFiles = new Set<string>()
+  /** The lines a followed lead's verified anchor names, by repo-relative file. */
+  private readonly leadLines = new Map<string, Set<number>>()
   /** Every file (repo-relative) of each directory a route file sits in, listed once. */
   private readonly routeDirs = new Map<string, readonly string[]>()
   private readonly rejected: Record<SurfaceRejection, number> = {
@@ -195,20 +204,33 @@ export class RunSurfaceLedger {
   }
 
   /** The parameters a GraphQL schema or a page's form declares on an operation, recorded or not. */
-  recordDeclaredParams(key: ScopedOperationKey, names: readonly ParamName[]): void {
+  recordDeclaredParams(
+    key: ScopedOperationKey,
+    names: readonly ParamName[],
+    sources: readonly ParamDeclarationSource[],
+  ): void {
     if (names.length === 0) return
     const { declared } = this.paramEntryOf(key)
-    for (const param of names) declared.set(`${param.plane}:${param.name}`, param)
+    for (const { plane, name } of names) {
+      const slot = paramSlot({ plane, name })
+      const known = declared.get(slot)?.sources ?? []
+      declared.set(slot, { plane, name, sources: [...new Set([...known, ...sources])] })
+    }
   }
 
-  /** The parameters one request sent an operation, recorded or not. */
+  /** The parameters one request sent an operation, recorded or not; `explored`: {@link SentParam.explored}. */
   recordSentParams(
     key: ScopedOperationKey,
     { names, unread }: Pick<SentParams, 'names' | 'unread'>,
+    explored: boolean,
   ): void {
     if (names.length === 0 && !unread) return
     const entry = this.paramEntryOf(key)
-    for (const param of names) entry.sent.set(`${param.plane}:${param.name}`, param)
+    for (const { plane, name } of names) {
+      const slot = paramSlot({ plane, name })
+      const isExplored = explored || entry.sent.get(slot)?.explored === true
+      entry.sent.set(slot, { plane, name, explored: isExplored })
+    }
     if (unread) entry.unreadRequests += 1
   }
 
@@ -286,14 +308,28 @@ export class RunSurfaceLedger {
     if (!this.routeDirs.has(dir)) this.routeDirs.set(dir, filesIn(dir))
   }
 
-  /** A lead's verified anchor names `file` (repo-relative). */
-  recordLeadFile(file: string): void {
-    this.leadFiles.add(file)
+  /** A lead's verified anchor names `line` of `file` (repo-relative). */
+  recordLeadAnchor(file: string, line: number): void {
+    const lines = this.leadLines.get(file)
+    if (lines === undefined) this.leadLines.set(file, new Set([line]))
+    else lines.add(line)
   }
 
   /** Every file a verified anchor of this session names: the route handlers and the leads. */
   anchoredFiles(): ReadonlySet<string> {
-    return new Set([...this.routeFiles, ...this.leadFiles])
+    return new Set([...this.routeFiles, ...this.leadLines.keys()])
+  }
+
+  /** Each of {@link anchoredFiles} with the lines its anchors name. */
+  anchoredLines(): ReadonlyMap<string, ReadonlySet<number>> {
+    const lines = new Map<string, Set<number>>()
+    for (const file of this.anchoredFiles()) lines.set(file, new Set(this.leadLines.get(file)))
+    for (const { handlers } of this.operations.values())
+      for (const at of handlers) {
+        const colon = at.lastIndexOf(':')
+        lines.get(at.slice(0, colon))?.add(Number(at.slice(colon + 1)))
+      }
+    return lines
   }
 
   /** Read checkpointed facts back (`restoredPhaseOf`); their concrete paths are not carried over. */
@@ -310,8 +346,10 @@ export class RunSurfaceLedger {
       unreadRequests,
     } of prior.operations) {
       const entry = this.entryOf(identity)
-      this.recordDeclaredParams(identity.key, declaredParams)
-      this.recordSentParams(identity.key, { names: sentParams, unread: false })
+      for (const param of declaredParams)
+        this.recordDeclaredParams(identity.key, [param], param.sources)
+      for (const param of sentParams)
+        this.recordSentParams(identity.key, { names: [param], unread: false }, param.explored)
       if (unreadRequests > 0) this.paramEntryOf(identity.key).unreadRequests += unreadRequests
       for (const at of handlers) entry.handlers.add(at)
       for (const s of sources) entry.sources.add(s)
@@ -357,7 +395,7 @@ export class RunSurfaceLedger {
     this.templates.clear()
     this.mounts.clear()
     this.routeFiles.clear()
-    this.leadFiles.clear()
+    this.leadLines.clear()
     this.routeDirs.clear()
   }
 

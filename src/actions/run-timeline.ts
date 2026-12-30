@@ -5,6 +5,7 @@ export type {
   ChatStep,
   ChatTurn,
   DropReason,
+  FailedTurn,
   LeadRejectClass,
   LoopEndPage,
   LoopSpan,

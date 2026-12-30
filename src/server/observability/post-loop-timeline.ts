@@ -31,6 +31,7 @@ import {
   type PostLoopResults,
   type PostLoopSpan,
 } from './post-loop-results.ts'
+import { NO_TRANSCRIPTS, type ReviewTurnKindOf } from './post-loop-review-pieces.ts'
 import { buildReviewPage, type PostLoopReviewPage } from './post-loop-review-page.ts'
 import { posterOf } from './post-loop-verdict-records.ts'
 import {
@@ -508,6 +509,7 @@ export function buildPostLoopPhase(
   events: readonly RunTimelineEvent[],
   clean: Clean,
   runIsExecuting = false,
+  kindOf: ReviewTurnKindOf = NO_TRANSCRIPTS,
 ): {
   readonly phase: PostLoopPhase
   readonly lostWrites: number
@@ -515,7 +517,7 @@ export function buildPostLoopPhase(
 } {
   const { records, lostByAttempt, unreadableRecords } = readRecords(events)
   const liveAttempt = liveCloseOf(events, runIsExecuting)
-  const later = buildPostLoopPasses(events, clean, liveAttempt)
+  const later = buildPostLoopPasses(events, clean, liveAttempt, kindOf)
   const results = buildPostLoopResults(events, clean)
   // Every kind of record carries the one running count of its close.
   for (const [attemptId, lost] of [...later.lostByAttempt, ...results.lostByAttempt])

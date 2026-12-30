@@ -3,14 +3,30 @@
  * (kovo-dispatch-kernel-review-pass.mts): one `node` child per rejected or annotated verdict.
  *
  * Wire: `ReproGateRequest` JSON on stdin, one `ReproGateAnswer` JSON line on stdout, exit 0. Any other end is a fault: the
- * caller fails the review closed (never a pass, never a verified finding).
+ * caller fails the review closed (never a pass, never a verified finding). With a packed request as its argument it is the
+ * same gate on a pool node (pool-op-main.mts).
  */
 import type { spawnSync as nodeSpawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, realpathSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { basename, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { runProcess } from './kernel-review-dispatch-process.mts'
 import { gateRepros } from './kernel-review-repro-gate.mts'
 import { parseVerdict, renderFindings } from './kernel-review-verdict.mts'
+import { hostPackagesMissing } from './link-worktree-deps.mts'
+import { KERNEL_REVIEW_CHILD_TIMEOUT_MS } from './merge-train-kernel-review.mts'
+import { type PoolOpPorts, poolOpPorts, runPoolOp } from './pool-op.mts'
+import { poolOpMain } from './pool-op-main.mts'
 
 const SELF = fileURLToPath(import.meta.url)
 /** Bound of the gate's own `git ls-tree` probe of the base. */
@@ -36,12 +52,68 @@ export type ReproGateOutcome =
   | ({ readonly kind: 'gated' } & ReproGateAnswer)
   | { readonly kind: 'fault'; readonly detail: string }
 
-/** Judge a session's findings: the scripts run on this host, against the branch worktree and `base`. */
+/** A pool node's answer: the lines, plus every script it ran (file name -> text) for this host's `logDir`. */
+interface RemoteAnswer extends ReproGateAnswer {
+  readonly scripts: Readonly<Record<string, string>>
+}
+
+const linesOf = (v: unknown): v is readonly string[] =>
+  Array.isArray(v) && v.every(l => typeof l === 'string')
+
+function remoteAnswer(v: unknown): RemoteAnswer | null {
+  const { blocking, notes, scripts } = (v ?? {}) as Partial<Record<keyof RemoteAnswer, unknown>>
+  if (!linesOf(blocking) || !linesOf(notes) || !scripts || typeof scripts !== 'object') return null
+  const files = Object.entries(scripts)
+  return files.every(([name, text]) => basename(name) === name && typeof text === 'string')
+    ? { blocking, notes, scripts: Object.fromEntries(files) }
+    : null
+}
+
+/**
+ * Judge a session's findings against the branch worktree and `base`. The scripts import the kernel, so they need its
+ * packages: a parked host runs the gate on a pool node (pool-op.mts). No answer is a `fault`, never a note.
+ */
 export function gateSessionFindings(
+  req: ReproGateRequest,
+  deps: { env: NodeJS.ProcessEnv; spawnSync: typeof nodeSpawnSync },
+  ports: PoolOpPorts = poolOpPorts(deps.env),
+): ReproGateOutcome {
+  if (req.findings.length === 0) return { kind: 'gated', blocking: [], notes: [] }
+  const { approved, findings, base, logDir } = req
+  const r = runPoolOp<ReproGateOutcome>(
+    {
+      label: 'kernel-repro-gate',
+      script: 'scripts/lib/kernel-review-repro-gate-cli.mts',
+      input: { approved, findings, base, logDir },
+      repo: req.worktree,
+      tree: 'worktree',
+      refs: [base],
+      waitForCapacity: true,
+      timeoutMs: KERNEL_REVIEW_CHILD_TIMEOUT_MS,
+      here: () => gateInChild(req, deps),
+      decode: v => {
+        const answer = remoteAnswer(v)
+        if (!answer) return null
+        mkdirSync(logDir, { recursive: true, mode: 0o700 })
+        for (const [name, text] of Object.entries(answer.scripts))
+          writeFileSync(join(logDir, name), text)
+        return { kind: 'gated', blocking: answer.blocking, notes: answer.notes }
+      },
+    },
+    ports,
+  )
+  if (r.kind === 'answered') return r.value
+  return {
+    kind: 'fault',
+    detail: `host repro gate reached no verdict (infrastructure): ${r.reason}`,
+  }
+}
+
+/** The gate in one child of this process (it awaits its scripts; the chain is synchronous). */
+function gateInChild(
   req: ReproGateRequest,
   { env, spawnSync }: { env: NodeJS.ProcessEnv; spawnSync: typeof nodeSpawnSync },
 ): ReproGateOutcome {
-  if (req.findings.length === 0) return { kind: 'gated', blocking: [], notes: [] }
   const r = spawnSync(process.execPath, [SELF], {
     env,
     input: JSON.stringify(req),
@@ -67,8 +139,13 @@ export function gateSessionFindings(
   }
 }
 
-async function main(): Promise<void> {
-  const req = JSON.parse(readFileSync(0, 'utf8')) as ReproGateRequest
+/**
+ * The gate itself, for every route. In a worktree without packages no script can import the kernel, which would read as
+ * "not reproduced" and let the change pass: it throws before it judges anything.
+ */
+async function answerFindings(req: ReproGateRequest): Promise<ReproGateAnswer> {
+  if (hostPackagesMissing(req.worktree))
+    throw new Error(`${req.worktree} has no node_modules: no repro can run`)
   const verdict = req.approved ? 'APPROVED' : 'REJECTED'
   const parsed = parseVerdict({
     verdictFileText: JSON.stringify({ verdict, findings: req.findings }),
@@ -84,12 +161,34 @@ async function main(): Promise<void> {
     env: process.env,
     gitTimeoutMs: GIT_PROBE_TIMEOUT_MS,
   })
-  const answer: ReproGateAnswer = {
-    blocking: renderFindings(gated.findings),
-    notes: renderFindings(gated.advisories),
+  return { blocking: renderFindings(gated.findings), notes: renderFindings(gated.advisories) }
+}
+
+/** The gate in a pool node's checkout `worktree`; its answer names each script by its path on the asking host. */
+async function answerOnNode(
+  worktree: string,
+  req: Omit<ReproGateRequest, 'worktree'>,
+): Promise<RemoteAnswer> {
+  const scratch = mkdtempSync(join(realpathSync(tmpdir()), 'kovo-repro-'))
+  try {
+    const { blocking, notes } = await answerFindings({ ...req, worktree, logDir: scratch })
+    const onHost = (l: string) => l.replaceAll(scratch, req.logDir)
+    const names = readdirSync(scratch)
+    const scripts = Object.fromEntries(names.map(n => [n, readFileSync(join(scratch, n), 'utf8')]))
+    return { blocking: blocking.map(onHost), notes: notes.map(onHost), scripts }
+  } finally {
+    rmSync(scratch, { recursive: true, force: true })
   }
-  process.stdout.write(`${JSON.stringify(answer)}\n`)
 }
 
 const invoked = process.argv[1]
-if (invoked && existsSync(invoked) && realpathSync(invoked) === realpathSync(SELF)) await main()
+if (process.argv[2] !== undefined) poolOpMain(import.meta.url, answerOnNode)
+else if (invoked && existsSync(invoked) && realpathSync(invoked) === realpathSync(SELF)) {
+  try {
+    const answer = await answerFindings(JSON.parse(readFileSync(0, 'utf8')) as ReproGateRequest)
+    process.stdout.write(`${JSON.stringify(answer)}\n`)
+  } catch (err) {
+    process.stderr.write(`${(err as Error).message}\n`) // the caller quotes the end of it
+    process.exitCode = 1
+  }
+}

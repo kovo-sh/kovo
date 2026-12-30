@@ -13,7 +13,7 @@
  *   keep-rare   `// @keep-rare: <reason>` or `# @keep-rare: <reason>` in the first 20 lines
  */
 import { basename, dirname, posix } from 'node:path'
-import ts from 'typescript-v6'
+import type { SyntaxOf } from './stale-sweep-syntax.mts'
 
 /** Directories whose tracked scripts are swept, where present. */
 export const SCRIPT_ROOTS: readonly string[] = [
@@ -28,11 +28,11 @@ const KEEP_RARE_HEADER_LINES = 20
 
 const SCRIPT_FILE = /\.(?:ts|mts|mjs|js|sh|py)$/
 const DECLARATION = /\.d\.m?ts$/
-const JS_FILE = /\.(?:ts|tsx|mts|mjs|js)$/
+export const JS_FILE = /\.(?:ts|tsx|mts|mjs|js)$/
 const TEST_ENTRY = /(?:\.(?:test|spec)\.[a-z]+|(?:^|\/)test_[^/]*\.py|_test\.py)$/
 const TEST_DIR = /(?:^|\/)(?:tests?|__tests__)\//
 const KEEP_RARE = /^\s*(?:\/\/|#)\s*@keep-rare:[ \t]*(\S.*)$/
-const FILE_TOKEN = /[A-Za-z0-9_][\w.-]*\.(?:ts|mts|mjs|js|sh|py)(?![\w-])/g
+export const FILE_TOKEN = /[A-Za-z0-9_][\w.-]*\.(?:ts|mts|mjs|js|sh|py)(?![\w-])/g
 const RELATIVE_SPECIFIER = /['"`](\.{1,2}\/[^'"`\s]+)['"`]/g
 const PY_IMPORT = /^\s*(?:from\s+([\w.]+)\s+import\s+(.+)|import\s+(.+))$/gm
 
@@ -98,99 +98,24 @@ function resolveSpecifier(
   return options.find(option => files.has(option)) ?? null
 }
 
-type Loader = 'list' | 'run'
+export type Loader = 'list' | 'run'
 export interface LoadPattern {
   readonly via: Loader
   /** Repo-relative path pattern, `*` = a runtime value; a leading `*` is an unknown base directory. */
   readonly pattern: string
 }
 
-const LISTERS = /^(?:readdir|glob|opendir)(?:Sync)?$/
-const RUNNERS = /^(?:spawn|exec|execFile|fork)(?:Sync)?$/
-const LOADER_SEED =
+/** A cheap necessary condition for a load pattern of a JS/TS file: only a file that matches is parsed for them. */
+export const LOADER_SEED =
   /\b(?:readdir|glob|opendir|spawn|exec|execFile|fork)(?:Sync)?\(|\bimport\((?!['"])/
 const TEXT_LOADER =
   /\b(?:for|ls|find|glob|listdir|iterdir|scandir|run-parts|import_module|COPY|ADD|cp|rsync)\b/
 const TEXT_PATH = /[\w./-]*\/(?:[\w./-]|\*|\$\{?\w+\}?)*/g
 
-const calleeName = (e: ts.Expression): string =>
-  ts.isIdentifier(e) ? e.text : ts.isPropertyAccessExpression(e) ? e.name.text : ''
-const tidy = (p: string): string => posix.normalize(p).replace(/(?<=.)\/$/, '')
+export const tidy = (p: string): string => posix.normalize(p).replace(/(?<=.)\/$/, '')
 
-/**
- * Every directory listing / spawn / dynamic import of a JS/TS file, as path patterns. In a file that loads anything,
- * a string naming a directory counts as a listing of it: the loader call may only see it through a parameter.
- */
-export function jsLoadPatterns(path: string, text: string): LoadPattern[] {
-  if (!LOADER_SEED.test(text)) return []
-  const sf = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, false)
-  const consts = new Map<string, ts.Expression>()
-  const loads: { via: Loader; args: readonly ts.Expression[] }[] = []
-  const collect = (node: ts.Node): void => {
-    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer)
-      consts.set(node.name.text, node.initializer)
-    if (ts.isStringLiteralLike(node)) {
-      if (node.text.includes('/')) loads.push({ via: 'list', args: [node] })
-    } else if (ts.isCallExpression(node)) {
-      const name = calleeName(node.expression)
-      if (LISTERS.test(name)) loads.push({ via: 'list', args: node.arguments.slice(0, 1) })
-      else if (name === 'join' || name === 'resolve') loads.push({ via: 'list', args: [node] })
-      else if (RUNNERS.test(name) || node.expression.kind === ts.SyntaxKind.ImportKeyword)
-        loads.push({ via: 'run', args: node.arguments })
-    }
-    node.forEachChild(collect)
-  }
-  collect(sf)
-
-  const own = dirname(path)
-  const show = (e: ts.Expression, seen: ReadonlySet<string>): string => {
-    if (ts.isStringLiteralLike(e)) return e.text
-    if (ts.isTemplateExpression(e))
-      return (
-        e.head.text + e.templateSpans.map(s => show(s.expression, seen) + s.literal.text).join('')
-      )
-    if (ts.isBinaryExpression(e) && e.operatorToken.kind === ts.SyntaxKind.PlusToken)
-      return show(e.left, seen) + show(e.right, seen)
-    if (ts.isIdentifier(e)) {
-      if (e.text === '__dirname') return own
-      const init = consts.get(e.text)
-      return init && !seen.has(e.text) ? show(init, new Set([...seen, e.text])) : '*'
-    }
-    if (ts.isPropertyAccessExpression(e)) {
-      if (ts.isMetaProperty(e.expression))
-        return e.name.text === 'dirname' ? own : e.name.text === 'url' ? path : '*'
-      return e.name.text === 'href' || e.name.text === 'pathname' ? show(e.expression, seen) : '*'
-    }
-    if (ts.isNewExpression(e) && calleeName(e.expression) === 'URL' && e.arguments?.length === 2) {
-      const [rel = '*', base] = e.arguments.map(a => show(a, seen))
-      return base === path ? posix.join(own, rel) : '*'
-    }
-    if (ts.isCallExpression(e)) {
-      const name = calleeName(e.expression)
-      const parts = e.arguments.map(a => show(a, seen))
-      if (name === 'join' || name === 'resolve') return parts.length ? posix.join(...parts) : '*'
-      if (name === 'dirname') return posix.dirname(parts[0] ?? '*')
-      if (name === 'fileURLToPath' || name === 'pathToFileURL' || name === 'String')
-        return parts[0] ?? '*'
-    }
-    return '*'
-  }
-  const flat = (e: ts.Expression): readonly ts.Expression[] =>
-    ts.isArrayLiteralExpression(e)
-      ? e.elements.flatMap(flat)
-      : ts.isSpreadElement(e)
-        ? flat(e.expression)
-        : [e]
-  return loads.flatMap(({ via, args }) =>
-    args.flatMap(flat).map(arg => {
-      const shown = show(arg, new Set())
-      const fromOwn = via === 'run' && /^\.{1,2}\//.test(shown)
-      return { via, pattern: tidy(fromOwn ? posix.join(own, shown) : shown) }
-    }),
-  )
-}
-
-/** The same for shell, Python, YAML and friends: globs / variables under a directory, or a loader verb naming one. */
+/** The load patterns (stale-sweep-syntax-op.mts `jsLoadPatterns`) of shell, Python, YAML and
+ *  friends: globs / variables under a directory, or a loader verb naming one. */
 export function textLoadPatterns(text: string): LoadPattern[] {
   const out: LoadPattern[] = []
   for (const line of text.split('\n')) {
@@ -253,17 +178,11 @@ export function directoryLoads(
 }
 
 /** What a test file names: swept scripts (by file name) and other tracked modules (by specifier or path). */
-function testCoverage(path: string, text: string, files: ReadonlyMap<string, string>) {
-  const literals: string[] = []
-  if (JS_FILE.test(path)) {
-    const visit = (node: ts.Node): void => {
-      if (ts.isStringLiteralLike(node)) literals.push(node.text)
-      else if (ts.isTemplateHead(node) || ts.isTemplateMiddle(node) || ts.isTemplateTail(node))
-        literals.push(node.text)
-      node.forEachChild(visit)
-    }
-    visit(ts.createSourceFile(path, text, ts.ScriptTarget.Latest, false))
-  } else literals.push(text)
+function testCoverage(
+  path: string,
+  literals: readonly string[],
+  files: ReadonlyMap<string, string>,
+) {
   const names = new Set(literals.flatMap(l => l.match(FILE_TOKEN) ?? []))
   const modules = new Set<string>()
   for (const literal of literals.flatMap(l => l.split(/\s+/))) {
@@ -305,6 +224,7 @@ interface Entry {
 export function findCallers(
   repos: readonly RepoSnapshot[],
   system: readonly SystemText[],
+  syntax: SyntaxOf,
 ): Map<string, Map<string, CallerFacts>> {
   const entries: Entry[] = repos.flatMap(repo =>
     [...repo.files.keys()].filter(isCandidate).map(path => ({
@@ -347,7 +267,11 @@ export function findCallers(
           const mentioned = named(text)
           if (mentioned.length === 0) break
           for (const e of mentioned) e.mentionedByTest = true
-          const { names, modules } = testCoverage(path, text, repo.files)
+          const { names, modules } = testCoverage(
+            path,
+            JS_FILE.test(path) ? syntax(repo, path).words : [text],
+            repo.files,
+          )
           const covered = mentioned.filter(e => names.has(basename(e.path)))
           const covers = covered.filter(e => e.repo === repo)
           // Another repo's test, or a shared helper, cannot be deleted with the script: it is a caller.
@@ -373,7 +297,7 @@ export function findCallers(
                 for (const e of byModule.get(word) ?? []) if (e !== self) call(e, `import ${at}`)
           }
           const patterns = JS_FILE.test(path)
-            ? jsLoadPatterns(path, text)
+            ? syntax(repo, path).loads
             : path.endsWith('.json')
               ? []
               : textLoadPatterns(text)

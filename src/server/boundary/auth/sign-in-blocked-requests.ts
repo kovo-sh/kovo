@@ -9,7 +9,7 @@
  */
 import type { AuthBrowserContext, AuthBrowserPage } from './auth-browser-driver.ts'
 import type { EgressDenyCode } from '../egress/gateway.ts'
-import { hideValues, shownAddress } from './login-observation.ts'
+import { hideValues, shownAddress, shownPath } from './login-observation.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { unansweredNavigation, type UnansweredNavigation } from './sign-in-lab-reachability.ts'
 import type { PageOpening } from './sign-in-observation.ts'
@@ -334,7 +334,7 @@ export function createSignInBlockRecorder(): SignInBlockRecorder {
     failedWindows(hidden) {
       const shown = (address: string): string => {
         const slash = address.indexOf('/')
-        return address.slice(0, slash) + hideValues(address.slice(slash), hidden, [])
+        return address.slice(0, slash) + shownPath(address.slice(slash), hidden)
       }
       const refusedAt = new Map(
         refusals().map(refusal => [addressOf(new URL(refusal.url)), refusal]),

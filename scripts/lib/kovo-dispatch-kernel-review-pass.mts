@@ -26,6 +26,7 @@ import { kernelGatesFailure, tail } from './kovo-dispatch-kernel-review-gates.mt
 import {
   type HeadMoved,
   hostReviewCommit,
+  missingJudgment,
   postReviewGuard,
   type ReviewPassDeps,
 } from './kovo-dispatch-kernel-review-guards.mts'
@@ -84,6 +85,7 @@ interface PassFailure {
  * fix-up session or a host review commit (which carries the reviewer's `Author-model:` trailer, so it attests like the reviewer's own).
  * `promptOf(model)` briefs the active reviewer; a Neon session that found no node, or died without a verdict or a commit,
  * re-runs the pass once on Opus. `scope` is `{ pass: 'full' }` or `{ pass: 'delta', eligibility }`;
+ * no pass without a judgment this session made of this head (`missingJudgment`);
  * a delta pass returns `{ escalate }` (never a pass) on the reviewer's ESCALATE_FULL_REVIEW or a red delta-chain gate.
  */
 export function runReviewPass(
@@ -203,7 +205,8 @@ export function runReviewPass(
     if (rev.status === 0 || !settled.notes) return settled
   }
   if (rev.status !== 0) return failed(`reviewer exit=${rev.status ?? 'signal'}: ${tail(rev)}`)
-  const moved = headMoved()
+  // From `before`, also in an unbound chain: a foreign commit landed mid-session is no head this reviewer judged.
+  const moved = headMoved(before)
   if (moved) return failed(`branch moved during the review: ${moved}`)
   const escalate = scope.pass === 'delta' ? deltaEscalation(rev) : null
   if (escalate) return { detail: `delta review escalated: ${escalate}`, rejection: null, escalate }
@@ -217,6 +220,8 @@ export function runReviewPass(
     const text = reviewVerdictRejectionText(KERNEL_REVIEW_REJECT, verdict.verdict)
     return rejected(boundRejection(text, truncated), `reviewer rejected: ${firstLine(text)}`)
   }
+  // Judged where the session ended, before any fix-up or host commit; enforced below, before anything is recorded.
+  const unjudged = missingJudgment(job, passDeps, verdict, before, passDeps.attestedHead)
   // A pass may carry findings too: a reproduced one beats the approval, the rest are notes.
   const claims = gateFindings(true)
   if (claims.kind === 'fault') return failed(claims.detail)
@@ -264,6 +269,9 @@ export function runReviewPass(
     return { detail: gates, rejection: null, escalate: `delta chain gate red: ${gates}` }
   if (gates) return failed(gates)
   if (head() !== reviewed) return failed('branch moved during the review gates')
+  // The gates also pass on an earlier review's trailer and pin, so a silent session fails here: a failed session (no
+  // rejection, nothing recorded), which a retry reviews again.
+  if (unjudged) return failed(unjudged)
   // Host custody: the landing gate's reviewer/worker split anchors on this range, never on commit trailers.
   recordReviewerSession(env, delta ?? { branch: job.branch, from: before, to: reviewed }, say)
   const range = `${before ?? '?'}..${reviewed}`

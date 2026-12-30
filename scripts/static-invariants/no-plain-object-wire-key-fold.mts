@@ -21,9 +21,9 @@
  * a shape the ratchet cannot see, is never covered. No pin may name a confirmation-kernel file.
  */
 import ts from 'typescript-v6'
+import { kernelMembership } from '../kernel-manifest-membership.ts'
 import {
   BASELINE_REL,
-  kernelMembership,
   matchPins,
   parseBaseline,
   scanSource,

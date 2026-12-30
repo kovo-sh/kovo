@@ -84,8 +84,11 @@ const VM_STAT_AWK = [
   'END{if(bad||k!=4||z+0<=0)exit 1;printf "%.0f\\n",s*z/1024}',
 ].join(' ')
 
-/** `ps` rows with `etime` (`[[dd-]hh:]mm:ss`) rewritten to seconds. Zombies have no age and count nowhere: left out. */
-const PS_ETIME_AWK = [
+/**
+ * `pid ppid pgid stat etime args` rows of `ps` with `etime` (`[[dd-]hh:]mm:ss`) rewritten to seconds. Zombies have no
+ * age and count nowhere: left out.
+ */
+export const PS_ETIME_AWK = [
   '$4~/^Z/{next}',
   '{c=$5;d=0;if(split(c,q,"-")==2){d=q[1];c=q[2]}m=split(c,q,":");',
   'if($1$2$3!~/^[0-9]+$/||d!~/^[0-9]+$/||c!~/^[0-9]+(:[0-9][0-9])+$/||m>3){bad=1;exit}',

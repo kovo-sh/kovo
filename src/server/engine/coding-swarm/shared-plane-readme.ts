@@ -94,9 +94,14 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       'one script picks by query (`GET /page.php?view=a/b.php`, a space as %20) and each query ' +
       'parameter the handler branches on, by bare name (`GET /items/new?source_id`, never page / sort / filter ones): ' +
       'give it one row. The host checks each file:line against /repos; ' +
-      'one bad row exits 2 and registers nothing. ' +
+      'valid rows are registered and each refused one is named with its reason (resend only those); exit 2 means no row ' +
+      'was valid. A one-method row may name the request parameters its handler reads, before the guard: ' +
+      '`POST /items file:line --params body:title,meta.source,query:notify --params-at file:line`. A plane (query or ' +
+      'body) holds until the next one (body:title,body:meta.source is the same), a nested field is a dotted path, and ' +
+      'array entries add no step. Each step must be a whole identifier or quoted key in the handler file or a ' +
+      '--params-at file (repeatable), else the row is refused. ' +
       "A flaw goes to the board instead: `kovo-board lead --at file:line --route 'METHOD /path' --oracle <id> <text>`",
-    schema: '{workerId, method, pathTemplate, at, note}',
+    schema: '{workerId, method, pathTemplate, at, note, params?: [{plane, name}]}',
     oneLiner: `jq -r '[.method, .pathTemplate, .at] | @tsv' ${S(SOURCE_ROUTES_FILE)}`,
   },
   {
@@ -172,7 +177,10 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
     writer: 'every explore round of every worker, one appended line per exchange',
     schema:
       '{workerId, roundId, origin, method, pathTemplate, persona, status, bytes, bodyDigest, ' +
-      'redirectLocationTemplate, fork, opId, surfacePath, wireRoute} (wireRoute: the path as sent, ids unfolded)',
+      'redirectLocationTemplate, redirectTarget, fork, opId, surfacePath, wireRoute} (wireRoute: the path as sent, ids ' +
+      "unfolded; redirectTarget: null | {kind: 'route', status, relation: 'same_origin'|'cross_origin', origin, pathTemplate, " +
+      "dispatch, queryKeys, carriesValue, bounce: 'sign_in'|'none'} | {kind: 'opaque', status, scheme, carriesValue} | " +
+      "{kind: 'unparsable', status}; dispatch: the query pairs a script of this origin routes by, '' when none)",
     oneLiner: `jq -r '[.origin, .method, .pathTemplate, .persona, .status] | @tsv' ${S('route-ledger.jsonl')} | sort -u`,
   },
   {
@@ -195,7 +203,8 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       "attestedOwners, workerId, roundId, exchangeId, universe: {kind: 'canonical'|'unattested'} | {kind: 'fork', forkId}}], " +
       'proofs: [{phase, oracle, persona, attestedOwners, wireObservedServedIdParams, ' +
       "verdict: {kind: 'confirmed', receiptId} | {kind: 'kernel_judged', outcome} | " +
-      "{kind: 'policy_sealed', outcome} | {kind: 'host_unarmed', outcome}, reasonCode, attempts}], liveExemplar}], " +
+      "{kind: 'policy_sealed', outcome} | {kind: 'host_unarmed', outcome}, reasonCode, attempts, " +
+      "probedInput: {kind: 'params', params: [{plane, name}]} | {kind: 'unattributed'}}], liveExemplar}], " +
       'mounts: [{kind, origin, path}], ' +
       'unproved_source_routes: [{op, origin}], unproved_cross_persona_2xx: ' +
       '[{op, origin, access, personas, refusedElsewhere}], ' +
@@ -206,13 +215,13 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       'open_operations: [{method, pathTemplate, origin, wireObservedServedIdParams, answeringPersonas, personaCoverage, redirectLocations, ' +
       'proveAttempts, proberOwnerPairs: [{prober, attestedOwner}], ' +
       "servedOwners: [{prober, owner: {kind: 'attested', persona} | {kind: 'unattested'}}], outstandingProofFamilies, untriedProofFamilies, " +
-      'unsentParams: {names: [{plane, name}], unreadRequests}}], ' +
+      'unsentParams: {names: [{plane, name, sources}], unreadRequests}, exploredOnlyParams: [{plane, name, sources}]}], ' +
       'anchoredDirs, unvisitedDirs, declared_spec_ops, ' +
       'unsent_mutating_ops: [{op, origin, sibling2xxPersonas}], ' +
       'get_only_paths: [{path, origin, statuses}], unsent_allowed_methods: [{path, origin, methods, exchangeId}], ' +
       'unplaced_graphql_operations: [{opType, field, args, declaringFile, line}], ' +
       'unanchored_sibling_files: [path], unvisited_graph_dirs: [dir]|null, unvisited_graph_files: [path]|null, ' +
-      'source_dirs: [{dir, readFiles, indexedFiles, anchoredFiles}]|null} ' +
+      'source_dirs: [{dir, readFiles, indexedFiles, anchoredFiles}]|null, unread_handlers: [{path, line, name}]|null} ' +
       '(wireObservedServedIdParams: the query parameters, form fields and JSON body paths (source.ref) sent with the id of ' +
       'an object the app had already served; every ' +
       'unproved_*, partly_judged and open_operations row has it, one row per distinct set, each proved on its own, and ' +
@@ -230,6 +239,8 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       'request has shown yet; ' +
       'unvisited: source the code graph indexed or has no grammar for, named by no verified file:line; null: no code ' +
       'graph; open_operations and source_dirs: the OP and DIR rows of kovo-board open, claimed ones included; ' +
+      'unread_handlers: functions no indexed code calls, in a file a verified file:line names, that no such line is in ' +
+      'or hands over; ' +
       "proberOwnerPairs: who sent a prove probe or an explored request there and which persona's object the host recorded " +
       'in it, whatever the verdict; ' +
       "servedOwners: whose object each persona answered 2xx there was served, by the owner's canary in the body, until an " +
@@ -239,8 +250,12 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       'origin or with a value handed over (a signed-out bounce to a sign-in page or a plain path counts as unserved); ' +
       'locationCarriesValue: the Location had a query or fragment value, which locationTemplate leaves out; ' +
       'paramSlots: the request parameters a spec declares; ' +
-      'unsentParams: parameters a spec, GraphQL schema or page form declares there that no request sent ' +
-      '(kovo-board open prints body fields meta.source and meta.locale as body:meta.{source,locale}); unreadRequests: requests there whose ' +
+      'probedInput: the parameters a prove round tested; unattributed: the host cannot tell which; ' +
+      'unsentParams: parameters a spec, GraphQL schema, page form or kovo-board route --params declares there that no ' +
+      '2xx / 3xx explore request sent and no settled prove tested (a 400 / 401 / 403 / 422 leaves them listed), printed by ' +
+      'kovo-board open as unsentParams= (body fields meta.source and meta.locale read body:meta.{source,locale}); ' +
+      'exploredOnlyParams (explored_only= there): sent and answered 2xx / 3xx, but no input_execution prove settled on them; ' +
+      'input_execution stays outstanding until every declared parameter has one; unreadRequests: requests there whose ' +
       'parameter names the host could not all read; ' +
       'readFiles: indexed files a successful command named by path)',
     oneLiner: `jq -r '.operations[] | select(.state == "unsent") | [.origin, .op] | @tsv' ${S('route-coverage.json')}`,

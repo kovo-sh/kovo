@@ -55,6 +55,8 @@ export interface SweptRepo extends RepoSnapshot {
   /** The `main` commit every fact of this run was read at. */
   readonly head: string
   readonly modes: ReadonlyMap<string, string>
+  /** The blob of each path. */
+  readonly blobs: ReadonlyMap<string, string>
 }
 
 export function readRepo(path: string): SweptRepo {
@@ -90,6 +92,7 @@ export function readRepo(path: string): SweptRepo {
     head,
     files,
     modes: new Map(blobs.map(b => [b.file, b.mode])),
+    blobs: new Map(blobs.map(b => [b.file, b.sha])),
   }
 }
 

@@ -211,7 +211,7 @@ test('4. the count is what the case file shows: an indexed refusal of an unrelat
   const routes = [gridRoute(KEY_ROUTE)]
   const indexed = observedDenialIndexOf({
     flips: NO_RUN_AUTHORITY.flips,
-    rows: unrelated.map(r => ({ ...r, forkId: null })),
+    rows: unrelated.map((r, i) => ({ ...r, id: `x${i}`, forkId: null })),
     routes,
     personas: PERSONAS,
   })(lead)

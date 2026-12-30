@@ -7,6 +7,10 @@ import { parseSessionId } from '../../core/ids/custody-ids.ts'
 import type { AgentRef } from '../../observability/loop-span.ts'
 import type { LoopReader, SavedTranscript } from '../../observability/loop-timeline-reader.ts'
 import type { LeadReviewRow } from '../../observability/post-loop-passes.ts'
+import type {
+  ReviewTurnKind,
+  ReviewTurnKindOf,
+} from '../../observability/post-loop-review-pieces.ts'
 import type { PostLoopReviewPage } from '../../observability/post-loop-review-page.ts'
 import {
   buildPostLoopPhase,
@@ -30,6 +34,7 @@ import {
   type SecretsOf,
   type TurnRange,
 } from './run-timeline-saved.ts'
+import { reviewTurnKindOf } from './run-timeline-turn-kinds.ts'
 
 /** What one request knows of the run it asks about. */
 export interface ReviewContext {
@@ -251,6 +256,26 @@ function turnIn(
     ({ turn }) => turn.branchId === branch && turn.branchTurn === index,
   )
   return found ? available(found) : unavailable('This turn is not in the saved transcript.')
+}
+
+/** What each saved turn of a reviewer did. A transcript is read once, when its first turn is asked for. */
+export function reviewTurnKinds(context: ReviewContext): ReviewTurnKindOf {
+  const kindsIn = (name: string): ReadonlyMap<string, ReviewTurnKind> => {
+    const saved = readReviewFile(context, name)
+    const turns = saved.kind === 'saved' ? saved.value.turns : []
+    return new Map(
+      turns.map(({ turn }) => [
+        JSON.stringify([turn.branchId, turn.branchTurn]),
+        reviewTurnKindOf(turn.toolCalls),
+      ]),
+    )
+  }
+  const files = new Map<string, ReturnType<typeof kindsIn>>()
+  return ({ file, branch, index }) => {
+    const kinds = files.get(file) ?? kindsIn(file)
+    files.set(file, kinds)
+    return kinds.get(JSON.stringify([branch, index])) ?? 'not_recorded'
+  }
 }
 
 /** The page of one tool call of a reviewer, or null when no reviewer made it. */

@@ -17,6 +17,45 @@ export const OTP_INPUT = `input:is(${[
 /** OAuth authorization-request link (RFC 6749 §4.1.1 required parameters) or an explicit operator marker. */
 export const SSO_HANDOFF_LINK = '[data-kovo-sso], a[href*="client_id="][href*="response_type="]'
 
+/**
+ * Runs in the page: whether it shows `element`. This is the one meaning of "shown" that a look into the page has, and it is
+ * Playwright's own (`:visible`, `locator.isVisible`): not hidden by a style, and with a box that is not empty. So what such a
+ * look takes for shown is what Kovo can also type into and press.
+ */
+function isShownElement(element: Element): boolean {
+  const view = element.ownerDocument.defaultView
+  const style = view?.getComputedStyle(element)
+  if (style?.display === 'contents')
+    // It has no box of its own: what it holds is what it shows.
+    return [...element.childNodes].some(child => {
+      if (child.nodeType === 1) return isShownElement(child as Element)
+      if (child.nodeType !== 3) return false
+      const range = element.ownerDocument.createRange()
+      range.selectNode(child)
+      const { width, height } = range.getBoundingClientRect()
+      return width > 0 && height > 0
+    })
+  if (!element.checkVisibility() || style?.visibility !== 'visible') return false
+  const { width, height } = element.getBoundingClientRect()
+  return width > 0 && height > 0
+}
+
+/**
+ * `look` for `locator.evaluateAll`, told what is shown. Playwright sends a function to the page as its text and nothing it
+ * refers to, so the text of this one brings {@link isShownElement} along.
+ */
+export function seeing<T>(
+  look: (elements: Element[], isShown: (element: Element) => boolean) => T,
+): (elements: Element[]) => T {
+  return Object.assign((elements: Element[]) => look(elements, isShownElement), {
+    toString: () => `elements => (${look})(elements, ${isShownElement})`,
+  })
+}
+
+/** Whether the page shows any match of `selector`. */
+export const isShown = async (page: AuthBrowserPage, selector: string): Promise<boolean> =>
+  (await page.locator(selector).filter({ visible: true }).count()) > 0
+
 /** Present in the DOM and, when the driver can tell, visible (a hidden autofill decoy is not the next step). */
 export async function isRenderedInput(locator: AuthBrowserLocator): Promise<boolean> {
   if ((await locator.count()) === 0) return false
@@ -29,7 +68,20 @@ export async function isEmptied(field: AuthBrowserLocator): Promise<boolean> {
   return await field.evaluateAll(([input]) => (input as HTMLInputElement | undefined)?.value === '')
 }
 
-/** One state a sign-in step waits for: Playwright `locator.waitFor` on the selector's first match. */
+/**
+ * Whether the page shows its sign-in form. A signed-in page may keep a hidden password input (a change-password dialog); a
+ * sign-in form that hid its password input again still renders its identifier.
+ */
+export async function signInFormRendered(
+  page: AuthBrowserPage,
+  identifier: string,
+  password: string,
+): Promise<boolean> {
+  if ((await page.locator(password).count()) === 0) return false
+  return (await isShown(page, password)) || (await isShown(page, identifier))
+}
+
+/** One state a sign-in step waits for: the page shows a match of the selector, or shows none. */
 export interface StepWait {
   readonly selector: string
   readonly state: 'visible' | 'hidden'
@@ -46,7 +98,8 @@ export async function firstReached(
 ): Promise<StepWait | null> {
   return await Promise.any(
     waits.map(async w => {
-      await page.locator(w.selector).first().waitFor({ state: w.state, timeout: timeoutMs })
+      const shown = page.locator(w.selector).filter({ visible: true }).first()
+      await shown.waitFor({ state: w.state, timeout: timeoutMs })
       return w
     }),
   ).catch((err: unknown) => {

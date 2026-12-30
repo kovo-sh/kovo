@@ -33,7 +33,7 @@ import { admitKernelLaneHead, recoveredHookGuard } from './kovo-dispatch-recover
 import { settleAndRepairRows } from './kovo-dispatch-repair-claim.mts'
 import { resolveRepoContext, worktreeDirtyPaths } from './kovo-dispatch-repo-context.mts'
 import { EXTERNAL_JOB_GATES, externalBatchPoolNodes } from './kovo-dispatch-repo.mts'
-import { finalExitCode, readOr } from './kovo-dispatch-results.mjs'
+import { ABORT_EXIT_CODE, finalExitCode, readOr } from './kovo-dispatch-results.mjs'
 import { landedRepairSkip } from './kovo-dispatch-resume-placement.mts'
 import { landRowsOnTarget } from './kovo-dispatch-target-landing.mts'
 import { HOOK_DRAIN_MS, SELF } from './kovo-dispatch-usage.mts'
@@ -119,6 +119,7 @@ export async function executePlan(
   const env = ensureKovoTmpEnv(deps.env ?? process.env) // run-batch, hooks, remote-exec stay off /tmp tmpfs
   const stderr = deps.stderr ?? process.stderr
   const say = (l: string) => stderr.write(`${l}\n`)
+  if (deps.stopSignal?.aborted) return stoppedResult(plan)
   for (const j of plan.jobs) if (j.branch) deps.mergeTrain?.jobStarted(j.branch) // a repair's plan: already started
   const parts = splitCodexRemotePlan(plan, splitLocalCliPlan) // one pool mode + node set per run-batch (remote CLI jobs alone)
   if (parts.length > 1 || parts[0] !== plan) return executePlanParts(plan, parts, opts, deps)
@@ -248,6 +249,12 @@ export async function executePlan(
     }
     let jobs
     try {
+      // The set-up above awaits, and runBatch hears only signals sent after it subscribed.
+      if (deps.stopSignal?.aborted) {
+        const stopped = stoppedResult(plan)
+        deps.sessions.settled(stopped.rows)
+        return stopped
+      }
       ;({ jobs } = await (deps.runBatch ?? runBatch)(
         buildRunBatchOptions(plan, { hookCmd: deferred ? undefined : hookCmd }),
         batchDeps,
@@ -397,6 +404,7 @@ export async function executePlan(
       landingGate,
       mergeDeps: { spawn: deps.mergeSpawn, exists: deps.mergeScriptExists },
       mergeTrain: deps.mergeTrain,
+      isStopped: () => deps.stopSignal?.aborted === true,
       // Same session pinned to its node (local, or remote node N), else REPAIR_RESUME_FALLBACK + a fresh worker.
       dispatchRepair: (o: DispatchOpts) =>
         deps.sessions.runRepair(o, (resumed, session, pinNode) => {
@@ -474,6 +482,12 @@ export const unplacedRow = (j: PlannedJob): SettledRow => ({
   worktree: null,
   log: null,
   tail: '',
+})
+
+/** The result of a plan whose dispatch was stopped before its workers started. */
+const stoppedResult = (plan: DispatchPlan): DispatchResult => ({
+  exitCode: ABORT_EXIT_CODE,
+  rows: plan.jobs.map(j => ({ ...unplacedRow(j), exit: ABORT_EXIT_CODE, detail: 'aborted' })),
 })
 
 /** Run splitLocalCliPlan parts concurrently; rows keep plan order. */

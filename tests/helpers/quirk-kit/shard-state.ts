@@ -9,6 +9,7 @@ import {
   BOLA_READ,
   BOLA_WRITE,
   conflictGrid,
+  OVERLAPPING_CELLS,
   stackAxes,
   type LevelRef,
   type MatrixDefect,
@@ -133,5 +134,6 @@ export const STATE_SHARD: ShardSpec = {
     ...conflictGrid(['Q15=cookie+frame-header'], ['Q17=*', 'Q20=*']),
   ],
   solo: [],
+  cellsInFlight: OVERLAPPING_CELLS,
   budgetMs: 15_000,
 }

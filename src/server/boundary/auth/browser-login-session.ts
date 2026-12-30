@@ -67,6 +67,8 @@ export function browserLoginSession(input: {
   readonly storageTokens: readonly string[]
   readonly storageByOrigin: Parameters<typeof buildImportedBundle>[0]['storageByOrigin']
   readonly interceptedBearers: ReadonlySet<string>
+  /** The tokens the app's own sign-in service in the lab gave: secrets, wherever the app keeps them. */
+  readonly serviceTokens: readonly string[]
   /** What the sign-in's pages sent and were answered: which origin issued the bearer. */
   readonly exchanges: readonly CapturedExchange[]
   readonly allowlist: readonly string[]
@@ -78,6 +80,7 @@ export function browserLoginSession(input: {
   const secrets = [
     ...(primary ? [primary, ...input.storageTokens, ...input.interceptedBearers] : []),
     ...settled.scrub,
+    ...input.serviceTokens,
   ]
   const { custodyManifest, exchanges, interceptedBearers } = input
   const custody = {

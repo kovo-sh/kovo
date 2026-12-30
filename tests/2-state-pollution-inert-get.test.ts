@@ -236,6 +236,88 @@ describe("a peer denial on an explore fork never joins the probe's own scope", (
   })
 })
 
+describe('a value the state of the read had itself issued', () => {
+  const ID = 'k7qm2xv9rp4l'
+  const C: StateUniverse = { kind: 'fork', forkId: 'fork-c' }
+  const JSON_TYPE = { 'content-type': 'application/json' }
+  const at = (seq: number, f: KisFact): KisFact => ({ ...f, seq })
+  const lists = (id: string, on: StateUniverse, over: Partial<KisFact> = {}): KisFact =>
+    fact(id, 'member', '/api/docs', on, { responseBody: `{"docs":[{"id":"${ID}"}]}`, ...over })
+  /** A grant whose answer shows `ID`. */
+  const echo = (on: StateUniverse): KisFact =>
+    fact('g', 'owner', '/api/folders/31/shares', on, {
+      ...{ method: 'POST', status: 201, responseBody: `{"docId":"${ID}"}` },
+      ...{ requestHeaders: JSON_TYPE, requestBody: '{"to":"viewer_z"}' },
+    })
+  /** The round in the order given; its probe on `fork-b` reads the document `ID` names. */
+  const inOrder = (
+    before: readonly KisFact[],
+    { after = [], probed = {} }: { after?: readonly KisFact[]; probed?: Partial<KisFact> } = {},
+  ): KernelInputSnapshotV1 => {
+    const probe = fact('p', 'member', `/api/docs/${ID}`, B, {
+      responseBody: '{"title":"Plan"}',
+      ...probed,
+    })
+    const s = exportSnapshotOf(
+      [...before, probe, ...after].map((f, i) => at(i + 1, f)),
+      'p',
+    )
+    return sanitizeKernelInputSnapshot({ ...s, claims: { ...s.claims, priorRunGrants: [] } })
+  }
+  /** `member` stores the value on `on`. */
+  const stores = (on: StateUniverse, body = `{"ref":"${ID}"}`): KisFact =>
+    fact('w', 'member', '/api/notes', on, {
+      ...{ method: 'POST', status: 201, responseBody: '{"ok":true}' },
+      ...{ requestHeaders: JSON_TYPE, requestBody: body },
+    })
+
+  test('TP: a seeded id the live target or the own fork showed first is no handover', () => {
+    for (const on of [LIVE, B]) {
+      assert.equal(pollutionOf(inOrder([lists('l', on), echo(A)])), null)
+      assert.equal(pollutionOf(inOrder([echo(A), lists('l', on)])), null, 'the echo came first')
+    }
+    const form = {
+      ...{ method: 'POST', path: '/api/import' },
+      requestHeaders: { 'content-type': 'multipart/form-data; boundary=b' },
+      requestBody:
+        '--b\r\ncontent-disposition: form-data; name="f"; filename="a.csv"\r\n\r\n' +
+        `id,${ID}\r\n--b--\r\n`,
+    }
+    assert.equal(pollutionOf(inOrder([lists('l', LIVE), echo(A)], { probed: form })), null, 'file')
+    vetoes('CLEAN: file', inOrder([echo(A)], { probed: form }), 'shown_value_presented')
+  })
+
+  test('CLEAN: a value the own state did not provably issue before the read is one', () => {
+    const list = lists('l', LIVE)
+    for (const [name, s] of [
+      ['only the foreign fork showed it', inOrder([echo(A)])],
+      ['a third fork showed it', inOrder([lists('l', C), echo(A)])],
+      ['an unattested exchange showed it', inOrder([lists('l', UNATTESTED), echo(A)])],
+      ['it was listed after the read', inOrder([echo(A)], { after: [list] })],
+      ['its answer only repeats the request', inOrder([{ ...list, query: { q: ID } }, echo(A)])],
+      ['it was stored there first', inOrder([echo(A), stores(LIVE), list])],
+      ['inside a text', inOrder([echo(A), stores(LIVE, `{"text":"see ${ID} now"}`), list])],
+      ['by a request nobody can read', inOrder([echo(A), stores(LIVE, 'opaque text'), list])],
+    ] as const)
+      vetoes(name, s, 'shown_value_presented')
+    const unordered = inOrder([list, echo(A)])
+    const facts = unordered.facts.map(f => (f.exchangeId === 'l' ? { ...f, seq: null } : f))
+    vetoes('no order places it', { ...unordered, facts }, 'shown_value_presented')
+  })
+
+  test('TP: a write that sent it after it was issued takes nothing back', () => {
+    assert.equal(pollutionOf(inOrder([lists('l', LIVE), stores(LIVE), echo(A)])), null)
+  })
+
+  test('CLEAN: a known id beside a fresh one, and a grant on the own state, still veto', () => {
+    const probed = { requestHeaders: { 'x-invite': 'ZQ81x' } }
+    const both = { ...echo(A), responseBody: `{"docId":"${ID}","code":"ZQ81x"}` }
+    vetoes('fresh', inOrder([lists('l', LIVE), both], { probed }), 'shown_value_presented')
+    vetoes('same fork', inOrder([lists('l', LIVE), echo(B)]), 'same_fork')
+    vetoes('live target', inOrder([lists('l', LIVE), echo(LIVE)]), 'live_target')
+  })
+})
+
 describe('the production close over a real store', () => {
   const persona = (handle: string, privilege: 'member' | 'admin'): ApprovedRunPersona => ({
     ...{ handle, roleLabel: privilege, privilege, tenantRef: 'org-a' },

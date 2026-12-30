@@ -169,6 +169,12 @@ function findingOf(
 const withholds = ({ kind }: SpanClaimFinding): boolean =>
   kind === 'contradicted' || kind === 'not_established'
 
+/** What a `consistent` filed beside a read comes to once no turn is left to serve that read. */
+const UNREAD_CONSISTENT: SpanClaimFinding = {
+  kind: 'decode_failed',
+  detail: 'consistent report filed beside unread tool call after mustReport',
+}
+
 /** One conversation's id: its opening, so that no other claim shares its provider session or frozen prefix. */
 const conversationIdOf = ({ system, user }: SpanClaimMessages): string =>
   `span-check.${createHash('sha256')
@@ -294,7 +300,8 @@ export function liveSpanClaimCheckOf<Input>(
       const finding = findingOf(reports, res.finishReason, quotable)
       if (res.finishReason === 'length') return cutReplyOf(finding)
       const isReading = res.toolCalls.some(c => isFactCheckRead(c.function.name))
-      if (!isReading || reads.mustReport || withholds(finding)) return finding
+      if (!isReading || withholds(finding)) return finding
+      if (reads.mustReport) return finding.kind === 'consistent' ? UNREAD_CONSISTENT : finding
       messages.push(...reads.answered(res))
     }
   }

@@ -1,9 +1,12 @@
 /** One close's reviews on a hand-moved clock, through the real recorders, for the tests of a review's sub-steps. */
 import { randomUUID } from 'node:crypto'
+import { createV9DurableTranscriptWriter } from '../../src/server/engine/live-transcript-writer.ts'
 import { LoopEndRecorder } from '../../src/server/observability/loop-end.ts'
 import { PostLoopStepAttempt } from '../../src/server/observability/post-loop-timeline.ts'
 import type { PlannedLead } from '../../src/server/observability/post-loop-review.ts'
+import type { TranscriptRow } from '../../src/server/observability/post-loop-verdict-records.ts'
 import type { RunTimelineSink } from '../../src/server/observability/step-record.ts'
+import { reviewTranscriptDir } from '../../src/server/orchestration/reviewer-conversation.ts'
 
 const SERVED = {
   kind: 'served' as const,
@@ -64,21 +67,23 @@ export function openReviewRun(sink: RunTimelineSink, runId: string, startAt: num
             ),
           }),
         ),
-      /** A turn from `from` to `to`. */
+      /** A turn from `from` to `to`. Returns where its transcript would be saved. */
       turn: (
         packet: { readonly leadId: string; readonly packetSha256: string },
         from: number,
         to: number,
         error: Error | null = null,
-      ) => {
+      ): TranscriptRow => {
         const index = turnsOf.get(packet.packetSha256) ?? 0
         turnsOf.set(packet.packetSha256, index + 1)
         now = startAt + to
+        const transcript = { file, branch: packet.packetSha256, index }
         review.turn({
           ...{ ...packet, startedAt: startAt + from, durationMs: to - from },
-          ...{ transcript: { file, branch: packet.packetSha256, index }, hostMessages: ['Go on.'] },
+          ...{ transcript, hostMessages: ['Go on.'] },
           outcome: error ? { kind: 'threw', error } : SERVED,
         })
+        return transcript
       },
       verdict: (packet: { readonly leadId: string; readonly packetSha256: string }) =>
         review.verdictGiven(packet, () => ({
@@ -92,4 +97,32 @@ export function openReviewRun(sink: RunTimelineSink, runId: string, startAt: num
     /** Moves the clock to `ms` after the start. */
     at: (ms: number) => void (now = startAt + ms),
   }
+}
+
+/** One tool call of a saved turn. A string is a `bash` command line. */
+export type SavedCall =
+  | string
+  | { readonly tool: string; readonly arguments: Record<string, unknown> }
+
+/** Saves turns of one close where its reviewers' conversations are saved, with the writer they are saved with. */
+export async function saveTurns(
+  dataDir: string,
+  runId: string,
+  turns: readonly { readonly at: TranscriptRow; readonly calls: readonly SavedCall[] }[],
+): Promise<void> {
+  const writer = createV9DurableTranscriptWriter({
+    ...{ directory: reviewTranscriptDir(dataDir, runId), sessionId: turns[0]!.at.file },
+  })
+  for (const [place, { at, calls }] of turns.entries())
+    writer.recordTurn({
+      ...{ assetId: 'reviewer', branchId: at.branch, turn: at.index, turnsExecuted: place + 1 },
+      text: 'I will look.',
+      entries: calls.map((call, index) => ({
+        ...{ callId: `call-${place}-${index}`, result: 'done' },
+        ...(typeof call === 'string'
+          ? { tool: 'bash', arguments: { command: call } }
+          : { tool: call.tool, arguments: call.arguments }),
+      })),
+    })
+  await writer.close()
 }

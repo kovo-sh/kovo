@@ -1,6 +1,6 @@
 /**
  * `kovo lab boot` out-of-memory classification (hermetic, fake engine, temp dirs only):
- *   - each memory-exhaustion signature (ENOMEM / BuildKit ResourceExhausted, exit code 137, an OOM-killed container,
+ *   - each memory-exhaustion signature (ENOMEM / BuildKit ResourceExhausted, exit code 137 nobody asked for, an OOM-killed container,
  *     V8's "JavaScript heap out of memory") maps to `fixBy: 'sandbox_memory'`, never to the lab file
  *   - the hint reports the sandbox's and the host's memory and lists a lighter build before a bigger sandbox
  *   - every other build failure keeps `fixBy: 'compose_file'` and its old hint
@@ -37,21 +37,25 @@ const BUILD_OOM = {
 /** A fake engine: `docker info` reports `memTotal`; `inspect` reports `containers` rows; records docker calls. */
 function fakeEngine(memTotal: string, containers: string[] = [], buildResult: Res = ok()) {
   const calls: string[] = []
-  return {
-    calls,
-    engine: withEgressFakes({
-      kovoProject: 'kovo',
-      compose: async (_args: string[]): Promise<Res> => buildResult,
-      docker: async (args: string[]) => {
-        calls.push(args.join(' '))
-        if (args[0] === 'info') return ok(`${memTotal}\n`)
-        if (args[0] === 'ps') return ok(containers.map((_, i) => `c${i}\n`).join(''))
-        if (args[0] === 'inspect')
-          return ok(containers.map((row, i) => `c${i} ${row} ${STOPPED_AT}\n`).join(''))
-        return assert.fail(`unexpected docker ${args.join(' ')}`)
-      },
-    }),
-  }
+  const engine = withEgressFakes({
+    kovoProject: 'kovo',
+    compose: async (_args: string[]): Promise<Res> => buildResult,
+    docker: async (args: string[]) => {
+      calls.push(args.join(' '))
+      if (args[0] === 'info') return ok(`${memTotal}\n`)
+      // Each container started and ended, and nobody asked Docker to end one.
+      if (args[0] === 'events')
+        return ok(containers.map((_, i) => `c${i} start\nc${i} die\n`).join(''))
+      if (args[0] === 'ps') return ok(containers.map((_, i) => `c${i}\n`).join(''))
+      if (args[0] === 'inspect')
+        return ok(containers.map((row, i) => `c${i} ${row} ${STOPPED_AT}\n`).join(''))
+      return assert.fail(`unexpected docker ${args.join(' ')}`)
+    },
+  })
+  const { docker } = engine
+  engine.docker = async (args: string[], options?: { input?: Buffer }) =>
+    args.includes('{{.SystemTime}}') ? ok(`${STOPPED_AT}\n`) : docker(args, options)
+  return { calls, engine }
 }
 
 const vmHost = { sandbox: { kind: 'linux', engine: 'vm' }, hostMemoryBytes: 16 * GIB }

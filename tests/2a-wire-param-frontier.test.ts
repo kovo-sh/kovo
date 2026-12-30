@@ -479,6 +479,9 @@ describe('a request body that carries served ids', () => {
     assert.deepEqual(namesIn(JSON.stringify({ rows: { [FIRST]: { parent: SLUG } } })), [
       'rows.:id.parent',
     ])
+    const form = { 'content-type': FORM }
+    const keyed = `items[${FIRST}][qty]=${SLUG}&filter[owner_id]=${FIRST}&items[]=${SLUG}`
+    assert.deepEqual(namesIn(keyed, form), ['filter[owner_id]', 'items[:id][qty]', 'items[]'])
     const deep = `${'{"a":'.repeat(40)}${JSON.stringify(SLUG)}${'}'.repeat(40)}`
     assert.deepEqual(namesIn(deep), [Array(40).fill('a').join('.')])
   })

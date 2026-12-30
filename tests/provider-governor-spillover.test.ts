@@ -12,6 +12,7 @@ import {
   estimatedColdPrefillMs,
   LLM_CONCURRENCY_GOVERNOR_BOUNDS,
   RUN_SHARED_COOLDOWN_POLICY,
+  SATURATED_PIN_SHIFT_PREFILL_TOKENS_PER_SECOND,
 } from '../src/server/core/budgets/run-safety-budgets-llm.ts'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { LLM_COUNTERS } from '../src/server/core/ports/llm-telemetry.ts'
@@ -164,8 +165,11 @@ describe('saturated primary pin', () => {
     { id: 'second', model: 'DeepSeek-V4.1-Flash-1017' },
     { id: 'third', model: 'deepseek/deepseek-v4.1-flash-1017' },
   ]
-  const servedPromptTokens = 100_000
-  const prefillMs = estimatedColdPrefillMs(servedPromptTokens)
+  const servedPromptTokens = 98_000
+  const prefillMs = estimatedColdPrefillMs(
+    servedPromptTokens,
+    SATURATED_PIN_SHIFT_PREFILL_TOKENS_PER_SECOND,
+  )
 
   /** A conversation warm on a primary whose only permit is taken. */
   async function saturated(pool: readonly { id: string; model: string }[] = FLASH) {
@@ -181,6 +185,26 @@ describe('saturated primary pin', () => {
     const lead = (lastPermitWaitMs: number) => turn(lastPermitWaitMs).ordered[0]?.id
     return { ...base, releasePrimary, turn, lead }
   }
+
+  test('a 98,000-token conversation moves once after a 15 s wait and stays after a 5 s wait', async () => {
+    const short = await saturated()
+    const kept = short.turn(5_000)
+    assert.equal(kept.ordered[0]?.id, 'primary')
+    assert.equal(kept.saturationShift, null)
+
+    const long = await saturated()
+    const moved = long.turn(15_000)
+    assert.equal(moved.ordered[0]?.id, 'second')
+    assert.equal(moved.saturationShift?.estimatedColdPrefillMs, 12_250)
+    long.serve('second', 3_000, 'warm')
+    const next = long.turn(15_000)
+    assert.equal(next.ordered[0]?.id, 'second')
+    assert.equal(next.saturationShift, null)
+  })
+
+  test('the first-event timeout keeps the slower worst-case prefill rate', () => {
+    assert.equal(estimatedColdPrefillMs(98_000), 39_200)
+  })
 
   test('(a) a wait no longer than a cold prefill keeps the warm primary', async () => {
     const { turn, lead, releasePrimary } = await saturated()

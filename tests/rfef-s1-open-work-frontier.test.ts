@@ -187,7 +187,7 @@ describe('open_work', () => {
     const { adapter, progress, frontier, finish } = await appA(t)
     const counts =
       'untried_2xx_writes=1 unsettled_2xx_writes=1 unproved_2xx_reads=1 ' +
-      `${OTHER_FAMILIES} unread_siblings=3 in 2 dirs`
+      `${OTHER_FAMILIES} unread_siblings=3 in 2 dirs partly_read_dirs=2`
     assert.equal(openWorkOf(adapter), counts)
     for (let turn = 0; turn < 3; turn += 1) {
       const line = progress()
@@ -241,13 +241,15 @@ describe('open_work', () => {
     assert.deepEqual(await finish(), { kind: 'finished', ...FINISH })
   })
 
-  it('counts a directory nobody opened until one of its files is read', async t => {
+  it('counts a directory as unread until one of its files is read, then as partly read until all are', async t => {
     const { adapter, read } = await rootOver(t, {
       'lib/a.php': CLASS('A'),
       'lib/b.php': CLASS('B'),
     })
     assert.equal(openWorkOf(adapter), 'unread_dirs=1')
     read('lib/b.php')
+    assert.equal(openWorkOf(adapter), 'partly_read_dirs=1')
+    read('lib/a.php')
     assert.equal(openWorkOf(adapter), null)
   })
 })
@@ -286,7 +288,7 @@ describe('served2xxRoutes', () => {
     for (const line of [before, s.progress()]) {
       assert.match(
         line,
-        / open_work\((unproved_2xx_reads=1 unproved_input_execution=1 unproved_header_contract=1 )?unread_siblings=3 in 2 dirs\)/,
+        / open_work\((unproved_2xx_reads=1 unproved_input_execution=1 unproved_header_contract=1 )?unread_siblings=3 in 2 dirs partly_read_dirs=2\)/,
       )
       assert.doesNotMatch(line, /served2xx|modules/)
     }

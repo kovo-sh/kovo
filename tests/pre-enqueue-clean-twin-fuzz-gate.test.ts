@@ -3,7 +3,7 @@
  * - base-pinned grader `extraBasePaths`: the base's helper is what the base grader reads, never the candidate's;
  * - `PRE_ENQUEUE_CLEAN_TWIN_FUZZ`: a scratch repo whose base fuzzer exits as told (0 pass, 1 / 2 `static`, 75 / 3
  *   inconclusive), and a non-kernel diff runs nothing;
- * - the R3-05 closed loop: a kernel P0 fix (a `Fixes-kernel-review:` trailer or a `Fixes-post-merge:` kernel P0 id)
+ * - the R3-05 closed loop: a kernel P0 fix (a `Fixes-kernel-review:` trailer or a `Fixes-post-merge:` P0 id)
  *   passes with a registered `Mutator-family:` / `Bmc-family:` trailer or a mutator / BMC family diff and fails closed
  *   without (or with an unknown name, or a single-case pin); a host branch ref is never consulted (pmr-3bee25ff84d1: a pool node holds no such ref);
  * - the gate's own grader (`cleanTwinFuzzGrader`), its argv unchanged, materialized from this checkout's HEAD runs the
@@ -99,6 +99,7 @@ interface CaseSpec {
 }
 const FIX = 'Fixes-kernel-review: review-abc'
 const KERNEL_P0 = 'kernel-review-sample-01-p0-0123456789'
+const PMR_FIX = 'Fixes-post-merge: pmr-0123456789ab'
 const CASES: readonly CaseSpec[] = [
   { name: 'extra', message: 'plain kernel change' },
   { name: 'exits', message: 'kernel change, no R3-05 fix' },
@@ -117,7 +118,15 @@ const CASES: readonly CaseSpec[] = [
     name: 'by-pmr',
     message: `fix\n\nFixes-post-merge: ${KERNEL_P0}`,
   },
-  { name: 'by-pmr-8rule', message: 'fix\n\nFixes-post-merge: pmr-0123456789ab' },
+  { name: 'by-pmr-8rule', message: `fix\n\n${PMR_FIX}` },
+  { name: 'pmr-unknown', message: `fix\n\n${PMR_FIX}\nMutator-family: notARealMutator` },
+  { name: 'pmr-mutator', message: `fix\n\n${PMR_FIX}\nMutator-family: markBodyCut` },
+  { name: 'pmr-bmc', message: `fix\n\n${PMR_FIX}\nBmc-family: state_race` },
+  {
+    name: 'pmr-diff',
+    message: `fix\n\n${PMR_FIX}`,
+    extra: ['scripts/lib/clean-twin-mutators-r305-z.mts'],
+  },
   { name: 'linked', message: `fix\n\n${FIX}\nMutator-family: markBodyCut` },
   {
     name: 'diff',
@@ -310,14 +319,37 @@ test('R3-05 closed loop: a kernel P0 fix must link a registered mutator, else it
     pmr.verdict.kind === 'conclusive' ? (pmr.verdict.value?.firstError ?? '') : '',
     new RegExp(`kernel P0 fix \\(Fixes-post-merge: ${KERNEL_P0}\\).*\\(none given\\)`),
   )
-  const nonKernel = gate(mergedTree('by-pmr-8rule'), 0)
-  assert.deepEqual(nonKernel.verdict, { kind: 'conclusive', value: null })
-
   const linked = gate(mergedTree('linked'), 0)
   assert.deepEqual(linked.verdict, { kind: 'conclusive', value: null })
   assert.match(linked.runs, /kernel=v2-linked$/)
   const diff = gate(mergedTree('diff'), 0)
   assert.deepEqual(diff.verdict, { kind: 'conclusive', value: null })
+})
+
+test('R3-05 closed loop: a kernel-lane `Fixes-post-merge: pmr-…` fix must link a mutator or BMC family', () => {
+  for (const [name, why] of [
+    ['by-pmr-8rule', '\\(none given\\)'],
+    ['pmr-unknown', '\\(unknown: notARealMutator\\)'],
+  ] as const) {
+    const r = gate(mergedTree(name), 0)
+    const failure = r.verdict.kind === 'conclusive' ? r.verdict.value : null
+    assert.equal(failure?.reason, 'static', name)
+    assert.match(
+      failure?.firstError ?? '',
+      new RegExp(`kernel P0 fix \\(${PMR_FIX}\\).*${why}`),
+      name,
+    )
+    assert.match(r.lines[0]!, /status=mutator_link_missing$/)
+    assert.equal(r.runs, '', `${name}: the fuzzer never runs for an unlinked fix`)
+  }
+  for (const name of ['pmr-mutator', 'pmr-bmc', 'pmr-diff']) {
+    const r = gate(mergedTree(name), 0)
+    assert.deepEqual(r.verdict, { kind: 'conclusive', value: null }, name)
+    assert.match(r.runs, new RegExp(`kernel=v2-${name}$`))
+  }
+  // The same unlinked trailer on a non-kernel diff: nothing runs, nothing is refused.
+  const nonKernel = gate({ wt: mergedTree('by-pmr-8rule').wt, changedFiles: ['docs/x.md'] }, 1)
+  assert.deepEqual(nonKernel, { verdict: { kind: 'conclusive', value: null }, lines: [], runs: '' })
 })
 
 test('R3-05 closed loop: a BMC family trailer or diff links the fix; a pin, the engine or an unknown id never does', () => {

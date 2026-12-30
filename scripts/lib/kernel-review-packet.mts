@@ -21,6 +21,12 @@ import { readFileSync } from 'node:fs'
 import { dirname, join, posix } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import ts from 'typescript-v6'
+import {
+  type KernelReviewPacket,
+  PACKET_HEADER,
+  unavailablePacket,
+} from './kernel-review-packet-text.mts'
+import { poolOpMain } from './pool-op-main.mts'
 import { unwrapExpression } from './ts-unwrap-expression.mts'
 
 /** Prompt-bloat ceiling for the rendered packet (UTF-8 bytes). */
@@ -49,23 +55,9 @@ export interface KernelReviewPacketInput {
   readonly headRef: string
   readonly kernelFiles: readonly string[]
   readonly spawnSync?: Spawn
+  /** How the brief names the two commits (`main...agents/x`); the reads go by `baseRef` / `headRef`. */
+  readonly shown: { readonly base: string; readonly head: string }
 }
-
-export interface KernelReviewPacketOmitted {
-  readonly importers: number
-  readonly tests: number
-  readonly corpusPins: number
-}
-
-export type KernelReviewPacket =
-  | {
-      readonly kind: 'packet'
-      readonly markdown: string
-      readonly bytes: number
-      readonly elapsedMs: number
-      readonly omitted: KernelReviewPacketOmitted
-    }
-  | { readonly kind: 'unavailable'; readonly markdown: string; readonly reason: string }
 
 /** How many closest FP corpus pins the scaffolder hint and `--list-closest` print (display count, not a cap). */
 export const CLOSEST_PIN_SUGGESTIONS = 3
@@ -488,20 +480,12 @@ function renderList(hits: Hits, budget: number, reproduce: string): [string[], n
   return [lines, 0]
 }
 
-const HEADER = [
-  '', // the brief before the packet ends with a single newline
-  '## Host context map (advisory, pre-assembled; NOT a review)',
-  'A static `$0` index the host built from git objects so you can skip cold repo grepping. It is NOT evidence',
-  'and NOT a verdict: you MUST still read the raw diff and every numbered file yourself, verify anything below',
-  'independently, and author your own rejecting FP corpus pin. Lists can be incomplete (dynamic or',
-  'non-relative imports, generated paths); grep further wherever your audit needs it.',
-]
-
 /** Build the packet; git failures surface as `unavailable` with the exact reason (never a silent empty map). */
 export function buildKernelReviewPacket(input: KernelReviewPacketInput): KernelReviewPacket {
   const started = performance.now()
   const files = [...new Set(input.kernelFiles)].sort()
-  const range = `${input.baseRef}...${input.headRef}`
+  const { shown } = input
+  const range = `${shown.base}...${shown.head}`
   try {
     if (files.length === 0) throw new PacketGitError('no kernel files to map')
     const git = gitRunner(input.cwd, input.spawnSync ?? (nodeSpawnSync as Spawn))
@@ -518,7 +502,7 @@ export function buildKernelReviewPacket(input: KernelReviewPacketInput): KernelR
     const { hits: pins, summaries } = coveringCorpusPins(git, head, files)
     const fileLines = files.map(f => `- \`${f}\` (${deltas.get(f) ?? 'unchanged in range'})`)
     const fixed = [
-      ...HEADER,
+      ...PACKET_HEADER,
       '',
       `### Changed kernel files (\`git diff --numstat ${range}\`)`,
       ...fileLines,
@@ -529,7 +513,7 @@ export function buildKernelReviewPacket(input: KernelReviewPacketInput): KernelR
     const fixedBytes = Buffer.byteLength(fixed.join('\n'))
     // Each list gets an equal share of what is left; bytes a short list leaves unused flow to the next one.
     let left = KERNEL_REVIEW_PACKET_MAX_BYTES - fixedBytes - 600
-    const grepOf = (spec: string) => `\`git grep -l -F -e <kernel-file> ${head} -- ${spec}\``
+    const grepOf = (spec: string) => `\`git grep -l -F -e <kernel-file> ${shown.head} -- ${spec}\``
     const list = (hits: Hits, shares: number, spec: string): [string[], number] => {
       const rendered = renderList(hits, Math.max(0, Math.floor(left / shares)), grepOf(spec))
       left -= Buffer.byteLength(rendered[0].join('\n')) + 1
@@ -559,25 +543,12 @@ export function buildKernelReviewPacket(input: KernelReviewPacketInput): KernelR
     }
   } catch (err) {
     if (!(err instanceof PacketGitError || err instanceof IdRoutingError)) throw err
-    const reason = err.message
-    const markdown = [
-      ...HEADER.slice(0, 2),
-      `Unavailable for \`${range}\` (${reason}); map importers, tests and corpus pins yourself.`,
-      '',
-    ].join('\n')
-    return { kind: 'unavailable', markdown, reason }
+    return unavailablePacket(range, err.message)
   }
 }
 
-/** One dispatcher telemetry line per packet (bytes, latency, per-list omissions or the failure reason). */
-export function kernelReviewPacketLogLine(stream: string, packet: KernelReviewPacket): string {
-  const prefix = `[kovo-dispatch] KERNEL_REVIEW_PACKET job=${stream}`
-  if (packet.kind === 'unavailable')
-    return `${prefix} status=unavailable reason=${JSON.stringify(packet.reason)}`
-  const o = packet.omitted
-  const truncated = o.importers + o.tests + o.corpusPins > 0
-  return (
-    `${prefix} status=ok bytes=${packet.bytes} ms=${packet.elapsedMs} truncated=${truncated}` +
-    ` omitted_importers=${o.importers} omitted_tests=${o.tests} omitted_corpus_pins=${o.corpusPins}`
-  )
-}
+poolOpMain(
+  import.meta.url,
+  (root: string, input: Omit<KernelReviewPacketInput, 'cwd' | 'spawnSync'>) =>
+    buildKernelReviewPacket({ ...input, cwd: root }),
+)

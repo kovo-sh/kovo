@@ -40,7 +40,7 @@
  *                                `production_caller` / `member_caller` rules exist but none is rooted under a host dir
  *                                (`HOST_CALLER_DIRS`), without a "`<name>`: kernel-internal-only — <why>" line
  *   DJ_FOLLOWUP_VETO_TRACE_MISSING / DJ_SERIALIZATION_ROUNDTRIP_MISSING  lib/brief-followup-and-roundtrip-gates.mts
- *   DELIVERABLE_VACUOUS_ON_BASE  (`vacuousDeliverableFinding`) every `must_exist` AND `must_not_exist` rule already
+ *   DELIVERABLE_VACUOUS_ON_BASE  (vacuous-deliverable.mts) every `must_exist` AND `must_not_exist` rule already
  *                                holds on the base checkout: the manifest pins nothing the stream ships
  *
  * Every brief (jam or not; `leaseBaselineFindings`):
@@ -59,7 +59,6 @@ import {
   DEFAULT_PRODUCTION_CALLER_GLOB,
   designJamAuthority,
   parseDeliverableCheck,
-  staticRulesHoldOn,
   type DeliverableManifest,
 } from './cutover-manifest-check.mts'
 
@@ -78,6 +77,7 @@ export const DESIGN_JAM_GATE_CODES = Object.freeze([
   'DJ_SINGLE_SOURCE_CODEC_AUDIT_MISSING',
   'DJ_FOLLOWUP_VETO_TRACE_MISSING',
   'DJ_SERIALIZATION_ROUNDTRIP_MISSING',
+  'DELIVERABLE_BASE_NO_VERDICT',
   'DELIVERABLE_VACUOUS_ON_BASE',
   'LEASE_REGENERATED_BASELINE',
   'DJ_POST_MERGE_TRAILER_DRIFT',
@@ -774,33 +774,4 @@ function postMergeTrailerDrift(lines: readonly BriefLine[]): DesignJamGateFindin
         '`Fixes:` / `Closes:` line lands the fix while the finding stays open and blocks release cuts.',
     },
   ]
-}
-
-/**
- * `DELIVERABLE_VACUOUS_ON_BASE`: a Design-Jam brief whose `## Deliverable Check` already passes on `repoRoot` (the
- * base checkout) as a whole: every `must_exist` AND `must_not_exist` rule holds there, so the manifest pins nothing
- * the stream ships. Synchronous (the dispatch lint is). `exit_commands` are never run at lint time: a manifest that
- * carries any is left to them (a behavioral pin the static rules cannot see). Null when the brief is not a jam brief
- * or its manifest is absent/invalid (the schema findings own those).
- */
-export function vacuousDeliverableFinding(
-  brief: string,
-  repoRoot: string,
-): DesignJamGateFinding | null {
-  if (designJamAuthority(brief) === null) return null
-  const parsed = parseDeliverableCheck(brief)
-  if (parsed.kind !== 'present' || parsed.manifest.exit_commands.length > 0) return null
-  if (!staticRulesHoldOn(parsed.manifest, repoRoot)) return null
-  const { must_exist, must_not_exist } = parsed.manifest
-  return {
-    ...finding(
-      'DELIVERABLE_VACUOUS_ON_BASE',
-      parsed.line,
-      `all ${must_exist.length} must_exist and ${must_not_exist.length} must_not_exist rule(s) already pass on ${repoRoot}`,
-      'a must_exist rule for a file/export/production_caller this stream adds, or a must_not_exist rule for a ' +
-        'symbol/file this stream deletes (fails on base)',
-    ),
-    rationale:
-      'A Deliverable Check that already passes on the base checkout cannot tell a finished stream from an empty one.',
-  }
 }

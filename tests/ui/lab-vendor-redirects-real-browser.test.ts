@@ -314,6 +314,7 @@ describe('redirects to faked vendor hosts never leave the lab (real Chromium)', 
     const refusals: Array<{ url: string; code: LabVendorRefusal }> = []
     const relay = await openLabVendorRelay(lab.routes, {
       custody: { session, secrets: () => [PERSONA_PASSWORD, PERSONA_TOKEN, PERSONA_COOKIE] },
+      signal: new AbortController().signal,
       onRefused: (url, code) => refusals.push({ url: url.href, code }),
     })
     const { proxy, context } = await labContext(app, relay.upstreams)

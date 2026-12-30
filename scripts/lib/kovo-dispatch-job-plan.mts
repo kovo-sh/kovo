@@ -53,6 +53,7 @@ import {
   jobWorktreeShellLine,
 } from './pool-remote-worktree.mts'
 import { ANTHROPIC_ENV_FILE } from './post-job-placement.mts'
+import { ANTHROPIC_ENV_SH } from './post-job-remote-session.mts'
 import { proofGtJobCtx } from './proof-gt-enqueue-gates.mts'
 import { execArgOverflow } from './remote-job-launch.mts'
 import type { TightFile } from './kovo-dispatch-helpers.mjs'
@@ -215,7 +216,7 @@ export function buildJobCommand({
     // Scratch on the executing node's $HOME (remote nodes too), never the inode-capped /tmp tmpfs.
     KOVO_TMPDIR_SHELL_PRELUDE,
     ...labelEnvShellLines(labels, shellQuote), // display-only title / why (ACT-TITLES); unset when absent
-    `if [ "\${KOVO_POOL_REMOTE:-0}" = 1 ]; then PATH="${REMOTE_PATH_PREFIX}:$PATH"; export PATH; if [ -f "${ANTHROPIC_ENV_FILE}" ]; then . "${ANTHROPIC_ENV_FILE}"; fi; fi`,
+    `if [ "\${KOVO_POOL_REMOTE:-0}" = 1 ]; then PATH="${REMOTE_PATH_PREFIX}:$PATH"; export PATH; ${ANTHROPIC_ENV_SH}; fi`,
     // The resume tip rides a local-only env var, never a CLI flag: a remote worktree is a fresh checkout of the
     // branch tip whose (possibly older) worker-exec rejects unknown flags, and it never needs re-attaching.
     ...(timeoutSec ? [deadlineEnvShellLine(timeoutSec)] : []), // dispatch-worker checkpoints WIP before the kill

@@ -133,6 +133,22 @@ test('an announcement that stays over a home page is named as what took the clic
   assert.deepEqual(writes, [])
 })
 
+test('an announcement that Escape closed is still named when the time ran out on its page', async t => {
+  if (SKIP !== null) return t.skip(SKIP)
+  // None of the buttons opens a form, and there is no time to try them all.
+  const buttons = Array.from({ length: 40 }, (_, i) => `<button type="button">Item ${i}</button>`)
+  const { ended, writes } = await signIn(t, `<main>${buttons.join('')}</main>${announcement(true)}`)
+  assert.ok(ended instanceof PersonaAuthError, String(ended))
+  assert.equal(ended.code, 'AUTH_FAILED')
+  assert.match(ended.message, /Its time was over before it had tried them all\./)
+  assert.match(
+    ended.message,
+    /<div id="news" role="dialog"> \("What is new"\)\. Kovo closed it with Escape/,
+  )
+  assert.doesNotMatch(ended.message, /it stayed/)
+  assert.deepEqual(writes, [])
+})
+
 test('an app that answers the password with a refusal did refuse the account', async t => {
   if (SKIP !== null) return t.skip(SKIP)
   const { ended, writes } = await signIn(t, FORM, {

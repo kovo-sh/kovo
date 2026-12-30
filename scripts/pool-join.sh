@@ -339,7 +339,8 @@ FACTS="$(node --input-type=module -e "$FACTS_JS" "$REPO_DIR/package.json" "$SCRI
   || fail "step=local reason=scheduler-facts-unresolved"
 read -r NODE_MIN CPU_FLOOR RAM_FLOOR_GB PATH_PREFIX <<<"$FACTS"
 # One git floor for both preflights (relative worktree paths; older git bounces worktree repair).
-GIT_MIN="$(node "$SCRIPT_DIR/preflight-node-capabilities.ts" --print-git-min)" \
+# shellcheck disable=SC2016 # JavaScript source, not shell
+GIT_MIN="$(node --input-type=module -e 'console.log((await import(process.argv[1])).GIT_MIN_VERSION)' "$SCRIPT_DIR/lib/git-floor.mts")" \
   || fail "step=local reason=git-floor-unresolved"
 [[ "$GIT_MIN" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "step=local reason=git-floor-invalid"
 [[ "$CPU_FLOOR" =~ ^[0-9]+$ && "$RAM_FLOOR_GB" =~ ^[0-9]+$ && "$PATH_PREFIX" =~ ^[A-Za-z0-9_.:/\$-]+$ ]] \
