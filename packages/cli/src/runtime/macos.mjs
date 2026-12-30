@@ -383,6 +383,12 @@ export async function vmRuns(ctx) {
 }
 
 /**
+ * Is Kovo's VM off for certain? {@link vmRuns} also says no when neither Colima nor a docker client works, so the processes have to agree.
+ * @param {RuntimeCtx} ctx @returns {Promise<boolean>} false: it runs, or that is not known
+ */
+export const vmProvenOff = async ctx => !(await vmRuns(ctx)) && (await vmIsOff(ctx)).kind === 'off'
+
+/**
  * Remove only what Kovo installed: the `kovo` Colima profile VM, then `~/.kovo/runtime/mac`. Binaries are kept
  * when the VM delete fails, so the delete can be retried. `purge` also deletes the VM's data disk (`--data`); without
  * it Colima keeps the disk and a reinstall reattaches the old Kovo server database. A purge then looks for the VM's files

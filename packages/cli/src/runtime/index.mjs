@@ -296,6 +296,23 @@ async function machineRuns(ctx) {
   }
 }
 
+/**
+ * Is Kovo's machine on this Mac or Windows computer off for certain, so that nothing runs in it? It only looks.
+ * @returns {Promise<boolean>} false: it runs, or that is not known
+ */
+export async function machineProvenOff(ctx) {
+  const host = hostFor(ctx, false)
+  const homedir = () => ctx.homedir
+  switch (ctx.platform) {
+    case 'darwin':
+      return macos.vmProvenOff({ ...host, homedir })
+    case 'win32':
+      return windows.distroProvenOff({ ...host, homedir, arch: arch() })
+    default:
+      return false
+  }
+}
+
 /** @typedef {{ kind: 'mac' | 'windows', host: any }} OwnMachine a machine of Kovo's that an older Kovo let see this computer */
 
 /** @param {string | null} engine @returns {OwnMachine | null} null: an engine that this is not known of */

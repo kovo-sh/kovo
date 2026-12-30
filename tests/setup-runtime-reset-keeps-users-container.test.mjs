@@ -4,7 +4,11 @@
  * The real commands and runtimes run on the stand-in computers of `helpers/lab-computer.mjs`.
  */
 import assert from 'node:assert/strict'
+import { rmSync } from 'node:fs'
+import { join } from 'node:path'
 import test from 'node:test'
+import { labWallScript } from '../packages/cli/src/runtime/lab-wall.mjs'
+import { macPaths } from '../packages/cli/src/runtime/macos-host.mjs'
 import { loadSetupState } from '../packages/cli/src/setup-state.mjs'
 import { recordStartedStack } from '../packages/cli/src/stack-fingerprint.mjs'
 import { PROJECT, SYSTEMS } from './helpers/kovo-machines.mjs'
@@ -67,3 +71,91 @@ for (const [system, make] of Object.entries({ macOS: withDesktop, Windows: windo
     assert.equal(loadSetupState(pc.home, 0).steps.start.status, 'done')
   })
 }
+
+// ---- Kovo does not know what runs in the machine, or cannot stop there: the machine stays on ----
+
+const FAILS = { code: 1, stdout: '', stderr: 'it broke' }
+const colimaOf = pc => macPaths({ homedir: () => pc.homedir, env: {} })
+/** Commands that `fails` names end with an error; the computer is offline. */
+function breaks(t, pc, fails) {
+  t.mock.method(globalThis, 'fetch', async () => {
+    throw new TypeError('fetch failed')
+  })
+  const { runner } = pc.world
+  pc.world.runner = async (cmd, args, options) =>
+    fails(cmd, args, options) ? FAILS : runner(cmd, args, options)
+}
+const composeOfKovo = (cmd, args) =>
+  args.includes('compose') && (args.includes('version') || args.includes('down'))
+
+/** Docker stops no lab. */
+const LAB_STAYS = [
+  () => (_cmd, args) => args.includes('stop') && args.some(arg => arg.includes('kovo-lab-')),
+  /could not stop the lab of/,
+]
+
+/** By system: what breaks while Docker in the machine runs, and what the answer says of it. */
+const BROKEN = {
+  macOS: {
+    'a lab does not stop': LAB_STAYS,
+    'the compose of Kovo is broken and the computer is offline': [
+      () => composeOfKovo,
+      /could not ask Docker in it what still runs.*docker compose/s,
+    ],
+    'a step that prepares the running machine fails': [
+      pc => (cmd, args) => cmd === colimaOf(pc).colima && args[0] === 'ssh',
+      /could not ask Docker in it what still runs.*Chromium's sandbox/s,
+    ],
+    'neither Colima nor a docker program says whether the machine runs': [
+      pc => (cmd, args) =>
+        (cmd === colimaOf(pc).colima && args[0] === 'status') || args.includes(colimaOf(pc).docker),
+      /could not ask Docker in it what still runs/,
+    ],
+    'the setup file is gone, and the docker command reaches another Docker': [
+      pc => {
+        rmSync(join(pc.home, 'setup-state.json'))
+        pc.world.system = { containers: new Map(), did: [] }
+        return () => false
+      },
+      /reached another Docker than the one in it/,
+    ],
+  },
+  Windows: {
+    'a lab does not stop': LAB_STAYS,
+    'the compose of Kovo is broken and the computer is offline': [
+      () => composeOfKovo,
+      /my-registry, and Kovo could not stop itself there.*it broke/s,
+    ],
+    'a step that prepares the running machine fails': [
+      () => (cmd, _args, options) => cmd === 'wsl' && options?.input === labWallScript('labs'),
+      /could not ask Docker in it what still runs.*it broke/s,
+    ],
+  },
+}
+
+for (const [system, make] of Object.entries({ macOS: withDesktop, Windows: windowsWithDocker }))
+  for (const [what, [breakIt, why]] of Object.entries(BROKEN[system]))
+    test(`${system}: ${what}: the machine stays on with the container of the user's, and the answer says why`, async t => {
+      const pc = await make(t)
+      pc.world.containers.set('my-registry', { [PROJECT]: 'mine' })
+      breaks(t, pc, breakIt(pc))
+      const { said, envelope } = await reset(pc)
+      assert.equal(envelope.status, 'error', said)
+      assert.equal(pc.world.on, true, said)
+      assert.ok(pc.world.containers.has('my-registry'), said)
+      assert.ok(pc.world.containers.has('kovo-kovo-1'), said)
+      assert.ok(!pc.world.did.includes('the machine stopped'), pc.world.did.join('\n'))
+      assert.match(said, /which stays on, and nothing was reset/)
+      assert.match(said.replaceAll('\\n', '\n'), why)
+      assert.match(said, /restart this computer/)
+    })
+
+test("Windows: wsl does not list the distros that run: a container of the user's still keeps the machine on", async t => {
+  const pc = await windowsWithDocker(t)
+  pc.world.containers.set('my-registry', { [PROJECT]: 'mine' })
+  pc.world.lists = { code: -1, stdout: '', stderr: 'spawn wsl EAGAIN' }
+  const { said } = await reset(pc)
+  assert.equal(pc.world.on, true, said)
+  assert.deepEqual([...pc.world.containers.keys()], ['my-registry'], said)
+  assert.match(said, STAYS_ON)
+})
