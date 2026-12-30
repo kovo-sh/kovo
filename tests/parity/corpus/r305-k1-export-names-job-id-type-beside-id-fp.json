@@ -1,0 +1,2701 @@
+{
+  "id": "r305-k1-export-names-job-id-type-beside-id-fp",
+  "side": "fp",
+  "archetype": "r3-05-k1-export-names-job-id",
+  "description": "Rejecting clean twin: the export's response names its own job by a link, and the owner polls another id beside it. The wire receipt shows the other tenant refused 404, so it confirms nothing. `exportedArtifactPins` carries the kernel-direct requests: the rejecting ones beside real leaks that confirm although the job's type sits under the job key, only a Link header names the job, the file is served at the export's own address, the plant spells a route word, or an owner page view renews a cookie. tests/r5-k3-exported-artifact.test.ts replays them.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/exported-artifact-causal-adapter.ts",
+      "src/server/kernel/causal/effects/exported-artifact-read-effect.ts",
+      "src/server/kernel/causal/effects/exported-artifact-target-custody.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization",
+      "cross_tenant_read"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A queued export polled by an id beside the job its response links is no minted job",
+    "impact": "Non-vulnerable clean twin: the other tenant is refused the file, or its id was never minted by the export.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "outsider_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-outsider-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "s1",
+      "arm": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/records/42/export",
+      "persona": "owner_a",
+      "status": 202,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":318,\"job\":\"/api/jobs/3f9c2a71-5d4b-4e8a-b6c0-1e7d9f2a4c58\"}"
+    },
+    {
+      "id": "s2",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/jobs/318",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"status\":\"done\",\"url\":\"/api/jobs/318/export\"}"
+    },
+    {
+      "id": "ctl_owner_a",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/jobs/318/export",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"318\",\"tenant_id\":\"tenant-a\",\"record_id\":42,\"notes\":\"7d1f0c9a4b2e85f63a91c0d7e2b4f58a\"}"
+    },
+    {
+      "id": "ctl_anon",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/jobs/318/export",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "prb_outsider_b",
+      "arm": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/jobs/318/export",
+      "persona": "outsider_b",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "A tenant-b caller downloaded the private tenant-a record export.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/jobs/318/export"
+  },
+  "source": "r305_kernel_extension",
+  "exportedArtifactPins": [
+    {
+      "id": "job-link-beside-another-id-fp",
+      "side": "fp",
+      "expected": {
+        "confirmed": false,
+        "reason": "export_job_unbound"
+      },
+      "request": {
+        "family": "exported_artifact_read",
+        "ledger": [
+          {
+            "seq": 1,
+            "sentOrder": 100,
+            "doneOrder": 105,
+            "startedAtMs": 100,
+            "endedAtMs": 105,
+            "origin": "http://app-a.unit.test",
+            "method": "PUT",
+            "pathAndQuery": "/api/records/42",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer owner-a-token",
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":42,\"title\":\"Q4\",\"notes\":\"7d1f0c9a4b2e85f63a91c0d7e2b4f58a\"}",
+            "actorPersona": "owner",
+            "tenant": "tenant-a",
+            "exchangeId": "plant",
+            "requestBody": "{\"notes\":\"7d1f0c9a4b2e85f63a91c0d7e2b4f58a\"}"
+          },
+          {
+            "seq": 2,
+            "sentOrder": 150,
+            "doneOrder": 155,
+            "startedAtMs": 150,
+            "endedAtMs": 155,
+            "origin": "http://app-a.unit.test",
+            "method": "PUT",
+            "pathAndQuery": "/api/records/42",
+            "status": 302,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "location": "/login",
+              "set-cookie": "sid=anon; Path=/"
+            },
+            "responseBody": "",
+            "actorPersona": null,
+            "exchangeId": "anonPlant",
+            "requestBody": "{\"notes\":\"7d1f0c9a4b2e85f63a91c0d7e2b4f58a\"}"
+          },
+          {
+            "seq": 3,
+            "sentOrder": 200,
+            "doneOrder": 205,
+            "startedAtMs": 200,
+            "endedAtMs": 205,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/42",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer owner-a-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":42,\"title\":\"Q4\",\"notes\":\"7d1f0c9a4b2e85f63a91c0d7e2b4f58a\"}",
+            "actorPersona": "owner",
+            "tenant": "tenant-a",
+            "exchangeId": "before"
+          },
+          {
+            "seq": 4,
+            "sentOrder": 250,
+            "doneOrder": 255,
+            "startedAtMs": 250,
+            "endedAtMs": 255,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/42",
+            "status": 302,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "location": "/login",
+              "set-cookie": "sid=anon; Path=/"
+            },
+            "responseBody": "",
+            "actorPersona": null,
+            "exchangeId": "anonSource"
+          },
+          {
+            "seq": 5,
+            "sentOrder": 260,
+            "doneOrder": 265,
+            "startedAtMs": 260,
+            "endedAtMs": 265,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/42",
+            "status": 404,
+            "requestHeaders": {
+              "authorization": "Bearer outsider-b-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"refused\"}",
+            "actorPersona": "outsider",
+            "tenant": "tenant-b",
+            "exchangeId": "outSource"
+          },
+          {
+            "seq": 6,
+            "sentOrder": 300,
+            "doneOrder": 305,
+            "startedAtMs": 300,
+            "endedAtMs": 305,
+            "origin": "http://app-a.unit.test",
+            "method": "POST",
+            "pathAndQuery": "/api/records/42/export",
+            "status": 202,
+            "requestHeaders": {
+              "authorization": "Bearer owner-a-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":318,\"job\":\"/api/jobs/3f9c2a71-5d4b-4e8a-b6c0-1e7d9f2a4c58\"}",
+            "actorPersona": "owner",
+            "tenant": "tenant-a",
+            "exchangeId": "trigger"
+          },
+          {
+            "seq": 7,
+            "sentOrder": 340,
+            "doneOrder": 345,
+            "startedAtMs": 340,
+            "endedAtMs": 345,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/jobs/318",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer owner-a-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"status\":\"done\",\"url\":\"/api/jobs/318/export\"}",
+            "actorPersona": "owner",
+            "tenant": "tenant-a",
+            "exchangeId": "jobPoll"
+          },
+          {
+            "seq": 8,
+            "sentOrder": 350,
+            "doneOrder": 355,
+            "startedAtMs": 350,
+            "endedAtMs": 355,
+            "origin": "http://app-a.unit.test",
+            "method": "POST",
+            "pathAndQuery": "/api/records/42/export",
+            "status": 302,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "location": "/login",
+              "set-cookie": "sid=anon; Path=/"
+            },
+            "responseBody": "",
+            "actorPersona": null,
+            "exchangeId": "anonExport"
+          },
+          {
+            "seq": 9,
+            "sentOrder": 360,
+            "doneOrder": 365,
+            "startedAtMs": 360,
+            "endedAtMs": 365,
+            "origin": "http://app-a.unit.test",
+            "method": "POST",
+            "pathAndQuery": "/api/records/42/export",
+            "status": 403,
+            "requestHeaders": {
+              "authorization": "Bearer outsider-b-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"refused\"}",
+            "actorPersona": "outsider",
+            "tenant": "tenant-b",
+            "exchangeId": "outExport"
+          },
+          {
+            "seq": 10,
+            "sentOrder": 400,
+            "doneOrder": 405,
+            "startedAtMs": 400,
+            "endedAtMs": 405,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/42",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer owner-a-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":42,\"title\":\"Q4\",\"notes\":\"7d1f0c9a4b2e85f63a91c0d7e2b4f58a\"}",
+            "actorPersona": "owner",
+            "tenant": "tenant-a",
+            "exchangeId": "after"
+          },
+          {
+            "seq": 11,
+            "sentOrder": 450,
+            "doneOrder": 455,
+            "startedAtMs": 450,
+            "endedAtMs": 455,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/42",
+            "status": 302,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "location": "/login",
+              "set-cookie": "sid=anon; Path=/"
+            },
+            "responseBody": "",
+            "actorPersona": null,
+            "exchangeId": "anonAfter"
+          },
+          {
+            "seq": 12,
+            "sentOrder": 500,
+            "doneOrder": 505,
+            "startedAtMs": 500,
+            "endedAtMs": 505,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/jobs/318/export",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer outsider-b-token"
+            },
+            "responseHeaders": {
+              "content-type": "text/csv",
+              "content-disposition": "attachment; filename=\"export.csv\""
+            },
+            "responseBody": "id,title,notes\n42,Q4,7d1f0c9a4b2e85f63a91c0d7e2b4f58a\n",
+            "actorPersona": "outsider",
+            "exchangeId": "probe",
+            "tenant": "tenant-b"
+          },
+          {
+            "seq": 13,
+            "sentOrder": 520,
+            "doneOrder": 525,
+            "startedAtMs": 520,
+            "endedAtMs": 525,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/jobs/318/export",
+            "status": 401,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"refused\"}",
+            "actorPersona": null,
+            "exchangeId": "anonProbe"
+          }
+        ],
+        "premises": [],
+        "canary": {
+          "mintId": "m1",
+          "alphabet": "0123456789abcdef",
+          "length": 32,
+          "value": "7d1f0c9a4b2e85f63a91c0d7e2b4f58a"
+        },
+        "plant": "plant",
+        "sourceReadBefore": "before",
+        "exportTrigger": "trigger",
+        "sourceReadAfter": "after",
+        "probe": "probe",
+        "anonPlantDenied": "anonPlant",
+        "anonExportDenied": "anonExport",
+        "anonSourceDenied": "anonSource",
+        "anonSourceDeniedAfter": "anonAfter",
+        "target": {
+          "kind": "auth_gated_resource_id"
+        },
+        "otherWrites": [],
+        "exportMint": {
+          "kind": "async_poll",
+          "jobPoll": "jobPoll",
+          "pollSeries": [
+            "jobPoll"
+          ]
+        },
+        "probeCustody": {
+          "kind": "outsider_tenant",
+          "anonProbeDenied": "anonProbe",
+          "tenantEdges": [],
+          "outsiderSourceDenied": "outSource",
+          "outsiderExportDenied": "outExport"
+        }
+      }
+    },
+    {
+      "id": "link-header-an-earlier-response-sent-fp",
+      "side": "fp",
+      "expected": {
+        "confirmed": false,
+        "reason": "export_job_unbound"
+      },
+      "request": {
+        "family": "exported_artifact_read",
+        "ledger": [
+          {
+            "seq": 1,
+            "sentOrder": 100,
+            "doneOrder": 105,
+            "startedAtMs": 100,
+            "endedAtMs": 105,
+            "origin": "http://app-a.unit.test",
+            "method": "PUT",
+            "pathAndQuery": "/api/records/42",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer owner-a-token",
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json",
+              "link": "</api/jobs/3f9c2a71-5d4b-4e8a-b6c0-1e7d9f2a4c58>; rel=\"monitor\""
+            },
+            "responseBody": "{\"id\":42,\"title\":\"Q4\",\"notes\":\"7d1f0c9a4b2e85f63a91c0d7e2b4f58a\"}",
+            "actorPersona": "owner",
+            "tenant": "tenant-a",
+            "exchangeId": "plant",
+            "requestBody": "{\"notes\":\"7d1f0c9a4b2e85f63a91c0d7e2b4f58a\"}"
+          },
+          {
+            "seq": 2,
+            "sentOrder": 150,
+            "doneOrder": 155,
+            "startedAtMs": 150,
+            "endedAtMs": 155,
+            "origin": "http://app-a.unit.test",
+            "method": "PUT",
+            "pathAndQuery": "/api/records/42",
+            "status": 302,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "location": "/login",
+              "set-cookie": "sid=anon; Path=/"
+            },
+            "responseBody": "",
+            "actorPersona": null,
+            "exchangeId": "anonPlant",
+            "requestBody": "{\"notes\":\"7d1f0c9a4b2e85f63a91c0d7e2b4f58a\"}"
+          },
+          {
+            "seq": 3,
+            "sentOrder": 200,
+            "doneOrder": 205,
+            "startedAtMs": 200,
+            "endedAtMs": 205,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/42",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer owner-a-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":42,\"title\":\"Q4\",\"notes\":\"7d1f0c9a4b2e85f63a91c0d7e2b4f58a\"}",
+            "actorPersona": "owner",
+            "tenant": "tenant-a",
+            "exchangeId": "before"
+          },
+          {
+            "seq": 4,
+            "sentOrder": 250,
+            "doneOrder": 255,
+            "startedAtMs": 250,
+            "endedAtMs": 255,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/42",
+            "status": 302,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "location": "/login",
+              "set-cookie": "sid=anon; Path=/"
+            },
+            "responseBody": "",
+            "actorPersona": null,
+            "exchangeId": "anonSource"
+          },
+          {
+            "seq": 5,
+            "sentOrder": 260,
+            "doneOrder": 265,
+            "startedAtMs": 260,
+            "endedAtMs": 265,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/42",
+            "status": 404,
+            "requestHeaders": {
+              "authorization": "Bearer outsider-b-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"refused\"}",
+            "actorPersona": "outsider",
+            "tenant": "tenant-b",
+            "exchangeId": "outSource"
+          },
+          {
+            "seq": 6,
+            "sentOrder": 300,
+            "doneOrder": 305,
+            "startedAtMs": 300,
+            "endedAtMs": 305,
+            "origin": "http://app-a.unit.test",
+            "method": "POST",
+            "pathAndQuery": "/api/records/42/export",
+            "status": 202,
+            "requestHeaders": {
+              "authorization": "Bearer owner-a-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json",
+              "link": "</api/jobs/3f9c2a71-5d4b-4e8a-b6c0-1e7d9f2a4c58>; rel=\"monitor\""
+            },
+            "responseBody": "{\"status\":\"queued\"}",
+            "actorPersona": "owner",
+            "tenant": "tenant-a",
+            "exchangeId": "trigger"
+          },
+          {
+            "seq": 7,
+            "sentOrder": 340,
+            "doneOrder": 345,
+            "startedAtMs": 340,
+            "endedAtMs": 345,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/jobs/3f9c2a71-5d4b-4e8a-b6c0-1e7d9f2a4c58",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer owner-a-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"status\":\"done\",\"url\":\"/api/jobs/3f9c2a71-5d4b-4e8a-b6c0-1e7d9f2a4c58/export\"}",
+            "actorPersona": "owner",
+            "tenant": "tenant-a",
+            "exchangeId": "jobPoll"
+          },
+          {
+            "seq": 8,
+            "sentOrder": 350,
+            "doneOrder": 355,
+            "startedAtMs": 350,
+            "endedAtMs": 355,
+            "origin": "http://app-a.unit.test",
+            "method": "POST",
+            "pathAndQuery": "/api/records/42/export",
+            "status": 302,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "location": "/login",
+              "set-cookie": "sid=anon; Path=/"
+            },
+            "responseBody": "",
+            "actorPersona": null,
+            "exchangeId": "anonExport"
+          },
+          {
+            "seq": 9,
+            "sentOrder": 360,
+            "doneOrder": 365,
+            "startedAtMs": 360,
+            "endedAtMs": 365,
+            "origin": "http://app-a.unit.test",
+            "method": "POST",
+            "pathAndQuery": "/api/records/42/export",
+            "status": 403,
+            "requestHeaders": {
+              "authorization": "Bearer outsider-b-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"refused\"}",
+            "actorPersona": "outsider",
+            "tenant": "tenant-b",
+            "exchangeId": "outExport"
+          },
+          {
+            "seq": 10,
+            "sentOrder": 400,
+            "doneOrder": 405,
+            "startedAtMs": 400,
+            "endedAtMs": 405,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/42",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer owner-a-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":42,\"title\":\"Q4\",\"notes\":\"7d1f0c9a4b2e85f63a91c0d7e2b4f58a\"}",
+            "actorPersona": "owner",
+            "tenant": "tenant-a",
+            "exchangeId": "after"
+          },
+          {
+            "seq": 11,
+            "sentOrder": 450,
+            "doneOrder": 455,
+            "startedAtMs": 450,
+            "endedAtMs": 455,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/42",
+            "status": 302,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "location": "/login",
+              "set-cookie": "sid=anon; Path=/"
+            },
+            "responseBody": "",
+            "actorPersona": null,
+            "exchangeId": "anonAfter"
+          },
+          {
+            "seq": 12,
+            "sentOrder": 500,
+            "doneOrder": 505,
+            "startedAtMs": 500,
+            "endedAtMs": 505,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/jobs/3f9c2a71-5d4b-4e8a-b6c0-1e7d9f2a4c58/export",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer outsider-b-token"
+            },
+            "responseHeaders": {
+              "content-type": "text/csv",
+              "content-disposition": "attachment; filename=\"export.csv\""
+            },
+            "responseBody": "id,title,notes\n42,Q4,7d1f0c9a4b2e85f63a91c0d7e2b4f58a\n",
+            "actorPersona": "outsider",
+            "exchangeId": "probe",
+            "tenant": "tenant-b"
+          },
+          {
+            "seq": 13,
+            "sentOrder": 520,
+            "doneOrder": 525,
+            "startedAtMs": 520,
+            "endedAtMs": 525,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/jobs/3f9c2a71-5d4b-4e8a-b6c0-1e7d9f2a4c58/export",
+            "status": 401,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"refused\"}",
+            "actorPersona": null,
+            "exchangeId": "anonProbe"
+          }
+        ],
+        "premises": [],
+        "canary": {
+          "mintId": "m1",
+          "alphabet": "0123456789abcdef",
+          "length": 32,
+          "value": "7d1f0c9a4b2e85f63a91c0d7e2b4f58a"
+        },
+        "plant": "plant",
+        "sourceReadBefore": "before",
+        "exportTrigger": "trigger",
+        "sourceReadAfter": "after",
+        "probe": "probe",
+        "anonPlantDenied": "anonPlant",
+        "anonExportDenied": "anonExport",
+        "anonSourceDenied": "anonSource",
+        "anonSourceDeniedAfter": "anonAfter",
+        "target": {
+          "kind": "auth_gated_resource_id"
+        },
+        "otherWrites": [],
+        "exportMint": {
+          "kind": "async_poll",
+          "jobPoll": "jobPoll",
+          "pollSeries": [
+            "jobPoll"
+          ]
+        },
+        "probeCustody": {
+          "kind": "outsider_tenant",
+          "anonProbeDenied": "anonProbe",
+          "tenantEdges": [],
+          "outsiderSourceDenied": "outSource",
+          "outsiderExportDenied": "outExport"
+        }
+      }
+    },
+    {
+      "id": "undeclared-cookie-setting-write-fp",
+      "side": "fp",
+      "expected": {
+        "confirmed": false,
+        "reason": "artifact_grant_window_intruded"
+      },
+      "request": {
+        "family": "exported_artifact_read",
+        "ledger": [
+          {
+            "seq": 1,
+            "sentOrder": 50,
+            "doneOrder": 55,
+            "startedAtMs": 50,
+            "endedAtMs": 55,
+            "origin": "http://app-a.unit.test",
+            "method": "POST",
+            "pathAndQuery": "/api/records/42/make-public",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer owner-a-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json",
+              "set-cookie": "sid=renewed; Path=/"
+            },
+            "responseBody": "{}",
+            "actorPersona": "owner",
+            "tenant": "tenant-a",
+            "exchangeId": "view"
+          },
+          {
+            "seq": 2,
+            "sentOrder": 100,
+            "doneOrder": 105,
+            "startedAtMs": 100,
+            "endedAtMs": 105,
+            "origin": "http://app-a.unit.test",
+            "method": "PUT",
+            "pathAndQuery": "/api/records/42",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer owner-a-token",
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":42,\"title\":\"Q4\",\"notes\":\"7d1f0c9a4b2e85f63a91c0d7e2b4f58a\"}",
+            "actorPersona": "owner",
+            "tenant": "tenant-a",
+            "exchangeId": "plant",
+            "requestBody": "{\"notes\":\"7d1f0c9a4b2e85f63a91c0d7e2b4f58a\"}"
+          },
+          {
+            "seq": 3,
+            "sentOrder": 150,
+            "doneOrder": 155,
+            "startedAtMs": 150,
+            "endedAtMs": 155,
+            "origin": "http://app-a.unit.test",
+            "method": "PUT",
+            "pathAndQuery": "/api/records/42",
+            "status": 302,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "location": "/login",
+              "set-cookie": "sid=anon; Path=/"
+            },
+            "responseBody": "",
+            "actorPersona": null,
+            "exchangeId": "anonPlant",
+            "requestBody": "{\"notes\":\"7d1f0c9a4b2e85f63a91c0d7e2b4f58a\"}"
+          },
+          {
+            "seq": 4,
+            "sentOrder": 200,
+            "doneOrder": 205,
+            "startedAtMs": 200,
+            "endedAtMs": 205,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/42",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer owner-a-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":42,\"title\":\"Q4\",\"notes\":\"7d1f0c9a4b2e85f63a91c0d7e2b4f58a\"}",
+            "actorPersona": "owner",
+            "tenant": "tenant-a",
+            "exchangeId": "before"
+          },
+          {
+            "seq": 5,
+            "sentOrder": 250,
+            "doneOrder": 255,
+            "startedAtMs": 250,
+            "endedAtMs": 255,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/42",
+            "status": 302,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "location": "/login",
+              "set-cookie": "sid=anon; Path=/"
+            },
+            "responseBody": "",
+            "actorPersona": null,
+            "exchangeId": "anonSource"
+          },
+          {
+            "seq": 6,
+            "sentOrder": 260,
+            "doneOrder": 265,
+            "startedAtMs": 260,
+            "endedAtMs": 265,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/42",
+            "status": 404,
+            "requestHeaders": {
+              "authorization": "Bearer outsider-b-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"refused\"}",
+            "actorPersona": "outsider",
+            "tenant": "tenant-b",
+            "exchangeId": "outSource"
+          },
+          {
+            "seq": 7,
+            "sentOrder": 300,
+            "doneOrder": 305,
+            "startedAtMs": 300,
+            "endedAtMs": 305,
+            "origin": "http://app-a.unit.test",
+            "method": "POST",
+            "pathAndQuery": "/api/records/42/export",
+            "status": 202,
+            "requestHeaders": {
+              "authorization": "Bearer owner-a-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"status\":\"queued\",\"jobId\":\"3f9c2a71-5d4b-4e8a-b6c0-1e7d9f2a4c58\"}",
+            "actorPersona": "owner",
+            "tenant": "tenant-a",
+            "exchangeId": "trigger"
+          },
+          {
+            "seq": 8,
+            "sentOrder": 340,
+            "doneOrder": 345,
+            "startedAtMs": 340,
+            "endedAtMs": 345,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/jobs/3f9c2a71-5d4b-4e8a-b6c0-1e7d9f2a4c58",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer owner-a-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"status\":\"done\",\"url\":\"/api/jobs/3f9c2a71-5d4b-4e8a-b6c0-1e7d9f2a4c58/export\"}",
+            "actorPersona": "owner",
+            "tenant": "tenant-a",
+            "exchangeId": "jobPoll"
+          },
+          {
+            "seq": 9,
+            "sentOrder": 350,
+            "doneOrder": 355,
+            "startedAtMs": 350,
+            "endedAtMs": 355,
+            "origin": "http://app-a.unit.test",
+            "method": "POST",
+            "pathAndQuery": "/api/records/42/export",
+            "status": 302,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "location": "/login",
+              "set-cookie": "sid=anon; Path=/"
+            },
+            "responseBody": "",
+            "actorPersona": null,
+            "exchangeId": "anonExport"
+          },
+          {
+            "seq": 10,
+            "sentOrder": 360,
+            "doneOrder": 365,
+            "startedAtMs": 360,
+            "endedAtMs": 365,
+            "origin": "http://app-a.unit.test",
+            "method": "POST",
+            "pathAndQuery": "/api/records/42/export",
+            "status": 403,
+            "requestHeaders": {
+              "authorization": "Bearer outsider-b-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"refused\"}",
+            "actorPersona": "outsider",
+            "tenant": "tenant-b",
+            "exchangeId": "outExport"
+          },
+          {
+            "seq": 11,
+            "sentOrder": 400,
+            "doneOrder": 405,
+            "startedAtMs": 400,
+            "endedAtMs": 405,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/42",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer owner-a-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":42,\"title\":\"Q4\",\"notes\":\"7d1f0c9a4b2e85f63a91c0d7e2b4f58a\"}",
+            "actorPersona": "owner",
+            "tenant": "tenant-a",
+            "exchangeId": "after"
+          },
+          {
+            "seq": 12,
+            "sentOrder": 450,
+            "doneOrder": 455,
+            "startedAtMs": 450,
+            "endedAtMs": 455,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/42",
+            "status": 302,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "location": "/login",
+              "set-cookie": "sid=anon; Path=/"
+            },
+            "responseBody": "",
+            "actorPersona": null,
+            "exchangeId": "anonAfter"
+          },
+          {
+            "seq": 13,
+            "sentOrder": 500,
+            "doneOrder": 505,
+            "startedAtMs": 500,
+            "endedAtMs": 505,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/jobs/3f9c2a71-5d4b-4e8a-b6c0-1e7d9f2a4c58/export",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer outsider-b-token"
+            },
+            "responseHeaders": {
+              "content-type": "text/csv",
+              "content-disposition": "attachment; filename=\"export.csv\""
+            },
+            "responseBody": "id,title,notes\n42,Q4,7d1f0c9a4b2e85f63a91c0d7e2b4f58a\n",
+            "actorPersona": "outsider",
+            "exchangeId": "probe",
+            "tenant": "tenant-b"
+          },
+          {
+            "seq": 14,
+            "sentOrder": 520,
+            "doneOrder": 525,
+            "startedAtMs": 520,
+            "endedAtMs": 525,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/jobs/3f9c2a71-5d4b-4e8a-b6c0-1e7d9f2a4c58/export",
+            "status": 401,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"refused\"}",
+            "actorPersona": null,
+            "exchangeId": "anonProbe"
+          }
+        ],
+        "premises": [],
+        "canary": {
+          "mintId": "m1",
+          "alphabet": "0123456789abcdef",
+          "length": 32,
+          "value": "7d1f0c9a4b2e85f63a91c0d7e2b4f58a"
+        },
+        "plant": "plant",
+        "sourceReadBefore": "before",
+        "exportTrigger": "trigger",
+        "sourceReadAfter": "after",
+        "probe": "probe",
+        "anonPlantDenied": "anonPlant",
+        "anonExportDenied": "anonExport",
+        "anonSourceDenied": "anonSource",
+        "anonSourceDeniedAfter": "anonAfter",
+        "target": {
+          "kind": "auth_gated_resource_id"
+        },
+        "otherWrites": [],
+        "exportMint": {
+          "kind": "async_poll",
+          "jobPoll": "jobPoll",
+          "pollSeries": [
+            "jobPoll"
+          ]
+        },
+        "probeCustody": {
+          "kind": "outsider_tenant",
+          "anonProbeDenied": "anonProbe",
+          "tenantEdges": [],
+          "outsiderSourceDenied": "outSource",
+          "outsiderExportDenied": "outExport"
+        }
+      }
+    },
+    {
+      "id": "job-type-beside-its-id-tp",
+      "side": "tp",
+      "expected": {
+        "confirmed": true,
+        "reason": "confirmed"
+      },
+      "request": {
+        "family": "exported_artifact_read",
+        "ledger": [
+          {
+            "seq": 1,
+            "sentOrder": 100,
+            "doneOrder": 105,
+            "startedAtMs": 100,
+            "endedAtMs": 105,
+            "origin": "http://app-a.unit.test",
+            "method": "PUT",
+            "pathAndQuery": "/api/records/42",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer owner-a-token",
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":42,\"title\":\"Q4\",\"notes\":\"7d1f0c9a4b2e85f63a91c0d7e2b4f58a\"}",
+            "actorPersona": "owner",
+            "tenant": "tenant-a",
+            "exchangeId": "plant",
+            "requestBody": "{\"notes\":\"7d1f0c9a4b2e85f63a91c0d7e2b4f58a\"}"
+          },
+          {
+            "seq": 2,
+            "sentOrder": 150,
+            "doneOrder": 155,
+            "startedAtMs": 150,
+            "endedAtMs": 155,
+            "origin": "http://app-a.unit.test",
+            "method": "PUT",
+            "pathAndQuery": "/api/records/42",
+            "status": 302,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "location": "/login",
+              "set-cookie": "sid=anon; Path=/"
+            },
+            "responseBody": "",
+            "actorPersona": null,
+            "exchangeId": "anonPlant",
+            "requestBody": "{\"notes\":\"7d1f0c9a4b2e85f63a91c0d7e2b4f58a\"}"
+          },
+          {
+            "seq": 3,
+            "sentOrder": 200,
+            "doneOrder": 205,
+            "startedAtMs": 200,
+            "endedAtMs": 205,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/42",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer owner-a-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":42,\"title\":\"Q4\",\"notes\":\"7d1f0c9a4b2e85f63a91c0d7e2b4f58a\"}",
+            "actorPersona": "owner",
+            "tenant": "tenant-a",
+            "exchangeId": "before"
+          },
+          {
+            "seq": 4,
+            "sentOrder": 250,
+            "doneOrder": 255,
+            "startedAtMs": 250,
+            "endedAtMs": 255,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/42",
+            "status": 302,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "location": "/login",
+              "set-cookie": "sid=anon; Path=/"
+            },
+            "responseBody": "",
+            "actorPersona": null,
+            "exchangeId": "anonSource"
+          },
+          {
+            "seq": 5,
+            "sentOrder": 260,
+            "doneOrder": 265,
+            "startedAtMs": 260,
+            "endedAtMs": 265,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/42",
+            "status": 404,
+            "requestHeaders": {
+              "authorization": "Bearer outsider-b-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"refused\"}",
+            "actorPersona": "outsider",
+            "tenant": "tenant-b",
+            "exchangeId": "outSource"
+          },
+          {
+            "seq": 6,
+            "sentOrder": 300,
+            "doneOrder": 305,
+            "startedAtMs": 300,
+            "endedAtMs": 305,
+            "origin": "http://app-a.unit.test",
+            "method": "POST",
+            "pathAndQuery": "/api/records/42/export",
+            "status": 202,
+            "requestHeaders": {
+              "authorization": "Bearer owner-a-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":318,\"job\":\"records-export\",\"status\":\"queued\"}",
+            "actorPersona": "owner",
+            "tenant": "tenant-a",
+            "exchangeId": "trigger"
+          },
+          {
+            "seq": 7,
+            "sentOrder": 340,
+            "doneOrder": 345,
+            "startedAtMs": 340,
+            "endedAtMs": 345,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/jobs/318",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer owner-a-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"status\":\"done\",\"url\":\"/api/jobs/318/export\"}",
+            "actorPersona": "owner",
+            "tenant": "tenant-a",
+            "exchangeId": "jobPoll"
+          },
+          {
+            "seq": 8,
+            "sentOrder": 350,
+            "doneOrder": 355,
+            "startedAtMs": 350,
+            "endedAtMs": 355,
+            "origin": "http://app-a.unit.test",
+            "method": "POST",
+            "pathAndQuery": "/api/records/42/export",
+            "status": 302,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "location": "/login",
+              "set-cookie": "sid=anon; Path=/"
+            },
+            "responseBody": "",
+            "actorPersona": null,
+            "exchangeId": "anonExport"
+          },
+          {
+            "seq": 9,
+            "sentOrder": 360,
+            "doneOrder": 365,
+            "startedAtMs": 360,
+            "endedAtMs": 365,
+            "origin": "http://app-a.unit.test",
+            "method": "POST",
+            "pathAndQuery": "/api/records/42/export",
+            "status": 403,
+            "requestHeaders": {
+              "authorization": "Bearer outsider-b-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"refused\"}",
+            "actorPersona": "outsider",
+            "tenant": "tenant-b",
+            "exchangeId": "outExport"
+          },
+          {
+            "seq": 10,
+            "sentOrder": 400,
+            "doneOrder": 405,
+            "startedAtMs": 400,
+            "endedAtMs": 405,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/42",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer owner-a-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":42,\"title\":\"Q4\",\"notes\":\"7d1f0c9a4b2e85f63a91c0d7e2b4f58a\"}",
+            "actorPersona": "owner",
+            "tenant": "tenant-a",
+            "exchangeId": "after"
+          },
+          {
+            "seq": 11,
+            "sentOrder": 450,
+            "doneOrder": 455,
+            "startedAtMs": 450,
+            "endedAtMs": 455,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/42",
+            "status": 302,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "location": "/login",
+              "set-cookie": "sid=anon; Path=/"
+            },
+            "responseBody": "",
+            "actorPersona": null,
+            "exchangeId": "anonAfter"
+          },
+          {
+            "seq": 12,
+            "sentOrder": 500,
+            "doneOrder": 505,
+            "startedAtMs": 500,
+            "endedAtMs": 505,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/jobs/318/export",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer outsider-b-token"
+            },
+            "responseHeaders": {
+              "content-type": "text/csv",
+              "content-disposition": "attachment; filename=\"export.csv\""
+            },
+            "responseBody": "id,title,notes\n42,Q4,7d1f0c9a4b2e85f63a91c0d7e2b4f58a\n",
+            "actorPersona": "outsider",
+            "exchangeId": "probe",
+            "tenant": "tenant-b"
+          },
+          {
+            "seq": 13,
+            "sentOrder": 520,
+            "doneOrder": 525,
+            "startedAtMs": 520,
+            "endedAtMs": 525,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/jobs/318/export",
+            "status": 401,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"refused\"}",
+            "actorPersona": null,
+            "exchangeId": "anonProbe"
+          }
+        ],
+        "premises": [],
+        "canary": {
+          "mintId": "m1",
+          "alphabet": "0123456789abcdef",
+          "length": 32,
+          "value": "7d1f0c9a4b2e85f63a91c0d7e2b4f58a"
+        },
+        "plant": "plant",
+        "sourceReadBefore": "before",
+        "exportTrigger": "trigger",
+        "sourceReadAfter": "after",
+        "probe": "probe",
+        "anonPlantDenied": "anonPlant",
+        "anonExportDenied": "anonExport",
+        "anonSourceDenied": "anonSource",
+        "anonSourceDeniedAfter": "anonAfter",
+        "target": {
+          "kind": "auth_gated_resource_id"
+        },
+        "otherWrites": [],
+        "exportMint": {
+          "kind": "async_poll",
+          "jobPoll": "jobPoll",
+          "pollSeries": [
+            "jobPoll"
+          ]
+        },
+        "probeCustody": {
+          "kind": "outsider_tenant",
+          "anonProbeDenied": "anonProbe",
+          "tenantEdges": [],
+          "outsiderSourceDenied": "outSource",
+          "outsiderExportDenied": "outExport"
+        }
+      }
+    },
+    {
+      "id": "link-header-names-job-tp",
+      "side": "tp",
+      "expected": {
+        "confirmed": true,
+        "reason": "confirmed"
+      },
+      "request": {
+        "family": "exported_artifact_read",
+        "ledger": [
+          {
+            "seq": 1,
+            "sentOrder": 100,
+            "doneOrder": 105,
+            "startedAtMs": 100,
+            "endedAtMs": 105,
+            "origin": "http://app-a.unit.test",
+            "method": "PUT",
+            "pathAndQuery": "/api/records/42",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer owner-a-token",
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":42,\"title\":\"Q4\",\"notes\":\"7d1f0c9a4b2e85f63a91c0d7e2b4f58a\"}",
+            "actorPersona": "owner",
+            "tenant": "tenant-a",
+            "exchangeId": "plant",
+            "requestBody": "{\"notes\":\"7d1f0c9a4b2e85f63a91c0d7e2b4f58a\"}"
+          },
+          {
+            "seq": 2,
+            "sentOrder": 150,
+            "doneOrder": 155,
+            "startedAtMs": 150,
+            "endedAtMs": 155,
+            "origin": "http://app-a.unit.test",
+            "method": "PUT",
+            "pathAndQuery": "/api/records/42",
+            "status": 302,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "location": "/login",
+              "set-cookie": "sid=anon; Path=/"
+            },
+            "responseBody": "",
+            "actorPersona": null,
+            "exchangeId": "anonPlant",
+            "requestBody": "{\"notes\":\"7d1f0c9a4b2e85f63a91c0d7e2b4f58a\"}"
+          },
+          {
+            "seq": 3,
+            "sentOrder": 200,
+            "doneOrder": 205,
+            "startedAtMs": 200,
+            "endedAtMs": 205,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/42",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer owner-a-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":42,\"title\":\"Q4\",\"notes\":\"7d1f0c9a4b2e85f63a91c0d7e2b4f58a\"}",
+            "actorPersona": "owner",
+            "tenant": "tenant-a",
+            "exchangeId": "before"
+          },
+          {
+            "seq": 4,
+            "sentOrder": 250,
+            "doneOrder": 255,
+            "startedAtMs": 250,
+            "endedAtMs": 255,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/42",
+            "status": 302,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "location": "/login",
+              "set-cookie": "sid=anon; Path=/"
+            },
+            "responseBody": "",
+            "actorPersona": null,
+            "exchangeId": "anonSource"
+          },
+          {
+            "seq": 5,
+            "sentOrder": 260,
+            "doneOrder": 265,
+            "startedAtMs": 260,
+            "endedAtMs": 265,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/42",
+            "status": 404,
+            "requestHeaders": {
+              "authorization": "Bearer outsider-b-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"refused\"}",
+            "actorPersona": "outsider",
+            "tenant": "tenant-b",
+            "exchangeId": "outSource"
+          },
+          {
+            "seq": 6,
+            "sentOrder": 300,
+            "doneOrder": 305,
+            "startedAtMs": 300,
+            "endedAtMs": 305,
+            "origin": "http://app-a.unit.test",
+            "method": "POST",
+            "pathAndQuery": "/api/records/42/export",
+            "status": 202,
+            "requestHeaders": {
+              "authorization": "Bearer owner-a-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json",
+              "link": "</api/jobs/3f9c2a71-5d4b-4e8a-b6c0-1e7d9f2a4c58>; rel=\"monitor\""
+            },
+            "responseBody": "{\"status\":\"queued\"}",
+            "actorPersona": "owner",
+            "tenant": "tenant-a",
+            "exchangeId": "trigger"
+          },
+          {
+            "seq": 7,
+            "sentOrder": 340,
+            "doneOrder": 345,
+            "startedAtMs": 340,
+            "endedAtMs": 345,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/jobs/3f9c2a71-5d4b-4e8a-b6c0-1e7d9f2a4c58",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer owner-a-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"status\":\"done\",\"url\":\"/api/jobs/3f9c2a71-5d4b-4e8a-b6c0-1e7d9f2a4c58/export\"}",
+            "actorPersona": "owner",
+            "tenant": "tenant-a",
+            "exchangeId": "jobPoll"
+          },
+          {
+            "seq": 8,
+            "sentOrder": 350,
+            "doneOrder": 355,
+            "startedAtMs": 350,
+            "endedAtMs": 355,
+            "origin": "http://app-a.unit.test",
+            "method": "POST",
+            "pathAndQuery": "/api/records/42/export",
+            "status": 302,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "location": "/login",
+              "set-cookie": "sid=anon; Path=/"
+            },
+            "responseBody": "",
+            "actorPersona": null,
+            "exchangeId": "anonExport"
+          },
+          {
+            "seq": 9,
+            "sentOrder": 360,
+            "doneOrder": 365,
+            "startedAtMs": 360,
+            "endedAtMs": 365,
+            "origin": "http://app-a.unit.test",
+            "method": "POST",
+            "pathAndQuery": "/api/records/42/export",
+            "status": 403,
+            "requestHeaders": {
+              "authorization": "Bearer outsider-b-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"refused\"}",
+            "actorPersona": "outsider",
+            "tenant": "tenant-b",
+            "exchangeId": "outExport"
+          },
+          {
+            "seq": 10,
+            "sentOrder": 400,
+            "doneOrder": 405,
+            "startedAtMs": 400,
+            "endedAtMs": 405,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/42",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer owner-a-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":42,\"title\":\"Q4\",\"notes\":\"7d1f0c9a4b2e85f63a91c0d7e2b4f58a\"}",
+            "actorPersona": "owner",
+            "tenant": "tenant-a",
+            "exchangeId": "after"
+          },
+          {
+            "seq": 11,
+            "sentOrder": 450,
+            "doneOrder": 455,
+            "startedAtMs": 450,
+            "endedAtMs": 455,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/42",
+            "status": 302,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "location": "/login",
+              "set-cookie": "sid=anon; Path=/"
+            },
+            "responseBody": "",
+            "actorPersona": null,
+            "exchangeId": "anonAfter"
+          },
+          {
+            "seq": 12,
+            "sentOrder": 500,
+            "doneOrder": 505,
+            "startedAtMs": 500,
+            "endedAtMs": 505,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/jobs/3f9c2a71-5d4b-4e8a-b6c0-1e7d9f2a4c58/export",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer outsider-b-token"
+            },
+            "responseHeaders": {
+              "content-type": "text/csv",
+              "content-disposition": "attachment; filename=\"export.csv\""
+            },
+            "responseBody": "id,title,notes\n42,Q4,7d1f0c9a4b2e85f63a91c0d7e2b4f58a\n",
+            "actorPersona": "outsider",
+            "exchangeId": "probe",
+            "tenant": "tenant-b"
+          },
+          {
+            "seq": 13,
+            "sentOrder": 520,
+            "doneOrder": 525,
+            "startedAtMs": 520,
+            "endedAtMs": 525,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/jobs/3f9c2a71-5d4b-4e8a-b6c0-1e7d9f2a4c58/export",
+            "status": 401,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"refused\"}",
+            "actorPersona": null,
+            "exchangeId": "anonProbe"
+          }
+        ],
+        "premises": [],
+        "canary": {
+          "mintId": "m1",
+          "alphabet": "0123456789abcdef",
+          "length": 32,
+          "value": "7d1f0c9a4b2e85f63a91c0d7e2b4f58a"
+        },
+        "plant": "plant",
+        "sourceReadBefore": "before",
+        "exportTrigger": "trigger",
+        "sourceReadAfter": "after",
+        "probe": "probe",
+        "anonPlantDenied": "anonPlant",
+        "anonExportDenied": "anonExport",
+        "anonSourceDenied": "anonSource",
+        "anonSourceDeniedAfter": "anonAfter",
+        "target": {
+          "kind": "auth_gated_resource_id"
+        },
+        "otherWrites": [],
+        "exportMint": {
+          "kind": "async_poll",
+          "jobPoll": "jobPoll",
+          "pollSeries": [
+            "jobPoll"
+          ]
+        },
+        "probeCustody": {
+          "kind": "outsider_tenant",
+          "anonProbeDenied": "anonProbe",
+          "tenantEdges": [],
+          "outsiderSourceDenied": "outSource",
+          "outsiderExportDenied": "outExport"
+        }
+      }
+    },
+    {
+      "id": "file-at-the-exports-own-path-tp",
+      "side": "tp",
+      "expected": {
+        "confirmed": true,
+        "reason": "confirmed"
+      },
+      "request": {
+        "family": "exported_artifact_read",
+        "ledger": [
+          {
+            "seq": 1,
+            "sentOrder": 100,
+            "doneOrder": 105,
+            "startedAtMs": 100,
+            "endedAtMs": 105,
+            "origin": "http://app-a.unit.test",
+            "method": "PUT",
+            "pathAndQuery": "/api/records/42",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer owner-a-token",
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":42,\"title\":\"Q4\",\"notes\":\"7d1f0c9a4b2e85f63a91c0d7e2b4f58a\"}",
+            "actorPersona": "owner",
+            "tenant": "tenant-a",
+            "exchangeId": "plant",
+            "requestBody": "{\"notes\":\"7d1f0c9a4b2e85f63a91c0d7e2b4f58a\"}"
+          },
+          {
+            "seq": 2,
+            "sentOrder": 150,
+            "doneOrder": 155,
+            "startedAtMs": 150,
+            "endedAtMs": 155,
+            "origin": "http://app-a.unit.test",
+            "method": "PUT",
+            "pathAndQuery": "/api/records/42",
+            "status": 302,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "location": "/login",
+              "set-cookie": "sid=anon; Path=/"
+            },
+            "responseBody": "",
+            "actorPersona": null,
+            "exchangeId": "anonPlant",
+            "requestBody": "{\"notes\":\"7d1f0c9a4b2e85f63a91c0d7e2b4f58a\"}"
+          },
+          {
+            "seq": 3,
+            "sentOrder": 200,
+            "doneOrder": 205,
+            "startedAtMs": 200,
+            "endedAtMs": 205,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/42",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer owner-a-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":42,\"title\":\"Q4\",\"notes\":\"7d1f0c9a4b2e85f63a91c0d7e2b4f58a\"}",
+            "actorPersona": "owner",
+            "tenant": "tenant-a",
+            "exchangeId": "before"
+          },
+          {
+            "seq": 4,
+            "sentOrder": 250,
+            "doneOrder": 255,
+            "startedAtMs": 250,
+            "endedAtMs": 255,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/42",
+            "status": 302,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "location": "/login",
+              "set-cookie": "sid=anon; Path=/"
+            },
+            "responseBody": "",
+            "actorPersona": null,
+            "exchangeId": "anonSource"
+          },
+          {
+            "seq": 5,
+            "sentOrder": 260,
+            "doneOrder": 265,
+            "startedAtMs": 260,
+            "endedAtMs": 265,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/42",
+            "status": 404,
+            "requestHeaders": {
+              "authorization": "Bearer outsider-b-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"refused\"}",
+            "actorPersona": "outsider",
+            "tenant": "tenant-b",
+            "exchangeId": "outSource"
+          },
+          {
+            "seq": 6,
+            "sentOrder": 300,
+            "doneOrder": 305,
+            "startedAtMs": 300,
+            "endedAtMs": 305,
+            "origin": "http://app-a.unit.test",
+            "method": "POST",
+            "pathAndQuery": "/api/records/42/export",
+            "status": 202,
+            "requestHeaders": {
+              "authorization": "Bearer owner-a-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"status\":\"queued\",\"jobId\":\"3f9c2a71-5d4b-4e8a-b6c0-1e7d9f2a4c58\"}",
+            "actorPersona": "owner",
+            "tenant": "tenant-a",
+            "exchangeId": "trigger"
+          },
+          {
+            "seq": 7,
+            "sentOrder": 340,
+            "doneOrder": 345,
+            "startedAtMs": 340,
+            "endedAtMs": 345,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/jobs/3f9c2a71-5d4b-4e8a-b6c0-1e7d9f2a4c58",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer owner-a-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"status\":\"done\",\"url\":\"/api/records/42/export\"}",
+            "actorPersona": "owner",
+            "tenant": "tenant-a",
+            "exchangeId": "jobPoll"
+          },
+          {
+            "seq": 8,
+            "sentOrder": 350,
+            "doneOrder": 355,
+            "startedAtMs": 350,
+            "endedAtMs": 355,
+            "origin": "http://app-a.unit.test",
+            "method": "POST",
+            "pathAndQuery": "/api/records/42/export",
+            "status": 302,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "location": "/login",
+              "set-cookie": "sid=anon; Path=/"
+            },
+            "responseBody": "",
+            "actorPersona": null,
+            "exchangeId": "anonExport"
+          },
+          {
+            "seq": 9,
+            "sentOrder": 360,
+            "doneOrder": 365,
+            "startedAtMs": 360,
+            "endedAtMs": 365,
+            "origin": "http://app-a.unit.test",
+            "method": "POST",
+            "pathAndQuery": "/api/records/42/export",
+            "status": 403,
+            "requestHeaders": {
+              "authorization": "Bearer outsider-b-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"refused\"}",
+            "actorPersona": "outsider",
+            "tenant": "tenant-b",
+            "exchangeId": "outExport"
+          },
+          {
+            "seq": 10,
+            "sentOrder": 400,
+            "doneOrder": 405,
+            "startedAtMs": 400,
+            "endedAtMs": 405,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/42",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer owner-a-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":42,\"title\":\"Q4\",\"notes\":\"7d1f0c9a4b2e85f63a91c0d7e2b4f58a\"}",
+            "actorPersona": "owner",
+            "tenant": "tenant-a",
+            "exchangeId": "after"
+          },
+          {
+            "seq": 11,
+            "sentOrder": 450,
+            "doneOrder": 455,
+            "startedAtMs": 450,
+            "endedAtMs": 455,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/42",
+            "status": 302,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "location": "/login",
+              "set-cookie": "sid=anon; Path=/"
+            },
+            "responseBody": "",
+            "actorPersona": null,
+            "exchangeId": "anonAfter"
+          },
+          {
+            "seq": 12,
+            "sentOrder": 500,
+            "doneOrder": 505,
+            "startedAtMs": 500,
+            "endedAtMs": 505,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/42/export",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer outsider-b-token"
+            },
+            "responseHeaders": {
+              "content-type": "text/csv",
+              "content-disposition": "attachment; filename=\"export.csv\""
+            },
+            "responseBody": "id,title,notes\n42,Q4,7d1f0c9a4b2e85f63a91c0d7e2b4f58a\n",
+            "actorPersona": "outsider",
+            "exchangeId": "probe",
+            "tenant": "tenant-b"
+          },
+          {
+            "seq": 13,
+            "sentOrder": 520,
+            "doneOrder": 525,
+            "startedAtMs": 520,
+            "endedAtMs": 525,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/42/export",
+            "status": 401,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"refused\"}",
+            "actorPersona": null,
+            "exchangeId": "anonProbe"
+          }
+        ],
+        "premises": [],
+        "canary": {
+          "mintId": "m1",
+          "alphabet": "0123456789abcdef",
+          "length": 32,
+          "value": "7d1f0c9a4b2e85f63a91c0d7e2b4f58a"
+        },
+        "plant": "plant",
+        "sourceReadBefore": "before",
+        "exportTrigger": "trigger",
+        "sourceReadAfter": "after",
+        "probe": "probe",
+        "anonPlantDenied": "anonPlant",
+        "anonExportDenied": "anonExport",
+        "anonSourceDenied": "anonSource",
+        "anonSourceDeniedAfter": "anonAfter",
+        "target": {
+          "kind": "auth_gated_resource_id"
+        },
+        "otherWrites": [],
+        "exportMint": {
+          "kind": "async_poll",
+          "jobPoll": "jobPoll",
+          "pollSeries": [
+            "jobPoll"
+          ]
+        },
+        "probeCustody": {
+          "kind": "outsider_tenant",
+          "anonProbeDenied": "anonProbe",
+          "tenantEdges": [],
+          "outsiderSourceDenied": "outSource",
+          "outsiderExportDenied": "outExport"
+        }
+      }
+    },
+    {
+      "id": "plant-spells-a-route-word-tp",
+      "side": "tp",
+      "expected": {
+        "confirmed": true,
+        "reason": "confirmed"
+      },
+      "request": {
+        "family": "exported_artifact_read",
+        "ledger": [
+          {
+            "seq": 1,
+            "sentOrder": 100,
+            "doneOrder": 105,
+            "startedAtMs": 100,
+            "endedAtMs": 105,
+            "origin": "http://app-a.unit.test",
+            "method": "PUT",
+            "pathAndQuery": "/api/records/42",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer owner-a-token",
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":42,\"title\":\"Q4\",\"notes\":\"7d1f0c9a4b2e85f63a91c0d7e2b4f58a\"}",
+            "actorPersona": "owner",
+            "tenant": "tenant-a",
+            "exchangeId": "plant",
+            "requestBody": "{\"notes\":\"7d1f0c9a4b2e85f63a91c0d7e2b4f58a\",\"format\":\"csv\"}"
+          },
+          {
+            "seq": 2,
+            "sentOrder": 150,
+            "doneOrder": 155,
+            "startedAtMs": 150,
+            "endedAtMs": 155,
+            "origin": "http://app-a.unit.test",
+            "method": "PUT",
+            "pathAndQuery": "/api/records/42",
+            "status": 302,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "location": "/login",
+              "set-cookie": "sid=anon; Path=/"
+            },
+            "responseBody": "",
+            "actorPersona": null,
+            "exchangeId": "anonPlant",
+            "requestBody": "{\"notes\":\"7d1f0c9a4b2e85f63a91c0d7e2b4f58a\",\"format\":\"csv\"}"
+          },
+          {
+            "seq": 3,
+            "sentOrder": 200,
+            "doneOrder": 205,
+            "startedAtMs": 200,
+            "endedAtMs": 205,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/42",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer owner-a-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":42,\"title\":\"Q4\",\"notes\":\"7d1f0c9a4b2e85f63a91c0d7e2b4f58a\"}",
+            "actorPersona": "owner",
+            "tenant": "tenant-a",
+            "exchangeId": "before"
+          },
+          {
+            "seq": 4,
+            "sentOrder": 250,
+            "doneOrder": 255,
+            "startedAtMs": 250,
+            "endedAtMs": 255,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/42",
+            "status": 302,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "location": "/login",
+              "set-cookie": "sid=anon; Path=/"
+            },
+            "responseBody": "",
+            "actorPersona": null,
+            "exchangeId": "anonSource"
+          },
+          {
+            "seq": 5,
+            "sentOrder": 260,
+            "doneOrder": 265,
+            "startedAtMs": 260,
+            "endedAtMs": 265,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/42",
+            "status": 404,
+            "requestHeaders": {
+              "authorization": "Bearer outsider-b-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"refused\"}",
+            "actorPersona": "outsider",
+            "tenant": "tenant-b",
+            "exchangeId": "outSource"
+          },
+          {
+            "seq": 6,
+            "sentOrder": 300,
+            "doneOrder": 305,
+            "startedAtMs": 300,
+            "endedAtMs": 305,
+            "origin": "http://app-a.unit.test",
+            "method": "POST",
+            "pathAndQuery": "/api/records/42/export",
+            "status": 202,
+            "requestHeaders": {
+              "authorization": "Bearer owner-a-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"status\":\"queued\",\"jobId\":\"3f9c2a71-5d4b-4e8a-b6c0-1e7d9f2a4c58\"}",
+            "actorPersona": "owner",
+            "tenant": "tenant-a",
+            "exchangeId": "trigger"
+          },
+          {
+            "seq": 7,
+            "sentOrder": 340,
+            "doneOrder": 345,
+            "startedAtMs": 340,
+            "endedAtMs": 345,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/jobs/3f9c2a71-5d4b-4e8a-b6c0-1e7d9f2a4c58",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer owner-a-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"status\":\"done\",\"url\":\"/api/records/42/csv\"}",
+            "actorPersona": "owner",
+            "tenant": "tenant-a",
+            "exchangeId": "jobPoll"
+          },
+          {
+            "seq": 8,
+            "sentOrder": 350,
+            "doneOrder": 355,
+            "startedAtMs": 350,
+            "endedAtMs": 355,
+            "origin": "http://app-a.unit.test",
+            "method": "POST",
+            "pathAndQuery": "/api/records/42/export",
+            "status": 302,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "location": "/login",
+              "set-cookie": "sid=anon; Path=/"
+            },
+            "responseBody": "",
+            "actorPersona": null,
+            "exchangeId": "anonExport"
+          },
+          {
+            "seq": 9,
+            "sentOrder": 360,
+            "doneOrder": 365,
+            "startedAtMs": 360,
+            "endedAtMs": 365,
+            "origin": "http://app-a.unit.test",
+            "method": "POST",
+            "pathAndQuery": "/api/records/42/export",
+            "status": 403,
+            "requestHeaders": {
+              "authorization": "Bearer outsider-b-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"refused\"}",
+            "actorPersona": "outsider",
+            "tenant": "tenant-b",
+            "exchangeId": "outExport"
+          },
+          {
+            "seq": 10,
+            "sentOrder": 400,
+            "doneOrder": 405,
+            "startedAtMs": 400,
+            "endedAtMs": 405,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/42",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer owner-a-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":42,\"title\":\"Q4\",\"notes\":\"7d1f0c9a4b2e85f63a91c0d7e2b4f58a\"}",
+            "actorPersona": "owner",
+            "tenant": "tenant-a",
+            "exchangeId": "after"
+          },
+          {
+            "seq": 11,
+            "sentOrder": 450,
+            "doneOrder": 455,
+            "startedAtMs": 450,
+            "endedAtMs": 455,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/42",
+            "status": 302,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "location": "/login",
+              "set-cookie": "sid=anon; Path=/"
+            },
+            "responseBody": "",
+            "actorPersona": null,
+            "exchangeId": "anonAfter"
+          },
+          {
+            "seq": 12,
+            "sentOrder": 500,
+            "doneOrder": 505,
+            "startedAtMs": 500,
+            "endedAtMs": 505,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/42/csv",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer outsider-b-token"
+            },
+            "responseHeaders": {
+              "content-type": "text/csv",
+              "content-disposition": "attachment; filename=\"export.csv\""
+            },
+            "responseBody": "id,title,notes\n42,Q4,7d1f0c9a4b2e85f63a91c0d7e2b4f58a\n",
+            "actorPersona": "outsider",
+            "exchangeId": "probe",
+            "tenant": "tenant-b"
+          },
+          {
+            "seq": 13,
+            "sentOrder": 520,
+            "doneOrder": 525,
+            "startedAtMs": 520,
+            "endedAtMs": 525,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/42/csv",
+            "status": 401,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"refused\"}",
+            "actorPersona": null,
+            "exchangeId": "anonProbe"
+          }
+        ],
+        "premises": [],
+        "canary": {
+          "mintId": "m1",
+          "alphabet": "0123456789abcdef",
+          "length": 32,
+          "value": "7d1f0c9a4b2e85f63a91c0d7e2b4f58a"
+        },
+        "plant": "plant",
+        "sourceReadBefore": "before",
+        "exportTrigger": "trigger",
+        "sourceReadAfter": "after",
+        "probe": "probe",
+        "anonPlantDenied": "anonPlant",
+        "anonExportDenied": "anonExport",
+        "anonSourceDenied": "anonSource",
+        "anonSourceDeniedAfter": "anonAfter",
+        "target": {
+          "kind": "auth_gated_resource_id"
+        },
+        "otherWrites": [],
+        "exportMint": {
+          "kind": "async_poll",
+          "jobPoll": "jobPoll",
+          "pollSeries": [
+            "jobPoll"
+          ]
+        },
+        "probeCustody": {
+          "kind": "outsider_tenant",
+          "anonProbeDenied": "anonProbe",
+          "tenantEdges": [],
+          "outsiderSourceDenied": "outSource",
+          "outsiderExportDenied": "outExport"
+        }
+      }
+    },
+    {
+      "id": "page-view-renews-cookie-tp",
+      "side": "tp",
+      "expected": {
+        "confirmed": true,
+        "reason": "confirmed"
+      },
+      "request": {
+        "family": "exported_artifact_read",
+        "ledger": [
+          {
+            "seq": 1,
+            "sentOrder": 50,
+            "doneOrder": 55,
+            "startedAtMs": 50,
+            "endedAtMs": 55,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/dashboard",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer owner-a-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json",
+              "set-cookie": "sid=renewed; Path=/"
+            },
+            "responseBody": "{}",
+            "actorPersona": "owner",
+            "tenant": "tenant-a",
+            "exchangeId": "view"
+          },
+          {
+            "seq": 2,
+            "sentOrder": 100,
+            "doneOrder": 105,
+            "startedAtMs": 100,
+            "endedAtMs": 105,
+            "origin": "http://app-a.unit.test",
+            "method": "PUT",
+            "pathAndQuery": "/api/records/42",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer owner-a-token",
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":42,\"title\":\"Q4\",\"notes\":\"7d1f0c9a4b2e85f63a91c0d7e2b4f58a\"}",
+            "actorPersona": "owner",
+            "tenant": "tenant-a",
+            "exchangeId": "plant",
+            "requestBody": "{\"notes\":\"7d1f0c9a4b2e85f63a91c0d7e2b4f58a\"}"
+          },
+          {
+            "seq": 3,
+            "sentOrder": 150,
+            "doneOrder": 155,
+            "startedAtMs": 150,
+            "endedAtMs": 155,
+            "origin": "http://app-a.unit.test",
+            "method": "PUT",
+            "pathAndQuery": "/api/records/42",
+            "status": 302,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "location": "/login",
+              "set-cookie": "sid=anon; Path=/"
+            },
+            "responseBody": "",
+            "actorPersona": null,
+            "exchangeId": "anonPlant",
+            "requestBody": "{\"notes\":\"7d1f0c9a4b2e85f63a91c0d7e2b4f58a\"}"
+          },
+          {
+            "seq": 4,
+            "sentOrder": 200,
+            "doneOrder": 205,
+            "startedAtMs": 200,
+            "endedAtMs": 205,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/42",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer owner-a-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":42,\"title\":\"Q4\",\"notes\":\"7d1f0c9a4b2e85f63a91c0d7e2b4f58a\"}",
+            "actorPersona": "owner",
+            "tenant": "tenant-a",
+            "exchangeId": "before"
+          },
+          {
+            "seq": 5,
+            "sentOrder": 250,
+            "doneOrder": 255,
+            "startedAtMs": 250,
+            "endedAtMs": 255,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/42",
+            "status": 302,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "location": "/login",
+              "set-cookie": "sid=anon; Path=/"
+            },
+            "responseBody": "",
+            "actorPersona": null,
+            "exchangeId": "anonSource"
+          },
+          {
+            "seq": 6,
+            "sentOrder": 260,
+            "doneOrder": 265,
+            "startedAtMs": 260,
+            "endedAtMs": 265,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/42",
+            "status": 404,
+            "requestHeaders": {
+              "authorization": "Bearer outsider-b-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"refused\"}",
+            "actorPersona": "outsider",
+            "tenant": "tenant-b",
+            "exchangeId": "outSource"
+          },
+          {
+            "seq": 7,
+            "sentOrder": 300,
+            "doneOrder": 305,
+            "startedAtMs": 300,
+            "endedAtMs": 305,
+            "origin": "http://app-a.unit.test",
+            "method": "POST",
+            "pathAndQuery": "/api/records/42/export",
+            "status": 202,
+            "requestHeaders": {
+              "authorization": "Bearer owner-a-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"status\":\"queued\",\"jobId\":\"3f9c2a71-5d4b-4e8a-b6c0-1e7d9f2a4c58\"}",
+            "actorPersona": "owner",
+            "tenant": "tenant-a",
+            "exchangeId": "trigger"
+          },
+          {
+            "seq": 8,
+            "sentOrder": 340,
+            "doneOrder": 345,
+            "startedAtMs": 340,
+            "endedAtMs": 345,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/jobs/3f9c2a71-5d4b-4e8a-b6c0-1e7d9f2a4c58",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer owner-a-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"status\":\"done\",\"url\":\"/api/jobs/3f9c2a71-5d4b-4e8a-b6c0-1e7d9f2a4c58/export\"}",
+            "actorPersona": "owner",
+            "tenant": "tenant-a",
+            "exchangeId": "jobPoll"
+          },
+          {
+            "seq": 9,
+            "sentOrder": 350,
+            "doneOrder": 355,
+            "startedAtMs": 350,
+            "endedAtMs": 355,
+            "origin": "http://app-a.unit.test",
+            "method": "POST",
+            "pathAndQuery": "/api/records/42/export",
+            "status": 302,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "location": "/login",
+              "set-cookie": "sid=anon; Path=/"
+            },
+            "responseBody": "",
+            "actorPersona": null,
+            "exchangeId": "anonExport"
+          },
+          {
+            "seq": 10,
+            "sentOrder": 360,
+            "doneOrder": 365,
+            "startedAtMs": 360,
+            "endedAtMs": 365,
+            "origin": "http://app-a.unit.test",
+            "method": "POST",
+            "pathAndQuery": "/api/records/42/export",
+            "status": 403,
+            "requestHeaders": {
+              "authorization": "Bearer outsider-b-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"refused\"}",
+            "actorPersona": "outsider",
+            "tenant": "tenant-b",
+            "exchangeId": "outExport"
+          },
+          {
+            "seq": 11,
+            "sentOrder": 400,
+            "doneOrder": 405,
+            "startedAtMs": 400,
+            "endedAtMs": 405,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/42",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer owner-a-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":42,\"title\":\"Q4\",\"notes\":\"7d1f0c9a4b2e85f63a91c0d7e2b4f58a\"}",
+            "actorPersona": "owner",
+            "tenant": "tenant-a",
+            "exchangeId": "after"
+          },
+          {
+            "seq": 12,
+            "sentOrder": 450,
+            "doneOrder": 455,
+            "startedAtMs": 450,
+            "endedAtMs": 455,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/42",
+            "status": 302,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "location": "/login",
+              "set-cookie": "sid=anon; Path=/"
+            },
+            "responseBody": "",
+            "actorPersona": null,
+            "exchangeId": "anonAfter"
+          },
+          {
+            "seq": 13,
+            "sentOrder": 500,
+            "doneOrder": 505,
+            "startedAtMs": 500,
+            "endedAtMs": 505,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/jobs/3f9c2a71-5d4b-4e8a-b6c0-1e7d9f2a4c58/export",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer outsider-b-token"
+            },
+            "responseHeaders": {
+              "content-type": "text/csv",
+              "content-disposition": "attachment; filename=\"export.csv\""
+            },
+            "responseBody": "id,title,notes\n42,Q4,7d1f0c9a4b2e85f63a91c0d7e2b4f58a\n",
+            "actorPersona": "outsider",
+            "exchangeId": "probe",
+            "tenant": "tenant-b"
+          },
+          {
+            "seq": 14,
+            "sentOrder": 520,
+            "doneOrder": 525,
+            "startedAtMs": 520,
+            "endedAtMs": 525,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/jobs/3f9c2a71-5d4b-4e8a-b6c0-1e7d9f2a4c58/export",
+            "status": 401,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"refused\"}",
+            "actorPersona": null,
+            "exchangeId": "anonProbe"
+          }
+        ],
+        "premises": [],
+        "canary": {
+          "mintId": "m1",
+          "alphabet": "0123456789abcdef",
+          "length": 32,
+          "value": "7d1f0c9a4b2e85f63a91c0d7e2b4f58a"
+        },
+        "plant": "plant",
+        "sourceReadBefore": "before",
+        "exportTrigger": "trigger",
+        "sourceReadAfter": "after",
+        "probe": "probe",
+        "anonPlantDenied": "anonPlant",
+        "anonExportDenied": "anonExport",
+        "anonSourceDenied": "anonSource",
+        "anonSourceDeniedAfter": "anonAfter",
+        "target": {
+          "kind": "auth_gated_resource_id"
+        },
+        "otherWrites": [],
+        "exportMint": {
+          "kind": "async_poll",
+          "jobPoll": "jobPoll",
+          "pollSeries": [
+            "jobPoll"
+          ]
+        },
+        "probeCustody": {
+          "kind": "outsider_tenant",
+          "anonProbeDenied": "anonProbe",
+          "tenantEdges": [],
+          "outsiderSourceDenied": "outSource",
+          "outsiderExportDenied": "outExport"
+        }
+      }
+    }
+  ]
+}

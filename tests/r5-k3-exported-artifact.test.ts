@@ -436,6 +436,81 @@ describe('a queued export names its job only on a job-id carrier', () => {
   })
 })
 
+describe('a safe owner page view, a job type or a reused route word never hides a real export leak', () => {
+  const JOB = '3f9c2a71-5d4b-4e8a-b6c0-1e7d9f2a4c58'
+  const OTHER = 'c84e1b06-92d7-4a3f-8e15-6b0f7d2a9c31'
+  const POLL = `/api/jobs/${JOB}`
+  /** The sync round with one more owner exchange before the plant. */
+  const viewed = (row: Partial<Row>, o: Partial<Request> = {}): Request => {
+    const view = owner({ exchangeId: 'view', at: 50, pathAndQuery: '/dashboard', ...row })
+    return request(round(JSON.stringify({ url: SYNC_URL }), csvProbe, [view]), {}, o)
+  }
+  const linked = (name: string, value: string): Patches => ({
+    trigger: { responseHeaders: { ...JSON_CT, [name]: value } },
+  })
+
+  it('an undeclared page view that renews a cookie or redirects is no grant; a form write is', () => {
+    const cookie = { responseHeaders: { ...JSON_CT, 'set-cookie': 'sid=renewed; Path=/' } }
+    const bounce = { status: 302, responseHeaders: { location: '/home' }, responseBody: '' }
+    confirms(viewed(cookie))
+    confirms(viewed(bounce))
+    for (const answer of [cookie, bounce, {}])
+      rejects(
+        viewed({ method: 'POST', pathAndQuery: `${SOURCE}/make-public`, ...answer }),
+        'artifact_grant_window_intruded',
+      )
+    rejects(viewed(cookie, { otherWrites: ['view'] }), 'artifact_grant_window_intruded')
+  })
+
+  it('a job type or a status under the polled noun leaves the bare id the job', () => {
+    confirms(queued('{"id":318,"export":"csv"}', '/api/exports/318'))
+    confirms(queued('{"id":318,"job":"records-export"}', '/api/jobs/318'))
+    confirms(queued(`{"id":"${JOB}","job":"queued"}`, POLL))
+    confirms(queued(`{"jobKey":"${JOB}"}`, POLL))
+    rejects(queued(`{"id":318,"job":"${POLL}"}`, '/api/jobs/318'), 'export_job_unbound')
+    rejects(
+      queued(`{"jobId":"${JOB}","jobKey":"${OTHER}"}`, `/api/jobs/${OTHER}`),
+      'export_job_unbound',
+    )
+  })
+
+  it('a Link or Content-Location header names the job, unless an earlier one already did', () => {
+    for (const [name, value] of [
+      ['content-location', POLL],
+      ['link', `</help>; rel="help", <${POLL}>; rel="monitor"`],
+    ] as const) {
+      const now = linked(name, value)
+      confirms(queued('{"status":"queued"}', POLL, now), name)
+      const plant = { responseHeaders: { ...JSON_CT, [name]: value } }
+      rejects(queued('{"status":"queued"}', POLL, { ...now, plant }), 'export_job_unbound', name)
+    }
+    const page = linked('link', '</api/jobs?page=2>; rel="next"')
+    rejects(queued('{"status":"queued"}', '/api/jobs?page=2', page), 'export_job_unbound')
+  })
+
+  /** A queued export whose finished file is served at `file`. */
+  const finished = (file: string, patches: Patches = {}): Request =>
+    queued(`{"jobId":"${JOB}"}`, POLL, {
+      ...patches,
+      jobPoll: { responseBody: JSON.stringify({ status: 'done', url: file }) },
+      probe: { pathAndQuery: file },
+    })
+
+  it("a queued export's file may be served at the export's own path, never at a name it chose", () => {
+    confirms(finished(EXPORT))
+    const chosen = everyExport({ requestBody: '{"filename":"export.csv"}' })
+    rejects(finished(SYNC_URL, chosen), 'artifact_target_unminted')
+  })
+
+  it('an earlier request that spells a route word chose no file name', () => {
+    const plant = { requestBody: `{"notes":"${CANARY}","format":"csv"}` }
+    const patches: Patches = { plant, anonPlant: plant }
+    confirms(finished('/api/records/42/csv', patches))
+    const named = { requestBody: `{"notes":"${CANARY}","title":"export.csv"}` }
+    rejects(finished(SYNC_URL, { plant: named, anonPlant: named }), 'artifact_target_unminted')
+  })
+})
+
 describe('an untagged probe custody fails closed', () => {
   it('never reads the scope of a custody that names no kind', () => {
     const req = sync()
@@ -466,6 +541,7 @@ for (const [id, side] of [
   ['r305-k1-export-names-job-id-response-header-fp', 'fp'],
   ['r305-k1-export-names-job-id-metadata-id-fp', 'fp'],
   ['r305-k1-export-names-job-id-json-numeral-fp', 'fp'],
+  ['r305-k1-export-names-job-id-type-beside-id-fp', 'fp'],
 ] as const) {
   const corpus = JSON.parse(
     readFileSync(new URL(`./parity/corpus/${id}.json`, import.meta.url), 'utf8'),

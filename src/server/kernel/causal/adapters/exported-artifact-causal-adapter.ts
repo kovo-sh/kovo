@@ -98,16 +98,15 @@ function probeCustody(
 }
 
 /**
- * A served, cookie-less safe read whose body the host holds as bytes (a downloaded archive). Its text is unsealed, which
- * alone would make it a poisoning exchange, yet its wire status proves no redirect: it granted nothing, like any safe
- * `2xx` read, so the write floor skips it. Whether those bytes show the canary stays the leaf's own check.
+ * A decoded read operation, whatever it answers: held bytes (a downloaded archive), a renewed session cookie or a
+ * redirect. The write floor skips it, since a page view grants nothing; every undeclared non-read (a `303` form write),
+ * every undecodable operation and every held-bytes answer that is no served `2xx` still counts, and so does any read the
+ * request declares in `otherWrites`.
  */
 export function servesHeldBytes(p: FactEvidenceProjection, arm: CustodyArm): boolean {
-  if ((arm.fact.responseBinary ?? null) === null) return false
   const op = p.view.decodedOperation(arm.ref)
   if (!op.ok || !op.value.isReadOperation) return false
-  const cookies = p.view.wireHeaders(arm.ref, 'response', 'set-cookie')
-  if ('kind' in cookies || cookies.length > 0) return false
+  if ((arm.fact.responseBinary ?? null) === null) return true
   return statusReadingAdmits(statusReading(p.view.read(p.view.status(arm.ref))), 'credit')
 }
 
