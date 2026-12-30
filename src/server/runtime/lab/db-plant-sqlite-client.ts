@@ -22,7 +22,7 @@
  */
 import { SQLITE_OPEN_PROBE } from './db-engine/sqlite-open-probe.ts'
 import type { DbConnection } from './db-plant.ts'
-import { LAB_SQLITE_HELPER_ROLE, labHelperRunLabels } from './lab-proxy-spec.ts'
+import { LAB_SQLITE_HELPER_ROLE, labHelperRunLabels } from './lab-labels.ts'
 import { UNLOGGED } from './sandbox-rule-log-driver.ts'
 
 /** Which client runs a SQLite connection's statements (`helper_container.user`: numeric non-root `uid:gid`). */
