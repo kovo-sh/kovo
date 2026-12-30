@@ -12,10 +12,8 @@ import {
   type LivenessStores,
   PersonaLivenessGate,
 } from '../src/server/boundary/transport/persona-liveness-gate.ts'
-import {
-  livenessKey,
-  sameLivenessRequest,
-} from '../src/server/boundary/transport/persona-liveness-request.ts'
+import { sameLivenessRequest } from '../src/server/boundary/transport/persona-liveness-request.ts'
+import type { WitnessedGet } from '../src/server/boundary/transport/persona-ok-gets.ts'
 import {
   LAB_ORIGIN,
   type LabWireRequest,
@@ -129,14 +127,16 @@ test('one script, two pages: a public /index.php never answers for /index.php?q=
   }
   const x = { personaKey: 'run\0m', handle: 'm' }
   const gate = new PersonaLivenessGate()
+  const witnessed = (['ok', 'refused'] as const).map((status, i): WitnessedGet => ({
+    ...{ template: i === 0 ? open : gated, carrier: 'cookie', status },
+  }))
   const stores: LivenessStores = {
     liveness: new Map([[x.personaKey, open]]),
-    demoted: new Set<string>(),
-    okGets: new Map([open, gated].map(t => [livenessKey(x.personaKey, t), t])),
+    witnesses: { candidatesFor: () => witnessed },
   }
-  // The public page is demoted alone, and the private page of the same script takes over.
+  // The public page is given up alone, and the private page of the same script takes over, although last refused.
   assert.deepEqual(await gate.liveness(x, stores, host), gated)
-  assert.deepEqual([...stores.demoted], [livenessKey(x.personaKey, open)])
+  assert.deepEqual(stores.liveness.get(x.personaKey), gated)
   assert.deepEqual(
     [gate.isPublic(x.personaKey, open), gate.isPublic(x.personaKey, gated)],
     [true, false],
@@ -157,7 +157,7 @@ test('one script, two pages: a public /index.php never answers for /index.php?q=
 
 /** One script, `/index.php`: its bare page is public, its `q` pages forward a signed-out visitor by a refresh. */
 function scriptApp(t: TestContext) {
-  const state = { alive: true }
+  const state = { alive: true, refused: new Set<string>() }
   const html = (body: string): LabWireReply => ({
     ...{ status: 200, headers: { 'content-type': 'text/html' }, body },
   })
@@ -169,7 +169,9 @@ function scriptApp(t: TestContext) {
         return html('<meta http-equiv="refresh" content="0;url=/index.php?q=login">')
       if (req.pathAndQuery === '/index.php?q=start')
         return html('<meta http-equiv="refresh" content="0;url=/index.php?q=home">')
-      return req.pathAndQuery === '/index.php?q=admin' ? { status: 401 } : html('<p>Hello</p>')
+      const refused =
+        req.pathAndQuery === '/index.php?q=admin' || state.refused.has(req.pathAndQuery)
+      return refused ? { status: 401 } : html('<p>Hello</p>')
     },
   })
   const get = async (pathAndQuery: string) => {
@@ -202,3 +204,21 @@ test('query-routed app: a live session that is refused or forwarded elsewhere is
     'the private page vouched',
   )
 })
+
+for (const sessionEnds of [false, true])
+  test(`query-routed app: two queries refused together, ${sessionEnds ? 'the session too: dead' : 'a third still answers: alive'}`, async t => {
+    const app = scriptApp(t)
+    for (const q of ['home', 'reports', 'billing']) await app.get(`/index.php?q=${q}`)
+    app.state.refused.add('/index.php?q=reports').add('/index.php?q=billing')
+    app.state.alive = !sessionEnds
+    const mark = app.mark()
+    await app.get('/index.php?q=reports')
+    // A signed-out answer is a refresh here: the page is asked once more to compare it with its anonymous control.
+    const settled = sessionEnds ? ['reports'] : []
+    assert.deepEqual(
+      app.credentialedSince(mark),
+      ['reports', ...settled, 'billing', 'home'].map(q => `/index.php?q=${q}`),
+    )
+    assert.equal(app.count('broker.persona_dead'), sessionEnds ? 1 : 0)
+    assert.equal(app.count('broker.persona_auth.death_uncorroborated'), sessionEnds ? 0 : 1)
+  })
