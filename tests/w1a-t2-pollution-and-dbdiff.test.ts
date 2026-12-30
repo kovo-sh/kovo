@@ -1,12 +1,12 @@
 /**
  * Tier 2 keeps a real lead that only looked polluted, and reads the DB bracket its own capsule sealed (rung 1, `<5s`, `$0`,
  * SYNTHETIC generic app). Every unlock ships the clean twin that is still kept out:
- *   1. the capsule's DB bracket upgrades a silent write to another's row, and an unchanged one vetoes it;
+ *   1. the capsule's DB bracket upgrades a silent write to another's row, and an unchanged one says nothing of it;
  *   2. a bare closed-round code pollutes nothing, a real grant in the round does;
  *   3. the actor's own navigation is shown to the reviewer, never a silent drop, unless it unlocked the probed request;
  *   4. an earlier try of the probe's own request is no grant, unless somebody else's grant came before it;
- *   5. a change recorded after an answer never taints it, the probe's own write flips nothing, and equal numbers under two
- *      unrelated names tie nothing;
+ *   5. a change recorded after an answer never taints it, one at no known time does, the probe's own write flips
+ *      nothing, and equal numbers under two unrelated names tie nothing;
  *   6. a multipart file is searched for a token, and an id the read's own fork had issued is no hidden value.
  */
 import assert from 'node:assert/strict'
@@ -176,10 +176,7 @@ describe("1. the capsule's own DB bracket", () => {
   const still = recordCells()
   const flipped: Cells = { ...still, exported: ['boolean', 'true'] }
   /** The production capsule of a silent write (`{"ok":true}`) whose bracket reads the judged row as `target`. */
-  function settledOver(
-    o: BracketScenario,
-    patch: (s: KernelInputSnapshotV1) => KernelInputSnapshotV1 = s => s,
-  ): string {
+  function capsuleOf(o: BracketScenario): KernelInputSnapshotV1 {
     const { req } = bracketScenario({ mode: 'write', frontier: FRONTIER, ...o })
     const read = readKernelInputSnapshot(
       JSON.stringify(
@@ -191,7 +188,13 @@ describe("1. the capsule's own DB bracket", () => {
     )
     assert.ok(read.ok, JSON.stringify(read))
     const facts = read.snapshot.facts.map(f => withRowUniverse(f, () => CANONICAL_UNIVERSE))
-    const settled = thinWireEffectOf(patch({ ...read.snapshot, facts }), WIRE_ONLY)
+    return { ...read.snapshot, facts }
+  }
+  function settledOver(
+    o: BracketScenario,
+    patch: (s: KernelInputSnapshotV1) => KernelInputSnapshotV1 = s => s,
+  ): string {
+    const settled = thinWireEffectOf(patch(capsuleOf(o)), WIRE_ONLY)
     switch (settled.kind) {
       case 'live_effect':
         return settled.effect.kind === 'state_delta'
@@ -212,8 +215,36 @@ describe("1. the capsule's own DB bracket", () => {
     assert.match(settledOver(across(still, 'absent')), /^db_row:.*title/)
   })
 
-  test('CLEAN: a bracket that saw nothing move vetoes the write', () => {
-    assert.equal(settledOver(across(still, still)), 'db_sensor_confirmed_noop')
+  test('CLEAN: a bracket that saw nothing move proves no effect', () => {
+    assert.equal(settledOver(across(still, still)), 'served_only')
+  })
+
+  test("TP: nor does it refute one: the owner's own readback of a row it never read stands", () => {
+    /** The write landed on a note nested under the judged record, which only the owner's reads around it show. */
+    const readBack = (s: KernelInputSnapshotV1): KernelInputSnapshotV1 => {
+      const probe = s.facts.find(f => f.exchangeId === s.claims.probe)
+      assert.ok(typeof probe?.sentOrder === 'number' && typeof probe.doneOrder === 'number')
+      const { sentOrder, doneOrder } = probe
+      const reads = (
+        [
+          ['before', false, sentOrder - 2, sentOrder - 1],
+          ['after', true, doneOrder + 1, doneOrder + 2],
+        ] as const
+      ).map(([exchangeId, exported, sent, done]): KisFact => ({
+        ...probe,
+        ...{ exchangeId, method: 'GET', requestBody: null, requestHeaders: {} },
+        ...{ actorPersona: OWNER.persona, actorTenant: OWNER.tenant },
+        ...{ sentOrder: sent, doneOrder: done, seq: null },
+        ...{ responseBody: undefined, responseJson: { note: { exported } } },
+      }))
+      const claims = { ...s.claims, before: 'before', after: 'after' }
+      return { ...s, facts: [...s.facts, ...reads], claims }
+    }
+    assert.equal(settledOver(across(still, still), readBack), 'http_readback:note.exported')
+  })
+
+  test('TP: and it never takes the other witnesses of its lead down with it', () => {
+    assert.equal(decide([capsuleOf(across(still, still)), round()]), 'review:p')
   })
 
   test('CLEAN: neither, when the bracket cannot say who changed what', () => {
@@ -349,6 +380,18 @@ describe('5. a change speaks only for what came after it, and for what it names'
     assert.equal(decide([clean, later], recordedAs('p2', 'p')), EXCLUDED, 'polluted first')
     assert.equal(decide([clean, later], recordedAs('p', 'p2')), EXCLUDED, 'an unplaced grant')
     assert.equal(decide([clean, later]), EXCLUDED, 'no record at all')
+  })
+
+  test('a pollution that names no exchange may have come first', () => {
+    const code = 'causal_prior_grant_unproven'
+    const verdict = { confirmed: false, reasonCode: code, rejectedBy: code, reason: code }
+    const over = { reasonCode: code, verdict } as Partial<KernelInputSnapshotV1>
+    const unnamed = round([], { probeId: 'p2', over })
+    assert.equal(statePollutionOf(unnamed, NO_RUN_AUTHORITY)?.events.length, 0)
+    const inOrder = recordedAs('p', 'g', 'p2')
+    assert.equal(decide([clean, unnamed], inOrder), EXCLUDED, 'CLEAN')
+    const named = round([share()], { probeId: 'p2', over })
+    assert.equal(decide([clean, named], inOrder), 'review:p', 'TP: its grant is placed after')
   })
 
   const rowOf = (id: string, who: string, method: string, path: string, status: number) => ({
