@@ -493,7 +493,8 @@ function sentSpellings(e: AnonCreateEntry): string | null {
 
 /** `e` may have sent `canary`: any window of its random body in any decoded spelling, or a body the host cannot read. */
 function maySendCanary(e: AnonCreateEntry, canary: string): boolean {
-  const random = canary.replace(/^kovo_(?:tc|canary)_/, '').toLowerCase()
+  // Both seed prefixes hold exactly two underscores (`kovo_tc_`, `kovo_canary_`): the random body follows them.
+  const random = canary.split('_').slice(2).join('_').toLowerCase()
   const sent = sentSpellings(e),
     body = carrierBodyOf(stepBodyText(e.step)),
     upload = e.binaryUploadCanariesCarried
@@ -516,8 +517,9 @@ function sameNamedActor(a: AnonCreateEntry, b: AnonCreateEntry): boolean {
   return x.some(Boolean) && x.every((v, i) => v === y[i])
 }
 
-/** The case-kept path of `u` apart from its trailing slash. */
-const pagePathOf = (u: URL): string => u.pathname.replace(/\/+$/, '')
+/** The case-kept path of `u` apart from one trailing slash. */
+const pagePathOf = (u: URL): string =>
+  u.pathname.endsWith('/') ? u.pathname.slice(0, -1) : u.pathname
 
 /**
  * The new object a PRG answer `a` names: its resolved target and id, or `null`. The id is a plain digit-bearing last
