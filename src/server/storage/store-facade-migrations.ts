@@ -19,6 +19,7 @@ import {
 import { STORE_MIGRATIONS_V2_TO_V5 } from './store-facade-migrations-early.ts'
 import { FINDING_FINGERPRINT_WORDS_MIGRATION } from './store-facade-migrations-fingerprints.ts'
 import { MODEL_PROVIDERS_MIGRATION } from './store-facade-migrations-providers.ts'
+import { installTeamAuthTables } from './store-facade-migrations-team.ts'
 import { installRunSessionEpoch } from './store-run-session-epoch.ts'
 import { installRunPersonaKeyring } from './store-run-persona-keyring.ts'
 import { installPromotedFindingSyncTriggers } from './store-facade-schema.ts'
@@ -369,6 +370,7 @@ export function applyAdditiveStoreTables(
       ctx.ensureColumn('board_messages', column, definition)
   installRunSessionEpoch(ctx)
   installRunPersonaKeyring(ctx)
+  installTeamAuthTables(ctx)
 }
 
 /**
