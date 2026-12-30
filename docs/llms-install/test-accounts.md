@@ -167,8 +167,8 @@ In a Clerk app Kovo created, `kovo persona add` without `--create-in-clerk`, and
 that Clerk has already. An account an older Kovo added is in no organization: remove it and add it again.
 
 Clerk's Next.js library ends a sign-in with a POST to the app. Kovo does not send it, as it sends no write of a signed-in page:
-it opens the app's first page again, where the library picks up the session. So the app needs its `ClerkProvider` on that page
-(in the root layout, as Clerk's own guide has it).
+it opens the app's first page again and, when that gives no session, the address of the sign-in page (`--login-url`). The library
+picks up the session on either one, so a `ClerkProvider` on the page that `--login-url` names is enough: change nothing in the app for this.
 
 **Admins named by user id.** Some apps list their admins by Clerk user id in a setting (for example `ADMIN_USER_IDS`), and that id
 exists only once the user is made. So, in this order: add the account, put its id (`data.clerkUserId` in the answer) in that
@@ -376,7 +376,8 @@ it (`refusedBy` `write_gate` in `data.check.signIn.blockedRequests`), an update 
 it, then add it again with `--storage-state <file>` or `--kind cookie` (see "Add each missing account" above). When it says Kovo did not let the page send the credentials to an origin, the account
 was added without that origin: remove it and add it again without `--origin`. When it says Kovo did not follow a redirect of the
 sign-in (`refusedBy` `redirect_address`), the app led to an address this account may not go to: follow `remediation`. When it says the account signed in but the page refused the session,
-the API may read only a token: see "Token accounts for an API that ignores cookies" above. `error` with `data.check.outcome` `refused` means Kovo would not send the secret
+follow `remediation`: in a lab with Clerk the account may belong to no organization, and otherwise the API may read only a token (see
+"Token accounts for an API that ignores cookies" above). `error` with `data.check.outcome` `refused` means Kovo would not send the secret
 to that address, so the secret is fine: do not remove the account. Status `rate_limited` (exit 11) is not an
 `error`: the app is throttling sign-ins, so the account and its secret are fine. Wait `data.check.retryAfterSec` seconds, then test
 again, as often as the app asks; when that is null, no header named a wait and `message` quotes what the app said, which may

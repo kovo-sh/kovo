@@ -587,7 +587,8 @@ user picks it.
   handler is not tested. Clerk also limits how fast accounts sign in: 5 sign-ins started in 10 seconds. Test the accounts in one
   command, not in several at once.
 - **An old Clerk library:** a new Clerk app refuses the sign-in page of an app with `@clerk/nextjs` 4, 5 or 6
-  (`clerk_js_outdated`). When the app's lockfile names one, `kovo lab boot` stops before it creates anything and asks for the
+  (`clerk_js_outdated`). When the app's lockfile names one, or without a lockfile its `package.json` allows no newer one, the
+  question about Clerk says so, and `kovo lab boot` stops before it creates anything and asks for the
   user's own Clerk development keys, because their Clerk app still takes the old library: the user runs
   `kovo lab vendor clerk --use test` in their own terminal and types both keys. Upgrading the library works too.
 
