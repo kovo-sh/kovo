@@ -1289,7 +1289,7 @@ WARM_FORK_SUITE_TAG=' * @landing-docker-images '
 WARM_FORK_KVM_TAG_RE='^ \* @landing-requires-kvm$'
 WARM_FORK_PODMAN_TAG_RE='^ \* @landing-requires-podman$'
 WARM_FORK_DOCKER_PATHS_RE='^(src/server/lab-runner\.ts|src/server/runtime/lab/(vm/.+|sandbox-rule-(vm|image-stage)|lab-fork-(shared-mounts'
-WARM_FORK_DOCKER_PATHS_RE+='|launch-pipeline|cloned-server|pg-server|mysql-server|coordinator|snapshot[^/]*))\.ts'
+WARM_FORK_DOCKER_PATHS_RE+='|launch-pipeline|cloned-server[^/]*|pg-server|mysql-server|coordinator|snapshot[^/]*))\.ts'
 WARM_FORK_DOCKER_PATHS_RE+='|packages/cli/src/runtime/(qmp|vm-(artifacts|manifests|download|archive))\.mjs'
 WARM_FORK_DOCKER_PATHS_RE+='|tests/helpers/(fork-real-db-lab|vm-host-artifacts)\.ts)$'
 # Container reuse: a wipe that refuses every container only shows up in a real one.

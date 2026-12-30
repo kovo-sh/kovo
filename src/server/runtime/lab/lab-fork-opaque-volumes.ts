@@ -11,7 +11,7 @@ import {
   LAB_CONTAINER_RM_TIMEOUT_MS,
 } from '../../run-safety-budgets.ts'
 import { labContainerRmArgs } from '../sandbox/sandbox-exit-hooks.ts'
-import type { ForkSupervisor } from './lab-fork-cloned-server.ts'
+import type { ForkSupervisor } from './lab-fork-cloned-server-contracts.ts'
 import {
   LAB_MOUNT_CLONE_SUBPATH,
   LAB_VOLUME_CLONE_TIMEOUT_MS,
