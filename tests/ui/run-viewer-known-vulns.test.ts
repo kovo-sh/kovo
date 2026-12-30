@@ -135,16 +135,18 @@ test('the page opens from its tab, and asks for a body only when one is clicked'
   await minor.getByText('Not counted: low severity', { exact: true }).waitFor()
   // Only the missed flaw has a prompt: not the found one, nor the one that is not counted.
   const prompts = page.getByRole('button', { name: /^Copy prompt/ })
-  assert.deepEqual(
-    await prompts.evaluateAll(all => all.map(el => el.getAttribute('aria-label'))),
-    ['Copy prompt: Flaw loan'],
-  )
+  assert.deepEqual(await prompts.evaluateAll(all => all.map(el => el.getAttribute('aria-label'))), [
+    'Copy prompt: Flaw loan',
+  ])
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: base })
   const address = page.url()
   await prompts.click()
   await page.getByRole('button', { name: 'Copied', exact: true }).waitFor()
   const prompt = await page.evaluate(() => navigator.clipboard.readText())
-  assert.match(prompt, /Flaw loan[^]*GET \/api\/loans\/1 · owner_a · 200 · 1x[^]*benchmark answer key/)
+  assert.match(
+    prompt,
+    /Flaw loan[^]*GET \/api\/loans\/1 · owner_a · 200 · 1x[^]*benchmark answer key/,
+  )
   for (const answer of ['loan_ref', 'Check the owner', 'What loan is', 'made_up_check'])
     assert.ok(!prompt.includes(answer), answer)
   assert.equal(page.url(), address, 'the flaw stays as it was')

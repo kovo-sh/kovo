@@ -122,33 +122,33 @@ function FlawRow({
   return (
     <li className="border-b border-line text-[12.5px]" data-flaw={known.id}>
       <div className="flex items-start hover:bg-hover">
-      <button
-        type="button"
-        aria-expanded={isOpen}
-        onClick={onToggle}
-        className={cn(
-          'flex h-auto min-w-0 flex-1 items-baseline gap-3 rounded-none border-0',
-          'bg-transparent px-[18px] py-2 text-left font-normal text-fg shadow-none hover:bg-transparent',
+        <button
+          type="button"
+          aria-expanded={isOpen}
+          onClick={onToggle}
+          className={cn(
+            'flex h-auto min-w-0 flex-1 items-baseline gap-3 rounded-none border-0',
+            'bg-transparent px-[18px] py-2 text-left font-normal text-fg shadow-none hover:bg-transparent',
+          )}
+        >
+          <Chevron className={cn(isOpen && 'rotate-90')} />
+          <span className={cn('w-[150px] flex-none', SCORE_COLOR[score.kind])}>{score.text}</span>
+          <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+            <span className="block font-medium">{title}</span>
+            <span className="block text-fg-muted">{headline}</span>
+            {counts !== null && <span className="block text-fg-subtle">{counts}</span>}
+            {notices.map(notice => (
+              <span key={notice} className="block text-warn-text">
+                {notice}
+              </span>
+            ))}
+          </span>
+        </button>
+        {missed !== null && (
+          <div className="flex-none py-1.5 pr-[18px]">
+            <CopyPromptButton about={title} subject={() => missed} />
+          </div>
         )}
-      >
-        <Chevron className={cn(isOpen && 'rotate-90')} />
-        <span className={cn('w-[150px] flex-none', SCORE_COLOR[score.kind])}>{score.text}</span>
-        <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
-          <span className="block font-medium">{title}</span>
-          <span className="block text-fg-muted">{headline}</span>
-          {counts !== null && <span className="block text-fg-subtle">{counts}</span>}
-          {notices.map(notice => (
-            <span key={notice} className="block text-warn-text">
-              {notice}
-            </span>
-          ))}
-        </span>
-      </button>
-      {missed !== null && (
-        <div className="flex-none py-1.5 pr-[18px]">
-          <CopyPromptButton about={title} subject={() => missed} />
-        </div>
-      )}
       </div>
       {isOpen && <FlawDetail runId={runId} known={known} shown={shown} onShow={onShow} />}
     </li>
