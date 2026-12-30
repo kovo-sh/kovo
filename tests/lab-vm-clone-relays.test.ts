@@ -38,8 +38,10 @@ import {
   vmGuestDockerRunner,
   vmGuestMac,
 } from '../src/server/runtime/lab/vm/vm-guest-agent.ts'
+import { encodeVmGuestFrame } from '../src/server/runtime/lab/vm/vm-guest-frame.ts'
 import { fromTest } from './helpers/disposable.ts'
 import { BRIDGE_MAC, ipv4, podmanShim } from './helpers/podman-shim.ts'
+import { openFrame, sealedFrame } from './helpers/vm-guest-agent-process.ts'
 
 const RUN_ID = 'run-vm-clones'
 /** Every clone's app container woke with this address. */
@@ -489,9 +491,9 @@ async function guestAgent(t: TestContext, key: Buffer, forge = false) {
   const challenge = 'ab'.repeat(16)
   const serve = (socket: Socket): void => {
     socket.on('error', () => socket.destroy())
-    socket.write(`${JSON.stringify({ v: 1, challenge })}\n`)
+    socket.write(encodeVmGuestFrame(Buffer.from(JSON.stringify({ v: 2, challenge }))))
     socket.once('data', (chunk: Buffer) => {
-      const { body, mac } = JSON.parse(chunk.toString('utf8')) as { body: string; mac: string }
+      const { body, mac } = openFrame(chunk.subarray(4))
       if (mac !== vmGuestMac(key, 'request', [challenge, body])) {
         refused.push(body)
         return void socket.destroy()
@@ -506,8 +508,7 @@ async function guestAgent(t: TestContext, key: Buffer, forge = false) {
       }[request.op]
       const reply = JSON.stringify(answer)
       const nonce = forge ? 'stale' : request.nonce
-      const sealed = { body: reply, mac: vmGuestMac(key, 'reply', [challenge, nonce, reply]) }
-      socket.write(`${JSON.stringify(sealed)}\n`)
+      socket.write(sealedFrame(key, 'reply', [challenge, nonce], reply))
       if (request.op === 'docker_forward') socket.on('data', data => socket.write(`echo ${data}`))
     })
   }
@@ -556,14 +557,11 @@ test('a client that ended its side still gets everything the guest sends afterwa
   const key = randomBytes(32)
   const challenge = 'cd'.repeat(16)
   const serve = (guest: Socket): void => {
-    guest.write(`${JSON.stringify({ v: 1, challenge })}\n`)
+    guest.write(encodeVmGuestFrame(Buffer.from(JSON.stringify({ v: 2, challenge }))))
     guest.once('data', (chunk: Buffer) => {
-      const { nonce } = JSON.parse(
-        (JSON.parse(chunk.toString('utf8')) as { body: string }).body,
-      ) as { nonce: string }
+      const { nonce } = JSON.parse(openFrame(chunk.subarray(4)).body) as { nonce: string }
       const body = JSON.stringify({ ok: true })
-      const mac = vmGuestMac(key, 'reply', [challenge, nonce, body])
-      guest.write(`${JSON.stringify({ body, mac })}\n`)
+      guest.write(sealedFrame(key, 'reply', [challenge, nonce], body))
       let sent = ''
       guest.on('data', data => (sent += data.toString()))
       guest.once('end', () => guest.end(`output of ${sent}`))

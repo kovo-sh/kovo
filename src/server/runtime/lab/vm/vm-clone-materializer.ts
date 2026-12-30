@@ -74,6 +74,8 @@ export interface ServingClone extends CloneBase<'serving'> {
   readonly gates: CloneGatesReceipt
   readonly appOrigin: string
   readonly engine: VmGuestEngine
+  /** The guest's agent, whose generation the gates have read since the restore. */
+  readonly agent: VmGuestAgentTarget
   readonly entropy: TemplateClone
   readonly heap: AttestedCleanS0Heap
 }
@@ -267,7 +269,7 @@ async function restore(
       restoreMs: performance.now() - startedAt,
     })
     return {
-      ...{ ...base, phase: 'serving', gates, engine },
+      ...{ ...base, phase: 'serving', gates, engine, agent },
       appOrigin: engine.appOrigin,
       entropy: {
         ...{ kind: 'template_clone', templateId, cloneId: forkId },
