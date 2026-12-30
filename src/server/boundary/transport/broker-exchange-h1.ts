@@ -553,8 +553,10 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
     const holdsJar = (source: BrokerHttpRequest): boolean =>
       this.sessionJars.has(frozenForkSourceKey(source, grant) ?? '')
     // A first hop inside a lab fork may clone the live source jar (`jarSeedOf`).
-    if (holdsJar(req) || holdsJar({ ...req, forkDial: undefined })) return req
-    return { ...req, frozenForkFromJarId: undefined }
+    const { forkDial: _dial, ...live } = req
+    if (holdsJar(req) || holdsJar(live)) return req
+    const { frozenForkFromJarId: _source, ...plain } = req
+    return plain
   }
 
   /** Take the credentials `hostOmitCredentialAtoms` names off the finished hop, after the binder read them. */
