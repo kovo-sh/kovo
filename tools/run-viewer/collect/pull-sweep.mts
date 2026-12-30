@@ -1,17 +1,19 @@
 #!/usr/bin/env node
 /**
- * Fetch finished runs from the machines that made them, for a shared machine they cannot reach themselves. On each one,
- * `sweep.mts` first cleans the runs into a staging folder there; only cleaned copies then travel. A staged copy is removed
- * once it is in the list here. The staging folder keeps its own list, so a run is not cleaned twice. A report that turned up
- * only after its run was fetched is fetched on its own.
+ * Fetch finished runs from the machines that made them, for a shared machine they cannot reach themselves. On all of
+ * them at once, `sweep.mts` first cleans the runs into a staging folder there; only cleaned copies then travel, from
+ * one machine after the other. A staged copy is removed once it is in the list here. The staging folder keeps its own
+ * list, so a run is not cleaned twice. A report that turned up only after its run was fetched is fetched on its own.
  * This needs Node alone, not the repository's packages.
  *
  * Exits 0 when all went through or the disk is down to its floor, 1 when a machine or run failed, 2 on wrong usage or an
- * unsafe destination. A machine that fails never stops the ones after it.
+ * unsafe destination. A machine that fails never stops the others.
  */
-import { spawnSync } from 'node:child_process'
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
 import { existsSync, rmSync, statfsSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
+import { text as readAll } from 'node:stream/consumers'
 import { parseArgs } from 'node:util'
 import { resolveKovoTmpDir } from '../../../scripts/lib/kovo-tmpdir.mjs'
 import { resolveKovoPaths } from '../../../src/server/core/config/kovo-paths.ts'
@@ -39,11 +41,13 @@ import {
 import type { DiskReserve } from '../shared.ts'
 import { receiveDeliveries } from './deliver.ts'
 import {
+  collectionLock,
   dropOlderFormat,
   isOlderFormatEntry,
   type Manifest,
   type ManifestEntry,
   manifestPath,
+  manifestReader,
   ownerOnlyDir,
   readManifest,
   withCollectionLock,
@@ -100,17 +104,19 @@ export interface CommandResult {
 
 /** Everything that leaves this process, so tests need no network and no full disk. */
 export interface PullRunner {
-  readonly ssh: (worker: string, command: string) => CommandResult
-  readonly rsync: (args: readonly string[]) => CommandResult
+  readonly ssh: (worker: string, command: string) => Promise<CommandResult>
+  readonly rsync: (args: readonly string[]) => Promise<CommandResult>
   readonly statfs: StatfsFn
 }
 
-function run(program: string, args: readonly string[]): CommandResult {
-  const { status, stdout, stderr, error } = spawnSync(program, args, {
-    ...{ encoding: 'utf8', maxBuffer: Infinity },
-  })
-  if (error) throw error
-  return { status, stdout, stderr }
+async function run(program: string, args: readonly string[]): Promise<CommandResult> {
+  const child = spawn(program, args, { stdio: ['ignore', 'pipe', 'pipe'] })
+  const [closed, stdout, stderr] = await Promise.all([
+    once(child, 'close') as Promise<[status: number | null]>,
+    readAll(child.stdout),
+    readAll(child.stderr),
+  ])
+  return { status: closed[0], stdout, stderr }
 }
 
 const liveRunner: PullRunner = {
@@ -139,6 +145,10 @@ export interface WorkerPull {
   readonly alreadyCollected: number
   /** The worker's own disk was down to its floor, so it may have more runs to clean. */
   readonly workerReserveReached: boolean
+  /** How long its sweep took; the sweeps of all workers run at once. */
+  readonly sweepMs: number
+  /** How long everything fetched from it took to travel. */
+  readonly rsyncMs: number
 }
 
 export interface PullSummary {
@@ -167,11 +177,14 @@ class WorkerSession {
   pulled = 0
   alreadyCollected = 0
   workerReserveReached = false
+  sweepMs = 0
+  rsyncMs = 0
   private readonly worker: string
   private readonly request: PullRequest
   private readonly runner: PullRunner
   private readonly report: (problem: string) => void
   private readonly inbox: string
+  private readonly listHere: () => Manifest
 
   constructor(
     worker: string,
@@ -184,23 +197,30 @@ class WorkerSession {
     this.runner = runner
     this.report = report
     this.inbox = join(request.dest, INBOX, worker)
+    this.listHere = manifestReader(request.dest)
   }
 
-  /** Returns the reserve when this machine's disk is down to its floor, else null. */
-  pull(checkReserve: () => DiskReserve): DiskReserve | null {
+  /**
+   * Fetch what `swept`, this worker's own {@link sweepThere}, left staged. Only one worker's turn at a time. Returns the
+   * reserve when this machine's disk is down to its floor, else null.
+   */
+  async pull(
+    swept: Promise<CommandResult>,
+    checkReserve: () => DiskReserve,
+  ): Promise<DiskReserve | null> {
     const { dest } = this.request
     rmSync(this.inbox, { recursive: true, force: true })
     try {
-      this.sweepThere()
-      const list = this.fetchList()
-      const known = readManifest(dest).runs
+      this.readSummary(await swept)
+      const list = await this.fetchList()
+      const known = this.listHere().runs
       const notCopied = Object.values(list.runs).filter(
         entry =>
           entry.status === 'not_copied' && !isOlderFormatEntry(entry) && !known[entry.runId],
       )
       if (notCopied.length > 0) this.receive(notCopied)
 
-      const staged = this.stagedCopies()
+      const staged = await this.stagedCopies()
       // Oldest first, so that the machine's last delivery ends up the newest one.
       const collected = Object.values(list.runs)
         .filter(entry => entry.status === 'collected')
@@ -212,16 +232,17 @@ class WorkerSession {
         )
       for (const entry of collected) {
         const isStaged = staged.has(entry.runId)
-        if (entry.hasReport && this.isHere(entry.runId)) this.fetchReport(entry.runId, isStaged)
+        if (entry.hasReport && this.isHere(entry.runId))
+          await this.fetchReport(entry.runId, isStaged)
         if (!isStaged) continue
         if (this.isHere(entry.runId)) this.alreadyCollected += 1
         else {
           const reserve = reserveReached(dest, checkReserve)
           if (reserve) return reserve
-          if (!this.fetchRun(entry)) continue
+          if (!(await this.fetchRun(entry))) continue
           this.pulled += 1
         }
-        this.removeStaged(entry.runId)
+        await this.removeStaged(entry.runId)
       }
       return null
     } finally {
@@ -229,13 +250,22 @@ class WorkerSession {
     }
   }
 
-  private sweepThere(): void {
+  /** Clean the finished runs there. Touches nothing here, so all workers can do it at once. */
+  async sweepThere(): Promise<CommandResult> {
     const { roots, staging, minFreeGb } = this.request
     const remoteRepo = this.request.remoteRepos?.[this.worker] ?? this.request.remoteRepo
     const command =
       `node ${remoteRepo}/tools/run-viewer/collect/sweep.mts --roots ${quoted(roots)} ` +
       `--dest ${staging} --from ${this.worker} --min-free-gb ${minFreeGb} --json`
-    const result = this.runner.ssh(this.worker, command)
+    const start = performance.now()
+    try {
+      return await this.runner.ssh(this.worker, command)
+    } finally {
+      this.sweepMs = Math.round(performance.now() - start)
+    }
+  }
+
+  private readSummary(result: CommandResult): void {
     // 1: some runs were refused; the others are staged all the same.
     if (result.status !== 1) succeeded('the sweep there', result)
     let summary: Read<typeof sweepSummary>
@@ -253,25 +283,36 @@ class WorkerSession {
     }
   }
 
-  private rsync(from: string, to: string, options: readonly string[] = []): CommandResult {
+  private async rsync(
+    from: string,
+    to: string,
+    options: readonly string[] = [],
+  ): Promise<CommandResult> {
     ownerOnlyDir(to)
     const source = `${this.worker}:${rsyncPath(this.request.staging)}/${from}`
     // Without -l, links stay behind.
-    return this.runner.rsync(['-rt', '--chmod=D700,F600', ...options, '--', source, `${to}/`])
+    const args = ['-rt', '--chmod=D700,F600', ...options, '--', source, `${to}/`]
+    const start = performance.now()
+    try {
+      return await this.runner.rsync(args)
+    } finally {
+      this.rsyncMs += Math.round(performance.now() - start)
+    }
   }
 
   /** The staging folder's list; a worker without any run has none, which is an empty one. */
-  private fetchList(): Manifest {
+  private async fetchList(): Promise<Manifest> {
     const dir = join(this.inbox, '.list')
-    succeeded('rsync', this.rsync('manifest.json', dir, ['--ignore-missing-args']))
+    succeeded('rsync', await this.rsync('manifest.json', dir, ['--ignore-missing-args']))
     return readManifest(dir)
   }
 
   /** The runs whose staged copy is there and marked as cleaned. */
-  private stagedCopies(): ReadonlySet<string> {
+  private async stagedCopies(): Promise<ReadonlySet<string>> {
     const runs = `${this.request.staging}/runs`
     const find = `find . -mindepth 2 -maxdepth 2 -type f -name ${CLEANED_MARKER}`
-    const found = this.runner.ssh(this.worker, `[ -d ${runs} ] || exit 0; cd ${runs} && ${find}`)
+    const command = `[ -d ${runs} ] || exit 0; cd ${runs} && ${find}`
+    const found = await this.runner.ssh(this.worker, command)
     const ids = succeeded('listing the staged copies', found)
       .split('\n')
       .map(line => parseRunId(line.split('/')[1]))
@@ -281,16 +322,16 @@ class WorkerSession {
   private isHere(runId: string): boolean {
     const { dest } = this.request
     return (
-      readManifest(dest).runs[runId]?.status === 'collected' && existsSync(join(dest, 'runs', runId))
+      this.listHere().runs[runId]?.status === 'collected' && existsSync(join(dest, 'runs', runId))
     )
   }
 
   /** Whether the run is in the list here afterwards. */
-  private fetchRun(entry: ManifestEntry): boolean {
+  private async fetchRun(entry: ManifestEntry): Promise<boolean> {
     const { runId } = entry
     const copy = join(this.inbox, 'runs', runId)
     const excludes = NEVER_COPIED.map(pattern => `--exclude=${pattern}`)
-    const result = this.rsync(`runs/${runId}/`, copy, excludes)
+    const result = await this.rsync(`runs/${runId}/`, copy, excludes)
     if (RSYNC_PARTIAL.has(result.status)) {
       this.report(`run ${runId} did not arrive whole: ${result.stderr.trim()}`)
     } else {
@@ -304,13 +345,13 @@ class WorkerSession {
   }
 
   /** The cleaned report of a run that is here without one. It stays there, so that it is not cleaned again. */
-  private fetchReport(runId: string, isStaged: boolean): void {
+  private async fetchReport(runId: string, isStaged: boolean): Promise<void> {
     const { dest } = this.request
     const place = join('runs', runId, REPORT_FILE)
     if (existsSync(join(dest, place))) return
     const from = isStaged ? place : lateReportPath(runId)
     const arrived = join(this.inbox, '.reports', runId)
-    succeeded('rsync', this.rsync(from, arrived, ['--ignore-missing-args']))
+    succeeded('rsync', await this.rsync(from, arrived, ['--ignore-missing-args']))
     const file = join(arrived, basename(from))
     if (!existsSync(file)) return
     const text = readRegularFile(file).toString('utf8')
@@ -331,42 +372,53 @@ class WorkerSession {
     return problems.length > 0
   }
 
-  private removeStaged(runId: string): void {
+  private async removeStaged(runId: string): Promise<void> {
     const command = `rm -rf -- ${this.request.staging}/runs/${runId}`
-    succeeded('removing a staged copy', this.runner.ssh(this.worker, command))
+    succeeded('removing a staged copy', await this.runner.ssh(this.worker, command))
   }
 }
 
-export function pullSweep(request: PullRequest, runner: PullRunner): PullSummary {
+export async function pullSweep(request: PullRequest, runner: PullRunner): Promise<PullSummary> {
   const { dest, minFreeGb } = request
   const checkReserve = () => checkDiskReserve(dest, minFreeGb, Date.now(), runner.statfs)
   const workers: WorkerPull[] = []
   const problems = new Set<string>()
-  let diskReserve: DiskReserve | null = null
   ownerOnlyDir(dest)
   // Two pulls at once would clear each other's inboxes.
-  withCollectionLock(join(dest, INBOX), () => {
-    dropOlderFormat(dest)
-    // Whole copies that a pull which died had not moved in yet.
-    for (const problem of receiveDeliveries(dest).problems) problems.add(problem)
-    for (const worker of request.workers) {
-      diskReserve = reserveReached(dest, checkReserve)
-      if (diskReserve) return
-      const session = new WorkerSession(worker, request, runner, problem =>
-        problems.add(`${worker}: ${problem}`),
-      )
-      try {
-        diskReserve = session.pull(checkReserve)
-      } catch (error) {
-        problems.add(`${worker}: ${messageOf(error)}`)
-      }
-      const { pulled, alreadyCollected, workerReserveReached } = session
-      workers.push({ worker, pulled, alreadyCollected, workerReserveReached })
-      if (diskReserve) return
-    }
+  using _ = collectionLock(join(dest, INBOX))
+  dropOlderFormat(dest)
+  // Whole copies that a pull which died had not moved in yet.
+  for (const problem of receiveDeliveries(dest).problems) problems.add(problem)
+  let diskReserve = reserveReached(dest, checkReserve)
+  if (diskReserve) return { workers, problems: [...problems], diskReserve }
+
+  const turns = request.workers.map(worker => {
+    const session = new WorkerSession(worker, request, runner, problem =>
+      problems.add(`${worker}: ${problem}`),
+    )
+    const swept = session.sweepThere()
+    // A sweep that fails before its worker's turn is reported in that turn.
+    swept.catch(() => {})
+    return { worker, session, swept }
   })
+  for (const { worker, session, swept } of turns) {
+    diskReserve = reserveReached(dest, checkReserve)
+    if (diskReserve) break
+    try {
+      diskReserve = await session.pull(swept, checkReserve)
+    } catch (error) {
+      problems.add(`${worker}: ${messageOf(error)}`)
+    }
+    const { pulled, alreadyCollected, workerReserveReached, sweepMs, rsyncMs } = session
+    workers.push({ worker, pulled, alreadyCollected, workerReserveReached, sweepMs, rsyncMs })
+    if (diskReserve) break
+  }
+  // The next pull must not find these still running.
+  await Promise.allSettled(turns.map(({ swept }) => swept))
   return { workers, problems: [...problems], diskReserve }
 }
+
+const seconds = (ms: number): string => `${(ms / 1000).toFixed(1)}s`
 
 function usageError(message: string): never {
   console.error(`${message}\n${USAGE}`)
@@ -424,7 +476,7 @@ function readRequest(args: ReturnType<typeof readArgs>): PullRequest {
   return { workers, roots, staging, remoteRepo, remoteRepos, dest, minFreeGb }
 }
 
-function main(): number {
+async function main(): Promise<number> {
   const args = readArgs()
   const request = readRequest(args)
   const { dest } = request
@@ -433,7 +485,7 @@ function main(): number {
     console.error(`refused: ${problem}`)
     return 2
   }
-  const { workers, problems, diskReserve } = pullSweep(request, liveRunner)
+  const { workers, problems, diskReserve } = await pullSweep(request, liveRunner)
   for (const text of problems) console.error(`failed: ${text}`)
   if (diskReserve) {
     const { freeBytes, minFreeBytes } = diskReserve
@@ -442,9 +494,11 @@ function main(): number {
   const storage = storageReport(dest, readManifest(dest), Date.now())
   if (args.json) console.log(JSON.stringify({ dest, workers, problems, diskReserve, ...storage }))
   else {
-    for (const { worker, pulled, alreadyCollected, workerReserveReached } of workers) {
-      const full = workerReserveReached ? ', its own disk is down to the floor' : ''
-      console.log(`${worker}: pulled ${pulled}, already here ${alreadyCollected}${full}`)
+    for (const pull of workers) {
+      const full = pull.workerReserveReached ? ', its own disk is down to the floor' : ''
+      const times = `sweep ${seconds(pull.sweepMs)}, rsync ${seconds(pull.rsyncMs)}`
+      const counts = `pulled ${pull.pulled}, already here ${pull.alreadyCollected}`
+      console.log(`${pull.worker}: ${counts}, ${times}${full}`)
     }
     const { totalRuns, totalBytes, bytesPerDay } = storage
     console.log(`storage: ${totalRuns} runs, ${totalBytes} bytes, ~${bytesPerDay} bytes/day`)
@@ -452,4 +506,4 @@ function main(): number {
   return problems.length > 0 ? 1 : 0
 }
 
-if (import.meta.main) process.exitCode = main()
+if (import.meta.main) process.exitCode = await main()

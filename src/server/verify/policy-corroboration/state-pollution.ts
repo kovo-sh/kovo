@@ -38,10 +38,12 @@ import {
   forkScopeClauseOf,
   handedNothingTo,
   hidValueNonePresented,
+  NO_RECORDED_STATE,
   ownStateReaderOf,
   ranOnForeignFork,
   type ForkScopeClause,
   type OwnStateReader,
+  type RecordedState,
 } from './fork-universe-scope.ts'
 import {
   evidenceOfTie,
@@ -224,14 +226,18 @@ function roundOwnersOf({ claims, canaries, facts }: KernelInputSnapshotV1, probe
  * are read back only once a value is asked about: most capsules never ask.
  */
 function knownToRunOf(
-  { facts, runGrantCustody }: KernelInputSnapshotV1,
-  isBefore: (a: KisFact, b: KisFact) => boolean,
+  snapshot: KernelInputSnapshotV1,
   { stateHistoryOf, recordedBefore }: RunAuthority,
 ): OwnStateReader {
+  const { claims, facts, runGrantCustody } = snapshot
+  const cited = claimReferencedIds(snapshot)
+  const runWide = new Set((claims.priorRunGrants ?? []).filter(id => !cited.has(id)))
+  const isBefore = (a: KisFact, b: KisFact): boolean =>
+    surelyBefore(a, b, !runWide.has(a.exchangeId) && !runWide.has(b.exchangeId))
   let reader: OwnStateReader | null = null
   return (read, v) => {
     reader ??= ownStateReaderOf(facts, isBefore, {
-      facts: stateHistoryOf(facts),
+      ...stateHistoryOf(facts),
       recordedBefore,
       personaIdentities: runGrantCustody?.personaIdentities ?? [],
     })
@@ -255,17 +261,12 @@ interface WindowGrant extends GrantCandidate {
 function windowGrantsOf(
   snapshot: KernelInputSnapshotV1,
   scanned: readonly GrantCandidate[],
-  run: RunAuthority,
+  routes: DeclaredRouteReader,
+  isKnown: OwnStateReader,
 ): readonly WindowGrant[] {
   const probe = snapshot.facts.find(f => f.exchangeId === snapshot.claims.probe)
   if (scanned.length === 0 || probe === undefined) return []
-  const routes = run.declaredRoute
   const { own, foreign } = restingReadsOf(snapshot, probe)
-  const cited = claimReferencedIds(snapshot)
-  const runWide = new Set((snapshot.claims.priorRunGrants ?? []).filter(id => !cited.has(id)))
-  const isBefore = (a: KisFact, b: KisFact): boolean =>
-    surelyBefore(a, b, !runWide.has(a.exchangeId) && !runWide.has(b.exchangeId))
-  const isKnown = knownToRunOf(snapshot, isBefore, run)
   const isInertWord = ({ grant, basis }: GrantCandidate): boolean =>
     basis === 'route_word' &&
     ranOnForeignFork(grant, [probe]) &&
@@ -410,11 +411,12 @@ function capsulePollutionOf(
     standing.every(c => c === LEXICAL_GRANT_CITED) &&
     untiedWordsReaderOf(snapshot, run.declaredRoute)(named)
   const isExplained = (named.length > 0 && !isNamedByWordsAlone) || !restsOnAuthority
+  const isKnown = knownToRunOf(snapshot, run)
   const candidates =
     isExplained && spoken !== 'round_readback_window'
       ? []
-      : grantCandidatesOf(snapshot, run.declaredRoute, run.recordedBefore)
-  const grants = windowGrantsOf(snapshot, candidates, run)
+      : grantCandidatesOf(snapshot, run.declaredRoute, run.recordedBefore, isKnown)
+  const grants = windowGrantsOf(snapshot, candidates, run.declaredRoute, isKnown)
   const kept = isExplained ? [] : grants
   const behind = [...new Set([...named, ...kept.map(({ grant }) => grant)])]
   if (code === undefined && behind.length === 0) {
@@ -475,10 +477,10 @@ export interface RunAuthority {
    */
   readonly recordedBefore: (a: RecordedExchange, b: RecordedExchange) => boolean
   /**
-   * Every exchange the run recorded on the live target and on the forks `reads` ran on, each naming its universe
-   * (`RunStateHistory.facts`). `[]`: no run is recorded, or one that may have touched them cannot be read or placed.
+   * Every exchange the run recorded on the live target and on the forks `reads` ran on, and apart from them those of no
+   * attested universe. `NO_RECORDED_STATE`: no run is recorded, or one that may have touched them cannot be read.
    */
-  readonly stateHistoryOf: (reads: readonly KisFact[]) => readonly KisFact[]
+  readonly stateHistoryOf: (reads: readonly KisFact[]) => RecordedState
   readonly windowGrants: WindowGrantReading
   /** `set_aside`: what the recorded wire settles by itself, asked only to tell what a pollution stands beside. */
   readonly pollution: 'weighed' | 'set_aside'
@@ -491,7 +493,7 @@ export const NO_RUN_AUTHORITY: RunAuthority = {
   onForkScoped: () => undefined,
   declaredRoute: NO_DECLARED_ROUTES,
   recordedBefore: () => false,
-  stateHistoryOf: () => [],
+  stateHistoryOf: () => NO_RECORDED_STATE,
   windowGrants: { kind: 'pollute' },
   pollution: 'weighed',
 }

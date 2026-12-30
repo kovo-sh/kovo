@@ -56,7 +56,10 @@ import {
   type DeclaredRouteReader,
   type HeldRoute,
 } from '../verify/policy-corroboration/declared-route-words.ts'
-import type { RowUniverseReader } from '../verify/policy-corroboration/fork-universe-scope.ts'
+import {
+  NO_RECORDED_STATE,
+  type RowUniverseReader,
+} from '../verify/policy-corroboration/fork-universe-scope.ts'
 import {
   readKernelInputSnapshot,
   type KernelInputSnapshotV1,
@@ -326,20 +329,23 @@ export function readRunEvidence(
         : (past.get().facts.attest([recorded], rowUniverseOf)[0] ?? null)
     })
 
-  /** `RunAuthority.stateHistoryOf`: a row of no attested universe may have touched any, so none is told beside one. */
+  /**
+   * `RunAuthority.stateHistoryOf`: a row of no attested universe may have touched any, so it is told apart. One row nobody
+   * can read may have carried any value anywhere, so nothing is told beside it.
+   */
   const stateHistoryOf: RunAuthority['stateHistoryOf'] = reads => {
-    const rows = wire.get()
-    if (rows.some(r => r.forkId === null)) return []
     const forks = reads.flatMap(({ stateUniverse: at }) => (at?.kind === 'fork' ? [at.forkId] : []))
     const states = new Set<string | null>([CANONICAL_UNIVERSE, ...forks])
     const facts: KisFact[] = []
-    for (const { id, forkId } of rows) {
-      if (!states.has(forkId)) continue
+    const unattestedSenders: KisFact[] = []
+    for (const { id, forkId } of wire.get()) {
+      if (forkId !== null && !states.has(forkId)) continue
       const read = readExchange(id)
-      if (read === null) return []
-      facts.push(read)
+      if (read === null) return NO_RECORDED_STATE
+      if (forkId === null) unattestedSenders.push(read)
+      else facts.push(read)
     }
-    return facts
+    return { facts, unattestedSenders }
   }
 
   /** The capsule beside the run's own reads that rank its principals (`dominatesOnWire`). */

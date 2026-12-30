@@ -302,6 +302,15 @@ export async function distroRuns(ctx) {
 }
 
 /**
+ * Is the `kovo` distro off for certain? Only a list that WSL gave, and that does not name it, says so: a `wsl` that does not start names no
+ * error of WSL either ({@link distroRuns}). @param {RuntimeCtx} ctx @returns {Promise<boolean>} false: it runs, or that is not known
+ */
+export async function distroProvenOff(ctx) {
+  const running = await run(ctx, 'wsl', ['--list', '--running', '--quiet'])
+  return running.code === 0 && !listsKovo(running)
+}
+
+/**
  * Stop the `kovo` distro and keep it with its disk, so that the next start is of the same distro (`kovo down`, and an uninstall
  * without --purge). Its Docker ends first, in order: `wsl --terminate` is a power cut for what still runs. Only this distro: never
  * `wsl --shutdown`, which would end the user's own distros too.

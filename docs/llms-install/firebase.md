@@ -115,8 +115,8 @@ setting, set it to the lab's address of the app (`kovo lab boot --plan --service
 
 ## What the lab does not have
 
-Sign-in with Google and other providers, by phone and with a second factor, and App Check. The ready message lists them, and the scan does
-not test them. **Firestore, the Realtime Database, Storage and Functions are not part of it.** When the app needs one, run Google's
+Sign-in with Google and other providers, by phone and with a second factor, and App Check. The ready message of `kovo lab boot` and
+the closing message of `kovo setup` list them, and the scan does not test them. **Firestore, the Realtime Database, Storage and Functions are not part of it.** When the app needs one, run Google's
 emulator for it as "Firebase" in `kovo guide external-services` says, with the same project id, and leave its `auth` emulator out.
 
 A call that the service does not know is refused with `UNEXPECTED_PARAMETER` or `404`. `kovo lab logs kovo-firebase --json` shows

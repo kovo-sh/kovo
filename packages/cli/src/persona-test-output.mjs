@@ -17,7 +17,7 @@ import { THIS_COMPUTER, kovoCommand } from './user-command.mjs'
  * @typedef {'yes' | 'no' | 'cannot_tell' | 'page_refused' | 'not_checked'} SignsIn what Kovo knows of the sign-in. `page_refused`: it
  *   worked, but the check page did not let the account in or is not there; `not_checked`: Kovo or the app did not let the check happen
  * @typedef {{ persona: PersonaView, status: TestStatus, signsIn: SignsIn, check: import('./persona-sign-in-check.mjs').SignInCheck, say: Say,
- *   appSays: import('./persona-app-says.mjs').AppFact[] | null,
+ *   appSays: import('./persona-app-says.mjs').AppSays | null,
  *   note: AccountNote, rateLimit: import('./persona-sign-in-check.mjs').RateLimitWait | null, duplicateOf: string[] }} TestedPersona
  * @typedef {{ status: TestStatus, message: string, data: Record<string, unknown>, fixes: Fix[] }} TestReport
  */
@@ -60,7 +60,7 @@ function groupsOf(tested) {
 /** What the app says of the accounts that sign in. @param {TestedPersona[]} tested @param {string} projectId @param {{ platform: string }} ctx */
 const appSaysOf = (tested, projectId, ctx) =>
   appSaysReport(tested.flatMap(({ persona, check, appSays, duplicateOf }) =>
-    (appSays === null ? [] : [{ persona, page: `${check.method} ${check.origin}${check.path}`, facts: appSays, duplicateOf }])), projectId, ctx)
+    (appSays === null ? [] : [{ persona, page: `${check.method} ${check.origin}${check.path}`, ...appSays, duplicateOf }])), projectId, ctx)
 
 /** What the app may lack of these accounts. @param {TestedPersona[]} tested @param {'terminal' | 'envelope'} reader */
 const heldBackOf = (tested, reader) =>

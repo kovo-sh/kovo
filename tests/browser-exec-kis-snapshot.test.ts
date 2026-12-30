@@ -43,6 +43,7 @@ function navigation(id: string, startedAtMs: number, fires: boolean) {
     bindingInstalled: true,
     bindingInvoked: fires,
     carriesNonce: false,
+    committedUrls: [`${ORIGIN}/boards/873102921?access_token=${URL_SECRET}`],
     witnesses: fires
       ? [
           {
@@ -114,7 +115,7 @@ test('browser_exec capture persists a secret-free causal capsule that replays to
   const { facade, json } = persist(armed())
   assert.ok(facade.ok, JSON.stringify(facade))
   assert.equal(facade.family, 'browser_exec')
-  // The executing frame URL's credential-bearing query is redacted from the persisted sink custody.
+  // The credential-bearing query of the committed URL and of the executing frame URL is redacted from the persisted sink custody.
   assert.ok(!json.includes(URL_SECRET), 'persisted capsule leaks a credential-bearing value')
   // The host-minted sink nonce is kernel evidence: shielded from redaction, kept verbatim.
   assert.ok(json.includes(NONCE))

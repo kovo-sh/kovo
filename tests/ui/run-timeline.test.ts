@@ -175,7 +175,10 @@ async function recordAgents(
     lives.push(start('w1', { role: 'finder', route: null, start: by, lead: null }))
   })
   const [finder] = lives
-  await turnOf(await open('w1', finder!), ['w1', 'call_lead', 'bash'])
+  const finding = await open('w1', finder!)
+  await turnOf(finding, ['w1', 'call_lead', 'bash'])
+  const gone = () => Promise.reject(new Error('The shell went away.'))
+  await assert.rejects(finding.tool({ id: 'call_gone', function: { name: 'bash' } }, gone))
   const route = 'POST /api/orgs/:id/members/:id/roles'
   const lead = { seq: 12, postedBy: 'w1' }
   const prover = start('w2', { role: 'prover', route, start: { by: 'kovo' }, lead })
@@ -383,6 +386,25 @@ test('run timeline page', async t => {
     await row('w2 prover').getByText('failed', { exact: true }).waitFor()
     assert.equal(await page.locator('[data-row] [data-bar]').count(), 4)
     await checkLayout('agents')
+
+    const stopped = row('w1 finder').getByRole('button')
+    assert.equal(await stopped.innerText(), 'stopped')
+    assert.equal(await stopped.getAttribute('aria-label'), 'Show 1 failed turn')
+    await stopped.click()
+    const line = page.locator('[data-row="w1.turn-1"]')
+    await line.waitFor()
+    assert.equal(await chat.count(), 0, 'the status opens no chat')
+    await checkLayout('stopped-agent-failed-turns')
+    await stopped.click()
+    await line.waitFor({ state: 'detached' })
+    for (const name of ['Root (1 turn)', 'w2 prover'])
+      assert.equal(await row(name).getByRole('button').count(), 0, 'no failed turn, plain text')
+    const iconX = (name: string) =>
+      row(name)
+        .locator('svg')
+        .first()
+        .evaluate(el => el.getBoundingClientRect().x)
+    assert.equal(await iconX('w1 finder'), await iconX('w2 prover'), 'the names line up')
 
     await row('Root (1 turn)').click()
     await chat.getByRole('link', { name: 'w1 finder: src/items' }).click()

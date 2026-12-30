@@ -59,6 +59,7 @@ test('role-label-only edit of a json login persona keeps unrendered loginConfig 
         passwordField: 'pass',
         tokenJsonPath: 'data.session.access_token',
         headers: { apikey: 'public-anon-key' },
+        clerkRole: 'org:manager',
       },
       secret: 'member-password',
     }),
@@ -100,12 +101,14 @@ test('role-label-only edit of a json login persona keeps unrendered loginConfig 
       passwordField: after?.passwordField,
       tokenJsonPath: after?.tokenJsonPath,
       headers: after?.headers,
+      clerkRole: after?.clerkRole,
     },
     {
       emailField: 'username',
       passwordField: 'pass',
       tokenJsonPath: 'data.session.access_token',
       headers: { apikey: 'public-anon-key' },
+      clerkRole: 'org:manager',
     },
     'edit form omitted these fields; the stored login config must keep them',
   )

@@ -3,8 +3,14 @@
  * recorder on a hand-moved clock and read back by the real reader (no browser, no network, <5s).
  */
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { registerHooks } from 'node:module'
 import { setImmediate as settled } from 'node:timers/promises'
 import test from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import ts from 'typescript-v6'
 import { CallFacts, failedWith } from '../src/server/observability/loop-call-facts.ts'
 import { openLoopTimeline, type AgentStop } from '../src/server/observability/loop-timeline.ts'
 import {
@@ -14,8 +20,24 @@ import {
 import { LoopReader } from '../src/server/observability/loop-timeline-reader.ts'
 import { openChatFeed, type ChatState } from '../tools/run-viewer/ui/run-timeline/chat-feed.ts'
 import { causeOf } from '../tools/run-viewer/ui/run-timeline/failed-turn-reasons.ts'
-import { timelineRows } from '../tools/run-viewer/ui/run-timeline/model.ts'
+import { parseOpen, timelineRows } from '../tools/run-viewer/ui/run-timeline/model.ts'
 import type { AgentChat } from '../tools/run-viewer/ui/run-timeline/shown-answers.ts'
+
+// Node strips types but does not compile JSX.
+registerHooks({
+  load(url, context, nextLoad) {
+    if (!url.endsWith('.tsx')) return nextLoad(url, context)
+    const { outputText } = ts.transpileModule(readFileSync(fileURLToPath(url), 'utf8'), {
+      compilerOptions: {
+        jsx: ts.JsxEmit.ReactJSX,
+        module: ts.ModuleKind.ESNext,
+        target: ts.ScriptTarget.ES2022,
+      },
+    })
+    return { format: 'module', source: outputText, shortCircuit: true }
+  },
+})
+const { TimelineTable } = await import('../tools/run-viewer/ui/run-timeline/timeline-table.tsx')
 
 const usage = { inputTokens: 9, cachedInputTokens: 0, outputTokens: 1, costUsd: 0.001 }
 const answer = { model: 'mock-model', finishReason: 'tool_calls', toolCalls: [], usage }
@@ -96,8 +118,33 @@ function recorder() {
     rows(executing)
       .filter(({ failedTurn }) => failedTurn)
       .map(({ id, result }) => [id, result])
-  return { events, root, turn, worker, finish, rows, row, lines }
+  /** One row's HTML. `open` as the page's URL holds it. */
+  const html = (id: string, executing = false, open = 'continuous_loop') => {
+    const ignore = () => {}
+    const page = renderToStaticMarkup(
+      createElement(TimelineTable, {
+        ...{ timeline: buildRunTimeline(events, executing), open: parseOpen(open), now },
+        ...{ activeId: null, panelRowId: null, panelTurn: null, isStepOpen: false },
+        ...{ stepHref: String, onActivate: ignore, onOpenChange: ignore },
+        ...{ onOpenStep: ignore, onOpenChat: ignore },
+      }),
+    )
+    return page.split('<div').find(part => part.includes(`data-row="${id}"`)) ?? ''
+  }
+  return { events, root, turn, worker, finish, rows, row, lines, html }
 }
+
+/** The status button's name and whether its list is open; null when the status is plain text. */
+const buttonIn = (row: string) => {
+  const [, button] = /<button ([^>]*)>/.exec(row) ?? []
+  if (button === undefined) return null
+  assert.match(button, /type="button"/)
+  const read = (name: string) => new RegExp(`${name}="([^"]*)"`).exec(button)?.[1]
+  return [read('aria-label'), read('aria-expanded')]
+}
+/** The icon paths of a row, in order. */
+const iconsIn = (row: string) => [...row.matchAll(/<path d="([^"]*)"/g)].map(([, path]) => path)
+const [RIGHT, DOWN, UP] = ['M6 4l4 4-4 4', 'M4 6l4 4 4-4', 'M4 10l4-4 4 4']
 
 const MISUSE: Fail = ['sandbox_api_misuse']
 const MISUSED = 'Used Kovo’s proof tools the wrong way (sandbox_api_misuse)'
@@ -112,6 +159,10 @@ test('1. an agent without a failed turn has no arrow and is ok', async () => {
   const action = run.rows().find(({ id }) => id === 'w1')!.action
   assert.deepEqual(action, { kind: 'open_chat', agentId: 'w1' })
   assert.deepEqual(run.lines(), [])
+  const html = run.html('w1')
+  assert.match(html, />ok</)
+  assert.equal(buttonIn(html), null)
+  for (const arrow of [RIGHT, DOWN, UP]) assert.equal(iconsIn(html).includes(arrow), false)
 })
 
 test('2. one failed turn warns, and its line is there once the list is open', async () => {
@@ -130,6 +181,7 @@ test('2. one failed turn warns, and its line is there once the list is open', as
   )
   const { action } = closed.find(({ id }) => id === 'w1')!
   assert.deepEqual(action, { kind: 'open_chat', agentId: 'w1', expanded: false })
+  assert.deepEqual(buttonIn(run.html('w1')), ['Show 1 failed turn', 'false'])
 })
 
 test('3. several failed commands of a turn share a line, each cause once', async () => {
@@ -165,6 +217,8 @@ test('6. a stopped agent stays stopped', async () => {
   await run.turn(agent, 1, { outer: MISUSE })
   stop({ kind: 'stopped_by_root' })
   assert.deepEqual(run.row('w1'), ['partial', 'stopped', 'stopped by the Root, 1 failed turn'])
+  assert.match(run.html('w1'), /<button [^]*>stopped<[^]*<\/button>/)
+  assert.deepEqual(buttonIn(run.html('w1')), ['Show 1 failed turn', 'false'])
   assert.equal(run.lines().length, 1)
 })
 
@@ -173,6 +227,8 @@ test('7. a running agent stays running; lost with its host, it died', async () =
   const { agent } = run.worker()
   await run.turn(agent, 1, { outer: MISUSE })
   assert.deepEqual(run.row('w1', true), ['running', 'running', '1 failed turn'])
+  assert.match(run.html('w1', true), /<button [^]*>running<[^]*<\/button>/)
+  assert.deepEqual(buttonIn(run.html('w1', true)), ['Show 1 failed turn', 'false'])
   assert.equal(run.row('continuous_loop', true)[0], 'running')
   assert.equal(run.lines(true).length, 1)
   assert.equal(run.row('w1')[0], 'failed')
@@ -193,6 +249,26 @@ test('8. the Root warns when it went on, and is red when a model call ended it',
   await run.turn(run.root, 4, {})
   await run.finish()
   assert.deepEqual(run.row('root'), [...own, 'finished, 2 failed turns'])
+})
+
+test('the status of an agent has the arrow; a row that holds other rows keeps its own', async () => {
+  const run = recorder()
+  await run.turn(run.root, 1, { outer: MISUSE })
+  await run.turn(run.root, 2, { outer: MISUSE })
+  await run.finish()
+  const closed = run.html('root')
+  assert.deepEqual(buttonIn(closed), ['Show 2 failed turns', 'false'])
+  assert.equal(iconsIn(closed).at(-1), DOWN, 'after the words')
+  assert.equal(iconsIn(closed).includes(RIGHT), false, 'none before the name')
+  const open = run.html('root', false, 'continuous_loop.root')
+  assert.deepEqual(buttonIn(open), ['Show 2 failed turns', 'true'])
+  assert.equal(iconsIn(open).at(-1), UP)
+  const loop = [run.html('continuous_loop', false, 'root'), run.html('continuous_loop')]
+  assert.deepEqual(
+    loop.map(html => iconsIn(html)[0]),
+    [RIGHT, DOWN],
+  )
+  assert.deepEqual(loop.map(buttonIn), [null, null])
 })
 
 test('9. an old record without a code shows the error’s own name', async () => {

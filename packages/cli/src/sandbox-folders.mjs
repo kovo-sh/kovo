@@ -12,7 +12,7 @@ import { runningLabJobs, stopRunningLabs } from './lab-stop.mjs'
 import { askFirst } from './lab-without-record.mjs'
 import { closeMachineFolders, machineFolders } from './runtime/index.mjs'
 import { machineHere } from './runtime/own-machine.mjs'
-import { usersOwnInMachine } from './sandbox-stop.mjs'
+import { usersOwnInMachine, whyStaysOn } from './sandbox-stop.mjs'
 import { stackRuntime } from './stack-engine.mjs'
 import { isKovoLabelled } from './stack-owner.mjs'
 import { assertNever, capital } from './util.mjs'
@@ -39,12 +39,12 @@ function scanInTheWay(scans) {
 }
 
 /** Kovo's stack, which runs meanwhile, its scan workers and its labs. @param {StackConfig} config */
-const isKovos = ({ project }) => (/** @type {import('./sandbox-stop.mjs').RunningContainer} */ container) =>
+export const isKovos = ({ project }) => (/** @type {import('./sandbox-stop.mjs').RunningContainer} */ container) =>
   container.labels[PROJECT_LABEL] === project || labProjectOf(container) !== undefined || isKovoLabelled(container.labels) ||
   LAB_COPY_LABEL in container.labels
 
 /** Stop the labs, which come back at the next step. @returns {Promise<string | null>} why one still runs, as a clause */
-async function stopLabs(ctx, config) {
+export async function stopLabs(ctx, config) {
   const labs = await stopRunningLabs(ctx, labEngine(ctx, config.home, config), config.home, true)
   if (labs.kind === 'failed') return `Docker in it did not list the labs (${redactText(labs.reason)})`
   const failed = labs.labs.flatMap(({ name, stop }) => (stop.kind === 'failed' ? [`${name} (${redactText(stop.reason)})`] : []))
@@ -76,7 +76,7 @@ export async function closeSandboxFolders(ctx, config, scanUse, onRestart) {
   const once = '; when that is over, `kovo up` restarts it without them'
   const busy = runningLabJobs(config.home, ctx.now()).length > 0
     ? 'a lab is being started in it'
-    : scanInTheWay(await scanUse()) ?? (await usersOwnInMachine(ctx, config, isKovos(config)))
+    : scanInTheWay(await scanUse()) ?? whyStaysOn(await usersOwnInMachine(ctx, config, isKovos(config)))
   if (busy !== null) return leftOpen(busy, once)
   // Before a lab stops for it.
   askFirst(ctx, config.home)

@@ -8,6 +8,7 @@
  * - `kovo.users.owner.secret('password')` substitutes the vault password on the wire, never into the script;
  * - no password or session value ever reaches the script view;
  * - an unknown persona, an unknown slot or a seam without a persona vault fails closed without vault contents;
+ * - a login that holds cookies and a token is accepted where the app takes its cookies alone, and a dead one is refused;
  * - a round that times out mid `loginAs` loop stops: no upstream login starts after the round ended.
  * Hermetic, `$0`, <5s.
  */
@@ -32,6 +33,14 @@ const PASSWORD = `pw-${'q'.repeat(20)}-vault`
 /** The persona's shared run session (its run-start login): `persona_login` generations never ride it. */
 const SHARED_SID = `sid-shared-${'h'.repeat(16)}`
 
+/** What a request to a cookie-only part carried, and whether the app took it. */
+interface PartAsk {
+  readonly path: string
+  readonly sid: string | null
+  readonly bearer: string | null
+  readonly accepted: boolean
+}
+
 /** Stateful target: `POST /login` (email + password) sets a fresh `sid`; `/me` answers only a live `sid`. */
 function loginTarget() {
   let seq = 0
@@ -39,6 +48,7 @@ function loginTarget() {
   const issued: string[] = []
   const loginBodies: string[] = []
   const meSids: string[] = []
+  const partAsks: PartAsk[] = []
   const login = (): string => {
     const sid = `sid-${++seq}-${'s'.repeat(16)}`
     live.add(sid)
@@ -77,6 +87,14 @@ function loginTarget() {
         body: JSON.stringify({ token: fresh }),
       }
     }
+    // Two parts that take the cookie and refuse any token beside it.
+    if (url.pathname.startsWith('/admin/') || url.pathname.startsWith('/billing/')) {
+      const accepted = bearer === undefined && sid !== undefined && live.has(sid)
+      partAsks.push({ path: url.pathname, sid: sid ?? null, bearer: bearer ?? null, accepted })
+      return accepted
+        ? { status: 200, headers: json, body: '{"account":"acct-alice"}' }
+        : { status: 401, headers: json, body: '{"error":"login required"}' }
+    }
     if (url.pathname === '/me') {
       if (sid === undefined || !live.has(sid))
         return { status: 401, headers: json, body: '{"error":"login required"}' }
@@ -85,7 +103,8 @@ function loginTarget() {
     }
     return { status: 404, headers: json, body: '{}' }
   }
-  return { login, transport, issued, loginBodies, meSids }
+  const end = (sid: string): void => void live.delete(sid)
+  return { login, end, transport, issued, loginBodies, meSids, partAsks }
 }
 
 const alice: ResolvedPersona = {
@@ -101,11 +120,25 @@ const alice: ResolvedPersona = {
   session: { headerType: 'cookie', value: `sid=${SHARED_SID}`, adapterUsed: 'json' },
 }
 
-function harness(runId: string, opts: { readonly vault: boolean; readonly mintDelayMs?: number }) {
+/** A sign-in that yields a cookie and its own token, checked at a cookie-only path its page never used. */
+const cookieAndToken: ResolvedPersona = {
+  ...alice,
+  loginConfig: { ...alice.loginConfig!, verifyPath: '/admin/me' },
+}
+
+function harness(
+  runId: string,
+  opts: {
+    readonly vault: boolean
+    readonly mintDelayMs?: number
+    /** Each login yields a cookie and a token; `dead`: the app has ended it already. */
+    readonly cookieAndToken?: 'live' | 'dead'
+  },
+) {
   const target = loginTarget()
   const mints: string[] = []
   const events: string[] = []
-  const vault = new Map([['alice', alice]])
+  const vault = new Map([['alice', opts.cookieAndToken === undefined ? alice : cookieAndToken]])
   const grant: Grant = {
     origin: ORIGIN,
     tier: 3,
@@ -122,7 +155,12 @@ function harness(runId: string, opts: { readonly vault: boolean; readonly mintDe
     mintIsolatedSession: async input => {
       mints.push(input.sessionKey)
       if (opts.mintDelayMs !== undefined) await new Promise(r => setTimeout(r, opts.mintDelayMs))
-      return mintedLogin({ headers: { Cookie: `sid=${target.login()}` } })
+      const sid = target.login()
+      if (opts.cookieAndToken === 'dead') target.end(sid)
+      const token: Record<string, string> = opts.cookieAndToken
+        ? { Authorization: `Bearer tok-${sid}` }
+        : {}
+      return mintedLogin({ headers: { Cookie: `sid=${sid}`, ...token } })
     },
     transport: target.transport as never,
   })
@@ -243,6 +281,41 @@ describe('production seam credential vault: persona_login / user.secret', () => 
     assertNoVaultLeak(text, h.target.issued)
     assert.equal(h.counters.get('kernel.credential_vault.bound'), 1)
     assert.equal(h.counters.get('kernel.credential_vault.login.minted'), 2)
+  })
+
+  test('a login that holds cookies and a token is accepted where the app takes its cookies alone', async t => {
+    const h = harness('run-vault-places', { vault: true, cookieAndToken: 'live' })
+    t.after(h.close)
+    const out = await h.explore(`
+const { anon, owner } = kovo.users
+const signedIn = await anon.loginAs(owner)
+console.log('LOGIN ' + (await signedIn.fetch('/admin/posts')).status)
+const fresh = await owner.freshSession()
+console.log('FRESH ' + (await fresh.fetch('/billing/plan')).status)
+`)
+    const text = JSON.stringify(out)
+    assert.equal(out.ok, true, text)
+    assert.deepEqual(
+      out.consoleLines.filter(l => /^(LOGIN|FRESH) /.test(l)),
+      ['LOGIN 200', 'FRESH 200'],
+      text,
+    )
+    assert.ok((h.counters.get('kernel.credential_vault.liveness.minted') ?? 0) >= 1)
+    assert.equal(h.counters.get('kernel.credential_vault.liveness.wire_auth_denied'), undefined)
+    // Every answer is about the login that asked: the shared session never stands in for it.
+    assert.ok(h.target.partAsks.every(({ sid }) => sid !== SHARED_SID))
+    assertNoVaultLeak(text, h.target.issued)
+  })
+
+  test('a login the app has ended is still refused after it was asked, with no other login in its place', async t => {
+    const h = harness('run-vault-places-dead', { vault: true, cookieAndToken: 'dead' })
+    t.after(h.close)
+    const out = await h.explore('await kovo.users.anon.loginAs(kovo.users.owner)')
+    assert.equal(out.ok, false, JSON.stringify(out))
+    assert.equal(h.counters.get('kernel.credential_vault.liveness.wire_auth_denied'), 1)
+    assert.equal(h.mints.length, 1)
+    assert.ok(h.target.partAsks.length > 0)
+    assert.ok(h.target.partAsks.every(({ accepted }) => !accepted))
   })
 
   test('a round timing out mid persona_login loop starts no upstream login after it ended', async t => {

@@ -1,20 +1,30 @@
 // The Clerk organizations of a lab's test accounts. In a new Clerk app every user has to belong to one, and until then the app sees
 // the account as signed out. So the account joins the organization named like its tenant, which Kovo creates when there is none.
 // Clerk is asked each time who exists and who belongs where: Kovo keeps no copy of it.
+//
+// An app may compare the role with a word of its own (`org:manager`): `--clerk-role` names it. A new role has no permissions, since
+// only the app's code knows which it asks for.
 import { clerkBackend, clerkNotDone, findClerkUser } from './lab-clerk.mjs'
 
 /**
- * @typedef {{ email: string, tenant: string, privilege: string | null }} OrganizationAccount
- * @typedef {{ kind: 'joined', role: string, created: boolean } | { kind: 'member', role: string }
- *   | import('./lab-clerk.mjs').ClerkNotDone} Membership `joined`: it is new in the organization, which `created` says is new too;
- *   `member`: it was in it already, and stays with the role it has
+ * @typedef {{ email: string, tenant: string, privilege: string | null, clerkRole: string | null }} OrganizationAccount `clerkRole`:
+ *   the role it is to have at Clerk, null for the one that its privilege says
+ * @typedef {{ kind: 'joined', organizationId: string, role: string, created: boolean }
+ *   | { kind: 'changed', organizationId: string, role: string, before: string }
+ *   | { kind: 'member', organizationId: string, role: string }} InOrganization `joined`: it is new in the organization, which `created`
+ *   says is new too; `changed`: it was in it already, and Kovo gave it another role; `member`: it was in it already, with the role it has
+ * @typedef {InOrganization | import('./lab-clerk.mjs').ClerkNotDone} Membership
+ * @typedef {Extract<import('./lab-clerk.mjs').PersonaClerk, { kind: 'clerk' }>} ClerkOfLab
  */
 
 /** One page of a list, as Clerk's API lets a caller ask for it. */
 const PAGE = 100
 
 /** @param {string | null} privilege the account's, as Kovo knows it @returns {string} Clerk's role */
-const clerkRole = privilege => (privilege === 'owner' || privilege === 'admin' ? 'org:admin' : 'org:member')
+const roleOfPrivilege = privilege => (privilege === 'owner' || privilege === 'admin' ? 'org:admin' : 'org:member')
+
+/** The first version of Clerk's API, which a request without one may get, has no address for the roles. */
+const ROLES_API_VERSION = '2025-11-10'
 
 /**
  * Every entry of one of Clerk's lists.
@@ -52,12 +62,36 @@ async function refusal(clerk, id, tenant, refused) {
 }
 
 /**
- * Make a Clerk user a member of the organization named like its tenant.
- * @param {import('./lab-clerk.mjs').ClerkFetch} fetch @param {string} secretKey @param {string} userId in Clerk
- * @param {OrganizationAccount} account @returns {Promise<Membership>}
+ * See to it that a role of the app's own exists before an account gets it. Kovo makes one only in the Clerk app it created: the user's
+ * own instance has the roles they gave it.
+ * @param {import('./lab-clerk.mjs').ClerkFetch} fetch @param {ClerkOfLab} clerk @param {string} role
+ * @returns {Promise<{ kind: 'there' } | { kind: 'made' } | import('./lab-clerk.mjs').ClerkNotDone>}
  */
-export async function joinOrganization(fetch, secretKey, userId, account) {
-  const { email, tenant, privilege } = account
+export async function readyClerkRole(fetch, { secretKey, devApp }, role) {
+  const backend = clerkBackend(fetch, secretKey, ROLES_API_VERSION)
+  const listed = await listAll(backend, '/v1/organization_roles')
+  if (listed.kind === 'failed') return clerkNotDone('to list the roles of its organizations', listed)
+  const roles = listed.entries.map(entry => String(entry?.key))
+  if (roles.includes(role)) return { kind: 'there' }
+  if (devApp === 'user') {
+    const reason = `The user's own Clerk instance has no role ${role}, and Kovo adds none there. Its roles are ${roles.join(', ')}. `
+      + 'Use one of them, or ask the user to add this one in Clerk'
+    return { kind: 'failed', reason, check: null }
+  }
+  // An organization takes only the roles of its role set, and a new one has the initial set.
+  const made = await backend('POST', '/v1/organization_roles',
+    { name: role.slice(role.indexOf(':') + 1), key: role, include_in_initial_role_set: true })
+  return made.kind === 'failed' ? clerkNotDone(`to create the role ${role}`, made) : { kind: 'made' }
+}
+
+/**
+ * Make a Clerk user a member of the organization named like its tenant. One that is in it already keeps its role, unless the account
+ * names one and the Clerk app is Kovo's.
+ * @param {import('./lab-clerk.mjs').ClerkFetch} fetch @param {ClerkOfLab} lab @param {string} userId in Clerk
+ * @param {OrganizationAccount} account its `clerkRole` exists: {@link readyClerkRole} @returns {Promise<Membership>}
+ */
+export async function joinOrganization(fetch, { secretKey, devApp }, userId, account) {
+  const { email, tenant, privilege, clerkRole } = account
   const clerk = clerkBackend(fetch, secretKey)
   const listed = await listAll(clerk, '/v1/organizations')
   if (listed.kind === 'failed') return clerkNotDone('to list its organizations', listed)
@@ -75,28 +109,53 @@ export async function joinOrganization(fetch, secretKey, userId, account) {
   const memberships = await membershipsOf(clerk, userId)
   if (memberships.kind === 'failed') return clerkNotDone(`to list the organizations of ${email}`, memberships)
   const member = memberships.entries.find(m => m?.organization?.id === id)
-  if (member !== undefined) return { kind: 'member', role: String(member.role) }
-  const role = clerkRole(privilege)
+  if (member !== undefined) {
+    const before = String(member.role)
+    if (clerkRole === null || clerkRole === before || devApp === 'user') return { kind: 'member', organizationId: id, role: before }
+    const changed = await clerk('PATCH', `/v1/organizations/${encodeURIComponent(id)}/memberships/${encodeURIComponent(userId)}`,
+      { role: clerkRole })
+    return changed.kind === 'failed'
+      ? clerkNotDone(`the role ${clerkRole} for ${email} in the organization "${tenant}"`, changed)
+      : { kind: 'changed', organizationId: id, role: clerkRole, before }
+  }
+  const role = clerkRole ?? roleOfPrivilege(privilege)
   const joined = await clerk('POST', `/v1/organizations/${encodeURIComponent(id)}/memberships`, { user_id: userId, role })
   if (joined.kind === 'failed') {
     const why = clerkNotDone(`${email} as a member of the organization "${tenant}"`, joined)
     return joined.status === null ? why : { ...why, reason: await refusal(clerk, id, tenant, why.reason) }
   }
-  return { kind: 'joined', role, created }
+  return { kind: 'joined', organizationId: id, role, created }
+}
+
+/**
+ * Where an account is a member now, asked without changing anything.
+ * @param {import('./lab-clerk.mjs').ClerkFetch} fetch @param {string} secretKey @param {string} userId in Clerk
+ * @param {{ email: string, tenant: string }} account
+ * @returns {Promise<Extract<InOrganization, { kind: 'member' }> | { kind: 'none' } | import('./lab-clerk.mjs').ClerkNotDone>} `none`: not
+ *   in the organization of its tenant
+ */
+export async function membershipNow(fetch, secretKey, userId, { email, tenant }) {
+  const memberships = await membershipsOf(clerkBackend(fetch, secretKey), userId)
+  if (memberships.kind === 'failed') return clerkNotDone(`to list the organizations of ${email}`, memberships)
+  const member = memberships.entries.find(m => m?.organization?.name === tenant)
+  return member === undefined
+    ? { kind: 'none' } : { kind: 'member', organizationId: String(member.organization.id), role: String(member.role) }
 }
 
 /**
  * The same for an account that Kovo did not create in Clerk. Only in the Clerk app Kovo made: who belongs where in the user's own
  * instance is theirs to say.
  * @param {import('./lab-clerk.mjs').ClerkFetch} fetch @param {import('./lab-clerk.mjs').PersonaClerk} clerk
- * @param {{ email: string, tenant: string | null, privilege: string | null }} account
+ * @param {{ email: string, tenant: string | null, privilege: string | null, clerkRole: string | null }} account
  * @returns {Promise<{ kind: 'not_needed' } | Membership>} `not_needed`: also when Clerk has no such user
  */
-export async function joinAsExistingUser(fetch, clerk, { email, tenant, privilege }) {
+export async function joinAsExistingUser(fetch, clerk, { email, tenant, privilege, clerkRole }) {
   if (clerk.kind === 'none' || !clerk.organizations || clerk.devApp === 'user' || tenant === null) return { kind: 'not_needed' }
   const user = await findClerkUser(fetch, clerk.secretKey, email)
   if (user.kind === 'failed') return clerkNotDone(`to look up ${email}`, user)
-  return user.kind === 'none' ? { kind: 'not_needed' } : joinOrganization(fetch, clerk.secretKey, user.id, { email, tenant, privilege })
+  if (user.kind === 'none') return { kind: 'not_needed' }
+  const role = clerkRole === null ? { kind: /** @type {const} */ ('there') } : await readyClerkRole(fetch, clerk, clerkRole)
+  return role.kind === 'failed' ? role : joinOrganization(fetch, clerk, user.id, { email, tenant, privilege, clerkRole })
 }
 
 /**
@@ -116,13 +175,27 @@ export async function organizationsOf(fetch, clerk, email) {
   return settings.kind === 'answer' && settings.body?.enabled === true ? 'in_none' : 'unknown'
 }
 
-/** What to say of a membership, with a space before it. @param {string} tenant @param {Exclude<Membership, { kind: 'failed' }>} membership
- * @param {string | null} privilege */
-export function membershipNote(tenant, membership, privilege) {
-  if (membership.kind === 'joined') {
-    return ` It is ${membership.role} of the Clerk organization "${tenant}"${membership.created ? ', which Kovo created' : ''}.`
+/**
+ * What to say of a membership, with a space before it.
+ * @param {ClerkOfLab['devApp']} devApp whose Clerk app it is
+ * @param {Pick<OrganizationAccount, 'tenant' | 'privilege' | 'clerkRole'>} account @param {InOrganization} membership
+ */
+export function membershipNote(devApp, { tenant, privilege, clerkRole }, membership) {
+  const { kind, role, organizationId } = membership
+  const id = ` The id of that organization is ${organizationId}.`
+  switch (kind) {
+    case 'joined':
+      return ` It is ${role} of the Clerk organization "${tenant}"${membership.created ? ', which Kovo created' : ''}.${id}`
+    case 'changed':
+      return ` It was in the Clerk organization "${tenant}" already, as ${membership.before}, and Kovo made it ${role}.${id}`
+    case 'member': {
+      const wanted = clerkRole ?? roleOfPrivilege(privilege)
+      const left = clerkRole !== null && devApp === 'user'
+        ? `, not ${wanted}: Kovo changes no member of the user's own Clerk instance, so ask the user to change the role there`
+        : `, not ${wanted} as its ${clerkRole === null ? 'privilege' : '`--clerk-role`'} says: Kovo left that as it is`
+      return ` It was in the Clerk organization "${tenant}" already, as ${role}${role === wanted ? '' : left}.${id}`
+    }
+    default:
+      throw new Error(`unexpected Clerk membership ${JSON.stringify(kind)}`)
   }
-  const wanted = clerkRole(privilege)
-  const other = membership.role === wanted ? '' : `, not ${wanted} as its privilege says: Kovo left that as it is`
-  return ` It was in the Clerk organization "${tenant}" already, as ${membership.role}${other}.`
 }

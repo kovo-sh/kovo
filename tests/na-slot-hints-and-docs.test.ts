@@ -215,33 +215,32 @@ describe('second-order query_differential doc', () => {
 })
 
 describe('oob_custody, browser_sso and stored compute_expr steering', () => {
-  it('keeps the external control and the internal probe in separate blocks', () => {
+  it('keeps the inert control and the metadata probe in separate blocks, never a blind internal probe', () => {
     const bound = externalOnlyHint({
       ...{ kind: 'bound', address: '127.0.0.1', addressClass: 'loopback', tls: false },
       source: 'dedicated_private',
     })
     for (const text of [INTERNAL_CONTROL_OVERLAP_HINT, bound]) {
-      assert.match(
-        text,
-        /external control and the internal probe in separate blocks, one state-changing request each/,
-      )
+      assert.match(text, /use the metadata carrier, one state-changing request per block/)
       assert.match(
         text,
         /kovo\.control\(\(\) => send\(kovo\.mint\('oobCanary', \{ carrier: 'inert' \}\)\)\)/,
       )
       assert.match(
         text,
-        /kovo\.probe\(\(\) => send\(kovo\.mint\('oobCanary', \{ carrier: 'internal' \}\)\)\)/,
+        /kovo\.probe\(\(\) => send\(kovo\.mint\('oobCanary', \{ carrier: 'imds' \}\)\)\)/,
       )
-      assert.match(text, /never send both from one kovo\.probe/)
+      assert.doesNotMatch(text, /carrier: 'internal'/)
+      assert.match(text, /prove file_boundary/)
     }
-    // A run that cannot mint the internal carrier is never told to use it.
+    // A run that cannot mint the metadata carrier is never told to use it.
     const unbound = externalOnlyHint({ kind: 'unavailable', reason: 'not_bound' })
     assert.equal(unbound, 'internalSentinelAvailable=false.')
     const doc = sectionOf('03-mint-and-handles.md', '## Out-of-band arms')
     assert.match(doc, /oob_internal_control_overlap/)
     assert.match(doc, /oob_external_blind_webhook_only/)
-    assert.match(scriptIn(doc), /kovo\.control\(.*'inert'[\s\S]*kovo\.probe\(.*'internal'/)
+    assert.match(scriptIn(doc), /kovo\.control\(.*'inert'[\s\S]*kovo\.probe\(.*'imds'/)
+    assert.doesNotMatch(doc, /carrier: 'internal'/)
   })
 
   it('sends the SSO callback to the app, never through route.fulfill', () => {
