@@ -309,9 +309,9 @@ interface DiffPhaseRun extends PhaseRun {
 
 /**
  * What a phase is as a browser-execution arm (`browserExecArmReceiptOf`): `plant` = the sink nonce's one planting write,
- * beside the page visits that render it; `visit` = page visits alone, the first page read their document. A `visit` only
- * settles what the causal slot resolver refused, so an explicitly returned page read still names its request. A readback
- * may be a `visit` (the viewer's page rendering the plant), never a `plant`.
+ * beside the page visits that render it; `visit` = page visits alone, the first page read their document. A `visit`
+ * yields to the one read the causal slot resolver found and to an explicitly returned page read, never to a write its page
+ * sent by itself. A readback may be a `visit` (the viewer's page rendering the plant), never a `plant`.
  */
 export type BrowserArmReceipt =
   | { readonly kind: 'none' }
@@ -426,8 +426,10 @@ function attributedExchange(
     if (resolved.kind === 'refused') throw misuse(causalSlotRefusalMessage(label, resolved.refusal))
     throw misuse(`${label} returned a response that is not its attributed request`)
   }
+  // A lone write of a `visit` is its page's own background one: the phase is the document, never that write.
+  if (receipt.kind === 'visit' && !(resolved.kind === 'resolved' && isReplaySafeReadMethod(resolved.exchange.method)))
+    return receipt.exchange
   if (resolved.kind === 'resolved') return resolved.exchange
-  if (receipt.kind === 'visit') return receipt.exchange
   if (readBackWrite !== null) return readBackWrite
   throw misuse(
     `${causalSlotRefusalMessage(label, resolved.refusal)}${pageHintOf(resolved.refusal)}`,

@@ -37,6 +37,7 @@ import { projectBrowserTrace } from './prove-browser-composite-bridge.ts'
 import { mintHandle } from './prove-host-mints-nonauthz.ts'
 import { evidenceFactLog, type ProveEvidenceBinding } from './prove-host-ports.ts'
 import { assertNever } from '../../run-status.ts'
+import { BINDING_NOT_INVOKED } from '../leads/reject-lattice.ts'
 import { replaceHandlesRaw, substituteUrlHandles } from './prove-sandbox-api.ts'
 import {
   inferPathTemplate,
@@ -720,7 +721,15 @@ export async function sealBrowserExecRoundWithRenderSweep(
   if (swept === null) return unswept()
   const page = controlPageOf(swept.probe)
   const fired = page !== null && calledBinding(swept.probe, page)
-  return seal({ probe: swept.probe, twin: fired ? page : (swept.twin ?? twinSlot ?? page) })
+  const sealed = seal({ probe: swept.probe, twin: fired ? page : (swept.twin ?? twinSlot ?? page) })
+  if (sealed.kind !== 'armed' || live.unarmed.length === 0) return sealed
+  // A sweep that heard nothing never hides the script's own page the host could not arm.
+  const reasonFacts = (reason: string): string | null => {
+    const facts = sealed.reasonFacts(reason)
+    if (reason !== BINDING_NOT_INVOKED) return facts
+    return [...(facts === null ? [] : [facts]), unarmedPagesHint(live.unarmed)].join('; ')
+  }
+  return { ...sealed, reasonFacts }
 }
 
 /** The prove host's sealed browser-execution round (no manual probe navigation: the render sweep supplies one). */

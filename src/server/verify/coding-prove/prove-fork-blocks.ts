@@ -549,7 +549,10 @@ export function createKovoPhaseBlocks({ prove }: KovoPhaseBlocksDeps): KovoPhase
       ? Promise.resolve(null)
       : runDiffPhaseAlone(diff, 'afterRead', observe, browserExecArmReceiptOf(state))
 
-  /** Run a control thunk between its readbacks. A named one fills a slot, so it is always one exchange. */
+  /**
+   * Run a control thunk between its readbacks. A named one fills a slot, so it is always one exchange; `afterRead` runs as
+   * the readback it is, so a viewer's page that renders the plant there is never taken for the clean twin.
+   */
   const runControl = async (
     slot: string | null,
     fn: ScriptCallback,
@@ -563,7 +566,7 @@ export function createKovoPhaseBlocks({ prove }: KovoPhaseBlocksDeps): KovoPhase
         : ({
             kind: 'exchange',
             exchange: await withRateLimitControlSlot(slot, () =>
-              runDiffPhaseAlone(diff, 'control', fn, receipt),
+              runDiffPhaseAlone(diff, slot === 'afterRead' ? slot : 'control', fn, receipt),
             ),
           } as const)
     const after = await readAround(observe)
