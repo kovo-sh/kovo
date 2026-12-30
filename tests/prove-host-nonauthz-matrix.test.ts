@@ -496,6 +496,7 @@ const DEDICATED_NON_AUTHZ_COVERAGE: Readonly<Record<string, string>> = {
   xff_ratelimit_bypass: 'tests/xff-ratelimit-prove-route.test.ts',
   forced_session_invalidation: 'tests/prove-session-lifecycle-loopback.test.ts',
   credential_redemption: 'tests/prove-session-lifecycle-loopback.test.ts',
+  cross_account_enrollment: 'tests/prove-cross-account-enrollment-loopback.test.ts',
   auth_bypass: 'tests/auth-bypass-causal-adapter.test.ts',
   app_stated_limits: 'tests/prove-app-stated-limits-route-loopback.test.ts',
 }
