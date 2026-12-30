@@ -5,7 +5,8 @@
  *
  * Refused as a live effect:
  *   - `anonymous_public_object`: an access-control / tenancy claim on an object a sealed anonymous fact was served;
- *   - `db_sensor_confirmed_noop`: a clean, complete DB bracket saw the write change no row (`db-row-effect.ts`);
+ *   - `db_sensor_confirmed_noop`: a sensor bound to the run attests that the write changed no row (a capsule's
+ *     own bracket reads too few rows to say so, `db-row-effect.ts`);
  *   - `own_object_disclosed`: an access-control / tenancy claim where the only host mint in the served body is the
  *     actor's own, or the owner's anchor write assigned one of the actor's distinctive host-attested identifiers
  *     (`to=<actor login>`, `prober-recipient.ts`; a purely numeric id may be a count, so it vetoes nothing): the object was addressed to the actor (a disclosure only: a write or delete that changed

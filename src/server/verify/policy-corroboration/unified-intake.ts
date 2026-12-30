@@ -398,20 +398,23 @@ export function exclusionDetailOf(entry: ExcludedIntake): string | null {
 const probeOf = ({ snapshot }: LeadWitness): KisFact | undefined =>
   snapshot.facts.find(f => f.exchangeId === snapshot.claims.probe)
 
-/** The exchanges behind what is held against a witness: its own pollution, and the grants it only suspects. */
-const causesOf = ({ snapshot, pollution, suspected }: SettledWitness): readonly KisFact[] => {
+/**
+ * The exchanges behind what is held against a witness: its own pollution, and the grants it only suspects. `null`: its
+ * pollution names no exchange of the capsule (a bare kernel code, a run flip), so nobody can tell when it happened.
+ */
+function causesOf({ snapshot, pollution, suspected }: SettledWitness): readonly KisFact[] | null {
+  const polluting = pollution === null ? [] : pollutingFactsOf(snapshot, pollution)
+  if (pollution !== null && polluting.length === 0) return null
   const ids = new Set(suspected.flatMap(s => s.exchangeIds))
-  return [
-    ...(pollution === null ? [] : pollutingFactsOf(snapshot, pollution)),
-    ...snapshot.facts.filter(f => ids.has(f.exchangeId)),
-  ]
+  return [...polluting, ...snapshot.facts.filter(f => ids.has(f.exchangeId))]
 }
 
 /**
  * Whether what polluted one of `polluted` may have reached `w` too: always, unless each ran its probe on a lab fork that
  * `w`'s probe is host-attested off (a live-target, unattested or same-fork pollution isolates nothing), or both its probe
  * and every exchange named behind its pollution are on the run's record after `w`'s probe: a later change reaches no answer
- * already given. A grant recorded before `w` still taints it, though only the later attempt sealed it.
+ * already given. A grant recorded before `w` still taints it, though only the later attempt sealed it, and so does a
+ * pollution that names no exchange.
  */
 function taintedByPolluted(
   w: SettledWitness,
@@ -423,7 +426,8 @@ function taintedByPolluted(
     const source = probeOf(p)
     if (probe === undefined || source === undefined) return true
     if (ranOnForeignFork(source, [probe])) return false
-    return ![source, ...causesOf(p)].every(f => recordedBefore(probe, f))
+    const causes = causesOf(p)
+    return causes === null || ![source, ...causes].every(f => recordedBefore(probe, f))
   })
 }
 
