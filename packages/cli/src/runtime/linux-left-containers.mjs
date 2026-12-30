@@ -7,7 +7,7 @@
 // This user owns the old namespace too, and so may end them from outside of the new one. Hence the script of this file runs beside
 // RootlessKit and not in it: when the service has stopped or died, and before every start of the engine.
 import { join } from 'node:path'
-import { LAB_SLICE, linuxPaths, listDir, readOrNull, shQuote, systemPath, writeScript } from './linux-host.mjs'
+import { COMMAND_LINE, LAB_SLICE, linuxPaths, listDir, readOrNull, shQuote, systemPath, writeScript } from './linux-host.mjs'
 import { DOCKER_DEFAULT_SECONDS } from './stop-wait.mjs'
 
 /** @typedef {import('./linux-host.mjs').RuntimeCtx} RuntimeCtx */
@@ -23,15 +23,34 @@ const STATES = Object.freeze(['docker/runtime-runc/moby', 'runc'])
  * Every rootless Docker of this user has the same run folder. So a container counts only when what runc wrote down about it names
  * Kovo's slice, or a container in Kovo's data (a build step, and an engine without systemd, are not in the slice), and nothing is
  * left over while an engine runs there. Without systemd the shims outlive their engine too, and no other engine finds them again.
+ * A shim does not say whose it is, and Kovo's engine can run in another runtime dir than this one (it started before a login). So
+ * nothing is left over either while an engine of Kovo's runs anywhere: the same look at the processes as `engineProcesses` in
+ * `linux-engine-folder.mjs`. The stop times can take minutes, so the script looks again before it ends the shims.
  * @param {ReturnType<typeof linuxPaths>} p
  */
 export const leftContainersScript = p => `#!/bin/sh
 # Kovo: ends the containers that its last Docker left running, each as \`docker stop\` does it.
 data=${shQuote(p.dataRoot)}
-# dockerd looks at the same file before it starts. It has no line end, which \`read\` calls a failure.
-engine=
-[ ! -e "$XDG_RUNTIME_DIR/docker.pid" ] || read -r engine <"$XDG_RUNTIME_DIR/docker.pid"
-[ -z "$engine" ] || [ ! -d "/proc/$engine" ] || exit 0
+${COMMAND_LINE}
+kovos_engine() {
+  for program in /proc/[0-9]*/exe; do
+    # Not there for the kernel's own processes and those of other users.
+    [ -e "$program" ] || continue
+    pid=\${program%/exe}
+    command=$(command_line "\${pid#/proc/}" 2>/dev/null)
+    case $command in *' --data-root '*) ;; *) continue ;; esac
+    case $command in *${shQuote(p.root)}* | *${shQuote(p.rootAsGiven)}*) return 0 ;; esac
+  done
+  return 1
+}
+engine_runs() {
+  # dockerd looks at the same file before it starts. It has no line end, which \`read\` calls a failure.
+  engine=
+  [ ! -e "$XDG_RUNTIME_DIR/docker.pid" ] || read -r engine <"$XDG_RUNTIME_DIR/docker.pid"
+  [ -z "$engine" ] || [ ! -d "/proc/$engine" ] || return 0
+  kovos_engine
+}
+! engine_runs || exit 0
 runc() { ${shQuote(join(p.bin, 'runc'))} --root "$root" "$@"; }
 # What runc says of the container: its status and its process.
 says() { runc list | while read -r name process now _; do [ "$name" != "$id" ] || echo "$now $process"; done; }
@@ -66,6 +85,7 @@ for state in ${STATES.map(folder => `"$XDG_RUNTIME_DIR/${folder}"/*/state.json`)
   end "\${state%/state.json}" &
 done
 wait
+! engine_runs || exit 0
 for shim in /proc/[0-9]*/exe; do
   [ ! "$shim" -ef ${shQuote(join(p.bin, 'containerd-shim-runc-v2'))} ] || echo "$shim"
 done | cut -d / -f 3 | xargs -r kill -KILL
