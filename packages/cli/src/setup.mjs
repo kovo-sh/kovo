@@ -495,6 +495,11 @@ async function runSetup(ctx, flags, deps, home, surface, { show, over, addNews }
     const next = { kind: 'run', step: 'start', command: STEP_COMMAND_RESUME }
     return emit('error', open.join(' '), stoppedData(state, next), [remediation('Try again', STEP_COMMAND_RESUME)])
   }
+  /** A lab step that is still to come asks about the folder of its lab itself. */
+  const offWarnings = () => {
+    const repo = folderOfApp(state)
+    return labsOffWarnings(local, engineOf, home, [repo], isPassed(state.steps.lab_boot) ? null : repo)
+  }
   let live = await recover(await reviveStack(local, home, state, deps, deadline, announce, reader, tell))
   if (live.kind === 'installing') return emitRunning(emit, state, 'runtime', live.poll)
   if (live.kind === 'reopened') state = live.state
@@ -523,7 +528,7 @@ async function runSetup(ctx, flags, deps, home, surface, { show, over, addNews }
     // The job that has just started Kovo says it, too.
     const others = whyOthersOff(home, off, folderOfApp(state)).filter(reason => !told.some(text => text.includes(reason)))
     tellLabWarnings(others.map(message => ({ code: 'lab_stays_off', message })))
-    tellLabWarnings(await labsOffWarnings(local, engineOf, home, [folderOfApp(state)]))
+    tellLabWarnings(await offWarnings())
   }
   state = (await recheckModelCredit(ctx, home, state, deps.testModel)).state
   /**
@@ -676,7 +681,7 @@ async function runSetup(ctx, flags, deps, home, surface, { show, over, addNews }
         tell(started.note)
         const open = await holdLabs()
         if (open !== null) return open
-        tellLabWarnings(await labsOffWarnings(local, engineOf, home, [folderOfApp(state)]))
+        tellLabWarnings(await offWarnings())
         outcome = completed({ url: localConnection(local, home).origin })
         break
       }
