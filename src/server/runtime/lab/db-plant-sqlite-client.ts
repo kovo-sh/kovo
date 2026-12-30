@@ -353,14 +353,7 @@ export function sqliteClientProbeArgv(
         "require('node:sqlite')",
       ]
     case 'helper_container':
-      return [
-        ...helperRun(conn, probeUser, 'read'),
-        'python3',
-        '-I',
-        '-c',
-        STAT_SCRIPT,
-        conn.file,
-      ]
+      return [...helperRun(conn, probeUser, 'read'), 'python3', '-I', '-c', STAT_SCRIPT, conn.file]
     default:
       return assertNever(rung)
   }
