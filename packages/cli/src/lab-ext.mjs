@@ -58,8 +58,8 @@ function container({ image, entrypoint, environment, folder }) {
 
 /**
  * How often Docker checks the health of every service Kovo runs in a lab: each second until it is healthy, so nothing waits for it
- * longer than it must, then rarely, because each check starts a program and writes three of the 256 events Docker remembers. A helper
- * that hangs is `unhealthy` after three failed checks, about 30 s.
+ * longer than it must (without `start_interval`, Docker 29 first asks after 5 s), then rarely, because each check starts a program and
+ * writes three of the 256 events Docker remembers. A helper that hangs is `unhealthy` after three failed checks, about 30 s.
  */
 export const HELPER_HEALTH_TIMING = Object.freeze({ interval: '10s', timeout: '2s', start_period: '60s', start_interval: '1s' })
 
