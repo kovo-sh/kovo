@@ -100,7 +100,7 @@ const STDIO = { inherit: 'inherit', 'inherit-stdout': ['inherit', 'inherit', 'pi
  * With `reply` stdin stays open until the command ends, or until Kovo does: it gets each line of stdout, and what it returns goes to
  * stdin as a line (null: nothing).
  * With `feed` its stdin is a file or the output of another program (`feed-input.mjs`), and `onFed` gets every piece of it. When that
- * did not give everything, the command has failed too, and its stderr starts with the reason.
+ * did not give everything, or that program failed, the command has failed too, and its stderr starts with the reason.
  * A Windows system program runs by full path.
  */
 export function defaultRunner(command, args, options = {}) {
@@ -132,8 +132,10 @@ export function defaultRunner(command, args, options = {}) {
     if (child.stdin) {
       // A child may exit or close stdin before reading all its input (EPIPE): its exit code and stderr say why.
       child.stdin.on('error', () => {})
-      if (options.feed !== undefined) fed = feedInput(options.feed, child.stdin, options.env ?? process.env, options.onFed ?? (() => {}))
-      else if (options.input !== undefined) child.stdin.end(options.input)
+      if (options.feed !== undefined) {
+        const ended = new Promise(done => child.on('exit', done).on('error', () => done(null)))
+        fed = feedInput(options.feed, { stdin: child.stdin, ended }, options.env ?? process.env, options.onFed ?? (() => {}))
+      } else if (options.input !== undefined) child.stdin.end(options.input)
       else if (options.reply === undefined) child.stdin.end()
       else {
         createInterface({ input: child.stdout }).on('line', line => {
