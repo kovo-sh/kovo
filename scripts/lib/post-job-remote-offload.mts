@@ -34,6 +34,7 @@ import { INFRA_FAULT_EXIT } from './merge-infra-verdict.mts'
 import { holdLeaseForWork, type PoolLeaseHold } from './pool-lease-hold.mts'
 import { underTestRunner } from './pool-leases.mjs'
 import type { NodeCapability } from './pool-capabilities.mts'
+import { dropUnheldCriticalWait } from './pool-critical-waiter.mts'
 import { envLayoutPath, loadPoolConfig } from './pool-registry.mts'
 import { PRIORITY_YIELD_REASON } from './pool-scheduler-priority.mts'
 import { git, OFFLOAD_IDENTITY, snapshotWorktree } from './worktree-snapshot.mts'
@@ -197,7 +198,16 @@ type Placed = { readonly node: string; readonly host: string; readonly leaseId: 
 type Unpicked = { readonly unplaced: string; readonly cause: UnplacedCause }
 /** One placement of a pool command: a leased node (its lease is held for the run, then released), or why none. */
 export type PoolPlacement = Placed | Unpicked
+/** One pick. Outside a capacity wait nobody picks again, so a refused critical pick leaves no board waiter. */
 function pickRemote(o: PoolCommandAtRef): PoolPlacement {
+  try {
+    return pickOnce(o)
+  } finally {
+    dropUnheldCriticalWait(o.jobKind, process.pid, { env: o.env })
+  }
+}
+
+function pickOnce(o: PoolCommandAtRef): PoolPlacement {
   const args = [
     'pick',
     '--job',

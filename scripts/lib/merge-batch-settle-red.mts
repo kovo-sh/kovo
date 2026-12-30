@@ -42,7 +42,7 @@ import {
 import { type createStaticAttribution, redGateOf } from './merge-batch-static-attribution.mts'
 import { gateFindings, lineOwnership } from './merge-batch-static-findings.mts'
 import { NO_TOP_UP, type TopUp } from './merge-batch-top-up.mts'
-import { blameVerdict, foldInfraVerdict } from './merge-infra-verdict.mts'
+import { assertNever, blameVerdict, foldInfraVerdict } from './merge-infra-verdict.mts'
 import { type PoolBusy, POOL_HAS_ROOM } from './merge-train-pool-busy.mts'
 
 type Riders = Extract<PiggybackSplit<Member>, { kind: 'eject' }>
@@ -124,7 +124,7 @@ export function createSettleRed(d: {
       set(b.name, 'GATE_FAILED', b.sha, note, res.logPath, null, baseRedTests)
   }
   /** Failed gate: all failing tests red on base too -> MAIN_RED; blame unknown (base re-run errored) -> GATE_UNAVAILABLE
-   *  (bounded retry, never branch blame); else blame/`split`. */
+   *  (bounded retry, never branch blame), and so is a flaky test whose reach nobody computed; else blame/`split`. */
   async function settleFail(
     res: GroupGate,
     retries: number,
@@ -163,8 +163,22 @@ export function createSettleRed(d: {
         logPath: res.logPath,
         mainRed: MAIN_RED_UNKNOWN,
       })
-    const unreachable = !unavailable && !res.landingFault && flaky.attributeUnreachable(res) // FLAKY_UNREACHABLE: lands
-    if (unreachable) return land({ ...res, flakyNote: unreachable }, retries)
+    if (!unavailable && !res.landingFault) {
+      const flake = flaky.attributeUnreachable(res)
+      switch (flake.kind) {
+        case 'attributed': // FLAKY_UNREACHABLE: lands
+          return land({ ...res, flakyNote: flake.note }, retries)
+        case 'unanswered':
+          // Nobody to blame and no test to split by: the group is retried whole, each head charged one `no_verdict`
+          // fault (settleRow), so RETRY_BUDGET ends the retries.
+          await res.checks?.stop()
+          return fault(res.group, 'gate', 'no_verdict', flake.reason, { logPath: res.logPath })
+        case 'keep':
+          break
+        default:
+          return assertNever(flake)
+      }
+    }
     await res.checks?.stop()
     // An unreachable gate host is nobody's fault (no split); a transient landing fault still isolates per member.
     if ((unavailable && !res.landingFault) || res.group.length === 1)
