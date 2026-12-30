@@ -2,8 +2,7 @@
  * The archives a scripted container shows Kovo its SQLite files in (`lab-sqlite-archive.ts`): as the engine runner keeps them
  * ({@link sqliteListing}, {@link treeListing}), and as the tar a `docker` program on `PATH` writes ({@link shimArchives}).
  */
-import { spawn } from 'node:child_process'
-import { once } from 'node:events'
+import { spawnSync } from 'node:child_process'
 import { posix } from 'node:path'
 import { archiveListingOf } from '../../src/server/runtime/lab/lab-sqlite-archive.ts'
 
@@ -47,15 +46,13 @@ export async function treeListing(
   const host = hostOf(path)
   const follow = argv[1] === '-L' ? ['-h'] : []
   const packed = ['-C', posix.dirname(host), ...follow, '-cf', '-', posix.basename(host)]
-  const tar = spawn('tar', packed, { stdio: ['ignore', 'pipe', 'pipe'] })
-  let stderr = ''
-  tar.stderr.on('data', chunk => (stderr += String(chunk)))
-  const ended = once(tar, 'close')
-  const listing = await archiveListingOf(argv, tar.stdout)
-  await ended
+  const { stdout, stderr } = spawnSync('tar', packed, { maxBuffer: Infinity })
+  const archive = async function* () {
+    yield stdout
+  }
   // `tar` packs an empty archive when there is nothing at the path; the engine says so.
-  if (stderr.includes('Cannot stat')) throw new Error(stderr)
-  return listing
+  if (String(stderr).includes('Cannot stat')) throw new Error(String(stderr))
+  return archiveListingOf(argv, archive())
 }
 
 /** Source of a `docker` program (its words in `argv`) that answers archive commands over the SQLite `files`, and exits. */

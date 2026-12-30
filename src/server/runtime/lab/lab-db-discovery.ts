@@ -34,11 +34,15 @@ import { assertSandboxRuleArgv } from './sandbox-rule.ts'
 
 const errText = (err: unknown): string => (err instanceof Error ? err.message : String(err))
 
-/** `inspect {{json .Mounts}}` (null / absent: the engine rendered no mounts). Throws on any other shape. */
-export function parseMounts(raw: unknown): ContainerMount[] {
+/** The entries of `inspect {{json .Mounts}}` (null / absent: the engine rendered none). Throws on any other shape. */
+function mountEntries(raw: unknown): readonly unknown[] {
   if (raw === null || raw === undefined) return []
   if (!Array.isArray(raw)) throw new Error('container engine: .Mounts is not an array')
-  return raw.map(m => {
+  return raw
+}
+
+export function parseMounts(raw: unknown): ContainerMount[] {
+  return mountEntries(raw).map(m => {
     const mount = m as { Destination?: unknown; RW?: unknown } | null
     if (typeof mount?.Destination !== 'string' || typeof mount.RW !== 'boolean')
       throw new Error('container engine: a .Mounts entry has no Destination / RW')
@@ -57,10 +61,10 @@ export function parseRamMounts(
 ): ContainerRamMounts {
   if (tmpfs !== null && tmpfs !== undefined && (typeof tmpfs !== 'object' || Array.isArray(tmpfs)))
     throw new Error('container engine: .HostConfig.Tmpfs is not an object')
-  const mounted = (Array.isArray(mounts) ? mounts : []).filter(
-    (mount: { Type?: unknown }) => mount.Type === 'tmpfs',
-  ) as { Destination: string }[]
-  const targets = [...Object.keys(tmpfs ?? {}), ...mounted.map(mount => mount.Destination)]
+  const isInMemory = (mount: unknown): boolean =>
+    (mount as { Type?: unknown } | null)?.Type === 'tmpfs'
+  const mounted = parseMounts(mountEntries(mounts).filter(isInMemory))
+  const targets = [...Object.keys(tmpfs ?? {}), ...mounted.map(mount => mount.destination)]
   return {
     tmpfs: targets.map(target => posix.resolve('/', target)),
     shm: ipcMode === 'none' ? 'absent' : 'mounted',

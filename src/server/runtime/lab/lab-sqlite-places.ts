@@ -36,17 +36,27 @@ export interface ContainerPlaces {
 /** File extensions a SQLite database file carries (`sqlite` / `sqlite3` engine tokens, plus the common `db`). */
 const SQLITE_FILE_EXTENSIONS: readonly string[] = ['db', 'sqlite', 'sqlite3']
 
+/** A folder no search goes into: one of this name, or one whose whole path fits (a `*` in front stands for any path). */
+interface PrunedTree {
+  readonly test: 'name' | 'path'
+  readonly pattern: string
+}
+const named = (pattern: string): PrunedTree => ({ test: 'name', pattern })
+const at = (pattern: string): PrunedTree => ({ test: 'path', pattern })
 /**
- * Folders no search goes into. By name: where package managers install third-party packages (npm, Python, Bundler) and version
- * control keeps its own, so files there ship with a dependency and are never runtime data. By path: the virtual kernel
- * filesystems and the OS image directories (a root below one, e.g. a workdir `/usr/src/app`, is still searched).
+ * Where package managers install third-party packages (npm, Python, Bundler) and version control keeps its own: files there ship
+ * with a dependency, never runtime data. Then the virtual kernel filesystems and the OS image directories, matched exactly (a
+ * root below one, e.g. a workdir `/usr/src/app`, is still searched; only the directory itself is pruned).
  */
-const PRUNED_NAMES: readonly string[] = ['node_modules', 'site-packages', 'dist-packages', '.git']
-const PRUNED_PATHS: readonly string[] = ['/proc', '/sys', '/dev', '/usr', '/lib']
-const isPrunedFolder = (path: string): boolean =>
-  PRUNED_NAMES.includes(posix.basename(path)) ||
-  PRUNED_PATHS.includes(path) ||
-  path.endsWith('/vendor/bundle')
+const PRUNED_TREES: readonly PrunedTree[] = [
+  ...[named('node_modules'), named('site-packages'), named('dist-packages'), named('.git')],
+  at('*/vendor/bundle'),
+  ...[at('/proc'), at('/sys'), at('/dev'), at('/usr'), at('/lib')],
+]
+const fits = ({ test, pattern }: PrunedTree, path: string): boolean => {
+  if (test === 'name') return posix.basename(path) === pattern
+  return pattern.startsWith('*') ? path.endsWith(pattern.slice(1)) : path === pattern
+}
 
 const SHM_DIR = '/dev/shm'
 
@@ -140,13 +150,13 @@ export function literalEndOf(setting: string, file: string): number {
   const [path = ''] = setting.trim().split(/[?#]/)
   const scheme = path.indexOf(':')
   const isScheme = scheme > 0 && [...path.slice(0, scheme)].every(isPlain)
-  const named = path
+  const parted = path
     .slice(isScheme ? scheme + 1 : 0)
     .split('/')
     .reverse()
   const parts = file.split('/').reverse()
-  if (!namesFile(named[0] ?? '', parts[0] ?? '')) return 0
-  const differs = parts.findIndex((part, at) => at > 0 && part !== named[at])
+  if (!namesFile(parted[0] ?? '', parts[0] ?? '')) return 0
+  const differs = parts.findIndex((part, at) => at > 0 && part !== parted[at])
   return differs < 0 ? parts.length : differs
 }
 
@@ -190,7 +200,7 @@ export function isInMemory(path: string, places: ContainerPlaces): boolean {
 /** Whether a search from `root` leaves out what is at `path`, or a folder from its root down to it. */
 function isPruned(path: string, root: string): boolean {
   for (let folder = path; ; folder = posix.dirname(folder)) {
-    if (isPrunedFolder(folder)) return true
+    if (PRUNED_TREES.some(tree => fits(tree, folder))) return true
     if (folder === root) return false
   }
 }
