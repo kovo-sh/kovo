@@ -32,6 +32,7 @@ import { createServer as createNetServer } from 'node:net'
 import type { AddressInfo, Server as NetServer, Socket } from 'node:net'
 import { join } from 'node:path'
 import { z } from 'zod'
+import { unixSocketPathOverflow } from '../../core/config/unix-socket-path.ts'
 import { RunScope } from '../../core/fx/run-scope.ts'
 import { CAPTURED_WIRE_VAULT_MAX_BYTES } from '../../run-safety-budgets.ts'
 import { listenDisposable, listenDisposableStream } from '../disposable-handles.ts'
@@ -49,9 +50,6 @@ import {
   type LabSensorPeer,
   sensorPeerOf,
 } from './physical-sensor-envelope.ts'
-
-/** `sun_path` is 108 bytes on Linux including the NUL terminator (unix(7)). */
-const UNIX_SOCKET_PATH_BYTES = 107
 
 /** Socket inode mode per socket-dir mode (the `lab-socket-dir.ts` access classes); any other dir mode fails closed. */
 const SOCKET_MODE_BY_DIR_MODE: ReadonlyMap<number, number> = new Map([
@@ -406,9 +404,10 @@ export class LabExternalServicesHost {
 
   #socketPath(service: keyof LabExternalEndpoints): string {
     const path = join(this.#runtime.socketDir, `${service}.sock`)
-    if (Buffer.byteLength(path) > UNIX_SOCKET_PATH_BYTES) {
+    const over = unixSocketPathOverflow(path)
+    if (over) {
       throw new Error(
-        `lab external host: socket path ${path} exceeds the ${UNIX_SOCKET_PATH_BYTES}-byte sun_path limit`,
+        `lab external host: socket path ${path} exceeds the ${over.maxBytes}-byte sun_path limit`,
       )
     }
     return path
