@@ -1,6 +1,6 @@
 /**
  * The C103 recall regressions in one table: every `(seed, mutation stack)` a recall lane once lost and won back, run
- * over the real `RequestBroker` -> prove host -> untouched kernel on one shared `in_process_only` seam pool per file (no
+ * over the real `RequestBroker` -> prove host -> untouched kernel on one shared `in_process_only` seam pool per shard (no
  * TCP listener). A `pinned` scenario holds `assertPinnedRecall`: the vuln twin keeps its settled
  * verdict (confirmed, or its Tier 2 lead) and the clean twin is rejected. A `left_family` scenario never returns to its
  * reported reject code. In both, the stack must fire on BOTH twins, so no clean rejection is vacuous.
@@ -9,16 +9,15 @@
  * stack and the same seed traits the prove host / kernel branch on ({@link seedClass}). Each representative runs once,
  * in exactly one shard, however many scenarios share it.
  *
- * Sharding: the cells are CPU-bound on one JS thread, so running them concurrently in one process gains no wall time.
- * Shard `k` of {@link SHARD_COUNT} owns a contiguous slice of the seed-major unit list (`shardRange`), so a seed is
- * baselined again only where a cut falls inside it. `tests/recall-stack-regressions.test.ts` runs shard 0 and pins the
- * partition; `tests/recall-stack-regressions-shard-<k>.test.ts` runs shard `k`.
+ * Sharding: shard `k` of {@link SHARD_COUNT} is one suite over a contiguous slice of the seed-major unit list
+ * (`shardRange`), so a seed is baselined again only where a cut falls inside it. One file,
+ * `tests/recall-stack-regressions.test.ts`, runs every shard and pins the partition: loading and warming up the broker,
+ * the prove host and the kernel costs a process more than a shard's cells do.
  *
  * Within a shard, a seed's units run in even batches ({@link seedBatches}); the first case that needs a batch pays for
  * it. Cases run narrowest first, so a broad case finds most of its batches done and none carries the shard's work.
  */
 import assert from 'node:assert/strict'
-import { readdirSync } from 'node:fs'
 import { after, before, describe, test } from 'node:test'
 
 import {
@@ -554,11 +553,11 @@ export async function planTable(): Promise<TablePlan> {
   return { scenarios, units: [...bySeed.values()].flatMap(m => [...m.values()]) }
 }
 
-/** How many test files share the table; {@link discoverShardIndices} must equal `0..SHARD_COUNT-1`. */
+/** How many suites share the table. */
 export const SHARD_COUNT = 3
 
 /** The units shard `index` runs. */
-export const shardUnits = (plan: TablePlan, index: number): readonly Unit[] =>
+const shardUnits = (plan: TablePlan, index: number): readonly Unit[] =>
   plan.units.slice(...shardRange(plan.units.length, { index, total: SHARD_COUNT }))
 
 /** Units of one seed run in one fuzz call: each further batch of a seed baselines it again (the cost of two cells). */
@@ -577,20 +576,6 @@ function seedBatches(
     }),
   )
 }
-
-const SHARD_FILE = /^recall-stack-regressions(?:-shard-(\d+))?\.test\.ts$/
-
-/** The shard a test file runs (the unsuffixed file is shard 0), or `null` for any other file. */
-function shardOfFile(name: string): number | null {
-  const m = SHARD_FILE.exec(name)
-  return m === null ? null : Number(m[1] ?? 0)
-}
-
-/** The shard indices present in `tests/`, ascending. */
-export const discoverShardIndices = (): readonly number[] =>
-  readdirSync(new URL('../../', import.meta.url))
-    .flatMap(f => shardOfFile(f) ?? [])
-    .sort((a, b) => a - b)
 
 /** The part of a seed's shared batches one scenario judges. */
 function subReport(report: RecallFuzzReport, stacks: ReadonlySet<string>): RecallFuzzReport {
@@ -634,11 +619,8 @@ function assertScenario(
     assert.ok(c.fired > 0, `${c.mutation} never fired on ${c.seed} ${c.mode}`)
 }
 
-/** Register the shard named by a test file: its units, judged by every scenario that needs them. */
-export async function defineRecallStackShard(shardFileUrl: string): Promise<void> {
-  const shard = shardOfFile(new URL(shardFileUrl).pathname.split('/').at(-1) ?? '')
-  assert.ok(shard !== null, `${shardFileUrl} is not a recall stack shard file`)
-  const plan = await planTable()
+/** Register shard `shard` of `plan`: its units, judged by every scenario that needs them. Returns the units it runs. */
+export function defineRecallStackShard(plan: TablePlan, shard: number): readonly Unit[] {
   const own = shardUnits(plan, shard)
   describe(`recall stack regressions ${shard} / ${SHARD_COUNT} (in-process seam pool, untouched kernel)`, () => {
     const tcpBaseline = tcpHandleCounts()
@@ -686,4 +668,5 @@ export async function defineRecallStackShard(shardFileUrl: string): Promise<void
       assert.deepEqual(await settledTcpHandleLeaks(tcpBaseline), {})
     })
   })
+  return own
 }
