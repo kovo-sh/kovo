@@ -46,12 +46,14 @@ import { isActorlessKisFact, kisQueryPairsOf } from '../replay/kis-capsule-arms.
 import type { DeclaredRouteReader } from './declared-route-words.ts'
 import { argumentReadingsOf } from './exact-object-args.ts'
 import {
+  comparableReadWith,
   handedNothingTo,
   handedValuesOf,
   isIncomparable,
   NO_OWN_STATE,
   ownStateReaderOf,
   ranOnForeignFork,
+  stateUniverseOf,
   type OwnStateReader,
 } from './fork-universe-scope.ts'
 import { readsAsIssued } from './issued-capability.ts'
@@ -174,10 +176,25 @@ const unservedTriesOf = ({ probe, facts }: ReadRound): readonly KisFact[] =>
 const mayHaveUnlocked = (read: KisFact, round: ReadRound): boolean =>
   unservedTriesOf(round).some(f => !round.isBefore(read, f))
 
-/** The actor was still refused the probed request once `write` had provably completed: `write` alone opened nothing to it. */
+/** The host attests which state `f` ran on. An empty fork id attests nothing. */
+const isOnAttestedState = (f: KisFact): boolean => {
+  const at = stateUniverseOf(f)
+  return at.kind === 'canonical' || (at.kind === 'fork' && at.forkId !== '')
+}
+
+/**
+ * The actor was still refused the probed request once `write` had provably completed: `write` alone opened nothing to it.
+ * Only a refusal by the one attested state both `write` and the probe ran on says so: another fork never received the write.
+ */
 const isRefusedAfter = (write: KisFact, round: ReadRound): boolean =>
+  isOnAttestedState(round.probe) &&
   !mayHaveUnlocked(write, round) &&
-  unservedTriesOf(round).some(f => outcomeIsAuthDenial(foldStatus(f.status)))
+  unservedTriesOf(round).some(
+    f =>
+      outcomeIsAuthDenial(foldStatus(f.status)) &&
+      comparableReadWith(write, f) &&
+      comparableReadWith(round.probe, f),
+  )
 
 /** The host itself flagged `f` as a share or a grant. */
 const isHostFlagged = (f: KisFact): boolean =>
@@ -262,7 +279,7 @@ export type GrantEvidenceTie =
   | 'shared_scope'
   /** A visibility stem alone makes it a grant, and all it gave the actor is the id of a record it made (`withoutMadeIds`). */
   | 'lexical_word_only'
-  /** The actor was refused after it, and then read each value of its answer that it sent off the app itself. */
+  /** The actor was refused after it on the same state, and then read each value of its answer that it sent off the app itself. */
   | 'actor_read_from_wire'
   /** A foreign fork's answer showed a hidden value nobody presented (`windowGrantsOf`). */
   | 'unpresented_hidden_value'
