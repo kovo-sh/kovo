@@ -165,6 +165,9 @@ export function prepareHermeticTestDir(rootTmpDir: string = tmpdir(), prefix: Te
 /** Handle-leak detector preload (`KOVO_LEAK_DETECT=enforce|report|off`, default `report`). */
 export const LEAK_DETECTOR_PRELOAD_PATH = join(dirname(fileURLToPath(import.meta.url)), 'lib', 'leak-detector-preload.ts')
 
+/** node:test's TAP reporter that also names every case a SIGTERM interrupted, not only the first. */
+const TAP_REPORTER_PATH = join(dirname(fileURLToPath(import.meta.url)), 'lib', 'fast-test-tap-reporter.mts')
+
 /**
  * Preload args for the leak detector: only when the preload ships in this checkout (gate fixture
  * repos copy `runtime-profile.ts` alone) and the operator has not opted out.
@@ -185,7 +188,7 @@ export function buildHermeticNodeTestArgs(
     ...leakDetectorImportArgs(process.env),
     '--test',
     '--test-isolation=none',
-    '--test-reporter=tap',
+    `--test-reporter=${existsSync(TAP_REPORTER_PATH) ? TAP_REPORTER_PATH : 'tap'}`,
     ...extraTestArgs,
     testFile,
   ]

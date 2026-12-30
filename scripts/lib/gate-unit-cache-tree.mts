@@ -34,8 +34,9 @@ export type HarnessLane = 'test' | 'static'
 /**
  * The untraced runner files each lane's unit verdicts depend on (their in-tree runtime imports are followed):
  *   test:   `run-fast-tests.sh` (scheduling + the verdict judge), the warm driver, `runtime-profile.ts` (hermetic argv /
- *           env, TAP parser) and the preloads a unit process loads before the unit tracer installs (CPU probe, leak
- *           detector, which hosts the tracer, and the repo-guard shared-program hook), plus `test-tiers.ts`: its
+ *           env, TAP parser), the TAP reporter (node:test loads it, the tracer never sees it) and the preloads a unit
+ *           process loads before the unit tracer installs (CPU probe, leak detector, which hosts the tracer, and the
+ *           repo-guard shared-program hook), plus `test-tiers.ts`: its
  *           quarantine manifest feeds the runner's pass bit (`checkQuarantineManifest`), and the runner that loads it is
  *           a `.sh` root whose inline imports are never scanned.
  *   static: the static-check runner and its shared program cache.
@@ -49,6 +50,7 @@ export const HARNESS_ROOTS: Readonly<Record<HarnessLane, readonly string[]>> = {
     'scripts/runtime-profile.ts',
     'scripts/lib/fast-test-cpu-preload.mts',
     'scripts/lib/leak-detector-preload.ts',
+    'scripts/lib/fast-test-tap-reporter.mts',
     'scripts/lib/fast-test-shared-program-hook.mts',
     'scripts/test-tiers.ts',
     'scripts/lib/test-import-trace.mts',

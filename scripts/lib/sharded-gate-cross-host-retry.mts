@@ -13,7 +13,7 @@
  * whose delivery failed ends on its own, and only its own conclusive failure counts (`settleLostShard`).
  * This is THE retry of a timed-out file: run-fast-tests.sh never re-runs a timed-out file on an overloaded shard host
  * (contended-timeout-retry.mts `CONTENDED_RETRY_CROSS_HOST`, counted `overloaded=`), and a loaded host below that
- * threshold kills it at its wall cap (`<timeout> — TIMEOUT (>Ns)` / `TEST_TIMEOUT tests/<file>:` verdicts, counted
+ * threshold kills it at one of its limits (`<timeout> — TIMEOUT (>Ns) ...` / `TEST_TIMEOUT tests/<file>:` verdicts, counted
  * `timed_out=`), or a node:test case times out (`test timed out after Nms`, its cancelled-by-parent cascades beside
  * it). For those files the retry decides the gate: when EVERY failing file was a hand-off or a timeout by the shared
  * all-timeout classifier (`gateTimeoutFiles`: every failing case a timeout or a shard CPU-budget overrun, no
