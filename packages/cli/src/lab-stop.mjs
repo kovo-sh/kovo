@@ -27,6 +27,9 @@ import { inspected } from './stack-owner.mjs'
  * @typedef {Pick<LabEngine, 'docker' | 'compose' | 'sandbox'>} Engine
  * @typedef {{ now: () => number, sleep: (ms: number) => Promise<void> }} Clock
  * @typedef {{ kind: 'stopped' } | { kind: 'not_running' } | { kind: 'failed', reason: string }} LabStop
+ * @typedef {'dependents_first' | 'all_at_once'} StopOrder `dependents_first`: a service before those it depends on, so that each can
+ *   still use them while it ends; when several ignore the stop signal, their grace periods add up. `all_at_once`: the lab runs no
+ *   longer than the longest grace period
  * @typedef {{ name: string, stop: LabStop, returns: boolean }} StoppedLab `name`: its app folder, else its compose project;
  *   `returns`: the next start of Kovo brings it back
  * @typedef {{ project: string, repo: string | null, stop: LabStop }} KeptLab `repo`: its app folder, when Kovo knows it
@@ -41,7 +44,7 @@ import { inspected } from './stack-owner.mjs'
 export async function stopLab(ctx, engine, home, project) {
   const ended = await endLabJob(ctx, home, project)
   if (ended.kind === 'failed') return ended
-  const stop = await stopContainers(engine, project)
+  const stop = await stopContainers(engine, project, 'dependents_first')
   return held(engine, home, project, stop.kind === 'not_running' && ended.kind === 'ended' ? { kind: 'stopped' } : stop)
 }
 
@@ -60,8 +63,11 @@ async function endLabJob(ctx, home, project) {
   return { kind: ended.kind }
 }
 
-/** What {@link stopLab} does once no job starts the lab. @param {Engine} engine @param {string} project @returns {Promise<LabStop>} */
-async function stopContainers(engine, project) {
+/**
+ * What every stop of a lab does once no job starts it.
+ * @param {Engine} engine @param {string} project @param {StopOrder} order @returns {Promise<LabStop>}
+ */
+async function stopContainers(engine, project, order) {
   const { docker } = engine
   // When this fails, what runs stops all the same, and the answer is that failure.
   const starts = await takeOffStartList(engine, project)
@@ -77,9 +83,9 @@ async function stopContainers(engine, project) {
     if (starts.kind === 'failed') return starts
     return { kind: starts.kind === 'taken_off' ? 'stopped' : 'not_running' }
   }
-  // Compose knows the order from the containers' labels, and gives each its own stop time. `docker stop` ends all at once, so it is
-  // only for what is not one of the lab's services, and for what Compose could not stop: then it says why.
-  await stopInOrder(engine, project)
+  // Compose knows the order from the containers' labels. `docker stop` ends all at once, so after Compose it is only for what is not one
+  // of the lab's services, and for what Compose could not stop: then it says why. Both give each container its own stop time.
+  if (order === 'dependents_first') await stopInOrder(engine, project)
   const stopped = await docker(['stop', ...new Set(ids)])
   if (stopped.code !== 0) return { kind: 'failed', reason: lastLine(stopped) }
   return starts.kind === 'failed' ? starts : { kind: 'stopped' }
@@ -128,16 +134,17 @@ async function takeRestarts(engine, home, project, containers) {
 /**
  * Stop one lab, with its containers and data kept, so that nothing but a new start of it by somebody starts it. Docker starts a stopped
  * container with the policy `always` again when it starts itself, and one with `on-failure` that did not end with 0. So the containers
- * have no policy until {@link beginStart}, and start only through Kovo.
+ * have no policy until {@link beginStart}, and start only through Kovo. A service stops before those it depends on.
  * @param {Clock} ctx @param {Engine} engine @param {string} home @param {string} project
  * @param {'end' | 'ours'} job what to do with the lab's background job: `ours`: it is this process
  * @returns {Promise<LabStop>}
  */
 export const restLab = async (ctx, engine, home, project, job) =>
-  held(engine, home, project, await restUnlocked(ctx, engine, home, project, job))
+  held(engine, home, project, await restUnlocked(ctx, engine, home, project, job, 'dependents_first'))
 
 /**
- * {@link restLab} for a lab that Kovo refuses to start: what an earlier start left running is that lab too.
+ * What {@link restLab} does, for a lab that Kovo refuses to start: what an earlier start left running is that lab too. It must not run
+ * on while one service after another takes its time to end, so here all of them get the stop signal at once.
  * @param {Clock} ctx @param {Engine} engine @param {string} home @param {string} project
  * @returns {Promise<string>} what to add to the reason, '' when nothing ran
  */
@@ -146,7 +153,7 @@ export async function stopRefusedLab(ctx, engine, home, project) {
   const containers = await labContainers(engine, project).catch(() => null)
   if (containers?.length === 0) return ''
   const ran = containers === null || containers.some(({ state }) => !['created', 'exited', 'dead'].includes(state.Status))
-  const stop = await restLab(ctx, engine, home, project, 'ours')
+  const stop = await held(engine, home, project, await restUnlocked(ctx, engine, home, project, 'ours', 'all_at_once'))
   if (stop.kind === 'failed')
     return ` Kovo could not stop the lab that an earlier start left (${stop.reason}): run \`kovo lab down --json\`, which also deletes ` +
       'its data.'
@@ -156,9 +163,9 @@ export async function stopRefusedLab(ctx, engine, home, project) {
 /**
  * {@link restLab}, but somebody can still start the containers without Kovo.
  * @param {Clock} ctx @param {Engine} engine @param {string} home @param {string} project @param {'end' | 'ours'} job
- * @returns {Promise<LabStop>}
+ * @param {StopOrder} order @returns {Promise<LabStop>}
  */
-async function restUnlocked(ctx, engine, home, project, job) {
+async function restUnlocked(ctx, engine, home, project, job, order) {
   const ended = job === 'ours' ? { kind: /** @type {const} */ ('idle') } : await endLabJob(ctx, home, project)
   if (ended.kind === 'failed') return ended
   let hadPolicies = false
@@ -169,7 +176,7 @@ async function restUnlocked(ctx, engine, home, project, job) {
     failure = String(error?.message ?? error)
   }
   // Also after a failure: what runs stops all the same.
-  const stop = await stopContainers(engine, project)
+  const stop = await stopContainers(engine, project, order)
   clearStoppedByDown(home, project)
   if (stop.kind === 'failed') return stop
   if (failure !== null) return { kind: 'failed', reason: failure }
@@ -375,7 +382,8 @@ export async function stopAndKeepLabs(ctx, engine, home, isOurs) {
   for (const project of found.projects.filter(isOurs)) {
     const repo = labFolder(ctx, home, project)
     markKeptByUninstall(home, project, repo === null ? null : labBootedAt(loadSetupState(home, ctx.now()), repo))
-    labs.push({ project, repo, stop: noHalfStop(home, project, await restUnlocked(ctx, engine, home, project, 'end')) })
+    const stop = await restUnlocked(ctx, engine, home, project, 'end', 'dependents_first')
+    labs.push({ project, repo, stop: noHalfStop(home, project, stop) })
   }
   await dropEndedStarts(ctx, home, null)
   return { kind: 'done', labs }
