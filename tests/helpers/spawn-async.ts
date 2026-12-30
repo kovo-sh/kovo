@@ -174,6 +174,12 @@ export function startForTest(
   return { child, output: () => text }
 }
 
+/**
+ * The program of a node child (`startForTest` with `stdin: 'pipe'`) that must not outlive this process, SIGKILL included: it
+ * lives, whatever else it does, until the pipe this process holds ends.
+ */
+export const UNTIL_THE_TEST_ENDS = `process.stdin.resume().once('close', () => process.exit())`
+
 /** `execFileSync` semantics: resolves with stdout and rejects (with stderr) unless the child exits 0. */
 export async function execFileAsync(
   t: Pick<TestContext, 'after'>,

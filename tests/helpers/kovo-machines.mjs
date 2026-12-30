@@ -16,7 +16,7 @@ import { VM_MANIFESTS } from '../../packages/cli/src/runtime/vm-manifests.mjs'
 import { initialSetupState, saveSetupState } from '../../packages/cli/src/setup-state.mjs'
 import { materializeStack } from '../../packages/cli/src/stack.mjs'
 import { looksAtDrives, NO_DRIVES } from './closed-distro.ts'
-import { startForTest } from './spawn-async.ts'
+import { startForTest, UNTIL_THE_TEST_ENDS } from './spawn-async.ts'
 
 export const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' })
 export const failed = (stderr = '', code = 1) => ({ code, stdout: '', stderr })
@@ -129,7 +129,8 @@ function computer(t, platform, system) {
 }
 
 /** What QEMU does for Kovo here: it answers on its socket, and ends when the guest is told to power off, unless `$2` is there. */
-const FAKE_QEMU = `const [, socket, stays] = process.argv
+const FAKE_QEMU = `${UNTIL_THE_TEST_ENDS}
+const [, socket, stays] = process.argv
 const { existsSync, rmSync } = require('node:fs')
 rmSync(socket, { force: true })
 require('node:net').createServer(client => {
@@ -194,7 +195,9 @@ function linux(t) {
     }
     const start = () => {
       const args = ['-e', FAKE_QEMU, vm.qmpSocket, stays, vm.disk]
-      const { child } = startForTest(t, process.execPath, args, { cwd: tmpdir(), env: process.env })
+      const { child } = startForTest(t, process.execPath, args, {
+        ...{ cwd: tmpdir(), env: process.env, stdin: 'pipe' },
+      })
       qemu = child
       ended = new Promise(resolve => {
         child.once('exit', () => {
