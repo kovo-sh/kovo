@@ -17,6 +17,7 @@ import { disposeRunScope } from '../src/server/run-disposers.ts'
 import { boundForkUniverse, FRESH_STATE, OWN_BOOT } from './helpers/fork-db-ports.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 
+const copiesFrozen = channel('lab.fork.copies_frozen')
 const opaqueFrozen = channel('lab.fork.opaque_s0_frozen')
 const siblingReady = channel('lab.fork.opaque_sibling_ready')
 const captured = channel('lab.fork.vm_template_captured')
@@ -24,6 +25,7 @@ const served = channel('lab.fork.vm_clone_served')
 const cloneFailed = channel('lab.fork.vm_clone_failed')
 const coldDockerOnly = channel('lab.fork.snapshot_cold_docker_only')
 
+const COPIES = { pausedMs: 137, copiedBytes: 4_096 }
 const FROZEN = { siblings: ['app-a-kv-1'], appMounts: 1, pausedMs: 74 }
 const READY = { sibling: 'app-a-kv-1', readiness: 'tcp_ports' }
 const TEMPLATE = {
@@ -35,6 +37,7 @@ const FAILED = { forkId: 'fork-2', templateId: 'tpl-1', reason: 'VM clone restor
 const COLD = 'kvm_absent: /dev/kvm'
 
 function publishAll(runId: string): void {
+  copiesFrozen.publish({ runId, ...COPIES })
   opaqueFrozen.publish({ by: 1, runId, ...FROZEN })
   siblingReady.publish({ by: 1, runId, ...READY })
   captured.publish({ by: 1, runId, ...TEMPLATE })
@@ -56,6 +59,7 @@ test('the freeze and VM snapshot steps of a run are recorded until it stops, and
   assert.deepEqual(events, [])
   publishAll('run-1')
   const expected = [
+    ['lab.fork.copies_frozen', 'Installed lab frozen for its private copies.', COPIES],
     ['lab.fork.opaque_s0_frozen', 'Live siblings and app mounts frozen.', FROZEN],
     ['lab.fork.opaque_sibling_ready', 'Sibling clone serves its fork.', READY],
     ['lab.fork.vm_template_captured', 'VM template captured.', TEMPLATE],
@@ -84,6 +88,7 @@ test('a store that refuses an event costs a warning, never the publisher', t => 
   assert.deepEqual(
     warn.mock.calls.map(call => call.arguments[0]),
     [
+      'lab.fork.copies_frozen',
       'lab.fork.opaque_s0_frozen',
       'lab.fork.opaque_sibling_ready',
       'lab.fork.vm_template_captured',
