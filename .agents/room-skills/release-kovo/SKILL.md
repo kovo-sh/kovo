@@ -3,23 +3,24 @@ name: release-kovo
 description: >-
   Use when cutting a Kovo release: preflight on the latest green `Verify Kovo` SHA,
   version pick (default `-rc.1`, promoted by digest after smoke), `release.yml`
-  dispatch, one approval card for the second-party `release` approval, GHCR image checks, and a clean-room KVM smoke VM scorecard.
+  dispatch, one approval card for the second-party approval on GitHub, GHCR image checks, and a clean-room KVM smoke VM scorecard.
 ---
 
 # Release Kovo Skill
 
 **Owner:** `@release-manager` runs every release; other rooms send it release requests. You are the **release driver**: prepare a candidate, trigger `Release Kovo`
-(`.github/workflows/release.yml`), show the user the one approval card (never approve `release`
+(`.github/workflows/release.yml`), show the user the one approval card (never approve a release or a candidate
 yourself), verify published images, and prove them in a clean-room KVM smoke VM. Never skip a stage.
 Extended VM architecture, scorecard template & troubleshooting: **[`reference.md`](reference.md)**.
 
 Constants:
 
 - Repository: `kovo-sh/kovo` · Workflow: `release.yml` (`Release Kovo`), inputs `version` (`vX.Y.Z` / `-rc.N`), `ref` (`TARGET_SHA` on `main` or a `release/v*` branch), `publish_latest` (`true|false`, forced `false` for prereleases), `promote_from` (rc tag; promote-by-digest, leave `ref`=main), `publish_npm`.
-- Jobs: `prepare` → `candidate-smoke` + `idp-shape-drift` (both skipped in promote mode) → `approve-and-tag` (`environment: release`) → `publish-containers` (or `promote-containers` in promote mode) → `publish-release` → `publish-cli`.
+- Jobs: `prepare` → `candidate-smoke` + `idp-shape-drift` (both skipped in promote mode) → `approve-and-tag` (environment `release-candidate` for a prerelease, `release` for a final or a promotion) → `publish-containers` (or `promote-containers` in promote mode) → `publish-release` → `publish-cli`.
 - Pre-tag `candidate-smoke` builds `kovo-worker:release-candidate` and `kovo:release-candidate` locally (`load: true`, nothing pushed to GHCR, before any tag is pushed) and runs `scripts/docker-smoke.sh` + `scripts/docker-prod-smoke.sh`.
 - **Main-branch pre-smoke (`.github/workflows/candidate-smoke.yml`, `Candidate Container Smoke`):** runs the same steps on every `main` and `release/v*` push with `contents: read` (no `packages: write`, no GHCR push) and `cancel-in-progress: true`. `prepare` outputs `candidate_smoke_passed`; if green on `TARGET_SHA`, inline `candidate-smoke` is skipped and approval opens in ~15s, else it falls back to running inline (`approve-and-tag` fails closed on failure/cancel).
 - **Daily rehearsal (`.github/workflows/release-rehearsal.yml`):** runs the release checks on the newest `main` commit green on both `Verify Kovo` and `Candidate Container Smoke`, and publishes nothing. Fix a red rehearsal before the next cut. It does not test whether npm accepts the publish.
+- **Approvers (GitHub accounts):** `wwwillchen`, `wwwillchen-root` or `RyanGroch` for a prerelease; only `wwwillchen` or `wwwillchen-root` for a final or a promotion. Agents never approve either.
 - Images: `ghcr.io/kovo-sh/kovo:<version>` and `ghcr.io/kovo-sh/kovo-worker:<version>`.
 
 ## Security hygiene (applies to every stage)
@@ -63,7 +64,7 @@ Constants:
 
 4. Confirm the candidate tag does not already exist (`git ls-remote --exit-code --tags origin "refs/tags/<ver>"` must fail).
 
-5. **Pick the version yourself; do not ask first.** Default: the next patch as `-rc.1` with `publish_latest=false`. Cut a minor, a direct final or a move of `:latest` without a smoke-tested rc only when the user asked for it. `release.yml` tags and publishes nothing before the GitHub `release` approval, so that approval is the user's one decision (Stage 3 card).
+5. **Pick the version yourself; do not ask first.** Default: the next patch as `-rc.1` with `publish_latest=false`. Cut a minor, a direct final or a move of `:latest` without a smoke-tested rc only when the user asked for it. `release.yml` tags and publishes nothing before the approval on GitHub, so that approval is the user's one decision (Stage 3 card).
 
 ### Release-ref policy: pinned green SHA + lazy release branches
 
@@ -104,7 +105,7 @@ gh api repos/kovo-sh/kovo/actions/runs/<RUN_ID>/pending_deployments \
   --jq '[.[] | {environment: .environment.name, can_approve: .current_user_can_approve}]'
 ```
 
-- **One action per release:** when the run pauses for the `release` environment (`status == "waiting"` or non-empty `pending_deployments`), post this card in `@release-manager`. It is the only card the user sees for that release, carries the version choice, and is never `recommended` ([`human-only-decisions.md`](../room-manager/rules/human-only-decisions.md) item 1). Never approve the run yourself.
+- **One action per release:** when the run pauses for the `release-candidate` or `release` environment (`status == "waiting"` or non-empty `pending_deployments`), post this card in `@release-manager`. It is the only card the user sees for that release, carries the version choice, and is never `recommended` ([`human-only-decisions.md`](../room-manager/rules/human-only-decisions.md) item 1). Never approve the run yourself.
   ```xml
   <pino-action tag="RELEASE-<ver>" question="Approve release <ver>?" context="Nothing is tagged or published until you approve on GitHub.">
     <evidence>
@@ -113,7 +114,7 @@ gh api repos/kovo-sh/kovo/actions/runs/<RUN_ID>/pending_deployments \
       After approval: <images, npm, whether :latest moves>
       Lean: take a — <one-line reason>
     </evidence>
-    <option key="a" title="Approve <ver> on GitHub" lean="take" kind="link" url="https://github.com/kovo-sh/kovo/actions/runs/<RUN_ID>">Opens the run; approve the release environment there.</option>
+    <option key="a" title="Approve <ver> on GitHub" lean="take" kind="link" url="https://github.com/kovo-sh/kovo/actions/runs/<RUN_ID>">Opens the run; approve the <release-candidate|release> environment there.</option>
     <option key="b" title="Stop, or use another version" lean="hold">Cancels this run; name a version to start a new one.</option>
   </pino-action>
   ```
