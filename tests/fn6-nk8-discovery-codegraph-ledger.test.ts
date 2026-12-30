@@ -254,6 +254,7 @@ async function booted(t: TestContext, files: Readonly<Record<string, string>>) {
       method: 'POST',
       opId: `POST ${path}`,
       surfacePath: path,
+      formPairs: [],
       wireRoute: path.split('#', 1)[0]!,
       persona: 'bob',
       status,

@@ -16,9 +16,11 @@ import type {
 } from '../../core/ports/kovo-scan-runtime.ts'
 import { splitOperationSuffix, withOperationSuffix } from '../../protocol/operation-key.ts'
 import {
+  declarableFormPairsOf,
   declarableQueryOf,
   dispatchQueryOf,
   effectiveMethodOf,
+  queryPairsWhere,
   sentParamNamesOf,
   surfaceQueryOf,
 } from '../../core/http/request-dispatch-identity.ts'
@@ -34,6 +36,7 @@ import { assertNever } from './seam-contracts.ts'
 import type { ServedIdParamsOf } from './served-id-params.ts'
 import { countHostMarkers } from './shared-plane-surface.ts'
 import type { ParamName, SentParams } from '../../protocol/param-name.ts'
+import { sentFormFieldsOf } from '../../protocol/sent-form-fields.ts'
 
 /** Who sent a hop: a hop attributed at once (floor, proof round, direct send), or one its explore round claims. */
 type RouteHopLane =
@@ -61,9 +64,14 @@ export interface RouteHop {
   readonly opId: string
   /**
    * The path of `opId` as the surface ledger reads it: with the sent pairs source may declare (`declarableQueryOf`) and
-   * the names (never the values) of a REST path's other parameters.
+   * the names (never the values) of a REST path's parameters.
    */
   readonly surfacePath: string
+  /**
+   * The host-free pairs of the request's form body source may declare (`declarableFormPairsOf`). Matched against the
+   * declared operations in memory; never written to a ledger line or shown.
+   */
+  readonly formPairs: readonly string[]
   readonly persona: string
   readonly status: number
   /** Where a `3xx` answer's `Location` points, scrubbed (`null`: no redirect, or no `Location`). */
@@ -207,9 +215,16 @@ function requestSpellingOf(
   const names = sentParamNamesOf(url).filter(name => hostFreeOf(name, mints) !== '')
   return {
     template: `${normalizePathTemplate(wireRoute)}${hostFreeOf(dispatchQueryOf(method, url), mints)}`,
-    query: surfaceQueryOf(hostFreeOf(declarableQueryOf(method, url), mints), names),
+    query: surfaceQueryOf(
+      queryPairsWhere(declarableQueryOf(method, url), pair => hostFreeOf(pair, mints) !== ''),
+      names,
+    ),
   }
 }
+
+/** The declarable pairs of a request's form body, without any that spells a host value. */
+const formPairsOf = (req: RuntimeHttpRequest, mints: readonly string[]): string[] =>
+  declarableFormPairsOf(sentFormFieldsOf(req)).filter(pair => hostFreeOf(pair, mints) !== '')
 
 /** The operations an answered page's forms submit to; an action no scrub can align is counted, never guessed. */
 function formActionsOf(
@@ -269,6 +284,7 @@ function tappedHopOf(h: AnsweredHop, bump: (name: string) => void): RouteHop | n
     wireRoute,
     opId: `${method} ${withOperationSuffix(template, protocolOp)}`,
     surfacePath: withOperationSuffix(`${template}${query}`, protocolOp),
+    formPairs: formPairsOf(req, mints),
     persona,
     status,
     // A value no single segment holds folds the whole path (the redirect itself stays a fact).
