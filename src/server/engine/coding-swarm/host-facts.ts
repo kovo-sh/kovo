@@ -97,7 +97,8 @@ const ROOT_PROGRESS_LEGEND: Readonly<Record<RootFooterKey, string>> = {
   unvisited_graph_files: 'the same, by file',
   open_work:
     'left to try (none: nothing): 2xx writes no prove reached a verdict on (untried) or still open (unsettled), unsent ' +
-    'writes, unproved reads and redirects, unplaced GraphQL fields, open leads; source files beside route handlers, and ' +
+    'writes, unproved reads and redirects, all by access control; 2xx operations whose input_execution or header_contract no ' +
+    'prove settled; unplaced GraphQL fields, open leads; source files beside route handlers, and ' +
     'whole directories, no command or anchor named',
   route_coverage:
     'path of route-coverage.json: one operations[] row per operation ({op, origin, state: unsent|sent, sources, ' +
@@ -124,7 +125,8 @@ export function renderRootProgressLegend(): string {
 
 /** One-line meaning of every list on the `frontier` row of a `[worker events]` push. */
 const ROOT_FRONTIER_LEGEND: Readonly<Record<keyof RootFrontier, string>> = {
-  untriedServedWrites: 'writes answered 2xx on which no prove reached a verdict',
+  untriedServedWrites: 'writes answered 2xx on which no access prove reached a verdict',
+  untriedFamilyWrites: 'the other such writes, each with its proof families still untried',
   unreadSiblingDirs:
     'directories of registered route handlers with source files no command or anchor named: dir, unreadCount, sample, ' +
     'served2xxRoutes: distinct operations with a handler there that this run saw answered 2xx, as spelled or under a ' +

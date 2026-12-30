@@ -98,6 +98,7 @@ test('declared policies never reach the serialized registry spec', () => {
     const spec = compileRouteRow(id, row, isPremiseMint)
     assert.equal(JSON.stringify(spec), JSON.stringify(specOf(id)), id)
     assert.ok(!('anonControlPolicy' in spec) && !('preProbeIntent' in spec), id)
+    assert.ok(!('proofFamily' in spec), id)
   }
 })
 
@@ -121,4 +122,32 @@ test('a drifted declaration on any row fails closed', () => {
   const read = specOf('cross_tenant_read')
   const unknown = { anonControlPolicy: 'unregistered' as never, preProbeIntent: 'none' } as const
   assert.throws(() => compileRoutePolicy(unknown, read), /unregistered/)
+})
+
+test('every route answers one pinned question, read off its own row', () => {
+  const byFamily = Object.groupBy(describeOracles(), r => r.proofFamily)
+  const named = Object.fromEntries(
+    Object.entries(byFamily).map(([family, rs]) => [family, rs.map(r => r.canonical).sort()]),
+  )
+  assert.deepEqual(named, {
+    authz: [
+      ...['auth_bypass', 'cross_tenant_read', 'cross_tenant_write', 'egress_exfil'],
+      ...['exported_artifact_download', 'field_scope_rls', 'intra_tenant_rbac'],
+      ...['missing_authentication', 'sensitive_disclosure', 'tenancy_handle_squat'],
+    ],
+    usage_limit: [
+      ...['anti_abuse_parity', 'app_stated_limits', 'signed_url_upload_policy'],
+      'xff_ratelimit_bypass',
+    ],
+    protocol_state: [
+      ...['auth_state_machine', 'credential_redemption', 'economic_conservation'],
+      ...['forced_session_invalidation', 'protocol_state'],
+    ],
+    cross_site: ['browser_clickjacking', 'browser_csrf', 'browser_cswsh', 'browser_sso'],
+    input_execution: [
+      ...['blind_exec_sentinel', 'compute_expr', 'file_boundary', 'oob_custody'],
+      ...['query_differential', 'timing_dose', 'xss_stored'],
+    ],
+    header_contract: ['header_contract'],
+  })
 })

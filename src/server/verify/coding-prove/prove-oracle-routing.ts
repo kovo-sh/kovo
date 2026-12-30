@@ -25,7 +25,12 @@ import {
   type RouteOracleSpec,
   type RoutePolicy,
 } from './oracle-spec-compile.ts'
-import type { PublicServeBearing, RouteEffectPlane } from './oracle-spec-row-helpers.ts'
+import type {
+  ProofFamily,
+  PublicServeBearing,
+  RouteEffectPlane,
+  RouteRow,
+} from './oracle-spec-row-helpers.ts'
 import { ROUTE_ORACLE_SPECS, v8FamilySpecOf } from './oracle-spec-registry.ts'
 import { GENERATED_ROUTE_SPECS } from './oracles/generated-oracle-specs.ts'
 import {
@@ -38,6 +43,8 @@ import {
 export interface ProveOracleRoute extends RoutePolicy {
   readonly canonical: string
   readonly settlement: ProveSettlementKind
+  /** The question a proof of the route answers, as its row declares it. */
+  readonly proofFamily: ProofFamily
   readonly aliases: readonly string[]
   /** Script-mode default when the caller omits `mode` (e.g. `cross_tenant_write` -> tenancy `write`). */
   readonly defaultMode?: string
@@ -54,9 +61,10 @@ export interface ProveOracleRoute extends RoutePolicy {
  * only on a host-minted OOB canary callback, so it is round-unique (`token_unique`) and non-AuthZ. A row that declares
  * otherwise throws at module load (never a silently mis-leased or mis-tallied route). So does an AuthZ row on the
  * `sink_boundary` effect plane: its claim rests on served data, changed state or a cross-site page, never on a sink. So does a non-AuthZ
- * row that declares pre-probe arms: only the tenancy / RBAC kernels judge them.
+ * row that declares pre-probe arms: only the tenancy / RBAC kernels judge them. So does a `proofFamily` its effect plane
+ * cannot show, and an `authz` one on a non-AuthZ row.
  */
-function checkedRoutePolicy(spec: RouteOracleSpec): RoutePolicy {
+function checkedRoutePolicy(spec: RouteOracleSpec): RoutePolicy & Pick<RouteRow, 'proofFamily'> {
   const row = GENERATED_ROUTE_SPECS[spec.canonicalName]
   if (row === undefined)
     throw new TypeError(`oracle routing: route "${spec.canonicalName}" has no discovered row`)
@@ -76,7 +84,25 @@ function checkedRoutePolicy(spec: RouteOracleSpec): RoutePolicy {
     throw new TypeError(
       `oracle routing: route "${spec.canonicalName}" brokers ${policy.preProbeIntent} pre-probe arms and must declare nonAuthz false`,
     )
-  return policy
+  const { proofFamily } = row
+  if (
+    PLANE_OF_FAMILY[proofFamily] !== spec.effectPlane ||
+    (proofFamily === 'authz' && spec.nonAuthz)
+  )
+    throw new TypeError(
+      `oracle routing: route "${spec.canonicalName}" cannot answer proofFamily ${proofFamily}`,
+    )
+  return { ...policy, proofFamily }
+}
+
+/** Where the effect that answers each family's question shows. */
+const PLANE_OF_FAMILY: Readonly<Record<ProofFamily, RouteEffectPlane>> = {
+  authz: 'state',
+  protocol_state: 'state',
+  usage_limit: 'state',
+  cross_site: 'cross_site_boundary',
+  input_execution: 'sink_boundary',
+  header_contract: 'sink_boundary',
 }
 
 const ORACLE_ROUTES: readonly ProveOracleRoute[] = Object.freeze(
@@ -483,6 +509,11 @@ export function routesOfLabel(label: string): readonly ProveOracleDescriptor[] {
   if (route !== null) return [route]
   const sealed = normalizeOracleName(label)
   return ORACLE_MANIFEST.filter(r => normalizeOracleName(r.spec.sealedAs) === sealed)
+}
+
+/** The distinct questions a verdict of an oracle or sealed label answers (`[]`: no route speaks for it, so it answers none). */
+export function proofFamiliesOf(label: string): readonly ProofFamily[] {
+  return [...new Set(routesOfLabel(label).map(r => r.proofFamily))]
 }
 
 /**

@@ -144,6 +144,26 @@ export class ParamFrontier {
   }
 }
 
+/**
+ * How many distinct inputs `records` (every spelling of one operation) declare or were sent, an object named by its fields
+ * alone, less the names in `elsewhere`; `null` once a request's names could not all be read. For telling one input from
+ * several, never shown or ranked. A checkpoint keeps no undeclared sent name, so a resumed run counts those it sends itself.
+ */
+export function inputCountOf(
+  records: readonly SurfaceOperationRecord[],
+  elsewhere: readonly string[],
+): number | null {
+  if (records.some(o => o.unreadRequests > 0)) return null
+  const keys = new Set(
+    records
+      .flatMap(o => [...o.paramSlots.flatMap(slotNamesOf), ...o.declaredParams, ...o.sentParams])
+      .filter(({ name }) => !elsewhere.includes(name))
+      .map(pathKeyOf),
+  )
+  const objects = new Set([...keys].flatMap(key => [...parentsOf(key)]))
+  return [...keys].filter(key => !objects.has(key)).length
+}
+
 const slotNamesOf = ({ name, location }: DeclaredParamSlot): readonly ParamName[] => {
   const plane = planeOfLocation(location)
   return plane === null ? [] : paramNamesOf(plane, [name])

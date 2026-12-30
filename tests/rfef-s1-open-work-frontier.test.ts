@@ -54,6 +54,11 @@ const UNREAD = [
 ]
 const FINISH = { disposition: 'verified', summary: 'done' }
 const SEALED: ProofSettlementState = { kind: 'policy_sealed', outcome: 'open' }
+const REFUTED: ProofSettlementState = { kind: 'kernel_judged', outcome: 'enforced_control' }
+/** The counts of the two other families over `appA`, whose rounds are all access-control ones. */
+const OTHER_FAMILIES =
+  'unproved_input_execution=3 unproved_header_contract=3 ' +
+  'untried_input_execution_writes=2 untried_header_contract_writes=2'
 const UNARMED: ProofSettlementState = { kind: 'host_unarmed', outcome: 'open' }
 
 /** The surface's counts, on a run without a board lead. */
@@ -102,8 +107,9 @@ async function rootOver(t: TestContext, files = FILES) {
     persona: string,
     verdict: ProofSettlementState,
     reasonCode: string,
+    oracle = 'intra_tenant_rbac',
   ): void => {
-    const by = { oracle: 'intra_tenant_rbac', persona, verdict, reasonCode }
+    const by = { oracle, persona, verdict, reasonCode }
     assert.equal(ledger.recordProve({ ...opOf(op), ...by }).kind, 'recorded')
   }
   const host: RootOrchestrationHost = {
@@ -180,7 +186,8 @@ describe('open_work', () => {
   it('repeats its counts every turn while work is left, and the pushed frontier names the rows', async t => {
     const { adapter, progress, frontier, finish } = await appA(t)
     const counts =
-      'untried_2xx_writes=1 unsettled_2xx_writes=1 unproved_2xx_reads=1 unread_siblings=3 in 2 dirs'
+      'untried_2xx_writes=1 unsettled_2xx_writes=1 unproved_2xx_reads=1 ' +
+      `${OTHER_FAMILIES} unread_siblings=3 in 2 dirs`
     assert.equal(openWorkOf(adapter), counts)
     for (let turn = 0; turn < 3; turn += 1) {
       const line = progress()
@@ -189,6 +196,9 @@ describe('open_work', () => {
     }
     const s = frontier()
     assert.deepEqual(s.untriedServedWrites, ['POST /invoices'])
+    assert.deepEqual(s.untriedFamilyWrites, [
+      'PATCH /accounts/:id (input_execution,header_contract)',
+    ])
     assert.deepEqual(s.unreadSiblingDirs, [
       { dir: 'modules/Accounts/', unreadCount: 1, sample: UNREAD[0], served2xxRoutes: 1 },
       { dir: 'modules/Billing/', unreadCount: 2, sample: UNREAD[1], served2xxRoutes: 1 },
@@ -205,7 +215,7 @@ describe('open_work', () => {
     const judged: ProofSettlementState = { kind: 'kernel_judged', outcome: 'open' }
     prove('POST /invoices', 'mia', judged, 'missing_host_victim_canary')
     for (const path of UNREAD) read(path)
-    const left = 'unsettled_2xx_writes=1 unproved_2xx_reads=1'
+    const left = `unsettled_2xx_writes=1 unproved_2xx_reads=1 ${OTHER_FAMILIES}`
     assert.equal(openWorkOf(adapter), left, 'tried, and its access claim still open')
     assert.ok(progress().includes(` open_work(${left})`))
     const s = frontier()
@@ -221,6 +231,10 @@ describe('open_work', () => {
     )
     prove('POST /invoices', 'mia', SEALED, 'effect_policy_open')
     prove('GET /invoices', 'mia', SEALED, 'effect_policy_open')
+    assert.equal(openWorkOf(adapter), OTHER_FAMILIES, 'an access seal settles no other family')
+    for (const op of ['POST /invoices', 'PATCH /accounts/7', 'GET /invoices'])
+      for (const oracle of ['xss_stored', 'header_contract'])
+        prove(op, 'mia', REFUTED, 'public_operation_veto', oracle)
     assert.equal(openWorkOf(adapter), null)
     assert.match(progress(), / open_work=none$/, 'the drop is stated once')
     assert.doesNotMatch(progress(), /open_work/)
@@ -270,7 +284,7 @@ describe('served2xxRoutes', () => {
     s.register(['GET /api/users modules/Billing/InvoiceController.php:3'])
     assert.deepEqual(servedOf(s), joined, 'both spellings of one route are one operation')
     for (const line of [before, s.progress()]) {
-      assert.match(line, / open_work\((unproved_2xx_reads=1 )?unread_siblings=3 in 2 dirs\)/)
+      assert.match(line, / open_work\((unproved_2xx_reads=1 unproved_input_execution=1 unproved_header_contract=1 )?unread_siblings=3 in 2 dirs\)/)
       assert.doesNotMatch(line, /served2xx|modules/)
     }
   })
