@@ -4,10 +4,18 @@
  * learns is recorded and keeps the file off these machines while its content stays the same.
  */
 import assert from 'node:assert/strict'
-import { existsSync } from 'node:fs'
-import { join } from 'node:path'
-import { describe, test } from 'node:test'
-import { filesKeptOff, openFiles, suiteCasesField } from '../scripts/lib/tests-only-failures.mts'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { describe, test, type TestContext } from 'node:test'
+import {
+  filesKeptOff,
+  openFiles,
+  reportSuiteCases,
+  type SuiteCases,
+  suiteCasesField,
+} from '../scripts/lib/tests-only-failures.mts'
+import { spawnAsync } from './helpers/spawn-async.ts'
 import {
   FILES,
   type Fanned,
@@ -19,9 +27,46 @@ import {
   ranOn,
 } from './helpers/tests-only-fanout-rig.ts'
 
+const ROOT = resolve(import.meta.dirname, '..')
+
 const passed = (out: Fanned, why: string) => {
   assert.ok(out.kind === 'conclusive' && out.value.result.ok, why)
   assert.deepEqual([...(out.value.result.ran ?? [])].sort(), FILES)
+}
+
+/** The receipt row of a file with one passing case and one skipped `describe` block, from the real suite runner. */
+async function runnerRow(t: TestContext): Promise<SuiteCases> {
+  const dir = mkdtempSync(join(tmpdir(), 'kovo-skip-row-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const [root, tests] = [join(dir, 'root'), join(dir, 'tests')]
+  mkdirSync(root)
+  mkdirSync(tests)
+  for (const sub of ['scripts', 'node_modules']) symlinkSync(join(ROOT, sub), join(root, sub))
+  writeFileSync(
+    join(tests, 'block.test.ts'),
+    `import { describe, test } from 'node:test'\ntest('ran', () => {})\n` +
+      `describe('needs docker', { skip: true }, () => { test('boots', () => {}) })\n`,
+  )
+  const quarantine = join(dir, 'QUARANTINE.json')
+  writeFileSync(quarantine, JSON.stringify({ version: 2, maxQuarantinedCases: 0, entries: [] }))
+  const runner = join(root, 'scripts/run-fast-tests.sh')
+  const args = ['--suites-only', '--json', '--tests-dir', tests, '--quarantine', quarantine]
+  const res = await spawnAsync(t, 'bash', [runner, ...args], {
+    cwd: root,
+    env: {
+      ...process.env,
+      KOVO_FAST_TEST_JOBS: '1',
+      KOVO_FAST_TEST_TIMINGS: '0',
+      KOVO_FAST_TEST_COMPILE_CACHE: '0',
+      KOVO_NO_FLAKE_RETRY: '1',
+      KOVO_CACHE_DIR: join(dir, 'cache'),
+    },
+    signal: t.signal,
+  })
+  assert.equal(res.status, 0, `${res.stdout}\n${res.stderr}`)
+  const [row, ...more] = reportSuiteCases(JSON.parse(res.stdout)).suites ?? []
+  assert.ok(row && more.length === 0, res.stdout)
+  return row
 }
 
 describe('a tests-only shard and its second run', { concurrency: 4 }, () => {
@@ -129,6 +174,20 @@ describe('a tests-only shard and its second run', { concurrency: 4 }, () => {
     )
   })
 
+  test('a skipped describe block beside a passing case: the real runner row keeps the file open', async t => {
+    const rig = fanoutRig(t)
+    const [file] = headOf((await rig.fanout({})).runs, MAC)
+    const row = { ...(await runnerRow(t)), file }
+    const a = await rig.fanout({ [MAC]: { rows: { [file]: row } } })
+    passed(a.out, a.stderr)
+    assert.ok(ranOn(a.runs, LINUX).includes(file), 'another machine ran it again')
+    const [rec] = rig.record()
+    assert.deepEqual(
+      [rec?.file, rec?.why, rec?.reason, rec?.second.skipped],
+      [file, 'skipped', '1 of 2 cases skipped', 0],
+    )
+  })
+
   test('a file that skipped the same on both machines runs once the next time', async t => {
     const rig = fanoutRig(t)
     const [file] = headOf((await rig.fanout({})).runs, MAC)
@@ -169,7 +228,7 @@ test('openFiles: only a file whose every case ran and passed is proven', () => {
   assert.deepEqual(openFiles({ ok: false, suites: red }, ['a', 'e']), [
     { file: 'e', why: 'failed', reason: 'TIMEOUT' },
   ])
-  // A runner that counts what the case totals miss (a skipped describe block) is believed.
+  // A row whose `skipped` exceeds what its case totals show is believed.
   const counted = suiteCasesField([{ file: 'a', ok: true, tests: 2, pass: 2, skipped: 1 }])
   assert.equal(counted.suites?.[0]?.skipped, 1)
   assert.deepEqual(suiteCasesField([{ file: 'a' }]), {}, 'a malformed row voids the field')
