@@ -154,6 +154,7 @@ describe('CodingProveHost: an unshown capability link never confirms', () => {
     ['a key in a declared parameter', KEY, LINK_TEMPLATE],
     ['a composite key with no declared route', `v1-${KEY}`, null],
     ['a composite key in a declared parameter', `v1-${KEY}`, LINK_TEMPLATE],
+    ['a key behind a catch-all route', KEY, '/api/*'],
   ] as const)
     test(`CLEAN: ${name} rejects although the host replays the link as the owner`, async t => {
       const r = await runRound(t, { last, template, ownerReadsFirst: false })
@@ -172,6 +173,7 @@ describe('CodingProveHost: an unshown capability link never confirms', () => {
 
   for (const [name, template, ownerReadsFirst] of [
     ['the owner requested before the probe', null, true],
+    ['the owner requested before the probe behind a catch-all route', '/api/*', true],
     ['the declared route spells out', '/api/documents/:id/statement', false],
   ] as const)
     test(`TP twin: a static word ${name} still confirms`, async t => {
@@ -209,9 +211,28 @@ describe('owner-side route vocabulary is fresh, same-origin and sealed before th
     assert.equal(codeOf(early), null)
   })
 
-  test('CLEAN: a later, stale or other-origin owner read never does', () => {
+  test('CLEAN: a later, stale, overlapping or other-origin owner read never does', () => {
     assert.equal(codeOf({}), UNDECLARED)
     assert.equal(codeOf({ ...early, evidenceInvalid: 'stale_generation' as never }), UNDECLARED)
     assert.equal(codeOf({ ...early, origin: 'http://127.0.0.1:4999' }), UNDECLARED)
+    // Overlapping hostOrder: owner read started before the probe but finished after the probe was sent.
+    const base = withOwnerRead(early)
+    const stamp = (xs: readonly TenancyCanaryExchange[] = []) =>
+      xs.map(x =>
+        x.exchangeId === 'owner_readback'
+          ? { ...x, sentOrder: 7, doneOrder: 10 }
+          : { ...x, sentOrder: (x.seq ?? 0) * 2 - 1, doneOrder: (x.seq ?? 0) * 2 },
+      )
+    const overlapping: TenancyCanaryInput = {
+      ...base,
+      victimSetupExchange: base.victimSetupExchange
+        ? { ...base.victimSetupExchange, sentOrder: 1, doneOrder: 2 }
+        : undefined,
+      probeExchange: { ...base.probeExchange, sentOrder: 9, doneOrder: 11 },
+      anonExchanges: stamp(base.anonExchanges),
+      controlExchanges: stamp(base.controlExchanges),
+      transcript: stamp(base.transcript),
+    }
+    assert.equal(evaluateAnonymousPrivateRead(overlapping).rejectedBy, UNDECLARED)
   })
 })
