@@ -113,10 +113,9 @@ export function projectHopWireAuth(
   redirectHops: readonly Readonly<HostArmIdentity>[],
 ): HopWireAuthProjection {
   const tick = custody.openObservation(runKey)
-  const wireAuth = {
-    ...projectWireAuthCustody(custody, store, runKey, wireAuthInputOf(hop)),
-    livenessAblatedAtomHmac: hop.s.livenessAblatedAtomHmac,
-  }
+  const sent = projectWireAuthCustody(custody, store, runKey, wireAuthInputOf(hop))
+  const withheld = hop.s.livenessAblatedAtomHmac
+  const wireAuth = withheld ? { ...sent, livenessAblatedAtomHmac: withheld } : sent
   const observed = (hmac: AttestedWireAtom['valueHmac']) =>
     custody.observedBefore(runKey, hmac, tick)
   const final = mintArmIdentity(custody, runKey, observed, hop, wireAuth.wireCredentialAtoms)

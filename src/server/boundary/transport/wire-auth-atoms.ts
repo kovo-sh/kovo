@@ -76,8 +76,8 @@ export type VaultStampedAtom = WireCredentialAtom & {
 export interface WireAuthCustody {
   readonly wireCredentialAtoms: readonly VaultStampedAtom[]
   readonly setCookieTransitions: readonly SetCookieTransition[]
-  /** The one credential the host left out of the hop (`hostOmitCredentialAtoms`); `null`: none, or several. */
-  readonly livenessAblatedAtomHmac: WireBindingHmac | null
+  /** The one credential the host left out of the hop (`hostOmitCredentialAtoms`); absent: none, or several. */
+  readonly livenessAblatedAtomHmac?: WireBindingHmac
 }
 
 /**
@@ -430,8 +430,7 @@ function noteJarProvenance(
 /**
  * E1 producer: project one exchange's pre-redaction wire-auth custody under the run's broker HMAC and emit
  * `broker.wire_auth_atoms.projected` (atom / transition counts only) when anything was projected. A closed or failing
- * event sink never alters the exchange. It reads only what was
- * sent, so the caller that left a credential out names it (`projectHopWireAuth`).
+ * event sink never alters the exchange. It reads only what was sent: `projectHopWireAuth` adds a credential left out.
  */
 export function projectWireAuthCustody(
   custody: BrokerWireAuthCustody,
@@ -466,7 +465,7 @@ export function projectWireAuthCustody(
       /* telemetry sink failures never abort the exchange */
     }
   }
-  return { wireCredentialAtoms, setCookieTransitions, livenessAblatedAtomHmac: null }
+  return { wireCredentialAtoms, setCookieTransitions }
 }
 
 /**
@@ -510,7 +509,7 @@ export function hostWireAuthCustodyOf(
       valueHmac,
     })),
     setCookieTransitions: wireAuth.setCookieTransitions,
-    livenessAblatedAtomHmac: wireAuth.livenessAblatedAtomHmac,
+    livenessAblatedAtomHmac: wireAuth.livenessAblatedAtomHmac ?? null,
     hostPersonaBinding,
     // A guest-free custody stays byte-identical to its pre-DJ-7 record.
     ...(guestAtomHmacs.length > 0 ? { guestAtomHmacs } : {}),
