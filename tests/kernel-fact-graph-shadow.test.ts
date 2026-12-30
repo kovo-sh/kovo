@@ -101,9 +101,12 @@ interface CorpusOobEvent {
 
 const parseJson = (b: string): unknown => { try { return JSON.parse(b) } catch { return undefined } }
 
-function loadCorpus(): CorpusCase[] {
-  return readdirSync(CORPUS_DIR).filter(f => f.endsWith('.json')).sort()
+/** Parsed once per file and shared by every test (none changes a case). */
+let corpusMemo: readonly CorpusCase[] | undefined
+function loadCorpus(): readonly CorpusCase[] {
+  corpusMemo ??= readdirSync(CORPUS_DIR).filter(f => f.endsWith('.json')).sort()
     .map(f => JSON.parse(readFileSync(join(CORPUS_DIR, f), 'utf8')) as CorpusCase)
+  return corpusMemo
 }
 
 function mapArm(arm: Exchange['arm']): FactExchangeArm {
@@ -158,6 +161,13 @@ function buildFactGraphForCase(
   }
   return buildEvidenceFactGraph({ exchanges: inputs, mintedCanaries })
 }
+
+/**
+ * Graph integrity of each recorded case, kept from the build test (which proves on every case that a rebuild gives the
+ * same graph). Only the flag is kept: holding thousands of whole graphs costs more in garbage collection than it saves.
+ */
+const recordedIntegrity = new Map<string, boolean>()
+const recordedIntegrityOk = (c: CorpusCase): boolean => recordedIntegrity.get(c.id) ?? buildFactGraphForCase(c).integrity.ok
 
 function grantFor(personas: readonly Persona[]): ReturnType<typeof makeLabGrant> {
   return makeLabGrant(ORIGIN, {
@@ -440,6 +450,7 @@ test('C3b FactGraph build: 100% of parity corpus cases build deterministically w
     // FIX-QA-6BADE8AAD-BUILDER-LOWER-HEADERS: an FP fixture whose wire repeats a header name once case-folded fails
     // integrity closed by design; every other integrity failure (and any TP one) stays a harness defect.
     const { ok, repeatedHeaderExchangeIds, ...seqIntegrity } = g1.integrity
+    recordedIntegrity.set(c.id, ok)
     const repeatedHeaderOnly = repeatedHeaderExchangeIds.length > 0 && Object.values(seqIntegrity).every(ids => ids.length === 0)
     assert.ok(ok || (c.side === 'fp' && repeatedHeaderOnly), `${c.id}: FactGraph integrity failed: ${JSON.stringify(g1.integrity)}`)
     assert.equal(Object.isFrozen(g1), true, `${c.id}: FactGraph must be frozen`)
@@ -531,21 +542,21 @@ test('C3b AND-shadowing: full composite & proof-receipt parity corpus (0 FP flip
   let fpChecked = 0
   for (const c of corpus) {
     const legacyConfirmed = c.paths.composite ? legacyCompositeConfirmed(c) : legacyProofReceiptConfirmed(c)
-    const graph = buildFactGraphForCase(c)
 
     // Integrity + non-contradiction shadow predicate over every composite / proof-receipt case:
     // a broken transcript or a confirmed finding whose probe is non-2xx on a pure HTTP read/write
     // would fail; here we AND-shadow `graph.integrity.ok` plus public-access-veto on private-object TPs.
-    const shadowChecks: PublicAccessVetoQuery[] = []
-    if (c.paths.composite && c.composite && !c.composite.singleHop) {
+    const comp = c.paths.composite && !c.composite?.singleHop ? c.composite : undefined
+    let vetoOk = true
+    if (comp && /^(?:bola|idor|bfla|dual_tenant_abac|privilege_escalation)$/i.test(comp.terminalVulnClass)) {
+      const graph = buildFactGraphForCase(c)
       const h2 = graph.exchangesById.get('hop2_prb')
       const h1 = graph.exchangesById.get('hop1_ex')
-      const isPrivateAuthz = /^(?:bola|idor|bfla|dual_tenant_abac|privilege_escalation)$/i.test(c.composite.terminalVulnClass)
-      if (h2 && h1 && isPrivateAuthz && !h2.isAnonymous) {
-        shadowChecks.push({ probeExchangeId: h2.exchangeId, anchorExchangeId: h1.exchangeId })
+      if (h2 && h1 && !h2.isAnonymous) {
+        vetoOk = hasPublicAccessVeto(graph, { probeExchangeId: h2.exchangeId, anchorExchangeId: h1.exchangeId }).ok
       }
     }
-    const shadowOk = graph.integrity.ok && shadowChecks.every(q => hasPublicAccessVeto(graph, q).ok)
+    const shadowOk = recordedIntegrityOk(c) && vetoOk
     const andShadowed = legacyConfirmed && shadowOk
 
     assert.equal(andShadowed, c.expected.confirmed, `${c.side.toUpperCase()} ${c.id}: AND-shadow expected=${c.expected.confirmed}, legacy=${legacyConfirmed}, shadowOk=${shadowOk}`)
