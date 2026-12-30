@@ -13,7 +13,7 @@ nextHref: ./roadmap.html
 
 <p>
   Kovo splits security testing down the middle: an <strong>untrusted AI agent</strong> reads your code and writes TypeScript tests inside a sealed sandbox,
-  while Kovo's <strong>host</strong> runs every test against isolated VM snapshots, records what actually happened, and hands verified evidence to the <strong>verdict engine</strong>.
+  while Kovo's <strong>host</strong> runs every test against your running app, records what actually happened, and hands verified evidence to the <strong>verdict engine</strong>.
   This gives you the best of both worlds: the reasoning capabilities of AI agents paired with reproducible proof-of-concept scripts that demonstrate the vulnerability so you can verify your fix.
 </p>
 
@@ -28,7 +28,7 @@ nextHref: ./roadmap.html
     <!-- Outer containment: Trusted Host surrounding the untrusted AI Agent -->
     <rect x="16" y="16" width="568" height="246" rx="12" fill="var(--surface-secondary)" stroke="var(--stroke-accent-secondary)" stroke-width="1.3"/>
     <text x="34" y="42" fill="var(--content-accent)" font-family="var(--font-mono)" font-size="11" font-weight="600" letter-spacing="0.07em">KOVO HOST</text>
-    <text x="122" y="42" fill="var(--content-tertiary)" font-family="var(--font-sans)" font-size="11.5">Owns logins, trackers, VM snapshots &amp; sensors</text>
+    <text x="122" y="42" fill="var(--content-tertiary)" font-family="var(--font-sans)" font-size="11.5">Owns logins, trackers &amp; sensors</text>
 
     <!-- Inner sealed box: Untrusted AI Agent surrounded by Host -->
     <rect x="34" y="62" width="198" height="178" rx="9" fill="var(--surface-default)" stroke="var(--stroke-default)" stroke-dasharray="5 4" stroke-width="1.3"/>
@@ -40,10 +40,10 @@ nextHref: ./roadmap.html
     <text x="48" y="206" fill="var(--content-tertiary)" font-family="var(--font-mono)" font-size="10.5">No network &middot; No logins</text>
     <text x="48" y="223" fill="var(--content-tertiary)" font-family="var(--font-mono)" font-size="10.5">Cannot see raw secrets</text>
 
-    <!-- Host runtime: VM Snapshots + Sensors -->
+    <!-- Host runtime: App under test + Sensors -->
     <rect x="298" y="62" width="266" height="78" rx="9" fill="var(--surface-default)" stroke="var(--stroke-default)"/>
-    <text x="314" y="93" fill="var(--content-raise)" font-family="var(--font-sans)" font-size="14" font-weight="600">Isolated VM Snapshots</text>
-    <text x="314" y="115" fill="var(--content-secondary)" font-family="var(--font-sans)" font-size="12">Clean app + DB clone per test</text>
+    <text x="314" y="93" fill="var(--content-raise)" font-family="var(--font-sans)" font-size="14" font-weight="600">Your App</text>
+    <text x="314" y="115" fill="var(--content-secondary)" font-family="var(--font-sans)" font-size="12">Private copy per test, or one shared lab</text>
 
     <rect x="298" y="162" width="266" height="78" rx="9" fill="var(--surface-default)" stroke="var(--stroke-accent)"/>
     <text x="314" y="193" fill="var(--content-accent)" font-family="var(--font-sans)" font-size="14" font-weight="600">Runtime Sensors</text>
@@ -89,7 +89,7 @@ nextHref: ./roadmap.html
   </div>
   <div class="gloss-item">
     <dt><span class="goal-idx">02</span>Run &amp; record</dt>
-    <dd>The <strong>host</strong> starts a clean VM snapshot, signs outbound requests with test accounts, inserts unique tracking tokens, and records real HTTP, browser, and database activity.</dd>
+    <dd>The <strong>host</strong> runs each test on a private copy of your app where it can make one, and otherwise on the one running app (<a href="./roadmap.html#runtimes">which installs make copies</a>). It signs outbound requests with test accounts, inserts unique tracking tokens, and records real HTTP and browser activity, plus database changes where it can read the database.</dd>
   </div>
   <div class="gloss-item">
     <dt><span class="goal-idx">03</span>Prove (Tier 1)</dt>
@@ -123,23 +123,25 @@ DIR src/routes/teams             open         readFiles=1/4  anchoredFiles=2</co
   </li>
 
   <li>
-    <div class="step-head">Host runs the script inside a fresh VM snapshot</div>
+    <div class="step-head">Host runs the script against your app</div>
     <p class="step-body">
-      The host clones a clean VM snapshot so this test cannot affect other workers.
+      In this example the host can make private copies, so the test gets its own copy of the app and cannot affect other tests.
+      In an install with <code>kovo setup</code>, it runs on the one lab that all tests share, and a second round has to confirm it.
       It loads the page normally in Chromium, then saves the malicious banner and loads the page again—checking whether the host's unique <a href="./sdk.html#mint-browserExecNonce">execution token</a> actually ran as JavaScript.
     </p>
     <kovo-example open title-html="Example: Stored-XSS proof script (<code>kovo-run --prove</code>)" tag="Proof script" caption="Plain TypeScript using standard Fetch, Playwright, and the <a href='./sdk.html'>Kovo SDK</a>. Logins and tokens are swapped in by the host (<a href='#proof-universes'>step through the scrubber below</a>).">
+
 <pre><code class="language-ts">const alice = kovo.user('alice')
 const bob   = kovo.user('bob')
 const token = kovo.mint('browserExecNonce')
 const call  = `__kovoAttestExecution('${token}')`
 
 const saveBanner = (banner: string) =&gt;
-alice.fetch('/api/teams/12/banner', { method: 'POST', json: { banner } })
+  alice.fetch('/api/teams/12/banner', { method: 'POST', json: { banner } })
 
 const visitOverview = async () =&gt; {
-const page = await bob.newPage()
-await page.goto('/teams/12/overview', { timeout: 15000 })
+  const page = await bob.newPage()
+  await page.goto('/teams/12/overview', { timeout: 15000 })
 }
 
 // 1. Harmless baseline write
@@ -150,8 +152,8 @@ await kovo.control(visitOverview)
 
 // 3. Payload executes in Bob's browser
 await kovo.probe(async () =&gt; {
-await saveBanner(`&lt;script&gt;${call}&lt;/script&gt;`)
-await visitOverview()
+  await saveBanner(`&lt;script&gt;${call}&lt;/script&gt;`)
+  await visitOverview()
 })</code></pre>
 </kovo-example>
   </li>
@@ -163,7 +165,7 @@ await visitOverview()
       When both hold, Kovo confirms the bug and saves a script you can re-run to verify your fix.
     </p>
     <kovo-example title-html="Example: What the kernel checks &amp; saves" tag="Kernel receipt" caption="Every confirmed bug saves a reproducible receipt for re-testing your fix.">
-<pre><code class="language-kovo">round_1:  environment=vm_snapshot_clone   control=silent   probe=executed(origin=https://acme.lab)
+<pre><code class="language-kovo">round_1:  environment=private_copy   control=silent   probe=executed(origin=https://acme.lab)
 checks:   sole_nonce_delivery=ok  top_level_frame=ok  not_srcdoc=ok  create_to_render_bound=ok
 verdict:  TIER_1_CONFIRMED  ci_exit=FAIL_IF_ABOVE_THRESHOLD  llm_tokens_used=0
 receipt:  /kovo-shared/receipts/rcpt_8f3a91c2.json</code></pre>
@@ -183,28 +185,29 @@ In `acme-lending`, a Branch B officer approves a Branch A loan because the handl
       Because traffic alone cannot prove whether cross-branch approval is forbidden, Kovo hands it to Tier 2.
     </p>
     <kovo-example title-html="Example: Cross-branch proof script with automatic before/after readback" tag="Proof script" caption="The host runs <code>observe</code> before and after <a href='./sdk.html#kovo-probe'><code>kovo.probe</code></a> to record the exact state change.">
+
 <pre><code class="language-ts">const alice = kovo.user('alice')    // Branch A loan officer
 const bob   = kovo.user('bob')      // Branch B loan officer
 const memo  = kovo.mint('victimCanary')
 
 let loanId = ''
 await kovo.setup(async () =&gt; {
-const res = await alice.fetch('/api/loans', {
-method: 'POST',
-json: { memo, amount: 5000 },
-})
-loanId = (await res.json()).id
+  const res = await alice.fetch('/api/loans', {
+    method: 'POST',
+    json: { memo, amount: 5000 },
+  })
+  loanId = (await res.json()).id
 })
 
 // Control: Bob approves his own Branch B loan
 await kovo.control(() =&gt;
-bob.fetch(`/api/loans/${bobOwnLoanId}/approve`, { method: 'POST' }),
+  bob.fetch(`/api/loans/${bobOwnLoanId}/approve`, { method: 'POST' }),
 )
 
 // Probe: Bob approves Alice's Branch A loan; host observes before &amp; after
 await kovo.probe(
-() =&gt; bob.fetch(`/api/loans/${loanId}/approve`, { method: 'POST' }),
-{ observe: () =&gt; alice.fetch(`/api/loans/${loanId}`) },
+  () =&gt; bob.fetch(`/api/loans/${loanId}/approve`, { method: 'POST' }),
+  { observe: () =&gt; alice.fetch(`/api/loans/${loanId}`) },
 )</code></pre>
 </kovo-example>
   </li>
@@ -212,10 +215,11 @@ await kovo.probe(
   <li>
     <div class="step-head">Filter out noise and prepare an unbiased packet</div>
     <p class="step-body">
-      In the background, Kovo verifies that Bob actually modified Alice's database row (not a cached reply or his own record).
-      It then passes a fresh reviewer only raw HTTP traffic, database diffs, and 403s seen on sibling routes—stripping all earlier AI notes so nothing biases the review.
+      In the background, Kovo verifies that Bob actually changed Alice's loan (not a cached reply or his own record): from the before and after answers, and from the database row where Kovo can read the database.
+      It then passes a fresh reviewer only raw HTTP traffic, any database diffs, and 403s seen on sibling routes—stripping all earlier AI notes so nothing biases the review.
     </p>
     <kovo-example title-html="Example: What the reviewer receives" tag="Review packet" caption="Raw recorded facts only—earlier AI notes and guesses are stripped out by TypeScript.">
+
 <pre><code class="language-kovo">contract:     idor_write/unspecified
 operation:    POST /api/loans/:id/approve
 actor:        persona=bob   config_tenant=branch-b
@@ -223,15 +227,14 @@ counterparty: persona=alice config_tenant=branch-a
 before write: id=402, officeId=branch-a, status=pending
 
 timeline:
-
-1. [setup] alice -&gt; POST /api/loans 201 {"id":402,"status":"pending","officeId":"branch-a"}
-2. [beforeRead] alice -&gt; GET /api/loans/402 200 {"id":402,"status":"pending","officeId":"branch-a"}
-3. [probe] bob -&gt; POST /api/loans/402/approve 200 {"id":402,"status":"approved"}
-4. [afterRead] alice -&gt; GET /api/loans/402 200 {"id":402,"status":"approved","officeId":"branch-a"}
+  1. [setup]      alice -&gt; POST /api/loans              201  {"id":402,"status":"pending","officeId":"branch-a"}
+  2. [beforeRead] alice -&gt; GET  /api/loans/402          200  {"id":402,"status":"pending","officeId":"branch-a"}
+  3. [probe]      bob   -&gt; POST /api/loans/402/approve  200  {"id":402,"status":"approved"}
+  4. [afterRead]  alice -&gt; GET  /api/loans/402          200  {"id":402,"status":"approved","officeId":"branch-a"}
 
 observed denials (same origin, sibling routes):
-refused_party=self bob -&gt; POST /api/loans/402/disburse 403 {"error":"wrong office"}
-refused_party=self bob -&gt; POST /api/loans/402/cancel 403 {"error":"wrong office"}</code></pre>
+  refused_party=self  bob -&gt; POST /api/loans/402/disburse  403  {"error":"wrong office"}
+  refused_party=self  bob -&gt; POST /api/loans/402/cancel    403  {"error":"wrong office"}</code></pre>
 </kovo-example>
   </li>
 
@@ -274,8 +277,8 @@ Step through a real test script below to see what the host runs automatically ar
 
 <kovo-proof-scrubber></kovo-proof-scrubber>
 
-- **Shared VM per test:** <a href="./sdk.html#kovo-setup"><code>kovo.setup</code></a>, <a href="./sdk.html#kovo-control"><code>kovo.control</code></a>, and <a href="./sdk.html#kovo-probe"><code>kovo.probe</code></a> run against the same VM clone (with separate browser cookies) so `probe` can test the records `setup` created.
-- **Keep setup out of `kovo.probe`:** Kovo runs before/after snapshots and an unauthenticated check automatically around `kovo.probe`, so setup requests belong in `kovo.setup`.
+- **Same app for the whole script:** <a href="./sdk.html#kovo-setup"><code>kovo.setup</code></a>, <a href="./sdk.html#kovo-control"><code>kovo.control</code></a>, and <a href="./sdk.html#kovo-probe"><code>kovo.probe</code></a> run against the same private copy, or the same shared lab (with separate browser cookies), so `probe` can test the records `setup` created.
+- **Keep setup out of `kovo.probe`:** Kovo runs before/after reads and an unauthenticated check automatically around `kovo.probe`, so setup requests belong in `kovo.setup`.
 
 ## 4. Workers & Board {#unified-worker}
 
@@ -312,7 +315,7 @@ Multiple AI workers run in parallel, sharing one board of routes and findings so
 
     <rect x="716" y="42" width="188" height="106" rx="8" fill="var(--surface-default)" stroke="var(--stroke-default)"/>
     <text x="732" y="74" fill="var(--content-raise)" font-family="var(--font-sans)" font-size="13.5" font-weight="600">Proof Host</text>
-    <text x="732" y="98" fill="var(--content-secondary)" font-family="var(--font-sans)" font-size="11.5">Runs tests on VM clones</text>
+    <text x="732" y="98" fill="var(--content-secondary)" font-family="var(--font-sans)" font-size="11.5">Runs the test scripts</text>
     <text x="732" y="118" fill="var(--content-secondary)" font-family="var(--font-sans)" font-size="11.5">&amp; saves fix receipts</text>
 
     <g stroke="var(--content-tertiary)" stroke-width="1.5" fill="none" color="var(--content-tertiary)">
@@ -353,7 +356,7 @@ Every rule change is tested against patched (safe) versions of real apps to keep
 ### 6.2 Tier 2 LLM Reviewer {#tier2}
 
 Tier 2 **still requires verified runtime evidence**—Kovo never sends static code-only guesses to a reviewer.
-It runs only when live traffic or a database diff already proved that a cross-user read or write succeeded, leaving an **open policy question** that traffic alone cannot answer (for example, _is User B actually supposed to be allowed to view or approve this record?_).
+It runs only when live traffic or a database diff already proved that a cross-user read or write succeeded, leaving an **open policy question** that traffic alone cannot answer (for example, <em>is User B actually supposed to be allowed to view or approve this record?</em>).
 
 <figure class="schematic">
   <svg viewBox="0 0 920 210" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Background Tier 2 policy review pipeline">
