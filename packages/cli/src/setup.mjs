@@ -110,6 +110,7 @@ import {
   startStoppedLabs,
   stepJobStatus,
   takeRestoreWarnings,
+  whyOthersOff,
 } from './setup-jobs.mjs'
 import { CliError, isQuestion } from './util.mjs'
 import { chosenAppEmit } from './chosen-app-emit.mjs'
@@ -380,8 +381,11 @@ async function runSetup(ctx, flags, deps, home, surface, { show, over, addNews }
     throw new CliError('Kovo is not waiting for a Windows restart.', { exitCode: 8 })
   }
   const local = { ...ctx, env: { ...ctx.env, KOVO_HOME: home }, onJobRestarted: text => say(text) }
+  /** @type {string[]} */
+  const told = []
   /** Tell the user at once, and again in this call's final message. */
   const say = text => {
+    told.push(text)
     ctx.err(`[kovo] ${text}`)
     emit = withNote(emit, text)
   }
@@ -501,7 +505,10 @@ async function runSetup(ctx, flags, deps, home, surface, { show, over, addNews }
     // The proof is from before that.
     if (settled.stopped.length > 0) live = { ...live, lab: 'unproven' }
     // Those that a command stopped which was then cut off, before it started them again.
-    await startStoppedLabs(local, home, deps, folderOfApp(state), 'untried')
+    const { off } = await startStoppedLabs(local, home, deps, folderOfApp(state), 'untried')
+    // The job that has just started Kovo says it, too.
+    const others = whyOthersOff(home, off, folderOfApp(state)).filter(reason => !told.some(text => text.includes(reason)))
+    tellLabWarnings(others.map(message => ({ code: 'lab_stays_off', message })))
     tellLabWarnings(await labsOffWarnings(local, engineOf, home, [folderOfApp(state)]))
   }
   state = (await recheckModelCredit(ctx, home, state, deps.testModel)).state

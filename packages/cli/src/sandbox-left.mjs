@@ -278,8 +278,8 @@ export const usersDockerGone = async (ctx, home) => (await usersDockerLeft(ctx, 
  * @param {object} ctx @param {string} home @returns {Promise<Extract<SandboxLeft, { kind: 'reused_down' }> | null>}
  */
 export async function reusedDockerDown(ctx, home) {
-  const state = loadSetupState(home, ctx.now())
-  if (lastEngine(home, state) === null) return null
-  const left = await sandboxLeft(ctx, home, state)
-  return left.kind === 'reused_down' ? left : null
+  const state = recordedSandbox(home, ctx.now()).kind === 'unreadable' ? null : loadSetupState(home, ctx.now())
+  if (state !== null && lastEngine(home, state) === null) return null
+  const left = state === null ? await usersDockerLeft(ctx, home) : await sandboxLeft(ctx, home, state)
+  return left?.kind === 'reused_down' ? left : null
 }

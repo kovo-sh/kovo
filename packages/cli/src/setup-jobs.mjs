@@ -259,9 +259,7 @@ export async function runJobTask(caller, home, name, task, deps, startedAt) {
     if (task.kind === 'start' && result.kind === 'ready') {
       lab = await takeLabRecovery(ctx, home, deps, onProgress)
       const { off } = await startStoppedLabs(ctx, home, deps, lab === null ? null : lab.repo, 'all')
-      // Of its own app's lab setup speaks itself, and of those without a start record, too (`labsOffWarnings`).
-      const app = appRepo(loadSetupState(home, ctx.now()))
-      const others = off.filter(({ repo }) => repo !== app && !hasNoStartRecord(home, labProjectName(repo))).map(({ reason }) => reason)
+      const others = whyOthersOff(home, off, appRepo(loadSetupState(home, ctx.now())))
       if ('note' in result) result = { ...result, note: joinNotices([result.note, ...others]) ?? null }
     }
     // The lab's job goes on from here and checks at its own end.
@@ -413,6 +411,14 @@ export async function startStoppedLabs(ctx, home, deps, skip, which) {
   }
   return { starting: repos, off }
 }
+
+/**
+ * Why labs with a start record stay off, for the user. Of its own app's lab setup speaks itself, and of those without a start record, too
+ * (`labsOffWarnings`).
+ * @param {string} home @param {ReturnType<typeof labsComingBack>['off']} off @param {string | null} app the folder of setup's app
+ */
+export const whyOthersOff = (home, off, app) =>
+  off.filter(({ repo }) => repo !== app && !hasNoStartRecord(home, labProjectName(repo))).map(({ reason }) => reason)
 
 /** `labSource` for a lab job, with the copy as its progress. */
 function copyForEngine(ctx, deps, repo, onProgress) {

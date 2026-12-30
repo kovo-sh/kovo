@@ -253,6 +253,42 @@ for (const [which, prepare] of Object.entries(LABS))
     assert.deepEqual([jobs(), labOf(pc)], [[restoreOf(pc.shop)], BACK])
   })
 
+for (const [which, prepare] of Object.entries({
+  "another app's lab": () => {},
+  "setup's own lab": setupsOwn,
+}))
+  test(`a reset ends the start of ${which}, which runs already, and then cannot stop the machine: after the next kovo setup Docker starts the lab again`, async t => {
+    const pc = await withDesktop(t)
+    await prepare(pc)
+    withJobs(pc)
+    markStoppedByDown(pc.home, pc.shopProject, pc.shop)
+    await atWork(t, pc, pc.shop)
+    pc.world.stops = false
+    const reset = await pc.cli('setup', '--reset', '--json')
+    assert.equal(reset.envelope.status, 'error', reset.said)
+    assert.deepEqual(labOf(pc), [true, true])
+    const { envelope, said } = await NEXT['kovo setup'](pc)
+    assert.notEqual(envelope.status, 'error', said)
+    assert.equal(envelope.data.complete, prepare === setupsOwn, said)
+    assert.deepEqual(pc.labs.policies(pc.shopProject), POLICIES)
+    pc.labs.restart()
+    assert.equal(pc.labs.runs(pc.shopProject), true)
+  })
+
+test('a lab that the user stopped stays held when Kovo cannot leave its Docker', async t => {
+  const pc = await withDesktop(t)
+  const jobs = withJobs(pc)
+  await pc.cli('lab', 'stop', '--app-folder', pc.shop, '--json')
+  pc.world.stops = false
+  assert.equal((await pc.cli('setup', '--reset', '--json')).envelope.status, 'error')
+  await NEXT['kovo setup'](pc)
+  pc.labs.restart()
+  assert.deepEqual(
+    [jobs.filter(({ repo }) => repo !== undefined), labOf(pc), pc.labs.policies(pc.shopProject)],
+    [[], [false, false], NONE],
+  )
+})
+
 /** A reset ends the restore of `shop`, and the job of another lab outlives its signal. Null: the reset came to that other job first. */
 async function halfEnded(t) {
   const pc = await withDesktop(t)
@@ -354,4 +390,55 @@ test('Windows: the look whether Docker runs fails: a lab in a plain folder goes 
   const { said } = await up(pc)
   assert.doesNotMatch(said, /Docker started the lab of/)
   assert.equal(pc.labs.runs(pc.deskProject), true)
+})
+
+const NO_DISTRO_RUNS = 'There are no running distributions.\r\n'
+const WSL_FAILS = 'Catastrophic failure\r\nError code: Wsl/Service/E_UNEXPECTED\r\n'
+/** WSL writes both to its standard output, in UTF-16. */
+const wslSays = text => ({ code: 4294967295, stdout: [...text].join('\0'), stderr: '' })
+
+test('Windows: WSL fails to say which distros run: a lab in a plain folder goes on, and Kovo does not say that Docker started it', async t => {
+  const pc = await labComputer(t, SYSTEMS.Windows.make)
+  withJobs(pc)
+  pc.world.lists = wslSays(WSL_FAILS)
+  const failed = await up(pc)
+  delete pc.world.lists
+  const { said } = await up(pc)
+  assert.doesNotMatch(failed.said + said, /Docker started the lab of/)
+  assert.equal(pc.labs.runs(pc.deskProject), true)
+})
+
+test('Windows: WSL answers with an error code because no distro runs: Kovo asks before it starts its Docker', async t => {
+  const pc = await labComputer(t, SYSTEMS.Windows.make)
+  await pc.offByRestart()
+  pc.link()
+  pc.world.lists = wslSays(NO_DISTRO_RUNS)
+  const { envelope, said } = await up(pc)
+  assert.equal(envelope.status, 'needs_human', said)
+  assert.ok(said.includes(`${pc.desk} is a link to ${pc.other}`), said)
+  assert.deepEqual(pc.world.did, [])
+})
+
+// ---- A lab that setup does not bring back ----
+
+test("the boot of another app's lab is killed: kovo setup names the lab and its command, once in each answer", async t => {
+  const pc = await labComputer(t, SYSTEMS.macOS.make)
+  withJobs(pc)
+  pc.labs.shutdown()
+  markStoppedByDown(pc.home, pc.shopProject, pc.shop)
+  publishJob(pc.home, labJobName(pc.shop), jobOf(bootOf(pc.shop), RUNNING))
+  const told = `did not start the lab of ${pc.shop} again: its last boot failed`
+  const warned = async () => {
+    const { envelope, said } = await NEXT['kovo setup'](pc)
+    assert.equal(JSON.stringify(envelope).split(told).length - 1, 1, said)
+    return envelope.warnings.find(({ message }) => message.includes(told))
+  }
+  const { code, message } = await warned()
+  assert.equal(code, 'lab_stays_off')
+  assert.ok(message.includes(`\`kovo lab boot --repo ${pc.shop} --json\``), message)
+  assert.equal(pc.labs.runs(pc.shopProject), false)
+  // The job that started Kovo has said it, and its note is in the answer.
+  const result = { kind: 'ready', origin: 'http://127.0.0.1:8000', warnings: [], note: message }
+  publishJob(pc.home, 'start', jobOf({ kind: 'start' }, { kind: 'finished', result }))
+  assert.equal(await warned(), undefined)
 })

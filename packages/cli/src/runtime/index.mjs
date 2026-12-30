@@ -280,7 +280,7 @@ export async function stopMachine(ctx) {
   }
 }
 
-/** Does the machine Kovo's own Docker runs in run now? It only looks. @returns {Promise<boolean>} */
+/** Does the machine Kovo's own Docker runs in run now? It only looks. @returns {Promise<boolean | null>} null: the look failed */
 async function machineRuns(ctx) {
   const host = hostFor(ctx, false)
   const homedir = () => ctx.homedir
@@ -362,14 +362,17 @@ export const offSinceDown = async (ctx, home) => isMarkedOff(ctx) && inMachine(c
  * machine at all is the caller's to know on a Mac, where the user's own Docker may have it (`../sandbox-stop.mjs`).
  * @param {string} home
  */
-export const machineStandsStill = async (ctx, home) => inMachine(ctx, home) && !(await machineRuns(ctx))
+export const machineStandsStill = async (ctx, home) => inMachine(ctx, home) && (await machineRuns(ctx)) === false
 
 /**
  * {@link machineStandsStill}, or does it run with its Docker off, which the next command starts there? Only the WSL distro does that. In a
- * virtual machine that runs, Kovo starts no Docker: it restarts the machine (`beforeRestart`). It starts nothing. @param {string} home
+ * virtual machine that runs, Kovo starts no Docker: it restarts the machine (`beforeRestart`). It starts nothing, so it does not look into
+ * a distro that may be off. @param {string} home
  */
-export const machineDockerOff = async (ctx, home) => (await machineStandsStill(ctx, home)) ||
-  (ctx.platform === 'win32' && inMachine(ctx, home) && windows.startsDockerd(hostFor(ctx, false)))
+export async function machineDockerOff(ctx, home) {
+  const runs = inMachine(ctx, home) ? await machineRuns(ctx) : null
+  return runs === false || (runs === true && ctx.platform === 'win32' && windows.startsDockerd(hostFor(ctx, false)))
+}
 
 /**
  * Would a setup that knows of no earlier Docker start Kovo's machine, which stands still, with what is in it? Not when there is none yet,

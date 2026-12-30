@@ -85,6 +85,7 @@ export const dockerIn = world => args => {
 /**
  * A computer where Kovo was set up in its own sandbox, and runs with a lab. `system(world, homedir)` answers its programs.
  * `world.looks`: false while the look whether that Docker runs, inside the WSL distro, fails.
+ * `world.lists`: what WSL answers instead of the list of the distros that run.
  * `world.setup`: setup's ports that a test replaces.
  */
 export function computer(t, platform, system) {
@@ -303,6 +304,7 @@ function windows(t) {
     const docker = dockerIn(world)
     const wsl = (args, input = '') => {
       if (args[0] === '--list') {
+        if (world.lists && args.includes('--running')) return world.lists
         const kovo = !args.includes('--running') || world.on
         return ok([...'Ubuntu\r\n', ...(kovo ? 'kovo\r\n' : '')].join('\0'))
       }

@@ -14,7 +14,6 @@
 //
 // `kovo lab boot` undoes all of that and writes the record (`beginStart`).
 import { existsSync } from 'node:fs'
-import { appFolders } from './app-folder.mjs'
 import { runningJobs } from './background-job.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { labEngine, labProjectName } from './lab-engine.mjs'
@@ -29,11 +28,10 @@ import { tellLabNews } from './lab-news.mjs'
 import { recordedLabs, recordPath } from './lab-record.mjs'
 import { labsToStart } from './lab-start-list.mjs'
 import { forgetStanding } from './lab-state.mjs'
-import { holdLab, isOn, labContainers, labFolder, letStart, startsByPolicy, stopAndHold } from './lab-stop.mjs'
+import { holdLab, isOn, labContainers, labFolder, letStart, setupFolders, startsByPolicy, stopAndHold } from './lab-stop.mjs'
 import { inDocker, leadsText, RAN_ON_DATA, reasonOf, stopCommand, whyOldOff } from './nested-labs.mjs'
 import { ownDockerOff } from './sandbox-stop.mjs'
 import { yesFor } from './setup-job-poll.mjs'
-import { loadSetupState } from './setup-state.mjs'
 import { kovoCommand } from './user-command.mjs'
 import { capital, CliError, isQuestion } from './util.mjs'
 
@@ -48,15 +46,8 @@ import { capital, CliError, isQuestion } from './util.mjs'
 /** The labs of which Kovo does not know the folder, by project. @param {Ctx} ctx @param {string} home */
 export const oldLabs = (ctx, home) => labsWithoutRecord(home, setupApps(ctx, home))
 
-/** The labs of setup's apps; null from a damaged setup file, which setup itself reports. @param {Ctx} ctx @param {string} home */
-function setupApps(ctx, home) {
-  try {
-    return appFolders(loadSetupState(home, ctx.now())).map(repo => labProjectName(repo))
-  } catch (error) {
-    if (error instanceof CliError) return null
-    throw error
-  }
-}
+/** The labs of setup's apps; null from a damaged setup file. @param {Ctx} ctx @param {string} home */
+const setupApps = (ctx, home) => setupFolders(ctx, home)?.map(repo => labProjectName(repo)) ?? null
 
 /** Is a boot or a restore of it at work? @param {Ctx} ctx @param {string} home @param {string} project */
 const isStarting = (ctx, home, project) => runningJobs(home, ctx.now()).includes(labJobOf(project))
@@ -160,23 +151,24 @@ function whyStop(ctx, home, project) {
 /**
  * Kovo is still in the Docker that it wanted to leave: the labs with a start record have the restart policies again that
  * {@link leaveDocker} took. One that ran then and does not now comes back with the next start of the labs that `kovo down` stopped. A lab
- * that was stopped on purpose since stays held, and so does one in another Docker. While another folder is at the path of a lab, Docker
- * must not start it, so it waits until its own is back.
+ * that was stopped on purpose since stays held, and so does one in another Docker. One that has to come back gets them now while it runs,
+ * and else with its start. While another folder is at the path of a lab, Docker must not start it, so it waits until its own is back.
  * @param {Ctx} ctx @param {LabEngine} engine @param {string} home @returns {Promise<string[]>} what Docker did not do, for the user
  */
 async function giveBack(ctx, engine, home) {
   const failed = []
   for (const [project, had] of Object.entries(leavingLabs(home))) {
     try {
-      const isHeld = oldLabs(ctx, home).includes(project) ||
-        [isStoppedByUser, isStoppedByDown, isKeptByUninstall].some(is => is(home, project))
-      const here = isHeld ? [] : (await labContainers(engine, project)).filter(({ id }) => Object.hasOwn(had, id))
+      const isHeld = oldLabs(ctx, home).includes(project) || [isStoppedByUser, isKeptByUninstall].some(is => is(home, project))
+      const isMarked = isStoppedByDown(home, project)
+      const there = isHeld ? [] : (await labContainers(engine, project)).filter(({ id }) => Object.hasOwn(had, id))
+      const here = isMarked && !there.some(isOn) ? [] : there
       const repo = labFolder(ctx, home, project)
       const isOwn = repo === null || isOwnFolder(home, project, repo)
       const begun = here.length > 0 && isOwn ? await letStart(engine, home, project) : null
       if (begun?.kind === 'failed') throw new Error(begun.reason)
       const isOff = here.some(one => had[one.id] && !isOn(one))
-      if (isOff) markStoppedByDown(home, project, repo)
+      if (isOff && !isMarked) markStoppedByDown(home, project, repo)
       if (here.length > 0 && !isOwn && !isOff) continue
       noteLeaving(home, Object.fromEntries(Object.entries(leavingLabs(home)).filter(([one]) => one !== project)))
     } catch (error) {

@@ -19,7 +19,7 @@ import { labsToStart, takeOffStartList } from './lab-start-list.mjs'
 import { osProcessPort } from './openrouter-signin.mjs'
 import { labBootedAt, loadSetupState } from './setup-state.mjs'
 import { inspected } from './stack-owner.mjs'
-import { isQuestion } from './util.mjs'
+import { CliError, isQuestion } from './util.mjs'
 
 /**
  * @typedef {import('./lab-network.mjs').LabEngine} LabEngine
@@ -393,6 +393,19 @@ async function findLabs(ctx, engine, home, which) {
 }
 
 /**
+ * The folders of setup's apps; null from a damaged setup file, which setup itself reports.
+ * @param {Pick<Clock, 'now'>} ctx @param {string} home
+ */
+export function setupFolders(ctx, home) {
+  try {
+    return appFolders(loadSetupState(home, ctx.now()))
+  } catch (error) {
+    if (error instanceof CliError) return null
+    throw error
+  }
+}
+
+/**
  * The app folder of a lab on this computer; null when Kovo does not know it.
  * @param {Pick<Clock, 'now'>} ctx @param {string} home @param {string} project
  */
@@ -400,7 +413,7 @@ export function labFolder(ctx, home, project) {
   const remembered = rememberedLabFolders(home).find(lab => lab.project === project)
   if (remembered !== undefined) return remembered.repo
   // A lab an older Kovo booted. The record has the path the sandbox sees, which is another one where the sandbox has a copy.
-  const paths = [...appFolders(loadSetupState(home, ctx.now())), readLabRecord(home, project)?.restore?.root ?? null]
+  const paths = [...(setupFolders(ctx, home) ?? []), readLabRecord(home, project)?.restore?.root ?? null]
   return paths.find(path => path !== null && labProjectName(path) === project) ?? null
 }
 

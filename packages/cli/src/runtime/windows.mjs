@@ -286,10 +286,19 @@ export async function otherDockers(ctx, last) {
   return [{ own: true, engine: 'wsl-kovo', seenHome: toWslPath, docker: (await distroRuns(ctx)) ? docker : null }]
 }
 
-/** Does the `kovo` distro run? No other `wsl` command can tell: each starts it. @param {RuntimeCtx} ctx @returns {Promise<boolean>} */
+/** In no other answer of WSL: `Error code: Wsl/Service/E_UNEXPECTED`. The words around it are translated. */
+const WSL_ERROR = /\bWsl\//
+
+/**
+ * Does the `kovo` distro run? No other `wsl` command can tell: each starts it. Without `--quiet`, WSL also exits with a code when no distro
+ * runs, but names no error then. @param {RuntimeCtx} ctx @returns {Promise<boolean | null>} null: the look failed
+ */
 export async function distroRuns(ctx) {
   const running = await run(ctx, 'wsl', ['--list', '--running', '--quiet'])
-  return running.code === 0 && listsKovo(running)
+  if (running.code === 0) return listsKovo(running)
+  if (!WSL_ERROR.test(wslFailure(running))) return false
+  ctx.log(`windows: could not list the running distros: ${wslFailure(running)}`)
+  return null
 }
 
 /**
