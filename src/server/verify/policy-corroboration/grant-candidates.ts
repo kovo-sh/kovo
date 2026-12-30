@@ -26,7 +26,7 @@ import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snap
 import { toOracleExchange } from '../replay/kernel-input-snapshot-hydrator.ts'
 import { isActorlessKisFact, kisQueryPairsOf } from '../replay/kis-capsule-arms.ts'
 import type { DeclaredRouteReader } from './declared-route-words.ts'
-import { handedNothingTo, ranOnForeignFork } from './fork-universe-scope.ts'
+import { handedNothingTo, NO_OWN_STATE, ranOnForeignFork } from './fork-universe-scope.ts'
 import { readsAsIssued } from './issued-capability.ts'
 import { perFact } from './per-fact-memo.ts'
 import {
@@ -119,7 +119,7 @@ const isBareSafeRead = (read: KisFact, sealed: FactExchange, round: ReadRound): 
   sealed.isReadOperation &&
   !isMethodOverridden(sealed) &&
   (read.requestBody === undefined || read.requestBody === null || read.requestBody === '') &&
-  handedNothingTo(read, round.probe, round.routes)
+  handedNothingTo(read, round.probe, round.routes, NO_OWN_STATE)
 
 /** What joins a grant to the probe. Only `tied` is a recorded fact; the reviewer weighs a grant any other one holds. */
 export type GrantEvidenceTie =
@@ -241,7 +241,8 @@ export function grantCandidatesOf(
     if (controls.has(f.exchangeId)) return null
     if (reach.object(f)) return { grant: f, tie, basis }
     if (!inRound(f) || (open !== undefined && isBefore(f, open))) return null
-    const isUntied = f.actorPersona !== probe.actorPersona && handedNothingTo(f, probe, routes)
+    const isUntied =
+      f.actorPersona !== probe.actorPersona && handedNothingTo(f, probe, routes, NO_OWN_STATE)
     return { grant: f, tie: isUntied ? 'window_position' : tie, basis }
   }
   const candidates = facts.flatMap(f => candidateOf(f) ?? [])
@@ -262,7 +263,7 @@ export function grantCandidatesOf(
     isSameActorOperation(snapshot, f, probe) &&
     isEarlier(f) &&
     !mayHaveUnlocked(f, round) &&
-    handedNothingTo(f, probe, routes) &&
+    handedNothingTo(f, probe, routes, NO_OWN_STATE) &&
     !mayHaveSetCredentialOf(f, probe) &&
     !mayFollowGrant(f)
   return candidates.flatMap(candidate => {
