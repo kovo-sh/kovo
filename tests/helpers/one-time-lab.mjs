@@ -180,7 +180,11 @@ export async function bootedLab(t, services, disk = {}) {
     home,
     onProgress: () => {},
   }
-  const ctx = { cwd: repo, ...clock, runner: async () => assert.fail('a plain folder never runs git') }
+  const ctx = {
+    cwd: repo,
+    ...clock,
+    runner: async () => assert.fail('a plain folder never runs git'),
+  }
   const boot = () =>
     labBoot(ctx, {
       ...shared,

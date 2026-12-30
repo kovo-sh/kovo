@@ -77,7 +77,8 @@ async function lab(t: TestContext, services: object) {
   writeFileSync(file, JSON.stringify({ services, networks: { default: { internal: true, ipam } } }))
   const compose = async (args: string[], options?: { input?: Buffer }) => {
     const at = args.indexOf('--wait-timeout')
-    const short = at === -1 ? args : args.with(at + 1, String(Math.min(WAIT_S, Number(args[at + 1]))))
+    const short =
+      at === -1 ? args : args.with(at + 1, String(Math.min(WAIT_S, Number(args[at + 1]))))
     const said = await docker(['compose', '-p', project, '-f', file, ...short], options)
     return { ...said, refused: { kind: 'none', port: null } }
   }
@@ -114,7 +115,12 @@ async function lab(t: TestContext, services: object) {
     return { kind: 'failed' as const, why }
   }
   const startedAt = async (service: string) => {
-    const said = await docker(['inspect', '-f', '{{.Id}} {{.State.StartedAt}}', `${project}-${service}-1`])
+    const said = await docker([
+      'inspect',
+      '-f',
+      '{{.Id}} {{.State.StartedAt}}',
+      `${project}-${service}-1`,
+    ])
     assert.equal(said.code, 0, said.stderr)
     return said.stdout
   }
@@ -132,7 +138,10 @@ test(
     const first = await start()
     assert.ok(first.kind === 'failed')
     assert.equal(first.why.fixBy, 'kovo', first.why.hint)
-    assert.match(first.why.hint, /Kovo waited \d+ s for db, and its health check has not passed yet/)
+    assert.match(
+      first.why.hint,
+      /Kovo waited \d+ s for db, and its health check has not passed yet/,
+    )
     assert.match(first.why.hint, /seed finished in this start and runs again with the next boot/)
     assert.equal(first.why.fixes[0].command, 'kovo lab boot --json')
     const db = await startedAt('db')

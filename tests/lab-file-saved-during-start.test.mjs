@@ -97,7 +97,14 @@ function lab(t, refusals, { oneTime = false, always = false } = {}) {
   const why = (started, attempt = 'boot') =>
     diagnoseFailedUp({ platform: 'linux', env: {} }, engine, {
       ...{ attempt, home: top, repo, shown: '.kovo/lab.compose.yml', model, override: OVERRIDE },
-      ...{ lab: run, up: started.up, saved: started.saved, waitedMs: started.waitedMs, boot, signIn: { kind: 'off' } },
+      ...{
+        lab: run,
+        up: started.up,
+        saved: started.saved,
+        waitedMs: started.waitedMs,
+        boot,
+        signIn: { kind: 'off' },
+      },
       ...{ secrets: { lab: [], clerk: [], clerkFrom: '' }, supabase: { kind: 'off' } },
     })
   return { start, why, ups }

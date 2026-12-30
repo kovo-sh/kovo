@@ -44,13 +44,27 @@ const SLOW_DB = lab({ db: STARTING, web: WAITS })
  */
 async function start(t, given, options = {}) {
   const { services, containers } = given
-  const { attempt = 'boot', said = TIME_OVER, took = WAITED_MS, override = {}, before = [] } = options
+  const {
+    attempt = 'boot',
+    said = TIME_OVER,
+    took = WAITED_MS,
+    override = {},
+    before = [],
+  } = options
   const home = mkdtempSync(join(tmpdir(), 'kovo-needs-longer-'))
   t.after(() => rmSync(home, { recursive: true, force: true }))
   let now = 1_000
   const rows = Object.entries(containers)
     .filter(([, row]) => row !== null)
-    .map(([Service, row]) => ({ Service, ID: `id-${Service}`, Health: '', ExitCode: 0, end: NEVER, restarts: 0, ...row }))
+    .map(([Service, row]) => ({
+      Service,
+      ID: `id-${Service}`,
+      Health: '',
+      ExitCode: 0,
+      end: NEVER,
+      restarts: 0,
+      ...row,
+    }))
   const compose = async args => {
     if (args.includes('ps')) return ok(rows.map(row => JSON.stringify(row)).join('\n'))
     if (args.includes('logs')) return ok(`${args.at(-1)}: its own log\n`)
@@ -60,11 +74,20 @@ async function start(t, given, options = {}) {
   }
   const docker = async args => {
     const cmd = args.join(' ')
-    const lines = line => ok(rows.filter(r => !cmd.includes(' id-') || args.includes(r.ID)).map(line).join('\n'))
+    const lines = line =>
+      ok(
+        rows
+          .filter(r => !cmd.includes(' id-') || args.includes(r.ID))
+          .map(line)
+          .join('\n'),
+      )
     if (args[0] === 'ps') return lines(r => r.ID)
-    if (cmd.includes('.RestartCount')) return options.silent ? { ...ok(), code: 1 } : lines(r => `${r.Service} ${r.restarts}`)
-    if (cmd.includes('.State.StartedAt')) return lines(r => [r.Service, r.State, r.ExitCode, NOW, r.end].join(' '))
-    if (cmd.includes('.State.OOMKilled')) return lines(r => [r.ID, r.Service, 'false', r.ExitCode, r.end].join(' '))
+    if (cmd.includes('.RestartCount'))
+      return options.silent ? { ...ok(), code: 1 } : lines(r => `${r.Service} ${r.restarts}`)
+    if (cmd.includes('.State.StartedAt'))
+      return lines(r => [r.Service, r.State, r.ExitCode, NOW, r.end].join(' '))
+    if (cmd.includes('.State.OOMKilled'))
+      return lines(r => [r.ID, r.Service, 'false', r.ExitCode, r.end].join(' '))
     if (cmd.includes('.State.Error')) return lines(r => [r.ID, r.Service, r.end, '""'].join(' '))
     return ok()
   }
@@ -79,16 +102,42 @@ async function start(t, given, options = {}) {
   const started = await bringLabUp(
     { now: () => now, sleep: async () => {} },
     {
-      ...{ attempt, engine, boot, lab: compose, override: added, model, recreate: false, seeded: new Set() },
-      ...{ deadline: 301_000, place: { root: home, hostRoot: home, platform: 'linux', copied: false } },
+      ...{
+        attempt,
+        engine,
+        boot,
+        lab: compose,
+        override: added,
+        model,
+        recreate: false,
+        seeded: new Set(),
+      },
+      ...{
+        deadline: 301_000,
+        place: { root: home, hostRoot: home, platform: 'linux', copied: false },
+      },
     },
   )
   assert.equal(started.kind, 'failed')
   const { kind: _kind, ...failure } = started
   const ctx = { platform: 'linux', env: {}, installSource: () => ({ kind: 'package' }) }
   return diagnoseFailedUp(ctx, engine, {
-    ...{ attempt, home, repo: home, shown: '.kovo/lab.compose.yml', model, override: added, lab: compose, ...failure, boot },
-    ...{ secrets: { lab: [], clerk: [], clerkFrom: '' }, signIn: { kind: 'off' }, supabase: { kind: 'off' } },
+    ...{
+      attempt,
+      home,
+      repo: home,
+      shown: '.kovo/lab.compose.yml',
+      model,
+      override: added,
+      lab: compose,
+      ...failure,
+      boot,
+    },
+    ...{
+      secrets: { lab: [], clerk: [], clerkFrom: '' },
+      signIn: { kind: 'off' },
+      supabase: { kind: 'off' },
+    },
   })
 }
 
@@ -112,7 +161,10 @@ for (const attempt of /** @type {const} */ (['boot', 'restart']))
   test(`${attempt}: one service that is still starting is named, with how long Kovo waited`, async t => {
     const result = await start(t, SLOW_DB, { attempt })
     goesOn(result)
-    assert.match(result.hint, /Kovo waited 5 min 45 s for db, and its health check has not passed yet\. No service failed/)
+    assert.match(
+      result.hint,
+      /Kovo waited 5 min 45 s for db, and its health check has not passed yet\. No service failed/,
+    )
     assert.match(result.hint, /db goes on starting\. Run `kovo lab boot --json` now/)
     assert.doesNotMatch(result.hint, /one-shot/)
     assert.deepEqual(labData({ kind: 'failed', ...result, blockedHosts: [] }).health.services, [
@@ -132,7 +184,10 @@ test('the time counts as over by the words of Compose, or by the deadline of the
   goesOn(await start(t, SLOW_DB, { said: 'application not healthy after 5m0s', took: 10_000 }))
   const late = await start(t, SLOW_DB, { said: `container ${PROJECT}-seed-1 exited (0)` })
   goesOn(late)
-  assert.match(late.hint, /Docker Compose ended with "container kovo-lab-app-a-seed-1 exited \(0\)"\./)
+  assert.match(
+    late.hint,
+    /Docker Compose ended with "container kovo-lab-app-a-seed-1 exited \(0\)"\./,
+  )
   const early = await start(t, SLOW_DB, { said: 'no space left on device', took: 10_000 })
   blamesTheFile(early, 'Compose gave up for another reason, long before the time was over')
 })
@@ -144,15 +199,27 @@ test('a container that failed, or that has none, beside one that is starting: th
     ['it exited 0 and is no one-shot', DONE],
     ['it waits for its next start', { State: 'restarting', ExitCode: 1, end: NOW }],
     ['it restarts in a loop and runs at this moment', COUNTED],
-    ['the same with a health check, which starts anew each time', { ...COUNTED, Health: 'starting' }],
+    [
+      'the same with a health check, which starts anew each time',
+      { ...COUNTED, Health: 'starting' },
+    ],
     ['it has no container', null],
   ])
     blamesTheFile(await start(t, lab({ db: STARTING, web })), why)
-  const unhealthy = await start(t, lab({ db: STARTING, web: { State: 'running', Health: 'unhealthy' } }))
+  const unhealthy = await start(
+    t,
+    lab({ db: STARTING, web: { State: 'running', Health: 'unhealthy' } }),
+  )
   assert.equal(unhealthy.fixBy, 'compose_file')
   assert.match(unhealthy.hint, /did not become healthy/)
-  blamesTheFile(await start(t, lab({ db: { ...STARTING, end: NOW, restarts: 4 } })), 'the only one restarts in a loop')
-  blamesTheFile(await start(t, SLOW_DB, { silent: true }), 'the engine does not say how often it restarted')
+  blamesTheFile(
+    await start(t, lab({ db: { ...STARTING, end: NOW, restarts: 4 } })),
+    'the only one restarts in a loop',
+  )
+  blamesTheFile(
+    await start(t, SLOW_DB, { silent: true }),
+    'the engine does not say how often it restarted',
+  )
 })
 
 test('nothing is starting any more: the answer stays', async t => {
@@ -166,17 +233,32 @@ test('what an earlier start left stopped has not failed in this one', async t =>
   const stopped = { State: 'exited', ExitCode: 143, end: '2026-12-28T10:00:00.1Z' }
   goesOn(await start(t, lab({ db: STARTING, web: stopped }), { before: [['web', NEVER]] }))
   // Its restarts are of an earlier start; in this one it runs.
-  goesOn(await start(t, lab({ db: STARTING, web: { State: 'running', end: EARLIER, restarts: 4 } })))
+  goesOn(
+    await start(t, lab({ db: STARTING, web: { State: 'running', end: EARLIER, restarts: 4 } })),
+  )
 })
 
 for (const attempt of /** @type {const} */ (['boot', 'restart']))
   test(`${attempt}: a seed that finished in this start runs again, and the label prevents that`, async t => {
     const seeded = seed => {
-      const { services, containers } = lab({ db: HEALTHY, seed: DONE, search: STARTING, web: WAITS })
+      const { services, containers } = lab({
+        db: HEALTHY,
+        seed: DONE,
+        search: STARTING,
+        web: WAITS,
+      })
       const depends_on = { seed: { condition: COMPLETES } }
-      return { services: { ...services, seed: { image: 'app-a', ...seed }, web: { image: 'app-a', depends_on } }, containers }
+      return {
+        services: {
+          ...services,
+          seed: { image: 'app-a', ...seed },
+          web: { image: 'app-a', depends_on },
+        },
+        containers,
+      }
     }
-    const again = /seed finished in this start and runs again with the next boot; the label `sh\.kovo\.one-shot: 'once'` prevents that\.$/
+    const again =
+      /seed finished in this start and runs again with the next boot; the label `sh\.kovo\.one-shot: 'once'` prevents that\.$/
     const plain = await start(t, seeded({}), { attempt })
     goesOn(plain)
     assert.match(plain.hint, again)
@@ -186,12 +268,19 @@ for (const attempt of /** @type {const} */ (['boot', 'restart']))
   })
 
 test('a one-shot of an earlier start, and one that only Kovo adds, are not told as seeds that run again', async t => {
-  const { services, containers } = lab({ search: STARTING, seed: { ...DONE, end: EARLIER }, web: WAITS })
+  const { services, containers } = lab({
+    search: STARTING,
+    seed: { ...DONE, end: EARLIER },
+    web: WAITS,
+  })
   const web = { image: 'app-a', depends_on: { seed: { condition: COMPLETES } } }
   const result = await start(
     t,
     { services: { ...services, web }, containers: { ...containers, 'own-step': DONE } },
-    { before: [['seed', EARLIER]], override: { web: { depends_on: { 'own-step': { condition: COMPLETES } } }, 'own-step': {} } },
+    {
+      before: [['seed', EARLIER]],
+      override: { web: { depends_on: { 'own-step': { condition: COMPLETES } } }, 'own-step': {} },
+    },
   )
   goesOn(result)
   assert.doesNotMatch(result.hint, /finished/)
@@ -199,7 +288,13 @@ test('a one-shot of an earlier start, and one that only Kovo adds, are not told 
 
 test('a whole boot and a whole restore say it, and the same command brings the lab up', async t => {
   const search = { image: 'search', ...NET }
-  const web = { ...WEB, depends_on: { ...needs('seed', COMPLETES).depends_on, ...needs('search', 'service_healthy').depends_on } }
+  const web = {
+    ...WEB,
+    depends_on: {
+      ...needs('seed', COMPLETES).depends_on,
+      ...needs('search', 'service_healthy').depends_on,
+    },
+  }
   const { state, boot, restore, reboot } = await bootedLab(t, { ...WAITED_ON, db: DB, search, web })
   for (const again of [boot, restore]) {
     reboot()
