@@ -1,5 +1,5 @@
 /** Small checkouts that run the real scripts/kernel-tp-invariance-fuzzer.mts `--update-baseline` over a few corpus cases. */
-import { cpSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import type { TestContext } from 'node:test'
 import { BASELINE_SCHEMA, SAMPLER } from '../../scripts/lib/tp-invariance-baseline.mts'
@@ -13,6 +13,40 @@ export const REPLAY_TP = 'tp-backfill-mass-assign-profile-billing-tier-tp'
 export const SEALER_CASE = 'r305-p3-w0-causal-request-sealer-fp'
 export const corpusCase = (id: string): CorpusCase =>
   JSON.parse(readFileSync(join(ROOT, `tests/parity/corpus/${id}.json`), 'utf8')) as CorpusCase
+
+/** What the checkouts of one suite share: the CLI's libraries, `hum` the one noise family. */
+const HUM_FAMILY = `import { appendFileSync, readFileSync, statSync } from 'node:fs'
+import { join } from 'node:path'
+const { log, mutate: body } = JSON.parse(readFileSync(join(process.cwd(), 'hum.json'), 'utf8'))
+const judge = new Function('subject', 'calls', 'first', body)
+let first = null
+const mutate = subject => {
+  appendFileSync(log, '.')
+  const calls = statSync(log).size
+  first ??= subject
+  return judge(subject, calls, first)
+}
+export const MUTATOR_FAMILY_MODULE = { kind: 'noise_preserve', order: 1, over: 'any', category: 'noise_hum',
+  mutators: [{ name: 'hum', mutate }] }
+`
+const linkRepo = (dir: string, rels: readonly string[]) => {
+  for (const rel of rels) symlinkSync(join(ROOT, rel), join(dir, rel))
+}
+
+/** `<root>/shared/scripts/lib`, made once: Node compiles one copy of the modules, not one per checkout. */
+function sharedLib(root: string): string {
+  const shared = join(root, 'shared')
+  const lib = join(shared, 'scripts/lib')
+  if (existsSync(lib)) return lib
+  cpSync(join(ROOT, 'scripts/lib'), lib, {
+    recursive: true,
+    filter: src => !src.includes('clean-twin-mutators-noise-'),
+  })
+  mkdirSync(join(shared, 'tests'))
+  linkRepo(shared, ['src', 'node_modules', 'package.json', 'tests/helpers'])
+  writeFileSync(join(lib, 'clean-twin-mutators-noise-hum.mts'), HUM_FAMILY)
+  return lib
+}
 
 /**
  * The real CLI, its libraries and the real kernel over a corpus of a few cases, with one noise mutator (`mutate`, the
@@ -30,21 +64,11 @@ export function miniCheckout(
   const corpusDir = join(dir, 'tests/parity/corpus')
   const callLog = join(dir, 'mutator-calls.log')
   mkdirSync(corpusDir, { recursive: true })
+  mkdirSync(join(dir, 'scripts'))
   cpSync(join(ROOT, CLI), join(dir, CLI))
-  cpSync(join(ROOT, 'scripts/lib'), join(dir, 'scripts/lib'), {
-    recursive: true,
-    filter: src => !src.includes('clean-twin-mutators-noise-'),
-  })
-  for (const rel of ['src', 'node_modules', 'package.json', 'tests/helpers'])
-    symlinkSync(join(ROOT, rel), join(dir, rel))
-  writeFileSync(
-    join(dir, 'scripts/lib/clean-twin-mutators-noise-hum.mts'),
-    `import { appendFileSync, statSync } from 'node:fs'\nconst log = ${JSON.stringify(callLog)}\n` +
-      `let first = null\nconst mutate = subject => {\n  appendFileSync(log, '.')\n` +
-      `  const calls = statSync(log).size\n  first ??= subject\n  ${mutate}\n}\n` +
-      `export const MUTATOR_FAMILY_MODULE = { kind: 'noise_preserve', order: 1, over: 'any', category: 'noise_hum',\n` +
-      `  mutators: [{ name: 'hum', mutate }] }\n`,
-  )
+  symlinkSync(sharedLib(root), join(dir, 'scripts/lib'))
+  linkRepo(dir, ['src', 'node_modules', 'package.json', 'tests/helpers'])
+  writeFileSync(join(dir, 'hum.json'), JSON.stringify({ log: callLog, mutate }))
   const tp = corpusCase(REPLAY_TP)
   const rejecting = {
     ...tp,

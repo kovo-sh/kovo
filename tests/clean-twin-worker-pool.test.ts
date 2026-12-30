@@ -26,7 +26,6 @@ import { join, posix, resolve } from 'node:path'
 import { after, describe, type TestContext, test } from 'node:test'
 
 import {
-  loadAllCorpusSeeds,
   IN_MEMORY_EVALUATORS,
   MODEL_EVALUATORS,
   modelSeedsOf,
@@ -47,10 +46,11 @@ import {
   runFuzz,
   runFuzzOnPool,
 } from '../scripts/lib/tp-invariance-engine.mts'
-import { loadCorpus } from '../scripts/lib/tp-invariance-replay.mts'
 import { INFRA_FAULT_EXIT } from '../scripts/lib/merge-infra-verdict.mts'
 import { scanSource } from '../scripts/lib/test-impact-graph.ts'
+import { recordedSeed } from './helpers/clean-twin-small-corpus.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
+import { corpusCase } from './helpers/tp-invariance-checkout.ts'
 
 const REPO = resolve(import.meta.dirname, '..')
 
@@ -101,11 +101,15 @@ writeFileSync(
 
 const pool = createCleanTwinPool(2)
 after(() => pool.close())
-const bySize = <T extends { readonly subject: unknown }>(seeds: readonly T[]): T[] => {
-  const size = new Map(seeds.map(s => [s, JSON.stringify(s.subject).length]))
-  return seeds.toSorted((a, b) => size.get(a)! - size.get(b)!)
-}
-const causal = bySize(loadAllCorpusSeeds().causal)
+/** The five smallest relational causal seeds of the corpus, then the smallest whose proof shape is another Tier-B seed. */
+const causal = [
+  'fn6-k5-causal-effects-spine-fp.json#c26-created-record-tp',
+  'r305-cc-r3-k4-read-owner-grantee-0219dcce916b-fp.json#sealer-sensitive-disclosure-tp',
+  'r305-cc-r3-k4-read-owner-victim-field-update-fp.json#sealer-sensitive-disclosure-tp',
+  'r305-p3-w0-causal-request-sealer-fp.json#sealer-sensitive-disclosure-tp',
+  'r305-created-record-addressee-83b8502479cf-fp.json#message-to-somebody-else-tp',
+  'r305-gap4a-count-dose-control-after-probe-fp.json#gap4a-count-dose-role-denial-control-first-tp',
+].map(pin => recordedSeed(`tests/parity/corpus/${pin}`))
 const SAMPLED = { kind: 'sampled', seed: 1 } as const
 /** The fixtures of a one-fixture fuzz job: 1 while the pool still serves. */
 const servesOne = async (): Promise<number> =>
@@ -153,7 +157,7 @@ test('a job that throws rejects PoolJobThrew and its worker keeps serving', asyn
 })
 
 test('the Tier-B check on the pool, one job per seed, equals one in-thread tierBCheck over the same seeds', async () => {
-  const seeds = bySize(modelSeedsOf(causal)).slice(0, 2)
+  const seeds = [causal[0]!, causal.at(-1)!].flatMap(s => modelSeedsOf([s]))
   const pooled = runTierBShards(pool, seeds, 'sampled')
   const whole = tierBCheck(seeds, IN_MEMORY_EVALUATORS)
   const report = await pooled
@@ -168,8 +172,15 @@ test('the Tier-B check on the pool, one job per seed, equals one in-thread tierB
 })
 
 test('the TP-invariance run on the pool, one job per side, equals one in-thread runFuzz over the same fixtures', async () => {
-  const all = discoverFixtures(loadCorpus(REPO))
-  const fixtures = (['tp', 'fp'] as const).flatMap(s => all.filter(f => f.side === s).slice(0, 2))
+  // Two fixtures a side; a clean twin is a fixture only beside a true positive of its archetype.
+  const cases = [
+    'abn-missing-auth-prg-formatted-email-mint-tp',
+    'account-alias-sibling-session-tp',
+    'abn-r5-rule8-anon-session-mirror-ad61a249de17-fp',
+    'abn-w1-missing-auth-prg-pending-signup-new-cookie-served-fp',
+    'r305-abn-r7-wire-csrf-binding-tp',
+  ].map(corpusCase)
+  const fixtures = discoverFixtures(cases).slice(0, 4)
   const opts = { combos: true, exhaustive: false, seed: GATE_SEED }
   const pooling = runFuzzOnPool(pool, fixtures, opts)
   const whole = runFuzz(fixtures, kernelEvaluate, opts)
