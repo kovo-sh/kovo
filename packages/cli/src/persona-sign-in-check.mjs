@@ -12,6 +12,7 @@ import {
 import { signInLab } from './persona-sign-in-lab.mjs'
 import { joinAgainFixes } from './persona-add-provider.mjs'
 import { withCheckProgress } from './persona-check-progress.mjs'
+import { accountReadFixes, accountReadText, parseAccountRead } from './persona-account-read.mjs'
 import { parseAppSays } from './persona-app-says.mjs'
 import { parseHeldBack } from './persona-held-back.mjs'
 import { removeEach, subject } from './persona-test-output.mjs'
@@ -167,9 +168,10 @@ const madeUpName = ({ authKind }) =>
  * The words for an account the app does not tell from a made-up one (`same`), or whose answers change by themselves (`varies`).
  * Null when the check did not end there. @param {unknown} madeUp the server's comparison @param {PersonaView} persona
  * @param {string} where @param {(handles: string[], pageText: string) => import('./persona-verify-request.mjs').Fix[]} nameOther
+ * @param {string} seen what the sign-in showed of a request to name ({@link accountReadText})
  * @returns {((handles: string[]) => SignInWords) | null}
  */
-function wordsForMadeUp(madeUp, persona, where, nameOther) {
+function wordsForMadeUp(madeUp, persona, where, nameOther, seen) {
   if (madeUp !== 'same' && madeUp !== 'varies') return null
   const name = madeUpName(persona)
   const what = madeUp === 'same'
@@ -180,7 +182,7 @@ function wordsForMadeUp(madeUp, persona, where, nameOther) {
       + 'the account for sure. What helps is a path that shows who is signed in and answers one account the same each time, best one that '
       + 'returns the user\'s own id.'
   return handles => ({
-    message: `${subject(handles)} reached ${where}, ${what}`,
+    message: `${subject(handles)} reached ${where}, ${what}${seen}`,
     fixes: [
       ...nameOther(handles, 'Retry with a path that shows who is signed in'),
       ...(madeUp === 'same'
@@ -270,10 +272,14 @@ export async function checkSignIn(ctx, conn, flags, target, project, persona, wo
     }) }
   }
   if (check.outcome === 'inconclusive') {
-    const unproven = wordsForMadeUp(result?.madeUp, persona, where, nameOther)
+    const read = parseAccountRead(result?.accountRead)
+    const seen = accountReadText(read)
+    const nameSeen = (/** @type {string[]} */ handles, /** @type {string} */ pageText) =>
+      accountReadFixes(read, ctx, testArgs(handles), () => nameOther(handles, pageText))
+    const unproven = wordsForMadeUp(result?.madeUp, persona, where, nameSeen, seen)
     if (unproven !== null) return { status: 'inconclusive', signsIn: 'cannot_tell', check, say: unproven }
     // The token-account page helps only before the agent has named a request: a named one that answers alike is public.
-    const token = persona.authKind === 'login' && target.kind === 'saved'
+    const token = persona.authKind === 'login' && target.kind === 'saved' && read?.kind !== 'page'
     const it = check.method === 'POST' ? 'it' : 'the page'
     const what = result?.signedOut === 'varies'
       ? `${it} answers every request differently, even`
@@ -283,10 +289,11 @@ export async function checkSignIn(ctx, conn, flags, target, project, persona, wo
     return { status: 'inconclusive', signsIn: 'cannot_tell', check, say: handles => ({
       message: `${subject(handles)} reached ${where}, but ${what} signed out, so Kovo ${again ? 'still ' : ''}cannot tell whether the sign-in worked. `
         + (again ? 'Nothing changed since its last sign-in for this check, so it did not sign in again (--fresh does). ' : '')
-        + 'Missing is a request the app answers differently signed in, best one that returns the user\'s own id.'
+        + (read?.kind === 'page' ? seen.trimStart()
+          : `Missing is a request the app answers differently signed in, best one that returns the user's own id.${seen}`)
         + (token ? " If the app's API does not read the browser session, a token account works." : ''),
       fixes: [
-        ...nameOther(handles, signedInPage),
+        ...nameSeen(handles, signedInPage),
         ...(token ? [{ text: `If the API takes only a token in a header, see ${TOKEN_ACCOUNTS}`, command: null }] : []),
       ],
       facts: null,
