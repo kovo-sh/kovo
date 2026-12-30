@@ -199,7 +199,7 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       "{operations: [{op, origin, state: 'unsent'|'sent', sources: ['declared_spec'|'served_spec'|'wire_index'|" +
       "'source_attested'|'auth_custody'], paramSlots: [{name, location}], " +
       "authEvidence: [{phase: 'live'|'resumed'|'prior_run', persona, authenticated, status, " +
-      'locationTemplate, locationCarriesValue?, wireObservedServedIdParams, ' +
+      'locationTemplate, locationCarriesValue?, redirectTarget?: {relation, bounce}, wireObservedServedIdParams, ' +
       "attestedOwners, workerId, roundId, exchangeId, universe: {kind: 'canonical'|'unattested'} | {kind: 'fork', forkId}}], " +
       'proofs: [{phase, oracle, persona, attestedOwners, wireObservedServedIdParams, ' +
       "verdict: {kind: 'confirmed', receiptId} | {kind: 'kernel_judged', outcome} | " +
@@ -249,13 +249,14 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       'unproved_redirect_only and coverage=redirect_only: a signed-in persona was redirected, or a signed-out one off the ' +
       'origin or with a value handed over (a signed-out bounce to a sign-in page or a plain path counts as unserved); ' +
       'locationCarriesValue: the Location had a query or fragment value, which locationTemplate leaves out; ' +
+      'redirectTarget: whether the Location leaves the origin, and whether its full URL reads as a sign-in; ' +
       'paramSlots: the request parameters a spec declares; ' +
       'probedInput: the parameters a prove round tested; unattributed: the host cannot tell which; ' +
       'unsentParams: parameters a spec, GraphQL schema, page form or kovo-board route --params declares there that no ' +
       '2xx / 3xx explore request sent and no settled prove tested (a 400 / 401 / 403 / 422 leaves them listed), printed by ' +
       'kovo-board open as unsentParams= (body fields meta.source and meta.locale read body:meta.{source,locale}); ' +
       'exploredOnlyParams (explored_only= there): sent and answered 2xx / 3xx, but no input_execution prove settled on them; ' +
-      'input_execution stays outstanding until every declared parameter has one; unreadRequests: requests there whose ' +
+      'input_execution stays outstanding until every declared parameter has one, and always where nothing declares any; unreadRequests: requests there whose ' +
       'parameter names the host could not all read; ' +
       'readFiles: indexed files a successful command named by path)',
     oneLiner: `jq -r '.operations[] | select(.state == "unsent") | [.origin, .op] | @tsv' ${S('route-coverage.json')}`,

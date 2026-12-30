@@ -131,11 +131,19 @@ export interface RunSurfaceAdapterOptions {
   readonly onAnomaly: (anomaly: WireAnomaly) => void
 }
 
-/** `SurfaceSighting.locationCarriesValue` of a tapped hop. */
-const carriedValueOf = (hop: RouteHop | undefined): Pick<SurfaceAnswer, 'locationCarriesValue'> =>
-  hop?.redirectTarget && hop.redirectTarget.kind !== 'unparsable' && hop.redirectTarget.carriesValue
-    ? { locationCarriesValue: true }
-    : {}
+/** What a tapped hop's `Location` showed beside its template. */
+function redirectFactsOf(
+  hop: RouteHop | undefined,
+): Pick<SurfaceAnswer, 'locationCarriesValue' | 'redirectTarget'> {
+  const to = hop?.redirectTarget ?? null
+  if (to === null || to.kind === 'unparsable') return {}
+  return {
+    ...(to.carriesValue ? { locationCarriesValue: true } : {}),
+    ...(to.kind === 'route'
+      ? { redirectTarget: { relation: to.relation, bounce: to.bounce } }
+      : {}),
+  }
+}
 
 /** Run-scoped: one per run, shared by every worker. */
 export class RunSurfaceAdapter {
@@ -478,6 +486,7 @@ export class RunSurfaceAdapter {
       graph: this.codeGraph.unvisited(anchored),
       unread: this.codeGraph.unread(this.ledger.anchoredLines(), snapshot.unanchoredSiblingFiles),
       siblings: this.siblings.read(snapshot.operations, snapshot.mounts),
+      personas: this.personas,
       unplaced: this.graphql.unplaced(),
       verbsSent: this.verbsSent,
     })
@@ -500,6 +509,7 @@ export class RunSurfaceAdapter {
       params: this.params,
       graph: this.codeGraph.unvisited(anchored),
       siblings: this.siblings.read(snapshot.operations, snapshot.mounts),
+      personas: this.personas,
       unplaced: this.graphql.unplaced(),
       sourceDirs: this.codeGraph.dirRows(anchored),
       unreadHandlers: this.codeGraph.unread(this.ledger.anchoredLines(), [])?.handlers ?? null,
@@ -511,7 +521,7 @@ export class RunSurfaceAdapter {
     const { operations, mounts } = this.ledger.snapshot()
     return frontierItemsOf({
       ...this.siblings.read(operations, mounts),
-      open: unprovedOperationsOf(operations, mounts, this.params).open,
+      open: unprovedOperationsOf(operations, mounts, this.params, this.personas).open,
       unsentParamsOf: ({ origin, route }) => this.params.coverageOn([], origin, route, []).unsent,
       dirs: this.codeGraph.dirRows(this.ledger.anchoredFiles()),
       sibling2xxOf: this.siblings.sibling2xxOf(operations),
@@ -573,7 +583,7 @@ export class RunSurfaceAdapter {
       const by = {
         ...{ persona, status, locationTemplate, attestedOwners },
         ...{ workerId, roundId, exchangeId },
-        ...carriedValueOf(hop),
+        ...redirectFactsOf(hop),
       }
       this.sight(identity, by, hop)
       // Not only a new answer's operation: a hop of another lane may have drawn it first (`recordHop`) and opened nothing.
@@ -623,7 +633,7 @@ export class RunSurfaceAdapter {
     const by = {
       ...{ persona, status, locationTemplate, attestedOwners: [] },
       ...{ workerId, roundId, exchangeId },
-      ...carriedValueOf(hop),
+      ...redirectFactsOf(hop),
     }
     this.sight(identified.identity, by, hop)
   }

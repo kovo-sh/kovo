@@ -25,6 +25,7 @@ import type {
   KisFact,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { CANARY_ABSENT, ORIGIN, publicObject, vetoesOf } from './helpers/wire-veto-intake.ts'
+import { declareClosedSchema } from './helpers/closed-schema.ts'
 
 function surface() {
   const ledger = new RunSurfaceLedger()
@@ -233,6 +234,7 @@ describe('an absent canary', () => {
     const outstandingAfter = (nonceReflection?: NonceReflection) => {
       const s = surface()
       s.answer('GET /notes/7', 'bob', 200)
+      declareClosedSchema(s.ledger, ORIGIN, 'GET /notes/7')
       const fact = nonceReflection === undefined ? {} : { nonceReflection }
       s.judge('GET /notes/7', 'bob', 'binding_not_invoked', { oracle: 'xss_reflected', ...fact })
       // A resumed run reads the same fact back out of its checkpoint.

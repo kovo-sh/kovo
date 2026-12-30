@@ -88,7 +88,7 @@ export type FrontierItem =
       /** What the page's form offers there. */
       readonly unsentParams: UnsentParams
     }
-  /** An object path only `GET` was sent to, whose `GET` is no open operation (settled, or refused and unnamed). */
+  /** An object path only `GET` was sent to, whose `GET` is no open operation (settled, or unnamed and `404` to every persona or failed). */
   | {
       readonly kind: 'get_only_path'
       readonly op: FrontierOperation

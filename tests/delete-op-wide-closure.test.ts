@@ -25,6 +25,7 @@ import { renderOpenWorkCounts } from '../src/server/engine/coding-swarm/surface-
 import { sentParamsOf } from '../src/server/protocol/sent-params.ts'
 import { proofFamiliesOf } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import { tappedHop } from './helpers/route-hops.ts'
+import { declareClosedSchema } from './helpers/closed-schema.ts'
 
 const A = 'http://app-a.test'
 const canonicalA = toCanonicalOrigin(A)
@@ -123,6 +124,7 @@ describe('an effect_policy_open settlement', () => {
     const s = surface()
     s.source('PUT /notes/:id')
     s.hop(OP, 'bob', 200)
+    declareClosedSchema(s.ledger, A, OP)
     const witness = { kind: 'typed_fact', fact: { kind: 'policy_effect_sealed', effect: 'delta' } }
     const outcome: ProofScriptOutcome = {
       ...policyOpen(['cy']),
@@ -248,7 +250,7 @@ describe('a verdict answers its own family and scope', () => {
     )
   })
 
-  it('refuting xss_stored on one field leaves oob_custody on another owed; a sole field closes', () => {
+  it('refuting xss_stored on one field leaves oob_custody on another owed; a sole field closes only under a schema', () => {
     const two = served(['title', 'callback'])
     two.settle('xss_stored', REFUTED, 'public_operation_veto')
     const { row } = two.row(WRITE)
@@ -261,6 +263,9 @@ describe('a verdict answers its own family and scope', () => {
     assert.deepEqual(judged?.unproved, ['authz', 'input_execution', 'header_contract'])
     const one = served(['title'])
     one.settle('xss_stored', REFUTED, 'public_operation_veto')
+    const owed = ['authz', 'input_execution', 'header_contract']
+    assert.deepEqual(one.row(WRITE).row.outstandingProofFamilies, owed, 'nothing bounds its fields')
+    declareClosedSchema(one.ledger, A, WRITE)
     assert.deepEqual(one.row(WRITE).row.outstandingProofFamilies, ['authz', 'header_contract'])
   })
 

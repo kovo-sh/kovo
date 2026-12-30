@@ -126,7 +126,8 @@ export function renderRootProgressLegend(): string {
 
 /** One-line meaning of every list on the `frontier` row of a `[worker events]` push. */
 const ROOT_FRONTIER_LEGEND: Readonly<Record<keyof RootFrontier, string>> = {
-  untriedServedWrites: 'writes answered 2xx on which no access prove reached a verdict',
+  untriedServedWrites:
+    'writes answered 2xx, or only by a 302 / 303, on which no access prove reached a verdict',
   untriedFamilyWrites: 'the other such writes, each with its proof families still untried',
   unreadSiblingDirs:
     'directories of registered route handlers with source files no command or anchor named: dir, unreadCount, sample, ' +

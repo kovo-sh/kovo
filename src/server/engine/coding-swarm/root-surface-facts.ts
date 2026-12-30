@@ -33,10 +33,10 @@ import { openOpOf, opNamesOf, untriedWritesOf } from './unproved-operations.ts'
  * fact, are on the `[host progress]` line. Facts, never a hold.
  */
 export interface RootFrontier {
-  /** Every write answered `2xx` whose access claim no prove round reached a verdict on (`untriedWritesOf`). */
+  /** Every write answered `2xx`, or only by a `302` / `303`, whose access claim no prove round reached a verdict on (`untriedWritesOf`). */
   readonly untriedServedWrites: readonly string[]
   /**
-   * Every other write answered `2xx` with a family no prove round reached a verdict on, and those families:
+   * Every other such write with a family no prove round reached a verdict on, and those families:
    * `PATCH /a/:id (input_execution,header_contract)`.
    */
   readonly untriedFamilyWrites: readonly string[]
