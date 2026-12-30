@@ -1,6 +1,7 @@
 /**
  * A Linux computer of `kovo-machines.mjs` whose Kovo runs in its own Docker without a machine, a service of systemd. `world.on`: that
- * Docker runs; `world.users`: a Docker of the user's, which answers while `on`. No Docker, systemd or file of the real computer.
+ * Docker runs; `world.mute`: it runs and does not answer until systemd has started it or was asked to; `world.stopping`: its stop, which
+ * an earlier command began, goes on; `world.users`: a Docker of the user's, which answers while `on`. No Docker, systemd or file of the real computer.
  */
 import { mkdirSync } from 'node:fs'
 import fsp from 'node:fs/promises'
@@ -24,12 +25,13 @@ const FILES = {
   [`${RUN_DIR}/bus`]: '',
 }
 
-/** The files of the system are those above, whatever the real computer has. */
-function ownSystem(t) {
+/** The files of the system are those above and those of the engine's process, whatever the real computer has. */
+function ownSystem(t, engine) {
   const real = { readFile: fsp.readFile, readdir: fsp.readdir, access: fsp.access, open: fsp.open }
   const isSystems = path => /^\/(proc|run|dev|etc|sys)(\/|$)/.test(String(path))
   const read = path => {
-    if (path in FILES) return FILES[path]
+    const files = { ...FILES, ...engine() }
+    if (path in files) return files[path]
     throw Object.assign(new Error(`ENOENT ${path}`), { code: 'ENOENT' })
   }
   const or =
@@ -39,7 +41,10 @@ function ownSystem(t) {
   Object.assign(fsp, {
     readFile: or(read, 'readFile'),
     access: or(path => void read(path), 'access'),
-    readdir: or(() => [], 'readdir'),
+    readdir: or(
+      path => (path === '/proc' && '/proc/77/cmdline' in engine() ? ['77'] : []),
+      'readdir',
+    ),
     open: or(read, 'open'),
   })
   syncBuiltinESMExports()
@@ -61,15 +66,17 @@ function about(args, folder, security, limited) {
 }
 
 export function native(t) {
-  ownSystem(t)
-  const pc = computer(t, 'linux', (world, homedir) => {
+  let [pc, process] = [null, {}]
+  ownSystem(t, () => (pc?.world.on ? process : {}))
+  pc = computer(t, 'linux', (world, homedir) => {
     const p = linuxPaths(homedir, {})
     const { docker, compose, buildx, dockerd, dockerdRootless, rootlesskit } = p
     put(p.manifest, '{}\n')
     for (const file of [docker, compose, buildx, dockerd, dockerdRootless, rootlesskit]) put(file)
     put(p.unit, `"--data-root" "${p.dataRoot}"\n`)
     mkdirSync(p.dataRoot, { recursive: true })
-    Object.assign(world, { users: { on: false }, limited: true })
+    Object.assign(world, { users: { on: false }, limited: true, mute: false, stopping: false })
+    process = { '/proc/77/cmdline': `${dockerdRootless}\0--data-root\0${p.dataRoot}\0` }
     const inOwn = dockerIn(world)
     const inUsers = dockerIn({ ...world, containers: new Map(), did: [] })
     return (cmd, argv, options) => {
@@ -80,13 +87,18 @@ export function native(t) {
       if (cmd === 'sh') return ok('/usr/bin/x\n')
       if (cmd === 'systemctl') {
         if (!argv.includes(SERVICE_NAME)) return ok()
-        if (argv.includes('is-active')) return world.on ? ok('active\n') : failed()
+        if (argv.includes('is-active')) {
+          if (world.stopping) return { ...failed(), stdout: 'deactivating\n' }
+          return world.on ? ok('active\n') : failed()
+        }
         if (argv.includes('stop') || argv.includes('disable')) {
+          if (world.stops !== true) return failed('Job for the service canceled.')
+          world.stopping = false
           if (world.on) world.did.push('the machine stopped')
           world.on = false
         } else if (argv.includes('start') || argv.includes('enable')) {
           if (!world.on) world.did.push('the machine started')
-          world.on = true
+          Object.assign(world, { on: true, mute: false })
         }
         return ok()
       }
@@ -97,7 +109,7 @@ export function native(t) {
       if (['compose', 'buildx'].includes(args[0]) && args[1] === 'version') return ok('v2.40.0\n')
       const host = String(options?.env?.DOCKER_HOST ?? '')
       if (host.includes(RUN_DIR))
-        return world.on
+        return world.on && !world.mute
           ? (about(args, p.dataRoot, ['name=rootless'], world.limited) ?? inOwn(args))
           : failed('Cannot connect to the Docker daemon')
       return world.users.on

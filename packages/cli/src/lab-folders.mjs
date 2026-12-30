@@ -18,6 +18,8 @@
 //   looked-for-older-kovo    those marks are written: once, before this Kovo boots a lab, which has a start record before its containers
 //   docker-started           Kovo started its own Docker while there were labs without a start record, and Docker may have started those
 //                              together with itself. It goes once Kovo has looked (`lab-without-record.mjs`)
+//   leaving-docker           the labs that lost their restart policies because Kovo leaves its Docker, by project: each container that had
+//                              one, and whether it ran. It goes once Kovo has left, or once they have them again
 import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync } from 'node:fs'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { writeFileDurable } from './durable-write.mjs'
@@ -34,6 +36,7 @@ const SWAPS = '.swaps'
 const FROM_OLDER = '.from-older-kovo'
 const LOOKED_FOR_OLDER = 'looked-for-older-kovo'
 const DOCKER_STARTED = 'docker-started'
+const LEAVING = 'leaving-docker'
 
 /** @param {string} home @param {string} name */
 const file = (home, name) => join(home, 'labs', name)
@@ -81,6 +84,10 @@ export const markStoppedByDown = (home, project, repo) => writeFileDurable(file(
 
 /** Did `kovo down` stop this lab, and nobody start it since? @param {string} home @param {string} project */
 export const isStoppedByDown = (home, project) => existsSync(file(home, `${project}${STOPPED}`))
+
+/** When it did, in milliseconds; 0 when it did not. @param {string} home @param {string} project */
+export const stoppedByDownAt = (home, project) =>
+  Math.floor(statSync(file(home, `${project}${STOPPED}`), { throwIfNoEntry: false })?.mtimeMs ?? 0)
 
 /** The lab starts again, or the user moved on from it. @param {string} home @param {string} project */
 export const clearStoppedByDown = (home, project) => rmSync(file(home, `${project}${STOPPED}`), { force: true })
@@ -228,6 +235,12 @@ export const isDockerStartNoted = home => existsSync(file(home, DOCKER_STARTED))
 /** @param {string} home */
 export const forgetDockerStart = home => rmSync(file(home, DOCKER_STARTED), { force: true })
 
+/** What Kovo takes from labs to leave its Docker. @param {string} home @returns {Record<string, Record<string, boolean>>} */
+export const leavingLabs = home => readHeld(file(home, LEAVING))
+
+/** Call before it is taken. @param {string} home @param {ReturnType<typeof leavingLabs>} labs none: Kovo has left, or gave it back */
+export const noteLeaving = (home, labs) => writeHeld(file(home, LEAVING), labs)
+
 /** Where a path leads with every link followed; null when the system does not say. @param {string} path @returns {string | null} */
 function leadsTo(path) {
   const at = canonicalPath(path)
@@ -345,7 +358,7 @@ export function forgetStart(home, project) {
 /** @param {string} path @returns {Record<string, any>} by container id */
 const readHeld = path => (existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : {})
 
-/** @param {string} path @param {Record<string, string | number>} held none: they are back in place */
+/** @param {string} path @param {Record<string, unknown>} held none: they are back in place */
 function writeHeld(path, held) {
   if (Object.keys(held).length === 0) rmSync(path, { force: true })
   else writeFileDurable(path, JSON.stringify(held), 0o600)

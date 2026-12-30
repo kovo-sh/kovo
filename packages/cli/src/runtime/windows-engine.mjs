@@ -64,6 +64,20 @@ export async function distroStopped(ctx) {
   return lock.code === 1
 }
 
+/** As the launcher does it: it starts a dockerd that is not there, and replaces one that the distro's init started. */
+const DOCKERD_STAYS = `pgrep -x dockerd >/dev/null || exit 1
+! grep -q '^PPid:[[:space:]]*1$' "/proc/$(cat /run/docker.pid)/status"
+`
+
+/**
+ * Does the launcher start dockerd, in the distro that runs? Also when the distro does not say. It starts nothing.
+ * @param {Pick<RuntimeCtx, 'exec' | 'log'>} ctx @returns {Promise<boolean>}
+ */
+export async function startsDockerd(ctx) {
+  const stays = await run(ctx, 'wsl', ['-d', DISTRO, '-u', 'root', '--exec', 'sh'], { input: DOCKERD_STAYS })
+  return stays.code !== 0
+}
+
 /** Present while the last kovo-dockerd-up failed: a second failure in a row is a repeated, diagnosed one. */
 export const dockerdFailedMarker = ctx => join(kovoDir(ctx), 'run', 'dockerd-up-failed')
 

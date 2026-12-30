@@ -3,6 +3,7 @@
  * first while the path of a lab without a start record leads through a link, and looks afterwards at what Docker started. What Kovo
  * stopped then is in the answer of that command. Only the user's yes for that lab, and `kovo lab stop` and `kovo lab down` of such a lab,
  * go on without the question. Setup's app counts as such a lab too when nothing of it is on record, until Docker had nothing of it.
+ * A machine that is on with its Docker off is no other case: a command that starts that Docker asks and looks in the same way.
  * The real commands and runtimes run on the stand-in computers of `helpers/lab-computer.mjs`.
  */
 import assert from 'node:assert/strict'
@@ -21,6 +22,8 @@ import { leftByOlderKovo } from './helpers/older-kovo.mjs'
 
 const RAN =
   /Docker started the lab of \S+desk together with itself, although `kovo down` had stopped it\..*may have run on this lab's data\. Kovo stopped it and kept the data\./
+const RAN_UNKNOWN =
+  /Docker started the lab of \S+desk together with itself, and Kovo has no record of the folder .*may have run on this lab's data\. Kovo stopped it and kept the data\./
 const COMMANDS = {
   login: () => ['login'],
   logs: () => ['logs'],
@@ -28,37 +31,50 @@ const COMMANDS = {
   'status --url': () => ['status', '--url', 'http://127.0.0.1:1'],
 }
 const JSON_COMMANDS = ['login', 'lab logs', 'status --url']
+/** How Kovo's Docker came to be off, and whether its machine is on. */
+const OFF = {
+  'the machine is off': { how: 'offByRestart', on: false },
+  'the machine is on': { how: 'engineOff', on: true },
+}
 
 for (const [system, { make, skip }] of Object.entries(SYSTEMS))
   for (const [name, argsOf] of Object.entries(COMMANDS)) {
-    for (const json of JSON_COMMANDS.includes(name) ? [[], ['--json']] : [[]])
+    const calls = JSON_COMMANDS.includes(name) ? [[], ['--json']] : [[]]
+    const cases = calls.flatMap(json => Object.entries(OFF).map(([when, off]) => [json, when, off]))
+    for (const [json, when, { how, on }] of cases)
       test(
-        `${system}: kovo ${[name, ...json].join(' ')} asks before it starts Kovo's Docker, and says what that Docker started`,
+        `${system}: kovo ${[name, ...json].join(' ')} asks before it starts Kovo's Docker, and says what that Docker started: ${when}`,
         { skip },
         async t => {
           const pc = await labComputer(t, make)
-          await pc.offByRestart()
+          await pc[how]()
           pc.link()
           const asked = await pc.cli(...argsOf(pc), ...json)
           assert.equal(asked.code, 0, asked.said)
           assert.match(asked.said, /Kovo did not start its Docker/)
           assert.ok(asked.said.includes(`${pc.desk} is a link to ${pc.other}`), asked.said)
-          assert.deepEqual([pc.world.on, pc.world.did], [false, []])
+          // Colima is told to start a machine that is on, and leaves it as it is.
+          const did = pc.world.did.filter(what => !on || what !== 'the machine started')
+          assert.deepEqual([pc.world.on, did], [on, []])
           if (asked.envelope !== null) assert.equal(asked.envelope.status, 'needs_human')
 
           pc.putBack()
           const looked = await pc.cli(...argsOf(pc), ...json)
           assert.ok(pc.world.did.includes('its Docker started'), looked.said)
           assert.equal(pc.labs.runs(pc.deskProject), false)
-          assert.match(looked.said, RAN)
+          assert.match(looked.said, on ? RAN_UNKNOWN : RAN)
           if (looked.envelope !== null)
             assert.ok(
               looked.envelope.warnings.some(
-                ({ code, message }) => code === 'lab_stopped' && RAN.test(message),
+                ({ code, message }) =>
+                  code === 'lab_stopped' && (on ? RAN_UNKNOWN : RAN).test(message),
               ),
             )
           // Said once.
-          assert.doesNotMatch((await pc.cli(...argsOf(pc), ...json)).said, RAN)
+          assert.doesNotMatch(
+            (await pc.cli(...argsOf(pc), ...json)).said,
+            /Docker started the lab of/,
+          )
         },
       )
   }

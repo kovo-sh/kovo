@@ -319,6 +319,23 @@ test('a distro that stopped is told apart from a running one, also after a docke
   assert.equal(await windows.distroStopped(host.ctx), true)
 })
 
+test('Kovo knows before each start of the engine whether the launcher starts one, or leaves the one that runs', async t => {
+  const starts = host => windows.startsDockerd(host.ctx)
+  const conf = '[interop]\nappendWindowsPath = false\n'
+  const host = windowsHost(t, { distro: 'running', wslConf: conf })
+  assert.equal(await starts(host), true, 'the distro is on, and no engine runs')
+  assert.deepEqual(host.lines('engine-starts'), [], 'the question starts none')
+  await isUp(host)
+  assert.equal(await starts(host), false)
+
+  // The launcher replaces an engine that the boot command of an older Kovo started.
+  const older = windowsHost(t, { distro: 'stopped', wslConf: OLD_WSL_CONF })
+  await older.startDistro()
+  assert.equal(await starts(older), true)
+  await isUp(older)
+  assert.deepEqual([await starts(older), older.owner()], [false, 'cli'])
+})
+
 /** The real stack start on a kovo distro that is `distro` by the time the start fails: `up` exits with `upCode`. */
 async function failedStart(t, { distro, upCode = 0 }) {
   const home = mkdtempSync(join(tmpdir(), 'kovo-distro-health-'))

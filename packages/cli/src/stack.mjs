@@ -21,10 +21,10 @@ import { redactText } from './fix-prompt.mjs'
 import { LAB_BOOT_LOG_TAIL_LINES, output, PROJECT_LABEL } from './lab-network.mjs'
 import { hasCopyGate } from './lab-copy-gate.mjs'
 import { labEngine } from './lab-engine.mjs'
-import { labsToBringBack } from './lab-folders.mjs'
 import { emitWithNews, takeLabNews } from './lab-news.mjs'
 import { stopRunningLabs } from './lab-stop.mjs'
 import { holdAndTell, labsOffWarnings } from './lab-without-record.mjs'
+import { labsComingBack } from './nested-labs.mjs'
 import { allowWslUp, keepThisWslUp, letThisWslStop, offSinceDown } from './runtime/index.mjs'
 import { closeSandboxFolders } from './sandbox-folders.mjs'
 import { machineStopText, offText, stopOwnMachine } from './sandbox-stop.mjs'
@@ -214,10 +214,11 @@ export async function startStack(ctx, flags) {
  * @returns {Promise<{ starting: string[], off: { repo: string, reason: string }[] }>} their app folders, and those of labs that stay off
  */
 async function bringLabsBack(ctx, home, overrides) {
-  if (labsToBringBack(home).length === 0) return { starting: [], off: [] }
+  const labs = labsComingBack(ctx, home)
+  if (labs.starting.length === 0) return labs
   // Loaded here only: the setup jobs are built on this module.
   const { jobDeps, startStoppedLabs } = await import('./setup-jobs.mjs')
-  return startStoppedLabs(ctx, home, { ...jobDeps, ...overrides }, null)
+  return startStoppedLabs(ctx, home, { ...jobDeps, ...overrides }, null, 'all')
 }
 
 /**

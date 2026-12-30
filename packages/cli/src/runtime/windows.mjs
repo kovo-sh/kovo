@@ -25,7 +25,7 @@ export {
   APP_ID, notify, registerResumeTask, RESUME_TASK, resumeLauncher, unregisterResumeTask,
 } from './windows-desktop.mjs'
 export { importRepo } from './windows-distro.mjs'
-export { distroStopped, toWslPath, wslComposeArgv } from './windows-engine.mjs'
+export { distroStopped, startsDockerd, toWslPath, wslComposeArgv } from './windows-engine.mjs'
 export { feedDistro } from './windows-files.mjs'
 export { setToShare, sharedFolders } from './windows-folders.mjs'
 export { restartNow, UAC_WAITING, WINDOWS_BUSY } from './windows-features.mjs'

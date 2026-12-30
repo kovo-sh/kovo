@@ -5,6 +5,8 @@ import { existsSync, rmSync } from 'node:fs'
 import * as fsp from 'node:fs/promises'
 import { userInfo } from 'node:os'
 import { discardJob, readJob, runningJobs } from './background-job.mjs'
+import { labProjectName } from './lab-engine.mjs'
+import { leavingLabs, noteLeaving } from './lab-folders.mjs'
 import { newsOf, tellLabNews } from './lab-news.mjs'
 import { leaveDocker } from './lab-without-record.mjs'
 import { osProcessPort } from './openrouter-signin.mjs'
@@ -98,6 +100,7 @@ export async function chooseLinuxRuntime(ctx, flags, deps, home, state) {
     recordStartedStack(home, null)
   }
   saveSetupState(home, chosen)
+  if (left) noteLeaving(home, {})
   if (pendingFallback(state) && engine === 'vm')
     return { state: chosen, note: 'This user can use /dev/kvm now, so Kovo runs on the Kovo VM.' }
   if (!left) {
@@ -169,6 +172,9 @@ async function endJobsOfOldSandbox(ctx, home) {
   for (const name of new Set([RUNTIME_JOB, START_JOB, ...runningJobs(home, ctx.now())])) {
     const left = readJob(home, name)
     if (left?.kind === 'finished' && left.read !== true) tellLabNews(ctx, newsOf(left.result))
+    // Should Kovo stay, that lab still has to come back (`leaveDocker`).
+    if (left?.kind === 'running' && left.task.kind === 'lab_restore')
+      noteLeaving(home, { [labProjectName(left.task.repo)]: {}, ...leavingLabs(home) })
     if ((await discardJob(home, name, port)) === 'outlived')
       throw new CliError(`Kovo could not change its sandbox: its background job "${name}" for the old one is still running.`, {
         hint: 'Wait a minute, then run the same command again.',
@@ -303,24 +309,28 @@ export function withNote(emit, note) {
  */
 async function stopSandbox(ctx, home, engine) {
   if (engine === 'vm') {
-    if (ctx.platform !== 'linux' || (await linuxVmStatus(ctx)).kind !== 'absent') await leaveDocker({ ...ctx }, home)
-    const stopped = await stopMachine(ctx)
-    if (stopped.kind === 'failed') throw new CliError(`Kovo did not leave ${machineHere(ctx)}: ${stopped.reason}`)
-    await endWslKeeper(ctx)
-    return
+    const stop = async () => {
+      const stopped = await stopMachine(ctx)
+      if (stopped.kind === 'failed') throw new CliError(`Kovo did not leave ${machineHere(ctx)}: ${stopped.reason}`)
+    }
+    const isThere = ctx.platform !== 'linux' || (await linuxVmStatus(ctx)).kind !== 'absent'
+    await (isThere ? leaveDocker({ ...ctx }, home, stop) : stop())
+    return endWslKeeper(ctx)
   }
   const stack = await nativeStack(ctx, home)
-  if (stack.kind === 'may_run') {
-    try {
-      // Not its labs: a note to bring them back would start them in the other sandbox, which has none of their containers.
-      await downStack({ ...stack.ctx, err: () => {} }, { dir: home, json: true }, async () => {})
-    } catch (error) {
-      // Only another Kovo runs there: this one has nothing to stop.
-      if (!(error instanceof OtherKovoError)) throw error
-    }
-    await leaveDocker({ ...stack.ctx }, home)
+  if (stack.kind === 'none') await stopNativeDaemon(ctx)
+  else {
+    await leaveDocker({ ...stack.ctx }, home, async () => {
+      try {
+        // Not its labs: a note to bring them back would start them in the other sandbox, which has none of their containers.
+        await downStack({ ...stack.ctx, err: () => {} }, { dir: home, json: true }, async () => {})
+      } catch (error) {
+        // Only another Kovo runs there: this one has nothing to stop.
+        if (!(error instanceof OtherKovoError)) throw error
+      }
+      await stopNativeDaemon(ctx)
+    })
   }
-  await stopNativeDaemon(ctx)
   await endWslKeeper(ctx)
 }
 

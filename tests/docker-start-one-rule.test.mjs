@@ -324,7 +324,8 @@ test('kovo lab down leaves nothing of a lab for which Kovo keeps a yes: no comma
     const down = await pc.cli('lab', 'down', '--repo', repo, '--json')
     assert.equal(down.envelope.status, 'ok', down.said)
   }
-  for (const project of [pc.deskProject, labProjectName(pc.attic)]) pc.labs.remove(project)
+  for (const project of [pc.deskProject, labProjectName(pc.attic)])
+    assert.deepEqual(pc.labs.look(project), [])
   for (const command of ['status', 'setup']) {
     const { said } = await pc.cli(command, '--json')
     assert.doesNotMatch(said, /did not start the lab of|--same-app/)

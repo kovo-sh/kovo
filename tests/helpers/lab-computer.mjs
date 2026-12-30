@@ -29,11 +29,12 @@ export async function labComputer(t, make) {
   const deskProject = labProjectName(desk)
   const projects = new Set()
   const { world } = pc
-  let isOn = world.on
-  /** The labs stop and start with the machine. */
+  const answers = () => world.on && world.engine
+  let isOn = answers()
+  /** The labs stop and start with the Docker in the machine. */
   const follow = () => {
-    if (isOn === world.on) return
-    isOn = world.on
+    if (isOn === answers()) return
+    isOn = answers()
     if (isOn) {
       world.did.push('its Docker started')
       labs.boot()
@@ -46,7 +47,7 @@ export async function labComputer(t, make) {
     const words = at < 0 ? [] : args.slice(at)
     if (words[0] === '--host') words.splice(0, 2)
     const mine = words.some(word => [...projects].some(project => word.includes(project)))
-    if (mine && world.on && !world.broken) {
+    if (mine && answers() && !world.broken) {
       const ran = labs.runs(deskProject)
       const answer = await (words[0] === 'compose'
         ? labs.engine.compose(words)
@@ -56,8 +57,9 @@ export async function labComputer(t, make) {
     }
     // The Docker in the machine is broken, not the programs of this computer that reach it.
     const asksGuest = args[0] === 'ssh' || /\bdocker (info|version|ps)\b/.test(args.join(' '))
-    if (world.broken && asksGuest) return { code: 1, stdout: '', stderr: 'no Docker answers' }
-    if (world.broken && at === 0 && words[0] === '--version')
+    const isSick = world.broken || (world.on && !world.engine)
+    if (isSick && asksGuest) return { code: 1, stdout: '', stderr: 'no Docker answers' }
+    if (isSick && at === 0 && words[0] === '--version')
       return { code: 0, stdout: 'Docker version 29.0.0\n', stderr: '' }
     const answer = await runner(cmd, args, options)
     follow()
@@ -105,6 +107,13 @@ export async function labComputer(t, make) {
     offByRestart: async () => {
       await turnOff()
       clearMachineOff({ homedir: pc.homedir, env: {}, platform: pc.platform })
+    },
+    /** The machine is on, and Docker in it has ended: a lab of `desk` is as an older Kovo left it. */
+    engineOff: async () => {
+      world.engine = false
+      follow()
+      labs.asOlderKovoLeftIt(deskProject)
+      world.did.length = 0
     },
     /** Kovo is off. The lab of `desk` has the restart policies that an older Kovo left it, so Docker starts it with itself. */
     off: turnOff,

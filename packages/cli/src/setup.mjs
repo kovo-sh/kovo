@@ -29,6 +29,7 @@ import {
 } from './setup-state.mjs'
 import { appPlaceRefusal, changeApp, stopLeftLabs } from './setup-app.mjs'
 import { settleBefore } from './nested-labs.mjs'
+import { noteLeaving } from './lab-folders.mjs'
 import { tellLabNews } from './lab-news.mjs'
 import { holdOldLabs, labsOffWarnings, oldLabs, refuseThroughLink } from './lab-without-record.mjs'
 import { appRepo as folderOfApp } from './setup-job-poll.mjs'
@@ -106,6 +107,7 @@ import {
   reviveStack,
   setupLabTask,
   startRevival,
+  startStoppedLabs,
   stepJobStatus,
   takeRestoreWarnings,
 } from './setup-jobs.mjs'
@@ -314,6 +316,7 @@ async function runSetup(ctx, flags, deps, home, surface, { show, over, addNews }
     reset(home, ctx.now())
     // From the start: setup looks for a Docker again, which is also how the user moves Kovo to another one.
     recordStartedStack(home, null)
+    if (left !== null) noteLeaving(home, {})
     deps.stopSignInListener(home)
     rmSync(pendingKeyFile(home), { force: true })
   }
@@ -500,6 +503,8 @@ async function runSetup(ctx, flags, deps, home, surface, { show, over, addNews }
     settled.said.forEach(say)
     // The proof is from before that.
     if (settled.stopped.length > 0) live = { ...live, lab: 'unproven' }
+    // Those that a command stopped which was then cut off, before it started them again.
+    await startStoppedLabs(local, home, deps, folderOfApp(state), 'untried')
     tellLabWarnings(await labsOffWarnings(local, engineOf, home, [folderOfApp(state)]))
   }
   state = (await recheckModelCredit(ctx, home, state, deps.testModel)).state

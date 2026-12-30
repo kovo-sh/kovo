@@ -16,7 +16,6 @@ import {
 } from 'node:fs'
 import { dirname, join } from 'node:path'
 import test from 'node:test'
-import { setTimeout as delay } from 'node:timers/promises'
 import { LAB_COMPOSE_FILE, labProjectName } from '../packages/cli/src/lab-boot.mjs'
 import { labDown } from '../packages/cli/src/lab-down.mjs'
 import { recordStart, rememberLabFolder } from '../packages/cli/src/lab-folders.mjs'
@@ -24,28 +23,18 @@ import { recordPath } from '../packages/cli/src/lab-record.mjs'
 import { beginStart } from '../packages/cli/src/lab-stop.mjs'
 import { holdOldLabs } from '../packages/cli/src/lab-without-record.mjs'
 import { macPaths } from '../packages/cli/src/runtime/macos-host.mjs'
-import {
-  chooseLinuxRuntime,
-  runtimeChoiceDeps,
-  stopSandboxBeforeReset,
-} from '../packages/cli/src/setup-runtime.mjs'
+import { runtimeChoiceDeps, stopSandboxBeforeReset } from '../packages/cli/src/setup-runtime.mjs'
 import { loadSetupState, saveSetupState } from '../packages/cli/src/setup-state.mjs'
 import { recordStartedStack } from '../packages/cli/src/stack-fingerprint.mjs'
-import { createContext } from '../packages/cli/src/util.mjs'
-import { dockerIn, put, SYSTEMS } from './helpers/kovo-machines.mjs'
+import { dockerIn, PROJECT, put, SYSTEMS } from './helpers/kovo-machines.mjs'
 import { labComputer } from './helpers/lab-computer.mjs'
-import { dockerOf, NONE, POLICIES } from './helpers/lab-docker.mjs'
+import { NONE, POLICIES } from './helpers/lab-docker.mjs'
 import { leftByOlderKovo } from './helpers/older-kovo.mjs'
+import { contextOf, twoDockers, withDesktop } from './helpers/two-dockers.mjs'
 
 const linux = { skip: SYSTEMS.Linux.skip }
 const up = pc => pc.cli('up', '--no-wait', '--json')
 const startFile = (pc, project) => join(pc.home, 'labs', `${project}.started-in`)
-const contextOf = (pc, runner = pc.world.runner) =>
-  createContext({
-    env: { PATH: join(pc.homedir, 'no-programs') },
-    ...{ homedir: pc.homedir, cwd: pc.homedir, platform: pc.platform, sleep: () => delay(5) },
-    ...{ runner, stdout: () => {}, stderr: () => {} },
-  })
 const chooseApp = (pc, path) =>
   saveSetupState(pc.home, { ...loadSetupState(pc.home, 0), app: { kind: 'repo', path } })
 /** An app below a folder that is a link, as with `~/code` on another disk. */
@@ -54,44 +43,6 @@ function appBelowLink(pc) {
   mkdirSync(join(top, 'disk', 'new', '.kovo'), { recursive: true })
   symlinkSync(join(top, 'disk'), join(top, 'code'))
   return join(top, 'code', 'new')
-}
-
-/** Kovo runs in the user's Docker, `native`, and Kovo's own VM is there too. Both can have the labs. */
-async function twoDockers(t) {
-  const pc = await labComputer(t, SYSTEMS.Linux.make)
-  const native = dockerOf(join(pc.homedir, 'native'), 'native-')
-  const projects = [pc.deskProject, pc.shopProject]
-  for (const project of projects) {
-    native.up(project)
-    pc.labs.remove(project)
-  }
-  pc.world.system = { containers: new Map(), did: [] }
-  const plain = dockerIn(pc.world.system)
-  const { runner } = pc.world
-  const both = async (cmd, args, options) => {
-    if (cmd === 'uname') return { code: 0, stdout: 'x86_64\n', stderr: '' }
-    if (cmd !== 'docker') return runner(cmd, args, options)
-    const words = args[0] === '--host' ? args.slice(2) : args
-    if (!words.some(word => projects.some(project => word.includes(project)))) return plain(words)
-    return words[0] === 'compose' ? native.engine.compose(words) : native.engine.docker(words)
-  }
-  const state = loadSetupState(pc.home, 0)
-  saveSetupState(pc.home, { ...state, runtime: { setting: 'native', engine: 'native' } })
-  recordStartedStack(pc.home, { fingerprint: null, engine: 'docker', host: null })
-  const deps = { ...runtimeChoiceDeps, probeKvm: async () => ({ kind: 'kvm' }) }
-  const change = async to => {
-    const ctx = contextOf(pc, both)
-    const { note } = await chooseLinuxRuntime(
-      ctx,
-      { runtime: to },
-      deps,
-      pc.home,
-      loadSetupState(pc.home, 0),
-    )
-    assert.equal(loadSetupState(pc.home, 0).runtime.engine, to)
-    return { note, news: ctx.labNews }
-  }
-  return { ...pc, native, projects, change }
 }
 
 test(
@@ -158,12 +109,21 @@ test(
 
 test('a Docker that does not confirm it is not left', linux, async t => {
   const pc = await twoDockers(t)
+  pc.world.system.containers.set('kovo-kovo-1', { [PROJECT]: 'kovo' })
   pc.native.world.update = 'refuses'
   await assert.rejects(
     pc.change('vm'),
     /did not leave its Docker, which may start the lab of \S+ by itself: .*no space left/,
   )
   assert.equal(loadSetupState(pc.home, 0).runtime.engine, 'native')
+  assert.deepEqual(
+    pc.projects.map(one => [pc.native.runs(one), pc.native.policies(one)]),
+    [
+      [true, POLICIES],
+      [true, POLICIES],
+    ],
+  )
+  assert.deepEqual([pc.world.system.did, pc.world.system.containers.size], [[], 1])
 })
 
 test('a reset that moves Kovo from its own machine to a Docker of the user holds the labs in that machine first', async t => {
@@ -187,24 +147,6 @@ test('a reset that moves Kovo from its own machine to a Docker of the user holds
     assert.deepEqual(pc.labs.policies(pc.shopProject), answers ? NONE : POLICIES)
   }
 })
-
-/** A Mac where Kovo ran in its own machine, and where Docker Desktop answers. */
-async function withDesktop(t) {
-  const pc = await labComputer(t, SYSTEMS.macOS.make)
-  recordStartedStack(pc.home, { fingerprint: null, engine: 'Kovo Colima profile', host: null })
-  const socket = join(pc.homedir, '.docker', 'run', 'docker.sock')
-  put(socket)
-  const { kovoSocket } = macPaths({ homedir: () => pc.homedir, env: {} })
-  const desktop = dockerIn({ containers: new Map(), did: [] })
-  const { runner } = pc.world
-  pc.world.runner = async (cmd, args, options) => {
-    const at = args.indexOf('--host') + 1
-    if (args[at] === `unix://${socket}`) return desktop(args.slice(at + 1))
-    const isElsewhere = at > 0 && args[at] !== `unix://${kovoSocket}`
-    return isElsewhere ? { code: 1, stdout: '', stderr: 'no engine' } : runner(cmd, args, options)
-  }
-  return pc
-}
 
 for (const [what, before] of Object.entries({
   'is on': async () => {},
@@ -231,6 +173,12 @@ test('a reset does not go on when the machine that Kovo leaves does not stop', a
   assert.equal(envelope.status, 'error', said)
   assert.match(said, /VM is busy/)
   assert.equal(loadSetupState(pc.home, 0).steps.start.status, 'done')
+  // Kovo stays, and with it the lab that it knows the folder of, as it was.
+  assert.deepEqual(
+    [pc.labs.runs(pc.shopProject), pc.labs.policies(pc.shopProject)],
+    [true, POLICIES],
+  )
+  assert.deepEqual(pc.labs.policies(pc.deskProject), NONE)
 })
 
 test(

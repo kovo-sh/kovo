@@ -19,8 +19,8 @@ import { markRead, readJob, runningJobs } from './background-job.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { labProjectName } from './lab-engine.mjs'
 import {
-  folderNow, hasNoStartRecord, hasOtherFolder, hasStartRecord, isStoppedByUser, isYesFor, labsToBringBack, leadsNow, placeAt,
-  startedLabFile, wasStarted,
+  folderNow, hasNoStartRecord, hasOtherFolder, hasStartRecord, isRestorable, isStoppedByUser, isYesFor, labsToBringBack, leadsNow,
+  placeAt, rememberedLabFolders, startedLabFile, stoppedByDownAt, wasStarted,
 } from './lab-folders.mjs'
 import { labJobOf } from './lab-held-files.mjs'
 import { APP_FOLDER_VOLUME } from './lab-mount-policy.mjs'
@@ -92,7 +92,7 @@ function isUp(container) {
   return policy.Name === 'always' || (policy.Name === 'unless-stopped' && state.Error !== '')
 }
 
-/** The lab's background job at work, else null. @param {Ctx} ctx @param {string} home @param {string} project */
+/** The lab's background job at work, else null. @param {Pick<Ctx, 'now'>} ctx @param {string} home @param {string} project */
 function jobAt(ctx, home, project) {
   const name = labJobOf(project)
   return runningJobs(home, ctx.now()).includes(name) ? (readJob(home, name)?.startedAt ?? null) : null
@@ -254,6 +254,26 @@ function whyNotBack(home, project) {
   const result = /** @type {{ hint?: string, reason?: string }} */ (job.result)
   return result.hint ?? result.reason ?? null
 }
+
+/**
+ * Is this lab being started, or has a restore of it ended since `kovo down`?
+ * @param {Ctx} ctx @param {string} home @param {string} project
+ */
+export function isTried(ctx, home, project) {
+  const job = readJob(home, labJobOf(project))
+  const isEnded = job?.kind === 'finished' && job.task.kind === 'lab_restore' && job.startedAt >= stoppedByDownAt(home, project)
+  return isEnded || jobAt(ctx, home, project) !== null
+}
+
+/**
+ * The labs whose restore was killed: once it had begun, the mark of `kovo down` was gone.
+ * @param {Pick<Ctx, 'now'>} ctx @param {string} home @returns {string[]} app folders
+ */
+const cutOff = (ctx, home) => rememberedLabFolders(home).flatMap(({ project, repo }) => {
+  const job = readJob(home, labJobOf(project))
+  const isKilled = job?.kind === 'running' && job.read !== true && job.task.kind === 'lab_restore' && jobAt(ctx, home, project) === null
+  return isKilled && isRestorable(home, project) && !isStoppedByUser(home, project) ? [repo] : []
+})
 
 /**
  * What `kovo status` says about labs that Kovo could not bring back, after `kovo down` for example.
@@ -576,12 +596,13 @@ function refusedFolder(ctx, home, repo) {
 }
 
 /**
- * The labs that a start of Kovo brings back (`labsToBringBack`), and those that stay off until their folder is back.
- * @param {Pick<Ctx, 'platform'>} ctx @param {string} home
+ * The labs that a start of Kovo brings back (`labsToBringBack`, {@link cutOff}), and those that stay off until their folder is back.
+ * @param {Pick<Ctx, 'platform' | 'now'>} ctx @param {string} home
  * @returns {{ starting: string[], off: { repo: string, reason: string }[] }} app folders
  */
 export function labsComingBack(ctx, home) {
-  const labs = labsToBringBack(home).map(({ repo }) => ({ repo, place: whyHeld(ctx, home, repo) ?? refusedFolder(ctx, home, repo) }))
+  const repos = new Set([...labsToBringBack(home).map(({ repo }) => repo), ...cutOff(ctx, home)])
+  const labs = [...repos].map(repo => ({ repo, place: whyHeld(ctx, home, repo) ?? refusedFolder(ctx, home, repo) }))
   return {
     starting: outerFirst(labs.flatMap(({ repo, place }) => (place === null ? [repo] : []))),
     off: labs.flatMap(({ repo, place }) => (place === null ? [] : [{ repo, reason: place.reason }])),

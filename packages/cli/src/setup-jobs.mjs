@@ -28,7 +28,7 @@ import { labFileOf, namedLabBoot } from './lab-state.mjs'
 import { labVmDeps } from './lab-vm.mjs'
 import { holdAndTell } from './lab-without-record.mjs'
 import { liveProof } from './live-proof.mjs'
-import { labsComingBack, withSaid } from './nested-labs.mjs'
+import { isTried, labsComingBack, withSaid } from './nested-labs.mjs'
 import { removeOlderImages } from './older-images.mjs'
 import { outsideFetch } from './outside-request.mjs'
 import { recordingPull } from './pulled-image-ids.mjs'
@@ -41,7 +41,7 @@ import { closeSandboxFolders } from './sandbox-folders.mjs'
 import { engineLimits, sandboxUse } from './sandbox-use.mjs'
 import { scanWorkerReady } from './scan-worker.mjs'
 import { appendSetupLog } from './setup-log.mjs'
-import { dropOutdatedReady, appRepo, labJobName } from './setup-job-poll.mjs'
+import { appRepo, dropOutdatedReady, dropQuestion, keptStart, labJobName } from './setup-job-poll.mjs'
 import { localConnection, normalizeRemediation } from './setup-recovery.mjs'
 import { labRecorded, labRecovery } from './setup-revival.mjs'
 import { isPassed, loadSetupState } from './setup-state.mjs'
@@ -254,7 +254,7 @@ export async function runJobTask(caller, home, name, task, deps, startedAt) {
     result = await executeTask(ctx, home, task, deps, onProgress, onSource)
     if (task.kind === 'start' && result.kind === 'ready') {
       lab = await takeLabRecovery(ctx, home, deps, onProgress)
-      const { off } = await startStoppedLabs(ctx, home, deps, lab === null ? null : lab.repo)
+      const { off } = await startStoppedLabs(ctx, home, deps, lab === null ? null : lab.repo, 'all')
       // Of its own app's lab setup speaks itself, and of those without a start record, too (`labsOffWarnings`).
       const app = appRepo(loadSetupState(home, ctx.now()))
       const others = off.filter(({ repo }) => repo !== app && !hasNoStartRecord(home, labProjectName(repo))).map(({ reason }) => reason)
@@ -373,15 +373,19 @@ export function dropEndedRestore(ctx, home, repo) {
 
 /**
  * Start the restore of every lab `kovo down` stopped, each in its own background job, except the one of `skip` and those that stay off
- * (`labsComingBack`, or a boot that failed and nobody has read why). How it ends stays in the job's record for the next command that
- * asks about that lab.
+ * (`labsComingBack`, or a boot that failed and nobody has read why). A boot for which Kovo keeps the user's yes goes on instead. How it
+ * ends stays in the job's record for the next command that asks about that lab.
  * @param {JobCtx} ctx @param {string} home @param {JobDeps} deps @param {string | null} skip an app folder
+ * @param {'all' | 'untried'} which `untried`: none that is being started, or that a restore was made of since `kovo down`
  * @returns {Promise<ReturnType<typeof labsComingBack>>}
  */
-export async function startStoppedLabs(ctx, home, deps, skip) {
+export async function startStoppedLabs(ctx, home, deps, skip, which) {
   const { starting, off } = labsComingBack(ctx, home)
   const repos = []
   for (const repo of starting.filter(one => one !== skip)) {
+    if (which === 'untried' && isTried(ctx, home, labProjectName(repo))) continue
+    const kept = keptStart(home, repo)
+    if (kept !== null) dropQuestion(ctx, home, repo)
     // From before the lab was stopped, or known already.
     dropOutdatedReady(ctx, home, labJobName(repo))
     dropRead(home, labJobName(repo), ctx.now(), () => true)
@@ -395,7 +399,7 @@ export async function startStoppedLabs(ctx, home, deps, skip) {
       continue
     }
     repos.push(repo)
-    await awaitJob(ctx, home, labJobName(repo), { kind: 'lab_restore', repo, sameApp: null }, {
+    await awaitJob(ctx, home, labJobName(repo), kept ?? { kind: 'lab_restore', repo, sameApp: null }, {
       spawnJob: deps.spawnJob(ctx, deps), deadline: ctx.now(), yieldOn: () => false, keep: () => true, onRunning: 'report',
     })
   }

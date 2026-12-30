@@ -4,7 +4,7 @@
 // A lab that Kovo stopped starts only through Kovo, which looks at its folder first ({@link startOnlyThroughKovo}). After an uninstall
 // there is no Kovo to look at the folder, so there only the restart policies go.
 import { appFolders } from './app-folder.mjs'
-import { endJob, forgetEnded, runningJobs } from './background-job.mjs'
+import { endJob, forgetEnded, markRead, runningJobs } from './background-job.mjs'
 import { BUILD_LABEL } from './lab-egress.mjs'
 import { labProjectName, RELAY_LABEL, stopInOrder } from './lab-engine.mjs'
 import {
@@ -186,6 +186,8 @@ async function restUnlocked(ctx, engine, home, project, job, order) {
   // Also after a failure: what runs stops all the same.
   const stop = await stopContainers(engine, project, order)
   clearStoppedByDown(home, project)
+  // Nor does a restore of it that was killed go on.
+  markRead(home, labJobOf(project), ctx.now(), end => end.kind === 'crashed')
   if (stop.kind === 'failed') return stop
   if (failure !== null) return { kind: 'failed', reason: failure }
   return ended.kind === 'ended' || hadPolicies ? { kind: 'stopped' } : stop
@@ -258,7 +260,7 @@ async function refuseFirst(engine, home, project, containers) {
 export const isOn = ({ state }) => !['created', 'exited', 'dead'].includes(state.Status)
 
 /** Whether Docker may start it when it starts itself. @param {LabContainer} container */
-const startsByPolicy = container => !isDead(container) && hasPolicy(container)
+export const startsByPolicy = container => !isDead(container) && hasPolicy(container)
 
 /**
  * From now on no start of Docker or of the computer starts this lab, until {@link beginStart}. What runs of it goes on as it is; a lab

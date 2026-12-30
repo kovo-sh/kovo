@@ -58,13 +58,14 @@ import { sayChanges, turnLine } from './stop-wait.mjs'
  *   sleep(ms: number): Promise<void>,
  *   interruptedScans(): Promise<import('./linux.mjs').ScanUse>,
  *   serverReachesDocker(): Promise<boolean>,
- *   beforeRestart(): Promise<void>,
+ *   beforeRestart(): Promise<() => void>,
  *   now(): number,
  *   log(line: string): void,
  *   notice(event: import('./linux.mjs').RuntimeNotice): void,
  * }} VmCtx `now`: the wall clock; `interruptedScans`: the scans that a stop of the VM interrupts, asked without its engine;
  *   `serverReachesDocker`: the Kovo server, which runs in the VM, says that Docker answers it; `beforeRestart`: before
- *   a VM that is on stops and starts again. It throws when the user has to answer something first
+ *   a VM that is on stops and starts again. It throws when the user has to answer something first,
+ *   and answers what to call when the VM did not stop
  * @typedef {{ argv: string[], env: Record<string, string> }} Launcher
  * @typedef {import('./vm-artifacts.mjs').VmArch} VmArch
  * @typedef {{ kind: 'ready', arch: VmArch, qemu: Launcher, qemuImg: Launcher, baseImage: string,

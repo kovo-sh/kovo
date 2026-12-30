@@ -153,7 +153,7 @@ function computer(
     log: () => {},
     notice: event => pc.notices.push(event),
     sandboxUse: async () => ({ project: 'kovo', scans: { kind: 'none' } }),
-    beforeRestart: async () => {},
+    beforeRestart: async () => () => {},
     sleep: async ms => pass(ms),
     fetch: async url => assert.fail(`no download expected: ${url}`),
     fs: {
@@ -242,10 +242,13 @@ test('the repair of the data starts no second engine until the first has stopped
 
 test('a stop that fails at once is reported at once', async t => {
   const setup = computer(t, { refuses: true })
+  const said = []
+  setup.ctx.beforeRestart = async () => () => said.push('it did not stop')
   const asked = await linux.install(setup.ctx)
   assert.equal(asked.kind, 'blocked')
   assert.match(asked.reason, /Kovo could not stop it\./)
   assert.deepEqual([setup.now, setup.stops, setup.notices], [0, 1, [RESTARTING]])
+  assert.deepEqual(said, ['it did not stop'])
 
   const uninstall = computer(t, { refuses: true })
   const kept = await linux.retireEngine(uninstall.ctx)

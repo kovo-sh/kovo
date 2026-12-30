@@ -64,6 +64,7 @@ function computer(t, { labMs = 0, restMs = 0, endMs = 0, answersMs = Infinity } 
     ...{ homedir, env: { PATH: '/usr/bin', XDG_RUNTIME_DIR: XDG }, interactive: false },
     ...{ log: () => {}, now: () => NOON + pc.now, sleep: pass },
     notice: event => pc.labels.push(event.label),
+    beforeRestart: async () => () => {},
     fetch: async url => assert.fail(`no download expected: ${url}`),
     fs: {
       ...{

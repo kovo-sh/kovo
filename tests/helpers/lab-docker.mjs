@@ -26,8 +26,11 @@ export function dockerOf(homedir, mark = '') {
   const containers = new Map()
   /** Every command that is no question, and every question about a lab. */
   const [changes, asked] = [[], []]
-  /** How `docker update` goes wrong. @type {{ update: 'refuses' | 'does nothing' | null }} */
-  const world = { update: null }
+  /**
+   * How `docker update` goes wrong, for the lab `only` or every one.
+   * @type {{ update: 'refuses' | 'does nothing' | null, only: string | null }}
+   */
+  const world = { update: null, only: null }
   let seconds = 0
   const start = one =>
     LOCK in one.networks ||
@@ -75,10 +78,12 @@ export function dockerOf(homedir, mark = '') {
       )
     if (named.length > 0) changes.push(cmd)
     if (args[0] === 'update') {
-      if (world.update === 'refuses') return no('Error response from daemon: no space left')
+      const isMeant = world.only === null || named.some(one => one.project === world.only)
+      if (world.update === 'refuses' && isMeant)
+        return no('Error response from daemon: no space left')
       const field = { '--restart': 'policy', '--memory-swap': 'swap' }[args[1]]
       const value = field === 'swap' ? Number(args[2]) : args[2]
-      if (world.update === null) for (const one of named) one[field] = value
+      if (world.update === null || !isMeant) for (const one of named) one[field] = value
     }
     if (args[0] === 'network')
       for (const one of named)

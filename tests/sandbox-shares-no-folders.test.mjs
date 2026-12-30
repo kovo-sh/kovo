@@ -506,6 +506,19 @@ test('a sandbox that does not stop, or still has folders after the restart, is r
   assert.match(started.note, /still shares folders .* a restart without them did not help/)
 })
 
+test('a sandbox that did not stop for that restart: the lab that stopped for it comes back with the next start', async t => {
+  const pc = mac(t)
+  recordLab(pc)
+  rememberFolder(pc)
+  pc.world.stops = false
+  assert.equal((await startJob(pc)).result.kind, 'error')
+  assert.deepEqual(pc.world.did, ['lab stopped'])
+  pc.world.stops = true
+  const { result, spawned } = await startJob(pc)
+  assert.equal(result.kind, 'ready', result.reason)
+  assert.deepEqual(spawned, [{ kind: 'lab_restore', repo: pc.repo, sameApp: null }])
+})
+
 // ---- The way of an app into it ----
 
 /** What the engine reads of the app; `copied`: whether Kovo made a copy. */

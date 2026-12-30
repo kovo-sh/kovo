@@ -8,7 +8,7 @@ import { runningJobs } from './background-job.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { lastLine, PROJECT_LABEL } from './lab-network.mjs'
 import {
-  endWslKeeper, lastDocker, machineStandsStill, nativeDockerOff, offSinceDown, setupStartsMachine, stopMachine,
+  endWslKeeper, lastDocker, machineDockerOff, machineStandsStill, nativeDockerOff, offSinceDown, setupStartsMachine, stopMachine,
 } from './runtime/index.mjs'
 import { machineHere, machineOf, markMachineOff } from './runtime/own-machine.mjs'
 import { activeSetupRun } from './setup-lock.mjs'
@@ -91,7 +91,7 @@ export async function machineOff(ctx, home) {
 export async function ownDockerOff(ctx, home) {
   const last = lastDocker(ctx, home)
   if (last.kind === 'users') return false
-  if (await machineStandsStill(ctx, home)) return last.kind === 'own' || setupStartsMachine(ctx)
+  if (await machineDockerOff(ctx, home)) return last.kind === 'own' || setupStartsMachine(ctx)
   return nativeDockerOff(ctx, home, last)
 }
 

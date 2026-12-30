@@ -370,8 +370,17 @@ export async function stop(ctx) {
   return { kind: 'failed', reason }
 }
 
-/** Does Kovo's Colima VM run? @param {RuntimeCtx} ctx @returns {Promise<boolean>} */
-export const vmRuns = ctx => vmIsUp(ctx, macPaths(ctx))
+/**
+ * Does Kovo's Colima VM run? Also when only its Docker says so: Colima itself may not work.
+ * @param {RuntimeCtx} ctx @returns {Promise<boolean>}
+ */
+export async function vmRuns(ctx) {
+  const paths = macPaths(ctx)
+  if (await vmIsUp(ctx, paths)) return true
+  if (!(await exists(ctx, paths.kovoSocket))) return false
+  const found = await probeEngine(ctx, paths, await availableClis(ctx, paths), OWN_DOCKER)
+  return found.kind === 'ready' || (found.kind === 'needs_program' && found.program !== 'docker')
+}
 
 /**
  * Remove only what Kovo installed: the `kovo` Colima profile VM, then `~/.kovo/runtime/mac`. Binaries are kept

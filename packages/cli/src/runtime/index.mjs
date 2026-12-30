@@ -393,6 +393,13 @@ export const offSinceDown = async (ctx, home) => isMarkedOff(ctx) && inMachine(c
 export const machineStandsStill = async (ctx, home) => inMachine(ctx, home) && !(await machineRuns(ctx))
 
 /**
+ * {@link machineStandsStill}, or does it run with its Docker off, which the next command starts there? Only the WSL distro does that. In a
+ * virtual machine that runs, Kovo starts no Docker: it restarts the machine (`beforeRestart`). It starts nothing. @param {string} home
+ */
+export const machineDockerOff = async (ctx, home) => (await machineStandsStill(ctx, home)) ||
+  (ctx.platform === 'win32' && inMachine(ctx, home) && windows.startsDockerd(hostFor(ctx, false)))
+
+/**
  * Would a setup that knows of no earlier Docker start Kovo's machine, which stands still, with what is in it? Not when there is none yet,
  * and on a Mac and on Windows not when it finds a Docker of the user's that answers. It starts nothing.
  * @returns {Promise<boolean>}

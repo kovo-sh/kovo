@@ -1449,6 +1449,7 @@ test('a restore that has begun already does not start a lab without any record e
       },
     )
     assert.equal(result.kind, 'failed', JSON.stringify(result))
+    assert.ok(result.hint.includes(`whether the lab of ${pc.shop} still belongs`), result.hint)
     hasNoRecord(pc)
   }
 })
