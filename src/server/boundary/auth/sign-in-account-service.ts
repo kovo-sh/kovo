@@ -39,6 +39,11 @@ export class AccountServiceTokens {
     this.#given = status >= 400 ? null : new Set(tokens)
   }
 
+  /** A renewal gave more of them; the ones before stay tokens. */
+  renewed(tokens: readonly string[]): void {
+    this.#given = new Set([...this.given(), ...tokens])
+  }
+
   /** Whether `request` is the hand-off: a token is a whole value of its query or body. */
   handsOver({ carried }: SignInRequest): boolean {
     return this.given().some(token => carried.has(token))

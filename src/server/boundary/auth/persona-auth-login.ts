@@ -97,7 +97,14 @@ import { SignInNetwork } from './sign-in-network-change.ts'
 import { mailFormOn, mailNotRequested, passwordFormOn } from './sign-in-mail-form.ts'
 import { actOn, fillField } from './sign-in-cover.ts'
 import { answerToPress, prepareSubmit, type SubmitCovering } from './sign-in-submit.ts'
-import { askedAgain, provenSignIn, refusalCode, withCode, type SoFar } from './sign-in-proof.ts'
+import {
+  askedAgain,
+  NoSessionError,
+  provenSignIn,
+  refusalCode,
+  withCode,
+  type SoFar,
+} from './sign-in-proof.ts'
 import { openSignedInAtProvider } from './provider-session.ts'
 import { reportCustodyFailure } from '../browser/browser-custody-failure.ts'
 
@@ -721,7 +728,7 @@ export async function browserLoginStrategy(
         throw new UnprovenSessionHeadersError(
           unprovenHeadersMessage(validatedLoginUrl, settled.unproven),
         )
-      throw new PersonaAuthError(
+      throw new NoSessionError(
         refusalCode(proof),
         `Browser login on ${validatedLoginUrl} produced no session cookies, token headers or Bearer JWT for allowlisted origins.` +
           (storageRead.unread.length > 0 ? ` ${unreadPlanesNote(storageRead.unread)}` : ''),
@@ -778,7 +785,7 @@ export async function browserLoginStrategy(
     if (browser === undefined || error instanceof KillSwitchTrippedError) throw error
     if (error instanceof PersonaAuthError && error.observation !== null) throw error
     throw await describeSignInFailure({
-      ...{ error, step, blocks, typed, responderOf, secretsIn, codeTyped },
+      ...{ error, step, blocks, typed, responderOf, isLabFirebase, secretsIn, codeTyped },
       cover: covering.cover,
       ...{ typedSecrets: typedSecrets(), account: email },
       ...{ mailed: mailed !== null, networkChanged: network.dropped() },
