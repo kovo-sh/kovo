@@ -18,7 +18,7 @@ import { GOOGLE_SIGN_IN_HOST, OWN_HOSTS, SHARED_HOSTS } from '../assets/lab-fire
 import { parseSettings } from '../assets/lab-firebase/settings.mjs'
 import { FIRESTORE_HOST } from '../assets/lab-firestore/names.mjs'
 import { FAKE_TLS_PORT, GATE_IMAGE, readOverride, TRUST_DIR } from './lab-egress.mjs'
-import { HELPER_HEALTH_TIMING, LAB_EXT_PIPES, LAB_EXT_SERVICE } from './lab-ext.mjs'
+import { HARDENED, LAB_EXT_PIPES, LAB_EXT_SERVICE, listensOn } from './lab-ext.mjs'
 import { FIREBASE_SERVICE, FIREBASE_VOLUME, FIRESTORE_SERVICE, SERVICE_ACCOUNT_PATH } from './lab-firebase-names.mjs'
 import {
   FIRESTORE_EMULATOR_VARIABLE, FIRESTORE_NOT_COVERED, firestoreFiles, firestoreNote, firestoreServices,
@@ -119,10 +119,6 @@ export function withFirebaseFiles(transparent, firebase, { appHosts, signIn }) {
   return { ...transparent, leaves }
 }
 
-const LISTENING =
-  `process.getBuiltinModule('node:net').connect(${FAKE_TLS_PORT},'127.0.0.1')` +
-  ".on('connect',()=>process.exit(0)).on('error',()=>process.exit(1))"
-
 /**
  * Add the service to the `compose up` override. Every service of the lab file waits for it and finds the service account key.
  * `egressOverride` puts it on the lab networks and mounts its files.
@@ -149,16 +145,13 @@ export function withLabFirebase(aliases, model, firebase, transparent) {
     return { [BLOCK_LABEL]: blockHash(firebase), [FILES_LABEL]: sha256(JSON.stringify(files)) }
   }
   services[FIREBASE_SERVICE] = {
+    ...HARDENED,
     image: GATE_IMAGE,
-    init: true,
     user: 'node',
-    read_only: true,
-    cap_drop: ['ALL'],
-    security_opt: ['no-new-privileges:true'],
     entrypoint: ['node', `${PROGRAM_DIR}/lab-firebase/server.mjs`, `${TRUST_DIR}/${SETTINGS_FILE}`],
     labels: labelsOf(FIREBASE_SERVICE),
     volumes: [{ type: 'volume', source: FIREBASE_VOLUME, target: HOME }],
-    healthcheck: { test: ['CMD', 'node', '-e', LISTENING], ...HELPER_HEALTH_TIMING },
+    healthcheck: listensOn(FAKE_TLS_PORT),
   }
   parsed.volumes = { ...parsed.volumes, [FIREBASE_VOLUME]: {} }
   if (firebase.firestore.kind === 'on') {

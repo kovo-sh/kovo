@@ -1,20 +1,11 @@
 /**
- * A `gh` stand-in for the ci-auto-heal suites: `/bin/sh` answering from one file per reply, because a Node stub cost
+ * A `gh` stand-in for the ci-auto-heal suites: `fake-tools/gh.sh` answering from one file per reply, because a Node stub cost
  * ~35 CPU-ms per call and a tick calls `gh` several times. `gh run list ...` answers the `list` reply; any other call
  * answers the reply named by its last argument (`jobs`, `--log-failed`, `--log`), or exits 1 when there is none.
  */
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-
-const SCRIPT = `#!/bin/sh
-dir=\${0%/*}
-printf '%s\\n' "$*" >> "$dir/calls.log"
-for key; do :; done
-[ "$2" = list ] && key=list
-[ -f "$dir/replies/$key" ] || exit 1
-cat "$dir/replies/$key" || exit 1
-[ ! -f "$dir/exits/$key" ] || exit "$(cat "$dir/exits/$key")"
-`
+import { linkFakeTool } from './fake-tool.ts'
 
 export interface FakeGh {
   readonly bin: string
@@ -35,6 +26,6 @@ export function fakeGh(dir: string, exits: Readonly<Record<string, number>> = {}
   fill('exits', exits)
   fill('replies', {})
   const bin = join(root, 'gh')
-  writeFileSync(bin, SCRIPT, { mode: 0o755 })
+  linkFakeTool(bin, 'gh.sh')
   return { bin, callsLog: join(root, 'calls.log'), reply: r => fill('replies', r) }
 }

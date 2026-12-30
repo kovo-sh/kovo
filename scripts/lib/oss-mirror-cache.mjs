@@ -110,7 +110,8 @@ export function buildMirrorHydrateScript({ url, sha, slug }) {
     `  git -C "$T" fetch -q --depth 1 --no-tags ${q(url)} ${q(sha)} || exit 1`,
     '  git -C "$T" -c advice.detachedHead=false checkout -q --detach FETCH_HEAD || exit 1',
     `  [ "$(git -C "$T" rev-parse HEAD)" = ${q(sha)} ] || exit 1`,
-    '  chmod -R a-w "$T" && mv "$T" "$D" && : > "$D.ok" || exit 1',
+    // macOS 15 refuses to rename a folder that is read-only itself, so the top folder loses its write bit last.
+    '  chmod -R a-w "$T" && chmod u+w "$T" && mv "$T" "$D" && chmod a-w "$D" && : > "$D.ok" || exit 1',
     'fi',
     `echo "${MIRROR_MARKER}$D"`,
     ')',

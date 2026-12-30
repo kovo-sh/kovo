@@ -27,6 +27,10 @@ import {
 } from '../src/server/verify/coding-prove/oob/custody-snapshot.ts'
 import type { ProveOobCallback } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { writerPrivilegeOf } from '../src/server/verify/coding-prove/oob/causal-assembly.ts'
+import type {
+  HostWireAuthCustody,
+  WireBindingHmac,
+} from '../src/server/core/ports/kernel-host-ports.ts'
 import { brokerArmIdentityOf } from './helpers/broker-arm-identity.ts'
 
 const kernel = createKernel()
@@ -866,7 +870,28 @@ describe('P2-2B-Pre-5k3 live-round OOB parity (producer -> kernel), corpus-route
       probe: { anonymous: true },
       boundary: imds,
     })
-    assert.equal(settle(anonImds).ok, true)
+    // The IMDS tier reads the same custody: an anonymous label no sealed wire custody backs is unattested too.
+    assert.equal(rejectReason(anonImds), 'oob_internal_writer_unattested')
+    // The broker sealed the hop's wire custody: no credential atom, no persona, nothing withheld.
+    const sealedAs = (over: Partial<HostWireAuthCustody>): OobCausalHostRound => ({
+      ...anonImds,
+      wireAuthCustody: () => ({
+        kind: 'projected',
+        custody: {
+          wireCredentialAtoms: [],
+          setCookieTransitions: [],
+          livenessAblatedAtomHmac: null,
+          hostPersonaBinding: { kind: 'unbound' },
+          ...over,
+        },
+      }),
+    })
+    assert.equal(settle(sealedAs({})).ok, true)
+    // A persona credential the broker withheld from the hop is no anonymous visitor.
+    assert.equal(
+      rejectReason(sealedAs({ livenessAblatedAtomHmac: 'ab'.repeat(32) as WireBindingHmac })),
+      'oob_internal_writer_unattested',
+    )
     // Same attested persona on both arms keeps binding the sealed principal axis.
     assert.equal(settle(loopbackRound({ boundary: imds })).ok, true)
   })

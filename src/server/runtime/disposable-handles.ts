@@ -214,13 +214,17 @@ export function spawnDisposable(
   return { child, killGroup }
 }
 
-/** `false` once the group no longer exists (`ESRCH`); any other errno is surfaced. */
+/**
+ * `false` once the group no longer exists (`ESRCH`); any other errno is surfaced. macOS answers `EPERM` while a group
+ * holds only finished processes that nobody has collected yet: gone too.
+ */
 function signalGroup(pid: number, signal: NodeJS.Signals | 0): boolean {
   try {
     process.kill(-pid, signal)
     return true
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ESRCH') return false
+    const { code } = error as NodeJS.ErrnoException
+    if (code === 'ESRCH' || (code === 'EPERM' && process.platform === 'darwin')) return false
     throw error
   }
 }

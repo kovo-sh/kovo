@@ -171,8 +171,19 @@ if (!process.env.FAKE_SERVES) {
   const agent = net.createServer(socket => {
     if (plan.guest === 'mute') return void log('dialed')
     const challenge = randomBytes(16).toString('hex')
-    socket.write(JSON.stringify({ v: 1, challenge }) + '\\n')
-    lines(socket, ({ body }) => {
+    const send = (...parts) => {
+      const length = Buffer.alloc(4), raw = Buffer.concat(parts)
+      length.writeUInt32BE(raw.length)
+      socket.write(Buffer.concat([length, raw]))
+    }
+    send(Buffer.from(JSON.stringify({ v: 2, challenge })))
+    let held = Buffer.alloc(0)
+    socket.on('error', () => socket.destroy())
+    socket.on('data', chunk => {
+      held = Buffer.concat([held, chunk])
+      if (held.length < 4 || held.length < 4 + held.readUInt32BE()) return
+      const body = held.toString('utf8', 36, 4 + held.readUInt32BE())
+      held = Buffer.alloc(0)
       const { op, nonce, realtimeNs, generationId } = JSON.parse(body)
       log(op + ' ' + state)
       if (plan.guest === 'mute_after_clock' && op !== 'clock_step') return
@@ -188,9 +199,8 @@ if (!process.env.FAKE_SERVES) {
       }
       const answer = JSON.stringify({ ok: true, ...facts[op] })
       const parts = ['kovo-vm-guest/1', 'reply', challenge, nonce, answer]
-      const mac = createHmac('sha256', Buffer.from(plan.key, 'hex')).update(JSON.stringify(parts)).digest('hex')
-      const send = () => socket.write(JSON.stringify({ body: answer, mac }) + '\\n')
-      setTimeout(send, plan.guest === 'slow' ? 300 : 0)
+      const mac = createHmac('sha256', Buffer.from(plan.key, 'hex')).update(JSON.stringify(parts)).digest()
+      setTimeout(() => send(mac, Buffer.from(answer)), plan.guest === 'slow' ? 300 : 0)
     })
   })
   const [agentPort] = after('-netdev').split(',').filter(o => o.startsWith('hostfwd='))
@@ -322,6 +332,7 @@ export function runOver(input: Awaited<ReturnType<typeof scripted>>['input']) {
           ...{ guest: template.guest, backend: 'sqlite_s0', images: [], cachedImages: [] },
           start: async () => ({
             containers: ['guest-app'],
+            witness: { kind: 'mounted', netnsPids: [42] },
             sql: {
               kind: 'sql',
               connections: [{ engine: 'sqlite', container: 'guest-app', file: '/db.sqlite' }],

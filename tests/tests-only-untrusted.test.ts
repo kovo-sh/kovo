@@ -1,7 +1,7 @@
 /**
  * A tests-only machine also runs code nobody here controls (scripts/lib/tests-only-trust.mts). Over the real CLIs and a
  * scripted ssh / scp: its CI comes first, it gives back an exit code and text only, its text changes nothing here, it
- * gets no secret, and its word is no proof for a landing. The same runs on an ordinary node are the control.
+ * gets no secret, and a pass that rests on it counts like any other. The same runs on an ordinary node are the control.
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -130,7 +130,6 @@ describe('right before a shard starts', { concurrency: 3 }, () => {
       assert.deepEqual(ran, FILES)
       assert.match(stderr, new RegExp(`no verdict @${MAC} reason=${reason} `))
       assert.equal(rig.calls('scp').filter(c => c.args.includes(MAC)).length, 0, 'nothing was sent')
-      assert.equal(out.value.result.testsOnlyPassed, undefined)
     })
 
   test('a CI job that starts later does not stop the shard', async t => {
@@ -282,7 +281,6 @@ test('the fan-out: a second result line is no pass, and nothing it printed reach
   assert.ok(mac.length > 0)
   const elsewhere = [...ranOn(runs, PRIMARY), ...ranOn(runs, LINUX)]
   for (const f of mac) assert.ok(elsewhere.includes(f), `${f} ran again on another node`)
-  assert.equal(out.value.result.testsOnlyPassed, undefined, 'nothing rests on the machine')
   assert.match(stderr, /second-result-line/)
   assert.doesNotMatch(stderr, /PRE_ENQUEUE_FAIL|FLAKE_LEDGER_ROW|GATE_FILE_MS|__KOVO_GATE/)
   assert.doesNotMatch(stderr, /[^\P{Cc}\n\t]/u)
@@ -384,16 +382,18 @@ test('a shard runs at the lowest priority, and no secret or agent goes with any 
   }
 })
 
-// --- no proof for a landing -----------------------------------------------------------------------------------
+// --- its word counts for test files ---------------------------------------------------------------------------
 
-test('the result names the files that passed only there, and a second run takes them off', async t => {
+test('a file it proved runs nowhere else, and one it failed is decided elsewhere', async t => {
   const rig = fanoutRig(t)
   const { out, runs, stderr } = await rig.fanout({ [MAC]: { fail: 'first' } })
   assert.ok(out.kind === 'conclusive' && out.value.result.ok, stderr)
   const again = new Set(runs.filter(r => r.kind === 'retry').flatMap(r => r.files))
   assert.ok(again.size > 0)
   const only = ranOn(runs, MAC).filter(f => !again.has(f))
-  assert.deepEqual(out.value.result.testsOnlyPassed ?? [], only.sort())
+  assert.ok(only.length > 0, 'the machine proved files')
+  const elsewhere = [...ranOn(runs, PRIMARY), ...ranOn(runs, LINUX)]
+  assert.deepEqual([...only, ...elsewhere].sort(), FILES, 'every file is decided exactly once')
 })
 
 const PASSED = {
@@ -406,7 +406,7 @@ const PASSED = {
   selection: 'sharded',
 } as const
 
-test('a pass that rests on a tests-only machine never force-lands a branch; an ordinary pass does', async t => {
+test('force-land takes a passed receipt whichever machine ran its tests, and still needs a passed one', async t => {
   const TOOL = { 'scripts/tool.mts': 'export const a = 2\n' }
   const s = failedTicket(t, TOOL)
   const head = { branch: 'agents/tool', sha: s.sha }
@@ -415,25 +415,35 @@ test('a pass that rests on a tests-only machine never force-lands a branch; an o
     postMergeReview: () => assert.fail('nothing is reviewed'),
     loadBuildTip: () => Promise.reject(new Error('reached the compose step')),
   }
-  const result = { ...PASSED, ran: [...FILES], testsOnlyPassed: [FILES[0]!] }
-  recordPreEnqueueVerdict(s.queueDir, { ...head, result })
-  assert.deepEqual(preEnqueueStanding(s.queueDir, head.branch, head.sha), {
-    kind: 'admitted',
-    fact: { kind: 'verified', testsOnly: true },
-  })
+  const skipped = 'infra-inconclusive:no_verdict the machine was lost'
+  recordPreEnqueueVerdict(s.queueDir, { ...head, result: { ...PASSED, skipped, ran: [] } })
   const refused = await forceLand(s, deps)
   assert.notEqual(refused.code, 0)
-  assert.match(refused.err, /reason=no_passing_receipt.*rests on a tests-only machine/)
+  assert.match(refused.err, /reason=no_passing_receipt.*fact=unverified/)
 
   recordPreEnqueueVerdict(s.queueDir, { ...head, result: { ...PASSED, ran: [...FILES] } })
-  const reached = await forceLand(s, deps).then(
-    r => r.err,
-    (err: unknown) => String(err),
-  )
-  assert.match(reached, /reached the compose step/)
+  const reach = () =>
+    forceLand(s, deps).then(
+      r => r.err,
+      (err: unknown) => String(err),
+    )
+  assert.match(await reach(), /reached the compose step/)
+
+  // A row from before this rule carries the mark of a tests-only machine: it is a passed row like any other.
+  const dir = join(s.queueDir, 'pre-enqueue-verdicts')
+  const [row, ...more] = readdirSync(dir)
+  assert.ok(row && more.length === 0)
+  const old = JSON.parse(readFileSync(join(dir, row), 'utf8')) as { verdict: object }
+  const verdict = { ...old.verdict, testsOnly: true }
+  writeFileSync(join(dir, row), JSON.stringify({ ...old, verdict }))
+  assert.deepEqual(preEnqueueStanding(s.queueDir, head.branch, head.sha), {
+    kind: 'admitted',
+    fact: { kind: 'verified' },
+  })
+  assert.match(await reach(), /reached the compose step/)
 })
 
-test('a failed check whose flake recovered keeps the mark', t => {
+test('a failed check whose flake recovered is a passed one', t => {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-tests-only-ledger-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const head = { branch: 'agents/x', sha: 'a'.repeat(40) }
@@ -444,13 +454,12 @@ test('a failed check whose flake recovered keeps the mark', t => {
     failedFiles: [FILES[1]!],
     firstError: 'e',
   }
-  const result = { ok: false as const, ...failure, ...stats, testsOnlyPassed: [FILES[0]!] }
-  recordPreEnqueueVerdict(dir, { ...head, result })
+  recordPreEnqueueVerdict(dir, { ...head, result: { ok: false, ...failure, ...stats } })
   const passed = { kind: 'passed' } as const
   const outcome = recordFlakeRecheckOutcome(dir, head, { files: [FILES[1]!] }, passed)
   assert.deepEqual(outcome, { kind: 'ledgered' })
   assert.deepEqual(preEnqueueStanding(dir, head.branch, head.sha), {
     kind: 'admitted',
-    fact: { kind: 'verified', testsOnly: true },
+    fact: { kind: 'verified' },
   })
 })

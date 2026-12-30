@@ -12,7 +12,7 @@
 import { readFileSync } from 'node:fs'
 import { missingImages, ociArch } from './image-prefetch.mjs'
 import { FAKE_TLS_PORT, GATE_IMAGE, readOverride } from './lab-egress.mjs'
-import { HELPER_HEALTH_TIMING } from './lab-ext.mjs'
+import { HARDENED, HELPER_HEALTH_TIMING } from './lab-ext.mjs'
 import { FIRESTORE_EMULATOR_SERVICE, FIRESTORE_EMULATOR_VOLUME, FIRESTORE_SERVICE, SHARED_LABEL } from './lab-firebase-names.mjs'
 import { lastLine, LAB_PROBE_ATTEMPT_TIMEOUT_MS, LAB_PROBE_PAUSE_MS, output, serviceContainer } from './lab-network.mjs'
 import { ownDownloadFailure, pullImage } from './lab-own-images.mjs'
@@ -48,7 +48,6 @@ const FOLDER = '/emulator'
 /** On the emulator: the file it runs, so that a restart gets the one its boot recorded, also when an updated Kovo knows another. */
 const FILE_OF_SERVICE = 'sh.kovo.lab-firestore-emulator-file'
 
-const HARDENED = Object.freeze({ init: true, read_only: true, cap_drop: ['ALL'], security_opt: ['no-new-privileges:true'] })
 const LISTENING = `exec 3<>/dev/tcp/${EMULATOR_ADDRESS.host}/${EMULATOR_ADDRESS.port}`
 
 /**
@@ -136,7 +135,10 @@ async function getFile(engine, file, onDownload) {
         onDownload(`waiting for another lab to download ${FILE_LABEL}`, null)
         // It may have ended meanwhile, and then there is nothing to wait for.
         await engine.docker(['wait', FETCH_CONTAINER])
+        // One that was made and never started, because its Kovo was stopped in between, never ends: it goes, or every start waits for it.
+        // Without force Docker keeps one that runs, and the pause lets one start that was made just now.
         await engine.sandbox.sleep(LAB_PROBE_PAUSE_MS)
+        await engine.docker(['rm', FETCH_CONTAINER])
         continue
       }
       const why = `the container for it did not run (${lastLine(res)})`

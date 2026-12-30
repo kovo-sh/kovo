@@ -20,7 +20,8 @@ import {
   labDbConnections,
   type LabContainerRuntime,
 } from './lab-db-plant-startup.ts'
-import { LAB_LABELS, LAB_SQLITE_HELPER_ROLE, SAFE_LABEL_VALUE } from './lab-proxy-spec.ts'
+import { LAB_LABELS, LAB_SQLITE_HELPER_ROLE } from './lab-labels.ts'
+import { SAFE_LABEL_VALUE } from './lab-proxy-spec.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
 import { resolveAttachContainersByOrigin } from './target-log-reader.ts'
 

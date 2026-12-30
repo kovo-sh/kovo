@@ -22,7 +22,7 @@ import type {
   ClosedStack,
 } from '../src/server/runtime/lab/lab-fork-stack-closure.ts'
 import { bridgePeersOf } from '../src/server/runtime/lab/lab-fork-pg-bridge.ts'
-import { labHelperRunLabels } from '../src/server/runtime/lab/lab-proxy-spec.ts'
+import { labHelperRunLabels } from '../src/server/runtime/lab/lab-labels.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 import { idOf } from './helpers/pg-fork-server-engine.ts'

@@ -1,7 +1,9 @@
 /**
  * How far the coordinator trusts a pool node: the one place that reads `testsOnly` (pool-registry) for a remote run.
  *
- * A tests-only machine also runs the CI jobs of a public repository, so code nobody here controls runs on it. Two rules:
+ * A tests-only machine may also run the CI jobs of a public repository, so code nobody here controls runs on it. Its
+ * word counts for test files, in the pre-queue check and in a merge gate: a file whose every case it says ran and passed
+ * (tests-only-failures.mts `openFiles`) is not run again. It counts for nothing else. Two rules:
  *   - it gives back an exit code and text, nothing else. `NodeTrust` picks the whole exchange of a run: a `pool` node gets
  *     warm caches and returns them, a `tests-only` one has no such exchange, and `closedExec` refuses every scp that
  *     would read a file from it. A new copy-back step is therefore off for these nodes until someone decides otherwise;
