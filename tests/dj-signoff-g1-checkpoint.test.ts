@@ -45,7 +45,13 @@ function session(declared: readonly string[] = [], ledger = new RunSurfaceLedger
     send: (fields: Record<string, unknown>) => {
       const headers = { 'content-type': 'application/json' }
       const hop = tappedHop({
-        ...{ url: `${ORIGIN}/notes`, persona: 'bob', exchangeId: 'w0', method: 'POST', status: 201 },
+        ...{
+          url: `${ORIGIN}/notes`,
+          persona: 'bob',
+          exchangeId: 'w0',
+          method: 'POST',
+          status: 201,
+        },
         req: { headers, body: JSON.stringify(fields) },
       })
       adapter.recordHop(hop)
