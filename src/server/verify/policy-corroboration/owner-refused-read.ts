@@ -6,14 +6,8 @@ import { foldStatus, outcomeIsOk } from '../../protocol/wire-outcome.ts'
 import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
 import { kisQueryPairsOf } from '../replay/kis-capsule-arms.ts'
 import type { RequestObject } from './denial-object-binding.ts'
-import { answersObject, pathObjectOf, stateBeforeProbeOf } from './pre-write-owner.ts'
+import { answersObject, pathObjectOf, segmentsOf, stateBeforeProbeOf } from './pre-write-owner.ts'
 import { decodedRequestOf, isAnonymousKisFact } from './wire-facts.ts'
-
-const segmentsOf = (f: KisFact): readonly string[] => f.path.split('/').filter(Boolean)
-
-/** The recorded path can be the whole request line: a query on it hides no read of the record. */
-const withoutQuery = (f: KisFact): KisFact =>
-  f.path.includes('?') ? { ...f, path: f.path.split('?', 1)[0]! } : f
 
 /** `f` asks for the very record on the probe's own path, or on the path the probe's action hangs under. */
 const isOnProbePath = (f: KisFact, probe: KisFact): boolean => {
@@ -42,7 +36,7 @@ export function isOwnerRefusedRead(
     f =>
       decodedRequestOf(f).isReadOperation &&
       !isAnonymousKisFact(snapshot, f) &&
-      answersObject(withoutQuery(f), object),
+      answersObject(f, object),
   )
   const isServed = (f: KisFact): boolean => outcomeIsOk(foldStatus(f.status))
   const isOwn = (f: KisFact): boolean => f.actorPersona === probe.actorPersona
