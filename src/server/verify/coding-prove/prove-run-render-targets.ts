@@ -32,6 +32,11 @@ export interface RunRenderPlan {
   readonly urls: readonly string[]
   /** The traced, round and run pages `viewer` itself already loaded 2xx: what a clean twin renders while the write waits. */
   readonly twinUrls: readonly string[]
+  /**
+   * The `twinUrls` whose twin may also stand in for another record of the same page template: the traced and round ones.
+   * A page the run merely loaded may show an earlier round's payload, so its twin speaks for its own URL alone.
+   */
+  readonly standInUrls: readonly string[]
   /** The parent collection when nothing but the write's path names it: it may not exist, so its 404 says nothing. */
   readonly guessedUrls: readonly string[]
   /** How many of `urls` only the run's log names. */
@@ -184,6 +189,7 @@ export function runRenderTargetsOf(input: {
   return {
     urls,
     twinUrls: open([...traced, ...read, ...loaded]).filter(u => ownLoads.has(u)),
+    standInUrls: open([...traced, ...read]).filter(u => ownLoads.has(u)),
     guessedUrls: guessed.filter(u => !known.has(u)),
     fromRunLog: urls.filter(u => !ofRound.has(u)).length,
   }

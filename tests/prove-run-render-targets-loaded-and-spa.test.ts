@@ -44,12 +44,12 @@ function runOf(...hops: readonly Hop[]) {
   }
   hops.forEach(send)
   const plan = (viewer = 'bob') => {
-    const { urls, twinUrls } = runRenderTargetsOf({
+    const { urls, twinUrls, standInUrls } = runRenderTargetsOf({
       ...{ log, round: [], viewer },
       write: { kind: 'sending', operationKey: 'POST /api/nodes' },
     })
     const paths = (all: readonly string[]) => all.map(u => u.replace(ORIGIN, ''))
-    return { urls: paths(urls), twinUrls: paths(twinUrls) }
+    return { urls: paths(urls), twinUrls: paths(twinUrls), standInUrls: paths(standInUrls) }
   }
   return { log, send, plan }
 }
@@ -63,13 +63,16 @@ const JSON_READ: Hop = {
   answer: JSON.stringify({ items: [{ title: SEED }] }),
 }
 const DOCUMENTS = '/admin/documents'
-const both = (...paths: string[]) => ({ urls: paths, twinUrls: paths })
+/** Every page is swept and gets a twin; only the traced ones may stand in for another record of their template. */
+const both = (paths: readonly string[], standInUrls: readonly string[] = []) => ({
+  ...{ urls: paths, twinUrls: paths, standInUrls },
+})
 
 describe('runRenderTargetsOf: pages the viewer loaded', () => {
   it('each one is swept and gets a pre-write twin; another viewer gets neither', () => {
     const { plan } = runOf({ path: '/admin/users' }, { path: '/admin/users?page=2' })
-    assert.deepEqual(plan(), both('/admin/users', '/admin/users?page=2'))
-    assert.deepEqual(plan('carol'), both())
+    assert.deepEqual(plan(), both(['/admin/users', '/admin/users?page=2']))
+    assert.deepEqual(plan('carol'), both([]))
   })
 
   it('a page that ended a session, failed, or is no HTML stays out of both lists', () => {
@@ -80,7 +83,7 @@ describe('runRenderTargetsOf: pages the viewer loaded', () => {
       { path: '/gone', status: 404 },
       { path: '/api/users', type: 'application/json', answer: '[]' },
     )
-    assert.deepEqual(plan(), both('/admin/users'))
+    assert.deepEqual(plan(), both(['/admin/users']))
   })
 })
 
@@ -90,9 +93,9 @@ describe('runRenderTargetsOf: a marker that landed in a JSON answer', () => {
       ...JSON_READ,
       referer: `${ORIGIN}${DOCUMENTS}`,
     })
-    assert.deepEqual(plan(), both(DOCUMENTS, '/home'))
+    assert.deepEqual(plan(), both([DOCUMENTS, '/home'], [DOCUMENTS]))
     // Carol never loaded the page: it is swept as her, with no twin of a page she did not read.
-    assert.deepEqual(plan('carol'), { urls: [DOCUMENTS], twinUrls: [] })
+    assert.deepEqual(plan('carol'), { urls: [DOCUMENTS], twinUrls: [], standInUrls: [] })
   })
 
   // Read as carol, who loaded no page: only the trace can name one.
@@ -111,7 +114,7 @@ describe('runRenderTargetsOf: a marker that landed in a JSON answer', () => {
   ] as const satisfies readonly (readonly [string, readonly Hop[], string | undefined])[])
     it(`names no page when the Referer is ${name}`, () => {
       const read = referer === undefined ? JSON_READ : { ...JSON_READ, referer }
-      assert.deepEqual(runOf(...hops, WRITE, read).plan('carol'), both())
+      assert.deepEqual(runOf(...hops, WRITE, read).plan('carol'), both([]))
     })
 })
 

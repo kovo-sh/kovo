@@ -187,18 +187,25 @@ class PrewriteTwins {
   /** `exchanges.length` when capture finished: a write recorded at or past this index came after every twin. */
   readonly ledgerLength: number
   readonly #byViewer: ReadonlyMap<string, ReadonlyMap<string, SweptRender>>
+  readonly #standIns: ReadonlyMap<string, readonly SweptRender[]>
   constructor(
     writer: string,
     ledgerLength: number,
     byViewer: ReadonlyMap<string, ReadonlyMap<string, SweptRender>>,
+    standIns: ReadonlyMap<string, readonly SweptRender[]>,
   ) {
     this.writer = writer
     this.ledgerLength = ledgerLength
     this.#byViewer = byViewer
+    this.#standIns = standIns
   }
   /** `viewer`'s own twins by render URL; empty when none was captured (another viewer's twin never stands in). */
   of(viewer: string): ReadonlyMap<string, SweptRender> {
     return this.#byViewer.get(viewer) ?? new Map()
+  }
+  /** `viewer`'s twins that may stand in for another record of their page template (`RunRenderPlan.standInUrls`). */
+  standInsOf(viewer: string): readonly SweptRender[] {
+    return this.#standIns.get(viewer) ?? []
   }
   /** Runtime check too: a structurally-shaped object (no `#` slot) never passes as captured twins. */
   static isCaptured(x: PrewriteTwins): boolean {
@@ -329,15 +336,20 @@ export async function capturePrewriteTwins(
   // Called before the write reaches the wire: every exchange of the round and the run precedes it.
   const write = { kind: 'sending', operationKey } as const
   const byViewer = new Map<string, Map<string, SweptRender>>()
+  const standIns = new Map<string, SweptRender[]>()
   capture: for (const viewer of viewers) {
     const twins = new Map<string, SweptRender>()
     byViewer.set(viewer, twins)
     const plan = runRenderTargetsOf({ log: host.log, round: host.exchanges, write, viewer })
+    const standInUrls = new Set(plan.standInUrls)
+    const own: SweptRender[] = []
+    standIns.set(viewer, own)
     for (const url of plan.twinUrls) {
       const settled = await visitSafely(host, viewer, url)
       switch (settled.kind) {
         case 'rendered':
           twins.set(url, settled.render)
+          if (standInUrls.has(url)) own.push(settled.render)
           break
         case 'inconclusive':
           countDroppedTwin(host, settled.reason)
@@ -350,7 +362,7 @@ export async function capturePrewriteTwins(
       }
     }
   }
-  return new PrewriteTwins(writer, host.exchanges.length, byViewer)
+  return new PrewriteTwins(writer, host.exchanges.length, byViewer, standIns)
 }
 
 /**
