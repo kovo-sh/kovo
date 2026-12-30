@@ -9,7 +9,7 @@
  * - `revokePersona` fails closed synchronously.
  */
 import { custodyHeaderMap } from '../src/server/boundary/custody/vault-bundle.ts'
-import { asAuthBrowserDriver } from './helpers/auth-browser-driver-fake.ts'
+import { asAuthBrowserDriver, idleBrowserCdp } from './helpers/auth-browser-driver-fake.ts'
 import type { AuthBrowserDriver } from '../src/server/boundary/auth/auth-browser-driver.ts'
 import assert from 'node:assert/strict'
 import { performance } from 'node:perf_hooks'
@@ -172,6 +172,7 @@ function mockBrowser(nav: {
       }
       return {
         async newPage() { return page },
+        browser: idleBrowserCdp,
         async addInitScript() {},
         async route() {},
         async routeWebSocket() {},

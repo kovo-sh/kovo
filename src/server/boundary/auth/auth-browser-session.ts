@@ -180,6 +180,47 @@ const NO_PAGE_GUARD: AuthContextGuard = Object.freeze({
 })
 
 /**
+ * Judge every request of an unattended browser as it leaves Chromium. Playwright routes only the first URL of a redirect
+ * chain, and over HTTPS the proxy sees a tunnel, so a followed hop is told here alone: one CDP `Fetch` session on the
+ * browser target pauses it, and it leaves only when `allow` admits its own method and URL. A driver without CDP cannot
+ * show its hops, so it opens no page.
+ */
+async function guardEveryHop(
+  context: AuthBrowserContext,
+  allow: (url: URL, method: string) => boolean,
+): Promise<AuthContextGuard> {
+  const browser = context.browser?.() ?? null
+  if (browser === null)
+    throw new Error('Refusing an unattended browser session whose redirect hops cannot be judged.')
+  const session = await browser.newBrowserCDPSession()
+  const answer = async (requestId: string, method: string, rawUrl: string): Promise<void> => {
+    const url = URL.parse(rawUrl)
+    // Any other scheme (`about:`, `blob:`) reaches no origin; the context's own route has judged it.
+    const local = url !== null && url.protocol !== 'https:' && url.protocol !== 'http:'
+    if (local || (url !== null && allow(url, method)))
+      return void (await session.send('Fetch.continueRequest', { requestId }))
+    const refused = { method, origin: url?.origin ?? null }
+    console.warn(JSON.stringify({ type: 'auth.refresh_hop.refused', ...refused }))
+    await session.send('Fetch.failRequest', { requestId, errorReason: 'BlockedByClient' })
+  }
+  // Chromium keeps a hop paused until it is answered, so one that could not be judged or answered never leaves.
+  session.on('Fetch.requestPaused', ({ requestId, request }) =>
+    answer(requestId, request.method, request.url).catch(reportCustodyFailure('route_abort')),
+  )
+  // Proxy credentials stay Playwright's.
+  await session.send('Fetch.enable', {
+    handleAuthRequests: false,
+    patterns: [{ urlPattern: '*', requestStage: 'Request' }],
+  })
+  return {
+    attachPage: async () => undefined,
+    // Runs once the context is closed: detaching lets go of whatever is still paused.
+    dispose: async () =>
+      void (await session.detach().catch(reportCustodyFailure('session_dispose'))),
+  }
+}
+
+/**
  * The ports of a `browser_session` profile (capture and refresh): every context request, WebSocket upgrade and plaintext
  * `ws:` decision is admitted by `cell.current` (the capture swaps operator grants into the cell; refresh never does).
  */
@@ -223,7 +264,7 @@ export function browserSessionPorts(p: {
         },
         wsRelay: authWsRelayOf(cell),
       })
-      return NO_PAGE_GUARD
+      return interactive ? NO_PAGE_GUARD : await guardEveryHop(context, allow)
     },
   }
 }

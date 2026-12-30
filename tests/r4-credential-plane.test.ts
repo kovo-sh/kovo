@@ -12,7 +12,7 @@
  *            `browser_session` `originAllowlist`.
  */
 import type { ScopePolicy } from '../src/server/core/scope/policy.ts'
-import { asAuthBrowserDriver } from './helpers/auth-browser-driver-fake.ts'
+import { asAuthBrowserDriver, idleBrowserCdp } from './helpers/auth-browser-driver-fake.ts'
 import type {
   AuthBrowserDriver,
   AuthBrowserRoute,
@@ -115,6 +115,7 @@ function makeStubBrowserLauncher(capture: {
         }
         return {
           async newPage() { return page },
+          browser: idleBrowserCdp,
           async addInitScript() {},
           async route(_pattern: string, handler: (route: AuthBrowserRoute) => Promise<void> | void) {
             capture.routeHandler = handler
