@@ -446,7 +446,11 @@ test('the question about an unclear folder names the lab file when it is not the
   const inText = async (...more) => {
     const args = ['lab', 'boot', '--repo', pc.shop, ...more]
     const asked = await pc.h.cli(args, { cwd: pc.top, runner: async () => ok() })
-    return [...new Set((asked.stdout + asked.stderr).match(/kovo lab boot [^`\n]*--same-app(?: --json)?/g))]
+    return [
+      ...new Set(
+        (asked.stdout + asked.stderr).match(/kovo lab boot [^`\n]*--same-app(?: --json)?/g),
+      ),
+    ]
   }
   // A person types it without `--json`.
   const typed = command.replace(' --json', '')
