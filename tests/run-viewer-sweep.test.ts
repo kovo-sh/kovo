@@ -185,7 +185,10 @@ test('runs that cannot be copied are listed with the reason and do not stop the 
   const list = readFileSync(join(m.dest, 'manifest.json'), 'utf8')
   const second = sweep(m)
   assert.match(second.stdout, /not_copied: 2 \(logins could not be loaded: 1,/)
-  assert.match(second.stderr, /logins could not be loaded .*nothing it failed on has changed since$/m)
+  assert.match(
+    second.stderr,
+    /logins could not be loaded .*nothing it failed on has changed since$/m,
+  )
   assert.equal(readFileSync(join(m.dest, 'manifest.json'), 'utf8'), list)
 })
 

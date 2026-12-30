@@ -460,7 +460,10 @@ test('sweep.mts reports the floor without failing, and both commands refuse a fl
 test('a worker with its own checkout path is swept from there, the others from the shared one', async t => {
   const { home, calls, pull } = fleet(t)
   for (const worker of ['worker-1', 'worker-2']) mkdirSync(home(worker))
-  await pull(['worker-1', 'worker-2'], { remoteRepo: '~/shared', remoteRepos: { 'worker-1': '~/own' } })
+  await pull(['worker-1', 'worker-2'], {
+    remoteRepo: '~/shared',
+    remoteRepos: { 'worker-1': '~/own' },
+  })
   const sweeps = calls
     .filter(call => call.includes('sweep.mts'))
     .map(call => call.split('/tools/')[0])
@@ -547,7 +550,10 @@ cd "$HOME" && exec sh -c "$*"
   for (const worker of ['worker-1', 'worker-2'])
     assert.match(
       plain.stdout,
-      new RegExp(`^${worker}: pulled 0, already here 0, sweep \\d+\\.\\ds, rsync \\d+\\.\\ds$`, 'm'),
+      new RegExp(
+        `^${worker}: pulled 0, already here 0, sweep \\d+\\.\\ds, rsync \\d+\\.\\ds$`,
+        'm',
+      ),
     )
 })
 

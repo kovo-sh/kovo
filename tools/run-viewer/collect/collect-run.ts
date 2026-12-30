@@ -6,8 +6,8 @@
  * has the data folder's layout with the result files next to the run database.
  *
  * The source is only ever read, and SQLite never changes a file in it. Whatever can be known to fail (logins that do not
- * load, a file that may not be read) is looked at in place first, before the whole database is copied. Text is cleaned in a private work folder on the
- * source machine, so the destination never holds uncleaned text, not even in staging.
+ * load, a file that may not be read) is looked at in place first, before the whole database is copied. Text is cleaned in
+ * a private work folder on the source machine, so the destination never holds uncleaned text, not even in staging.
  */
 import {
   chmodSync,

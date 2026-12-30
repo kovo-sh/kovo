@@ -26,7 +26,11 @@ import { createProjectPersona } from '../src/server/boundary/custody/vault.ts'
 import { openReadOnlySqlite } from '../src/server/storage/sqlite-read-only.ts'
 import { Store } from '../src/server/store.ts'
 import { collectRun, type CollectRequest } from '../tools/run-viewer/collect/collect-run.ts'
-import { type ManifestEntry, manifestPath, readManifest } from '../tools/run-viewer/collect/manifest.ts'
+import {
+  type ManifestEntry,
+  manifestPath,
+  readManifest,
+} from '../tools/run-viewer/collect/manifest.ts'
 import { cleanFileText, cleanText } from '../tools/run-viewer/collect/redact-copy.ts'
 import { sweepRoots } from '../tools/run-viewer/collect/sweep-runs.ts'
 
@@ -361,7 +365,10 @@ const PASSED_OVER = /nothing it failed on has changed since$/
 function asEarlierCollector(dest: string): void {
   const list = readFileSync(manifestPath(dest), 'utf8')
   assert.match(list, /"collectorVersion": \d+/)
-  writeFileSync(manifestPath(dest), list.replace(/"collectorVersion": \d+/g, '"collectorVersion": 0'))
+  writeFileSync(
+    manifestPath(dest),
+    list.replace(/"collectorVersion": \d+/g, '"collectorVersion": 0'),
+  )
 }
 
 test('missing logins or a file that may not be read stop a run before its database is copied', t => {
