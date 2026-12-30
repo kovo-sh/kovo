@@ -63,14 +63,13 @@ export {
 } from './container-supervisor-vm-reap.ts'
 export { labContainerRmArgs } from './sandbox-exit-hooks.ts'
 
-/**
- * Docker refused a `container rm` only because the container is momentarily busy: another removal of it is already in
- * progress, or its mounts are still releasing. Anything else (a hard failure) is never retried.
- */
-function isTransientRemovalBusy(failure: string): boolean {
-  const msg = failure.toLowerCase()
-  return msg.includes('is already in progress') || msg.includes('device or resource busy')
-}
+/** Docker refused a `container rm` because it is already removing that container (a `--rm` one that just exited). */
+const isRemovalInProgress = (failure: string): boolean =>
+  failure.toLowerCase().includes('is already in progress')
+
+/** Docker tried a `container rm` and failed only because the container's mounts are still releasing. */
+const isMountBusy = (failure: string): boolean =>
+  failure.toLowerCase().includes('device or resource busy')
 
 export function isMissingContainerError(err: unknown): boolean {
   const msg = err instanceof Error ? err.message : String(err)
@@ -280,13 +279,7 @@ export abstract class ContainerSupervisorReaper extends ContainerSupervisorRegis
       ['container', 'stop', '--time', '0', containerName],
       AbortSignal.timeout(LAB_CONTAINER_RM_TIMEOUT_MS),
     )
-    const rm = labContainerRmArgs(containerName)
-    let rmFailure = await this.dockerFailure(rm, AbortSignal.timeout(LAB_CONTAINER_RM_TIMEOUT_MS))
-    if (rmFailure !== null && isTransientRemovalBusy(rmFailure)) {
-      // A competing removal (or a still-unmounting volume) holds the container: re-issue once after a short backoff.
-      await delay(LAB_CONTAINER_RM_BUSY_RETRY_BACKOFF_MS)
-      rmFailure = await this.dockerFailure(rm, AbortSignal.timeout(LAB_CONTAINER_RM_TIMEOUT_MS))
-    }
+    const rmFailure = await this.settledRmFailure(containerName)
     if (rmFailure === null) {
       this.deleteContainerRow(storage, runId, containerName)
       return 'removed'
@@ -311,6 +304,32 @@ export abstract class ContainerSupervisorReaper extends ContainerSupervisorRegis
         (stopFailure === null ? '' : `; docker container stop --time 0 failed: ${stopFailure}`),
     )
     return 'retained'
+  }
+
+  /**
+   * `container rm`, answered once Docker has settled it: `null` on success, else the failure's text. A removal already in
+   * progress is no answer yet (on a loaded engine a `--rm` container takes seconds to go), so it is asked again until it
+   * ends, for as long as one removal may take; if that removal failed, the next `rm` says why. Busy mounts get one
+   * re-issue; any other failure none.
+   */
+  private async settledRmFailure(containerName: string): Promise<string | null> {
+    const rm = () =>
+      this.dockerFailure(
+        labContainerRmArgs(containerName),
+        AbortSignal.timeout(LAB_CONTAINER_RM_TIMEOUT_MS),
+      )
+    const giveUpAt = Date.now() + LAB_CONTAINER_RM_TIMEOUT_MS
+    let failure = await rm()
+    let mountRetried = false
+    while (failure !== null) {
+      if (isRemovalInProgress(failure)) {
+        if (Date.now() >= giveUpAt) break
+      } else if (isMountBusy(failure) && !mountRetried) mountRetried = true
+      else break
+      await delay(LAB_CONTAINER_RM_BUSY_RETRY_BACKOFF_MS)
+      failure = await rm()
+    }
+    return failure
   }
 
   /**
