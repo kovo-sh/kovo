@@ -50,7 +50,7 @@ interface DeathCorroborationStores {
     'candidatesFor' | 'markOk' | 'markRefused' | 'recordWalkOutcome' | 'walkOutcomeOf' | 'clearWalk'
   >
   readonly lastAliveProbeAt: Pick<Map<string, number>, 'set'>
-  readonly gate: Pick<PersonaLivenessGate, 'gated' | 'orderByVerdict' | 'probe'>
+  readonly gate: Pick<PersonaLivenessGate, 'controlKind' | 'orderByVerdict' | 'probe'>
   readonly attribution: Pick<PersonaDeathAttribution, 'noteWitnessMissing'>
 }
 
@@ -74,7 +74,9 @@ function* doublingWaves<T>(ordered: readonly T[]): Generator<readonly T[]> {
  * template in place of the refused one.
  *
  * A page answering `same_as_signed_out` (gone or down for everyone, or hidden from signed-out callers) counts for neither
- * side. When no page answered dead and some answered that way, the death stays undecided (`false`).
+ * side. Neither does a page whose signed-out control got no usable answer (server busy or down, probe failed): the
+ * persona is not sent there, which would only double the load, and a resumed walk asks it again. When no page answered
+ * dead and some counted for neither side, the death stays undecided (`false`).
  *
  * A caller that gives up mid-walk leaves the death undecided (`false`, reported): its cut-off probes are no live
  * witness, and the pages not asked yet may still answer. The answers and the controls it did get are kept, so the next
@@ -106,10 +108,10 @@ export async function corroborateDeath(
   const refusedRoute = (t: LivenessTemplate) =>
     t.template === liveness.template || t.template === x.template
   let probedDead = 0
-  let sameAsSignedOut = 0
+  let uninformative = 0
   const count = (verdict: WalkOutcome) => {
     if (verdict === 'dead') probedDead += 1
-    else sameAsSignedOut += 1
+    else uninformative += 1
   }
   const open = eligible.filter(w => {
     const known = s.witnesses.walkOutcomeOf(pk, livenessKey(pk, w.template))
@@ -124,10 +126,11 @@ export async function corroborateDeath(
   for (const candidates of tiers)
     for (const wave of doublingWaves(s.gate.orderByVerdict(pk, routeFair(candidates)))) {
       // Every control of the wave settles first, so its persona probes go out in priority order.
-      const gated = await Promise.all(wave.map(w => s.gate.gated(x, w, host)))
+      const controls = await Promise.all(wave.map(w => s.gate.controlKind(x, w, host)))
+      uninformative += controls.filter(kind => kind === 'transient' || kind === 'failed').length
       const answers = await Promise.all(
         wave
-          .filter((_, i) => gated[i])
+          .filter((_, i) => controls[i] === 'gated')
           .map(async witness => ({ witness, verdict: await s.gate.probe(x, witness, null, host) })),
       )
       const aborted = host.callerAborted()
@@ -151,14 +154,14 @@ export async function corroborateDeath(
           `Persona "${x.handle}" death on ${liveness.template} is undecided: the caller gave up during its corroboration.`,
           {
             ...{ persona: x.handle, template: liveness.template },
-            ...{ probedDead, sameAsSignedOut, witnesses: eligible.length },
+            ...{ probedDead, uninformative, witnesses: eligible.length },
           },
         )
         return false
       }
     }
   s.witnesses.clearWalk(pk)
-  if (probedDead === 0 && sameAsSignedOut > 0) return false
+  if (probedDead === 0 && uninformative > 0) return false
   if (probedDead === 0) s.attribution.noteWitnessMissing(x, liveness, host)
   return true
 }

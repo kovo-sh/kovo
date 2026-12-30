@@ -17,6 +17,7 @@ import type { CustodyExchange } from '../src/server/boundary/transport/persona-a
 import type { CustodySuspect } from '../src/server/boundary/transport/persona-auth-lifecycle.ts'
 import type {
   CustodyHost,
+  LivenessFirstHop,
   LivenessProbeOutcome,
   SessionConcurrencyMode,
 } from '../src/server/boundary/transport/persona-custody-host.ts'
@@ -675,4 +676,39 @@ test('quarantineSuspect: a bearer death with no recorded suspect blames the newe
     'broker.persona_credential_died',
     'broker.session_self_brick_quarantined',
   ])
+})
+
+test('a page whose signed-out control was throttled, down or unanswered is skipped, never remembered as gated', async () => {
+  const x = deadGet('/api/feed')
+  const down = (status: number) => ({ status, redirect: null, expiry: null })
+  const run = async (first: LivenessFirstHop | null, downPages: readonly string[]) => {
+    const witnesses = new PersonaWitnessStore()
+    for (const path of ['/p0', '/p1']) witnesses.recordOk({ ...deadGet(path), status: 200 })
+    const stores = {
+      ...{ liveness: new Map([['run\0m', livenessOf(x)]]), witnesses },
+      ...{ lastAliveProbeAt: new Map<string, number>(), gate: new PersonaLivenessGate() },
+      attribution: new PersonaDeathAttribution(),
+    }
+    const h = recordingHost('dead')
+    const probeAnonymous: CustodyHost['probeAnonymous'] = async t =>
+      downPages.includes(t.template) ? first : h.host.probeAnonymous(t)
+    const during = await corroborateDeath(stores, x, livenessOf(x), { ...h.host, probeAnonymous })
+    const asked = [...h.probed]
+    const after = await corroborateDeath(stores, x, livenessOf(x), h.host)
+    return { during, asked, events: h.events, after, askedAfter: h.probed.length - asked.length }
+  }
+  for (const first of [...[429, 502, 503, 504].map(down), null]) {
+    // Undecided, no persona request and no "no witness" report; once the server recovers, the same pages decide.
+    assert.deepEqual(await run(first, ['/p0', '/p1']), {
+      ...{ during: false, asked: [], events: [], after: true, askedAfter: 2 },
+    })
+    // Twin: one page down never hides the death the other page proves.
+    assert.deepEqual(await run(first, ['/p1']), {
+      ...{ during: true, asked: ['/p0'], events: [], after: true, askedAfter: 2 },
+    })
+  }
+  // A public page is no witness at all: with nothing else to ask, the death stands and is reported as unwitnessed.
+  const open = await run(down(200), ['/p0', '/p1'])
+  assert.deepEqual([open.during, open.asked], [true, []])
+  assert.ok(open.events.includes('broker.persona_auth.death_witness_missing'))
 })
