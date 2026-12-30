@@ -1,6 +1,7 @@
 /**
  * A cross-tenant write with no free-text field, judged with no mint and missed (Rung 1, `<5s`, `$0`; real app, broker,
- * `CodingProveHost` and kernel): the round stays rejected on `missing_mutation_canary`, and its hint, typed fact and
+ * `CodingProveHost` and kernel): the round stays rejected, on `effect_policy_open` when the owner's reads or the DB row
+ * show the write moved a field and else on `missing_mutation_canary`, and its hint, typed fact and
  * `diagnosis:` line name why the DB row diff or the owner's reads missed. A round no mint-free lane judged names none.
  */
 import assert from 'node:assert/strict'
@@ -67,11 +68,11 @@ function missOf(out: ProofScriptOutcome): MintFreeWriteMissFacts {
   return witness.fact
 }
 
-/** Still rejected on the same code, and every surface the prover reads names `reason`. */
+/** Still rejected, as the open policy its moved field shows, and every surface the prover reads names `reason`. */
 function assertNamesMiss(out: ProofScriptOutcome, lane: MintFreeWriteMissFacts['lane']): string {
   const dump = JSON.stringify(out)
   assert.equal(out.confirmed, false, dump)
-  assert.equal(out.reasonCode, 'missing_mutation_canary', dump)
+  assert.equal(out.reasonCode, 'effect_policy_open', dump)
   const miss = missOf(out)
   assert.equal(miss.lane, lane, dump)
   assert.notEqual(miss.reason, 'missing_mutation_canary', dump)
@@ -100,8 +101,17 @@ describe('a canary-less write names why its mint-free lane missed', () => {
     const r = await proveBracketed(t, 'peer_denied', 'write', () => steps, 'shows_title', {
       aliceIdentity: 'unresolved',
     })
-    const reason = assertNamesMiss(r.out, 'db_row_diff')
-    assert.equal(reason, 'db_bracket_actor_identity_unresolved')
+    // The moved row is the stronger typed fact, so the miss stays in the hint.
+    assert.equal(r.out.confirmed, false, r.dump)
+    assert.equal(r.out.reasonCode, 'effect_policy_open', r.dump)
+    const { witness } = r.out.rejectionFacts as ProveRejectionFacts
+    assert.ok(
+      witness?.kind === 'typed_fact' && witness.fact?.kind === 'policy_effect_sealed',
+      r.dump,
+    )
+    const named =
+      'judged with no mint on db_row_diff, missed db_bracket_actor_identity_unresolved: '
+    assert.ok(r.out.hint?.includes(named), r.dump)
   })
 
   it('a DB row diff the kernel refuses names its reject code', async t => {

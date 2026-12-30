@@ -233,7 +233,10 @@ describe('3. an excluded lead keeps what polluted it', () => {
   test('the code and the raw events reach the entry, the plan row and the settled outcome', () => {
     const { entry, pollution, decision } = pollutionOf([sharedOn(LIVE)])
     assert.deepEqual(pollution, [
-      { code: SEALED_GRANT_BEFORE_PROBE, events: [SHARED], forkScope: ['live_target'] },
+      {
+        ...{ code: SEALED_GRANT_BEFORE_PROBE, events: [SHARED], forkScope: ['live_target'] },
+        causes: { kind: 'exchanges', ids: ['g'] },
+      },
     ])
     const detail = `${SEALED_GRANT_BEFORE_PROBE}: ${SHARED} (live_target)`
     assert.deepEqual(decision, { kind: 'skipped', reason: 'state_pollution', detail })
@@ -254,11 +257,14 @@ describe('3. an excluded lead keeps what polluted it', () => {
     } as unknown as Extract<ReturnType<RunAuthority['flips']>, { kind: 'flipped' }>['flip']
     const authority: RunAuthority = {
       ...NO_RUN_AUTHORITY,
-      flips: () => ({ kind: 'flipped', flip }),
+      flips: () => ({ kind: 'flipped', flip, causedBy: ['w'] }),
     }
     const { pollution } = pollutionOf([attempt()], authority)
     assert.deepEqual(pollution, [
-      { code: PERSONA_AUTHORITY_CHANGED, events: [event], forkScope: [] },
+      {
+        ...{ code: PERSONA_AUTHORITY_CHANGED, events: [event], forkScope: [] },
+        causes: { kind: 'exchanges', ids: ['w'] },
+      },
     ])
   })
 

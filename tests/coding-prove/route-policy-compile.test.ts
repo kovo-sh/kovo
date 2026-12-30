@@ -34,7 +34,6 @@ const PINNED: Readonly<Record<string, RoutePolicy>> = {
   field_scope_rls: { anonControlPolicy: 'host_replay', preProbeIntent: 'none' },
   sensitive_disclosure: { anonControlPolicy: 'host_replay', preProbeIntent: 'none' },
   header_contract: { anonControlPolicy: 'host_replay', preProbeIntent: 'none' },
-  auth_state_machine: { anonControlPolicy: 'script_bound', preProbeIntent: 'none' },
   missing_authentication: { anonControlPolicy: 'script_bound', preProbeIntent: 'none' },
   auth_bypass: { anonControlPolicy: 'script_bound', preProbeIntent: 'none' },
   protocol_state: { anonControlPolicy: 'host_role_legs', preProbeIntent: 'none' },

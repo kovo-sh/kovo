@@ -283,6 +283,8 @@ describe('2. a second write between the two answers', () => {
       for (const seen of [wire, wire.filter(w => w.id !== 'x')]) {
         const { settled, pollution } = settledOf(capsuleOf(seen), wire)
         assert.deepEqual([settled, pollution], ['refused', PERSONA_AUTHORITY_CHANGED])
+        const { pollution: held } = settleWitnessEffect(capsuleOf(seen), WIRE_ONLY, runOf(wire))
+        assert.deepEqual(held?.causes, { kind: 'exchanges', ids: ['x'] }, 'the other write alone')
       }
       const intake = intakeOf(capsuleOf(wire.filter(w => w.id !== 'x')), wire)
       assert.ok(intake.kind === 'excluded' && intake.reason === 'state_pollution')

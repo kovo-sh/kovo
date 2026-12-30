@@ -319,6 +319,7 @@ describe('C59 e2e: self_role_grant mass-assign role escalation loopback', () => 
     )
     assert.equal(r.out.confirmed, true, brief(r))
     assert.ok(count(r, 'coding_prove.self_grant.kernel_evaluated') >= 2, brief(r))
+    assert.ok(count(r, 'coding_prove.self_grant.schema_media_bound') >= 2, brief(r))
     assert.ok(count(r, 'coding_prove.quiesce.lease_at_round_open') >= 2, brief(r))
     assert.ok(count(r, 'coding_prove.self_grant.restore_verified') >= 2, brief(r))
     assert.equal(count(r, 'coding_prove.self_grant.principal_quarantined.custody_anchor'), 0)

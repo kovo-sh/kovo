@@ -290,7 +290,7 @@ describe('a live persona page inside a lab fork (real Chromium)', () => {
       browser.openLivePage(
         {
           ...{ persona: 'viewer', runId, universe, quiesceOf: HOP_LEASE_ONLY },
-          ...{ requestGuard: UNGUARDED_REQUESTS, dialogNonces: [], onExchange: null },
+          ...{ requestGuard: UNGUARDED_REQUESTS, dialogNonces: () => [], onExchange: null },
           ...{ scrub: (text: string) => text, entry: { kind: 'navigate' } as const },
           jar: { jar: 'round', tap },
           ...PLAIN_LIVE_PAGE,
@@ -388,7 +388,7 @@ describe('the one CDP session of a page (real Chromium)', () => {
     const { page, navCustody } = await browser.openLivePage(
       {
         ...{ persona: null, runId: null, universe: CANONICAL_LOGIN, quiesceOf: HOP_LEASE_ONLY },
-        ...{ requestGuard: UNGUARDED_REQUESTS, dialogNonces: [nonce], onExchange: null },
+        ...{ requestGuard: UNGUARDED_REQUESTS, dialogNonces: () => [nonce], onExchange: null },
         ...{ scrub: (text: string) => text, entry: { kind: 'navigate' } as const },
         jar: { jar: 'lease' },
         ...PLAIN_LIVE_PAGE,

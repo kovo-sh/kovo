@@ -175,6 +175,7 @@ describe('TP: a grant only the window ties to the probe is shown, not dropped', 
       code: SEALED_GRANT_BEFORE_PROBE,
       events: ['POST /api/folders/31/shares -> 201'],
       forkScope: ['live_target'],
+      causes: { kind: 'exchanges', ids: ['g'] },
     }
     assert.deepEqual(told, [{ ...pollution, exchangeIds: ['g'] }])
     // Every other reader of the scan still counts it as pollution.
@@ -253,13 +254,16 @@ describe('CLEAN: what the host can attest still keeps the lead out of review', (
     } as unknown as Extract<ReturnType<RunAuthority['flips']>, { kind: 'flipped' }>['flip']
     const authority: RunAuthority = {
       ...NO_RUN_AUTHORITY,
-      flips: () => ({ kind: 'flipped', flip }),
+      flips: () => ({ kind: 'flipped', flip, causedBy: ['w'] }),
     }
     for (const attempt of [round(), round([grant()])]) {
       const entry = decide([attempt], { authority })
       assert.ok(entry.kind === 'excluded' && entry.reason === 'state_pollution', entry.kind)
       assert.deepEqual(entry.pollution, [
-        { code: PERSONA_AUTHORITY_CHANGED, events: [event], forkScope: [] },
+        {
+          ...{ code: PERSONA_AUTHORITY_CHANGED, events: [event], forkScope: [] },
+          causes: { kind: 'exchanges', ids: ['w'] },
+        },
       ])
     }
   })

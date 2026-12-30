@@ -85,7 +85,7 @@ describe('universal settlement beside an open role policy', () => {
         listing: 'host',
       })
       assert.ok(counters.get('coding_prove.prober_listing.replayed'), 'the host sent the listing')
-      assert.equal(counters.get('coding_prove.rbac.misordered_control_refused'), undefined, dump)
+      assert.doesNotMatch(dump, /missing_privileged_control/)
       assert.equal(out.confirmed, false, dump)
       if (twin === 'vulnerable') assert.equal(out.reasonCode, 'effect_policy_open', dump)
       assert.equal(out.oracle, 'cross_tenant_read', dump)

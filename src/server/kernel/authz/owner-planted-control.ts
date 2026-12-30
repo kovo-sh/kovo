@@ -358,6 +358,19 @@ function containerWordsOf(
 }
 
 /**
+ * `text` without its last segment where it is a link one word below the planted object's own address `own` (the create's
+ * path and the new id: `/notes/<id>/shares`): that word names what the link does with the object, or the list below it. A
+ * longer tail, a query or a fragment may name a container, and so may a word below any other object (`/teams/<id>/hafen`).
+ */
+const withoutActionWord = (text: string, own: readonly string[]): string => {
+  const segments = linkSegments(text) ?? []
+  const action = segments[own.length]
+  const isBelow = segments.length === own.length + 1 && own.every((v, i) => v === segments[i])
+  const isAction = isBelow && !!action && text.endsWith(`/${own.at(-1)}/${action}`)
+  return isAction ? text.slice(0, -action.length - 1) : text
+}
+
+/**
  * Whether the write sends nothing but ids of other objects of the terminal's own type, none of which the create shows. It
  * shares those objects: it names no member, and no container of this one. Any untyped or unread value leaves it suspect.
  * Its address names no other object either: a write on this one, or on a container of it, may move it under a parent that
@@ -365,7 +378,8 @@ function containerWordsOf(
  * word that either body repeats as its path's own id names a container, so the echoes count here (`sent`), and so does a
  * word only the create's own address or link shows ({@link containerWordsOf}), in any case and any punctuation. A word
  * that stands where a route names an object is suspect though the create never showed it: its record may lie in a default
- * container (`/workspaces/hafen/move`, `PATCH /workspaces/hafen`).
+ * container (`/workspaces/hafen/move`, `PATCH /workspaces/hafen`). The word that ends a `POST` adds to a list or acts, so
+ * an action link of the create alone ({@link withoutActionWord}) does not make it a container's.
  */
 export function namesOnlySiblings(
   e: Entry,
@@ -376,7 +390,8 @@ export function namesOnlySiblings(
   const [asked, probed, planted] = [askedBy(e), askedBy(term), askedBy(setup)]
   const answered = responseLeaves(setup)
   if (!asked || !probed || !planted || !answered || entryRawPath(e).includes('?')) return false
-  const own = new Set(targetsOf(probed, [...answered]).flatMap(v => idTypeTag(v, isObjectId) ?? []))
+  const targets = targetsOf(probed, [...answered])
+  const own = new Set(targets.flatMap(v => idTypeTag(v, isObjectId) ?? []))
   const values = [...answered, ...planted.sent]
   const shown = [...values, ...planted.address]
   const shownIds = shown.filter(x => idTypeTag(x, isObjectId) !== null)
@@ -386,14 +401,26 @@ export function namesOnlySiblings(
     const tag = idTypeTag(v, isObjectId)
     return tag !== null && own.has(tag) && !shown.some(x => x.includes(v)) && !holdsShownId(v)
   }
-  const words = [...values, ...containerWordsOf(planted, probed, answered)]
-  const containers = new Set(words.map(v => v.toLowerCase()))
-  const isRouteText = (v: string): boolean => {
+  const containersIn = (leaves: ReadonlySet<string>): ReadonlySet<string> => {
+    const words = [...values, ...containerWordsOf(planted, probed, leaves)]
+    return new Set(words.map(v => v.toLowerCase()))
+  }
+  const path = asked.address
+  const isPost = requestOf(e).method === 'POST'
+  const shownContainers = containersIn(answered)
+  // A terminal that names a second answered id may name a container by it, so no link is then the object's own.
+  const [target, ...others] = targets
+  const created = linkSegments(entryRawPath(setup))
+  const isOneTarget = target !== undefined && others.length === 0 && created !== null
+  const endContainers = isOneTarget
+    ? containersIn(new Set([...answered].map(v => withoutActionWord(v, [...created, target]))))
+    : shownContainers
+  const isRouteText = (v: string, i: number): boolean => {
+    const containers = isPost && i === path.length - 1 ? endContainers : shownContainers
     const word = v.toLowerCase()
     const parts = [word, ...namesSpelledIn(word)]
     return !isObjectId(v) && !parts.some(x => containers.has(x)) && !holdsShownId(v)
   }
-  const path = asked.address
   const isShared = (v: string, i: number): boolean =>
     v === probed.address[i] &&
     v === planted.address[i] &&
@@ -403,12 +430,12 @@ export function namesOnlySiblings(
   // unless it ends a `POST` (`/shares/create`) or a sibling's id follows it.
   const isObjectPosition = (v: string, i: number): boolean => {
     const next = path[i + 1]
-    const isRouteEnd = next === undefined ? requestOf(e).method === 'POST' : isSibling(next)
+    const isRouteEnd = next === undefined ? isPost : isSibling(next)
     return fork >= 0 && i > fork && !isSibling(v) && !isSibling(path[i - 1]!) && !isRouteEnd
   }
   return (
     asked.args.length > 0 &&
     asked.sent.every(isSibling) &&
-    path.every((v, i) => isSibling(v) || (isRouteText(v) && !isObjectPosition(v, i)))
+    path.every((v, i) => isSibling(v) || (isRouteText(v, i) && !isObjectPosition(v, i)))
   )
 }

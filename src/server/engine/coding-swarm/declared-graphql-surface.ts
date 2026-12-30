@@ -24,10 +24,11 @@ import type { SurfaceTopology } from '../../discovery/surface-topology.ts'
 import { GRAPHQL_OPERATIONS_DOC } from './shared-plane-readme.ts'
 import { isMissingFile } from './wire-index-tail.ts'
 
-/** One declared root field and where it is declared (a `graphql-operations.jsonl` row). */
+/** One declared root field, its argument paths (`input.ownerId`) and where it is declared (a `graphql-operations.jsonl` row). */
 export interface DeclaredGraphqlRow {
   readonly opType: GraphqlOpType
   readonly field: string
+  readonly args: readonly string[]
   readonly declaringFile: RepoRelativePath
   readonly line: number
 }
@@ -56,12 +57,12 @@ export function declaredGraphqlRowsOf(
       continue
     }
     const seen = new Set<string>()
-    for (const { type, field, line } of parseGraphqlSdlOperations(code, rel)) {
+    for (const { type, field, args, line } of parseGraphqlSdlOperations(code, rel)) {
       const opType = graphqlOpTypeOf(type)
       const key = fieldKey(opType, field)
       if (seen.has(key)) continue
       seen.add(key)
-      rows.push({ opType, field, declaringFile: file.path, line })
+      rows.push({ opType, field, args, declaringFile: file.path, line })
     }
   }
   return { rows, unread, withheldDocuments }

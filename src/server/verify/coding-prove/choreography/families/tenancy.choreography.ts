@@ -82,7 +82,7 @@ import {
   settleBracketedDbRowDiff,
   type CanarylessWriteSettlement,
 } from '../../prove-canaryless-write-settlement.ts'
-import { probeMovedCreditableCell } from '../../prove-db-peer-deferral.ts'
+import { probeMovedCells, probeMovedCreditableCell } from '../../prove-db-peer-deferral.ts'
 import { captureRoundDbSnapshot } from '../../prove-db-row-bracket.ts'
 import { vetoConfirmedTenancy } from '../../support/cross-tenant-controls.ts'
 import { roundQuiesceWindowOf } from '../../prove-quiet-window.ts'
@@ -389,7 +389,7 @@ async function settleBoundTenancy(
   }
   // A canary-less write on a bound owner mint (an enum / state-transition command) is a causal claim on that owner's
   // setup. With no bracket (`null`: a judged one is never judged twice) the causal kernel judges it; only a confirm
-  // returns, so a miss keeps the standing `missing_mutation_canary`, which names it.
+  // returns, so a miss keeps the round's own standing, which names it.
   if (ownerMint && !grantSeed && !mutationMint && mode === 'write' && db === null) {
     const causal = await dispatchCanarylessRound(
       buffer,
@@ -450,6 +450,7 @@ async function settleBoundTenancy(
     ...{ mode, probe, victimCanary, afterRead },
     owner: victimSetup ?? beforeRead,
     mutationCanary: mutationMint?.plaintext ?? null,
+    movedCells: probeMovedCells(state),
     isPeerClaim: ownerMint !== undefined,
     hierarchy: tenantHierarchyOf(core),
     exchanges: state.exchanges,
@@ -505,7 +506,7 @@ async function settleShownRedirectOwner(
   })
   const code = standingTenancyCode({
     ...{ mode: 'read', probe, victimCanary, owner: shown.setup },
-    ...{ mutationCanary: null, afterRead: undefined, isPeerClaim: true },
+    ...{ mutationCanary: null, afterRead: undefined, movedCells: [], isPeerClaim: true },
     hierarchy: tenantHierarchyOf(core),
     exchanges: state.exchanges,
   })
@@ -599,6 +600,7 @@ async function settleSecondaryFk(
   const code = standingTenancyCode({
     ...{ mode, probe, owner, afterRead, victimCanary },
     mutationCanary: mutationMint?.plaintext ?? null,
+    movedCells: [],
     isPeerClaim: true,
     hierarchy: tenantHierarchyOf(core),
     exchanges: state.exchanges,

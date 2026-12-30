@@ -74,6 +74,12 @@ export function dispatchQueryOf(method: string, url: URL): string {
 }
 
 /**
+ * Whether a query parameter names the action itself, wherever it is sent. Any other literal pair may be a plain option
+ * (`?format=json`, `?lang=en`) of the same handler.
+ */
+export const isActionParam = (name: string): boolean => name === 'action' || name === 'command'
+
+/**
  * The `?name=token[&...]` (sorted) that names an operation only once source or a spec declared it: every dispatch pair of
  * a page script (`GET /page.php?view=a/b`), or the `?command=` / `?action=` of a state-changing request to a REST path.
  * `''`: none, or the query already dispatches undeclared (`dispatchQueryOf`). Id-shaped, opaque and credential-shaped
@@ -83,9 +89,7 @@ export function declarableQueryOf(method: string, url: URL): string {
   if (mayDispatch(method, url.pathname)) return ''
   if (isScriptEntry(url.pathname)) return queryOf(dispatchPairsOf(url))
   if (!isStateChangingMethod(canonicalMethod(method))) return ''
-  return queryOf(
-    pairsIn([...url.searchParams].filter(([name]) => name === 'action' || name === 'command')),
-  )
+  return queryOf(pairsIn([...url.searchParams].filter(([name]) => isActionParam(name))))
 }
 
 /** Whether a parameter name may name a branch: URL-literal text that reads as no id, opaque token or credential. */

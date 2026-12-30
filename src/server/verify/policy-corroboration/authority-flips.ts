@@ -225,7 +225,12 @@ export const flipReaching = (
 
 /** What the run's authority flips say about one capsule. */
 export type AuthorityFlipReach =
-  | { readonly kind: 'flipped'; readonly flip: AuthorityFlip }
+  /** `flip`: the first that reaches it. `causedBy`: the writes that bear on it, behind every flip that reaches it. */
+  | {
+      readonly kind: 'flipped'
+      readonly flip: AuthorityFlip
+      readonly causedBy: readonly string[]
+    }
   /** Only a reading blind to universes finds a flip: the capsule's own universe saw none. */
   | { readonly kind: 'other_universe' }
   | { readonly kind: 'none' }
@@ -276,7 +281,7 @@ export function authorityFlipReader(
       ...{ personaHandle: r.personaHandle ?? '', origin: r.origin, method: r.method },
       ...{ pathAndQuery: r.pathAndQuery, opId: r.opId, objectKey: r.target.objectKey },
     })
-  const bearsOn = (facts: readonly KisFact[]): ((flip: AuthorityFlip) => boolean) => {
+  const bearsOn = (facts: readonly KisFact[]): ((writeId: string) => boolean) => {
     const places = facts.map(f => placeOf.get(f.exchangeId) ?? Infinity)
     const last = Math.max(...places)
     const [probe] = facts
@@ -291,18 +296,22 @@ export function authorityFlipReader(
         requestOf(row) === tried
       )
     }
-    return ({ writesBetween }) =>
-      writesBetween.some(id => (placeOf.get(id) ?? 0) <= last && !isOwnTry(id))
+    return id => (placeOf.get(id) ?? 0) <= last && !isOwnTry(id)
   }
   return facts => {
-    const bears = bearsOn(facts)
+    const isBearing = bearsOn(facts)
+    const bears = ({ writesBetween }: AuthorityFlip): boolean => writesBetween.some(isBearing)
     const universes = new Set(facts.map(f => rowOf.get(f.exchangeId)?.forkId ?? null))
     const [universe = null] = universes
     const isolated = universes.size === 1 && universe !== null
     const run = pooled.filter(bears)
     const own = isolated ? flips.filter(flip => flip.forkId === universe && bears(flip)) : run
-    const flip = flipReaching(own, facts, targetOf)
-    if (flip !== undefined) return { kind: 'flipped', flip }
+    const reaching = own.filter(flip => flipReaching([flip], facts, targetOf) !== undefined)
+    const [flip] = reaching
+    if (flip !== undefined) {
+      const causedBy = new Set(reaching.flatMap(f => f.writesBetween.filter(isBearing)))
+      return { kind: 'flipped', flip, causedBy: [...causedBy] }
+    }
     return isolated && flipReaching(run, facts, targetOf) !== undefined
       ? { kind: 'other_universe' }
       : { kind: 'none' }

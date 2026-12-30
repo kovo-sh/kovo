@@ -1,7 +1,8 @@
 /**
  * Live-page C-8 execution witness (`ScopedBrowser.openLivePage`): every `user.newPage()` root page is auto-armed with
  * the SAME host-owned execution attestor an isolated `kovo.browser.visit` uses (host CDP `Runtime.addBinding` + the
- * main-world shim, installed before the first `goto`), armed with the round's latest host-minted `browserExecNonce`.
+ * main-world shim, installed as the first `goto` starts), armed with the latest `browserExecNonce` the host had minted by
+ * then: a page opened before the mint is armed like any other.
  * Every other window of the lease (a popup, a `window.open` page) is armed with the SAME attestor and nonce when
  * Chromium creates it (`popup-target-watch.ts`), and every lease hop, the popup's own first request included, waits until
  * the browser holds that install. Each window keeps its own documents and committed URLs ({@link AttestedWindow}), so an
@@ -95,13 +96,18 @@ export type LiveScriptTaint =
   | { readonly kind: 'typed'; readonly what: string }
 
 /** Why a lease carries no execution witness. */
-export type LiveWitnessUnarmedReason =
-  /** The round had minted no `browserExecNonce` when the page opened. */
-  | 'no_minted_nonce'
-  /** The page exposed no CDP channel or the host binding install failed. */
-  | 'binding_install_failed'
-  /** No live lease backs the page ({@link NO_LIVE_LEASE}). */
-  | 'no_live_lease'
+export type LiveWitnessUnarmed =
+  | {
+      readonly reason:
+        /** The round had minted a nonce, but the page never started a `goto`. */
+        | 'never_navigated'
+        /** The round had minted no `browserExecNonce` when the page's first `goto` started (or at all, with no `goto`). */
+        | 'no_minted_nonce'
+        /** No live lease backs the page ({@link NO_LIVE_LEASE}). */
+        | 'no_live_lease'
+    }
+  /** The page exposed no CDP channel or the host binding install failed; `detail` = the host's own error. */
+  | { readonly reason: 'binding_install_failed'; readonly detail: string }
 
 /** Host facts of one armed live lease at seal time (host-only; minted plaintext never leaves the host). */
 export interface LiveExecWitnessSnapshot {
@@ -119,7 +125,7 @@ export interface LiveExecWitnessSnapshot {
 
 export type LiveExecWitness =
   | { readonly kind: 'armed'; readonly seal: () => Promise<LiveExecWitnessSnapshot> }
-  | { readonly kind: 'unarmed'; readonly reason: LiveWitnessUnarmedReason }
+  | ({ readonly kind: 'unarmed' } & LiveWitnessUnarmed)
 
 /** The witness of a page no live lease backs (a Mode 2 cross-site page): never armed. */
 export const NO_LIVE_LEASE: LiveExecWitness = Object.freeze({
@@ -139,16 +145,19 @@ function taintedUrlParts(url: URL, nonces: readonly string[]): LiveScriptTaint[]
 
 /**
  * The script-surface taint ledger + C-8 attestor of one live lease. Built before the root page exists; `attach` arms
- * the root page before its first `goto`, `witness` is what the lease's custody hands the verify layer.
+ * the root page as its first `goto` starts, `witness` is what the lease's custody hands the verify layer.
  */
 export class LiveExecAttestation {
-  readonly #nonces: readonly string[]
-  readonly #attestor: ShortAliasHostExecutionAttestor | null
+  readonly #nonces: () => readonly string[]
+  readonly #helpers: Pick<ScopedBrowserVisitHelpers, 'createHostExecutionAttestor'>
+  #attestor: ShortAliasHostExecutionAttestor | null = null
+  #attached: Promise<void> | null = null
   readonly #taints: LiveScriptTaint[] = []
   #scriptNavigations = 0
   readonly #rootDocuments: DocumentNavigationLog
   readonly #popupDocuments: PopupDocumentPool
-  #unarmed: LiveWitnessUnarmedReason | null
+  /** Why `attach` armed nothing (`null`: it armed, or has not run). */
+  #unarmed: LiveWitnessUnarmed | null = null
   /** The root page, then every popup the binding was sent to, by window id. */
   readonly #windows = new Map<string, OpenWindow>()
   #popups: PopupTargetWatch | null = null
@@ -158,51 +167,55 @@ export class LiveExecAttestation {
   readonly #sealDeadlineMs: number
 
   /**
-   * `nonces` = the round's host-minted `browserExecNonce` plaintexts at open time (the latest one is armed); `scrub` =
+   * `nonces` = the round's host-minted `browserExecNonce` plaintexts so far (`attach` arms the latest one); `scrub` =
    * the lease's egress scrub (applied to every URL the witness keeps); `signal` = the lease signal,
    * which stops the seal's markup reads; `sealDeadlineMs` = the seal's own deadline (`LIVE_PAGE_SEAL_DEADLINE_MS`),
    * bounding those reads and the in-flight frame-ancestry drain (an unsettled callback never counts).
    */
   constructor(deps: {
-    readonly nonces: readonly string[]
+    readonly nonces: () => readonly string[]
     readonly helpers: Pick<ScopedBrowserVisitHelpers, 'createHostExecutionAttestor'>
     readonly scrub: (text: string) => string
     readonly signal: AbortSignal
     readonly sealDeadlineMs: number
   }) {
-    const { nonces, helpers } = deps
+    this.#nonces = deps.nonces
+    this.#helpers = deps.helpers
     this.#scrub = deps.scrub
     this.#rootDocuments = new DocumentNavigationLog(deps.scrub)
     this.#popupDocuments = new PopupDocumentPool(deps.scrub)
     this.#signal = deps.signal
     this.#sealDeadlineMs = deps.sealDeadlineMs
-    this.#nonces = Object.freeze([...nonces])
-    const nonce = nonces.at(-1)
-    this.#unarmed = nonce === undefined ? 'no_minted_nonce' : null
-    this.#attestor =
-      nonce === undefined
-        ? null
-        : helpers.createHostExecutionAttestor({
-            nonce,
-            // The lease's origin is unknown before its first `goto`: the kernel binds the target origin itself.
-            expectedOrigin: null,
-            shortBindingName: KOVO_SHORT_EXECUTION_ATTESTATION_BINDING,
-          })
   }
 
   /**
-   * Install the host binding on the root page (before any navigation) and watch its context for popups; a failed install
-   * leaves the lease unarmed.
+   * Arm the lease with the latest nonce minted so far, once: install the host binding on the root page (before its first
+   * document) and watch its context for popups. No nonce, or a failed install, leaves the lease unarmed for good.
    */
-  async attach(page: Page): Promise<void> {
-    const attestor = this.#attestor
-    if (attestor === null) return
+  attach(page: Page): Promise<void> {
+    return (this.#attached ??= this.#arm(page))
+  }
+
+  async #arm(page: Page): Promise<void> {
+    const nonce = this.#nonces().at(-1)
+    if (nonce === undefined) {
+      this.#unarmed = { reason: 'no_minted_nonce' }
+      return
+    }
+    const attestor = this.#helpers.createHostExecutionAttestor({
+      nonce,
+      // The kernel binds the target origin itself.
+      expectedOrigin: null,
+      shortBindingName: KOVO_SHORT_EXECUTION_ATTESTATION_BINDING,
+    })
     const context = page.context()
     try {
       const session = await hostCdpSessionOf(context, page)
       const receipt = await attestor.attachToPage(page)
       if (session === null || receipt.kind === 'failed') {
-        this.#unarmed = 'binding_install_failed'
+        const detail =
+          receipt.kind === 'failed' ? receipt.detail : 'the page exposed no CDP session'
+        this.#unarmed = { reason: 'binding_install_failed', detail: this.#scrub(detail) }
         return
       }
       const root: OpenWindow = {
@@ -217,9 +230,11 @@ export class LiveExecAttestation {
       this.#popups = await watchPopupTargets(context, page, popup =>
         this.#armPopup(attestor, popup),
       )
+      this.#attestor = attestor
     } catch (err) {
-      console.warn(`C-8 live lease never armed: ${custodyErrorDetail(err)}`)
-      this.#unarmed = 'binding_install_failed'
+      const detail = custodyErrorDetail(err)
+      console.warn(`C-8 live lease never armed: ${detail}`)
+      this.#unarmed = { reason: 'binding_install_failed', detail: this.#scrub(detail) }
     }
   }
 
@@ -298,15 +313,15 @@ export class LiveExecAttestation {
   /** This lease's witness (`LiveNavCustody.execWitness`); every reader shares the one memoized seal. */
   witness(): LiveExecWitness {
     const attestor = this.#attestor
-    return this.#unarmed !== null || attestor === null
-      ? { kind: 'unarmed', reason: this.#unarmed ?? 'no_minted_nonce' }
-      : { kind: 'armed', seal: () => (this.#sealed ??= this.#seal(attestor)) }
+    if (attestor !== null)
+      return { kind: 'armed', seal: () => (this.#sealed ??= this.#seal(attestor)) }
+    const reason = this.#nonces().length === 0 ? 'no_minted_nonce' : 'never_navigated'
+    return { kind: 'unarmed', ...(this.#unarmed ?? { reason }) }
   }
 
   /** Seal an armed witness while its page is still open (the lease's teardown runs this before closing Chromium). */
   async sealBeforeClose(): Promise<void> {
-    if (this.#unarmed === null && this.#attestor !== null)
-      await (this.#sealed ??= this.#seal(this.#attestor))
+    if (this.#attestor !== null) await (this.#sealed ??= this.#seal(this.#attestor))
   }
 
   /** A script route handler was installed on the lease: it may rewrite any request (fail closed: tainted). */
@@ -316,12 +331,12 @@ export class LiveExecAttestation {
 
   /** A script-requested URL (navigation or `route.continue` override) entering the lease. */
   noteUrl(url: URL): void {
-    this.#taints.push(...taintedUrlParts(url, this.#nonces))
+    this.#taints.push(...taintedUrlParts(url, this.#nonces()))
   }
 
   /** A script-typed / submitted value entering the lease. */
   noteValue(value: string, what: string): void {
-    if (this.#nonces.some(n => value.includes(n))) this.#taints.push({ kind: 'typed', what })
+    if (this.#nonces().some(n => value.includes(n))) this.#taints.push({ kind: 'typed', what })
   }
 
   /** In-memory files the script set on an input (their raw content as given). */

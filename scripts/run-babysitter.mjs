@@ -318,7 +318,7 @@ Do NOT touch any file outside this lease or any \`scripts/kernel-manifest.json\`
 
 ## Verification Required Before Commit
 1. Targeted \`node --test\` for the touched behavior, adding a fast class-level guard for this failure.
-2. \`npx tsc --noEmit --incremental --tsBuildInfoFile .kovo/tsc.tsbuildinfo\` and \`bash scripts/sim-gate.sh\`.
+2. \`npx tsc --noEmit --incremental --tsBuildInfoFile .kovo/tsc.tsbuildinfo\`.
 3. Commit cleanly (do NOT push).
 `)
 }

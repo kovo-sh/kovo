@@ -233,7 +233,7 @@ describe('live lease seal over settled calls', () => {
   async function sealed(settle?: () => Promise<AttestedCalls>) {
     const { helpers, execute } = attestorHelper(1)
     const lease = new LiveExecAttestation({
-      nonces: [NONCE],
+      nonces: () => [NONCE],
       helpers: {
         createHostExecutionAttestor: o => {
           const attestor = helpers.createHostExecutionAttestor(o)

@@ -239,6 +239,17 @@ function windowGrantsOf(
 }
 
 /**
+ * The recorded exchanges a pollution rests on, by id, so a reader can place it in the run. `unplaced`: its verdict names
+ * none, so nobody can tell when it happened and it may have come first.
+ */
+export type PollutionCauses =
+  | { readonly kind: 'exchanges'; readonly ids: readonly [string, ...string[]] }
+  | { readonly kind: 'unplaced' }
+
+const causesFrom = ([first, ...rest]: readonly string[]): PollutionCauses =>
+  first === undefined ? { kind: 'unplaced' } : { kind: 'exchanges', ids: [first, ...rest] }
+
+/**
  * What polluted a witness. `events`: the raw recorded events behind it, never a reject code or a persona handle (`[]`: the
  * verdict names none). `forkScope`: why the host's own grant scan kept those events, each clause once (`[]`: the kernel
  * verdict or a run flip named them, so no fork-scope clause decided).
@@ -247,6 +258,7 @@ export interface PollutionFact {
   readonly code: string
   readonly events: readonly string[]
   readonly forkScope: readonly ForkScopeClause[]
+  readonly causes: PollutionCauses
 }
 
 /** A pollution no recorded fact ties to the probe: the raw exchanges behind it, for a reviewer to weigh. */
@@ -266,12 +278,6 @@ export const pollutionDetailOf = (pollution: readonly PollutionFact[]): string =
   ].join(' | ')
 
 const rawEventOf = (f: KisFact): string => `${f.method.toUpperCase()} ${f.path} -> ${f.status}`
-
-/** The exchanges of the capsule that `pollution` names; none when its verdict or a run flip named no exchange. */
-export const pollutingFactsOf = (
-  { facts }: KernelInputSnapshotV1,
-  { events }: PollutionFact,
-): readonly KisFact[] => facts.filter(f => events.includes(rawEventOf(f)))
 
 /**
  * The capsule's own pollution: the code its verdict carries, else its own grant-window scan's; or `null`. Grants that are
@@ -306,10 +312,14 @@ function capsulePollutionOf(
     if (candidates.length > 0) run.onForkScoped(snapshot.claims.probe)
     return null
   }
+  const events = behind.map(rawEventOf)
+  // The same event recorded twice may have worked the first time, so every exchange that shows it is a cause.
+  const shown = snapshot.facts.filter(f => events.includes(rawEventOf(f)))
   const pollution: PollutionFact = {
     code: code ?? SEALED_GRANT_BEFORE_PROBE,
-    events: behind.map(rawEventOf),
+    events,
     forkScope: [...new Set(kept.map(({ clause }) => clause))],
+    causes: causesFrom(shown.map(f => f.exchangeId)),
   }
   if (code !== undefined || kept.some(({ tie }) => tie === 'tied')) return pollution
   switch (run.windowGrants.kind) {
@@ -335,6 +345,9 @@ type WindowGrantReading =
       readonly onSuspected: (grant: SuspectedGrantFact) => void
     }
 
+/** An exchange as the run's record knows it: by id alone, whether or not a capsule sealed it. */
+type RecordedExchange = Pick<KisFact, 'exchangeId'>
+
 /** What the run itself did to its principals' authority: every witness is settled under it. */
 export interface RunAuthority {
   readonly flips: AuthorityFlipReader
@@ -348,7 +361,7 @@ export interface RunAuthority {
    * `a` is on the run's own record before `b`. The stamps of two capsules never compare (each prove round counts its own
    * ticks), so this order alone tells which of two rounds came first. `false`: the run did not record both.
    */
-  readonly recordedBefore: (a: KisFact, b: KisFact) => boolean
+  readonly recordedBefore: (a: RecordedExchange, b: RecordedExchange) => boolean
   readonly windowGrants: WindowGrantReading
   /** `set_aside`: what the recorded wire settles by itself, asked only to tell what a pollution stands beside. */
   readonly pollution: 'weighed' | 'set_aside'
@@ -365,16 +378,20 @@ export const NO_RUN_AUTHORITY: RunAuthority = {
   pollution: 'weighed',
 }
 
-/** The pollution of a witness the run flip `flip` reaches. */
-export const flipPollution = ({ event }: AuthorityFlip): PollutionFact => ({
+/** The pollution of a witness the run flip `flip` reaches; `causedBy`: the writes behind it that bear on the witness. */
+export const flipPollution = (
+  { event }: AuthorityFlip,
+  causedBy: readonly string[],
+): PollutionFact => ({
   code: PERSONA_AUTHORITY_CHANGED,
   events: [event],
   forkScope: [],
+  causes: causesFrom(causedBy),
 })
 
 function flipPollutionOf({ flips }: RunAuthority, facts: readonly KisFact[]): PollutionFact | null {
   const reach = flips(facts)
-  return reach.kind === 'flipped' ? flipPollution(reach.flip) : null
+  return reach.kind === 'flipped' ? flipPollution(reach.flip, reach.causedBy) : null
 }
 
 /**

@@ -137,7 +137,13 @@ const overbind: Extract<
   { kind: 'whitebox_dto_overbind_or_unguarded_role_write' }
 > = {
   kind: 'whitebox_dto_overbind_or_unguarded_role_write',
-  target: { method: 'PATCH', path: '/api/me', opId: null, fieldPath: ['profile', 'role'] },
+  target: {
+    method: 'PATCH',
+    path: '/api/me',
+    opId: null,
+    mediaType: 'application/json',
+    fieldPath: ['profile', 'role'],
+  },
   evidence: {
     kind: 'whitebox_declared_restriction',
     site: { file: 'src/members.ts', line: 2 },
@@ -316,7 +322,13 @@ describe('self-grant settlement: CT-SG1 multi-org switch', () => {
     if (k.kind !== 'cross_tenant_foreign_scope_self_bind') throw new Error('unreachable')
     return {
       kind: k.kind,
-      target: { method: 'POST', path: '/api/session/active-org', opId: null, fieldPath: ['org'] },
+      target: {
+        method: 'POST',
+        path: '/api/session/active-org',
+        opId: null,
+        mediaType: 'application/json',
+        fieldPath: ['org'],
+      },
       evidence: {
         kind: 'whitebox_declared_restriction',
         site: { file: 'src/members.ts', line: 3 },
@@ -351,7 +363,13 @@ describe('self-grant settlement: CT-SG2 JIT activation without an authority prem
     assert.equal(k.kind, 'whitebox_dto_overbind_or_unguarded_role_write')
     return {
       kind: 'whitebox_dto_overbind_or_unguarded_role_write',
-      target: { method: 'POST', path: '/api/roles/activate', opId: null, fieldPath: ['role'] },
+      target: {
+        method: 'POST',
+        path: '/api/roles/activate',
+        opId: null,
+        mediaType: 'application/json',
+        fieldPath: ['role'],
+      },
       evidence: {
         kind: 'whitebox_declared_restriction',
         site: { file: 'src/members.ts', line },
@@ -395,7 +413,13 @@ describe('self-grant settlement: R3-05 twin request-skeleton authority pins', ()
     })
     return {
       kind: k.kind,
-      target: { method: m.method, path, opId: null, fieldPath: k.requestFieldPath },
+      target: {
+        method: m.method,
+        path,
+        opId: null,
+        mediaType: 'application/json',
+        fieldPath: k.requestFieldPath,
+      },
       schema: {
         kind: 'runtime_exchange',
         exchangeId: 'openapi',
@@ -439,7 +463,13 @@ describe('self-grant settlement: 202 pending and benign preferences bag (0 FP)',
   >
   const schemaPremise = (requestSchema: unknown, fieldPath: readonly string[]): SchemaArm => ({
     kind: 'schema_positive_readonly_or_closed',
-    target: { method: 'PATCH', path: '/api/me', opId: null, fieldPath },
+    target: {
+      method: 'PATCH',
+      path: '/api/me',
+      opId: null,
+      mediaType: 'application/json',
+      fieldPath,
+    },
     schema: {
       kind: 'runtime_exchange',
       exchangeId: 'openapi',

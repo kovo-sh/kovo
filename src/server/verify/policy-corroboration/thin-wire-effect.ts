@@ -364,7 +364,9 @@ function withAuthorityGain(
     return { settled: { kind: 'obtained', effect, bearing: settled.bearing }, contested: null }
   }
   const flip = run.pollution === 'set_aside' ? null : contestedGainOf(input)
-  return { settled, contested: flip === null ? null : flipPollution(flip) }
+  if (flip === null) return { settled, contested: null }
+  const others = flip.writesBetween.filter(id => id !== probe.exchangeId)
+  return { settled, contested: flipPollution(flip, others) }
 }
 
 /** The wire settlement of a capsule read on its own, with no run recorded around it (offline replays). */
