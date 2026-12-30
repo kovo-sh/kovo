@@ -12,6 +12,7 @@
  * round queues behind a foreign origin quiesce hold.
  */
 import { roundProbeAnchorOf, type RoundProbeSource } from './prove-round-probe.ts'
+import { isActionParam } from '../../core/http/request-dispatch-identity.ts'
 import type { HostRuntime, HostTimer } from '../../core/fx/host-runtime.ts'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import type { Context } from 'node:vm'
@@ -368,16 +369,20 @@ function multiplexedCallOf(e: ProbeOrderedExchange): string | null {
 
 /**
  * Whether two requests to one route provably reach different handlers: they name different server-owned calls of a
- * multiplexed endpoint ({@link multiplexedCallOf}), or their queries give one dispatch parameter two different actions
- * (`POST /index.php?action=save` / `?action=notify`, `variantIdentityOf`: an id-shaped value is never an action). A
- * parameter only one of them sends, or an operation name the client made up, proves nothing (fail closed).
+ * multiplexed endpoint ({@link multiplexedCallOf}), or every action parameter both queries send names another action
+ * (`POST /index.php?action=save` / `?action=notify`, `variantIdentityOf`: an id-shaped value is never an action). Any
+ * other parameter may be an option of one handler (`?format=json`), so it proves nothing; neither does an action only one
+ * of them sends, nor an operation name the client made up (fail closed).
  */
 function dispatchesApart(e: ProbeOrderedExchange, probe: ProbeOrderedExchange): boolean {
   const [call, probed] = [multiplexedCallOf(e), multiplexedCallOf(probe)]
   if (call !== null && probed !== null && call !== probed) return true
   const actions = new URLSearchParams(variantIdentityOf(probe).dispatch)
-  return [...new URLSearchParams(variantIdentityOf(e).dispatch)].some(
-    ([name, action]) => actions.has(name) && !actions.getAll(name).includes(action),
+  const shared = [...new URLSearchParams(variantIdentityOf(e).dispatch)].filter(
+    ([name]) => isActionParam(name) && actions.has(name),
+  )
+  return (
+    shared.length > 0 && shared.every(([name, action]) => !actions.getAll(name).includes(action))
   )
 }
 
