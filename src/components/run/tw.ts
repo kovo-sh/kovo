@@ -178,18 +178,6 @@ export function covTileClass(status: string, opts?: { borderless?: boolean }): s
   }
 }
 
-/** Coverage cell hover/selected border color when tile uses borderless rest state. */
-export function covHoverBorderClass(status: string): string {
-  switch (status) {
-    case 'reported': return 'group-hover/cell:border-[#f0c3aa] dark:group-hover/cell:border-[#683420]'
-    case 'needs_follow_up': return 'group-hover/cell:border-[#ecd39a] dark:group-hover/cell:border-[#584219]'
-    case 'no_issue_found': return 'group-hover/cell:border-[#c3d5ea] dark:group-hover/cell:border-[#244563]'
-    case 'ruled_out': return 'group-hover/cell:border-[#dadad6] dark:group-hover/cell:border-[#36393d]'
-    case 'not_applicable': return 'group-hover/cell:border-line-2'
-    default: return ''
-  }
-}
-
 /** Solid bar fill color for coverage status stacks (overview, surface column bars). */
 export function covBarBgClass(status: string): string {
   switch (status) {
