@@ -161,7 +161,8 @@ export async function agentCommand(ctx, flags, command, body) {
       // A hint that is a `kovo …` command becomes the remediation command (onboardingCommand keeps hints as text).
       if (!(error instanceof CliError) || !String(error.hint ?? '').startsWith('kovo ')) throw error
       const status = error.exitCode === 8 ? 'usage' : 'error'
-      return emit(status, redactText(error.message), {}, [{ text: 'Run instead', command: error.hint }])
+      const own = error.remediation.map(({ message, command }) => ({ text: message, command }))
+      return emit(status, redactText(error.message), {}, own.length > 0 ? own : [{ text: 'Run instead', command: error.hint }])
     }
   })
 }

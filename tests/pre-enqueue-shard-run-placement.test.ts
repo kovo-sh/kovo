@@ -179,6 +179,8 @@ test('a late joiner attaches and steals tail batches from a slow shard; the cove
       signal: new AbortController().signal,
       deliver,
       launch: s => launch(s, s.checks ? 250 : 5),
+      refused: () => false,
+      secondRun: () => null,
       verdict: (_s, status, attests) => {
         assert.equal(status, 0)
         return conclusive({

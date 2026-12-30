@@ -14,7 +14,7 @@
  *     `classifyGatePhases`) typed as `GatePhaseFailure`, plus the full tsc output the gate prints for typecheck.
  *   - parseFailingTestFilesFromGateLog(): failing `tests/**\/*.test.{ts,mts,mjs,js}` files named by a merge-gate log
  *     (delegates the gate-line grammar to merge-batch-main-red.mts `failingTestFilesFromGateLog`) or by top-level
- *     Node test runner TAP `not ok <n> - tests/...` lines.
+ *     Node test runner TAP `not ok <n> - tests/...` lines, or by the pre-enqueue Docker lane's `DOCKER_FAILED_SUITE <file>`.
  *   - renderBoundedRepairBrief(): the neutral 1-round repair brief (lint-clean under check-worker-brief.mjs) citing the
  *     failing test files and typecheck locations, the original branch lease, and the R3-05 review lane when the repair
  *     touches the kernel.
@@ -29,6 +29,7 @@
  */
 import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
+import { DOCKER_FAILED_SUITE } from './docker-landing-lane.mts'
 import { findStaleReverts, type StaleRevert } from './stale-revert-guard.mts'
 import { failingTestFilesFromGateLog } from './merge-batch-main-red.mts'
 import { parseFailedPhases } from './merge-gate-phases.mts'
@@ -315,12 +316,15 @@ function typecheckLocations(text: string): TypecheckLocation[] {
   })
 }
 
-/** Sorted unique failing test files named by a merge-gate or Node test runner log. Pure. */
+/** Sorted unique failing test files named by a merge-gate, Docker lane or Node test runner log. Pure. */
 export function parseFailingTestFilesFromGateLog(logText: string): readonly string[] {
   const named = [...failingTestFilesFromGateLog(logText)]
   for (const raw of logText.split('\n')) {
-    const m = TAP_FILE_FAIL_RE.exec(raw.replace(ANSI_RE, '').trimEnd())
+    const line = raw.replace(ANSI_RE, '').trimEnd()
+    const m = TAP_FILE_FAIL_RE.exec(line)
     if (m) named.push(m[1]!)
+    const own = line.replace(/^\s*\|\s*/, '') // a phase tail line
+    if (own.startsWith(DOCKER_FAILED_SUITE)) named.push(own.slice(DOCKER_FAILED_SUITE.length))
   }
   return sortedUnique(named.filter(isRepairableTestPath))
 }

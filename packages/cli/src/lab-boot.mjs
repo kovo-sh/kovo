@@ -74,7 +74,7 @@ import { engineJoin, unreachableHint } from './lab-boot-reach.mjs'
 import { failed } from './lab-boot-result.mjs'
 import { planTransparentMode } from './lab-ca.mjs'
 import { recordReadyLab, takeLabOut } from './lab-copy-gate.mjs'
-import { clerkWebhookProblem } from './lab-clerk-events.mjs'
+import { clerkWebhookProblem, forgottenClerkUsers } from './lab-clerk-events.mjs'
 import { clerkSignIn, KOVO_CLERK_KEYS, registerLabSignIn, tellClerkOrigin } from './lab-clerk.mjs'
 import { labDatabase, labDataPlaces } from './lab-database.mjs'
 import { planLabSubnets, readHostRoutes } from './lab-dns.mjs'
@@ -654,10 +654,11 @@ async function bootLab(ctx, input, secrets, egress) {
   const to = { home: input.home, kovoId: kovo.id, projectId: registered.projectId, repo: repoDir }
   const addressed = await addNamedAddresses(ctx, engine, input.rpc, to, lent)
   const lost = await lostStandInData(engine, { project, probes: emulate.probes, after: { kind: 'boot' } })
+  const forgotten = await forgottenClerkUsers(ctx, input.rpc, { repo: repoDir, projectId: registered.projectId, volumes, before })
   const noCopies = await recordReadyLab(engine, input.home, uncopied, { project, service, origin })
   const warnings = [
     ...withoutOverriddenVendorKeys(prepared.warnings, model), ...signInWarnings(signInFile), ...addressed, ...lost,
-    ...noCopies, ...clerkWarnings,
+    ...noCopies, ...clerkWarnings, ...forgotten,
   ]
   return {
     kind: 'ready', origin, projectId: registered.projectId, services, externalServices, warnings, blockedHosts: [],

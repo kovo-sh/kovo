@@ -2,9 +2,11 @@
  * Who owns each host mint, and the run-wide exchanges that touch the probed object or its actor. Pure over recorded
  * host facts; importers read it through `wire-facts.ts`.
  */
+import { mayTargetAction } from '../../core/http/action-method.ts'
 import { isSafeMethod } from '../../core/http/method-semantics.ts'
 import { canonicalLeadOperationKey } from '../../core/url/lead-operation-key.ts'
 import type { HostCanaryPurpose } from '../../kernel/support/formatted-canary-custody.ts'
+import { isOpenGrantSegment } from '../../kernel/support/tenancy-visibility-helpers.ts'
 import type { KernelInputSnapshotV1, KisCanary, KisFact } from '../replay/kernel-input-snapshot.ts'
 import { NO_DECLARED_ROUTES } from './declared-route-words.ts'
 import { mayHaveReached, ranOnForeignFork } from './fork-universe-scope.ts'
@@ -62,7 +64,7 @@ export function claimReferencedIds(snapshot: KernelInputSnapshotV1): Set<string>
 
 /**
  * How a value's referent was read. `stated`: the wire names it. `id_key`: an id key (`docId`) names a record, whatever kind
- * its name says. `written`: it is the path word a write addresses the id by, which may name an action (`POST /share/7`).
+ * its name says. `written`: it is the path word a write addresses the id by, which may name an action (`mayNameAction`).
  */
 type ReferentReading = 'stated' | 'id_key' | 'written'
 
@@ -85,6 +87,17 @@ interface PathNames {
   readonly tail: readonly string[]
 }
 
+/**
+ * Whether the path word `f` addresses an id by may be an action (`POST /share/7`). A PUT, PATCH or DELETE addresses the
+ * record itself (`PATCH /users/7`), unless its path spells what the kernel reads as a grant (`PUT /share/7`): an app need
+ * not keep to the method's semantics, so there the wire does not say (fail closed).
+ */
+function mayNameAction(f: KisFact): boolean {
+  if (isSafeMethod(f.method)) return false
+  const path = f.path.split('?', 1)[0]!
+  return mayTargetAction(f.method) || [path, foldedName(path)].some(isOpenGrantSegment)
+}
+
 /** `value` as the literal path words before it name it. */
 const namedByWords = (
   value: string,
@@ -102,7 +115,7 @@ const pathNamesOf = perFact((f): PathNames => {
   for (const [i, seg] of segments.entries())
     if (folded[i] === ':id') {
       // Words after the id address something of that record, so the word before it is its collection.
-      const reading = !isSafeMethod(f.method) && i === lastAt ? 'written' : 'stated'
+      const reading = mayNameAction(f) && i === lastAt ? 'written' : 'stated'
       ids.push(namedByWords(seg.toLowerCase(), tail.length > 0 ? tail : collections, reading))
       tail = []
     } else if (i > 0 && seg !== '') {
@@ -133,7 +146,7 @@ function namedAt(f: KisFact, path: string, value: string, addressed: ReferentRea
 /** Every value the request of `f` names: its path ids and each decoded argument scalar. */
 const requestNamesOf = perFact((f): readonly NamedValue[] => {
   const named = [...pathNamesOf(f).ids]
-  const addressed = !isSafeMethod(f.method) ? 'written' : 'stated'
+  const addressed = mayNameAction(f) ? 'written' : 'stated'
   const walk = (value: unknown, path: string): void => {
     if (typeof value === 'string' || typeof value === 'number') {
       if (value !== '') named.push(namedAt(f, path, String(value).toLowerCase(), addressed))
@@ -167,7 +180,7 @@ const singularOf = (name: string): string => (name.endsWith('s') ? name.slice(0,
 interface PathWords {
   /** Every literal segment. */
   readonly all: ReadonlySet<string>
-  /** The words the wire shows holding a record: one before an id, unless a write may use it as an action. */
+  /** The words the wire shows holding a record: one before an id, unless a write may use it as an action (`mayNameAction`). */
   readonly holding: ReadonlySet<string>
 }
 
@@ -182,49 +195,59 @@ function pathWordsOf(facts: readonly KisFact[]): PathWords {
   }
 }
 
-/** The kinds of record a value may refer to, singular. */
-type RecordKinds = { readonly kind: 'any' } | { readonly kind: 'of'; readonly names: string[] }
+/**
+ * The kinds of record a value may refer to, singular. `names`: what the wire says. `doubted`: what it may refer to besides,
+ * though the wire never says so (`any`: every kind).
+ */
+type RecordKinds =
+  | { readonly kind: 'unnamed' }
+  | {
+      readonly kind: 'named'
+      readonly names: readonly string[]
+      readonly doubted: 'any' | readonly string[]
+    }
 
 /**
- * How sure a tie must be. `possible`: doubt ties, for a reader that vetoes or shows. `stated`: doubt over an action word
- * ties nothing, for a reader that credits an effect.
+ * A path referent may be an action on the collection before it (`/docs/share/7`). The wire says so when it shows a word
+ * before it holding records and never the referent itself. A referent it shows holding records too (`/teams/avatars/7`) is
+ * a collection of its own, so there the words before it are doubt. When a write may name an action (`mayNameAction`)
+ * and no word there holds records (`/share/7`), nothing says which kind it is.
  */
-type TieBar = 'possible' | 'stated'
-
-/**
- * A path referent may be an action on the collection before it (`/docs/share/7`), so each word before it that holds records
- * counts too. When a write addresses the id and no word there holds records (`/share/7`), nothing says which kind it is.
- * Both are doubt: at the `stated` bar the referent speaks for itself alone.
- */
-function recordKindsOf(
-  { referent, under, reading }: NamedValue,
-  words: PathWords,
-  bar: TieBar,
-): RecordKinds {
-  if (referent === null) return { kind: 'any' }
+function recordKindsOf({ referent, under, reading }: NamedValue, words: PathWords): RecordKinds {
+  if (referent === null) return { kind: 'unnamed' }
   const own = singularOf(referent)
-  if (bar === 'stated') return { kind: 'of', names: [own] }
   const holding = under.map(singularOf).filter(word => words.holding.has(word))
-  if (reading === 'written' && holding.length === 0 && !words.holding.has(own))
-    return { kind: 'any' }
-  return { kind: 'of', names: [own, ...holding] }
+  if (words.holding.has(own)) return { kind: 'named', names: [own], doubted: holding }
+  if (holding.length > 0) return { kind: 'named', names: [own, ...holding], doubted: [] }
+  return { kind: 'named', names: [own], doubted: reading === 'written' ? 'any' : [] }
 }
 
 /**
- * `a` and `b` may name one object: the same value, of what may be the same referent. A value that reads as issued (a UUID, a
- * token) names one object wherever it stands. A small number or a word stands for something else in every field, so there
- * the names must agree (`docs/7`, `docId: 7`, `parent_doc: 7`). An id key whose kind is no path collection of the capsule
- * (`resource_id`) may refer to any record, and a value nothing names may too (fail closed).
+ * How sure it is that two values name one object. `stated`: the wire says so, which may credit an effect. `possible`: only
+ * doubt ties them, which may veto or show a row and never credit.
  */
-function mayBeOneObject(a: NamedValue, b: NamedValue, words: PathWords, bar: TieBar): boolean {
-  if (a.value !== b.value) return false
-  if (readsAsIssued(a.value)) return true
-  const [x, y] = [recordKindsOf(a, words, bar), recordKindsOf(b, words, bar)]
-  if (x.kind === 'any' || y.kind === 'any') return true
-  if (x.names.some(n => y.names.some(m => n.includes(m) || m.includes(n)))) return true
-  return [a, b].some(
-    ({ referent, reading }) => reading === 'id_key' && !words.all.has(singularOf(referent!)),
-  )
+type ObjectTie = 'stated' | 'possible' | 'none'
+
+const namesAgree = (xs: readonly string[], ys: readonly string[]): boolean =>
+  xs.some(x => ys.some(y => x.includes(y) || y.includes(x)))
+
+/**
+ * Whether `a` and `b` name one object: the same value, of what may be the same referent. A value that reads as issued (a
+ * UUID, a token) names one object wherever it stands. A small number or a word stands for something else in every field, so
+ * there the names must agree (`docs/7`, `docId: 7`, `parent_doc: 7`). An id key whose kind is no path collection of the
+ * capsule (`resource_id`) may refer to any record, and a value nothing names may too (fail closed).
+ */
+function objectTieOf(a: NamedValue, b: NamedValue, words: PathWords): ObjectTie {
+  if (a.value !== b.value) return 'none'
+  if (readsAsIssued(a.value)) return 'stated'
+  const [x, y] = [recordKindsOf(a, words), recordKindsOf(b, words)]
+  if (x.kind === 'unnamed' || y.kind === 'unnamed') return 'stated'
+  if (namesAgree(x.names, y.names)) return 'stated'
+  const isOfUnknownKind = ({ referent, reading }: NamedValue): boolean =>
+    reading === 'id_key' && referent !== null && !words.all.has(singularOf(referent))
+  if (isOfUnknownKind(a) || isOfUnknownKind(b)) return 'stated'
+  if (x.doubted === 'any' || y.doubted === 'any') return 'possible'
+  return namesAgree([...x.names, ...x.doubted], [...y.names, ...y.doubted]) ? 'possible' : 'none'
 }
 
 /** Whether a recorded exchange names, targets or returns the probe's actor, respectively an id the probe names. */
@@ -232,13 +255,13 @@ export interface ProbeReach {
   readonly actor: (f: KisFact) => boolean
   /** On doubt `true`: for a veto or a row to show, never to credit an effect. */
   readonly object: (f: KisFact) => boolean
-  /** `object` without the doubt over a write's action word: for crediting an effect. */
+  /** The wire itself says so (`ObjectTie`): for crediting an effect. */
   readonly statedObject: (f: KisFact) => boolean
 }
 
 /**
  * An actor is named by any value equal to one of its identifiers, whatever field holds it (`to`, `member`, `assignee`). An
- * object is named by a value together with what it refers to (`mayBeOneObject`): two unrelated fields that both hold `1` tie
+ * object is named by a value together with what it refers to (`objectTieOf`): two unrelated fields that both hold `1` tie
  * nothing.
  */
 export function probeReachOf(snapshot: KernelInputSnapshotV1, probe: KisFact): ProbeReach {
@@ -253,18 +276,20 @@ export function probeReachOf(snapshot: KernelInputSnapshotV1, probe: KisFact): P
   )
   const probed = Map.groupBy(requestNamesOf(probe), ({ value }) => value)
   const namedBy = (f: KisFact): readonly NamedValue[] => [...requestNamesOf(f), ...answerNamesOf(f)]
-  const names = (f: KisFact, bar: TieBar): boolean => {
-    if (targets(f, v => probed.has(v))) return true
+  const tieOf = (f: KisFact): ObjectTie => {
+    if (targets(f, v => probed.has(v))) return 'stated'
     const shared = namedBy(f).filter(({ value }) => probed.has(value))
-    if (shared.length === 0) return false
+    if (shared.length === 0) return 'none'
     const words = pathWordsOf([...snapshot.facts, f])
-    return shared.some(a => (probed.get(a.value) ?? []).some(b => mayBeOneObject(a, b, words, bar)))
+    const ties = shared.flatMap(a => (probed.get(a.value) ?? []).map(b => objectTieOf(a, b, words)))
+    if (ties.includes('stated')) return 'stated'
+    return ties.includes('possible') ? 'possible' : 'none'
   }
   return {
     actor: f =>
       targets(f, v => actorIds.has(v)) || namedBy(f).some(({ value }) => actorIds.has(value)),
-    object: f => names(f, 'possible'),
-    statedObject: f => names(f, 'stated'),
+    object: f => tieOf(f) !== 'none',
+    statedObject: f => tieOf(f) === 'stated',
   }
 }
 

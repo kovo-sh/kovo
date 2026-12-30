@@ -8,6 +8,7 @@ import { failed } from './lab-boot-result.mjs'
 import { buildHostsNote } from './lab-build-hosts.mjs'
 import { databaseNote } from './lab-database.mjs'
 import { purgeLabClerk } from './lab-clerk.mjs'
+import { forgottenUsersNote } from './lab-clerk-events.mjs'
 import {
   clearStoppedByUser, hasNoStartRecord, heldRestarts, isStoppedByUser, isYesFor, labFilePlace, leadsNow, markStoppedByUser,
   neverLooked, wasStarted, yesTo,
@@ -283,7 +284,7 @@ export async function cmdLabBoot(caller, flags, overrides = {}) {
     const still = standing === null
       ? ''
       : ' It still runs as the last boot left it, so nothing was started; to start it again anyway, add `--force`.'
-    const notes = `${still}${openHereText(result)}${vendors}${routed}${databaseNote(result.database)}${buildHostsNote(result.buildHosts)}${commitOfferText(labCommitOffer(repo))}`
+    const notes = `${still}${openHereText(result)}${vendors}${forgottenUsersNote(result)}${routed}${databaseNote(result.database)}${buildHostsNote(result.buildHosts)}${commitOfferText(labCommitOffer(repo))}`
     return emit('ok', `The lab is healthy and Kovo reaches it at ${data.origin}.${notes}`, data, [
       remediation('Continue setup'),
     ])
