@@ -6,6 +6,7 @@
  */
 import { spawn } from 'node:child_process'
 import type { Socket } from 'node:net'
+import { signalGroupOrThrow } from './process-group-reaper.mts'
 
 type Env = NodeJS.ProcessEnv
 
@@ -64,10 +65,5 @@ export function launch(
 }
 
 export function killGroup(pid: number): void {
-  try {
-    process.kill(-pid, 'SIGKILL')
-  } catch (err) {
-    // ESRCH: the group already exited. Anything else (EPERM) is a real fault.
-    if ((err as NodeJS.ErrnoException).code !== 'ESRCH') throw err
-  }
+  signalGroupOrThrow(pid, 'SIGKILL')
 }

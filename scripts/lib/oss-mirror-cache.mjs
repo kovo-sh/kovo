@@ -22,6 +22,7 @@ import { spawn } from 'node:child_process'
 import { existsSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { isAbsolute, join, resolve } from 'node:path'
+import { signalGroupOrThrow } from './process-group-reaper.mts'
 
 export const MIRROR_ROOT_REL = '.cache/kovo/oss-mirrors'
 export const MIRROR_MARKER = '__KOVO_OSS_MIRROR__='
@@ -137,11 +138,7 @@ function runBash(script, { env, timeoutMs }) {
     })
     const timer = setTimeout(() => {
       timedOut = true
-      try {
-        process.kill(-child.pid, 'SIGKILL')
-      } catch (err) {
-        if (err?.code !== 'ESRCH') throw err // group already gone
-      }
+      signalGroupOrThrow(child.pid, 'SIGKILL')
     }, timeoutMs)
     timer.unref?.()
     child.stdout.on('data', c => (stdout += c))

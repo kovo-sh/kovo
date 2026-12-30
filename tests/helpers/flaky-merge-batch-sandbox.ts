@@ -24,6 +24,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { FlakeCause } from '../../scripts/lib/flake-ledger-sink.mts'
 import { readFlakyRows } from '../../scripts/lib/flaky-test-ledger.mts'
+import { signalGroupOrThrow } from '../../scripts/lib/process-group-reaper.mts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const KB_PER_GB = 1024 * 1024
@@ -44,11 +45,7 @@ export function flakyMergeBatchSandbox(
       for (const entry of existsSync(stubPids) ? readdirSync(stubPids) : []) {
         const pid = Number(entry)
         if (!Number.isSafeInteger(pid) || pid <= 0 || pid === process.pid) continue
-        try {
-          process.kill(-pid, 'SIGKILL') // the detached stub dispatcher's process group
-        } catch (err) {
-          if ((err as NodeJS.ErrnoException).code !== 'ESRCH') throw err
-        }
+        signalGroupOrThrow(pid, 'SIGKILL') // the detached stub dispatcher's process group
       }
     } finally {
       rmSync(dir, { recursive: true, force: true })

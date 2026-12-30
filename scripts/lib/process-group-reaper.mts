@@ -4,8 +4,8 @@
  * so its pid is also its process-group id and `process.kill(-pid, ...)` reaches every grandchild
  * (ssh, docker CLI, nested node) — not just the direct child.
  *
- * Teardown is always SIGTERM -> bounded grace -> SIGKILL, and a vanished group (`ESRCH`) or one owned by
- * another user (`EPERM`) is a clean no-op. Once a tracked leader exits, any same-group stragglers it left behind are reaped too, so a
+ * Teardown is always SIGTERM -> bounded grace -> SIGKILL, and a vanished group or one owned by another user is a
+ * clean no-op. What the refusals of `kill` mean on each platform is known here only (`trySignal`). Once a tracked leader exits, any same-group stragglers it left behind are reaped too, so a
  * harness never orphans grandchildren on abort, timeout, or a normal exit.
  */
 import {
@@ -26,17 +26,56 @@ const GROUP_POLL_MS = 25
 /** `sent`: at least one process got it; `gone`: no such process / group; `denied`: only other users' processes left. */
 export type SignalDelivery = 'sent' | 'gone' | 'denied'
 
-/** `process.kill(target, signal)` (`-pid` = a whole group) with its two expected refusals as outcomes. */
-export function deliverSignal(target: number, signal: NodeJS.Signals | 0): SignalDelivery {
+/** Where a signal is sent: `process`, or a stand-in with the answers of another platform. */
+interface SignalHost {
+  readonly platform: NodeJS.Platform
+  kill(target: number, signal: NodeJS.Signals | 0): unknown
+}
+
+type SignalAttempt =
+  | { readonly delivery: 'sent' | 'gone' }
+  | { readonly delivery: 'denied'; readonly error: unknown }
+
+/**
+ * macOS answers `EPERM` for a group whose members have all finished but are not collected by their parent yet, and
+ * `ESRCH` once they are: for a group there, both mean `gone`. Linux signals such a group without an error.
+ */
+function trySignal(target: number, signal: NodeJS.Signals | 0, host: SignalHost): SignalAttempt {
   try {
-    process.kill(target, signal)
-    return 'sent'
-  } catch (err) {
-    const { code } = err as NodeJS.ErrnoException
-    if (code === 'ESRCH') return 'gone'
-    if (code === 'EPERM') return 'denied'
-    throw err
+    host.kill(target, signal)
+    return { delivery: 'sent' }
+  } catch (error) {
+    const { code } = error as NodeJS.ErrnoException
+    if (code === 'ESRCH') return { delivery: 'gone' }
+    if (code !== 'EPERM') throw error
+    if (target < 0 && host.platform === 'darwin') return { delivery: 'gone' }
+    return { delivery: 'denied', error }
   }
+}
+
+/** `process.kill(target, signal)` (`-pid` = a whole group) with its expected refusals as outcomes. */
+export function deliverSignal(
+  target: number,
+  signal: NodeJS.Signals | 0,
+  host: SignalHost = process,
+): SignalDelivery {
+  return trySignal(target, signal, host).delivery
+}
+
+/**
+ * Signal process group `pid` (`0` probes liveness) for a caller that must not miss a refusal: true when sent, false when
+ * the group is gone (or never started: no pid), and the original error when it is denied. `gone` can come before the
+ * `exit` event of the caller's own child, so a caller that needs that exit still waits for it.
+ */
+export function signalGroupOrThrow(
+  pid: number | undefined,
+  signal: NodeJS.Signals | 0,
+  host: SignalHost = process,
+): boolean {
+  if (!pid) return false
+  const attempt = trySignal(-pid, signal, host)
+  if (attempt.delivery === 'denied') throw attempt.error
+  return attempt.delivery === 'sent'
 }
 
 /** Signal every member of process group `pid` (`0` probes liveness); false when no member we may signal is left. */
