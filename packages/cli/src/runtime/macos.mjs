@@ -154,7 +154,7 @@ async function ensureEngine(ctx, last) {
   log(ctx, 'ensureRunning: looking for a working Docker engine')
   const found = await probeEngine(ctx, paths, await availableClis(ctx, paths), last)
   if (found.kind === 'ready') return found
-  if (found.kind === 'needs_program' && found.program === 'buildx') return repairClient(ctx, paths, PINNED_ASSETS, found, last)
+  if (found.kind === 'needs_program' && onlyClient(found, last)) return repairClient(ctx, paths, PINNED_ASSETS, found, last)
   if (last.kind === 'users') return usersDockerMissing()
   if (!(await exists(ctx, paths.colima))) return noEngine(ctx, paths)
   // A new start of the VM brings no program back.
@@ -174,6 +174,12 @@ async function ensureEngine(ctx, last) {
       throw new Error(`unknown VM start ${JSON.stringify(started)}`)
   }
 }
+
+/**
+ * Is a plugin for the docker client all that is missing? On a Docker of the user's that Kovo runs in always, because it answers.
+ * @param {import('./macos-engine.mjs').NeedsProgram} found @param {LastDocker} last
+ */
+const onlyClient = (found, last) => found.program === 'buildx' || last.kind === 'users'
 
 /** One check of Docker in the VM. @param {RuntimeCtx} ctx @param {MacPaths} paths @param {LastDocker} last */
 async function askEngine(ctx, paths, last) {
@@ -290,7 +296,7 @@ async function installWith(ctx, assets, last) {
   log(ctx, `install: start (log: ${paths.logFile})`)
   const existing = await probeEngine(ctx, paths, await availableClis(ctx, paths), last)
   if (existing.kind === 'ready') return existing
-  if (existing.kind === 'needs_program' && existing.program === 'buildx') return repairClient(ctx, paths, assets, existing, last)
+  if (existing.kind === 'needs_program' && onlyClient(existing, last)) return repairClient(ctx, paths, assets, existing, last)
   if (last.kind === 'users') return usersDockerBlocked()
 
   const mac = await macosVersion(ctx)
