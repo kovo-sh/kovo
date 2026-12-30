@@ -149,7 +149,7 @@ test('1. one review only: its time is plain, and a gap too thin to see still cou
   assert.deepEqual(stepsOf(all, { leadId: 'b' }), [['First review', 'ok', 0, 4_000]])
   const rows = timelineRows(all.phasesOf(), new Set(GROUPS))
   assert.equal(timeText(leadOf(rows), T0), '4.0 s')
-  assert.equal(timeText(leadOf(rows, 'b'), T0), '4.0 s work, 10 ms waiting')
+  assert.equal(timeText(leadOf(rows, 'b'), T0), '4.0 s', 'a wait under a second is left out')
   checkTotals(all)
 })
 
@@ -167,6 +167,81 @@ test('2. a second review: the settled record never counts as the first one', () 
   assert.equal(timeText(closed, T0), '4.9 s work, 5.1 s waiting')
   assert.equal(timeText(leadOf(all.rows()), T0), '10.0 s')
   checkTotals(all)
+})
+
+test('a closed review names its waiting from one second on', () => {
+  const closedAfter = (waitedMs: number, kind: 'not_recorded' | 'reading_code') => {
+    const all = run()
+    const { review, packet, plan, turn, verdict } = all.openClose()
+    plan(reviewed('a'))
+    const a = packet('a')
+    review.opened(a)
+    turn(a, 0, 4_000)
+    verdict(a)
+    all.at(4_000 + waitedMs)
+    review.settled(a, CLEARED)
+    const phase = buildPostLoopPhase(all.events, String, false, () => kind).phase
+    return timeText(leadOf(timelineRows([phase], new Set(GROUPS))), T0)
+  }
+  assert.equal(closedAfter(348, 'not_recorded'), '4.3 s')
+  assert.equal(closedAfter(999, 'not_recorded'), '5.0 s')
+  assert.equal(closedAfter(1_000, 'not_recorded'), '4.0 s work, 1.0 s waiting')
+  assert.equal(closedAfter(999, 'reading_code'), '4.0 s work (4.0 s reading code)')
+  assert.equal(
+    closedAfter(1_000, 'reading_code'),
+    '4.0 s work (4.0 s reading code), 1.0 s waiting',
+  )
+})
+
+test('each review shows the verdict it gave itself, whatever the case settled on', () => {
+  const all = run()
+  const { review, packet, plan, turn, verdict } = all.openClose()
+  plan(reviewed('a'))
+  const [first, second] = [packet('a'), { leadId: 'a', packetSha256: 'sha-a-again' }]
+  const results = (executing = false) => {
+    const rows = all.rows(executing)
+    return under(rows, leadOf(rows))
+      .filter(({ status }) => status.tone !== 'waiting')
+      .map(({ name, result }) => [name, result])
+  }
+  review.opened(first)
+  turn(first, 0, 1_000)
+  assert.deepEqual(results(true), [['First review', null]], 'no verdict yet')
+  verdict(first, 'INTENTIONALLY_OPEN_OR_UNSPECIFIED')
+  all.at(2_000)
+  review.reopened(first, { ...second, caseFile: 'The second case.' })
+  turn(second, 2_000, 3_000)
+  verdict(second, 'INSUFFICIENT_EVIDENCE')
+  turn(second, 3_000, 4_000)
+  assert.deepEqual(results(true).at(-1), ['Second review', null], 'at work on another verdict')
+  verdict(second)
+  const check = review.factChecking(second, [LINES])
+  all.at(5_000)
+  check.ended({ kind: 'consistent' })
+  review.settled(first, FLAW)
+  assert.deepEqual(results(), [
+    ['First review', 'no violation'],
+    ['Second review', 'violation'],
+    ['Fact check', null],
+  ])
+})
+
+test('a review that gave no verdict, or one with an unknown label, does not make one up', () => {
+  const resultWith = (...labels: string[]) => {
+    const all = run()
+    const { review, packet, plan, turn, verdict } = all.openClose()
+    plan(reviewed('a'))
+    const a = packet('a')
+    review.opened(a)
+    turn(a, 0, 1_000)
+    for (const label of labels) verdict(a, label)
+    review.settled(a, CLEARED)
+    const rows = all.rows()
+    return under(rows, leadOf(rows))[0]!.result
+  }
+  assert.equal(resultWith(), null)
+  assert.equal(resultWith('INSUFFICIENT_EVIDENCE'), 'not enough evidence')
+  assert.equal(resultWith('A_NEWER_LABEL'), 'another verdict')
 })
 
 test('2b. a case asked again under the same packet keeps its two reviews apart, also in the chat', () => {

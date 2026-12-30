@@ -33,7 +33,14 @@ import {
   type StepResult,
   type ToolCallCard,
 } from './model.ts'
-import { ReviewClosing, ReviewOpening, SecondReviewOpening, SentBackCard } from './review-chat.tsx'
+import { reviewStepsOf } from './post-loop-rows.ts'
+import {
+  ReviewClosing,
+  ReviewOpening,
+  SecondReviewOpening,
+  SentBackCard,
+  TurnRowNote,
+} from './review-chat.tsx'
 import { isKeyboardInTable } from './side-panel.tsx'
 import { StatusLabel } from './timeline-table.tsx'
 import { useAgentChat } from './use-live-json.ts'
@@ -128,6 +135,7 @@ export function AgentChat({
   const chat = state.kind === 'ready' ? state.chat : null
   const unloaded = chat ? unloadedTurns(chat) : { earlier: 0, later: 0 }
   const allLoaded = useRef(false)
+  const reviewSteps = reviewStepsOf(timeline.phases, agentId)
   const lifeLines = (steps: NonNullable<typeof chat>['opening'], at: number) =>
     steps.map(step => (
       <AgentLifeLine
@@ -250,6 +258,7 @@ export function AgentChat({
           <Icon name="x" size={13} />
         </button>
       </header>
+      {reviewSteps.length > 0 && <TurnRowNote steps={reviewSteps} turn={turn} />}
       {state.kind === 'ready' && state.problem !== null && (
         <p
           role="status"
