@@ -169,8 +169,7 @@ export class LabVendorSession {
     const asked = asksLabFirebase(match, req.url)
       ? this.#firebase.admit(req.method, req.url, req.body)
       : null
-    if (asked?.kind === 'refused')
-      return refused('sign_in_service_refused', asked.reason)
+    if (asked?.kind === 'refused') return refused('sign_in_service_refused', asked.reason)
     const { body } = asked ?? req
     const sent: SentBody =
       asked !== null
