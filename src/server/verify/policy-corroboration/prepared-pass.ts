@@ -174,7 +174,10 @@ export function* prepareInSteps(pass: IntakePass, draw: HostDraw): Generator<voi
       if (witnesses === null) return null
       const alone = { ...input, leads: [lead], witnessesOf: () => witnesses }
       // The close settled its choice over every witness.
-      const [decision] = selectUnifiedReviewCandidates({ ...alone, settledChoices: new Map() }, draw)
+      const [decision] = selectUnifiedReviewCandidates(
+        { ...alone, settledChoices: new Map() },
+        draw,
+      )
       return decision ?? null
     }
     const { intakeHeadSha } = pass.repo
