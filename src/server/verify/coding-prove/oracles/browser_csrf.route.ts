@@ -11,6 +11,7 @@ export const spec: RouteRow = {
   isolation: { kind: 'plant_scoped' },
   nonAuthz: false,
   effectPlane: 'cross_site_boundary',
+  proofFamily: 'cross_site',
   anonControlPolicy: 'none',
   preProbeIntent: 'none',
   menuRank: 255,

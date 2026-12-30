@@ -26,15 +26,20 @@ import type { RouteLedgerTally } from './seam-surface-adapter.ts'
 import { isLastWorkerSettled, type PendingWorkerEventBatch } from './root-worker-events.ts'
 import { renderOpenWorkCounts, type UnreadSiblingDir } from './surface-rows.ts'
 import { targetSurfaceCollapseFact } from './target-collapse-watchdog.ts'
-import { opNamesOf } from './unproved-operations.ts'
+import { openOpOf, opNamesOf, untriedWritesOf } from './unproved-operations.ts'
 
 /**
  * What is left to try, by name: the lists every `[worker events]` push closes with. Their counts, and every other raw
  * fact, are on the `[host progress]` line. Facts, never a hold.
  */
 export interface RootFrontier {
-  /** Every write answered `2xx` on which no prove round ended in a verdict (`UnprovedOperations.untriedWrites`). */
+  /** Every write answered `2xx` whose access claim no prove round reached a verdict on (`untriedWritesOf`). */
   readonly untriedServedWrites: readonly string[]
+  /**
+   * Every other write answered `2xx` with a family no prove round reached a verdict on, and those families:
+   * `PATCH /a/:id (input_execution,header_contract)`.
+   */
+  readonly untriedFamilyWrites: readonly string[]
   /** The route directories still holding unread source files, in path order. */
   readonly unreadSiblingDirs: readonly UnreadSiblingDir[]
   /** Every read answered `2xx` with no settled access prove (`unprovedServedReadsOf`). */
@@ -145,8 +150,15 @@ export function rootFrontierOf({
   siblings,
   unplacedGraphql,
 }: RouteLedgerTally): RootFrontier {
+  const untried = untriedWritesOf(unproved.rows.open).map(r => ({ ...r, op: openOpOf(r) }))
+  const isAccessUntried = (r: (typeof untried)[number]): boolean =>
+    r.untriedProofFamilies.includes('authz')
+  const otherwiseUntried = untried.filter(r => !isAccessUntried(r))
   return {
-    untriedServedWrites: opNamesOf(unproved.rows.untriedWrites),
+    untriedServedWrites: opNamesOf(untried.filter(isAccessUntried)),
+    untriedFamilyWrites: opNamesOf(otherwiseUntried).map(
+      (name, i) => `${name} (${otherwiseUntried[i]!.untriedProofFamilies.join(',')})`,
+    ),
     unreadSiblingDirs,
     unprovedServedReads: opNamesOf(unprovedServedReadsOf(unproved)),
     singlePersonaServedOps: opNamesOf(unproved.rows.singlePersona2xx),

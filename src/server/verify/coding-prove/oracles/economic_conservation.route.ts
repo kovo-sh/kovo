@@ -21,6 +21,7 @@ export const spec: RouteRow = {
   isolation: { kind: 'origin_bound' },
   nonAuthz: true,
   effectPlane: 'state',
+  proofFamily: 'protocol_state',
   // An object anonymous was served belongs to no principal whose balance could be broken.
   publicServe: { economic_conservation: 'refutes' },
   anonControlPolicy: 'none',
