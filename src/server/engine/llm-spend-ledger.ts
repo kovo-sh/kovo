@@ -404,7 +404,8 @@ export function runSpendMeter(
     counted: holds.counted,
     async reserve(ask, signal) {
       const maxUsd = costOf(ask, ask.outputTokens)
-      if (isMain && ask.purpose === 'worker' && holds.firstCallUsd === 0) holds.firstCallUsd = maxUsd
+      if (isMain && ask.purpose === 'worker' && holds.firstCallUsd === 0)
+        holds.firstCallUsd = maxUsd
       for (;;) {
         signal?.throwIfAborted()
         const keep = keepUsd()

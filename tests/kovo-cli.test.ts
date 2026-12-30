@@ -983,7 +983,13 @@ function fakeSarif(findings: unknown[]) {
   return JSON.stringify({ version: '2.1.0', runs: [{ results }] })
 }
 
-function scanServer(t: { after: (fn: () => void) => void }, findings: unknown[], finalStatus = 'complete', budgetUsd = 1.5, budgetWarning: string | null = null) {
+function scanServer(
+  t: { after: (fn: () => void) => void },
+  findings: unknown[],
+  finalStatus = 'complete',
+  budgetUsd = 1.5,
+  budgetWarning: string | null = null,
+) {
   let scoped = false
   let polls = 0
   return fakeKovo(t, {

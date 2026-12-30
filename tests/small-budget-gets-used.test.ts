@@ -610,7 +610,9 @@ describe('a budget that is too small is named before the scan spends anything', 
     DEFAULT_PROVIDER.outputCostPerMtok,
   ]
   /** The dearest model Kovo itself knows a price of. */
-  const dearest = VERCEL_GATEWAY_PRESETS.toSorted((a, b) => a.outputCostPerMtok - b.outputCostPerMtok).at(-1)!
+  const dearest = VERCEL_GATEWAY_PRESETS.toSorted(
+    (a, b) => a.outputCostPerMtok - b.outputCostPerMtok,
+  ).at(-1)!
   const DEAREST: Prices = [
     dearest.inputCostPerMtok,
     dearest.cachedInputCostPerMtok,
@@ -618,37 +620,46 @@ describe('a budget that is too small is named before the scan spends anything', 
   ]
   const BUDGETS_USD = [0.05, 0.15, 1, 10]
 
-  for (const [name, model, prices, about, tooSmall] of [
-    ['the standard model', 'vendor/standard', STANDARD, '$0.06', [0.05]],
-    ['the dearest model Kovo knows', dearest.model, DEAREST, '$0.31', [0.05, 0.15]],
-    ['a model dearer than any of them', 'vendor/dear', [15, 1.5, 75], '$9.66', [0.05, 0.15, 1]],
-    ['a model saved without a price', 'vendor/unpriced', null, null, []],
-    ['a model that costs nothing', 'vendor/free', [0, 0, 0], null, []],
-  ] as const satisfies readonly (readonly [string, string, Prices | null, string | null, readonly number[]])[])
-    test(`${name}: ${tooSmall.join(', ') || 'no budget'} is too small`, async t => {
-      const { storage, runId } = await closeScan(t)
-      const { maxTokens } = DEFAULT_PROVIDER
-      await seedEnabledModelProfile(storage, { model, prices, maxTokens })
-      const execution = { runSupervisedBackgroundTask: async () => {} }
-      const ctx = createActionContext({
-        store: () => storage,
-        execution: () => execution as unknown as ReturnType<ActionContext['execution']>,
-        vcs: { authStatus: () => ({ configured: false }) } as unknown as ActionContext['vcs'],
-      })
-      const { projectId } = storage.run(runId)
+  const CASES: readonly (readonly [
+    model: string,
+    prices: Prices | null,
+    about: string | null,
+    tooSmall: readonly number[],
+  ])[] = [
+    ['vendor/standard', STANDARD, '$0.06', [0.05]],
+    [dearest.model, DEAREST, '$0.31', [0.05, 0.15]],
+    ['vendor/dearer-than-any', [15, 1.5, 75], '$9.66', [0.05, 0.15, 1]],
+    ['vendor/without-a-price', null, null, []],
+    ['vendor/free', [0, 0, 0], null, []],
+  ]
+
+  test('$0.05, $0.15, $1 and $10 with the standard model, dear ones, and ones without a price', async t => {
+    const { storage, runId } = await closeScan(t)
+    const { projectId } = storage.run(runId)
+    const execution = { runSupervisedBackgroundTask: async () => {} }
+    const ctx = createActionContext({
+      store: () => storage,
+      execution: () => execution as unknown as ReturnType<ActionContext['execution']>,
+      vcs: { authStatus: () => ({ configured: false }) } as unknown as ActionContext['vcs'],
+    })
+    const { maxTokens } = DEFAULT_PROVIDER
+    for (const [model, prices, about, tooSmall] of CASES) {
+      storage.client.exec('UPDATE model_profiles SET enabled = 0')
+      await seedEnabledModelProfile(storage, { name: model, model, prices, maxTokens })
       const warned: number[] = []
       for (const budgetUsd of BUDGETS_USD) {
         const input = newRun.parse({ requestId: randomUUID(), projectId, goal: 'g' })
-        const created = await runsRpc.createRun(ctx, { ...input, budgetUsd })
-        assert.equal(storage.run(created.id).budgetUsd, budgetUsd, 'the run is there all the same')
-        if (created.budgetWarning === null) continue
+        const { id, budgetWarning } = await runsRpc.createRun(ctx, { ...input, budgetUsd })
+        assert.equal(storage.run(id).budgetUsd, budgetUsd, 'the run is there all the same')
+        if (budgetWarning === null) continue
         warned.push(budgetUsd)
-        assert.ok(created.budgetWarning.includes(`too small for ${model}`), created.budgetWarning)
-        assert.ok(created.budgetWarning.includes(`needs about ${about} `), created.budgetWarning)
-        assert.match(created.budgetWarning, /starts all the same if you want it/)
+        assert.ok(budgetWarning.includes(`too small for ${model}`), budgetWarning)
+        assert.ok(budgetWarning.includes(`needs about ${about} `), budgetWarning)
+        assert.match(budgetWarning, /starts all the same if you want it/)
       }
-      assert.deepEqual(warned, tooSmall)
+      assert.deepEqual(warned, tooSmall, model)
       const { leastBudget } = projectsRpc.projectData(ctx, { projectId })
-      assert.equal(leastBudget === null, about === null, 'the form of the dashboard has the number')
-    })
+      assert.equal(leastBudget?.model ?? null, about === null ? null : model, 'for the form')
+    }
+  })
 })

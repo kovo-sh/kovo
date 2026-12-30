@@ -23,7 +23,10 @@ import type { LeastBudget } from '../../shared/scan-budget.ts'
 import { renderRootBrief } from './coding-swarm/coordinator-prompts.ts'
 import { CODING_SWARM_TOOLS } from './coding-swarm/tool-surface.ts'
 import { ROOT_SESSION_TOOLS } from './coding-swarm/root-session.ts'
-import { buildWorkerSystemPrompt, type SwarmSessionKind } from './coding-swarm/swarm-prompt-doctrine.ts'
+import {
+  buildWorkerSystemPrompt,
+  type SwarmSessionKind,
+} from './coding-swarm/swarm-prompt-doctrine.ts'
 
 /** The Root and one worker. A wider wave needs no more: its calls wait until money of the ones under way comes back. */
 const SMALLEST_WAVE_AGENTS = 2
@@ -42,7 +45,12 @@ const instructionsOf = (kind: SwarmSessionKind): string =>
 
 const rootRequestBytes = (): number => {
   const brief = renderRootBrief({
-    ...{ target: '', targetMode: { kind: 'blackbox', liveBaseUrl: '' }, maxChildren: 0, wireIndex: { path: '' } },
+    ...{
+      target: '',
+      targetMode: { kind: 'blackbox', liveBaseUrl: '' },
+      maxChildren: 0,
+      wireIndex: { path: '' },
+    },
   })
   return estimatedRequestBytes([instructionsOf('root'), brief, ROOT_SESSION_TOOLS])
 }
