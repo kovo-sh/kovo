@@ -135,6 +135,7 @@ function lab(t: TestContext, healthcheck: string) {
         lab: compose,
         up: started.up,
         saved: started.saved,
+        waitedMs: started.waitedMs,
         boot,
         secrets: { lab: [], clerk: [], clerkFrom: '' },
       },

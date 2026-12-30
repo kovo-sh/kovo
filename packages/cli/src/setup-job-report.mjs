@@ -190,7 +190,10 @@ const FIX_THEN_RETRY = {
  */
 export const kovoFixes = result => result.fixes ?? []
 
-/** The commands that resolve a lab boot failure, then retry advice that matches who can fix it (`LabBootResult.fixBy`). */
+/**
+ * The commands that resolve a lab boot failure, then retry advice that matches who can fix it (`LabBootResult.fixBy`), unless they
+ * are that retry already.
+ */
 export const labBootFixes = (result, ctx = THIS_COMPUTER) =>
   result.kind === 'needs_human'
     ? result.candidates.map(c => remediation(`Test ${c.service} on port ${c.port}`, labBootEntry(c, ctx)))
@@ -201,7 +204,9 @@ export const labBootFixes = (result, ctx = THIS_COMPUTER) =>
         ? [remediation('Write the lab file as `kovo guide lab-file` says (read that page once), then boot the lab', LAB_BOOT)]
         : result.kind === 'cancelled'
           ? [remediation('Boot the lab again', LAB_BOOT)]
-        : [...kovoFixes(result), remediation(FIX_THEN_RETRY[result.kind === 'failed' ? result.fixBy : 'kovo'], LAB_BOOT)]
+        : kovoFixes(result).some(fix => fix.command === LAB_BOOT)
+          ? kovoFixes(result)
+          : [...kovoFixes(result), remediation(FIX_THEN_RETRY[result.kind === 'failed' ? result.fixBy : 'kovo'], LAB_BOOT)]
 
 const VENDOR_OR_ENTRY = {
   needs_human: 'Choose the service and port Kovo should test.',

@@ -276,6 +276,16 @@ in through the lab's own sign-in provider gets nowhere there: that provider has 
 browser on this computer cannot look up. Nothing is wrong with the lab file. Kovo's own browsers run inside the lab and
 sign in normally, so check a test account with `kovo persona test <handle> --json`.
 
+## A service needs longer than the start waits
+
+A start waits about 5 minutes for the health checks. When a service is still starting then and none has failed, the answer is
+`lab_boot_failed` with `data.fixBy` `kovo`. Its `message` names the service and says how long Kovo waited. The lab file is not
+wrong, and the containers go on running: run `kovo lab boot --json` again, which goes on with them. Repeat it while `message`
+says the same, and look at `kovo lab logs <service> --json` if the log of that service no longer moves.
+
+A seed that has finished runs again at each boot. The label `sh.kovo.one-shot: 'once'` prevents that (`kovo guide lab-file`,
+"Seed test data with a one-shot service").
+
 ## An image build prints nothing new
 
 While an image builds, the progress says how long the build has printed nothing (`no new build output for 14 min`). Some
