@@ -11,6 +11,10 @@ import {
   agentProofAttribution,
   cweFamilyForReceiptClass,
 } from '../src/server/verify/inline/exec-verify-finding-identity.ts'
+import {
+  factScopeOf,
+  reviewedContractOf,
+} from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
 import { lookupVulnTaxonomy } from '../src/vuln-taxonomy.ts'
 
 const FSI = 'forced_session_invalidation'
@@ -23,7 +27,10 @@ describe('forced_session_invalidation taxonomy', () => {
     assert.equal(entry.canonicalCwe, 'CWE-613')
     assert.deepEqual(entry.cweFamily, ['CWE-613'])
     assert.equal(entry.owaspCategory, 'auth-identity')
-    assert.equal(entry.reviewScope, 'access_control')
+    // The scope its `nonAuthz` route already gives every review of this class.
+    assert.equal(entry.reviewScope, 'not_access_control')
+    assert.equal(factScopeOf(FSI), entry.reviewScope)
+    assert.equal(reviewedContractOf(FSI), FSI)
     assert.equal(cweFamilyForReceiptClass(FSI).cwe, 'CWE-613')
     assert.equal(cweOfJudgedClass(FSI), 'CWE-613')
   })

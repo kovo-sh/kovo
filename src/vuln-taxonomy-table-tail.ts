@@ -140,7 +140,7 @@ export const VULN_TAXONOMY_TAIL_ENTRIES: readonly VulnTaxonomyEntry[] = [
     canonicalCwe: 'CWE-613',
     cweFamily: ['CWE-613'],
     dedupeFamily: 'forced_session_invalidation',
-    reviewScope: 'access_control',
+    reviewScope: 'not_access_control',
     owaspCategory: 'auth-identity',
     label: 'forced session termination',
     plainTitle: 'Someone else can sign a user out',
