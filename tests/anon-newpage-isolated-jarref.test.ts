@@ -240,7 +240,7 @@ describe('anon.newPage(): an isolated fork of the round jar per page', () => {
         universe: CANONICAL_LOGIN,
         quiesceOf: HOP_LEASE_ONLY,
         requestGuard: UNGUARDED_REQUESTS,
-        dialogNonces: [],
+        dialogNonces: () => [],
         onExchange: null,
         scrub: text => text,
         entry: { kind: 'navigate' },

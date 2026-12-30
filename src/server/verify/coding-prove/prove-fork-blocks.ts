@@ -545,7 +545,9 @@ export function createKovoPhaseBlocks({ prove }: KovoPhaseBlocksDeps): KovoPhase
 
   /** One readback around a control: exactly one recorded request, bound to no slot. */
   const readAround = (observe: ScriptCallback | null): Promise<RecordedProveExchange | null> =>
-    observe === null ? Promise.resolve(null) : runDiffPhaseAlone(diff, 'afterRead', observe)
+    observe === null
+      ? Promise.resolve(null)
+      : runDiffPhaseAlone(diff, 'afterRead', observe, browserExecArmReceiptOf(state))
 
   /** Run a control thunk between its readbacks. A named one fills a slot, so it is always one exchange. */
   const runControl = async (

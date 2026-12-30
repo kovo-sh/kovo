@@ -166,7 +166,7 @@ describe('live pages and their windows (real Chromium, loopback apps)', () => {
       universe: CANONICAL_LOGIN,
       quiesceOf: HOP_LEASE_ONLY,
       requestGuard: UNGUARDED_REQUESTS,
-      dialogNonces,
+      dialogNonces: () => dialogNonces,
       entry: { kind: 'navigate' },
       jar: { jar: 'lease' },
       ...PLAIN_LIVE_PAGE,

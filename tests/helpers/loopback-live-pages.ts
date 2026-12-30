@@ -78,7 +78,7 @@ export async function loopbackLivePages(
       universe: CANONICAL_LOGIN,
       quiesceOf: HOP_LEASE_ONLY,
       requestGuard: UNGUARDED_REQUESTS,
-      dialogNonces: ['loopbackLiveNonce0123456789abcdefABCDEF'],
+      dialogNonces: () => ['loopbackLiveNonce0123456789abcdefABCDEF'],
       entry: { kind: 'navigate' },
       jar: { jar: 'lease' },
       ...PLAIN_LIVE_PAGE,

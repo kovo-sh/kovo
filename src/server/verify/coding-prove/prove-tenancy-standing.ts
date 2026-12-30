@@ -5,10 +5,19 @@
  * `effect_policy_open` and stays an open lead for the Tier 2 review (`AKS-M4-READ-IDOR: a`,
  * `AUTH-KERNEL-SIMPLIFICATION-H2-WRITES: a`). A round that shows no such effect names the leg it lacks, or the wire fact
  * that answers the claim: a refused probe, an object the anonymous control was served too, a write that changed nothing.
+ *
+ * A served write with no mint shows its effect too when the owner's own reads around it, or the bracketed DB row, moved a
+ * field that is stable without it (`mintFreeEffectShown`); otherwise it lacks its mint (`missing_mutation_canary`).
  */
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import { EFFECT_POLICY_OPEN } from '../../core/ports/reject-reason-codes.ts'
 import { canonicalizeReflectionText } from '../../kernel/fact-graph/text-codecs.ts'
+import { jsonDocument } from '../../kernel/causal/small-domain-diff.ts'
+import {
+  changedPositions,
+  jsonScalarLeaves,
+  sameJsonLeaf,
+} from '../../kernel/causal/terminal-command-calibration.ts'
 import { missingControlUnsat } from '../../kernel/primitives/missing-control-unsat.ts'
 import {
   assessTenantBoundaryRelation,
@@ -18,7 +27,13 @@ import {
 import { binaryExportPresence } from '../../kernel/support/response-leaves.ts'
 import { isAnonExchange } from '../../kernel/support/tenant-identity.ts'
 import { exchangeIsPostRedirectGet } from '../../kernel/support/typed-outcome.ts'
+import { asJson } from '../../kernel/support/json-leaves.ts'
+import {
+  isVolatileMetadataLeaf,
+  isVolatileStateKey,
+} from '../../kernel/support/volatile-state-keys.ts'
 import type { TenancyCanaryInput } from '../../kernel/index.ts'
+import type { probeMovedCells } from './prove-db-peer-deferral.ts'
 import type {
   MintFreeWriteMissFacts,
   MutationCanaryUnstoredFacts,
@@ -59,6 +74,8 @@ export interface TenancyStandingRound {
   /** The minted value the probe wrote (`null`: it carried none). A `write`'s readback must show it. */
   readonly mutationCanary: string | null
   readonly afterRead: RecordedProveExchange | undefined
+  /** The cells the probe moved in its bracketed DB row (empty: none, or no complete bracket). */
+  readonly movedCells: ReturnType<typeof probeMovedCells>
   /** Whether a same-tenant owner and prober are an equal-rank peer claim (a host mint bound the owner). */
   readonly isPeerClaim: boolean
   readonly hierarchy: TenantHierarchyAttestation
@@ -112,6 +129,63 @@ const isServed = (e: RecordedProveExchange): boolean => isHttp2xx(e.status) || i
 const isAccepted = (e: RecordedProveExchange): boolean =>
   isServed(e) || (!decodedRequestOf(e).isReadOperation && exchangeIsPostRedirectGet(e))
 
+/** A field a write touches whatever it means (a timestamp, a version, a trace id): its move shows no effect. */
+const isVolatileField = (name: string): boolean =>
+  isVolatileStateKey(name) || isVolatileMetadataLeaf(name)
+
+/** The innermost object key of a JSON position (`positionKey`), `''` for a bare list. */
+const fieldNameOf = (position: string): string => {
+  const steps = asJson(position) as readonly (readonly ['k', string] | readonly ['i', number])[]
+  return steps.findLast((s): s is readonly ['k', string] => s[0] === 'k')?.[1] ?? ''
+}
+
+const isSameRead = (a: RecordedProveExchange, b: RecordedProveExchange): boolean =>
+  a.actorPersona === b.actorPersona &&
+  a.method === b.method &&
+  a.origin === b.origin &&
+  a.pathAndQuery === b.pathAndQuery &&
+  (a.requestBody ?? '') === (b.requestBody ?? '')
+
+/** Every scalar of a whole served JSON answer, by position (`null`: cut, binary, refused or no JSON). */
+const leavesOf = (e: RecordedProveExchange) =>
+  isHttp2xx(e.status) && e.binaryCustody === undefined && !carriesBrokerCutMark(e.responseHeaders)
+    ? jsonScalarLeaves(jsonDocument(e.responseBody))
+    : null
+
+/**
+ * The owner's own reads show the probe moved a field: the last two reads before it agree on the field, `afterRead` and
+ * every later repeat of it hold one other value, and the target served no other write in between. A field two reads with
+ * no write between them disagree on is volatile, and so is one named as write metadata.
+ */
+function ownerFieldMoved({ probe, afterRead, exchanges }: TenancyStandingRound): boolean {
+  if (afterRead === undefined || afterRead.actorPersona === probe.actorPersona) return false
+  const reads = exchanges.filter(e => isSameRead(e, afterRead) && decodedRequestOf(e).isReadOperation)
+  const [again, before] = reads.filter(e => e.seq < probe.seq).slice(-2)
+  if (again === undefined || before === undefined || afterRead.seq < probe.seq) return false
+  const isOtherWrite = (e: RecordedProveExchange): boolean =>
+    e !== probe &&
+    e.seq > before.seq &&
+    e.seq < afterRead.seq &&
+    !decodedRequestOf(e).isReadOperation &&
+    isAccepted(e)
+  if (exchanges.some(isOtherWrite)) return false
+  const [first, base, now] = [again, before, afterRead].map(leavesOf)
+  if (!first || !base || !now) return false
+  const later = reads.filter(e => e.seq > afterRead.seq).map(leavesOf)
+  const unstable = new Set(changedPositions(first, base))
+  return changedPositions(base, now).some(
+    p =>
+      !unstable.has(p) &&
+      !isVolatileField(fieldNameOf(p)) &&
+      later.every(l => l !== null && sameJsonLeaf(l.get(p), now.get(p))),
+  )
+}
+
+/** A served write that carried no mint still shows its effect: in the owner's own reads, or in the bracketed DB row. */
+const mintFreeEffectShown = (round: TenancyStandingRound): boolean =>
+  round.movedCells.some(c => c.valueClass !== 'temporal' && !isVolatileField(c.column)) ||
+  ownerFieldMoved(round)
+
 /** The code a round's own wire facts stand on (`effect_policy_open`: the effect shows, the policy does not). */
 export function standingTenancyCode(round: TenancyStandingRound): TenancyStandingCode {
   const { mode, probe, owner, victimCanary, mutationCanary, afterRead, exchanges } = round
@@ -130,7 +204,11 @@ export function standingTenancyCode(round: TenancyStandingRound): TenancyStandin
   // A refused probe is the failure itself: no mint would have changed it, so it is named before a missing one.
   if (!isAccepted(probe)) return 'probe_not_ok_or_empty_data'
   const needsMint = mode === 'write' || mode === 'secondary_fk_write'
-  if (needsMint && mutationCanary === null) return 'missing_mutation_canary'
+  // A secondary FK write's readback may be the linked owner object, so only its own mint names the linking row.
+  if (needsMint && mutationCanary === null)
+    return mode === 'write' && mintFreeEffectShown(round)
+      ? EFFECT_POLICY_OPEN
+      : 'missing_mutation_canary'
   if (mode === 'read') {
     if (victimCanary === null || !responseShows(probe, victimCanary))
       return isAbsenceSeen(probe, victimCanary)

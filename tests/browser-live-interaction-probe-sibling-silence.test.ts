@@ -50,7 +50,7 @@ async function round(
     const url = at === 'nonce_url' ? probeUrl : `${FEED}?q=plain`
     const attestor = attestorHelper(calls)
     const lease = new LiveExecAttestation({
-      nonces: [nonce],
+      nonces: () => [nonce],
       helpers: attestor.helpers,
       scrub: t => t,
       signal: new AbortController().signal,

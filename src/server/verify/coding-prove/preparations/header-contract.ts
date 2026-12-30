@@ -190,7 +190,7 @@ async function renderArm(
     page = await runtime.openLivePage(persona, {
       signal,
       requestGuard: seal.requestGuard,
-      dialogNonces: [],
+      dialogNonces: () => [],
       entry: { kind: 'sealed', document: doc },
       // A sealed arm rides its own forked jar: one arm's rotations never reach its twin.
       jar: 'lease',

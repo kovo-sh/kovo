@@ -4,8 +4,9 @@
  *
  *   - `premise`: `--premise '<METHOD> <path>'` (the zero-send RBAC premise query);
  *   - `prove_oracle`: a named oracle (`--oracle <o>`, or the legacy `--prove <o>` alias) settles two isolated rounds;
- *   - `prove_inline`: a bare `--prove`, or a script that calls `kovo.probe(...)`, settles through the universal
- *     witness-gated set settlement (no CLI mode switch needed: the script's own proof mark selects it);
+ *   - `prove_inline`: a bare `--prove`, or a script that calls a proof primitive (`kovo.probe`, `kovo.control`,
+ *     `kovo.crossSite` or `kovo.chain`), settles through the universal witness-gated set settlement (no CLI mode switch
+ *     needed: the script's own proof mark selects it);
  *   - `explore`: everything else runs one zero-custody recon round that never settles.
  *
  * `scriptCallsKovoProve` reads the TypeScript AST (`typescript-v6`, the parser every script preflight shares), so a
@@ -28,10 +29,11 @@ interface KovoRunRouteArgs {
 }
 
 const KOVO_GLOBAL = 'kovo'
-/** The `kovo` member that marks a probe: the `kovo.probe(fn)` block. */
-const isProofMember = (name: string): boolean => name === 'probe'
+/** The `kovo` members only a proof round settles. `kovo.setup` alone claims nothing. */
+const PROOF_MEMBERS: ReadonlySet<string> = new Set(['probe', 'control', 'crossSite', 'chain'])
+const isProofMember = (name: string): boolean => PROOF_MEMBERS.has(name)
 
-/** `kovo.probe` / `kovo?.probe` / `kovo['probe']`: the callee names the `kovo` probe-marking member. */
+/** `kovo.probe` / `kovo?.probe` / `kovo['probe']`: the callee names a `kovo` proof member. */
 function isKovoProveCallee(callee: ts.Expression): boolean {
   const ts = compiler()
   const target = ts.isParenthesizedExpression(callee) ? callee.expression : callee
@@ -51,7 +53,7 @@ function isKovoProveCallee(callee: ts.Expression): boolean {
   return false
 }
 
-/** True when the script's syntax tree holds a `kovo.probe(...)` call (never in comments / strings). */
+/** True when the script's syntax tree holds a proof primitive's call (never in comments / strings). */
 export function scriptCallsKovoProve(scriptSource: string): boolean {
   const ts = compiler()
   if (scriptSource.length === 0) return false

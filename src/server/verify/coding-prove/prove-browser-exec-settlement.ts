@@ -83,6 +83,7 @@ import {
   type LiveJudged,
   liveWitnessNavigationsOf,
   recordLiveNavigations,
+  unarmedPagesHint,
 } from './prove-browser-exec-live-witness.ts'
 import {
   kernelReasonFacts,
@@ -705,7 +706,15 @@ export async function sealBrowserExecRoundWithRenderSweep(
   if (live.kind === 'witnessed') return sealLive(live)
   // Nothing executed on a live page and the sweep rendered nothing: the `probe` arm's own silent page settles
   // the round as never observed settled, never as a refutation.
-  const unswept = () => (live.silent === null ? manual() : sealLive(live.silent))
+  // With no page to judge at all, the missing probe names each page the host could not arm, and why.
+  const unswept = () =>
+    live.silent !== null
+      ? sealLive(live.silent)
+      : settledReject(
+          inferPathTemplate(input, state),
+          'browser_exec_missing_probe_navigation',
+          unarmedPagesHint(live.unarmed),
+        )
   if (sweep.kind === 'unavailable') return unswept()
   const swept = await sweptNavigationsOf(state, sweep)
   if (swept === null) return unswept()
