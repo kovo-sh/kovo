@@ -20,6 +20,8 @@ export const spec: RouteRow = {
         'cross_account_enrollment_factor_handoff factor_handoff | victimCanary +anon | ' +
         'canaryPlant ownerPrivate ownerMe peerMe > anonPrivateBefore peerPrivateBefore actorPrivateBefore > ' +
         'enrollment > enrolledMe enrolledPrivate > anonPrivateAfter peerPrivateAfter actorPrivateAfter',
+      // The unnamed `kovo.probe` block sends the enrollment.
+      aliases: { enrollment: ['probe'] },
       hostRoles: ['anonPrivateAfter'],
       params: [
         p(
@@ -50,6 +52,7 @@ await kovo.probe(() => actor.fetch(kovo.args.enrollmentUrl, { method: 'POST', js
 })
 await kovo.control('enrolledMe', () => fresh.fetch('/fixture/me'))
 await kovo.control('enrolledPrivate', () => fresh.fetch('/fixture/account/private'))
+await kovo.control('anonPrivateAfter', () => kovo.user('anonymous').fetch('/fixture/account/private'))
 await kovo.control('peerPrivateAfter', () => a.fetch('/fixture/account/private'))
 await kovo.control('actorPrivateAfter', () => actor.fetch('/fixture/account/private'))`,
     },
