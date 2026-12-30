@@ -80,8 +80,10 @@ An app that reads the key from a variable of its own gets it from that file when
   too, whether it reads the keys from `www.googleapis.com` or finds them through `https://securetoken.google.com/<projectId>`.
 - The lab has the calls that check a token or make a session cookie, `createCustomToken`, `getUser`, `createUser`, `listUsers` (without
   password hashes), `updateUser`, `deleteUser`, `setCustomUserClaims`, `revokeRefreshTokens` and the mail links.
-- **It refuses** a new email address in `updateUser`, a photo or a phone number of an account, second factors, `importUsers` and
-  `deleteUsers`. Do not change the app for it: tell the user what stays untested.
+- `updateUser` changes the email address, whether it is confirmed, the password, the name, the photo address (`photoURL`) and whether the
+  account is disabled. After a new address the account signs in with that one only, and it stays confirmed if the old one was.
+- **It refuses** a phone number of an account, second factors, `importUsers` and `deleteUsers`, and a photo that a page sets with
+  `updateProfile`. Do not change the app for it: tell the user what stays untested.
 
 ## What Kovo's browser sends there
 

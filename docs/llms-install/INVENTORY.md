@@ -298,7 +298,7 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - FB-07 [ref:firebase] Accounts are made at the first start only. «`accounts` are made at the lab's first start» «After a change to `accounts`, run `kovo lab down --json`»
 - FB-08 [ref:firebase] The app's server finds the lab's service account key at one path. «GOOGLE_APPLICATION_CREDENTIALS: /etc/kovo-firebase/service-account.json»
 - FB-09 [ref:firebase] Never the emulator's variable. «**Never set `FIREBASE_AUTH_EMULATOR_HOST`.**» «Kovo refuses to boot such a lab.»
-- FB-10 [ref:firebase] The app keeps its `firebase-admin`; which calls the lab refuses, and that the app is not changed for it. «11, 12, 13 and 14 all work» «A server that checks tokens with a plain JWT library works too» «**It refuses** a new email address in `updateUser`» «tell the user what stays untested»
+- FB-10 [ref:firebase] The app keeps its `firebase-admin`; what `updateUser` changes, which calls the lab refuses, and that the app is not changed for it. «11, 12, 13 and 14 all work» «A server that checks tokens with a plain JWT library works too» «`updateUser` changes the email address» «**It refuses** a phone number of an account» «tell the user what stays untested»
 - FB-11 [ref:firebase] Mail goes to the catcher, and its links open in the lab. «Its links open in the lab» «set it to the lab's address of the app»
 - FB-12 [ref:firebase] What the lab does not have, and the emulators for the databases. «**Firestore, the Realtime Database, Storage and Functions are not part of it.**»
 - FB-13 [ref:firebase] The checks at every boot. «One that is accepted, or one unclear answer, fails the boot.»

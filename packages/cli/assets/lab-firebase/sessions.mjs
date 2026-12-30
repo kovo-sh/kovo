@@ -34,7 +34,8 @@ export function createSessions({ keys, store, now }) {
     const claims = {
       ...JSON.parse(user.claims ?? '{}'),
       ...session.claims,
-      ...(user.displayName === null ? {} : { name: user.displayName }),
+      // Nobody asked for the token of an account whose name was emptied, or that has a picture: neither gets a claim.
+      ...(user.displayName ? { name: user.displayName } : {}),
       iss: issuer,
       aud: keys.project,
       auth_time: session.authTime,
