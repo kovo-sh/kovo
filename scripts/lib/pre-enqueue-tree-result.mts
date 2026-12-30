@@ -10,6 +10,7 @@ import {
 import type { PreEnqueueFailReason, PreEnqueueResult } from './pre-enqueue-check.mts'
 import { parsePhaseMs } from './pre-enqueue-phase-ms.mts'
 import { slowTestsField } from './pre-enqueue-slow-tests.mts'
+import { suiteCasesField } from './tests-only-failures.mts'
 import { preEnqueueOutputTail } from './pre-enqueue-tree-check.mts'
 
 const { verifyExactCover } = createRequire(import.meta.url)('./remote-sharded-gate.mjs') as {
@@ -131,6 +132,7 @@ export function parseTreeResult(text: string): PreEnqueueResult | null {
     ...(typeof o.sharded === 'number' ? { sharded: o.sharded } : {}),
     ...(phasesMs ? { phasesMs } : {}),
     ...slowTestsField(o.slowTests),
+    ...suiteCasesField(o.suites),
   }
   if (o.ok === true && typeof o.tsc === 'string') {
     const skipped = typeof o.skipped === 'string' ? { skipped: o.skipped } : {}

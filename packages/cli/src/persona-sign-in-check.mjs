@@ -451,7 +451,8 @@ export async function silentClerkAdvice(fetch, clerk, done, projectId, ctx) {
 
 /**
  * The same verdicts, with the likely cause where the app refused the session of an account that Clerk has in no organization: a new
- * Clerk app treats such a user as signed out. Only Clerk knows it, so when it does not say, the words stay as they are.
+ * Clerk app treats such a user as signed out. Only Clerk knows it, so when it does not say, or has its organizations off, the words stay
+ * as they are.
  * @param {import('./lab-clerk.mjs').ClerkFetch} fetch @param {import('./lab-clerk.mjs').PersonaClerk} clerk
  * @param {CheckedPersona[]} done @param {any} detail `projectData()` of the project, with the addresses the accounts sign in with
  * @param {{ projectId: string, repo: string }} lab its project and folder @param {{ platform: string }} ctx

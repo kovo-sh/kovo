@@ -47,6 +47,7 @@ import type { KernelHandleUniverse } from '../../primitives/obligation-types.ts'
 import { decodeUrlencodedPlane, type DecodedPair } from '../../support/decoded-request-plane.ts'
 import { bindEvidence, entryOperationRequirement } from '../../support/evidence-binding.ts'
 import { readStepJson } from '../../support/json-leaves.ts'
+import { hostStampsOf } from '../../support/non-public-wire-stage.ts'
 import { normalizeExchangeOrigin } from '../../support/origin-and-body-primitives.ts'
 import { citedOriginGap } from '../../support/proof-receipt-origin-binding.ts'
 import {
@@ -224,6 +225,7 @@ function entryOf(p: FactEvidenceProjection, arm: CustodyArm, role: ImpactStep['a
       ...(sentText ? { requestBody: sentText } : {}),
       requestHeaders: { ...fact.requestHeaders },
       responseHeaders: { ...fact.responseHeaders },
+      ...hostStampsOf(fact),
     },
   }
 }
@@ -664,7 +666,8 @@ export function adaptAuthBypass(
   if (![...controls, ...probes].every(a => roundIds.has(a.fact.exchangeId)))
     return no('auth_bypass_arms_missing', 'a declared arm is not in the round ledger')
   const ledger: ArmEntry[] = []
-  const prior: ArmEntry[] = []
+  /** The round and the rest of the run, in the sealed order. */
+  const run: ArmEntry[] = []
   const unanswered: UnansweredHop[] = []
   const probeIds = new Set(probes.map(a => a.fact.exchangeId))
   const controlIds = new Set(controls.map(a => a.fact.exchangeId))
@@ -682,7 +685,7 @@ export function adaptAuthBypass(
         )
       if (unansweredIds.has(id))
         unanswered.push(unansweredHopOf(p, entry, input.keptAnswers.get(id) ?? ''))
-      else prior.push(entry)
+      else run.push(entry)
       continue
     }
     const role = controlIds.has(id) ? 'control' : probeIds.has(id) ? 'probe' : 'setup'
@@ -690,11 +693,12 @@ export function adaptAuthBypass(
     if (entry.sentText === null)
       return no('auth_bypass_request_unread', `the request body of "${id}" has no whole reading`)
     ledger.push(entry)
+    run.push(entry)
   }
   const cited = [...ledger, ...unanswered.map(u => u.entry).filter(e => roundIds.has(e.exchangeId))]
   const offTarget = citedOriginGap(normalizeExchangeOrigin, targetOrigin, cited, [])
   if (offTarget !== null) return no('auth_bypass_arm_foreign', offTarget)
-  const run: readonly ArmEntry[] = [...prior, ...ledger]
+  const prior = run.filter(e => !roundIds.has(e.exchangeId))
   const served = ledger.filter(
     e => probeIds.has(e.exchangeId) && outcomeIsOk(foldTranscriptEntryOutcome(e)),
   )
