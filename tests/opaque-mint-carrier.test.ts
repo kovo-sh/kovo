@@ -4,10 +4,12 @@
  *   - TP: under an access-control claim on state the read is a Tier 2 live effect, selected, shown and counted as such;
  *   - CLEAN: a value the request sent, the prober's own, a near miss, a cut body, a public download, a write, and every
  *     claim that is no access-control question on state are none.
+ * A value only a compressed archive member spells counts alike, from a whole archive alone.
  * SYNTHETIC capsules on a generic app.
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
+import { gzipSync } from 'node:zlib'
 import { selectionClassOf } from '../src/server/verify/leads/lead-admission-control-gap.ts'
 import {
   defenseCaseDocOf,
@@ -16,6 +18,7 @@ import {
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
 import {
   opaqueCarrierOf,
+  opaqueMintCarrierOf,
   type CompleteBinaryBody,
 } from '../src/server/verify/policy-corroboration/opaque-mint-carrier.ts'
 import { thinWireEffectOf } from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
@@ -31,7 +34,7 @@ import type {
   KisFact,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { captureHostGapSnapshot } from '../src/server/verify/replay/kis-host-gap-capsule.ts'
-import { zipOf } from './fixtures/archive-fixtures.ts'
+import { tarOf, zipOf } from './fixtures/archive-fixtures.ts'
 import { closeScan } from './helpers/close-scan.ts'
 import { templatedExport } from './helpers/fn6-k5-rounds.ts'
 import { ORIGIN } from './helpers/review-lead-premise-fixture.ts'
@@ -244,14 +247,134 @@ test('an exported artifact capsule attributes its planted value to the principal
   assert.equal(causalCapsuleCanaries(unsent, new Map())[0]?.ownerPersona, 'host')
 })
 
+// ---- a value only a decoded archive member spells ----
+
+const RAW_MEMBER = Buffer.from([0xff, 0xfe, 0x00, 0x81])
+const rowsOf = (value: string): Buffer => Buffer.from(`id,note\n${'1,row\n'.repeat(40)}2,${value}\n`)
+/** A workbook: a deflated sheet beside an image no text codec reads. */
+const xlsxWith = (value: string): Buffer =>
+  zipOf([
+    {
+      name: 'xl/worksheets/sheet1.xml',
+      data: Buffer.from(`<worksheet>${'<c><v>1</v></c>'.repeat(40)}<t>${value}</t></worksheet>`),
+      deflate: true,
+    },
+    { name: 'xl/media/image1.png', data: RAW_MEMBER, deflate: false },
+  ])
+const zipWith = (value: string): Buffer =>
+  zipOf([
+    { name: 'rows.csv', data: rowsOf(value), deflate: true },
+    { name: 'logo.png', data: RAW_MEMBER, deflate: false },
+  ])
+const tarWith = (value: string): Buffer =>
+  tarOf([
+    { name: 'rows.csv.gz', data: gzipSync(rowsOf(value)) },
+    { name: 'logo.png', data: RAW_MEMBER },
+  ])
+const tarGzWith = (value: string): Buffer =>
+  gzipSync(
+    tarOf([
+      { name: 'rows.csv', data: rowsOf(value) },
+      { name: 'logo.png', data: RAW_MEMBER },
+    ]),
+  )
+const gzWith = (value: string): Buffer => gzipSync(rowsOf(value))
+
+const carrierIn = (round: Round) => {
+  const s = roundOf(round)
+  return opaqueMintCarrierOf(s, probeIn(s))
+}
+const servedWith = (bytes: Buffer, headers: Record<string, string>): Partial<KisFact> => {
+  const served = servedBytes(bytes)
+  return { ...served, responseHeaders: { ...served.responseHeaders, ...headers } }
+}
+
+describe('a compressed archive member', () => {
+  for (const [name, exportWith] of [
+    ['.xlsx', xlsxWith],
+    ['.zip', zipWith],
+    ['.gz', gzWith],
+    ['.tar', tarWith],
+    ['.tar.gz', tarGzWith],
+  ] as const) {
+    const bytes = exportWith(MINT)
+
+    test(`TP: ${name} shows the value only once decoded`, () => {
+      assert.equal(bytes.includes(MINT), false, 'the raw bytes never spell it')
+      const carrier = { kind: 'opaque_bytes', byteLength: bytes.length }
+      assert.deepEqual(carrierIn({ probe: servedBytes(bytes) }), carrier)
+      const sized = servedWith(bytes, { 'Content-Length': String(bytes.length) })
+      assert.deepEqual(carrierIn({ probe: sized }), carrier, 'an exact declared length')
+      const settled = settle({ probe: servedBytes(bytes) })
+      assert.ok(settled.kind === 'live_effect' && settled.effect.kind === 'disclosure')
+      assert.deepEqual(settled.effect.bearing, { kind: 'principal', mint: 'counterparty' })
+    })
+
+    test(`CLEAN: ${name} without another principal's unsent value`, () => {
+      const probe = servedBytes(bytes)
+      assert.equal(carrierIn({ probe: servedBytes(exportWith('own rows')) }), null)
+      assert.equal(carrierIn({ probe: servedBytes(exportWith(MINT.toLowerCase())) }), null)
+      assert.equal(carrierIn({ probe, canary: canaryOf('member-a') }), null, "the prober's own")
+      assert.equal(carrierIn({ probe: { ...probe, query: { note: MINT } } }), null, 'an echo')
+    })
+
+    test(`CLEAN: ${name} that is not the whole archive`, () => {
+      const length = String(bytes.length)
+      const parts: ReadonlyArray<readonly [string, Partial<KisFact>]> = [
+        ['206', { ...servedBytes(bytes), status: 206 }],
+        ['content-range', servedWith(bytes, { 'Content-Range': `bytes 0-9/${length}` })],
+        ['blank content-range', servedWith(bytes, { 'content-range': '' })],
+        ['longer declared body', servedWith(bytes, { 'content-length': String(bytes.length + 1) })],
+        ['shorter declared body', servedWith(bytes, { 'content-length': '1' })],
+        ['malformed length', servedWith(bytes, { 'content-length': `${length}, ${length}` })],
+        [
+          'repeated length',
+          servedWith(bytes, { 'content-length': length, 'Content-Length': length }),
+        ],
+        ['cut mark', servedWith(bytes, { 'x-kovo-truncated': '1' })],
+        [
+          'cut custody',
+          { responseBinary: { bodyBase64: bytes.toString('base64'), truncated: true } },
+        ],
+        ['missing tail', servedBytes(bytes.subarray(0, bytes.length >> 1))],
+      ]
+      for (const [part, probe] of parts) assert.equal(carrierIn({ probe }), null, part)
+    })
+  }
+
+  test('a partial archive is no carrier even where its raw bytes spell the value', () => {
+    assert.equal(carrierIn({ probe: { status: 206 } }), null)
+  })
+
+  test('the whole-archive checks leave a body that is no archive alone', () => {
+    const bytes = Buffer.concat([RAW_MEMBER, Buffer.from(MINT)])
+    const probe = servedWith(bytes, { 'content-length': '1' })
+    assert.deepEqual(carrierIn({ probe }), { kind: 'opaque_bytes', byteLength: bytes.length })
+  })
+
+  test('CLEAN decoy: a shared asset pack that is no export', () => {
+    const path = '/assets/theme-pack.zip'
+    const pack = { path, ...servedBytes(zipWith('theme defaults')) }
+    assert.equal(carrierIn({ probe: pack }), null)
+    assert.notEqual(settle({ probe: pack }).kind, 'live_effect')
+    // Published to everyone, it is a public object even where a member holds a planted value.
+    const published = { path, ...servedBytes(zipWith(MINT)) }
+    const settled = settle({ probe: published, beside: [{ ...ANON, ...published }] })
+    assert.equal(settled.kind === 'refused' && settled.reason, 'anonymous_public_object')
+  })
+})
+
 describe('E3: the production close', () => {
-  for (const [name, value, opaque] of [
-    ['TP', MINT, 1],
-    ['CLEAN', 'own rows', 0],
+  for (const [name, bytes, opaque] of [
+    ['TP', archiveWith(MINT), 1],
+    ['CLEAN', archiveWith('own rows'), 0],
+    ['TP .xlsx member', xlsxWith(MINT), 1],
+    ['CLEAN .xlsx member', xlsxWith('own rows'), 0],
+    ['TP .tar.gz member', tarGzWith(MINT), 1],
   ] as const)
     test(`${name}: policy.review.mint_carrier.opaque_bytes = ${opaque}`, async t => {
       const s = await closeScan(t)
-      s.seal(roundOf({ probe: servedBytes(archiveWith(value)) }))
+      s.seal(roundOf({ probe: servedBytes(bytes) }))
       const session = s.open()
       await s.close(session, 'complete')
       const { trace } = session.graph
