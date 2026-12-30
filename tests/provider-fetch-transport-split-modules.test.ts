@@ -77,15 +77,17 @@ test('a stream charge is final only when the provider counted it or served nothi
   const served = { failed: false, refusedUnserved: false }
   const cut = { failed: true, refusedUnserved: false }
   const spent = { usd: 0.25, tokens: 15 }
+  const counted = { ...spent, outputTokens: 5 }
   const nothing = { usd: 0, tokens: 0 }
   const charge = chargeOfStream
-  assert.deepEqual(charge(settled('provider_reported', true), cut), { kind: 'known', ...spent })
-  assert.deepEqual(charge(settled('token_rates', true), served), { kind: 'known', ...spent })
+  assert.deepEqual(charge(settled('provider_reported', true), cut), { kind: 'known', ...counted })
+  assert.deepEqual(charge(settled('token_rates', true), served), { kind: 'known', ...counted })
   assert.deepEqual(charge(settled('token_rates', true), cut), { kind: 'unknown', ...spent })
   assert.deepEqual(charge(settled('token_rates', false), served), { kind: 'unknown', ...nothing })
   assert.deepEqual(charge(settled('token_rates', false), { failed: true, refusedUnserved: true }), {
     kind: 'known',
     ...nothing,
+    outputTokens: 0,
   })
 })
 

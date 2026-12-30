@@ -1,19 +1,26 @@
 // The money a run keeps back to judge what it found. State only: `llm-spend-ledger.ts` reads it when a call of the main
 // part asks for money, and answers the cases that ask to be judged.
 //
-// One judging is priced as its first call is set aside: every byte of its input a token, and the whole output ceiling. The
-// calls that follow, and the check a conviction needs, are paid from what the ceilings leave over, so one check and one
-// further judging are always kept beside the cases that wait. That is also what is kept before the first case is found.
-import type { LlmCallRates } from '../core/ports/llm-spend.ts'
+// What is kept is an estimate, and no bound: every call of a judging is set aside at the most it can cost when it is made. A
+// judging is priced at what judgings of this run have cost, and until one ended at what recorded runs used
+// (`RECORDED_JUDGING_USE`), but never below what its first call needs to be let go at all. One further judging and one check
+// are always kept beside the cases that wait. That is also what is kept before the first case is found.
+import { RECORDED_JUDGING_USE } from '../core/budgets/run-safety-budgets-llm.ts'
+import type { JudgingConversation, LlmCallRates } from '../core/ports/llm-spend.ts'
 
-/** What the calls of one judging can cost at most, at the prices of the model that judges. */
+/** What judging costs at the prices of the model that judges. */
 export interface JudgingPrices {
   readonly model: string
   /** The request of a judging without a case: the instructions every one of them carries. */
   readonly emptyRequestBytes: number
-  readonly callUsd: (requestBytes: number, listed: LlmCallRates | null) => number
-  /** The separate check of a conviction's claims, over no more input than the case itself, sent twice: to read, then to report. */
-  readonly checkUsd: (requestBytes: number, listed: LlmCallRates | null) => number
+  /** `RECORDED_JUDGING_USE`, priced: one judging without its check, and one check. */
+  readonly recordedUsd: Readonly<Record<JudgingConversation['kind'], number>>
+  /** The most one judging call can cost whose reply is no longer than `outputTokens`. */
+  readonly callUsd: (
+    requestBytes: number,
+    outputTokens: number,
+    listed: LlmCallRates | null,
+  ) => number
 }
 
 /** `not_paid`: what is left cannot pay for the case. */
@@ -29,6 +36,37 @@ interface AskingCase {
 
 const sum = (values: Iterable<number>): number => [...values].reduce((n, v) => n + v, 0)
 
+/** What one judging, its check, and the checks per judging are taken to use. */
+interface Uses {
+  readonly prices: JudgingPrices
+  readonly judgeUsd: number
+  readonly checkUsd: number
+  readonly checksPerJudging: number
+}
+
+/** The conversations of one kind that were charged, and what for. */
+class Charged {
+  private readonly byId = new Map<string, number>()
+
+  add(id: string, usd: number): void {
+    this.byId.set(id, this.of(id) + usd)
+  }
+
+  of(id: string): number {
+    return this.byId.get(id) ?? 0
+  }
+
+  /** How many of `ids` were charged, and their mean. */
+  meanOf(ids: Iterable<string>): { readonly count: number; readonly usd: number } {
+    const charged = [...ids].map(id => this.of(id)).filter(usd => usd > 0)
+    return { count: charged.length, usd: sum(charged) / Math.max(1, charged.length) }
+  }
+
+  ids(): Iterable<string> {
+    return this.byId.keys()
+  }
+}
+
 export class JudgingMoney {
   /** Set aside for judging calls under way: already on the run row, so it is not kept a second time. */
   underWayUsd = 0
@@ -39,6 +77,18 @@ export class JudgingMoney {
   /** Request bytes per case. */
   private readonly waiting = new Map<string, number>()
   private readonly open = new Map<string, number>()
+  /** Cases whose judging is over. */
+  private readonly judged = new Set<string>()
+  /** Request bytes of the case opened last: the next one found is taken to be as large. */
+  private lastOpenedBytes = 0
+  private readonly charges: Readonly<Record<JudgingConversation['kind'], Charged>> = {
+    judge: new Charged(),
+    check: new Charged(),
+  }
+  private readonly longestReply: Record<JudgingConversation['kind'], number> = {
+    judge: RECORDED_JUDGING_USE.judge.longestReplyTokens,
+    check: RECORDED_JUDGING_USE.check.longestReplyTokens,
+  }
   private readonly asking: AskingCase[] = []
   private readonly listed: ReadonlyMap<string, LlmCallRates>
 
@@ -70,26 +120,42 @@ export class JudgingMoney {
     return this.open.size > 0 || this.isOpening
   }
 
-  /** Kept whatever ends or settles: one judging, for the next case to be found. */
+  /** One call of a judging was charged. */
+  charged(conversation: JudgingConversation, usd: number): void {
+    const id = conversation.kind === 'judge' ? conversation.caseId : conversation.checkId
+    this.charges[conversation.kind].add(id, usd)
+  }
+
+  replied(kind: JudgingConversation['kind'], outputTokens: number): void {
+    this.longestReply[kind] = Math.max(this.longestReply[kind], outputTokens)
+  }
+
+  /** The longest reply to reckon with: a call that cannot pay for it is not worth making. */
+  longestReplyOf(kind: JudgingConversation['kind']): number {
+    return this.longestReply[kind]
+  }
+
+  /** Kept whatever ends or settles: one judging and its check, for the next case to be found. */
   leastUsd(): number {
-    if (this.prices === null) return 0
-    return this.callUsd(this.prices.emptyRequestBytes) + this.checkUsd(0)
+    const uses = this.uses()
+    return uses === null ? 0 : this.nextUsd(uses)
   }
 
   /** What the main part must leave now. */
   keptUsd(): number {
-    if (this.prices === null) return 0
-    const sizes = [...this.waiting.values(), ...this.open.values()]
-    const cases = sum(sizes.map(bytes => this.callUsd(bytes)))
-    const next = this.callUsd(this.prices.emptyRequestBytes)
-    return next + this.checkUsd(Math.max(0, ...sizes)) + Math.max(0, cases - this.underWayUsd)
+    const uses = this.uses()
+    if (uses === null) return 0
+    const waiting = sum([...this.waiting.values()].map(bytes => this.caseUsd(uses, bytes)))
+    return this.nextUsd(uses) + waiting + Math.max(0, this.openUsd(uses) - this.underWayUsd)
   }
 
   /** Open the case now if `freeUsd` pays for it beside the open ones. */
   tryOpen(caseId: string, requestBytes: number, freeUsd: number): boolean {
     if (!this.fits(requestBytes, freeUsd)) return false
     this.waiting.delete(caseId)
+    this.judged.delete(caseId)
     this.open.set(caseId, requestBytes)
+    this.lastOpenedBytes = requestBytes
     return true
   }
 
@@ -122,28 +188,55 @@ export class JudgingMoney {
 
   /** The case needs no money any more: its judging is over, or it will not be judged. */
   ended(caseId: string): void {
-    this.open.delete(caseId)
+    if (this.open.delete(caseId)) this.judged.add(caseId)
     this.waiting.delete(caseId)
   }
 
   private fits(requestBytes: number, freeUsd: number): boolean {
     if (freeUsd <= 0) return false // also for a model without a price: a spent budget opens nothing
-    if (this.prices === null) return true
-    const sizes = [...this.open.values(), requestBytes]
-    const calls = sum(sizes.map(bytes => this.callUsd(bytes)))
-    return calls + this.checkUsd(Math.max(...sizes)) <= freeUsd
+    const uses = this.uses()
+    if (uses === null) return true
+    return this.openUsd(uses) + this.judgingUsd(uses, requestBytes) + uses.checkUsd <= freeUsd
   }
 
-  private rates(): LlmCallRates | null {
-    return this.prices === null ? null : (this.listed.get(this.prices.model) ?? null)
-  }
-
-  private callUsd(bytes: number): number {
-    return this.prices?.callUsd(bytes, this.rates()) ?? 0
-  }
-
-  private checkUsd(bytes: number): number {
+  /** What this run's judgings have used; what recorded ones did until it has its own. `null`: the run judges nothing. */
+  private uses(): Uses | null {
     const { prices } = this
-    return prices?.checkUsd(Math.max(bytes, prices.emptyRequestBytes), this.rates()) ?? 0
+    if (prices === null) return null
+    const judge = this.charges.judge.meanOf(this.judged)
+    const check = this.charges.check.meanOf(this.charges.check.ids())
+    return {
+      prices,
+      judgeUsd: judge.count > 0 ? judge.usd : prices.recordedUsd.judge,
+      checkUsd: check.count > 0 ? check.usd : prices.recordedUsd.check,
+      checksPerJudging:
+        judge.count > 0
+          ? check.count / (judge.count + this.open.size)
+          : RECORDED_JUDGING_USE.checksPerJudging,
+    }
+  }
+
+  private nextUsd(uses: Uses): number {
+    const bytes = Math.max(uses.prices.emptyRequestBytes, this.lastOpenedBytes)
+    return this.judgingUsd(uses, bytes) + uses.checkUsd
+  }
+
+  /** What the open cases still need. */
+  private openUsd(uses: Uses): number {
+    return sum(
+      [...this.open].map(([id, bytes]) => this.caseUsd(uses, bytes, this.charges.judge.of(id))),
+    )
+  }
+
+  /** One case, with the checks its share of the convictions needs; `spentUsd` of it was charged already. */
+  private caseUsd(uses: Uses, requestBytes: number, spentUsd = 0): number {
+    return this.judgingUsd(uses, requestBytes, spentUsd) + uses.checksPerJudging * uses.checkUsd
+  }
+
+  /** One judging without its check: what is left of its usual cost, or its next call if that is more. */
+  private judgingUsd({ prices, judgeUsd }: Uses, requestBytes: number, spentUsd = 0): number {
+    const listed = this.listed.get(prices.model) ?? null
+    const callUsd = prices.callUsd(requestBytes, this.longestReplyOf('judge'), listed)
+    return Math.max(judgeUsd - spentUsd, callUsd)
   }
 }

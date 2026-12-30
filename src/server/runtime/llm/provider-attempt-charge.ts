@@ -35,5 +35,6 @@ export function chargeOfStream(
   const final =
     usage.costSource === 'provider_reported' ||
     (reported && usage.costSource === 'token_rates' && !end.failed)
-  return { kind: final || end.refusedUnserved ? 'known' : 'unknown', ...spent }
+  if (!final && !end.refusedUnserved) return { kind: 'unknown', ...spent }
+  return { kind: 'known', ...spent, outputTokens: reported ? usage.outputTokens : 0 }
 }
