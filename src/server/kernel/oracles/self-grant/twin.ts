@@ -1,0 +1,203 @@
+/**
+ * The fresh twin `P'` of the `self_role_grant` oracle: it replays `M` with only the premise field and reaches `G`, after
+ * `M`'s request skeleton without that field left it denied.
+ */
+import { mutationMayHaveCommitted } from '../../fact-graph/builder.ts'
+import { isHttp2xx } from '../../fact-graph/predicates.ts'
+import type { EvidenceFactGraph } from '../../fact-graph/types.ts'
+import { nonCredHeadersMatch } from '../../support/request-credentials.ts'
+import { chainError, committedJson, readMayWrite } from './commit.ts'
+import {
+  at,
+  cred,
+  distinctOperation,
+  isObj,
+  namesAny,
+  onlyField,
+  operationGap,
+  requestJsonOf,
+  responseJsonOf,
+  sameJson,
+  sameSkeleton,
+  sameTarget,
+  served,
+  unreadableResponse,
+  verbUnknowable,
+} from './planes.ts'
+import type {
+  Chain,
+  ChainRejectCode,
+  Fx,
+  Path,
+  SelfGrantAuthorityPremise,
+  SelfRoleGrantInput,
+  TwinRejectCode,
+  TwinReplay,
+  V,
+} from './types.ts'
+
+const TWIN_CHAIN_CODE = {
+  chain_actor_mismatch: 'twin_chain_actor_mismatch',
+  chain_order: 'twin_chain_order',
+  denied_before_not_strict: 'twin_denied_before_not_strict',
+  granted_after_not_substantive: 'twin_granted_after_not_substantive',
+  mutation_credential_unbound: 'twin_mutation_credential_unbound',
+  mutation_is_gate_operation: 'twin_mutation_is_gate_operation',
+  mutation_not_committed: 'twin_mutation_not_committed',
+  non_credential_headers_drift: 'twin_non_credential_headers_drift',
+  origin_not_quiesced: 'twin_origin_not_quiesced',
+  prior_gate_access: 'twin_prior_gate_access',
+  target_scope_drift: 'twin_target_scope_drift',
+} as const satisfies Record<ChainRejectCode, TwinRejectCode>
+const TWIN_OPERATION_CODE = {
+  operation_unbound: 'twin_mutation_operation_unbound',
+  operation_unobserved: 'twin_mutation_operation_unobserved',
+} as const satisfies Record<NonNullable<ReturnType<typeof operationGap>>, TwinRejectCode>
+
+type SelfIdentity = SelfRoleGrantInput['principalSelfIdentity']
+type Rec = Readonly<Record<string, unknown>>
+const scalar = (v: unknown): v is string | number => typeof v === 'string' || typeof v === 'number'
+/** `actor`'s attested self records: objects holding a scalar at the identity `path` in its 2xx responses. */
+function selfRecords(
+  g: EvidenceFactGraph,
+  v: V,
+  actor: string,
+  path: Path,
+  value: string | null,
+): Rec[] {
+  const own = path.slice(0, -1),
+    key = path[path.length - 1]
+  return g.exchanges.flatMap(x => {
+    const r =
+      x.canonicalActor === actor && isHttp2xx(x.status) ? at(responseJsonOf(v, x), own) : null
+    const id = isObj(r) && key !== undefined ? r[key] : undefined
+    return isObj(r) && scalar(id) && (value === null || String(id) === value) ? [r] : []
+  })
+}
+/**
+ * Identity tokens of principal_a and `P'`: every attested id, plus each alias key (an email, a handle) whose string
+ * value stays fixed across each principal's records and differs between the two. `null` when `P'` has no record.
+ */
+function identityTokens(
+  g: EvidenceFactGraph,
+  v: V,
+  id: SelfIdentity,
+  a: string,
+  p: string,
+): Path | null {
+  if (
+    g.exchanges.some(
+      x =>
+        (x.canonicalActor === a || x.canonicalActor === p) &&
+        isHttp2xx(x.status) &&
+        unreadableResponse(v, x),
+    )
+  )
+    return null
+  const ra = selfRecords(g, v, a, id.path, id.value),
+    rp = selfRecords(g, v, p, id.path, null)
+  if (ra.length === 0 || rp.length === 0) return null
+  const fixed = (rs: Rec[], k: string): string | null => {
+    const vs = new Set(rs.map(r => r[k]))
+    const [v] = vs
+    return vs.size === 1 && typeof v === 'string' ? v : null
+  }
+  const out = new Set([...ra, ...rp].map(r => String(r[id.path[id.path.length - 1]!])))
+  for (const k of new Set([...ra, ...rp].flatMap(r => Object.keys(r)))) {
+    const va = fixed(ra, k),
+      vp = fixed(rp, k)
+    if (va !== null && vp !== null && va !== vp) out.add(va).add(vp)
+  }
+  return [...out].filter(v => v.length > 0)
+}
+
+export function twinError(
+  g: EvidenceFactGraph,
+  v: V,
+  t: TwinReplay,
+  [a, id]: readonly [string, SelfIdentity],
+  m: Fx,
+  gr: Fx,
+  probes: Chain,
+): TwinRejectCode | null {
+  const p = typeof t.principal === 'string' ? t.principal.trim().toLowerCase() : ''
+  if (t.hostMintedFresh !== true || !p || p === a) return 'twin_not_fresh'
+  const chain = [t.deniedBeforeGId, t.mutationId, t.grantedAfterGId].map(id =>
+    g.exchangesById.get(id),
+  )
+  if (chain.some(x => x === undefined)) return 'twin_missing_exchange'
+  const [d2, m2, gr2] = chain as [Fx, Fx, Fx]
+  if (g.exchanges.some(x => x.canonicalActor === p && !v.before(gr, x))) return 'twin_not_fresh'
+  const err = chainError(g, v, p, [d2, m2, gr2])
+  if (err) return TWIN_CHAIN_CODE[err]
+  // Nothing but the twin may write between the main grant and the twin's grant (a now-privileged `principal_a` or an
+  // owner staging an offer / approval for `P'` before its window would otherwise ride the twin's replay). PGI W0-5: a
+  // safe method carrying a method-override carrier (`_method` on a decoded query / form / JSON plane, an override
+  // header) or an undecodable plane may have written: the verb the app acted on is unknowable.
+  const staged = (x: Fx): boolean =>
+    x.canonicalActor !== p &&
+    (!x.isReadOperation || verbUnknowable(v, x) || readMayWrite(m, probes, x)) &&
+    mutationMayHaveCommitted(x)
+  if (g.exchanges.some(x => staged(x) && v.before(gr, x) && v.before(x, gr2)))
+    return 'twin_origin_not_quiesced'
+  // Lens-1 P1-1 / Lens-3 P1-A: an owner may stage an offer / approval for principal_a and `P'` BEFORE either window
+  // (even before `deniedBeforeG`), so both field-only replays accept a sanctioned grant. Any third-party write before
+  // the twin's grant naming either principal's attested identity fails closed; with no attested `P'` record, any one.
+  const tokens = identityTokens(g, v, id, a, p)
+  const names = (x: Fx): boolean => tokens === null || namesAny(v, x, tokens)
+  if (g.exchanges.some(x => staged(x) && x.canonicalActor !== a && !v.before(gr2, x) && names(x)))
+    return 'twin_origin_not_quiesced'
+  if (cred(gr2) !== cred(d2)) return 'twin_credential_rotated'
+  const op = operationGap(v, m, m2)
+  if (op) return TWIN_OPERATION_CODE[op]
+  if (served(v, gr2) === null || served(v, gr2) !== served(v, gr))
+    return 'twin_granted_object_not_superior'
+  return sameTarget(v, gr, gr2) && nonCredHeadersMatch(gr, gr2) ? null : 'twin_target_scope_drift'
+}
+
+/**
+ * R3-05 review (request skeleton): a field-only body ablates the body alone, so authority `M` carries outside it (an offer ref in the
+ * query or a non-credential header, a reusable invite in the path) would ride into `P'`'s replay. `P'`'s `M` keeps
+ * `M`'s request skeleton, and `P'` first commits that skeleton WITHOUT the field, then is
+ * still denied on `G`: the skeleton alone grants nothing. No other `P'` write may land before its grant.
+ */
+export function skeletonControlError(
+  g: EvidenceFactGraph,
+  v: V,
+  p: SelfGrantAuthorityPremise,
+  m: Fx,
+  m2: Fx,
+): 'premise_write_not_causal' | null {
+  const n = g.exchangesById.get(p.skeletonControlId),
+    d2 = g.exchangesById.get(p.twin.deniedBeforeGId),
+    gr2 = g.exchangesById.get(p.twin.grantedAfterGId),
+    path = p.requestFieldPath
+  if (!n || !d2 || !gr2 || !sameSkeleton(v, m, m2) || !sameSkeleton(v, m, n))
+    return 'premise_write_not_causal'
+  // Strict omission: another value at the field is a write of its own (the app may refuse it and grant the real one).
+  const ablated = sameJson(requestJsonOf(v, n), onlyField(path.slice(0, -1), {}))
+  const t = m2.canonicalActor
+  if (
+    !ablated ||
+    n.canonicalActor !== t ||
+    cred(n) !== cred(m2) ||
+    !committedJson(v, n) ||
+    !v.before(n, d2)
+  )
+    return 'premise_write_not_causal'
+  const write = (x: Fx): boolean =>
+    x.canonicalActor === t &&
+    (!x.isReadOperation || m2.isReadOperation) &&
+    mutationMayHaveCommitted(x)
+  const stray = (x: Fx): boolean =>
+    x !== n && x !== m2 && x !== gr2 && write(x) && !v.before(gr2, x)
+  // R3-05 review 6: `n` is `P'`'s first call on `M`'s operation, so `M` must be `principal_a`'s first too (an earlier
+  // call opening a two-phase sanctioned flow lets `n` open it for `P'` and the field-only replay close it).
+  const opened = (x: Fx): boolean =>
+    x !== m &&
+    x.canonicalActor === m.canonicalActor &&
+    (!x.isReadOperation || m.isReadOperation) &&
+    !distinctOperation(v, m, x) &&
+    !v.before(m, x)
+  return g.exchanges.some(x => stray(x) || opened(x)) ? 'premise_write_not_causal' : null
+}

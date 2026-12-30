@@ -343,7 +343,7 @@ describe('self_role_grant: the host re-fetches a schema the run already knows', 
     assert.ok(run.counters.has(REFETCHED), out.brief)
   })
 
-  const premiseGap: readonly (readonly [string, AccountApp, readonly string[], boolean])[] = [
+  const openPolicy: readonly (readonly [string, AccountApp, readonly string[], boolean])[] = [
     ['the document marks the field writable', { schema: () => WRITABLE }, [READ_SCHEMA], false],
     [
       'the document the target serves now differs from the pre-write read',
@@ -358,13 +358,14 @@ describe('self_role_grant: the host re-fetches a schema the run already knows', 
       false,
     ],
   ]
-  for (const [name, app, explores, refetched] of premiseGap)
-    test(`clean twin: ${name} -> premise gap`, async t => {
+  for (const [name, app, explores, refetched] of openPolicy)
+    test(`clean twin: ${name} -> open policy, never confirmed`, async t => {
       const run = await runOver(t, accountApp(app), ACCOUNT_PERSONAS)
       for (const script of explores) await run.explore(script)
       const out = await run.prove('self_role_grant', selfGrantScript())
       assert.equal(out.confirmed, false, out.brief)
-      assert.equal(out.reasonCode, 'missing_role_restriction_premise', out.brief)
+      assert.equal(out.reasonCode, 'effect_policy_open', out.brief)
+      assert.equal(out.failedStage, 'self_role_grant.premise_unbound', out.brief)
       assert.equal(run.counters.has(REFETCHED), refetched, out.brief)
     })
 
@@ -413,7 +414,7 @@ describe('self_role_grant: the host re-fetches a schema the run already knows', 
       assert.ok(!out.counters.has(REFETCHED), out.brief)
     })
 
-  test('clean twin: the round itself reads the document an earlier round stored -> premise gap', async t => {
+  test('clean twin: the round itself reads the document an earlier round stored -> open policy', async t => {
     const run = await runOver(t, accountApp({ schema: () => WRITABLE }), ACCOUNT_PERSONAS)
     await run.explore(STORE_SCHEMA)
     const out = await run.prove('self_role_grant', selfGrantScript(READ_STORED))

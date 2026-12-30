@@ -1,7 +1,7 @@
 /**
  * The scoped self-grant / resource RBAC kernel proves a role from structure, never from its name (AST, comments ignored):
  *
- *  - PURE files (the two oracles, the scoped lattice, the scoped persona rank): no `RegExp`, no rank table, no
+ *  - PURE files (the two oracles and their leaves, the scoped lattice, the scoped persona rank): no `RegExp`, no rank table, no
  *    role-vocabulary literal or role-keyed table entry, no string-literal comparison against a role-shaped read.
  *  - PRODUCERS (their premise builders and settlements): no rank table and no role-set check (wire codecs keep regex).
  *  - The value-import closure of both, and every importer of a legacy `ROLE_RANK` export: only the legacy modules of
@@ -14,6 +14,10 @@ import type { RepoInvariant, RepoInvariantContext } from '../check-repo-invarian
 
 const PURE = [
   'src/server/kernel/oracles/self-role-grant.ts',
+  'src/server/kernel/oracles/self-grant/commit.ts',
+  'src/server/kernel/oracles/self-grant/planes.ts',
+  'src/server/kernel/oracles/self-grant/twin.ts',
+  'src/server/kernel/oracles/self-grant/types.ts',
   'src/server/kernel/oracles/resource-scoped-rbac.ts',
   'src/server/kernel/support/scoped-capability-lattice.ts',
   'src/server/core/auth/scoped-persona-rank.ts',
