@@ -946,7 +946,10 @@ for (const [at, put] of Object.entries(AT_PATH))
 test('status asks about another folder at the path of a lab that runs with a start record, as the next setup does', async t => {
   const pc = await computer(t)
   REPLACED['a plain folder']({ ...pc, desk: pc.shop })
-  const steps = ['Confirm the folder that is there now', 'Start the lab with the folder that is there now']
+  const steps = [
+    'Confirm the folder that is there now',
+    'Start the lab with the folder that is there now',
+  ]
   for (const [i, command] of ['status', 'setup'].entries()) {
     const { envelope, stdout } = await pc.kovo(command)
     assert.equal(envelope.status, 'needs_human', stdout)
