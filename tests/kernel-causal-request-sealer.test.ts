@@ -390,6 +390,8 @@ const span = (exchangeId: string, startedAtMs: number, endedAtMs: number) => ({
   endedAtMs,
 })
 const post = (who: string, path: string, body: unknown, status = 200): Raw => ({
+  // Host-attested member custody: the carrier-writer gate admits only an attested unprivileged writer.
+  role: 'member',
   method: 'POST',
   pathAndQuery: path,
   requestHeaders: { ...plane(who), 'content-type': 'application/json' },

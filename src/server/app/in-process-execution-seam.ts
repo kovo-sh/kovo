@@ -30,6 +30,7 @@ import {
   runCommand,
   type PersonaPlantedRow,
 } from '../../domain.ts'
+import type { PersonaPrivilege } from '../../domain/persona.ts'
 import { maxRpsPerOriginCeiling } from '../../domain/primitives.ts'
 import {
   basicAuthorizationValue,
@@ -75,6 +76,11 @@ export interface InProcessPersonaConfig {
   readonly role: string
   readonly privilegeTier: Exclude<GridPrincipal['privilegeTier'], 'anon'>
   readonly multiTenant?: boolean
+  /**
+   * The operator's typed privilege, vaulted exactly as a hosted persona's: the host attests it on every hop this persona
+   * sends. Absent resolves explicitly to unattested (the `role` label alone never attests one).
+   */
+  readonly privilege?: PersonaPrivilege | null
   /** `basic` is stored as the `Authorization` header persona (`user:pass` is encoded; a pre-encoded value passes). */
   readonly authKind: 'bearer' | 'cookie' | 'header' | 'basic'
   readonly headerName?: string
@@ -377,6 +383,7 @@ function approveRun(
         handle: p.id,
         roleLabel: p.role,
         tenantRef: p.tenantId,
+        privilege: p.privilege ?? null,
         originAllowlist: seeds,
         authKind: cred.authKind,
         ...(cred.headerName ? { headerName: cred.headerName } : {}),

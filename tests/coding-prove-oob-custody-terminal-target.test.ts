@@ -209,7 +209,12 @@ function loopbackSend(
         bodyTruncated: false,
         durationMs: Date.now() - startedAt,
       } as never,
-      { actorTenant: persona === 'anonymous' ? null : 't-a', startedAt },
+      {
+        actorTenant: persona === 'anonymous' ? null : 't-a',
+        // The production transport stamps the host persona record's privilege (`factActorWitnessOf`).
+        actorPrivilege: persona === 'anonymous' ? null : 'member',
+        startedAt,
+      },
     )
     return {
       status: res.status,
