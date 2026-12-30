@@ -50,7 +50,13 @@ import {
   type ReviewPremise,
 } from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
 import { createVerdictSubmissions } from '../src/server/verify/policy-corroboration/verdict-submissions.ts'
-import { BARE_PROBE, bothRoles, offerOf, WRITE_PREMISE } from './helpers/review-offer.ts'
+import {
+  NOTHING_READ,
+  BARE_PROBE,
+  bothRoles,
+  offerOf,
+  WRITE_PREMISE,
+} from './helpers/review-offer.ts'
 
 const FILLER = '<li>row</li>\n'.repeat(8_000)
 const CITED = '"visibility":"tenant_b_only"'
@@ -314,14 +320,14 @@ async function checked(probe: SpanClaimProbe, ...replies: readonly Scripted[]) {
       }
     },
   }
-  const finding = await liveSpanClaimCheckOf(() => llm, judgedSpanClaimMessagesOf).verify(
-    inputOf(probe),
-    new AbortController().signal,
-    (prompt, run) => {
-      prompts.push(prompt)
-      return run()
-    },
-  )
+  const finding = await liveSpanClaimCheckOf(
+    () => llm,
+    judgedSpanClaimMessagesOf,
+    NOTHING_READ,
+  ).verify(inputOf(probe), new AbortController().signal, (prompt, run) => {
+    prompts.push(prompt)
+    return run()
+  })
   return { finding, prompts }
 }
 

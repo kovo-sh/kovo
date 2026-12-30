@@ -15,6 +15,7 @@ import { liveSpanClaimCheckOf } from '../src/server/orchestration/run-session-sp
 import { SPAN_CLAIM_TOOL_NAME } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import { closeScan, stripped } from './helpers/close-scan.ts'
 import { close, CONVICTS, liveBinder, modelServer } from './helpers/post-loop-close.ts'
+import { NOTHING_READ } from './helpers/review-offer.ts'
 
 const REAL = { claim: 'line 3 is guarded', opposingQuote: 'return rows', line: 'src/a.js:3' }
 const OPEN = { claim: 'line 3 is guarded', evidence: 'no cited line shows a guard' }
@@ -55,6 +56,7 @@ async function checkOver(
   const finding = await liveSpanClaimCheckOf(
     () => llm,
     (user: string) => ({ system: 's', user, quotable: () => ['  return rows'] }),
+    NOTHING_READ,
   ).verify('claims', stop.signal, (prompt, run) => {
     prompts.push(prompt)
     return run()

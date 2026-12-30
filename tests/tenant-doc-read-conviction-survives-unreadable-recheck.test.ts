@@ -26,6 +26,7 @@ import {
   SCOPED_LIST,
   type Review,
 } from './helpers/sibling-review-pass.ts'
+import { NOTHING_READ } from './helpers/review-offer.ts'
 
 const CONVICTS = convicts('same_entity_read_restricted', READ, SCOPED_LIST)
 const CONSISTENT = JSON.stringify({ contradictions: [], verdict: 'consistent' })
@@ -57,7 +58,7 @@ function factCheckFiling(...reports: readonly string[]) {
       }
     },
   }
-  return liveSpanClaimCheckOf(() => llm, judgedSpanClaimMessagesOf)
+  return liveSpanClaimCheckOf(() => llm, judgedSpanClaimMessagesOf, NOTHING_READ)
 }
 
 async function settledOn(t: TestContext, review: Review, ...reports: readonly string[]) {
