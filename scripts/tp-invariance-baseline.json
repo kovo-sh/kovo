@@ -2290,7 +2290,6 @@
     "session_status.T06-anon-bare-401::r305-p0-fix-fp-c60-749ba236cd-moved-record-path-ids-096ac31e4b3b-tp",
     "session_status.T06-anon-bare-401::r305-qa-access-codes-issued-and-alpha-bcfb24fcfb22-tp",
     "session_status.T06-anon-bare-401::r305-revoked-session-subset-revived-tp",
-    "session_status.T06-anon-bare-401::tp-backfill-header-contract-session-cookie-attributes-tp",
     "session_status.T16-xhr-negotiated-denial+path_routing.T18-bracket-fields::tp-backfill-identity-authsm-caller-supplied-user-id-tp",
     "session_status.T16-xhr-negotiated-denial+path_routing.T26-unrelated-sibling-read::r305-review2-b5cbada71-applied-threshold-discount-tp",
     "session_status.T16-xhr-negotiated-denial::c10-tp-tenancy-classic-missing-guard-write",
