@@ -36,11 +36,11 @@ folder, follows no links, and passes over dependencies, checkouts, logins and fo
 benchmark and app shown for a run are the first and last telling folder names on the way to it.
 
 The first sweep brings in all earlier runs; after that, a run already listed is passed over, whichever machine it came
-from. A run that cannot be copied is listed with the reason, and the sweep goes on. Later sweeps count it but try it again
-only when its database, its logins or the file it stopped at has changed, or `COLLECTOR_VERSION` in
-`collect/failure-stamp.ts` was raised; a full disk is no such failure. The same goes for a report found later. Runs in an older format, which
-lack a table or column that copying or showing them needs, are only counted (`olderFormatSkipped` with `--json`), not
-listed.
+from. A run that cannot be copied is listed with the reason, and the sweep goes on. Later sweeps count it but try it
+again only when its database, its logins or the file it stopped at has changed, or `COLLECTOR_VERSION` in
+`collect/failure-stamp.ts` was raised; a full disk is no such failure. The same goes for a report found later. Runs in
+an older format, which lack a table or column that copying or showing them needs, are only counted (`olderFormatSkipped`
+with `--json`), not listed.
 
 A sweep ends with its counts and the disk space used (`--json` for a script). Bytes per day are all the copies divided by
 the days since the first one, at least one day, so the number is high right after the first sweep.

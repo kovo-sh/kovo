@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 /**
- * Fetch finished runs from the machines that made them, for a shared machine they cannot reach themselves. On all of them
- * at once, `sweep.mts` first cleans the runs into a staging folder there; only cleaned copies then travel, from one machine after the other. A staged copy is removed
- * once it is in the list here. The staging folder keeps its own list, so a run is not cleaned twice. A report that turned up
- * only after its run was fetched is fetched on its own.
+ * Fetch finished runs from the machines that made them, for a shared machine they cannot reach themselves. On all of
+ * them at once, `sweep.mts` first cleans the runs into a staging folder there; only cleaned copies then travel, from
+ * one machine after the other. A staged copy is removed once it is in the list here. The staging folder keeps its own
+ * list, so a run is not cleaned twice. A report that turned up only after its run was fetched is fetched on its own.
  * This needs Node alone, not the repository's packages.
  *
  * Exits 0 when all went through or the disk is down to its floor, 1 when a machine or run failed, 2 on wrong usage or an
