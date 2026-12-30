@@ -33,6 +33,11 @@ export interface DeclaredGraphqlRow {
   readonly line: number
 }
 
+/** A declared root field on the path that serves it, with its argument paths. */
+interface PlacedGraphqlOperation extends Pick<DeclaredGraphqlRow, 'args'> {
+  readonly operation: DeclaredSpecOperation
+}
+
 const fieldKey = (opType: string, field: string): string => `${opType}:${field}`
 
 /**
@@ -128,7 +133,7 @@ export class DeclaredGraphqlSurface {
   /** A GraphQL request the target answered `2xx`: the declared operations it newly binds to that request's path. */
   observe({ origin, operation }: OperationIdentity): {
     readonly origin: CanonicalOrigin
-    readonly operations: readonly DeclaredSpecOperation[]
+    readonly operations: readonly PlacedGraphqlOperation[]
   } {
     const declared = rootFieldKeysOf(operation.opId).filter(k => this.filesByField.has(k))
     if (declared.length === 0) return { origin, operations: [] }
@@ -136,13 +141,13 @@ export class DeclaredGraphqlSurface {
     const answered = new Set([...(this.answered.get(place) ?? []), ...declared])
     this.answered.set(place, answered)
     const transport = { kind: 'observed', path: operation.template } as const
-    const operations: DeclaredSpecOperation[] = []
+    const operations: PlacedGraphqlOperation[] = []
     for (const file of this.filesServing(answered)) {
       const places = this.places.get(file) ?? new Set<string>()
       if (places.has(place)) continue
       this.places.set(file, places.add(place))
-      for (const { opType, field } of this.rowsByFile.get(file) ?? [])
-        operations.push({ kind: 'graphql_sdl', transport, opType, field })
+      for (const { opType, field, args } of this.rowsByFile.get(file) ?? [])
+        operations.push({ operation: { kind: 'graphql_sdl', transport, opType, field }, args })
     }
     return { origin, operations }
   }

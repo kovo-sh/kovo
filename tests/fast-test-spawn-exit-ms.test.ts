@@ -14,7 +14,7 @@ test('ms is spawn -> child exit, excluding the kill grace spent reaping a SIGTER
     env: process.env,
     timeoutMs: 20_000,
     maxOutputBytes: 1024 * 1024,
-    idle: null,
+    stuckMs: null,
     killGraceMs,
   })
   const settledMs = performance.now() - t0

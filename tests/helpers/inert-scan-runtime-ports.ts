@@ -42,6 +42,7 @@ export function inertScanRuntimePorts(): Pick<
   | 'phase0SpecDocuments'
   | 'labDataStores'
   | 'exploreCustody'
+  | 'sinkLandings'
   | 'timeline'
   | 'loopTimeline'
 > {
@@ -57,6 +58,7 @@ export function inertScanRuntimePorts(): Pick<
     phase0SpecDocuments: [],
     labDataStores: [],
     exploreCustody: 'shared_recon_readonly',
+    sinkLandings: () => [],
     timeline: UNRECORDED_TURN0,
     loopTimeline: UNRECORDED_LOOP,
     transcript: { recordTurn: () => {}, flush: async () => {} },

@@ -1,12 +1,15 @@
 /**
  * 2B-Pre-4k2: the `temporal_revocation` capsule fields beyond the shared effect gate (`kis-causal-capsule.ts`, kept
  * under its file budget): the closed `revocationScope` (JUDGE-TEMPORAL-REVOCATION-KINDS) and the cited
- * `read_replay_post_revoke` effect, every arm a string id. A capsule naming any other shape is refused whole.
+ * `read_replay_post_revoke` effect and `credentialAblation`, every arm a string id. A capsule naming any other shape is refused whole.
  */
-import type { TemporalRevocationCausalRequest } from '../../kernel/index.ts'
+import type {
+  TemporalCredentialAblation,
+  TemporalRevocationCausalRequest,
+} from '../../kernel/index.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { isRec, isStr, isStrList } from './kis-capsule-arms.ts'
-import { closedTagOf, REVOCATIONS } from './kis-closed-tags.ts'
+import { closedTagOf, CREDENTIAL_ABLATIONS, REVOCATIONS } from './kis-closed-tags.ts'
 
 type Scope = TemporalRevocationCausalRequest['revocationScope']
 
@@ -40,6 +43,44 @@ export const isReadReplayEffect = (v: unknown): boolean =>
   isStr(v.ownBefore) &&
   isStr(v.replay) &&
   isStrList(v.otherWrites)
+
+/** The closed credential ablation (absent on a capsule recorded before it: the sealer reads `single_atom`). */
+export function isCredentialAblation(v: unknown): boolean {
+  if (v === undefined) return true
+  if (!isRec(v)) return false
+  const tag = closedTagOf(CREDENTIAL_ABLATIONS, v.kind)
+  switch (tag) {
+    case 'single_atom':
+      return true
+    case 'leave_one_out':
+      return isStrList(v.ablations)
+    case 'isolated_subset':
+      return (
+        isStr(v.servedBeforeSubset) &&
+        isStr(v.deniedAfterSubset) &&
+        isStr(v.replaySubset) &&
+        isStrList(v.ablations)
+      )
+    case 'unrecognized':
+      return false
+    default:
+      return assertNever(tag, 'TemporalCredentialAblation')
+  }
+}
+
+/** Every arm id an ablation cites. */
+export function ablationArmIds(c: TemporalCredentialAblation<string>): readonly string[] {
+  switch (c.kind) {
+    case 'single_atom':
+      return []
+    case 'leave_one_out':
+      return c.ablations
+    case 'isolated_subset':
+      return [c.servedBeforeSubset, c.deniedAfterSubset, ...c.ablations, c.replaySubset]
+    default:
+      return assertNever(c, 'TemporalCredentialAblation')
+  }
+}
 
 /** Every arm id a scope cites (the capsule's controls beside the anonymous control). */
 export const scopeArmIds = (s: Scope): readonly string[] =>

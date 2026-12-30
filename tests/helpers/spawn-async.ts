@@ -76,8 +76,8 @@ interface SpawnAsyncBase {
  * The child's lifetime bound, exactly one of:
  * - `timeout`: kill the child with `SIGTERM` after this many ms (the result then carries `status: null`, like
  *   `spawnSync`).
- * - `signal`: the owning test's `t.signal`, so the test harness's own case budget (`--test-timeout`, scaled on CI)
- *   is the only clock. node:test aborts it when it times the test out or cancels it; the child's partial
+ * - `signal`: the owning test's `t.signal`, so the test harness's own limits (the case's `timeout` option, the runner's
+ *   stop of a stuck file) are the only clock. node:test aborts it when it times the test out or cancels it; the child's partial
  *   stdout/stderr is then written to stderr and the promise rejects with it, so a wedged child surfaces its output. Use it for CPU-bound
  *   real-process chains whose wall time grows with host load (a fixed `timeout` kills a still-progressing child).
  */

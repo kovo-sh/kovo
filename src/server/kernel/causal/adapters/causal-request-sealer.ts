@@ -49,6 +49,10 @@ import {
   type WireJwtForgery,
 } from './auth-lifecycle-causal-adapter.ts'
 import {
+  mapCredentialAblation,
+  type TemporalCredentialAblation,
+} from './temporal-revocation-adapter.ts'
+import {
   mergeRunLedger,
   poisons,
   primitiveMiss,
@@ -291,6 +295,8 @@ export interface TemporalRevocationCausalRequest extends LedgerCited {
   readonly revocationScope: RevocationScope<ArmId>
   readonly control: CitedNegControl<'authn'>
   readonly effect: CitedEffect | CitedReadReplay
+  /** Which credentials of G0 the replay needed (absent: `single_atom`, as every request recorded before it). */
+  readonly credentialAblation?: TemporalCredentialAblation<ArmId>
 }
 /** 2B-Pre-4k: revoked grant G0's `replay` (the probe) of its own whole pre-revoke read `ownBefore`, cited. */
 interface CitedReadReplay {
@@ -622,6 +628,10 @@ function settleSealed(
                 otherWrites: c.ids(req.effect.otherWrites),
               }
             : effect(req.effect, c),
+        credentialAblation: mapCredentialAblation(
+          req.credentialAblation ?? { kind: 'single_atom' },
+          c.arm,
+        ),
         premises: handoffs,
       }
       // CO-T3: floored only once every role arm is resolved, so no named arm poisons its own window.

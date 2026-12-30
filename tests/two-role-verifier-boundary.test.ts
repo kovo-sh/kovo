@@ -18,10 +18,10 @@ import {
 import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration/lexical-liveness.ts'
 import { verifyCitedSpans } from '../src/server/verify/policy-corroboration/span-attestor.ts'
 import {
-  NO_RUN_AUTHORITY,
   authorityFlipReader,
   authorityFlipsOf,
-} from '../src/server/verify/policy-corroboration/state-pollution.ts'
+} from '../src/server/verify/policy-corroboration/authority-flips.ts'
+import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 import {
   thinWireEffectOf,
   type SealedEffectSource,

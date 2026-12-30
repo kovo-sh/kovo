@@ -13,6 +13,7 @@ import type { DeclaredGraphqlRow } from './declared-graphql-surface.ts'
 import { dirOf } from './live-source-dirs.ts'
 import { wasSent, type MethodSiblings } from './method-sibling-frontier.ts'
 import { mountedSpellingsOf, placeOf } from './mounted-source-spelling.ts'
+import type { ParamFrontier } from './param-frontier.ts'
 import type { RouteLedgerTally, SurfaceCoverage, SurfaceWorkCounts } from './surface-rows.ts'
 import {
   is2xx,
@@ -24,6 +25,7 @@ import {
 /** One moment of the run's surface, as its owner read it. */
 interface SurfaceReading {
   readonly snapshot: RunSurfaceSnapshot
+  readonly params: ParamFrontier
   /** `null`: the run has no ready graph. */
   readonly graph: UnvisitedCodeGraph | null
   readonly siblings: MethodSiblings
@@ -81,6 +83,7 @@ export function wireWorkCountsOf(
 /** The counts of `RunSurfaceAdapter.tally`. */
 export function surfaceTallyOf({
   snapshot,
+  params,
   graph,
   siblings,
   unplaced,
@@ -93,7 +96,7 @@ export function surfaceTallyOf({
 }): RouteLedgerTally {
   const { operations, mounts, declaredSpecOps, unanchoredSiblingFiles } = snapshot
   const count = (is: (o: SurfaceOperationRecord) => boolean): number => operations.filter(is).length
-  const unproved = unprovedTallyOf(unprovedOperationsOf(operations, mounts))
+  const unproved = unprovedTallyOf(unprovedOperationsOf(operations, mounts, params))
   const siblingDirs = unread?.siblingDirs ?? []
   const served = siblingDirs.length === 0 ? null : servedByDir(operations, mounts)
   const unreadSiblingDirs = siblingDirs.map(d => ({
@@ -139,13 +142,14 @@ export function surfaceTallyOf({
 /** The rows of `RunSurfaceAdapter.coverage`. */
 export function surfaceCoverageOf({
   snapshot,
+  params,
   graph,
   siblings,
   unplaced,
   sourceDirs,
 }: SurfaceReading & { readonly sourceDirs: readonly SourceDirRow[] | null }): SurfaceCoverage {
   const { operations, mounts, declaredSpecOps, unanchoredSiblingFiles } = snapshot
-  const unproved = unprovedOperationsOf(operations, mounts)
+  const unproved = unprovedOperationsOf(operations, mounts, params)
   const { unsentMutating, getOnlyPaths, unsentAllowed } = siblings
   return {
     operations: operations.map(o => ({

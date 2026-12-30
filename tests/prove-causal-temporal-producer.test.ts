@@ -184,6 +184,8 @@ function round(t: Twin = {}) {
         },
     postRevokeReplay: at(8),
     ownBefore: at(2),
+    credentialAblation: { kind: 'single_atom' },
+    superseded: null,
   }
   return {
     round: { exchanges: xs, ledger: ledgerOf(xs, t.custody !== false), deltaMints: MINTS },

@@ -28,6 +28,7 @@ import {
   type ProveOracleDescriptor,
 } from '../../verify/coding-prove/prove-oracle-routing.ts'
 import { refutedReadingOf } from '../../verify/leads/reject-lattice.ts'
+import type { ParamFrontier, UnsentParams } from './param-frontier.ts'
 import { assertNever } from './seam-contracts.ts'
 import { foldOutcome } from '../../protocol/wire-outcome.ts'
 import { withServedIdParams } from './served-id-params.ts'
@@ -124,6 +125,8 @@ export interface OpenOperationRow {
   readonly servedOwners: readonly ServedOwner[]
   /** Asked families not settled there; `authz` stays while a persona served `2xx` has no settlement of its own. */
   readonly outstandingProofFamilies: readonly AskedProofFamily[]
+  /** Parameters the app declares there that no request of any persona sent: it orders and settles nothing. */
+  readonly unsentParams: UnsentParams
 }
 
 /** An unproved operation answered `2xx`. */
@@ -441,6 +444,7 @@ function openRowOf(
   origin: CanonicalOrigin,
   { key, template }: SurfaceOperation,
   { wireObservedServedIdParams, answers, proofs, settled }: ServedIdVariant,
+  unsentParams: UnsentParams,
 ): OpenOperationRow | null {
   const outstandingProofFamilies = settled.outstanding
   if (outstandingProofFamilies.length === 0) return null
@@ -460,6 +464,7 @@ function openRowOf(
     proberOwnerPairs: proberOwnerPairsOf([...proofs, ...answers]),
     servedOwners: servedOwnersOf(answers, settled),
     outstandingProofFamilies,
+    unsentParams,
   }
 }
 
@@ -477,10 +482,23 @@ const isServed = (o: SurfaceOperationRecord): boolean =>
 export function unprovedOperationsOf(
   operations: readonly SurfaceOperationRecord[],
   mounts: readonly ObservedMountFact[],
+  params: ParamFrontier,
 ): UnprovedOperations {
   const refusals = refusalsByPlace(operations)
   const refusedSomewhere = refusedPersonasOf(operations)
   const spellingsOf = mountedSpellingsOf(operations, mounts)
+  const spelled = operations.map(o => ({ o, mounted: spellingsOf(o) }))
+  /** Every record that spells an operation: its own, and each unmounted spelling that stands for it. */
+  const declarers = new Map<string, SurfaceOperationRecord[]>()
+  for (const { o, mounted } of spelled) {
+    const stands = standsAsSpelled(mounted) ? [o.identity] : mounted
+    for (const { operation } of stands) {
+      const place = placeOf(o.identity.origin, operation.key)
+      const known = declarers.get(place)
+      if (known === undefined) declarers.set(place, [o])
+      else known.push(o)
+    }
+  }
   // Keyed by `rowKeyOf`: a route the source spells both unmounted and mounted is one row.
   const sourceRoutes = new Map<string, UnprovedOperationRow>()
   const crossPersona2xx: CrossPersonaRow[] = []
@@ -492,9 +510,8 @@ export function unprovedOperationsOf(
   const partlyJudged: PartlyJudgedRow[] = []
   // Keyed by `rowKeyOf`: a route spelled both unmounted and mounted is one row, with the mounted one's facts.
   const open = new Map<string, OpenOperationRow>()
-  for (const o of operations) {
+  for (const { o, mounted } of spelled) {
     const { origin, operation } = o.identity
-    const mounted = spellingsOf(o)
     const own = servedIdVariantsOf(o)
     // What the spelling stands for: each mounted operation with its own variants, unless the row stands as spelled.
     const asSpelled = standsAsSpelled(mounted)
@@ -502,11 +519,14 @@ export function unprovedOperationsOf(
       ? [{ operation, variants: own }]
       : mounted.map(m => ({ operation: m.operation, variants: servedIdVariantsOf(m.record) }))
     if (o.sources.length > 0 || isServed(o))
-      for (const { operation: at, variants } of named)
+      for (const { operation: at, variants } of named) {
+        const declaredBy = declarers.get(placeOf(origin, at.key)) ?? []
+        const unsentParams = params.unsentOn(declaredBy, origin, at.key)
         for (const variant of variants) {
-          const openRow = openRowOf(origin, at, variant)
+          const openRow = openRowOf(origin, at, variant, unsentParams)
           if (openRow !== null) open.set(rowKeyOf({ op: at.key, ...openRow }), openRow)
         }
+      }
     const access = isStateChangingMethod(operation.method) ? 'write' : 'read'
     for (const { wireObservedServedIdParams, answers, proofs, settled } of own) {
       const row = { op: operation.key, origin, wireObservedServedIdParams }

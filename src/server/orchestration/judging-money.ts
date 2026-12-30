@@ -33,6 +33,7 @@ export function seriousnessOf({ effect }: Pick<BriefedCase, 'effect'>): number {
     })?.score ?? 0
   switch (effect.kind) {
     case 'state_delta':
+    case 'authority_gain':
       return scoreOf('POST', true)
     case 'disclosure': {
       const { bearing } = effect
