@@ -176,7 +176,7 @@ test('a backend no fork holds a clone of refuses the target for good', async t =
 
 test('a file of the primary is planned as before, and no other container is read', async t => {
   const exec = { run: async () => assert.fail('nothing to inspect') }
-  const volume = { ...CONFIG, readOnly: false }
+  const volume = { ...CONFIG, subpath: null, readOnly: false }
   for (const container of [FRONT.id, FRONT.name]) {
     const live = { ...LIVE, container }
     const onVolume = templateOf([volume])
@@ -206,7 +206,7 @@ const frozenBackend: OpaqueSiblingS0 = {
     quotas: { memoryBytes: UNLIMITED, cpus: UNLIMITED, pids: UNLIMITED },
   },
   netnsOwner: { kind: 'primary' },
-  mounts: [{ volume: S0_VOLUME, target: '/config', readOnly: false }],
+  mounts: [{ volume: S0_VOLUME, subpath: null, target: '/config', readOnly: false }],
   readiness: { kind: 'process_up' },
 }
 const RELAY = 'relay:1'

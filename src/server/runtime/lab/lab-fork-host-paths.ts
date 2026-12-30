@@ -152,8 +152,12 @@ function normalizedPath(path: string): string {
   return plain.length > 1 && plain.endsWith('/') ? plain.slice(0, -1) : plain
 }
 
-/** The subpath a volume mounted at `target` was asked for; the engine answers it only among the requested mounts. */
-function volumeSubpath(requested: readonly unknown[], target: string): string | null {
+/**
+ * The subpath a volume mounted at `target` was asked for, `null` for the whole volume; one that leaves its volume throws.
+ * The engine answers it only among the `requested` mounts (`HostConfig.Mounts`), never in `.Mounts`.
+ */
+export function volumeSubpath(requested: readonly unknown[], mountedAt: string): string | null {
+  const target = normalizedPath(mountedAt)
   const asked = requested
     .map(asRecord)
     .filter(({ Target: at }) => typeof at === 'string' && normalizedPath(at) === target)

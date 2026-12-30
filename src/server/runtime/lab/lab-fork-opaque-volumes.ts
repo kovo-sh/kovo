@@ -6,6 +6,7 @@
 import { randomBytes } from 'node:crypto'
 import { addAbortListener } from 'node:events'
 import { setTimeout as delay } from 'node:timers/promises'
+import { assertNever } from '../../../shared/run-status.ts'
 import {
   LAB_CONTAINER_RM_BUSY_RETRY_BACKOFF_MS,
   LAB_CONTAINER_RM_TIMEOUT_MS,
@@ -66,15 +67,31 @@ export const endingItsHelper =
 /** Where a helper below mounts the volume it reads. */
 const HELPER_SOURCE = '/kovo-s0'
 
-/** Prints the first entry under `argv[1]` that uid `argv[2]` does not own, or `null`. */
+/**
+ * Prints the first entry under `argv[1]` that uid `argv[2]` does not own or that this user may not look into, or `null`.
+ * What a live container was denied is an answer here, never a crash: nobody can say who owns the entries behind it.
+ */
 const OWNER_AUDIT_JS = `
 const fs = require('node:fs')
 const uid = Number(process.argv[2])
+const DENIED = Symbol('denied')
+const orDenied = read => {
+  try {
+    return read()
+  } catch (err) {
+    if (err.code === 'EACCES' || err.code === 'EPERM') return DENIED
+    throw err
+  }
+}
 const foreign = path => {
-  const stat = fs.lstatSync(path)
-  if (stat.uid !== uid) return { uid: stat.uid, path: path.toString() }
+  const unreadable = { kind: 'unreadable', path: path.toString() }
+  const stat = orDenied(() => fs.lstatSync(path))
+  if (stat === DENIED) return unreadable
+  if (stat.uid !== uid) return { kind: 'owned_by', uid: stat.uid, path: path.toString() }
   if (!stat.isDirectory()) return null
-  for (const name of fs.readdirSync(path, { encoding: 'buffer' })) {
+  const names = orDenied(() => fs.readdirSync(path, { encoding: 'buffer' }))
+  if (names === DENIED) return unreadable
+  for (const name of names) {
     const found = foreign(Buffer.concat([path, Buffer.from('/'), name]))
     if (found) return found
   }
@@ -153,18 +170,34 @@ async function readVolumeWith(
   }
 }
 
-/** The first entry of a live volume that `uid` does not own (its path in the volume), or `null` when it owns them all. */
-export async function foreignEntryOf(
+/** An entry that keeps a volume from being all one user's. */
+type ForeignEntry =
+  | { readonly kind: 'owned_by'; readonly uid: number; readonly path: string }
+  | { readonly kind: 'unreadable'; readonly path: string }
+
+/**
+ * Why `uid` is not the one owner of a live volume, naming the first entry that says so, or `null` when it owns them all:
+ * an unprivileged copy would silently hand another user's entry to the clone's.
+ */
+export async function foreignOwnerOf(
   io: VolumeReadIo,
   input: VolumeReadInput,
   volume: { readonly name: string; readonly uid: number; readonly user: string },
-): Promise<{ readonly uid: number; readonly path: string } | null> {
+): Promise<string | null> {
   const { name, uid, user } = volume
   const read = { source: `type=volume,source=${name}`, user, script: OWNER_AUDIT_JS }
   const out = await readVolumeWith(io, input, read, [String(uid)])
-  const foreign = JSON.parse(out) as { readonly uid: number; readonly path: string } | null
+  const foreign = JSON.parse(out) as ForeignEntry | null
   if (foreign === null) return null
-  return { uid: foreign.uid, path: foreign.path.slice(HELPER_SOURCE.length) || '/' }
+  const path = foreign.path.slice(HELPER_SOURCE.length) || '/'
+  switch (foreign.kind) {
+    case 'owned_by':
+      return `volume ${name} is written as uid ${uid}, but uid ${foreign.uid} owns ${path}`
+    case 'unreadable':
+      return `volume ${name} is written as uid ${uid}, which may not look into ${path}`
+    default:
+      return assertNever(foreign)
+  }
 }
 
 /** The SHA-256 of everything in an `S_0` volume's copy, at its root or where a mount's clone keeps it. */

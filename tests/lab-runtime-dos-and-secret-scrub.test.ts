@@ -375,8 +375,11 @@ describe('attach fork argv: cgroup limits and no shared live mount', () => {
       pids: { kind: 'limited', amount: 300 },
     },
     mounts: [
-      { kind: 'volume', name: 'app-a_data', target: '/data', readOnly: false },
-      { kind: 'volume', name: 'app-a_uploads', target: '/app/uploads', readOnly: false },
+      { kind: 'volume', name: 'app-a_data', subpath: null, target: '/data', readOnly: false },
+      {
+        ...{ kind: 'volume', name: 'app-a_uploads', subpath: null },
+        ...{ target: '/app/uploads', readOnly: false },
+      },
       { kind: 'bind', source: '/srv/app-a/cache', target: '/app/cache', readOnly: false },
       { kind: 'bind', source: '/srv/app-a/conf', target: '/app/conf', readOnly: true },
     ],

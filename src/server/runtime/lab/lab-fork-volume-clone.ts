@@ -148,6 +148,27 @@ export const LAB_MOUNT_CLONE_SUBPATH = 'kovo-clone'
 export const mountCloneValue = (volumeName: string, target: string): string =>
   `${volumeMount(volumeName, target)},volume-subpath=${LAB_MOUNT_CLONE_SUBPATH}`
 
+const VOLUME_SUBPATH_FIELD = 'volume-subpath='
+
+/**
+ * The volume `--mount` value `value` showing only `subpath` of what it shows (`null`: all of it). A volume is always
+ * copied whole, so every container that mounts some part of it finds the others' writes in one copy.
+ */
+export function atVolumeSubpath(value: string, subpath: string | null): string {
+  if (subpath === null) return value
+  if (!isMountField(subpath))
+    throw new Error(`lab fork: no --mount value can name volume subpath ${JSON.stringify(subpath)}`)
+  const fields = value.split(',')
+  const at = fields.findIndex(field => field.startsWith(VOLUME_SUBPATH_FIELD))
+  if (at < 0) return [...fields, `${VOLUME_SUBPATH_FIELD}${subpath}`].join(',')
+  return fields.with(at, `${fields[at]}/${subpath}`).join(',')
+}
+
+/** Whether `text` can stand in a `--mount` value as one field: the engine reads that value as a line of CSV. */
+export const isMountField = (text: string): boolean =>
+  // @syntactic-regex: wire-grammar OCI engine `--mount` value, one CSV record (quote, comma, line break)
+  !/[",\r\n]/.test(text)
+
 /**
  * Copies the mount `source` (its `type=...,source=...`: a volume, or a host file or directory; mounted read-only) into
  * the fresh volume `volumeName` as `user`, who owns the copy. Content `user` may not read fails the copy. A copied

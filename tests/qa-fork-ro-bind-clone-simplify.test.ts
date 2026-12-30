@@ -203,5 +203,6 @@ test('the socket scan and env wordlist are gone; host-path attestation stays', (
     'canonicalHostPath',
     'readForkMounts',
     'sourceKeyOfMount',
+    'volumeSubpath',
   ])
 })
