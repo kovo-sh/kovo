@@ -127,6 +127,7 @@ const CAUSE_READERS = {
     return request?.responder === 'kovo_proxy' ? { request } : null
   },
   no_session_after_provider: readNothing,
+  no_way_back_from_provider: ({ address }) => ({ address: typeof address === 'string' ? address : null }),
   no_account_at_provider: readNothing,
   other_way_in: ({ provider }) => (typeof provider === 'string' && URL.canParse(provider) ? { provider } : null),
   sdk_outdated: readAnswer,
@@ -446,6 +447,13 @@ export function signInObservationFix(o, handles, projectId, update, ctx = THIS_C
       return [{
         text: "The lab's sign-in provider accepted the account, so the account and its secret are not the problem: the app kept no "
           + "session after it. Do what the message says; the app's log (`kovo lab logs`) may say why. Then test again",
+        command: again,
+      }]
+    case 'no_way_back_from_provider':
+      return [{
+        text: 'The identity provider took what Kovo typed without an error, so do not change the secret: the sign-in then stopped at '
+          + `${cause.address ?? 'a page without a web address'} and never came back to the app. Make the app's address in `
+          + "the lab one that the provider may lead back to (in the provider's settings, or where the app names its return address), then test again",
         command: again,
       }]
     case 'no_account_at_provider':
