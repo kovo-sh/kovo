@@ -6,9 +6,16 @@
  */
 import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
-import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
-import { once } from 'node:events'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -23,6 +30,7 @@ import {
 } from '../scripts/lib/merge-train-queue-store.mts'
 import { beginEnqueue } from '../scripts/lib/merge-train-superseded-claim.mts'
 import { seedThisHostTrainRecord } from './helpers/merge-train-host-record.ts'
+import { spawnAsync } from './helpers/spawn-async.ts'
 
 const CLI = fileURLToPath(new URL('../scripts/lib/merge-train-queue.mjs', import.meta.url))
 const { claimableTickets, dequeueReadyBatch, fitsNextBatch } = await import(CLI)
@@ -71,7 +79,7 @@ function fixture(t: TestContext) {
   const shim = `#!/bin/sh
 for a in "$@"; do case "$a" in *...*)
   at="${root}/\${a##*...}"
-  : > "$at.up"
+  echo "$PPID" > "$at.tmp" && mv "$at.tmp" "$at.up"
   while [ ! -s "$at.go" ]; do [ -d "${root}" ] || exit 1; sleep 0.02; done
   rc=$(cat "$at.go"); [ "$rc" = 0 ] || exit "$rc"
 esac; done
@@ -86,25 +94,25 @@ exec "${realGit}" "$@"
   /** The real `enqueue` of `sha`, returned once it is inside its first check. */
   const enqueue = async (sha: string) => {
     const args = [CLI, 'enqueue', '--repo', repo, '--branch', BRANCH, '--sha', sha, '--skip-check']
-    const child = spawn(process.execPath, args, {
+    const ended = spawnAsync(t, process.execPath, args, {
       cwd: repo,
       env: { ...env, PATH: `${bin}${delimiter}${env.PATH}` },
-      stdio: ['ignore', 'ignore', 'pipe'],
+      signal: t.signal,
     })
-    t.after(() => child.kill('SIGKILL'))
-    let err = ''
-    child.stderr!.on('data', d => (err += d))
-    while (!existsSync(join(root, `${sha}.up`))) {
-      assert.equal(child.exitCode, null, `the enqueue ended before its check: ${err}`)
+    let early: string | null = null
+    void ended.then(r => (early = r.stderr))
+    const up = join(root, `${sha}.up`)
+    while (!existsSync(up)) {
+      assert.equal(early, null, 'the enqueue ended before its check')
       await delay(10, undefined, { signal: t.signal })
     }
-    return child
+    return { pid: Number(readFileSync(up, 'utf8')), ended }
   }
+  type Enqueue = Awaited<ReturnType<typeof enqueue>>
   /** Let the check of `sha` go on (`rc` 0) or fail, and wait for the command's exit code. */
-  const finish = async (child: ChildProcess, sha: string, rc: number) => {
-    const exit = once(child, 'exit')
+  const finish = async (child: Enqueue, sha: string, rc: number) => {
     writeFileSync(join(root, `${sha}.go`), String(rc))
-    return (await exit)[0]
+    return (await child.ended).status
   }
   const claimable = () => (claimableTickets(file) as { branch: string }[]).map(e => e.branch).sort()
   return { file, env, old, mid, tip, enqueue, finish, claimable }
@@ -165,9 +173,8 @@ test('a killed enqueue, or one whose pid was reused, holds nothing', async t => 
   const f = fixture(t)
   const child = await f.enqueue(f.tip)
   assert.deepEqual(f.claimable(), [OTHER])
-  const exit = once(child, 'exit')
-  child.kill('SIGKILL')
-  await exit
+  process.kill(child.pid, 'SIGKILL')
+  assert.equal((await child.ended).signal, 'SIGKILL')
   assert.equal(readQueue(f.file).enqueues?.length, 1, 'the killed process left its record')
   assert.deepEqual(f.claimable(), [OTHER, BRANCH])
   const live = bootIdentity(process.ppid)
