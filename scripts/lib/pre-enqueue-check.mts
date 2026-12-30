@@ -12,6 +12,7 @@ import { existsSync, realpathSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { runEnqueueAutofix } from './enqueue-autofix.mts'
+import type { FormattedHead } from './pre-gate-oxfmt-sha.mts'
 import {
   exitStatus,
   foldInfraVerdict,
@@ -663,6 +664,8 @@ export function preEnqueueCheckJob(
     env: Env
     spawnSync?: SpawnText
     sha?: string
+    /** The head this job's pre-gate pass left formatted (absent: none known, the autofix formats). */
+    formatted?: FormattedHead | null
   },
 ): PreEnqueueResult {
   const { repoRoot, git, say, env, spawnSync, sha } = deps
@@ -670,7 +673,15 @@ export function preEnqueueCheckJob(
   const warmBuildInfo = preEnqueueWarmBuildInfo(job, repoRoot)
   // A repair, not a check (runs under --no-pre-enqueue-check); a head-bound check keeps the reviewed head.
   if (job.branch && !sha)
-    runEnqueueAutofix({ repoRoot, branch: job.branch, sha: null, git, env, say })
+    runEnqueueAutofix({
+      repoRoot,
+      branch: job.branch,
+      sha: null,
+      formatted: deps.formatted ?? null,
+      git,
+      env,
+      say,
+    })
   // A disabled check resolves nothing (a plain skip records no verdict).
   const branch = job.noPreEnqueueCheck === true ? null : job.branch
   const head = sha ?? (branch ? branchHead(git, repoRoot, branch) : null)
@@ -751,8 +762,9 @@ export function preEnqueueCheckCli(
     )
     return input.sha
   }
-  const fix = { repoRoot, branch, sha: input.sha, git: defaultGit, env: process.env, say }
-  const { sha } = runEnqueueAutofix(fix)
+  const git = defaultGit
+  const tip = { repoRoot, branch, sha: input.sha, formatted: null }
+  const { sha } = runEnqueueAutofix({ ...tip, git, env: process.env, say })
   const place = { stream: input.stream, postJobPool: null, say }
   // A head re-enqueued after a GATE_FAILED verdict first re-runs that gate's failing tests (pre-enqueue-refail.mts).
   const refail = preEnqueueRefail(

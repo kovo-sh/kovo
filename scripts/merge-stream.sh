@@ -43,7 +43,8 @@
 #   --remote-gate <mode>     auto | local | <host> (default: auto for the default gate, else local).
 #                            auto prefers a healthy local node, then asks the pool scheduler for a gate host.
 #                            Remote gates use git bundle + scp and renew their placement lease while running.
-#                            Auto falls back to local on unavailable placement or unreachable remote hosts.
+#                            Auto falls back to local on unavailable placement or unreachable remote hosts, never where
+#                            `local` is disabled or node_modules is missing: there that is GATE_UNAVAILABLE (exit 75).
 #                            KOVO_POOL_OFF=1: auto and the default stay local.
 #   --full                   Force full gate (disables narrow-diff scoping via KOVO_GATE_FULL=1)
 #   --integration            Integration promotion: an engine/budgets diff (as for `agents/c*-cutover*` refs) runs
@@ -416,7 +417,7 @@ REPO_ROOT="$(git rev-parse --show-toplevel 2>/dev/null)" || {
 }
 
 if [[ -z "$REMOTE_GATE_MODE" ]]; then
-  if [[ "${KOVO_POOL_OFF:-}" == "1" || "$GATE_CMD" != "$DEFAULT_GATE_CMD" || ! -e "${REPO_ROOT}/node_modules" ]]; then
+  if [[ "${KOVO_POOL_OFF:-}" == "1" || "$GATE_CMD" != "$DEFAULT_GATE_CMD" ]]; then
     REMOTE_GATE_MODE="local"
   else
     REMOTE_GATE_MODE="auto"
@@ -1071,23 +1072,30 @@ stamp_gate_build() {
 # here: an unplaced / unreachable remote gate is GATE_UNAVAILABLE (retried). Read once per process, before any pick.
 # It reads only the registry placement reads: with no $POOL_SCHEDULER (or no node) resolve_remote_gate_host /
 # run_remote_gate consult no pool at all, so no registry is in play and `local` stays enabled (today's behaviour).
+# A checkout without node_modules cannot run the default gate either (its failure would blame the branch): same rule.
 LOCAL_GATE_DISABLED=""
+LOCAL_GATE_WHY="local node disabled"
 LOCAL_GATE_FALLBACK="falling back to local gate"
 resolve_local_gate_state() {
   [[ -z "$LOCAL_GATE_DISABLED" ]] || return 0
-  local state=""
+  local state="enabled"
   LOCAL_GATE_DISABLED=0
-  [[ -f "$POOL_SCHEDULER" ]] && command -v node >/dev/null 2>&1 || return 0
-  state="$(node --input-type=module -e '
-    const { pathToFileURL } = await import("node:url")
-    const { isLocalNodeDisabled } = await import(pathToFileURL(process.argv[1]).href)
-    process.stdout.write(isLocalNodeDisabled() ? "disabled" : "enabled")' \
-    "${SCRIPT_DIR}/lib/post-job-remote-offload.mts")" || true
+  if [[ -f "$POOL_SCHEDULER" ]] && command -v node >/dev/null 2>&1; then
+    state="$(node --input-type=module -e '
+      const { pathToFileURL } = await import("node:url")
+      const { isLocalNodeDisabled } = await import(pathToFileURL(process.argv[1]).href)
+      process.stdout.write(isLocalNodeDisabled() ? "disabled" : "enabled")' \
+      "${SCRIPT_DIR}/lib/post-job-remote-offload.mts")" || true
+  fi
   if [[ "$state" != "enabled" ]]; then
     LOCAL_GATE_DISABLED=1
-    LOCAL_GATE_FALLBACK="local node disabled (no local fallback)"
     echo "merge-stream: local node ${state:-registry unreadable (fail closed)}; no local gate" >&2
+  elif [[ "$GATE_CMD" == "$DEFAULT_GATE_CMD" && ! -e "${REPO_ROOT}/node_modules" ]]; then
+    LOCAL_GATE_DISABLED=1
+    LOCAL_GATE_WHY="node_modules missing"
+    echo "merge-stream: no ${REPO_ROOT}/node_modules; no local gate" >&2
   fi
+  (( LOCAL_GATE_DISABLED == 0 )) || LOCAL_GATE_FALLBACK="${LOCAL_GATE_WHY} (no local fallback)"
 }
 
 # resolve_remote_gate_host [exclude]: returns "local" or a remote SSH host alias for the merged-tree gate
@@ -2163,7 +2171,7 @@ if (( TRAIN == 1 )); then
     fi
     if (( ran_remote == 0 && LOCAL_GATE_DISABLED == 1 )); then
       TRAIN_ABORT_STATUS="GATE_UNAVAILABLE"
-      TRAIN_ABORT_REASON="GATE_UNAVAILABLE: local node disabled and no remote gate ran for [${label}] (last target '${gate_target}')"
+      TRAIN_ABORT_REASON="GATE_UNAVAILABLE: ${LOCAL_GATE_WHY} and no remote gate ran for [${label}] (last target '${gate_target}')"
       echo "TRAIN_GATE UNAVAILABLE [${label}] (${TRAIN_ABORT_REASON})" >&2
       release_merge_gate_lease
       return 1
@@ -2407,7 +2415,7 @@ fi
 
 # 3b-4. Run the fast gate on the MERGED TREE (remote host via pool-scheduler when selected,
 #       with auto-fallback to local if SSH is unreachable; fail-closed on non-zero gate exit). `local` parked in the
-#       registry: no local fallback; GATE_UNAVAILABLE (exit 75, retried) when no remote gate ran.
+#       registry, or no node_modules here: no local fallback; GATE_UNAVAILABLE (exit 75, retried) when no remote gate ran.
 resolve_local_gate_state
 gate_log_begin
 gate_target="$(resolve_remote_gate_host)"
@@ -2434,7 +2442,7 @@ fi
 if (( gate_ran_remote == 0 && LOCAL_GATE_DISABLED == 1 )); then
   release_merge_gate_lease
   emit_result "GATE_UNAVAILABLE" "false" \
-    "local node disabled and no remote gate ran (last target '${gate_target}'); '${BASE_REF}' left untouched at ${BASE_SHA:0:8}" \
+    "${LOCAL_GATE_WHY} and no remote gate ran (last target '${gate_target}'); '${BASE_REF}' left untouched at ${BASE_SHA:0:8}" \
     "$BASE_SHA" "$MERGED_SHA" "$(( $(date +%s) - t0 ))" "false"
   exit 75
 fi
