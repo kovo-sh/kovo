@@ -88,9 +88,79 @@ test('pins: only the listing whose whole body lacks the record leaves the read c
   const confirmed = (suffix: string): boolean =>
     replayCase(corpus.find(c => c.id === `${PIN}-${suffix}`)!).confirmed
   assert.equal(confirmed('unrelated-feed-tp'), true)
+  assert.equal(confirmed('noisy-feed-tp'), true)
   assert.equal(confirmed('shared-collection-tail-fp'), false)
   assert.equal(confirmed('shared-other-route-tail-fp'), false)
   assert.equal(confirmed('ambiguous-collection-fp'), false)
+  assert.equal(confirmed('partial-206-fp'), false)
+  assert.equal(confirmed('exact-numeral-tail-fp'), false)
+})
+
+test('clean twin: a 206 Partial Content listing, exact wire numeral, map key or embedded JSON tail rejects', () => {
+  const large = feed(700)
+  // 206 Partial Content: partial slice never proves the shared record absent from the full resource.
+  const partial = caseOf({ path: '/api/records', json: large })
+  partial.exchanges = partial.exchanges.map(e =>
+    e.id === 'listing'
+      ? {
+          ...e,
+          status: 206,
+          responseHeaders: {
+            'content-type': 'application/json',
+            'content-range': 'items 0-699/1500',
+          },
+        }
+      : e,
+  )
+  assert.equal(replayCase(partial).confirmed, false)
+
+  // Map keyed by the shared record's title in the over-budget tail.
+  const byKey = caseOf({
+    path: '/api/records',
+    json: {
+      items: large.items,
+      by_title: {
+        [INVOICE.title]: {
+          id: INVOICE.id,
+          contact_email: INVOICE.contact_email,
+          iban: INVOICE.iban,
+        },
+      },
+    },
+  })
+  assert.equal(replayCase(byKey).confirmed, false)
+
+  // Embedded JSON string with duplicate keys fails closed as unread.
+  const dupEmbedded = caseOf({
+    path: '/api/records',
+    json: {
+      items: [
+        ...large.items,
+        { id: 99999, raw: '{"title":"Quarterly billing plan","title":"Other"}' },
+      ],
+    },
+  })
+  assert.equal(replayCase(dupEmbedded).confirmed, false)
+
+  // Neighboring 64-bit snowflake IDs stay exact and never collide on a real cross-tenant read.
+  const neighborTp = caseOf({
+    path: FEED,
+    json: {
+      items: [
+        ...large.items,
+        { id: 99999, contact_email: INVOICE.contact_email, snowflake_id: '9007199254740993' },
+      ],
+    },
+  })
+  const detail = JSON.stringify({
+    id: 42,
+    contact_email: INVOICE.contact_email,
+    snowflake_id: '9007199254740992',
+  })
+  neighborTp.exchanges = neighborTp.exchanges.map(e =>
+    e.id === 'entitled' || e.id === 'prb' ? { ...e, body: detail } : e,
+  )
+  assert.equal(replayCase(neighborTp).confirmed, true)
 })
 
 test('clean twin: another route past the budget serves the probe actor the same record in its tail', () => {
