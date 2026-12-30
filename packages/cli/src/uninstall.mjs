@@ -501,7 +501,7 @@ export async function uninstallLocal(ctx, home, purge) {
   const docker = dockerPurge(ctx, { home, config, ownedRuntime })
   const progress = steadyProgress(line => ctx.err(`[kovo] ${line}`))
   // A purge looks in the other Docker itself, and deletes what is Kovo's there.
-  if (!purge) docker.report.notes.push(...(await elsewhereAfterUninstall(ctx, home)))
+  if (!purge) docker.report.notes.push(...(await elsewhereAfterUninstall(ctx, home, progress)))
   // Read before the records that name the apps go.
   const apps = labApps(ctx, home)
   const result = await uninstall(

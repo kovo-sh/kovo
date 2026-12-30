@@ -142,6 +142,8 @@ export async function cmdLabBoot(ctx, flags, overrides = {}) {
       const message = `${resolve(repo, composeFile)} is not there. The lab file of this app is ${instead}. Nothing was started or changed.`
       return emit('usage', message, { labFile: { kind: 'missing' } }, [remediation(`Boot the lab with ${instead}`, LAB_BOOT)])
     }
+    // The user wants the lab again, however this boot ends: after a failure setup and status tell that one, and not the stop before it.
+    clearStoppedByUser(home, labProjectName(repo))
     if (isAboutJob()) labFile = lab.labFile
     else {
       labFile = unusualLabFile(repo, composeFile)
@@ -160,8 +162,6 @@ export async function cmdLabBoot(ctx, flags, overrides = {}) {
     // A lab that stands is answered for without a start, which would look itself.
     if (!anew) settled = (await settleBefore(ctx, () => deps.labEngine(ctx, home), home, repo)).said
     const standing = anew ? null : await standingLab(ctx, home, task, deps, deadline)
-    // It runs although `kovo lab stop` was the last word: from now on it is wanted again. Any other start says so itself.
-    if (standing !== null) clearStoppedByUser(home, labProjectName(repo))
     // Boots take minutes: the boot runs in the per-lab background job (shared with setup) and this call polls it.
     const poll = standing !== null
       ? { kind: /** @type {const} */ ('finished'), result: standing }

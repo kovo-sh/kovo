@@ -61,6 +61,7 @@ import { engineTime, logsOfStart } from './lab-start-logs.mjs'
 import { setStandingAside, unusualLabFile } from './lab-state.mjs'
 import { beginStart, stopRefusedLab } from './lab-stop.mjs'
 import { mayKeepLab, mayStartLab } from './lab-shared-names.mjs'
+import { halfFilledNote } from './lab-shared-volumes.mjs'
 import { probeEmulateCredentials } from './lab-emulate.mjs'
 import { lostStandInData } from './lab-stand-in-data.mjs'
 import { bringLabUp, diagnoseFailedUp, diagnoseStoppedFake, readServiceStates, serviceStates } from './lab-up-failure.mjs'
@@ -440,7 +441,7 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
   const moved = closed.kind === 'closed' && closed.moved.kind === 'moved' ? closed.moved : null
   // It never builds: a `build:` service added since the boot fails here (reboot builds it in the gate).
   const started = closed.kind === 'gate_failed'
-    ? { kind: /** @type {const} */ ('failed'), up: closed.up, saved: null }
+    ? { kind: /** @type {const} */ ('failed'), up: closed.up, saved: null, halfFilled: [] }
     : await recordingPulls(engine, input.home, model, () =>
         bringLabUp(ctx, {
           attempt: 'restart', engine, boot, lab: upLab, override, deadline, model: full, recreate: moved !== null || mounted.remade, seeded: seeded.done,
@@ -454,7 +455,7 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
       attempt: 'restart', home: input.home, repo: hostRoot, shown: spec.composeFile, model, override, lab, up, saved, boot,
       secrets, signIn, supabase,
     })
-    const result = { ...fail(why.stage, why.fixBy, why.services, why.hint), fixes: why.fixes }
+    const result = { ...fail(why.stage, why.fixBy, why.services, why.hint + halfFilledNote(started.halfFilled)), fixes: why.fixes }
     return saved === null && refusedMount(up, mounted.services) ? refuse(result) : result
   }
   input.onProgress({ label: 'reconnecting Kovo to the lab', step: 2, total })

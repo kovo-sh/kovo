@@ -5,7 +5,9 @@
  * - two and four services on one volume of some thousand files, 20 starts in a row, the volume removed before each: each start works
  *   and each service has every file;
  * - the containers made ahead are the ones that start, also next to Kovo's gate, a dependency and a shared network;
- * - after a collision Kovo removes the half-filled volume and starts again, while Docker still fills it for another container.
+ * - after a collision Kovo removes the half-filled volume and starts again, while Docker still fills it for another container;
+ * - a creation that fails half way through the files, for example on a volume that is too small, ends the start with Docker's reason,
+ *   and the volume goes, so that the next start fills it from the beginning.
  *
  * Without that, two of 20 starts of the four services failed on Docker 29.10. Runs only under `KOVO_REQUIRE_DOCKER_TESTS=1`, and
  * then fails when there is no engine. It pulls one pinned image and builds a small one on it.
@@ -79,8 +81,12 @@ async function image(t: TestContext): Promise<string> {
   return name
 }
 
-/** `gated`: with the network gate Kovo adds to every lab. */
-async function lab(t: TestContext, services: Record<string, object>, gated = false) {
+/** `gated`: with the network gate Kovo adds to every lab. `nodemods`: how the lab file declares the volume. */
+async function lab(
+  t: TestContext,
+  services: Record<string, object>,
+  { gated = false, nodemods = {} }: { gated?: boolean; nodemods?: object } = {},
+) {
   const version = await docker('compose', 'version', '--short')
   const engineVersion = await docker('version', '--format', '{{.Server.Version}}')
   t.diagnostic(`Compose ${version}, Docker ${engineVersion}`)
@@ -91,7 +97,7 @@ async function lab(t: TestContext, services: Record<string, object>, gated = fal
   const net = `10.216.${randomBytes(1)[0]}`
   const ipam = { config: [{ subnet: `${net}.0/24` }] }
   const networks = gated ? {} : { networks: { default: { internal: true, ipam } } }
-  writeFileSync(file, JSON.stringify({ services, ...networks, volumes: { nodemods: {} } }))
+  writeFileSync(file, JSON.stringify({ services, ...networks, volumes: { nodemods } }))
   const compose = async (args: string[], options?: Options) =>
     run(['compose', '-p', project, '-f', file, ...args], options)
   let override = '{"services":{}}'
@@ -197,7 +203,7 @@ test(
       api: service(from, { links: ['db:store'] }),
       worker: service(from),
     }
-    const it = await lab(t, services, true)
+    const it = await lab(t, services, { gated: true })
     const ahead: string[] = []
     const booted = await it.up('boot', inner => async (args, options) => {
       const res = await inner(args, options)
@@ -259,5 +265,59 @@ test(
     assert.equal(started.kind, 'up', JSON.stringify([started, other]))
     for (const name of ['web', 'worker']) assert.equal(await it.files(name), FILES)
     await run(['rm', '-f', ...other.map(res => res.stdout.trim()).filter(Boolean)])
+  },
+)
+
+const volumeThere = async (name: string) =>
+  (await docker('volume', 'ls', '-q')).split('\n').includes(name)
+
+test(
+  'a new volume that is too small for the files ends the start with the reason, and goes',
+  { skip },
+  async t => {
+    const from = await image(t)
+    const tooSmall = { driver_opts: { type: 'tmpfs', device: 'tmpfs', o: 'size=2m' } }
+    const it = await lab(t, { web: service(from), worker: service(from) }, { nodemods: tooSmall })
+    const started = await it.up('boot')
+    assert.equal(started.kind, 'failed')
+    assert.match(started.up.refused.error, /no space left on device/)
+    assert.deepEqual(started.up.refused.services, ['web'])
+    assert.equal(it.calls.filter(args => args.includes('up')).length, 1, 'nothing after it')
+    assert.deepEqual(started.halfFilled, [])
+    assert.equal(await volumeThere(it.volume), false)
+  },
+)
+
+test(
+  'after a creation that ended half way through the files, the next start has all of them',
+  { skip },
+  async t => {
+    const from = await image(t)
+    const it = await lab(t, { web: service(from), worker: service(from) })
+    let ended = false
+    const started = await it.up('boot', inner => async (args, options) => {
+      const res = await inner(args, options)
+      if (ended || !args.includes('--no-start')) return res
+      ended = true
+      // What a disk that is full for a moment leaves: a part of the files, and no container.
+      const drop = "require('fs').rmSync('/v/p7', { recursive: true })"
+      const asRoot = ['--user', '0', '-v', `${it.volume}:/v`, '--entrypoint', 'node']
+      await docker('run', '--rm', ...asRoot, from, '-e', drop)
+      await docker('rm', `${it.project}-web-1`)
+      const refused = { kind: 'refused', services: ['web'], error: 'no space left', port: null }
+      return {
+        code: 1,
+        stdout: '',
+        stderr: 'no space left',
+        refused: { ...refused, collidedIn: null },
+      }
+    })
+    assert.ok(ended)
+    assert.equal(started.kind, 'failed', JSON.stringify(started))
+    assert.equal(await volumeThere(it.volume), false)
+
+    const again = await it.up('boot')
+    assert.equal(again.kind, 'up', JSON.stringify(again))
+    for (const name of ['web', 'worker']) assert.equal(await it.files(name), FILES)
   },
 )
