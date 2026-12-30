@@ -14,19 +14,27 @@ import type {
   LivenessTemplate,
 } from './persona-custody-host.ts'
 import { livenessKey } from './persona-liveness-request.ts'
+import type { PersonaWitnessStore, WitnessedGetStatus } from './persona-ok-gets.ts'
 
 type GateVerdict =
   | { readonly kind: 'public' }
   | { readonly kind: 'gated'; readonly control: LivenessFirstHop }
 type GatePersona = { readonly personaKey: string; readonly handle: string }
 
-/** The custody's liveness stores the gate reads and re-points ({@link livenessKey} keys for the GET stores). */
+/** The custody's liveness stores the gate reads and re-points. */
 export interface LivenessStores {
   readonly liveness: Map<string, LivenessTemplate>
-  /** Liveness templates proven public (never witnesses). */
-  readonly demoted: Set<string>
-  /** Every persona `2xx` GET in insertion order (oldest first). */
-  readonly okGets: ReadonlyMap<string, LivenessTemplate>
+  readonly witnesses: Pick<PersonaWitnessStore, 'candidatesFor'>
+}
+
+/** One query of every route before a second query of any; `candidates` order within a rank. */
+export function routeFair<T extends Pick<LivenessTemplate, 'template'>>(
+  candidates: readonly T[],
+): T[] {
+  return [...Map.groupBy(candidates, t => t.template).values()]
+    .flatMap(queries => queries.map((t, rank) => ({ t, rank })))
+    .sort((a, b) => a.rank - b.rank)
+    .map(({ t }) => t)
 }
 
 /** Run-scoped memo `livenessKey -> gated (with its anonymous first hop) | public` of liveness controls. */
@@ -83,32 +91,34 @@ export class PersonaLivenessGate {
     return verdict.kind === 'gated' ? control : undefined
   }
 
+  /** `candidates` already proven gated (no new control), then the ones not asked yet; public ones are left out. */
+  orderByVerdict<T extends LivenessTemplate>(personaKey: string, candidates: readonly T[]): T[] {
+    const kindOf = (t: T) => this.verdicts.get(livenessKey(personaKey, t))?.kind
+    return [
+      ...candidates.filter(t => kindOf(t) === 'gated'),
+      ...candidates.filter(t => kindOf(t) === undefined),
+    ]
+  }
+
   /**
-   * An anonymously-gated template of `candidates`, or `undefined`: the first already proven gated (no probe), else the
-   * first a new control proves. One query of every route is asked before a second query of any, so a public list page
-   * never stands between the persona and another route's witness. Every candidate is asked before `undefined`, which
-   * the caller reads as "no witness exists" and lets a permanent death stand: a sampled walk would kill a live persona.
-   * The cost is bounded by the custody's candidate store, and each verdict is memoized for the run.
+   * An anonymously-gated template of `candidates`, or `undefined`: one already proven gated (no probe), else the first
+   * a new control proves, asked fairly between routes ({@link routeFair}), so a public list page never stands between
+   * the persona and another route's witness. Every candidate is asked before `undefined`: a sampled walk would lose the
+   * persona's only witness. The cost is bounded by the witness store, and each verdict is memoized for the run.
    */
   async firstGated<T extends LivenessTemplate>(
     x: GatePersona,
     candidates: readonly T[],
     host: CustodyHost,
   ): Promise<T | undefined> {
-    const verdictOf = (t: T) => this.verdicts.get(livenessKey(x.personaKey, t))
-    const proven = candidates.find(t => verdictOf(t)?.kind === 'gated')
-    if (proven) return proven
-    const unasked = candidates.filter(t => verdictOf(t) === undefined)
-    const fair = [...Map.groupBy(unasked, t => t.template).values()]
-      .flatMap(queries => queries.map((t, rank) => ({ t, rank })))
-      .sort((a, b) => a.rank - b.rank)
-    for (const { t } of fair) if (await this.gated(x, t, host)) return t
+    for (const t of this.orderByVerdict(x.personaKey, routeFair(candidates)))
+      if (await this.gated(x, t, host)) return t
     return undefined
   }
 
   /**
    * The persona's liveness template once anonymously gated (`undefined` while unproven or none is gated): a template
-   * proven public is demoted and replaced by the newest gated, non-demoted `2xx` GET of the persona.
+   * proven public is replaced by the newest gated witnessed GET, one still answering `2xx` before a refused one.
    */
   async liveness(
     x: GatePersona,
@@ -120,21 +130,20 @@ export class PersonaLivenessGate {
     if (!current || (await this.gated(x, current, host))) return current
     if (!this.isPublic(pk, current)) return undefined
     s.liveness.delete(pk)
-    s.demoted.add(livenessKey(pk, current))
-    const candidates = [...s.okGets]
-      .filter(([key]) => key.startsWith(`${pk}\0`) && !s.demoted.has(key))
-      .map(([, t]) => t)
-      .reverse()
-    const next = await this.firstGated(x, candidates, host)
+    const witnessed = s.witnesses.candidatesFor(pk)
+    const last = (status: WitnessedGetStatus) =>
+      witnessed.filter(w => w.status === status).map(w => w.template)
+    const next =
+      (await this.firstGated(x, last('ok'), host)) ??
+      (await this.firstGated(x, last('refused'), host))
     if (!next) return undefined
-    const t = { origin: next.origin, pathAndQuery: next.pathAndQuery, template: next.template }
-    s.liveness.set(pk, t)
+    s.liveness.set(pk, next)
     host.event(
       'broker.persona_liveness_template_promoted',
-      `Persona "${x.handle}" liveness template promoted to ${t.template} (public ${current.template}).`,
-      { persona: x.handle, template: t.template, previous: current.template },
+      `Persona "${x.handle}" liveness template promoted to ${next.template} (public ${current.template}).`,
+      { persona: x.handle, template: next.template, previous: current.template },
     )
-    return t
+    return next
   }
 
   disposeRun(runKey: string): void {
