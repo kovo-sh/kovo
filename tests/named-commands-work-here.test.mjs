@@ -141,7 +141,8 @@ function installed(t, name = "Zoë's home") {
     assert.equal(lock.kind, 'acquired')
     try {
       const res = await kovo(['setup', ...args], path, extra)
-      assert.equal(res.status, 3, res.stderr)
+      assert.equal(res.status, 0, res.stderr)
+      assert.match(res.stdout + res.stderr, /Kovo setup is already running/)
       return res
     } finally {
       lock.release()

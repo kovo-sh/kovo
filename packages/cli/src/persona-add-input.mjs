@@ -45,8 +45,8 @@ export const PROCESS_IO = {
   fetch: outsideFetch,
 }
 
-/** The arguments of the same `persona add`, without a secret source. @returns {string[]} */
-function sameAdd(flags, project) {
+/** The arguments of the same `persona add`, without a secret source. @param {Record<string, any>} flags @returns {string[]} */
+export function sameAdd(flags, project) {
   const args = ['persona', 'add', '--project', project.projectId]
   for (const name of ['handle', 'kind', 'email', 'username', 'login-url', 'sign-in-via', 'adapter', 'header-name', 'role', 'tenant', 'privilege',
     'verify-path']) {
@@ -55,6 +55,13 @@ function sameAdd(flags, project) {
   for (const origin of flags.origin ?? []) args.push('--origin', origin)
   return args
 }
+
+/** The same `persona add` once more, for an account in Clerk that could not be reached. The secret itself is never in it. */
+export const addAgainCommand = (ctx, flags, project) =>
+  kovoCommand([
+    ...sameAdd(flags, project),
+    ...['create-in-clerk', 'secret-stdin', 'secret-prompt'].filter(name => flags[name]).map(name => `--${name}`),
+  ], ctx)
 
 /** The same `persona add` the agent ran, with `--secret-prompt`, for the user to run in their own terminal. */
 export const userPromptCommand = (ctx, flags, project) =>

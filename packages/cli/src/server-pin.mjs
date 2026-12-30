@@ -3,7 +3,7 @@
 // started); after it, the running `kovo` container's OCI labels (set by .github/workflows/docker-publish.yml on every
 // main and release image) must name the image this CLI pins (`serverPin` in version.mjs); anything else stops with
 // both versions and the exact fix. A container whose labels cannot be read is a mismatch too (fail closed).
-import { AGENT_EXIT_CODES, AGENT_SCHEMA_VERSION } from './agent-envelope.mjs'
+import { AGENT_SCHEMA_VERSION, agentExitCode } from './agent-envelope.mjs'
 import { compose, runStackDocker } from './stack.mjs'
 import { kovoCommand } from './user-command.mjs'
 import { CliError, readState } from './util.mjs'
@@ -230,7 +230,7 @@ export function serverMismatchEnvelope(command, error, durationMs) {
     schemaVersion: AGENT_SCHEMA_VERSION,
     command,
     status: 'error',
-    exitCode: AGENT_EXIT_CODES.error,
+    exitCode: agentExitCode(command, 'error'),
     data: {
       message: error.message,
       server: { pinned: error.check.pin, running: error.check.running, checked: error.subject },

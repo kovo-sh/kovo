@@ -18,6 +18,11 @@ import {
   labProjectName,
 } from '../packages/cli/src/lab-boot.mjs'
 import { prepareLabClerk } from '../packages/cli/src/lab-clerk.mjs'
+import {
+  checkVendorFakes,
+  chooseVendor,
+  settleLabVendors,
+} from '../packages/cli/src/lab-vendors.mjs'
 import * as wire from '../packages/cli/src/wire.mjs'
 import { listenDisposable } from './helpers/disposable.ts'
 import { withEgressFakes } from './helpers/lab-egress-engine.ts'
@@ -38,8 +43,10 @@ const noInternet = async () => {
   throw new Error('fetch failed')
 }
 
+const noGit = async () => assert.fail('a plain folder never runs git')
+
 /** One Clerk instance with its users, organizations and memberships. `most`: the members it allows in each organization. */
-function fakeClerk({ most = 5 } = {}) {
+function fakeClerk({ most = 5, organizationsOn = true } = {}) {
   const state = { users: [], organizations: [], memberships: [], instance: {}, calls: [] }
   const json = (status, body) => new Response(JSON.stringify(body), { status })
   const refuse = (status, code, message) => json(status, { errors: [{ code, message }] })
@@ -54,6 +61,8 @@ function fakeClerk({ most = 5 } = {}) {
     switch (route) {
       case 'POST accountless_applications':
         return json(200, { publishable_key: KOVO.pk, secret_key: KOVO.sk, claim_url: CLAIM })
+      case 'GET instance/:id':
+        return json(200, { object: 'organization_settings', enabled: organizationsOn })
       case 'PATCH instance/:id':
         return json(200, { object: 'organization_settings', enabled: true })
       case 'PATCH instance':
@@ -87,6 +96,7 @@ function fakeClerk({ most = 5 } = {}) {
         return json(200, { ...found, members_count, max_allowed_memberships: most })
       }
       case 'GET users/:id/organization_memberships': {
+        if (!organizationsOn) return refuse(403, 'made_up_off_code', 'Organizations are off.')
         const mine = state.memberships.filter(m => m.user === id)
         return page(
           mine.map(m => ({ role: m.role, organization: { id: m.org } })),
@@ -144,8 +154,7 @@ function labRepo(t, { uses = ['users', 'organizations'], files = {}, more = {} }
   const app = `http://${labAlias(project, 'web')}:3000`
   const prepare = fetch => {
     const vendors = [{ vendor: 'clerk', use: 'test' }]
-    const git = async () => assert.fail('a plain folder never runs git')
-    return prepareLabClerk({ fetch, now: () => 0, git }, { home, project, repo, vendors })
+    return prepareLabClerk({ fetch, now: () => 0, git: noGit }, { home, project, repo, vendors })
   }
   return { root, home, repo, project, app, prepare }
 }
@@ -153,6 +162,7 @@ function labRepo(t, { uses = ['users', 'organizations'], files = {}, more = {} }
 /** The booted lab with a Kovo server that keeps personas; `tested`: its answer to a sign-in check. */
 async function bootedLab(t, clerk, options = {}) {
   const lab = labRepo(t, options)
+  const tested = options.tested
   const record = { projectId: PROJECT, origin: lab.app, restore: null, hostPorts: [] }
   writeFileSync(join(lab.home, 'labs', `${lab.project}.json`), JSON.stringify(record))
   assert.notEqual((await lab.prepare(clerk.fetch)).kind, 'failed')
@@ -176,7 +186,7 @@ async function bootedLab(t, clerk, options = {}) {
         )
         return { id: data.personaId }
       case 'testPersonaAuthAction':
-        return options.tested
+        return typeof tested === 'function' ? tested(data) : tested
       default:
         return assert.fail(`unexpected call ${name}`)
     }
@@ -528,6 +538,116 @@ test('an app whose lockfile names an old Clerk library is told so before anythin
     }
 })
 
+const wants = (range, list = 'dependencies') =>
+  JSON.stringify({ name: 'app-a', [list]: { '@clerk/nextjs': range } })
+/** What a `package.json` may ask for, and whether it allows only versions that a new Clerk app refuses. */
+const RANGES = {
+  old: [
+    ...[
+      '6.1.0',
+      '=6.1.0',
+      'v5.7.1',
+      '^6.1.0',
+      '~6.1',
+      '6',
+      '6.x',
+      '<7',
+      '<7.0.0',
+      '<=6.39.0',
+      '^6.0.0-beta.1',
+    ],
+    ...['>=5 <7', '>= 5.0.0 < 7.0.0', '5.0.0 - 6.9.9', '^5.0.0 || ^6.0.0'],
+  ],
+  silent: [
+    ...[
+      '>=6',
+      '>6.1.0',
+      'latest',
+      '*',
+      'x',
+      '',
+      '^7.0.0',
+      '7.1.0',
+      '<7.1.0',
+      '<=7',
+      '^6.0.0 || ^7.0.0',
+      '6 - 7',
+    ],
+    ...['workspace:*', 'catalog:', 'npm:@clerk/nextjs@6.1.0', 'github:clerk/javascript'],
+  ],
+}
+
+test('without a lockfile that names it, a package.json that allows only an old Clerk library is told so', async t => {
+  const refuse = async url => assert.fail(`no call to Clerk: ${url}`)
+  for (const range of RANGES.old) {
+    const lab = labRepo(t, { files: { 'apps/web/package.json': wants(range) } })
+    const { result } = await boot(lab, refuse)
+    assert.equal(result.kind, 'failed', range)
+    assert.ok(
+      result.hint.includes(`(@clerk/nextjs ${range} in apps/web/package.json)`),
+      result.hint,
+    )
+    assert.match(result.hint, /Nothing was created or started\./)
+  }
+  const goesOn = [
+    ...RANGES.silent.map(range => ({ 'package.json': wants(range) })),
+    // The lockfile says what is installed, whatever the range allows; another app of the repo is new enough.
+    { 'package.json': wants('^6.1.0'), 'yarn.lock': LOCKFILES['yarn.lock']('7.0.0') },
+    { 'package.json': wants('6.1.0'), 'web/package.json': wants('^7.0.0', 'devDependencies') },
+    { 'package.json': wants('6.1.0', 'peerDependencies') },
+    { 'package.json': '<<<' },
+  ]
+  for (const files of goesOn) {
+    const prepared = await labRepo(t, { files }).prepare(fakeClerk().fetch)
+    assert.equal(prepared.kind, 'kovo_app', JSON.stringify(files))
+  }
+})
+
+test('the question about Clerk promises an app of Kovo only to an app whose library works with one', async t => {
+  const noKey = async () => ({ kind: 'no_tty' })
+  const ask = async (files, uses = ['users', 'frontend_api']) => {
+    const { repo } = labRepo(t, { files })
+    writeFileSync(join(repo, '.kovo/lab.json'), JSON.stringify({ vendors: { clerk: { uses } } }))
+    const { questions } = await settleLabVendors(repo, noGit)
+    const unserved = await checkVendorFakes(repo, [{ vendor: 'clerk', use: 'fake' }], [], noGit)
+    const { message } = await chooseVendor(repo, 'clerk', 'test', noKey, noGit)
+    const option = questions[0].options.find(o => o.use === 'test')
+    return {
+      question: questions[0].question,
+      all: [questions[0].question, unserved.questions[0].question, option.text, message],
+    }
+  }
+  const old = { 'package.json': wants('^6.1.0') }
+  for (const [files, named] of [
+    [old, '@clerk/nextjs ^6.1.0 in package.json'],
+    [{ 'yarn.lock': LOCKFILES['yarn.lock']('5.7.1') }, '@clerk/nextjs 5.7.1 in yarn.lock'],
+  ]) {
+    const { question, all } = await ask(files)
+    assert.match(question, /Clerk test mode \(on the user's own Clerk development keys\), or turn/)
+    for (const said of all) {
+      assert.match(said, /needs the user's own Clerk development keys, because .*library is old/)
+      assert.ok(said.includes(named), said)
+      assert.ok(said.includes('`kovo lab vendor clerk --use test`'), said)
+      assert.doesNotMatch(said, /no Clerk account|Kovo creates/)
+    }
+  }
+  const [unnamed] = (await ask(old, ['other'])).all
+  assert.match(unnamed, /needs the user's own Clerk development keys/)
+  assert.doesNotMatch(unnamed, /no Clerk account/)
+  for (const files of [
+    { 'package.json': wants('^7.0.0') },
+    { 'package.json': wants('latest') },
+    {},
+  ]) {
+    const { question } = await ask(files)
+    assert.match(
+      question,
+      /no Clerk account or user setup needed now: the app's own development keys, else an app Kovo creates/,
+    )
+    assert.doesNotMatch(question, /library/)
+  }
+})
+
 test('a new library, no lockfile, or one that says nothing of Clerk goes on', async t => {
   const cases = Object.entries(LOCKFILES).map(([file, text]) => ({ [file]: text('7.15.3') }))
   // One app of a monorepo is new enough, and only the image build knows which one the lab runs.
@@ -579,6 +699,187 @@ test("without internet a failed sign-in names Clerk's address and the connection
     /lab logs/,
     'with Clerk in reach nothing changes',
   )
+})
+
+/** The app's answer to a finished sign-in at Clerk whose session it does not take. */
+const REFUSED = {
+  ...{ outcome: 'expired', path: '/api/me', status: 401, signIn: null },
+  authHint: 'HTTP 401: the session was refused',
+}
+const refusedAt = origin => ({ ...REFUSED, origin })
+/** A lab whose app refuses every session. */
+async function refusingLab(t, clerk, options) {
+  const lab = await bootedLab(t, clerk, { ...options, tested: () => refusedAt(lab.app) })
+  return lab
+}
+const commands = envelope => envelope.remediation.map(r => r.command)
+const TODAY =
+  /refused the session \(expired\).*The sign-in itself worked, so the sign-in page and the secret are not the problem/
+
+test('a refused session of an account that Clerk has in no organization names that cause and how the account joins one', async t => {
+  const clerk = fakeClerk()
+  const lab = await refusingLab(t, clerk, { uses: ['users'] })
+  await lab.add('ada', 'org-a', 'admin')
+  await lab.add('bob', 'org-b', null)
+  assert.deepEqual(clerk.members(), [])
+
+  const one = await lab.persona(['test', 'ada'])
+  assert.equal(one.status, 'error')
+  assert.match(
+    one.message,
+    /Clerk says that this user belongs to no organization\. If the app uses Clerk's organizations, that is the likely cause/,
+  )
+  assert.doesNotMatch(one.message, /expired/)
+  const [boot, remove, add, token] = one.remediation
+  assert.match(
+    boot.message,
+    /add `organizations` to `uses` of `vendors\.clerk` in \.kovo\/lab\.json, then boot the lab again/,
+  )
+  assert.match(boot.command, /^kovo lab boot --repo /)
+  assert.match(remove.command, /^kovo persona remove ada /)
+  assert.equal(
+    add.command,
+    `kovo persona add --project ${PROJECT} --handle ada --kind login --email ada+clerk_test@example.com --tenant org-a --privilege admin --create-in-clerk --json`,
+  )
+  assert.match(token.message, /^If the app does not use them/)
+
+  const both = await lab.persona(['test', 'ada', 'bob'])
+  assert.match(both.message, /ada, bob signed in, but .*these users belong to no organization/)
+  assert.equal(commands(both).filter(c => c?.startsWith('kovo lab boot')).length, 1)
+  assert.equal(commands(both).filter(c => c?.startsWith('kovo persona add')).length, 2)
+
+  // The printed steps, done: the lab file lists organizations, and the account is added again.
+  writeFileSync(
+    join(lab.repo, '.kovo/lab.json'),
+    JSON.stringify({
+      vendors: { clerk: { uses: ['users', 'organizations'], use: 'test', decidedBy: 'user' } },
+    }),
+  )
+  const listed = await lab.persona(['test', 'ada'])
+  assert.match(
+    listed.message,
+    /belongs to no organization\. That is the likely cause: a new Clerk app/,
+  )
+  assert.deepEqual(commands(listed), [remove.command, add.command])
+  for (const command of commands(listed)) {
+    const done = await lab.persona(command.split(' ').slice(2))
+    assert.equal(done.status, 'ok', done.message)
+  }
+  assert.deepEqual(clerk.members(), ['ada+clerk_test@example.com org-a org:admin'])
+  const joined = await lab.persona(['test', 'ada'])
+  assert.match(
+    joined.message,
+    TODAY,
+    'one that belongs to an organization gets the words of before',
+  )
+  assert.match(joined.remediation[0].message, /add a token account/)
+})
+
+test('a refused session keeps its words when Clerk does not answer, does not know the account, or refuses to say', async t => {
+  const clerk = fakeClerk()
+  const lab = await refusingLab(t, clerk, { uses: ['users'] })
+  await lab.add('ada', 'org-a', 'admin')
+  const apiSilent = async (url, init) =>
+    url.startsWith(API) ? noInternet() : clerk.fetch(url, init)
+  const forbidden = async (url, init) =>
+    url.startsWith(API) ? new Response('{}', { status: 403 }) : clerk.fetch(url, init)
+  for (const fetch of [apiSilent, forbidden])
+    assert.match((await lab.persona(['test', 'ada'], fetch)).message, TODAY)
+  clerk.users.length = 0
+  assert.match((await lab.persona(['test', 'ada'])).message, TODAY)
+})
+
+test("while organizations are off, nobody is in one in the app Kovo created; the user's own app then does not use them", async t => {
+  for (const [files, words] of [
+    [{}, /belongs to no organization/],
+    [{ '.env.local': OWN_ENV }, TODAY],
+  ]) {
+    const clerk = fakeClerk({ organizationsOn: false })
+    const lab = await refusingLab(t, clerk, { uses: ['users'], files })
+    await lab.add('ada', 'org-a', 'admin')
+    assert.match((await lab.persona(['test', 'ada'])).message, words)
+  }
+})
+
+test("an account with its own password is added again with that password; in the user's instance the user makes it a member", async t => {
+  for (const [files, expected] of [
+    [{}, /--email ada@example\.com --tenant '<tenant>' --secret-stdin --json$/],
+    [{ '.env.local': OWN_ENV }, null],
+  ]) {
+    const clerk = fakeClerk()
+    const lab = await refusingLab(t, clerk, { files })
+    clerk.users.push({ id: 'user_1', email: 'ada@example.com' })
+    await lab.persona([
+      'add',
+      '--handle',
+      'ada',
+      '--kind',
+      'login',
+      '--email',
+      'ada@example.com',
+      '--secret-stdin',
+    ])
+    const { remediation } = await lab.persona(['test', 'ada'])
+    const last = remediation.at(-1)
+    if (expected === null) {
+      assert.equal(last.command, null)
+      assert.match(
+        last.message,
+        /^Ask the user to make ada@example\.com a member of an organization/,
+      )
+      continue
+    }
+    assert.match(last.command, expected)
+    assert.match(last.message, /pass its password on stdin.*replace <tenant>/)
+  }
+})
+
+test("without internet an account is not added, and the answer names Clerk's address, the connection and the same command", async t => {
+  const clerk = fakeClerk()
+  const lab = await bootedLab(t, clerk)
+  const account = [
+    '--handle',
+    'ada',
+    '--kind',
+    'login',
+    '--email',
+    'ada@example.com',
+    '--tenant',
+    'org-a',
+  ]
+  for (const [secret, undone] of [
+    ['--create-in-clerk', 'Kovo removed the persona it had just added'],
+    ['--secret-stdin', 'No persona was added'],
+  ]) {
+    const offline = await lab.persona(['add', ...account, secret], noInternet)
+    assert.equal(offline.status, 'error')
+    assert.ok(
+      offline.message.includes(`Clerk at ${API} does not answer this computer`),
+      offline.message,
+    )
+    assert.ok(
+      offline.message.includes(`${undone}. Check this computer's internet connection`),
+      offline.message,
+    )
+    assert.match(offline.message, /answers, then run the same command again\.$/)
+    assert.doesNotMatch(offline.message, /refused/)
+    assert.deepEqual(commands(offline), [
+      `kovo persona add --project ${PROJECT} ${account.join(' ')} ${secret} --json`,
+    ])
+    assert.deepEqual(lab.personas, [])
+  }
+  // Clerk goes silent only once it has the user: the same command then finishes the account.
+  const later = async (url, init) =>
+    url.includes('/organizations') ? noInternet() : clerk.fetch(url, init)
+  const half = await lab.persona(['add', ...account, '--create-in-clerk'], later)
+  assert.match(half.message, /does not answer this computer/)
+  const again = await lab.persona(commands(half)[0].split(' ').slice(2))
+  assert.equal(again.status, 'ok', again.message)
+  assert.deepEqual(clerk.members(), ['ada+clerk_test@example.com org-a org:member'])
+
+  const all = await bootedLab(t, clerk, { more: LISTED })
+  const { data } = await all.persona(['add', '--all-lab-accounts'], noInternet)
+  assert.ok(data.accounts[0].reason.startsWith(`Clerk at ${API} does not answer this computer`))
 })
 
 test('a boot without internet goes on with the app it has, and says who cannot sign in and why', async t => {

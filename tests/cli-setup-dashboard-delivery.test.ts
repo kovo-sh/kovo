@@ -70,7 +70,7 @@ test('a rejected piped key offers the still-waiting browser sign-in link in data
     url: null,
   })
   const result = await cli(['setup', '--json', '--key-stdin'])
-  assert.equal(result.code, 3)
+  assert.deepEqual([result.envelope?.status, result.code], ['needs_human', 0])
   assert.equal(result.data.signInUrl, url)
   assert.ok(result.data.message.includes(`Or sign in to OpenRouter at ${url}`))
 })

@@ -266,7 +266,7 @@ export function realmBodyCarrierOf(raw: Readonly<Record<string, unknown>>): Real
 /**
  * `setInputFiles` files at `at`: in-memory `{ name, mimeType, content, encoding }` records (utf8 name / content resolve
  * handles like `fill` values). Shape only: the browser boundary screens basename, media type, base64 and byte budget.
- * Shared by `kovo.browser.session` steps and the live page's `locator.setInputFiles` (`prove-playwright-page.ts`).
+ * Read by the live page's `locator.setInputFiles` (`prove-playwright-page-args.ts`).
  */
 export function browserInputFilesOf(
   raw: unknown,

@@ -37,6 +37,7 @@ import type {
 } from '../../storage/repos/source-evidenced-findings.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import type { StoredVerificationLead } from '../../storage/repos/verification-leads.ts'
+import { cweOfJudgedClass } from './judged-lead-cwe.ts'
 import { codeSpan, inline } from './report-export-markdown.ts'
 
 /** One internal investigation lead (debug RPC only). */
@@ -76,6 +77,8 @@ export interface JudgedLeadExportRecord {
   readonly leadId: string
   /** The backing lead's stored class, as `verification_leads` holds it. */
   readonly vulnClass: string
+  /** Canonical `CWE-<number>` of `vulnClass` (`judged-lead-cwe.ts`), never empty. */
+  readonly cwe: string
   readonly origin: string
   readonly method: string
   readonly pathTemplate: string
@@ -168,6 +171,7 @@ export function buildJudgedLeadExportRecord(
     assessmentId: assessment.id,
     leadId: assessment.leadId,
     vulnClass: assessment.standing.vulnClass,
+    cwe: cweOfJudgedClass(assessment.standing.vulnClass),
     origin: assessment.origin,
     method: assessment.method,
     pathTemplate: assessment.pathTemplate,

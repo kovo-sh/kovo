@@ -81,6 +81,8 @@ import { kovoCommand } from './user-command.mjs'
  *   `unrecorded`: no lab record for this repo (nothing Kovo could restore): the lab is not known to run, so callers
  *   must never read it as live (setup boots it again, status reports it down)
  * @typedef {{ now: () => number, sleep: (ms: number) => Promise<void>, platform: string }} Clock
+ * @typedef {Clock & { runner: (command: string, args: string[], options: object) => ReturnType<import('./lab-repo-copy.mjs').GitRunner> }}
+ *   RestoreContext
  * @typedef {(port: number) => Promise<boolean>} HostPortOpen true when host 127.0.0.1:`port` accepts a connection
  * @typedef {{ repo: string, labSource: () => Promise<import('./setup-windows.mjs').LabSource>, engine: LabEngine, home: string,
  *   rpc: import('./lab-engine.mjs').LabRpc, onProgress: (progress: LabProgress) => void,
@@ -229,7 +231,7 @@ export function loopbackPortOpen(port) {
  * Restart the recorded lab project and wait until its origin answers inside Kovo again. Like a boot, it proves that the
  * lab's fakes and its Supabase refuse forged credentials, and the result lists the repo's `.kovo/lab.json` external services and
  * carries no `.kovo/.env` value. Like a boot too, a failure while the engine is dead is Kovo's, not the lab file's.
- * @param {Clock} ctx @param {LabRestoreInput} input @returns {Promise<LabBootResult>}
+ * @param {RestoreContext} ctx @param {LabRestoreInput} input @returns {Promise<LabBootResult>}
  */
 export async function labRestore(ctx, input) {
   const project = labProjectName(input.repo)
@@ -247,7 +249,7 @@ export async function labRestore(ctx, input) {
   }
 }
 
-/** @param {Clock} ctx @param {LabRestoreInput} input @returns {Promise<LabBootResult>} */
+/** @param {RestoreContext} ctx @param {LabRestoreInput} input @returns {Promise<LabBootResult>} */
 async function restoreAndReport(ctx, input) {
   /** @param {string} hint @returns {LabBootResult} */
   const refused = hint => ({ kind: 'failed', stage: 'validate', fixBy: 'compose_file', services: [], hint, ...NOTHING_BUILT })
@@ -265,7 +267,7 @@ async function restoreAndReport(ctx, input) {
   // Before `compose up` reads `.kovo/.env`: a public default put there since the boot is replaced, never run.
   const copyIsDue = trackLabWrites(input.home, labProjectName(input.repo), input.repo)
   mintLabSupabase(input.repo, supabase, ctx.now())
-  const vendors = await settleLabVendors(input.repo)
+  const vendors = await settleLabVendors(input.repo, args => ctx.runner('git', args, {}))
   // The last write to `.kovo/` is behind us: a new writer belongs above this line.
   const copyDue = copyIsDue()
   if (vendors.kind === 'invalid')

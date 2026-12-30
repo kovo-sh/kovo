@@ -92,7 +92,7 @@ test('a lab file nobody wrote yet gives lab_file_needed from setup and lab boot,
   const setup = { labBoot: lab.labBoot }
   const first = await h.cli(['setup', '--json', '--app-current'], { setup })
   assert.equal(first.envelope?.status, 'lab_file_needed', first.stdout)
-  assert.equal(first.code, 10)
+  assert.equal(first.code, 0)
   assert.deepEqual(first.data.labFile, { kind: 'missing' })
   assert.deepEqual(first.data.next, {
     kind: 'run',

@@ -36,7 +36,7 @@ import {
   labAppNotRunningMessage,
   unansweredPageMessage,
 } from './sign-in-lab-reachability.ts'
-import { coverMessage, type ClickCover } from './sign-in-cover.ts'
+import { CoveredFormError, coverMessage, type ClickCover } from './sign-in-cover.ts'
 import { networkChangedMessage } from './sign-in-network-change.ts'
 import {
   findsControl,
@@ -140,6 +140,11 @@ function noWayBackMessage(address: string | null, windows: readonly FailedWindow
   )
 }
 
+/** The page's own library was refused, whoever signs in: what the page did after that says nothing of the account. */
+const sdkOutdatedMessage = (loginUrl: string, answer: SignInResponderError): string =>
+  `The Clerk library of the page ${loginUrl} is too old for this Clerk app, so nobody refused the account: Clerk answered ` +
+  `${answer.method} ${answer.url ?? 'a request'} with HTTP ${answer.status} (clerk_js_outdated).`
+
 /** The app answered an error to something Kovo typed, and never got the password or code. */
 function errorBeforeSecretMessage(loginUrl: string, answer: SignInResponderError): string {
   const who = answer.responder === 'app' ? 'the app' : "the app's identity provider"
@@ -155,6 +160,7 @@ function stopOf(error: unknown, hidden: readonly string[]): SignInStop {
     return { kind: 'headers_unproven', message: error.message }
   if (error instanceof MailNotRequestedError)
     return { kind: 'mail_not_requested', message: error.message }
+  if (error instanceof CoveredFormError) return { kind: 'covered', message: error.message }
   if (error instanceof PersonaAuthError)
     return { kind: 'told', code: error.code, message: error.message }
   // The browser's own error may quote the page.
@@ -271,6 +277,7 @@ export function describeCause(
       return { code: 'AUTH_FAILED', message: inFull(said) }
     }
     case 'sdk_outdated':
+      return { code: 'AUTH_FAILED', message: inFull(sdkOutdatedMessage(loginUrl, cause.answer)) }
     case 'error_answer': {
       const { secret } = facts
       if (code !== 'INVALID_CREDENTIALS' || secret.kind === 'secret_answered')

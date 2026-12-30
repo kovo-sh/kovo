@@ -186,6 +186,9 @@ const ROUTE_SPECS = {
 /** Every built-in route row `oracles/<canonical>.route.ts`, keyed by canonical name in `menuRank` order. */
 export const GENERATED_ROUTE_SPECS: Readonly<Record<string, RouteRow>> = Object.freeze(ROUTE_SPECS)
 
+/** Canonical name of a built-in route: a table keyed by it that misses a new route is a `tsc` error. */
+export type GeneratedRouteName = keyof typeof ROUTE_SPECS
+
 const ROUTE_CAN_SETTLE = {
   cross_tenant_read: cross_tenant_read_can_settle,
   cross_tenant_write: cross_tenant_write_can_settle,

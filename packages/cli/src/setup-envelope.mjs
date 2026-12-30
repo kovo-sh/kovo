@@ -1,5 +1,5 @@
 // Onboarding command envelope: one-line agent JSON envelope or human text, with shared error handling.
-import { AGENT_EXIT_CODES, AGENT_SCHEMA_VERSION, emitAgentEnvelope } from './agent-envelope.mjs'
+import { AGENT_SCHEMA_VERSION, agentExitCode, emitAgentEnvelope } from './agent-envelope.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { withModelKey } from './model-key-state.mjs'
 import { resolveHome } from './rpc.mjs'
@@ -28,7 +28,7 @@ function emitOnboarding(
   fixes = [],
   warnings = [],
 ) {
-  const exitCode = AGENT_EXIT_CODES[status]
+  const exitCode = agentExitCode(command, status)
   if (flags.json) {
     const shown = SETUP_COMMANDS.includes(command) && !flags.full ? slimSetupData(data) : data
     return emitAgentEnvelope(

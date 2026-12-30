@@ -18,7 +18,8 @@ const LAB_FILE = '.kovo/lab.compose.yml'
 export type Lab =
   | `billing/${'a' | 'b' | 'c'}`
   | `${'members' | 'signup-events'}/${'a' | 'b'}`
-  | `${'contact' | 'inbox' | 'mail-links' | 'ended-session' | 'reset' | 'lockout'}/main`
+  | `${'contact' | 'inbox' | 'mail-links' | 'reset' | 'lockout'}/main`
+  | `ended-session${'' | '-json' | '-pair'}/main`
 
 /** The environment the lab file gives the app, with `secrets` in the places it leaves open. */
 export function labEnvironment(lab: Lab, secrets: Environment): Environment {

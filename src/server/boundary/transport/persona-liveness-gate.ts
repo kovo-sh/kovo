@@ -3,7 +3,8 @@
  * liveness / session-concurrency / death-corroboration witness only once ONE credential-free GET of the exact same
  * request (no persona, no redirect following) answered non-`2xx` (401 / 403 / login redirect / ...) or a `2xx` that
  * immediately refreshes to another page (a redirect in HTML). A route that answers any other `2xx` anonymously (a public landing page or status endpoint) can never tell a dead session from a live one,
- * so it is recorded public for the run and never trusted. A failed anonymous probe proves nothing (not memoized).
+ * so it is recorded public for the run and never trusted. A failed anonymous probe, or one the server was too busy or
+ * down to answer (429 / 502 / 503 / 504), proves nothing (not memoized).
  * Every persona liveness probe runs through {@link PersonaLivenessGate.probe}: the same first-hop GET as its control,
  * judged against it (a persona login redirect identical to the control's = a dead session).
  */
@@ -16,9 +17,14 @@ import type {
 import { livenessKey } from './persona-liveness-request.ts'
 import type { PersonaWitnessStore, WitnessedGetStatus } from './persona-ok-gets.ts'
 
-type GateVerdict =
+/** What asking a page signed out proved: `transient` (server busy or down) and `failed` (no answer) prove nothing. */
+type ControlAnswer =
   | { readonly kind: 'public' }
   | { readonly kind: 'gated'; readonly control: LivenessFirstHop }
+  | { readonly kind: 'transient' }
+  | { readonly kind: 'failed' }
+/** The answers that hold for the run. */
+type GateVerdict = Extract<ControlAnswer, { readonly kind: 'public' | 'gated' }>
 type GatePersona = { readonly personaKey: string; readonly handle: string }
 
 /** The custody's liveness stores the gate reads and re-points. */
@@ -26,6 +32,10 @@ export interface LivenessStores {
   readonly liveness: Map<string, LivenessTemplate>
   readonly witnesses: Pick<PersonaWitnessStore, 'candidatesFor'>
 }
+
+/** The server was rate limiting or down when it answered: whether the page needs a sign-in stays unknown. */
+const isTransientAnswer = ({ status, redirect }: LivenessFirstHop): boolean =>
+  redirect === null && (status === 429 || status === 502 || status === 503 || status === 504)
 
 /** One query of every route before a second query of any; `candidates` order within a rank. */
 export function routeFair<T extends Pick<LivenessTemplate, 'template'>>(
@@ -46,9 +56,18 @@ export class PersonaLivenessGate {
     return this.verdicts.get(livenessKey(personaKey, t))?.kind === 'public'
   }
 
-  /** `true` once an anonymous GET of `t` answered non-`2xx`; issues that probe at most once per verdict. */
+  /** `true` once an anonymous GET of `t` proved it gated; issues that probe at most once per verdict. */
   async gated(x: GatePersona, t: LivenessTemplate, host: CustodyHost): Promise<boolean> {
-    return (await this.control(x, t, host)) !== undefined
+    return (await this.controlKind(x, t, host)) === 'gated'
+  }
+
+  /** What the anonymous GET of `t` proved; only `gated` and `public` are memoized. */
+  async controlKind(
+    x: GatePersona,
+    t: LivenessTemplate,
+    host: CustodyHost,
+  ): Promise<ControlAnswer['kind']> {
+    return (await this.control(x, t, host)).kind
   }
 
   /**
@@ -61,21 +80,22 @@ export class PersonaLivenessGate {
     headers: Record<string, string> | null,
     host: CustodyHost,
   ): Promise<LivenessProbeOutcome> {
-    const control = await this.control(x, t, host)
-    return control ? host.probe(t, headers, control) : 'inconclusive'
+    const answer = await this.control(x, t, host)
+    return answer.kind === 'gated' ? host.probe(t, headers, answer.control) : 'inconclusive'
   }
 
-  /** The anonymous first hop of a gated `t` (`undefined` = public or unproven); one probe per memoized verdict. */
+  /** The anonymous control of `t`, with its first hop when gated; one probe per memoized verdict. */
   private async control(
     x: GatePersona,
     t: LivenessTemplate,
     host: CustodyHost,
-  ): Promise<LivenessFirstHop | undefined> {
+  ): Promise<ControlAnswer> {
     const key = livenessKey(x.personaKey, t)
     const known = this.verdicts.get(key)
-    if (known) return known.kind === 'gated' ? known.control : undefined
+    if (known) return known
     const control = await host.probeAnonymous(t)
-    if (control === null) return undefined
+    if (control === null) return { kind: 'failed' }
+    if (isTransientAnswer(control)) return { kind: 'transient' }
     const { status } = control
     const verdict: GateVerdict =
       status >= 200 && status < 300 && control.redirect === null
@@ -88,7 +108,7 @@ export class PersonaLivenessGate {
         `Persona "${x.handle}" witness ${t.template} answers ${status} anonymously; never a liveness witness.`,
         { persona: x.handle, template: t.template, anonymousStatus: status },
       )
-    return verdict.kind === 'gated' ? control : undefined
+    return verdict
   }
 
   /** `candidates` already proven gated (no new control), then the ones not asked yet; public ones are left out. */

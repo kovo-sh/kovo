@@ -7,7 +7,7 @@
  */
 import { PERSONA_SESSION_KEEPER_LIMITS } from '../../core/budgets/run-safety-budgets-auth.ts'
 import type { CustodyExchange } from './persona-auth-custody-types.ts'
-import type { LivenessTemplate } from './persona-custody-host.ts'
+import type { LivenessProbeOutcome, LivenessTemplate } from './persona-custody-host.ts'
 import { carrierOf, livenessOf } from './persona-death-corroboration.ts'
 import {
   livenessKey,
@@ -29,6 +29,15 @@ export interface WitnessedGet {
   readonly status: WitnessedGetStatus
 }
 
+/** What a death-corroboration walk learned from a page that did not show a live session. */
+export type WalkOutcome = Extract<LivenessProbeOutcome, 'dead' | 'as_signed_out'>
+
+/** `once` = asked before an earlier caller gave up (the page may have healed since); `again` = and asked once more. */
+export interface RememberedOutcome {
+  readonly verdict: WalkOutcome
+  readonly asked: 'once' | 'again'
+}
+
 /** The route part of a stored `livenessKey` (its exact query cut off). */
 const routeKeyOf = (key: string, t: LivenessTemplate): string =>
   key.slice(0, key.length - searchOf(t.pathAndQuery).length)
@@ -36,9 +45,15 @@ const routeKeyOf = (key: string, t: LivenessTemplate): string =>
 export class PersonaWitnessStore {
   /** `livenessKey` -> witnessed GET, in the order of the last `2xx` (oldest first). */
   private readonly gets = new Map<string, WitnessedGet>()
+  /**
+   * Persona key -> `livenessKey` -> newest answer of the persona's unfinished death-corroboration walk (its caller gave
+   * up), so the next refusal goes on where it stopped. Dropped once the persona shows life or the walk ends.
+   */
+  private readonly walkOutcomes = new Map<string, Map<string, RememberedOutcome>>()
 
   /** Record the `2xx` of `x`. `false` = the full budget lost a witness (`x` itself, or the one it displaced). */
   recordOk(x: CustodyExchange): boolean {
+    this.walkOutcomes.delete(x.personaKey)
     const key = livenessKey(x.personaKey, x)
     const full =
       !this.gets.delete(key) && this.gets.size >= PERSONA_SESSION_KEEPER_LIMITS.maxTemplates
@@ -61,10 +76,28 @@ export class PersonaWitnessStore {
 
   /** A host probe of a witnessed GET answered `2xx`: `ok` again, on the carrier it was witnessed with. */
   markOk(key: string): void {
+    for (const personaKey of [...this.walkOutcomes.keys()])
+      if (key.startsWith(`${personaKey}\0`)) this.walkOutcomes.delete(personaKey)
     const known = this.gets.get(key)
     if (known === undefined) return
     this.gets.delete(key)
     this.gets.set(key, { ...known, status: 'ok' })
+  }
+
+  /** A walk asks each page at most once per refusal, so a second answer comes from a later refusal. */
+  recordWalkOutcome(personaKey: string, key: string, verdict: WalkOutcome): void {
+    const walk = this.walkOutcomes.get(personaKey) ?? new Map<string, RememberedOutcome>()
+    const asked = walk.has(key) ? 'again' : 'once'
+    this.walkOutcomes.set(personaKey, walk.set(key, { verdict, asked }))
+  }
+
+  /** What the persona's unfinished walk already learned from `key` (`undefined` = not asked yet). */
+  walkOutcomeOf(personaKey: string, key: string): RememberedOutcome | undefined {
+    return this.walkOutcomes.get(personaKey)?.get(key)
+  }
+
+  clearWalk(personaKey: string): void {
+    this.walkOutcomes.delete(personaKey)
   }
 
   /** The `ok` GET of exactly `x`, else the newest `ok` other query of its template that `usable` accepts. */
@@ -92,7 +125,8 @@ export class PersonaWitnessStore {
 
   disposeRun(runKey: string): void {
     const prefix = `${runKey}\0`
-    for (const key of [...this.gets.keys()]) if (key.startsWith(prefix)) this.gets.delete(key)
+    for (const store of [this.gets, this.walkOutcomes])
+      for (const key of [...store.keys()]) if (key.startsWith(prefix)) store.delete(key)
   }
 
   /**

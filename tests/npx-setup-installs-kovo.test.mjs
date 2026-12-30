@@ -10,7 +10,7 @@
  * that begin with an installed Kovo get a copy of one installed home ({@link homeWith}).
  *
  * No setup step ever runs: each call either has two options that exclude each other (exit 8, which also proves that the options
- * arrived), or finds the setup lock held by this test (exit 3). Never touches Docker, the network or the real home.
+ * arrived), or finds the setup lock held by this test (`needs_human`). Never touches Docker, the network or the real home.
  */
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
@@ -437,7 +437,7 @@ real "$@" && cp -Rp "$project/node_modules" "$made.new" && mv "$made.new" "$made
     const busy = envelope(await npx(t, home, RELEASE, ['setup', '--json']))
     const busyOnPath = envelope(await npx(t, home, RELEASE, ['setup', '--json'], known))
     lock.release()
-    assert.equal(busy.exitCode, 3)
+    assert.deepEqual([busy.status, busy.exitCode], ['needs_human', 0])
     assert.equal(busy.remediation[0].command, `${FULL} status --json`)
     assert.equal(busy.data.cli.kind, 'unchanged')
     assert.equal(busyOnPath.remediation[0].command, 'kovo status --json')

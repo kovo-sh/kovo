@@ -221,8 +221,9 @@ const ROWS: { readonly [Kind in SignInCause['kind']]: Row } = {
   },
   sdk_outdated: {
     seen: { ...STAYED, errorResponses: [refusal({ codes: ['clerk_js_outdated'] })] },
-    code: 'INVALID_CREDENTIALS',
-    message: /^It stopped/,
+    code: 'AUTH_FAILED',
+    message:
+      /^The Clerk library of the page \S+ is too old for this Clerk app, so nobody refused the account: .*clerk_js_outdated\)\.$/,
     advice: [/^The app's Clerk SDK is too old/, 'kovo lab vendor clerk --use test'],
   },
   error_answer: {
@@ -343,6 +344,12 @@ describe('the order of the causes', () => {
     assert.equal(kindOf({ networkChanged, blockedRequests: [elsewhere] }), 'origin_not_allowed')
     assert.equal(kindOf({ networkChanged, stop: told('MFA_REQUIRED') }), 'code_step')
     assert.equal(kindOf({ networkChanged, limited: LIMITED }), 'rate_limited')
+  })
+
+  test('a form Kovo could not act on asked for nothing, so no step is advised on', () => {
+    const stop = { kind: 'covered', message: 'A window lay over it.' } as const
+    for (const step of ['open_sign_in', 'identifier', 'password', 'one_time_code'] as const)
+      assert.equal(kindOf({ step, stop }), 'unexplained')
   })
 
   test('a library the provider calls too old goes before any advice on the account', () => {

@@ -84,6 +84,8 @@ export function linuxPaths(home, env) {
     /** The slice its containers run in, and the script that stops the labs before the engine (`linux-lab-shutdown.mjs`). */
     sliceUnit: join(home, '.config', 'systemd', 'user', LAB_SLICE),
     labsScript: join(root, 'bin', 'kovo-labs'),
+    /** Ends the containers that the last engine left running (`linux-left-containers.mjs`). */
+    leftScript: join(root, 'bin', 'kovo-left-containers'),
     /** The containers that script stopped and still has to start again. */
     labsToStart: join(run, 'labs-to-start'),
     /** Kovo turned the engine's service off, and the stop after that may have been interrupted: its next start turns it on again. */
@@ -209,6 +211,18 @@ export async function listDir(ctx, path) {
     if (['ENOENT', 'EACCES', 'EPERM'].includes(err?.code)) return []
     throw err
   }
+}
+
+/**
+ * Write a script as another file: a shell reads its script while that runs, so one under way, of an older Kovo, would go on with
+ * lines from the middle of the new text.
+ * @param {RuntimeCtx} ctx @param {string} path @param {string} text
+ */
+export async function writeScript(ctx, path, text) {
+  const written = `${path}.new`
+  await ctx.fs.writeFile(written, text, { mode: 0o755 })
+  await ctx.fs.chmod(written, 0o755)
+  await ctx.fs.rename(written, path)
 }
 
 export async function run(ctx, cmd, args, env = ctx.env) {

@@ -2,12 +2,14 @@
 // mark the personas that repeat an account.
 import { duplicateFix, duplicateHandles, duplicateOf, duplicateSentence, repeatsSignInName } from './persona-duplicates.mjs'
 import { installUpdate } from './install-update.mjs'
-import { reachClerk } from './lab-clerk.mjs'
+import { reachClerk, silentClerk } from './lab-clerk.mjs'
+import { organizationsOf } from './lab-clerk-organizations.mjs'
 import { SEED_AGAIN } from './lab-database.mjs'
 import { MAIL_SIGN_INS } from './lab-idp.mjs'
 import {
   blockedByKovo, describeSignInObservation, parseSignInObservation, shownObservation, signInObservationFix,
 } from './persona-sign-in-observed.mjs'
+import { joinAgainFixes } from './persona-add-provider.mjs'
 import { withCheckProgress } from './persona-check-progress.mjs'
 import { parseAppSays } from './persona-app-says.mjs'
 import { removeEach, subject } from './persona-test-output.mjs'
@@ -112,9 +114,10 @@ function signInRemediation(outcome, persona, handles, projectId, retry, name) {
  *   `facts`: what a repeated account's message says before its duplicate advice, when the message's own advice is about the
  *   secret, else null; never the words of an error the server threw, whose advice contradicts the duplicate's
  * @typedef {{ status: import('./persona-test-output.mjs').TestStatus, check: SignInCheck,
- *   appSays?: import('./persona-app-says.mjs').AppFact[] | null,
+ *   appSays?: import('./persona-app-says.mjs').AppFact[] | null, sessionRefusedAt?: string,
  *   say: (handles: string[]) => SignInWords }} SignInVerdict `say`: the words for every persona with this same verdict;
- *   `appSays`: what the check page of an `ok` one says of the account
+ *   `appSays`: what the check page of an `ok` one says of the account; `sessionRefusedAt`: the page that refused the session of an
+ *   account that signed in
  * @typedef {{ waitedSec: number, retried: true }} RateLimitWait the app rate limited the first check, Kovo waited as long as
  *   it asked and checked again (the verdict is the second check's)
  * @typedef {{ persona: PersonaView, verdict: SignInVerdict, rateLimit: RateLimitWait | null }} CheckedPersona
@@ -331,7 +334,7 @@ export async function checkSignIn(ctx, conn, flags, target, project, persona, wo
     }) }
   }
   if (refused === 'session') {
-    return { status: 'error', check, say: handles => ({
+    return { status: 'error', check, sessionRefusedAt: where, say: handles => ({
       message: `${subject(handles)} signed in, but ${where} refused the session (${check.outcome}).${observed}${saw} `
         + 'The sign-in itself worked, so the sign-in page and the secret are not the problem.',
       fixes: [
@@ -435,14 +438,66 @@ export async function silentClerkAdvice(fetch, clerk, done, projectId, ctx) {
   const reached = await reachClerk(fetch, clerk.signIn)
   if (reached.kind === 'answers') return null
   const handles = tried.map(({ persona }) => persona.handle)
+  const { reason, check } = silentClerk(reached.address, reached.reason)
   return {
-    message: `Nobody can sign in to the lab's app now (tested: ${handles.join(', ')}): the app signs in with Clerk, and Clerk at `
-      + `${reached.address} does not answer this computer (${reached.reason}). The accounts, their secrets and the app are not the problem.`,
+    message: `Nobody can sign in to the lab's app now (tested: ${handles.join(', ')}): the app signs in with Clerk, and `
+      + `${reason}. The accounts, their secrets and the app are not the problem.`,
     fix: {
-      text: `Check this computer's internet connection (also its VPN, proxy and firewall) until ${reached.address} answers, then test again`,
+      text: `${check}, then test again`,
       command: kovoCommand(['persona', 'test', ...handles, '--project', projectId], ctx),
     },
   }
+}
+
+/**
+ * The same verdicts, with the likely cause where the app refused the session of an account that Clerk has in no organization: a new
+ * Clerk app treats such a user as signed out. Only Clerk knows it, so when it does not say, the words stay as they are.
+ * @param {import('./lab-clerk.mjs').ClerkFetch} fetch @param {import('./lab-clerk.mjs').PersonaClerk} clerk
+ * @param {CheckedPersona[]} done @param {any} detail `projectData()` of the project, with the addresses the accounts sign in with
+ * @param {{ projectId: string, repo: string }} lab its project and folder @param {{ platform: string }} ctx
+ * @returns {Promise<CheckedPersona[]>}
+ */
+export async function explainNoOrganization(fetch, clerk, done, detail, { projectId, repo }, ctx) {
+  if (clerk.kind === 'none') return done
+  /** @type {Map<string, Parameters<typeof joinAgainFixes>[3]>} */
+  const outside = new Map()
+  for (const { persona, verdict } of done) {
+    if (verdict.sessionRefusedAt === undefined || persona.signInWith !== 'email') continue
+    const login = detail.personas.find(p => p?.id === persona.id)?.loginConfig
+    if ((await organizationsOf(fetch, clerk, login.email)) === 'in_none') outside.set(persona.handle, { persona, login })
+  }
+  const listed = clerk.organizations
+  const whenUsed = "If the app uses Clerk's organizations"
+  const cause = listed
+    ? 'That is the likely cause: a new Clerk app treats such a user as signed out.'
+    : `${whenUsed}, that is the likely cause: a new Clerk app treats such a user as signed out, and Kovo puts no `
+      + 'account in an organization while `uses` of `vendors.clerk` in .kovo/lab.json does not list `organizations`.'
+  const boot = {
+    text: `${whenUsed}, add \`organizations\` to \`uses\` of \`vendors.clerk\` in .kovo/lab.json, then boot the lab again`,
+    command: kovoCommand(['lab', 'boot', '--repo', repo], ctx),
+  }
+  const otherwise = {
+    text: `If the app does not use them and its code reads a token there, add a token account: ${TOKEN_ACCOUNTS}`, command: null,
+  }
+  /** @param {string} where @returns {SignInVerdict['say']} */
+  const say = where => handles => ({
+    message: `${subject(handles)} signed in, but ${where} refused the session. Clerk says that `
+      + `${handles.length === 1 ? 'this user belongs' : 'these users belong'} to no organization. ${cause} `
+      + `The sign-in page and the secret are not the problem.`,
+    fixes: [
+      ...(listed ? [] : [boot]),
+      // The words are also asked for a stand-in handle, to group the accounts that share them.
+      ...handles.flatMap((handle, i) => {
+        const account = outside.get(handle)
+        return account === undefined ? [] : joinAgainFixes(ctx, clerk, projectId, account, i === 0)
+      }),
+      ...(listed ? [] : [otherwise]),
+    ],
+    facts: null,
+  })
+  return done.map(entry => (outside.has(entry.persona.handle)
+    ? { ...entry, verdict: { ...entry.verdict, say: say(String(entry.verdict.sessionRefusedAt)) } }
+    : entry))
 }
 
 /**

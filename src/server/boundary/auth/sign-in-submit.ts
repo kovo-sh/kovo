@@ -2,7 +2,7 @@
 import type { AuthBrowserLocator, AuthBrowserPage } from './auth-browser-driver.ts'
 import type { SignInStepHandle } from './form-login-write-guard.ts'
 import { chooseSubmitControl, submitControlsOf } from './login-affordances.ts'
-import { clearPath, coveredFormError, coverOf, type ClickCover } from './sign-in-cover.ts'
+import { actOn, clearPath, type ClickCover } from './sign-in-cover.ts'
 import type { SignInStep } from './sign-in-seen.ts'
 
 /** What stayed over the control of the step under way after Kovo tried to close it, and how long that took. */
@@ -60,13 +60,9 @@ export async function prepareSubmit(
     if (choice.kind === 'click') {
       const { control } = choice
       const timeout = Math.max(1, untilMs - Date.now())
-      await control.hover?.({ timeout }).catch(async (error: unknown) => {
-        const element = await coverOf(control)
-        if (element === null) throw error
-        throw coveredFormError({
-          element: shown(element),
-          escape: covering.cover?.escape ?? 'not_pressed',
-        })
+      const form = covering.cover?.escape === 'pressed' ? 'escape_pressed' : 'keep_open'
+      await actOn(p, control, { could: 'submit', form, shown }, async () => {
+        await control.hover?.({ timeout })
       })
       covering.cover = null
     }

@@ -10,6 +10,7 @@ import { dockerdLaunch, makeUnitFolders, removeUnit, writeUnit } from './linux-e
 import {
   engineEnv, exists, identity, isKovoEngine, linuxPaths, QUERY_TIMEOUT_MS, readOrNull, run, runtimeDir, SERVICE_NAME, systemPath,
 } from './linux-host.mjs'
+import { endLeftContainers } from './linux-left-containers.mjs'
 import { waitForUserManager } from './linux-session.mjs'
 
 export {
@@ -257,6 +258,7 @@ async function spawnBackground(ctx, ident, launch) {
   await ctx.fs.mkdir(join(ctx.homedir, '.kovo', 'logs'), { recursive: true })
   await ctx.fs.mkdir(p.run, { recursive: true, mode: 0o700 })
   await ctx.fs.mkdir(xdg, { recursive: true, mode: 0o700 })
+  await endLeftContainers(ctx, xdg)
   const path = `${p.bin}:${systemPath(ctx)}`
   const env = { ...ctx.env, ...launch.env, XDG_RUNTIME_DIR: xdg, PATH: path, KOVO_DOCKERD_LOG: p.dockerdLog }
   const spawn = await ctx.exec(

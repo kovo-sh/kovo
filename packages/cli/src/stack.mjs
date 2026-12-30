@@ -3,7 +3,7 @@
 // The commands and `startStack`. The files of the Kovo home are in `stack-files.mjs`, the engine and compose calls in
 // `stack-engine.mjs`, the Docker preflights in `stack-preflight.mjs`; their public members are re-exported here.
 import { existsSync } from 'node:fs'
-import { AGENT_EXIT_CODES, AGENT_SCHEMA_VERSION, emitAgentEnvelope } from './agent-envelope.mjs'
+import { AGENT_SCHEMA_VERSION, agentExitCode, emitAgentEnvelope } from './agent-envelope.mjs'
 import { remoteDashboardSteps } from './setup-ready.mjs'
 import {
   compose, composeUpFailure, dockerFailure, engineHome, isOwnEngine, nameStack, requireStack, resolveStackConfig, runCompose,
@@ -274,7 +274,7 @@ function upEnvelope(summary, durationMs) {
     schemaVersion: AGENT_SCHEMA_VERSION,
     command: 'up',
     status: 'ok',
-    exitCode: AGENT_EXIT_CODES.ok,
+    exitCode: agentExitCode('up', 'ok'),
     data: { message: `Kovo ${summary.tag} is ${state} at ${summary.url}.${signIn}${labs}`, ...summary },
     warnings: summary.warnings,
     remediation: [],
@@ -551,7 +551,7 @@ export async function cmdLogin(ctx, flags) {
   // `--json`: one `kovo.agent/v1` envelope whose `message` carries the link, like every agent-facing command.
   const started = ctx.now()
   const envelope = (status, data, remediation) => ({
-    schemaVersion: AGENT_SCHEMA_VERSION, command: 'login', status, exitCode: AGENT_EXIT_CODES[status], data,
+    schemaVersion: AGENT_SCHEMA_VERSION, command: 'login', status, exitCode: agentExitCode('login', status), data,
     warnings: [], remediation, telemetry: { durationMs: Math.max(0, Math.floor(ctx.now() - started)), runId: null },
   })
   let summary

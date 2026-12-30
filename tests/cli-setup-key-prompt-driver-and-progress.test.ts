@@ -96,7 +96,7 @@ test('a fresh state records a human driver; any agent-surface call records an ag
 test('agent-driven: --key-prompt saves the key, keeps the go-back message and runs no later step', async t => {
   const { cli, calls, stateFile } = harness(t)
   const parked = await cli(['setup', '--json'], { setup: { browserSignIn: waitingSignIn } })
-  assert.equal(parked.code, 3, parked.stderr)
+  assert.deepEqual([parked.envelope?.status, parked.code], ['needs_human', 0], parked.stderr)
   assert.equal(JSON.parse(readFileSync(stateFile, 'utf8')).driver.kind, 'agent')
   calls.length = 0
   const result = await cli(['setup', '--key-prompt'], {
@@ -115,7 +115,7 @@ test('agent-driven: --key-prompt saves the key, keeps the go-back message and ru
 test('human-only: after a plain kovo setup, --key-prompt saves the key and continues with the app menu', async t => {
   const { cli, calls, stateFile } = harness(t)
   const parked = await cli(['setup'], { setup: { browserSignIn: waitingSignIn } })
-  assert.equal(parked.code, 3, parked.stderr)
+  assert.equal(parked.code, 0, parked.stderr)
   assert.equal(JSON.parse(readFileSync(stateFile, 'utf8')).driver.kind, 'human')
   calls.length = 0
   const io = menu()

@@ -214,6 +214,21 @@ const reportOf = (s: Scan) => {
   return report.body
 }
 
+/** The bytes of the request that judges one case of a changed state, as the real pass briefs it. */
+async function briefedBytes(t: TestContext): Promise<number> {
+  const s = await closeScan(t)
+  s.seal(onPath(stripped(), '/api/orgs/org-a/api-keys/writea'))
+  const sizes: number[] = []
+  const reviewer = scripted(async brief => {
+    sizes.push(judgingRequestBytes(brief))
+    return ACQUITS
+  })
+  await close(s, reviewer)
+  const [bytes, ...others] = sizes
+  assert.ok(bytes !== undefined && others.length === 0, `one case: ${sizes.length}`)
+  return bytes
+}
+
 describe('a whole scan', () => {
   for (const found of [0, 3, 30])
     test(`${found} cases found on the way: the main part takes the rest, all are judged, the run is complete`, async t => {
@@ -221,7 +236,7 @@ describe('a whole scan', () => {
       setBudget(s, 3)
       const args = (ACQUITS as { args: Record<string, unknown> }).args
       const reply = { text: '', calls: [{ name: 'submit_verdict', arguments: args }] }
-      const { profile: loopback } = await modelServer(t, [reply])
+      const { profile: loopback, bodies } = await modelServer(t, [reply])
       const judge = profile({ endpoint: loopback.endpoint, key: loopback.key })
       const { bill, seams } = billingProvider(() => ({ kind: 'served' }))
       const graph = s.compose('ahead', undefined, { backend, profiles: [judge] })
@@ -234,9 +249,11 @@ describe('a whole scan', () => {
           assert.equal(await main.turn('root', 60_000), 'served')
           for (const name of names('op', found))
             s.seal(onPath(stripped(), `/api/orgs/org-a/api-keys/${name}`))
-          // Long enough for the review pass to see them: the main part must not outrun it to its end.
+          // Long enough for the review pass to see them: the main part must not outrun it to its end. A pass keeps the
+          // money of every case it saw before it asks the model about the first one.
           if (found > 0)
-            while (s.leads().length < found) await new Promise(resolve => setTimeout(resolve, 5))
+            while (s.leads().length < found || bodies.length === 0)
+              await new Promise(resolve => setTimeout(resolve, 5))
           await spendAll(main.turn)
           session.close(DONE)
         },
@@ -260,12 +277,13 @@ describe('a whole scan', () => {
     const session = s.open('ahead', undefined, { backend, profiles: [profile()] })
     const prices = pricesOf(profile())
     const COST_USD = 0.05
-    /** One case's first request as measured: the review standard and tools, then its case file. */
-    const MEASURED_BYTES = 36_600
+    const sized = await briefedBytes(t)
+    assert.ok(sized > prices.emptyRequestBytes, `a case is ${sized} bytes`)
     const judged: string[] = []
-    let sized = 0
+    let largest = 0
     const reviewer = scripted(async brief => {
-      const bytes = (sized = judgingRequestBytes(brief))
+      const bytes = judgingRequestBytes(brief)
+      largest = Math.max(largest, bytes)
       const meter = runSpendMeter(s.storage, s.runId, { part: 'judging', turnsPerCall: 1 })
       const hold = await meter.reserve(prices.callUsd(bytes, null), never)
       hold.sent()
@@ -274,11 +292,11 @@ describe('a whole scan', () => {
       return ACQUITS
     })
     // Enough to start a case for as long as less than twelve and a half were charged.
-    const startUsd = prices.callUsd(MEASURED_BYTES, null) + prices.checkUsd(MEASURED_BYTES, null)
-    setBudget(s, startUsd + 12.5 * COST_USD)
+    setBudget(s, prices.callUsd(sized, null) + prices.checkUsd(sized, null) + 12.5 * COST_USD)
     await close(s, reviewer, { session })
 
-    assert.ok(Math.abs(sized - MEASURED_BYTES) < 2_000, `a case is ${sized} bytes`)
+    const above = prices.callUsd(largest, null) - prices.callUsd(sized, null)
+    assert.ok(above < COST_USD / 2, `the budget was sized for ${sized} bytes, a case is ${largest}`)
     assert.ok(judged.length >= 10 && judged.length < 30, `${judged.length} judged`)
     assert.deepEqual(judged.slice(0, 10), Array(10).fill('POST'), 'what changed state goes first')
     const notJudged = 30 - judged.length
