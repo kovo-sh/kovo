@@ -74,7 +74,7 @@ import { engineJoin, unreachableHint } from './lab-boot-reach.mjs'
 import { failed } from './lab-boot-result.mjs'
 import { planTransparentMode } from './lab-ca.mjs'
 import { recordReadyLab, takeLabOut } from './lab-copy-gate.mjs'
-import { clerkSignIn, KOVO_CLERK_KEYS, registerLabSignIn } from './lab-clerk.mjs'
+import { clerkSignIn, KOVO_CLERK_KEYS, registerLabSignIn, tellClerkOrigin } from './lab-clerk.mjs'
 import { labDatabase, labDataPlaces } from './lab-database.mjs'
 import { planLabSubnets, readHostRoutes } from './lab-dns.mjs'
 import { LAB_MAIL_REPORT } from './lab-ext.mjs'
@@ -254,7 +254,7 @@ async function bootLab(ctx, input, secrets, egress) {
     return existsSync(resolve(repo, input.composeFile)) ? refuse(result) : result
   }
   const files = await writeLabFiles(ctx, input, secrets)
-  if (files.kind === 'refused') return failed('validate', files.fixBy, [], files.hint)
+  if (files.kind === 'refused') return failed('validate', files.fixBy, [], files.hint, files.fixes)
   if (files.kind !== 'written') return files
   // Kovo's last write to `.kovo/` is behind us: only now does the engine get a path to read the repo from. An edit from here on is one
   // that the containers may not have yet.
@@ -601,6 +601,7 @@ async function bootLab(ctx, input, secrets, egress) {
     const provider = await registerLabSignIn(input.rpc, registered.projectId, signIn)
     if (provider.kind === 'failed') return failed('register', 'kovo', [], redactText(provider.reason))
   }
+  const clerkWarnings = await tellClerkOrigin(input.fetch, clerk, origin)
   const database = await labDatabase(engine, input.rpc, {
     project, projectId: registered.projectId, origin, entry: service, model, notApp: sidecars,
     supabaseDb: supabase.kind === 'on' ? SUPABASE_DB : null,
@@ -635,7 +636,7 @@ async function bootLab(ctx, input, secrets, egress) {
   const noCopies = await recordReadyLab(engine, input.home, uncopied, { project, service, origin })
   const warnings = [
     ...withoutOverriddenVendorKeys(prepared.warnings, model), ...signInWarnings(signInFile), ...addressed, ...lost,
-    ...noCopies,
+    ...noCopies, ...clerkWarnings,
   ]
   return {
     kind: 'ready', origin, projectId: registered.projectId, services, externalServices, warnings, blockedHosts: [],

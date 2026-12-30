@@ -2,6 +2,7 @@
 // mark the personas that repeat an account.
 import { duplicateFix, duplicateHandles, duplicateOf, duplicateSentence, repeatsSignInName } from './persona-duplicates.mjs'
 import { installUpdate } from './install-update.mjs'
+import { reachClerk } from './lab-clerk.mjs'
 import { SEED_AGAIN } from './lab-database.mjs'
 import { MAIL_SIGN_INS } from './lab-idp.mjs'
 import {
@@ -416,6 +417,30 @@ export function lostAccountsAdvice(after, done, database, repo, ctx) {
     fix: {
       text: 'If the lab was restarted since the accounts last signed in, run its seed again, then test again',
       command: kovoCommand([...SEED_AGAIN.split(' ').slice(1), '--repo', repo], ctx),
+    },
+  }
+}
+
+/**
+ * What to say when no account of a lab that runs on a real Clerk app signed in and this computer does not reach that Clerk: the
+ * reason of each account alone would lead to the app's log or its secret. Null when that is not what happened.
+ * @param {import('./lab-clerk.mjs').ClerkFetch} fetch @param {import('./lab-clerk.mjs').PersonaClerk} clerk
+ * @param {CheckedPersona[]} done @param {string} projectId @param {{ platform: string }} ctx
+ * @returns {Promise<{ message: string, fix: import('./persona-verify-request.mjs').Fix } | null>}
+ */
+export async function silentClerkAdvice(fetch, clerk, done, projectId, ctx) {
+  const tried = done.filter(({ persona, verdict }) => persona.authKind === 'login' && verdict.check.outcome !== 'duplicate')
+  if (clerk.kind === 'none' || clerk.signIn === null || tried.length === 0) return null
+  if (done.some(({ verdict }) => verdict.status !== 'error')) return null
+  const reached = await reachClerk(fetch, clerk.signIn)
+  if (reached.kind === 'answers') return null
+  const handles = tried.map(({ persona }) => persona.handle)
+  return {
+    message: `Nobody can sign in to the lab's app now (tested: ${handles.join(', ')}): the app signs in with Clerk, and Clerk at `
+      + `${reached.address} does not answer this computer (${reached.reason}). The accounts, their secrets and the app are not the problem.`,
+    fix: {
+      text: `Check this computer's internet connection (also its VPN, proxy and firewall) until ${reached.address} answers, then test again`,
+      command: kovoCommand(['persona', 'test', ...handles, '--project', projectId], ctx),
     },
   }
 }

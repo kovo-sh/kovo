@@ -19,19 +19,24 @@
 //             every boot result is scrubbed of them. `kovo lab down --purge` deletes them.
 //   settings  organizations through `PATCH /v1/instance/organization_settings` when `uses` lists them; sign-in methods
 //             have no Backend API route on an unclaimed app, so Kovo reads the Frontend API environment and says when
-//             email + password sign-in needs the app claimed.
+//             email + password sign-in needs the app claimed. At boot Clerk also learns the lab's address
+//             (`development_origin`), so its hosted sign-in page can send the browser back. Only in the app Kovo created.
+//   library   an app whose lockfiles name only an `@clerk/nextjs` that new Clerk apps refuse gets no app of Kovo's: the boot
+//             asks for the user's own development keys instead (`lab-clerk-library.mjs`)
 //   egress    `api.clerk.com` and the Frontend API host the publishable key encodes, for the lab app at runtime.
 //   sign-in   `kovo lab boot` (and `kovo persona add` in the lab's repo) registers the Frontend API with the Kovo server
 //             as the lab project's sign-in provider (`registerLabSignIn`): the server derives its origin from the
 //             publishable key, and Kovo's sign-in browser may navigate and submit there, never scan it.
 //   personas  `kovo persona add --create-in-clerk` registers the persona, then creates the user through the Backend API
 //             with the lab's secret key, as a Clerk test address (`alice+clerk_test@example.com`) whose email-code
-//             step Kovo's sign-in answers with Clerk's fixed development code.
+//             step Kovo's sign-in answers with Clerk's fixed development code. When `uses` lists `organizations`, the user
+//             also joins the organization of its tenant (`lab-clerk-organizations.mjs`).
 import { randomBytes, randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { vendor as clerkVendor } from '../assets/emulate-compat/services/clerk.mjs'
 import { writeFileDurable } from './durable-write.mjs'
+import { oldClerkLibrary } from './lab-clerk-library.mjs'
 import { checkedKeys, clerkKeysInFolder, findLocalClerkKeys, KEYS_FROM_KOVO, keysFromProblem } from './lab-clerk-local-keys.mjs'
 import { clerkFrontendHost, readLabSecrets, readManifestObject } from './lab-repo-config.mjs'
 
@@ -47,10 +52,15 @@ import { clerkFrontendHost, readLabSecrets, readManifestObject } from './lab-rep
  *   | { kind: 'kovo_app', keys: ClerkKeys, frontendHost: string, created: boolean, dir: string, notes: string[] }
  *   | { kind: 'failed', reason: string }} LabClerk `off`: the lab does not run Clerk in test mode; `user_keys`: the
  *   user's keys in `.kovo/.env` (compose already reads them); `local_keys`: the app's own keys in `files`; `kovo_app`: the app Kovo created
+ * @typedef {{ kind: 'old_library', reason: string }} OldClerkLibrary a new Clerk app refuses the app's Clerk library
+ * @typedef {{ code: 'clerk_origin_not_set', message: string }} ClerkWarning
+ * @typedef {{ kind: 'answer', body: any } | { kind: 'failed', status: number | null, detail: string }} ClerkAnswer `status`: null
+ *   when Clerk did not answer
  * @typedef {{ publishableKey: string, devApp: 'kovo' | 'user' }} ClerkSignIn what the server derives the lab's
  *   sign-in provider from (`registerLabSignInProvider`): the public key and who owns the development app
  * @typedef {{ kind: 'none' } | { kind: 'clerk', secretKey: string, devApp: ClerkSignIn['devApp'],
- *   signIn: ClerkSignIn | null }} PersonaClerk `devApp`: who owns the instance users are created in; `signIn` is null when `.kovo/.env` holds the user's secret key without the publishable key
+ *   organizations: boolean, signIn: ClerkSignIn | null }} PersonaClerk `devApp`: who owns the instance users are created in;
+ *   `organizations`: the app uses Clerk's; `signIn` is null when `.kovo/.env` holds the user's secret key without the publishable key
  * @typedef {(name: string, data: unknown) => Promise<any>} ClerkRpc a Kovo server function call (`rpcCall`)
  */
 
@@ -60,11 +70,13 @@ export const CLERK_ENV = Object.freeze({ publishable: 'NEXT_PUBLIC_CLERK_PUBLISH
 export const KOVO_CLERK_KEYS = "Kovo's Clerk app keys"
 const CLERK_API = 'https://api.clerk.com'
 const CLERK_API_HOST = 'api.clerk.com'
+/** What the user runs to type their own development keys. */
+export const TYPE_CLERK_KEYS = 'kovo lab vendor clerk --use test'
 /** `applications.from_source` of the apps Kovo creates (the pinned CLI accepts `^[a-z0-9._-]{1,36}$`). */
 const ACCOUNTLESS_SOURCE = 'kovo-lab'
 /** The pinned CLI's own `CREATE_TIMEOUT_MS` for the same call, used for every Clerk request. */
 const CLERK_REQUEST_TIMEOUT_MS = 15_000
-const OWN_KEYS = 'To use your own Clerk development keys instead, run `kovo lab vendor clerk --use test` in your own terminal'
+const OWN_KEYS = 'To use your own Clerk development keys instead, run `' + TYPE_CLERK_KEYS + '` in your own terminal'
 
 /** Where Kovo keeps the lab's Clerk app. @param {string} home @param {string} project */
 export const clerkAppDir = (home, project) => join(home, 'labs', `${project}.clerk`)
@@ -158,6 +170,37 @@ async function clerkError(res) {
 /** A failed Clerk call as a readable reason. @param {unknown} error */
 const unreachable = error => `Clerk did not answer (${String(/** @type {any} */ (error)?.message ?? error)})`
 
+/** The value of a JSON text, undefined when it is none (a network's own sign-in page, say). @param {string} text @returns {any} */
+function readJson(text) {
+  try {
+    return JSON.parse(text)
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Clerk's Backend API with the instance's secret key: one call, and its answer or what was wrong with it.
+ * @param {ClerkFetch} fetch @param {string} secretKey
+ */
+export const clerkBackend = (fetch, secretKey) =>
+  /** @param {'GET' | 'POST' | 'PATCH'} method @param {string} path @param {object} [body] @returns {Promise<ClerkAnswer>} */
+  async (method, path, body) => {
+    try {
+      const res = await clerkRequest(fetch, `${CLERK_API}${path}`, {
+        method,
+        headers: { Authorization: `Bearer ${secretKey}`, ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      })
+      if (!res.ok) return { kind: 'failed', status: res.status, detail: await clerkError(res) }
+      const text = await res.text()
+      const said = text === '' ? null : readJson(text)
+      return said === undefined ? { kind: 'failed', status: res.status, detail: `HTTP ${res.status}, but no JSON` } : { kind: 'answer', body: said }
+    } catch (error) {
+      return { kind: 'failed', status: null, detail: unreachable(error) }
+    }
+  }
+
 /**
  * Create one accountless Clerk development app: the pinned CLI's `createAccountlessApp` call.
  * @param {ClerkFetch} fetch @param {() => number} now
@@ -194,15 +237,36 @@ async function createAccountlessApp(fetch, now) {
  * @param {ClerkFetch} fetch @param {ClerkKeys} keys @returns {Promise<{ kind: 'on' } | { kind: 'failed', reason: string }>}
  */
 async function enableOrganizations(fetch, keys) {
+  const res = await clerkBackend(fetch, keys.secretKey)('PATCH', '/v1/instance/organization_settings', { enabled: true })
+  return res.kind === 'answer' ? { kind: 'on' } : { kind: 'failed', reason: res.detail }
+}
+
+/**
+ * Tell the Clerk app Kovo created where the lab is, so that Clerk's hosted sign-in page can send the browser back. Never the
+ * user's own instance, whose settings are theirs.
+ * @param {ClerkFetch} fetch @param {LabClerk} clerk @param {string} origin the lab's @returns {Promise<ClerkWarning[]>}
+ */
+export async function tellClerkOrigin(fetch, clerk, origin) {
+  if (clerk.kind !== 'kovo_app') return []
+  const told = await clerkBackend(fetch, clerk.keys.secretKey)('PATCH', '/v1/instance', { development_origin: origin })
+  if (told.kind === 'answer') return []
+  const message = `Kovo could not tell Clerk the lab's address (${told.detail}), so a sign-in on Clerk's hosted page cannot come back to `
+    + 'the app. A sign-in on a page of the app itself is not affected. The next boot tries again.'
+  return [{ code: 'clerk_origin_not_set', message }]
+}
+
+/**
+ * Whether this computer reaches the lab's Clerk: without it nobody signs in to the app.
+ * @param {ClerkFetch} fetch @param {ClerkSignIn} signIn
+ * @returns {Promise<{ kind: 'answers' } | { kind: 'silent', address: string, reason: string }>} any HTTP answer is one
+ */
+export async function reachClerk(fetch, { publishableKey }) {
+  const address = `https://${clerkFrontendHost(publishableKey)}`
   try {
-    const res = await clerkRequest(fetch, `${CLERK_API}/v1/instance/organization_settings`, {
-      method: 'PATCH',
-      headers: { Authorization: `Bearer ${keys.secretKey}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ enabled: true }),
-    })
-    return res.ok ? { kind: 'on' } : { kind: 'failed', reason: `Clerk answered ${await clerkError(res)}` }
+    await clerkRequest(fetch, `${address}/v1/environment`, { method: 'GET', headers: {} })
+    return { kind: 'answers' }
   } catch (error) {
-    return { kind: 'failed', reason: unreachable(error) }
+    return { kind: 'silent', address, reason: unreachable(error) }
   }
 }
 
@@ -210,16 +274,16 @@ async function enableOrganizations(fetch, keys) {
  * Whether the app lets users sign in with email + password, from its public Frontend API environment
  * (`user_settings.attributes`); an unclaimed app cannot change it through any Backend API route.
  * @param {ClerkFetch} fetch @param {string} frontendHost
- * @returns {Promise<{ kind: 'on' } | { kind: 'off', missing: string[] } | { kind: 'unknown', reason: string }>}
+ * @returns {Promise<{ kind: 'on' } | { kind: 'off', missing: string[] } | { kind: 'unknown', reason: string } | { kind: 'silent', reason: string }>}
  */
 async function emailPasswordSignIn(fetch, frontendHost) {
   let body
   try {
     const res = await clerkRequest(fetch, `https://${frontendHost}/v1/environment`, { method: 'GET', headers: {} })
     if (!res.ok) return { kind: 'unknown', reason: `Clerk answered ${await clerkError(res)}` }
-    body = await res.json()
+    body = readJson(await res.text())
   } catch (error) {
-    return { kind: 'unknown', reason: unreachable(error) }
+    return { kind: 'silent', reason: unreachable(error) }
   }
   const attributes = body?.user_settings?.attributes
   const email = attributes?.email_address
@@ -280,7 +344,7 @@ function localKeys({ keys, files }, notes) {
  * Before a boot: the user's keys, else the app's own development keys, else the app Kovo created for this lab, created now when there is none, with
  * organizations turned on when the lab uses them and a report on email + password sign-in.
  * @param {{ fetch: ClerkFetch, now: () => number, git: import('./lab-repo-copy.mjs').GitRunner }} port
- * @param {ClerkLab} lab @returns {Promise<LabClerk>}
+ * @param {ClerkLab} lab @returns {Promise<LabClerk | OldClerkLibrary>}
  */
 export async function prepareLabClerk(port, lab) {
   if (!clerkInTestMode(lab.vendors)) return { kind: 'off' }
@@ -306,6 +370,8 @@ export async function prepareLabClerk(port, lab) {
     return localKeys(local, [...switched, ...notes])
   }
   if (stored.kind === 'invalid') return { kind: 'failed', reason: stored.reason }
+  const old = await oldClerkLibrary(lab.repo, port.git)
+  if (old !== null) return { kind: 'old_library', reason: [`${old}.`, ...local.notes.map(note => `${note}.`)].join(' ') }
   let app
   if (stored.kind === 'stored') app = stored.app
   else {
@@ -326,8 +392,11 @@ export async function prepareLabClerk(port, lab) {
   const claim = `the user opens the claim link in ${join(dir, 'app.json')} (\`claimUrl\`), signs in to Clerk and turns it on`
   if (signIn.kind === 'off')
     settings.push(`The Clerk app has ${signIn.missing.join(' and ')} off, and Clerk changes sign-in methods only on a claimed app: ${claim}`)
-  if (signIn.kind === 'unknown')
-    settings.push(`Kovo could not read the Clerk app's sign-in methods (${signIn.reason}); if \`kovo persona test\` cannot sign in, ${claim} (email + password)`)
+  if (signIn.kind === 'unknown') settings.push(`Kovo could not read the Clerk app's sign-in methods (${signIn.reason})`)
+  if (signIn.kind === 'silent') {
+    settings.push(`Nobody can sign in to the app now, because https://${frontendHost} does not answer this computer (${signIn.reason}): ` +
+      'check its internet connection (VPN, proxy, firewall)')
+  }
   return { kind: 'kovo_app', keys: app.keys, frontendHost, created: stored.kind === 'none', dir, notes: [...local.notes, ...settings, ...notes] }
 }
 
@@ -433,11 +502,12 @@ export async function registerLabSignIn(rpc, projectId, signIn) {
 export function personaClerk(home, project, repo) {
   if (labFileClerk(repo)?.use !== 'test') return { kind: 'none' }
   const clerk = storedClerk(home, project, repo)
+  const organizations = clerkUses(repo).includes('organizations')
   if (clerk.kind === 'kovo_app' || clerk.kind === 'local_keys')
-    return { kind: 'clerk', secretKey: clerk.keys.secretKey, devApp: clerk.kind === 'kovo_app' ? 'kovo' : 'user', signIn: clerkSignIn(clerk) }
+    return { kind: 'clerk', secretKey: clerk.keys.secretKey, devApp: clerk.kind === 'kovo_app' ? 'kovo' : 'user', organizations, signIn: clerkSignIn(clerk) }
   if (clerk.kind !== 'user_keys') return { kind: 'none' }
   const user = /** @type {{ secretKey: string }} */ (userKeys(repo))
-  return { kind: 'clerk', secretKey: user.secretKey, devApp: 'user', signIn: clerkSignIn(clerk) }
+  return { kind: 'clerk', secretKey: user.secretKey, devApp: 'user', organizations, signIn: clerkSignIn(clerk) }
 }
 
 /**
@@ -455,42 +525,35 @@ export function clerkTestAddress(email) {
 export const newClerkPassword = () => randomBytes(24).toString('base64url')
 
 /**
+ * The user of an instance with this email. @param {ClerkFetch} fetch @param {string} secretKey @param {string} email
+ * @returns {Promise<{ kind: 'user', id: string } | { kind: 'none' } | { kind: 'failed', detail: string }>}
+ */
+export async function findClerkUser(fetch, secretKey, email) {
+  const found = await clerkBackend(fetch, secretKey)('GET', `/v1/users?${new URLSearchParams({ email_address: email })}`)
+  if (found.kind === 'failed') return { kind: 'failed', detail: found.detail }
+  const [user, ...others] = Array.isArray(found.body) ? found.body : []
+  return typeof user?.id === 'string' && others.length === 0 ? { kind: 'user', id: user.id } : { kind: 'none' }
+}
+
+/**
  * Create (or, when the email exists, re-key) a Clerk user with the persona's password ({@link newClerkPassword})
  * through the Backend API, so a persona needs no secret from anyone. The password goes only into the request bodies.
  * @param {ClerkFetch} fetch @param {string} secretKey @param {string} email @param {string} password
  * @returns {Promise<{ kind: 'ready', created: boolean, id: string } | { kind: 'failed', reason: string }>} `id`: the user's in Clerk
  */
 export async function createClerkUser(fetch, secretKey, email, password) {
-  const auth = { Authorization: `Bearer ${secretKey}`, 'Content-Type': 'application/json' }
+  const clerk = clerkBackend(fetch, secretKey)
   const scrub = text => text.split(password).join('[password]')
   const failed = (what, detail) => ({ kind: /** @type {const} */ ('failed'), reason: scrub(`Clerk refused ${what} ${email}: ${detail}`) })
-  try {
-    const created = await clerkRequest(fetch, `${CLERK_API}/v1/users`, {
-      method: 'POST',
-      headers: auth,
-      body: JSON.stringify({ email_address: [email], password, skip_password_checks: true }),
-    })
-    if (created.ok) {
-      const user = await created.json()
-      return typeof user?.id === 'string' ? { kind: 'ready', created: true, id: user.id } : failed('to create', 'its answer has no user id')
-    }
-    const detail = await clerkError(created)
-    if (created.status !== 422 || !detail.includes('form_identifier_exists')) return failed('to create', detail)
-    const found = await clerkRequest(fetch, `${CLERK_API}/v1/users?${new URLSearchParams({ email_address: email })}`, {
-      method: 'GET',
-      headers: { Authorization: auth.Authorization },
-    })
-    if (!found.ok) return failed('to look up', await clerkError(found))
-    const users = await found.json()
-    const id = Array.isArray(users) && users.length === 1 && typeof users[0]?.id === 'string' ? users[0].id : null
-    if (id === null) return failed('to look up', 'no single user has that email')
-    const updated = await clerkRequest(fetch, `${CLERK_API}/v1/users/${encodeURIComponent(id)}`, {
-      method: 'PATCH',
-      headers: auth,
-      body: JSON.stringify({ password, skip_password_checks: true }),
-    })
-    return updated.ok ? { kind: 'ready', created: false, id } : failed('a new password for', await clerkError(updated))
-  } catch (error) {
-    return failed('a user for', unreachable(error))
+  const created = await clerk('POST', '/v1/users', { email_address: [email], password, skip_password_checks: true })
+  if (created.kind === 'answer') {
+    const id = created.body?.id
+    return typeof id === 'string' ? { kind: 'ready', created: true, id } : failed('to create', 'its answer has no user id')
   }
+  if (created.status !== 422 || !created.detail.includes('form_identifier_exists')) return failed('to create', created.detail)
+  const found = await findClerkUser(fetch, secretKey, email)
+  if (found.kind === 'failed') return failed('to look up', found.detail)
+  if (found.kind === 'none') return failed('to look up', 'no single user has that email')
+  const updated = await clerk('PATCH', `/v1/users/${encodeURIComponent(found.id)}`, { password, skip_password_checks: true })
+  return updated.kind === 'answer' ? { kind: 'ready', created: false, id: found.id } : failed('a new password for', updated.detail)
 }
