@@ -1,7 +1,7 @@
 // The lab's users and open mail codes, in memory and in one file. Every change is on disk before it counts, and a change is
 // all or nothing. Users are values: a change puts a new one in place of the old. Passwords are kept as scrypt hashes, codes
 // as SHA-256 hashes.
-import { createHash, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto'
+import { createHash, randomBytes, scryptSync } from 'node:crypto'
 import { join } from 'node:path'
 import { readJsonFile, writeJsonFile } from './files.mjs'
 
@@ -21,18 +21,6 @@ import { readJsonFile, writeJsonFile } from './files.mjs'
 export function hashPassword(text, now) {
   const salt = randomBytes(16)
   return { salt: salt.toString('base64url'), hash: scryptSync(text, salt, 32).toString('base64url'), updatedAt: now }
-}
-
-const NOBODY = hashPassword(randomBytes(16).toString('base64url'), 0)
-
-/**
- * Whether `text` is the password. An account without one takes as long to answer as one with a wrong password.
- * @param {Password | null} password @param {string} text
- */
-export function isPassword(password, text) {
-  const { salt, hash } = password ?? NOBODY
-  const same = timingSafeEqual(scryptSync(text, Buffer.from(salt, 'base64url'), 32), Buffer.from(hash, 'base64url'))
-  return same && password !== null
 }
 
 /** @param {string} code */
