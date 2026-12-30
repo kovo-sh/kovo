@@ -39,7 +39,10 @@ function tempDir(t: TestContext): string {
 function harness(t: TestContext) {
   const dir = tempDir(t)
   mkdirSync(join(dir, 'repo/src'), { recursive: true })
-  writeFileSync(join(dir, 'repo', HANDLER), `app.get('/items/:id', (req, res) => send(req.query.q))\n`)
+  writeFileSync(
+    join(dir, 'repo', HANDLER),
+    `app.get('/items/:id', (req, res) => send(req.query.q))\n`,
+  )
   const ledger = new RunSurfaceLedger()
   const counters = new Map<string, number>()
   const adapter = new RunSurfaceAdapter({
@@ -91,6 +94,18 @@ describe('repoSpecRows', () => {
     assert.deepEqual(rowsOf(t, {}, [TARGET]), ['http:GET /items/:id'])
   })
 
+  it('keeps a relative server beside a named host on the target alone', t => {
+    const servers = { servers: [{ url: '/v1' }, { url: `${OTHER}/api` }] }
+    assert.deepEqual(rowsOf(t, servers, [TARGET, OTHER]), [
+      'http:GET /v1/items/:id',
+      `http:GET ${OTHER}/api/items/:id`,
+    ])
+    assert.deepEqual(rowsOf(t, { servers: [{ url: '/v1' }] }, [TARGET, OTHER]), [
+      'http:GET /v1/items/:id',
+      `http:GET ${OTHER}/v1/items/:id`,
+    ])
+  })
+
   it('leaves a spec that names one in-scope server on that server alone', t => {
     const servers = { servers: [{ url: `${OTHER}/v1` }] }
     assert.deepEqual(rowsOf(t, servers, [TARGET, OTHER]), [`http:GET ${OTHER}/v1/items/:id`])
@@ -101,7 +116,10 @@ describe('kovo-board route on a second origin', () => {
   for (const [form, argv] of [
     ['an absolute URL', ['GET', `${OTHER}/items/:id`, '--at', `${HANDLER}:1`]],
     ['--origin', ['GET', '/items/:id', '--at', `${HANDLER}:1`, '--origin', OTHER]],
-    ['both, spelled apart', ['GET', 'HTTP://SVC-B.test:80/items/:id', `${HANDLER}:1`, '--origin', `${OTHER}/`]],
+    [
+      'both, spelled apart',
+      ['GET', 'HTTP://SVC-B.test:80/items/:id', `${HANDLER}:1`, '--origin', `${OTHER}/`],
+    ],
   ] as const)
     it(`${form} registers there, and a request there joins the row`, t => {
       const h = harness(t)
@@ -153,7 +171,10 @@ describe('kovo-board route on a second origin', () => {
 it('declareSource takes an in-scope origin and counts the row it refuses', t => {
   const h = harness(t)
   const kept = { method: 'GET', pathTemplate: `${OTHER}/items/{id}` }
-  const taken = h.adapter.declareSource([kept, { method: 'GET', pathTemplate: `${EVIL}/items/{id}` }])
+  const taken = h.adapter.declareSource([
+    kept,
+    { method: 'GET', pathTemplate: `${EVIL}/items/{id}` },
+  ])
   assert.deepEqual([...taken], [kept])
   assert.deepEqual(
     h.operations().map(o => o.at),

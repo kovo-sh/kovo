@@ -203,7 +203,10 @@ export class RunSurfaceAdapter {
   }
 
   /** Read an operation a worker named against the run's origins (`named`: its `--origin`). */
-  readOperation({ method, pathTemplate }: NamedRoute, named: string | null): ScopedOperationSpelling {
+  readOperation(
+    { method, pathTemplate }: NamedRoute,
+    named: string | null,
+  ): ScopedOperationSpelling {
     return readScopedOperation({ method, path: pathTemplate }, named, this.allowedOrigins)
   }
 

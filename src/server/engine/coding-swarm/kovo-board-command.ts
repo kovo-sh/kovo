@@ -534,8 +534,7 @@ function leadFlagsOf(tail: readonly string[], sources: SourceRouteSink): LeadFla
   if (read.kind === 'refused') return `--route '${spelled}': ${read.reason}`
   const bare = `${read.method} ${read.path}`
   const key = parseSourceOperationKey(bare)
-  if (key === null)
-    return `--route '${spelled}' is not "METHOD /path" (usage: ${KOVO_BOARD_USAGE})`
+  if (key === null) return `--route '${spelled}' is not "METHOD /path" (usage: ${KOVO_BOARD_USAGE})`
   // A bare `METHOD /path` names no origin: the route alone decides.
   const origin = read.kind === 'scoped' ? read.origin : null
   const route = withSpelledVariant(key, bare)
