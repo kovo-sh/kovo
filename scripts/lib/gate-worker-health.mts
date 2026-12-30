@@ -189,16 +189,14 @@ export function compactHealthRows(rows: readonly HealthRow[], now: number): Heal
   const firstRecent = rows.findIndex(r => inBreakerWindow(Date.parse(r.at), now))
   const cut = firstRecent < 0 ? rows.length : firstRecent
   const at = rows[cut - 1]?.at ?? ''
-  const totals = [...healthWindows(rows.slice(0, cut))].map(
-    ([node, w]): HealthRow => ({
-      kind: 'gate_run_total',
-      at,
-      node,
-      runs: w.runs,
-      hostSpecific: w.hit,
-      lastFile: w.lastFile,
-    }),
-  )
+  const totals = [...healthWindows(rows.slice(0, cut))].map(([node, w]): HealthRow => ({
+    kind: 'gate_run_total',
+    at,
+    node,
+    runs: w.runs,
+    hostSpecific: w.hit,
+    lastFile: w.lastFile,
+  }))
   return [...totals, ...rows.slice(cut)]
 }
 

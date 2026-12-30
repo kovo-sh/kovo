@@ -483,7 +483,7 @@ test('a node without a Claude login fails over on its probe alone, and is used o
   assert.equal(await setup(), null, 'logged in and holding the head: ready')
 })
 
-test("a node reviews on the login its dispatched jobs source, probed once for all shards", async t => {
+test('a node reviews on the login its dispatched jobs source, probed once for all shards', async t => {
   const s = sandbox(t, frame(false, PASS), 0)
   const { repo: repoDir, base, head } = repo(s.dir)
   const home = join(s.dir, 'home')
