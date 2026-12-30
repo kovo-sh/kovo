@@ -9,6 +9,7 @@
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { mintEvaluationId } from '../src/server/verify/coding-prove/prove-evaluation-identity.ts'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { DEFAULT_MAX_PROJECT_DISK_BYTES, DEFAULT_MAX_REPO_DISK_BYTES } from '../src/server/remediation/github-repo-sync.ts'
@@ -81,7 +82,7 @@ const saves = createKisSaveThread(liveHostRuntime)
 /** Taps the evaluation, then waits for its save as every settlement does. */
 const tap = async (sink: V11KisSink | undefined, { input, verdict } = rejectedEvaluation()): Promise<void> => {
   liveKernelKisTaps({ saves, kisSink: () => sink, personas: PERSONAS, operation: 'captured' })
-    .onTenancyCanaryEvaluated(input, verdict, NO_CUSTODY, new Map())
+    .onTenancyCanaryEvaluated(input, verdict, NO_CUSTODY, new Map(), mintEvaluationId())
   await saves.drain()
 }
 

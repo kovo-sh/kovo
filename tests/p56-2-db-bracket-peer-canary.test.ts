@@ -142,12 +142,15 @@ describe('a write with no mutation canary keeps the peer replay inside (s0, s1)'
       assert.deepEqual(who(r.toProbe), ['anonymous', 'carol', 'alice'], r.dump)
       assert.equal(r.out.confirmed, true, r.dump)
       assert.equal(r.count('causal_write.db_row_diff.confirmed'), 2, r.dump)
+      assert.equal(r.count('sensors.db_diff.mutated'), 2, r.dump)
     })
     it(`clean twin: ${name} an owner-only app refuses never confirms`, async t => {
       const r = await prove(t, 'owner_only', mode, script)
       assert.deepEqual(who(r.toProbe), ['anonymous', 'carol', 'alice'], r.dump)
       assert.equal(r.out.confirmed, false, r.dump)
       assert.equal(r.count('db_mutation_witness.masked_by_control'), 0, r.dump)
+      assert.equal(r.count('sensors.db_diff.no_mutation'), 1, r.dump)
+      assert.equal(r.count('sensors.db_diff.mutated'), 0, r.dump)
     })
   }
 })

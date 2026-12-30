@@ -21,11 +21,8 @@ import type { HostRuntime } from '../../core/fx/host-runtime.ts'
 import { resolveAppAsset } from '../../runtime/app-paths.ts'
 import type { KernelInputSnapshotInsert } from '../../store.ts'
 import { ContractViolationError } from '../../core/contracts/index.ts'
-import type {
-  KisSnapshotId,
-  V11KisPersistResult,
-  V11KisSink,
-} from '../adjudicator/v11-claim-adjudicator.ts'
+import type { V11KisPersistResult, V11KisSink } from '../adjudicator/v11-claim-adjudicator.ts'
+import type { SnapshotId } from '../coding-prove/prove-evaluation-identity.ts'
 import type { KernelInputSnapshotV1, KisOracle } from './kernel-input-snapshot.ts'
 import { kisArmsOf } from './kis-capsule-arms.ts'
 import { checkKisParity, type KisReadBack } from './kis-live-parity.ts'
@@ -285,7 +282,7 @@ async function storeRow(
       return kept === body ? [] : [[sha256, kept] as const]
     }),
   }
-  return { snapshotId: row.id as KisSnapshotId, stored }
+  return { snapshotId: row.id as SnapshotId, stored }
 }
 
 const unexpected = (reply: KisSaveReply): KisSaveFailure =>
