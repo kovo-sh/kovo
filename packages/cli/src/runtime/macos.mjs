@@ -188,6 +188,10 @@ async function askEngine(ctx, paths, last) {
   return probed.kind === 'none' ? { kind: /** @type {const} */ ('silent'), reason: '`docker info` fails' } : probed
 }
 
+/** Is Kovo's own VM on this Mac? Its files say so, also while it is off. @param {RuntimeCtx} ctx */
+export const ownSandboxHere = async (ctx, paths = macPaths(ctx)) =>
+  (await exists(ctx, paths.colimaProfileDir)) && (await isKovosMachine(ctx, paths))
+
 /**
  * The Dockers of this Mac that Kovo does not run in, and that may hold a Kovo too. It starts nothing.
  * @param {RuntimeCtx} ctx @param {Exclude<LastDocker, { kind: 'none' }>} last @returns {Promise<import('./last-docker.mjs').OtherDocker[]>}
@@ -201,7 +205,7 @@ export async function otherDockers(ctx, last) {
     return last.kind === 'own' || (last.host !== null && last.host !== host)
   })
   const vmIsOff = last.kind === 'users' && !others.some(({ source }) => source === KOVO_ENGINE_SOURCE) &&
-    (await exists(ctx, paths.colimaProfileDir)) && (await isKovosMachine(ctx, paths))
+    (await ownSandboxHere(ctx, paths))
   const off = vmIsOff ? [{ own: true, engine: KOVO_ENGINE_SOURCE, seenHome: (/** @type {string} */ home) => home, docker: null }] : []
   return [...off, ...others.map(({ host, source }) => ({
     own: source === KOVO_ENGINE_SOURCE,

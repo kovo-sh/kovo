@@ -34,6 +34,7 @@ import {
   responseEgressAttestationOf,
   responseEvidenceInvalidOf,
   responseHeaderCustodyOf,
+  responseSessionDoubtOf,
   responseTrailersOf,
   responseWireRequestAttestationOf,
 } from '../boundary/transport/broker-response-custody.ts'
@@ -704,6 +705,7 @@ function recordV9Exchange(
         ...responseWireRequestAttestationOf(req.headers, sent, res),
         ...responseEgressAttestationOf(res),
         ...responseEvidenceInvalidOf(res),
+        ...responseSessionDoubtOf(res),
         durationMs: res.durationMs,
         stateMutated: isCrudMutationMethod(res.method) && res.status >= 200 && res.status < 300,
       },

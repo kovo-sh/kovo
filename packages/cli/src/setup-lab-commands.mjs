@@ -98,18 +98,33 @@ export async function cmdLabBoot(ctx, flags, overrides = {}) {
     const composeFile = flags['compose-file'] ?? LAB_COMPOSE_FILE
     /** The lab file that the commands in the answer are about. @type {string | null} */
     let labFile = flags['compose-file'] === undefined ? lab.labFile : unusualLabFile(repo, composeFile)
+    /** What the user has to know once they said that the lab belongs to this app. */
+    let accepted = ''
     const emit = (status, message, data = {}, fixes = [], warnings = []) =>
-      labScopedEmit(plainEmit, { ...lab, labFile })(status, message, data, fixes, [
+      labScopedEmit(plainEmit, { ...lab, labFile })(status, `${message}${accepted}`, data, fixes, [
         ...warnings, ...settled.map(text => ({ code: 'lab_stopped', message: text })),
       ])
     // Before anything of the lab is read, changed or started: it is the lab of another app.
     if (flags['same-app'] && otherPlace(ctx, home, repo)?.kind === 'unclear') acceptFolder(home, labProjectName(repo), repo)
     const elsewhere = otherPlace(ctx, home, repo, flags['compose-file'])
     if (elsewhere?.kind === 'unclear') return emit('needs_human', elsewhere.reason, {}, elsewhere.fixes)
-    if (elsewhere !== null) {
+    if (elsewhere?.kind === 'back' && flags['same-app']) {
+      const { then, fixes } = elsewhere
+      // What the last start left is the other app: its job and its containers. With Kovo off nothing runs.
+      const stop = (await offSinceDown(ctx, home)) ? null : await restLab(ctx, deps.labEngine(ctx, home), home, labProjectName(repo), 'end')
+      if (stop?.kind === 'failed') {
+        const reason = `Kovo did not start the lab of ${repo}, because it could not stop what the last start left of it, with the app in ` +
+          `${then}: ${redactText(stop.reason)}.`
+        return emit('lab_boot_failed', reason, labData(failed('start', 'kovo', [], reason, fixes)), fixes)
+      }
+      markRead(home, labJobName(repo), ctx.now(), () => true)
+      acceptFolder(home, labProjectName(repo), repo)
+      accepted = ` The lab goes on with the data in its volumes. Its last start used the app in ${then}, which may have changed that data.`
+    } else if (elsewhere !== null) {
       // What an earlier start left running stops too. With Kovo off nothing runs, and asking Docker would start it.
       if (!(await offSinceDown(ctx, home))) settled = (await settleBefore(ctx, () => deps.labEngine(ctx, home), home, repo)).said
       const { reason, fixes } = elsewhere
+      if (elsewhere.kind === 'back') return emit('needs_human', reason, {}, fixes)
       return emit('lab_boot_failed', reason, labData(failed('start', 'kovo', [], reason, fixes)), fixes)
     }
     const port = flags.port === undefined ? null : Number(flags.port)
@@ -142,6 +157,8 @@ export async function cmdLabBoot(ctx, flags, overrides = {}) {
       const message = `${resolve(repo, composeFile)} is not there. The lab file of this app is ${instead}. Nothing was started or changed.`
       return emit('usage', message, { labFile: { kind: 'missing' } }, [remediation(`Boot the lab with ${instead}`, LAB_BOOT)])
     }
+    // The user wants the lab again, however this boot ends: after a failure setup and status tell that one, and not the stop before it.
+    clearStoppedByUser(home, labProjectName(repo))
     if (isAboutJob()) labFile = lab.labFile
     else {
       labFile = unusualLabFile(repo, composeFile)
@@ -160,8 +177,6 @@ export async function cmdLabBoot(ctx, flags, overrides = {}) {
     // A lab that stands is answered for without a start, which would look itself.
     if (!anew) settled = (await settleBefore(ctx, () => deps.labEngine(ctx, home), home, repo)).said
     const standing = anew ? null : await standingLab(ctx, home, task, deps, deadline)
-    // It runs although `kovo lab stop` was the last word: from now on it is wanted again. Any other start says so itself.
-    if (standing !== null) clearStoppedByUser(home, labProjectName(repo))
     // Boots take minutes: the boot runs in the per-lab background job (shared with setup) and this call polls it.
     const poll = standing !== null
       ? { kind: /** @type {const} */ ('finished'), result: standing }

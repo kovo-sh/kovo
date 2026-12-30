@@ -109,7 +109,7 @@ function Wait-End([switch]$WhenReady) {
 }
 # How setup ended, from its exit code (AGENT_EXIT_CODES in packages/cli/src/agent-envelope.mjs):
 #   ready  = setup finished;                 person = the user has one thing to do
-#   agent  = a normal stop: Kovo is running and the coding agent does the next step
+#   agent  = a normal stop: Kovo is running and the coding agent, or a person without one, does the next step
 #   failed = a real failure, and any code setup should not return (also none at all: Node did not start)
 function Get-SetupEnding($ExitCode, [bool]$Finished) {
   if ($null -eq $ExitCode) { return 'failed' }
@@ -171,7 +171,10 @@ try {
 }
 Write-Host ''
 # A finished run always records `ready` anew. Exit code 0 without that means the lab still waits for the agent.
-$readyAt = Get-ReadyAt (Read-KovoState)
+$after = Read-KovoState
+$readyAt = Get-ReadyAt $after
+# Whether a person set Kovo up without a coding agent: setup keeps that on record (packages/cli/src/setup-state.mjs `driver`).
+$alone = $null -ne $after -and [string]$after.driver.kind -eq 'human'
 $ending = Get-SetupEnding $code ($readyAt -ne '' -and $readyAt -ne $readyAtStart)
 if ($ending -eq 'ready') {
   # Setup ends in the chat: no browser opens. A toast may be hidden by Do Not Disturb, so the window keeps the final
@@ -182,14 +185,16 @@ if ($ending -eq 'ready') {
   exit 0
 }
 if ($ending -eq 'agent') {
-  Write-Host '  Kovo is running. Go back to your coding agent to continue.' -ForegroundColor Gray
+  $next = if ($alone) { 'Do the step above, then open a terminal and run: kovo setup' } else { 'Go back to your coding agent to continue.' }
+  Write-Host "  Kovo is running. $next" -ForegroundColor Gray
 } else {
   $color = if ($ending -eq 'person') { 'Yellow' } else { 'Red' }
   $what = if ($ending -eq 'person') { '  Kovo needs you for the step above.' } else { "  Kovo setup stopped (exit code $code)." }
+  $run = if ($alone) { 'open a terminal and run: kovo setup' } else { 'ask your coding agent to run: kovo setup --json' }
   $next = if (Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue) {
-    '  Kovo setup opens again at your next sign-in, or ask your coding agent to run: kovo setup --json'
+    "  Kovo setup opens again at your next sign-in, or $run"
   } else {
-    '  Ask your coding agent to run: kovo setup --json'
+    "  $($run.Substring(0, 1).ToUpper())$($run.Substring(1))"
   }
   Write-Host $what -ForegroundColor $color
   Write-Host $next -ForegroundColor $color

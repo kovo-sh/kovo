@@ -1,10 +1,12 @@
 // A computer can have two Dockers: Kovo's own sandbox and one of the user's. Kovo stays in the one it last ran in (`lastDocker`), and
 // the other may hold a Kovo of the same home too, from before a move. This module says so, how to look at that one, and how to move.
 // It only looks: it starts, merges and deletes nothing, so in a sandbox that is off it cannot tell.
+// A Docker can take a question and never answer it. So only `kovo doctor` and `kovo uninstall` ask the other one, and they say so
+// while they wait; `kovo status` says what the files of this computer show.
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { check, isProbeFailure, PASS, WARN } from './doctor-scan-checks.mjs'
-import { lastDocker, otherDockers } from './runtime/index.mjs'
+import { lastDocker, otherDockers, ownSandboxHere } from './runtime/index.mjs'
 import { linuxPaths } from './runtime/linux-host.mjs'
 import { selectedLinuxEngine } from './setup-state.mjs'
 import { resolveStackConfig } from './stack-engine.mjs'
@@ -15,8 +17,10 @@ import { CliError } from './util.mjs'
 /**
  * @typedef {import('./runtime/last-docker.mjs').LastDocker} LastDocker
  * @typedef {Exclude<LastDocker, { kind: 'none' }>} Here
- * @typedef {{ name: string, own: boolean, holds: 'yes' | 'unknown', volume: string }} OtherKovo `own`: that Docker is Kovo's own
- *   sandbox; `unknown`: it is off, or does not answer
+ * @typedef {{ name: string, own: boolean, holds: 'yes' | 'unknown' | 'not_asked', volume: string }} OtherKovo `own`: that Docker is
+ *   Kovo's own sandbox; `unknown`: it is off, or gives no answer
+ * @typedef {<T>(name: string, answer: () => Promise<T>) => Promise<T>} Ask how a Docker is asked, by its name: the caller says there
+ *   what it waits for
  */
 
 const OWN_NAMES = { linux: "Kovo's own Docker", darwin: "Kovo's virtual machine", win32: "Kovo's WSL distro" }
@@ -58,20 +62,34 @@ async function holdsKovo(docker, names) {
   }
 }
 
-/** The other Dockers that hold a Kovo of this home, or may. @param {object} ctx @param {string} home @returns {Promise<OtherKovo[]>} */
-export async function kovoElsewhere(ctx, home) {
+/**
+ * What the files of this computer show of a Kovo of this home in the other Docker. No Docker is asked. Nothing is known without that
+ * while Kovo is in its own sandbox.
+ * @param {object} ctx @param {string} home @returns {Promise<OtherKovo[]>}
+ */
+async function kovoOnRecord(ctx, home) {
+  if (placeOf(ctx, home)?.kind !== 'users') return []
+  const volume = dataVolumeName(resolveStackConfig(ctx, home).project)
+  const own = { name: OWN_NAMES[ctx.platform], own: true, volume }
+  if (ctx.platform !== 'linux') return (await ownSandboxHere(ctx)) ? [{ ...own, holds: 'not_asked' }] : []
+  // The volumes of its Docker are folders of this user.
+  return existsSync(join(linuxPaths(ctx.homedir).dataRoot, 'volumes', volume)) ? [{ ...own, holds: 'yes' }] : []
+}
+
+/**
+ * The other Dockers that hold a Kovo of this home, or may. Without a time limit: it waits for each until that one answers.
+ * @param {object} ctx @param {string} home @param {Ask} ask @returns {Promise<OtherKovo[]>}
+ */
+async function kovoElsewhere(ctx, home, ask) {
   const last = placeOf(ctx, home)
   if (last === null) return []
+  if (ctx.platform === 'linux' && last.kind === 'users') return kovoOnRecord(ctx, home)
   const { project } = resolveStackConfig(ctx, home)
   const volume = dataVolumeName(project)
-  if (ctx.platform === 'linux' && last.kind === 'users') {
-    // Its volumes are folders of this user, so nothing has to run.
-    const there = existsSync(join(linuxPaths(ctx.homedir).dataRoot, 'volumes', volume))
-    return there ? [{ name: OWN_NAMES.linux, own: true, holds: 'yes', volume }] : []
-  }
   const others = await Promise.all((await otherDockers(ctx, last)).map(async ({ own, engine, seenHome, docker }) => {
-    const holds = docker === null ? 'unknown' : await holdsKovo(docker, { home: seenHome(home), project })
-    return { name: own ? OWN_NAMES[ctx.platform] : usersName(engine), own, holds, volume }
+    const name = own ? OWN_NAMES[ctx.platform] : usersName(engine)
+    const holds = docker === null ? 'unknown' : await ask(name, () => holdsKovo(docker, { home: seenHome(home), project }))
+    return { name, own, holds, volume }
   }))
   // A Docker of the user's that does not answer says nothing, and Kovo may never have been there. Its own sandbox only setup makes.
   return others.flatMap(({ holds, ...other }) => (holds === 'yes' || (holds === 'unknown' && other.own) ? [{ ...other, holds }] : []))
@@ -91,11 +109,14 @@ function moveSteps({ platform }, last, toOwn) {
   return `run \`kovo down\`, quit ${usersName(last.engine)}${how}, ${setup}`
 }
 
+/** Why Kovo does not know what is in a Docker. */
+const NOT_KNOWN = { unknown: 'it is off, so Kovo did not look', not_asked: 'only `kovo doctor` looks' }
+
 /** @param {OtherKovo} other */
 const holdsText = ({ name, holds, volume }) =>
   holds === 'yes'
     ? `${name} also holds a Kovo of this home, with its own data (volume ${volume})`
-    : `${name} is still on this computer and may hold a Kovo of this home too; it is off, so Kovo did not look`
+    : `${name} is still on this computer and may hold a Kovo of this home too; ${NOT_KNOWN[holds]}`
 
 /** @param {object} ctx @param {Here} last @param {OtherKovo} other */
 const lookText = (ctx, last, other) =>
@@ -104,35 +125,72 @@ const lookText = (ctx, last, other) =>
 /** @param {string} text */
 const sentence = text => `${text.slice(0, 1).toUpperCase()}${text.slice(1)}`
 
-/** For `kovo status`. @param {object} ctx @param {string} home @returns {Promise<{ code: string, message: string }[]>} */
+/**
+ * For `kovo status`, which agents call often: it asks no Docker.
+ * @param {object} ctx @param {string} home @returns {Promise<{ code: string, message: string }[]>}
+ */
 export async function elsewhereWarnings(ctx, home) {
   const last = placeOf(ctx, home)
   if (last === null) return []
-  return (await kovoElsewhere(ctx, home)).map(other => ({
+  return (await kovoOnRecord(ctx, home)).map(other => ({
     code: 'kovo_elsewhere',
     message: `Kovo runs in ${nameOf(ctx, last)}. ${sentence(holdsText(other))}. ${lookText(ctx, last, other)}`,
   }))
 }
 
-/** What an uninstall without `--purge` leaves in a Docker of the user's that Kovo does not run in. @returns {Promise<string[]>} */
-export async function elsewhereAfterUninstall(ctx, home) {
+/**
+ * What an uninstall without `--purge` leaves in a Docker of the user's that Kovo does not run in.
+ * @param {object} ctx @param {string} home @param {import('./uninstall-progress.mjs').SteadyProgress} progress @returns {Promise<string[]>}
+ */
+export async function elsewhereAfterUninstall(ctx, home, progress) {
   try {
-    const others = await kovoElsewhere(ctx, home)
+    const others = await kovoElsewhere(ctx, home, (name, answer) => {
+      progress.start(`asking ${name} whether it holds a Kovo too`)
+      return answer()
+    })
     return others.filter(({ own }) => !own).map(other => `${sentence(holdsText(other))}. This uninstall left it alone.`)
   } catch (error) {
     // A setup record that cannot be read never stops an uninstall.
     if (!isProbeFailure(error)) throw error
     return []
+  } finally {
+    progress.stop()
   }
 }
 
-/** The row of `kovo doctor`: where Kovo is, how to move it, and what is in the other Docker. @param {object} ctx @param {string} home */
-export async function whereChecks(ctx, home) {
+/**
+ * The row of `kovo doctor` ({@link whereChecks}) while it is made: what doctor waits for, and whether it does.
+ * @param {object} ctx @param {string} home
+ */
+export function askWhere(ctx, home) {
+  /** @type {Set<string>} */
+  const waiting = new Set()
+  const started = ctx.now()
+  const rows = whereChecks(ctx, home, async (name, answer) => {
+    waiting.add(name)
+    const said = await answer()
+    waiting.delete(name)
+    return said
+  }).then(made => made.map(row => ({ ...row, durationMs: Math.max(0, ctx.now() - started) })))
+  // Who waits for them gets the error; until then it is no unhandled one.
+  rows.catch(() => {})
+  return {
+    rows,
+    /** The rows, or null while a Docker has not answered. */
+    byNow: () => Promise.race([rows, Promise.resolve(null)]),
+    waitText: () =>
+      `Still waiting for ${[...waiting].join(' and ') || 'the other Docker on this computer'} to say whether it holds a Kovo of ` +
+      'this home too. The checks above do not depend on it: stop this command if you do not want to wait.',
+  }
+}
+
+/** Where Kovo is, how to move it, and what is in the other Docker. @param {object} ctx @param {string} home @param {Ask} ask */
+async function whereChecks(ctx, home, ask) {
   const row = (status, detail, hint) => [check('kovo-docker', 'The Docker that Kovo runs in', false, status, detail, hint)]
   try {
     const last = placeOf(ctx, home)
     if (last === null) return []
-    const others = await kovoElsewhere(ctx, home)
+    const others = await kovoElsewhere(ctx, home, ask)
     const stays = `${nameOf(ctx, last)}. Kovo stays there, whatever other Docker runs`
     if (others.length > 0) {
       return row(WARN, `${stays}. ${others.map(other => sentence(holdsText(other))).join('. ')}`,

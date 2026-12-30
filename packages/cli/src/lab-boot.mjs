@@ -110,6 +110,7 @@ import { LAB_ENV_FILE } from './lab-repo-copy.mjs'
 import { awaitLabelledOneShots, labelledOneShots } from './lab-oneshot.mjs'
 import { onceSeedProblem, settleOnceSeeds } from './lab-seed-once.mjs'
 import { mayKeepLab, mayStartLab } from './lab-shared-names.mjs'
+import { halfFilledNote } from './lab-shared-volumes.mjs'
 import { copyRepo } from './lab-server-copy.mjs'
 import { missingServiceImages, pullServiceImages } from './lab-service-images.mjs'
 import { beginStart, stopRefusedLab } from './lab-stop.mjs'
@@ -444,7 +445,7 @@ async function bootLab(ctx, input, secrets, egress) {
   // Never leave a lab running with a way around the gate.
   if (closed.kind === 'open') return failed('start', 'kovo', [], closed.reason + (await stop()))
   const started = closed.kind === 'gate_failed'
-    ? { kind: /** @type {const} */ ('failed'), up: closed.up, saved: null, waitedMs: null }
+    ? { kind: /** @type {const} */ ('failed'), up: closed.up, saved: null, halfFilled: [], waitedMs: null }
     : await recordingPulls(engine, input.home, model, () =>
         bringLabUp(ctx, {
           attempt: 'boot', engine, boot, lab: upLab, override, deadline, model: full.model, recreate: closed.moved.kind === 'moved',
@@ -458,7 +459,8 @@ async function bootLab(ctx, input, secrets, egress) {
       attempt: 'boot', home: input.home, repo: repoDir, shown, model, override, lab, up, saved, waitedMs, boot, secrets, signIn: signInFile,
       supabase,
     })
-    const result = failed(why.stage, why.fixBy, why.services, why.hint + (why.known ? '' : reusedVolumesNote(volumes)), why.fixes)
+    const hint = why.hint + (why.known ? '' : reusedVolumesNote(volumes)) + halfFilledNote(started.halfFilled)
+    const result = failed(why.stage, why.fixBy, why.services, hint, why.fixes)
     // A file that was saved leads nowhere else: what runs of the lab goes on.
     return saved === null && refusedMount(up, mounted.services) ? refuse(result) : result
   }

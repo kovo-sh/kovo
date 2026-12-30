@@ -105,6 +105,8 @@ export interface RecordedProveExchange extends HostHopCarrier {
   readonly egressIp?: string
   /** The broker's tag of a hop sent under a superseded persona credential generation; absent = no tag (veto only). */
   readonly evidenceInvalid?: 'stale_generation'
+  /** The broker's doubt that the persona was signed in on the fork that refused it (`responseSessionDoubtOf`). */
+  readonly sessionDoubt?: true
   /** DJ-RCP S3: the hop's sealed session-jar lineage, recorded only beside a broker-attested fingerprint. */
   readonly jarLineage?: JarLineage
   /** The host's two absent-object controls of this anonymous soft error (`anon-control.ts`); absent = none were sent. */

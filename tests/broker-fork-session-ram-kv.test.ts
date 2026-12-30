@@ -24,6 +24,7 @@ import type {
   Grant,
 } from '../src/server/boundary/transport/broker.ts'
 import { sessionExpiredOf } from '../src/server/engine/live-egress-witness-fields.ts'
+import { createSeamSend } from '../src/server/engine/coding-swarm/seam-runtime-assembly.ts'
 import { bindPersonaAuthNotes } from '../src/server/engine/coding-swarm/persona-auth-notes.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import type { MinimalSwarmRuntime } from '../src/server/engine/coding-swarm/worker-loop.ts'
@@ -38,13 +39,23 @@ import {
   type ProveForkUniverse,
   type ProveForkUniversePort,
 } from '../src/server/verify/coding-prove/prove-host-ports.ts'
+import { PROOF_ROUND_IO } from '../src/server/verify/coding-prove/prove-explore.ts'
+import { buildProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
+import {
+  dispatchPreparedExchange,
+  prepareExchange,
+} from '../src/server/verify/coding-prove/prove-host-dispatch.ts'
+import { openRoundSandbox } from '../src/server/verify/coding-prove/prove-host-sandbox.ts'
+import type { ProveHttpRequest } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
 import { OriginStateEpochLedger } from '../src/server/verify/coding-prove/prove-origin-state-epoch.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { FORK_IDLE, FRESH_FORK_POD, NO_FORK_DB, OWN_BOOT } from './helpers/fork-db-ports.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 import { mintedLogin, STATIC_CREDENTIAL } from './helpers/isolated-mint.ts'
+import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
+import { createTestSeamBridgeState } from './helpers/seam-test-factory.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -193,6 +204,9 @@ describe('a clone that lost the session and answers signed-out pages', () => {
       loginDown: false,
       logoutTo: null as string | null,
       bounceTo: null as string | null,
+      savedTo: null as string | null,
+      /** How the app refuses a visitor its data; one that answers `403` serves `/` to everybody. */
+      refusal: 401 as 401 | 403,
     }
     const { origin } = await listenDisposable(t, (req, res) => {
       req.resume()
@@ -212,15 +226,18 @@ describe('a clone that lost the session and answers signed-out pages', () => {
           }
           if (!signedIn && req.method === 'POST' && state.bounceTo !== null)
             return [302, { error: 'sign in' }]
+          if (line === 'POST /save' && state.savedTo !== null) return [302, { ok: true }]
           if (line === 'POST /forbidden') return [403, { error: 'forbidden' }]
           if (req.url === '/home') return [200, signedIn ? PROFILE : { welcome: 'visitor' }]
           if (req.url === '/about') return [200, { about: 'app-a' }]
-          if (!signedIn) return [401, { error: 'unauthorized' }]
-          return req.url === '/admin' ? [401, { error: 'unauthorized' }] : [200, { items: [] }]
+          if (req.url === '/' && state.refusal === 403) return [200, { welcome: 'anybody' }]
+          if (!signedIn || req.url === '/admin')
+            return [state.refusal, { error: state.refusal === 403 ? 'forbidden' : 'unauthorized' }]
+          return [200, { items: [] }]
         }
         const [status, body] = answer()
         seen.push(`${line} ${status}`)
-        const to = line === 'POST /logout' ? state.logoutTo : state.bounceTo
+        const to = line === 'POST /logout' ? state.logoutTo : (state.savedTo ?? state.bounceTo)
         const location = status === 302 && to !== null ? { location: to } : {}
         res
           .writeHead(status, { 'content-type': 'application/json', ...location })
@@ -447,6 +464,107 @@ describe('a clone that lost the session and answers signed-out pages', () => {
       assert.equal(readsAsSessionLoss(revoked), false, 'the refusal stays a denial candidate')
       assert.deepEqual([carries().at(-1), alerts], ['carried', []])
     })
+
+  for (const to of ['/', '/login']) {
+    it(`clean twin: a 403 after a write redirected to ${to} denies no role on a clone without the session`, async t => {
+      const { send, carries } = await openRun(t, { login: 'static', loginPath: '/login' })
+      const [fork, sibling] = [await startSoft(t, []), await startSoft(t, [ALICE])]
+      Object.assign(fork.state, { bounceTo: to, refusal: 403 })
+      Object.assign(sibling.state, { refusal: 403 })
+      await send('fork-1', fork, '/settings', { method: 'POST', body: 'x=1' })
+      assert.equal(fork.seen[0], 'POST /settings 302')
+      for (let hop = 0; hop < 2; hop += 1) {
+        const denied = await send('fork-1', fork, '/api/items')
+        assert.deepEqual([denied.status, denied.sessionDoubt], [403, true])
+        assert.equal(readsAsSessionLoss(denied), true)
+      }
+      assert.ok(!carries().some(c => c.startsWith('lost')), 'the doubt is that of one fork alone')
+      const served = await send('fork-2', sibling, '/api/items')
+      assert.deepEqual(
+        [served.status, served.evidenceInvalid, served.sessionDoubt],
+        [200, undefined, undefined],
+      )
+    })
+
+    it(`TP twin: a 403 after a sign-out redirected to ${to} counts when the page was served before`, async t => {
+      const { send, carries, alerts } = await openRun(t, { login: 'static', loginPath: '/login' })
+      const fork = await startSoft(t, [ALICE])
+      Object.assign(fork.state, { logoutTo: to, refusal: 403 })
+      assert.equal((await send('fork-1', fork, '/api/items')).status, 200)
+      await send('fork-1', fork, '/logout', { method: 'POST', body: 'x=1' })
+      if (to === '/') assert.ok(fork.seen.includes('GET / 200'), 'the redirect was followed')
+      const revoked = await send('fork-1', fork, '/api/items')
+      assert.deepEqual(
+        [revoked.status, revoked.evidenceInvalid, revoked.sessionDoubt],
+        [403, undefined, undefined],
+      )
+      assert.equal(readsAsSessionLoss(revoked), false, 'the refusal stays a denial candidate')
+      assert.deepEqual([carries().at(-1), alerts], ['carried', []])
+    })
+  }
+
+  it('TP twin: a page served after an ordinary redirected write proves the session for a later 403', async t => {
+    const { send, carries } = await openRun(t, { login: 'static', loginPath: '/login' })
+    const fork = await startSoft(t, [ALICE])
+    Object.assign(fork.state, { savedTo: '/', refusal: 403 })
+    await send('fork-1', fork, '/save', { method: 'POST', body: 'x=1' })
+    assert.deepEqual(fork.seen, ['POST /save 302', 'GET / 200'])
+    assert.equal((await send('fork-1', fork, '/api/items')).status, 200)
+    const denied = await send('fork-1', fork, '/admin')
+    assert.deepEqual([denied.status, denied.sessionDoubt], [403, undefined])
+    assert.equal(carries().at(-1), 'carried')
+  })
+
+  it('the round record of a doubted refusal keeps the doubt', async t => {
+    const live = await startSoft(t, [ALICE])
+    const fork = await startSoft(t, [])
+    Object.assign(fork.state, { bounceTo: '/login', refusal: 403 })
+    const rt = await createSeamScanRuntime({
+      target: live.origin,
+      personas: {
+        alice: { headers: { authorization: `Bearer ${ALICE}` }, tenant: 't1', role: 'member' },
+      },
+    })
+    t.after(() => rt.dispose())
+    const { seam, run } = rt.cell
+    assert.ok(seam.v9Transport)
+    const st = createTestSeamBridgeState(run.id, seam)
+    const { proveSend } = createSeamSend(st, new Set(['alice']), () => {}, seam.v9Transport)
+    const forkDial = {
+      ...{ forkId: 'fork-1', templateId: null, loopbackOrigin: fork.origin },
+      ...{ canonicalOrigin: live.origin, s0Epoch: 's0-a' },
+    }
+    const core = buildProveHostCore({
+      ...proveHostTestPorts(),
+      ...{ runId: run.id, targetOrigin: live.origin },
+      send: (persona, req, ...rest) => proveSend(persona, { ...req, forkDial }, ...rest),
+      personas: attestedPersonas([
+        { id: 'alice', tenant: 't1', role: 'member', authenticated: true, routingHeaders: {} },
+      ]),
+    })
+    const { state } = openRoundSandbox(
+      core,
+      1,
+      1,
+      { args: {} },
+      new Set(),
+      new Map(),
+      [],
+      PROOF_ROUND_IO,
+      null,
+    )
+    const record = async (request: ProveHttpRequest) =>
+      dispatchPreparedExchange(
+        core,
+        state,
+        await prepareExchange(core, state, 'alice', request, false),
+      )
+    const write = await record({ url: '/settings', method: 'POST', json: {} })
+    assert.deepEqual([write.status, write.sessionDoubt], [302, undefined])
+    const denied = await record({ url: '/api/items' })
+    assert.deepEqual([denied.status, denied.sessionDoubt], [403, true])
+    assert.deepEqual(live.seen, [], 'the live target was sent nothing')
+  })
 
   for (const login of ['replayable', 'static'] as const)
     it(`carried (${login}): compared once, no login, and every answer stays evidence`, async t => {

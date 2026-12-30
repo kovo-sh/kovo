@@ -2,7 +2,8 @@
 //
 //   lab_stopped         the user stopped it with `kovo lab stop`: that is no fault, and it starts only when somebody asks for it
 //   lab_led_elsewhere   its path leads to another folder than at its last start: no command starts it
-//   lab_folder_unclear  an older Kovo started it, and nothing shows that its path still leads to the same folder: the user says so
+//   lab_folder_unclear  an older Kovo started it, and nothing shows that its path still leads to the same folder, or its last start used
+//                       another folder than the one that is back at its path: the user says whether it is the lab of this app
 import { existsSync } from 'node:fs'
 import { labProjectName } from './lab-engine.mjs'
 import { acceptFolder, clearStoppedByUser, folderNow } from './lab-folders.mjs'
@@ -40,9 +41,10 @@ export function labStoppedAnswer(ctx, home, repo) {
     const next = { kind, step, reason, action, command: LAB_BOOT }
     return { message: reason, next, live: { kind: /** @type {const} */ ('lab_stopped') }, fixes }
   }
-  const again = remediation('Continue setup once the folder is back', STEP_COMMAND_RESUME)
-  if (place.kind === 'unclear') {
-    const { kind, reason, action } = needsHuman(place.reason, 'Ask the user whether this is the app the lab was started with.')
+  const again = remediation(`Continue setup once the ${place.kind === 'back' ? 'lab runs' : 'folder is back'}`, STEP_COMMAND_RESUME)
+  if (place.kind === 'unclear' || place.kind === 'back') {
+    const which = place.kind === 'back' ? 'belongs to' : 'was started with'
+    const { kind, reason, action } = needsHuman(place.reason, `Ask the user whether this is the app the lab ${which}.`)
     const next = { kind, step, reason, action, command: STEP_COMMAND_RESUME }
     const fixes = [...place.fixes.map(({ text, command }) => remediation(text, command)), again]
     return { message: reason, next, live: { kind: /** @type {const} */ ('lab_folder_unclear') }, fixes }
@@ -61,7 +63,8 @@ export function labStoppedAnswer(ctx, home, repo) {
 export async function askToStartLab(deps, home, repo) {
   const project = labProjectName(repo)
   const place = folderNow(home, project, repo)
-  if (place.kind === 'elsewhere') return false
+  // `back`: setup would restore the lab, and only a boot may start it (`acceptFolder`). The answer names the command.
+  if (place.kind === 'elsewhere' || place.kind === 'back') return false
   const question = place.kind === 'unclear'
     ? `An older Kovo started the lab of ${repo}, and that path leads to ${place.now} now. Is that the same app, and may Kovo start its lab?`
     : `You stopped the lab of ${repo} with \`kovo lab stop\`. Start it again?`

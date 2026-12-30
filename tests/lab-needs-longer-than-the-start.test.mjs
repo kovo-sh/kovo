@@ -68,6 +68,10 @@ async function start(t, given, options = {}) {
   const compose = async args => {
     if (args.includes('ps')) return ok(rows.map(row => JSON.stringify(row)).join('\n'))
     if (args.includes('logs')) return ok(`${args.at(-1)}: its own log\n`)
+    if (args.includes('--no-start') && options.createFails) {
+      now += took
+      return { code: 1, stdout: '', stderr: `${said}\n`, refused: { kind: 'none', port: null } }
+    }
     if (!args.includes('--wait')) return { ...ok(), refused: { kind: 'none', port: null } }
     now += took
     return { code: 1, stdout: '', stderr: `${said}\n`, refused: { kind: 'none', port: null } }
@@ -220,6 +224,14 @@ test('a container that failed, or that has none, beside one that is starting: th
     await start(t, SLOW_DB, { silent: true }),
     'the engine does not say how often it restarted',
   )
+})
+
+test('a container that could not be created is why, also when the time is over by then', async t => {
+  const given = lab({ db: STARTING, web: WAITS, worker: WAITS })
+  const volumes = [{ type: 'volume', source: 'files', target: '/files' }]
+  for (const name of ['web', 'worker']) given.services[name].volumes = volumes
+  const said = 'no space left on device'
+  blamesTheFile(await start(t, given, { said, createFails: true }), 'the creation failed')
 })
 
 test('nothing is starting any more: the answer stays', async t => {

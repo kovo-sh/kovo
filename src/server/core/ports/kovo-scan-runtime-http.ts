@@ -349,6 +349,8 @@ export interface RuntimeHttpResponse {
   readonly egressIp?: string
   /** The broker's tag of a hop sent under a superseded persona credential generation; absent = no tag. */
   readonly evidenceInvalid?: 'stale_generation'
+  /** The broker's doubt that the persona was signed in on the fork that refused it (`responseSessionDoubtOf`). */
+  readonly sessionDoubt?: true
 }
 
 /**

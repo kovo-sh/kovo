@@ -29,7 +29,7 @@ import {
   isEffectiveGrant,
 } from '../../kernel/support/share-grant-visibility.ts'
 import { oracleFactId } from '../../kernel/fact-graph/oracle-fact-adapter.ts'
-import { isTransportHeaderKey } from '../../kernel/fact-graph/predicates.ts'
+import { hasShareOrGrantInput, isTransportHeaderKey } from '../../kernel/fact-graph/predicates.ts'
 import type { FactExchange } from '../../kernel/fact-graph/types.ts'
 import { inertSuccess } from '../../kernel/support/tenancy-third-party-reach.ts'
 import {
@@ -155,13 +155,17 @@ export function isGrantOnWire(f: KisFact): boolean {
   return sealed === undefined || isEffectiveGrant(sealed, f.isShareOrGrantMutation)
 }
 
+/** The route of `read` spells a grant verb: a word, which alone shows no change. */
+const namesGrantRoute = (read: KisFact, sealed: FactExchange): boolean =>
+  safeReadGrantVerb(sealed, read.path.split('?', 1)[0] ?? '')
+
 /**
- * `read` names a redemption or a grant: a grant verb in its route, or a grant name on a query parameter or on a header the
- * probe did not send alike. An id, a cursor or a request id is none, whatever its value looks like.
+ * `read` carries a grant: a share input in its query, or a grant name on a query parameter or on a header the probe did
+ * not send alike. An id, a cursor or a request id is none, whatever its value looks like.
  */
-function mayRedeem(read: KisFact, sealed: FactExchange, probe: KisFact): boolean {
-  const [route = '', query = ''] = read.path.split('?', 2)
-  if (safeReadGrantVerb(sealed, route)) return true
+function carriesGrantName(read: KisFact, sealed: FactExchange, probe: KisFact): boolean {
+  if (hasShareOrGrantInput({ pathAndQuery: sealed.pathAndQuery })) return true
+  const [, query = ''] = read.path.split('?', 2)
   const sent = new Set(
     Object.entries(probe.requestHeaders ?? {}).map(([k, v]) => `${k.toLowerCase()}: ${v}`),
   )
@@ -197,8 +201,8 @@ const mayHaveUnlocked = (read: KisFact, { probe, facts, isBefore }: ReadRound): 
 
 /**
  * The wire shows that the actor's own `GET` / `HEAD` may have conferred something: the host flagged a share, the request
- * wrote, carried a body or could redeem, the answer set a session or moved the client, it handed the probe a value, or
- * the probed request was refused before it. A directory word in its path and the format of its answer never do.
+ * wrote, carried a body or a grant name, the answer set a session or moved the client, it handed the probe a value, or
+ * the probed request was refused before it. A word in its path and the format of its answer never do.
  */
 const confersOnWire = (read: KisFact, sealed: FactExchange, round: ReadRound): boolean =>
   read.shareGrant !== undefined ||
@@ -206,7 +210,7 @@ const confersOnWire = (read: KisFact, sealed: FactExchange, round: ReadRound): b
   isMethodOverridden(sealed) ||
   (read.requestBody !== undefined && read.requestBody !== null && read.requestBody !== '') ||
   !inertSuccess(sealed) ||
-  mayRedeem(read, sealed, round.probe) ||
+  carriesGrantName(read, sealed, round.probe) ||
   !handedNothingTo(read, round.probe, round.routes) ||
   mayHaveUnlocked(read, round)
 
@@ -218,6 +222,8 @@ interface GrantCandidate {
    * the probe a value, or it cannot be read whole). `window_only`: nothing but its place in the round's window does.
    */
   readonly tie: 'tied' | 'window_only'
+  /** `route_word`: the actor's own safe read, a grant by a verb in its route alone (`namesGrantRoute`). */
+  readonly basis: 'wire' | 'route_word'
 }
 
 /**
@@ -227,7 +233,8 @@ interface GrantCandidate {
  * the probed operation, so it counts only when it names the actor. A run-wide sibling has no window: it must touch. A
  * safe-method read (RFC 9110 §9.2.1) changes nothing for anyone but its own sender (a redeemed link): another
  * principal's `GET` / `HEAD` is no grant, whatever its route or body names, unless the host flagged it as one.
- * The actor's own is one only on wire evidence that it conferred something (`confersOnWire`).
+ * The actor's own is one only on wire evidence that it conferred something (`confersOnWire`), or by a grant verb in its
+ * route, which `windowGrantsOf` sets aside on a fork the probe never ran on.
  * Whatever universe each one ran on: `windowGrantsOf` scopes them to the round's own reads.
  */
 function grantCandidatesOf(
@@ -248,25 +255,24 @@ function grantCandidatesOf(
   const inRound = (f: KisFact): boolean => !runWide.has(f.exchangeId)
   const isBefore = (a: KisFact, b: KisFact): boolean => surelyBefore(a, b, inRound(a) && inRound(b))
   const round = { probe, facts, routes, isBefore }
-  const tieOf = (f: KisFact): GrantCandidate['tie'] | null => {
+  const candidateOf = (f: KisFact): GrantCandidate | null => {
     if (arms.has(f.exchangeId)) return null
     if (isBefore(probe, f)) return null
     const mayGrant = !isSafeMethod(f.method) || f.isShareOrGrantMutation === true
     if (!mayGrant && f.actorPersona !== probe.actorPersona) return null
     const sealed = sealedFactOf(f)
     if (sealed === undefined || !isEffectiveGrant(sealed, f.isShareOrGrantMutation)) return null
-    if (!mayGrant && !confersOnWire(f, sealed, round)) return null
-    if (reach.actor(f)) return 'tied'
+    const isOnWire = mayGrant || confersOnWire(f, sealed, round)
+    if (!isOnWire && !namesGrantRoute(f, sealed)) return null
+    const basis = isOnWire ? 'wire' : 'route_word'
+    if (reach.actor(f)) return { grant: f, tie: 'tied', basis }
     if (controls.has(f.exchangeId)) return null
-    if (reach.object(f)) return 'tied'
+    if (reach.object(f)) return { grant: f, tie: 'tied', basis }
     if (!inRound(f) || (open !== undefined && isBefore(f, open))) return null
     const isUntied = f.actorPersona !== probe.actorPersona && handedNothingTo(f, probe, routes)
-    return isUntied ? 'window_only' : 'tied'
+    return { grant: f, tie: isUntied ? 'window_only' : 'tied', basis }
   }
-  return facts.flatMap(grant => {
-    const tie = tieOf(grant)
-    return tie === null ? [] : [{ grant, tie }]
-  })
+  return facts.flatMap(f => candidateOf(f) ?? [])
 }
 
 /** What the round's claim rests on, each read of its own universe's state. */
@@ -327,16 +333,22 @@ interface WindowGrant extends GrantCandidate {
 /**
  * The grant candidates that may have reached the round, each with the clause that says how: one on a lab fork its reads
  * are all attested off did not. One that reached only foreign evidence (`RestingReads.foreign`) counts when the witness
- * does not hold without what the grants moved.
+ * does not hold without what the grants moved. A safe read that only its route word calls a grant changed nothing on a
+ * fork the probe is attested off, so it counts there only by a value it handed to one of the round's reads.
  */
 function windowGrantsOf(
   snapshot: KernelInputSnapshotV1,
-  candidates: readonly GrantCandidate[],
+  scanned: readonly GrantCandidate[],
   routes: DeclaredRouteReader,
 ): readonly WindowGrant[] {
   const probe = snapshot.facts.find(f => f.exchangeId === snapshot.claims.probe)
-  if (candidates.length === 0 || probe === undefined) return []
+  if (scanned.length === 0 || probe === undefined) return []
   const { own, foreign } = restingReadsOf(snapshot, probe)
+  const isInertWord = ({ grant, basis }: GrantCandidate): boolean =>
+    basis === 'route_word' &&
+    ranOnForeignFork(grant, [probe]) &&
+    [...own, ...foreign].every(r => r === grant || handedNothingTo(grant, r, routes))
+  const candidates = scanned.filter(c => !isInertWord(c))
   const movedBy = (g: KisFact): readonly KisFact[] =>
     foreign.filter(r => r !== g && evidenceScopeClauseOf(g, r, routes) !== null)
   const rests = restsOnMoved(snapshot, probe, [

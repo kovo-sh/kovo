@@ -9,16 +9,19 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
 import { runCli } from '../packages/cli/src/cli.mjs'
 import { machineStandsStill, offSinceDown, runtimeFor } from '../packages/cli/src/runtime/index.mjs'
 import { linuxPaths } from '../packages/cli/src/runtime/linux.mjs'
 import { macPaths } from '../packages/cli/src/runtime/macos-host.mjs'
 import { markMachineOff } from '../packages/cli/src/runtime/own-machine.mjs'
+import { sandboxOnDisk } from '../packages/cli/src/sandbox-disk.mjs'
 import { runJobTask } from '../packages/cli/src/setup-jobs.mjs'
 import { initialSetupState, saveSetupState } from '../packages/cli/src/setup-state.mjs'
 import { createContext } from '../packages/cli/src/util.mjs'
 import { failed, ok, PROJECT, put, SYSTEMS } from './helpers/kovo-machines.mjs'
 import { runScheduledRemoval } from './helpers/windows-scheduled-removal.mjs'
+import { userPathRegistry } from './helpers/windows-user-path.ts'
 
 const VOLUME = 'kovo_kovo_data'
 const COMPUTERS = {
@@ -29,10 +32,16 @@ const { version } = JSON.parse(
   readFileSync(new URL('../packages/cli/package.json', import.meta.url), 'utf8'),
 )
 
-/** The user's own Docker. `did`: what a command changed in it. */
+/** The user's own Docker. `did`: what a command changed in it; `asked`: what it was asked while it `hangs`, until `wake`. */
 function dockerOf(users) {
   return args => {
+    // The docker program answers this one by itself.
     if (args[0] === 'context') return failed()
+    if (users.hangs) {
+      users.asked.push(args.join(' '))
+      users.onAsked()
+      return users.awake.then(() => dockerOf({ ...users, hangs: false })(args))
+    }
     if (!users.on) return failed('Cannot connect to the Docker daemon')
     const changes = ['up', 'down', 'stop', 'rm', 'pull', 'run', 'create', 'build', 'exec']
     const change = args.find(arg => changes.includes(arg))
@@ -78,7 +87,9 @@ function computer(t, system, ran, record = 'start') {
   const pc = SYSTEMS[system].make(t)
   const { homedir, home, platform, world } = pc
   const p = macPaths({ homedir: () => homedir, env: {} })
-  const users = { on: true, did: [], volumes: [] }
+  const users = { on: true, did: [], volumes: [], hangs: false, asked: [] }
+  users.awake = new Promise(resolve => (users.wake = resolve))
+  users.firstAsked = new Promise(resolve => (users.onAsked = resolve))
   const desktop = dockerOf(users)
   const socket = join(homedir, '.docker', 'run', 'docker.sock')
   put(socket)
@@ -102,6 +113,8 @@ function computer(t, system, ran, record = 'start') {
     const line = argv.join(' ')
     if (cmd === 'powershell' && line.includes('KOVO_DISTRO='))
       return ok(`KOVO_DISTRO=${probes.distro}\r\nKOVO_DOCKER=${probes.docker}\r\n`)
+    const onPath = userPathRegistry().run(cmd, argv, options)
+    if (onPath !== null) return onPath
     if (cmd === 'powershell' && options?.env?.KOVO_UNINSTALL_PATH)
       return runScheduledRemoval(options) ?? ok()
     if (cmd === 'sh' && line.includes('KOVO_DOCKER=')) return ok(`KOVO_DOCKER=${probes.docker}\n`)
@@ -118,10 +131,12 @@ function computer(t, system, ran, record = 'start') {
       throw Object.assign(new Error('no such file'), { code: 'ENOENT' })
     },
     request: async () => {
+      if (health.serves) return { status: 200, headers: {}, text: '{"status":"ok"}' }
       throw Object.assign(new Error('refused'), { code: 'ECONNREFUSED' })
     },
   }
-  const health = { ok: true }
+  /** `ok`: what setup hears of the server; `serves`: it answers every request. */
+  const health = { ok: true, serves: false }
   const setup = {
     spawnJob: (ctx, deps) => async (jobHome, name, task, startedAt) => {
       await runJobTask(ctx, jobHome, name, task, deps, startedAt)
@@ -137,13 +152,17 @@ function computer(t, system, ran, record = 'start') {
       return { kind: 'error', reason: code === 0 ? 'the end of this test lab' : stderr, fixes: [] }
     },
   }
-  const cli = async (...args) => {
+  /** `soFar`: what the command has said by now. */
+  const begin = (...args) => {
     let [stdout, stderr] = ['', '']
     const say = { stdout: text => (stdout += text), stderr: text => (stderr += text) }
-    const code = await runCli(args, { ...host_, ...say, setup })
-    const envelope = args.includes('--json') && stdout.trim() !== '' ? JSON.parse(stdout) : null
-    return { code, said: stdout + stderr, envelope }
+    const ended = runCli(args, { ...host_, ...say, setup }).then(code => {
+      const envelope = args.includes('--json') && stdout.trim() !== '' ? JSON.parse(stdout) : null
+      return { code, said: stdout + stderr, envelope }
+    })
+    return { ended, soFar: () => ({ stdout, stderr }) }
   }
+  const cli = (...args) => begin(...args).ended
   const quitDesktop = () => {
     users.on = false
     rmSync(socket, { force: true })
@@ -154,7 +173,19 @@ function computer(t, system, ran, record = 'start') {
   }
   const recorded = () => (existsSync(started) ? JSON.parse(readFileSync(started, 'utf8')) : null)
   const ctx = createContext(host_)
-  return { ...pc, ...names, users, cli, health, probes, ctx, recorded, quitDesktop, startDesktop }
+  return {
+    ...pc,
+    ...names,
+    users,
+    cli,
+    begin,
+    health,
+    probes,
+    ctx,
+    recorded,
+    quitDesktop,
+    startDesktop,
+  }
 }
 
 /** A repo with a lab file. */
@@ -166,6 +197,25 @@ function repoOf(pc) {
   )
   mkdirSync(join(repo, '.git'), { recursive: true })
   return repo
+}
+
+/** Commands that go to the Docker of Kovo alone: their arguments, and what they do there. */
+const IN_OWN_SANDBOX = {
+  status: { args: () => ['status', '--json'], does: null },
+  setup: {
+    args: pc => {
+      const started = { get: () => pc.world.did.includes('Kovo started') }
+      Object.defineProperties(pc.health, { ok: started, serves: started })
+      return ['setup', '--json', '--skip-model-key']
+    },
+    does: 'Kovo started',
+  },
+  up: { args: () => ['up', '--no-wait'], does: 'Kovo started' },
+  'lab boot': { args: pc => ['lab', 'boot', '--json', '--repo', repoOf(pc)], does: null },
+  upgrade: { args: () => ['upgrade', '--no-wait', '--force'], does: 'Kovo started' },
+  // The way into the dashboard.
+  login: { args: () => ['login'], does: null },
+  down: { args: () => ['down'], does: 'Kovo stopped' },
 }
 
 for (const system of Object.keys(COMPUTERS)) {
@@ -249,6 +299,67 @@ for (const system of Object.keys(COMPUTERS)) {
     })
   }
 
+  for (const [name, { args, does }] of Object.entries(IN_OWN_SANDBOX))
+    test(`${system}: a Docker Desktop that never answers does not keep ${name} waiting`, async t => {
+      const pc = computer(t, system, 'own')
+      pc.users.hangs = true
+      const command = pc.begin(...args(pc))
+      await Promise.race([command.ended, pc.users.firstAsked])
+      assert.deepEqual(pc.users.asked, [])
+      const { said } = await command.ended
+      if (does !== null) assert.ok(pc.world.did.includes(does), said)
+    })
+
+  test(`${system}: while Docker Desktop does not answer, doctor shows its other rows and says what it waits for`, async t => {
+    for (const json of [false, true]) {
+      const pc = computer(t, system, 'own')
+      pc.users.hangs = true
+      pc.users.volumes = [VOLUME]
+      const doctor = pc.begin('doctor', ...(json ? ['--json'] : []))
+      const shown = () => doctor.soFar()[json ? 'stderr' : 'stdout']
+      // The fake Mac also has the `/var/run/docker.sock` of the computer that runs this test.
+      const waits =
+        /Still waiting for Docker Desktop.* to say whether it holds a Kovo of this home too/
+      for (let turn = 0; turn < 400 && !waits.test(shown()); turn++) await delay(5)
+      const before = shown()
+      assert.match(before, waits)
+      assert.match(before, /^STATUS +CHECK +DETAIL\n/)
+      for (const title of ['Docker CLI & daemon', 'Kovo /health'])
+        assert.ok(before.split(waits)[0].includes(title), before)
+      assert.ok(!before.includes('The Docker that Kovo runs in'), before)
+      if (json) assert.equal(doctor.soFar().stdout, '', 'one envelope, at the end')
+
+      pc.users.wake()
+      const { said, envelope } = await doctor.ended
+      assert.match(said, /Docker Desktop also holds a Kovo of this home/)
+      assert.match(said, /To look at that one, run `kovo down`/)
+      if (json) {
+        const rows = envelope.data.checks.filter(c => c.id === 'kovo-docker')
+        assert.deepEqual(
+          rows.map(c => c.status),
+          ['WARN'],
+        )
+      }
+    }
+  })
+
+  test(`${system}: a doctor that need not wait shows one table`, async t => {
+    const { said } = await computer(t, system, 'own').cli('doctor')
+    assert.equal(said.split('STATUS').length, 2, said)
+    assert.match(said, /The Docker that Kovo runs in/)
+    assert.doesNotMatch(said, /Still waiting/)
+  })
+
+  test(`${system}: an uninstall says that it asks Docker Desktop`, async t => {
+    const pc = computer(t, system, 'own')
+    pc.users.hangs = true
+    const uninstall = pc.begin('uninstall', '--json')
+    await pc.users.firstAsked
+    assert.match(uninstall.soFar().stderr, /asking Docker Desktop whether it holds a Kovo too/)
+    pc.users.wake()
+    assert.equal((await uninstall.ended).code, 0)
+  })
+
   test(`${system}: a setup from the start is the first one again: it looks for a Docker, and takes the one that runs`, async t => {
     const pc = computer(t, system, 'own')
     const engine = async () => (await runtimeFor(pc.ctx, false).ensureRunning()).engine
@@ -280,7 +391,7 @@ for (const system of Object.keys(COMPUTERS)) {
     assert.equal(await engine(), COMPUTERS[system].users)
   })
 
-  test(`${system}: a Kovo in Docker Desktop too is named by doctor, status and uninstall, with the way to it`, async t => {
+  test(`${system}: a Kovo in Docker Desktop too is named by doctor and uninstall, with the way to it, and status asks nobody`, async t => {
     const pc = computer(t, system, 'own')
     const plain = (await pc.cli('doctor', '--json')).envelope.data.checks.find(
       c => c.id === 'kovo-docker',
@@ -308,12 +419,9 @@ for (const system of Object.keys(COMPUTERS)) {
       /To look at that one, run `kovo down`, start that Docker.*then `kovo setup --reset`\. The same way leads back/,
     )
 
-    const [warning] = (await pc.cli('status', '--json')).envelope.warnings
-    assert.equal(warning.code, 'kovo_elsewhere')
-    assert.match(
-      warning.message,
-      /Docker Desktop also holds a Kovo of this home.*nothing is merged or deleted/,
-    )
+    assert.match(row.hint, /nothing is merged or deleted/)
+    // Agents call status often, and only an answer of Docker Desktop could tell.
+    assert.deepEqual((await pc.cli('status', '--json')).envelope.warnings, [])
 
     const { message } = (await pc.cli('uninstall', '--json')).envelope.data
     assert.match(
@@ -339,6 +447,14 @@ for (const system of Object.keys(COMPUTERS)) {
     }
     assert.equal(pc.world.on, false)
     assert.deepEqual(pc.world.did, [])
+
+    // Status reads that from the files, also while the sandbox runs and gives no answer.
+    pc.world.on = true
+    pc.world.calls.length = 0
+    const [warning] = (await pc.cli('status', '--json')).envelope.warnings
+    assert.equal(warning.code, 'kovo_elsewhere')
+    assert.match(warning.message, /only `kovo doctor` looks/)
+    assert.deepEqual(pc.world.calls, [])
   })
 
   test(`${system}: Docker Desktop is removed from the computer: setup leaves the older sandbox to the user, and uninstall ends`, async t => {
@@ -388,6 +504,18 @@ test('macOS: Kovo stays in the Docker of the user it was set up in, whatever DOC
   assert.equal((await runtimeFor({ ...ctx, runner }, false).ensureRunning()).kind, 'missing')
 })
 
+test('macOS: the disk check of setup asks only the Docker of the user that Kovo ran in', async t => {
+  const pc = computer(t, 'macOS', 'users')
+  const asked = new Set()
+  const runner = async (_cmd, _args, options) => {
+    asked.add(options.env.DOCKER_HOST)
+    return failed('Cannot connect')
+  }
+  await sandboxOnDisk({ ...pc.ctx, runner }, pc.home)
+  asked.delete(undefined) // `du`
+  assert.deepEqual([...asked], [`unix://${join(pc.homedir, '.docker', 'run', 'docker.sock')}`])
+})
+
 /** Linux with `--runtime native`: Kovo's rootless Docker, which any docker client reaches, and the system's. */
 function linux(t, record) {
   const pc = SYSTEMS.Linux.make(t)
@@ -409,7 +537,8 @@ function linux(t, record) {
   put(join(home, 'run', 'stack-started.json'), JSON.stringify({ fingerprint: 'x', ...record }))
   for (const file of [p.manifest, p.dockerd, p.dockerdRootless, p.rootlesskit]) put(file, '{}')
   mkdirSync(p.dataRoot, { recursive: true })
-  const world = { system: true, own: true }
+  const world = { system: true, own: true, asked: [] }
+  world.firstAsked = new Promise(resolve => (world.onAsked = resolve))
   const runner = async (cmd, argv, options) => {
     const args =
       cmd === 'env'
@@ -422,6 +551,11 @@ function linux(t, record) {
     if (args.includes('compose')) return ok('2.40.0\n')
     if (args.includes('buildx')) return ok('github.com/docker/buildx v0.30.0 abc\n')
     const own = String(options?.env?.DOCKER_HOST ?? '').includes('1000')
+    if (!own && world.system === 'hangs') {
+      world.asked.push(args.join(' '))
+      world.onAsked({ kind: 'the system Docker was asked' })
+      return new Promise(() => {})
+    }
     if (!(own ? world.own : world.system)) return failed('Cannot connect to the Docker daemon')
     if (args.some(arg => arg.includes('DockerRootDir')))
       return ok(`${own ? p.dataRoot : '/var/lib/docker'}\n`)
@@ -458,6 +592,30 @@ test(
     assert.equal((await older.ready()).engine, 'docker')
     older.world.system = false
     assert.equal((await older.ready()).engine, 'kovo-rootless-docker')
+  },
+)
+
+test(
+  'Linux with native Docker: a Docker of the system that never answers keeps no command waiting while Kovo is in its own',
+  { skip: process.platform !== 'linux' },
+  async t => {
+    const own = linux(t, {
+      engine: 'kovo-rootless-docker',
+      host: 'unix:///run/user/1000/docker.sock',
+    })
+    own.world.system = 'hangs'
+    const runtime = runtimeFor(own.ctx, false)
+    // Every command finds its Docker with one of these.
+    for (const find of [runtime.detect, runtime.ensureRunning, runtime.install]) {
+      const found = await Promise.race([find(), own.world.firstAsked])
+      assert.equal(found.engine, 'kovo-rootless-docker', JSON.stringify(found))
+    }
+    let said = ''
+    const status = runCli(['status', '--json'], { ...own.ctx, stdout: text => (said += text) })
+    await Promise.race([status, own.world.firstAsked])
+    assert.deepEqual(own.world.asked, [])
+    await status
+    assert.deepEqual(JSON.parse(said).warnings, [])
   },
 )
 

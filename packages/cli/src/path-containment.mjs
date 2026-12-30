@@ -3,7 +3,7 @@
 // and symlinks that the filesystem (or the container runtime) follows; every check here compares symlink-resolved
 // paths and fails closed on anything it cannot resolve.
 import { lstatSync, readlinkSync, realpathSync, statSync } from 'node:fs'
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import nodePath, { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 
 /**
  * @typedef {{ kind: 'resolved', path: string } | { kind: 'unresolvable', path: string, reason: string }} CanonicalPath
@@ -108,6 +108,28 @@ export function stepsWithin(root, path, platform) {
   }
   follow(path)
   return [...steps]
+}
+
+/** Where the link at `path` leads, as it says; null when no link is there. @param {string} path @returns {string | null} */
+const linkTarget = path => (lstatOrNull(path)?.isSymbolicLink() ? readlinkSync(path) : null)
+
+/**
+ * The links on the way to `path`, on every drive it passes: `at`: where each is, with those before it followed, `to`: where it leads.
+ * @param {string} path absolute, and it leads somewhere ({@link canonicalPath}) @param {typeof nodePath} [paths]
+ * @param {(path: string) => string | null} [target] @returns {{ at: string, to: string }[]}
+ */
+export function linksOn(path, paths = nodePath, target = linkTarget) {
+  const { root } = paths.parse(path)
+  const parts = paths.relative(root, path).split(paths.sep).filter(Boolean)
+  let at = root
+  for (const [i, part] of parts.entries()) {
+    at = paths.join(at, part)
+    const said = target(at)
+    if (said === null) continue
+    const to = paths.resolve(paths.dirname(at), said)
+    return [{ at, to }, ...linksOn(paths.join(to, ...parts.slice(i + 1)), paths, target)]
+  }
+  return []
 }
 
 /**
