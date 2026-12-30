@@ -70,10 +70,10 @@ const FACT_CATEGORIES = [
     badge: 'Row diffs',
     title: 'Database Changes',
     summary:
-      'Snapshots SQL tables before and after a probe so silent or write-only database changes are proved directly.',
+      'Where Kovo can read the app’s database, compares SQL tables before and after a probe so silent or write-only changes are proved directly.',
     pills: ['Postgres', 'MySQL / MariaDB', 'SQLite', 'Foreign-key owner', 'Zero-row detection'],
     detailLead:
-      'Many write bugs return an empty 204 response with no read endpoint. Kovo brackets probes with read-only database snapshots to prove exactly which rows changed—and to reject fake 200 responses that modified zero rows.',
+      'Many write bugs return an empty 204 response with no read endpoint. Kovo brackets probes with read-only database snapshots to prove exactly which rows changed—and to reject fake 200 responses that modified zero rows. An install with <code>kovo setup</code> has no access to the lab’s database, so there the app’s own answers must show the change.',
     bullets: [
       '<strong>Consistent snapshots:</strong> Captures before/after rows inside a read-only snapshot transaction and ignores timestamp-only columns.',
       '<strong>Owner classification:</strong> Follows live foreign keys to confirm whether a modified row belonged to another user or tenant.',
@@ -216,20 +216,20 @@ const pair   = kovo.mint('booleanPair', { baseValue: 'active' })`,
     badge: 'Isolation stamp',
     title: 'Environment Isolation',
     summary:
-      'Records whether each test ran inside a clean VM snapshot clone or against a shared target, plus whether sensors stayed complete.',
-    pills: ['VM clone', 'Shared target', 'Complete sensors'],
+      'Records whether each test ran on its own private copy of the app or on a shared one, plus whether sensors stayed complete.',
+    pills: ['Private copy', 'Shared app', 'Complete sensors'],
     detailLead:
-      'Every recorded snapshot carries an environment stamp so the kernel knows whether a single round is sufficient (clean VM snapshot clone) or whether a second independent round is required (shared or live target).',
+      'Every recorded snapshot carries an environment stamp so the kernel knows whether a single round is sufficient (private copy) or whether a second independent round is required (shared or live app).',
     bullets: [
-      '<strong>Clean VM clone:</strong> Isolated app and database copy from a clean snapshot; confirms Tier 1 in one round.',
-      '<strong>Shared target:</strong> Live or unforkable environment; enforces a second independent confirmation round and strict tainted-state checks.',
+      '<strong>Private copy:</strong> The app and its data, copied for this test alone in Docker or from a VM snapshot; usually confirms Tier 1 in one round.',
+      '<strong>Shared app:</strong> The lab of an install with <code>kovo setup</code>, a live app, or one Kovo cannot copy; enforces a second independent confirmation round and strict tainted-state checks.',
       '<strong>Sensor completeness:</strong> If any database or callback sensor dropped mid-round, the stamp marks it incomplete and fails closed.',
     ],
     exampleTitle: 'Example: Environment isolation stamp',
     exampleLang: 'json',
     exampleCode: `{
-  "environment": "isolated_vm_clone",
-  "cloneId": "clone-acme-03",
+  "environment": "private_copy",
+  "copyId": "copy-acme-03",
   "sensorsComplete": true,
   "sessionCustody": "isolated"
 }`,

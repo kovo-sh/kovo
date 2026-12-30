@@ -140,7 +140,7 @@ Listed **Tier 1 first**, then **Tier 2** (policy-dependent access control), then
         <tr data-tier="t1" data-group="t1-state">
           <td><div class="cat-title-row"><span class="cat-title">Race Double-Spend, Oversell &amp; Price Tampering</span><span class="cat-cwe">CWE-362 / 472</span></div><div class="cat-oracle">{{ORACLE_MODES:economic_conservation}}</div></td>
           <td><span class="tag-mono">T1</span><div class="cat-tier-sub">state</div></td>
-          <td><div class="cat-how">A synchronized <a href="./sdk.html#kovo-sync">concurrent burst</a> breaks a conserved balance or inventory count compared against the exact same requests run one by one.</div></td>
+          <td><div class="cat-how">A synchronized <a href="./sdk.html#kovo-sync">concurrent burst</a> breaks a conserved balance or inventory count compared against the exact same requests run one by one. The race needs <a href="./roadmap.html#runtimes">private copies</a>, which an install with <code>kovo setup</code> does not make.</div></td>
         </tr>
         <tr data-tier="t1" data-group="t1-state">
           <td><div class="cat-title-row"><span class="cat-title">Workflow, Mass Assignment, JWT &amp; Step-Up Bypasses</span><span class="cat-cwe">CWE-347 / 915 / 1321</span></div><div class="cat-oracle">{{ORACLE_MODES:protocol_state}}</div></td>
@@ -392,14 +392,15 @@ Kovo enforces a strict boundary in TypeScript so injection and browser bugs can 
 </div>
 
 <kovo-example title-html="View the exact TypeScript compile-time boundary" tag="Type contract" caption="Because non-access-control checks resolve to <code>never</code>, routing an injection or browser bug into Tier 2 fails to compile.">
+
 <pre><code class="language-ts">export interface LiveEffectByScope {
   readonly access_control: AccessEffect
   readonly not_access_control: never
 }
 
 export type LiveEffectOn&lt;S extends FactScope, P extends RouteEffectPlane&gt; = P extends 'state'
-? LiveEffectByScope[S]
-: never</code></pre>
+  ? LiveEffectByScope[S]
+  : never</code></pre>
 </kovo-example>
 
 ## 3. Common Questions {#nuances}

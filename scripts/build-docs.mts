@@ -273,16 +273,12 @@ function extractUnforkableTopologies() {
   )
   const descriptions: Record<string, [string, string]> = {
     run_has_no_lab: [
-      'Remote or production target',
-      'No local container stack is bound, so Kovo runs read-only against the live URL.',
+      'No access to the app’s containers',
+      'A lab from `kovo setup`, a remote or production app, or an app that runs outside Docker. Kovo tests the running app itself.',
     ],
     engine_unforkable: [
-      'Unsupported database engine',
-      'The app uses a database (such as MongoDB, Redis, or MSSQL) that cannot be cloned per round yet.',
-    ],
-    no_lab_db: [
-      'In-memory only state',
-      'App state lives strictly inside process RAM with no database to snapshot.',
+      'Mounts Kovo cannot copy',
+      'A container uses a mount that Kovo cannot copy or trace, such as a folder of this computer when Docker runs in a virtual machine.',
     ],
     db_connections_ambiguous: [
       'Multiple ambiguous database links',
@@ -316,13 +312,13 @@ function extractUnforkableTopologies() {
   const rows = reasons.map(r => {
     const [title, desc] = descriptions[r] || [
       r.replace(/_/g, ' '),
-      'Topology prevents isolated per-round cloning; tests serialize against the single running app.',
+      'Kovo cannot copy this setup, so tests share the one running app.',
     ]
-    return `<tr><td><strong>${escHtml(title)}</strong></td><td>${escHtml(desc)}</td></tr>`
+    return `<tr><td><strong>${escHtml(title)}</strong></td><td>${inlineMd(desc)}</td></tr>`
   })
   return {
     count: reasons.length,
-    html: `<div class="rfd-table-wrap"><table class="rfd-table"><thead><tr><th style="width:36%;">App Setup</th><th>Why Isolated Cloning Is Skipped</th></tr></thead><tbody>${rows.join('')}</tbody></table></div>`,
+    html: `<div class="rfd-table-wrap"><table class="rfd-table"><thead><tr><th style="width:36%;">Setup</th><th>Why There Is No Private Copy</th></tr></thead><tbody>${rows.join('')}</tbody></table></div>`,
   }
 }
 
