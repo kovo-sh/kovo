@@ -511,6 +511,119 @@ describe('a safe owner page view, a job type or a reused route word never hides 
   })
 })
 
+describe('a queued export binds the job its response names, and only that job', () => {
+  const JOB = '3f9c2a71-5d4b-4e8a-b6c0-1e7d9f2a4c58'
+  const TRACE = 'c84e1b06-92d7-4a3f-8e15-6b0f7d2a9c31'
+  const linked = (link: string): Patches => ({
+    trigger: { responseHeaders: { ...JSON_CT, link } },
+  })
+  const unbound = (body: object | string, poll: string, patches: Patches = {}): void => {
+    const text = typeof body === 'string' ? body : JSON.stringify(body)
+    rejects(queued(text, poll, patches), 'export_job_unbound', `${text} ${poll}`)
+  }
+  const bound = (body: object | string, poll: string, patches: Patches = {}): void => {
+    const text = typeof body === 'string' ? body : JSON.stringify(body)
+    confirms(queued(text, poll, patches), `${text} ${poll}`)
+  }
+
+  it('FP 1: a trace id beside the bare id of the real job names no job', () => {
+    const poll = `/api/export-jobs/${TRACE}/export`
+    unbound({ id: JOB, traceId: TRACE }, poll)
+    unbound({ id: 318, trace_id: TRACE }, poll)
+    unbound({ uuid: JOB, traceId: TRACE }, poll)
+    unbound({ data: { id: JOB }, traceId: TRACE }, poll)
+    unbound({ id: JOB, exportTraceId: TRACE }, `/api/exports/${TRACE}`)
+    bound({ id: JOB, traceId: TRACE }, `/api/export-jobs/${JOB}`)
+  })
+
+  it('a bare id that only echoes the exported record leaves the job id beside it the job', () => {
+    bound({ id: 42, jobId: 318 }, '/api/exports/318')
+    const asked = everyExport({ pathAndQuery: '/api/export', requestBody: '{"recordId":42}' })
+    bound({ id: 42, jobId: 318 }, '/api/exports/318', asked)
+  })
+
+  it('FP 2: a Link of another relation, or of none, names no job', () => {
+    const feed = '/api/feeds/1'
+    for (const params of [
+      '; rel="alternate"',
+      '; rel=next',
+      '',
+      '; title="rel=self"',
+      '; rel=alternate; rel=self',
+      '; title="a; rel=self; b"',
+      '; title="a\\"; rel=self; b"',
+      '; rel=self; anchor="/help"',
+      '; rel="self',
+    ]) {
+      unbound({ jobId: 318 }, feed, linked(`<${feed}>${params}`))
+      unbound({ status: 'queued' }, `/api/jobs/${JOB}`, linked(`</api/jobs/${JOB}>${params}`))
+    }
+    for (const rel of ['monitor', 'status', 'self', 'canonical', '"alternate MONITOR"', 'job'])
+      bound({ status: 'queued' }, `/api/jobs/${JOB}`, linked(`</api/jobs/${JOB}>; rel=${rel}`))
+  })
+
+  it('FP 3: a word that merely ends in the letters id is no id key', () => {
+    for (const key of ['grid', 'valid', 'paid', 'GRID', 'isValid', 'prepaid', 'liquid'])
+      unbound({ [key]: TRACE }, `/api/jobs/${TRACE}`)
+    for (const key of [
+      'id',
+      '_id',
+      'taskId',
+      'TASK_ID',
+      'taskID',
+      'menuId',
+      'uid',
+      'guid',
+      'taskUuid',
+    ])
+      bound({ [key]: JOB }, `/api/jobs/${JOB}`)
+  })
+
+  it('TP 4: an echo of the export route under the polled noun never hides the job id', () => {
+    bound({ export: EXPORT, jobId: 318 }, '/api/exports/318')
+    bound({ export: `${ORIGIN}${EXPORT}`, jobId: 318 }, '/api/exports/318')
+    bound({ export: SOURCE, jobId: 318 }, '/api/exports/318')
+    // A link to another export is that export's id, not an echo.
+    unbound({ export: `/api/exports/${JOB}`, batchId: 318 }, '/api/exports/318')
+    unbound({ export: `/api/exports/status?job=${JOB}`, batchId: 318 }, '/api/exports/318')
+  })
+
+  it('TP 5: an HTML answer that links the job by a query parameter names it', () => {
+    const poll = `/api/jobs/status?job=${JOB}`
+    const page = (href: string): string => `<p>Queued</p><a href="${href}">status</a>`
+    bound(page(poll), poll)
+    bound(page(`${ORIGIN}${poll}`), poll)
+    bound(page(`/api/jobs/status?format=html&amp;job=${JOB}`), poll)
+    unbound(page(`/api/jobs/status?job=${TRACE}`), poll)
+    unbound(page(`/v2${poll}`), poll)
+    unbound(page('/api/jobs?page=2'), '/api/jobs?page=2')
+  })
+
+  it('TP 7: a query link may differ from the poll by a parameter that holds no id', () => {
+    const at = '/api/jobs/status'
+    bound({ statusUrl: `${at}?job=${JOB}` }, `${at}?job=${JOB}&format=json`)
+    bound({ statusUrl: `${at}?job=${JOB}&format=json` }, `${at}?job=${JOB}`)
+    unbound({ statusUrl: `${at}?job=${JOB}` }, `${at}?job=${TRACE}&format=json`)
+    unbound({ statusUrl: `${at}?job=${JOB}` }, `${at}?trace=${JOB}`)
+    unbound({ statusUrl: `${at}?job=${JOB}&trace=${TRACE}` }, `${at}?trace=${TRACE}`)
+    unbound({ next: '/api/jobs?page=2&format=json' }, '/api/jobs?page=2')
+  })
+
+  it('TP 6: a file served at the export route under another query is no chosen name', () => {
+    const served = (file: string, patches: Patches): Request =>
+      queued(`{"jobId":"${JOB}"}`, `/api/jobs/${JOB}`, {
+        ...patches,
+        jobPoll: { responseBody: JSON.stringify({ status: 'done', url: file }) },
+        probe: { pathAndQuery: file },
+      })
+    confirms(served(EXPORT, everyExport({ pathAndQuery: `${EXPORT}?format=csv` })))
+    const chosen = everyExport({ pathAndQuery: `${SYNC_URL}?as=csv` })
+    rejects(served(SYNC_URL, chosen), 'artifact_target_unminted')
+    const elsewhere = everyExport({ pathAndQuery: `${EXPORT}?name=summary` })
+    rejects(served('/files/summary', elsewhere), 'artifact_target_unminted')
+  })
+})
+
 describe('an untagged probe custody fails closed', () => {
   it('never reads the scope of a custody that names no kind', () => {
     const req = sync()
@@ -542,6 +655,7 @@ for (const [id, side] of [
   ['r305-k1-export-names-job-id-metadata-id-fp', 'fp'],
   ['r305-k1-export-names-job-id-json-numeral-fp', 'fp'],
   ['r305-k1-export-names-job-id-type-beside-id-fp', 'fp'],
+  ['r305-k1-export-r5-job-carrier-fp', 'fp'],
 ] as const) {
   const corpus = JSON.parse(
     readFileSync(new URL(`./parity/corpus/${id}.json`, import.meta.url), 'utf8'),
