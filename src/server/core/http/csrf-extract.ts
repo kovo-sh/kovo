@@ -13,7 +13,7 @@ import {
   htmlFormScopes,
   htmlTokens,
 } from './html-wire-codec.ts'
-import { effectiveMethodOf } from './request-dispatch-identity.ts'
+import { declarableFormPairsOf, effectiveMethodOf } from './request-dispatch-identity.ts'
 import { type ParamName, paramNamesOf } from '../../protocol/param-name.ts'
 
 /** A hidden `<input>` anti-forgery form field: the name and value a urlencoded form submit echoes back. */
@@ -193,7 +193,7 @@ export function sameOriginHtmlTargets(
   )
 }
 
-/** One operation a rendered `<form>` submits to. */
+/** One operation a rendered `<form>` submits to; forms that send different `formPairs` to one path are apart. */
 export interface HtmlFormAction {
   /** `GET`, `POST`, or the verb a `POST` form's own `_method` field asks the app to run. */
   readonly method: string
@@ -201,6 +201,11 @@ export interface HtmlFormAction {
   readonly path: string
   /** The names its forms' controls submit, less the method override and the anti-forgery token (never a value). */
   readonly fields: readonly ParamName[]
+  /**
+   * The literal pairs a submit sends as the page fixed them: its hidden inputs and the button pressed, less the method
+   * override, the anti-forgery token, ids and opaque values (`declarableFormPairsOf`). Matched in memory, never shown.
+   */
+  readonly formPairs: readonly string[]
   /** The page was cut at the scan bound, so its forms may hold fields not listed. */
   readonly unread: boolean
 }
@@ -249,20 +254,47 @@ function isAntiForgeryControl(control: HtmlToken, name: string): boolean {
   return control.name === 'input' && attributeOf(control, 'type')?.toLowerCase() === 'hidden'
 }
 
+const typeOf = (control: HtmlToken): string | undefined =>
+  attributeOf(control, 'type')?.toLowerCase()
+
+/** Whether pressing a control submits its form (WHATWG HTML: a `<button>` does unless its type is `button` or `reset`). */
+function isSubmitter(control: HtmlToken): boolean {
+  const type = typeOf(control)
+  return control.name === 'button'
+    ? type !== 'button' && type !== 'reset'
+    : control.name === 'input' && type === 'submit'
+}
+
 /** The names a form's controls submit, as spelled. */
 const submittedNamesOf = (owned: readonly HtmlToken[]): string[] =>
   owned.flatMap(control => {
-    if (control.name !== 'input' && control.name !== 'select' && control.name !== 'textarea')
-      return []
+    const isField = ['input', 'select', 'textarea'].includes(control.name)
+    if (!isField && !isSubmitter(control)) return []
     const name = attributeOf(control, 'name')
     if (!name || name.toLowerCase() === '_method') return []
     return isAntiForgeryControl(control, name) ? [] : [name]
   })
 
+/** The `formPairs` of each distinct submit of a form: its hidden inputs, with each submit button in turn. */
+function submittedPairsOf(owned: readonly HtmlToken[]): string[][] {
+  const fixedFieldOf = (control: HtmlToken): [string, string][] => {
+    const value = attributeOf(control, 'value')
+    return value === null ? [] : submittedNamesOf([control]).map(name => [name, value])
+  }
+  const hidden = owned
+    .filter(control => control.name === 'input' && typeOf(control) === 'hidden')
+    .flatMap(fixedFieldOf)
+  const pressed = owned.filter(isSubmitter).map(fixedFieldOf)
+  const submits = (pressed.length === 0 ? [[]] : pressed).map(button =>
+    declarableFormPairsOf([...hidden, ...button]),
+  )
+  return [...new Map(submits.map(pairs => [pairs.join('&'), pairs])).values()]
+}
+
 /**
  * The distinct operations an HTML page's forms declare, in document order, whether or not a form carries an anti-forgery
  * field (none is ever a token: {@link extractFormActionCsrf}). A missing or unknown `method` is `GET` (WHATWG HTML);
- * `method="dialog"` submits nothing. Forms that submit to one operation are one action with all their fields.
+ * `method="dialog"` submits nothing. Forms that submit the same `formPairs` to one operation are one action with all their fields.
  */
 export function extractHtmlFormActions(
   mediaType: string,
@@ -272,7 +304,7 @@ export function extractHtmlFormActions(
   const unread = body.length > CSRF_HTML_SCAN_BUDGETS.maxScanChars
   const byOperation = new Map<
     string,
-    { method: string; path: string; query: string[]; body: string[] }
+    { method: string; path: string; formPairs: string[]; query: string[]; body: string[] }
   >()
   for (const { form, contents, owned, target } of sameOriginForms(mediaType, body, pageUrl)) {
     const spelled = attributeOf(form, 'method')?.toLowerCase()
@@ -289,14 +321,17 @@ export function extractHtmlFormActions(
       headers: {},
       body: verb ? `_method=${encodeURIComponent(verb)}` : null,
     })
-    const key = `${method} ${path}`
-    const action = byOperation.get(key) ?? { method, path, query: [], body: [] }
-    byOperation.set(key, action)
-    action[isPost ? 'body' : 'query'].push(...submittedNamesOf(owned))
+    for (const formPairs of submittedPairsOf(owned)) {
+      const key = `${method} ${path} ${formPairs.join('&')}`
+      const action = byOperation.get(key) ?? { method, path, formPairs, query: [], body: [] }
+      byOperation.set(key, action)
+      action[isPost ? 'body' : 'query'].push(...submittedNamesOf(owned))
+    }
   }
-  return [...byOperation.values()].map(({ method, path, query, body: posted }) => ({
+  return [...byOperation.values()].map(({ method, path, formPairs, query, body: posted }) => ({
     method,
     path,
+    formPairs,
     fields: [...paramNamesOf('query', query), ...paramNamesOf('body', posted)],
     unread,
   }))

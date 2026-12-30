@@ -788,9 +788,9 @@ export class RunSurfaceAdapter {
     })
     if (hop === undefined) this.counter('route_ledger.universe_unattested')
     else {
-      this.siblings.observe(identity, hop, action => this.ledger.identityOf(action))
+      this.siblings.observe(identity, hop, a => this.ledger.identityOf(a, a.formPairs))
       for (const action of hop.formActions) {
-        const named = this.ledger.identityOf(action)
+        const named = this.ledger.identityOf(action, action.formPairs)
         if (named.kind === 'identified')
           this.params.declare(named.identity.key, action.fields, ['html_form'])
       }

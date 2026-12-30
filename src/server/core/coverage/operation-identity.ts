@@ -61,12 +61,14 @@ const isWithin = (part: string, whole: string): boolean => {
 /**
  * Whether a spelled operation's query names a row's (`rowDispatch`): the bare path names every variant on it, a spelled
  * variant only itself. A read's or a page script's query may hold filters nobody declared (`mayHoldFilters`), so it also
- * names any row it holds the pairs of, the bare path included.
+ * names any row it holds the pairs of, the bare path included. A front controller's may hold them beside a declared action
+ * (`?type=save&p=x`), so it names that action's row, never the bare script.
  */
 export const namesDispatch = (named: SurfaceOperation, rowDispatch: string): boolean =>
   named.dispatch === '' ||
   named.dispatch === rowDispatch ||
-  (isQueryVariant(named) && mayHoldFilters(named) && isWithin(rowDispatch, named.dispatch))
+  (isWithin(rowDispatch, named.dispatch) &&
+    (isQueryVariant(named) ? mayHoldFilters(named) : rowDispatch !== ''))
 
 /**
  * Whether a request that sent the dispatch query `sentDispatch` is on the operation `named`: the bare path takes every
@@ -76,6 +78,13 @@ export const takesSentDispatch = (named: OperationParts, sentDispatch: string): 
   named.dispatch === '' ||
   named.dispatch === sentDispatch ||
   (isQueryVariant(named) && isWithin(named.dispatch, sentDispatch))
+
+/** Whether `sent` gives a parameter `declared` names another value: the two name different actions. */
+const contradicts = (sent: string, declared: string): boolean => {
+  const nameOf = (pair: string) => pair.slice(0, pair.indexOf('='))
+  const named = new Set(declared.split('&').map(nameOf))
+  return sent.split('&').some(pair => named.has(nameOf(pair)) && !isWithin(pair, declared))
+}
 
 /** The action query a REST write sent that the operation it was read as leaves out (`null`: none). */
 export function undeclaredActionOf(
@@ -92,8 +101,9 @@ export function undeclaredActionOf(
  * request folds to. A request spelling one of them out names that template; any other keeps its folded `:id` key.
  * It also holds the declared query variants: the literal pairs a request sends (`declarableQueryOf`), or a parameter name,
  * name an operation of its own only when source (or, for pairs, a spec) declared them on the path (or the path below a
- * mount). A pair the query leaves out may come from the request's form body. Undeclared pairs beside them are left out. Any other query, and one naming several declared variants none of
- * which holds the others, is a request to the bare path.
+ * mount). A pair the query leaves out may come from the request's body. Undeclared pairs beside them are left out, a front
+ * controller's too. Any other query, and one naming several declared variants none of which holds the others, is a request to
+ * the bare path; a front controller's keeps the key its own query spells.
  */
 export class OperationTemplateIndex {
   private readonly byFold = new Map<CanonicalOperationKey, Map<string, SurfaceOperation>>()
@@ -124,7 +134,7 @@ export class OperationTemplateIndex {
 
   /**
    * The operation of one concrete request; two equally literal templates name neither, so it stays folded. `formPairs`: what
-   * its form body sent (`declarableFormPairsOf`).
+   * its form or JSON body sent (`declarableFormPairsOf`).
    */
   resolve(
     method: string,
@@ -137,7 +147,7 @@ export class OperationTemplateIndex {
     const pathname = path.split('?', 1)[0]!
     const declared =
       this.declaredByForm(operation, pathname, formPairs) ??
-      (isVariant ? this.declaredWithin(operation, pathname) : null)
+      (operation.opId === '' ? this.declaredWithin(operation, pathname) : null)
     if (declared !== null) return declared
     const bare = isVariant ? this.resolveSpelled(method, pathname) : operation
     return bare === null ? null : this.branchOf(bare, spelledParamNamesOf(path, 'request'))
@@ -167,8 +177,8 @@ export class OperationTemplateIndex {
   }
 
   /**
-   * The declared variant a request names with its query and form body together; `null`: none, several, or one that drops the
-   * action its query already dispatches on.
+   * The declared variant a request names with its query and body together; `null`: none, several, or one that contradicts the
+   * action a front controller's query spells. A query pair nobody declared (`?p=x`) contradicts nothing.
    */
   private declaredByForm(
     sent: SurfaceOperation,
@@ -179,7 +189,8 @@ export class OperationTemplateIndex {
     const dispatch = [sent.dispatch, ...formPairs].filter(Boolean).join('&')
     const declared = this.declaredWithin({ ...sent, dispatch }, pathname)
     const isKept =
-      declared !== null && (isQueryVariant(sent) || isWithin(sent.dispatch, declared.dispatch))
+      declared !== null &&
+      (isQueryVariant(sent) || !contradicts(sent.dispatch, declared.dispatch))
     return isKept ? declared : null
   }
 
