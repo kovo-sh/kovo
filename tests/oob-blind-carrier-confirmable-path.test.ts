@@ -61,7 +61,12 @@ async function prove(t: TestContext, broker: CanaryBroker, fetches: boolean, scr
     }
     res.writeHead(202, { 'content-type': 'application/json' }).end('{"queued":true}')
   })
-  const alice = { headers: { 'x-session': 'tok-a' }, tenant: 'tenant-a', role: 'member' }
+  const alice = {
+    headers: { 'x-session': 'tok-a' },
+    tenant: 'tenant-a',
+    role: 'member',
+    privilege: 'member',
+  } as const
   const rt = await createSeamScanRuntime({
     target: origin,
     personas: { alice },

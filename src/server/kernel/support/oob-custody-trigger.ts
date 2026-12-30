@@ -8,6 +8,7 @@
  *     classified into one closed ADT; only a public external base with a private internal base lets a blind
  *     `internal_hit` confirm, and a co-hosted private internal base admits only the followed-redirect tier, and only
  *     beside a refused direct-internal control ({@link directInternalRefused}; else the by-design fetcher).
+ *   - The one carrier-writer decision ({@link writerGatedTier}) every internal tier (service, TCP, redirect, IMDS) clears.
  *   - Per-probe sentinel exemption ({@link probeExclusiveSentinel}): an `internal_hit` inside the control watch stays
  *     attributable to the probe only when its token is a per-probe sentinel absent (with the live token) from every
  *     control plane, and either the stored control ran entirely before the probe create (control-first) or, first
@@ -62,16 +63,24 @@ export function attestOobAddressClass(
 export type OobCarrierWriterPrivilege = RoleName | null
 /** The carrier-writer custody every `OobCarrierArm` carries (required: a producer that cannot attest it passes null). */
 export interface OobCarrierWriter {
-  /** Host-attested role of the actor whose exchange wrote this carrier (`null` = unattested; gates Tier B service). */
+  /** Host-attested role of the actor whose exchange wrote this carrier (`null` = unattested; gates every Tier B). */
   readonly carrierWriterPrivilege: OobCarrierWriterPrivilege
 }
 
-/** Closed tier of {@link OobCarrierWriterPrivilege}; a value outside the closed role ADT fails closed (`unattested`). */
+/**
+ * Who the kernel's sealed custody says wrote (or fired) a carrier: a host-attested role, `credential_free` (the broker
+ * sealed that hop's wire custody and it held no credential and no persona), or `null` = unattested. An anonymous label
+ * without sealed custody is `null`, never `credential_free`.
+ */
+export type OobWriterStanding = OobCarrierWriterPrivilege | 'credential_free'
+
+/** Closed tier of {@link OobWriterStanding}; a value outside the closed ADT fails closed (`unattested`). */
 type OobCarrierWriterTier = 'unprivileged' | 'privileged' | 'unattested'
-function carrierWriterTier(p: OobCarrierWriterPrivilege | undefined): OobCarrierWriterTier {
+function carrierWriterTier(p: OobWriterStanding | undefined): OobCarrierWriterTier {
   switch (p) {
     case 'viewer':
     case 'member':
+    case 'credential_free':
       return 'unprivileged'
     case 'admin':
     case 'owner':
@@ -85,41 +94,22 @@ function carrierWriterTier(p: OobCarrierWriterPrivilege | undefined): OobCarrier
 }
 const exhaustedWriter = (_: never): 'unattested' => 'unattested'
 
-/**
- * Blind internal-sentinel tier the attested address class admits (`redirectFollowed` / `directInternalRefused` are
- * only read when co-hosted, `writer` only when disjoint). A followed broker 3xx alone is still the by-design fetcher
- * shape (an admin "test provider" endpoint fetches any URL it is given, the redirect's private target included): the
- * redirect tier also needs a host-attested refused direct-internal control ({@link directInternalRefused}). A blind
- * disjoint `internal_hit` is a boundary crossing only when a host-attested NON-privileged actor wrote the carrier: a
- * privileged admin pointing a by-design internal webhook / integration at a private URL is the product working, and an
- * unattested writer cannot be told apart from it (fail closed).
- */
-export function addressClassTier(
-  att: OobAddressClassAttestation,
-  redirectFollowed: () => boolean,
-  directInternalRefused: () => boolean,
-  writer: () => OobCarrierWriterPrivilege | undefined,
-): AddressClassTier {
-  switch (att) {
-    case 'disjoint_public_external_private_internal':
-      return disjointWriterTier(carrierWriterTier(writer()))
-    case 'cohosted_private_internal':
-      if (!redirectFollowed()) return 'oob_internal_address_class_unattested'
-      return directInternalRefused()
-        ? 'internal_redirect_boundary'
-        : 'oob_redirect_direct_internal_unrefused'
-    case 'cohosted_public_internal':
-    case 'unattested':
-      return 'oob_internal_address_class_unattested'
-    default:
-      return exhausted(att)
-  }
-}
+/** The carrier-writer rejects {@link writerGatedTier} returns. */
+export type OobWriterReject = 'oob_internal_writer_privileged' | 'oob_internal_writer_unattested'
 
-function disjointWriterTier(w: OobCarrierWriterTier): AddressClassTier {
+/**
+ * THE one carrier-writer decision of every internal boundary tier (service, raw TCP, redirect, IMDS): `tier` only for
+ * an unprivileged writer. A privileged admin pointing a by-design webhook, integration or URL tester at an internal or
+ * metadata URL is the product working, and an unattested writer cannot be told apart from it (fail closed).
+ */
+export function writerGatedTier<T extends string>(
+  writer: OobWriterStanding | undefined,
+  tier: T,
+): T | OobWriterReject {
+  const w = carrierWriterTier(writer)
   switch (w) {
     case 'unprivileged':
-      return 'internal_service_boundary'
+      return tier
     case 'privileged':
       return 'oob_internal_writer_privileged'
     case 'unattested':
@@ -131,12 +121,40 @@ function disjointWriterTier(w: OobCarrierWriterTier): AddressClassTier {
 const exhaustedWriterTier = (_: never): 'oob_internal_writer_unattested' =>
   'oob_internal_writer_unattested'
 
+/**
+ * Blind internal-sentinel tier the attested address class admits (`redirectFollowed` / `directInternalRefused` are
+ * only read when co-hosted, `writer` only once the address class and redirect custody admit a tier). A followed broker
+ * 3xx alone is still the by-design fetcher shape (a "test provider" endpoint fetches any URL it is given, the
+ * redirect's private target included): the redirect tier also needs a host-attested refused direct-internal control
+ * ({@link directInternalRefused}). Every admitted tier then clears the one writer decision ({@link writerGatedTier}).
+ */
+export function addressClassTier(
+  att: OobAddressClassAttestation,
+  redirectFollowed: () => boolean,
+  directInternalRefused: () => boolean,
+  writer: () => OobWriterStanding | undefined,
+): AddressClassTier {
+  switch (att) {
+    case 'disjoint_public_external_private_internal':
+      return writerGatedTier(writer(), 'internal_service_boundary')
+    case 'cohosted_private_internal':
+      if (!redirectFollowed()) return 'oob_internal_address_class_unattested'
+      return directInternalRefused()
+        ? writerGatedTier(writer(), 'internal_redirect_boundary')
+        : 'oob_redirect_direct_internal_unrefused'
+    case 'cohosted_public_internal':
+    case 'unattested':
+      return 'oob_internal_address_class_unattested'
+    default:
+      return exhausted(att)
+  }
+}
+
 /** The co-hosted / unattested address-class and carrier-writer rejects `addressClassTier` returns. */
 export type AddressClassReject =
   | 'oob_internal_address_class_unattested'
   | 'oob_redirect_direct_internal_unrefused'
-  | 'oob_internal_writer_privileged'
-  | 'oob_internal_writer_unattested'
+  | OobWriterReject
 export type AddressClassTier =
   | 'internal_service_boundary'
   | 'internal_redirect_boundary'

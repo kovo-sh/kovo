@@ -220,6 +220,8 @@ function runOob(s: OobScenario) {
       method: 'POST',
       pathAndQuery: '/hooks',
       status: 202,
+      actor: 'alice',
+      actorPrivilege: 'member',
       requestHeaders: { 'content-type': 'application/json' },
       rawRequestBody: JSON.stringify(body),
       responseHeaders: { 'content-type': 'application/json' },
