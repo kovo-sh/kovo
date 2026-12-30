@@ -25,8 +25,14 @@ const cli = (file: string) =>
 const labCa: any = await cli('lab-ca.mjs')
 const { withFirebaseRoutes }: any = await cli('lab-firebase.mjs')
 
-/** Shaped like the service's own: letters, digits, `.`, `-` and `_`. */
-export const ID_TOKEN = 'eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJhZGEifQ.review-id-token_0123456789'
+/**
+ * Shaped like the service's own: letters, digits, `.`, `-` and `_`. It says that Firebase issued it to Ada for the project
+ * `app-a`, and its signature part is well-formed base64url that signs nothing.
+ */
+export const ID_TOKEN =
+  'eyJhbGciOiJSUzI1NiJ9.' +
+  'eyJpc3MiOiJodHRwczovL3NlY3VyZXRva2VuLmdvb2dsZS5jb20vYXBwLWEiLCJhdWQiOiJhcHAtYSIsInN1YiI6ImFkYSJ9.' +
+  'review-id-token_0123456789ab'
 export const RENEWAL = 'AMf-review-renewal-token_0123456789abcdefghij'
 export const SIGNED_IN = JSON.stringify({
   idToken: ID_TOKEN,
