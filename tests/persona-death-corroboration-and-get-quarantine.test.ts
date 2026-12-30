@@ -31,6 +31,7 @@ import { quarantineSuspect } from '../src/server/boundary/transport/persona-deat
 import {
   corroborateDeath,
   livenessOf,
+  type SuspectedDeath,
   promoteLiveness,
 } from '../src/server/boundary/transport/persona-death-corroboration.ts'
 import { PersonaLivenessGate } from '../src/server/boundary/transport/persona-liveness-gate.ts'
@@ -343,7 +344,9 @@ test('corroborateDeath: every same-carrier, never-public, other GET of the perso
       ...{ liveness: templates, witnesses, lastAliveProbeAt, gate },
       attribution: new PersonaDeathAttribution(),
     }
-    const dead = await corroborateDeath(stores, x, liveness, h.host)
+    const suspected = { liveness, verdict: 'dead' } as const
+    const decision = await corroborateDeath(stores, x, suspected, 'every_page', h.host)
+    const dead = decision.kind === 'dead'
     const aliveAt = lastAliveProbeAt.get('run\0m')
     const template = templates.get('run\0m')?.template
     const refused = witnesses
@@ -426,7 +429,10 @@ async function walk(
     ...{ liveness: templates, witnesses, lastAliveProbeAt: new Map<string, number>() },
     ...{ gate: new PersonaLivenessGate(), attribution: new PersonaDeathAttribution() },
   }
-  const dead = await corroborateDeath(stores, x, livenessOf(x), { ...host, probe, callerAborted })
+  const suspected = { liveness: livenessOf(x), verdict: 'dead' } as const
+  const probing = { ...host, probe, callerAborted }
+  const decision = await corroborateDeath(stores, x, suspected, 'every_page', probing)
+  const dead = decision.kind === 'dead'
   const refused = witnesses.candidatesFor('run\0m').filter(w => w.status === 'refused').length
   const template = templates.get('run\0m')?.template
   return { dead, waves, widths: waves.map(w => w.length), events, refused, template }
@@ -484,7 +490,8 @@ async function resumedWalk(
     attribution: new PersonaDeathAttribution(),
   }
   let cut = false
-  const first = await corroborateDeath(stores, x, livenessOf(x), {
+  const suspected = { liveness: livenessOf(x), verdict: 'dead' } as const
+  const first = await corroborateDeath(stores, x, suspected, 'every_page', {
     ...host,
     callerAborted: () => cut,
     probe: async t => {
@@ -492,11 +499,12 @@ async function resumedWalk(
       return cut ? 'inconclusive' : verdictOf(t.template)
     },
   })
-  assert.equal(first, false)
+  assert.deepEqual(first, { kind: 'kept' })
   between(witnesses)
   const asked: string[] = []
   const probe: CustodyHost['probe'] = async t => (asked.push(t.template), verdictOf(t.template))
-  const dead = await corroborateDeath(stores, x, livenessOf(x), { ...host, probe })
+  const again = await corroborateDeath(stores, x, suspected, 'every_page', { ...host, probe })
+  const dead = again.kind === 'dead'
   const left = witnesses
     .candidatesFor('run\0m')
     .filter(w => witnesses.walkOutcomeOf('run\0m', livenessKey('run\0m', w.template)))
@@ -684,7 +692,12 @@ test('quarantineSuspect: a bearer death with no recorded suspect blames the newe
 test('a page whose signed-out control was throttled, down or unanswered is skipped, never remembered as gated', async () => {
   const x = deadGet('/api/feed')
   const down = (status: number) => ({ status, redirect: null, expiry: null })
-  const run = async (first: LivenessFirstHop | null, downPages: readonly string[]) => {
+  const itself: SuspectedDeath = { liveness: livenessOf(x), verdict: 'dead' }
+  const run = async (
+    first: LivenessFirstHop | null,
+    downPages: readonly string[],
+    suspected = itself,
+  ) => {
     const witnesses = new PersonaWitnessStore()
     for (const path of ['/p0', '/p1']) witnesses.recordOk({ ...deadGet(path), status: 200 })
     const stores = {
@@ -695,23 +708,31 @@ test('a page whose signed-out control was throttled, down or unanswered is skipp
     const h = recordingHost('dead')
     const probeAnonymous: CustodyHost['probeAnonymous'] = async t =>
       downPages.includes(t.template) ? first : h.host.probeAnonymous(t)
-    const during = await corroborateDeath(stores, x, livenessOf(x), { ...h.host, probeAnonymous })
+    const throttled = { ...h.host, probeAnonymous }
+    const during = await corroborateDeath(stores, x, suspected, 'every_page', throttled)
     const asked = [...h.probed]
-    const after = await corroborateDeath(stores, x, livenessOf(x), h.host)
-    return { during, asked, events: h.events, after, askedAfter: h.probed.length - asked.length }
+    const after = await corroborateDeath(stores, x, suspected, 'every_page', h.host)
+    const askedAfter = h.probed.length - asked.length
+    return { during: during.kind, asked, events: h.events, after: after.kind, askedAfter }
   }
   for (const first of [...[429, 502, 503, 504].map(down), null]) {
     // Undecided, no persona request and no "no witness" report; once the server recovers, the same pages decide.
     assert.deepEqual(await run(first, ['/p0', '/p1']), {
-      ...{ during: false, asked: [], events: [], after: true, askedAfter: 2 },
+      ...{ during: 'no_say', asked: [], events: [], after: 'dead', askedAfter: 2 },
     })
     // Twin: one page down never hides the death the other page proves.
     assert.deepEqual(await run(first, ['/p1']), {
-      ...{ during: true, asked: ['/p0'], events: [], after: true, askedAfter: 2 },
+      ...{ during: 'dead', asked: ['/p0'], events: [], after: 'dead', askedAfter: 2 },
     })
   }
+  // A dead template asked beside the refused page confirms the death alone; one that has no say confirms nothing.
+  const template = livenessOf(deadGet('/api/me'))
+  const beside = await run(down(503), ['/p0', '/p1'], { liveness: template, verdict: 'dead' })
+  assert.deepEqual([beside.during, beside.asked], ['dead', []])
+  const mute = await run(down(503), ['/p0', '/p1'], { liveness: template, verdict: 'as_signed_out' })
+  assert.deepEqual([mute.during, mute.asked, mute.after], ['no_say', [], 'dead'])
   // A public page is no witness at all: with nothing else to ask, the death stands and is reported as unwitnessed.
   const open = await run(down(200), ['/p0', '/p1'])
-  assert.deepEqual([open.during, open.asked], [true, []])
+  assert.deepEqual([open.during, open.asked], ['dead', []])
   assert.ok(open.events.includes('broker.persona_auth.death_witness_missing'))
 })

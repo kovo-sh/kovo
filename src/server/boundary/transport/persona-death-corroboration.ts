@@ -44,7 +44,7 @@ export function promoteLiveness(
 
 /** The custody's stores a corroboration reads, plus the template and alive-probe clock an alive witness re-points. */
 interface DeathCorroborationStores {
-  readonly liveness: Pick<Map<string, LivenessTemplate>, 'set'>
+  readonly liveness: Pick<Map<string, LivenessTemplate>, 'get' | 'set'>
   readonly witnesses: Pick<
     PersonaWitnessStore,
     'candidatesFor' | 'markOk' | 'markRefused' | 'recordWalkOutcome' | 'walkOutcomeOf' | 'clearWalk'
@@ -53,6 +53,28 @@ interface DeathCorroborationStores {
   readonly gate: Pick<PersonaLivenessGate, 'controlKind' | 'orderByVerdict' | 'probe'>
   readonly attribution: Pick<PersonaDeathAttribution, 'noteWitnessMissing'>
 }
+
+/** The liveness template's own answer that opens a death decision; any other answer keeps the session. */
+export interface SuspectedDeath {
+  readonly liveness: LivenessTemplate
+  readonly verdict: Extract<LivenessProbeOutcome, 'dead' | 'as_signed_out'>
+}
+
+/**
+ * How many pages must answer dead: `one_page` for a persona that can re-mint (a wrong death costs one login),
+ * `every_page` for one about to die permanently.
+ */
+export type DeathQuorum = 'one_page' | 'every_page'
+
+/**
+ * `dead`: confirmed, `liveness` = a page that answered dead (the persona's template from now on). `kept`: a page answered
+ * otherwise, or the caller gave up. `no_say`: no asked page can tell a dead session from a live one, as if the persona
+ * had no liveness template.
+ */
+export type DeathDecision =
+  | { readonly kind: 'dead'; readonly liveness: LivenessTemplate }
+  | { readonly kind: 'kept' }
+  | { readonly kind: 'no_say' }
 
 interface WitnessAnswer {
   readonly witness: LivenessTemplate
@@ -72,18 +94,16 @@ function* doublingWaves<T>(ordered: readonly T[]): Generator<readonly T[]> {
 }
 
 /**
- * Structural death corroboration before a permanent death. One page that does not answer dead proves the session
- * alive; only pages answering dead, and none alive, prove it ended. So the other witnessed GETs of the persona are asked in
- * {@link doublingWaves}, and the first answer that is neither dead nor `as_signed_out` (in order, whichever arrives
- * first) keeps the session: several pages refused at once never brick it. A witness answering `2xx` becomes the liveness
- * template in place of the refused one.
+ * The ONE decision whether a refused persona's session is dead, whatever its liveness template answered. A `dead` template
+ * settles a `one_page` quorum alone. Otherwise the other witnessed GETs of the persona are asked in
+ * {@link doublingWaves}, and the first answer other than dead (in order, whichever arrives first) keeps the session:
+ * several pages refused at once never brick it. A witness answering `2xx` becomes the liveness template in place of the
+ * refused one. A page answering `as_signed_out` has no say, the template included, so the others decide; when one had no
+ * say and none answered dead beside the refused exchange itself, the decision is `no_say`. Nor has a page any say whose
+ * signed-out control got no usable answer (server busy or down, probe failed): the persona is not sent there, which would
+ * only double the load, and a resumed walk asks it again.
  *
- * A page answering `as_signed_out` (gone or down for everyone, or hidden from signed-out callers) counts for neither
- * side. Neither does a page whose signed-out control got no usable answer (server busy or down, probe failed): the
- * persona is not sent there, which would only double the load, and a resumed walk asks it again. When no page answered
- * dead and some counted for neither side, the death stays undecided (`false`).
- *
- * A caller that gives up mid-walk leaves the death undecided (`false`, reported): its cut-off probes are no live
+ * A caller that gives up mid-walk leaves the death undecided (`kept`, reported): its cut-off probes are no live
  * witness, and the pages not asked yet may still answer. The answers and the controls it did get are kept, so the next
  * refusal asks only the pages still open and a long walk ends however often it is cut short.
  *
@@ -96,12 +116,19 @@ function* doublingWaves<T>(ordered: readonly T[]): Generator<readonly T[]> {
 export async function corroborateDeath(
   s: DeathCorroborationStores,
   x: CustodyExchange,
-  liveness: LivenessTemplate,
+  suspected: SuspectedDeath,
+  quorum: DeathQuorum,
   host: CustodyHost,
-): Promise<boolean> {
+): Promise<DeathDecision> {
+  const { liveness } = suspected
+  const templateDead = suspected.verdict === 'dead'
   const pk = x.personaKey
+  if (templateDead && quorum === 'one_page') {
+    s.witnesses.clearWalk(pk)
+    return { kind: 'dead', liveness }
+  }
   const carrier = carrierOf(x)
-  s.witnesses.markRefused(livenessKey(pk, liveness))
+  if (templateDead) s.witnesses.markRefused(livenessKey(pk, liveness))
   const eligible = s.witnesses
     .candidatesFor(pk)
     .filter(
@@ -113,11 +140,16 @@ export async function corroborateDeath(
   const refusedRoute = (t: LivenessTemplate) =>
     t.template === liveness.template || t.template === x.template
   let probedDead = 0
-  let uninformative = 0
-  let noSay: WitnessAnswer | undefined
+  let uninformative = templateDead ? 0 : 1
+  let firstDead = templateDead ? liveness : undefined
+  let noSay: WitnessAnswer | undefined = templateDead
+    ? undefined
+    : { witness: liveness, verdict: suspected.verdict }
   const count = (witness: LivenessTemplate, verdict: WalkOutcome) => {
-    if (verdict === 'dead') probedDead += 1
-    else {
+    if (verdict === 'dead') {
+      probedDead += 1
+      firstDead ??= witness
+    } else {
       uninformative += 1
       noSay ??= { witness, verdict }
     }
@@ -154,8 +186,8 @@ export async function corroborateDeath(
       }
       if (live) {
         s.witnesses.clearWalk(pk)
-        keepAlive(s, x, liveness, live, host)
-        return false
+        keepAlive(s, x, suspected, live, host)
+        return { kind: 'kept' }
       }
       if (aborted) {
         host.event(
@@ -166,35 +198,62 @@ export async function corroborateDeath(
             ...{ probedDead, uninformative, witnesses: eligible.length },
           },
         )
-        return false
+        return { kind: 'kept' }
+      }
+      if (firstDead && quorum === 'one_page') {
+        s.witnesses.clearWalk(pk)
+        return confirmed(s, x, firstDead, host)
       }
     }
   s.witnesses.clearWalk(pk)
-  if (probedDead === 0 && uninformative > 0) {
-    if (noSay) keepAlive(s, x, liveness, noSay, host)
-    return false
+  // The refused exchange is no second page: only a template asked beside it confirms the death without a witness.
+  const templateAsked = templateDead && !sameLivenessRequest(liveness, x)
+  if (!firstDead || (uninformative > 0 && probedDead === 0 && !templateAsked)) {
+    if (noSay) reportUnconfirmed(x, suspected, noSay, host)
+    return { kind: 'no_say' }
   }
   if (probedDead === 0) s.attribution.noteWitnessMissing(x, liveness, host)
-  return true
+  return confirmed(s, x, firstDead, host)
+}
+
+/** The death is confirmed on `dead`: a page that answered so replaces a template that has no say. */
+function confirmed(
+  s: Pick<DeathCorroborationStores, 'liveness'>,
+  x: CustodyExchange,
+  dead: LivenessTemplate,
+  host: CustodyHost,
+): DeathDecision {
+  promoteLiveness(s.liveness, { ...x, ...dead }, host)
+  return { kind: 'dead', liveness: dead }
 }
 
 /** A witness that did not confirm the death keeps the session; one answering `2xx` becomes the liveness template. */
 function keepAlive(
   s: DeathCorroborationStores,
   x: CustodyExchange,
-  liveness: LivenessTemplate,
-  { witness, verdict }: WitnessAnswer,
+  suspected: SuspectedDeath,
+  answer: WitnessAnswer,
   host: CustodyHost,
 ): void {
+  const { witness, verdict } = answer
   const pk = x.personaKey
   if (verdict === 'alive') {
     s.witnesses.markOk(livenessKey(pk, witness))
     s.lastAliveProbeAt.set(pk, host.now())
     s.liveness.set(pk, witness)
   }
+  reportUnconfirmed(x, suspected, answer, host)
+}
+
+function reportUnconfirmed(
+  x: CustodyExchange,
+  { liveness, verdict: answered }: SuspectedDeath,
+  { witness, verdict }: WitnessAnswer,
+  host: CustodyHost,
+): void {
   host.event(
     'broker.persona_auth.death_uncorroborated',
-    `Persona "${x.handle}" liveness ${liveness.template} answered dead but ${witness.template} answered ${verdict}.`,
+    `Persona "${x.handle}" death is unconfirmed: liveness ${liveness.template} answered ${answered}, ${witness.template} ${verdict}.`,
     {
       persona: x.handle,
       template: liveness.template,

@@ -1,0 +1,131 @@
+// What the service says about an account, and the rules every way to make or change one shares.
+import { randomBytes } from 'node:crypto'
+import { isObject, Refusal } from './answers.mjs'
+import { hashPassword } from './store.mjs'
+
+/** @typedef {import('./store.mjs').User} User */
+
+/** The word the real service puts in place of every password hash: `REDACTED`, in base64. */
+const HASH_REDACTED = Buffer.from('REDACTED').toString('base64')
+/** Names of claims nobody can set, as recorded one at a time. */
+const RESERVED_CLAIMS = [
+  'acr', 'amr', 'at_hash', 'aud', 'auth_time', 'azp', 'cnf', 'c_hash', 'exp', 'firebase', 'iat', 'iss', 'jti', 'nbf', 'nonce', 'sub',
+]
+
+/** An address in small letters. Only plain ASCII ones, so nothing in it can steer the mail that goes to it. @param {string} text */
+export function emailAddress(text) {
+  const email = text.toLowerCase()
+  if (!/^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(email)) throw new Refusal('INVALID_EMAIL')
+  return email
+}
+
+/** @param {string} text @param {number} now */
+export function newPassword(text, now) {
+  if (text.length < 6) throw new Refusal('WEAK_PASSWORD', { detail: 'Password should be at least 6 characters' })
+  return hashPassword(text, now)
+}
+
+/** @param {Record<string, unknown>} claims */
+export function refuseReservedClaims(claims) {
+  const name = RESERVED_CLAIMS.find(reserved => Object.hasOwn(claims, reserved))
+  if (name !== undefined) throw new Refusal('FORBIDDEN_CLAIM', { detail: name })
+}
+
+/** The administrator's claims for a user. @param {string} text @returns {string | null} null: none */
+export function claimsText(text) {
+  if (text.length > 1000) throw new Refusal('CLAIMS_TOO_LARGE')
+  let claims
+  try {
+    claims = JSON.parse(text)
+  } catch {
+    claims = null
+  }
+  if (!isObject(claims)) throw new Refusal('INVALID_CLAIMS', { detail: 'Not a JSON Object' })
+  refuseReservedClaims(claims)
+  return Object.keys(claims).length === 0 ? null : text
+}
+
+/** @param {number} now @param {Partial<User>} given @returns {User} */
+export function newUser(now, given) {
+  return {
+    localId: randomBytes(21).toString('base64url').replace(/[-_]/g, 'x'),
+    email: null,
+    emailVerified: false,
+    displayName: null,
+    password: null,
+    google: null,
+    claims: null,
+    disabled: false,
+    validSince: Math.floor(now / 1000),
+    createdAt: now,
+    lastLoginAt: null,
+    lastRefreshAt: null,
+    ...given,
+  }
+}
+
+/** The accounts of the settings. @param {import('./settings.mjs').FirstAccount[]} accounts @param {number} now @returns {User[]} */
+export function firstUsers(accounts, now) {
+  const users = accounts.map(({ localId, password, claims, email, ...rest }, index) => {
+    try {
+      return newUser(now, {
+        ...(localId === undefined ? {} : { localId }),
+        email: emailAddress(email),
+        password: newPassword(password, now),
+        claims: claims === undefined ? null : claimsText(JSON.stringify(claims)),
+        ...rest,
+      })
+    } catch (error) {
+      if (error instanceof Refusal) throw new Error(`the settings' account ${index + 1} is not valid: ${error.message}`)
+      throw error
+    }
+  })
+  for (const name of /** @type {const} */ (['localId', 'email']))
+    if (new Set(users.map(user => user[name])).size !== users.length) throw new Error(`two of the settings' accounts have the same ${name}`)
+  return users
+}
+
+/** @param {User} user */
+function providersOf(user) {
+  const name = user.displayName === null ? {} : { displayName: user.displayName }
+  const providers = []
+  if (user.password !== null && user.email !== null)
+    providers.push({ providerId: 'password', ...name, federatedId: user.email, email: user.email, rawId: user.email })
+  if (user.google !== null) {
+    const { sub, email, displayName } = user.google
+    const googleName = displayName === null ? {} : { displayName }
+    providers.push({ providerId: 'google.com', ...googleName, federatedId: `https://accounts.google.com/${sub}`, email, rawId: sub })
+  }
+  return providers.length === 0 ? {} : { providerUserInfo: providers }
+}
+
+/** The parts of an account that every answer about it shares. @param {User} user */
+const basics = user => ({
+  localId: user.localId,
+  ...(user.email === null ? {} : { email: user.email }),
+  ...(user.displayName === null ? {} : { displayName: user.displayName }),
+  ...(user.password === null ? {} : { passwordHash: HASH_REDACTED }),
+  emailVerified: user.emailVerified,
+  ...providersOf(user),
+})
+
+/** @param {User[]} users */
+export const lookupAnswer = users => ({
+  kind: 'identitytoolkit#GetAccountInfoResponse',
+  ...(users.length === 0 ? {} : { users: users.map(lookupEntry) }),
+})
+
+/** @param {User} user */
+const lookupEntry = user => ({
+  ...basics(user),
+  ...(user.password === null ? {} : { passwordUpdatedAt: user.password.updatedAt }),
+  validSince: String(user.validSince),
+  disabled: user.disabled,
+  createdAt: String(user.createdAt),
+  ...(user.lastLoginAt === null ? {} : { lastLoginAt: String(user.lastLoginAt) }),
+  ...(user.lastRefreshAt === null ? {} : { lastRefreshAt: new Date(user.lastRefreshAt).toISOString() }),
+  ...(user.claims === null ? {} : { customAttributes: user.claims }),
+})
+
+/** The answer to a change. @param {User} user @param {object} [tokens] a new session's */
+export const updateAnswer = (user, tokens = {}) => ({ kind: 'identitytoolkit#SetAccountInfoResponse', ...basics(user), ...tokens })
