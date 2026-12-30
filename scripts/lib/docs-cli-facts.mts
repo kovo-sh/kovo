@@ -6,7 +6,8 @@ const cliModule = async (file: string): Promise<Record<string, unknown>> =>
 
 function numberOf(from: Record<string, unknown>, name: string): number {
   const value = from[name]
-  if (typeof value !== 'number') throw new Error(`docs-cli-facts: the CLI exports no number ${name}`)
+  if (typeof value !== 'number')
+    throw new Error(`docs-cli-facts: the CLI exports no number ${name}`)
   return value
 }
 
