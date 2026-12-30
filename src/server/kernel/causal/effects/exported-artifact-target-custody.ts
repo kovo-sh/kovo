@@ -113,8 +113,9 @@ function namesWholePath(text: string, origin: string, path: string): boolean {
  * or, for a static action word below a fresh id (`/api/exports/318/download`), the probe's whole path, whose
  * penultimate segment is that id. The answering request (`trigger`: the export, or a job poll) never carried the name
  * and no `prior` owner response showed it. A name that {@link mayBeChosenName} was also carried by no `queuedBy` export
- * a job poll answers for and no `prior` request: a file name the owner chose is no mint (B6). No owner request at all
- * ever sent the penultimate id.
+ * a job poll answers for and no `prior` request: a file name the owner chose is no mint (B6). The penultimate id was
+ * sent by no `trigger` or `queuedBy` request and shown by no `prior` response; an opaque one was sent by no `prior`
+ * request either. A `prior` request's short number (`charset=utf-8`, a timestamp's day) is coincident, never the id.
  */
 export function exportMintsTarget(
   p: FactEvidenceProjection,
@@ -153,7 +154,8 @@ export function exportMintsTarget(
     n =>
       queuedBy.every(arm => !sendsNeedle(p, arm, idNeedle(n))) &&
       !sendsNeedle(p, trigger, idNeedle(n)) &&
-      prior.every(arm => !sendsNeedle(p, arm, idNeedle(n)) && !showsNeedle(p, arm, idNeedle(n))),
+      (isDecimalIntKey(id) || prior.every(arm => !sendsNeedle(p, arm, idNeedle(n)))) &&
+      prior.every(arm => !showsNeedle(p, arm, idNeedle(n))),
   )
 }
 
@@ -510,7 +512,8 @@ export function sendsChosenHeader(sender: CustodyArm): boolean {
 /**
  * Module doc, 3 (`async_poll`): the export's response names an id-like run of the job poll's target (a path segment, a
  * query key or value, or a run of one) that neither the export's request nor any `prior` owner exchange carried; or it
- * names a sequential decimal job id structurally ({@link exportNamesDecimalJob}) under the same freshness.
+ * names a sequential decimal job id structurally ({@link exportNamesDecimalJob}) that the export's request never sent and
+ * no `prior` response showed (a `prior` request's `charset=utf-8` or timestamp spells a small id by coincidence).
  */
 export function exportBindsJob(
   p: FactEvidenceProjection,
@@ -537,7 +540,7 @@ export function exportBindsJob(
       isDecimalIntKey(id) &&
       exportNamesDecimalJob(p, trigger, job, id) &&
       !sendsNeedle(p, trigger, idNeedle(id)) &&
-      prior.every(arm => !sendsNeedle(p, arm, idNeedle(id)) && !showsNeedle(p, arm, idNeedle(id))),
+      prior.every(arm => !showsNeedle(p, arm, idNeedle(id))),
   )
 }
 

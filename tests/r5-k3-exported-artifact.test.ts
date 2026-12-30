@@ -573,6 +573,60 @@ describe('a queued export and the file its job serves', () => {
   })
 })
 
+describe('a small integer id an earlier request spells only by coincidence still binds the export', () => {
+  /** The plant sends `charset=utf-8` and a due date, whose digits read as the numbers 8, 12, 30 and 2026. */
+  const noisy = (contentType: string, due: string): Patches => {
+    const requestBody = JSON.stringify({ notes: CANARY, due })
+    const headers = { 'content-type': contentType }
+    return {
+      plant: { requestBody, requestHeaders: { ...OWNER, ...headers } },
+      anonPlant: { requestBody, requestHeaders: headers },
+    }
+  }
+  const UTF8 = 'application/json; charset=utf-8'
+  const DUE = '2026-12-30T06:00:00Z'
+  const PLANTS = [noisy(UTF8, DUE), noisy(UTF8, 'soon'), noisy('application/json', DUE)]
+  const worded = everyRead(recordWith({ help: 'click download' }))
+
+  it('confirms a queued export whose job id is 8, 12, 30 or 2026', () => {
+    for (const plant of PLANTS)
+      for (const id of [8, 12, 30, 2026])
+        confirms(queued(`{"jobId":${id}}`, `/api/export-jobs/${id}`, plant), `job ${id}`)
+  })
+
+  it('confirms another tenant downloading /api/exports/<id>/download', () => {
+    for (const plant of PLANTS)
+      for (const id of [8, 12, 30, 2026])
+        confirms(crossTenant(`/api/exports/${id}/download`, { ...worded, ...plant }), `file ${id}`)
+  })
+
+  it('still rejects a small id the export sent or an earlier response showed', () => {
+    const plant = noisy(UTF8, DUE)
+    const url = '/api/exports/8/download'
+    const sent = everyExport({ requestBody: '{"exportId":8}' })
+    const shown = everyRead(recordWith({ help: 'click download', lastExport: 8 }))
+    rejects(
+      queued('{"jobId":8}', '/api/export-jobs/8', { ...plant, ...sent }),
+      'export_job_unbound',
+    )
+    rejects(
+      queued('{"jobId":8}', '/api/export-jobs/8', { ...plant, ...shown }),
+      'export_job_unbound',
+    )
+    rejects(crossTenant(url, { ...plant, ...worded, ...sent }), 'artifact_target_unminted')
+    rejects(crossTenant(url, { ...plant, ...shown }), 'artifact_target_unminted')
+  })
+
+  it('still rejects an opaque penultimate id an earlier owner request sent', () => {
+    const id = '3f9c2a71-5d4b-4e8a-b6c0-1e7d9f2a4c58'
+    const url = `/api/exports/${id}/download`
+    confirms(crossTenant(url, worded))
+    const requestBody = JSON.stringify({ notes: CANARY, lastExport: id })
+    const plant = { plant: { requestBody }, anonPlant: { requestBody } }
+    rejects(crossTenant(url, { ...worded, ...plant }), 'artifact_target_unminted')
+  })
+})
+
 describe('a refused write whose request body was not observed whole is no guard', () => {
   it('confirms a body on the wire, and rejects one the record only holds pre-parsed', () => {
     const whole = everyExport({ requestBody: '{"format":"csv"}' })
