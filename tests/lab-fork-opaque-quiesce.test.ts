@@ -51,6 +51,7 @@ import {
   readLabRunRecord,
 } from '../src/server/runtime/sandbox/container-supervisor.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { kovoOwned, strangerOwned } from './helpers/owner-labels.ts'
 
 const execFileAsync = promisify(execFile)
 const REQUIRE_DOCKER = process.env.KOVO_REQUIRE_DOCKER_TESTS === '1'
@@ -165,7 +166,7 @@ async function rig(t: TestContext): Promise<Rig> {
   const siblings: string[] = []
   const volumes = new Set<string>()
   const seen: string[][] = []
-  await raw(['network', 'create', '--internal', network])
+  await raw(['network', 'create', '--internal', ...strangerOwned, network])
   t.after(async () => {
     // Force-removing a paused container works; its volumes go after every container.
     if (siblings.length > 0) await raw(['rm', '--force', '--volumes', ...siblings])
@@ -182,10 +183,13 @@ async function rig(t: TestContext): Promise<Rig> {
       const data = volume ?? `opaque-data-${tag}-${siblings.length}`
       volumes.add(data)
       siblings.push(name)
+      await raw(['volume', 'create', ...strangerOwned, data])
       const mount = ['--mount', `type=volume,source=${data},target=/home/node`]
       const where = ['--network', network, '--network-alias', 'app-a-kv', '--expose', '7777']
-      const run = ['run', '--detach', '--name', name, ...HARDENED, '--user', user, ...where]
-      const id = (await raw([...run, ...mount, ...flags, IMAGE, 'node', '-e', WRITER_JS])).trim()
+      const run = ['run', '--detach', ...strangerOwned, '--name', name, ...HARDENED, '--user', user]
+      const id = (
+        await raw([...run, ...where, ...mount, ...flags, IMAGE, 'node', '-e', WRITER_JS])
+      ).trim()
       while (!(await raw(['logs', '--tail', '1', id])).includes('up'))
         assert.match(await raw(['inspect', '-f', '{{.State.Status}}', id]), /running/)
       return { id, volume: data }
@@ -283,7 +287,7 @@ describe('opaque sibling freeze', { skip, concurrency: 4 }, () => {
     await dropOpaqueS0(io, r.runId, again.held)
 
     const forkNetwork = `${r.network}-fork`
-    await raw(['network', 'create', '--internal', forkNetwork])
+    await raw(['network', 'create', '--internal', ...kovoOwned, forkNetwork])
     t.after(() => raw(['network', 'rm', forkNetwork]))
     const ledger: ForkLedger = { runId: r.runId, created: [] }
     const start = {
@@ -386,8 +390,8 @@ describe('opaque sibling freeze', { skip, concurrency: 4 }, () => {
     const sibling = await r.sibling()
     /** A sleeper shaped as the SQLite helper is, over `sibling`'s volumes in `mode`. */
     const sharing = async (mode: '' | ':ro') => {
-      const run = ['run', '--detach', '--rm', ...HARDENED, '--network', 'none', '--read-only']
-      const from = ['--user', '1000:1000', '--volumes-from', `${sibling.id}${mode}`]
+      const run = ['run', '--detach', '--rm', ...strangerOwned, ...HARDENED, '--network', 'none']
+      const from = ['--read-only', '--user', '1000:1000', '--volumes-from', `${sibling.id}${mode}`]
       const id = await raw([...run, ...from, IMAGE, 'sleep', '300'])
       return { [Symbol.asyncDispose]: async () => void (await raw(['rm', '--force', id.trim()])) }
     }
@@ -436,7 +440,7 @@ describe('opaque sibling freeze', { skip, concurrency: 4 }, () => {
     assert.equal(new Set(digests).size, 3, 'the digest names the file and the directory')
 
     const forkNetwork = `${r.network}-fork`
-    await raw(['network', 'create', '--internal', forkNetwork])
+    await raw(['network', 'create', '--internal', ...kovoOwned, forkNetwork])
     cleanup.defer(async () => void (await raw(['network', 'rm', forkNetwork])))
     const ledger: ForkLedger = { runId: r.runId, created: [] }
     cleanup.defer(() => stopForkIsolation(hostForkIo(io), ledger))
@@ -484,6 +488,7 @@ describe('opaque sibling freeze', { skip, concurrency: 4 }, () => {
       assert.equal(from?.readOnly, true)
       const guest = `opaque-guest-${randomBytes(4).toString('hex')}`
       cleanup.defer(async () => void (await raw(['volume', 'rm', '--force', guest])))
+      await raw(['volume', 'create', ...kovoOwned, guest])
       const reader = volumeReaderArgv(
         { volume: from.volume, mountedAt: '/kovo-from', entry: 'kovo-clone' },
         { image: IMAGE, name: `${guest}-reader`, labels: [] },
@@ -701,7 +706,8 @@ await freezeOpaqueSiblings(
     const r = await rig(t)
     const seed = `${r.network}-init`
     // A finished init container of another uid; the image's sticky `/tmp` seeds the volume, so that uid may write it.
-    const init = ['run', '--name', seed, ...HARDENED, '--network', 'none', '--user', '1654:1654']
+    await raw(['volume', 'create', ...strangerOwned, seed])
+    const init = ['run', ...strangerOwned, '--name', seed, ...HARDENED, '--network', 'none', '--user', '1654:1654']
     t.after(async () => {
       await raw(['rm', '--force', seed])
       await raw(['volume', 'rm', '--force', seed])
@@ -720,7 +726,7 @@ await freezeOpaqueSiblings(
     cleanup.defer(() => dropOpaqueS0(io, r.runId, s0.held))
     assert.equal(await isPaused(id), false)
     const forkNetwork = `${r.network}-fork`
-    await raw(['network', 'create', '--internal', forkNetwork])
+    await raw(['network', 'create', '--internal', ...kovoOwned, forkNetwork])
     cleanup.defer(async () => void (await raw(['network', 'rm', forkNetwork])))
     const ledger: ForkLedger = { runId: r.runId, created: [] }
     cleanup.defer(() => stopForkIsolation(hostForkIo(io), ledger))
@@ -741,6 +747,7 @@ await freezeOpaqueSiblings(
     const key = join(r.stateDir, 'secret-key')
     writeFileSync(key, 'secret', { mode: 0o600 })
     const data = `${r.network}-data`
+    await raw(['volume', 'create', ...strangerOwned, data])
     const asRoot = ['run', '--rm', ...HARDENED, '--cap-add', 'CHOWN', '--user', '0:0']
     const mount = ['--network', 'none', '--mount', `type=volume,source=${data},target=/v`]
     const chown = 'touch /v/kept && chown 1654:1654 /v/kept /v'

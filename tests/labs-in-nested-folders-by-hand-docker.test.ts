@@ -19,6 +19,7 @@ import test, { type TestContext } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
+import { strangerOwned } from './helpers/owner-labels.ts'
 
 const SRC = resolve(import.meta.dirname, '..', 'packages', 'cli', 'src')
 const cli = (file: string) => import(pathToFileURL(join(SRC, file)).href)
@@ -153,7 +154,7 @@ async function computer(t: TestContext) {
   assert.equal(built.code, 0, built.stderr)
   const labels = [`com.docker.compose.project=${server}`, 'com.docker.compose.service=kovo']
   await ask(
-    ...['run', '-d', '--init', '--name', server, ...labels.flatMap(label => ['--label', label])],
+    ...['run', '-d', ...strangerOwned, '--init', '--name', server, ...labels.flatMap(label => ['--label', label])],
     ...['-e', 'KOVO_ALLOW_LOCAL_LAB=1', '-v', `${server}:/data`, server, 'sleep', '3600'],
   )
   const clock = { now: Date.now, sleep: (ms: number) => delay(ms) }

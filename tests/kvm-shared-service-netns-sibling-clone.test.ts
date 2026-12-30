@@ -48,6 +48,7 @@ import { listenDisposable } from './helpers/disposable.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 import type { ShimContainer } from './helpers/sealed-egress-docker-shim.ts'
 import { composeTopology, dockerShim } from './helpers/sealed-egress-lab.ts'
+import { kovoOwned, strangerOwned } from './helpers/owner-labels.ts'
 
 const flagValues = (argv: readonly string[], flag: string): string[] =>
   argv.flatMap((word, at) => (argv[at - 1] === flag ? [word] : []))
@@ -272,7 +273,7 @@ test('a clone that joins a sibling starts after it, with no name of its own; one
   const app = 'kovo-lab-fork-0011aabbccdd'
   const hardened = ['--user', '1000:1000', '--cap-drop', 'ALL', '--log-driver', 'none']
   const security = ['--security-opt', 'no-new-privileges', '--network', isolation.network]
-  await docker(['run', '--detach', '--name', app, ...hardened, ...security, 'app:1'])
+  await docker(['run', '--detach', ...kovoOwned, '--name', app, ...hardened, ...security, 'app:1'])
   const whole = await isolation.joinPrimary(app)
   assertJoined(runOf('backend:1').argv, app)
   const names = whole.siblings.map(({ live }) => live.name)
@@ -378,7 +379,7 @@ test('real engine: a backend in the network of front is frozen, cloned and answe
   cleanup.defer(async () => void (await raw(['network', 'rm', network])))
   cleanup.defer(async () => void (await raw(['rmi', '--force', ...images])))
   cleanup.defer(async () => void (await raw(['rm', '--force', '--volumes', ...made])))
-  await raw(['network', 'create', '--internal', network])
+  await raw(['network', 'create', '--internal', ...strangerOwned, network])
   const hardened = [
     ...['--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--pull=never'],
     ...['--user', '1000:1000', '--log-driver', 'json-file'],
@@ -397,7 +398,7 @@ test('real engine: a backend in the network of front is frozen, cloned and answe
     image = IMAGE,
   ): Promise<string> => {
     made.push(name)
-    const run = ['run', '--detach', '--name', name, ...hardened, ...where]
+    const run = ['run', '--detach', ...strangerOwned, '--name', name, ...hardened, ...where]
     return (await raw([...run, image, 'node', '-e', js])).trim()
   }
   const answers = (text: string, port: number, host: string) =>
@@ -469,7 +470,8 @@ test('real engine: a backend in the network of front is frozen, cloned and answe
   const app = `kovo-lab-fork-${randomBytes(6).toString('hex')}`
   ledger.created.push({ kind: 'container', name: app })
   await docker([
-    ...['run', '--detach', '--name', app, '--network', isolation.network, ...hardened],
+    ...['run', '--detach', ...kovoOwned, '--name', app, ...hardened],
+    ...['--network', isolation.network],
     ...[IMAGE, 'node', '-e', answers('fork', 3000, '0.0.0.0')],
   ])
   const whole = await isolation.joinPrimary(app)

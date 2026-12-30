@@ -51,6 +51,7 @@ import {
   provisionedCloningHost,
   published,
 } from './helpers/vm-host-artifacts.ts'
+import { strangerOwned } from './helpers/owner-labels.ts'
 
 describe('a run over one sealed template', () => {
   it('clones again after a start that QEMU refused', async t => {
@@ -209,9 +210,9 @@ it(
     const from = `FROM python:3.12-alpine\n${own}\nCOPY --chmod=644 app.py /\n`
     writeFileSync(join(context, 'Dockerfile'), from)
     await docker('build', '--quiet', '--network=none', '--tag', image, context)
-    await docker('network', 'create', '--label', netLabel, net)
+    await docker('network', 'create', ...strangerOwned, '--label', netLabel, net)
     await docker(
-      ...['run', '--detach', '--name', runId, '--network', net, '--pull=never'],
+      ...['run', '--detach', ...strangerOwned, '--name', runId, '--network', net, '--pull=never'],
       ...['--user', '1000:1000', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges'],
       ...['--label', composeProjectLabel(runId)],
       ...['--label', 'com.docker.compose.service=web'],

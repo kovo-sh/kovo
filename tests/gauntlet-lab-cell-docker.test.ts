@@ -34,6 +34,7 @@ import { saveModelProfile } from '../src/server/runtime/llm/model-settings.ts'
 import { runNode } from './helpers/drainer-fixture.ts'
 import { FRESH_STATE } from './helpers/fork-db-ports.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
+import { strangerOwned } from './helpers/owner-labels.ts'
 
 const docker = async (...args: string[]): Promise<string> =>
   (await promisify(execFile)('docker', args, { timeout: 20_000 })).stdout
@@ -168,7 +169,8 @@ describe('gauntlet lab cells (docker)', { skip, concurrency: 2 }, () => {
   test('forkable: LabRunner attests the cell while an unrelated container runs beside it', async t => {
     const neighbour = `kovo-gauntlet-neighbour-${process.pid}`
     await docker(
-      ...['run', '--detach', '--rm', '--pull=never', '--name', neighbour, '--user', '65534:65534'],
+      ...['run', '--detach', ...strangerOwned, '--rm', '--pull=never', '--name', neighbour],
+      ...['--user', '65534:65534'],
       ...['--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--network', 'bridge'],
       ...[LAB_PROXY_IMAGE_DEFAULT, 'node', '--eval', 'setInterval(() => {}, 1000)'],
     )

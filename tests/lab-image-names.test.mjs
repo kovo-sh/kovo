@@ -12,6 +12,7 @@ import test from 'node:test'
 import { pathToFileURL } from 'node:url'
 import { composeProjectLabel, removeEngineLeftovers } from './helpers/engine-leftovers.ts'
 import { savedDigest, withEgressFakes } from './helpers/lab-egress-engine.ts'
+import { strangerOwner } from './helpers/owner-labels.ts'
 
 const CLI = resolve(import.meta.dirname, '..', 'packages', 'cli')
 const load = file => import(pathToFileURL(join(CLI, 'src', file)).href)
@@ -333,7 +334,11 @@ test(
     writeFileSync(
       file,
       JSON.stringify({
-        services: { web: { build, image: mine, command }, worker: { image: mine, command } },
+        services: {
+          web: { build, image: mine, command, labels: strangerOwner },
+          worker: { image: mine, command, labels: strangerOwner },
+        },
+        networks: { default: { labels: strangerOwner } },
       }),
     )
     const compose = (args, input) => {
