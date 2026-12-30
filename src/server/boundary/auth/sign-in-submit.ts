@@ -101,6 +101,8 @@ export async function prepareSubmit(
     await typeAgain()
     form = await filled.evaluateAll(describeFilledForm)
   }
+  // The page may have shown its password field and switched the button on since `instead` was looked for.
+  if (instead !== null && form.kind === 'shown' && form.wantsPassword) return { kind: 'went_on' }
   const off = form.kind === 'shown' ? form.off : null
   // A form that shows an empty password is not the one of an account that types it: that is said where it is known.
   covering.off =

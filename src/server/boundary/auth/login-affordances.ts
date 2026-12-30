@@ -98,10 +98,18 @@ export interface OffButton {
   readonly lacks: { readonly kind: 'password' | 'field'; readonly name: string } | null
 }
 
-/** The form of a field just filled: `gone` when the page no longer shows the field, `kept`: what was typed is still in it. */
+/**
+ * The form of a field just filled, all of it seen at one moment. `gone`: the page no longer shows the field. `kept`: what was
+ * typed is still in it. `wantsPassword`: it shows a password field that is empty.
+ */
 type FilledForm =
   | { readonly kind: 'gone' }
-  | { readonly kind: 'shown'; readonly kept: boolean; readonly off: OffButton | null }
+  | {
+      readonly kind: 'shown'
+      readonly kept: boolean
+      readonly wantsPassword: boolean
+      readonly off: OffButton | null
+    }
 
 /**
  * Runs in the page. The form's button is the one `submitControls` ranks first; with two of a rank none is the form's one. A
@@ -121,18 +129,17 @@ export function describeFilledForm([field]: Element[]): FilledForm {
   const buttons = explicit.length > 0 ? explicit : submits
   const [button] = buttons
   const isOff = button?.matches(':disabled, [aria-disabled="true"], [aria-disabled="true"] *')
-  const kept = value !== ''
-  if (button === undefined || buttons.length > 1 || !isOff)
-    return { kind: 'shown', kept, off: null }
+  const password = controls.find(other => other.type === 'password' && other.value === '')
+  const seen = { kind: 'shown', kept: value !== '', wantsPassword: password !== undefined } as const
+  if (button === undefined || buttons.length > 1 || !isOff) return { ...seen, off: null }
   const said = [button.getAttribute('aria-label'), button.innerText, button.value, button.title]
   const words = said.find(text => text?.trim())?.replace(/\s+/g, ' ')
-  const password = controls.find(other => other.type === 'password' && other.value === '')
   const empty =
     password ?? controls.find(other => other.willValidate && other.validity.valueMissing)
   const name = empty?.name || empty?.id || empty?.type || ''
   const kind = password === undefined ? 'field' : 'password'
   return {
-    ...{ kind: 'shown', kept },
+    ...seen,
     off: {
       words: words?.trim() ?? `<${button.tagName.toLowerCase()}>`,
       lacks: empty === undefined ? null : { kind, name },

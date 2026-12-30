@@ -7,7 +7,12 @@
  */
 import assert from 'node:assert/strict'
 import { test, type TestContext } from 'node:test'
+import type {
+  AuthBrowserLocator,
+  AuthBrowserPage,
+} from '../src/server/boundary/auth/auth-browser-driver.ts'
 import { PersonaAuthError } from '../src/server/boundary/auth/persona-auth-types.ts'
+import { prepareSubmit } from '../src/server/boundary/auth/sign-in-submit.ts'
 import { ACCOUNT, signInAt } from './helpers/form-login-driver.ts'
 import { chromiumGap, SESSION_COOKIE } from './helpers/real-sign-in-browser.ts'
 import { signInFlowApp } from './helpers/sign-in-flow-app.ts'
@@ -110,6 +115,38 @@ test('a password field that shows once the library is there is filled in before 
         onceLoaded(`document.getElementById('step').hidden = false; ${TURN_ON}`),
     ),
   )
+})
+
+test('a button that turns on together with the password field sends no form without a password', async () => {
+  // What the page shows at each look: both changed after Kovo had looked for a password field and before it saw the button.
+  const waiting = {
+    kind: 'shown',
+    kept: true,
+    wantsPassword: false,
+    off: { words: 'Go', lacks: null },
+  }
+  const looks: unknown[] = [waiting, { ...waiting, wantsPassword: true, off: null }]
+  const none = { filter: () => none, count: async () => 0 }
+  const page = { waitForTimeout: async () => {}, locator: () => none }
+  const field = {
+    evaluateAll: async () => looks.shift() ?? assert.fail('the form is known by now'),
+  }
+  const submit = await prepareSubmit(
+    page as unknown as AuthBrowserPage,
+    field as unknown as AuthBrowserLocator,
+    {
+      ...{
+        within: '',
+        step: 'identifier',
+        persona: 'ada',
+        timeoutMs: 10_000,
+        instead: '#password',
+      },
+      ...{ typeAgain: null, formPressedOpen: false, shown: text => text },
+      covering: { cover: null, off: null, spentMs: 0 },
+    },
+  )
+  assert.deepEqual(submit, { kind: 'went_on' })
 })
 
 test('a form that its library draws anew, and so empties, is filled in again', async t => {
