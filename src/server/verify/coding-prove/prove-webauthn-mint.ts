@@ -286,7 +286,6 @@ export interface RoundPasskey {
 const PASSKEY_USAGE =
   "const passkey = kovo.mint('webauthnKeypair'); passkey.create(creationOptionsJson) | passkey.get(requestOptionsJson) " +
   "(each needs the target's base64url `challenge`)"
-const BASE64URL = /^[A-Za-z0-9_-]+={0,2}$/
 
 const passkeyMisuse = (problem: string): ProveSandboxApiMisuseError =>
   new ProveSandboxApiMisuseError(`kovo.mint("webauthnKeypair"): ${problem}`, PASSKEY_USAGE)
@@ -314,13 +313,15 @@ export function mintRoundPasskey(
   const id = credential.credentialIdB64u
   let userHandle: string | undefined
   const ceremonyOf = (options: Readonly<Record<string, unknown>>, rpId: unknown) => {
-    const { challenge } = options
-    if (typeof challenge !== 'string' || !BASE64URL.test(challenge))
+    const [text] = typeof options['challenge'] === 'string' ? options['challenge'].split('=') : []
+    const challenge = Buffer.from(text ?? '', 'base64url')
+    // `Buffer` skips what it cannot decode, so only a text it spells back the same way was base64url.
+    if (challenge.length === 0 || challenge.toString('base64url') !== text)
       throw passkeyMisuse('options.challenge must be a base64url string')
     return {
       rpId: optionalText(rpId, 'the relying party id') ?? hostname,
       origin,
-      challenge: Buffer.from(challenge, 'base64url'),
+      challenge,
     }
   }
   const credentialJson = <R>(response: R): PasskeyCredentialJson<R> => ({

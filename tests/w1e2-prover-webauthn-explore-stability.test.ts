@@ -7,7 +7,7 @@
  *   5. the settlement renews its private fork hold, four timeouts trip a host, and an explore read survives one reset.
  */
 import assert from 'node:assert/strict'
-import { createHash, createPublicKey, verify } from 'node:crypto'
+import { createHash, createPublicKey, randomBytes, verify } from 'node:crypto'
 import { describe, it, type TestContext } from 'node:test'
 import { OriginQuiesceBarrierRegistry } from '../src/server/boundary/transport/origin-quiesce-barrier.ts'
 import {
@@ -18,13 +18,9 @@ import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import type { HopCustody } from '../src/server/core/ports/kovo-scan-runtime-http.ts'
 import type { ProofScriptOutcome } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { RunRoundLedger } from '../src/server/engine/coding-swarm/run-round-ledger.ts'
-import {
-  createSeamSend,
-  type SeamBridgeState,
-} from '../src/server/engine/coding-swarm/seam-runtime-assembly.ts'
+import { createSeamSend } from '../src/server/engine/coding-swarm/seam-runtime-assembly.ts'
 import { seamExploreCustodyOf } from '../src/server/engine/coding-swarm/swarm-host-facts.ts'
 import { personaPromptLabels } from '../src/server/engine/coding-swarm/swarm-prompt-doctrine.ts'
-import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
 import {
   sandboxPersonaViews,
   type CodingProvePersonaInfo,
@@ -44,6 +40,8 @@ import {
   proveHostTestPorts,
   testProveHostCore,
 } from './helpers/prove-host-test-ports.ts'
+import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
+import { createTestExecutionSeam, createTestSeamBridgeState } from './helpers/seam-test-factory.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 
@@ -307,6 +305,54 @@ describe('4. prover DX', () => {
     assert.equal(out.reasonCode, 'probe_not_ok_or_empty_data', JSON.stringify(out))
   })
 
+  /** A template endpoint behind an anti-forgery token: the vulnerable build evaluates `{{a*b}}`, the clean one prints it. */
+  async function renderRound(t: TestContext, evaluates: boolean) {
+    const live = new Set<string>()
+    const { origin } = await listenDisposable(t, async (req, res) => {
+      let raw = ''
+      for await (const chunk of req) raw += String(chunk)
+      const json = (status: number, value: unknown): void =>
+        void res
+          .writeHead(status, { 'content-type': 'application/json' })
+          .end(JSON.stringify(value))
+      if (req.method === 'GET') {
+        const token = randomBytes(12).toString('hex')
+        live.add(token)
+        return json(200, { token })
+      }
+      if (!live.has(String(req.headers['x-csrf-token']))) return json(403, { error: 'csrf' })
+      const text = String((JSON.parse(raw) as { text: unknown }).text)
+      const product = (_m: string, a: string, b: string) => String(BigInt(a) * BigInt(b))
+      json(200, { html: evaluates ? text.replace(/\{\{(\d+)\*(\d+)\}\}/g, product) : text })
+    })
+    const rt = await createSeamScanRuntime({ target: origin })
+    t.after(() => rt.dispose())
+    return rt.kernel.runProofScript({
+      oracle: 'compute_expr',
+      mode: 'ssti',
+      script: `
+        const m = kovo.mint('mathChallenge', { openDelim: '{{', closeDelim: '}}' })
+        const anon = kovo.users.anon
+        const render = async (text: string) => {
+          const { token } = await (await anon.fetch('/form')).json()
+          return anon.fetch('/render', { method: 'POST', headers: { 'x-csrf-token': token }, json: { text } })
+        }
+        await kovo.control(() => render(m.benign))
+        await kovo.probe(() => render(m.expr))`,
+    })
+  }
+
+  it('TP twin: a probe that fetches its token first confirms on the evaluating build', async t => {
+    const out = await renderRound(t, true)
+    assert.equal(out.confirmed, true, JSON.stringify(out))
+  })
+
+  it('clean twin: the same token round on the printing build never confirms', async t => {
+    const out = await renderRound(t, false)
+    assert.equal(out.confirmed, false, JSON.stringify(out))
+    assert.notEqual(out.reasonCode, 'sandbox_api_misuse', JSON.stringify(out))
+  })
+
   it('a GET whose response the write never uses, or a write, is still refused before the probe', async t => {
     for (const prepare of [
       "await bob.fetch('/api/csrf')",
@@ -371,11 +417,7 @@ describe('5. settlement hold, timeout headroom and explore resets', () => {
       const res = await fetch(`${wire.origin}${wire.path}`, { method: wire.method })
       return { status: res.status, headers: {}, bodyText: await res.text() }
     }
-    const st = {
-      ...{ runId: 'run-w1e2', refusals: new Map(), visited: new Set(), counters },
-      seam: { hostRuntime: liveHostRuntime } as unknown as V9Option7ExecutionSeam,
-      bump: (name: string, delta = 1) => void counters.set(name, (counters.get(name) ?? 0) + delta),
-    } as SeamBridgeState
+    const st = createTestSeamBridgeState('run-w1e2', createTestExecutionSeam(), counters)
     const { proveSend } = createSeamSend(st, new Set(), () => {}, transport as never)
     const send = (method: string, hopCustody: HopCustody) =>
       proveSend(
@@ -404,7 +446,7 @@ describe('5. settlement hold, timeout headroom and explore resets', () => {
     assert.equal(twice.hits.length, 2)
   })
 
-  it('clean twin: a write or a proof hop reaches the target exactly once', async t => {
+  it('negative control: a write or a proof hop reaches the target exactly once', async t => {
     for (const [method, custody] of [
       ['POST', 'isolated_fork_explore'],
       ['DELETE', 'shared_explore'],

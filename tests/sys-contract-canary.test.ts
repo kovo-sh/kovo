@@ -2170,7 +2170,9 @@ test('Check 32: a real round realm exposes exactly the SDK_SURFACE_SPEC / kovo.d
   const declaredOf = (name: string): string[] => {
     const decls = interfaces.get(name) ?? []
     assert.ok(decls.length > 0, `kovo.d.ts declares interface ${name}`)
-    const own = decls.flatMap(d => d.members.flatMap(m => (m.name && (ts.isIdentifier(m.name) || ts.isStringLiteral(m.name)) ? [m.name.text] : [])))
+    const nameOf = ({ name: n }: ts.TypeElement) =>
+      n && (ts.isIdentifier(n) || ts.isStringLiteral(n)) ? [n.text] : []
+    const own = decls.flatMap(d => d.members.flatMap(nameOf))
     const bases = decls.flatMap(d => (d.heritageClauses ?? []).flatMap(h => h.types.map(t => t.expression.getText(sf))))
     return [...new Set([...own, ...bases.flatMap(declaredOf)])].sort()
   }
