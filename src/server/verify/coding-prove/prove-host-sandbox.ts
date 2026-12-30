@@ -187,12 +187,12 @@ function scopeSessionEndingLogins(
     const hop = { persona, method: req.method, boundKind: boundKind() }
     const shared = temporalSharedSubjectPreWireRefusal(core, state, plan.lifecycle, hop)
     if (shared !== null) throw new ProveSandboxApiMisuseError(shared, SHARED_SUBJECT_USAGE)
-    return core.sendFn(
-      persona,
-      { ...underReauthPolicy(persona, req), session: state.personaSessionOf(persona) },
-      signal,
-      custody,
-    )
+    // A copy that leaves credentials out keeps its own frozen jar, a fork of the persona's session.
+    const own =
+      req.hostCookieCustody?.kind === 'omit_atoms'
+        ? {}
+        : { session: state.personaSessionOf(persona) }
+    return core.sendFn(persona, { ...underReauthPolicy(persona, req), ...own }, signal, custody)
   }
   return { ...core, sendFn }
 }
