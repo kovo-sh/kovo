@@ -10,16 +10,15 @@ import { after, before, describe, test } from 'node:test'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
+import { createHostExecutionAttestor } from '../src/server/boundary/browser/scoped-browser-attestor.ts'
+import { NO_PRIOR_NONCES } from '../src/server/boundary/browser/scoped-browser-nonce-ledger.ts'
 import { assembleProbeVisitResult } from '../src/server/boundary/browser/scoped-browser-probe-snapshot.ts'
 import type {
   ProbeSnapshot,
   ProbeVisitResultInput,
 } from '../src/server/boundary/browser/scoped-browser-probe-snapshot.ts'
 import { DOM_SINK_TRACE_PREVIEW_CHARS } from '../src/server/boundary/browser/scoped-browser-launch-guards.ts'
-import type {
-  BrowserExecutionAttestation,
-  PlaywrightPage,
-} from '../src/server/boundary/browser/scoped-browser-types.ts'
+import type { PlaywrightPage } from '../src/server/boundary/browser/scoped-browser-types.ts'
 import { compileSecretMatcher, redactWithMatcher } from '../src/server/redact.ts'
 import { MAX_REDACT_INPUT_BYTES } from '../src/server/core/redact/redact-heuristic.ts'
 import { withEnv } from './helpers/with-env.ts'
@@ -68,6 +67,7 @@ function fetchSnapshot(bodyPreview: string, bodyBytes: number): ProbeSnapshot {
 }
 
 function input(snap: ProbeSnapshot): ProbeVisitResultInput {
+  const attestor = createHostExecutionAttestor({ priorNonces: NO_PRIOR_NONCES, now: Date.now })
   return {
     page: { url: () => `${ORIGIN}/`, title: async () => 'Account' } as unknown as PlaywrightPage,
     snapshot: snap,
@@ -78,7 +78,7 @@ function input(snap: ProbeSnapshot): ProbeVisitResultInput {
     secondOrderStorage: undefined,
     canaryToken: null,
     status: () => 200,
-    takeAttestation: () => ({ verified: false }) as unknown as BrowserExecutionAttestation,
+    takeAttestation: () => attestor.snapshot(),
     verifyTraceSinks: () => [],
     exchanges: [],
     exchangeIds: [],
