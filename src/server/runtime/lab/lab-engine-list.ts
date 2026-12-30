@@ -78,7 +78,7 @@ export interface ListThenInspectInput<T> {
   readonly select: (listed: readonly ListedContainer[]) => readonly string[]
   /** Inspect `ids` in one engine call and read the answer; it passes on the engine's own rejection. */
   readonly inspect: (ids: readonly string[]) => Promise<readonly T[]>
-  /** What is inspected one by one once the engine refused the batch: the same listing, or a fresh one. */
+  /** What is inspected again once the engine refused the batch: the same listing, or a fresh one. */
   readonly afterRefusal: 'same_listing' | 'fresh_listing'
   /** A container that is never left out, whatever a later listing says. */
   readonly isProtected: (id: string) => boolean
@@ -93,10 +93,42 @@ export interface InspectedListing<T> {
   readonly unsettled: ReadonlyMap<string, string>
 }
 
+type InspectAnswer<T> =
+  | { readonly kind: 'read'; readonly items: readonly T[] }
+  | { readonly kind: 'gone'; readonly id: string; readonly detail: string }
+
+/**
+ * Inspect `ids`, told apart from the ones the engine calls gone: a refused batch is halved until each is on its own. One
+ * engine process per container would start hundreds at once on a busy host, each time anybody removes a container.
+ */
+async function inspectApart<T>(
+  inspect: ListThenInspectInput<T>['inspect'],
+  ids: readonly string[],
+  signal: AbortSignal,
+): Promise<readonly InspectAnswer<T>[]> {
+  if (ids.length === 0) return []
+  try {
+    return [{ kind: 'read', items: await inspect(ids) }]
+  } catch (err) {
+    signal.throwIfAborted()
+    const [id = ''] = ids
+    const detail = errDetail(err)
+    if (!containerGone(err))
+      throw new Error(`container ${ids.join(', ')}: ${detail}`, { cause: err })
+    if (ids.length === 1) return [{ kind: 'gone', id, detail }]
+  }
+  const half = Math.ceil(ids.length / 2)
+  const [left, right] = await Promise.all([
+    inspectApart(inspect, ids.slice(0, half), signal),
+    inspectApart(inspect, ids.slice(half), signal),
+  ])
+  return [...left, ...right]
+}
+
 /**
  * List containers, then inspect them. An engine refuses a whole batch when one container of it is gone, and anybody's
- * container may be removed in between. Each one is then inspected on its own, and one that is gone is left out only when
- * a listing newer than that answer no longer holds it. Any other engine fault rejects.
+ * container may be removed in between. The batch is then inspected in parts ({@link inspectApart}), and one that is gone
+ * is left out only when a listing newer than that answer no longer holds it. Any other engine fault rejects.
  */
 export async function listThenInspect<T>(
   input: ListThenInspectInput<T>,
@@ -115,28 +147,12 @@ export async function listThenInspect<T>(
     listed = await list()
     ids = select(listed)
   }
-  const answers = await Promise.all(
-    ids.map(async id => {
-      try {
-        return { kind: 'read', id, items: await inspect([id]) } as const
-      } catch (err) {
-        return { kind: 'refused', id, err } as const
-      }
-    }),
-  )
-  signal.throwIfAborted()
   const read: T[] = []
   const gone = new Map<string, string>()
-  for (const answer of answers) {
-    if (answer.kind === 'read') {
-      read.push(...answer.items)
-      continue
-    }
-    const { id, err } = answer
-    const detail = errDetail(err)
-    if (!containerGone(err)) throw new Error(`container ${id}: ${detail}`, { cause: err })
-    gone.set(id, detail)
-  }
+  for (const answer of await inspectApart(inspect, ids, signal))
+    if (answer.kind === 'read') read.push(...answer.items)
+    else gone.set(answer.id, answer.detail)
+  signal.throwIfAborted()
   if ([...gone.keys()].every(isProtected)) return { listed, read, unsettled: gone }
   const now = await list()
   const nameOf = new Map(listed.map(({ id, name }) => [id, name]))
