@@ -158,25 +158,26 @@ test('resolveRemoteTarget: refusal is the default, and other nodes resolve as be
     )
 })
 
-test('the pool sync takes the machine with its own layout and registry only when --nodes names it', async () => {
+test('the pool sync takes the machine with its own layout, named or not, and ships it no registry', async () => {
   const { parseArgs, resolveNodes } = (await import('../scripts/kovo-pool-sync.mjs' as string)) as {
     parseArgs: (argv: string[]) => object
     resolveNodes: (
       opts: object,
       io: object,
-    ) => { nodes: { name: string; host: string; repoDir: string; ownRegistry: { text: string } }[] }
+    ) => { nodes: { name: string; host: string; repoDir: string; ownRegistry: object | null }[] }
   }
   const sync = (...argv: string[]) =>
     resolveNodes(parseArgs(argv), {
       env: { KOVO_COMPUTE_POOL: POOL, KOVO_STATE_DIR: '/nonexistent/tests-only-target' },
     }).nodes
-  const [mac] = sync('--nodes', MAC.name)
-  assert.deepEqual([mac?.host, mac?.repoDir], [MAC.host, MAC.layout.repo])
-  assert.equal(JSON.parse(mac?.ownRegistry.text ?? '').nodes[0].testsOnly, true)
+  for (const nodes of [sync('--nodes', MAC.name), sync()]) {
+    const mac = nodes.find(n => n.name === MAC.name)
+    assert.deepEqual([mac?.host, mac?.repoDir], [MAC.host, MAC.layout.repo])
+    assert.equal(mac?.ownRegistry, null)
+  }
   assert.deepEqual(
     sync().map(n => n.name),
-    [LINUX.name],
-    'the unattended sync of the whole pool',
+    [LINUX.name, MAC.name],
   )
   // pool-join.sh reads the same layout through the kovo-paths CLI.
   let out = ''

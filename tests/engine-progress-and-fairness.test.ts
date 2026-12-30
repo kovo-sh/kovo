@@ -38,6 +38,7 @@ import {
   type SwarmLlmResponse,
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
+import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { WorkerSandboxStartupError } from '../src/server/runtime/sandbox/worker-sandbox-startup-error.ts'
 import { liveRuntimeAtWall } from './helpers/virtual-host-runtime.ts'
 import { hostOnlySession } from './helpers/worker-session-options.ts'
@@ -330,7 +331,7 @@ function bridgeSeam(pool: unknown, turns: number[]) {
     deadlineMs: 1_700_000_000_000,
     swarmRuntime: {
       persistSwarmLead: () => {}, // no durable run board in this harness
-      factLog: { size: 0 },
+      factLog: new HostFactLog(),
       personas: new Map([['alice', {}]]),
       hostBreaker: { check: () => ({ quarantined: false }) },
       workerShellPool: pool,

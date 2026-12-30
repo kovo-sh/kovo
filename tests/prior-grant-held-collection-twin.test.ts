@@ -44,6 +44,13 @@ for (const [name, tied, method, path, body, answer] of [
   ['any word, an extension method', true, 'LINK', '/api/things/7', {}],
   ['a collection a PUT addresses', false, 'PUT', '/api/users/7', {}],
   ['a collection a PUT addresses, bare id', false, 'PUT', '/api/users', { id: 7 }],
+  ['an action word before a noun, another verb', true, 'PUT', '/api/share/item/7', {}],
+  ['an action word below an id, another verb', true, 'PUT', '/api/orgs/4/share/7', {}],
+  ['an action word, another verb, id in path and body', true, 'PUT', '/api/share/4', { id: 7 }],
+  ['a record below a share', false, 'PATCH', '/api/shares/4/comments/7', {}],
+  ['a record below a share, bare id', false, 'PATCH', '/api/shares/4/comments', { id: 7 }],
+  ['a record below a share, id in path and body', false, 'PUT', '/api/shares/4/notes/5', { id: 7 }],
+  ['a grant word in the query', false, 'PUT', '/api/users?next=/share', { id: 7 }],
   ['a held collection, another verb', false, 'PUT', '/api/teams/share/7', {}],
   ['a held collection', false, 'POST', '/api/teams/7', {}],
   ['a held collection, bare id', false, 'POST', '/api/teams', { id: 7 }],
@@ -85,3 +92,7 @@ for (const method of ['POST', 'PUT', 'PATCH']) {
 test('TP twin: the read stands beside a PUT that opens another record of the same number', () => {
   assert.equal(settledBeside('PUT', '/api/users/7'), 'live_effect')
 })
+for (const method of ['PUT', 'PATCH', 'DELETE'])
+  test(`TP twin, ${method}: the read stands beside a write to a record of the same number below a share`, () => {
+    assert.equal(settledBeside(method, '/api/shares/4/comments/7'), 'live_effect')
+  })

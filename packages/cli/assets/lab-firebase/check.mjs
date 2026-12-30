@@ -115,7 +115,8 @@ export async function checkService({ settings, ask, now = Date.now }) {
     checks.push({ tried, result, said: answerText(reply), answered: isAnswer(reply) })
   }
 
-  const administrator = (await must("the lab's own service account", accessToken(accountKey.privateKey))).access_token
+  /** The access token of the lab's service account. @type {string | null} */
+  let administrator = null
   const removeAccount = async () => {
     const { localId, email } = CHECK_ACCOUNT
     const names = { localId: [localId], email: [email] }
@@ -196,10 +197,11 @@ export async function checkService({ settings, ask, now = Date.now }) {
     await refuses('a token of an account that the administrator signed out', lookup(idToken), 400, 'TOKEN_EXPIRED')
   }
 
-  await removeAccount()
   /** @type {Report} */
   let report
   try {
+    administrator = (await must("the lab's own service account", accessToken(accountKey.privateKey))).access_token
+    await removeAccount()
     await askAll()
     report = { kind: 'asked', checks }
   } catch (error) {
@@ -207,6 +209,8 @@ export async function checkService({ settings, ask, now = Date.now }) {
     // An acceptance counts, whatever failed after it.
     report = checks.some(({ result }) => result === 'accepted') ? { kind: 'asked', checks } : error.report
   }
+  // Nothing was made without it, and nothing can be removed.
+  if (administrator === null) return report
   try {
     await removeAccount()
   } catch (error) {

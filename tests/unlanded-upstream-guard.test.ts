@@ -1,8 +1,9 @@
 /**
  * Code of an upstream that has not landed never reaches main inside another branch (unlanded-upstream-guard.mts),
  * through each landing route by its real entry point: merge-batch.mjs, merge-stream.sh (single and --train) and the
- * force-land verb. Real git repos and real child processes; only the gate command is `true`. Each history is built once
- * and copied per case; the landings run as async children, so independent cases overlap.
+ * force-land verb. Real git repos; only the gate command is `true`. Each history is built once and copied per case.
+ * merge-stream.sh always runs as an async child, so independent cases overlap. merge-batch and force-land are real
+ * processes once per exit code; the other cases call the same entry in this one, as loading either costs ~1 CPU-s.
  */
 import assert from 'node:assert/strict'
 import {
@@ -20,14 +21,19 @@ import { after, describe, it, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { rebaseStreamOntoMain } from '../scripts/lib/kovo-dispatch-auto-repair.mts'
 import { plainGit, writeEarlyStart } from '../scripts/lib/kovo-dispatch-dag-early-record.mts'
+import { cli as queueCli } from '../scripts/lib/merge-train-queue-cli.mts'
 import { enqueueBranch } from '../scripts/lib/merge-train-queue-store.mts'
 import ts from 'typescript-v6'
 import { createRepoContext } from '../scripts/check-repo-invariants.mts'
 import { invariant } from '../scripts/static-invariants/landing-routes-check-unlanded-upstreams.mts'
 import { fixture, gitPort, type Fixture } from './helpers/dag-early-start-fixture.ts'
 import { forceLandFixture, X } from './helpers/force-land-fixture.ts'
+import { mergeBatchMain } from './helpers/merge-batch-cli.ts'
+import { exactEnv, runCliInProcess } from './helpers/run-cli-in-process.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
 
+// Read once: a CLI running in this process swaps TMPDIR for its own case's.
+const TMP = tmpdir()
 const UP = 'agents/up'
 const B = 'agents/down'
 const script = (rel: string) => fileURLToPath(new URL(`../scripts/${rel}`, import.meta.url))
@@ -68,7 +74,7 @@ after(() => copies.forEach(r => rmSync(r, { recursive: true, force: true })))
 
 /** An independent copy of `from`: its own repo, worktrees, home, state and tmp dirs. */
 function copyFixture(from: Fixture): Fixture {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'kovo-unlanded-')))
+  const root = realpathSync(mkdtempSync(join(TMP, 'kovo-unlanded-')))
   copies.push(root)
   cpSync(from.root, root, { recursive: true, verbatimSymlinks: true })
   const moved = (text: string) => text.replaceAll(from.root, root)
@@ -135,9 +141,15 @@ function routes(t: TestContext, f: Fixture) {
       '--gate-cmd',
       'true',
     )
+  const batchArgs = (branches: readonly string[]) => [...branches, '--remote-gate', 'off']
   return {
-    batch: (...branches: string[]) =>
-      run(process.execPath, script('merge-batch.mjs'), ...branches, '--remote-gate', 'off'),
+    batch: async (...branches: string[]) => {
+      const at = { cwd: f.repo, env: exactEnv(env) }
+      const r = await runCliInProcess(mergeBatchMain, batchArgs(branches), at)
+      return { code: r.status, out: `${r.stdout}\n${r.stderr}` }
+    },
+    batchProcess: (...branches: string[]) =>
+      run(process.execPath, script('merge-batch.mjs'), ...batchArgs(branches)),
     full: (branch: string) => stream(branch, '--full'),
     clearRedLock: (branch: string) => stream(branch, '--clear-red-lock'),
     train: (...branches: string[]) => stream('--train', ...branches),
@@ -175,8 +187,8 @@ describe('the three ways past', { concurrency: true }, () => {
     await refuses(s.f, () => routes(t, s.f).batch(`${B}-r2`))
   })
 
-  for (const route of ['batch', 'full', 'clearRedLock', 'train'] as const)
-    it(`a direct landing by ${route}`, async t => {
+  for (const route of ['batchProcess', 'full', 'clearRedLock', 'train'] as const)
+    it(`a direct landing by ${route === 'batchProcess' ? 'batch' : route}`, async t => {
       const s = started()
       await refuses(s.f, () => routes(t, s.f)[route](B))
     })
@@ -238,7 +250,7 @@ describe('the three ways past', { concurrency: true }, () => {
     assert.equal(s.git('rev-parse', 'main'), main)
   })
 
-  it('force-land of a failed ticket that carries the upstream; the next retry of it passes', t => {
+  it('force-land of a failed ticket that carries the upstream; the next retry of it passes', async t => {
     const f = forceLandFixture(t)
     const up = `${UP}-r2`
     const next = `${UP}-r3`
@@ -269,7 +281,21 @@ describe('the three ways past', { concurrency: true }, () => {
     assert.equal(refused.status, 1, refused.stderr)
     assert.match(refused.stderr, /FORCE_LAND_REFUSED .*reason=unlanded_upstream: /)
     assert.match(refused.stderr, REFUSED)
-    const own = f.cli(next)
+    const verb = [
+      'force-land',
+      '--repo',
+      f.repo,
+      '--branch',
+      next,
+      '--by',
+      'oncall',
+      '--reason',
+      'r',
+    ]
+    const own = await runCliInProcess(argv => queueCli(argv), verb, {
+      cwd: f.repo,
+      env: exactEnv(f.env),
+    })
     assert.equal(
       own.status,
       0,
@@ -315,7 +341,7 @@ describe('what must still land', { concurrency: true }, () => {
     const wt = s.branch(`${UP}-r2`, UP)
     s.f.git(wt, 'rebase', '-q', 'main')
     await refuses(s.f, () => r.batch(B))
-    await lands(s.f, 'docs/up2.md', () => r.batch(`${UP}-r2`))
+    await lands(s.f, 'docs/up2.md', () => r.batchProcess(`${UP}-r2`))
     // The copies landed under other shas: the dependent still holds the original upstream commits.
     await lands(s.f, 'docs/down.md', () => r.batch(B))
     // The next early start drops the record main caught up with.

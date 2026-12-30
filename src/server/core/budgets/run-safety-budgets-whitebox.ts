@@ -12,12 +12,13 @@ import { defaultRuntimeEnv } from '../fx/runtime-env.ts'
  * `packages/*server*` tree was reached (0 obligations at 4k vs 81 at 20k). `maxTotalBytes` scales with it (64 MiB)
  * so the byte ceiling does not become the new silent truncation point; the hard ceilings keep operator headroom
  * above the default (`KOVO_DAO_MAX_FILES` up to 50k) while staying OOM-bounded by `maxTotalBytes` <= 128 MiB.
+ * `maxDepth` defaults to its hard ceiling: the file and byte ceilings already bound the walk.
  */
 export const DATA_ACCESS_OBLIGATION_SCAN_DEFAULTS = {
   maxFiles: 20_000,
   maxFileBytes: 256 * 1024,
   maxTotalBytes: 64 * 1024 * 1024,
-  maxDepth: 14,
+  maxDepth: 24,
 } as const
 export const DATA_ACCESS_OBLIGATION_SCAN_HARD_CEILINGS = {
   maxFiles: 50_000,

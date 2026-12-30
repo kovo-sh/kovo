@@ -48,6 +48,7 @@ import type {
   SwarmLlmResponse,
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
+import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
 import { NO_FRONTIER_STORE, ZERO_SEAM_METRICS } from './helpers/seam-test-factory.ts'
@@ -83,7 +84,7 @@ function horizonSeam(horizon: ReturnType<typeof createStallCreditedRunTimeHorizo
     browser: null,
     allowedOrigins: [ORIGIN],
     swarmRuntime: {
-      factLog: { size: 0, orderedExchanges: () => [], getExchange: () => undefined },
+      factLog: new HostFactLog(),
     },
     transcript: { directory: tempDir('kovo-horizon-seam-'), sessionId: 'session-1' },
     signal: horizon.signal,

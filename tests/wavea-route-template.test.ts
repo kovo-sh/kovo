@@ -11,7 +11,10 @@ import {
   hasForeignTenantOrOwnerDisclosure,
   type ImpactStep,
 } from '../src/server/oracle-invariants.ts'
-import { normalizeRouteTemplate } from '../src/server/core/url/route-template.ts'
+import { parseSourceOperationKey } from '../src/server/core/url/lead-operation-key.ts'
+import { matchesTemplate, resolveUniqueRouteTemplate } from '../src/server/core/url/route-shape.ts'
+import { normalizeRouteTemplate, routeSegmentOf } from '../src/server/core/url/route-template.ts'
+import { operationMatchesLeadRoute } from '../src/server/engine/coding-swarm/swarm-board.ts'
 
 describe('Wave A #4: canonical normalizeRouteTemplate', () => {
   test('normalizes UUIDs, ULIDs, numeric IDs, hex/base64url tokens, prefixed IDs, and framework param templates', () => {
@@ -63,6 +66,54 @@ describe('Wave A #4: canonical normalizeRouteTemplate', () => {
     assert.equal(normalizeRouteTemplate('/api/api-v2/health-check'), '/api/api-v2/health-check')
     assert.equal(normalizeRouteTemplate('/api/v1/user_feed'), '/api/v1/user_feed')
     assert.equal(normalizeRouteTemplate('/trpc/user.getById'), '/trpc/user.getById')
+  })
+})
+
+describe('catch-all segments', () => {
+  const DEEP = '/api/auth/callback/saml-idp'
+
+  test('are told apart from one-segment parameters and literals', () => {
+    const kinds = {
+      literal: ['auth', '...slug', 'a*b'],
+      param: ['[id]', '{id}', ':id', '<int:id>'],
+      catch_all: ['[...slug]', '[[...slug]]', '%5B...slug%5D', ':slug+', ':slug*', '*', '*rest'],
+    }
+    for (const [kind, segments] of Object.entries(kinds))
+      for (const s of segments) assert.equal(routeSegmentOf(s).kind, kind, s)
+  })
+
+  test('match every segment left, and nothing outside their own prefix', () => {
+    assert.equal(matchesTemplate('/api/auth/[...nextauth]', DEEP), true)
+    assert.equal(matchesTemplate('/api/auth/[...nextauth]', '/api/auth/session'), true)
+    assert.equal(matchesTemplate('/api/auth/[...nextauth]', '/api/auth'), false)
+    assert.equal(matchesTemplate('/api/auth/[[...nextauth]]', '/api/auth'), true)
+    assert.equal(matchesTemplate('/api/auth/[...nextauth]', '/api/users/callback/saml-idp'), false)
+    assert.equal(matchesTemplate('/api/auth/[id]', DEEP), false)
+  })
+
+  test('yield to a more exact declared route, whatever the order', () => {
+    const routes = ['/api/[...rest]', '/api/[a]/[b]', '/api/auth/[...nextauth]', '/api/auth/[id]']
+    for (const declared of [routes, routes.toReversed()])
+      for (const [path, template] of [
+        ['/api/auth/x', '/api/auth/[id]'],
+        ['/api/orders/x', '/api/[a]/[b]'],
+        [DEEP, '/api/auth/[...nextauth]'],
+        ['/api/x/y/z', '/api/[...rest]'],
+      ] as const) {
+        const hit = resolveUniqueRouteTemplate(declared, path)
+        assert.equal(hit.kind === 'unique' ? hit.template : hit.kind, template, path)
+      }
+  })
+
+  test('a lead on the source spelling is about every path beneath it; its ledger template stays one key', () => {
+    const route = parseSourceOperationKey('GET /api/auth/[...nextauth]')
+    assert.equal(route, 'GET /api/auth/:nextauth+')
+    const isAbout = (operationKey: string) =>
+      operationMatchesLeadRoute({ origin: null, route }, { origin: null, operationKey })
+    assert.equal(isAbout(`GET ${DEEP}`), true)
+    assert.equal(isAbout('GET /api/users/callback/saml-idp'), false)
+    assert.equal(parseSourceOperationKey(route), route)
+    assert.equal(normalizeRouteTemplate('/api/auth/:nextauth+'), '/api/auth/:id')
   })
 })
 

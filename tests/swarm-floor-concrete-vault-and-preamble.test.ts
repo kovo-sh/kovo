@@ -14,6 +14,7 @@ import { buildCodingSwarmRuntimeFromSeam } from '../src/server/engine/coding-swa
 import { CODING_SWARM_PROOF_API_PREAMBLE } from '../src/server/engine/coding-swarm/swarm-floor.ts'
 import { CODING_SWARM_TOOLS } from '../src/server/engine/coding-swarm/tool-surface.ts'
 import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
+import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { WireTemplateCatalog } from '../src/server/engine/wire-template-catalog.ts'
 import { NO_FRONTIER_STORE, ZERO_SEAM_METRICS } from './helpers/seam-test-factory.ts'
 
@@ -45,7 +46,7 @@ describe('(a) seam bridge rt.vault.listConcreteGets', () => {
       routes: [],
       swarmRuntime: {
         persistSwarmLead: () => {},
-        factLog: { size: 0 },
+        factLog: new HostFactLog(),
         personas: new Map(),
         hostBreaker: { check: () => ({ quarantined: false }) },
       },

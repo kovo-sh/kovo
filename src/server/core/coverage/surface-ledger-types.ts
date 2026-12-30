@@ -10,12 +10,16 @@ import type {
   ScopedOperationKey,
 } from './operation-identity.ts'
 
-/** How the run learned of an operation: the repo's spec, a spec served live, a browser frame, or a source reading. */
+/**
+ * How the run learned of an operation: the repo's spec, a spec served live, a browser frame, a source reading, or the sign-in
+ * and token refresh requests the host itself made before the run (`auth_custody`).
+ */
 export type SurfaceDiscoverySource =
   | 'declared_spec'
   | 'served_spec'
   | 'wire_index'
   | 'source_attested'
+  | 'auth_custody'
 
 export interface SurfaceDiscovery extends OperationSpelling {
   readonly source: SurfaceDiscoverySource

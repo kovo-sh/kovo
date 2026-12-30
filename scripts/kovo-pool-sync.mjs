@@ -17,6 +17,8 @@
  * Missing lab manifests produce a warning because lab admission requires them.
  * GitHub credentials and pin ledgers stay node-local. Each registered node also gets ONLY its own registry entry as
  * its ~/.config/kovo/compute-pool.json (0600; lib/pool-node-registry.mts), so nodeRole() there resolves headless.
+ * A `testsOnly` node gets the guardian checkout (created when missing) and its deps, never credentials, state files, the
+ * worker image or foundry, whatever the flags; a missing Playwright Chromium is drift (lib/pool-sync-tests-only.mts).
  * `--check` reports drift without repairing it. Only structured remote state is reported.
  * Exit: 0 every node converged/synced, 1 drift or node error, 2 usage/config error.
  */
@@ -65,6 +67,12 @@ import {
   parseRootDepsResult,
   rootDepsSpec,
 } from './lib/pool-sync-deps.mts'
+import {
+  createCheckout,
+  probeChromium,
+  testsOnlyCtx,
+  testsOnlyEntry,
+} from './lib/pool-sync-tests-only.mts'
 
 export {
   CREDS_RESULT_MARKER,
@@ -166,14 +174,15 @@ export function resolveNodes(
   const source = resolvePoolSource(env, exists)
   // A pool file shares the compute-pool schema: parse it through the one registry parser.
   const poolEnv = source.file ? { ...env, KOVO_COMPUTE_POOL: readFile(source.file) } : env
-  // A testsOnly node is synced only when --nodes names it: the unattended sync of the whole pool leaves it alone.
-  const includeTestsOnlyNodes = opts.nodes.length > 0
-  const registry = loadPoolConfig({ env: poolEnv, readFile, exists, includeTestsOnlyNodes })
+  const io = { env: poolEnv, readFile, exists }
+  const registry = loadPoolConfig({ ...io, includeTestsOnlyNodes: true })
   const nodes = opts.nodes.length
     ? opts.nodes.map(n => {
         const reg = findRemoteNode(registry, n.name)
         const host = n.host !== n.name ? n.host : (reg?.host ?? n.host)
-        return { ...reg, name: n.name, host, local: n.name === 'local', registryEntry: reg }
+        const local = n.name === 'local'
+        const tests = local ? null : testsOnlyEntry(registry, { name: n.name, host }, io)
+        return { ...(tests ?? reg), name: n.name, host, local, registryEntry: reg }
       })
     : registry.map(n => ({ ...n, registryEntry: n }))
   const targets = nodes
@@ -185,7 +194,9 @@ export function resolveNodes(
       foundryDir: remoteLayoutDir(n, 'foundry'),
       dataDir: remoteLayoutDir(n, 'data', opts.remoteDataDir ?? null),
       ...(n.layout?.tmp ? { tmpDir: n.layout.tmp } : {}),
-      ownRegistry: n.registryEntry ? ownRegistry.ownNodeRegistry(n.registryEntry) : null,
+      ...(n.testsOnly ? { testsOnly: true, os: n.os } : {}),
+      ownRegistry:
+        n.registryEntry && !n.testsOnly ? ownRegistry.ownNodeRegistry(n.registryEntry) : null,
     }))
   return { nodes: targets, warnings: opts.nodes.length ? [] : source.warnings }
 }
@@ -251,6 +262,7 @@ export function buildStateScript({ repos, branch, image }) {
         `echo "${P}_ATTACHED=$(git symbolic-ref -q HEAD || echo detached)";${r.workerDeps ? depsProbe(P) : ''} )`,
     )
   }
+  if (image === null) return [...lines, 'echo IMAGE=skip'].join('\n')
   const fmt = shellQuote(`{{index .Config.Labels "${WORKER_IMAGE_LABEL}"}}`)
   lines.push(
     `if command -v docker >/dev/null 2>&1; then O="$(docker image inspect --format ${fmt} ${shellQuote(image)} 2>&1)"; R=$?; ` +
@@ -364,8 +376,8 @@ const short = sha => (sha ? sha.slice(0, 8) : '-')
 const blankRepo = state => ({ state, remoteHead: null, detail: null })
 const blankImage = state => ({ state, remoteHash: null, detail: null })
 
-function classifyRepo(st, sha) {
-  if (!st || st.repo !== 'ok') return { ...blankRepo('absent'), detail: 'remote_repo_missing' }
+function classifyRepo(st, sha, absent = 'absent') {
+  if (!st || st.repo !== 'ok') return { ...blankRepo(absent), detail: 'remote_repo_missing' }
   const state = st.head === sha && st.ref === sha ? 'ok' : 'drift'
   const detail = state === 'ok' ? null : st.attached
   return { state, remoteHead: st.head, detail }
@@ -374,7 +386,7 @@ function classifyRepo(st, sha) {
 function classifyImage(value, expected) {
   if (SHA_RE.test(value))
     return { state: value === expected ? 'ok' : 'stale', remoteHash: value, detail: null }
-  const known = value === 'missing' || value === 'nodocker' || value === 'error'
+  const known = ['missing', 'nodocker', 'error', 'skip'].includes(value)
   return known ? blankImage(value) : { ...blankImage('stale'), detail: 'unlabeled' }
 }
 
@@ -432,13 +444,16 @@ const emptyResult = (node, local) => ({
   status: 'error',
   error: null,
   guardian: blankRepo('error'),
-  foundry: blankRepo(local.foundry ? 'error' : 'skip'),
-  image: blankImage('error'),
+  foundry: blankRepo(local.foundry && !node.testsOnly ? 'error' : 'skip'),
+  image: blankImage(node.testsOnly ? 'skip' : 'error'),
   creds: { state: 'skip' },
   nodeRegistry: { state: 'skip' },
 })
 
-export async function syncNode(node, ctx) {
+export async function syncNode(node, poolCtx) {
+  const ctx = node.testsOnly ? testsOnlyCtx(node, poolCtx) : poolCtx
+  // Only a testsOnly node's missing checkout is created here; pool-join.sh owns every other node's.
+  const classify = (st, sha) => classifyRepo(st, sha, node.testsOnly ? 'missing' : 'absent')
   const spec = (key, dir, l) => ({ key, dir, sha: l.sha, root: l.root })
   const { guardian, foundry } = ctx.local
   const repos = [
@@ -448,7 +463,7 @@ export async function syncNode(node, ctx) {
   const query = async () => {
     const r = await ctx.ssh(
       node,
-      buildStateScript({ repos, branch: ctx.branch, image: ctx.local.image.name }),
+      buildStateScript({ repos, branch: ctx.branch, image: ctx.local.image?.name ?? null }),
     )
     return r.code === 0
       ? parseState(
@@ -472,14 +487,17 @@ export async function syncNode(node, ctx) {
   let rebuilt = false
   let depsAttempt = null
   let rootDeps = null
-  if (ctx.check && classifyRepo(before.repos.guardian, guardian.sha).state === 'ok')
+  if (ctx.check && classify(before.repos.guardian, guardian.sha).state === 'ok')
     rootDeps = await rootDepsRun('check')
   if (!ctx.check) {
-    for (const repo of repos)
-      if (classifyRepo(before.repos[repo.key], repo.sha).state === 'drift')
-        details[repo.key] = await syncRepo(node, repo, ctx)
+    for (const repo of repos) {
+      const { state } = classify(before.repos[repo.key], repo.sha)
+      if (!DRIFT_STATES.has(state)) continue
+      const refused = state === 'missing' ? await createCheckout(node, ctx) : null
+      details[repo.key] = refused ?? (await syncRepo(node, repo, ctx))
+    }
     const mid = Object.keys(details).length ? await query() : before
-    const guardianOk = mid && classifyRepo(mid.repos.guardian, guardian.sha).state === 'ok'
+    const guardianOk = mid && classify(mid.repos.guardian, guardian.sha).state === 'ok'
     if (guardianOk) rootDeps = await rootDepsRun('repair')
     if (guardianOk && WORKER_DEPS_DRIFT.has(mid.repos.guardian.workerDeps)) {
       const d = await ctx.ssh(node, buildWorkerDepsScript({ dir: node.repoDir }), {
@@ -487,7 +505,7 @@ export async function syncNode(node, ctx) {
       })
       depsAttempt = { error: d.code === 0 ? null : `worker_deps_exit_${d.code}` }
     }
-    const img = classifyImage(before.image, ctx.local.image.sourceHash)
+    const img = classifyImage(before.image, ctx.local.image?.sourceHash)
     if (ctx.withImage && (img.state === 'stale' || img.state === 'missing')) {
       if (guardianOk) {
         const script = buildImageBuildScript({ dir: node.repoDir, image: ctx.local.image.name })
@@ -500,15 +518,15 @@ export async function syncNode(node, ctx) {
   const after = ctx.check ? before : await query()
   if (!after) return { ...result, error: 'ssh_unreachable' }
   for (const repo of repos) {
-    const c = classifyRepo(after.repos[repo.key], repo.sha)
-    const wasDrift = classifyRepo(before.repos[repo.key], repo.sha).state === 'drift'
+    const c = classify(after.repos[repo.key], repo.sha)
+    const wasDrift = DRIFT_STATES.has(classify(before.repos[repo.key], repo.sha).state)
     const state = c.state === 'ok' && wasDrift ? 'synced' : c.state
     result[repo.key] = { ...c, state, detail: details[repo.key] ?? c.detail }
   }
   const depsNow = after.repos.guardian?.workerDeps ?? null
   result.guardian = foldWorkerDeps(result.guardian, depsNow, depsAttempt)
   result.guardian = foldRootDeps(result.guardian, rootDeps, { check: ctx.check })
-  const img = classifyImage(after.image, ctx.local.image.sourceHash)
+  const img = classifyImage(after.image, ctx.local.image?.sourceHash)
   const imageState = img.state === 'ok' && rebuilt ? 'rebuilt' : img.state
   const detail = imageDetail ?? img.detail
   result.image = { state: imageState, remoteHash: img.remoteHash, detail }
@@ -532,8 +550,13 @@ export async function syncNode(node, ctx) {
     NODE_REGISTRY_FILE,
     node.ownRegistry,
   )
+  if (node.testsOnly) {
+    const converged = ['ok', 'synced'].includes(result.guardian.state)
+    result.chromium = await probeChromium(node, { ssh: ctx.ssh, converged })
+  }
   const stateFileCells = [...STATE_FILES.map(([key]) => result.creds[key]), result.nodeRegistry]
-  const cells = [result.guardian, result.foundry, result.image, result.creds, ...stateFileCells]
+  const nodeCells = [result.guardian, result.foundry, result.image, result.creds, result.chromium]
+  const cells = [...nodeCells, ...stateFileCells]
   const states = cells.filter(Boolean).map(c => c.state)
   const ladder = [
     [ERROR_STATES, 'error'],
@@ -687,7 +710,12 @@ export function formatTable(res) {
     rows.push([
       n.node,
       ...[n.guardian, n.foundry, n.creds, n.image].map(cell),
-      words(n.status, n.error, `registry=${n.nodeRegistry?.state ?? 'skip'}`),
+      words(
+        n.status,
+        n.error,
+        `registry=${n.nodeRegistry?.state ?? 'skip'}`,
+        n.chromium && `chromium=${cell(n.chromium)}`,
+      ),
     ])
   const widths = rows[0].map((_, i) => Math.max(...rows.map(r => r[i].length)))
   const { local: l } = res
