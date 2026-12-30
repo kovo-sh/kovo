@@ -12,7 +12,7 @@ import { FIRESTORE_HOST, RULES_REFUSED } from '../assets/lab-firestore/names.mjs
 import { ranThrough } from './lab-boot-diagnostics.mjs'
 import { SEED_AGAIN } from './lab-database.mjs'
 import { FAKE_TLS_PORT, GATE_IMAGE, readOverride, TRUST_DIR } from './lab-egress.mjs'
-import { HELPER_HEALTH_TIMING } from './lab-ext.mjs'
+import { HARDENED, listensOn } from './lab-ext.mjs'
 import {
   FIREBASE_SERVICE, FIREBASE_VOLUME, FIRESTORE_EMULATOR_SERVICE, FIRESTORE_SERVICE,
 } from './lab-firebase-names.mjs'
@@ -35,7 +35,7 @@ export const FIRESTORE_NOT_COVERED = Object.freeze([
 ])
 
 const PROGRAM = [
-  'lab-firestore', ...['answers', 'certificate', 'files', 'jwt', 'keys'].map(name => `lab-firebase/${name}.mjs`),
+  'lab-firestore', ...['answers', 'certificate', 'files', 'jwt', 'keys', 'read-message'].map(name => `lab-firebase/${name}.mjs`),
 ]
 const FOLDER = 'firestore'
 const SETTINGS_FILE = `${FOLDER}/settings.json`
@@ -65,10 +65,6 @@ export function firestoreFiles({ projectId, firestore }, { cert, key }) {
   ]
 }
 
-const LISTENING =
-  `process.getBuiltinModule('node:net').connect(${FAKE_TLS_PORT},'127.0.0.1')` +
-  ".on('connect',()=>process.exit(0)).on('error',()=>process.exit(1))"
-
 /**
  * Both services as compose runs them, and the volume they need beside the lab's own.
  * @param {FirebaseOn} firebase @param {Record<string, string>} labels change with whatever the server is started from
@@ -76,12 +72,9 @@ const LISTENING =
 export const firestoreServices = ({ projectId }, labels) => ({
   services: {
     [FIRESTORE_SERVICE]: {
+      ...HARDENED,
       image: GATE_IMAGE,
-      init: true,
       user: 'node',
-      read_only: true,
-      cap_drop: ['ALL'],
-      security_opt: ['no-new-privileges:true'],
       entrypoint: ['node', `${TRUST_DIR}/${FOLDER}/lab-firestore/server.mjs`, `${TRUST_DIR}/${SETTINGS_FILE}`],
       labels,
       // The keys are there once the sign-in service has started.
@@ -90,7 +83,7 @@ export const firestoreServices = ({ projectId }, labels) => ({
         type: 'volume', source: FIREBASE_VOLUME, target: KEYS_DIR, read_only: true,
         volume: { subpath: posix.join('projects', projectId), nocopy: true },
       }],
-      healthcheck: { test: ['CMD', 'node', '-e', LISTENING], ...HELPER_HEALTH_TIMING },
+      healthcheck: listensOn(FAKE_TLS_PORT),
     },
     [FIRESTORE_EMULATOR_SERVICE]: emulatorService(labels),
   },

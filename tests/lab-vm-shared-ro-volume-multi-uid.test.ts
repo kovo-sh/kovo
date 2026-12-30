@@ -67,7 +67,14 @@ async function guestEngineBeside(
   volume: string,
 ): Promise<VmGuestEngine> {
   const { stdout } = await exec('sh', ['-c', 'command -v docker'])
-  const shim = `#!/bin/bash\nexec '${stdout.trim()}' "\${@//${volume}/${volume}-guest}"\n`
+  // This host has no guest's witness directory: a directory of the test stands for it.
+  const witness = join(dir, 'witness')
+  mkdirSync(witness)
+  chmodSync(witness, 0o777)
+  const shim = `#!/bin/bash
+set -- "\${@//${volume}/${volume}-guest}"
+exec '${stdout.trim()}' "\${@/#type=bind,source=\\/run\\/kovo-witness,/type=bind,source=${witness},}"
+`
   writeFileSync(join(dir, 'docker'), shim)
   chmodSync(join(dir, 'docker'), 0o755)
   const env = { ...process.env, PATH: `${dir}${delimiter}${process.env.PATH ?? ''}` }

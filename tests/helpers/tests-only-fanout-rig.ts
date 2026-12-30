@@ -51,20 +51,25 @@ export interface NodeScript {
   readonly loseRetries?: boolean
   /** Its streamed run finishes its first list only after `<node>:<kind>` has started. */
   readonly holdFor?: string
+  /** Its streamed run is lost right after its first batch: no receipt. */
+  readonly die?: boolean
+  /** Its streamed run prints its receipt only after `<node>:<kind>` ended as often as nodes are named here. */
+  readonly holdEnd?: readonly string[]
   /** Its first test run kills this process. */
   readonly kill?: number
   /** Its plan run prints this instead of the plan; '' prints none (it died). */
   readonly plan?: string
   /** Its plan run ends only after `<node>:<kind>` has started. */
   readonly holdPlanFor?: string
-  /** Its checks (tsc + static) alone: green or red; absent: they end without a verdict. */
-  readonly checks?: 'pass' | 'fail'
+  /** Its type check, beside its plan, is red. */
+  readonly checks?: 'fail'
   /** Printed as it is before its receipt, on stdout and on stderr. */
   readonly prints?: { readonly stdout?: string; readonly stderr?: string }
 }
 export interface RigRun {
-  /** `plan`: a plan alone; the plan beside the checks is `checks`. */
-  readonly kind: 'checks' | 'stream' | 'retry' | 'plan'
+  /** `plan`: a plan alone; the plan beside the checks is `checks`. `gate`: a merge-gate shard (mac-gate-rig.ts);
+   *  `queue`: the moment one was told END. */
+  readonly kind: 'checks' | 'stream' | 'retry' | 'plan' | 'gate' | 'queue'
   readonly node: string
   readonly files: readonly string[]
   /** `end`: it reached its own end (a cancelled run has none). */
@@ -89,6 +94,11 @@ if (kind === 'plan') { row('end'); process.exit(0) }
 if (${lost}) process.exit(75)
 row('end')
 const phasesMs = { plan: 0, setup: 0, tsc: 1, static: 1, tests: 0 }
+if (me.checks === 'fail') {
+  const bad = { ok: false, reason: 'tsc', detail: 'TS2322', failedFiles: [], firstError: 'TS2322' }
+  console.log(${JSON.stringify(RESULT_MARKER)} + JSON.stringify({ ...bad, elapsedMs: 1, selected: 0, deferredBuild: 0, selection: 'x', phasesMs }))
+  process.exit(1)
+}
 console.log(${JSON.stringify(RESULT_MARKER)} + JSON.stringify({ ok: true, tsc: 'ok', ran: [], elapsedMs: 1, selected: 0, deferredBuild: 0, selection: 'x', phasesMs }))
 `
 
@@ -108,15 +118,6 @@ const files = kind === 'checks' ? [] : JSON.parse(flag('--files'))
 const row = phase => appendFileSync(${JSON.stringify(runs)}, JSON.stringify({ kind, node, files, phase }) + '\\n')
 row('start')
 if (me.kill) try { process.kill(me.kill, 'SIGKILL') } catch {}
-if (kind === 'checks' && me.checks) {
-  row('end')
-  const ok = me.checks === 'pass'
-  const phasesMs = { plan: 0, setup: 0, tsc: 1, static: 1, tests: 0 }
-  const stats = { elapsedMs: 1, selected: 0, deferredBuild: 0, selection: 'x', phasesMs }
-  const bad = { ok, reason: 'tsc', detail: 'TS2322', failedFiles: [], firstError: 'TS2322' }
-  console.log(${JSON.stringify(RESULT_MARKER)} + JSON.stringify(ok ? { ok, tsc: 'ok', ran: [], ...stats } : { ...bad, ...stats }))
-  process.exit(ok ? 0 : 1)
-}
 if (kind === 'checks' || (kind === 'retry' && me.loseRetries)) process.exit(75)
 const first = files[0]
 if (me.holdFor && kind === 'stream')
@@ -133,7 +134,13 @@ if (kind === 'stream') {
     if (batch[0] === 'END') break
     files.push(...batch)
     console.log('[gate-batch] DONE ' + token + ' ' + n)
+    if (me.die) process.kill(process.pid, 'SIGKILL')
   }
+  if (me.holdEnd) until(me.holdEnd, () => {
+    const ended = readFileSync(${JSON.stringify(runs)}, 'utf8').split('\\n').filter(Boolean).map(l => JSON.parse(l))
+      .filter(r => r.phase === 'end').map(r => r.node + ':' + r.kind)
+    return me.holdEnd.every(e => ended.includes(e))
+  })
 }
 const hit = (rule, file) => (rule === 'first' ? file === first : (rule ?? []).includes(file))
 const suites = files.map(file => {

@@ -5,12 +5,21 @@
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { request } from 'node:https'
 import { test, type TestContext } from 'node:test'
 import { startFakeEmulator } from './helpers/fake-firestore-emulator.ts'
-import { PROJECT, startFirestoreLab } from './helpers/firestore-lab.ts'
+import { FIRESTORE, PROJECT, startFirestoreLab } from './helpers/firestore-lab.ts'
 import { askFirestore, differences } from './helpers/firestore-questions/index.ts'
-import { PLAIN_QUESTIONS } from './helpers/firestore-slice.ts'
+import {
+  askMessages,
+  MESSAGE_QUESTIONS,
+  messageDifferences,
+  PLAIN_QUESTIONS,
+} from './helpers/firestore-slice.ts'
 
+const { TOKEN_ADDRESSES }: any = await import(
+  '../packages/cli/assets/lab-firebase/administrator.mjs' as string
+)
 const { CALLS }: any = await import('../packages/cli/assets/lab-firestore/calls.mjs' as string)
 
 const RULES = readFileSync(new URL('./fixtures/firestore-questions.rules', import.meta.url), 'utf8')
@@ -69,14 +78,50 @@ test('two tokens in one request are refused, wherever they stand', async t => {
   assert.deepEqual(emulator.received(), [])
 })
 
-test('an access token without the right scope, a run-out one, and a session cookie give nothing', async t => {
+test('an access token opens what its scopes say at both services, wherever it was given out', async t => {
+  const { ask, rig, emulator } = await startLab(t)
+  const named = (names: string) =>
+    names.split(' ').map(name => `https://www.googleapis.com/auth/${name}`)
+  const localId = (await rig.person()).localId
+  assert.equal(TOKEN_ADDRESSES.length, 3)
+  for (const [scopes, accounts, firestore] of [
+    ['cloud-platform', 200, 200],
+    ['datastore', 403, 200],
+    ['identitytoolkit', 200, 403],
+    ['firebase', 200, 403],
+    ['identitytoolkit datastore', 200, 200],
+    ['devstorage.read_only datastore', 403, 200],
+  ] as const)
+    for (const address of TOKEN_ADDRESSES) {
+      const scope = named(scopes).join(' ')
+      const { body } = await rig.accessToken({ scope }, undefined, address)
+      const headers = { authorization: `Bearer ${body.access_token}` }
+      const at = `${scopes} from ${address}`
+      const answers = [
+        [await rig.admin('accounts:lookup', { localId: [localId] }, headers), accounts],
+        [await rig.admin('accounts:update', { localId, displayName: 'A' }, headers), accounts],
+        [await rig.list({}, headers), accounts],
+      ]
+      emulator.answerNext(200, DOCUMENT)
+      const before = emulator.received().length
+      answers.push([await ask(`${DOCUMENTS}/kc_open/a`, { headers }), firestore])
+      assert.equal(emulator.received().length - before, firestore === 200 ? 1 : 0, at)
+      for (const [answer, status] of answers) {
+        assert.equal(answer.status, status, at)
+        if (status === 200) continue
+        const { status: code, message } = answer.body.error
+        assert.equal(code, 'PERMISSION_DENIED')
+        assert.equal(message, 'Request had insufficient authentication scopes.')
+      }
+    }
+  const none = await rig.accessToken({ scope: named('devstorage.read_only').join('') })
+  assert.deepEqual([none.status, none.body.error], [400, 'invalid_scope'])
+})
+
+test('a run-out access token and a session cookie give nothing', async t => {
   const { ask, rig, user, emulator } = await startLab(t)
   const get = (token: string) =>
     ask(`${DOCUMENTS}/kc_open/a`, { headers: { authorization: `Bearer ${token}` } })
-  const scope = 'https://www.googleapis.com/auth/identitytoolkit'
-  const narrow = (await rig.accessToken({ scope })).body.access_token
-  const refused = await get(narrow)
-  assert.deepEqual([refused.status, refused.body.error.status], [403, 'PERMISSION_DENIED'])
   const full = (await rig.accessToken()).body.access_token
   const { body } = await rig.admin('createSessionCookie', {
     idToken: user.authorization.slice(7),
@@ -259,6 +304,119 @@ test('what the API does not know, and what the lab does not have, never reaches 
   const host = { ...administrator, host: 'www.googleapis.com' }
   assert.equal((await ask(`${DOCUMENTS}/kc_open/a`, { headers: host })).status, 404)
   assert.equal(emulator.received().length, 1, 'only the one that is fine')
+})
+
+test('what a message says beside its address is judged as at the real service, before the rules', async t => {
+  const { emulator, place, post, ask, administrator, user } = await startLab(t)
+  // The other four are for the emulator to judge.
+  const asked = MESSAGE_QUESTIONS.filter(id => !['V36', 'V37', 'V38', 'V39'].includes(id))
+  assert.equal(asked.length, 35 - 4)
+  assert.deepEqual(messageDifferences(await askMessages(place, asked)), [])
+  const patches = emulator.received().filter(({ method }) => method === 'PATCH')
+  assert.ok(patches.length > 0)
+  for (const { body } of patches) assert.deepEqual(Object.keys(body), ['fields'])
+
+  const before = emulator.received().length
+  const id = { fieldPath: '__name__' }
+  const link = { fieldPath: 'link' }
+  const there = {
+    referenceValue: nameOf('kc_open/a').replace(PROJECT, 'another-project'),
+  }
+  const from = [{ collectionId: 'kc_open' }]
+  const many = { arrayValue: { values: [{ referenceValue: nameOf('kc_open/a') }, there] } }
+  const filter = (field: object, op: string, value: object) => ({
+    fieldFilter: { value, op, field },
+  })
+  const both = {
+    compositeFilter: { op: 'AND', filters: [filter(id, 'IN', many)] },
+  }
+  const orderBy = [{ field: link }, { field: id }]
+  const [database, cursor] = [/^The request was for database '/, /^The cursor key is in a diff/]
+  const [infinite, text] = [/exceeds the range of double\.$/, /\(TYPE_DOUBLE\), "-1e999"$/]
+  const write = (inner: string) =>
+    `{"writes":[{"update":{"name":"${DOCUMENT.name}","fields":{"a":${inner}}}}]}`
+  const query = (structured: object) => [
+    [':runQuery', JSON.stringify({ structuredQuery: structured })],
+    [
+      ':runAggregationQuery',
+      JSON.stringify({
+        structuredAggregationQuery: { ...COUNT, structuredQuery: structured },
+      }),
+    ],
+  ]
+  for (const [requests, words] of [
+    [query({ from, where: filter(id, 'IN', many) }), database],
+    [query({ from, where: both }), database],
+    [query({ from, orderBy, endAt: { values: [there, there] } }), cursor],
+    [query({ from: [{ collectionId: 'a/b' }] }), /^Collection id "a\/b" is invalid because it/],
+    [[['/kc_open', '{"name":"x","fields":{}}']], /^document\.name must not be set$/],
+    [[[':commit', write('{"doubleValue":-1e999}')]], infinite],
+    [[[':commit', write('{"geoPointValue":{"latitude":1e999}}')]], infinite],
+    [[[':commit', write('{"arrayValue":{"values":[{"doubleValue":"-1e999"}]}}')]], text],
+  ] as const)
+    for (const [path, body] of requests)
+      for (const headers of [administrator, user, {}]) {
+        const answer = await ask(DOCUMENTS + path, { method: 'POST', headers, body })
+        assert.equal(answer.status, 400, `${path} ${body}`)
+        assert.match(errorIn(answer).message, words)
+      }
+  assert.equal(emulator.received().length, before, 'none of them arrived')
+
+  // A field may hold such a reference, so a query may ask for it.
+  for (const structured of [
+    { from, where: filter(link, 'EQUAL', there) },
+    { from, orderBy, startAt: { values: [there, { referenceValue: nameOf('kc_open/a') }] } },
+  ]) {
+    emulator.answerNext(200, [])
+    assert.equal((await post(':runQuery', { structuredQuery: structured })).status, 200)
+  }
+  const wrong = { method: 'PATCH', headers: administrator, body: '{"name":5}' }
+  assert.equal((await ask(`${DOCUMENTS}/kc_open/a`, wrong)).status, 400)
+  emulator.answerNext(200, DOCUMENT)
+  assert.equal((await post('/kc_open', { name: '', fields: {} })).status, 200)
+  assert.deepEqual(emulator.received().at(-1)?.body, { fields: {} })
+})
+
+test('who is refused by the headers hears it before the message has come, and a message that breaks off changes nothing', async t => {
+  const { emulator, started, administrator, log } = await startLab(t)
+  /** Says that 200 MB follow, sends 1 MB, and waits for the answer or breaks off. */
+  const begin = (path: string, headers: object) => {
+    const to = {
+      host: '127.0.0.1',
+      port: started.port,
+      path,
+      method: 'POST',
+      agent: false,
+    } as const
+    const length = { 'content-length': String(200 * 2 ** 20) }
+    const req = request({
+      ...{ ...to, servername: FIRESTORE, rejectUnauthorized: false },
+      headers: { host: FIRESTORE, ...length, ...headers },
+    })
+    req.on('error', () => {})
+    req.write(Buffer.alloc(2 ** 20, ' '))
+    return req
+  }
+  const commit = `${DOCUMENTS}:commit`
+  for (const [path, headers, status] of [
+    [commit, { authorization: 'Bearer owner' }, 401],
+    [`${commit}?access_token=x`, administrator, 403],
+    [commit.replace(PROJECT, 'another-project'), administrator, 403],
+    [commit.replace('(default)', 'other'), administrator, 404],
+    [`${DOCUMENTS}:kovo`, administrator, 404],
+    [commit, { ...administrator, host: 'www.googleapis.com' }, 404],
+  ] as const) {
+    const req = begin(path, headers)
+    const got = await new Promise(done => req.on('response', res => done(res.statusCode)))
+    req.destroy()
+    assert.equal(got, status, path)
+  }
+  const cut = begin(commit, administrator)
+  await new Promise<void>(done => cut.write(' ', () => done()))
+  cut.destroy()
+  while (!log.some(line => line.includes('request broke off')))
+    await new Promise(done => setImmediate(done))
+  assert.deepEqual(emulator.received(), [])
 })
 
 test('names and values arrive as they were sent, also those a JavaScript object treats specially', async t => {

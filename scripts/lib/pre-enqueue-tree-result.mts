@@ -169,7 +169,7 @@ export function fanoutReply(
   if (exit.kind === 'inconclusive') return inconclusive(exit.fault, `${exit.detail}: ${r.stderr}`)
   let outcome: InfraVerdict<{
     plan?: unknown
-    result?: { testsOnlyPassed?: string[]; testsBeforePrimaryMs?: number }
+    result?: { testsBeforePrimaryMs?: number }
   } | null>
   try {
     outcome = JSON.parse(r.stdout) as typeof outcome
@@ -183,7 +183,7 @@ export function fanoutReply(
   const plan = outcome.value.plan as { tests?: unknown; selection?: unknown } | null | undefined
   const tests = plan ? parseShardTestList(JSON.stringify(plan.tests)) : null
   const result = parseTreeResult(JSON.stringify(outcome.value.result))
-  const { testsOnlyPassed: there, testsBeforePrimaryMs } = outcome.value.result ?? {}
+  const { testsBeforePrimaryMs } = outcome.value.result ?? {}
   if (
     !tests ||
     typeof plan?.selection !== 'string' ||
@@ -196,7 +196,6 @@ export function fanoutReply(
     ...result,
     ...stats(tests.length, 0, plan.selection),
     sharded: result.sharded,
-    ...(there?.length ? { testsOnlyPassed: there } : {}),
     ...(testsBeforePrimaryMs === undefined ? {} : { testsBeforePrimaryMs }),
   })
 }

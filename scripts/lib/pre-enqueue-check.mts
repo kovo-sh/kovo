@@ -153,9 +153,6 @@ export interface PreEnqueueStats {
   /** Case counts per finished test file: what the fan-out reads of a tests-only machine (tests-only-failures.mts).
    *  Dropped from a settled check. */
   suites?: SuiteCases[]
-  /** Files that passed only on a tests-only machine (tests-only-trust.mts). Such a result is no proof for a landing:
-   *  its verdict row says so (pre-enqueue-deferral.mts). */
-  testsOnlyPassed?: string[]
   /** How long test shards ran before the check's worker was placed (pre-enqueue-mac-first.mts); absent: none waited. */
   testsBeforePrimaryMs?: number
 }

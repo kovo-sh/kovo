@@ -7,7 +7,8 @@
  * `secret(slot)` (the host-custodied vault-value placeholder, substituted only on its allowed login hops). Slots
  * are chosen from the configured topology alone (tenant + declared role rank, never names or vocabulary), in
  * `kovo.personas` order:
- *   - `owner`    — the first authenticated persona;
+ *   - `owner`    — the first authenticated persona below `ADMIN_RANK` that shares its tenant with an `admin`, else the
+ *                  first below it with a `peer`, else the first below it, else the first authenticated persona;
  *   - `outsider` — the first authenticated persona in a different (configured) tenant than `owner`;
  *   - `peer`     — another authenticated persona of `owner`'s tenant with the same declared rank;
  *   - `admin`    — an authenticated persona of `owner`'s tenant whose declared rank outranks `owner`'s AND sits at the
@@ -148,6 +149,19 @@ const outranks = (a: SandboxPersonaView, b: SandboxPersonaView): boolean =>
 const adminOver = (a: SandboxPersonaView, owner: SandboxPersonaView): boolean =>
   outranks(a, owner) && a.rank !== null && a.rank >= ADMIN_RANK
 
+/** The `owner` slot: a sub-admin persona whose own tenant fills the most telling slots, whatever the roster order. */
+function ownerOf<P extends SandboxPersonaView>(authed: readonly P[]): P | undefined {
+  const members = authed.filter(p => p.rank === null || p.rank < ADMIN_RANK)
+  const hasMate = (p: P, fits: (mate: P, owner: P) => boolean): boolean =>
+    p.tenant !== null && authed.some(m => m.id !== p.id && m.tenant === p.tenant && fits(m, p))
+  return (
+    members.find(p => hasMate(p, adminOver)) ??
+    members.find(p => hasMate(p, sameRank)) ??
+    members[0] ??
+    authed[0]
+  )
+}
+
 /** The structural slot assignment over `kovo.personas` (see the module doc). */
 export function userSlotsOf<P extends SandboxPersonaView>(
   personas: readonly P[],
@@ -160,7 +174,7 @@ export function userSlotsOf<P extends SandboxPersonaView>(
     )
   }
   const authed = personas.filter(p => p.authenticated)
-  const owner = authed[0]
+  const owner = ownerOf(authed)
   const tenant = owner?.tenant ?? null
   const tenantMates =
     owner === undefined || tenant === null

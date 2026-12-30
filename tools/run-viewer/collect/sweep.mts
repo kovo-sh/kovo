@@ -14,6 +14,7 @@ import { isMachineName } from '../remote.ts'
 import type { DiskReserve } from '../shared.ts'
 import {
   checkDiskReserve,
+  collectedRuns,
   DEFAULT_DEST,
   DEFAULT_MIN_FREE_GB,
   destProblem,
@@ -21,7 +22,6 @@ import {
   parseMinFreeGb,
   realTarget,
   setting,
-  storageReport,
 } from './destination.ts'
 import { type SweepOutcome, sweepRoots } from './sweep-runs.ts'
 
@@ -134,12 +134,12 @@ const {
   disk_reserve_reached: _,
   ...listed
 } = counts
-const storage = storageReport(dest, readManifest(dest), Date.now())
+const totalRuns = collectedRuns(readManifest(dest))
 if (args.json) {
   const place = { benchHost, dest, onBenchHost, received: received.runs, delivered }
   const passedOver = { olderFormatSkipped, unreadableFolders }
   const state = { problems, diskReserve }
-  console.log(JSON.stringify({ ...listed, ...passedOver, notCopied, ...place, ...state, ...storage }))
+  console.log(JSON.stringify({ ...listed, ...passedOver, notCopied, ...place, ...state, totalRuns }))
 } else {
   const reasons = Object.entries(notCopied).map(([reason, n]) => `${reason}: ${n}`)
   const why = reasons.length === 0 ? '' : ` (${reasons.join(', ')})`
@@ -147,8 +147,7 @@ if (args.json) {
     `collected: ${counts.collected}, already_collected: ${counts.already_collected}, ` +
       `not_copied: ${counts.not_copied}${why}, refused: ${counts.refused}, unfinished: ${counts.unfinished}`,
   )
-  const { totalRuns, totalBytes, bytesPerDay } = storage
-  console.log(`storage: ${totalRuns} runs, ${totalBytes} bytes, ~${bytesPerDay} bytes/day`)
+  console.log(`storage: ${totalRuns} runs`)
   if (olderFormatSkipped > 0) console.log(`skipped, in an older format: ${olderFormatSkipped}`)
   if (unreadableFolders > 0) console.log(`folders that could not be read: ${unreadableFolders}`)
   if (received.runs > 0) console.log(`received from other machines: ${received.runs}`)

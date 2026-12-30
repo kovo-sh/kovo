@@ -165,8 +165,6 @@ async function upgradeStack(ctx, flags) {
     return agentExitCode('upgrade', 'env_missing')
   }
   requireStack(config)
-  // Before anything else of Kovo starts, also when Docker was on.
-  await holdAndTell(ctx, () => labEngine(ctx, home, config), home)
   const before = readState(home)
   const previousTag = before.tag ?? null
 
@@ -192,6 +190,8 @@ async function upgradeStack(ctx, flags) {
     }
     log(`[kovo] --force: upgrading without an active-scan check (${scans.reason}); any running scan will be interrupted.`)
   }
+  // Before anything else of Kovo starts, also when Docker was on. It can stop a lab, and a scan can be at work on that one.
+  await holdAndTell(ctx, () => labEngine(ctx, home, config), home)
 
   if (!flags.tag) await maybePrintUpdateHint(ctx, flags, DEFAULT_IMAGE_TAG)
 

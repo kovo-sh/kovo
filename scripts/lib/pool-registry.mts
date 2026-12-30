@@ -23,7 +23,7 @@
  * with BROKER_NODE_FORBIDDEN; not allowed on `local`), `gateDisabled` (the node never takes a merge gate or a
  * merge-train check; pool-profiles `partitionByNodeRole` + gate-worker-health `drainUnhealthyGateNodes`; pre-enqueue
  * checks, worker gates and coding / research / ops jobs still place there), `testsOnly` (a machine that only runs test
- * files: `loadPoolConfig` drops it unless `includeTestsOnlyNodes`, even under `includeBrokerNodes`, and
+ * files, for pre-queue checks and, unless it is also `gateDisabled`, merge gates: `loadPoolConfig` drops it unless `includeTestsOnlyNodes`, even under `includeBrokerNodes`, and
  * `assertDispatchTarget` refuses any other run aimed at it with TESTS_ONLY_NODE_FORBIDDEN; not allowed on `local` or
  * with `brokerNode`), `os` (`linux` | `darwin`; unset = `linux`; `darwin` requires `testsOnly`). `arch` is
  * `x86_64` | `aarch64` (`arm64`, the macOS `uname -m`, is read as `aarch64`).
@@ -756,7 +756,7 @@ export function assertDispatchTarget(
   if (testsOnly)
     throw new PoolConfigError(
       `${TESTS_ONLY_NODE_FORBIDDEN}: node "${testsOnly.name}" is testsOnly: ` +
-        'only the test-only shards of the pre-queue check may run on it',
+        'only test-only shards may run on it',
     )
 }
 

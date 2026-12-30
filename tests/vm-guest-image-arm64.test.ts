@@ -20,17 +20,14 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs'
-import { connect } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { createInterface } from 'node:readline'
 import { describe, test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { assertSandboxRuleVmArgv } from '../src/server/runtime/lab/sandbox-rule-vm.ts'
 import {
   readVmGuestGenerationId,
   sendVmGuestGeneration,
-  vmGuestMac,
 } from '../src/server/runtime/lab/vm/vm-guest-agent.ts'
 import {
   provisionVmGuestImage,
@@ -42,11 +39,11 @@ import {
   kvmGuestShape,
 } from '../src/server/runtime/lab/vm/vm-machine-spec.ts'
 import type { VmMachineShape } from '../src/server/runtime/lab/vm/vm-machine-spec.ts'
-import { startForTest } from './helpers/spawn-async.ts'
+import { sendToGuest, startGuestAgent } from './helpers/vm-guest-agent-process.ts'
 import { REQUIRE_KVM, provisionedGuestImage } from './helpers/vm-host-artifacts.ts'
 
-/** Recorded before aarch64 existed: another value makes every provisioned x86_64 host build its image again. */
-const X86_64_RECIPE_ID = 'bdf643f866d307e44abc65411f93da2983f3bb43ea570811e960b83e4eeadbe6'
+/** Another value makes every provisioned x86_64 host build its image again: change it only with the recipe. */
+const X86_64_RECIPE_ID = '59b9541f69f6cadfdc621b41c468364bf4080cd6ec128bf06c016d9e258f11bb'
 const SNAPSHOT_HOST = resolve(import.meta.dirname, '../scripts/lib/snapshot-host.mts')
 const sha256 = (data: string): string => createHash('sha256').update(data).digest('hex')
 const { signal } = new AbortController()
@@ -230,66 +227,17 @@ describe('aarch64 guest image', () => {
   })
 })
 
-/** Runs the guest's `agent.py` here: its key and engine socket under `dir`, free ports, and a recorder for the RNG ioctls. */
-const AGENT_HARNESS = String.raw`
-import fcntl, json, os, socketserver, sys
-context, state = sys.argv[1:]
-def ioctl(fd, request, arg=b""):
-    if os.path.exists(state + "/refuse"): raise PermissionError("ioctl refused")
-    with open(state + "/ioctls", "a") as f: f.write(json.dumps([os.readlink("/proc/self/fd/%d" % fd.fileno()), request, arg.hex()]) + "\n")
-fcntl.ioctl = ioctl
-activate = socketserver.TCPServer.server_activate
-def announce(self):
-    activate(self); print(self.RequestHandlerClass.__name__, self.server_address[1], flush=True)
-socketserver.TCPServer.server_activate = announce
-source = open(context + "/agent.py").read()
-for old, new in [("/agent.key", context + "/agent.key"), ("/var/run/docker.sock", state), ('"0.0.0.0", 7000', '"127.0.0.1", 0'), ('"0.0.0.0", 8080', '"127.0.0.1", 0')]:
-    assert old in source, old
-    source = source.replace(old, new)
-exec(compile(source, "agent.py", "exec"), {"__name__": "agent"})
-`
-
-/** Send one sealed operation, as the host does; `null` when the guest drops the connection without a reply. */
-async function send(port: number, key: Buffer, operation: object): Promise<unknown> {
-  const socket = connect({ host: '127.0.0.1', port })
-  try {
-    const lines = createInterface({ input: socket })[Symbol.asyncIterator]()
-    const { challenge } = JSON.parse(String((await lines.next()).value)) as { challenge: string }
-    const body = JSON.stringify({ ...operation, nonce: 'ab'.repeat(32) })
-    const mac = vmGuestMac(key, 'request', [challenge, body])
-    socket.write(`${JSON.stringify({ body, mac })}\n`)
-    const reply = await lines.next()
-    return reply.done === true ? null : JSON.parse(JSON.parse(String(reply.value)).body)
-  } finally {
-    socket.destroy()
-  }
-}
-
 test('the aarch64 guest reports the id the host sent, and only once its kernel RNG has reseeded for it', async t => {
   const h = node(t)
   const { agentKey } = await h.provision('aarch64')
-  const state = join(h.home, 'state')
-  mkdirSync(state)
-  const { child, output } = startForTest(t, 'python3', ['-c', AGENT_HARNESS, h.context, state], {
-    cwd: h.home,
-    env: h.env,
+  const agent = await startGuestAgent(t, {
+    ...{ context: h.context, key: agentKey, home: h.home, env: h.env },
   })
-  assert.ok(child.stdout)
-  let port = 0
-  for await (const line of createInterface({ input: child.stdout })) {
-    if (!line.startsWith('Agent ')) continue
-    port = Number(line.slice('Agent '.length))
-    break
-  }
-  assert.ok(port > 0, `the agent does not listen: ${output()}`)
-  const target = { hostPort: port, key: agentKey }
+  const { target, state } = agent
+  const port = target.hostPort
   const reset = (generationId: string) =>
-    send(port, agentKey, { op: 'generation_reset', generationId })
-  const ioctls = () =>
-    readFileSync(join(state, 'ioctls'), 'utf8')
-      .trimEnd()
-      .split('\n')
-      .map(line => JSON.parse(line) as [string, number, string])
+    sendToGuest(port, agentKey, { op: 'generation_reset', generationId })
+  const ioctls = () => agent.noted('ioctls') as [string, number, string][]
 
   await assert.rejects(readVmGuestGenerationId(target, signal), /closed before its reply/)
 
@@ -323,7 +271,7 @@ test('the aarch64 guest reports the id the host sent, and only once its kernel R
   assert.equal(ioctls().length, before, 'an x86_64 guest has a device: nothing is sent')
   assert.deepEqual(await reset(clone), { ok: true })
 
-  assert.equal(await send(port, Buffer.alloc(32), { op: 'generation_reset' }), null)
+  assert.equal(await sendToGuest(port, Buffer.alloc(32), { op: 'generation_reset' }), null)
   assert.equal(await readVmGuestGenerationId(target, signal), clone, 'an unsealed reset is ignored')
 
   writeFileSync(join(state, 'refuse'), '')

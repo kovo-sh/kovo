@@ -129,11 +129,10 @@ const onMacs = (runs: readonly RigRun[]) => [...ranOn(runs, MAC), ...ranOn(runs,
 const allRan = (runs: readonly RigRun[]) => onMacs(runs).length === TESTS.length
 const kinds = (runs: readonly RigRun[], kind: RigRun['kind']) =>
   runs.filter(r => r.kind === kind && r.phase === 'start').map(r => r.node)
-const GREEN = { [PRIMARY]: { checks: 'pass' } } as const
 
 describe('a check whose worker is taken', { concurrency: 3 }, () => {
-  test('tests start and finish on the machines; the worker then runs the checks alone', async t => {
-    const { result, stderr, before, runs } = await rigFor(t, { taken: true }).check(GREEN, allRan)
+  test('tests start and finish on the machines; the worker then runs no test', async t => {
+    const { result, stderr, before, runs } = await rigFor(t, { taken: true }).check({}, allRan)
     assert.ok(result.ok && !result.skipped, stderr)
     assert.deepEqual(kinds(before, 'checks'), [], 'no worker yet')
     assert.equal(kinds(before, 'plan').length, 1)
@@ -141,8 +140,6 @@ describe('a check whose worker is taken', { concurrency: 3 }, () => {
     assert.deepEqual(kinds(runs, 'checks'), [PRIMARY])
     assert.deepEqual(ranOn(runs, PRIMARY), [], 'nothing was left for the worker')
     assert.deepEqual([...(result.ran ?? [])].sort(), [...TESTS].sort())
-    // The selection itself is a tests-only machine's word: no file of it is proof for a landing.
-    assert.deepEqual(result.testsOnlyPassed, [...TESTS].sort())
     assert.ok((result.testsBeforePrimaryMs ?? 0) > 0)
     assert.match(stderr, /place_wait_ms=[1-9]\d* .* tests_before_primary_ms=[1-9]\d*/)
     assert.match(stderr, /POST_JOB_PLACEMENT_WAIT job=work kind=pre-enqueue-check/)
@@ -150,7 +147,7 @@ describe('a check whose worker is taken', { concurrency: 3 }, () => {
 
   test('a file that fails or skips cases on a machine is open until the worker ran it', async t => {
     const macs = { fail: ['tests/f1.test.ts'], skip: ['tests/f2.test.ts'] }
-    const script = { ...GREEN, [MAC]: macs, [MAC2]: macs }
+    const script = { [MAC]: macs, [MAC2]: macs }
     const { result, stderr, runs } = await rigFor(t, { taken: true }).check(script, allRan)
     assert.ok(result.ok && !result.skipped, stderr)
     assert.deepEqual(ranOn(runs, PRIMARY).sort(), ['tests/f1.test.ts', 'tests/f2.test.ts'])
@@ -158,7 +155,7 @@ describe('a check whose worker is taken', { concurrency: 3 }, () => {
 
   test('a file that fails on the worker too fails the branch, with the output of the worker', async t => {
     const bad = { fail: ['tests/f1.test.ts'] }
-    const script = { [PRIMARY]: { checks: 'pass', ...bad }, [MAC]: bad, [MAC2]: bad } as const
+    const script = { [PRIMARY]: bad, [MAC]: bad, [MAC2]: bad } as const
     const { result, stderr } = await rigFor(t, { taken: true }).check(script, allRan)
     assert.ok(!result.ok, stderr)
     assert.deepEqual(result.failedFiles, ['tests/f1.test.ts'])
@@ -175,7 +172,7 @@ describe('a check whose worker is taken', { concurrency: 3 }, () => {
   test('no worker within the wait: inconclusive, whatever the machines proved', async t => {
     const rig = rigFor(t, { taken: true })
     rig.env.KOVO_POST_JOB_REMOTE_WAIT_MAX_MS = '12000'
-    const { result, stderr, runs } = await rig.check(GREEN)
+    const { result, stderr, runs } = await rig.check({})
     assert.ok(result.ok && /^infra-inconclusive:unplaced /.test(result.skipped ?? ''), stderr)
     assert.ok(onMacs(runs).length > 0, stderr)
     assert.deepEqual(kinds(runs, 'checks'), [])
@@ -193,7 +190,7 @@ describe('a check whose worker is taken', { concurrency: 3 }, () => {
       `${JSON.stringify({ file: only, blob })}\n`,
     )
     const hold = { holdFor: `${PRIMARY}:stream` }
-    const script = { ...GREEN, [MAC]: hold, [MAC2]: hold }
+    const script = { [MAC]: hold, [MAC2]: hold }
     const started = (runs: readonly RigRun[]) => kinds(runs, 'stream').length > 0
     const { result, stderr, runs } = await rig.check(script, started)
     assert.ok(result.ok && !result.skipped, stderr)
@@ -203,17 +200,27 @@ describe('a check whose worker is taken', { concurrency: 3 }, () => {
     assert.match(stderr, /PRE_ENQUEUE_PRIMARY_JOIN/)
   })
 
+  test('a file only the plan of the worker names runs there, and the pass covers it', async t => {
+    const all = [...TESTS, 'tests/more.test.ts']
+    const script = { [PRIMARY]: { plan: planOf(all) } }
+    const { result, stderr, runs } = await rigFor(t, { taken: true }).check(script, allRan)
+    assert.ok(result.ok && !result.skipped, stderr)
+    assert.deepEqual(ranOn(runs, PRIMARY), ['tests/more.test.ts'])
+    assert.deepEqual([...(result.ran ?? [])].sort(), all.sort())
+    assert.match(stderr, /PRE_ENQUEUE_PLAN_MISSED files=1/)
+  })
+
   test('a machine that dies over the plan is passed over: another one plans', async t => {
     const rig = rigFor(t, { taken: true })
     const dying = { [MAC]: { plan: '' } }
-    const { result, stderr, runs } = await rig.check({ ...GREEN, ...dying }, allRan)
+    const { result, stderr, runs } = await rig.check({ ...dying }, allRan)
     assert.ok(result.ok && !result.skipped, stderr)
     assert.equal(kinds(runs, 'plan').at(-1), MAC2)
   })
 
   test('the worker comes before the plan: it plans itself, and the machines join as peers', async t => {
     const slow = { holdPlanFor: `${PRIMARY}:checks` }
-    const script = { ...GREEN, [MAC]: slow, [MAC2]: slow }
+    const script = { [MAC]: slow, [MAC2]: slow }
     const planning = (runs: readonly RigRun[]) => kinds(runs, 'plan').length > 0
     const { result, stderr, runs } = await rigFor(t, { taken: true }).check(script, planning)
     assert.ok(result.ok && !result.skipped, stderr)
@@ -255,12 +262,11 @@ describe('a check whose worker is taken', { concurrency: 3 }, () => {
     const refusedTwice = (runs: readonly RigRun[]) =>
       runs.filter(r => r.kind === 'plan' && r.phase === 'end').length === 2
     const rig = rigFor(t, { taken: true })
-    const { result, stderr, runs } = await rig.check({ ...GREEN, ...wrong }, refusedTwice)
+    const { result, stderr, runs } = await rig.check({ ...wrong }, refusedTwice)
     assert.ok(result.ok && !result.skipped, stderr)
     assert.match(stderr, /PLAN_REFUSED node=rig-mac .*no tests\/none\.test\.ts/)
     assert.deepEqual([...(result.ran ?? [])].sort(), [...TESTS].sort())
     assert.deepEqual(kinds(runs, 'checks'), [PRIMARY], 'plan and checks in one run')
-    assert.ok((result.testsOnlyPassed ?? []).length < TESTS.length, 'the plan is the worker’s own')
   })
 })
 
@@ -270,7 +276,7 @@ test('a worker that is free at once, or no such machine at all: nothing starts e
       const rig = rigFor(t, o)
       const at = Date.now() + 1500
       const { result, stderr, runs } = await rig.check(
-        GREEN,
+        {},
         o.taken ? () => Date.now() > at : undefined,
       )
       assert.ok(result.ok && !result.skipped, stderr)

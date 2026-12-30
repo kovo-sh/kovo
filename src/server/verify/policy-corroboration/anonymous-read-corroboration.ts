@@ -20,6 +20,7 @@ import { isNumericSegment, isOrdinalSegment } from '../../core/url/id-segment-sh
 import { leadPathTemplateOf } from '../../core/url/lead-operation-key.ts'
 import { isTransportHeaderKey } from '../../kernel/fact-graph/predicates.ts'
 import { CAPABILITY_FLOOR_CHARS } from '../../kernel/support/tenancy-visibility-helpers.ts'
+import { isValidBaselineObjectId } from '../../kernel/support/value-provenance.ts'
 import { authDenialOf, foldOutcome, foldStatus, outcomeIsOk } from '../../protocol/wire-outcome.ts'
 import { routeEffectPlaneOf } from '../coding-prove/prove-oracle-routing.ts'
 import {
@@ -77,6 +78,10 @@ function disclosedMintsOf(snapshot: KernelInputSnapshotV1, probe: KisFact): read
   )
 }
 
+/** An all-digit id no counter or clock reading reaches (a 64-bit snowflake), by the kernel's own floor for one. */
+const isIssuedNumeral = (value: string): boolean =>
+  isNumericSegment(value) && isValidBaselineObjectId(value)
+
 /**
  * The ids a path names. A serial is an id only inside its collection (`posts/7` is not `orders/7`); any other id names one
  * object wherever it stands.
@@ -87,7 +92,8 @@ function pathObjectsOf(f: KisFact): ReadonlySet<string> {
   return new Set(
     sent.flatMap((segment, i) => {
       if (folded[i] !== ':id') return []
-      return [isNumericSegment(segment) ? `${sent[i - 1] ?? ''}/${segment}` : segment.toLowerCase()]
+      const isSerial = isNumericSegment(segment) && !isIssuedNumeral(segment)
+      return [isSerial ? `${sent[i - 1] ?? ''}/${segment}` : segment.toLowerCase()]
     }),
   )
 }
@@ -99,7 +105,7 @@ const innermostObjectOf = (f: KisFact): string | undefined => [...pathObjectsOf(
 const isIssuedId = (value: string): boolean =>
   value.length >= CAPABILITY_FLOOR_CHARS &&
   [...value].some(isNumericSegment) &&
-  !isOrdinalSegment(value) &&
+  (!isOrdinalSegment(value) || isIssuedNumeral(value)) &&
   readsAsIssued(value.toLowerCase())
 
 const isAlphanumeric = (ch: string | undefined): boolean =>

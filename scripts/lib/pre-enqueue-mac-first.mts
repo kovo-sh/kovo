@@ -13,8 +13,8 @@
  *
  * A tests-only machine's plan is untrusted text (tests-only-trust.mts). `planRefusal` checks what this host can know
  * without the import graph: the merged commit has every named file, and every test that a selection always holds is in it.
- * It cannot see a missing test of the graph's own finding, so a check with such a plan names all its files as resting on
- * the machine (`testsOnlyPassed`): its pass orders tickets and never stands in for a merge gate.
+ * It cannot see a missing test of the graph's own finding, so such a plan only starts tests early. The worker computes
+ * its own plan beside its checks and runs what the first one lacks: a pass always covers the worker's selection.
  */
 import { spawnSync, type SpawnSyncReturns } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'

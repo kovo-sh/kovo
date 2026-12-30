@@ -306,6 +306,9 @@ export const loginConfigOf = (flags, name, via) => ({
   ...(via.kind === 'mail' && via.hint !== null ? { mailHint: via.hint } : {}),
   ...(flags['clerk-role'] === undefined ? {} : { clerkRole: flags['clerk-role'] }),
   ...(flags['login-url'] === undefined ? {} : { loginUrl: flags['login-url'] }),
+  ...(flags['email-field'] === undefined ? {} : { emailField: flags['email-field'] }),
+  // An account that signs in by mail has no password to type.
+  ...(flags['password-field'] === undefined || via.kind === 'mail' ? {} : { passwordField: flags['password-field'] }),
   ...(flags['verify-path'] === undefined ? {} : { verifyPath: flags['verify-path'] }),
 })
 

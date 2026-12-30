@@ -403,6 +403,8 @@ const CONFIRMABLE_OOB_PATHS =
   'For a blind fetch use the metadata carrier, one state-changing request per block: ' +
   "await kovo.control(() => send(kovo.mint('oobCanary', { carrier: 'inert' }))), then " +
   "await kovo.probe(() => send(kovo.mint('oobCanary', { carrier: 'imds' }))). " +
+  'Send both as a viewer, member or anonymous user: a metadata, internal or redirect hit never confirms when an ' +
+  'admin or owner wrote the URL. ' +
   "If a response returns the fetched body, probe with a plain kovo.mint('oobCanary') and read that body back " +
   '(this readback settles only on a private callback base). ' +
   'If the target reads or writes a file, prove file_boundary instead.'

@@ -29,6 +29,7 @@ import type {
   StandingUnforkableReason,
   TransientForkFaultReason,
 } from '../../core/ports/target-forkability.ts'
+import type { ForkWitnessPort } from '../../core/ports/guest-witness-ports.ts'
 import type { RecordedRequestExchange } from '../../core/ports/recorded-exchange.ts'
 import type { WitnessDispatchOrder } from './prove-host-order.ts'
 import type { CodingProveHostOptions } from './prove-host.ts'
@@ -421,17 +422,20 @@ export interface ProveForkUniverse {
   readonly entropy: CheckedOutForkEntropy
   /** The fork's host loopback forwarder origin (the physical dial; script URLs stay canonical). */
   readonly origin: string
-  /** Host dir bound at the lab's sentinel write path inside THIS fork only, or why it has none. */
+  /**
+   * Host dir bound at the lab's sentinel write path inside THIS fork only, or why it has none. A VM clone keeps its
+   * sentinels in its guest (`guest_witness`), where no host dir leads.
+   */
   readonly fsSentinel:
     | { readonly kind: 'private_write_dir'; readonly hostDir: string }
+    | {
+        readonly kind: 'guest_witness'
+        readonly witness: Extract<ForkWitnessPort, { readonly kind: 'bound' }>
+      }
     | { readonly kind: 'not_armed' }
     | {
         readonly kind: 'not_carried'
-        readonly why:
-          | 'pre_planted_read_only'
-          | 'live_pair_incomplete'
-          | 'target_occupied'
-          | 'template_clone'
+        readonly why: 'pre_planted_read_only' | 'live_pair_incomplete' | 'target_occupied'
       }
   /**
    * The snapshot port over THIS fork's own databases (`bindForkDbSnapshotPort`), never the live lab's: a probe-fork

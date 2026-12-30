@@ -224,7 +224,10 @@ describe('3. the offered bases follow the premise', () => {
   test('each review offers what convicts on it, and every description of open access', () => {
     const READ_BASES = ['same_entity_read_restricted', 'cross_principal_auth_material']
     assert.deepEqual(offeredOn(READ), [...READ_BASES, ...OPEN])
-    assert.deepEqual(offeredOn(WRITE_PREMISE), [READ_BASES[0], WRITE_BASIS, READ_BASES[1], ...OPEN])
+    assert.deepEqual(offeredOn(WRITE_PREMISE), [
+      ...[READ_BASES[0], WRITE_BASIS, READ_BASES[1], 'self_privilege_elevation'],
+      ...OPEN,
+    ])
     assert.deepEqual(offeredOn(SINK), ['unescaped_stored_sink', ...OPEN])
     assert.equal(basisConvicts(WRITE_BASIS, READ), false)
   })

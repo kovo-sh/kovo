@@ -7,9 +7,10 @@
 import assert from 'node:assert/strict'
 import { describe, test, type TestContext } from 'node:test'
 import { PersonaAuthError } from '../src/server/boundary/auth/persona-auth-types.ts'
+import type { FormChoice } from '../src/server/boundary/auth/sign-in-seen.ts'
 import { ACCOUNT, signInAt, type DriveOptions } from './helpers/form-login-driver.ts'
 import { chromiumGap, SESSION_COOKIE } from './helpers/real-sign-in-browser.ts'
-import { signInFlowApp, type FlowRoute } from './helpers/sign-in-flow-app.ts'
+import { signInFlowApp, type FlowAnswer, type FlowRoute } from './helpers/sign-in-flow-app.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 const SKIP = await chromiumGap()
@@ -306,6 +307,155 @@ describe('the password field of another form', { concurrency: 4 }, () => {
       const { ended } = await signIn(t, body, routes, { timeoutMs: 3_000 })
       assert.ok(ended instanceof PersonaAuthError, JSON.stringify(ended))
       assert.equal(ended.code, 'INVALID_CREDENTIALS', ended.message)
+    }
+  })
+})
+
+/** Two forms that both take a password account's address, and nothing in their fields says which one makes an account. */
+describe('a sign-in form beside one that makes an account', { concurrency: 4 }, () => {
+  const JOIN = `<form method="post" action="/join">${EMAIL}${PASSWORD}<button type="submit">Join</button></form>`
+  const OWN = `<form method="post" action="/enter"><input name="login" type="email">
+    <input name="secret" type="password"><button>Sign in</button></form>`
+  const ADDRESS = `<form method="post" action="/start"><input name="login" type="email"><button>Go on</button></form>`
+  const back = { status: 303, headers: { location: '/login' } }
+  const known = (sent: string, name: string): FlowAnswer =>
+    new URLSearchParams(sent).get(name) === ACCOUNT.password
+      ? { status: 303, headers: { ...SESSION_COOKIE, location: '/home' } }
+      : back
+  const APP: Record<string, FlowRoute> = {
+    'POST /join': back,
+    'POST /enter': (_req, sent) => known(sent, 'secret'),
+    'POST /start': { status: 303, headers: { location: '/password' } },
+    'GET /password': {
+      body: `<form method="post" action="/enter"><input name="secret" type="password"><button>Sign in</button></form>`,
+    },
+  }
+  const orders = (join: string, own: string) => ({ first: join + own, last: own + join })
+  const OVER = 'position:fixed;inset:0;width:100%;height:100%;max-width:none;max-height:none'
+  const MODAL = `<script>document.getElementById('box').showModal()</script>`
+  // Fields that no form owns, each pair in a box of its own.
+  const loose = (html: string, path: string) =>
+    html
+      .replace(/<form[^>]*>/, `<div data-to="${path}">`)
+      .replace('</form>', '</div>')
+      .replace(' type="submit"', '')
+  const LOOSE = `<script>document.addEventListener('keydown', async event => {
+    const box = event.target.closest('[data-to]')
+    if (event.key !== 'Enter' || box === null) return
+    const body = new URLSearchParams([...box.querySelectorAll('input')].map(field => [field.name, field.value]))
+    await fetch(box.dataset.to, { method: 'POST', body })
+    location.href = '/home' })</script>`
+
+  const DIALOGS = {
+    'a dialog that is open over the page': [JOIN, `<dialog open style="${OVER}">${OWN}</dialog>`],
+    'a dialog opened with showModal()': [JOIN, `<dialog id="box">${OWN}</dialog>`, MODAL],
+    'a box over an inert page': [`<main inert>${JOIN}</main>`, `<div role="dialog">${OWN}</div>`],
+    'a dialog, and no form owns a field': [
+      loose(JOIN, '/join'),
+      `<dialog id="box">${loose(OWN, '/enter')}</dialog>`,
+      LOOSE + MODAL,
+    ],
+  }
+  for (const [what, [join = '', own = '', after = '']] of Object.entries(DIALOGS))
+    for (const [where, body] of Object.entries(orders(join, own)))
+      test(`in ${what}, the other form ${where}`, async t => {
+        if (SKIP !== null) return t.skip(SKIP)
+        const went = await signIn(t, body + after, APP)
+        assertSignedIn(went)
+        assert.deepEqual(went.writes, ['POST /enter'])
+      })
+
+  test('in a page under a dialog that asks to make an account: the names of its fields say so', async t => {
+    if (SKIP !== null) return t.skip(SKIP)
+    const body = `${OWN}<dialog id="box">${JOIN}</dialog>${MODAL}`
+    const without = await signIn(t, body, APP, { timeoutMs: 3_000 })
+    assert.deepEqual(without.writes, ['POST /join'])
+    assert.equal(formsOf(without).others[0]?.button, 'Sign in')
+    const named = await signIn(t, body, APP, { emailField: 'login', passwordField: 'secret' })
+    assertSignedIn(named)
+    assert.deepEqual(named.writes, ['POST /enter'])
+  })
+
+  test('is not under what decorates its own fields', async t => {
+    if (SKIP !== null) return t.skip(SKIP)
+    const label = '<span style="position:absolute;inset:0">Password</span>'
+    const decorated = OWN.replace('<input name="login" type="email">', field => {
+      return `<span style="position:relative">${field}${label}</span>`
+    })
+    const went = await signIn(t, decorated + JOIN, APP)
+    assertSignedIn(went)
+    assert.deepEqual(went.writes, ['POST /enter'])
+  })
+
+  /** The refusal, and the forms it names. */
+  function formsOf({ ended }: Awaited<ReturnType<typeof signIn>>): FormChoice {
+    assert.ok(ended instanceof PersonaAuthError, JSON.stringify(ended))
+    assert.equal(ended.code, 'INVALID_CREDENTIALS', ended.message)
+    const forms = ended.observation?.forms
+    assert.ok(forms, ended.message)
+    return forms
+  }
+  const joined = { emailField: 'email', passwordField: 'password', button: 'Join' }
+
+  for (const [where, body] of Object.entries(orders(JOIN, ADDRESS))) {
+    test(`asks for the address alone, the other form ${where}: a refusal names both`, async t => {
+      if (SKIP !== null) return t.skip(SKIP)
+      const went = await signIn(t, body, APP, { timeoutMs: 3_000 })
+      assert.deepEqual(went.writes, ['POST /join'])
+      assert.deepEqual(formsOf(went), {
+        typedInto: joined,
+        others: [{ emailField: 'login', passwordField: null, button: 'Go on' }],
+      })
+      assert.ok(went.ended instanceof Error)
+      assert.match(
+        went.ended.message,
+        /The page showed 2 forms that could be the sign-in\. Kovo typed the password into this one: address field "email", password field "password" and the button "Join"\. Kovo left out: address field "login" and the button "Go on"\.$/,
+      )
+    })
+
+    for (const names of [{ emailField: 'login' }, { emailField: 'login', passwordField: 'secret' }])
+      test(`asks for the address alone, the other form ${where}: with ${Object.keys(names).join(' and ')}`, async t => {
+        if (SKIP !== null) return t.skip(SKIP)
+        const went = await signIn(t, body, APP, names)
+        assertSignedIn(went)
+        assert.deepEqual(went.writes, ['POST /start', 'POST /enter'])
+      })
+  }
+
+  test('has an address field of the same name: the name of its password field tells it', async t => {
+    if (SKIP !== null) return t.skip(SKIP)
+    const same = ADDRESS.replace('name="login"', 'name="email"')
+    const names = { emailField: 'email', passwordField: 'secret' }
+    const went = await signIn(t, JOIN + same, APP, names)
+    assertSignedIn(went)
+    assert.deepEqual(went.writes, ['POST /start', 'POST /enter'])
+  })
+
+  test('that mails a link beside the password form changes nothing, and a refusal names it', async t => {
+    if (SKIP !== null) return t.skip(SKIP)
+    for (const body of Object.values(orders(ADDRESS, OWN))) {
+      const went = await signIn(t, body, APP)
+      assertSignedIn(went)
+      assert.deepEqual(went.writes, ['POST /enter'])
+    }
+    const refused = await signIn(
+      t,
+      ADDRESS + OWN,
+      { ...APP, 'POST /enter': back },
+      { timeoutMs: 3_000 },
+    )
+    assert.equal(formsOf(refused).typedInto.passwordField, 'secret')
+  })
+
+  test('that is alone, or beside a form marked as one for a new password: a refusal names none', async t => {
+    if (SKIP !== null) return t.skip(SKIP)
+    const marked = JOIN.replace('type="password"', 'type="password" autocomplete="new-password"')
+    for (const body of [OWN, marked + OWN]) {
+      const { ended } = await signIn(t, body, { ...APP, 'POST /enter': back }, { timeoutMs: 3_000 })
+      assert.ok(ended instanceof PersonaAuthError, JSON.stringify(ended))
+      assert.equal(ended.code, 'INVALID_CREDENTIALS', ended.message)
+      assert.equal(ended.observation?.forms, null)
+      assert.doesNotMatch(ended.message, /could be the sign-in/)
     }
   })
 })

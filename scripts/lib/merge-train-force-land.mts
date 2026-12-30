@@ -279,12 +279,6 @@ export function checkForceLand(env: ForceLandEnv, branch: string): ForceLandChec
       'no_passing_receipt',
       `pre-enqueue fact=${standing.fact.kind} for ${t.sha.slice(0, 12)} (needs a passed verdict)`,
     )
-  // A tests-only machine's word is no proof: nothing else would test the head before it lands (tests-only-trust.mts).
-  if (standing.fact.testsOnly)
-    return refused(
-      'no_passing_receipt',
-      `the pre-enqueue pass of ${t.sha.slice(0, 12)} rests on a tests-only machine for some files`,
-    )
   return attributeGate(env, t, baseSha.out)
 }
 

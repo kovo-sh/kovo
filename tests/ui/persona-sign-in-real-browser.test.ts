@@ -280,6 +280,7 @@ test('a form that never renders fails opening the sign-in page with what the bro
     blockedRequests: [],
     providerControl: null,
     notRunning: null,
+    forms: null,
     cause: { kind: 'no_form', scriptHosts: [] },
   })
 })

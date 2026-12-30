@@ -825,7 +825,8 @@
               "hmacVerified": true,
               "receivedAtMs": 1796200000900
             }
-          ]
+          ],
+          "carrierWriterPrivilege": "member"
         },
         "inertControl": {
           "exchangeId": "ex_ctrl_c13_01",
@@ -838,7 +839,8 @@
           "startedAtMs": 1796200002000,
           "endedAtMs": 1796200002400,
           "observedUntilMs": 1796200032000,
-          "oobHits": []
+          "oobHits": [],
+          "carrierWriterPrivilege": "member"
         },
         "boundary": {
           "probeRequestText": "POST /api/v1/link-preview\ncontent-type: application/json\n\n{\"previewUrl\":\"<collector readback url>\"}",
@@ -963,7 +965,8 @@
               "hmacVerified": true,
               "receivedAtMs": 1796200000900
             }
-          ]
+          ],
+          "carrierWriterPrivilege": "member"
         },
         "inertControl": {
           "exchangeId": "ex_ctrl_c13_01",
@@ -976,7 +979,8 @@
           "startedAtMs": 1796200002000,
           "endedAtMs": 1796200002400,
           "observedUntilMs": 1796200032000,
-          "oobHits": []
+          "oobHits": [],
+          "carrierWriterPrivilege": "member"
         },
         "boundary": {
           "probeRequestText": "POST /api/v1/link-preview\ncontent-type: application/json\n\n{\"previewUrl\":\"<collector readback url>\"}",
@@ -1028,7 +1032,8 @@
               "hmacVerified": true,
               "receivedAtMs": 1796200000900
             }
-          ]
+          ],
+          "carrierWriterPrivilege": "member"
         },
         "inertControl": {
           "exchangeId": "ex_ctrl_c13_01",
@@ -1041,7 +1046,8 @@
           "startedAtMs": 1796200002000,
           "endedAtMs": 1796200002400,
           "observedUntilMs": 1796200032000,
-          "oobHits": []
+          "oobHits": [],
+          "carrierWriterPrivilege": "member"
         },
         "boundary": {
           "probeRequestText": "POST /api/v1/link-preview\ncontent-type: application/json\n\n{\"previewUrl\":\"<collector readback url>\"}",
@@ -1163,7 +1169,8 @@
               "hmacVerified": true,
               "receivedAtMs": 1796200000900
             }
-          ]
+          ],
+          "carrierWriterPrivilege": "member"
         },
         "inertControl": {
           "exchangeId": "ex_ctrl_c13_01",
@@ -1176,7 +1183,8 @@
           "startedAtMs": 1796200002000,
           "endedAtMs": 1796200002400,
           "observedUntilMs": 1796200032000,
-          "oobHits": []
+          "oobHits": [],
+          "carrierWriterPrivilege": "member"
         },
         "boundary": {
           "probeRequestText": "POST /api/v1/link-preview\ncontent-type: application/json\n\n{\"previewUrl\":\"<collector readback url>\"}",

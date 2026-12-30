@@ -5,8 +5,8 @@ import { MAIL_SIGN_INS } from './lab-persona-labels.mjs'
 /** The arguments of the same `persona add`, without a secret source. @param {Record<string, any>} flags @returns {string[]} */
 export function sameAdd(flags, project) {
   const args = ['persona', 'add', '--project', project.projectId]
-  for (const name of ['handle', 'kind', 'email', 'username', 'login-url', 'sign-in-via', 'adapter', 'header-name', 'role', 'tenant', 'privilege',
-    'clerk-role', 'verify-path']) {
+  for (const name of ['handle', 'kind', 'email', 'username', 'login-url', 'email-field', 'password-field', 'sign-in-via', 'adapter',
+    'header-name', 'role', 'tenant', 'privilege', 'clerk-role', 'verify-path']) {
     if (flags[name] !== undefined) args.push(`--${name}`, String(flags[name]))
   }
   for (const origin of flags.origin ?? []) args.push('--origin', origin)
@@ -25,7 +25,8 @@ export function storedAdd({ persona, login }, projectId, tenant) {
   const { handle, privilege, roleLabel, verifyPath } = persona
   const byClerk = madeInClerk(login) && MAIL_SIGN_INS.includes(login.signInVia)
   return sameAdd({
-    handle, kind: 'login', email: login.email, 'login-url': login.loginUrl, 'sign-in-via': byClerk ? undefined : login.signInVia,
+    handle, kind: 'login', [persona.signInWith === 'username' ? 'username' : 'email']: login.email, 'login-url': login.loginUrl,
+    'email-field': login.emailField, 'password-field': login.passwordField, 'sign-in-via': byClerk ? undefined : login.signInVia,
     tenant, privilege: privilege ?? undefined, role: roleLabel === '' || roleLabel === privilege ? undefined : roleLabel,
     'clerk-role': login.clerkRole,
     'verify-path': verifyPath ?? undefined,

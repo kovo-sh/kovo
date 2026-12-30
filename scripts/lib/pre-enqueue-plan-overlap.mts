@@ -24,7 +24,6 @@ import {
   type GateFailureSource,
 } from './pre-enqueue-gate-failures.mts'
 import type { PreEnqueuePhaseMs } from './pre-enqueue-phase-ms.mts'
-import { shellQuote } from './shell-quote.mts'
 
 export const PLAN_MARKER = 'PRE_ENQUEUE_PLAN '
 export const PLAN_SCRIPT = 'scripts/lib/pre-enqueue-remote-plan.mts'
@@ -47,26 +46,21 @@ export type TreeRole =
   | { readonly kind: 'plan' | 'plan-checks' | 'checks' }
   | { readonly kind: 'tests'; readonly files: readonly string[]; readonly stream: string | null }
 
-/** The node command of `role` (a test shard is streamed when `stream`). */
+/** The node command of `role`; a test shard's is `treeTestsCmd` (tests-only-gate.mts). */
 export function treeCommand(
   req: { readonly main: string; readonly tip: string; readonly gateFailures: SentGateFailures },
-  role: TreeRole,
+  role: Exclude<TreeRole, { readonly kind: 'tests' }>,
 ): string {
   const range = `--main ${req.main} --tip ${req.tip}`
-  const tree = `node ${TREE_SCRIPT} tree ${range}`
   switch (role.kind) {
     case 'plan':
       return `node ${PLAN_SCRIPT} ${range}${gateFailureShellArgs(req.gateFailures)}`
     case 'plan-checks':
       return `node ${PLAN_SCRIPT} ${range} --checks${gateFailureShellArgs(req.gateFailures)}`
     case 'checks':
-      return `${tree} --checks-only`
-    case 'tests': {
-      const files = `${tree} --files ${shellQuote(JSON.stringify(role.files))} --test-only`
-      return role.stream ? `${files} --files-stream ${role.stream}` : files
-    }
+      return `node ${TREE_SCRIPT} tree ${range} --checks-only`
     default:
-      return assertNever(role)
+      return assertNever(role.kind)
   }
 }
 

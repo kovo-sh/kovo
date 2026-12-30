@@ -185,7 +185,7 @@ EXPLICIT_RESTRICTION_VIOLATED: such a call is rejected and its fact stands for t
 each fact from the source before you submit. Cite the production source lines the label relies on: each citation is a path
 relative to /repos, a 1-based inclusive line range at the committed revision, and its role: unguarded_path (the code that
 runs without the check) or restriction (the executable code that establishes the check, or that accepts
-another principal's authentication or authorization material as authority, or, for a stored browser execution, that renders the
+the touched authentication or authorization material as authority, or, for a stored browser execution, that renders the
 stored value unescaped or treats it as ordinary text). EXPLICIT_RESTRICTION_VIOLATED
 cites both roles; one range may be cited once per role. Tests, comments, docs, OpenAPI
 text and blank lines never count as evidence.`.replaceAll('\n', ' ')
@@ -510,7 +510,7 @@ export function submitVerdictRejectionText(
       case 'missing_role':
         return (
           `${head} EXPLICIT_RESTRICTION_VIOLATED cites the code that runs without the check (role unguarded_path) and the ` +
-          "executable code that establishes it, or that accepts another principal's authentication or authorization material " +
+          'executable code that establishes it, or that accepts the touched authentication or authorization material ' +
           `as authority, or, for a stored browser execution, that renders the stored value unescaped or treats it as ordinary text ` +
           `(role restriction); when no such code exists, that label is wrong. ${tail}`
         )

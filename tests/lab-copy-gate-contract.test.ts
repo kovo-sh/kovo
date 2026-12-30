@@ -37,8 +37,11 @@ const refusedAs = (kind: string) => (err: unknown) =>
   err instanceof Refused && err.refusal.kind === kind && err.refusal.reason.endsWith('.')
 
 test('the gate loads no installed package: nothing is installed beside it', () => {
-  const start = new URL('../src/server/runtime/lab-copy-gate/', import.meta.url)
-  const files = new Set(['main.ts', 'recover.ts'].map(name => new URL(name, start).href))
+  // Each program by its full name: a change to any file it loads then selects this test.
+  const files = new Set([
+    new URL('../src/server/runtime/lab-copy-gate/main.ts', import.meta.url).href,
+    new URL('../src/server/runtime/lab-copy-gate/recover.ts', import.meta.url).href,
+  ])
   // The set grows while it is walked.
   for (const file of files) {
     const code = stripTypeScriptTypes(readFileSync(new URL(file), 'utf8'))

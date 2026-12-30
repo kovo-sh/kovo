@@ -103,6 +103,7 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - S2-22 [cli:cli.mjs] The sign-in link stays valid for 15 minutes. «it continues in the background (15 minutes)»
 - S2-23 [core] Relay a fresh link in full. «write that new link out in full again»
 - S2-56 [core] First the link in the reply, then `kovo wait --json`: in the background if the tool tells when it ends, else in the foreground, again when cut off. «only then run `kovo wait --json`» «If your tool can run a command in the background and tells you when it ends, do that.» «again when it was cut off»
+- S2-60 [core] Copy Kovo's overview of setup into the chat when a step has ended, the user has to act, or setup is complete; not on every check. «When `data.overviewChanged` is `true`» «copy `data.overview` as it is into your reply, in a code block» «never show it on every check, and never draw a version of your own»
 - S2-57 [core] A Kovo without `kovo wait`: check back every 20 seconds. «wait about 20 seconds and run `kovo setup --json` again, until the key is there»
 - S2-58 [cli:setup-envelope.mjs] The answer with the link, or the line for the key, tells the agent to show it first and then to wait. «Agent: first write all of the text above, with its link or command in full, in your own reply to the user»
 - S2-59 [cli:agent-wait.mjs] While an agent waits, the user reads that it goes on by itself. «Your coding agent goes on by itself. If it does not, write there: continue the Kovo setup.»
@@ -313,6 +314,7 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - FB-18 [ref:firebase] Firestore in the lab: for which apps to turn it on, and what does not work with it yet. «**Turn it on only when the app asks Firestore from its server in plain calls**» «or tell the user what stays untested»
 - FB-19 [ref:firebase] Its rules file is the app's own; where the text is when the repo has none; never the emulator's variable. «**Never write rules yourself**» «Firebase console, Firestore, Rules» «**Never set `FIRESTORE_EMULATOR_HOST`**»
 - FB-20 [ref:external-services] The vendor page leads there for plain calls, and to Google's emulator for the rest. «Kovo runs it, see "Firestore" in `kovo guide firebase`»
+- FB-21 [ref:firebase] The emulator's file is loaded once for all labs and goes with a purge; an access token for Firestore alone. «once for all labs» «opens Firestore and no accounts, as in production»
 
 Images Kovo pins for Supabase (`SUPABASE_IMAGES` in `packages/cli/src/lab-supabase.mjs`; the versions the Supabase CLI pinned on
 2026-12-07): `supabase/postgres` 17.12.0.006 and 15.20.0.006, `supabase/gotrue` v2.199.0, `supabase/storage-api` v1.104.6, `postgrest/postgrest` v16.7,
@@ -391,6 +393,7 @@ Images Kovo pins for Supabase (`SUPABASE_IMAGES` in `packages/cli/src/lab-supaba
 - PA-50 [ref:test-accounts] The first sentence of a test of several accounts counts what Kovo knows; "cannot tell yet" is no failed sign-in. «is no failed sign-in»
 - PA-41 [ref:test-accounts] A role refusal on a page named for one test keeps the last good one. «that good test stays and the account still counts»
 - PA-42 [ref:test-accounts] A form behind a button needs no `--login-url`; several forms, or a window over the control. «Kovo presses the page's controls and uses the one that opens the form» «Kovo names them and types nothing» «turn that window off for the lab»
+- PA-53 [ref:test-accounts] A page with several forms that could be the sign-in: the refusal describes them, and the names of the fields pick one. «Kovo takes the one on top» «`--email-field login --password-field secret`» «says into which one Kovo typed»
 - PA-43 [ref:test-accounts] An agency with client companies: companies are tenants, staff one `superadmin` inside one of them. «name each **company** as a tenant» «Kovo compares roles only inside one tenant»
 - PA-44 [ref:test-accounts] Compare the role the app says with the label. «`data.checks[].appSays`» «get the same answer about themselves»
 - PA-45 [ref:test-accounts] A mailed-link account on a page that also has a password form. «Kovo sends the one that takes the address alone» «Kovo presses the page's controls, such as a tab, to find that form»
