@@ -11,7 +11,7 @@ import type { CustodyHost, LivenessProbeOutcome, LivenessTemplate } from './pers
 import type { PersonaDeathAttribution } from './persona-death-attribution.ts'
 import { type PersonaLivenessGate, routeFair } from './persona-liveness-gate.ts'
 import { livenessKey, sameLivenessRequest } from './persona-liveness-request.ts'
-import type { PersonaWitnessStore, WitnessedGetStatus } from './persona-ok-gets.ts'
+import type { PersonaWitnessStore, WalkOutcome, WitnessedGetStatus } from './persona-ok-gets.ts'
 
 export const livenessOf = (x: CustodyExchange): LivenessTemplate => ({
   origin: x.origin,
@@ -45,7 +45,10 @@ export function promoteLiveness(
 /** The custody's stores a corroboration reads, plus the template and alive-probe clock an alive witness re-points. */
 interface DeathCorroborationStores {
   readonly liveness: Pick<Map<string, LivenessTemplate>, 'set'>
-  readonly witnesses: Pick<PersonaWitnessStore, 'candidatesFor' | 'markOk' | 'markRefused'>
+  readonly witnesses: Pick<
+    PersonaWitnessStore,
+    'candidatesFor' | 'markOk' | 'markRefused' | 'recordWalkOutcome' | 'walkOutcomeOf' | 'clearWalk'
+  >
   readonly lastAliveProbeAt: Pick<Map<string, number>, 'set'>
   readonly gate: Pick<PersonaLivenessGate, 'gated' | 'orderByVerdict' | 'probe'>
   readonly attribution: Pick<PersonaDeathAttribution, 'noteWitnessMissing'>
@@ -65,14 +68,17 @@ function* doublingWaves<T>(ordered: readonly T[]): Generator<readonly T[]> {
 
 /**
  * Structural death corroboration before a permanent death. One page that does not answer dead proves the session
- * alive; only every page answering dead proves it ended. So the other witnessed GETs of the persona are asked in
- * {@link doublingWaves}, and the first answer other than dead (in order, whichever arrives first) keeps the session:
- * several pages refused at once never brick it. A witness answering `2xx` becomes the liveness template in place of the
- * refused one.
+ * alive; only pages answering dead, and none alive, prove it ended. So the other witnessed GETs of the persona are asked in
+ * {@link doublingWaves}, and the first answer that is neither dead nor `same_as_signed_out` (in order, whichever arrives
+ * first) keeps the session: several pages refused at once never brick it. A witness answering `2xx` becomes the liveness
+ * template in place of the refused one.
+ *
+ * A page answering `same_as_signed_out` (gone or down for everyone, or hidden from signed-out callers) counts for neither
+ * side. When no page answered dead and some answered that way, the death stays undecided (`false`).
  *
  * A caller that gives up mid-walk leaves the death undecided (`false`, reported): its cut-off probes are no live
- * witness, and the pages not asked yet may still answer. The pages that answered dead are refused from then on and the
- * controls are kept, so the next refusal starts with the pages not asked yet.
+ * witness, and the pages not asked yet may still answer. The answers and the controls it did get are kept, so the next
+ * refusal asks only the pages still open and a long walk ends however often it is cut short.
  *
  * Order: pages last answered `2xx` before refused ones (an outage that healed since may have refused those), and in
  * each, other routes before other queries of the refused route (they may share its refusal, yet are the only witnesses
@@ -99,12 +105,22 @@ export async function corroborateDeath(
     )
   const refusedRoute = (t: LivenessTemplate) =>
     t.template === liveness.template || t.template === x.template
+  let probedDead = 0
+  let sameAsSignedOut = 0
+  const count = (verdict: WalkOutcome) => {
+    if (verdict === 'dead') probedDead += 1
+    else sameAsSignedOut += 1
+  }
+  const open = eligible.filter(w => {
+    const known = s.witnesses.walkOutcomeOf(pk, livenessKey(pk, w.template))
+    if (known !== undefined) count(known)
+    return known === undefined
+  })
   const tier = (status: WitnessedGetStatus, sameRoute: boolean) =>
-    eligible
+    open
       .filter(w => w.status === status && refusedRoute(w.template) === sameRoute)
       .map(w => w.template)
   const tiers = [tier('ok', false), tier('ok', true), tier('refused', false), tier('refused', true)]
-  let probedDead = 0
   for (const candidates of tiers)
     for (const wave of doublingWaves(s.gate.orderByVerdict(pk, routeFair(candidates)))) {
       // Every control of the wave settles first, so its persona probes go out in priority order.
@@ -117,12 +133,15 @@ export async function corroborateDeath(
       const aborted = host.callerAborted()
       let live: { witness: LivenessTemplate; verdict: LivenessProbeOutcome } | undefined
       for (const { witness, verdict } of answers) {
-        if (verdict === 'dead') {
-          s.witnesses.markRefused(livenessKey(pk, witness))
-          probedDead += 1
+        if (verdict === 'dead' || verdict === 'same_as_signed_out') {
+          const key = livenessKey(pk, witness)
+          s.witnesses.markRefused(key)
+          s.witnesses.recordWalkOutcome(pk, key, verdict)
+          count(verdict)
         } else if (!aborted || verdict !== 'inconclusive') live ??= { witness, verdict }
       }
       if (live) {
+        s.witnesses.clearWalk(pk)
         keepAlive(s, x, liveness, live, host)
         return false
       }
@@ -132,17 +151,19 @@ export async function corroborateDeath(
           `Persona "${x.handle}" death on ${liveness.template} is undecided: the caller gave up during its corroboration.`,
           {
             ...{ persona: x.handle, template: liveness.template },
-            ...{ probedDead, witnesses: eligible.length },
+            ...{ probedDead, sameAsSignedOut, witnesses: eligible.length },
           },
         )
         return false
       }
     }
+  s.witnesses.clearWalk(pk)
+  if (probedDead === 0 && sameAsSignedOut > 0) return false
   if (probedDead === 0) s.attribution.noteWitnessMissing(x, liveness, host)
   return true
 }
 
-/** A witness that did not answer dead keeps the session; one answering `2xx` becomes the liveness template. */
+/** A witness showing a live session keeps the session; one answering `2xx` becomes the liveness template. */
 function keepAlive(
   s: DeathCorroborationStores,
   x: CustodyExchange,

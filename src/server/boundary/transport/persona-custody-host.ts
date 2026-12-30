@@ -19,7 +19,17 @@ import type { ResolvedPersona } from '../custody/vault-types.ts'
 import { capturedBodyText, type CapturedResponseBody } from './broker-response-custody.ts'
 import type { BrokerHttpRequest } from './broker-types.ts'
 
-export type LivenessProbeOutcome = 'alive' | 'dead' | 'drifted' | 'inconclusive'
+/**
+ * `same_as_signed_out`: the persona was answered exactly as a caller without credentials, by an answer that is
+ * neither an auth refusal nor a redirect (403 / 404 / 429 / 500 / 503). A page hidden from signed-out callers and a page gone or down for everyone look
+ * the same, so it proves neither a live nor a dead session.
+ */
+export type LivenessProbeOutcome =
+  | 'alive'
+  | 'dead'
+  | 'drifted'
+  | 'inconclusive'
+  | 'same_as_signed_out'
 
 /**
  * Confirmed session death = the persona's known-2xx liveness template now answers 401 / 419 / 440, or ANY answer
@@ -60,6 +70,7 @@ export function classifySessionConcurrency(
       return { kind: 'single_session', probedAt }
     case 'drifted':
     case 'inconclusive':
+    case 'same_as_signed_out':
       return { kind: 'unknown' }
     default: {
       const unhandled: never = sharedAfterSiblingMint
@@ -139,15 +150,17 @@ function firstHopOf(
 }
 
 /**
- * Persona liveness verdict of a first hop against the template's anonymous control: the control's own status and
- * redirect target (a login redirect, or the 403 / 404 / 500 of a page that hides from signed-out callers) is a dead
- * session: the persona was answered as anonymous. A plain `2xx` is never a control (`PersonaLivenessGate`);
+ * Persona liveness verdict of a first hop against the template's anonymous control. The control's own status and
+ * redirect target is a dead session when the answer is an auth refusal (401 / 419 / 440, or a classified expiry) or
+ * sends the persona where signed-out callers are sent (a login page need not be configured); a match that navigates
+ * nowhere is `same_as_signed_out`. A plain `2xx` is never a control (`PersonaLivenessGate`);
  * a `2xx` that refreshes to another target proves neither (`inconclusive`, as a `3xx` elsewhere); every other answer is
  * {@link livenessProbeOutcome} on the known-good template (classified expiry included).
  */
 function firstHopOutcome(hop: LivenessFirstHop, control: LivenessFirstHop): LivenessProbeOutcome {
-  if (hop.status === control.status && hop.redirect === control.redirect) return 'dead'
   const outcome = livenessProbeOutcome(hop.status, true, hop.expiry)
+  if (hop.status === control.status && hop.redirect === control.redirect)
+    return outcome === 'dead' || hop.redirect !== null ? 'dead' : 'same_as_signed_out'
   return outcome === 'alive' && hop.redirect !== null ? 'inconclusive' : outcome
 }
 
