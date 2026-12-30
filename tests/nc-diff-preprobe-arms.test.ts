@@ -48,14 +48,26 @@ function diffRound() {
   const bound: ProveSlotMap[] = []
   const records: DiffCallRecord[] = []
   let seq = 0
-  const send = async (persona: string, method: string, path: string, handles: string[] = [], wire = {}) => {
+  const send = async (
+    persona: string,
+    method: string,
+    path: string,
+    handles: string[] = [],
+    wire = {},
+  ) => {
     const claimed = claimDiffProbeHop(method)
     const id = `ex${++seq}`
     hops.push(`${id} ${persona} ${method} ${path}${claimed ? ' [probe hop]' : ''}`)
     if (claimed) hops.push(`  bound before the probe hop: ${JSON.stringify(bound)}`)
     const ex = {
       ...{ exchangeId: id, seq, method, path, actorPersona: persona, usedHandles: handles },
-      ...{ requestHeaders: {}, requestBody: undefined, pathAndQuery: path, responseHeaders: {}, responseBody: '' },
+      ...{
+        requestHeaders: {},
+        requestBody: undefined,
+        pathAndQuery: path,
+        responseHeaders: {},
+        responseBody: '',
+      },
       ...wire,
     }
     recordScopedExchange(ex as unknown as RecordedProveExchange)
@@ -156,11 +168,16 @@ describe('runDiffArms: slots staged and bound on the probe-hop claim', () => {
       control: () => r.send('alice', 'GET', '/notes/n1'),
       probe: async () => {
         await r.send('bob', 'GET', '/form', [], { responseHeaders: { 'x-csrf-token': 'tok-1' } })
-        return r.send('bob', 'POST', '/notes/n1', [], { requestHeaders: { 'x-csrf-token': 'tok-1' } })
+        return r.send('bob', 'POST', '/notes/n1', [], {
+          requestHeaders: { 'x-csrf-token': 'tok-1' },
+        })
       },
     })
     const claimed = r.hops.filter(h => h.includes('[probe hop]'))
-    assert.deepEqual(claimed, ['ex2 bob GET /form [probe hop]', 'ex3 bob POST /notes/n1 [probe hop]'])
+    assert.deepEqual(claimed, [
+      'ex2 bob GET /form [probe hop]',
+      'ex3 bob POST /notes/n1 [probe hop]',
+    ])
     assert.deepEqual(r.bound, [
       { single: {}, controls: ['ex1'] },
       { single: { probe: 'ex3' }, controls: [] },

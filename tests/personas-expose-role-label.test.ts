@@ -125,7 +125,10 @@ describe('persona labels: operator roleLabel on kovo.personas + /kovo-shared/per
     const tainted = [
       { id: 'member_p', tenant: MARKER, role: 'member', authenticated: true, routingHeaders: {} },
     ]
-    assert.throws(() => publishPlanePersonas(dir, tainted, 'shared_recon_readonly'), /host canary marker/)
+    assert.throws(
+      () => publishPlanePersonas(dir, tainted, 'shared_recon_readonly'),
+      /host canary marker/,
+    )
     assert.equal(existsSync(join(dir, PLANE_PERSONAS_FILE)), false)
   })
 

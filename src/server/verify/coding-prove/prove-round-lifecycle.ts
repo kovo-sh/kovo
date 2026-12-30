@@ -360,9 +360,10 @@ function lenientPathOf(path: string): string | null {
 /** The one server-owned call a multiplexed request names (`null`: REST, a batch, a body read in part, a GraphQL name). */
 function multiplexedCallOf(e: ProbeOrderedExchange): string | null {
   const { transport, fidelity, isBatch } = decodedRequestOf(e)
-  const serverNamed =
-    transport === 'next-action' || transport === 'trpc' || transport === 'jsonrpc'
-  return serverNamed && fidelity.kind === 'exact' && isBatch !== true ? proveOperationKeyOf(e) : null
+  const serverNamed = transport === 'next-action' || transport === 'trpc' || transport === 'jsonrpc'
+  return serverNamed && fidelity.kind === 'exact' && isBatch !== true
+    ? proveOperationKeyOf(e)
+    : null
 }
 
 /**

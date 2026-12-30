@@ -76,9 +76,7 @@ describe('kovo.users fixed slot map guard', () => {
     const same = await run(`return [kovo.users.member_b === kovo.user('member_b'),
       kovo.users.anonymous === kovo.users.anon, 'member_b' in kovo.users]`)
     assert.deepEqual(same, [true, true, true])
-    const [, isTypeError, message] = (await thrown(
-      `kovo.users['alice'].fetch("/x")`,
-    )) as string[]
+    const [, isTypeError, message] = (await thrown(`kovo.users['alice'].fetch("/x")`)) as string[]
     assert.equal(isTypeError, true)
     assert.ok((message as string).includes('peer (unfilled)'), message)
     assert.ok((message as string).includes('kovo.personas ids: member_a, member_b, anonymous'))

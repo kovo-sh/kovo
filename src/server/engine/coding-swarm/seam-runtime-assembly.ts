@@ -381,13 +381,7 @@ export function createSeamSend(
       )
       res = await (waitSignal === undefined
         ? exchange()
-        : sendThroughOriginRecovery(
-            exchange,
-            scope,
-            waitSignal,
-            recoveryFor(url.origin),
-            bump,
-          ))
+        : sendThroughOriginRecovery(exchange, scope, waitSignal, recoveryFor(url.origin), bump))
     } catch (err) {
       const refusal = classifyRefusal(err, url.origin)
       if (refusal) {

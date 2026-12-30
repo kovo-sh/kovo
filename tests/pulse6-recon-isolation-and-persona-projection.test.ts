@@ -221,7 +221,11 @@ describe('PULSE6: personas.json stamps custody and exploreSendable', () => {
   it('reserved seats carry exploreSendable: false, elevated shared_any admins included', () => {
     const dir = mkdtempSync(join(tmpdir(), 'pulse6-personas-'))
     try {
-      const { hostPath } = publishPlanePersonas(dir, provePersonasOf(STRICT), 'shared_recon_readonly')
+      const { hostPath } = publishPlanePersonas(
+        dir,
+        provePersonasOf(STRICT),
+        'shared_recon_readonly',
+      )
       const { personas } = JSON.parse(readFileSync(hostPath, 'utf8')) as {
         personas: { id: string; custody: string; exploreSendable: boolean }[]
       }
@@ -265,7 +269,8 @@ describe('PULSE6: personas.json stamps custody and exploreSendable', () => {
         grantPersona('lane_admin', 'tenant-a', 'prove_lane', 'admin'),
         grantPersona('pool_admin', 'tenant-b', 'round_disposable_pool', 'admin'),
         grantPersona('admin', 'tenant-a', 'shared_any', 'admin'),
-      ]), 'shared_recon_readonly'
+      ]),
+      'shared_recon_readonly',
     )
     assert.deepEqual(
       views.map(v => [v.id, v.custody, v.exploreSendable]),

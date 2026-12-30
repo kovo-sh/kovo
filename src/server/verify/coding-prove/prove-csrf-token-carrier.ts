@@ -214,7 +214,11 @@ function scriptIssued(tokens: readonly HtmlToken[], out: Issued): void {
  * (`r:<name>`, a token only when presented under the same request header name: {@link issuanceAttests}).
  * Strictly persona-scoped: another persona's (or the anonymous jar's) responses never attest.
  */
-function issuedTo(state: Pick<RoundState, 'exchanges'>, at: RecordedRoundExchange, persona: string): Issued {
+function issuedTo(
+  state: Pick<RoundState, 'exchanges'>,
+  at: RecordedRoundExchange,
+  persona: string,
+): Issued {
   const out: Issued = new Map()
   for (const ex of state.exchanges) {
     if (ex.seq >= at.seq || ex.actorPersona !== persona) continue

@@ -369,7 +369,13 @@ function spineOf() {
         if (label === 'probe' && recorded.length === 0) hooks.onProbeHop()
         const ex = {
           ...{ exchangeId: `x${log.length}`, seq: log.length, method, path, actorPersona: 'owner' },
-          ...{ requestHeaders: {}, requestBody: undefined, pathAndQuery: path, responseHeaders: {}, responseBody: '' },
+          ...{
+            requestHeaders: {},
+            requestBody: undefined,
+            pathAndQuery: path,
+            responseHeaders: {},
+            responseBody: '',
+          },
         }
         recorded.push(ex as unknown as RecordedProveExchange)
         log.push(`${label}: ${item}`)
