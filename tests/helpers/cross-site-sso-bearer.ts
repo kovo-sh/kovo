@@ -234,6 +234,11 @@ function bearerBrokerFor(app: BearerApp) {
         { runId: BEARER_RUN, round: roundSessionBrokerHandle(session), forkScope, origin },
         digests,
       ),
+    bindBearer: (session, origin, token, forkScope) =>
+      broker.bindRedeemedBearer(
+        { runId: BEARER_RUN, round: roundSessionBrokerHandle(session), forkScope, origin },
+        token,
+      ),
   }
   return { broker, grant, events, redeemedTokens }
 }

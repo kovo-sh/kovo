@@ -1807,7 +1807,10 @@ test('Check 20: login-stage step-up requires a host-attested kovo.jar() transiti
   assert.ok(Object.hasOwn(SDK_SURFACE_SPEC.members, 'jar'), 'kovo.jar is on SDK_SURFACE_SPEC.members')
   const dts = renderKovoSdkDts()
   assert.ok(dts.includes('interface KovoAuthJar'), 'kovo.d.ts declares KovoAuthJar')
-  assert.ok(dts.includes('readonly jar: () => KovoAuthJar'), 'kovo.d.ts declares kovo.jar()')
+  assert.ok(
+    dts.includes('readonly jar: (opts?: { readonly bearer?: string }) => KovoAuthJar'),
+    'kovo.d.ts declares kovo.jar()',
+  )
 
   let seq = 0
   let allowElevation = true

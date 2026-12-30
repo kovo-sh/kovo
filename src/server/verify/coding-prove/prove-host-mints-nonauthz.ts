@@ -7,6 +7,7 @@ import { createHash, randomBytes, randomInt } from 'node:crypto'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, isAbsolute, join, posix, relative, resolve, sep } from 'node:path'
 import { ANONYMOUS_PERSONA } from '../../core/auth/unauthenticated-persona.ts'
+import { headerCI } from '../../core/http/header-read.ts'
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
 import type { HostSecretMint } from '../../kernel/causal/effects/read-disclosure-effect.ts'
 import { TYPED_STATE_DELTA_ENTROPY_BAR_BITS } from '../../run-safety-budgets.ts'
@@ -15,7 +16,10 @@ import {
   snapshotFsSentinelTree,
   type FsSentinelTreeEntry,
 } from '../../runtime/lab/fs-sentinel-snapshot.ts'
-import { FS_SENTINEL_READ_ONLY } from './prove-host-ports.ts'
+import { EXCHANGE_ID_HEADER } from './prove-exchange-views.ts'
+import { evidenceFactLog, FS_SENTINEL_READ_ONLY } from './prove-host-ports.ts'
+import { handshakeActorOf } from './prove-handshake-ledger.ts'
+import type { HostPersonaSession } from './prove-host-persona-sessions.ts'
 import {
   sentinelDropDirOf,
   trackPlantedSentinel,
@@ -460,12 +464,45 @@ if (PASSWORD_CANARY_BITS < TYPED_STATE_DELTA_ENTROPY_BAR_BITS) {
 }
 
 /**
+ * Whether the `external_flow` that signed `slot` in sent any persona vault value (`user.secret`): it then rides that
+ * persona's shared account, not one of its own. Read from the raw requests the host recorded; an unrecorded one counts.
+ */
+function signInCarriedVaultValue(
+  core: Pick<ProveHostCore, 'evidence'>,
+  state: RoundState,
+  { jarKey, rides }: HostPersonaSession,
+): boolean {
+  const values = state.secretCustody.flatMap(({ placeholders, port }) =>
+    [...placeholders.values()].flatMap(e =>
+      e.kind === 'vault' ? [port.vaultSecret(e.persona, e.slot)] : [],
+    ),
+  )
+  if (values.length === 0) return false
+  const actor =
+    rides.kind === 'carrier_isolated'
+      ? state.exchanges.find(ex => ex.exchangeId === rides.issuanceExchangeId)?.actorPersona
+      : handshakeActorOf(jarKey)
+  const hops = state.exchanges.filter(ex => ex.actorPersona === actor)
+  const factLog = evidenceFactLog(core.evidence)
+  return (
+    hops.length === 0 ||
+    hops.some(ex => {
+      // A sign-in hop is on the round under its own ledger id; the answer names the exchange the run recorded.
+      const fact = factLog?.getExchange(headerCI(ex.responseHeaders, EXCHANGE_ID_HEADER))
+      if (fact === undefined || fact.requestPlaneVaultScrubbed === true) return true
+      const sent = [...Object.values(fact.requestHeaders ?? {}), fact.rawRequestBody ?? '']
+      return values.some(v => v !== null && sent.some(text => text.includes(v)))
+    })
+  )
+}
+
+/**
  * Step 4b isolated-persona custody: a credential rotation may bind ONLY to a persona THIS round signed in as its own
- * principal (`external_flow`: an `anonymous_jar` ride, or its `carrier_isolated` projection on a fresh jar). Everything
- * else stays unarmed, with no restore fallback.
+ * principal (`external_flow`: an `anonymous_jar` ride, or its `carrier_isolated` projection on a fresh jar) without a
+ * vault value. Everything else stays unarmed, with no restore fallback.
  */
 function passwordCanaryCustody(
-  core: Pick<ProveHostCore, 'personaMap' | 'hostPersonaSessions'>,
+  core: Pick<ProveHostCore, 'personaMap' | 'hostPersonaSessions' | 'evidence'>,
   state: RoundState,
   persona: string,
 ): PasswordCanaryUnarmedReason | null {
@@ -481,7 +518,7 @@ function passwordCanaryCustody(
       return 'vault_account_shared'
     case 'anonymous_jar':
     case 'carrier_isolated':
-      return null
+      return signInCarriedVaultValue(core, state, slot) ? 'vault_account_shared' : null
     default:
       return assertNeverRide(slot.rides)
   }

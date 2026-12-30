@@ -265,17 +265,16 @@ export type VaultSubstitution =
       readonly used: readonly NamedSecret[]
     }
   | SecretRefused
-  /** `secret_not_vault`: an ephemeral mint rides `loginAs` flows only; `secret_not_factor`: a raw hop's credential. */
-  | { readonly kind: 'refused'; readonly reason: 'secret_not_vault' | 'secret_not_factor' }
+  /** A raw hop's credential placeholder. */
+  | { readonly kind: 'refused'; readonly reason: 'secret_not_factor' }
 
-/** What a hop may substitute: `stepUpFactor` handles only (raw `kovo.http`), or vault slots too (`kovo.jar()`). */
+/** What a hop may substitute: `stepUpFactor` handles only (raw `kovo.http`), or credentials too (`kovo.jar()`). */
 export type SecretPlaneKind = 'factors_only' | 'substitute_vault'
 
 /**
- * Substitute every `user.secret(slot)` placeholder and `stepUpFactor` handle `text` carries for a send to `origin`, in
- * ONE pass yielding both the wire form (raw values) and the labeled form (stable labels, never a value: the form a round
- * records). A `kovo.users.disposable()` placeholder refuses the whole carrier (its 429 lease exclusion rides `loginAs`
- * hops only), and so does every placeholder but a `stepUpFactor` handle on a `factors_only` plane: refused before any
+ * Substitute every `user.secret(slot)` / `kovo.users.disposable()` placeholder and `stepUpFactor` handle `text` carries for a
+ * send to `origin`, in ONE pass yielding both the wire form (raw values) and the labeled form (stable labels, never a value: the form a round
+ * records). On a `factors_only` plane every placeholder but a `stepUpFactor` handle refuses the whole carrier before any
  * code is drawn, whatever the caller checked earlier.
  */
 export function substituteVaultPlaceholders(
@@ -292,8 +291,6 @@ export function substituteVaultPlaceholders(
   )
   if (plane === 'factors_only' && carried.some(c => c.entry.kind !== 'factor'))
     return { kind: 'refused', reason: 'secret_not_factor' }
-  if (carried.some(c => c.entry.kind === 'ephemeral'))
-    return { kind: 'refused', reason: 'secret_not_vault' }
   let wire = text
   let labeled = text
   const used: NamedSecret[] = []

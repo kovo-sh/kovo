@@ -57,6 +57,7 @@ function lab(loginConfig: LoginConfig, target: 'forkable' | 'unforkable' = 'fork
     ...{ renewQuiesceHold: unused },
     ...{ yieldQuiesceLease: unused, releaseRoundSessionJar: unused, quiesceTelemetry: unused },
     ...{ snapshotQuiesceLease: unused, registerRedeemedTokenDigests: unused },
+    ...{ bindRedeemedBearer: unused },
     ...{ openSessionEndingRound: unused, addressesSharedPrincipal: unused },
   }
   const alice: ResolvedPersona = {

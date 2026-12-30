@@ -100,10 +100,10 @@ export function isSyntheticInvalidBearerHeader(
  * - `synthetic_invalid_probe`: the host's fixed invalid-bearer sentinel / run-nonced synthetic probe value;
  * - `unsecured_jws`: an RFC 7515 compact JWS with an EMPTY signature — it carries no key material, so it can never be a
  *   custody credential (signature-bypass probes);
- * - `ledger_derived`: a SIGNED compact JWS (or a same-format stand-in of a redeemed token, under any scheme) whose
- *   SHA-256 the host's run derivation ledger recorded (derived inside broker custody); any other signed token is denied,
+ * - `ledger_derived`: a SIGNED compact JWS whose SHA-256 the host's run derivation ledger recorded (derived inside broker custody); any other signed token is denied,
  *   so a leaked or copied real credential can never ride the caller plane as a forgery;
- * - `observed_ephemeral`: an H-8 provenance-bound token observed in an in-scope response of this run;
+ * - `observed_ephemeral`: an H-8 provenance-bound token observed in an in-scope response of this run (in a proof round,
+ *   only one the host itself sends: `isEphemeralTokenAuthorized`);
  * - `redeemed_artifact`: a captured non-vault token registered for this request's `(run, round, fork, origin)`, under
  *   any RFC 9110 auth-scheme
  *   (wire provenance `ephemeral_observed`: an in-run captured value, never a caller self-minted forgery);
@@ -142,7 +142,7 @@ function classifyCallerAuthorization(
   // The registered bounds of a scanned response token: no shorter or longer one is ever observed or redeemed.
   const { minLeafChars, maxLeafChars } = EPHEMERAL_TOKEN_SCAN_BUDGETS
   if (token.length < minLeafChars || token.length > maxLeafChars) return { kind: 'denied' }
-  // Residual debt: the run-wide observed-token channel stays Bearer-only, for explore convenience; it attests no proof.
+  // The run-wide observed-token channel stays Bearer-only, for explore convenience; it attests no proof.
   if (bearer && options.isAuthorizedEphemeralBearer?.(sha256) === true)
     return { kind: 'observed_ephemeral' }
   if (options.isRedeemedToken?.(sha256) === true) return { kind: 'redeemed_artifact' }
@@ -150,15 +150,16 @@ function classifyCallerAuthorization(
 }
 
 /**
- * The denied well-formed credential on a request whose redeemed-token channel is wired (`isRedeemedToken`): name the two
+ * The denied well-formed credential on a request whose redeemed-token channel is wired (`isRedeemedToken`): name the
  * ways a round registers a credential an anonymous `2xx` response of THAT round minted, before the probe presents it.
  */
 function redeemedTokenHint(value: string, options: ValidateCallerHeadersOptions): string {
   if (options.isRedeemedToken === undefined) return ''
   if (authorizationCredentialOf(value) === null) return ''
   return (
-    ` No redeemed token matches this credential for this round and origin: if an anonymous 2xx response of this round ` +
-    `minted it, declare that response leaf with kovo.probe(fn, { params: { credentialPath: '/access_token' } }) ` +
+    ` No redeemed token matches this credential for this round and origin. If a login of this round returned it as ` +
+    `JSON, let the host send it: const jar = kovo.jar({ bearer: '/access_token' }), then jar.fetch the login and the ` +
+    `protected read with no Authorization header. For a redemption proof, declare that response leaf with kovo.probe(fn, { params: { credentialPath: '/access_token' } }) ` +
     `(or send that request as kovo.control('redeem', fn)) before sending the anonymous Authorization probe.`
   )
 }

@@ -22,7 +22,10 @@ import type {
   RedeemedForkScope,
   RedeemedTokenRegistration,
 } from '../../boundary/transport/broker-redeemed-tokens.ts'
-import { isUnauthenticatedPersonaId } from '../../core/ports/kernel-host-ports.ts'
+import {
+  isUnauthenticatedPersonaId,
+  type WireBindingHmac,
+} from '../../core/ports/kernel-host-ports.ts'
 import { readPath } from '../../kernel/oracles/protocol-state-helpers.ts'
 import { assertNever } from '../../run-status.ts'
 import { parseProveJsonPath } from './oracle-spec-registry.ts'
@@ -47,6 +50,13 @@ export type ProveRedeemedTokenPort =
         /** The copy of the target that minted the tokens. */
         forkScope: RedeemedForkScope,
       ) => RedeemedTokenRegistration
+      /** The wire atom a hop presenting registered `token` as `Authorization: Bearer` carries; `null`: not registered. */
+      readonly bindBearer: (
+        session: string,
+        origin: string,
+        token: string,
+        forkScope: RedeemedForkScope,
+      ) => WireBindingHmac | null
     }
   | { readonly kind: 'unavailable'; readonly reason: string }
 

@@ -284,6 +284,7 @@ test('custody port: saturated / unavailable custody and foreign-role exchanges r
   const saturated: ProveRedeemedTokenPort = {
     kind: 'bound',
     register: (_s, origin) => (calls.push({ origin }), { kind: 'custody_saturated' }),
+    bindBearer: () => null,
   }
   const sink = countersSink()
   const handshakeHop = { ...anonExchange('x2', ORIGIN, MINTED), roleTag: 'handshake' }
@@ -318,6 +319,7 @@ test('custody port: a malformed credentialPath is counted once and registers not
       calls.push(origin),
       { kind: 'registered', registered: 1, refused: 0, clipped: 0 }
     ),
+    bindBearer: () => null,
   }
   for (const credentialPath of ['', 42, ['access_token', '']]) {
     const sink = countersSink()
@@ -340,6 +342,7 @@ test('custody port: a dotted --args credentialPath string registers (the shared 
   const port: ProveRedeemedTokenPort = {
     kind: 'bound',
     register: () => ({ kind: 'registered', registered: 1, refused: 0, clipped: 0 }),
+    bindBearer: () => null,
   }
   const bindings = newProveRoundBindings({ credentialPath: 'access_token' })
   registerRoundRedeemedTokens(
