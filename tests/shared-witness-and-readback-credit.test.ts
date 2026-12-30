@@ -139,7 +139,13 @@ describe('2. a Stage E gap holds back its own attempt alone', () => {
     )
     return {
       ...{ ...s, oracle: 'intra_tenant_rbac', reasonCode },
-      claims: { ...s.claims, mode: 'write', before: 'before', after: 'after', mutationCanary: MINT },
+      claims: {
+        ...s.claims,
+        mode: 'write',
+        before: 'before',
+        after: 'after',
+        mutationCanary: MINT,
+      },
       verdict: { confirmed: false, reasonCode, rejectedBy: reasonCode, reason: 'rejected' },
     }
   }

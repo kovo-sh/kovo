@@ -62,7 +62,8 @@ export function isLivePrgProbe(
 ): boolean {
   // `anon` carries the probe itself when it was sent without a host credential.
   if (isReplaySafeReadMethod(probe.method)) return false
-  if (anon.includes(probe)) return isPostRedirect(probe) && anonymousWriteEffectOf(s, probe) !== null
+  if (anon.includes(probe))
+    return isPostRedirect(probe) && anonymousWriteEffectOf(s, probe) !== null
   const committed = committedRedirectOf(s, probe)
   if (committed.kind === 'none') return false
   if (committed.kind === 'state_delta') return true

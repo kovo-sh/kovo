@@ -80,9 +80,7 @@ function disclosureOf(
   if (opaqueMintCarrierOf(s, probe) !== null) return 'counterparty_mint'
   const isOwn =
     leaves !== null &&
-    [...mintsOf(s, probe)].some(
-      ([mint, custody]) => custody === 'own' && leafCarries(leaves, mint),
-    )
+    [...mintsOf(s, probe)].some(([mint, custody]) => custody === 'own' && leafCarries(leaves, mint))
   // The answer of a write is an acknowledgement: only a read rests on whose data it shows.
   if (isOwn || !decodedRequestOf(probe).isReadOperation) return null
   return counterpartyWitnessOf(s, probe) === null ? null : 'counterparty_witness'
@@ -93,7 +91,10 @@ export function controlGapEffectOf(s: KernelInputSnapshotV1, probe: KisFact): Co
     // The bracket shows a changed row itself, whatever the verb; a readback speaks of a write alone.
     if (dbRowEffectOf(s)?.probeExchangeId === probe.exchangeId) return { kind: 'state_delta' }
     const isWrite = !decodedRequestOf(probe).isReadOperation
-    if (isWrite && (readbackDeltaOf(s, probe) !== null || anonymousWriteEffectOf(s, probe) !== null))
+    if (
+      isWrite &&
+      (readbackDeltaOf(s, probe) !== null || anonymousWriteEffectOf(s, probe) !== null)
+    )
       return { kind: 'state_delta' }
   }
   const disclosed = disclosureOf(s, probe)
