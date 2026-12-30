@@ -180,6 +180,12 @@ export function startForTest(
  */
 export const UNTIL_THE_TEST_ENDS = `process.stdin.resume().once('close', () => process.exit())`
 
+/**
+ * The same for a shell script that waits: a condition, true while this process is there. It looks at the test and never at the
+ * script's own parent, so a program can still outlive the one that started it. `kill` is part of the shell: no process starts.
+ */
+export const THE_TEST_RUNS = `kill -0 ${process.pid} 2>/dev/null`
+
 /** `execFileSync` semantics: resolves with stdout and rejects (with stderr) unless the child exits 0. */
 export async function execFileAsync(
   t: Pick<TestContext, 'after'>,

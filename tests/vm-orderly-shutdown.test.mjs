@@ -24,7 +24,7 @@ import { lockRecord } from '../packages/cli/src/setup-lock.mjs'
 import { initialSetupState, saveSetupState } from '../packages/cli/src/setup-state.mjs'
 import { createContext } from '../packages/cli/src/util.mjs'
 import { FAKE_DOCKER } from './helpers/fake-lab-docker.mjs'
-import { spawnAsync, startForTest } from './helpers/spawn-async.ts'
+import { spawnAsync, startForTest, THE_TEST_RUNS } from './helpers/spawn-async.ts'
 
 const SCOPE = 'kovo-vm.scope'
 const POWEROFF = 'kovo-vm-poweroff.service'
@@ -71,8 +71,8 @@ function computer(t, { systemd = true, takesUnit = true, stopTime = '2min', dela
   writeFileSync(
     join(bin, 'docker'),
     `#!/bin/sh
-while [ "$1" = start ] && [ -e '${home}/hold' ]; do sleep 0.02; done
-while [ "$1" = compose ] && [ -e '${home}/hold-stop' ]; do sleep 0.02; done
+while [ "$1" = start ] && [ -e '${home}/hold' ] && ${THE_TEST_RUNS}; do sleep 0.02; done
+while [ "$1" = compose ] && [ -e '${home}/hold-stop' ] && ${THE_TEST_RUNS}; do sleep 0.02; done
 [ "$1" != compose ] || cp '${guest}/labs-to-start' '${guest}/run-labs-stopping' '${guest}/synced' '${home}/'
 exec '${bin}/docker.cjs' "$@"
 `,

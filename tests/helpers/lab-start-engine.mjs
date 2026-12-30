@@ -20,7 +20,7 @@ import { guestLabsCommand } from '../../packages/cli/src/runtime/linux-vm-shutdo
 import { vmPaths } from '../../packages/cli/src/runtime/linux-vm.mjs'
 import { createContext, defaultRunner } from '../../packages/cli/src/util.mjs'
 import { FAKE_DOCKER } from './fake-lab-docker.mjs'
-import { startForTest, UNTIL_THE_TEST_ENDS } from './spawn-async.ts'
+import { startForTest, THE_TEST_RUNS, UNTIL_THE_TEST_ENDS } from './spawn-async.ts'
 
 export const onLinux = {
   skip: process.platform === 'linux' ? false : 'the script runs on Linux only',
@@ -55,7 +55,7 @@ if [ "$1" = start ]; then
   for id in "$@"; do
     [ ! -e "${dir}/broken-$id" ] || { echo "port is already allocated" >&2; code=1; continue; }
     while [ -e "${dir}/slow-$id" ]; do
-      kill -0 ${process.pid} 2>/dev/null || { rm -rf '${dir}'; exit 1; }
+      ${THE_TEST_RUNS} || { rm -rf '${dir}'; exit 1; }
       : >'${dir}/waits'; sleep 0.02
     done
     '${dir}/docker.cjs' start "$id"
@@ -134,12 +134,10 @@ export function vmEngine(t, clock = {}) {
       .replaceAll('/etc/init.d/', `${guest}/init-`)
   const vm = vmPaths(pc.dir)
   mkdirSync(vm.vm, { recursive: true })
-  const { child } = startForTest(
-    t,
-    process.execPath,
-    ['-e', UNTIL_THE_TEST_ENDS, vm.disk],
-    { cwd: pc.dir, stdin: 'pipe' },
-  )
+  const { child } = startForTest(t, process.execPath, ['-e', UNTIL_THE_TEST_ENDS, vm.disk], {
+    cwd: pc.dir,
+    stdin: 'pipe',
+  })
   writeFileSync(vm.pidfile, `${child.pid}\n`)
   writeFileSync(vm.runState, JSON.stringify({ sshPort: 2222, accel: 'kvm', forwards: [] }))
   /** `drops`: the connection of a take-off breaks once it is made. */
