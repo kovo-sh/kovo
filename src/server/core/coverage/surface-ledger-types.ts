@@ -1,5 +1,5 @@
 /** The raw facts `RunSurfaceLedger` records and the snapshot it returns: never a verdict, a rank or a rewritten key. */
-import type { ParamName } from '../../protocol/param-name-types.ts'
+import type { DeclaredParam, ParamName } from '../../protocol/param-name-types.ts'
 import type { EgressUniverse } from '../ids/exchange-universe.ts'
 import type { CanonicalOrigin } from '../ports/floor-and-load.ts'
 import type { NonceReflection } from './nonce-reflection.ts'
@@ -87,6 +87,14 @@ export type ProofSettlementState =
 export const surfaceOutcomeOf = (v: ProofSettlementState): ObligationOutcome =>
   v.kind === 'confirmed' ? 'confirmed' : v.outcome
 
+/**
+ * The parameters a prove round tested, read off the host's record of its requests (`probedInputOf`). `unattributed`: that
+ * record names none, so the round may have tested a path segment, or one of several parameters.
+ */
+export type ProbedInput =
+  | { readonly kind: 'params'; readonly params: readonly ParamName[] }
+  | { readonly kind: 'unattributed' }
+
 /** One settled kernel prove round on one operation, as the host classified its verdict. */
 export interface SurfaceProve extends OperationSpelling {
   readonly oracle: string
@@ -103,6 +111,8 @@ export interface SurfaceProve extends OperationSpelling {
   readonly reasonCode: string | null
   /** A browser round's host fact beside its code; left out, it is `unattested`, which settles nothing. */
   readonly nonceReflection?: NonceReflection | undefined
+  /** Left out, it is `unattributed`, which proves no named parameter. A name may be data: only a declared one is shown or saved. */
+  readonly probedInput?: ProbedInput | undefined
 }
 
 /**
@@ -151,12 +161,18 @@ export interface DeclaredParamSlot {
   readonly location: string
 }
 
+/** A parameter requests sent an operation. */
+export interface SentParam extends ParamName {
+  /** Some request that sent it, outside a prove round, was answered `2xx` / `3xx`; a refused one says nothing of its input. */
+  readonly explored: boolean
+}
+
 /** The parameter names the run holds on one operation, each list in first-seen order. */
 export interface OperationParams {
   /** What a GraphQL schema or a page's form declares there; a spec's parameters are `paramSlots`. */
-  readonly declaredParams: readonly ParamName[]
+  readonly declaredParams: readonly DeclaredParam[]
   /** What requests sent there. A name may be data, so it is only ever subtracted: never shown to a worker or saved as sent. */
-  readonly sentParams: readonly ParamName[]
+  readonly sentParams: readonly SentParam[]
   /** Requests there whose names the host could not all read. */
   readonly unreadRequests: number
 }

@@ -137,6 +137,7 @@ describe('the open operations', () => {
       outstandingProofFamilies: ALL,
       untriedProofFamilies: ALL,
       unsentParams: { names: [], unreadRequests: 0 },
+      exploredOnlyParams: [],
     })
     assert.deepEqual(rows.at(1)?.answeringPersonas, {}, 'no request reached it')
     assert.deepEqual(

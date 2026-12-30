@@ -50,6 +50,8 @@ export interface FormAction extends OperationSpelling {
 /** One answered, scrubbed wire hop (raw host facts; never a raw header, body, mint, marker or REST query). */
 export interface RouteHop {
   readonly lane: RouteHopLane
+  /** A prove round sent it (its probe, a control or its setup), not an explore round, the floor or a direct send. */
+  readonly isProveRound: boolean
   readonly origin: string
   /** The universe the socket reached: the live target, or a host-checked-out lab fork of it. */
   readonly fork: EgressUniverse
@@ -264,6 +266,7 @@ function tappedHopOf(h: AnsweredHop, bump: (name: string) => void): RouteHop | n
   const redirect = { status, headers: h.responseHeaders, requestUrl: req.url }
   return {
     lane,
+    isProveRound: h.proveHop && lane.kind !== 'explore_round',
     origin: url.origin,
     fork: egressUniverseOf(req.forkDial),
     method,

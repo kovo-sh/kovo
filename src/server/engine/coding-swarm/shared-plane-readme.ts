@@ -195,7 +195,8 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       "attestedOwners, workerId, roundId, exchangeId, universe: {kind: 'canonical'|'unattested'} | {kind: 'fork', forkId}}], " +
       'proofs: [{phase, oracle, persona, attestedOwners, wireObservedServedIdParams, ' +
       "verdict: {kind: 'confirmed', receiptId} | {kind: 'kernel_judged', outcome} | " +
-      "{kind: 'policy_sealed', outcome} | {kind: 'host_unarmed', outcome}, reasonCode, attempts}], liveExemplar}], " +
+      "{kind: 'policy_sealed', outcome} | {kind: 'host_unarmed', outcome}, reasonCode, attempts, " +
+      "probedInput: {kind: 'params', params: [{plane, name}]} | {kind: 'unattributed'}}], liveExemplar}], " +
       'mounts: [{kind, origin, path}], ' +
       'unproved_source_routes: [{op, origin}], unproved_cross_persona_2xx: ' +
       '[{op, origin, access, personas, refusedElsewhere}], ' +
@@ -206,7 +207,7 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       'open_operations: [{method, pathTemplate, origin, wireObservedServedIdParams, answeringPersonas, personaCoverage, redirectLocations, ' +
       'proveAttempts, proberOwnerPairs: [{prober, attestedOwner}], ' +
       "servedOwners: [{prober, owner: {kind: 'attested', persona} | {kind: 'unattested'}}], outstandingProofFamilies, untriedProofFamilies, " +
-      'unsentParams: {names: [{plane, name}], unreadRequests}}], ' +
+      'unsentParams: {names: [{plane, name, sources}], unreadRequests}, exploredOnlyParams: [{plane, name, sources}]}], ' +
       'anchoredDirs, unvisitedDirs, declared_spec_ops, ' +
       'unsent_mutating_ops: [{op, origin, sibling2xxPersonas}], ' +
       'get_only_paths: [{path, origin, statuses}], unsent_allowed_methods: [{path, origin, methods, exchangeId}], ' +
@@ -239,7 +240,11 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       'origin or with a value handed over (a signed-out bounce to a sign-in page or a plain path counts as unserved); ' +
       'locationCarriesValue: the Location had a query or fragment value, which locationTemplate leaves out; ' +
       'paramSlots: the request parameters a spec declares; ' +
-      'unsentParams: parameters a spec, GraphQL schema or page form declares there that no request sent ' +
+      'probedInput: the parameters a prove round tested; unattributed: the host cannot tell which; ' +
+      'unsentParams (unsent= in kovo-board open): parameters a spec, GraphQL schema or page form declares there that no ' +
+      '2xx / 3xx explore request sent and no settled prove tested, so a 400 / 401 / 403 / 422 leaves them listed; ' +
+      'exploredOnlyParams (explored_only=): sent and answered 2xx / 3xx, but no input_execution prove settled on them; ' +
+      'input_execution stays outstanding until every declared parameter has one ' +
       '(kovo-board open prints body fields meta.source and meta.locale as body:meta.{source,locale}); unreadRequests: requests there whose ' +
       'parameter names the host could not all read; ' +
       'readFiles: indexed files a successful command named by path)',

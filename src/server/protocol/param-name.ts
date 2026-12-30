@@ -8,7 +8,13 @@ import { normalizeRouteTemplate } from '../core/url/route-template.ts'
 import { redact } from '../redact.ts'
 import type { ParamName, ParamPlane } from './param-name-types.ts'
 
-export type { ParamName, ParamPlane, SentParams } from './param-name-types.ts'
+export type {
+  DeclaredParam,
+  ParamDeclarationSource,
+  ParamName,
+  ParamPlane,
+  SentParams,
+} from './param-name-types.ts'
 
 const ID_PART = ':id'
 

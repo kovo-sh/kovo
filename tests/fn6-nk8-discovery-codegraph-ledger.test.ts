@@ -249,6 +249,7 @@ async function booted(t: TestContext, files: Readonly<Record<string, string>>) {
     n += 1
     adapter.recordHop({
       lane: { kind: 'settled', workerId: 'w1', roundId: `r${n}` },
+      isProveRound: false,
       origin: TARGET,
       method: 'POST',
       opId: `POST ${path}`,

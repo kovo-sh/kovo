@@ -35,7 +35,7 @@ import type {
 import { appendLineShared, mkdirShared } from '../../core/scratch/shared-plane-files.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import { splitOperationSuffix, withOperationSuffix } from '../../protocol/operation-key.ts'
-import { paramNamesOf } from '../../protocol/param-name.ts'
+import { type ParamDeclarationSource, paramNamesOf } from '../../protocol/param-name.ts'
 import type { SentParams } from '../../protocol/sent-params.ts'
 import { verticalCanaryHitsOf } from '../../verify/coding-prove/prove-explore-foreign-canary.ts'
 import { declaredPersonaRank } from '../../verify/coding-prove/prove-persona-privilege.ts'
@@ -228,10 +228,13 @@ export class RunSurfaceAdapter {
     operations: readonly PlacedGraphqlOperation[],
     source: SurfaceDiscoverySource,
   ): void {
+    // The repo's own schema is read from a file; an introspection answer names none.
+    const declaredBy: readonly ParamDeclarationSource[] =
+      source === 'declared_spec' ? ['graphql', 'source_anchored'] : ['graphql']
     for (const { operation, args } of operations) {
       const path = declaredTemplateOf(operation, origin)
       const key = this.discover({ origin, method: 'POST', path }, source)
-      if (key !== null) this.params.declare(key, paramNamesOf('graphql_arg', args))
+      if (key !== null) this.params.declare(key, paramNamesOf('graphql_arg', args), declaredBy)
     }
   }
 
@@ -492,7 +495,7 @@ export class RunSurfaceAdapter {
     return frontierItemsOf({
       ...this.siblings.read(operations, mounts),
       open: unprovedOperationsOf(operations, mounts, this.params).open,
-      unsentParamsOf: ({ origin, route }) => this.params.unsentOn([], origin, route),
+      unsentParamsOf: ({ origin, route }) => this.params.coverageOn([], origin, route, []).unsent,
       dirs: this.codeGraph.dirRows(this.ledger.anchoredFiles()),
       sibling2xxOf: this.siblings.sibling2xxOf(operations),
       personas: this.personas,
@@ -610,7 +613,8 @@ export class RunSurfaceAdapter {
   /**
    * The parameter names one tapped hop sent, whatever its lane. A GraphQL request sends each root field its own arguments,
    * so every field counts as its own operation too; what the request sent beside them (a query name, a part the host could
-   * not read) counts for each. One request is one observation per operation.
+   * not read) counts for each. One request is one observation per operation. A prove round's request, and one the target
+   * refused, sent its names without exploring them.
    */
   recordSentParams(hop: RouteHop, sent: readonly SentParams[]): void {
     const spelling = hopSpellingOf(hop)
@@ -629,12 +633,13 @@ export class RunSurfaceAdapter {
         const { opType, field } = entry.rootField
         add(`${path}${graphqlOperationSuffix(opType, field)}`, [entry, ...beside])
       }
+    const explored = !hop.isProveRound && hop.status >= 200 && hop.status < 400
     for (const [key, entries] of byKey)
-      this.params.observe(key, {
-        rootField: null,
-        names: entries.flatMap(e => e.names),
-        unread: entries.some(e => e.unread),
-      })
+      this.params.observe(
+        key,
+        { names: entries.flatMap(e => e.names), unread: entries.some(e => e.unread) },
+        explored,
+      )
   }
 
   /** The roster personas an answer's canary hits name (a seed several personas hold names each of them). */
@@ -668,7 +673,8 @@ export class RunSurfaceAdapter {
       this.siblings.observe(identity, hop, action => this.ledger.identityOf(action))
       for (const action of hop.formActions) {
         const named = this.ledger.identityOf(action)
-        if (named.kind === 'identified') this.params.declare(named.identity.key, action.fields)
+        if (named.kind === 'identified')
+          this.params.declare(named.identity.key, action.fields, ['html_form'])
       }
     }
     this.placeGraphql(identity, s.status)

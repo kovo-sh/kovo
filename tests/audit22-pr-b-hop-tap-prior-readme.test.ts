@@ -123,6 +123,7 @@ describe('(a) pre-ledger scrub and host-probe filter', () => {
     })
     assert.deepEqual(hop, {
       lane: { kind: 'settled', workerId: 'root', roundId: 'prove-r1' },
+      isProveRound: true,
       ...{ origin: APP, fork: { kind: 'fork', forkId: 'f1' }, method: 'GET' },
       wireRoute: '/api/notes/:id',
       surfacePath: '/api/notes/:id?q', // the parameter's name, never its value

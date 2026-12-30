@@ -13,7 +13,7 @@ import type { DeclaredGraphqlRow } from './declared-graphql-surface.ts'
 import { dirOf } from './live-source-dirs.ts'
 import { wasSent, type MethodSiblings } from './method-sibling-frontier.ts'
 import { mountedSpellingsOf, placeOf } from './mounted-source-spelling.ts'
-import type { ParamFrontier } from './param-frontier.ts'
+import { declaredNamesReader, type ParamFrontier } from './param-frontier.ts'
 import type { RouteLedgerTally, SurfaceCoverage, SurfaceWorkCounts } from './surface-rows.ts'
 import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
 import {
@@ -166,6 +166,7 @@ export function surfaceCoverageOf({
   const { operations, mounts, declaredSpecOps, unanchoredSiblingFiles } = snapshot
   const unproved = unprovedOperationsOf(operations, mounts, params)
   const { unsentMutating, getOnlyPaths, unsentAllowed } = siblings
+  const declaredNamesOf = declaredNamesReader(operations)
   return {
     operations: operations.map(o => ({
       op: o.identity.operation.key,
@@ -174,7 +175,7 @@ export function surfaceCoverageOf({
       sources: o.sources,
       paramSlots: o.paramSlots,
       authEvidence: o.answers,
-      proofs: o.proofs,
+      proofs: declaredNamesOf(o).proofs,
       liveExemplar: o.liveExemplar,
     })),
     mounts,
