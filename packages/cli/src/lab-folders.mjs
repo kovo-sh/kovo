@@ -245,6 +245,22 @@ export const leadsNow = repo => ({ now: leadsTo(repo), links: linksOn(resolve(re
 /** Is the folder of the last start at the path of the lab? @param {string} home @param {string} project @param {string} repo */
 export const isOwnFolder = (home, project, repo) => folderNow(home, project, repo).kind === 'same' && !hasOtherFolder(home, project, repo)
 
+/**
+ * The user's yes that the folder at the path of a lab is the lab's. `real`: where that path led when the user was asked; null when the
+ * system did not say. It is written down nowhere but in the task of the job that starts the lab, until that start writes its own record
+ * (`beginStart`). @typedef {{ real: string | null }} SameApp
+ */
+
+/** The user says yes to what is at `repo` now. @param {string} repo @returns {SameApp} */
+export const yesTo = repo => ({ real: leadsTo(repo) })
+
+/** Does the path still lead to what the user said yes to? @param {SameApp | null | undefined} yes @param {string} repo */
+export function isYesFor(yes, repo) {
+  if (yes === null || yes === undefined) return false
+  const now = leadsTo(repo)
+  return now === null || yes.real === null ? now === yes.real : isSamePath(yes.real, now)
+}
+
 /** A link that is moved or made again has a new change time. @param {{ at: string }} link @param {bigint} since */
 const isOlder = ({ at }, since) => lstatSync(at, { bigint: true }).ctimeNs < since
 
@@ -263,16 +279,12 @@ function isBack(home, project, repo, then) {
 }
 
 /**
- * The folder at `repo` is the one of the lab: the user said so. When the last start used another folder, the containers and images are
- * from that one: a restore would start them, so only a boot starts the lab now.
- * @param {string} home @param {string} project @param {string} repo
+ * Call before {@link recordStart}. When the last start used another folder, the containers and images are from that one: a restore would
+ * start them, so until a boot has ended only a boot starts the lab. @param {string} home @param {string} project @param {string} repo
  */
-export function acceptFolder(home, project, repo) {
-  if (leadsTo(repo) === null) return
-  const labFile = startedLabFile(home, project)
+export function dropRestoreOfOther(home, project, repo) {
   const record = readLabRecord(home, project)
   if (record !== null && folderNow(home, project, repo).kind === 'back') writeLabRecord(home, project, { ...record, restore: null })
-  recordStart(home, project, repo, labFile)
 }
 
 /**

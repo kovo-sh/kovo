@@ -397,7 +397,7 @@ test("setup's start does the same and brings the lab back", POSIX, async t => {
   assert.equal(result.kind, 'ready', result.reason)
   assert.match(result.note, RESTARTED)
   assert.deepEqual(c.world.did, [...ANEW, 'Kovo up'])
-  assert.deepEqual(spawned, [{ kind: 'lab_restore', repo: c.repo }])
+  assert.deepEqual(spawned, [{ kind: 'lab_restore', repo: c.repo, sameApp: null }])
 })
 
 test(
@@ -520,7 +520,7 @@ test(
     assert.deepEqual(c.world.did, [...ANEW.slice(1), 'Kovo up'])
     assert.deepEqual(
       next.spawned,
-      [{ kind: 'lab_restore', repo: c.repo }],
+      [{ kind: 'lab_restore', repo: c.repo, sameApp: null }],
       'the lab is not forgotten',
     )
   },
@@ -538,7 +538,7 @@ test(
     const { result, spawned } = await startJob(c)
     assert.equal(result.kind, 'ready', result.reason)
     assert.deepEqual(c.world.did, ['machine on', 'Docker on', 'Kovo up'])
-    assert.deepEqual(spawned, [{ kind: 'lab_restore', repo: c.repo }])
+    assert.deepEqual(spawned, [{ kind: 'lab_restore', repo: c.repo, sameApp: null }])
   },
 )
 

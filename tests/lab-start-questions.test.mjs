@@ -8,18 +8,35 @@
  *   Such a lab is off for the same reason everywhere, also when its folder is gone or nobody can say where its path leads.
  */
 import assert from 'node:assert/strict'
-import fs, { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import fs, {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import test from 'node:test'
 import { JOB_SCHEMA, publishJob, readJob } from '../packages/cli/src/background-job.mjs'
 import { LAB_COMPOSE_FILE, labProjectName } from '../packages/cli/src/lab-boot.mjs'
+import { describeStackSocket } from '../packages/cli/src/doctor-isolation.mjs'
+import { doctorRuntimeProfile } from '../packages/cli/src/doctor-engine-profile.mjs'
+import { foldersCheck } from '../packages/cli/src/doctor-scan-checks.mjs'
+import { clearLeftovers } from '../packages/cli/src/lab-copy-leftovers.mjs'
+import { dropEndedStarts } from '../packages/cli/src/lab-held-files.mjs'
 import {
   isDockerStartNoted,
   markStoppedByDown,
   recordStart,
 } from '../packages/cli/src/lab-folders.mjs'
 import { writeLabRecord } from '../packages/cli/src/lab-record.mjs'
+import { mayStartLab } from '../packages/cli/src/lab-shared-names.mjs'
 import { labsComingBack, whyOff } from '../packages/cli/src/nested-labs.mjs'
+import { hasOlderImages, removeOlderImages } from '../packages/cli/src/older-images.mjs'
+import { writePulledImageIds } from '../packages/cli/src/pulled-image-ids.mjs'
 import { linuxPaths } from '../packages/cli/src/runtime/linux.mjs'
 import { vmPaths } from '../packages/cli/src/runtime/linux-vm.mjs'
 import { macPaths } from '../packages/cli/src/runtime/macos-host.mjs'
@@ -27,7 +44,8 @@ import { ownDockerOff } from '../packages/cli/src/sandbox-stop.mjs'
 import { runJobTask } from '../packages/cli/src/setup-jobs.mjs'
 import { loadSetupState, reset, saveSetupState } from '../packages/cli/src/setup-state.mjs'
 import { recordStartedStack } from '../packages/cli/src/stack-fingerprint.mjs'
-import { stackPaths } from '../packages/cli/src/stack.mjs'
+import { checkChromiumSandbox, resolveStackConfig, stackPaths } from '../packages/cli/src/stack.mjs'
+import { detectActiveScans } from '../packages/cli/src/stack-upgrade.mjs'
 import { CliError, createContext } from '../packages/cli/src/util.mjs'
 import { harness, waitingSignIn } from './helpers/cli-setup-harness.ts'
 import { SYSTEMS } from './helpers/kovo-machines.mjs'
@@ -354,6 +372,167 @@ for (const [system, { make, skip }] of Object.entries(ALL)) {
     },
   )
 }
+
+for (const system of ['Linux', 'macOS'])
+  test(
+    `${system}: a machine that is on and does not work: kovo doctor asks what its first probe has to ask`,
+    { skip: SYSTEMS[system].skip },
+    async t => {
+      const pc = await labComputer(t, SYSTEMS[system].make)
+      pc.link()
+      pc.world.broken = true
+      pc.world.did.length = 0
+      asks(pc, await pc.cli('doctor', '--json'))
+      assert.equal(pc.world.on, true)
+      assert.ok(!pc.world.did.includes('the machine stopped'))
+      const plain = await pc.cli('doctor')
+      assert.equal(plain.code, 0, plain.said)
+      assert.ok(plain.said.includes(`${pc.desk} is a link to ${pc.other}`), plain.said)
+      assert.doesNotMatch(plain.said, /FAIL/)
+    },
+  )
+
+const ENDS = {
+  'was stopped by Kovo, so that Docker does not start it': {
+    turnOff: async pc => {
+      assert.equal((await pc.cli('down', '--json')).envelope.status, 'ok')
+    },
+    ran: false,
+  },
+  'has the restart policies that an older Kovo left it': { turnOff: pc => pc.off(), ran: true },
+}
+for (const [system, { make, skip }] of Object.entries(SYSTEMS))
+  for (const [what, { turnOff, ran }] of Object.entries(ENDS))
+    test(
+      `${system}: the kovo lab down of the question removes a lab that ${what}, and from then on Kovo starts`,
+      { skip },
+      async t => {
+        const pc = await labComputer(t, make)
+        await turnOff(pc)
+        pc.link()
+        const asked = await pc.cli('up', '--no-wait', '--json')
+        asks(pc, asked)
+        const [command] = asked.envelope.remediation
+          .map(fix => fix.command)
+          .filter(one => one.startsWith('kovo lab down'))
+        assert.equal(command, `kovo lab down --repo ${pc.desk} --json`)
+        assert.ok(asked.envelope.data.message.includes(`\`${command}\``), asked.said)
+        assert.match(asked.envelope.data.message, /deletes the data of that lab for good/)
+
+        let hasRun = false
+        const { runner } = pc.world
+        pc.world.runner = async (...call) => {
+          const answer = await runner(...call)
+          hasRun ||= pc.labs.runs(pc.deskProject)
+          return answer
+        }
+        const down = await pc.cli(...command.split(' ').slice(1))
+        assert.equal(down.envelope.status, 'ok', down.said)
+        assert.match(down.envelope.data.message, /Removed the lab \(4 container\(s\)\)/)
+        assert.deepEqual([pc.labs.look(pc.deskProject), hasRun], [[], ran])
+        // It was off before, and is off again.
+        assert.equal(pc.world.on, false)
+        const up = await pc.cli('up', '--no-wait', '--json')
+        assert.equal(up.envelope.status, 'ok', up.said)
+        assert.equal(pc.world.on, true)
+      },
+    )
+
+/** What meets the question on its way, and does its work without a failure of its own. */
+const engineThatAsks = { kovoProject: 'kovo', docker: throws, compose: throws }
+const PASSES_ON = {
+  'the look for names that two labs share': (_t, ctx) => {
+    const docker = args =>
+      args.includes('label=com.docker.compose.service=kovo') ? kovoIs : throws()
+    const kovoIs = Promise.resolve({ code: 0, stdout: 'kovo1\n', stderr: '' })
+    const lab = { project: 'kovo-lab-a', projectId: null, model: { services: { web: {} } } }
+    return mayStartLab(ctx, { ...engineThatAsks, docker }, async () => ({}), '/none', lab)
+  },
+  'the check of the addresses of the projects': (_t, ctx) => {
+    const docker = async args => ({
+      ...{ code: 0, stderr: '' },
+      stdout: args.includes('label=com.docker.compose.service=kovo') ? 'kovo1\n' : '',
+    })
+    const lab = { project: 'kovo-lab-a', projectId: null, model: { services: { web: {} } } }
+    return mayStartLab(ctx, { ...engineThatAsks, docker }, throws, '/none', lab)
+  },
+  'the look for what private copies left': (_t, _ctx) => {
+    let asked = 0
+    const docker = async () => (++asked > 2 ? throws() : { code: 0, stdout: '', stderr: '' })
+    const names = { home: '/none', project: 'kovo' }
+    return clearLeftovers({ home: '/none', docker, project: 'kovo', names, say: () => {} })
+  },
+}
+/** Kovo on Windows, whose engine cannot be found before the user has answered. */
+function onWindows(t, ctx) {
+  const home = mkdtempSync(join(tmpdir(), 'kovo-question-'))
+  t.after(() => rmSync(home, { recursive: true }))
+  const asks = () => {
+    throw question()
+  }
+  const windows = { ...ctx, platform: 'win32', env: {}, homedir: home, err: () => {} }
+  return { home, ctx: Object.defineProperty(windows, 'stackRuntime', { get: asks }) }
+}
+PASSES_ON['the look for what ended starts left in the WSL distro of Kovo'] = (t, ctx) => {
+  const pc = onWindows(t, ctx)
+  return dropEndedStarts(pc.ctx, pc.home, null)
+}
+PASSES_ON['the look of kovo doctor at the engine on Windows'] = (t, ctx) => {
+  const pc = onWindows(t, ctx)
+  return doctorRuntimeProfile(pc.ctx, resolveStackConfig(pc.ctx, pc.home), { dockerCtx: pc.ctx })
+}
+PASSES_ON['the look for scans that an upgrade would interrupt'] = (t, ctx) => {
+  const pc = onWindows(t, ctx)
+  pc.ctx.request = async () => ({ status: 200, text: '{"status":"ok"}' })
+  return detectActiveScans(pc.ctx, resolveStackConfig(pc.ctx, pc.home))
+}
+for (const [what, meets] of Object.entries(PASSES_ON))
+  test(`${what} passes the question on, and does not call it a failure`, async t => {
+    const ctx = { platform: 'linux', now: () => 0, sleep: async () => {} }
+    await assert.rejects(async () => meets(t, ctx), /Whose lab is it\?/)
+  })
+
+/** The checks of `kovo up` and `kovo doctor` that find the engine themselves. */
+const CHECKS = {
+  'the Chromium sandbox': checkChromiumSandbox,
+  "the Docker socket that Kovo's proxy uses": (ctx, config) =>
+    describeStackSocket(ctx, config, null),
+  'the folders that the sandbox shares': foldersCheck,
+  'the older images of Kovo': (ctx, { home }) => {
+    writePulledImageIds(home, [{ id: 'sha256:1', ref: 'ghcr.io/kovo-sh/kovo:0.0.1', engine: 'e' }])
+    assert.equal(hasOlderImages(ctx, home), true)
+    return removeOlderImages(ctx, home)
+  },
+}
+for (const [what, check] of Object.entries(CHECKS))
+  test(
+    `the check of ${what} passes on the question of a machine that does not work`,
+    onLinux,
+    async t => {
+      const pc = await labComputer(t, SYSTEMS.Linux.make)
+      pc.link()
+      pc.world.broken = true
+      const ctx = contextOf(pc)
+      const config = resolveStackConfig(ctx, pc.home)
+      await assert.rejects(async () => check(ctx, config), /Kovo did not start its Docker/)
+    },
+  )
+
+test('a question at the check of a scan worker is the end of the job that brought Kovo back', async t => {
+  const h = harness(t)
+  const done = await h.cli(['setup', '--json', '--skip-model-key', '--app-current'])
+  assert.equal(done.data.complete, true, done.stdout)
+  h.setup.scanWorkerReady = throws
+  h.setup.labLive = async () => ({ kind: 'live' })
+  const ctx = createContext({
+    ...{ env: { KOVO_HOME: h.home }, homedir: dirname(h.home), cwd: h.repo, platform: 'linux' },
+    runner: async () => ({ code: 0, stdout: '', stderr: '' }),
+    ...{ sleep: async () => {}, stdout: () => {}, stderr: () => {} },
+  })
+  await runJobTask(ctx, h.home, 'start', { kind: 'start' }, h.setup, 0)
+  const { result } = readJob(h.home, 'start')
+  assert.deepEqual([result.kind, result.status], ['error', 'needs_human'], JSON.stringify(result))
+})
 
 test(
   'Linux without a machine: kovo down asks before it starts the Docker that it would stop',

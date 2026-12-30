@@ -1020,9 +1020,10 @@ test('after a yes whose boot failed, setup does not restore what the start with 
   const pc = await startedWithOther(t)
   const { labBoot: boots } = pc.h.setup
   pc.h.setup.labBoot = async () => {
-    // Nothing of the other app is left to restore, and none of it runs, before the boot begins.
-    assert.equal(readLabRecord(pc.home, pc.project).restore, null)
+    // None of the other app runs before the start begins, and nothing of it is left to restore after that.
     assert.equal(pc.isRunning(pc.shop), false)
+    await beginStart(pc.engine, pc.home, pc.project, pc.shop, LAB_COMPOSE_FILE)
+    assert.equal(readLabRecord(pc.home, pc.project).restore, null)
     throw new Error('the build failed')
   }
   assert.equal((await boot(pc, '--same-app')).envelope.status, 'lab_boot_failed')
@@ -1169,6 +1170,13 @@ const LEFT = {
 /** Where setup finds the lab: it has booted one before, or its lab step is still to come. */
 const STEPS = { 'a finished setup': 'done', 'the lab step of setup': 'pending' }
 
+/** The lab step of setup is still to come. */
+function openLabStep(pc) {
+  const state = JSON.parse(readFileSync(pc.stateFile, 'utf8'))
+  for (const open of ['lab_boot', 'ready']) state.steps[open] = { status: 'pending' }
+  writeFileSync(pc.stateFile, JSON.stringify(state))
+}
+
 /** Kovo has no record of the lab. `leave`: what Docker has of it. */
 async function unrecorded(t, { leave = () => {}, step, name }) {
   const pc = await finished(t)
@@ -1176,11 +1184,7 @@ async function unrecorded(t, { leave = () => {}, step, name }) {
   for (const path of [recordPath(pc.home, pc.project), startedIn(pc)]) rmSync(path)
   leave(pc)
   AT_PATH[name].put(pc)
-  if (step === 'pending') {
-    const state = JSON.parse(readFileSync(pc.stateFile, 'utf8'))
-    for (const open of ['lab_boot', 'ready']) state.steps[open] = { status: 'pending' }
-    writeFileSync(pc.stateFile, JSON.stringify(state))
-  }
+  if (step === 'pending') openLabStep(pc)
   return pc
 }
 const hasNoRecord = pc =>
@@ -1393,6 +1397,30 @@ for (const isSame of [true, false])
     assert.equal((await boot(pc)).envelope.status, 'ok')
     assert.deepEqual(pc.starts, [['boot', pc.shop]])
   })
+
+for (const [where, step] of Object.entries(STEPS))
+  for (const [left, leave] of Object.entries(LEFT))
+    test(`${where}: with ${left} of a lab with a full record, and another folder at its path, setup and status ask the user`, async t => {
+      const pc = await finished(t)
+      pc.labs.delete(pc.project)
+      leave(pc)
+      AT_PATH['a folder made anew'].put(pc)
+      if (step === 'pending') openLabStep(pc)
+      for (const command of ['status', 'setup', 'setup', 'status']) {
+        const { data, envelope, stdout } = await pc.cli(command)
+        assert.equal(envelope.status, command === 'setup' ? 'needs_human' : 'ok', stdout)
+        assert.match(data.message, /The folder at \S+ is not the one the lab was started with/)
+        assert.deepEqual([data.live, data.complete], [{ kind: 'lab_folder_unclear' }, false])
+        assert.equal(envelope.remediation[0].command, `kovo lab boot --repo ${pc.shop} --json`)
+      }
+      assert.deepEqual(pc.starts, [])
+      // Its own folder is back: it comes back by itself.
+      rmSync(pc.shop, { recursive: true })
+      renameSync(`${pc.shop}-before`, pc.shop)
+      const back = await pc.cli('setup')
+      assert.equal(back.data.complete, true, back.stdout)
+      assert.equal(pc.starts.length, 1)
+    })
 
 test('a restore that has begun already does not start a lab without any record either', async t => {
   for (const leave of Object.values(LEFT)) {

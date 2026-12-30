@@ -180,7 +180,10 @@ function upComputer(t) {
   }
   const kovo = async (...args) => {
     const stdout = await run(...args, '--json')
-    return { stdout, envelope: JSON.parse(stdout) }
+    const envelope = JSON.parse(stdout)
+    // A question ends with 0 too.
+    assert.equal(envelope.status, 'ok', stdout)
+    return { stdout, envelope }
   }
   return { ...pc, ...{ home: machine.home, top, desk, kovo, run } }
 }
@@ -761,8 +764,12 @@ test('a lab that the user stopped is held too, and is not named', async t => {
   const project = labProjectName(pc.desk)
   await pc.kovo('lab', 'stop', '--app-folder', pc.desk)
   drop(pc, pc.desk)
+  // As an older Kovo stopped it: Docker starts it again.
+  pc.asOlderKovoLeftIt(project)
+  assert.deepEqual(pc.policies(project), POLICIES)
   for (const command of ['setup', 'status']) namesNone(await pc.kovo(command))
   assert.deepEqual([pc.runs(project), pc.policies(project)], [false, NONE])
+  for (const { networks } of pc.look(project)) assert.deepEqual(networks[LOCK], { NetworkID: '' })
 })
 
 test('of two nested labs without start records that both run, setup stops the inner one, keeps its data and names it', async t => {

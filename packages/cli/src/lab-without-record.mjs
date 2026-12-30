@@ -32,6 +32,7 @@ import { holdLab, isOn, labContainers, labFolder, stopLab } from './lab-stop.mjs
 import { leadsText, stopCommand, whyOldOff } from './nested-labs.mjs'
 import { ownDockerOff } from './sandbox-stop.mjs'
 import { loadSetupState } from './setup-state.mjs'
+import { kovoCommand } from './user-command.mjs'
 import { CliError, isQuestion } from './util.mjs'
 
 /**
@@ -85,13 +86,21 @@ function ledThroughLink(ctx, home) {
   })
 }
 
-/** @param {ReturnType<typeof ledThroughLink>} led */
-function linkQuestion(led) {
+/** @param {Pick<Ctx, 'platform'>} ctx @param {ReturnType<typeof ledThroughLink>} led */
+function linkQuestion(ctx, led) {
   const why = 'Kovo did not start its Docker, which may start a lab together with itself, and nothing else either.'
   const back = 'Or put the folder back in place of the link, and run the same command again.'
-  return new CliError(`${why} ${led.map(({ off }) => off.reason).join(' ')} ${back}`, {
+  const downs = led.map(({ repo }) => ({ repo, command: kovoCommand(['lab', 'down', '--repo', repo, '--json'], ctx) }))
+  const gone = downs.map(({ repo, command }) =>
+    `If the user can do neither, \`${command}\` removes the lab of ${repo}. That deletes the data of that lab for good.`)
+  const fixes = [
+    ...led.flatMap(({ off }) => off.fixes),
+    ...downs.map(({ repo, command }) =>
+      ({ text: `Or remove the lab of ${repo}, only if the user wants that: it deletes the lab's data`, command })),
+  ]
+  return new CliError([why, ...led.map(({ off }) => off.reason), back, ...gone].join(' '), {
     status: 'needs_human',
-    remediation: led.flatMap(({ off }) => off.fixes.map(({ text, command }) => ({ code: 'lab_through_link', message: text, command }))),
+    remediation: fixes.map(({ text, command }) => ({ code: 'lab_through_link', message: text, command })),
   })
 }
 
@@ -103,7 +112,7 @@ function linkQuestion(led) {
  */
 export async function refuseThroughLink(ctx, home, booting) {
   const led = ledThroughLink(ctx, home)
-  if (led.length > 0 && !led.some(({ repo }) => repo === booting) && (await ownDockerOff(ctx, home))) throw linkQuestion(led)
+  if (led.length > 0 && !led.some(({ repo }) => repo === booting) && (await ownDockerOff(ctx, home))) throw linkQuestion(ctx, led)
 }
 
 /** Before Kovo starts its own Docker, which may be on already. @param {CommandCtx} ctx @param {string} home */
@@ -114,7 +123,7 @@ export async function beforeDockerStart(ctx, home) {
 /** Before Kovo stops its own Docker, which is on, and starts it again. @param {CommandCtx} ctx @param {string} home */
 export function beforeDockerRestart(ctx, home) {
   const led = ctx.throughLink === 'go_on' ? [] : ledThroughLink(ctx, home)
-  if (led.length > 0) throw linkQuestion(led)
+  if (led.length > 0) throw linkQuestion(ctx, led)
   noteDockerStart(home)
 }
 

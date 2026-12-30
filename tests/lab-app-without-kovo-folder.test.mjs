@@ -361,7 +361,7 @@ for (const folder of Object.keys(FOLDERS)) {
     })
     assert.equal(code, 0, said)
     assert.deepEqual(JSON.parse(said).data.labs, [repo])
-    assert.deepEqual(tasks, [{ kind: 'lab_restore', repo }])
+    assert.deepEqual(tasks, [{ kind: 'lab_restore', repo, sameApp: null }])
     const { result } = readJob(pc.home, labJobName(repo))
     assert.deepEqual([result.kind, result.stage], ['failed', 'validate'], JSON.stringify(result))
     assert.match(result.hint, NO_LAB_FILE)

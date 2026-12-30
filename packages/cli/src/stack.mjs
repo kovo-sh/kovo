@@ -261,6 +261,7 @@ export async function cmdUp(ctx, flags, overrides = {}) {
     try {
       pairing = (await loginLocal(ctx, config)).pairing
     } catch (error) {
+      if (isQuestion(error)) throw error
       if (!flags.json) ctx.err(`[kovo] Could not mint a pairing link: ${error.message}`)
     }
   }

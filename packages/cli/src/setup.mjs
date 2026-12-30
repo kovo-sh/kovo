@@ -505,8 +505,12 @@ async function runSetup(ctx, flags, deps, home, surface, { show, over, addNews }
    * @type {import('./setup-revival.mjs').StoppedLab | null}
    */
   let rests = null
-  const mayStart = async stopped =>
-    interactive && keyPrompt.kind === 'none' && rests === null && (await askToStartLab(deps, home, stopped))
+  const mayStart = async stopped => {
+    if (!interactive || keyPrompt.kind !== 'none' || rests !== null) return false
+    const answer = await askToStartLab(deps, home, stopped)
+    if (answer.kind === 'yes' && answer.sameApp !== null) local.sameApp = answer.sameApp
+    return answer.kind === 'yes'
+  }
   const bringLabBack = async () => {
     const back = await reviveLab(local, home, state, deps, deadline, announce, reader)
     if (back.kind !== 'stopped') return back

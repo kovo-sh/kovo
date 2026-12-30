@@ -28,7 +28,7 @@ import {
   runStackDocker, stackPaths,
 } from './stack.mjs'
 import { printedCommand } from './user-command.mjs'
-import { CliError, table } from './util.mjs'
+import { CliError, isQuestion, table } from './util.mjs'
 import { compareVersions } from './version.mjs'
 
 export { evaluateComposeIsolation, evaluateRuntimeIsolation, localLabCheck }
@@ -90,20 +90,27 @@ function doctorEnvelope(ctx, started, report, allPassed) {
 /**
  * Docker probes over the same runtime `kovo up` / `kovo setup` use (system Docker, Kovo's rootless engine under
  * ~/.kovo/runtime, Colima or the kovo WSL distro). A runtime that cannot be resolved becomes a failed probe carrying
- * the runtime's own reason, never a spawn ENOENT for a `docker` that is not on PATH.
+ * the runtime's own reason, never a spawn ENOENT for a `docker` that is not on PATH. A question for the user that one of them meets is no
+ * failure: `askUser` throws it.
  */
 function runtimeProbes(ctx, config) {
+  /** @type {CliError | null} */
+  let question = null
   const viaRuntime = async run => {
     try {
       return await run()
     } catch (error) {
       if (!(error instanceof CliError)) throw error
+      if (isQuestion(error)) question ??= error
       return { code: 1, stdout: '', refused: refusalOf(error), stderr: error.hint ? `${error.message} ${error.hint}` : error.message }
     }
   }
   const docker = (args, options = {}) => viaRuntime(() => runStackDocker(ctx, config, args, options))
   return {
     docker,
+    askUser: () => {
+      if (question !== null) throw question
+    },
     composeVersion: () => viaRuntime(() => runCompose(ctx, config, ['version', '--short'], { cwd: ctx.cwd })),
     /** Context for docker-socket.mjs helpers that shell out to `docker`. */
     dockerCtx: { ...ctx, runner: (command, args, options) => (command === 'docker' ? docker(args, options) : ctx.runner(command, args, options)) },
@@ -155,8 +162,10 @@ export async function runDoctor(ctx, flags) {
     : { kind: /** @type {const} */ ('not_wsl') }
 
   const where = askWhere(ctx, home)
+  // Alone: it finds the engine, and what Kovo has to ask the user before it starts that again, no other probe has to find out too.
+  const dockerInfo = Promise.resolve(await probes.docker([...ENGINE_VERSION_ARGS]))
+  probes.askUser()
   // Independent probes start immediately; dependent checks chain on exactly the facts they need.
-  const dockerInfo = probes.docker([...ENGINE_VERSION_ARGS])
   const dockerOkP = dockerInfo.then(info => engineAnswer(info).kind === 'answers')
   const hostNeedsP = dockerInfo.then(async info => ((await dockerOkP) ? { kind: 'nothing' } : hostNeeds(ctx, home, info)))
   const composeVersion = probes.composeVersion()
@@ -173,6 +182,8 @@ export async function runDoctor(ctx, flags) {
 
   const healthP = checkHealth(ctx, conn)
   const runtimeProfileP = timed(ctx, () => doctorRuntimeProfile(ctx, config, probes))
+  // Read after the checks: until then a question in it is no unhandled error.
+  runtimeProfileP.catch(() => {})
   const checks = await Promise.all([
     // 1. Node.js runtime
     timed(ctx, async () => nodeCheck(ctx)),
@@ -304,6 +315,7 @@ export async function runDoctor(ctx, flags) {
   }))
   checks.push(...engineRows.rows.map(row => ({ ...row, durationMs: engineRows.durationMs })))
   const runtimeProfile = profileBehindDocker(await runtimeProfileP, await hostNeedsP)
+  probes.askUser()
   return reportDoctor(ctx, flags, { started, home, checks, where, runtimeProfile, tag: config.tag, allPassed: ALL_PASSED })
 }
 

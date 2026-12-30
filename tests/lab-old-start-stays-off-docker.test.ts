@@ -35,7 +35,7 @@ import { promisify } from 'node:util'
 const SRC = resolve(import.meta.dirname, '..', 'packages', 'cli', 'src')
 const cli = (file: string) => import(pathToFileURL(join(SRC, file)).href)
 const { labBoot, labProjectName }: any = await cli('lab-boot.mjs')
-const { acceptFolder }: any = await cli('lab-folders.mjs')
+const { yesTo }: any = await cli('lab-folders.mjs')
 const { labDown }: any = await cli('lab-down.mjs')
 const { labRestore }: any = await cli('lab-restore.mjs')
 const { stopRunningLabs }: any = await cli('lab-stop.mjs')
@@ -171,10 +171,7 @@ async function computer(t: TestContext) {
       repo,
       boot: () => labBoot(ctx, inputOf(repo)),
       /** `kovo lab boot --same-app`, after the user's yes. */
-      bootSameApp: () => {
-        acceptFolder(home, project, repo)
-        return labBoot(ctx, inputOf(repo))
-      },
+      bootSameApp: () => labBoot(ctx, { ...inputOf(repo), sameApp: yesTo(repo) }),
       restore: () => labRestore(ctx, inputOf(repo)),
       recordedPlace: () =>
         existsSync(started) ? JSON.parse(readFileSync(started, 'utf8')).real : null,
@@ -329,5 +326,30 @@ test(
 
     assert.equal((await shop.remove()).kind, 'down')
     assert.equal((await shop.setupTask()).kind, 'lab_boot')
+  },
+)
+
+test(
+  'a first boot through a link goes on, and one that finds the volume of an earlier start waits for the yes',
+  { skip },
+  async t => {
+    const pc = await computer(t)
+    mkdirSync(join(pc.top, 'disk'))
+    symlinkSync(join(pc.top, 'disk'), join(pc.top, 'shop'))
+    const shop = pc.app('shop')
+    isReady(await shop.boot())
+    assert.equal(shop.recordedPlace(), join(pc.top, 'disk'))
+    await shop.leaveVolume()
+    const before = await shop.data()
+
+    await assert.rejects(shop.boot(), /whether the lab of \S+shop still belongs to the folder/)
+    assert.deepEqual(
+      [await shop.containers(), await shop.data(), shop.recordedPlace()],
+      [[''], before, null],
+    )
+
+    isReady(await shop.bootSameApp())
+    assert.deepEqual(await shop.data(), { ...before, rows: ['shop', 'shop'] })
+    assert.equal(shop.recordedPlace(), join(pc.top, 'disk'))
   },
 )

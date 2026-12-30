@@ -11,8 +11,8 @@ import { endJob, forgetEnded, runningJobs } from './background-job.mjs'
 import { BUILD_LABEL } from './lab-egress.mjs'
 import { labProjectName, RELAY_LABEL, stopInOrder } from './lab-engine.mjs'
 import {
-  clearStoppedByDown, clearStoppedByUser, hasNoStartRecord, heldRestarts, heldSwaps, holdRestarts, holdSwaps, isOwnFolder, labsToBringBack,
-  markKeptByUninstall, markStoppedByDown, recordStart, rememberedLabFolders,
+  clearStoppedByDown, clearStoppedByUser, dropRestoreOfOther, hasNoStartRecord, heldRestarts, heldSwaps, holdRestarts, holdSwaps,
+  isOwnFolder, labsToBringBack, markKeptByUninstall, markStoppedByDown, recordStart, rememberedLabFolders,
 } from './lab-folders.mjs'
 import { dropEndedStarts, LAB_JOB_PREFIX, labJobOf } from './lab-held-files.mjs'
 import { LAB_PROJECT_PREFIX, lastLine, PROJECT_LABEL } from './lab-network.mjs'
@@ -314,15 +314,18 @@ async function held(engine, home, project, stop) {
 
 /**
  * Somebody starts the lab, and its containers are about to change: from now on it is the lab of the folder that is there, and its
- * containers have the restart policies and limits of the lab file again, and Docker can start them ({@link startOnlyThroughKovo}).
+ * containers have the restart policies and limits of the lab file again, and Docker can start them ({@link startOnlyThroughKovo}). Only
+ * here is it written down whose folder that is, also when the user said so. When this fails, a lab that Kovo held is held again.
  * @param {Pick<Engine, 'docker'>} engine @param {string} home @param {string} project @param {string} repo
  * @param {string} labFile relative to `repo`
  * @returns {Promise<{ kind: 'begun' } | { kind: 'failed', reason: string }>}
  */
 export async function beginStart(engine, home, project, repo, labFile) {
   const [held, swaps] = [heldRestarts(home, project), heldSwaps(home, project)]
+  let wasHeld = Object.keys(held).length > 0
   try {
     const containers = await labContainers(engine, project)
+    wasHeld ||= containers.some(startsOnlyThroughKovo)
     for (const { id, memory, swap } of containers) {
       // Without a memory limit -1 is the same as none was set. With one, Docker's own choice is twice as much.
       if (swap === REFUSED_SWAP) await update(engine, '--memory-swap', String(memory > 0 ? swaps[id] || 2 * memory : -1), [id])
@@ -340,8 +343,11 @@ export async function beginStart(engine, home, project, repo, labFile) {
     }
   } catch (error) {
     if (isQuestion(error)) throw error
-    return { kind: 'failed', reason: String(error?.message ?? error) }
+    const { failure } = wasHeld ? await holdLab(engine, home, project) : { failure: null }
+    const open = failure === null ? '' : ` Docker may start the lab by itself, because Kovo could not prevent that: ${failure}`
+    return { kind: 'failed', reason: `${error?.message ?? error}${open}` }
   }
+  dropRestoreOfOther(home, project, repo)
   recordStart(home, project, repo, labFile)
   clearStoppedByUser(home, project)
   clearStoppedByDown(home, project)

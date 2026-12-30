@@ -6,7 +6,7 @@
 //                       start used another folder than the one that is at its path now: the user says whether it is the lab of this app
 import { existsSync } from 'node:fs'
 import { labProjectName } from './lab-engine.mjs'
-import { acceptFolder, clearStoppedByUser, leadsNow } from './lab-folders.mjs'
+import { clearStoppedByUser, leadsNow } from './lab-folders.mjs'
 import { linksText } from './nested-labs.mjs'
 import { LAB_BOOT } from './setup-job-report.mjs'
 import { needsHuman, remediation, STEP_COMMAND_RESUME } from './setup-recovery.mjs'
@@ -69,13 +69,15 @@ export const labUnknownAnswer = reason => ({
 })
 
 /**
- * Ask the person at the terminal whether to start the lab. With their yes it is a lab like any other again.
- * @param {{ ask: (question: string) => Promise<string> }} deps @param {string} home @param {StoppedLab} lab @returns {Promise<boolean>}
+ * Ask the person at the terminal whether to start the lab. `sameApp`: what they said yes to, for the job that starts it; null when it was
+ * only stopped. Until that start the lab stays as it is.
+ * @param {{ ask: (question: string) => Promise<string> }} deps @param {string} home @param {StoppedLab} lab
+ * @returns {Promise<{ kind: 'no' } | { kind: 'yes', sameApp: import('./lab-folders.mjs').SameApp | null }>}
  */
 export async function askToStartLab(deps, home, { repo, off }) {
   const project = labProjectName(repo)
   // Of a folder that is another one, or none, there is nothing to ask here: only a boot may start the lab. The answer names the command.
-  if (off !== null && off.kind !== 'unclear' && (off.kind !== 'unfinished' || !existsSync(repo))) return false
+  if (off !== null && off.kind !== 'unclear' && (off.kind !== 'unfinished' || !existsSync(repo))) return { kind: 'no' }
   const { links } = leadsNow(repo)
   const onTheWay = links.length > 0 ? `. On that path, ${linksText(links)}` : ''
   const began = off?.kind === 'unclear' ? `An older Kovo started the lab of ${repo}` : `The first start of the lab of ${repo} did not end`
@@ -83,8 +85,7 @@ export async function askToStartLab(deps, home, { repo, off }) {
     ? `${began}${onTheWay}, and that path leads to ${off.now} now. Is that the same app, and may Kovo start its lab?`
     : `You stopped the lab of ${repo} with \`kovo lab stop\`. Start it again?`
   const answer = await deps.ask(`${question} [y/N]\n> `)
-  if (!/^y(es)?$/i.test(String(answer).trim())) return false
-  if (off !== null) acceptFolder(home, project, repo)
+  if (!/^y(es)?$/i.test(String(answer).trim())) return { kind: 'no' }
   clearStoppedByUser(home, project)
-  return true
+  return { kind: 'yes', sameApp: off === null ? null : { real: off.now } }
 }

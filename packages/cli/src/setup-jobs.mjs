@@ -62,7 +62,7 @@ import { assertNever, createContext, isQuestion } from './util.mjs'
 export { JOB_WAIT_MS } from './background-job.mjs'
 export {
   bootSource, dropOutdatedReady, dropRuntimeReady, installRuntimeJob, labBootTask, labJobName, liveLabBoot, pollLabTask, pollTask,
-  waitsOnHuman,
+  waitsOnHuman, yesFor,
 } from './setup-job-poll.mjs'
 export {
   askLeftQuestion, dropShownFailures, emitRunning, kovoFixes, LAB_BOOT, labBootEntry, labBootFixes, labData, labJobResult, labOutcome,
@@ -76,9 +76,11 @@ export {
 
 /**
  * @typedef {ReturnType<typeof createContext> & { stackRuntime?: import('./runtime/index.mjs').ReadyRuntime,
- *   onJobRestarted?: (sentence: string) => void, onJobProgress?: import('./background-job.mjs').OnJobProgress }} JobCtx
+ *   onJobRestarted?: (sentence: string) => void, onJobProgress?: import('./background-job.mjs').OnJobProgress, sameApp?: SameApp }} JobCtx
  *   `onJobRestarted`: this command starts a killed job again by itself, and
- *   tells the user so, also that it restarted a sick VM; without it the command reports the job
+ *   tells the user so, also that it restarted a sick VM; without it the command reports the job. `sameApp`: the user's yes, given to this
+ *   very command, that the folder at the path of the lab is the lab's (`yesFor`)
+ * @typedef {import('./lab-folders.mjs').SameApp} SameApp
  * @typedef {import('./background-job.mjs').JobProgress} JobProgress
  * @typedef {import('./terminal-progress.mjs').Amount} Amount
  * @typedef {(label: string, amount: Amount | null) => void} Tell
@@ -90,10 +92,11 @@ export {
  * @typedef {import('./setup-windows.mjs').LabCopy | { kind: 'not_copied' }} BootSource where a boot's engine reads the repo;
  *   `not_copied` until the boot has made the copy
  * @typedef {({ kind: 'lab_boot', repo: string, source: BootSource, composeFile: string, service: string | null,
- *   port: number | null, projectId: string | null, learnBuildHosts: boolean, force: boolean }
- *   | { kind: 'lab_restore', repo: string }
+ *   port: number | null, projectId: string | null, learnBuildHosts: boolean, force: boolean,
+ *   sameApp: SameApp | null } | { kind: 'lab_restore', repo: string, sameApp: SameApp | null }
  *   | { kind: 'start' } | { kind: 'runtime' }) & { again?: true }} JobTask `runtime`: the Windows sandbox install (UAC dialog, WSL).
- *   `again`: setup started this job again after one that was killed
+ *   `again`: setup started this job again after one that was killed. `sameApp`: the user's yes to the folder, which only the start of the
+ *   lab writes down (`beginStart`): until then the lab stays as it is
  * @typedef {{ kind: 'ready', origin: string, note: string | null, labNews?: import('./lab-news.mjs').LabNews[] }
  *   | { kind: 'runtime_issue', result: import('./setup-recovery.mjs').RuntimeIssue }
  *   | JobError} StartResult `note`: a sentence about this start that the user has to know. `labNews`: what
@@ -316,6 +319,7 @@ async function checkScans(ctx, home, task, result, deps, onProgress) {
     if (worker.kind === 'started') await deps.removeOlderImages(ctx, home)
     else appendSetupLog(home, `job=${task.kind} scan_worker=${worker.kind} reason=${JSON.stringify(worker.reason)}`)
   } catch (error) {
+    if (isQuestion(error)) throw error
     const reason = redactText(/** @type {any} */ (error)?.message ?? error, { max: Number.POSITIVE_INFINITY })
     appendSetupLog(home, `job=${task.kind} scan_worker=error reason=${JSON.stringify(reason)}`)
   }
@@ -391,7 +395,7 @@ export async function startStoppedLabs(ctx, home, deps, skip) {
       continue
     }
     repos.push(repo)
-    await awaitJob(ctx, home, labJobName(repo), { kind: 'lab_restore', repo }, {
+    await awaitJob(ctx, home, labJobName(repo), { kind: 'lab_restore', repo, sameApp: null }, {
       spawnJob: deps.spawnJob(ctx, deps), deadline: ctx.now(), yieldOn: () => false, keep: () => true, onRunning: 'report',
     })
   }
@@ -458,6 +462,8 @@ async function executeTask(caller, home, task, deps, onProgress, onSource) {
         knownProjectId: task.projectId,
         learnBuildHosts: task.learnBuildHosts,
         force: task.force,
+        // The task of an older Kovo has none.
+        sameApp: task.sameApp ?? null,
         fetch: outsideFetch,
       }))
       if (booted.kind === 'ready') for (const { madeOf, source } of read) recordStanding(home, task.repo, madeOf, { ...booted, source })
@@ -473,6 +479,7 @@ async function executeTask(caller, home, task, deps, onProgress, onSource) {
         rpc: serverRpc(ctx, home, deps),
         home,
         onProgress,
+        sameApp: task.sameApp ?? null,
         fetch: outsideFetch,
       })
       return withShutdownWarning(ctx, home, task.repo, deps, await withHostPorts(ctx, home, task.repo, deps, restored))
@@ -628,6 +635,7 @@ async function withShutdownWarning(ctx, home, repo, deps, result) {
     const more = await shutdownWarning(ctx, deps.labEngine(ctx, home), home, labProjectName(repo))
     return more.length === 0 ? result : { ...result, warnings: [.../** @type {object[]} */ (result.warnings), ...more] }
   } catch (error) {
+    if (isQuestion(error)) throw error
     // The lab runs, whatever this computer says about its shutdown.
     const reason = redactText(/** @type {any} */ (error)?.message ?? error, { max: Number.POSITIVE_INFINITY })
     appendSetupLog(home, `short_shutdown=error reason=${JSON.stringify(reason)}`)

@@ -1,7 +1,8 @@
 /**
  * Docker can start a lab together with itself. So while Kovo's own Docker is off, and the path of a lab without a start record leads
  * through a link, `kovo up`, `kovo setup` and a typed `kovo lab boot` of another lab start nothing, not even that Docker. They answer
- * `needs_human`: which lab, which link, where it leads, and the two ways on. The boot of that same lab goes on.
+ * `needs_human`: which lab, which link, where it leads, the two ways on, and the command that removes the lab with its data for a user who
+ * can take neither. The boot of that same lab goes on.
  * `kovo upgrade` asks the same. A start of Kovo's own Docker is noted while there is a lab without a start record, so that the next look
  * stops what Docker started with it.
  * The real commands and runtimes on the stand-in computers of `helpers/kovo-machines.mjs`.
@@ -91,10 +92,28 @@ function refuses({ code, envelope }, { desk, other }) {
   assert.match(message, /put the folder back in place of the link/)
   const boot = `kovo lab boot --repo ${desk} --same-app --json`
   assert.ok(message.includes(boot), message)
+  const down = `kovo lab down --repo ${desk} --json`
+  assert.ok(
+    message.includes(`\`${down}\` removes the lab of ${desk}. That deletes the data`),
+    message,
+  )
   assert.deepEqual(
     envelope.remediation.map(({ command }) => command),
-    [boot],
+    [boot, down],
   )
+}
+
+/** The command goes on, and Kovo runs. A question ends with 0 too. */
+async function goesOn(pc, ...command) {
+  pc.world.did.length = 0
+  const { code, said, envelope } = await pc.cli(...command, '--json')
+  assert.deepEqual([code, envelope.status, pc.world.on], [0, 'ok', true], said)
+  assert.ok(pc.world.did.includes('Kovo started'), said)
+}
+/** `kovo down` ends with Kovo and its machine off. */
+async function goesOff(pc) {
+  const { said, envelope } = await pc.cli('down', '--json')
+  assert.deepEqual([envelope.status, pc.world.on], ['ok', false], said)
 }
 
 for (const [system, { make, skip }] of Object.entries(SYSTEMS)) {
@@ -103,7 +122,7 @@ for (const [system, { make, skip }] of Object.entries(SYSTEMS)) {
     { skip },
     async t => {
       const pc = await computer(t, make)
-      assert.equal((await pc.cli('down')).code, 0)
+      await goesOff(pc)
       pc.link()
       pc.world.did.length = 0
       for (const command of [['up'], ['setup'], ['lab', 'boot', '--repo', pc.shop]])
@@ -132,13 +151,12 @@ for (const [system, { make, skip }] of Object.entries(SYSTEMS)) {
     async t => {
       const pc = await computer(t, make)
       pc.link()
-      assert.equal((await pc.cli('up', '--no-wait')).code, 0)
+      await goesOn(pc, 'up', '--no-wait')
       pc.putBack()
       recordStart(pc.home, pc.project, pc.desk, LAB_COMPOSE_FILE)
-      assert.equal((await pc.cli('down')).code, 0)
+      await goesOff(pc)
       pc.link()
-      const up = await pc.cli('up', '--no-wait')
-      assert.equal(up.code, 0, up.said)
+      await goesOn(pc, 'up', '--no-wait')
     },
   )
 }
@@ -163,10 +181,10 @@ for (const [system, { make, skip }] of Object.entries(SYSTEMS)) {
         return noted
       }
       assert.equal(await starts(), false)
-      assert.equal((await pc.cli('down')).code, 0)
+      await goesOff(pc)
       assert.equal(await starts(), true)
       recordStart(pc.home, pc.project, pc.desk, LAB_COMPOSE_FILE)
-      assert.equal((await pc.cli('down')).code, 0)
+      await goesOff(pc)
       assert.equal(await starts(), false)
     },
   )
@@ -176,11 +194,10 @@ for (const [system, { make, skip }] of Object.entries(SYSTEMS)) {
     { skip },
     async t => {
       const pc = await computer(t, make)
-      assert.equal((await pc.cli('down')).code, 0)
+      await goesOff(pc)
       pc.link()
       rmSync(pc.other, { recursive: true })
-      const up = await pc.cli('up', '--no-wait')
-      assert.equal(up.code, 0, up.said)
+      await goesOn(pc, 'up', '--no-wait')
     },
   )
 }
@@ -212,7 +229,7 @@ test('a typed boot looks at the other labs before Kovo starts, and says it also 
   }
   rememberLabFolder(pc.home, shop, pc.shop)
   markStoppedByDown(pc.home, shop, pc.shop)
-  assert.equal((await pc.cli('down')).code, 0)
+  await goesOff(pc)
   let stdout = ''
   const { env, ...ctx } = contextOf(pc)
   const code = await runCli(['lab', 'boot', '--repo', pc.desk, '--same-app', '--json'], {
@@ -241,7 +258,7 @@ test('a typed boot looks at the other labs before Kovo starts, and says it also 
 
 test('the typed boot of the lab behind the link goes on, and starts Kovo for it', async t => {
   const pc = await computer(t, SYSTEMS.macOS.make)
-  assert.equal((await pc.cli('down')).code, 0)
+  await goesOff(pc)
   pc.link()
   const { setup } = harness(t, 'darwin')
   const started = []
@@ -270,7 +287,7 @@ test('the typed boot of the lab behind the link goes on, and starts Kovo for it'
       },
     },
   })
-  assert.equal(code, 0, stdout)
+  assert.deepEqual([code, JSON.parse(stdout).status], [0, 'ok'], stdout)
   assert.deepEqual(started, ['Kovo', pc.desk])
 })
 

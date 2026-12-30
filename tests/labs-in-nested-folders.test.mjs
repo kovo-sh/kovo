@@ -23,7 +23,7 @@ import { takeJob } from '../packages/cli/src/background-job.mjs'
 import { runCli } from '../packages/cli/src/cli.mjs'
 import { LAB_COMPOSE_FILE, labBoot, labProjectName } from '../packages/cli/src/lab-boot.mjs'
 import { labRestore } from '../packages/cli/src/lab-restore.mjs'
-import { acceptFolder, labsToBringBack } from '../packages/cli/src/lab-folders.mjs'
+import { labsToBringBack, yesTo } from '../packages/cli/src/lab-folders.mjs'
 import { stopRunningLabs } from '../packages/cli/src/lab-stop.mjs'
 import { linuxPaths } from '../packages/cli/src/runtime/linux-host.mjs'
 import { jobDeps, startStoppedLabs } from '../packages/cli/src/setup-jobs.mjs'
@@ -205,7 +205,7 @@ function computer(t, home, top) {
             ...more,
           },
         ),
-      restore: () => labRestore(clock, { ...both, labSource, rpc: noProjects }),
+      restore: (more = {}) => labRestore(clock, { ...both, labSource, rpc: noProjects, ...more }),
       policy: (Name, MaximumRetryCount = 0) =>
         Object.assign(containers.get(project).HostConfig, {
           RestartPolicy: { Name, MaximumRetryCount },
@@ -225,8 +225,8 @@ function computer(t, home, top) {
       isOpen: () => delete containers.get(project).NetworkSettings.Networks[NOT_THERE],
       /** An older Kovo started it: it wrote down no folder. */
       isOlder: () => rmSync(join(home, 'labs', `${project}.started-in`), { force: true }),
-      /** The user says that the folder there is the one of this lab: only then Kovo starts one of an older Kovo. */
-      isSame: () => acceptFolder(home, project, repo),
+      /** The user's yes that the folder there is the one of this lab: only with it Kovo starts one of an older Kovo. */
+      yes: () => ({ sameApp: yesTo(repo) }),
     }
   }
   return { app, calls, containers, engine, home, homedir, networks, top }
@@ -346,8 +346,7 @@ for (const start of ['boot', 'restore'])
     const pc = apps(t)
     const [outer, inner] = await bothRun(pc)
     inner.policy('always')
-    outer.isSame()
-    const result = await outer[start]()
+    const result = await outer[start](outer.yes())
     isReady(result)
     assert.deepEqual([outer.isRunning(), inner.isRunning()], [true, false])
     assert.equal(inner.container().HostConfig.RestartPolicy.Name, 'no')
@@ -360,8 +359,7 @@ for (const start of ['boot', 'restore'])
 test('a restore of the inner one of two that run stops it, and names the outer one', async t => {
   const pc = apps(t)
   const [outer, inner] = await bothRun(pc)
-  inner.isSame()
-  const result = await inner.restore()
+  const result = await inner.restore(inner.yes())
   isRefusedFor(pc, result, outer)
   assert.match(result.hint, /Kovo stopped the lab of \S+\/shop\/api and kept its data/)
   assert.deepEqual([outer.isRunning(), inner.isRunning()], [true, false])
@@ -759,8 +757,7 @@ for (const [how, { policy, limits = [0, 0], rest }] of Object.entries({
     // It stays so after the outer lab has stopped, until Kovo starts it: with the same container and networks.
     isHeld(inner)
     for (const start of ['restore', 'boot']) {
-      inner.isSame()
-      isReady(await inner[start]())
+      isReady(await inner[start](inner.yes()))
       assert.equal(inner.isRunning(), true)
       for (const part of ['Id', 'NetworkSettings', 'HostConfig'])
         assert.deepEqual(inner.container()[part], before[part])
@@ -771,11 +768,46 @@ for (const [how, { policy, limits = [0, 0], rest }] of Object.entries({
     }
   })
 
+for (const start of ['boot', 'restore'])
+  test(`a ${start} whose path comes to lead elsewhere while it prepares does not count the user's yes`, async t => {
+    const pc = apps(t)
+    const [desk] = await both(pc, 'desk')
+    const other = pc.app('other').repo
+    const record = join(pc.home, 'labs', `${desk.project}.started-in`)
+    // A lab of which no record at all is left is booted, never restored.
+    for (const keeps of start === 'boot' ? [true, false] : [true]) {
+      desk.isOlder()
+      if (!keeps) rmSync(join(pc.home, 'labs', `${desk.project}.json`))
+      pc.calls.length = 0
+      const before = structuredClone(desk.container())
+      const { sameApp } = desk.yes()
+      let moved = false
+      // The last thing before the start: Kovo asks its server about the addresses of the projects.
+      const rpc = async method => {
+        if (!moved) {
+          renameSync(desk.repo, `${desk.repo}-before`)
+          symlinkSync(other, desk.repo)
+        }
+        moved = true
+        return method === 'workspaceData' ? { projects: [], openRuns: [] } : {}
+      }
+      const result = await desk[start]({ sameApp, rpc })
+      assert.equal(moved, true)
+      assert.equal(result.kind, 'failed', JSON.stringify(result))
+      assert.match(result.hint, /It leads to \S+other now\. Is that the app/)
+      assert.deepEqual([pc.calls, existsSync(record)], [[], false])
+      assert.deepEqual(desk.container(), before)
+      rmSync(desk.repo)
+      renameSync(`${desk.repo}-before`, desk.repo)
+    }
+    isReady(await desk[start === 'boot' ? 'boot' : 'restore'](desk.yes()))
+    assert.equal(JSON.parse(readFileSync(record, 'utf8')).real, desk.repo)
+  })
+
 test('a nested lab that Kovo stops because both run starts only through Kovo', async t => {
   const pc = apps(t)
   const [outer, inner] = await bothRun(pc)
-  inner.isSame()
-  isRefusedFor(pc, await inner.restore(), outer)
+  isRefusedFor(pc, await inner.restore(inner.yes()), outer)
   isHeld(inner)
   assert.equal(outer.isRunning(), true)
 })

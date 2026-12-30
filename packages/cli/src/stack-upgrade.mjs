@@ -20,7 +20,7 @@ import {
   writeState,
 } from './stack.mjs'
 import { kovoCommand } from './user-command.mjs'
-import { assertNever, CliError, isNonTerminalRunStatus, parseIntOption, readState } from './util.mjs'
+import { assertNever, CliError, isNonTerminalRunStatus, isQuestion, parseIntOption, readState } from './util.mjs'
 import { DEFAULT_IMAGE_TAG, installSource } from './version.mjs'
 
 /**
@@ -55,7 +55,8 @@ export async function detectActiveScans(ctx, config, flags = {}) {
   if (!token && !flags.url) {
     try {
       token = await readContainerSessionToken(ctx, config)
-    } catch {
+    } catch (error) {
+      if (isQuestion(error)) throw error
       token = undefined
     }
   }
@@ -183,7 +184,7 @@ async function dropOlderImages(ctx, home, log) {
   try {
     worker = await scanWorkerReady(ctx, home, null)
   } catch (error) {
-    if (!(error instanceof CliError)) throw error
+    if (!(error instanceof CliError) || isQuestion(error)) throw error
     worker = { kind: /** @type {const} */ ('failed'), reason: error.message }
   }
   if (worker.kind !== 'started')

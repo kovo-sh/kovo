@@ -314,7 +314,7 @@ test("setup's start does the same and brings the lab back, which gets a copy of 
   assert.equal(result.kind, 'ready', result.reason)
   assert.match(result.note, RESTARTED)
   assert.deepEqual(pc.world.did, ['lab stopped', 'machine off', 'machine on', 'Kovo up'])
-  assert.deepEqual(spawned, [{ kind: 'lab_restore', repo: pc.repo }])
+  assert.deepEqual(spawned, [{ kind: 'lab_restore', repo: pc.repo, sameApp: null }])
 
   const got = []
   const restored = { kind: 'failed', stage: 'start', services: [], hint: 'the end of this test' }

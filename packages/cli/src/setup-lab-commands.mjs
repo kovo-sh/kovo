@@ -9,13 +9,13 @@ import { buildHostsNote } from './lab-build-hosts.mjs'
 import { databaseNote } from './lab-database.mjs'
 import { purgeLabClerk } from './lab-clerk.mjs'
 import {
-  acceptFolder, clearStoppedByUser, hasNoStartRecord, heldRestarts, isStoppedByUser, labFilePlace, markStoppedByUser, neverLooked,
-  wasStarted,
+  clearStoppedByUser, hasNoStartRecord, heldRestarts, isStoppedByUser, isYesFor, labFilePlace, leadsNow, markStoppedByUser,
+  neverLooked, wasStarted, yesTo,
 } from './lab-folders.mjs'
 import { dropEndedStarts } from './lab-held-files.mjs'
 import { signInOrigins } from './lab-idp.mjs'
 import { restLab } from './lab-stop.mjs'
-import { otherPlace, settleBefore } from './nested-labs.mjs'
+import { otherPlace, settleBefore, whyAsk } from './nested-labs.mjs'
 import { refuseThroughLink } from './lab-without-record.mjs'
 import { planLab } from './lab-plan.mjs'
 import { standingLab } from './lab-standing.mjs'
@@ -24,7 +24,7 @@ import { labScopedEmit, resolveLabRepo } from './lab-repo.mjs'
 import { SUPABASE_NAME } from './lab-supabase.mjs'
 import { resolveHome } from './rpc.mjs'
 import { offSinceDown } from './runtime/index.mjs'
-import { leavingMachineAsFound, machineStopText } from './sandbox-stop.mjs'
+import { leavingMachineAsFound, machineStopText, ownDockerOff } from './sandbox-stop.mjs'
 import { labProjectId, loadSetupState } from './setup-state.mjs'
 import { recordLabBoot, recordOtherLabBoot } from './lab-boot-consent.mjs'
 import { commitOfferText, labCommitOffer } from './lab-commit-offer.mjs'
@@ -45,6 +45,7 @@ import {
   pollLabTask,
   progressText,
   runningJobData,
+  yesFor,
 } from './setup-jobs.mjs'
 import { kovoCommand } from './user-command.mjs'
 import { CliError } from './util.mjs'
@@ -107,14 +108,16 @@ export async function cmdLabBoot(caller, flags, overrides = {}) {
     let settled = []
     const composeFile = flags['compose-file'] ?? LAB_COMPOSE_FILE
     /** Null when the boot will refuse the file for its place: then no command names it, and Kovo does not remember it. */
-    const place = labFilePlace(repo, composeFile)
-    const asked = flags['compose-file'] === undefined ? null : place
+    const filePlace = labFilePlace(repo, composeFile)
+    const asked = flags['compose-file'] === undefined ? null : filePlace
     /** The lab file that the commands in the answer are about. @type {string | null} */
     let labFile = asked === null ? lab.labFile : unusualLabFile(repo, asked)
-    /** What else the user has to know: they said that the lab belongs to this app, or a flag was not taken. */
-    let accepted = ''
+    /** What else the user has to know: a flag was not taken. */
+    let missedFlags = ''
+    /** Of a lab that they said belongs to this app, and that starts now. */
+    let goesOn = ''
     const emit = (status, message, data = {}, fixes = [], warnings = []) =>
-      labScopedEmit(plainEmit, { ...lab, labFile })(status, `${message}${accepted}`, data, fixes, [
+      labScopedEmit(plainEmit, { ...lab, labFile })(status, `${message}${status === 'ok' ? goesOn : ''}${missedFlags}`, data, fixes, [
         ...warnings, ...settled.map(text => ({ code: 'lab_stopped', message: text })),
       ])
     if (!flags.plan) await refuseThroughLink(ctx, home, repo)
@@ -124,22 +127,16 @@ export async function cmdLabBoot(caller, flags, overrides = {}) {
     // So a "ready" that nobody has read is of a start before that.
     if (!flags.plan && unrecorded && neverLooked(home, project)) dropOutdatedReady(ctx, home, labJobName(repo))
     // Before anything of the lab is read, changed or started: it is the lab of another app.
-    if (flags['same-app'] && otherPlace(ctx, home, repo)?.kind === 'unclear') acceptFolder(home, labProjectName(repo), repo)
-    const elsewhere = otherPlace(ctx, home, repo, asked ?? undefined)
+    // The user's yes goes with the boot, and only the start writes it down: whatever ends the boot before that leaves the lab as it is.
+    const sameApp = flags['same-app'] ? yesTo(repo) : null
+    /** A boot with that yes is at work, or nobody has read how it ended: this call is about that one. */
+    const isUnderWay = readJob(home, labJobName(repo))?.read !== true && yesFor({}, home, repo) !== null
+    const named = { asked: asked ?? undefined }
+    /** What the yes is about; null: nothing had to be asked. */
+    const place = isUnderWay ? null : otherPlace(ctx, home, repo, named)
+    const elsewhere = isYesFor(sameApp, repo) && place?.kind !== 'elsewhere' ? null : place
     if (elsewhere?.kind === 'unclear') return emit('needs_human', elsewhere.reason, {}, elsewhere.fixes)
-    if (elsewhere?.kind === 'back' && flags['same-app']) {
-      const { then, fixes } = elsewhere
-      // What the last start left is the other app: its job and its containers. With Kovo off nothing runs.
-      const stop = (await offSinceDown(ctx, home)) ? null : await restLab(ctx, deps.labEngine(ctx, home), home, labProjectName(repo), 'end')
-      if (stop?.kind === 'failed') {
-        const reason = `Kovo did not start the lab of ${repo}, because it could not stop what the last start left of it, with the app in ` +
-          `${then}: ${redactText(stop.reason)}.`
-        return emit('lab_boot_failed', reason, labData(failed('start', 'kovo', [], reason, fixes)), fixes)
-      }
-      markRead(home, labJobName(repo), ctx.now(), () => true)
-      acceptFolder(home, labProjectName(repo), repo)
-      accepted = ` The lab goes on with the data in its volumes. Its last start used the app in ${then}, which may have changed that data.`
-    } else if (elsewhere !== null) {
+    if (elsewhere !== null) {
       // What an earlier start left running stops too. With Kovo off nothing runs, and asking Docker would start it.
       if (!(await offSinceDown(ctx, home))) settled = (await settleBefore(ctx, () => deps.labEngine(ctx, home), home, repo)).said
       const { reason, fixes } = elsewhere
@@ -168,6 +165,11 @@ export async function cmdLabBoot(caller, flags, overrides = {}) {
       return job !== null && job.read !== true && (job.task.kind !== 'lab_restore' || restoring() !== null)
     }
     const deadline = ctx.now() + JOB_WAIT_MS
+    // How the start with the other app ended says nothing about this one.
+    if (place?.kind === 'back') markRead(home, labJobName(repo), ctx.now(), () => true)
+    // The yes answers what an earlier start had to ask.
+    const isAnswered = end => end.kind === 'finished' && end.result.kind === 'error' && end.result.status !== undefined
+    if (sameApp !== null) markRead(home, labJobName(repo), ctx.now(), isAnswered)
     // Before anything is stopped, dropped or started: a slip in the name changes nothing.
     let instead = isAboutJob() ? null : labFileInstead(home, repo, composeFile)
     if (instead === null) {
@@ -177,6 +179,16 @@ export async function cmdLabBoot(caller, flags, overrides = {}) {
       await dropReadyOfDownLab(ctx, home, state, repo, deps, deadline)
       if (!isAboutJob()) instead = labFileInstead(home, repo, composeFile)
     }
+    // Asking a Docker that is off would start it: then the job of the boot asks, once Kovo is on.
+    const mayAsk = sameApp === null && !isAboutJob() && !wasStarted(home, project) && leadsNow(repo).links.length > 0 &&
+      !(await ownDockerOff(ctx, home))
+    const unasked = mayAsk ? await whyAsk(ctx, () => deps.labEngine(ctx, home), home, repo, { ...named, sameApp }) : null
+    if (unasked?.kind === 'unknown') {
+      const { reason } = unasked
+      const fixes = [remediation('Try again once Docker answers', LAB_BOOT)]
+      return emit('lab_boot_failed', reason, labData(failed('start', 'kovo', [], reason, fixes)), fixes)
+    }
+    if (unasked !== null) return emit('needs_human', unasked.reason, {}, unasked.fixes)
     if (instead !== null) {
       labFile = unusualLabFile(repo, instead)
       const message = `${resolve(repo, composeFile)} is not there. The lab file of this app is ${instead}. Nothing was started or changed.`
@@ -184,10 +196,10 @@ export async function cmdLabBoot(caller, flags, overrides = {}) {
     }
     // The user wants the lab again, however this boot ends: after a failure setup and status tell that one, and not the stop before it.
     clearStoppedByUser(home, labProjectName(repo))
-    if (isAboutJob() || place === null) labFile = lab.labFile
+    if (isAboutJob() || filePlace === null) labFile = lab.labFile
     else {
-      labFile = unusualLabFile(repo, place)
-      saveLabFile(home, repo, place)
+      labFile = unusualLabFile(repo, filePlace)
+      saveLabFile(home, repo, filePlace)
     }
     // In a terminal, vendor questions are asked here before the boot; an agent gets them in the envelope.
     if (!flags.json && (overrides.interactive ?? Boolean(process.stdin.isTTY && process.stderr.isTTY)))
@@ -195,18 +207,29 @@ export async function cmdLabBoot(caller, flags, overrides = {}) {
     const projectId = labProjectId(state, repo)
     const task = labBootTask(repo, {
       composeFile, service: flags.service ?? null, port, projectId, learnBuildHosts: flags['learn-build-hosts'] ?? false,
-      force: flags.force ?? false,
+      force: flags.force ?? false, sameApp,
     })
     // This call only tells of a start that is there already, which knows nothing of an entry named now.
     const started = isAboutJob() ? readJob(home, labJobName(repo))?.task : null
     const missed = started && /** @type {const} */ (['service', 'port']).some(name =>
       task[name] !== null && (started.kind !== 'lab_boot' || started[name] !== task[name]))
     if (missed)
-      accepted += ' Kovo did not take --service and --port from this call: the lab was being started already, without them. Once that '
+      missedFlags = ' Kovo did not take --service and --port from this call: the lab was being started already, without them. Once that '
         + 'start has ended, run this command again with both.'
     // One call too many after "healthy" must not start the lab again; what asks for a new start always gets one.
-    const anew = flags.force || task.learnBuildHosts || unrecorded || Object.keys(heldRestarts(home, project)).length > 0 ||
-      (await offSinceDown(ctx, home))
+    const anew = flags.force || task.learnBuildHosts || unrecorded || place !== null ||
+      Object.keys(heldRestarts(home, project)).length > 0 || (await offSinceDown(ctx, home))
+    if (place?.kind === 'back') {
+      // What the last start left is the other app: its containers. With Kovo off nothing runs.
+      const stop = (await offSinceDown(ctx, home)) ? null : await restLab(ctx, deps.labEngine(ctx, home), home, project, 'end')
+      if (stop?.kind === 'failed') {
+        const reason = `Kovo did not start the lab of ${repo}, because it could not stop what the last start left of it, with the app in ` +
+          `${place.then}: ${redactText(stop.reason)}.`
+        return emit('lab_boot_failed', reason, labData(failed('start', 'kovo', [], reason, place.fixes)), place.fixes)
+      }
+      goesOn = ` The lab goes on with the data in its volumes. Its last start used the app in ${place.then}, which may have changed ` +
+        'that data.'
+    }
     // A lab that stands is answered for without a start, which would look itself.
     if (!anew) settled = (await settleBefore(ctx, () => deps.labEngine(ctx, home), home, repo)).said
     const standing = anew ? null : await standingLab(ctx, home, task, deps, deadline)

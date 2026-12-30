@@ -82,6 +82,7 @@ export function dockerOf(homedir) {
         if (args[1] === 'connect') one.networks[LOCK] = { NetworkID: '' }
         else delete one.networks[LOCK]
     if (args[0] === 'stop') named.forEach(end)
+    if (args[0] === 'rm') for (const { id } of named) containers.delete(id)
     return ok()
   }
   const compose = async args => {

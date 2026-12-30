@@ -4,6 +4,7 @@
 // `setup-job-report.mjs`.
 import { awaitJob, isStop, markRead, peekJob, readJob, takeOutdatedReady } from './background-job.mjs'
 import { labProjectName, LAB_PROJECT_PREFIX } from './lab-boot.mjs'
+import { isYesFor } from './lab-folders.mjs'
 import { newsOf, tellLabNews } from './lab-news.mjs'
 import { whyOff } from './nested-labs.mjs'
 import * as windows from './runtime/windows.mjs'
@@ -51,6 +52,21 @@ export function liveLabBoot(home, repo, now) {
   const task = readJob(home, name)?.task
   return task?.kind === 'lab_boot' && task.repo === repo ? task : null
 }
+
+/**
+ * The user's yes to the folder of this lab, while its path still leads where it led then: that of this call, or the one in the task of the
+ * lab's job, as long as that job is at work, was killed, or ended and nobody has read how. Else null: nobody has said it, or a start has
+ * to be asked for anew. An older Kovo wrote no yes into a task.
+ * @param {Pick<JobCtx, 'sameApp'>} ctx @param {string} home @param {string} repo @returns {import('./lab-folders.mjs').SameApp | null}
+ */
+export function yesFor(ctx, home, repo) {
+  const job = readJob(home, labJobName(repo))
+  const left = job === null || (job.kind === 'finished' && job.read === true) ? null : taskYes(job.task)
+  return [ctx.sameApp ?? null, left].find(yes => isYesFor(yes, repo)) ?? null
+}
+
+/** @param {JobTask | undefined} task */
+const taskYes = task => (task?.kind === 'lab_boot' || task?.kind === 'lab_restore' ? task.sameApp ?? null : null)
 
 /** @type {BootSource} */
 const NOT_COPIED = Object.freeze({ kind: 'not_copied' })
@@ -119,17 +135,20 @@ export const dropRuntimeReady = (ctx, home) => void dropOutdatedReady(ctx, home,
 
 /**
  * {@link awaitJob} for `kovo setup`: a job that was killed did not fail, so the call that finds out starts it again and tells the
- * user. Only once: a job killed again after that is reported, or setup would start it for ever. Not at all when `mayRestart` says no.
+ * user. Only once: a job killed again after that is reported, or setup would start it for ever. Not at all when `toStart` says null.
  * @template {JobTask} T
  * @param {JobCtx} ctx @param {string} home @param {string} name @param {T} task @param {Parameters<typeof awaitJob>[4]} options
- * @param {() => Promise<boolean>} mayRestart @returns {Promise<JobPoll<JobResultOf<T>>>}
+ * @param {(killed: JobTask | null) => Promise<T | null>} toStart what to start again; `killed`: the task of the job that was there before
+ *   this call @returns {Promise<JobPoll<JobResultOf<T>>>}
  */
-async function awaitOrRestart(ctx, home, name, task, options, mayRestart) {
-  const again = readJob(home, name)?.task?.again === true
+async function awaitOrRestart(ctx, home, name, task, options, toStart) {
+  const killed = readJob(home, name)?.task ?? null
   const poll = await awaitJob(ctx, home, name, task, options)
-  if (poll.kind !== 'crashed' || again || ctx.onJobRestarted === undefined || !(await mayRestart())) return poll
+  if (poll.kind !== 'crashed' || killed?.again === true || ctx.onJobRestarted === undefined) return poll
+  const next = await toStart(killed)
+  if (next === null) return poll
   ctx.onJobRestarted(poll.reason.replace(/\.$/, ', so setup started it again.'))
-  return awaitJob(ctx, home, name, { ...task, again: true }, options)
+  return awaitJob(ctx, home, name, { ...next, again: true }, options)
 }
 
 /**
@@ -142,7 +161,7 @@ async function awaitOrRestart(ctx, home, name, task, options, mayRestart) {
 export async function pollTask(ctx, home, task, deps, deadline, reader) {
   const name = task.kind === 'start' ? START_JOB : RUNTIME_JOB
   const options = { spawnJob: deps.spawnJob(ctx, deps), deadline, yieldOn: waitsOnHuman, keep: () => false, onRunning: onRunning(reader) }
-  const poll = await awaitOrRestart(ctx, home, name, task, options, async () => true)
+  const poll = await awaitOrRestart(ctx, home, name, task, options, async () => task)
   if (poll.kind === 'finished') {
     tellLabNews(ctx, newsOf(poll.result))
     throwQuestion(poll.result)
@@ -191,11 +210,17 @@ export async function pollLabTask(ctx, home, task, deps, deadline, reader) {
   const name = labJobName(task.repo)
   const keep = reader === 'window' ? leftForAgent : () => false
   const options = { spawnJob: deps.spawnJob(ctx, deps), deadline, yieldOn: waitsOnHuman, keep, onRunning: onRunning(reader) }
+  /** With the user's yes it is the same start again, and not what setup would start: only that one is what they said yes to. */
+  const toStart = async (/** @type {JobTask | null} */ killed) => {
+    const isAnswered = (killed?.kind === 'lab_boot' || killed?.kind === 'lab_restore') && isYesFor(taskYes(killed), task.repo)
+    const same = isAnswered && killed.kind === 'lab_boot' ? { ...killed, source: NOT_COPIED } : isAnswered ? killed : task
+    const off = await whyOff(ctx, () => deps.labEngine(ctx, home), home, task.repo, { sameApp: taskYes(same) })
+    return off === null ? same : null
+  }
   // The window leaves a killed job for the agent, like a failed one.
-  const mayRestart = async () => (await whyOff(ctx, () => deps.labEngine(ctx, home), home, task.repo)) === null
   const poll = await (reader === 'window'
     ? awaitJob(ctx, home, name, task, options)
-    : awaitOrRestart(ctx, home, name, task, options, mayRestart))
+    : awaitOrRestart(ctx, home, name, task, options, toStart))
   if (reader === 'window' && poll.kind !== 'running' && readJob(home, name)?.task?.kind === 'lab_restore')
     markRead(home, name, ctx.now(), end => !isStop(end))
   if (poll.kind === 'finished') throwQuestion(poll.result)
