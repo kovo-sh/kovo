@@ -86,6 +86,7 @@ export const dockerIn = world => args => {
  * A computer where Kovo was set up in its own sandbox, and runs with a lab. `system(world, homedir)` answers its programs.
  * `world.looks`: false while the look whether that Docker runs, inside the WSL distro, fails.
  * `world.lists`: what WSL answers instead of the list of the distros that run.
+ * `world.noWsl`: WSL was removed from Windows, which still has the distro in its registry; its `wsl` only says how to install WSL.
  * `world.setup`: setup's ports that a test replaces.
  */
 export function computer(t, platform, system) {
@@ -355,7 +356,10 @@ function windows(t) {
       return ok()
     }
     return (cmd, args, options) => {
+      if (cmd === 'wsl' && world.noWsl) return failed([...'WSL is not installed.'].join('\0'))
       if (cmd === 'wsl') return wsl(args, options?.input)
+      if (cmd === 'powershell' && args.at(-1).includes('KOVO_WSL='))
+        return ok(`${world.noWsl ? '' : 'KOVO_WSL=service WSLService\r\n'}KOVO_WSL=looked\r\n`)
       if (cmd === 'powershell') return ok('KOVO_LISTED=Ubuntu\r\nKOVO_LISTED=kovo\r\n')
       return cmd === 'reg' ? ok() : failed('not found')
     }

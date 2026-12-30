@@ -112,6 +112,16 @@ async function measure(ctx, path) {
 }
 
 /**
+ * The disk of Kovo's own machine on a Mac or on Windows, which stays when Kovo leaves that machine; null when there is none.
+ * @param {object} ctx @returns {Promise<{ path: string, bytes: number | null } | null>} `bytes`: null when it could not be measured
+ */
+export async function machineDisk(ctx) {
+  const path = ownData(ctx, false)
+  const data = await measure(ctx, path)
+  return data.kind === 'absent' ? null : { path, bytes: data.kind === 'measured' ? data.bytes : null }
+}
+
+/**
  * Kovo's own sandbox. It is stopped, so the list of images Kovo pulled says which ones it has.
  * @param {object} ctx @param {string} home @param {string} path @param {WantedImage[]} wanted @returns {Promise<SandboxOnDisk>}
  */
