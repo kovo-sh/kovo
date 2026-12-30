@@ -53,7 +53,7 @@ export function recordProveVerdict(
     bump,
   }: {
     readonly ledger: RunSurfaceLedger
-    readonly factLog: Pick<HostFactLog, 'getExchange'>
+    readonly factLog: HostFactLog
     readonly servedIdParamsOf: ServedIdParamsOf
     readonly bump: (name: string) => void
   },

@@ -1,6 +1,6 @@
 /**
  * Which request parameters a prove round tested, off the host's own record of its exchanges: what its decisive probe sent
- * with another value than the round's nearest control on the same operation, else the one parameter the probe sent at all.
+ * with another value than its own round's nearest control on the same operation and universe, else the one parameter the probe sent at all.
  * Never the script's word, and never a guess: a round that tested a path segment, or whose record cannot tell, is
  * `unattributed`.
  */
@@ -13,7 +13,9 @@ import {
   type RequestCustody,
   sentParamsOf,
 } from '../../protocol/sent-params.ts'
+import { universeStampOf } from '../../verify/coding-prove/prove-prior-run-grants.ts'
 import { receiptExchangeIdsOf } from '../../verify/coding-prove/prove-receipt-probe.ts'
+import { sameUniverse } from '../../verify/policy-corroboration/fork-universe-scope.ts'
 import { isRecord } from '../../protocol/wire-error.ts'
 
 const UNATTRIBUTED: ProbedInput = Object.freeze({ kind: 'unattributed' })
@@ -42,27 +44,36 @@ const requestOf = (fact: HostExchangeFact): CustodiedRequest => ({
 
 const pathOf = ({ pathAndQuery }: HostExchangeFact): string => pathAndQuery.split('?', 1)[0]!
 
-/** Every exchange the host recorded for the verdict's rounds. */
-function roundExchangeIdsOf({ timeline, receipt }: ProofScriptOutcome): ReadonlySet<string> {
-  const rounds = [receipt?.['round1'], receipt?.['round2']].filter(isRecord)
-  return new Set([
-    ...(timeline ?? []).map(e => e.exchangeId),
-    ...rounds.flatMap(round => [...receiptExchangeIdsOf(round)]),
-  ])
+/**
+ * The exchanges the host recorded for the one round that sent `probeExchangeId`. A confirmed proof ran its script twice with
+ * fresh mints, so the other round's requests differ from the probe in values nobody tested.
+ */
+function roundExchangeIdsOf(
+  { timeline, receipt }: ProofScriptOutcome,
+  probeExchangeId: string,
+): ReadonlySet<string> {
+  const rounds = [
+    new Set((timeline ?? []).map(e => e.exchangeId)),
+    ...[receipt?.['round1'], receipt?.['round2']].filter(isRecord).map(receiptExchangeIdsOf),
+  ]
+  return rounds.find(ids => ids.has(probeExchangeId)) ?? new Set()
 }
 
 export function probedInputOf(
   outcome: ProofScriptOutcome,
   probeExchangeId: string,
-  factLog: Pick<HostFactLog, 'getExchange'>,
+  factLog: HostFactLog,
 ): ProbedInput {
   const probe = factLog.getExchange(probeExchangeId)
   if (!probe) return UNATTRIBUTED
   const { operationKey } = probe.operation
-  const controls = [...roundExchangeIdsOf(outcome)]
+  const universeOf = (fact: HostExchangeFact) => universeStampOf(factLog, fact).stateUniverse
+  const probeUniverse = universeOf(probe)
+  const controls = [...roundExchangeIdsOf(outcome, probeExchangeId)]
     .filter(id => id !== probeExchangeId)
     .flatMap(id => factLog.getExchange(id) ?? [])
     .filter(e => e.origin === probe.origin && e.operation.operationKey === operationKey)
+    .filter(e => sameUniverse(universeOf(e), probeUniverse))
   const sent = requestOf(probe)
   const onPath = controls.filter(e => pathOf(e) === pathOf(probe))
   const [nearest] = onPath
