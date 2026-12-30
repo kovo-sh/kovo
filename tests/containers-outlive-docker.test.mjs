@@ -14,6 +14,7 @@ import {
   readdirSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs'
 import * as fsp from 'node:fs/promises'
@@ -193,7 +194,7 @@ function shim(t, pc) {
 
 const alive = ({ child }) => child.exitCode === null && child.signalCode === null
 
-test("no shim or container is touched while Kovo's engine runs in another runtime dir", async t => {
+test("no shim or container is touched while Kovo's engine runs in another runtime dir, and then each ends, also without a `kill` program", async t => {
   const pc = computer(t)
   pc.container('db', { status: 'running', endsWith: 'SIGTERM' })
   const own = await shim(t, pc)
@@ -206,6 +207,15 @@ test("no shim or container is touched while Kovo's engine runs in another runtim
 
   engine.child.kill('SIGKILL')
   await engine.ended
+  // A small Linux has only the `kill` of its shell.
+  const small = join(pc.home, 'small')
+  mkdirSync(small)
+  for (const name of ['cut', 'grep', 'tail', 'tr'])
+    symlinkSync(
+      spawnSync('sh', ['-c', `command -v ${name}`], { encoding: 'utf8' }).stdout.trim(),
+      join(small, name),
+    )
+  pc.env.PATH = `${join(pc.home, 'bin')}:${small}`
   pc.run()
   assert.deepEqual(await own.ended, [null, 'SIGKILL'], 'the shim outlived its engine')
   assert.deepEqual(pc.left(), [])
