@@ -5,7 +5,7 @@
  * The real commands, runtimes and jobs run on the stand-in computers of `helpers/lab-computer.mjs`.
  */
 import assert from 'node:assert/strict'
-import { existsSync } from 'node:fs'
+import { existsSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -15,6 +15,8 @@ import { markStoppedByDown, recordStart, yesTo } from '../packages/cli/src/lab-f
 import { labContainers } from '../packages/cli/src/lab-stop.mjs'
 import { leaveDocker } from '../packages/cli/src/lab-without-record.mjs'
 import { labBootTask, labJobName } from '../packages/cli/src/setup-jobs.mjs'
+import { labsComingBack } from '../packages/cli/src/nested-labs.mjs'
+import { vmPaths } from '../packages/cli/src/runtime/linux-vm.mjs'
 import { runtimeChoiceDeps, stopSandboxBeforeReset } from '../packages/cli/src/setup-runtime.mjs'
 import { loadSetupState, saveSetupState } from '../packages/cli/src/setup-state.mjs'
 import { recordStartedStack } from '../packages/cli/src/stack-fingerprint.mjs'
@@ -378,6 +380,27 @@ test(
     await up(pc)
     assert.deepEqual([jobs, labOf(pc)], [[], [false, false]])
     assert.ok(pc.native.look(pc.shopProject).length > 0)
+  },
+)
+
+test(
+  'Kovo has left its Docker after kovo down: it brings no lab of that one back in the other one, where that is still there or not',
+  linux,
+  async t => {
+    for (const isGone of [false, true]) {
+      const pc = await twoDockers(t)
+      await pc.change('vm')
+      for (const project of pc.projects) pc.labs.up(project)
+      assert.equal((await pc.cli('down')).code, 0)
+      assert.deepEqual(labOf(pc), [false, true])
+      if (isGone) rmSync(vmPaths(pc.homedir).disk)
+      const { note } = await pc.change('native')
+      assert.match(note, /Labs in the Kovo VM stay there with their data/)
+      assert.equal(isMarked(pc), false)
+      await pc.world.settled()
+      assert.deepEqual(labsComingBack(contextOf(pc), pc.home), { starting: [], off: [] })
+      assert.equal(pc.labs.look(pc.shopProject).length, 4)
+    }
   },
 )
 

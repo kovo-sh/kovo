@@ -9,12 +9,14 @@
  */
 import assert from 'node:assert/strict'
 import fs, {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   renameSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -31,10 +33,11 @@ import {
   isDockerStartNoted,
   markStoppedByDown,
   recordStart,
+  yesTo,
 } from '../packages/cli/src/lab-folders.mjs'
 import { writeLabRecord } from '../packages/cli/src/lab-record.mjs'
 import { mayStartLab } from '../packages/cli/src/lab-shared-names.mjs'
-import { labsComingBack, whyOff } from '../packages/cli/src/nested-labs.mjs'
+import { labsComingBack, placeToStart, whyOff } from '../packages/cli/src/nested-labs.mjs'
 import { hasOlderImages, removeOlderImages } from '../packages/cli/src/older-images.mjs'
 import { writePulledImageIds } from '../packages/cli/src/pulled-image-ids.mjs'
 import { linuxPaths } from '../packages/cli/src/runtime/linux.mjs'
@@ -50,6 +53,7 @@ import { CliError, createContext } from '../packages/cli/src/util.mjs'
 import { harness, waitingSignIn } from './helpers/cli-setup-harness.ts'
 import { SYSTEMS } from './helpers/kovo-machines.mjs'
 import { labComputer } from './helpers/lab-computer.mjs'
+import { withJobs } from './helpers/lab-jobs.mjs'
 import { native } from './helpers/native-computer.mjs'
 
 const onLinux = { skip: SYSTEMS.Linux.skip }
@@ -629,3 +633,70 @@ for (const [what, [change, says]] of Object.entries(PLACES)) {
     }
   })
 }
+
+/** Nobody can even say which links are on the path of `desk`. Each gives what makes it readable again. */
+const UNREAD = {
+  'the links on it lead in a circle': {
+    skip: false,
+    hide: ({ desk }) => {
+      renameSync(desk, `${desk}-before`)
+      symlinkSync(`${desk}-2`, desk)
+      symlinkSync(desk, `${desk}-2`)
+      return () => {}
+    },
+  },
+  'the system does not let Kovo read a folder on it (EACCES)': {
+    skip: process.platform === 'win32' || process.getuid() === 0,
+    hide: ({ desk }) => {
+      const locked = join(dirname(desk), 'locked')
+      mkdirSync(locked)
+      renameSync(desk, join(locked, 'desk'))
+      symlinkSync(join(locked, 'desk'), desk)
+      chmodSync(locked, 0)
+      return () => chmodSync(locked, 0o700)
+    },
+  },
+}
+for (const [why, { skip, hide }] of Object.entries(UNREAD))
+  test(
+    `an old lab whose path cannot be checked, because ${why}, is alone in that: every other lab goes on, and Kovo does not start it`,
+    { skip },
+    async t => {
+      const pc = await labComputer(t, SYSTEMS.macOS.make)
+      withJobs(pc)
+      const show = hide(pc)
+      try {
+        const told = ({ envelope, said }) => {
+          assert.equal(envelope.status, 'ok', said)
+          const about = envelope.warnings.filter(({ message }) => message.includes(pc.desk))
+          for (const { message } of about)
+            assert.ok(message.includes(`its path could not be checked, because ${why}`), message)
+          return about.map(({ code }) => code)
+        }
+        assert.deepEqual(told(await pc.cli('status', '--json')), ['lab_to_stop'])
+        assert.equal(pc.labs.runs(pc.deskProject), true)
+        const boot = await pc.cli('lab', 'boot', '--repo', pc.shop, '--force', '--json')
+        assert.equal(boot.envelope.status, 'ok', boot.said)
+        // Nobody can say whose app it ran with.
+        assert.equal(pc.labs.runs(pc.deskProject), false)
+
+        pc.labs.shutdown()
+        markStoppedByDown(pc.home, pc.shopProject, pc.shop)
+        const up = await pc.cli('up', '--no-wait', '--json')
+        assert.deepEqual([told(up), up.envelope.data.labs], [['lab_stays_off'], [pc.shop]])
+        assert.deepEqual(told(await pc.cli('status', '--json')), ['lab_stays_off'])
+        assert.deepEqual(
+          [pc.shopProject, pc.deskProject].map(project => pc.labs.runs(project)),
+          [true, false],
+        )
+        // The user's yes does not say either what is there.
+        const start = await placeToStart(
+          ...[contextOf(pc), pc.labs.engine, pc.home, pc.desk, yesTo(pc.desk)],
+        )
+        assert.equal(start.kind, 'refused')
+        assert.match(start.reason, /its path could not be checked/)
+      } finally {
+        show()
+      }
+    },
+  )

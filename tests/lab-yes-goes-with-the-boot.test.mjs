@@ -470,6 +470,31 @@ test('kovo status tells of a killed boot, and setup starts it again with the yes
   assert.deepEqual([pc.starts, pc.shop.place()], [[['boot', pc.shop.repo]], pc.shop.repo])
 })
 
+test('a killed boot with a yes that kovo status told of is over: the next plain boot boots, or asks for the yes again', async t => {
+  for (const [kind, isAsked] of [
+    [null, false],
+    ['isOlder', true],
+    ['isUnfinished', true],
+  ]) {
+    const pc = await computer(t)
+    const { shop } = pc
+    if (kind !== null) shop[kind]()
+    if (kind === 'isUnfinished') shop.link()
+    pc.shutdown()
+    shop.job(gone(), { sameApp: yesTo(shop.repo) })
+    const status = await pc.kovo('status')
+    assert.match(status.data.message, /stopped before it finished/, status.stdout)
+    const answer = await shop.boot()
+    assert.doesNotMatch(answer.stdout, /stopped before it finished/)
+    if (isAsked) {
+      asks(pc, answer, shop.repo)
+      continue
+    }
+    assert.equal(answer.envelope.status, 'ok', answer.stdout)
+    assert.deepEqual(pc.starts, [['boot', shop.repo]])
+  }
+})
+
 test('a boot job whose path leads elsewhere by the time it starts does not count the yes', async t => {
   const pc = await computer(t)
   const { desk } = pc
