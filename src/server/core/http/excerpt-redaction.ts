@@ -86,7 +86,11 @@ function windowAround(text: string, start: number, end: number): string {
   if (to < text.length) while (to > end && !WORD_END_RE.test(text[to - 1]!)) to -= 1
   const shown = text.slice(from, to).split(NONCE_LABEL).join(SHOWN_NONCE)
   // The excerpt stays on its hint line.
-  const line = shown.split('\n').map(l => l.trim()).filter(l => l !== '').join(' ')
+  const line = shown
+    .split('\n')
+    .map(l => l.trim())
+    .filter(l => l !== '')
+    .join(' ')
   return `${from > 0 ? '…' : ''}${line}${to < text.length ? '…' : ''}`
 }
 
