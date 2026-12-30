@@ -289,8 +289,8 @@ export async function checkSignIn(ctx, conn, flags, target, project, persona, wo
     return { status: 'inconclusive', signsIn: 'cannot_tell', check, say: handles => ({
       message: `${subject(handles)} reached ${where}, but ${what} signed out, so Kovo ${again ? 'still ' : ''}cannot tell whether the sign-in worked. `
         + (again ? 'Nothing changed since its last sign-in for this check, so it did not sign in again (--fresh does). ' : '')
-        + (read?.kind === 'page' ? '' : 'Missing is a request the app answers differently signed in, best one that returns the user\'s own id.')
-        + (read?.kind === 'page' ? seen.trimStart() : seen)
+        + (read?.kind === 'page' ? seen.trimStart()
+          : `Missing is a request the app answers differently signed in, best one that returns the user's own id.${seen}`)
         + (token ? " If the app's API does not read the browser session, a token account works." : ''),
       fixes: [
         ...nameSeen(handles, signedInPage),
