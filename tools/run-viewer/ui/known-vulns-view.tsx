@@ -3,6 +3,8 @@ import { Link } from '@tanstack/react-router'
 import { type ReactNode, useCallback, useMemo, useState } from 'react'
 import { Icon } from '../../../src/components/run/icons.tsx'
 import { cn, runBtn, runIconBtn } from '../../../src/components/run/tw.ts'
+import { CopyPromptButton } from './copy-prompt-button.tsx'
+import { missedFlawSubject } from './copy-prompt.ts'
 import { say, sayCount } from './known-vulns-wording.ts'
 import { indentedJson } from './indented-json.ts'
 import type {
@@ -116,30 +118,38 @@ function FlawRow({
   onShow: (shown: Shown) => void
 }) {
   const { score, title, headline, counts, notices } = known
+  const missed = missedFlawSubject(known)
   return (
     <li className="border-b border-line text-[12.5px]" data-flaw={known.id}>
-      <button
-        type="button"
-        aria-expanded={isOpen}
-        onClick={onToggle}
-        className={cn(
-          'flex h-auto w-full items-baseline gap-3 rounded-none border-0',
-          'bg-transparent px-[18px] py-2 text-left font-normal text-fg shadow-none hover:bg-hover',
+      <div className="flex items-start hover:bg-hover">
+        <button
+          type="button"
+          aria-expanded={isOpen}
+          onClick={onToggle}
+          className={cn(
+            'flex h-auto min-w-0 flex-1 items-baseline gap-3 rounded-none border-0',
+            'bg-transparent px-[18px] py-2 text-left font-normal text-fg shadow-none hover:bg-transparent',
+          )}
+        >
+          <Chevron className={cn(isOpen && 'rotate-90')} />
+          <span className={cn('w-[150px] flex-none', SCORE_COLOR[score.kind])}>{score.text}</span>
+          <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+            <span className="block font-medium">{title}</span>
+            <span className="block text-fg-muted">{headline}</span>
+            {counts !== null && <span className="block text-fg-subtle">{counts}</span>}
+            {notices.map(notice => (
+              <span key={notice} className="block text-warn-text">
+                {notice}
+              </span>
+            ))}
+          </span>
+        </button>
+        {missed !== null && (
+          <div className="flex-none py-1.5 pr-[18px]">
+            <CopyPromptButton about={title} subject={() => missed} />
+          </div>
         )}
-      >
-        <Chevron className={cn(isOpen && 'rotate-90')} />
-        <span className={cn('w-[150px] flex-none', SCORE_COLOR[score.kind])}>{score.text}</span>
-        <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
-          <span className="block font-medium">{title}</span>
-          <span className="block text-fg-muted">{headline}</span>
-          {counts !== null && <span className="block text-fg-subtle">{counts}</span>}
-          {notices.map(notice => (
-            <span key={notice} className="block text-warn-text">
-              {notice}
-            </span>
-          ))}
-        </span>
-      </button>
+      </div>
       {isOpen && <FlawDetail runId={runId} known={known} shown={shown} onShow={onShow} />}
     </li>
   )
