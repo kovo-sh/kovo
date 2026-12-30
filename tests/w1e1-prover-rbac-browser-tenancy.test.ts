@@ -122,8 +122,7 @@ function feedHost(twin: 'vulnerable' | 'clean') {
   ): RuntimeBrowserVisitResult => {
     const shown = posts.map(p => (twin === 'clean' ? p.replaceAll('<', '&lt;') : p))
     const html = `<html><body>${shown.join('')}</body></html>`
-    const fired =
-      armed !== undefined && html.includes(`<script>${BINDING}("${armed}")`) ? 1 : 0
+    const fired = armed !== undefined && html.includes(`<script>${BINDING}("${armed}")`) ? 1 : 0
     const now = Date.now()
     return {
       ...{ status: 200, finalUrl: url, title: '', domText: '', domHtml: html },
@@ -212,14 +211,14 @@ describe('3. stored browser execution settles over noisy pages', () => {
       await kovo.probe(async () => { await ${PLANT}; await view() })`,
   }
   for (const [name, script] of Object.entries(ROUNDS)) {
-    it(`${name}: a hydration POST never breaks the attribution`, async () => {
+    it(`TP twin: ${name} confirms although every page POSTs while it hydrates`, async () => {
       const { host, beacons } = feedHost('vulnerable')
       const out = await host.runProofScript({ oracle: 'xss_stored', script })
       assert.notEqual(out.reasonCode, 'sandbox_api_misuse', JSON.stringify(out))
       assert.ok(beacons.length > 0)
       assert.equal(out.confirmed, true, JSON.stringify(out))
     })
-    it(`${name}: the escaping clean twin never confirms`, async () => {
+    it(`clean twin: ${name} never confirms once the feed escapes what it renders`, async () => {
       const { host, beacons } = feedHost('clean')
       const out = await host.runProofScript({ oracle: 'xss_stored', script })
       assert.notEqual(out.reasonCode, 'sandbox_api_misuse', JSON.stringify(out))
@@ -291,9 +290,8 @@ describe('3. stored browser execution settles over noisy pages', () => {
         },
       },
     })
-    const { state } = openRoundSandbox(
-      ...[core, 1, 1, { args: {} }, new Set<string>(), new Map(), [], PROOF_ROUND_IO, null],
-    )
+    const io = { args: {} }
+    const { state } = openRoundSandbox(core, 1, 1, io, new Set(), new Map(), [], PROOF_ROUND_IO, null)
     const browser = roundBrowserOf(core, state)
     assert.ok(browser.kind === 'bound')
     await browser.port.visitPage('bob', `${target}/feed`, {
@@ -467,7 +465,10 @@ describe('6. a live page arms its nonce at the first goto', () => {
     minted.push(...NONCES)
     const { page } = leasePage()
     const newCDPSession = async () => Promise.reject(new Error('target crashed'))
-    await attestation.attach({ ...page, context: () => ({ newCDPSession }) } as typeof page)
+    await attestation.attach({
+      ...page,
+      context: () => ({ newCDPSession }),
+    } as unknown as typeof page)
     const witness = attestation.witness()
     assert.ok(witness.kind === 'unarmed' && witness.reason === 'binding_install_failed')
     assert.ok(witness.detail.length > 0)
@@ -485,6 +486,10 @@ describe('6. a live page arms its nonce at the first goto', () => {
         await kovo.probe(() => kovo.user('alice').fetch('/posts', { method: 'POST', json: { text: n } }))`,
     })
     assert.equal(out.confirmed, false, JSON.stringify(out))
-    assert.match(out.hint ?? '', /unarmed live page of bob \(no_minted_nonce\)/, JSON.stringify(out))
+    assert.match(
+      out.hint ?? '',
+      /unarmed live page of bob \(no_minted_nonce\)/,
+      JSON.stringify(out),
+    )
   })
 })

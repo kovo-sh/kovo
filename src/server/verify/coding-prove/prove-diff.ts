@@ -427,7 +427,10 @@ function attributedExchange(
     throw misuse(`${label} returned a response that is not its attributed request`)
   }
   // A lone write of a `visit` is its page's own background one: the phase is the document, never that write.
-  if (receipt.kind === 'visit' && !(resolved.kind === 'resolved' && isReplaySafeReadMethod(resolved.exchange.method)))
+  if (
+    receipt.kind === 'visit' &&
+    !(resolved.kind === 'resolved' && isReplaySafeReadMethod(resolved.exchange.method))
+  )
     return receipt.exchange
   if (resolved.kind === 'resolved') return resolved.exchange
   if (readBackWrite !== null) return readBackWrite
