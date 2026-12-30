@@ -22,9 +22,11 @@ import {
 } from './kovo-dispatch-kernel-review-session.mts'
 import {
   buildReviewerFixupPrompt,
+  bypassCasePinProblem,
   commitReviewVerdict,
   reviewerPostCheck,
   type ReviewVerdict,
+  type SessionVerdict,
   type SpawnFn,
 } from './kovo-dispatch-review-commit.mts'
 import { poolOpPorts } from './pool-op.mts'
@@ -202,4 +204,34 @@ export function reviewerHeadMoveProblem(
   return foreign.length
     ? `commit(s) without the reviewer's Author-model trailer: ${foreign.map(c => c.sha.slice(0, 12)).join(',')}`
     : null
+}
+
+/**
+ * Why a finished session gave no approval of `head`, else null: the one rule behind every recorded pass, whatever the
+ * scope or reviewer. A session approves by its own `pass` verdict line, or by its own review commit at the tip: made after
+ * `before`, `Reviewed-by: <active reviewer> <case-id>` with a valid pin. An older commit's trailer, a pin without one, or
+ * one the session committed past approves nothing. Call it once `headMoved(before)` attested `before..head`.
+ */
+export function missingJudgment(
+  job: Pick<KernelReviewJob, 'localWorktree'>,
+  { repoRoot, spawnSync, reviewer }: Pick<ReviewPassDeps, 'repoRoot' | 'spawnSync' | 'reviewer'>,
+  verdict: SessionVerdict,
+  before: string | null,
+  head: string | null,
+): string | null {
+  if (verdict.kind === 'verdict' && verdict.verdict.verdict === 'pass') return null
+  const missing = (commit: string) =>
+    `reviewer session ended without a judgment of ${head?.slice(0, 12) ?? 'the branch head'}: ` +
+    `no pass verdict line (${verdict.kind}) and ${commit}; review it again`
+  if (!before || !head || head === before) return missing('no commit of its own')
+  const args = ['-C', repoRoot, 'log', '-1', ...COMMIT_BODY_LOG_ARGS, head]
+  const log = spawnSync('git', args, { encoding: 'utf8' })
+  const tip =
+    log.status === 0 ? parseCommitTrailerLog(String(log.stdout ?? ''), 'Reviewed-by') : null
+  if (!tip) return missing('its last commit is unreadable')
+  const cases = tip.flatMap(c => c.values).map(v => v.split(/\s+/))
+  const caseId = cases.find(([model]) => model === reviewer.model)?.[1]
+  if (!caseId) return missing(`its last commit has no "Reviewed-by: ${reviewer.model} <case-id>"`)
+  const pin = bypassCasePinProblem(job.localWorktree, caseId)
+  return pin && missing(`its review commit names a bad case: ${pin}`)
 }
