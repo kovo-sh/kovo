@@ -707,7 +707,17 @@ await freezeOpaqueSiblings(
     const seed = `${r.network}-init`
     // A finished init container of another uid; the image's sticky `/tmp` seeds the volume, so that uid may write it.
     await raw(['volume', 'create', ...strangerOwned, seed])
-    const init = ['run', ...strangerOwned, '--name', seed, ...HARDENED, '--network', 'none', '--user', '1654:1654']
+    const init = [
+      'run',
+      ...strangerOwned,
+      '--name',
+      seed,
+      ...HARDENED,
+      '--network',
+      'none',
+      '--user',
+      '1654:1654',
+    ]
     t.after(async () => {
       await raw(['rm', '--force', seed])
       await raw(['volume', 'rm', '--force', seed])

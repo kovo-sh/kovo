@@ -339,7 +339,15 @@ function copyRig(t: TestContext) {
       return (await docker([...argv, LAB_PROXY_IMAGE_DEFAULT, 'sh', '-c', script], signal)).trim()
     },
     volume: async (name: string, ...options: string[]): Promise<AttachMount> => {
-      await raw(['volume', 'create', ...strangerOwned, '--label', label, ...options, `${name}-${runId}`])
+      await raw([
+        'volume',
+        'create',
+        ...strangerOwned,
+        '--label',
+        label,
+        ...options,
+        `${name}-${runId}`,
+      ])
       return { kind: 'volume', name: `${name}-${runId}`, target: ROOT_ONLY_DIR, readOnly: false }
     },
     copy: (live: AttachMount, primary: 'root' | 'non_root', within = signal) => {

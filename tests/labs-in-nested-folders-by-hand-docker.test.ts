@@ -154,7 +154,15 @@ async function computer(t: TestContext) {
   assert.equal(built.code, 0, built.stderr)
   const labels = [`com.docker.compose.project=${server}`, 'com.docker.compose.service=kovo']
   await ask(
-    ...['run', '-d', ...strangerOwned, '--init', '--name', server, ...labels.flatMap(label => ['--label', label])],
+    ...[
+      'run',
+      '-d',
+      ...strangerOwned,
+      '--init',
+      '--name',
+      server,
+      ...labels.flatMap(label => ['--label', label]),
+    ],
     ...['-e', 'KOVO_ALLOW_LOCAL_LAB=1', '-v', `${server}:/data`, server, 'sleep', '3600'],
   )
   const clock = { now: Date.now, sleep: (ms: number) => delay(ms) }

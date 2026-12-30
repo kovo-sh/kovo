@@ -349,7 +349,14 @@ describe('private copies from `kovo up` to `kovo down`', { skip }, () => {
     const labels = (...all: string[]): string[] => all.flatMap(label => ['--label', label])
     const theirs = labels(`sh.kovo.lab-copy=kovo-lab-app-b-${hash}`, `${GATE_LABEL}=${other}_reach`)
     await docker('volume', 'create', ...strangerOwned, ...theirs, `kovo-copy-${id}-data0`)
-    await docker('network', 'create', '--internal', ...strangerOwned, ...theirs, `kovo-copy-${id}-net`)
+    await docker(
+      'network',
+      'create',
+      '--internal',
+      ...strangerOwned,
+      ...theirs,
+      `kovo-copy-${id}-net`,
+    )
     await docker('volume', 'create', ...strangerOwned, `kovo-copy-${id}-by-hand`)
     await docker(
       ...['run', '--detach', ...strangerOwned, '--pull=never', '--network', 'none'],

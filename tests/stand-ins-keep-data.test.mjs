@@ -371,7 +371,12 @@ test(
     ])
     const run = async end => {
       const options = [
-        ...['--volume', `${await volumeOf(t)}:${STATE_DIR}`, '--env', `KOVO_COMPAT_STATE=${STATE_DIR}`],
+        ...[
+          '--volume',
+          `${await volumeOf(t)}:${STATE_DIR}`,
+          '--env',
+          `KOVO_COMPAT_STATE=${STATE_DIR}`,
+        ],
         ...['--add-host', 'mock-smtp:127.0.0.1'],
       ]
       const phase = (...args) => runScript(image, 'keep-data.mjs', args, options)

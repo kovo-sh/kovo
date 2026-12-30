@@ -91,7 +91,16 @@ async function liveAndClone(t: TestContext, flags: readonly string[], request: s
   cleanup.defer(async () => void (await raw(['volume', 'rm', '--force', data])))
   cleanup.defer(async () => void (await raw(['rm', '--force', '--volumes', name])))
   await raw(['volume', 'create', ...strangerOwned, data])
-  const run = ['run', '--detach', ...strangerOwned, '--name', name, '--cap-drop', 'ALL', '--pull=never']
+  const run = [
+    'run',
+    '--detach',
+    ...strangerOwned,
+    '--name',
+    name,
+    '--cap-drop',
+    'ALL',
+    '--pull=never',
+  ]
   const where = ['--security-opt', 'no-new-privileges', '--user', '1000:1000', '--network', network]
   const mount = ['--mount', `type=volume,source=${data},target=/home/node`]
   const id = (

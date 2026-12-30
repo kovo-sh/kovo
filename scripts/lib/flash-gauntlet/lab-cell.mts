@@ -75,7 +75,10 @@ server.listen(${APP_PORT}, '0.0.0.0')
 /** A cell never outlives this process: its owner labels let the Docker lane's sweep remove what a killed run left. */
 const LAB_CELL_LABELS = [
   ...['--label', 'dev.kovo.gauntlet=1'],
-  ...Object.entries(ownerLabels(KOVO_OWNER)).flatMap(([key, value]) => ['--label', `${key}=${value}`]),
+  ...Object.entries(ownerLabels(KOVO_OWNER)).flatMap(([key, value]) => [
+    '--label',
+    `${key}=${value}`,
+  ]),
 ]
 
 /** The argv without its one loopback publish; any other publish (or none, or two) throws. */
