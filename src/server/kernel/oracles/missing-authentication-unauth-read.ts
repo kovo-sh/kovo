@@ -208,6 +208,7 @@ function unauthHeaderProvenance(
   probeFact: FactExchange,
   probeBody: string,
   anchorFact: FactExchange,
+  victimId: string | null,
   round: readonly Ex[],
 ): UnauthHeaderProvenance {
   const need = new Set(
@@ -218,17 +219,30 @@ function unauthHeaderProvenance(
   if (need.size === 0) return { kind: 'attested', pairs: need }
   const graph = buildOracleFactGraph(round)
   const auth = authorityOf(probeFact, rawHdr(probe, 'host'))
-  const witnessed = round.some(x => {
+  const freshOnAuth = round.filter(x => {
     const f = graph.exchangesById.get(oracleFactId(x))
-    if (!f || isStale(x) || authorityOf(f, rawHdr(x, 'host')) !== auth) return false
+    return !!f && !isStale(x) && authorityOf(f, rawHdr(x, 'host')) === auth
+  })
+  const freshAuthGraph = buildOracleFactGraph(freshOnAuth)
+  const witnessed = freshOnAuth.some(x => {
+    const f = graph.exchangesById.get(oracleFactId(x))
+    if (!f) return false
     const arm = anonArmOf(x, f, graph)
+    const carried = new Set(Object.entries(x.requestHeaders ?? {}).map(([k, v]) => pairKey(k, v)))
+    if (![...need].every(p => carried.has(p))) return false
+    if (isAnonReplayRefused(arm, UNAUTHENTICATED, false)) return true
     if (
-      !isAnonReplayRefused(arm, UNAUTHENTICATED, false) &&
-      !(isCredentialFreeAnon(arm) && bouncedOnProbePlane(f, graph, anchorFact, probeFact))
+      !isCredentialFreeAnon(arm) ||
+      !bouncedOnProbePlane(f, graph, freshAuthGraph, anchorFact, probeFact, victimId)
     )
       return false
-    const carried = new Set(Object.entries(x.requestHeaders ?? {}).map(([k, v]) => pairKey(k, v)))
-    return [...need].every(p => carried.has(p))
+    // A bounce may not carry an extra non-self-attested header (e.g. `Accept: text/html`) the probe omitted:
+    // that header may be what routed the request onto a cookie-only browser guard.
+    const xv = sealFacts([f]),
+      xBody = xv ? (sealedRequestBody(xv, f)?.text ?? '') : ''
+    return Object.entries(x.requestHeaders ?? {}).every(
+      ([k, v]) => selfAttested(k, v, xBody) || need.has(pairKey(k, v)),
+    )
   })
   return witnessed ? { kind: 'attested', pairs: need } : { kind: 'unattested' }
 }
@@ -434,6 +448,8 @@ export function assessUnauthClaim(
   // C60: the probe body as the sealed view shows it; an unobservable (lossy, unsealed) body is never credential-free.
   const pv = sealFacts([probeFact]),
     body = pv ? sealedRequestBody(pv, probeFact) : null
+  if (!body || normStr(probe.origin).includes('@'))
+    return rejectUnauth('unauth_probe_not_credential_free')
   const round = [
     anchor,
     input.victimSetupExchange,
@@ -443,9 +459,6 @@ export function assessUnauthClaim(
     ...(input.anonExchanges ?? []),
     ...(input.transcript ?? []),
   ].filter((ex): ex is Ex => !!ex && oracleFactId(ex) !== oracleFactId(probe))
-  const prov = body ? unauthHeaderProvenance(probe, probeFact, body.text, anchorFact, round) : null
-  if (!body || normStr(probe.origin).includes('@') || prov?.kind !== 'attested')
-    return rejectUnauth('unauth_probe_not_credential_free')
   const principals = [
     ...round,
     ...input.priorRunGrants.map((ex, i) => ({ ...ex, exchangeId: `prior#${i}#${ex.exchangeId}` })),
@@ -456,6 +469,8 @@ export function assessUnauthClaim(
   )
   const binding = { anchor, anchorFact, probe, probeFact, input, round, principals }
   const boundId = fileBodyAnchorId(binding) ?? htmlHrefAnchorId(binding)
+  const prov = unauthHeaderProvenance(probe, probeFact, body.text, anchorFact, id ?? boundId, round)
+  if (prov.kind !== 'attested') return rejectUnauth('unauth_probe_not_credential_free')
   const gap = unissuedCapabilityGap(
     ...([probeFact, body, principals, id ?? boundId, normStr(anchor.actorTenant)] as const),
     input.declaredProbeRoute ?? { kind: 'unattested' },

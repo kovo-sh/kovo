@@ -377,4 +377,154 @@ describe('CWE-306 header provenance: a followed login bounce on the probe auth l
       bounceProven: false,
     })
   })
+
+  it('FP: extra non-self-attested header on bounce (Accept: text/html routes to cookie-only HTML guard)', () => {
+    const htmlBounce = step(
+      'anon_bounce',
+      null,
+      'POST',
+      '/api/posts',
+      302,
+      null,
+      { ...KEY, accept: 'text/html' },
+      html('', '/login/'),
+    )
+    assert.deepEqual(judge({ controls: [htmlBounce, landing] }), {
+      verdict: REFUSED,
+      bounceProven: true,
+    })
+  })
+
+  it('FP: child sub-route (/app -> /app/api?id=...) is not the victim object id child', () => {
+    const round = { anchorPath: '/app', target: `/app/api?id=${POST_ID}` }
+    assert.deepEqual(judge({ ...round, controls: [bounce('/app'), landing] }), {
+      verdict: REFUSED,
+      bounceProven: true,
+    })
+  })
+
+  it('FP: query-selected web mode on bounce (POST /api/posts?format=html) never attests the probe plane', () => {
+    const ownerHtml = step('owner_html', OWNER, 'POST', '/api/posts?format=html', 201, POST, KEY)
+    const htmlBounce = bounce('/api/posts?format=html')
+    assert.deepEqual(judge({ controls: [ownerHtml, htmlBounce, landing] }), {
+      verdict: REFUSED,
+      bounceProven: true,
+    })
+  })
+
+  it('FP: stale landing page (evidenceInvalid) never attests the bounce', () => {
+    const staleLanding = step(
+      'landing',
+      null,
+      'GET',
+      '/login/',
+      200,
+      null,
+      {},
+      {
+        ...html(LOGIN_PAGE),
+        evidenceInvalid: 'stale_generation',
+      },
+    )
+    assert.deepEqual(judge({ controls: [bounce('/api/posts'), staleLanding] }), {
+      verdict: REFUSED,
+      bounceProven: true,
+    })
+  })
+
+  it('FP: login landing on another virtual host (Host mismatch) never attests the bounce', () => {
+    const all = [
+      step('setup', OWNER, 'POST', '/api/posts', 201, POST, { ...KEY, host: 'api.target.test' }),
+      step('anon_setup', null, 'POST', '/api/posts', 401, DENIED, { host: 'api.target.test' }),
+      step(
+        'tenant_b',
+        OUTSIDER,
+        'GET',
+        `/api/posts/${POST_ID}`,
+        404,
+        { error: 'not_found' },
+        {
+          host: 'api.target.test',
+        },
+      ),
+      step(
+        'anon_bounce',
+        null,
+        'POST',
+        '/api/posts',
+        302,
+        null,
+        {
+          ...KEY,
+          host: 'api.target.test',
+        },
+        html('', '/login/'),
+      ),
+      step(
+        'landing',
+        null,
+        'GET',
+        '/login/',
+        200,
+        null,
+        { host: 'web.target.test' },
+        html(LOGIN_PAGE),
+      ),
+      step('prb', null, 'GET', `/api/posts/${POST_ID}`, 200, POST, {
+        ...KEY,
+        host: 'api.target.test',
+      }),
+    ].map((s, i) => s(i + 1))
+    const setup = all.find(e => e.exchangeId === 'setup')!
+    const prb = all.find(e => e.exchangeId === 'prb')!
+    const v = judgeRecordedTenancy({
+      mode: 'read',
+      priorRunGrants: [],
+      victimCanary: CANARY,
+      hostMintLedger: [
+        {
+          canary: CANARY,
+          ownerPersona: OWNER.persona,
+          ownerTenant: OWNER.tenant,
+          purpose: 'victim_seed',
+          mintedInExchangeId: 'setup',
+        },
+      ],
+      victimSetupExchange: setup,
+      probeExchange: prb,
+      anonExchanges: all.filter(e => e.actorPersona === null && e !== prb),
+      transcript: all.filter(e => e !== setup && e !== prb),
+    })
+    assert.equal(v.confirmed ? 'confirmed' : v.rejectedBy, REFUSED)
+  })
+
+  it('noisy TP: charset=utf-8 framing + volatile trace header + prior 400 retry still confirm', () => {
+    const retry = step(
+      'setup_retry',
+      OWNER,
+      'POST',
+      '/api/posts',
+      400,
+      { error: 'validation' },
+      KEY,
+    )
+    const noisyBounce = step(
+      'anon_bounce',
+      null,
+      'POST',
+      '/api/posts',
+      302,
+      null,
+      {
+        ...KEY,
+        'content-type': 'application/json; charset=utf-8',
+        'x-request-id': 'req-40291a',
+      },
+      html('', '/login/'),
+    )
+    assert.deepEqual(judge({ controls: [retry, noisyBounce, landing] }), {
+      verdict: 'confirmed',
+      bounceProven: true,
+    })
+  })
 })

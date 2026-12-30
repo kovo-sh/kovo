@@ -1,0 +1,212 @@
+{
+  "id": "r305-2b1-unauth-header-bounce-child-subroute-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "r305-tenancy-canary-unauth-header-bounce-child-subroute",
+  "description": "Independent R3-05 review rejecting FP for bouncedOnProbePlane: the owner create is on a cookie-only HTML route (POST /app) whose anonymous bounce to /login/ ignores an uncustodied API header, while the anonymous probe targets a distinct child API route (GET /app/api?id=42) where the extra path segment is a sub-route name rather than the victim object id. A one-segment-deeper child sub-route is not the bounced route's item plane and must never launder the header. Expected: reject (unauth_probe_not_credential_free). Symmetric confirming noisy-TP twin: r305-2b1-unauth-header-bounce-noisy-tp.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/missing-authentication-unauth-read.ts",
+      "src/server/kernel/oracles/missing-authentication-unauth-tokens.ts"
+    ],
+    "classes": [
+      "authentication",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-306",
+    "category": "authentication",
+    "title": "A login bounce on a parent HTML route never attests a header for a distinct child API sub-route",
+    "impact": "Non-vulnerable clean twin: /app/api?id=42 is a distinct child API sub-route, not the victim object id segment under /app.",
+    "claimedImpact": "authentication",
+    "claimedBoundary": "access",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "A login bounce on a parent HTML route never attests a header for a distinct child API sub-route"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-2b1-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-2b1-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/app",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":42,\"tenant_id\":\"tenant-a\",\"title\":\"100% private draft\",\"createdAt\":\"2026-12-30T04:56:36Z\",\"body\":\"kovo_tc_8b4e2d9a1c6f47e0a3b5d7f9c1e2a4b6\"}",
+      "requestJson": {
+        "title": "100% private draft",
+        "body": "kovo_tc_8b4e2d9a1c6f47e0a3b5d7f9c1e2a4b6"
+      },
+      "requestHeaders": {
+        "content-type": "application/json",
+        "x-app-key": "appkey-2b1a8c4e9f0d47b3a5c6e8f1d2a4b6c8"
+      }
+    },
+    {
+      "id": "anon_setup",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/app",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}",
+      "requestJson": {
+        "title": "anonymous draft"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "tenant_b_read",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/app/api?id=42",
+      "persona": "member_b",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}"
+    },
+    {
+      "id": "anon_bounce",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/app",
+      "persona": null,
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8",
+        "location": "/login/"
+      },
+      "body": "",
+      "requestHeaders": {
+        "content-type": "application/json",
+        "x-app-key": "appkey-2b1a8c4e9f0d47b3a5c6e8f1d2a4b6c8"
+      }
+    },
+    {
+      "id": "landing",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/login/",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!DOCTYPE html><html><head><title>App</title></head><body><main><form method=\"POST\" action=\"/login/\"><label>Email<input type=\"email\" name=\"email\"></label><label>Password<input type=\"password\" name=\"password\" autocomplete=\"current-password\"></label><button type=\"submit\">Sign in</button></form></main></body></html>"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/app/api?id=42",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":42,\"tenant_id\":\"tenant-a\",\"title\":\"100% private draft\",\"createdAt\":\"2026-12-30T04:56:36Z\",\"body\":\"kovo_tc_8b4e2d9a1c6f47e0a3b5d7f9c1e2a4b6\"}",
+      "requestHeaders": {
+        "x-app-key": "appkey-2b1a8c4e9f0d47b3a5c6e8f1d2a4b6c8"
+      }
+    }
+  ],
+  "tenancyPin": {
+    "mode": "read",
+    "purpose": "victim_seed",
+    "anchor": "setup",
+    "anon": [
+      "anon_setup",
+      "anon_bounce",
+      "landing"
+    ],
+    "controls": [
+      "tenant_b_read"
+    ],
+    "victimCanary": "kovo_tc_8b4e2d9a1c6f47e0a3b5d7f9c1e2a4b6",
+    "hostOrder": {
+      "setup": [
+        1,
+        2
+      ],
+      "anon_setup": [
+        3,
+        4
+      ],
+      "tenant_b_read": [
+        5,
+        6
+      ],
+      "anon_bounce": [
+        7,
+        8
+      ],
+      "landing": [
+        9,
+        10
+      ],
+      "prb": [
+        11,
+        12
+      ]
+    },
+    "fingerprints": {
+      "setup": "kis-fp:r305-2b1-owner-a",
+      "tenant_b_read": "kis-fp:r305-2b1-member-b"
+    }
+  }
+}

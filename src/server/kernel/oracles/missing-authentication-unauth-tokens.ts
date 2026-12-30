@@ -20,7 +20,7 @@ import type { EvidenceView } from '../evidence-view/types.ts'
 import { sealedRequestBody } from '../support/tenancy-wire-primitives.ts'
 import { stripErrorSubtrees } from '../support/tenancy-response-leaf-primitives.ts'
 import { buildOracleFactGraph } from '../support/shared-authz-bedrock.ts'
-import { CAPABILITY_FLOOR_CHARS } from '../support/tenancy-visibility-helpers.ts'
+import { CAPABILITY_FLOOR_CHARS, sameQueryReading } from '../support/tenancy-visibility-helpers.ts'
 import { isAnonExchange, normStr } from '../support/tenant-identity.ts'
 import { oracleFactId, safeSerialize } from '../fact-graph/oracle-fact-adapter.ts'
 import {
@@ -59,24 +59,42 @@ const rawSegments = (f: FactExchange): string[] => objPath(f).split('/').filter(
 /**
  * `f` is a wire-proven followed login bounce ({@link followedLoginBounceLandings}) that speaks for the probe's own auth
  * layer. An app may guard its HTML pages by cookie and its API by a header, and the page guard ignores that header, so
- * a bounce there says nothing about it. The bounce must therefore be on the owner anchor's operation, and the probe's
- * path must be the bounced path itself or its direct child (`POST /posts` then `GET /posts/7`, never `/app` then
- * `/app/api/posts/7`). The caller checks the arm's strict credential-free identity and its authority.
+ * a bounce there says nothing about it. The bounce must therefore be on the owner anchor's operation with the same
+ * query reading (and no extra query parameter the probe omitted), the probe's path must be the bounced path itself or
+ * its direct child naming `victimId` (`POST /posts` then `GET /posts/7`, never `POST /app` then `GET /app/api?id=7`),
+ * and the bounce must hold on both the full round graph (keeping every veto wide) and `freshAuthGraph` (so every
+ * credited landing and divergent principal is fresh on the probe's own authority). The caller checks `f`'s strict
+ * credential-free identity, authority and header parity.
  */
 export function bouncedOnProbePlane(
   f: FactExchange,
   graph: EvidenceFactGraph,
+  freshAuthGraph: EvidenceFactGraph,
   anchorFact: FactExchange,
   probeFact: FactExchange,
+  victimId: string | null,
 ): boolean {
   const bounced = rawSegments(f),
     probed = rawSegments(probeFact)
+  const child = probed[bounced.length]
+  const samePlane =
+    probed.length === bounced.length ||
+    (probed.length === bounced.length + 1 &&
+      victimId !== null &&
+      child !== undefined &&
+      (child === victimId || segDecoded(child) === victimId))
+  const fHasQuery = (f.pathAndQuery.split('#', 1)[0] ?? '').includes('?')
+  const freshFact = freshAuthGraph.exchangesById.get(f.exchangeId)
   return (
     f.operationKey === anchorFact.operationKey &&
+    sameQueryReading(f.pathAndQuery, anchorFact.pathAndQuery) &&
+    (!fHasQuery || sameQueryReading(f.pathAndQuery, probeFact.pathAndQuery)) &&
     bounced.length > 0 &&
-    (probed.length === bounced.length || probed.length === bounced.length + 1) &&
+    samePlane &&
     bounced.every((s, i) => s === probed[i]) &&
-    followedLoginBounceLandings(f, graph) !== null
+    freshFact !== undefined &&
+    followedLoginBounceLandings(f, graph) !== null &&
+    followedLoginBounceLandings(freshFact, freshAuthGraph) !== null
   )
 }
 /** Subdelimiter- and non-alphanumeric-split runs of one path segment (zero regexes). */
