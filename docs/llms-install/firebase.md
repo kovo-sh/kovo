@@ -74,7 +74,13 @@ For such an app leave the block out and run the emulator yourself ("Firebase" in
 stays untested.
 
 ```json
-{ "firebase": { "projectId": "app-a", "webKey": "AIza...", "firestore": { "rules": "firestore.rules" } } }
+{
+  "firebase": {
+    "projectId": "app-a",
+    "webKey": "AIza...",
+    "firestore": { "rules": "firestore.rules" }
+  }
+}
 ```
 
 - `rules` is the app's own rules file, by its path in the repo (`firebase.json` names it under `firestore`). **Never write rules yourself**:
