@@ -348,17 +348,16 @@ test('a failed restore `kovo setup` has shown, to the agent or in its window, is
   }
 })
 
-test('a failed restore nobody has seen is shown once, then the lab boots', async t => {
+test('a failed restore nobody has seen does not answer a lab boot, which boots', async t => {
   const h = await brokenLab(t)
   const task = { kind: 'lab_restore', repo: h.repo }
   const failure = { ...h.setup, labEngine: () => ({}) }
   const ctx = { now: Date.now, platform: 'win32', env: {}, homedir: h.home }
   await runJobTask(ctx, h.home, labJobName(h.repo), task, failure, Date.now())
-  const read = await h.cli(['lab', 'boot', '--json'])
-  assert.equal(read.envelope.status, 'lab_boot_failed', read.stdout)
-  assert.match(read.data.message, EXITED)
-  assert.equal(h.world.boots, 0)
-  assert.equal((await h.cli(['lab', 'boot', '--json'])).envelope.status, 'ok')
+  assert.match(readJob(h.home, labJobName(h.repo)).result.reason, EXITED)
+  const boot = await h.cli(['lab', 'boot', '--json'])
+  assert.equal(boot.envelope.status, 'ok', boot.stdout)
+  assert.doesNotMatch(boot.stdout, EXITED)
   assert.equal(h.world.boots, 1)
 })
 

@@ -353,22 +353,29 @@ test('a failure `kovo status` did not show is still shown once', async t => {
   assert.equal((await h.cli(['lab', 'boot', '--json'])).envelope.status, 'ok')
 })
 
-test('a crashed lab job is reported once, by status or by the next lab boot', async t => {
-  for (const shown of [true, false]) {
+test('a crashed boot is reported once, by status or by the next lab boot, and a crashed restore answers no boot', async t => {
+  for (const [kind, shown] of [
+    ['lab_boot', true],
+    ['lab_boot', false],
+    ['lab_restore', true],
+    ['lab_restore', false],
+  ]) {
     const h = harness(t)
     const done = await h.cli(['setup', '--json', '--skip-model-key', '--app-current'])
     assert.equal(done.data.complete, true, done.stdout)
     h.setup.labLive = async () => ({ kind: 'down', reason: 'the lab containers exited' })
     publishJob(h.home, labJobName(h.repo), {
       ...{ schema: JOB_SCHEMA, kind: 'running', pid: spawnSync(process.execPath, ['-e', '']).pid },
-      ...{ identity: null, startedAt: Date.now(), task: { kind: 'lab_restore', repo: h.repo } },
+      ...{ identity: null, startedAt: Date.now(), task: { kind, repo: h.repo } },
       progress: { label: 'starting the containers', step: 2, total: 3 },
     })
     const crash = /stopped before it finished/
     if (shown) assert.match((await h.cli(['status', '--json'])).data.message, crash)
     const boot = await h.cli(['lab', 'boot', '--json'])
-    assert.equal(boot.envelope.status, shown ? 'ok' : 'lab_boot_failed', boot.stdout)
-    if (!shown) assert.match(boot.data.message, crash)
+    const isTold = kind === 'lab_boot' && !shown
+    assert.equal(boot.envelope.status, isTold ? 'lab_boot_failed' : 'ok', boot.stdout)
+    if (isTold) assert.match(boot.data.message, crash)
+    else assert.doesNotMatch(boot.stdout, crash)
   }
 })
 

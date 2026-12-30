@@ -302,6 +302,7 @@ export async function beginStart(engine, home, project, repo, labFile) {
   }
   recordStart(home, project, repo, labFile)
   clearStoppedByUser(home, project)
+  clearStoppedByDown(home, project)
   return { kind: 'begun' }
 }
 

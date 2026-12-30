@@ -1,7 +1,7 @@
 // `kovo lab boot`, `kovo lab stop` and `kovo lab down`.
 import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { dropRead, isStop, markRead, readJob } from './background-job.mjs'
+import { dropRead, isStop, markRead, peekJob, readJob } from './background-job.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { labProjectName, LAB_COMPOSE_FILE } from './lab-boot.mjs'
 import { failed } from './lab-boot-result.mjs'
@@ -29,6 +29,7 @@ import { remediation } from './setup-recovery.mjs'
 import { LAB_BOOT } from './setup-job-report.mjs'
 import {
   bootSource,
+  dropEndedRestore,
   dropReadyOfDownLab,
   JOB_WAIT_MS,
   labBootEntry,
@@ -141,10 +142,15 @@ export async function cmdLabBoot(ctx, flags, overrides = {}) {
       return emit('ok', message, plan, [remediation('Boot the lab once the lab file is written', labBootEntry(plan, ctx))])
     }
 
-    /** A job at work, or an end nobody has read, is what this call is about, whatever lab file it names. */
+    /** The restore of this lab at work, else null. */
+    const restoring = () => {
+      const job = peekJob(home, labJobName(repo), ctx.now())
+      return job?.kind === 'running' && readJob(home, labJobName(repo))?.task.kind === 'lab_restore' ? job : null
+    }
+    /** A job at work, or the end of a boot that nobody has read, is what this call is about, whatever lab file it names. */
     const isAboutJob = () => {
       const job = readJob(home, labJobName(repo))
-      return job !== null && job.read !== true
+      return job !== null && job.read !== true && (job.task.kind !== 'lab_restore' || restoring() !== null)
     }
     const deadline = ctx.now() + JOB_WAIT_MS
     // Before anything is stopped, dropped or started: a slip in the name changes nothing.
@@ -152,7 +158,8 @@ export async function cmdLabBoot(ctx, flags, overrides = {}) {
     if (instead === null) {
       // The user knows how the last boot ended (`kovo lab down` stopped it, or `kovo status` showed its failure): this call boots.
       dropRead(home, labJobName(repo), ctx.now(), () => true)
-      await dropReadyOfDownLab(ctx, home, state, repo, deps, deadline, 'lab_boot')
+      dropEndedRestore(home, repo, ctx.now())
+      await dropReadyOfDownLab(ctx, home, state, repo, deps, deadline)
       if (!isAboutJob()) instead = labFileInstead(home, repo, composeFile)
     }
     if (instead !== null) {
@@ -180,10 +187,11 @@ export async function cmdLabBoot(ctx, flags, overrides = {}) {
     // A lab that stands is answered for without a start, which would look itself.
     if (!anew) settled = (await settleBefore(ctx, () => deps.labEngine(ctx, home), home, repo)).said
     const standing = anew ? null : await standingLab(ctx, home, task, deps, deadline)
-    // Boots take minutes: the boot runs in the per-lab background job (shared with setup) and this call polls it.
+    // Boots take minutes: the boot runs in the per-lab background job (shared with setup) and this call polls it. A restore at work is
+    // only reported: its end is not that of a boot, so the call after it boots.
     const poll = standing !== null
       ? { kind: /** @type {const} */ ('finished'), result: standing }
-      : await pollLabTask(ctx, home, task, deps, deadline, 'agent')
+      : restoring() ?? await pollLabTask(ctx, home, task, deps, deadline, 'agent')
     const source = bootSource(home, repo, ctx.now(), poll)
     if (poll.kind === 'running') {
       return emit(

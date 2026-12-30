@@ -183,7 +183,7 @@ function whyText(why) {
   }
 }
 
-/** @param {Ctx} ctx @param {string} repo */
+/** @param {Pick<Ctx, 'platform'>} ctx @param {string} repo */
 const stopCommand = (ctx, repo) => kovoCommand(['lab', 'stop', '--app-folder', repo, '--json'], ctx)
 
 /**
@@ -251,7 +251,7 @@ function whyNotBack(home, project) {
 }
 
 /**
- * What `kovo status` says about labs that Kovo could not bring back, after `kovo down` for example: the next `kovo up` does not try again.
+ * What `kovo status` says about labs that Kovo could not bring back, after `kovo down` for example.
  * The failure counts as read then, so that the command named here starts the lab, and does not only tell the failure again.
  * @param {Ctx} ctx @param {() => LabEngine} engineOf @param {string} home
  * @returns {Promise<{ code: string, message: string }[]>} warnings
@@ -406,13 +406,32 @@ function refusedPlace(ctx, home, repo) {
 }
 
 /**
- * The labs that a start of Kovo brings back (`labsToBringBack`), and those that stay off ({@link otherPlace}). These come back with a
- * later start, once the folder is back.
+ * Why Kovo does not start by itself the lab of `repo` whose folder was moved away, cloned anew or made again since its last start; null
+ * when it may. A boot, which somebody asks for, starts it with the folder that is there.
+ * @param {Pick<Ctx, 'platform'>} ctx @param {string} home @param {string} repo @returns {Extract<StartCheck, { kind: 'refused' }> | null}
+ */
+function refusedFolder(ctx, home, repo) {
+  if (!hasOtherFolder(home, labProjectName(repo), repo)) return null
+  if (!existsSync(repo)) {
+    const reason = `No folder is at ${repo} any more, so Kovo did not start its lab. The lab goes on with its data once the folder is ` +
+      `back. If nobody needs the lab, \`${stopCommand(ctx, repo)}\` leaves it off for good.`
+    return { kind: 'refused', reason, fixes: [] }
+  }
+  const text = 'Start the lab with the folder that is there now'
+  const command = namedLabBoot(ctx, repo, labFileOf(home, repo))
+  const reason = `The folder at ${repo} is not the one the lab was started with, so Kovo did not start it by itself. ` +
+    `${text}: \`${command}\`.`
+  return { kind: 'refused', reason, fixes: [{ text, command }] }
+}
+
+/**
+ * The labs that a start of Kovo brings back (`labsToBringBack`), and those that stay off ({@link otherPlace}, {@link refusedFolder}).
+ * These come back with a later start, once the folder is back.
  * @param {Pick<Ctx, 'platform'>} ctx @param {string} home
  * @returns {{ starting: string[], off: { repo: string, reason: string }[] }} app folders
  */
 export function labsComingBack(ctx, home) {
-  const labs = labsToBringBack(home).map(({ repo }) => ({ repo, place: otherPlace(ctx, home, repo) }))
+  const labs = labsToBringBack(home).map(({ repo }) => ({ repo, place: otherPlace(ctx, home, repo) ?? refusedFolder(ctx, home, repo) }))
   return {
     starting: outerFirst(labs.flatMap(({ repo, place }) => (place === null ? [repo] : []))),
     off: labs.flatMap(({ repo, place }) => (place === null ? [] : [{ repo, reason: place.reason }])),
@@ -463,24 +482,18 @@ function otherFolderText(ctx, home, repo) {
  */
 export async function startApart(ctx, { engine, home, repo, otherFolder }, refused, start) {
   const elsewhere = refusedPlace(ctx, home, repo)
-  const isOther = elsewhere === null && hasOtherFolder(home, labProjectName(repo), repo)
+  const other = elsewhere === null ? refusedFolder(ctx, home, repo) : null
   const { said, failed } = await settleLabs(ctx, () => engine, home, { repo, job: 'ours' })
   /** @type {StartWarning[]} */
   const warnings = said.map(message => ({ code: 'lab_stopped', message }))
   // Without a folder there, the boot says what is missing.
-  if (isOther && otherFolder === 'start' && existsSync(repo))
+  if (other !== null && otherFolder === 'start' && existsSync(repo))
     warnings.push({ code: 'other_folder', message: otherFolderText(ctx, home, repo) })
   /** @returns {Promise<R>} */
   const run = async () => {
     if (elsewhere !== null) return refused(elsewhere)
     if (failed.includes(repo)) return refused({ kind: 'refused', reason: 'Kovo did not start this lab.', fixes: [] })
-    if (isOther && otherFolder === 'refuse') {
-      const text = 'Start the lab with the folder that is there now'
-      const command = namedLabBoot(ctx, repo, labFileOf(home, repo))
-      const reason = `The folder at ${repo} is not the one the lab was started with, so Kovo did not start it by itself. ` +
-        `${text}: \`${command}\`.`
-      return refused({ kind: 'refused', reason, fixes: [{ text, command }] })
-    }
+    if (other !== null && otherFolder === 'refuse') return refused(other)
     const may = await mayRunHere(ctx, engine, home, repo)
     return may.kind === 'refused' ? refused(may) : start()
   }

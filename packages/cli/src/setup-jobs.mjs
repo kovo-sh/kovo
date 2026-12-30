@@ -9,7 +9,9 @@
 // `setup-job-report.mjs` says what a job reports.
 import * as fsp from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
-import { awaitJob, detachedSpawner, dropOutdatedReady, JOB_SCHEMA, JOB_STARTING, publishJob, takeJob } from './background-job.mjs'
+import {
+  awaitJob, detachedSpawner, dropOutdatedReady, dropRead, JOB_SCHEMA, JOB_STARTING, markRead, peekJob, publishJob, readJob, takeJob,
+} from './background-job.mjs'
 import { redactText } from './fix-prompt.mjs'
 import {
   downloadAmount, downloadLabel, imageDownloadSize, loadPrefetchedImages, missingImages, pullFollower,
@@ -17,10 +19,11 @@ import {
 import { connectedLabRpc, labBoot, labEngine, labProjectName, recordLabHostPorts } from './lab-boot.mjs'
 import { refreshLabCopy } from './lab-copy.mjs'
 import { markCopyDue } from './lab-files.mjs'
-import { clearKeptByUninstall, clearStoppedByDown } from './lab-folders.mjs'
+import { clearKeptByUninstall } from './lab-folders.mjs'
 import { labLive, labRestore, loopbackPortOpen } from './lab-restore.mjs'
 import { shutdownWarning } from './lab-shutdown-warning.mjs'
 import { labMadeOf, recordStanding } from './lab-standing.mjs'
+import { labFileOf, namedLabBoot } from './lab-state.mjs'
 import { labVmDeps } from './lab-vm.mjs'
 import { liveProof } from './live-proof.mjs'
 import { labsComingBack } from './nested-labs.mjs'
@@ -314,17 +317,41 @@ async function takeLabRecovery(ctx, home, deps, onProgress) {
 }
 
 /**
+ * Forget how a restore of this lab ended. Kovo restores a lab by itself, so an old end of that answers nobody who wants the lab started
+ * now. A restore at work goes on, and the end of a boot stays: whoever wrote the lab file has to learn it.
+ * @param {string} home @param {string} repo @param {number} now
+ */
+export function dropEndedRestore(home, repo, now) {
+  const name = labJobName(repo)
+  const isRestore = () => readJob(home, name)?.task.kind === 'lab_restore'
+  markRead(home, name, now, isRestore)
+  dropRead(home, name, now, isRestore)
+}
+
+/**
  * Start the restore of every lab `kovo down` stopped, each in its own background job, except the one of `skip` and those that stay off
- * (`labsComingBack`). How it ends stays in the job's record for the next command that asks about that lab.
+ * (`labsComingBack`, or a boot that failed and nobody has read why). How it ends stays in the job's record for the next command that
+ * asks about that lab.
  * @param {JobCtx} ctx @param {string} home @param {JobDeps} deps @param {string | null} skip an app folder
  * @returns {Promise<ReturnType<typeof labsComingBack>>}
  */
 export async function startStoppedLabs(ctx, home, deps, skip) {
   const { starting, off } = labsComingBack(ctx, home)
-  const repos = starting.filter(repo => repo !== skip)
-  for (const repo of repos) {
-    // From before the lab was stopped.
+  const repos = []
+  for (const repo of starting.filter(one => one !== skip)) {
+    // From before the lab was stopped, or known already.
     dropOutdatedReady(home, labJobName(repo), ctx.now())
+    dropRead(home, labJobName(repo), ctx.now(), () => true)
+    dropEndedRestore(home, repo, ctx.now())
+    const left = peekJob(home, labJobName(repo), ctx.now())
+    if (left !== null && left.kind !== 'running') {
+      const command = namedLabBoot(ctx, repo, labFileOf(home, repo))
+      const reason = `Kovo did not start the lab of ${repo} again: its last boot failed, and nobody has read why. \`${command}\` says it, ` +
+        'and starts the lab when it is run again.'
+      off.push({ repo, reason })
+      continue
+    }
+    repos.push(repo)
     await awaitJob(ctx, home, labJobName(repo), { kind: 'lab_restore', repo }, {
       spawnJob: deps.spawnJob(ctx, deps), deadline: ctx.now(), yieldOn: () => false, keep: () => true, onRunning: 'report',
     })
@@ -345,7 +372,6 @@ const serverRpc = (ctx, home, deps) =>
 
 /** @param {JobTask} task @returns {Promise<StartResult | LabJobResult | RuntimeJobResult>} */
 async function executeTask(ctx, home, task, deps, onProgress, onSource) {
-  if (task.kind === 'lab_boot' || task.kind === 'lab_restore') clearStoppedByDown(home, labProjectName(task.repo))
   if (task.kind === 'lab_boot') clearKeptByUninstall(home, labProjectName(task.repo))
   switch (task.kind) {
     case 'lab_boot': {
