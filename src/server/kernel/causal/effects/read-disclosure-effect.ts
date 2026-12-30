@@ -648,7 +648,7 @@ export const served = (p: FactEvidenceProjection, arm: CustodyArm): boolean =>
 export const wireDenied = (p: FactEvidenceProjection, arm: CustodyArm): boolean =>
   outcomeAdmits(foldSealedOutcome(p.view, arm.ref), 'denied', 'credit')
 /** A wire denial of a signed-in caller (`forbidden`), never an expired session (`unauthenticated`). */
-function wireForbidden(p: FactEvidenceProjection, arm: CustodyArm): boolean {
+export function wireForbidden(p: FactEvidenceProjection, arm: CustodyArm): boolean {
   const sealed = foldSealedOutcome(p.view, arm.ref)
   return wireDenied(p, arm) && sealed.kind === 'denied' && sealed.outcome.kind === 'forbidden'
 }

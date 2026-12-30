@@ -88,6 +88,11 @@ export const CAUSAL_PROOF_REJECT_CODES: OracleRejectCodes = {
     // PGT5-K6 canary-less write: host custody could not arm a cited arm of the small-domain / delta request. A
     // structural block, never a refutation: a live authenticated 2xx write it blocked may reach Tier 2 intake.
     causal_write_unarmed: 'structural_block',
+    // `exported_artifact_download` route: host custody could not arm a cited arm, or the script named no known mode or
+    // left an owner arm the host ledger cannot pin to one exchange.
+    causal_exported_artifact_unarmed: 'inconclusive',
+    exported_artifact_mode_unknown: 'script_defect',
+    exported_artifact_ledger_arm_unbound: 'script_defect',
   },
   refuted: {},
 }
