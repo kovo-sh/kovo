@@ -147,9 +147,7 @@ const SERVED_LANE_STATES = [
 const UNSENT_WRITE_LANE_STATES = ['unsent_write_beside_2xx', 'unsent_write'] as const
 
 /** Read off the two lanes, so a state no lane lists cannot be named. */
-type WireState =
-  | (typeof SERVED_LANE_STATES)[number]
-  | (typeof UNSENT_WRITE_LANE_STATES)[number]
+type WireState = (typeof SERVED_LANE_STATES)[number] | (typeof UNSENT_WRITE_LANE_STATES)[number]
 
 /** Distinct personas answered `2xx` there, whatever state drew each answer: it orders rows, never a proof. */
 const servedPersonaCountOf = ({ answeringPersonas }: OpenOperationRow): number =>

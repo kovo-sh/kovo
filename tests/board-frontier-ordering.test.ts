@@ -65,13 +65,11 @@ function surface() {
     },
     land: (...pairs: [write: string, sink: string][]) =>
       adapter.noteSinkLandings(
-        pairs.map(
-          ([writeExchangeId, sinkExchangeId]): SinkLanding => ({
-            ...{ writeOp: '', field: 'name', sinkMethod: 'GET', sinkPage: '', viewer: null },
-            ...{ context: { kind: 'text', element: null }, excerpt: '[mint]' },
-            ...{ presentBeforeWrite: false, writeExchangeId, sinkExchangeId, universe: 'canonical' },
-          }),
-        ),
+        pairs.map(([writeExchangeId, sinkExchangeId]): SinkLanding => ({
+          ...{ writeOp: '', field: 'name', sinkMethod: 'GET', sinkPage: '', viewer: null },
+          ...{ context: { kind: 'text', element: null }, excerpt: '[mint]' },
+          ...{ presentBeforeWrite: false, writeExchangeId, sinkExchangeId, universe: 'canonical' },
+        })),
       ),
     states: () =>
       adapter
@@ -125,7 +123,8 @@ describe('a marker that crossed personas', () => {
       'GET /team/:id traced_sink_unproved',
       'GET /routine single_persona_read_unproved',
     ])
-    const cell = '\ttracedSinks=PATCH /api/me(ada)->GET /team/:id(bob)\toutstanding=input_execution,'
+    const cell =
+      '\ttracedSinks=PATCH /api/me(ada)->GET /team/:id(bob)\toutstanding=input_execution,'
     for (const op of ['PATCH /api/me', 'GET /team/:id'])
       assert.ok(s.line(op).includes(cell), s.line(op))
     assert.doesNotMatch(s.line('GET /routine'), /tracedSinks/)
