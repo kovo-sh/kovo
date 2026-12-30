@@ -123,7 +123,9 @@ export async function inspectForkServers(
   const inspected: LiveForkServer[] = []
   for (const { adapter, identities } of servers.values()) {
     const [live] = identities
-    const spec = await inspectClonedServerSpec(adapter, io.live.exec, { ...input, live })
+    const { networkName, fronts, signal } = input
+    const at = { live, networkNames: [networkName], fronts, signal }
+    const spec = await inspectClonedServerSpec(adapter, io.live.exec, at)
     inspected.push({ adapter, identities, spec })
   }
   const [head, ...rest] = inspected

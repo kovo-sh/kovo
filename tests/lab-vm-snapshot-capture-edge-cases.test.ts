@@ -32,7 +32,7 @@ import type { PgForkBridgePeer } from '../src/server/runtime/lab/lab-fork-pg-pee
 import { SQLITE_HELPER_IMAGE } from '../src/server/runtime/lab/db-plant-sqlite-client.ts'
 import { createDbPlant } from '../src/server/runtime/lab/db-plant.ts'
 import { eligibleOn } from '../src/server/runtime/lab/lab-fork-snapshot-host.ts'
-import type { GuestPeerRoute } from '../src/server/runtime/lab/lab-fork-snapshot-host.ts'
+import type { GuestPeerRoute } from '../src/server/runtime/lab/lab-podman-peer-route.ts'
 import {
   guestSqlOf,
   runOnGuestImage,
@@ -53,7 +53,7 @@ import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 import { claimPort } from './helpers/claimed-port.ts'
 import { attachedSqliteLab } from './helpers/attached-sqlite-lab.ts'
 import { FRESH_STATE } from './helpers/fork-db-ports.ts'
-import { NO_RUN_RELAYS, published } from './helpers/vm-host-artifacts.ts'
+import { NO_RUN_RELAYS, published, routedBy } from './helpers/vm-host-artifacts.ts'
 
 const exec = promisify(execFile)
 const HOST_ID = `sha256:${'a'.repeat(64)}`
@@ -407,12 +407,14 @@ describe('the reader of a live volume', () => {
 })
 
 describe('a live peer the sensors descriptor attests', () => {
+  const NETWORK = 'app-1_default'
+  const HOST_BRIDGE = new Map([[NETWORK, { kind: 'host_bridge' }]] as const)
   async function relaysTo(t: TestContext, peers: readonly ClonePeerTarget[]) {
     const [socketBaseDir, overlayDir] = [scratch(t, '/var/tmp'), scratch(t, '/var/tmp')]
     const relays = await openCloneRelays({
       ...{ runId: 'run-peers', forkId: 'f1', socketBaseDir, overlayDir, env: {} },
       ...{ sinkholeIp: null, ext: null, peers, emit: () => {} },
-      peerTransport: { kind: 'host_bridge' },
+      peerTransports: HOST_BRIDGE,
     })
     t.after(() => relays.close())
     return relays
@@ -442,7 +444,9 @@ describe('a live peer the sensors descriptor attests', () => {
     }
     const server = await listenDisposableStream(scope, serve, { allowHalfOpen: true })
     assert.ok(server.kind === 'tcp')
-    const at = (port: number): ClonePeerTarget => ({ name: 'app-1-idp', ip: '127.0.0.1', port })
+    const at = (port: number): ClonePeerTarget => ({
+      ...{ networkName: NETWORK, name: 'app-1-idp', ip: '127.0.0.1', port },
+    })
     const relays = await relaysTo(t, [at(server.port), at(await claimPort(t))])
     const [row, dead] = relays.guestForwards
     assert.ok(row && dead)
@@ -476,7 +480,7 @@ describe('a live peer the sensors descriptor attests', () => {
 
   it('never takes a guest port past the last one', async t => {
     const peers = Array.from({ length: 65_535 - 8100 + 2 }, () => ({
-      ...{ name: 'app-1-idp', ip: '10.89.0.7', port: 1 },
+      ...{ networkName: NETWORK, name: 'app-1-idp', ip: '10.89.0.7', port: 1 },
     }))
     const base = scratch(t, '/var/tmp')
     const input = {
@@ -485,8 +489,13 @@ describe('a live peer the sensors descriptor attests', () => {
       socketBaseDir: base,
       overlayDir: '/var/tmp/o',
     }
-    const peerTransport = { kind: 'host_bridge' } as const
-    const services = { sinkholeIp: null, ext: null, env: {}, peerTransport, emit: () => {} }
+    const services = {
+      sinkholeIp: null,
+      ext: null,
+      env: {},
+      emit: () => {},
+      peerTransports: HOST_BRIDGE,
+    }
     await assert.rejects(openCloneRelays({ ...input, ...services, peers }), /no guest port is left/)
   })
 
@@ -544,7 +553,7 @@ describe('a live peer the sensors descriptor attests', () => {
           io: { ...io, live: { ...io.live, exec: { ...io.live.exec, run } } },
           peers,
         },
-        { ...NO_RUN_RELAYS, peerRoute },
+        { ...NO_RUN_RELAYS, ...routedBy(candidate, peerRoute) },
       )
       return { out, asked }
     }
@@ -552,7 +561,7 @@ describe('a live peer the sensors descriptor attests', () => {
   }
 
   it('is relayed to its own exposed TCP ports on the live bridge, where a guest is routed to them', async t => {
-    const { ask, doc } = await eligibility(t)
+    const { ask, doc, networkName } = await eligibility(t)
     const ports = { '9000/tcp': {}, '53/udp': {}, '8443/tcp': {} }
     const { out, asked } = await ask(() => doc('10.89.0.7', ports), RELAYED)
     assert.ok(out.kind === 'eligible', JSON.stringify(out))
@@ -560,7 +569,7 @@ describe('a live peer the sensors descriptor attests', () => {
     assert.ok(relayed.kind === 'run_services')
     assert.deepEqual(
       relayed.peers,
-      [8443, 9000].map(port => ({ name: 'app-1-lab-idp', ip: '10.89.0.7', port })),
+      [8443, 9000].map(port => ({ networkName, name: 'app-1-lab-idp', ip: '10.89.0.7', port })),
     )
     assert.deepEqual(
       asked.map(argv => argv.at(-1)),

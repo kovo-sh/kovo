@@ -1,19 +1,24 @@
 /**
- * The route to a live bridge that is in rootless Podman's network namespace (`layer: runtime`), attested before any clone
+ * The routes from this host to the live bridges of a stack (`layer: runtime`), one per network. One to a bridge that is in
+ * rootless Podman's network namespace is attested before any clone
  * dials through it: the local store holds the very network the live engine named (by its id), and that namespace has its
  * bridge, address and connected route, with no other interface on the same addresses. Whatever does not add up throws.
  *
  * An `--internal` network is held to the same facts: it only lacks a way out, and its bridge has the gateway address like
  * any other. With `--disable-dns` too, Podman gives it neither a gateway nor a bridge address, so there is no route.
  */
+import { channel } from 'node:diagnostics_channel'
+import { networkInterfaces } from 'node:os'
 import { z } from 'zod'
 import type { ConfigEnv } from '../../core/config/index.ts'
 import { ROOTLESS_NETNS_HELPER_TIMEOUT_MS } from '../../run-safety-budgets.ts'
 import { executableOnPath } from '../sandbox/worker-backend-portability.ts'
+import type { DbPlantExecutor } from './db-plant.ts'
+import { shortId } from './lab-db-anchor.ts'
 import { isRfc1918Ipv4 } from './sandbox-rule-add-host.ts'
 import { parseDottedQuad } from './sandbox-rule-dns.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
-import { runHostToolCapture } from './vm/vm-guest-engine.ts'
+import { errorText, runHostToolCapture } from './vm/vm-guest-engine.ts'
 import {
   isBridgeMac,
   isInterfaceName,
@@ -162,4 +167,68 @@ export async function podmanNetnsRouteOf(input: {
     }
   if (!hasConnectedRoute(routes, bridgeIf, block)) refuse(`${bridgeIf} has no route to ${subnet}`)
   return { podmanBinary, bridgeIf, bridgeMac: held.mac, gatewayIp, subnet }
+}
+
+/**
+ * Whether a guest's app reaches a live peer that the operator's sensors descriptor attests.
+ *
+ *   - `none`: this host has no route to the live bridge, so a peer that must be dialed there is lost.
+ *   - `live_bridge_relay`: each clone relays the peer's exposed TCP ports to its address on the live bridge
+ *     (`openCloneRelays`), and a stand-in in the guest leads the peer's names to those relays (`snapshotPodOf`).
+ *   - `podman_rootless_netns_relay`: the same, but the bridge is in rootless Podman's network namespace, and each clone's
+ *     relay runs in there (`vm-podman-peer-relay.ts`).
+ */
+export type GuestPeerRoute =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'live_bridge_relay' }
+  | ({ readonly kind: 'podman_rootless_netns_relay' } & PodmanNetnsRoute)
+
+/** The route to the peers on each live network of a stack, by the network's name. */
+export type GuestPeerRoutes = ReadonlyMap<string, GuestPeerRoute>
+
+/** One message per live network whose route could not be told: `{ by, peer, detail }`. */
+const routeUnresolved = channel('lab.fork.snapshot_peer_unresolved')
+
+/** A network as Docker's API spells it, or Podman's own. */
+const bridgeDoc = z.union([
+  z.looseObject({ Id: z.hash('sha256'), Driver: z.literal('bridge') }).transform(({ Id }) => Id),
+  z.looseObject({ id: z.hash('sha256'), driver: z.literal('bridge') }).transform(({ id }) => id),
+])
+
+interface StackNetworks {
+  readonly networkNames: readonly string[]
+  /** The live target's engine. */
+  readonly exec: Pick<DbPlantExecutor, 'run'>
+  readonly env: ConfigEnv
+  readonly signal: AbortSignal
+}
+
+/**
+ * The route to the peers on each of a stack's live networks, each attested on its own: one without a route takes none from
+ * another. Docker names a bridge after its network's id, so a host interface of that name is the bridge itself. A rootless
+ * Podman's is looked for in its own namespace, by the same id. Any other engine's is not on this host, where its addresses
+ * may belong to something else.
+ */
+export async function peerRoutesForStack(
+  { networkNames, exec, env, signal }: StackNetworks,
+  interfaces: () => Readonly<Record<string, unknown>> = networkInterfaces,
+): Promise<GuestPeerRoutes> {
+  const routeOf = async (networkName: string): Promise<GuestPeerRoute> => {
+    const argv = ['network', 'inspect', '--format', '{{json .}}', networkName]
+    assertSandboxRuleArgv(argv, 'lab')
+    try {
+      const networkId = bridgeDoc.parse(JSON.parse(await exec.run(argv, signal)))
+      if (Object.hasOwn(interfaces(), `br-${shortId(networkId)}`))
+        return { kind: 'live_bridge_relay' }
+      const route = await podmanNetnsRouteOf({ networkName, networkId, env, signal })
+      return route === null ? { kind: 'none' } : { kind: 'podman_rootless_netns_relay', ...route }
+    } catch (err) {
+      signal.throwIfAborted()
+      routeUnresolved.publish({ by: 1, peer: networkName, detail: errorText(err) })
+      return { kind: 'none' }
+    }
+  }
+  const routes = new Map<string, GuestPeerRoute>()
+  for (const networkName of networkNames) routes.set(networkName, await routeOf(networkName))
+  return routes
 }

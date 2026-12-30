@@ -91,7 +91,7 @@ const inspectPgServerSpec = (
   exec: DbPlantExecutor,
   input: {
     readonly live: PgLiveConnection
-    readonly networkName: string
+    readonly networkNames: readonly string[]
     readonly fronts: (serverNames: readonly string[]) => readonly string[]
     readonly signal: AbortSignal
   },
@@ -167,7 +167,7 @@ test('inspectPgServerSpec attests the live server and folds its fronts into the 
   const h = harness(t)
   const spec = await inspectPgServerSpec(h.io.live.exec, {
     live: LIVE,
-    networkName: LIVE_NET,
+    networkNames: [LIVE_NET],
     fronts,
     signal: signal(),
   })
@@ -177,9 +177,13 @@ test('inspectPgServerSpec attests the live server and folds its fronts into the 
   assert.equal(spec.dataDirectory, PG_FORK_ENGINE_DATA_DIR)
   assert.equal(spec.dataMount, PG_FORK_ENGINE_DATA_DIR)
   assert.deepEqual(spec.socketDirs, ['/var/run/postgresql'])
+  const [network, ...otherNetworks] = spec.networks
+  assert.ok(network && otherNetworks.length === 0)
+  assert.equal(network.networkName, LIVE_NET)
+  const { aliases } = network
   for (const alias of ['db', 'postgres', 'pg-primary', LIVE.container, 'kovo-lab-dbtap-0011'])
-    assert.ok(spec.aliases.includes(alias), alias)
-  assert.deepEqual(spec.aliases, [...spec.aliases].sort())
+    assert.ok(aliases.includes(alias), alias)
+  assert.deepEqual(aliases, [...aliases].sort())
   assert.equal(spec.hba, PG_FORK_ENGINE_HBA)
   assert.deepEqual(spec.rolePasswords, { kind: 'dumped_hashes' })
   assert.equal(spec.bootstrapRole, 'postgres')
@@ -194,7 +198,7 @@ test('inspectPgServerSpec attests the live server and folds its fronts into the 
   })
   const nestedSpec = await inspectPgServerSpec(nested.io.live.exec, {
     live: LIVE,
-    networkName: LIVE_NET,
+    networkNames: [LIVE_NET],
     fronts: () => [],
     signal: signal(),
   })
@@ -208,11 +212,11 @@ test('inspectPgServerSpec fails closed on a root data dir owner, a foreign netwo
       argv.includes('%u:%g') ? '0:0\n' : (root.engine.answer(argv) ?? ''),
     readSession: HERMETIC_READS,
   }
-  const input = { live: LIVE, networkName: LIVE_NET, fronts: () => [], signal: signal() }
+  const input = { live: LIVE, networkNames: [LIVE_NET], fronts: () => [], signal: signal() }
   await assert.rejects(inspectPgServerSpec(rootExec, input), /non-root/)
   const h = harness(t)
   await assert.rejects(
-    inspectPgServerSpec(h.io.live.exec, { ...input, networkName: 'other_net' }),
+    inspectPgServerSpec(h.io.live.exec, { ...input, networkNames: ['other_net'] }),
     /0 endpoints on other_net/,
   )
   const bad = pgForkEngine({
@@ -229,7 +233,7 @@ test('inspectPgServerSpec fails closed on a root data dir owner, a foreign netwo
 async function specOf(h: ReturnType<typeof harness>) {
   return inspectPgServerSpec(h.io.live.exec, {
     live: LIVE,
-    networkName: LIVE_NET,
+    networkNames: [LIVE_NET],
     fronts,
     signal: signal(),
   })
@@ -501,7 +505,7 @@ test('startForkIsolation runs a hardened clone only on a fresh --internal bridge
   assert.deepEqual(flagValues(clone, '--user'), ['999:999'])
   assert.ok(clone.includes('--read-only') && clone.includes('no-new-privileges:true'))
   assert.deepEqual(flagValues(clone, '--tmpfs'), ['/tmp', '/var/run/postgresql'])
-  assert.deepEqual(flagValues(clone, '--network-alias'), s0.spec.aliases)
+  assert.deepEqual(flagValues(clone, '--network-alias'), s0.spec.networks[0]?.aliases)
   assert.deepEqual(clone.slice(clone.indexOf('--') + 1), [
     PG_FORK_ENGINE_IMAGE,
     ...pgStatementJournalArgs(PARAMETER_SETTINGS.join('\n')),

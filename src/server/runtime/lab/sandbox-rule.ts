@@ -8,8 +8,8 @@
  * the first positional (the image / container) while every other verb keeps parsing flags after positionals.
  *
  * Every `run` / `create` must drop all capabilities, set `no-new-privileges`, run as a non-root numeric `uid:gid` (one
- * exception: {@link VOLUME_READER}) and name its network explicitly. Every `run` names its `--log-driver`
- * (`sandbox-rule-log-driver.ts`); a `relay` disables it. Bind mounts may never expose a container-engine control socket
+ * exception: {@link VOLUME_READER}), and name its network and its `--log-driver` (`sandbox-rule-log-driver.ts`)
+ * explicitly; a `relay` disables logging. Bind mounts may never expose a container-engine control socket
  * (or a directory that contains one).
  *
  * Worker portability forms (c58 M4) are admitted only in their exact safe shapes: `--group-add <gid>` with a positive
@@ -263,6 +263,12 @@ const CONTAINER_SPEC_ROWS: readonly FlagRow[] = [
   ['--interactive', BOOL, 'i'],
 ]
 
+/** A container that names no driver is logged wherever the engine's default says (`sandbox-rule-log-driver.ts`). */
+function requireLogDriver(parsed: ParsedArgv, fail: Fail): void {
+  if (!parsed.values.has('--log-driver'))
+    fail('missing_required', 'lab containers require an explicit --log-driver')
+}
+
 const finishContainerSpec: Grammar['finish'] = (parsed, role, fail) => {
   if (!parsed.values.has('--cap-drop'))
     fail('missing_required', 'lab containers require --cap-drop=ALL')
@@ -281,12 +287,7 @@ const finishContainerSpec: Grammar['finish'] = (parsed, role, fail) => {
   const image = parsed.positionals[0] ?? fail('missing_required', 'expected an image')
   if (image === '' || image.startsWith('-'))
     fail('malformed', `image "${image}" is not an image reference`)
-}
-
-/** A `run` that names no driver is logged wherever the engine's default says (`sandbox-rule-log-driver.ts`). */
-function requireLogDriver(parsed: ParsedArgv, fail: Fail): void {
-  if (!parsed.values.has('--log-driver'))
-    fail('missing_required', 'a run requires an explicit --log-driver')
+  requireLogDriver(parsed, fail)
 }
 
 /** A plain container name / id, optionally `:ro` / `:rw` (never a path, a `container:` mode or another option). */
@@ -304,7 +305,6 @@ const VOLUMES_FROM = valueFlag(value =>
  */
 const finishRun: Grammar['finish'] = (parsed, role, fail) => {
   finishContainerSpec(parsed, role, fail)
-  requireLogDriver(parsed, fail)
   if (!parsed.values.has('--volumes-from')) return
   if (role !== 'lab') fail('forbidden_value', `--volumes-from is not admitted for role ${role}`)
   if (!(parsed.values.get('--network') ?? []).every(v => v === 'none'))
@@ -345,7 +345,6 @@ const VOLUME_READER = grammar(
   false,
   (parsed, role, fail) => {
     finishContainerSpec(parsed, role, fail)
-    requireLogDriver(parsed, fail)
     if (role !== 'lab') fail('forbidden_value', `no volume reader has role ${role}`)
     for (const flag of ['--rm', '--read-only'])
       if (last(parsed, flag) !== 'true')

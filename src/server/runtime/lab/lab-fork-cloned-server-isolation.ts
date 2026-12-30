@@ -5,10 +5,12 @@
 import { rmSync } from 'node:fs'
 import { assertNever } from '../../../shared/run-status.ts'
 import { LAB_PROXY_IMAGE_DEFAULT } from '../../lab-proxy.ts'
+import { forkEndpointsOf, mirroredBridges } from './lab-fork-cloned-server-contracts.ts'
 import type {
   ClonedServerLive,
   ClonedServerS0,
   ForkIo,
+  MirroredBridges,
 } from './lab-fork-cloned-server-contracts.ts'
 import { covers } from './lab-fork-cloned-server-inspect.ts'
 import {
@@ -101,21 +103,33 @@ async function requireReady(
 }
 
 /**
- * The hardened `docker run` argv of one cloned server, only on `network`, answering every live name. `/tmp` and every
+ * The hardened `docker run` argv of one cloned server, only on the bridge that mirrors its live network, answering
+ * every live name there. `/tmp` and every
  * socket dir outside the data mount are tmpfs (one inside it already lives on the clone volume: a second mount at or
  * under it would collide).
  */
 function clonedServerRunArgs(
   io: ForkIo,
-  input: { runId: string; name: string; network: string; volume: string; s0: ClonedServerS0 },
+  input: {
+    readonly runId: string
+    readonly name: string
+    readonly bridges: MirroredBridges
+    readonly volume: string
+    readonly s0: ClonedServerS0
+  },
 ): string[] {
   const { spec, adapter, layout } = input.s0
   const ownDirs = spec.socketDirs.filter(dir => dir !== '/tmp' && !covers(spec.dataMount, dir))
   const tmpfs = ['/tmp', ...ownDirs].flatMap(dir => ['--tmpfs', dir])
   const { entrypoint, args } = adapter.serverCommand(spec)
+  const [endpoint, ...others] = forkEndpointsOf(spec.networks, input.bridges)
+  if (endpoint === undefined || others.length > 0)
+    throw new Error(
+      `lab fork server: ${input.name} is on ${spec.networks.length} networks, not one`,
+    )
   return [
-    ...['run', '-d', '--pull=never', '--name', input.name, '--network', input.network],
-    ...spec.aliases.flatMap(alias => ['--network-alias', alias]),
+    ...['run', '-d', '--pull=never', '--name', input.name, '--network', endpoint.bridge],
+    ...endpoint.aliases.flatMap(alias => ['--network-alias', alias]),
     ...['--user', spec.user, '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges:true'],
     ...['--read-only', ...tmpfs, ...labelArgs(io, input.runId, adapter.names.cloneRole)],
     ...LOGGED,
@@ -186,6 +200,13 @@ export async function startForkIsolation(
 ): Promise<StartedForkIsolation> {
   const { runId, signal } = input
   const network = `kovo-lab-forknet-${hex()}`
+  // One bridge mirrors one live network: servers on two of them are refused before anything is created.
+  const mirrored = new Set(
+    input.servers.flatMap(({ spec }) => spec.networks.map(({ networkName }) => networkName)),
+  )
+  const bridges = mirroredBridges(
+    [...mirrored].map(networkName => ({ networkName, bridge: network })),
+  )
   // The one lab-bridge path: an allocator-pinned `10.220.0.0/18` block, `inhibit_ipv4` (no host gateway address).
   // The bridge holds the fork app, one clone per server and sibling, and each bridged peer (run proxy + sinkhole ride the infra headroom).
   const owner = labOwnerLabelArgs(io.supervisor.ownerExtraLabels())
@@ -223,7 +244,7 @@ export async function startForkIsolation(
     const context = `lab fork ${adapter.engine} S_0 clone`
     await cloneServerS0(io, { s0, volume, labels, context, helperImage: input.helperImage }, signal)
     const name = `${adapter.names.clone}${hex()}`
-    const argv = clonedServerRunArgs(io, { runId, name, network, volume, s0 })
+    const argv = clonedServerRunArgs(io, { runId, name, bridges, volume, s0 })
     assertSandboxRuleArgv(argv, 'lab')
     io.supervisor.claimArtifact(runId, { kind: 'container', name, scope: 'fork' })
     ledger.created.push({ kind: 'container', name })

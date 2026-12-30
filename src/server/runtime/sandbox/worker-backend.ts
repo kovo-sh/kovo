@@ -15,6 +15,7 @@ import {
   cachedDaemonCpuCount, cachedWorkerPortabilityPlan, capWorkerCpus, resolveWorkerDockerHost, workerDockerCliEnv, workerIdentityArgs,
 } from './worker-backend-portability.ts'
 import { runEngineArgvSyncAs, spawnEngineArgv } from '../lab/container-engine-runner.ts'
+import { UNLOGGED } from '../lab/sandbox-rule-log-driver.ts'
 import {
   prepareReposMount as stageReposMount, resolveReposMountArgs, resolveScratchMountArgs, type WorkerScratchMountOptions,
 } from './worker-backend-mounts.ts'
@@ -295,6 +296,7 @@ export function workerContainerCreateArgs(input: ContainerArgsInput & { options?
     ...workerIdentityArgs(cachedWorkerPortabilityPlan(mountEnv), WORKER_UID, sharedGid),
     '--read-only', '--cap-drop', 'ALL',
     '--security-opt', 'no-new-privileges',
+    ...UNLOGGED, // the attached CLI is the one reader of a worker's output
     '--pids-limit', String(pidsLimit),
     '--cpus', String(cpus),
     '--memory', `${memoryMb}m`, '--memory-swap', `${memoryMb}m`,

@@ -65,7 +65,7 @@ const inspectPgServerSpec = (
   exec: DbPlantExecutor,
   input: {
     readonly live: PgLiveConnection
-    readonly networkName: string
+    readonly networkNames: readonly string[]
     readonly fronts: (serverNames: readonly string[]) => readonly string[]
     readonly signal: AbortSignal
   },
@@ -128,7 +128,7 @@ test('scripted: the isolation topology is one-way by construction and stop leave
   const signal = AbortSignal.timeout(5_000)
   const spec = await inspectPgServerSpec(exec, {
     live,
-    networkName: liveNet,
+    networkNames: [liveNet],
     fronts: () => [],
     signal,
   })
@@ -322,11 +322,11 @@ test(
     }
     const spec = await inspectPgServerSpec(exec, {
       live,
-      networkName: liveNet,
+      networkNames: [liveNet],
       fronts: () => [],
       signal,
     })
-    assert.ok(spec.aliases.includes('db'))
+    assert.ok(spec.networks[0]?.aliases.includes('db'))
     assert.equal(spec.user, PG_USER)
     assert.deepEqual(spec.rolePasswords, { kind: 'dumped_hashes' })
     const s0 = await freezePgServerS0(io, { runId, spec, identities: [live], signal })
@@ -561,7 +561,7 @@ test(
     await liveSql(appConf)
     const pending = await inspectPgServerSpec(exec, {
       live,
-      networkName: liveNet,
+      networkNames: [liveNet],
       fronts: () => [],
       signal,
     })
@@ -582,7 +582,7 @@ test(
     }
     const rwSpec = await inspectPgServerSpec(exec, {
       live: rw,
-      networkName: liveNet,
+      networkNames: [liveNet],
       fronts: () => [],
       signal,
     })

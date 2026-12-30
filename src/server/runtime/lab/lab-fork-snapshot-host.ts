@@ -13,7 +13,7 @@
  */
 import { channel } from 'node:diagnostics_channel'
 import * as fs from 'node:fs/promises'
-import { availableParallelism, homedir, networkInterfaces } from 'node:os'
+import { availableParallelism, homedir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 import { z } from 'zod'
 import { LAB_EXT_DIR, LAB_EXT_PIPES } from '../../../../packages/cli/src/lab-ext.mjs'
@@ -25,7 +25,6 @@ import {
 import { assertNever } from '../../../shared/run-status.ts'
 import { readCanaryRelayConfig } from '../../core/config/index.ts'
 import { hasActiveCanaryRelayBinding } from '../../core/ports/canary-relay-binding.ts'
-import { shortId } from './lab-db-anchor.ts'
 import type { ForkPgResolverPlan } from './lab-fork-pg-bridge.ts'
 import { networkEndpoint } from './lab-fork-pg-peers.ts'
 import type { PgForkBridgePeer } from './lab-fork-pg-peers.ts'
@@ -39,15 +38,20 @@ import type {
   SnapshotPlan,
 } from './lab-fork-snapshot.ts'
 import type { LabRunExtServices } from './lab-run-ext-services.ts'
-import { isPeerAddressOn, podmanNetnsRouteOf } from './lab-podman-peer-route.ts'
-import type { PodmanNetnsRoute } from './lab-podman-peer-route.ts'
+import { isPeerAddressOn, peerRoutesForStack } from './lab-podman-peer-route.ts'
+import type { GuestPeerRoute, GuestPeerRoutes } from './lab-podman-peer-route.ts'
 import { probeAndCleanupStaleUnixSocket } from './lab-socket-dir.ts'
 import { isRfc1918Ipv4 } from './sandbox-rule-add-host.ts'
 import type { LabBridgeIpv4 } from './sandbox-rule-dns.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
 import { probeHostVmCapability } from './vm/vm-capability.ts'
 import { VM_GUEST_RELAY_PORTS, peerRelayPorts } from './vm/vm-clone-relays.ts'
-import type { ClonePeerTarget, ClonePeerTransport, GuestPeer } from './vm/vm-clone-relays.ts'
+import type {
+  ClonePeerTarget,
+  ClonePeerTransport,
+  ClonePeerTransports,
+  GuestPeer,
+} from './vm/vm-clone-relays.ts'
 import { errorText } from './vm/vm-guest-engine.ts'
 import type { ColdDockerFallback, KvmSnapshotHost } from './vm/vm-guest-engine.ts'
 import { VM_GUEST_PORTS, readVmGuestImage } from './vm/vm-guest-image.ts'
@@ -129,57 +133,12 @@ export async function probeCloningHost(
   return { kind: 'cloning_host', vm, agentKey }
 }
 
-/**
- * Whether a guest's app reaches a live peer that the operator's sensors descriptor attests.
- *
- *   - `none`: this host has no route to the live bridge, so a peer that must be dialed there is lost.
- *   - `live_bridge_relay`: each clone relays the peer's exposed TCP ports to its address on the live bridge
- *     (`openCloneRelays`), and a stand-in in the guest leads the peer's names to those relays (`snapshotPodOf`).
- *   - `podman_rootless_netns_relay`: the same, but the bridge is in rootless Podman's network namespace, and each clone's
- *     relay runs in there (`vm-podman-peer-relay.ts`).
- */
-export type GuestPeerRoute =
-  | { readonly kind: 'none' }
-  | { readonly kind: 'live_bridge_relay' }
-  | ({ readonly kind: 'podman_rootless_netns_relay' } & PodmanNetnsRoute)
-
 type RelayedPeerRoute = Exclude<GuestPeerRoute, { readonly kind: 'none' }>
-
-/** A network as Docker's API spells it, or Podman's own. */
-const bridgeDoc = z.union([
-  z.looseObject({ Id: z.hash('sha256'), Driver: z.literal('bridge') }).transform(({ Id }) => Id),
-  z.looseObject({ id: z.hash('sha256'), driver: z.literal('bridge') }).transform(({ id }) => id),
-])
-
-/**
- * The route to `candidate`'s live peers. Docker names a bridge after its network's id, so a host interface of that name is
- * the bridge itself. A rootless Podman's is looked for in its own namespace, by the same id. Any other engine's is not on
- * this host, where its addresses may belong to something else.
- */
-type PeerRouteInput = Pick<SnapshotCandidate, 'io' | 'target' | 'env' | 'signal'>
-
-export async function peerRouteOf(
-  { env, io, target: { networkName }, signal }: PeerRouteInput,
-  interfaces: () => Readonly<Record<string, unknown>> = networkInterfaces,
-): Promise<GuestPeerRoute> {
-  const argv = ['network', 'inspect', '--format', '{{json .}}', networkName]
-  assertSandboxRuleArgv(argv, 'lab')
-  try {
-    const networkId = bridgeDoc.parse(JSON.parse(await io.live.exec.run(argv, signal)))
-    if (Object.hasOwn(interfaces(), `br-${shortId(networkId)}`))
-      return { kind: 'live_bridge_relay' }
-    const route = await podmanNetnsRouteOf({ networkName, networkId, env, signal })
-    return route === null ? { kind: 'none' } : { kind: 'podman_rootless_netns_relay', ...route }
-  } catch (err) {
-    signal.throwIfAborted()
-    peerUnresolved.publish({ by: 1, peer: networkName, detail: errorText(err) })
-    return { kind: 'none' }
-  }
-}
 
 /** What the run serves its clones on the host, looked up once its snapshot is planned. */
 export interface RunRelayLookup {
-  readonly peerRoute: GuestPeerRoute
+  /** By live network; one that is missing has no route. */
+  readonly peerRoutes: GuestPeerRoutes
   sinkholeIpFor(runId: string): LabBridgeIpv4 | undefined
   readonly extServices: Pick<LabRunExtServices, 'extHostFor' | 'servesSocketsIn' | 'bindClone'>
 }
@@ -322,17 +281,18 @@ function liveBridgeReachOf(
   doc: PeerDoc,
   networkName: string,
   { name }: PgForkBridgePeer,
-  route: GuestPeerRoute,
+  routes: GuestPeerRoutes,
 ): PeerReach {
   const ports = exposedTcpPorts(doc)
   if (ports.length === 0) return lost('declares no TCP port')
-  if (route.kind === 'none') return lost('no bridge route to guest')
+  const route = routes.get(networkName)
+  if (route === undefined || route.kind === 'none') return lost('no bridge route to guest')
   const endpoint = networkEndpoint(doc, networkName)
   const ip = endpoint.kind === 'endpoint' ? endpoint.ep.IPAddress : null
   if (typeof ip !== 'string' || ip === '') return lost(`no IP on network ${networkName}`)
   const why = addressLossOf(route, ip)
   return why === null
-    ? { kind: 'relayed', targets: ports.map(port => ({ name, ip, port })) }
+    ? { kind: 'relayed', targets: ports.map(port => ({ networkName, name, ip, port })) }
     : lost(why)
 }
 
@@ -350,7 +310,7 @@ async function descriptorPeerReachOf(
   if (await isIdleSocketRelay(doc, candidate, relays)) return { kind: 'idle' }
   // A clone has its own streams of these: no route to the live bridge is needed.
   const own = ownServicesOf(doc, candidate, relays)
-  return own ?? liveBridgeReachOf(doc, target.networkName, peer, relays.peerRoute)
+  return own ?? liveBridgeReachOf(doc, target.networkName, peer, relays.peerRoutes)
 }
 
 async function peerReachOf(
@@ -393,6 +353,7 @@ async function peerTargetsOf(
   peers: readonly PgForkBridgePeer[],
   relays: RunRelayLookup,
 ): Promise<ReachedPeers | { readonly kind: 'lost'; readonly unreachable: string }> {
+  const { networkName } = candidate.target
   const reached: {
     readonly peer: PgForkBridgePeer
     readonly reach: Exclude<PeerReach, LostPeer>
@@ -412,10 +373,10 @@ async function peerTargetsOf(
       case 'relayed': {
         const own = rows.filter(({ target }) => reach.targets.includes(target))
         const ports = own.map(row => ({ port: row.target.port, relayPort: row.guestPort }))
-        return [{ name, aliases, ports }]
+        return [{ networkName, name, aliases, ports }]
       }
       case 'own_services':
-        return [{ name, aliases, ports: reach.ports }]
+        return [{ networkName, name, aliases, ports: reach.ports }]
       case 'idle':
         return []
       default:
@@ -443,33 +404,40 @@ async function lossOrPeersOf(
   return reached.kind === 'lost' ? `bridged_peer: ${reached.unreachable}` : reached
 }
 
-/** How a clone's relays reach the peers that `route` leads to. */
-function peerTransportOf(route: GuestPeerRoute): ClonePeerTransport {
-  switch (route.kind) {
-    case 'none': // it leads to no peer, so nothing is dialed
-    case 'live_bridge_relay':
-      return { kind: 'host_bridge' }
-    case 'podman_rootless_netns_relay': {
-      const { podmanBinary, bridgeIf, bridgeMac, gatewayIp } = route
-      return { kind: 'podman_rootless_netns', podmanBinary, bridgeIf, bridgeMac, gatewayIp }
+/** How a clone's relays reach the peers of each network that a route leads to. */
+function peerTransportsOf(routes: GuestPeerRoutes): ClonePeerTransports {
+  const transports = new Map<string, ClonePeerTransport>()
+  for (const [networkName, route] of routes)
+    switch (route.kind) {
+      case 'none': // it leads to no peer, so nothing is dialed
+        break
+      case 'live_bridge_relay':
+        transports.set(networkName, { kind: 'host_bridge' })
+        break
+      case 'podman_rootless_netns_relay': {
+        const { podmanBinary, bridgeIf, bridgeMac, gatewayIp } = route
+        const bridge = { podmanBinary, bridgeIf, bridgeMac, gatewayIp }
+        transports.set(networkName, { kind: 'podman_rootless_netns', ...bridge })
+        break
+      }
+      default:
+        assertNever(route)
     }
-    default:
-      return assertNever(route)
-  }
+  return transports
 }
 
 /** The streams the run has for its clones: its sinkhole's, its external services', its peers', or nothing at all. */
 function relayedOf(
   { runId, target: { resolver }, env }: SnapshotCandidate,
   sinkholeIp: LabBridgeIpv4 | null,
-  { extServices: services, peerRoute }: RunRelayLookup,
+  { extServices: services, peerRoutes }: RunRelayLookup,
   peers: readonly ClonePeerTarget[],
 ): RelayedServices {
   const host = services.extHostFor(runId)
   if (sinkholeIp === null && host === undefined && peers.length === 0) return { kind: 'none' }
   return {
     ...{ kind: 'run_services', sinkholeIp, env, peers },
-    peerTransport: peerTransportOf(peerRoute),
+    peerTransports: peerTransportsOf(peerRoutes),
     ext: host === undefined ? null : { host, services },
     // A run without a sinkhole armed no event sink here: its relays report on their diagnostics channels.
     emit:
@@ -514,7 +482,7 @@ export async function eligibleOn(
  */
 export function hostForkSnapshots(
   kovoHome: string | (() => string),
-): (relays: Omit<RunRelayLookup, 'peerRoute'>) => ForkSnapshots {
+): (relays: Omit<RunRelayLookup, 'peerRoutes'>) => ForkSnapshots {
   let probed: ReturnType<typeof probeCloningHost> | null = null
   return relays => ({
     engine: VM_SNAPSHOT_ENGINE,
@@ -523,12 +491,13 @@ export function hostForkSnapshots(
         (err: unknown) => cold(`probe: ${errorText(err)}`),
       )
       const host = await probed
-      return host.kind === 'cold_docker_only'
-        ? host
-        : eligibleOn(host, candidate, {
-            ...relays,
-            peerRoute: await peerRouteOf(candidate),
-          })
+      if (host.kind === 'cold_docker_only') return host
+      const { io, target, env, signal } = candidate
+      const stack = { networkNames: [target.networkName], exec: io.live.exec, env, signal }
+      return eligibleOn(host, candidate, {
+        ...relays,
+        peerRoutes: await peerRoutesForStack(stack),
+      })
     },
   })
 }

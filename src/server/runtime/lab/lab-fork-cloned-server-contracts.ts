@@ -60,6 +60,45 @@ export const forkVolumeIo = ({ live, pod, supervisor }: ForkIo) => ({
   ...{ docker: pod.docker, exec: live.exec, supervisor },
 })
 
+/** The names one live server answers on one of its live networks, and there alone. */
+export interface ClonedServerNetwork {
+  readonly networkName: string
+  /** Every DNS name the server and its fronts answer on this network (sorted, plain host aliases). */
+  readonly aliases: readonly string[]
+}
+
+/** The fork's own `--internal` bridge in place of each live network, by the live network's name. */
+export type MirroredBridges = ReadonlyMap<string, string>
+
+/** Pair live networks with fork bridges, one to one: two networks on one bridge would reach what they cannot live. */
+export function mirroredBridges(
+  pairs: readonly { readonly networkName: string; readonly bridge: string }[],
+): MirroredBridges {
+  const bridges = new Map(pairs.map(({ networkName, bridge }) => [networkName, bridge]))
+  if (bridges.size !== pairs.length || new Set(bridges.values()).size !== pairs.length) {
+    const paired = pairs.map(({ networkName, bridge }) => `${networkName} -> ${bridge}`)
+    throw new Error(`lab fork: live networks and bridges are not one to one: ${paired.join(', ')}`)
+  }
+  return bridges
+}
+
+/** The fork bridge in place of `networkName`; throws when nothing mirrors it. */
+export function bridgeMirroring(bridges: MirroredBridges, networkName: string): string {
+  const bridge = bridges.get(networkName)
+  if (bridge === undefined) throw new Error(`lab fork: no bridge mirrors network ${networkName}`)
+  return bridge
+}
+
+/** Where a clone of a server on `networks` belongs: each mirrored bridge, with the names it answers on that one. */
+export const forkEndpointsOf = (
+  networks: readonly ClonedServerNetwork[],
+  bridges: MirroredBridges,
+): readonly { readonly bridge: string; readonly aliases: readonly string[] }[] =>
+  networks.map(({ networkName, aliases }) => ({
+    bridge: bridgeMirroring(bridges, networkName),
+    aliases,
+  }))
+
 /** One live server as the container engine attests it (the adapter's engine facts join it in {@link ClonedServerSpec}). */
 export interface ClonedServerBase {
   readonly live: ClonedServerLive
@@ -76,8 +115,8 @@ export interface ClonedServerBase {
   /** Absolute socket directories the server listens on. */
   readonly socketDirs: readonly string[]
   readonly mounts: readonly AttachMount[]
-  /** Every DNS name the server and its fronts answer on the live network (sorted, plain host aliases). */
-  readonly aliases: readonly string[]
+  /** Every network of the live stack that the server or a front of it is on (at least one). */
+  readonly networks: readonly ClonedServerNetwork[]
 }
 
 /** One live server's full spec: the engine-agnostic base, its engine's own connection type and attested facts `X`. */
