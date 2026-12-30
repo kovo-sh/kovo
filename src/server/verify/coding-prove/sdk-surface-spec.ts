@@ -69,7 +69,7 @@ const OOB_CARRIER_DOCS: Record<ProveOobCarrier, string> = {
   json: 'the live callback served as JSON',
   inert: 'non-routable twin that never calls back (the control)',
   imds: 'internal metadata sentinel URL (blind internal boundary)',
-  internal: 'any-method internal sentinel URL (blind internal boundary)',
+  internal: 'any-method internal sentinel URL (confirms only with its body read back, never blind)',
   https: 'live over TLS',
   internal_https: 'internal over TLS',
   internal_tcp: 'private raw-TCP sentinel port',

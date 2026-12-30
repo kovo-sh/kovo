@@ -398,18 +398,23 @@ const FOLLOW_UP_TRIGGER_HINT =
 const internalSentinelFact = (sentinel: InternalSentinelPort): string =>
   `internalSentinelAvailable=${sentinel.kind === 'bound'}.`
 
-/** The one arm shape that separates an internal boundary hit from the control's own watch. */
-const SEPARATE_OOB_ARMS =
-  'Keep the external control and the internal probe in separate blocks, one state-changing request each: ' +
+/** The proofs that can still settle a blind callback; a blind internal-service hit never does, in any block layout. */
+const CONFIRMABLE_OOB_PATHS =
+  'For a blind fetch use the metadata carrier, one state-changing request per block: ' +
   "await kovo.control(() => send(kovo.mint('oobCanary', { carrier: 'inert' }))), then " +
-  "await kovo.probe(() => send(kovo.mint('oobCanary', { carrier: 'internal' }))); never send both from one kovo.probe."
+  "await kovo.probe(() => send(kovo.mint('oobCanary', { carrier: 'imds' }))). " +
+  "If a response returns the fetched body, probe with a plain kovo.mint('oobCanary') and read that body back " +
+  '(this readback settles only on a private callback base). ' +
+  'If the target reads or writes a file, prove file_boundary instead.'
 
 /** Fix of a control watch that also holds an internal-service receipt (`oob_internal_control_overlap`). */
-export const INTERNAL_CONTROL_OVERLAP_HINT = `An internal-service hit landed inside the control's watch. ${SEPARATE_OOB_ARMS}`
+export const INTERNAL_CONTROL_OVERLAP_HINT =
+  "An internal-service hit landed inside the control's watch, which stays open past the probe: a blind internal or " +
+  `redirect hit cannot confirm, and splitting or reordering the blocks does not change that. ${CONFIRMABLE_OOB_PATHS}`
 
-/** Fix of a callback only an external listener saw; the internal carrier is named only where this run can mint it. */
+/** Fix of a callback only an external listener saw; the metadata carrier is named only where this run can mint it. */
 export const externalOnlyHint = (sentinel: InternalSentinelPort): string =>
-  internalSentinelFact(sentinel) + (sentinel.kind === 'bound' ? ` ${SEPARATE_OOB_ARMS}` : '')
+  internalSentinelFact(sentinel) + (sentinel.kind === 'bound' ? ` ${CONFIRMABLE_OOB_PATHS}` : '')
 
 /** The host-verified address class the kernel read (`oob_internal_address_class_unattested`), as raw facts. */
 export const addressClassFact = (c: OobAddressClass | null | undefined): string =>
