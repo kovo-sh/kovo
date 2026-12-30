@@ -26,7 +26,7 @@
     "title": "Privileged-only template arithmetic without lower-tier reachability"
   },
   "paths": {
-    "replay": true,
+    "replay": false,
     "floorReceipt": false,
     "evaluateClaims": false,
     "composite": false,
