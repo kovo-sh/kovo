@@ -56,31 +56,37 @@ interface BranchFormat {
   readonly say: (line: string) => void
 }
 
-/** Whether `commit` is here now, sits directly on `i.tip` and only edits files in `named` (no add, delete or mode change). */
-function takeCommit(i: BranchFormat, commit: PackedCommit, named: readonly string[]): boolean {
-  if (!SHA_RE.test(commit.sha) || typeof commit.pack !== 'string') return false
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null
+const isPaths = (v: unknown): v is string[] =>
+  Array.isArray(v) && v.every(f => typeof f === 'string')
+
+/**
+ * The sha of an answered `commit` that is here now, sits directly on `i.tip` and only edits files in `named` (no add,
+ * delete or mode change); null for any other.
+ */
+function takeCommit(i: BranchFormat, commit: unknown, named: readonly string[]): string | null {
+  if (!isRecord(commit)) return null
+  const { sha, pack } = commit
+  if (typeof sha !== 'string' || !SHA_RE.test(sha) || typeof pack !== 'string') return null
   const unpack = spawnSync('git', ['-C', i.repoRoot, 'unpack-objects', '-q', '--strict'], {
     env: i.env,
-    input: Buffer.from(commit.pack, 'base64'),
+    input: Buffer.from(pack, 'base64'),
   })
-  if (unpack.status !== 0) return false
-  const parents = i.git(i.repoRoot, ['rev-list', '--parents', '-n', '1', commit.sha])
-  if (parents.code !== 0 || parents.stdout.trim() !== `${commit.sha} ${i.tip}`) return false
-  const diff = ['diff-tree', '-r', '-z', '--raw', '--no-renames', i.tip, commit.sha]
+  if (unpack.status !== 0) return null
+  const parents = i.git(i.repoRoot, ['rev-list', '--parents', '-n', '1', sha])
+  if (parents.code !== 0 || parents.stdout.trim() !== `${sha} ${i.tip}`) return null
+  const diff = ['diff-tree', '-r', '-z', '--raw', '--no-renames', i.tip, sha]
   const raw = i.git(i.repoRoot, diff)
   // `:<old mode> <new mode> <old blob> <new blob> <status>` NUL `<path>` NUL
   const fields = raw.stdout.split('\0').filter(f => f.trim())
-  if (raw.code !== 0 || fields.length === 0 || fields.length % 2 !== 0) return false
-  return fields.every((field, n) => {
+  if (raw.code !== 0 || fields.length === 0 || fields.length % 2 !== 0) return null
+  const edits = fields.every((field, n) => {
     if (n % 2 === 1) return named.includes(field)
     const [from, to, , , status] = field.trim().slice(1).split(' ')
     return status === 'M' && from === to
   })
+  return edits ? sha : null
 }
-
-const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null
-const isPaths = (v: unknown): v is string[] =>
-  Array.isArray(v) && v.every(f => typeof f === 'string')
 
 /** Ask one pool node for `pass` on `i.tip`; `here` is the same pass on a host that is not parked. */
 function formatBranch<O>(
@@ -117,8 +123,8 @@ export function planAutofixWithTools<P>(
     if (plan.kind !== 'planned' || !isPaths(plan.files)) return null
     const { files } = plan
     if (commit === null) return plan.commit === null ? { kind: 'planned', commit, files } : null
-    if (!isRecord(commit) || !takeCommit(i, commit as unknown as PackedCommit, files)) return null
-    return { kind: 'planned', commit: commit.sha as string, files }
+    const sha = takeCommit(i, commit, files)
+    return sha === null ? null : { kind: 'planned', commit: sha, files }
   }
   const ports = { ...poolOpPorts(i.env), say: i.say }
   return formatBranch<P | AutofixPlan>('enqueue-autofix', i, decode, ports)
@@ -150,8 +156,8 @@ export function preGateOxfmtOnPool(
     if (fixed !== (commit !== null) || fixed !== (reason === null)) return null
     const clean = { fixed, reason, files, legacy: legacy as number }
     if (commit === null) return { result: clean, commit }
-    if (!isRecord(commit) || !takeCommit(at, commit as unknown as PackedCommit, files)) return null
-    return { result: clean, commit: commit.sha as string }
+    const sha = takeCommit(at, commit, files)
+    return sha === null ? null : { result: clean, commit: sha }
   }
   const here = (): PreGateAnswer => ({ result: i.here(), commit: null })
   const run = formatBranch('pre-gate', { ...at, here }, decode, ports)
