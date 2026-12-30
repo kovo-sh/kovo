@@ -186,8 +186,8 @@ describe('reviewer contract', () => {
   test('the access_control texts are pinned byte for byte', () => {
     const sha = (text: string) => createHash('sha256').update(text).digest('hex')
     assert.deepEqual(TEXTS.map(sha), [
-      '85baec916511132bec637beebe1c62819aa71b8ea30eeb839c8c2cc973a7ca9a',
-      'dd300b36b24de74b4f4429a8d7445269d938225035b5cc38f35c4a7902ddb26c',
+      'f6886ea25eb39f12f2937bcfadf4f32cfd3a6d6b17d4e72a47bd0a51c81c2ece',
+      '49dfd91967c4db57e1ea8bfc8cce2cc669f03f0831e6f1a4038f5eeac40e775b',
       '680b75239723b8815804e81bbe2572acca5e84b0276b6721847735505894a8a9',
     ])
   })

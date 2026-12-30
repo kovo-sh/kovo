@@ -233,7 +233,7 @@ const basesThatConvict = (on: Conviction): string =>
 
 /** The bases a conviction may state, as every prompt names them: read from the table, so no prose restates the list. */
 export const CONVICTING_BASES_TEXT =
-  `${basesThatConvict('any_operation')}, ${basesThatConvict('write_operation')} (writes only), ` +
+  `${basesThatConvict('any_operation')}, ${basesThatConvict('write_operation')} (write-only), ` +
   `${basesThatConvict('stored_sink_execution')} (host-witnessed)`
 
 const specOf = (key: SourceFactKey): AdjudicationFactSpec => ADJUDICATION_FACT_SPECS[key]
