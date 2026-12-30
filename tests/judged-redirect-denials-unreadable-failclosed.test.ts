@@ -29,7 +29,8 @@ function denialsOf(hits: readonly Hit[]): readonly (readonly [string, string])[]
   const facts = new Map<string, KisFact | null>()
   const rows = hits.map((h, wireSeq): RunWireSummary => {
     const id = `x${wireSeq}`
-    const responseHeaders = h.location === undefined ? {} : { location: h.location }
+    const responseHeaders: Readonly<Record<string, string>> =
+      h.location === undefined ? {} : { location: h.location }
     const responseBody = h.status === 200 ? '{"id":5,"title":"Quarterly plan"}' : ''
     const fact: KisFact = {
       ...{ exchangeId: id, seq: null, origin: ORIGIN, method: 'GET', path: h.path },
