@@ -271,7 +271,8 @@ describe('a binding is never applied where the token must be missing', () => {
 const SID = 'victim-session-7f21'
 type Variant = 'vuln' | 'clean'
 interface Seen {
-  readonly path: string
+  /** Every field and header that held the token. */
+  readonly carriers: readonly string[]
   readonly guard: string | null
 }
 
@@ -310,8 +311,12 @@ async function appFor(t: TestContext) {
       const form = new URLSearchParams(raw)
       const known = form.get('csrf_token') ?? (req.headers['x-xsrf-token'] as string | undefined)
       const guard =
-        form.get('guard') ?? known ?? (req.headers['x-guard'] as string | undefined) ?? null
-      seen.push({ path: req.url ?? '', guard })
+        form.get('guard') ?? (req.headers['x-guard'] as string | undefined) ?? known ?? null
+      const carriers = [
+        ...['guard', 'csrf_token'].filter(n => form.get(n) === TOKEN),
+        ...['x-guard', 'x-xsrf-token'].filter(n => req.headers[n] === TOKEN),
+      ]
+      seen.push({ carriers, guard })
       if (variant === 'clean' && guard !== TOKEN) return send(403, { error: 'guard' })
       bios.set(variant, form.get('bio') ?? '')
       return send(200, { ok: true })
@@ -382,14 +387,21 @@ describe('a declared binding through the prove host', () => {
     const { seen, prove } = await appFor(t)
     const path = "kovo.args.base + '/known'"
     const field = `{ kind: 'form_field', name: 'csrf_token', fromPath: ${path} }`
-    for (const [from, to] of [
-      [field, "{ kind: 'body_field', name: 'csrf_token' }"],
-      [field, "{ kind: 'header', name: 'x-guard' }"],
-      [`{ kind: 'cookie', name: 'XSRF-TOKEN', primePath: ${path} }`, "{ kind: 'header', name: 'X-XSRF-TOKEN' }"],
+    for (const [from, to, carrier] of [
+      [field, "{ kind: 'body_field', name: 'csrf_token' }", 'csrf_token'],
+      [field, "{ kind: 'header', name: 'x-guard' }", 'x-guard'],
+      [
+        `{ kind: 'cookie', name: 'XSRF-TOKEN', primePath: ${path} }`,
+        "{ kind: 'header', name: 'X-XSRF-TOKEN' }",
+        'x-xsrf-token',
+      ],
     ] as const) {
       seen.length = 0
       const out = await prove(csrfProof(from, to), 'clean')
-      assert.equal(seen[0]?.guard, TOKEN, JSON.stringify([from, out.reasonCode, out.hint]))
+      assert.ok(
+        seen[0]?.carriers.includes(carrier),
+        JSON.stringify([from, out.reasonCode, out.hint]),
+      )
       assert.doesNotMatch(JSON.stringify(out), /csrf_binding_masked/)
     }
   })
