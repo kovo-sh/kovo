@@ -437,7 +437,8 @@ test('credential_redemption over 127.0.0.1: the minted bearer rides the round-sc
 function apiKeyTarget(ownReaches: boolean): Handler {
   const target = crTarget(ownReaches, true)
   return (req, body, res) => {
-    const key = req.headers['x-api-key'] ?? /^ApiKey (.+)$/.exec(req.headers.authorization ?? '')?.[1]
+    const key =
+      req.headers['x-api-key'] ?? /^ApiKey (.+)$/.exec(req.headers.authorization ?? '')?.[1]
     if (key !== undefined) req.headers.authorization = `Bearer ${String(key)}`
     else if (bearerOf(req) !== CR_TOKENS.cc) delete req.headers.authorization
     return target(req, body, res)
