@@ -121,6 +121,7 @@ test('TP: premise-verified bodyless 204 RBAC write -> structural_block, admitted
         oracle: 'intra_tenant_rbac_bfla',
         bodyless204WriteNoReadback: true,
         policyPremiseVerified: true,
+        outrankedStoredExecution: false,
       }),
       'structural_block',
     )
@@ -195,6 +196,7 @@ test('clean twin CE-10: another oracle readback code on a bodyless 204 keeps its
     oracle: 'mixed_op_race',
     bodyless204WriteNoReadback: true,
     policyPremiseVerified: true,
+    outrankedStoredExecution: false,
   }
   assert.equal(classifyKernelRejectCode(code, witness), 'flash_suppliable')
   assert.equal(

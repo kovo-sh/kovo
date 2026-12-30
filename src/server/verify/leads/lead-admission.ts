@@ -106,6 +106,7 @@ import {
   type RowRefutation,
 } from './lead-refutation.ts'
 import { stageEReadingOf } from './stage-e-reading.ts'
+import { isOutrankedStoredExecution } from './stored-sink-outranked-writer.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 
 /** One decoded `kernel_input_snapshots` row (`id` = the persisted row identity, `verification_leads.kis_snapshot_id`). */
@@ -455,6 +456,7 @@ function boundSummaryOf(s: KernelInputSnapshotV1): BoundRowSummary | null {
       s.policyPremise !== null &&
       s.policyPremise !== undefined &&
       s.policyPremise.hostVerified === true,
+    outrankedStoredExecution: isOutrankedStoredExecution(s),
   }
   const code = rowCode(s)
   const latticeCls = classifyKernelRejectCode(code, witness)

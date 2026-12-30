@@ -324,6 +324,7 @@ const refutationOfCapsule = (s: KernelInputSnapshotV1) => {
     oracle: s.oracle,
     ...{ anonDeniedOnSameObject: false, bodyless204WriteNoReadback: false },
     policyPremiseVerified: false,
+    outrankedStoredExecution: false,
   })
   return refutationOf(s, cls, code, 'none')
 }

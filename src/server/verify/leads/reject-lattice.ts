@@ -151,6 +151,9 @@ export function isProveSandboxMisuseCode(code: string): code is ProveSandboxMisu
 /** Shared-object reject that is `refuted` unless paired with a same-object host `anon -> 401/403` witness. */
 const VICTIM_ANCHOR_PUBLIC_OR_SHARED = 'victim_anchor_public_or_shared'
 
+/** A privileged writer's stored script: `refuted` unless the host sealed it running in a higher-ranked viewer's browser. */
+const STORED_PRIVILEGED_WRITER = 'xss_stored_privileged_writer'
+
 /** What a reject code is read beside: nothing (`code_only`), or the wire facts of the capsule that sealed it. */
 export type RejectCodeWitness =
   | { readonly kind: 'code_only' }
@@ -164,6 +167,8 @@ export type RejectCodeWitness =
       readonly bodyless204WriteNoReadback: boolean
       /** The sealed capsule carries a host-verified role premise (`policyPremise.hostVerified === true`). */
       readonly policyPremiseVerified: boolean
+      /** A privileged writer's stored input ran in a higher-ranked viewer's browser (`isOutrankedStoredExecution`). */
+      readonly outrankedStoredExecution: boolean
     }
 
 /**
@@ -264,6 +269,10 @@ function registeredClassOf(c: string, witness: RejectCodeWitness): LeadRejectCla
   if (c === VICTIM_ANCHOR_PUBLIC_OR_SHARED) {
     const anonDenied = witness.kind === 'sealed_capsule' && witness.anonDeniedOnSameObject
     return anonDenied ? 'unseedable_custody' : 'refuted'
+  }
+  if (c === STORED_PRIVILEGED_WRITER) {
+    const isOutranked = witness.kind === 'sealed_capsule' && witness.outrankedStoredExecution
+    return isOutranked ? 'structural_block' : 'refuted'
   }
   const ceiling = readbacklessCeilingClass(c, witness)
   if (ceiling !== null) return ceiling
