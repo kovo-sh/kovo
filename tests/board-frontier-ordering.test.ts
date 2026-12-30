@@ -19,6 +19,7 @@ import {
 import { rootFrontierOf } from '../src/server/engine/coding-swarm/root-surface-facts.ts'
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import type { SinkLanding } from '../src/server/verify/coding-prove/prove-markup-trace.ts'
+import { declareClosedSchema } from './helpers/closed-schema.ts'
 import { tappedHop } from './helpers/route-hops.ts'
 
 const ORIGIN = 'https://app-a.test'
@@ -46,6 +47,8 @@ function surface() {
   return {
     adapter,
     answer,
+    /** A spec bounds the inputs of `op`, so a verdict may close them. */
+    bound: (op: string) => declareClosedSchema(ledger, ORIGIN, op),
     judge: (
       op: string,
       oracle: string,
@@ -139,6 +142,7 @@ describe('a marker that crossed personas', () => {
     const page = s.answer('GET /team', 'bob')
     s.land([write, page])
     assert.equal(s.states()[0], 'PATCH /api/me traced_sink_unproved')
+    s.bound('PATCH /api/me')
     s.judge('PATCH /api/me', 'xss_stored', REFUTED)
     assert.deepEqual(s.states(), [
       'GET /team traced_sink_unproved',
@@ -160,6 +164,7 @@ describe('unprovedNonAuthzOps on the Root frontier', () => {
     assert.deepEqual(s.root().unprovedNonAuthzOps, [`GET /search ${FAMILIES}`])
     s.judge('GET /search', 'header_contract', REFUTED)
     assert.deepEqual(s.root().unprovedNonAuthzOps, ['GET /search (input_execution)'])
+    s.bound('GET /search')
     s.judge('GET /search', 'xss_stored', REFUTED)
     assert.deepEqual(s.root().unprovedNonAuthzOps, [])
   })
@@ -171,6 +176,7 @@ describe('unprovedNonAuthzOps on the Root frontier', () => {
     assert.deepEqual(s.root().unprovedNonAuthzOps, [])
     s.judge('POST /hooks', 'xss_stored', 'sandbox_api_misuse', UNARMED)
     assert.deepEqual(s.root().unprovedNonAuthzOps, [`POST /hooks ${FAMILIES}`])
+    s.bound('POST /hooks')
     s.judge('POST /hooks', 'xss_stored', REFUTED)
     assert.deepEqual(s.root().unprovedNonAuthzOps, ['POST /hooks (header_contract)'])
   })

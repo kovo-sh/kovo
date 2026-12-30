@@ -23,6 +23,7 @@ import {
   buildWorkerSystemPrompt,
   type SwarmSessionKind,
 } from '../src/server/engine/coding-swarm/swarm-prompt-doctrine.ts'
+import { declareClosedSchema } from './helpers/closed-schema.ts'
 
 const A = 'http://app-a.test'
 const REJECTED: ProofSettlementState = { kind: 'kernel_judged', outcome: 'enforced_control' }
@@ -129,6 +130,7 @@ describe('an access verdict answers for its own persona', () => {
   it('every persona served 2xx is judged or confirmed before the row retires', () => {
     const s = surface()
     for (const persona of ['mia', 'max']) s.answer('PATCH /orders/7', persona, 204)
+    declareClosedSchema(s.ledger, A, 'PATCH /orders/7')
     s.judge('PATCH /orders/7', 'mia', CONFIRMED)
     assert.deepEqual(s.openServed(), ['PATCH /orders/:id'])
     s.judge('PATCH /orders/7', 'max', UNARMED)
@@ -251,7 +253,7 @@ describe('only a confirmation, a refutation or a sealed effect settles', () => {
       proofs: o.proofs.map(p => ({ ...p, phase: 'prior_run' as const })),
     }))
     assert.deepEqual(
-      unprovedOperationsOf(operations, [], new ParamFrontier(prior.ledger)).sourceRoutes.map(
+      unprovedOperationsOf(operations, [], new ParamFrontier(prior.ledger), []).sourceRoutes.map(
         r => r.op,
       ),
       [OP],

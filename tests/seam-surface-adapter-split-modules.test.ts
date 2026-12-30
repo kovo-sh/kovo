@@ -107,7 +107,10 @@ describe('surface readings', () => {
 
   test('the tally counts sent, unsent, named and live operations and the graph it was handed', () => {
     const verbsSent = new Map([['GET', 2]])
-    const reading = { snapshot, params, siblings, unplaced: [], tracedSinks: [], verbsSent }
+    const reading = {
+      ...{ snapshot, params, siblings, personas: ['alice'] },
+      ...{ unplaced: [], tracedSinks: [], verbsSent },
+    }
     const siblingDirs = [{ dir: 'src/', unreadCount: 2, sample: 'src/a.ts' }]
     const unread = { siblingDirs, dirCount: 1, partlyReadDirs: [], handlers: [] }
     const tally = surfaceTallyOf({ ...reading, graph, unread })
@@ -149,7 +152,7 @@ describe('surface readings', () => {
 
   test('the coverage lists every operation and keeps an absent graph apart from an empty one', () => {
     const reading = {
-      ...{ snapshot, params, siblings, unplaced: [] },
+      ...{ snapshot, params, siblings, personas: ['alice'], unplaced: [] },
       ...{ sourceDirs: null, unreadHandlers: null },
     }
     const none = surfaceCoverageOf({ ...reading, graph: null })

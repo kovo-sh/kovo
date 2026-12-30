@@ -23,6 +23,8 @@ import type {
 import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
 import {
   is2xx,
+  openActedOf,
+  openRedirectedOf,
   openServedOf,
   unprovedOperationsOf,
   unprovedTallyOf,
@@ -38,6 +40,8 @@ interface SurfaceReading {
   /** `null`: the run has no ready graph. */
   readonly graph: UnvisitedCodeGraph | null
   readonly siblings: MethodSiblings
+  /** Every persona id of the run. */
+  readonly personas: readonly string[]
   /** Declared GraphQL root fields no answered request has shown a path for yet. */
   readonly unplaced: readonly DeclaredGraphqlRow[]
 }
@@ -82,6 +86,7 @@ type SourceCountKey =
 
 export function wireWorkCountsOf(r: OpenWireRows): Omit<SurfaceWorkCounts, SourceCountKey> {
   const served = openServedOf(r.open)
+  const redirected = openRedirectedOf(r.open)
   const untried = untriedWritesOf(r.open)
   const owing = (rows: readonly OpenOperationRow[], family: AskedProofFamily) =>
     rows.filter(row => row.outstandingProofFamilies.includes(family))
@@ -94,11 +99,10 @@ export function wireWorkCountsOf(r: OpenWireRows): Omit<SurfaceWorkCounts, Sourc
     unsentMutatingCount: r.unsentMutating.length,
     unsettledWritesCount: writes,
     unprovedReadsCount: access.length - writes,
-    unprovedRedirectsCount: owing(r.open, 'authz').filter(
-      row => row.personaCoverage === 'redirect_only',
-    ).length,
-    unprovedInputExecutionCount: owing(served, 'input_execution').length,
-    unprovedHeaderContractCount: owing(served, 'header_contract').length,
+    unprovedRedirectsCount: owing(redirected, 'authz').length,
+    unprovedInputExecutionCount: owing(openActedOf(r.open), 'input_execution').length,
+    // An open redirect answers `3xx` and never `2xx`: the `Location` is the header to prove.
+    unprovedHeaderContractCount: owing([...served, ...redirected], 'header_contract').length,
     untriedInputExecutionWritesCount: untriedCount('input_execution'),
     untriedHeaderContractWritesCount: untriedCount('header_contract'),
     unplacedGraphqlCount: r.unplacedGraphql.length,
@@ -111,6 +115,7 @@ export function surfaceTallyOf({
   params,
   graph,
   siblings,
+  personas,
   unplaced,
   unread,
   verbsSent,
@@ -123,7 +128,7 @@ export function surfaceTallyOf({
 }): RouteLedgerTally {
   const { operations, mounts, declaredSpecOps, unanchoredSiblingFiles } = snapshot
   const count = (is: (o: SurfaceOperationRecord) => boolean): number => operations.filter(is).length
-  const unproved = unprovedTallyOf(unprovedOperationsOf(operations, mounts, params))
+  const unproved = unprovedTallyOf(unprovedOperationsOf(operations, mounts, params, personas))
   const siblingDirs = unread?.siblingDirs ?? []
   const served = siblingDirs.length === 0 ? null : servedByDir(operations, mounts)
   const unreadSiblingDirs = siblingDirs.map(d => ({
@@ -177,6 +182,7 @@ export function surfaceCoverageOf({
   params,
   graph,
   siblings,
+  personas,
   unplaced,
   sourceDirs,
   unreadHandlers,
@@ -185,7 +191,7 @@ export function surfaceCoverageOf({
   readonly unreadHandlers: readonly UnreadHandlerRow[] | null
 }): SurfaceCoverage {
   const { operations, mounts, declaredSpecOps, unanchoredSiblingFiles } = snapshot
-  const unproved = unprovedOperationsOf(operations, mounts, params)
+  const unproved = unprovedOperationsOf(operations, mounts, params, personas)
   const { unsentMutating, getOnlyPaths, unsentAllowed } = siblings
   const declaredNamesOf = declaredNamesReader(operations)
   return {
