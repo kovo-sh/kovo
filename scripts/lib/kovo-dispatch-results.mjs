@@ -30,6 +30,7 @@ import { jobDoneHeavyRunner, withPreGateOxfmtLock } from './job-done-offload.mts
 import { ensureKovoTmpEnv } from './kovo-tmpdir.mjs'
 import { withoutMergeLockLease } from './kovo-dispatch-merge-lock.mjs'
 import { INFRA_FAULT_EXIT } from './merge-infra-verdict.mts'
+import { mergeJobEnv } from './merge-train-operator-drop.mts'
 import {
   extractOpusFindings,
   parseOpusFindingsText,
@@ -145,7 +146,7 @@ export function runMergeStream(
 export function mergeStreamSpawnArgs(branch, { repoRoot, env, say, label }) {
   const cmd = buildMergeCommand(branch)
   say(`[kovo-dispatch] MERGE_START ${label ?? `branch=${branch}`} cmd=${cmd.join(' ')}`)
-  const env1 = ensureKovoTmpEnv(withoutMergeLockLease(env))
+  const env1 = mergeJobEnv(ensureKovoTmpEnv(withoutMergeLockLease(env)), branch) // an operator drop since we started holds
   return [cmd[0], cmd.slice(1), { cwd: repoRoot, env: env1, encoding: 'utf8', maxBuffer: 64 << 20 }]
 }
 

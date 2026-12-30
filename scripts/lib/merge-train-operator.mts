@@ -6,6 +6,8 @@
  *   - drop (`drop --branch X --reason R`): settle every non-landed ticket of a superseded branch as `superseded` /
  *     DROPPED, so neither the consumer nor the orphan sweep (failed tickets only) touches it again; a batch that
  *     claimed it before the drop re-reads `liveClaimBranches` before publishing and never lands it.
+ *     No job that started before the drop queues the branch again (merge-train-operator-drop.mts); `drop` names the
+ *     dispatchers that still have one, and stops none of them.
  * A ticket whose landing already runs (merge-train-landing-note.mts) takes neither a hold nor a drop: refused, exit 75.
  * Every hold's reason / target / age is surfaced: `HELD ...` on each claim pass that skips it and in `status`.
  *   - supersede (merge-train-orphan-sweep.mts, no CLI verb): a failed CONFLICT_DEFERRED ticket whose stream family
@@ -225,6 +227,8 @@ export function operatorCli(
       reason: string,
     ) => OperatorHold | null
     readonly dropBranch: (branch: string, reason: string) => number
+    /** One line per live dispatcher with a job of `branch` (merge-train-dispatch-owners.mts `liveJobLines`). */
+    readonly liveJobs: (branch: string) => readonly string[]
     readonly log: (line: string) => void
     readonly usage: (line: string) => void
   },
@@ -236,6 +240,7 @@ export function operatorCli(
     }
     const n = io.dropBranch(o.branch, o.reason)
     io.log(`DROPPED ${o.branch} tickets=${n} reason=${o.reason}`)
+    for (const line of io.liveJobs(o.branch)) io.log(line)
     return n > 0 ? 0 : 1
   }
   const until = cmd === 'hold' ? (o['until-landed'] ?? null) : null
