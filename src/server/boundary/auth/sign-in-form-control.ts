@@ -27,6 +27,7 @@ import {
   type ClickCover,
 } from './sign-in-cover.ts'
 import { firstReached, isShown, type StepWait } from './sign-in-fields.ts'
+import { asksAddressAlone } from './sign-in-mail-form.ts'
 import { reportCustodyFailure } from '../browser/browser-custody-failure.ts'
 
 export interface FormSearch<Tab extends SignInTab> extends ProviderSearch<Tab> {
@@ -122,12 +123,14 @@ async function shownForm<Tab extends SignInTab>(
   const passwords = await page.locator(password).filter({ visible: true }).count()
   const created = page.locator('input[autocomplete~="new-password" i]').filter({ visible: true })
   const making = await created.count()
-  if (making > 0 && making >= passwords) return null
+  const makes = making > 0 && making >= passwords
+  // The form that makes an account may stand beside one that asks for the address first.
+  if (makes && !(await asksAddressAlone(page, identifier))) return null
   const asksIdentifier = await isShown(page, identifier)
   if (typesPassword ? passwords === 0 && !asksIdentifier : !asksIdentifier) return null
   const fields = page.locator(`${identifier}, ${password}`).filter({ visible: true })
   return {
-    asks: typesPassword && passwords > 0 ? 'password' : 'identifier',
+    asks: typesPassword && passwords > 0 && !makes ? 'password' : 'identifier',
     key: JSON.stringify([pathOf(page.url()), await fields.evaluateAll(describeForm)]),
   }
 }

@@ -26,19 +26,15 @@ import {
 } from './browser-login-session.ts'
 import { isLabFirebaseOrigin } from '../egress/lab-firebase-service.ts'
 import { openSignInBrowser, type SignInBrowser } from './sign-in-browser.ts'
-import { normalizePlaywrightStorageState, type MintedPersonaSession } from '../custody/vault.ts'
-import { cookieAppliesToOrigin } from '../custody/vault-bundle.ts'
+import type { MintedPersonaSession } from '../custody/vault.ts'
 import { isMailSignIn, type PersonaLoginConfig } from '../../../domain.ts'
 import type { CapturedExchange } from './credential-provenance.ts'
 import { chooseSubmitControl, LOGIN_AFFORDANCES } from './login-affordances.ts'
 import { hiddenValues, hideValues, logDerivedSignIn } from './login-observation.ts'
-import {
-  isOriginInScope,
-  personaCookieRecords,
-  storageByOriginInScope,
-} from './persona-auth-cookies.ts'
-import { selectLoginWireTruthBearers, storageStateTokenCandidates } from './session-liveness.ts'
-import { readContextStorageState, unreadPlanesNote } from './context-storage-state.ts'
+import { isOriginInScope, storageByOriginInScope } from './persona-auth-cookies.ts'
+import { selectLoginWireTruthBearers } from './session-liveness.ts'
+import { unreadPlanesNote } from './context-storage-state.ts'
+import { broughtSession, SignInHoldings, type Held } from './sign-in-holdings.ts'
 import { detectInteractiveProxyResponseError } from './browser-session-auth-interactive.ts'
 import { isLabCredentialOrigin } from './auth-origin-policy.ts'
 import { droppedSecureCookieReason } from './lab-secure-cookie.ts'
@@ -54,16 +50,15 @@ import {
   unprovenHeadersMessage,
 } from './session-header-settlement.ts'
 import {
-  askingField,
   firstReached,
   isEmptied,
   isRenderedInput,
   isShown,
   loginFieldSelector,
   OTP_INPUT,
-  signInFormRendered,
   SSO_HANDOFF_LINK,
   type LoginFieldSelector,
+  type Sought,
   type StepWait,
 } from './sign-in-fields.ts'
 import { signedInPageGets } from './signed-in-page-gets.ts'
@@ -94,7 +89,7 @@ import {
 import { reachSignInProvider } from './provider-control.ts'
 import { reachSignInForm } from './sign-in-form-control.ts'
 import { SignInNetwork } from './sign-in-network-change.ts'
-import { mailFormOn, mailNotRequested, passwordFormOn } from './sign-in-mail-form.ts'
+import { mailFormOn, mailNotRequested, SignInForms } from './sign-in-mail-form.ts'
 import { actOn, fillField } from './sign-in-cover.ts'
 import { answerToPress, prepareSubmit, type SubmitCovering } from './sign-in-submit.ts'
 import { askedAgain, provenSignIn, refusalCode, withCode, type SoFar } from './sign-in-proof.ts'
@@ -183,8 +178,6 @@ export async function browserLoginStrategy(
   }
   const emailField = loginFieldSelector(config.emailField, LOGIN_AFFORDANCES.identifier)
   const passwordField = loginFieldSelector(config.passwordField, LOGIN_AFFORDANCES.password)
-  const formRendered = (p: AuthBrowserPage) =>
-    signInFormRendered(p, emailField.selector, passwordField.selector)
   // A page without passwords is its sign-in page again when it is the same address and still asks for the email.
   const asksToSignInAgain = async (p: AuthBrowserPage): Promise<boolean> => {
     const at = new URL(p.url())
@@ -233,7 +226,7 @@ export async function browserLoginStrategy(
     p: AuthBrowserPage,
     filled: AuthBrowserLocator,
     typeAgain: (() => Promise<void>) | null,
-    { within = '', instead = null }: { within?: string; instead?: string | null } = {},
+    { within = '', instead = null }: { within?: string; instead?: Sought | null } = {},
   ) =>
     prepareSubmit(p, filled, {
       ...{ within, step, covering, shown, formPressedOpen, typeAgain, instead },
@@ -435,6 +428,11 @@ export async function browserLoginStrategy(
       },
     )
     const { context, activity, page, observer, writes } = signInBrowser
+    const forms = new SignInForms(page, emailSelector, passwordSelector)
+    const holdings = new SignInHoldings(context, page, persona.originAllowlist)
+    const heldNow = () => holdings.now(targetOrigin, observer.snapshot().wireBearers)
+    /** What the browser held right before Kovo first typed the password. */
+    let heldBefore: Held | null = null
     // A declared field the page does not render fails closed (never a fallback guess or an empty credential).
     const assertDeclaredFieldRendered = async (
       field: LoginFieldSelector,
@@ -447,20 +445,24 @@ export async function browserLoginStrategy(
         `Declared login ${label} "${field.name}" was not found on ${page.url()}; refusing to submit credentials.`,
       )
     }
-    /** Types the password into the field that `secret` selects on the page as it is now, and submits it; null without one. */
-    const enterPassword = async (secret: string, pageChanged: boolean): Promise<SoFar | null> => {
-      const asked = await passwordFormOn(page, emailSelector, secret)
-      const { password: passwordInput, passwordWithin: within } = asked
-      if (!(await isRenderedInput(passwordInput))) return null
+    /** Types the password into the form that asks for it on the page as it is now, and submits it; null without one. */
+    const enterPassword = async (
+      time: 'first' | 'again',
+      pageChanged: boolean,
+    ): Promise<SoFar | null> => {
+      const asked = await forms.passwordForm(time)
+      if (asked === null || !(await isRenderedInput(asked.password))) return null
+      const { password: passwordInput, identifier, within } = asked
+      heldBefore ??= await heldNow()
       step = 'password'
       const typeAgain = async (): Promise<void> => {
-        if (await isEmptied(asked.identifier)) await fill(asked.identifier, email)
+        if (identifier !== null && (await isEmptied(identifier))) await fill(identifier, email)
         await fill(passwordInput, password)
       }
       activity.typesPassword({ typed: password, account: email })
       await (pageChanged ? typeAgain() : fill(passwordInput, password))
       // The password page goes away (signed in, or on to a code step) or the code step renders on it.
-      const gone = { selector: passwordSelector, state: 'hidden' } as const
+      const gone = { selector: forms.secret('left'), state: 'hidden' } as const
       const intent = { kind: 'secret', typed: password, account: email } as const
       const submit = await submitOf(page, passwordInput, typeAgain, { within })
       if (submit.kind === 'went_on') return { kind: 'none', because: 'password_not_sent' }
@@ -528,7 +530,7 @@ export async function browserLoginStrategy(
       await assertDeclaredFieldRendered(emailField, 'emailField')
       if (!(await hasCredentialInput(page))) throw new PersonaAuthError('AUTH_FAILED', noForm)
 
-      const form = await passwordFormOn(page, emailSelector, passwordSelector)
+      const form = await forms.addressForm()
       const emailInput = form.identifier
       let formChanged = false
       if ((await emailInput.count()) > 0) {
@@ -536,22 +538,15 @@ export async function browserLoginStrategy(
         await fill(emailInput, email)
         // Identifier-first IdPs reveal the password step only after submitting the identifier; a single-page
         // form already renders it, so both fields are filled and submitted once (never an empty password).
-        if (!(await isRenderedInput(form.password))) {
-          // A rendered password input is a single-page form, not an identifier-first step: a declared password
+        if (form.password === null || !(await isRenderedInput(form.password))) {
+          // A password input in this form is a single-page form, not an identifier-first step: a declared password
           // field it lacks fails closed here, before any submit could send an empty password.
-          if (
-            passwordField.kind === 'declared' &&
-            (await isShown(page, LOGIN_AFFORDANCES.password))
-          ) {
-            await assertDeclaredFieldRendered(passwordField, 'passwordField')
-          }
+          if (form.asksPassword) await assertDeclaredFieldRendered(passwordField, 'passwordField')
           // The next step is the password page, or an email-code page for a passwordless identifier.
-          // A password shown already is another form's: then only the field that Kovo would type into says that it came.
-          const elsewhere = await isShown(page, passwordSelector)
-          const secret = elsewhere ? `${passwordSelector} >> nth=0` : passwordSelector
-          const next = [renders(secret), renders(OTP_INPUT)]
+          const secret = forms.secret('first')
+          const next = [{ selector: secret, state: 'visible' as const }, renders(OTP_INPUT)]
           const intent = { kind: 'identifier', typed: email } as const
-          const where = { within: form.identifierWithin, instead: secret }
+          const where = { within: form.within, instead: secret }
           const untilMs = Date.now() + deps.timeoutMs
           const submit = await submitOf(page, emailInput, () => fill(emailInput, email), where)
           if (submit.kind === 'press') await submitStep(signInBrowser, intent, submit.press, next)
@@ -563,7 +558,7 @@ export async function browserLoginStrategy(
 
       await assertDeclaredFieldRendered(passwordField, 'passwordField')
       // Asked again: the page may have gone on since the address was typed.
-      soFar = (await enterPassword(passwordSelector, formChanged)) ?? soFar
+      soFar = (await enterPassword('first', formChanged)) ?? soFar
     }
 
     const settle = async (): Promise<void> => {
@@ -576,14 +571,18 @@ export async function browserLoginStrategy(
     }
     await settle()
     // The page asks for the password and never sent the one Kovo typed, as when that went into a field only password managers
-    // see: the step is still to be done. No loop: whatever the page does with it, it is typed once more at most.
+    // see: the step is still to be done. No loop: whatever the page does with it, it is typed once more at most. A sign-in that
+    // never sends the password itself may have worked: then the browser holds a session, and that page asks for something else.
     const asking = (await otpVisible(page))
       ? null
       : // A page that is just going elsewhere cannot be read, and asks for nothing.
-        await askingField(page, passwordSelector).catch(reportCustodyFailure('page_settle'))
-    if (asking && (await activity.keptPassword(containment.signal, deps.timeoutMs))) {
-      soFar = (await enterPassword(asking, true)) ?? soFar
-      await settle()
+        await forms.passwordForm('again').catch(reportCustodyFailure('page_settle'))
+    if (asking && heldBefore && (await activity.keptPassword(containment.signal, deps.timeoutMs))) {
+      const { sinceTyped } = await observer.settleCustody()
+      if (!broughtSession(heldBefore, await heldNow(), sinceTyped.exchanges)) {
+        soFar = (await enterPassword('again', true)) ?? soFar
+        await settle()
+      }
     }
     // One-time-code challenge (only when the IdP actually presents a code field): the persona's TOTP seed, else the
     // development test code a registered lab sign-in provider accepts for this persona's test address.
@@ -634,17 +633,9 @@ export async function browserLoginStrategy(
     const signedInAt = { account: persona.handle, loginUrl: validatedLoginUrl }
     const proof = provenSignIn(soFar, { ...signedInAt, page: shown(page.url()) })
     step = 'completion'
-    // Every path's cookies: a `urls` argument would also path-match and drop `Path=/app` ones. Identity-provider
-    // cookies stay out, so they never pass for this app's session.
-    const appCookies = async () =>
-      personaCookieRecords(await context.cookies()).filter(cookie =>
-        persona.originAllowlist.some(entry => {
-          const origin = URL.parse(entry)
-          return origin !== null && cookieAppliesToOrigin(cookie, origin)
-        }),
-      )
+    const appCookies = () => holdings.cookies()
     // The provider signed the account in, and the page still asks: it stands at a write Kovo refused.
-    if (writes.stoppedAfterProvider() && ((await otpVisible(page)) || (await formRendered(page)))) {
+    if (writes.stoppedAfterProvider() && ((await otpVisible(page)) || (await forms.rendered()))) {
       const urls = { appUrl: `${targetOrigin}/`, signInUrl: validatedLoginUrl }
       const opening = { ...urls, timeoutMs: deps.timeoutMs, assertLive, appCookies }
       await openSignedInAtProvider(signInBrowser, opening)
@@ -662,7 +653,7 @@ export async function browserLoginStrategy(
     // the login did not complete — rejected credentials, or any interactive challenge (CAPTCHA, anti-bot) blocking it.
     if (
       (proof.kind === 'mailed' && (await asksToSignInAgain(page))) ||
-      (new URL(page.url()).origin === loginTarget.url.origin && (await formRendered(page)))
+      (new URL(page.url()).origin === loginTarget.url.origin && (await forms.rendered()))
     ) {
       await assertNoDroppedSecureCookie()
       const otherwise =
@@ -685,12 +676,7 @@ export async function browserLoginStrategy(
     })
     const { provenOrigins } = settled
     // Every in-scope origin's own storage: its tokens are candidates for that origin only, below what the wire showed.
-    const storageRead = await readContextStorageState(context, page)
-    const storageState = normalizePlaywrightStorageState(storageRead.state)
-    const storage = storageStateTokenCandidates(
-      storageState,
-      whenCanonicalOrigin(origin => isOriginInScope(origin, persona.originAllowlist)),
-    )
+    const { state: storageState, unread, tokens: storage } = await holdings.storage()
     const storageTokens = storage.map(candidate => candidate.value)
     const storageByOrigin = storageByOriginInScope(storageState, persona.originAllowlist)
     // Value-flow sign-in custody: the capture exchange that carried the vault password into a consumed credential.
@@ -724,7 +710,7 @@ export async function browserLoginStrategy(
       throw new PersonaAuthError(
         refusalCode(proof),
         `Browser login on ${validatedLoginUrl} produced no session cookies, token headers or Bearer JWT for allowlisted origins.` +
-          (storageRead.unread.length > 0 ? ` ${unreadPlanesNote(storageRead.unread)}` : ''),
+          (unread.length > 0 ? ` ${unreadPlanesNote(unread)}` : ''),
       )
     }
 

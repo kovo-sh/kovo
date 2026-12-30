@@ -46,6 +46,8 @@ export interface DriveOptions {
   /** The lab's sign-in provider the account belongs to. */
   readonly provider?: Extract<PersonaLoginConfig['signInVia'], 'sso' | 'google' | 'oidc'>
   readonly timers?: SignInTimers
+  /** The name of the account's password field, as the operator declared it. */
+  readonly passwordField?: string
   /** `https_only`: the app is no local lab. */
   readonly plaintext?: 'https_only' | 'local_lab'
   /** What the lab's hosts resolve to (loopback unless a test says otherwise). */
@@ -84,6 +86,7 @@ export async function signInAt(
       config: {
         ...{ adapter: 'browser_session', email, loginUrl: `${origin}/login` },
         ...(verifyPath ? { verifyPath } : {}),
+        ...(options.passwordField ? { passwordField: options.passwordField } : {}),
         ...(mail ? { signInVia: `mail-${mail.secret}` as const } : {}),
         ...(provider ? { signInVia: provider } : {}),
       },

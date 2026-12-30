@@ -17,14 +17,19 @@ import { PersonaAuthError } from './persona-auth-types.ts'
 import { pathOf } from './provider-control.ts'
 import { onceAborted } from './provider-session.ts'
 import { actOn, clearPath, CoveredFormError, type ClickCover } from './sign-in-cover.ts'
-import { firstReached, isShown, OTP_INPUT, type StepWait } from './sign-in-fields.ts'
+import {
+  firstReached,
+  isShown,
+  OTP_INPUT,
+  POLL_MS,
+  type Sought,
+  type StepWait,
+} from './sign-in-fields.ts'
 import type { SignInPageActivity } from './sign-in-page-activity.ts'
 import type { SignInStep } from './sign-in-seen.ts'
 import { SIGN_IN_STEP_BUDGET } from '../../core/budgets/run-safety-budgets-auth.ts'
 import { brandAcrossModuleCopies } from '../../core/js/module-copy-brand.ts'
 import { reportCustodyFailure } from '../browser/browser-custody-failure.ts'
-
-const POLL_MS = 50
 
 /** What kept the press of the step under way from its control. */
 export interface SubmitCovering {
@@ -108,7 +113,7 @@ async function formOrNextStep(
   page: AuthBrowserPage,
   filled: AuthBrowserLocator,
   look: () => Promise<FilledForm>,
-  instead: string,
+  instead: Sought,
   untilMs: number,
 ): Promise<FilledForm> {
   const left = (): number => Math.max(1, untilMs - Date.now())
@@ -142,7 +147,7 @@ export async function prepareSubmit(
     readonly persona: string
     readonly timeoutMs: number
     /** What makes the press needless once the page shows it, or null. */
-    readonly instead: string | null
+    readonly instead: Sought | null
     /** Types the step's values once more, for a page that emptied its form while Kovo waited; null where that may send them twice. */
     readonly typeAgain: (() => Promise<void>) | null
     /** Kovo opened the form with a press: Escape would close it again. */

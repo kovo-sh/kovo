@@ -2,10 +2,15 @@
  * Which form of a sign-in page is the account's. A page may show a form for an address and a password beside one that takes the
  * address alone, in either order: an account that signs in by mail (`signInVia: 'mail-link' | 'mail-code'`) gets the second,
  * one with a password the first, and that form's own button is pressed. Structure decides, never what a form or a button says.
+ *
+ * A page may also show the password field of a form that has nothing to do with the sign-in, such as one that makes an account.
+ * {@link SignInForms} is the one place that tells whose a password field is.
  */
 import type { AuthBrowserLocator, AuthBrowserPage } from './auth-browser-driver.ts'
 import { PersonaAuthError } from './persona-auth-types.ts'
-import { seeing } from './sign-in-fields.ts'
+import { LOGIN_AFFORDANCES } from './login-affordances.ts'
+import { seeing, type Sought } from './sign-in-fields.ts'
+import { reportCustodyFailure } from '../browser/browser-custody-failure.ts'
 import { brandAcrossModuleCopies } from '../../core/js/module-copy-brand.ts'
 
 export interface MailForm {
@@ -16,12 +21,24 @@ export interface MailForm {
   readonly asksPassword: boolean
 }
 
-interface PasswordForm {
+/** The form of an account with a password, on the page that asks for its address. */
+interface AddressForm {
   readonly identifier: AuthBrowserLocator
+  /** The password field this form shows beside the address; null when the page asks for the address first. */
+  readonly password: AuthBrowserLocator | null
+  /** It shows a password field, whatever its name. */
+  readonly asksPassword: boolean
+  /** Selects the form, for a control inside it; '' when no other form of the page asks for an address or a password. */
+  readonly within: string
+}
+
+/** The form to type the password into. */
+interface PasswordForm {
   readonly password: AuthBrowserLocator
-  /** Selects the form of the field, for a control inside it; '' when no other form of the page asks for an address. */
-  readonly identifierWithin: string
-  readonly passwordWithin: string
+  /** The field for the address that goes with it, or null. */
+  readonly identifier: AuthBrowserLocator | null
+  /** As for {@link AddressForm}. */
+  readonly within: string
 }
 
 interface FormField {
@@ -32,6 +49,11 @@ interface FormField {
   readonly form: number
   /** The password field it stands with. */
   readonly password: 'shown' | 'hidden' | 'none'
+  readonly empty: boolean
+  /** Its form makes an account or sets a new password: it shows several password fields, or one for a new password (HTML autofill). */
+  readonly setsPassword: boolean
+  /** What its form is made of: this names the form again after the page has changed. */
+  readonly key: string
 }
 
 /** Runs in the page: whose form each field belongs to, and whether that asks for a password. */
@@ -47,15 +69,21 @@ function describeFields(fields: Element[], shown: (element: Element) => boolean)
     return holder
   }
   return fields.map((field, at) => {
-    const { form } = field as HTMLInputElement
-    const passwords =
-      form === null
-        ? [...around(field).querySelectorAll('input[type="password"]')]
-        : [...form.elements].filter(element => (element as HTMLInputElement).type === 'password')
+    const { form, value } = field as HTMLInputElement
+    const inputs = [
+      ...(form === null ? around(field).querySelectorAll('input') : form.elements),
+    ].filter(element => element.tagName === 'INPUT') as HTMLInputElement[]
+    const passwords = inputs.filter(({ type }) => type === 'password')
+    const seen = passwords.filter(shown)
     const forms = [...field.ownerDocument.querySelectorAll('form')]
+    const told = ['id', 'name', 'action'].map(name => form?.getAttribute(name)?.split('?')[0] ?? '')
     return {
       ...{ at, shown: shown(field), form: form === null ? -1 : forms.indexOf(form) },
-      password: passwords.some(shown) ? 'shown' : passwords.length > 0 ? 'hidden' : 'none',
+      password: seen.length > 0 ? 'shown' : passwords.length > 0 ? 'hidden' : 'none',
+      empty: value === '',
+      setsPassword:
+        seen.length > 1 || seen.some(one => one.matches('[autocomplete~="new-password" i]')),
+      key: JSON.stringify([...told, ...inputs.map(({ type, name }) => [type, name])]),
     }
   })
 }
@@ -93,42 +121,165 @@ export async function mailFormOn(
   }
 }
 
-/**
- * The fields of an account with a password. The address goes beside the password, or into the form that holds one it does not
- * show yet; a page whose forms hold none tells nothing apart, so its first field is the one. On a page that shows no field for
- * an address, the password is the first one it shows.
- */
-export async function passwordFormOn(
+/** The fields `selector` matches on the page as it is now. */
+async function fieldsOn(page: AuthBrowserPage, selector: string): Promise<FormField[]> {
+  const fields = page.locator(selector)
+  return (await fields.count()) === 0 ? [] : await fields.evaluateAll(seeing(describeFields))
+}
+
+/** Whether the page shows a field for an address in a form without any password field. */
+export const asksAddressAlone = async (
   page: AuthBrowserPage,
   identifier: string,
-  password: string,
-): Promise<PasswordForm> {
-  const fields = page.locator(identifier)
-  const secrets = page.locator(password)
-  const first = { identifier: fields.first(), password: secrets.first() }
-  const [only, one] = [await fields.count(), await secrets.count()].map(count => count <= 1)
-  if (only && one && (await page.locator('form').count()) <= 1)
-    return { ...first, identifierWithin: '', passwordWithin: '' }
-  const asked = await fields.evaluateAll(seeing(describeFields))
-  const held = await secrets.evaluateAll(seeing(describeFields))
-  const field = firstBy(asked, ['shown', 'hidden', 'none'])
-  const beside =
-    field?.password === 'shown'
-      ? held.find(secret => secret.shown && secret.form === field.form)
-      : field === undefined
-        ? held.find(secret => secret.shown)
-        : undefined
-  const secret = beside ?? held[0]
-  const withinOf = (of: FormField | undefined): string =>
-    of !== undefined && asked.some(other => other.shown && other.form !== of.form)
-      ? formSelector(of.form)
-      : ''
-  return {
-    identifier:
-      field === undefined ? first.identifier : page.locator(`${identifier} >> nth=${field.at}`),
-    password:
-      beside === undefined ? first.password : page.locator(`${password} >> nth=${beside.at}`),
-    ...{ identifierWithin: withinOf(field), passwordWithin: withinOf(secret) },
+): Promise<boolean> =>
+  (await fieldsOn(page, identifier)).some(({ shown, password }) => shown && password === 'none')
+
+/** Fields without a form go together, but for those that stand with fields for a new password. */
+const sameForm = (one: FormField, other: FormField): boolean =>
+  one.form === other.form && one.setsPassword === other.setsPassword
+
+/** Selects the form of `field`, when the page shows one of `others` that does not belong to it. */
+const withinOf = (field: FormField, others: readonly FormField[]): string =>
+  others.some(other => other.form !== field.form) ? formSelector(field.form) : ''
+
+/**
+ * The forms of one password sign-in: which of them is the account's, and so whose password field says anything about it. On the
+ * page where Kovo types the address, that is only one in the same form. The other forms that this page shows are known from then
+ * on, and stay another's wherever the browser goes. On a later page a password field is the sign-in's when its form asks for one
+ * password, and not for a new one.
+ */
+export class SignInForms {
+  readonly #page: AuthBrowserPage
+  readonly #identifier: string
+  readonly #password: string
+  /** By their keys, the forms Kovo typed into, and the ones shown beside them. */
+  readonly #typed = new Set<string>()
+  readonly #beside = new Set<string>()
+  /** One of those showed a password field. */
+  #besidePassword = false
+  /** The app marks its own sign-in form as one for a new password, so that this tells nothing about its forms. */
+  #signsInWithNew = false
+
+  /** `identifier`, `password`: the selectors of the account's fields. */
+  constructor(page: AuthBrowserPage, identifier: string, password: string) {
+    this.#page = page
+    this.#identifier = identifier
+    this.#password = password
+  }
+
+  #isAnothers = ({ key }: FormField): boolean => this.#beside.has(key) && !this.#typed.has(key)
+
+  /** Whether a field that the page shows still asks to sign in. */
+  #asks = (field: FormField): boolean =>
+    field.shown && !this.#isAnothers(field) && (!field.setsPassword || this.#signsInWithNew)
+
+  /** Every field for an address and every password field that the page shows; `secrets`: the ones the account's may be. */
+  async #shown() {
+    const [page, any] = [this.#page, LOGIN_AFFORDANCES.password]
+    const shownBy = async (selector: string): Promise<FormField[]> =>
+      (await fieldsOn(page, selector)).filter(({ shown }) => shown)
+    const addresses = await shownBy(this.#identifier)
+    const secrets = await shownBy(this.#password)
+    const passwords = this.#password === any ? secrets : [...secrets, ...(await shownBy(any))]
+    return { addresses, secrets, passwords, all: [...addresses, ...passwords] }
+  }
+
+  #typesInto(form: FormField, { all, passwords }: { all: FormField[]; passwords: FormField[] }) {
+    this.#typed.add(form.key)
+    this.#signsInWithNew ||= form.setsPassword
+    for (const other of all) if (!sameForm(other, form)) this.#beside.add(other.key)
+    this.#besidePassword ||= passwords.some(this.#isAnothers)
+  }
+
+  #at(selector: string, { at }: FormField): AuthBrowserLocator {
+    const fields = this.#page.locator(selector)
+    return at === 0 ? fields.first() : this.#page.locator(`${selector} >> nth=${at}`)
+  }
+
+  /**
+   * The form to type the address into: one that shows the account's password field, or holds it out of sight, or shows none;
+   * then one whose password field has another name, and last one for a new password. Without a field for an address, the
+   * password is the first one the page shows.
+   */
+  async addressForm(): Promise<AddressForm> {
+    const seen = await this.#shown()
+    const held = await fieldsOn(this.#page, this.#password)
+    const rank = (field: FormField): number => {
+      if (field.setsPassword) return 4
+      if (field.password === 'shown' && !held.some(secret => sameForm(secret, field))) return 3
+      return ['shown', 'hidden', 'none'].indexOf(field.password)
+    }
+    const [form] = seen.addresses.toSorted((one, other) => rank(one) - rank(other))
+    const secret =
+      form === undefined
+        ? (seen.secrets.find(({ setsPassword }) => !setsPassword) ?? seen.secrets[0])
+        : seen.secrets.find(other => sameForm(other, form))
+    if (form !== undefined) this.#typesInto(form, seen)
+    return {
+      identifier:
+        form === undefined
+          ? this.#page.locator(this.#identifier).first()
+          : this.#at(this.#identifier, form),
+      password: secret === undefined ? null : this.#at(this.#password, secret),
+      asksPassword: seen.passwords.some(other => form === undefined || sameForm(other, form)),
+      within: form === undefined ? '' : withinOf(form, seen.all),
+    }
+  }
+
+  /**
+   * The form to type the password into, on the page as it is now; null when none asks for it. `again`: Kovo typed it before, so
+   * only an empty field of a form for one password asks. At first a form for a new password is the last resort: some apps mark
+   * the field of their sign-in that way.
+   */
+  async passwordForm(time: 'first' | 'again'): Promise<PasswordForm | null> {
+    const seen = await this.#shown()
+    const open = seen.secrets.filter(secret => !this.#isAnothers(secret))
+    const forOne = open.filter(({ setsPassword }) => !setsPassword)
+    const fitting =
+      time === 'again'
+        ? forOne.filter(({ empty }) => empty)
+        : [...forOne, ...open.filter(({ setsPassword }) => setsPassword)]
+    const addressOf = (secret: FormField): FormField | undefined =>
+      seen.addresses.find(address => sameForm(address, secret))
+    const form =
+      fitting.find(({ key }) => this.#typed.has(key)) ??
+      fitting.find(secret => !secret.setsPassword && addressOf(secret) !== undefined) ??
+      fitting[0]
+    if (form === undefined) return null
+    const address = addressOf(form) ?? seen.addresses.find(({ key }) => this.#typed.has(key))
+    this.#typesInto(form, seen)
+    return {
+      password: this.#at(this.#password, form),
+      identifier: address === undefined ? null : this.#at(this.#identifier, address),
+      within: withinOf(form, seen.all),
+    }
+  }
+
+  /** The account's password field, for a step that waits until the page shows it (`first`), or no longer asks with it (`left`). */
+  secret(until: 'first' | 'left'): Sought {
+    if (!this.#besidePassword) return this.#password
+    const counts =
+      until === 'left' ? this.#asks : (one: FormField) => one.shown && !this.#isAnothers(one)
+    const shown = async (): Promise<boolean> => {
+      // A page that is just going elsewhere cannot be read, and shows nothing.
+      const fields = await fieldsOn(this.#page, this.#password).catch(
+        reportCustodyFailure('page_settle'),
+      )
+      return fields?.some(counts) ?? false
+    }
+    return { shown }
+  }
+
+  /**
+   * Whether the page shows its sign-in form. A signed-in page may keep a hidden password input (a change-password dialog); a
+   * sign-in form that hid its password input again still renders its identifier.
+   */
+  async rendered(): Promise<boolean> {
+    const secrets = await fieldsOn(this.#page, this.#password)
+    if (secrets.length === 0) return false
+    return (
+      secrets.some(this.#asks) || (await fieldsOn(this.#page, this.#identifier)).some(this.#asks)
+    )
   }
 }
 
