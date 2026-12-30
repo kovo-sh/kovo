@@ -209,7 +209,7 @@ it('the hand-written examples type-check over kovo.d.ts', () => {
         `export {}\nconst { owner } = kovo.users\nif (!owner) throw new Error('owner')\n${code}`,
       ] as const,
   )
-  assert.equal(scripts.length, 8)
+  assert.equal(scripts.length, 7)
   const files = new Map<string, string>([[dts, renderKovoSdkDts()], ...scripts])
   const options: ts.CompilerOptions = {
     strict: true,
