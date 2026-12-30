@@ -18,7 +18,7 @@ import type { MintCarrier } from '../../core/ports/sealed-effect-witness.ts'
 import { singleHeader } from '../../core/http/rfc-transport-headers.ts'
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import { archiveFormat, archiveMembers } from '../../kernel/wire-archive-leaves.ts'
-import { foldStatus, outcomeIsOk } from '../../protocol/wire-outcome.ts'
+import { foldStatus, isPlainOkStatus, outcomeIsOk } from '../../protocol/wire-outcome.ts'
 import { routeEffectPlaneOf } from '../coding-prove/prove-oracle-routing.ts'
 import {
   kisOracleIdentityOf,
@@ -40,12 +40,12 @@ export type OpaqueMintCarrier = Extract<MintCarrier, { readonly kind: 'opaque_by
 /** The shortest mint credited from a binary body: 128 bits, which no compressed or random body spells by chance. */
 const OPAQUE_MINT_MIN_BYTES = 16
 
-/** The answer states no part of a larger body: no `206`, no `Content-Range`, and at most one, exact `Content-Length`. */
+/** The answer states no part of a larger body: a plain `200` (never `206`), no `Content-Range`, at most one exact `Content-Length`. */
 function isWholeAnswer({ status, responseHeaders }: KisFact, heldBytes: number): boolean {
   const range = singleHeader(responseHeaders, 'content-range')
   const length = singleHeader(responseHeaders, 'content-length')
   return (
-    status !== 206 &&
+    isPlainOkStatus(status) &&
     range.ok &&
     range.value === null &&
     length.ok &&

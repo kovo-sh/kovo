@@ -250,7 +250,8 @@ test('an exported artifact capsule attributes its planted value to the principal
 // ---- a value only a decoded archive member spells ----
 
 const RAW_MEMBER = Buffer.from([0xff, 0xfe, 0x00, 0x81])
-const rowsOf = (value: string): Buffer => Buffer.from(`id,note\n${'1,row\n'.repeat(40)}2,${value}\n`)
+const rowsOf = (value: string): Buffer =>
+  Buffer.from(`id,note\n${'1,row\n'.repeat(40)}2,${value}\n`)
 /** A workbook: a deflated sheet beside an image no text codec reads. */
 const xlsxWith = (value: string): Buffer =>
   zipOf([
