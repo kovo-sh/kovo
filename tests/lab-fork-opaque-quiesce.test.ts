@@ -180,10 +180,19 @@ async function rig(t: TestContext): Promise<Rig> {
   const siblings: string[] = []
   const volumes = new Set<string>()
   const seen: string[][] = []
-  await raw(['network', 'create', '--internal', network])
+  await raw(['network', 'create', '--internal', ...strangerOwned, network])
   const app = `opaque-app-${tag}`
   siblings.push(app)
-  const idle = ['run', '--detach', '--name', app, ...HARDENED, '--user', '1000:1000']
+  const idle = [
+    'run',
+    '--detach',
+    ...strangerOwned,
+    '--name',
+    app,
+    ...HARDENED,
+    '--user',
+    '1000:1000',
+  ]
   await raw([...idle, '--network', network, IMAGE, 'sleep', '600'])
   t.after(async () => {
     // Force-removing a paused container works; its volumes go after every container.
@@ -257,7 +266,7 @@ async function rig(t: TestContext): Promise<Rig> {
     },
     clones: async (io, s0, cleanup) => {
       const forkNetwork = `${network}-fork-${randomBytes(2).toString('hex')}`
-      await raw(['network', 'create', '--internal', forkNetwork])
+      await raw(['network', 'create', '--internal', ...kovoOwned, forkNetwork])
       cleanup.defer(async () => void (await raw(['network', 'rm', forkNetwork])))
       const signal = AbortSignal.timeout(60_000)
       const copies: AttachForkVolumeClone[] = []
@@ -460,7 +469,16 @@ describe('opaque sibling freeze', { skip, concurrency: 4 }, () => {
       return r.io(async args => {
         if (started || !isCopy(args)) return
         started = true
-        const run = ['run', '--detach', '--rm', ...HARDENED, '--network', 'none', '--read-only']
+        const run = [
+          'run',
+          '--detach',
+          ...strangerOwned,
+          '--rm',
+          ...HARDENED,
+          '--network',
+          'none',
+          '--read-only',
+        ]
         const from = ['--user', '1000:1000', '--volumes-from', `${sibling.id}${mode}`]
         late.push((await raw([...run, ...from, IMAGE, 'sleep', '300'])).trim())
       })
@@ -849,8 +867,9 @@ await freezeStackS0(
       await raw(['volume', 'rm', '--force', uploads])
       await raw(['network', 'rm', back])
     })
-    await raw(['network', 'create', '--internal', back])
+    await raw(['network', 'create', '--internal', ...strangerOwned, back])
     const base = [...HARDENED, '--user', '1000:1000']
+    await raw(['volume', 'create', ...strangerOwned, uploads])
     const seeded = `type=volume,source=${uploads},target=/home/node`
     const seed = 'mkdir -p /home/node/jobs; printf live > /home/node/jobs/kept'
     await raw([
@@ -871,6 +890,7 @@ await freezeStackS0(
     await raw([
       'run',
       '-d',
+      ...strangerOwned,
       '--name',
       web,
       ...base,
@@ -889,6 +909,7 @@ await freezeStackS0(
     await raw([
       'run',
       '-d',
+      ...strangerOwned,
       '--name',
       worker,
       ...base,
@@ -902,7 +923,19 @@ await freezeStackS0(
     ])
     const at = ['--network', back, '--network-alias', 'mailer']
     const mailId = (
-      await raw(['run', '-d', '--name', mail, ...base, ...at, IMAGE, 'node', '-e', listen])
+      await raw([
+        'run',
+        '-d',
+        ...strangerOwned,
+        '--name',
+        mail,
+        ...base,
+        ...at,
+        IMAGE,
+        'node',
+        '-e',
+        listen,
+      ])
     ).trim()
 
     const io = r.io()
@@ -974,7 +1007,8 @@ await freezeStackS0(
     const app = `kovo-lab-fork-${randomBytes(6).toString('hex')}`
     ledger.created.push({ kind: 'container', name: app })
     const own = forkMountValue(await sources, s0.app.mounts[0] ?? assert.fail('no app mount'))
-    const run = ['run', '--detach', '--name', app, '--network', isolation.network, ...base]
+    const run = ['run', '--detach', ...kovoOwned, '--name', app, ...base]
+    run.push('--network', isolation.network)
     const launch = [...run, '--log-driver', 'none', '--mount', own, IMAGE, 'sleep', '600']
     await runOnBridges(io.docker, launch, { name: app, further: isolation.appBridges }, signal)
 

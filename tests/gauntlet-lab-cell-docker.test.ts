@@ -212,7 +212,7 @@ describe('gauntlet lab cells (docker)', { skip, concurrency: 2 }, () => {
       const card = `/api/prepaid-cards/${(JSON.parse(made.body) as { id: string }).id}`
       const port = runner.forkPortFor(runId, labRunAttachScope(false, cell.server.origin))
       const forked = await port.fork(t.signal, FRESH_STATE)
-      if (forked.kind !== 'forked') assert.fail(JSON.stringify(forked))
+      if (forked.kind !== 'forked') assert.fail(inspect(forked))
       const fork = { ...live, origin: forked.fork.origin }
       const debit = await send(fork, `${card}/debits`, { as: ada, body: { amount: 40 } })
       assert.equal(debit.status, 200, debit.body)

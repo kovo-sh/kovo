@@ -60,6 +60,7 @@ import { hostForkIo } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
 import { ROOTFUL_DOCKER_PLAN } from './helpers/relay-portability-plans.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 import { noSiblings } from './helpers/fork-db-ports.ts'
+import { kovoOwned } from './helpers/owner-labels.ts'
 
 const execFileAsync = promisify(execFile)
 const MIB = 1024 * 1024

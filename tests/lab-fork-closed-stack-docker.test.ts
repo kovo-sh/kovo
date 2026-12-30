@@ -40,6 +40,7 @@ import {
   databasesOf,
   hostAttachForks,
 } from './helpers/fork-db-ports.ts'
+import { strangerOwned } from './helpers/owner-labels.ts'
 import {
   NO_RUN_RELAYS,
   REQUIRE_KVM,
@@ -97,10 +98,10 @@ async function startStack(tag: string, cleanup: AsyncDisposableStack, signal: Ab
   const named = (part: string): string => `${tag}-${part}`
   const [front, back, uploads] = [named('front'), named('back'), named('uploads')]
   for (const network of [front, back]) {
-    await raw('network', 'create', network)
+    await raw('network', 'create', ...strangerOwned, network)
     cleanup.defer(async () => void (await raw('network', 'rm', network)))
   }
-  await raw('volume', 'create', uploads)
+  await raw('volume', 'create', ...strangerOwned, uploads)
   cleanup.defer(async () => void (await raw('volume', 'rm', '--force', uploads)))
   const parts = ['web', 'worker', 'api', 'db', 'migrate', 'stranger'].map(named)
   cleanup.defer(async () => void (await raw('rm', '--force', '--volumes', ...parts)))
@@ -112,7 +113,7 @@ async function startStack(tag: string, cleanup: AsyncDisposableStack, signal: Ab
   )
   const service = (name: string, ...args: string[]) =>
     raw(
-      ...['run', '--detach', '--name', named(name), '--pull=never'],
+      ...['run', '--detach', ...strangerOwned, '--name', named(name), '--pull=never'],
       ...['--label', `com.docker.compose.project=${tag}`],
       ...['--label', `com.docker.compose.service=${name}`],
       ...['--label', 'com.docker.compose.oneoff=False', ...args],
@@ -142,7 +143,16 @@ async function startStack(tag: string, cleanup: AsyncDisposableStack, signal: Ab
   )
   const forever = 'setInterval(() => {}, 1000)'
   await raw(
-    ...['run', '--detach', '--name', named('stranger'), ...node, '--network', 'host'],
+    ...[
+      'run',
+      '--detach',
+      ...strangerOwned,
+      '--name',
+      named('stranger'),
+      ...node,
+      '--network',
+      'host',
+    ],
     ...[IMAGE, 'node', '-e', forever],
   )
   const origin = `http://${await raw('port', named('web'), '3000/tcp')}`

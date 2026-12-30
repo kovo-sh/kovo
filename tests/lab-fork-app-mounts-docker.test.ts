@@ -37,6 +37,7 @@ import {
   scratchDir,
   together,
 } from './helpers/lab-fork-real-docker.ts'
+import { strangerOwned } from './helpers/owner-labels.ts'
 
 /** Connects to the unix socket `argv[1]` and prints `connected` or the error code. */
 const CONNECT_JS =
@@ -142,7 +143,8 @@ async function forkMountRoundTrip(t: TestContext): Promise<void> {
   primary.defer(async () => void (await raw(['container', 'rm', '--force', primaryName])))
   const primaryId = await docker(
     [
-      ...['run', '--detach', '--name', primaryName, '--pull=never', '--network', 'none'],
+      ...['run', '--detach', ...strangerOwned, '--name', primaryName, '--pull=never'],
+      ...['--network', 'none'],
       ...['--user', '1000:1000', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges'],
       ...['--log-driver', 'none', ...mounts.flatMap(m => ['--mount', mountArg(m)])],
       ...['--entrypoint', 'sleep', '--', image, '600'],

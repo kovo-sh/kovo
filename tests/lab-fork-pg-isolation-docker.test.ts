@@ -58,6 +58,7 @@ import { flagValues, pgForkEngine } from './helpers/pg-fork-server-engine.ts'
 import { closedSurvey } from './helpers/stack-survey.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 import { labRunLabels } from './helpers/lab-run-labels.ts'
+import { kovoOwned } from './helpers/owner-labels.ts'
 import { noSiblings } from './helpers/fork-db-ports.ts'
 
 /** The engine's id of `network`, by which a closed stack names it. */

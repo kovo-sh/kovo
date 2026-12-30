@@ -29,6 +29,7 @@ import {
 import type { StackSourceCopy } from '../../src/server/runtime/lab/lab-fork-stack-mounts.ts'
 import { assertSandboxRuleArgv } from '../../src/server/runtime/lab/sandbox-rule.ts'
 import { HERMETIC_READS } from './hermetic-db-reads.ts'
+import { strangerOwned } from './owner-labels.ts'
 
 const execFileAsync = promisify(execFile)
 const REQUIRE_DOCKER = process.env.KOVO_REQUIRE_DOCKER_TESTS === '1'
@@ -142,15 +143,31 @@ export function copyRig(t: TestContext) {
       return (await docker([...argv, LAB_PROXY_IMAGE_DEFAULT, 'sh', '-c', script], signal)).trim()
     },
     volume: async (name: string, ...options: string[]): Promise<AttachMount> => {
-      await raw(['volume', 'create', '--label', label, ...options, `${name}-${runId}`])
+      await raw([
+        'volume',
+        'create',
+        ...strangerOwned,
+        '--label',
+        label,
+        ...options,
+        `${name}-${runId}`,
+      ])
       return { kind: 'volume', name: `${name}-${runId}`, target: ROOT_ONLY_DIR, readOnly: false }
     },
     copy: async (live: AttachMount, primary: 'root' | 'non_root', within = signal) => {
       const name = `kovo-lab-holder-${runId}-${apps.length}`
       apps.push(name)
-      const run = ['run', '--detach', '--name', name, '--pull=never', '--network', 'none']
+      const run = ['run', '--detach', ...strangerOwned, '--name', name, '--pull=never']
       const hardened = ['--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--user', OWNER]
-      const holding = ['--mount', mountArg(live), LAB_PROXY_IMAGE_DEFAULT, 'sleep', '600']
+      const holding = [
+        '--network',
+        'none',
+        '--mount',
+        mountArg(live),
+        LAB_PROXY_IMAGE_DEFAULT,
+        'sleep',
+        '600',
+      ]
       const id = (await raw([...run, ...hardened, ...holding])).trim()
       const exec = {
         run: (argv: readonly string[]) => raw(argv, signal),

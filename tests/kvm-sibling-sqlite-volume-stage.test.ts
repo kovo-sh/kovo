@@ -39,6 +39,7 @@ import { ContainerSupervisor } from '../src/server/runtime/sandbox/container-sup
 import { listenDisposable } from './helpers/disposable.ts'
 import { FRESH_STATE, hostAttachForks } from './helpers/fork-db-ports.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { kovoOwned, strangerOwned } from './helpers/owner-labels.ts'
 import type { ShimContainer } from './helpers/sealed-egress-docker-shim.ts'
 import { composeTopology } from './helpers/sealed-egress-lab.ts'
 

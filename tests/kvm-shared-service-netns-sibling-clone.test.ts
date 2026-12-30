@@ -42,6 +42,7 @@ import { ContainerSupervisor } from '../src/server/runtime/sandbox/container-sup
 import { listenDisposable } from './helpers/disposable.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 import { noSiblings } from './helpers/fork-db-ports.ts'
+import { kovoOwned, strangerOwned } from './helpers/owner-labels.ts'
 import type { ShimContainer } from './helpers/sealed-egress-docker-shim.ts'
 import { composeTopology, dockerShim } from './helpers/sealed-egress-lab.ts'
 import { closedSurvey, surveyStack } from './helpers/stack-survey.ts'
@@ -283,7 +284,8 @@ test('the pod starts a backend of the primary after the app and before the app i
       ...{ healthPath: '/', healthTimeoutMs: 4_000 },
       originBase: { scheme: 'http', host: '127.0.0.1', bind: '127.0.0.1' },
       runArgs: (run: { containerName: string; isolation: { network: string } }) => [
-        ...['run', '--detach', '--name', run.containerName, '--network', run.isolation.network],
+        ...['run', '--detach', ...kovoOwned, '--name', run.containerName],
+        ...['--network', run.isolation.network],
         ...['--user', '1000:1000', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges'],
         ...['--log-driver', 'none', 'app:1'],
       ],
