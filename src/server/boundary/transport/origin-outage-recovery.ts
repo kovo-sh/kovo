@@ -31,12 +31,9 @@
  *
  * A pre-wire or connect refusal wrote nothing and consumed no custody stamp, so re-admitting the same request is exact.
  */
-import { BrokerCircuitOpen, BrokerThrottled } from '../../boundary/transport/broker-types.ts'
-import { HostQuarantinedError } from '../../boundary/transport/origin-budget-breaker.ts'
-import {
-  originRecoveryGates,
-  type OriginRecoveryPhase,
-} from '../../boundary/transport/run-keyed-feed.ts'
+import { BrokerCircuitOpen, BrokerThrottled } from './broker-types.ts'
+import { HostQuarantinedError } from './origin-budget-breaker.ts'
+import { originRecoveryGates, type OriginRecoveryPhase } from './run-keyed-feed.ts'
 import { type HostRuntime, liveHostRuntime } from '../../core/fx/host-runtime.ts'
 import { errorCodeOf, socketLossOf } from '../../core/coverage/prove-outcome-classifier.ts'
 import { isBodilessReadMethod } from '../../core/http/method-semantics.ts'

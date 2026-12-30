@@ -60,6 +60,9 @@ import {
   type DeniedRequest,
   type RootNavAttempt,
 } from '../src/server/boundary/browser/wire-tap-nav-ledger.ts'
+import { brokerFailureDetailOf } from '../src/server/boundary/transport/broker-denial.ts'
+import { BrowserResponseTruncated } from '../src/server/boundary/browser/wire-tap-page-response.ts'
+import { BROKER_RESPONSE_BODY_HARD_MAX_BYTES } from '../src/server/run-safety-budgets.ts'
 import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
 import type { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type {
@@ -263,8 +266,18 @@ describe('W0-B WireTap live-page isolation foundations', () => {
     assert.deepEqual(
       denied.filter(d => d.reason.kind === 'broker_failed').map(d => d.reason),
       [
-        { kind: 'broker_failed', code: 'network_error' },
-        { kind: 'broker_failed', code: 'response_body_ceiling' },
+        {
+          kind: 'broker_failed',
+          code: 'network_error',
+          detail: 'Error: upstream timed out',
+        },
+        {
+          kind: 'broker_failed',
+          code: 'response_body_ceiling',
+          detail: brokerFailureDetailOf(
+            new BrowserResponseTruncated('script', APP, BROKER_RESPONSE_BODY_HARD_MAX_BYTES + 1),
+          ),
+        },
       ],
     )
     assert.deepEqual(
