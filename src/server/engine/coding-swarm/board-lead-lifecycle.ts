@@ -35,11 +35,14 @@ import {
 } from '../../core/coverage/prove-outcome-classifier.ts'
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type { EgressUniverse } from '../../core/ids/exchange-universe.ts'
-import type { CanonicalOperationKey } from '../../core/url/lead-operation-key.ts'
+import {
+  parseVariantOperationKey,
+  type CanonicalOperationKey,
+} from '../../core/url/lead-operation-key.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../../verify/policy-corroboration/lexical-liveness.ts'
 import { loadJailedSourceLines } from '../source-tools.ts'
 import { claimNameOf, leadNamesOperation, type FrontierClaim } from './board-frontier.ts'
-import { withoutPageFilters, type DeclaredVariants } from './lead-page-filter.ts'
+import { leadRouteFor, withoutPageFilters, type DeclaredVariants } from './lead-page-filter.ts'
 import { assertNever } from './seam-contracts.ts'
 import type { SourceAnchorPacket, SourceRouteSink } from './source-route-sink.ts'
 import {
@@ -50,7 +53,7 @@ import {
 } from './swarm-board.ts'
 import { leadMissingFromBoard } from './swarm-contracts.ts'
 import type { WireAnomaly } from './seam-surface-anomaly.ts'
-import { confirmationSettlesLead } from './worker-prefix-fork.ts'
+import { confirmationSettlesLead, type AttemptConfirmation } from './worker-prefix-fork.ts'
 
 /** Whether the target decided the request, or never got to (its status says nothing about access). */
 export type LeadWireAnswer =
@@ -296,17 +299,27 @@ export class BoardLeadLifecycle {
   }
 
   /** `at` naming the operation its route is about: undeclared page filters left out (`withoutPageFilters`). */
-  operationNamedBy<T extends LeadRoute>(at: T): T {
+  private operationNamedBy(at: LeadRoute): LeadRoute {
     return at.route === null ? at : { ...at, route: withoutPageFilters(at.route, this.declared) }
+  }
+
+  /** Whether a confirmation settles `lead`; one of another handler of its page script never does (`leadRouteFor`). */
+  isSettledBy(lead: LeadAnchor, c: AttemptConfirmation): boolean {
+    if (lead.route === null || c.operationKey === null) return false
+    const route = leadRouteFor(lead.route, c.operationKey, this.declared)
+    return confirmationSettlesLead({ ...lead, route }, c)
   }
 
   /** The recorded exchanges on the operation a lead or a frontier claim names. */
   rowsOnRoute(rows: readonly LeadWireRow[], at: LeadRoute): LeadWireRow[] {
-    const { origin, route } = this.operationNamedBy(at)
+    const { origin, route } = at
     if (route === null) return []
-    return rows.filter(r =>
-      operationMatchesLeadRoute({ origin, route }, { origin: r.origin, operationKey: r.op }),
-    )
+    return rows.filter(r => {
+      const operationKey = parseVariantOperationKey(r.op)
+      if (operationKey === null) return false
+      const named = leadRouteFor(route, operationKey, this.declared)
+      return operationMatchesLeadRoute({ origin, route: named }, { origin: r.origin, operationKey })
+    })
   }
 
   /** Fold one appended board event: a lead opens, a confirmation settles, a stopped worker's claims reopen. */
@@ -584,7 +597,7 @@ export class BoardLeadLifecycle {
   private settle(c: ConfirmedEvent): void {
     for (const row of this.rows()) {
       if (row.state.kind === 'settled_confirmed') continue
-      if (!confirmationSettlesLead(this.operationNamedBy(row.lead), c)) continue
+      if (!this.isSettledBy(row.lead, c)) continue
       const { receiptId, oracle } = c
       this.move(row, { kind: 'settled_confirmed', receiptId, oracle })
       this.count('board.lead_settled_confirmed')
