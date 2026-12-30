@@ -253,7 +253,7 @@ describe('(f) the sign-in routes the host used before the run', () => {
     })
   const OPENED = ['POST /api/auth/login', 'POST /magic/:id']
 
-  it('open on the run\'s own origins, method and path alone, and survive a checkpoint', () => {
+  it("open on the run's own origins, method and path alone, and survive a checkpoint", () => {
     const ledger = new RunSurfaceLedger()
     assert.equal(seedAuthCustodyRoutes(ledger, factLog().authCustody(), [APP]), 2)
     const { operations, mounts } = ledger.snapshot()

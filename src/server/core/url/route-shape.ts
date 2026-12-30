@@ -74,13 +74,8 @@ const templateSegmentsOf = (template: string): TemplateSegments => {
   return { head: (restMin === null ? segments : segments.slice(0, -1)).map(accepts), restMin }
 }
 
-const segmentsMatch = (
-  { head, restMin }: TemplateSegments,
-  concrete: readonly string[],
-): boolean =>
-  (restMin === null
-    ? concrete.length === head.length
-    : concrete.length >= head.length + restMin) &&
+const segmentsMatch = ({ head, restMin }: TemplateSegments, concrete: readonly string[]): boolean =>
+  (restMin === null ? concrete.length === head.length : concrete.length >= head.length + restMin) &&
   head.every((seg, i) => (seg === null ? concrete[i]!.length > 0 : seg === concrete[i]))
 
 /** Whether `a` names one path shape where the catch-all `b` takes any: it spells every literal of `b` at its place. */
