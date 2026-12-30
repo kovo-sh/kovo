@@ -27,8 +27,7 @@ export const app: App = context => {
     const wrong = db
       .prepare('SELECT count, locked_until AS until FROM wrong_passwords WHERE username = ?')
       .get(username)
-    if (Number(wrong?.until ?? 0) > now())
-      return { kind: 'refused', status: 429, message: LOCKED }
+    if (Number(wrong?.until ?? 0) > now()) return { kind: 'refused', status: 429, message: LOCKED }
     const result = accounts.checkPassword(username, password)
     if (result.kind === 'user') {
       db.prepare('DELETE FROM wrong_passwords WHERE username = ?').run(username)
