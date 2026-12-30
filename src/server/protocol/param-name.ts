@@ -3,28 +3,12 @@
  * e-mail or a form field built from a row id (`item_4211_qty`) carries data in the name itself, so
  * {@link schemaParamNameOf} folds each such part to `:id` before any reader sees it. Pure: zero I/O.
  */
-import type { GraphqlOperationType } from '../core/graphql/lexer.ts'
 import { foldHostMarkers } from '../core/url/host-marker-path.ts'
 import { normalizeRouteTemplate } from '../core/url/route-template.ts'
 import { redact } from '../redact.ts'
+import type { ParamName, ParamPlane } from './param-name-types.ts'
 
-/** Where a parameter rides: a server reads `?role=` and a body `role` as different inputs. */
-export type ParamPlane = 'query' | 'body' | 'graphql_arg'
-
-export interface ParamName {
-  readonly plane: ParamPlane
-  /** As spelled on the wire (`ids[]` is not `ids`); a GraphQL argument is its schema path (`input.title`). */
-  readonly name: string
-}
-
-/** The parameter names of one operation of a request. */
-export interface SentParams {
-  /** The GraphQL root field the arguments belong to; `null`: the request itself. */
-  readonly rootField: { readonly opType: GraphqlOperationType; readonly field: string } | null
-  readonly names: readonly ParamName[]
-  /** The request may have sent names the host could not read, so an absent name proves nothing. */
-  readonly unread: boolean
-}
+export type { ParamName, ParamPlane, SentParams } from './param-name-types.ts'
 
 const ID_PART = ':id'
 

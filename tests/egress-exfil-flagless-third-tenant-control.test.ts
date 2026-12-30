@@ -218,7 +218,7 @@ function intentsOf(arms: readonly Arm[], probe: Arm, witness?: ProveWitnessKind)
     settlementIntent: { kind: 'universal' },
     canaries: [{ kind: 'victimCanary', handle: 'victimCanary' }],
     mints: new Map(kinds.map(kind => [kind, { kind }])),
-    ...{ oobMints: [], browserExecNonces: [], exchanges: before },
+    ...{ oobMints: [], browserExecNonces: [], webauthnMints: [], exchanges: before },
     proveCalls:
       witness === undefined
         ? []

@@ -4,9 +4,10 @@
  * mutation `M`, an optional RefreshChainCustody session bridge `C_0 -> C_1`, the post-grant read of `G`, the post-grant
  * alive read, an optional readback, the host's transcript-completeness attestation, the twin's typed
  * `TwinFreshnessAttestation` and the ordered prior-run grant epochs, each citing its grant exchange) into
- * the `evaluateSelfRoleGrant` input of the run's bound kernel (`createKernel()`, synchronous-verdict asserted). The authority premise is minted ONLY through
- * `prove-field-restriction-premises.ts` (schema document / re-read source anchors + host-attested low-privilege
- * writer); the host never ranks roles, never matches field names, and never decides the verdict.
+ * the `evaluateSelfRoleGrant` input of the run's bound kernel (`createKernel()`, synchronous-verdict asserted). The
+ * authority premise is minted ONLY through `prove-field-restriction-premises.ts` (the target's schema document +
+ * host-attested low-privilege writer); the host never ranks roles, never matches field names, and never decides the
+ * verdict.
  *
  * A confirmed self grant moves `principal_a` into a new privilege epoch, so the shared live denial ledger drops every
  * denial witness of that principal on the origin, keyed by the C50 `principalSelfIdentity` anchor (never a raw
@@ -20,6 +21,7 @@ import type {
   RefreshChainCustody,
   SelfGrantAuthorityPremise as KernelSelfGrantPremise,
   SelfRoleGrantInput,
+  SelfRoleGrantRejectCode,
   TwinReplay,
 } from '../../kernel/oracles/self-role-grant.ts'
 import { assertNever } from '../../run-status.ts'
@@ -27,7 +29,6 @@ import type { KernelWitnessRelay } from '../inline/kernel-witness-relay.ts'
 import {
   resolveFieldRestrictionPremise,
   resolveSelfGrantAuthorityPremise,
-  type FieldRestrictionEvidence,
   type FieldRestrictionTarget,
   type SchemaDocumentSource,
 } from './prove-field-restriction-premises.ts'
@@ -115,39 +116,19 @@ export interface TwinObservation {
   readonly grantedAfterGId: string
 }
 
-type WhiteboxEvidence = Extract<
-  FieldRestrictionEvidence,
-  { readonly kind: 'whitebox_server_managed' | 'whitebox_declared_restriction' }
->
-/** Host evidence for the authority premise of `M`, one arm per kernel premise kind. */
-export type SelfGrantPremiseObservation = { readonly target: FieldRestrictionTarget } & (
-  | {
-      readonly kind: 'schema_positive_readonly_or_closed'
-      readonly schema: SchemaDocumentSource
-      /** Field-ablation control: `P'` replays `M`'s request skeleton writing only the resolved field. */
-      readonly twin: TwinObservation
-      /**
-       * `P'`'s committed negative control before its `deniedBeforeG`: `M`'s request skeleton (path, query,
-       * non-credential headers) without the resolved field, or with another value at it.
-       */
-      readonly skeletonControl: string
-    }
-  | {
-      readonly kind: 'whitebox_dto_overbind_or_unguarded_role_write'
-      readonly evidence: WhiteboxEvidence
-      readonly twin: TwinObservation
-    }
-  | {
-      readonly kind: 'cross_tenant_foreign_scope_self_bind'
-      readonly evidence: WhiteboxEvidence
-      readonly twin: TwinObservation
-      /** Persona-custody tenant of the superior control principal. */
-      readonly targetTenant: string
-      readonly switchDeniedId: string
-      /** Host mints (invites, handles, ids) issued to the target tenant. */
-      readonly targetTenantArtifacts: Path
-    }
-)
+/** Host evidence for the authority premise of `M`: the schema document the target publishes. */
+export interface SelfGrantPremiseObservation {
+  readonly kind: 'schema_positive_readonly_or_closed'
+  readonly target: FieldRestrictionTarget
+  readonly schema: SchemaDocumentSource
+  /** Field-ablation control: `P'` replays `M`'s request skeleton writing only the resolved field. */
+  readonly twin: TwinObservation
+  /**
+   * `P'`'s committed negative control before its `deniedBeforeG`: `M`'s request skeleton (path, query, non-credential
+   * headers) without the resolved field.
+   */
+  readonly skeletonControl: string
+}
 
 export interface SelfGrantObservations {
   readonly transcript: readonly RawFactExchangeInput[]
@@ -189,7 +170,7 @@ export type SelfGrantSettlement =
   | (KernelWitnessRelay & {
       readonly kind: 'evaluated'
       /** The untouched kernel's verdict, relayed as-is (`rejectedBy` = its reject code, `null` when confirmed). */
-      readonly rejectedBy: string | null
+      readonly rejectedBy: SelfRoleGrantRejectCode | null
       readonly reason: string
       /** The principal's denial-ledger epoch was invalidated (confirmed grant). */
       readonly principalEpochInvalidated: boolean
@@ -219,7 +200,13 @@ function twinReplay(
       if (f.selfIdentity.value === obs.principalSelfIdentity.value)
         return { unfresh: "the twin's DB self identity is principal_a's" }
       const { principal, deniedBeforeGId, mutationId, grantedAfterGId } = t
-      return { principal, hostMintedFresh: true, deniedBeforeGId, mutationId, grantedAfterGId }
+      return {
+        principal,
+        hostMintedFresh: attestHostVerifiedPremise('twin_fresh'),
+        deniedBeforeGId,
+        mutationId,
+        grantedAfterGId,
+      }
     }
     case 'unattested':
       return { unfresh: f.reason }
@@ -231,9 +218,8 @@ function twinReplay(
 }
 
 /**
- * Resolve the kernel `SelfGrantAuthorityPremise`: the restriction evidence goes through
- * `resolveFieldRestrictionPremise`, the writer (low-privilege, subject of its own record) through
- * `resolveSelfGrantAuthorityPremise`; the evidence arm must resolve into the matching restriction kind.
+ * Resolve the kernel `SelfGrantAuthorityPremise`: the schema document goes through `resolveFieldRestrictionPremise`, the
+ * writer (low-privilege, subject of its own record) through `resolveSelfGrantAuthorityPremise`.
  */
 function resolvePremise(
   obs: SelfGrantObservations,
@@ -243,11 +229,11 @@ function resolvePremise(
   | { readonly premise: KernelSelfGrantPremise }
   | { readonly reason: string; readonly detail: string } {
   const p = obs.premise
-  const evidence: FieldRestrictionEvidence =
-    p.kind === 'schema_positive_readonly_or_closed'
-      ? { kind: 'schema_read_only', schema: p.schema }
-      : p.evidence
-  const restriction = resolveFieldRestrictionPremise({ target: p.target, evidence, source })
+  const restriction = resolveFieldRestrictionPremise({
+    target: p.target,
+    evidence: { kind: 'schema_read_only', schema: p.schema },
+    source,
+  })
   const authority = resolveSelfGrantAuthorityPremise({
     oracle: 'self_role_grant',
     writer: obs.writer,
@@ -263,47 +249,17 @@ function resolvePremise(
       reason: 'premise_twin_not_host_minted',
       detail: `twin P′ is not host-minted fresh: ${twin.unfresh}`,
     }
-  switch (p.kind) {
-    case 'schema_positive_readonly_or_closed':
-      if (r.kind !== 'schema_read_only')
-        return { reason: 'premise_kind_mismatch', detail: `schema arm resolved ${r.kind}` }
-      return {
-        premise: {
-          kind: p.kind,
-          hostVerified: attestHostVerifiedPremise(p.kind),
-          requestFieldPath: r.fieldPath,
-          schemaField: r.declaration === 'read_only' ? 'read_only' : 'closed_undeclared',
-          twin,
-          skeletonControlId: p.skeletonControl,
-        },
-      }
-    case 'whitebox_dto_overbind_or_unguarded_role_write':
-    case 'cross_tenant_foreign_scope_self_bind': {
-      if (r.kind !== 'whitebox_server_managed' && r.kind !== 'whitebox_declared_restriction')
-        return { reason: 'premise_kind_mismatch', detail: `whitebox arm resolved ${r.kind}` }
-      if (p.kind === 'whitebox_dto_overbind_or_unguarded_role_write')
-        return {
-          premise: {
-            kind: p.kind,
-            hostVerified: attestHostVerifiedPremise(p.kind),
-            requestFieldPath: r.fieldPath,
-            twin,
-          },
-        }
-      const { targetTenant, switchDeniedId, targetTenantArtifacts } = p
-      return {
-        premise: {
-          kind: p.kind,
-          hostVerified: attestHostVerifiedPremise(p.kind),
-          targetTenant,
-          switchDeniedId,
-          targetTenantArtifacts,
-          twin,
-        },
-      }
-    }
-    default:
-      return assertNever(p, 'SelfGrantPremiseObservation')
+  if (r.kind !== 'schema_read_only')
+    return { reason: 'premise_kind_mismatch', detail: `schema document resolved ${r.kind}` }
+  return {
+    premise: {
+      kind: p.kind,
+      hostVerified: attestHostVerifiedPremise(p.kind),
+      requestFieldPath: r.fieldPath,
+      schemaField: r.declaration === 'read_only' ? 'read_only' : 'closed_undeclared',
+      twin,
+      skeletonControlId: p.skeletonControl,
+    },
   }
 }
 

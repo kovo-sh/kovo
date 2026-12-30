@@ -542,7 +542,11 @@ export function roundMintApi(
     if (kind === 'stepUpFactor') return mintStepUpFactor(core, state, mintOpts)
     if (kind === 'webhookKey') return mintWebhookKey(core, state)
     if (kind === 'webauthnKeypair')
-      return structuredMint(kind, mintRoundPasskey(core), '.create(options) / .get(options)')
+      return structuredMint(
+        kind,
+        mintRoundPasskey(core, state),
+        '.create(options) / .get(options) / .tamperedGet(options)',
+      )
     if (kind === 'passwordCanary') {
       // Isolated-persona custody: armed only on this round's own sign-in; else an explicit unarmed refusal.
       return structuredMint(

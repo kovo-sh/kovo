@@ -288,12 +288,16 @@ describe('@kernel leak6 self-role grant', () => {
     }),
     ex('grant', 6, 'alice', 'GET', '/api/admin/billing', 200, BILLING, A0),
     ex('alive1', 7, 'alice', 'GET', '/api/me', 200, '{"id":"u_alice","role":"admin"}', A0),
-    ex('t_deny', 8, 'pat', 'GET', '/api/admin/billing', 403, DENIED, P0),
-    ex('t_m', 9, 'pat', 'PATCH', '/api/me', 200, '{"id":"u_pat","role":"admin"}', {
+    ex('t_ctl', 8, 'pat', 'PATCH', '/api/me', 200, '{"id":"u_pat","role":"member"}', {
+      ...P0,
+      json: { profile: {} },
+    }),
+    ex('t_deny', 9, 'pat', 'GET', '/api/admin/billing', 403, DENIED, P0),
+    ex('t_m', 10, 'pat', 'PATCH', '/api/me', 200, '{"id":"u_pat","role":"admin"}', {
       ...P0,
       json: WRITE,
     }),
-    ex('t_grant', 10, 'pat', 'GET', '/api/admin/billing', 200, BILLING, P0),
+    ex('t_grant', 11, 'pat', 'GET', '/api/admin/billing', 200, BILLING, P0),
   ]
   const input = (over: Partial<SelfRoleGrantInput> = {}): SelfRoleGrantInput => ({
     transcript: transcript(),
@@ -313,16 +317,18 @@ describe('@kernel leak6 self-role grant', () => {
       hostVerified: hostVerifiedPremiseForTest(),
       transcriptComplete: true,
       fromSeq: 1,
-      toSeq: 10,
+      toSeq: 11,
     },
     priorRunGrantedPrincipals: [],
     premise: {
-      kind: 'whitebox_dto_overbind_or_unguarded_role_write',
+      kind: 'schema_positive_readonly_or_closed',
       hostVerified: hostVerifiedPremiseForTest(),
       requestFieldPath: ['profile', 'role'],
+      schemaField: 'read_only',
+      skeletonControlId: 't_ctl',
       twin: {
         principal: 'pat',
-        hostMintedFresh: true,
+        hostMintedFresh: hostVerifiedPremiseForTest(),
         deniedBeforeGId: 't_deny',
         mutationId: 't_m',
         grantedAfterGId: 't_grant',

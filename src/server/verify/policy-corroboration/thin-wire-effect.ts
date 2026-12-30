@@ -29,6 +29,9 @@
  *     ordinary `2xx` body, so it settles nothing and is reviewed from source alone (Tier 3). A `state_delta` of such a claim
  *     is a `bare_delta` for the same reason: a safe implementation persists an ordinary write too, whoever reads it back and
  *     whichever plane attests it;
+ *   - `authority_gain`: an access-control write that only answered a success status, and after which a principal it had
+ *     refused was served the same read (`authority-gain.ts`), every other write of the run excluded. Where another write may
+ *     explain the change as well, that witness alone is polluted instead;
  *   - `served_only`: a success status and nothing else. A silent zero-row `200` / `204` looks exactly like a persisted
  *     write, whatever its own body echoes, so it is reviewed from source alone (Tier 3), never as Tier 2. Only a sensor's
  *     `db_row_mutation` upgrades it. An access-control write that only the prober's own readback shows is one too: a route
@@ -63,6 +66,7 @@ import {
   type KisFact,
 } from '../replay/kernel-input-snapshot.ts'
 import { anonymousWriteEffectOf } from './anonymous-write-effect.ts'
+import { authorityGainEffectOf, contestedGainOf, type AuthorityGain } from './authority-gain.ts'
 import { counterpartyWitnessOf } from './counterparty-witness.ts'
 import { dbRowEffectOf } from './db-row-effect.ts'
 import { opaqueMintCarrierOf } from './opaque-mint-carrier.ts'
@@ -71,6 +75,7 @@ import { carriesCounterpartyMint, landedOnReadback, readbackDeltaOf } from './re
 import { redirectAcknowledgesWrite } from './redirect-acknowledgement.ts'
 import { replaysEarlierAnswer } from './replay-provenance.ts'
 import {
+  flipPollution,
   NO_RUN_AUTHORITY,
   statePollutionOf,
   type PollutionFact,
@@ -107,6 +112,8 @@ type AccessEffect =
         | { readonly kind: 'two_role_identical_body' }
     })
   | Extract<SealedEffectWitness, { kind: 'state_delta' }>
+  /** `probeExchangeId`: its cause, under the name every live effect gives the claim's probe. */
+  | (AuthorityGain & { readonly probeExchangeId: string })
 /**
  * The live effect a claim of each scope can have. A defect claim has none: its safe twin answers and persists an ordinary
  * request just the same, so no recorded effect tells the two apart.
@@ -321,11 +328,13 @@ const mayStandOnSource = (snapshot: KernelInputSnapshotV1, probe: KisFact): bool
   acknowledgesProbe(probe) ||
   (!decodedRequestOf(probe).isReadOperation && landedOnReadback(snapshot, probe))
 
+/** Contested attribution of an authority gain only affects the witness that relies on that gain. */
+type WitnessPollution =
+  | { readonly pollutes: 'none'; readonly pollution: null }
+  | { readonly pollutes: 'lead' | 'own_gain'; readonly pollution: PollutionFact }
+
 /** What one witness settled, and what polluted it: a refusal of its own never hides that the run changed its state. */
-export interface WitnessSettlement {
-  readonly wire: ThinWireSettlement
-  readonly pollution: PollutionFact | null
-}
+export type WitnessSettlement = { readonly wire: ThinWireSettlement } & WitnessPollution
 
 /** THE settlement of one witness under the run it was recorded in; its pollution is read once, here. */
 export function settleWitnessEffect(
@@ -333,8 +342,39 @@ export function settleWitnessEffect(
   effects: SealedEffectSource,
   run: RunAuthority,
 ): WitnessSettlement {
-  const pollution = statePollutionOf(snapshot, run)
-  return { wire: settledWireOf(snapshot, effects, pollution), pollution }
+  const obtained = obtainedEffectOf(snapshot, effects)
+  const { settled, contested } = withAuthorityGain(snapshot, obtained, run)
+  const reaching = statePollutionOf(snapshot, run)
+  const assessment: WitnessPollution =
+    reaching !== null
+      ? { pollutes: 'lead', pollution: reaching }
+      : contested !== null
+        ? { pollutes: 'own_gain', pollution: contested }
+        : { pollutes: 'none', pollution: null }
+  return { wire: settledWireOf(snapshot, settled, assessment.pollution), ...assessment }
+}
+
+/**
+ * A write whose own answer and readbacks show nothing may still have given somebody access: `settled` rests on that gain, or
+ * `contested` names the run's flip that another write may explain as well.
+ */
+function withAuthorityGain(
+  snapshot: KernelInputSnapshotV1,
+  settled: ObtainedSettlement,
+  run: RunAuthority,
+): { readonly settled: ObtainedSettlement; readonly contested: PollutionFact | null } {
+  const probe = probeOf(snapshot)
+  if (settled.kind !== 'source_only' || probe === undefined) return { settled, contested: null }
+  const input = { snapshot, probe, record: run.record() }
+  const gain = authorityGainEffectOf(input)
+  if (gain !== null) {
+    const effect = { ...gain, probeExchangeId: gain.causeExchangeId }
+    return { settled: { kind: 'obtained', effect, bearing: settled.bearing }, contested: null }
+  }
+  const flip = run.pollution === 'set_aside' ? null : contestedGainOf(input)
+  if (flip === null) return { settled, contested: null }
+  const others = flip.writesBetween.filter(id => id !== probe.exchangeId)
+  return { settled, contested: flipPollution(flip, others) }
 }
 
 /** The wire settlement of a capsule read on its own, with no run recorded around it (offline replays). */
@@ -346,10 +386,9 @@ export const thinWireEffectOf = (
 /** Refused, reviewable on the live effect, or reviewable from source alone. */
 function settledWireOf(
   snapshot: KernelInputSnapshotV1,
-  effects: SealedEffectSource,
+  settled: ObtainedSettlement,
   pollution: PollutionFact | null,
 ): ThinWireSettlement {
-  const settled = obtainedEffectOf(snapshot, effects)
   if (settled.kind === 'refused') return settled
   if (isAddressedToProber(snapshot, settled))
     return refuse(

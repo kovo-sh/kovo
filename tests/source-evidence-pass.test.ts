@@ -912,7 +912,8 @@ describe('intake exclusions and limits', () => {
   test('the one wall is proportional, and the poller never waits past its one registered ceiling', () => {
     assert.equal(resolveTier2JudgedWallMs(900_000, 1), 315_000)
     assert.equal(resolveTier2JudgedWallMs(900_000, 4), 480_000)
-    assert.equal(resolveTier2JudgedWallMs(60_000, 50), 60_000)
+    assert.equal(resolveTier2JudgedWallMs(60_000, 5), 600_000)
+    assert.equal(resolveTier2JudgedWallMs(60_000, 50), 1_800_000)
     assert.equal(resolveTier2JudgedWallMs(Number.POSITIVE_INFINITY, 1_000), 1_800_000)
     const deadlineAt = 1_000_000
     const stopAt = createTier2PollDeadline({

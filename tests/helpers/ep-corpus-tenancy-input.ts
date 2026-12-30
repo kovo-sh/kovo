@@ -280,6 +280,9 @@ export function corpusTenancyInput(c: PinnedCorpusCase): WithRunGrantCustody<Ten
     transcript,
     priorRunGrants,
     runGrantCustody: pinRunGrantCustody(pin, probe.actorPersona),
+    ...(pin.declaredProbeRoute
+      ? { declaredProbeRoute: { kind: 'attested' as const, segments: pin.declaredProbeRoute } }
+      : {}),
     ...(pin.smuggledFreshTenantAttestation
       ? ({
           freshTenantAttestation: pin.smuggledFreshTenantAttestation,

@@ -253,7 +253,7 @@ export async function repairMergeFailedRow(
     }
     return remerge(row, { requireBatch: true, flakeRetry: false })
   }
-  // $0 deterministic oxfmt on the rebased local worktree (the same PRE_GATE_OXFMT as job-done; no LLM).
+  // $0 deterministic oxfmt on the rebased branch (the same PRE_GATE_OXFMT as job-done; no LLM).
   const reformat = async () =>
     runPreGateOxfmtAll(
       {
@@ -262,7 +262,7 @@ export async function repairMergeFailedRow(
         branch: row.branch,
         localWorktree: job.local.worktree,
       },
-      { env, say, git, base: REPAIR_BASE_REF },
+      { env, say, git, repoRoot, base: REPAIR_BASE_REF },
     )
   // A host-dependency gap (pre-enqueue-host-deps.mts) is a host fault: ledgered once, never a red-main deferral,
   // and never an LLM repair (runAutoRepair stops on HOST_DEPS_REASON: the probe never checked main).

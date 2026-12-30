@@ -24,6 +24,7 @@ import type { NonceReflection } from '../../core/coverage/nonce-reflection.ts'
 import type { LoginUniverse } from '../../broker-session-isolation.ts'
 import type { HopDial } from './prove-fork-round-ledger.ts'
 import type { ProveBrowserPort } from './prove-browser.ts'
+import type { HeldRoute } from '../policy-corroboration/declared-route-words.ts'
 import type { KernelInputSnapshotV1 } from '../replay/kernel-input-snapshot.ts'
 import type { KisScenarioEvaluation } from '../replay/kis-extended-capsules.ts'
 import type { ProveCorsReadPort } from './prove-cors-browser-witness.ts'
@@ -38,6 +39,14 @@ import type { ProberIdentitiesByPersona } from '../fact-log-prober-identity.ts'
  */
 export type ProveSourceRepoPort =
   | { readonly kind: 'mounted'; readonly repoRoot: string }
+  | { readonly kind: 'unavailable'; readonly reason: string }
+
+/**
+ * The routes the run holds right now, read per settlement (workers register source routes as they go); `unavailable`
+ * clears no path segment, so every one may be a token.
+ */
+export type ProveDeclaredRoutesPort =
+  | { readonly kind: 'bound'; readonly held: () => readonly HeldRoute[] }
   | { readonly kind: 'unavailable'; readonly reason: string }
 
 /**

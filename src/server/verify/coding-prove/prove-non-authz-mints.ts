@@ -24,6 +24,7 @@ const mintOnlyFacts = (kind: string) =>
       mints: new Map([[kind, { kind }]]),
       oobMints: [],
       browserExecNonces: [],
+      webauthnMints: [],
       exchanges: [],
       proveCalls: [],
       settleSeries: [],

@@ -41,7 +41,7 @@ const run = (source: string, timeoutMs: number) =>
     env: process.env,
     timeoutMs,
     maxOutputBytes: 8 * 1024 * 1024,
-    idle: null,
+    stuckMs: null,
     killGraceMs: 1_000,
   })
 

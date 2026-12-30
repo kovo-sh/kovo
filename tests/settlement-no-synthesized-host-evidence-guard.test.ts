@@ -97,6 +97,15 @@ function isReadOnlyPosition(lit: ts.Node): boolean {
   return ts.isBinaryExpression(parent) && COMPARISON_OPS.has(parent.operatorToken.kind)
 }
 
+/** `attestHostVerifiedPremise('twin_fresh')`: the one minter of the flag, its kind spelled out (never a computed value). */
+const mintsTwinFresh = (e: ts.Expression): boolean =>
+  ts.isCallExpression(e) &&
+  ts.isIdentifier(e.expression) &&
+  e.expression.text === 'attestHostVerifiedPremise' &&
+  e.arguments.length === 1 &&
+  ts.isStringLiteral(e.arguments[0]!) &&
+  e.arguments[0].text === 'twin_fresh'
+
 /** Every synthesized-host-evidence site in one settlement source (`file:line kind detail`). */
 function synthesizedEvidenceSites(file: string, text: string): string[] {
   const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS)
@@ -110,7 +119,8 @@ function synthesizedEvidenceSites(file: string, text: string): string[] {
     } else if (
       ts.isPropertyAssignment(n) &&
       propName(n) === 'hostMintedFresh' &&
-      unwrap(n.initializer).kind !== ts.SyntaxKind.TrueKeyword
+      unwrap(n.initializer).kind !== ts.SyntaxKind.TrueKeyword &&
+      !mintsTwinFresh(unwrap(n.initializer))
     ) {
       at(n, 'computed_twin_freshness')
     } else if (ts.isBinaryExpression(n) && FALLBACK_OPS.has(n.operatorToken.kind)) {
@@ -207,6 +217,10 @@ describe('settlement static guard: no synthesized privileged role or fabricated 
       [`const c = cite ?? { grantExchangeId: m.exchangeId }`, 'fallback_host_evidence'],
       [`const t = { principal, hostMintedFresh: f.kind === 'fresh' }`, 'computed_twin_freshness'],
       [`const t = { principal, hostMintedFresh: fresh as true }`, 'computed_twin_freshness'],
+      [
+        `const t = { principal, hostMintedFresh: attestHostVerifiedPremise(f.kind) }`,
+        'computed_twin_freshness',
+      ],
     ]
     for (const [src, kind] of cases) {
       const hits = synthesizedEvidenceSites('control.ts', src)
@@ -218,6 +232,7 @@ describe('settlement static guard: no synthesized privileged role or fabricated 
   it('negative controls: reads of a declared tier are not synthesis', () => {
     const clean = [
       `type Tier = 'low_priv' | 'elevated'`,
+      `const t = { principal, hostMintedFresh: attestHostVerifiedPremise('twin_fresh') }`,
       `const ok = declaredPersonaPrivilege(w) === 'privileged'`,
       `switch (tier) { case 'elevated': break }`,
       `const priv = writerAuthorityPrivilege(writer)`,

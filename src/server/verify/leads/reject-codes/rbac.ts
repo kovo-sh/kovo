@@ -52,7 +52,6 @@ const REFUTED = {
   readback_marker_missing_or_weak: 'attempt_defect',
   readback_marker_not_observed: 'target_safe',
   readback_marker_not_submitted: 'attempt_defect',
-  readback_no_state_delta: 'target_safe',
   readback_persona_mismatch: 'attempt_defect',
   readback_sequence_invalid: 'attempt_defect',
   readback_tenant_mismatch: 'attempt_defect',
@@ -228,6 +227,9 @@ const KERNEL = {
   NonRefutedRejectClass
 > &
   Record<string, NonRefutedRejectClass>
+
+/** The codes this registry classifies for every oracle: one that emits such a code excludes it from its own union. */
+export type RbacRegisteredRejectCode = keyof typeof KERNEL | keyof typeof REFUTED
 
 /** The codes of a round that showed no role gate to bypass: their hint adds the non-AuthZ pivot (`prove-host-gap.ts`). */
 export const RBAC_PIVOT_CODES = [

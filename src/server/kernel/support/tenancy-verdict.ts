@@ -107,6 +107,7 @@ export type TenancyCanaryRejectCode =
   | 'tenant_context_operation_mismatch'
   | 'tenant_context_request_mismatch'
   | 'unauth_capability_provenance_unproven'
+  | 'unauth_path_segment_undeclared'
   | 'unauth_probe_not_credential_free'
   | 'unminted_mutation_canary'
   | 'unminted_or_untrusted_canary'

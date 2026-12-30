@@ -48,7 +48,7 @@ export function foldFlakeCauses(causes: readonly FlakeCause[]): FlakeCause {
   return causes.length > 0 && causes.every(c => c === 'timeout') ? 'timeout' : 'unknown'
 }
 
-/** `failureType`s of a time limit: the runner's wall-cap kill (`<timeout>`) and node:test's `--test-timeout`. */
+/** `failureType`s of a time limit: the runner's kill at a file limit (`<timeout>`) and node:test's `--test-timeout`. */
 const TIME_LIMIT_TYPES: ReadonlySet<string> = new Set(['timeout', 'testTimeoutFailure'])
 
 /**

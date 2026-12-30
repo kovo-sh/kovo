@@ -32,6 +32,10 @@ import {
 import { basename, dirname, join, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
+/** Whether `checkout` has no npm packages at all (a merge host for good): no gate, build or npm tool can run in it. */
+export const hostPackagesMissing = (checkout: string): boolean =>
+  !existsSync(join(checkout, 'node_modules'))
+
 export const WORKTREE_DEP_LINKS = Object.freeze(['node_modules', 'worker/node_modules'])
 /** Worktree-local paths excluded via the shared info/exclude (anchored, one per line). */
 const WORKTREE_EXCLUDES = Object.freeze([

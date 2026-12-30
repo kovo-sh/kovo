@@ -232,6 +232,7 @@ async function proveOnClock(clock: HostClock, binding: BrokerBinding = honest, s
         clock.watchClose,
       ),
       sourceRepo: { kind: 'unavailable', reason: 'test_no_source_repo' },
+      declaredRoutes: { kind: 'unavailable', reason: 'test_no_declared_routes' },
       kernelSnapshots: { kind: 'unavailable', reason: 'test_no_kis_store' },
       browserPort: { kind: 'unavailable', reason: 'test_no_rendered_browser' },
       sendWebsocket: { kind: 'unavailable', reason: 'test_no_websocket_transport' },

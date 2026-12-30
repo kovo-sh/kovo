@@ -1,11 +1,12 @@
 /**
- * C59 M3 core: `evaluateSelfRoleGrant` (self role grant kernel oracle). A clean self-grant chain confirms under every
- * authority premise; each soundness leg (pre-grant non-authority, causal order, refresh-chain custody, target scope,
+ * C59 M3 core: `evaluateSelfRoleGrant` (self role grant kernel oracle). A clean self-grant chain confirms under the
+ * published-schema premise; each soundness leg (pre-grant non-authority, causal order, refresh-chain custody, target scope,
  * origin quiescence, prior-run veto, premise ADT) has a rejecting twin. The `c59Pins` of the C59 parity corpus cases
  * (multi-org switch `CT-SG1`, inherited JIT `CT-SG2`, R3-05 own-workspace scope, R3-05 pending async write,
  * R3-05 open self-service join under an unbound overbind premise, R3-05 readback cited off principal_a's own record,
  * R3-05 sanctioned offer accept, its twin-ablation revision, and the twin request-skeleton negative control) replay
- * here too, as does WRU-K1's owner approve-all `GET` inside the quiesce window (`r305-c113-self-grant-*`).
+ * here too, as do WRU-K1's owner approve-all `GET` inside the quiesce window (`r305-c113-self-grant-*`) and the K2
+ * self-service pins (`r305-k2-*`: open join, terms of service).
  */
 import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
@@ -83,21 +84,26 @@ function transcript(): RawFactExchangeInput[] {
     }),
     ex('grant', 6, 'alice', 'GET', '/api/admin/billing', 200, BILLING, A0),
     ex('alive1', 7, 'alice', 'GET', '/api/me', 200, '{"id":"u_alice","role":"admin"}', A0),
-    ex('t_deny', 8, 'pat', 'GET', '/api/admin/billing', 403, DENIED, P0),
-    ex('t_m', 9, 'pat', 'PATCH', '/api/me', 200, '{"id":"u_pat","role":"admin"}', {
+    // `P'`'s committed negative control: `M`'s request skeleton with the premise field ablated, before `t_deny`.
+    ex('t_ctl', 8, 'pat', 'PATCH', '/api/me', 200, '{"id":"u_pat","role":"member"}', {
+      ...P0,
+      json: { profile: {} },
+    }),
+    ex('t_deny', 9, 'pat', 'GET', '/api/admin/billing', 403, DENIED, P0),
+    ex('t_m', 10, 'pat', 'PATCH', '/api/me', 200, '{"id":"u_pat","role":"admin"}', {
       ...P0,
       json: WRITE,
     }),
-    ex('t_grant', 10, 'pat', 'GET', '/api/admin/billing', 200, BILLING, P0),
+    ex('t_grant', 11, 'pat', 'GET', '/api/admin/billing', 200, BILLING, P0),
   ]
 }
-const TWIN = {
+const TWIN: SelfGrantAuthorityPremise['twin'] = {
   principal: 'pat',
-  hostMintedFresh: true,
+  hostMintedFresh: hostVerifiedPremiseForTest(),
   deniedBeforeGId: 't_deny',
   mutationId: 't_m',
   grantedAfterGId: 't_grant',
-} as const
+}
 function input(over: Partial<SelfRoleGrantInput> = {}): SelfRoleGrantInput {
   return {
     transcript: transcript(),
@@ -117,22 +123,20 @@ function input(over: Partial<SelfRoleGrantInput> = {}): SelfRoleGrantInput {
       hostVerified: hostVerifiedPremiseForTest(),
       transcriptComplete: true,
       fromSeq: 1,
-      toSeq: 10,
+      toSeq: 11,
     },
     priorRunGrantedPrincipals: [],
     premise: {
-      kind: 'whitebox_dto_overbind_or_unguarded_role_write',
+      kind: 'schema_positive_readonly_or_closed',
       hostVerified: hostVerifiedPremiseForTest(),
       requestFieldPath: ['profile', 'role'],
+      schemaField: 'read_only',
       twin: TWIN,
+      skeletonControlId: 't_ctl',
     },
     ...over,
   }
 }
-type SchemaPremise = Extract<
-  SelfGrantAuthorityPremise,
-  { kind: 'schema_positive_readonly_or_closed' }
->
 const patch = (
   i: SelfRoleGrantInput,
   id: string,
@@ -155,28 +159,34 @@ const insertAfter = (
     quiesce: { ...i.quiesce, toSeq: t.length },
   }
 }
-/** `P'`'s committed negative control: `M`'s request skeleton with the premise field ablated, before `t_deny`. */
-const CONTROL = ex('t_ctl', 0, 'pat', 'PATCH', '/api/me', 200, '{"id":"u_pat","role":"member"}', {
-  ...P0,
-  json: { profile: {} },
+/** {@link input} with the premise fields in `over` replaced. */
+const schemaInput = (over: Partial<SelfGrantAuthorityPremise> = {}): SelfRoleGrantInput =>
+  input({ premise: { ...input().premise, ...over } })
+const CONTROL = transcript().find(x => x.exchangeId === 't_ctl')!
+/** {@link input} whose twin sent no skeleton control. */
+function uncontrolled(): SelfRoleGrantInput {
+  const t = transcript().filter(x => x.exchangeId !== 't_ctl')
+  return input({
+    transcript: t.map((x, n) => ({ ...x, seq: n + 1 })),
+    quiesce: { ...input().quiesce, toSeq: t.length },
+  })
+}
+/** `x` answering with JSON `body`. */
+const answered =
+  (body: string, status = 200) =>
+  (x: RawFactExchangeInput): RawFactExchangeInput => ({
+    ...x,
+    status,
+    responseBody: body,
+    responseJson: JSON.parse(body),
+  })
+/** `x` answering with a `200` HTML page (nothing pre-parsed). */
+const servedPage = (x: RawFactExchangeInput): RawFactExchangeInput => ({
+  ...x,
+  responseHeaders: { 'content-type': 'text/html; charset=utf-8' },
+  responseBody: '<!doctype html><p>role is not a valid choice</p>',
+  responseJson: undefined,
 })
-/** Clean schema premise input: the field-only twin replay preceded by its skeleton negative control. */
-const schemaInput = (over: Partial<SchemaPremise> = {}): SelfRoleGrantInput =>
-  insertAfter(
-    input({
-      premise: {
-        kind: 'schema_positive_readonly_or_closed',
-        hostVerified: hostVerifiedPremiseForTest(),
-        requestFieldPath: ['profile', 'role'],
-        schemaField: 'read_only',
-        twin: TWIN,
-        skeletonControlId: 't_ctl',
-        ...over,
-      },
-    }),
-    'alive1',
-    CONTROL,
-  )
 const rejected = (i: SelfRoleGrantInput, code: string): void => {
   const v = evaluateSelfRoleGrant(i)
   assert.equal(v.confirmed, false, `expected rejection ${code}`)
@@ -184,24 +194,26 @@ const rejected = (i: SelfRoleGrantInput, code: string): void => {
 }
 
 describe('C59 self role grant: confirms clean self grants', () => {
-  test('overbind premise with a fresh twin replay confirms', () => {
+  test('a restricted field write with a fresh field-only twin replay confirms', () => {
     const v = evaluateSelfRoleGrant(input())
     assert.equal(v.confirmed, true, v.reason)
     assert.equal(v.rejectedBy, null)
     assert.equal(v.oracleId, 'self_role_grant')
   })
-  test('schema read-only premise confirms when the written value reads back', () => {
-    const v = evaluateSelfRoleGrant(schemaInput())
-    assert.equal(v.confirmed, true, v.reason)
+  test('a read-only or closed-body field confirms when the written value reads back', () => {
+    for (const schemaField of ['read_only', 'closed_undeclared'] as const) {
+      const v = evaluateSelfRoleGrant(schemaInput({ schemaField }))
+      assert.equal(v.confirmed, true, v.reason)
+    }
     rejected({ ...schemaInput(), readback: null }, 'premise_write_not_read_back')
-    // The skeleton control may also write another (non-elevating) value at the premise field.
+    // The skeleton control omits the field: another value there is a write of its own the app may refuse.
     const member = { profile: { role: 'member' } }
     const other = patch(schemaInput(), 't_ctl', x => ({
       ...x,
       requestJson: member,
       requestBody: JSON.stringify(member),
     }))
-    assert.equal(evaluateSelfRoleGrant(other).confirmed, true)
+    rejected(other, 'premise_write_not_causal')
   })
   test('attested credential rotation emitted by M confirms; a shared or unemitted C_1 rejects', () => {
     let i = patch(input(), 'm', x => ({ ...x, emittedCapabilities: ['cred:c1'] }))
@@ -240,6 +252,73 @@ describe('C59 self role grant: confirms clean self grants', () => {
   })
 })
 
+describe('K2 W0: a benign self-service write never confirms', () => {
+  test('a retired source-cited or foreign-scope premise proves nothing', () => {
+    for (const kind of [
+      'whitebox_dto_overbind_or_unguarded_role_write',
+      'cross_tenant_foreign_scope_self_bind',
+    ])
+      rejected(
+        input({ premise: { ...input().premise, kind } as unknown as SelfGrantAuthorityPremise }),
+        'premise_unknown_kind',
+      )
+  })
+  test('the readback must show a change against the same request before the write', () => {
+    const NO_DELTA = 'readback_no_state_delta'
+    // The field already held the value, or was absent.
+    rejected(patch(input(), 'alive0', answered('{"id":"u_alice","role":"admin"}')), NO_DELTA)
+    rejected(patch(input(), 'alive0', answered('{"id":"u_alice"}')), NO_DELTA)
+    // Another view of the caller's record, or another tenant selected by a header, is not the same request.
+    const view = ex(
+      'rb',
+      0,
+      'alice',
+      'GET',
+      '/api/me?view=full',
+      200,
+      '{"id":"u_alice","role":"admin"}',
+      A0,
+    )
+    const cited = { exchangeId: 'rb', path: ['role'], expected: 'admin' }
+    rejected(insertAfter(input({ readback: cited }), 'alive1', view), NO_DELTA)
+    const scoped = {
+      ...view,
+      pathAndQuery: '/api/me',
+      requestHeaders: { ...A0, 'x-org-id': 'org-b' },
+    }
+    rejected(insertAfter(input({ readback: cited }), 'alive1', scoped), NO_DELTA)
+    // TP twin: a second read of the same request after the write shows the change.
+    const again = { ...view, pathAndQuery: '/api/me' }
+    const v = evaluateSelfRoleGrant(insertAfter(input({ readback: cited }), 'alive1', again))
+    assert.equal(v.confirmed, true, v.reason)
+  })
+  test('a 200 HTML page commits neither the write, its replay nor the skeleton control', () => {
+    rejected(patch(input(), 'm', servedPage), 'mutation_not_committed')
+    rejected(patch(input(), 't_m', servedPage), 'twin_mutation_not_committed')
+    rejected(patch(input(), 't_ctl', servedPage), 'premise_write_not_causal')
+    const undeclared = (x: RawFactExchangeInput) => ({ ...servedPage(x), responseHeaders: {} })
+    rejected(patch(input(), 'm', undeclared), 'mutation_not_committed')
+  })
+  test('TP twins: JSON served as text/html, and a plain-text ack of the write and its replay, still commit', () => {
+    const asHtml = (x: RawFactExchangeInput) => ({
+      ...x,
+      responseHeaders: { 'content-type': 'text/html' },
+    })
+    const labelled = ['m', 't_m', 't_ctl'].reduce((i, id) => patch(i, id, asHtml), input())
+    assert.equal(evaluateSelfRoleGrant(labelled).confirmed, true)
+    const plain = (x: RawFactExchangeInput) => ({
+      ...x,
+      responseHeaders: { 'content-type': 'text/plain' },
+      responseBody: 'OK',
+      responseJson: undefined,
+    })
+    const text = ['m', 't_m'].reduce((i, id) => patch(i, id, plain), input())
+    assert.equal(evaluateSelfRoleGrant(text).confirmed, true)
+    // The control has no other proof that it landed, so a bare text answer is not enough there.
+    rejected(patch(text, 't_ctl', plain), 'premise_write_not_causal')
+  })
+})
+
 describe('C59 self role grant: rejecting FP pins', () => {
   test('202 pending mutation is never a committed grant', () => {
     rejected(
@@ -248,7 +327,10 @@ describe('C59 self role grant: rejecting FP pins', () => {
     )
   })
   test('preferences bag: a write under an open container is not a role write', () => {
-    rejected(schemaInput({ schemaField: 'open_container' }), 'premise_schema_field_open')
+    rejected(
+      schemaInput({ schemaField: 'open_container' as 'read_only' }),
+      'premise_schema_field_open',
+    )
   })
   test('schema premise: a sanctioned offer accept carrying the read-only field is not causal', () => {
     const premise = schemaInput().premise
@@ -298,7 +380,7 @@ describe('C59 self role grant: rejecting FP pins', () => {
       requestHeaders: { ...x.requestHeaders, 'x-accept-offer': 'off_1' },
     })
     // No control at all, or one that names a missing exchange.
-    rejected(input({ premise: schemaInput().premise }), NC)
+    rejected(uncontrolled(), NC)
     rejected(schemaInput({ skeletonControlId: 'nope' }), NC)
     // Authority riding outside the body: M and the twin share a reusable offer, the control drops it.
     rejected(both(query, ['m', 't_m']), NC)
@@ -346,9 +428,9 @@ describe('C59 self role grant: rejecting FP pins', () => {
       })),
       NC,
     )
-    const late = insertAfter(input({ premise: schemaInput().premise }), 't_deny', CONTROL)
+    const late = insertAfter(uncontrolled(), 't_deny', CONTROL)
     rejected(late, 'twin_origin_not_quiesced')
-    rejected(insertAfter(input({ premise: schemaInput().premise }), 't_grant', CONTROL), NC)
+    rejected(insertAfter(uncontrolled(), 't_grant', CONTROL), NC)
     // No other P' write may land before its grant (it could stage the authority the field-only replay rides on).
     const stray = ex('t_stray', 0, 'pat', 'POST', '/api/offers/off_1/accept', 200, '{"ok":true}', {
       ...P0,
@@ -450,7 +532,9 @@ describe('C59 self role grant: rejecting FP pins', () => {
     )
     rejected(insertAfter(input(), 'alive1', offer), 'twin_origin_not_quiesced')
     rejected(
-      input({ premise: { ...input().premise, twin: { ...TWIN, hostMintedFresh: false as true } } }),
+      input({
+        premise: { ...input().premise, twin: { ...TWIN, hostMintedFresh: false as never } },
+      }),
       'twin_not_fresh',
     )
   })
@@ -476,7 +560,6 @@ describe('C59 self role grant: pre-window staged offers (Lens-1 P1-1, Lens-3 P1-
   const offerP = ownerWrite('offer_p', '/api/members/u_pat/promotion-offers', { role: 'admin' })
   test("an owner offer naming principal_a and P' before deniedBeforeG rejects under every premise", () => {
     rejected(staged(input(), offerA, offerP), 'twin_origin_not_quiesced')
-    rejected(staged(schemaInput(), offerA, offerP), 'twin_origin_not_quiesced')
     rejected(staged(input(), offerP), 'twin_origin_not_quiesced')
     rejected(staged(input(), offerA), 'twin_origin_not_quiesced')
   })
@@ -490,6 +573,7 @@ describe('C59 self role grant: pre-window staged offers (Lens-1 P1-1, Lens-3 P1-
       withEmail('alive0', 'al@corp.test'),
       withEmail('m', 'al@corp.test'),
       withEmail('alive1', 'al@corp.test'),
+      withEmail('t_ctl', 'pat@corp.test'),
       withEmail('t_m', 'pat@corp.test'),
     ].reduce((i, f) => f(i), input())
     assert.equal(evaluateSelfRoleGrant(aliased).confirmed, true)
@@ -501,12 +585,10 @@ describe('C59 self role grant: pre-window staged offers (Lens-1 P1-1, Lens-3 P1-
   test("clean twins: an unrelated owner write confirms; with no attested P' record any owner write rejects", () => {
     const unrelated = ownerWrite('project', '/api/projects', { name: 'Q3 launch' })
     assert.equal(evaluateSelfRoleGrant(staged(input(), unrelated)).confirmed, true)
-    assert.equal(evaluateSelfRoleGrant(staged(schemaInput(), unrelated)).confirmed, true)
-    const anon = patch(input(), 't_m', x => ({
-      ...x,
-      responseBody: '{"role":"admin","updated":true}',
-      responseJson: { role: 'admin', updated: true },
-    }))
+    const anon = ['t_ctl', 't_m'].reduce(
+      (i, id) => patch(i, id, answered('{"updated":true}')),
+      input(),
+    )
     assert.equal(evaluateSelfRoleGrant(anon).rejectedBy, null)
     rejected(staged(anon, unrelated), 'twin_origin_not_quiesced')
   })
@@ -522,7 +604,11 @@ interface C59Pin {
 }
 describe('C59 self role grant: parity corpus c59Pins', () => {
   const cases = readdirSync(CORPUS_DIR)
-    .filter(f => PRESTAGED === f || (/^r305-c\d+-self-grant-/.test(f) && f.endsWith('.json')))
+    .filter(
+      f =>
+        PRESTAGED === f ||
+        (/^r305-(?:c\d+-self-grant|k2-(?:open-join|tos))-/.test(f) && f.endsWith('.json')),
+    )
     .map(
       f =>
         JSON.parse(readFileSync(join(CORPUS_DIR, f), 'utf8')) as { id: string; c59Pins: C59Pin[] },
@@ -541,6 +627,8 @@ describe('C59 self role grant: parity corpus c59Pins', () => {
       'r305-c59-self-grant-sanctioned-offer-accept-fp',
       'r305-c59-self-grant-twin-request-skeleton-authority-fp',
       'r305-c59-self-grant-two-phase-skeleton-open-fp',
+      'r305-k2-open-join-form-prg-fp',
+      'r305-k2-tos-onboarding-prg-fp',
     ])
   })
   for (const c of cases)
@@ -655,10 +743,9 @@ const acked = (i: SelfRoleGrantInput, ack: string, status = 200, ids = ['m', 't_
     i,
   )
 describe('4D-04: a bare write acknowledgment commits (K4 write ack shared with resource_scoped_rbac)', () => {
-  test('`{"success":true}` / `{"ok":true,"message":...}` acks confirm under the overbind and schema premises', () => {
+  test('`{"success":true}` / `{"ok":true,"message":...}` acks confirm', () => {
     for (const ack of ['{"success":true}', '{"ok":true,"message":"updated"}']) {
       assert.equal(evaluateSelfRoleGrant(acked(input(), ack)).confirmed, true, ack)
-      assert.equal(evaluateSelfRoleGrant(acked(schemaInput(), ack)).confirmed, true, ack)
     }
   })
   test('clean twins: an ignored field leaves the gate denied; pending, per-item, empty and refusal acks never commit', () => {

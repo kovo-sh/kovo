@@ -24,7 +24,6 @@
 import { isDeepStrictEqual } from 'node:util'
 import { isLeadAdmitClass, type LeadAdmitClass, type StoredWitnessRef } from '../../../lead.ts'
 import { assertNever } from '../../../shared/run-status.ts'
-import { normalizeOrigin } from '../../core/dedup/finding-fingerprint.ts'
 import type { DbEffectBearing } from '../../core/ports/sealed-effect-witness.ts'
 import type { NamedSecret } from '../../redact.ts'
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
@@ -37,6 +36,7 @@ import {
 import { kisQueryPairsOf } from '../replay/kis-capsule-arms.ts'
 import { isHighestRankedOnly } from './actor-standing.ts'
 import type { WithholdsPriorJudgment } from './blindness.ts'
+import { issuancesBehind } from './authority-gain.ts'
 import { conflictingDenialsOf } from './case-denial-lines.ts'
 import {
   defenseCaseDocOf,
@@ -55,6 +55,7 @@ import { personaProbeOf } from './sibling-facts.ts'
 import { ranOnForeignFork } from './fork-universe-scope.ts'
 import type { HostDraw } from './host-draw.ts'
 import { wireReachabilityOf } from './probe-reachability.ts'
+import { claimsOfLeads, sealedEffectKeyOf, type EffectClaim } from './sealed-effect-claims.ts'
 import { vetoesEveryReview, wireCannotSettle } from './refusal-reach.ts'
 import {
   pollutionDetailOf,
@@ -138,6 +139,8 @@ export type ReviewIntake =
       readonly shownIdentityKeys: readonly string[]
       /** The recorded exchanges of the suspected grants the case shows: evidence of its conviction key. */
       readonly suspectedGrantIds: readonly string[]
+      /** Every claim the run's leads make on this one effect, `lead`'s own included. */
+      readonly claims: readonly EffectClaim[]
     }
   | {
       readonly kind: 'refused'
@@ -225,13 +228,14 @@ export type WitnessChoiceInput = Pick<
 > & { readonly source: Pick<SourceReviewFactsOfRun, 'routes'> }
 
 /** A witness, what it settled (once), and whether the actor was refused its probed object elsewhere. */
-interface SettledWitness extends LeadWitness, WitnessSettlement {
-  /** The lead under the declared route this witness's probe names. */
-  readonly caseLead: CaseLead
-  readonly denied: boolean
-  /** The grants only this round's window ties to its probe. */
-  readonly suspected: readonly SuspectedGrantFact[]
-}
+type SettledWitness = LeadWitness &
+  WitnessSettlement & {
+    /** The lead under the declared route this witness's probe names. */
+    readonly caseLead: CaseLead
+    readonly denied: boolean
+    /** The grants only this round's window ties to its probe. */
+    readonly suspected: readonly SuspectedGrantFact[]
+  }
 
 /** How much a settlement gives a review to argue (lower first). */
 function precedenceOf({ kind }: ThinWireSettlement): number {
@@ -417,7 +421,7 @@ function taintedByPolluted(
     const isLater = (exchangeId: string): boolean => recordedBefore(probe, { exchangeId })
     const suspected = p.suspected.flatMap(s => s.exchangeIds)
     if (![source.exchangeId, ...suspected].every(isLater)) return true
-    if (p.pollution === null) return false
+    if (p.pollutes !== 'lead') return false
     const { causes } = p.pollution
     switch (causes.kind) {
       case 'unplaced':
@@ -500,6 +504,8 @@ type WitnessChoice =
 /** The choice made for one lead, and how many of its witnesses were read back for it. */
 export interface SettledChoice {
   readonly choice: WitnessChoice
+  /** The claims of the lead and of each one folded into it. */
+  readonly claims: readonly EffectClaim[]
   readonly witnessesRead: number
 }
 
@@ -510,6 +516,7 @@ function settleChoice(input: WitnessChoiceInput, lead: StoredVerificationLead): 
   const read = input.witnessesOf(lead)
   return {
     choice: chooseWitness(input, lead, read),
+    claims: claimsOfLeads([lead]),
     witnessesRead: read.kind === 'unreadable' ? 0 : read.witnesses.length,
   }
 }
@@ -551,10 +558,11 @@ function chooseWitness(
   )
   if (veto !== undefined) return refused(veto)
   if (read.kind === 'partial') return decided({ kind: 'snapshot_unresolved', lead })
-  // Pollution stays on the fork it ran on: an attempt it may have reached is never argued, one isolated from it is.
+  // Only pollution that may reach another witness is checked against its fork and recorded order.
   const polluted = settled.filter(w => w.pollution !== null)
+  const tainting = settled.filter(w => w.pollutes === 'lead')
   const [first, ...others] = settled.filter(
-    w => w.pollution === null && !taintedByPolluted(w, polluted, input.authority),
+    w => w.pollution === null && !taintedByPolluted(w, tainting, input.authority),
   )
   if (first === undefined) {
     const [cause, ...more] = polluted.flatMap(w => w.pollution ?? [])
@@ -593,7 +601,17 @@ function chooseWitness(
     case 'live_effect': {
       const { caseLead, snapshot } = witness
       const shown = shownSiblingsOf({ lead: caseLead, snapshot, observedDenials })
-      const suspectedGrants = suspectedGrantsOn(witness, settled, input.authority)
+      const issued =
+        thinWire.effect.kind === 'authority_gain'
+          ? issuancesBehind(
+              snapshot,
+              thinWire.effect.causeExchangeId,
+              input.authority.declaredRoute,
+            )
+          : []
+      const suspectedGrants = [
+        ...new Set([...suspectedGrantsOn(witness, settled, input.authority), ...issued]),
+      ]
       return {
         ...{ kind: 'argued', witness, settled: thinWire },
         ...{ observedDenials, shown, suspectedGrants },
@@ -621,7 +639,7 @@ function decideLead(
   lead: StoredVerificationLead,
   draw: HostDraw,
 ): ReviewIntake {
-  const { choice } = input.settledChoices.get(lead) ?? settleChoice(input, lead)
+  const { choice, claims } = input.settledChoices.get(lead) ?? settleChoice(input, lead)
   if (choice.kind === 'decided') return choice.intake
   const { witness, settled, observedDenials, shown, suspectedGrants } = choice
   const { snapshot, caseLead } = witness
@@ -640,6 +658,7 @@ function decideLead(
     ...reviewRefOf(lead, choice),
     shownIdentityKeys: shownIdentityKeysOf(shown),
     suspectedGrantIds,
+    claims,
     case: {
       kind: 'sealed_effect',
       doc,
@@ -669,27 +688,34 @@ export interface DuplicateReview {
 interface ArguedLead {
   readonly lead: StoredVerificationLead
   readonly witness: SettledWitness
+  /** An earlier close convicted this lead: no sibling claim buys its effect a second conviction. */
+  readonly isConvicted: boolean
 }
 
 const isReverify = ({ lead }: ArguedLead): boolean =>
   lead.operatorDisposition === 'reverify_requested'
 
-const standsBefore = (a: ArguedLead, b: ArguedLead): boolean =>
-  isReverify(a) === isReverify(b) ? isArguedBefore(a.witness, b.witness) : isReverify(a)
+function standsBefore(a: ArguedLead, b: ArguedLead): boolean {
+  if (isReverify(a) !== isReverify(b)) return isReverify(a)
+  return a.isConvicted === b.isConvicted ? isArguedBefore(a.witness, b.witness) : a.isConvicted
+}
 
 /**
- * One review per argued probe exchange: a proof seals the same exchange under several oracles, and two blind reviews of
- * it can only repeat or contradict each other. A review asks about its ONE argued probe, so an exchange it merely has on
- * record (an alternate witness, a control, another persona's request) never folds the lead that argues that exchange.
- * Only leads the intake would argue are folded (one it settles at `$0`, or an earlier close acquitted, neither folds nor
- * replaces another), and only within one normalized origin and operation: a batched exchange carries several. A lead the
- * operator asked to re-verify stands for its exchange first, then the better witness (`isArguedBefore`), then the earlier
+ * One review per sealed effect, carrying every claim made on it (`sealed-effect-claims.ts`): a proof seals the same
+ * exchange under several oracles, and two blind reviews of it can only repeat or contradict each other. A review asks
+ * about its ONE argued probe, so an exchange it merely has on record (an alternate witness, a control, another
+ * persona's request) never folds the lead that argues that exchange. Only leads the intake would argue are folded (one
+ * it settles at `$0`, or an earlier close acquitted, neither folds nor replaces another), and only within one
+ * normalized origin and operation: a batched exchange carries several. A lead the operator asked to re-verify stands
+ * for its exchange first, then one already convicted, then the better witness (`isArguedBefore`), then the earlier
  * lead. The kept leads stay in order, each with the choice it was settled on.
  */
 export function oneReviewPerProbeExchange(
   input: WitnessChoiceInput & {
     /** An acquitted lead is not argued again, so it can stand for no other. */
     readonly isAcquitted: (review: SealedReviewRef) => boolean
+    /** A conviction of the lead is stored. */
+    readonly isConvicted: (lead: StoredVerificationLead) => boolean
   },
   leads: readonly StoredVerificationLead[],
 ): {
@@ -707,9 +733,9 @@ export function oneReviewPerProbeExchange(
     const { choice } = settled
     if (choice.kind === 'decided' || input.isAcquitted(reviewRefOf(lead, choice))) continue
     const { probeExchangeId } = choice.settled.effect
-    const key = JSON.stringify([normalizeOrigin(lead.origin), lead.operationKey, probeExchangeId])
+    const key = sealedEffectKeyOf(lead, probeExchangeId)
     keyOf.set(lead, [key, probeExchangeId])
-    const argued = { lead, witness: choice.witness }
+    const argued = { lead, witness: choice.witness, isConvicted: input.isConvicted(lead) }
     const best = reviews.get(key)
     if (best === undefined || standsBefore(argued, best)) reviews.set(key, argued)
   }
@@ -722,6 +748,10 @@ export function oneReviewPerProbeExchange(
   })
   const folded = new Set(duplicates.map(d => d.lead))
   for (const lead of folded) settledChoices.delete(lead)
+  for (const [reviewedAs, group] of Map.groupBy(duplicates, d => d.reviewedAs)) {
+    const claims = claimsOfLeads([reviewedAs, ...group.map(d => d.lead)])
+    settledChoices.set(reviewedAs, { ...settledChoices.get(reviewedAs)!, claims })
+  }
   return { leads: leads.filter(lead => !folded.has(lead)), duplicates, settledChoices }
 }
 

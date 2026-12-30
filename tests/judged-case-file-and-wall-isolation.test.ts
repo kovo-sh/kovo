@@ -21,7 +21,6 @@ import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { createSeamTrace } from '../src/server/core/ports/run-graph.ts'
 import { bothRoles, WIRE_ONLY, NO_SOURCE_FACTS } from './helpers/review-offer.ts'
-import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration/lexical-liveness.ts'
 import type { BrokerExchangeOriginLike } from '../src/server/core/dedup/origin-policy.ts'
 import { runProviderCircuit } from '../src/server/engine/run-provider-circuit.ts'
@@ -29,7 +28,7 @@ import { observedDenialIndexOf } from '../src/server/orchestration/judged-observ
 import { pairedDenials, servedSideOf } from './helpers/paired-denials.ts'
 import { bindLiveAttorney } from '../src/server/orchestration/run-session-judged.ts'
 import { reviewWrapUpNoticeOf } from '../src/server/orchestration/pinned-repo-reviewer.ts'
-import { runJudgedPass, type JudgedPassSession } from './helpers/judged-pass.ts'
+import { reviewWallAfter, runJudgedPass, type JudgedPassSession } from './helpers/judged-pass.ts'
 import { disposeRunScope } from '../src/server/run-disposers.ts'
 import {
   resolveTier2JudgedWallMs,
@@ -289,9 +288,9 @@ test('4. Phase 2 starts on a fresh provider circuit and settles at its wall with
     turnSource: 'llm',
     routes: [],
     personas: new Map(),
-    maxDurationMs: 150,
+    maxDurationMs: 60_000,
     graph: {
-      runtime: liveHostRuntime,
+      runtime: reviewWallAfter(150),
       trace: createSeamTrace(),
       storage,
       signal: new AbortController().signal,
@@ -707,7 +706,7 @@ test('8. the pass wall is monotonic in the lead count and stays within the regis
     for (let leads = 0; leads <= 128; leads++) {
       const wall = resolveTier2JudgedWallMs(runWallMs, leads)
       assert.ok(wall >= prev, `non-decreasing at ${runWallMs}ms x ${leads} leads`)
-      assert.ok(wall <= ceiling && wall <= runWallMs, `bounded at ${runWallMs}ms x ${leads} leads`)
+      assert.ok(wall <= ceiling, `bounded at ${runWallMs}ms x ${leads} leads`)
       prev = wall
     }
   }
@@ -717,5 +716,5 @@ test('8. the pass wall is monotonic in the lead count and stays within the regis
     resolveTier2JudgedWallMs(1_200_000, Number.NaN),
     resolveTier2JudgedWallMs(1_200_000, 0),
   )
-  assert.equal(resolveTier2JudgedWallMs(150, 2), 150, 'a tiny run wall still bounds the pass')
+  assert.equal(resolveTier2JudgedWallMs(150, 2), 240_000, 'a tiny run wall does not bound the pass')
 })
