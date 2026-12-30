@@ -28,6 +28,7 @@ import { stoppedWorkerHoldsNoClaim } from '../src/server/engine/coding-swarm/swa
 import type { WorkerStopCause } from '../src/server/engine/coding-swarm/worker-stop-cause.ts'
 import { writeCodeGraphCorpus } from './helpers/code-graph-corpus.ts'
 import { bash, runRootOverCorpus } from './helpers/code-graph-root-run.ts'
+import { readyCodeGraph } from './helpers/ready-code-graph.ts'
 import { EMPTY_COVERAGE, surfaceRow } from './helpers/root-surface-host.ts'
 import { tappedHop } from './helpers/route-hops.ts'
 import { boardLeadHost, factBoundBoard, FINISHED } from './helpers/swarm-board-test-factory.ts'
@@ -52,7 +53,7 @@ function harness(t: TestContext) {
     personas: [{ id: 'ada', authenticated: true }],
     onAnomaly: () => {},
   })
-  adapter.bindCodeGraph(() => ({ kind: 'ready', index: { files: FILES } }))
+  adapter.bindCodeGraph(() => readyCodeGraph(FILES))
   const sources = new SourceRouteSink()
   sources.bind({
     repoRoot: tmp(t),

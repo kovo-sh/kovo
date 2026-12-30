@@ -36,6 +36,7 @@ import {
 import { createSwarmRunLedger } from '../src/server/engine/coding-swarm/swarm-run-ledger.ts'
 import { ownOpenWorkOf } from '../src/server/engine/coding-swarm/worker-open-work.ts'
 import { WorkerTurnShape } from '../src/server/engine/coding-swarm/worker-turn-shape.ts'
+import { readyCodeGraph } from './helpers/ready-code-graph.ts'
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
 import { tappedHop, type HopSpec } from './helpers/route-hops.ts'
 
@@ -61,7 +62,7 @@ function run(t: TestContext) {
       { id: 'anonymous', authenticated: false },
     ],
   })
-  adapter.bindCodeGraph(() => ({ kind: 'ready', index: { files: FILES } }))
+  adapter.bindCodeGraph(() => readyCodeGraph(FILES))
   const ledger = createSwarmRunLedger()
   const { sourceRoutes } = ledger
   const plane = { hostDir, mountedAt: '/kovo-shared' }

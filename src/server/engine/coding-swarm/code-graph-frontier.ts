@@ -1,21 +1,23 @@
 /**
- * The code-graph half of the run's raw surface facts: which source files the Tree-sitter graph indexed, or has no
- * grammar for (`coverage_gaps` `no_grammar`), that no verified `file:line` anchor on the run's `RunSurfaceLedger` names
+ * The code-graph half of the run's raw surface facts: which source files the Tree-sitter graph indexed, or only
+ * lists (no grammar, oversize), that no verified `file:line` anchor on the run's `RunSurfaceLedger` names
  * yet, and the directories none of whose files is anchored. A set difference over the graph's own file lists: no name
  * is judged, nothing is ranked or clipped, and nothing gates. `dirRows` counts the same files per directory, beside the
- * ones a session's command named (`noteNamed`): raw counts, never a claim that a directory was audited.
+ * ones a session's command named (`noteNamed`): raw counts, never a claim that a directory was audited. A directory
+ * below the walk's depth budget is a row of its own with no indexed file, counted by what was named or anchored under it.
  *
  * The published graph is immutable and anchors only accumulate, so both lists only shrink. A graph still building when
  * the run binds it is asked for again on the next read, until it is ready or known never to come.
  */
+import type { GraphSource } from '../../discovery/code-graph/index.ts'
 import { assertNever } from './seam-contracts.ts'
 import type { SourceDirRow } from './board-frontier.ts'
 import { dirOf } from './live-source-dirs.ts'
 import type { UnreadSiblingDir } from './surface-rows.ts'
 
-/** What the published graph holds that the frontier starts from: every source file it indexed or has no grammar for. */
+/** What the published graph holds that the frontier starts from: every source path it indexed or only lists. */
 interface CodeGraphIndex {
-  readonly files: readonly string[]
+  readonly sources: readonly GraphSource[]
 }
 
 /**
@@ -74,13 +76,49 @@ type FrontierState =
   | {
       readonly kind: 'indexed'
       readonly files: readonly string[]
+      /** The directories of `files`, and `unwalkedDirs`. */
       readonly dirs: ReadonlySet<string>
+      /** Directories the walk did not enter: no file of theirs is in `files`. */
+      readonly unwalkedDirs: ReadonlySet<string>
     }
+type IndexedState = Extract<FrontierState, { kind: 'indexed' }>
 
 const countByDir = (files: Iterable<string>): Map<string, number> => {
   const counts = new Map<string, number>()
   for (const file of files) counts.set(dirOf(file), (counts.get(dirOf(file)) ?? 0) + 1)
   return counts
+}
+
+/** How many of `paths` sit in each directory: the graph's files directly inside it, or any path under an unwalked one. */
+function countPathsByDir(
+  { files, unwalkedDirs }: IndexedState,
+  paths: ReadonlySet<string>,
+): Map<string, number> {
+  const counts = countByDir(files.filter(f => paths.has(f)))
+  for (const dir of unwalkedDirs)
+    counts.set(dir, [...paths].filter(p => p.startsWith(dir)).length)
+  return counts
+}
+
+function indexedStateOf(sources: readonly GraphSource[]): IndexedState {
+  const files: string[] = []
+  const unwalkedDirs = new Set<string>()
+  for (const { path, coverage } of sources) {
+    switch (coverage.kind) {
+      case 'indexed':
+        files.push(path)
+        break
+      case 'listed_only':
+        if (coverage.reason === 'max_depth') unwalkedDirs.add(`${path}/`)
+        else files.push(path)
+        break
+      default:
+        assertNever(coverage, 'SourceFileCoverage')
+    }
+  }
+  files.sort()
+  const dirs = new Set([...files.map(dirOf), ...unwalkedDirs].sort())
+  return { kind: 'indexed', files, dirs, unwalkedDirs }
 }
 
 export class CodeGraphFrontier {
@@ -107,8 +145,8 @@ export class CodeGraphFrontier {
     const state = this.settled()
     if (state.kind !== 'indexed') return null
     const indexed = countByDir(state.files)
-    const read = countByDir(state.files.filter(f => this.named.has(f)))
-    const cited = countByDir(state.files.filter(f => anchored.has(f)))
+    const read = countPathsByDir(state, this.named)
+    const cited = countPathsByDir(state, anchored)
     return [...state.dirs].map(dir => ({
       dir,
       readFiles: read.get(dir) ?? 0,
@@ -154,6 +192,8 @@ export class CodeGraphFrontier {
         return null
       case 'indexed': {
         const anchoredDirs = new Set([...anchored].map(dirOf))
+        for (const dir of state.unwalkedDirs)
+          if ([...anchored].some(f => f.startsWith(dir))) anchoredDirs.add(dir)
         return {
           indexedDirs: state.dirs.size,
           indexedFiles: state.files.length,
@@ -185,10 +225,8 @@ export class CodeGraphFrontier {
       case 'unavailable':
       case 'unreadable':
         return read
-      case 'ready': {
-        const files = [...read.index.files].sort()
-        return { kind: 'indexed', files, dirs: new Set(files.map(dirOf).sort()) }
-      }
+      case 'ready':
+        return indexedStateOf(read.index.sources)
       default:
         return assertNever(read, 'GraphAvailability')
     }
