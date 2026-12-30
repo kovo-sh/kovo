@@ -150,7 +150,10 @@ function lab(t: TestContext) {
         sources: new Map(
           [mount, ...beside].map(held => [
             sourceKeyOfMount(held),
-            frozenCopyOf(source, (held === mount ? s0 : `s0-of-${held.target.slice(1)}`) as S0VolumeName),
+            frozenCopyOf(
+              source,
+              (held === mount ? s0 : `s0-of-${held.target.slice(1)}`) as S0VolumeName,
+            ),
           ]),
         ),
         observers: files.map(name => ({
@@ -249,7 +252,10 @@ test('check: the helper has every frozen mount at its own path, read-only, but n
     'type=volume,source=s0-of-more,target=/more,volume-subpath=kovo-clone/db,readonly',
     'type=volume,source=s0-of-fixed,target=/fixed,volume-subpath=kovo-clone,readonly',
   ])
-  assert.match(mounts.at(-1) ?? '', /^type=volume,source=kovo-lab-sqlcheck-\w+,target=\/kovo-check$/)
+  assert.match(
+    mounts.at(-1) ?? '',
+    /^type=volume,source=kovo-lab-sqlcheck-\w+,target=\/kovo-check$/,
+  )
 })
 
 test('isolation: sibling forks of one S_0 write only their own WAL; live and forks never see each other', async t => {
