@@ -48,8 +48,9 @@ function basisFree(text: string): string {
 
 function enumFreeSystemOf(system: string): string {
   let s = cut(system, '\nSubmit what the restriction you rely on', '\nSubmit what establishes')
-  // The stored-script rule names one basis per label; its other facts stay.
-  for (const basis of ['unescaped_stored_sink', 'none']) s = swap(s, `(${BASIS} ${basis}, `, '(')
+  // The unauthenticated-write and stored-script rules name the basis of a label; their other facts stay.
+  for (const basis of ['same_entity_same_operation_restricted', 'unescaped_stored_sink', 'none'])
+    s = swap(s, `(${BASIS} ${basis}, `, '(')
   return basisFree(swap(s, ` every ${BASIS} other than\n${CONVICTING_BASES_TEXT}, and`, ' and'))
 }
 
