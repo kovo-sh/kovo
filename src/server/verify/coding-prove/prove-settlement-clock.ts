@@ -5,7 +5,8 @@
  * `afterEach` cleanups, while the round still holds its exclusive origin quiesce leases. Its budget is
  * `min(operatorTimeoutMs, barrierHoldRemainingMs)`: the round's own operator timeout, cut short by the earliest
  * revocation deadline of an exclusive hold the round still holds (`OriginQuiesceBarrier.holdDeadlineMs`). A
- * settlement that outlived its hold would read a window the barrier no longer quiesces, so the clock expires first.
+ * settlement that outlived its hold would read a window the barrier no longer quiesces, so the clock expires first. The
+ * hold on a round's private fork lane is renewed right before the clock is armed (`roundSettlementHoldsOf`).
  *
  * Every settlement send runs under ONE linked signal, `AbortSignal.any([settleAbort.signal, cancel])`: the run's
  * upstream cancellation aborts in-flight settlement sends immediately, the budget expiry aborts them at the deadline,

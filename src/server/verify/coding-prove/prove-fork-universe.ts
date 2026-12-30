@@ -171,6 +171,11 @@ export function exploreRoundCustodyOf(fork: Pick<RoundForkLedger, 'explore'>): E
   }
 }
 
+/** The custody of every explore round this run opens: the lab's own forkability, before any round exists. */
+export const runExploreCustodyOf = (
+  core: Pick<ProveHostCore, 'forkUniverse'>,
+): ExploreRoundCustody => exploreRoundCustodyOf({ explore: autoForkPlanOf(core) })
+
 const PAGE_LEFT_BEHIND =
   'fork_scope_unsupported — the round left the copy of the target this page lives in: open a new page'
 const FORKED_ROUND_LIVE_HOP =

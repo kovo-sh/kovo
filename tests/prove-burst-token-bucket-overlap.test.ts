@@ -89,6 +89,7 @@ async function harness(t: TestContext) {
       release: token => broker.releaseQuiesceLease(runId, token),
       snapshot: token => broker.snapshotQuiesceLease(runId, token),
       holdDeadline: token => broker.quiesceHoldDeadline(runId, token),
+      renewHold: token => broker.renewQuiesceHold(runId, token),
       assignmentOf: () => WORKER,
     },
     send: async (_persona, req, signal) => {

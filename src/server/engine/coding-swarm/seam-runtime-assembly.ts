@@ -56,6 +56,7 @@ import { stripSyntheticOperationFragment } from '../../protocol/wire-target.ts'
 import { recordSharedReconRefusal, SeamBrokerRefusal } from './broker-refusal.ts'
 import { forkFactOf } from './refused-write-lead.ts'
 import {
+  resendingExploreReset,
   resendScopeOf,
   resolveOriginRecoveryPolicies,
   sendThroughOriginRecovery,
@@ -372,15 +373,15 @@ export function createSeamSend(
       const scope = resendScopeOf(proveHop ? follow : true)
       // A swarm worker's own stop (`roundCancelOf`) also ends the wait, not just the run / round signal.
       const waitSignal = roundCancelOf(signal ?? st.seam.signal ?? null, req.caller) ?? undefined
+      const exchange = resendingExploreReset(
+        () => transport(wire),
+        { method: wire.method, hopCustody },
+        waitSignal,
+        () => st.bump('broker.explore_reset_resent'),
+      )
       res = await (waitSignal === undefined
-        ? transport(wire)
-        : sendThroughOriginRecovery(
-            () => transport(wire),
-            scope,
-            waitSignal,
-            recoveryFor(url.origin),
-            bump,
-          ))
+        ? exchange()
+        : sendThroughOriginRecovery(exchange, scope, waitSignal, recoveryFor(url.origin), bump))
     } catch (err) {
       const refusal = classifyRefusal(err, url.origin)
       if (refusal) {

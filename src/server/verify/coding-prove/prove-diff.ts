@@ -34,8 +34,10 @@
  *
  * Probe hop: the host arms its pre-probe negative controls on the `probe` phase's FIRST claimable hop
  * ({@link claimDiffProbeHop}): its first `user.fetch` hop, or its first state-changing page hop (the WireTap's pre-send
- * hook; a page's navigation reads are never the armed hop). The probe's attributed request must be that first claimable
- * hop, so preparation inside `probe` fails closed (it belongs in `setup`).
+ * hook; a page's navigation reads are never the armed hop), and again on its first state-changing hop when only reads went
+ * before it. The probe's attributed request must be the first claimable hop, or a write that carries the anti-forgery
+ * token those reads fetched (`carriesFetchedToken`); any other preparation inside `probe` fails closed (it belongs in
+ * `setup`).
  *
  * Binding: each attributed exchange fills its settlement slot (`victimSetup`, `control`, `beforeRead`, `probe`,
  * `afterRead`) through {@link KovoDiffDeps.bind}, the one authoritative slot assignment settlement reads. The slots
@@ -153,9 +155,9 @@ interface DiffArm {
   readonly phase: PhaseLabel
   readonly pages: KovoPage[]
   readonly crossSitePages: CrossSitePageRecord[]
-  /** Claimable hops prepared in this phase (script, host-armed and state-changing page hops alike). */
-  hops: number
-  /** Runs once, on a `probe` phase's claimed first hop: binds the slots staged before the probe. */
+  /** What the claimable hops prepared in this phase so far were (script, host-armed and state-changing page hops alike). */
+  sent: 'nothing' | 'reads' | 'write'
+  /** Runs on each claimed hop of a `probe` phase: binds the slots staged before the probe (a second run binds none). */
   readonly onProbeHop: () => void
   /** Host step run right before each cross-site page click of this phase dispatches (`null`: none). */
   readonly beforeCrossSiteClick: (() => Promise<void>) | null
@@ -167,16 +169,20 @@ interface DiffArm {
 const diffArmStore = new AsyncLocalStorage<DiffArm>()
 
 /**
- * True exactly once per `probe` phase: for the FIRST claimable hop prepared in it (a dispatcher hop,
- * `prove-host-dispatch.ts`, or a state-changing page hop at the WireTap's pre-send hook,
- * `prove-playwright-round-recorder.ts`), the probe hop the host arms its pre-probe negative controls on. Every later
+ * True for a hop the host arms its pre-probe negative controls on: the FIRST claimable hop prepared in a `probe` phase
+ * (a dispatcher hop, `prove-host-dispatch.ts`, or a state-changing page hop at the WireTap's pre-send hook,
+ * `prove-playwright-round-recorder.ts`), and, when only replay-safe reads went before it, the phase's first
+ * state-changing one (a token `GET` ahead of the write: the write needs its own controls right before it). Every later
  * hop of the phase (the host's own arm sends included) and every hop outside a probe phase reads `false`.
  */
-export function claimDiffProbeHop(): boolean {
+export function claimDiffProbeHop(method: string): boolean {
   const arm = diffArmStore.getStore()
   if (arm === undefined) return false
-  arm.hops += 1
-  if (arm.phase !== 'probe' || arm.hops !== 1) return false
+  const before = arm.sent
+  const reads = isReplaySafeReadMethod(method)
+  if (before !== 'write') arm.sent = reads ? 'reads' : 'write'
+  const claims = before === 'nothing' || (before === 'reads' && !reads)
+  if (arm.phase !== 'probe' || !claims) return false
   arm.onProbeHop()
   return true
 }
@@ -467,7 +473,7 @@ async function runDiffPhase(
     phase,
     pages: [],
     crossSitePages: [],
-    hops: 0,
+    sent: 'nothing',
     onProbeHop,
     beforeCrossSiteClick,
     pageHops: [],

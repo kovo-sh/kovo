@@ -171,6 +171,7 @@ export function createSeamRoundCustody(
       }
     },
     holdDeadline: leaseToken => broker.quiesceHoldDeadline(st.runId, leaseToken),
+    renewHold: leaseToken => broker.renewQuiesceHold(st.runId, leaseToken),
     // The same mint `kovo.http` (live-egress) and `user.loginAs` (credential vault) key the round jar under.
     assignmentOf: caller => workerAssignmentIdOf(workerId, caller),
   }
