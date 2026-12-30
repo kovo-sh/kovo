@@ -104,6 +104,16 @@ function mapHeaderContractArms(h: KisHeaderContractInput, m: KisArmMap): KisHead
 }
 
 function mapScenarioArms(c: KisScenarioCapsule, m: KisArmMap): KisScenarioCapsule {
+  if (c.family === 'cross_account_enrollment')
+    return {
+      ...c,
+      input: {
+        ...c.input,
+        transcript: c.input.transcript.map(e =>
+          m.raw(e as unknown as RawFactExchangeInput) as unknown as typeof e,
+        ),
+      },
+    }
   if (c.family === 'same_tenant_refused_then_done') {
     const transcript = c.input.transcript.map(e => m.raw(e, 'round'))
     return { ...c, input: { ...c.input, transcript } }

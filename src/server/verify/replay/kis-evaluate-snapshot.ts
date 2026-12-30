@@ -64,7 +64,7 @@ export function evaluateSnapshot(s: KernelInputSnapshotV1): KisReplayResult | nu
       )
       return { ...v, rejectedBy: v.reasonCode }
     }
-    // C103-W0-D scenario capsules (`KisScenarioFamily`) replay the exact input.
+    // Scenario capsules, including cross-account enrollment, replay their recorded kernel input.
     case 'scenario':
       return evaluateScenarioSnapshot(kernel, payload.capsule)
     // `header_contract` replays the re-sealed capsule through `evaluateHeaderContract`, the live settlement's evaluator.

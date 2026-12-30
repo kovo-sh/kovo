@@ -103,6 +103,10 @@ import {
   spec as credential_redemption_route,
 } from './credential_redemption.route.ts'
 import {
+  canSettle as cross_account_enrollment_can_settle,
+  spec as cross_account_enrollment_route,
+} from './cross_account_enrollment.route.ts'
+import {
   canSettle as timing_dose_can_settle,
   spec as timing_dose_route,
 } from './timing_dose.route.ts'
@@ -170,6 +174,7 @@ const ROUTE_SPECS = {
   protocol_state: protocol_state_route,
   forced_session_invalidation: forced_session_invalidation_route,
   credential_redemption: credential_redemption_route,
+  cross_account_enrollment: cross_account_enrollment_route,
   timing_dose: timing_dose_route,
   blind_exec_sentinel: blind_exec_sentinel_route,
   auth_bypass: auth_bypass_route,
@@ -210,6 +215,7 @@ const ROUTE_CAN_SETTLE = {
   protocol_state: protocol_state_can_settle,
   forced_session_invalidation: forced_session_invalidation_can_settle,
   credential_redemption: credential_redemption_can_settle,
+  cross_account_enrollment: cross_account_enrollment_can_settle,
   timing_dose: timing_dose_can_settle,
   blind_exec_sentinel: blind_exec_sentinel_can_settle,
   auth_bypass: auth_bypass_can_settle,
@@ -254,6 +260,7 @@ const ROUTE_SELECT_MODE = {
   protocol_state: protocol_state_select_mode,
   forced_session_invalidation: routeDefaultMode,
   credential_redemption: routeDefaultMode,
+  cross_account_enrollment: routeDefaultMode,
   timing_dose: routeDefaultMode,
   blind_exec_sentinel: routeDefaultMode,
   auth_bypass: routeDefaultMode,

@@ -14,6 +14,8 @@
 import {
   type BoundKernel,
   type CausalProofFacadeResult,
+  evaluateCrossAccountEnrollmentOracle,
+  type CrossAccountEnrollmentInput,
   type EconomicConservationInput,
   type HeaderContractInput,
   type HeaderContractVerdict,
@@ -83,6 +85,7 @@ import type {
 
 /** The persisted kernel input of one scenario oracle family. */
 export type KisScenarioCapsule =
+  | { readonly family: 'cross_account_enrollment'; readonly input: CrossAccountEnrollmentInput }
   | { readonly family: 'same_tenant_refused_then_done'; readonly input: RefusedThenDoneInput }
   | { readonly family: 'economic_conservation'; readonly input: KisConservationInput }
   | {
@@ -115,6 +118,11 @@ interface ScenarioVerdict {
  */
 export type KisScenarioEvaluation =
   | {
+      readonly family: 'cross_account_enrollment'
+      readonly input: CrossAccountEnrollmentInput
+      readonly verdict: ScenarioVerdict
+    }
+  | {
       readonly family: 'same_tenant_refused_then_done'
       readonly input: RefusedThenDoneInput
       readonly verdict: ScenarioVerdict & { readonly operationKey: string | null }
@@ -126,6 +134,7 @@ export type KisScenarioEvaluation =
     }
 /** The hydrated native kernel request of a scenario capsule. */
 export type KisScenarioRequest =
+  | { readonly family: 'cross_account_enrollment'; readonly input: CrossAccountEnrollmentInput }
   | { readonly family: 'same_tenant_refused_then_done'; readonly input: RefusedThenDoneInput }
   | { readonly family: 'economic_conservation'; readonly input: EconomicConservationInput }
   | { readonly family: 'query_differential'; readonly input: QueryDiffRound }
@@ -152,6 +161,11 @@ type TappedCapsule = Extract<
 /** The persisted capsule of one live evaluation (conservation witnesses as plain data). */
 function capsuleOf(e: KisScenarioEvaluation): TappedCapsule {
   switch (e.family) {
+    case 'cross_account_enrollment':
+      return {
+        family: e.family,
+        input: { ...e.input, transcript: e.input.transcript.map(capturedLedgerArm) },
+      }
     case 'same_tenant_refused_then_done':
       return {
         family: e.family,
@@ -164,6 +178,15 @@ function capsuleOf(e: KisScenarioEvaluation): TappedCapsule {
 
 /** Host-minted canaries the sanitizer must keep verbatim (the refused write's effect canaries). */
 function scenarioCanaries(c: TappedCapsule): KisCanary[] {
+  if (c.family === 'cross_account_enrollment')
+    return [{
+      value: c.input.victimCanary,
+      purpose: 'cross_account_enrollment_canary',
+      ownerPersona: 'host',
+      ownerTenant: null,
+      mintedInExchangeId: c.input.canaryPlant.exchangeId,
+      mintedSeq: null,
+    }]
   if (c.family !== 'same_tenant_refused_then_done') return []
   const fx = c.input.effect
   const values =
@@ -189,6 +212,20 @@ function scenarioClaims(c: TappedCapsule): {
   claims: KisScenarioSnapshotV1['claims']
   personas: KisPersona[]
 } {
+  if (c.family === 'cross_account_enrollment') {
+    const i = c.input
+    return {
+      claims: {
+        probe: i.enrollment.exchangeId,
+        anchor: i.ownerPrivate.exchangeId,
+        after: i.enrolled.privateRead.exchangeId,
+        controls: [i.peerPrivate.before.exchangeId, i.actorPrivate.before.exchangeId],
+        anonControls: [i.anonPrivate.before.exchangeId, i.anonPrivate.after.exchangeId],
+        transcript: i.transcript.map(x => x.exchangeId),
+      },
+      personas: [],
+    }
+  }
   if (c.family === 'same_tenant_refused_then_done') {
     const i = c.input
     const fx = i.effect
@@ -408,6 +445,7 @@ export function captureHeaderContractSnapshot(
 
 /** Exhaustive over {@link KisScenarioFamily}: a new capsule family without a row is a `tsc` error. */
 const SCENARIO_FAMILIES: Readonly<Record<KisScenarioFamily, true>> = {
+  cross_account_enrollment: true,
   same_tenant_refused_then_done: true,
   economic_conservation: true,
   query_differential: true,
@@ -442,6 +480,14 @@ export function scenarioCapsuleParses(v: Readonly<Record<string, unknown>>): boo
     return queryDiffRoundParses(i) && armSendersParse(c.senders)
   if (c.family === 'economic_conservation') return conservationInputParses(i)
   if (c.family === 'field_scope_rls') return fieldScopeInputParses(i)
+  if (c.family === 'cross_account_enrollment')
+    return (
+      Array.isArray(i.transcript) &&
+      i.transcript.every(x => isRec(x) && isStr(x.exchangeId) && isRec(x.armIdentity)) &&
+      isRec(i.owner) && isRec(i.peer) && isStr(i.victimCanary) && isStr(i.targetName) &&
+      isRec(i.enrollment) && isRec(i.factor) && isRec(i.mechanism) && isRec(i.custody) &&
+      isRec(i.lineage) && isRec(i.enrolled)
+    )
   return (
     Array.isArray(i.transcript) &&
     i.transcript.every(isRec) &&
@@ -455,6 +501,14 @@ export function scenarioCapsuleParses(v: Readonly<Record<string, unknown>>): boo
 /** The captured native kernel request (conservation witnesses re-minted, every wire exchange re-sealed). */
 export function hydrateScenarioRequest(s: KisScenarioSnapshotV1): KisScenarioRequest {
   const c = s.scenario
+  if (c.family === 'cross_account_enrollment')
+    return {
+      family: c.family,
+      input: {
+        ...c.input,
+        transcript: c.input.transcript.map(x => ({ ...x, ...kisArmIdentityOf(x, kisArmIdentitySchemaOf(s)) })),
+      },
+    }
   if (c.family === 'same_tenant_refused_then_done') return { family: c.family, input: c.input }
   if (c.family === 'query_differential') return { family: c.family, input: c.input }
   if (c.family === 'field_scope_rls') return { family: c.family, input: c.input }
@@ -473,6 +527,11 @@ export function evaluateScenarioSnapshot(
   s: KisScenarioSnapshotV1,
 ): KisKernelResult {
   const r = hydrateScenarioRequest(s)
+  if (r.family === 'cross_account_enrollment') {
+    const v = evaluateCrossAccountEnrollmentOracle(r.input)
+    const reasonCode = v.confirmed ? null : v.rejectedBy
+    return { confirmed: v.confirmed, reasonCode, rejectedBy: reasonCode, reason: v.reason }
+  }
   if (r.family === 'query_differential') return replayQueryDifferentialRound(r.input)
   if (r.family === 'field_scope_rls') return replayFieldScopeRound(kernel, r.input)
   const v =

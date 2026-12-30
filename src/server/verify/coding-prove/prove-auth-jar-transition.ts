@@ -181,6 +181,11 @@ interface RoundAuthJarLedger {
 /** Round-scoped auth jar ledger, released deterministically by `state.deferred` at round end. */
 const ROUND_AUTH_JARS = new WeakMap<RoundState, RoundAuthJarLedger>()
 
+/** Host-owned jar lineage of a recorded round exchange; an untracked hop has no jar. */
+export function roundAuthJarIdOf(state: RoundState, exchangeId: string): string | null {
+  return ROUND_AUTH_JARS.get(state)?.byExchangeId.get(exchangeId)?.jarId ?? null
+}
+
 const jarMisuse = (problem: string): ProveSandboxApiMisuseError =>
   new ProveSandboxApiMisuseError(`kovo.jar: ${problem}`, JAR_USAGE)
 
