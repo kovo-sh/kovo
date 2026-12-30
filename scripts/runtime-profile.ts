@@ -197,6 +197,8 @@ export function buildHermeticNodeTestArgs(
 export interface ParsedTapCase {
   name: string
   status: 'pass' | 'fail' | 'skipped' | 'todo'
+  /** `suite`: a `describe` block recorded itself, because it was skipped whole or failed outside its cases. */
+  type: 'test' | 'suite'
   failureType: string
   location: string
   error: string
@@ -223,7 +225,8 @@ export interface ParsedTapResult {
  * Nested `describe()` / `t.test()` hierarchies are joined with ` > ` (matching TAP
  * 4-space indentation depth). Container rollups (`type: 'suite'` or parent tests whose
  * only failure is `failureType: 'subtestsFailed'`) are omitted so each failure maps
- * 1:1 to its actual failing leaf case.
+ * 1:1 to its actual failing leaf case. A skipped `describe` block is no rollup: node prints it as a childless suite
+ * with a SKIP directive and never names its cases, so it counts as one `skipped` case. (A `todo` block runs its cases.)
  */
 export function parseTapOutput(tapText: string, repoRoot?: string): ParsedTapResult {
   const lines = tapText.split(/\r?\n/)
@@ -310,11 +313,12 @@ export function parseTapOutput(tapText: string, repoRoot?: string): ParsedTapRes
         }
       }
 
+      const isSkippedBlock = type === 'suite' && directive === 'SKIP' && !hadChildren
       const isContainerRollup = (type === 'suite' || hadChildren) && (ok || failureType === 'subtestsFailed')
-      if (!isContainerRollup) {
+      if (isSkippedBlock || !isContainerRollup) {
         const status: ParsedTapCase['status'] =
           directive === 'SKIP' ? 'skipped' : directive === 'TODO' ? 'todo' : ok ? 'pass' : 'fail'
-        cases.push({ name: fullName, status, failureType, location, error })
+        cases.push({ name: fullName, status, type: type === 'suite' ? 'suite' : 'test', failureType, location, error })
       }
       i += 1
       continue
