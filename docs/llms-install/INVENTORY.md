@@ -143,6 +143,7 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - S3-12 [ref:troubleshooting] A lab whose app runs while a part of Kovo's is off is not ready; setup starts that part. «it is `lab_part_off`» «Setup starts those parts, and the app keeps running.»
 - S3-06 [ref:troubleshooting] `kovo up` starts the managed engine. «`kovo up` also starts Kovo's managed engine by itself.»
 - S3-11 [ref:troubleshooting] After an update from the first candidate each lab asks once whose folder it is; only the user answers. «each lab asks this once» «never answer for them» «Only if they say yes, run the `kovo lab boot … --same-app --json` command it gives.»
+- S3-13 [ref:troubleshooting] Kovo's Docker was killed: Kovo comes back by itself, the lab with setup; when a container from before stands in the way, relay what helps. «Kovo comes back without a command. The lab needs one: `kovo setup --json`.» «setup alone does not help» «there a restart of the computer helps»
 - S3-07 [core] Setup still running: wait and check again. «if `next.kind` is `running`, wait a few seconds and check again»
 - S3-09 [core] The message that brings the user back after a Windows restart. «"continue the Kovo setup" means this step»
 - S3-08 [dropped:expectation prose with no agent action] After a restart the user sees nothing.
