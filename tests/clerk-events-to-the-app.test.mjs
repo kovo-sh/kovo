@@ -306,7 +306,10 @@ test('a new account sends the app one signed `user.created` with what Clerk says
     ],
   })
   assert.equal(added.data.clerkUserId, 'user_1')
-  assert.match(added.message, /Kovo created the Clerk user ada\+clerk_test@example\.com .* in your own/)
+  assert.match(
+    added.message,
+    /Kovo created the Clerk user ada\+clerk_test@example\.com .* in your own/,
+  )
   assert.match(added.message, /the app answered HTTP 200\. That only says that the app took it/)
   assert.equal(engine.commands.filter(argv => argv.includes('exec')).length, 1)
   assert.equal(again(added), undefined)

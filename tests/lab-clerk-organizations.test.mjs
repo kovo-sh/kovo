@@ -100,7 +100,8 @@ function fakeClerk({ most = 5, organizationsOn = true, listsWhileOff = false } =
         return json(200, { ...found, members_count, max_allowed_memberships: most })
       }
       case 'GET users/:id/organization_memberships': {
-        if (!organizationsOn && !listsWhileOff) return refuse(403, 'made_up_off_code', 'Organizations are off.')
+        if (!organizationsOn && !listsWhileOff)
+          return refuse(403, 'made_up_off_code', 'Organizations are off.')
         const mine = state.memberships.filter(m => m.user === id)
         return page(
           mine.map(m => ({ role: m.role, organization: { id: m.org } })),
@@ -435,7 +436,8 @@ async function boot(lab, fetch, { left = [], personas = [] } = {}) {
       calls.push(args)
       const cmd = args.join(' ')
       if (left.some(kind => cmd.startsWith(kind))) return ok('left-over\n')
-      if (cmd.includes('.State.OOMKilled')) return ok('left-over web false 0 0001-01-01T00:00:00Z\n')
+      if (cmd.includes('.State.OOMKilled'))
+        return ok('left-over web false 0 0001-01-01T00:00:00Z\n')
       if (cmd.startsWith('ps -q --filter'))
         return ok(cmd.includes(`compose.project=${lab.project}`) ? 'ctr-web\n' : 'kovo0000f00d\n')
       if (cmd.includes('.Config.Env')) return ok('["KOVO_ALLOW_LOCAL_LAB=1"]\n')
@@ -851,7 +853,10 @@ test('a boot on new data names the accounts that the app has forgotten and what 
   }
   const [said, ...more] = await forgotten(HOOKED, { personas: [ada, bob, eve] })
   assert.deepEqual(more, [])
-  assert.match(said, /^The lab's data is new, .*no user for ada, bob, although Kovo still has these/)
+  assert.match(
+    said,
+    /^The lab's data is new, .*no user for ada, bob, although Kovo still has these/,
+  )
   const add = `kovo persona add --project ${PROJECT} --handle`
   assert.ok(
     said.includes(
