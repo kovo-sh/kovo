@@ -169,6 +169,17 @@ describe('TP: the form page the probe submits is weighed by the reviewer', () =>
     const path = `/invitations/3/accept?folder=${ROLE}`
     isShown('id', roundOf([opened({ path, responseBody: '<p>Invitation</p>' })]))
   })
+
+  test('a grant route opened with the credential the probe itself sends redeems nothing', () => {
+    const page = opened({
+      path: `/invitations/3?access_token=${TOKEN}`,
+      responseBody: '<p>Invitation</p>',
+    })
+    const path = `${FORM}?role_uuid=${ROLE}&access_token=${TOKEN}`
+    const s = roundOf([page], { path })
+    assert.deepEqual(scanOf(s), { hard: null, shown: ['g'] })
+    assert.equal(decide(s).kind, 'review')
+  })
 })
 
 describe('CLEAN: a read that may have handed the probe its access stays a hard pollution', () => {
