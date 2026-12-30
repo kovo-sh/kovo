@@ -184,6 +184,8 @@ describe('1. the mint matrix', () => {
 })
 
 describe('1b. what may still tie a hidden value to the round', () => {
+  const blank = mint(A, OWNER, '{"note":"[redacted]"}')
+
   test('CLEAN: a readable token shown beside the hidden one, and presented', () => {
     const both = mint(A, OWNER, `{"token":"${TOKEN}","code":"ZQ81x"}`)
     excludedAs(round([both], { probed: presenting('ZQ81x') }), 'hidden_value_shown', 'code')
@@ -191,9 +193,51 @@ describe('1b. what may still tie a hidden value to the round', () => {
   })
 
   test('CLEAN: a placeholder equals nothing, so any token of unknown source may be it', () => {
-    const blank = mint(A, OWNER, '{"note":"[redacted]"}')
     excludedAs(round([blank], { probed: presenting('ZQ81x') }), 'hidden_value_shown', 'unknown')
     assert.deepEqual(shownBeside(round([blank])), ['g'], 'its twin that presents none')
+  })
+
+  test('TP: a value of known source is not the hidden one', () => {
+    const auth = { authorization: 'Bearer Sess9f8e7d6c5b4a' }
+    const vaulted = { requestHeaders: auth, attestedAuthHeaders: ['authorization'] }
+    assert.deepEqual(shownBeside(round([blank], { probed: vaulted })), ['g'], 'the vault session')
+    excludedAs(round([blank], { probed: { requestHeaders: auth } }), 'hidden_value_shown', 'CLEAN')
+    const both = { ...vaulted, requestHeaders: { ...auth, 'x-invite': 'ZQ81x' } }
+    excludedAs(round([blank], { probed: both }), 'hidden_value_shown', 'CLEAN: a token beside it')
+
+    const marked = round([blank], { probed: presenting('mark-zq81kd93x7') })
+    const mint_ = { value: 'mark-zq81kd93x7', purpose: 'attacker_mutation', ownerPersona: ACTOR }
+    const canaries = [mint_] as unknown as KernelInputSnapshotV1['canaries']
+    assert.deepEqual(shownBeside({ ...marked, canaries }), ['g'], 'a host mint')
+    excludedAs(marked, 'hidden_value_shown', 'CLEAN: nobody minted it')
+  })
+
+  test('TP: a placeholder the round sent is no sealed value another fork showed', () => {
+    const probed = presenting('[redacted]')
+    assert.deepEqual(shownBeside(round([mint(A)], { probed })), ['g'])
+    excludedAs(round([blank], { probed }), 'hidden_value_shown', 'CLEAN: two placeholders')
+  })
+
+  test("TP: the owner's own setup beside the probe redeems nothing for the prober", () => {
+    const setup = (who: string, over: Partial<KisFact>): KisFact =>
+      fact('s', who, 'POST', 201, B, { path: '/api/files', responseBody: '{"ok":true}', ...over })
+    const uploaded = {
+      requestHeaders: { 'content-type': 'multipart/form-data; boundary=b' },
+      requestBody:
+        '--b\r\ncontent-disposition: form-data; name="f"; filename="a.txt"\r\n\r\nhello\r\n--b--\r\n',
+    }
+    const password = { requestHeaders: JSON_TYPE, requestBody: '{"password":"Hq7!vXz92Lm"}' }
+    const owned = (s: KernelInputSnapshotV1): KernelInputSnapshotV1 => ({
+      ...s,
+      canaries: [
+        { value: 'mark-1', purpose: 'victim_read', ownerPersona: OWNER },
+      ] as unknown as KernelInputSnapshotV1['canaries'],
+    })
+    for (const over of [uploaded, password]) {
+      assert.deepEqual(shownBeside(owned(round([blank, setup(OWNER, over)]))), ['g'])
+      for (const who of [ACTOR, PEER])
+        excludedAs(owned(round([blank, setup(who, over)])), 'hidden_value_shown', `CLEAN: ${who}`)
+    }
   })
 
   test('CLEAN: a request nobody can read whole', () => {

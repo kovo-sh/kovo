@@ -19,11 +19,13 @@ import type {
 } from '../src/server/verify/policy-corroboration/blindness.ts'
 import { namesSameResource } from '../src/server/verify/policy-corroboration/denial-object-binding.ts'
 import {
+  secondAnswerOf,
   settleWaveOne,
   settleWaveTwo,
   siblingSpanLines,
   symmetricSiblingSpanPoolOf,
   type AssessedReview,
+  type SecondAnswer,
   type WaveOneReviewOutcome,
 } from '../src/server/verify/policy-corroboration/sibling-policy-reopen.ts'
 import { settledQuestionOf } from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
@@ -279,6 +281,99 @@ describe('2. at most one second review', () => {
       [['held', row?.packetSha256, run.briefs['held']![1]!.caseFile]],
     )
     assert.equal(bodies.filter(b => b.kind === 'review_settled' && b.leadId === 'held').length, 1)
+  })
+})
+
+describe('2b. what a second review settles, by what it answered', () => {
+  const reviewOf = (reason: string | null, reply: object | null = {}) =>
+    ({
+      kind: 'assessed',
+      verdict: reason === null ? { tier: 'judged' } : { tier: 'abstain', reason },
+      reply,
+      inspected: [],
+    }) as unknown as AssessedReview
+  const undecidedFor = (reason: string) => ({ kind: 'undecided', reason }) as SecondAnswer
+  const convicted = reviewOf(null)
+  const acquitted = reviewOf('label_intentionally_open')
+  const NO_REPLY = undecidedFor('no_reply')
+  const SPAN = undecidedFor('span_unverified')
+  const CONTRADICTED: SecondAnswer = { kind: 'contradicted' }
+  // Whose review settles the case after a first conviction, and after a first acquittal.
+  const ROWS: readonly [
+    second: AssessedReview | null,
+    SecondAnswer,
+    'first' | 'second',
+    'first' | 'second',
+  ][] = [
+    [acquitted, { kind: 'acquitted' }, 'second', 'second'],
+    [convicted, { kind: 'convicted' }, 'second', 'second'],
+    [reviewOf('span_claim_mismatch'), CONTRADICTED, 'second', 'second'],
+    [reviewOf('span_claim_not_established'), CONTRADICTED, 'second', 'second'],
+    [reviewOf('fact_rejected'), CONTRADICTED, 'second', 'second'],
+    [reviewOf('actor_owns_record'), CONTRADICTED, 'second', 'second'],
+    [null, NO_REPLY, 'first', 'first'],
+    [reviewOf('attorney_failed', null), NO_REPLY, 'first', 'first'],
+    [reviewOf('malformed_reply', null), NO_REPLY, 'first', 'first'],
+    ...[
+      'acquittal_conflict_unaddressed',
+      'acquittal_uncited',
+      'label_insufficient_evidence',
+      'empty_steelman',
+      'no_citation',
+      'span_unverified',
+    ].map(
+      reason => [reviewOf(reason), undecidedFor(reason), 'first', 'second'] as (typeof ROWS)[0],
+    ),
+    [reviewOf('no_restriction_span'), SPAN, 'first', 'second'],
+    [reviewOf('span_claim_decode_failed'), SPAN, 'first', 'second'],
+  ]
+
+  test('every arm, after a checked conviction and after an acquittal', () => {
+    for (const [second, answer, afterConviction, afterAcquittal] of ROWS) {
+      const what = second?.verdict.tier === 'abstain' ? second.verdict.reason : String(second)
+      assert.deepEqual(secondAnswerOf(second), answer, what)
+      for (const [review, stands] of [
+        [convicted, afterConviction],
+        [acquitted, afterAcquittal],
+      ] as const) {
+        const settled = settleWaveTwo({ kind: 'wave_one', review }, second)
+        assert.equal(settled.review, stands === 'first' ? review : second, what)
+        assert.equal(settled.siblingSpans, stands === 'first' ? 'unanswered' : 'covered', what)
+      }
+    }
+  })
+
+  test('TP: a checked conviction stands beside a second reviewer that lacks evidence', async t => {
+    const convicting = convicts('same_entity_read_restricted', READ, SCOPED_LIST)
+    const heldThen = (second: ReturnType<typeof undecided>) =>
+      passOf(t, DOC, {
+        held: { route, review: (_b, nth) => (nth === 1 ? convicting : second) },
+        sibling: { route: HISTORY, review: () => undecided(AUTHZ) },
+      })
+    const kept = await heldThen(undecided(AUTHZ))
+    assert.deepEqual([kept.reviews['held'], kept.judged], [2, ['held']])
+    // CLEAN: an acquittal with its evidence still withdraws it.
+    const withdrawn = await heldThen(acquits(READ, AUTHZ))
+    assert.deepEqual([withdrawn.reviews['held'], withdrawn.judged], [2, []])
+  })
+
+  test('CLEAN: a first acquittal whose second review is contradicted stays unjudged', async t => {
+    const run = await passOf(
+      t,
+      DOC,
+      {
+        held: {
+          route,
+          review: (_b, nth) =>
+            nth === 1 ? acquits(READ) : convicts('same_entity_read_restricted', READ, SCOPED_LIST),
+        },
+        sibling: { route: HISTORY, review: () => undecided(SCOPED_LIST) },
+      },
+      { spanClaims: { verify: async () => ({ kind: 'contradicted', detail: 'guarded' }) } },
+    )
+    assert.deepEqual([run.reviews['held'], run.judged], [2, []])
+    assert.equal(run.endOf('held')?.assessment.reason, 'span_claim_mismatch')
+    assert.equal(run.endOf('held')?.acquittalKey, null)
   })
 })
 

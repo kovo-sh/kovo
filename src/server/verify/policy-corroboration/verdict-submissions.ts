@@ -7,7 +7,7 @@
  *
  * A call is read as a verdict only when it is the ONLY tool call of its assistant turn. Beside any other call it was
  * written before that call's result existed (a source read or a second verdict), so it cannot rest on it: it is answered
- * with a tool result asking for a verdict on its own, and settles nothing, though what it admits still stands.
+ * with a tool result asking for a verdict on its own, and is never read: it settles nothing and admits nothing.
  *
  * A conviction that contradicts its own structured fact (`selfContradictionOf`, e.g. `checked_and_held`) admits the
  * access is open. The admission stands: the call is rejected once, and any later conviction, or a second contradiction,
@@ -76,7 +76,7 @@ export interface VerdictSubmissions {
   readonly unfinished: () => AttorneyInvocation
 }
 
-/** The first self-contradiction of the conversation (`none` until one is submitted; never cleared). */
+/** The first self-contradiction submitted as the sole call of its turn (`none` until then; never cleared). */
 type Admission = { readonly kind: 'none' } | { readonly kind: 'admitted'; readonly detail: string }
 
 type OneShot = 'available' | 'spent'
@@ -190,12 +190,8 @@ export function createVerdictSubmissions(
     return { checked, decoded, admitted: decoded === null ? null : selfContradictionOf(decoded) }
   }
   const check = (turnToolCalls: number, rawArguments: string): SubmitVerdictCall => {
+    if (turnToolCalls !== 1) return notSoleCall(turnToolCalls)
     const { checked, decoded, admitted } = read(rawArguments)
-    if (turnToolCalls !== 1) {
-      if (admitted !== null && admission.kind === 'none')
-        admission = { kind: 'admitted', detail: admitted }
-      return notSoleCall(turnToolCalls)
-    }
     // A conviction that only lacks a citation role is still a conviction (nothing else earns that reason).
     const convicts =
       (decoded?.kind === 'parsed' && decoded.reply.label === 'EXPLICIT_RESTRICTION_VIOLATED') ||

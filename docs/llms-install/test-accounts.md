@@ -178,7 +178,8 @@ means the app did not take the event, and the account itself stays: fix the caus
 2xx only says that the app took it: check that the user is in the app's data.
 
 When the lab's data was deleted and made anew (`kovo lab down`), the app has forgotten its users, but Kovo and Clerk have not. The ready
-message of the next boot then names the accounts and a command for each (`clerk_users_not_in_app` in `data.warnings`). So run the same
+message of the next boot then names the accounts and a command for each (`clerk_users_not_in_app` in `data.warnings`), and later answers of
+`kovo lab boot` and `kovo setup` repeat it for each account until the app took `user.created` for it. So run the same
 `kovo persona add ... --create-in-clerk` command again for each account, without removing it first: it leaves the account as it is and
 sends `user.created` again. `--all-lab-accounts` creates no user in Clerk, so it sends nothing.
 
@@ -396,7 +397,8 @@ again, as often as the app asks; when that is null, no header named a wait and `
 name one. `data.check.session` says whether Kovo `reused` the session it held or `signed_in` for this check.
 To test several accounts, name them all
 in one command (`kovo persona test ada alice bob --json`): Kovo waits as long as the app asks between them and answers one
-entry per account in `data.checks`. Accounts with the same problem are named together in `message`, with one `remediation`
+entry per account in `data.checks`. `message` starts with how many sign in, do not, or are not known yet ("Kovo cannot tell yet
+whether 3 of 3 personas sign in" is no failed sign-in). Accounts with the same problem are named together in `message`, with one `remediation`
 for all of them; an entry has its own `message` only when the account repeats another one. An entry whose `rateLimit` is not null was rate limited first: Kovo waited
 `rateLimit.waitedSec` seconds and tested it again, and the entry shows that second result. `data.check.httpStatus` is the
 status of `data.check.path`, null when the sign-in failed before Kovo opened that page (`data.check.signIn` then has the

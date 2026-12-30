@@ -1035,7 +1035,7 @@ describe('clean-twin FP pins: closed facts, sticky admissions, executable restri
       assert.equal(factScopeOf(c), 'not_access_control', c)
   })
 
-  test('an admitted fact is locked for the conversation, whichever turn admitted it', async t => {
+  test('a fact admitted by a sole call is locked for the conversation; a discarded parallel draft admits nothing', async t => {
     const dir = mkdtempSync(join(tmpdir(), 'tier3-sticky-'))
     t.after(() => rmSync(dir, { recursive: true, force: true }))
     const item = loadG4Cases().find(c => c.expected === 'violation')!
@@ -1067,11 +1067,19 @@ describe('clean-twin FP pins: closed facts, sticky admissions, executable restri
       },
     }
     assert.equal(open().submit(1, args()).kind, 'accepted', 'control: the same defect alone passes')
-    for (const turnToolCalls of [1, 2]) {
-      const s = open()
-      assert.equal(s.submit(turnToolCalls, grant).kind, 'rejected')
-      assert.deepEqual(s.submit(1, args()), refused)
-    }
+    const sole = open()
+    assert.equal(sole.submit(1, grant).kind, 'rejected')
+    // The latch is permanent: a parallel call in between is not read, so it clears nothing either.
+    assert.equal(sole.submit(2, args()).kind, 'rejected')
+    for (let again = 0; again < 2; again += 1) assert.deepEqual(sole.submit(1, args()), refused)
+    const drafted = open()
+    const draft = drafted.submit(2, grant)
+    assert.ok(draft.kind === 'rejected')
+    assert.match(draft.toolResult, /not_sole_tool_call/)
+    assert.deepEqual(drafted.submit(1, args()), {
+      kind: 'accepted',
+      invocation: { kind: 'submitted', args: JSON.parse(args()) },
+    })
     const acquitted = open()
     acquitted.submit(1, grant)
     const label = OPEN

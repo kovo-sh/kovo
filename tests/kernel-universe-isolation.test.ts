@@ -407,17 +407,17 @@ describe('closed round: only named arms run between the plant and the probe', ()
   })
 })
 
-describe('closed round: attested plain reads are named apart from a possible mutation, and never confirm', () => {
+describe('closed round: sealed inert hops keep a fork round closed, a possible mutation opens it', () => {
   const JSON_TYPE = ['content-type', 'application/json'] as const
   const MUTATION = 'in_fork_intervening_mutation'
-  const SAFE_READ = 'in_fork_intervening_safe_read'
+  const ISOLATED = 'isolated'
   const read = (who: Who, target: string, json: unknown, over: Partial<Hop> = {}): Hop =>
     hop('extra', who, `GET ${target}`, json, { answered: [JSON_TYPE], ...over })
   const readback = read('bob', locator.target, { title: CANARY })
   const refused = (status: number, who: Who): Hop =>
     read(who, probe.target, { error: 'refused' }, { status })
 
-  it('an owner readback, a refused read and a repeat of the control are safe reads, still refused', () => {
+  it('TP: an owner readback, a refused read and a repeat of the control leave the round isolated', () => {
     const safe: Readonly<Record<string, Hop>> = {
       'owner readback': readback,
       'owner HTML page': { ...readback, text: '<html><body>Notes</body></html>' },
@@ -428,14 +428,73 @@ describe('closed round: attested plain reads are named apart from a possible mut
       'control repeat': read('alice', control.target, { title: 'mine' }),
     }
     for (const [name, extra] of Object.entries(safe))
-      assert.equal(judge(inWindow(extra)), SAFE_READ, name)
-    assert.equal(judge(ROUND), 'isolated', 'TP twin: the round without the extra read')
+      assert.equal(judge(inWindow(extra)), ISOLATED, name)
+    assert.equal(
+      judge(inWindow(...Object.values(safe).map((h, i) => ({ ...h, id: `x${i}` })))),
+      ISOLATED,
+    )
   })
 
-  it('a query is a safe read only on a target the round itself names', () => {
+  const bounce = (target: string, location: string, over: Partial<Hop> = {}): Hop =>
+    read(null, target, null, { status: 302, text: '', answered: [['Location', location]], ...over })
+
+  it('TP: a refusal or an anonymous login bounce is inert even on a query-bearing request', () => {
+    const inert: Readonly<Record<string, Hop>> = {
+      'anon 302 /login/ on the probed object': bounce(probe.target, '/login/'),
+      'anon 302 carrying the request back': bounce(
+        '/reports?page=2',
+        '/login/?next=%2Freports%3Fpage%3D2',
+      ),
+      'a 403 on a query': { ...refused(403, 'alice'), target: '/api/notes?owner=bob' },
+      'a 401 on a query': { ...refused(401, null), target: '/api/notes?owner=bob' },
+      'a 404 on a query': { ...refused(404, 'alice'), target: '/invites/accept?token=abc' },
+    }
+    for (const [name, extra] of Object.entries(inert))
+      assert.equal(judge(inWindow(extra)), ISOLATED, name)
+  })
+
+  it('FP: a redemption that lands on a login page, or an unproven bounce, stays a mutation', () => {
+    const unproven: Readonly<Record<string, Hop>> = {
+      'GET /invites/accept?token=abc -> 200': read('alice', '/invites/accept?token=abc', {
+        team: 'Joined',
+      }),
+      'the same accept by the owner': read('bob', '/invites/accept?token=abc', { team: 'Joined' }),
+      'a consumed link landing on login': bounce('/verify?token=abc', '/login/'),
+      'a consumed path link landing on login': bounce('/verify/482913', '/login/?next=/home'),
+      'a consumed link with an empty next': bounce('/verify?token=abc', '/login/?next='),
+      'a signed-in bounce': { ...bounce(probe.target, '/login/'), who: 'alice' },
+      'a bounce setting a cookie': bounce(probe.target, '/login/', {
+        answered: [
+          ['Location', '/login/'],
+          ['Set-Cookie', 'sid=1'],
+        ],
+      }),
+      'a bounce to another origin': bounce(probe.target, 'https://idp.example.test/login'),
+      'a scheme-relative bounce': bounce(probe.target, '//idp.example.test/login'),
+      'a redirect elsewhere': bounce(probe.target, '/joined'),
+      'two locations': bounce(probe.target, '/login/', {
+        answered: [
+          ['Location', '/login/'],
+          ['Location', '/joined'],
+        ],
+      }),
+      'a POST bounce': { ...bounce(probe.target, '/login/'), method: 'POST' },
+    }
+    for (const [name, extra] of Object.entries(unproven))
+      assert.equal(judge(inWindow(extra)), MUTATION, name)
+  })
+
+  it('FP: an owner GET on a route the round never read may publish the object', () => {
+    const publish = read('bob', `${locator.target}/publish`, { title: CANARY })
+    assert.equal(judge(inWindow(publish)), MUTATION)
+    assert.equal(judge(inWindow(readback)), ISOLATED, 'TP twin: the owner re-reads its locator')
+  })
+
+  it('FP: a served query is a possible mutation, even on a target the round itself names', () => {
     const paged = (h: Hop): Hop => ({ ...h, target: `${h.target}?view=a` })
     const round = [paged(control), plant, paged(locator)]
-    assert.equal(judge([...round, paged(readback), paged(probe)]), SAFE_READ)
+    assert.equal(judge([...round, paged(readback), paged(probe)]), MUTATION)
+    assert.equal(judge([...round, paged(probe)]), ISOLATED, 'TP twin: no extra read')
     const other = { ...readback, target: `${locator.target}?view=b` }
     assert.equal(judge([...round, other, paged(probe)]), MUTATION)
   })
@@ -505,8 +564,8 @@ describe('closed round: attested plain reads are named apart from a possible mut
     const own = [plant, locator, refused(403, 'alice'), control, probe]
     assert.equal(
       judge(own),
-      SAFE_READ,
-      'twin: a control that is the probe with its address swapped',
+      ISOLATED,
+      'TP twin: a control that is the probe with its address swapped',
     )
   })
 })

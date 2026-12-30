@@ -8,6 +8,7 @@
  *   - a clean twin that fired, or an execution the host did not seal, opens none.
  *   - the lead reaches the reviewer as a `stored_sink_execution` review whose case file states the execution without a
  *     config role; a polluted round is excluded;
+ *   - an AuthZ lead on the same page load keeps its own review beside it, and two AuthZ leads still fold to one;
  *   - an escaping defect convicts there and on no access-control review; an intended markup editor acquits.
  */
 import assert from 'node:assert/strict'
@@ -34,7 +35,10 @@ import {
   thinWireEffectOf,
   type ThinWireSettlement,
 } from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
-import { selectUnifiedReviewCandidates } from '../src/server/verify/policy-corroboration/unified-intake.ts'
+import {
+  oneReviewPerProbeExchange,
+  selectUnifiedReviewCandidates,
+} from '../src/server/verify/policy-corroboration/unified-intake.ts'
 import {
   ADJUDICATION_FACT_SPECS,
   basisConvicts,
@@ -46,7 +50,10 @@ import {
   settleTier2Assessment,
   type LabelPermutation,
 } from '../src/server/verify/policy-corroboration/verdict.ts'
-import type { KernelInputSnapshotV1 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
+import type {
+  KernelInputSnapshotV1,
+  KisFact,
+} from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { repoPath } from './helpers/branded-seams.ts'
 import { leadWitness, leadWitnessesOf } from './helpers/lead-witness.ts'
 import {
@@ -63,6 +70,7 @@ import {
   settledRound,
   type RoundShape,
 } from './helpers/stored-execution-round.ts'
+import { rankedAbove } from './helpers/wire-dominance.ts'
 
 /** The round of `shape`, rejected by Tier 1, and what the selector makes of it. */
 async function rejectedRound(shape: RoundShape) {
@@ -242,6 +250,52 @@ test('the lead is reviewed on its sealed execution, which the case file states i
   const excluded = intakeOf(polluted, lead)
   assert.ok(excluded.kind === 'excluded', excluded.kind)
   assert.equal(excluded.reason, 'state_pollution')
+})
+
+test('one page load under two axes: the AuthZ lead and the stored-script lead are both reviewed', async () => {
+  const { snapshot, lead } = await reviewedRound()
+  const probeId = snapshot.claims.probe
+  const fact = (exchangeId: string, who: string, status: number): KisFact => ({
+    ...{ exchangeId, seq: null, origin: lead.origin, method: 'GET', path: '/api/docs/7', status },
+    ...{ actorPersona: who, actorTenant: 'team-a', stateUniverse: { kind: 'canonical' } },
+    ...(status === 200 ? { responseBody: '{"id":7,"title":"Plan"}' } : {}),
+  })
+  const [probe, refused] = [fact(probeId, 'prober', 200), fact('peer', 'reviewer', 403)]
+  /** The same page load disclosed a record a higher-ranked peer is refused. */
+  const disclosed = (oracle: string): KernelInputSnapshotV1 => ({
+    ...{ schemaVersion: 1, oracle, opId: null, outcome: 'rejected' },
+    ...{ reasonCode: 'missing_role_restriction_premise', failedStage: null },
+    facts: [probe, refused, ...rankedAbove(refused, probe)],
+    claims: { probe: probeId, anonControls: [], controls: [], transcript: [probeId, 'peer'] },
+    ...{ personas: [], canaries: [], policyPremise: null },
+    verdict: { confirmed: false, reasonCode: 'r', rejectedBy: 'r', reason: 'rejected' },
+  })
+  const authz = (id: string, vulnClass: string): StoredVerificationLead => ({
+    ...{ ...lead, id, vulnClass },
+    admitClass: 'premise_gap',
+  })
+  const cases = new Map([
+    [lead, snapshot],
+    [authz('rbac', 'intra_tenant_rbac'), disclosed('intra_tenant_rbac')],
+    [authz('tenancy', 'tenancy_canary'), disclosed('tenancy_canary')],
+  ])
+  const { leads, duplicates } = oneReviewPerProbeExchange(
+    {
+      witnessesOf: l => leadWitnessesOf([leadWitness(l, cases.get(l)!, `kis-${l.id}`)]),
+      ...{ observedDenialsOf: () => [], authority: NO_RUN_AUTHORITY, effects: WIRE_ONLY },
+      ...{ source: NO_SOURCE_FACTS, isAcquitted: () => false, isConvicted: () => false },
+    },
+    [...cases.keys()],
+  )
+  assert.deepEqual(
+    leads.map(l => l.id),
+    [lead.id, 'rbac'],
+  )
+  assert.deepEqual(
+    duplicates.map(d => [d.lead.id, d.reviewedAs.id, d.probeExchangeId]),
+    [['tenancy', 'rbac', probeId]],
+    'CLEAN: two claims on one disclosure still buy one review',
+  )
 })
 
 test('clean twin: a round whose writer outranks its viewer has no live effect and no execution line', async () => {
