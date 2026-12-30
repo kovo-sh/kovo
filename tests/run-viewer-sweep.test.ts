@@ -23,7 +23,7 @@ import { createProjectPersona } from '../src/server/boundary/custody/vault.ts'
 import { Store } from '../src/server/store.ts'
 import { parseRemoteDest } from '../tools/run-viewer/collect/deliver.ts'
 import { type Manifest, readManifest, recordRun } from '../tools/run-viewer/collect/manifest.ts'
-import { destProblem, storageReport } from '../tools/run-viewer/collect/sweep-runs.ts'
+import { destProblem, storageReport } from '../tools/run-viewer/collect/destination.ts'
 
 const VIEWER = join(import.meta.dirname, '../tools/run-viewer')
 const SWEEP = join(VIEWER, 'collect/sweep.mts')

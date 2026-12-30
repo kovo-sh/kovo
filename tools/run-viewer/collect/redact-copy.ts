@@ -5,17 +5,11 @@
 import { constants as bufferConstants } from 'node:buffer'
 import {
   chmodSync,
-  closeSync,
   constants,
   copyFileSync,
   existsSync,
-  fstatSync,
-  openSync,
-  readFileSync,
   statSync,
-  writeFileSync,
 } from 'node:fs'
-import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import {
   isRedactionPlaceholder,
@@ -34,10 +28,6 @@ import {
   splitForRedaction,
 } from '../../../src/server/redact.ts'
 
-export const CLEANED_MARKER = '.viewer-cleaned.json'
-const CLEANER_SCHEMA_VERSION = 1
-const CLEANER = 'vis2-collect'
-
 export interface Cleaner {
   readonly secrets: readonly NamedSecret[]
   /**
@@ -45,38 +35,6 @@ export interface Cleaner {
    * blank as if it were a login session, so nothing would say any more which agent a record belongs to.
    */
   readonly isOwnId: (value: string) => boolean
-}
-
-export function writeCleanedMarker(dir: string, runId: string, fromHost: string, at: string): void {
-  const marker = {
-    version: CLEANER_SCHEMA_VERSION,
-    cleanedAt: at,
-    runId,
-    fromHost,
-    cleaner: CLEANER,
-  }
-  writeFileSync(join(dir, CLEANED_MARKER), `${JSON.stringify(marker, null, 2)}\n`, {
-    mode: 0o600,
-    flag: 'wx',
-  })
-}
-
-/** Whether `dir` is a copy of this run that was marked cleaned; a missing, damaged or other run's marker says no. */
-export function isMarkedCleaned(dir: string, runId: string): boolean {
-  const path = join(dir, CLEANED_MARKER)
-  if (!existsSync(path)) return false
-  let marker: Record<string, unknown> | null
-  try {
-    marker = JSON.parse(readRegularFile(path).toString('utf8')) as Record<string, unknown> | null
-  } catch {
-    return false // half-written: nothing vouches for this folder's text
-  }
-  return (
-    marker?.version === CLEANER_SCHEMA_VERSION &&
-    marker.runId === runId &&
-    marker.cleaner === CLEANER &&
-    typeof marker.cleanedAt === 'string'
-  )
 }
 
 // Shapes the shared redactor leaves in saved exchanges, which Kovo's confirmation checks read back, or cannot see without
@@ -494,17 +452,6 @@ export function cleanFileText(text: string, cleaner: Cleaner): string {
   return isJsonLines
     ? lines.map(line => cleanText(line, cleaner)).join('\n')
     : cleanPlainText(text, cleaner)
-}
-
-/** Bytes of a regular file, refusing a symlink swapped in since the folder was listed. */
-export function readRegularFile(path: string): Buffer {
-  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
-  try {
-    if (!fstatSync(fd).isFile()) throw new Error('not a regular file')
-    return readFileSync(fd)
-  } finally {
-    closeSync(fd)
-  }
 }
 
 const fileStamp = (path: string): string => {
