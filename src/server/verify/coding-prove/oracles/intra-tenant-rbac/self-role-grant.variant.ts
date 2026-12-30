@@ -35,6 +35,7 @@ import { dispatchExchange } from '../../prove-host-dispatch.ts'
 import { evidenceFactLog } from '../../prove-host-ports.ts'
 import { roundHostOrder } from '../../prove-host-order.ts'
 import {
+  restrictionTargetOf,
   sourceMassAssignPremise,
   WHITEBOX_CITATION_HINT,
   whiteboxRestrictionCitationOf,
@@ -491,7 +492,7 @@ function selfGrantPremiseOf(
     premise,
   })
   const probe = slot.get('probe')!
-  const target = { method: probe.method, path: probe.path, opId: null, fieldPath }
+  const target = restrictionTargetOf(probe, null, fieldPath)
   const exchanges = state.exchanges
   const skeleton = slot.get('twinControl')
   const schema = sourceMassAssignPremise({
@@ -502,6 +503,7 @@ function selfGrantPremiseOf(
     opId: '',
     hostOrder: id => roundHostOrder(state, id),
   })
+  if (schema.kind === 'resolved') core.onCounter?.('coding_prove.self_grant.schema_media_bound')
   if (schema.kind === 'resolved' && skeleton === undefined)
     return {
       kind: 'gap',

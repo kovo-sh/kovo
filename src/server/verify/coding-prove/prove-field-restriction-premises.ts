@@ -8,7 +8,8 @@
  *   - `schema_read_only`: ONLY a positive declaration on the request schema of the OpenAPI / Swagger operation whose
  *     path template matches the runtime probe path: `readOnly: true` on the field (or an ancestor), or a closed object
  *     (`additionalProperties: false`) that does not list the field. A field merely absent from an open schema proves
- *     nothing and is rejected. `$ref`s resolve inside the document only; `oneOf` / `anyOf` fail closed.
+ *     nothing and is rejected. `$ref`s resolve inside the document only; `oneOf` / `anyOf` fail closed. The operation
+ *     must declare the concrete media type the probe sent, and every media type it declares must restrict the field.
  *   - `whitebox_declared_restriction`: an in-repo `file:line` anchor the host re-reads; the restricted field's leaf
  *     name must occur as a whole identifier token on the anchored line.
  *   - `cross_tenant_reference`: a host mint of a foreign-tenant object id owned by another persona.
@@ -28,6 +29,7 @@ import { isValidBaselineObjectId } from '../../kernel/oracles/tenancy-secondary-
 import { isNamedTenant, normStr } from '../../kernel/support/tenant-identity.ts'
 import type { ProveSourceRepoPort } from './prove-host-core.ts'
 import { attestHostVerifiedPremise } from '../../core/host-verified-premise.ts'
+import { requestMediaTypeOf } from '../inline/race-twin-request-identity.ts'
 
 /** The runtime operation a premise must bind: the probe's host-recorded method and concrete path. */
 export interface FieldRestrictionTarget {
@@ -35,6 +37,8 @@ export interface FieldRestrictionTarget {
   readonly path: string
   /** Decoded operation id of multiplexed transports; `null` for path-addressed REST / tRPC. */
   readonly opId: string | null
+  /** The probe's request media type as sent (`requestMediaTypeOf`: lowercase, no parameters; `''` = none sent). */
+  readonly mediaType: string
   /** DTO-relative restricted write path (the kernel's cleaned `restrictedWritePath`). */
   readonly fieldPath: JsonPath
 }
@@ -78,10 +82,13 @@ export type FieldRestrictionRejectReason =
   | 'schema_operation_unbound'
   | 'schema_operation_ambiguous'
   | 'schema_request_body_absent'
+  | 'schema_media_type_unbound'
+  | 'schema_media_type_unmodeled'
   | 'schema_ref_unresolved'
   | 'schema_composition_ambiguous'
   | 'schema_field_writable'
   | 'schema_field_merely_omitted'
+  | 'premise_field_address_undecidable'
   | 'restriction_undeclared'
   | 'mint_not_foreign'
 
@@ -429,45 +436,123 @@ function schemaRestriction(
     }
   const { key, template, pathItem, op } = matches[0]!
   const opRef = `#/paths/${pointerSeg(key)}/${method}`
-  const bodies = requestSchemas(op, pathItem, opRef)
+  const bodies = requestSchemas(root, op, pathItem, opRef, target.mediaType)
+  if ('reason' in bodies) return bodies
   if (bodies.length === 0)
     return {
       reason: 'schema_request_body_absent',
-      detail: 'operation declares no JSON request schema',
+      detail: 'operation declares no request schema for the probe media type',
     }
-  let first: SchemaHit | null = null
+  let own: SchemaHit | null = null
   for (const body of bodies) {
-    const hit = walkField(root, sf, body.node, body.ref, target.fieldPath, template)
+    const hit = walkField(root, sf, body, target.fieldPath, template)
     if ('reason' in hit) return hit
-    first ??= hit
+    if (body.bound) own ??= hit
   }
-  return first!
+  return own!
 }
 
-/** JSON request schemas of an operation: OpenAPI 3 `requestBody.content[*json*].schema`, Swagger 2 `in: body`. */
+/** How a modeled request media type names its fields: JSON members exactly, form / multipart fields in any case. */
+type FieldNaming = 'exact' | 'any_case'
+
+/** The naming rule of a request media type essence; `null` = a type (or a range) the host cannot walk field by field. */
+function fieldNamingOf(essence: string): FieldNaming | null {
+  if (essence === 'application/x-www-form-urlencoded' || essence === 'multipart/form-data')
+    return 'any_case'
+  return essence.endsWith('/json') || essence.endsWith('+json') ? 'exact' : null
+}
+
+interface RequestSchema {
+  readonly node: ts.Expression
+  readonly ref: string
+  readonly naming: FieldNaming
+  /** This entry declares the probe's own media type (the others must restrict the field too, but never bind it). */
+  readonly bound: boolean
+}
+
+/**
+ * Every request schema of an operation, one of them bound to the concrete `mediaType` the probe sent: OpenAPI 3
+ * `requestBody.content` (a server picks its parser per media type, so an entry that leaves the field open voids the
+ * restriction) and, for a JSON probe only, Swagger 2 `in: body` (a form there is `in: formData`).
+ */
 function requestSchemas(
+  root: JsonObj,
   op: JsonObj,
   pathItem: JsonObj,
   opRef: string,
-): { node: ts.Expression; ref: string }[] {
-  const ts = compiler()
-  const out: { node: ts.Expression; ref: string }[] = []
-  const content = objAt(op, 'requestBody') && objAt(objAt(op, 'requestBody')!, 'content')
-  if (content)
-    for (const p of content.properties) {
-      const media = keyOf(p)
-      if (
-        media === null ||
-        !ts.isPropertyAssignment(p) ||
-        !ts.isObjectLiteralExpression(p.initializer)
-      )
-        continue
-      const base = media.split(';')[0]!.trim().toLowerCase()
-      if (base !== 'application/json' && !base.endsWith('+json')) continue
-      const schema = member(p.initializer, 'schema')?.initializer
-      if (schema)
-        out.push({ node: schema, ref: `${opRef}/requestBody/content/${pointerSeg(media)}/schema` })
+  mediaType: string,
+): RequestSchema[] | Failure {
+  const naming = fieldNamingOf(mediaType)
+  if (naming === null)
+    return {
+      reason: 'schema_media_type_unbound',
+      detail: `the probe sent '${mediaType || 'no Content-Type'}', not a JSON, urlencoded or multipart form body`,
     }
+  const out = contentSchemas(root, op, opRef, mediaType)
+  if ('reason' in out) return out
+  return naming === 'exact'
+    ? [...out, ...swaggerBodySchemas(root, op, pathItem, opRef, mediaType)]
+    : out
+}
+
+/** OpenAPI 3 `requestBody.content` entries (`[]` = none declared). */
+function contentSchemas(
+  root: JsonObj,
+  op: JsonObj,
+  opRef: string,
+  mediaType: string,
+): RequestSchema[] | Failure {
+  const ts = compiler()
+  const requestBody = member(op, 'requestBody')?.initializer
+  if (!requestBody) return []
+  const body = deref(root, requestBody, `${opRef}/requestBody`)
+  if ('reason' in body) return body
+  const out: RequestSchema[] = []
+  for (const p of objAt(body.obj, 'content')?.properties ?? []) {
+    const media = keyOf(p)
+    if (media === null || !ts.isPropertyAssignment(p))
+      return { reason: 'schema_unparseable', detail: `${body.ref}/content has a malformed entry` }
+    const ref = `${body.ref}/content/${pointerSeg(media)}`
+    const essence = requestMediaTypeOf({ 'content-type': media })
+    const naming = fieldNamingOf(essence)
+    if (naming === null)
+      return {
+        reason: 'schema_media_type_unmodeled',
+        detail: `${ref} accepts a body the host cannot check for the field`,
+      }
+    const schema = ts.isObjectLiteralExpression(p.initializer)
+      ? member(p.initializer, 'schema')?.initializer
+      : undefined
+    if (!schema)
+      return {
+        reason: 'schema_field_writable',
+        detail: `${ref} declares no schema, so it accepts any field`,
+      }
+    out.push({ node: schema, ref: `${ref}/schema`, naming, bound: essence === mediaType })
+  }
+  if (out.length > 0 && !out.some(s => s.bound))
+    return {
+      reason: 'schema_media_type_unbound',
+      detail: `${body.ref}/content declares no '${mediaType}' entry, the media type the probe sent`,
+    }
+  return out
+}
+
+/** Swagger 2 `in: body` schemas; a declared `consumes` (the operation's, else the document's) must list `mediaType`. */
+function swaggerBodySchemas(
+  root: JsonObj,
+  op: JsonObj,
+  pathItem: JsonObj,
+  opRef: string,
+  mediaType: string,
+): RequestSchema[] {
+  const ts = compiler()
+  const consumes = (member(op, 'consumes') ?? member(root, 'consumes'))?.initializer
+  const consumed = (el: ts.Expression): boolean =>
+    ts.isStringLiteral(el) && requestMediaTypeOf({ 'content-type': el.text }) === mediaType
+  if (consumes && !(ts.isArrayLiteralExpression(consumes) && consumes.elements.some(consumed)))
+    return []
+  const out: RequestSchema[] = []
   for (const [owner, ownerRef] of [
     [op, opRef],
     [pathItem, opRef.slice(0, opRef.lastIndexOf('/'))],
@@ -477,7 +562,8 @@ function requestSchemas(
     params.elements.forEach((el, i) => {
       if (!ts.isObjectLiteralExpression(el) || strAt(el, 'in') !== 'body') return
       const schema = member(el, 'schema')?.initializer
-      if (schema) out.push({ node: schema, ref: `${ownerRef}/parameters/${i}/schema` })
+      const ref = `${ownerRef}/parameters/${i}/schema`
+      if (schema) out.push({ node: schema, ref, naming: 'exact', bound: true })
     })
   }
   return out
@@ -524,19 +610,21 @@ const isFalse = (n: ts.Expression | undefined): boolean =>
 
 /**
  * Walk `fieldPath` down a request schema. `readOnly: true` on the field or any ancestor proves the restriction; a
- * missing field proves it only under `additionalProperties: false` on its (non-composed) parent object.
+ * missing field proves it only under `additionalProperties: false` on its (non-composed) parent object. Form binders
+ * commonly match names in any case, so a form field is its declared case variant, and two variants are ambiguous.
  */
 function walkField(
   root: JsonObj,
   sf: ts.SourceFile,
-  schemaNode: ts.Expression,
-  schemaRef: string,
+  schema: RequestSchema,
   fieldPath: JsonPath,
   pathTemplate: string,
 ): SchemaHit | Failure {
   const ts = compiler()
-  let node = schemaNode
-  let ref = schemaRef
+  const anyCase = schema.naming === 'any_case'
+  const names = (key: string | null, seg: string): boolean =>
+    key === seg || (anyCase && key?.toLowerCase() === seg.toLowerCase())
+  let { node, ref } = schema
   for (let i = 0; i <= fieldPath.length; i++) {
     const d = deref(root, node, ref)
     if ('reason' in d) return d
@@ -572,19 +660,29 @@ function walkField(
         if ('reason' in part) return part
         parts.push(part)
       }
-    const owners = parts.flatMap(p => {
-      const prop = objAt(p.obj, 'properties') && member(objAt(p.obj, 'properties')!, seg)
-      return prop ? [{ prop, ref: `${p.ref}/properties/${pointerSeg(seg)}` }] : []
-    })
+    const owners = parts.flatMap(p =>
+      (objAt(p.obj, 'properties')?.properties ?? []).flatMap(prop => {
+        const key = keyOf(prop)
+        return key !== null && names(key, seg) && ts.isPropertyAssignment(prop)
+          ? [{ prop, ref: `${p.ref}/properties/${pointerSeg(key)}` }]
+          : []
+      }),
+    )
     if (owners.length > 1)
       return {
         reason: 'schema_composition_ambiguous',
-        detail: `${d.ref}: '${seg}' declared by several allOf parts`,
+        detail: `${d.ref}: '${seg}' is declared more than once (allOf parts or case variants)`,
       }
     if (owners.length === 1) {
       ;[node, ref] = [owners[0]!.prop.initializer, owners[0]!.ref]
       continue
     }
+    // `user[role]` / `user.role` may bind a nested declared field, so its literal absence proves no omission.
+    if (anyCase && ['[', ']', '.'].some(c => seg.includes(c)))
+      return {
+        reason: 'premise_field_address_undecidable',
+        detail: `${d.ref}: structured form key '${seg}' is not a declared property name`,
+      }
     const closed = member(d.obj, 'additionalProperties')
     if (parts.length === 1 && isFalse(closed?.initializer))
       return {
@@ -598,5 +696,5 @@ function walkField(
       detail: `${d.ref} omits '${seg}' without a closed (additionalProperties: false) object declaration`,
     }
   }
-  return { reason: 'schema_field_writable', detail: `${schemaRef} declares the field writable` }
+  return { reason: 'schema_field_writable', detail: `${schema.ref} declares the field writable` }
 }
