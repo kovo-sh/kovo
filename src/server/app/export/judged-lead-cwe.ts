@@ -1,14 +1,16 @@
 /**
- * The CWE a Tier 2 record is exported under. Every class the host can admit a lead under has a case in
- * {@link cweOfJudgedClass}: a class without one is a `tsc` error, never a judged lead that a CWE-keyed reader drops. A case states what a Tier 1
- * finding of the class reports: its own `src/vuln-taxonomy.ts` entry, else the one of the class its proof settles as.
+ * The CWE a Tier 2 record is exported under: what a Tier 1 finding of its class reports, so a CWE-keyed reader never drops
+ * a judged lead. That is the class's own `src/vuln-taxonomy.ts` entry, else the entry of the class its proof settles as.
+ * A route states that class on its own row (`kernelVulnClass`); every other name the host seals has a case here.
  */
 import { assertNever } from '../../../shared/run-status.ts'
 import { lookupVulnTaxonomy } from '../../../vuln-taxonomy.ts'
 import type { CausalProofFamily } from '../../kernel/index.ts'
 import type { ProtocolStateOracleId } from '../../kernel/oracles/protocol-state-helpers.ts'
 import type { V8OracleFamilyId } from '../../oracle-spec.ts'
+import type { ProveSettlementKind } from '../../verify/coding-prove/oracle-spec-compile.ts'
 import type { GeneratedRouteName } from '../../verify/coding-prove/oracles/generated-oracle-specs.ts'
+import { routesOfLabel } from '../../verify/coding-prove/prove-oracle-routing.ts'
 import {
   settledQuestionOf,
   type SettledQuestion,
@@ -18,18 +20,17 @@ import type { KisScenarioFamily } from '../../verify/replay/kis-extended-capsule
 
 type CweId = `CWE-${number}`
 
-/** Every name the host seals a rejected round under, which is the class its lead is stored as. */
-export type AdmittedLeadClass =
-  | GeneratedRouteName
+/** Every kernel family the host seals a rejected round under, which is the class its lead is stored as. */
+export type SealedFamily =
   | CausalProofFamily
   | ProtocolStateOracleId
   | V8OracleFamilyId
   | KisScenarioFamily
   | KisKernelFamily
-  /** Names routes seal under instead of their own (`RouteRow.sealedAs`). */
-  | 'access_control'
   | 'matrix_sweep'
-  | 'browser_exec'
+
+/** The families no route row answers for: a new one without a case below is a `tsc` error. */
+type RowlessFamily = Exclude<SealedFamily, GeneratedRouteName | ProveSettlementKind>
 
 /** The CWE of a claim no registry names, from the question its review argued. */
 function cweOfQuestion({ kind }: SettledQuestion): CweId {
@@ -43,82 +44,49 @@ function cweOfQuestion({ kind }: SettledQuestion): CweId {
   }
 }
 
-/** A round called under a name no route owns is stored under that name: a registered class, or the question it argued. */
-const cweOfUnlisted = (name: string): string =>
-  lookupVulnTaxonomy(name)?.canonicalCwe ?? cweOfQuestion(settledQuestionOf(name))
+const taxonomyCweOf = (name: string): string | null =>
+  lookupVulnTaxonomy(name)?.canonicalCwe ?? null
+
+/** A class with its own taxonomy entry, a route's name or sealed name, else a name no route owns (stored as called). */
+function cweOfRegisteredClass(name: string): string {
+  const own = taxonomyCweOf(name)
+  if (own !== null) return own
+  const [settled] = routesOfLabel(name).flatMap(
+    r => taxonomyCweOf(r.canonical) ?? taxonomyCweOf(r.kernelVulnClass) ?? [],
+  )
+  return settled ?? cweOfQuestion(settledQuestionOf(name))
+}
 
 /** `vulnClass`: as `verification_leads` stores it, which is an open string. */
 export function cweOfJudgedClass(vulnClass: string): string {
   const stored = vulnClass.trim().toLowerCase()
-  const name = stored as AdmittedLeadClass
-  switch (name) {
+  const family = stored as RowlessFamily
+  switch (family) {
     case 'tenancy_canary':
     case 'tenancy_numeric_delta':
     case 'flow_canary':
     case 'matrix_sweep':
-    case 'access_control':
-    case 'cross_tenant_read':
-    case 'cross_tenant_write':
-    case 'tenancy_handle_squat':
-    case 'field_scope_rls':
-    case 'egress_exfil':
     case 'dual_tenant_abac':
     case 'stream_wire_event':
       return 'CWE-639'
-    case 'intra_tenant_rbac':
     case 'same_tenant_refused_then_done':
     case 'repeated_transition':
     case 'small_domain_transition':
       return 'CWE-285'
-    case 'sensitive_disclosure':
-      return 'CWE-200'
-    case 'auth_bypass':
-    case 'auth_state_machine':
-    case 'exported_artifact_download':
     case 'exported_artifact_read':
-    case 'anti_abuse_parity':
-    case 'app_stated_limits':
     case 'step_up_bypass':
-    case 'forced_session_invalidation':
-    case 'credential_redemption':
-    case 'protocol_state':
       return 'CWE-287'
-    case 'missing_authentication':
-      return 'CWE-306'
-    case 'xff_ratelimit_bypass':
-      return 'CWE-307'
     case 'temporal_revocation':
       return 'CWE-613'
     case 'jwt_oauth_bypass':
     case 'cryptographic_scope_replay':
       return 'CWE-347'
-    case 'browser_sso':
-      return 'CWE-522'
-    case 'browser_csrf':
     case 'csrf_bypass':
       return 'CWE-352'
-    case 'browser_cswsh':
-      return 'CWE-1385'
-    case 'browser_clickjacking':
-      return 'CWE-1021'
-    case 'xss_stored':
-    case 'browser_exec':
-      return 'CWE-79'
-    case 'query_differential':
-    case 'timing_dose':
-      return 'CWE-89'
-    case 'compute_expr':
-      return 'CWE-1336'
-    case 'blind_exec_sentinel':
     case 'blind_exec':
       return 'CWE-78'
-    case 'file_boundary':
-      return 'CWE-22'
-    case 'oob_custody':
     case 'cross_surface_pivot':
       return 'CWE-918'
-    case 'header_contract':
-      return 'CWE-601'
     case 'parser_cache_differential':
       return 'CWE-444'
     case 'authority_twin_mass_assign':
@@ -127,13 +95,10 @@ export function cweOfJudgedClass(vulnClass: string): string {
     case 'mixed_op_race':
       return 'CWE-362'
     case 'prerequisite_omission':
-    case 'economic_conservation':
       return 'CWE-840'
-    case 'signed_url_upload_policy':
-      return 'CWE-400'
     default:
-      // An admitted class without a case is a `tsc` error here. A throw would lose the run's whole export instead.
-      name satisfies never
-      return cweOfUnlisted(stored)
+      // Not `assertNever`: the stored name is open, and a throw would lose the run's whole export.
+      family satisfies never
+      return cweOfRegisteredClass(stored)
   }
 }

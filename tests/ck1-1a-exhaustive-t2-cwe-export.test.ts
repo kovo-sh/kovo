@@ -1,14 +1,14 @@
 /**
  * Every class a Tier 2 lead can be admitted under exports a canonical CWE (< 5s, `$0`), over the real `Store` and the
  * real exporter. The classes come from the live registries (routes and the names they seal under, kernel families) and
- * from a table `tsc` holds to the closed union, so a new class is covered here without an edit or fails to compile.
+ * from a table `tsc` holds to the closed family union, so a new class is covered without an edit or fails to compile.
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it, type TestContext } from 'node:test'
-import type { AdmittedLeadClass } from '../src/server/app/export/judged-lead-cwe.ts'
+import type { SealedFamily } from '../src/server/app/export/judged-lead-cwe.ts'
 import {
   buildJudgedLeadExportRecord,
   buildReviewedLeadsDocument,
@@ -41,15 +41,14 @@ const JUDGED = {
   packetSha256: DIGEST,
 } as unknown as JudgedAssessmentRecord
 
-/** The taxonomy class of every admitted name that is neither a route nor a kernel v8 family. */
+/** The taxonomy class of every sealed family that is neither a route nor a kernel v8 family. */
 const SETTLES_AS: Readonly<
-  Record<Exclude<AdmittedLeadClass, GeneratedRouteName | V8OracleFamilyId>, string>
+  Record<Exclude<SealedFamily, GeneratedRouteName | V8OracleFamilyId>, string>
 > = {
   tenancy_canary: 'bola',
   tenancy_numeric_delta: 'bola',
   flow_canary: 'bola',
   matrix_sweep: 'bola',
-  access_control: 'access_control',
   stream_wire_event: 'bola',
   same_tenant_refused_then_done: 'bfla',
   repeated_transition: 'bfla',
