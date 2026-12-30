@@ -38,7 +38,7 @@
  *     run), or one that joined a network namespace whose owner is unknown or has no clone a clone could join.
  *
  * Every member but the replaced ones is inspected in one batch, each document matched by its own `Id`. An engine rejects
- * the whole batch when one member is gone, so only then is each member inspected on its own ({@link listThenInspect}).
+ * the whole batch when one member is gone, so only then are the members inspected in parts ({@link listThenInspect}).
  *
  * A member can vanish between the listing and its own inspect (another fork's relay being reaped). It is skipped only
  * when the engine answers that no such container exists AND one fresh listing of the network holds neither its id nor

@@ -490,7 +490,7 @@ async function inspectBatch(
  *
  * Containers are listed afresh every time; only those `mountCache` does not know are inspected (all of them when `read`
  * is `live`), in one batch ({@link listThenInspect}). A batch the engine rejects ONLY because a container no longer exists (an unrelated container
- * removed between `ps` and `inspect`) falls back once to a fresh `ps` and per-container `inspect`s; any other rejection
+ * removed between `ps` and `inspect`) falls back once to a fresh `ps`, inspected again in ever smaller batches; any other rejection
  * (daemon error, timeout) is `unattested`. In the fallback a container is skipped only when it is not one of
  * `protectedIds` (the primary and every live server the fork clones), its own `inspect` answers `no such`, and a
  * confirming `ps` no longer lists it (a removed container holds no mount). A protected container

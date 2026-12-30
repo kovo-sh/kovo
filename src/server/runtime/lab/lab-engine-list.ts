@@ -113,8 +113,8 @@ async function inspectApart<T>(
     signal.throwIfAborted()
     const [id = ''] = ids
     const detail = errDetail(err)
-    if (!containerGone(err))
-      throw new Error(`container ${ids.join(', ')}: ${detail}`, { cause: err })
+    const more = ids.length > 1 ? ` and ${ids.length - 1} more` : ''
+    if (!containerGone(err)) throw new Error(`container ${id}${more}: ${detail}`, { cause: err })
     if (ids.length === 1) return [{ kind: 'gone', id, detail }]
   }
   const half = Math.ceil(ids.length / 2)
