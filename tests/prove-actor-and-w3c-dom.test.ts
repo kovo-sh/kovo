@@ -182,6 +182,47 @@ describe('kovo.users: structural slots over the configured topology', () => {
     assert.throws(() => userSlotsOf([view('solo', null, null)]), /anon is required/)
   })
 
+  it('fills admin when the admin persona sorts first, past a member alone in its tenant', () => {
+    const slots = userSlotsOf([
+      view('admin', 'tenant-a', 3),
+      view('disposable', 'tenant-c', 1),
+      view('member_a', 'tenant-a', 1),
+      view('member_b', 'tenant-b', 1),
+      view('anonymous', null, null, false),
+    ])
+    assert.deepEqual(
+      [slots.owner?.id, slots.outsider?.id, slots.peer?.id, slots.admin?.id, slots.anon.id],
+      ['member_a', 'disposable', undefined, 'admin', 'anonymous'],
+    )
+  })
+
+  it('without a same-tenant admin, owner prefers a member with a peer, then any member', () => {
+    const anon = view('anonymous', null, null, false)
+    const foreignAdmin = view('admin', 'tenant-a', 3)
+    const lone = view('lone', 'tenant-c', 1)
+    const paired = userSlotsOf([
+      foreignAdmin,
+      lone,
+      view('member_a', 'tenant-b', 1),
+      view('member_b', 'tenant-b', 1),
+      anon,
+    ])
+    assert.deepEqual([paired.owner?.id, paired.peer?.id], ['member_a', 'member_b'])
+    assert.equal(paired.admin, undefined, "another tenant's admin is never bound as admin")
+
+    const unpaired = userSlotsOf([foreignAdmin, lone, anon])
+    assert.deepEqual([unpaired.owner?.id, unpaired.outsider?.id], ['lone', 'admin'])
+    assert.equal(unpaired.admin, undefined)
+  })
+
+  it('an admin-only roster still binds owner, with no admin above it', () => {
+    const slots = userSlotsOf([view('admin', 'tenant-a', 3), view('anonymous', null, null, false)])
+    assert.deepEqual(
+      [slots.owner?.id, slots.outsider, slots.peer, slots.admin, slots.anon.id],
+      ['admin', undefined, undefined, undefined, 'anonymous'],
+    )
+  })
+
   it('destructures in the realm, owner.fetch rides kovo.http as that persona, globals stay poisoned', async t => {
     const { host, seen } = await harness(t)
     const out = await host.runExploreScript({
