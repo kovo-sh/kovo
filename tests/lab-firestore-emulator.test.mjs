@@ -91,7 +91,9 @@ test('the file appears under its name only whole and as Kovo knows it, and is ch
   assert.equal((await fetchKnownFile(file, join(dir, 'none'), () => {})).why, 'folder')
 })
 
-const OVERRIDE = JSON.stringify({ services: { 'kovo-firestore-emulator': emulatorService({}) } })
+const OVERRIDE = JSON.stringify({
+  services: { 'kovo-firestore-emulator': emulatorService({}, 'app-a') },
+})
 /** Docker with the image or without, and what each run of the download prints. */
 function dockerWith(runs, { image = true, pull = ok() } = {}) {
   const calls = []
