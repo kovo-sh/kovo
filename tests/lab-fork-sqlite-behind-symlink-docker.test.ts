@@ -22,7 +22,10 @@ import { it } from 'node:test'
 import type { TestContext } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { promisify } from 'node:util'
-import { listSqliteFiles, runEngineArgv } from '../src/server/runtime/lab/container-engine-runner.ts'
+import {
+  listSqliteFiles,
+  runEngineArgv,
+} from '../src/server/runtime/lab/container-engine-runner.ts'
 import type { DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
 import { discoverAttachLiveDbs } from '../src/server/runtime/lab/lab-fork-adapter-attach.ts'
 import type { DockerRunner } from '../src/server/runtime/lab/lab-proxy-spec.ts'
