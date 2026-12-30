@@ -233,7 +233,8 @@ export async function cmdSetup(ctx, flags, overrides = {}) {
         'needs_human',
         `Kovo setup is already running (step: ${step ?? 'starting'}). ${WAIT_UNTIL_OVER}`,
         { setupRun },
-        [WAIT_FIX],
+        // The message names the wait; a person can also look how far it is.
+        [{ ...WAIT_FIX, byHand: remediation('Check setup progress', 'kovo status --json') }],
       )
     }
     const window = surface.kind === 'resume_window'
