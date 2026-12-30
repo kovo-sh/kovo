@@ -11,6 +11,7 @@ import { NO_DECLARED_ROUTES } from '../src/server/verify/policy-corroboration/de
 import {
   forkScopeClauseOf,
   handedNothingTo,
+  NO_OWN_STATE,
 } from '../src/server/verify/policy-corroboration/fork-universe-scope.ts'
 import {
   siblingSpanLines,
@@ -39,7 +40,8 @@ const fact = (exchangeId: string, forkId: string, over: Partial<KisFact>): KisFa
 const shows = (value: unknown, forkId = 'fork-a'): KisFact =>
   fact('g', forkId, { responseBody: JSON.stringify({ value }) })
 const sends = (value: string): KisFact => fact('p', 'fork-b', { query: { q: value } })
-const clauseOf = (g: KisFact, read: KisFact) => forkScopeClauseOf(g, [read], NO_DECLARED_ROUTES)
+const clauseOf = (g: KisFact, read: KisFact) =>
+  forkScopeClauseOf(g, [read], NO_DECLARED_ROUTES, NO_OWN_STATE)
 
 const TOKENS = [
   'k7Qm2Xv9Rp4L',
@@ -93,7 +95,7 @@ describe('1. a value handed from one fork to another', () => {
 
   test('CLEAN: on one fork a plain value still ties two exchanges', () => {
     const [g, p] = [shows('alice42', 'fork-b'), sends('alice42')]
-    assert.equal(handedNothingTo(g, p, NO_DECLARED_ROUTES), false)
+    assert.equal(handedNothingTo(g, p, NO_DECLARED_ROUTES, NO_OWN_STATE), false)
     assert.equal(clauseOf(g, p), 'same_fork')
   })
 })

@@ -30,7 +30,7 @@ import {
   type AuthorityRecord,
 } from './authority-flips.ts'
 import type { DeclaredRouteReader } from './declared-route-words.ts'
-import { handedNothingTo } from './fork-universe-scope.ts'
+import { handedNothingTo, NO_OWN_STATE } from './fork-universe-scope.ts'
 import { surelyBefore } from './grant-candidates.ts'
 import { namingIdentitiesOf, recordedPrincipalIdsOf } from './prober-recipient.ts'
 import {
@@ -263,6 +263,6 @@ export function issuancesBehind(
       !cited.has(f.exchangeId) &&
       outcomeIsOk(foldStatus(f.status)) &&
       !surelyBefore(cause, f, !runWide.has(f.exchangeId)) &&
-      !handedNothingTo(f, cause, routes),
+      !handedNothingTo(f, cause, routes, NO_OWN_STATE),
   )
 }

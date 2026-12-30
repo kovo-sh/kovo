@@ -31,6 +31,7 @@ import { NO_DECLARED_ROUTES } from '../src/server/verify/policy-corroboration/de
 import {
   evidenceScopeClauseOf,
   forkScopeClauseOf,
+  NO_OWN_STATE,
 } from '../src/server/verify/policy-corroboration/fork-universe-scope.ts'
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
 import {
@@ -316,7 +317,7 @@ describe('2. one decode per fact', () => {
     const redeems = countingReads(presenting('fork-b', TOKEN), 'requestBody')
     const other = countingReads(presenting('fork-c', 'p5n8r2c6h9j3d7f4'), 'requestBody')
     const clause = (read: KisFact) => () =>
-      forkScopeClauseOf(grant.fact, [read], NO_DECLARED_ROUTES)
+      forkScopeClauseOf(grant.fact, [read], NO_DECLARED_ROUTES, NO_OWN_STATE)
     assert.equal(assertDecodedOnce(redeems.seen, clause(redeems.fact)), 'shown_value_presented')
     const { reads } = grant.seen
     assert.equal(assertDecodedOnce(other.seen, clause(other.fact)), null)
@@ -332,7 +333,7 @@ describe('2. one decode per fact', () => {
       'responseBody',
     )
     const read = presenting('fork-b', TOKEN)
-    const clause = () => evidenceScopeClauseOf(page.fact, read, NO_DECLARED_ROUTES)
+    const clause = () => evidenceScopeClauseOf(page.fact, read, NO_DECLARED_ROUTES, NO_OWN_STATE)
     assert.equal(assertDecodedOnce(page.seen, clause), null)
   })
 

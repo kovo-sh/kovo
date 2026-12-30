@@ -36,6 +36,7 @@ import {
   forkScopeClauseOf,
   handedNothingTo,
   hidValueNonePresented,
+  ownStateReaderOf,
   ranOnForeignFork,
   type ForkScopeClause,
 } from './fork-universe-scope.ts'
@@ -223,22 +224,23 @@ function windowGrantsOf(
   const probe = snapshot.facts.find(f => f.exchangeId === snapshot.claims.probe)
   if (scanned.length === 0 || probe === undefined) return []
   const { own, foreign } = restingReadsOf(snapshot, probe)
-  const isInertWord = ({ grant, basis }: GrantCandidate): boolean =>
-    basis === 'route_word' &&
-    ranOnForeignFork(grant, [probe]) &&
-    [...own, ...foreign].every(r => r === grant || handedNothingTo(grant, r, routes))
-  const candidates = scanned.filter(c => !isInertWord(c))
-  const movedBy = (g: KisFact): readonly KisFact[] =>
-    foreign.filter(r => r !== g && evidenceScopeClauseOf(g, r, routes) !== null)
-  const rests = restsOnMoved(snapshot, probe, [
-    ...new Set(candidates.flatMap(c => movedBy(c.grant))),
-  ])
-  const stateMovedBy = (g: KisFact): readonly KisFact[] =>
-    movedBy(g).filter(r => evidenceScopeClauseOf(g, r, routes) !== 'hidden_value_shown')
   const cited = claimReferencedIds(snapshot)
   const runWide = new Set((snapshot.claims.priorRunGrants ?? []).filter(id => !cited.has(id)))
   const isBefore = (a: KisFact, b: KisFact): boolean =>
     surelyBefore(a, b, !runWide.has(a.exchangeId) && !runWide.has(b.exchangeId))
+  const isKnown = ownStateReaderOf(snapshot.facts, isBefore)
+  const isInertWord = ({ grant, basis }: GrantCandidate): boolean =>
+    basis === 'route_word' &&
+    ranOnForeignFork(grant, [probe]) &&
+    [...own, ...foreign].every(r => r === grant || handedNothingTo(grant, r, routes, isKnown))
+  const candidates = scanned.filter(c => !isInertWord(c))
+  const movedBy = (g: KisFact): readonly KisFact[] =>
+    foreign.filter(r => r !== g && evidenceScopeClauseOf(g, r, routes, isKnown) !== null)
+  const rests = restsOnMoved(snapshot, probe, [
+    ...new Set(candidates.flatMap(c => movedBy(c.grant))),
+  ])
+  const stateMovedBy = (g: KisFact): readonly KisFact[] =>
+    movedBy(g).filter(r => evidenceScopeClauseOf(g, r, routes, isKnown) !== 'hidden_value_shown')
   const owners = roundOwnersOf(snapshot, probe)
   const besideProbe = snapshot.facts.filter(
     f => !owners.has(f.actorPersona) && !ranOnForeignFork(f, [probe]),
@@ -249,17 +251,17 @@ function windowGrantsOf(
       g,
       [...new Set([...own, ...foreign, ...besideProbe])].filter(r => r !== g),
       routes,
-      isBefore,
+      isKnown,
       mintedValuesOf(snapshot),
     ) &&
     (stateMovedBy(g).length === 0 ||
       !restsOnMoved(snapshot, probe, [...new Set(candidates.flatMap(c => stateMovedBy(c.grant)))]))
   const clauseOf = (g: KisFact): ForkScopeClause | null => {
     const others = own.filter(r => r !== g)
-    const reachedOwn = forkScopeClauseOf(g, others, routes)
+    const reachedOwn = forkScopeClauseOf(g, others, routes, isKnown)
     if (reachedOwn !== null || !rests) return reachedOwn
     const [first] = movedBy(g)
-    return first === undefined ? null : evidenceScopeClauseOf(g, first, routes)
+    return first === undefined ? null : evidenceScopeClauseOf(g, first, routes, isKnown)
   }
   return candidates.flatMap(candidate => {
     const clause = clauseOf(candidate.grant)
