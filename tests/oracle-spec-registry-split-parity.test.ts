@@ -113,6 +113,8 @@
  * of its spec byte-identical; the same declaration (no clone decides a predicted token) re-pinned auth_state_machine.
  * Its two state-transition modes dropping the premise and pairing no kernel verdict can accept (`+witness`, `distinct_principals`)
  * re-pinned auth_state_machine.
+ * The summary and note sentences on an unlisted proxy-identity header (its bare denied control, its source review)
+ * re-pinned auth_bypass, the rest of its spec byte-identical.
  * The example comment on loading a cookie or CSRF page before the first arm re-pinned xff_ratelimit_bypass.
  */
 import assert from 'node:assert/strict'
@@ -155,7 +157,7 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['route:credential_redemption', '10dacc6bf9de5d92'],
   ['route:timing_dose', '57b925afeb46f55e'],
   ['route:blind_exec_sentinel', 'bb128085fbe78ff8'],
-  ['route:auth_bypass', '158fc8334ceca639'],
+  ['route:auth_bypass', 'dcfa93445975cf4f'],
   ['route:xff_ratelimit_bypass', 'dbf87acfb8ed70ab'],
   ['route:app_stated_limits', 'ffc6f4b7db431042'],
   ['route:browser_csrf', '58a9f7c89d700d27'],
