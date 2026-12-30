@@ -292,8 +292,18 @@ describe('reachability of a sink claim', () => {
   })
 
   test('CLEAN: a served attempt that refutes the claim still vetoes a failed one', () => {
-    const refuted = attempts(attempt(502), attempt(200, {}, 'oob_no_connection_hit'))
+    const file = (status: number, code: string) =>
+      capsule('file_boundary', code, [imported(status)])
+    const open = file(502, 'missing_role_restriction_premise')
+    assert.deepEqual(attempts(open).witnesses, [['kis-0']])
+    const refuted = attempts(open, file(200, 'sentinel_absent_from_variant'))
     assert.deepEqual(refuted.witnesses, [])
+    assert.equal(refuted.wireVetoes.length, 1)
+  })
+
+  test('TP: a served attempt with no callback drops alone, and the attempt beside it keeps its lead', () => {
+    const silent = attempts(attempt(502), attempt(200, {}, 'oob_no_connection_hit'))
+    assert.deepEqual([silent.witnesses, silent.wireVetoes], [[['kis-0']], []])
   })
 
   test('CLEAN: an unreached handler carries no lead', () => {
