@@ -60,7 +60,10 @@ import {
   type StepUpArm,
   type StepUpFactorBypassInput,
 } from '../src/server/kernel/oracles/protocol-state.ts'
-import { RECORD_COVERAGE_CONTRACT, coverageStatusRank } from '../src/server/coverage-category.ts'
+import {
+  RECORD_COVERAGE_CONTRACT,
+  coverageStatusRank,
+} from '../src/server/coverage-category.ts'
 import { coverageClosureStatuses } from '../src/domain.ts'
 import {
   DerivedCapabilityVault,
@@ -99,7 +102,9 @@ import {
 } from '../scripts/check-v8-contamination.ts'
 import { SECURITY_GUARD_ENTRY_REGISTRY } from '../scripts/check-security-optional.ts'
 import { parseCodingSwarmCommand } from '../src/server/engine/coding-swarm/builtin-command-parser.ts'
-import { CODING_SWARM_TOOLS } from '../src/server/engine/coding-swarm/tool-surface.ts'
+import {
+  CODING_SWARM_TOOLS,
+} from '../src/server/engine/coding-swarm/tool-surface.ts'
 import {
   COORDINATOR_SWARM_TOOLS,
   FINISH_SCAN_PI_TOOL,
@@ -136,10 +141,7 @@ import { KOVO_RUN_FLAG_SPEC } from '../src/server/verify/coding-prove/kovo-run-g
 import { renderKovoSdkDts } from '../src/server/verify/coding-prove/kovo-sdk-dts.ts'
 import { recordScopedExchange } from '../src/server/verify/coding-prove/prove-exchange-scope.ts'
 import { NO_BROWSER_RECEIPT, runDiffArms } from '../src/server/verify/coding-prove/prove-diff.ts'
-import {
-  newRoundPhaseLedger,
-  type DiffCallRecord,
-} from '../src/server/verify/coding-prove/prove-phase-ledger.ts'
+import { newRoundPhaseLedger, type DiffCallRecord } from '../src/server/verify/coding-prove/prove-phase-ledger.ts'
 import { NO_READBACKS } from '../src/server/verify/coding-prove/prove-phase-runner.ts'
 import type { ProveSlotMap } from '../src/server/verify/coding-prove/prove-explicit-binding-keys.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
@@ -188,7 +190,10 @@ const promptRuntime: WorkerPromptRuntime = {
   kernel: { listOracles: () => oracleNames },
   telemetry: { recordCounter: () => {} },
 }
-const sessionKinds = ['root', 'child_verify'] as const satisfies readonly SwarmSessionKind[]
+const sessionKinds = [
+  'root',
+  'child_verify',
+] as const satisfies readonly SwarmSessionKind[]
 const workerPrompt = (kind: SwarmSessionKind) =>
   buildWorkerSystemPrompt(promptRuntime, promptOrigin, kind)
 
@@ -217,8 +222,7 @@ test('live worker prompts and schemas advertise one registry catalog to each ver
     // DJ-PROVE S1: one universal `kovo.probe` marker replaces the per-prompt oracle menu (catalog: `kovo-run --help`).
     assert.equal(opening.match(/^Proofs: mark the ONE probe once/gm)?.length ?? 0, 1, kind)
     assert.equal(prompt.includes('Oracles, name (aliases'), false, kind)
-    for (const witness of PROVE_WITNESS_KINDS)
-      assert.ok(prompt.includes(witness), `${kind}: witness ${witness}`)
+    for (const witness of PROVE_WITNESS_KINDS) assert.ok(prompt.includes(witness), `${kind}: witness ${witness}`)
     const [head, facts] = prompt.split('\nRun facts:\n') as [string, string]
     const factLines = facts.split('\n')
     const hasSection = (section: string) => head.includes(section)
@@ -237,9 +241,7 @@ test('live worker prompts and schemas advertise one registry catalog to each ver
     // The SDK docs pointer lives once, in the bash discovery line (the prompt never repeats it).
     assert.equal(prompt.includes(`${KOVO_SDK_DIR}/${KOVO_SDK_DTS_FILE}`), false, kind)
     assert.ok(
-      renderKovoRunDiscoveryLine().includes(
-        `${KOVO_SDK_DIR}/${KOVO_SDK_ORACLE_DOCS_DIR}/<oracle>.md`,
-      ),
+      renderKovoRunDiscoveryLine().includes(`${KOVO_SDK_DIR}/${KOVO_SDK_ORACLE_DOCS_DIR}/<oracle>.md`),
     )
     assert.equal(bash.filter(line => line === renderKovoRunDiscoveryLine()).length, 1, kind)
     assert.equal(opening.match(/kovo-board fact /g)?.length, 1, kind)
@@ -257,16 +259,12 @@ test('live worker prompts and schemas advertise one registry catalog to each ver
   // The explicit `--prove <oracle>` catalog is one on-demand registry render: every routable name and alias in
   // `kovo-run --help`, every dialect mode / id in its `/kovo-sdk/oracles/<oracle>.md` contract.
   const help = renderKovoRunHelp()
-  for (const name of oracleNames)
-    assert.ok(help.includes(name), `oracle ${name} in kovo-run --help`)
+  for (const name of oracleNames) assert.ok(help.includes(name), `oracle ${name} in kovo-run --help`)
   for (const route of describeOracles())
     for (const alias of route.aliases)
       assert.ok(help.includes(alias), `${route.canonical} alias ${alias} in kovo-run --help`)
   for (const d of DEFAULT_PROVE_DIALECTS_CATALOG.dialects) {
-    assert.ok(
-      oracleDocs.includes(d.mode),
-      `dialect ${d.id} mode ${d.mode} in /kovo-sdk/oracles/*.md`,
-    )
+    assert.ok(oracleDocs.includes(d.mode), `dialect ${d.id} mode ${d.mode} in /kovo-sdk/oracles/*.md`)
     assert.ok(oracleDocs.includes(d.id), `dialect ${d.id} documented in /kovo-sdk/oracles/*.md`)
     for (const mint of d.mintKinds)
       assert.ok(docs.includes(mint), `dialect ${d.id} mint ${mint} in kovo.d.ts`)
@@ -276,10 +274,7 @@ test('live worker prompts and schemas advertise one registry catalog to each ver
   const finishSchema = FINISH_SCAN_PI_TOOL.parameters as ToolSchema
   assert.deepEqual(finishSchema.properties.disposition!.enum, [...ROOT_TERMINAL_DISPOSITIONS])
   assert.deepEqual(finishSchema.required, ['disposition', 'summary'])
-  assert.deepEqual((MESSAGE_WORKER_PI_TOOL.parameters as ToolSchema).required, [
-    'workerId',
-    'message',
-  ])
+  assert.deepEqual((MESSAGE_WORKER_PI_TOOL.parameters as ToolSchema).required, ['workerId', 'message'])
 })
 
 test('the Root brief times initial spawns ahead of the first kovo-run, outside every static prompt head', () => {
@@ -295,10 +290,7 @@ test('the Root brief times initial spawns ahead of the first kovo-run, outside e
       wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
     })
     assert.match(brief, overlap)
-    assert.match(
-      brief,
-      /give each worker one cohesive module or directory \(not a bundle of several\)/,
-    )
+    assert.match(brief, /give each worker one cohesive module or directory \(not a bundle of several\)/)
     assert.match(
       brief,
       /Warm workers pull their own next row from it once their area is covered: keep them running/,
@@ -354,11 +346,12 @@ test('rendered prompts, docs and tool schemas only reference mounted paths and v
       })
       const asked = parseKovoRunCommand(helpArgs)
       const isHelp = typeof asked !== 'string' && asked.kind === 'help'
-      const scriptArgv = !isHelp
-        ? argv
-        : argv
-            .filter(arg => arg !== '--help' && arg !== '-h')
-            .map(arg => (arg === '--oracle' ? '--prove' : arg))
+      const scriptArgv =
+        !isHelp
+          ? argv
+          : argv
+              .filter(arg => arg !== '--help' && arg !== '-h')
+              .map(arg => (arg === '--oracle' ? '--prove' : arg))
       const args = parseKovoRunCommand(scriptArgv)
       assert.ok(typeof args !== 'string', `kovo-run${syntax}: ${String(args)}`)
       if (isHelp) {
@@ -377,10 +370,7 @@ test('kovo.probe optional control: kovo.d.ts and runtime agree (NC-A1 nc-diff-pr
   const dts = renderKovoSdkDts()
   // SDK: `kovo.control` is a block of its own, so `kovo.probe` takes none and its result types `control` nullable.
   const probeResult = /interface KovoProveResult \{[\s\S]*?\n\}/.exec(dts)?.[0] ?? ''
-  assert.ok(
-    probeResult.includes('readonly probe: KovoResponse; readonly control: KovoResponse | null'),
-    probeResult,
-  )
+  assert.ok(probeResult.includes('readonly probe: KovoResponse; readonly control: KovoResponse | null'), probeResult)
   const probeOptions = /interface KovoProbeOptions \{[\s\S]*?\n\}/.exec(dts)?.[0] ?? ''
   assert.match(probeOptions, /readonly observe\?: /)
   assert.doesNotMatch(probeOptions, /\bcontrol\??: /)
@@ -451,11 +441,11 @@ test('live session heads have deterministic SHA-256 prefixes across run facts', 
     const other = split(buildWorkerSystemPrompt(otherRuntime, 'https://second.test', kind))
     assert.notEqual(other.facts, facts, kind)
     assert.deepEqual(other.facts.split('\n').slice(-3), [
-      'Unavailable this run (kernel): cross_tenant_read',
-      'Unwitnessed capability (ranked_same_tenant_pair): intra_tenant_rbac, sensitive_disclosure',
-      'An unwitnessed pairing needs another principal: on an SSO / OIDC sign-in target, mint one now with ' +
-        'kovo.users.anon.loginAs({ label, steps }).',
-    ])
+        'Unavailable this run (kernel): cross_tenant_read',
+        'Unwitnessed capability (ranked_same_tenant_pair): intra_tenant_rbac, sensitive_disclosure',
+        'An unwitnessed pairing needs another principal: on an SSO / OIDC sign-in target, mint one now with ' +
+          'kovo.users.anon.loginAs({ label, steps }).',
+      ])
     assert.equal(other.head, head, kind)
     assert.equal(sha256(head), expected[kind], kind)
     assert.equal(workerPrompt(kind), workerPrompt(kind), kind)
@@ -469,11 +459,7 @@ test('live session heads have deterministic SHA-256 prefixes across run facts', 
 })
 
 test('zero-account prompt and recovery hints advertise the denied control versus identity variant route', () => {
-  assert.ok(
-    renderKovoRunHelp()
-      .split('\n')
-      .some(l => l.startsWith('  auth_bypass: ')),
-  )
+  assert.ok(renderKovoRunHelp().split('\n').some(l => l.startsWith('  auth_bypass: ')))
   // The control-vs-identity-variant choreography is the registry route note, rendered into its per-oracle doc.
   const doc = KOVO_SDK_ORACLE_DOCS['oracles/auth_bypass.md']!()
   assert.ok(doc.includes('`control` the target denies anonymously (401/403, or a 3xx redirect'))
@@ -487,10 +473,7 @@ test('the host starts no worker on a lead: no tool offers a mode and every sessi
   const spawn = COORDINATOR_SWARM_TOOLS.find(tool => tool.name === 'spawn_worker')
   assert.ok(spawn)
   assert.equal(JSON.stringify(spawn.parameters).includes('"mode"'), false)
-  assert.match(
-    spawn.description,
-    /The host starts no worker on a lead: to have an open one proved, pass it as lead or prove it yourself/,
-  )
+  assert.match(spawn.description, /The host starts no worker on a lead: to have an open one proved, pass it as lead or prove it yourself/)
   for (const kind of sessionKinds)
     assert.match(
       workerPrompt(kind),
@@ -516,11 +499,7 @@ function walkRegularFiles(root: string): string[] {
 }
 
 function propertyNameText(name: ts.PropertyName): string | null {
-  if (
-    ts.isIdentifier(name) ||
-    ts.isStringLiteral(name) ||
-    ts.isNoSubstitutionTemplateLiteral(name)
-  ) {
+  if (ts.isIdentifier(name) || ts.isStringLiteral(name) || ts.isNoSubstitutionTemplateLiteral(name)) {
     return name.text
   }
   return null
@@ -543,20 +522,11 @@ test('Check 1: Prompt & skill fenced snippets obey SDK contract and anti-contami
   }
 
   const promptSurfaces: Array<{ source: string; text: string }> = [
-    {
-      source: 'src/server/agent-prompts.ts#coordinatorInstructions',
-      text: coordinatorInstructions,
-    },
+    { source: 'src/server/agent-prompts.ts#coordinatorInstructions', text: coordinatorInstructions },
   ]
 
   // Also inspect raw agent-prompts.ts for any template-literal fenced blocks not yet rendered above.
-  const rawPromptsSrc = readFileSync(
-    join(
-      REPO_ROOT,
-      resolveCanonicalPath('src/server/agent-prompts.ts', loadRepoMoveLedger(REPO_ROOT)),
-    ),
-    'utf8',
-  )
+  const rawPromptsSrc = readFileSync(join(REPO_ROOT, resolveCanonicalPath('src/server/agent-prompts.ts', loadRepoMoveLedger(REPO_ROOT))), 'utf8')
   const rawSurfaces = [
     ...promptSurfaces,
     { source: 'src/server/agent-prompts.ts#raw', text: rawPromptsSrc },
@@ -603,13 +573,7 @@ test('Check 1: Prompt & skill fenced snippets obey SDK contract and anti-contami
       `Retired regex selector found in ${sn.source}`,
     )
 
-    const sf = ts.createSourceFile(
-      `${sn.source}.ts`,
-      sn.code,
-      ts.ScriptTarget.Latest,
-      true,
-      ts.ScriptKind.TS,
-    )
+    const sf = ts.createSourceFile(`${sn.source}.ts`, sn.code, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS)
     const walk = (node: ts.Node): void => {
       if (ts.isCallExpression(node)) {
         const tail = calleeTailName(node.expression)
@@ -617,10 +581,7 @@ test('Check 1: Prompt & skill fenced snippets obey SDK contract and anti-contami
           const arg0 = node.arguments[0]!
           if (ts.isObjectLiteralExpression(arg0)) {
             for (const prop of arg0.properties) {
-              if (
-                (ts.isPropertyAssignment(prop) || ts.isShorthandPropertyAssignment(prop)) &&
-                propertyNameText(prop.name) === 'regex'
-              ) {
+              if ((ts.isPropertyAssignment(prop) || ts.isShorthandPropertyAssignment(prop)) && propertyNameText(prop.name) === 'regex') {
                 assert.fail(`Retired \`regex\` selector in ${tail}({...}) inside ${sn.source}`)
               }
             }
@@ -671,11 +632,7 @@ test('Check 2: default RunSafetyBudgets scale with assignments and the custody v
   for (const envKey of Object.values(RUN_SAFETY_BUDGET_ENV_KEYS)) {
     clampedEnv[envKey] = '99999999'
   }
-  const clamped = resolveRunSafetyBudgets({
-    maxAssignments: 1_000_000,
-    dualReplay: true,
-    env: clampedEnv,
-  })
+  const clamped = resolveRunSafetyBudgets({ maxAssignments: 1_000_000, dualReplay: true, env: clampedEnv })
   assert.deepEqual(clamped, RUN_SAFETY_BUDGET_HARD_CEILINGS)
 
   const envConfigured = resolveRunSafetyBudgets({
@@ -689,16 +646,11 @@ test('Check 2: default RunSafetyBudgets scale with assignments and the custody v
 
   // 2b) Finite vault capacity enforcement.
   const runId = `run-canary-budgets-${randomUUID().slice(0, 8)}`
-  const boundedVault = new DerivedCapabilityVault({
-    runId: `${runId}-bounded`,
-    maxEntries: 2,
-    maxSealAttempts: 3,
-  })
+  const boundedVault = new DerivedCapabilityVault({ runId: `${runId}-bounded`, maxEntries: 2, maxSealAttempts: 3 })
   boundedVault.seal({ hopReceiptId: 'h1', slot: 'a', rawValue: 'canary_secret_value_0001' })
   boundedVault.seal({ hopReceiptId: 'h2', slot: 'b', rawValue: 'canary_secret_value_0002' })
   assert.throws(
-    () =>
-      boundedVault.seal({ hopReceiptId: 'h3', slot: 'c', rawValue: 'canary_secret_value_0003' }),
+    () => boundedVault.seal({ hopReceiptId: 'h3', slot: 'c', rawValue: 'canary_secret_value_0003' }),
     (err: unknown) => err instanceof DerivedCustodyError && err.code === 'CAPACITY_EXCEEDED',
   )
 })
@@ -719,11 +671,7 @@ test('Check 3: Isolated multi-cell credentials create real 0700 dirs, copy zero 
   const outRoot = mkdtempSync(join(tmpdir(), 'kovo-canary-cred-cells-'))
   const credDir = join(hostDir, 'credentials')
   t.after(() => {
-    try {
-      chmodSync(credDir, 0o700)
-    } catch {
-      /* ignore */
-    }
+    try { chmodSync(credDir, 0o700) } catch { /* ignore */ }
     rmSync(hostDir, { recursive: true, force: true })
     rmSync(outRoot, { recursive: true, force: true })
   })
@@ -738,59 +686,29 @@ test('Check 3: Isolated multi-cell credentials create real 0700 dirs, copy zero 
   chmodSync(credPath, 0o600)
 
   const providerId = randomUUID()
-  store.db.$client
-    .prepare(
-      'insert into model_providers (id, workspace_id, name, endpoint, protocol, credential_id, updated_at) ' +
-        'values (?, ?, ?, ?, ?, ?, ?)',
-    )
-    .run(
-      providerId,
-      workspaceId,
-      'openrouter.ai',
-      'https://openrouter.ai/api/v1',
-      'responses',
-      credentialId,
-      Date.now(),
-    )
-  store.db.$client
-    .prepare(
-      'insert into model_profiles (id, workspace_id, provider_id, name, model, priority, ' +
-        'enabled, context_window, max_tokens, thinking_level, role_affinity, input_cost_per_mtok, ' +
-        'cached_input_cost_per_mtok, output_cost_per_mtok, health_state, cooldown_until, last_error, updated_at) ' +
-        'values (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, null, null, ?)',
-    )
-    .run(
-      randomUUID(),
-      workspaceId,
-      providerId,
-      'Canary Model Profile',
-      'deepseek/deepseek-v4.1-flash-1017',
-      100,
-      128_000,
-      4_096,
-      'off',
-      'any',
-      0,
-      0,
-      0,
-      'closed',
-      Date.now(),
-    )
+  store.db.$client.prepare(
+    'insert into model_providers (id, workspace_id, name, endpoint, protocol, credential_id, updated_at) '
+    + 'values (?, ?, ?, ?, ?, ?, ?)',
+  ).run(providerId, workspaceId, 'openrouter.ai', 'https://openrouter.ai/api/v1', 'responses', credentialId, Date.now())
+  store.db.$client.prepare(
+    'insert into model_profiles (id, workspace_id, provider_id, name, model, priority, '
+    + 'enabled, context_window, max_tokens, thinking_level, role_affinity, input_cost_per_mtok, '
+    + 'cached_input_cost_per_mtok, output_cost_per_mtok, health_state, cooldown_until, last_error, updated_at) '
+    + 'values (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, null, null, ?)',
+  ).run(
+    randomUUID(), workspaceId, providerId, 'Canary Model Profile',
+    'deepseek/deepseek-v4.1-flash-1017', 100,
+    128_000, 4_096, 'off', 'any', 0, 0, 0, 'closed', Date.now(),
+  )
   store.close()
 
   // 3a) Concurrent preparation across 3 isolated temp cells.
-  const cellDirs = ['cell-alpha', 'cell-beta', 'cell-gamma'].map(name =>
-    join(outRoot, 'cells', name),
-  )
+  const cellDirs = ['cell-alpha', 'cell-beta', 'cell-gamma'].map(name => join(outRoot, 'cells', name))
   const prepared = await Promise.all(
-    cellDirs.map(targetDir =>
-      Promise.resolve().then(() =>
-        prepareIsolatedDataDir({
-          sourceDataDir: hostDir,
-          targetDir,
-        }),
-      ),
-    ),
+    cellDirs.map(targetDir => Promise.resolve().then(() => prepareIsolatedDataDir({
+      sourceDataDir: hostDir,
+      targetDir,
+    }))),
   )
 
   chmodSync(credDir, 0o500)
@@ -823,24 +741,12 @@ test('Check 3: Isolated multi-cell credentials create real 0700 dirs, copy zero 
     assert.equal(process.env[CREDENTIALS_DIR_ENV], undefined)
   } finally {
     for (const rel of releases) rel()
-    for (const s of openedStores) {
-      try {
-        s.close()
-      } catch {
-        /* ignore */
-      }
-    }
+    for (const s of openedStores) { try { s.close() } catch { /* ignore */ } }
   }
 
   // Zero copied key bytes anywhere under outRoot.
-  const copiedKeyFiles = walkRegularFiles(outRoot).filter(f =>
-    readFileSync(f, 'utf8').includes(CANARY_KEY),
-  )
-  assert.deepEqual(
-    copiedKeyFiles,
-    [],
-    'Credential key material must NEVER be copied into isolated cell directories',
-  )
+  const copiedKeyFiles = walkRegularFiles(outRoot).filter(f => readFileSync(f, 'utf8').includes(CANARY_KEY))
+  assert.deepEqual(copiedKeyFiles, [], 'Credential key material must NEVER be copied into isolated cell directories')
 
   // 3b) Strict M-15 symlink refusal (both symlinked dir and symlinked file).
   chmodSync(credDir, 0o700)
@@ -852,11 +758,7 @@ test('Check 3: Isolated multi-cell credentials create real 0700 dirs, copy zero 
   symlinkSync(movedDir, credDir, 'dir')
 
   assert.throws(
-    () =>
-      prepareIsolatedDataDir({
-        sourceDataDir: hostDir,
-        targetDir: join(outRoot, 'reject-dir-link'),
-      }),
+    () => prepareIsolatedDataDir({ sourceDataDir: hostDir, targetDir: join(outRoot, 'reject-dir-link') }),
     /symbolic link/i,
   )
 
@@ -871,11 +773,7 @@ test('Check 3: Isolated multi-cell credentials create real 0700 dirs, copy zero 
   symlinkSync(join(movedDir, credentialId), credPath)
 
   assert.throws(
-    () =>
-      prepareIsolatedDataDir({
-        sourceDataDir: hostDir,
-        targetDir: join(outRoot, 'reject-file-link'),
-      }),
+    () => prepareIsolatedDataDir({ sourceDataDir: hostDir, targetDir: join(outRoot, 'reject-file-link') }),
     /symbolic link/i,
   )
 })
@@ -897,11 +795,7 @@ function resolveProductionImport(rootDir: string, fromRel: string, spec: string)
   return resolved
 }
 
-function resolveProductionImportUncached(
-  rootDir: string,
-  baseAbs: string,
-  spec: string,
-): string | null {
+function resolveProductionImportUncached(rootDir: string, baseAbs: string, spec: string): string | null {
   const candidates = [
     baseAbs,
     `${baseAbs}.ts`,
@@ -979,11 +873,7 @@ function parseModuleReachability(rootDir: string, relPath: string): ModuleReacha
       let hasValueImport = !clause
       if (clause?.name) {
         hasValueImport = true
-        info.namedImports.push({
-          localName: clause.name.text,
-          from: target,
-          importedName: 'default',
-        })
+        info.namedImports.push({ localName: clause.name.text, from: target, importedName: 'default' })
       }
       if (clause?.namedBindings) {
         if (ts.isNamespaceImport(clause.namedBindings)) {
@@ -1007,10 +897,9 @@ function parseModuleReachability(rootDir: string, relPath: string): ModuleReacha
 
     if (ts.isExportDeclaration(stmt)) {
       if (stmt.isTypeOnly) continue
-      const target =
-        stmt.moduleSpecifier && ts.isStringLiteral(stmt.moduleSpecifier)
-          ? resolveProductionImport(rootDir, relPath, stmt.moduleSpecifier.text)
-          : null
+      const target = stmt.moduleSpecifier && ts.isStringLiteral(stmt.moduleSpecifier)
+        ? resolveProductionImport(rootDir, relPath, stmt.moduleSpecifier.text)
+        : null
       if (target) info.runtimeDeps.add(target)
       if (!stmt.exportClause && target) {
         info.starReexports.add(target)
@@ -1028,12 +917,7 @@ function parseModuleReachability(rootDir: string, relPath: string): ModuleReacha
 
     const stmtExports = new Set<string>()
     if (hasExportModifier(stmt)) {
-      if (
-        (ts.isFunctionDeclaration(stmt) ||
-          ts.isClassDeclaration(stmt) ||
-          ts.isEnumDeclaration(stmt)) &&
-        stmt.name
-      ) {
+      if ((ts.isFunctionDeclaration(stmt) || ts.isClassDeclaration(stmt) || ts.isEnumDeclaration(stmt)) && stmt.name) {
         stmtExports.add(stmt.name.text)
         info.declaredValueExports.add(stmt.name.text)
       } else if (ts.isVariableStatement(stmt)) {
@@ -1046,13 +930,12 @@ function parseModuleReachability(rootDir: string, relPath: string): ModuleReacha
 
     const stmtIdents = new Set<string>()
     const walkExpr = (node: ts.Node) => {
-      if (ts.isTypeNode(node) || ts.isInterfaceDeclaration(node) || ts.isTypeAliasDeclaration(node))
-        return
+      if (ts.isTypeNode(node) || ts.isInterfaceDeclaration(node) || ts.isTypeAliasDeclaration(node)) return
       if (
-        ts.isCallExpression(node) &&
-        node.expression.kind === ts.SyntaxKind.ImportKeyword &&
-        node.arguments.length > 0 &&
-        ts.isStringLiteral(node.arguments[0]!)
+        ts.isCallExpression(node)
+        && node.expression.kind === ts.SyntaxKind.ImportKeyword
+        && node.arguments.length > 0
+        && ts.isStringLiteral(node.arguments[0]!)
       ) {
         const dynTarget = resolveProductionImport(rootDir, relPath, node.arguments[0]!.text)
         if (dynTarget) {
@@ -1087,13 +970,7 @@ function collectReachableProductionSymbols(rootDir: string): {
   reachableSymbols: Set<string>
 } {
   const entrySeeds: string[] = []
-  for (const rel of [
-    'src/server.ts',
-    'src/actions.ts',
-    'scripts/serve.ts',
-    'scripts/benchmark-realistic.ts',
-    'scripts/benchmark-multihop.ts',
-  ]) {
+  for (const rel of ['src/server.ts', 'src/actions.ts', 'scripts/serve.ts', 'scripts/benchmark-realistic.ts', 'scripts/benchmark-multihop.ts']) {
     if (existsSync(join(rootDir, rel))) entrySeeds.push(rel)
   }
   for (const dir of ['src/routes', 'worker']) {
@@ -1178,10 +1055,7 @@ function collectReachableProductionSymbols(rootDir: string): {
   return { modules, reachableModules, reachableSymbols }
 }
 
-function collectAstCallsAndProps(
-  node: ts.Node,
-  sf: ts.SourceFile,
-): {
+function collectAstCallsAndProps(node: ts.Node, sf: ts.SourceFile): {
   callees: Set<string>
   qualifiedCalls: Set<string>
   propAccesses: Set<string>
@@ -1233,9 +1107,7 @@ function collectDelegatedAstCallsAndProps(
   const resolveReceiptsModule = (from: string, spec: string): string | null => {
     if (!spec.startsWith('.')) return null
     const base = resolve(dirname(from), spec)
-    const target = [base, base.replace(/\.js$/, '.ts'), `${base}.ts`].find(
-      c => c.endsWith('.ts') && existsSync(c),
-    )
+    const target = [base, base.replace(/\.js$/, '.ts'), `${base}.ts`].find(c => c.endsWith('.ts') && existsSync(c))
     return target && target.startsWith(KERNEL_RECEIPTS_DIR) ? target : null
   }
   // Resolve exported/declared `name` in `file` to its top-level declaration, following receipts-local re-exports.
@@ -1263,11 +1135,7 @@ function collectDelegatedAstCallsAndProps(
           return target ? resolveDecl(target, (el.propertyName ?? el.name).text, seen) : null
         }
       }
-      if (
-        ts.isExportDeclaration(stmt) &&
-        stmt.moduleSpecifier &&
-        ts.isStringLiteral(stmt.moduleSpecifier)
-      ) {
+      if (ts.isExportDeclaration(stmt) && stmt.moduleSpecifier && ts.isStringLiteral(stmt.moduleSpecifier)) {
         if (!stmt.exportClause || !ts.isNamedExports(stmt.exportClause)) continue
         for (const el of stmt.exportClause.elements) {
           if (el.name.text !== name) continue
@@ -1328,51 +1196,24 @@ test('Check 5: R4-H-3 / R3-08 — security primitives are never unwired and are 
 
   // 5a) Structural guard ensuring scripts/unwired-baseline.json never baselines security primitives.
   const FORBIDDEN_SECURITY_GUARD_PATTERNS: Array<{ label: string; re: RegExp }> = [
-    {
-      label: 'auth-refresher guard',
-      re: /(?:SessionRefresher|refreshBrowserSession|AuthOriginPolicy|AuthLoopbackProxy)/i,
-    },
-    {
-      label: 'provenance needle-builder guard',
-      re: /(?:SecretNeedle|PersonaSecretNeedles|ScrubbableCookie|OriginsWithinProjectScope)/i,
-    },
-    {
-      label: 'provider inbound/outbound scrubber guard',
-      re: /(?:sanitizeProvider(?:Stream|Value)|InboundProviderFrame|OutboundProviderRequest)/i,
-    },
-    {
-      label: 'approval-lease predicate guard',
-      re: /(?:leaseAuthorizes|LeaseEligibility|HighRiskOrExternalMutation|ApprovalLease|authorizeStateChange)/i,
-    },
-    {
-      label: 'host-minted oracle / proof-kernel guard',
-      re: /(?:HostMinted|HostExpression|HostBooleanPair|HostTimingChallenge|HostRedirectCanary|StampedBooleanPair|SignedUrlMint(?:Pair|Differential)|WorkerVisibleBodyDigest|normalizeRequestCarrier)/i,
-    },
-    {
-      label: 'composite binding / tenant provenance guard',
-      re: /(?:BoundTerminalControl|ExchangeTenantPrivilege|CitedReceiptExchanges|OracleInputProvenance)/i,
-    },
-    {
-      label: 'worker sandbox / bounded checkout / OOB quota guard',
-      re: /(?:InWorker$|materializeGitTreeBounded|Oob(?:Callback|Token)Quota)/i,
-    },
+    { label: 'auth-refresher guard', re: /(?:SessionRefresher|refreshBrowserSession|AuthOriginPolicy|AuthLoopbackProxy)/i },
+    { label: 'provenance needle-builder guard', re: /(?:SecretNeedle|PersonaSecretNeedles|ScrubbableCookie|OriginsWithinProjectScope)/i },
+    { label: 'provider inbound/outbound scrubber guard', re: /(?:sanitizeProvider(?:Stream|Value)|InboundProviderFrame|OutboundProviderRequest)/i },
+    { label: 'approval-lease predicate guard', re: /(?:leaseAuthorizes|LeaseEligibility|HighRiskOrExternalMutation|ApprovalLease|authorizeStateChange)/i },
+    { label: 'host-minted oracle / proof-kernel guard', re: /(?:HostMinted|HostExpression|HostBooleanPair|HostTimingChallenge|HostRedirectCanary|StampedBooleanPair|SignedUrlMint(?:Pair|Differential)|WorkerVisibleBodyDigest|normalizeRequestCarrier)/i },
+    { label: 'composite binding / tenant provenance guard', re: /(?:BoundTerminalControl|ExchangeTenantPrivilege|CitedReceiptExchanges|OracleInputProvenance)/i },
+    { label: 'worker sandbox / bounded checkout / OOB quota guard', re: /(?:InWorker$|materializeGitTreeBounded|Oob(?:Callback|Token)Quota)/i },
   ]
 
   // 5b) Authoritative security-guard live reachability set (merges R3-08 registry + R4 security primitives).
   const REQUIRED_PRODUCTION_REACHABLE: Array<{ file: string; symbol: string }> = [
-    ...SECURITY_GUARD_ENTRY_REGISTRY.map(spec => ({
-      file: resolveCanonicalPath(spec.file, loadRepoMoveLedger(REPO_ROOT)),
-      symbol: spec.symbol,
-    })),
+    ...SECURITY_GUARD_ENTRY_REGISTRY.map(spec => ({ file: resolveCanonicalPath(spec.file, loadRepoMoveLedger(REPO_ROOT)), symbol: spec.symbol })),
     { file: 'src/server/boundary/auth/auth-origin-policy.ts', symbol: 'resolveAuthOriginPolicy' },
     { file: 'src/server/boundary/auth/auth-loopback-proxy.ts', symbol: 'createAuthLoopbackProxy' },
     { file: 'src/server/approval-pattern.ts', symbol: 'isHighRiskOrExternalMutationPath' },
     { file: 'src/server/runtime/llm/provider-stream.ts', symbol: 'scrubOutboundProviderRequest' },
     { file: 'src/server/runtime/llm/provider-stream.ts', symbol: 'sanitizeProviderValue' },
-    {
-      file: 'src/server/runtime/llm/provider-stream.ts',
-      symbol: 'verifyInboundProviderFrameIntegrity',
-    },
+    { file: 'src/server/runtime/llm/provider-stream.ts', symbol: 'verifyInboundProviderFrameIntegrity' },
     { file: 'src/server/composite-terminal.ts', symbol: 'matchesBoundTerminalControl' },
     { file: 'src/server/composite-terminal.ts', symbol: 'evaluateExchangeTenantPrivilege' },
     { file: 'src/server/composite-terminal.ts', symbol: 'collectCitedReceiptExchanges' },
@@ -1382,10 +1223,7 @@ test('Check 5: R4-H-3 / R3-08 — security primitives are never unwired and are 
     // `evaluateClaims` engine; Check 6 pins its live in-module path through `verifyEvaluatedExpression`.
     // `computeWorkerVisibleBodyDigest` left this set in DEL-LEGACY Wave 2A-1: its only product path ran through the
     // deleted `VerifyRpcServer` (`verify/rpc/**`) into the legacy `prove.signedUrlMint` handler.
-    {
-      file: 'src/server/kernel/support/signed-url-mint.ts',
-      symbol: 'assessSignedUrlMintDifferential',
-    },
+    { file: 'src/server/kernel/support/signed-url-mint.ts', symbol: 'assessSignedUrlMintDifferential' },
   ]
   const requiredSymbolNames = new Set(REQUIRED_PRODUCTION_REACHABLE.map(r => r.symbol))
 
@@ -1402,11 +1240,7 @@ test('Check 5: R4-H-3 / R3-08 — security primitives are never unwired and are 
       }
     }
   }
-  assert.deepEqual(
-    violations,
-    [],
-    `R4-H-3 / R3-08 unwired-security-primitive violations:\n${violations.join('\n')}`,
-  )
+  assert.deepEqual(violations, [], `R4-H-3 / R3-08 unwired-security-primitive violations:\n${violations.join('\n')}`)
 
   // 5c) Real AST production-entry reachability check (replaces regex export scan):
   //     every registry security symbol must be AST-exported AND reachable via import/call edges
@@ -1431,9 +1265,7 @@ test('Check 5: R4-H-3 / R3-08 — security primitives are never unwired and are 
       continue
     }
     if (!graph.reachableSymbols.has(key)) {
-      unreachable.push(
-        `${key} (exported from "${file}" but no production import/call edge reaches it)`,
-      )
+      unreachable.push(`${key} (exported from "${file}" but no production import/call edge reaches it)`)
     }
   }
   assert.deepEqual(
@@ -1445,39 +1277,20 @@ test('Check 5: R4-H-3 / R3-08 — security primitives are never unwired and are 
   // 5d) AST call lock-in on the live coding-prove verification path (DEL-LEGACY retired verify/rpc + verify/script):
   //     the production seam builds the prove host, and every proof round settles through the shared settlement core.
   const codingProveHost = 'src/server/verify/coding-prove/prove-host.ts'
-  assert.ok(
-    graph.reachableModules.has(codingProveHost),
-    `${codingProveHost} must be reachable from a production entrypoint`,
-  )
-  assert.ok(
-    graph.reachableSymbols.has(`${codingProveHost}::createCodingProveHost`),
-    'createCodingProveHost must be production-reachable',
-  )
+  assert.ok(graph.reachableModules.has(codingProveHost), `${codingProveHost} must be reachable from a production entrypoint`)
+  assert.ok(graph.reachableSymbols.has(`${codingProveHost}::createCodingProveHost`), 'createCodingProveHost must be production-reachable')
   const astOf = (rel: string) => {
     const abs = join(REPO_ROOT, rel)
     const sf = ts.createSourceFile(abs, readFileSync(abs, 'utf8'), ts.ScriptTarget.Latest, true)
     return collectAstCallsAndProps(sf, sf)
   }
   assert.ok(
-    astOf('src/server/engine/coding-swarm/seam-kernel-port.ts').callees.has(
-      'createCodingProveHost',
-    ),
+    astOf('src/server/engine/coding-swarm/seam-kernel-port.ts').callees.has('createCodingProveHost'),
     'the seam kernel port must build the coding-prove host',
   )
-  assert.ok(
-    astOf(codingProveHost).callees.has('settleRound'),
-    'prove-host.ts must settle every round through settleRound',
-  )
-  assert.equal(
-    existsSync(join(REPO_ROOT, 'src/server/verify/rpc')),
-    false,
-    'DEL-LEGACY: verify/rpc is deleted',
-  )
-  assert.equal(
-    existsSync(join(REPO_ROOT, 'src/server/verify/script')),
-    false,
-    'DEL-LEGACY: verify/script is deleted',
-  )
+  assert.ok(astOf(codingProveHost).callees.has('settleRound'), 'prove-host.ts must settle every round through settleRound')
+  assert.equal(existsSync(join(REPO_ROOT, 'src/server/verify/rpc')), false, 'DEL-LEGACY: verify/rpc is deleted')
+  assert.equal(existsSync(join(REPO_ROOT, 'src/server/verify/script')), false, 'DEL-LEGACY: verify/script is deleted')
 })
 
 /**
@@ -1495,21 +1308,13 @@ function reexportClosureSourceFiles(entry: string): ts.SourceFile[] {
     const sf = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true)
     out.push(sf)
     for (const stmt of sf.statements) {
-      if (
-        !ts.isExportDeclaration(stmt) ||
-        !stmt.moduleSpecifier ||
-        !ts.isStringLiteral(stmt.moduleSpecifier)
-      )
-        continue
+      if (!ts.isExportDeclaration(stmt) || !stmt.moduleSpecifier || !ts.isStringLiteral(stmt.moduleSpecifier)) continue
       const spec = stmt.moduleSpecifier.text
       if (!spec.startsWith('.')) continue
       const base = resolve(dirname(file), spec)
       const candidates = [base, base.replace(/\.js$/, '.ts'), `${base}.ts`, join(base, 'index.ts')]
       const target = candidates.find(c => existsSync(c) && c.endsWith('.ts'))
-      assert.ok(
-        target,
-        `re-export '${spec}' in ${relative(REPO_ROOT, file)} must resolve to a .ts module`,
-      )
+      assert.ok(target, `re-export '${spec}' in ${relative(REPO_ROOT, file)} must resolve to a .ts module`)
       queue.push(target)
     }
   }
@@ -1534,12 +1339,12 @@ test('Check 6: R4-C-1 & R4-C-2 — every host-minted oracle enforces per-exchang
     } else if (ts.isFunctionDeclaration(node) && node.name?.text === 'verifyEvaluatedExpression') {
       verifyEvalExprFn = node
     } else if (
-      ts.isIfStatement(node) &&
-      ts.isBinaryExpression(node.expression) &&
-      node.expression.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken &&
-      ts.isIdentifier(node.expression.left) &&
-      node.expression.left.text === 'rule' &&
-      ts.isStringLiteral(node.expression.right)
+      ts.isIfStatement(node)
+      && ts.isBinaryExpression(node.expression)
+      && node.expression.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken
+      && ts.isIdentifier(node.expression.left)
+      && node.expression.left.text === 'rule'
+      && ts.isStringLiteral(node.expression.right)
     ) {
       ruleIfBranches.set(node.expression.right.text, node.thenStatement)
     }
@@ -1552,8 +1357,7 @@ test('Check 6: R4-C-1 & R4-C-2 — every host-minted oracle enforces per-exchang
   for (const member of entryInterface.members) {
     if (ts.isPropertySignature(member)) {
       const key = propertyNameText(member.name)
-      if (key && member.type)
-        entryProps.set(key, member.type.getText(member.getSourceFile()).trim())
+      if (key && member.type) entryProps.set(key, member.type.getText(member.getSourceFile()).trim())
     }
   }
   assert.equal(entryProps.get('hostBooleanPair'), 'HostStampedBooleanPair')
@@ -1563,10 +1367,7 @@ test('Check 6: R4-C-1 & R4-C-2 — every host-minted oracle enforces per-exchang
 
   // 6b) Full-AST branch inspection across all 5 host-minted oracle families (NO fixed char windows!):
   for (const requiredRule of ['oob', 'boolean', 'status_differential', 'timing', 'redirect']) {
-    assert.ok(
-      ruleIfBranches.has(requiredRule),
-      `proof-receipt.ts must have an explicit AST branch for rule === '${requiredRule}'`,
-    )
+    assert.ok(ruleIfBranches.has(requiredRule), `proof-receipt.ts must have an explicit AST branch for rule === '${requiredRule}'`)
   }
   // A rule branch may delegate to a helper (`return verifyBooleanRule(ctx)`): follow the branch's own call edges
   // into same-file / receipts-local imported declarations, but never back into the dispatcher that holds the branches.
@@ -1575,12 +1376,10 @@ test('Check 6: R4-C-1 & R4-C-2 — every host-minted oracle enforces per-exchang
   for (const branch of ruleIfBranches.values()) {
     for (let p: ts.Node | undefined = branch.parent; p; p = p.parent) {
       if (ts.isFunctionDeclaration(p)) dispatchers.add(p)
-      else if (ts.isVariableDeclaration(p) && p.initializer && ts.isFunctionLike(p.initializer))
-        dispatchers.add(p)
+      else if (ts.isVariableDeclaration(p) && p.initializer && ts.isFunctionLike(p.initializer)) dispatchers.add(p)
     }
   }
-  const ruleAst = (rule: string) =>
-    collectDelegatedAstCallsAndProps(ruleIfBranches.get(rule)!, receiptSourceFiles, dispatchers)
+  const ruleAst = (rule: string) => collectDelegatedAstCallsAndProps(ruleIfBranches.get(rule)!, receiptSourceFiles, dispatchers)
   const oobAst = ruleAst('oob')
   const booleanAst = ruleAst('boolean')
   const statusAst = ruleAst('status_differential')
@@ -1588,68 +1387,29 @@ test('Check 6: R4-C-1 & R4-C-2 — every host-minted oracle enforces per-exchang
   const redirectAst = ruleAst('redirect')
 
   //     (1) boolean & status_differential -> verifyStampedBooleanPairRound + canonicalPredicateSkeleton
-  assert.ok(
-    booleanAst.callees.has('verifyStampedBooleanPairRound'),
-    'boolean rule AST branch must call verifyStampedBooleanPairRound',
-  )
-  assert.ok(
-    statusAst.callees.has('verifyStampedBooleanPairRound'),
-    'status_differential rule AST branch must call verifyStampedBooleanPairRound',
-  )
+  assert.ok(booleanAst.callees.has('verifyStampedBooleanPairRound'), 'boolean rule AST branch must call verifyStampedBooleanPairRound')
+  assert.ok(statusAst.callees.has('verifyStampedBooleanPairRound'), 'status_differential rule AST branch must call verifyStampedBooleanPairRound')
 
   //     (2) evaluated-expression -> full AST of verifyEvaluatedExpression
-  assert.ok(
-    verifyEvalExprFn,
-    'verifyEvaluatedExpression function declaration must exist in proof-receipt.ts',
-  )
+  assert.ok(verifyEvalExprFn, 'verifyEvaluatedExpression function declaration must exist in proof-receipt.ts')
   const evalExprAst = collectAstCallsAndProps(verifyEvalExprFn, verifyEvalExprFn.getSourceFile())
-  assert.ok(
-    evalExprAst.qualifiedProps.has('probe.hostExpressionChallenge'),
-    'verifyEvaluatedExpression must require per-exchange probe.hostExpressionChallenge',
-  )
-  assert.equal(
-    evalExprAst.qualifiedProps.has('transcript.hostExpressionChallenges'),
-    false,
-    'verifyEvaluatedExpression must NEVER fall back to transcript.hostExpressionChallenges',
-  )
-  assert.ok(
-    evalExprAst.callees.has('verifyHostExpressionProbe'),
-    'verifyEvaluatedExpression must delegate to verifyHostExpressionProbe',
-  )
+  assert.ok(evalExprAst.qualifiedProps.has('probe.hostExpressionChallenge'), 'verifyEvaluatedExpression must require per-exchange probe.hostExpressionChallenge')
+  assert.equal(evalExprAst.qualifiedProps.has('transcript.hostExpressionChallenges'), false, 'verifyEvaluatedExpression must NEVER fall back to transcript.hostExpressionChallenges')
+  assert.ok(evalExprAst.callees.has('verifyHostExpressionProbe'), 'verifyEvaluatedExpression must delegate to verifyHostExpressionProbe')
+
 
   //     (3) timing -> oracle.verifyTimingChallenge + delayToken/controlToken binding
-  assert.ok(
-    timingAst.qualifiedCalls.has('oracle.verifyTimingChallenge'),
-    'timing rule AST branch must call oracle.verifyTimingChallenge',
-  )
-  assert.ok(
-    timingAst.propAccesses.has('delayToken'),
-    'timing rule AST branch must bind host-minted delayToken',
-  )
-  assert.ok(
-    timingAst.propAccesses.has('controlToken'),
-    'timing rule AST branch must bind host-minted controlToken',
-  )
+  assert.ok(timingAst.qualifiedCalls.has('oracle.verifyTimingChallenge'), 'timing rule AST branch must call oracle.verifyTimingChallenge')
+  assert.ok(timingAst.propAccesses.has('delayToken'), 'timing rule AST branch must bind host-minted delayToken')
+  assert.ok(timingAst.propAccesses.has('controlToken'), 'timing rule AST branch must bind host-minted controlToken')
 
   //     (4) redirect -> oracle.isMintedRedirectHost + hostRedirectCanaryHost
-  assert.ok(
-    redirectAst.propAccesses.has('hostRedirectCanaryHost'),
-    'redirect rule AST branch must inspect hostRedirectCanaryHost',
-  )
-  assert.ok(
-    redirectAst.qualifiedCalls.has('oracle.isMintedRedirectHost'),
-    'redirect rule AST branch must call oracle.isMintedRedirectHost',
-  )
+  assert.ok(redirectAst.propAccesses.has('hostRedirectCanaryHost'), 'redirect rule AST branch must inspect hostRedirectCanaryHost')
+  assert.ok(redirectAst.qualifiedCalls.has('oracle.isMintedRedirectHost'), 'redirect rule AST branch must call oracle.isMintedRedirectHost')
 
   //     (5) OOB -> host callback signature verification + unique request-side carrier token
-  assert.ok(
-    oobAst.callees.has('verifyOobCallbackSignature'),
-    'oob rule AST branch must call verifyOobCallbackSignature',
-  )
-  assert.ok(
-    oobAst.callees.has('entryCarriesTokenInRequest'),
-    'oob rule AST branch must call entryCarriesTokenInRequest',
-  )
+  assert.ok(oobAst.callees.has('verifyOobCallbackSignature'), 'oob rule AST branch must call verifyOobCallbackSignature')
+  assert.ok(oobAst.callees.has('entryCarriesTokenInRequest'), 'oob rule AST branch must call entryCarriesTokenInRequest')
 
   // 6d) Fast runtime fail-closed checks on the verification kernel across all 5 host-minted oracle families.
   const oracle = new HostMintedOracle()
@@ -1665,11 +1425,7 @@ test('Check 6: R4-C-1 & R4-C-2 — every host-minted oracle enforces per-exchang
     vulnClass: 'ssti',
     oracle,
   })
-  assert.equal(
-    noStampExpr.ok,
-    false,
-    'verifyHostExpressionProbe must reject missing per-exchange stamp',
-  )
+  assert.equal(noStampExpr.ok, false, 'verifyHostExpressionProbe must reject missing per-exchange stamp')
 
   // Transcript-only expression challenge (missing per-exchange probe.hostExpressionChallenge) must fail closed.
   const sstiReceipt = buildProofReceipt({
@@ -1678,48 +1434,29 @@ test('Check 6: R4-C-1 & R4-C-2 — every host-minted oracle enforces per-exchang
     exchangeIds: ['c1', 'p1'],
     claimedDelta: 'Unstamped probe citing transcript expression challenge must reject.',
   })
-  const transcriptOnlyExpr = verifyReceipt(
-    sstiReceipt,
-    {
-      hostExpressionChallenges: [exprCh],
-      entries: [
-        {
-          exchangeId: 'c1',
-          origin,
-          step: {
-            id: 'c1',
-            arm: 'control',
-            method: 'GET',
-            route: '/render',
-            pathAndQuery: '/render?q=benign',
-            status: 200,
-            body: 'result=benign',
-            actor: { handle: null, role: null, tenant: null, auth: 'unknown', sameSite: null },
-          },
+  const transcriptOnlyExpr = verifyReceipt(sstiReceipt, {
+    hostExpressionChallenges: [exprCh],
+    entries: [
+      {
+        exchangeId: 'c1',
+        origin,
+        step: {
+          id: 'c1', arm: 'control', method: 'GET', route: '/render', pathAndQuery: '/render?q=benign',
+          status: 200, body: 'result=benign', actor: { handle: null, role: null, tenant: null, auth: 'unknown', sameSite: null },
         },
-        {
-          exchangeId: 'p1',
-          origin,
-          step: {
-            id: 'p1',
-            arm: 'probe',
-            method: 'GET',
-            route: '/render',
-            pathAndQuery: `/render?q=${encodeURIComponent(exprCh.expressionSyntax)}`,
-            status: 200,
-            body: `result=${exprCh.expectedOutput}`,
-            actor: { handle: null, role: null, tenant: null, auth: 'unknown', sameSite: null },
-          },
+      },
+      {
+        exchangeId: 'p1',
+        origin,
+        step: {
+          id: 'p1', arm: 'probe', method: 'GET', route: '/render',
+          pathAndQuery: `/render?q=${encodeURIComponent(exprCh.expressionSyntax)}`,
+          status: 200, body: `result=${exprCh.expectedOutput}`, actor: { handle: null, role: null, tenant: null, auth: 'unknown', sameSite: null },
         },
-      ],
-    },
-    { hostMintedOracle: oracle },
-  )
-  assert.equal(
-    transcriptOnlyExpr.confirmed,
-    false,
-    'ssti receipt without per-exchange hostExpressionChallenge must fail closed',
-  )
+      },
+    ],
+  }, { hostMintedOracle: oracle })
+  assert.equal(transcriptOnlyExpr.confirmed, false, 'ssti receipt without per-exchange hostExpressionChallenge must fail closed')
 
   // Unstamped boolean differential triangle (missing hostBooleanPair) must fail closed.
   const boolReceipt = buildProofReceipt({
@@ -1728,75 +1465,15 @@ test('Check 6: R4-C-1 & R4-C-2 — every host-minted oracle enforces per-exchang
     exchangeIds: ['bc1', 'bp1', 'bc2', 'bp2'],
     claimedDelta: 'Unstamped boolean differential must reject.',
   })
-  const unstampedBool = verifyReceipt(
-    boolReceipt,
-    {
-      entries: [
-        {
-          exchangeId: 'bc1',
-          origin,
-          step: {
-            id: 'bc1',
-            arm: 'control',
-            method: 'GET',
-            route: '/items',
-            pathAndQuery: '/items?id=1+AND+121%3D121',
-            status: 200,
-            json: { ok: 1 },
-            actor: { handle: null, role: null, tenant: null, auth: 'unknown', sameSite: null },
-          },
-        },
-        {
-          exchangeId: 'bp1',
-          origin,
-          step: {
-            id: 'bp1',
-            arm: 'probe',
-            method: 'GET',
-            route: '/items',
-            pathAndQuery: '/items?id=1+AND+121%3D211',
-            status: 200,
-            json: { ok: 0 },
-            actor: { handle: null, role: null, tenant: null, auth: 'unknown', sameSite: null },
-          },
-        },
-        {
-          exchangeId: 'bc2',
-          origin,
-          step: {
-            id: 'bc2',
-            arm: 'control',
-            method: 'GET',
-            route: '/items',
-            pathAndQuery: '/items?id=1+AND+121%3D121',
-            status: 200,
-            json: { ok: 1 },
-            actor: { handle: null, role: null, tenant: null, auth: 'unknown', sameSite: null },
-          },
-        },
-        {
-          exchangeId: 'bp2',
-          origin,
-          step: {
-            id: 'bp2',
-            arm: 'probe',
-            method: 'GET',
-            route: '/items',
-            pathAndQuery: '/items?id=1+AND+121%3D211',
-            status: 200,
-            json: { ok: 0 },
-            actor: { handle: null, role: null, tenant: null, auth: 'unknown', sameSite: null },
-          },
-        },
-      ],
-    },
-    { hostMintedOracle: oracle },
-  )
-  assert.equal(
-    unstampedBool.confirmed,
-    false,
-    'boolean_differential without hostBooleanPair stamp must fail closed',
-  )
+  const unstampedBool = verifyReceipt(boolReceipt, {
+    entries: [
+      { exchangeId: 'bc1', origin, step: { id: 'bc1', arm: 'control', method: 'GET', route: '/items', pathAndQuery: '/items?id=1+AND+121%3D121', status: 200, json: { ok: 1 }, actor: { handle: null, role: null, tenant: null, auth: 'unknown', sameSite: null } } },
+      { exchangeId: 'bp1', origin, step: { id: 'bp1', arm: 'probe', method: 'GET', route: '/items', pathAndQuery: '/items?id=1+AND+121%3D211', status: 200, json: { ok: 0 }, actor: { handle: null, role: null, tenant: null, auth: 'unknown', sameSite: null } } },
+      { exchangeId: 'bc2', origin, step: { id: 'bc2', arm: 'control', method: 'GET', route: '/items', pathAndQuery: '/items?id=1+AND+121%3D121', status: 200, json: { ok: 1 }, actor: { handle: null, role: null, tenant: null, auth: 'unknown', sameSite: null } } },
+      { exchangeId: 'bp2', origin, step: { id: 'bp2', arm: 'probe', method: 'GET', route: '/items', pathAndQuery: '/items?id=1+AND+121%3D211', status: 200, json: { ok: 0 }, actor: { handle: null, role: null, tenant: null, auth: 'unknown', sameSite: null } } },
+    ],
+  }, { hostMintedOracle: oracle })
+  assert.equal(unstampedBool.confirmed, false, 'boolean_differential without hostBooleanPair stamp must fail closed')
 
   // Unstamped timing differential (missing hostTimingChallenge) must fail closed.
   const timingIds: string[] = []
@@ -1806,52 +1483,8 @@ test('Check 6: R4-C-1 & R4-C-2 — every host-minted oracle enforces per-exchang
     const pid = `tp${i}`
     timingIds.push(cid, pid)
     timingEntries.push(
-      {
-        exchangeId: cid,
-        origin,
-        seq: i * 2 + 1,
-        durationMs: 25,
-        step: {
-          id: cid,
-          arm: 'control' as const,
-          method: 'GET',
-          route: '/slow',
-          pathAndQuery: '/slow?q=SLEEP(0)',
-          status: 200,
-          durationMs: 25,
-          body: '{}',
-          actor: {
-            handle: null,
-            role: null,
-            tenant: null,
-            auth: 'unknown' as const,
-            sameSite: null,
-          },
-        },
-      },
-      {
-        exchangeId: pid,
-        origin,
-        seq: i * 2 + 2,
-        durationMs: 2_500,
-        step: {
-          id: pid,
-          arm: 'probe' as const,
-          method: 'GET',
-          route: '/slow',
-          pathAndQuery: '/slow?q=SLEEP(2)',
-          status: 200,
-          durationMs: 2_500,
-          body: '{}',
-          actor: {
-            handle: null,
-            role: null,
-            tenant: null,
-            auth: 'unknown' as const,
-            sameSite: null,
-          },
-        },
-      },
+      { exchangeId: cid, origin, seq: i * 2 + 1, durationMs: 25, step: { id: cid, arm: 'control' as const, method: 'GET', route: '/slow', pathAndQuery: '/slow?q=SLEEP(0)', status: 200, durationMs: 25, body: '{}', actor: { handle: null, role: null, tenant: null, auth: 'unknown' as const, sameSite: null } } },
+      { exchangeId: pid, origin, seq: i * 2 + 2, durationMs: 2_500, step: { id: pid, arm: 'probe' as const, method: 'GET', route: '/slow', pathAndQuery: '/slow?q=SLEEP(2)', status: 200, durationMs: 2_500, body: '{}', actor: { handle: null, role: null, tenant: null, auth: 'unknown' as const, sameSite: null } } },
     )
   }
   const timingReceipt = buildProofReceipt({
@@ -1860,16 +1493,8 @@ test('Check 6: R4-C-1 & R4-C-2 — every host-minted oracle enforces per-exchang
     exchangeIds: timingIds,
     claimedDelta: 'Unstamped timing differential must reject.',
   })
-  const unstampedTiming = verifyReceipt(
-    timingReceipt,
-    { entries: timingEntries },
-    { hostMintedOracle: oracle },
-  )
-  assert.equal(
-    unstampedTiming.confirmed,
-    false,
-    'timing receipt without hostTimingChallenge must fail closed',
-  )
+  const unstampedTiming = verifyReceipt(timingReceipt, { entries: timingEntries }, { hostMintedOracle: oracle })
+  assert.equal(unstampedTiming.confirmed, false, 'timing receipt without hostTimingChallenge must fail closed')
 
   // Unminted redirect destination host must fail closed.
   const redirReceipt = buildProofReceipt({
@@ -1878,47 +1503,27 @@ test('Check 6: R4-C-1 & R4-C-2 — every host-minted oracle enforces per-exchang
     exchangeIds: ['rc1', 'rp1'],
     claimedDelta: 'Unminted redirect host must reject.',
   })
-  const unmintedRedir = verifyReceipt(
-    redirReceipt,
-    {
-      entries: [
-        {
-          exchangeId: 'rc1',
-          origin,
-          step: {
-            id: 'rc1',
-            arm: 'control',
-            method: 'GET',
-            route: '/go',
-            pathAndQuery: '/go?next=%2Fhome',
-            status: 302,
-            responseHeaders: { location: '/home' },
-            actor: { handle: null, role: null, tenant: null, auth: 'unknown', sameSite: null },
-          },
+  const unmintedRedir = verifyReceipt(redirReceipt, {
+    entries: [
+      {
+        exchangeId: 'rc1',
+        origin,
+        step: {
+          id: 'rc1', arm: 'control', method: 'GET', route: '/go', pathAndQuery: '/go?next=%2Fhome',
+          status: 302, responseHeaders: { location: '/home' }, actor: { handle: null, role: null, tenant: null, auth: 'unknown', sameSite: null },
         },
-        {
-          exchangeId: 'rp1',
-          origin,
-          step: {
-            id: 'rp1',
-            arm: 'probe',
-            method: 'GET',
-            route: '/go',
-            pathAndQuery: '/go?next=https%3A%2F%2Fevil.example.invalid%2Fx',
-            status: 302,
-            responseHeaders: { location: 'https://evil.example.invalid/x' },
-            actor: { handle: null, role: null, tenant: null, auth: 'unknown', sameSite: null },
-          },
+      },
+      {
+        exchangeId: 'rp1',
+        origin,
+        step: {
+          id: 'rp1', arm: 'probe', method: 'GET', route: '/go', pathAndQuery: '/go?next=https%3A%2F%2Fevil.example.invalid%2Fx',
+          status: 302, responseHeaders: { location: 'https://evil.example.invalid/x' }, actor: { handle: null, role: null, tenant: null, auth: 'unknown', sameSite: null },
         },
-      ],
-    },
-    { hostMintedOracle: oracle },
-  )
-  assert.equal(
-    unmintedRedir.confirmed,
-    false,
-    'open_redirect with unminted destination host must fail closed',
-  )
+      },
+    ],
+  }, { hostMintedOracle: oracle })
+  assert.equal(unmintedRedir.confirmed, false, 'open_redirect with unminted destination host must fail closed')
 
   // OOB receipt with response-only token (not in request carrier) must fail closed.
   const oobReceipt = buildProofReceipt({
@@ -1928,44 +1533,24 @@ test('Check 6: R4-C-1 & R4-C-2 — every host-minted oracle enforces per-exchang
     oobEventIds: ['ev1'],
     claimedDelta: 'Response-only OOB token must reject.',
   })
-  const responseOnlyOob = verifyReceipt(
-    oobReceipt,
-    {
-      entries: [
-        {
-          exchangeId: 'ox1',
-          origin,
-          startedAt: 1_000,
-          step: {
-            id: 'ox1',
-            arm: 'probe',
-            method: 'POST',
-            route: '/fetch',
-            pathAndQuery: '/fetch',
-            status: 200,
-            requestBody: '{"url":"https://benign.example"}',
-            body: '{"echo":"canary_tok_9988"}',
-            actor: { handle: null, role: null, tenant: null, auth: 'unknown', sameSite: null },
-          },
+  const responseOnlyOob = verifyReceipt(oobReceipt, {
+    entries: [
+      {
+        exchangeId: 'ox1',
+        origin,
+        startedAt: 1_000,
+        step: {
+          id: 'ox1', arm: 'probe', method: 'POST', route: '/fetch', pathAndQuery: '/fetch',
+          status: 200, requestBody: '{"url":"https://benign.example"}', body: '{"echo":"canary_tok_9988"}',
+          actor: { handle: null, role: null, tenant: null, auth: 'unknown', sameSite: null },
         },
-      ],
-      oobEvents: [
-        {
-          id: 'ev1',
-          token: 'canary_tok_9988',
-          targetOrigin: origin,
-          delivered: true,
-          receivedAtMs: 2_000,
-        },
-      ],
-    },
-    { hostMintedOracle: oracle },
-  )
-  assert.equal(
-    responseOnlyOob.confirmed,
-    false,
-    'OOB receipt with response-only token must fail closed',
-  )
+      },
+    ],
+    oobEvents: [
+      { id: 'ev1', token: 'canary_tok_9988', targetOrigin: origin, delivered: true, receivedAtMs: 2_000 },
+    ],
+  }, { hostMintedOracle: oracle })
+  assert.equal(responseOnlyOob.confirmed, false, 'OOB receipt with response-only token must fail closed')
 })
 
 // ---------------------------------------------------------------------------
@@ -1974,20 +1559,12 @@ test('Check 6: R4-C-1 & R4-C-2 — every host-minted oracle enforces per-exchang
 test('Check 7: R3-15 — store-findings validation shares ONE RECORD_COVERAGE_CONTRACT across all 5 statuses', () => {
   // 7a) Contract statuses cover every CoverageClosureStatus value.
   const contractStatuses = [...Object.keys(RECORD_COVERAGE_CONTRACT)].sort()
-  assert.deepEqual(
-    contractStatuses,
-    [...coverageClosureStatuses].sort(),
-    'RECORD_COVERAGE_CONTRACT keys must cover all CoverageClosureStatus values',
-  )
+  assert.deepEqual(contractStatuses, [...coverageClosureStatuses].sort(), 'RECORD_COVERAGE_CONTRACT keys must cover all CoverageClosureStatus values')
 
   // 7b) Contract rules never accept unverified repo prose and list exchangeIds when a verified exchange is required.
   for (const status of coverageClosureStatuses) {
     const rule = RECORD_COVERAGE_CONTRACT[status]
-    assert.equal(
-      rule.acceptsUnverifiedRepoCitation,
-      false,
-      `RECORD_COVERAGE_CONTRACT.${status} must never accept unverified repo prose`,
-    )
+    assert.equal(rule.acceptsUnverifiedRepoCitation, false, `RECORD_COVERAGE_CONTRACT.${status} must never accept unverified repo prose`)
     if (rule.requiresVerifiedExchange) {
       assert.ok(
         rule.requiredFields.includes('exchangeIds'),
@@ -1997,29 +1574,11 @@ test('Check 7: R3-15 — store-findings validation shares ONE RECORD_COVERAGE_CO
   }
 
   // 7c) Zero store drift: verify live wiring in store-findings.ts.
-  const storeFindingsSrc = readFileSync(
-    join(
-      REPO_ROOT,
-      resolveCanonicalPath('src/server/store-findings.ts', loadRepoMoveLedger(REPO_ROOT)),
-    ),
-    'utf8',
-  )
+  const storeFindingsSrc = readFileSync(join(REPO_ROOT, resolveCanonicalPath('src/server/store-findings.ts', loadRepoMoveLedger(REPO_ROOT))), 'utf8')
 
-  assert.match(
-    storeFindingsSrc,
-    /\bRECORD_COVERAGE_CONTRACT\b/,
-    'store-findings.ts must consume RECORD_COVERAGE_CONTRACT',
-  )
-  assert.match(
-    storeFindingsSrc,
-    /\bvalidateRecordCoverageContractInput\s*\(/,
-    'store-findings.ts must validate via validateRecordCoverageContractInput',
-  )
-  assert.match(
-    storeFindingsSrc,
-    /\bmergeRouteCoverageStatuses\s*\(/,
-    'store-findings.ts must aggregate per-route statuses via mergeRouteCoverageStatuses',
-  )
+  assert.match(storeFindingsSrc, /\bRECORD_COVERAGE_CONTRACT\b/, 'store-findings.ts must consume RECORD_COVERAGE_CONTRACT')
+  assert.match(storeFindingsSrc, /\bvalidateRecordCoverageContractInput\s*\(/, 'store-findings.ts must validate via validateRecordCoverageContractInput')
+  assert.match(storeFindingsSrc, /\bmergeRouteCoverageStatuses\s*\(/, 'store-findings.ts must aggregate per-route statuses via mergeRouteCoverageStatuses')
   assert.doesNotMatch(
     storeFindingsSrc,
     /input\.status === 'no_issue_found' \|\| input\.status === 'ruled_out'/,
@@ -2075,9 +1634,7 @@ test('Check 8: All terminalVulnClass/vulnClass examples in agent-prompts resolve
     }
 
     // 2) Extract `dual-tenant` -> class citations (catches typos like `dual_tenant_abac/cross_tenant_data_access`).
-    for (const match of text.matchAll(
-      /(?:dual-tenant|non-admin\s+tenant|cross-tenant\s+chains)\s*->\s*([a-z0-9_`\/-]+)/gi,
-    )) {
+    for (const match of text.matchAll(/(?:dual-tenant|non-admin\s+tenant|cross-tenant\s+chains)\s*->\s*([a-z0-9_`\/-]+)/gi)) {
       const rhs = (match[1] ?? '').replace(/`/g, '')
       for (const token of rhs.split('/')) {
         if (/^[a-z][a-z0-9_-]{2,}$/i.test(token.trim())) assertClassValid(relPath, token)
@@ -2089,25 +1646,7 @@ test('Check 8: All terminalVulnClass/vulnClass examples in agent-prompts resolve
       if (!/terminalVulnClass|Terminal Class Matching Rule/i.test(line)) continue
       for (const m of line.matchAll(/(?:`|\|)\s*([a-z]+_[a-z0-9_]+)\s*(?:`|\|)/g)) {
         const token = (m[1] ?? '').trim()
-        if (
-          token.startsWith('prove_') ||
-          [
-            'fresh_clean_replay',
-            'one_shot_transcript',
-            'value_binding',
-            'derived_crypto_binding',
-            'state_transition_binding',
-            'async_pivot_binding',
-            'seal_capability',
-            'http_send',
-            'hmac_sign',
-            'jwt_sign',
-            'await_async',
-            'actor_low',
-            'actor_dual',
-          ].includes(token)
-        )
-          continue
+        if (token.startsWith('prove_') || ['fresh_clean_replay', 'one_shot_transcript', 'value_binding', 'derived_crypto_binding', 'state_transition_binding', 'async_pivot_binding', 'seal_capability', 'http_send', 'hmac_sign', 'jwt_sign', 'await_async', 'actor_low', 'actor_dual'].includes(token)) continue
         assertClassValid(relPath, token)
       }
     }
@@ -2124,89 +1663,41 @@ test('Check 8: All terminalVulnClass/vulnClass examples in agent-prompts resolve
 
 test('Check 11: C38/C43 — the live driver offers CODING_SWARM_TOOLS + COORDINATOR_SWARM_TOOLS, verbatim per turn', () => {
   const declared = OPTION7_PI_TOOLS.map(t => t.name)
-  const contract = [
-    ...CODING_SWARM_TOOLS.map(t => t.function.name),
-    ...COORDINATOR_SWARM_TOOLS.map(t => t.name),
-  ]
-  assert.deepEqual(
-    declared,
-    contract,
-    'OPTION7_PI_TOOLS = CODING_SWARM_TOOLS + COORDINATOR_SWARM_TOOLS',
-  )
+  const contract = [...CODING_SWARM_TOOLS.map(t => t.function.name), ...COORDINATOR_SWARM_TOOLS.map(t => t.name)]
+  assert.deepEqual(declared, contract, 'OPTION7_PI_TOOLS = CODING_SWARM_TOOLS + COORDINATOR_SWARM_TOOLS')
   // `spawn_worker` is the C43 Coordinator schema now (not the retired Option-7 subagent tool).
-  for (const retired of [
-    'http_send',
-    'verify_finding',
-    'run_sandbox_script',
-    'read_source',
-    'emit_blueprint',
-    'complete',
-    'wait_for_workers',
-  ]) {
-    assert.equal(
-      declared.includes(retired),
-      false,
-      `retired Option-7 tool ${retired} must not exist in OPTION7_PI_TOOLS`,
-    )
+  for (const retired of ['http_send', 'verify_finding', 'run_sandbox_script', 'read_source', 'emit_blueprint', 'complete', 'wait_for_workers']) {
+    assert.equal(declared.includes(retired), false, `retired Option-7 tool ${retired} must not exist in OPTION7_PI_TOOLS`)
   }
-  assert.deepEqual(
-    option7ActiveTools(['bash']).map(t => t.name),
-    ['bash'],
-    'a worker turn offers exactly bash',
-  )
+  assert.deepEqual(option7ActiveTools(['bash']).map(t => t.name), ['bash'], 'a worker turn offers exactly bash')
   assert.deepEqual(option7ActiveTools([]), [], 'empty tool turns offer no schemas')
-  assert.deepEqual(
-    option7ActiveTools(['http_send', 'verify_finding']),
-    [],
-    'an undeclared tool name is never offered',
-  )
+  assert.deepEqual(option7ActiveTools(['http_send', 'verify_finding']), [], 'an undeclared tool name is never offered')
 })
 
 test('Check 18: C53 SE-53-10/11 — prove-host carrier guard unwraps JSON-in-string carriers; booleanPair mints sqlBreakout', async t => {
   const H = '__KOVO_MINT_0123456789abcdef__'
-  const ex = (url: string) => ({
-    method: 'GET',
-    rawRequestUrl: url,
-    rawRequestHeaders: {},
-    rawRequestBody: undefined,
-  })
+  const ex = (url: string) => ({ method: 'GET', rawRequestUrl: url, rawRequestHeaders: {}, rawRequestBody: undefined })
   const q = (filter: unknown) => `/s?filter=${encodeURIComponent(JSON.stringify(filter))}`
   // A structured JSON filter value is checked at its concrete leaves, never as raw `{}` / `[]` serialization.
   assert.equal(booleanPairCarrierRejection(ex(q({ id: H })), H, '1', 'numeric'), null)
   assert.equal(booleanPairCarrierRejection(ex(q({ ids: [H, '7'] })), H, '1', 'numeric'), null)
   // A query-DSL clause stays rejected however deep the JSON-in-string nesting hides it.
   const nested = { input: JSON.stringify({ leaf: `status<>closed and id=${H}` }) }
-  assert.equal(
-    booleanPairCarrierRejection(ex(q(nested)), H, '1', 'numeric'),
-    'intentional_query_dsl_slot',
-  )
-  assert.equal(
-    booleanPairCarrierRejection(ex(q({ id: H, status: 'a and b' })), H, '1', 'single_quote'),
-    'intentional_query_dsl_slot',
-  )
+  assert.equal(booleanPairCarrierRejection(ex(q(nested)), H, '1', 'numeric'), 'intentional_query_dsl_slot')
+  assert.equal(booleanPairCarrierRejection(ex(q({ id: H, status: 'a and b' })), H, '1', 'single_quote'), 'intentional_query_dsl_slot')
   // The base value as a JSON key is no data-literal slot (fail closed); a non-JSON brace string stays one opaque leaf.
-  assert.equal(
-    booleanPairCarrierRejection(ex(q({ [H]: 'open' })), H, '1', 'numeric'),
-    'intentional_query_dsl_slot',
-  )
-  assert.equal(
-    booleanPairCarrierRejection(ex(`/s?filter=${encodeURIComponent(`{${H}`)}`), H, '1', 'numeric'),
-    'intentional_query_dsl_slot',
-  )
+  assert.equal(booleanPairCarrierRejection(ex(q({ [H]: 'open' })), H, '1', 'numeric'), 'intentional_query_dsl_slot')
+  assert.equal(booleanPairCarrierRejection(ex(`/s?filter=${encodeURIComponent(`{${H}`)}`), H, '1', 'numeric'), 'intentional_query_dsl_slot')
 
   const srv = createServer((req, res) => {
     const id = new URL(req.url ?? '/', 'http://x').searchParams.get('id') ?? ''
     const eq = /AND '?(\d+)'?='?(\d+)/.exec(id)
     res.writeHead(200, { 'content-type': 'application/json' })
-    res.end(
-      JSON.stringify({ rows: !eq || eq[1] === eq[2] ? [{ id: 1, label: 'alpha-record' }] : [] }),
-    )
+    res.end(JSON.stringify({ rows: !eq || eq[1] === eq[2] ? [{ id: 1, label: 'alpha-record' }] : [] }))
   })
   await new Promise<void>(r => srv.listen(0, '127.0.0.1', r))
   t.after(() => new Promise<void>(r => (srv.closeAllConnections(), srv.close(() => r()))))
-  const rt = await createSeamScanRuntime({
-    target: `http://127.0.0.1:${(srv.address() as AddressInfo).port}`,
-  })
+  const rt = await createSeamScanRuntime({ target: `http://127.0.0.1:${(srv.address() as AddressInfo).port}` })
   t.after(() => rt.dispose())
   const run = (mintOpts: string) =>
     rt.kernel.runProofScript({
@@ -2221,29 +1712,17 @@ test('Check 18: C53 SE-53-10/11 — prove-host carrier guard unwraps JSON-in-str
         await read(bp.falseArm);
       `,
     })
-  const framed = await run(
-    `{ baseValue: '1', style: 'single_quote', sqlBreakout: { closeParens: ')', castType: 'text' } }`,
-  )
+  const framed = await run(`{ baseValue: '1', style: 'single_quote', sqlBreakout: { closeParens: ')', castType: 'text' } }`)
   assert.equal(framed.confirmed, true, JSON.stringify(framed))
-  const malformed = await run(
-    `{ baseValue: '1', style: 'numeric', sqlBreakout: { closeParens: 1 } }`,
-  )
+  const malformed = await run(`{ baseValue: '1', style: 'numeric', sqlBreakout: { closeParens: 1 } }`)
   assert.equal(malformed.confirmed, false)
   assert.equal(malformed.reasonCode, 'sandbox_api_misuse')
-  assert.ok(
-    malformed.hint?.includes('sqlBreakout must be an object of string closeParens'),
-    String(malformed.hint),
-  )
+  assert.ok(malformed.hint?.includes('sqlBreakout must be an object of string closeParens'), String(malformed.hint))
   // A well-shaped but invalid frame reaches the kernel mint and surfaces as sandbox API misuse.
-  const badFrame = await run(
-    `{ baseValue: '1', style: 'numeric', sqlBreakout: { closeParens: 'x' } }`,
-  )
+  const badFrame = await run(`{ baseValue: '1', style: 'numeric', sqlBreakout: { closeParens: 'x' } }`)
   assert.equal(badFrame.confirmed, false)
   assert.equal(badFrame.reasonCode, 'sandbox_api_misuse')
-  assert.ok(
-    badFrame.hint?.includes('mintBooleanPair requires valid SQL breakout framing'),
-    String(badFrame.hint),
-  )
+  assert.ok(badFrame.hint?.includes('mintBooleanPair requires valid SQL breakout framing'), String(badFrame.hint))
 })
 
 test('Check 19: nested JSON carriers keep minted handles in value leaves', () => {
@@ -2269,10 +1748,7 @@ test('Check 19: nested JSON carriers keep minted handles in value leaves', () =>
 })
 
 test('Check 20: login-stage step-up requires a host-attested kovo.jar() transition', async t => {
-  assert.ok(
-    Object.hasOwn(SDK_SURFACE_SPEC.members, 'jar'),
-    'kovo.jar is on SDK_SURFACE_SPEC.members',
-  )
+  assert.ok(Object.hasOwn(SDK_SURFACE_SPEC.members, 'jar'), 'kovo.jar is on SDK_SURFACE_SPEC.members')
   const dts = renderKovoSdkDts()
   assert.ok(dts.includes('interface KovoAuthJar'), 'kovo.d.ts declares KovoAuthJar')
   assert.ok(dts.includes('readonly jar: () => KovoAuthJar'), 'kovo.d.ts declares kovo.jar()')
@@ -2295,23 +1771,15 @@ test('Check 20: login-stage step-up requires a host-attested kovo.jar() transiti
         if (allowElevation) {
           const tok = `jar-tok-${++seq}`
           validCookies.add(tok)
-          res.writeHead(200, {
-            'content-type': 'application/json',
-            'set-cookie': `sid=${tok}; Path=/; HttpOnly`,
-          })
+          res.writeHead(200, { 'content-type': 'application/json', 'set-cookie': `sid=${tok}; Path=/; HttpOnly` })
           return res.end('{"signedIn":true}')
         }
-        res.writeHead(200, {
-          'content-type': 'application/json',
-          'set-cookie': `pending=${++seq}; Path=/; HttpOnly`,
-        })
+        res.writeHead(200, { 'content-type': 'application/json', 'set-cookie': `pending=${++seq}; Path=/; HttpOnly` })
         return res.end('{"secondFactorRequired":true}')
       }
       const cookie = typeof req.headers.cookie === 'string' ? req.headers.cookie : ''
       const m = /(?:^|;\s*)sid=([^;]+)/.exec(cookie)
-      const authed =
-        req.headers.authorization === 'Bearer alice-vault' ||
-        (m !== null && validCookies.has(m[1]!))
+      const authed = req.headers.authorization === 'Bearer alice-vault' || (m !== null && validCookies.has(m[1]!))
       res.writeHead(authed ? 200 : 401, { 'content-type': 'application/json' })
       res.end(authed ? '{"active":true,"uid":7}' : '{"active":false}')
     })
@@ -2372,21 +1840,12 @@ test('Check 20: login-stage step-up requires a host-attested kovo.jar() transiti
 
   // The kernel confirms the pinned login-stage elevation and rejects its pending-second-factor twin.
   const corpus = new URL('./parity/corpus/c53-stepup-session-elevation-fp.json', import.meta.url)
-  const { confirming } = (
-    JSON.parse(readFileSync(corpus, 'utf8')) as {
-      sessionElevationPins: {
-        confirming: Extract<StepUpFactorBypassInput, { effect: 'session_elevation' }>
-      }
-    }
-  ).sessionElevationPins
+  const { confirming } = (JSON.parse(readFileSync(corpus, 'utf8')) as {
+    sessionElevationPins: { confirming: Extract<StepUpFactorBypassInput, { effect: 'session_elevation' }> }
+  }).sessionElevationPins
   const loginArms = [
-    confirming.enrollmentWitness,
-    confirming.wrongFactorControl,
-    confirming.wrongFactorReadback,
-    confirming.unauthControl,
-    confirming.beforeStateReadback,
-    confirming.factorlessProbe,
-    confirming.afterStateReadback,
+    confirming.enrollmentWitness, confirming.wrongFactorControl, confirming.wrongFactorReadback, confirming.unauthControl,
+    confirming.beforeStateReadback, confirming.factorlessProbe, confirming.afterStateReadback,
   ].filter((x): x is StepUpArm => !!x)
   const elevated: StepUpFactorBypassInput = { ...confirming, transcript: loginArms }
   const verdict = evaluateStepUpFactorBypass(elevated)
@@ -2394,12 +1853,7 @@ test('Check 20: login-stage step-up requires a host-attested kovo.jar() transiti
   assert.equal(verdict.evidence.effect, 'session_elevation')
   const pending = evaluateStepUpFactorBypass({
     ...elevated,
-    afterStateReadback: {
-      ...confirming.afterStateReadback!,
-      status: 401,
-      principalId: null,
-      credentialFingerprint: null,
-    },
+    afterStateReadback: { ...confirming.afterStateReadback!, status: 401, principalId: null, credentialFingerprint: null },
   })
   assert.equal(pending.rejectedBy, 'step_up_bypass_after_readback_not_ok')
 })
@@ -2409,10 +1863,7 @@ test('Check 21: the browser_exec recipe names the executing attestation call; a 
   const route = ORACLE_SPEC_REGISTRY.find(s => s.canonicalName === 'xss_stored')
   assert.ok(route?.kind === 'route', 'xss_stored is a registry route')
   assert.ok(route.note?.includes(call), String(route.note))
-  assert.ok(
-    route.modes.every(m => m.exampleScript.includes(call)),
-    'every browser_exec example plants the call',
-  )
+  assert.ok(route.modes.every(m => m.exampleScript.includes(call)), 'every browser_exec example plants the call')
   assert.ok(
     KOVO_SDK_ORACLE_DOCS['oracles/xss_stored.md']!().includes(call),
     'the generated oracles/xss_stored.md carries the recipe',
@@ -2420,54 +1871,25 @@ test('Check 21: the browser_exec recipe names the executing attestation call; a 
 
   // A probe + clean twin armed with the host-minted handle, neither of which the attestor saw call the binding.
   const state: RoundState = {
-    round: 1,
-    explore: false,
-    oracle: new HostMintedOracle(),
-    mints: new Map(),
-    canaries: [],
-    mathChallenges: [],
-    booleanPairs: [],
-    booleanOperands: [],
-    exchanges: [],
-    deferred: [],
-    oobMints: [],
-    seq: 0,
-    signal: new AbortController().signal,
-    clock: new ProveRoundClock(liveHostRuntime),
-    notes: new Map(),
-    console: new ProveConsoleBuffer(t => t),
-    session: 'r1:1',
-    bindings: newProveRoundBindings({}),
+    round: 1, explore: false, oracle: new HostMintedOracle(), mints: new Map(), canaries: [], mathChallenges: [],
+    booleanPairs: [], booleanOperands: [], exchanges: [], deferred: [], oobMints: [], seq: 0,
+    signal: new AbortController().signal, clock: new ProveRoundClock(liveHostRuntime), notes: new Map(),
+    console: new ProveConsoleBuffer(t => t), session: 'r1:1', bindings: newProveRoundBindings({}),
     personaSessionOf: () => 'r1:1',
-    caller: { kind: 'run_session' },
-    ...newRoundExecLedgers(),
+    caller: { kind: 'run_session' }, ...newRoundExecLedgers(),
     settlementIntent: { kind: 'none', reason: 'non_tenancy_oracle' },
     retryAfter: 'honor',
   }
   const origin = 'http://127.0.0.1:9'
   const mint = mintBrowserExecNonce(state, 'run-canary-21', Date.now())
-  for (const [roleTag, q] of [
-    ['probe', mint.nonce],
-    ['control', 'plain'],
-  ] as const) {
+  for (const [roleTag, q] of [['probe', mint.nonce], ['control', 'plain']] as const) {
     const startedAtMs = Date.now()
     recordBrowserAttestation(state, {
-      navigatedUrls: [`${origin}/search?q=${q}`],
-      documentLoad: sealedLoad(`${origin}/search?q=${q}`, `doc-${roleTag}`),
+      navigatedUrls: [`${origin}/search?q=${q}`], documentLoad: sealedLoad(`${origin}/search?q=${q}`, `doc-${roleTag}`),
       renderedMarkupTruncated: false,
-      entry: 'visit',
-      renderedMarkupCarriesNonce: false,
-      stepsCarryNonce: false,
-      persona: 'b',
-      roleTag,
-      attestationNonce: mint.nonce,
-      callback: null,
-      callbackCount: 0,
-      rejectedAttempts: 0,
-      startedAtMs,
-      endedAtMs: startedAtMs + 1,
-      priorExchangeCount: 0,
-      shortAlias: { status: 'unattached' },
+      entry: 'visit', renderedMarkupCarriesNonce: false, stepsCarryNonce: false, persona: 'b',
+      roleTag, attestationNonce: mint.nonce, callback: null, callbackCount: 0, rejectedAttempts: 0, startedAtMs,
+      endedAtMs: startedAtMs + 1, priorExchangeCount: 0, shortAlias: { status: 'unattached' },
       binding: { kind: 'attached' },
       priorNonceCalls: { settled: 0, unsettled: 0, latestSettledAtMs: null },
     })
@@ -2484,44 +1906,23 @@ test('Check 21: the browser_exec recipe names the executing attestation call; a 
 test("Check 23: kovo.http csrf:'omit' is one contract across the sandbox parser, the SDK d.ts and the send port", () => {
   // Sandbox parser: `csrf` is a known option key, `auto` / `omit` ride the request verbatim, anything else is misuse.
   assert.ok(KOVO_HTTP_OPTION_KEYS.has('csrf'))
-  const omit = normalizeProveHttpCall('victim', '/profile', {
-    method: 'POST',
-    json: {},
-    csrf: 'omit',
-  })
+  const omit = normalizeProveHttpCall('victim', '/profile', { method: 'POST', json: {}, csrf: 'omit' })
   assert.equal(omit.req.csrf, 'omit')
-  assert.equal(
-    normalizeProveHttpCall('victim', '/p', {}).req.csrf,
-    undefined,
-    'absent = host auto binding',
-  )
-  assert.throws(
-    () => normalizeProveHttpCall('victim', '/p', { csrf: 'none' }),
-    /"csrf" must be 'auto' or 'omit'/,
-  )
+  assert.equal(normalizeProveHttpCall('victim', '/p', {}).req.csrf, undefined, 'absent = host auto binding')
+  assert.throws(() => normalizeProveHttpCall('victim', '/p', { csrf: 'none' }), /"csrf" must be 'auto' or 'omit'/)
   // SDK guidance (kovo.d.ts): the option, the host auto-binding it disables, the probe rule, and the trace tag
   // all ship together.
   const dts = renderKovoSdkDts()
   assert.ok(dts.includes("csrf?: 'auto' | 'omit'"), 'kovo.d.ts declares csrf')
-  for (const phrase of [
-    'binds the persona jar',
-    'every csrf_bypass `probe` slot needs it',
-    'host:[...]',
-  ])
+  for (const phrase of ['binds the persona jar', 'every csrf_bypass `probe` slot needs it', 'host:[...]'])
     assert.ok(dts.includes(phrase), `kovo.d.ts documents: ${phrase}`)
 })
 
 test('Check 24: the intra_tenant_rbac help states the refusals the role kernels confirm on, and the open policy beside them', () => {
   const route = ORACLE_SPEC_REGISTRY.find(s => s.canonicalName === 'intra_tenant_rbac')
   assert.ok(route?.kind === 'route', 'intra_tenant_rbac is a registry route')
-  assert.ok(
-    route.note?.includes('canonical spelling before and after the probe'),
-    String(route.note),
-  )
-  assert.ok(
-    route.note?.includes(EFFECT_POLICY_OPEN),
-    'a served action nobody was refused is no confirmation',
-  )
+  assert.ok(route.note?.includes('canonical spelling before and after the probe'), String(route.note))
+  assert.ok(route.note?.includes(EFFECT_POLICY_OPEN), 'a served action nobody was refused is no confirmation')
   assert.ok(!route.note?.includes('sibling GET'), 'a denial of another operation is no premise')
 })
 
@@ -2547,13 +1948,9 @@ async function runAgentCli(
   const shimDir = join(home, 'shim')
   mkdirSync(shimDir)
   const infoExit = opts.engineUp ? 'echo 29.0.0-shim; exit 0' : 'exit 1'
-  writeFileSync(
-    join(shimDir, 'docker'),
-    `#!/bin/sh\nif [ "$1" = info ]; then ${infoExit}; fi\nexit 1\n`,
-    {
-      mode: 0o755,
-    },
-  )
+  writeFileSync(join(shimDir, 'docker'), `#!/bin/sh\nif [ "$1" = info ]; then ${infoExit}; fi\nexit 1\n`, {
+    mode: 0o755,
+  })
   const { child } = spawnDisposable(t, process.execPath, [...CLI_NODE_FLAGS, CLI_SCRIPT, ...argv], {
     cwd: home,
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -2585,9 +1982,7 @@ function envelopeOf(r: { code: number | null; stdout: string; stderr: string }) 
 // ~1.5s of child startup overlaps the synchronous AST checks above instead of running after them. Pre-handled: a
 // spawn failure surfaces as Check 25's own rejection, never as an unhandled rejection before it runs.
 // Root `after` hooks run with the root test's context; the disposable helpers' teardown callbacks never read it.
-const suiteTeardown: Pick<TestContext, 'after'> = {
-  after: (fn, options) => after(fn as Parameters<typeof after>[0], options),
-}
+const suiteTeardown: Pick<TestContext, 'after'> = { after: (fn, options) => after(fn as Parameters<typeof after>[0], options) }
 const agentCliEngine = { engineUp: true }
 const agentCliRuns = Promise.all([
   runAgentCli(suiteTeardown, ['doctor', '--json'], {
@@ -2605,8 +2000,7 @@ test('Check 25: unified agent CLI — doctor/agent-help print one envelope whose
   // doctor: env provider key resolves in memory (E10) — reported by key NAME, never echoed, never written to disk.
   const doctor = envelopeOf(up)
   assert.equal(doctor.status, 'ok')
-  const checks = (doctor.data as { checks: { code: string; status: string; detail: string }[] })
-    .checks
+  const checks = (doctor.data as { checks: { code: string; status: string; detail: string }[] }).checks
   assert.deepEqual(
     checks.map(c => c.code),
     ['container_engine', 'data_dir', 'local_lab_opt_in', 'lab_boot_spec', 'model_source'],
@@ -2615,25 +2009,14 @@ test('Check 25: unified agent CLI — doctor/agent-help print one envelope whose
   assert.equal(model.status, 'pass')
   const inMemory = 'env_override: anthropic key from env, in memory for this invocation only'
   assert.ok(model.detail.startsWith(inMemory), model.detail)
-  assert.equal(
-    up.stdout.includes(FAKE_PROVIDER_KEY),
-    false,
-    'the provider key never reaches stdout',
-  )
-  assert.equal(
-    existsSync(join(up.home, 'data')),
-    false,
-    'doctor writes no data dir, store, or credential file',
-  )
+  assert.equal(up.stdout.includes(FAKE_PROVIDER_KEY), false, 'the provider key never reaches stdout')
+  assert.equal(existsSync(join(up.home, 'data')), false, 'doctor writes no data dir, store, or credential file')
   // A required probe failing (engine down through the SANDBOX-RULE runner) is env_missing (4) with a fix command.
   const missing = envelopeOf(down)
   assert.deepEqual([missing.status, missing.exitCode], ['env_missing', 4])
   assert.equal(missing.remediation.find(r => r.code === 'container_engine')?.command, 'docker info')
   // agent-help: the canonical guide verbatim, or wrapped in an envelope with --json.
-  const skill = readFileSync(
-    fileURLToPath(new URL('../docs/agent/SKILL.md', import.meta.url)),
-    'utf8',
-  )
+  const skill = readFileSync(fileURLToPath(new URL('../docs/agent/SKILL.md', import.meta.url)), 'utf8')
   assert.deepEqual([help.code, help.stdout], [0, skill])
   assert.equal((envelopeOf(helpJson).data as { markdown: string }).markdown, skill)
   // The scan help advertises every agent subcommand the dispatcher routes.
@@ -2646,11 +2029,7 @@ test('Check 25: unified agent CLI — doctor/agent-help print one envelope whose
 })
 
 test('Check 26: C58 legacy bans — raw container-engine spawns and retired lab symbols fail closed outside their owners', t => {
-  assert.deepEqual(
-    scanLegacyBans(fileURLToPath(new URL('..', import.meta.url))),
-    [],
-    'the real repo carries zero hits',
-  )
+  assert.deepEqual(scanLegacyBans(fileURLToPath(new URL('..', import.meta.url))), [], 'the real repo carries zero hits')
   const root = mkdtempSync(join(tmpdir(), 'kovo-c58-bans-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const put = (rel: string, content: string) => {
@@ -2661,27 +2040,18 @@ test('Check 26: C58 legacy bans — raw container-engine spawns and retired lab 
   put('scripts/bench-probe.ts', "spawnSync('docker', ['info'])\n")
   put('src/server/runtime/lab/new-launcher.ts', "const c = spawn('podman', ['run'])\n")
   put('worker/src/engine.ts', "spawnDisposable(host, 'docker', args, {})\n")
-  put(
-    'src/server/runtime/lab/boot.ts',
-    '// resolveStartCommand was retired (history note: legal)\nresolveStartCommand(dir)\n',
-  )
+  put('src/server/runtime/lab/boot.ts', "// resolveStartCommand was retired (history note: legal)\nresolveStartCommand(dir)\n")
   put('src/server/runtime/lab/repo-exec-egress-proxy.ts', 'export {}\n')
-  put(
-    'src/server/app/wire.ts',
-    "import { x } from '../runtime/lab/repo-exec-egress-proxy.ts'\nx(LAB_PROXY_SCRIPT)\n",
-  )
+  put('src/server/app/wire.ts', "import { x } from '../runtime/lab/repo-exec-egress-proxy.ts'\nx(LAB_PROXY_SCRIPT)\n")
   const hits = scanLegacyBans(root).map(h => `${h.rule} ${h.file}:${h.line} ${h.match}`)
-  assert.deepEqual(
-    hits.sort(),
-    [
-      "legacy-lab-module src/server/app/wire.ts:1 '../runtime/lab/repo-exec-egress-proxy.ts'",
-      'legacy-lab-module src/server/runtime/lab/repo-exec-egress-proxy.ts:0 repo-exec-egress-proxy.ts',
-      'legacy-lab-symbol src/server/app/wire.ts:2 LAB_PROXY_SCRIPT',
-      'legacy-lab-symbol src/server/runtime/lab/boot.ts:2 resolveStartCommand',
-      "raw-container-engine-spawn src/server/runtime/lab/new-launcher.ts:1 spawn('podman'",
-      "raw-container-engine-spawn worker/src/engine.ts:1 spawnDisposable(host, 'docker'",
-    ].sort(),
-  )
+  assert.deepEqual(hits.sort(), [
+    "legacy-lab-module src/server/app/wire.ts:1 '../runtime/lab/repo-exec-egress-proxy.ts'",
+    'legacy-lab-module src/server/runtime/lab/repo-exec-egress-proxy.ts:0 repo-exec-egress-proxy.ts',
+    'legacy-lab-symbol src/server/app/wire.ts:2 LAB_PROXY_SCRIPT',
+    'legacy-lab-symbol src/server/runtime/lab/boot.ts:2 resolveStartCommand',
+    "raw-container-engine-spawn src/server/runtime/lab/new-launcher.ts:1 spawn('podman'",
+    "raw-container-engine-spawn worker/src/engine.ts:1 spawnDisposable(host, 'docker'",
+  ].sort())
 })
 
 test('Check 27: kovo.d.ts oobCanary carriers are exactly the carriers the prove host mints (no hollow carrier)', () => {
@@ -2695,19 +2065,14 @@ test('Check 27: kovo.d.ts oobCanary carriers are exactly the carriers the prove 
   assert.throws(() => oobMintCarrierOf({ carrier: 'not_a_carrier' }), /unsupported options/)
   assert.equal(declared.includes('not_a_carrier'), false)
   const dts = renderKovoSdkDts()
-  assert.ok(
-    dts.includes(`carrier?: ${declared.map(c => JSON.stringify(c)).join(' | ')}`),
-    'mint opts in kovo.d.ts',
-  )
+  assert.ok(dts.includes(`carrier?: ${declared.map(c => JSON.stringify(c)).join(' | ')}`), 'mint opts in kovo.d.ts')
 })
 
 test('Check 28: the prove dry run reports the run capability manifest as typed missing keys (never a gate)', async t => {
   const srv = createServer((_req, res) => res.writeHead(200).end())
   await new Promise<void>(r => srv.listen(0, '127.0.0.1', r))
   t.after(() => new Promise<void>(r => (srv.closeAllConnections(), srv.close(() => r()))))
-  const rt = await createSeamScanRuntime({
-    target: `http://127.0.0.1:${(srv.address() as AddressInfo).port}`,
-  })
+  const rt = await createSeamScanRuntime({ target: `http://127.0.0.1:${(srv.address() as AddressInfo).port}` })
   t.after(() => rt.dispose())
   const capability = async (oracle: string) => {
     const out = await rt.kernel.runProofScript({ oracle, script: '', dryRun: true })
@@ -2717,19 +2082,14 @@ test('Check 28: the prove dry run reports the run capability manifest as typed m
   // An anonymous-only run witnesses no tenant or principal pair; its canary broker mints the live OOB carrier and no
   // browser is bound: each line names exactly the kernel's typed missing keys.
   assert.deepEqual(await capability('egress_exfil'), ['capability: missing distinct_tenants'])
-  assert.deepEqual(await capability('xss_stored'), [
-    'capability: missing distinct_principal_pair, browser',
-  ])
+  assert.deepEqual(await capability('xss_stored'), ['capability: missing distinct_principal_pair, browser'])
   assert.deepEqual(await capability('oob_custody'), ['capability: available'])
 })
 
 test('Check 29: the bash tool inlines user.loginAs with the kovo.d.ts-declared signature', () => {
   const bash = CODING_SWARM_TOOLS.find(t => t.function.name === 'bash')!.function.description
   const signature = 'loginAs(target: KovoUser | KovoLoginFlow): Promise<KovoUser>'
-  assert.ok(
-    renderKovoSdkDts().includes(signature),
-    'the inline shape is the one kovo.d.ts declares',
-  )
+  assert.ok(renderKovoSdkDts().includes(signature), 'the inline shape is the one kovo.d.ts declares')
   const lines = bash.split('\n')
   const signIn = lines.filter(l => l.startsWith('  user.loginAs('))
   assert.deepEqual(signIn, [KOVO_LOGIN_AS_FORM])
@@ -2774,8 +2134,7 @@ test('Check 31: the phase blocks are ONE contract across the member table, kovo.
   assert.ok(dts.includes('redirectCanary: { opts: Record<string, never>; returns: string }'))
   const docs = renderProveSdkDocs()
   const fetchDoc = docs.find(d => d.file === '02-users-and-fetch.md')?.markdown ?? ''
-  for (const block of ['await kovo.control(', 'await kovo.probe('])
-    assert.ok(fetchDoc.includes(block), block)
+  for (const block of ['await kovo.control(', 'await kovo.probe(']) assert.ok(fetchDoc.includes(block), block)
   for (const d of docs) assert.doesNotMatch(d.markdown, /\.fetch\([^\n]*\brole\s*:/, d.file)
 })
 
@@ -2793,35 +2152,17 @@ test('Check 32: a real round realm exposes exactly the SDK_SURFACE_SPEC / kovo.d
     ...proveHostTestPorts(),
     runId: 'sdk-surface-parity',
     targetOrigin: 'https://sdk-surface.example',
-    personas: attestedPersonas([
-      { id: 'alice', tenant: 't1', role: 'member', authenticated: true, routingHeaders: {} },
-    ]),
+    personas: attestedPersonas([{ id: 'alice', tenant: 't1', role: 'member', authenticated: true, routingHeaders: {} }]),
     send: async () => ({ status: 200, headers: {}, body: '{}' }),
   })
-  const { state, vmContext } = openRoundSandbox(
-    core,
-    1,
-    1,
-    { args: {} },
-    new Set(),
-    new Map(),
-    [],
-    PROOF_ROUND_IO,
-    null,
-  )
-  const keysOf = (expr: string) =>
-    [...(runInContext(`Object.getOwnPropertyNames(${expr})`, vmContext) as string[])].sort()
-  const [runtime, runtimeUsers, runtimeUser] = [
-    keysOf('kovo'),
-    keysOf('kovo.users'),
-    keysOf('kovo.users.anon'),
-  ]
+  const { state, vmContext } = openRoundSandbox(core, 1, 1, { args: {} }, new Set(), new Map(), [], PROOF_ROUND_IO, null)
+  const keysOf = (expr: string) => [...(runInContext(`Object.getOwnPropertyNames(${expr})`, vmContext) as string[])].sort()
+  const [runtime, runtimeUsers, runtimeUser] = [keysOf('kovo'), keysOf('kovo.users'), keysOf('kovo.users.anon')]
   state.clock.end()
   const sf = ts.createSourceFile('kovo.d.ts', renderKovoSdkDts(), ts.ScriptTarget.Latest, true)
   const interfaces = new Map<string, ts.InterfaceDeclaration[]>()
   const visit = (n: ts.Node): void => {
-    if (ts.isInterfaceDeclaration(n))
-      interfaces.set(n.name.text, [...(interfaces.get(n.name.text) ?? []), n])
+    if (ts.isInterfaceDeclaration(n)) interfaces.set(n.name.text, [...(interfaces.get(n.name.text) ?? []), n])
     else ts.forEachChild(n, visit)
   }
   visit(sf)
@@ -2829,71 +2170,34 @@ test('Check 32: a real round realm exposes exactly the SDK_SURFACE_SPEC / kovo.d
   const declaredOf = (name: string): string[] => {
     const decls = interfaces.get(name) ?? []
     assert.ok(decls.length > 0, `kovo.d.ts declares interface ${name}`)
-    const own = decls.flatMap(d =>
-      d.members.flatMap(m => (m.name && ts.isIdentifier(m.name) ? [m.name.text] : [])),
-    )
-    const bases = decls.flatMap(d =>
-      (d.heritageClauses ?? []).flatMap(h => h.types.map(t => t.expression.getText(sf))),
-    )
+    const own = decls.flatMap(d => d.members.flatMap(m => (m.name && ts.isIdentifier(m.name) ? [m.name.text] : [])))
+    const bases = decls.flatMap(d => (d.heritageClauses ?? []).flatMap(h => h.types.map(t => t.expression.getText(sf))))
     return [...new Set([...own, ...bases.flatMap(declaredOf)])].sort()
   }
   const declared = declaredOf('KovoSandbox')
-  assert.deepEqual(
-    runtime,
-    KOVO_SANDBOX_MEMBERS,
-    'runtime kovo.* keys == the closed-world member pin',
-  )
-  assert.deepEqual(
-    Object.keys(SDK_SURFACE_SPEC.members).sort(),
-    runtime,
-    'SDK_SURFACE_SPEC.members == runtime',
-  )
+  assert.deepEqual(runtime, KOVO_SANDBOX_MEMBERS, 'runtime kovo.* keys == the closed-world member pin')
+  assert.deepEqual(Object.keys(SDK_SURFACE_SPEC.members).sort(), runtime, 'SDK_SURFACE_SPEC.members == runtime')
   assert.deepEqual(declared, runtime, 'kovo.d.ts interface KovoSandbox == runtime')
   // `kovo.users` parity: the collection and every entry (`anon` is always present) against the rendered types.
-  assert.ok(
-    runtimeUsers.includes('anon') && runtimeUser.includes('loginAs'),
-    'kovo.users is a live realm surface',
-  )
-  assert.deepEqual(
-    declaredOf('KovoUsers'),
-    runtimeUsers,
-    'kovo.d.ts interface KovoUsers == runtime kovo.users',
-  )
-  assert.deepEqual(
-    declaredOf('KovoUser'),
-    runtimeUser,
-    'kovo.d.ts interface KovoUser == runtime kovo.users entry',
-  )
+  assert.ok(runtimeUsers.includes('anon') && runtimeUser.includes('loginAs'), 'kovo.users is a live realm surface')
+  assert.deepEqual(declaredOf('KovoUsers'), runtimeUsers, 'kovo.d.ts interface KovoUsers == runtime kovo.users')
+  assert.deepEqual(declaredOf('KovoUser'), runtimeUser, 'kovo.d.ts interface KovoUser == runtime kovo.users entry')
 })
 
 test('Check 33: the Web Response surface is ONE contract across the runtime view, kovo.d.ts and the topic docs', () => {
   const view = frameProveHttpResponse(
-    {
-      method: 'GET',
-      status: 200,
-      origin: 'http://127.0.0.1:9',
-      pathAndQuery: '/',
-      responseHeaders: {},
-      exchangeId: 'x',
-    },
+    { method: 'GET', status: 200, origin: 'http://127.0.0.1:9', pathAndQuery: '/', responseHeaders: {}, exchangeId: 'x' },
     '',
     t => t,
   )
   const dts = renderKovoSdkDts()
-  const decl = dts.slice(
-    dts.indexOf('interface KovoResponse extends Response {'),
-    dts.indexOf('type KovoBodyInit'),
-  )
+  const decl = dts.slice(dts.indexOf('interface KovoResponse extends Response {'), dts.indexOf('type KovoBodyInit'))
   for (const key of Object.keys(view)) {
-    const member =
-      typeof (view as unknown as Record<string, unknown>)[key] === 'function'
-        ? `${key}(`
-        : `readonly ${key}:`
+    const member = typeof (view as unknown as Record<string, unknown>)[key] === 'function' ? `${key}(` : `readonly ${key}:`
     assert.ok(decl.includes(member), `kovo.d.ts KovoResponse declares ${member}`)
   }
   assert.ok(decl.includes('readonly trailers: KovoResponseHeaders'))
-  const fetchDoc =
-    renderProveSdkDocs().find(d => d.file === '02-users-and-fetch.md')?.markdown ?? ''
+  const fetchDoc = renderProveSdkDocs().find(d => d.file === '02-users-and-fetch.md')?.markdown ?? ''
   for (const reader of ['text()', 'json()', 'bytes()', 'arrayBuffer()', 'trailers']) {
     assert.ok(fetchDoc.includes(reader), `02-users-and-fetch.md names ${reader}`)
   }
@@ -2903,15 +2207,9 @@ test('Check 34: stepUpFactor is ONE contract across the host mint table, kovo.d.
   const [host, sdk] = [SDK_MINT_SPECS.stepUpFactor, SDK_SURFACE_SPEC.mints.stepUpFactor]
   assert.equal(host.returns, 'handle')
   assert.deepEqual([sdk.opts, sdk.optsRequired], ['{ persona: string; decoy?: boolean }', true])
-  assert.deepEqual(
-    [...host.optionKeys],
-    [...sdk.opts.matchAll(/(\w+)\??:/g)].map(m => m[1]),
-  )
-  assert.ok(
-    renderKovoSdkDts().includes(`stepUpFactor: { opts: ${sdk.opts}; returns: KovoMintHandle }`),
-  )
-  const mintsLine =
-    CODING_SWARM_PROOF_API_PREAMBLE.split('\n').find(l => l.startsWith('- Mints:')) ?? ''
+  assert.deepEqual([...host.optionKeys], [...sdk.opts.matchAll(/(\w+)\??:/g)].map(m => m[1]))
+  assert.ok(renderKovoSdkDts().includes(`stepUpFactor: { opts: ${sdk.opts}; returns: KovoMintHandle }`))
+  const mintsLine = CODING_SWARM_PROOF_API_PREAMBLE.split('\n').find(l => l.startsWith('- Mints:')) ?? ''
   assert.match(mintsLine, /second options argument: .*'stepUpFactor'/)
   for (const call of ["kovo.mint('stepUpFactor', { persona: alice.id })", 'decoy: true'])
     assert.ok(CODING_SWARM_PROOF_API_PREAMBLE.includes(call), call)
@@ -2920,19 +2218,13 @@ test('Check 34: stepUpFactor is ONE contract across the host mint table, kovo.d.
 test('Check 35: the swarm preamble carries the phase-block signature and zero AuthZ-only recipes', () => {
   const core = CODING_SWARM_PROOF_API_PREAMBLE
   assert.ok(
-    core.includes(
-      'await kovo.setup(fn)   await kovo.control(fn)   await kovo.probe(fn, { observe?, witness?, params? })',
-    ),
+    core.includes('await kovo.setup(fn)   await kovo.control(fn)   await kovo.probe(fn, { observe?, witness?, params? })'),
   )
-  assert.doesNotMatch(
-    core,
-    /Cross-tenant (?:read|write)|RBAC|\/api\/admin|kovo\.mint\('(?:victim|mutation)Canary'\)/,
-  )
+  assert.doesNotMatch(core, /Cross-tenant (?:read|write)|RBAC|\/api\/admin|kovo\.mint\('(?:victim|mutation)Canary'\)/)
   // The families the prompt no longer (or never) spells out stay reachable from the generated SDK declarations.
   const dts = renderKovoSdkDts()
   assert.match(dts, /type KovoCanonicalOracle = [^\n]*"compute_expr"/)
-  for (const kind of ['mathChallenge', 'victimCanary', 'mutationCanary'])
-    assert.ok(dts.includes(`\n  ${kind}: {`), kind)
+  for (const kind of ['mathChallenge', 'victimCanary', 'mutationCanary']) assert.ok(dts.includes(`\n  ${kind}: {`), kind)
   for (const kind of PROVE_WITNESS_KINDS) assert.ok(dts.includes(`"${kind}"`), kind)
   assert.ok(dts.includes('/kovo-sdk/examples/index.md'))
 })
