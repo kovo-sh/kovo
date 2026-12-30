@@ -45,6 +45,7 @@ import {
   settleForkSteps,
 } from './lab-fork-volume-clone.ts'
 import type { OpaqueReadiness } from './lab-fork-opaque-readiness.ts'
+import type { HostIdentity } from './lab-fork-stack-closure.ts'
 import { contentDigestOf, endingItsHelper, foreignEntryOf } from './lab-fork-opaque-volumes.ts'
 import { bindSourcesOf, siblingMountsToCopy, sourceKeyOf } from './lab-fork-opaque-sources.ts'
 import type { LiveBind, LiveVolume } from './lab-fork-opaque-sources.ts'
@@ -58,13 +59,6 @@ import { sha256OfParts } from './lab-s0-universe.ts'
 import type { Sha256Hex } from './lab-s0-universe.ts'
 import { mintS0ImageName } from './sandbox-rule-s0-freeze.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
-
-/** The name a container's processes know themselves by: a service that keys its on-disk state by it finds none under another. */
-interface HostIdentity {
-  readonly hostname: string
-  /** Empty when the live container has none. */
-  readonly domainname: string
-}
 
 /** The network namespace a clone runs in: its own on the fork's bridge, or that of the clone of its live owner. */
 export type SiblingNetnsOwner =
