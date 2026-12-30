@@ -9,8 +9,7 @@
  * @landing-docker-images postgres:16-alpine mysql:8.4.2 node:24-bookworm-slim
  */
 import assert from 'node:assert/strict'
-import { execFile, spawn } from 'node:child_process'
-import type { ChildProcess } from 'node:child_process'
+import { execFile } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import {
   mkdirSync,
@@ -50,7 +49,9 @@ import {
 } from '../src/server/runtime/lab/lab-sql-canary-plant.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import type { ProveStatementJournalPort } from '../src/server/verify/coding-prove/prove-statement-probe.ts'
+import { kovoOwned } from './helpers/owner-labels.ts'
 import { fencedCsvlogRun } from './helpers/pg-journal-fence.ts'
+import { startForTest } from './helpers/spawn-async.ts'
 
 const NO_SIGNAL = new AbortController().signal
 const DATA = '/var/lib/postgresql/data'
@@ -253,19 +254,17 @@ function localSink(t: TestContext) {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-sink-'))
   const log = join(dir, 'requests.jsonl')
   const runs: string[][] = []
-  let child: ChildProcess | null = null
-  t.after(() => {
-    child?.kill('SIGKILL')
-    rmSync(dir, { recursive: true, force: true })
-  })
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
   const docker: DockerRunner = async args => {
     assertSandboxRuleArgv(args, 'lab')
     if (args[0] === 'run') {
       runs.push([...args])
       const script = args.slice(args.indexOf('-e'))
-      child = spawn(
+      startForTest(
+        t,
         process.execPath,
         script.map(a => (a === '/tmp/requests.jsonl' ? log : a)),
+        { cwd: dir, env: process.env },
       )
       return 'id'
     }
@@ -351,7 +350,7 @@ describe('cold_docker ForkWitnessPort', () => {
     const { hostDir, sentinel } = dropDir(t)
     const { docker } = localSink(t)
     const port = boundOf(witnessOver(docker, sentinel))
-    for (const name of ['..', 'a/b', ''])
+    for (const name of ['..', '.', 'a/b', '/a', ''])
       await assert.rejects(port.arm(name, NO_SIGNAL), /no fresh arm name/)
     await port.arm('arm-a', NO_SIGNAL)
     await assert.rejects(port.arm('arm-a', NO_SIGNAL), /no fresh arm name/)
@@ -387,7 +386,9 @@ async function start(t: TestContext, name: string, args: readonly string[]): Pro
   await docker(
     [
       ...['run', '-d', '--pull=never', '--name', name, '--cap-drop', 'ALL'],
-      ...['--security-opt', 'no-new-privileges', '--log-driver', 'json-file', ...args],
+      ...['--security-opt', 'no-new-privileges', '--log-driver', 'json-file'],
+      ...kovoOwned,
+      ...args,
     ],
     t.signal,
   )

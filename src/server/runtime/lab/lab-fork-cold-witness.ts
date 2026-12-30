@@ -14,7 +14,7 @@ import { randomBytes, randomInt } from 'node:crypto'
 import { channel } from 'node:diagnostics_channel'
 import { isUtf8 } from 'node:buffer'
 import { chmodSync, mkdirSync } from 'node:fs'
-import { join, posix } from 'node:path'
+import { basename, join, posix } from 'node:path'
 import { z } from 'zod'
 import { assertNever } from '../../../shared/run-status.ts'
 import { DEFAULT_UNPRIVILEGED_LAB_USER } from '../../lab-proxy.ts'
@@ -119,9 +119,7 @@ function requestOf(line: SinkLine): Seen {
 }
 
 /** A name for one arm that is one plain path segment. */
-const isArmName = (name: string): boolean =>
-  // @syntactic-regex: canary host-chosen directory name, one path segment
-  /^[A-Za-z0-9_-]+$/.test(name)
+const isArmName = (name: string): boolean => name !== '' && basename(posix.join('/', name)) === name
 
 /** The witness of the running fork app `container`, over the private dir its launch mounted. */
 export function bindColdDockerWitness(
