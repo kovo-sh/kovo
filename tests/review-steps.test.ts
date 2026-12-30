@@ -75,7 +75,11 @@ function stepsOf(run: Run, { leadId = 'a', executing = false } = {}) {
     assert.ok(time.kind === 'recorded')
     const { end } = time
     const until =
-      end.kind === 'at' ? end.at - T0 : end.kind === 'running' ? 'now' : `seen ${end.lastSeenAt - T0}`
+      end.kind === 'at'
+        ? end.at - T0
+        : end.kind === 'running'
+          ? 'now'
+          : `seen ${end.lastSeenAt - T0}`
     return [name, status.label, time.startedAt - T0, until]
   })
 }

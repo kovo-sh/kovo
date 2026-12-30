@@ -190,18 +190,20 @@ export function findPassStep(
 }
 
 /** Every packet one planned review was argued under: its own, and the one it was reopened under. */
-const packetsOfReview = (bodies: Bodies, packetSha256: string): ReadonlySet<string> =>
+const packetsOfReview = (
+  reopenings: readonly BodyOf<'review_reopened'>[],
+  packetSha256: string,
+): ReadonlySet<string> =>
   new Set([
     packetSha256,
-    ...allOf(bodies, 'review_reopened').flatMap(body =>
-      body.reopens === packetSha256 ? [body.packetSha256] : [],
-    ),
+    ...reopenings.flatMap(body => (body.reopens === packetSha256 ? [body.packetSha256] : [])),
   ])
 
 /** `live`: this close is still under way, so a review without an end is running. */
 export function leadRows(attemptId: string, bodies: Bodies, live: boolean): LeadReviewRow[] {
   const settled = new Map(allOf(bodies, 'review_settled').map(body => [body.packetSha256, body]))
   const opened = new Map(allOf(bodies, 'review_opened').map(body => [body.packetSha256, body]))
+  const reopenings = allOf(bodies, 'review_reopened')
   const turns = Map.groupBy(allOf(bodies, 'review_turn'), turn => turn.packetSha256)
   const origins = new Map(
     lastOf(bodies, 'lead_origins')?.leads.map(({ leadId, ...origin }) => [leadId, origin]),
@@ -222,7 +224,7 @@ export function leadRows(attemptId: string, bodies: Bodies, live: boolean): Lead
       advisoryFlaw: advisoryFlawOf(result.kind),
       ...(end?.timing.kind === 'ran' ? timesOf(end.timing) : { startedAt, durationMs: null }),
       factCheck: end?.factCheck ?? null,
-      turns: [...packetsOfReview(bodies, packetSha256)].flatMap(packet =>
+      turns: [...packetsOfReview(reopenings, packetSha256)].flatMap(packet =>
         (turns.get(packet) ?? []).map(turn => turn.transcript),
       ),
     }
@@ -260,7 +262,9 @@ function stepsByReview(
   )
 }
 
-const loopEndTimes = endEndedSchema.pick({ attemptId: true, startedAt: true, durationMs: true }).strip()
+const loopEndTimes = endEndedSchema
+  .pick({ attemptId: true, startedAt: true, durationMs: true })
+  .strip()
 
 /** The records of every close, oldest first. `loopEndedAt`: when the loop before each close had ended, if that was recorded. */
 export function readReviewBodies(events: readonly RunTimelineEvent[]) {

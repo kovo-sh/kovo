@@ -92,7 +92,7 @@ function activityAfter(records: readonly ReviewBody[]): 'reviewing' | 'checking'
   return 'reviewing'
 }
 
-export interface ReviewSpan {
+interface ReviewSpan {
   readonly startedAt: number
   /** Null: it has not settled. */
   readonly durationMs: number | null
@@ -107,7 +107,8 @@ export function reviewSteps(
 ): readonly ReviewStep[] {
   const from = Math.round(span.startedAt)
   const isRunning = span.result === 'running'
-  const settledAt = span.durationMs === null ? null : endOf({ ...span, durationMs: span.durationMs })
+  const settledAt =
+    span.durationMs === null ? null : endOf({ ...span, durationMs: span.durationMs })
   const isCut =
     span.result === 'interrupted' ||
     span.result === 'failed_timeout' ||
@@ -138,7 +139,10 @@ export function reviewSteps(
         checks.push({
           ...{ kind: 'fact_check', startedAt, end },
           state: end.kind === 'running' ? 'running' : 'did_not_finish',
-          place: { part: factCheckPart(body.startedAt), turn: Math.max(1, turnCount + turns.length) },
+          place: {
+            part: factCheckPart(body.startedAt),
+            turn: Math.max(1, turnCount + turns.length),
+          },
         })
       } else if (checks.length && body.kind === 'fact_check_ended')
         checks.push({

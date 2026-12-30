@@ -467,9 +467,7 @@ test('step details open in the side panel beside the timeline', async t => {
       const node = chatTurns(page).locator(`[data-part^="${part}"]`)
       await node.waitFor()
       await settleUi(page)
-      return Math.round(
-        (await node.boundingBox())!.y - (await chatTurns(page).boundingBox())!.y,
-      )
+      return Math.round((await node.boundingBox())!.y - (await chatTurns(page).boundingBox())!.y)
     }
     const isInView = (top: number) => top >= -1 && top < 700
     // One after the other in the chat that is already open: each click moves it.
