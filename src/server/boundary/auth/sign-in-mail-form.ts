@@ -204,12 +204,11 @@ export class SignInForms {
   async addressForm(): Promise<AddressForm> {
     const seen = await this.#shown()
     const held = await fieldsOn(this.#page, this.#password)
-    const rank = (field: FormField): number => {
-      if (field.setsPassword) return 4
-      if (field.password === 'shown' && !held.some(secret => sameForm(secret, field))) return 3
-      return ['shown', 'hidden', 'none'].indexOf(field.password)
-    }
-    const [form] = seen.addresses.toSorted((one, other) => rank(one) - rank(other))
+    const forOne = seen.addresses.filter(({ setsPassword }) => !setsPassword)
+    const own = forOne.filter(
+      field => field.password !== 'shown' || held.some(secret => sameForm(secret, field)),
+    )
+    const form = firstBy(own, ['shown', 'hidden', 'none']) ?? forOne[0] ?? seen.addresses[0]
     const secret =
       form === undefined
         ? (seen.secrets.find(({ setsPassword }) => !setsPassword) ?? seen.secrets[0])
