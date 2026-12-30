@@ -26,11 +26,11 @@ import { chromium } from 'playwright'
 import {
   listenDisposableStream,
   spawnDisposable,
-} from '../src/server/runtime/disposable-handles.ts'
-import { fromTest } from './helpers/disposable.ts'
-import { idleSandbox } from './helpers/idle-sandbox.ts'
+} from '../../src/server/runtime/disposable-handles.ts'
+import { fromTest } from '../helpers/disposable.ts'
+import { idleSandbox } from '../helpers/idle-sandbox.ts'
 
-const SRC = resolve(import.meta.dirname, '..', 'packages', 'cli', 'src')
+const SRC = resolve(import.meta.dirname, '..', '..', 'packages', 'cli', 'src')
 const cli = (file: string) => import(pathToFileURL(join(SRC, file)).href)
 const firebaseLab: any = await cli('lab-firebase.mjs')
 const { readLabFirebase }: any = await cli('lab-firebase-config.mjs')
@@ -39,7 +39,7 @@ const { signInRoutes }: any = await cli('lab-idp.mjs')
 const egress: any = await cli('lab-egress.mjs')
 const { planTransparentMode }: any = await cli('lab-ca.mjs')
 const { LAB_UP_ARGS, labDown }: any = await cli('lab-boot.mjs')
-const { jwtOf, OTHER_KEY, partsOf }: any = await import('./helpers/lab-firebase-rig.mjs' as string)
+const { jwtOf, OTHER_KEY, partsOf }: any = await import('../helpers/lab-firebase-rig.mjs' as string)
 
 const REQUIRE_DOCKER = process.env['KOVO_REQUIRE_DOCKER_TESTS'] === '1'
 const FIREBASE = '13.5.1'
@@ -275,8 +275,20 @@ async function openBrowser(t: TestContext, lab: Lab) {
   assert.equal(tunnel.kind, 'tcp')
   const { port } = tunnel as { port: number }
   const browser = await chromium.launch({ proxy: { server: `http://127.0.0.1:${port}` } })
-  t.after(() => browser.close())
   const context = await browser.newContext({ ignoreHTTPSErrors: true })
+  t.after(async () => {
+    await context.unrouteAll({ behavior: 'ignoreErrors' })
+    await browser.close()
+  })
+  // Chromium drops what is under way when a network interface of this computer comes or goes, as when any container starts
+  // (`net::ERR_NETWORK_CHANGED`). Playwright's own client does not, so it carries every request, through the same proxy, once.
+  await context.route('**/*', async route => {
+    const answer = await route.fetch({ maxRedirects: 0 })
+    const to = answer.headers()['location']
+    // Where a redirect leads, Chromium would ask by itself. As a new page it comes through here too.
+    if (to === undefined) await route.fulfill({ response: answer })
+    else await route.fulfill({ status: 200, headers: { refresh: `0;url=${to}` }, body: '' })
+  })
   const page = await context.newPage()
   /** Run code of the app's page, with the library's functions. */
   const inPage = async <T>(code: string, arg: object = {}): Promise<T> => {
