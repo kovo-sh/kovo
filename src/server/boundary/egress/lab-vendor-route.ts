@@ -249,8 +249,12 @@ export class LabVendorSession {
     if (cookies !== undefined && cookies.size > 0)
       headers.set('cookie', [...cookies].map(([name, value]) => `${name}=${value}`).join('; '))
     if (body !== null) headers.set('content-length', String(body.length))
-    // Every call to the service with a body is JSON, written anew.
-    if (asked !== null && body !== null) headers.set('content-type', 'application/json')
+    // The body of a call to the service was written anew: a renewal is a form, every other one JSON.
+    if (asked !== null && body !== null)
+      headers.set(
+        'content-type',
+        asked.call === 'renewal' ? 'application/x-www-form-urlencoded' : 'application/json',
+      )
     headers.set('host', req.url.host)
     return { kind: 'let_go', call: asked?.call ?? null, headers, body }
   }

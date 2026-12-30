@@ -71,6 +71,9 @@ export function provenSignIn(
   }
 }
 
+/** The account gave its proof, and the app then asked again or left no session: by itself that says nothing of the proof. */
+export class NoSessionError extends PersonaAuthError {}
+
 /** Whether a sign-in that left no session may be a refusal of the account's password. */
 export function refusalCode({ kind }: SignInProof): PersonaAuthErrorCode {
   return kind === 'password' || kind === 'one_time_code' ? 'INVALID_CREDENTIALS' : 'AUTH_FAILED'
@@ -81,21 +84,21 @@ export function askedAgain(
   proof: SignInProof,
   /** `otherwise`: what helps an account whose form Kovo cannot get past. */
   at: { readonly account: string; readonly loginUrl: string; readonly otherwise: string },
-): PersonaAuthError {
+): NoSessionError {
   const { account, loginUrl, otherwise } = at
   switch (proof.kind) {
     case 'mailed':
-      return new PersonaAuthError(refusalCode(proof), refusedMailMessage(account, proof.secret))
+      return new NoSessionError(refusalCode(proof), refusedMailMessage(account, proof.secret))
     case 'lab_provider':
     case 'provider_page':
-      return new PersonaAuthError(
+      return new NoSessionError(
         refusalCode(proof),
         `The lab's sign-in provider signed the account in, but the app came back to its sign-in page ${loginUrl}: the app ` +
           "refused the provider's answer (its log says why).",
       )
     case 'password':
     case 'one_time_code':
-      return new PersonaAuthError(
+      return new NoSessionError(
         refusalCode(proof),
         `Browser login on ${loginUrl} did not complete (credentials rejected or an interactive challenge blocked the submit; ` +
           `${otherwise}).`,

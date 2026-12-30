@@ -8,6 +8,7 @@ import assert from 'node:assert/strict'
 import { test, type TestContext } from 'node:test'
 import type { CapturedExchange } from '../src/server/boundary/auth/credential-provenance.ts'
 import { typedSecretAnswer } from '../src/server/boundary/auth/login-observation.ts'
+import { acceptedSecret } from '../src/server/boundary/auth/sign-in-accepted.ts'
 import { PersonaAuthError } from '../src/server/boundary/auth/persona-auth-types.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import {
@@ -158,4 +159,92 @@ test('what became of the typed password is one of three things', async () => {
   assert.deepEqual(await answerTo([missing]), nothing)
   const elsewhere = { ...unread, url: 'https://stats.example.test/e' }
   assert.deepEqual(await answerTo([elsewhere]), nothing)
+})
+
+const CLERK = 'https://clerk.app-a.test'
+const jwt = (claims: object) =>
+  [{ alg: 'RS256', typ: 'JWT' }, claims, 'signature']
+    .map(part => Buffer.from(JSON.stringify(part)).toString('base64url'))
+    .join('.')
+const TOKEN = jwt({ sub: 'user_1' })
+const json = (value: unknown) => ({ kind: 'text', text: JSON.stringify(value) }) as const
+const acceptedBy = (exchanges: CapturedExchange[]) =>
+  acceptedSecret({
+    ...{ exchanges, account: ACCOUNT.email, secrets: [ACCOUNT.password] },
+    ...{ typed: [ACCOUNT.email, ACCOUNT.password], hidden: [ACCOUNT.password] },
+    responderOf: origin => (origin === APP ? 'app' : origin === CLERK ? 'identity_provider' : null),
+    serviceAt: origin => (origin === APP ? null : new URL(origin).host),
+  })
+/** The answer of `url` to the typed password. */
+const toPassword = (url: string, body: unknown, status = 200) =>
+  exchange({
+    ...{ url, status, responseBody: JSON.stringify(body) },
+    requestBody: json({ password: ACCOUNT.password }),
+  })
+const ATTEMPT = `${CLERK}/v1/client/sign_ins/sia_1/attempt_first_factor`
+/** What Clerk answers a right password with; its session token stands in it, or comes with the next request. */
+const clerkSaysYes = (last_active_token: { jwt: string } | null) =>
+  toPassword(ATTEMPT, {
+    response: { status: 'complete', created_session_id: 'sess_1' },
+    client: { sessions: [{ id: 'sess_1', last_active_token }] },
+  })
+const withToken = (over: Partial<CapturedExchange>) =>
+  exchange({ url: `${APP}/api/session`, requestBody: json({ token: TOKEN }), ...over })
+
+test('a signed token of the account in the answer to the password is a yes, whichever service gives it', async () => {
+  const none = { service: 'clerk.app-a.test', answer: null }
+  assert.deepEqual(await acceptedBy([clerkSaysYes({ jwt: TOKEN })]), none)
+  const later = exchange({
+    ...{ url: `${CLERK}/v1/client/sessions/sess_1/tokens`, status: 200 },
+    responseBody: JSON.stringify({ jwt: TOKEN }),
+  })
+  assert.deepEqual(await acceptedBy([clerkSaysYes(null), later]), none)
+  assert.deepEqual(await acceptedBy([toPassword(`${APP}/login`, { token: TOKEN })]), {
+    ...{ service: null, answer: null },
+  })
+})
+
+test('no such token, one of nobody, one from before or an error after it is no yes', async () => {
+  const yes = clerkSaysYes({ jwt: TOKEN })
+  const no = (status: number) => toPassword(ATTEMPT, { errors: [{ code: 'x' }] }, status)
+  for (const [why, exchanges] of [
+    ['no token', [clerkSaysYes(null)]],
+    ['a public key of the app', [toPassword(ATTEMPT, { key: jwt({ role: 'anon' }) })]],
+    ['not signed', [toPassword(ATTEMPT, { token: `${TOKEN.split('.', 2).join('.')}.` })]],
+    ['in an error', [toPassword(ATTEMPT, { token: TOKEN }, 401)]],
+    ['the last answer refuses', [yes, no(422)]],
+    ['given before', [{ ...yes, requestBody: json({}) }, clerkSaysYes({ jwt: TOKEN })]],
+    ['of another host', [clerkSaysYes(null), withToken({ responseBody: `{"t":"${TOKEN}"}` })]],
+    ['nothing carried the password', [{ ...yes, requestBody: json({}) }]],
+  ] as const)
+    assert.equal(await acceptedBy([...exchanges]), null, why)
+})
+
+test("the app's answer to that token is its last error, else its last answer, however the page sends it", async () => {
+  const yes = clerkSaysYes({ jwt: TOKEN })
+  const empty = { kind: 'empty' } as const
+  const ways: readonly Partial<CapturedExchange>[] = [
+    {},
+    { requestHeaders: { authorization: `Bearer ${TOKEN}` }, requestBody: empty, method: 'GET' },
+    { requestHeaders: { cookie: `a=1; __session=${TOKEN}` }, requestBody: empty, method: 'GET' },
+  ]
+  for (const way of ways) {
+    const said = await acceptedBy([
+      yes,
+      withToken({ ...way, status: 403, responseBody: `{"message":"No seat for ${TOKEN}"}` }),
+      withToken({ ...way, status: 200 }),
+    ])
+    assert.deepEqual(said?.answer, {
+      ...{ responder: 'app', method: way.method ?? 'POST', url: `${APP}/api/session` },
+      ...{ status: 403, codes: [], message: 'No seat for [redacted]' },
+    })
+    assert.equal((await acceptedBy([yes, withToken({ ...way, status: 204 })]))?.answer?.status, 204)
+  }
+  const besides = [
+    withToken({ resourceType: 'image', requestHeaders: { cookie: `s=${TOKEN}` } }),
+    exchange({ url: `${APP}/api/me`, requestBody: json({ id: 1 }) }),
+    // What the service says to its own token is not the app's word.
+    withToken({ url: `${CLERK}/v1/client/touch` }),
+  ]
+  assert.equal((await acceptedBy([yes, ...besides]))?.answer, null)
 })

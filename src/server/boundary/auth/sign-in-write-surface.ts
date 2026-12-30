@@ -11,6 +11,7 @@ import {
 import type { LabPublicHeader } from '../../../domain.ts'
 import { credentialRemainder, parseAuthCredentials } from '../../core/http/auth-credentials.ts'
 import { CREDENTIAL_HEADERS, isRfcShapingHeader } from '../../core/http/credential-headers.ts'
+import { canonicalMethod } from '../../core/http/method-semantics.ts'
 import { jsonLeaves } from './issued-session-headers.ts'
 import { requestBodySlots } from './observed-sign-in-operation.ts'
 
@@ -216,4 +217,10 @@ export function deliveredValues(answer: {
     .map(value => value.trim())
     .flatMap(value => [value, credentialRemainder(value) ?? value])
     .filter(Boolean)
+}
+
+/** Whether a redirect of `method` by `status` repeats the method (Fetch §4.4, step 12). */
+export function repeatsWrite(method: string, status: number): boolean {
+  if (status === 307 || status === 308) return true
+  return (status === 301 || status === 302) && canonicalMethod(method) !== 'POST'
 }
