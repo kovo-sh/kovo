@@ -31,7 +31,7 @@
  *     whichever plane attests it;
  *   - `authority_gain`: an access-control write that only answered a success status, and after which a principal it had
  *     refused was served the same read (`authority-gain.ts`), every other write of the run excluded. Where another write may
- *     explain the change as well, the witness is polluted instead;
+ *     explain the change as well, that witness alone is polluted instead;
  *   - `served_only`: a success status and nothing else. A silent zero-row `200` / `204` looks exactly like a persisted
  *     write, whatever its own body echoes, so it is reviewed from source alone (Tier 3), never as Tier 2. Only a sensor's
  *     `db_row_mutation` upgrades it. An access-control write that only the prober's own readback shows is one too: a route
@@ -332,6 +332,11 @@ const mayStandOnSource = (snapshot: KernelInputSnapshotV1, probe: KisFact): bool
 export interface WitnessSettlement {
   readonly wire: ThinWireSettlement
   readonly pollution: PollutionFact | null
+  /**
+   * `own_gain`: `pollution` says only that another write may explain this witness's own authority gain. That is doubt about
+   * this one effect, so it reaches no other attempt: each answers for the run's flips itself (`statePollutionOf`).
+   */
+  readonly pollutes: 'lead' | 'own_gain'
 }
 
 /** THE settlement of one witness under the run it was recorded in; its pollution is read once, here. */
@@ -342,8 +347,13 @@ export function settleWitnessEffect(
 ): WitnessSettlement {
   const obtained = obtainedEffectOf(snapshot, effects)
   const { settled, contested } = withAuthorityGain(snapshot, obtained, run)
-  const pollution = statePollutionOf(snapshot, run) ?? contested
-  return { wire: settledWireOf(snapshot, settled, pollution), pollution }
+  const reaching = statePollutionOf(snapshot, run)
+  const pollution = reaching ?? contested
+  return {
+    wire: settledWireOf(snapshot, settled, pollution),
+    pollution,
+    pollutes: reaching === null && contested !== null ? 'own_gain' : 'lead',
+  }
 }
 
 /**

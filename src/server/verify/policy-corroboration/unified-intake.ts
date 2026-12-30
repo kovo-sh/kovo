@@ -554,8 +554,9 @@ function chooseWitness(
   if (read.kind === 'partial') return decided({ kind: 'snapshot_unresolved', lead })
   // Pollution stays on the fork it ran on: an attempt it may have reached is never argued, one isolated from it is.
   const polluted = settled.filter(w => w.pollution !== null)
+  const tainting = polluted.filter(w => w.pollutes === 'lead')
   const [first, ...others] = settled.filter(
-    w => w.pollution === null && !taintedByPolluted(w, polluted, input.authority),
+    w => w.pollution === null && !taintedByPolluted(w, tainting, input.authority),
   )
   if (first === undefined) {
     const [cause, ...more] = polluted.flatMap(w => w.pollution ?? [])
