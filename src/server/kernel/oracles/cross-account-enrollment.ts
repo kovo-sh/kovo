@@ -12,8 +12,9 @@
  *    credential-free actor's are guest ones; a read carries no credential header but the one its role accounts for, so none is refused for a made-up one;
  *  - closed arguments: every string / number leaf a public read, the actor, the new session or a control sent is a host
  *    mint, was served earlier to the same session (not by the private read) or to an anonymous reader, or is B's login
- *    identifier. A word-shaped path segment is route text unless only B's own traffic holds it; a field name is words
- *    too, or is explained like a value;
+ *    identifier. A path is one the app showed the sender earlier, with such values in place of its parameters; a field,
+ *    header or GraphQL name is a word the app showed it. No value counts for its spelling. The client strings the host
+ *    sends (user agent, trace ids) are host mints like any other;
  *  - factor: first seen in the enrollment, and every {@link FactorOrigin} x {@link AuthMechanism} pair carries a refused
  *    control whose slots match the real login (a per-session token must come from the same place in the control's own
  *    session), after the same bootstrap hops, which only read;
@@ -24,7 +25,11 @@ import { hash } from 'node:crypto'
 import type { AttestedExchangeRef } from '../../../shared/brands.ts'
 import type { SightingUniverse } from '../../core/coverage/surface-ledger-types.ts'
 import { isSessionCaptureHeader } from '../../core/http/credential-headers.ts'
-import { isContentNegotiationHeader } from '../../core/http/header-read.ts'
+import {
+  isContentNegotiationHeader,
+  isVolatileTransportHeader,
+  TRACE_CORRELATION_REQUEST_HEADERS,
+} from '../../core/http/header-read.ts'
 import { htmlAttributeOf, htmlTokens } from '../../core/http/html-wire-codec.ts'
 import type { HostArmIdentity, NonEmptyReadonlyArray } from '../../core/ports/arm-identity-port.ts'
 import type { WireBindingHmac } from '../../core/ports/kernel-host-ports.ts'
@@ -42,7 +47,7 @@ import {
   type EnvelopeScope,
 } from '../support/protocol-state-arms-view.ts'
 import { bindEvidence } from '../support/evidence-binding.ts'
-import { isMaskedWireValue, isVolatileTransportHeader } from '../support/request-credentials.ts'
+import { isMaskedWireValue } from '../support/request-credentials.ts'
 import {
   foldStatus,
   outcomeIsAuthDenial,
@@ -401,8 +406,9 @@ function showsNames(format: WireBodyFormat | 'none'): boolean {
 }
 
 /**
- * Every request leaf by position, and every field name. A boolean, `null` or empty container is a `flag:` slot, never
- * equal to a string. A cookie slot is the HMAC of its value: the sealed identity shows no more.
+ * Every request leaf by position, and every body or query field name (a header slot shows its own). A boolean, `null` or
+ * empty container is a `flag:` slot, never equal to a string. A cookie slot is the HMAC of its value: the sealed identity
+ * shows no more. Only a `content-length` that is the length of the body is no slot: it says nothing of its own.
  */
 function requestOf(
   view: EvidenceView,
@@ -426,9 +432,10 @@ function requestOf(
     if (l.format !== 'hdr') {
       slots.push([`${isOpaqueLeaf(l) ? 'body' : 'flag'}:${l.path}`, l.value])
       if (l.format !== 'json') names.push(l.key ?? '')
-    } else if (l.key !== null && l.key !== 'cookie' && !isVolatileTransportHeader(l.key)) {
+    } else if (l.key !== null && l.key !== 'cookie') {
+      const { length } = new TextEncoder().encode(body)
+      if (l.key === 'content-length' && l.value === String(length)) continue
       slots.push([`${credentials.has(l.key) ? 'cred' : 'hdr'}:${l.key}`, l.value])
-      names.push(l.key)
     }
   }
   if (set.bodyFormat === 'json') {
@@ -820,28 +827,66 @@ const holds = (xs: readonly Sealed[], v: string): boolean =>
 const isBody = (at: string): boolean => at.startsWith('body:')
 const isDigit = (c = ''): boolean => c >= '0' && c <= '9'
 const isLetter = (c = ''): boolean => c.toLowerCase() !== c.toUpperCase()
-/** Route text: words (`notes`, `apiKeys`) or a version (`v2`) joined by `-`, `_` or `.`; never a number or a code. */
-const isRouteWord = (v: string): boolean =>
-  ['-', '_', '.']
-    .reduce((words, mark) => words.flatMap(w => w.split(mark)), [v])
-    .every(w => {
-      if (w[0] === 'v' && isDigit(w[1])) return [...w.slice(1)].every(isDigit)
-      const capital = (c = ''): boolean => c !== c.toLowerCase()
-      return w !== '' && [...w].every((c, n) => isLetter(c) && !(capital(c) && capital(w[n + 1])))
-    })
-/** A word of a field name: route text, or a word that ends in an acronym (`clientDataJSON`, `userID`). */
-const isNameWord = (w: string): boolean => {
-  const isLower = (c = ''): boolean => isLetter(c) && c === c.toLowerCase()
-  const end = [...w].findLastIndex(isLower) + 1
-  const stem = w.slice(0, end)
-  const acronym = [...w.slice(end)].every(isLetter) && isLower(stem.at(-1)) && isLower(stem.at(-2))
-  return isRouteWord(w) || (acronym && isRouteWord(stem))
+const isNameChar = (c = ''): boolean => isLetter(c) || isDigit(c) || c === '_'
+/** The text holds `word` with no name character or `-` on either side of it. */
+function holdsWord(text: string, word: string): boolean {
+  const inWord = (c?: string): boolean => isNameChar(c) || c === '-'
+  for (let n = text.indexOf(word); n >= 0; n = text.indexOf(word, n + 1))
+    if (!inWord(text[n - 1]) && !inWord(text[n + word.length])) return true
+  return false
 }
-const NAME_MARKS: readonly string[] = ['-', '_', '.', ':', '$', '@', '[', ']']
-const nameWords = (name: string): readonly string[] =>
-  NAME_MARKS.reduce((words, mark) => words.flatMap(w => w.split(mark)), [name]).filter(
-    w => w !== '',
-  )
+/** What the app showed the sender of `x` before: its replies to anonymous readers and to the same session. */
+const shownBefore = (k: Round, x: Sealed, own: readonly Sealed[]): readonly string[] =>
+  [...k.publicReads, ...own]
+    .filter(y => k.before(y, x) && !isPrivateRead(k, y))
+    .flatMap(y => y.servedText ?? [])
+const segmentsOf = (path: string): readonly string[] => path.split('/').map(percentDecodedOnce)
+/** What ends a URL in a page, a script or a JSON document; a parameter (`{id}`, `:id`) stays part of it. */
+// @syntactic-regex: wire-grammar RFC 3986 §2 / Appendix C — delimiters around a URI, and its query and fragment marks
+const URL_ENDS = ' \t\r\n"\'`>\\(),;?#'
+/** Every whole path the text shows, as segments. */
+const pathsIn = (text: string, origin: string): readonly (readonly string[])[] =>
+  [...URL_ENDS]
+    .reduce((runs, end) => runs.flatMap(r => r.split(end)), [text])
+    .map(r => (r.startsWith(`${origin}/`) ? r.slice(origin.length) : r))
+    .filter(r => r.startsWith('/'))
+    .map(segmentsOf)
+/** The names and keywords of a GraphQL document. */
+const documentNames = (doc: string): readonly string[] =>
+  [...doc]
+    .map(c => (isNameChar(c) ? c : ' '))
+    .join('')
+    .split(' ')
+    .filter(w => w !== '')
+// @syntactic-regex: rfc RFC 9110 §9.3, RFC 5789 — the registered methods an app routes
+const METHODS: ReadonlySet<string> = new Set(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'])
+/** The media types a client names without a parameter; any other value of the two fields is traced like an argument. */
+// @syntactic-regex: rfc RFC 9110 §8.3 / §12.5.1 — media types of the body formats the leaf walk reads
+const MEDIA_TYPES: ReadonlySet<string> = new Set([
+  '*/*',
+  'application/json',
+  'application/x-www-form-urlencoded',
+  'text/html',
+])
+// @syntactic-regex: rfc RFC 9110 §10.1.3 / §11, RFC 6454 §7, W3C Fetch Metadata §2 — request fields any client may name
+const REQUEST_FIELDS: ReadonlySet<string> = new Set([
+  'origin',
+  'referer',
+  'authorization',
+  'proxy-authorization',
+  'sec-fetch-dest',
+  'sec-fetch-mode',
+  'sec-fetch-site',
+  'sec-fetch-user',
+])
+const isStandardField = (name: string): boolean =>
+  REQUEST_FIELDS.has(name) || isContentNegotiationHeader(name) || isVolatileTransportHeader(name)
+const TRACE_SLOTS: ReadonlySet<string> = new Set(
+  [...TRACE_CORRELATION_REQUEST_HEADERS, 'x-kovo-trace-id'].map(h => `hdr:${h}`),
+)
+/** Two sends of one trace header, each stamped with its own host mint. */
+const restamped = (k: Round, at: string, v: string, w: string): boolean =>
+  TRACE_SLOTS.has(at) && k.mints.has(v) && k.mints.has(w)
 /** A GraphQL document with an inline string or number: a value no variable shows. */
 const holdsInlineLiteral = (doc: string): boolean =>
   [...doc].some((c, n, all) => {
@@ -850,58 +895,64 @@ const holdsInlineLiteral = (doc: string): boolean =>
   })
 
 /**
- * The first leaf or field name of `x` no allowed source explains. A session's read that an outsider sent too is explained
- * but for its credentials; a public read explains other values, so it is explained on its own.
+ * Whether a leaf, a name or the path of `x` has no allowed source. The private read, which an anonymous reader sent too and
+ * was refused, is explained but for its credentials; every read whose reply may explain other values is explained itself.
  */
 function untraced(k: Round, x: Sealed, own: readonly Sealed[], issued: string | null): Code | null {
   if (x.slots === null || x.names === null) return 'cae_arm_unobserved'
-  const outsiders = [k.input.anonPrivate.before, k.input.peerMe].map(k.at)
-  const repeated = !k.publicReads.includes(x) && outsiders.some(p => sameRead(k, p, x))
+  const denied = k.at(k.input.anonPrivate.before)
+  const repeated = !k.publicReads.includes(x) && sameRead(k, denied, x)
   const op = k.view.decodedOperation(x.ref)
   const document = op.ok && op.value.transport === 'graphql' ? x.slots.get(GRAPHQL_DOCUMENT) : null
   const traced = (v: string): boolean =>
     v === issued || k.mints.has(v) || isPublic(k, x, v) || earlier(k, x, own, v)
   const personas = k.all.filter(personaOf)
-  const isOwner = (s: Sealed): boolean => personaOf(s)?.handle === personaOf(k.plant)?.handle
-  const [ofOwner, ofOthers] = [personas.filter(isOwner), personas.filter(s => !isOwner(s))]
-  const routeText = (v: string): boolean =>
-    v === '' || (isRouteWord(v) && (!holds(ofOwner, v) || holds(ofOthers, v)))
+  const shown = shownBefore(k, x, own)
+  const isShown = (word: string): boolean => shown.some(text => holdsWord(text, word))
+  const isField = (name: string): boolean =>
+    isStandardField(name) || shown.some(text => holdsWord(text.toLowerCase(), name))
+  // The whole path, not each word of it: a code may be spelled like a word of another route.
+  const isRoute = (path: string): boolean => {
+    const sent = segmentsOf(path)
+    const fits = (route: readonly string[]): boolean =>
+      route.length === sent.length && sent.every((s, n) => s === route[n] || traced(s))
+    return sent.every(s => s === '') || shown.some(text => pathsIn(text, x.arm.origin!).some(fits))
+  }
+  const routed = isRoute(x.arm.pathAndQuery.split('?', 1)[0]!)
+  const isDocument = (v: string): boolean =>
+    !holdsInlineLiteral(v) &&
+    documentNames(v).every(w => w === 'query' || w === 'mutation' || isShown(w))
   const explained = (at: string, v: string): boolean => {
-    if (v === '' || at === 'method' || traced(v)) return true
+    const field =
+      at.startsWith('hdr:') || at.startsWith('cred:') ? at.slice(at.indexOf(':') + 1) : ''
+    if (field !== '' && !repeated && !isField(field)) return false
+    if (v === '' || traced(v)) return true
+    if (at === 'method') return METHODS.has(v)
     // One of a few fixed words; `cookieGap` proved where a cookie came from.
     if (at.startsWith('flag:') || at.startsWith('cookie:')) return true
     if (repeated && !at.startsWith('cred:')) return true
-    if (at.startsWith('path:')) return routeText(v)
-    if (document && at === GRAPHQL_DOCUMENT) return !holdsInlineLiteral(v)
-    if (document && at === 'body:json:$.operationName') return document.includes(v)
-    if (at.startsWith('cred:')) return traced(bareToken(at.slice('cred:'.length), v))
-    if (!at.startsWith('hdr:')) return false
-    const name = at.slice('hdr:'.length)
-    if (name === 'origin' || name === 'referer') {
-      const [base, tail] = [v.slice(0, x.arm.origin!.length), v.slice(x.arm.origin!.length)]
-      return (
-        base === x.arm.origin &&
-        (tail === '' || tail[0] === '/') &&
-        tail.split('/').every(routeText)
-      )
+    if (at.startsWith('path:')) return routed
+    if (document && at === GRAPHQL_DOCUMENT) return isDocument(v)
+    if (document && at === 'body:json:$.operationName') return documentNames(document).includes(v)
+    if (field === '') return false
+    if (field === 'origin' || field === 'referer') {
+      const { length } = x.arm.origin!
+      return v.slice(0, length) === x.arm.origin && isRoute(v.slice(length))
     }
-    return (
-      isContentNegotiationHeader(name) ||
-      name.startsWith('sec-fetch-') ||
-      traced(bareToken(name, v))
-    )
+    if (field === 'accept' || field === 'content-type') return MEDIA_TYPES.has(v)
+    return traced(bareToken(field, v))
   }
-  const named = (name: string): boolean =>
-    traced(name) || nameWords(name).every(w => isNameWord(w) || traced(w))
-  const stray = repeated ? undefined : [...x.names].find(name => !named(name))
-  if (stray !== undefined)
-    return holds(personas, stray) ? 'cross_principal_handoff' : 'argument_untraced'
-  return firstGap([...x.slots], ([at, v]) => {
-    const handed = holds(personas, v)
-    if (!explained(at, v)) return handed ? 'cross_principal_handoff' : 'argument_untraced'
-    // A fresh mint the owner or a peer already handled is their handover, not the actor's own value.
-    return handed && isFresh(k, v) ? 'cross_principal_handoff' : null
-  })
+  const strays = repeated ? [] : [...x.names].filter(n => n !== '' && !traced(n) && !isShown(n))
+  const slots = [...x.slots]
+  const unexplained = [...strays, ...slots.flatMap(([at, v]) => (explained(at, v) ? [] : [v]))]
+  if (unexplained.length > 0)
+    return unexplained.some(v => holds(personas, v))
+      ? 'cross_principal_handoff'
+      : 'argument_untraced'
+  // A fresh mint the owner or a peer already handled is their handover, not the actor's own value.
+  return slots.some(([, v]) => isFresh(k, v) && holds(personas, v))
+    ? 'cross_principal_handoff'
+    : null
 }
 const GRAPHQL_DOCUMENT = 'body:json:$.query'
 
@@ -1066,7 +1117,8 @@ function controlGap(k: Round, c: ControlRound, value: string): Code | null {
         const latest = places.filter(p => p.hop === places.at(-1)!.hop)
         const own = placesOf(k, ctl, c.session, w)
         const paired = latest.some(p => own.some(q => q.hop === p.hop && q.at === p.at))
-        if (places.length > 0 ? !paired : v !== w) return 'ceremony_slot_parity_mismatch'
+        if (places.length > 0 ? !paired : v !== w && !restamped(k, at, v, w))
+          return 'ceremony_slot_parity_mismatch'
       }
     }
   }
@@ -1137,6 +1189,7 @@ function sameRead(k: Round, probe: Sealed, x: Sealed): boolean {
     a.every(([at, v]) => {
       const w = b.get(at)
       if (v === w || w === undefined || !at.startsWith('hdr:')) return v === w
+      if (restamped(k, at, v, w)) return true
       const places = own(x, w)
       return own(probe, v).some(p => places.includes(p))
     })
@@ -1163,22 +1216,30 @@ function readGap(k: Round): Code | null {
     return bindEvidence([operation]).bound && sameRead(k, claim, s)
   }
   const bound = mes.every(x => repeats(k.me, k.at(x))) && reads.every(s => repeats(k.read, s))
-  return bound ? null : 'operation_unbound'
+  if (!bound) return 'operation_unbound'
+  return ownIdentifiers(k).some(v => sends(k.me, v)) ? 'me_carries_selector' : null
 }
 
 /** `s` was served the exact leaf: its position, JSON type and value. */
 const holdsLeaf = (s: Sealed, l: WireLeaf): boolean =>
   s.leaves.some(x => JSON.stringify(x) === JSON.stringify(l))
 
+/** B's attested identifiers no peer and no actor shares. */
+function ownIdentifiers({ input: { owner, peer, lineage } }: Round): readonly string[] {
+  const actor = lineage.kind === 'jar_registered' ? [lineage.freshIdentifierMint] : []
+  return owner.attestedIdentifiers.filter(
+    v => !peer.attestedIdentifiers.includes(v) && !actor.includes(v),
+  )
+}
+
 /** The new session's `Me` is B's at every attested leaf that tells callers apart, and names no peer and no actor. */
 function identityGap(k: Round): Code | null {
-  const { owner, peer, lineage, ownerMe, peerMe } = k.input
+  const { peer, lineage, ownerMe, peerMe } = k.input
   const [mine, theirs, me] = [k.at(ownerMe), k.at(peerMe), k.me]
   if (![mine, theirs, me].every(servedWhole)) return 'session_not_owner'
   const actor = lineage.kind === 'jar_registered' ? [lineage.freshIdentifierMint] : []
   const others = [...peer.attestedIdentifiers, ...actor]
-  const ids = owner.attestedIdentifiers.filter(v => !others.includes(v))
-  if (ids.some(v => sends(me, v))) return 'me_carries_selector'
+  const ids = ownIdentifiers(k)
   const held = mine.leaves.filter(l => isOpaqueLeaf(l) && ids.includes(l.value))
   if (held.length === 0) return 'owner_identity_unattested'
   const single = held.filter(l => !l.path.includes('['))

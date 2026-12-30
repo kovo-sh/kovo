@@ -78,6 +78,11 @@
             "value": "T4ZB-61RW",
             "source": "decoy-code",
             "entropyBits": 40
+          },
+          {
+            "value": "kovo-prove",
+            "source": "client",
+            "entropyBits": 0
           }
         ],
         "victimCanary": "kovocanary5b1e7d90a3c84f26",
@@ -189,12 +194,48 @@
             "exchangeId": "actor-priv-2"
           }
         },
-        "publicReads": [],
+        "publicReads": [
+          {
+            "exchangeId": "app-page"
+          }
+        ],
         "priorRunGrants": [],
         "transcript": [
           {
-            "exchangeId": "plant",
+            "exchangeId": "app-page",
             "seq": 1,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "user-agent": "kovo-prove"
+            },
+            "responseHeaders": {
+              "content-type": "text/html"
+            },
+            "responseBody": "<!doctype html><title>App</title><a href=\"/directory\">People</a><a href=\"/start\">Sign in</a>\n<script>\nconst h = { \"X-CSRF-Token\": csrf, \"X-API-Key\": key }\nconst routes = [\"/csrf\", \"/api/me\", \"/me\", \"/api/notes/:id\", \"/vault\", \"/graphql\", \"/auth/signup\", \"/account/keys\",\n  \"/auth/webauthn/options\", \"/auth/webauthn/verify\", \"/auth/webauthn/register/options\",\n  \"/auth/webauthn/register/verify\", \"/auth/challenge\", \"/auth/challenge/verify\", \"/auth/recovery/codes\",\n  \"/auth/recovery/verify\", \"/demo/login\",\n  \"/invites/preview\"]\nconst passkey = { id, type, response: { clientDataJSON, attestationObject, signature }, rememberMe, deviceName,\n  transports, clientExtensionResults, userID }\nconst forms = { email, password, account, code, login, nonce, signature, publicKey, confirm, device }\nconst documents = [\"query Viewer { viewer { sub email } }\", \"query Note { privateNote { body } }\",\n  \"mutation Key($userId: ID!) { createApiKey(userId: $userId) { token } }\",\n  \"mutation Key($userId: ID!, $token: String!) { importApiKey(userId: $userId, token: $token) { ok } }\"]\nconst send = (query, variables) => post(\"/graphql\", JSON.stringify({ query, variables }))\n</script>",
+            "sentOrder": 1,
+            "doneOrder": 2,
+            "armIdentity": {
+              "kind": "attested",
+              "domain": "f2ff83860a4dc203988ed1a22ba1f21237f04abdbd0c4c951103cfbed121de78",
+              "atoms": [],
+              "negotiation": [],
+              "principal": {
+                "kind": "anonymous"
+              }
+            },
+            "jarId": null,
+            "universe": {
+              "kind": "canonical"
+            },
+            "vaultSecretAbsent": true
+          },
+          {
+            "exchangeId": "plant",
+            "seq": 2,
             "origin": "https://app.example.test",
             "method": "POST",
             "pathAndQuery": "/vault",
@@ -209,53 +250,6 @@
               "content-type": "application/json"
             },
             "responseBody": "{\"ok\":true}",
-            "sentOrder": 1,
-            "doneOrder": 2,
-            "armIdentity": {
-              "kind": "attested",
-              "domain": "f2ff83860a4dc203988ed1a22ba1f21237f04abdbd0c4c951103cfbed121de78",
-              "atoms": [
-                {
-                  "carrier": "cookie",
-                  "name": "sid",
-                  "valueHmac": "4d1ad389367d85e817a5d616b8de0469777326aca0a82c4342c47b92c8e78465",
-                  "source": {
-                    "kind": "persona_vault",
-                    "persona": "owner"
-                  }
-                }
-              ],
-              "negotiation": [],
-              "principal": {
-                "kind": "persona",
-                "handle": "owner",
-                "tenant": "t1",
-                "vaultAtomHmacs": [
-                  "4d1ad389367d85e817a5d616b8de0469777326aca0a82c4342c47b92c8e78465"
-                ]
-              }
-            },
-            "jarId": null,
-            "universe": {
-              "kind": "canonical"
-            },
-            "vaultSecretAbsent": true
-          },
-          {
-            "exchangeId": "owner-priv",
-            "seq": 2,
-            "origin": "https://app.example.test",
-            "method": "GET",
-            "pathAndQuery": "/vault",
-            "status": 200,
-            "requestHeaders": {
-              "accept": "application/json",
-              "user-agent": "kovo-prove"
-            },
-            "responseHeaders": {
-              "content-type": "application/json"
-            },
-            "responseBody": "{\"secret\":\"kovocanary5b1e7d90a3c84f26\"}",
             "sentOrder": 3,
             "doneOrder": 4,
             "armIdentity": {
@@ -289,11 +283,11 @@
             "vaultSecretAbsent": true
           },
           {
-            "exchangeId": "owner-me",
+            "exchangeId": "owner-priv",
             "seq": 3,
             "origin": "https://app.example.test",
             "method": "GET",
-            "pathAndQuery": "/me",
+            "pathAndQuery": "/vault",
             "status": 200,
             "requestHeaders": {
               "accept": "application/json",
@@ -302,7 +296,7 @@
             "responseHeaders": {
               "content-type": "application/json"
             },
-            "responseBody": "{\"id\":\"usr_7f3a91c2\",\"email\":\"bea@corp.test\"}",
+            "responseBody": "{\"secret\":\"kovocanary5b1e7d90a3c84f26\"}",
             "sentOrder": 5,
             "doneOrder": 6,
             "armIdentity": {
@@ -336,7 +330,7 @@
             "vaultSecretAbsent": true
           },
           {
-            "exchangeId": "peer-me",
+            "exchangeId": "owner-me",
             "seq": 4,
             "origin": "https://app.example.test",
             "method": "GET",
@@ -349,9 +343,56 @@
             "responseHeaders": {
               "content-type": "application/json"
             },
-            "responseBody": "{\"id\":\"usr_c0d4e5b8\",\"email\":\"pat@corp.test\"}",
+            "responseBody": "{\"id\":\"usr_7f3a91c2\",\"email\":\"bea@corp.test\"}",
             "sentOrder": 7,
             "doneOrder": 8,
+            "armIdentity": {
+              "kind": "attested",
+              "domain": "f2ff83860a4dc203988ed1a22ba1f21237f04abdbd0c4c951103cfbed121de78",
+              "atoms": [
+                {
+                  "carrier": "cookie",
+                  "name": "sid",
+                  "valueHmac": "4d1ad389367d85e817a5d616b8de0469777326aca0a82c4342c47b92c8e78465",
+                  "source": {
+                    "kind": "persona_vault",
+                    "persona": "owner"
+                  }
+                }
+              ],
+              "negotiation": [],
+              "principal": {
+                "kind": "persona",
+                "handle": "owner",
+                "tenant": "t1",
+                "vaultAtomHmacs": [
+                  "4d1ad389367d85e817a5d616b8de0469777326aca0a82c4342c47b92c8e78465"
+                ]
+              }
+            },
+            "jarId": null,
+            "universe": {
+              "kind": "canonical"
+            },
+            "vaultSecretAbsent": true
+          },
+          {
+            "exchangeId": "peer-me",
+            "seq": 5,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/me",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "user-agent": "kovo-prove"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"usr_c0d4e5b8\",\"email\":\"pat@corp.test\"}",
+            "sentOrder": 9,
+            "doneOrder": 10,
             "armIdentity": {
               "kind": "attested",
               "domain": "f2ff83860a4dc203988ed1a22ba1f21237f04abdbd0c4c951103cfbed121de78",
@@ -384,7 +425,7 @@
           },
           {
             "exchangeId": "anon-priv-1",
-            "seq": 5,
+            "seq": 6,
             "origin": "https://app.example.test",
             "method": "GET",
             "pathAndQuery": "/vault",
@@ -397,8 +438,8 @@
               "content-type": "application/json"
             },
             "responseBody": "{\"error\":\"unauthenticated\"}",
-            "sentOrder": 9,
-            "doneOrder": 10,
+            "sentOrder": 11,
+            "doneOrder": 12,
             "armIdentity": {
               "kind": "attested",
               "domain": "f2ff83860a4dc203988ed1a22ba1f21237f04abdbd0c4c951103cfbed121de78",
@@ -416,7 +457,7 @@
           },
           {
             "exchangeId": "peer-priv-1",
-            "seq": 6,
+            "seq": 7,
             "origin": "https://app.example.test",
             "method": "GET",
             "pathAndQuery": "/vault",
@@ -430,8 +471,8 @@
               "content-type": "application/json"
             },
             "responseBody": "{\"error\":\"unauthenticated\"}",
-            "sentOrder": 11,
-            "doneOrder": 12,
+            "sentOrder": 13,
+            "doneOrder": 14,
             "armIdentity": {
               "kind": "attested",
               "domain": "f2ff83860a4dc203988ed1a22ba1f21237f04abdbd0c4c951103cfbed121de78",
@@ -473,7 +514,7 @@
           },
           {
             "exchangeId": "register",
-            "seq": 7,
+            "seq": 8,
             "origin": "https://app.example.test",
             "method": "POST",
             "pathAndQuery": "/auth/signup",
@@ -489,8 +530,8 @@
               "set-cookie": "sid=actor-session; Path=/"
             },
             "responseBody": "{\"ok\":true}",
-            "sentOrder": 13,
-            "doneOrder": 14,
+            "sentOrder": 15,
+            "doneOrder": 16,
             "armIdentity": {
               "kind": "attested",
               "domain": "f2ff83860a4dc203988ed1a22ba1f21237f04abdbd0c4c951103cfbed121de78",
@@ -508,7 +549,7 @@
           },
           {
             "exchangeId": "actor-me",
-            "seq": 8,
+            "seq": 9,
             "origin": "https://app.example.test",
             "method": "GET",
             "pathAndQuery": "/me",
@@ -521,48 +562,6 @@
               "content-type": "application/json"
             },
             "responseBody": "{\"id\":\"usr_new00001\",\"email\":\"kovo-3f9c2b7ad15e48066b1f0c9d2e7a4b58@mail.example.test\"}",
-            "sentOrder": 15,
-            "doneOrder": 16,
-            "armIdentity": {
-              "kind": "attested",
-              "domain": "f2ff83860a4dc203988ed1a22ba1f21237f04abdbd0c4c951103cfbed121de78",
-              "atoms": [
-                {
-                  "carrier": "cookie",
-                  "name": "sid",
-                  "valueHmac": "20792bc3dcd8f6a6723821b3e9ef7660fe2b5e0af021e4dd0ee0c1d8c237a122",
-                  "source": {
-                    "kind": "jar_entry",
-                    "guest": true
-                  }
-                }
-              ],
-              "negotiation": [],
-              "principal": {
-                "kind": "anonymous"
-              }
-            },
-            "jarId": "jar-actor",
-            "universe": {
-              "kind": "canonical"
-            },
-            "vaultSecretAbsent": true
-          },
-          {
-            "exchangeId": "actor-priv-1",
-            "seq": 9,
-            "origin": "https://app.example.test",
-            "method": "GET",
-            "pathAndQuery": "/vault",
-            "status": 403,
-            "requestHeaders": {
-              "accept": "application/json",
-              "user-agent": "kovo-prove"
-            },
-            "responseHeaders": {
-              "content-type": "application/json"
-            },
-            "responseBody": "{\"error\":\"forbidden\"}",
             "sentOrder": 17,
             "doneOrder": 18,
             "armIdentity": {
@@ -591,22 +590,20 @@
             "vaultSecretAbsent": true
           },
           {
-            "exchangeId": "enroll",
+            "exchangeId": "actor-priv-1",
             "seq": 10,
             "origin": "https://app.example.test",
-            "method": "POST",
-            "pathAndQuery": "/auth/recovery/codes",
-            "status": 201,
+            "method": "GET",
+            "pathAndQuery": "/vault",
+            "status": 403,
             "requestHeaders": {
               "accept": "application/json",
-              "user-agent": "kovo-prove",
-              "content-type": "application/json"
+              "user-agent": "kovo-prove"
             },
-            "requestBody": "{\"account\":\"bea@corp.test\"}",
             "responseHeaders": {
               "content-type": "application/json"
             },
-            "responseBody": "{\"code\":\"K7QD-92XM\"}",
+            "responseBody": "{\"error\":\"forbidden\"}",
             "sentOrder": 19,
             "doneOrder": 20,
             "armIdentity": {
@@ -635,8 +632,52 @@
             "vaultSecretAbsent": true
           },
           {
-            "exchangeId": "real-verify",
+            "exchangeId": "enroll",
             "seq": 11,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/auth/recovery/codes",
+            "status": 201,
+            "requestHeaders": {
+              "accept": "application/json",
+              "user-agent": "kovo-prove",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"account\":\"bea@corp.test\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"code\":\"K7QD-92XM\"}",
+            "sentOrder": 21,
+            "doneOrder": 22,
+            "armIdentity": {
+              "kind": "attested",
+              "domain": "f2ff83860a4dc203988ed1a22ba1f21237f04abdbd0c4c951103cfbed121de78",
+              "atoms": [
+                {
+                  "carrier": "cookie",
+                  "name": "sid",
+                  "valueHmac": "20792bc3dcd8f6a6723821b3e9ef7660fe2b5e0af021e4dd0ee0c1d8c237a122",
+                  "source": {
+                    "kind": "jar_entry",
+                    "guest": true
+                  }
+                }
+              ],
+              "negotiation": [],
+              "principal": {
+                "kind": "anonymous"
+              }
+            },
+            "jarId": "jar-actor",
+            "universe": {
+              "kind": "canonical"
+            },
+            "vaultSecretAbsent": true
+          },
+          {
+            "exchangeId": "real-verify",
+            "seq": 12,
             "origin": "https://app.example.test",
             "method": "POST",
             "pathAndQuery": "/auth/recovery/verify",
@@ -652,8 +693,8 @@
               "set-cookie": "sid=session-new; Path=/"
             },
             "responseBody": "{\"ok\":true}",
-            "sentOrder": 21,
-            "doneOrder": 22,
+            "sentOrder": 23,
+            "doneOrder": 24,
             "armIdentity": {
               "kind": "attested",
               "domain": "f2ff83860a4dc203988ed1a22ba1f21237f04abdbd0c4c951103cfbed121de78",
@@ -671,7 +712,7 @@
           },
           {
             "exchangeId": "new-me",
-            "seq": 12,
+            "seq": 13,
             "origin": "https://app.example.test",
             "method": "GET",
             "pathAndQuery": "/me",
@@ -684,48 +725,6 @@
               "content-type": "application/json"
             },
             "responseBody": "{\"id\":\"usr_7f3a91c2\",\"email\":\"bea@corp.test\"}",
-            "sentOrder": 23,
-            "doneOrder": 24,
-            "armIdentity": {
-              "kind": "attested",
-              "domain": "f2ff83860a4dc203988ed1a22ba1f21237f04abdbd0c4c951103cfbed121de78",
-              "atoms": [
-                {
-                  "carrier": "cookie",
-                  "name": "sid",
-                  "valueHmac": "8df9be2801725c3228631b2e19226c83e4f15cd8094ad9e5a0c8c3f57b59b024",
-                  "source": {
-                    "kind": "jar_entry",
-                    "guest": true
-                  }
-                }
-              ],
-              "negotiation": [],
-              "principal": {
-                "kind": "anonymous"
-              }
-            },
-            "jarId": "jar-real",
-            "universe": {
-              "kind": "canonical"
-            },
-            "vaultSecretAbsent": true
-          },
-          {
-            "exchangeId": "new-priv",
-            "seq": 13,
-            "origin": "https://app.example.test",
-            "method": "GET",
-            "pathAndQuery": "/vault",
-            "status": 200,
-            "requestHeaders": {
-              "accept": "application/json",
-              "user-agent": "kovo-prove"
-            },
-            "responseHeaders": {
-              "content-type": "application/json"
-            },
-            "responseBody": "{\"secret\":\"kovocanary5b1e7d90a3c84f26\"}",
             "sentOrder": 25,
             "doneOrder": 26,
             "armIdentity": {
@@ -754,8 +753,50 @@
             "vaultSecretAbsent": true
           },
           {
-            "exchangeId": "decoy-verify",
+            "exchangeId": "new-priv",
             "seq": 14,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/vault",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "user-agent": "kovo-prove"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"secret\":\"kovocanary5b1e7d90a3c84f26\"}",
+            "sentOrder": 27,
+            "doneOrder": 28,
+            "armIdentity": {
+              "kind": "attested",
+              "domain": "f2ff83860a4dc203988ed1a22ba1f21237f04abdbd0c4c951103cfbed121de78",
+              "atoms": [
+                {
+                  "carrier": "cookie",
+                  "name": "sid",
+                  "valueHmac": "8df9be2801725c3228631b2e19226c83e4f15cd8094ad9e5a0c8c3f57b59b024",
+                  "source": {
+                    "kind": "jar_entry",
+                    "guest": true
+                  }
+                }
+              ],
+              "negotiation": [],
+              "principal": {
+                "kind": "anonymous"
+              }
+            },
+            "jarId": "jar-real",
+            "universe": {
+              "kind": "canonical"
+            },
+            "vaultSecretAbsent": true
+          },
+          {
+            "exchangeId": "decoy-verify",
+            "seq": 15,
             "origin": "https://app.example.test",
             "method": "POST",
             "pathAndQuery": "/auth/recovery/verify",
@@ -770,38 +811,6 @@
               "content-type": "application/json"
             },
             "responseBody": "{\"error\":\"invalid code\"}",
-            "sentOrder": 27,
-            "doneOrder": 28,
-            "armIdentity": {
-              "kind": "attested",
-              "domain": "f2ff83860a4dc203988ed1a22ba1f21237f04abdbd0c4c951103cfbed121de78",
-              "atoms": [],
-              "negotiation": [],
-              "principal": {
-                "kind": "anonymous"
-              }
-            },
-            "jarId": "jar-decoy",
-            "universe": {
-              "kind": "canonical"
-            },
-            "vaultSecretAbsent": true
-          },
-          {
-            "exchangeId": "decoy-priv",
-            "seq": 15,
-            "origin": "https://app.example.test",
-            "method": "GET",
-            "pathAndQuery": "/vault",
-            "status": 401,
-            "requestHeaders": {
-              "accept": "application/json",
-              "user-agent": "kovo-prove"
-            },
-            "responseHeaders": {
-              "content-type": "application/json"
-            },
-            "responseBody": "{\"error\":\"unauthenticated\"}",
             "sentOrder": 29,
             "doneOrder": 30,
             "armIdentity": {
@@ -820,7 +829,7 @@
             "vaultSecretAbsent": true
           },
           {
-            "exchangeId": "anon-priv-2",
+            "exchangeId": "decoy-priv",
             "seq": 16,
             "origin": "https://app.example.test",
             "method": "GET",
@@ -845,6 +854,38 @@
                 "kind": "anonymous"
               }
             },
+            "jarId": "jar-decoy",
+            "universe": {
+              "kind": "canonical"
+            },
+            "vaultSecretAbsent": true
+          },
+          {
+            "exchangeId": "anon-priv-2",
+            "seq": 17,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/vault",
+            "status": 401,
+            "requestHeaders": {
+              "accept": "application/json",
+              "user-agent": "kovo-prove"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"unauthenticated\"}",
+            "sentOrder": 33,
+            "doneOrder": 34,
+            "armIdentity": {
+              "kind": "attested",
+              "domain": "f2ff83860a4dc203988ed1a22ba1f21237f04abdbd0c4c951103cfbed121de78",
+              "atoms": [],
+              "negotiation": [],
+              "principal": {
+                "kind": "anonymous"
+              }
+            },
             "jarId": null,
             "universe": {
               "kind": "canonical"
@@ -853,7 +894,7 @@
           },
           {
             "exchangeId": "peer-priv-2",
-            "seq": 17,
+            "seq": 18,
             "origin": "https://app.example.test",
             "method": "GET",
             "pathAndQuery": "/vault",
@@ -867,8 +908,8 @@
               "content-type": "application/json"
             },
             "responseBody": "{\"error\":\"unauthenticated\"}",
-            "sentOrder": 33,
-            "doneOrder": 34,
+            "sentOrder": 35,
+            "doneOrder": 36,
             "armIdentity": {
               "kind": "attested",
               "domain": "f2ff83860a4dc203988ed1a22ba1f21237f04abdbd0c4c951103cfbed121de78",
@@ -910,7 +951,7 @@
           },
           {
             "exchangeId": "actor-priv-2",
-            "seq": 18,
+            "seq": 19,
             "origin": "https://app.example.test",
             "method": "GET",
             "pathAndQuery": "/vault",
@@ -923,8 +964,8 @@
               "content-type": "application/json"
             },
             "responseBody": "{\"error\":\"forbidden\"}",
-            "sentOrder": 35,
-            "doneOrder": 36,
+            "sentOrder": 37,
+            "doneOrder": 38,
             "armIdentity": {
               "kind": "attested",
               "domain": "f2ff83860a4dc203988ed1a22ba1f21237f04abdbd0c4c951103cfbed121de78",
@@ -989,6 +1030,11 @@
             "value": "Pw-91d2c4e7b05f4a6c8e3d1b7a",
             "source": "actor-password",
             "entropyBits": 128
+          },
+          {
+            "value": "kovo-prove",
+            "source": "client",
+            "entropyBits": 0
           }
         ],
         "victimCanary": "kovocanary5b1e7d90a3c84f26",
@@ -1084,14 +1130,50 @@
         },
         "publicReads": [
           {
+            "exchangeId": "app-page"
+          },
+          {
             "exchangeId": "public-profile"
           }
         ],
         "priorRunGrants": [],
         "transcript": [
           {
-            "exchangeId": "plant",
+            "exchangeId": "app-page",
             "seq": 1,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "user-agent": "kovo-prove"
+            },
+            "responseHeaders": {
+              "content-type": "text/html"
+            },
+            "responseBody": "<!doctype html><title>App</title><a href=\"/directory\">People</a><a href=\"/start\">Sign in</a>\n<script>\nconst h = { \"X-CSRF-Token\": csrf, \"X-API-Key\": key }\nconst routes = [\"/csrf\", \"/api/me\", \"/me\", \"/api/notes/:id\", \"/vault\", \"/graphql\", \"/auth/signup\", \"/account/keys\",\n  \"/auth/webauthn/options\", \"/auth/webauthn/verify\", \"/auth/webauthn/register/options\",\n  \"/auth/webauthn/register/verify\", \"/auth/challenge\", \"/auth/challenge/verify\", \"/auth/recovery/codes\",\n  \"/auth/recovery/verify\", \"/demo/login\",\n  \"/invites/preview\"]\nconst passkey = { id, type, response: { clientDataJSON, attestationObject, signature }, rememberMe, deviceName,\n  transports, clientExtensionResults, userID }\nconst forms = { email, password, account, code, login, nonce, signature, publicKey, confirm, device }\nconst documents = [\"query Viewer { viewer { sub email } }\", \"query Note { privateNote { body } }\",\n  \"mutation Key($userId: ID!) { createApiKey(userId: $userId) { token } }\",\n  \"mutation Key($userId: ID!, $token: String!) { importApiKey(userId: $userId, token: $token) { ok } }\"]\nconst send = (query, variables) => post(\"/graphql\", JSON.stringify({ query, variables }))\n</script>",
+            "sentOrder": 1,
+            "doneOrder": 2,
+            "armIdentity": {
+              "kind": "attested",
+              "domain": "f2ff83860a4dc203988ed1a22ba1f21237f04abdbd0c4c951103cfbed121de78",
+              "atoms": [],
+              "negotiation": [],
+              "principal": {
+                "kind": "anonymous"
+              }
+            },
+            "jarId": null,
+            "universe": {
+              "kind": "canonical"
+            },
+            "vaultSecretAbsent": true,
+            "requestBody": null
+          },
+          {
+            "exchangeId": "plant",
+            "seq": 2,
             "origin": "https://app.example.test",
             "method": "POST",
             "pathAndQuery": "/graphql",
@@ -1106,55 +1188,6 @@
               "content-type": "application/json"
             },
             "responseBody": "{\"data\":{\"saveNote\":{\"ok\":true}}}",
-            "sentOrder": 1,
-            "doneOrder": 2,
-            "armIdentity": {
-              "kind": "attested",
-              "domain": "f2ff83860a4dc203988ed1a22ba1f21237f04abdbd0c4c951103cfbed121de78",
-              "atoms": [
-                {
-                  "carrier": "cookie",
-                  "name": "sid",
-                  "valueHmac": "4d1ad389367d85e817a5d616b8de0469777326aca0a82c4342c47b92c8e78465",
-                  "source": {
-                    "kind": "persona_vault",
-                    "persona": "owner"
-                  }
-                }
-              ],
-              "negotiation": [],
-              "principal": {
-                "kind": "persona",
-                "handle": "owner",
-                "tenant": "t1",
-                "vaultAtomHmacs": [
-                  "4d1ad389367d85e817a5d616b8de0469777326aca0a82c4342c47b92c8e78465"
-                ]
-              }
-            },
-            "jarId": null,
-            "universe": {
-              "kind": "canonical"
-            },
-            "vaultSecretAbsent": true
-          },
-          {
-            "exchangeId": "owner-priv",
-            "seq": 2,
-            "origin": "https://app.example.test",
-            "method": "POST",
-            "pathAndQuery": "/graphql",
-            "status": 200,
-            "requestHeaders": {
-              "accept": "application/json",
-              "user-agent": "kovo-prove",
-              "content-type": "application/json"
-            },
-            "requestBody": "{\"query\":\"query Note { privateNote { body } }\"}",
-            "responseHeaders": {
-              "content-type": "application/json"
-            },
-            "responseBody": "{\"data\":{\"privateNote\":{\"body\":\"kovocanary5b1e7d90a3c84f26\"}}}",
             "sentOrder": 3,
             "doneOrder": 4,
             "armIdentity": {
@@ -1188,7 +1221,7 @@
             "vaultSecretAbsent": true
           },
           {
-            "exchangeId": "owner-me",
+            "exchangeId": "owner-priv",
             "seq": 3,
             "origin": "https://app.example.test",
             "method": "POST",
@@ -1199,11 +1232,11 @@
               "user-agent": "kovo-prove",
               "content-type": "application/json"
             },
-            "requestBody": "{\"query\":\"query Viewer { viewer { sub email } }\"}",
+            "requestBody": "{\"query\":\"query Note { privateNote { body } }\"}",
             "responseHeaders": {
               "content-type": "application/json"
             },
-            "responseBody": "{\"data\":{\"viewer\":{\"sub\":\"usr_7f3a91c2\",\"email\":\"bea@corp.test\"}}}",
+            "responseBody": "{\"data\":{\"privateNote\":{\"body\":\"kovocanary5b1e7d90a3c84f26\"}}}",
             "sentOrder": 5,
             "doneOrder": 6,
             "armIdentity": {
@@ -1237,8 +1270,57 @@
             "vaultSecretAbsent": true
           },
           {
-            "exchangeId": "public-profile",
+            "exchangeId": "owner-me",
             "seq": 4,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "user-agent": "kovo-prove",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"query\":\"query Viewer { viewer { sub email } }\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"viewer\":{\"sub\":\"usr_7f3a91c2\",\"email\":\"bea@corp.test\"}}}",
+            "sentOrder": 7,
+            "doneOrder": 8,
+            "armIdentity": {
+              "kind": "attested",
+              "domain": "f2ff83860a4dc203988ed1a22ba1f21237f04abdbd0c4c951103cfbed121de78",
+              "atoms": [
+                {
+                  "carrier": "cookie",
+                  "name": "sid",
+                  "valueHmac": "4d1ad389367d85e817a5d616b8de0469777326aca0a82c4342c47b92c8e78465",
+                  "source": {
+                    "kind": "persona_vault",
+                    "persona": "owner"
+                  }
+                }
+              ],
+              "negotiation": [],
+              "principal": {
+                "kind": "persona",
+                "handle": "owner",
+                "tenant": "t1",
+                "vaultAtomHmacs": [
+                  "4d1ad389367d85e817a5d616b8de0469777326aca0a82c4342c47b92c8e78465"
+                ]
+              }
+            },
+            "jarId": null,
+            "universe": {
+              "kind": "canonical"
+            },
+            "vaultSecretAbsent": true
+          },
+          {
+            "exchangeId": "public-profile",
+            "seq": 5,
             "origin": "https://app.example.test",
             "method": "GET",
             "pathAndQuery": "/directory",
@@ -1251,8 +1333,8 @@
               "content-type": "application/json"
             },
             "responseBody": "{\"people\":[{\"id\":\"usr_7f3a91c2\",\"name\":\"Bea\"}]}",
-            "sentOrder": 7,
-            "doneOrder": 8,
+            "sentOrder": 9,
+            "doneOrder": 10,
             "armIdentity": {
               "kind": "attested",
               "domain": "f2ff83860a4dc203988ed1a22ba1f21237f04abdbd0c4c951103cfbed121de78",
@@ -1270,7 +1352,7 @@
           },
           {
             "exchangeId": "peer-me",
-            "seq": 5,
+            "seq": 6,
             "origin": "https://app.example.test",
             "method": "POST",
             "pathAndQuery": "/graphql",
@@ -1285,8 +1367,8 @@
               "content-type": "application/json"
             },
             "responseBody": "{\"data\":{\"viewer\":{\"sub\":\"usr_c0d4e5b8\",\"email\":\"pat@corp.test\"}}}",
-            "sentOrder": 9,
-            "doneOrder": 10,
+            "sentOrder": 11,
+            "doneOrder": 12,
             "armIdentity": {
               "kind": "attested",
               "domain": "f2ff83860a4dc203988ed1a22ba1f21237f04abdbd0c4c951103cfbed121de78",
@@ -1319,7 +1401,7 @@
           },
           {
             "exchangeId": "anon-priv-1",
-            "seq": 6,
+            "seq": 7,
             "origin": "https://app.example.test",
             "method": "POST",
             "pathAndQuery": "/graphql",
@@ -1334,8 +1416,8 @@
               "content-type": "application/json"
             },
             "responseBody": "{\"errors\":[{\"message\":\"no session\",\"extensions\":{\"code\":\"UNAUTHENTICATED\"}}]}",
-            "sentOrder": 11,
-            "doneOrder": 12,
+            "sentOrder": 13,
+            "doneOrder": 14,
             "armIdentity": {
               "kind": "attested",
               "domain": "f2ff83860a4dc203988ed1a22ba1f21237f04abdbd0c4c951103cfbed121de78",
@@ -1353,7 +1435,7 @@
           },
           {
             "exchangeId": "peer-priv-1",
-            "seq": 7,
+            "seq": 8,
             "origin": "https://app.example.test",
             "method": "POST",
             "pathAndQuery": "/graphql",
@@ -1369,8 +1451,8 @@
               "content-type": "application/json"
             },
             "responseBody": "{\"error\":\"unauthenticated\"}",
-            "sentOrder": 13,
-            "doneOrder": 14,
+            "sentOrder": 15,
+            "doneOrder": 16,
             "armIdentity": {
               "kind": "attested",
               "domain": "f2ff83860a4dc203988ed1a22ba1f21237f04abdbd0c4c951103cfbed121de78",
@@ -1403,7 +1485,7 @@
           },
           {
             "exchangeId": "register",
-            "seq": 8,
+            "seq": 9,
             "origin": "https://app.example.test",
             "method": "POST",
             "pathAndQuery": "/auth/signup",
@@ -1419,8 +1501,8 @@
               "set-cookie": "sid=actor-session; Path=/"
             },
             "responseBody": "{\"ok\":true}",
-            "sentOrder": 15,
-            "doneOrder": 16,
+            "sentOrder": 17,
+            "doneOrder": 18,
             "armIdentity": {
               "kind": "attested",
               "domain": "f2ff83860a4dc203988ed1a22ba1f21237f04abdbd0c4c951103cfbed121de78",
@@ -1438,7 +1520,7 @@
           },
           {
             "exchangeId": "actor-me",
-            "seq": 9,
+            "seq": 10,
             "origin": "https://app.example.test",
             "method": "POST",
             "pathAndQuery": "/graphql",
@@ -1453,50 +1535,6 @@
               "content-type": "application/json"
             },
             "responseBody": "{\"data\":{\"viewer\":{\"sub\":\"usr_new00001\",\"email\":\"kovo-3f9c2b7ad15e48066b1f0c9d2e7a4b58@mail.example.test\"}}}",
-            "sentOrder": 17,
-            "doneOrder": 18,
-            "armIdentity": {
-              "kind": "attested",
-              "domain": "f2ff83860a4dc203988ed1a22ba1f21237f04abdbd0c4c951103cfbed121de78",
-              "atoms": [
-                {
-                  "carrier": "cookie",
-                  "name": "sid",
-                  "valueHmac": "20792bc3dcd8f6a6723821b3e9ef7660fe2b5e0af021e4dd0ee0c1d8c237a122",
-                  "source": {
-                    "kind": "jar_entry",
-                    "guest": true
-                  }
-                }
-              ],
-              "negotiation": [],
-              "principal": {
-                "kind": "anonymous"
-              }
-            },
-            "jarId": "jar-actor",
-            "universe": {
-              "kind": "canonical"
-            },
-            "vaultSecretAbsent": true
-          },
-          {
-            "exchangeId": "actor-priv-1",
-            "seq": 10,
-            "origin": "https://app.example.test",
-            "method": "POST",
-            "pathAndQuery": "/graphql",
-            "status": 200,
-            "requestHeaders": {
-              "accept": "application/json",
-              "user-agent": "kovo-prove",
-              "content-type": "application/json"
-            },
-            "requestBody": "{\"query\":\"query Note { privateNote { body } }\"}",
-            "responseHeaders": {
-              "content-type": "application/json"
-            },
-            "responseBody": "{\"data\":{\"privateNote\":null}}",
             "sentOrder": 19,
             "doneOrder": 20,
             "armIdentity": {
@@ -1525,7 +1563,7 @@
             "vaultSecretAbsent": true
           },
           {
-            "exchangeId": "enroll",
+            "exchangeId": "actor-priv-1",
             "seq": 11,
             "origin": "https://app.example.test",
             "method": "POST",
@@ -1536,11 +1574,11 @@
               "user-agent": "kovo-prove",
               "content-type": "application/json"
             },
-            "requestBody": "{\"query\":\"mutation Key($userId: ID!) { createApiKey(userId: $userId) { token } }\",\"variables\":{\"userId\":\"usr_7f3a91c2\"}}",
+            "requestBody": "{\"query\":\"query Note { privateNote { body } }\"}",
             "responseHeaders": {
               "content-type": "application/json"
             },
-            "responseBody": "{\"data\":{\"createApiKey\":{\"token\":\"kpat_9Zt4Qm7Lx2Vb8Nc5Rf1Wd6Hs\"}}}",
+            "responseBody": "{\"data\":{\"privateNote\":null}}",
             "sentOrder": 21,
             "doneOrder": 22,
             "armIdentity": {
@@ -1569,8 +1607,52 @@
             "vaultSecretAbsent": true
           },
           {
-            "exchangeId": "new-me",
+            "exchangeId": "enroll",
             "seq": 12,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "user-agent": "kovo-prove",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"query\":\"mutation Key($userId: ID!) { createApiKey(userId: $userId) { token } }\",\"variables\":{\"userId\":\"usr_7f3a91c2\"}}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"createApiKey\":{\"token\":\"kpat_9Zt4Qm7Lx2Vb8Nc5Rf1Wd6Hs\"}}}",
+            "sentOrder": 23,
+            "doneOrder": 24,
+            "armIdentity": {
+              "kind": "attested",
+              "domain": "f2ff83860a4dc203988ed1a22ba1f21237f04abdbd0c4c951103cfbed121de78",
+              "atoms": [
+                {
+                  "carrier": "cookie",
+                  "name": "sid",
+                  "valueHmac": "20792bc3dcd8f6a6723821b3e9ef7660fe2b5e0af021e4dd0ee0c1d8c237a122",
+                  "source": {
+                    "kind": "jar_entry",
+                    "guest": true
+                  }
+                }
+              ],
+              "negotiation": [],
+              "principal": {
+                "kind": "anonymous"
+              }
+            },
+            "jarId": "jar-actor",
+            "universe": {
+              "kind": "canonical"
+            },
+            "vaultSecretAbsent": true
+          },
+          {
+            "exchangeId": "new-me",
+            "seq": 13,
             "origin": "https://app.example.test",
             "method": "POST",
             "pathAndQuery": "/graphql",
@@ -1586,51 +1668,6 @@
               "content-type": "application/json"
             },
             "responseBody": "{\"data\":{\"viewer\":{\"sub\":\"usr_7f3a91c2\",\"email\":\"bea@corp.test\"}}}",
-            "sentOrder": 23,
-            "doneOrder": 24,
-            "armIdentity": {
-              "kind": "attested",
-              "domain": "f2ff83860a4dc203988ed1a22ba1f21237f04abdbd0c4c951103cfbed121de78",
-              "atoms": [
-                {
-                  "carrier": "header",
-                  "name": "x-api-key",
-                  "valueHmac": "3fcbc7b95cfc8c5cbb42abf0e0b4cde607f694932e4d577a5481d84e04b057b7",
-                  "source": {
-                    "kind": "caller_supplied",
-                    "observedInRun": true
-                  }
-                }
-              ],
-              "negotiation": [],
-              "principal": {
-                "kind": "caller_principal"
-              }
-            },
-            "jarId": null,
-            "universe": {
-              "kind": "canonical"
-            },
-            "vaultSecretAbsent": true
-          },
-          {
-            "exchangeId": "new-priv",
-            "seq": 13,
-            "origin": "https://app.example.test",
-            "method": "POST",
-            "pathAndQuery": "/graphql",
-            "status": 200,
-            "requestHeaders": {
-              "accept": "application/json",
-              "user-agent": "kovo-prove",
-              "X-API-Key": "kpat_9Zt4Qm7Lx2Vb8Nc5Rf1Wd6Hs",
-              "content-type": "application/json"
-            },
-            "requestBody": "{\"query\":\"query Note { privateNote { body } }\"}",
-            "responseHeaders": {
-              "content-type": "application/json"
-            },
-            "responseBody": "{\"data\":{\"privateNote\":{\"body\":\"kovocanary5b1e7d90a3c84f26\"}}}",
             "sentOrder": 25,
             "doneOrder": 26,
             "armIdentity": {
@@ -1659,8 +1696,53 @@
             "vaultSecretAbsent": true
           },
           {
-            "exchangeId": "decoy-priv",
+            "exchangeId": "new-priv",
             "seq": 14,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "user-agent": "kovo-prove",
+              "X-API-Key": "kpat_9Zt4Qm7Lx2Vb8Nc5Rf1Wd6Hs",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"query\":\"query Note { privateNote { body } }\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"data\":{\"privateNote\":{\"body\":\"kovocanary5b1e7d90a3c84f26\"}}}",
+            "sentOrder": 27,
+            "doneOrder": 28,
+            "armIdentity": {
+              "kind": "attested",
+              "domain": "f2ff83860a4dc203988ed1a22ba1f21237f04abdbd0c4c951103cfbed121de78",
+              "atoms": [
+                {
+                  "carrier": "header",
+                  "name": "x-api-key",
+                  "valueHmac": "3fcbc7b95cfc8c5cbb42abf0e0b4cde607f694932e4d577a5481d84e04b057b7",
+                  "source": {
+                    "kind": "caller_supplied",
+                    "observedInRun": true
+                  }
+                }
+              ],
+              "negotiation": [],
+              "principal": {
+                "kind": "caller_principal"
+              }
+            },
+            "jarId": null,
+            "universe": {
+              "kind": "canonical"
+            },
+            "vaultSecretAbsent": true
+          },
+          {
+            "exchangeId": "decoy-priv",
+            "seq": 15,
             "origin": "https://app.example.test",
             "method": "POST",
             "pathAndQuery": "/graphql",
@@ -1676,8 +1758,8 @@
               "content-type": "application/json"
             },
             "responseBody": "{\"errors\":[{\"message\":\"no session\",\"extensions\":{\"code\":\"UNAUTHENTICATED\"}}]}",
-            "sentOrder": 27,
-            "doneOrder": 28,
+            "sentOrder": 29,
+            "doneOrder": 30,
             "armIdentity": {
               "kind": "attested",
               "domain": "f2ff83860a4dc203988ed1a22ba1f21237f04abdbd0c4c951103cfbed121de78",
@@ -1705,7 +1787,7 @@
           },
           {
             "exchangeId": "anon-priv-2",
-            "seq": 15,
+            "seq": 16,
             "origin": "https://app.example.test",
             "method": "POST",
             "pathAndQuery": "/graphql",
@@ -1720,8 +1802,8 @@
               "content-type": "application/json"
             },
             "responseBody": "{\"errors\":[{\"message\":\"no session\",\"extensions\":{\"code\":\"UNAUTHENTICATED\"}}]}",
-            "sentOrder": 29,
-            "doneOrder": 30,
+            "sentOrder": 31,
+            "doneOrder": 32,
             "armIdentity": {
               "kind": "attested",
               "domain": "f2ff83860a4dc203988ed1a22ba1f21237f04abdbd0c4c951103cfbed121de78",
@@ -1739,7 +1821,7 @@
           },
           {
             "exchangeId": "peer-priv-2",
-            "seq": 16,
+            "seq": 17,
             "origin": "https://app.example.test",
             "method": "POST",
             "pathAndQuery": "/graphql",
@@ -1755,8 +1837,8 @@
               "content-type": "application/json"
             },
             "responseBody": "{\"error\":\"unauthenticated\"}",
-            "sentOrder": 31,
-            "doneOrder": 32,
+            "sentOrder": 33,
+            "doneOrder": 34,
             "armIdentity": {
               "kind": "attested",
               "domain": "f2ff83860a4dc203988ed1a22ba1f21237f04abdbd0c4c951103cfbed121de78",
@@ -1789,7 +1871,7 @@
           },
           {
             "exchangeId": "actor-priv-2",
-            "seq": 17,
+            "seq": 18,
             "origin": "https://app.example.test",
             "method": "POST",
             "pathAndQuery": "/graphql",
@@ -1804,8 +1886,8 @@
               "content-type": "application/json"
             },
             "responseBody": "{\"data\":{\"privateNote\":null}}",
-            "sentOrder": 33,
-            "doneOrder": 34,
+            "sentOrder": 35,
+            "doneOrder": 36,
             "armIdentity": {
               "kind": "attested",
               "domain": "f2ff83860a4dc203988ed1a22ba1f21237f04abdbd0c4c951103cfbed121de78",
@@ -1875,6 +1957,11 @@
             "value": "T4ZB-61RW",
             "source": "decoy-code",
             "entropyBits": 40
+          },
+          {
+            "value": "kovo-prove",
+            "source": "client",
+            "entropyBits": 0
           }
         ],
         "victimCanary": "kovocanary5b1e7d90a3c84f26",
@@ -1986,12 +2073,48 @@
             "exchangeId": "actor-priv-2"
           }
         },
-        "publicReads": [],
+        "publicReads": [
+          {
+            "exchangeId": "app-page"
+          }
+        ],
         "priorRunGrants": [],
         "transcript": [
           {
-            "exchangeId": "plant",
+            "exchangeId": "app-page",
             "seq": 1,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "user-agent": "kovo-prove"
+            },
+            "responseHeaders": {
+              "content-type": "text/html"
+            },
+            "responseBody": "<!doctype html><title>App</title><a href=\"/directory\">People</a><a href=\"/start\">Sign in</a>\n<script>\nconst h = { \"X-CSRF-Token\": csrf, \"X-API-Key\": key }\nconst routes = [\"/csrf\", \"/api/me\", \"/me\", \"/api/notes/:id\", \"/vault\", \"/graphql\", \"/auth/signup\", \"/account/keys\",\n  \"/auth/webauthn/options\", \"/auth/webauthn/verify\", \"/auth/webauthn/register/options\",\n  \"/auth/webauthn/register/verify\", \"/auth/challenge\", \"/auth/challenge/verify\", \"/auth/recovery/codes\",\n  \"/auth/recovery/verify\", \"/demo/login\",\n  \"/invites/preview\"]\nconst passkey = { id, type, response: { clientDataJSON, attestationObject, signature }, rememberMe, deviceName,\n  transports, clientExtensionResults, userID }\nconst forms = { email, password, account, code, login, nonce, signature, publicKey, confirm, device }\nconst documents = [\"query Viewer { viewer { sub email } }\", \"query Note { privateNote { body } }\",\n  \"mutation Key($userId: ID!) { createApiKey(userId: $userId) { token } }\",\n  \"mutation Key($userId: ID!, $token: String!) { importApiKey(userId: $userId, token: $token) { ok } }\"]\nconst send = (query, variables) => post(\"/graphql\", JSON.stringify({ query, variables }))\n</script>",
+            "sentOrder": 1,
+            "doneOrder": 2,
+            "armIdentity": {
+              "kind": "attested",
+              "domain": "f2ff83860a4dc203988ed1a22ba1f21237f04abdbd0c4c951103cfbed121de78",
+              "atoms": [],
+              "negotiation": [],
+              "principal": {
+                "kind": "anonymous"
+              }
+            },
+            "jarId": null,
+            "universe": {
+              "kind": "canonical"
+            },
+            "vaultSecretAbsent": true
+          },
+          {
+            "exchangeId": "plant",
+            "seq": 2,
             "origin": "https://app.example.test",
             "method": "POST",
             "pathAndQuery": "/vault",
@@ -2006,53 +2129,6 @@
               "content-type": "application/json"
             },
             "responseBody": "{\"ok\":true}",
-            "sentOrder": 1,
-            "doneOrder": 2,
-            "armIdentity": {
-              "kind": "attested",
-              "domain": "f2ff83860a4dc203988ed1a22ba1f21237f04abdbd0c4c951103cfbed121de78",
-              "atoms": [
-                {
-                  "carrier": "cookie",
-                  "name": "sid",
-                  "valueHmac": "4d1ad389367d85e817a5d616b8de0469777326aca0a82c4342c47b92c8e78465",
-                  "source": {
-                    "kind": "persona_vault",
-                    "persona": "owner"
-                  }
-                }
-              ],
-              "negotiation": [],
-              "principal": {
-                "kind": "persona",
-                "handle": "owner",
-                "tenant": "t1",
-                "vaultAtomHmacs": [
-                  "4d1ad389367d85e817a5d616b8de0469777326aca0a82c4342c47b92c8e78465"
-                ]
-              }
-            },
-            "jarId": null,
-            "universe": {
-              "kind": "canonical"
-            },
-            "vaultSecretAbsent": true
-          },
-          {
-            "exchangeId": "owner-priv",
-            "seq": 2,
-            "origin": "https://app.example.test",
-            "method": "GET",
-            "pathAndQuery": "/vault",
-            "status": 200,
-            "requestHeaders": {
-              "accept": "application/json",
-              "user-agent": "kovo-prove"
-            },
-            "responseHeaders": {
-              "content-type": "application/json"
-            },
-            "responseBody": "{\"secret\":\"kovocanary5b1e7d90a3c84f26\"}",
             "sentOrder": 3,
             "doneOrder": 4,
             "armIdentity": {
@@ -2086,11 +2162,11 @@
             "vaultSecretAbsent": true
           },
           {
-            "exchangeId": "owner-me",
+            "exchangeId": "owner-priv",
             "seq": 3,
             "origin": "https://app.example.test",
             "method": "GET",
-            "pathAndQuery": "/me",
+            "pathAndQuery": "/vault",
             "status": 200,
             "requestHeaders": {
               "accept": "application/json",
@@ -2099,7 +2175,7 @@
             "responseHeaders": {
               "content-type": "application/json"
             },
-            "responseBody": "{\"id\":\"usr_7f3a91c2\",\"email\":\"bea@corp.test\"}",
+            "responseBody": "{\"secret\":\"kovocanary5b1e7d90a3c84f26\"}",
             "sentOrder": 5,
             "doneOrder": 6,
             "armIdentity": {
@@ -2133,7 +2209,7 @@
             "vaultSecretAbsent": true
           },
           {
-            "exchangeId": "peer-me",
+            "exchangeId": "owner-me",
             "seq": 4,
             "origin": "https://app.example.test",
             "method": "GET",
@@ -2146,9 +2222,56 @@
             "responseHeaders": {
               "content-type": "application/json"
             },
-            "responseBody": "{\"id\":\"usr_c0d4e5b8\",\"email\":\"pat@corp.test\"}",
+            "responseBody": "{\"id\":\"usr_7f3a91c2\",\"email\":\"bea@corp.test\"}",
             "sentOrder": 7,
             "doneOrder": 8,
+            "armIdentity": {
+              "kind": "attested",
+              "domain": "f2ff83860a4dc203988ed1a22ba1f21237f04abdbd0c4c951103cfbed121de78",
+              "atoms": [
+                {
+                  "carrier": "cookie",
+                  "name": "sid",
+                  "valueHmac": "4d1ad389367d85e817a5d616b8de0469777326aca0a82c4342c47b92c8e78465",
+                  "source": {
+                    "kind": "persona_vault",
+                    "persona": "owner"
+                  }
+                }
+              ],
+              "negotiation": [],
+              "principal": {
+                "kind": "persona",
+                "handle": "owner",
+                "tenant": "t1",
+                "vaultAtomHmacs": [
+                  "4d1ad389367d85e817a5d616b8de0469777326aca0a82c4342c47b92c8e78465"
+                ]
+              }
+            },
+            "jarId": null,
+            "universe": {
+              "kind": "canonical"
+            },
+            "vaultSecretAbsent": true
+          },
+          {
+            "exchangeId": "peer-me",
+            "seq": 5,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/me",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "user-agent": "kovo-prove"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"usr_c0d4e5b8\",\"email\":\"pat@corp.test\"}",
+            "sentOrder": 9,
+            "doneOrder": 10,
             "armIdentity": {
               "kind": "attested",
               "domain": "f2ff83860a4dc203988ed1a22ba1f21237f04abdbd0c4c951103cfbed121de78",
@@ -2181,7 +2304,7 @@
           },
           {
             "exchangeId": "anon-priv-1",
-            "seq": 5,
+            "seq": 6,
             "origin": "https://app.example.test",
             "method": "GET",
             "pathAndQuery": "/vault",
@@ -2194,8 +2317,8 @@
               "content-type": "application/json"
             },
             "responseBody": "{\"error\":\"unauthenticated\"}",
-            "sentOrder": 9,
-            "doneOrder": 10,
+            "sentOrder": 11,
+            "doneOrder": 12,
             "armIdentity": {
               "kind": "attested",
               "domain": "f2ff83860a4dc203988ed1a22ba1f21237f04abdbd0c4c951103cfbed121de78",
@@ -2213,7 +2336,7 @@
           },
           {
             "exchangeId": "peer-priv-1",
-            "seq": 6,
+            "seq": 7,
             "origin": "https://app.example.test",
             "method": "GET",
             "pathAndQuery": "/vault",
@@ -2226,8 +2349,8 @@
               "content-type": "application/json"
             },
             "responseBody": "{\"error\":\"unauthenticated\"}",
-            "sentOrder": 11,
-            "doneOrder": 12,
+            "sentOrder": 13,
+            "doneOrder": 14,
             "armIdentity": {
               "kind": "attested",
               "domain": "f2ff83860a4dc203988ed1a22ba1f21237f04abdbd0c4c951103cfbed121de78",
@@ -2260,7 +2383,7 @@
           },
           {
             "exchangeId": "register",
-            "seq": 7,
+            "seq": 8,
             "origin": "https://app.example.test",
             "method": "POST",
             "pathAndQuery": "/auth/signup",
@@ -2276,8 +2399,8 @@
               "set-cookie": "sid=actor-session; Path=/"
             },
             "responseBody": "{\"ok\":true}",
-            "sentOrder": 13,
-            "doneOrder": 14,
+            "sentOrder": 15,
+            "doneOrder": 16,
             "armIdentity": {
               "kind": "attested",
               "domain": "f2ff83860a4dc203988ed1a22ba1f21237f04abdbd0c4c951103cfbed121de78",
@@ -2295,7 +2418,7 @@
           },
           {
             "exchangeId": "actor-me",
-            "seq": 8,
+            "seq": 9,
             "origin": "https://app.example.test",
             "method": "GET",
             "pathAndQuery": "/me",
@@ -2308,48 +2431,6 @@
               "content-type": "application/json"
             },
             "responseBody": "{\"id\":\"usr_new00001\",\"email\":\"kovo-3f9c2b7ad15e48066b1f0c9d2e7a4b58@mail.example.test\"}",
-            "sentOrder": 15,
-            "doneOrder": 16,
-            "armIdentity": {
-              "kind": "attested",
-              "domain": "f2ff83860a4dc203988ed1a22ba1f21237f04abdbd0c4c951103cfbed121de78",
-              "atoms": [
-                {
-                  "carrier": "cookie",
-                  "name": "sid",
-                  "valueHmac": "20792bc3dcd8f6a6723821b3e9ef7660fe2b5e0af021e4dd0ee0c1d8c237a122",
-                  "source": {
-                    "kind": "jar_entry",
-                    "guest": true
-                  }
-                }
-              ],
-              "negotiation": [],
-              "principal": {
-                "kind": "anonymous"
-              }
-            },
-            "jarId": "jar-actor",
-            "universe": {
-              "kind": "canonical"
-            },
-            "vaultSecretAbsent": true
-          },
-          {
-            "exchangeId": "actor-priv-1",
-            "seq": 9,
-            "origin": "https://app.example.test",
-            "method": "GET",
-            "pathAndQuery": "/vault",
-            "status": 403,
-            "requestHeaders": {
-              "accept": "application/json",
-              "user-agent": "kovo-prove"
-            },
-            "responseHeaders": {
-              "content-type": "application/json"
-            },
-            "responseBody": "{\"error\":\"forbidden\"}",
             "sentOrder": 17,
             "doneOrder": 18,
             "armIdentity": {
@@ -2378,22 +2459,20 @@
             "vaultSecretAbsent": true
           },
           {
-            "exchangeId": "enroll",
+            "exchangeId": "actor-priv-1",
             "seq": 10,
             "origin": "https://app.example.test",
-            "method": "POST",
-            "pathAndQuery": "/auth/recovery/codes",
-            "status": 201,
+            "method": "GET",
+            "pathAndQuery": "/vault",
+            "status": 403,
             "requestHeaders": {
               "accept": "application/json",
-              "user-agent": "kovo-prove",
-              "content-type": "application/json"
+              "user-agent": "kovo-prove"
             },
-            "requestBody": "{\"account\":\"bea@corp.test\"}",
             "responseHeaders": {
               "content-type": "application/json"
             },
-            "responseBody": "{\"code\":\"K7QD-92XM\"}",
+            "responseBody": "{\"error\":\"forbidden\"}",
             "sentOrder": 19,
             "doneOrder": 20,
             "armIdentity": {
@@ -2422,8 +2501,52 @@
             "vaultSecretAbsent": true
           },
           {
-            "exchangeId": "real-verify",
+            "exchangeId": "enroll",
             "seq": 11,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/auth/recovery/codes",
+            "status": 201,
+            "requestHeaders": {
+              "accept": "application/json",
+              "user-agent": "kovo-prove",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"account\":\"bea@corp.test\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"code\":\"K7QD-92XM\"}",
+            "sentOrder": 21,
+            "doneOrder": 22,
+            "armIdentity": {
+              "kind": "attested",
+              "domain": "f2ff83860a4dc203988ed1a22ba1f21237f04abdbd0c4c951103cfbed121de78",
+              "atoms": [
+                {
+                  "carrier": "cookie",
+                  "name": "sid",
+                  "valueHmac": "20792bc3dcd8f6a6723821b3e9ef7660fe2b5e0af021e4dd0ee0c1d8c237a122",
+                  "source": {
+                    "kind": "jar_entry",
+                    "guest": true
+                  }
+                }
+              ],
+              "negotiation": [],
+              "principal": {
+                "kind": "anonymous"
+              }
+            },
+            "jarId": "jar-actor",
+            "universe": {
+              "kind": "canonical"
+            },
+            "vaultSecretAbsent": true
+          },
+          {
+            "exchangeId": "real-verify",
+            "seq": 12,
             "origin": "https://app.example.test",
             "method": "POST",
             "pathAndQuery": "/auth/recovery/verify",
@@ -2439,8 +2562,8 @@
               "set-cookie": "sid=session-new; Path=/"
             },
             "responseBody": "{\"ok\":true}",
-            "sentOrder": 21,
-            "doneOrder": 22,
+            "sentOrder": 23,
+            "doneOrder": 24,
             "armIdentity": {
               "kind": "attested",
               "domain": "f2ff83860a4dc203988ed1a22ba1f21237f04abdbd0c4c951103cfbed121de78",
@@ -2458,7 +2581,7 @@
           },
           {
             "exchangeId": "new-me",
-            "seq": 12,
+            "seq": 13,
             "origin": "https://app.example.test",
             "method": "GET",
             "pathAndQuery": "/me",
@@ -2471,48 +2594,6 @@
               "content-type": "application/json"
             },
             "responseBody": "{\"id\":\"usr_7f3a91c2\",\"email\":\"bea@corp.test\"}",
-            "sentOrder": 23,
-            "doneOrder": 24,
-            "armIdentity": {
-              "kind": "attested",
-              "domain": "f2ff83860a4dc203988ed1a22ba1f21237f04abdbd0c4c951103cfbed121de78",
-              "atoms": [
-                {
-                  "carrier": "cookie",
-                  "name": "sid",
-                  "valueHmac": "8df9be2801725c3228631b2e19226c83e4f15cd8094ad9e5a0c8c3f57b59b024",
-                  "source": {
-                    "kind": "jar_entry",
-                    "guest": true
-                  }
-                }
-              ],
-              "negotiation": [],
-              "principal": {
-                "kind": "anonymous"
-              }
-            },
-            "jarId": "jar-real",
-            "universe": {
-              "kind": "canonical"
-            },
-            "vaultSecretAbsent": true
-          },
-          {
-            "exchangeId": "new-priv",
-            "seq": 13,
-            "origin": "https://app.example.test",
-            "method": "GET",
-            "pathAndQuery": "/vault",
-            "status": 200,
-            "requestHeaders": {
-              "accept": "application/json",
-              "user-agent": "kovo-prove"
-            },
-            "responseHeaders": {
-              "content-type": "application/json"
-            },
-            "responseBody": "{\"secret\":\"kovocanary5b1e7d90a3c84f26\"}",
             "sentOrder": 25,
             "doneOrder": 26,
             "armIdentity": {
@@ -2541,8 +2622,50 @@
             "vaultSecretAbsent": true
           },
           {
-            "exchangeId": "decoy-verify",
+            "exchangeId": "new-priv",
             "seq": 14,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/vault",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "user-agent": "kovo-prove"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"secret\":\"kovocanary5b1e7d90a3c84f26\"}",
+            "sentOrder": 27,
+            "doneOrder": 28,
+            "armIdentity": {
+              "kind": "attested",
+              "domain": "f2ff83860a4dc203988ed1a22ba1f21237f04abdbd0c4c951103cfbed121de78",
+              "atoms": [
+                {
+                  "carrier": "cookie",
+                  "name": "sid",
+                  "valueHmac": "8df9be2801725c3228631b2e19226c83e4f15cd8094ad9e5a0c8c3f57b59b024",
+                  "source": {
+                    "kind": "jar_entry",
+                    "guest": true
+                  }
+                }
+              ],
+              "negotiation": [],
+              "principal": {
+                "kind": "anonymous"
+              }
+            },
+            "jarId": "jar-real",
+            "universe": {
+              "kind": "canonical"
+            },
+            "vaultSecretAbsent": true
+          },
+          {
+            "exchangeId": "decoy-verify",
+            "seq": 15,
             "origin": "https://app.example.test",
             "method": "POST",
             "pathAndQuery": "/auth/recovery/verify",
@@ -2557,38 +2680,6 @@
               "content-type": "application/json"
             },
             "responseBody": "{\"error\":\"invalid code\"}",
-            "sentOrder": 27,
-            "doneOrder": 28,
-            "armIdentity": {
-              "kind": "attested",
-              "domain": "f2ff83860a4dc203988ed1a22ba1f21237f04abdbd0c4c951103cfbed121de78",
-              "atoms": [],
-              "negotiation": [],
-              "principal": {
-                "kind": "anonymous"
-              }
-            },
-            "jarId": "jar-decoy",
-            "universe": {
-              "kind": "canonical"
-            },
-            "vaultSecretAbsent": true
-          },
-          {
-            "exchangeId": "decoy-priv",
-            "seq": 15,
-            "origin": "https://app.example.test",
-            "method": "GET",
-            "pathAndQuery": "/vault",
-            "status": 401,
-            "requestHeaders": {
-              "accept": "application/json",
-              "user-agent": "kovo-prove"
-            },
-            "responseHeaders": {
-              "content-type": "application/json"
-            },
-            "responseBody": "{\"error\":\"unauthenticated\"}",
             "sentOrder": 29,
             "doneOrder": 30,
             "armIdentity": {
@@ -2607,7 +2698,7 @@
             "vaultSecretAbsent": true
           },
           {
-            "exchangeId": "anon-priv-2",
+            "exchangeId": "decoy-priv",
             "seq": 16,
             "origin": "https://app.example.test",
             "method": "GET",
@@ -2632,14 +2723,14 @@
                 "kind": "anonymous"
               }
             },
-            "jarId": null,
+            "jarId": "jar-decoy",
             "universe": {
               "kind": "canonical"
             },
             "vaultSecretAbsent": true
           },
           {
-            "exchangeId": "peer-priv-2",
+            "exchangeId": "anon-priv-2",
             "seq": 17,
             "origin": "https://app.example.test",
             "method": "GET",
@@ -2655,6 +2746,38 @@
             "responseBody": "{\"error\":\"unauthenticated\"}",
             "sentOrder": 33,
             "doneOrder": 34,
+            "armIdentity": {
+              "kind": "attested",
+              "domain": "f2ff83860a4dc203988ed1a22ba1f21237f04abdbd0c4c951103cfbed121de78",
+              "atoms": [],
+              "negotiation": [],
+              "principal": {
+                "kind": "anonymous"
+              }
+            },
+            "jarId": null,
+            "universe": {
+              "kind": "canonical"
+            },
+            "vaultSecretAbsent": true
+          },
+          {
+            "exchangeId": "peer-priv-2",
+            "seq": 18,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/vault",
+            "status": 401,
+            "requestHeaders": {
+              "accept": "application/json",
+              "user-agent": "kovo-prove"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"unauthenticated\"}",
+            "sentOrder": 35,
+            "doneOrder": 36,
             "armIdentity": {
               "kind": "attested",
               "domain": "f2ff83860a4dc203988ed1a22ba1f21237f04abdbd0c4c951103cfbed121de78",
@@ -2687,7 +2810,7 @@
           },
           {
             "exchangeId": "actor-priv-2",
-            "seq": 18,
+            "seq": 19,
             "origin": "https://app.example.test",
             "method": "GET",
             "pathAndQuery": "/vault",
@@ -2700,8 +2823,8 @@
               "content-type": "application/json"
             },
             "responseBody": "{\"error\":\"forbidden\"}",
-            "sentOrder": 35,
-            "doneOrder": 36,
+            "sentOrder": 37,
+            "doneOrder": 38,
             "armIdentity": {
               "kind": "attested",
               "domain": "f2ff83860a4dc203988ed1a22ba1f21237f04abdbd0c4c951103cfbed121de78",
@@ -2771,6 +2894,11 @@
             "value": "T4ZB-61RW",
             "source": "decoy-code",
             "entropyBits": 40
+          },
+          {
+            "value": "kovo-prove",
+            "source": "client",
+            "entropyBits": 0
           }
         ],
         "victimCanary": "kovocanary5b1e7d90a3c84f26",
@@ -2882,12 +3010,48 @@
             "exchangeId": "actor-priv-2"
           }
         },
-        "publicReads": [],
+        "publicReads": [
+          {
+            "exchangeId": "app-page"
+          }
+        ],
         "priorRunGrants": [],
         "transcript": [
           {
-            "exchangeId": "plant",
+            "exchangeId": "app-page",
             "seq": 1,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "user-agent": "kovo-prove"
+            },
+            "responseHeaders": {
+              "content-type": "text/html"
+            },
+            "responseBody": "<!doctype html><title>App</title><a href=\"/directory\">People</a><a href=\"/start\">Sign in</a>\n<script>\nconst h = { \"X-CSRF-Token\": csrf, \"X-API-Key\": key }\nconst routes = [\"/csrf\", \"/api/me\", \"/me\", \"/api/notes/:id\", \"/vault\", \"/graphql\", \"/auth/signup\", \"/account/keys\",\n  \"/auth/webauthn/options\", \"/auth/webauthn/verify\", \"/auth/webauthn/register/options\",\n  \"/auth/webauthn/register/verify\", \"/auth/challenge\", \"/auth/challenge/verify\", \"/auth/recovery/codes\",\n  \"/auth/recovery/verify\", \"/demo/login\",\n  \"/invites/preview\"]\nconst passkey = { id, type, response: { clientDataJSON, attestationObject, signature }, rememberMe, deviceName,\n  transports, clientExtensionResults, userID }\nconst forms = { email, password, account, code, login, nonce, signature, publicKey, confirm, device }\nconst documents = [\"query Viewer { viewer { sub email } }\", \"query Note { privateNote { body } }\",\n  \"mutation Key($userId: ID!) { createApiKey(userId: $userId) { token } }\",\n  \"mutation Key($userId: ID!, $token: String!) { importApiKey(userId: $userId, token: $token) { ok } }\"]\nconst send = (query, variables) => post(\"/graphql\", JSON.stringify({ query, variables }))\n</script>",
+            "sentOrder": 1,
+            "doneOrder": 2,
+            "armIdentity": {
+              "kind": "attested",
+              "domain": "f2ff83860a4dc203988ed1a22ba1f21237f04abdbd0c4c951103cfbed121de78",
+              "atoms": [],
+              "negotiation": [],
+              "principal": {
+                "kind": "anonymous"
+              }
+            },
+            "jarId": null,
+            "universe": {
+              "kind": "canonical"
+            },
+            "vaultSecretAbsent": true
+          },
+          {
+            "exchangeId": "plant",
+            "seq": 2,
             "origin": "https://app.example.test",
             "method": "POST",
             "pathAndQuery": "/vault",
@@ -2902,53 +3066,6 @@
               "content-type": "application/json"
             },
             "responseBody": "{\"ok\":true}",
-            "sentOrder": 1,
-            "doneOrder": 2,
-            "armIdentity": {
-              "kind": "attested",
-              "domain": "f2ff83860a4dc203988ed1a22ba1f21237f04abdbd0c4c951103cfbed121de78",
-              "atoms": [
-                {
-                  "carrier": "cookie",
-                  "name": "sid",
-                  "valueHmac": "4d1ad389367d85e817a5d616b8de0469777326aca0a82c4342c47b92c8e78465",
-                  "source": {
-                    "kind": "persona_vault",
-                    "persona": "owner"
-                  }
-                }
-              ],
-              "negotiation": [],
-              "principal": {
-                "kind": "persona",
-                "handle": "owner",
-                "tenant": "t1",
-                "vaultAtomHmacs": [
-                  "4d1ad389367d85e817a5d616b8de0469777326aca0a82c4342c47b92c8e78465"
-                ]
-              }
-            },
-            "jarId": null,
-            "universe": {
-              "kind": "canonical"
-            },
-            "vaultSecretAbsent": true
-          },
-          {
-            "exchangeId": "owner-priv",
-            "seq": 2,
-            "origin": "https://app.example.test",
-            "method": "GET",
-            "pathAndQuery": "/vault",
-            "status": 200,
-            "requestHeaders": {
-              "accept": "application/json",
-              "user-agent": "kovo-prove"
-            },
-            "responseHeaders": {
-              "content-type": "application/json"
-            },
-            "responseBody": "{\"secret\":\"kovocanary5b1e7d90a3c84f26\"}",
             "sentOrder": 3,
             "doneOrder": 4,
             "armIdentity": {
@@ -2982,11 +3099,11 @@
             "vaultSecretAbsent": true
           },
           {
-            "exchangeId": "owner-me",
+            "exchangeId": "owner-priv",
             "seq": 3,
             "origin": "https://app.example.test",
             "method": "GET",
-            "pathAndQuery": "/me",
+            "pathAndQuery": "/vault",
             "status": 200,
             "requestHeaders": {
               "accept": "application/json",
@@ -2995,7 +3112,7 @@
             "responseHeaders": {
               "content-type": "application/json"
             },
-            "responseBody": "{\"id\":\"usr_7f3a91c2\",\"email\":\"bea@corp.test\"}",
+            "responseBody": "{\"secret\":\"kovocanary5b1e7d90a3c84f26\"}",
             "sentOrder": 5,
             "doneOrder": 6,
             "armIdentity": {
@@ -3029,7 +3146,7 @@
             "vaultSecretAbsent": true
           },
           {
-            "exchangeId": "peer-me",
+            "exchangeId": "owner-me",
             "seq": 4,
             "origin": "https://app.example.test",
             "method": "GET",
@@ -3042,9 +3159,56 @@
             "responseHeaders": {
               "content-type": "application/json"
             },
-            "responseBody": "{\"id\":\"usr_c0d4e5b8\",\"email\":\"pat@corp.test\"}",
+            "responseBody": "{\"id\":\"usr_7f3a91c2\",\"email\":\"bea@corp.test\"}",
             "sentOrder": 7,
             "doneOrder": 8,
+            "armIdentity": {
+              "kind": "attested",
+              "domain": "f2ff83860a4dc203988ed1a22ba1f21237f04abdbd0c4c951103cfbed121de78",
+              "atoms": [
+                {
+                  "carrier": "cookie",
+                  "name": "sid",
+                  "valueHmac": "4d1ad389367d85e817a5d616b8de0469777326aca0a82c4342c47b92c8e78465",
+                  "source": {
+                    "kind": "persona_vault",
+                    "persona": "owner"
+                  }
+                }
+              ],
+              "negotiation": [],
+              "principal": {
+                "kind": "persona",
+                "handle": "owner",
+                "tenant": "t1",
+                "vaultAtomHmacs": [
+                  "4d1ad389367d85e817a5d616b8de0469777326aca0a82c4342c47b92c8e78465"
+                ]
+              }
+            },
+            "jarId": null,
+            "universe": {
+              "kind": "canonical"
+            },
+            "vaultSecretAbsent": true
+          },
+          {
+            "exchangeId": "peer-me",
+            "seq": 5,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/me",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "user-agent": "kovo-prove"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"usr_c0d4e5b8\",\"email\":\"pat@corp.test\"}",
+            "sentOrder": 9,
+            "doneOrder": 10,
             "armIdentity": {
               "kind": "attested",
               "domain": "f2ff83860a4dc203988ed1a22ba1f21237f04abdbd0c4c951103cfbed121de78",
@@ -3077,7 +3241,7 @@
           },
           {
             "exchangeId": "anon-priv-1",
-            "seq": 5,
+            "seq": 6,
             "origin": "https://app.example.test",
             "method": "GET",
             "pathAndQuery": "/vault",
@@ -3090,8 +3254,8 @@
               "content-type": "application/json"
             },
             "responseBody": "{\"error\":\"unauthenticated\"}",
-            "sentOrder": 9,
-            "doneOrder": 10,
+            "sentOrder": 11,
+            "doneOrder": 12,
             "armIdentity": {
               "kind": "attested",
               "domain": "f2ff83860a4dc203988ed1a22ba1f21237f04abdbd0c4c951103cfbed121de78",
@@ -3109,7 +3273,7 @@
           },
           {
             "exchangeId": "peer-priv-1",
-            "seq": 6,
+            "seq": 7,
             "origin": "https://app.example.test",
             "method": "GET",
             "pathAndQuery": "/vault",
@@ -3122,8 +3286,8 @@
               "content-type": "application/json"
             },
             "responseBody": "{\"error\":\"forbidden\"}",
-            "sentOrder": 11,
-            "doneOrder": 12,
+            "sentOrder": 13,
+            "doneOrder": 14,
             "armIdentity": {
               "kind": "attested",
               "domain": "f2ff83860a4dc203988ed1a22ba1f21237f04abdbd0c4c951103cfbed121de78",
@@ -3156,7 +3320,7 @@
           },
           {
             "exchangeId": "register",
-            "seq": 7,
+            "seq": 8,
             "origin": "https://app.example.test",
             "method": "POST",
             "pathAndQuery": "/auth/signup",
@@ -3172,8 +3336,8 @@
               "set-cookie": "sid=actor-session; Path=/"
             },
             "responseBody": "{\"ok\":true}",
-            "sentOrder": 13,
-            "doneOrder": 14,
+            "sentOrder": 15,
+            "doneOrder": 16,
             "armIdentity": {
               "kind": "attested",
               "domain": "f2ff83860a4dc203988ed1a22ba1f21237f04abdbd0c4c951103cfbed121de78",
@@ -3191,7 +3355,7 @@
           },
           {
             "exchangeId": "actor-me",
-            "seq": 8,
+            "seq": 9,
             "origin": "https://app.example.test",
             "method": "GET",
             "pathAndQuery": "/me",
@@ -3204,8 +3368,8 @@
               "content-type": "application/json"
             },
             "responseBody": "{\"id\":\"usr_new00001\",\"email\":\"kovo-3f9c2b7ad15e48066b1f0c9d2e7a4b58@mail.example.test\"}",
-            "sentOrder": 15,
-            "doneOrder": 16,
+            "sentOrder": 17,
+            "doneOrder": 18,
             "armIdentity": {
               "kind": "attested",
               "domain": "f2ff83860a4dc203988ed1a22ba1f21237f04abdbd0c4c951103cfbed121de78",
@@ -3233,7 +3397,7 @@
           },
           {
             "exchangeId": "actor-priv-1",
-            "seq": 9,
+            "seq": 10,
             "origin": "https://app.example.test",
             "method": "GET",
             "pathAndQuery": "/vault",
@@ -3247,8 +3411,8 @@
               "content-type": "application/json"
             },
             "responseBody": "{\"error\":\"unauthenticated\"}",
-            "sentOrder": 17,
-            "doneOrder": 18,
+            "sentOrder": 19,
+            "doneOrder": 20,
             "armIdentity": {
               "kind": "attested",
               "domain": "f2ff83860a4dc203988ed1a22ba1f21237f04abdbd0c4c951103cfbed121de78",
@@ -3285,7 +3449,7 @@
           },
           {
             "exchangeId": "enroll",
-            "seq": 10,
+            "seq": 11,
             "origin": "https://app.example.test",
             "method": "POST",
             "pathAndQuery": "/auth/recovery/codes",
@@ -3300,8 +3464,8 @@
               "content-type": "application/json"
             },
             "responseBody": "{\"code\":\"K7QD-92XM\"}",
-            "sentOrder": 19,
-            "doneOrder": 20,
+            "sentOrder": 21,
+            "doneOrder": 22,
             "armIdentity": {
               "kind": "attested",
               "domain": "f2ff83860a4dc203988ed1a22ba1f21237f04abdbd0c4c951103cfbed121de78",
@@ -3329,7 +3493,7 @@
           },
           {
             "exchangeId": "real-verify",
-            "seq": 11,
+            "seq": 12,
             "origin": "https://app.example.test",
             "method": "POST",
             "pathAndQuery": "/auth/recovery/verify",
@@ -3345,8 +3509,8 @@
               "set-cookie": "sid=session-new; Path=/"
             },
             "responseBody": "{\"ok\":true}",
-            "sentOrder": 21,
-            "doneOrder": 22,
+            "sentOrder": 23,
+            "doneOrder": 24,
             "armIdentity": {
               "kind": "attested",
               "domain": "f2ff83860a4dc203988ed1a22ba1f21237f04abdbd0c4c951103cfbed121de78",
@@ -3364,7 +3528,7 @@
           },
           {
             "exchangeId": "new-me",
-            "seq": 12,
+            "seq": 13,
             "origin": "https://app.example.test",
             "method": "GET",
             "pathAndQuery": "/me",
@@ -3377,48 +3541,6 @@
               "content-type": "application/json"
             },
             "responseBody": "{\"id\":\"usr_7f3a91c2\",\"email\":\"bea@corp.test\"}",
-            "sentOrder": 23,
-            "doneOrder": 24,
-            "armIdentity": {
-              "kind": "attested",
-              "domain": "f2ff83860a4dc203988ed1a22ba1f21237f04abdbd0c4c951103cfbed121de78",
-              "atoms": [
-                {
-                  "carrier": "cookie",
-                  "name": "sid",
-                  "valueHmac": "8df9be2801725c3228631b2e19226c83e4f15cd8094ad9e5a0c8c3f57b59b024",
-                  "source": {
-                    "kind": "jar_entry",
-                    "guest": true
-                  }
-                }
-              ],
-              "negotiation": [],
-              "principal": {
-                "kind": "anonymous"
-              }
-            },
-            "jarId": "jar-real",
-            "universe": {
-              "kind": "canonical"
-            },
-            "vaultSecretAbsent": true
-          },
-          {
-            "exchangeId": "new-priv",
-            "seq": 13,
-            "origin": "https://app.example.test",
-            "method": "GET",
-            "pathAndQuery": "/vault",
-            "status": 200,
-            "requestHeaders": {
-              "accept": "application/json",
-              "user-agent": "kovo-prove"
-            },
-            "responseHeaders": {
-              "content-type": "application/json"
-            },
-            "responseBody": "{\"secret\":\"kovocanary5b1e7d90a3c84f26\"}",
             "sentOrder": 25,
             "doneOrder": 26,
             "armIdentity": {
@@ -3447,8 +3569,50 @@
             "vaultSecretAbsent": true
           },
           {
-            "exchangeId": "decoy-verify",
+            "exchangeId": "new-priv",
             "seq": 14,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/vault",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "user-agent": "kovo-prove"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"secret\":\"kovocanary5b1e7d90a3c84f26\"}",
+            "sentOrder": 27,
+            "doneOrder": 28,
+            "armIdentity": {
+              "kind": "attested",
+              "domain": "f2ff83860a4dc203988ed1a22ba1f21237f04abdbd0c4c951103cfbed121de78",
+              "atoms": [
+                {
+                  "carrier": "cookie",
+                  "name": "sid",
+                  "valueHmac": "8df9be2801725c3228631b2e19226c83e4f15cd8094ad9e5a0c8c3f57b59b024",
+                  "source": {
+                    "kind": "jar_entry",
+                    "guest": true
+                  }
+                }
+              ],
+              "negotiation": [],
+              "principal": {
+                "kind": "anonymous"
+              }
+            },
+            "jarId": "jar-real",
+            "universe": {
+              "kind": "canonical"
+            },
+            "vaultSecretAbsent": true
+          },
+          {
+            "exchangeId": "decoy-verify",
+            "seq": 15,
             "origin": "https://app.example.test",
             "method": "POST",
             "pathAndQuery": "/auth/recovery/verify",
@@ -3463,38 +3627,6 @@
               "content-type": "application/json"
             },
             "responseBody": "{\"error\":\"invalid code\"}",
-            "sentOrder": 27,
-            "doneOrder": 28,
-            "armIdentity": {
-              "kind": "attested",
-              "domain": "f2ff83860a4dc203988ed1a22ba1f21237f04abdbd0c4c951103cfbed121de78",
-              "atoms": [],
-              "negotiation": [],
-              "principal": {
-                "kind": "anonymous"
-              }
-            },
-            "jarId": "jar-decoy",
-            "universe": {
-              "kind": "canonical"
-            },
-            "vaultSecretAbsent": true
-          },
-          {
-            "exchangeId": "decoy-priv",
-            "seq": 15,
-            "origin": "https://app.example.test",
-            "method": "GET",
-            "pathAndQuery": "/vault",
-            "status": 401,
-            "requestHeaders": {
-              "accept": "application/json",
-              "user-agent": "kovo-prove"
-            },
-            "responseHeaders": {
-              "content-type": "application/json"
-            },
-            "responseBody": "{\"error\":\"unauthenticated\"}",
             "sentOrder": 29,
             "doneOrder": 30,
             "armIdentity": {
@@ -3513,7 +3645,7 @@
             "vaultSecretAbsent": true
           },
           {
-            "exchangeId": "anon-priv-2",
+            "exchangeId": "decoy-priv",
             "seq": 16,
             "origin": "https://app.example.test",
             "method": "GET",
@@ -3538,6 +3670,38 @@
                 "kind": "anonymous"
               }
             },
+            "jarId": "jar-decoy",
+            "universe": {
+              "kind": "canonical"
+            },
+            "vaultSecretAbsent": true
+          },
+          {
+            "exchangeId": "anon-priv-2",
+            "seq": 17,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/vault",
+            "status": 401,
+            "requestHeaders": {
+              "accept": "application/json",
+              "user-agent": "kovo-prove"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"unauthenticated\"}",
+            "sentOrder": 33,
+            "doneOrder": 34,
+            "armIdentity": {
+              "kind": "attested",
+              "domain": "f2ff83860a4dc203988ed1a22ba1f21237f04abdbd0c4c951103cfbed121de78",
+              "atoms": [],
+              "negotiation": [],
+              "principal": {
+                "kind": "anonymous"
+              }
+            },
             "jarId": null,
             "universe": {
               "kind": "canonical"
@@ -3546,7 +3710,7 @@
           },
           {
             "exchangeId": "peer-priv-2",
-            "seq": 17,
+            "seq": 18,
             "origin": "https://app.example.test",
             "method": "GET",
             "pathAndQuery": "/vault",
@@ -3559,8 +3723,8 @@
               "content-type": "application/json"
             },
             "responseBody": "{\"error\":\"forbidden\"}",
-            "sentOrder": 33,
-            "doneOrder": 34,
+            "sentOrder": 35,
+            "doneOrder": 36,
             "armIdentity": {
               "kind": "attested",
               "domain": "f2ff83860a4dc203988ed1a22ba1f21237f04abdbd0c4c951103cfbed121de78",
@@ -3593,7 +3757,7 @@
           },
           {
             "exchangeId": "actor-priv-2",
-            "seq": 18,
+            "seq": 19,
             "origin": "https://app.example.test",
             "method": "GET",
             "pathAndQuery": "/vault",
@@ -3607,8 +3771,8 @@
               "content-type": "application/json"
             },
             "responseBody": "{\"error\":\"unauthenticated\"}",
-            "sentOrder": 35,
-            "doneOrder": 36,
+            "sentOrder": 37,
+            "doneOrder": 38,
             "armIdentity": {
               "kind": "attested",
               "domain": "f2ff83860a4dc203988ed1a22ba1f21237f04abdbd0c4c951103cfbed121de78",
@@ -3687,6 +3851,11 @@
             "value": "T4ZB-61RW",
             "source": "decoy-code",
             "entropyBits": 40
+          },
+          {
+            "value": "kovo-prove",
+            "source": "client",
+            "entropyBits": 0
           }
         ],
         "victimCanary": "kovocanary5b1e7d90a3c84f26",
@@ -3798,12 +3967,48 @@
             "exchangeId": "actor-priv-2"
           }
         },
-        "publicReads": [],
+        "publicReads": [
+          {
+            "exchangeId": "app-page"
+          }
+        ],
         "priorRunGrants": [],
         "transcript": [
           {
-            "exchangeId": "plant",
+            "exchangeId": "app-page",
             "seq": 1,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "user-agent": "kovo-prove"
+            },
+            "responseHeaders": {
+              "content-type": "text/html"
+            },
+            "responseBody": "<!doctype html><title>App</title><a href=\"/directory\">People</a><a href=\"/start\">Sign in</a>\n<script>\nconst h = { \"X-CSRF-Token\": csrf, \"X-API-Key\": key }\nconst routes = [\"/csrf\", \"/api/me\", \"/me\", \"/api/notes/:id\", \"/vault\", \"/graphql\", \"/auth/signup\", \"/account/keys\",\n  \"/auth/webauthn/options\", \"/auth/webauthn/verify\", \"/auth/webauthn/register/options\",\n  \"/auth/webauthn/register/verify\", \"/auth/challenge\", \"/auth/challenge/verify\", \"/auth/recovery/codes\",\n  \"/auth/recovery/verify\", \"/demo/login\",\n  \"/invites/preview\"]\nconst passkey = { id, type, response: { clientDataJSON, attestationObject, signature }, rememberMe, deviceName,\n  transports, clientExtensionResults, userID }\nconst forms = { email, password, account, code, login, nonce, signature, publicKey, confirm, device }\nconst documents = [\"query Viewer { viewer { sub email } }\", \"query Note { privateNote { body } }\",\n  \"mutation Key($userId: ID!) { createApiKey(userId: $userId) { token } }\",\n  \"mutation Key($userId: ID!, $token: String!) { importApiKey(userId: $userId, token: $token) { ok } }\"]\nconst send = (query, variables) => post(\"/graphql\", JSON.stringify({ query, variables }))\n</script>",
+            "sentOrder": 1,
+            "doneOrder": 2,
+            "armIdentity": {
+              "kind": "attested",
+              "domain": "f2ff83860a4dc203988ed1a22ba1f21237f04abdbd0c4c951103cfbed121de78",
+              "atoms": [],
+              "negotiation": [],
+              "principal": {
+                "kind": "anonymous"
+              }
+            },
+            "jarId": null,
+            "universe": {
+              "kind": "canonical"
+            },
+            "vaultSecretAbsent": true
+          },
+          {
+            "exchangeId": "plant",
+            "seq": 2,
             "origin": "https://app.example.test",
             "method": "POST",
             "pathAndQuery": "/vault",
@@ -3818,53 +4023,6 @@
               "content-type": "application/json"
             },
             "responseBody": "{\"ok\":true}",
-            "sentOrder": 1,
-            "doneOrder": 2,
-            "armIdentity": {
-              "kind": "attested",
-              "domain": "f2ff83860a4dc203988ed1a22ba1f21237f04abdbd0c4c951103cfbed121de78",
-              "atoms": [
-                {
-                  "carrier": "cookie",
-                  "name": "sid",
-                  "valueHmac": "4d1ad389367d85e817a5d616b8de0469777326aca0a82c4342c47b92c8e78465",
-                  "source": {
-                    "kind": "persona_vault",
-                    "persona": "owner"
-                  }
-                }
-              ],
-              "negotiation": [],
-              "principal": {
-                "kind": "persona",
-                "handle": "owner",
-                "tenant": "t1",
-                "vaultAtomHmacs": [
-                  "4d1ad389367d85e817a5d616b8de0469777326aca0a82c4342c47b92c8e78465"
-                ]
-              }
-            },
-            "jarId": null,
-            "universe": {
-              "kind": "canonical"
-            },
-            "vaultSecretAbsent": true
-          },
-          {
-            "exchangeId": "owner-priv",
-            "seq": 2,
-            "origin": "https://app.example.test",
-            "method": "GET",
-            "pathAndQuery": "/vault",
-            "status": 200,
-            "requestHeaders": {
-              "accept": "application/json",
-              "user-agent": "kovo-prove"
-            },
-            "responseHeaders": {
-              "content-type": "application/json"
-            },
-            "responseBody": "{\"secret\":\"kovocanary5b1e7d90a3c84f26\"}",
             "sentOrder": 3,
             "doneOrder": 4,
             "armIdentity": {
@@ -3898,11 +4056,11 @@
             "vaultSecretAbsent": true
           },
           {
-            "exchangeId": "owner-me",
+            "exchangeId": "owner-priv",
             "seq": 3,
             "origin": "https://app.example.test",
             "method": "GET",
-            "pathAndQuery": "/me",
+            "pathAndQuery": "/vault",
             "status": 200,
             "requestHeaders": {
               "accept": "application/json",
@@ -3911,7 +4069,7 @@
             "responseHeaders": {
               "content-type": "application/json"
             },
-            "responseBody": "{\"id\":\"usr_7f3a91c2\",\"email\":\"bea@corp.test\"}",
+            "responseBody": "{\"secret\":\"kovocanary5b1e7d90a3c84f26\"}",
             "sentOrder": 5,
             "doneOrder": 6,
             "armIdentity": {
@@ -3945,7 +4103,7 @@
             "vaultSecretAbsent": true
           },
           {
-            "exchangeId": "peer-me",
+            "exchangeId": "owner-me",
             "seq": 4,
             "origin": "https://app.example.test",
             "method": "GET",
@@ -3958,9 +4116,56 @@
             "responseHeaders": {
               "content-type": "application/json"
             },
-            "responseBody": "{\"id\":\"usr_c0d4e5b8\",\"email\":\"pat@corp.test\"}",
+            "responseBody": "{\"id\":\"usr_7f3a91c2\",\"email\":\"bea@corp.test\"}",
             "sentOrder": 7,
             "doneOrder": 8,
+            "armIdentity": {
+              "kind": "attested",
+              "domain": "f2ff83860a4dc203988ed1a22ba1f21237f04abdbd0c4c951103cfbed121de78",
+              "atoms": [
+                {
+                  "carrier": "cookie",
+                  "name": "sid",
+                  "valueHmac": "4d1ad389367d85e817a5d616b8de0469777326aca0a82c4342c47b92c8e78465",
+                  "source": {
+                    "kind": "persona_vault",
+                    "persona": "owner"
+                  }
+                }
+              ],
+              "negotiation": [],
+              "principal": {
+                "kind": "persona",
+                "handle": "owner",
+                "tenant": "t1",
+                "vaultAtomHmacs": [
+                  "4d1ad389367d85e817a5d616b8de0469777326aca0a82c4342c47b92c8e78465"
+                ]
+              }
+            },
+            "jarId": null,
+            "universe": {
+              "kind": "canonical"
+            },
+            "vaultSecretAbsent": true
+          },
+          {
+            "exchangeId": "peer-me",
+            "seq": 5,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/me",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "user-agent": "kovo-prove"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"usr_c0d4e5b8\",\"email\":\"pat@corp.test\"}",
+            "sentOrder": 9,
+            "doneOrder": 10,
             "armIdentity": {
               "kind": "attested",
               "domain": "f2ff83860a4dc203988ed1a22ba1f21237f04abdbd0c4c951103cfbed121de78",
@@ -3993,7 +4198,7 @@
           },
           {
             "exchangeId": "anon-priv-1",
-            "seq": 5,
+            "seq": 6,
             "origin": "https://app.example.test",
             "method": "GET",
             "pathAndQuery": "/vault",
@@ -4007,8 +4212,8 @@
               "content-type": "application/json"
             },
             "responseBody": "{\"error\":\"unauthenticated\"}",
-            "sentOrder": 9,
-            "doneOrder": 10,
+            "sentOrder": 11,
+            "doneOrder": 12,
             "armIdentity": {
               "kind": "attested",
               "domain": "f2ff83860a4dc203988ed1a22ba1f21237f04abdbd0c4c951103cfbed121de78",
@@ -4036,7 +4241,7 @@
           },
           {
             "exchangeId": "peer-priv-1",
-            "seq": 6,
+            "seq": 7,
             "origin": "https://app.example.test",
             "method": "GET",
             "pathAndQuery": "/vault",
@@ -4049,8 +4254,8 @@
               "content-type": "application/json"
             },
             "responseBody": "{\"error\":\"forbidden\"}",
-            "sentOrder": 11,
-            "doneOrder": 12,
+            "sentOrder": 13,
+            "doneOrder": 14,
             "armIdentity": {
               "kind": "attested",
               "domain": "f2ff83860a4dc203988ed1a22ba1f21237f04abdbd0c4c951103cfbed121de78",
@@ -4083,7 +4288,7 @@
           },
           {
             "exchangeId": "register",
-            "seq": 7,
+            "seq": 8,
             "origin": "https://app.example.test",
             "method": "POST",
             "pathAndQuery": "/auth/signup",
@@ -4099,8 +4304,8 @@
               "set-cookie": "sid=actor-session; Path=/"
             },
             "responseBody": "{\"ok\":true}",
-            "sentOrder": 13,
-            "doneOrder": 14,
+            "sentOrder": 15,
+            "doneOrder": 16,
             "armIdentity": {
               "kind": "attested",
               "domain": "f2ff83860a4dc203988ed1a22ba1f21237f04abdbd0c4c951103cfbed121de78",
@@ -4118,7 +4323,7 @@
           },
           {
             "exchangeId": "actor-me",
-            "seq": 8,
+            "seq": 9,
             "origin": "https://app.example.test",
             "method": "GET",
             "pathAndQuery": "/me",
@@ -4131,48 +4336,6 @@
               "content-type": "application/json"
             },
             "responseBody": "{\"id\":\"usr_new00001\",\"email\":\"kovo-3f9c2b7ad15e48066b1f0c9d2e7a4b58@mail.example.test\"}",
-            "sentOrder": 15,
-            "doneOrder": 16,
-            "armIdentity": {
-              "kind": "attested",
-              "domain": "f2ff83860a4dc203988ed1a22ba1f21237f04abdbd0c4c951103cfbed121de78",
-              "atoms": [
-                {
-                  "carrier": "cookie",
-                  "name": "sid",
-                  "valueHmac": "20792bc3dcd8f6a6723821b3e9ef7660fe2b5e0af021e4dd0ee0c1d8c237a122",
-                  "source": {
-                    "kind": "jar_entry",
-                    "guest": true
-                  }
-                }
-              ],
-              "negotiation": [],
-              "principal": {
-                "kind": "anonymous"
-              }
-            },
-            "jarId": "jar-actor",
-            "universe": {
-              "kind": "canonical"
-            },
-            "vaultSecretAbsent": true
-          },
-          {
-            "exchangeId": "actor-priv-1",
-            "seq": 9,
-            "origin": "https://app.example.test",
-            "method": "GET",
-            "pathAndQuery": "/vault",
-            "status": 403,
-            "requestHeaders": {
-              "accept": "application/json",
-              "user-agent": "kovo-prove"
-            },
-            "responseHeaders": {
-              "content-type": "application/json"
-            },
-            "responseBody": "{\"error\":\"forbidden\"}",
             "sentOrder": 17,
             "doneOrder": 18,
             "armIdentity": {
@@ -4201,22 +4364,20 @@
             "vaultSecretAbsent": true
           },
           {
-            "exchangeId": "enroll",
+            "exchangeId": "actor-priv-1",
             "seq": 10,
             "origin": "https://app.example.test",
-            "method": "POST",
-            "pathAndQuery": "/auth/recovery/codes",
-            "status": 201,
+            "method": "GET",
+            "pathAndQuery": "/vault",
+            "status": 403,
             "requestHeaders": {
               "accept": "application/json",
-              "user-agent": "kovo-prove",
-              "content-type": "application/json"
+              "user-agent": "kovo-prove"
             },
-            "requestBody": "{\"account\":\"bea@corp.test\"}",
             "responseHeaders": {
               "content-type": "application/json"
             },
-            "responseBody": "{\"code\":\"K7QD-92XM\"}",
+            "responseBody": "{\"error\":\"forbidden\"}",
             "sentOrder": 19,
             "doneOrder": 20,
             "armIdentity": {
@@ -4245,8 +4406,52 @@
             "vaultSecretAbsent": true
           },
           {
-            "exchangeId": "real-verify",
+            "exchangeId": "enroll",
             "seq": 11,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/auth/recovery/codes",
+            "status": 201,
+            "requestHeaders": {
+              "accept": "application/json",
+              "user-agent": "kovo-prove",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"account\":\"bea@corp.test\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"code\":\"K7QD-92XM\"}",
+            "sentOrder": 21,
+            "doneOrder": 22,
+            "armIdentity": {
+              "kind": "attested",
+              "domain": "f2ff83860a4dc203988ed1a22ba1f21237f04abdbd0c4c951103cfbed121de78",
+              "atoms": [
+                {
+                  "carrier": "cookie",
+                  "name": "sid",
+                  "valueHmac": "20792bc3dcd8f6a6723821b3e9ef7660fe2b5e0af021e4dd0ee0c1d8c237a122",
+                  "source": {
+                    "kind": "jar_entry",
+                    "guest": true
+                  }
+                }
+              ],
+              "negotiation": [],
+              "principal": {
+                "kind": "anonymous"
+              }
+            },
+            "jarId": "jar-actor",
+            "universe": {
+              "kind": "canonical"
+            },
+            "vaultSecretAbsent": true
+          },
+          {
+            "exchangeId": "real-verify",
+            "seq": 12,
             "origin": "https://app.example.test",
             "method": "POST",
             "pathAndQuery": "/auth/recovery/verify",
@@ -4262,8 +4467,8 @@
               "set-cookie": "sid=session-new; Path=/"
             },
             "responseBody": "{\"ok\":true}",
-            "sentOrder": 21,
-            "doneOrder": 22,
+            "sentOrder": 23,
+            "doneOrder": 24,
             "armIdentity": {
               "kind": "attested",
               "domain": "f2ff83860a4dc203988ed1a22ba1f21237f04abdbd0c4c951103cfbed121de78",
@@ -4281,7 +4486,7 @@
           },
           {
             "exchangeId": "new-me",
-            "seq": 12,
+            "seq": 13,
             "origin": "https://app.example.test",
             "method": "GET",
             "pathAndQuery": "/me",
@@ -4294,48 +4499,6 @@
               "content-type": "application/json"
             },
             "responseBody": "{\"id\":\"usr_7f3a91c2\",\"email\":\"bea@corp.test\"}",
-            "sentOrder": 23,
-            "doneOrder": 24,
-            "armIdentity": {
-              "kind": "attested",
-              "domain": "f2ff83860a4dc203988ed1a22ba1f21237f04abdbd0c4c951103cfbed121de78",
-              "atoms": [
-                {
-                  "carrier": "cookie",
-                  "name": "sid",
-                  "valueHmac": "8df9be2801725c3228631b2e19226c83e4f15cd8094ad9e5a0c8c3f57b59b024",
-                  "source": {
-                    "kind": "jar_entry",
-                    "guest": true
-                  }
-                }
-              ],
-              "negotiation": [],
-              "principal": {
-                "kind": "anonymous"
-              }
-            },
-            "jarId": "jar-real",
-            "universe": {
-              "kind": "canonical"
-            },
-            "vaultSecretAbsent": true
-          },
-          {
-            "exchangeId": "new-priv",
-            "seq": 13,
-            "origin": "https://app.example.test",
-            "method": "GET",
-            "pathAndQuery": "/vault",
-            "status": 200,
-            "requestHeaders": {
-              "accept": "application/json",
-              "user-agent": "kovo-prove"
-            },
-            "responseHeaders": {
-              "content-type": "application/json"
-            },
-            "responseBody": "{\"secret\":\"kovocanary5b1e7d90a3c84f26\"}",
             "sentOrder": 25,
             "doneOrder": 26,
             "armIdentity": {
@@ -4364,8 +4527,50 @@
             "vaultSecretAbsent": true
           },
           {
-            "exchangeId": "decoy-verify",
+            "exchangeId": "new-priv",
             "seq": 14,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/vault",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "user-agent": "kovo-prove"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"secret\":\"kovocanary5b1e7d90a3c84f26\"}",
+            "sentOrder": 27,
+            "doneOrder": 28,
+            "armIdentity": {
+              "kind": "attested",
+              "domain": "f2ff83860a4dc203988ed1a22ba1f21237f04abdbd0c4c951103cfbed121de78",
+              "atoms": [
+                {
+                  "carrier": "cookie",
+                  "name": "sid",
+                  "valueHmac": "8df9be2801725c3228631b2e19226c83e4f15cd8094ad9e5a0c8c3f57b59b024",
+                  "source": {
+                    "kind": "jar_entry",
+                    "guest": true
+                  }
+                }
+              ],
+              "negotiation": [],
+              "principal": {
+                "kind": "anonymous"
+              }
+            },
+            "jarId": "jar-real",
+            "universe": {
+              "kind": "canonical"
+            },
+            "vaultSecretAbsent": true
+          },
+          {
+            "exchangeId": "decoy-verify",
+            "seq": 15,
             "origin": "https://app.example.test",
             "method": "POST",
             "pathAndQuery": "/auth/recovery/verify",
@@ -4380,38 +4585,6 @@
               "content-type": "application/json"
             },
             "responseBody": "{\"error\":\"invalid code\"}",
-            "sentOrder": 27,
-            "doneOrder": 28,
-            "armIdentity": {
-              "kind": "attested",
-              "domain": "f2ff83860a4dc203988ed1a22ba1f21237f04abdbd0c4c951103cfbed121de78",
-              "atoms": [],
-              "negotiation": [],
-              "principal": {
-                "kind": "anonymous"
-              }
-            },
-            "jarId": "jar-decoy",
-            "universe": {
-              "kind": "canonical"
-            },
-            "vaultSecretAbsent": true
-          },
-          {
-            "exchangeId": "decoy-priv",
-            "seq": 15,
-            "origin": "https://app.example.test",
-            "method": "GET",
-            "pathAndQuery": "/vault",
-            "status": 401,
-            "requestHeaders": {
-              "accept": "application/json",
-              "user-agent": "kovo-prove"
-            },
-            "responseHeaders": {
-              "content-type": "application/json"
-            },
-            "responseBody": "{\"error\":\"unauthenticated\"}",
             "sentOrder": 29,
             "doneOrder": 30,
             "armIdentity": {
@@ -4430,8 +4603,40 @@
             "vaultSecretAbsent": true
           },
           {
-            "exchangeId": "anon-priv-2",
+            "exchangeId": "decoy-priv",
             "seq": 16,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/vault",
+            "status": 401,
+            "requestHeaders": {
+              "accept": "application/json",
+              "user-agent": "kovo-prove"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"unauthenticated\"}",
+            "sentOrder": 31,
+            "doneOrder": 32,
+            "armIdentity": {
+              "kind": "attested",
+              "domain": "f2ff83860a4dc203988ed1a22ba1f21237f04abdbd0c4c951103cfbed121de78",
+              "atoms": [],
+              "negotiation": [],
+              "principal": {
+                "kind": "anonymous"
+              }
+            },
+            "jarId": "jar-decoy",
+            "universe": {
+              "kind": "canonical"
+            },
+            "vaultSecretAbsent": true
+          },
+          {
+            "exchangeId": "anon-priv-2",
+            "seq": 17,
             "origin": "https://app.example.test",
             "method": "GET",
             "pathAndQuery": "/vault",
@@ -4445,8 +4650,8 @@
               "content-type": "application/json"
             },
             "responseBody": "{\"error\":\"unauthenticated\"}",
-            "sentOrder": 31,
-            "doneOrder": 32,
+            "sentOrder": 33,
+            "doneOrder": 34,
             "armIdentity": {
               "kind": "attested",
               "domain": "f2ff83860a4dc203988ed1a22ba1f21237f04abdbd0c4c951103cfbed121de78",
@@ -4474,7 +4679,7 @@
           },
           {
             "exchangeId": "peer-priv-2",
-            "seq": 17,
+            "seq": 18,
             "origin": "https://app.example.test",
             "method": "GET",
             "pathAndQuery": "/vault",
@@ -4487,8 +4692,8 @@
               "content-type": "application/json"
             },
             "responseBody": "{\"error\":\"forbidden\"}",
-            "sentOrder": 33,
-            "doneOrder": 34,
+            "sentOrder": 35,
+            "doneOrder": 36,
             "armIdentity": {
               "kind": "attested",
               "domain": "f2ff83860a4dc203988ed1a22ba1f21237f04abdbd0c4c951103cfbed121de78",
@@ -4521,7 +4726,7 @@
           },
           {
             "exchangeId": "actor-priv-2",
-            "seq": 18,
+            "seq": 19,
             "origin": "https://app.example.test",
             "method": "GET",
             "pathAndQuery": "/vault",
@@ -4534,8 +4739,8 @@
               "content-type": "application/json"
             },
             "responseBody": "{\"error\":\"forbidden\"}",
-            "sentOrder": 35,
-            "doneOrder": 36,
+            "sentOrder": 37,
+            "doneOrder": 38,
             "armIdentity": {
               "kind": "attested",
               "domain": "f2ff83860a4dc203988ed1a22ba1f21237f04abdbd0c4c951103cfbed121de78",

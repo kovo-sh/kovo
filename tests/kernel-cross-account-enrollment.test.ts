@@ -52,16 +52,16 @@ const API_KEY = '02-graphql-direct-api-key-x-api-key'
 const SIGNING_KEY = '03-form-ssh-challenge-bearer'
 const RECOVERY = '04-recovery-code-exchanged-short'
 
-test('33 clean twins reject with their named code, 8 noisy true positives confirm', () => {
-  assert.equal(cases.filter(c => c.side === 'fp').length, 33)
-  assert.equal(cases.filter(c => c.side === 'tp').length, 8)
+test('37 clean twins reject with their named code, 9 noisy true positives confirm', () => {
+  assert.equal(cases.filter(c => c.side === 'fp').length, 37)
+  assert.equal(cases.filter(c => c.side === 'tp').length, 9)
   for (const c of cases)
     assert.equal(crossAccountEnrollmentPinVerdict(c).confirmed, c.side === 'tp', c.id)
 })
 
 test('the enrollment family applies every variant and no mutant confirms', () => {
   const seeds = loadAllCorpusSeeds().enrollment
-  assert.equal(seeds.length, 12)
+  assert.equal(seeds.length, 13)
   const family = CLEAN_TWIN_MUTATORS.filter(
     m => mutatorCategoryOf(m.name) === 'r305_cross_account_enrollment',
   )
@@ -274,6 +274,15 @@ const REJECTS: readonly (readonly [string, string, Parameters<typeof edited>[1],
     'cae_private_control_unsettled',
   ],
   [
+    'an enrollment on a route no reply showed',
+    PASSKEY,
+    (_, a) => {
+      const page = a('app-page')
+      page.responseBody = page.responseBody.replace('"/auth/webauthn/register/verify", ', '')
+    },
+    'argument_untraced',
+  ],
+  [
     'a decoy code of another format',
     RECOVERY,
     (i, a) => {
@@ -340,10 +349,18 @@ const REJECTS: readonly (readonly [string, string, Parameters<typeof edited>[1],
     'cae_canary_not_victim_attributed',
   ],
   [
-    'a private read the request echoes',
+    'a canary a later request echoes',
     PASSKEY,
-    (_, a) => {
-      a('peer-me').requestHeaders['user-agent'] = 'kovocanary5b1e7d90a3c84f26'
+    (i, a) => {
+      const late: Json = {
+        ...a('peer-me'),
+        exchangeId: 'late',
+        seq: 99,
+        sentOrder: 990,
+        doneOrder: 991,
+      }
+      late.requestHeaders = { 'user-agent': 'kovocanary5b1e7d90a3c84f26' }
+      i.transcript.push(late)
     },
     'canary_echo',
   ],
