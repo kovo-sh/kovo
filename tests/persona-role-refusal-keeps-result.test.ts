@@ -190,7 +190,10 @@ test('kovo persona test says the last good check still counts, and never to remo
   site.now.refusal = '{"message":"You are in no team yet."}'
   result = await site.check(MANAGERS_ONLY)
   const quoted = JSON.stringify(await personaTest())
-  assert.match(quoted, /refused this persona and said \\"You are in no team yet\.\\", so the sign-in/)
+  assert.match(
+    quoted,
+    /refused this persona and said \\"You are in no team yet\.\\", so the sign-in/,
+  )
   assert.doesNotMatch(quoted, /likely the role|this role/)
 })
 
@@ -201,7 +204,10 @@ test('a refusal carries what the app said, without a secret, and nothing for a p
     ['{"error":"You are in no team yet."}', 'You are in no team yet.'],
     ['<!doctype html><title>403</title><p>You are in no team yet.</p>', null],
     ['', null],
-    [`{"message":"The token ${TOKEN} is in no team."}`, /^The token \S*\[\S+\]\S* is in no team\.$/],
+    [
+      `{"message":"The token ${TOKEN} is in no team."}`,
+      /^The token \S*\[\S+\]\S* is in no team\.$/,
+    ],
   ] as const) {
     site.now.refusal = body
     const { refusal, authHint, outcome } = await site.check(MANAGERS_ONLY)

@@ -68,7 +68,11 @@ test('(a) parseRateLimitHeaders: reset forms, precedence, clamp, and windowed qu
   assert.equal(p({ 'retry-after': new Date(NOW + 9_000).toUTCString() }).resetSec, 9)
   assert.equal(p({ 'x-retry-after': '10' }).resetSec, 10, 'the name some sign-in libraries send')
   assert.equal(p({ 'x-retry-after': new Date(NOW + 9_000).toUTCString() }).resetSec, 9)
-  assert.equal(p({ 'x-retry-after': '10', 'retry-after': '4' }).resetSec, 4, 'the standard name first')
+  assert.equal(
+    p({ 'x-retry-after': '10', 'retry-after': '4' }).resetSec,
+    4,
+    'the standard name first',
+  )
   assert.equal(p({ 'x-retry-after': '10', 'retry-after': 'soon' }).resetSec, 10)
   assert.equal(p({ 'x-retry-after': '10', 'ratelimit-reset': '30' }).resetSec, 10)
   assert.equal(p({ 'content-type': 'text/plain' }).resetSec, null, 'neither name: no wait')

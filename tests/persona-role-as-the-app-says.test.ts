@@ -509,7 +509,7 @@ test('colleagues inside the record of the account are left out, its own roles an
   )
 })
 
-test('a page that lists people without the account is said to, with nobody\'s role', async t => {
+test("a page that lists people without the account is said to, with nobody's role", async t => {
   const { message, fixes } = await personaTest(t, {
     olga: { tenant: 'Bright Bakery', privilege: 'owner', answer: [MAX, PIA] },
   })
