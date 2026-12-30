@@ -19,7 +19,12 @@ import type { ResolvedPersona } from '../custody/vault-types.ts'
 import { capturedBodyText, type CapturedResponseBody } from './broker-response-custody.ts'
 import type { BrokerHttpRequest } from './broker-types.ts'
 
-export type LivenessProbeOutcome = 'alive' | 'dead' | 'drifted' | 'inconclusive'
+/**
+ * `as_signed_out`: the page refused the persona with the same plain status as a signed-out caller (403 / 404 / 500 ...).
+ * A dead session reads so on a page that hides from signed-out callers, and a live one on a page deleted or failing for
+ * everyone: it proves neither.
+ */
+export type LivenessProbeOutcome = 'alive' | 'dead' | 'drifted' | 'as_signed_out' | 'inconclusive'
 
 /**
  * Confirmed session death = the persona's known-2xx liveness template now answers 401 / 419 / 440, or ANY answer
@@ -59,6 +64,7 @@ export function classifySessionConcurrency(
     case 'dead':
       return { kind: 'single_session', probedAt }
     case 'drifted':
+    case 'as_signed_out':
     case 'inconclusive':
       return { kind: 'unknown' }
     default: {
@@ -139,16 +145,18 @@ function firstHopOf(
 }
 
 /**
- * Persona liveness verdict of a first hop against the template's anonymous control: the control's own status and
- * redirect target (a login redirect, or the 403 / 404 / 500 of a page that hides from signed-out callers) is a dead
- * session: the persona was answered as anonymous. A plain `2xx` is never a control (`PersonaLivenessGate`);
+ * Persona liveness verdict of a first hop against the template's anonymous control: a redirect to the SAME target
+ * with the same status as the control is the login redirect of a dead session (the persona answered as anonymous);
  * a `2xx` that refreshes to another target proves neither (`inconclusive`, as a `3xx` elsewhere); every other answer is
- * {@link livenessProbeOutcome} on the known-good template (classified expiry included).
+ * {@link livenessProbeOutcome} on the known-good template (classified expiry included), except that a refusal which is
+ * no expiry by itself and equals the control's is `as_signed_out`.
  */
 function firstHopOutcome(hop: LivenessFirstHop, control: LivenessFirstHop): LivenessProbeOutcome {
-  if (hop.status === control.status && hop.redirect === control.redirect) return 'dead'
+  const asControl = hop.status === control.status && hop.redirect === control.redirect
+  if (asControl && hop.redirect !== null) return 'dead'
   const outcome = livenessProbeOutcome(hop.status, true, hop.expiry)
-  return outcome === 'alive' && hop.redirect !== null ? 'inconclusive' : outcome
+  if (outcome === 'alive') return hop.redirect !== null ? 'inconclusive' : 'alive'
+  return asControl && outcome !== 'dead' ? 'as_signed_out' : outcome
 }
 
 /** Broker capabilities the custody drives (probe through the full broker pipeline, redaction, events, clock). */

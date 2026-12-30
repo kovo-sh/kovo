@@ -51,6 +51,11 @@ interface DeathCorroborationStores {
   readonly attribution: Pick<PersonaDeathAttribution, 'noteWitnessMissing'>
 }
 
+interface WitnessAnswer {
+  readonly witness: LivenessTemplate
+  readonly verdict: LivenessProbeOutcome
+}
+
 /**
  * `ordered` in waves that each ask as many witnesses as were asked before (1, 1, 2, 4, 8, ...): a live session is asked
  * no page beyond the first two when one of them answers, a dead one costs few round trips.
@@ -64,11 +69,11 @@ function* doublingWaves<T>(ordered: readonly T[]): Generator<readonly T[]> {
 }
 
 /**
- * Structural death corroboration before a permanent death. One page that does not answer dead proves the session
- * alive; only every page answering dead proves it ended. So the other witnessed GETs of the persona are asked in
+ * Structural death corroboration before a permanent death. The other witnessed GETs of the persona are asked in
  * {@link doublingWaves}, and the first answer other than dead (in order, whichever arrives first) keeps the session:
  * several pages refused at once never brick it. A witness answering `2xx` becomes the liveness template in place of the
- * refused one.
+ * refused one. A page answering `as_signed_out` has no say, so the others decide; when no page answered dead and one had
+ * no say, nothing confirms the death and the session is kept.
  *
  * A caller that gives up mid-walk leaves the death undecided (`false`, reported): its cut-off probes are no live
  * witness, and the pages not asked yet may still answer. The pages that answered dead are refused from then on and the
@@ -105,6 +110,7 @@ export async function corroborateDeath(
       .map(w => w.template)
   const tiers = [tier('ok', false), tier('ok', true), tier('refused', false), tier('refused', true)]
   let probedDead = 0
+  let noSay: WitnessAnswer | undefined
   for (const candidates of tiers)
     for (const wave of doublingWaves(s.gate.orderByVerdict(pk, routeFair(candidates)))) {
       // Every control of the wave settles first, so its persona probes go out in priority order.
@@ -115,12 +121,13 @@ export async function corroborateDeath(
           .map(async witness => ({ witness, verdict: await s.gate.probe(x, witness, null, host) })),
       )
       const aborted = host.callerAborted()
-      let live: { witness: LivenessTemplate; verdict: LivenessProbeOutcome } | undefined
+      let live: WitnessAnswer | undefined
       for (const { witness, verdict } of answers) {
         if (verdict === 'dead') {
           s.witnesses.markRefused(livenessKey(pk, witness))
           probedDead += 1
-        } else if (!aborted || verdict !== 'inconclusive') live ??= { witness, verdict }
+        } else if (verdict === 'as_signed_out') noSay ??= { witness, verdict }
+        else if (!aborted || verdict !== 'inconclusive') live ??= { witness, verdict }
       }
       if (live) {
         keepAlive(s, x, liveness, live, host)
@@ -138,16 +145,20 @@ export async function corroborateDeath(
         return false
       }
     }
+  if (probedDead === 0 && noSay) {
+    keepAlive(s, x, liveness, noSay, host)
+    return false
+  }
   if (probedDead === 0) s.attribution.noteWitnessMissing(x, liveness, host)
   return true
 }
 
-/** A witness that did not answer dead keeps the session; one answering `2xx` becomes the liveness template. */
+/** A witness that did not confirm the death keeps the session; one answering `2xx` becomes the liveness template. */
 function keepAlive(
   s: DeathCorroborationStores,
   x: CustodyExchange,
   liveness: LivenessTemplate,
-  { witness, verdict }: { witness: LivenessTemplate; verdict: LivenessProbeOutcome },
+  { witness, verdict }: WitnessAnswer,
   host: CustodyHost,
 ): void {
   const pk = x.personaKey
