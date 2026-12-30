@@ -21,6 +21,7 @@
  */
 import type { LabVendorRoutes } from '../../../domain.ts'
 import { assertNever } from '../../../shared/run-status.ts'
+import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 
 /** The vendor of its routes (`withFirebaseRoutes` in `packages/cli/src/lab-firebase.mjs`). */
 const VENDOR = 'firebase'
@@ -28,16 +29,6 @@ const SHARED_HOST = 'www.googleapis.com'
 const OLD_PATH = '/identitytoolkit/v3/relyingparty/'
 
 export type FirebaseCall = 'password_sign_in' | 'account_lookup' | 'project_settings'
-
-/** The calls that may pass, in the words of the libraries from version 9 on, and of those before. */
-const CALLS: ReadonlyMap<string, FirebaseCall> = new Map([
-  ['POST identitytoolkit.googleapis.com/v1/accounts:signInWithPassword', 'password_sign_in'],
-  [`POST ${SHARED_HOST}${OLD_PATH}verifyPassword`, 'password_sign_in'],
-  ['POST identitytoolkit.googleapis.com/v1/accounts:lookup', 'account_lookup'],
-  [`POST ${SHARED_HOST}${OLD_PATH}getAccountInfo`, 'account_lookup'],
-  ['GET identitytoolkit.googleapis.com/v1/projects', 'project_settings'],
-  [`GET ${SHARED_HOST}${OLD_PATH}getProjectConfig`, 'project_settings'],
-])
 
 /** The path as the service reads it (`pathOf` in its `server.mjs`), or null when it has a malformed escape. */
 function readPath({ pathname }: URL): string | null {
@@ -50,7 +41,7 @@ function readPath({ pathname }: URL): string | null {
 }
 
 /** Whether the lab's Firebase sign-in service answers at `origin`, alone or beside the stand-in for Google. */
-export function isLabFirebaseOrigin(routes: LabVendorRoutes, origin: string): boolean {
+export function isLabFirebaseOrigin(routes: LabVendorRoutes, origin: CanonicalOrigin): boolean {
   return (
     routes.kind === 'gate' &&
     routes.hosts.some(({ host, vendor }) => vendor === VENDOR && origin === `https://${host}`)
@@ -67,9 +58,25 @@ export function asksLabFirebase(
   return host !== SHARED_HOST || (readPath(url)?.startsWith(OLD_PATH) ?? true)
 }
 
-/** Which call a request to the service is, or null for one that no browser of Kovo's makes. */
-export const firebaseCallOf = (method: string, { host, pathname }: URL): FirebaseCall | null =>
-  CALLS.get(`${method} ${host}${pathname}`) ?? null
+/**
+ * Which call a request to the service is, or null for one that no browser of Kovo's makes. Each has two addresses: the one the
+ * libraries use from version 9 on, and that of the ones before.
+ */
+export function firebaseCallOf(method: string, { host, pathname }: URL): FirebaseCall | null {
+  switch (`${method} ${host}${pathname}`) {
+    case 'POST identitytoolkit.googleapis.com/v1/accounts:signInWithPassword':
+    case `POST ${SHARED_HOST}${OLD_PATH}verifyPassword`:
+      return 'password_sign_in'
+    case 'POST identitytoolkit.googleapis.com/v1/accounts:lookup':
+    case `POST ${SHARED_HOST}${OLD_PATH}getAccountInfo`:
+      return 'account_lookup'
+    case 'GET identitytoolkit.googleapis.com/v1/projects':
+    case `GET ${SHARED_HOST}${OLD_PATH}getProjectConfig`:
+      return 'project_settings'
+    default:
+      return null
+  }
+}
 
 const SIGNS_IN_AGAIN = 'Kovo signs the account in again itself, so no page renews its session'
 
@@ -164,7 +171,9 @@ export class LabFirebaseCustody {
     if (call === 'project_settings') return { kind: 'admitted', call, body: null, searched: [] }
     const asked = jsonObject(body?.toString('utf8') ?? '')
     if (asked === null)
-      return refuse("the lab's Firebase sign-in service is asked in JSON, and this request was none")
+      return refuse(
+        "the lab's Firebase sign-in service is asked in JSON, and this request was none",
+      )
     const taken = call === 'password_sign_in' ? this.#passwordIn(asked) : this.#idTokenIn(asked)
     if (typeof taken === 'string') return refuse(taken)
     const rest = Object.fromEntries(Object.entries(asked).filter(([name]) => !taken.has(name)))

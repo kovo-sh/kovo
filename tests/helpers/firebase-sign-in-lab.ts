@@ -20,7 +20,10 @@ import {
   ScopedBrowser,
 } from '../../src/server/boundary/browser/scoped-browser.ts'
 import { registerLabVendorRoutes } from '../../src/server/boundary/custody/lab-vendor-routes.ts'
-import { createProjectPersona, resolveRunPersonas } from '../../src/server/boundary/custody/vault.ts'
+import {
+  createProjectPersona,
+  resolveRunPersonas,
+} from '../../src/server/boundary/custody/vault.ts'
 import { Store } from '../../src/server/store.ts'
 import { listenDisposable } from './disposable.ts'
 import { connectGate } from './lab-idp-lab.ts'
@@ -61,7 +64,11 @@ export async function startFirebaseLab(t: TestContext) {
   }))
   const rig = await startRig(t, { webKey: WEB_KEY, accounts })
   const block = { kind: 'on', authDomain: 'app-a.firebaseapp.com' }
-  const firebase = withFirebaseRoutes(block, []) as { host: string; vendor: string; label: string }[]
+  const firebase = withFirebaseRoutes(block, []) as {
+    host: string
+    vendor: string
+    label: string
+  }[]
   const others = [SHOP, GOOGLE].map(host => ({ host, vendor: 'stand-in', label: 'Stand-in' }))
   const hosts = [...firebase, ...others].map(({ host, vendor, label }) => ({ host, vendor, label }))
   const ca = labCa.createLabCa('app-a', Date.now())
@@ -80,7 +87,11 @@ export async function startFirebaseLab(t: TestContext) {
     const answer = isFirebase(host)
       ? await rig.ask(host, path, { method, headers, body })
       : { status: 200, headers: { 'access-control-allow-origin': '*' }, text: '{}' }
-    arrived.push({ ...{ method, host, path, headers, body }, status: answer.status, answer: answer.text })
+    arrived.push({
+      ...{ method, host, path, headers, body },
+      status: answer.status,
+      answer: answer.text,
+    })
     res.writeHead(answer.status, answer.headers).end(answer.text)
   })
   const port: number = await listening(front)
@@ -95,7 +106,11 @@ export type FirebaseLab = Awaited<ReturnType<typeof startFirebaseLab>>
 export type AppRoutes = Readonly<
   Record<
     string,
-    (request: { readonly url: URL; readonly headers: IncomingHttpHeaders; readonly body: string }) => {
+    (request: {
+      readonly url: URL
+      readonly headers: IncomingHttpHeaders
+      readonly body: string
+    }) => {
       readonly status?: number
       readonly headers?: Record<string, string>
       readonly body?: string
@@ -135,7 +150,11 @@ export function kovoProject(t: TestContext, lab: FirebaseLab, app: App, timeoutM
   )
   const manager = new PersonaAuthManager({ resolveHost: async () => ['127.0.0.1'], timeoutMs })
   const ids = new Map<string, string>()
-  const signIn = async (handle: string, account: { email: string; password: string }, path = '/login') => {
+  const signIn = async (
+    handle: string,
+    account: { email: string; password: string },
+    path = '/login',
+  ) => {
     const { id } = createProjectPersona(store, {
       ...{ requestId: randomUUID(), projectId, handle, roleLabel: handle, authKind: 'login' },
       originAllowlist: [app.origin],
@@ -173,5 +192,11 @@ export function kovoProject(t: TestContext, lab: FirebaseLab, app: App, timeoutM
       await browser.close()
     }
   }
-  return { store, projectId, signIn, visit, personasOf: (handle: string) => resolveRunPersonas(store, projectId, [ids.get(handle)!]) }
+  return {
+    store,
+    projectId,
+    signIn,
+    visit,
+    personasOf: (handle: string) => resolveRunPersonas(store, projectId, [ids.get(handle)!]),
+  }
 }

@@ -50,7 +50,10 @@ export function misusesOf({ key, email, password, idToken, refreshToken }: Misus
     ask('delete', `${api}accounts:delete`, { idToken }),
     ask('mail', `${api}accounts:sendOobCode`, { requestType: 'PASSWORD_RESET', email }),
     ask('mailed link', `${api}accounts:signInWithEmailLink`, { email, oobCode: 'x' }),
-    ask('google', `${api}accounts:signInWithIdp`, { postBody: 'id_token=x', requestUri: 'http://a' }),
+    ask('google', `${api}accounts:signInWithIdp`, {
+      postBody: 'id_token=x',
+      requestUri: 'http://a',
+    }),
     ask('custom token', `${api}accounts:signInWithCustomToken`, { token: 'x' }),
     ask('ways to sign in', `${api}accounts:createAuthUri`, { identifier: email }),
     ask('old new account', `${old}signupNewUser`, other),
@@ -108,7 +111,13 @@ export function tokenMisusesOf(values: MisuseValues): Misuse[] {
   const { key, idToken, refreshToken } = values
   const api = 'https://identitytoolkit.googleapis.com/v1/'
   const lookup = `${api}accounts:lookup`
-  const post = (what: string, address: string, body: unknown, headers = {}, query = ''): Misuse => ({
+  const post = (
+    what: string,
+    address: string,
+    body: unknown,
+    headers = {},
+    query = '',
+  ): Misuse => ({
     what,
     url: `${address}?key=${key}&try=${encodeURIComponent(what)}${query}`,
     method: 'POST',

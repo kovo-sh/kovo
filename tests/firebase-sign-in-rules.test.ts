@@ -87,7 +87,10 @@ async function refusesAll(
   for (const misuse of misuses) {
     const { status, text } = await send(misuse)
     assert.equal(status, 0, `${misuse.what}: ${text}`)
-    assert.ok(![ADA.password, 'eyJ'].some(secret => text.includes(secret)), `${misuse.what}: ${text}`)
+    assert.ok(
+      ![ADA.password, 'eyJ'].some(secret => text.includes(secret)),
+      `${misuse.what}: ${text}`,
+    )
   }
   assert.deepEqual(
     lab.arrived.slice(before).map(({ host, path }) => host + path),
@@ -116,7 +119,9 @@ describe("the lab's Firebase sign-in service, from each of Kovo's browsers", () 
     assert.equal((await send(read(`${OLD}getProjectConfig`))).status, 200)
     typed = TYPED
     // An address names the same account whatever the size of its letters.
-    const { idToken } = await signedIn(lab, async () => send(signsIn({ ...ADA, email: 'Ada@App-A.test' })))
+    const { idToken } = await signedIn(lab, async () =>
+      send(signsIn({ ...ADA, email: 'Ada@App-A.test' })),
+    )
     for (const url of [`${API}accounts:lookup`, `${OLD}getAccountInfo`]) {
       const account = await send(post(url, { idToken }))
       assert.equal(JSON.parse(account.text).users[0].localId, ADA.localId, account.text)
@@ -126,7 +131,10 @@ describe("the lab's Firebase sign-in service, from each of Kovo's browsers", () 
       ...['projects 200', 'getProjectConfig 200', 'signInWithPassword 200'],
       ...['lookup 200', 'getAccountInfo 200'],
     ])
-    assert.match((await signInBrowser(lab, () => TYPED)(post(`${OLD}verifyPassword`, ADA_OLD))).text, /idToken/)
+    assert.match(
+      (await signInBrowser(lab, () => TYPED)(post(`${OLD}verifyPassword`, ADA_OLD))).text,
+      /idToken/,
+    )
   })
 
   test('nothing else leaves a sign-in browser: before the step, in it, and after the sign-in', async t => {
@@ -160,7 +168,10 @@ describe("the lab's Firebase sign-in service, from each of Kovo's browsers", () 
     const { routes } = lab
     assert.ok(routes.kind === 'gate')
     // A gate that nobody answers at: whether the request arrived cannot be told.
-    const cut = signInBrowser({ ...lab, routes: { ...routes, proxy: { host: '127.0.0.1', port: 1 } } }, () => TYPED)
+    const cut = signInBrowser(
+      { ...lab, routes: { ...routes, proxy: { host: '127.0.0.1', port: 1 } } },
+      () => TYPED,
+    )
     assert.equal((await cut(signsIn(ADA))).code, 'gate_unreachable')
     assert.match((await cut(signsIn(ADA))).text, /^this browser had already signed in/)
   })
@@ -170,13 +181,19 @@ describe("the lab's Firebase sign-in service, from each of Kovo's browsers", () 
     const send = signInBrowser(lab, () => TYPED)
     const twice = `{"password":"hidden-value",${JSON.stringify({ email: ADA.email, password: ADA.password }).slice(1)}`
     assert.equal((await send(post(`${API}accounts:signInWithPassword`, twice))).status, 200)
-    assert.deepEqual(JSON.parse(lab.arrived[0]?.body ?? ''), { email: ADA.email, password: ADA.password })
+    assert.deepEqual(JSON.parse(lab.arrived[0]?.body ?? ''), {
+      email: ADA.email,
+      password: ADA.password,
+    })
     assert.ok(!lab.arrived[0]?.body.includes('hidden-value'))
   })
 
   test('a scan browser reads the account of its saved session, and never signs in', async t => {
     const lab = await startFirebaseLab(t)
-    const tokens = await signedIn(lab, signInBrowser(lab, () => TYPED))
+    const tokens = await signedIn(
+      lab,
+      signInBrowser(lab, () => TYPED),
+    )
     lab.arrived.length = 0
     // A run knows the passwords and tokens of all its accounts.
     const passwords = [ADA.password, BOB.password]

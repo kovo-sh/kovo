@@ -34,7 +34,11 @@ import type { LosslessHeaderList, RawCallerHeaders } from '../../core/http/heade
 import type { WireBodyCapture } from '../../core/http/wire-contracts.ts'
 import { BROKER_RESPONSE_BODY_HARD_MAX_BYTES } from '../../run-safety-budgets.ts'
 import { parseRawHeadersNullProto } from './gateway-headers.ts'
-import { asksLabFirebase, LabFirebaseCustody, type FirebaseBrowser } from './lab-firebase-service.ts'
+import {
+  asksLabFirebase,
+  LabFirebaseCustody,
+  type FirebaseBrowser,
+} from './lab-firebase-service.ts'
 import { readWireBody } from './wire-body-reader.ts'
 
 /** The registered routes of a project's lab (the `gate` variant). */

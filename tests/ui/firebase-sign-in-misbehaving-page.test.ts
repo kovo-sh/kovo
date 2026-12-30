@@ -8,8 +8,8 @@
  */
 import assert from 'node:assert/strict'
 import { before, test, type TestContext } from 'node:test'
+import { chromium } from 'playwright-core'
 import { personaSecrets } from '../../src/server/boundary/custody/vault.ts'
-import { launchChromium } from '../../src/server/boundary/browser/scoped-browser-launch-guards.ts'
 import {
   ADA,
   kovoProject,
@@ -25,7 +25,7 @@ process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
 // A missing browser fails here, by name, and not as a sign-in that did not work.
 before(async () => {
-  const browser = await launchChromium({ env: process.env })
+  const browser = await chromium.launch({ headless: true })
   await browser.close()
 })
 
@@ -187,17 +187,17 @@ test('of all a page tries before, in and after the step, one sign-in, its reads 
     "({ method }) => method === 'GET'",
   )
   assert.deepEqual(arrivals(lab), ['signInWithPassword 200', 'lookup 200', 'lookup 200'])
-  assert.deepEqual(
-    app.seen,
-    ['ready', TRIED, 'signed in as ada', 'read as ada'],
-  )
+  assert.deepEqual(app.seen, ['ready', TRIED, 'signed in as ada', 'read as ada'])
   // Before the step the page is nobody's, and its writes to the app itself pass: each is a request for a redirect.
   const writes = app.writes.filter(write => !write.startsWith('POST /to?'))
   assert.deepEqual(
     writes.map(write => write.split(' ').slice(0, 2).join(' ')),
     ['POST /api/session'],
   )
-  assert.ok(session?.bundle?.cookies?.some(({ name }) => name === 'sid'), 'the swapped cookie')
+  assert.ok(
+    session?.bundle?.cookies?.some(({ name }) => name === 'sid'),
+    'the swapped cookie',
+  )
 })
 
 test("a scan's browser reads the account of the saved session, and nothing a page tries there arrives", async t => {

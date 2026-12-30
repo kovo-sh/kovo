@@ -273,16 +273,19 @@ export async function browserLoginStrategy(
         await activity.quiet(submitting.over, deps.timeoutMs)
     })
   }
+  const isLabFirebase = whenCanonicalOrigin(origin =>
+    isLabFirebaseOrigin(labSignIn.vendorRoutes, origin),
+  )
   const responderOf = (origin: string): SignInResponder | null => {
     const normalized = normalizeScopeOrigin(origin)
     if (!normalized) return null
     const { policy } = opened()
     if (policy.personaOrigins.has(normalized)) return 'app'
     if (policy.idpOrigins.has(normalized)) return 'identity_provider'
-    return isLabFirebaseOrigin(labSignIn.vendorRoutes, normalized) ? 'identity_provider' : null
+    return isLabFirebase(normalized) ? 'identity_provider' : null
   }
 
-  // Faked vendor pages carry no persona credential: the typed password, TOTP seed and configured headers never leave.
+  // Never sent to a faked vendor page; the lab's own Firebase sign-in service gets the password (`lab-firebase-service.ts`).
   const vendorSecrets = [password, totpSeed, ...Object.values(ext.headers ?? {})]
   let usedTotpStep: number | null = null
   // The app's own token headers, as its signed-in page sent them: candidates until the app's answers prove them.

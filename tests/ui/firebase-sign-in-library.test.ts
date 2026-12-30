@@ -14,9 +14,10 @@ import { randomBytes } from 'node:crypto'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { test, type TestContext } from 'node:test'
+import { before, test, type TestContext } from 'node:test'
 import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
+import { chromium } from 'playwright-core'
 import { PersonaAuthError } from '../../src/server/boundary/auth/persona-auth-types.ts'
 import {
   ADA,
@@ -33,6 +34,12 @@ const SKIP =
   process.env['KOVO_REQUIRE_DOCKER_TESTS'] === '1'
     ? false
     : 'live Docker contract: set KOVO_REQUIRE_DOCKER_TESTS=1 to run'
+// A missing browser fails here, by name, and not as a sign-in that did not work.
+before(async () => {
+  if (SKIP !== false) return
+  const browser = await chromium.launch({ headless: true })
+  await browser.close()
+})
 const { GATE_IMAGE }: any = await import(
   pathToFileURL(resolve(import.meta.dirname, '../../packages/cli/src/lab-egress.mjs')).href
 )
@@ -113,7 +120,11 @@ const LATE = `<script>const now = Date.now; Date.now = () => now() + 3_590_000</
     await tell(said + ', and the user is ' + auth.currentUser?.uid)
   })`
 
-function appWith(library: Library, version: Version, pages: Readonly<Record<string, string>>): AppRoutes {
+function appWith(
+  library: Library,
+  version: Version,
+  pages: Readonly<Record<string, string>>,
+): AppRoutes {
   const script = (body: string) => () => ({ headers: { 'content-type': 'text/javascript' }, body })
   const page = (text: string) => () => {
     const [html = '', code = ''] = text.split('<<LIBRARY>>')
@@ -122,71 +133,82 @@ function appWith(library: Library, version: Version, pages: Readonly<Record<stri
   return {
     'GET /lib/app.js': script(library[version].app),
     'GET /lib/auth.js': script(library[version].auth),
-    ...Object.fromEntries(
-      Object.entries(pages).map(([path, text]) => [`GET ${path}`, page(text)]),
-    ),
+    ...Object.fromEntries(Object.entries(pages).map(([path, text]) => [`GET ${path}`, page(text)])),
   }
 }
 
-test('accounts of an app with the unchanged library sign in, and their saved sessions work', { skip: SKIP }, async t => {
-  const library = await libraries(t)
-  for (const version of [NEW, OLD] as const)
-    await t.test(`firebase ${version}`, async t => {
-      const calls = version === NEW ? ['signInWithPassword', 'lookup'] : ['verifyPassword', 'getAccountInfo']
+test(
+  'accounts of an app with the unchanged library sign in, and their saved sessions work',
+  { skip: SKIP },
+  async t => {
+    const library = await libraries(t)
+    for (const version of [NEW, OLD] as const)
+      await t.test(`firebase ${version}`, async t => {
+        const calls =
+          version === NEW ? ['signInWithPassword', 'lookup'] : ['verifyPassword', 'getAccountInfo']
+        const lab = await startFirebaseLab(t)
+        const pages = { '/login': login(''), '/home': HOME, '/late': LATE }
+        const app = await startApp(t, appWith(library, version, pages))
+        const kovo = kovoProject(t, lab, app)
+        const arrived = () =>
+          lab.arrived
+            .splice(0)
+            .map(({ path, status }) => `${path.split('?')[0]?.split(/[/:]/).at(-1)} ${status}`)
+        const [signs, reads] = calls
+        for (const [handle, account] of [
+          ['ada', ADA],
+          ['bob', BOB],
+        ] as const) {
+          const { refreshIntervalSec } = await kovo.signIn(handle, account)
+          assert.ok(
+            (refreshIntervalSec ?? Infinity) < 3600,
+            'Kovo signs in again before the hour is over',
+          )
+          // Its own page reads the account once more after the sign-in.
+          assert.deepEqual(arrived(), [`${signs} 200`, `${reads} 200`, `${reads} 200`])
+          assert.deepEqual(app.seen.splice(0), [`home of ${account.localId}`])
+          const page = await kovo.visit(handle, '/home')
+          assert.match(page.domSnippet, new RegExp(`user ${account.localId}<`))
+          assert.deepEqual(app.seen.splice(0), [`home of ${account.localId}`])
+          assert.deepEqual(arrived(), [`${reads} 200`])
+        }
+
+        await kovo.visit('ada', '/late')
+        assert.deepEqual(app.seen.splice(0), ['auth/network-request-failed, and the user is ada'])
+        assert.deepEqual(arrived(), [])
+
+        const wrong = await kovo.signIn('eve', { ...ADA, password: 'not-her-password' }).then(
+          () => assert.fail('a wrong password signed in'),
+          (error: unknown) => error,
+        )
+        assert.ok(wrong instanceof PersonaAuthError, String(wrong))
+        assert.equal(wrong.code, 'INVALID_CREDENTIALS')
+        const [answer] = wrong.observation?.errorResponses ?? []
+        assert.ok(answer?.responder === 'identity_provider')
+        assert.deepEqual([answer.status, answer.message], [400, 'INVALID_LOGIN_CREDENTIALS'])
+        assert.deepEqual(arrived(), [`${signs} 400`])
+        assert.deepEqual(app.writes, [])
+      })
+    await t.test('an app that swaps the token for a cookie', async t => {
       const lab = await startFirebaseLab(t)
-      const pages = { '/login': login(''), '/home': HOME, '/late': LATE }
-      const app = await startApp(t, appWith(library, version, pages))
-      const kovo = kovoProject(t, lab, app)
-      const arrived = () =>
-        lab.arrived.splice(0).map(({ path, status }) => `${path.split('?')[0]?.split(/[/:]/).at(-1)} ${status}`)
-      const [signs, reads] = calls
-      for (const [handle, account] of [['ada', ADA], ['bob', BOB]] as const) {
-        const { refreshIntervalSec } = await kovo.signIn(handle, account)
-        assert.ok((refreshIntervalSec ?? Infinity) < 3600, 'Kovo signs in again before the hour is over')
-        // Its own page reads the account once more after the sign-in.
-        assert.deepEqual(arrived(), [`${signs} 200`, `${reads} 200`, `${reads} 200`])
-        assert.deepEqual(app.seen.splice(0), [`home of ${account.localId}`])
-        const page = await kovo.visit(handle, '/home')
-        assert.match(page.domSnippet, new RegExp(`user ${account.localId}<`))
-        assert.deepEqual(app.seen.splice(0), [`home of ${account.localId}`])
-        assert.deepEqual(arrived(), [`${reads} 200`])
-      }
-
-      await kovo.visit('ada', '/late')
-      assert.deepEqual(app.seen.splice(0), ['auth/network-request-failed, and the user is ada'])
-      assert.deepEqual(arrived(), [])
-
-      const wrong = await kovo.signIn('eve', { ...ADA, password: 'not-her-password' }).then(
-        () => assert.fail('a wrong password signed in'),
-        (error: unknown) => error,
-      )
-      assert.ok(wrong instanceof PersonaAuthError, String(wrong))
-      assert.equal(wrong.code, 'INVALID_CREDENTIALS')
-      const [answer] = wrong.observation?.errorResponses ?? []
-      assert.ok(answer?.responder === 'identity_provider')
-      assert.deepEqual([answer.status, answer.message], [400, 'INVALID_LOGIN_CREDENTIALS'])
-      assert.deepEqual(arrived(), [`${signs} 400`])
-      assert.deepEqual(app.writes, [])
-    })
-  await t.test('an app that swaps the token for a cookie', async t => {
-    const lab = await startFirebaseLab(t)
-    const swap = `const idToken = await user.getIdToken()
+      const swap = `const idToken = await user.getIdToken()
       const headers = { 'content-type': 'application/json' }
       await fetch('/api/session', { method: 'POST', headers, body: JSON.stringify({ idToken }) })`
-    const cookie = 'sid=firebase_cookie_0123456789abcdef'
-    const homes: unknown[] = []
-    const app = await startApp(t, {
-      ...appWith(library, NEW, { '/login': login(swap) }),
-      'POST /api/session': ({ body }) =>
-        JSON.parse(body).idToken === JSON.parse(lab.arrived[0]?.answer ?? '{}').idToken
-          ? { headers: { 'set-cookie': `${cookie}; Path=/; HttpOnly` } }
-          : { status: 401 },
-      'GET /home': ({ headers }) => (homes.push(headers.cookie), {}),
+      const cookie = 'sid=firebase_cookie_0123456789abcdef'
+      const homes: unknown[] = []
+      const app = await startApp(t, {
+        ...appWith(library, NEW, { '/login': login(swap) }),
+        'POST /api/session': ({ body }) =>
+          JSON.parse(body).idToken === JSON.parse(lab.arrived[0]?.answer ?? '{}').idToken
+            ? { headers: { 'set-cookie': `${cookie}; Path=/; HttpOnly` } }
+            : { status: 401 },
+        'GET /home': ({ headers }) => (homes.push(headers.cookie), {}),
+      })
+      const kovo = kovoProject(t, lab, app)
+      await kovo.signIn('ada', ADA)
+      await kovo.visit('ada', '/home')
+      assert.equal(app.writes.length, 1)
+      assert.ok(homes.length > 1 && homes.every(held => held === cookie), String(homes))
     })
-    const kovo = kovoProject(t, lab, app)
-    await kovo.signIn('ada', ADA)
-    await kovo.visit('ada', '/home')
-    assert.equal(app.writes.length, 1)
-    assert.ok(homes.length > 1 && homes.every(held => held === cookie), String(homes))
-  })
-})
+  },
+)
