@@ -52,16 +52,16 @@ const API_KEY = '02-graphql-direct-api-key-x-api-key'
 const SIGNING_KEY = '03-form-ssh-challenge-bearer'
 const RECOVERY = '04-recovery-code-exchanged-short'
 
-test('22 clean twins reject with their named code, 6 noisy true positives confirm', () => {
-  assert.equal(cases.filter(c => c.side === 'fp').length, 22)
-  assert.equal(cases.filter(c => c.side === 'tp').length, 6)
+test('26 clean twins reject with their named code, 7 noisy true positives confirm', () => {
+  assert.equal(cases.filter(c => c.side === 'fp').length, 26)
+  assert.equal(cases.filter(c => c.side === 'tp').length, 7)
   for (const c of cases)
     assert.equal(crossAccountEnrollmentPinVerdict(c).confirmed, c.side === 'tp', c.id)
 })
 
 test('the enrollment family applies every variant and no mutant confirms', () => {
   const seeds = loadAllCorpusSeeds().enrollment
-  assert.equal(seeds.length, 7)
+  assert.equal(seeds.length, 8)
   const family = CLEAN_TWIN_MUTATORS.filter(
     m => mutatorCategoryOf(m.name) === 'r305_cross_account_enrollment',
   )

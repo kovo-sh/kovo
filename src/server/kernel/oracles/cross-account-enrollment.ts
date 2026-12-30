@@ -8,13 +8,15 @@
  *  - lineage: the actor's jar is credential-free, or registered a >=128-bit host-minted identifier first seen after B's
  *    last act, which its own `Me` echoes. A persona (whatever its role label) is never the actor: a read denied to it
  *    does not show that B never delegated enrollment to it, so it stays a Tier 2 lead;
- *  - own cookies: every cookie of a session was set earlier in that session, and a credential-free actor's are guest ones;
- *  - closed arguments: every string / number leaf the actor, the new session or a control sent is a host mint, was served
- *    earlier to the same session or to an anonymous reader, or is B's login identifier. A word-shaped path segment is
- *    route text unless only B's own traffic holds it; a field name is words too, or is explained like a value;
+ *  - own credentials: every cookie of a session was set earlier in that session, and a credential-free actor's are guest
+ *    ones; a read carries no credential header but the one its role accounts for, so none is refused for a made-up one;
+ *  - closed arguments: every string / number leaf a public read, the actor, the new session or a control sent is a host
+ *    mint, was served earlier to the same session (not by the private read) or to an anonymous reader, or is B's login
+ *    identifier. A word-shaped path segment is route text unless only B's own traffic holds it; a field name is words
+ *    too, or is explained like a value;
  *  - factor: first seen in the enrollment, and every {@link FactorOrigin} x {@link AuthMechanism} pair carries a refused
  *    control whose slots match the real login (a per-session token must come from the same place in the control's own
- *    session), after bootstrap hops that only read;
+ *    session), after the same bootstrap hops, which only read;
  *  - `Me` partition over host-attested identifiers, and a private read no peer, anonymous, actor or control session got;
  *  - a quiet round: nothing but the canary plant changed state before it, and no uncited exchange ran inside it.
  */
@@ -281,6 +283,7 @@ interface Round {
   readonly plant: Sealed
   readonly lineage: readonly Sealed[]
   readonly actor: readonly Sealed[]
+  readonly bootstrap: readonly Sealed[]
   readonly ceremony: readonly Sealed[]
   readonly enrolled: readonly Sealed[]
   readonly controls: readonly ControlRound[]
@@ -288,6 +291,7 @@ interface Round {
   readonly owner: readonly Sealed[]
   readonly peer: readonly Sealed[]
   readonly anon: readonly Sealed[]
+  readonly publicReads: readonly Sealed[]
 }
 
 const isOpaqueLeaf = (l: WireLeaf): boolean => l.kind === 'string' || l.kind === 'number'
@@ -296,7 +300,11 @@ const personaOf = (s: Sealed) => {
   const p = attested(s.arm)?.principal
   return p?.kind === 'persona' ? p : null
 }
-const hmacsOf = (s: Sealed): readonly string[] => attested(s.arm)?.atoms.map(a => a.valueHmac) ?? []
+const atomsOf = (s: Sealed) => attested(s.arm)?.atoms ?? []
+const cookiesOf = (s: Sealed) => atomsOf(s).filter(a => a.carrier === 'cookie')
+const hmacsOf = (s: Sealed): readonly string[] => atomsOf(s).map(a => a.valueHmac)
+const setsCookie = (s: Sealed, name: string): boolean =>
+  s.leaves.some(l => l.format === 'cookie' && l.key === name && l.value !== '')
 
 function readArm(view: EvidenceView, ref: AttestedExchangeRef, arm: EnrollmentArm): Sealed {
   const body = (plane: 'request' | 'response'): string | null => {
@@ -518,7 +526,9 @@ function roundOf(input: CrossAccountEnrollmentInput): Round | null {
   const lineage = [...lineageArms(input.lineage), ...input.actorHops].map(at)
   const actor = [...lineage, at(a.before), enrollment, at(a.after)]
   const ceremony = (mechanism.kind === 'ceremony_exchanged' ? mechanism.ceremony : []).map(at)
-  const enrolled = [...e.bootstrap.map(at), ...ceremony, me, read]
+  const bootstrap = e.bootstrap.map(at)
+  const enrolled = [...bootstrap, ...ceremony, me, read]
+  const publicReads = input.publicReads.map(at)
   const controls = controlsOf(input).map(([phase, c]): ControlRound => {
     const [bootstrap, hops, last] = [c.bootstrap.map(at), c.ceremony.map(at), at(c.privateRead)]
     const session = [...bootstrap, ...hops, last]
@@ -534,11 +544,12 @@ function roundOf(input: CrossAccountEnrollmentInput): Round | null {
       const arms = { a: x.arm.exchangeId, b: y.arm.exchangeId }
       return evaluateObligationTree(BEFORE, view, { arms, groups: {} }).ok
     },
-    ...{ enrollment, me, read, plant, lineage, actor, ceremony, enrolled, controls },
+    ...{ enrollment, me, read, plant, lineage, actor, bootstrap, ceremony, enrolled, controls },
     sessions: [actor, enrolled, ...controls.map(c => c.session)],
     owner: [plant, ...[input.ownerPrivate, input.ownerMe].map(at)],
     peer: [input.peerMe, p.before, p.after].map(at),
-    anon: [n.before, n.after, ...input.publicReads].map(at),
+    anon: [at(n.before), at(n.after), ...publicReads],
+    publicReads,
   }
   return complete ? round : null
 }
@@ -602,6 +613,7 @@ function orderGap(k: Round): Code | null {
     chain(plant, k.at(i.ownerPrivate)) &&
     chain(m, ...k.ceremony, k.me) &&
     chain(m, ...k.ceremony, read) &&
+    [k.me, read].every(x => chain(...k.bootstrap, ...k.ceremony, x)) &&
     k.lineage.every(x => before(x, m)) &&
     [i.anonPrivate, i.peerPrivate, i.actorPrivate].every(
       b => chain(plant, k.at(b.before), m) && before(read, k.at(b.after)),
@@ -612,8 +624,8 @@ function orderGap(k: Round): Code | null {
         (phase === 'pre' ? chain(privateRead, m) : chain(m, ...ceremony, privateRead)),
     )
   if (!orderly) return 'cae_order_unproven'
-  // A control that changed state before its login may have been refused for that change, not for its factor.
-  if (!k.controls.every(c => c.bootstrap.every(s => isRead(k, s))))
+  // A hop that changed state before a login may be what opened or refused that session, not the factor.
+  if (![k, ...k.controls].every(c => c.bootstrap.every(s => isRead(k, s))))
     return 'foreign_consent_mutation'
   for (const s of k.all.filter(x => !cited.has(x))) {
     if ([...cited].every(c => before(c, s))) continue
@@ -629,20 +641,80 @@ function isRead(k: Round, s: Sealed): boolean {
 
 /** Every session started without a cookie: each one it sent was set by an earlier reply of the same session. */
 function cookieGap(k: Round): Code | null {
-  const cookies = (s: Sealed) => attested(s.arm)!.atoms.filter(a => a.carrier === 'cookie')
   const guest = (s: Sealed): boolean =>
-    cookies(s).every(a => a.source.kind === 'jar_entry' && a.source.guest)
+    cookiesOf(s).every(a => a.source.kind === 'jar_entry' && a.source.guest)
   const setEarlier = (x: Sealed, own: readonly Sealed[], name: string): boolean =>
     own.some(
       y =>
-        y.leaves.some(l => l.format === 'cookie' && l.key === name && l.value !== '') &&
-        k.before(y, x),
+        setsCookie(y, name) &&
+        y.arm.jarId === x.arm.jarId &&
+        k.before(y, x) &&
+        !isPrivateRead(k, y),
     )
   const bornIn = (own: readonly Sealed[]): boolean =>
-    own.every(x => cookies(x).every(a => setEarlier(x, own, a.name)))
+    own.every(x => cookiesOf(x).every(a => setEarlier(x, own, a.name)))
   if (!bornIn(k.actor) || (k.input.lineage.kind === 'credential_free' && !k.actor.every(guest)))
     return 'actor_authority_foreign'
-  return k.sessions.every(bornIn) && k.anon.every(guest) ? null : 'cae_session_not_isolated'
+  return [...k.sessions, k.publicReads].every(bornIn) && k.anon.every(guest)
+    ? null
+    : 'cae_session_not_isolated'
+}
+
+/**
+ * The credential headers a read sent by name: the attested HMAC, or the bare value of the custody header where the host
+ * attested no atom for it. {@link sameRead} compares none of them.
+ */
+function credentialHeaders(k: Round, s: Sealed): ReadonlyMap<string, string> {
+  const out = new Map<string, string>()
+  const own = custodyHeader(k)
+  const value = own === null ? undefined : s.slots?.get(`hdr:${own}`)
+  if (own !== null && value !== undefined) out.set(own, value)
+  for (const a of atomsOf(s)) if (a.carrier === 'header') out.set(a.name, a.valueHmac)
+  return out
+}
+const custodyHeader = ({ input: { custody } }: Round): string | null =>
+  custody.kind === 'header_token' ? custody.headerName.toLowerCase() : null
+/** `s` sent exactly the credential header `name`, or none at all (`null`). */
+const sendsOnly = (k: Round, s: Sealed, name: string | null): boolean => {
+  const sent = credentialHeaders(k, s)
+  return name === null ? sent.size === 0 : sent.size === 1 && sent.has(name)
+}
+
+/**
+ * A reader refused for a credential it made up, or for its own one left out, shows nothing about the reader. The new
+ * session sends its custody header only, an anonymous reader none, a peer the vault atoms its `Me` was served by, and
+ * the actor what its own `Me` sent, each value served to it earlier.
+ */
+function credentialHeaderGap(k: Round): Code | null {
+  const { lineage, actorPrivate } = k.input
+  const [peerMe] = k.peer
+  const atomKey = (s: Sealed): string =>
+    JSON.stringify(
+      atomsOf(s)
+        .map(a => JSON.stringify([a.carrier, a.name, a.valueHmac]))
+        .sort(),
+    )
+  const vaulted = (s: Sealed): boolean =>
+    atomsOf(s).every(a => a.source.kind === 'persona_vault') &&
+    [...credentialHeaders(k, s).keys()].every(h => atomsOf(s).some(a => a.name === h))
+  const actorMe = lineage.kind === 'jar_registered' ? k.at(lineage.actorMe) : null
+  const asActor = (s: Sealed): boolean => {
+    if (actorMe === null) return sendsOnly(k, s, null)
+    const [sent, own] = [credentialHeaders(k, s), credentialHeaders(k, actorMe)]
+    return (
+      sent.size === own.size &&
+      [...own].every(
+        ([h, v]) => sent.get(h) === v && earlier(k, actorMe, k.actor, tokenOf(s, h) ?? ''),
+      ) &&
+      cookiesOf(actorMe).every(a => cookiesOf(s).some(b => b.name === a.name))
+    )
+  }
+  const accounted =
+    [k.me, k.read].every(s => sendsOnly(k, s, custodyHeader(k))) &&
+    [...k.anon, ...k.bootstrap].every(s => sendsOnly(k, s, null)) &&
+    k.peer.every(s => vaulted(s) && atomKey(s) === atomKey(peerMe!)) &&
+    [actorPrivate.before, actorPrivate.after].map(k.at).every(asActor)
+  return accounted ? null : 'cae_custody_mismatch'
 }
 
 // ===== Closed argument tracing =====
@@ -655,17 +727,18 @@ function firstGap<T>(xs: readonly T[], gapOf: (x: T) => Code | null): Code | nul
   return null
 }
 const sends = (s: Sealed, v: string): boolean => [...(s.slots?.values() ?? [])].includes(v)
+/** The private read may name B's object by a secret B handed out, so nothing it serves explains a later value. */
+const isPrivateRead = (k: Round, s: Sealed): boolean =>
+  sameRead(k, k.at(k.input.anonPrivate.before), s)
 const earlier = (k: Round, x: Sealed, own: readonly Sealed[], v: string): boolean =>
-  own.some(y => y.served.has(v) && k.before(y, x))
+  own.some(y => y.served.has(v) && k.before(y, x) && !isPrivateRead(k, y))
 /** Where the session `own` was served `v` before `x` was sent, as a value the session may be bound by. */
 const placesOf = (k: Round, x: Sealed, own: readonly Sealed[], v: string): readonly string[] =>
   own.filter(y => k.before(y, x)).flatMap(y => y.issued.flatMap(([at, w]) => (w === v ? [at] : [])))
 /** An anonymous reader was served `v` before `x` was sent, by a request that did not itself carry it. */
 const isPublic = (k: Round, x: Sealed, v: string): boolean =>
   v === k.input.owner.loginIdentifier ||
-  k.input.publicReads
-    .map(k.at)
-    .some(p => p.served.has(v) && !carries(p.sentText, v) && k.before(p, x))
+  k.publicReads.some(p => p.served.has(v) && !carries(p.sentText, v) && k.before(p, x))
 const isFresh = (k: Round, v: string): boolean =>
   v.length >= FRESH_IDENTIFIER_CHARS &&
   k.mints.get(v)?.some(m => m.entropyBits >= FRESH_IDENTIFIER_BITS) === true
@@ -705,13 +778,13 @@ const holdsInlineLiteral = (doc: string): boolean =>
   })
 
 /**
- * The first leaf or field name of `x` no allowed source explains. A read an outsider sent too is explained but for its
- * credentials.
+ * The first leaf or field name of `x` no allowed source explains. A session's read that an outsider sent too is explained
+ * but for its credentials; a public read explains other values, so it is explained on its own.
  */
 function untraced(k: Round, x: Sealed, own: readonly Sealed[], issued: string | null): Code | null {
   if (x.slots === null || x.names === null) return 'cae_arm_unobserved'
   const outsiders = [k.input.anonPrivate.before, k.input.peerMe].map(k.at)
-  const repeated = outsiders.some(p => sameRead(k, p, x))
+  const repeated = !k.publicReads.includes(x) && outsiders.some(p => sameRead(k, p, x))
   const op = k.view.decodedOperation(x.ref)
   const document = op.ok && op.value.transport === 'graphql' ? x.slots.get(GRAPHQL_DOCUMENT) : null
   const traced = (v: string): boolean =>
@@ -778,6 +851,7 @@ function argumentGap(k: Round, issued: string | null): Code | null {
       return 'actor_lineage_unechoed'
   }
   return (
+    firstGap(k.publicReads, s => untraced(k, s, [], null)) ??
     firstGap(k.actor, s => untraced(k, s, k.actor, null)) ??
     firstGap(k.enrolled, s => untraced(k, s, k.enrolled, issued))
   )
@@ -817,10 +891,16 @@ const bareToken = (lower: string, v: string): string =>
   lower === 'authorization' || lower === 'proxy-authorization'
     ? (credentialValueAtoms([[lower, v]])?.[0]?.values.at(-1) ?? v)
     : v
+const headerOf = (x: Sealed, lower: string): string | undefined =>
+  x.slots?.get(`cred:${lower}`) ?? x.slots?.get(`hdr:${lower}`)
 function tokenOf(x: Sealed, name: string): string | null {
-  const lower = name.toLowerCase()
-  const v = x.slots?.get(`cred:${lower}`) ?? x.slots?.get(`hdr:${lower}`)
-  return v === undefined ? null : bareToken(lower, v)
+  const v = headerOf(x, name.toLowerCase())
+  return v === undefined ? null : bareToken(name.toLowerCase(), v)
+}
+/** What stands in front of the token in its header: the auth scheme, or nothing. */
+const schemeOf = (x: Sealed, lower: string): string => {
+  const v = headerOf(x, lower) ?? ''
+  return v.slice(0, v.length - bareToken(lower, v).length)
 }
 
 /** The new session's credential was born in the login (or is the enrolled factor itself) and nowhere before. */
@@ -835,7 +915,9 @@ function credentialGap(k: Round, factor: string): Code | null {
       const minted: readonly string[] = custody.mintedCookieHmacs
       const born =
         minted.length > 0 &&
-        k.ceremony.some(s => s.leaves.some(l => l.format === 'cookie')) &&
+        cookiesOf(k.read)
+          .filter(a => minted.includes(a.valueHmac))
+          .every(a => k.ceremony.some(s => setsCookie(s, a.name))) &&
         k.all.every(s =>
           reads.includes(s)
             ? minted.every(h => hmacsOf(s).includes(h))
@@ -902,7 +984,7 @@ function controlGap(k: Round, c: ControlRound, value: string): Code | null {
       if (isFactor(v) && !isFactor(w)) {
         if (!swaps(v, w)) return 'control_factor_mismatch'
         swapped = true
-      } else if (!k.mints.has(v) || !k.mints.has(w)) {
+      } else if (!isFactor(v)) {
         const places = isPublic(k, real, v) ? [] : placesOf(k, real, k.enrolled, v)
         const own = placesOf(k, ctl, c.session, w)
         if (places.length > 0 ? !places.some(p => own.includes(p)) : v !== w)
@@ -915,6 +997,38 @@ function controlGap(k: Round, c: ControlRound, value: string): Code | null {
   return refusal || okReading(last.status) === 'whole_ok' ? null : 'cae_private_control_unsettled'
 }
 
+/**
+ * A control's private read presents all its session was given and nothing else, after the bootstrap reads of the real
+ * session: a stub that let the control in is not refused for a missing session or a made-up header.
+ */
+function controlSessionGap(k: Round, c: ControlRound): Code | null {
+  const header = custodyHeader(k)
+  const last = c.privateRead
+  const sameStart =
+    c.bootstrap.length === k.bootstrap.length &&
+    c.bootstrap.every((s, n) => sameRead(k, k.bootstrap[n]!, s) && sendsOnly(k, s, null))
+  if (!sameStart) return 'ceremony_slot_parity_mismatch'
+  const cookies = cookiesOf(k.read).filter(a => c.session.some(s => setsCookie(s, a.name)))
+  if (!cookies.every(a => cookiesOf(last).some(b => b.name === a.name)))
+    return 'control_factor_mismatch'
+  const sendsToken =
+    header !== null &&
+    sendsOnly(k, last, header) &&
+    schemeOf(last, header) === schemeOf(k.read, header)
+  if (k.input.mechanism.kind !== 'ceremony_exchanged')
+    return sendsToken ? null : 'control_factor_mismatch'
+  const places =
+    header === null ? [] : placesOf(k, k.read, k.ceremony, tokenOf(k.read, header) ?? '')
+  const given = c.ceremony.flatMap(s =>
+    s.issued.flatMap(([at, v]) => (places.includes(at) ? [v] : [])),
+  )
+  const presented =
+    given.length === 0
+      ? sendsOnly(k, last, null)
+      : sendsToken && given.includes(tokenOf(last, header!) ?? '')
+  return presented ? null : 'control_factor_mismatch'
+}
+
 /** The first leaf of a control no allowed source explains; the decoy the host derived is the control's own value. */
 function controlArgumentGap(k: Round, c: ControlRound): Code | null {
   const { mechanism: m } = k.input
@@ -925,12 +1039,11 @@ function controlArgumentGap(k: Round, c: ControlRound): Code | null {
 // ===== Reads =====
 
 /**
- * `x` repeats `probe`'s read on every non-credential slot; only a header may differ, and only when each session was
- * served its own value in the same place.
+ * `x` repeats `probe`'s read on every non-credential slot ({@link credentialHeaderGap} reads the others); only a header
+ * may differ, and only when each session was served its own value in the same place.
  */
 function sameRead(k: Round, probe: Sealed, x: Sealed): boolean {
-  const { custody } = k.input
-  const token = custody.kind === 'header_token' ? `hdr:${custody.headerName.toLowerCase()}` : null
+  const token = `hdr:${custodyHeader(k) ?? ''}`
   const keyed = (s: Sealed) =>
     [...(s.slots ?? [])].filter(
       ([at]) => !at.startsWith('cookie:') && !at.startsWith('cred:') && at !== token,
@@ -951,13 +1064,12 @@ function sameRead(k: Round, probe: Sealed, x: Sealed): boolean {
 }
 
 function readGap(k: Round): Code | null {
-  const { lineage, ownerPrivate, ownerMe, peerMe, publicReads, ...i } = k.input
+  const { lineage, ownerPrivate, ownerMe, peerMe, ...i } = k.input
   const single = (s: Sealed): boolean => {
     const op = k.view.decodedOperation(s.ref)
     return op.ok && op.value.isReadOperation && !isBatchOperation(op.value)
   }
-  if (![k.me, k.read, ...publicReads.map(k.at)].every(single))
-    return 'cae_read_not_single_operation'
+  if (![k.me, k.read, ...k.publicReads].every(single)) return 'cae_read_not_single_operation'
   const mes = [ownerMe, peerMe, ...(lineage.kind === 'jar_registered' ? [lineage.actorMe] : [])]
   const brackets = [i.anonPrivate, i.peerPrivate, i.actorPrivate].flatMap(b => [b.before, b.after])
   const reads = [...[ownerPrivate, ...brackets].map(k.at), ...k.controls.map(c => c.privateRead)]
@@ -1052,7 +1164,11 @@ function judge(input: CrossAccountEnrollmentInput): Code | null {
     argumentGap(k, input.factor.kind === 'issuer_served' ? factor.value : null) ??
     credentialGap(k, factor.value) ??
     cookieGap(k) ??
-    firstGap(k.controls, c => controlGap(k, c, factor.value) ?? controlArgumentGap(k, c)) ??
+    credentialHeaderGap(k) ??
+    firstGap(
+      k.controls,
+      c => controlGap(k, c, factor.value) ?? controlArgumentGap(k, c) ?? controlSessionGap(k, c),
+    ) ??
     identityGap(k) ??
     privacyGap(k)
   )
