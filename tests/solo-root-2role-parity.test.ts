@@ -69,7 +69,7 @@ function soloRoot(view: SynthRequestView): PlannedSynthReply {
   }
 }
 
-/** The post-run reviewer, which still argues the lead the Root acquitted on the board: the org check holds. */
+/** The post-run reviewer, which still argues the lead the Root tried to acquit from source: the org check holds. */
 it('a solo Root claims #<n>, reads its raw surface facts and never drifts the KV prefix', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-solo-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
@@ -190,14 +190,18 @@ it('a solo Root claims #<n>, reads its raw surface facts and never drifts the KV
   const report = [cli.stderr, ...engine.refusals, ...outputs, ...progress].join('\n')
 
   assert.match(outputs[1] ?? '', /claimed #\d+ target_mode=whitebox /, report)
-  assert.match(outputs[3] ?? '', /acquitted #\d+ for \[GET \/api\/bills\/:id /, report)
+  assert.match(outputs[3] ?? '', /kovo-board acquit: acquit_source_disabled: /, report)
   const facts = progress.flatMap(line => /anchored_dirs=\S+/.exec(line)?.[0] ?? [])
   assert.deepEqual([...new Set(facts)], ['anchored_dirs=1/3'], report)
   assert.match(progress[0] ?? '', / max_children=0 .* unsent_operations=[1-9]/, report)
   assert.match(progress[0] ?? '', / active_children=0 /, report)
-  // The shipped scan's Root opens with the code graph inline; its lead anchored one of the three indexed files.
-  assert.match(opening, /# code graph · 3 files/, report)
-  assert.match(progress[0] ?? '', / unvisited_graph_dirs=2\/3 unvisited_graph_files=2\/3 /, report)
+  // The shipped scan's Root opens beside the graph build; its lead anchored one of the three indexed files.
+  assert.match(opening, /# code graph · 3 files|Code graph: still building; use rg/, report)
+  assert.match(
+    progress.join('\n'),
+    / unvisited_graph_dirs=2\/3 unvisited_graph_files=2\/3 /,
+    report,
+  )
   assert.equal(model.getTelemetry('default').kvPrefixDriftCount, 0, report)
 
   const { runId } = JSON.parse(readFileSync(join(out, 'summary.json'), 'utf8')) as { runId: string }
@@ -222,9 +226,9 @@ it('a solo Root claims #<n>, reads its raw surface facts and never drifts the KV
   assert.deepEqual(
     [
       counters['coding_swarm.board.lead_claimed'],
-      counters['coding_swarm.board.lead_acquitted_source'],
+      counters['coding_swarm.board.lead_acquitted_wire'],
     ],
-    [1, 1],
+    [1, undefined],
     report,
   )
   assert.equal(skipped?.detail['reason'], 'no_open_leads', report)

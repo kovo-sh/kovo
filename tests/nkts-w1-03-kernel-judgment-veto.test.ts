@@ -242,7 +242,7 @@ test('clean twin: a blocked probe the kernel judged safe vetoes the object it pr
 })
 
 test('TP twins: a blocked probe that shows nothing safe vetoes nothing', () => {
-  const sink = { oracle: 'oob_custody', code: 'oob_no_connection_hit' }
+  const sink = { oracle: 'file_boundary', code: 'sentinel_absent_from_variant' }
   for (const [why, snapshot] of [
     ['a defective attempt', replayable({ status: 403, code: 'same_principal' })],
     ['an open premise', replayable({ status: 403, code: GAP })],
@@ -256,15 +256,19 @@ test('TP twins: a blocked probe that shows nothing safe vetoes nothing', () => {
 })
 
 test('TP twin: a sink the probe never reached is not refuted', () => {
-  const sink = { oracle: 'oob_custody', code: 'oob_no_connection_hit' }
+  const sink = { oracle: 'file_boundary', code: 'sentinel_absent_from_variant' }
   for (const persona of ['member_a', null])
     for (const status of [401, 403, 404, 405, 429]) {
       const { leads, wireVetoes } = select(replayable({ ...sink, status, persona }))
       assert.deepEqual([leads, wireVetoes], [[], []], `${persona} ${status}`)
     }
-  // Clean twin: the same round served, with no callback, refutes the sink.
+  // Clean twin: the same round served, with the sentinel absent, refutes the sink.
   const { wireVetoes } = select(replayable({ ...sink, status: 200 }))
   assert.equal(wireVetoes.length, 1)
+  // TP twin: a served round with no callback speaks for its own attempt only.
+  const silent = { oracle: 'oob_custody', code: 'oob_no_connection_hit', status: 200 }
+  const quiet = select(replayable(silent))
+  assert.deepEqual([quiet.leads, quiet.wireVetoes], [[], []])
 })
 
 test('a blocked refutation never vetoes a proved operation', () => {

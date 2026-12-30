@@ -24,6 +24,7 @@ import type {
   SwarmLlmPort,
   SwarmLlmRequest,
 } from '../../src/server/engine/coding-swarm/worker-loop.ts'
+import { codeGraphSettled } from './code-graph-settled.ts'
 import { inertScanRuntimePorts, UNRECORDED_LOOP } from './inert-scan-runtime-ports.ts'
 import { testKernelPort } from './kernel-port-test-factory.ts'
 import { moneyLeft } from './main-part-money.ts'
@@ -64,7 +65,11 @@ export async function runRootOverCorpus(
     leaseMode: 'sticky_workspace',
     pool: { acquire: async () => ({ session, release: async () => undefined }) as never },
     bump: () => {},
-    seedSharedPlane: (sharedDir, signal) => surface.seedSharedPlane(sharedDir, signal),
+    // Production opens without waiting for the graph; these runs are about a Root that has it from its first turn.
+    seedSharedPlane: async (sharedDir, signal) => {
+      await surface.seedSharedPlane(sharedDir, signal)
+      await codeGraphSettled(sharedDir)
+    },
   })
   let planeDir = ''
   let summary = ''

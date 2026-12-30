@@ -441,7 +441,9 @@ describe('5. flash-dx-eval decision points: heredoc replies (real CLI over a loo
       for (const id of Object.keys(SCRIPTS))
         assert.deepEqual(
           failures.get(id),
-          variant === 'good' ? [] : ['ast-assert:missing_call', 'grader:prove_mark_count'],
+          variant === 'good'
+            ? []
+            : ['ast-assert:missing_call', 'grader:proof_rejected:universal_no_candidate'],
           id,
         )
     })

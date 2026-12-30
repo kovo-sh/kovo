@@ -18,7 +18,6 @@ import type { SealedSighting } from '../../src/server/verify/coding-prove/prove-
 import type { AttestedRound } from '../../src/server/verify/coding-prove/projector/attested-round.ts'
 import { EFFECT_POLICY_OPEN } from '../../src/server/core/ports/reject-reason-codes.ts'
 import { buildWireRbacInput } from '../../src/server/verify/coding-prove/projector/wire-rbac-input.ts'
-import { MISSING_ROLE_PREMISE_CODE } from '../../src/server/verify/coding-prove/prove-rbac-hints.ts'
 import { isHttp2xx } from '../../src/server/verify/coding-prove/prove-request-targets.ts'
 import {
   captureWireRbacSnapshot,
@@ -36,6 +35,12 @@ export interface RecordedRoleRound {
   /** The host canary the round planted or sent, when it recorded one. */
   readonly marker: string | null
 }
+
+/**
+ * The parity pins' frozen name for a recorded round whose probe the target never served. The live settlement words the
+ * same round `rbac_probe_not_served` (`rbac.choreography.ts`).
+ */
+const RECORDED_PROBE_NOT_SERVED = 'missing_role_restriction_premise'
 
 export interface RoleRoundVerdict {
   readonly confirmed: boolean
@@ -178,7 +183,7 @@ export function judgeRecordedRoleRound(round: RecordedRoleRound): RoleRoundVerdi
     // The settlement's own reading (`rbac.choreography.ts`): a probe the target never served leaves no policy open.
     const outcome = isHttp2xx(attested.probe.ex.status)
       ? EFFECT_POLICY_OPEN
-      : MISSING_ROLE_PREMISE_CODE
+      : RECORDED_PROBE_NOT_SERVED
     return { confirmed: false, outcome, reason: build.reason }
   }
   const settled = settleWireRbac(build.input)

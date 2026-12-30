@@ -4,18 +4,38 @@ import { createInterface } from 'node:readline/promises'
 import { runWindowsPowerShell } from './runtime/index.mjs'
 import { CliError } from './util.mjs'
 
-export async function ask(question) {
+/** @param {string} question @param {() => void} [onLeft] called when the person ends the question (Ctrl+C, Ctrl+D) instead of answering */
+export async function ask(question, onLeft = () => {}) {
   const rl = createInterface({ input: process.stdin, output: process.stderr })
   const abort = new AbortController()
   rl.once('close', () => abort.abort())
   try {
     return (await rl.question(question, { signal: abort.signal })).trim()
   } catch (error) {
-    if (error.name === 'AbortError' || error.code === 'ERR_USE_AFTER_CLOSE') return ''
+    if (error.name === 'AbortError' || error.code === 'ERR_USE_AFTER_CLOSE') {
+      onLeft()
+      return ''
+    }
     throw error
   } finally {
     rl.close()
   }
+}
+
+/**
+ * A question with yes or no. Enter takes the default; who ends the question has not answered it, and any other word is no yes.
+ * @param {(question: string, onLeft: () => void) => Promise<string>} askPerson @param {string} question @param {'yes' | 'no'} byDefault
+ * @returns {Promise<'yes' | 'no' | 'left'>}
+ */
+export async function confirm(askPerson, question, byDefault) {
+  let left = false
+  const answer = await askPerson(`${question} [${byDefault === 'yes' ? 'Y/n' : 'y/N'}]\n> `, () => {
+    left = true
+  })
+  if (left) return 'left'
+  const word = String(answer).trim()
+  if (word === '') return byDefault
+  return /^y(es)?$/i.test(word) ? 'yes' : 'no'
 }
 
 /**

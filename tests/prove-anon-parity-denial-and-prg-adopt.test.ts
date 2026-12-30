@@ -124,7 +124,7 @@ describe('a) intra_tenant_rbac: a probe answered like the anonymous control sett
       const { out, counters } = await settleRbac(round)
       assert.equal(out.confirmed, false, JSON.stringify(out))
       assert.notEqual(out.failedStage, 'probe_denied_by_target', JSON.stringify(out))
-      assert.equal(out.reasonCode, 'missing_role_restriction_premise')
+      assert.equal(out.reasonCode, 'rbac_probe_not_served')
       const gap = out.facts?.kind === 'role_premise_gap' ? out.facts : null
       assert.equal(gap?.probeServed, false, JSON.stringify(out.facts))
       assert.deepEqual([gap?.peerPivot, gap?.crossTenantPivot], [null, null])

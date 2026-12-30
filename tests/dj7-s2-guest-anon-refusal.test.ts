@@ -430,7 +430,7 @@ describe('DJ-7 S2 intra-tenant RBAC: the warmed guest control and the role round
   it('clean twin: the member is denied 403, never confirms', async () => {
     const { out } = await startRbacFixture('denied')
     assert.equal(out.confirmed, false, brief(out))
-    assert.equal(out.reasonCode, 'missing_role_restriction_premise', brief(out))
+    assert.equal(out.reasonCode, 'rbac_probe_not_served', brief(out))
   })
 
   it('FP2a guest-session 403 (a cookieless client may edit): never a refusal, never confirms', async () => {

@@ -61,6 +61,7 @@ import {
   type WarmUnitRun,
 } from './fast-test-warm-units.mts'
 import { pipedChildExit } from './exit-settled-spawn.mts'
+import { signalGroupOrThrow } from './process-group-reaper.mts'
 import {
   type ChildExit,
   childVerdict,
@@ -544,14 +545,8 @@ function startWorker(
 
 /** SIGKILL the slot's process group and wait for the exit (idempotent). */
 async function terminateWorker(slot: WorkerSlot): Promise<void> {
-  const pid = slot.child.pid
-  if (pid !== undefined && slot.child.exitCode === null && slot.child.signalCode === null) {
-    try {
-      process.kill(-pid, 'SIGKILL')
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== 'ESRCH') throw err
-    }
-  }
+  const { pid, exitCode, signalCode } = slot.child
+  if (exitCode === null && signalCode === null) signalGroupOrThrow(pid, 'SIGKILL')
   await slot.exited
 }
 

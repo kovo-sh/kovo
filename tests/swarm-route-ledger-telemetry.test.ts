@@ -27,7 +27,6 @@ import {
 } from '../src/server/engine/coding-swarm/root-finish-telemetry.ts'
 import { parseSpawnFocus } from '../src/server/engine/coding-swarm/root-spawn-focus.ts'
 import {
-  ROOT_ONLY_LEAD_AREA,
   SwarmBoard,
   UNANCHORED_LEAD,
   WHOLE_TARGET_LEASE_AREA,
@@ -211,7 +210,7 @@ describe('(d) Root footer delta', () => {
 })
 
 describe('(e) browser coverage leads', () => {
-  test('unexplored_template is handed off once; a Root-only lead on its route anchors a spawn on any area', () => {
+  test('unexplored_template is handed off once; a lead on its route anchors a spawn on any area', () => {
     const board = new SwarmBoard(() => {})
     for (const [id, area] of [
       ['w1', 'src/api'],
@@ -231,18 +230,18 @@ describe('(e) browser coverage leads', () => {
     const { origin } = anomalies[0]!.servedBy
     const anchor = { origin, route: anomalies[0]!.route, oracle: null }
     const authorship = { kind: 'model_authored' } as const
-    board.postLead('w9', ROOT_ONLY_LEAD_AREA, 'unexplored export', authorship, anchor)
+    board.postLead('w9', 'web/exports', 'unexplored export', authorship, anchor)
     const leads = () =>
       board
         .readDeltaSince(0)
         .events.flatMap(e => (e.kind === 'note' && e.audience === 'lead' ? [e] : []))
     assert.deepEqual(
       leads().map(l => [l.targetArea, l.route]),
-      [[ROOT_ONLY_LEAD_AREA, 'GET /api/exports/:id']],
+      [['web/exports', 'GET /api/exports/:id']],
     )
     const leadsSeenBy = (id: string) =>
       board.readScopedDeltaFor(id, 0).events.filter(e => e.kind === 'note').length
-    assert.deepEqual([leadsSeenBy('w1'), leadsSeenBy('w2')], [0, 0])
+    assert.deepEqual([leadsSeenBy('w1'), leadsSeenBy('w2')], [0, 1], 'only an overlapping area')
     const focus = parseSpawnFocus({ lead: leads()[0]!.seq }, board, () => null)
     assert.ok(typeof focus !== 'string' && focus.lead?.route === 'GET /api/exports/:id')
 

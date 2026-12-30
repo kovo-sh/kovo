@@ -77,9 +77,9 @@ export function parseRamMounts(
 /** The SQLite databases of a container's app, and what could not be read or did not fit. */
 export interface FoundSqlite {
   readonly files: readonly string[]
-  /** Reads that failed: a database may be there. */
+  /** Places that were not read, or that a setting leaves open: a database may be there. */
   readonly unread: readonly string[]
-  /** Settings that name a file which is not there, and that no file found fits: the app may still make it. */
+  /** Settings whose literal path has no file, and that no file found fits: the app may still make it. */
   readonly awaited: readonly string[]
   /** For the log only; none of them holds a value of the env. */
   readonly notes: readonly string[]
@@ -94,6 +94,11 @@ const isNoSuchFile = (err: unknown): boolean =>
 /** Whether the engine could not start the program of an `exec`: there is none of that name (127), or it does not run (126). */
 const isNotStarted = (err: unknown): boolean =>
   err instanceof EngineArgvExitError && (err.exitCode === 127 || err.exitCode === 126)
+
+/** Whether the app expands or decodes `path` before it opens it: that nothing is at `path` as written then says nothing. */
+const isUnexpanded = (path: string): boolean =>
+  // @syntactic-regex: wire-grammar the signs of `$NAME`, `${NAME}`, `%name%`, `{name}` and of a percent-encoded byte in a path
+  /[$%{]/.test(path)
 
 const runAdmitted = async (
   exec: Pick<DbPlantExecutor, 'run'>,
@@ -265,7 +270,10 @@ export async function findSqlite(
     case 'lacks': {
       notes.push(`the image has no usable ${search.program}: read from outside`)
       const inMemory = roots.filter(root => isInMemory(root, meta))
-      if (inMemory.length > 0) notes.push(`in memory, not looked at: ${inMemory.join(' ')}`)
+      // Every container has a `/dev/shm`, so that one alone is no sign of state; the others are folders of the app.
+      const ownRoots = sqliteRootsOf({ ...meta, ram: { ...meta.ram, shm: 'absent' } })
+      for (const root of inMemory)
+        (ownRoots.includes(root) ? unread : notes).push(`${root}: in memory, not looked at`)
       const onDisk = roots.filter(root => !inMemory.includes(root))
       // The archive of a folder holds what is mounted below it, too.
       const outermost = onDisk.filter(root => !onDisk.some(over => root.startsWith(`${over}/`)))
@@ -300,7 +308,10 @@ export async function findSqlite(
       const real = await read(runAdmitted(exec, readlink, signal).then(linesOf))
       if (real instanceof Error || !real.some(file => found.has(file))) found.add(path)
     } else if (!isNoSuchFile(files)) unread.push(`${who}: ${files.message}`)
-    else if (!isMeant) awaited.push(`${who} names no SQLite file that is there`)
+    else if (isMeant) continue
+    else if (isUnexpanded(path))
+      unread.push(`${who} names no SQLite file that is there: its placeholder is not resolved`)
+    else awaited.push(`${who} names no SQLite file that is there`)
   }
   return { files: [...found].sort(), unread, awaited, notes }
 }

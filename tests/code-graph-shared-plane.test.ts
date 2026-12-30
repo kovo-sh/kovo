@@ -41,6 +41,7 @@ import {
   dispatchCodingSwarmToolCall,
 } from '../src/server/engine/coding-swarm/tool-surface.ts'
 import { CODE_GRAPH_CORPUS, writeCodeGraphCorpus } from './helpers/code-graph-corpus.ts'
+import { codeGraphSettled } from './helpers/code-graph-settled.ts'
 
 const dirs: string[] = []
 const tmp = (prefix: string): string => {
@@ -51,11 +52,10 @@ const tmp = (prefix: string): string => {
 
 type Counters = Record<string, number>
 
-/** Seed a plane from `repoRoot`: the seed itself resolves once the code-graph build settled (built or failed). */
+/** Seed a plane from `repoRoot`; the seed resolves beside the build, so `drain` or `codeGraphSettled` ends it. */
 async function seed(
   repoRoot: string | null,
   sharedDir: string,
-  signal: AbortSignal = new AbortController().signal,
 ): Promise<{ counters: Counters; drain: () => Promise<void> }> {
   const counters: Counters = {}
   const surface = createSeamSurface({
@@ -69,7 +69,7 @@ async function seed(
     rolePairs: () => [],
     bump: (name, delta = 1) => void (counters[name] = (counters[name] ?? 0) + delta),
   })
-  await surface.seedSharedPlane(sharedDir, signal)
+  await surface.seedSharedPlane(sharedDir, new AbortController().signal)
   return { counters, drain: () => surface.drainCodeGraph() }
 }
 
@@ -90,6 +90,7 @@ describe('code graph on the run-shared plane', () => {
     shared = tmp('kovo-cg-plane-')
     plane = { hostDir: shared, mountedAt: '/kovo-shared' }
     counters = (await seed(repo, shared)).counters
+    await codeGraphSettled(shared)
   })
   after(() => {
     for (const d of dirs) rmSync(d, { recursive: true, force: true })
@@ -121,6 +122,7 @@ describe('code graph on the run-shared plane', () => {
     mkdirSync(join(broken, CODE_GRAPH_DB_FILE))
     writeFileSync(join(broken, CODE_GRAPH_DB_FILE, 'occupied'), '')
     const c = (await seed(repo, broken)).counters
+    await codeGraphSettled(broken)
     assert.equal(c['surface.code_graph.build_failed'], 1)
     assert.equal(c['surface.code_graph.built'], undefined)
     assert.equal(c['surface.mounted'], 1, 'the topology docs were still seeded')
@@ -138,42 +140,19 @@ describe('code graph on the run-shared plane', () => {
     assert.ok(!r.text.includes(broken), 'never a host path')
   })
 
-  it('fail-open abort: an aborted seed resolves at once, counted; the teardown aborts and joins the build', async () => {
+  it('the seed never waits for the build, whose status reads pending; the teardown aborts and joins it', async () => {
     const aborted = tmp('kovo-cg-aborted-')
-    const ac = new AbortController()
-    ac.abort(new Error('run stopped'))
-    const { counters: c, drain } = await seed(repo, aborted, ac.signal)
-    assert.equal(c['surface.code_graph.stage_wait_aborted'], 1)
+    const { counters: c, drain } = await seed(repo, aborted)
     assert.equal(c['surface.code_graph.built'], undefined, 'the seed did not wait for the build')
+    assert.match(
+      codeGraphOpeningLine({ hostDir: aborted, mountedAt: '/kovo-shared' }),
+      /^Code graph: still building; use rg/,
+    )
     assert.equal(c['surface.mounted'], 1, 'the topology docs were still seeded')
     await drain()
     assert.equal(c['surface.code_graph.build_aborted'], 1, 'drainCodeGraph ended the live build')
     assert.equal(c['surface.code_graph.build_failed'], undefined, 'an abort is not a failure')
     assert.ok(!existsSync(join(aborted, CODE_GRAPH_SUMMARY_FILE)), 'nothing was published')
-  })
-
-  it('fail-open abort mid-build: aborting the signal releases the wait before the build settles', async () => {
-    const mid = tmp('kovo-cg-mid-')
-    const ac = new AbortController()
-    const counters: Counters = {}
-    const surface = createSeamSurface({
-      timeline: UNRECORDED_TURN0,
-      runtime: liveHostRuntime,
-      repoRoot: repo,
-      origins: ['http://127.0.0.1:9'],
-      externalReport: null,
-      runtimeSpecRows: [],
-      listTemplates: () => [],
-      rolePairs: () => [],
-      bump: (name, delta = 1) => void (counters[name] = (counters[name] ?? 0) + delta),
-    })
-    const seeding = surface.seedSharedPlane(mid, ac.signal)
-    ac.abort(new Error('sandbox disposed'))
-    await seeding
-    assert.equal(counters['surface.code_graph.stage_wait_aborted'], 1)
-    assert.equal(counters['surface.code_graph.built'], undefined)
-    await surface.drainCodeGraph()
-    assert.equal(counters['surface.code_graph.build_aborted'], 1)
   })
 
   it('a black-box run stages no graph', async () => {

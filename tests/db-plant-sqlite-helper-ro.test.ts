@@ -33,8 +33,11 @@ import {
   sqliteScriptFrame,
   sqliteSessionArgv,
 } from '../src/server/runtime/lab/db-plant-sqlite-client.ts'
+import { discoverKovoLabDbConnections } from '../src/server/runtime/lab/lab-db-scope-kovo.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
+import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 import { strangerOwned } from './helpers/owner-labels.ts'
+import { realPath, sqliteFiles } from './helpers/sqlite-archives.ts'
 
 const HELPER = { kind: 'helper_container', user: '1000:1000' } as const
 const COPY_DIR = '/kovo-wal-copy'
@@ -63,6 +66,60 @@ describe('the SQLite helper mounts', () => {
     const argv = sqliteClientArgv(conn, HELPER, 'DELETE FROM t', 'write')
     assert.equal(volumesFrom(argv), 'app')
     assert.equal(argv.includes('--tmpfs'), false)
+  })
+})
+
+describe('the SQLite helper labels', () => {
+  const RUN = 'run-app-a'
+  const helperArgvs = (conn: Parameters<typeof sqliteSessionArgv>[0]): string[][] => [
+    sqliteClientProbeArgv(conn, 'helper_container'),
+    sqliteClientArgv(conn, HELPER, 'SELECT 1', 'read'),
+    sqliteClientArgv(conn, HELPER, 'DELETE FROM t', 'write'),
+    sqliteSessionArgv(conn, HELPER),
+  ]
+  const LABELS = [
+    ...['--label', 'dev.kovo.lab=1', '--label', `dev.kovo.run=${RUN}`],
+    ...['--label', 'dev.kovo.role=sqlite-helper'],
+  ]
+
+  it('name the run and the role, never a service, and change nothing else of the argv', () => {
+    const unlabelled = helperArgvs(at('/data/app.db'))
+    for (const [i, argv] of helperArgvs({ ...at('/data/app.db'), runId: RUN }).entries()) {
+      assert.equal(assertSandboxRuleArgv(argv, 'lab'), 'run')
+      const from = argv.indexOf('--label')
+      assert.deepEqual(argv.slice(from, from + LABELS.length), LABELS)
+      assert.deepEqual(argv.toSpliced(from, LABELS.length), unlabelled[i])
+      assert.ok(!argv.some(arg => arg.includes('dev.kovo.service')))
+    }
+    assert.ok(!unlabelled.flat().includes('--label'), 'no run, no label')
+  })
+
+  it('reach every file of a booted lab, whose discovery passes its own running helper by', async t => {
+    const [app, helper] = ['a'.repeat(64), 'b'.repeat(64)]
+    const touched: string[] = []
+    const doc = ['/app-a', [], '/srv', [], {}, null, 'private']
+    const found = await discoverKovoLabDbConnections(
+      {
+        run: async argv => {
+          assertSandboxRuleArgv(argv, 'lab')
+          if (argv[0] === 'ps') return `${app} \n${helper} sqlite-helper\n`
+          touched.push(...argv)
+          return argv[0] === 'inspect'
+            ? JSON.stringify(doc)
+            : (realPath(argv) ?? assert.fail(argv.join(' ')))
+        },
+        listSqliteFiles: async (query, signal) => {
+          touched.push(...query.argv)
+          return sqliteFiles(['/srv/app.db'])(query, signal)
+        },
+        readSession: HERMETIC_READS,
+      },
+      { kind: 'kovo_lab', runId: RUN },
+      t.signal,
+      new Set(),
+    )
+    assert.deepEqual(found, { conns: [{ ...at('/srv/app.db', app), runId: RUN }], gaps: [] })
+    assert.ok(touched.includes(app) && !touched.includes(helper))
   })
 })
 

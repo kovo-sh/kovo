@@ -34,6 +34,7 @@ import type { Store } from '../src/server/store.ts'
 import { writeCodeGraphCorpus } from './helpers/code-graph-corpus.ts'
 import { runRootOverCorpus } from './helpers/code-graph-root-run.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
+import { codeGraphSettled } from './helpers/code-graph-settled.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const PASSWORD = 'planted-Passw0rd-7f3a91'
@@ -95,6 +96,8 @@ async function openRun(t: TestContext, repoDir: string | null) {
       ...{ model: 'mock', contextWindow: 200_000, calls: () => 0, spendUsd: () => 0 },
       complete: async (request: SwarmLlmRequest) => {
         opening = structuredClone(request.messages)
+        // The Root opens beside the build; the timeline under test is the finished one.
+        if (repoDir !== null) await codeGraphSettled(join(scratch, 'shared'))
         stop.abort(new Error('the test saw the first turn'))
         throw stop.signal.reason
       },

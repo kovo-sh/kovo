@@ -5,6 +5,7 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import { basename } from 'node:path'
 import { closeExit, exitStatus } from './merge-infra-verdict.mts'
+import { signalGroupOrThrow } from './process-group-reaper.mts'
 
 const OUTPUT_TAIL_BYTES = 64 * 1024
 /** SIGTERM -> SIGKILL escalation grace. */
@@ -75,11 +76,11 @@ export function runProcess(
     const signal = (sig: NodeJS.Signals): void => {
       if (child.pid === undefined) return
       try {
-        if (processGroup) process.kill(-child.pid, sig)
+        if (processGroup) signalGroupOrThrow(child.pid, sig)
         else child.kill(sig)
       } catch (err) {
-        if (errCode(err) !== 'ESRCH')
-          keep(`\n[kernel-review] ${sig} to ${child.pid} failed: ${errCode(err) ?? errText(err)}\n`)
+        // A group that is gone and a child that is gone (`child.kill` answers false) do not throw.
+        keep(`\n[kernel-review] ${sig} to ${child.pid} failed: ${errCode(err) ?? errText(err)}\n`)
       }
     }
     const result = (code: number): Unsettled => {
