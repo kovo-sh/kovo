@@ -328,10 +328,6 @@ export class FindingsRepository extends FindingsInventoryRepository {
       )
 
       const existingMeta = existing ? extractCoverageEvidenceMetadata(existing) : null
-      const mergedRoutes = [...new Set([
-        ...(existingMeta?.routes ?? []),
-        ...(cleanRoute ? [cleanRoute] : []),
-      ])]
       const mergedExchangeIds = [...new Set([
         ...(existingMeta?.exchangeIds ?? []),
         ...verifiedExchangeIds,
@@ -369,6 +365,7 @@ export class FindingsRepository extends FindingsInventoryRepository {
 
         if (!blockDemotion && activeConfirmedForCell) {
           blockDemotion = true
+          allowDemotionFromReported = false
           preservedFindingId = activeConfirmedForCell.id
         }
 
@@ -404,7 +401,7 @@ export class FindingsRepository extends FindingsInventoryRepository {
       }
 
       const finalSummary = appendCoverageEvidenceMetadata(effectiveSummaryBase, {
-        routes: mergedRoutes,
+        routes: routeMerge.routes,
         routeStatuses: routeMerge.routeStatuses,
         branchKey: mergedBranchKey,
         exchangeIds: mergedExchangeIds,
