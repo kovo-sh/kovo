@@ -34,6 +34,7 @@ import {
   remoteFallbackReason,
   withPostJobPlacement,
   type PostJobDeps,
+  type PostJobPlacement,
 } from './post-job-placement.mts'
 import {
   runCommitTrailerGuards,
@@ -47,7 +48,8 @@ import {
   RESULT_MARKER,
   TREE_CLI_EXITS,
 } from './pre-enqueue-tree-result.mts'
-import { tryPreEnqueueFanout } from './pre-enqueue-sharded.mts'
+import type { BlockingStep } from './pool-lease-hold.mts'
+import { startUnplacedFanout, tryPreEnqueueFanout } from './pre-enqueue-sharded.mts'
 import {
   formatPhaseFields,
   planTimed,
@@ -154,6 +156,8 @@ export interface PreEnqueueStats {
   /** Files that passed only on a tests-only machine (tests-only-trust.mts). Such a result is no proof for a landing:
    *  its verdict row says so (pre-enqueue-deferral.mts). */
   testsOnlyPassed?: string[]
+  /** How long test shards ran before the check's worker was placed (pre-enqueue-mac-first.mts); absent: none waited. */
+  testsBeforePrimaryMs?: number
 }
 export type PreEnqueueResult =
   /** `ran`: the fast suites the runner passed (the fan-out's exact-cover check; absent / [] = none). */
@@ -446,7 +450,23 @@ export function runPlacedPreEnqueueCheck(
   const kind = POST_JOB_KIND.preEnqueue
   const warmBuildInfo = input.warmBuildInfo ?? join(input.repoRoot, LOCAL_BUILDINFO)
   return runPrepared(input, deps, (prep, stats, setup) => {
-    const checked = withPostJobPlacement(job, kind, post, (p, step) => {
+    const fanout = runsTests(env)
+    // The node selects the tests, but only this host has the train's failure history: read once, sent to either path.
+    let sent: ReturnType<typeof resolveSentGateFailures> | null = null
+    const gateFailuresOf = () =>
+      fanout && !pinned
+        ? (sent ??= resolveSentGateFailures(input.repoRoot, env, input.branch, prep.changedFiles))
+        : null
+    // Tests-only machines start while the placement waits (pre-enqueue-mac-first.mts); asked once.
+    let unplacedFanout: ReturnType<typeof startUnplacedFanout> | undefined
+    const onWait = () => {
+      if (unplacedFanout !== undefined) return
+      const gateFailures = gateFailuresOf()
+      const { main, tip, merged } = prep
+      const request = gateFailures && { repo: input.repoRoot, main, tip, merged, gateFailures }
+      unplacedFanout = request && startUnplacedFanout(request, { env, spawn, say: place.say })
+    }
+    const placedCheck = (p: PostJobPlacement, step: BlockingStep): PreEnqueueResult => {
       setup.lap('place_wait') // the wall since the merged commit settled: waiting for a node
       const unplaced = (why: string) =>
         deferToMergeGate('setup', `pre-enqueue unplaced: ${why}`, stats)
@@ -458,14 +478,10 @@ export function runPlacedPreEnqueueCheck(
               warmBuildInfo,
               tests: pinned,
             })
+      if (p.where !== 'remote') unplacedFanout?.abandon()
       if (p.where === 'unplaced') return deferToMergeGate('unplaced', p.reason, stats) // nothing ran
       if (p.where === 'local') return local(p.why)
-      const fanout = runsTests(env)
-      // The node selects the tests, but only this host has the train's failure history: read once, sent to either path.
-      const gateFailures =
-        fanout && !pinned
-          ? resolveSentGateFailures(input.repoRoot, env, input.branch, prep.changedFiles)
-          : null
+      const gateFailures = gateFailuresOf()
       const primary = { repo: input.repoRoot, ...prep, primary: p }
       const sharded =
         gateFailures &&
@@ -473,6 +489,7 @@ export function runPlacedPreEnqueueCheck(
           spawn,
           env,
           step,
+          unplaced: unplacedFanout ?? null,
           say: place.say,
         })
       if (sharded)
@@ -509,7 +526,13 @@ export function runPlacedPreEnqueueCheck(
       const fault = why ?? 'no remote verdict'
       const fb = logPostJobFallback(job, kind, p, fault, post)
       return fb.to === 'local' ? local(fault) : unplaced(fb.reason)
-    })
+    }
+    let checked: PreEnqueueResult
+    try {
+      checked = withPostJobPlacement(job, kind, { ...post, onWait }, placedCheck)
+    } finally {
+      unplacedFanout?.abandon()
+    }
     const { main, merged } = prep
     return pinned || !runsTests(env)
       ? checked
@@ -595,7 +618,9 @@ export function runPreEnqueueTreeCli(
 export function formatPreEnqueueLine(who: string, r: PreEnqueueResult): string {
   const counts = `selected=${r.selected} elapsed_ms=${r.elapsedMs}${formatPhaseFields(r.phasesMs)}`
   const guards = r.matchedGuards ? ` matched_guards=${r.matchedGuards}` : ''
-  const runner = `${r.sharded === undefined ? '' : ` sharded=${r.sharded}`}${guards}`
+  const early = r.testsBeforePrimaryMs
+  const before = early === undefined ? '' : ` tests_before_primary_ms=${early}`
+  const runner = `${r.sharded === undefined ? '' : ` sharded=${r.sharded}`}${guards}${before}`
   if (!r.ok)
     return `${PRE_ENQUEUE_LINE_TAG.fail} ${who} reason=${r.reason} ${counts}${failureFields(r)}${runner}`
   const diagnostic = preEnqueueDeferral(r)
