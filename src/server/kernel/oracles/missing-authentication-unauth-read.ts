@@ -103,6 +103,8 @@ import { decodeHtmlAttrPlane } from '../support/html-attr-planes.ts'
 import {
   exchangeAuthHeaderPredicate,
   isVolatileTransportHeader,
+  nonCredHeadersMatch,
+  repeatsHeaderName,
 } from '../support/request-credentials.ts'
 import { foldStatus } from '../support/typed-outcome.ts'
 import { oracleFactId, safeSerialize } from '../fact-graph/oracle-fact-adapter.ts'
@@ -120,6 +122,7 @@ import {
   capabilitySized,
   credParts,
   declaredKeys,
+  declaredLiterals,
   decodedPlane,
   probeTokens,
   segDecoded,
@@ -233,7 +236,7 @@ function unauthHeaderProvenance(
     if (isAnonReplayRefused(arm, UNAUTHENTICATED, false)) return true
     if (
       !isCredentialFreeAnon(arm) ||
-      !bouncedOnProbePlane(f, graph, freshAuthGraph, anchorFact, probeFact, victimId)
+      !bouncedOnProbePlane(f, graph, freshAuthGraph, anchorFact, probeFact, victimId, need)
     )
       return false
     // A bounce may not carry an extra non-self-attested header (e.g. `Accept: text/html`) the probe omitted:
@@ -276,8 +279,8 @@ const isNonOwner = (ex: Ex, anchor: Ex): boolean =>
 /**
  * Peer capability-URL witness for an anchor-response id `id` addressed by the probe: an authenticated non-owner of this
  * `round`, sealed strictly after the anchor (`Before`), was refused `forbidden` on the probe's exact request (same
- * concrete object, single query / body reading, same origin and Host). Any non-owner authenticated `2xx` on that target
- * in `principals` (incl. prior runs) vetoes: the URL then serves whoever holds it.
+ * concrete object, single query / body reading, matching non-credential headers, same origin and Host). Any non-owner
+ * authenticated `2xx` on that target in `principals` (incl. prior runs) vetoes: the URL then serves whoever holds it.
  */
 function peerCapabilityWitness(
   anchor: Ex,
@@ -313,10 +316,13 @@ function peerCapabilityWitness(
       isNonOwner(ex, anchor) &&
       !isStale(ex) &&
       !isMethodOverridden(f) &&
+      !repeatsHeaderName(ex) &&
+      !repeatsHeaderName(probe) &&
       hostOf(ex, f) === hostOf(probe, probeFact) &&
       sameConcreteObject(f, probeFact, [id]) &&
       sameQueryReading(f.pathAndQuery, probeFact.pathAndQuery) &&
       sameBodyReading(f, probeFact) &&
+      nonCredHeadersMatch(f, probeFact) &&
       afterAnchor(f)
     )
   })
@@ -382,8 +388,8 @@ function fileBodyAnchorId(b: UnauthAnchorBinding): string | null {
  * DJ-K1 HTML href binding: a non-JSON anchor response (a server-rendered create page) binds the object (else `null`)
  * only when: (1) the anchor request carried the canary and the anonymous probe response serves it; (2) the sealed anchor
  * body decodes to one HTML attribute plane holding an `href` (no character reference) that resolves onto the probe's own
- * origin and path; (3) exactly ONE probe path segment is absent from the anchor's own request (the id the create minted),
- * sub-floor and spelled once, non-root; (4) {@link peerCapabilityWitness}.
+ * origin and path; (3) exactly ONE probe path segment is neither in the anchor's own request nor a word of the declared
+ * route (the id the create minted), sub-floor and spelled once, non-root; (4) {@link peerCapabilityWitness}.
  */
 function htmlHrefAnchorId(b: UnauthAnchorBinding): string | null {
   const canary = b.input.victimCanary,
@@ -411,10 +417,14 @@ function htmlHrefAnchorId(b: UnauthAnchorBinding): string | null {
     )
   })
   if (!linked) return null
+  // A word the declared route spells out was never minted, so only the other segments compete for the id.
+  const toks = probeTokens(pf, { text: '' }, null)
+  if (!toks) return null
+  const literals = declaredLiterals(pf, toks, b.input.declaredProbeRoute ?? { kind: 'unattested' })
   const minted = new Set(
-    pathSegs(pf.pathAndQuery)
-      .slice(1)
-      .filter(s => !requestContainsLiteral(af, s)),
+    pathSegs(pf.pathAndQuery).filter(
+      (s, i) => i > 0 && !literals.has(toks[i]!) && !requestContainsLiteral(af, s),
+    ),
   )
   const [only] = [...minted]
   const id = minted.size === 1 ? singleProbeSegment(pf, only ?? null) : null

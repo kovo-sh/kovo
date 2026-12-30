@@ -1,0 +1,173 @@
+/**
+ * A small stand-in for Google's Firestore emulator: its words, its way to be told who asks, and three rules of
+ * `tests/fixtures/firestore-questions.rules` written out here (`kc_open`, `kc_notes`, `kc_signed`). It is as loose as the real one about
+ * tokens, and it keeps every request it gets, whole.
+ */
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import type { TestContext } from 'node:test'
+import type { Json } from './firestore-questions/values.ts'
+
+export interface Received {
+  readonly method: string
+  readonly path: string
+  readonly authorization: string | undefined
+  readonly body: Json
+}
+interface Said {
+  readonly status: number
+  readonly body: unknown
+}
+const error = (status: number, code: string, message: string): Said => ({
+  status,
+  body: { error: { code: status, message, status: code } },
+})
+const denied = error(403, 'PERMISSION_DENIED', "\nfalse for 'get' @ L18, false for 'get' @ L72")
+const invalid = (message: string): Said => error(400, 'INVALID_ARGUMENT', message)
+/** What a user or a visitor is refused is thrown from wherever it is found. */
+class Refused extends Error {
+  readonly said: Said
+  constructor(said: Said) {
+    super('refused')
+    this.said = said
+  }
+}
+
+export async function startFakeEmulator(t: TestContext) {
+  const documents = new Map<string, Json>()
+  const received: Received[] = []
+  let rules: Said = { status: 200, body: {} }
+  let next: Said | null = null
+  const time = () => new Date().toISOString().replace('Z', '000Z')
+
+  /** The user's id, `null` for a visitor, `owner` for the administrator. */
+  const uidOf = (authorization: string | undefined): string | null => {
+    if (authorization === undefined) return null
+    const token = authorization.slice('Bearer '.length)
+    if (token === 'owner') return 'owner'
+    return JSON.parse(Buffer.from(token.split('.')[1] ?? '', 'base64url').toString()).sub
+  }
+  const mayUse = (uid: string | null, name: string): void => {
+    const collection = name.split('/')[5]
+    const owner = documents.get(name)?.fields?.owner?.stringValue
+    const isAllowed =
+      uid === 'owner' ||
+      collection === 'kc_open' ||
+      (collection === 'kc_signed' && uid !== null) ||
+      (collection === 'kc_notes' && uid !== null && owner === uid)
+    if (!isAllowed) throw new Refused(denied)
+  }
+  const write = (uid: string | null, one: Json): Json => {
+    const name = one.update?.name ?? one.delete
+    mayUse(uid, name)
+    if (one.delete) documents.delete(name)
+    else {
+      const fields = one.update.fields ?? {}
+      const tooLong = Object.entries<Json>(fields).find(([, v]) => v.stringValue?.length > 1048487)
+      if (tooLong)
+        throw new Refused(
+          invalid(`The value of property "${tooLong[0]}" is longer than 1048487 bytes.`),
+        )
+      const old = documents.get(name)
+      const kept = one.updateMask ? old?.fields : {}
+      const createTime = old?.createTime ?? time()
+      documents.set(name, {
+        name,
+        fields: { ...kept, ...fields },
+        createTime,
+        updateTime: time(),
+      })
+    }
+    return { updateTime: time() }
+  }
+  const query = (uid: string | null, { from, where }: Json): Json => {
+    const { collectionId, allDescendants } = from[0]
+    if (/^__.*__$/.test(collectionId))
+      throw new Refused(
+        invalid(`Collection id "${collectionId}" is invalid because it is reserved.`),
+      )
+    const count = where?.fieldFilter?.value?.arrayValue?.values?.length ?? 0
+    if (count > 30) throw new Refused(invalid("'IN' supports up to 30 comparison values."))
+    if (where && count === 0) throw new Refused(invalid("'IN' requires an non-empty ArrayValue."))
+    const found = [...documents.values()].filter(
+      ({ name }) => allDescendants || name.split('/').at(-2) === collectionId,
+    )
+    for (const { name } of found) mayUse(uid, name)
+    const rows = where ? [] : found.map(document => ({ document, readTime: time() }))
+    return [...rows, { readTime: time(), done: true }]
+  }
+
+  const answer = ({ method, path, authorization, body }: Received): Said => {
+    if (path.endsWith(':securityRules')) return rules
+    if (next !== null) {
+      const said = next
+      next = null
+      return said
+    }
+    const uid = uidOf(authorization)
+    const name = decodeURIComponent(path.slice('/v1/'.length).split('?')[0] ?? '')
+    if (method === 'POST' && name.endsWith(':commit'))
+      return {
+        status: 200,
+        body: { writeResults: body.writes.map((one: Json) => write(uid, one)), commitTime: time() },
+      }
+    if (method === 'POST' && name.endsWith(':runQuery'))
+      return { status: 200, body: query(uid, body.structuredQuery) }
+    if (method === 'POST' && name.endsWith(':batchGet'))
+      return {
+        status: 200,
+        body: body.documents.map((one: string) => {
+          mayUse(uid, one)
+          const found = documents.get(one)
+          return { ...(found ? { found } : { missing: one }), readTime: time() }
+        }),
+      }
+    if (method === 'PATCH') write(uid, { update: { name, fields: body.fields } })
+    mayUse(uid, name)
+    const document = documents.get(name)
+    return document === undefined
+      ? error(404, 'NOT_FOUND', `Document (${name}) not found.`)
+      : { status: 200, body: document }
+  }
+
+  const server = createServer(async (req, res) => {
+    let text = ''
+    for await (const chunk of req) text += String(chunk)
+    const { method = '', url = '', headers } = req
+    const got: Received = {
+      ...{ method, path: url, authorization: headers.authorization },
+      body: text === '' ? null : JSON.parse(text),
+    }
+    received.push(got)
+    let said: Said
+    try {
+      said = answer(got)
+    } catch (thrown) {
+      if (!(thrown instanceof Refused)) throw thrown
+      said = thrown.said
+    }
+    res
+      .writeHead(said.status, { 'content-type': 'application/json' })
+      .end(JSON.stringify(said.body))
+  })
+  await new Promise<void>(done => server.listen(0, '127.0.0.1', done))
+  const stop = () => {
+    server.close()
+    server.closeAllConnections()
+  }
+  t.after(stop)
+  return {
+    address: { host: '127.0.0.1', port: (server.address() as AddressInfo).port },
+    /** Every request but those for the rules. */
+    received: () => received.filter(({ path }) => !path.endsWith(':securityRules')),
+    all: received,
+    /** What the next `PUT` of rules gets. */
+    onRules: (said: Said) => void (rules = said),
+    /** What the next call gets, whatever it asks. */
+    answerNext: (status: number, body: unknown) => void (next = { status, body }),
+    refuseNext: (status: number, code: string, message: string) =>
+      void (next = error(status, code, message)),
+    stop,
+  }
+}
+export type FakeEmulator = Awaited<ReturnType<typeof startFakeEmulator>>

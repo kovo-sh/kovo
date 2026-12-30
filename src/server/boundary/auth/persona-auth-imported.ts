@@ -156,7 +156,7 @@ export async function importedLoginStrategy(
       },
       { recovery: 'none' as const },
     ),
-    pageGets: [],
+    ...{ pageGets: [], heldBack: [] },
     session: initial.session,
   }
 }

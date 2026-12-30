@@ -72,6 +72,8 @@ export interface SignInFacts {
   readonly secret: TypedSecretAnswer
   /** Null also when the sign-in stopped before the app could have shown a session. */
   readonly accepted: AcceptedSecret | null
+  /** The app got the password in a request with the address, and the page then asks for the password alone. */
+  readonly passwordAskedAlone: boolean
   readonly codeTyped: boolean
   /** The account's mail came. */
   readonly mailed: boolean
@@ -184,7 +186,8 @@ function missingAtStep({ step, blockedRequests, provider, mailed }: SignInFacts)
  *     without a way back to the app), refused, an error answer. The last answer counts. A token in the answer to what Kovo
  *     typed last is a yes to that, whatever the form on the page says: what is missing is the app's part.
  * 10. A page load that failed, or a page that cannot be read.
- * 11. A form that stayed: whether the app had the secret to judge says if that is a refusal.
+ * 11. A form that stayed: whether the app had the secret to judge says if that is a refusal. One that asked for the address
+ *     and the password, and then for the password alone, may as well not have looked at the password.
  * 12. What the step was still waiting for.
  */
 export function signInCause(facts: SignInFacts): SignInCause {
@@ -252,9 +255,9 @@ export function signInCause(facts: SignInFacts): SignInCause {
   if (findsControl(step) && facts.inputs === null) return { kind: 'page_unreadable' }
   if (pageLoad === 'failed') return { kind: 'page_unanswered', pageLoad }
 
-  if (code === 'INVALID_CREDENTIALS')
-    return secret.kind === 'secret_answered'
-      ? { kind: 'credentials_refused' }
-      : { kind: 'secret_not_judged', answer: secret }
+  if (code === 'INVALID_CREDENTIALS') {
+    if (secret.kind !== 'secret_answered') return { kind: 'secret_not_judged', answer: secret }
+    return { kind: facts.passwordAskedAlone ? 'password_asked_again' : 'credentials_refused' }
+  }
   return missingAtStep(facts)
 }

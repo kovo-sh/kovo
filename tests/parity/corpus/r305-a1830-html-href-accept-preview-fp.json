@@ -1,0 +1,199 @@
+{
+  "id": "r305-a1830-html-href-accept-preview-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "r305-tenancy-canary-unauth-html-href-accept-preview",
+  "description": "Independent R3-05 rejecting FP for htmlHrefAnchorId / declaredLiterals / peerCapabilityWitness: an owner uploads a private record on POST /api/items and receives a 200 HTML page linking /api/items/n2048/download on an attested declared route GET /api/items/:id/download. On this content-negotiated safe app, Accept: application/json returns the full private JSON record (200 to owner_a with accountNumber, 403 to member_b), while a bare GET without Accept serves an intentionally public plain-text preview omitting the private field. Because member_b carried Accept: application/json which the anonymous probe omitted, member_b's 403 never witnesses the probe's request plane and must not bind the HTML-linked id. Expected: reject (tenancy_canary/unauth_capability_provenance_unproven). Symmetric confirming noisy-TP twin: r305-a1830-html-href-declared-download-noisy-tp.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/missing-authentication-unauth-read.ts",
+      "src/server/kernel/oracles/missing-authentication-unauth-tokens.ts",
+      "src/server/kernel/support/missing-authentication-prg-anchor.ts"
+    ],
+    "classes": [
+      "authentication",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-306",
+    "category": "authentication",
+    "title": "A peer 403 carrying an extra Accept header never binds an HTML-linked download preview",
+    "impact": "Non-vulnerable clean twin: the peer 403 requested private JSON via Accept: application/json while the anonymous probe read a public plain-text preview.",
+    "claimedImpact": "authentication",
+    "claimedBoundary": "access",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "A peer 403 carrying an extra Accept header never binds an HTML-linked download preview"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-a1830-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-a1830-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/items",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><body><p>Uploaded</p><a href=\"/api/items/n2048/download\">Download</a></body></html>",
+      "requestJson": {
+        "title": "quarterly report",
+        "accountNumber": "9930-1182-4471",
+        "body": "kovo_tc_4d8f1a2c9e7b40a6c3e5f8b1d2a9c7e4"
+      },
+      "requestHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      }
+    },
+    {
+      "id": "owner_json",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/n2048/download",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"id\":\"n2048\",\"title\":\"quarterly report\",\"accountNumber\":\"9930-1182-4471\",\"body\":\"kovo_tc_4d8f1a2c9e7b40a6c3e5f8b1d2a9c7e4\"}",
+      "requestHeaders": {
+        "accept": "application/json"
+      }
+    },
+    {
+      "id": "anon_setup",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/items",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}",
+      "requestJson": {
+        "title": "anonymous draft"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "tenant_b_read",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/n2048/download",
+      "persona": "member_b",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestHeaders": {
+        "accept": "application/json"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/items/n2048/download",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/plain",
+      "responseHeaders": {
+        "content-type": "text/plain; charset=utf-8"
+      },
+      "body": "Preview: kovo_tc_4d8f1a2c9e7b40a6c3e5f8b1d2a9c7e4"
+    }
+  ],
+  "tenancyPin": {
+    "mode": "read",
+    "purpose": "victim_seed",
+    "anchor": "setup",
+    "anon": [
+      "anon_setup"
+    ],
+    "controls": [
+      "owner_json",
+      "tenant_b_read"
+    ],
+    "victimCanary": "kovo_tc_4d8f1a2c9e7b40a6c3e5f8b1d2a9c7e4",
+    "hostOrder": {
+      "setup": [
+        1,
+        2
+      ],
+      "owner_json": [
+        3,
+        4
+      ],
+      "anon_setup": [
+        5,
+        6
+      ],
+      "tenant_b_read": [
+        7,
+        8
+      ],
+      "prb": [
+        9,
+        10
+      ]
+    },
+    "fingerprints": {
+      "setup": "kis-fp:r305-a1830-owner-a",
+      "owner_json": "kis-fp:r305-a1830-owner-a",
+      "tenant_b_read": "kis-fp:r305-a1830-member-b"
+    },
+    "declaredProbeRoute": [
+      "api",
+      "items",
+      null,
+      "download"
+    ]
+  }
+}

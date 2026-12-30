@@ -137,6 +137,7 @@ const table = (phases: ReturnType<typeof phasesOf>, open: ReadonlySet<string>) =
       panelRowId: null,
       panelTurn: null,
       isStepOpen: false,
+      isPanelOpen: false,
       stepHref: stepId => `/step/${stepId}`,
       onActivate: ignore,
       onOpenChange: ignore,

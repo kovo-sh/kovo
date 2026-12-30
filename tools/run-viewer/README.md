@@ -135,6 +135,13 @@ read the viewer through a teammate's browser, it answers only to the names in `-
 `host:port`) and refuses requests other sites make, except a clicked link that opens a page in a tab. A request for another
 host name is refused with a link to the first name in the list, so put the address people use first, with its port.
 
+## Copy prompt
+
+What failed in a run has a "Copy prompt" button: a failed step, a rejected proof, a review that failed or whose verdict was not
+accepted, and a missed flaw. It copies the recorded error with the run, its Kovo version, its folder and what to find out, for a
+coding agent on the viewer's machine. No model is asked, and a run whose text is withheld has no such button. The text is made
+in `ui/copy-prompt.ts`.
+
 ## Known vulnerabilities
 
 Off by default. A run of an app with an answer key gets a "Known vulnerabilities" page: which known flaws the run's own

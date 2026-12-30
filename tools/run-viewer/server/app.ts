@@ -8,6 +8,7 @@ import { createHash } from 'node:crypto'
 import { lstatSync, readdirSync, readFileSync, unlinkSync } from 'node:fs'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { connect } from 'node:net'
+import { homedir, hostname } from 'node:os'
 import { extname, join, relative, sep } from 'node:path'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
@@ -38,7 +39,7 @@ import {
 } from './known-vulns-pages.ts'
 import { listPage } from './list-page.ts'
 import { listRunFiles, readRunFile } from './run-files.ts'
-import { type FoundRun, RunIndex } from './run-index.ts'
+import { type FoundRun, readRecordedFacts, RunIndex } from './run-index.ts'
 import { lookAtRun, RunRecords, type TextRule } from './run-records.ts'
 import {
   OpenAccessGuard,
@@ -152,6 +153,12 @@ function unlessKnown(value: unknown, known = ''): Response {
   if (known.split(',').some(tag => tag.trim() === etag))
     return new Response(null, { status: 304, headers: { etag, ...VARY } })
   return new Response(body, { headers: { 'content-type': 'application/json', etag } })
+}
+
+/** `~` for the home folder, as a reader on that machine would type it. */
+function folderText(path: string): string {
+  const home = homedir()
+  return path === home || path.startsWith(home + sep) ? `~${path.slice(home.length)}` : path
 }
 
 const textStateOf = (rule: TextRule): TextState =>
@@ -511,6 +518,11 @@ export class RunViewer {
     return {
       ...{ kind: 'open', runId, app: row.app, status, running: status === 'running' },
       name: goal === null ? `Run ${runId.slice(0, 8)}` : redact(goal, [...secrets]),
+      startedAt: row.startedAt,
+      // The list looks into a database only for a copy's version.
+      kovoVersion:
+        row.kovoVersion ?? readRecordedFacts(dataDir, runId, this.workRoot).kovoVersion,
+      folder: { machine: hostname(), path: folderText(dataDir) },
       cursor: open.cursor(),
       text: textStateOf(text),
       hasKnownVulnerabilities: this.knownVulns.hasPageFor(row, caller),

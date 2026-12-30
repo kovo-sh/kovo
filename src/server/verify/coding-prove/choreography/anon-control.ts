@@ -363,7 +363,11 @@ async function sendIsolatedControl(
   const standsIn = (e: RecordedRoundExchange): boolean =>
     (read ? !isUncontrolledSoftError(e) : e.requestBody === parityBody) &&
     negotiationPlanesBind(Object.entries(e.requestHeaders), Object.entries(probe.requestHeaders)).ok
-  if (parityStandsIn && sameOp.some(standsIn)) return
+  if (parityStandsIn && sameOp.some(standsIn)) {
+    // A sibling candidate's control answers for this one under its own tag, redirect re-requests included.
+    state.choreography.transcript.adoptSent(state, sameOp)
+    return
+  }
   if (sameOp.length > 0) count('coding_prove.anon_control.body_parity_resent')
   if (plan.placement === 'before_probe') {
     // The destructive probe already ran: a replay now can never witness the object; the kernel judges the gap.

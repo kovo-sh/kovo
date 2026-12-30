@@ -4,12 +4,15 @@ import type { ChatStep, ReviewOutline } from './shown-answers.ts'
 import { assertNever } from '../../../../src/shared/run-status.ts'
 import { cn } from '../../../../src/components/run/tw.ts'
 import { argumentsPreview, type LongText } from '../../shared.ts'
+import { CopyPromptButton } from '../copy-prompt-button.tsx'
+import type { ReviewerIssue } from '../copy-prompt.ts'
 import { PageLink, type AgentLinks } from './agent-life-line.tsx'
 import { Folded, Message, SUBTLE, TEXT } from './chat-message.tsx'
 import { Explained } from './detail-parts.tsx'
 import { isBlank, LongTextView } from './long-text.tsx'
 import { fmtClock, fmtDuration } from './model.ts'
 import { leadResult, leadStatus, words } from './post-loop-rows.ts'
+import { reviewerSubject, type SubmittedVerdict } from './prompt-subjects.ts'
 import { turnRowNote, type ReviewStep } from './review-turn-rows.ts'
 import { skipSentence } from './skip-reasons.ts'
 import { StatusLabel } from './timeline-table.tsx'
@@ -26,10 +29,13 @@ function Card({
   label,
   kind,
   part,
+  action = null,
   children,
 }: {
   label: string
   kind: string
+  /** A button beside the label. */
+  action?: ReactNode
   /** The name the timeline's rows open it by; null when no row does. */
   part: string | null
   children: ReactNode
@@ -44,11 +50,30 @@ function Card({
         kind === 'sent-back' ? 'border-warn bg-warn-soft' : 'border-line-2 bg-panel',
       )}
     >
-      <h3 className={HEADING}>{label}</h3>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className={HEADING}>{label}</h3>
+        {action}
+      </div>
       {children}
     </section>
   )
 }
+
+/** Asks a coding agent about a verdict Kovo did not accept, or a review or fact check that failed. */
+const IssuePrompt = ({
+  about,
+  ...given
+}: {
+  about: string
+  issue: ReviewerIssue
+  why: LongText
+  verdict: SubmittedVerdict | null
+}) => (
+  <CopyPromptButton
+    about={about}
+    subject={(page, signal) => reviewerSubject(page, given, signal)}
+  />
+)
 
 function Labelled({
   label,
@@ -144,7 +169,21 @@ type SentBack = Extract<ChatStep['detail'], { kind: 'verdict_sent_back' }>
 /** A verdict the reviewer had to correct. */
 export function SentBackCard({ detail: { reason, saved } }: { detail: SentBack }) {
   return (
-    <Card label="Verdict sent back for correction" kind="sent-back" part={null}>
+    <Card
+      label="Verdict sent back for correction"
+      kind="sent-back"
+      part={null}
+      action={
+        <IssuePrompt
+          about="verdict sent back"
+          issue="verdict_sent_back"
+          why={reason}
+          verdict={
+            saved.kind === 'saved' ? { kind: 'call', arguments: saved.value.arguments } : null
+          }
+        />
+      }
+    >
       <Labelled label="Kovo answered" text={reason} />
       {saved.kind === 'saved' ? (
         <Folded title="The verdict as submitted" text={saved.value.arguments} show={argumentsPreview} />
@@ -161,13 +200,22 @@ interface Links extends AgentLinks {
 }
 
 export function ReviewClosing({ review, ...links }: { review: ReviewOutline } & Links) {
-  const { verdict, factCheck, sentBackRecorded, teamOnly } = review
+  const { result, verdict, factCheck, sentBackRecorded, teamOnly } = review
+  const submitted: SubmittedVerdict | null =
+    verdict !== null && 'citations' in verdict ? { kind: 'card', verdict } : null
+  const failure = resultIssue(result)
+  const checkIssue = factCheck?.kind === 'recorded' ? factCheckIssue(factCheck.outcome) : null
   return (
     <div className="flex flex-col">
       {!sentBackRecorded && (
         <p className={SUBTLE}>Verdicts sent back for correction: not recorded</p>
       )}
-      <Card label="Result" kind="result" part={null}>
+      <Card
+        label="Result"
+        kind="result"
+        part={null}
+        action={failure && <IssuePrompt about="result" {...failure} verdict={submitted} />}
+      >
         <Result review={review} />
       </Card>
       {verdict !== null && (
@@ -184,6 +232,9 @@ export function ReviewClosing({ review, ...links }: { review: ReviewOutline } & 
           label="Fact check by a second model"
           kind="fact-check"
           part={factCheck.kind === 'recorded' ? `check-${factCheck.startedAt}` : null}
+          action={
+            checkIssue && <IssuePrompt about="fact check" {...checkIssue} verdict={submitted} />
+          }
         >
           {factCheck.kind === 'recorded' ? (
             <FactCheckBody check={factCheck} />
@@ -202,6 +253,62 @@ export function ReviewClosing({ review, ...links }: { review: ReviewOutline } & 
       </Card>
     </div>
   )
+}
+
+type Issue = { readonly issue: ReviewerIssue; readonly why: string }
+
+/** Null for a result nothing went wrong with. A review the run's end cut off is no failure either. */
+function resultIssue(result: ReviewOutline['result']): Issue | null {
+  switch (result.kind) {
+    case 'verdict_dropped':
+    case 'failed_unusable_reply': {
+      const issue = result.kind === 'verdict_dropped' ? 'verdict_dropped' : 'review_failed'
+      return { issue, why: [result.reason, result.detail].filter(Boolean).join(': ') }
+    }
+    case 'failed_budget':
+    case 'failed_model':
+    case 'failed_request_size':
+    case 'failed_host': {
+      const { name, code, message } = result.error
+      const why = [result.kind, name, code, message].filter(Boolean).join(': ')
+      return { issue: 'review_failed', why }
+    }
+    case 'failed_timeout':
+      return { issue: 'review_failed', why: `${result.kind}: the review ran out of time` }
+    case 'flaw_seen_live':
+    case 'flaw_source_only':
+    case 'no_violation':
+    case 'not_enough_evidence':
+    case 'skipped':
+    case 'merged':
+    case 'interrupted':
+    case 'not_reached':
+    case 'running':
+    case 'did_not_finish':
+      return null
+    default:
+      return assertNever(result)
+  }
+}
+
+/** Null for a check that accepted the verdict, or that the run's end cut off. */
+function factCheckIssue(outcome: FactCheck['outcome']): Issue | null {
+  const why = factCheckText(outcome)
+  switch (outcome.kind) {
+    case 'contradicted':
+    case 'self_inconsistent':
+    case 'not_established':
+      return { issue: 'fact_check_rejected', why }
+    case 'decode_failed':
+    case 'unverifiable':
+    case 'failed':
+      return { issue: 'fact_check_failed', why }
+    case 'consistent':
+    case 'did_not_finish':
+      return null
+    default:
+      return assertNever(outcome)
+  }
 }
 
 /** Which of a case's two reviews its result is from. */

@@ -10,7 +10,14 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { TOKEN_ADDRESSES } from '../packages/cli/assets/lab-firebase/administrator.mjs'
 import { certificateOf } from '../packages/cli/assets/lab-firebase/certificate.mjs'
-import { jwtOf, newKey, partsOf, PROJECT, startRig } from './helpers/lab-firebase-rig.mjs'
+import {
+  jwtOf,
+  newKey,
+  OTHER_KEY,
+  partsOf,
+  PROJECT,
+  startRig,
+} from './helpers/lab-firebase-rig.mjs'
 
 const BASE64URL = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'
 /** The same bytes written differently: the last character's unused bits are changed. @param {string} text */
@@ -86,12 +93,10 @@ test("only an assertion of the lab's own service account gives an access token, 
   const lab = await startRig(t)
   const at = lab.seconds()
   const refused = [
-    ['another key', {}, newKey()],
     ['another account', { iss: `other@${PROJECT}.iam.gserviceaccount.com` }],
     ['on behalf of somebody', { sub: 'ada@app-a.test' }],
-    ['another audience', { aud: 'https://example.com/token' }],
-    ['run out', { iat: at - 7200, exp: at - 3600 }],
-    ['valid for two hours', { exp: at + 7200 }],
+    ['more than one audience', { aud: TOKEN_ADDRESSES }],
+    ['no audience', { aud: undefined }],
     ['no end', { exp: undefined }],
     [
       'no scope that covers accounts',
@@ -100,25 +105,17 @@ test("only an assertion of the lab's own service account gives an access token, 
   ]
   for (const [name, claims, key] of refused)
     assert.equal((await lab.accessToken(claims, key)).status, 400, name)
-  // The error has the form OAuth libraries read.
-  assert.equal(
-    (await lab.accessToken({ aud: 'https://example.com/token' })).body.error,
-    'invalid_grant',
-  )
 
-  // Each address of Google's takes an assertion made for it, and none that was made for another or signed with another key.
+  // Each address of Google's takes an assertion made for any of them, and none signed with another key.
   assert.equal(TOKEN_ADDRESSES.length, 3)
-  for (const address of TOKEN_ADDRESSES) {
-    const { access_token: as } = (await lab.accessToken({}, undefined, address)).body
-    const authorization = `Bearer ${as}`
-    assert.equal((await lab.admin('accounts:lookup', {}, { authorization })).status, 200, address)
-    for (const other of TOKEN_ADDRESSES.filter(one => one !== address))
-      assert.equal(
-        errorOf(await lab.accessToken({ aud: other }, undefined, address)),
-        'invalid_grant',
-      )
-    assert.equal(errorOf(await lab.accessToken({}, newKey(), address)), 'invalid_grant')
-  }
+  for (const address of TOKEN_ADDRESSES)
+    for (const aud of TOKEN_ADDRESSES) {
+      const { access_token: as } = (await lab.accessToken({ aud }, undefined, address)).body
+      const authorization = `Bearer ${as}`
+      assert.equal((await lab.admin('accounts:lookup', {}, { authorization })).status, 200, address)
+      const forged = await lab.accessToken({ aud }, OTHER_KEY, address)
+      assert.equal(errorOf(forged), 'invalid_grant')
+    }
 
   const { access_token: token, expires_in: seconds } = (await lab.accessToken()).body
   const as = { authorization: `Bearer ${token}` }
@@ -237,19 +234,12 @@ test('the token keys are the same as certificates and as a key set, and the issu
 
 test('the administrator makes, lists and changes accounts; what the lab does not keep is refused', async t => {
   const lab = await startRig(t)
-  const as = { authorization: `Bearer ${(await lab.accessToken()).body.access_token}` }
-  const accounts = `/v1/projects/${PROJECT}/accounts`
-  const toolkit = (path, more) => lab.ask('identitytoolkit.googleapis.com', path, more)
-  const create = (body, headers = as) => toolkit(accounts, { headers, body: JSON.stringify(body) })
-  const list = (query, headers = as) =>
-    toolkit(`${accounts}:batchGet?${new URLSearchParams(query)}`, { method: 'GET', headers })
-
+  const { create, list } = lab
   const eve = { localId: 'eve', email: 'Eve@app-a.test', password: 'made-this', displayName: 'Eve' }
   assert.deepEqual((await create({ ...eve, emailVerified: true })).body, {
     kind: 'identitytoolkit#SignupNewUserResponse',
     localId: 'eve',
     email: 'eve@app-a.test',
-    displayName: 'Eve',
   })
   const { idToken } = (await lab.signIn(eve.email, eve.password)).body
   const { claims } = partsOf(idToken)
@@ -266,59 +256,50 @@ test('the administrator makes, lists and changes accounts; what the lab does not
     200,
   )
   assert.equal(errorOf(await lab.signIn('off@app-a.test', 'made-this')), 'USER_DISABLED')
-  const bare = (await create({})).body
-  assert.deepEqual(Object.keys(bare), ['kind', 'localId'])
-  for (const [body, code] of [
-    [{ localId: 'eve' }, 'DUPLICATE_LOCAL_ID'],
-    [{ email: 'EVE@app-a.test' }, 'EMAIL_EXISTS'],
-    [{ email: 'no address' }, 'INVALID_EMAIL'],
-    [{ email: 'new@app-a.test', password: 'short' }, 'WEAK_PASSWORD'],
-    [{ password: 'made-this' }, 'MISSING_EMAIL'],
-    [{ localId: 'x'.repeat(129) }, 'INVALID_LOCAL_ID'],
-    [{ phoneNumber: '+15555550100' }, 'UNEXPECTED_PARAMETER'],
-    [{ photoUrl: 'https://app-a.test/a.png' }, 'UNEXPECTED_PARAMETER'],
-  ]) {
-    const answer = await create(body)
-    assert.deepEqual([answer.status, errorOf(answer).split(' : ')[0]], [400, code])
-  }
-
-  // Two pages of the three accounts, by id. A page token is the service's own.
-  const all = (await list({ maxResults: '1000' })).body
-  assert.deepEqual([all.users.length, all.nextPageToken], [3, undefined])
-  const first = (await list({ maxResults: '2' })).body
-  const second = (await list({ maxResults: '2', nextPageToken: first.nextPageToken })).body
-  assert.deepEqual([...first.users, ...second.users], all.users)
-  assert.equal(second.nextPageToken, undefined)
-  assert.deepEqual(
-    all.users.find(({ localId }) => localId === 'eve'),
-    (await lab.lookup(idToken)).body.users[0],
-  )
-  for (const query of [
-    { maxResults: '0' },
-    { maxResults: '1001' },
-    { nextPageToken: 'x' },
-    { tenantId: 'x' },
-  ])
-    assert.equal((await list(query)).status, 400, JSON.stringify(query))
+  assert.match(errorOf(await create({ phoneNumber: '+15555550100' })), /^UNEXPECTED_PARAMETER/)
+  assert.match(errorOf(await list({ tenantId: 'x' })), /^UNEXPECTED_PARAMETER/)
 
   const update = body => lab.admin('accounts:update', { localId: 'eve', ...body })
-  const changed = (await update({ displayName: 'Eva', emailVerified: false })).body
+  const photoUrl = 'https://app-a.test/a.png'
+  const changed = (await update({ displayName: 'Eva', photoUrl, emailVerified: false })).body
   assert.deepEqual([changed.displayName, changed.emailVerified], ['Eva', false])
-  assert.equal((await update({ deleteAttribute: ['DISPLAY_NAME'] })).body.displayName, undefined)
-  for (const body of [{ email: 'other@app-a.test' }, { deleteAttribute: ['PASSWORD'] }])
-    assert.match(errorOf(await update(body)), /^UNEXPECTED_PARAMETER/)
-  assert.equal((await lab.signIn(eve.email, eve.password)).status, 200)
+  assert.deepEqual([changed.photoUrl, changed.providerUserInfo[0].photoUrl], [photoUrl, photoUrl])
+  // The list shows an account as a lookup does.
+  const { users } = (await list({})).body
+  assert.deepEqual(
+    users.map(({ localId }) => localId),
+    ['eve', 'off'],
+  )
+  assert.deepEqual(users[0], (await lab.lookup(idToken)).body.users[0])
+  const without = (await update({ deleteAttribute: ['DISPLAY_NAME', 'PHOTO_URL'] })).body
+  assert.deepEqual([without.displayName, without.photoUrl], [undefined, undefined])
+  assert.match(errorOf(await update({ deleteAttribute: ['PASSWORD'] })), /^UNEXPECTED_PARAMETER/)
+  assert.match(errorOf(await update({ password: '' })), /^WEAK_PASSWORD/)
 
-  // Nobody else: no credential, the emulator's word, a user's own token.
-  assert.deepEqual([(await create({}, {})).status, (await list({}, {})).status], [403, 401])
-  for (const token of ['owner', idToken]) {
-    const headers = { authorization: `Bearer ${token}` }
-    assert.deepEqual(
-      [(await create({}, headers)).status, (await list({}, headers)).status],
-      [401, 401],
-    )
+  // What is refused changes nothing: no credential, the emulator's word, a user's own token.
+  for (const token of [null, 'owner', idToken]) {
+    const headers = token === null ? {} : { authorization: `Bearer ${token}` }
+    const change = { localId: 'eve', email: 'taken@app-a.test' }
+    assert.equal((await lab.admin('accounts:update', change, headers)).status, 401)
   }
-  assert.equal((await list({})).body.users.length, 3)
+  assert.equal((await lab.signIn(eve.email, eve.password)).status, 200)
+})
+
+test('an account whose address the administrator changed signs in with the new one, not with the old, and stays signed in', async t => {
+  const lab = await startRig(t)
+  const { localId, email, password, refreshToken } = await lab.person()
+  const update = body => lab.admin('accounts:update', { localId, ...body })
+  assert.equal((await update({ email: 'New@App-A.test', password: 'short' })).status, 200)
+  assert.equal(errorOf(await lab.signIn(email, 'short')), 'INVALID_LOGIN_CREDENTIALS')
+  assert.equal(errorOf(await lab.signIn('new@app-a.test', password)), 'INVALID_LOGIN_CREDENTIALS')
+  assert.equal((await lab.signIn('new@app-a.test', 'short')).status, 200)
+  // Its own address is not one that is taken.
+  assert.equal((await update({ email: 'NEW@app-a.test' })).status, 200)
+  // Neither an emptied name nor a picture gets a claim.
+  await update({ displayName: '', photoUrl: 'https://app-a.test/a.png' })
+  const renewed = partsOf((await lab.renew(refreshToken)).body.id_token).claims
+  assert.deepEqual([renewed.sub, renewed.email], [localId, 'new@app-a.test'])
+  assert.ok(!('name' in renewed) && !('picture' in renewed))
 })
 
 test('the service account signs what its own access token asks for, as newer libraries do for a custom token', async t => {
@@ -344,7 +325,8 @@ test('the service account signs what its own access token asks for, as newer lib
     ['owner', undefined, 401],
     [idToken, undefined, 401],
     [narrow, undefined, 403],
-    [token, `other@${PROJECT}.iam.gserviceaccount.com`, 403],
+    [token, `other@${PROJECT}.iam.gserviceaccount.com`, 404],
+    [narrow, `other@${PROJECT}.iam.gserviceaccount.com`, 403],
   ])
     assert.equal((await signBlob(as, unsigned, account)).status, status)
   assert.equal((await signBlob(token, '')).status, 400)

@@ -22,7 +22,8 @@ import { EGRESS_SERVICE, readOverride, TRUST_SERVICE } from './lab-egress.mjs'
 import { emulateFault, runsKovoEmulate } from './lab-emulate-layer.mjs'
 import { LAB_UP_ARGS } from './lab-engine.mjs'
 import { LAB_EXT_SERVICE } from './lab-ext.mjs'
-import { FIREBASE_SERVICE } from './lab-firebase-names.mjs'
+import { FIREBASE_SERVICE, FIRESTORE_EMULATOR_SERVICE, FIRESTORE_SERVICE } from './lab-firebase-names.mjs'
+import { rulesRefusal } from './lab-firestore.mjs'
 import { isInEveryLab } from './lab-helpers.mjs'
 import { boundedLogTail, lastLine, output } from './lab-network.mjs'
 import {
@@ -276,7 +277,14 @@ export async function diagnoseFailedUp(ctx, engine, failure) {
   for (const [name, what] of OWN_HELPERS) {
     const state = states.find(s => s.service === name)
     if (state === undefined || !helperFailed(state) || (await stoppedBeforeBoot(engine, boot, name))) continue
-    const down = [{ name, healthy: false, logTail: await ownLogTail(name) }]
+    const logTail = await ownLogTail(name)
+    const down = [{ name, healthy: false, logTail }]
+    const mistake = name === FIRESTORE_SERVICE ? rulesRefusal(logTail) : null
+    if (mistake !== null) {
+      const said = `The lab's Firestore did not start${again}, because the app's security rules have a mistake: ${mistake}. ` +
+        `Google refuses such a file too. If the file is a copy of what production has, save that text again; else fix it, ${retry}.`
+      return known('start', 'compose_file', down, said)
+    }
     return known('start', 'kovo', down, kovoFault(ctx, what, `did not start${again}`, retry))
   }
   for (const state of states.filter(s => runsKovoEmulate(model.services[s.service]) && helperFailed(s))) {
@@ -311,6 +319,8 @@ const OWN_HELPERS = Object.freeze([
   Object.freeze([EGRESS_SERVICE, "Kovo's network gate for the lab"]),
   Object.freeze([TRUST_SERVICE, "Kovo's container that hands the lab its certificates"]),
   Object.freeze([FIREBASE_SERVICE, "Kovo's Firebase sign-in service"]),
+  Object.freeze([FIRESTORE_SERVICE, "Kovo's Firestore"]),
+  Object.freeze([FIRESTORE_EMULATOR_SERVICE, "Google's Firestore emulator, which Kovo runs"]),
 ])
 
 /** Whether a container that must run, or must exit 0 (the trust helper), did not. @param {ReturnType<typeof parseComposePs>[number]} s */

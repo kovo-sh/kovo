@@ -225,7 +225,7 @@ export async function checkHostClosed(ctx, engine, { project, networks, deadline
 }
 
 /** The names of the lab's own networks. @param {any} model normalized compose model */
-const labNetworkNames = model =>
+export const labNetworkNames = model =>
   Object.values(model?.networks ?? {})
     .map(n => n?.name)
     .filter(n => typeof n === 'string')

@@ -17,8 +17,9 @@ import {
   endWslKeeper, lastDocker, linuxVmStatus, machineProvenOff, otherDockers, ownSandboxHere, runtimeCommandContext, stopMachine,
 } from './runtime/index.mjs'
 import { machineHere } from './runtime/own-machine.mjs'
+import { machineDisk } from './sandbox-disk.mjs'
 import { isKovos, stopLabs } from './sandbox-folders.mjs'
-import { usersOwnInMachine } from './sandbox-stop.mjs'
+import { stillRunsText, usersOwnInMachine } from './sandbox-stop.mjs'
 import { uncheckedWarning } from './scan-worker.mjs'
 import { RUNTIME_JOB, START_JOB } from './setup-job-poll.mjs'
 import { dropRuntimeReady, installRuntimeJob, stepJobStatus } from './setup-jobs.mjs'
@@ -30,18 +31,25 @@ import {
 } from './setup-state.mjs'
 import { recordStartedStack } from './stack-fingerprint.mjs'
 import { OtherKovoError, downStack, resolveStackConfig, runStackDocker, stackPaths } from './stack.mjs'
+import { stackRuntime } from './stack-engine.mjs'
 import { isStackContainer, readEngine } from './stack-owner.mjs'
-import { assertNever, CliError, isQuestion } from './util.mjs'
+import { sizeText } from './uninstall-docker.mjs'
+import { assertNever, capital, CliError, isQuestion } from './util.mjs'
 
 /**
  * @typedef {import('./setup-state.mjs').SetupState} SetupState
  * @typedef {{ kind: 'stopped' } | { kind: 'left_on', why: string }} SandboxStop `left_on`: Kovo and its labs have stopped, and their
  *   machine runs on; `why`: a clause without its period
  * @typedef {{ probeKvm: (ctx: object) => Promise<{ kind: 'kvm' } | { kind: 'no_kvm', reason: string }>,
- *   stopSandbox: (ctx: object, home: string, engine: 'vm' | 'native') => Promise<SandboxStop>,
+ *   stopSandbox: (ctx: object, home: string, engine: 'vm' | 'native', unchanged: string) => Promise<SandboxStop>,
  *   vmState: (ctx: object, home: string) => Promise<'running' | 'degraded' | 'stopped' | 'absent' | null> }} RuntimeChoiceDeps
- *   `vmState`: the Kovo VM's state when Linux setup selected it, else null
+ *   `unchanged`: what stays as it was when the sandbox does not stop, as a clause. `vmState`: the Kovo VM's state when Linux setup
+ *   selected it, else null
  */
+
+/** `unchanged` of `stopSandbox` for `--reset`, and for a change of the Linux sandbox. */
+const NOT_RESET = 'nothing was reset'
+const NOT_CHANGED = 'Kovo did not change its sandbox'
 
 /** This computer, as the Linux sandbox code asks it. @returns {any} */
 const hostOf = ctx => ({ ...runtimeCommandContext(ctx), env: ctx.env, fs: fsp, homedir: ctx.homedir, sleep: ctx.sleep, now: ctx.now })
@@ -96,9 +104,10 @@ export async function chooseLinuxRuntime(ctx, flags, deps, home, state) {
   const left = recorded && previous !== engine
   // A state without a selection (`--reset`) does not say which sandbox a job at work is for.
   if (left || (!recorded && requested !== null)) await endJobsOfOldSandbox(ctx, home)
+  let stillOn = ''
   if (left) {
     // Whatever this call found at work: an earlier try can have ended the jobs and got no further.
-    await deps.stopSandbox(ctx, home, previous)
+    stillOn = stillOnNote(ctx, await deps.stopSandbox(ctx, home, previous, NOT_CHANGED))
     rmSync(sessionPath(home), { force: true })
     // It names a Docker of the sandbox the user has just left.
     recordStartedStack(home, null)
@@ -114,12 +123,22 @@ export async function chooseLinuxRuntime(ctx, flags, deps, home, state) {
   }
   const name = ENGINE_NAMES[engine]
   const why = fallbackNote(chosen)
-  return { state: chosen, note: `${why ? `${why} ` : ''}Kovo now runs on ${name}; setup prepares and starts it again. ${labsStay(ENGINE_NAMES[previous])}` }
+  return { state: chosen, note: `${why ? `${why} ` : ''}Kovo now runs on ${name}; setup prepares and starts it again.${stillOn} ${labsStay(ENGINE_NAMES[previous])}` }
 }
 
 const ENGINE_NAMES = Object.freeze({ vm: 'the Kovo VM', native: 'Docker' })
+/** @param {object} ctx @param {SandboxStop} stop @returns {string} after another sentence; empty when the machine stopped */
+const stillOnNote = (ctx, stop) => (stop.kind === 'stopped' ? '' : ` ${capital(stillRunsText(machineHere(ctx), stop.why))}`)
 const labsStay = (/** @type {string} */ where) =>
   `Labs in ${where} stay there with their data, and once Kovo runs there again, \`kovo lab boot\` starts each.`
+
+/** Where the data of the machine that Kovo left is, and how it goes. @param {object} ctx @returns {Promise<string>} after another sentence */
+async function diskNote(ctx) {
+  const disk = await machineDisk(ctx)
+  if (disk === null) return ''
+  const size = disk.bytes === null ? '' : ` (${sizeText(disk.bytes)})`
+  return ` That data is in ${disk.path}${size}. Only \`kovo uninstall --purge\` deletes it, together with everything else of Kovo.`
+}
 
 /**
  * `--reset` deletes the record of the sandbox Kovo ran in, so the one that setup will not choose again stops first, with its data
@@ -136,13 +155,13 @@ export async function stopSandboxBeforeReset(ctx, flags, deps, home) {
     const answers = await Promise.all((await otherDockers(ctx, last)).map(({ docker }) => docker?.(['version'])))
     if (!answers.some(answer => answer?.code === 0)) return null
     await endJobsOfOldSandbox(ctx, home)
-    const stop = await deps.stopSandbox(ctx, home, 'vm')
+    const stop = await deps.stopSandbox(ctx, home, 'vm', NOT_RESET)
     rmSync(sessionPath(home), { force: true })
     const machine = machineHere(ctx)
     const what = stop.kind === 'stopped'
       ? `Kovo stopped ${machine}.`
-      : `Kovo and its labs stopped, but ${machine} still runs and uses memory, because ${stop.why}.`
-    return `${what} ${labsStay(machine)}`
+      : `Kovo and its labs stopped, but ${stillRunsText(machine, stop.why)}`
+    return `${what} ${labsStay(machine)}${await diskNote(ctx)}`
   }
   const recorded = recordedSandbox(home, ctx.now())
   if (recorded.kind === 'none') return null
@@ -157,7 +176,7 @@ export async function stopSandboxBeforeReset(ctx, flags, deps, home) {
     ? `Before the reset Kovo ran on ${name}: it was stopped there, and its data there is kept.`
     : `Kovo could not read where it ran before the reset, so it stopped what it still had on ${name}; its data there is kept.`
   try {
-    await deps.stopSandbox(ctx, home, previous)
+    note += stillOnNote(ctx, await deps.stopSandbox(ctx, home, previous, NOT_RESET))
   } catch (error) {
     // Nothing is reset before the user has answered.
     if (isQuestion(error)) throw error
@@ -309,20 +328,20 @@ export function withNote(emit, note) {
 
 /**
  * Stop the sandbox Kovo is leaving: its machine (its stack stops with it), or the native stack (frees the dashboard port)
- * and then Kovo's own rootless Docker daemon. Installed files stay, so switching back is quick. On a Mac and on Windows the machine
- * stays on while something runs in it that is not Kovo's, as with `kovo down`. It stops only when it is proven to be off, or when Docker in
- * it lists only Kovo's containers. When Kovo does not know, nothing stops, and this throws.
- * @param {object} ctx @param {string} home @param {'vm' | 'native'} engine @returns {Promise<SandboxStop>}
+ * and then Kovo's own rootless Docker daemon. Installed files stay, so switching back is quick. The machine stays on while something
+ * runs in it that is not Kovo's, as with `kovo down`. It stops only when it is proven to be off, or when Docker in it lists only Kovo's
+ * containers. When Kovo does not know, nothing stops, and this throws.
+ * @type {RuntimeChoiceDeps['stopSandbox']}
  */
-async function stopSandbox(ctx, home, engine) {
+async function stopSandbox(ctx, home, engine, unchanged) {
   /** @type {SandboxStop} */
   let done = { kind: 'stopped' }
   if (engine === 'vm') {
-    const there = { ...ctx }
+    const there = { ...ctx, leavesEngine: engine }
     // Nothing of the user's runs in a machine that is off. The look at the labs can start it, and then it goes off again.
-    const mayBeInUse = ctx.platform !== 'linux' && !(await machineProvenOff(ctx))
+    const mayBeInUse = !(await machineProvenOff(ctx))
     const stop = async () => {
-      const why = mayBeInUse ? await stopBesideUsersOwn(there, home) : null
+      const why = mayBeInUse ? await stopBesideUsersOwn(there, home, unchanged) : null
       if (why !== null) {
         done = { kind: 'left_on', why }
         return
@@ -349,26 +368,34 @@ async function stopSandbox(ctx, home, engine) {
 /**
  * Where something that is not Kovo's runs in Kovo's machine, stop only the labs and Kovo there. Throws, and the machine stays on, when
  * Kovo does not know what runs there, or cannot stop them.
- * @param {object} ctx @param {string} home @returns {Promise<string | null>} why the machine stays on; null: nothing stopped yet, and all
- *   that runs in the machine is Kovo's
+ * @param {object} ctx @param {string} home @param {string} unchanged @returns {Promise<string | null>} why the machine stays on; null:
+ *   nothing stopped yet, and all that runs in the machine is Kovo's
  */
-async function stopBesideUsersOwn(ctx, home) {
+async function stopBesideUsersOwn(ctx, home, unchanged) {
   const config = resolveStackConfig(ctx, home)
+  /** @param {string} why @param {string} [stopped] */
+  const staysOn = (why, stopped) => machineStaysOn(ctx, unchanged, why, stopped)
   const found = await usersOwnInMachine(ctx, config, isKovos(config))
   switch (found.kind) {
     case 'only_kovos':
       return null
     case 'unknown':
-      throw machineStaysOn(ctx, `Kovo does not know whether something that is not Kovo's runs in it, because ${found.why}`)
+      throw staysOn(`Kovo does not know whether something that is not Kovo's runs in it, because ${found.why}`)
     case 'users': {
       const labRuns = await stopLabs(ctx, config)
-      if (labRuns !== null) throw machineStaysOn(ctx, labRuns)
+      if (labRuns !== null) throw staysOn(labRuns, 'A lab that did stop starts again with `kovo lab boot`.')
+      const labsStopped = 'The labs in it have stopped, and `kovo lab boot` starts each again.'
       try {
         if (existsSync(stackPaths(home).compose)) await stopStack(ctx, home)
       } catch (error) {
         if (isQuestion(error)) throw error
-        const reason = redactText(error instanceof Error ? error.message : String(error)).replace(/\.$/, '')
-        throw machineStaysOn(ctx, `${found.why}, and Kovo could not stop itself there (${reason})`)
+        throw staysOn(`${found.why}, and Kovo could not stop itself there (${reasonOf(error)})`, labsStopped)
+      }
+      try {
+        await freePorts(ctx, config)
+      } catch (error) {
+        const why = `${found.why}, and it did not give the ports of Kovo back (${reasonOf(error)})`
+        throw staysOn(why, `Kovo has stopped. ${labsStopped}`)
       }
       return found.why
     }
@@ -377,11 +404,29 @@ async function stopBesideUsersOwn(ctx, home) {
   }
 }
 
-/** @param {object} ctx @param {string} why a clause without its period */
-function machineStaysOn(ctx, why) {
+/** @param {unknown} error @returns {string} a clause without its period */
+const reasonOf = error => redactText(error instanceof Error ? error.message : String(error)).replace(/\.$/, '')
+
+/**
+ * The virtual machine on Linux holds the ports of the dashboard and of the labs itself, and the next sandbox needs them. Throws when it
+ * does not give them back. @param {object} ctx @param {ReturnType<typeof resolveStackConfig>} config
+ */
+async function freePorts(ctx, config) {
+  const runtime = await stackRuntime(ctx, config)
+  if (!('unpublishAll' in runtime)) return
+  const freed = await runtime.unpublishAll()
+  if (freed.kind === 'failed') throw new Error(freed.reason)
+}
+
+/**
+ * @param {object} ctx @param {string} unchanged @param {string} why both a clause without its period
+ * @param {string} [stopped] what has stopped all the same, as a sentence
+ */
+function machineStaysOn(ctx, unchanged, why, stopped) {
   const machine = machineHere(ctx)
   const command = 'kovo setup --json'
-  return new CliError(`Kovo did not leave ${machine}, which stays on, and nothing was reset: ${why}.`, {
+  const said = [`Kovo did not leave ${machine}, which stays on, and ${unchanged}: ${why}.`, stopped].filter(Boolean).join(' ')
+  return new CliError(said, {
     hint: `Run \`${command}\` to repair it, then run the same command again. If that does not help, restart this computer, which ends ` +
       `${machine} and everything in it, and run the same command again.`,
     remediation: [{ code: 'sandbox_not_ready', message: `Repair ${machine}`, command }],

@@ -13,12 +13,19 @@
  *   - `seamKernelSnapshotPort` -> the run's KIS store as the prove host's kernel-snapshot tap (every family the port
  *                                 exposes), bounded by the caller's registered `KIS_RUN_STORAGE_CEILING_BYTES`
  *                                 (`run-safety-budgets.ts`), plus the run's emit-time `VerifyResultLinkage` ledger
- *                                 (decisive probe exchange -> `KisSnapshotId`; once the ceiling clips, an unlinked
- *                                 probe links as `storage_ceiling_clipped`).
+ *                                 (verdict on a probe exchange -> the `SnapshotId` of an evaluation of its own outcome;
+ *                                 once the ceiling clips, an unlinked probe links as `storage_ceiling_clipped`).
  *   - `reportPreflightRefusal` -> one 0-send static refusal -> `coding_prove.preflight_refused` (never a verdict row).
  *   - `reportSeamVerdict`      -> one final verdict -> `v9.option7.verify_result` + its linkage record.
  */
 import { defineContract, invariant, tokenFact } from '../../core/contracts/index.ts'
+import {
+  createEvaluationLedger,
+  mintEvaluationId,
+  type EvaluationCustody,
+  type EvaluationId,
+  type SnapshotId,
+} from '../../verify/coding-prove/prove-evaluation-identity.ts'
 import type { ProveKernelSnapshotPort } from '../../verify/coding-prove/prove-host-core.ts'
 import type {
   ProveForkRoleWitnessPort,
@@ -29,7 +36,6 @@ import {
   liveKernelKisTaps,
   persistV11Kis,
   type KernelVerdictLinkage,
-  type KisSnapshotId,
   type PreKernelStage,
   type V11KisSink,
   type VerifyResultLinkage,
@@ -111,7 +117,7 @@ export function createForkRoleWitnessPort(
 
 /** The run's emit-time verdict -> KIS linkage (read once per final verdict). */
 export interface SeamKisLinkage {
-  linkOf(probeExchangeId: string | null): KernelVerdictLinkage
+  linkOf(probeExchangeId: string | null, confirmed: boolean): KernelVerdictLinkage
 }
 
 /** The prove host's KIS tap, the verdict linkage it feeds, and the round-close capture of a host-rejected round. */
@@ -136,12 +142,7 @@ export interface SeamKernelSnapshots {
 
 /** What the run holds of the kernel evaluations on one exchange, or on one round's exchanges. */
 type RoundKernelCustody =
-  /** The store kept a capsule of it. */
-  | { readonly kind: 'capsule'; readonly kisId: KisSnapshotId }
-  /** A kernel oracle with no capsule codec judged it. */
-  | { readonly kind: 'kernel_direct' }
-  /** A kernel oracle judged it, and its capsule was not saved. */
-  | { readonly kind: 'kernel_capsule_lost' }
+  | EvaluationCustody
   /** No kernel oracle judged it. */
   | { readonly kind: 'host_gap' }
 
@@ -176,8 +177,8 @@ const strongerCustody = (a: RoundKernelCustody, b: RoundKernelCustody): RoundKer
  * AND rejected) persists the same secret-free capsule (`liveKisSink`), so the lead tap's `premise_gap` admission
  * replays a rejection and `scripts/check-kis-flips.mts` replays every capsule offline. Write-only: the tap never
  * reads or alters a verdict. Every persisted capsule is read back and compared with its live verdict
- * (`kis-live-parity.ts`, counted as `kis.parity.*`), and its store-minted `KisSnapshotId` is indexed by its decisive
- * probe exchange (latest evaluation wins), bounded by `ceilingBytes` of persisted capsule JSON per run.
+ * (`kis-live-parity.ts`, counted as `kis.parity.*`), and its store-minted `SnapshotId` is bound to the `EvaluationId`
+ * it was judged under (`prove-evaluation-identity.ts`), bounded by `ceilingBytes` of persisted capsule JSON per run.
  */
 export function seamKernelSnapshotPort(
   seam: V9Option7ExecutionSeam,
@@ -185,15 +186,14 @@ export function seamKernelSnapshotPort(
   bump: (name: string) => void,
   ceilingBytes: number,
 ): SeamKernelSnapshots {
-  // Every probe a kernel evaluation judged. Run-scoped: owned by the run's kernel port and released with it, one entry
-  // per evaluated probe. An absent probe was never judged.
-  const custodyByProbe = new Map<string, RoundKernelCustody>()
+  const evaluations = createEvaluationLedger()
+  /** The strongest custody of any evaluation of `probe`; `host_gap`: it was never judged. */
   const custodyOf = (probe: string): RoundKernelCustody =>
-    custodyByProbe.get(probe) ?? { kind: 'host_gap' }
-  const recordCustody = (probe: string, custody: RoundKernelCustody): void =>
-    void custodyByProbe.set(probe, strongerCustody(custodyOf(probe), custody))
+    evaluations
+      .evaluationsOn(probe)
+      .reduce<RoundKernelCustody>(strongerCustody, { kind: 'host_gap' })
   // Capsules whose own verdict is an open policy: the source review already has that round.
-  const openPolicyCapsules = new Set<KisSnapshotId>()
+  const openPolicyCapsules = new Set<SnapshotId>()
   // c111 W0-B: content-addressed bodies already stored for the run (each counted once; bounded by `ceilingBytes`).
   const storedDigests = new Set<string>()
   // Every proof saves the run's whole history again: the run's own thread does it.
@@ -201,10 +201,12 @@ export function seamKernelSnapshotPort(
   let persistedBytes = 0
   let clipped = 0
   const linkage: SeamKisLinkage = {
-    linkOf: probe => {
+    linkOf: (probe, confirmed) => {
       if (probe === null) return { kind: 'uncaptured', reason: 'no_decisive_probe' }
-      const custody = custodyOf(probe)
-      if (custody.kind === 'capsule') return { kind: 'linked', kisId: custody.kisId }
+      const snapshot = evaluations.snapshotOf(probe, confirmed)
+      if (snapshot.kind === 'bound') return { kind: 'linked', kisId: snapshot.snapshotId }
+      if (snapshot.kind === 'verdict_mismatch')
+        return { kind: 'uncaptured', reason: 'snapshot_verdict_mismatch' }
       // Once the ceiling clipped a capsule, an unlinked probe is never claimed as a plain capture gap.
       return {
         kind: 'uncaptured',
@@ -233,8 +235,8 @@ export function seamKernelSnapshotPort(
       )
     }
   }
-  /** `linked`: the capsule is the one its probe's verdict links to. */
-  const getSink = (linked: boolean): V11KisSink | undefined => {
+  /** `evaluationId`: the evaluation the capsule is bound to; `null`: a side capsule no verdict links to. */
+  const getSink = (evaluationId: EvaluationId | null): V11KisSink | undefined => {
     if (persistedBytes >= ceilingBytes) {
       clip(0)
       return undefined
@@ -242,15 +244,24 @@ export function seamKernelSnapshotPort(
     const sink = liveKisSink(seam.storage, runId)
     if (!sink) return undefined
     const store = sink.store
-    let savedReason: string | null = null
+    let saved: { readonly reasonCode: string | null; readonly confirmed: boolean } | null = null
     return {
       ...sink,
       onResult: result => {
         if (result.saved) {
           const { probe, parity } = result.readBack
-          if (savedReason === EFFECT_POLICY_OPEN) openPolicyCapsules.add(result.snapshotId)
+          const { snapshotId } = result
+          if (saved?.reasonCode === EFFECT_POLICY_OPEN) openPolicyCapsules.add(snapshotId)
           if (probe === null) bump('kis.snapshot_probe_unreadable')
-          else if (linked) recordCustody(probe, { kind: 'capsule', kisId: result.snapshotId })
+          else if (evaluationId !== null) {
+            const confirmed = saved?.confirmed === true
+            evaluations.bindEvaluation(evaluationId, [probe], {
+              kind: 'capsule',
+              snapshotId,
+              confirmed,
+            })
+            bump('kis.evaluation_linked')
+          }
           bump('kis.parity.evaluated')
           bump(`kis.parity.${parity.kind}`)
         }
@@ -272,7 +283,7 @@ export function seamKernelSnapshotPort(
           }
           const row = store.insertKernelInputSnapshot(insert)
           if ('refused' in row) return row
-          savedReason = insert.reasonCode
+          saved = { reasonCode: insert.reasonCode, confirmed: insert.outcome === 'confirmed' }
           persistedBytes += incomingBytes
           for (const e of fresh) storedDigests.add(e.sha256)
           return row
@@ -281,15 +292,18 @@ export function seamKernelSnapshotPort(
     }
   }
   /** The sink of a kernel evaluation: a capsule it fails to save still leaves the probe judged. */
-  const getKernelSink = (): V11KisSink | undefined => {
-    const sink = getSink(true)
+  const getKernelSink = (evaluationId: EvaluationId): V11KisSink | undefined => {
+    const sink = getSink(evaluationId)
     if (!sink) return undefined
     return {
       ...sink,
       onResult: result => {
         if (!result.saved) {
           if (result.probe === null) bump('kis.kernel_capsule_lost.probe_unknown')
-          else recordCustody(result.probe, { kind: 'kernel_capsule_lost' })
+          else
+            evaluations.bindEvaluation(evaluationId, [result.probe], {
+              kind: 'kernel_capsule_lost',
+            })
         }
         sink.onResult(result)
       },
@@ -302,16 +316,15 @@ export function seamKernelSnapshotPort(
     ...tapsUnder('probe'),
     // The tenancy kernel names its own operation (`operationKey`), which the capture stores.
     onTenancyCanaryEvaluated: tapsUnder('captured').onTenancyCanaryEvaluated,
-    onDirectKernelEvaluated: probeIds => {
-      for (const id of probeIds) recordCustody(id, { kind: 'kernel_direct' })
-    },
+    onDirectKernelEvaluated: (probeIds, evaluationId) =>
+      evaluations.bindEvaluation(evaluationId, probeIds, { kind: 'kernel_direct' }),
   }
   const captureHostGap = async (round: RejectedRoundGap): Promise<void> => {
     // The round's own evaluations are still being saved: what holds it is known once they landed.
     await saves.drain()
     // A kernel may judge a round on another of its exchanges than the decisive probe: that round is no host gap either.
     const custodies = (round.claims.transcript ?? []).map(custodyOf)
-    const { kind } = custodies.reduce(strongerCustody, { kind: 'host_gap' })
+    const { kind } = custodies.reduce<RoundKernelCustody>(strongerCustody, { kind: 'host_gap' })
     // Counts every round a kernel judged (never a host gap), whether its capsule is the kernel's own or sealed below.
     if (kind !== 'host_gap') bump('kis.host_gap.kernel_sealed')
     const { openClaim, custody: sealed, deliveries, ...rejected } = round
@@ -323,9 +336,9 @@ export function seamKernelSnapshotPort(
     ): Promise<void> => {
       // The verdict links to the capsule of the claim it was attributed to, never to another candidate's.
       const captureGap = NON_CODEC_CAPTURES[custody]
-      const kisSink = () => getSink(gap.oracle === rejected.oracle)
+      const kisSink = (id: EvaluationId) => getSink(gap.oracle === rejected.oracle ? id : null)
       const ctx = { saves, kisSink, personas, operation: 'probe' } as const
-      const result = await persistV11Kis(ctx, gap.oracle, ps =>
+      const result = await persistV11Kis(ctx, mintEvaluationId(), gap.oracle, ps =>
         captureGap(gap, { ...sealed, personas: ps }),
       )
       bump(`kis.${custody}.${result?.saved ? 'captured' : 'not_persisted'}`)
@@ -335,7 +348,7 @@ export function seamKernelSnapshotPort(
     // A capsule of another claim never stands in for the open one: no kernel judged that policy, and its review needs it.
     const isSealed =
       (kind !== 'capsule' && openClaim === rejected.oracle) ||
-      custodies.some(c => c.kind === 'capsule' && openPolicyCapsules.has(c.kisId))
+      custodies.some(c => c.kind === 'capsule' && openPolicyCapsules.has(c.snapshotId))
     if (!isSealed)
       await seal('host_gap', { ...rejected, oracle: openClaim, reasonCode: EFFECT_POLICY_OPEN })
   }
@@ -364,7 +377,7 @@ export function verifyResultLinkageOf(
 ): VerifyResultLinkage {
   switch (path.kind) {
     case 'kernel':
-      return kis.linkOf(path.probeExchangeId)
+      return kis.linkOf(path.probeExchangeId, confirmed)
     case 'pre_kernel':
       invariant(PRE_KERNEL_NEVER_CONFIRMED, !confirmed, {
         stage: tokenFact(PRE_KERNEL_STAGES, path.stage),

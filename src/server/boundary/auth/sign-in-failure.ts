@@ -13,6 +13,7 @@ import {
   hiddenValues,
   hideValues,
   NOTHING_TYPED,
+  secretWentWithAccount,
   signInErrorResponses,
   typedSecretAnswer,
   unansweredSignInMessage,
@@ -77,6 +78,8 @@ interface FailedSignIn {
   readonly account: string
   /** What lay over the form when it was submitted, already without hidden values, or null. */
   readonly cover: ClickCover | null
+  /** Kovo typed the password beside the address, and the page then asked for the password without one. */
+  readonly asksPasswordAlone: boolean
   /** Kovo had a one-time code and typed it. */
   readonly codeTyped: boolean
   /** The account's mail came. */
@@ -191,6 +194,11 @@ function appDidNotFinishMessage(
     `${madeOfAccepted(answer)} ${answered}${missing}`
   )
 }
+
+/** The app took the address and the password in one request, and its next step asks for the password: nobody said why. */
+const askedAgainMessage = (loginUrl: string): string =>
+  `Browser login on ${loginUrl} did not complete: the app got the password together with the address, and now asks for the ` +
+  'password again, without an address. Either the password is wrong, or the app did not look at it in that first request.'
 
 function stopOf(error: unknown, hidden: readonly string[]): SignInStop {
   if (error instanceof PersonaRateLimitedError) return { kind: 'rate_limited', limit: error }
@@ -317,6 +325,8 @@ export function describeCause(
       const said = unrefusedFormMessage(loginUrl, cause.answer) + cover
       return { code: 'AUTH_FAILED', message: inFull(said) }
     }
+    case 'password_asked_again':
+      return { code: 'AUTH_FAILED', message: inFull(askedAgainMessage(loginUrl)) }
     case 'sdk_outdated':
       return { code: 'AUTH_FAILED', message: inFull(sdkOutdatedMessage(loginUrl, cause.answer)) }
     case 'error_answer': {
@@ -352,7 +362,9 @@ export function describeCause(
 
 /** The app had the secret and refused its form: the account may be one of the lab's sign-in provider. */
 const refusedForm = (cause: SignInCause, { stop, secret }: SignInFacts): boolean =>
-  (cause.kind === 'credentials_refused' || cause.kind === 'error_answer') &&
+  (cause.kind === 'credentials_refused' ||
+    cause.kind === 'password_asked_again' ||
+    cause.kind === 'error_answer') &&
   stop.kind === 'told' &&
   stop.code === 'INVALID_CREDENTIALS' &&
   secret.kind === 'secret_answered'
@@ -478,6 +490,9 @@ export async function describeSignInFailure(failed: FailedSignIn): Promise<Perso
       ...{ exchanges, sinceTyped, account: failed.account, secrets: failed.typedSecrets },
       responderOf,
     }),
+    passwordAskedAlone:
+      failed.asksPasswordAlone &&
+      (await secretWentWithAccount(exchanges, failed.typedSecrets, failed.account)),
     ...{ accepted, otherWayIn: null },
   }
   const beside: Beside = {

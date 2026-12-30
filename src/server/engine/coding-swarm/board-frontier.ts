@@ -1,8 +1,8 @@
 /**
  * The run's open work as `kovo-board open` prints it and `kovo-board claim` takes it: one typed list of raw host facts
  * (Harness Law 3), the same rows `route-coverage.json` spells as `open_operations`, `unsent_allowed_methods`,
- * `source_dirs` and the object paths of `get_only_paths`, plus the unsent operations a page's `<form>` declared, which
- * only this list names.
+ * `source_dirs`, `unplaced_graphql_operations` and the object paths of `get_only_paths`, plus the unsent operations a
+ * page's `<form>` declared, which only this list names.
  * The order reads only what the wire answered and what was sent ({@link frontierItemsOf}), never a route's
  * words. Nothing is clipped, assigned or gated, and a directory row carries counts only: no row and no agent ever says a
  * directory is done.
@@ -23,6 +23,7 @@ import {
   type SurfaceOperation,
 } from '../../core/url/lead-operation-key.ts'
 import { outcomeFromHttpStatus } from '../../protocol/wire-error.ts'
+import type { DeclaredGraphqlRow } from './declared-graphql-surface.ts'
 import { groupUnsentParamNames, type UnsentParams } from './param-frontier.ts'
 import { assertNever } from './seam-contracts.ts'
 import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
@@ -36,6 +37,12 @@ import {
 } from './method-sibling-frontier.ts'
 import { isSameParams, spelledServedIdParamsOf, withServedIdParams } from './served-id-params.ts'
 import { canonicalLeaseArea, operationMatchesLeadRoute, type LeadAnchor } from './swarm-board.ts'
+import {
+  unplacedGraphqlCells,
+  unplacedGraphqlNamed,
+  unplacedGraphqlNameOf,
+  type UnplacedGraphqlRow,
+} from './unplaced-graphql-frontier.ts'
 import { is2xx, type OpenOperationRow, type ProberOwnerPair } from './unproved-operations.ts'
 
 /** One exact operation on the origin that serves it. */
@@ -109,11 +116,17 @@ export type FrontierItem =
       /** Each distinct status `GET` drew there. */
       readonly statuses: readonly number[]
     }
+  /** A root field the repo's GraphQL schema declares and no answered request has shown the path of. */
+  | ({ readonly kind: 'unplaced_graphql' } & UnplacedGraphqlRow)
   | ({ readonly kind: 'source_dir' } & SourceDirRow)
 
 /** What one lease of the frontier holds. */
 export type FrontierClaim =
   | ({ readonly kind: 'operation' } & FrontierOperation)
+  | ({ readonly kind: 'unplaced_graphql' } & Pick<
+      DeclaredGraphqlRow,
+      'opType' | 'field' | 'declaringFile' | 'line'
+    >)
   | { readonly kind: 'source_dir'; readonly dir: string }
 
 type OperationItem = Extract<FrontierItem, { readonly kind: 'operation' }>
@@ -216,10 +229,11 @@ export function wireStateOf({
 const isServedAcross = (item: OperationItem): boolean => servedPersonaCountOf(item.row) > 1
 
 /**
- * The run's one work list over one read of the surface (`dirs` is `null` while the run has no ready code graph). Four
+ * The run's one work list over one read of the surface (`dirs` is `null` while the run has no ready code graph). Five
  * lanes take turns, so none waits behind the length of another: the operations that were served or are reads, the writes
- * that served nobody, the directories no session read a file of, and the object paths only `GET` was sent to while no row
- * names a write there. Directories some file of which was read follow.
+ * that served nobody, the declared GraphQL root fields no path is known to serve (mutations first), the directories no
+ * session read a file of, and the object paths only `GET` was sent to while no row names a write there. Directories some
+ * file of which was read follow.
  *
  * The first lane goes by wire state: operations that served a persona a higher-ranked owner's object; the write and the read
  * of a marker that crossed personas; writes served `2xx` across personas, then such reads, those of one state universe first
@@ -235,6 +249,8 @@ export function frontierItemsOf(f: {
   readonly getOnlyPaths: readonly GetOnlyPathRow[]
   readonly unsentAllowed: readonly UnsentAllowedRow[]
   readonly unsentForms: readonly UnsentFormRow[]
+  /** `unplacedGraphqlRowsOf`, in its order. */
+  readonly unplacedGraphql: readonly UnplacedGraphqlRow[]
   readonly dirs: readonly SourceDirRow[] | null
   readonly sibling2xxOf: Sibling2xxReader
   /** The run's cross-actor marker landings (`tracedSinksOf`). */
@@ -335,10 +351,11 @@ export function frontierItemsOf(f: {
       return [{ kind: 'get_only_path', op, statuses }]
     }),
   ]
+  const graphqlLane = f.unplacedGraphql.map(row => ({ kind: 'unplaced_graphql', ...row }) as const)
   const dirs = (f.dirs ?? []).map(row => ({ kind: 'source_dir', ...row }) as const)
   const unreadDirs = dirs.filter(d => d.readFiles === 0)
   return [
-    ...takeTurns<FrontierItem>([servedLane, unsentWriteLane, unreadDirs, getOnlyLane]),
+    ...takeTurns<FrontierItem>([servedLane, unsentWriteLane, graphqlLane, unreadDirs, getOnlyLane]),
     ...dirs.filter(d => d.readFiles > 0),
   ]
 }
@@ -350,6 +367,10 @@ export function claimOf(item: FrontierItem): FrontierClaim {
     case 'unsent_sibling':
     case 'get_only_path':
       return { kind: 'operation', ...item.op }
+    case 'unplaced_graphql': {
+      const { kind, opType, field, declaringFile, line } = item
+      return { kind, opType, field, declaringFile, line }
+    }
     case 'source_dir':
       return { kind: 'source_dir', dir: item.dir }
     default:
@@ -378,6 +399,8 @@ export function claimNameOf(c: FrontierClaim): string {
   switch (c.kind) {
     case 'operation':
       return nameOf(c)
+    case 'unplaced_graphql':
+      return unplacedGraphqlNameOf(c)
     case 'source_dir':
       return c.dir
     default:
@@ -463,7 +486,7 @@ const unsentParamCells = ({ names, unreadRequests }: UnsentParams): string[] =>
         ...(unreadRequests > 0 ? [`unreadRequests=${unreadRequests}`] : []),
       ]
 
-/** One row as tab-separated cells: `OP` or `DIR`, the name `claim` takes, whose it is, then its raw facts. */
+/** One row as tab-separated cells: `OP`, `GQL` or `DIR`, the name `claim` takes, whose it is, then its raw facts. */
 export function renderFrontierItem(item: FrontierItem, state: 'open' | 'held_by_you'): string {
   const name = claimNameOf(claimOf(item))
   switch (item.kind) {
@@ -516,6 +539,8 @@ export function renderFrontierItem(item: FrontierItem, state: 'open' | 'held_by_
       ].join('\t')
     case 'get_only_path':
       return ['OP', name, state, `getStatuses=${item.statuses.join('/')}`, NO_WRITE_SENT].join('\t')
+    case 'unplaced_graphql':
+      return ['GQL', name, state, ...unplacedGraphqlCells(item)].join('\t')
     case 'source_dir': {
       const { readFiles, indexedFiles, anchoredFiles } = item
       const facts = [`readFiles=${readFiles}/${indexedFiles}`, `anchoredFiles=${anchoredFiles}`]
@@ -532,11 +557,23 @@ type ClaimTarget =
 
 const refused = (reason: string) => ({ kind: 'refused', reason }) as const
 
+const ambiguous = (text: string, names: readonly string[]) =>
+  refused(`${text} names several rows, name one: ${names.join('; ')}`)
+
 /**
- * The row `text` names: `METHOD /path[?variant][ @origin]`, or a directory (`/repos/` allowed before it). A bare path also
+ * The row `text` names: `METHOD /path[?variant][ @origin]`, a GraphQL root field (`mutation updateItem`, its file added
+ * where several schemas declare it), or a directory (`/repos/` allowed before it). A bare path also
  * names its one open variant; a spelled variant (a declared branch, or a served-id `?name=:id`) never names another one.
  */
 export function frontierItemNamed(items: readonly FrontierItem[], text: string): ClaimTarget {
+  // Read first: a GraphQL name has no leading `/`, so it spells no operation.
+  const fields = unplacedGraphqlNamed(
+    items.filter(item => item.kind === 'unplaced_graphql'),
+    text,
+  )
+  const [field, ...otherFields] = fields
+  if (otherFields.length > 0) return ambiguous(text, fields.map(unplacedGraphqlNameOf))
+  if (field !== undefined) return { kind: 'found', item: field }
   const cut = text.lastIndexOf(' @')
   const [spelled, origin] =
     cut < 0 ? [text, null] : [text.slice(0, cut), text.slice(cut + 2).trim()]
@@ -548,7 +585,8 @@ export function frontierItemNamed(items: readonly FrontierItem[], text: string):
   const onPath = parseCanonicalOperationKey(route) ?? route
   const params = spelledServedIdParamsOf(path)
   const operations = items.flatMap(item => {
-    if (item.kind === 'source_dir' || (origin !== null && item.op.origin !== origin)) return []
+    if (item.kind === 'source_dir' || item.kind === 'unplaced_graphql') return []
+    if (origin !== null && item.op.origin !== origin) return []
     const hasParams = isSameParams(params, item.op.wireObservedServedIdParams)
     return hasParams || params.length === 0 ? [{ item, op: item.op, hasParams }] : []
   })
@@ -572,8 +610,9 @@ export function frontierItemNamed(items: readonly FrontierItem[], text: string):
         '(register a route you read in source with kovo-board route)',
     )
   if (others.length > 0)
-    return refused(
-      `${text} names several rows, name one: ${named.map(o => nameOf(o.op)).join('; ')}`,
+    return ambiguous(
+      text,
+      named.map(o => nameOf(o.op)),
     )
   return { kind: 'found', item: only.item }
 }
@@ -586,8 +625,8 @@ function dirNamed(items: readonly FrontierItem[], text: string): ClaimTarget {
   const item = items.find(i => i.kind === 'source_dir' && i.dir === dir)
   return item === undefined
     ? refused(
-        `'${text}' is no row of kovo-board open: name one lead number, a 'METHOD /path', or a <dir>/ it lists ` +
-          "(kovo-board open | rg '^DIR')",
+        `'${text}' is no row of kovo-board open: name one lead number, a 'METHOD /path', an '<opType> <field>' of a ` +
+          "GQL row, or a <dir>/ it lists (kovo-board open | rg '^(GQL|DIR)')",
       )
     : { kind: 'found', item }
 }

@@ -125,6 +125,7 @@ function recorder() {
       createElement(TimelineTable, {
         ...{ timeline: buildRunTimeline(events, executing), open: parseOpen(open), now },
         ...{ activeId: null, panelRowId: null, panelTurn: null, isStepOpen: false },
+        ...{ isPanelOpen: false },
         ...{ stepHref: String, onActivate: ignore, onOpenChange: ignore },
         ...{ onOpenStep: ignore, onOpenChat: ignore },
       }),

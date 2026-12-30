@@ -28,7 +28,7 @@ export async function runDeclaredLoop(input: {
     scope: 'coding_prove.opengoal',
     pass: async () => {
       const result = (passes += 1) === 1 ? input.initial : await rejudge()
-      return { out: result, candidates: [{ result, plan, tactics }] }
+      return { out: result, candidates: [{ candidateKey: 'declared', result, plan, tactics }] }
     },
     onCounter,
   })

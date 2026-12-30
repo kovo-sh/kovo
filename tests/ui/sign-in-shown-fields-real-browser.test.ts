@@ -209,11 +209,10 @@ describe('a password field in a box that cuts it off', { concurrency: 4 }, () =>
     ])
   })
 
-  test('a password that left with the address is not typed again when the page asks for it', async t => {
+  test('a password that left is not typed again when the page asks for it', async t => {
     if (SKIP !== null) return t.skip(SKIP)
-    // As a form, as JSON, in an address, and in a body that no browser shows.
+    // As JSON, in an address, and in a body that no browser shows, each without the address of the account.
     const ways = [
-      '',
       `event.preventDefault(); await start(JSON.stringify({ user: { secret: form.kept.value } })); location.href = '/password'`,
       `event.preventDefault(); await fetch('/seen?with=' + form.kept.value); location.href = '/password'`,
       `event.preventDefault()
@@ -225,6 +224,32 @@ describe('a password field in a box that cuts it off', { concurrency: 4 }, () =>
       assert.equal(ended.code, 'INVALID_CREDENTIALS', ended.message)
       assert.ok(!sent.some(([path]) => path === '/enter'), JSON.stringify(sent))
     }
+  })
+
+  test('a password that left with the address and is asked for alone was refused or not looked at', async t => {
+    if (SKIP !== null) return t.skip(SKIP)
+    const inJson = `event.preventDefault()
+      await start(JSON.stringify({ user: form.email.value.toUpperCase(), secret: form.kept.value })); location.href = '/password'`
+    for (const onAddress of ['', inJson]) {
+      const { ended, sent } = await signInAtBox(t, onAddress, { timeoutMs: 3_000 })
+      assert.ok(ended instanceof PersonaAuthError, JSON.stringify(ended))
+      assert.equal(ended.code, 'AUTH_FAILED', ended.message)
+      assert.equal(ended.observation?.cause.kind, 'password_asked_again', ended.message)
+      assert.match(ended.message, /Either the password is wrong, or the app did not look at it/)
+      assert.deepEqual(sent, [['/start', 1]])
+    }
+  })
+
+  test('a form that asks for the address again, or for the password it just got alone, refused it', async t => {
+    if (SKIP !== null) return t.skip(SKIP)
+    const both = `<form method="post" action="/enter">${EMAIL}<input name="password" type="password"><button>Sign in</button></form>`
+    const again = await signInAtBox(t, '', { asks: both, timeoutMs: 3_000 })
+    refused(again.ended)
+    assert.deepEqual(again.sent, [['/start', 1]])
+    // The password step sends the address along, which it shows nobody.
+    const hidden = `<input type="hidden" name="email" value="${ACCOUNT.email}"><input name="password"`
+    const step = { asks: ENTER.replace('<input name="password"', hidden), knows: 'another' }
+    refused((await signInAtBox(t, NEXT_PAGE, { ...step, timeoutMs: 3_000 })).ended)
   })
 
   test('a page that never sends the password as it is gets it typed once more, and no third time', async t => {

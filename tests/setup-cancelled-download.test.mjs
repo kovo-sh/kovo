@@ -36,9 +36,9 @@ async function downloading(t, kind) {
   // The engine goes away under a job that is still at work, which then fails like any other pull.
   h.setup.stopSandbox = async (_ctx, home, engine) => {
     h.vm.push(`stop:${engine}`)
-    if (!alive()) return
     const result = { kind: 'error', reason: DIED, fixes: [] }
-    publishJob(home, kind, { ...slow, kind: 'finished', result })
+    if (alive()) publishJob(home, kind, { ...slow, kind: 'finished', result })
+    return { kind: 'stopped' }
   }
   // A poll waits 25 s for the job it starts: this clock runs fast.
   let now = Date.now()

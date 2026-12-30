@@ -62,7 +62,7 @@ import {
   runtimeEgressReport,
   withAskers,
 } from './lab-egress.mjs'
-import { closeLabToHost } from './lab-host-wall.mjs'
+import { closeLabToHost, labNetworkNames } from './lab-host-wall.mjs'
 import { judgeKeptVolumes } from './lab-kept-volumes.mjs'
 import { buildHostsNote } from './lab-build-hosts.mjs'
 import { appFiles } from './lab-app-files.mjs'
@@ -124,6 +124,8 @@ import {
 } from './lab-idp.mjs'
 import { checkFirebaseLab, firebaseReports, withFirebaseFiles, withFirebaseRoutes, withLabFirebase } from './lab-firebase.mjs'
 import { probeLabFirebase } from './lab-firebase-checks.mjs'
+import { firestoreEmptied, stopHalfFirestore } from './lab-firestore.mjs'
+import { getFirestoreEmulator, proveEmulatorHidden } from './lab-firestore-emulator.mjs'
 import {
   pullSupabaseImages, supabaseProbe, supabaseReports, withLabSupabase,
   supabaseGateway, withSupabaseCallback,
@@ -348,7 +350,8 @@ async function bootLab(ctx, input, secrets, egress) {
   const toDownload = await missingServiceImages(engine, model, names)
   const downloads = toDownload.length > 0 ? 1 : 0
   const checks = [emulate.probes.length > 0, signInFile.kind === 'on', firebase.kind === 'on'].filter(Boolean).length
-  const total = builds.length + pulls + downloads + 5 + checks + (supabase.kind === 'on' ? 2 : 0)
+  const hasFirestore = firebase.kind === 'on' && firebase.firestore.kind === 'on'
+  const total = builds.length + pulls + downloads + 5 + checks + (supabase.kind === 'on' ? 2 : 0) + (hasFirestore ? 1 : 0)
   let step = 1
   const stage = label => {
     const progress = { label, step: ++step, total }
@@ -402,6 +405,11 @@ async function bootLab(ctx, input, secrets, egress) {
   const full = withLabSupabase(standIns, model, supabase, own)
   const aliases = withLabFirebase(withLabExt(full.aliases, full.model, extPlace.place, idp), model, firebase, transparent)
   const recorded = egressOverride(aliases, full.model, externalServices, plan.subnets.lab, transparent)
+  if (hasFirestore) {
+    stage("checking Google's Firestore emulator")
+    const ready = await getFirestoreEmulator(engine, recorded, onDownload)
+    if (ready.kind === 'failed') return failed('start', ready.fixBy, [], ready.reason)
+  }
   const place = { root: labRoot, hostRoot: repoDir, platform: process.platform, copied: source.kind !== 'host' }
   const mounted = await mountAppPaths(engine, held, {
     home: input.home, project, model, override: recorded, composeFile: shown, place, onDownload,
@@ -457,6 +465,7 @@ async function bootLab(ctx, input, secrets, egress) {
   const boot = { project, before, since: await engineTime(engine) }
   const upLab = tellingStops(lab, project, old => (old === null ? input.onProgress(starting) : sayWaiting(`waiting for ${old} to stop`)))
   if (again.kind !== 'none') input.onProgress(starting)
+  await stopHalfFirestore(engine, project, override)
   const isNew = noteNewData(input.home, project, repoDir, { volumes, before })
   const closed = await closeLabToHost(ctx, engine, { project, model, lab: upLab, override, deadline })
   // Never leave a lab running with a way around the gate.
@@ -614,6 +623,11 @@ async function bootLab(ctx, input, secrets, egress) {
     egress.credentialChecks.push(...proof.checks)
     if (proof.kind === 'failed') return failed('health', 'kovo', [], redactText(proof.hint) + (await stopAccepting(proof.checks)))
   }
+  if (hasFirestore) {
+    const hidden = await proveEmulatorHidden(ctx, engine, { project, networks: labNetworkNames(model), deadline })
+    if (hidden.kind !== 'hidden')
+      return failed('health', 'kovo', [], redactText(hidden.reason) + (await stop() || ' Kovo stopped the lab.'))
+  }
 
   stage('registering the lab with Kovo')
   const registered = await registerLabProject(input.rpc, knownId, origin, basename(repoDir), supabaseGateway(repoDir, supabase))
@@ -659,9 +673,10 @@ async function bootLab(ctx, input, secrets, egress) {
   const to = { home: input.home, kovoId: kovo.id, projectId: registered.projectId, repo: repoDir }
   const addressed = await addNamedAddresses(ctx, engine, input.rpc, to, lent)
   const lost = await lostStandInData(engine, { project, probes: emulate.probes, after: { kind: 'boot' } })
+  const emptied = await firestoreEmptied(engine, { project, override, attempt: 'boot', before })
   const noCopies = await recordReadyLab(engine, input.home, uncopied, { project, service, origin })
   const warnings = [
-    ...withoutOverriddenVendorKeys(prepared.warnings, model), ...signInWarnings(signInFile), ...addressed, ...lost,
+    ...withoutOverriddenVendorKeys(prepared.warnings, model), ...signInWarnings(signInFile), ...addressed, ...lost, ...emptied,
     ...noCopies, ...clerkWarnings, ...forgotten.warnings,
   ]
   return {
