@@ -151,6 +151,7 @@ function brokerProveSend(
       headers: { ...(req.headers ?? {}) },
       ...brokerBodyFields(req),
       ...(req.session !== undefined ? { session: roundSessionBrokerHandle(req.session) } : {}),
+      ...(req.hostVaultSecrets ? { hostVaultSecrets: req.hostVaultSecrets } : {}),
       ...(credentialed ? { persona } : {}),
       followRedirects: false,
       hopCustody: 'host_choreography',

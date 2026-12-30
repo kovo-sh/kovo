@@ -58,7 +58,7 @@ export {
   SYNTHETIC_INVALID_API_KEY_PREFIX,
   SYNTHETIC_INVALID_BEARER_PREFIX,
   SYNTHETIC_INVALID_BEARER_SENTINEL,
-  extractBearerTokenDigest,
+  authorizationCredentialOf,
   isSyntheticAuthMutation,
   isSyntheticInvalidBearerHeader,
   isValidHttpToken,

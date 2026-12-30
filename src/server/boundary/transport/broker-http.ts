@@ -197,6 +197,9 @@ export abstract class BrokerHttpBase extends BrokerAdmissionBase {
           ...(admissionReq.isRedeemedToken
             ? { isRedeemedToken: admissionReq.isRedeemedToken }
             : {}),
+          ...(admissionReq.isVaultSecretValue
+            ? { isVaultSecretValue: admissionReq.isVaultSecretValue }
+            : {}),
         }),
     )
     const ephemeralObservedAuth = Boolean(decision.ephemeralObservedAuth)

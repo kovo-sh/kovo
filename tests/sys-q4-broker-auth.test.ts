@@ -44,7 +44,7 @@ import {
 } from '../src/server/boundary/custody/vault.ts'
 import type { CaptureSnapshot, MintedPersonaSession, ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { redact } from '../src/server/redact.ts'
-import { extractBearerTokenDigest, validateCallerHeaders } from '../src/server/boundary/transport/request-admission.ts'
+import { authorizationCredentialOf, validateCallerHeaders } from '../src/server/boundary/transport/request-admission.ts'
 import { Store } from '../src/server/store.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { runScopeKey } from '../src/server/boundary/transport/broker-jar-scope.ts'
@@ -775,8 +775,8 @@ test('Q4.4: provenance-bound ephemeral signed tokens pass within same run with a
     err => err instanceof BrokerDenied && /cannot be set directly/i.test(err.message),
   )
 
-  // 10. Direct unit check of validateCallerHeaders & extractBearerTokenDigest
-  const digestInfo = extractBearerTokenDigest('Authorization', `Bearer ${mintedJwt}`)
+  // 10. Direct unit check of validateCallerHeaders & authorizationCredentialOf
+  const digestInfo = authorizationCredentialOf(`Bearer ${mintedJwt}`)
   assert.ok(digestInfo && digestInfo.sha256.length === 64)
   const denied = validateCallerHeaders({ Authorization: `Bearer ${mintedJwt}` }, { isAuthorizedEphemeralBearer: () => false })
   assert.equal(denied.ok, false)

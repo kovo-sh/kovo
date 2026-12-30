@@ -415,6 +415,7 @@ export function createSeamSend(
       hopCustody,
       // The round's host canary ledger: the egress attests exactly these values inside a binary upload's bytes.
       ...(req.roundMints !== undefined ? { roundMints: req.roundMints } : {}),
+      ...(proveHop && req.hostVaultSecrets ? { hostVaultSecrets: req.hostVaultSecrets } : {}),
       ...(req.execMints !== undefined ? { execMints: req.execMints } : {}),
       // The prove round's held exclusive quiesce lease (its worker + token ride the broker request).
       ...(hold ? { quiesce: hold } : {}),

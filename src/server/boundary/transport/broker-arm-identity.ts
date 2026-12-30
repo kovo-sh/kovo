@@ -143,7 +143,8 @@ function wireAuthInputOf(hop: HopWireAuthInput): WireAuthCustodyInput {
   const prov = s.wireCredentialProvenance
   return {
     outboundHeaders: s.outboundHeaders,
-    attestedHeaderNames: prov.vaultHeaderNames,
+    // A custom header carrying a redeemed token is a credential atom like any vault-attested one.
+    attestedHeaderNames: [...prov.vaultHeaderNames, ...prov.callerAuthHeaderNames],
     url: s.url,
     secrets: hop.secrets,
     rawResponseHeaders: hop.rawResponseHeaders,

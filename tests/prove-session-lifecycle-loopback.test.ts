@@ -433,6 +433,33 @@ test('credential_redemption over 127.0.0.1: the minted bearer rides the round-sc
   )
 })
 
+/** `crTarget` behind an app that takes its API key under `ApiKey` or in `X-API-Key` (the persona signs in as before). */
+function apiKeyTarget(ownReaches: boolean): Handler {
+  const target = crTarget(ownReaches, true)
+  return (req, body, res) => {
+    const key =
+      req.headers['x-api-key'] ?? /^ApiKey (.+)$/.exec(req.headers.authorization ?? '')?.[1]
+    if (key !== undefined) req.headers.authorization = `Bearer ${String(key)}`
+    else if (bearerOf(req) !== CR_TOKENS.cc) delete req.headers.authorization
+    return target(req, body, res)
+  }
+}
+
+for (const [carrier, header] of [
+  ['Authorization: ApiKey', "Authorization: 'ApiKey ' +"],
+  ['X-API-Key', "'X-API-Key':"],
+] as const)
+  for (const ownReaches of [false, true])
+    test(`${ownReaches ? 'clean twin' : 'TP twin'}: a minted key redeemed as ${carrier}`, async t => {
+      const rt = await runtimeOver(t, apiKeyTarget(ownReaches), CR_TOKENS)
+      const script = CR_SCRIPT.replace("Authorization: 'Bearer ' +", header)
+      assert.notEqual(script, CR_SCRIPT)
+      const out = await rt.kernel.runProofScript({
+        ...{ oracle: 'credential_redemption', mode: 'leaked_secret', script, args: CR_ARGS },
+      })
+      assert.equal(out.confirmed, !ownReaches, JSON.stringify(out))
+    })
+
 /** An anonymous probe replaying a bearer this round never redeemed (another round's / run's captured credential). */
 const REPLAY_SCRIPT = `
 await kovo.probe(() => kovo.user('anonymous').fetch('/clients', {
@@ -485,12 +512,15 @@ test('production seam binding: the redeemed bearer is admitted on its round + or
   if (rounds.redeemedTokens.kind !== 'bound') return
   const token = MINTED.owner
   const digest = createHash('sha256').update(token, 'utf8').digest('hex')
-  assert.deepEqual(rounds.redeemedTokens.register('r1:1', ORIGIN, [digest]), {
-    kind: 'registered',
-    registered: 1,
-    refused: 0,
-    clipped: 0,
-  })
+  assert.deepEqual(
+    rounds.redeemedTokens.register('r1:1', ORIGIN, [digest], { kind: 'canonical' }),
+    {
+      kind: 'registered',
+      registered: 1,
+      refused: 0,
+      clipped: 0,
+    },
+  )
   const grant: Grant = {
     origin: ORIGIN,
     tier: 2,
@@ -503,7 +533,7 @@ test('production seam binding: the redeemed bearer is admitted on its round + or
     broker.executeHttp(
       {
         hopCustody: 'host_choreography',
-        egress: { plane: 'script_http', roundId: null } as const,
+        egress: { plane: 'script_http', roundId: roundSessionBrokerHandle('r1:1') } as const,
         origin: ORIGIN,
         method: 'GET',
         pathAndQuery: '/clients',
@@ -520,7 +550,7 @@ test('production seam binding: the redeemed bearer is admitted on its round + or
   assert.equal((await send({})).status, 200)
   await assert.rejects(send({ origin: OTHER }), forbidden, 'cross-origin')
   await assert.rejects(
-    send({ session: roundSessionBrokerHandle('r2:1') }),
+    send({ egress: { plane: 'script_http', roundId: roundSessionBrokerHandle('r2:1') } }),
     forbidden,
     'cross-round',
   )

@@ -159,6 +159,8 @@ export type V9EngineHttpRequest = EngineHttpRequest & {
   readonly hostCustody?: ProveExchangeStamper
   /** The sending prove round's host canary ledger plaintexts (`attestBinaryUpload`); absent = no prove round's hop. */
   readonly roundMints?: readonly string[]
+  /** The vault values the host itself substituted into this hop (`RuntimeHttpRequest.hostVaultSecrets`); absent = none. */
+  readonly hostVaultSecrets?: readonly string[]
   /** The round's evaluation challenges this hop carries (`RuntimeHttpRequest.execMints`); absent = none. */
   readonly execMints?: readonly RuntimeHostExecMint[]
   /** The sending round, whichever of its jars (`session`) the hop rides: one egress judge serves all of them. */
@@ -358,6 +360,7 @@ export function toBrokerRequest(
       hopCustody: req.hopCustody,
       ...(req.execMints !== undefined ? { execMints: req.execMints } : {}),
       ...(req.roundMints !== undefined ? { roundMints: req.roundMints } : {}),
+      ...(req.hostVaultSecrets !== undefined ? { hostVaultSecrets: req.hostVaultSecrets } : {}),
       egress: {
         plane: 'script_http',
         roundId: brokerRoundIdOf(req.round),
