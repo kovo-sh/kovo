@@ -278,7 +278,11 @@ describe('4. browser and stored recipes', () => {
 
   it('a stored round is given the benign write + visit control, and the probe placement', () => {
     const probe = {
-      ...{ persona: 'bob', committedUrls: ['http://app.test/feed'], attestationNonce: 'armed-nonce' },
+      ...{
+        persona: 'bob',
+        committedUrls: ['http://app.test/feed'],
+        attestationNonce: 'armed-nonce',
+      },
     } as unknown as BrowserAttestationRecord
     const round = { probe, blocker: { kind: 'none' } } as const
     const twin = unarmedBrowserExecHint('clean_twin_missing', 'xss_stored', round)
