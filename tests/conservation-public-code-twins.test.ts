@@ -238,6 +238,18 @@ describe('a created row is named by its new unique code (@kernel, live and repla
   const cases: readonly (readonly [string, string | null, Parameters<typeof codeRace>[0]])[] = [
     ['TP: the code is new and unique', null, r => [r]],
     [
+      'TP: the code is a new unique uuid column',
+      null,
+      r => [
+        {
+          ...r,
+          after: (r.after ?? []).map(c =>
+            c.column === 'code' ? { ...c, valueClass: 'uuid' as const } : c,
+          ),
+        },
+      ],
+    ],
+    [
       'TP: a side row refers to the code',
       null,
       r => [r, { ...r, table: 'ledger', newUniqueColumns: [] }],
@@ -246,6 +258,30 @@ describe('a created row is named by its new unique code (@kernel, live and repla
     ['FP: a capsule without the host fact', unbound, ({ newUniqueColumns: _, ...r }) => [r]],
     ['FP: an older row took the code', unbound, r => [{ ...r, before: [] }]],
     ['FP: two rows are named by the code', unbound, r => [r, { ...r, table: 'aliases' }]],
+    [
+      'FP: a unique enum column never names the object',
+      unbound,
+      r => [
+        {
+          ...r,
+          after: (r.after ?? []).map(c =>
+            c.column === 'code' ? { ...c, valueClass: 'enum' as const } : c,
+          ),
+        },
+      ],
+    ],
+    [
+      'FP: a unique json column never names the object',
+      unbound,
+      r => [
+        {
+          ...r,
+          after: (r.after ?? []).map(c =>
+            c.column === 'code' ? { ...c, valueClass: 'json' as const } : c,
+          ),
+        },
+      ],
+    ],
     [
       'FP: a row keyed by a held token is never rescued by its code',
       unbound,

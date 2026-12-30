@@ -14,7 +14,7 @@
  * other byte of the request (numerals, JSON keys, spacing), every header and every raw text body compares verbatim.
  */
 import type { ForkId } from '../../../shared/brands.ts'
-import type { DbCellObservation } from '../../host-db-snapshot-log.ts'
+import type { DbCellObservation, DbRowValueClass } from '../../host-db-snapshot-log.ts'
 import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
 import {
@@ -196,11 +196,32 @@ export function mintFreshStatePairs(
 
 // --- Created state ---
 
-/** Whether `token` is the value of one of `r`'s new unique columns (never an instant: two clocks tell no objects apart). */
+/** Only string / UUID / untyped catalog columns name an object by a public code (never a clock, enum, JSON or number). */
+function isCodeValueClass(c: DbRowValueClass): boolean {
+  switch (c) {
+    case 'text':
+    case 'uuid':
+    case 'other':
+      return true
+    case 'temporal':
+    case 'enum':
+    case 'json':
+    case 'boolean':
+    case 'signed_int':
+    case 'unsigned_int':
+      return false
+    default: {
+      const unreachable: never = c
+      void unreachable
+      return false
+    }
+  }
+}
+/** Whether `token` is the value of one of `r`'s new unique code columns (never a clock, enum or JSON document). */
 const newCodeNames = (r: SetupRowChange, token: string): boolean =>
   (r.after ?? []).some(
     c =>
-      c.valueClass !== 'temporal' &&
+      isCodeValueClass(c.valueClass) &&
       c.value.kind === 'text' &&
       c.value.spelling === token &&
       r.newUniqueColumns?.includes(c.column) === true,
