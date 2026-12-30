@@ -214,7 +214,9 @@ async function assertWitness(a: ServingClone, b: ServingClone, signal: AbortSign
   await assert.rejects(other.sh(script), /Permission denied/, 'noexec holds in the container')
 
   // The app fills the tmpfs outside any armed directory, so its next drop has no inode left.
-  await other.sh(`mkdir ${dir}/junk; i=0; while touch ${dir}/junk/$i; do i=$((i+1)); done 2>/dev/null; true`)
+  await other.sh(
+    `mkdir ${dir}/junk; i=0; while touch ${dir}/junk/$i; do i=$((i+1)); done 2>/dev/null; true`,
+  )
   const full = { kind: 'truncated', reason: 'entry_ceiling' }
   assert.deepEqual((await other.witness.fence('w1', 0, signal)).capture, full)
   await other.sh(`rm -r ${dir}/junk`)

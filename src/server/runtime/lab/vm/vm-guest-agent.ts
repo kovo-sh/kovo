@@ -22,7 +22,10 @@ import {
   VM_GUEST_IO_TIMEOUT_MS,
 } from '../../../core/budgets/run-safety-budgets-lab.ts'
 import type { TeardownHost } from '../../../core/fx/run-scope.ts'
-import type { RawWitnessCapture, VmGuestWitnessOp } from '../../../core/ports/guest-witness-ports.ts'
+import type {
+  RawWitnessCapture,
+  VmGuestWitnessOp,
+} from '../../../core/ports/guest-witness-ports.ts'
 import { listenDisposableStream } from '../../disposable-handles.ts'
 import { ENGINE_ENDPOINT } from '../lab-cgroup-resolver.ts'
 import type { VmGuestDockerRunner } from '../lab-cgroup-resolver.ts'

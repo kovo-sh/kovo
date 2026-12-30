@@ -62,7 +62,15 @@ async function clone(t: TestContext) {
   const fence = (subDir: string, sinceSeq = 0) => witness.fence(subDir, sinceSeq, t.signal)
   const drop = (subDir: string, name: string, bytes: string | Buffer) =>
     writeFileSync(join(witnessDir, subDir, name), bytes)
-  return { ...agent, opened, witness, plant, fence, drop, arm: (d: string) => witness.arm(d, t.signal) }
+  return {
+    ...agent,
+    opened,
+    witness,
+    plant,
+    fence,
+    drop,
+    arm: (d: string) => witness.arm(d, t.signal),
+  }
 }
 
 const complete = (
@@ -85,7 +93,11 @@ describe('frames of the control protocol', () => {
   test('a frame is whole however it is split, and what follows it is handed back', async t => {
     const long = Buffer.alloc(300_000, 'x')
     const reader = await readerOf(t, 5_000, peer => {
-      const sent = Buffer.concat([encodeVmGuestFrame(long), encodeVmGuestFrame(), Buffer.from('raw')])
+      const sent = Buffer.concat([
+        encodeVmGuestFrame(long),
+        encodeVmGuestFrame(),
+        Buffer.from('raw'),
+      ])
       peer.write(sent.subarray(0, 2))
       setTimeout(() => peer.write(sent.subarray(2)), 20)
     })
@@ -107,9 +119,13 @@ describe('frames of the control protocol', () => {
     /** Resolves once the guest closed. */
     const dropped = (bytes: Buffer) =>
       new Promise<void>((resolve, reject) => {
-        const socket = connect({ host: '127.0.0.1', port: target.hostPort }, () => socket.write(bytes))
+        const socket = connect({ host: '127.0.0.1', port: target.hostPort }, () =>
+          socket.write(bytes),
+        )
         socket.setTimeout(4_000, () => socket.destroy(new Error('the guest never closed')))
-        socket.on('error', err => ((err as { code?: string }).code === 'ECONNRESET' ? 0 : reject(err)))
+        socket.on('error', err =>
+          (err as { code?: string }).code === 'ECONNRESET' ? 0 : reject(err),
+        )
         socket.on('close', () => resolve()).resume()
       })
     const over = Buffer.alloc(4)
@@ -189,7 +205,10 @@ describe('what a fence reads', () => {
     const answers = [
       await ask('GET //a/../b?q=%00&r=1', '\r\n'),
       await ask('PROPFIND /c', 'Content-Length: 4\r\n\r\n\u0001é='),
-      await ask('POST /d', 'Transfer-Encoding: chunked\r\n\r\n3;x=y\r\nabc\r\n2\r\nde\r\n0\r\n\r\n'),
+      await ask(
+        'POST /d',
+        'Transfer-Encoding: chunked\r\n\r\n3;x=y\r\nabc\r\n2\r\nde\r\n0\r\n\r\n',
+      ),
     ]
     for (const answer of answers) assert.match(answer, /^HTTP\/1\.0 204 /)
     const requests = [
