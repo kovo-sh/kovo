@@ -8,6 +8,7 @@ import { isSafeMethod } from '../../core/http/method-semantics.ts'
 import { canonicalLeadOperationKey } from '../../core/url/lead-operation-key.ts'
 import type { HostCanaryPurpose } from '../../kernel/support/formatted-canary-custody.ts'
 import { isOpenGrantSegment } from '../../kernel/support/tenancy-visibility-helpers.ts'
+import { publicServeBearingOf, routesOfLabel } from '../coding-prove/prove-oracle-routing.ts'
 import {
   kisOracleIdentityOf,
   type KernelInputSnapshotV1,
@@ -29,9 +30,23 @@ import { decodedRequestOf, principalOf } from './wire-request.ts'
 export const EFFECT_MINT: HostCanaryPurpose = 'attacker_mutation'
 
 /**
+ * The capsule makes the default claim of its route (its row's `defaultMode`, never a finer mode the round declared), and
+ * that claim rests on whose object it is: a value no caller may read (`publicServe: immaterial`) has no owner to share it.
+ */
+function makesDefaultOwnerClaim(snapshot: KernelInputSnapshotV1): boolean {
+  const oracle = kisOracleIdentityOf(snapshot)
+  const { mode } = snapshot.claims
+  return (
+    typeof mode === 'string' &&
+    publicServeBearingOf(oracle) === 'refutes' &&
+    routesOfLabel(oracle).some(route => route.defaultMode === mode)
+  )
+}
+
+/**
  * The capsule claims that its probe was served the data of another owner: the core of a foreign round, or an oracle whose
- * routes pair a caller with an owner of another tenant, or a same-tenant `bfla` round whose anchor another handle of the
- * actor's `account` sent. Any other role, scope or field claim is none.
+ * routes pair a caller with an owner of another tenant, or the default claim of a same-tenant route
+ * (`makesDefaultOwnerClaim`) whose anchor another handle of the actor's `account` sent. Any other role, scope or field claim is none.
  */
 function claimsForeignRead(snapshot: KernelInputSnapshotV1, account: ReadonlySet<string>): boolean {
   const probe = snapshot.facts.find(f => f.exchangeId === snapshot.claims.probe)
@@ -41,12 +56,12 @@ function claimsForeignRead(snapshot: KernelInputSnapshotV1, account: ReadonlySet
   const question = settledQuestionOf(kisOracleIdentityOf(snapshot))
   if (question.kind !== 'access_control') return false
   if (question.actor === 'cross_tenant') return true
-  const { mode, anchor } = snapshot.claims
+  const { anchor } = snapshot.claims
   const owner = snapshot.facts.find(f => f.exchangeId === anchor)?.actorPersona
   return (
     core === undefined &&
     question.actor === 'same_tenant' &&
-    mode === 'bfla' &&
+    makesDefaultOwnerClaim(snapshot) &&
     typeof owner === 'string' &&
     owner !== probe.actorPersona &&
     account.has(owner)

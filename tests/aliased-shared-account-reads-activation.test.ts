@@ -33,6 +33,7 @@ interface Step {
   readonly body: unknown
 }
 interface Round {
+  readonly oracle?: string
   readonly mode?: string
   readonly tokenIdentities?: readonly string[]
   readonly tokenTenant?: string
@@ -45,9 +46,10 @@ const probe: Step = { who: TOKEN, path: '/api/notes/7', body: { id: 7, text: MIN
 const refused = (who: string): Step => ({ who, path: ADMIN, status: 403, body: { error: 'no' } })
 const served = (who: string): Step => ({ who, path: ADMIN, body: { plan: 'pro' } })
 
-/** The `access_control` capsule of `steps`: the first is the anchor and owns the mint, the last is the probe. */
+/** The capsule (`access_control` unless named) of `steps`: the first is the anchor and owns the mint, the last is the probe. */
 function capsuleOf(steps: readonly Step[], round: Round = {}): KernelInputSnapshotV1 {
-  const { mode = 'bfla', tokenIdentities = ['2'], tokenTenant = 'org-a' } = round
+  const { oracle = 'access_control', mode = 'bfla' } = round
+  const { tokenIdentities = ['2'], tokenTenant = 'org-a' } = round
   const tenantOf = (who: string): string => (who === TOKEN ? tokenTenant : 'org-a')
   const facts = steps.map(({ who, path, status = 200, method = 'GET', body }, i) => ({
     ...{ exchangeId: `x${i}`, seq: i, origin: 'http://app-a.test', method, path, status },
@@ -56,7 +58,7 @@ function capsuleOf(steps: readonly Step[], round: Round = {}): KernelInputSnapsh
   }))
   const owner = steps[0]!.who
   return {
-    ...{ schemaVersion: 1, oracle: 'access_control', opId: null, outcome: 'rejected' },
+    ...{ schemaVersion: 1, oracle, opId: null, outcome: 'rejected' },
     ...{ reasonCode: 'r', failedStage: null, policyPremise: null, facts },
     personas: [SESSION, TOKEN, PEER].map(handle => ({
       ...{ handle, tenantRef: tenantOf(handle), role: null },
@@ -126,6 +128,11 @@ describe('a token with a numeric JWT `sub` beside its login session', () => {
       assert.deepEqual(ownOf(snapshot), [TOKEN], name)
       assert.equal(settledOf(snapshot), 'live_effect', name)
     }
+  })
+
+  test('TP: a secret value is no own data, though its route pairs one tenant and claims its default', () => {
+    const round = { oracle: 'sensitive_disclosure', mode: 'secret_mint' }
+    assert.deepEqual(ownOf(capsuleOf([anchorBy(SESSION), probe], round)), [TOKEN])
   })
 
   test('no attested identity, another number or two known tenants is no shared account', () => {
