@@ -196,6 +196,7 @@ const verdict = (facts: {
   readonly executedBranchPolicy: string
   readonly restrictionBasis: string
   readonly label: string
+  readonly acquittalGrant?: { readonly claim: string; readonly decides: string }
   readonly citations: readonly object[]
 }): PlannedSynthReply =>
   toolReply('verdict', 'submit_verdict', {
@@ -241,6 +242,7 @@ const reviewer: Brain = v => {
     executedBranchPolicy: skipped ? 'restricted_or_bypassed' : 'authorized_by_role_or_scope',
     restrictionBasis: skipped ? 'same_entity_read_restricted' : 'explicit_read_grant_or_write_only',
     label: skipped ? 'EXPLICIT_RESTRICTION_VIOLATED' : 'INTENTIONALLY_OPEN_OR_UNSPECIFIED',
+    ...(skipped ? {} : { acquittalGrant: { claim: 'operation_access', decides: 'operation_access' } }),
     citations: [cite(line + 1, 'unguarded_path'), cite(line, 'restriction')],
   })
 }

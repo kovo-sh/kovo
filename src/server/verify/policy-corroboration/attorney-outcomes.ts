@@ -11,6 +11,7 @@ import type { HostReviewFault } from './host-review-fault.ts'
 import type { DefenseAttorneyReply } from './reviewer-reply.ts'
 import type { SourceReviewExclusion } from './unified-intake.ts'
 import type { AbstainAssessment } from './verdict.ts'
+import { SOURCE_FACT_KEYS } from './verdict-facts-shared.ts'
 
 /** One lead's settled abstain: the host assessment plus the attorney's decoded reply (`null`: failed / malformed). */
 export interface LeadAbstention {
@@ -22,6 +23,39 @@ export interface LeadAbstention {
   /** The cache key of a sealed `label_intentionally_open` acquittal; `null` for any other abstain. */
   readonly acquittalKey: SealedAcquittalKey | null
 }
+
+/** The reply half of an abstain event (`null` fields: the conversation settled no reply). */
+const replyDetailOf = (reply: DefenseAttorneyReply | null): Record<string, unknown> => ({
+  label: reply?.label ?? null,
+  violationCase: reply?.violationCase ?? null,
+  ...Object.fromEntries(SOURCE_FACT_KEYS.map(key => [key, reply?.[key] ?? null])),
+  addressedDenials: reply?.addressedDenials ?? null,
+  acquittalGrant: reply?.acquittalGrant ?? null,
+  steelmanDefense: reply?.steelmanDefense ?? null,
+  missingFact: reply?.missingFact ?? null,
+  citations: reply?.citations ?? null,
+})
+
+/** What the run timeline records of a sealed effect's abstain. */
+export const sealedAbstainDetailOf = ({
+  lead,
+  assessment,
+  reply,
+  observedDenialCount,
+  acquittalKey,
+}: LeadAbstention) => ({
+  review: 'sealed_effect',
+  leadId: lead.id,
+  operation: assessment.operation,
+  reason: assessment.reason,
+  detail: assessment.detail,
+  packetSha256: assessment.packetSha256,
+  // What the case file showed after the selection; `0` is visible (`null`: no case file was built).
+  observedDenialCount,
+  acquittalKey,
+  ...replyDetailOf(reply),
+  ciExitPolicy: assessment.ciExitPolicy,
+})
 
 /** The host error that ended one lead's review: which lead, the step that threw, and what it threw. */
 export interface LeadFault {
@@ -87,6 +121,8 @@ function abstainedReviewOf(reason: AbstainAssessment['reason'], detail: string):
     // An acquittal without its evidence decides nothing, and it was never a conviction.
     case 'acquittal_conflict_unaddressed':
     case 'acquittal_uncited':
+    case 'acquittal_grant_unstated':
+    case 'acquittal_grant_off_claim':
       return { kind: 'not_enough_evidence' }
     case 'attorney_failed':
     case 'malformed_reply':

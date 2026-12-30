@@ -57,7 +57,6 @@ import {
   type AbstainedOutcome,
   type AttorneyInvocation,
   type AttorneyPort,
-  type LeadAbstention,
   type Tier2JudgedPass,
 } from '../verify/policy-corroboration/attorney-runner.ts'
 import { acquittedReviewIn } from '../verify/policy-corroboration/acquittal-cache.ts'
@@ -67,14 +66,13 @@ import type { ProviderStrainFeed } from '../verify/policy-corroboration/attorney
 import type { PinnedRepo, RepoIntakePin } from '../verify/policy-corroboration/intake-pin.ts'
 import { NO_FIRST_REVIEWS, type FirstReviews } from '../verify/policy-corroboration/first-review.ts'
 import { createVerdictSubmissions } from '../verify/policy-corroboration/verdict-submissions.ts'
-import type { DefenseAttorneyReply } from '../verify/policy-corroboration/reviewer-reply.ts'
+import { sealedAbstainDetailOf } from '../verify/policy-corroboration/attorney-outcomes.ts'
 import {
   oneReviewPerProbeExchange,
   type BoardLeadPost,
   type SettledChoice,
   type SourceReviewFactsOfRun,
 } from '../verify/policy-corroboration/unified-intake.ts'
-import { SOURCE_FACT_KEYS } from '../verify/policy-corroboration/verdict-facts-shared.ts'
 import { assertNever } from '../../shared/run-status.ts'
 import {
   bindPinnedRepoReviewer,
@@ -160,37 +158,6 @@ export const TIER2_JUDGED_EVENT = {
 } as const
 
 type PassSummary = Awaited<ReturnType<typeof runTier2JudgedPass>>
-
-/** The reply half of an abstain event (`null` fields: the conversation settled no reply). */
-const replyDetailOf = (reply: DefenseAttorneyReply | null): Record<string, unknown> => ({
-  label: reply?.label ?? null,
-  violationCase: reply?.violationCase ?? null,
-  ...Object.fromEntries(SOURCE_FACT_KEYS.map(key => [key, reply?.[key] ?? null])),
-  addressedDenials: reply?.addressedDenials ?? null,
-  steelmanDefense: reply?.steelmanDefense ?? null,
-  missingFact: reply?.missingFact ?? null,
-  citations: reply?.citations ?? null,
-})
-
-const sealedAbstainDetailOf = ({
-  lead,
-  assessment,
-  reply,
-  observedDenialCount,
-  acquittalKey,
-}: LeadAbstention) => ({
-  review: 'sealed_effect',
-  leadId: lead.id,
-  operation: assessment.operation,
-  reason: assessment.reason,
-  detail: assessment.detail,
-  packetSha256: assessment.packetSha256,
-  // What the case file showed after the selection; `0` is visible (`null`: no case file was built).
-  observedDenialCount,
-  acquittalKey,
-  ...replyDetailOf(reply),
-  ciExitPolicy: assessment.ciExitPolicy,
-})
 
 /** The summary's counts, for the pass end event (each abstain has its own event). */
 function countsOf(summary: PassSummary): Record<string, unknown> {
