@@ -240,7 +240,10 @@ test('the first sentence counts what Kovo knows of each account, and no more', a
 test('a session refused after a good sign-in is not called expired; the outcome stays for agents', async t => {
   const refused = { outcome: 'expired', status: 401 }
   const { env } = await personaTest(t, [row('ada')], { ada: refused })
-  assert.match(env.data.message, /^Persona ada signed in, but .* \(HTTP 401\) refused the session\. /)
+  assert.match(
+    env.data.message,
+    /^Persona ada signed in, but .* \(HTTP 401\) refused the session\. /,
+  )
   assert.doesNotMatch(env.data.message, /expired/)
   assert.equal(env.data.check.outcome, 'expired')
 })
