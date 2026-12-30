@@ -68,7 +68,7 @@ export async function answerStatus(ctx, flags, overrides, plainEmit) {
         : { step: rec.step, status: rec.step === run.step ? 'running' : 'pending' },
     )
     const step = run.step ?? data.next.step ?? 'preflight'
-    const live = setupRunStatus(home, state, step, ctx.now())
+    const live = setupRunStatus(home, state, run, step, { platform: ctx.platform, now: ctx.now() })
     return emit(
       'ok',
       live.message,

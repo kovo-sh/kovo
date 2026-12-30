@@ -99,6 +99,12 @@ test('a setup that runs while another one holds the lock says so and changes not
   lock.setStep('start')
   const out = await h.cli(FIRST_SETUP)
   assert.equal(out.data.setupRun.kind, 'already_running', out.stdout)
+  const { data } = await h.cli(['status', '--json'])
+  for (const { message } of [out.data, data])
+    assert.match(
+      message,
+      /already running \(step: \w+\) in process \d+ since .*end that process with `taskkill/,
+    )
   assert.deepEqual(h.calls, [])
   lock.release()
   assert.equal((await h.cli(FIRST_SETUP)).data.complete, true)

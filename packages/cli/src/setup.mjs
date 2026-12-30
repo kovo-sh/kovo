@@ -39,7 +39,7 @@ import { confirm } from './setup-host.mjs'
 import { recordLabBoot } from './lab-boot-consent.mjs'
 import { labRecorded, labRevival, setupLabBoot } from './setup-revival.mjs'
 import { pickNamedApp } from './named-app.mjs'
-import { acquireSetupLock } from './setup-lock.mjs'
+import { acquireSetupLock, setupRunsText } from './setup-lock.mjs'
 import { commitOfferText, labCommitOffer } from './lab-commit-offer.mjs'
 import { readyReader, readyReport } from './setup-ready.mjs'
 import {
@@ -229,7 +229,7 @@ export async function cmdSetup(ctx, flags, overrides = {}) {
       }
       return withCreditWarning(emit, home, () => ctx.now())(
         'needs_human',
-        `Kovo setup is already running (step: ${step ?? 'starting'}). Wait a few seconds, then check progress.`,
+        setupRunsText(lock.owner, step ?? 'starting', { platform: ctx.platform, now: ctx.now() }),
         { setupRun },
         [remediation('Check setup progress', 'kovo status --json')],
       )

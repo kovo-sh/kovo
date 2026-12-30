@@ -7,6 +7,7 @@ import {
   appRepo, labJobName, readQuestion, RUNTIME_JOB, SETUP_AGAIN, START_JOB, throwQuestion, waitsOnHuman, yesFor,
 } from './setup-job-poll.mjs'
 import { completed, failed, needsHuman, remediation } from './setup-recovery.mjs'
+import { setupRunsText } from './setup-lock.mjs'
 import { isPassed, nextStep, stoppedData } from './setup-state.mjs'
 import { percentOf } from './terminal-progress.mjs'
 import { kovoCommand, THIS_COMPUTER } from './user-command.mjs'
@@ -169,15 +170,16 @@ export function setupJobStatus(home, state, now) {
 export const UAC_THEN = 'Setup continues in the background once it is approved.'
 
 /**
- * What `kovo status` says about a live `kovo setup` run: its step's running job, else just the step (the live run
- * itself reports a job that crashed under it).
- * @param {string} home @param {import('./setup-state.mjs').SetupState} state @param {string} step @param {number} now
+ * What `kovo status` says about the live `kovo setup` run `owner`: its step's running job, else which process it is and the way
+ * out when it hangs (the live run itself reports a job that crashed under it).
+ * @param {string} home @param {import('./setup-state.mjs').SetupState} state @param {import('./setup-lock.mjs').LockRecord} owner
+ * @param {string} step @param {{ platform: NodeJS.Platform, now: number }} at
  * @returns {{ message: string, job: ReturnType<typeof runningJobData> | null }}
  */
-export function setupRunStatus(home, state, step, now) {
-  const live = stepJobStatus(home, state, step, now)
+export function setupRunStatus(home, state, owner, step, at) {
+  const live = stepJobStatus(home, state, step, at.now)
   if (live?.kind === 'running') return { message: live.message, job: live.job }
-  return { message: `Kovo setup is running (step: ${step}). Check again in a few seconds.`, job: null }
+  return { message: setupRunsText(owner, step, at), job: null }
 }
 
 /** An amount as an agent reads it, with the percentage. @param {JobProgress} progress */
