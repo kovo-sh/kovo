@@ -22,7 +22,7 @@ const PERSONAS = new Map([
 const LEAD = { origin: ORIGIN, method: 'PUT', pathTemplate: '/api/other' }
 
 /** A recorded broker row with its state universe (`null`: unattested, as offline fixtures are). */
-type BrokerRow = BrokerExchangeOriginLike & { readonly forkId: string | null }
+type BrokerRow = BrokerExchangeOriginLike & { readonly id: string; readonly forkId: string | null }
 
 type Hit = readonly [personaHandle: string, status: number, pathAndQuery: string]
 
@@ -34,7 +34,8 @@ const denialsOf = (
 ) =>
   observedDenialIndexOf({
     flips: NO_RUN_AUTHORITY.flips,
-    rows: hits.map(([personaHandle, status, pathAndQuery]): BrokerRow => ({
+    rows: hits.map(([personaHandle, status, pathAndQuery], i): BrokerRow => ({
+      id: `x${i}`,
       origin: ORIGIN,
       method,
       pathAndQuery,

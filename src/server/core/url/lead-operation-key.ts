@@ -85,7 +85,7 @@ export const leadPathTemplateOf = (rawPath: string): CanonicalRouteTemplate =>
   normalizeRouteTemplate(splitOperationSuffix(rawPath).path, { literalDigitBearingWords: true })
 
 /** The dispatch query a recorded path names its handler by (`''`: none, or no rooted path). */
-function leadDispatchOf(method: string, rawPath: string): string {
+export function leadDispatchOf(method: string, rawPath: string): string {
   const { path } = splitOperationSuffix(rawPath)
   if (!path.startsWith('/')) return ''
   const template = normalizePathTemplate(foldHostMarkers(path))

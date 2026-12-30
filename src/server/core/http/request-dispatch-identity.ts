@@ -34,6 +34,12 @@ const pairsIn = (entries: Iterable<readonly [string, string]>): string[] =>
 const queryOf = (pairs: readonly string[]): string =>
   pairs.length === 0 ? '' : `?${pairs.join('&')}`
 
+/**
+ * Every literal `?name=value` pair (sorted) of a URL, whatever its path; `''`: none. Id-shaped, opaque and
+ * credential-shaped values are left out. It compares two targets of one operation; it never keys one.
+ */
+export const literalQueryOf = (url: URL): string => queryOf(pairsIn(url.searchParams))
+
 /** Whether a path names one script entry (`/`, `/index.php`) rather than a REST resource. */
 export function isScriptEntry(pathname: string): boolean {
   const last = pathname.split('/').at(-1) ?? ''

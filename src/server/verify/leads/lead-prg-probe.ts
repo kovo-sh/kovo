@@ -4,19 +4,21 @@
  */
 import { headerCI } from '../../core/http/header-read.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
-import { dispatchQueryOf } from '../../core/http/request-dispatch-identity.ts'
+import { literalQueryOf } from '../../core/http/request-dispatch-identity.ts'
 import { foldStatus, outcomeIsAuthDenial, outcomeIsRedirect } from '../../protocol/wire-outcome.ts'
 import { mayHaveLandedWrite } from '../coding-prove/support/wire-reading.ts'
 import { anonymousWriteEffectOf } from '../policy-corroboration/anonymous-write-effect.ts'
+import { opensAuthorityOn } from '../policy-corroboration/authority-gain.ts'
+import { dbRowEffectOf } from '../policy-corroboration/db-row-effect.ts'
 import { landedOnReadback } from '../policy-corroboration/readback-delta.ts'
 import { redirectAcknowledgesWrite } from '../policy-corroboration/redirect-acknowledgement.ts'
 import { outcomeExchangeOf } from '../policy-corroboration/wire-facts.ts'
 import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
 
 /**
- * `origin + pathname[?dispatch]` a redirect `Location` resolves to against its request; `null` when absent or unparsable.
- * A front controller names the page it sends the client to in the query (`/index.php?page=records`), which the client
- * then follows with a `GET`; any other query is left out.
+ * `origin + pathname[?literals]` a redirect `Location` resolves to against its request; `null` when absent or unparsable.
+ * The query may name the page (`/index.php?page=records`) or the outcome (`/done?return=success0`), so its literal pairs
+ * count on any path. An id, an opaque token or a credential in it names neither and is left out.
  */
 function redirectTargetOf(f: KisFact): string | null {
   const location = headerCI(f.responseHeaders, 'location')
@@ -24,13 +26,14 @@ function redirectTargetOf(f: KisFact): string | null {
   const base = new URL(f.path, f.origin)
   if (!URL.canParse(location, base)) return null
   const url = new URL(location, base)
-  return `${url.origin}${url.pathname}${dispatchQueryOf('GET', url)}`
+  return `${url.origin}${url.pathname}${literalQueryOf(url)}`
 }
 
 /**
  * What shows that a `302` / `303` write committed, the stronger evidence first:
- *   - `state_delta`: a sealed readback proves the effect of a non-login redirect (`landedOnReadback`), wherever it points:
- *     an app may redirect a landed write to another origin or to a prefixed path;
+ *   - `state_delta`: sealed evidence proves the effect of a non-login redirect, wherever it points (an app may redirect a
+ *     landed write to another origin or to a prefixed path): a readback (`landedOnReadback`), the capsule's own DB bracket
+ *     around this probe (`dbRowEffectOf`), or a read refused before the write and served after it (`opensAuthorityOn`);
  *   - `acknowledged`: a Post-Redirect-Get bounce (`redirectAcknowledgesWrite`: same-origin, neither a login sink nor a
  *     canonical path move);
  *   - `none`: the server may have answered before routing.
@@ -43,7 +46,11 @@ const isPostRedirect = ({ status }: KisFact): boolean => status === 302 || statu
 
 function committedRedirectOf(s: KernelInputSnapshotV1, probe: KisFact): CommittedRedirectEvidence {
   const isLanded = isPostRedirect(probe) && mayHaveLandedWrite(outcomeExchangeOf(probe))
-  if (isLanded && landedOnReadback(s, probe)) return { kind: 'state_delta' }
+  const showsEffect = (): boolean =>
+    landedOnReadback(s, probe) ||
+    dbRowEffectOf(s)?.probeExchangeId === probe.exchangeId ||
+    opensAuthorityOn(s, probe)
+  if (isLanded && showsEffect()) return { kind: 'state_delta' }
   return { kind: redirectAcknowledgesWrite(probe) ? 'acknowledged' : 'none' }
 }
 
@@ -52,8 +59,8 @@ function committedRedirectOf(s: KernelInputSnapshotV1, probe: KisFact): Committe
  * without a credential counts only by what it changed for a signed-in principal (`anonymousWriteEffectOf`). A sealed state delta proves by itself that the write landed, wherever anyone was
  * redirected. A redirect that is only acknowledged may still be an auth bounce, so it also needs an anonymous fact
  * refused on the same operation (401/403 or a redirect), and a redirect target that differs from every anonymous one in
- * origin, path or dispatch query (a bounce sends both to the same place, maybe under another query that names no page; an
- * unreadable target fails closed).
+ * origin, path or literal query (a bounce sends both to the same place, maybe under another id or token; an unreadable
+ * target fails closed).
  */
 export function isLivePrgProbe(
   s: KernelInputSnapshotV1,

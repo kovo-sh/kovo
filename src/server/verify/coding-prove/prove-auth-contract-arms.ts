@@ -16,8 +16,11 @@
  *   replays stop at the first auth denial (one suffices for the kernel).
  *
  * Both arms are tagged `setup` (auxiliary window facts, never the round's `control`: the kernel still requires the
- * script-authored denied control, and without one nothing is sent). Both are restricted to decoded read operations
- * (`decodedRequestOf(probe).isReadOperation`), so a host replay never repeats a write, and both ride the round's own
+ * script-authored denied control, and without one nothing is sent). Wrong-value replays are restricted to decoded read
+ * operations (`decodedRequestOf(probe).isReadOperation`), so they never repeat a write. The bare ablation is also sent for
+ * an anonymous `POST` write: one request, on an operation the script already showed refusing. No replay then tests the
+ * write's carriers, so it is sent only when each one provably holds no secret ({@link holdsNoSecret}); any other header or
+ * value may be a valid key, and the round keeps the kernel's missing-ablation rejection. Both ride the round's own
  * `dispatchExchange` (its held `EXCLUSIVE_PROVE` origin lease), never a shared-plane send. Carrier sets are structural
  * (the kernel's own transport-header rule, JSON leaf paths and form pairs), never a name wordlist. Every carrier gets
  * a {@link WrongValuePlan}: a URL-rewrite header keeps the route it names, in any RFC 3986 form, and has each value inside
@@ -34,6 +37,10 @@ import {
 import { ANONYMOUS_PERSONA } from '../../core/auth/unauthenticated-persona.ts'
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
 import { isNonTransportRequestHeader } from '../../core/http/rfc-transport-headers.ts'
+import {
+  isNetworkOriginHeader,
+  isUnissuableCredentialValue,
+} from '../../kernel/support/non-public-wire-stage.ts'
 import { foldStatus, outcomeIsAuthDenial, outcomeIsOk } from '../../protocol/wire-outcome.ts'
 import { requestPayloadOf } from '../../protocol/wire-payload.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
@@ -359,6 +366,33 @@ function wrongValuePlanOf(c: ProbeCarrier): WrongValuePlan {
   return wrong === undefined ? { kind: 'inadmissible_header' } : { kind: 'replay', values: [wrong] }
 }
 
+/**
+ * The carrier can be no valid secret, whatever the app checks: a listed proxy header holding only network addresses or
+ * only routing text, or a value no target can have issued.
+ */
+const holdsNoSecret = (c: ProbeCarrier, origin: string): boolean =>
+  isUnissuableCredentialValue(c.key, c.value) ||
+  (c.plane === 'header' &&
+    (isNetworkOriginHeader(c.key, c.value, origin) ||
+      wrongValuePlanOf(c).kind === 'path_only_target'))
+
+const cookieOf = (e: RecordedProveExchange): string =>
+  Object.entries(e.rawRequestHeaders).find(([k]) => k.toLowerCase() === 'cookie')?.[1] ?? ''
+
+/** The write added something to every denied control, and nothing it added (a cookie included) may be a valid secret. */
+const isSecretFreeWrite = (
+  probe: RecordedProveExchange,
+  controls: readonly RecordedProveExchange[],
+): boolean =>
+  controls.every(control => {
+    const added = addedCarriers(probe, control)
+    return (
+      added.length > 0 &&
+      cookieOf(probe) === cookieOf(control) &&
+      added.every(c => holdsNoSecret(c, probe.origin))
+    )
+  })
+
 /** `url` with its query segments rebuilt by `map` (`null` drops a segment); the fragment is kept. */
 function rewriteQuery(
   url: string,
@@ -489,8 +523,8 @@ function bareAblationRequest(probe: RecordedProveExchange, control: RecordedProv
 
 /**
  * Single-hop auth rounds only (the `auth_bypass` route, and an `auth_state_machine` round without a state machine): append
- * the host's bare anonymous ablation and wrong-value replays of a decoded-read
- * probe to `state.exchanges` (see the module doc). Requires a script-authored auth-denied `control` on the probe's
+ * the host's bare anonymous ablation (of a decoded read or an anonymous `POST`) and wrong-value replays (of a decoded read
+ * alone) to `state.exchanges` (see the module doc). Requires a script-authored auth-denied `control` on the probe's
  * operation; the explicit client-supplied-identity mode is exempt from wrong-value replays only. The returned value is what
  * a settlement needs to judge the round.
  */
@@ -513,7 +547,10 @@ async function sendCausalArms(
     .filter(e => is2xx(e.status))
     .at(-1)
   if (probe === undefined) return
-  if (!decodedRequestOf(probe).isReadOperation) {
+  const { isReadOperation } = decodedRequestOf(probe)
+  const isAnonymousPost =
+    probe.actorPersona === ANONYMOUS_PERSONA && probe.method.toUpperCase() === 'POST'
+  if (!isReadOperation && !isAnonymousPost) {
     core.onCounter?.('coding_prove.auth_bypass.causal_arms.non_read_skipped')
     return
   }
@@ -524,8 +561,12 @@ async function sendCausalArms(
     core.onCounter?.('coding_prove.auth_bypass.causal_arms.no_denied_control')
     return
   }
+  if (!isReadOperation && !isSecretFreeWrite(probe, controls)) {
+    core.onCounter?.('coding_prove.auth_bypass.causal_arms.write_carrier_untested')
+    return
+  }
   await ensureBareAblation(core, state, probe, controls.at(-1)!)
-  if (input.mode === CLIENT_SUPPLIED_IDENTITY_MODE) return
+  if (!isReadOperation || input.mode === CLIENT_SUPPLIED_IDENTITY_MODE) return
   await ensureWrongValueControls(core, state, probe, controls)
 }
 

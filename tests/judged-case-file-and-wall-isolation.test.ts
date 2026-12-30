@@ -407,7 +407,7 @@ const ROUTES = [
 const KEY_SECRET = 'k3y-SECRET-0123456789'
 
 /** A recorded broker row with its state universe (`null`: unattested, as offline fixtures are). */
-type BrokerRow = BrokerExchangeOriginLike & { readonly forkId: string | null }
+type BrokerRow = BrokerExchangeOriginLike & { readonly id: string; readonly forkId: string | null }
 
 const row = (
   method: string,
@@ -416,6 +416,7 @@ const row = (
   status: number,
   extra: Partial<BrokerRow> = {},
 ): BrokerRow => ({
+  id: `${method} ${pathAndQuery} ${personaHandle} ${status}`,
   origin: ORIGIN,
   method,
   pathAndQuery,

@@ -84,7 +84,8 @@ const WITNESSED: readonly Hit[] = [
 ]
 
 const wireRowsOf = (hits: readonly Hit[]) =>
-  hits.map(h => ({
+  hits.map((h, i) => ({
+    id: `x${i}`,
     origin: ORIGIN,
     method: h.method,
     pathAndQuery: h.path,
