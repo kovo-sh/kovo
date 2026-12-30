@@ -10,6 +10,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { hostParked } from './host-parked.mts'
 import { resolveKovoTmpDir } from './kovo-tmpdir.mjs'
+import { KERNEL_REVIEW_CHILD_TIMEOUT_MS } from './merge-train-kernel-review.mts'
 import { type PoolOpPorts, poolOpPorts, runPoolOp } from './pool-op.mts'
 import {
   FILE_TOKEN,
@@ -118,6 +119,7 @@ export function readSyntax(
         tree: dir === null ? 'none' : { commit: snapshot(repos, needed, dir) },
         refs: [],
         waitForCapacity: true,
+        timeoutMs: KERNEL_REVIEW_CHILD_TIMEOUT_MS, // every loader and test of every swept repo is parsed
         here: () => {
           const op = createRequire(import.meta.url)(
             './stale-sweep-syntax-op.mts',
