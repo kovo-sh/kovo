@@ -190,6 +190,12 @@ const FIX_THEN_RETRY = {
  */
 export const kovoFixes = result => result.fixes ?? []
 
+/**
+ * What boots the lab whose restore found no lab file, else null. A record an older CLI wrote before an upgrade does not say.
+ * @param {LabJobResult} result @returns {string | null}
+ */
+export const goneLabFileBoot = result => (result.kind === 'failed' ? (result.labFileGone?.boot ?? null) : null)
+
 /** The commands that resolve a lab boot failure, then retry advice that matches who can fix it (`LabBootResult.fixBy`). */
 export const labBootFixes = (result, ctx = THIS_COMPUTER) =>
   result.kind === 'needs_human'
