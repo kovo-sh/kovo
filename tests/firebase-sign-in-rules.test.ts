@@ -33,7 +33,12 @@ import {
   WEB_KEY,
   type FirebaseLab,
 } from './helpers/firebase-sign-in-lab.ts'
-import { misusesOf, tokenMisusesOf, type Misuse } from './helpers/firebase-sign-in-misuse.ts'
+import {
+  misusesOf,
+  renewalMisusesOf,
+  tokenMisusesOf,
+  type Misuse,
+} from './helpers/firebase-sign-in-misuse.ts'
 
 const API = 'https://identitytoolkit.googleapis.com/v1/'
 const OLD = 'https://www.googleapis.com/identitytoolkit/v3/relyingparty/'
@@ -256,62 +261,26 @@ describe("the lab's Firebase sign-in service, from each of Kovo's browsers", () 
     const elsewhere = await signedIn(lab, other)
     assert.notEqual(elsewhere.refreshToken, refreshToken)
     const right = renews(refreshToken)
-    const [, token = assert.fail()] = right.body?.split('&') ?? []
-    const change = (what: string, more: Partial<Asked>): Misuse => {
-      const { url, method, headers, body } = { ...right, ...more }
-      return { what, url, method, headers, ...(body === undefined ? {} : { body }) }
-    }
-    const neighbours = [
-      change('a token of another browser', { body: renews(elsewhere.refreshToken).body }),
-      change('a text of the page', { body: renews('made-up').body }),
-      change('the ID token', { body: renews(idToken).body }),
-      change('the password', { body: renews(ADA.password).body }),
-      change('a part of the token', { body: renews(refreshToken.slice(0, -1)).body }),
-      change('no token', { body: 'grant_type=refresh_token' }),
-      change('an empty body', { body: '' }),
-      change('no body', { body: undefined }),
-      change('a field beside it', { body: `${right.body}&note=1` }),
-      change('an empty field beside it', { body: `${right.body}&note` }),
-      change('the token twice', { body: `${right.body}&${token}` }),
-      change('another token first', { body: `grant_type=refresh_token&refresh_token=x&${token}` }),
-      change('no grant', { body: token }),
-      change('another grant', { body: `grant_type=authorization_code&${token}` }),
-      change('another case', { body: `Grant_Type=refresh_token&${token}` }),
-      change('as JSON', {
-        headers: JSON_TYPE,
-        body: JSON.stringify({ grant_type: 'refresh_token', refresh_token: refreshToken }),
-      }),
-      change('in the address', { url: `${right.url}&${token}`, body: 'grant_type=refresh_token' }),
-      change('in the address too', { url: `${right.url}&${token}` }),
-      change('the ID token in the address', { url: `${right.url}&t=${idToken}` }),
-      change('in a header', { headers: { ...FORM_TYPE, 'x-note': refreshToken } }),
-      change('the password in a header', { headers: { ...FORM_TYPE, 'x-note': ADA.password } }),
-      change('another path', {
-        url: `https://securetoken.googleapis.com/v1/tokens?key=${WEB_KEY}`,
-      }),
-      change('spelled otherwise', { url: right.url.replace('token?', 'tok%65n?') }),
-      change('as a read', { method: 'GET', url: `${right.url}&${right.body}`, body: undefined }),
-      change('at the account service', {
-        url: right.url.replace('securetoken', 'identitytoolkit'),
-      }),
-      change("at the lab's Google", { url: `https://www.googleapis.com/oauth2/v4/token` }),
-      change('at the address of the server', { url: 'https://oauth2.googleapis.com/token' }),
-      change('at an outside company', { url: `https://${SHOP}/v1/token` }),
-    ]
+    const values = { key: WEB_KEY, ...ADA, idToken, refreshToken }
+    // The judge of the page's writes refuses a signed one; the route sends no such header to anybody.
+    const isSigned = ({ headers }: Misuse) => 'authorization' in headers
+    const all = renewalMisusesOf({ ...values, elsewhere: elsewhere.refreshToken })
+    const [neighbours, signed] = [all.filter(one => !isSigned(one)), all.filter(isSigned)]
+    const itself = (what: string): Misuse => ({ what, ...right, body: right.body ?? '' })
     await refusesAll(lab, send, neighbours)
     // A lab of another project knows none of this browser's tokens, and this browser none of that lab's.
     const second = await startFirebaseLab(t)
     await refusesAll(
       second,
       signInBrowser(second, () => TYPED),
-      [change('another lab', {})],
+      [itself('another lab')],
     )
     const passwords = () => [ADA.password]
     const secrets = [ADA.password, idToken, refreshToken]
-    await refusesAll(lab, browserOf(lab, { kind: 'scan', passwords }, secrets), [
-      change('scan', {}),
-    ])
-    await refusesAll(lab, browserOf(lab, { kind: 'no_account' }, secrets), [change('nobody', {})])
+    await refusesAll(lab, browserOf(lab, { kind: 'scan', passwords }, secrets), [itself('scan')])
+    await refusesAll(lab, browserOf(lab, { kind: 'no_account' }, secrets), [itself('nobody')])
+    for (const asked of signed) assert.equal((await send(asked)).status, 200)
+    assert.equal(lab.arrived.at(-1)?.headers.authorization, undefined)
     // None of them used up or took away anything.
     assert.equal((await send(right)).status, 200)
   })
@@ -464,6 +433,12 @@ describe('the writes of a page that signs in at the service', () => {
       assert.equal(await send(signsIn(ADA)), 'sent')
       for (const target of ['page_navigation', 'foreign_navigation', 'foreign_script'] as const)
         assert.match(await renewal(200, target), /^no script of the app's own pages/)
+      const authorization = 'Bearer the-renewal-token'
+      const withHeader = {
+        ...renews('the-renewal-token'),
+        headers: { ...FORM_TYPE, authorization },
+      }
+      assert.match(await send(withHeader), /^it was signed with a credential header/)
       assert.equal(await renewal(400), 'sent')
       assert.match(await send(handOver(FRESH)), ASKED)
       assert.equal(await renewal(200), 'sent')

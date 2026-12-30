@@ -14,6 +14,7 @@ const cli = (file: string) =>
 const { readLabFirebase }: any = await cli('lab-firebase-config.mjs')
 const { firebaseReports }: any = await cli('lab-firebase.mjs')
 const { signInObservationFix }: any = await cli('persona-sign-in-observed.mjs')
+const { hostsRefusedToApp }: any = await cli('persona-sign-in-lab.mjs')
 
 const ADA = { email: 'ada@app-a.test', password: 'lab-ada-1', id: 'ada' }
 
@@ -54,4 +55,78 @@ test("`kovo persona test` says that the lab's own service refused the account, a
     assert.match(advice(url), /lab's Firebase sign-in service .*`firebase\.accounts` of \.kovo/)
   for (const url of ['https://www.googleapis.com/oauth2/v3/token', 'https://idp.example.test/'])
     assert.match(advice(url), /the app's identity provider settings/)
+})
+
+test('a lab with a `firebase` block never advises a session made by hand, and any other lab does', () => {
+  const refused = { method: 'POST', url: 'http://app-a-web:3000/api/audit', reason: 'why' }
+  const update = { kind: 'current' }
+  const none = { kind: 'read', hosts: [] }
+  for (const cause of [
+    { kind: 'write_refused', refused, requests: 1, lost: 'sign_in' },
+    { kind: 'refused_by_kovo', refused, requests: 1, lost: 'sign_in' },
+    { kind: 'mail_not_requested', scriptHosts: [] },
+  ]) {
+    const said = (firebase: boolean): string =>
+      JSON.stringify(
+        signInObservationFix({ cause }, ['ada'], 'project-1', update, undefined, {
+          ...{ firebase, refusedToApp: none },
+        }),
+      )
+    assert.match(said(false), /--storage-state <file>/, cause.kind)
+    assert.doesNotMatch(said(true), /storage-?state|--kind cookie/i, cause.kind)
+    assert.match(said(true), /[Tt]ell the user that Kovo cannot sign in to this account/)
+  }
+})
+
+test("what the app's own server asked in vain is read from the lab's gate, since the check began", async () => {
+  const line = (host: string, phase = 'runtime') =>
+    JSON.stringify({ kovoEgress: 'blocked', phase, host, via: 'proxy' })
+  const asked: string[][] = []
+  const engine = (logs: { code: number; stdout: string; stderr: string }) => ({
+    docker: async (args: string[]) => {
+      asked.push(args)
+      return args[0] === 'ps' ? { code: 0, stdout: 'gate-1\n', stderr: '' } : logs
+    },
+  })
+  const since = new Date('2026-01-31T09:30:00Z')
+  const stdout = [
+    ...['firestore.googleapis.com', 'api.mail.example.test', 'firestore.googleapis.com'].map(host =>
+      line(host),
+    ),
+    ...[line('registry.example.test', 'build'), 'a line of something else'],
+  ].join('\n')
+  const read = await hostsRefusedToApp(engine({ code: 0, stdout, stderr: '' }), 'lab-a', since)
+  const hosts = ['api.mail.example.test', 'firestore.googleapis.com']
+  assert.deepEqual(read, { kind: 'read', hosts })
+  assert.ok(asked[0]?.includes('label=com.docker.compose.project=lab-a'))
+  assert.ok(asked[0]?.includes('label=com.docker.compose.service=kovo-egress'))
+  assert.deepEqual(asked[1], ['logs', '--since', '2026-01-31T09:30:00.000Z', 'gate-1'])
+  const broken = engine({ code: 1, stdout: '', stderr: 'no such container' })
+  assert.deepEqual(await hostsRefusedToApp(broken, 'lab-a', since), {
+    ...{ kind: 'unread', reason: 'no such container' },
+  })
+
+  const answer = {
+    ...{ responder: 'app', method: 'POST', url: 'http://app-a-web:3000/api/session', status: 401 },
+    ...{ codes: [], message: null },
+  }
+  const fixes = (refusal: object | null) =>
+    signInObservationFix(
+      {
+        cause: {
+          ...{ kind: 'app_did_not_finish', service: 'Firebase', took: 'password' },
+          ...{ answer: refusal, missingHosts: ['firestore.googleapis.com'] },
+        },
+      },
+      ['ada'],
+      'project-1',
+      null,
+      undefined,
+      { firebase: true, refusedToApp: read },
+    ).map(({ text }: { text: string }) => text)
+  const [missing, own] = fixes(null)
+  assert.match(missing, /^The app may wait .*Firebase Emulator Suite .*api\.mail\.example\.test/)
+  assert.match(own, /^Firebase accepted the password, so do not change the secret/)
+  assert.deepEqual(fixes(answer).length, 2)
+  assert.match(fixes(answer)[0], /why the app answered POST \/api\/session with HTTP 401/)
 })
