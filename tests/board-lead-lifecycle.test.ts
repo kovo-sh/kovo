@@ -543,11 +543,11 @@ describe('a lead names its input', () => {
 
   it('a proof of one parameter never closes a sibling or an unstated lead, and shows on the latter', t => {
     const h = harness(t)
-    const posted = (...argv: string[]) => h.ok('w1', ...argv)
+    const posted = (...argv: string[]) => void h.ok('w1', ...argv)
     posted(...named('sort', 'order by'))
     posted(...named('query:q', 'like'))
     posted(...named('body:q', 'like'))
-    assert.match(posted(...named(null, 'raw sql')), /names no input, so no proof settles it/)
+    posted(...named(null, 'raw sql'))
     const states = () => h.board.leads.rows().map(r => r.state.kind)
 
     assert.ok(confirm(h, 'rcpt-1', on('q')))

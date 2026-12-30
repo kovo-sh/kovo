@@ -179,7 +179,7 @@ function postBoardLead(
   const next =
     route === null
       ? `; no route yet: name its request with kovo-board attach ${e.seq} --route 'METHOD /path'`
-      : `${registered}${e.kind === 'note' && e.audience === 'lead' ? inputHintOf(e.input, param) : ''}`
+      : `${registered}${e.kind === 'note' && e.audience === 'lead' ? droppedParamNote(e.input, param) : ''}`
   return kind === 'posted'
     ? { exitCode: 0, text: `posted lead #${e.seq} for area ${area}${verified}${next}` }
     : {
@@ -188,14 +188,11 @@ function postBoardLead(
       }
 }
 
-/** What a routed lead's reply says of its input: how a proof settles it, or that `--param` was left out. */
-function inputHintOf(input: LeadInput, param: MutatedInput | null): string {
-  if (input.kind === 'unstated')
-    return '; names no input, so no proof settles it: post one lead per input with --param <name>'
-  return input.kind === 'whole_operation' && param !== null
+/** Says so when `--param` was left out: a claim about the whole operation names no input. */
+const droppedParamNote = (input: LeadInput, param: MutatedInput | null): string =>
+  input.kind === 'whole_operation' && param !== null
     ? '; --param not kept: this oracle is a claim about the whole operation'
     : ''
-}
 
 const isOneEndpoint = (route: NonNullable<LeadAnchor['route']>): boolean => {
   const { method, path } = splitLeadOperationKey(route)
