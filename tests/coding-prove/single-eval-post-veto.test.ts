@@ -14,6 +14,7 @@ import {
   type TenancyCanaryInput,
 } from '../../src/server/kernel/index.ts'
 import { openJudgeBuffer } from '../../src/server/verify/coding-prove/projector/judge-buffer.ts'
+import { mintEvaluationId } from '../../src/server/verify/coding-prove/prove-evaluation-identity.ts'
 import type { JudgePort } from '../../src/server/verify/coding-prove/projector/kernel-kis-judge.ts'
 import {
   openSettlementTap,
@@ -149,7 +150,7 @@ describe('the judge buffer holds every effect until its commit', () => {
         const { confirmed } = held.kernel.evaluateAnonymousPrivateRead(input)
         held.onCounter?.(id)
         if (held.kernelSnapshots.kind === 'bound')
-          held.kernelSnapshots.onDirectKernelEvaluated([id])
+          held.kernelSnapshots.onDirectKernelEvaluated([id], mintEvaluationId())
         return confirmed
       }
     return { port, seen, evaluate, tap: openSettlementTap() }

@@ -16,11 +16,13 @@ import { loadSetupState } from './setup-state.mjs'
 import { resolveStackConfig, runStackDocker, stackRuntime } from './stack-engine.mjs'
 import { isKovoLabelled } from './stack-owner.mjs'
 import { lastEngine } from './stack-started.mjs'
-import { capital } from './util.mjs'
+import { capital, isQuestion } from './util.mjs'
 
 /**
  * @typedef {{ kind: 'no_machine' } | { kind: 'stopped', machine: string } | { kind: 'left_on', machine: string, why: string }
  *   | { kind: 'failed', machine: string, reason: string }} MachineStop `why`: a clause without its period
+ * @typedef {{ kind: 'only_kovos' } | { kind: 'users' | 'unknown', why: string }} InMachine what runs in Kovo's machine. `only_kovos`:
+ *   Docker in that machine listed its containers, and each is Kovo's; `unknown`: it did not say; `why`: a clause without its period
  */
 
 /** Tab: a name of a container cannot hold one. Docker prints the labels as `key=value,key=value`. */
@@ -37,16 +39,31 @@ const runningIn = listed =>
   })
 
 /**
- * Why Kovo's machine has to stay on for something in it that is not Kovo's, as a clause; null when nothing is.
+ * Whether something runs in Kovo's machine that is not Kovo's. An engine that is not ready says nothing about that: Docker may run there
+ * with containers, while a program of this computer or a step after its start fails.
  * @param {object} ctx @param {ReturnType<typeof import('./stack-engine.mjs').resolveStackConfig>} config
- * @param {(container: RunningContainer) => boolean} isKovos @returns {Promise<string | null>}
+ * @param {(container: RunningContainer) => boolean} isKovos @returns {Promise<InMachine>}
  */
 export async function usersOwnInMachine(ctx, config, isKovos) {
-  const listed = await runStackDocker(ctx, config, ['ps', '--format', RUNNING_FORMAT])
-  if (listed.code !== 0) return `Docker in it did not say what still runs (${redactText(lastLine(listed))})`
+  let listed
+  try {
+    // Without a setup file the stack runs on the system's Docker, which knows nothing of the machine.
+    const { engine } = await stackRuntime(ctx, config)
+    if (machineOf(engine) === null) return { kind: 'unknown', why: `Kovo reached another Docker than the one in it (${engine})` }
+    listed = await runStackDocker(ctx, config, ['ps', '--format', RUNNING_FORMAT])
+  } catch (error) {
+    if (isQuestion(error)) throw error
+    const reason = redactText(error instanceof Error ? error.message : String(error)).replace(/\.$/, '')
+    return { kind: 'unknown', why: `Kovo could not ask Docker in it what still runs (${reason})` }
+  }
+  if (listed.code !== 0) return { kind: 'unknown', why: `Docker in it did not say what still runs (${redactText(lastLine(listed))})` }
   const others = runningIn(listed.stdout).filter(container => !isKovos(container)).map(({ name }) => name)
-  return others.length > 0 ? `something that is not Kovo's runs in it: ${redactText(others.join(', '))}` : null
+  if (others.length === 0) return { kind: 'only_kovos' }
+  return { kind: 'users', why: `something that is not Kovo's runs in it: ${redactText(others.join(', '))}` }
 }
+
+/** Why Kovo's machine has to stay on, as a clause; null only when all that runs in it is Kovo's. @param {InMachine} found */
+export const whyStaysOn = found => (found.kind === 'only_kovos' ? null : found.why)
 
 /**
  * Stop the machine of Kovo's own Docker, once Kovo and its labs have stopped.
@@ -64,7 +81,7 @@ async function stopIdleMachine(ctx, config) {
   if (machine === null) return { kind: 'no_machine' }
   if (runningJobs(config.home, ctx.now()).length > 0 || activeSetupRun(config.home) !== null)
     return { kind: 'left_on', machine, why: 'another Kovo command works in it, such as `kovo setup`' }
-  const why = await usersOwnInMachine(ctx, config, ({ labels }) => isKovoLabelled(labels))
+  const why = whyStaysOn(await usersOwnInMachine(ctx, config, ({ labels }) => isKovoLabelled(labels)))
   if (why !== null) return { kind: 'left_on', machine, why }
   const stopped = await stopMachine(ctx)
   if (stopped.kind === 'failed') return { kind: 'failed', machine, reason: redactText(stopped.reason).replace(/\.$/, '') }
@@ -141,6 +158,9 @@ const FREED = {
   other: 'its memory is free again',
 }
 
+/** @param {string} machine @param {string} why a clause without its period */
+export const stillRunsText = (machine, why) => `${machine} still runs and uses memory, because ${why}.`
+
 /** What `kovo down` says about the machine; null when Kovo has none. @param {MachineStop} stop @param {{ platform: string }} ctx */
 export function machineStopText(stop, { platform }) {
   switch (stop.kind) {
@@ -150,7 +170,7 @@ export function machineStopText(stop, { platform }) {
       return `Stopped ${stop.machine} too: ${platform === 'win32' ? FREED.win32 : FREED.other}. ` +
         'The next start of Kovo takes a little longer, because it starts first.'
     case 'left_on':
-      return `${capital(stop.machine)} still runs and uses memory, because ${stop.why}. Once that has ended, run \`kovo down\` again.`
+      return `${capital(stillRunsText(stop.machine, stop.why))} Once that has ended, run \`kovo down\` again.`
     case 'failed':
       return `Kovo and the labs were stopped, but ${stop.machine} still runs and uses memory: ${stop.reason}.`
     default:

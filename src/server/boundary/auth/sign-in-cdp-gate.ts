@@ -235,11 +235,14 @@ export async function attachSignInCdpGate(
     reply(requestId, session.send('Fetch.failRequest', { requestId, errorReason }))
 
   const refusedWrite = (
-    { href, origin }: URL,
+    { method, url: { href, origin } }: SignInRequest,
     code: 'scope_denied' | 'redirect_blocked',
     reason: string,
     lostSignIn: boolean,
-  ) => config.onRefusedWrite({ kind: 'write', url: href, origin, code, reason, lostSignIn })
+  ) =>
+    config.onRefusedWrite({
+      ...{ kind: 'write', method, url: href, origin, code, reason, lostSignIn },
+    })
 
   const beforeRequest = async (hop: PausedHop): Promise<void> => {
     const { requestId, networkId } = hop
@@ -306,7 +309,7 @@ export async function attachSignInCdpGate(
       refusedWrites.add(`${method} ${url.origin}`)
       if (ruling.evidence) config.observeRefusedWrite({ method, url: url.href }, headers)
       const why = `${ruling.reason}, so the ${method} was not sent`
-      refusedWrite(url, 'scope_denied', why, ruling.lostSignIn !== null)
+      refusedWrite(request, 'scope_denied', why, ruling.lostSignIn !== null)
       return await fail(requestId, 'Aborted')
     }
     sent.set(requestId, request)
@@ -399,7 +402,7 @@ export async function attachSignInCdpGate(
         ),
       )
       if (ruling.kind === 'veto') {
-        refusedWrite(request.url, 'redirect_blocked', ruling.reason, true)
+        refusedWrite(request, 'redirect_blocked', ruling.reason, true)
         return await fail(requestId, 'Aborted')
       }
     }

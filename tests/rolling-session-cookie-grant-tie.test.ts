@@ -6,6 +6,7 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { grantCandidatesOf } from '../src/server/verify/policy-corroboration/grant-candidates.ts'
+import { NO_OWN_STATE } from '../src/server/verify/policy-corroboration/fork-universe-scope.ts'
 import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 import type { KisFact } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { exportSnapshotOf } from './fixtures/c111-open-by-design/timestamped-export-twin.ts'
@@ -44,7 +45,7 @@ function tieOf(
     ...snapshot,
     claims: { ...snapshot.claims, transcript: ['g', 'p'], priorRunGrants: [] },
   }
-  const found = grantCandidatesOf(s, NO_RUN_AUTHORITY.declaredRoute, () => false)
+  const found = grantCandidatesOf(s, NO_RUN_AUTHORITY.declaredRoute, () => false, NO_OWN_STATE)
   return found.find(c => c.grant.exchangeId === 'g')?.tie ?? 'none'
 }
 const rolled = { 'set-cookie': `${SESSION}; Path=/; HttpOnly` }
@@ -80,5 +81,32 @@ describe('a safe read whose answer sets a cookie', () => {
 
   test('CLEAN: an issued value under a grant name stays tied', () => {
     assert.equal(tieOf(rolled, { path: '/join?invite=Rk7mQ2xLp9Wz4Tb8' }), 'tied')
+  })
+})
+
+describe('a credential in the query of a read on a grant route', () => {
+  const KEY = 'Rk7mQ2xLp9Wz4Tb8'
+  const path = `/invitations/3?access_token=${KEY}`
+  const probing = (token: string): Partial<KisFact> => ({
+    path: `/api/docs/7?access_token=${token}`,
+  })
+
+  test('TP: the one the probe sends too conferred nothing, so the read is weighed', () => {
+    assert.equal(tieOf({}, { path, probed: probing(KEY) }), 'inert_safe_read')
+    const beside = { query: { access_token: KEY } }
+    assert.equal(tieOf({}, { path, probed: beside }), 'inert_safe_read')
+    const read = { path: '/invitations/3', ...beside }
+    assert.equal(tieOf({}, { read, probed: probing(KEY) }), 'inert_safe_read')
+  })
+
+  test('CLEAN: one the probe did not send, or that cannot be compared, stays tied', () => {
+    assert.equal(tieOf({}, { path }), 'tied', 'not sent')
+    assert.equal(tieOf({}, { path, probed: probing('h5Dc1Yg6Ja0VuE2q') }), 'tied', 'another value')
+    const renamed = { path: `/api/docs/7?api_key=${KEY}` }
+    assert.equal(tieOf({}, { path, probed: renamed }), 'tied', 'another name')
+    const invited = `/invitations/3?access_token=${KEY}&token=h5Dc1Yg6Ja0VuE2q`
+    assert.equal(tieOf({}, { path: invited, probed: probing(KEY) }), 'tied', 'an invite beside it')
+    const hidden = '/invitations/3?access_token=[redacted]'
+    assert.equal(tieOf({}, { path: hidden, probed: probing('[redacted]') }), 'tied', 'redacted')
   })
 })

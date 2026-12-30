@@ -75,6 +75,7 @@ async function installing(t, from, script = ENDS) {
   h.setup.stopSandbox = async (_ctx, _home, engine) => {
     h.vm.push(`stop:${engine}`)
     sandboxes.delete(engine)
+    return { kind: 'stopped' }
   }
   const saved = () => loadSetupState(h.home, 0).runtime.engine
   return { ...h, clock, run, sandboxes, saved, pid, alive: () => isPidAlive(pid) }

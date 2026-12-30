@@ -43,10 +43,10 @@ export function rateLimitAnswer(
 }
 
 /**
- * What a throttled answer says to its reader, on one line: the sentences of a JSON error body (its codes when it has none),
+ * What an answer that turns Kovo away (throttled or refused) says to its reader, on one line: the sentences of a JSON error body (its codes when it has none),
  * else the first line of a plain-text one. Null when it says nothing quotable (no body, or an HTML page).
  */
-function ownWords(body: string | undefined, hidden: HiddenValues): string | null {
+export function ownWords(body: string | undefined, hidden: HiddenValues): string | null {
   const text = body?.trim() ?? ''
   if (text === '' || text.startsWith('<')) return null
   if (!text.startsWith('{') && !text.startsWith('[')) {

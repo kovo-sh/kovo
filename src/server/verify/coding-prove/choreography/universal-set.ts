@@ -18,6 +18,13 @@ import {
   type SealedProveArms,
 } from '../prove-sealed-round-facts.ts'
 import { isUnjudged } from '../unjudged-reason.ts'
+import { confirmedPairingOf } from '../oracle-spec-compile.ts'
+import {
+  type ConfirmedClaim,
+  principalPremiseOf,
+  resolveConfirmedSet,
+  resolveRound,
+} from './multi-oracle-resolution.ts'
 import type { RecordedProveExchange } from '../prove-rejection-diagnostics.ts'
 import { retagRecordedExchange } from '../prove-recorded-wire-body.ts'
 
@@ -44,6 +51,33 @@ export function confirmedKernelIdentityOf(candidate: string, r: RoundExecutionRe
   const mode = r.receipt?.['mode']
   if (typeof oracle !== 'string' || oracle === '') return `candidate:${candidate}`
   return kernelIdentityKey(oracle, typeof mode === 'string' ? mode : undefined)
+}
+
+/** The one probe the round's `kovo.probe` call marked, for a claim whose receipt stamps no probe of its own. */
+const MARKED_PROBE = 'marked_probe'
+
+/** A settled candidate's confirmation of `citedProbeId`, as the set resolution compares it. */
+function confirmedClaimOf(
+  candidate: string,
+  { receipt }: RoundExecutionResult,
+  citedProbeId: string,
+): ConfirmedClaim {
+  const oracle = receipt?.['oracle']
+  const mode = receipt?.['mode']
+  const route = resolveOracleRoute(candidate)
+  return {
+    candidate,
+    kernelOracle: typeof oracle === 'string' && oracle !== '' ? oracle : `candidate:${candidate}`,
+    mode: typeof mode === 'string' ? mode : null,
+    citedProbeId,
+    premise: principalPremiseOf(route === null ? null : confirmedPairingOf(route.spec)),
+  }
+}
+
+/** The probe exchange a receipt stamps as its own, else the round's marked one. */
+function citedProbeOf({ receipt }: RoundExecutionResult): string {
+  const stamped = receipt?.['probeExchangeId']
+  return typeof stamped === 'string' ? stamped : MARKED_PROBE
 }
 
 /** The candidates of a universal round left unjudged ({@link isUnjudged}), whether or not a sibling confirmed. */
@@ -99,8 +133,8 @@ function ambiguousResult(
 /**
  * The universal (`kovo-run --prove` without `<oracle>`) witness-gated, fail-closed set settlement: every candidate
  * settles in menu order through the untouched kernel (each with the ONE script-marked probe; never a role search).
- * Confirmations dedupe by their underlying kernel identity ({@link confirmedKernelIdentityOf}): two wrappers confirming
- * through the same kernel oracle are ONE confirmation, settled under the first in menu order.
+ * Confirmations dedupe by exact identity (`multi-oracle-resolution.ts` {@link resolveRound}): two wrappers confirming
+ * through the same kernel oracle and mode are ONE confirmation, settled under the first in menu order.
  * Confirmed iff exactly one unique kernel identity confirms; `>= 2` rejects `ambiguous_multi_oracle` with each confirming
  * `{ oracle, citedExchangeIds }`; `0` returns the attributed candidate's raw rejection (its facts and `obligationUnsat`
  * verbatim; {@link attributedRejectOf}) with every candidate's reason prepended to the hint and every candidate's raw
@@ -141,11 +175,16 @@ export async function settleUniversalSet(
     settled.push({ oracle: c.oracle, kernel, result })
   }
   const confirmed = settled.filter(s => s.result.confirmed)
-  const unique = [...new Set(confirmed.map(s => s.kernel))]
+  const unique = new Set(confirmed.map(s => s.kernel))
   const firstConfirmed = confirmed[0]
-  if (unique.length === 1 && confirmed.length > 1)
+  const resolution = resolveRound(
+    confirmed.map(s => confirmedClaimOf(s.oracle, s.result, citedProbeOf(s.result))),
+  )
+  if (unique.size === 1 && confirmed.length > 1)
     onCounter('coding_prove.universal.same_kernel_deduped')
-  if (unique.length >= 2) {
+  if (resolution.kind === 'conflict') onCounter('coding_prove.universal.premise_conflict')
+  // One verdict carries one receipt, so a second kernel's confirmation withholds the round, conflicting or not.
+  if (resolution.kind === 'conflict' || unique.size >= 2) {
     onCounter(`coding_prove.universal.${AMBIGUOUS_MULTI_ORACLE}`)
     const confirming = confirmed.map(s => ({
       oracle: s.oracle,
@@ -248,8 +287,12 @@ export function universalRoundTwo(
   const b = r2.witness
   if (a?.kind === 'settled' && b?.kind === 'settled') {
     if (a.oracle === b.oracle) return r2
-    if (confirmedKernelIdentityOf(a.oracle, r1) === confirmedKernelIdentityOf(b.oracle, r2))
-      return { ...r2, witness: { ...b, oracle: a.oracle } }
+    // Exchange ids are minted per round: the id both rounds share is the probe each one's `kovo.probe` call marked.
+    const reproduced = resolveConfirmedSet(
+      [confirmedClaimOf(a.oracle, r1, MARKED_PROBE)],
+      [confirmedClaimOf(b.oracle, r2, MARKED_PROBE)],
+    )
+    if (reproduced.kind === 'confirmed') return { ...r2, witness: { ...b, oracle: a.oracle } }
   }
   const confirming = [r1, r2].flatMap(r =>
     r.witness?.kind === 'settled'

@@ -137,6 +137,7 @@ const table = (phases: ReturnType<typeof phasesOf>, open: ReadonlySet<string>) =
       panelRowId: null,
       panelTurn: null,
       isStepOpen: false,
+      isPanelOpen: false,
       stepHref: stepId => `/step/${stepId}`,
       onActivate: ignore,
       onOpenChange: ignore,
@@ -179,6 +180,7 @@ test('open rows show every sign-in, its failure, and the steps the run never rea
     "2 Map the target's surface: not reached: a sign-in failed",
   ])
   const html = table(phases, ALL)
+  assert.equal(html.includes('<button'), false, 'only an agent’s status is a button')
   assert.ok(html.includes('213 ms') && html.includes('190 ms') && html.includes('403 ms'))
 })
 

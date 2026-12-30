@@ -12,7 +12,7 @@ import { runningLabJobs, stopRunningLabs } from './lab-stop.mjs'
 import { askFirst } from './lab-without-record.mjs'
 import { closeMachineFolders, machineFolders } from './runtime/index.mjs'
 import { machineHere } from './runtime/own-machine.mjs'
-import { usersOwnInMachine } from './sandbox-stop.mjs'
+import { usersOwnInMachine, whyStaysOn } from './sandbox-stop.mjs'
 import { stackRuntime } from './stack-engine.mjs'
 import { isKovoLabelled } from './stack-owner.mjs'
 import { assertNever, capital } from './util.mjs'
@@ -76,7 +76,7 @@ export async function closeSandboxFolders(ctx, config, scanUse, onRestart) {
   const once = '; when that is over, `kovo up` restarts it without them'
   const busy = runningLabJobs(config.home, ctx.now()).length > 0
     ? 'a lab is being started in it'
-    : scanInTheWay(await scanUse()) ?? (await usersOwnInMachine(ctx, config, isKovos(config)))
+    : scanInTheWay(await scanUse()) ?? whyStaysOn(await usersOwnInMachine(ctx, config, isKovos(config)))
   if (busy !== null) return leftOpen(busy, once)
   // Before a lab stops for it.
   askFirst(ctx, config.home)

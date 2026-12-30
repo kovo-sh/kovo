@@ -13,6 +13,7 @@ import { runtimeCommandContext } from './command-context.mjs'
 import { NEVER_RAN, OWN_DOCKER } from './last-docker.mjs'
 import * as linux from './linux.mjs'
 import { exists } from './linux-host.mjs'
+import { nodeVmNet, vmProvenOff } from './linux-vm.mjs'
 import { createVmRuntime, VM_PORTS } from './linux-vm-runtime.mjs'
 import * as macos from './macos.mjs'
 import { clearMachineOff, isKovosEngine, isMarkedOff, machineOf } from './own-machine.mjs'
@@ -158,7 +159,15 @@ function setupEngine(home, setup) {
   }
 }
 
-/** @param {ReturnType<import('../util.mjs').createContext>} ctx @param {boolean} interactive */
+/** Setup only looks into the VM that it is leaving. @returns {Promise<never>} */
+const noRestart = async () => {
+  throw new Error('the VM needs a restart, which would end what runs in it')
+}
+
+/**
+ * `ctx.leavesEngine`: the Linux sandbox that setup is leaving, which a damaged record does not name.
+ * @param {ReturnType<import('../util.mjs').createContext> & { leavesEngine?: 'vm' }} ctx @param {boolean} interactive
+ */
 function systemRuntime(ctx, interactive) {
   const host = hostFor(ctx, interactive)
   const homedir = () => ctx.homedir
@@ -169,8 +178,10 @@ function systemRuntime(ctx, interactive) {
     return last.kind === 'none' ? runtime : runtime.stayIn(last)
   }
   switch (ctx.platform) {
-    case 'linux':
-      return linuxRuntime(selectedLinuxEngine(home), { ...host, homedir: ctx.homedir }, lastOr(linux))
+    case 'linux': {
+      const leaving = ctx.leavesEngine === undefined ? {} : { beforeRestart: noRestart }
+      return linuxRuntime(ctx.leavesEngine ?? selectedLinuxEngine(home), { ...host, ...leaving, homedir: ctx.homedir }, lastOr(linux))
+    }
     case 'darwin':
       return ownCleanup(macos, lastOr, { ...host, homedir })
     case 'win32':
@@ -291,6 +302,25 @@ async function machineRuns(ctx) {
       return macos.vmRuns({ ...host, homedir })
     case 'win32':
       return windows.distroRuns({ ...host, homedir, arch: arch() })
+    default:
+      return false
+  }
+}
+
+/**
+ * Is Kovo's machine off for certain, so that nothing runs in it? It only looks.
+ * @returns {Promise<boolean>} false: it runs, or that is not known
+ */
+export async function machineProvenOff(ctx) {
+  const host = hostFor(ctx, false)
+  const homedir = () => ctx.homedir
+  switch (ctx.platform) {
+    case 'linux':
+      return vmProvenOff({ ...host, homedir: ctx.homedir, net: nodeVmNet() })
+    case 'darwin':
+      return macos.vmProvenOff({ ...host, homedir })
+    case 'win32':
+      return windows.distroProvenOff({ ...host, homedir, arch: arch() })
     default:
       return false
   }

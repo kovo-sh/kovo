@@ -52,7 +52,8 @@ export const LIVE_PAGE_SEAL_DEADLINE_MS = 10_000
  * Longest a live page's planting write is held back while the host renders the viewers' pre-write clean twins
  * (`verify/coding-prove/prove-playwright-round-recorder.ts`): half of Playwright's 30s default action timeout, so the
  * script's own click or wait still has the other half for the write itself. Past it the write is sent with the twins
- * captured so far; each dropped render is counted (`prewrite_twin_dropped.<reason>`) and a missing twin fails closed.
+ * captured so far; each dropped render is counted (`prewrite_twin_dropped.<reason>`) and a missing twin fails closed. A
+ * script hop's write waits no longer than this, or half its round if shorter, for pages that never settle.
  */
 // kovo-cap: physical:PAUSED_PAGE_WRITE_CAPTURE (browser-slot wait of a held page write; counted, fails closed)
 export const PAUSED_PAGE_WRITE_CAPTURE_MS = 15_000

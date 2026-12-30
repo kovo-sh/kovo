@@ -235,16 +235,20 @@ function sealStreamLeaves(
 // ---- browser_exec ----
 
 /**
- * `browser_exec` causal sink custody: each executing context's host-read frame URL runs through canary-shielded
- * `redact()` (the sink nonce stays verbatim). The gate reads only the frame's origin and path, which redaction of a
- * query never changes; `about:srcdoc` passes through.
+ * `browser_exec` causal sink custody: each committed URL and each executing context's host-read frame URL runs through
+ * canary-shielded `redact()` (the sink nonce stays verbatim). The gate reads a frame's origin and path, which redaction of
+ * a query never changes, and looks for the nonce in every URL; `about:srcdoc` passes through.
  */
 function sanitizeSinkCustody(
   c: BrowserSinkCustody,
   str: (v: string) => string,
 ): BrowserSinkCustody {
   // Recorded custody is untyped JSON: a malformed (absent / non-array) context set stays malformed for the kernel.
-  const nav = (n: BrowserNavigation): BrowserNavigation => {
+  const nav = (recorded: BrowserNavigation): BrowserNavigation => {
+    const urls: unknown = recorded.committedUrls
+    const n = Array.isArray(urls)
+      ? { ...recorded, committedUrls: urls.map(u => (typeof u === 'string' ? str(u) : u)) }
+      : recorded
     const ctx: unknown = n.executingContexts
     if (typeof ctx !== 'object' || ctx === null || !Array.isArray(n.executingContexts.tuples))
       return n

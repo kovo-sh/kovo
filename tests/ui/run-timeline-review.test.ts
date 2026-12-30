@@ -328,6 +328,11 @@ test('run timeline page: results and review', async t => {
     const resultOf = (name: string) => row(name).first().locator('[data-result]').innerText()
     assert.equal(await resultOf('Root (1 turn)'), '1 confirmed, 1 failed turn')
     assert.equal(await resultOf('Continuous loop'), '1 confirmed, 1 failed turn')
+    for (const name of ['Turn-0', 'Continuous loop', 'Tier 2 policy reviewer']) {
+      assert.equal(await row(name).first().getByRole('button').count(), 0, name)
+      const arrow = row(name).first().getByRole('gridcell').first().locator('svg')
+      assert.equal(await arrow.count(), 1, `${name} keeps its arrow`)
+    }
     for (const name of ['Turn-0', 'Run persona auth preflight', 'Tier 2 policy reviewer'])
       assert.equal(await resultOf(name), '', name)
 
@@ -430,7 +435,7 @@ test('run timeline page: results and review', async t => {
       .locator('tbody tr')
       .evaluateAll(rows => rows.map(tr => [...tr.children].map(td => td.textContent)))
     assert.deepEqual(
-      cells.map(([decision, reason, , , , , request, snapshot]) => [
+      cells.map(([decision, , reason, , , , , request, snapshot]) => [
         ...[decision, reason, snapshot, request],
       ]),
       [

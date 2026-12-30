@@ -50,7 +50,8 @@ API, a payment provider without a fake, an AI model), add an entry to `.kovo/lab
 
 `why` is a word of your own: `off` for one you switched off, `unsupported` for one nothing in the lab can stand in for. Do not list
 what is in `vendors`, `signIn`, `externalServices`, the `supabase` or the `firebase` block: Kovo reports those itself. The ready
-message, `data.vendors` (`use` is `not_covered`) and the scan's `report.md` then name each as untested. When the app's main purpose is
+message of `kovo lab boot`, the closing message of `kovo setup`, `data.vendors` (`use` is `not_covered`) and the scan's `report.md`
+then name each as untested. When the app's main purpose is
 on the list, tell the user before the scan.
 
 **The app's own public URL** (such as `APP_URL`, `FRONTEND_URL` or `NEXTAUTH_URL`) must be the address Kovo opens, or
@@ -60,6 +61,9 @@ app's service name in the lab file and the port the app listens on in its contai
 ```sh
 kovo lab boot --plan --service web --port 3000 --json
 ```
+
+When `message` begins with "This is about", the address is that of the app chosen in setup, and the current folder is another
+repository: do not use it here, and run the command that the message gives for this folder. Every `kovo lab` command says so.
 
 It starts nothing, and later boots keep the service and port. Set every such variable to its `data.origin`, allowed-origin lists such as `CORS_ALLOWED_ORIGINS` too,
 in the same pass as the other variables (and in `build.args` when the build reads them), then boot with the

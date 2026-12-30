@@ -8,6 +8,8 @@ import type { RunTimeline } from '../../../../src/actions/run-timeline.ts'
 import { Icon } from '../../../../src/components/run/icons.tsx'
 import type { IconName } from '../../../../src/components/run/icons.tsx'
 import { cn } from '../../../../src/components/run/tw.ts'
+import { ColumnHeaderRow, ColumnName, useResizableColumns } from '../resizable-columns.tsx'
+import { failedTurnsText } from './failed-turn-reasons.ts'
 import type { FailedTurnLine } from './failed-turn-reasons.ts'
 import {
   barOf,
@@ -25,10 +27,26 @@ import type { ChatPlace, RowStatus, TimeAxis, TimelineRow } from './model.ts'
 
 /** The minimum widths fit beside the side panel's default width in a 1440px window (`side-panel.tsx`). */
 const COLUMNS =
-  'grid min-w-[852px] grid-cols-[minmax(208px,1.5fr)_minmax(148px,.6fr)_minmax(150px,.8fr)_104px_92px_minmax(150px,2fr)]'
+  'grid min-w-[852px] grid-cols-[minmax(200px,1.5fr)_minmax(156px,.6fr)_minmax(150px,.8fr)_104px_92px_minmax(150px,2fr)]'
 /** Time fits "13 min work (8 min reading code), 12 min waiting" in a 1440px window, and no more: Result gets the rest. */
 const SPLIT_COLUMNS =
-  'grid min-w-[852px] grid-cols-[minmax(208px,1.5fr)_minmax(148px,.5fr)_minmax(150px,1fr)_104px_minmax(92px,1.5fr)_minmax(150px,1.5fr)]'
+  'grid min-w-[852px] grid-cols-[minmax(200px,1.5fr)_minmax(156px,.5fr)_minmax(150px,1fr)_104px_minmax(92px,1.5fr)_minmax(150px,1.5fr)]'
+/** Once the reader has set the widths: Waterfall gets the rest, and the table scrolls sideways when that is too little. */
+const RESIZED_COLUMNS =
+  'in-data-resized:min-w-[calc(var(--columns-width)+150px)] ' +
+  'in-data-resized:grid-cols-[var(--column-name)_var(--column-status)_var(--column-result)_var(--column-started)_var(--column-time)_minmax(150px,1fr)]'
+const COLUMN_NAMES = {
+  name: 'Name',
+  status: 'Status',
+  result: 'Result',
+  started: 'Started',
+  time: 'Time',
+} as const
+type ColumnId = keyof typeof COLUMN_NAMES
+const COLUMN_IDS = Object.keys(COLUMN_NAMES) as ColumnId[]
+/** The side panel leaves the table less room, so the widths beside it are kept apart. */
+const WIDTHS_KEY = 'kovo-run-viewer.timeline-column-widths'
+const WIDTHS_BESIDE_PANEL_KEY = 'kovo-run-viewer.timeline-column-widths-beside-panel'
 const CELL = 'flex min-w-0 items-center px-2.5'
 
 const WAIT_BAR = 'bg-fg-subtle/35'
@@ -54,6 +72,44 @@ export function StatusLabel({ status }: { status: RowStatus }) {
   )
 }
 
+/** The status of an agent with failed turns: it opens and closes their list, and leaves the chat to the rest of the row. */
+function StatusButton({
+  status,
+  failedTurnCount,
+  isOpen,
+  tabIndex,
+  onClick,
+}: {
+  status: RowStatus
+  failedTurnCount: number
+  isOpen: boolean
+  /** Tab goes from the row the keyboard is on to its status, not through every agent's. */
+  tabIndex: 0 | -1
+  onClick: (event: MouseEvent) => void
+}) {
+  return (
+    <button
+      type="button"
+      aria-label={`Show ${failedTurnsText(failedTurnCount)}`}
+      aria-expanded={isOpen}
+      title={status.label}
+      tabIndex={tabIndex}
+      className={cn(
+        '-mx-1.5 inline-flex h-5 min-w-0 cursor-pointer items-center gap-1 rounded-[4px] border-0',
+        'bg-transparent pl-1.5 pr-1 font-normal text-fg-subtle shadow-none hover:bg-press hover:text-fg',
+      )}
+      onClick={onClick}
+      // Enter presses the button; on the row it opens the chat.
+      onKeyDown={event => {
+        if (event.key === 'Enter') event.stopPropagation()
+      }}
+    >
+      <StatusLabel status={status} />
+      <Icon name={isOpen ? 'chevU' : 'chevD'} size={10} className="flex-none" />
+    </button>
+  )
+}
+
 export function TimelineTable({
   timeline,
   open,
@@ -62,6 +118,7 @@ export function TimelineTable({
   panelRowId,
   panelTurn,
   isStepOpen,
+  isPanelOpen,
   stepHref,
   onActivate,
   onOpenChange,
@@ -79,6 +136,8 @@ export function TimelineTable({
   panelTurn: number | null
   /** Whether the panel shows a step, which then follows the keyboard from step to step. */
   isStepOpen: boolean
+  /** Whether there is a panel beside the table at all. */
+  isPanelOpen: boolean
   stepHref: (stepId: string) => string
   onActivate: (id: string) => void
   onOpenChange: (open: ReadonlySet<string>) => void
@@ -93,6 +152,10 @@ export function TimelineTable({
     action.kind === 'open_chat_part' &&
     action.place.turn === panelTurn
   const columns = rows.some(({ time }) => 'waits' in time) ? SPLIT_COLUMNS : COLUMNS
+  const resizable = useResizableColumns(
+    isPanelOpen ? WIDTHS_BESIDE_PANEL_KEY : WIDTHS_KEY,
+    COLUMN_IDS,
+  )
   const axis = timeAxis(timeline.phases, now)
   const active =
     rows.find(row => row.id === activeId) ?? rows.find(row => row.id === panelRowId) ?? rows[0]
@@ -138,6 +201,11 @@ export function TimelineTable({
     else if (action.kind === 'open_chat') onOpenChat(action.agentId, null)
     else if (action.kind === 'open_chat_part') onOpenChat(action.agentId, action.place)
   }
+  /** The status of an agent with failed turns. It keeps the keyboard, so that the same key closes the list again. */
+  const onStatusClick = (event: MouseEvent, row: TimelineRow) => {
+    event.stopPropagation()
+    onOpenChange(withRowOpen(open, row.id, !expandedOf(row)))
+  }
   /** The arrow of a row that opens a chat: the rest of that row leaves its sub-steps alone. */
   const onArrowClick = (event: MouseEvent, row: TimelineRow) => {
     event.stopPropagation()
@@ -147,21 +215,33 @@ export function TimelineTable({
 
   return (
     <div
+      ref={element => void (resizable.table.current = element)}
       role="treegrid"
       aria-label="Run timeline"
       className="min-h-0 flex-1 overflow-auto text-[12.5px]"
       onKeyDown={onKeyDown}
     >
-      <div
-        role="row"
-        className={cn(
-          columns,
-          'sticky top-0 z-10 h-7 border-b border-line-2 bg-sunk text-[11.5px] font-medium text-fg-muted',
-        )}
+      <ColumnHeaderRow
+        columns={resizable}
+        row={
+          <div
+            role="row"
+            className={cn(
+              columns,
+              RESIZED_COLUMNS,
+              'sticky top-0 z-10 h-7 border-b border-line-2 bg-sunk text-[11.5px] font-medium text-fg-muted',
+            )}
+          />
+        }
       >
-        {['Name', 'Status', 'Result', 'Started', 'Time'].map(name => (
-          <span key={name} role="columnheader" className={cn(CELL, 'border-r border-line')}>
-            {name}
+        {COLUMN_IDS.map(id => (
+          <span
+            key={id}
+            role="columnheader"
+            aria-label={COLUMN_NAMES[id]}
+            className={cn(CELL, 'relative border-r border-line')}
+          >
+            <ColumnName columns={resizable} id={id} name={COLUMN_NAMES[id]} />
           </span>
         ))}
         <span role="columnheader" className={cn(CELL, 'justify-between gap-2')}>
@@ -172,7 +252,7 @@ export function TimelineTable({
             </span>
           )}
         </span>
-      </div>
+      </ColumnHeaderRow>
       {rows.map(row => (
         <div
           key={row.id}
@@ -194,6 +274,7 @@ export function TimelineTable({
           data-row={row.id}
           className={cn(
             columns,
+            RESIZED_COLUMNS,
             'h-[26px] border-b border-line outline-none hover:bg-hover',
             'focus:bg-sel focus-visible:shadow-[inset_0_0_0_1px_var(--sel-line)]',
             row.action.kind !== 'none' && 'cursor-pointer',
@@ -212,10 +293,29 @@ export function TimelineTable({
                 stepHref={stepHref}
                 onArrowClick={event => onArrowClick(event, row)}
               />
-              <span role="gridcell" className={cn(CELL, 'border-r border-line')}>
-                {row.status.tone !== 'waiting' && <StatusLabel status={row.status} />}
+              <span
+                role="gridcell"
+                data-column="status"
+                className={cn(CELL, 'border-r border-line')}
+              >
+                {row.failedTurnCount !== undefined ? (
+                  <StatusButton
+                    status={row.status}
+                    failedTurnCount={row.failedTurnCount}
+                    isOpen={expandedOf(row) === true}
+                    tabIndex={row === active ? 0 : -1}
+                    onClick={event => onStatusClick(event, row)}
+                  />
+                ) : (
+                  row.status.tone !== 'waiting' && <StatusLabel status={row.status} />
+                )}
               </span>
-              <span role="gridcell" data-result="" className={cn(CELL, 'border-r border-line')}>
+              <span
+                role="gridcell"
+                data-column="result"
+                data-result=""
+                className={cn(CELL, 'border-r border-line')}
+              >
                 {row.result !== null && (
                   <span className="truncate" title={row.result}>
                     {row.result}
@@ -224,10 +324,18 @@ export function TimelineTable({
               </span>
             </>
           )}
-          <span role="gridcell" className={cn(CELL, 'border-r border-line tabular-nums')}>
+          <span
+            role="gridcell"
+            data-column="started"
+            className={cn(CELL, 'border-r border-line tabular-nums')}
+          >
             {row.time.kind === 'recorded' ? fmtClock(row.time.startedAt) : '—'}
           </span>
-          <span role="gridcell" className={cn(CELL, 'border-r border-line tabular-nums')}>
+          <span
+            role="gridcell"
+            data-column="time"
+            className={cn(CELL, 'border-r border-line tabular-nums')}
+          >
             <TimeText text={timeText(row, now)} />
           </span>
           <span role="gridcell" className={CELL}>
@@ -280,10 +388,6 @@ function FailedTurnCell({
   )
 }
 
-/** What the arrow of a row that opens a chat shows or hides. */
-const underRow = ({ level }: TimelineRow): string =>
-  level === 2 ? 'the failed turns of this agent' : 'the steps of this review'
-
 function NameCell({
   row,
   stepHref,
@@ -294,13 +398,15 @@ function NameCell({
   onArrowClick: (event: MouseEvent) => void
 }) {
   const { action, name } = row
-  const expanded = expandedOf(row)
+  // An agent's failed turns open from its status.
+  const expanded = row.failedTurnCount === undefined ? expandedOf(row) : null
   const isChatWithSteps = action.kind === 'open_chat' && expanded !== null
   const isChatPlaceWithSteps = action.kind === 'open_chat_part' && expanded !== null
   const arrow = expanded !== null && <Icon name={expanded ? 'chevD' : 'chevR'} size={12} />
   return (
     <span
       role="gridcell"
+      data-column="name"
       className={cn(CELL, 'gap-1.5 border-r border-line', INDENT[row.level], {
         'font-medium': row.level === 1,
       })}
@@ -310,7 +416,7 @@ function NameCell({
           // By keyboard, the arrow keys of the row do the same.
           <span
             data-arrow=""
-            title={`${expanded ? 'Hide' : 'Show'} ${underRow(row)}`}
+            title={`${expanded ? 'Hide' : 'Show'} the steps of this review`}
             className="-mx-1.5 inline-flex h-[25px] w-6 flex-none items-center justify-center hover:text-fg"
             onClick={onArrowClick}
           >

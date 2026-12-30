@@ -4,7 +4,7 @@ import { resolve } from 'node:path'
 import { dropRead, isStop, markRead, peekJob, readJob } from './background-job.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { labProjectName, LAB_COMPOSE_FILE } from './lab-boot.mjs'
-import { failed } from './lab-boot-result.mjs'
+import { failed, notCoveredNote } from './lab-boot-result.mjs'
 import { buildHostsNote } from './lab-build-hosts.mjs'
 import { databaseNote } from './lab-database.mjs'
 import { purgeLabClerk } from './lab-clerk.mjs'
@@ -22,7 +22,7 @@ import { refuseThroughLink } from './lab-without-record.mjs'
 import { planLab } from './lab-plan.mjs'
 import { standingLab } from './lab-standing.mjs'
 import { labFileOf, saveLabEntry, saveLabFile, unusualLabFile } from './lab-state.mjs'
-import { labScopedEmit, resolveLabRepo } from './lab-repo.mjs'
+import { labCommandEmit, resolveLabRepo } from './lab-repo.mjs'
 import { SUPABASE_NAME } from './lab-supabase.mjs'
 import { resolveHome } from './rpc.mjs'
 import { offSinceDown } from './runtime/index.mjs'
@@ -110,9 +110,11 @@ export async function cmdLabBoot(caller, given, overrides = {}) {
     /** Of a lab that they said belongs to this app, and that starts now. */
     let goesOn = ''
     const emit = (status, message, data = {}, fixes = [], warnings = []) =>
-      labScopedEmit(plainEmit, { ...lab, labFile })(status, `${message}${status === 'ok' ? goesOn : ''}${missedFlags}`, data, fixes, [
-        ...warnings, ...settled.map(text => ({ code: 'lab_stopped', message: text })),
-      ])
+      // The command for the current folder has what was typed, and not the flags that Kovo kept for the lab of this app.
+      labCommandEmit(plainEmit, { ...lab, labFile }, { command: 'boot', flags: given, positionals: [], folderFlag: '--repo' })(
+        status, `${message}${status === 'ok' ? goesOn : ''}${missedFlags}`, data, fixes, [
+          ...warnings, ...settled.map(text => ({ code: 'lab_stopped', message: text })),
+        ])
     const refuse = (reason, fixes) => emit('lab_boot_failed', reason, labData(failed('start', 'kovo', [], reason, fixes)), fixes)
     const question = flags.plan ? null : readQuestion(home, labJobName(repo), ctx.now())
     // It says what that job stopped, too. With a yes there is nothing left to ask.
@@ -256,7 +258,7 @@ export async function cmdLabBoot(caller, given, overrides = {}) {
           for (const line of entry.lines) ctx.err(`  ${entry.name}: ${line}`)
       return emit('lab_boot_failed', outcome.reason, data, outcome.remediation)
     }
-    const vendors = result.vendors.map(v => ` ${v.note}.`).join('')
+    const vendors = result.vendors.filter(v => v.untested.length === 0).map(v => ` ${v.note}.`).join('') + notCoveredNote(result.vendors)
     const routes = result.vendors.flatMap(v => v.routes)
     const routed = routes.length ? ` Routed inside the lab: ${routes.join(', ')}.` : ''
     const still = standing === null
@@ -277,7 +279,7 @@ export async function cmdLabStop(caller, flags, overrides = {}) {
     const lab = await resolveLabRepo(caller, home, { repo: flags['app-folder'] }, deps, loadSetupState(home, caller.now()))
     const { repo } = lab
     const ctx = { ...caller, takesDown: repo }
-    const emit = labScopedEmit(plainEmit, lab)
+    const emit = labCommandEmit(plainEmit, lab, { command: 'stop', flags, positionals: [], folderFlag: '--app-folder' })
     const project = labProjectName(repo)
     const { result, offAgain, warnings } = await leavingMachineAsFound(ctx, home, async () => {
       if (wasStarted(home, project)) markStoppedByUser(home, project)
@@ -308,7 +310,7 @@ export async function cmdLabDown(caller, flags, overrides = {}) {
     const lab = await resolveLabRepo(caller, home, flags, deps, loadSetupState(home, caller.now()))
     const { repo } = lab
     const ctx = { ...caller, takesDown: repo }
-    const emit = labScopedEmit(plainEmit, lab)
+    const emit = labCommandEmit(plainEmit, lab, { command: 'down', flags, positionals: [], folderFlag: '--repo' })
     const project = labProjectName(repo)
     const retry = [remediation('Retry removing the lab', flags.purge ? 'kovo lab down --purge --json' : 'kovo lab down --json')]
     // A boot or restore under way holds the lab (its background job): stop it before removing what it is using.

@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { appFolders, knownFolder, namedFolder } from './app-folder.mjs'
 import { labFileOf, unusualLabFile } from './lab-state.mjs'
-import { userShellQuote } from './user-command.mjs'
+import { kovoCommand, userShellQuote } from './user-command.mjs'
 import { CliError } from './util.mjs'
 
 /**
@@ -11,9 +11,10 @@ import { CliError } from './util.mjs'
  * git repo holding it (it has a `.kovo/` lab, or setup chose no local app); `setup_app` = the app `kovo setup`
  * selected. `platform` shapes the quoting of `--repo` in remediation commands for the user's shell (PowerShell on
  * Windows). `otherHere`: the same command without `--repo`, run in the current folder, acts on another repo. `labFile`: the lab file
- * that `kovo lab boot` has to name for this lab, null for the usual one.
+ * that `kovo lab boot` has to name for this lab, null for the usual one. `passedOver`: the git repo of the current folder, when the
+ * setup-selected app was taken although it is in another one; `named` is what `--repo` calls it from here.
  * @typedef {{ kind: 'flag' | 'cwd' | 'setup_app', repo: string, selectedRepo: string | null, platform: string,
- *   otherHere: boolean, labFile: string | null }} LabRepo
+ *   otherHere: boolean, labFile: string | null, passedOver: { repo: string, named: string } | null }} LabRepo
  */
 
 /**
@@ -34,16 +35,23 @@ export async function findLabRepo(ctx, home, flags, deps, state) {
   if (flags.repo !== undefined) {
     const repo = namedFolder(home, appFolders(state), resolve(ctx.cwd, flags.repo))
     const here = await findLabRepo(ctx, home, {}, deps, state)
-    return { kind: 'flag', repo, selectedRepo, platform, otherHere: here?.repo !== repo, labFile: labFileToName(home, repo) }
+    const labFile = labFileToName(home, repo)
+    return { kind: 'flag', repo, selectedRepo, platform, otherHere: here?.repo !== repo, labFile, passedOver: null }
   }
-  /** @param {'cwd' | 'setup_app'} kind @param {string} repo @returns {LabRepo} */
-  const found = (kind, repo) => ({ kind, repo, selectedRepo, platform, otherHere: false, labFile: labFileToName(home, repo) })
+  /** @param {'cwd' | 'setup_app'} kind @param {string} repo @param {LabRepo['passedOver']} passedOver @returns {LabRepo} */
+  const found = (kind, repo, passedOver = null) =>
+    ({ kind, repo, selectedRepo, platform, otherHere: false, labFile: labFileToName(home, repo), passedOver })
   const cwd = resolve(ctx.cwd)
   if (existsSync(join(cwd, '.kovo', 'lab.json'))) return found('cwd', known(cwd))
   const top = await deps.gitTopLevel(ctx)
   const cwdRepo = top === null ? null : known(top)
   if (cwdRepo !== null && existsSync(join(cwdRepo, '.kovo'))) return found('cwd', cwdRepo)
-  if (selectedRepo !== null) return found('setup_app', selectedRepo)
+  if (selectedRepo !== null) {
+    // The app can be one folder of a bigger repo: anywhere else in that repo is no other one.
+    const appTop = await deps.gitTopLevel({ ...ctx, cwd: selectedRepo })
+    const isOther = top !== null && cwdRepo !== null && cwdRepo !== selectedRepo && (appTop === null || known(appTop) !== cwdRepo)
+    return found('setup_app', selectedRepo, isOther ? { repo: cwdRepo, named: resolve(top) === cwd ? '.' : cwdRepo } : null)
+  }
   return cwdRepo === null ? null : found('cwd', cwdRepo)
 }
 
@@ -141,4 +149,33 @@ export function labScopedEmit(emit, lab) {
       scopeLabFixes(lab, fixes),
       warnings.map(warning => ({ ...warning, message: scopeLabText(lab, warning.message) })),
     )
+}
+
+/**
+ * One `kovo lab` command as it was typed. `folderFlag`: the flag that names the app's folder.
+ * @typedef {{ command: 'boot' | 'stop' | 'down' | 'logs' | 'mail' | 'vendor' | 'address', flags: Record<string, unknown>,
+ *   positionals: string[], folderFlag: '--repo' | '--app-folder' }} LabCall
+ */
+
+/**
+ * What an answer about the chosen app says first when the current folder is in another git repo, with the same command for that one.
+ * @param {LabRepo} lab @param {LabCall} call
+ */
+function passedOverText(lab, { command, flags, positionals, folderFlag }) {
+  if (lab.passedOver === null) return ''
+  const { repo, named } = lab.passedOver
+  const typed = Object.entries(flags).flatMap(([name, value]) =>
+    typeof value === 'string' ? [`--${name}`, value] : value === true && name !== 'json' ? [`--${name}`] : [])
+  const args = ['lab', command, ...positionals, ...typed, folderFlag, named, ...(flags.json ? ['--json'] : [])]
+  return `This is about ${lab.repo}, the app chosen in setup, and not about the current folder, which is in another git repository ` +
+    `(${repo}). For that one, run \`${kovoCommand(args, lab)}\`. `
+}
+
+/**
+ * {@link labScopedEmit} for the `kovo lab …` commands: an answer about another repo than the current one says so before anything else.
+ * @param {Parameters<typeof labScopedEmit>[0]} emit @param {LabRepo} lab @param {LabCall} call @returns {ReturnType<typeof labScopedEmit>}
+ */
+export function labCommandEmit(emit, lab, call) {
+  const first = passedOverText(lab, call)
+  return labScopedEmit((status, message, ...rest) => emit(status, `${first}${message}`, ...rest), lab)
 }

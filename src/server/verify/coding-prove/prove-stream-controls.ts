@@ -53,15 +53,22 @@ async function ensureConversationAnonControl(
   probe: RecordedProveExchange,
   plan: AnonControlPlan,
 ): Promise<void> {
-  const hasSameConversation = state.exchanges.some(
+  const anonConversations = state.exchanges.filter(
     e =>
       e.actorPersona === ANONYMOUS_PERSONA &&
       e.method === WS_EXCHANGE_METHOD &&
       anonControlPlacedFor(plan.placement, e.seq, probe.seq) &&
-      e.pathAndQuery === probe.pathAndQuery &&
-      sameEntryOperation({ origin: e.origin, step: e }, { origin: probe.origin, step: probe }),
+      e.pathAndQuery === probe.pathAndQuery,
   )
-  if (hasSameConversation) return
+  const { transcript } = state.choreography
+  const sameConversation = anonConversations.filter(e =>
+    sameEntryOperation({ origin: e.origin, step: e }, { origin: probe.origin, step: probe }),
+  )
+  if (sameConversation.length > 0) {
+    // A sibling candidate's control answers for this one under its own tag.
+    transcript.adoptSent(state, sameConversation)
+    return
+  }
   if (plan.placement === 'before_probe') {
     core.onCounter?.('coding_prove.anon_control.pre_probe_missing')
     return
@@ -70,7 +77,10 @@ async function ensureConversationAnonControl(
   // never bind by decode): one recorded replay per probe per round, never a second upgrade on a repeated settlement
   // call. Marked before the send so an overlapping call never doubles it; a failed send is unmarked and retried.
   const replayed = hostReplayedProbesOf(state)
-  if (replayed.has(probe.exchangeId)) return
+  if (replayed.has(probe.exchangeId)) {
+    transcript.adoptSent(state, anonConversations)
+    return
+  }
   replayed.add(probe.exchangeId)
   core.onCounter?.('coding_prove.anon_control.ws_same_op_replay')
   const outcome = await sendWsAnonReplay(core, state, probe, plan)

@@ -98,6 +98,8 @@ export interface TimelineRow {
   readonly time: RowTime
   /** Set on a line of an agent's failed-turns list alone; `result` says the same in one text. */
   readonly failedTurn?: FailedTurnLine
+  /** Set on an agent with failed turns alone: its status opens and closes their list. */
+  readonly failedTurnCount?: number
   readonly action:
     | { readonly kind: 'toggle'; readonly expanded: boolean }
     | { readonly kind: 'open_step'; readonly stepId: string }
@@ -441,7 +443,7 @@ function loopRows(phase: LoopPhase, open: ReadonlySet<string>): TimelineRow[] {
     if (!agent.failedTurns.length) return [{ ...row, action: chat }]
     const expanded = open.has(id)
     return [
-      { ...row, action: { ...chat, expanded } },
+      { ...row, failedTurnCount: agent.failedTurns.length, action: { ...chat, expanded } },
       ...(expanded ? failedTurnRows(agent) : []),
     ]
   })

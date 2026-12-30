@@ -87,8 +87,11 @@ done
 wait
 ! engine_runs || exit 0
 for shim in /proc/[0-9]*/exe; do
-  [ ! "$shim" -ef ${shQuote(join(p.bin, 'containerd-shim-runc-v2'))} ] || echo "$shim"
-done | cut -d / -f 3 | xargs -r kill -KILL
+  [ "$shim" -ef ${shQuote(join(p.bin, 'containerd-shim-runc-v2'))} ] || continue
+  pid=\${shim%/exe}
+  # The shell's own \`kill\`: a small Linux has no program of that name. One that has ended meanwhile is no failure.
+  kill -KILL "\${pid#/proc/}" 2>/dev/null || :
+done
 `
 
 /** Write the script, unless it is there as it is now. @param {RuntimeCtx} ctx */

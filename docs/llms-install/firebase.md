@@ -116,8 +116,10 @@ An app that reads the key from a variable of its own gets it from that file when
   too, whether it reads the keys from `www.googleapis.com` or finds them through `https://securetoken.google.com/<projectId>`.
 - The lab has the calls that check a token or make a session cookie, `createCustomToken`, `getUser`, `createUser`, `listUsers` (without
   password hashes), `updateUser`, `deleteUser`, `setCustomUserClaims`, `revokeRefreshTokens` and the mail links.
-- **It refuses** a new email address in `updateUser`, a photo or a phone number of an account, second factors, `importUsers` and
-  `deleteUsers`. Do not change the app for it: tell the user what stays untested.
+- `updateUser` changes the email address, whether it is confirmed, the password, the name, the photo address (`photoURL`) and whether the
+  account is disabled. After a new address the account signs in with that one only, and it stays confirmed if the old one was.
+- **It refuses** a phone number of an account, second factors, `importUsers` and `deleteUsers`, and a photo that a page sets with
+  `updateProfile`. Do not change the app for it: tell the user what stays untested.
 
 ## What Kovo's browser sends there
 
@@ -127,11 +129,15 @@ Kovo signs in again itself before a session ends, after an hour. So a scan does 
 account. In a scan no page gets a fresh token either: a page that asks for one on every visit stays signed in, but the call to its server
 that waits for that token is never made. Tell the user.
 
-After the sign-in the page may write once, to the app: apps swap the token for a cookie that way. The token has to be a value in the
-body or the query (`?token=...`) of that request, never a part of its path. If `kovo persona test` says that Kovo blocked a request the
-sign-in page needs, read its reason in `data.check.signIn.blockedRequests`: a page that sends the token as `Authorization` with a
-`POST`, or that saves something else before it goes on, cannot be signed in to yet. A session made by hand (`--storage-state`) does not
-help: outside the lab a browser asks the real Google.
+After the sign-in the page may write once, to the app: apps swap the token for a cookie that way, or make the person in their own
+database. That request has to carry the token of this sign-in, as `Authorization` (`Bearer ...`) or as a value in the body or the query
+(`?token=...`), never as a part of its path. If `kovo persona test` says that Kovo blocked a request the sign-in page needs, read its
+reason in `data.check.signIn.blockedRequests`: a page that saves something else before it goes on cannot be signed in to yet. A session
+made by hand (`--storage-state`) does not help: outside the lab a browser asks the real Google.
+
+**An account may sign in although Kovo held back a request of its page**, such as a second write. `kovo persona test` then says that the
+app may lack what this request would have made, and `data.check.heldBack` lists each one with its reason. See in the app's code what it
+makes. If the app needs that, such as a record of the person, let the lab's seed make it.
 
 If `kovo persona test` says that Firebase accepted the password and the app did not finish its sign-in, do not change the password. The
 message has the app's answer to the token and the outside hosts that the page or the app's server asked in vain. An app that waits for
@@ -147,10 +153,10 @@ setting, set it to the lab's address of the app (`kovo lab boot --plan --service
 
 ## What the lab does not have
 
-Sign-in with Google and other providers, by phone and with a second factor, and App Check. The ready message lists them, and the scan does
-not test them. **The Realtime Database, Storage and Functions are not part of it**, and Firestore only as "Firestore" above says. When the
-app needs one, run Google's emulator for it as "Firebase" in `kovo guide external-services` says, with the same project id, and leave its
-`auth` emulator out.
+Sign-in with Google and other providers, by phone and with a second factor, and App Check. The ready message of `kovo lab boot` and
+the closing message of `kovo setup` list them, and the scan does not test them. **The Realtime Database, Storage and Functions are not
+part of it**, and Firestore only as "Firestore" above says. When the app needs one, run Google's emulator for it as "Firebase" in
+`kovo guide external-services` says, with the same project id, and leave its `auth` emulator out.
 
 A call that the service does not know is refused with `UNEXPECTED_PARAMETER` or `404`. `kovo lab logs kovo-firebase --json` shows
 every call and its answer, without keys or tokens. Without that name the command shows only the app's own services.

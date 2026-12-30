@@ -56,9 +56,15 @@ import {
 import {
   buildProveSandboxGlobals,
   normalizeProveHttpCall,
+  normalizeUserFetchCall,
   ProveSandboxApiMisuseError,
+  recordProveNote,
+  type ProveHttpRequest,
   type ProveScriptNote,
 } from './prove-sandbox-api.ts'
+import { canonicalPersonaId } from './persona-aliases.ts'
+import { bindCsrfRequest, type CsrfProofMode } from './prove-csrf-binding.ts'
+import { noteMaskedCsrfBinding } from './prove-csrf-binding-note.ts'
 import { refuseRedirectResponse } from './prove-fetch-init.ts'
 import { urlArgumentOf } from './prove-realm-shim-bridge.ts'
 import { frameProveHttpResponse } from './prove-web-response.ts'
@@ -110,7 +116,7 @@ import {
 import { crossSiteHostNow } from '../../boundary/browser/browser-witness-wire-ledger.ts'
 import { roundMintApi } from './prove-host-mints.ts'
 import { createProveLogsApi } from './prove-logs.ts'
-import { bindDiffPageResponse, type KovoDiffDeps } from './prove-diff.ts'
+import { bindDiffPageResponse, inDiffProbePhase, type KovoDiffDeps } from './prove-diff.ts'
 import { createKovoPhaseBlocks, divertRaceProbe } from './prove-fork-blocks.ts'
 import { protocolStateDiffAfterControl } from './preparations/protocol-state.ts'
 import { armPostProbeReadControl, observesBeforeProbe } from './prove-read-observe.ts'
@@ -353,6 +359,11 @@ export function openRoundSandbox(
       status: recorded.status,
     })
   }
+  // The probe of a `csrf_bypass` proof shows the write works without a token, so no binding ever adds one.
+  const csrfProofMode = (): CsrfProofMode =>
+    inDiffProbePhase() && (input.oracle === 'csrf_bypass' || input.mode === 'csrf_bypass')
+      ? 'csrf_absence'
+      : 'token_allowed'
   const http = (...scriptArgs: unknown[]) => {
     // Read at the call, as Fetch does: the gate normalizes later, when the script may have changed its `URL`.
     const args = scriptArgs.map((arg, i) => (i === 1 ? urlArgumentOf(arg) : arg))
@@ -361,26 +372,38 @@ export function openRoundSandbox(
     const captured = captureSyncArm(() => normalizeProveHttpCall(...args))
     if (captured !== null) return captured
     const cleanup = inAfterEachCleanup()
+    const proofMode = csrfProofMode()
     return callGate(async () => {
-      const call = normalizeProveHttpCall(...args)
-      assertNoPostSyncSerialTwin(state, call)
-      await readBeforeFirstArm(state, call)
+      const call = normalizeUserFetchCall(...args)
       const on = cleanup
         ? (afterEachRound ??= postVerdictSubRound(state, armerCounterSinkOf(core)))
         : state
-      // 3A: a captured cross-site callback token may ride this anonymous dispatch as `Authorization: Bearer`.
-      offerCrossSiteTokensBeforeDispatch(core, input.oracle, state, on, call.persona, call.req.url)
-      const sentAt = crossSiteHostNow()
-      const recorded = await dispatchExchange(
-        sendCore,
-        on,
-        call.persona,
-        call.req,
-        call.redirect === 'follow',
-      )
-      recordExchangeHostSpan(recorded, { sent: sentAt, done: crossSiteHostNow() })
-      if (cleanup) warnCleanupNon2xx(recorded)
-      const res = framed(recorded)
+      const send = async (req: ProveHttpRequest, follow: boolean) => {
+        // 3A: a captured cross-site callback token may ride this anonymous dispatch as `Authorization: Bearer`.
+        offerCrossSiteTokensBeforeDispatch(core, input.oracle, state, on, call.persona, req.url)
+        const sentAt = crossSiteHostNow()
+        const recorded = await dispatchExchange(sendCore, on, call.persona, req, follow)
+        recordExchangeHostSpan(recorded, { sent: sentAt, done: crossSiteHostNow() })
+        if (cleanup) warnCleanupNon2xx(recorded)
+        return { recorded, res: framed(recorded) }
+      }
+      // A declared `csrf` binding reads its token as this user first: an ordinary recorded `GET` of the round.
+      const base = () => new URL(call.req.url, core.targetOrigin)
+      const bound = await bindCsrfRequest(proofMode, call.csrf, call.req, {
+        read: async path =>
+          (await send({ method: 'GET', url: new URL(path, base()).href }, false)).recorded,
+        issued: () => {
+          const persona = canonicalPersonaId(call.persona)
+          return [...new Set([...state.exchanges, ...on.exchanges])].filter(
+            e => canonicalPersonaId(e.actorPersona) === persona && e.origin === base().origin,
+          )
+        },
+      })
+      const sending = { ...call, req: bound.req }
+      assertNoPostSyncSerialTwin(state, sending)
+      await readBeforeFirstArm(state, sending)
+      const { recorded, res } = await send(bound.req, call.redirect === 'follow')
+      noteMaskedCsrfBinding(notes, bound, recorded)
       refuseRedirectResponse(call.redirect, recorded.status)
       return res
     })
@@ -403,7 +426,8 @@ export function openRoundSandbox(
     core,
     state,
     scriptFile,
-    normalizeScoped: normalizeProveHttpCall,
+    normalizeScoped: normalizeUserFetchCall,
+    csrfProofMode,
     frameAt,
     gate: op => callGate(op),
     cleanupWarnings,
