@@ -27,6 +27,7 @@ export const signInFacts = (over: Partial<SignInFacts>): SignInFacts => ({
     limited: null,
     secret: { kind: 'nothing_sent' },
     accepted: null,
+    passwordAskedAlone: false,
     codeTyped: false,
     mailed: false,
   },
@@ -58,7 +59,7 @@ export function withCause<Raw extends object>(raw: Raw): Raw & Pick<SignInObserv
   const seen = raw as Partial<SignInObservation>
   const { httpStatus = 200, pageLoad = 'finished', inputs = NOTHING_SHOWN } = seen
   const blockedRequests = (seen.blockedRequests ?? []).map(blocked => ({
-    ...{ refusedBy: 'kovo' as const, overHttps: false, ledNowhere: false },
+    ...{ method: null, refusedBy: 'kovo' as const, overHttps: false, ledNowhere: false },
     ...blocked,
   }))
   const cause = signInCause(

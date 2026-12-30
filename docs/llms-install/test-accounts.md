@@ -420,6 +420,8 @@ to that address, so the secret is fine: do not remove the account. Status `rate_
 `error`: the app is throttling sign-ins, so the account and its secret are fine. Wait `data.check.retryAfterSec` seconds, then test
 again, as often as the app asks; when that is null, no header named a wait and `message` quotes what the app said, which may
 name one. `data.check.session` says whether Kovo `reused` the session it held or `signed_in` for this check.
+`data.check.heldBack` lists what Kovo kept the page from sending while the account signed in all the same: the app may lack what such a
+request would have made, so let the lab's seed make it if the app needs it.
 To test several accounts, name them all
 in one command (`kovo persona test ada alice bob --json`): Kovo waits as long as the app asks between them and answers one
 entry per account in `data.checks`. `message` starts with how many sign in, do not, or are not known yet ("Kovo cannot tell yet

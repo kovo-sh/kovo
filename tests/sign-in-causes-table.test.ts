@@ -37,7 +37,8 @@ const REMOVE = 'kovo persona remove ada --project project-1'
 const told = (code: 'AUTH_FAILED' | 'INVALID_CREDENTIALS' | 'MFA_REQUIRED' | 'ORIGIN_REFUSED') =>
   ({ kind: 'told', code, message: `It stopped as ${code}.` }) as const
 const blocked = (over: Partial<SignInBlockedRequest>): SignInBlockedRequest => ({
-  ...{ resourceType: 'fetch', url: `${APP}/api/session`, code: 'scope_denied', reason: 'why' },
+  ...{ method: 'POST', resourceType: 'fetch', url: `${APP}/api/session` },
+  ...{ code: 'scope_denied', reason: 'why' },
   ...{ needed: true, refusedBy: 'kovo', overHttps: false, ledNowhere: false },
   ...over,
 })
@@ -267,6 +268,13 @@ const ROWS: { readonly [Kind in SignInCause['kind']]: Row } = {
     message: /^It stopped/,
     advice: null,
   },
+  password_asked_again: {
+    seen: { ...STAYED, passwordAskedAlone: true },
+    code: 'AUTH_FAILED',
+    message:
+      /the app got the password together with the address, .* Either the password is wrong, or the app did not look at it/,
+    advice: [/^Either the password is wrong, .* by hand: .*--login-url <absolute URL/, REMOVE],
+  },
   no_form: {
     seen: { blockedRequests: [SCRIPT] },
     code: 'AUTH_FAILED',
@@ -485,6 +493,14 @@ describe('the order of the causes', () => {
     const seen = { ...STAYED, networkChanged: true, refusedDespiteChange: true }
     assert.equal(kindOf(seen), 'credentials_refused')
     assert.equal(kindOf({ ...seen, errorResponses: [refusal()] }), 'error_answer')
+  })
+
+  test('a password asked for alone is still refused, taken or not judged when more is known of it', () => {
+    const seen = { ...STAYED, passwordAskedAlone: true }
+    assert.equal(kindOf({ ...seen, errorResponses: [refusal()] }), 'error_answer')
+    assert.equal(kindOf({ ...seen, accepted: ACCEPTED }), 'app_did_not_finish')
+    assert.equal(kindOf({ ...seen, otherWayIn: 'http://mock-idp:8080' }), 'other_way_in')
+    assert.equal(kindOf({ ...seen, secret: { kind: 'nothing_sent' } }), 'secret_not_judged')
   })
 
   test('a refusal that stopped the sign-in goes before one the page may have waited for', () => {

@@ -303,8 +303,9 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - FB-12 [ref:firebase] What the lab does not have, and the emulators for the databases. «**Firestore, the Realtime Database, Storage and Functions are not part of it.**»
 - FB-13 [ref:firebase] The checks at every boot. «One that is accepted, or one unclear answer, fails the boot.»
 - FB-14 [ref:lab-file] The reserved names. «a service or alias named `kovo-firebase` and a volume named `kovo-firebase-data`»
-- FB-15 [ref:firebase] What Kovo's browser sends to the service, and the one write after the sign-in. «Its pages may sign the account in once, read the account and read the project's settings.» «After the sign-in the page may write once, to the app»
+- FB-15 [ref:firebase] What Kovo's browser sends to the service, and the one write after the sign-in. «Its pages may sign the account in once, read the account and read the project's settings.» «After the sign-in the page may write once, to the app» «as `Authorization` (`Bearer ...`) or as a value in the body or the query»
 - FB-16 [ref:firebase] An app whose page needs Firestore or the Realtime Database: no signed-in scan, and what to tell the user. «cannot be signed in to yet.**» «Whether one user can reach the data of another stays untested.»
+- FB-17 [ref:firebase] A request that Kovo held back although the account signed in: what the app may lack, and the seed for it. «`data.check.heldBack` lists each one with its reason» «let the lab's seed make it»
 
 Images Kovo pins for Supabase (`SUPABASE_IMAGES` in `packages/cli/src/lab-supabase.mjs`; the versions the Supabase CLI pinned on
 2026-12-07): `supabase/postgres` 17.12.0.006 and 15.20.0.006, `supabase/gotrue` v2.199.0, `supabase/storage-api` v1.104.6, `postgrest/postgrest` v16.7,

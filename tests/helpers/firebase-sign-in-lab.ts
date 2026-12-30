@@ -13,6 +13,7 @@ import { join, resolve } from 'node:path'
 import type { TestContext } from 'node:test'
 import { pathToFileURL } from 'node:url'
 import { registerLabVendorRoutesSchema, type LabVendorRoutes } from '../../src/domain.ts'
+import { testPersonaAuth } from '../../src/server/boundary/auth/persona-auth-probe.ts'
 import { PersonaAuthManager } from '../../src/server/boundary/auth/persona-auth.ts'
 import { launchChromium } from '../../src/server/boundary/browser/scoped-browser-launch-guards.ts'
 import {
@@ -25,6 +26,7 @@ import {
   createProjectPersona,
   resolveRunPersonas,
 } from '../../src/server/boundary/custody/vault.ts'
+import { RequestBroker } from '../../src/server/boundary/transport/broker.ts'
 import { Store } from '../../src/server/store.ts'
 import { listenDisposable } from './disposable.ts'
 import { connectGate } from './lab-idp-lab.ts'
@@ -208,10 +210,17 @@ export function kovoProject(t: TestContext, lab: FirebaseLab, app: App, timeoutM
       await browser.close()
     }
   }
+  /** What `kovo persona test --verify-path <path> --fresh` gets from the server for an account that signed in before. */
+  const check = async (handle: string, path: string) => {
+    const personaId = ids.get(handle) ?? assert.fail(handle)
+    const asked = { projectId, personaId, path, fresh: true }
+    return await testPersonaAuth(store, new RequestBroker(), asked, manager)
+  }
   return {
     store,
     projectId,
     signIn,
+    check,
     visit,
     personasOf: (handle: string) => resolveRunPersonas(store, projectId, [ids.get(handle)!]),
   }

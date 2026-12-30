@@ -208,6 +208,9 @@ export async function browserLoginStrategy(
   // Kovo opened the form with a press: Escape would close it again.
   let formPressedOpen = false
   let codeTyped = false
+  // Whether the form Kovo last typed the password into showed the address too, and whether the page then asks without one.
+  let typedBesideAddress = false
+  let asksWithoutAddress = false
   const byHand = signInByHand(hasLabFirebase(labSignIn.vendorRoutes))
   const typeInto = async (
     field: AuthBrowserLocator,
@@ -464,6 +467,7 @@ export async function browserLoginStrategy(
       if (asked === null || !(await isRenderedInput(asked.password))) return null
       const { password: passwordInput, identifier, within } = asked
       heldBefore ??= await heldNow()
+      typedBesideAddress = identifier !== null
       step = 'password'
       const typeAgain = async (): Promise<void> => {
         if (identifier !== null && (await isEmptied(identifier))) await fill(identifier, email)
@@ -587,6 +591,7 @@ export async function browserLoginStrategy(
       ? null
       : // A page that is just going elsewhere cannot be read, and asks for nothing.
         await forms.passwordForm('again').catch(reportCustodyFailure('page_settle'))
+    asksWithoutAddress = asking?.identifier === null
     if (asking && heldBefore && (await activity.keptPassword(containment.signal, deps.timeoutMs))) {
       const { sinceTyped } = await observer.settleCustody()
       if (!broughtSession(heldBefore, await heldNow(), sinceTyped.exchanges)) {
@@ -752,6 +757,10 @@ export async function browserLoginStrategy(
         ...cookieRecords.map(c => c.value),
       ]),
       pageGets: signedInGets(capture.exchanges),
+      heldBack: blocks.heldBack(
+        hiddenNow(capture.exchanges),
+        origin => responderOf(origin) !== null,
+      ),
       session,
     }
     if (settled.needsSecondSignIn)
@@ -777,6 +786,7 @@ export async function browserLoginStrategy(
       ...{ error, step, blocks, typed, responderOf, isLabFirebase, secretsIn, codeTyped },
       cover: covering.cover,
       ...{ typedSecrets: typedSecrets(), account: email },
+      asksPasswordAlone: typedBesideAddress && asksWithoutAddress,
       ...{ mailed: mailed !== null, networkChanged: network.dropped() },
       droppedBeforeSecret: network.droppedBeforeSecret(),
       ...{ page: browser.page, policy: browser.policy, observer: browser.observer },
