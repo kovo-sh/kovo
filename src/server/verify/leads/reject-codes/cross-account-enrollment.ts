@@ -16,7 +16,6 @@ const REFUTED = {
   peer_reaches_private: 'attempt_defect',
   actor_reaches_private_before: 'attempt_defect',
   actor_reaches_private_after: 'attempt_defect',
-  canary_absent_in_enrolled_read: 'attempt_defect',
   // The owner took part, or the round carried an owner secret: this attempt shows no missing check.
   foreign_consent_mutation: 'attempt_defect',
   vault_secret_carried: 'attempt_defect',
@@ -40,6 +39,8 @@ const KERNEL = {
   cae_canary_not_victim_attributed: 'unseedable_custody',
   cae_read_not_single_operation: 'flash_suppliable',
   cae_principals_not_distinct: 'flash_suppliable',
+  // Also covers a read whose status or envelope has no single success reading, so it is no observed absence.
+  canary_absent_in_enrolled_read: 'inconclusive',
   cae_canary_disclosed_elsewhere: 'inconclusive',
   cae_private_control_unsettled: 'flash_suppliable',
   registration_identifier_not_host_minted: 'flash_suppliable',
