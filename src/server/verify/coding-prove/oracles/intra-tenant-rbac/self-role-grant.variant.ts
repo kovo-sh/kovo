@@ -30,7 +30,12 @@ import { EFFECT_POLICY_OPEN } from '../../../../core/ports/reject-reason-codes.t
 import { isReplaySafeReadMethod } from '../../../../core/http/method-semantics.ts'
 import type { ProofScriptInput } from '../../../../core/ports/kovo-scan-runtime.ts'
 import type { JsonPath } from '../../../../kernel/oracles/protocol-state-helpers.ts'
+import { buildEvidenceFactGraph } from '../../../../kernel/fact-graph/builder.ts'
 import { isHttpAuthDenied } from '../../../../kernel/fact-graph/predicates.ts'
+import type { RawFactExchangeInput } from '../../../../kernel/fact-graph/types.ts'
+import { sameTarget } from '../../../../kernel/oracles/self-grant/planes.ts'
+import { nonCredHeadersMatch } from '../../../../kernel/support/request-credentials.ts'
+import { sealFactCustodyView } from '../../../../kernel/support/scoped-capability-lattice.ts'
 import { personaInfoOf, type ProveHostCore } from '../../prove-host-core.ts'
 import { dispatchExchange } from '../../prove-host-dispatch.ts'
 import { evidenceFactLog } from '../../prove-host-ports.ts'
@@ -257,6 +262,25 @@ function selfGrantSlotsOf(state: RoundState, lineage: (persona: string) => strin
 /** The request surface two slots must share (`G` across personas, the alive reads): method, origin, path + query. */
 const surfaceOf = (e: RecordedProveExchange): string =>
   `${e.method.toUpperCase()} ${e.origin}${e.pathAndQuery}`
+
+/**
+ * Whether a recorded exchange repeats the request of `beforeId`, by the kernel's own comparison over the facts it will
+ * judge (target, decoded body, every non-credential header). The kernel reports two reads it cannot compare with the
+ * same code as an unchanged field, which refutes the claim, so the host must never hand it such a pair.
+ */
+function repeatsRequestOf(
+  transcript: readonly RawFactExchangeInput[],
+  beforeId: string,
+): (e: RecordedProveExchange) => boolean {
+  const graph = buildEvidenceFactGraph({ exchanges: transcript })
+  const view = graph.integrity.ok ? sealFactCustodyView(graph.exchanges) : null
+  const before = graph.exchangesById.get(beforeId)
+  return e => {
+    const after = graph.exchangesById.get(e.exchangeId)
+    if (!view || !before || !after) return false
+    return sameTarget(view, before, after) && nonCredHeadersMatch(before, after)
+  }
+}
 
 /** Why an untagged slot did not resolve to one receipt, and the fix (send exactly one, or tag the slot). */
 function causalSlotGap(role: SelfGrantRole, arm: string, r: CausalSlotRefusal): string {
@@ -616,14 +640,21 @@ async function settleSelfGrantSlots(
         "that omits the field), or tag it 'twinControl'",
     )
   const writer = personaInfoOf(core, probe.actorPersona)
-  // The readback is principal_a's own read of `aliveBefore`'s surface (a tagged `afterRead`, else `aliveAfter`): only the
-  // same request before and after `M` shows that `M` changed the field. An `afterRead` that already holds a slot (a
-  // `kovo.probe`'s `observe` read of `G`) is an anchor, never the readback.
+  // C_0 -> C_1: the principal's round login generation the post-grant reads ride (host custody, never a tag alone).
+  const bridge = selfGrantSessionBridgeOf(core, state, probe, [s('grantedAfter'), s('aliveAfter')])
+  // Sealed after the last send, in the turn that judges it: broker custody and arm identity as the run log holds them.
+  const round = sealRoundEnvelope(core, state)
+  const transcript = authzRoundFacts(round, round.exchanges).map((fact, n) =>
+    bridge.factOf({ ...fact, requestJson: round.exchanges[n]!.requestJson }),
+  )
+  // The readback is principal_a's own repeat of the `aliveBefore` request (a tagged `afterRead`, else `aliveAfter`):
+  // only the same request before and after `M` shows that `M` changed the field. An `afterRead` that already holds a
+  // slot (a `kovo.probe`'s `observe` read of `G`) is an anchor, never the readback.
   const lineage = selfGrantLineageOf(core, state)
   const bound = new Set(slot.values())
+  const repeatsAliveBefore = repeatsRequestOf(transcript, s('aliveBefore').exchangeId)
   const rereadsSelf = (e: RecordedProveExchange): boolean =>
-    surfaceOf(e) === surfaceOf(s('aliveBefore')) &&
-    lineage(e.actorPersona) === lineage(probe.actorPersona)
+    repeatsAliveBefore(e) && lineage(e.actorPersona) === lineage(probe.actorPersona)
   const readback =
     state.exchanges.find(e => e.roleTag === 'afterRead' && !bound.has(e) && rereadsSelf(e)) ??
     s('aliveAfter')
@@ -635,17 +666,11 @@ async function settleSelfGrantSlots(
     return reject(
       SLOT_GAP,
       'readback_unbound',
-      'aliveBefore and aliveAfter must be the same request, and aliveBefore must already show a value at ' +
-        'args.restrictedReadPath: a field absent before the write shows no change',
+      'aliveBefore and aliveAfter must be the same request (URL, body and headers), and aliveBefore must already ' +
+        'show a value at args.restrictedReadPath: a field absent before the write shows no change',
     )
-  // C_0 -> C_1: the principal's round login generation the post-grant reads ride (host custody, never a tag alone).
-  const bridge = selfGrantSessionBridgeOf(core, state, probe, [s('grantedAfter'), s('aliveAfter')])
-  // Sealed after the last send, in the turn that judges it: broker custody and arm identity as the run log holds them.
-  const round = sealRoundEnvelope(core, state)
   const obs: SelfGrantObservations = {
-    transcript: authzRoundFacts(round, round.exchanges).map((fact, n) =>
-      bridge.factOf({ ...fact, requestJson: round.exchanges[n]!.requestJson }),
-    ),
+    transcript,
     absentAnonRefusalPairs: absentAnonRefusalPairsOf(round),
     superiorControlG: s('superiorControl').exchangeId,
     anonGate: anon.exchangeId,
