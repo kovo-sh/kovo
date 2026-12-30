@@ -416,20 +416,6 @@ export const previewApp: AppFactory = vuln =>
     return [200, { ok: true }]
   })
 
-/** A profile read whose CORS answer reflects any origin (flawed) or none. */
-export const corsApp: AppFactory = vuln =>
-  signedIn((r, actor) => [
-    200,
-    { id: `u_${actor}`, email: `${actor}@fixture-b.test`, apiKey: 'key-9f3c1a7e5b0d42c8' },
-    vuln && r.headers['origin']
-      ? {
-          'access-control-allow-origin': r.headers['origin'],
-          'access-control-allow-credentials': 'true',
-          vary: 'Origin',
-        }
-      : {},
-  ])
-
 /** A `next` redirect to any URL (flawed) or to same-origin paths only. */
 export const redirectApp: AppFactory = vuln => r => {
   const next = r.query['next'] ?? '/'

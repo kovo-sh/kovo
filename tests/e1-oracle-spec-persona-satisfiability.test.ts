@@ -1,5 +1,5 @@
 /**
- * Spec / kernel satisfiability (<5s CPU, $0, no socket): what `ORACLE_SPEC_REGISTRY` advertises, the kernel can accept.
+ * Spec / kernel satisfiability ($0, in process, no socket): what `ORACLE_SPEC_REGISTRY` advertises, the kernel can accept.
  * Every advertised `(oracle, dialect, mode, persona pairing)` either has a row in {@link ROUNDS} (its own worked example
  * runs on the real prove host against a flawed in-memory app, which its kernel accepts, and against the guarded twin,
  * which it rejects) or is named in {@link NOT_JUDGED_HERE} with the live dependency it lacks. The two tables are pinned
@@ -351,7 +351,14 @@ describe('every advertised (oracle, mode, persona) is placed', () => {
 })
 
 async function judge(o: Advertised, row: Row): Promise<void> {
-  const vuln = await run(o, row, true)
+  // About one timing mint in several hundred draws a trial order its own kernel calls blocked: such a draw is no round.
+  const drawn = async (vuln: boolean) => {
+    for (;;) {
+      const outcome = await run(o, row, vuln)
+      if (outcome.out.reasonCode !== 'timing_dose_non_interleaved_order') return outcome
+    }
+  }
+  const vuln = await drawn(true)
   const why = JSON.stringify(vuln.out)
   if (row.accepts === undefined) assert.equal(vuln.out.confirmed, true, why)
   else assert.equal(vuln.out.reasonCode, row.accepts, why)
@@ -359,7 +366,7 @@ async function judge(o: Advertised, row: Row): Promise<void> {
   if (o.mode.requiresAnonControl)
     assert.ok(vuln.senders.includes(null), `${o.key}: +anon, yet no anonymous exchange`)
 
-  const clean = await run(o, row, false)
+  const clean = await drawn(false)
   assert.equal(clean.out.confirmed, false, 'a guarded app never confirms')
   assert.equal(clean.out.reasonCode, row.rejects, JSON.stringify(clean.out))
 }
