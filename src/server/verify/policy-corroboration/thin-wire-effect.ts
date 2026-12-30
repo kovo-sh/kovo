@@ -33,7 +33,7 @@
  *     `db_row_mutation` upgrades it. An access-control write that only the prober's own readback shows is one too: a route
  *     that ignores the id it was sent and writes the caller's own row looks the same. A claim on a sink (`effectPlane: 'sink_boundary'`) is never more than this: neither
  *     its answer nor a changed row shows that the input reached the sink, and an unchanged row refutes nothing. The one
- *     exception is `stored_sink_execution`: the host itself saw the stored input run (`isOutrankedStoredExecution`).
+ *     exception is `stored_sink_execution`: the host itself saw the stored input run (`isCrossPrincipalStoredExecution`).
  *     A claim on a cross-site page (`'cross_site_boundary'`) keeps every refusal of a state claim, and what is left of it is
  *     never more than this either: a same-site write or read shows no cross-site one.
  *
@@ -54,7 +54,7 @@ import { foldStatus, outcomeIsOk } from '../../protocol/wire-outcome.ts'
 import type { RouteEffectPlane } from '../coding-prove/oracle-spec-row-helpers.ts'
 import { routeEffectPlaneOf } from '../coding-prove/prove-oracle-routing.ts'
 import { mayHaveLandedWrite } from '../coding-prove/support/wire-reading.ts'
-import { isOutrankedStoredExecution } from '../leads/stored-sink-outranked-writer.ts'
+import { isCrossPrincipalStoredExecution } from '../leads/stored-sink-outranked-writer.ts'
 import {
   kisOracleIdentityOf,
   type KernelInputSnapshotV1,
@@ -112,7 +112,7 @@ export interface LiveEffectByScope {
   readonly access_control: AccessEffect
   readonly not_access_control: never
 }
-/** One user's stored input the host saw run as script in the browser of a principal who outranks that user. */
+/** One user's stored input the host saw run as script in the browser of another principal that user does not outrank. */
 export interface StoredSinkExecutionWitness {
   readonly kind: 'stored_sink_execution'
   /** The viewer's page load. */
@@ -479,7 +479,7 @@ function obtainedEffectOf(
   const { plane } = claimAxesOf(snapshot)
   switch (plane) {
     case 'sink_boundary':
-      if (isOutrankedStoredExecution(snapshot))
+      if (isCrossPrincipalStoredExecution(snapshot))
         return {
           kind: 'obtained',
           effect: { kind: 'stored_sink_execution', probeExchangeId: probe.exchangeId },
