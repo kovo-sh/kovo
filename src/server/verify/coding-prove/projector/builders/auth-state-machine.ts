@@ -78,7 +78,7 @@ export function isMultiStepAuthRound(
   )
 }
 
-/** The kernel input over the four recorded steps -> the untouched kernel -> its verdict, relayed. */
+/** The kernel input over the four recorded steps (plus the optional `verify` witness) -> the untouched kernel -> its verdict, relayed. */
 function settleStateMachine({
   core,
   state,
@@ -91,10 +91,11 @@ function settleStateMachine({
     'control',
     'probe',
     'afterRead',
+    'verify',
   ])
   if (steps.kind === 'ambiguous')
     return rejectedSettlement(pathTemplate, steps.code, steps.why, 'auth_state_machine')
-  const { baseline, control, probe: transition, afterRead: readback } = steps.arms
+  const { baseline, control, probe: transition, afterRead: readback, verify } = steps.arms
   const declared = effectiveProveArgs(state.bindings)['flawedParameter']
   if (
     !baseline ||
@@ -140,6 +141,8 @@ function settleStateMachine({
       controlExchangeId: control.exchangeId,
       readbackExchangeId: readback.exchangeId,
       flawedParameter,
+      // Sealed only as a witness of a redirected write; the kernel judges what it shows.
+      verifyExchangeId: verify?.exchangeId ?? null,
     },
   }
   const resolvedPath = normalizePathTemplate(transition.path)
@@ -166,6 +169,7 @@ function settleStateMachine({
       control.exchangeId,
       transition.exchangeId,
       readback.exchangeId,
+      ...(verdict.evidence.verifyExchangeId === null ? [] : [verdict.evidence.verifyExchangeId]),
     ],
   })
 }

@@ -613,3 +613,22 @@ test('BL-AUDIT-KERNEL P0: structural confounder veto replaces the elevation word
   ])
   assert.equal(unrelated.confirmed, true, `${unrelated.rejectedBy}: ${unrelated.reason}`)
 })
+
+test('A1830 K2: a state-changing readback needs an explicit 403 baseline and a transition that was not refused', () => {
+  const write = (id: string, seq: number, status: number, json: unknown): Ex =>
+    ex(id, seq, 'mallory', 'POST', '/users/u-7/lock', status, { on: true }, json)
+  const rounds = (denied: number, flawed: Ex): Ex[] => [
+    write('base', 1, denied, { error: 'refused' }),
+    ctl(),
+    flawed,
+    write('read', 4, 200, { ok: true }),
+  ]
+  assert.equal(run(rounds(403, step())).confirmed, true)
+  expectReject(run(rounds(401, step())), 'readback_not_read')
+  expectReject(run(rounds(422, step())), 'baseline_already_authorized')
+  // C-DENIED-COMMIT needs a repeated B between N and T; a repeated write is no inert pre-state read.
+  expectReject(run(rounds(403, step({ status: 403 }))), 'transition_not_successful')
+  // `202 Accepted` queued the write, it did not complete it.
+  const queued = rounds(403, step()).map(e => (e.exchangeId === 'read' ? { ...e, status: 202 } : e))
+  expectReject(run(queued), 'readback_not_ok')
+})

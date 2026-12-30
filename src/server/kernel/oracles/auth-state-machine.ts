@@ -6,6 +6,8 @@
  * B < N < T with no non-denied exchange between N and T) must fail. R runs under B's credential or a rotated C' minted verbatim in T's response (Set-Cookie / JSON token); C'
  * never appears on another principal's exchange. No non-principal_a exchange inside the B..R window and no principal_b / third-party
  * consent anywhere targeting principal_a or T's operation.
+ * A state-changing R confirms only after an explicit `403` B, and a redirected one only with a persistence witness
+ * (`auth-state-machine-readback.ts`).
  * C-DENIED-COMMIT: a write T answered 401 / 403 confirms only as a committed side effect (`deniedCommitReject`).
  * C60-S6C: host order, custody windows and request bodies are read only through one sealed `EvidenceView`
  * (`sealFactCustodyView`, legacy host-window custody): an unstamped-vs-stamped or straddling pair is never `before`, and a
@@ -13,13 +15,7 @@
  */
 import { hasMediaType, headerCI } from '../../core/http/header-read.ts'
 import type { ProtocolTransport } from '../../protocol/operation-ir.ts'
-import {
-  hasReflectionInRequest,
-  isHttp2xx,
-  isHttpAuthDenied,
-  isHttpDeniedOrNotFound,
-  isNotFoundOutcome,
-} from '../fact-graph/predicates.ts'
+import { hasReflectionInRequest, isHttp2xx, isHttpAuthDenied } from '../fact-graph/predicates.ts'
 import type { EvidenceFactGraph, FactExchange } from '../fact-graph/types.ts'
 import {
   bindEvidence,
@@ -34,7 +30,6 @@ import {
   codesUnwalkable,
   handedCode,
   isInertRead,
-  pathOnly,
   reqBody,
   responseText,
   rotationAttested,
@@ -42,7 +37,6 @@ import {
   untracedArtifact,
 } from './identity-binding.ts'
 import {
-  CRED_HDRS,
   credentialPlaneOf,
   credentialSeenOn,
   holdsStrongCredential,
@@ -55,9 +49,25 @@ import { extractWireLeafSet } from '../wire-leaves.ts'
 import { leafVisitor, walkJsonBounded } from '../support/bounded-json-walk.ts'
 import { decodeUrlencodedPlane } from '../support/decoded-request-plane.ts'
 import { foldStatus, outcomeIsRedirect } from '../support/typed-outcome.ts'
-import { exchangeRefusal, isRefusedExchange } from '../support/canonical-refusal.ts'
 import { isMaskedWireValue, principalCredParity } from '../support/request-credentials.ts'
 import { type FactCustodyView, sealFactCustodyView } from '../support/shared-authz-bedrock.ts'
+import { readbackCapabilityOf } from './auth-state-machine-readback.ts'
+import {
+  CRED_SET,
+  HTTP_ACCEPTED,
+  isAuthzDenied,
+  isCleanOk,
+  isDenied,
+  isRec,
+  NO_SKIP,
+  requestSig,
+  sameOp,
+  sameShape,
+  type SealedReq,
+  sealedReq,
+  sigEq,
+  VOLATILE_HDRS,
+} from './auth-state-machine-request.ts'
 
 /** Type-only: the reject codes `leads/reject-codes/auth-state-machine.ts` must classify (it fails `tsc` on a gap). */
 export type AuthStateMachineRejectCode =
@@ -96,6 +106,7 @@ export type AuthStateMachineRejectCode =
   | 'principal_missing'
   | 'readback_not_ok'
   | 'readback_not_read'
+  | 'readback_persistence_unwitnessed'
   | 'readback_shape_mismatch'
   | 'transition_missing_flawed_parameter'
   | 'transition_not_successful'
@@ -109,6 +120,8 @@ export interface AuthStateMachineClaim {
   readonly readbackExchangeId: string
   /** Request parameter (name or value) whose presence distinguishes T from the negative control N. */
   readonly flawedParameter: string
+  /** The exchange after R that shows a redirected write persisted (read only when R is one). */
+  readonly verifyExchangeId?: string | null
 }
 export interface AuthStateMachineInput {
   readonly graph: EvidenceFactGraph
@@ -128,18 +141,12 @@ export interface AuthStateMachineVerdict {
     readonly controlExchangeId: string | null
     readonly readbackExchangeId: string | null
     readonly credentialRotated: boolean
+    /** The persistence witness a confirmed redirected write rests on (`null`: R needed none). */
+    readonly verifyExchangeId: string | null
   }
 }
 
 const MIN_PARAM_LEN = 4 // aligned with hasReflectionInRequest's 4-char floor so encoded short parameters cannot escape both checks
-const CRED_SET: ReadonlySet<string> = new Set(CRED_HDRS),
-  NO_SKIP: ReadonlySet<string> = new Set()
-/** Per-request volatile headers excluded from control / readback parity. */
-const VOLATILE_HDRS: ReadonlySet<string> = new Set(
-  'date x-request-id x-correlation-id traceparent tracestate content-length idempotency-key x-csrf-token x-xsrf-token'.split(
-    ' ',
-  ),
-)
 
 type Ctx = {
   attacker?: string
@@ -148,117 +155,17 @@ type Ctx = {
   n?: FactExchange | undefined
   r?: FactExchange | undefined
   rotated?: boolean
+  verify?: FactExchange
 }
 
 type V = FactCustodyView
-/** A request as the sealed view decodes it. `ex` is the header / target projection (its body fields are the sealed ones);
- * `body: null` = kept only pre-parsed or unobservable, so its signature never matches and it never carries a parameter. */
-interface SealedReq {
-  readonly ex: FactExchange
-  readonly body: { readonly json: unknown; readonly text: string } | null
-}
-function sealedReq(v: V, ex: FactExchange): SealedReq {
-  const b = v.requestPayload(ex)
-  const body =
-    b.kind === 'wire'
-      ? { json: b.json, text: b.text }
-      : b.kind === 'none'
-        ? { json: undefined, text: '' }
-        : null
-  return { ex: { ...ex, requestBody: body?.text ?? null, requestJson: body?.json }, body }
-}
 /** `x` may lie before `close` (window unbounded on the open side): not provably after every arm. */
 const mayLieBefore = (v: V, x: FactExchange, arms: readonly FactExchange[]): boolean =>
   !arms.every(c => v.before(c, x))
 /** `y` may lie after `open` (window unbounded on the close side): not provably before it. */
 const mayLieAfter = (v: V, y: FactExchange, open: FactExchange): boolean => !v.before(y, open)
-const sigEq = (a: string | null, b: string | null): boolean => a !== null && a === b
 
-const isRec = (v: unknown): v is Readonly<Record<string, unknown>> =>
-  v !== null && typeof v === 'object' && !Array.isArray(v)
 const norm = (v: unknown): string => (typeof v === 'string' ? v.trim().toLowerCase() : '')
-const sameOp = (a: FactExchange, b: FactExchange): boolean =>
-  a.origin === b.origin && a.method === b.method && pathOnly(a) === pathOnly(b)
-const sameShape = (a: FactExchange, b: FactExchange): boolean =>
-  sameOp(a, b) && a.pathAndQuery === b.pathAndQuery && reqBody(a) === reqBody(b)
-const isCleanOk = (ex: FactExchange): boolean =>
-  isHttp2xx(ex.status) &&
-  ex.semanticOutcome === 'ok' &&
-  !ex.hasTypedDenialError &&
-  !ex.isMasked &&
-  !ex.isJobStub
-/**
- * Canonical refusal (`canonical-refusal.ts`, c60-4dbb02aa5b) on a wire `401` / `403` / `404` or code basis (C70-W1A): a
- * soft-200 write error, message text (a prose-only GraphQL `data: null` included) or a partially committed GraphQL
- * mutation never manufactures a denied baseline / control or excuses an in-window exchange.
- */
-const wireOrCode = (ex: FactExchange): boolean =>
-  isHttpDeniedOrNotFound(ex.status) || ex.semanticOutcomeBasis === 'code'
-const HTTP_ACCEPTED = 202
-const isDenied = (ex: FactExchange): boolean => isRefusedExchange(ex) && wireOrCode(ex)
-/** BH51: B / N custody denial of an existing object; a not-found baseline is an absent object, never a delta. */
-const isAuthzDenied = (ex: FactExchange): boolean =>
-  exchangeRefusal(ex) === 'auth_denied' && wireOrCode(ex)
-/** Canonical request minus the flawed parameter (key or value) and `skip` headers: N must equal T but for the parameter.
- * `null` when the sealed body is unobserved or a query/form plane is unreadable (compare with `sigEq`: never matches). */
-function requestSig(sr: SealedReq, param: string, skip: ReadonlySet<string>): string | null {
-  const { ex, body } = sr
-  if (body === null) return null
-  const d = param.toLowerCase()
-  const keep = ([k, v]: readonly [string, unknown]): boolean =>
-    k.toLowerCase() !== d && !(typeof v === 'string' && v.toLowerCase() === d)
-  const strip = (v: unknown, depth: number): unknown =>
-    depth > 6
-      ? ['v', v]
-      : Array.isArray(v)
-        ? ['a', v.map(x => strip(x, depth + 1))]
-        : isRec(v)
-          ? [
-              'o',
-              Object.entries(v)
-                .filter(keep)
-                .sort(([a], [b]) => (a < b ? -1 : 1))
-                .map(([k, x]) => [k, strip(x, depth + 1)]),
-            ]
-          : ['v', v]
-  // n10 + R3-05: decode through the shared lossless `DecodedParamPlane` (leading `?` stays part of the first key, `+`
-  // stays literal so RFC 3986 and form parsers never alias, malformed `%`/UTF-8 fails closed to `null`), then stably sort
-  // `[k, v]` tuples on the case-folded key alone so repeated / case-colliding keys keep wire order and decoded `=` never
-  // shifts the key/value boundary.
-  const pairs = (q: string): (readonly [string, string])[] | null => {
-    const decoded = decodeUrlencodedPlane(q, 'literal')
-    if (decoded.kind !== 'pairs') return null
-    return [...decoded.pairs].filter(keep).sort(([a], [b]) => {
-      const x = a.toLowerCase(),
-        y = b.toLowerCase()
-      return x < y ? -1 : x > y ? 1 : 0
-    })
-  }
-  const q = ex.pathAndQuery.split('#', 1)[0] ?? '',
-    qi = q.indexOf('?')
-  const qPairs = qi < 0 ? [] : pairs(q.slice(qi + 1))
-  if (qPairs === null) return null
-  let bodySig: unknown
-  if (body.json !== undefined) {
-    bodySig = ['json', strip(body.json, 0)]
-  } else {
-    if (
-      headerCI(ex.requestHeaders, 'content-type') === '' ||
-      hasMediaType(ex.requestHeaders, 'application/x-www-form-urlencoded')
-    ) {
-      const bPairs = pairs(body.text)
-      if (bPairs === null) return null
-      bodySig = ['form', bPairs]
-    } else {
-      bodySig = ['raw', body.text]
-    }
-  }
-  const hdrs = Object.entries(ex.requestHeaders)
-    .filter(([k]) => !skip.has(k) && !VOLATILE_HDRS.has(k))
-    .filter(keep)
-    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-  return serialize([pathOnly(ex), qPairs, bodySig, hdrs])
-}
 /** Stripping the parameter (URL/form-decoded key or exact value, JSON, headers) changes the request, or it is reflected. */
 const carriesParam = (q: SealedReq, param: string): boolean =>
   q.body !== null &&
@@ -527,6 +434,7 @@ function verdict(
       controlExchangeId: ctx.n?.exchangeId ?? null,
       readbackExchangeId: ctx.r?.exchangeId ?? null,
       credentialRotated: ctx.rotated === true,
+      verifyExchangeId: ctx.verify?.exchangeId ?? null,
     }),
   })
 }
@@ -663,12 +571,16 @@ export function evaluateAuthStateMachineOracle(
   }
   if (isCleanOk(b) || !isAuthzDenied(b))
     return reject('baseline_already_authorized', 'baseline not denied', ctx)
-  if (!r.isReadOperation) return reject('readback_not_read', 'readback is not a read', ctx)
-  if (!isCleanOk(r)) return reject('readback_not_ok', 'readback not a clean 2xx', ctx)
+  const readback = readbackCapabilityOf(v, graph, { b, t, r, verify: get(claim.verifyExchangeId) })
+  if (readback.kind === 'gap') return reject(readback.code, readback.reason, ctx)
+  if (readback.kind === 'mutating_prg') ctx = { ...ctx, verify: readback.verify }
 
   // Transition succeeded with the flawed parameter (or C-DENIED-COMMIT: a denied write whose effect R shows committed);
   // paired control (same op, without it) failed.
   const deniedWrite = !t.isReadOperation && isHttpAuthDenied(t.status)
+  // C-DENIED-COMMIT repeats B before T: for a state-changing B that is one more write, never an inert pre-state read.
+  if (deniedWrite && readback.kind !== 'read')
+    return reject('transition_not_successful', 'a denied transition needs a read readback', ctx)
   if (!deniedWrite && !isHttp2xx(t.status) && !outcomeIsRedirect(foldStatus(t.status))) {
     return reject('transition_not_successful', 'transition not 2xx/3xx', ctx)
   }
