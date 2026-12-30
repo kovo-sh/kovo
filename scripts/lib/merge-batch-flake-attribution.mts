@@ -21,6 +21,7 @@
  *     cancelled shard, a truncated run, a fast run that died without its summary, undispatched tail batches or a
  *     planned file without a verdict (`GATE_FILE_PLAN` / `GATE_FILE_VERDICT`) never
  *     lands (fail closed: those files never reached a verdict).
+ *     `unanswered` when only a missing reach answer keeps it from landing: an infrastructure fault, nobody's blame.
  *   - mayLandRedGate(): can that verdict still be `attributed`, read from the log and the ledger alone (no member is
  *     looked at)? While it can, merge-batch keeps the checks started beside the red gate running.
  *   - testReachIn(): the reach both merge-batch's blame ejection and this module read.
@@ -155,24 +156,31 @@ function memberFacts(m: AttributionMember, io: FlakeAttributionIo): MemberFacts 
   return { kind: 'known', changed: d.files }
 }
 
-/** The first member that reaches `test` with why, `flaky_unreachable` when none does. */
+/**
+ * The first member known to reach `test` with why. A missing reach answer decides (`no_verdict`) only when no member's
+ * own facts do; `flaky_unreachable` when every member is known not to reach it.
+ */
 function attributeTest(
   test: string,
   facts: readonly { readonly member: AttributionMember; readonly facts: MemberFacts }[],
   reachOf: () => ReachAnswer,
 ): TestAttribution {
   const known = facts.flatMap(f => (f.facts.kind === 'known' ? [f.facts] : []))
+  let unanswered: Extract<ReachAnswer, { readonly kind: 'no_verdict' }> | null = null
   for (const f of facts) {
     const by = (why: string) => ({ kind: 'reachable', member: f.member.name, why }) as const
     if (f.facts.kind === 'unknown') return by(f.facts.why)
     if (f.facts.changed.includes(test)) return by('its diff touches the file')
     const answer = reachOf()
-    if (answer.kind === 'no_verdict') return answer
+    if (answer.kind === 'no_verdict') {
+      unanswered = answer
+      continue // a later member may still touch the file itself
+    }
     const reach: TestReach = answer.reaches[known.indexOf(f.facts)]!
     if (reach.kind === 'full') return by(`unknown reach: ${reach.reason}`)
     if (reach.tests.has(test)) return by('import-graph closure')
   }
-  return { kind: 'flaky_unreachable' }
+  return unanswered ?? { kind: 'flaky_unreachable' }
 }
 
 /**
@@ -329,6 +337,8 @@ export interface UnreachableFlake {
 
 export type GateFlakeVerdict =
   | { readonly kind: 'attributed'; readonly tests: readonly UnreachableFlake[] }
+  /** Nothing to blame, but nobody could compute a reach that decides: an infrastructure fault, retried, never landed. */
+  | { readonly kind: 'unanswered'; readonly reason: string }
   | { readonly kind: 'keep'; readonly reason: string }
 
 type Keep = Extract<GateFlakeVerdict, { readonly kind: 'keep' }>
@@ -374,7 +384,10 @@ export function mayLandRedGate(
   return openFlakyFailure(log, io).kind === 'open_flaky'
 }
 
-/** A failed gate's log against its members: `attributed` only when every failing test is `flaky_unreachable`. */
+/**
+ * A failed gate's log against its members: `attributed` only when every failing test is `flaky_unreachable`, and
+ * `unanswered` only when every other one is: a test with a reason to blame keeps the blame whatever else is unknown.
+ */
 export function attributeGateFailure(
   log: string,
   members: readonly AttributionMember[],
@@ -389,8 +402,24 @@ export function attributeGateFailure(
   } catch (err) {
     return { kind: 'keep', reason: `attribution failed: ${(err as Error).message}` }
   }
-  const kept = [...verdicts].find(([, v]) => v.kind !== 'flaky_unreachable')
-  if (kept) return { kind: 'keep', reason: `${kept[0]}: ${describeAttribution(kept[1])}` }
+  let unanswered: string | null = null
+  for (const [test, v] of verdicts) {
+    const reason = `${test}: ${describeAttribution(v)}`
+    switch (v.kind) {
+      case 'flaky_unreachable':
+        break
+      case 'no_verdict':
+        unanswered ??= reason
+        break
+      case 'not_open_flaky':
+      case 'kernel_test':
+      case 'reachable':
+        return { kind: 'keep', reason }
+      default:
+        return assertNever(v)
+    }
+  }
+  if (unanswered !== null) return { kind: 'unanswered', reason: unanswered }
   const cases = failingCasesFromGateLog(log)
   return {
     kind: 'attributed',

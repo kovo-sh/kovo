@@ -107,7 +107,7 @@ import { normalizeExtraRefs, validateBranchName, validateSha } from './lib/pool-
 import { REMOTE_UNREACHABLE_EXIT_CODE } from './lib/pool-remote-ship.mts'
 import { runRemoteGate } from './lib/pool-remote-gate.mts'
 import { runRemoteJob } from './lib/pool-remote-job.mts'
-export { dropCriticalWait } from './lib/pool-critical-waiter.mts'
+export { openCriticalWait } from './lib/pool-critical-waiter.mts'
 export { SSH_KILL_GRACE_MS, shellQuote } from './lib/pool-remote-run.mts'
 export { HEAVY_KIND_CORES, HEAVY_PS_ARGS, HEAVY_RAMP_MS, REMOTE_HEAVY_PROC_AWK, classifyHeavyArgs } from './lib/pool-heavy-procs.mjs'
 export { countHeavyProcesses, heavyGroupCores, parseHeavyField } from './lib/pool-heavy-procs.mjs'

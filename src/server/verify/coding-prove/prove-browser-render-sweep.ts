@@ -19,6 +19,8 @@
  *
  * The only bound is the running phase's deadline (`remainingMs`, `phaseRemainingMs`): each visit
  * runs under the remaining budget and the sweep halts once it is spent; there is no candidate count cap.
+ * So the order decides what a deadline cuts: pages the run merely loaded come after every viewer's likely pages, for the
+ * twins and the sweep alike.
  *
  * Clean twins are captured BEFORE the write (`capturePrewriteTwins`) for every persona distinct from the writer, keyed
  * by `(viewer, url)`, and only on pages the run shows that viewer fetched 2xx before the write (traced and round pages
@@ -39,7 +41,11 @@ import type {
 import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { HostFactLog } from '../../host-fact-log.ts'
-import { runRenderTargetsOf, unreadSweptPagesOf } from './prove-run-render-targets.ts'
+import {
+  runRenderTargetsOf,
+  unreadSweptPagesOf,
+  type RunRenderPlan,
+} from './prove-run-render-targets.ts'
 import { isHttp2xx } from './prove-request-targets.ts'
 import { assertNever } from '../../run-status.ts'
 import { armedVisitFactsOf, type ArmedVisitFacts } from './prove-browser.ts'
@@ -158,7 +164,10 @@ export type RenderSweepCandidate =
       readonly reason: 'final_url_mismatch'
       readonly drift: StoredTwinParityDrift | null
     }
+  /** Never opened: the deadline ended the sweep first. */
   | { readonly kind: 'not_visited'; readonly url: string }
+  /** Never opened: a GET of it ended a session, so a visit would sign the viewer out. */
+  | { readonly kind: 'session_end'; readonly url: string }
   /** The viewer's own manual navigation already loaded this URL as a non-2xx document: not re-rendered as that viewer. */
   | { readonly kind: 'failed_manual_navigation'; readonly url: string }
 
@@ -167,9 +176,10 @@ export type RenderSweepHalt = 'complete' | 'budget_exhausted' | 'round_clock_una
 export type RenderSweepResult =
   | {
       readonly kind: 'swept'
-      /** The viewers swept, in roster order; the last one produced the twin-paired executing render when any did. */
+      /** The viewers the sweep reached a page as, in the order it first did. */
       readonly viewers: readonly string[]
       readonly halt: RenderSweepHalt
+      /** Every page settled, left out or cut by the deadline; the ones a twin-paired execution made moot are only `unread`. */
       readonly candidates: readonly RenderSweepCandidate[]
       /** Pages the sweep did not read whole without the nonce (`unreadSweptPagesOf`): while any is left, nothing is `absent`. */
       readonly unread: readonly string[]
@@ -316,14 +326,15 @@ export interface RenderSweepHost {
 /** A pre-write twin visit that gave no render, by why (a halt ends the capture: it counts once, for every URL left). */
 const countDroppedTwin = (
   host: RenderSweepHost,
-  reason: RenderSweepInconclusive | Exclude<RenderSweepHalt, 'complete'>,
+  reason: RenderSweepInconclusive | Exclude<RenderSweepHalt, 'complete'> | 'left_to_write',
 ): void => host.emitCounter(`coding_prove.browser_render_sweep.prewrite_twin_dropped.${reason}`)
 
 /**
  * Capture every distinct viewer's clean twins before the write (the sweep renders as each, and a live page may judge
  * any), only on pages whose exact URL the run shows that viewer fetched 2xx before the write
  * (`RunRenderPlan.twinUrls`): the twin renders a page that viewer already renders, whatever its path parameters. A page
- * whose twin visit is unsafe, failed, or out of budget gets none, and is counted by that reason.
+ * whose twin visit is unsafe, failed, or out of budget gets none, and is counted by that reason (`left_to_write`: an
+ * earlier page never settled, so the rest of the clock is the write's).
  */
 export async function capturePrewriteTwins(
   host: RenderSweepHost,
@@ -335,33 +346,45 @@ export async function capturePrewriteTwins(
   if (viewers.length === 0) return null
   // Called before the write reaches the wire: every exchange of the round and the run precedes it.
   const write = { kind: 'sending', operationKey } as const
-  const byViewer = new Map<string, Map<string, SweptRender>>()
-  const standIns = new Map<string, SweptRender[]>()
-  capture: for (const viewer of viewers) {
-    const twins = new Map<string, SweptRender>()
-    byViewer.set(viewer, twins)
+  const own = viewers.map(viewer => {
     const plan = runRenderTargetsOf({ log: host.log, round: host.exchanges, write, viewer })
     const standInUrls = new Set(plan.standInUrls)
-    const own: SweptRender[] = []
-    standIns.set(viewer, own)
-    for (const url of plan.twinUrls) {
-      const settled = await visitSafely(host, viewer, url)
-      switch (settled.kind) {
-        case 'rendered':
-          twins.set(url, settled.render)
-          if (standInUrls.has(url)) own.push(settled.render)
-          break
-        case 'inconclusive':
-          countDroppedTwin(host, settled.reason)
-          break
-        case 'halted':
-          countDroppedTwin(host, settled.halt)
-          break capture
-        default:
-          assertNever(settled, 'VisitSettlement')
-      }
+    const twins = new Map<string, SweptRender>()
+    return { viewer, plan, standInUrls, twins, standIns: new Array<SweptRender>() }
+  })
+  // Every viewer's likely pages first: only what they leave of the clock goes to pages the run merely loaded.
+  const queue = [
+    ...own.flatMap(o => o.plan.standInUrls.map(url => ({ ...o, url }))),
+    ...own.flatMap(o =>
+      o.plan.twinUrls.filter(url => !o.standInUrls.has(url)).map(url => ({ ...o, url })),
+    ),
+  ]
+  let clockRanOut = false
+  capture: for (const { viewer, url, standInUrls, twins, standIns } of queue) {
+    // The write still has to leave on this clock: once a page never settled, what is left is not spent on unlikely pages.
+    if (clockRanOut && !standInUrls.has(url)) {
+      countDroppedTwin(host, 'left_to_write')
+      continue
+    }
+    const settled = await visitSafely(host, viewer, url)
+    switch (settled.kind) {
+      case 'rendered':
+        twins.set(url, settled.render)
+        if (standInUrls.has(url)) standIns.push(settled.render)
+        clockRanOut ||= settled.render.attestation.hydration?.kind === 'budget_exhausted'
+        break
+      case 'inconclusive':
+        countDroppedTwin(host, settled.reason)
+        break
+      case 'halted':
+        countDroppedTwin(host, settled.halt)
+        break capture
+      default:
+        assertNever(settled, 'VisitSettlement')
     }
   }
+  const byViewer = new Map(own.map(o => [o.viewer, o.twins]))
+  const standIns = new Map(own.map(o => [o.viewer, o.standIns]))
   return new PrewriteTwins(writer, host.exchanges.length, byViewer, standIns)
 }
 
@@ -417,7 +440,7 @@ const executedWithTwin = (c: RenderSweepCandidate): boolean =>
 
 /**
  * Re-render every page the run names for the write (`runRenderTargetsOf`) after it
- * as each principal distinct from the writer's, in roster order, until one viewer's twin-paired render executes. Each
+ * as each principal distinct from the writer's (`sweepOrderOf`), until one viewer's twin-paired render executes. Each
  * render pairs only with that viewer's own pre-write clean twin (same document `finalUrl` required). A template a
  * viewer's own manual navigation already loaded non-2xx (`failedManualNavigationUrls`) is not re-rendered as that viewer.
  */
@@ -455,69 +478,85 @@ export async function sweepCrossPrincipalRenders(
       ? prewrite
       : null
   const landed = { kind: 'landed', exchange: planted.exchange } as const
+  const tours = viewers.map((viewer): ViewerTour => ({
+    viewer,
+    plan: runRenderTargetsOf({ log: host.log, round: host.exchanges, write: landed, viewer }),
+    twins: captured?.of(viewer) ?? new Map<string, SweptRender>(),
+    failed: failedManual.get(viewer) ?? new Set(),
+  }))
   const candidates: RenderSweepCandidate[] = []
-  const swept: string[] = []
-  const guessed = new Set<string>()
-  const settle = (halt: RenderSweepHalt): RenderSweepResult => {
-    const unread = unreadSweptPagesOf(candidates, guessed)
-    return { kind: 'swept', viewers: swept, halt, candidates, unread }
-  }
-  for (const viewer of viewers) {
-    const twins = captured?.of(viewer) ?? new Map<string, SweptRender>()
-    const plan = runRenderTargetsOf({ log: host.log, round: host.exchanges, write: landed, viewer })
-    for (const url of plan.guessedUrls) guessed.add(url)
+  for (const { plan } of tours) {
     if (plan.fromRunLog > 0) host.emitCounter('coding_prove.browser_render_sweep.run_wide_targets')
-    const own = await sweepAsViewer(host, viewer, plan.urls, {
-      write,
-      twins,
-      failed: failedManual.get(viewer) ?? new Set(),
-    })
-    swept.push(viewer)
-    candidates.push(...own.candidates)
-    if (own.halt !== 'complete' || own.candidates.some(executedWithTwin)) return settle(own.halt)
+    candidates.push(...plan.sessionEndUrls.map(url => ({ kind: 'session_end', url }) as const))
   }
-  return settle('complete')
-}
-
-/** One viewer's renders of every target, each settled against that viewer's own twins and failed navigations. */
-async function sweepAsViewer(
-  host: RenderSweepHost,
-  viewer: string,
-  targets: readonly string[],
-  own: {
-    readonly write: RenderSweepWrite
-    readonly twins: ReadonlyMap<string, SweptRender>
-    readonly failed: ReadonlySet<NormalizedUrl>
-  },
-): Promise<{
-  readonly halt: RenderSweepHalt
-  readonly candidates: readonly RenderSweepCandidate[]
-}> {
-  const candidates: RenderSweepCandidate[] = []
+  const swept = new Set<string>()
   let halt: RenderSweepHalt = 'complete'
-  for (const url of targets) {
+  const queue = sweepOrderOf(tours)
+  let next = 0
+  for (const { tour, url } of queue) {
+    next += 1
     if (halt !== 'complete') {
       candidates.push({ kind: 'not_visited', url })
       continue
     }
-    if (own.failed.has(withoutFragment(url))) {
-      host.emitCounter('coding_prove.browser_render_sweep.failed_manual_navigation_skipped')
-      candidates.push({ kind: 'failed_manual_navigation', url })
-      continue
-    }
-    const settled = await visitSafely(host, viewer, url)
-    if (settled.kind === 'halted') {
-      halt = settled.halt
-      candidates.push({ kind: 'not_visited', url })
-      continue
-    }
-    host.emitCounter('coding_prove.browser_render_sweep.candidates_visited')
-    const candidate = settleCandidate(url, settled, own.twins.get(url), own.write)
+    swept.add(tour.viewer)
+    const settled = await settleTarget(host, tour, url, write)
+    if (settled.kind === 'halted') halt = settled.halt
+    const candidate = settled.kind === 'halted' ? ({ kind: 'not_visited', url } as const) : settled
     candidates.push(candidate)
-    if (candidate.kind === 'paired')
-      host.emitCounter('coding_prove.browser_render_sweep.prewrite_twin_settled')
+    // Nothing after the hit can add to it, and a page that never settles would spend the clock the verdict needs.
+    if (executedWithTwin(candidate)) break
   }
-  return { halt, candidates }
+  const skipped = queue.slice(next).map(({ url }) => ({ kind: 'not_visited', url }) as const)
+  const guessed = new Set(tours.flatMap(t => t.plan.guessedUrls))
+  const unread = unreadSweptPagesOf([...candidates, ...skipped], guessed)
+  return { kind: 'swept', viewers: [...swept], halt, candidates, unread }
+}
+
+/** One viewer's pages, its own pre-write twins and the pages its own manual navigations already failed on. */
+interface ViewerTour {
+  readonly viewer: string
+  readonly plan: RunRenderPlan
+  readonly twins: ReadonlyMap<string, SweptRender>
+  readonly failed: ReadonlySet<NormalizedUrl>
+}
+
+/**
+ * The order the deadline should cut: every viewer's likely pages (traced, round and created ones; a viewer's twinned
+ * pages first, since only those can confirm), and only then the pages any viewer merely loaded during the run.
+ */
+function sweepOrderOf(
+  tours: readonly ViewerTour[],
+): readonly { readonly tour: ViewerTour; readonly url: string }[] {
+  const likelyOf = ({ plan, twins }: ViewerTour): readonly string[] => {
+    const loadedOnly = new Set(plan.loadedOnlyUrls)
+    const likely = plan.urls.filter(url => !loadedOnly.has(url))
+    return [...likely.filter(url => twins.has(url)), ...likely.filter(url => !twins.has(url))]
+  }
+  return [
+    ...tours.flatMap(tour => likelyOf(tour).map(url => ({ tour, url }))),
+    ...tours.flatMap(tour => tour.plan.loadedOnlyUrls.map(url => ({ tour, url }))),
+  ]
+}
+
+/** One viewer's render of one page, settled against that viewer's own twin and failed navigations. */
+async function settleTarget(
+  host: RenderSweepHost,
+  tour: ViewerTour,
+  url: string,
+  write: RenderSweepWrite,
+): Promise<RenderSweepCandidate | Extract<VisitSettlement, { kind: 'halted' }>> {
+  if (tour.failed.has(withoutFragment(url))) {
+    host.emitCounter('coding_prove.browser_render_sweep.failed_manual_navigation_skipped')
+    return { kind: 'failed_manual_navigation', url }
+  }
+  const settled = await visitSafely(host, tour.viewer, url)
+  if (settled.kind === 'halted') return settled
+  host.emitCounter('coding_prove.browser_render_sweep.candidates_visited')
+  const candidate = settleCandidate(url, settled, tour.twins.get(url), write)
+  if (candidate.kind === 'paired')
+    host.emitCounter('coding_prove.browser_render_sweep.prewrite_twin_settled')
+  return candidate
 }
 
 const navigationOf = (r: SweptRender) =>

@@ -88,8 +88,8 @@ type PreEnqueuePoolLibs = GateLibs & {
       checksByNode: ReturnType<typeof countChecks>
     },
   ): Decision
-  /** pool-scheduler: drop the critical board waiter `ownerPid`'s picks of `job` posted (a no-op when none). */
-  dropCriticalWait(job: string, ownerPid: number): void
+  /** pool-scheduler: hold the critical board waiter of `ownerPid`'s picks of `job` until the returned close. */
+  openCriticalWait(job: string, ownerPid: number): () => void
   /** pool-scheduler: the nodes whose role (GATE-NODE a) admits `job` under the live leases (`{}`: could ever admit). */
   roleAdmittedNodes<N extends PoolRow>(
     nodes: readonly N[],
@@ -164,16 +164,18 @@ export function headroomPick(lib: PreEnqueuePoolLibs, nodes: PoolRow[]) {
 /**
  * One critical-pick scope of this process: its headroom picks (re)post a `pre-enqueue-check` board waiter while they
  * wait; however the scope ends (placed, fell through to a floor pick, timed out or threw) the waiter is dropped, so
- * normal picks on free nodes never yield behind a pick that stopped waiting.
+ * normal picks on free nodes never yield behind a pick that stopped waiting. Shard retries that wait at the same time
+ * share the waiter: the last one drops it.
  */
 export async function withCriticalWaitScope<T>(
   lib: PreEnqueuePoolLibs,
   run: () => Promise<T>,
 ): Promise<T> {
+  const close = lib.openCriticalWait(JOB, process.pid)
   try {
     return await run()
   } finally {
-    lib.dropCriticalWait(JOB, process.pid)
+    close()
   }
 }
 
