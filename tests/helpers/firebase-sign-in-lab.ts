@@ -1,0 +1,177 @@
+/**
+ * A lab whose app signs its users in with Firebase, as Kovo's own browsers meet it: the real `kovo-firebase` program behind the
+ * lab gate, on the routes `kovo lab boot` registers, beside a stand-in for an outside company and one for Google. A recorder in
+ * front of the program keeps what arrived there, whole; no test trusts what a page says it sent.
+ */
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { mkdtempSync, rmSync } from 'node:fs'
+import type { IncomingHttpHeaders } from 'node:http'
+import { createServer } from 'node:https'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import type { TestContext } from 'node:test'
+import { pathToFileURL } from 'node:url'
+import { registerLabVendorRoutesSchema, type LabVendorRoutes } from '../../src/domain.ts'
+import { PersonaAuthManager } from '../../src/server/boundary/auth/persona-auth.ts'
+import { launchChromium } from '../../src/server/boundary/browser/scoped-browser-launch-guards.ts'
+import {
+  type PlaywrightBrowserLike,
+  ScopedBrowser,
+} from '../../src/server/boundary/browser/scoped-browser.ts'
+import { registerLabVendorRoutes } from '../../src/server/boundary/custody/lab-vendor-routes.ts'
+import { createProjectPersona, resolveRunPersonas } from '../../src/server/boundary/custody/vault.ts'
+import { Store } from '../../src/server/store.ts'
+import { listenDisposable } from './disposable.ts'
+import { connectGate } from './lab-idp-lab.ts'
+import { SealedRunBroker } from './sealed-run-broker.ts'
+import { UNGUARDED_REQUESTS } from './unguarded-requests.ts'
+
+const cli = (file: string) =>
+  import(pathToFileURL(resolve(import.meta.dirname, '../../packages/cli/src', file)).href)
+const labCa: any = await cli('lab-ca.mjs')
+const { withFirebaseRoutes }: any = await cli('lab-firebase.mjs')
+const { listening, startRig }: any = await import('./lab-firebase-rig.mjs' as string)
+
+export const WEB_KEY = `AIza${'Ab1_-'.repeat(7)}`
+export const ADA = { email: 'ada@app-a.test', password: 'lab-ada-pass-1', localId: 'ada' }
+export const BOB = { email: 'bob@app-a.test', password: 'lab-bob-pass-2', localId: 'bob' }
+/** A stand-in for an outside company, and one for Google's own sign-in on a host of its own. */
+export const SHOP = 'api.shop.example.test'
+export const GOOGLE = 'accounts.google.com'
+
+export interface Arrived {
+  readonly method: string
+  readonly host: string
+  /** Path and query. */
+  readonly path: string
+  readonly headers: IncomingHttpHeaders
+  readonly body: string
+  readonly status: number
+  readonly answer: string
+}
+
+/** The service behind the gate, and everything that arrived at any host of the lab. */
+export async function startFirebaseLab(t: TestContext) {
+  const dir = mkdtempSync(join(tmpdir(), 'kovo-firebase-sign-in-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const accounts = [ADA, BOB].map(account => ({
+    ...account,
+    ...{ emailVerified: true, disabled: false },
+  }))
+  const rig = await startRig(t, { webKey: WEB_KEY, accounts })
+  const block = { kind: 'on', authDomain: 'app-a.firebaseapp.com' }
+  const firebase = withFirebaseRoutes(block, []) as { host: string; vendor: string; label: string }[]
+  const others = [SHOP, GOOGLE].map(host => ({ host, vendor: 'stand-in', label: 'Stand-in' }))
+  const hosts = [...firebase, ...others].map(({ host, vendor, label }) => ({ host, vendor, label }))
+  const ca = labCa.createLabCa('app-a', Date.now())
+  const leaf = labCa.issueLeaf(
+    ca,
+    hosts.map(({ host }) => host),
+    Date.now(),
+  )
+  const arrived: Arrived[] = []
+  const isFirebase = (host: string) => firebase.some(routed => routed.host === host)
+  const front = createServer({ cert: leaf.cert, key: leaf.key }, async (req, res) => {
+    let body = ''
+    for await (const chunk of req) body += String(chunk)
+    const [host, path, method] = [String(req.headers.host), String(req.url), String(req.method)]
+    const { headers } = req
+    const answer = isFirebase(host)
+      ? await rig.ask(host, path, { method, headers, body })
+      : { status: 200, headers: { 'access-control-allow-origin': '*' }, text: '{}' }
+    arrived.push({ ...{ method, host, path, headers, body }, status: answer.status, answer: answer.text })
+    res.writeHead(answer.status, answer.headers).end(answer.text)
+  })
+  const port: number = await listening(front)
+  t.after(() => (front.closeAllConnections(), front.close()))
+  const proxy = await connectGate(t, new Map(hosts.map(({ host }) => [`${host}:443`, port])))
+  const routes: LabVendorRoutes = { kind: 'gate', proxy, caPem: ca.cert as string, hosts }
+  return { rig, routes, arrived, dir }
+}
+export type FirebaseLab = Awaited<ReturnType<typeof startFirebaseLab>>
+
+/** What the app of a test answers, by `METHOD /path`; every other path gets an empty page. */
+export type AppRoutes = Readonly<
+  Record<
+    string,
+    (request: { readonly url: URL; readonly headers: IncomingHttpHeaders; readonly body: string }) => {
+      readonly status?: number
+      readonly headers?: Record<string, string>
+      readonly body?: string
+    }
+  >
+>
+
+/** An app of the lab, whose writes and what its pages told it (`/seen?<text>`) are kept. */
+export async function startApp(t: TestContext, routes: AppRoutes) {
+  const writes: string[] = []
+  const seen: string[] = []
+  const { port } = await listenDisposable(t, async (req, res) => {
+    let body = ''
+    for await (const chunk of req) body += String(chunk)
+    const url = new URL(String(req.url), 'http://app')
+    if (req.method !== 'GET') writes.push(`${req.method} ${req.url} ${body}`)
+    if (url.pathname === '/seen') seen.push(decodeURIComponent(url.search.slice(1)))
+    const answer = routes[`${req.method} ${url.pathname}`]?.({ url, headers: req.headers, body })
+    const { status = 200, headers = {}, body: text = '<!doctype html><p>ok</p>' } = answer ?? {}
+    res.writeHead(status, { 'content-type': 'text/html; charset=utf-8', ...headers }).end(text)
+  })
+  return { origin: `http://127.0.0.1:${port}`, writes, seen }
+}
+export type App = Awaited<ReturnType<typeof startApp>>
+
+/** The project of the lab in Kovo's own store: its accounts sign in as in a run, and a scan's browser opens their pages. */
+export function kovoProject(t: TestContext, lab: FirebaseLab, app: App, timeoutMs = 5_000) {
+  const store = new Store(join(lab.dir, 'data'))
+  t.after(() => store.close())
+  const { id: projectId } = store.createProject({
+    ...{ requestId: randomUUID(), name: 'Lab', seeds: [app.origin], environment: 'local-lab' },
+  })
+  const requestId = randomUUID()
+  registerLabVendorRoutes(
+    store,
+    registerLabVendorRoutesSchema.parse({ requestId, projectId, routes: lab.routes }),
+  )
+  const manager = new PersonaAuthManager({ resolveHost: async () => ['127.0.0.1'], timeoutMs })
+  const ids = new Map<string, string>()
+  const signIn = async (handle: string, account: { email: string; password: string }, path = '/login') => {
+    const { id } = createProjectPersona(store, {
+      ...{ requestId: randomUUID(), projectId, handle, roleLabel: handle, authKind: 'login' },
+      originAllowlist: [app.origin],
+      loginConfig: {
+        ...{ adapter: 'browser_session', email: account.email, loginUrl: `${app.origin}${path}` },
+      },
+      ...{ secret: account.password, canaryMarkers: [] },
+    })
+    ids.set(handle, id)
+    return await manager.authenticatePersona(store, projectId, id)
+  }
+  /** Open `path` in a new scan browser that holds the saved session of `handle`. */
+  const visit = async (handle: string, path: string) => {
+    const personas = resolveRunPersonas(store, projectId, [ids.get(handle) ?? assert.fail(handle)])
+    const browser = await launchChromium({ env: process.env })
+    try {
+      const scoped = new ScopedBrowser(new SealedRunBroker(), {
+        launchBrowser: async () => browser as unknown as PlaywrightBrowserLike,
+      })
+      return await scoped.visitPage(
+        {
+          ...{ origin: app.origin, pathAndQuery: path, persona: handle, runId: 'run-firebase' },
+          ...{ assignmentId: 'w1', requestGuard: UNGUARDED_REQUESTS },
+        },
+        {
+          ...{ origin: app.origin, tier: 3, maxRpsPerOrigin: 1000, personas },
+          labVendorRoutes: lab.routes,
+          canRead: origin => origin === app.origin,
+          audit: () => undefined,
+          isStateChangeApproved: () => ({ kind: 'approved' as const }),
+        },
+        AbortSignal.timeout(30_000),
+      )
+    } finally {
+      await browser.close()
+    }
+  }
+  return { store, projectId, signIn, visit, personasOf: (handle: string) => resolveRunPersonas(store, projectId, [ids.get(handle)!]) }
+}

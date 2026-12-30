@@ -24,6 +24,7 @@ import {
   type SecondSignInNeeded,
   type SignedIn,
 } from './browser-login-session.ts'
+import { isLabFirebaseOrigin } from '../egress/lab-firebase-service.ts'
 import { openSignInBrowser, type SignInBrowser } from './sign-in-browser.ts'
 import { normalizePlaywrightStorageState, type MintedPersonaSession } from '../custody/vault.ts'
 import { cookieAppliesToOrigin } from '../custody/vault-bundle.ts'
@@ -277,7 +278,8 @@ export async function browserLoginStrategy(
     if (!normalized) return null
     const { policy } = opened()
     if (policy.personaOrigins.has(normalized)) return 'app'
-    return policy.idpOrigins.has(normalized) ? 'identity_provider' : null
+    if (policy.idpOrigins.has(normalized)) return 'identity_provider'
+    return isLabFirebaseOrigin(labSignIn.vendorRoutes, normalized) ? 'identity_provider' : null
   }
 
   // Faked vendor pages carry no persona credential: the typed password, TOTP seed and configured headers never leave.
@@ -300,6 +302,7 @@ export async function browserLoginStrategy(
     ...(pass.kind === 'second' ? candidateValues(pass.first.byOrigin) : []),
     ...candidateValues(candidateHeaders(candidatesIn(exchanges))),
     ...(mailed === null ? [] : mailedSecrets(mailed)),
+    ...(browser?.writes.accountService.given() ?? []),
   ]
   /** A text of the page as Kovo may show it. */
   const shown = (text: string): string => {
@@ -715,6 +718,7 @@ export async function browserLoginStrategy(
       ...{ settled, bearers: loginBearers, storageTokens, storageByOrigin },
       cookies: attestIssuedSameSite(cookieRecords, capture.exchanges, []),
       interceptedBearers: observer.snapshot().interceptedBearers,
+      serviceTokens: writes.accountService.given(),
       exchanges: capture.exchanges,
       allowlist: persona.originAllowlist,
       fallbackOrigin: loginTarget.url.origin,

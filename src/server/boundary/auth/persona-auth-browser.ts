@@ -38,8 +38,13 @@ import {
 } from '../browser/launch.ts'
 import type { ChromiumPlaywrightLauncher } from '../browser/launch.ts'
 import { isLoopbackLiteral } from '../egress/gateway.ts'
+import { asksLabFirebase, firebaseTokensOf } from '../egress/lab-firebase-service.ts'
 import { answerLabVendorHop, matchLabVendorHost } from '../egress/lab-vendor-route.ts'
-import { asRawCallerHeaders, toLosslessHeaderList } from '../../core/http/header-planes.ts'
+import {
+  asRawCallerHeaders,
+  singleHeaderValue,
+  toLosslessHeaderList,
+} from '../../core/http/header-planes.ts'
 import type { LabVendorSession } from '../egress/lab-vendor-route.ts'
 import type { LabVendorRoutes } from '../../../domain.ts'
 import { KillSwitchTrippedError } from '../../kill-switch.ts'
@@ -144,11 +149,15 @@ export async function installFormLoginRouteGuard(
 ): Promise<AuthContextGuard> {
   const writes = guard.policy.signInWrites
   if (writes === null) throw new Error('Only a form_login policy has a sign-in route guard.')
-  const isVendor = (url: URL): boolean =>
-    matchLabVendorHost(guard.vendor.routes, url).kind === 'vendor'
+  /** What a routed vendor host is to the sign-in; null for any other host. */
+  const vendorDestinationOf = (url: URL): 'idp' | 'account_service' | null => {
+    const vendor = matchLabVendorHost(guard.vendor.routes, url)
+    if (vendor.kind !== 'vendor') return null
+    return asksLabFirebase(vendor, url) ? 'account_service' : 'idp'
+  }
   const destinationOf = (url: URL): SignInDestination => {
     if (guard.policy.isExactAllowlisted(url.origin)) return 'exact'
-    return guard.policy.idpOrigins.has(url.origin) || isVendor(url) ? 'idp' : 'other'
+    return vendorDestinationOf(url) ?? (guard.policy.idpOrigins.has(url.origin) ? 'idp' : 'other')
   }
   let signInPage: AuthBrowserPage | null = null
   /** Whether a `<meta>` tag of the sign-in's page makes its browser ask for https. */
@@ -220,9 +229,14 @@ export async function installFormLoginRouteGuard(
   }
   const gate = await attachSignInCdpGate(context, {
     ...{ writes, destinationOf, timeoutMs: deps.timeoutMs },
-    // The lab vendor relay answers a vendor host's hops, not that host.
-    refusesHop: async hop =>
-      isVendor(hop.url) ? null : await refusesHop({ ...hop, redirected: true, askedByPage: false }),
+    refusesHop: async hop => {
+      const vendor = vendorDestinationOf(hop.url)
+      if (vendor === null) return await refusesHop({ ...hop, redirected: true, askedByPage: false })
+      // The lab vendor relay answers a vendor host's hops, not that host.
+      if (vendor === 'idp') return null
+      const reason = "nothing is redirected to the lab's own sign-in service"
+      return { refusedBy: 'kovo', reason, overHttps: false }
+    },
     declaredHeaders: guard.declaredHeaders,
     observeRefusedWrite: guard.observer.observeRefusedWrite,
     onRefusedWrite: guard.onRefusedWrite,
@@ -237,15 +251,22 @@ export async function installFormLoginRouteGuard(
     destination: SignInDestination,
   ): Promise<SignInRequest> => {
     const body = request.postDataBuffer?.() ?? null
+    const headers = asRawCallerHeaders(request.headers?.() ?? {})
+    // Chromium writes the `Origin` of what a page asks of another site; the page's script cannot.
+    const origin = singleHeaderValue(toLosslessHeaderList(headers), 'origin')
+    const asker = origin.kind === 'unique' ? URL.parse(origin.value) : null
+    const ofApp = asker !== null && guard.policy.isExactAllowlisted(asker.origin)
     return await readSignInRequest({
       ...{ id: `routed-${++routedHops}`, method, url, destination },
       target:
         request.isNavigationRequest?.() !== true
-          ? 'subresource'
+          ? destination !== 'account_service' || ofApp
+            ? 'subresource'
+            : 'foreign_script'
           : signInPage !== null && navigatedPage(request)?.page === signInPage
             ? 'page_navigation'
             : 'foreign_navigation',
-      headers: asRawCallerHeaders(request.headers?.() ?? {}),
+      headers,
       body: body === null ? { kind: 'none' } : { kind: 'bytes', bytes: body },
       declaredHeaders: guard.declaredHeaders,
     })
@@ -282,8 +303,8 @@ export async function installFormLoginRouteGuard(
       return
     }
     const method = rawMethod.toUpperCase()
-    // A faked vendor page of this project's lab: answered through the lab's egress gate (credentialless, lab-CA
-    // TLS), never through the browser's own network and never a credential origin.
+    // A faked vendor page of this project's lab: answered through the lab's egress gate (credentialless but for what the
+    // lab's Firebase sign-in service gets, lab-CA TLS), never through the browser's own network.
     const vendor = matchLabVendorHost(guard.vendor.routes, parsed)
     if (vendor.kind === 'vendor') {
       const fulfill = route.fulfill?.bind(route)
@@ -296,18 +317,20 @@ export async function installFormLoginRouteGuard(
       const body = request.postDataBuffer?.() ?? null
       const navigates = request.isNavigationRequest?.() === true
       const abort = (code: string) => route.abort(code)
+      const destination = vendorDestinationOf(parsed) ?? 'idp'
+      const refusedWrite = (reason: string, lostSignIn: boolean): void =>
+        guard.onRefusedWrite({
+          ...{ kind: 'write', url: parsed.href, origin: parsed.origin, code: 'scope_denied' },
+          ...{ reason: `${reason}, so the ${method} was not sent`, lostSignIn },
+        })
       let asked: SignInRequest
       // Answered here, this hop never comes to the CDP gate: the write gate rules on it, and is told what the provider
       // gives the page, from here.
       try {
-        asked = await readRouted(request, method, parsed, 'idp')
+        asked = await readRouted(request, method, parsed, destination)
         const asking = await writes.onBeforeRequest(asked)
         if (asking.kind === 'refuse') {
-          guard.onRefusedWrite({
-            ...{ kind: 'write', url: parsed.href, origin: parsed.origin, code: 'scope_denied' },
-            reason: `${asking.reason}, so the ${method} was not sent`,
-            lostSignIn: asking.lostSignIn !== null,
-          })
+          refusedWrite(asking.reason, asking.lostSignIn !== null)
           await abort('aborted')
           return
         }
@@ -323,7 +346,11 @@ export async function installFormLoginRouteGuard(
             const lines = toLosslessHeaderList(answer.headers)
             const to = redirectTargetOf(status, lines, parsed)
             const text = navigates ? '' : new TextDecoder().decode(answer.body)
-            const values = deliveredValues({ url: parsed, status, headers: lines, body: text })
+            const { idTokens, refreshTokens } = firebaseTokensOf(text)
+            const values =
+              destination === 'account_service'
+                ? [...idTokens, ...refreshTokens]
+                : deliveredValues({ url: parsed, status, headers: lines, body: text })
             const ruling = writes.onBeforeResponse(asked, {
               ...{ kind: 'answered', status },
               redirect: to === null ? null : { url: to, destination: destinationOf(to) },
@@ -345,7 +372,9 @@ export async function installFormLoginRouteGuard(
         guard.vendor.secrets,
         AbortSignal.timeout(deps.timeoutMs),
       )
-      if (outcome.kind !== 'answered') writes.onBeforeResponse(asked, { kind: 'lost' })
+      if (outcome.kind === 'answered') return
+      writes.onBeforeResponse(asked, { kind: 'lost' })
+      if (outcome.code === 'sign_in_service_refused') refusedWrite(outcome.reason, true)
       return
     }
     try {

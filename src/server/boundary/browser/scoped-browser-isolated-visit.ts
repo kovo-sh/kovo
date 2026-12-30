@@ -32,7 +32,7 @@ import { HOP_LEASE_ONLY, installWireTap, isXhrRecord } from './wire-tap.ts'
 import { deniesOrigin } from './wire-tap-nav-ledger.ts'
 import { pageResponseOf } from './wire-tap-page-response.ts'
 import type { WireTapContext } from './wire-tap.ts'
-import { bindLabVendorSession } from './wire-tap-lab-vendor.ts'
+import { bindLabVendorSession, scanFirebaseBrowser } from './wire-tap-lab-vendor.ts'
 import type { LabVendorCustody } from './lab-vendor-relay.ts'
 import type { BrowserRequestGuard } from './wire-tap-request-guard.ts'
 import { LabVendorSession } from '../egress/lab-vendor-route.ts'
@@ -337,7 +337,7 @@ export async function runIsolatedVisit(
   })
   // One vendor session per context: its routed vendor requests and the relay's unrouted ones share the vendor cookies.
   const labVendor: LabVendorCustody = {
-    session: new LabVendorSession(),
+    session: new LabVendorSession(scanFirebaseBrowser(grant.personas)),
     secrets: () => secrets.map(s => s.value),
   }
   const onDenied = (origin: string) => {

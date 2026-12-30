@@ -34,6 +34,15 @@
  *   after it, so that the host can open the app again, by reads alone, and see whether the browser is signed in
  *   (`provider-session.ts`). It lets nothing more leave for it. Such an answer is no yes: a provider may refuse with status
  *   200. Only a session of the app that carries one of those values shows a yes.
+ * - The lab's Firebase sign-in service is the app's own server, run by Kovo, and no identity provider: it alone gets the typed
+ *   password outside the app. `lab-firebase-service.ts` names its calls and judges what stands where in them; here is when:
+ *   - The sign-in by password leaves in a step in which the host typed that password, sent by a script of the app's pages: it is
+ *     what the step is for. No form, foreign frame, popup or redirect sends one: a library never does.
+ *   - The two reads (the signed-in account, the project) pass in every phase, though one is a POST: they change nothing, and a
+ *     library asks both when its page opens. Every other call is refused, before the sign-in too.
+ *   - From the moment the password left, the page writes nothing, unless the service answers with an error. One hand-off leaves,
+ *     because apps swap the token for a cookie of their own: it carries a token the service gave (`sign-in-account-service.ts`).
+ *     It is a commit like the hand-off after an identity provider, and like that one it may be tried again after an error.
  *
  * What still passes:
  * 1. After a login the gate cannot recognise (SRP, a client-side hash) in one step, which upgrades a cookie or a token the
@@ -43,7 +52,13 @@
  */
 import { isReplaySafeReadMethod, canonicalMethod } from '../../core/http/method-semantics.ts'
 import { assertNever } from '../../../shared/run-status.ts'
+import { firebaseCallOf, refusedFirebaseCall } from '../egress/lab-firebase-service.ts'
 import { carriedForms } from './issued-session-headers.ts'
+import {
+  ACCOUNT_SERVICE_ASKED,
+  AccountServiceTokens,
+  TOKEN_LEAVES,
+} from './sign-in-account-service.ts'
 import {
   cookieValues,
   credentialHeaderLines,
@@ -138,6 +153,8 @@ type RequestRole =
   /** Sent by a script while the browser held nothing of the persona's. */
   | { readonly kind: 'anonymous' }
   | { readonly kind: 'identity_provider'; readonly spends: boolean }
+  /** The sign-in at the app's own service: the step waits for its answer as for one of the app. */
+  | { readonly kind: 'account_service' }
 
 interface Dispatched {
   readonly step: HostStep | null
@@ -224,6 +241,8 @@ export class SignInCustodyGate {
   #wrote = false
   /** Values the browser had sent before anything gave them: no answer issued those. */
   readonly #sent = new Set<string>()
+  /** What the app's own sign-in service in the lab gave the page. */
+  readonly accountService = new AccountServiceTokens()
   /** Values an identity provider or a URL fragment gave the page. */
   readonly #fromIdp = new Set<string>()
   /** Values the app's answers to writes that committed nothing gave it. Reads are left out: a CSRF token is no session. */
@@ -420,9 +439,16 @@ export class SignInCustodyGate {
     // A fragment arrives with the navigation, before any script of the page it opens.
     if (request.target === 'page_navigation' || request.target === 'foreign_navigation')
       this.observeFragment(request.url.hash)
+    if (
+      (request.destination === 'idp' || request.destination === 'other') &&
+      this.accountService.standsIn(request)
+    )
+      return this.#refuse(null, TOKEN_LEAVES)
     switch (request.destination) {
       case 'idp':
         return this.#toIdentityProvider(request, read)
+      case 'account_service':
+        return this.#toAccountService(request)
       case 'other':
         return CONTINUE
       case 'exact':
@@ -445,8 +471,36 @@ export class SignInCustodyGate {
     if (step.kind === 'submitting' && step.wroteSincePress && !returning) this.#end(step, null)
   }
 
+  /** The one sign-in at the app's own service, and its reads. What stands where in them, the lab's route judges. */
+  #toAccountService(request: SignInRequest): SignInRequestRuling {
+    const step = this.#phase.kind === 'submitting' ? this.#phase : null
+    const refuse = (reason: string) => this.#refuse(step === null ? null : reason, reason)
+    const [signed] = credentialHeaderLines(request)
+    if (signed !== undefined) return refuse(signedWith(signed[0]))
+    const call = firebaseCallOf(request.method, request.url)
+    if (call === null) return refuse(refusedFirebaseCall(request.url))
+    if (request.target !== 'subresource')
+      return refuse("no script of the app's own pages asked for it")
+    if (call !== 'password_sign_in') return this.#pass(request)
+    if (step === null || step.closing) return refuse(step === null ? NO_STEP : STEP_OVER)
+    if (step.intent.kind !== 'secret' || !this.#carriesTyped(request, step))
+      return refuse('it did not carry the password Kovo had typed in this step')
+    this.#reach('idp_active')
+    this.accountService.ask()
+    return this.#dispatch(request, step, { kind: 'account_service' })
+  }
+
+  /** What the host typed in the step under way, when that is a password. */
+  typedPassword(): { readonly password: string; readonly account: string } | null {
+    if (this.#phase.kind !== 'submitting' || this.#phase.intent.kind !== 'secret') return null
+    const { typed, account } = this.#phase.intent
+    return { password: typed, account }
+  }
+
   /** A page that only loads a provider's script is nobody yet: what counts is a write, or going there. */
   #toIdentityProvider(request: SignInRequest, read: boolean): SignInRequestRuling {
+    if (this.accountService.asked)
+      return read ? this.#pass(request) : this.#refuse(null, ACCOUNT_SERVICE_ASKED)
     const step = this.#phase.kind === 'submitting' ? this.#phase : null
     if (!read || request.target === 'page_navigation') {
       this.#reach('idp_active')
@@ -591,6 +645,10 @@ export class SignInCustodyGate {
       ([, value]) => !(typed && signsWithTyped(value, step.intent)),
     )
     if (signed) return this.#refuse(signedWith(signed[0]))
+    if (this.accountService.asked)
+      return this.#handoff.kind === 'open' && this.accountService.handsOver(request)
+        ? { kind: 'commit', by: 'idp_handoff' }
+        : this.#refuse(ACCOUNT_SERVICE_ASKED)
     // The secret itself says more than any other value beside it.
     if (typed) return { kind: 'commit', by: 'typed_value' }
     if (this.#headersCarry(request, this.#fromIdp)) return this.#refuse(FROM_IDP)
@@ -691,6 +749,13 @@ export class SignInCustodyGate {
             ...{ kind: 'refuse_all', reason: "an identity provider's answer could not be read" },
           }
         if (role.spends && step !== null && status < 400) step.spent = true
+        return
+      case 'account_service':
+        this.accountService.answered(status, delivery.kind === 'read' ? delivery.values : [])
+        if (status >= 400) return
+        this.#index(this.#fromIdp, this.accountService.given())
+        this.#handoff = { kind: 'open', signedIn: false }
+        if (step !== null) step.spent = true
         return
       case 'anonymous':
         return
