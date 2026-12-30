@@ -27,7 +27,8 @@
  *   refused for such a value in its URL or body, nor for the write before it: a nonce fetched first is part of a login.
  * - A header made for a credential signs a write on sight. The exceptions are exact values the host knows beforehand: the
  *   app's own (`loginConfig.headers`), the public client headers Kovo minted for the lab's gateway, on that origin alone
- *   (`domain/lab-gateway.ts`), and the typed account as RFC 7617 `Basic`. `readSignInRequest` leaves the first two out.
+ *   (`domain/lab-gateway.ts`), and the typed account as RFC 7617 `Basic`. `readSignInRequest` leaves the first two out. One
+ *   more is learned: the token of the lab's Firebase service, on the one hand-off below.
  * - A page may stand still at a refused write although the identity provider has accepted the secret: a provider's library
  *   that tells the app before it stores the session. That write stays refused. The gate only remembers that the provider
  *   answered the secret without an HTTP error, that a write was refused since, and which values came with that answer or
@@ -43,8 +44,8 @@
  *     browser, changes nothing in the account or the app, and gives only a newer token of the same account, which is known
  *     here before the page has it. Every other call is refused, before the sign-in too.
  *   - From the moment the password left, the page writes nothing, unless the service answers with an error. One hand-off leaves,
- *     because apps swap the token for a cookie of their own: it carries a token the service gave (`sign-in-account-service.ts`),
- *     the first or a renewed one. It is a commit like the hand-off after an identity provider, tried again after an error too.
+ *     because apps swap the token for a cookie of their own, or make the person then: it carries a token the service gave
+ *     (`sign-in-account-service.ts`), the first or a renewed one, in its `Authorization`, query or body. It is a commit like the hand-off after an identity provider, tried again after an error too.
  *
  * What still passes:
  * 1. After a login the gate cannot recognise (SRP, a client-side hash) in one step, which upgrades a cookie or a token the
@@ -655,7 +656,7 @@ export class SignInCustodyGate {
       return this.#refuse(null, 'only the mailed link signs this account in')
     const typed = this.#carriesTyped(request, step)
     const signed = credentialHeaderLines(request).find(
-      ([, value]) => !(typed && signsWithTyped(value, step.intent)),
+      line => !(typed && signsWithTyped(line[1], step.intent)) && !this.#accountService.signs(line),
     )
     if (signed) return this.#refuse(signedWith(signed[0]))
     if (this.#accountService.asked)

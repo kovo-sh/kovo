@@ -76,6 +76,7 @@ function parseBlockedRequest(raw) {
   const r = /** @type {Record<string, unknown>} */ (raw)
   if (typeof r.code !== 'string' || typeof r.reason !== 'string') return null
   return {
+    method: typeof r.method === 'string' ? r.method : null,
     resourceType: typeof r.resourceType === 'string' ? r.resourceType : null,
     url: typeof r.url === 'string' ? r.url : null, code: r.code, reason: r.reason,
     needed: r.needed === true,
@@ -150,6 +151,7 @@ const CAUSE_READERS = {
   error_answer: readAnswer,
   secret_not_judged: ({ answer }) => (typeof answer === 'object' && answer !== null ? { answer: /** @type {any} */ (answer) } : null),
   credentials_refused: readNothing,
+  password_asked_again: readNothing,
   no_form: readScripts,
   no_provider_control: readScripts,
   no_secret_step: readScripts,
@@ -604,6 +606,11 @@ export function signInObservationFix(o, handles, projectId, update, ctx = THIS_C
       return remove('The app asked for a one-time code Kovo cannot answer for this persona: in a lab running Clerk in test '
         + 'mode, remove the persona and add it again with --create-in-clerk (a +clerk_test address Kovo answers with '
         + "Clerk's development code); otherwise turn the code step off for this test user in the app")
+    case 'password_asked_again':
+      return remove('Either the password is wrong, or the app did not look at it where the page asked for the address. Check it once by '
+        + 'hand: sign in to the app with the same address and password. If the app refuses them, remove the persona and add it again with '
+        + 'the right secret. If they work and the page that asks for the password has an address of its own, remove the persona and add '
+        + 'it again with --login-url <absolute URL of that page>')
     // The outcome's own remediation: a refused secret, a wait, or an address Kovo's policy kept the credentials from.
     case 'credentials_refused':
     case 'rate_limited':
