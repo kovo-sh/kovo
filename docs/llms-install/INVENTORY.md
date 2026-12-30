@@ -257,8 +257,10 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - SB-01 [core] When the app uses Supabase, read the Supabase page. «When the app uses Supabase, also read `kovo guide supabase`»
 - SB-02 [ref:supabase] Kovo runs the stack; never write its services, run the Supabase CLI or use the hosted project. «never write Supabase services in the lab file» «never point the lab at the user's hosted Supabase project»
 - SB-03 [ref:supabase] Turn it on with its accounts, or none when the app's own seed makes them; fixed ids for seeded rows. «set `"accounts": []`» «Give an account a fixed `id` when `seed.sql` has rows that belong to it»
-- SB-04 [ref:supabase] Copy the app's `config.toml` settings; the rest are CLI defaults, and the ready result says which. «Read `supabase/config.toml` and copy what it sets.» «`from` (`lab.json` or `cli-default`)»
-- SB-21 [ref:supabase] Look in the app's documents for what production sets, above all a confirmed address. «**Check in the app's documents what production sets.**»
+- SB-04 [ref:supabase] Copy the app's `config.toml` settings; the rest are defaults, and the ready result says whose. «Read `supabase/config.toml` and copy what it sets» «`from` (`lab.json`,» «`cli-default` or `hosted-default`)»
+- SB-21 [ref:supabase] Look in the app's documents for what production sets, above all a confirmed address, which the lab asks for unless they say otherwise. «**Check in the app's documents what production sets.**» «do not copy it»
+- SB-22 [ref:supabase] How a new sign-up is confirmed: its mail is in the mail catcher. «open the link of that mail in the lab»
+- SB-23 [ref:supabase] What the gateway refuses, as a hosted project does. «the list of tables (`GET /rest/v1/`)»
 - SB-05 [ref:supabase] List what the lab cannot run in `unmapped`; what is not in the lab yet. «in `unmapped`, by its `config.toml` name» «**Not in the lab yet:** Realtime, Edge Functions»
 - SB-06 [ref:supabase] One Supabase URL from `--plan`; keys from `.kovo/.env`. «`data.supabase.url` is the one Supabase URL, for the browser and the server alike» «NEXT_PUBLIC_SUPABASE_ANON_KEY: ${KOVO_SUPABASE_ANON_KEY}»
 - SB-07 [ref:supabase] Never the CLI's local keys; no `depends_on`. «Never paste the Supabase CLI's local keys» «Do not add `depends_on` for Supabase.»

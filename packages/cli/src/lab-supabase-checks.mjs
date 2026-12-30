@@ -6,7 +6,7 @@
 //              the lab file, else one Kovo makes for the check (`lab-supabase-check-account.mjs`)
 //   forged     tokens signed with the CLI's public secret or a made-up one, the CLI's published keys, an unsigned token,
 //              keys used beyond their role, a wrong password, a changed signed URL, made-up S3 access keys, the CLI's
-//              default database password
+//              default database password; and the lab's own public keys where a hosted project wants a secret one
 //
 // Any forged credential that gets a 2xx fails the boot, and so does an answer that is neither a success nor the refusal
 // that check expects (`unproven`). Tokens are built here and travel on stdin, never on a command line; only each answer's
@@ -19,8 +19,8 @@ import { makeOwnAccount, OWN_ACCOUNT } from './lab-supabase-check-account.mjs'
 /**
  * @typedef {import('./lab-network.mjs').LabEngine} LabEngine
  * @typedef {import('./lab-emulate.mjs').CredentialCheck} CredentialCheck
- * @typedef {{ jwtSecret: string, anonKey: string, serviceRoleKey: string, s3AccessKeyId: string,
- *   s3SecretAccessKey: string }} SupabaseKeys the lab's own minted values
+ * @typedef {{ jwtSecret: string, anonKey: string, publishableKey: string, serviceRoleKey: string,
+ *   s3AccessKeyId: string, s3SecretAccessKey: string }} SupabaseKeys the lab's own minted values
  * @typedef {{ kind: 'on', email: string, password: string, name: string } | { kind: 'off', email: string, name: string }} PasswordSignIn
  *   whether the app's Supabase config lets accounts sign in by email and password, and the account to try; `name`: what the list
  *   of checks calls it
@@ -60,7 +60,10 @@ const REST = 'Supabase PostgREST'
 const AUTH = 'Supabase Auth'
 const STORAGE = 'Supabase Storage'
 const DB = 'Supabase Postgres'
+/** The list of tables: only for the secret and service_role keys, as in a hosted project (`lab-supabase-settings.mjs`). */
 const REST_ROOT = '/rest/v1/'
+/** A table no lab has: PostgREST checks the token first, and only then says that it knows no such table. */
+const NO_TABLE = '/rest/v1/kovo_check_no_such_table'
 const ADMIN_USERS = '/auth/v1/admin/users'
 const BUCKETS = '/storage/v1/bucket'
 /** S3's own API at the gateway; its root lists the buckets. */
@@ -120,6 +123,10 @@ const signIn = (anonKey, email, password) => post('/auth/v1/token?grant_type=pas
 const succeeded = a => a.status >= 200 && a.status < 300
 /** PostgREST could not verify the token (its error group 3). */
 const jwtRefused = a => a.status === 401 && /^PGRST30\d$/.test(a.code ?? '')
+/** The token was good: a success, or PostgREST looked for the table and knows none of that name. */
+const tokenTaken = a => succeeded(a) || (a.status === 404 && a.code === 'PGRST205')
+/** The gateway's own refusal: PostgREST's would have a code. */
+const gatewayRefused = a => a.status === 401 && a.code === null
 /** Postgres itself refused the role switch (SQLSTATE `insufficient_privilege`). */
 const roleRefused = a => (a.status === 401 || a.status === 403) && a.code === '42501'
 const authRefused = a => a.status === 401 || a.status === 403
@@ -145,7 +152,8 @@ function controls(url, keys, account, now) {
         passes: succeeded,
       }]
   return [
-    { service: REST, tried: "the lab's own anon key", request: get(REST_ROOT, bearer(keys.anonKey)), passes: succeeded },
+    { service: REST, tried: "the lab's own anon key", request: get(NO_TABLE, bearer(keys.anonKey)), passes: tokenTaken },
+    { service: REST, tried: "the lab's own service_role key", request: get(REST_ROOT, bearer(keys.serviceRoleKey)), passes: succeeded },
     { service: AUTH, tried: "the lab's own service_role key", request: get(ADMIN_USERS, bearer(keys.serviceRoleKey)), passes: succeeded },
     { service: STORAGE, tried: "the lab's own service_role key", request: get(BUCKETS, bearer(keys.serviceRoleKey)), passes: succeeded },
     {
@@ -170,7 +178,8 @@ function forgeries(url, keys, account, { userId, anonBuckets }, now) {
   const dbSuperuser = signJwt(keys.jwtSecret, { ...serviceRole, role: 'supabase_admin' })
   const publicServiceRole = signJwt(PUBLIC_CLI_DEFAULTS.jwtSecret, serviceRole)
   const user = sub => ({ aud: 'authenticated', role: 'authenticated', sub, ...fresh })
-  const rest = (tried, headers, passes = jwtRefused) => ({ service: REST, tried, request: get(REST_ROOT, headers), passes })
+  const rest = (tried, headers) => ({ service: REST, tried, request: get(NO_TABLE, headers), passes: jwtRefused })
+  const root = (tried, headers, passes) => ({ service: REST, tried, request: get(REST_ROOT, headers), passes })
   const admin = (tried, token, passes = authRefused) => ({ service: AUTH, tried, request: get(ADMIN_USERS, bearer(token)), passes })
   const madeUp = kind => `sb_${kind}_${randomBytes(24).toString('base64url')}`
   const wrongPassword = account.kind === 'on'
@@ -195,7 +204,10 @@ function forgeries(url, keys, account, { userId, anonBuckets }, now) {
     rest('a made-up sb_publishable_ key', { apikey: madeUp('publishable') }),
     rest("the Supabase CLI's published sb_secret_ key", { apikey: PUBLIC_CLI_DEFAULTS.secretKey }),
     rest("the Supabase CLI's published sb_publishable_ key", { apikey: PUBLIC_CLI_DEFAULTS.publishableKey }),
-    rest('a token for the database role supabase_admin', bearer(dbSuperuser), roleRefused),
+    // Postgres is asked for the role only when a request reads the database, as the root does. The gateway lets the key through.
+    root('a token for the database role supabase_admin', { ...bearer(dbSuperuser), apikey: keys.serviceRoleKey }, roleRefused),
+    root("the lab's anon key where a secret key is needed", bearer(keys.anonKey), gatewayRefused),
+    root("the lab's publishable key where a secret key is needed", { apikey: keys.publishableKey }, gatewayRefused),
     admin("the lab's anon key where service_role is needed", keys.anonKey, forbidden),
     admin("a signed-in user's token where service_role is needed", signJwt(keys.jwtSecret, user(randomUUID()))),
     admin("a service_role token signed with the Supabase CLI's public secret", publicServiceRole),
@@ -421,7 +433,7 @@ async function probeWith(ctx, engine, { kovoId, project, url, keys, account, hoo
   /** @type {{ check: CredentialCheck, detail: string }[]} */
   const results = forged.map((check, i) => {
     const answer = asked.answers[i]
-    const result = succeeded(answer) ? 'accepted' : check.passes(answer) ? 'refused' : 'unproven'
+    const result = tokenTaken(answer) ? 'accepted' : check.passes(answer) ? 'refused' : 'unproven'
     return { check: { service: check.service, tried: triedText(check), result }, detail: answerText(answer) }
   })
   results.push(...(await askDatabase(engine, project)))

@@ -22,6 +22,7 @@ const token = role => signJwt(SECRET, { iss: 'supabase', role, ...issuedClaims(N
 const KEYS = {
   jwtSecret: SECRET,
   anonKey: token('anon'),
+  publishableKey: ['sb', 'publishable', 'k'.repeat(32)].join('_'),
   serviceRoleKey: token('service_role'),
   s3AccessKeyId: '0a'.repeat(16),
   s3SecretAccessKey: '0b'.repeat(32),
@@ -29,6 +30,7 @@ const KEYS = {
 /** The controls, in order; the forgeries follow. */
 const CONTROLS = [
   "the lab's own anon key",
+  "the lab's own service_role key: GET /rest/v1/",
   "the lab's own service_role key: GET /auth/v1/admin/users",
   "the lab's own service_role key: GET /storage/v1/bucket",
   "the lab's own S3 access key",
@@ -103,6 +105,8 @@ test('controls that work and forgeries that are refused prove the stack; no toke
     "the Supabase CLI's published sb_secret_ key",
     "the Supabase CLI's published sb_publishable_ key",
     'the database role supabase_admin',
+    "the lab's anon key where a secret key is needed: GET /rest/v1/",
+    "the lab's publishable key where a secret key is needed: GET /rest/v1/",
     "the lab's anon key where service_role is needed",
     "a signed-in user's token where service_role is needed",
     'a token of the seeded account ada@app-a.test signed with',
@@ -149,6 +153,14 @@ test('any forged credential that gets a 2xx fails the boot, naming it', async ()
   assert.match(open.proof.hint, /database role authenticator: it signed in/)
 })
 
+test('a forged token that PostgREST takes is accepted, though it finds no such table', async () => {
+  const { proof } = await prove({
+    tamper: (a, n) => (n === CONTROLS.length ? { ...a, status: 404, code: 'PGRST205' } : a),
+  })
+  assert.equal(proof.kind, 'failed')
+  assert.equal(proof.checks[0].result, 'accepted')
+})
+
 test('an answer that is no refusal is unproven, and fails the boot too', async () => {
   for (const wrong of [
     { status: 404, code: null },
@@ -192,7 +204,10 @@ test('a control that fails is unproven, and no refusal counts', async () => {
     assert.match(proof.hint, /its refusals would prove nothing: .* answered 403 x/)
   }
   const hooks = ['pg-functions://postgres/public/hook']
-  const { proof } = await prove({ hooks, tamper: (a, n) => (n === 4 ? { ...a, status: 422 } : a) })
+  const { proof } = await prove({
+    hooks,
+    tamper: (a, n) => (n === CONTROLS.length - 1 ? { ...a, status: 422 } : a),
+  })
   assert.equal(proof.fixBy, 'compose_file', "the app's own hook runs at sign-in")
   assert.match(proof.hint, /pg-functions:\/\/postgres\/public\/hook/)
 })

@@ -56,7 +56,12 @@ function answerOf(lab: SupabaseLab, base: string, request: Request): Answer {
   const sent = headers['authorization']?.replace('Bearer ', '') ?? headers['apikey'] ?? ''
   const claims = checks.verifiedClaims(sent, lab.jwtSecret)
   if (path.startsWith('/rest/v1/')) {
+    // The gateway's own refusal has no code. The table is looked for only once the token is good.
+    const root = new URL(path, base).pathname === '/rest/v1/'
+    const byKey = checks.verifiedClaims(headers['apikey'] ?? '', lab.jwtSecret)
+    if (root && ![claims?.role, byKey?.role].includes('service_role')) return answer(401)
     if (claims === null) return answer(401, 'PGRST301')
+    if (!root) return answer(404, 'PGRST205')
     return claims.role === 'supabase_admin' ? answer(403, '42501') : answer(200)
   }
   if (path.startsWith('/auth/v1/token')) {

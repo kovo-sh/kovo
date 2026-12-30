@@ -254,6 +254,50 @@ describe('the compose override', () => {
     )
   })
 
+  test('the gateway refuses the list of tables to public keys, and a secret key to a browser', t => {
+    const { services } = kongConfig()
+    const refusals = Object.fromEntries(
+      services.map(s => [
+        s.name,
+        s.plugins
+          .filter(p => p.name === 'pre-function')
+          .flatMap(p => p.config.access)
+          .map(lua => /message = '([^']*)'/.exec(lua)[1]),
+      ]),
+    )
+    const browser = 'Forbidden use of secret API key in browser'
+    assert.deepEqual(refusals, {
+      'auth-v1-open': [],
+      'auth-v1-open-callback': [],
+      'auth-v1-open-authorize': [],
+      'auth-v1': [browser],
+      'rest-v1': [browser, 'Secret API key required'],
+      'graphql-v1': [browser],
+      'storage-v1-s3': [],
+      'storage-v1': [browser],
+    })
+    const { environment } = override(lab(t, block())).doc.services['supabase-kong']
+    const used = new Set(services.flatMap(s => s.plugins.map(p => p.name)))
+    assert.deepEqual(new Set(environment.KONG_PLUGINS.split(',')), used)
+  })
+
+  test('a new address has to be confirmed, unless the lab file says that production does not ask', t => {
+    for (const [email, autoconfirm, setting] of [
+      [undefined, 'false', { value: true, from: 'hosted-default' }],
+      [{ confirm: true }, 'false', { value: true, from: 'lab.json' }],
+      [{ confirm: false }, 'true', { value: false, from: 'lab.json' }],
+    ]) {
+      const { doc, supabase } = override(lab(t, block({ auth: email ? { email } : {} })))
+      assert.equal(doc.services['supabase-auth'].environment.GOTRUE_MAILER_AUTOCONFIRM, autoconfirm)
+      const name = 'auth.email.confirm'
+      const [{ settings }] = supabaseReports(supabase)
+      assert.deepEqual(
+        settings.find(s => s.name === name),
+        { name, ...setting },
+      )
+    }
+  })
+
   test("Auth mails Kovo's catcher without a login and sends people back to the app only", t => {
     const auth = {
       redirectPaths: ['/auth/callback'],
@@ -378,7 +422,7 @@ describe('the lab file', () => {
     )
     const from = Object.fromEntries(report.settings.map(s => [s.name, [s.from, s.value]]))
     assert.deepEqual(from['api.schemas'], ['lab.json', ['public', 'app']])
-    assert.deepEqual(from['auth.email.confirm'], ['cli-default', false])
+    assert.deepEqual(from['auth.email.confirm'], ['hosted-default', true])
     assert.deepEqual(from['postgres'], ['cli-default', 17])
     assert.equal(report.url, URL_)
     for (const left of ['storage-image-transformation', 'realtime', 'auth.sms.twilio']) {
