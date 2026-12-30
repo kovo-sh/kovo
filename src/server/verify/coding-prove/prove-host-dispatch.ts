@@ -111,7 +111,11 @@ import {
   temporalSubsetBaselineOf,
 } from './prove-round-state.ts'
 import { execMintsWireOf } from './prove-exec-mints.ts'
-import { hopRetryAfterPolicyOf, retryAfterWireOf } from './prove-rate-limit-probe.ts'
+import {
+  hopRetryAfterPolicyOf,
+  rateLimitHopSessionOf,
+  retryAfterWireOf,
+} from './prove-rate-limit-probe.ts'
 import {
   forkDialWireOf,
   hopCustodyOf,
@@ -376,7 +380,7 @@ async function prepareHop(
     wireArm: 'hop' as const,
     dial,
     plant,
-    sessionKey: state.personaSessionOf(persona),
+    sessionKey: rateLimitHopSessionOf(state, persona, rawReq),
     hopRole: role,
     dbPreWindow,
     hostCookieCustody: lone,
