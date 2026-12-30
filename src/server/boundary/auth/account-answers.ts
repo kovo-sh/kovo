@@ -70,7 +70,9 @@ export function accountAnswers(
   if (signIn === -1) return []
   return exchanges.slice(signIn + 1).flatMap(exchange => {
     const { method, url, status, resourceType, responseBody, responseHeaders } = exchange
-    const type = Object.entries(responseHeaders).find(([key]) => key.toLowerCase() === 'content-type')
+    const type = Object.entries(responseHeaders).find(
+      ([key]) => key.toLowerCase() === 'content-type',
+    )
     const asked = isHttp2xxStatus(status ?? null) && isPageOrData(resourceType)
     if (!asked || responseBody === undefined || !isApp(URL.parse(url)?.origin ?? '')) return []
     if (carriesTyped(exchange, typed) || !names(responseBody, String(type?.[1] ?? ''))) return []

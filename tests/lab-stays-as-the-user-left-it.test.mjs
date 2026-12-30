@@ -303,7 +303,10 @@ test('a stop says before and after it what it loses, and only then', async t => 
       continue
     }
     assert.match(stderr, new RegExp(`^Stopping the lab of .* loses .*${lost.source}`, 'm'))
-    assert.match(data.message, new RegExp(`other data were kept, but this is lost: .*${lost.source}`))
+    assert.match(
+      data.message,
+      new RegExp(`other data were kept, but this is lost: .*${lost.source}`),
+    )
     assert.doesNotMatch(data.message, /containers and data were kept|data of db/)
   }
 })

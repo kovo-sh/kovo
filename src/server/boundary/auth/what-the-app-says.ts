@@ -120,12 +120,14 @@ function jsonValues(
 type PageNode = string | { readonly entries: PageNode[][] }
 
 /** HTML's elements with entries, and their entries: `true` for those of a table, `false` for those of a list. */
+// @syntactic-regex: lexer HTML Standard 4.9 and 4.4 — the table and list elements
 const LISTS: ReadonlyMap<string, boolean> = new Map([
   ['table', true],
   ['ul', false],
   ['ol', false],
   ['menu', false],
 ])
+// @syntactic-regex: lexer HTML Standard 4.9.8 and 4.4.8 — the row and list item elements
 const ENTRIES: ReadonlyMap<string, boolean> = new Map([
   ['tr', true],
   ['li', false],
@@ -137,7 +139,11 @@ const ENTRIES: ReadonlyMap<string, boolean> = new Map([
  */
 function pageNodes(html: string): PageNode[] {
   const page: PageNode[] = []
-  const open: { readonly isTable: boolean; readonly entries: PageNode[][]; readonly around: PageNode[] }[] = []
+  const open: {
+    readonly isTable: boolean
+    readonly entries: PageNode[][]
+    readonly around: PageNode[]
+  }[] = []
   let into = page
   const add = (raw: string) => {
     for (const part of raw.split('\n')) {

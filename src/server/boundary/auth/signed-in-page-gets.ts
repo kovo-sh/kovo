@@ -50,7 +50,11 @@ export function signedInPageGets(
   const signedOut = new Set<string>()
   const signedIn = new Set<string>()
   for (const [at, { method, url, status, resourceType }] of exchanges.entries())
-    if (method.toUpperCase() === 'GET' && isHttp2xxStatus(status ?? null) && isPageOrData(resourceType))
+    if (
+      method.toUpperCase() === 'GET' &&
+      isHttp2xxStatus(status ?? null) &&
+      isPageOrData(resourceType)
+    )
       (at > signIn ? signedIn : signedOut).add(url)
   const urls = [...signedIn]
   return [...urls.filter(url => !signedOut.has(url)), ...urls.filter(url => signedOut.has(url))]

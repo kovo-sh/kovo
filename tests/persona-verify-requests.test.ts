@@ -336,7 +336,10 @@ test('an inconclusive test names the request of the page that Kovo saw name the 
   const url = 'http://app-a-web:3000/api/session'
   const post = { ...undecided, accountRead: { kind: 'address', method: 'POST', url } }
   const byPost = await kovo(t, people, ['test', 'ada'], post)
-  assert.match(byPost.env.data.message, /Missing is a request.* sent POST http:\S+\/api\/session, and/)
+  assert.match(
+    byPost.env.data.message,
+    /Missing is a request.* sent POST http:\S+\/api\/session, and/,
+  )
   // It may write, so no command sends it as it is.
   assert.deepEqual(byPost.commands, [...otherRequest(['ada']), null])
 })
