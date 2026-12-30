@@ -127,6 +127,8 @@ export interface FormLoginRouteGuard {
     readonly secrets: readonly string[]
   }
   readonly declaredHeaders: DeclaredSignInHeaders
+  /** What no log may show of an address, as of now. */
+  readonly hidden: () => readonly string[]
   /** Outside hosts the lab lists (`sign-in-listed-hosts.ts`), which the policy admits as asset origins. */
   readonly listedOrigins: ReadonlySet<string>
   /** Whatever the CDP gate refused, and each refused write of this router. */
@@ -237,7 +239,7 @@ export async function installFormLoginRouteGuard(
       const reason = "nothing is redirected to the lab's own sign-in service"
       return { refusedBy: 'kovo', reason, overHttps: false }
     },
-    declaredHeaders: guard.declaredHeaders,
+    ...{ declaredHeaders: guard.declaredHeaders, hidden: guard.hidden },
     observeRefusedWrite: guard.observer.observeRefusedWrite,
     onRefusedWrite: guard.onRefusedWrite,
     listedHosts: new ListedHostGate(guard.listedOrigins, deps.timeoutMs),
@@ -369,7 +371,7 @@ export async function installFormLoginRouteGuard(
         vendor,
         { method, url: parsed, headers, body },
         guard.vendor.secrets,
-        AbortSignal.timeout(deps.timeoutMs),
+        AbortSignal.any([AbortSignal.timeout(deps.timeoutMs), ...writes.endsWith(asked)]),
       )
       if (outcome.kind === 'answered') return
       writes.onBeforeResponse(asked, { kind: 'lost' })

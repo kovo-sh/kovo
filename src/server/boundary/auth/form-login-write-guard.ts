@@ -54,11 +54,7 @@ import { isReplaySafeReadMethod, canonicalMethod } from '../../core/http/method-
 import { assertNever } from '../../../shared/run-status.ts'
 import { firebaseCallOf, refusedFirebaseCall } from '../egress/lab-firebase-service.ts'
 import { carriedForms } from './issued-session-headers.ts'
-import {
-  ACCOUNT_SERVICE_ASKED,
-  AccountServiceTokens,
-  TOKEN_LEAVES,
-} from './sign-in-account-service.ts'
+import { ACCOUNT_SERVICE_ASKED, AccountServiceTokens } from './sign-in-account-service.ts'
 import {
   cookieValues,
   credentialHeaderLines,
@@ -439,11 +435,10 @@ export class SignInCustodyGate {
     // A fragment arrives with the navigation, before any script of the page it opens.
     if (request.target === 'page_navigation' || request.target === 'foreign_navigation')
       this.observeFragment(request.url.hash)
-    if (
-      (request.destination === 'idp' || request.destination === 'other') &&
-      this.#accountService.standsIn(request)
-    )
-      return this.#refuse(null, TOKEN_LEAVES)
+    if (request.destination === 'idp' || request.destination === 'other') {
+      const leak = this.#accountService.leakIn(request)
+      if (leak !== null) return this.#refuse(null, leak)
+    }
     switch (request.destination) {
       case 'idp':
         return this.#toIdentityProvider(request, read)
@@ -488,6 +483,12 @@ export class SignInCustodyGate {
     this.#reach('idp_active')
     this.#accountService.ask()
     return this.#dispatch(request, step, { kind: 'account_service' })
+  }
+
+  /** What ends `request` while it is under way: the sign-in at the app's own service goes with the step it left in. */
+  endsWith({ id }: SignInRequest): readonly AbortSignal[] {
+    const sent = this.#dispatched.get(id)
+    return sent?.role.kind === 'account_service' && sent.step ? [sent.step.over.signal] : []
   }
 
   /** The tokens the app's own sign-in service in the lab gave. */

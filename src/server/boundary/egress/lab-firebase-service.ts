@@ -8,24 +8,34 @@
  *                                     Kovo typed, without an ID token beside it. An answer with an error leaves the one time
  *                                     open; any other answer, or none, uses it up
  *   read the account       both       the ID token in the body's `idToken`: in a sign-in browser one the service gave it, in a
- *                                     scan browser anything but a password
+ *                                     scan browser one that says it is an ID token of Firebase ({@link isIdToken})
  *   read the settings      both       no credential
  *   everything else        none       refused: a new account, a change, mail, Google, a renewed session
  *
  * A credential is taken out of its one place here; the caller searches everything else of the request for secrets, the tokens
  * the service gave included, as it does for every vendor. What leaves is the JSON that was read and judged, written anew, so a
- * field that stands twice in a body or is spelled with escapes cannot hide one from the judge.
+ * field that stands twice in a body or is spelled with escapes cannot hide one from the judge. Of the headers, those that the
+ * browser and the unchanged library write whoever signs in do not leave ({@link staysWithKovo}).
  *
  * The service is known by the lab's own route (`firebase`) and by nothing else. On `www.googleapis.com` it shares the host with
- * the lab's stand-in for Google: only the sign-in paths of the old libraries are its own there.
+ * the lab's stand-in for Google: only the sign-in paths of the old libraries are its own there. On `oauth2.googleapis.com`
+ * only the app's server asks for Firebase: what a browser asks there is the stand-in's.
+ *
+ * Not known as tokens: one in an answer with an error, and one in a field other than `idToken` and `refreshToken`. Kovo's
+ * service sends neither, and a renewal token says nothing of itself that would tell it from any other text.
  */
 import type { LabVendorRoutes } from '../../../domain.ts'
 import { assertNever } from '../../../shared/run-status.ts'
+import { isRfcShapingHeader } from '../../core/http/credential-headers.ts'
+import { decodeJwtClaims } from '../../core/http/jwt-claims.ts'
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
+import { parseCompactJws } from '../transport/broker-wire-custody.ts'
 
 /** The vendor of its routes (`withFirebaseRoutes` in `packages/cli/src/lab-firebase.mjs`). */
 const VENDOR = 'firebase'
 const SHARED_HOST = 'www.googleapis.com'
+/** Led to the service for the app's own server alone (`SHARED_HOSTS` in `packages/cli/assets/lab-firebase/hosts.mjs`). */
+const SERVER_HOST = 'oauth2.googleapis.com'
 const OLD_PATH = '/identitytoolkit/v3/relyingparty/'
 
 export type FirebaseCall = 'password_sign_in' | 'account_lookup' | 'project_settings'
@@ -44,7 +54,10 @@ function readPath({ pathname }: URL): string | null {
 export function isLabFirebaseOrigin(routes: LabVendorRoutes, origin: CanonicalOrigin): boolean {
   return (
     routes.kind === 'gate' &&
-    routes.hosts.some(({ host, vendor }) => vendor === VENDOR && origin === `https://${host}`)
+    routes.hosts.some(
+      ({ host, vendor }) =>
+        vendor === VENDOR && host !== SERVER_HOST && origin === `https://${host}`,
+    )
   )
 }
 
@@ -53,7 +66,7 @@ export function asksLabFirebase(
   { routes, host }: { readonly routes: LabVendorRoutes; readonly host: string },
   url: URL,
 ): boolean {
-  if (routes.kind !== 'gate') return false
+  if (routes.kind !== 'gate' || host === SERVER_HOST) return false
   if (!routes.hosts.some(routed => routed.host === host && routed.vendor === VENDOR)) return false
   return host !== SHARED_HOST || (readPath(url)?.startsWith(OLD_PATH) ?? true)
 }
@@ -87,6 +100,36 @@ export const refusedFirebaseCall = ({ hostname }: URL): string =>
     : "Kovo's browsers ask the lab's Firebase sign-in service only to sign in with the password Kovo typed and to read the " +
       'signed-in account and the project; a new account, a change to one, mail and other ways to sign in are refused'
 
+/** What the library adds to its calls: its version, the public id of the app, the language and App Check, which no lab has. */
+// @syntactic-regex: wire-grammar `HttpHeader` of the `firebase` library — exact request header names it sends
+const LIBRARY_HEADERS: ReadonlySet<string> = new Set([
+  'x-client-version',
+  'x-firebase-client',
+  'x-firebase-gmpid',
+  'x-firebase-locale',
+  'x-firebase-appcheck',
+])
+
+/**
+ * Whether a request header (`lower`: its name) is one the browser or the unchanged library writes whoever signs in. The service
+ * reads none of them, so none is sent to it, and nothing a page put in one gets out: a simple password that is also a part of
+ * one is no reason to refuse.
+ */
+export const staysWithKovo = (lower: string): boolean =>
+  LIBRARY_HEADERS.has(lower) || isRfcShapingHeader(lower)
+
+const ISSUER = 'https://securetoken.google.com/'
+
+/**
+ * Whether `value` says of itself that it is an ID token of Firebase: a signed token (RFC 7515) whose issuer is that of the
+ * project it is for. Whether the signature is right, the service says.
+ */
+function isIdToken(value: string): boolean {
+  if ((parseCompactJws(value)?.signatureBytes ?? 0) === 0) return false
+  const { iss, aud } = decodeJwtClaims(value) ?? {}
+  return typeof aud === 'string' && aud !== '' && iss === ISSUER + aud
+}
+
 /** The tokens of an answer that signed somebody in, by the fields that hold them. */
 export interface FirebaseTokens {
   readonly idTokens: readonly string[]
@@ -117,12 +160,16 @@ export type FirebaseBrowser =
 
 export type FirebaseAdmission =
   | { readonly kind: 'refused'; readonly reason: string }
-  /** `body`: what leaves. `searched`: every text of it but the credential in its one place. */
+  /**
+   * `body`: what leaves. `searched`: every text of it but the credential in its one place. `idToken`: that credential when it
+   * is one a page brought, which may hold no other secret.
+   */
   | {
       readonly kind: 'admitted'
       readonly call: FirebaseCall
       readonly body: Buffer | null
       readonly searched: readonly string[]
+      readonly idToken: string | null
     }
 
 type JsonObject = Readonly<Record<string, unknown>>
@@ -138,6 +185,9 @@ function jsonObject(text: string): JsonObject | null {
     throw error
   }
 }
+
+/** `again`: the same request, asked about once more right before its bytes go. */
+export type Asking = 'first' | 'again'
 
 const refuse = (reason: string) => ({ kind: 'refused', reason }) as const
 
@@ -159,28 +209,37 @@ export class LabFirebaseCustody {
   }
 
   /** Whether a request to the service may leave, and as what. It changes nothing: {@link leaves} does. */
-  admit(method: string, url: URL, body: Buffer | null): FirebaseAdmission {
+  admit(method: string, url: URL, body: Buffer | null, asking: Asking): FirebaseAdmission {
     const call = firebaseCallOf(method, url)
     if (call === null) return refuse(refusedFirebaseCall(url))
-    if (call === 'project_settings') return { kind: 'admitted', call, body: null, searched: [] }
+    if (call === 'project_settings')
+      return { kind: 'admitted', call, body: null, searched: [], idToken: null }
     const asked = jsonObject(body?.toString('utf8') ?? '')
     if (asked === null || Object.values(asked).some(value => typeof value === 'object'))
       return refuse(
         "the lab's Firebase sign-in service is asked with one JSON object of texts and flags, and this was none",
       )
-    const rest = call === 'password_sign_in' ? this.#withoutTyped(asked) : this.#withoutToken(asked)
+    const rest =
+      call === 'password_sign_in' ? this.#withoutTyped(asked, asking) : this.#withoutToken(asked)
     if (typeof rest === 'string') return refuse(rest)
+    const { idToken } = asked
     return {
       ...{ kind: 'admitted', call, body: Buffer.from(JSON.stringify(asked)) },
       searched: [...Object.entries(rest).flat().map(String), JSON.stringify(rest)],
+      idToken:
+        this.#browser.kind === 'scan' &&
+        typeof idToken === 'string' &&
+        !Object.hasOwn(rest, 'idToken')
+          ? idToken
+          : null,
     }
   }
 
   /** A sign-in without the two fields that hold what Kovo typed, or why it may not leave. */
-  #withoutTyped({ email, password, ...rest }: JsonObject): JsonObject | string {
+  #withoutTyped({ email, password, ...rest }: JsonObject, asking: Asking): JsonObject | string {
     if (this.#browser.kind !== 'sign_in')
       return "only Kovo's sign-in browser signs in at the lab's Firebase sign-in service"
-    if (this.#signIn === 'used')
+    if (asking === 'first' && this.#signIn === 'used')
       return "this browser had already signed in at the lab's Firebase sign-in service, which it does once"
     const typed = this.#browser.typed()
     if (typed === null) return 'no sign-in step was under way in which Kovo had typed the password'
@@ -205,13 +264,16 @@ export class LabFirebaseCustody {
       case 'sign_in':
         return this.#idTokens.has(value)
       case 'scan':
-        return !this.#browser.passwords().some(secret => secret !== '' && value.includes(secret))
+        return (
+          isIdToken(value) &&
+          !this.#browser.passwords().some(secret => secret !== '' && value.includes(secret))
+        )
       default:
         return assertNever(this.#browser)
     }
   }
 
-  /** An admitted request leaves now. Until its answer says otherwise, a sign-in is used up. */
+  /** An admitted request is on its way. Until its answer says otherwise, a sign-in is used up, whether or not it got there. */
   leaves(call: FirebaseCall): void {
     if (call === 'password_sign_in') this.#signIn = 'used'
   }

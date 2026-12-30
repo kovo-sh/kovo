@@ -23,6 +23,7 @@ import type {
   TypedSecretAnswer,
 } from './sign-in-seen.ts'
 import { carriesTypedSecret, readSignInRequest } from './sign-in-write-surface.ts'
+import { searchSecrets } from '../egress/secret-search.ts'
 import { sanitizedOriginPath } from './session-liveness-refusal.ts'
 
 /** Why a sign-in failed whose request got no answer: never a refusal of the credentials. */
@@ -160,7 +161,14 @@ export function shownAddress(raw: string, everywhere: HiddenValues['everywhere']
   const address = sanitizedOriginPath(raw)
   if (address === null) return null
   const { origin } = new URL(raw)
-  return origin + hideValues(address.slice(origin.length), everywhere, [])
+  return origin + shownPath(address.slice(origin.length), everywhere)
+}
+
+/** `path` without the hidden values. One that still holds a value, written with escapes, is not shown at all. */
+export function shownPath(path: string, everywhere: HiddenValues['everywhere']): string {
+  const shown = hideValues(path, everywhere, [])
+  const left = searchSecrets('', new Map(), { kind: 'texts', texts: [shown] }, everywhere)
+  return left === 'clean' ? shown : '/[redacted]'
 }
 
 /** The error identifier: `code` of JSON-RPC 2.0 §5.1 and JSON:API, `error` of RFC 6749 §5.2. */

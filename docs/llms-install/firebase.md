@@ -80,10 +80,10 @@ Its pages may sign the account in once, read the account and read the project's 
 new account, a changed password or address, mail, and a renewed session. Kovo signs in again itself before a session ends, after an hour.
 So a scan does not test the app's pages for signing up or changing an account. Tell the user.
 
-After the sign-in the page may write once, to the app: apps swap the token for a cookie that way. The token has to be in the body or the
-address of that request. If `kovo persona test` says that Kovo blocked a request the sign-in page needs, read its reason in
-`data.check.signIn.blockedRequests`: a page that sends the token as `Authorization` with a `POST`, or that saves something else before it
-goes on, cannot be signed in to yet.
+After the sign-in the page may write once, to the app: apps swap the token for a cookie that way. The token has to be a value in the
+body or the query (`?token=...`) of that request, never a part of its path. If `kovo persona test` says that Kovo blocked a request the
+sign-in page needs, read its reason in `data.check.signIn.blockedRequests`: a page that sends the token as `Authorization` with a
+`POST`, or that saves something else before it goes on, cannot be signed in to yet.
 
 ## Mail
 

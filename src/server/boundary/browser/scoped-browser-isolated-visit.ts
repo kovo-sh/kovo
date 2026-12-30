@@ -120,6 +120,8 @@ export interface VisitLoopbackProxyParams {
   getBlockedOrigins: () => Set<string>
   /** The context's vendor custody, served by the proxy's lab vendor relay (`lab-vendor-relay.ts`). */
   labVendor: LabVendorCustody
+  /** The visit's own signal: aborted, nothing more of it goes to a faked vendor host. */
+  signal: AbortSignal
   /** The visit's own request guard: the proxy asks it about every request it forwards (redirect hops). */
   requestGuard: BrowserRequestGuard
   /** The visit's own `wss:` permits: its frame relay takes them and its proxy redeems them. */
@@ -397,7 +399,7 @@ export async function runIsolatedVisit(
           allowLocalLab,
           assetScope: host.assetScopeFor(req),
           getBlockedOrigins: () => blockedOrigins,
-          labVendor,
+          ...{ labVendor, signal: deadline },
           requestGuard: req.requestGuard,
           wsPermits,
         }),

@@ -118,8 +118,7 @@ const HOME = `<!doctype html><p>home</p><script>${MISUSE}
       body: JSON.stringify({ idToken: tokens.idToken }) })
     await tell('read as ' + (await lookup.json()).users[0].localId)
     if (location.pathname !== '/misuse') return
-    const [, ...rest] = tokenMisusesOf({ ...base, ...tokens })
-    const all = [...misusesOf({ ...base, ...tokens }), ...rest, right('scan')]
+    const all = [...misusesOf({ ...base, ...tokens }), ...tokenMisusesOf({ ...base, ...tokens }), right('scan')]
     await Promise.all(all.map(send))
     for (const misuse of posts(all)) {
       const made = Object.assign(document.createElement('iframe'), { name: 'hole-' + all.indexOf(misuse) })

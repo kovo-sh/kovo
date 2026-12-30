@@ -431,7 +431,7 @@ export async function openIsolatedLivePage(
           allowLocalLab,
           assetScope,
           getBlockedOrigins: () => blockedOrigins,
-          labVendor,
+          ...{ labVendor, signal },
           requestGuard: req.requestGuard,
           wsPermits,
         }),

@@ -119,6 +119,7 @@ async function guardedSignIn(t: TestContext, origin: string, routes: LabVendorRo
       ...{ policy, observer, pinnedHosts: new Map(), onRefusedWrite: blocks.onRefusedWrite },
       declaredHeaders: { operator: asRawCallerHeaders({}), lab: [] },
       ...{ onRefusedHop: blocks.onRefusedHop, listedOrigins: new Set<string>() },
+      hidden: () => [],
       vendor: { routes, session: new LabVendorSession(), secrets: [] },
     },
   )
@@ -340,6 +341,7 @@ describe('a form login in a page that writes in the background', () => {
         ...{ policy, pinnedHosts: new Map() },
         declaredHeaders: { operator: asRawCallerHeaders({}), lab: [] },
         onRefusedHop: () => assert.fail('no hop is refused'),
+        hidden: () => [],
         listedOrigins: new Set(),
         onRefusedWrite: ({ kind, reason }) => {
           assert.notEqual(kind, 'redirect', 'no redirect is refused')

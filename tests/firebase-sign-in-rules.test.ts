@@ -205,10 +205,7 @@ describe("the lab's Firebase sign-in service, from each of Kovo's browsers", () 
     lab.arrived.length = 0
     assert.match((await send(signsIn(ADA))).text, /^only Kovo's sign-in browser signs in/)
     const values = { key: WEB_KEY, ...ADA, ...tokens }
-    // The service itself refuses a renewal token as an ID token: a scan browser cannot tell the two apart.
-    const [renewalAsToken = assert.fail(), ...rest] = tokenMisusesOf(values)
-    await refusesAll(lab, send, [...misusesOf(values), ...rest])
-    assert.match((await send(renewalAsToken)).text, /INVALID_ID_TOKEN/)
+    await refusesAll(lab, send, [...misusesOf(values), ...tokenMisusesOf(values)])
 
     // A browser nobody said anything about hands over nothing.
     const unknown = browserOf(lab, { kind: 'no_account' }, secrets)

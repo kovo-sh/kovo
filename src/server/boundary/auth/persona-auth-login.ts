@@ -31,7 +31,7 @@ import { cookieAppliesToOrigin } from '../custody/vault-bundle.ts'
 import { isMailSignIn, type PersonaLoginConfig } from '../../../domain.ts'
 import type { CapturedExchange } from './credential-provenance.ts'
 import { chooseSubmitControl, LOGIN_AFFORDANCES } from './login-affordances.ts'
-import { hiddenValues, hideValues } from './login-observation.ts'
+import { hiddenValues, hideValues, shownPath } from './login-observation.ts'
 import {
   isOriginInScope,
   personaCookieRecords,
@@ -307,6 +307,9 @@ export async function browserLoginStrategy(
     ...(mailed === null ? [] : mailedSecrets(mailed)),
     ...(browser?.writes.serviceTokens() ?? []),
   ]
+  /** What no address of this sign-in may show, in a message or a log. */
+  const hiddenNow = (exchanges: readonly CapturedExchange[]) =>
+    hiddenValues(secretsIn(exchanges), typed).everywhere
   /** A text of the page as Kovo may show it. */
   const shown = (text: string): string => {
     const { everywhere, asWords } = hiddenValues(secretsIn([]), typed)
@@ -344,6 +347,8 @@ export async function browserLoginStrategy(
     openedPage = blocks.openPage()
     const fresh = await openSignInBrowser({
       ...{ deps, request, vendorSecrets, blocks, signal: containment.signal },
+      // What the app's answers issued is read when the sign-in is over: until then, every bearer seen on the wire.
+      hidden: () => [...hiddenNow([]), ...(browser?.observer.snapshot().interceptedBearers ?? [])],
       loginUrl: loginTarget.url,
       declaredHeaders: {
         operator: asRawCallerHeaders(ext.headers ?? {}),
@@ -714,7 +719,14 @@ export async function browserLoginStrategy(
       JSON.stringify({
         type: 'auth.sign_in_operation.derived',
         persona: persona.handle,
-        ...(signIn.kind === 'ok' ? { target: signIn.target } : { refused: signIn.reason }),
+        ...(signIn.kind === 'ok'
+          ? {
+              target: {
+                ...signIn.target,
+                path: shownPath(signIn.target.path, hiddenNow(capture.exchanges)),
+              },
+            }
+          : { refused: signIn.reason }),
       }),
     )
     const session = browserLoginSession({

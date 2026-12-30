@@ -40,6 +40,8 @@ export interface SignInBrowserRequest {
   /** What no faked vendor page may be sent; the lab's Firebase sign-in service gets the password in its one place. */
   readonly vendorSecrets: readonly string[]
   readonly blocks: SignInBlockRecorder
+  /** What no log may show of an address, as of now (`HiddenValues.everywhere`). */
+  readonly hidden: () => readonly string[]
   /** Aborting closes the browser at once. */
   readonly signal: AbortSignal
 }
@@ -49,7 +51,7 @@ const NEVER_ASKED =
 
 /** Open an empty browser that has not gone anywhere yet; its refused requests are told to `blocks`. */
 export async function openSignInBrowser(opening: SignInBrowserRequest): Promise<SignInBrowser> {
-  const { deps, loginUrl, declaredHeaders, vendorSecrets, blocks, signal } = opening
+  const { deps, loginUrl, declaredHeaders, vendorSecrets, blocks, hidden, signal } = opening
   const { persona, targetOrigin, plaintext, tenantId, signIn } = opening.request
   // What a sign-in provider's own widget loads keeps that provider's rule.
   const named = signIn.listedOrigins.filter(origin => !signIn.assetOrigins.includes(origin))
@@ -93,6 +95,7 @@ export async function openSignInBrowser(opening: SignInBrowserRequest): Promise<
   })
   const relay = await openLabVendorRelay(signIn.vendorRoutes, {
     custody: { session: vendorSession, secrets: () => vendorSecrets },
+    signal,
     // The sign-in page itself shows a refused hop (`x-kovo-egress-denied`); nothing reaches a vendor host.
     onRefused: () => undefined,
   })
@@ -114,7 +117,7 @@ export async function openSignInBrowser(opening: SignInBrowserRequest): Promise<
       guard: async (context, pinnedHosts) => {
         await installFormContextEgressGuards(deps, context, policy)
         return await installFormLoginRouteGuard(deps, context, {
-          ...{ policy, pinnedHosts, observer, declaredHeaders },
+          ...{ policy, pinnedHosts, observer, declaredHeaders, hidden },
           vendor: { routes: signIn.vendorRoutes, session: vendorSession, secrets: vendorSecrets },
           onRefusedWrite: blocks.onRefusedWrite,
           // Whoever listed the host must not be told to list it.

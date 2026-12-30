@@ -184,10 +184,7 @@ describe('the password at the service', () => {
     assert.deepEqual([here.came.length, elsewhere.came.length], [1, 0])
   })
 
-  const LATE =
-    'the route asks for the step before it opens the tunnel, and sends whenever the tunnel is open ' +
-    '(lab-vendor-route.ts, `exchange`)'
-  test('it does not arrive once its step is over', { expectFailure: LATE }, async t => {
+  test('it does not arrive once its step is over', async t => {
     const opened = Promise.withResolvers<void>()
     const reached = Promise.withResolvers<void>()
     const holds = () => (reached.resolve(), opened.promise)
@@ -202,44 +199,30 @@ describe('the password at the service', () => {
   })
 
   // The library of today sends both headers with every call (`_getAdditionalHeaders`), and neither is a secret.
-  const BY_CHANCE =
-    'a password that also stands in a public header of the library counts as one out of its place ' +
-    '(lab-vendor-route.ts, `carriesSecret`)'
   for (const [what, password, header] of [
     ['the name of a header', 'firebase', { 'x-firebase-client': 'e30' }],
     ['the public app id', '123456', { 'x-firebase-gmpid': '1:123456789012:web:0a1b2c3d4e5f' }],
   ] as const)
-    test(
-      `one that also stands in ${what} still signs in`,
-      { expectFailure: BY_CHANCE },
-      async t => {
-        const lab = await startReviewLab(t)
-        const typed = () => ({ password, account: ADA.email })
-        const send = vendorBrowser(lab, { kind: 'sign_in', typed }, [password])
-        const body = JSON.stringify({ email: ADA.email, password, returnSecureToken: true })
-        assert.equal(await send({ url: SIGN_IN_URL, body }), 'answered 200', 'without the header')
-        const next = vendorBrowser(lab, { kind: 'sign_in', typed }, [password])
-        assert.equal(await next({ url: SIGN_IN_URL, headers: header, body }), 'answered 200')
-      },
-    )
-
-  const GOOGLE_TOO =
-    'every request to oauth2.googleapis.com counts as one to Firebase, though the lab hands it on to its stand-in for Google ' +
-    '(lab-firebase-service.ts, `asksLabFirebase`)'
-  test(
-    "a page still reaches the lab's Google at the host Firebase shares",
-    { expectFailure: GOOGLE_TOO },
-    async t => {
+    test(`one that also stands in ${what} still signs in`, async t => {
       const lab = await startReviewLab(t)
-      const send = signInBrowser(lab)
-      const form = { 'content-type': 'application/x-www-form-urlencoded' }
-      const info = 'https://www.googleapis.com/oauth2/v3/tokeninfo?id_token=x'
-      assert.equal(await send({ url: info, method: 'GET' }), 'answered 200')
-      const body = 'grant_type=authorization_code&code=x&code_verifier=y'
-      const token = { url: 'https://oauth2.googleapis.com/token', headers: form, body }
-      assert.equal(await send(token), 'answered 200')
-    },
-  )
+      const typed = () => ({ password, account: ADA.email })
+      const send = vendorBrowser(lab, { kind: 'sign_in', typed }, [password])
+      const body = JSON.stringify({ email: ADA.email, password, returnSecureToken: true })
+      assert.equal(await send({ url: SIGN_IN_URL, body }), 'answered 200', 'without the header')
+      const next = vendorBrowser(lab, { kind: 'sign_in', typed }, [password])
+      assert.equal(await next({ url: SIGN_IN_URL, headers: header, body }), 'answered 200')
+    })
+
+  test("a page still reaches the lab's Google at the host Firebase shares", async t => {
+    const lab = await startReviewLab(t)
+    const send = signInBrowser(lab)
+    const form = { 'content-type': 'application/x-www-form-urlencoded' }
+    const info = 'https://www.googleapis.com/oauth2/v3/tokeninfo?id_token=x'
+    assert.equal(await send({ url: info, method: 'GET' }), 'answered 200')
+    const body = 'grant_type=authorization_code&code=x&code_verifier=y'
+    const token = { url: 'https://oauth2.googleapis.com/token', headers: form, body }
+    assert.equal(await send(token), 'answered 200')
+  })
 })
 
 describe("the read's token field in a scan's browser", () => {
@@ -252,10 +235,6 @@ describe("the read's token field in a scan's browser", () => {
       ID_TOKEN,
       RENEWAL,
     ])
-
-  const FIELD =
-    "in a scan's browser the token field takes everything but a password as it was typed, and is not searched " +
-    '(lab-firebase-service.ts, `#mayRead`)'
 
   test('takes the ID token, and no password as it was typed', async t => {
     const lab = await startReviewLab(t)
@@ -270,7 +249,7 @@ describe("the read's token field in a scan's browser", () => {
       )
     assert.equal(lab.came.length, 1)
   })
-  test('takes no password written as in an address', { expectFailure: FIELD }, async t => {
+  test('takes no password written as in an address', async t => {
     const lab = await startReviewLab(t)
     // Every other host, and every other field here, refuses this spelling.
     const spelled = encodeURIComponent(PASSWORD)
@@ -285,12 +264,12 @@ describe("the read's token field in a scan's browser", () => {
     await scan(lab)({ url: LOOKUP_URL, body: JSON.stringify({ idToken: spelled }) })
     assert.deepEqual(holding(lab, spelled), [])
   })
-  test("takes no secret of the app's own", { expectFailure: FIELD }, async t => {
+  test("takes no secret of the app's own", async t => {
     const lab = await startReviewLab(t)
     await scan(lab)({ url: LOOKUP_URL, body: JSON.stringify({ idToken: SESSION }) })
     assert.deepEqual(holding(lab, SESSION), [])
   })
-  test('takes no renewal token', { expectFailure: FIELD }, async t => {
+  test('takes no renewal token', async t => {
     const lab = await startReviewLab(t)
     await scan(lab)({ url: LOOKUP_URL, body: JSON.stringify({ idToken: RENEWAL }) })
     assert.deepEqual(holding(lab, RENEWAL), [])
@@ -426,20 +405,14 @@ describe('the judge of the page, after the service gave its tokens', () => {
     })
     await gate.withSubmit(SECRET, 5, async () => assert.ok(!(await ask(handOff)).left))
   })
-  const PATH =
-    'the path is searched as it is written, not as it is read (sign-in-account-service.ts, `standsIn`)'
-  test(
-    'a token written with escapes in a path goes nowhere outside',
-    { expectFailure: PATH },
-    async () => {
-      const { gate, ask } = judged()
-      await gate.withSubmit(SECRET, 5, async () => {
-        ;(await ask(right)).answer(200, [ID_TOKEN])
-        const read = (path: string) => ask({ url: `${OUTSIDE}/${path}`, method: 'GET' })
-        assert.ok(!(await read(ID_TOKEN)).left)
-        assert.ok(!(await read(`?t=${ID_TOKEN.replace('r', '%72')}`)).left)
-        assert.ok(!(await read(ID_TOKEN.replace('r', '%72'))).left)
-      })
-    },
-  )
+  test('a token written with escapes in a path goes nowhere outside', async () => {
+    const { gate, ask } = judged()
+    await gate.withSubmit(SECRET, 5, async () => {
+      ;(await ask(right)).answer(200, [ID_TOKEN])
+      const read = (path: string) => ask({ url: `${OUTSIDE}/${path}`, method: 'GET' })
+      assert.ok(!(await read(ID_TOKEN)).left)
+      assert.ok(!(await read(`?t=${ID_TOKEN.replace('r', '%72')}`)).left)
+      assert.ok(!(await read(ID_TOKEN.replace('r', '%72'))).left)
+    })
+  })
 })

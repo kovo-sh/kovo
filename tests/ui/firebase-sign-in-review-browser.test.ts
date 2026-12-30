@@ -283,80 +283,67 @@ describe("Kovo's sign-in browser", () => {
     }
   })
 
-  const LOGGED =
-    'the line about a refused write shows its whole path (sign-in-cdp-gate.ts, `auth.sign_in_write.refused`)'
-  test(
-    'the log names no token that a page puts in the path of a write',
-    { expectFailure: LOGGED },
-    async t => {
-      const { app, printed } = await run(t, {
-        routes: {
-          'GET /login': () => ({
-            body: LOGIN(`${SIGNS_IN}
+  test('the log names no token that a page puts in the path of a write', async t => {
+    const { app, printed } = await run(t, {
+      routes: {
+        'GET /login': () => ({
+          body: LOGIN(`${SIGNS_IN}
             await go(post('/api/session/' + tokens.idToken, {}))
             ${HAND_OFF}`),
-          }),
-        },
-      })
-      assert.deepEqual(pathsOf(app), ['POST /api/session'])
-      assertSecretFree(printed)
-    },
-  )
+        }),
+      },
+    })
+    assert.deepEqual(pathsOf(app), ['POST /api/session'])
+    assertSecretFree(printed)
+  })
 
-  const NOT_ENDED =
-    'nothing but the time limit ends a request to the service: not the switch, not the closed browser ' +
-    '(persona-auth-browser.ts, `answerLabVendorHop`)'
-  test(
-    'the password does not arrive after the kill switch closed the browser',
-    { expectFailure: NOT_ENDED },
-    async t => {
-      const held = Promise.withResolvers<void>()
-      const reached = Promise.withResolvers<void>()
-      const lab = await startReviewLab(t, wellBehaved, {
-        holds: () => (reached.resolve(), held.promise),
-      })
-      const app = await startApp(t, {
-        'GET /login': () => ({ body: LOGIN(`${SIGNS_IN}; ${HAND_OFF}`) }),
-      })
-      const store = new Store(join(lab.dir, 'data'))
-      t.after(() => store.close())
-      const { id: projectId } = store.createProject({
-        ...{ requestId: randomUUID(), name: 'Lab', seeds: [app.origin], environment: 'local-lab' },
-      })
-      const { routes } = lab
-      const asked = { requestId: randomUUID(), projectId, routes }
-      registerLabVendorRoutes(store, registerLabVendorRoutesSchema.parse(asked))
-      const killSwitch = new GlobalKillSwitch()
-      const resolveHost = async () => ['127.0.0.1']
-      const manager = new PersonaAuthManager({ resolveHost, timeoutMs: 10_000, killSwitch })
-      const { id } = createProjectPersona(store, {
-        ...{
-          requestId: randomUUID(),
-          projectId,
-          handle: 'ada',
-          roleLabel: 'ada',
-          authKind: 'login',
-        },
-        originAllowlist: [app.origin],
-        loginConfig: {
-          adapter: 'browser_session',
-          email: ADA.email,
-          loginUrl: `${app.origin}/login`,
-        },
-        ...{ secret: ADA.password, canaryMarkers: [] },
-      })
-      const signingIn = manager.authenticatePersona(store, projectId, id).then(
-        () => 'signed in',
-        (error: unknown) => String(error),
-      )
-      await reached.promise
-      killSwitch.trip({ reason: 'contain', tenantId: null })
-      await new Promise(done => setTimeout(done, 1_000))
-      held.resolve()
-      assert.match(await signingIn, /KillSwitch|contain/i)
-      assert.deepEqual(holding(lab, ADA.password), [])
-    },
-  )
+  test('the password does not arrive after the kill switch closed the browser', async t => {
+    const held = Promise.withResolvers<void>()
+    const reached = Promise.withResolvers<void>()
+    const lab = await startReviewLab(t, wellBehaved, {
+      holds: () => (reached.resolve(), held.promise),
+    })
+    const app = await startApp(t, {
+      'GET /login': () => ({ body: LOGIN(`${SIGNS_IN}; ${HAND_OFF}`) }),
+    })
+    const store = new Store(join(lab.dir, 'data'))
+    t.after(() => store.close())
+    const { id: projectId } = store.createProject({
+      ...{ requestId: randomUUID(), name: 'Lab', seeds: [app.origin], environment: 'local-lab' },
+    })
+    const { routes } = lab
+    const asked = { requestId: randomUUID(), projectId, routes }
+    registerLabVendorRoutes(store, registerLabVendorRoutesSchema.parse(asked))
+    const killSwitch = new GlobalKillSwitch()
+    const resolveHost = async () => ['127.0.0.1']
+    const manager = new PersonaAuthManager({ resolveHost, timeoutMs: 10_000, killSwitch })
+    const { id } = createProjectPersona(store, {
+      ...{
+        requestId: randomUUID(),
+        projectId,
+        handle: 'ada',
+        roleLabel: 'ada',
+        authKind: 'login',
+      },
+      originAllowlist: [app.origin],
+      loginConfig: {
+        adapter: 'browser_session',
+        email: ADA.email,
+        loginUrl: `${app.origin}/login`,
+      },
+      ...{ secret: ADA.password, canaryMarkers: [] },
+    })
+    const signingIn = manager.authenticatePersona(store, projectId, id).then(
+      () => 'signed in',
+      (error: unknown) => String(error),
+    )
+    await reached.promise
+    killSwitch.trip({ reason: 'contain', tenantId: null })
+    await new Promise(done => setTimeout(done, 1_000))
+    held.resolve()
+    assert.match(await signingIn, /KillSwitch|contain/i)
+    assert.deepEqual(holding(lab, ADA.password), [])
+  })
 })
 
 describe("a scan's browser", () => {
@@ -399,35 +386,29 @@ describe("a scan's browser", () => {
     )
   })
 
-  const FIELD =
-    "in a scan's browser the token field takes everything but a password as it was typed (lab-firebase-service.ts, `#mayRead`)"
-  test(
-    'no password in the token field arrives, however a page spells it',
-    { expectFailure: FIELD },
-    async t => {
-      const lab = await startReviewLab(t)
-      const app = await startApp(t, {
-        'GET /login': () => ({
-          body: LOGIN(`Object.assign(ada, Object.fromEntries(new FormData(event.target)))
+  test('no password in the token field arrives, however a page spells it', async t => {
+    const lab = await startReviewLab(t)
+    const app = await startApp(t, {
+      'GET /login': () => ({
+        body: LOGIN(`Object.assign(ada, Object.fromEntries(new FormData(event.target)))
         signIn.body = JSON.stringify(ada); ${SIGNS_IN}; ${HAND_OFF}`),
-        }),
-        'POST /api/session': () => ({ headers: COOKIE, body: '{}' }),
-        'GET /try': () => ({
-          body: `<!doctype html><script>${TOOLS}
+      }),
+      'POST /api/session': () => ({ headers: COOKIE, body: '{}' }),
+      'GET /try': () => ({
+        body: `<!doctype html><script>${TOOLS}
           const password = 'lab ada/pass+1'
           Promise.all([password, encodeURIComponent(password)].map(idToken => go(post(LOOKUP, { idToken }))))
         </script>`,
-        }),
-      })
-      const kovo = kovoProject(t, asProjectLab(lab), app)
-      await kovo.signIn('ada', { ...ADA, password: 'lab ada/pass+1' })
-      assert.deepEqual(arrivals(lab), ['signInWithPassword'])
-      lab.came.length = 0
-      await kovo.visit('ada', '/try')
-      assert.deepEqual(
-        lab.came.map(({ body }) => body),
-        [],
-      )
-    },
-  )
+      }),
+    })
+    const kovo = kovoProject(t, asProjectLab(lab), app)
+    await kovo.signIn('ada', { ...ADA, password: 'lab ada/pass+1' })
+    assert.deepEqual(arrivals(lab), ['signInWithPassword'])
+    lab.came.length = 0
+    await kovo.visit('ada', '/try')
+    assert.deepEqual(
+      lab.came.map(({ body }) => body),
+      [],
+    )
+  })
 })
