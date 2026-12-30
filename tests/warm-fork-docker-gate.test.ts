@@ -449,42 +449,77 @@ describe('merge-stream.sh run_docker_fidelity', { concurrency: true }, () => {
     }
   })
 
-  test('a suite that timed out runs once more, on another node, whose answer stands; nothing else is repeated', () => {
+  test('a suite that failed or timed out on a node runs once more, on another, whose answer stands; nothing else is repeated', () => {
     const exited = (code: number, node: string | null): RowToolOutcome => ({
       ...{ kind: 'failed', detail: `exited ${code}`, node, output: '' },
       exit: { kind: 'exited', code },
     })
     const lost: RowToolOutcome = { kind: 'unplaced', detail: 'no node', cause: 'routing' }
     const hung = (node: string | null) => exited(SUITE_TIMED_OUT_EXIT, node)
-    for (const [runs, kind, avoided] of [
-      [[hung('a'), hung('b')], 'suite_timed_out', [null, 'a']],
-      [[hung('a'), { kind: 'passed' }], 'passed', [null, 'a']],
-      [[hung('a'), exited(1, 'b')], 'failed', [null, 'a']],
-      [[hung('a'), lost], 'no_verdict', [null, 'a']],
-      [[hung('a'), exited(INFRA_FAULT_EXIT, 'b')], 'no_verdict', [null, 'a']],
-      [[lost], 'no_verdict', [null]],
-      [[exited(INFRA_FAULT_EXIT, 'a')], 'no_verdict', [null]],
-      // The wait itself ran out, or this host is the only one: nobody attests that the suite had its time twice.
+    const passed = (node: string | null): RowToolOutcome => ({ kind: 'passed', node })
+    const cutOff: RowToolOutcome = {
+      ...{ kind: 'failed', detail: '', node: 'b', output: '' },
+      exit: { kind: 'timed_out', detail: '' },
+    }
+    const line = (to: string, first: string, outcome: string, decides: string) =>
+      `RETRY suite=s from=a to=${to} first=${first} outcome=${outcome} decides=${decides}`
+    const skipped = (first: string, decides: string) =>
+      `RETRY_SKIPPED suite=s from=a first=${first} decides=${decides}`
+    const noVerdict = (first: string, decides: string) => line('b', first, 'no_verdict', decides)
+    for (const [runs, kind, avoided, said] of [
+      // A failure: a pass elsewhere clears it, a second failure or no second result leaves it.
       [
-        [
-          {
-            ...{ kind: 'failed', detail: '', node: 'a', output: '' },
-            exit: { kind: 'timed_out', detail: '' },
-          },
-        ],
-        'no_verdict',
-        [null],
+        [exited(1, 'a'), passed('b')],
+        ...['passed', [null, 'a'], line('b', 'failed', 'passed', 'host_cleared')],
       ],
-      [[hung(null)], 'no_verdict', [null]],
-      [[exited(1, 'a')], 'failed', [null]],
-      [[{ kind: 'passed' }], 'passed', [null]],
-    ] as const satisfies readonly (readonly [readonly RowToolOutcome[], string, unknown])[]) {
+      [
+        [exited(1, 'a'), exited(1, 'b')],
+        ...['failed', [null, 'a'], line('b', 'failed', 'failed', 'failed_again')],
+      ],
+      [
+        [exited(1, 'a'), hung('b')],
+        ...['failed', [null, 'a'], line('b', 'failed', 'suite_timed_out', 'first_failure')],
+      ],
+      [[exited(1, 'a'), lost], 'failed', [null, 'a'], skipped('failed', 'first_failure')],
+      [
+        [exited(1, 'a'), exited(INFRA_FAULT_EXIT, 'b')],
+        ...['failed', [null, 'a'], noVerdict('failed', 'first_failure')],
+      ],
+      [[exited(1, 'a'), cutOff], 'failed', [null, 'a'], noVerdict('failed', 'first_failure')],
+      [
+        [hung('a'), hung('b')],
+        ...['suite_timed_out', [null, 'a']],
+        line('b', 'suite_timed_out', 'suite_timed_out', 'timed_out_again'),
+      ],
+      [
+        [hung('a'), passed('b')],
+        ...['passed', [null, 'a'], line('b', 'suite_timed_out', 'passed', 'host_cleared')],
+      ],
+      [
+        [hung('a'), exited(1, 'b')],
+        ...['failed', [null, 'a'], line('b', 'suite_timed_out', 'failed', 'failed_again')],
+      ],
+      [[hung('a'), lost], 'no_verdict', [null, 'a'], skipped('suite_timed_out', 'no_verdict')],
+      [
+        [hung('a'), exited(INFRA_FAULT_EXIT, 'b')],
+        ...['no_verdict', [null, 'a'], noVerdict('suite_timed_out', 'no_verdict')],
+      ],
+      [[lost], 'no_verdict', [null], ''],
+      [[exited(INFRA_FAULT_EXIT, 'a')], 'no_verdict', [null], ''],
+      // The wait itself ran out, or this host is the only one: nobody attests that the suite had its time twice.
+      [[cutOff], 'no_verdict', [null], ''],
+      [[hung(null)], 'no_verdict', [null], ''],
+      [[exited(1, null)], 'failed', [null], ''],
+      [[passed('a')], 'passed', [null], ''],
+    ] as [RowToolOutcome[], string, (string | null)[], string][]) {
       const asked: (string | null)[] = []
+      const lines: string[] = []
       const got = runSuiteOnTwoNodes(
+        's',
         avoid => runs[asked.push(avoid) - 1] ?? assert.fail('a third run'),
-        () => {},
+        l => lines.push(l.replace(/^.*CROSS_HOST_/, '').replace(/ (?:lost|reason)=".*"$/, '')),
       )
-      assert.deepEqual([got.kind, asked], [kind, avoided])
+      assert.deepEqual([got.kind, asked, lines], [kind, avoided, said ? [said] : []])
     }
   })
 

@@ -4,8 +4,9 @@
  * `ssh` / `scp` that run the "remote" side on this host) reads the caller's `KOVO_GATE_BASE_REF`, not the offload
  * snapshot the remote job script pins: a raised shrink-only baseline returns the check's real verdict (exit 1), a
  * clean twin passes, and the failing tool's stderr reaches the outcome detail. A base that does not resolve here
- * stays a fault (never a pass), and a generated-reset ledger line keeps every line of its reason. A Docker suite that ran
- * out of time on its node (merge-docker-suite.mts) runs again on another one over the same route, and one whose landing
+ * stays a fault (never a pass), and a generated-reset ledger line keeps every line of its reason. A Docker suite that
+ * failed or ran out of time on its node (merge-docker-suite.mts) runs again on another one over the same route, which decides
+ * for the check before queueing and the landing alike, and one whose landing
  * check is stopped, or fails on another suite, ends on its node. All that such a suite printed is kept (`thenDockerSuites`). So does the merge gate of a candidate the train dropped (merge-batch-default-gate.mts
  * over the real `remote-gate`), with its lease and without a strike against the node.
  *
@@ -42,6 +43,10 @@ import {
   seedShrinkOnlyCopy,
 } from '../scripts/lib/ratchet-regen-fence.mts'
 import { INFRA_FAULT_EXIT, SUITE_TIMED_OUT_EXIT } from '../scripts/lib/merge-infra-verdict.mts'
+import { unclassifiedBounceRepair } from '../scripts/lib/kovo-dispatch-gate-repair.mts'
+import { preEnqueueMerge } from '../scripts/lib/kovo-dispatch-merge-failure.mts'
+import type { LandingCheckResult } from '../scripts/lib/merge-batch-landing.mts'
+import type { PreEnqueueResult } from '../scripts/lib/pre-enqueue-check.mts'
 import { spawnPoolScheduler } from '../scripts/lib/post-job-remote-offload.mts'
 import { thenDockerSuites } from '../scripts/lib/pre-enqueue-docker-suites.mts'
 import { KERNEL_REVIEW_CHILD_TIMEOUT_MS } from '../scripts/lib/merge-train-kernel-review.mts'
@@ -206,6 +211,10 @@ function sandbox(t: TestContext, tipCount: number) {
   return { dir, run, suite, suiteRun, mainSha, local, git, env }
 }
 
+/** The one line of a second run: suite, first node, second node, what each said and what decided. */
+const RETRIED =
+  /^\[docker-suite\] DOCKER_SUITE_CROSS_HOST_RETRY suite=(\S+) from=(\S+) to=(\S+) first=(\S+ outcome=\S+ decides=\S+)/gm
+
 test('a stopped landing check ends its suite on the node, with the pool run that waits for it', async t => {
   const { dir, suiteRun } = sandbox(t, 1)
   const [pids, ended] = [join(dir, 'pids'), join(dir, 'ended')]
@@ -241,7 +250,7 @@ test('a stopped landing check ends its suite on the node, with the pool run that
   assert.ok(!lines.some(l => l.startsWith('merge-docker-suite: ')), lines.join('\n'))
 })
 
-test('a suite that fails stops the one still running on another node, and no suite is placed again', t => {
+test('a suite that fails on two nodes stops the one still running, which is not placed again', t => {
   const { dir, local, git, suiteRun } = sandbox(t, 1)
   const [pids, ended] = [join(dir, 'pids'), join(dir, 'ended')]
   const base = git(local, 'rev-parse', 'HEAD')
@@ -251,8 +260,9 @@ test('a suite that fails stops the one still running on another node, and no sui
     writeFileSync(join(local, suite), '/**\n * @landing-docker-images x\n */\n')
   git(local, 'add', '-A')
   git(local, 'commit', '-qm', 'two suites')
-  // Whichever starts first fails once the other runs, which never ends by itself.
+  // Whichever starts first fails once the other runs, which never ends by itself, and fails again on its second node.
   const cmd = `if mkdir ${dir}/first; then while [ ! -s ${pids} ]; do sleep 0.05; done; exit 1; fi
+[ ! -s ${pids} ] || exit 1
 trap 'echo yes >${ended}; exit 143' TERM; sleep 1000 & echo "$$ $!" >${pids}; wait`
   const { env } = suiteRun([NODE, OTHER_NODE], cmd)
   const bin = join(dir, 'no-docker')
@@ -277,8 +287,11 @@ echo "rc=$rc failed=\${DOCKER_FAILED_SUITES[*]}"`
     started.map(pid => existsSync(`/proc/${pid}`)),
     [false, false],
   )
-  assert.equal(r.stderr.match(/^POST_JOB_OFFLOAD host=kovo-test-/gm)?.length, 2, r.stderr)
-  assert.doesNotMatch(r.stderr, /once more on another node/)
+  assert.equal(r.stderr.match(/^POST_JOB_OFFLOAD host=kovo-test-/gm)?.length, 3, r.stderr)
+  assert.deepEqual(
+    [...r.stderr.matchAll(RETRIED)].map(m => [m[1], m[4]]),
+    [[failed, 'failed outcome=failed decides=failed_again']],
+  )
 })
 
 test('a dropped merge gate ends on its node at once, its lease with it, and the node gets no strike', async t => {
@@ -380,13 +393,165 @@ for (const [name, exit] of [
     assert.deepEqual(more, [])
     assert.equal(got.log, `log=${join(gate, 'merge-logs', log!)}`)
     const kept = readFileSync(join(gate, 'merge-logs', log!), 'utf8').split('\n')
-    // A timed-out suite ran on two nodes: both runs are there.
-    const runs = exit === SUITE_TIMED_OUT_EXIT ? [...PRINTED, ...PRINTED] : PRINTED
     assert.deepEqual(
       kept.filter(l => l.startsWith('the suite printed line ')),
-      runs,
+      [...PRINTED, ...PRINTED], // it ran on two nodes: both runs are there
     )
   })
+
+/** Both callers of the Docker lane, each in a process of its own, over a diff that runs `count` suites. */
+function lane(
+  t: TestContext,
+  nodes: readonly string[],
+  count: number,
+  cmd: (dir: string) => string,
+) {
+  const { dir, local, git, suiteRun } = sandbox(t, 1)
+  const main = git(local, 'rev-parse', 'HEAD')
+  mkdirSync(join(local, 'tests'))
+  const files = ['tests/a-docker.test.ts', 'tests/b-docker.test.ts'].slice(0, count)
+  for (const file of files)
+    writeFileSync(join(local, file), '/**\n * @landing-docker-images x\n */\n')
+  git(local, 'add', '-A')
+  git(local, 'commit', '-qm', 'suites')
+  const merged = git(local, 'rev-parse', 'HEAD')
+  const bin = join(dir, 'no-docker')
+  mkdirSync(bin)
+  writeFileSync(join(bin, 'docker'), '#!/bin/sh\nexit 1\n', { mode: 0o755 })
+  mkdirSync(join(dir, 'tmp'), { recursive: true })
+  const run = <T>(name: string, body: string) => {
+    const at = join(dir, name)
+    mkdirSync(at)
+    const call = suiteRun(nodes, cmd(at))
+    const driver = join(at, 'driver.mts')
+    writeFileSync(driver, `${body}\nprocess.stdout.write(JSON.stringify(got))\n`)
+    const env = { ...call.env, KOVO_GATE_STATE_DIR: at, PATH: `${bin}:${process.env.PATH}` }
+    const r = spawnSync(process.execPath, [driver], { cwd: local, env, encoding: 'utf8' })
+    assert.equal(r.status, 0, r.stderr)
+    const retries = [...r.stderr.matchAll(RETRIED)].map(m => m.slice(1))
+    return { got: JSON.parse(r.stdout) as T, stderr: r.stderr, retries, at }
+  }
+  const say = `line => process.stderr.write(line + '\\n')`
+  const checked = {
+    ok: true,
+    tsc: 'ok',
+    elapsedMs: 1,
+    selected: 1,
+    deferredBuild: 0,
+    selection: 'all',
+  }
+  return {
+    files,
+    beforeQueueing: () =>
+      run<PreEnqueueResult>(
+        'queue',
+        `const { thenDockerSuites } = await import(${JSON.stringify(lib('pre-enqueue-docker-suites.mts'))})
+const req = { repoRoot: ${JSON.stringify(local)}, main: '${main}', merged: '${merged}', env: process.env }
+const got = thenDockerSuites(${JSON.stringify(checked)}, req, ${say})`,
+      ),
+    landing: () =>
+      run<LandingCheckResult>(
+        'landing',
+        `const { runLandingChecks } = await import(${JSON.stringify(lib('merge-batch-landing.mts'))})
+const at = { repo: ${JSON.stringify(local)}, baseSha: '${main}', tipSha: '${merged}' }
+const got = await runLandingChecks({ ...at, refs: [], integration: false, stateDir: process.env.KOVO_GATE_STATE_DIR, stop: null })`,
+      ),
+  }
+}
+const BOTH = [NODE, OTHER_NODE]
+/** `first` on the suite's first node, `second` on the next one. */
+const inTurn = (first: string, second: string) => (dir: string) =>
+  `if mkdir ${dir}/ran 2>/dev/null; then ${first}; else ${second}; fi`
+
+test('a suite that fails and then passes on another worker is cleared for both callers, with one line each', t => {
+  const l = lane(t, BOTH, 1, inTurn('exit 1', 'exit 0'))
+  for (const { got, retries, stderr } of [l.beforeQueueing(), l.landing()]) {
+    assert.ok(got.ok, JSON.stringify(got))
+    assert.equal(retries.length, 1, stderr)
+    const [suite, from, to, what] = retries[0]!
+    assert.deepEqual([suite, what], [l.files[0], 'failed outcome=passed decides=host_cleared'])
+    assert.deepEqual([from, to].toSorted(), BOTH)
+  }
+})
+
+test('a suite that fails on two workers rejects the branch with both and the second error, and auto-repair gets its file', t => {
+  const l = lane(
+    t,
+    BOTH,
+    1,
+    inTurn('echo the slow one >&2; exit 1', 'echo the real one >&2; exit 1'),
+  )
+  const file = l.files[0]!
+  const why = ({ retries: [r] }: { retries: string[][] }) =>
+    new RegExp(`${file} failed: on ${r![1]} and ${r![2]}: .*the real one`)
+  const repair = (merge: { line?: string; summary?: string; logPath?: string }) => {
+    const verdict = unclassifiedBounceRepair({
+      ...{ stream: 's', branch: 'agents/s', lease: ['src/a.ts'], merge, say: () => {} },
+      ...{ isRedLock: false, touchesKernel: false, priorRepairRounds: 0 },
+      deriveLease: () => assert.fail('the lease is declared'),
+    })
+    assert.ok(verdict.kind === 'bounded_repair', JSON.stringify(verdict))
+    assert.deepEqual(verdict.decision.failingTests, [file])
+  }
+  const queue = l.beforeQueueing()
+  assert.ok(!queue.got.ok, JSON.stringify(queue.got))
+  assert.deepEqual([queue.got.reason, queue.got.failedFiles], ['docker-suite', [file]])
+  assert.match(queue.got.firstError, why(queue))
+  assert.equal(queue.retries.length, 1, queue.stderr)
+  repair(preEnqueueMerge('s', queue.got))
+  const landing = l.landing()
+  assert.ok(!landing.got.ok && landing.got.fault === 'lane', JSON.stringify(landing.got))
+  assert.match(landing.got.reason, why(landing))
+  assert.equal(landing.retries.length, 1, landing.stderr)
+  repair({ line: landing.got.reason, logPath: landing.got.logPath })
+})
+
+test('without a second worker the first failure stands, and the line says that none ran', t => {
+  const l = lane(t, [NODE], 1, inTurn('echo the only one >&2; exit 1', 'exit 0'))
+  for (const { got, retries, stderr } of [l.beforeQueueing(), l.landing()]) {
+    assert.ok(!got.ok, JSON.stringify(got))
+    const text = 'detail' in got ? got.detail : got.reason
+    assert.match(text, /failed: on kovo-test-a, no result from a second worker: .*the only one/)
+    assert.deepEqual(retries, [])
+    assert.match(
+      stderr,
+      /^\[docker-suite\] DOCKER_SUITE_CROSS_HOST_RETRY_SKIPPED suite=\S+ from=kovo-test-a first=failed decides=first_failure reason="/m,
+    )
+  }
+})
+
+for (const [name, end] of [
+  ['has no image or daemon', `exit ${INFRA_FAULT_EXIT}`],
+  ['dies on its worker', 'kill -s KILL $$'],
+  ['runs out of time', `exit ${SUITE_TIMED_OUT_EXIT}`],
+] as const)
+  test(`a second run that ${name} gives no result: the first failure stands`, t => {
+    const l = lane(t, BOTH, 1, inTurn('echo the first one >&2; exit 1', end))
+    for (const { got, retries } of [l.beforeQueueing(), l.landing()]) {
+      assert.ok(!got.ok, JSON.stringify(got))
+      const text = 'detail' in got ? got.detail : got.reason
+      assert.match(text, /failed: on \S+, no result from a second worker: .*the first one/)
+      assert.match(retries[0]![3]!, / decides=first_failure$/)
+    }
+  })
+
+test('a cleared failure lets the suite beside it run to its end', t => {
+  // The first to start fails once the other runs; the other ends only after the second run has passed.
+  const l = lane(
+    t,
+    BOTH,
+    2,
+    at => `if mkdir ${at}/one 2>/dev/null; then until [ -e ${at}/two ]; do sleep 0.05; done; exit 1; fi
+if mkdir ${at}/two 2>/dev/null; then until [ -e ${at}/cleared ]; do sleep 0.05; done; echo yes >${at}/ended; exit 0; fi
+echo yes >${at}/cleared`,
+  )
+  for (const { got, retries, stderr, at } of [l.beforeQueueing(), l.landing()]) {
+    assert.ok(got.ok, stderr)
+    assert.equal(retries.length, 1)
+    assert.ok(existsSync(join(at, 'ended')), stderr)
+    assert.doesNotMatch(stderr, /; stopping /)
+  }
+})
 
 test('a pool run whose wait ran out still returns what the job had printed', t => {
   const { local, env } = sandbox(t, 1)
@@ -412,7 +577,7 @@ test('offloaded row check compares against the caller base, not the snapshot: a 
 
 test('clean twin: the same offloaded check passes on an unraised baseline', t => {
   const { out } = sandbox(t, 1).run()
-  assert.deepEqual(out, { kind: 'passed' })
+  assert.deepEqual(out, { kind: 'passed', node: NODE })
 })
 
 test('a gate base that does not resolve here stays a setup fault on the remote: the tool never runs, never a pass', t => {

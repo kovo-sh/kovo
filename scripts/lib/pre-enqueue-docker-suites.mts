@@ -12,7 +12,13 @@
 import { type SpawnSyncReturns, spawnSync } from 'node:child_process'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { keepLaneLog, laneLogField, LOAD_DOCKER_LANE_SH } from './docker-landing-lane.mts'
+import {
+  DOCKER_FAILED_SUITE,
+  DOCKER_SUITE_RETRY_TAG,
+  keepLaneLog,
+  laneLogField,
+  LOAD_DOCKER_LANE_SH,
+} from './docker-landing-lane.mts'
 import { resolveKovoStatePath } from './kovo-state-dir.mts'
 import { ensureKovoTmpEnv, resolveKovoTmpDir } from './kovo-tmpdir.mjs'
 import {
@@ -29,7 +35,6 @@ import { deferredResult, preEnqueueDeferral } from './pre-enqueue-deferral.mts'
 import { addPhaseMs } from './pre-enqueue-phase-ms.mts'
 
 const MERGE_STREAM = join(dirname(fileURLToPath(import.meta.url)), '..', 'merge-stream.sh')
-const FAILED = 'DOCKER_FAILED_SUITE '
 
 /** `$1` merge-stream.sh, `$2` the repo, `$3` main, `$4` the merged commit, `$5` the scratch root. */
 const SUITES_SH = `set -u
@@ -47,7 +52,7 @@ drop_scratch() {
 trap drop_scratch EXIT
 rc=0; run_docker_fidelity "$repo" "$main" "$merged" || rc=$?
 (( rc != 75 )) || exit 75
-(( rc == 0 )) || for suite in "\${DOCKER_FAILED_SUITES[@]}"; do echo "${FAILED}$suite"; done
+(( rc == 0 )) || for suite in "\${DOCKER_FAILED_SUITES[@]}"; do echo "${DOCKER_FAILED_SUITE}$suite"; done
 (( rc == 0 )) || exit 1
 exit 0`
 
@@ -66,9 +71,13 @@ export interface DockerSuitesRequest {
   readonly env: Record<string, string | undefined>
 }
 
-/** The suites `merged` triggers against `main`, run here or on pool nodes; null: none failed, or none was triggered. */
+/**
+ * The suites `merged` triggers against `main`, run here or on pool nodes; null: none failed, or none was triggered. Each
+ * second run on another worker is said, whatever the verdict: a passing lane keeps no log.
+ */
 export function checkDockerSuites(
   req: DockerSuitesRequest,
+  say: (line: string) => void,
 ): InfraVerdict<DockerSuitesFailure | null> {
   const argv = [MERGE_STREAM, req.repoRoot, req.main, req.merged, resolveKovoTmpDir()]
   const r: SpawnSyncReturns<string> = spawnSync('bash', ['-c', SUITES_SH, 'suites', ...argv], {
@@ -77,6 +86,7 @@ export function checkDockerSuites(
     maxBuffer: Number.POSITIVE_INFINITY, // what the suites print never decides their verdict
   })
   const lines = (r.stderr ?? '').split('\n')
+  for (const line of lines) if (line.startsWith(DOCKER_SUITE_RETRY_TAG)) say(line)
   const why = lines.filter(l => /^merge-(docker-suite|stream): .*no verdict/.test(l)).at(-1) ?? ''
   const rc = r.error ? 127 : exitStatus(closeExit(r.status, r.signal, ''))
   const v = gateVerdict(rc, `docker suites: ${why}`, verdictExits({ 0: 'pass', 1: 'fail' }))
@@ -87,8 +97,8 @@ export function checkDockerSuites(
   if (v.kind === 'inconclusive') return inconclusive(v.fault, `${v.detail} ${log}`)
   const failedFiles = r.stdout
     .split('\n')
-    .filter(l => l.startsWith(FAILED))
-    .map(l => l.slice(FAILED.length))
+    .filter(l => l.startsWith(DOCKER_FAILED_SUITE))
+    .map(l => l.slice(DOCKER_FAILED_SUITE.length))
   const report = lines.filter(l =>
     /^merge-(docker-suite|stream): .*(failed: |exited |failing closed)/.test(l),
   )
@@ -103,7 +113,7 @@ export function thenDockerSuites(
 ): PreEnqueueResult {
   if (!checked.ok || checked.skipped || preEnqueueDeferral(checked) !== null) return checked
   const started = performance.now()
-  const suites = checkDockerSuites(req)
+  const suites = checkDockerSuites(req, say)
   const ms = Math.round(performance.now() - started)
   if (suites.kind === 'conclusive' && suites.value === null)
     say(`PRE_ENQUEUE_DOCKER_SUITES ok=1 ms=${ms}`)
@@ -119,7 +129,8 @@ export function thenDockerSuites(
   const { failedFiles, report, log } = suites.value
   return {
     ...{ ok: false, reason: 'docker-suite', ...stats },
-    detail: [...report, log].join('\n'), // the repair brief quotes these lines
+    // The repair brief quotes these lines, and auto-repair reads the failing files from them.
+    detail: [...report, ...failedFiles.map(f => `${DOCKER_FAILED_SUITE}${f}`), log].join('\n'),
     log,
     failedFiles: [...failedFiles],
     firstError: report[0] ?? `failed: ${failedFiles.join(', ')}`,
