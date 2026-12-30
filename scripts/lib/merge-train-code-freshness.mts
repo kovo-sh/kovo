@@ -10,6 +10,9 @@
  * `drainRollingTrain` recomputes it at every cycle boundary (previous cycle settled, consumer flock released,
  * before the next claim). On a change it logs `CONSUMER_CODE_STALE old=<short> new=<short>` and stops
  * claiming; `--daemon` exits EX_TEMPFAIL (75) so systemd (`Restart=on-failure`) restarts it on fresh code.
+ *
+ * A dispatcher that waited compares the code it loads with the same fingerprint and verdict
+ * (kovo-dispatch-code-restart.mts): only the file set and the action differ.
  */
 import { createHash } from 'node:crypto'
 import { readdirSync, readFileSync } from 'node:fs'
@@ -45,20 +48,30 @@ export function gitBlobId(content: Buffer): string {
   return createHash('sha1').update(`blob ${content.length}\0`).update(content).digest('hex')
 }
 
+/** The one code fingerprint: git blob id and path of every file, in the given order. */
+export function codeFingerprint(files: Iterable<readonly [rel: string, content: Buffer]>): string {
+  const h = createHash('sha1')
+  for (const [rel, content] of files) h.update(`${gitBlobId(content)} ${rel}\n`)
+  return h.digest('hex')
+}
+
 /** Fingerprint of the merge-train code in the working tree `scriptsDir` belongs to. */
 export function mergeTrainCodeFingerprint(scriptsDir: string = SCRIPTS_DIR): string {
   const root = dirname(scriptsDir)
-  const lines = mergeTrainCodePaths(scriptsDir).map(
-    rel => `${gitBlobId(readFileSync(join(root, rel)))} ${rel}\n`,
+  return codeFingerprint(
+    mergeTrainCodePaths(scriptsDir).map(rel => [rel, readFileSync(join(root, rel))] as const),
   )
-  return createHash('sha1').update(lines.join('')).digest('hex')
 }
 
 /**
  * Record `read()` now as the loaded-code baseline; `check()` re-reads it. An unreadable tree mid-checkout
- * counts as stale (fail closed: the restarted consumer re-reads a settled tree).
+ * counts as stale (fail closed: the restarted consumer re-reads a settled tree). `marker` names the log line of a change.
  */
-export function createCodeFreshness(read: () => string, log: (msg: string) => void): CodeFreshness {
+export function createCodeFreshness(
+  read: () => string,
+  log: (msg: string) => void,
+  marker: string,
+): CodeFreshness {
   const loaded = read()
   return {
     check() {
@@ -75,7 +88,7 @@ export function createCodeFreshness(read: () => string, log: (msg: string) => vo
         old: loaded.slice(0, SHORT),
         new: now.slice(0, SHORT),
       } as const
-      log(`CONSUMER_CODE_STALE old=${verdict.old} new=${verdict.new}`)
+      log(`${marker} old=${verdict.old} new=${verdict.new}`)
       return verdict
     },
   }
@@ -85,4 +98,5 @@ export function createCodeFreshness(read: () => string, log: (msg: string) => vo
 export const processCodeFreshness: CodeFreshness = createCodeFreshness(
   () => mergeTrainCodeFingerprint(),
   msg => process.stderr.write(`merge-train: ${msg}\n`),
+  'CONSUMER_CODE_STALE',
 )

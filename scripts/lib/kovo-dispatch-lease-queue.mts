@@ -50,6 +50,7 @@ import {
   trainQueueFile,
 } from './landed-on-main.mts'
 import {
+  heldQueueClaimRelease,
   type QueueReservation,
   queueClaimBlocker,
   tryQueueClaim,
@@ -59,7 +60,11 @@ import {
   staleTipReapLine,
   staleTipReapVerdict,
 } from './queue-stale-tip-reap.mts'
-import { parkedRedispatchPid, registerParkedRedispatch } from './queue-parked-redispatch.mts'
+import {
+  heldParkedRelease,
+  parkedRedispatchPid,
+  registerParkedRedispatch,
+} from './queue-parked-redispatch.mts'
 import { join } from 'node:path'
 import { DRAINER_WAKE_STAMP } from './drainer-wake.mts'
 import { resolveKovoStateDir, resolveMergeTrainQueueDir } from './kovo-state-dir.mts'
@@ -91,6 +96,7 @@ export const QUEUE_WAIT_TIMEOUT_EXIT_CODE = 75
 const BRANCH_RE = /^[A-Za-z0-9][A-Za-z0-9._/-]*$/
 const BUSY = new Set(['pending', 'active'])
 const PRE = '[kovo-dispatch]'
+const DISPATCH_CLAIM_KEY = 'dispatch'
 
 type UsageErrorCtor = new (message: string) => Error
 type Env = Readonly<Record<string, string | undefined>>
@@ -685,7 +691,7 @@ export async function awaitDispatchQueue(
           streams,
           files: requestedFiles,
           exclusive: false,
-          key: 'dispatch',
+          key: DISPATCH_CLAIM_KEY,
         },
       },
     })
@@ -700,6 +706,16 @@ export async function awaitDispatchQueue(
     ctx.say(`${PRE} QUEUE_WAIT_FAILED ${errText(err)}`)
     return QUEUE_WAIT_TIMEOUT_EXIT_CODE
   }
+}
+
+/**
+ * The dispatch-wide gate of a dispatcher that passed it and then started itself again (kovo-dispatch-code-restart.mts):
+ * its claim files still stand under this pid, so it only takes over their release at exit. Judging the branches again
+ * would read their landings as older than the wait (`stale_tip`).
+ */
+export function resumeDispatchQueue(stateDir: string): void {
+  process.once('exit', heldQueueClaimRelease(stateDir, process.pid, DISPATCH_CLAIM_KEY))
+  process.once('exit', heldParkedRelease(stateDir, process.pid))
 }
 
 /** Per-node waiter for DAG `afterBranches` (runDagDispatch `host.queueWait`), anchored at dispatcher registration. */
