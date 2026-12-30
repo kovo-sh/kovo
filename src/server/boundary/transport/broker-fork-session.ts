@@ -145,7 +145,7 @@ export interface ForkSentinelResult {
  * write changed nothing. An undeclared write answered with a redirect is either: a sign-out and a refusal of somebody
  * signed out both lead to the login page, so it is no proof that the clone held the session ({@link refusesNobody}).
  */
-export function noteForkWrite(
+function noteForkWrite(
   latches: ForkLoginLatches,
   key: ForkCarryKey,
   hop: Pick<PersonaSessionSentinel, 'signal' | 'callerRevocation'> & {
@@ -167,6 +167,7 @@ export function noteForkWrite(
 /**
  * Recover a fork hop whose session is gone (single-flighted per fork, persona and origin) and say whether its answer
  * counts. The session is gone when the answer says so, or when the clones never held it ({@link ensureForkSession}).
+ * An answer the classifier calls inconclusive (a `403`, a `5xx`) recovers and teaches nothing, but is judged as evidence.
  */
 export async function runForkSessionSentinel(
   x: PersonaSessionSentinel,
@@ -182,7 +183,7 @@ export async function runForkSessionSentinel(
       : null
   const carry = fork && key ? { latches: fork.latches, key, reads } : null
   if (carry) noteForkWrite(carry.latches, carry.key, x)
-  const recovery = await recoverForkSession(x, carry)
+  const recovery = signal.inconclusive ? null : await recoverForkSession(x, carry)
   // A dead fork login nobody could replace denies nobody.
   const dead = recovery?.kind === 'failed'
   const lost = carry !== null && carry.latches.carryOf(carry.key).kind === 'lost'
@@ -338,10 +339,11 @@ async function comparePages(
 ): Promise<void> {
   const { latches, key, reads } = carry
   const { method, template, pathAndQuery } = x.exchange
-  const visited = latches.visitedPage(key)
   const pages: readonly (ForkPage | null)[] = [
     signInPageOf(x, reads),
-    visited && { kind: 'visited', ...visited, answer: null },
+    ...latches
+      .visitedPages(key)
+      .map((visited): ForkPage => ({ kind: 'visited', ...visited, answer: null })),
     method === 'GET' ? { kind: 'visited', template, pathAndQuery, answer: reads.own } : null,
   ]
   for (const page of pages)
@@ -373,7 +375,7 @@ async function comparePage(
   const compare = async (): Promise<ForkSessionCarryStatus> => {
     // The shared session was served this page before, and nobody signed out is: it was held, whatever ended it since.
     if (redirected && page.kind === 'visited' && page.answer === null)
-      if ((await reads.read('signed_out', page.pathAndQuery)).expired) return { kind: 'carried' }
+      if (turnsAway(await reads.read('signed_out', page.pathAndQuery))) return { kind: 'carried' }
     const first = page.answer ?? (await reads.read('persona', page.pathAndQuery))
     if (page.kind === 'signed_in' && first.expired) return lost
     const compared = await compareSignedOut(first.answer, {
@@ -398,6 +400,10 @@ async function comparePage(
   }
   reportCarry(x, carry, await latches.checkOnce(key, `${page.kind} ${page.template}`, ask))
 }
+
+/** Whether a page refuses whoever asked: a rate limit refuses anybody, so it says nothing. */
+const turnsAway = ({ answer: { status, throttled }, expired }: ForkPageAnswer): boolean =>
+  expired || (throttled === null && (status === 401 || status === 403))
 
 function carryVerdict(
   page: ForkPage['kind'],

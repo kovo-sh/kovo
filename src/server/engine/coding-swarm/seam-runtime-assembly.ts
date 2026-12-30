@@ -235,6 +235,7 @@ function toRuntimeResponse(st: SeamBridgeState, res: EngineHttpResponse): Runtim
     ...(view.wireRequest ? { wireRequest: view.wireRequest } : {}),
     ...(view.egressIp ? { egressIp: view.egressIp } : {}),
     ...(view.evidenceInvalid ? { evidenceInvalid: view.evidenceInvalid } : {}),
+    ...(view.sessionDoubt ? { sessionDoubt: true } : {}),
   }
 }
 

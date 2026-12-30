@@ -40,7 +40,6 @@ import {
   forkPageAnswer,
   type ForkPageAnswer,
   type ForkPageReads,
-  noteForkWrite,
   runForkSessionSentinel,
   signedInPageOf,
 } from './broker-fork-session.ts'
@@ -428,16 +427,9 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
             // A mutated credential is no copy of the session: its answer is the probe's own.
             rodeShared: s.effectivePersona.isolatedKey === null && !req.authMutation,
           }
-    if (classified.inconclusive && !forced) {
-      if (req.forkDial && forkLogin?.rodeShared && vaultCarried(exchange)) {
-        const { forkId, s0Epoch } = req.forkDial
-        const key = { runId: runKey, forkId, s0Epoch, personaHandle }
-        const callerRevocation = req.allowSessionDestructive === true
-        noteForkWrite(this.forkLogins, key, { exchange, signal: classified, callerRevocation })
-        if (this.forkLogins.carryOf(key).kind === 'lost') s.evidenceInvalid = 'stale_generation'
-      }
-      return null
-    }
+    // An inconclusive answer recovers nothing. On a fork the sentinel still says whether it is evidence: a bare `403`
+    // after a redirected write may be the answer to somebody signed out.
+    if (classified.inconclusive && !forced && req.forkDial === undefined) return null
     const signal = forced ? SESSION_END_EXPIRY : classified
     if (signal.expired && shared && this.authCustody.supersedingGeneration(exchange) !== null)
       s.evidenceInvalid = 'stale_generation'

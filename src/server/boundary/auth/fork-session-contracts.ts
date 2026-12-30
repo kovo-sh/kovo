@@ -70,8 +70,11 @@ interface HeldCarry {
   readonly touched: Set<string>
   /** Forks a write was redirected on: a sign-out and a write refused to nobody signed in are answered alike. */
   readonly redirected: Set<string>
-  /** The latest page that did not turn the shared session away. */
-  visited: ForkVisitedPage | null
+  /**
+   * The latest pages that did not turn the shared session away: on a fork it had not written on yet, and on one it had. A
+   * page served after a sign-out may be a signed-out one, so it never replaces one served before.
+   */
+  readonly visited: { untouched: ForkVisitedPage | null; touched: ForkVisitedPage | null }
   /** The comparison under way (never rejects). */
   asking: Promise<void> | null
 }
@@ -156,11 +159,12 @@ export class ForkLoginLatches {
   }
 
   noteVisited(key: ForkCarryKey, page: ForkVisitedPage): void {
-    this.#held(key).visited = page
+    this.#held(key).visited[this.isTouched(key) ? 'touched' : 'untouched'] = page
   }
 
-  visitedPage(key: ForkCarryKey): ForkVisitedPage | null {
-    return this.#held(key).visited
+  visitedPages(key: ForkCarryKey): readonly ForkVisitedPage[] {
+    const { untouched, touched } = this.#held(key).visited
+    return [untouched, touched].filter(page => page !== null)
   }
 
   #held(key: ForkCarryKey): HeldCarry {
@@ -168,7 +172,7 @@ export class ForkLoginLatches {
     this.#carryByRun.set(key.runId, run)
     const id = carryId(key)
     const held = run.get(id) ?? {
-      ...{ status: null, visited: null, asking: null },
+      ...{ status: null, visited: { untouched: null, touched: null }, asking: null },
       ...{ judged: new Set<string>(), touched: new Set<string>(), redirected: new Set<string>() },
     }
     run.set(id, held)

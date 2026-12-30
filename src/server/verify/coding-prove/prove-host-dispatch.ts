@@ -574,6 +574,7 @@ export function recordPreparedExchange(
       ...(res.wireRequest ? { wireRequest: res.wireRequest } : {}),
       ...(res.egressIp ? { egressIp: res.egressIp } : {}),
       ...(res.evidenceInvalid ? { evidenceInvalid: res.evidenceInvalid } : {}),
+      ...(res.sessionDoubt ? { sessionDoubt: true } : {}),
       // DJ-RCP S3: the jar lineage rides only beside the broker-attested fingerprint (never a persona-directory one).
       ...(attested && credFp === attested && jarLineage ? { jarLineage } : {}),
       actorPersona: persona,
