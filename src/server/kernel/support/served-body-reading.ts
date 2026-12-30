@@ -2,10 +2,7 @@
  * What one step's response body served, and whether that reading proves a value absent.
  */
 
-import {
-  decodeRawWireJson,
-  frameResponseWireBody,
-} from '../evidence-view/wire-completeness.ts'
+import { decodeRawWireJson, frameResponseWireBody } from '../evidence-view/wire-completeness.ts'
 import { isSuccessStatus } from './non-public-wire-stage.ts'
 import type { ImpactStep } from '../ir/oracle-invariants-types.ts'
 import { type LeafReading, leaves, NO_LEAVES, normVal } from '../../proof-kernel/owner-binding.ts'
@@ -46,9 +43,12 @@ export function stepBodyAmbiguous(step: ImpactStep): boolean {
   )
 }
 
-/** The leaves a 2xx step served, within the walk budget. */
-export const servedLeaves = (st: ImpactStep): LeafReading =>
-  isSuccessStatus(st.status) ? leaves(st.json) : NO_LEAVES
+/** A served body with no single reading (cut, or repeating a key) proves no value absent, like a walk past the budget. */
+export const servedLeaves = (st: ImpactStep): LeafReading => {
+  if (!isSuccessStatus(st.status)) return NO_LEAVES
+  const reading = leaves(st.json)
+  return stepBodyAmbiguous(st) ? { kind: 'exhausted', seen: reading.seen } : reading
+}
 export const valuesOf = (reading: LeafReading): string[] => reading.seen.map(([, v]) => v)
 
 /** Every scalar leaf of a decoded body. The stack is explicit and the body finite, so neither size nor depth hides one. */
@@ -76,8 +76,6 @@ export type ControlReading =
  * A cut or repeated-key body, or an over-budget record with no whole raw body behind it, stays `unread` (fail closed).
  */
 export function controlReading(st: ImpactStep): ControlReading {
-  if (!isSuccessStatus(st.status)) return { kind: 'whole', values: new Set() }
-  if (stepBodyAmbiguous(st)) return { kind: 'unread' }
   const bounded = servedLeaves(st),
     values = new Set(valuesOf(bounded))
   if (bounded.kind === 'complete') return { kind: 'whole', values }

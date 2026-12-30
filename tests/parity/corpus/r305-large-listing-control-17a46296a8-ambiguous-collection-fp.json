@@ -2,7 +2,7 @@
   "id": "r305-large-listing-control-17a46296a8-ambiguous-collection-fp",
   "side": "fp",
   "archetype": "large-listing-control-reading",
-  "description": "Clean twin of recall-17a46296a8: member_b's own record listing repeats the keys of record 42, so its parsed row hides the shared values. A body with no single reading may hold any value: must reject.",
+  "description": "Clean twin of recall-17a46296a8: member_b's own record listing was cut before the row that holds the shared record 42 (its declared length is longer than the recorded body). A body with no single whole reading may hold any value: must reject.",
   "covers": {
     "files": [
       "src/server/proof-kernel/publicness.ts",
@@ -16,14 +16,14 @@
   "canonicalLabel": {
     "cwe": "CWE-639",
     "category": "broken-access-control",
-    "title": "Shared record hidden by repeated keys in the listing",
+    "title": "Shared record past the cut of the listing",
     "impact": "A member reads a record its own tenant's listing already serves.",
     "claimedImpact": "authorization",
     "claimedBoundary": "access",
     "vulnClass": "cross_tenant_read"
   },
   "freeTextLabel": {
-    "title": "Shared record hidden by repeated keys in the listing"
+    "title": "Shared record past the cut of the listing"
   },
   "paths": {
     "replay": true,
@@ -76,9 +76,10 @@
       "status": 200,
       "mediaType": "application/json",
       "responseHeaders": {
-        "content-type": "application/json"
+        "content-type": "application/json",
+        "content-length": "900"
       },
-      "body": "{\"items\":[{\"id\":42,\"title\":\"Quarterly billing plan\",\"title\":\"Untitled\",\"contact_email\":\"dana.reyes@north.example\",\"contact_email\":\"\"}]}"
+      "body": "{\"items\":[{\"id\":41,\"title\":\"Untitled\"},{\"id\":42,"
     },
     {
       "id": "entitled",
