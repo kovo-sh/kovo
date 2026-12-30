@@ -17,6 +17,7 @@ import {
   plantSqlCanary,
   readSqlCanaryCell,
 } from '../src/server/runtime/lab/lab-sql-canary-plant.ts'
+import { noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 
 const execFileAsync = promisify(execFile)
 const NO_SIGNAL = new AbortController().signal
@@ -27,6 +28,7 @@ function executor(run: (argv: readonly string[]) => Promise<string>) {
   const dbExecutor: ForkDbExecutor = {
     endpoint: { kind: 'host' },
     run: argv => (calls.push([...argv]), run(argv)),
+    listSqliteFiles: noSqliteSearch,
     readSession: { kind: 'startup_one_shot' },
   }
   return { calls, dbExecutor }

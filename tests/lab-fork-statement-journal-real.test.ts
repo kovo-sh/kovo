@@ -52,6 +52,7 @@ import type { ProveStatementJournalPort } from '../src/server/verify/coding-prov
 import { kovoOwned } from './helpers/owner-labels.ts'
 import { fencedCsvlogRun } from './helpers/pg-journal-fence.ts'
 import { startForTest } from './helpers/spawn-async.ts'
+import { noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 
 const NO_SIGNAL = new AbortController().signal
 const DATA = '/var/lib/postgresql/data'
@@ -182,6 +183,7 @@ describe('MySQL general_log', () => {
     const lifetime = openForkLifetime('fork-a', async () => ({ kind: 'gone', faults: [] }))
     const exec = {
       run: () => assert.fail('nothing to ask'),
+      listSqliteFiles: noSqliteSearch,
       readSession: { kind: 'startup_one_shot' },
     } as const
     const none = {
@@ -203,6 +205,7 @@ describe('MySQL general_log', () => {
     const lifetime = openForkLifetime('fork-a', async () => ({ kind: 'gone', faults: [] }))
     const exec = {
       run: async () => '',
+      listSqliteFiles: noSqliteSearch,
       readSession: { kind: 'startup_one_shot' },
     } as const
     const port = bindForkStatementJournals([spec], exec, lifetime)
@@ -377,6 +380,7 @@ const skip =
 const forkExecutor = {
   endpoint: { kind: 'host' },
   run: (argv: readonly string[], signal: AbortSignal) => docker([...argv], signal),
+  listSqliteFiles: noSqliteSearch,
   readSession: { kind: 'startup_one_shot' },
 } as const
 
