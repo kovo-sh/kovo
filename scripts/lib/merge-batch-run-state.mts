@@ -13,6 +13,7 @@ import type { MainRedFact } from './merge-batch-main-red.mts'
 import type { HookOutcome } from './merge-batch-publish.mts'
 import { type InfraFault, infraFaultLine, type MergeOutcome } from './merge-infra-verdict.mts'
 import type { TrainKernelReview } from './merge-train-kernel-review.mts'
+import { hostHoldFacts } from './merge-train-hold-sweep.mts'
 import { type NotedLanding, beginLanding } from './merge-train-noted-landing.mts'
 import { markLandedIn } from './merge-train-settlement.mts'
 
@@ -213,12 +214,13 @@ export function createRunState(d: {
     if (liveness.kind === 'none') return new Map()
     const { kind, file } = liveness
     const names = tickets.map(b => b.name)
+    const holdFacts = hostHoldFacts(repo, process.env, now())
     try {
       const begun = beginLanding({
         file,
         heads: tickets.map(b => ({ branch: b.name, sha: b.sha })),
         from: ['queued', 'in_flight'],
-        block: q => unpublishableTickets(kind, opts.pins, names, q),
+        block: q => unpublishableTickets(kind, opts.pins, names, q, holdFacts),
         markLanded: markLandedIn,
       })
       if (begun.kind === 'blocked') return begun.blocked

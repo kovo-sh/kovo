@@ -3,6 +3,7 @@
  * queue before publishing, so an operator drop / hold issued WHILE the gate runs never lands:
  *   (a) red fix-forward (`defaultRedFixForwardDeps` -> `runWaivingMergeBatch --train-queue <queue>`): the emergency
  *       ticket dropped mid-gate is not published (PUBLISH_SKIPPED_DROPPED) and the waived main-red.lock stays;
+ *       held mid-gate it is not published either, and is `queued` again under its hold, not failed;
  *   (b) operator fast lane (`defaultFastLaneDeps` -> `merge-batch --admission-queue <queue>`): a hold set mid-gate
  *       (after fastLaneSkip already passed) is re-checked before the publish: nothing lands, the ticket stays queued;
  *   (c) clean twins: no drop / hold -> both land (the fix-forward clears its lock).
@@ -145,6 +146,16 @@ test('(a) a fix-forward ticket dropped mid-gate is not published and the red loc
   assert.equal(f.git('rev-parse', 'main'), mainBefore, 'the dropped ticket never landed')
   assert.equal(readRedLock(f.lockFile)?.token, token, 'no landing: the waived lock stays')
   assert.equal(ticketOf(f, 'agents/fix-a')?.state, 'superseded')
+})
+
+test('(a) a fix-forward ticket held mid-gate is not published and goes back to the queue', async t => {
+  const f = fixture(t, 'hold', 'agents/fix-a')
+  const { r, token, mainBefore, lines } = await fixForward(f)
+  assert.equal(r.kind === 'attempted' && r.record.outcome, 'requeued', lines.join('\n'))
+  assert.equal(f.git('rev-parse', 'main'), mainBefore, 'the held ticket never landed')
+  assert.equal(readRedLock(f.lockFile)?.token, token, 'no landing: the waived lock stays')
+  const e = ticketOf(f, 'agents/fix-a')
+  assert.deepEqual([e?.state, e?.attempts, e?.failure], ['queued', 0, null])
 })
 
 test('(c) clean twin: an undropped fix-forward lands and clears its lock', async t => {

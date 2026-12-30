@@ -1,7 +1,8 @@
 /**
  * Merge-train operator verbs over the queue document (merge-train-queue.mjs applies them under the queue flock):
  *   - hold (`hold --branch X --until-landed Y [--reason R]`): a held ticket stays queued but is never claimed until
- *     the branch it waits on has a landed ticket (auto-release) or the hold is released (`release --branch X`).
+ *     the branch it waits on has a landed ticket (auto-release) or the hold is released (`release --branch X`). One a
+ *     batch already claimed does not land either (merge-train-hold-sweep.mts `landingHold`): it goes back to `queued`.
  *   - drop (`drop --branch X --reason R`): settle every non-landed ticket of a superseded branch as `superseded` /
  *     DROPPED, so neither the consumer nor the orphan sweep (failed tickets only) touches it again; a batch that
  *     claimed it before the drop re-reads `liveClaimBranches` before publishing and never lands it.
@@ -87,7 +88,14 @@ export function branchAdmission(
   branch: string,
 ): BranchAdmission {
   const hold = activeHold(q, branch)
-  if (hold) return { kind: 'held', hold }
+  return hold ? { kind: 'held', hold } : ticketAdmission(q, branch)
+}
+
+/** `branchAdmission` for a caller that already ruled out a hold: the verdict of `branch`'s tickets alone. */
+export function ticketAdmission(
+  q: { readonly entries: ReadonlyArray<AdmissionTicket> },
+  branch: string,
+): Exclude<BranchAdmission, { readonly kind: 'held' }> {
   const mine = q.entries.filter(e => e.branch === branch)
   const open = mine.find(e => e.state === 'queued' || e.state === 'in_flight')
   if (open) return { kind: 'open', sha: open.sha }

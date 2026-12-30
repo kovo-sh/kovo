@@ -21,8 +21,9 @@
  * budget (`MERGE_GATE_HANG_BUDGETS.remoteGateWallMs`: one gate's wall-clock ceiling), never a new number; past it
  * the pass is FAST_LANE_FAIL lock_busy.
  * Each branch's head is fixed before the wait (its open ticket's SHA, the enqueue check; else its tip) and landed
- * `--pin`ned to it. Under the flock, right before landing, the queue's operator admission (`branchAdmission`, the
- * same check the claim pass uses) is re-read: a held, dropped or re-headed branch, or a tip that moved, never lands.
+ * `--pin`ned to it. Under the flock, right before landing, the queue's operator admission (`BranchAdmission`,
+ * with the hold check every landing takes, `landingHold`) is re-read: a held, dropped or re-headed branch, or a tip
+ * that moved, never lands.
  */
 import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, statSync } from 'node:fs'
@@ -35,7 +36,8 @@ import { batchLandingArgs, type TrainRemoteGate } from './merge-batch-ticket-lan
 import { gitOut, gitVerdict, trainGit } from './merge-infra-git.mts'
 import { markLanded } from './merge-train-settlement.mts'
 import { queuePath, readQueue } from './merge-train-queue-store.mts'
-import { branchAdmission, heldLine, type BranchAdmission } from './merge-train-operator.mts'
+import { hostHoldFacts, landingHold } from './merge-train-hold-sweep.mts'
+import { heldLine, ticketAdmission, type BranchAdmission } from './merge-train-operator.mts'
 import { clearFastLaneWait, writeFastLaneWait } from './merge-train-fast-lane-wait.mts'
 import { acquireConsumerFlockAsFastLane } from './merge-train-consumer-flock.mts'
 import { resolveMergeGateHangBudget } from '../../src/server/core/budgets/run-safety-budgets-merge-gate.ts'
@@ -321,7 +323,7 @@ export interface FastLaneDeps {
   readonly branchHead: (branch: string) => string | null
   /** `merge-batch <branch> --pin <branch>=<pin>`: lands exactly the checked head, never a later tip. */
   readonly runMergeBatch: (branch: string, pin: string) => MergeBatchOutcome
-  /** The queue's operator admission for `branch` (merge-train-operator.mts `branchAdmission`; holds, drops). */
+  /** The queue's operator admission for `branch` (merge-train-operator.mts `BranchAdmission`; holds, drops). */
   readonly admission: (branch: string) => BranchAdmission
   /** Settle `branch`'s open queue ticket as landed iff its sha equals `head` (the queue CAS decides). */
   readonly settleTicket: (branch: string, head: string, landedSha: string) => TicketSettle
@@ -569,7 +571,11 @@ export function defaultFastLaneDeps(
       const settled = markLanded(branch, head, { file, landedSha })
       return { kind: settled ? 'landed' : 'settle_skipped', ticket: ticket.sha }
     },
-    admission: branch => branchAdmission(readQueue(queuePath(process.env)), branch),
+    admission: branch => {
+      const q = readQueue(queuePath(process.env))
+      const hold = landingHold(q, branch, hostHoldFacts(opts.repo, process.env, Date.now()))
+      return hold ? { kind: 'held', hold } : ticketAdmission(q, branch)
+    },
     runMergeBatch: (branch, pin) => {
       const args = [
         MERGE_BATCH_SCRIPT,
