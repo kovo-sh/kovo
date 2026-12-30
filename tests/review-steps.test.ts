@@ -187,10 +187,7 @@ test('a closed review names its waiting from one second on', () => {
   assert.equal(closedAfter(999, 'not_recorded'), '5.0 s')
   assert.equal(closedAfter(1_000, 'not_recorded'), '4.0 s work, 1.0 s waiting')
   assert.equal(closedAfter(999, 'reading_code'), '4.0 s work (4.0 s reading code)')
-  assert.equal(
-    closedAfter(1_000, 'reading_code'),
-    '4.0 s work (4.0 s reading code), 1.0 s waiting',
-  )
+  assert.equal(closedAfter(1_000, 'reading_code'), '4.0 s work (4.0 s reading code), 1.0 s waiting')
 })
 
 test('each review shows the verdict it gave itself, whatever the case settled on', () => {
