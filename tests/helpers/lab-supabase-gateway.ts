@@ -3,6 +3,7 @@
  * it verifies each token and signature against the lab's secrets and answers with the statuses and codes PostgREST, Auth
  * and Storage use (`tests/lab-supabase-docker.test.ts` holds them against the real images). No network, no Docker.
  */
+import { createPublicKey, verify } from 'node:crypto'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
@@ -17,8 +18,13 @@ type Request = {
   headers: Record<string, string>
   body: string | null
 }
+type KeyPair = { kid: string; x: string; y: string; d: string }
 export type SupabaseLab = {
   jwtSecret: string
+  /** What Auth signs users' tokens with; every server trusts it beside the shared secret. */
+  signing: { kind: 'key_pair'; pair: KeyPair } | { kind: 'legacy_secret' }
+  /** The servers' clock, epoch ms: a token past its `exp` is refused. */
+  now: number
   s3AccessKeyId: string
   s3SecretAccessKey: string
   account: { email: string; password: string; id: string }
@@ -31,6 +37,40 @@ const answer = (status: number, code: string | null = null, userId: string | nul
   code,
   userId,
 })
+
+/** The key pair a boot made, from the lab's variables. @param minted reads one, without its `KOVO_SUPABASE_` */
+export function keyPairSigning(minted: (name: string) => string): SupabaseLab['signing'] {
+  const [kid, x, y, d] = ['ID', 'X', 'Y', 'PRIVATE'].map(part => minted(`SIGNING_KEY_${part}`))
+  return { kind: 'key_pair', pair: { kid, x, y, d } as KeyPair }
+}
+
+type Claims = { role?: string; sub?: string; url?: string; exp?: number }
+type Token = { kind: 'good'; claims: Claims } | { kind: 'expired' } | { kind: 'bad' }
+
+/** What the servers make of a token: signed with the lab's own key pair and naming it, or with the shared secret. */
+function readToken({ jwtSecret, signing, now }: SupabaseLab, token: string): Token {
+  const [head = '', body = '', signature = ''] = token.split('.')
+  const parse = (part: string) => JSON.parse(Buffer.from(part, 'base64url').toString())
+  let header: { alg?: string; kid?: string }
+  try {
+    header = parse(head)
+  } catch {
+    return { kind: 'bad' }
+  }
+  const byPair = () => {
+    if (signing.kind !== 'key_pair' || header.kid !== signing.pair.kid) return null
+    const { x, y } = signing.pair
+    const key = createPublicKey({ key: { kty: 'EC', crv: 'P-256', x, y }, format: 'jwk' })
+    const own = { key, dsaEncoding: 'ieee-p1363' as const }
+    const data = Buffer.from(`${head}.${body}`)
+    return verify('sha256', data, own, Buffer.from(signature, 'base64url')) ? parse(body) : null
+  }
+  const bySecret = () => (header.alg === 'HS256' ? checks.verifiedClaims(token, jwtSecret) : null)
+  const claims: Claims | null = header.alg === 'ES256' ? byPair() : bySecret()
+  if (claims === null) return { kind: 'bad' }
+  const over = claims.exp !== undefined && claims.exp * 1000 < now
+  return over ? { kind: 'expired' } : { kind: 'good', claims }
+}
 
 /** Storage's own S3 API: signs the request again with the lab's key. */
 function s3AnswerOf(lab: SupabaseLab, base: string, { method, path, headers }: Request): Answer {
@@ -54,13 +94,15 @@ function answerOf(lab: SupabaseLab, base: string, request: Request): Answer {
   const { path, headers, body } = request
   if (path.startsWith('/storage/v1/s3/')) return s3AnswerOf(lab, base, request)
   const sent = headers['authorization']?.replace('Bearer ', '') ?? headers['apikey'] ?? ''
-  const claims = checks.verifiedClaims(sent, lab.jwtSecret)
+  const token = readToken(lab, sent)
+  const claims = token.kind === 'good' ? token.claims : null
   if (path.startsWith('/rest/v1/')) {
     // The gateway's own refusal has no code. The table is looked for only once the token is good.
     const root = new URL(path, base).pathname === '/rest/v1/'
-    const byKey = checks.verifiedClaims(headers['apikey'] ?? '', lab.jwtSecret)
-    if (root && ![claims?.role, byKey?.role].includes('service_role')) return answer(401)
-    if (claims === null) return answer(401, 'PGRST301')
+    const byKey = readToken(lab, headers['apikey'] ?? '')
+    const keyRole = byKey.kind === 'good' ? byKey.claims.role : undefined
+    if (root && ![claims?.role, keyRole].includes('service_role')) return answer(401)
+    if (claims === null) return answer(401, token.kind === 'expired' ? 'PGRST303' : 'PGRST301')
     if (!root) return answer(404, 'PGRST205')
     return claims.role === 'supabase_admin' ? answer(403, '42501') : answer(200)
   }

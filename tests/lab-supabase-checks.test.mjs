@@ -13,20 +13,25 @@ import {
   PUBLIC_CLI_DEFAULTS,
   signJwt,
 } from '../packages/cli/src/lab-supabase-checks.mjs'
+import { newSigningKeyPair, signingKeyPair } from '../packages/cli/src/lab-supabase-signing.mjs'
 import { listenDisposable, spawnDisposable } from './helpers/disposable.ts'
 import { databaseAnswer, DB_REFUSED, gatewayStdout } from './helpers/lab-supabase-gateway.ts'
 
 const NOW = Date.UTC(2026, 0, 2)
 const SECRET = 'ab'.repeat(48)
 const token = role => signJwt(SECRET, { iss: 'supabase', role, ...issuedClaims(NOW, 3600) })
+const PAIR = newSigningKeyPair()
 const KEYS = {
   jwtSecret: SECRET,
+  signing: { kind: 'key_pair', pair: PAIR },
   anonKey: token('anon'),
   publishableKey: ['sb', 'publishable', 'k'.repeat(32)].join('_'),
   serviceRoleKey: token('service_role'),
   s3AccessKeyId: '0a'.repeat(16),
   s3SecretAccessKey: '0b'.repeat(32),
 }
+/** What no result and no command line may show. */
+const HIDDEN = [...Object.values(KEYS).filter(v => typeof v === 'string'), PAIR.d, 'lab-ada']
 /** The controls, in order; the forgeries follow. */
 const CONTROLS = [
   "the lab's own anon key",
@@ -34,6 +39,9 @@ const CONTROLS = [
   "the lab's own service_role key: GET /auth/v1/admin/users",
   "the lab's own service_role key: GET /storage/v1/bucket",
   "the lab's own S3 access key",
+  "a service_role token signed with the lab's own key pair: GET /auth/v1/admin/users",
+  "a service_role token signed with the lab's own key pair: GET /rest/v1/kovo_check_no_such_table",
+  "a service_role token signed with the lab's own key pair: GET /storage/v1/bucket",
   'ada@app-a.test signing in',
 ]
 const ACCOUNT = {
@@ -51,6 +59,7 @@ async function prove({
   db = () => DB_REFUSED,
   policies = databaseAnswer([]),
   emailSignIn = true,
+  signing = KEYS.signing,
   hooks = [],
   budgetMs = 0,
 } = {}) {
@@ -65,7 +74,7 @@ async function prove({
       if (args[0] === 'ps') return { code: 0, stdout: 'db0001\n', stderr: '' }
       if (args[1] === 'db0001') return policies
       if (args[2] === 'db0001') return db(args.at(-1))
-      const lab = { ...KEYS, account: ACCOUNT, emailSignIn }
+      const lab = { ...KEYS, signing, account: ACCOUNT, emailSignIn, now }
       const answers = JSON.parse(gatewayStdout(lab, options.input)).map(a => tamper(a, asked++))
       return { code: 0, stdout: JSON.stringify(answers), stderr: '' }
     },
@@ -78,7 +87,7 @@ async function prove({
       kovoId: 'kovo0001',
       project: 'kovo-lab-app-a',
       url: 'http://app-a-supabase:8000',
-      keys: KEYS,
+      keys: { ...KEYS, signing },
       account: emailSignIn
         ? { kind: 'on', email, password, name: `the seeded account ${email}` }
         : { kind: 'off', email, name: `the seeded account ${email}` },
@@ -124,11 +133,77 @@ test('controls that work and forgeries that are refused prove the stack; no toke
     assert.ok(tried.includes(forgery), forgery)
   for (const { args } of calls) {
     assert.doesNotMatch(args.join(' '), /eyJ|sb_secret_|sb_publishable_/)
-    for (const secret of [...Object.values(KEYS), ACCOUNT.password])
-      assert.ok(!args.join(' ').includes(secret))
+    for (const secret of HIDDEN) assert.ok(!args.join(' ').includes(secret))
   }
   const said = JSON.stringify(proof)
-  for (const secret of [...Object.values(KEYS), ACCOUNT.password]) assert.ok(!said.includes(secret))
+  for (const secret of HIDDEN) assert.ok(!said.includes(secret))
+})
+
+const SERVERS = ['Supabase Auth', 'Supabase PostgREST', 'Supabase Storage']
+const EACH = {
+  key_pair: [
+    "signed with another key pair under the id of the lab's",
+    "signed with the lab's public key as if it were a shared secret",
+    "signed with the Supabase CLI's published signing key, which the lab does not know",
+    'without a signature (alg none)',
+    'that has expired',
+  ],
+  legacy_secret: [
+    "signed with a key pair, which the lab's Supabase has none of",
+    "signed with the Supabase CLI's published signing key, which the lab does not know",
+    'without a signature (alg none)',
+    'that has expired',
+  ],
+}
+
+for (const [kind, kinds] of Object.entries(EACH))
+  test(`${kind}: each server that verifies tokens is shown each kind of bad one`, async () => {
+    const signing = kind === 'key_pair' ? KEYS.signing : { kind }
+    const { proof, calls } = await prove({ signing })
+    assert.equal(proof.kind, 'proven', JSON.stringify(proof))
+    const shown = SERVERS.map(service =>
+      proof.checks
+        .filter(c => c.service === service)
+        .map(c => /^a service_role token (.*): GET [^ ]+$/.exec(c.tried)?.[1])
+        .filter(what => kinds.includes(what)),
+    )
+    assert.deepEqual(shown, [kinds, kinds, kinds])
+    // They differ from a good token in that one thing: not in the role, and only the last in its time.
+    const sent = calls.flatMap(c => (c.input.startsWith('{') ? JSON.parse(c.input).requests : []))
+    const admin = sent.filter(r => r.path === '/auth/v1/admin/users').map(r => r.headers.apikey)
+    const claims = admin.map(jwt => JSON.parse(Buffer.from(jwt.split('.')[1], 'base64url')))
+    const old = claims.filter(c => c.exp * 1000 < NOW)
+    assert.deepEqual(
+      old.map(c => c.role),
+      ['service_role'],
+    )
+    assert.ok(old[0].exp * 1000 < NOW - 3_600_000, 'over for a sandbox clock an hour behind too')
+  })
+
+test('a server that takes a token signed with the public key as a shared secret fails the boot', async () => {
+  const what = "the lab's public key as if it were a shared secret"
+  const { proof: healthy } = await prove()
+  for (const service of SERVERS) {
+    const at = healthy.checks.findIndex(c => c.service === service && c.tried.includes(what))
+    const { proof } = await prove({
+      tamper: (a, n) => (n === CONTROLS.length + at ? { ...a, status: 200, code: null } : a),
+    })
+    assert.equal(proof.kind, 'failed')
+    assert.ok(proof.hint.startsWith(`${service} did not refuse `), proof.hint)
+    assert.ok(proof.hint.includes(what))
+  }
+})
+
+test('a good token that Auth refuses for its role is no refusal of a forged one', async () => {
+  const { proof } = await prove({
+    tamper: a => (a.code === 'bad_jwt' ? { ...a, code: 'not_admin' } : a),
+  })
+  assert.equal(proof.kind, 'failed')
+  const unproven = proof.checks.filter(c => c.result === 'unproven')
+  assert.deepEqual(
+    unproven.map(c => [c.service, EACH.key_pair.some(what => c.tried.includes(what))]),
+    EACH.key_pair.map(() => ['Supabase Auth', true]),
+  )
 })
 
 test('any forged credential that gets a 2xx fails the boot, naming it', async () => {
@@ -255,6 +330,15 @@ test("the CLI's published demo keys are derived, not stored", () => {
   ].join('.')
   assert.equal(demoJwt('anon'), published)
   assert.notEqual(PUBLIC_CLI_DEFAULTS.jwtSecret, SECRET)
+})
+
+test("the CLI's published signing key is the one its source has", () => {
+  // From DEFAULT_SIGNING_KEY of the CLI (packages/stack/src/Defaults.ts): the public half, which only that private one gives.
+  const { x, y } = signingKeyPair(PUBLIC_CLI_DEFAULTS.signingKey)
+  assert.deepEqual(
+    [x, y],
+    ['M5Sjqn5zwC9Kl1zVfUUGvv9boQjCGd45G8sdopBExB4', 'P6IXMvA2WYXSHSOMTBH2jsw_9rrzGy89FjPf6oOsIxQ'],
+  )
 })
 
 test('the probe program reports status, error code and user id of each request, and nothing else', async t => {

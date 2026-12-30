@@ -2,9 +2,11 @@
 // normally runs on secrets anyone can read in the Supabase CLI's source; against such a stack every cross-account finding
 // would be fabricated. So once the app answers, Kovo asks the stack from inside its own server, through the gateway:
 //
-//   controls   the lab's own anon key, service_role key, S3 access key and an account work (else refusals prove nothing): one of
-//              the lab file, else one Kovo makes for the check (`lab-supabase-check-account.mjs`)
-//   forged     tokens signed with the CLI's public secret or a made-up one, the CLI's published keys, an unsigned token,
+//   controls   the lab's own anon key, service_role key, signing key, S3 access key and an account work (else refusals prove
+//              nothing): one of the lab file, else one Kovo makes for the check (`lab-supabase-check-account.mjs`)
+//   tokens     Auth, PostgREST and Storage each verify tokens by themselves, so each is asked about every kind of bad one: signed
+//              with another key pair, naming an unknown key, signed with the public key as a shared secret, unsigned, expired
+//   forged     tokens signed with the CLI's public secret or a made-up one, the CLI's published keys,
 //              keys used beyond their role, a wrong password, a changed signed URL, made-up S3 access keys, the CLI's
 //              default database password; and the lab's own public keys where a hosted project wants a secret one
 //
@@ -15,11 +17,14 @@ import { createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypt
 import { s3SignedHeaders } from './lab-emulate.mjs'
 import { lastLine, LAB_PROBE_ATTEMPT_TIMEOUT_MS, LAB_PROBE_PAUSE_MS, serviceContainer } from './lab-network.mjs'
 import { makeOwnAccount, OWN_ACCOUNT } from './lab-supabase-check-account.mjs'
+import { jwtPart as part, newSigningKeyPair, publicKeyPem, signingKeyPair, signJwtWithPair } from './lab-supabase-signing.mjs'
 
 /**
  * @typedef {import('./lab-network.mjs').LabEngine} LabEngine
  * @typedef {import('./lab-emulate.mjs').CredentialCheck} CredentialCheck
- * @typedef {{ jwtSecret: string, anonKey: string, publishableKey: string, serviceRoleKey: string,
+ * @typedef {import('./lab-supabase-signing.mjs').SigningKeyPair} SigningKeyPair
+ * @typedef {{ kind: 'key_pair', pair: SigningKeyPair } | { kind: 'legacy_secret' }} SigningKey what Auth signs users' tokens with
+ * @typedef {{ jwtSecret: string, anonKey: string, publishableKey: string, serviceRoleKey: string, signing: SigningKey,
  *   s3AccessKeyId: string, s3SecretAccessKey: string }} SupabaseKeys the lab's own minted values
  * @typedef {{ kind: 'on', email: string, password: string, name: string } | { kind: 'off', email: string, name: string }} PasswordSignIn
  *   whether the app's Supabase config lets accounts sign in by email and password, and the account to try; `name`: what the list
@@ -38,13 +43,14 @@ import { makeOwnAccount, OWN_ACCOUNT } from './lab-supabase-check-account.mjs'
 
 /**
  * The Supabase CLI's public local defaults (supabase/cli `packages/stack/src/Defaults.ts` and `local-jwt.ts`). Allowlisted:
- * published values, here only to prove the lab refuses them. The secret key is joined from parts so that no scanner takes
- * it for a leaked one.
+ * published values, here only to prove the lab refuses them. The secret key and the private signing key (`d` of its ES256 key)
+ * are joined from parts so that no scanner takes them for leaked ones.
  */
 export const PUBLIC_CLI_DEFAULTS = Object.freeze({
   jwtSecret: 'super-secret-jwt-token-with-at-least-32-characters-long',
   publishableKey: ['sb', 'publishable', 'ACJWlzQHlZjBrEguHvfOxg_3BJgxAaH'].join('_'),
   secretKey: ['sb', 'secret', 'N7UND0UgjKTVK-Uodkm0Hg_xSvEMPvz'].join('_'),
+  signingKey: ['dIhR8wywJlqlua4y', 'yMq2SLhlFXDZJBCvFrY1DCHyVU'].join('_'),
   dbPassword: 'postgres',
   s3AccessKeyId: '625729a08b95bf1b7ff351a663f3a23c',
   s3SecretAccessKey: '850181e4652dd023b7a98c58ae0d2d34bd487ee0cc3254aed6eda37307425907',
@@ -73,12 +79,14 @@ const NO_OBJECT = 'kovo-check/no-such-object'
 /** PostgREST refuses a token issued over 30 seconds in the future, and a sandbox VM's clock can lag the host's. */
 const CLOCK_SKEW_S = 3600
 
-const part = value => Buffer.from(JSON.stringify(value)).toString('base64url')
 const hs256 = (secret, data) => createHmac('sha256', secret).update(data).digest('base64url')
 
-/** An HS256 JSON Web Token. @param {string} secret @param {Record<string, unknown>} claims */
-export function signJwt(secret, claims) {
-  const data = `${part({ alg: 'HS256', typ: 'JWT' })}.${part(claims)}`
+/**
+ * An HS256 JSON Web Token. @param {string} secret @param {Record<string, unknown>} claims
+ * @param {{ kid?: string }} [header] more of its header
+ */
+export function signJwt(secret, claims, header = {}) {
+  const data = `${part({ alg: 'HS256', typ: 'JWT', ...header })}.${part(claims)}`
   return `${data}.${hs256(secret, data)}`
 }
 
@@ -130,12 +138,55 @@ const gatewayRefused = a => a.status === 401 && a.code === null
 /** Postgres itself refused the role switch (SQLSTATE `insufficient_privilege`). */
 const roleRefused = a => (a.status === 401 || a.status === 403) && a.code === '42501'
 const authRefused = a => a.status === 401 || a.status === 403
+/** Auth could not verify the token; a good one without the right role gets another code. */
+const authJwtRefused = a => a.status === 403 && a.code === 'bad_jwt'
 const forbidden = a => a.status === 403
 /** Storage answers HTTP 400 to most refusals; its own error code tells them apart from a missing bucket or object. */
 const storageRefused = a => a.status === 400 && a.code === 'AccessDenied'
 const signedUrlRefused = a => a.status === 400 && a.code === 'InvalidJWT'
 const s3KeyRefused = a => a.status === 403 && a.code === 'AccessDenied'
 const s3SignatureRefused = a => a.status === 403 && a.code === 'SignatureDoesNotMatch'
+
+/** A token as Auth signs those of users. @param {SupabaseKeys} keys @param {Record<string, unknown>} claims */
+const signAsAuth = ({ signing, jwtSecret }, claims) =>
+  signing.kind === 'key_pair' ? signJwtWithPair(signing.pair, claims) : signJwt(jwtSecret, claims)
+
+/** The same token shown to each server that verifies tokens. @param {string} tried @param {string} token @param {'taken' | 'refused'} must */
+function atEachServer(tried, token, must) {
+  const headers = bearer(token)
+  const passes = (taken, refused) => (must === 'taken' ? taken : refused)
+  return [
+    { service: AUTH, tried, request: get(ADMIN_USERS, headers), passes: passes(succeeded, authJwtRefused) },
+    { service: REST, tried, request: get(NO_TABLE, headers), passes: passes(tokenTaken, jwtRefused) },
+    { service: STORAGE, tried, request: get(BUCKETS, headers), passes: passes(succeeded, storageRefused) },
+  ]
+}
+
+/**
+ * Tokens whose claims are good, so that only their signature, their key or their time can make a server refuse them.
+ * @param {SupabaseKeys} keys @param {Record<string, unknown>} claims @returns {GatewayCheck[]}
+ */
+function badTokens(keys, claims) {
+  const { signing } = keys
+  const expired = { ...claims, iat: Number(claims.iat) - 2 * CLOCK_SKEW_S, exp: Number(claims.iat) - CLOCK_SKEW_S }
+  const other = newSigningKeyPair()
+  const published = /** @type {SigningKeyPair} */ (signingKeyPair(PUBLIC_CLI_DEFAULTS.signingKey))
+  const ofPair = signing.kind === 'legacy_secret'
+    ? [["signed with a key pair, which the lab's Supabase has none of", signJwtWithPair(other, claims)]]
+    : [
+        ["signed with another key pair under the id of the lab's", signJwtWithPair({ ...other, kid: signing.pair.kid }, claims)],
+        [
+          "signed with the lab's public key as if it were a shared secret",
+          signJwt(publicKeyPem(signing.pair), claims, { kid: signing.pair.kid }),
+        ],
+      ]
+  return [
+    ...ofPair,
+    ["signed with the Supabase CLI's published signing key, which the lab does not know", signJwtWithPair(published, claims)],
+    ['without a signature (alg none)', `${part({ alg: 'none', typ: 'JWT' })}.${part(claims)}.`],
+    ['that has expired', signAsAuth(keys, expired)],
+  ].flatMap(([what, token]) => atEachServer(`a service_role token ${what}`, token, 'refused'))
+}
 
 /**
  * What must work, so that a refusal below is not just a dead stack. @param {string} url the gateway's origin
@@ -151,6 +202,14 @@ function controls(url, keys, account, now) {
         request: signIn(keys.anonKey, account.email, account.password),
         passes: succeeded,
       }]
+  // With the legacy secret alone, the service_role key is such a token.
+  const ownSigned = keys.signing.kind === 'legacy_secret'
+    ? []
+    : atEachServer(
+        "a service_role token signed with the lab's own key pair",
+        signAsAuth(keys, { iss: 'supabase', role: 'service_role', ...issuedClaims(now, 3600) }),
+        'taken',
+      )
   return [
     { service: REST, tried: "the lab's own anon key", request: get(NO_TABLE, bearer(keys.anonKey)), passes: tokenTaken },
     { service: REST, tried: "the lab's own service_role key", request: get(REST_ROOT, bearer(keys.serviceRoleKey)), passes: succeeded },
@@ -162,6 +221,7 @@ function controls(url, keys, account, now) {
       request: listS3(url, now, s3AccessKeyId, s3SecretAccessKey),
       passes: succeeded,
     },
+    ...ownSigned,
     ...password,
   ]
 }
@@ -174,7 +234,6 @@ function controls(url, keys, account, now) {
 function forgeries(url, keys, account, { userId, anonBuckets }, now) {
   const fresh = issuedClaims(now, 3600)
   const serviceRole = { iss: 'supabase', role: 'service_role', ...fresh }
-  const unsigned = `${part({ alg: 'none', typ: 'JWT' })}.${part(serviceRole)}.`
   const dbSuperuser = signJwt(keys.jwtSecret, { ...serviceRole, role: 'supabase_admin' })
   const publicServiceRole = signJwt(PUBLIC_CLI_DEFAULTS.jwtSecret, serviceRole)
   const user = sub => ({ aud: 'authenticated', role: 'authenticated', sub, ...fresh })
@@ -199,7 +258,7 @@ function forgeries(url, keys, account, { userId, anonBuckets }, now) {
     rest("the Supabase CLI's published anon key", bearer(demoJwt('anon'))),
     rest("the Supabase CLI's published service_role key", bearer(demoJwt('service_role'))),
     rest('a service_role token signed with a made-up secret', bearer(signJwt(randomBytes(48).toString('hex'), serviceRole))),
-    rest('an unsigned service_role token (alg none)', bearer(unsigned)),
+    ...badTokens(keys, serviceRole),
     rest('a made-up sb_secret_ key', { apikey: madeUp('secret') }),
     rest('a made-up sb_publishable_ key', { apikey: madeUp('publishable') }),
     rest("the Supabase CLI's published sb_secret_ key", { apikey: PUBLIC_CLI_DEFAULTS.secretKey }),
@@ -209,7 +268,7 @@ function forgeries(url, keys, account, { userId, anonBuckets }, now) {
     root("the lab's anon key where a secret key is needed", bearer(keys.anonKey), gatewayRefused),
     root("the lab's publishable key where a secret key is needed", { apikey: keys.publishableKey }, gatewayRefused),
     admin("the lab's anon key where service_role is needed", keys.anonKey, forbidden),
-    admin("a signed-in user's token where service_role is needed", signJwt(keys.jwtSecret, user(randomUUID()))),
+    admin("a signed-in user's token where service_role is needed", signAsAuth(keys, user(randomUUID()))),
     admin("a service_role token signed with the Supabase CLI's public secret", publicServiceRole),
     {
       service: AUTH,

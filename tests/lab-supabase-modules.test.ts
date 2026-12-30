@@ -116,6 +116,7 @@ test('Kong routes S3 as sent, and Auth gets the settings of the lab', () => {
     {
       url: 'http://app-a-supabase:8000',
       env: { auth: { GOTRUE_DISABLE_SIGNUP: 'false' } },
+      signing: 'key_pair',
       redirectPaths: ['/auth/callback'],
       adminEmail: 'admin@app-a.test',
       external: [{ kind: 'github_fake', clientId: 'id$1', clientSecret: 'made-up' }],

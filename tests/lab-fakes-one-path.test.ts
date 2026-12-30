@@ -48,7 +48,7 @@ import {
   signInAt,
   startIdpLab,
 } from './helpers/lab-idp-lab.ts'
-import { databaseAnswer, gatewayStdout } from './helpers/lab-supabase-gateway.ts'
+import { databaseAnswer, gatewayStdout, keyPairSigning } from './helpers/lab-supabase-gateway.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { ROOTFUL_DOCKER_PLAN } from './helpers/relay-portability-plans.ts'
 
@@ -416,6 +416,8 @@ function bootWorld(
         const minted = (name: string) => secrets()[`KOVO_SUPABASE_${name}`] ?? ''
         const stack = {
           jwtSecret: minted('JWT_SECRET'),
+          signing: keyPairSigning(minted),
+          now: 0,
           s3AccessKeyId: minted('S3_ACCESS_KEY_ID'),
           s3SecretAccessKey: minted('S3_SECRET_ACCESS_KEY'),
           account: { ...ADA, id: '11111111-1111-4111-8111-111111111111' },
@@ -600,7 +602,7 @@ describe("a lab's Supabase stack", () => {
 
     const record = readFileSync(join(world.home, 'labs', `${world.project}.json`), 'utf8')
     const minted = Object.entries(world.secrets()).filter(([name]) => name.startsWith('KOVO_SUPA'))
-    assert.equal(minted.length, 9)
+    assert.equal(minted.length, 14)
     for (const [name, value] of minted)
       for (const [where, text] of Object.entries({
         record,

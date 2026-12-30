@@ -94,6 +94,7 @@ test('a lab file that asks for another stack than the recorded one is refused be
   for (const manifest of [
     {},
     changed({ auth: { enableSignup: false } }),
+    changed({ auth: { legacyJwtSecret: true } }),
     changed({ storage: { buckets: { a: { public: true } } } }),
   ]) {
     write(manifest)

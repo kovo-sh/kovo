@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { LAB_COMPOSE_FILE, labBoot, labProjectName } from '../../packages/cli/src/lab-boot.mjs'
 import { labRestore } from '../../packages/cli/src/lab-restore.mjs'
 import { noProjects, withEgressFakes } from './lab-egress-engine.ts'
-import { databaseAnswer, gatewayStdout } from './lab-supabase-gateway.ts'
+import { databaseAnswer, gatewayStdout, keyPairSigning } from './lab-supabase-gateway.ts'
 
 const ADA = { email: 'ada@app-a.test', password: 'lab-ada' }
 export const MANIFEST = { supabase: { accounts: [ADA] } }
@@ -78,6 +78,8 @@ export async function booted(
       if (args[1] === '-i' && options?.input?.includes('"requests"')) {
         const lab = {
           jwtSecret: secret('JWT_SECRET'),
+          signing: keyPairSigning(secret),
+          now,
           s3AccessKeyId: secret('S3_ACCESS_KEY_ID'),
           s3SecretAccessKey: secret('S3_SECRET_ACCESS_KEY'),
           account: { ...ADA, id: '11111111-1111-4111-8111-111111111111' },

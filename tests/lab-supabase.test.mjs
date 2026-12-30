@@ -4,6 +4,7 @@
  * The refusal checks are in `lab-supabase-checks.test.mjs`; the real images run in `lab-supabase-docker.test.ts`.
  */
 import assert from 'node:assert/strict'
+import { createPrivateKey, createPublicKey, sign, verify } from 'node:crypto'
 import { readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -44,6 +45,11 @@ const INSTALL = { platform: 'linux', env: {}, installSource: () => ({ kind: 'pac
 
 const ENV = {
   secret: 'KOVO_SUPABASE_JWT_SECRET',
+  secretEncoded: 'KOVO_SUPABASE_JWT_SECRET_BASE64URL',
+  keyId: 'KOVO_SUPABASE_SIGNING_KEY_ID',
+  keyX: 'KOVO_SUPABASE_SIGNING_KEY_X',
+  keyY: 'KOVO_SUPABASE_SIGNING_KEY_Y',
+  keyPrivate: 'KOVO_SUPABASE_SIGNING_KEY_PRIVATE',
   anon: 'KOVO_SUPABASE_ANON_KEY',
   serviceRole: 'KOVO_SUPABASE_SERVICE_ROLE_KEY',
   publishable: 'KOVO_SUPABASE_PUBLISHABLE_KEY',
@@ -102,14 +108,17 @@ describe('minted secrets', () => {
     assert.equal(verifiedClaims(after[ENV.anon], changed).role, 'anon')
     assert.equal(verifiedClaims(after[ENV.serviceRole], changed).role, 'service_role')
     assert.equal(after[ENV.publishable], before[ENV.publishable])
+    assert.equal(Buffer.from(after[ENV.secretEncoded], 'base64url').toString(), changed)
+    assert.equal(after[ENV.keyPrivate], before[ENV.keyPrivate], 'the key pair is no part of it')
   })
 
   test("the Supabase CLI's public defaults are never kept", t => {
-    const { jwtSecret, publishableKey, secretKey, dbPassword } = PUBLIC_CLI_DEFAULTS
+    const { jwtSecret, publishableKey, secretKey, signingKey, dbPassword } = PUBLIC_CLI_DEFAULTS
     const pasted = {
       [ENV.secret]: jwtSecret,
       [ENV.anon]: signJwt(jwtSecret, { role: 'anon', exp: 1983812996 }),
       [ENV.serviceRole]: signJwt(jwtSecret, { role: 'service_role', exp: 1983812996 }),
+      [ENV.keyPrivate]: signingKey,
       [ENV.publishable]: publishableKey,
       [ENV.secretKey]: secretKey,
       [ENV.password]: dbPassword,
@@ -124,6 +133,106 @@ describe('minted secrets', () => {
     mintLabSupabase(world.repo, world.read(), NOW)
     for (const [name, value] of Object.entries(pasted))
       assert.notEqual(world.secrets()[name], value, name)
+  })
+})
+
+describe('the key pair Auth signs with', () => {
+  /** What the variables of the three servers say once compose has filled them in. */
+  const servers = (t, auth, files) => {
+    const world = lab(t, block({ auth }), files)
+    const { doc, supabase } = override(world)
+    const secrets = world.secrets()
+    const env = service =>
+      Object.fromEntries(
+        Object.entries(doc.services[service].environment).map(([name, value]) => [
+          name,
+          String(value).replaceAll(/\$\{(\w+)\}/g, (_, v) => secrets[v]),
+        ]),
+      )
+    const read = [env('supabase-auth'), env('supabase-rest'), env('supabase-storage')]
+    return { secrets, supabase, auth: read[0], rest: read[1], storage: read[2] }
+  }
+  const setting = supabase =>
+    supabaseReports(supabase)[0].settings.find(s => s.name === 'auth.legacyJwtSecret')
+
+  test('Auth alone gets the private key; the others get the public one; all still trust the old secret', t => {
+    const { secrets, supabase, auth, rest, storage } = servers(t, {})
+    const keys = JSON.parse(auth.GOTRUE_JWT_KEYS)
+    const [own, legacy] = keys
+    assert.equal(keys.length, 2)
+    assert.deepEqual(
+      [own.kty, own.crv, own.alg, own.key_ops],
+      ['EC', 'P-256', 'ES256', ['sign', 'verify']],
+    )
+    assert.deepEqual([legacy.kty, legacy.alg, legacy.key_ops], ['oct', 'HS256', ['verify']])
+    assert.equal(Buffer.from(legacy.k, 'base64url').toString(), secrets[ENV.secret])
+    assert.equal(own.d, secrets[ENV.keyPrivate])
+    const { d: _, key_ops: __, ...open } = own
+    // The two halves belong together, and a token signed with one passes with the other.
+    const data = Buffer.from('a token')
+    const signature = sign('sha256', data, createPrivateKey({ key: own, format: 'jwk' }))
+    assert.ok(verify('sha256', data, createPublicKey({ key: open, format: 'jwk' }), signature))
+    const { key_ops: ___, ...secret } = legacy
+    assert.deepEqual(JSON.parse(rest.PGRST_JWT_SECRET), { keys: [open, secret] })
+    assert.deepEqual(JSON.parse(storage.JWT_JWKS), { keys: [open] })
+    assert.equal(storage.AUTH_JWT_SECRET, secrets[ENV.secret])
+    assert.ok(!JSON.stringify([rest, storage]).includes(own.d))
+    assert.deepEqual(setting(supabase), {
+      name: 'auth.legacyJwtSecret',
+      value: false,
+      from: 'hosted-default',
+    })
+  })
+
+  test('with `auth.legacyJwtSecret` the shared secret is the only key, as in an older project', t => {
+    const { secrets, supabase, auth, rest, storage } = servers(t, { legacyJwtSecret: true })
+    assert.equal(auth.GOTRUE_JWT_KEYS, undefined)
+    assert.equal(storage.JWT_JWKS, undefined)
+    for (const value of [auth.GOTRUE_JWT_SECRET, rest.PGRST_JWT_SECRET, storage.AUTH_JWT_SECRET])
+      assert.equal(value, secrets[ENV.secret])
+    assert.deepEqual(setting(supabase), {
+      name: 'auth.legacyJwtSecret',
+      value: true,
+      from: 'lab.json',
+    })
+    const wrong = lab(t, block({ auth: { legacyJwtSecret: 'yes' } })).read()
+    assert.match(wrong.reason, /auth\.legacyJwtSecret must be true or false/)
+  })
+
+  test('a lab from before gets a key pair and keeps every secret it has', t => {
+    const world = lab(t, block())
+    mintLabSupabase(world.repo, world.read(), NOW)
+    const file = join(world.repo, '.kovo/.env')
+    const made = world.secrets()
+    const added = new RegExp(`^(${ENV.secretEncoded}|KOVO_SUPABASE_SIGNING_KEY_\\w+)=.*\n`, 'gm')
+    writeFileSync(file, readFileSync(file, 'utf8').replaceAll(added, ''))
+    const before = world.secrets()
+    assert.equal(Object.keys(before).length, Object.keys(ENV).length - 5)
+    mintLabSupabase(world.repo, world.read(), NOW)
+    const after = world.secrets()
+    assert.deepEqual({ ...after, ...before }, after)
+    assert.equal(after[ENV.secretEncoded], made[ENV.secretEncoded])
+    assert.notEqual(after[ENV.keyPrivate], made[ENV.keyPrivate])
+  })
+
+  test('the public part always follows the private one', t => {
+    const world = lab(t, block())
+    mintLabSupabase(world.repo, world.read(), NOW)
+    const made = world.secrets()
+    const file = join(world.repo, '.kovo/.env')
+    const edit = (from, to) => writeFileSync(file, readFileSync(file, 'utf8').replace(from, to))
+    edit(made[ENV.keyX], made[ENV.keyY])
+    mintLabSupabase(world.repo, world.read(), NOW)
+    assert.deepEqual(world.secrets(), made)
+    // No number a P-256 key can be: a new pair, never a stack that cannot start.
+    for (const broken of ['A'.repeat(43), '_'.repeat(42) + '8', 'short']) {
+      edit(world.secrets()[ENV.keyPrivate], broken)
+      mintLabSupabase(world.repo, world.read(), NOW)
+      const fresh = world.secrets()
+      for (const name of [ENV.keyId, ENV.keyX, ENV.keyY, ENV.keyPrivate])
+        assert.notEqual(fresh[name], made[name], name)
+      assert.equal(fresh[ENV.keyPrivate].length, 43)
+    }
   })
 })
 
@@ -312,11 +421,7 @@ describe('the compose override', () => {
     assert.equal(env.API_EXTERNAL_URL, `${URL_}/auth/v1`)
     assert.equal(env.GOTRUE_MAILER_URLPATHS_CONFIRMATION, `${URL_}/auth/v1/verify`)
     assert.deepEqual([env.GOTRUE_MAILER_AUTOCONFIRM, env.GOTRUE_DISABLE_SIGNUP], ['false', 'true'])
-    assert.ok(
-      !Object.keys(env).some(
-        k => k === 'GOTRUE_JWT_KEYS' || k.startsWith('GOTRUE_EXTERNAL_GOOGLE'),
-      ),
-    )
+    assert.ok(!Object.keys(env).some(k => k.startsWith('GOTRUE_EXTERNAL_GOOGLE')))
   })
 })
 

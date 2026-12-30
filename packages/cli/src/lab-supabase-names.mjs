@@ -2,6 +2,7 @@
 // its variables in `.kovo/.env`, which the override names but never holds.
 import { SUPABASE_DB } from './lab-supabase-checks.mjs'
 import { TEMPLATES_SERVICE } from './lab-supabase-mail.mjs'
+import { signingVariables } from './lab-supabase-signing.mjs'
 
 /** What the gateway's lab-unique name ends in (`labAlias`), and the names a lab file may not use. */
 export const SUPABASE_NAME = 'supabase'
@@ -33,6 +34,11 @@ export const SERVICES = Object.freeze([
 /** The lab's variables in `.kovo/.env`; the lab file passes them to the app under the app's own names. */
 export const VAR = Object.freeze({
   jwtSecret: 'KOVO_SUPABASE_JWT_SECRET',
+  jwtSecretEncoded: 'KOVO_SUPABASE_JWT_SECRET_BASE64URL',
+  signingKeyId: 'KOVO_SUPABASE_SIGNING_KEY_ID',
+  signingKeyX: 'KOVO_SUPABASE_SIGNING_KEY_X',
+  signingKeyY: 'KOVO_SUPABASE_SIGNING_KEY_Y',
+  signingKeyPrivate: 'KOVO_SUPABASE_SIGNING_KEY_PRIVATE',
   anonKey: 'KOVO_SUPABASE_ANON_KEY',
   serviceRoleKey: 'KOVO_SUPABASE_SERVICE_ROLE_KEY',
   publishableKey: 'KOVO_SUPABASE_PUBLISHABLE_KEY',
@@ -44,4 +50,9 @@ export const VAR = Object.freeze({
 })
 /** A compose variable reference: the only way a minted value is named in the override. @param {string} name */
 export const ref = name => `\${${name}}`
+/** The key variables of Auth, PostgREST and Storage. @param {import('./lab-supabase-signing.mjs').SupabaseSigning} signing */
+export const signingEnvironment = signing => signingVariables(signing, {
+  secret: ref(VAR.jwtSecret), k: ref(VAR.jwtSecretEncoded),
+  kid: ref(VAR.signingKeyId), x: ref(VAR.signingKeyX), y: ref(VAR.signingKeyY), d: ref(VAR.signingKeyPrivate),
+})
 export const dbUrl = (role, password) => `postgres://${role}:${password}@${SUPABASE_DB}:5432/postgres`
