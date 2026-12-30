@@ -306,7 +306,7 @@ function sqliteConn(conn: DbConnection): SqliteConnection {
 
 async function resolve(
   conn: DbConnection,
-  exec: DbPlantExecutor,
+  exec: Pick<DbPlantExecutor, 'run'>,
   signal: AbortSignal,
 ): Promise<ResolvedClient> {
   const file = sqliteConn(conn)

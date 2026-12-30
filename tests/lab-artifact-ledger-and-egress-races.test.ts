@@ -42,6 +42,7 @@ import type {
 } from '../src/server/runtime/sandbox/container-supervisor.ts'
 import { hostForkIo } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
 import { noSiblings } from './helpers/fork-db-ports.ts'
+import { noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 
 const SUPERVISOR = new URL('../src/server/runtime/sandbox/container-supervisor.ts', import.meta.url)
   .href
@@ -284,7 +285,11 @@ describe('a fork bridge whose create was aborted', () => {
         throw new Error('no server to exec in')
       }
       const lifetimeSignal = new AbortController().signal
-      const exec = { run: async () => spawn(), readSession: { spawn, lifetimeSignal } }
+      const exec = {
+        run: async () => spawn(),
+        listSqliteFiles: noSqliteSearch,
+        readSession: { spawn, lifetimeSignal },
+      }
       const io = hostForkIo({ docker, exec, supervisor: h.supervisor })
       const ledger: ForkLedger = { runId: RUN, created: [] }
       const launch = {

@@ -18,7 +18,7 @@ import { chmodSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
-import { LAB_PROXY_IMAGE_DEFAULT } from '../src/server/lab-proxy.ts'
+import { LAB_PROXY_IMAGE_DEFAULT, listDockerSqliteFiles } from '../src/server/lab-proxy.ts'
 import { ContainerSupervisor } from '../src/server/lab-runner.ts'
 import { listenDisposableStream } from '../src/server/runtime/disposable-handles.ts'
 import type {
@@ -159,6 +159,7 @@ async function forkMountRoundTrip(t: TestContext): Promise<void> {
     docker,
     exec: {
       run: (argv: readonly string[], s?: AbortSignal) => docker([...argv], s),
+      listSqliteFiles: listDockerSqliteFiles,
       readSession: HERMETIC_READS,
     },
     supervisor: new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid }),

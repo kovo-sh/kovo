@@ -20,10 +20,14 @@ import type {
   S0Finding,
   S0Reading,
 } from '../../src/server/runtime/lab/lab-s0-forkability.ts'
+import { noSqliteSearch } from './hermetic-db-reads.ts'
 
 const attest = (finding: S0Finding, signal: AbortSignal): Promise<S0Reading> =>
   attestS0Forkability({
-    exec: { run: argv => Promise.reject(new Error(`no engine to run ${argv.join(' ')}`)) },
+    exec: {
+      listSqliteFiles: noSqliteSearch,
+      run: argv => Promise.reject(new Error(`no engine to run ${argv.join(' ')}`)),
+    },
     meter: new ContainerSpawnMeter(),
     survey: () => Promise.resolve(finding),
     signal,

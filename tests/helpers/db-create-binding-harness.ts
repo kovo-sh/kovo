@@ -46,7 +46,7 @@ import { listenDisposable } from './disposable.ts'
 import { attestedPersonas, proveHostTestPorts } from './prove-host-test-ports.ts'
 import { printedRows, runFakeSqlite3Cli } from './fake-sqlite3-cli.ts'
 import { SealedRunBroker } from './sealed-run-broker.ts'
-import { HERMETIC_READS } from './hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './hermetic-db-reads.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -144,6 +144,7 @@ function sqliteExecutor(): DbPlantExecutor {
         return printedRows(db, sql)
       })
     },
+    listSqliteFiles: noSqliteSearch,
     readSession: HERMETIC_READS,
   }
 }

@@ -1,7 +1,7 @@
 /**
  * DJ-DBDIFF S2: lab DB discovery for both lab shapes (`layer: runtime`), closing the `LabDbScope` gap for targets the
  * `LabRunner` booted itself. Both scopes reuse the ONE container-to-connection path (`candidateConnections`:
- * `inspectContainerMeta` env / `serverConnection` for PostgreSQL / MySQL / MariaDB, `discoverSqliteFiles` for SQLite):
+ * `inspectContainerMeta` env / `serverConnection` for PostgreSQL / MySQL / MariaDB, `findSqlite` for SQLite):
  *  - `kovo_lab`: every container stamped `dev.kovo.run=<runId>` (`LAB_LABELS.run`), the run's own booted lab;
  *  - `compose_project`: a warm-farm compose project (`labDbConnections`, its DSN-alias anchoring included);
  *  - `attach_origin`: a running target attached by its loopback origin, resolved to its compose project through the

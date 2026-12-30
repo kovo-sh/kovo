@@ -7,7 +7,7 @@ import { spawnSync } from 'node:child_process'
 import { cpSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs'
 import { join, posix } from 'node:path'
 import type { TestContext } from 'node:test'
-import { EngineArgvExitError } from '../../src/server/runtime/lab/container-engine-runner.ts'
+import { EngineArgvExitError } from '../../src/server/runtime/lab/engine-argv-exit-error.ts'
 import { flagValues } from './pg-fork-server-engine.ts'
 
 interface HostMount {

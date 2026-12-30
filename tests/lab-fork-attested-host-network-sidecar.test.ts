@@ -16,7 +16,7 @@ import type { DockerRunner } from '../src/server/runtime/lab/lab-proxy-spec.ts'
 import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
 import { ContainerSupervisor } from '../src/server/runtime/sandbox/container-supervisor.ts'
 import { hostAttachForks } from './helpers/fork-db-ports.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 import type { ShimContainer } from './helpers/sealed-egress-docker-shim.ts'
 import { composeTopology, dockerShim } from './helpers/sealed-egress-lab.ts'
 import { withEnv } from './helpers/with-env.ts'
@@ -47,7 +47,7 @@ async function readingWith(t: TestContext, bridgePeers: readonly string[]) {
     watchForkSensors: async () => async () => undefined,
     s0: new S0Ledger(),
     docker,
-    exec: { run: shim.run, readSession: HERMETIC_READS },
+    exec: { run: shim.run, listSqliteFiles: noSqliteSearch, readSession: HERMETIC_READS },
     discover: async () => ({ kind: 'discovered', conns: [] }),
     supervisor: new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid }),
     healthTimeoutMs: 1_000,

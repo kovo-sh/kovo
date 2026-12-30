@@ -48,7 +48,7 @@ import {
   type BracketScenario,
 } from './helpers/dj-dbop-bracket.ts'
 import { printedRows } from './helpers/fake-sqlite3-cli.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 
 // ---- runtime: the composite-key capture and its omitted tables, over a real SQLite file ----
 
@@ -97,6 +97,7 @@ function sqliteExecutor(): DbPlantExecutor {
         db.close()
       }
     },
+    listSqliteFiles: noSqliteSearch,
     readSession: HERMETIC_READS,
   }
 }

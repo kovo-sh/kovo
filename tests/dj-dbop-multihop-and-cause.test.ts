@@ -39,7 +39,7 @@ import {
 } from '../src/server/runtime/lab/lab-db-row-ownership.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { printedRows, runFakeSqlite3Cli } from './helpers/fake-sqlite3-cli.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 
 const marker = (): string => `kovo_tc_${randomBytes(16).toString('hex')}`
 const PERSONAS: readonly LabPlantPersona[] = [
@@ -90,6 +90,7 @@ function sqliteExecutor(): DbPlantExecutor {
         return printedRows(db, sql)
       })
     },
+    listSqliteFiles: noSqliteSearch,
     readSession: HERMETIC_READS,
   }
 }

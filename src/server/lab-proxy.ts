@@ -4,8 +4,10 @@ import { isAbsolute, join } from 'node:path'
 import { awaitOriginRecovery, recordOriginBootFacts } from './boundary/transport/origin-recovery-probe.ts'
 import { relayHostArgs } from './runtime/sandbox/worker-backend-portability.ts'
 import { parseComposeDocument } from './compose-parse.ts'
-import { runEngineArgv, runEngineArgvSync } from './runtime/lab/container-engine-runner.ts'
+import { listSqliteFiles, runEngineArgv, runEngineArgvSync } from './runtime/lab/container-engine-runner.ts'
+import type { DbPlantExecutor } from './runtime/lab/db-plant.ts'
 import type { SandboxRuleRole } from './runtime/lab/sandbox-rule.ts'
+import { runtimeConfigEnv } from './core/config/index.ts'
 import { MAX_SERVICE_COUNT } from './core/compose/compose-parse-limits.ts'
 import type { ComposeHealthcheckSpec, ParsedComposeDocument } from './compose-parse.ts'
 import { choosePrimaryService, validateComposeServiceSource } from './runtime/lab/lab-proxy-compose.ts'
@@ -546,6 +548,10 @@ export function runDocker(
 ): Promise<string> {
   return runEngineArgv(args, signal, role, process.env)
 }
+
+/** What lists the SQLite files of a container beside {@link runDocker}. */
+export const listDockerSqliteFiles: DbPlantExecutor['listSqliteFiles'] = (query, signal) =>
+  listSqliteFiles(query, signal, runtimeConfigEnv())
 
 export function spawnDockerSync(args: string[], timeoutMs = 5_000): string {
   return runEngineArgvSync(args, timeoutMs, process.env)

@@ -204,8 +204,7 @@ function commandIn(container: string, argv: readonly string[]): Command {
 }
 
 /** Runs the readers' `exec` commands through the API. */
-const executorIn = (engine: Engine, container: string): DbPlantExecutor => ({
-  readSession: { kind: 'startup_one_shot' },
+const executorIn = (engine: Engine, container: string): Pick<DbPlantExecutor, 'run'> => ({
   run: async (argv, signal) => {
     const done = await engine.exec(container, commandIn(container, argv), signal)
     if (done.exitCode === 0) return done.stdout
@@ -430,17 +429,6 @@ export async function serverDataFolder(
 ): Promise<string> {
   const { run } = await opened(engine, connectionIn(container, login), signal)
   return (await run(SERVERS[login.engine].dataFolder)).trim()
-}
-
-/** How a SQLite database file starts. */
-const SQLITE_MAGIC = Buffer.from('SQLite format 3\0', 'latin1')
-
-/** The paths of the SQLite databases in one tar stream, as it names them. */
-export async function sqliteFilesIn(stream: AsyncIterable<Buffer>): Promise<string[]> {
-  const found: string[] = []
-  for await (const { path, start } of tarFiles(stream, SQLITE_MAGIC.length))
-    if (start.equals(SQLITE_MAGIC)) found.push(path)
-  return found
 }
 
 /** What SQLite keeps beside a database while it is open: committed rows may be in no other place. */

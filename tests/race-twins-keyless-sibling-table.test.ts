@@ -28,7 +28,7 @@ import {
   databasesOf,
 } from './helpers/fork-db-ports.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
@@ -176,6 +176,7 @@ const portOver = (connections: readonly DbConnection[]): DbSnapshotPort =>
   bindLabDbSnapshotPort({
     exec: {
       run: async argv => runFakeSqlite3Cli(argv, dir, printedRows),
+      listSqliteFiles: noSqliteSearch,
       readSession: HERMETIC_READS,
     },
     connections: async () => ({ conns: [...connections], gaps: [] }),

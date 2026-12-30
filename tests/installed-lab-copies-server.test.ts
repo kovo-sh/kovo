@@ -40,7 +40,7 @@ import { listenDisposable } from './helpers/disposable.ts'
 import { holdEnv } from './helpers/env-hold.ts'
 import { fakeLabCopyGate } from './helpers/fake-lab-copy-gate.ts'
 import { printedRows, runFakeSqlite3Cli } from './helpers/fake-sqlite3-cli.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 import { createSeamScanSharedHost } from './helpers/seam-scan-runtime.ts'
 
 const never = new AbortController().signal
@@ -175,6 +175,7 @@ test('a runner serves an installed lab without one command to its engine', async
   const gate = await fakeLabCopyGate(t)
   const runner = new LabRunner({
     ...{ stateDir: scratch(t), env: { ...process.env, KOVO_ALLOW_LOCAL_LAB: '1' } },
+    listSqliteFiles: noSqliteSearch,
     docker: argv => Promise.reject(new Error(`asked the engine to ${argv.join(' ')}`)),
   })
   const port = runner.forkPortFor('run-a', { kind: 'installed_lab', ...gate.at })
@@ -219,6 +220,7 @@ test('the rows of a copy tell its readers what a client in its container would',
   const client = bindForkDbSnapshotPort({
     exec: {
       run: async argv => runFakeSqlite3Cli(argv, dir, printedRows),
+      listSqliteFiles: noSqliteSearch,
       readSession: HERMETIC_READS,
     },
     conns: [{ engine: 'sqlite', container: 'app', file }],
@@ -329,6 +331,7 @@ test('the report says in plain words why a scan got no copy, once for each reaso
   gate.refuse('freeze', 'other_service', false)
   const runner = new LabRunner({
     ...{ stateDir: scratch(t), env: { ...process.env, KOVO_ALLOW_LOCAL_LAB: '1' } },
+    listSqliteFiles: noSqliteSearch,
     docker: () => Promise.reject(new Error('no engine')),
   })
   const scope = { kind: 'installed_lab', ...gate.at } as const

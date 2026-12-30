@@ -60,7 +60,7 @@ import {
   testProveHostCore,
   testProvePersona,
 } from './helpers/prove-host-test-ports.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -193,6 +193,7 @@ function sqliteExecutor(): DbPlantExecutor {
         return printedRows(db, sql)
       })
     },
+    listSqliteFiles: noSqliteSearch,
     readSession: HERMETIC_READS,
   }
 }

@@ -64,6 +64,10 @@ function guestQueriesReported(exec: ForkDbExecutor): DbPlantExecutor {
           report('one_shot')
           return exec.run(argv, signal)
         },
+        listSqliteFiles: (query, signal) => {
+          report('one_shot')
+          return exec.listSqliteFiles(query, signal)
+        },
         readSession:
           'spawn' in readSession
             ? {

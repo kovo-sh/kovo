@@ -21,6 +21,7 @@ import type { SupervisedTargetState } from '../src/server/runtime/sandbox/contai
 import { LabRunner } from '../src/server/lab-runner.ts'
 import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 
 const OWNER_PID = 5_001
 const IMAGE = 'kovo-lab-img-app-1:local'
@@ -193,7 +194,7 @@ describe('cleanupDockerArtifacts retains its residual (no caller can leak it)', 
         throw new Error('Error: network has active endpoints')
       return ''
     }
-    const runner = new LabRunner({ docker, stateDir })
+    const runner = new LabRunner({ listSqliteFiles: noSqliteSearch, docker, stateDir })
     writeLabRunRecord(stateDir, {
       version: 1,
       runId,

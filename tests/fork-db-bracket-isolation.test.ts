@@ -38,7 +38,7 @@ import {
   type LoopbackPersona,
 } from './helpers/universal-prove-loopback.ts'
 import { FORK_IDLE, NO_FORK_DB, FRESH_FORK_POD } from './helpers/fork-db-ports.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 import { newSharedRoundForkLedger } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
@@ -189,6 +189,7 @@ async function prove(t: TestContext, on: 'live' | 'auto' | 'fork', proof: Proof,
           return printedRows(db, sql)
         })
       },
+      listSqliteFiles: noSqliteSearch,
       readSession: HERMETIC_READS,
     },
     connections: async () => ({

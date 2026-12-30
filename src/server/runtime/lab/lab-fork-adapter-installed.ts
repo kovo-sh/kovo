@@ -130,11 +130,12 @@ class FrozenLab {
     this.#onForkable = onForkable
     this.#ledger = ledger
     const key = { id: at.lab }
+    const none = () => Promise.reject(new Error('lab copy: the server has no engine'))
     this.pool = new LabForkPool({
       label: 'lab copy',
       now: () => performance.now(),
       s0: new S0Ledger(),
-      exec: { run: () => Promise.reject(new Error('lab copy: the server has no engine')) },
+      exec: { run: none, listSqliteFiles: none },
       originOf: () => at.origin,
       keyOf: () => key,
       start: (_runId, signal) => this.#start(signal),

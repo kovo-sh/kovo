@@ -28,7 +28,7 @@ import { checkPerfBudget } from './helpers/perf-budget.ts'
 import { loopbackApp, withForkIngress } from './helpers/fork-ingress-engine.ts'
 import { flagValues, pgForkEngine } from './helpers/pg-fork-server-engine.ts'
 import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 import { hostAttachForks, FRESH_STATE } from './helpers/fork-db-ports.ts'
 
 const ORIGIN = 'http://127.0.0.1:18080'
@@ -137,7 +137,11 @@ function harness(t: TestContext, engine: ReturnType<typeof fakeEngine>, healthTi
     watchForkSensors: async () => async () => undefined,
     s0: new S0Ledger(),
     docker: engine.docker,
-    exec: { run: (argv, signal) => engine.docker([...argv], signal), readSession: HERMETIC_READS },
+    exec: {
+      run: (argv, signal) => engine.docker([...argv], signal),
+      listSqliteFiles: noSqliteSearch,
+      readSession: HERMETIC_READS,
+    },
     discover: async () => ({ kind: 'discovered', conns: [LIVE_PG] }),
     supervisor,
     healthTimeoutMs,

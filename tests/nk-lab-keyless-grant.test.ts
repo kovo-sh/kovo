@@ -21,7 +21,7 @@ import { evaluateActorLink } from '../src/server/kernel/causal/db-row-actor-link
 import { rowKey } from '../src/server/kernel/causal/db-row-ownership.ts'
 import { labSnapshotOf } from '../src/server/verify/coding-prove/prove-db-grant-closure.ts'
 import { printedRows } from './helpers/fake-sqlite3-cli.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 import { loneScopeOf } from './helpers/db-scope-read.ts'
 
 const INVOICE = '5e0b7c21-d9a4-4b6e-8c3f-1a2b3c4d5e6f'
@@ -41,6 +41,7 @@ const executor: DbPlantExecutor = {
       db.close()
     }
   },
+  listSqliteFiles: noSqliteSearch,
   readSession: HERMETIC_READS,
 }
 

@@ -1,18 +1,17 @@
 /**
  * DJ-DB-OWNERSHIP-PLANE G9 (<5s, `$0`, Rung 1):
- *   1. `discoverSqliteFiles` reads every file's 16-byte header in batched `head -c 16 -v` runs inside ONE `find`
- *      (no per-file `od` fork): extensionless SQLite files are found, a text file naming the SQLite header and a file
- *      whose bytes mimic a `head` header line are not, pruned trees stay pruned; a `head` without `-v` falls back to the
- *      `od` listing, and a real `EACCES` failure still fails closed with its `Permission denied` diagnostic;
+ *   1. `findSqlite` reads every file's 16-byte header in batched `head -c 16 -v` runs inside ONE `find`: extensionless
+ *      SQLite files are found, a text file naming the SQLite header and a file whose bytes mimic a `head` header line are
+ *      not, pruned trees stay pruned; an image without a usable `find` or `head` is read from outside, and a real `EACCES`
+ *      failure still fails closed with its `Permission denied` diagnostic;
  *   2. lab containers are inspected and searched concurrently, connections kept in container order;
  *   3. a `kovo.probe` read disclosing ONE of two rows of bob's that share `pk = 1` (different tables) replays and
  *      confirms on the DB read bracket; a probe disclosing both, or served to the third tenant too, never confirms.
  * Synthetic names only (`records`, `notes`, `principal_a` / `principal_b` / `principal_c`).
  */
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -26,8 +25,9 @@ import type { BrokerHttpRequest, Grant } from '../src/server/boundary/transport/
 import { responseWireRequestAttestationOf } from '../src/server/boundary/transport/broker-response-custody.ts'
 import { hostWireAuthCustodyOf } from '../src/server/boundary/transport/wire-auth-atoms.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
+import { EngineArgvExitError } from '../src/server/runtime/lab/engine-argv-exit-error.ts'
 import type { DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
-import { discoverSqliteFiles } from '../src/server/runtime/lab/lab-db-discovery.ts'
+import { findSqlite } from '../src/server/runtime/lab/lab-db-discovery.ts'
 import { labDbConnections } from '../src/server/runtime/lab/lab-db-plant-startup.ts'
 import { discoverKovoLabDbConnections } from '../src/server/runtime/lab/lab-db-scope-kovo.ts'
 import { bindLabDbSnapshotPort } from '../src/server/runtime/lab/lab-db-snapshot-binding.ts'
@@ -37,7 +37,8 @@ import { bindProberIdentityPort } from '../src/server/verify/fact-log-prober-ide
 import { listenDisposable } from './helpers/disposable.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { printedRows } from './helpers/fake-sqlite3-cli.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
+import { sqliteFiles, treeFiles, treeProgram } from './helpers/sqlite-archives.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -74,121 +75,98 @@ function appTree(): string {
   return app
 }
 
-/** `exec <ctr> find ...` run by the host's real `find` (its `-exec head` / `od` the host's real binaries). */
-const realFind = (argv: readonly string[]): string =>
-  execFileSync('find', argv.slice(3), { encoding: 'utf8' })
-
 describe('G9-1: batched `head -c 16 -v` SQLite discovery', () => {
+  const places = { mounts: [], ram: { tmpfs: [], shm: 'absent' } } as const
+  const tree = treeFiles(path => path)
+  const program = async (argv: readonly string[]) =>
+    (await treeProgram(argv, path => path)) ?? assert.fail(argv.join(' '))
+  /** What is found in `workdir` when the engine answers by `list` and `run`, and the programs it was asked for, in order. */
+  const find = async (
+    workdir: string,
+    list: DbPlantExecutor['listSqliteFiles'] = tree,
+    run: DbPlantExecutor['run'] = program,
+  ) => {
+    const log: (readonly string[])[] = []
+    const asked = (argv: readonly string[]): void => {
+      assertSandboxRuleArgv(argv, 'lab')
+      log.push(argv)
+    }
+    const exec: DbPlantExecutor = {
+      run: async (argv, on) => (asked(argv), run(argv, on)),
+      listSqliteFiles: async (query, on) => (asked(query.argv), list(query, on)),
+      readSession: HERMETIC_READS,
+    }
+    const meta = { id: 'ctr-app', env: new Map<string, string>(), workdir, ...places }
+    const found = await findSqlite(meta, exec, signal)
+    return { found, log, programs: log.map(argv => (argv[0] === 'exec' ? argv[2] : argv[0])) }
+  }
+  const only = (files: readonly string[]) => ({ files, unread: [], awaited: [], notes: [] })
+  const databasesOf = (app: string) => [join(app, 'data', 'app.db'), join(app, 'data', 'store')]
+
   it('one find batches headers through head: extensionless SQLite found, mimics and pruned trees not', async () => {
     const app = appTree()
-    const log: string[][] = []
-    const exec: DbPlantExecutor = {
-      async run(argv) {
-        assertSandboxRuleArgv(argv, 'lab')
-        log.push([...argv])
-        assert.equal(argv[2], 'find')
-        return realFind(argv)
-      },
-      readSession: HERMETIC_READS,
-    }
-    const found = await discoverSqliteFiles(
-      { id: 'ctr-app', workdir: app, mounts: [], ram: { tmpfs: [], shm: 'absent' } },
-      exec,
-      signal,
-    )
-    assert.deepEqual(found, {
-      kind: 'files',
-      files: [join(app, 'data', 'app.db'), join(app, 'data', 'store')],
-      unsearchable: [],
-    })
+    const { found, log } = await find(app)
+    assert.deepEqual(found, only(databasesOf(app)))
     assert.equal(log.length, 1)
-    const argv = log[0]!
-    assert.ok(argv.includes('*.db'))
-    const exec0 = argv.indexOf('-exec')
-    assert.deepEqual(argv.slice(exec0), ['-exec', 'head', '-c', '16', '-v', '{}', '+'])
-    assert.ok(!argv.includes('od'))
+    assert.deepEqual(log[0]!.slice(-7), ['-exec', 'head', '-c', '16', '-v', '{}', '+'])
   })
 
-  it('batch boundaries: a glued -print line and a glued next-batch header parse exactly; file bytes list nothing', async () => {
-    const root = '/srv/app'
-    const out = [
-      `${root}/a.db\n`,
-      // Batch 1: a foreign file whose bytes mimic a header line and a listed path, then a SQLite file.
-      `==> ${root}/x/mimic <==\nzz\n/srv/app/f.db`,
-      `\n==> ${root}/x/live <==\nSQLite format 3\0`,
-      // A -print line glued to batch 1's last body (head prints no trailing newline).
-      `${root}/b.sqlite\n`,
-      // Batch 2 glued after a foreign last body: the body ends where the next batch's header starts.
-      `==> ${root}/x/blob <==\n0123456789abcdef`,
-      `${root}/c.db\n`,
-      `==> ${root}/x/tail <==\nSQLite format 3\0`,
-    ].join('')
-    const exec: DbPlantExecutor = {
-      async run(argv) {
-        assertSandboxRuleArgv(argv, 'lab')
-        return out
-      },
-      readSession: HERMETIC_READS,
-    }
-    const found = await discoverSqliteFiles(
-      { id: 'ctr-app', workdir: root, mounts: [], ram: { tmpfs: [], shm: 'absent' } },
-      exec,
-      signal,
-    )
-    assert.deepEqual(found, {
-      kind: 'files',
-      files: [
-        `${root}/a.db`,
-        `${root}/b.sqlite`,
-        `${root}/c.db`,
-        `${root}/x/live`,
-        `${root}/x/tail`,
-      ],
-      unsearchable: [],
-    })
-  })
-
-  it('a head without -v falls back to the od listing and still finds the extensionless SQLite file', async () => {
+  it('an image without find, or with a head that prints no first bytes, is read from outside, and is asked once', async () => {
     const app = appTree()
-    const exec: DbPlantExecutor = {
-      async run(argv) {
-        assertSandboxRuleArgv(argv, 'lab')
-        if (argv[2] === 'id') return argv[3] === '-u' ? '0\n' : '0\n'
-        assert.equal(argv[2], 'find')
-        if (argv.includes('head')) throw new Error("head: invalid option -- 'v'")
-        assert.ok(argv.includes('od'))
-        return realFind(argv)
-      },
-      readSession: HERMETIC_READS,
+    const listing =
+      (why: Error): typeof tree =>
+      async (query, on) => {
+        if (query.shows === 'heads') throw why
+        return tree(query, on)
+      }
+    const gone = 'exec: "find": executable file not found in $PATH'
+    const noFind = await find(app, listing(new EngineArgvExitError(gone, 127, '')))
+    assert.deepEqual(noFind.programs, ['find', 'cp'])
+    const noFirstBytes = listing(new Error("head: invalid option -- 'v'"))
+    const noHead = await find(app, noFirstBytes, async () => '')
+    assert.deepEqual(noHead.programs, ['find', 'find', 'cp'])
+    for (const [{ found }, program] of [
+      [noFind, 'find'],
+      [noHead, 'head'],
+    ] as const) {
+      const notes = [`the image has no usable ${program}: read from outside`]
+      assert.deepEqual(found, { ...only(databasesOf(app)), notes })
     }
-    const found = await discoverSqliteFiles(
-      { id: 'ctr-app', workdir: app, mounts: [], ram: { tmpfs: [], shm: 'absent' } },
-      exec,
-      signal,
-    )
-    assert.deepEqual(found, {
-      kind: 'files',
-      files: [join(app, 'data', 'app.db'), join(app, 'data', 'store')],
-      unsearchable: [],
-    })
   })
 
   it('a real EACCES failure of the root user fails closed, its Permission denied diagnostic kept', async () => {
-    const exec: DbPlantExecutor = {
-      async run(argv) {
-        assertSandboxRuleArgv(argv, 'lab')
-        if (argv[2] === 'id') return '0\n'
-        throw new Error("find: '/srv/app/private': Permission denied")
-      },
-      readSession: HERMETIC_READS,
+    const denied = async () => {
+      throw new Error("find: '/srv/app/private': Permission denied")
     }
-    const found = await discoverSqliteFiles(
-      { id: 'ctr-app', workdir: '/srv/app', mounts: [], ram: { tmpfs: [], shm: 'absent' } },
-      exec,
-      signal,
+    const { found, programs } = await find('/srv/app', denied, async argv => {
+      if (argv[2] === 'id') return '0\n'
+      return argv[3] === '/dev/null' ? '==> /dev/null <==\n' : denied()
+    })
+    assert.deepEqual(found.files, [])
+    assert.match(found.unread.join(), /^find: .*Permission denied/)
+    assert.ok(!programs.includes('cp'), 'an image that has find is never read from outside')
+  })
+
+  it('a file the user of the app may not read hides no other, and the engine says what it is', async t => {
+    const app = appTree()
+    const [locked, folder] = [join(app, 'data', 'locked.db'), join(app, 'private')]
+    sqliteAt(locked)
+    sqliteAt(join(folder, 'inside.db'))
+    writeAt(join(app, 'data', 'secret.key'), Buffer.alloc(32))
+    for (const path of [locked, folder, join(app, 'data', 'secret.key')]) chmodSync(path, 0)
+    t.after(() => chmodSync(folder, 0o700))
+    const { found, log } = await find(app, async (query, on) =>
+      query.shows === 'file' ? ['itself'] : tree(query, on),
     )
-    assert.equal(found.kind, 'failed')
-    assert.match(found.kind === 'failed' ? found.detail : '', /^find: .*Permission denied/)
+    const [plain, store] = databasesOf(app)
+    assert.deepEqual(found, {
+      ...only([plain!, locked, store!]),
+      notes: [`unsearchable ${folder}`],
+    })
+    const heads = log.filter(argv => argv.includes('+15c')).map(argv => argv.at(-1))
+    assert.deepEqual(heads, ['+', '+'], 'never a process for each file')
+    const asked = log.filter(argv => argv[0] === 'cp')
+    assert.deepEqual(asked, [['cp', '-L', `ctr-app:${locked}`, '-']])
   })
 })
 
@@ -214,10 +192,11 @@ describe('G9-2: concurrent container inspection and candidate discovery', () => 
           const id = argv.at(-1)!
           return slow(id, JSON.stringify([`/lab-${id}`, [], '/srv', [], {}]))
         }
-        const id = argv[1]!
-        if (argv[2] === 'find') return slow(id, `/srv/${id}.db\n`)
-        if (argv[2] === 'od') return SQLITE_HEX
         throw new Error(`unexpected ${argv.join(' ')}`)
+      },
+      async listSqliteFiles(query, on) {
+        const id = query.argv[1]!
+        return slow(id, await sqliteFiles([`/srv/${id}.db`])(query, on))
       },
       readSession: HERMETIC_READS,
     }
@@ -315,6 +294,7 @@ function sqliteExecutor(): DbPlantExecutor {
         db.close()
       }
     },
+    listSqliteFiles: noSqliteSearch,
     readSession: HERMETIC_READS,
   }
 }

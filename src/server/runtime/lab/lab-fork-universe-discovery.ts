@@ -6,7 +6,7 @@
 import type { DbConnection, DbPlantExecutor } from './db-plant.ts'
 import { discoverKovoLabDbConnections } from './lab-db-scope-kovo.ts'
 import type { KovoLabDbScope } from './lab-db-scope-kovo.ts'
-import { expandServerSiblingDatabases, unlistedGaps } from './lab-db-anchor.ts'
+import { expandServerSiblingDatabases, isUnreadDb, unlistedGaps } from './lab-db-anchor.ts'
 import { surveyDbCandidates } from './lab-db-server-candidates.ts'
 
 /**
@@ -41,8 +41,9 @@ export async function discoverLabForkLiveDbs(
   excludeContainerIds: ReadonlySet<string> = new Set(),
 ): Promise<LabForkLiveDbDiscovery> {
   const found = await discoverKovoLabDbConnections(exec, scope, signal, excludeContainerIds)
-  if (found.gaps.length > 0) {
-    const gaps = found.gaps.map(gap => `${gap.reason}: ${gap.detail}`)
+  const unread = found.gaps.filter(isUnreadDb)
+  if (unread.length > 0) {
+    const gaps = unread.map(gap => `${gap.reason}: ${gap.detail}`)
     return { kind: 'gaps', reason: 'db_discovery_incomplete', gaps }
   }
   const expanded = await expandServerSiblingDatabases(found.conns, exec, signal)

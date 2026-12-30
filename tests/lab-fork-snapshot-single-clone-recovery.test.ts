@@ -52,6 +52,7 @@ import {
   published,
 } from './helpers/vm-host-artifacts.ts'
 import { strangerOwned } from './helpers/owner-labels.ts'
+import { listDockerSqliteFiles } from '../src/server/lab-proxy.ts'
 
 describe('a run over one sealed template', () => {
   it('clones again after a start that QEMU refused', async t => {
@@ -253,6 +254,7 @@ it(
       runEngineArgv(argv, signal, role ?? 'lab', process.env)
     const run: DbPlantExecutor = {
       run: (argv, signal) => engine([...argv], signal),
+      listSqliteFiles: listDockerSqliteFiles,
       readSession: { kind: 'startup_one_shot' },
     }
     const stateDir = join(dir, 'state')

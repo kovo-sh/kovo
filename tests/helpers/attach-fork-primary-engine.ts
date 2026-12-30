@@ -16,7 +16,7 @@ import { loopbackApp, withForkIngress } from './fork-ingress-engine.ts'
 import { flagValues, pgForkEngine } from './pg-fork-server-engine.ts'
 import type { PgForkEngineHost } from './pg-fork-server-engine.ts'
 import { S0Ledger } from '../../src/server/runtime/lab/lab-s0-forkability.ts'
-import { HERMETIC_READS } from './hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './hermetic-db-reads.ts'
 import { hostAttachForks } from './fork-db-ports.ts'
 
 export const ATTACH_RUN = 'run-owner'
@@ -122,7 +122,11 @@ export async function attachedStack(
     watchForkSensors: async () => async () => undefined,
     s0: new S0Ledger(),
     docker,
-    exec: { run: (argv, signal) => docker([...argv], signal), readSession: HERMETIC_READS },
+    exec: {
+      run: (argv, signal) => docker([...argv], signal),
+      listSqliteFiles: noSqliteSearch,
+      readSession: HERMETIC_READS,
+    },
     discover: async () => ({
       kind: 'discovered',
       conns: [

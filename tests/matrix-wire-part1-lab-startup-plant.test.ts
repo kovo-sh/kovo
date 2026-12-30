@@ -38,7 +38,8 @@ import { spawnAsync } from './helpers/spawn-async.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { printedRows } from './helpers/fake-sqlite3-cli.ts'
 import { catalogAnswer } from './helpers/db-row-stream.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
+import { shimListings, sqliteFiles } from './helpers/sqlite-archives.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -111,7 +112,6 @@ function stubEngine(dbFile: string, argvLog: string[][]): DbPlantExecutor {
         return JSON.stringify([c.name, c.env, '/srv/app'])
       }
       assert.equal(verb, 'exec')
-      if (argv[2] === 'find') return '' // no SQLite file beyond the env-named one in the container mounts
       if (argv[2] !== 'sqlite3')
         throw new Error(`Docker command failed (exec): ${argv[2]} not found`)
       assert.equal(argv[1], 'ctr-app')
@@ -127,6 +127,10 @@ function stubEngine(dbFile: string, argvLog: string[][]): DbPlantExecutor {
       } finally {
         db.close()
       }
+    },
+    listSqliteFiles: (query, on) => {
+      argvLog.push([...query.argv])
+      return sqliteFiles([CONTAINER_DB_FILE])(query, on)
     },
     readSession: HERMETIC_READS,
   }
@@ -358,8 +362,8 @@ interface FakeContainer {
   readonly env: readonly string[]
   /** In-container files `cat` can read (secret mounts). */
   readonly files: Readonly<Record<string, string>>
-  /** Directories that exist in the container (`test` sees them as non-regular). */
-  readonly dirs?: readonly string[]
+  /** SQLite files that no client here can open. */
+  readonly unopened?: readonly string[]
   /** `inspect .Mounts` (a `_FILE` secret is read only under a read-only `/run/*` mount). */
   readonly mounts?: readonly { readonly Destination: string; readonly RW: boolean }[]
   /** The in-container SQLite file and the host temp file standing in for it. */
@@ -403,12 +407,6 @@ function containerEngine(
       }
       const c = containers[argv[i]!]!
       const [cmd, ...rest] = argv.slice(i + 1)
-      if (cmd === 'find') return ''
-      if (cmd === 'test') {
-        // Every other path is a regular file (`! -f` fails) or absent (`-e` fails).
-        if (c.dirs?.includes(rest.at(-1)!)) return ''
-        throw new Error('Docker command failed (exec): exit 1')
-      }
       if (cmd === 'cat') {
         assert.equal(rest[0], '--')
         const body = c.files[rest[1]!]
@@ -440,6 +438,13 @@ function containerEngine(
         return serverCatalog(cmd === 'psql' ? 'postgres' : 'mysql', argv.at(-1)!)
       }
       throw new Error(`Docker command failed (exec): ${cmd} not found`)
+    },
+    listSqliteFiles: (query, on) => {
+      argvLog.push([...query.argv])
+      const at = query.argv.find(arg => arg in containers || arg.includes(':/')) ?? ''
+      const of = containers[at.split(':')[0]!]
+      const files = [...(of?.unopened ?? []), ...(of?.sqlite ? [of.sqlite.path] : [])]
+      return sqliteFiles(files)(query, on)
     },
     readSession: HERMETIC_READS,
   }
@@ -606,13 +611,13 @@ describe('lab DB detection over the image env contract (`<KEY>_FILE` secrets, ba
         'ctr-app': {
           env: ['DB_CONNECTION=sqlite', `DB_DATABASE=${dbPath}`, 'PHP_INI_DIR=/usr/local/etc/php'],
           files: {},
-          dirs: ['/usr/local/etc/php'],
           sqlite: { path: dbPath, dbFile },
           server: null,
         },
         'ctr-worker': {
           env: ['SQLITE_PATH=/data/app.db', 'APP_HOME=/srv/app', 'PATH=/usr/local/bin:/usr/bin'],
           files: {},
+          unopened: ['/data/app.db'],
           sqlite: null,
           server: null,
         },
@@ -662,6 +667,7 @@ if (argv[0] === 'inspect') {
   process.stdout.write(JSON.stringify(['/lab-app-1', ['DATABASE_URL=sqlite://${CONTAINER_DB_FILE}'], '/srv/app']))
   process.exit(0)
 }
+${shimListings([CONTAINER_DB_FILE])}
 if (argv[0] !== 'exec' || argv[2] !== 'sqlite3' || argv.at(-2) !== ${JSON.stringify(CONTAINER_DB_FILE)}) process.exit(7)
 const db = new DatabaseSync(${JSON.stringify(dbFile)})
 const sql = argv.at(-1)

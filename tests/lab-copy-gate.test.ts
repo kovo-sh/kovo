@@ -27,7 +27,6 @@ import {
   seesEveryDatabase,
   serverDigest,
   serverLoginsOf,
-  sqliteFilesIn,
   sqliteRows,
   unlessLocked,
 } from '../src/server/runtime/lab-copy-gate/databases.ts'
@@ -37,7 +36,7 @@ import { LabCopyGate } from '../src/server/runtime/lab-copy-gate/gate.ts'
 import { Journal } from '../src/server/runtime/lab-copy-gate/journal.ts'
 import { Refused } from '../src/server/runtime/lab-copy-gate/refusal.ts'
 import { namesUnsafeJournal } from '../src/server/runtime/lab-copy-gate/sqlite-files.ts'
-import { tarFiles } from '../src/server/runtime/lab-copy-gate/tar-files.ts'
+import { sqliteFilesIn, tarFiles } from '../src/server/runtime/lab-copy-gate/tar-files.ts'
 import { Workshop } from '../src/server/runtime/lab-copy-gate/workshop.ts'
 import type { Log } from '../src/server/runtime/lab-copy-gate/workshop.ts'
 import { fromTest } from './helpers/disposable.ts'
