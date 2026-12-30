@@ -34,6 +34,7 @@ import {
   sqliteSessionArgv,
 } from '../src/server/runtime/lab/db-plant-sqlite-client.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
+import { strangerOwned } from './helpers/owner-labels.ts'
 
 const HELPER = { kind: 'helper_container', user: '1000:1000' } as const
 const COPY_DIR = '/kovo-wal-copy'
@@ -227,9 +228,10 @@ describe('the SQLite helper container on a real engine', () => {
       })
       const image = [SQLITE_HELPER_IMAGE, 'python3', '-I', '-c']
       const open = "import os; os.chmod('/data', 0o777)"
+      await docker(['volume', 'create', ...strangerOwned, app])
       await docker(['run', '--rm', ...hardened, '--user', '0:0', ...mount, ...image, open])
-      const run = ['run', '--detach', '--name', app, ...hardened, '--user', '1000:1000', ...mount]
-      await docker([...run, ...image, SEED])
+      const run = ['run', '--detach', ...strangerOwned, '--name', app, ...hardened, ...mount]
+      await docker([...run, '--user', '1000:1000', ...image, SEED])
       while (!(await docker(['logs', app])).includes('up'))
         assert.match(await docker(['inspect', '-f', '{{.State.Status}}', app]), /running/)
 

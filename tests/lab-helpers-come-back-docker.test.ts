@@ -18,6 +18,7 @@ import test, { type TestContext } from 'node:test'
 import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 import { harness } from './helpers/cli-setup-harness.ts'
+import { strangerOwned } from './helpers/owner-labels.ts'
 
 const SRC = resolve(import.meta.dirname, '..', 'packages', 'cli', 'src')
 const cli = (file: string) => import(pathToFileURL(join(SRC, file)).href)
@@ -90,7 +91,16 @@ async function bootedLab(t: TestContext, policy: string) {
   const image = `FROM ${GATE_IMAGE}\nRUN mkdir -p /app/scripts && echo '${EXT}' > /app/scripts/lab-ext.ts\n`
   await did(['build', '-t', server, '-'], { input: Buffer.from(image) })
   await did([
-    ...['run', '-d', '--init', '--name', server, '--label', `${PROJECT_LABEL}=${server}`],
+    ...[
+      'run',
+      '-d',
+      ...strangerOwned,
+      '--init',
+      '--name',
+      server,
+      '--label',
+      `${PROJECT_LABEL}=${server}`,
+    ],
     ...['--label', 'com.docker.compose.service=kovo', '-e', 'KOVO_ALLOW_LOCAL_LAB=1'],
     ...['-v', `${server}:/data`, server, 'sleep', '600'],
   ])

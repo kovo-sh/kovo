@@ -48,6 +48,7 @@ import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts
 import { freezeAndCloneMounts } from './helpers/fork-app-mounts.ts'
 import { fromTest } from './helpers/disposable.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { strangerOwned } from './helpers/owner-labels.ts'
 
 const execFileAsync = promisify(execFile)
 const REQUIRE_DOCKER = process.env.KOVO_REQUIRE_DOCKER_TESTS === '1'
@@ -151,7 +152,7 @@ async function forkMountRoundTrip(t: TestContext): Promise<void> {
   const file: AttachMount = { kind: 'bind', source: conf, target: '/etc/app.conf', readOnly: false }
   const liveVolume = `kovo-lab-livevol-${runId}`
   const seedLive = async (): Promise<void> => {
-    await docker(['volume', 'create', '--label', label, liveVolume], signal)
+    await docker(['volume', 'create', ...strangerOwned, '--label', label, liveVolume], signal)
     await node(
       `type=volume,source=${liveVolume},target=/home/node`,
       "const s=require('net').createServer().listen('/home/node/v.sock',()=>process.exit(0))",
@@ -167,7 +168,7 @@ async function forkMountRoundTrip(t: TestContext): Promise<void> {
   const rootMount = `type=volume,source=${rootVolume},target=/etc/apt`
   const ownerOf = "console.log(require('fs').statSync(process.argv[1]).uid)"
   const seedRoot = async (): Promise<void> => {
-    await docker(['volume', 'create', '--label', label, rootVolume], signal)
+    await docker(['volume', 'create', ...strangerOwned, '--label', label, rootVolume], signal)
     assert.equal(
       await node(rootMount, ownerOf, '/etc/apt/apt.conf.d'),
       '0',
@@ -181,7 +182,7 @@ async function forkMountRoundTrip(t: TestContext): Promise<void> {
   // Root's own `0700` home, seeded into a volume: an unprivileged `cp -a` of it is EACCES.
   const secretVolume = `kovo-lab-secretvol-${runId}`
   const seedSecret = async (): Promise<void> => {
-    await docker(['volume', 'create', '--label', label, secretVolume], signal)
+    await docker(['volume', 'create', ...strangerOwned, '--label', label, secretVolume], signal)
     await node(`type=volume,source=${secretVolume},target=/root`, '0', '')
   }
   const secret: AttachMount = {
@@ -196,6 +197,7 @@ async function forkMountRoundTrip(t: TestContext): Promise<void> {
     [
       ...[
         'create',
+        ...strangerOwned,
         '--name',
         primaryName,
         '--pull=never',
@@ -337,7 +339,15 @@ function copyRig(t: TestContext) {
       return (await docker([...argv, LAB_PROXY_IMAGE_DEFAULT, 'sh', '-c', script], signal)).trim()
     },
     volume: async (name: string, ...options: string[]): Promise<AttachMount> => {
-      await raw(['volume', 'create', '--label', label, ...options, `${name}-${runId}`])
+      await raw([
+        'volume',
+        'create',
+        ...strangerOwned,
+        '--label',
+        label,
+        ...options,
+        `${name}-${runId}`,
+      ])
       return { kind: 'volume', name: `${name}-${runId}`, target: ROOT_ONLY_DIR, readOnly: false }
     },
     copy: (live: AttachMount, primary: 'root' | 'non_root', within = signal) => {

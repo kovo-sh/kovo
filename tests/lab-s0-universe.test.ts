@@ -29,6 +29,7 @@ import {
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 import { labRunLabels } from './helpers/lab-run-labels.ts'
+import { kovoOwned } from './helpers/owner-labels.ts'
 
 const execFileAsync = promisify(execFile)
 const A = sha256HexDigest.parse('a'.repeat(64))
@@ -197,7 +198,8 @@ test('real engine: ready only once every port accepts on the bridge', async t =>
     releaseLabNetworkSubnet(network)
   })
   await createLabNetworkOnSubnetSlot({
-    ...{ docker, runId: id, networkName: network, serviceCount: 2, extraLabelArgs: [], signal },
+    ...{ docker, runId: id, networkName: network, serviceCount: 2, signal },
+    extraLabelArgs: kovoOwned,
   })
   const start = (name: string, js: string): Promise<string> =>
     docker(

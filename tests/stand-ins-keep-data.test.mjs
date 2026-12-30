@@ -32,6 +32,7 @@ import { claimPort } from './helpers/claimed-port.ts'
 import { idleSandbox } from './helpers/idle-sandbox.ts'
 import { docker, needsDocker, probeImageWith, runScript } from './helpers/real-emulate.mjs'
 import { standInLab } from './helpers/stand-in-lab.mjs'
+import { strangerOwned, strangerOwner } from './helpers/owner-labels.ts'
 
 const SMALL_EMULATE = resolve(
   import.meta.dirname,
@@ -352,9 +353,10 @@ test('a boot and a restart both name a stand-in that could not save the last cha
 // The real Emulate.
 
 const STATE_DIR = '/var/lib/kovo-compat'
-const volumeOf = t => {
+const volumeOf = async t => {
   const name = `kovo-keep-data-${randomBytes(6).toString('hex')}`
   t.after(() => docker('volume', 'rm', '-f', name))
+  await docker('volume', 'create', ...strangerOwned, name)
   return name
 }
 
@@ -369,7 +371,12 @@ test(
     ])
     const run = async end => {
       const options = [
-        ...['--volume', `${volumeOf(t)}:${STATE_DIR}`, '--env', `KOVO_COMPAT_STATE=${STATE_DIR}`],
+        ...[
+          '--volume',
+          `${await volumeOf(t)}:${STATE_DIR}`,
+          '--env',
+          `KOVO_COMPAT_STATE=${STATE_DIR}`,
+        ],
         ...['--add-host', 'mock-smtp:127.0.0.1'],
       ]
       const phase = (...args) => runScript(image, 'keep-data.mjs', args, options)
@@ -469,8 +476,10 @@ test(
       cap_drop: ['ALL'],
       security_opt: ['no-new-privileges'],
       networks: { inner: null },
+      labels: strangerOwner,
     }
-    const model = { services: { emulate }, networks: { inner: { internal: true } } }
+    const inner = { internal: true, labels: strangerOwner }
+    const model = { services: { emulate }, networks: { inner } }
     const project = `kovo-lab-keep-${randomBytes(4).toString('hex')}`
     const file = join(repo, 'lab.json')
     writeFileSync(file, JSON.stringify(model))
