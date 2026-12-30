@@ -211,7 +211,9 @@ describe('CLEAN: what a recorded fact ties to the probe stays excluded', () => {
       round(write('/api/items/n4096', { publish_to: 'everyone' })),
       round(member, { capsule: identities('viewer_z') }),
       round(handed),
-      round(CONFIG, { beside: [{ ...write('/api/theme', { audience: 'all' }), exchangeId: 'w2' }] }),
+      round(CONFIG, {
+        beside: [{ ...write('/api/theme', { audience: 'all' }), exchangeId: 'w2' }],
+      }),
     ])
       assert.equal(outcomeOf(decide(s)), 'review')
   })
