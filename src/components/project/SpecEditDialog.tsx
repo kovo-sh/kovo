@@ -18,6 +18,14 @@ import type { ProjectLoaderData } from './types.ts'
 
 type SpecKind = ProjectLoaderData['specs'][number]['kind']
 
+/** Scans read only stored OpenAPI documents; the other kinds label specs stored earlier or by a repository sync. */
+const SPEC_KIND_LABELS: Record<SpecKind, string> = {
+  openapi: 'OpenAPI / Swagger',
+  graphql: 'GraphQL schema',
+  routes: 'Route map / Server handlers',
+  notes: 'Lockfile / Dependencies / Notes',
+}
+
 /** View / edit spec modal state: the open spec, its loaded content, and the save action. */
 export function useSpecEditor(project: ProjectLoaderData['project']) {
   const [editingSpec, setEditingSpec] = useState<ProjectLoaderData['specs'][number] | null>(null)
@@ -208,10 +216,12 @@ export function SpecEditDialog({ project, editor, setSpecNotice }: SpecEditDialo
                         value={editSpecKind}
                         onChange={e => setEditSpecKind(e.target.value as SpecKind)}
                       >
-                        <option value="openapi">OpenAPI / Swagger</option>
-                        <option value="graphql">GraphQL schema</option>
-                        <option value="routes">Route map / Server handlers</option>
-                        <option value="notes">Lockfile / Dependencies / Notes</option>
+                        <option value="openapi">{SPEC_KIND_LABELS.openapi}</option>
+                        {editingSpec.kind !== 'openapi' && (
+                          <option value={editingSpec.kind}>
+                            {SPEC_KIND_LABELS[editingSpec.kind]} (not used by scans)
+                          </option>
+                        )}
                       </NativeSelect>
                     </label>
                   </div>

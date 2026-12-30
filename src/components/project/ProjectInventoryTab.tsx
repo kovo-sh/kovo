@@ -7,7 +7,6 @@ import {
 } from '../../actions.ts'
 import { cn } from '../../lib/cn.ts'
 import { safeHostname } from '../../shared/origin-host.ts'
-import { AccessPolicyImport } from '../access-policy-import.tsx'
 import { FormError, useAction } from '../common.tsx'
 import { formatRelativeTime } from '../shell/AppShell.tsx'
 import { DnsInventoryImport } from '../dns-inventory-import.tsx'
@@ -113,7 +112,7 @@ function ScopeSwitch({ checked, label, disabled, onCheckedChange }: {
 
 export function ProjectInventoryTab({ data, onDeleteAsset }: Props) {
   const { project, assets } = data
-  const [panel, setPanel] = useState<'dns' | 'access'>()
+  const [dnsImportOpen, setDnsImportOpen] = useState(false)
   const [addHostOpen, setAddHostOpen] = useState(false)
   const [assetToEdit, setAssetToEdit] = useState<ProjectLoaderData['assets'][number] | null>(null)
   const [editOrigin, setEditOrigin] = useState('')
@@ -127,8 +126,8 @@ export function ProjectInventoryTab({ data, onDeleteAsset }: Props) {
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set())
   const inventoryAction = useAction()
 
-  function togglePanel(next: 'dns' | 'access') {
-    setPanel(cur => cur === next ? undefined : next)
+  function toggleDnsImport() {
+    setDnsImportOpen(open => !open)
     setNotice('')
   }
 
@@ -491,19 +490,10 @@ export function ProjectInventoryTab({ data, onDeleteAsset }: Props) {
           <Button
             type="button"
             variant="ghost"
-            onClick={() => togglePanel('dns')}
-            aria-expanded={panel === 'dns'}
+            onClick={toggleDnsImport}
+            aria-expanded={dnsImportOpen}
           >
             Import DNS export
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            className="pointer-coarse:after:inset-x-0"
-            onClick={() => togglePanel('access')}
-            aria-expanded={panel === 'access'}
-          >
-            Import access records
           </Button>
         </div>
       </div>
@@ -518,29 +508,15 @@ export function ProjectInventoryTab({ data, onDeleteAsset }: Props) {
       )}
       {!addHostOpen && !assetToDelete && !assetToEdit && !bulkDeleteOpen && <FormError error={inventoryAction.error} />}
 
-      {panel === 'dns' && (
+      {dnsImportOpen && (
         <div className="mb-3.5">
           <DnsInventoryImport
             projectId={project.id}
             defaultZone={safeHostname(project.seeds[0])}
-            cancel={() => setPanel(undefined)}
+            cancel={() => setDnsImportOpen(false)}
             imported={({ added, existing }) => {
-              setPanel(undefined)
+              setDnsImportOpen(false)
               setNotice(`Added ${added} ${added === 1 ? 'host' : 'hosts'}. Skipped ${existing} existing.`)
-            }}
-          />
-        </div>
-      )}
-
-      {panel === 'access' && (
-        <div className="mb-3.5">
-          <AccessPolicyImport
-            projectId={project.id}
-            assets={assets}
-            cancel={() => setPanel(undefined)}
-            imported={({ origin, cases }) => {
-              setPanel(undefined)
-              setNotice(`Imported ${cases} access ${cases === 1 ? 'case' : 'cases'} for ${safeHostname(origin) || origin}.`)
             }}
           />
         </div>

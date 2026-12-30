@@ -1,11 +1,10 @@
 /**
- * `ProjectsRepository` layer: bulk inventory scope/removal, passive DNS and access-policy import,
+ * `ProjectsRepository` layer: bulk inventory scope/removal, passive DNS import,
  * and the single authoritative discovery reclassification path.
  */
 import { randomUUID } from 'node:crypto'
 import { and, eq, inArray, type SQL } from 'drizzle-orm'
 import type { z } from 'zod'
-import type { importAccessPolicy } from '../../access-policy.ts'
 import type { importDnsInventory } from '../../domain.ts'
 import { parseDnsInventory } from '../../shared/passive-dns.ts'
 import { redact } from '../redact.ts'
@@ -235,41 +234,6 @@ export abstract class ProjectsRepositoryInventory extends ProjectsRepositoryAsse
         reclassified,
       })
       return { id: project.id, added, existing, reclassified }
-    })
-  }
-
-  importProjectAccessPolicy(input: z.output<typeof importAccessPolicy>) {
-    return this.session.operate(input, () => {
-      const project = this.project(input.projectId)
-      const snapshot = input.snapshot
-      const json = JSON.stringify(snapshot)
-      if (redact(json) !== json)
-        throw new Error('Use case, role, and capability labels without credentials.')
-      const target = and(
-        eq(tables.projectAssets.projectId, project.id),
-        eq(tables.projectAssets.origin, snapshot.origin),
-      )
-      const asset = this.session.db
-        .update(tables.projectAssets)
-        .set({ accessPolicy: snapshot })
-        .where(target)
-        .returning({ id: tables.projectAssets.id })
-        .get()
-      if (!asset) throw new Error('Select a file for an existing project host.')
-      this.session.event(
-        null,
-        'inventory.access_policy_imported',
-        'Access policy records imported.',
-        {
-          projectId: project.id,
-          assetId: asset.id,
-          actorId: this.session.workspace.actorId,
-          recordedAt: snapshot.recordedAt,
-          expected: snapshot.expected.length,
-          observed: snapshot.observed.length,
-        },
-      )
-      return { id: asset.id, origin: snapshot.origin, cases: snapshot.expected.length }
     })
   }
 

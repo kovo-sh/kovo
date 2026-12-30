@@ -10,7 +10,6 @@ export interface PersonaAccessRow {
   tenantLabel: string
   typed: boolean
   ready: boolean
-  crawlSelected: boolean
   hint: string | null
 }
 
@@ -40,7 +39,6 @@ export function personaAccessRows(matrix: Matrix): Map<string, PersonaAccessRow>
         tenantLabel: p.tenantRef ?? 'No tenant',
         typed: p.privilegeTier !== 'untyped',
         ready: p.gap === null,
-        crawlSelected: p.crawlSelected,
         hint: p.gap === null ? null : GAP_HINT[p.gap],
       },
     ]),
