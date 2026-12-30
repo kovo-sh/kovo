@@ -7,7 +7,10 @@ import { parseSessionId } from '../../core/ids/custody-ids.ts'
 import type { AgentRef } from '../../observability/loop-span.ts'
 import type { LoopReader, SavedTranscript } from '../../observability/loop-timeline-reader.ts'
 import type { LeadReviewRow } from '../../observability/post-loop-passes.ts'
-import type { ReviewTurnKind, ReviewTurnKindOf } from '../../observability/post-loop-review-pieces.ts'
+import type {
+  ReviewTurnKind,
+  ReviewTurnKindOf,
+} from '../../observability/post-loop-review-pieces.ts'
 import type { PostLoopReviewPage } from '../../observability/post-loop-review-page.ts'
 import {
   buildPostLoopPhase,

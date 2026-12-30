@@ -27,6 +27,7 @@ const placeOf = (path: string): Place =>
 
 /** How often `text` spells `folder`, also inside a quoted script; `/repos` is not in `/repository` or `/api/repos`. */
 function mentions(text: string, folder: string): number {
+  // @syntactic-regex: lexer `mentions` — a character that continues a file name
   const isPathChar = (char: string | undefined) => char !== undefined && /[\w.-]/.test(char)
   let count = 0
   for (let at = text.indexOf(folder); at >= 0; at = text.indexOf(folder, at + 1))
@@ -42,15 +43,24 @@ const READ_PLACES = [
 const isElsewhere = (word: string): boolean =>
   isIn('/tmp', word) || (isIn(SHARED, word) && !isIn(REQUESTS, word))
 
-const PIPES: ReadonlySet<string> = new Set(['|', '|&'])
-const ENDS: ReadonlySet<string> = new Set(['\n', ';', '&', '&&', '||'])
-
 /** The commands of a line, each with all it pipes into. */
 function pipelinesOf(words: readonly string[]): string[][] {
   const pipelines: string[][] = [[]]
   for (const word of words)
-    if (ENDS.has(word)) pipelines.push([])
-    else if (!PIPES.has(word)) pipelines.at(-1)!.push(word)
+    switch (word) {
+      case '|':
+      case '|&':
+        break
+      case '\n':
+      case ';':
+      case '&':
+      case '&&':
+      case '||':
+        pipelines.push([])
+        break
+      default:
+        pipelines.at(-1)!.push(word)
+    }
   return pipelines.filter(({ length }) => length > 0)
 }
 

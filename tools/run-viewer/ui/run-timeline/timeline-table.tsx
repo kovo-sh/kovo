@@ -25,9 +25,9 @@ import type { ChatPlace, RowStatus, TimeAxis, TimelineRow } from './model.ts'
 /** The minimum widths fit beside the side panel's default width in a 1440px window (`side-panel.tsx`). */
 const COLUMNS =
   'grid min-w-[850px] grid-cols-[minmax(230px,1.5fr)_minmax(124px,.6fr)_minmax(150px,.8fr)_104px_92px_minmax(150px,2fr)]'
-/** With room in the Time column for "3 min 20 s work, 1 min 5 s waiting", where the window has any to spare. */
+/** With room in the Time column for "13 min work (8 min reading code), 12 min waiting", where the window has any to spare. */
 const SPLIT_COLUMNS =
-  'grid min-w-[850px] grid-cols-[minmax(230px,1.5fr)_minmax(124px,.5fr)_minmax(150px,.7fr)_104px_minmax(92px,1.3fr)_minmax(150px,1.8fr)]'
+  'grid min-w-[850px] grid-cols-[minmax(230px,1.5fr)_minmax(124px,.5fr)_minmax(150px,.7fr)_104px_minmax(92px,1.8fr)_minmax(150px,1.5fr)]'
 const CELL = 'flex min-w-0 items-center px-2.5'
 
 const WAIT_BAR = 'bg-fg-subtle/35'
