@@ -233,7 +233,7 @@ function fakeHost(t, { session = 'memory pids\n' } = {}) {
     interactive: false,
     log: () => {},
     notice: event => assert.fail(`unexpected notice ${JSON.stringify(event)}`),
-    beforeRestart: async () => {},
+    beforeRestart: async () => () => {},
     sandboxUse: async () => assert.fail('nothing to ask the Kovo server'),
     sleep: async () => {},
     fetch: async url => assert.fail(`no download expected: ${url}`),

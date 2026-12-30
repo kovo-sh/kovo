@@ -19,7 +19,7 @@ import {
 import { connectedLabRpc, labBoot, labEngine, labProjectName, recordLabHostPorts } from './lab-boot.mjs'
 import { refreshLabCopy } from './lab-copy.mjs'
 import { markCopyDue } from './lab-files.mjs'
-import { clearKeptByUninstall, hasNoStartRecord } from './lab-folders.mjs'
+import { clearKeptByUninstall, clearStoppedByDown, hasNoStartRecord, lastStart, markComesBack } from './lab-folders.mjs'
 import { newsOf, takeLabNews, tellLabNews } from './lab-news.mjs'
 import { labLive, labRestore, loopbackPortOpen } from './lab-restore.mjs'
 import { shutdownWarning } from './lab-shutdown-warning.mjs'
@@ -246,6 +246,9 @@ export async function runJobTask(caller, home, name, task, deps, startedAt) {
   const onSource = source => {
     if (task.kind === 'lab_boot') record = { ...record, task: { ...task, source } }
   }
+  const project = task.kind === 'lab_boot' || task.kind === 'lab_restore' ? labProjectName(task.repo) : null
+  const before = project === null ? null : lastStart(home, project)
+  if (task.kind === 'lab_restore') markComesBack(home, labProjectName(task.repo), task.repo)
   /** @type {JobResult} */
   let result
   /** @type {Awaited<ReturnType<typeof takeLabRecovery>>} */
@@ -272,6 +275,8 @@ export async function runJobTask(caller, home, name, task, deps, startedAt) {
   logFailure(home, task, result)
   if (record.task.kind === 'lab_boot') result = { .../** @type {LabJobResult} */ (result), source: record.task.source }
   publishJob(home, name, { ...record, kind: 'finished', result })
+  // Only now: until then nobody can read how the start ended. One that failed before it began is made again.
+  if (project !== null && (result.kind === 'ready' || lastStart(home, project) !== before)) clearStoppedByDown(home, project)
   // Only now: setup knows when a kept lab last booted from the mark alone, until its own state has a boot or a restore.
   if (task.kind === 'lab_restore' && result.kind === 'ready') clearKeptByUninstall(home, labProjectName(task.repo))
   if (lab !== null) await runJobTask(ctx, home, lab.name, lab.task, deps, lab.startedAt)
@@ -353,7 +358,9 @@ async function takeLabRecovery(ctx, home, deps, onProgress) {
   const { task } = recovery
   const name = labJobName(task.repo)
   const startedAt = ctx.now()
-  return takeJob(home, name, task, startedAt) ? { name, task, startedAt, repo: task.repo } : null
+  if (!takeJob(home, name, task, startedAt)) return null
+  if (task.kind === 'lab_restore') markComesBack(home, labProjectName(task.repo), task.repo)
+  return { name, task, startedAt, repo: task.repo }
 }
 
 /**

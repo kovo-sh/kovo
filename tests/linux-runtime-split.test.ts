@@ -48,7 +48,7 @@ function computer(t: TestContext, exec: Exec = () => undefined) {
     notice: (event: { kind: string }) => void notices.push(event),
     sleep: async () => {},
     sandboxUse: async (): Promise<object> => ({ project: 'kovo', scans: { kind: 'none' } }),
-    beforeRestart: async () => {},
+    beforeRestart: async () => () => {},
     fs: {
       readFile: async (path: string) => files.get(path) ?? Promise.reject(missing(path)),
       access: async (path: string) => {

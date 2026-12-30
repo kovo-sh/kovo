@@ -29,7 +29,7 @@ import {
 } from './setup-state.mjs'
 import { appPlaceRefusal, changeApp, stopLeftLabs } from './setup-app.mjs'
 import { settleBefore } from './nested-labs.mjs'
-import { noteLeaving } from './lab-folders.mjs'
+import { hasLeft } from './lab-folders.mjs'
 import { tellLabNews } from './lab-news.mjs'
 import { holdOldLabs, labsOffWarnings, oldLabs, refuseThroughLink } from './lab-without-record.mjs'
 import { appRepo as folderOfApp } from './setup-job-poll.mjs'
@@ -316,7 +316,7 @@ async function runSetup(ctx, flags, deps, home, surface, { show, over, addNews }
     reset(home, ctx.now())
     // From the start: setup looks for a Docker again, which is also how the user moves Kovo to another one.
     recordStartedStack(home, null)
-    if (left !== null) noteLeaving(home, {})
+    if (left !== null) hasLeft(home)
     deps.stopSignInListener(home)
     rmSync(pendingKeyFile(home), { force: true })
   }

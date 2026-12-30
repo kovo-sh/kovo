@@ -247,7 +247,7 @@ export async function holdAndTell(ctx, engineOf, home, own) {
  * Kovo leaves the Docker it runs in, and what it notes of its labs from then on is about another one. So each lab is held here before
  * `stop`, whatever is on record of it. When Docker does not confirm that, or `stop` fails, Kovo stays, and this throws, with the policies
  * given back ({@link giveBack}); where Docker cannot do that now, or this process is killed, by the next command that starts Kovo. The
- * caller ends that with `noteLeaving(home, {})`, once it has written down that Kovo has left.
+ * caller ends that with `hasLeft`, once it has written down that Kovo has left.
  * @param {CommandCtx} ctx @param {string} home @param {() => Promise<void>} stop ends Kovo, and that Docker, there
  */
 export async function leaveDocker(ctx, home, stop) {
@@ -289,17 +289,17 @@ async function holdEach(ctx, engine, home, projects) {
 }
 
 /**
- * Written down before it is taken: which containers of a lab with a start record have a restart policy, and whether they run. A lab that
- * is being started, by Docker or by a job that Kovo has just ended, counts as one that runs.
+ * Written down before it is taken: which containers of a lab with a start record have a restart policy or run, and whether they run. A
+ * lab that Docker still has to start counts as one that runs. One whose start Kovo has just ended has its mark (`markComesBack`).
  * @param {Ctx} ctx @param {LabEngine} engine @param {string} home @param {string} project @param {boolean} isListed
  * @returns {Promise<string | null>} why Docker did not say it
  */
 async function noteTaken(ctx, engine, home, project, isListed) {
   if (oldLabs(ctx, home).includes(project)) return null
   try {
-    const had = (await labContainers(engine, project)).filter(startsByPolicy)
+    const had = (await labContainers(engine, project)).filter(one => isListed || startsByPolicy(one) || isOn(one))
     const { [project]: before, ...others } = leavingLabs(home)
-    const now = Object.fromEntries(had.map(one => [one.id, isListed || before !== undefined || isOn(one)]))
+    const now = Object.fromEntries(had.map(one => [one.id, isListed || isOn(one)]))
     if (had.length > 0) noteLeaving(home, { ...others, [project]: { ...now, ...before } })
     return null
   } catch (error) {

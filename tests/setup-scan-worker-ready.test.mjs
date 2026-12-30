@@ -94,7 +94,7 @@ function fakeHost(t, { computer = ALL, session = 'memory pids\n', bus = true, to
   }
   const ctx = {
     homedir,
-    beforeRestart: async () => {},
+    beforeRestart: async () => () => {},
     env: { PATH: '/usr/bin', XDG_RUNTIME_DIR: RUN_DIR },
     interactive: false,
     log: () => {},

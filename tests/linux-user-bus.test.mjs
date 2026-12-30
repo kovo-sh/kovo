@@ -95,7 +95,7 @@ function fakeHost({
     interactive: false,
     log: () => {},
     sleep: async () => {},
-    beforeRestart: async () => {},
+    beforeRestart: async () => () => {},
     fetch: async url => assert.fail(`no download expected: ${url}`),
     fs: {
       readFile: read,

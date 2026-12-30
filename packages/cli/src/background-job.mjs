@@ -44,7 +44,8 @@ const BOOT_SLACK_MS = 5_000
  *   record an older CLI wrote
  * @typedef {JobOwner & { kind: 'running', progress: JobProgress, read?: true }} RunningRecord
  * @typedef {JobOwner & { kind: 'finished', result: JobResult, read?: true }} FinishedRecord `read`: the user already knows
- *   this end ({@link markRead}); a record without it is unread. A `running` record has it only once its job crashed
+ *   this end ({@link markRead}); a record without it is unread. A `running` record has it only once its job crashed,
+ *   and what that job was starting still has to come back
  * @typedef {RunningRecord | FinishedRecord} JobRecord
  * @typedef {{ kind: 'absent' } | { kind: 'running', record: RunningRecord } | { kind: 'crashed', record: RunningRecord }
  *   | { kind: 'finished', record: FinishedRecord }} JobView

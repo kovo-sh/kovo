@@ -2,19 +2,17 @@
  * A command takes something from a lab before a step that can fail: its restart policies before Kovo leaves a Docker, its place on Docker's
  * start list, the mark of `kovo down`. When that step fails, or Kovo is killed there, the lab stands again as it stood, at once or with the
  * next `kovo up` or `kovo setup`, and the user has to know nothing about it. A lab that was held before stays held.
- * The real commands and runtimes run on the stand-in computers of `helpers/lab-computer.mjs`; a restore is a stand-in.
+ * The real commands and runtimes run on the stand-in computers of `helpers/lab-computer.mjs`; the start inside the job of a lab is a stand-in.
  */
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
 import { existsSync, renameSync, symlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
-import { JOB_SCHEMA, publishJob, readJob } from '../packages/cli/src/background-job.mjs'
-import { LAB_COMPOSE_FILE, labProjectName } from '../packages/cli/src/lab-boot.mjs'
+import { publishJob, readJob } from '../packages/cli/src/background-job.mjs'
+import { LAB_COMPOSE_FILE } from '../packages/cli/src/lab-boot.mjs'
 import { markStoppedByDown, recordStart } from '../packages/cli/src/lab-folders.mjs'
-import { beginStart, restLab } from '../packages/cli/src/lab-stop.mjs'
+import { restLab } from '../packages/cli/src/lab-stop.mjs'
 import { leaveDocker } from '../packages/cli/src/lab-without-record.mjs'
-import { identityOf } from '../packages/cli/src/process-identity.mjs'
 import { labJobName } from '../packages/cli/src/setup-jobs.mjs'
 import { chooseLinuxRuntime, runtimeChoiceDeps } from '../packages/cli/src/setup-runtime.mjs'
 import { loadSetupState } from '../packages/cli/src/setup-state.mjs'
@@ -22,18 +20,11 @@ import { recordStartedStack } from '../packages/cli/src/stack-fingerprint.mjs'
 import { PROJECT, SYSTEMS } from './helpers/kovo-machines.mjs'
 import { labComputer } from './helpers/lab-computer.mjs'
 import { NONE, POLICIES } from './helpers/lab-docker.mjs'
+import { atWork, jobOf, restoreOf, RUNNING, withJobs } from './helpers/lab-jobs.mjs'
 import { native } from './helpers/native-computer.mjs'
-import { startForTest } from './helpers/spawn-async.ts'
 import { contextOf, twoDockers, withDesktop } from './helpers/two-dockers.mjs'
 
 const linux = { skip: SYSTEMS.Linux.skip }
-const RUNNING = { kind: 'running', progress: { label: 'restarting the lab', step: 1, total: 3 } }
-const { pid: GONE } = spawnSync(process.execPath, ['-e', ''])
-const jobOf = (task, more) => ({
-  ...{ schema: JOB_SCHEMA, pid: GONE, identity: null, startedAt: Date.now(), task },
-  ...more,
-})
-const restoreOf = repo => ({ kind: 'lab_restore', repo, sameApp: null })
 const isMarked = (pc, project) => existsSync(join(pc.home, 'labs', `${project}.stopped-by-down`))
 const standsAsBefore = pc =>
   assert.deepEqual(
@@ -41,27 +32,6 @@ const standsAsBefore = pc =>
     [true, POLICIES],
   )
 
-/** The jobs of this computer are the tasks in `jobs`. A restore begins the lab, as the real one does. Kovo's server answers. */
-function withJobs(pc) {
-  const jobs = []
-  pc.world.setup = {
-    ...pc.world.setup,
-    checkHealth: async () => ({ ok: true, status: 200 }),
-    spawnJob: () => async (home, name, task, startedAt) => {
-      jobs.push(task)
-      const { repo } = task
-      if (repo !== undefined) {
-        const project = labProjectName(repo)
-        await beginStart(pc.labs.engine, home, project, repo, LAB_COMPOSE_FILE)
-        pc.labs.up(project)
-      }
-      const result = { kind: 'ready', origin: 'http://always:3000', warnings: [], note: null }
-      publishJob(home, name, jobOf(task, { startedAt, kind: 'finished', result }))
-      return process.pid
-    },
-  }
-  return jobs
-}
 const up = pc => pc.cli('up', '--no-wait', '--json')
 const reset = pc => pc.cli('setup', '--reset', '--json')
 
@@ -155,12 +125,8 @@ test('a reset that ended the restore of a lab and then cannot stop the machine: 
   const jobs = withJobs(pc)
   // The restore has begun, and no container runs yet.
   pc.labs.shutdown()
-  const { child } = startForTest(t, process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
-    ...{ cwd: pc.homedir, env: process.env, detached: true },
-  })
-  const own = { pid: child.pid, identity: identityOf(child.pid) }
-  const running = jobOf(restoreOf(pc.shop), { ...RUNNING, ...own })
-  publishJob(pc.home, labJobName(pc.shop), running)
+  markStoppedByDown(pc.home, pc.shopProject, pc.shop)
+  await atWork(t, pc, pc.shop)
   pc.world.stops = false
   assert.equal((await reset(pc)).envelope.status, 'error')
   assert.equal(readJob(pc.home, labJobName(pc.shop)), null)
@@ -280,6 +246,7 @@ const NEXT = { 'kovo up': up, 'kovo setup': pc => pc.cli('setup', '--json') }
 for (const [name, run] of Object.entries(NEXT)) {
   test(`a restore that was killed after the start of the lab had begun is made again by ${name}`, async t => {
     const pc = await serverRuns(t)
+    markStoppedByDown(pc.home, pc.shopProject, pc.shop)
     publishJob(pc.home, labJobName(pc.shop), jobOf(restoreOf(pc.shop), RUNNING))
     await run(pc)
     assert.deepEqual(pc.jobs(), [restoreOf(pc.shop)])
@@ -288,6 +255,7 @@ for (const [name, run] of Object.entries(NEXT)) {
 
   test(`a restore that was killed is not made again by ${name} once the user has stopped the lab`, async t => {
     const pc = await serverRuns(t)
+    markStoppedByDown(pc.home, pc.shopProject, pc.shop)
     publishJob(pc.home, labJobName(pc.shop), jobOf(restoreOf(pc.shop), RUNNING))
     await pc.cli('lab', 'stop', '--app-folder', pc.shop, '--json')
     await run(pc)

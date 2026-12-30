@@ -84,6 +84,7 @@ export const dockerIn = world => args => {
 
 /**
  * A computer where Kovo was set up in its own sandbox, and runs with a lab. `system(world, homedir)` answers its programs.
+ * `world.looks`: false while the look whether that Docker runs, inside the WSL distro, fails.
  * `world.setup`: setup's ports that a test replaces.
  */
 export function computer(t, platform, system) {
@@ -322,7 +323,10 @@ function windows(t) {
         world.did.push('its Docker stopped')
         world.engine = false
       }
-      if (String(input).startsWith('pgrep')) return world.engine ? ok() : failed()
+      if (String(input).startsWith('pgrep')) {
+        if (world.looks === false) return failed('Wsl/Service/E_UNEXPECTED')
+        return ok(world.engine ? 'stays\n' : 'starts\n')
+      }
       if (args.at(-1).includes('kovo-dockerd-up')) world.engine = true
       return ok()
     }

@@ -74,7 +74,7 @@ function computer(
     ...{ homedir: home, env: { PATH: '/usr/bin', XDG_RUNTIME_DIR: RUN_DIR }, interactive: false },
     ...{ log: () => {}, notice: () => {}, now: () => 0, sleep: async () => {} },
     sandboxUse: async () => assert.fail('nobody asks for scans'),
-    beforeRestart: async () => {},
+    beforeRestart: async () => () => {},
     fetch: async url => assert.fail(`no download expected: ${url}`),
     fs: {
       ...{ readFile: read, open: read, mkdir: async () => {}, chmod: async () => {} },

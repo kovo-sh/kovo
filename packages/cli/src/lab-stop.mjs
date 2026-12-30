@@ -4,12 +4,12 @@
 // A lab that Kovo stopped starts only through Kovo, which looks at its folder first ({@link startOnlyThroughKovo}). After an uninstall
 // there is no Kovo to look at the folder, so there only the restart policies go.
 import { appFolders } from './app-folder.mjs'
-import { endJob, forgetEnded, markRead, runningJobs } from './background-job.mjs'
+import { endJob, forgetEnded, runningJobs } from './background-job.mjs'
 import { BUILD_LABEL } from './lab-egress.mjs'
 import { labProjectName, RELAY_LABEL, stopInOrder } from './lab-engine.mjs'
 import {
   clearStoppedByDown, clearStoppedByUser, dropHeld, dropRestoreOfOther, hasNoStartRecord, heldRestarts, heldSwaps, hold, isOwnFolder,
-  labsToBringBack, markKeptByUninstall, markStoppedByDown, placeAt, recordStart, rememberedLabFolders,
+  isRestorable, labsToBringBack, markComesBack, markKeptByUninstall, markStoppedByDown, placeAt, recordStart, rememberedLabFolders,
 } from './lab-folders.mjs'
 import { dropEndedStarts, LAB_JOB_PREFIX, labJobOf } from './lab-held-files.mjs'
 import { LAB_PROJECT_PREFIX, lastLine, PROJECT_LABEL } from './lab-network.mjs'
@@ -35,13 +35,16 @@ import { isQuestion } from './util.mjs'
  */
 
 /**
- * Stop one lab, which starts only through Kovo from then on: first a boot or restore under way, and what a start of Kovo's Docker still
- * has to start of it, which would start containers again. Then its containers, a service before those it depends on. A shutdown of the
- * computer stops them in the same order (`runtime/linux-lab-shutdown.mjs`).
- * @param {Clock} ctx @param {Engine} engine @param {string} home @param {string} project @returns {Promise<LabStop>}
+ * Stop one lab, which starts only through Kovo from then on, and comes back with its next start: first a boot or restore under way, and
+ * what a start of Kovo's Docker still has to start of it, which would start containers again. Then its containers, a service before those
+ * it depends on. A shutdown of the computer stops them in the same order (`runtime/linux-lab-shutdown.mjs`).
+ * @param {Clock} ctx @param {Engine} engine @param {string} home @param {string} project @param {string | null} repo its app folder
+ * @returns {Promise<LabStop>}
  */
-export async function stopLab(ctx, engine, home, project) {
+export async function stopLab(ctx, engine, home, project, repo) {
   const ended = await endLabJob(ctx, home, project)
+  // Before the stop, so that one that ends halfway is undone by the next start too. After the job, whose end clears the mark.
+  if (readLabRecord(home, project) !== null) markStoppedByDown(home, project, repo)
   if (ended.kind === 'failed') return ended
   const stop = await stopAndHold(engine, home, project)
   return stop.kind === 'not_running' && ended.kind === 'ended' ? { kind: 'stopped' } : stop
@@ -186,8 +189,6 @@ async function restUnlocked(ctx, engine, home, project, job, order) {
   // Also after a failure: what runs stops all the same.
   const stop = await stopContainers(engine, project, order)
   clearStoppedByDown(home, project)
-  // Nor does a restore of it that was killed go on.
-  markRead(home, labJobOf(project), ctx.now(), end => end.kind === 'crashed')
   if (stop.kind === 'failed') return stop
   if (failure !== null) return { kind: 'failed', reason: failure }
   return ended.kind === 'ended' || hadPolicies ? { kind: 'stopped' } : stop
@@ -311,7 +312,8 @@ async function held(engine, home, project, stop) {
 
 /**
  * Somebody starts the lab, and its containers are about to change: from now on it is the lab of the folder that is there, and Docker can
- * start its containers ({@link letStart}). Only here is it written down whose folder that is, also when the user said so.
+ * start its containers ({@link letStart}). Only here is it written down whose folder that is, also when the user said so. Until this
+ * start has ended, the lab has to come back ({@link markComesBack}).
  * @param {Pick<Engine, 'docker'>} engine @param {string} home @param {string} project @param {string} repo
  * @param {string} labFile relative to `repo`
  * @param {import('./lab-folders.mjs').Place} [place] what was at `repo` when Kovo looked whether the lab may start (`placeToStart`). That
@@ -323,8 +325,10 @@ export async function beginStart(engine, home, project, repo, labFile, place = p
   if (begun.kind === 'failed') return begun
   dropRestoreOfOther(home, project, place)
   recordStart(home, project, repo, labFile, place)
+  // Before the user's own stop is forgotten. A lab of which nothing can be restored only a boot starts.
+  if (isRestorable(home, project)) markComesBack(home, project, repo)
+  else clearStoppedByDown(home, project)
   clearStoppedByUser(home, project)
-  clearStoppedByDown(home, project)
   return begun
 }
 
@@ -414,9 +418,7 @@ export async function stopRunningLabs(ctx, engine, home, ownEngine) {
   for (const project of running.projects) {
     const repo = labFolder(ctx, home, project)
     if (!ownEngine && repo === null && readLabRecord(home, project) === null) continue
-    // Before the stop, so that a stop that ends halfway is undone by the next start too.
-    if (readLabRecord(home, project) !== null) markStoppedByDown(home, project, repo)
-    const stop = await stopLab(ctx, engine, home, project)
+    const stop = await stopLab(ctx, engine, home, project, repo)
     const isMarked = labsToBringBack(home).some(lab => lab.project === project)
     const isKnown = repo !== null && !hasNoStartRecord(home, project) && isOwnFolder(home, project, repo)
     labs.push({ name: repo ?? project, stop, returns: isMarked && isKnown })

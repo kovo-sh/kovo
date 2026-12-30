@@ -1,8 +1,9 @@
 // What Kovo remembers per lab beside its record, in `<kovoHome>/labs/`:
 //   <project>.folder           the app folder whose `.kovo/` Kovo wrote lab files into (a `.env` with the lab's secrets). It outlives the
 //                              lab and a plain uninstall: only a purge deletes it, once it has read which folders to name
-//   <project>.stopped-by-down  `kovo down` stopped this running lab; each start of Kovo brings it back, or names it as staying off, until
-//                              a start begins (`beginStart`). It holds the app folder, or nothing when Kovo does not know it
+//   <project>.stopped-by-down  this lab has to come back: `kovo down` stopped it, or a start is under way. Each start of Kovo brings it
+//                              back, or names it as staying off, until a start that began has ended (`runJobTask`), or the user stops the
+//                              lab. It holds the app folder, or nothing when Kovo does not know it
 //   <project>.stopped-by-user  `kovo lab stop` stopped this lab: Kovo brings it back only once somebody asks for it. It goes when a start
 //                              begins, or when the lab is removed
 //   <project>.kept-by-uninstall  a plain `kovo uninstall` kept this lab; setup restores it once its app is chosen again. It holds when the
@@ -18,8 +19,8 @@
 //   looked-for-older-kovo    those marks are written: once, before this Kovo boots a lab, which has a start record before its containers
 //   docker-started           Kovo started its own Docker while there were labs without a start record, and Docker may have started those
 //                              together with itself. It goes once Kovo has looked (`lab-without-record.mjs`)
-//   leaving-docker           the labs that lost their restart policies because Kovo leaves its Docker, by project: each container that had
-//                              one, and whether it ran. It goes once Kovo has left, or once they have them again
+//   leaving-docker           the labs that Kovo holds because it leaves its Docker, by project: each container that had a restart policy
+//                              or ran, and whether it ran. It goes once Kovo has left, or once they have them again
 import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync } from 'node:fs'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { writeFileDurable } from './durable-write.mjs'
@@ -82,14 +83,23 @@ export function forgetLabFolders(home) {
 /** @param {string} home @param {string} project @param {string | null} repo */
 export const markStoppedByDown = (home, project, repo) => writeFileDurable(file(home, `${project}${STOPPED}`), repo ?? '', 0o600)
 
-/** Did `kovo down` stop this lab, and nobody start it since? @param {string} home @param {string} project */
+/**
+ * A start of this lab is under way: whatever kills it, the lab has to come back, when Kovo may restore it by itself.
+ * @param {string} home @param {string} project @param {string} repo
+ */
+export function markComesBack(home, project, repo) {
+  const mayRestore = isRestorable(home, project) && hasStartRecord(home, project)
+  if (mayRestore && !isStoppedByDown(home, project)) markStoppedByDown(home, project, repo)
+}
+
+/** Does this lab have to come back? @param {string} home @param {string} project */
 export const isStoppedByDown = (home, project) => existsSync(file(home, `${project}${STOPPED}`))
 
-/** When it did, in milliseconds; 0 when it did not. @param {string} home @param {string} project */
+/** Since when, in milliseconds; 0 when it does not. @param {string} home @param {string} project */
 export const stoppedByDownAt = (home, project) =>
   Math.floor(statSync(file(home, `${project}${STOPPED}`), { throwIfNoEntry: false })?.mtimeMs ?? 0)
 
-/** The lab starts again, or the user moved on from it. @param {string} home @param {string} project */
+/** A start of the lab has ended, or the user moved on from it. @param {string} home @param {string} project */
 export const clearStoppedByDown = (home, project) => rmSync(file(home, `${project}${STOPPED}`), { force: true })
 
 /** Call before the stop, so that nothing brings back a lab whose stop ended halfway. @param {string} home @param {string} project */
@@ -130,11 +140,11 @@ export const keptLabBootedAt = (home, project) =>
   (isKeptByUninstall(home, project) && readFileSync(file(home, `${project}${KEPT}`), 'utf8')) || null
 
 /**
- * The labs `kovo down` stopped that Kovo can bring back: one that `kovo lab down` removed since has no record any more.
+ * The labs that have to come back and that Kovo can bring back: one that `kovo lab down` removed since has no record any more.
  * @param {string} home @returns {{ project: string, repo: string }[]}
  */
 export const labsToBringBack = home =>
-  marked(home, STOPPED).filter(({ project, repo }) => repo !== '' && isRestorable(home, project))
+  marked(home, STOPPED).filter(({ project, repo }) => repo !== '' && isRestorable(home, project) && !isStoppedByUser(home, project))
 
 /**
  * What tells a folder from another one that has its path later: its file number, and when it was made, because a number is given out
@@ -175,6 +185,12 @@ export function recordStart(home, project, repo, labFile, { mark, real, links } 
   if (typeof mark === 'string') return
   const started = { ...mark, real, links, labFile }
   writeFileDurable(file(home, `${project}${STARTED_IN}`), JSON.stringify(started), 0o600)
+}
+
+/** Another value after each start that began; null before the first. @param {string} home @param {string} project */
+export function lastStart(home, project) {
+  const at = statSync(file(home, `${project}${STARTED_IN}`), { bigint: true, throwIfNoEntry: false })
+  return at === undefined ? null : `${at.ino} ${at.mtimeNs}`
 }
 
 /**
@@ -238,8 +254,14 @@ export const forgetDockerStart = home => rmSync(file(home, DOCKER_STARTED), { fo
 /** What Kovo takes from labs to leave its Docker. @param {string} home @returns {Record<string, Record<string, boolean>>} */
 export const leavingLabs = home => readHeld(file(home, LEAVING))
 
-/** Call before it is taken. @param {string} home @param {ReturnType<typeof leavingLabs>} labs none: Kovo has left, or gave it back */
+/** Call before it is taken. @param {string} home @param {ReturnType<typeof leavingLabs>} labs none: Kovo gave it back */
 export const noteLeaving = (home, labs) => writeHeld(file(home, LEAVING), labs)
+
+/** Kovo has left that Docker. Its labs stay there, also one whose start was under way. @param {string} home */
+export function hasLeft(home) {
+  for (const project of Object.keys(leavingLabs(home))) clearStoppedByDown(home, project)
+  noteLeaving(home, {})
+}
 
 /** Where a path leads with every link followed; null when the system does not say. @param {string} path @returns {string | null} */
 function leadsTo(path) {

@@ -1,5 +1,6 @@
 /**
- * The mark of `kovo down` on a lab goes when a start of the lab begins, and not before. Until then every `kovo up` starts the lab again,
+ * The mark of `kovo down` on a lab stays until a start of the lab has begun, and then until that start has ended, when Kovo can restore
+ * the lab. Until then every `kovo up` starts the lab again,
  * or says why it stays off and with which command it starts. A typed `kovo lab boot` boots, whatever an earlier restore ended with.
  * The real commands, jobs and checks run; Docker is a stand-in.
  */
@@ -162,7 +163,7 @@ test('a boot that fails before the start begins keeps the mark', async t => {
   assert.ok(pc.isMarked())
 })
 
-test('the mark goes when the start begins, and stays when Docker does not let it begin', async t => {
+test('the mark of a lab that Kovo cannot restore goes when the start begins, and stays when Docker does not let it begin', async t => {
   const home = mkdtempSync(join(tmpdir(), 'kovo-lab-mark-'))
   t.after(() => rmSync(home, { recursive: true, force: true }))
   const repo = join(home, 'shop')

@@ -1,0 +1,103 @@
+/**
+ * The background jobs of a stand-in computer of `lab-computer.mjs`. The job of a lab is the real one, around a start that begins as the
+ * real one does; the jobs that start Kovo itself are stand-ins. Kovo's server answers.
+ */
+import { spawnSync } from 'node:child_process'
+import { JOB_SCHEMA, publishJob, readJob } from '../../packages/cli/src/background-job.mjs'
+import { LAB_COMPOSE_FILE, labProjectName } from '../../packages/cli/src/lab-boot.mjs'
+import { beginStart } from '../../packages/cli/src/lab-stop.mjs'
+import { identityOf } from '../../packages/cli/src/process-identity.mjs'
+import { labJobName, runJobTask } from '../../packages/cli/src/setup-jobs.mjs'
+import { startForTest } from './spawn-async.ts'
+
+/** A process that has ended. */
+export const { pid: GONE } = spawnSync(process.execPath, ['-e', ''])
+export const RUNNING = {
+  kind: 'running',
+  progress: { label: 'restarting the lab', step: 1, total: 3 },
+}
+export const jobOf = (task, more) => ({
+  ...{ schema: JOB_SCHEMA, pid: GONE, identity: null, startedAt: Date.now(), task },
+  ...more,
+})
+export const restoreOf = repo => ({ kind: 'lab_restore', repo, sameApp: null })
+
+const READY = {
+  ...{ kind: 'ready', origin: 'http://always:3000', projectId: 'project-1', vendors: [] },
+  ...{ services: [{ name: 'always', healthy: true }], warnings: [], blockedHosts: [] },
+  ...{ baseImageRegistries: [], credentialChecks: [], externalServices: [] },
+  ...{ database: { kind: 'none' }, buildHosts: { kind: 'not_built' } },
+}
+const never = new Promise(() => {})
+
+/**
+ * @returns {any[]} the tasks of the jobs. `pc.world.starts` says what becomes of the start of a lab: `killed before it begins`,
+ *   `killed once it has begun`, `fails before it begins`, `fails once it has begun`; else the lab runs
+ */
+export function withJobs(pc) {
+  const jobs = []
+  const spawnJob = (ctx, deps) => async (home, name, task, startedAt) => {
+    jobs.push(task)
+    if (task.repo === undefined) {
+      const result = { kind: 'ready', origin: 'http://always:3000', warnings: [], note: null }
+      publishJob(home, name, jobOf(task, { startedAt, kind: 'finished', result }))
+      return process.pid
+    }
+    let kill = () => {}
+    const isKilled = new Promise(resolve => (kill = () => resolve('killed')))
+    const reach = async where => {
+      if (pc.world.starts === `fails ${where}`) throw new Error('the disk is full')
+      if (pc.world.starts !== `killed ${where}`) return
+      kill()
+      await never
+    }
+    const start = async (_ctx, { repo }) => {
+      await reach('before it begins')
+      const project = labProjectName(repo)
+      await beginStart(pc.labs.engine, home, project, repo, LAB_COMPOSE_FILE)
+      await reach('once it has begun')
+      pc.labs.up(project)
+      return READY
+    }
+    const ports = { ...deps, labBoot: start, labRestore: start }
+    const ends = runJobTask(ctx, home, name, task, ports, startedAt).then(() => 'ended')
+    if ((await Promise.race([ends, isKilled])) === 'killed')
+      publishJob(home, name, jobOf(task, { ...RUNNING, startedAt }))
+    return process.pid
+  }
+  pc.world.setup = {
+    ...pc.world.setup,
+    checkHealth: async () => ({ ok: true, status: 200 }),
+    scanWorkerReady: async () => ({ kind: 'started' }),
+    ...{ removeOlderImages: async () => {}, imageDownloads: async () => [] },
+    startStack: async () => ({
+      config: { url: 'http://127.0.0.1:8000', origin: 'http://127.0.0.1:8000' },
+      note: null,
+    }),
+    publishLabPorts: async () => ({ kind: 'ports', ports: [] }),
+    readContainerSessionToken: async () => 'b'.repeat(64),
+    labLive: async (_ctx, _engine, _home, repo) =>
+      pc.labs.runs(labProjectName(repo)) ? { kind: 'live' } : { kind: 'down', reason: 'it exited' },
+    liveProof: {
+      ...{ observe: async () => ({ kind: 'unknown' }), save: async () => {} },
+      holds: async () => false,
+    },
+    spawnJob,
+  }
+  return jobs
+}
+
+/** The process of the job that starts this lab is at work from here on, and does `code` meanwhile. */
+export async function atWork(t, pc, repo, code = '') {
+  const run = `${code};setInterval(() => {}, 1000);console.log('on')`
+  const { child } = startForTest(t, process.execPath, ['-e', run], {
+    ...{ cwd: pc.homedir, env: process.env, detached: true },
+  })
+  await new Promise(resolve => child.stdout.once('data', resolve))
+  const own = { pid: child.pid, identity: identityOf(child.pid) }
+  const name = labJobName(repo)
+  publishJob(pc.home, name, {
+    ...(readJob(pc.home, name) ?? jobOf(restoreOf(repo), RUNNING)),
+    ...own,
+  })
+}

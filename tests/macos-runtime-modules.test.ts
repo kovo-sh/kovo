@@ -48,7 +48,7 @@ function mac(t: TestContext, exec: (line: string) => ExecResult) {
     sleep: async (ms: number) => void slept.push(ms),
     interruptedScans: async (): Promise<object> => ({ kind: 'none' }),
     serverReachesDocker: async () => false,
-    beforeRestart: async () => {},
+    beforeRestart: async () => () => {},
     fetch: async (url: string) => {
       urls.push(url)
       return new Response(`bytes of ${url}`)

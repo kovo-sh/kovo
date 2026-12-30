@@ -132,14 +132,15 @@ export function keptStart(home, repo) {
 }
 
 /**
- * Nobody has to answer it any more. What that job did to other labs is said.
+ * Nobody has to answer it any more, and a start that was killed does not go on with its yes. What that job did to other labs is said.
  * @param {Pick<JobCtx, 'now' | 'labNews'>} ctx @param {string} home @param {string} repo
  */
 export function dropQuestion(ctx, home, repo) {
   const name = labJobName(repo)
   const question = readQuestion(home, name, ctx.now())
   if (question !== null) tellLabNews(ctx, newsOf(question))
-  dropRead(home, name, ctx.now(), isQuestionEnd)
+  markRead(home, name, ctx.now(), end => end.kind === 'crashed')
+  dropRead(home, name, ctx.now(), end => end.kind === 'crashed' || isQuestionEnd(end))
 }
 
 /** @type {BootSource} */
