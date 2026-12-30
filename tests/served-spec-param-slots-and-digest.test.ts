@@ -10,10 +10,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 
-import { parseGraphqlIntrospectionOperations } from '../src/server/engine/coding-swarm/declared-graphql-surface.ts'
+import { parseGraphqlIntrospectionOperations } from '../src/server/discovery/route-ir/graphql-introspection.ts'
 import { planeOpenapiRoutesOf } from '../src/server/engine/coding-swarm/seam-surface.ts'
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import { discoveredOps } from './helpers/route-coverage.ts'
+import { tappedHop } from './helpers/route-hops.ts'
 
 const TARGET = 'http://app-a.test'
 
@@ -32,26 +33,31 @@ function harness(t: TestContext) {
     onAnomaly: () => {},
   })
   let seq = 0
-  const servedSpec = (path: string, body: string, method = 'GET') => {
+  /** `opId`: the operation the host decoded from the request (`''`: a REST one). */
+  const servedSpec = (path: string, body: string, method = 'GET', opId = '') => {
     const stem = `r${(seq += 1)}-e1`
     const bodyDigest = createHash('sha256').update(body).digest('hex')
     writeFileSync(join(exchangesDir, `${stem}.body`), body)
-    ledger.foldServedSpecs({
-      exchanges: [
-        {
-          ...{ exchangeId: stem, persona: 'alice', method, path, status: 200 },
-          ...{ bytes: body.length, preview: '', bodyDigest, foreignCanaryHits: [] },
-          archive: {
-            origin: TARGET,
-            artifact: `/kovo-scratch/exchanges/${stem}.body`,
-            meta: `/kovo-scratch/exchanges/${stem}.meta.json`,
-            ...{ contentType: 'application/json', bodyBytes: body.length, bodyDigest },
-            bodyTruncated: false,
-          },
+    const exchanges = [
+      {
+        ...{ exchangeId: stem, persona: 'alice', method, path, status: 200 },
+        ...{ bytes: body.length, preview: '', bodyDigest, foreignCanaryHits: [] },
+        archive: {
+          origin: TARGET,
+          artifact: `/kovo-scratch/exchanges/${stem}.body`,
+          meta: `/kovo-scratch/exchanges/${stem}.meta.json`,
+          ...{ contentType: 'application/json', bodyBytes: body.length, bodyDigest },
+          bodyTruncated: false,
         },
-      ],
-      ...{ exchangesDir, plane },
-    })
+      },
+    ]
+    if (opId !== '') {
+      const operationKey = `${method} ${path}#${opId}`
+      const sent = { url: `${TARGET}${path}`, method, persona: 'alice', status: 200 }
+      ledger.recordHop(tappedHop({ ...sent, exchangeId: stem, round: 0, operationKey }))
+      ledger.foldExplore({ workerId: 'w1', roundId: stem, exchanges, personaCount: 1, plane })
+    }
+    ledger.foldServedSpecs({ exchanges, exchangesDir, plane })
   }
   const published = () =>
     planeOpenapiRoutesOf(plane).map(r => [`${r.method} ${r.pathTemplate}`, r.paramSlots])
@@ -195,8 +201,11 @@ test('a served introspection answer puts its operations and arguments on the pat
   servedSpec('/schema.json', body)
   assert.deepEqual(discoveredOps(ledger), [], 'a downloaded dump names no endpoint')
   assert.equal(counts.get('route_ledger.introspection_unplaced'), 1)
-  servedSpec('/api/graphql', body, 'POST')
-  servedSpec('/api/graphql', body, 'POST')
+  servedSpec('/api/echo', body, 'POST')
+  assert.deepEqual(discoveredOps(ledger), [], 'a REST route that echoes a schema serves none')
+  assert.equal(counts.get('route_ledger.introspection_unplaced'), 2)
+  servedSpec('/api/graphql', body, 'POST', 'gql:query:__schema')
+  servedSpec('/api/graphql', body, 'POST', 'gql:query:__schema')
   assert.deepEqual(discoveredOps(ledger).toSorted(), [
     'POST /api/graphql#gql:mutation:editNote',
     'POST /api/graphql#gql:query:notes',

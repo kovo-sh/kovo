@@ -19,7 +19,7 @@ import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { parseRepoRelativePath } from '../src/server/core/path/repo-relative-path.ts'
 import type { RuntimeHttpRequest } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { extractDeclaredRouteIR } from '../src/server/discovery/route-ir/declared-spec-routes.ts'
-import { parseGraphqlSdlOperations } from '../src/server/discovery/route-ir/graphql-sdl.ts'
+import { groupSdlDocuments } from '../src/server/discovery/route-ir/graphql-sdl-groups.ts'
 import { renderFrontierItem } from '../src/server/engine/coding-swarm/board-frontier.ts'
 import { groupUnsentParamNames } from '../src/server/engine/coding-swarm/param-frontier.ts'
 import { createSeamSend } from '../src/server/engine/coding-swarm/seam-runtime-assembly.ts'
@@ -88,7 +88,8 @@ const server = createServer((req, res) => {
   req.on('end', () => {
     const isPage = req.url === '/form'
     res.writeHead(200, { 'content-type': isPage ? 'text/html' : 'application/json' })
-    res.end(isPage ? FORM_PAGE : '{"ok":true}')
+    const answer = req.url === '/graphql' ? '{"data":{"me":"mia"}}' : '{"ok":true}'
+    res.end(isPage ? FORM_PAGE : answer)
   })
 })
 let origin = ''
@@ -269,10 +270,12 @@ describe('operations a schema or a form declares', () => {
     const file = parseRepoRelativePath('schema.graphql')
     assert.ok(file.kind !== 'rejected')
     s.adapter.seedDeclaredGraphql(
-      parseGraphqlSdlOperations(SDL, 'schema.graphql').map(({ type, field, args, line }) => ({
-        opType: type === 'Query' ? ('query' as const) : ('mutation' as const),
-        ...{ field, args, line, declaringFile: file.path },
-      })),
+      groupSdlDocuments([{ rel: 'schema.graphql', code: SDL }]).operations.map(
+        ({ type, field, args, line, schemaGroup }) => ({
+          opType: type === 'Query' ? ('query' as const) : ('mutation' as const),
+          ...{ field, args, line, declaringFile: file.path, schemaGroup },
+        }),
+      ),
     )
     await s.post('/graphql', json({ query: '{ me }' }))
     assert.deepEqual(s.cells(UPDATE), [

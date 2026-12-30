@@ -14,7 +14,11 @@ import type {
   ExplorePriorSighting,
   RuntimeHttpRequest,
 } from '../../core/ports/kovo-scan-runtime.ts'
+import { creditReading, parseWireJsonText } from '../../core/json/wire-json.ts'
+import { readGraphqlOpId } from '../../protocol/graphql-op-id.ts'
+import { inspectGraphqlRequestSlots } from '../../protocol/operation-ir.ts'
 import { splitOperationSuffix, withOperationSuffix } from '../../protocol/operation-key.ts'
+import { classifyErrorObject, isRecord } from '../../protocol/wire-error.ts'
 import {
   declarableFormPairsOf,
   declarableQueryOf,
@@ -47,6 +51,23 @@ type RouteHopLane =
 export interface FormAction extends OperationSpelling {
   readonly fields: readonly ParamName[]
 }
+
+/**
+ * What a GraphQL response says its server executed. Root fields go by their schema name, whatever alias the request gave
+ * them; a batch is read as one, over all its slots.
+ */
+export type GraphqlResponseEnvelopeFact =
+  /** No GraphQL request, or an answer that is no GraphQL response (spec §7.1). */
+  | { readonly kind: 'none' }
+  | {
+      readonly kind: 'graphql_envelope'
+      readonly hasData: boolean
+      /** The selected root fields `data` carries. */
+      readonly dataKeys: readonly string[]
+      readonly hasErrors: boolean
+      /** The selected root fields a typed authorization error names in its `path`. */
+      readonly forbiddenPaths: readonly string[]
+    }
 
 /** One answered, scrubbed wire hop (raw host facts; never a raw header, body, mint, marker or REST query). */
 export interface RouteHop {
@@ -82,6 +103,7 @@ export interface RouteHop {
   readonly formActions: readonly FormAction[]
   /** The query or body parameters that carried the id of an object the app had already served (`servedIdParamsReader`). */
   readonly wireObservedServedIdParams: readonly string[]
+  readonly graphqlEnvelope: GraphqlResponseEnvelopeFact
   readonly exchangeId: string
 }
 
@@ -249,6 +271,59 @@ function formActionsOf(
   })
 }
 
+// @syntactic-regex: wire-grammar GraphQL spec §7.1 Response Format — response member names, not a semantic wordlist
+const GRAPHQL_RESPONSE_KEYS: ReadonlySet<string> = new Set(['data', 'errors', 'extensions'])
+
+/** An execution result (GraphQL spec §7.1): `data`, `errors` or both, and nothing else but `extensions`. */
+const isGraphqlResult = (v: unknown): v is Readonly<Record<string, unknown>> =>
+  isRecord(v) &&
+  Object.keys(v).every(k => GRAPHQL_RESPONSE_KEYS.has(k)) &&
+  (isRecord(v.data) || (Array.isArray(v.errors) && v.errors.length > 0))
+
+/** `protocolOp`: the hop's host-free opId, so every root field name read here is host-free too. */
+function graphqlEnvelopeOf(
+  { req, responseBody }: AnsweredHop,
+  url: URL,
+  protocolOp: string,
+): GraphqlResponseEnvelopeFact {
+  const { kind } = readGraphqlOpId(protocolOp)
+  if (kind !== 'single' && kind !== 'batch') return { kind: 'none' }
+  const slots = inspectGraphqlRequestSlots({
+    origin: url.origin,
+    method: req.method,
+    path: `${url.pathname}${url.search}`,
+    headers: req.headers ?? {},
+    ...(req.body === undefined ? {} : { body: req.body }),
+  })
+  const answer = creditReading(parseWireJsonText(responseBody))
+  if (slots === null || answer === null) return { kind: 'none' }
+  // A batch is answered with an array, a single request never is.
+  if (Array.isArray(answer.value) !== (kind === 'batch')) return { kind: 'none' }
+  const results: readonly unknown[] = Array.isArray(answer.value) ? answer.value : [answer.value]
+  if (results.length !== slots.length || !results.every(isGraphqlResult)) return { kind: 'none' }
+  const dataKeys = new Set<string>()
+  const forbiddenPaths = new Set<string>()
+  for (const [i, { rootSelections }] of slots.entries()) {
+    const { data, errors } = results[i]!
+    const denied = (Array.isArray(errors) ? errors : []).flatMap((err: unknown) => {
+      const hit = classifyErrorObject(err)
+      const typed = hit?.outcome === 'denied' && hit.basis === 'code'
+      return typed && isRecord(err) && Array.isArray(err.path) ? [err.path[0]] : []
+    })
+    for (const { field, responseKey } of rootSelections) {
+      if (isRecord(data) && Object.hasOwn(data, responseKey)) dataKeys.add(field)
+      if (denied.includes(responseKey)) forbiddenPaths.add(field)
+    }
+  }
+  return {
+    kind: 'graphql_envelope',
+    hasData: results.some(r => isRecord(r.data)),
+    dataKeys: [...dataKeys],
+    hasErrors: results.some(r => Array.isArray(r.errors) && r.errors.length > 0),
+    forbiddenPaths: [...forbiddenPaths],
+  }
+}
+
 function tappedHopOf(h: AnsweredHop, bump: (name: string) => void): RouteHop | null {
   const { req, persona, status, exchangeId } = h
   const lane = hopLaneOf(req, h.proveHop)
@@ -297,6 +372,7 @@ function tappedHopOf(h: AnsweredHop, bump: (name: string) => void): RouteHop | n
       scrubbed === null ? [] : allowedMethodsOf(req.method, status, h.responseHeaders),
     formActions: formActionsOf(h, mints, bump),
     wireObservedServedIdParams: h.servedIdParamsOf(exchangeId),
+    graphqlEnvelope: graphqlEnvelopeOf(h, url, protocolOp),
     exchangeId,
   }
 }
