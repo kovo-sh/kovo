@@ -160,7 +160,8 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
     schema:
       "{opType: 'query'|'mutation'|'subscription', field, args: [path], declaringFile, line} (args: every declared " +
       'argument, input type fields as dotted paths: input.ownerId; an input type used in several places is expanded at ' +
-      'the first and only named at the others, and one declared in another document is only named)',
+      'the first and only named at the others, and one declared in another document is only named, here and in the ' +
+      'unsentParams= of a GQL row of kovo-board open: read its fields in the document that declares it)',
     oneLiner: `jq -r '[.opType, .field, (.args | join(",")), "\\(.declaringFile):\\(.line)"] | @tsv' ${S(GRAPHQL_OPERATIONS_DOC)}`,
   },
   {
@@ -236,7 +237,8 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       'get_only_paths: GET was sent there and no state-changing method was; ' +
       'unsent_allowed_methods: methods the Allow header of a 405 / OPTIONS answer named that no request used there; ' +
       'unplaced_graphql_operations: schema root fields counted in declared_spec_ops whose serving path no answered ' +
-      'request has shown yet; ' +
+      'request has shown yet: the GQL rows of kovo-board open, where graphqlSeenAt= names each path that answered a ' +
+      'GraphQL request 2xx (none: no such path yet), never proof that it serves the field; ' +
       'unvisited: source the code graph indexed or has no grammar for, named by no verified file:line; null: no code ' +
       'graph; open_operations and source_dirs: the OP and DIR rows of kovo-board open, claimed ones included; ' +
       'unread_handlers: functions no indexed code calls, in a file a verified file:line names, that no such line is in ' +

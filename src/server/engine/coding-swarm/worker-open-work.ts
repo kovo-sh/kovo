@@ -13,6 +13,7 @@ import { mountedSpellingsOf, placeOf } from './mounted-source-spelling.ts'
 import { WHOLE_TARGET_LEASE_AREA } from './swarm-board.ts'
 import { wireWorkCountsOf } from './surface-readings.ts'
 import type { OpenWorkCounts, RouteLedgerTally, SurfaceWorkCounts } from './surface-rows.ts'
+import { unplacedGraphqlNameOf } from './unplaced-graphql-frontier.ts'
 import { openOpOf } from './unproved-operations.ts'
 import type { MinimalWorkerOptions } from './worker-session-options.ts'
 
@@ -21,7 +22,7 @@ export interface WorkerScope {
   readonly workerId: string
   /** The repo-relative path prefix it covers, or a label no source path sits under. */
   readonly area: string
-  /** The operations and directories it holds on the board. */
+  /** The operations, GraphQL root fields and directories it holds on the board. */
   readonly claims: readonly FrontierClaim[]
 }
 
@@ -37,6 +38,9 @@ export function workerWorkCountsOf(
   { workerId, area, claims }: WorkerScope,
 ): SurfaceWorkCounts {
   const claimedDirs = new Set(claims.flatMap(c => (c.kind === 'source_dir' ? [c.dir] : [])))
+  const claimedFields = new Set(
+    claims.flatMap(c => (c.kind === 'unplaced_graphql' ? [unplacedGraphqlNameOf(c)] : [])),
+  )
   const isInArea = (path: string): boolean =>
     area === WHOLE_TARGET_LEASE_AREA || path === area || path.startsWith(`${area}/`)
   const isOwnDir = ({ dir }: { readonly dir: string }): boolean =>
@@ -60,7 +64,9 @@ export function workerWorkCountsOf(
       unsentMutating: tally.siblings.unsentMutating.filter(r =>
         ownPlaces.has(placeOf(r.origin, r.op)),
       ),
-      unplacedGraphql: tally.unplacedGraphql.filter(r => isInArea(r.declaringFile)),
+      unplacedGraphql: tally.unplacedGraphql.filter(
+        r => isInArea(r.declaringFile) || claimedFields.has(unplacedGraphqlNameOf(r)),
+      ),
     }),
     unreadSiblingsTotal: unreadSiblingDirs.reduce((sum, d) => sum + d.unreadCount, 0),
     unreadSiblingDirCount: unreadSiblingDirs.length,
