@@ -38,10 +38,12 @@ import {
   forkScopeClauseOf,
   handedNothingTo,
   hidValueNonePresented,
+  NO_RECORDED_STATE,
   ownStateReaderOf,
   ranOnForeignFork,
   type ForkScopeClause,
   type OwnStateReader,
+  type RecordedState,
 } from './fork-universe-scope.ts'
 import {
   evidenceOfTie,
@@ -231,7 +233,7 @@ function knownToRunOf(
   let reader: OwnStateReader | null = null
   return (read, v) => {
     reader ??= ownStateReaderOf(facts, isBefore, {
-      facts: stateHistoryOf(facts),
+      ...stateHistoryOf(facts),
       recordedBefore,
       personaIdentities: runGrantCustody?.personaIdentities ?? [],
     })
@@ -475,10 +477,10 @@ export interface RunAuthority {
    */
   readonly recordedBefore: (a: RecordedExchange, b: RecordedExchange) => boolean
   /**
-   * Every exchange the run recorded on the live target and on the forks `reads` ran on, each naming its universe
-   * (`RunStateHistory.facts`). `[]`: no run is recorded, or one that may have touched them cannot be read or placed.
+   * Every exchange the run recorded on the live target and on the forks `reads` ran on, and apart from them those of no
+   * attested universe. `NO_RECORDED_STATE`: no run is recorded, or one that may have touched them cannot be read.
    */
-  readonly stateHistoryOf: (reads: readonly KisFact[]) => readonly KisFact[]
+  readonly stateHistoryOf: (reads: readonly KisFact[]) => RecordedState
   readonly windowGrants: WindowGrantReading
   /** `set_aside`: what the recorded wire settles by itself, asked only to tell what a pollution stands beside. */
   readonly pollution: 'weighed' | 'set_aside'
@@ -491,7 +493,7 @@ export const NO_RUN_AUTHORITY: RunAuthority = {
   onForkScoped: () => undefined,
   declaredRoute: NO_DECLARED_ROUTES,
   recordedBefore: () => false,
-  stateHistoryOf: () => [],
+  stateHistoryOf: () => NO_RECORDED_STATE,
   windowGrants: { kind: 'pollute' },
   pollution: 'weighed',
 }
