@@ -418,6 +418,14 @@ const sameAtoms = (a: AtomSet | null, b: AtomSet): boolean =>
 const strictlyBefore = (p: FactEvidenceProjection, a: CustodyArm, b: CustodyArm): boolean =>
   p.view.order(a.ref, b.ref) === 'before'
 
+/** `arm` is provably before `from` or after `to` (an unordered arm is not). */
+const outsideWindow = (
+  p: FactEvidenceProjection,
+  arm: CustodyArm,
+  from: CustodyArm,
+  to: CustodyArm,
+): boolean => strictlyBefore(p, arm, from) || strictlyBefore(p, to, arm)
+
 const setsNoCookie = (p: FactEvidenceProjection, arm: CustodyArm): boolean => {
   const cookies = p.view.wireHeaders(arm.ref, 'response', 'set-cookie')
   return !('kind' in cookies) && cookies.length === 0
@@ -558,7 +566,8 @@ function roundsOf(effect: TypedDelta, write: CustodyArm, of: 'write' | 'others')
 /**
  * The effect G0's own replay is judged on. A write sent with a part of G0 is judged apart ({@link subsetWriteShown}).
  * An earlier send of the replayed read, by G0 and answered with no new credential, is the read itself: a rolling
- * session's unchanged `Set-Cookie` on it is no write in the replay's window.
+ * session's unchanged `Set-Cookie` on it is no write in the replay's window. Between a subset's own refusal and its
+ * replay it stays one: a live credential of G0 that the subset leaves out may have signed the ended session in again.
  */
 function replayEffectOf(
   p: FactEvidenceProjection,
@@ -573,6 +582,8 @@ function replayEffectOf(
         const same =
           x !== null &&
           g0 !== null &&
+          (c.kind !== 'isolated_subset' ||
+            outsideWindow(p, x, c.deniedAfterSubset, c.replaySubset)) &&
           sameAtoms(atomSetOf(x), g0) &&
           sameRequest(p, x, replay) &&
           decodedRead(p, x) &&
@@ -596,7 +607,8 @@ const standingKindOf = (e: TemporalRevocationEvidence) =>
  * write it never makes. The evaluator judges the whole login's write; this one is that write but for its host value,
  * between two reads that are the evaluator's own readback again (so of the same entity, by the same other principal):
  *  - its 128-bit value is absent before it and stored after it, in every later such read too;
- *  - no other write of the ledger, the whole login's included, touches that window;
+ *  - no other write of the ledger, the whole login's included, falls between the subset's own refusal and the readback,
+ *    and no request there adds another credential to one of G0's: it may have signed the ended session in again;
  *  - the same write without any credential was cleanly refused after the subset's own refusal and before it.
  */
 function subsetWriteShown(
@@ -651,7 +663,16 @@ function subsetWriteShown(
     decodedRead(p, arm)
   const outside = (id: string): boolean => {
     const arm = p.facts.flatMap(f => (f.exchangeId === id ? [p.arm(f)] : []))[0] ?? null
-    return arm !== null && (strictlyBefore(p, arm, baseline) || strictlyBefore(p, readback, arm))
+    return arm !== null && outsideWindow(p, arm, denied, readback)
+  }
+  const [subset, g0] = [atomSetOf(write), atomSetOf(e.postRevokeReplay)]
+  const mayRevive = (arm: CustodyArm | null): boolean => {
+    if (arm === null) return true
+    if (outsideWindow(p, arm, denied, write)) return false
+    const sentAtoms = atomSetOf(arm)
+    if (sentAtoms === null || subset === null || g0 === null) return true
+    const keys = [...sentAtoms.keys()]
+    return keys.some(k => g0.has(k)) && !keys.every(k => subset.has(k))
   }
   const others = [...effect.otherWrites, ...whole.rounds.map(r => r.write.fact.exchangeId)]
   const bracketed =
@@ -659,7 +680,8 @@ function subsetWriteShown(
     strictlyBefore(p, effect.create, baseline) &&
     strictlyBefore(p, baseline, write) &&
     strictlyBefore(p, write, readback) &&
-    others.every(outside)
+    others.every(outside) &&
+    !p.facts.some(f => mayRevive(p.arm(f)))
   if (!bracketed) return false
 
   const stored = (after: CustodyArm): boolean =>
