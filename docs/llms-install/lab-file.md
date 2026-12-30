@@ -49,7 +49,7 @@ API, a payment provider without a fake, an AI model), add an entry to `.kovo/lab
 ```
 
 `why` is a word of your own: `off` for one you switched off, `unsupported` for one nothing in the lab can stand in for. Do not list
-what is in `vendors`, `signIn`, `externalServices` or the `supabase` block: Kovo reports those itself. The ready message, `data.vendors`
+what is in `vendors`, `signIn`, `externalServices`, the `supabase` or the `firebase` block: Kovo reports those itself. The ready message, `data.vendors`
 (`use` is `not_covered`) and the scan's `report.md` then name each as untested. When the app's main purpose is on the list, tell the
 user before the scan.
 
@@ -193,7 +193,7 @@ clone:
 - Seed files the lab file runs, such as `seed.sql` or `seed.sh` for test data (committed). With Kovo's Supabase, list a
   lab-only `.kovo/seed.sql` in `supabase.seed` of `lab.json` as `../.kovo/seed.sql`, its path from the `supabase` folder.
 - `emulate.config.json`: the Emulate seed, if the app uses Emulate (committed). Kovo writes `emulate/` next to it.
-- `lab.json`: vendor choices, the `supabase` block, the real external services the app still needs and what the lab does not have
+- `lab.json`: vendor choices, the `supabase` and `firebase` blocks, the real external services the app still needs and what the lab does not have
   (committed).
 - `.env.example`: the variable names from `.env` with empty values, so the next person knows what to fill in
   (committed).
@@ -239,6 +239,8 @@ Kovo checks the file before it starts anything. It stops a lab that still runs w
   `kovo-ext`, `mock-idp` or `mock-smtp` (Kovo's own mail catcher and sign-in provider, in every lab);
 - a service, alias or volume named `supabase` or `supabase-…`: Kovo runs Supabase itself (see
   `kovo guide supabase`);
+- a service or alias named `kovo-firebase` and a volume named `kovo-firebase-data`: Kovo's Firebase sign-in service (see
+  `kovo guide firebase`), and with it a service that sets `FIREBASE_AUTH_EMULATOR_HOST`;
 - an `emulate` service that breaks the Emulate rules in the external-services page;
 - a dotted network alias, `hostname`, `container_name` or service name, unless it ends in `.test`, `.internal` or
   `.localhost`;

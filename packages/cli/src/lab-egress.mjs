@@ -56,6 +56,7 @@ import {
 } from './lab-egress-gate.mjs'
 import { LAB_EXT_ALIASES, LAB_EXT_SERVICE } from './lab-ext.mjs'
 import { LAB_EXT_VOLUME } from './lab-ext-state.mjs'
+import { FIREBASE_SERVICE, FIREBASE_VOLUME } from './lab-firebase-names.mjs'
 import { standInVolumeNames } from './lab-stand-in-data.mjs'
 import { labDnsNames, labNetworkModeAllowed, locateLine } from './lab-compose-policy.mjs'
 import { closeToHost } from './lab-network.mjs'
@@ -103,12 +104,12 @@ const RELAY_BASE_PORT = 20000
  * variable naming that TLS file for the compatibility layer (`assets/emulate-compat/https-front.mjs`), and the port of
  * the layer's HTTPS front (a high port: the sidecar runs as a non-root user).
  */
-const TRUST_DIR = '/etc/kovo'
+export const TRUST_DIR = '/etc/kovo'
 const CA_FILE = 'lab-ca.pem'
 const CA_BUNDLE_FILE = 'ca-bundle.pem'
 const CA_CERT_DIR = 'certs'
 const FAKE_TLS_FILE = 'fake-tls.json'
-const LAB_CA_PATH = `${TRUST_DIR}/${CA_FILE}`
+export const LAB_CA_PATH = `${TRUST_DIR}/${CA_FILE}`
 const LAB_CA_BUNDLE_PATH = `${TRUST_DIR}/${CA_BUNDLE_FILE}`
 const FAKE_TLS_PATH = `${TRUST_DIR}/${FAKE_TLS_FILE}`
 const FAKE_TLS_ENV = 'KOVO_COMPAT_TLS'
@@ -140,6 +141,7 @@ const TRUST_COPY_SCRIPT = [
   "const fs = process.getBuiltinModule('node:fs')",
   'for (const [from, to] of JSON.parse(process.env.' + TRUST_COPY_ENV + ')) {',
   '  fs.rmSync(to, { force: true })',
+  "  fs.mkdirSync(to.slice(0, to.lastIndexOf('/')), { recursive: true })",
   '  fs.copyFileSync(from, to)',
   '  fs.chmodSync(to, 0o444)',
   '}',
@@ -215,6 +217,16 @@ export function egressViolations(model, text) {
     })
   }
   for (const [name, svc] of Object.entries(services(model))) {
+    if (!labDnsNames(name, svc ?? {}).some(n => n.dns.toLowerCase() === FIREBASE_SERVICE)) continue
+    out.push({
+      service: name,
+      path: `services.${name}`,
+      problem: `answers as ${FIREBASE_SERVICE}, a name Kovo gives the Firebase sign-in service it runs`,
+      fix: 'Remove the service and turn on `firebase` in .kovo/lab.json if the app signs in with Firebase, or rename it.',
+      line: locateLine(text, ['services', name], [FIREBASE_SERVICE]),
+    })
+  }
+  for (const [name, svc] of Object.entries(services(model))) {
     const taken = labDnsNames(name, svc ?? {}).find(n => SUPABASE_NAMES.test(n.dns))
     if (taken === undefined) continue
     out.push({
@@ -233,14 +245,19 @@ export function egressViolations(model, text) {
       fix: 'Rename the volume.',
       line: locateLine(text, ['volumes'], [key]),
     })
-  if (Object.hasOwn(model?.volumes ?? {}, LAB_EXT_VOLUME))
+  for (const [key, what] of [
+    [LAB_EXT_VOLUME, 'the records of its mail catcher and sign-in provider'],
+    [FIREBASE_VOLUME, 'the accounts of its Firebase sign-in service'],
+  ]) {
+    if (!Object.hasOwn(model?.volumes ?? {}, key)) continue
     out.push({
       service: null,
-      path: `volumes.${LAB_EXT_VOLUME}`,
-      problem: `uses the volume name ${LAB_EXT_VOLUME}, which Kovo gives the records of its mail catcher and sign-in provider`,
+      path: `volumes.${key}`,
+      problem: `uses the volume name ${key}, which Kovo gives ${what}`,
       fix: 'Rename the volume.',
-      line: locateLine(text, ['volumes'], [LAB_EXT_VOLUME]),
+      line: locateLine(text, ['volumes'], [key]),
     })
+  }
   for (const key of standInVolumeNames(model))
     out.push({
       service: null,
@@ -293,8 +310,9 @@ const dnsOverride = servers => `${OVERRIDE}${servers}`
  *   (`planLabSubnets`) @param {TransparentPlan} transparent faked vendor hosts, the lab CA and the sidecars' leaves
  *   (`planTransparentMode`) @returns {string}
  *
- * `kovo-ext`, which Kovo added to `aliases` (`withLabExt`), joins every lab network under its names and gets its
- * certificate when it serves faked hosts; it has no proxy, no name server of Kovo's and no published port. The lab's
+ * `kovo-ext` and `kovo-firebase`, which Kovo added to `aliases` (`withLabExt`, `withLabFirebase`), join every lab network under
+ * their names and get their certificates when they serve faked hosts; they have no proxy, no name server of Kovo's and no published
+ * port. The lab's
  * Supabase services (`withLabSupabase`) are in `model` too, so they get what every app service gets.
  */
 export function egressOverride(aliases, model, externalServices, nets, transparent) {
@@ -337,10 +355,11 @@ export function egressOverride(aliases, model, externalServices, nets, transpare
       ports.push({ target: listen, host_ip: LOOPBACK_BIND, protocol: 'tcp', ...published })
     }
   }
-  const ext = out[LAB_EXT_SERVICE]
-  if (ext !== undefined) {
-    ext.networks = Object.fromEntries(labNetworks.map(key => [key, { aliases: [...LAB_EXT_ALIASES] }]))
-    if (leaves.some(l => l.composeService === LAB_EXT_SERVICE)) mountTrust(ext, LAB_EXT_SERVICE, leaves)
+  for (const [name, aliases] of /** @type {const} */ ([[LAB_EXT_SERVICE, LAB_EXT_ALIASES], [FIREBASE_SERVICE, []]])) {
+    const own = out[name]
+    if (own === undefined) continue
+    own.networks = Object.fromEntries(labNetworks.map(key => [key, { aliases: [...aliases] }]))
+    if (leaves.some(l => l.composeService === name)) mountTrust(own, name, leaves)
   }
   const addresses = labNetworks.map(key => nets[key].gate)
   const fakes = (transparent.kind === 'on' ? transparent.routes : []).map(r => ({
@@ -432,7 +451,8 @@ function trustDelivery(transparent, out) {
     ...transparent.leaves.map(l => {
       const tls = JSON.stringify({ port: FAKE_TLS_PORT, hosts: l.hosts, cert: l.cert, key: l.key })
       const own = { config: fakeTlsConfig(l.composeService), file: FAKE_TLS_FILE, content: tls }
-      return { volume: trustVolume(l.composeService), entries: [...shared, own] }
+      const more = l.files.map(({ path, content }) => ({ config: `${l.composeService}-${path.replaceAll('/', '-')}`, file: path, content }))
+      return { volume: trustVolume(l.composeService), entries: [...shared, own, ...more] }
     }),
   ]
   const configs = new Map(files.flatMap(v => v.entries).map(e => [e.config, e]))

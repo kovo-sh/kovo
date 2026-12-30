@@ -21,6 +21,7 @@ import { EGRESS_SERVICE, readOverride, TRUST_SERVICE } from './lab-egress.mjs'
 import { emulateFault, runsKovoEmulate } from './lab-emulate-layer.mjs'
 import { LAB_UP_ARGS } from './lab-engine.mjs'
 import { LAB_EXT_SERVICE } from './lab-ext.mjs'
+import { FIREBASE_SERVICE } from './lab-firebase-names.mjs'
 import { boundedLogTail, lastLine, output } from './lab-network.mjs'
 import {
   completedOneShot, labelledOneShots, oneShotOutcome, oneShotServices, oneShotsToRefill, statesOfStart, withHandedOnWaits,
@@ -306,6 +307,7 @@ export async function diagnoseFailedUp(ctx, engine, failure) {
 const OWN_HELPERS = Object.freeze([
   Object.freeze([EGRESS_SERVICE, "Kovo's network gate for the lab"]),
   Object.freeze([TRUST_SERVICE, "Kovo's container that hands the lab its certificates"]),
+  Object.freeze([FIREBASE_SERVICE, "Kovo's Firebase sign-in service"]),
 ])
 
 /** Whether a container that must run, or must exit 0 (the trust helper), did not. @param {ReturnType<typeof parseComposePs>[number]} s */
@@ -424,7 +426,7 @@ export async function leftRunning(ctx, lab, repo) {
   const read = await readServiceStates(lab)
   if (read.kind === 'unknown') return ` Kovo could not see what of the lab still runs: ${redactText(read.reason)}.`
   const running = read.states.filter(({ service, state }) =>
-    ![EGRESS_SERVICE, TRUST_SERVICE, LAB_EXT_SERVICE].includes(service) && !['created', 'exited', 'dead'].includes(state))
+    ![EGRESS_SERVICE, TRUST_SERVICE, LAB_EXT_SERVICE, FIREBASE_SERVICE].includes(service) && !['created', 'exited', 'dead'].includes(state))
   if (running.length === 0) return ' Nothing of the lab runs now.'
   const names = running.map(({ service }) => service).join(', ')
   const stop = kovoCommand(['lab', 'stop', '--app-folder', repo, '--json'], ctx)

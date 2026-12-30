@@ -28,7 +28,7 @@ sign in with Clerk, advise its test mode first, with a development app that Kovo
    object storage" below) and `resend` (sending email; see "Email through Resend" below). For any other vendor, use
    step 3 or 4. Use Emulate only when the app's SDK can be pointed at it with config or env alone (a base URL or host
    setting); never patch app code. Supabase is not an Emulate service: Kovo runs its own images, Storage included. Read
-   `kovo guide supabase`.
+   `kovo guide supabase`. Firebase sign-in is not one either: read `kovo guide firebase`.
 3. **Anything else local: a stand-in container**, such as a database, when neither Kovo nor Emulate covers it. Object
    storage is not one of them: use the `aws` fake. For Neon and Upstash, see their sections below. For a vendor API that nobody fakes, you can write a
    small server yourself, when the app has a setting for the address:
@@ -426,11 +426,14 @@ Upstash's other services (QStash, Vector, Workflow) are other APIs, which it doe
 
 ## Firebase
 
-Kovo has no Firebase fake. Run Google's [Firebase Emulator Suite](https://firebase.google.com/docs/emulator-suite) as a container in the
-lab. These rules come from the labs of two real apps and from Google's documents:
+**Sign-in:** Kovo runs a strict copy of Firebase's sign-in service. Turn it on as `kovo guide firebase` says, and leave the `auth`
+emulator out.
 
-- **Use a project id that starts with `demo-`** (such as `demo-app-a`), for the emulators and in the app's Firebase settings. Such a
-  project has nothing real behind it, so the emulators stay offline.
+**Firestore, the Realtime Database, Storage and Functions:** Kovo has nothing for them. Run Google's
+[Firebase Emulator Suite](https://firebase.google.com/docs/emulator-suite) as a container in the lab, without `auth`. These rules come from the labs of two real apps and from Google's documents:
+
+- **Use a project id that starts with `demo-`** (such as `demo-app-a`), for the emulators and in the app's Firebase settings, `projectId`
+  of the `firebase` block included. Such a project has nothing real behind it, so the emulators stay offline.
 - **Make every emulator listen on `0.0.0.0`** (`"host": "0.0.0.0"` for each one under `emulators` in `firebase.json`). Otherwise only
   its own container reaches it.
 - **Load the app's own rules files**, the ones its `firebase.json` names for `firestore`, `database` and `storage`. An emulator without
@@ -442,14 +445,15 @@ lab. These rules come from the labs of two real apps and from Google's documents
 - **Save the data regularly** to a named volume (`firebase emulators:export <folder> --force`) and start with `--import=<folder>`. Do not
   rely on `--export-on-exit` alone: a computer restart ends the emulators before they save.
 
-Point the app at the emulators with the settings it already has. The Admin SDKs read `FIREBASE_AUTH_EMULATOR_HOST`,
-`FIRESTORE_EMULATOR_HOST` and `FIREBASE_DATABASE_EMULATOR_HOST`, as host and port without `http://`. In the browser, the app's own code has
-to call `connectAuthEmulator`, `connectFirestoreEmulator` and `connectDatabaseEmulator`, with addresses Kovo's browser can open: the
-service's name in the lab file, never `localhost`.
+Point the app at the emulators with the settings it already has. The Admin SDKs read `FIRESTORE_EMULATOR_HOST` and
+`FIREBASE_DATABASE_EMULATOR_HOST`, as host and port without `http://`. In the browser, the app's own code has to call
+`connectFirestoreEmulator` and `connectDatabaseEmulator`, with addresses Kovo's browser can open: the service's name in the lab file,
+never `localhost`. Never set `FIREBASE_AUTH_EMULATOR_HOST`: the `auth` emulator accepts tokens that nobody issued, so a test with one
+proves nothing about the real app, and Kovo refuses a lab that has it beside the `firebase` block.
 
-**What does not work yet:** Kovo cannot sign in to a Firebase app. The emulator also accepts tokens that nobody issued, so a test with one
-proves nothing about the real app. Do not add token accounts (`--kind bearer`) for it, and do not scan the app signed in. Tell the user that
-the scan covers only what a visitor without an account reaches.
+**What does not work yet:** Kovo's own browser cannot sign in to a Firebase app. Do not add token accounts (`--kind bearer`) for it, and do
+not scan the app signed in through Firebase. Unless the app has another way to sign in, tell the user that the scan covers only what a
+visitor without an account reaches.
 
 ## A second address of the app
 

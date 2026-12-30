@@ -109,6 +109,9 @@ export function createAdministrator({ settings, keys, store, sessions, codes, no
       return { sessionCookie: sessions.sessionCookie(idToken, validDuration) }
     },
 
+    /** Whether a request for an access token is one of the lab's service account, going by its name alone. @param {URLSearchParams} form */
+    asksAsAccount: form => readJwt(form.get('assertion') ?? '')?.claims.iss === keys.accountEmail,
+
     /** An access token for an assertion signed with the service account key (RFC 7523). @param {URLSearchParams} form */
     accessToken(form) {
       if (form.get('grant_type') !== 'urn:ietf:params:oauth:grant-type:jwt-bearer') throw new OAuthRefusal('unsupported_grant_type')
