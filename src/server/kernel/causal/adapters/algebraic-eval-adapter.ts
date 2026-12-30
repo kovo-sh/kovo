@@ -105,6 +105,7 @@ export type CitedActorBoundary =
       readonly actor: 'privileged'
       readonly lowerReplay:
         | { readonly kind: 'observed'; readonly privilege: 'low' | 'anon'; readonly arm: ArmId }
+        | { readonly kind: 'replay_failed' }
         | { readonly kind: 'not_replayed' }
     }
 /** One host-sealed expression-evaluation round. */
@@ -229,12 +230,18 @@ function citedIds(round: AlgebraicEvalRound): ArmId[] {
 function actorOf(b: CitedActorBoundary, arm: (id: ArmId) => EvalArm): EvalActorBoundary {
   if (b.actor !== 'privileged') return { actor: b.actor }
   const r = b.lowerReplay
-  return r.kind === 'observed'
-    ? {
+  switch (r.kind) {
+    case 'observed':
+      return {
         actor: 'privileged',
         lowerReplay: { kind: 'observed', privilege: r.privilege, arm: arm(r.arm) },
       }
-    : { actor: 'privileged', lowerReplay: { kind: 'not_replayed' } }
+    case 'replay_failed':
+    case 'not_replayed':
+      return { actor: 'privileged', lowerReplay: { kind: r.kind } }
+    default:
+      throw new TypeError(`unhandled lower replay ${String(r satisfies never)}`)
+  }
 }
 
 /** Settles one sealed `algebraic_eval` round (module doc); pure: the same round always yields the same result. */

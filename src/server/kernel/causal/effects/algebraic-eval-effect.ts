@@ -20,7 +20,9 @@
  *    stripping filter or a lenient parser does), nor may the prior benign control literal;
  *  - the ported compute-expr guards: added code syntax, operands outside the expression, bare operands in other
  *    requests, stale cross-talk, a render request carrying the expression, an answer in the baseline, and the
- *    privileged-only witness (a declared lower-tier verbatim replay that is auth-denied: authoring is the feature);
+ *    privileged-only witness ({@link privilegedOnlyWitness}: a privileged actor's arithmetic counts only when the
+ *    declared lower tier's verbatim replay was served ok; any other answer, or a failed replay, leaves authoring as
+ *    the privileged feature);
  *  - C-30: a decimal answer is read plain or in one closed digit grouping ({@link NumericMatch}: `1,234,567`), and
  *    SYMMETRICALLY: every veto (a request or control echo, a twin, a baseline, cross-talk) reads the same spellings the
  *    credit does, so a pre-formatted answer the request already carried never confirms;
@@ -123,6 +125,9 @@ export interface AlgebraicChallenge {
 }
 export type LowerReplay =
   | { readonly kind: 'observed'; readonly privilege: 'low' | 'anon'; readonly arm: EvalArm }
+  /** A lower persona is declared, but its replay never completed: reachability is unknown, so it fails closed. */
+  | { readonly kind: 'replay_failed' }
+  /** No lower persona is declared: a single-role run has no tier to compare against. */
   | { readonly kind: 'not_replayed' }
 export type EvalActorBoundary =
   | { readonly actor: 'anon' | 'low' | 'undeclared' }
@@ -508,7 +513,12 @@ export function evaluateAlgebraicEvalEffect(
     return a.span.orderEpochId === epoch && s !== null && e !== null && s <= e
   }
   if (!all.every(stamped)) return spec('arm_stamp_malformed')
-  if (all.some(a => a.request.kind === 'truncated' || a.response.kind === 'truncated'))
+  // A cut replay response is no lower-tier reachability: `privilegedOnlyWitness` rejects it under its own code.
+  if (
+    all.some(
+      a => a.request.kind === 'truncated' || (a !== replay?.arm && a.response.kind === 'truncated'),
+    )
+  )
     return unwitnessed('arm_truncated')
   // Same-slot invariance over every request arm: one route, identical non-slot leaves, one decoded slot leaf.
   const slotOf = (d: EvalDelivery) => slotted(reqArm(d), i.slot)
@@ -597,8 +607,7 @@ export function evaluateAlgebraicEvalEffect(
           return unwitnessed('stale_answer_cross_talk')
   const sinkFail = httpSink(js)
   if (sinkFail) return sinkFail
-  if (replay && privilegedOnlyWitness(replay.arm, js, i.slot))
-    return uncontrolled('privileged_actor_arithmetic_only')
+  if (privilegedOnlyWitness(b, js, i.slot)) return uncontrolled('privileged_actor_arithmetic_only')
   const jointDecimalBits = decimal.reduce((n, j) => n + j.bits, 0)
   const spans = [
     ...js.filter(j => !j.numeric).map(j => j.bits),
@@ -613,23 +622,36 @@ function httpSink(js: readonly Judged[]): Fail | null {
   return js.every(solved) ? null : unwitnessed('challenge_unsolved')
 }
 
-/** A declared lower-tier replay re-sending a challenge request verbatim, later, auth-denied and never evaluated. */
-function privilegedOnlyWitness(replay: EvalArm, js: readonly Judged[], slot: string): boolean {
-  const r = slotted(replay, slot)
-  const denied = replay.response.kind === 'whole' && replay.response.outcome.kind === 'auth_denied'
-  return js.some(j => {
-    const req = reqArm(j.ch.delivery)
-    const c = slotted(req, slot)
-    return (
-      denied &&
-      r !== null &&
-      c !== null &&
-      r.rest === c.rest &&
-      r.value === c.value &&
-      nsBefore(obsArm(j.ch.delivery), replay) &&
-      !armMayShow(replay, j)
-    )
-  })
+/**
+ * A privileged actor's arithmetic that no lower tier is shown to reach. Reachability is positive: the lower tier's later
+ * verbatim replay of a challenge request must be served whole and ok. Any other answer rejects, whatever its status.
+ */
+function privilegedOnlyWitness(b: EvalActorBoundary, js: readonly Judged[], slot: string): boolean {
+  if (b.actor !== 'privileged') return false
+  const lower = b.lowerReplay
+  switch (lower.kind) {
+    case 'not_replayed':
+      return false
+    case 'replay_failed':
+      return true
+    case 'observed': {
+      const { response } = lower.arm
+      if (response.kind === 'whole' && response.outcome.kind === 'ok') return false
+      const r = slotted(lower.arm, slot)
+      return js.some(j => {
+        const c = slotted(reqArm(j.ch.delivery), slot)
+        return (
+          r !== null &&
+          c !== null &&
+          r.rest === c.rest &&
+          r.value === c.value &&
+          nsBefore(obsArm(j.ch.delivery), lower.arm)
+        )
+      })
+    }
+    default:
+      throw new TypeError(`unhandled lower replay ${String(lower satisfies never)}`)
+  }
 }
 
 /**

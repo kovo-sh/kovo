@@ -32,7 +32,7 @@ interface ComputeExprLowerReplay {
   readonly exchange: ComputeExprExchange
 }
 
-/** Host-attested actor boundary: `lowerReplay` is non-null only for a privileged actor whose replay reached the wire. */
+/** Host-attested actor boundary: a privileged actor always carries its lower-tier replay outcome. */
 export type ComputeExprActorBoundary = ActorBoundaryView<ComputeExprLowerReplay>
 
 /** The configured lower-tier persona whose replay witnesses the boundary: a declared `low` one first, else `anon`. */
@@ -97,7 +97,7 @@ async function lowerTierReplay(
       replay: { privilege: lower.privilege, exchange: toOutcomeOracleExchange(ex) },
     }
   } catch (err) {
-    // The kernel keeps the verdict unchanged without a replay; the dropped wire write is counted, never silent.
+    // A declared lower persona whose replay never completed: the kernel fails it closed, unlike `no_lower_persona`.
     const cause = err instanceof ProveHttpTransportError ? 'transport' : 'error'
     core.onCounter?.(`coding_prove.compute_expr.actor_boundary.replay_failed.${cause}`)
     return { kind: 'replay_failed', cause }

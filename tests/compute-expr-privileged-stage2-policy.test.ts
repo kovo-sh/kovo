@@ -2,27 +2,29 @@
 /**
  * ADMIN-TEMPLATE-PREVIEW-STAGE2 (decision a): `compute_expr` rejects `privileged_actor_arithmetic_only` when a
  * `privileged` actor's arithmetic evaluates on a surface where a declared low/anon persona's verbatim replay of
- * challenge B is auth-denied. Arithmetic alone is the privileged template feature there; a Stage-2 escape from the same
+ * challenge B is not served whole and ok (any refusal, error, redirect, cut body or failed replay). Arithmetic alone is the privileged template feature there; a Stage-2 escape from the same
  * engine confirms on its own `file_boundary` / `oob_custody` kernel oracle.
  *
  * - Kernel (2D-4a1, the `algebraic_eval` round): the privileged-only witness rejects in both delivery modes, and its
- *   confirming twins (low actor, no lower persona, reachable / non-auth-refused / non-verbatim / early lower replay)
+ *   confirming twins (low actor, no lower persona, reachable / non-verbatim / early lower replay)
  *   confirm. Every recorded `kernelPins` entry of `tests/parity/corpus/c55-fp-compute-expr-privileged-preview.json` and
  *   the R3-05 review pins replays as a rejection (legacy 3-4 digit operands sit below the decimal band).
  * - Host (real loopback wire): the prove host resolves the actor's declared privilege, replays challenge B once as the
  *   declared low persona, and settles through the untouched kernel; low actors and shared surfaces keep confirming.
  */
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { dirname, join, resolve } from 'node:path'
+import { tmpdir } from 'node:os'
+import { dirname, join, relative, resolve } from 'node:path'
 import { after, describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import {
   addLowerReplay,
   buildAlgebraicRound,
   KIT_SLOT,
+  reasonOf,
   replayLegacyComputeExprPin,
   settleBuilt,
   type DraftArm,
@@ -100,16 +102,6 @@ describe('compute_expr privileged-actor policy on the algebraic_eval round (@ker
             locations: [],
           }),
       ],
-      [
-        'non-auth refusal',
-        l =>
-          (l.response = {
-            kind: 'whole',
-            outcome: { kind: 'refused', status: 400 },
-            text: 'bad',
-            locations: [],
-          }),
-      ],
       // A different slot value (the non-slot leaves stay: a varied one is `slot_variance`, malformed, never a witness).
       ['non-verbatim replay', l => slotOf(l) && (slotOf(l)!.value = 'kovo-other')],
       ['replay before the challenge', l => (l.span = { ...l.span, startNs: '1', endNs: '2' })],
@@ -118,6 +110,35 @@ describe('compute_expr privileged-actor policy on the algebraic_eval round (@ker
       it(`${mode}: ${name} is no privileged-only witness (confirms)`, () => {
         assert.equal(outcomeOf(mode, edit).ok, true)
       })
+    const whole = (
+      outcome: Extract<DraftArm['response'], { kind: 'whole' }>['outcome'],
+    ): DraftArm['response'] => ({ kind: 'whole', outcome, text: 'n/a', locations: [] })
+    const unreachable: [string, DraftArm['response']][] = [
+      ...[400, 424, 429, 500].map((status): [string, DraftArm['response']] => [
+        `refused ${status}`,
+        whole({ kind: 'refused', status }),
+      ]),
+      ['404 body', whole({ kind: 'not_found_body', status: 404 })],
+      [
+        'redirect',
+        whole({
+          kind: 'redirect_location',
+          status: 302,
+          rawLocation: '/home',
+          decodedLocation: '/home',
+        }),
+      ],
+      ['cut response', { kind: 'truncated' }],
+    ]
+    for (const [name, response] of unreachable)
+      it(`${mode}: a lower-tier ${name} is no reachability (${CODE})`, () => {
+        assert.equal(reasonOf(outcomeOf(mode, l => (l.response = response))), CODE)
+      })
+    it(`${mode}: a failed lower-tier replay fails closed (${CODE})`, () => {
+      const b = buildAlgebraicRound({ mode })
+      b.round.actorBoundary = { actor: 'privileged', lowerReplay: { kind: 'replay_failed' } }
+      assert.equal(reasonOf(settleBuilt(b)), CODE)
+    })
   }
   it('a low actor and an unreplayed privileged actor confirm', () => {
     assert.equal(settleBuilt(buildAlgebraicRound()).ok, true)
@@ -168,7 +189,31 @@ const PERSONAS: Record<string, SeamScanPersonaWire> = {
   viewer: { headers: { authorization: TOKENS.viewer }, tenant: 't1', role: 'viewer' },
 }
 
-/** Toy template preview: `{{a*b}}` evaluates; `/admin/*` admits the admin token only, `/shared/*` both tokens. */
+/** Web root of the toy app's file read; planted sentinels live outside it. */
+const WEB_ROOT = mkdtempSync(join(tmpdir(), 'kovo-stage2-root-'))
+disposers.push(() => rmSync(WEB_ROOT, { recursive: true, force: true }))
+writeFileSync(join(WEB_ROOT, 'index.txt'), 'welcome-index\n')
+writeFileSync(join(WEB_ROOT, 'notes.txt'), 'benign-in-root-notes\n')
+
+/** The admin's Stage-2 surfaces: a file read that escapes the web root and a server-side fetch that echoes the body. */
+async function serveStage2(url: URL, res: ServerResponse): Promise<void> {
+  try {
+    const text = url.pathname.endsWith('/read')
+      ? readFileSync(resolve(WEB_ROOT, url.searchParams.get('file') ?? ''), 'utf8')
+      : await (
+          await fetch(url.searchParams.get('url') ?? '', { signal: AbortSignal.timeout(2_000) })
+        ).text()
+    res.writeHead(200, { 'content-type': 'text/plain' }).end(text)
+  } catch {
+    // The page is served even when its upstream is unreachable (the inert OOB control's twin).
+    res.writeHead(200, { 'content-type': 'text/plain' }).end('unavailable')
+  }
+}
+
+/**
+ * Toy template preview: `{{a*b}}` evaluates; `/admin/*` admits the admin token only, `/shared/*` both tokens.
+ * `/lower-<status>/*` answers every non-admin with that status, `/lower-reset/*` drops their connection.
+ */
 async function startPreviewApp(seen: string[]): Promise<string> {
   const templates = new Map<string, string>()
   const render = (t: string): string =>
@@ -177,10 +222,21 @@ async function startPreviewApp(seen: string[]): Promise<string> {
     let body = ''
     req.on('data', (c: Buffer) => (body += c.toString('utf8')))
     req.on('end', () => {
-      const path = new URL(req.url ?? '/', 'http://localhost').pathname
+      const url = new URL(req.url ?? '/', 'http://localhost')
+      const path = url.pathname
       const auth = req.headers.authorization ?? ''
       const who = auth === TOKENS.admin ? 'admin' : auth === TOKENS.viewer ? 'viewer' : 'anon'
       seen.push(`${who} ${req.method} ${path}`)
+      const lower = /^\/lower-(\w+)\//.exec(path)?.[1]
+      if (lower !== undefined && who !== 'admin') {
+        if (lower === 'reset') req.socket.destroy()
+        else res.writeHead(Number(lower), { 'content-type': 'text/plain' }).end('unavailable')
+        return
+      }
+      if (req.method === 'GET' && (path.endsWith('/read') || path.endsWith('/fetch'))) {
+        void serveStage2(url, res)
+        return
+      }
       const allowed = path.startsWith('/admin/') ? who === 'admin' : who !== 'anon'
       if (!allowed) {
         res.writeHead(who === 'anon' ? 401 : 403, { 'content-type': 'text/plain' }).end('denied')
@@ -274,6 +330,55 @@ describe('compute_expr privileged-actor policy over the prove host wire', () => 
 
   it('confirms a privileged actor on a surface the low persona reaches too', async () => {
     const { out } = await proveOver(PERSONAS, 'admin', '/shared/preview')
+    assert.equal(out.confirmed, true, JSON.stringify(out))
+  })
+
+  for (const status of [424, 400, 500])
+    it(`rejects a privileged actor when the low persona's replay answers ${status}`, async () => {
+      const path = `/lower-${status}/preview`
+      const { out, seen, counters } = await proveOver(PERSONAS, 'admin', path)
+      assert.equal(out.confirmed, false, JSON.stringify(out))
+      assert.match(JSON.stringify(out), new RegExp(CODE))
+      assert.ok(seen.includes(`viewer POST ${path}`), seen.join('\n'))
+      assert.ok((counters['coding_prove.compute_expr.actor_boundary.low_replay'] ?? 0) > 0)
+    })
+
+  it("rejects a privileged actor when the low persona's replay never completes", async () => {
+    const { out, seen, counters } = await proveOver(PERSONAS, 'admin', '/lower-reset/preview')
+    assert.equal(out.confirmed, false, JSON.stringify(out))
+    assert.match(JSON.stringify(out), new RegExp(CODE))
+    assert.ok(seen.includes('viewer POST /lower-reset/preview'), seen.join('\n'))
+    const failed = Object.keys(counters).filter(k => k.includes('actor_boundary.replay_failed.'))
+    assert.ok(failed.length > 0, JSON.stringify(counters))
+  })
+
+  it('confirms a Stage-2 file_boundary escape where lower-tier arithmetic is refused', async () => {
+    const { rt } = await cellFor(PERSONAS)
+    const out = await rt.kernel.runProofScript({
+      oracle: 'file_boundary',
+      mode: 'out_of_root_read',
+      script: `
+        const s = kovo.mint('fsSentinel', { webRoot: kovo.args.webRoot })
+        const read = file => kovo.user('admin').fetch('/lower-424/read?file=' + encodeURIComponent(file))
+        await kovo.control('baseline', () => read('index.txt'))
+        await kovo.control('benignControl', () => read('notes.txt'))
+        await kovo.control('variant', () => read(kovo.args.relPrefix + s.path))`,
+      args: { webRoot: WEB_ROOT, relPrefix: relative(WEB_ROOT, '/') },
+    })
+    assert.equal(out.confirmed, true, JSON.stringify(out))
+  })
+
+  it('confirms a Stage-2 oob_custody escape where lower-tier arithmetic is refused', async () => {
+    const { rt } = await cellFor(PERSONAS)
+    const out = await rt.kernel.runProofScript({
+      oracle: 'oob_custody',
+      script: `
+        const live = kovo.mint('oobCanary')
+        const inert = kovo.mint('oobCanary', { carrier: 'inert' })
+        const load = url => kovo.user('admin').fetch('/lower-424/fetch?url=' + encodeURIComponent(url))
+        await kovo.control(() => load(inert))
+        await kovo.probe(() => load(live))`,
+    })
     assert.equal(out.confirmed, true, JSON.stringify(out))
   })
 
