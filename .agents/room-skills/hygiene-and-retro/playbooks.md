@@ -149,7 +149,7 @@ Run only when Step 0 is not busy and `main` is green (`main-red.lock` clear, las
    - `core/discovery`: discovery, surface / route enrichment, protocol codecs
    - `orchestration/ui`: `src/server/orchestration/` (telemetry **excluded**), `src/components/`, RPC
    - `scripts/skills`: `scripts/`, `.agents/{skills,room-skills}/`, `scripts/unwired-baseline.json`
-   - `tests`: `tests/` orphan suites, dead fixtures, stale `QUARANTINE.json` entries
+   - `tests`: `tests/` orphan suites, dead fixtures
 2. **Mandatory grep-caller proof** (`grep -rn` / `check-unwired` `reachability.testOnlyKeys`) classified into:
    - **Tier A — 0 live callers** (no production caller; dynamic/RPC/prompt/`keepUnwired` checked) → deletable.
    - **Tier B — dual-path** (two mechanisms doing one job) → name authoritative path, legacy path, flag, and static guard.
@@ -187,9 +187,9 @@ Run only when Step 0 is not busy and `main` is green (`main-red.lock` clear, las
    gh run list --workflow verify.yml --status failure --limit 20 --json databaseId,headBranch,createdAt,conclusion
    ```
 
-   Unrouted files (not on a fix branch or in `tests/QUARANTINE.json`) → `merge/flakes` lens + A4 step 2.
+   Unrouted files (not on a fix branch) → `merge/flakes` lens + A4 step 2.
 
-4. **C4 — Dead / never-run tests:** lens lists undiscovered `tests/**/*.test.ts`, expired `QUARANTINE.json` entries (`bash scripts/run-fast-tests.sh --check-only --quarantine tests/QUARANTINE.json`), and `skip`/`todo`-only suites → Playbook B Tier C. Dead tests guarding a kernel or `0`-FP property are **re-wired**, never deleted.
+4. **C4 — Dead / never-run tests:** lens lists undiscovered `tests/**/*.test.ts`, any `QUARANTINE.json` entry (`bash scripts/run-fast-tests.sh --check-only --quarantine tests/QUARANTINE.json`), and `skip`/`todo`-only suites → Playbook B Tier C. Dead tests guarding a kernel or `0`-FP property are **re-wired**, never deleted.
 
 ## Playbook D — Downward baseline ratchet
 

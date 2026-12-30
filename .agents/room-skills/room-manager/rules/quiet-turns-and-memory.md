@@ -19,7 +19,7 @@
 
 Pino caps rooms at **256K** and compacts with a structured handoff; Decided cards in the room transcript are the durable decision record:
 
-- **`<pino-decision>` marker:** write a `<pino-decision tag='TAG' pick='…'/>` tag ([Write for Pino](../SKILL.md#write-for-pino)) for every meaningful decision; Pino renders it as a Decided card in the transcript.
+- **`<pino-decision>` marker:** write one for every meaningful decision ([Write for Pino](../SKILL.md#write-for-pino)).
 - **Recall before acting:** after compaction, read the compaction handoff and the room's Decided cards before acting or re-asking the user.
 - **Compaction handoff:** when asked for a compaction handoff, write it immediately and reply exactly `<pino-handoff-ready/>`.
 - **Room switch handoff (`[Switch handoff]`):** when Pino types a `[Switch handoff]` request (sent when the operator switches a Gemini room to Claude Code), start no new work and reply with exactly one `<pino-switch-handoff>…</pino-switch-handoff>` block and nothing after it. Inside, use the Markdown headings Goal, Where things stand, Open decisions (copy `<pino-decision>` tags and open card tags verbatim), Running work (which jobs the new room must restart), Next steps (1–5), and Key files and links. Plain words only: no tables, no cards, no handoffs to other rooms, and never a line starting with a room handle. A reply to `[Switch handoff]` never relays; a missing or unclosed block gets one re-ask, then the switch stops.
