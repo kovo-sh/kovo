@@ -61,7 +61,7 @@ test('37 clean twins reject with their named code, 9 noisy true positives confir
 
 test('the enrollment family applies every variant and no mutant confirms', () => {
   const seeds = loadAllCorpusSeeds().enrollment
-  assert.equal(seeds.length, 13)
+  assert.equal(seeds.length, 14)
   const family = CLEAN_TWIN_MUTATORS.filter(
     m => mutatorCategoryOf(m.name) === 'r305_cross_account_enrollment',
   )
