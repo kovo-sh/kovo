@@ -12,6 +12,7 @@
  * round queues behind a foreign origin quiesce hold.
  */
 import { roundProbeAnchorOf, type RoundProbeSource } from './prove-round-probe.ts'
+import { isActionParam } from '../../core/http/request-dispatch-identity.ts'
 import type { HostRuntime, HostTimer } from '../../core/fx/host-runtime.ts'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import type { Context } from 'node:vm'
@@ -33,6 +34,9 @@ import {
 } from './prove-settle-poll.ts'
 import type { SettlementClock } from './prove-settlement-clock.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
+import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
+import { decodedRequestOf, variantIdentityOf } from './prove-request-targets.ts'
+import { proveOperationKeyOf } from './support/prove-exchange-custody-leaves.ts'
 import { ProveHttpTransportError } from './prove-transport-error.ts'
 import type { RealmCallOutcome, VmRejectionScope } from './vm-rejection-scope.ts'
 import type { ProofCleanupWarning } from '../../core/ports/kovo-scan-runtime.ts'
@@ -306,17 +310,24 @@ export async function runAfterEachCleanup(
 }
 
 /** The host-recorded exchange fields {@link postProbeMutationOf} reads. */
-interface ProbeOrderedExchange {
-  readonly exchangeId: string
-  readonly seq: number
-  readonly origin: string
-  readonly method: string
-  readonly path: string
-  readonly actorPersona: string
-  readonly roleTag?: string
-  /** The recorded response status (`0` / non-HTTP: no refusal attested, judged fail-closed). */
-  readonly status: number
-}
+type ProbeOrderedExchange = Pick<
+  RecordedProveExchange,
+  | 'exchangeId'
+  | 'seq'
+  | 'origin'
+  | 'method'
+  | 'path'
+  | 'pathAndQuery'
+  | 'query'
+  | 'rawRequestUrl'
+  | 'requestHeaders'
+  | 'requestBody'
+  | 'requestJson'
+  | 'actorPersona'
+  | 'roleTag'
+  // The recorded response status (`0` / non-HTTP: no refusal attested, judged fail-closed).
+  | 'status'
+>
 
 /**
  * Explicit server refusals of a write (unauthenticated / forbidden / not found): the request was rejected, so it never
@@ -347,6 +358,34 @@ function lenientPathOf(path: string): string | null {
   return segments.join('/')
 }
 
+/** The one server-owned call a multiplexed request names (`null`: REST, a batch, a body read in part, a GraphQL name). */
+function multiplexedCallOf(e: ProbeOrderedExchange): string | null {
+  const { transport, fidelity, isBatch } = decodedRequestOf(e)
+  const serverNamed = transport === 'next-action' || transport === 'trpc' || transport === 'jsonrpc'
+  return serverNamed && fidelity.kind === 'exact' && isBatch !== true
+    ? proveOperationKeyOf(e)
+    : null
+}
+
+/**
+ * Whether two requests to one route provably reach different handlers: they name different server-owned calls of a
+ * multiplexed endpoint ({@link multiplexedCallOf}), or every action parameter both queries send names another action
+ * (`POST /index.php?action=save` / `?action=notify`, `variantIdentityOf`: an id-shaped value is never an action). Any
+ * other parameter may be an option of one handler (`?format=json`), so it proves nothing; neither does an action only one
+ * of them sends, nor an operation name the client made up (fail closed).
+ */
+function dispatchesApart(e: ProbeOrderedExchange, probe: ProbeOrderedExchange): boolean {
+  const [call, probed] = [multiplexedCallOf(e), multiplexedCallOf(probe)]
+  if (call !== null && probed !== null && call !== probed) return true
+  const actions = new URLSearchParams(variantIdentityOf(probe).dispatch)
+  const shared = [...new URLSearchParams(variantIdentityOf(e).dispatch)].filter(
+    ([name]) => isActionParam(name) && actions.has(name),
+  )
+  return (
+    shared.length > 0 && shared.every(([name, action]) => !actions.getAll(name).includes(action))
+  )
+}
+
 /** A refused (401 / 403 / 404) write to a concrete path provably distinct from the probed one: it restored nothing. */
 function isRefusedSiblingWrite(e: ProbeOrderedExchange, probe: ProbeOrderedExchange): boolean {
   if (!REFUSED_WRITE_STATUSES.has(e.status)) return false
@@ -368,7 +407,9 @@ function isRefusedSiblingWrite(e: ProbeOrderedExchange, probe: ProbeOrderedExcha
  * control / body-parity surface). A round with no probe anchor has no probe order to judge (`null`): the host
  * re-judges a tag-free round once its settlement adjudicated one (`adjudicatedProbeMutationRejectOf`). An explicitly
  * refused (401 / 403 / 404) write to a sibling's different concrete path is exempt (an exploratory write the server
- * rejected restores nothing); a same-path write, or any other status, stays fail-closed. A round that tagged several
+ * rejected restores nothing), and so is a write that provably reaches another handler of a front controller or a
+ * multiplexed endpoint ({@link dispatchesApart}: as a write to another REST route is); a same-path write, or any other
+ * status, stays fail-closed. A round that tagged several
  * probes is judged against every one of them.
  */
 export function postProbeMutationOf<E extends ProbeOrderedExchange>(
@@ -386,7 +427,8 @@ export function postProbeMutationOf<E extends ProbeOrderedExchange>(
   const restores = (e: E) => (probe: E) =>
     e.origin === probe.origin &&
     normalizePathTemplate(e.path) === normalizePathTemplate(probe.path) &&
-    !isRefusedSiblingWrite(e, probe)
+    !isRefusedSiblingWrite(e, probe) &&
+    !dispatchesApart(e, probe)
   for (const e of exchanges) {
     if (e.seq <= lastTaggedSeq || evidence(e) || !isCrudMutationMethod(e.method)) continue
     if (isUnauthenticatedPersonaId(e.actorPersona)) continue

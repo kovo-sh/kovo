@@ -191,7 +191,7 @@ export function buildSyntheticEnvArgs(
   extraInternalEnv: Record<string, string> = {},
 ): string[] {
   const synthetic = new Map<string, string>(
-    Object.entries({ PORT: String(internalPort), HOST: '0.0.0.0', KOVO_LAB: '1' }),
+    Object.entries({ PORT: String(internalPort), HOST: '0.0.0.0' }),
   )
   for (const [k, v] of Object.entries(env ?? {})) {
     if (!SAFE_ENV_KEY.test(k) || isForbiddenLabEnvEntry(k, String(v))) {

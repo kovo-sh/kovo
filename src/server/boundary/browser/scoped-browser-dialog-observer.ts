@@ -30,16 +30,16 @@ export interface PassiveDialogObserver {
 export function attachPassiveDialogObserver(
   page: { on(event: 'dialog', listener: (dialog: ObservedDialog) => void): unknown },
   options: {
-    readonly nonces: readonly string[]
+    /** The watched nonces, read at each dialog: a page may open before the round mints one. */
+    readonly nonces: () => readonly string[]
     readonly onNonceSeen: (seen: DialogNonceSeen) => void
     readonly onListenerError: (error: unknown) => void
   },
 ): PassiveDialogObserver {
-  const watched = options.nonces.filter(n => n.length >= 16)
   const listeners: Array<(dialog: ObservedDialog) => unknown> = []
   const observe = async (dialog: ObservedDialog): Promise<void> => {
     const message = dialog.message()
-    if (watched.some(nonce => message.includes(nonce)))
+    if (options.nonces().some(nonce => nonce.length >= 16 && message.includes(nonce)))
       options.onNonceSeen({
         kind: 'dialog_nonce_seen',
         dialogType: dialog.type(),

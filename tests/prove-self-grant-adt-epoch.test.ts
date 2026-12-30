@@ -374,7 +374,13 @@ describe('settlement: only a typed fresh twin reaches the kernel', () => {
     },
     premise: {
       kind: 'schema_positive_readonly_or_closed',
-      target: { method: 'PATCH', path: '/api/me', opId: null, fieldPath: ['profile', 'role'] },
+      target: {
+        method: 'PATCH',
+        path: '/api/me',
+        opId: null,
+        mediaType: 'application/json',
+        fieldPath: ['profile', 'role'],
+      },
       schema: {
         kind: 'runtime_exchange',
         exchangeId: 'openapi',

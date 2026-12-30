@@ -141,8 +141,10 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       'its live mount prefix may differ',
     schema:
       "{opKey, method, pathTemplate, sourceFile, line, security: {kind: 'undeclared'|'anonymous_only'} | " +
-      "{kind: 'required', alternatives: [[{scheme, scopes}]], allowsAnonymous}, paramSlots} (any one alternative " +
-      'suffices, all schemes inside it together)',
+      "{kind: 'required', alternatives: [[{scheme, scopes}]], allowsAnonymous}, paramSlots: [{name, location}]} " +
+      '(any one alternative suffices, all schemes inside it together; a nested body key is a dotted path, array entries ' +
+      'adding no segment: profile.tier; a schema used in several places is expanded at the first and only named at the ' +
+      'others)',
     oneLiner: `jq -r '[.method, .pathTemplate, "\\(.sourceFile):\\(.line)"] | @tsv' ${S(OPENAPI_ROUTES_DOC)}`,
   },
   {
@@ -150,8 +152,11 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
     writer:
       'plane preparation, white-box repos with GraphQL schema documents only: the root fields each document declares. A ' +
       'schema names no URL; the path serving it is whatever the wire shows',
-    schema: "{opType: 'query'|'mutation'|'subscription', field, declaringFile, line}",
-    oneLiner: `jq -r '[.opType, .field, "\\(.declaringFile):\\(.line)"] | @tsv' ${S(GRAPHQL_OPERATIONS_DOC)}`,
+    schema:
+      "{opType: 'query'|'mutation'|'subscription', field, args: [path], declaringFile, line} (args: every declared " +
+      'argument, input type fields as dotted paths: input.ownerId; an input type used in several places is expanded at ' +
+      'the first and only named at the others, and one declared in another document is only named)',
+    oneLiner: `jq -r '[.opType, .field, (.args | join(",")), "\\(.declaringFile):\\(.line)"] | @tsv' ${S(GRAPHQL_OPERATIONS_DOC)}`,
   },
   {
     path: S('personas.json'),
@@ -204,7 +209,7 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       'anchoredDirs, unvisitedDirs, declared_spec_ops, ' +
       'unsent_mutating_ops: [{op, origin, sibling2xxPersonas}], ' +
       'get_only_paths: [{path, origin, statuses}], unsent_allowed_methods: [{path, origin, methods, exchangeId}], ' +
-      'unplaced_graphql_operations: [{opType, field, declaringFile, line}], ' +
+      'unplaced_graphql_operations: [{opType, field, args, declaringFile, line}], ' +
       'unanchored_sibling_files: [path], unvisited_graph_dirs: [dir]|null, unvisited_graph_files: [path]|null, ' +
       'source_dirs: [{dir, readFiles, indexedFiles, anchoredFiles}]|null} ' +
       '(wireObservedServedIdParams: the query parameters, form fields and JSON body paths (source.ref) sent with the id of ' +

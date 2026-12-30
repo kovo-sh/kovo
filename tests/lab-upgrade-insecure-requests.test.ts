@@ -279,7 +279,7 @@ function scanOf(t: TestContext, origin: string) {
   const openLive = (entry: LivePageEntry) =>
     runtime.openLivePage('anonymous', {
       ...{ signal: new AbortController().signal, universe: CANONICAL_LOGIN },
-      ...{ quiesceOf: HOP_LEASE_ONLY, requestGuard: UNGUARDED_REQUESTS, dialogNonces: [] },
+      ...{ quiesceOf: HOP_LEASE_ONLY, requestGuard: UNGUARDED_REQUESTS, dialogNonces: () => [] },
       ...{ entry, jar: { jar: 'lease' }, ...PLAIN_LIVE_PAGE },
     })
   return { runtime, recorded, openLive }

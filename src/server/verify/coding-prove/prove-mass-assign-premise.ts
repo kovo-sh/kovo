@@ -22,6 +22,7 @@ import { effectiveProveArgs, type ProveRoundBindings } from './prove-explicit-bi
 import {
   resolveFieldRestrictionPremise,
   type FieldRestrictionEvidence,
+  type FieldRestrictionTarget,
 } from './prove-field-restriction-premises.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import type { HostOrderFields } from './prove-host-order.ts'
@@ -32,6 +33,7 @@ import {
   schemaRunCustodyOf,
 } from './prove-schema-run-custody.ts'
 import { tryParseJson } from './prove-handle-subst.ts'
+import { requestMediaTypeOf } from '../inline/race-twin-request-identity.ts'
 import type { HostExchangeFact } from '../../host-fact-log.ts'
 
 export type MassAssignPremiseSourcing =
@@ -46,6 +48,19 @@ export type MassAssignPremiseSourcing =
       /** Why no recorded evidence restricted the field (rendered in the rejection hint; never a verdict). */
       readonly gap: string
     }
+
+/** The operation a premise must bind: the probe's recorded method, path and request media type. */
+export const restrictionTargetOf = (
+  probe: RecordedProveExchange,
+  opId: string | null,
+  fieldPath: JsonPath,
+): FieldRestrictionTarget => ({
+  method: probe.method,
+  path: probe.path,
+  opId: opId || null,
+  mediaType: requestMediaTypeOf(probe.requestHeaders),
+  fieldPath,
+})
 
 const isPlainObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -137,8 +152,8 @@ const NO_SCHEMA_GAP =
   "no host-verified restricted-field premise: fetch the target's OpenAPI / Swagger document in this round (a " +
   'payload-free, query-free GET on the probe origin, before the probe, and first read before any write of the run ' +
   'carrying a body) whose ' +
-  'request schema for the probe operation marks the field readOnly or closes the ' +
-  'object with additionalProperties: false'
+  'request schema for the probe operation declares the probe Content-Type and, under every media type it declares, ' +
+  'marks the field readOnly or closes the object with additionalProperties: false'
 
 /**
  * Resolve the probe's restricted-field premise from the round's host-recorded schema documents: the first document
@@ -157,7 +172,7 @@ interface MassAssignPremiseInput {
 
 export function sourceMassAssignPremise(input: MassAssignPremiseInput): MassAssignPremiseSourcing {
   const { core, probe, fieldPath } = input
-  const target = { method: probe.method, path: probe.path, opId: input.opId || null, fieldPath }
+  const target = restrictionTargetOf(probe, input.opId, fieldPath)
   const rejections: string[] = []
   for (const ex of input.exchanges) {
     if (ex === probe) continue
@@ -203,7 +218,7 @@ export function knownRestrictingSchemaOf(
   probe: RecordedProveExchange,
   fieldPath: JsonPath,
 ): Readonly<HostExchangeFact> | null {
-  const target = { method: probe.method, path: probe.path, opId: null, fieldPath }
+  const target = restrictionTargetOf(probe, null, fieldPath)
   const restricts = (f: Readonly<HostExchangeFact>): boolean => {
     const text = f.rawResponseBody ?? ''
     const doc = tryParseJson(text)
@@ -292,7 +307,7 @@ export function sourceAuthorityTwinPremise(
     case 'cited': {
       const { core, probe, fieldPath, opId } = input
       const r = resolveFieldRestrictionPremise({
-        target: { method: probe.method, path: probe.path, opId: opId || null, fieldPath },
+        target: restrictionTargetOf(probe, opId, fieldPath),
         evidence: citation.evidence,
         source: core.sourceRepo,
       })

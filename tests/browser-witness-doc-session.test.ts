@@ -206,7 +206,7 @@ describe('SPA routing over real Chromium (loopback app)', () => {
       universe: CANONICAL_LOGIN,
       quiesceOf: HOP_LEASE_ONLY,
       requestGuard: UNGUARDED_REQUESTS,
-      dialogNonces: [NONCE],
+      dialogNonces: () => [NONCE],
       entry: { kind: 'navigate' },
       jar: { jar: 'lease' },
       ...PLAIN_LIVE_PAGE,

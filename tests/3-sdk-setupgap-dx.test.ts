@@ -2,60 +2,15 @@
  * Setup-phase guidance of the Prove SDK (Rung 1, `$0`; real prove host, broker and kernel over a loopback app):
  *   - the documented CSRF write runs verbatim: token and record in `kovo.setup`, one write per arm, open for
  *     policy review on the vulnerable build and rejected on the clean twin;
- *   - `kovo.users.<personaId>` fails before any request and names `kovo.user("<id>")`.
+ *   - `kovo.users.<personaId>` sends as that persona; an id of no persona fails before any request.
  * Stringified `undefined` / `NaN` segments keep `fetch()` semantics: `tests/prove-literal-path-segments.test.ts`.
  */
 import assert from 'node:assert/strict'
-import { describe, it, type TestContext } from 'node:test'
+import { describe, it } from 'node:test'
 import { renderProveSdkDocs } from '../src/server/verify/coding-prove/prove-sdk-docs.ts'
 import { CSRF_WRITE_RECIPE } from '../src/server/verify/coding-prove/sdk-docs-recipes.ts'
-import { listenDisposable } from './helpers/disposable.ts'
-import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
+import { csrfItemsHarness as harness } from './helpers/csrf-items-harness.ts'
 import { strictTypeDiagnostics } from '../scripts/lib/flash-dx-eval-graders.mts'
-
-/** Items behind a per-session CSRF token; the clean build also checks the owner. */
-async function harness(t: TestContext, clean: boolean) {
-  const items = new Map<string, { id: string; name: string; by: string }>()
-  const wire: string[] = []
-  const { origin } = await listenDisposable(t, async (req, res) => {
-    let raw = ''
-    for await (const chunk of req) raw += String(chunk)
-    const reply = (status: number, value: unknown): void =>
-      void res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(value))
-    const by = String(req.headers['x-session'] ?? '')
-    const path = req.url ?? '/'
-    wire.push(`${by} ${req.method} ${path}`)
-    if (by === '') return reply(401, { error: 'unauthorized' })
-    const token = by === 'tok-a' ? 'f0e1d2c3b4' : '94a5b6c7d8'
-    if (path === '/api/csrf') return reply(200, { token })
-    if (req.method !== 'GET' && req.headers['x-csrf-token'] !== token)
-      return reply(403, { error: 'csrf' })
-    if (req.method === 'POST') {
-      const item = {
-        id: `it_${items.size}c41e07b9d2`,
-        name: String(JSON.parse(raw).name ?? ''),
-        by,
-      }
-      items.set(item.id, item)
-      return reply(201, item)
-    }
-    const item = items.get(path.split('/').at(-1) ?? '')
-    if (item === undefined || (clean && item.by !== by)) return reply(404, { error: 'not_found' })
-    if (req.method === 'PATCH') item.name = String(JSON.parse(raw).name)
-    reply(200, item)
-  })
-  const persona = (sid: string, tenant: string) => ({
-    ...{ headers: { 'x-session': sid }, tenant, role: 'member' },
-  })
-  const rt = await createSeamScanRuntime({
-    target: origin,
-    personas: { alice: persona('tok-a', 'tenant-a'), bob: persona('tok-b', 'tenant-b') },
-  })
-  t.after(() => rt.dispose())
-  const prove = (script: string) =>
-    rt.kernel.runProofScript({ oracle: 'tenancy_canary', mode: 'write', script })
-  return { prove, wire }
-}
 
 describe('the documented CSRF write', () => {
   it('type-checks and is printed with its rules on the forms page', () => {
@@ -89,14 +44,28 @@ describe('the documented CSRF write', () => {
 })
 
 describe('kovo.users.<personaId>', () => {
-  for (const [name, key, says] of [
-    ['a static read, at preflight', '.alice', /not keyed by persona id: kovo\.user\("<id>"\)/],
-    ['a computed read, in the round', "[['ali', 'ce'].join('')]", /kovo\.user\("alice"\)/],
+  for (const [name, expr] of [
+    ['a static read passes preflight', 'kovo.users.alice'],
+    ['a computed read resolves in the round', "(kovo.users as any)[['ali', 'ce'].join('')]"],
   ] as const)
-    it(`${name}: refused before any request, naming kovo.user("<id>")`, async t => {
+    it(`${name} and sends as that persona`, async t => {
       const { prove, wire } = await harness(t, false)
-      const out = await prove(`const users = kovo.users as any
-        await kovo.probe(() => ${key === '.alice' ? 'kovo.users' : 'users'}${key}.fetch('/api/items/1'))`)
+      const out = await prove(`await kovo.probe(() => ${expr}.fetch('/api/items/1'))`)
+      assert.notEqual(out.reasonCode, 'sandbox_api_misuse', JSON.stringify(out))
+      assert.ok(wire.includes('tok-a GET /api/items/1'), wire.join('\n'))
+    })
+
+  for (const [name, expr, says] of [
+    ['a static read, at preflight', 'kovo.users.allice', /kovo\.user\("<id>"\)/],
+    [
+      'a computed read, in the round',
+      "(kovo.users as any)[['alli', 'ce'].join('')]",
+      /kovo\.personas ids: alice, bob, anonymous/,
+    ],
+  ] as const)
+    it(`an id of no persona, ${name}: refused before any request`, async t => {
+      const { prove, wire } = await harness(t, false)
+      const out = await prove(`await kovo.probe(() => ${expr}.fetch('/api/items/1'))`)
       assert.equal(out.confirmed, false)
       assert.equal(out.reasonCode, 'sandbox_api_misuse', JSON.stringify(out))
       assert.match(out.hint ?? '', says)

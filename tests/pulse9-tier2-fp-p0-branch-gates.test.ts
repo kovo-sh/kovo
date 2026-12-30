@@ -52,7 +52,7 @@ import {
 } from './fixtures/c111-open-by-design/g4-corpus.mts'
 import {
   SPAN_CLAIM_SYSTEM_PROMPT,
-  spanClaimUserMessageOf,
+  spanClaimPromptOf,
   type SpanClaimCheck,
   type SpanClaimCheckInput,
 } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
@@ -322,7 +322,9 @@ test('FP pin 2 + TP pin: executedBranchPolicy reaches the span-claim check; a co
     const [input] = seen
     assert.equal(input?.executedBranchPolicy, 'restricted_or_bypassed')
     assert.ok(
-      spanClaimUserMessageOf(input).includes('executedBranchPolicy: restricted_or_bypassed'),
+      spanClaimPromptOf(input, 'standard').user.includes(
+        'executedBranchPolicy: restricted_or_bypassed',
+      ),
     )
     // TP pin: an accidental guard omission on a direct record lookup (restricted_or_bypassed + same-entity read
     // restriction) with no conceded override passes the same check and is judged.

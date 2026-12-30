@@ -59,6 +59,7 @@ function exchange(o: {
   readonly method: string
   readonly path: string
   readonly body?: string
+  readonly mediaType?: string
   readonly response?: unknown
 }): RecordedProveExchange {
   seq += 1
@@ -74,9 +75,10 @@ function exchange(o: {
     rawRequestUrl: `${ORIGIN}${o.path}`,
     rawRequestHeaders: {},
     rawRequestBody: o.body,
-    requestHeaders: {},
+    requestHeaders:
+      o.body === undefined ? {} : { 'Content-Type': o.mediaType ?? 'application/json' },
     requestBody: o.body,
-    requestJson: o.body === undefined ? undefined : JSON.parse(o.body),
+    requestJson: o.body === undefined || o.mediaType !== undefined ? undefined : JSON.parse(o.body),
     status: 200,
     responseHeaders: { 'content-type': 'application/json' },
     responseBody,
@@ -102,8 +104,14 @@ const coreOf = (exchanges: readonly RecordedProveExchange[]) =>
     send: async () => ({ status: 200, headers: {}, body: '{}' }),
   })
 
-function source(b: ProveRoundBindings, before: RecordedProveExchange[] = []) {
-  const probe = exchange({ method: 'PATCH', path: '/account', body: '{"name":"n","plan":"pro"}' })
+const jsonProbe = () =>
+  exchange({ method: 'PATCH', path: '/account', body: '{"name":"n","plan":"pro"}' })
+
+function source(
+  b: ProveRoundBindings,
+  before: RecordedProveExchange[] = [],
+  probe: RecordedProveExchange = jsonProbe(),
+) {
   const exchanges = [...before, probe]
   const stamps = new Map(exchanges.map(e => [e.exchangeId, e.seq]))
   return sourceAuthorityTwinPremise({
@@ -161,6 +169,40 @@ describe('authority_twin_mass_assign white-box premise sourcing', () => {
       exchange({ method: 'GET', path: '/openapi.json', response: doc }),
     ])
     assert.equal(r.kind, 'resolved', JSON.stringify(r))
+  })
+
+  it('the schema premise binds the media type the probe sent, never the JSON entry for a form write', () => {
+    const plan = (readOnly: boolean) => ({
+      schema: { type: 'object', properties: { plan: { type: 'string', readOnly } } },
+    })
+    const sourced = (content: unknown) =>
+      source(
+        bindings({}),
+        [
+          exchange({
+            method: 'GET',
+            path: '/openapi.json',
+            response: {
+              openapi: '3.0.3',
+              paths: { '/account': { patch: { requestBody: { content } } } },
+            },
+          }),
+        ],
+        exchange({
+          method: 'PATCH',
+          path: '/account',
+          body: 'name=n&plan=pro',
+          mediaType: 'application/x-www-form-urlencoded;charset=UTF-8',
+        }),
+      )
+    const form = 'application/x-www-form-urlencoded'
+    const r = sourced({ [form]: plan(true) })
+    assert.equal(r.kind, 'resolved', JSON.stringify(r))
+    assert.match(gapOf(sourced({ 'application/json': plan(true) })), /schema_media_type_unbound/)
+    assert.match(
+      gapOf(sourced({ 'application/json': plan(true), [form]: plan(false) })),
+      /schema_field_writable/,
+    )
   })
 
   it('clean twins stay unresolved: a line naming no such field, an out-of-repo path, malformed, absent', () => {

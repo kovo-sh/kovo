@@ -26,7 +26,7 @@ import { registerRealmShimPrototype } from './prove-realm-snapshot.ts'
 import { installProveDomRealm } from './prove-dom-linkedom.ts'
 import { installProveResponseRealm } from './prove-sandbox-response.ts'
 import { noteRealmCopy } from './prove-realm-copy-identity.ts'
-import { type UsersSlotMiss, usersSlotMapMiss } from './prove-users-slot-guard.ts'
+import { isUsersSlotMap, type UsersSlotMiss, usersSlotMapMiss } from './prove-users-slot-guard.ts'
 import {
   HOST_ERROR_OF_MIRROR,
   isPrimitive,
@@ -324,12 +324,13 @@ function createRealmMembrane(
       }
       // Non-enumerable host methods (fetch-style response `headers.get` / `forEach`, a `KovoUser`'s `fetch` and its
       // `EventSource` class) cross as non-enumerable wrapped realm values, so key enumeration of the copy still lists
-      // only the record's data.
+      // only the record's data. So do the users `kovo.users` holds under their persona ids.
+      const hiddenUsers = isUsersSlotMap(v)
       for (const key of Object.getOwnPropertyNames(v)) {
         const desc = Object.getOwnPropertyDescriptor(v, key)
         const method =
           typeof desc?.value === 'function' || desc?.value instanceof RealmEventSourceSpec
-        if (method && !desc.enumerable)
+        if ((method || hiddenUsers) && desc?.enumerable === false)
           Object.defineProperty(copy, key, { value: toRealm(desc.value) })
       }
       const view = isProveResponseView(v)

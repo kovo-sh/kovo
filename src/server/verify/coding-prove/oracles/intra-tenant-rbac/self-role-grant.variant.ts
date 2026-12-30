@@ -35,7 +35,7 @@ import { personaInfoOf, type ProveHostCore } from '../../prove-host-core.ts'
 import { dispatchExchange } from '../../prove-host-dispatch.ts'
 import { evidenceFactLog } from '../../prove-host-ports.ts'
 import { roundHostOrder } from '../../prove-host-order.ts'
-import { sourceMassAssignPremise } from '../../prove-mass-assign-premise.ts'
+import { restrictionTargetOf, sourceMassAssignPremise } from '../../prove-mass-assign-premise.ts'
 import { writerAuthorityPrivilege } from '../../prove-persona-privilege.ts'
 import {
   judgedQuiesceSpan,
@@ -541,6 +541,7 @@ async function settleSelfGrantSlots(
     ...{ core, exchanges: state.exchanges, probe: s('probe'), fieldPath, opId: '' },
     hostOrder: id => roundHostOrder(state, id),
   })
+  if (schema.kind === 'resolved') core.onCounter?.('coding_prove.self_grant.schema_media_bound')
   // No published contract restricts the field: the wire shows the grant, never whether the app allows it. Settled before
   // any twin write is sent (a twin settles nothing here, and its own grant would only blur the sealed effect).
   if (schema.kind !== 'resolved' && fieldPath.length > 0 && grantWitnessed(slot)) {
@@ -674,7 +675,7 @@ async function settleSelfGrantSlots(
     },
     premise: {
       kind: 'schema_positive_readonly_or_closed',
-      target: { method: probe.method, path: probe.path, opId: null, fieldPath },
+      target: restrictionTargetOf(probe, null, fieldPath),
       schema: {
         kind: 'runtime_exchange',
         exchangeId: schema.evidence.exchangeId,

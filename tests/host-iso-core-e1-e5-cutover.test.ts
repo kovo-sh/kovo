@@ -200,7 +200,7 @@ describe('M1: one roster, custody-scoped recon lane', () => {
       prove.map(p => p.id),
       roster,
     )
-    const views = sandboxPersonaViews(prove).filter(v => v.authenticated)
+    const views = sandboxPersonaViews(prove, 'shared_recon_readonly').filter(v => v.authenticated)
     assert.deepEqual(
       views.map(v => v.id),
       roster,

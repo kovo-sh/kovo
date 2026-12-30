@@ -64,6 +64,7 @@ import {
   sandboxPersonaViews,
   type CodingProvePersonaInfo,
 } from '../../verify/coding-prove/prove-host-core.ts'
+import type { ExploreRoundCustody } from '../../verify/coding-prove/prove-fork-universe.ts'
 import { countHostMarkers, publishSeedManifest, type SeedManifest } from './shared-plane-surface.ts'
 import { resolveCodeGraphStageWaitMs } from '../../core/budgets/run-safety-budgets-code-graph.ts'
 import { stageCodeGraph } from './code-graph-plane.ts'
@@ -471,8 +472,8 @@ export function personaLabelOf(
 
 /**
  * Atomically publish `<sharedDir>/personas.json` (`{ personas: SandboxPersonaView[] }`, the whole-roster projection
- * `kovo.personas` scopes per round). `exploreSendable` follows `exploreReconPersonasOf` (the one recon lane;
- * explicit `prove_lane` / `round_disposable_pool` seats never are explore-sendable).
+ * `kovo.personas` scopes per round). `exploreSendable` follows the run's explore custody (`exploreSendsAs`): every
+ * persona where explore rounds run on their own lab fork, else the recon lane alone.
  * The same ids bind `<sharedDir>/kovo-sdk/kovo.d.ts` (`KovoPersonaId` = this run's roster), the one place per-run persona
  * literals live: the prompt and the slim index never carry them.
  * Fails closed BEFORE any write when the serialized body still holds a host canary marker.
@@ -480,8 +481,9 @@ export function personaLabelOf(
 export function publishPlanePersonas(
   sharedDir: string,
   personas: readonly CodingProvePersonaInfo[],
+  custody: ExploreRoundCustody['custody'],
 ): { readonly hostPath: string; readonly personas: number } {
-  const views = sandboxPersonaViews(personas)
+  const views = sandboxPersonaViews(personas, custody)
   const body = `${JSON.stringify({ personas: views }, null, 2)}\n`
   const markers = countHostMarkers(body)
   if (markers > 0)

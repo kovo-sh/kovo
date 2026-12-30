@@ -2,11 +2,12 @@
  * The `KovoPersonaId` declaration of `kovo.d.ts` (`layer: verify`), kept apart from the static SDK text because it is the
  * ONE declaration a run binds:
  *   - `run`: the run's roster ids as a closed literal union (plus the anonymous aliases and the ids a round's own
- *     sign-ins register), so `kovo.user('allice')` is a type error before any request. Rendered only into the run-shared
+ *     sign-ins register), so `kovo.user('allice')` and `kovo.users.allice` are type errors before any request. Rendered only into the run-shared
  *     plane's `kovo-sdk/kovo.d.ts` and the preflight program, never into a prompt (the KV-cached head stays per-run free);
  *   - `unbound`: no run to read (generated docs, evals): any string.
  */
-import { AUTH_HANDSHAKE_PERSONA_PREFIX } from './persona-aliases.ts'
+import { ANONYMOUS_PERSONA, AUTH_HANDSHAKE_PERSONA_PREFIX } from './persona-aliases.ts'
+import { bindsAsUsersKey } from './prove-users-slot-guard.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { unionOf } from './sdk-surface-types.ts'
 
@@ -35,6 +36,13 @@ export function personaIdDeclaration(binding: KovoPersonaBinding): string {
         '/** A persona id, ALWAYS the 1st argument, before the url; a `loginAs` result registers its own id. */',
         `type KovoPersonaId = KovoRosterPersonaId | ${unionOf(ANONYMOUS_IDS)}`,
         `  | \`\${KovoRosterPersonaId}#g\${number}\` | \`${AUTH_HANDSHAKE_PERSONA_PREFIX}\${string}\``,
+        "/** `kovo.users.<id>`: this run's personas by id, where no `kovo.users` member or built-in name takes the id. */",
+        'interface KovoUsers {',
+        ...[...new Set([...binding.ids, ANONYMOUS_PERSONA])]
+          .filter(bindsAsUsersKey)
+          .sort()
+          .map(id => `  readonly ${JSON.stringify(id)}: KovoUser`),
+        '}',
       ].join('\n')
     default:
       return assertNever(binding)

@@ -59,7 +59,7 @@ const premiseOf = (
   skeletonControl = 't_ctl',
 ): SelfGrantPremiseObservation => ({
   kind: 'schema_positive_readonly_or_closed',
-  target: { method, path, opId: null, fieldPath },
+  target: { method, path, opId: null, mediaType: 'application/json', fieldPath },
   schema: {
     kind: 'runtime_exchange',
     exchangeId: 'openapi',

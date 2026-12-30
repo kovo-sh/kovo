@@ -9,9 +9,11 @@
  * navigation. The sweep owns a fresh, isolated state: it never reads or writes the manual
  * round's tagged navigations (`browserAttestations`), so it cannot create or resolve a `probe` / `control` ambiguity.
  *
- * Safety is enforced on the wire, per request: the port consults `guard` for every request a sweep visit issues and
+ * On an isolated fork the round's browser replaces `guard` with `forkPageGuard` (`prove-round-browser.ts`): the page's own
+ * background writes land on the round's disposable copy, so they never abort a render. On the live target safety is
+ * enforced on the wire, per request: the port consults `guard` for every request a sweep visit issues and
  * aborts the visit on the first non-safe method (or non-read decoded operation); that candidate settles
- * `inconclusive` (a sweep never mutates app state). A port that reports such an event on a `loaded` visit without
+ * `inconclusive` (a sweep never mutates the live target). A port that reports such an event on a `loaded` visit without
  * aborting is caught again post-hoc and fails closed the same way. A response `Set-Cookie` never aborts: a `consult`
  * visit binds no session jar (`WireTap` `brokerScopeOf`), so a page that refreshes a cookie on `GET` rotates nothing.
  *
@@ -67,7 +69,7 @@ export type RenderSweepVisit =
       readonly documentLoad: { readonly finalUrl: string; readonly status: number }
       readonly startedAtMs: number
       readonly endedAtMs: number
-      /** Every request a `consult` guard was asked about (a `write_seal` visit reports none here). */
+      /** Every request a `consult` guard was asked about (a `write_seal` or fork visit reports none here). */
       readonly wire: readonly RenderSweepWireEvent[]
       /** Host-observed final page URL (a redirect or client-side router may have moved it). */
       readonly finalUrl: string
@@ -90,7 +92,7 @@ export type RenderSweepVisit =
 /**
  * Who judges a visit's requests before they leave. `consult`: the caller's own verdict on each request, on a lease that
  * binds no session jar. `write_seal`: the round's live-write seal, with which the script's own visits open; its owner
- * reads the refusals.
+ * reads the refusals. Either one judges the live target alone: a fork's page answers to `forkPageGuard`.
  */
 export type RenderSweepGuard =
   | {

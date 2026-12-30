@@ -363,6 +363,7 @@ describe('3. a polluted lead is never argued', () => {
               code: SEALED_GRANT_BEFORE_PROBE,
               events: [`POST ${DOC}/shares -> 201`],
               forkScope: ['unattested_universe'],
+              causes: { kind: 'exchanges', ids: ['g'] },
             },
           ],
           wire: thinWireEffectOf(capsule(), WIRE_ONLY),

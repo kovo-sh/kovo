@@ -64,7 +64,7 @@ import {
 import type { RunSession } from './run-session.ts'
 import { orLimitEnd, ReviewWallExhaustedError, withRefusalCause } from './review-failure.ts'
 import { openReviewerConversations } from './reviewer-conversation.ts'
-import { liveSpanClaimCheckOf, type SpanClaimMessages } from './run-session-span-claims.ts'
+import { liveSpanClaimCheckOf, type SpanClaimMessagesOf } from './run-session-span-claims.ts'
 
 /** The run session facts a review pass binds its reviewer from (a strict subset of `RunSession`). */
 export type ReviewerSession = Pick<RunSession, 'run' | 'assignment' | 'secrets' | 'turnSource'> & {
@@ -212,7 +212,7 @@ export interface BoundPinnedRepoReviewer {
   ) => Promise<End | ReviewLimitEnd>
   /** The fresh-context span-claim check on the same pool (`messagesOf` states the claims). */
   readonly spanClaimsOf: (
-    messagesOf: (input: SpanClaimCheckInput) => SpanClaimMessages,
+    messagesOf: SpanClaimMessagesOf<SpanClaimCheckInput>,
   ) => ReturnType<typeof liveSpanClaimCheckOf<SpanClaimCheckInput>>
   readonly spendUsd: () => number
   /** Read before `close`, which wakes every waiter and releases every dedicated lease. */

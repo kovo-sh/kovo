@@ -15,7 +15,7 @@ import {
   NO_IN_SESSION_PREFLIGHT_RULE,
   NO_POLL_LOOP_RULE,
   NODE_TEST_RUNNER_RULE,
-  SIM_GATE_STEP,
+  SIM_SUITE_RULE,
   WORKER_SELF_CHECK_COMMAND,
   WORKER_SELF_CHECK_RUNTIME_RULE,
   WORKER_SELF_CHECK_SCOPE,
@@ -102,15 +102,11 @@ export const VALIDATION_DISCIPLINE_LINES: readonly string[] = Object.freeze([
 /**
  * Ordered worker validation steps. A checkout carrying `scripts/worker-self-check.sh` gets the ~60-90s self-check
  * (it runs tsc + the changed/impacted tests itself); an older target-branch checkout keeps tsc + targeted tests.
- * The sim-gate step is conditional on sim / kernel-prop / chaos / kernel paths (`SIM_GATE_STEP`).
  */
 export function workerValidationSteps(selfCheck: boolean): string[] {
-  return [
-    ...(selfCheck
-      ? [`\`${WORKER_SELF_CHECK_COMMAND}\` (${WORKER_SELF_CHECK_SCOPE})`]
-      : [`\`${INCREMENTAL_TSC_COMMAND}\``, 'targeted `node --test <the test files you touched>`']),
-    SIM_GATE_STEP,
-  ]
+  return selfCheck
+    ? [`\`${WORKER_SELF_CHECK_COMMAND}\` (${WORKER_SELF_CHECK_SCOPE})`]
+    : [`\`${INCREMENTAL_TSC_COMMAND}\``, 'targeted `node --test <the test files you touched>`']
 }
 
 /**
@@ -147,7 +143,7 @@ export function buildVelocityPreamble({
   const lines = [
     '## Worker velocity & headroom (auto-injected by scripts/dispatch-worker.mjs)',
     '- NEVER run the full `scripts/worker-gate.sh`; the merge gate runs it once on the merged tree. ' +
-      `Validate: commit, then run ${workerValidationSteps(selfCheck).join(' + ')}. ` +
+      `Validate: commit, then run ${workerValidationSteps(selfCheck).join(' + ')}. ${SIM_SUITE_RULE} ` +
       'Typecheck ONLY incrementally (~5s warm); if `.kovo/tsc.tsbuildinfo` is missing, seed it first with ' +
       '`bash scripts/wt-new.sh --seed-only .`.',
     '- `node_modules` / `worker/node_modules` symlinks are excluded via `.git/info/exclude`; do not spend turns ' +

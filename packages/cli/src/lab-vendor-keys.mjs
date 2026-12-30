@@ -32,16 +32,17 @@ export function classifyVendorKey(spec, key) {
 }
 
 /**
- * A faked vendor whose app verifies webhooks (`vendors.<name>.webhookSecretEnv`): make sure `.kovo/.env` holds a
- * signing secret under that name, minting a random one the first time. The app and the fake (seed `webhooks[]`
- * `secret_env`) both read it from there, so it never sits in a committed file and Kovo never prints it; a value
+ * A vendor whose app verifies webhooks (`vendors.<name>.webhookSecretEnv`): make sure `.kovo/.env` holds a
+ * signing secret under that name, minting a random one the first time. The app and the sender (the fake, seed `webhooks[]`
+ * `secret_env`, or Kovo itself) both read it from there, so it never sits in a committed file and Kovo never prints it; a value
  * already there (also one the user set) is kept.
  * @param {string} repo @param {LabVendor} v
  */
 export function mintWebhookSecret(repo, v) {
   if (v.webhookSecretEnv === null || v.spec.webhookSecret === null) return
   if (readLabSecrets(repo).some(s => s.name === v.webhookSecretEnv)) return
-  saveLabSecret(repo, v.webhookSecretEnv, `${v.spec.webhookSecret.prefix}${randomBytes(24).toString('hex')}`)
+  const { prefix, encoding } = v.spec.webhookSecret
+  saveLabSecret(repo, v.webhookSecretEnv, `${prefix}${randomBytes(24).toString(encoding)}`)
 }
 
 /**

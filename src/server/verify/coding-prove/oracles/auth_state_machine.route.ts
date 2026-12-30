@@ -4,6 +4,7 @@ import type { RouteCanSettle, RouteSelectMode } from '../oracle-module-contract.
 import { witnessedOnly } from '../prove-sealed-round-facts.ts'
 
 export const spec: RouteRow = {
+  // The route's claim is a flawed transition, not who may reach an operation: it answers no persona split.
   personas: 'any',
   route: ['auth_state_machine', 'auth_state_machine', 'auth_bypass'],
   // `prove-identity-binding-settlement.ts` `IDENTITY_BINDING_ORACLE_NAMES` (a route row never imports a settlement).
@@ -23,7 +24,9 @@ export const spec: RouteRow = {
         ['auth_state_machine_denied_readback', 'denied_transition_readback'],
       ] as const
     ).map(([id, mode]) => ({
-      spec: `${id} ${mode} | +anon | baseline > control > probe > afterRead`,
+      spec: `${id} ${mode} | +witness | baseline > control > probe > afterRead`,
+      // Every custody step is one signed-in attacker's: never the anonymous-first preamble of `any`.
+      personas: 'distinct_principals' as const,
       aliases: { probe: ['transition'], afterRead: ['readback'] },
       params: [p('flawedParameter', 'string', 'The parameter the transition wrongly trusts.')],
       ex: `const order = () => a.fetch('/fixture-a/orders/7')
@@ -47,7 +50,7 @@ await kovo.probe(() => a.fetch('/fixture-a/recovery/confirm', { method: 'POST', 
   isolation: { kind: 'plant_scoped' },
   nonAuthz: false,
   effectPlane: 'state',
-  anonControlPolicy: 'script_bound',
+  anonControlPolicy: 'none',
   preProbeIntent: 'none',
   // `identity_binding` credits a code its sender was never issued on the wire; a sibling clone may have shown it.
   predictsTargetIds: true,

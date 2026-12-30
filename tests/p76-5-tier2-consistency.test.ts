@@ -437,19 +437,20 @@ describe('3. one report union tagged by its verdict', () => {
     assert.deepEqual(contradictions!.items.required, ['claim', 'opposingQuote', 'line'])
   })
 
-  test('each variant decodes, and a report off the union never passes or earns a second draw', () => {
+  test('each variant decodes, and a report off the union never passes, and one that quotes evidence earns no second draw', () => {
     const decoded = (report: object) =>
       decodeSpanClaimReport(JSON.stringify(report), () => ['a q b'])
     assert.deepEqual(decoded({ verdict: 'consistent' }), { kind: 'consistent' })
     assert.deepEqual(decoded({ verdict: 'contradicted', contradictions: [entry] }), {
       ...{ kind: 'contradicted', detail: 'c -> src/a.ts:3: q' },
     })
+    const beside = { verdict: 'consistent', contradictions: [entry] }
+    assert.equal(decoded(beside).kind, 'contradicted')
     for (const report of [
-      { verdict: 'consistent', contradictions: [entry] },
       { verdict: 'contradicted', contradictions: [] },
       { verdict: 'contradicted' },
     ])
-      assert.equal(decoded(report).kind, 'contradicted', JSON.stringify(report))
+      assert.equal(decoded(report).kind, 'decode_failed', JSON.stringify(report))
   })
 })
 
@@ -502,7 +503,7 @@ test('5. a violation explains why the restriction denies this actor, and the che
       'EXPLICIT_RESTRICTION_VIOLATED',
       'INSUFFICIENT_EVIDENCE',
     ],
-    conflictingDenials: [],
+    ...WRITE_PREMISE,
   })
   assert.ok(JSON.stringify(parameters).includes("why that restriction denies this actor's role"))
   const check = flat(SPAN_CLAIM_SYSTEM_PROMPT)

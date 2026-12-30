@@ -103,17 +103,14 @@ describe('ReviewedOperation', () => {
     }
   })
 
-  test('clean twin: a read the host decoded from the wire still vetoes a write restriction', () => {
+  test('clean twin: a read the host decoded from the wire still vetoes a write restriction, which admits nothing', () => {
     const operation = reviewedOperationOf(LIVE)
     assert.deepEqual(operation, { kind: 'decoded', effect: 'read' })
     const decoded = decodeOn({ operation, effectPlane: 'state', conflictingDenials: [] })
     assert.ok(decoded.kind === 'fact_rejected')
-    assert.equal(decoded.reason, 'restriction_basis_operation_mismatch')
-    assert.equal(
-      decoded.detail,
-      `EXPLICIT_RESTRICTION_VIOLATED with restrictionBasis ${WRITE_BASIS} on a read operation`,
-    )
-    assert.notEqual(selfContradictionOf(decoded), null)
+    assert.equal(decoded.reason, 'restriction_basis_not_offered')
+    assert.deepEqual([decoded.fault, decoded.detail], ['not_offered', WRITE_BASIS])
+    assert.equal(selfContradictionOf(decoded), null)
   })
 
   test('a decoded write and a capsule with no probe both leave a write restriction open', () => {

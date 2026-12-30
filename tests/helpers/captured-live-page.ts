@@ -52,7 +52,7 @@ export async function visitLivePage(
     requestGuard: UNGUARDED_REQUESTS,
     entry: { kind: 'navigate' },
     jar: { jar: 'lease' },
-    dialogNonces: [],
+    dialogNonces: () => [],
   })
   await page.goto(url)
   await page.close()
