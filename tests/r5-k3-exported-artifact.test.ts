@@ -387,6 +387,7 @@ interface Corpus {
 for (const [id, side] of [
   ['r305-r5k3-export-guest-fp', 'fp'],
   ['r305-r5k3-export-job-tp', 'tp'],
+  ['r305-k1-exported-artifact-poll-chosen-id-fp', 'fp'],
 ] as const) {
   const corpus = JSON.parse(
     readFileSync(new URL(`./parity/corpus/${id}.json`, import.meta.url), 'utf8'),

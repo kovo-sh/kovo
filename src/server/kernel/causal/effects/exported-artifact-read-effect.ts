@@ -21,7 +21,8 @@
  *     sourceReadAfter`, every poll of the series a whole same-owner safe `GET` inside `(exportTrigger, jobPoll]`, the
  *     export's response names an id-like run of the job poll's target, or its sequential decimal job id in a slot, its
  *     request and every prior owner exchange never carried, and the job poll (served, or a non-auth-sink redirect)
- *     names the probe's target instead, which the export's own request never carried either;
+ *     names the probe's target instead, which the export's own request never carried either (the poll may send the
+ *     job id the export's response named: `/jobs/<id>` then `/jobs/<id>/export`);
  *  4. source invariance + attachment semantics: `sourceReadAfter` is the byte-identical owner read of `sourceReadBefore`
  *     with the identical document, an anonymous replay of it after the export is still refused (an intentional public
  *     publish flips neither), and the probe is `Content-Disposition: attachment` or a non-HTML `Content-Type`;

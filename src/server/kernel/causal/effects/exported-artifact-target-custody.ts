@@ -110,7 +110,8 @@ function namesWholePath(text: string, origin: string, path: string): boolean {
  * or, for a static action word below a fresh id (`/api/exports/318/download`), the probe's whole path, whose
  * penultimate segment is that id. No request that asked for the export (`trigger`, or the `queuedBy` a job poll answers
  * for) and no `prior` owner exchange (request or response) ever carried the name: a file name the owner chose is no mint
- * (B6). The queueing export's own response may name it: that is the same mint.
+ * (B6). The queueing export's own response may name it: that is the same mint, so a job poll may send the id it asks
+ * about once that response named it ({@link exportNamesJobId}).
  */
 export function exportMintsTarget(
   p: FactEvidenceProjection,
@@ -149,7 +150,9 @@ export function exportMintsTarget(
     return false
   return [...new Set([parent, id])].every(
     n =>
-      asked.every(arm => !sendsNeedle(p, arm, idNeedle(n))) &&
+      queuedBy.every(arm => !sendsNeedle(p, arm, idNeedle(n))) &&
+      (!sendsNeedle(p, trigger, idNeedle(n)) ||
+        queuedBy.some(arm => exportNamesJobId(p, arm, trigger, id))) &&
       prior.every(arm => !sendsNeedle(p, arm, idNeedle(n)) && !showsNeedle(p, arm, idNeedle(n))),
   )
 }
@@ -516,15 +519,14 @@ export function exportBindsJob(
   prior: readonly CustodyArm[],
 ): boolean {
   const tokens = targetTokens(p, job)
-  const headerValues = planeHeaderValues(p, trigger, 'response')
-  const body = bodyText(p, trigger)
-  if (tokens === null || headerValues === null || body === null) return false
+  const texts = responseTexts(p, trigger)
+  if (tokens === null || texts === null) return false
   const ids = new Set(
     tokens.flatMap(t => [t, ...runsOf(t)]).filter(t => isValidBaselineObjectId(t)),
   )
   const opaque = [...ids].some(
     id =>
-      [...headerValues, body].some(text => textCarriesPercentDecoded(text, id) === true) &&
+      texts.some(text => textCarriesPercentDecoded(text, id) === true) &&
       requestCarries(p, trigger, id) === false &&
       prior.every(arm => requestCarries(p, arm, id) === false && !responseShows(p, arm, id)),
   )
@@ -536,6 +538,25 @@ export function exportBindsJob(
       !sendsNeedle(p, trigger, idNeedle(id)) &&
       prior.every(arm => !sendsNeedle(p, arm, idNeedle(id)) && !showsNeedle(p, arm, idNeedle(id))),
   )
+}
+
+/** Every response header value and the body of one exchange (`null`: a plane is unobserved). */
+function responseTexts(p: FactEvidenceProjection, arm: CustodyArm): string[] | null {
+  const headerValues = planeHeaderValues(p, arm, 'response')
+  const body = bodyText(p, arm)
+  return headerValues === null || body === null ? null : [...headerValues, body]
+}
+
+/** The export's response names the job poll's `id`: an id-like one verbatim, a sequential decimal one in a slot. */
+function exportNamesJobId(
+  p: FactEvidenceProjection,
+  trigger: CustodyArm,
+  job: CustodyArm,
+  id: string,
+): boolean {
+  if (isValidBaselineObjectId(id))
+    return responseTexts(p, trigger)?.some(t => textCarriesPercentDecoded(t, id) === true) === true
+  return targetTokens(p, job)?.includes(id) === true && exportNamesDecimalJob(p, trigger, job, id)
 }
 
 /**
