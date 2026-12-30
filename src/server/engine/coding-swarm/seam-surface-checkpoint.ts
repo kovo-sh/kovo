@@ -18,7 +18,8 @@ import {
 import type { ObligationOutcome } from '../../core/ports/kovo-scan-runtime.ts'
 import { wasSent } from './method-sibling-frontier.ts'
 import { schemaParamNameOf } from '../../protocol/param-name.ts'
-import { sentDeclaredParamsReader } from './param-frontier.ts'
+import { PARAM_DECLARATION_SOURCES, PARAM_PLANES } from '../../protocol/param-name-types.ts'
+import { declaredNamesReader } from './param-frontier.ts'
 import { assertNever } from './seam-contracts.ts'
 import { toCanonicalOrigin, type CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { FrontierStore, type FrontierStoreOptions } from '../../storage/repos/frontier-store.ts'
@@ -56,6 +57,22 @@ const legacyAnswerSchema = z
   .strictObject(legacyAnswerFields)
   .transform(a => ({ ...a, universe: { kind: 'unattested' as const } }))
 
+/** Folded again on read: a saved name that is data never comes back as one. */
+const paramFields = { plane: z.enum(PARAM_PLANES), name: text.transform(schemaParamNameOf) }
+const paramName = z.strictObject(paramFields)
+/** A row saved before it named its sources: only a schema declares an argument; what declared a field is not known. */
+const declaredParam = z
+  .strictObject({
+    ...paramFields,
+    sources: z.array(z.enum(PARAM_DECLARATION_SOURCES)).readonly().optional(),
+  })
+  .transform(({ sources, ...param }) => ({
+    ...param,
+    sources: sources ?? (param.plane === 'graphql_arg' ? (['graphql'] as const) : []),
+  }))
+/** A row saved before it kept what the target answered: the name was sent, and nothing says a request with it was served. */
+const sentParam = z.strictObject({ ...paramFields, explored: z.boolean().default(false) })
+
 const proofFields = {
   phase,
   oracle: text,
@@ -83,6 +100,13 @@ const proofSchema = z.strictObject({
   verdict: verdictSchema,
   /** A row saved before it named the fact holds none, and settles nothing on it. */
   nonceReflection: z.enum(['live_markup', 'absent', 'unattested']).optional(),
+  /** A row saved before it named the parameters it tested is unattributed. */
+  probedInput: z
+    .discriminatedUnion('kind', [
+      z.strictObject({ kind: z.literal('params'), params: z.array(paramName).readonly() }),
+      z.strictObject({ kind: z.literal('unattributed') }),
+    ])
+    .optional(),
 })
 
 const legacySettlementSchema = z.discriminatedUnion('kind', [
@@ -168,17 +192,6 @@ const unsettledProofSchema = z
   .strictObject(legacyProofFields)
   .transform((p, ctx) => liftLegacyProof({ ...p, settlement: settlementOfOutcome(p.outcome) }, ctx))
 
-/** Folded again on read: a saved name that is data never comes back as one. */
-const paramNames = z
-  .array(
-    z.strictObject({
-      plane: z.enum(['query', 'body', 'graphql_arg']),
-      name: text.transform(schemaParamNameOf),
-    }),
-  )
-  .readonly()
-  .default([])
-
 const operationFields = {
   origin: text,
   /** `METHOD /template[?dispatch][#protocol-op]`. */
@@ -191,8 +204,8 @@ const operationFields = {
   /** Written only where a source route names one; an older row names none. */
   handlers: z.array(text).readonly().default([]),
   /** Each written only where there is one; an older row holds none. A sent name is saved only if the app declares it. */
-  declaredParams: paramNames,
-  sentParams: paramNames,
+  declaredParams: z.array(declaredParam).readonly().default([]),
+  sentParams: z.array(sentParam).readonly().default([]),
   unreadRequests: z.number().int().nonnegative().default(0),
 }
 const mounts = z.array(
@@ -243,13 +256,13 @@ export type SurfaceCheckpointRead =
   | { readonly kind: 'loaded'; readonly surface: RestorableSurface }
 
 export function surfaceCheckpointOf(s: RestorableSurface): SurfaceCheckpointV4 {
-  const sentDeclaredOf = sentDeclaredParamsReader(s.operations)
+  const declaredNamesOf = declaredNamesReader(s.operations)
   return {
     version: 4,
     operations: s.operations.map(o => {
-      const { identity, sources, spelledInSource, handlers, answers, proofs } = o
+      const { identity, sources, spelledInSource, handlers, answers } = o
       const { declaredParams, unreadRequests } = o
-      const sentParams = sentDeclaredOf(o)
+      const { sentParams, proofs } = declaredNamesOf(o)
       return {
         origin: identity.origin,
         op: identity.operation.key,
@@ -257,7 +270,7 @@ export function surfaceCheckpointOf(s: RestorableSurface): SurfaceCheckpointV4 {
         ...(spelledInSource ? { spelledInSource } : {}),
         ...(handlers.length > 0 ? { handlers: [...handlers] } : {}),
         ...(declaredParams.length > 0 ? { declaredParams: [...declaredParams] } : {}),
-        ...(sentParams.length > 0 ? { sentParams } : {}),
+        ...(sentParams.length > 0 ? { sentParams: [...sentParams] } : {}),
         ...(unreadRequests > 0 ? { unreadRequests } : {}),
         answers: [...answers],
         proofs: [...proofs],

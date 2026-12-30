@@ -10,7 +10,7 @@ import { surfaceOutcomeOf } from '../src/server/core/coverage/surface-ledger-typ
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import { proveDispositionOf } from '../src/server/engine/coding-swarm/prove-rejection-disposition.ts'
 import { recordProveVerdict } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
-import type { HostExchangeFact, HostFactLog } from '../src/server/host-fact-log.ts'
+import { HostFactLog } from '../src/server/host-fact-log.ts'
 import {
   PROBE_REFUSAL_DECIDES_NOTHING,
   PROBE_REFUSAL_IS_DENIAL,
@@ -60,9 +60,11 @@ async function settle(t: Pick<TestContext, 'after'>, probeStatus: number, script
   const { host } = loopbackProveHost(t, origin, PERSONAS)
   const out = await host.runProofScript({ oracle: ORACLE, script })
   const ledger = new RunSurfaceLedger()
-  const factLog = {
-    getExchange: () => ({ origin, actor: 'peer' }) as Partial<HostExchangeFact>,
-  } as unknown as Pick<HostFactLog, 'getExchange'>
+  const factLog = new HostFactLog()
+  factLog.recordExchange({
+    ...{ exchangeId: 'probe', origin, method: 'GET', actor: 'peer' },
+    ...{ pathAndQuery: '/api/records/501', status: 403 },
+  })
   recordProveVerdict({ ledger, factLog, servedIdParamsOf: () => [], bump: () => {} }, out, 'probe')
   const proofs = ledger.snapshot().operations.flatMap(o => o.proofs)
   const dump = JSON.stringify(out)

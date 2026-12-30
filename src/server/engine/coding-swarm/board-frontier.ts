@@ -397,7 +397,7 @@ function declarerOf(basis: SiblingBasis): string {
 /** No state-changing method was sent to the row's path. */
 const NO_WRITE_SENT = 'stateChangingSent=none'
 
-/** Nothing at all once every declared parameter was sent, so such a row reads as if none were declared. */
+/** Each cell only where it names one: a row whose declared parameters were all tested reads as if none were declared. */
 const unsentParamCells = ({ names, unreadRequests }: UnsentParams): string[] =>
   names.length === 0
     ? []
@@ -413,6 +413,7 @@ export function renderFrontierItem(item: FrontierItem, state: 'open' | 'held_by_
     case 'operation': {
       const { answeringPersonas, personaCoverage, redirectLocations } = item.row
       const { proveAttempts, proberOwnerPairs, servedOwners, outstandingProofFamilies } = item.row
+      const { exploredOnlyParams } = item.row
       const refusals = refusalsOf(answeringPersonas)
       const facts = [
         `answered=${answeredOf(answeringPersonas)}`,
@@ -442,6 +443,10 @@ export function renderFrontierItem(item: FrontierItem, state: 'open' | 'held_by_
           : []),
         ...(item.isGetOnlyObject ? [NO_WRITE_SENT] : []),
         ...unsentParamCells(item.row.unsentParams),
+        // Served with, but no verdict tested what the operation does with them.
+        ...(exploredOnlyParams.length > 0
+          ? [`explored_only=${groupUnsentParamNames(exploredOnlyParams).join(',')}`]
+          : []),
       ]
       return ['OP', name, state, ...facts].join('\t')
     }
