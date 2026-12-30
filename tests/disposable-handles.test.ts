@@ -93,6 +93,30 @@ describe('listenDisposable', () => {
 })
 
 describe('spawnDisposable', { timeout: 4_000 }, () => {
+  for (const platform of ['darwin', 'linux'] as const)
+    test(`a refused group signal on ${platform} ${platform === 'darwin' ? 'means the group is gone' : 'is an error'}`, async t => {
+      const { child, killGroup } = spawnDisposable(fromTest(t), 'sleep', ['60'], {
+        stdio: 'ignore',
+      })
+      await once(child, 'spawn')
+      const refused = Object.assign(new Error('kill EPERM'), { code: 'EPERM' })
+      const kill = t.mock.method(process, 'kill', () => {
+        throw refused
+      })
+      const real = Object.getOwnPropertyDescriptor(process, 'platform')!
+      Object.defineProperty(process, 'platform', { ...real, value: platform })
+      try {
+        if (platform === 'darwin') await killGroup()
+        else await assert.rejects(killGroup(), refused)
+      } finally {
+        Object.defineProperty(process, 'platform', real)
+        kill.mock.restore()
+      }
+      const exited = once(child, 'exit')
+      process.kill(-child.pid!, 'SIGKILL')
+      await exited
+    })
+
   const PARENT = `
     const { spawn } = require('node:child_process')
     const g = "process.on('SIGTERM', () => {}); process.stdout.write(String(process.pid)); setInterval(() => {}, 1000)"
