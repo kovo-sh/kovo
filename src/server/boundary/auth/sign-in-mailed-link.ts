@@ -58,11 +58,13 @@ function describeControls(
   elements: Element[],
   shown: (element: Element) => boolean,
 ): PageControl[] {
+  const buttons =
+    'button, input:is([type="submit" i], [type="image" i], [type="button" i], [type="reset" i])'
   const forms = [...new Set(elements.map(element => (element as HTMLInputElement).form))]
   return elements.flatMap((element, at) => {
     const control = element as HTMLInputElement
     const { form, type, name, id } = control
-    const isButton = ['submit', 'image', 'button', 'reset'].includes(type)
+    const isButton = control.matches(buttons)
     if (!shown(element) || (!isButton && (control.matches(':disabled') || control.readOnly)))
       return []
     const said = [control.getAttribute('aria-label'), control.innerText, control.value]
@@ -114,7 +116,9 @@ function inWords(controls: readonly PageControl[], shown: (text: string) => stri
     const names = among
       .filter(({ kind }) => kind === what)
       .map(({ words }) => JSON.stringify(shown(words)))
-    return names.length === 0 ? [] : [`the ${what}${names.length > 1 ? 's' : ''} ${names.join(', ')}`]
+    return names.length === 0
+      ? []
+      : [`the ${what}${names.length > 1 ? 's' : ''} ${names.join(', ')}`]
   }
   const forms = [...new Set(controls.map(({ form }) => form))].map(form => {
     const own = controls.filter(control => control.form === form)
@@ -138,7 +142,8 @@ function documentUrl(response: unknown): string | null {
 
 /**
  * Open the link, and press the one button of its page when that did not sign in by itself. Throws when the page asks for
- * something else, or still asks after the press with nothing new in the browser. That it returns is no session yet: the end of the sign-in decides that.
+ * something else, or still asks after the press with nothing new in the browser. That it returns is no session yet: the end of
+ * the sign-in decides that.
  */
 export async function openMailedLink(
   { page, observer, isApp }: Pick<SignInBrowser, 'page' | 'observer' | 'isApp'>,
@@ -166,7 +171,9 @@ export async function openMailedLink(
 
   const signedIn = async (): Promise<boolean> => {
     const { exchanges } = await observer.settleCustody()
-    const opened = exchanges.findIndex((one: CapturedExchange) => withoutHash(one.url) === withoutHash(url))
+    const opened = exchanges.findIndex(
+      (one: CapturedExchange) => withoutHash(one.url) === withoutHash(url),
+    )
     return broughtSession(before, await link.held(), exchanges.slice(Math.max(0, opened)))
   }
   /** What the page of the link shows; nothing once the browser is on another page. */

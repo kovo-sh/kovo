@@ -82,7 +82,10 @@ test('two tabs with different forms for a mail are named, and nothing is typed',
   const app = await mailSignInApp(t, 'link', undefined, TABS({ A: LINK_FORM, B: other }))
   const ended = await signInAt(app.origin, { mail: app.mail(), timeoutMs: 15_000 })
   assert.ok(ended instanceof PersonaAuthError, String(ended))
-  assert.match(ended.message, /asks for a password too\. 2 of its controls open different .*"A", "B"/)
+  assert.match(
+    ended.message,
+    /asks for a password too\. 2 of its controls open different .*"A", "B"/,
+  )
   assert.deepEqual(app.writes, [])
 })
 
