@@ -299,7 +299,9 @@ export const REMOTE_DISK_PROBE_SH = Object.freeze([
   `dc=-1; dr=-1; ds=-1; if [ -d ${CGROUP_ROOT} ]; then wi=$(command -v docker >/dev/null 2>&1 && ` +
     `timeout ${DOCKER_PS_TIMEOUT_MS / 1000} docker ${DOCKER_PS_ID_NAME_ARGS.slice(0, 3).join(' ')} '${DOCKER_PS_ID_NAME_ARGS[3]}' ` +
     `2>/dev/null | awk '$2~/${WARM_CONTAINER_NAME_RE.source}/{printf "%s ",$1}'); set -- $(` +
-    `for g in ${CGROUP_SYSTEMD_SLICE}/docker-*.scope ${CGROUP_DOCKER_DIR}/* ${LIBPOD_SCOPE_GLOB}; do [ -d "$g" ] && echo "$g"; done | ` +
+    // `sh` expands the globs: a zsh login shell ends the list at the first one without a match.
+    `sh -c 'for g in ${CGROUP_SYSTEMD_SLICE}/docker-*.scope ${CGROUP_DOCKER_DIR}/* ${LIBPOD_SCOPE_GLOB}; ` +
+    `do [ -d "$g" ] && echo "$g"; done' | ` +
     `awk -v up="$(cut -d' ' -f1 /proc/uptime 2>/dev/null)" -v pr=/proc -v wi="$wi" '${REMOTE_CONTAINER_AWK}'); ` +
     'dc=${1:--1}; dr=${2:--1}; ds=${3:--1}; fi',
 ])

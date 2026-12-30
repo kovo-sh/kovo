@@ -104,6 +104,7 @@ interface RepairRowDeps {
   readonly mergeDeps?: Pick<RepairMergeDeps, 'spawn' | 'exists' | 'lockDeps'>
   readonly mergeTrain?: Pick<MergeTrain, 'remerge' | 'flakeRetry'> | null
   readonly landingGate?: LandingGate
+  readonly isStopped?: () => boolean
   readonly dispatchRepair: (o: RepairDispatch) => Promise<{ readonly rows: readonly RepairStep[] }>
 }
 
@@ -304,6 +305,7 @@ export async function repairMergeFailedRow(
     const touched = () => branchTouchedFiles({ repoRoot, baseSha, branch: row.branch })
     return await runAutoRepair(start, {
       attempts,
+      isStopped: deps.isStopped,
       rebase,
       remerge,
       redispatch,
