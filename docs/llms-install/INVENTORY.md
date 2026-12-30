@@ -32,7 +32,7 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - GR-05 [core] A `remediation[].command` is exact: run it as written. «it is an exact `kovo …` command. Run it as written»
 - GR-06 [core] A line the user runs in their own terminal: relay it, never run it. «relay this in full, never run it yourself»
 - GR-07 [core] Never put secrets on argv; never ask the user to paste a key into the chat. «Never put secrets on argv, and never ask the user to paste a key»
-- GR-08 [core] Which setup calls return within seconds and which wait; Kovo never blocks waiting for the user. «returns within a few seconds» «waits up to about 25 seconds for it» «Kovo never blocks waiting for the user»
+- GR-08 [core] Which setup calls return within seconds and which wait; only `kovo wait` waits for the user. «returns within a few seconds» «waits up to about 25 seconds for it» «Only `kovo wait` waits for the user»
 - GR-09 [core] One setup at a time; after losing one, check status first. «Only one `kovo setup` runs at a time» «run `kovo status --json` before starting another»
 - GR-10 [core] Only test apps the user owns or may test. «Only test apps the user owns or is authorized to test.»
 - GR-11 [core] Never run the app's code on the host. «Never run the app's code on the host yourself.»
@@ -101,7 +101,11 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - S2-20 [cli:runtime/windows-features.mjs] The waiting message while the dialog is open. «Waiting for you to approve the Windows permission prompt»
 - S2-21 [core] Explain the OpenRouter sign-in first, then the link; the user opens it. «Explain first, then the link: relay `data.message` word for word» «never open the link for the user unless they ask»
 - S2-22 [cli:cli.mjs] The sign-in link stays valid for 15 minutes. «it continues in the background (15 minutes)»
-- S2-23 [core] Check back every 20 seconds; relay a fresh link in full. «Wait about 20 seconds» «write that new link out in full again»
+- S2-23 [core] Relay a fresh link in full. «write that new link out in full again»
+- S2-56 [core] First the link in the reply, then `kovo wait --json`: in the background if the tool tells when it ends, else in the foreground, again when cut off. «only then run `kovo wait --json`» «If your tool can run a command in the background and tells you when it ends, do that.» «again when it was cut off»
+- S2-57 [core] A Kovo without `kovo wait`: check back every 20 seconds. «wait about 20 seconds and run `kovo setup --json` again, until the key is there»
+- S2-58 [cli:setup-envelope.mjs] The answer with the link, or the line for the key, tells the agent to show it first and then to wait. «Agent: first write all of the text above, with its link or command in full, in your own reply to the user»
+- S2-59 [cli:agent-wait.mjs] While an agent waits, the user reads that it goes on by itself. «Your coding agent goes on by itself. If it does not, write there: continue the Kovo setup.»
 - S2-24 [cli:openrouter-signin.mjs] The waiting message repeats the link. «Waiting for the OpenRouter sign-in. Sign in and approve Kovo: »
 - S2-25 [cli:openrouter-auth.mjs] OpenRouter rejected the key: sign in again or use another key. «OpenRouter rejected that key; sign in again or paste a different key.»
 - S2-26 [ref:troubleshooting] A user's own key goes in through stdin. «`kovo setup --json --key-stdin` reads it from stdin»
