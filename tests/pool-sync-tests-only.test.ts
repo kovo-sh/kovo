@@ -13,6 +13,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   symlinkSync,
@@ -37,11 +38,12 @@ const FLAGS = ['--with-creds', '--with-image']
 const SECRET =
   /credential|guardian-data|kovo\.sqlite|\.config\/kovo|compute-pool|anthropic|frozen-blind|oss-corpus|docker|kovo-worker:|sk-test/i
 
+/** One file per command: parallel ssh calls appending to a shared log would tear each other's records. */
 const SSH_SHIM = `#!/usr/bin/env bash
 while [[ $# -gt 0 && "$1" != "--" ]]; do shift; done
 shift; host="$1"; shift
 [[ $# -eq 0 ]] && exit 0 # ControlMaster -O exit
-printf '%s\\t%s\\0' "$host" "$*" >>"$WIRE_LOG"
+printf '%s\\t%s' "$host" "$*" >"$(mktemp "$WIRE_DIR/XXXXXXXXXX")"
 if [[ "$host" != mac-* ]]; then
   cat >/dev/null
   printf 'GUARDIAN_REPO=ok\\nGUARDIAN_HEAD=%s\\nGUARDIAN_REF=%s\\nGUARDIAN_ATTACHED=refs/heads/main\\n' "$SHA" "$SHA"
@@ -52,7 +54,7 @@ exec env -i HOME="$REMOTE_HOME" PATH=/usr/bin:/bin sh -c "$*"
 `
 const SCP_SHIM = `#!/usr/bin/env bash
 while [[ $# -gt 0 && "$1" != "--" ]]; do shift; done
-printf '%s\\t%s\\0' "\${3%%:*}" "scp $(head -c 15 "$2") \${3#*:}" >>"$WIRE_LOG"
+printf '%s\\t%s' "\${3%%:*}" "scp $(head -c 15 "$2") \${3#*:}" >"$(mktemp "$WIRE_DIR/XXXXXXXXXX")"
 cp "$2" "\${3#*:}"
 `
 /** The Mac's npm: installs what the fixture lockfiles need and records how it was called. */
@@ -84,14 +86,15 @@ function fixture(t: TestContext, nodes: object[]) {
   symlinkSync(process.execPath, join(macBin, 'node'))
   writeFileSync(join(mac, '.bash_profile'), `export PATH="${macBin}:$PATH"\n`)
 
-  const wireLog = join(root, 'wire.log')
+  const wireDir = join(root, 'wire')
+  mkdirSync(wireDir)
   const env = hermeticHostEnv(root, {
     KOVO_SSH_BIN: join(bin, 'ssh'),
     KOVO_SCP_BIN: join(bin, 'scp'),
     KOVO_SYNC_REPO: local,
     KOVO_COMPUTE_POOL: JSON.stringify({ nodes: [{ name: 'local' }, ...nodes] }),
     REMOTE_HOME: mac,
-    WIRE_LOG: wireLog,
+    WIRE_DIR: wireDir,
   })
   const git = (cwd: string, ...args: string[]) => {
     const r = spawnSync('git', args, { cwd, env, encoding: 'utf8' })
@@ -118,14 +121,15 @@ function fixture(t: TestContext, nodes: object[]) {
   commit('v1')
 
   const wire = (host: string) =>
-    (existsSync(wireLog) ? readFileSync(wireLog, 'utf8') : '')
-      .split('\0')
+    readdirSync(wireDir)
+      .map(file => readFileSync(join(wireDir, file), 'utf8'))
       .filter(e => e.startsWith(`${host}\t`))
       .map(e => e.slice(host.length + 1))
   const exec = (script: string, args: string[]) =>
     spawnSync(process.execPath, [script, ...args], { env, encoding: 'utf8', timeout: 60_000 })
   const sync = (...args: string[]) => {
-    rmSync(wireLog, { force: true })
+    rmSync(wireDir, { recursive: true })
+    mkdirSync(wireDir)
     const r = exec(POOL_SYNC, ['--json', ...args])
     assert.notEqual(r.stdout, '', r.stderr)
     return { code: r.status, stderr: r.stderr, nodes: JSON.parse(r.stdout).nodes }
