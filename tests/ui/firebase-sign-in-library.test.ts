@@ -108,15 +108,18 @@ const login = (then: string) => `<form id="login"><input name="email" type="emai
       location.href = '/home'
     } catch (error) { await tell('error ' + error.code) }
   })`
+/** On a busy machine a page may be loaded and silent before the library has told it the user: every visit waits for that. */
+const TOLD = { shows: ['#who:not(:empty)'] }
 const HOME = `<p id="who"></p><<LIBRARY>>${TELL}
   onUser(async user => {
     document.getElementById('who').textContent = 'user ' + user?.uid
     await tell('home of ' + user?.uid)
   })`
 /** The page of someone whose session is about to end by the clock of the computer. */
-const LATE = `<script>const now = Date.now; Date.now = () => now() + 3_590_000</script><<LIBRARY>>${TELL}
+const LATE = `<p id="who"></p><script>const now = Date.now; Date.now = () => now() + 3_590_000</script><<LIBRARY>>${TELL}
   onUser(async user => {
     const said = await user.getIdToken().then(() => 'a token', error => error.code)
+    document.getElementById('who').textContent = said
     await tell(said + ', and the user is ' + auth.currentUser?.uid)
   })`
 
@@ -167,7 +170,7 @@ test(
           // Its own page reads the account once more after the sign-in.
           assert.deepEqual(arrived(), [`${signs} 200`, `${reads} 200`, `${reads} 200`])
           assert.deepEqual(app.seen.splice(0), [`home of ${account.localId}`])
-          const page = await kovo.visit(handle, '/home')
+          const page = await kovo.visit(handle, '/home', TOLD)
           assert.match(page.domSnippet, new RegExp(`user ${account.localId}<`))
           assert.deepEqual(app.seen.splice(0), [`home of ${account.localId}`])
           assert.deepEqual(arrived(), [`${reads} 200`])
@@ -175,11 +178,14 @@ test(
 
         // A page of a scan that may write nothing cannot ask for the account, which is a POST: it stays signed in too.
         const sealed = ({ method }: { method: string }) => (method === 'GET' ? 'proceed' : 'abort')
-        await kovo.visit('ada', '/home', { kind: 'guarded', consult: sealed })
+        await kovo.visit('ada', '/home', {
+          ...TOLD,
+          requestGuard: { kind: 'guarded', consult: sealed },
+        })
         assert.deepEqual(app.seen.splice(0), ['home of ada'])
         assert.deepEqual(arrived(), [])
 
-        await kovo.visit('ada', '/late')
+        await kovo.visit('ada', '/late', TOLD)
         assert.deepEqual(app.seen.splice(0), ['auth/network-request-failed, and the user is ada'])
         assert.deepEqual(arrived(), [])
 

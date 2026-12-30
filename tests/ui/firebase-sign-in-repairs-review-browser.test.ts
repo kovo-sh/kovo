@@ -68,23 +68,16 @@ async function signIn(t: TestContext, then: string) {
 }
 
 describe("Kovo's sign-in browser", () => {
-  const NAMES =
-    'before the repairs a browser reached this host with nothing at all; now it does, and the name of a header is not searched ' +
-    '(secret-search.ts, `searchSecrets`)'
-  test(
-    "the lab's Google at `oauth2.googleapis.com` gets no password as the name of a header",
-    { expectFailure: NAMES },
-    async t => {
-      const { lab, app } = await signIn(
-        t,
-        `const named = await tried(fetch('${OAUTH2}', { headers: { ['x-' + ada.password]: '1' } }))
+  test("the lab's Google at `oauth2.googleapis.com` gets no password as the name of a header", async t => {
+    const { lab, app } = await signIn(
+      t,
+      `const named = await tried(fetch('${OAUTH2}', { headers: { ['x-' + ada.password]: '1' } }))
          await fetch('/seen?' + named)`,
-      )
-      assert.equal(app.seen.length, 1)
-      const there = lab.came.filter(({ host }) => host === new URL(OAUTH2).hostname)
-      assert.deepEqual(holding({ came: there }, ADA.password), [])
-    },
-  )
+    )
+    assert.equal(app.seen.length, 1)
+    const there = lab.came.filter(({ host }) => host === new URL(OAUTH2).hostname)
+    assert.deepEqual(holding({ came: there }, ADA.password), [])
+  })
 
   test("the lab's Google gets no token of the service from a page", async t => {
     const { lab, app } = await signIn(
@@ -115,16 +108,9 @@ describe("Kovo's sign-in browser", () => {
     }
   })
 
-  const UNKNOWN =
-    'a session value the app issued in this sign-in is not known when the line is printed; before the repairs the whole path ' +
-    'was printed too (persona-auth-login.ts, `hidden`)'
-  test(
-    "a refused write with the app's new session in its path is logged without it",
-    { expectFailure: UNKNOWN },
-    async t => {
-      const { refused } = await signIn(t, `await tried(post('/api/next/' + session, {}))`)
-      assert.equal(refused.length, 1)
-      assert.ok(!refused.join().includes(SESSION), refused.join())
-    },
-  )
+  test("a refused write with the app's new session in its path is logged without it", async t => {
+    const { refused } = await signIn(t, `await tried(post('/api/next/' + session, {}))`)
+    assert.equal(refused.length, 1)
+    assert.ok(!refused.join().includes(SESSION), refused.join())
+  })
 })

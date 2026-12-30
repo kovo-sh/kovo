@@ -42,12 +42,14 @@ import { hasMediaType } from '../../core/http/header-read.ts'
 import { canonicalMethod } from '../../core/http/method-semantics.ts'
 import type { PlaywrightCdpSession } from '../browser/launch.ts'
 import type { SignInAnswer, SignInCustodyGate, SignInDelivery } from './form-login-write-guard.ts'
-import { shownAddress } from './login-observation.ts'
+import { hiddenValues, shownAddress } from './login-observation.ts'
+import { cookieCredentialShape } from './persona-token-discovery.ts'
 import type { RefusedHop, SignInGateRefusal } from './sign-in-blocked-requests.ts'
 import type { ListedHostGate } from './sign-in-listed-hosts.ts'
 import { requestKey } from './sign-in-page-activity.ts'
 import {
   deliveredValues,
+  headerCarriedValues,
   readSignInRequest,
   redirectTargetOf,
   type DeclaredSignInHeaders,
@@ -293,7 +295,12 @@ export async function attachSignInCdpGate(
     if (ruling.kind === 'refuse') {
       // Said once per method and origin: a refused long-polling fallback retries for as long as the page is open.
       if (!refusedWrites.has(`${method} ${url.origin}`)) {
-        const asked = `${method} ${shownAddress(url.href, config.hidden()) ?? url.origin}`
+        // A session the app gave a moment ago is known by the refused request itself, which came with it.
+        const session = headerCarriedValues(request).filter(
+          value => cookieCredentialShape(value) !== null,
+        )
+        const { everywhere } = hiddenValues([...config.hidden(), ...session], [])
+        const asked = `${method} ${shownAddress(url.href, everywhere) ?? url.origin}`
         console.info(JSON.stringify({ type: 'auth.sign_in_write.refused', request: asked }))
       }
       refusedWrites.add(`${method} ${url.origin}`)

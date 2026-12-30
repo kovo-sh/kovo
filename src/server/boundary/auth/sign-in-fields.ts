@@ -29,6 +29,21 @@ export async function isEmptied(field: AuthBrowserLocator): Promise<boolean> {
   return await field.evaluateAll(([input]) => (input as HTMLInputElement | undefined)?.value === '')
 }
 
+/**
+ * Whether the page shows its sign-in form. A signed-in page may keep a hidden password input (a change-password dialog); a
+ * sign-in form that hid its password input again still renders its identifier.
+ */
+export async function signInFormRendered(
+  page: AuthBrowserPage,
+  identifier: string,
+  password: string,
+): Promise<boolean> {
+  const passwords = page.locator(password)
+  if ((await passwords.count()) === 0) return false
+  if ((await passwords.filter({ visible: true }).count()) > 0) return true
+  return (await page.locator(identifier).filter({ visible: true }).count()) > 0
+}
+
 /** One state a sign-in step waits for: Playwright `locator.waitFor` on the selector's first match. */
 export interface StepWait {
   readonly selector: string

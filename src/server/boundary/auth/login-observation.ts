@@ -15,7 +15,7 @@ import { asRawCallerHeaders } from '../../core/http/header-planes.ts'
 import { headerCI } from '../../core/http/header-read.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import type { SettledExchanges } from './observed-custody-manifest.ts'
-import { requestBodySlots } from './observed-sign-in-operation.ts'
+import { requestBodySlots, type SignInOperationResult } from './observed-sign-in-operation.ts'
 import type {
   SignInErrorResponse,
   SignInResponder,
@@ -169,6 +169,21 @@ export function shownPath(path: string, everywhere: HiddenValues['everywhere']):
   const shown = hideValues(path, everywhere, [])
   const left = searchSecrets('', new Map(), { kind: 'texts', texts: [shown] }, everywhere)
   return left === 'clean' ? shown : '/[redacted]'
+}
+
+/** Tell the log which request signed the account in, or why none is known, and by what the sign-in was proven. */
+export function logDerivedSignIn(
+  signIn: SignInOperationResult,
+  about: { readonly persona: string; readonly provedBy: string } & Pick<HiddenValues, 'everywhere'>,
+): void {
+  const { persona, provedBy, everywhere } = about
+  const said =
+    signIn.kind === 'ok'
+      ? { target: { ...signIn.target, path: shownPath(signIn.target.path, everywhere) } }
+      : { refused: signIn.reason }
+  console.info(
+    JSON.stringify({ type: 'auth.sign_in_operation.derived', persona, provedBy, ...said }),
+  )
 }
 
 /** The error identifier: `code` of JSON-RPC 2.0 §5.1 and JSON:API, `error` of RFC 6749 §5.2. */

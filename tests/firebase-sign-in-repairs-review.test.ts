@@ -173,10 +173,7 @@ describe("the read's token field in a scan's browser", () => {
     )
   })
 
-  const IN_CLAIMS =
-    'the token is searched as it is written, and nobody reads its claims, though `isIdToken` just decoded them ' +
-    '(lab-vendor-route.ts, `#judge`, `inToken`)'
-  test('takes no token whose claims hold the password', { expectFailure: IN_CLAIMS }, async t => {
+  test('takes no token whose claims hold the password', async t => {
     const lab = await startReviewLab(t)
     const idToken = token({ ...claimsFor('app-a'), note: ADA.password })
     await scan(lab)({ url: LOOKUP_URL, body: JSON.stringify({ idToken }) })
@@ -186,19 +183,13 @@ describe("the read's token field in a scan's browser", () => {
     assert.ok(!claims.some(text => text.includes(ADA.password)), claims.join())
   })
 
-  const HALVES =
-    'a part of the token counts as another secret inside it (lab-vendor-route.ts, `#judge`, `others`)'
-  test(
-    'takes the token of an app that keeps it in two cookies',
-    { expectFailure: HALVES },
-    async t => {
-      const lab = await startReviewLab(t)
-      const at = ID_TOKEN.lastIndexOf('.')
-      const halves = [ID_TOKEN.slice(0, at), ID_TOKEN.slice(at + 1)]
-      const body = JSON.stringify({ idToken: ID_TOKEN })
-      assert.equal(await scan(lab, halves)({ url: LOOKUP_URL, body }), 'answered 200')
-    },
-  )
+  test('takes the token of an app that keeps it in two cookies', async t => {
+    const lab = await startReviewLab(t)
+    const at = ID_TOKEN.lastIndexOf('.')
+    const halves = [ID_TOKEN.slice(0, at), ID_TOKEN.slice(at + 1)]
+    const body = JSON.stringify({ idToken: ID_TOKEN })
+    assert.equal(await scan(lab, halves)({ url: LOOKUP_URL, body }), 'answered 200')
+  })
 })
 
 describe("the lab's Google at `oauth2.googleapis.com`", () => {
@@ -243,19 +234,13 @@ describe("the lab's Google at `oauth2.googleapis.com`", () => {
     )
   })
 
-  const NAMES =
-    'the name of a header is searched only beside a body that was read, not beside bytes or none; before the repairs a ' +
-    'browser reached this host with nothing at all (secret-search.ts, `searchSecrets`)'
-  test('gets no password as the name of a header', { expectFailure: NAMES }, async t => {
+  test('gets no password as the name of a header', async t => {
     const { lab, send } = await signedIn(t)
     await send({ url: OAUTH2, method: 'GET', headers: { [`x-${ADA.password}`]: '1' } })
     assert.deepEqual(holding(lab, ADA.password), [])
   })
 
-  const JSON_ESCAPES =
-    'a JSON body is searched as it is written, and JSON writes a quote or a backslash with an escape; before the repairs a ' +
-    'browser reached this host with nothing at all (secret-search.ts, `unescapedTexts`)'
-  test('gets no password that JSON has to escape', { expectFailure: JSON_ESCAPES }, async t => {
+  test('gets no password that JSON has to escape', async t => {
     const password = 'lab-"ada"-pass-1'
     const { lab, send } = await signedIn(t, password)
     await send({ url: OAUTH2, body: JSON.stringify({ password }) })
@@ -344,10 +329,7 @@ describe('an outside host, after the service gave its tokens', () => {
     })
   })
 
-  const LATIN =
-    'an address whose escapes are no UTF-8 is refused though it holds no token, and was let go before the repairs ' +
-    '(sign-in-account-service.ts, `leakIn`)'
-  test('still gets an address with an escape of Latin-1', { expectFailure: LATIN }, async () => {
+  test('still gets an address with an escape of Latin-1', async () => {
     await afterSignIn(async left => assert.ok(await left('caf%E9.png')))
   })
 })

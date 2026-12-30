@@ -208,7 +208,7 @@ export class LabVendorSession {
     asking: Asking,
   ): LetGo | Refused {
     const asked = asksLabFirebase(match, req.url)
-      ? this.#firebase.admit(req.method, req.url, req.body, asking)
+      ? this.#firebase.admit(req, secrets, asking)
       : null
     if (asked?.kind === 'refused') return refused('sign_in_service_refused', asked.reason)
     const headers = new Map<string, string>()
@@ -225,14 +225,9 @@ export class LabVendorSession {
           ? { kind: 'none' }
           : { kind: 'bytes', bytes: body }
     const hidden = [...secrets, ...this.#firebase.issued()]
-    const { idToken = null } = asked ?? {}
-    const inToken: SentBody =
-      idToken === null ? { kind: 'none' } : { kind: 'texts', texts: [idToken] }
-    const others = hidden.filter(secret => secret !== idToken)
     // Host and path of a call to the service are the same whoever signs in: `admit` knows them.
     const address = asked === null ? req.url.href : req.url.search
-    const found = searchSecrets(address, headers, sent, hidden)
-    const scan = found === 'clean' ? searchSecrets('', new Map(), inToken, others) : found
+    const scan = searchSecrets(address, headers, sent, hidden)
     if (scan === 'secret')
       return asked !== null
         ? refused(

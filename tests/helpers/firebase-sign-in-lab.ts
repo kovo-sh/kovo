@@ -137,6 +137,8 @@ export async function startApp(t: TestContext, routes: AppRoutes) {
 }
 export type App = Awaited<ReturnType<typeof startApp>>
 
+const VISIT_MS = 30_000
+
 /** The project of the lab in Kovo's own store: its accounts sign in as in a run, and a scan's browser opens their pages. */
 export function kovoProject(t: TestContext, lab: FirebaseLab, app: App, timeoutMs = 5_000) {
   const store = new Store(join(lab.dir, 'data'))
@@ -167,11 +169,17 @@ export function kovoProject(t: TestContext, lab: FirebaseLab, app: App, timeoutM
     ids.set(handle, id)
     return await manager.authenticatePersona(store, projectId, id)
   }
-  /** Open `path` in a new scan browser that holds the saved session of `handle`. */
+  /**
+   * Open `path` in a new scan browser that holds the saved session of `handle`. `shows`: what the page has to show before it is
+   * read, within the time a visit has anyway.
+   */
   const visit = async (
     handle: string,
     path: string,
-    requestGuard: BrowserRequestGuard = UNGUARDED_REQUESTS,
+    {
+      requestGuard = UNGUARDED_REQUESTS,
+      shows = [],
+    }: { readonly requestGuard?: BrowserRequestGuard; readonly shows?: readonly string[] } = {},
   ) => {
     const personas = resolveRunPersonas(store, projectId, [ids.get(handle) ?? assert.fail(handle)])
     const browser = await launchChromium({ env: process.env })
@@ -183,6 +191,9 @@ export function kovoProject(t: TestContext, lab: FirebaseLab, app: App, timeoutM
         {
           ...{ origin: app.origin, pathAndQuery: path, persona: handle, runId: 'run-firebase' },
           ...{ assignmentId: 'w1', requestGuard },
+          actions: shows.map(selector => ({
+            ...{ type: 'wait_for_selector', selector, timeoutMs: VISIT_MS },
+          })),
         },
         {
           ...{ origin: app.origin, tier: 3, maxRpsPerOrigin: 1000, personas },
@@ -191,7 +202,7 @@ export function kovoProject(t: TestContext, lab: FirebaseLab, app: App, timeoutM
           audit: () => undefined,
           isStateChangeApproved: () => ({ kind: 'approved' as const }),
         },
-        AbortSignal.timeout(30_000),
+        AbortSignal.timeout(VISIT_MS),
       )
     } finally {
       await browser.close()
