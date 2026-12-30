@@ -180,7 +180,7 @@ describe('a clone that lost the session and answers signed-out pages', () => {
   async function startSoft(t: TestContext, sessions: readonly string[]) {
     const held = new Set(sessions)
     const seen: string[] = []
-    const state = { loginDown: false }
+    const state = { loginDown: false, logoutTo: null as string | null }
     const { origin } = await listenDisposable(t, (req, res) => {
       req.resume()
       req.on('end', () => {
@@ -195,8 +195,9 @@ describe('a clone that lost the session and answers signed-out pages', () => {
           }
           if (line === 'POST /logout') {
             held.clear()
-            return [200, { ok: true }]
+            return [state.logoutTo === null ? 200 : 302, { ok: true }]
           }
+          if (line === 'POST /forbidden') return [403, { error: 'forbidden' }]
           if (req.url === '/home') return [200, signedIn ? PROFILE : { welcome: 'visitor' }]
           if (req.url === '/about') return [200, { about: 'app-a' }]
           if (!signedIn) return [401, { error: 'unauthorized' }]
@@ -204,7 +205,10 @@ describe('a clone that lost the session and answers signed-out pages', () => {
         }
         const [status, body] = answer()
         seen.push(`${line} ${status}`)
-        res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body))
+        const location = status === 302 && state.logoutTo ? { location: state.logoutTo } : {}
+        res
+          .writeHead(status, { 'content-type': 'application/json', ...location })
+          .end(JSON.stringify(body))
       })
     })
     return { origin, seen, state }
@@ -215,6 +219,7 @@ describe('a clone that lost the session and answers signed-out pages', () => {
     persona: {
       readonly login: 'replayable' | 'static'
       readonly verifyPath?: string
+      readonly loginPath?: string
       readonly secret?: string
     },
   ) {
@@ -226,6 +231,9 @@ describe('a clone that lost the session and answers signed-out pages', () => {
       ...{ secret, canaryMarkers: [] },
       session: { headerType: 'bearer', value: secret, adapterUsed: 'static' },
       ...(persona.verifyPath ? { loginConfig: { verifyPath: persona.verifyPath } } : {}),
+      ...(persona.loginPath
+        ? { loginConfig: { loginUrl: `${live.origin}${persona.loginPath}` } }
+        : {}),
     } as unknown as ResolvedPersona
     const grant: Grant = {
       ...{ origin: live.origin, tier: 3, allowLocalLab: true, maxRpsPerOrigin: 1_000 },
@@ -361,6 +369,37 @@ describe('a clone that lost the session and answers signed-out pages', () => {
     await send('fork-2', await startSoft(t, [ALICE]))
     assert.deepEqual(carries(), ['undecided', 'carried'])
   })
+
+  for (const logoutTo of ['/', '/login'])
+    it(`TP twin: a sign-out redirected to ${logoutTo} is its own fork's, and a sibling stays evidence`, async t => {
+      const { send, carries, alerts } = await openRun(t, { login: 'static', loginPath: '/login' })
+      const [fork, sibling] = [await startSoft(t, [ALICE]), await startSoft(t, [ALICE])]
+      fork.state.logoutTo = logoutTo
+      await send('fork-1', fork, '/logout', { method: 'POST', body: 'x=1' })
+      assert.equal(fork.seen[0], 'POST /logout 302')
+      const revoked = await send('fork-1', fork, '/api/items')
+      assert.deepEqual([revoked.status, revoked.evidenceInvalid], [401, undefined])
+      const served = await send('fork-2', sibling, '/api/items')
+      assert.deepEqual([served.status, served.evidenceInvalid], [200, undefined])
+      assert.deepEqual([carries(), alerts], [['undecided'], []])
+    })
+
+  for (const [name, refused] of [
+    ['no write', null],
+    ['a write refused 401', '/api/items'],
+    ['a write refused 403', '/forbidden'],
+  ] as const)
+    it(`clean twin: after ${name}, a 401 on a clone without the session is lost for its siblings`, async t => {
+      const { send, carries, alerts } = await openRun(t, { login: 'static', loginPath: '/login' })
+      const fork = await startSoft(t, [])
+      if (refused) await send('fork-1', fork, refused, { method: 'POST', body: 'x=1' })
+      const denied = await send('fork-1', fork, '/api/items')
+      assert.deepEqual([denied.status, denied.evidenceInvalid], [401, 'stale_generation'])
+      const next = await send('fork-2', await startSoft(t, []), '/api/items')
+      assert.deepEqual([next.status, next.evidenceInvalid], [401, 'stale_generation'])
+      assert.equal(carries().at(-1), 'lost:unisolatable_static_persona')
+      assert.equal(alerts.length, 1, alerts.join('\n'))
+    })
 
   for (const login of ['replayable', 'static'] as const)
     it(`carried (${login}): compared once, no login, and every answer stays evidence`, async t => {
