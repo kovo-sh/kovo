@@ -37,6 +37,11 @@ export type SignInStop =
     }
   | { readonly kind: 'browser_error'; readonly message: string }
 
+/** Whether the page still stands at an identity provider that took what Kovo typed, and where. */
+export type SignInWhereabouts =
+  | { readonly kind: 'not_at_provider' }
+  | { readonly kind: 'at_provider'; readonly address: string | null }
+
 /** What a failed sign-in saw, from its record and its page. */
 export interface SignInFacts {
   readonly step: SignInStep
@@ -61,6 +66,7 @@ export interface SignInFacts {
   /** The account's mail came. */
   readonly mailed: boolean
   readonly provider: ProviderAnswer
+  readonly whereabouts: SignInWhereabouts
   /** The origin of the lab's sign-in provider that another control leads to; null also when nobody looked. */
   readonly otherWayIn: string | null
 }
@@ -102,6 +108,10 @@ function refusedByKovo({
   }
 }
 
+/** The page asks for something Kovo types, or could not be read: then nothing says that the provider was content. */
+const stillAsks = ({ inputs }: SignInFacts): boolean =>
+  inputs === null || inputs.identifier || inputs.password || inputs.oneTimeCode
+
 /** A sign-in that nothing else explains: what its step was still waiting for. */
 function missingAtStep({ step, blockedRequests, provider, mailed }: SignInFacts): SignInCause {
   const scripts = missedScripts(blockedRequests)
@@ -140,7 +150,8 @@ function missingAtStep({ step, blockedRequests, provider, mailed }: SignInFacts)
  *  6. A rate limit that any request ran into, except at a code step.
  *  7. A completed sign-in whose headers proved nothing.
  *  8. A mail the app was never asked for: an answer to the form Kovo sent instead says nothing of the account.
- *  9. What became of the typed values and the provider: no answer, accepted, refused, an error answer. The last answer counts.
+ *  9. What became of the typed values and the provider: no answer, a library the provider calls too old, accepted (with or
+ *     without a way back to the app), refused, an error answer. The last answer counts.
  * 10. A page load that failed, or a page that cannot be read.
  * 11. A form that stayed: whether the app had the secret to judge says if that is a refusal.
  * 12. What the step was still waiting for.
@@ -181,16 +192,16 @@ export function signInCause(facts: SignInFacts): SignInCause {
   if (answer?.responder === 'kovo_proxy') return { kind: 'request_unanswered', request: answer }
   if (stop.kind === 'mail_not_requested')
     return { kind: 'mail_not_requested', ...missedScripts(facts.blockedRequests) }
+  // Before any advice on the account: a provider refuses the library of an app that is older than it allows, whoever signs in.
+  if (answer?.codes.includes('clerk_js_outdated')) return { kind: 'sdk_outdated', answer }
   if (provider === 'accepted' && step === 'completion' && code !== null)
     return { kind: 'no_session_after_provider' }
+  if (facts.whereabouts.kind === 'at_provider' && step === 'completion' && !stillAsks(facts))
+    return { kind: 'no_way_back_from_provider', address: facts.whereabouts.address }
   if (provider === 'asked' && code === 'INVALID_CREDENTIALS')
     return { kind: 'no_account_at_provider' }
   if (facts.otherWayIn !== null) return { kind: 'other_way_in', provider: facts.otherWayIn }
-  if (answer !== undefined)
-    // Clerk refuses the clerk-js of an app that is older than a new Clerk app allows.
-    return answer.codes.includes('clerk_js_outdated')
-      ? { kind: 'sdk_outdated', answer }
-      : { kind: 'error_answer', answer }
+  if (answer !== undefined) return { kind: 'error_answer', answer }
 
   if (pageLoad === 'timed_out') return { kind: 'page_unanswered', pageLoad }
   if (findsControl(step) && facts.inputs === null) return { kind: 'page_unreadable' }

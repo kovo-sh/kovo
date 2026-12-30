@@ -163,6 +163,11 @@ export type SignInCause =
   | { readonly kind: 'request_unanswered'; readonly request: SignInUnansweredRequest }
   /** The lab's sign-in provider accepted the account, and the app then showed no session. */
   | { readonly kind: 'no_session_after_provider' }
+  /**
+   * An identity provider answered what Kovo typed without an error and no longer asks for it, but the browser did not come
+   * back to the app. `address`: where it stopped, `null` when the page was at no web address.
+   */
+  | { readonly kind: 'no_way_back_from_provider'; readonly address: string | null }
   | { readonly kind: 'no_account_at_provider' }
   /** The app refused its password form, and another control of the page leads to the lab's sign-in provider. */
   | { readonly kind: 'other_way_in'; readonly provider: string }

@@ -604,8 +604,8 @@ export async function browserLoginStrategy(
       writes.stoppedAfterProvider() &&
       ((await otpVisible(page)) || (await signInFormRendered(page)))
     ) {
-      const appUrl = `${targetOrigin}/`
-      const opening = { ...{ appUrl, timeoutMs: deps.timeoutMs }, assertLive, appCookies }
+      const urls = { appUrl: `${targetOrigin}/`, signInUrl: validatedLoginUrl }
+      const opening = { ...urls, timeoutMs: deps.timeoutMs, assertLive, appCookies }
       await openSignedInAtProvider(signInBrowser, opening)
     }
     // The page stays open while its session is read and proven: from here on it writes nothing.
@@ -753,6 +753,7 @@ export async function browserLoginStrategy(
       ...{ mailed: mailed !== null, networkChanged: network.dropped() },
       droppedBeforeSecret: network.droppedBeforeSecret(),
       ...{ page: browser.page, policy: browser.policy, observer: browser.observer },
+      atProvider: browser.writes.standsAtProvider(),
       ...{ providerSearch, emailField, passwordField, validatedLoginUrl },
     })
   } finally {

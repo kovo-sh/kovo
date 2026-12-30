@@ -26,6 +26,7 @@ import {
   type PersonaCookieRecord,
   type PersonaCredentialBundle,
 } from '../custody/vault-bundle.ts'
+import { wasSentAsNone } from '../custody/lab-cookie-origin.ts'
 import { custodySetCookieLines } from '../custody/set-cookie-lines.ts'
 import { isPublicSuffixHost } from '../../public-suffix.ts'
 import { bearerToken68, parseAuthCredentials } from '../../core/http/auth-credentials.ts'
@@ -359,6 +360,7 @@ function parseSetCookie(line: string, requestUrl: URL, now = Date.now()): Parsed
 function parseSetCookieRecord(line: string, url: URL): PersonaCookieRecord | null {
   const parsed = parseSetCookie(line, url)
   if (!parsed) return null
+  const issued = wasSentAsNone(line) ? 'None' : (parsed.sameSite ?? 'omitted')
   const base = {
     name: parsed.name,
     domain: recordedCookieDomain(parsed.domain, parsed.hostOnly),
@@ -373,10 +375,9 @@ function parseSetCookieRecord(line: string, url: URL): PersonaCookieRecord | nul
     ...(parsed.secure ? { secure: true } : {}),
     ...(parsed.sameSite ? { sameSite: parsed.sameSite } : {}),
     // EXP-B3A: custody observed this raw `Set-Cookie`, so an absent attribute is attested `'omitted'`; browsers reject a
-    // `SameSite=None` cookie without `Secure` outright, so that one stays unattested.
-    ...(parsed.sameSite === 'None' && !parsed.secure
-      ? {}
-      : { issuedSameSite: parsed.sameSite ?? 'omitted' }),
+    // `SameSite=None` cookie without `Secure` outright, so that one stays unattested. A lab cookie Kovo handed on as
+    // `Lax` is held as that, and attested as the `None` the app sent.
+    ...(parsed.sameSite === 'None' && !parsed.secure ? {} : { issuedSameSite: issued }),
     ...(parsed.expiresAt !== undefined ? { expires: parsed.expiresAt } : {}),
   }
 }
