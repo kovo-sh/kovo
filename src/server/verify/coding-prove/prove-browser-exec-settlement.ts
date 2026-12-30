@@ -244,6 +244,7 @@ function attestedNavigationOf(
     endedAtMs: rec.endedAtMs,
     bindingInstalled: rec.binding.kind === 'attached',
     carriesNonce: carriesNonceOf(rec, mint),
+    committedUrls: rec.committedUrls,
     attestation: {
       binding: rec.binding,
       nonce: rec.attestationNonce,
