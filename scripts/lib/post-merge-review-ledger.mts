@@ -103,11 +103,13 @@ export const isQuarantineFinding = (f: Pick<FindingRecord, 'ruleId'>): boolean =
 /**
  * What a close attests: `fix` = the fix-forward commit of a non-quarantine finding; `quarantine_left_main` =
  * quarantineResolvedOnMain (flaky-quarantine-sweep.mts) held on main `mainSha`, the only close of a quarantine
- * finding. `legacy` = a row written before verdicts (readLedger): it closes, and a fresh filing re-opens it.
+ * finding. `fix_reverted` = a closed finding whose fix was reverted does not hold any more, for `reason`, as of `by`.
+ * `legacy` = a row written before verdicts (readLedger): it closes, and a fresh filing re-opens it.
  */
 export type WrittenCloseVerdict =
   | { readonly kind: 'fix' }
   | { readonly kind: 'quarantine_left_main'; readonly mainSha: string }
+  | { readonly kind: 'fix_reverted'; readonly reason: string }
 export type CloseVerdict = WrittenCloseVerdict | { readonly kind: 'legacy' }
 export interface CloseRecord {
   kind: 'close'
@@ -118,7 +120,7 @@ export interface CloseRecord {
 }
 /** Whether a close row closes `f`: a quarantine finding never closes on a non-quarantine verdict. */
 const closeAttested = (f: Pick<FindingRecord, 'ruleId'>, v: CloseVerdict): boolean =>
-  !isQuarantineFinding(f) || v.kind !== 'fix'
+  !isQuarantineFinding(f) || (v.kind !== 'fix' && v.kind !== 'fix_reverted')
 /**
  * `auth_missing`: the reviewer had no Claude auth (login prompt / pre-spawn probe / no authenticated pool node);
  * `review_orphaned`: the review child vanished without an outcome (recordOrphanedReviews); `transport_failed`: the
@@ -473,6 +475,8 @@ function parseLedger(text: string): LedgerRead {
 export interface FoldedFinding extends Omit<FindingRecord, 'status'> {
   status: FindingStatus
   closedBy?: string
+  /** Every commit that closed it, oldest first: a release can hold an earlier one alone. */
+  closings: readonly string[]
   closedAt?: string
 }
 /** Display projection of one review id's state machine (post-merge-review-state.mts `foldReviewStates`). */
@@ -694,11 +698,15 @@ export function foldLedger(records: readonly LedgerRecord[]): {
       // A closed finding stays closed, except a quarantine finding the sweep re-files because its entries are still
       // on main (quarantineResolvedOnMain false): a fresh attempt.
       const prev = findings.get(r.id)
-      if (!prev || prev.status !== 'closed' || isQuarantineFinding(r)) findings.set(r.id, { ...r })
+      if (!prev || prev.status !== 'closed' || isQuarantineFinding(r)) findings.set(r.id, { ...r, closings: [] })
     } else if (r.kind === 'close') {
       const f = findings.get(r.id)
       if (f && !closeAttested(f, r.verdict)) continue
-      if (f) Object.assign(f, { status: 'closed', closedBy: r.by, closedAt: r.ts })
+      if (f)
+        Object.assign(f, {
+          ...{ status: 'closed', closedBy: r.by, closedAt: r.ts },
+          closings: [...f.closings, r.by],
+        })
       released.delete(r.id)
       coalesced.delete(r.id)
       // A closed lead releases every member still grouped under it (a member closed by the same landing closes
@@ -818,7 +826,7 @@ export const isOpenP0 = (f: FoldedFinding): boolean => f.status === 'open' && f.
 
 /**
  * Close an open finding with its fix-forward commit; throws for an unknown or non-open id, and for a verdict that
- * does not match the finding (a quarantine finding closes only on `quarantine_left_main`, every other on `fix`).
+ * does not match the finding (`fix_reverted` closes a closed one again, by another commit; a quarantine finding closes only on `quarantine_left_main`, every other on `fix`).
  */
 export function closeFinding(
   file: string,
@@ -829,7 +837,10 @@ export function closeFinding(
   const { findings } = foldLedger(readLedger(file).records)
   const f = findings.find(x => x.id === id)
   if (!f) throw new Error(`unknown finding id ${id}`)
-  if (f.status !== 'open') throw new Error(`finding ${id} is already ${f.status}`)
+  if (verdict.kind === 'fix_reverted') {
+    if (f.status !== 'closed') throw new Error(`finding ${id} is ${f.status}: only a closed one takes a reason`)
+    if (f.closings.includes(by)) throw new Error(`finding ${id} is already closed by ${by}`)
+  } else if (f.status !== 'open') throw new Error(`finding ${id} is already ${f.status}`)
   if (isQuarantineFinding(f) !== (verdict.kind === 'quarantine_left_main'))
     throw new Error(
       `finding ${id} (${f.ruleId}) cannot close on a ${verdict.kind} verdict: a quarantine finding closes only ` +
@@ -837,7 +848,7 @@ export function closeFinding(
     )
   const ts = nowIso()
   appendLedger(file, [{ kind: 'close', id, by, verdict, ts }])
-  return { ...f, status: 'closed', closedBy: by, closedAt: ts }
+  return { ...f, status: 'closed', closedBy: by, closedAt: ts, closings: [...f.closings, by] }
 }
 
 /**

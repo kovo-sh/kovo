@@ -24,7 +24,8 @@
  *                                                                       excluded (EXCLUDED lines, `releaseScope` in JSON).
  *                                                                       Code it cherry-picked (`-x`) counts as in it. A
  *                                                                       closed P0 blocks too when <sha> holds its code but
- *                                                                       not its fix (fix_not_in_release). A P0 filed
+ *                                                                       not its fix (fix_not_in_release), or reverted that
+ *                                                                       fix and kept the code (fix_reverted). A P0 filed
  *                                                                       against a revert also blocks when <sha> holds
  *                                                                       neither the revert nor the reverted change: it may
  *                                                                       hold the code the revert brought back
@@ -39,6 +40,8 @@
  *                                                                       (scripts/lib/post-merge-review-release-scope.mts)
  *   node scripts/check-post-merge-review.mts --close <id> --by <sha>    close a finding with its fix-forward commit
  *                                                                       (`--by` must resolve to a commit in --root)
+ *   ... --close <id> --by <sha> --reason <text>                         close a closed finding again: its fix was reverted, and
+ *                                                                       it no longer holds since <sha>, for this reason
  *   --close and --fail-on-open then mark every coord-backlog `r305-pm-*` row whose findings all settled done
  *   (scripts/lib/pmr-backlog-reconcile.mts; reported on stderr, never part of the exit code).
  *   node scripts/check-post-merge-review.mts --dispatch-open [--json]   claim + dispatch a fix-forward worker for every
@@ -128,6 +131,8 @@ interface Opts {
   root: string
   id: string
   by: string
+  /** --close only: why a closed finding whose fix was reverted no longer holds ('' = `by` is its fix). */
+  reason: string
   /** --fail-on-open only: the release commit whose history decides which open P0s block ('' = every one does). */
   commit: string
 }
@@ -145,6 +150,7 @@ export function parseArgs(argv: readonly string[], env: NodeJS.ProcessEnv = proc
     root: process.cwd(),
     id: '',
     by: '',
+    reason: '',
     commit: '',
   }
   for (let i = 0; i < argv.length; i += 1) {
@@ -167,6 +173,7 @@ export function parseArgs(argv: readonly string[], env: NodeJS.ProcessEnv = proc
         throw new Error('--concurrency expects a positive integer')
     } else if (a === '--close') [o.mode, o.id] = ['close', val()]
     else if (a === '--by') o.by = val()
+    else if (a === '--reason') o.reason = val().trim()
     else if (a === '--commit') o.commit = val()
     else if (a === '--json') o.json = true
     else if (a === '--state-dir') o.stateDir = resolve(val())
@@ -180,6 +187,8 @@ export function parseArgs(argv: readonly string[], env: NodeJS.ProcessEnv = proc
   if (o.commit && o.mode !== 'fail') throw new Error('--commit requires --fail-on-open')
   if (o.dryRun && o.mode !== 'replay') throw new Error('--dry-run requires --replay-errors')
   if (o.mode === 'close' && !o.by) throw new Error('--close requires --by <fix-forward sha>')
+  if (argv.includes('--reason') && (o.mode !== 'close' || !o.reason))
+    throw new Error('--reason requires --close and a text')
   if ((o.mode === 'dispatch' || o.mode === 'replay') && o.ledger)
     throw new Error(
       `${o.mode === 'dispatch' ? '--dispatch-open' : '--replay-errors'} uses --state-dir, not --ledger`,
@@ -600,7 +609,7 @@ export async function main(
   if (o.mode === 'help') {
     out(
       'usage: check-post-merge-review.mts --list-open | --fail-on-open [--snapshot-pending-wait] [--commit <sha>] ' +
-        '| --dispatch-open | --close <id> --by <sha> | --replay-errors [--concurrency N] [--dry-run] [--queue <file>] [--json]',
+        '| --dispatch-open | --close <id> --by <sha> [--reason <text>] | --replay-errors [--concurrency N] [--dry-run] [--queue <file>] [--json]',
     )
     return argv.length ? 0 : 2
   }
@@ -611,7 +620,12 @@ export async function main(
       return 1
     }
     try {
-      const f = closeFinding(o.ledger, o.id, by, { kind: 'fix' })
+      const f = closeFinding(
+        o.ledger,
+        o.id,
+        by,
+        o.reason ? { kind: 'fix_reverted', reason: o.reason } : { kind: 'fix' },
+      )
       out(
         o.json
           ? JSON.stringify({ ok: true, closed: brief(f, null), by })
