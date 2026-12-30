@@ -65,6 +65,7 @@ export const EMPTY_COVERAGE: RouteCoverageFacts = {
   unvisitedDirs: [],
 }
 
+/** Has no `wait_for_workers` stub on purpose: the Root is pushed worker events, so the host has no wait method. */
 export const emptySurfaceHost = (): Pick<
   RootSurfaceHost,
   | 'workerLeases'
