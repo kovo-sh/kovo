@@ -6,6 +6,8 @@
  * Only a diff that triggers a suite runs one (`run_docker_fidelity` decides, the same function as at landing): any other
  * branch costs a `git diff`, no checkout. They run last, once every cheaper check passed. A missing node, daemon or
  * image is no verdict: the ticket is deferred to the merge gate, whose landing check still runs them.
+ * So is a node that a landing's suite waits for, even when the job is `critical`: that landing holds the merge lock this
+ * branch needs next. The pick is asked once and never waited for, so yielding queues the branch sooner, not later.
  *
  * All that a lane without a pass printed is kept as the landing check keeps it (`keepLaneLog`), and the result names it.
  */
