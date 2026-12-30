@@ -586,7 +586,10 @@ describe('merge-stream.sh run_docker_fidelity', { concurrency: true }, () => {
     const abortOnceStarted = `"$@" & run=$!
 until [[ "$(grep -c . "$HANG")" == 3 ]]; do sleep 0.05; done
 kill -s TERM "$run"; wait "$run"`
-    const run = async (leftSec: number, on: { abort?: true; ignoresTerm?: true } = {}) => {
+    const run = async (
+      leftSec: number,
+      on: { abort?: true; ignoresTerm?: true; beside?: true } = {},
+    ) => {
       writeFileSync(calls, '')
       writeFileSync(pids, '')
       const script = ['bash', '-c', RUN_SUITE, 'suite', WARM_SUITE, '0', '0', 'postgres:16-alpine']
@@ -594,7 +597,10 @@ kill -s TERM "$run"; wait "$run"`
         ? ['bash', '-c', abortOnceStarted, 'abort', ...script]
         : script
       const deadline = Math.floor(Date.now() / 1000) + leftSec
-      const r = await exec('env', ['-C', repo, cmd!, ...args], {
+      // Another suite runs on the node all the while.
+      const lock = join(home, '.cache/kovo/docker-suites.lock')
+      const beside = on.beside ? [onPath('flock'), '--shared', lock] : []
+      const r = await exec('env', ['-C', repo, ...beside, cmd!, ...args], {
         PATH: [bin, dockerBin, tools].join(delimiter),
         ...{ HOME: home, CALLS: calls, REAL: onPath('timeout'), INFO_RC: '0', IMAGE: 'stale' },
         ...{ HANG: pids, IGNORES_TERM: on.ignoresTerm ? '1' : '', WARM_RC: '0' },
@@ -615,6 +621,8 @@ kill -s TERM "$run"; wait "$run"`
       assert.match(squeezed.err, /the suite was ended after its \d s/)
       assert.deepEqual(squeezed.sweeps, bothSweeps)
     }
+    const beside = await run(reserve + 2, { beside: true })
+    assert.deepEqual([beside.rc, beside.sweeps], [INFRA_FAULT_EXIT, []], beside.err)
     const aborted = await run(2 * reserve, { abort: true })
     assert.deepEqual(outlived(pids), [], aborted.err)
     assert.equal(aborted.rc, 143, aborted.err)
