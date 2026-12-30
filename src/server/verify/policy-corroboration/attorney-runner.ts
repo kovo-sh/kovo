@@ -313,6 +313,8 @@ export interface Tier2JudgedSummary {
     readonly db_row: number
     /** The disclosures whose counterparty mint only the raw bytes show (`opaque-mint-carrier.ts`). */
     readonly opaque_bytes: number
+    /** The disclosures that left by a mail or webhook the probe caused (`delivery-attribution.ts`). */
+    readonly sealed_delivery: number
   }
 }
 
@@ -729,6 +731,9 @@ export async function runTier2JudgedPass(
       ),
       db_row: effectCount(e => e.kind === 'state_delta' && e.plane === 'db_row'),
       opaque_bytes: effectCount(e => e.kind === 'disclosure' && e.carrier.kind === 'opaque_bytes'),
+      sealed_delivery: effectCount(
+        e => e.kind === 'disclosure' && e.carrier.kind === 'sealed_delivery',
+      ),
     },
   }
 }

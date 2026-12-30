@@ -641,6 +641,7 @@ test('the pass: a served-only write is never argued; a sensor-attested one settl
     admin_equals_member_identical_body: 0,
     db_row: 1,
     opaque_bytes: 0,
+    sealed_delivery: 0,
   })
 
   for (const [finding, reason] of [

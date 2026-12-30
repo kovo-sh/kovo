@@ -46,6 +46,7 @@ import { liveKisSink } from '../../verify/replay/live-kis-sink.ts'
 import type { V9Option7ExecutionSeam } from '../index.ts'
 import type { LiveRoleDenialLedger } from '../live-role-denial-ledger.ts'
 import { EFFECT_POLICY_OPEN } from '../../core/ports/reject-reason-codes.ts'
+import { recordSealedDeliveries } from '../../storage/repos/sealed-delivery-facts.ts'
 import { assertNever } from './seam-contracts.ts'
 import type { HostConfirmedProofReceipt } from './seam-host-receipt.ts'
 import { targetRouteFieldsOf, type VerdictTargetRoute } from './seam-verdict-target-route.ts'
@@ -313,7 +314,9 @@ export function seamKernelSnapshotPort(
     const { kind } = custodies.reduce(strongerCustody, { kind: 'host_gap' })
     // Counts every round a kernel judged (never a host gap), whether its capsule is the kernel's own or sealed below.
     if (kind !== 'host_gap') bump('kis.host_gap.kernel_sealed')
-    const { openClaim, custody: sealed, ...rejected } = round
+    const { openClaim, custody: sealed, deliveries, ...rejected } = round
+    // Before the capsule, so whoever reviews its lead finds them.
+    recordSealedDeliveries(seam.storage, runId, deliveries)
     const seal = async (
       custody: keyof typeof NON_CODEC_CAPTURES,
       gap: HostGapRound,
