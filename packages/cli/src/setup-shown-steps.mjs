@@ -1,10 +1,9 @@
 // @ts-check
 // The steps of `kovo setup` as a person sees them. They only go forward: a step that was shown as passed is not shown again, and
 // none is shown after a later one. Work of an earlier step that has to be done again (the server restarts to switch on local labs,
-// the lab comes back after an update) is told in the line under the step that runs.
+// the lab comes back after an update) is told in the line under the step that runs. `kovo lab boot` shows its one step the same way.
 import { JOB_STARTING } from './background-job.mjs'
 import { SETUP_STEPS } from './setup-state.mjs'
-import { stepNumber } from './setup-windows.mjs'
 import { shortTitle } from './terminal-progress.mjs'
 
 /** @typedef {import('./setup-state.mjs').SetupStep} SetupStep */
@@ -20,12 +19,12 @@ const TITLES = Object.freeze({
 })
 
 /**
- * @param {{ lines: Pick<ReturnType<typeof import('./terminal-progress.mjs').stepLines>, 'begin' | 'progress' | 'end'>,
- *   keyTitle: () => string, plainLine: (head: string, title: string) => string, isOpen: (step: SetupStep) => boolean,
- *   now: () => number }} port `keyTitle`: the title of `model_key`; `plainLine`: a step where lines are plain; `isOpen`: setup has
+ * @param {{ lines: Pick<ReturnType<typeof import('./terminal-progress.mjs').stepLines>, 'begin' | 'progress' | 'hasJob' | 'end'>,
+ *   headOf: (step: SetupStep) => string, keyTitle: () => string, plainLine: (head: string, title: string) => string, isOpen: (step: SetupStep) => boolean,
+ *   now: () => number }} port `headOf`: what stands before the title; `keyTitle`: the title of `model_key`; `plainLine`: a step where lines are plain; `isOpen`: setup has
  *   not passed this step yet
  */
-export function shownSteps({ lines, keyTitle, plainLine, isOpen, now }) {
+export function shownSteps({ lines, headOf, keyTitle, plainLine, isOpen, now }) {
   /** @type {SetupStep | null} */
   let running = null
   /** The place of the last step that was shown. */
@@ -38,7 +37,7 @@ export function shownSteps({ lines, keyTitle, plainLine, isOpen, now }) {
 
   /** @param {SetupStep} step */
   const begin = step => {
-    const [head, title] = [stepNumber(SETUP_STEPS, step), titleOf(step)]
+    const [head, title] = [headOf(step), titleOf(step)]
     running = step
     furthest = SETUP_STEPS.indexOf(step)
     lines.begin({ head, title, line: plainLine(head, title) })
@@ -85,6 +84,7 @@ export function shownSteps({ lines, keyTitle, plainLine, isOpen, now }) {
     },
     /** What the background job of the step reports. @param {{ progress: any, startedAt: number }} job */
     job({ progress, startedAt }) {
+      lines.hasJob()
       const starting = progress.label === JOB_STARTING.label && progress.step === JOB_STARTING.step
       // A job that has not published progress yet has nothing to show under its own step.
       if (starting && again === null) return

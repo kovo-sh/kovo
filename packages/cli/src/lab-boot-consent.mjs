@@ -8,8 +8,8 @@ import { LAB_ENV_FILE } from './lab-repo-copy.mjs'
 import { advance, loadSetupState, nextStep, saveSetupState } from './setup-state.mjs'
 
 /**
- * @typedef {{ kind: 'boot' } | { kind: 'ask', reason: string }} LabBootConsent `ask`: setup reports `reason` and waits
- *   for `kovo lab boot`
+ * @typedef {{ kind: 'boot' } | { kind: 'ask', reason: string, changed: string[] }} LabBootConsent `ask`: setup reports `reason`
+ *   and waits for `kovo lab boot`, or asks the person at the terminal; `changed`: the files, in the app folder
  */
 
 /**
@@ -47,6 +47,7 @@ export function labBootConsent(state, repo, composeFile = LAB_COMPOSE_FILE) {
   if (changed.length === 0) return { kind: 'boot' }
   return {
     kind: 'ask',
+    changed,
     reason: `Setup did not boot the lab on its own, because its files changed since setup started or last booted it (${changed.join(', ')}). ` +
       'Finish writing them, then boot the lab.',
   }

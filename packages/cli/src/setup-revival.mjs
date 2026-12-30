@@ -427,7 +427,7 @@ export function takeRestoreWarnings(home, state, now) {
 }
 
 /** @param {JobPoll<LabJobResult>} poll @returns {LabRevival} */
-function labRevival(poll) {
+export function labRevival(poll) {
   switch (poll.kind) {
     case 'running':
       return { kind: 'running', poll }

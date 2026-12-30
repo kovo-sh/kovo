@@ -4,7 +4,7 @@ import { redactText } from './fix-prompt.mjs'
 import { emitWithNews, takeLabNews } from './lab-news.mjs'
 import { withModelKey } from './model-key-state.mjs'
 import { resolveHome } from './rpc.mjs'
-import { personFix, personText, setUpByPerson } from './setup-person.mjs'
+import { isReadByPerson, personFix, personText } from './setup-person.mjs'
 import { slimSetupData } from './setup-slim.mjs'
 import { remediation, withJsonFlag } from './setup-state.mjs'
 
@@ -55,11 +55,11 @@ function emitOnboarding(
     )
   }
   const print = status === 'ok' ? ctx.out : ctx.err
-  const alone = setUpByPerson(resolveHome(ctx, flags.dir), ctx.now())
-  const words = text => (alone ? personText(text) : text)
+  const byPerson = isReadByPerson(ctx, resolveHome(ctx, flags.dir))
+  const words = text => (byPerson ? personText(text) : text)
   print(words(message))
   for (const warning of [...warnings, ...takeLabNews(ctx)]) print(words(warning.message))
-  for (const item of alone ? fixes.map(personFix) : fixes) print(`  ${item.text}${item.command ? ` (${item.command})` : ''}`)
+  for (const item of byPerson ? fixes.map(personFix) : fixes) print(`  ${item.text}${item.command ? ` (${item.command})` : ''}`)
   return exitCode
 }
 
