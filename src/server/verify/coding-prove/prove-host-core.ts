@@ -81,6 +81,7 @@ import type { ProveLogsPort } from './prove-logs.ts'
 export type {
   ProveBrowserBinding,
   ProveCrossSitePort,
+  ProveDeclaredRoutesPort,
   ProveKernelSnapshotPort,
   ProveOriginQuiescePort,
   ProveSourceRepoPort,
@@ -89,6 +90,7 @@ export type {
 } from './prove-host-port-seams.ts'
 import type {
   ProveBrowserBinding,
+  ProveDeclaredRoutesPort,
   ProveKernelSnapshotPort,
   ProveOriginQuiescePort,
   ProveSourceRepoPort,
@@ -193,6 +195,8 @@ export interface CodingProveHostOptions {
   readonly oobCustody: ProveOobCustodyPort
   /** Host source checkout for AST-attested premises (`unavailable` => source-attested settlements fail closed). */
   readonly sourceRepo: ProveSourceRepoPort
+  /** The run's declared routes, whose words the anonymous read kernel takes as static (`unavailable` => none). */
+  readonly declaredRoutes: ProveDeclaredRoutesPort
   /** Kernel-Input Snapshot tap for host RBAC / tenancy kernel evaluations (`unavailable` => none persisted). */
   readonly kernelSnapshots: ProveKernelSnapshotPort
   /** The run's origin quiesce barrier: proof rounds hold an exclusive lease per origin they touch. */
@@ -250,6 +254,7 @@ export interface ProveHostCore {
   readonly browser: ProveBrowserBinding
   readonly oobCustody: ProveOobCustodyPort
   readonly sourceRepo: ProveSourceRepoPort
+  readonly declaredRoutes: ProveDeclaredRoutesPort
   readonly kernelSnapshots: ProveKernelSnapshotPort
   readonly personaMap: ReadonlyMap<string, CodingProvePersonaInfo>
   /**
@@ -335,6 +340,7 @@ export function buildProveHostCore(opts: CodingProveHostOptions): ProveHostCore 
     browser: opts.browserPort,
     oobCustody: opts.oobCustody,
     sourceRepo: opts.sourceRepo,
+    declaredRoutes: opts.declaredRoutes,
     kernelSnapshots: opts.kernelSnapshots,
     wire: {
       endSession: opts.endSession,

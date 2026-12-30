@@ -20,8 +20,8 @@ import {
   type StateUniverse,
 } from '../src/server/verify/policy-corroboration/fork-universe-scope.ts'
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
+import { authorityFlipReader } from '../src/server/verify/policy-corroboration/authority-flips.ts'
 import {
-  authorityFlipReader,
   NO_RUN_AUTHORITY,
   statePollutionOf,
   type RunAuthority,
@@ -442,7 +442,7 @@ describe('5. a change speaks only for what came after it, and for what it names'
     ])
     const reach = two.flips([fact('p2', ACTOR_B, 'GET', OTHER_DOC, 200)])
     assert.ok(reach.kind === 'flipped')
-    assert.deepEqual(reach.flip.causedBy, ['w2'], 'the first flip alone came later')
+    assert.deepEqual(reach.flip.writesBetween, ['w2'], 'the first flip alone came later')
     assert.equal(decide([clean, onOther()], two), EXCLUDED, 'a second flip has the earlier write')
   })
 
@@ -468,7 +468,7 @@ describe('5. a change speaks only for what came after it, and for what it names'
   test('a flip names the writes behind it, and one that all came after the probe is no flip of it', () => {
     const before = flipOver([refusedRow, write('w1'), write('w2'), readRow], read)
     assert.ok(before.kind === 'flipped', 'CLEAN')
-    assert.deepEqual(before.flip.causedBy, ['w1', 'w2'])
+    assert.deepEqual(before.flip.writesBetween, ['w1', 'w2'])
     const denied = rowOf('d', ACTOR_B, 'GET', DOC, 403)
     assert.equal(flipOver([readRow, write('w1'), denied], read).kind, 'none', 'TP')
   })

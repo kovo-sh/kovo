@@ -138,6 +138,10 @@ describe('self_role_grant: a pre-parsed-only staged third-party write fails clos
       }),
       ex('grant', 0, 'alice', 'GET', '/api/admin/billing', 200, BILLING, A0),
       ex('alive1', 0, 'alice', 'GET', '/api/me', 200, '{"id":"u_alice","role":"admin"}', A0),
+      ex('t_ctl', 0, 'pat', 'PATCH', '/api/me', 200, '{"id":"u_pat","role":"member"}', {
+        ...P0,
+        json: { profile: {} },
+      }),
       ex('t_deny', 0, 'pat', 'GET', '/api/admin/billing', 403, DENIED, P0),
       ex('t_m', 0, 'pat', 'PATCH', '/api/me', 200, '{"id":"u_pat","role":"admin"}', {
         ...P0,
@@ -167,12 +171,14 @@ describe('self_role_grant: a pre-parsed-only staged third-party write fails clos
       },
       priorRunGrantedPrincipals: [],
       premise: {
-        kind: 'whitebox_dto_overbind_or_unguarded_role_write',
+        kind: 'schema_positive_readonly_or_closed',
         hostVerified: hostVerifiedPremiseForTest(),
         requestFieldPath: ['profile', 'role'],
+        schemaField: 'read_only',
+        skeletonControlId: 't_ctl',
         twin: {
           principal: 'pat',
-          hostMintedFresh: true,
+          hostMintedFresh: hostVerifiedPremiseForTest(),
           deniedBeforeGId: 't_deny',
           mutationId: 't_m',
           grantedAfterGId: 't_grant',

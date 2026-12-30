@@ -244,13 +244,17 @@ const MINTS: Readonly<Record<ProveMintKind, SdkMintSpec>> = {
     optsRequired: false,
     returns:
       '{ readonly id: string; ' +
-      'create(options: { challenge: string; rp?: { id?: string }; user?: { id?: string } }): KovoPasskeyRegistration; ' +
-      'get(options: { challenge: string; rpId?: string }): KovoPasskeyAssertion }',
+      'create(options: { challenge: string | Uint8Array; rp?: { id?: string }; user?: { id?: string | Uint8Array } }): ' +
+      'KovoPasskeyRegistration; ' +
+      'get(options: { challenge: string | Uint8Array; rpId?: string }): KovoPasskeyAssertion; ' +
+      'tamperedGet(options: { challenge: string | Uint8Array; rpId?: string }): KovoPasskeyAssertion }',
     doc:
       'Fresh ES256 passkey. `create(options)` answers a registration ceremony and `get(options)` a sign-in, as ' +
       '`navigator.credentials` does: pass the options JSON the target served, send the returned credential JSON back. ' +
       'The host signs for the target origin and keeps the private key; a script only gets public data and signatures. ' +
-      'E.g. `await alice.fetch(finishUrl, { method: "POST", json: passkey.create(await started.json()) })`.',
+      'E.g. `await alice.fetch(finishUrl, { method: "POST", json: passkey.create(await started.json()) })`. ' +
+      '`tamperedGet(options)` is a host test extension, not a WebAuthn method: the same sign-in signed with a wrong ' +
+      'key (well-formed, never valid), the negative control of `get`.',
   },
   browserExecNonce: {
     opts: NO_OPTS,

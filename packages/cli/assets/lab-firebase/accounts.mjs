@@ -1,19 +1,33 @@
 // The calls anyone with the web key may make: a visitor, or a user with the own ID token. Everything after the request is
 // read happens in one go (except asking Google's stand-in for its keys), so two calls at once cannot get between a check
 // and the change it allows.
-import { randomBytes } from 'node:crypto'
+import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto'
 import { readFields, Refusal } from './answers.mjs'
 import { checkContinueUrl } from './codes.mjs'
 import { readCustomToken } from './custom-tokens.mjs'
-import { isPassword } from './store.mjs'
+import { hashPassword } from './store.mjs'
 import { emailAddress, lookupAnswer, newPassword, newUser, updateAnswer } from './users.mjs'
 
 /**
  * @typedef {import('./store.mjs').User} User
+ * @typedef {import('./store.mjs').Password} Password
  * @typedef {(body: unknown) => object | Promise<object>} Call
  */
 
 const NO_PROVIDER = { detail: 'The identity provider configuration is not found.' }
+
+// Made when the service starts: on first use, that sign-in would be slower. The `kovo` command never loads this file.
+const NOBODY = hashPassword(randomBytes(16).toString('base64url'), 0)
+
+/**
+ * Whether `text` is the password. An account without one takes as long to answer as one with a wrong password.
+ * @param {Password | null} password @param {string} text
+ */
+function isPassword(password, text) {
+  const { salt, hash } = password ?? NOBODY
+  const same = timingSafeEqual(scryptSync(text, Buffer.from(salt, 'base64url'), 32), Buffer.from(hash, 'base64url'))
+  return same && password !== null
+}
 
 /**
  * @param {{ settings: import('./settings.mjs').Settings, keys: import('./keys.mjs').LabKeys, store: import('./store.mjs').Store,

@@ -1,0 +1,4 @@
+{
+  "id": "k1b-unauth-unserved-trailing-token-fp",
+  "signature": "tenancy_canary/unauth_path_segment_undeclared"
+}

@@ -110,6 +110,7 @@ function facts(opts: {
       oobMints: [],
       settleSeries: [],
       browserExecNonces: [],
+      webauthnMints: [],
       exchanges: opts.exchanges,
       proveCalls: Array.from({ length: opts.proveCalls ?? 1 }, () => ({
         probe: probeId ?? 'p',

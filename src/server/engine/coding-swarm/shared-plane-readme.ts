@@ -205,7 +205,8 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       'partly_judged: [{op, origin, judged: [family], unproved: [family], unjudgedPersonas}], ' +
       'open_operations: [{method, pathTemplate, origin, wireObservedServedIdParams, answeringPersonas, personaCoverage, redirectLocations, ' +
       'proveAttempts, proberOwnerPairs: [{prober, attestedOwner}], ' +
-      "servedOwners: [{prober, owner: {kind: 'attested', persona} | {kind: 'unattested'}}], outstandingProofFamilies}], " +
+      "servedOwners: [{prober, owner: {kind: 'attested', persona} | {kind: 'unattested'}}], outstandingProofFamilies, " +
+      'unsentParams: {names: [{plane, name}], unreadRequests}}], ' +
       'anchoredDirs, unvisitedDirs, declared_spec_ops, ' +
       'unsent_mutating_ops: [{op, origin, sibling2xxPersonas}], ' +
       'get_only_paths: [{path, origin, statuses}], unsent_allowed_methods: [{path, origin, methods, exchangeId}], ' +
@@ -237,6 +238,9 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       'origin or with a value handed over (a signed-out bounce to a sign-in page or a plain path counts as unserved); ' +
       'locationCarriesValue: the Location had a query or fragment value, which locationTemplate leaves out; ' +
       'paramSlots: the request parameters a spec declares; ' +
+      'unsentParams: parameters a spec, GraphQL schema or page form declares there that no request sent ' +
+      '(kovo-board open prints body fields meta.source and meta.locale as body:meta.{source,locale}); unreadRequests: requests there whose ' +
+      'parameter names the host could not all read; ' +
       'readFiles: indexed files a successful command named by path)',
     oneLiner: `jq -r '.operations[] | select(.state == "unsent") | [.origin, .op] | @tsv' ${S('route-coverage.json')}`,
   },

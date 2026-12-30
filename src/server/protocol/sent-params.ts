@@ -1,12 +1,12 @@
 /**
  * The parameter names one request sent, per operation: query and body names apart, and GraphQL arguments by schema path.
- * It reads through the protocol codecs but not their `argSlots`, which merge the planes and stop at a slot bound. Only
- * the top-level fields of a REST body are named. No value leaves this module. Pure: zero I/O.
+ * It reads through the protocol codecs but not their `argSlots`, which merge the planes and stop at a slot bound. A
+ * nested field of a REST body is named by its path (`meta.source`), as a spec declares it. No value leaves this module. Pure: zero I/O.
  */
 import { assertNever } from '../../shared/run-status.ts'
 import { parseGraphqlRequestView } from './codecs/graphql.ts'
 import { decodeRestRequest } from './codecs/rest.ts'
-import { graphqlRootArgsOf, UNREAD_PARAMS } from './graphql-root-args.ts'
+import { graphqlRootArgsOf, jsonLeafPathsOf, UNREAD_PARAMS } from './graphql-root-args.ts'
 import { toRequestView } from './operation-args.ts'
 import type { ProtocolRequestInput, ProtocolRequestView } from './operation-types.ts'
 import { paramNamesOf, type SentParams } from './param-name.ts'
@@ -23,7 +23,10 @@ const GRAPHQL_ENVELOPE_KEYS: ReadonlySet<string> = new Set([
   'extensions',
 ])
 
-/** The top-level field names of a REST body, and whether all of it was read. */
+const fieldPathsOf = (fields: Readonly<Record<string, unknown>>): string[] =>
+  Object.entries(fields).flatMap(([name, value]) => jsonLeafPathsOf(name, value))
+
+/** The field paths of a REST body, and whether all of it was read. */
 function bodyFieldsOf(view: ProtocolRequestView): {
   readonly names: readonly string[]
   readonly unread: boolean
@@ -34,13 +37,13 @@ function bodyFieldsOf(view: ProtocolRequestView): {
     case 'none':
       return { names: [], unread: false }
     case 'fields':
-      return { names: Object.keys(args), unread: false }
+      return { names: fieldPathsOf(args), unread: false }
     case 'document': {
       const items = Array.isArray(bodyRead.value) ? bodyRead.value : []
-      return { names: items.filter(isRecord).flatMap(Object.keys), unread: false }
+      return { names: items.filter(isRecord).flatMap(fieldPathsOf), unread: false }
     }
     case 'unread':
-      return { names: Object.keys(args), unread: true }
+      return { names: fieldPathsOf(args), unread: true }
     default:
       return assertNever(bodyRead, 'RestBodyRead')
   }

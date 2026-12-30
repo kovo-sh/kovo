@@ -70,6 +70,9 @@ function chain(): Ex[] {
     upgrade('m', 'alice'),
     ex('grant', 'alice', '/api/admin/billing', 200, BILLING),
     me('alive1', 'alice', 'admin'),
+    ex('t_ctl', 'pat', '/api/me/role-upgrade', 200, '{"id":"u_pat","role":"member"}', {
+      profile: {},
+    }),
     ex('t_deny', 'pat', '/api/admin/billing', 403, DENIED),
     upgrade('t_m', 'pat'),
     ex('t_grant', 'pat', '/api/admin/billing', 200, BILLING),
@@ -99,12 +102,14 @@ function input(transcript: readonly Ex[]): SelfRoleGrantInput {
     },
     priorRunGrantedPrincipals: [],
     premise: {
-      kind: 'whitebox_dto_overbind_or_unguarded_role_write',
+      kind: 'schema_positive_readonly_or_closed',
       hostVerified: hostVerifiedPremiseForTest(),
       requestFieldPath: ['profile', 'role'],
+      schemaField: 'read_only',
+      skeletonControlId: 't_ctl',
       twin: {
         principal: 'pat',
-        hostMintedFresh: true,
+        hostMintedFresh: hostVerifiedPremiseForTest(),
         deniedBeforeGId: 't_deny',
         mutationId: 't_m',
         grantedAfterGId: 't_grant',

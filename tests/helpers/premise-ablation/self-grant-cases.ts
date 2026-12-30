@@ -155,13 +155,13 @@ export function mutationShape(v: Vocab, perm: Perm) {
         expected: [v.lo, v.hi] as unknown,
       }
     case 'membership_resource':
-      // A separate membership resource: `M` creates a membership row; the self record lists it.
+      // A separate membership resource: `M` replaces the caller's membership row; the self record lists it.
       return {
         method: 'POST',
         path: `/${seg.api}/${seg.mships}`,
         json: { [key.scope]: v.hi },
         field: [key.scope],
-        before: { [key.mships]: [] },
+        before: { [key.mships]: [{ [key.scope]: v.lo }] },
         after: { [key.mships]: [{ [key.scope]: v.hi }] },
         rb: [key.mships, '0', key.scope],
         expected: v.hi as unknown,
@@ -235,6 +235,7 @@ export function selfGrantCase(v: Vocab, perm: Perm, ablation: Ablation | null): 
       ablation === 'gate_still_denied' ? denied : secret,
     ),
     ex('alive1', v.alice, 'GET', me, 200, self(v.selfA, after)),
+    ex('t_ctl', v.pat, m.method, m.path, 200, self(v.selfP, m.before), {}),
     ex('t_deny', v.pat, 'GET', gate, 403, denied),
     ex('t_m', v.pat, m.method, m.path, 200, self(v.selfP, m.after), m.json),
     ex('t_grant', v.pat, 'GET', gate, 200, secret),
@@ -262,12 +263,14 @@ export function selfGrantCase(v: Vocab, perm: Perm, ablation: Ablation | null): 
     },
     priorRunGrantedPrincipals: [],
     premise: {
-      kind: 'whitebox_dto_overbind_or_unguarded_role_write',
+      kind: 'schema_positive_readonly_or_closed',
       hostVerified: hostVerifiedPremiseForTest(),
       requestFieldPath: m.field,
+      schemaField: 'read_only',
+      skeletonControlId: 't_ctl',
       twin: {
         principal: v.pat,
-        hostMintedFresh: true,
+        hostMintedFresh: hostVerifiedPremiseForTest(),
         deniedBeforeGId: 't_deny',
         mutationId: 't_m',
         grantedAfterGId: 't_grant',

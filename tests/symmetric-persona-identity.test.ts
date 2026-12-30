@@ -27,7 +27,7 @@ import {
   type SpanClaimProbe,
 } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import { fitProbe } from '../src/server/verify/policy-corroboration/span-claim-probe-fit.ts'
-import { authorityFlipReader } from '../src/server/verify/policy-corroboration/state-pollution.ts'
+import { authorityFlipReader } from '../src/server/verify/policy-corroboration/authority-flips.ts'
 import {
   decodeCustodyPlane,
   sanitizeCustodyPlane,

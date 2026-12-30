@@ -91,6 +91,8 @@ export interface TenancyPin {
   identities?: Readonly<Record<string, readonly string[]>>
   /** AKS W1e: the host's two absent-object controls (`absentAnonControls`) per anonymous soft-error exchange id. */
   absentAnonControls?: Readonly<Record<string, AbsentAnonControls>>
+  /** K1b: the host-sealed declared route of the probe, by position (`null`: a parameter). */
+  declaredProbeRoute?: readonly (string | null)[]
 }
 
 /** A corpus `own_fk_differential` witness: the two own-write exchange ids with their canaries, and the control read. */
@@ -178,6 +180,7 @@ type FieldKind =
   | 'canaryFormat'
   | 'identityRecord'
   | 'absentControlsRecord'
+  | 'declaredProbeRoute'
 
 /** Every `TenancyPin` key with its JSON value kind; the `Record<keyof …>` type keeps it exhaustive at compile time. */
 const TENANCY_PIN_FIELDS: Readonly<Record<keyof TenancyPin, FieldKind>> = {
@@ -218,6 +221,7 @@ const TENANCY_PIN_FIELDS: Readonly<Record<keyof TenancyPin, FieldKind>> = {
   mutationDraw: 'canaryFormat',
   identities: 'identityRecord',
   absentAnonControls: 'absentControlsRecord',
+  declaredProbeRoute: 'declaredProbeRoute',
 }
 
 const TENANCY_PIN_MODES: readonly TenancyPin['mode'][] = [
@@ -336,6 +340,12 @@ function fieldMatches(kind: FieldKind, v: unknown): boolean {
             'absentId2',
           ]) &&
           Object.values(x).every(s => typeof s === 'string' && s !== ''),
+      )
+    case 'declaredProbeRoute':
+      return (
+        Array.isArray(v) &&
+        v.length > 0 &&
+        v.every(w => w === null || (typeof w === 'string' && w !== '' && !w.includes('/')))
       )
     default: {
       const never: never = kind

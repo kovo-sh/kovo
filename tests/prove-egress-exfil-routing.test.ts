@@ -265,6 +265,7 @@ async function proveEgress(
     redeemedTokens: NO_REDEEMED_TOKEN_BROKER,
     oobCustody: bindBrokerOobCustody(broker, runId, targetOrigin, scope, hostNow),
     sourceRepo: { kind: 'unavailable', reason: 'test_no_source_repo' },
+    declaredRoutes: { kind: 'unavailable', reason: 'test_no_declared_routes' },
     kernelSnapshots: boundKernelSnapshotTestPort({
       onDirectKernelEvaluated: ids => void judged.push(ids),
     }),

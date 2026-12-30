@@ -50,6 +50,7 @@ function writeRoundOf(kinds: readonly string[]) {
     mints: new Map(kinds.map((kind, i) => [`h${i}`, { handle: `h${i}`, kind, plaintext: kind }])),
     oobMints: [],
     browserExecNonces: [],
+    webauthnMints: [],
     settleSeries: [],
     exchanges: [hop(1, 'POST', 'alice', 'admin'), probe],
     proveCalls: [

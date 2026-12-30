@@ -50,6 +50,7 @@ import {
 import { resolveKovoTmpDir } from './kovo-tmpdir.mjs'
 import { WARM_TEST_DRIVER_ARGV_MARKER } from './velocity-watchdog-hung.mts'
 import { removeTestSandboxDir } from './fast-test-sandbox-cleanup.mts'
+import { type FileLimits, type FileStop, watchFileLimits } from './fast-test-stuck-watch.mts'
 import {
   beginWarmUnit,
   freshUnitHistory,
@@ -180,13 +181,8 @@ export interface FastTestWorkerPoolOptions {
   files: readonly string[]
   workers: number
   heapRecycleBytes: number
-  /**
-   * Operator wall-clock budget per warm file; a file over it loses its worker (`worker_lost: timeout`). It starts once
-   * the process is ready, so a fresh process's boot is never charged to the file it then runs.
-   */
-  fileTimeoutMs: number
-  /** Operator wall-clock budget for a fresh runner process to report ready (`createWarmRunnerPool`). */
-  bootTimeoutMs: number
+  /** Every warm file's limits (`WarmRunRequest`). */
+  limits: FileLimits
   /** Authoritative isolated re-run for isolation-required and warm-failed files. */
   isolate: (file: string) => Promise<IsolatedFastTestResult>
 }
@@ -371,8 +367,6 @@ type WorkerMessage =
 
 export interface WarmRunnerPoolOptions {
   heapRecycleBytes: number
-  /** Wall budget for a fresh process's driver to report `ready`; over it the process is SIGKILLed (`worker_lost`). */
-  bootTimeoutMs: number
   /** Parent dir for per-file hermetic sandboxes (`prepareHermeticTestDir`). */
   sandboxRoot: string
   /** `--import` specifiers a `repo-guard` affinity process preloads (the shared TypeScript program hook). */
@@ -384,8 +378,8 @@ export interface WarmRunRequest {
   file: string
   /** Extra env on top of the file's hermetic env (`buildHermeticTestEnv` `extraEnv`). */
   extraEnv: NodeJS.ProcessEnv
-  /** Wall budget for the file, from the process being ready; over it the process is SIGKILLed (`worker_lost: timeout`). */
-  timeoutMs: number
+  /** Of the file, and of a fresh process's boot before it; at one the process is SIGKILLed (`worker_lost: timeout`). */
+  limits: FileLimits
   /** Only processes of this affinity run the file (`warmEligibility`). */
   affinity: WarmAffinity
   /** The file's shadow gate unit (`fast-test-warm-units.mts`), or untraced when the cache is off. */
@@ -455,9 +449,8 @@ export function createWarmRunnerPool(opts: WarmRunnerPoolOptions): WarmRunnerPoo
         const env = buildHermeticTestEnv(sandbox, { extraEnv: { ...req.extraEnv, ...profileEnv } })
         const unit = beginWarmUnit(req.gate, slot, req.file, env, [sandbox, scratchDir])
         telemetry['fast_tests.warm_process_executions'] += 1
-        const bootLost = await awaitWorkerReady(slot, opts.bootTimeoutMs)
-        warm =
-          bootLost ?? (await runWarmFile(slot, req.file, unit, (nextTaskId += 1), req.timeoutMs))
+        const bootLost = await awaitWorkerReady(slot, req.limits)
+        warm = bootLost ?? (await runWarmFile(slot, req.file, unit, (nextTaskId += 1), req.limits))
         residue = unit.finish(warm)
       } finally {
         removeTestSandboxDir(sandbox)
@@ -563,12 +556,12 @@ async function terminateWorker(slot: WorkerSlot): Promise<void> {
 }
 
 /**
- * Wait (at most `timeoutMs`) for a fresh slot's driver to report `ready`, so a cold boot under host load never eats
+ * Wait (within `limits`) for a fresh slot's driver to report `ready`, so a cold boot under host load never eats
  * the file's own budget. Null once ready (immediately for a reused slot); `worker_lost` when it died or hung booting.
  */
 function awaitWorkerReady(
   slot: WorkerSlot,
-  timeoutMs: number,
+  limits: FileLimits,
 ): Promise<Extract<WarmFileResult, { kind: 'worker_lost' }> | null> {
   const started = performance.now()
   return new Promise(resolve => {
@@ -576,15 +569,16 @@ function awaitWorkerReady(
     const settle = (lost: Extract<WarmFileResult, { kind: 'worker_lost' }> | null): void => {
       if (settled) return
       settled = true
-      clearTimeout(timer)
+      unwatch()
       resolve(lost)
     }
     const wallMs = (): number => Math.round(performance.now() - started)
-    const timer = setTimeout(() => {
-      const detail = `runner process not ready within ${timeoutMs}ms`
+    const onStop = ({ text }: FileStop): void => {
+      const detail = `runner process not ready at the ${text}`
       settle({ kind: 'worker_lost', reason: 'timeout', detail, wallMs: wallMs() })
       void terminateWorker(slot)
-    }, timeoutMs)
+    }
+    const unwatch = watchFileLimits(slot.child.pid, limits, onStop)
     void slot.ready.then(() => settle(null))
     void slot.exited.then(() => {
       const detail = `died before ready: ${slot.dead ?? 'runner process exited'}`
@@ -599,7 +593,7 @@ function runWarmFile(
   file: string,
   unit: WarmUnitRun,
   taskId: number,
-  timeoutMs: number,
+  limits: FileLimits,
 ): Promise<WarmFileResult> {
   const started = performance.now()
   if (slot.dead !== null) {
@@ -629,12 +623,13 @@ function runWarmFile(
     const onError = (err: Error): void => lost('error', err.stack ?? err.message)
     const onExit = (code: number | null, signal: NodeJS.Signals | null): void =>
       lost('exit', `runner process exited with ${signal ?? `code ${code}`}`)
-    const timer = setTimeout(() => {
-      lost('timeout', `no result within ${timeoutMs}ms`)
+    const onStop = ({ text }: FileStop): void => {
+      lost('timeout', `no result at the ${text}`)
       void terminateWorker(slot)
-    }, timeoutMs)
+    }
+    const unwatch = watchFileLimits(slot.child.pid, limits, onStop)
     const cleanup = (): void => {
-      clearTimeout(timer)
+      unwatch()
       slot.child.off('message', onMessage)
       slot.child.off('error', onError)
       slot.child.off('exit', onExit)
@@ -695,7 +690,6 @@ export async function runFastTestWorkerPool(
     throw new Error(`runFastTestWorkerPool: invalid workers ${opts.workers}`)
   const warmPool = createWarmRunnerPool({
     heapRecycleBytes: opts.heapRecycleBytes,
-    bootTimeoutMs: opts.bootTimeoutMs,
     sandboxRoot: tmpdir(),
     repoGuardImports: [],
   })
@@ -706,7 +700,7 @@ export async function runFastTestWorkerPool(
       const r = await warmPool.run({
         file,
         extraEnv: {},
-        timeoutMs: opts.fileTimeoutMs,
+        limits: opts.limits,
         affinity: { kind: 'plain' },
         gate: { kind: 'untraced' },
       })

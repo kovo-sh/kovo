@@ -224,6 +224,10 @@ export function convictedKeysOf(session: Tier2JudgedSession): ReadonlySet<string
   return new Set(rows.map(({ key }) => String(key)))
 }
 
+/** The leads of the run a conviction is stored for. */
+export const convictedLeadIdsOf = ({ graph, run }: Tier2JudgedSession): ReadonlySet<string> =>
+  new Set(graph.storage.listPolicyCorroboratedAssessmentsForRun(run.id).map(a => a.leadId))
+
 /**
  * The pass's activation counters: what it argued and on which sealed effects, how many sandboxes were open at once, what
  * the span-claim check reported on would-be convictions, and the rows each tier persisted.
@@ -234,6 +238,7 @@ function countReview(session: Tier2JudgedSession, summary: PassSummary): void {
   const { consistent, contradicted, not_established, decode_failed } = summary.spanClaims
   trace.count('policy.review.effect.state_delta', state_delta)
   trace.count('policy.review.effect.disclosure', disclosure)
+  trace.count('policy.review.effect.authority_gain', summary.effects.authority_gain)
   trace.count('policy.review.effect.stored_sink_execution', stored_sink_execution)
   trace.count(
     'policy.review.effect.admin_equals_member_identical_body',
@@ -427,6 +432,7 @@ export const reviewChoicesOf = (
   intakeHeadSha: string,
   /** What earlier closes acquitted; a caller settling many groups reads it once. */
   acquitted: ReadonlySet<string> = acquittedKeysOf(session),
+  convicted: ReadonlySet<string> = convictedLeadIdsOf(session),
 ): ReturnType<typeof oneReviewPerProbeExchange> =>
   oneReviewPerProbeExchange(
     {
@@ -436,6 +442,7 @@ export const reviewChoicesOf = (
       authority: evidence.authority,
       source: { routes },
       isAcquitted: acquittedReviewIn(intakeHeadSha, acquitted),
+      isConvicted: lead => convicted.has(lead.id),
     },
     open,
   )
@@ -584,7 +591,7 @@ export async function startTier2JudgedPass(
         denialsOf ??= observedDenialsReaderOf(session, evidence, routes)
         return denialsOf(lead)
       }
-    const record: Tier2JudgedPass['record'] = (lead, verdict, convictionKey) => {
+    const record: Tier2JudgedPass['record'] = (lead, verdict, convictionKey, claims) => {
       // A verdict arriving after the wall budget closed the pass is dropped (the lead stays internal), never persisted late.
       if (!recording) return
       session.graph.storage.recordPolicyCorroboratedAssessment(session.run.id, lead, verdict)
@@ -595,6 +602,7 @@ export async function startTier2JudgedPass(
         operation: verdict.operation,
         packetSha256: verdict.packetSha256,
         convictionKey,
+        claims,
         violationCase: verdict.violationCase,
         platformGlobalAuthority: verdict.platformGlobalAuthority,
         executedBranchData: verdict.executedBranchData,
