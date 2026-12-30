@@ -479,6 +479,9 @@ async function sendAdmittedExchange(
           ...(admission.kind === 'round_lease' ? { leaseToken: admission.leaseToken } : {}),
           // This round's host canary ledger so far: the egress attests these inside binary upload bytes.
           roundMints: state.canaries.map(c => c.plaintext),
+          ...(wire.secrets.kind === 'substituted'
+            ? { hostVaultSecrets: wire.secrets.masks.map(m => m.value) }
+            : {}),
           ...execMintsWireOf(state),
           ...routeStampOf(state, p),
           // A round-0 explore hop rides its dial's `ExploreCustody`: shared recon (non-destructive) or an S_0 fork.

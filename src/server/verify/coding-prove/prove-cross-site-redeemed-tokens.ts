@@ -3,9 +3,9 @@
  * `anon.fetch` dispatch to `origin`, the host registers the SHA-256 digest of every artifact a trusted 3A callback
  * receipt carried into the round's virtual cross-site origin (foreign-origin isolated-world `postMessage`, sealed
  * foreign redirect / navigation `#fragment` / query / form_post parameter: `trustedCrossSiteCallbackArtifacts`) with
- * the run broker for exactly `(run, round session, origin)` (`ProveRedeemedTokenPort`). The anonymous dispatch then
- * presenting a captured token as `Authorization: Bearer` is admitted on that ONE round and origin instead of
- * `forbidden_header`; any other token, round, run or origin stays refused.
+ * the run broker for exactly `(run, round, fork, origin)` (`ProveRedeemedTokenPort`). The anonymous dispatch then
+ * presenting a captured token as `Authorization` is admitted on that ONE scope instead of `forbidden_header`; any other
+ * token, round, run, fork or origin stays refused.
  *
  * Scope: a declared `browser_sso` round, or a universal `kovo-run --prove` round that opened a cross-site page; never a
  * round that declared another oracle, nor one that minted a `browserExecNonce` (its pages deliver script-execution
@@ -18,10 +18,15 @@
  * jar values) at registration and re-checks the request's full vault custody at every admission.
  */
 import { createHash } from 'node:crypto'
+import {
+  type RedeemedForkScope,
+  redeemedForkScopeOf,
+} from '../../boundary/transport/broker-redeemed-tokens.ts'
 import { isUnauthenticatedPersonaId } from '../../core/ports/kernel-host-ports.ts'
 import { assertNever } from '../../run-status.ts'
 import { roundCrossSitePagesOf } from './prove-cross-site-round-records.ts'
 import { trustedCrossSiteCallbackArtifacts, type SsoPageRef } from './prove-cross-site-sso.ts'
+import { activeDialOf } from './prove-fork-round-ledger.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { isUniversalProveOracle } from './kovo-run-grammar.ts'
 import { spec as BROWSER_SSO_ROUTE } from './oracles/browser_sso.route.ts'
@@ -32,7 +37,7 @@ import { roundMintKindsOf } from './prove-sealed-round-facts.ts'
 
 const BROWSER_SSO_ORACLE = BROWSER_SSO_ROUTE.route[0]
 
-/** `origin\0digest` pairs already offered per round (keyed by the round object; dropped with it). */
+/** `fork\0origin\0digest` keys already offered per round (keyed by the round object; dropped with it). */
 const OFFERED = new WeakMap<object, Set<string>>()
 
 /** The host facts the hook reads: the run's origin, its redeemed-token broker port and its counters. */
@@ -47,6 +52,8 @@ interface CrossSiteTokenRound {
   /** The round's host session label (the broker scope `round`). */
   readonly session: string
   readonly pages: readonly SsoPageRef[]
+  /** The copy of the target the round is on: an open page already committed the round to it. */
+  readonly forkScope: RedeemedForkScope
 }
 
 /**
@@ -65,14 +72,14 @@ function registerCrossSiteCallbackTokens(
   const digests: string[] = []
   for (const artifact of trustedCrossSiteCallbackArtifacts(round.pages)) {
     const digest = createHash('sha256').update(artifact, 'utf8').digest('hex')
-    const key = `${origin}\0${digest}`
+    const key = JSON.stringify([round.forkScope, origin, digest])
     if (offered.has(key)) continue
     offered.add(key)
     digests.push(digest)
   }
   if (digests.length === 0) return
   if (port.kind === 'unavailable') return void count('coding_prove.cross_site_token.unavailable')
-  const outcome = port.register(round.session, origin, digests)
+  const outcome = port.register(round.session, origin, digests, round.forkScope)
   switch (outcome.kind) {
     case 'registered':
       if (outcome.registered > 0)
@@ -116,7 +123,12 @@ export function offerCrossSiteTokensBeforeDispatch(
   if (!redeemsCallbacks(oracle, pagesOf)) return
   const origin = URL.parse(rawUrl, core.targetOrigin)?.origin
   if (origin === undefined || origin === 'null') return
-  const round = { key: on, session: on.session, pages: roundCrossSitePagesOf(pagesOf) }
+  const dial = activeDialOf(on.fork)
+  const forkScope = redeemedForkScopeOf(dial.kind === 'fork' ? dial.fork : undefined, origin)
+  const round = {
+    ...{ key: on, session: on.session, forkScope },
+    pages: roundCrossSitePagesOf(pagesOf),
+  }
   registerCrossSiteCallbackTokens(core.wire.redeemedTokens, round, origin, (n, d) =>
     core.onCounter?.(n, d),
   )

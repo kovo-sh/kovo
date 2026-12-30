@@ -262,6 +262,7 @@ export function openRoundAuthHandshake(
       ...lease,
       hopCustody,
       ...forkDialWireOf(dial),
+      hostVaultSecrets: [...handshakeSecrets()],
     }
     const sentOrder = handshakeHopTick(state)
     const res = await core.sendFn(sendAs, hop, state.signal)

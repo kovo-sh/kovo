@@ -54,6 +54,7 @@ import { type CsrfWireCarriers, mergeCsrfWireCarriers } from './broker-csrf-wire
 import { stagedWithVaultAtom } from './broker-vault-atom.ts'
 import { atomOmissionRefusal, withheldAtomsOf, withoutOmittedQuery } from './broker-omit-atom.ts'
 import { wireCredentialAtomsOf } from './wire-auth-atoms.ts'
+import { redeemedHeaderNamesOf } from './broker-redeemed-admission.ts'
 import { headerCI } from '../../core/http/header-read.ts'
 import type { WireCsrfBinding } from '../../core/ports/kernel-host-ports.ts'
 import type { HostArmIdentity } from '../../core/ports/arm-identity-port.ts'
@@ -541,6 +542,9 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
       session: jar ? jar.session : null,
       authMutated: Boolean(req.authMutation),
       ephemeralObservedAuth: s.prepared.ephemeralObservedAuth,
+      redeemedHeaderNames: redeemedHeaderNamesOf(outboundHeaders, digest =>
+        this.isRedeemedTokenAdmitted(this.resolveScopeRunKey(req, grant), digest, req, grant, s.url.origin),
+      ),
     })
   }
 

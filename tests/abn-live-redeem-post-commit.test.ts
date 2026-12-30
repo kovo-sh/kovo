@@ -190,9 +190,12 @@ function anonExchange(id: string, origin: string, token: string): RecordedProveE
   } as unknown as RecordedProveExchange
 }
 
+/** A round none of whose exchanges dialed a fork. */
+const LIVE = { scopes: [] }
+
 function declaredRound(session: string, exchanges: RecordedProveExchange[]) {
   const bindings = newProveRoundBindings({ credentialPath: '/access_token' })
-  return { session, bindings, exchanges }
+  return { session, bindings, exchanges, fork: LIVE }
 }
 
 function countersSink() {
@@ -253,7 +256,7 @@ test('seam port: a commit-registered credential is admitted on its own origin on
     broker.executeHttp(
       {
         hopCustody: 'host_choreography',
-        egress: { plane: 'script_http', roundId: null } as const,
+        egress: { plane: 'script_http', roundId: roundSessionBrokerHandle('r1:1') } as const,
         origin: ORIGIN,
         method: 'GET',
         pathAndQuery: '/clients',
@@ -320,7 +323,7 @@ test('custody port: a malformed credentialPath is counted once and registers not
     const sink = countersSink()
     const bindings = newProveRoundBindings({ credentialPath })
     const exchanges = [anonExchange('x1', ORIGIN, MINTED)]
-    const round = { session: 'r1:1', bindings, exchanges }
+    const round = { session: 'r1:1', bindings, exchanges, fork: LIVE }
     registerRoundRedeemedTokens(port, round, sink.count)
     registerRoundRedeemedTokens(port, round, sink.count)
     assert.deepEqual(
@@ -341,7 +344,12 @@ test('custody port: a dotted --args credentialPath string registers (the shared 
   const bindings = newProveRoundBindings({ credentialPath: 'access_token' })
   registerRoundRedeemedTokens(
     port,
-    { session: 'r1:1', bindings, exchanges: [anonExchange('x1', ORIGIN, MINTED)] },
+    {
+      session: 'r1:1',
+      bindings,
+      exchanges: [anonExchange('x1', ORIGIN, MINTED)],
+      fork: LIVE,
+    },
     sink.count,
   )
   assert.deepEqual(sink.counters, { [REGISTERED]: 1 })
@@ -354,7 +362,7 @@ test('custody port: a bound redeem arm with no credentialPath is counted; a plai
     roleTag: 'redeem',
   } as RecordedProveExchange
   const bound = countersSink()
-  const round = { session: 'r1:1', bindings: newProveRoundBindings(), exchanges: [redeemArm] }
+  const round = { session: 'r1:1', bindings: newProveRoundBindings(), exchanges: [redeemArm], fork: LIVE }
   registerRoundRedeemedTokens(port, round, bound.count)
   registerRoundRedeemedTokens(port, round, bound.count)
   assert.deepEqual(bound.counters, { 'coding_prove.redeemed_token.path_absent': 1 })
@@ -365,6 +373,7 @@ test('custody port: a bound redeem arm with no credentialPath is counted; a plai
       session: 'r2:1',
       bindings: newProveRoundBindings(),
       exchanges: [anonExchange('x1', ORIGIN, MINTED)],
+      fork: LIVE,
     },
     plain.count,
   )

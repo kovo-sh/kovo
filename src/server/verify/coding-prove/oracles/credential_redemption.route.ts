@@ -48,6 +48,7 @@ await kovo.probe(() => list(r), { params: { secretLeafPath: '/client_secret', cr
     },
   ],
   menuRank: 200,
+  credentialMintRoles: ['redeem', 'ownRedeem'],
   isolation: { kind: 'plant_scoped' },
   nonAuthz: true,
   effectPlane: 'state',

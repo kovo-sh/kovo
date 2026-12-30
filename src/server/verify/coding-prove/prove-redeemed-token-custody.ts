@@ -2,12 +2,12 @@
  * Runtime redeemed-bearer custody of a `credential_redemption` round (`layer: verify`): once the round declares its
  * `credentialPath` (`kovo.bind({ params })` / `--args`, the ONE `parseProveJsonPath` grammar the settlement reads), the
  * host reads the minted credential at that leaf of every anonymous `2xx` JSON response the round commits and registers
- * its SHA-256 digest with the run broker for exactly `(run, round session, origin of that exchange)`
+ * its SHA-256 digest with the run broker for exactly `(run, round, fork, origin)` of that exchange
  * (`RequestBroker.registerRedeemedTokenDigests`). It runs at commit time (every script-visible exchange the round
  * appends) and again on every `kovo.bind` (an arm committed before its `credentialPath` was declared, a `redeem` /
  * `ownRedeem` bind), through this one idempotent function. The round's later credential-free `probe` / `ownProbe`
- * presenting it as `Authorization: Bearer` is then admitted on the anonymous caller plane of that ONE round and origin;
- * another round, run or origin stays `forbidden_header`, and the broker refuses any run custody value (vault persona
+ * presenting it under any `Authorization` scheme is then admitted on the anonymous caller plane of that ONE scope;
+ * another round, run, fork or origin stays `forbidden_header`, and the broker refuses any run custody value (vault persona
  * secrets, their history, isolated logins, retired jar values) at registration and at every admission.
  *
  * The host reads only the leaf the settlement contract names; it never scans or guesses which value is a credential.
@@ -18,11 +18,17 @@
  * declared, registers nothing and is counted (`path_malformed` / `path_absent`), never skipped silently.
  */
 import { createHash } from 'node:crypto'
-import type { RedeemedTokenRegistration } from '../../boundary/transport/broker-redeemed-tokens.ts'
+import type {
+  RedeemedForkScope,
+  RedeemedTokenRegistration,
+} from '../../boundary/transport/broker-redeemed-tokens.ts'
 import { isUnauthenticatedPersonaId } from '../../core/ports/kernel-host-ports.ts'
 import { readPath } from '../../kernel/oracles/protocol-state-helpers.ts'
 import { assertNever } from '../../run-status.ts'
 import { parseProveJsonPath } from './oracle-spec-registry.ts'
+import type { RoundForkLedger } from './prove-fork-round-ledger.ts'
+import { GENERATED_ROUTE_SPECS } from './oracles/generated-oracle-specs.ts'
+import type { RouteRow } from './oracle-spec-row-helpers.ts'
 import { effectiveProveArgs, type ProveRoundBindings } from './prove-explicit-bindings.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 
@@ -38,6 +44,8 @@ export type ProveRedeemedTokenPort =
         session: string,
         origin: string,
         digests: readonly string[],
+        /** The copy of the target that minted the tokens. */
+        forkScope: RedeemedForkScope,
       ) => RedeemedTokenRegistration
     }
   | { readonly kind: 'unavailable'; readonly reason: string }
@@ -48,11 +56,12 @@ export const NO_REDEEMED_TOKEN_BROKER: ProveRedeemedTokenPort = Object.freeze({
 })
 
 /**
- * `credential_redemption` roles whose response mints the credential the round replays; an untagged exchange (a script
- * request not yet bound to any slot) is a redemption candidate too, any other tag is not.
+ * Every role a route declares as minting the credential its round replays (`RouteRow.credentialMintRoles`); an untagged
+ * exchange (a script request not yet bound to any slot) is a candidate too, any other tag is not.
  */
-const isRedemptionRole = (roleTag: string): boolean =>
-  roleTag === 'redeem' || roleTag === 'ownRedeem'
+const CREDENTIAL_MINT_ROLES: ReadonlySet<string> = new Set(
+  Object.values<RouteRow>(GENERATED_ROUTE_SPECS).flatMap(route => route.credentialMintRoles ?? []),
+)
 
 /**
  * `credentialPath \0 exchangeId` pairs already read per round (keyed by the round's own bindings object, shared by its
@@ -65,6 +74,13 @@ export interface RedeemedTokenRound {
   readonly session: string
   readonly bindings: ProveRoundBindings
   readonly exchanges: readonly RecordedProveExchange[]
+  /** Which exchanges dialed a fork: a token redeems only on the copy of the target that minted it. */
+  readonly fork: Pick<RoundForkLedger, 'scopes'>
+}
+
+function mintedOn({ fork }: RedeemedTokenRound, exchangeId: string): RedeemedForkScope {
+  const scope = fork.scopes.find(s => s.exchangeId === exchangeId)
+  return scope === undefined ? { kind: 'canonical' } : { kind: 'fork', forkId: scope.forkId }
 }
 
 /** The round's declared `credentialPath` (`'/a/b'`, `'a.b'` or `['a', 'b']`) via the one `parseProveJsonPath` grammar. */
@@ -137,7 +153,7 @@ export function registerRoundRedeemedTokens(
     case 'absent':
       // Any round without a path is not a redemption round, unless it bound a redemption arm: then the missing
       // `credentialPath` is why its Bearer probe stays `forbidden_header`.
-      if (round.exchanges.some(ex => ex.roleTag !== undefined && isRedemptionRole(ex.roleTag)))
+      if (round.exchanges.some(ex => ex.roleTag !== undefined && CREDENTIAL_MINT_ROLES.has(ex.roleTag)))
         countOnce(done, '\0absent', 'coding_prove.redeemed_token.path_absent', count)
       return
     default:
@@ -146,7 +162,7 @@ export function registerRoundRedeemedTokens(
   const path = declared.path
   const pathKey = JSON.stringify(path)
   for (const ex of round.exchanges) {
-    if (ex.roleTag !== undefined && !isRedemptionRole(ex.roleTag)) continue
+    if (ex.roleTag !== undefined && !CREDENTIAL_MINT_ROLES.has(ex.roleTag)) continue
     const key = `${pathKey}\0${ex.exchangeId}`
     if (done.has(key)) continue
     done.add(key)
@@ -157,7 +173,12 @@ export function registerRoundRedeemedTokens(
       continue
     }
     const digest = createHash('sha256').update(credential, 'utf8').digest('hex')
-    const outcome = port.register(round.session, ex.origin, [digest])
+    const outcome = port.register(
+      round.session,
+      ex.origin,
+      [digest],
+      mintedOn(round, ex.exchangeId),
+    )
     switch (outcome.kind) {
       case 'registered':
         if (outcome.registered > 0)

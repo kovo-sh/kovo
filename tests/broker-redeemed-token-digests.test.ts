@@ -1,5 +1,5 @@
 /**
- * `(run, round, origin)` redeemed-token allowlist: a captured non-vault artifact digest registered for one round and
+ * `(run, round, fork, origin)` redeemed-token allowlist: a captured non-vault artifact digest registered for one round and
  * origin admits an anonymous `Authorization: Bearer` redemption on exactly that scope; every other token, round,
  * origin, run, persona arm or vault credential stays `forbidden_header` (loopback transport, no real network).
  */
@@ -35,6 +35,10 @@ const CAPTURED = 'captured-artifact-token-0123456789abcdef'
 const VAULT_TOKEN = 'vault-persona-token-fedcba9876543210'
 const RUN = 'run-redeem'
 const ROUND = 'round-a'
+const CANONICAL = { kind: 'canonical' } as const
+const inRound = (roundId: string | null) => ({
+  egress: { plane: 'script_http', roundId } as const,
+})
 
 type Ev = { kind: string }
 
@@ -83,7 +87,7 @@ function harness() {
     broker.executeHttp(
       {
         hopCustody: 'host_choreography',
-        egress: { plane: 'script_http', roundId: null } as const,
+        egress: { plane: 'script_http', roundId: ROUND } as const,
         origin: ORIGIN,
         method: 'GET',
         pathAndQuery: '/api/me',
@@ -101,11 +105,11 @@ function harness() {
 const forbidden = (err: unknown): boolean =>
   err instanceof BrokerDenied && err.reasonCode === 'forbidden_header'
 
-describe('redeemed-token digests: (run, round, origin) allowlist on the anonymous caller plane', () => {
+describe('redeemed-token digests: (run, round, fork, origin) allowlist on the anonymous caller plane', () => {
   test('a registered captured digest is redeemed on its exact run, round and origin', async t => {
     const { broker, events, seen, send } = harness()
     t.after(() => broker.closeTransport())
-    const reg = broker.registerRedeemedTokenDigests({ runId: RUN, round: ROUND, origin: ORIGIN }, [
+    const reg = broker.registerRedeemedTokenDigests({ runId: RUN, round: ROUND, forkScope: CANONICAL, origin: ORIGIN }, [
       sha256(CAPTURED),
     ])
     assert.deepEqual(reg, { kind: 'registered', registered: 1, refused: 0, clipped: 0 })
@@ -121,12 +125,12 @@ describe('redeemed-token digests: (run, round, origin) allowlist on the anonymou
   test('unregistered token, other round, other origin, other run and persona arm fail closed', async t => {
     const { broker, send } = harness()
     t.after(() => broker.closeTransport())
-    broker.registerRedeemedTokenDigests({ runId: RUN, round: ROUND, origin: ORIGIN }, [
+    broker.registerRedeemedTokenDigests({ runId: RUN, round: ROUND, forkScope: CANONICAL, origin: ORIGIN }, [
       sha256(CAPTURED),
     ])
     await assert.rejects(send('unregistered-artifact-token-00000000'), forbidden)
-    await assert.rejects(send(CAPTURED, { session: 'round-b' }), forbidden)
-    await assert.rejects(send(CAPTURED, { session: undefined }), forbidden)
+    await assert.rejects(send(CAPTURED, inRound('round-b')), forbidden)
+    await assert.rejects(send(CAPTURED, inRound(null)), forbidden)
     await assert.rejects(send(CAPTURED, { origin: OTHER_ORIGIN }), forbidden)
     await assert.rejects(send(CAPTURED, { runId: 'run-other' }), forbidden)
     await assert.rejects(send(CAPTURED, { persona: 'member' }), err => err instanceof BrokerDenied)
@@ -136,7 +140,7 @@ describe('redeemed-token digests: (run, round, origin) allowlist on the anonymou
     const { broker, grant, send } = harness()
     t.after(() => broker.closeTransport())
     // The persona lives only in this grant (no run custody holds it): registration cannot see it, admission does.
-    const reg = broker.registerRedeemedTokenDigests({ runId: RUN, round: ROUND, origin: ORIGIN }, [
+    const reg = broker.registerRedeemedTokenDigests({ runId: RUN, round: ROUND, forkScope: CANONICAL, origin: ORIGIN }, [
       sha256(VAULT_TOKEN),
       'not-a-digest',
     ])
@@ -154,7 +158,7 @@ describe('redeemed-token digests: (run, round, origin) allowlist on the anonymou
     const GEN = 'isolated-generation-token-22222222'
     const [RETIRED, LIVE] = ['jar-cookie-retired-33333333', 'jar-cookie-live-44444444']
     const values = [HISTORY, GEN, RETIRED, LIVE]
-    const scope = { runId: RUN, round: ROUND, origin: ORIGIN }
+    const scope = { runId: RUN, round: ROUND, forkScope: CANONICAL, origin: ORIGIN }
     // Registered while no run custody held them yet.
     assert.deepEqual(broker.registerRedeemedTokenDigests(scope, values.map(sha256)), {
       kind: 'registered',
@@ -197,7 +201,7 @@ describe('redeemed-token digests: (run, round, origin) allowlist on the anonymou
     const { broker, send } = harness()
     t.after(() => broker.closeTransport())
     const register = () =>
-      broker.registerRedeemedTokenDigests({ runId: RUN, round: ROUND, origin: ORIGIN }, [
+      broker.registerRedeemedTokenDigests({ runId: RUN, round: ROUND, forkScope: CANONICAL, origin: ORIGIN }, [
         sha256(CAPTURED),
       ])
     register()
@@ -214,7 +218,7 @@ describe('redeemed-token digests: (run, round, origin) allowlist on the anonymou
     const max = EPHEMERAL_TOKEN_SCAN_BUDGETS.maxTokensPerRun
     const digests = Array.from({ length: max + 1 }, (_, i) => sha256(`artifact-${i}`))
     const reg = broker.registerRedeemedTokenDigests(
-      { runId: RUN, round: ROUND, origin: ORIGIN },
+      { runId: RUN, round: ROUND, forkScope: CANONICAL, origin: ORIGIN },
       digests,
     )
     assert.deepEqual(reg, { kind: 'registered', registered: max, refused: 1, clipped: 1 })
@@ -224,9 +228,9 @@ describe('redeemed-token digests: (run, round, origin) allowlist on the anonymou
   test('a malformed scope registers nothing', () => {
     const { broker } = harness()
     for (const scope of [
-      { runId: RUN, round: ROUND, origin: 'not a url' },
-      { runId: RUN, round: ROUND, origin: 'ftp://app-a.redeem.example' },
-      { runId: RUN, round: ' ', origin: ORIGIN },
+      { runId: RUN, round: ROUND, forkScope: CANONICAL, origin: 'not a url' },
+      { runId: RUN, round: ROUND, forkScope: CANONICAL, origin: 'ftp://app-a.redeem.example' },
+      { runId: RUN, round: ' ', forkScope: CANONICAL, origin: ORIGIN },
     ])
       assert.equal(
         broker.registerRedeemedTokenDigests(scope, [sha256(CAPTURED)]).kind,

@@ -21,6 +21,7 @@ import {
   type RoundPersonaLoginOutcome,
 } from '../../broker-session-isolation.ts'
 import type { NamedSecret } from '../../redact.ts'
+import { getPrincipalCustodyStore } from '../custody/principal.ts'
 import { resolveRunSafetyBudgets } from '../../run-safety-budgets.ts'
 import type { AggregateBucketKind, TargetClass } from '../../target-load-policy.ts'
 import {
@@ -458,6 +459,15 @@ export abstract class BrokerRecordingBase {
   }
 
   /** Run custody exclusion digests (`broker-retired-credentials.ts`): registered, principal, generations, retired. */
+  /** Every persona secret the run custodies or custodied: principal custody history and isolated login generations. */
+  protected personaCustodySecrets(runKey: string): NamedSecret[] {
+    return [
+      ...(getPrincipalCustodyStore(runKey)?.scrubDescriptors() ?? []),
+      ...this.isolatedSessions.generationCustody(runKey),
+      ...this.forkSessions.generationCustody(runKey),
+    ]
+  }
+
   protected runCustodyDigests(runKey: string): Set<string> {
     const live = [
       ...this.getRegisteredSecrets(runKey),

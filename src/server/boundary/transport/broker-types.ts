@@ -145,6 +145,8 @@ export interface BrokerHttpRequest {
   readonly execMints?: readonly RuntimeHostExecMint[]
   /** The sending round's host canary plaintexts: a binary response's secret mask never overwrites one. */
   readonly roundMints?: readonly string[]
+  /** Host-only: the vault values the host itself put in this hop (`user.secret`, `user.loginAs`); its headers may carry them. */
+  readonly hostVaultSecrets?: readonly string[]
   persona?: string
   personaHandle?: string
   /** Host-supplied persona fields. The broker stages these separately from caller fields. */

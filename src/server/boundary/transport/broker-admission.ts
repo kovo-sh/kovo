@@ -50,6 +50,7 @@ import {
   toBrokerDenied,
 } from './broker-types.ts'
 import { runScopeKey } from './broker-jar-scope.ts'
+import { vaultHeaderGuard } from './broker-redeemed-admission.ts'
 import type { Grant, RequestBroker } from './broker.ts'
 import { parseRateLimitHeaders } from './rate-limit-headers.ts'
 
@@ -79,6 +80,9 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
   protected abstract isRedeemedTokenAdmitted(
     ...args: Parameters<RequestBroker['isRedeemedTokenAdmitted']>
   ): ReturnType<RequestBroker['isRedeemedTokenAdmitted']>
+  protected abstract personaVaultValues(
+    ...args: Parameters<RequestBroker['personaVaultValues']>
+  ): ReturnType<RequestBroker['personaVaultValues']>
 
   /**
    * Admission lease wrapper. Callers arm the per-request wire deadline only AFTER this returns, so Retry-After / token /
@@ -489,7 +493,10 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
       ? (digest: string) => this.isLedgerDerivedJwsAdmitted(runKey, digest, req, grant)
       : undefined
     const isRedeemedToken = grant
-      ? (digest: string) => this.isRedeemedTokenAdmitted(runKey, digest, req, grant)
+      ? (digest: string) => this.isRedeemedTokenAdmitted(runKey, digest, req, grant, req.origin)
+      : undefined
+    const isVaultSecretValue = grant
+      ? vaultHeaderGuard(req, () => this.personaVaultValues(req, grant))
       : undefined
     const personaHandle = req.persona ?? req.personaHandle ?? null
     return {
@@ -509,6 +516,7 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
       ...(isAuthorizedEphemeralBearer ? { isAuthorizedEphemeralBearer } : {}),
       ...(isLedgerDerivedJws ? { isLedgerDerivedJws } : {}),
       ...(isRedeemedToken ? { isRedeemedToken } : {}),
+      ...(isVaultSecretValue ? { isVaultSecretValue } : {}),
       isRaceBurst: opts.raceBurst === true,
       runId: req.runId,
       assignmentId: req.assignmentId,

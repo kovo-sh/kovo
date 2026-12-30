@@ -485,7 +485,7 @@ test('production seam binding: the redeemed bearer is admitted on its round + or
   if (rounds.redeemedTokens.kind !== 'bound') return
   const token = MINTED.owner
   const digest = createHash('sha256').update(token, 'utf8').digest('hex')
-  assert.deepEqual(rounds.redeemedTokens.register('r1:1', ORIGIN, [digest]), {
+  assert.deepEqual(rounds.redeemedTokens.register('r1:1', ORIGIN, [digest], { kind: 'canonical' }), {
     kind: 'registered',
     registered: 1,
     refused: 0,
@@ -503,7 +503,7 @@ test('production seam binding: the redeemed bearer is admitted on its round + or
     broker.executeHttp(
       {
         hopCustody: 'host_choreography',
-        egress: { plane: 'script_http', roundId: null } as const,
+        egress: { plane: 'script_http', roundId: roundSessionBrokerHandle('r1:1') } as const,
         origin: ORIGIN,
         method: 'GET',
         pathAndQuery: '/clients',
@@ -520,7 +520,7 @@ test('production seam binding: the redeemed bearer is admitted on its round + or
   assert.equal((await send({})).status, 200)
   await assert.rejects(send({ origin: OTHER }), forbidden, 'cross-origin')
   await assert.rejects(
-    send({ session: roundSessionBrokerHandle('r2:1') }),
+    send({ egress: { plane: 'script_http', roundId: roundSessionBrokerHandle('r2:1') } }),
     forbidden,
     'cross-round',
   )

@@ -63,12 +63,8 @@ import {
   sha256Hex,
 } from './broker-ephemeral-tokens.ts'
 import { BrokerH1ExchangeBase } from './broker-exchange-h1.ts'
-import {
-  REDEEMED_TOKEN_ADMITTED_EVENT,
-  type RedeemedTokenRegistration,
-  type RedeemedTokenScope,
-} from './broker-redeemed-tokens.ts'
-import { isUnauthenticatedPersonaId } from '../../core/auth/unauthenticated-persona.ts'
+import type { RedeemedTokenRegistration, RedeemedTokenScope } from './broker-redeemed-tokens.ts'
+import { isRedeemedTokenAdmitted, vaultSecretValues } from './broker-redeemed-admission.ts'
 import type { ExchangeHopState } from './broker-exchange-stages.ts'
 
 // Public surface re-exported from the split broker modules (every symbol `broker.ts` exported before the split).
@@ -601,7 +597,7 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
 
   /**
    * Host registration of captured non-vault token digests (SHA-256 hex of the bare token) an anonymous caller may redeem
-   * as `Authorization: Bearer` on exactly `scope` (`round` = the round's broker session label, `req.session`). Digests
+   * on exactly `scope` (`round` = the round's broker handle, `req.egress.roundId`). Digests
    * of any run custody value (`runCustodyDigests`) are refused here; every admission re-checks the request's full vault.
    */
   registerRedeemedTokenDigests(scope: RedeemedTokenScope, digests: readonly string[]): RedeemedTokenRegistration {
@@ -611,24 +607,34 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
   }
 
   /**
-   * Anonymous-only redemption: the caller's bearer digest must be registered for this request's `(run, round, origin)`
-   * and must not match any vault custody value of the request; emits `broker.admission.redeemed_token_admitted`.
+   * A same-format stand-in of the registered `token` (`deriveCredentialDecoy`), admitted on the caller plane through the
+   * run's derivation ledger; `null` when `token` is not registered on `scope`, so no vault value ever seeds one.
    */
+  deriveRedeemedTokenDecoy(scope: RedeemedTokenScope, token: string): string | null {
+    const runKey = normalizeRunKey(scope.runId)
+    if (!this.redeemedTokens.has(runKey, scope, sha256Hex(token))) return null
+    return this.wireAuthCustody.deriveCredentialDecoy(runKey, token)
+  }
+
+  /** Anonymous-only redemption of a registered token on `origin` (`isRedeemedTokenAdmitted`). */
   protected isRedeemedTokenAdmitted(
     runKey: string,
     tokenDigestSha256: string,
     req: BrokerHttpRequest,
     grant: Grant,
+    origin: string,
   ): boolean {
-    const persona = req.persona ?? req.personaHandle
-    if (persona !== undefined && !isUnauthenticatedPersonaId(persona)) return false
-    if (this.retiredCredentials.saturated(runKey)) return false
-    if (!this.redeemedTokens.has(runKey, req.session, req.origin, tokenDigestSha256)) return false
-    if (this.collectVaultSecretDigests(req, grant).has(tokenDigestSha256)) return false
-    const store = this.options.storage ?? grant.storage
-    store?.event(runKey === 'default' ? null : runKey, REDEEMED_TOKEN_ADMITTED_EVENT,
-      'Captured artifact token redeemed on the anonymous caller plane.', { runId: runKey })
-    return true
+    const custody = {
+      ...{ runKey, allowlist: this.redeemedTokens, saturated: this.retiredCredentials.saturated(runKey) },
+      ...{ vaultDigests: () => this.collectVaultSecretDigests(req, grant), store: this.options.storage ?? grant.storage },
+    }
+    return isRedeemedTokenAdmitted(custody, req, origin, tokenDigestSha256)
+  }
+
+  /** The persona vault secrets of the run as values (`vaultSecretValues`); no jar value, which a page may echo. */
+  protected personaVaultValues(req: BrokerHttpRequest, grant: Grant): ReadonlySet<string> {
+    const custodied = this.personaCustodySecrets(this.resolveScopeRunKey(req, grant))
+    return vaultSecretValues([...this.collectRequestSecrets(req, grant), ...custodied], grant.personas)
   }
 
   protected async executePreparedHttp(

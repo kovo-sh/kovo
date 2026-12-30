@@ -2,7 +2,7 @@
  * Caller-header, bearer, and synthetic auth-probe primitives for request admission (split from `request-admission.ts`).
  */
 import { createHash } from 'node:crypto'
-import { bearerToken68 } from '../../core/http/auth-credentials.ts'
+import { parseAuthCredentials } from '../../core/http/auth-credentials.ts'
 import {
   CREDENTIAL_HEADERS,
   isNonCredentialShapingHeader,
@@ -99,18 +99,19 @@ export function isSyntheticInvalidBearerHeader(
  * - `synthetic_invalid_probe`: the host's fixed invalid-bearer sentinel / run-nonced synthetic probe value;
  * - `unsecured_jws`: an RFC 7515 compact JWS with an EMPTY signature — it carries no key material, so it can never be a
  *   custody credential (signature-bypass probes);
- * - `ledger_derived_jws`: a SIGNED compact JWS whose SHA-256 the host's run derivation ledger recorded (tampered inside
- *   broker custody); any other signed token is denied, so a leaked or copied real credential can never ride the caller
- *   plane as a forgery;
+ * - `ledger_derived`: a SIGNED compact JWS (or a same-format stand-in of a redeemed token, under any scheme) whose
+ *   SHA-256 the host's run derivation ledger recorded (derived inside broker custody); any other signed token is denied,
+ *   so a leaked or copied real credential can never ride the caller plane as a forgery;
  * - `observed_ephemeral`: an H-8 provenance-bound token observed in an in-scope response of this run;
- * - `redeemed_artifact`: a captured non-vault artifact token registered for this request's `(run, round, origin)`
+ * - `redeemed_artifact`: a captured non-vault token registered for this request's `(run, round, fork, origin)`, under
+ *   any RFC 9110 auth-scheme
  *   (wire provenance `ephemeral_observed`: an in-run captured value, never a caller self-minted forgery);
  * - `denied`.
  */
 type CallerAuthAdmission =
   | { readonly kind: 'synthetic_invalid_probe' }
   | { readonly kind: 'unsecured_jws' }
-  | { readonly kind: 'ledger_derived_jws' }
+  | { readonly kind: 'ledger_derived' }
   | { readonly kind: 'observed_ephemeral' }
   | { readonly kind: 'redeemed_artifact' }
   | { readonly kind: 'denied' }
@@ -129,49 +130,55 @@ function classifyCallerAuthorization(
     )
   )
     return { kind: 'synthetic_invalid_probe' }
-  const bearer = extractBearerTokenDigest('authorization', value)
-  const token = bearerToken68(value)
-  const jws = token === null ? null : parseCompactJws(token)
-  if (allowSelfMinted && jws !== null) {
-    if (jws.signatureBytes === 0) return { kind: 'unsecured_jws' }
-    if (options.isLedgerDerivedJws?.(jws.jwsSha256) === true) return { kind: 'ledger_derived_jws' }
+  const credential = authorizationCredentialOf(value)
+  if (credential === null) return { kind: 'denied' }
+  const { token, sha256 } = credential
+  const bearer = credential.scheme === 'bearer'
+  if (allowSelfMinted) {
+    if (bearer && parseCompactJws(token)?.signatureBytes === 0) return { kind: 'unsecured_jws' }
+    if (options.isLedgerDerivedJws?.(sha256) === true) return { kind: 'ledger_derived' }
   }
-  if (bearer && options.isAuthorizedEphemeralBearer?.(bearer.sha256) === true)
+  if (token.length < MIN_OBSERVED_TOKEN_CHARS || token.length > MAX_OBSERVED_TOKEN_CHARS)
+    return { kind: 'denied' }
+  // Residual debt: the run-wide observed-token channel stays Bearer-only, for explore convenience; it attests no proof.
+  if (bearer && options.isAuthorizedEphemeralBearer?.(sha256) === true)
     return { kind: 'observed_ephemeral' }
-  if (bearer && options.isRedeemedToken?.(bearer.sha256) === true)
-    return { kind: 'redeemed_artifact' }
+  if (options.isRedeemedToken?.(sha256) === true) return { kind: 'redeemed_artifact' }
   return { kind: 'denied' }
 }
 
 /**
- * The denied well-formed `Bearer` value on a request whose redeemed-token channel is wired (`isRedeemedToken`): name the
- * two ways a round registers a credential an anonymous `2xx` response of THAT round minted, before the Bearer probe.
+ * The denied well-formed credential on a request whose redeemed-token channel is wired (`isRedeemedToken`): name the two
+ * ways a round registers a credential an anonymous `2xx` response of THAT round minted, before the probe presents it.
  */
-function redeemedBearerHint(value: string, options: ValidateCallerHeadersOptions): string {
+function redeemedTokenHint(value: string, options: ValidateCallerHeadersOptions): string {
   if (options.isRedeemedToken === undefined) return ''
-  if (extractBearerTokenDigest('authorization', value) === null) return ''
+  if (authorizationCredentialOf(value) === null) return ''
   return (
-    ` No redeemed token matches this Bearer for this round and origin: if an anonymous 2xx response of this round ` +
+    ` No redeemed token matches this credential for this round and origin: if an anonymous 2xx response of this round ` +
     `minted it, declare that response leaf with kovo.probe(fn, { params: { credentialPath: '/access_token' } }) ` +
-    `(or send that request as kovo.control('redeem', fn)) before sending the anonymous Authorization: Bearer probe.`
+    `(or send that request as kovo.control('redeem', fn)) before sending the anonymous Authorization probe.`
   )
 }
 
+/** Length bounds of an observed or redeemed caller token: a shorter one is guessable, a longer one no credential. */
+const MIN_OBSERVED_TOKEN_CHARS = 16
+const MAX_OBSERVED_TOKEN_CHARS = 8192
+
 /**
- * Extract the credential token from an `Authorization: Bearer <token>` header and compute its
- * SHA-256 hex digest for provenance-bound ephemeral channel verification. Returns null for
- * non-Bearer, malformed, or implausibly short/long values.
+ * The one secret of an `Authorization` value under any RFC 9110 §11.4 scheme (`Bearer x`, `ApiKey x`, `Token token="x"`)
+ * and its SHA-256; `null` off-grammar, for a bare scheme, or when several auth-params leave the secret ambiguous.
  */
-export function extractBearerTokenDigest(
-  name: string,
+export function authorizationCredentialOf(
   value: string,
-): { token: string; sha256: string } | null {
-  if (name.toLowerCase() !== 'authorization') return null
-  const token = bearerToken68(value)
-  if (token === null) return null
-  if (token.length < 16 || token.length > 8192) return null
-  const sha256 = createHash('sha256').update(token, 'utf8').digest('hex')
-  return { token, sha256 }
+): { readonly scheme: string; readonly token: string; readonly sha256: string } | null {
+  const credentials = parseAuthCredentials(value)
+  if (credentials === null) return null
+  const [only, ...rest] =
+    'token68' in credentials ? [credentials.token68] : credentials.params.map(param => param.value)
+  if (only === undefined || rest.length > 0) return null
+  const sha256 = createHash('sha256').update(only, 'utf8').digest('hex')
+  return { scheme: credentials.scheme, token: only, sha256 }
 }
 
 /** RFC 9110 token validation shared by caller headers and WebSocket subprotocol offers (core `field-syntax` leaf). */
@@ -211,7 +218,7 @@ export function validateCallerHeaders(
       switch (admission.kind) {
         case 'synthetic_invalid_probe':
         case 'unsecured_jws':
-        case 'ledger_derived_jws':
+        case 'ledger_derived':
           break
         case 'observed_ephemeral':
         case 'redeemed_artifact':
@@ -228,11 +235,19 @@ export function validateCallerHeaders(
                     ? ` For an anon header-presence-only guard differential, the ONLY allowed synthetic value is ` +
                       `exactly "Authorization: Bearer ${SYNTHETIC_INVALID_BEARER_SENTINEL}".`
                     : '') +
-                  redeemedBearerHint(v, options)
+                  redeemedTokenHint(v, options)
                 : `Header "${k}" cannot be set directly; reference an approved persona handle instead.`,
           }
         default:
           return assertNever(admission)
+      }
+    } else if (options.isVaultSecretValue?.(v) === true) {
+      return {
+        ok: false,
+        reasonCode: 'forbidden_header',
+        reason:
+          `Header "${k}" carries a persona's vault credential on an anonymous request; ` +
+          `send the request as that persona instead.`,
       }
     }
     normalized.set(canonicalName, v)

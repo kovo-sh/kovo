@@ -1,10 +1,10 @@
 /**
- * Redeemed-token allowlist: `(run, round, origin)`-scoped SHA-256 digests of non-vault tokens the host captured as
- * artifacts (a `site` / isolated-world `postMessage`, ...) that an anonymous caller may redeem as `Authorization:
- * Bearer <token>` on exactly that round and origin.
+ * Redeemed-token allowlist: `(run, round, fork, origin)`-scoped SHA-256 digests of non-vault tokens the host captured as
+ * artifacts (a `site` / isolated-world `postMessage`, a minted API key, ...) that an anonymous caller may redeem under any
+ * `Authorization` scheme on exactly that round, target copy and origin.
  *
- * Fail closed: a digest is admitted only on an exact `(run, round, origin, digest)` match; any other run, round
- * (`req.session`), origin or token stays `forbidden_header`. Registration refuses every run custody digest (registered
+ * Fail closed: a digest is admitted only on an exact `(run, round, fork, origin, digest)` match; any other run, round
+ * (the host-stamped `req.egress.roundId`, never the caller's jar), fork, origin or token stays `forbidden_header`. Registration refuses every run custody digest (registered
  * secrets, principal custody history, isolated login generations, retired jar credentials: `runCustodyDigests`) and
  * the broker re-checks every admission against the request's full vault custody plus that same run custody, so a vault
  * credential can never ride this channel even if it was registered. The per-run digest set shares the registered
@@ -12,15 +12,32 @@
  * Rounds are released with their session jar (`releaseRoundSessionJar`), runs with `disposeRun`.
  */
 import { EPHEMERAL_TOKEN_SCAN_BUDGETS } from '../../core/budgets/run-safety-budgets-transport.ts'
+import type { RuntimeForkDial } from '../../core/ports/kovo-scan-runtime-http.ts'
+import { assertNever } from '../../../shared/run-status.ts'
 import type { SecondOrderStore } from './canary-broker-types.ts'
 
 export const REDEEMED_TOKEN_ADMITTED_EVENT = 'broker.admission.redeemed_token_admitted'
 const REDEEMED_TOKENS_TRUNCATED_EVENT = 'broker.redeemed_tokens.truncated'
 
-/** One round's captured-artifact scope: the run, the round's broker session label (`req.session`), the origin. */
+/** The copy of the target a token was minted on: the live target, or one lab fork. */
+export type RedeemedForkScope =
+  | { readonly kind: 'canonical' }
+  | { readonly kind: 'fork'; readonly forkId: string }
+
+/** The copy a hop to `origin` reaches under `dial`: a fork serves its canonical origin alone. */
+export const redeemedForkScopeOf = (
+  dial: Pick<RuntimeForkDial, 'forkId' | 'canonicalOrigin'> | undefined,
+  origin: string,
+): RedeemedForkScope =>
+  dial !== undefined && redeemedTokenOrigin(origin) === redeemedTokenOrigin(dial.canonicalOrigin)
+    ? { kind: 'fork', forkId: dial.forkId }
+    : { kind: 'canonical' }
+
+/** One round's captured-artifact scope: the run, the round's broker handle (`egress.roundId`), the fork, the origin. */
 export interface RedeemedTokenScope {
   readonly runId: string
   readonly round: string
+  readonly forkScope: RedeemedForkScope
   readonly origin: string
 }
 
@@ -47,10 +64,22 @@ function redeemedTokenOrigin(raw: string): string | null {
   return url.protocol === 'http:' || url.protocol === 'https:' ? url.origin.toLowerCase() : null
 }
 
-const scopeKey = (round: string, origin: string): string => `${round}\0${origin}`
+function forkKey(scope: RedeemedForkScope): string {
+  switch (scope.kind) {
+    case 'canonical':
+      return 'canonical'
+    case 'fork':
+      return `fork:${scope.forkId}`
+    default:
+      return assertNever(scope)
+  }
+}
+
+const scopeKey = (round: string, fork: RedeemedForkScope, origin: string): string =>
+  `${round}\0${forkKey(fork)}\0${origin}`
 
 export class RedeemedTokenAllowlist {
-  /** run key -> `round\0origin` -> digests. */
+  /** run key -> `round\0fork\0origin` -> digests. */
   private readonly byRun = new Map<string, Map<string, Set<string>>>()
 
   register(
@@ -74,7 +103,7 @@ export class RedeemedTokenAllowlist {
         refused += 1
         continue
       }
-      const key = scopeKey(scope.round, origin)
+      const key = scopeKey(scope.round, scope.forkScope, origin)
       const existing = rounds?.get(key)
       if (existing?.has(digest)) continue
       if (held >= EPHEMERAL_TOKEN_SCAN_BUDGETS.maxTokensPerRun) {
@@ -104,13 +133,23 @@ export class RedeemedTokenAllowlist {
     return { kind: 'registered', registered, refused: refused + clipped, clipped }
   }
 
-  has(runKey: string, round: string | undefined, origin: string, digest: string): boolean {
-    const normalized = redeemedTokenOrigin(origin)
-    if (round === undefined || normalized === null) return false
-    return this.byRun.get(runKey)?.get(scopeKey(round, normalized))?.has(digest) === true
+  /** Whether `digest` is registered on exactly `scope` (`round: null`: a hop outside any round redeems nothing). */
+  has(
+    runKey: string,
+    scope: {
+      readonly round: string | null
+      readonly forkScope: RedeemedForkScope
+      readonly origin: string
+    },
+    digest: string,
+  ): boolean {
+    const origin = redeemedTokenOrigin(scope.origin)
+    if (scope.round === null || origin === null) return false
+    const key = scopeKey(scope.round, scope.forkScope, origin)
+    return this.byRun.get(runKey)?.get(key)?.has(digest) === true
   }
 
-  /** Round-end release of every origin's digests registered under `round`. */
+  /** Round-end release of every fork's and origin's digests registered under `round`. */
   releaseRound(runKey: string, round: string): void {
     const rounds = this.byRun.get(runKey)
     if (!rounds) return
