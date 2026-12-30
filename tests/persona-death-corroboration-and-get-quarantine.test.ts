@@ -16,6 +16,7 @@ import type { CustodyExchange } from '../src/server/boundary/transport/persona-a
 import type { CustodySuspect } from '../src/server/boundary/transport/persona-auth-lifecycle.ts'
 import type {
   CustodyHost,
+  LivenessProbeOutcome,
   SessionConcurrencyMode,
 } from '../src/server/boundary/transport/persona-custody-host.ts'
 import {
@@ -309,6 +310,7 @@ function recordingHost(verdict: 'alive' | 'dead') {
     registerSecret: () => assert.fail('no credential is adopted here'),
     event: kind => void events.push(kind),
     reauthSignal: () => new AbortController().signal,
+    callerAborted: () => false,
     now: () => 100,
   }
   return { host, events, probed }
@@ -395,6 +397,112 @@ for (const sessionEnds of [false, true])
     const lastAsked = sessionEnds ? ['/api/jar'] : []
     assert.deepEqual(l.credentialedSince(mark), ['/api/feed', '/api/me', ...lastAsked])
     assert.equal(l.count('broker.persona_dead'), sessionEnds ? 2 : 1)
+  })
+
+/** `count` witnessed pages (`/p0` the oldest), asked over a host whose persona probes answer `verdictOf`. */
+async function walk(
+  count: number,
+  verdictOf: (path: string) => LivenessProbeOutcome,
+  callerAborted: () => boolean = () => false,
+) {
+  const x = deadGet('/api/feed')
+  const witnesses = new PersonaWitnessStore()
+  for (let i = 0; i < count; i++) witnesses.recordOk({ ...deadGet(`/p${i}`), status: 200 })
+  const waves: string[][] = []
+  let open: string[] | null = null
+  const { host, events } = recordingHost('dead')
+  const probe: CustodyHost['probe'] = async t => {
+    if (open === null) waves.push((open = []))
+    open.push(t.template)
+    await new Promise(resolve => setImmediate(resolve))
+    open = null
+    return verdictOf(t.template)
+  }
+  const templates = new Map([['run\0m', livenessOf(x)]])
+  const stores = {
+    ...{ liveness: templates, witnesses, lastAliveProbeAt: new Map<string, number>() },
+    ...{ gate: new PersonaLivenessGate(), attribution: new PersonaDeathAttribution() },
+  }
+  const dead = await corroborateDeath(stores, x, livenessOf(x), { ...host, probe, callerAborted })
+  const refused = witnesses.candidatesFor('run\0m').filter(w => w.status === 'refused').length
+  const template = templates.get('run\0m')?.template
+  return { dead, waves, widths: waves.map(w => w.length), events, refused, template }
+}
+
+test('corroborateDeath asks one witness, then doubling waves, and every witness before a death', async () => {
+  const live = await walk(10, () => 'alive')
+  assert.deepEqual([live.dead, live.waves, live.template], [false, [['/p9']], '/p9'])
+
+  const ended = await walk(300, () => 'dead')
+  assert.deepEqual([ended.dead, ended.refused, ended.events], [true, 300, []])
+  assert.deepEqual(ended.widths, [1, 1, 2, 4, 8, 16, ...Array<number>(8).fill(32), 12])
+
+  // The fourth wave asks /p5 .. /p2: the first live one in priority order wins, the dead ones are all refused.
+  const mixed = await walk(10, path => (['/p5', '/p3'].includes(path) ? 'alive' : 'dead'))
+  assert.deepEqual([mixed.dead, mixed.template, mixed.refused], [false, '/p5', 6])
+  assert.deepEqual(mixed.widths, [1, 1, 2, 4])
+})
+
+test('a caller that gives up mid-walk proves neither a death nor a live session', async () => {
+  const run = (late: LivenessProbeOutcome) => {
+    let aborted = false
+    const verdictOf = (path: string) => {
+      if (path === '/p9' || path === '/p8') return 'dead'
+      aborted = true
+      return path === '/p6' ? late : 'inconclusive'
+    }
+    return walk(10, verdictOf, () => aborted)
+  }
+  const cut = await run('inconclusive')
+  assert.deepEqual([cut.dead, cut.widths, cut.refused], [false, [1, 1, 2], 2])
+  assert.deepEqual(cut.events, ['broker.persona_auth.death_corroboration_aborted'])
+  // An answer that did arrive still counts.
+  const answered = await run('alive')
+  assert.deepEqual([answered.dead, answered.template], [false, '/p6'])
+  assert.deepEqual(answered.events, ['broker.persona_auth.death_uncorroborated'])
+  // Without an abort, an inconclusive answer keeps the session as before.
+  const unclear = await walk(10, () => 'inconclusive')
+  assert.deepEqual([unclear.dead, unclear.widths], [false, [1]])
+  assert.deepEqual(unclear.events, ['broker.persona_auth.death_uncorroborated'])
+})
+
+for (const { name, pages, survivor, deaths } of [
+  {
+    name: '80 refused pages and one that still answers: alive',
+    pages: 80,
+    survivor: true,
+    deaths: 0,
+  },
+  { name: '100 refused pages: dead', pages: 100, survivor: false, deaths: 1 },
+])
+  /**
+   * Every answer takes 40 ms, so asking one page after another would outlast the caller's 5 s. The broker clock moves on
+   * with each request: this isolates round trips from the per-origin request rate, which waves cannot raise.
+   */
+  test(`${name}, decided before the caller gives up`, async t => {
+    let refusing = false
+    const l = personaBrokerLab(t, {
+      personas: [labPersona('m', 'cookie', 'sid=live')],
+      route: async ({ cookie, pathAndQuery }) => {
+        l.advance(1_000)
+        if (refusing) await new Promise(resolve => setTimeout(resolve, 40))
+        const open = !refusing || (survivor && pathAndQuery === '/survivor')
+        return { status: cookie === 'sid=live' && open ? 200 : 401 }
+      },
+    })
+    // The survivor is the oldest page, so it is asked last.
+    if (survivor) await l.send('m', 'GET', '/survivor')
+    for (let i = 0; i < pages; i++) assert.equal((await l.send('m', 'GET', `/p${i}`)).status, 200)
+    await tick()
+    refusing = true
+    const mark = l.mark()
+    assert.equal((await l.send('m', 'GET', '/p0')).status, 401)
+    const asked = new Set(l.credentialedSince(mark))
+    assert.equal(l.count('broker.persona_dead'), deaths)
+    assert.equal(asked.size, survivor ? pages + 1 : pages, 'every witness was asked')
+    assert.equal(l.count('broker.persona_auth.death_corroboration_aborted'), 0)
+    const kept = l.find('broker.persona_auth.death_uncorroborated')?.detail
+    assert.equal(kept?.corroboration, survivor ? labTemplate('/survivor') : undefined)
   })
 
 test('promoteLiveness: the refused GET supersedes the template, a repeat promotion is silent', () => {

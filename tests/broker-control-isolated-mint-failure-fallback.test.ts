@@ -252,6 +252,7 @@ test(
       registerSecret: () => {},
       event: (kind, _message, detail) => void events.push({ kind, detail }),
       reauthSignal: () => new AbortController().signal,
+      callerAborted: () => false,
       now: () => 1_000,
     }
     const exchange: CustodyExchange = {

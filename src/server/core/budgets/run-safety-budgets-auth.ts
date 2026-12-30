@@ -4,9 +4,14 @@ export const SESSION_LIVENESS_BUDGET = Object.freeze({
   maxVerifyPathChars: 512,
 })
 
-/** Keep admitted templates until run disposal. The broker reports when new evidence cannot be admitted. */
+/**
+ * Keep admitted templates until run disposal. The broker reports when new evidence cannot be admitted.
+ * `corroborationWaveWidth`: the most death witnesses asked at once. It bounds open sockets only: the walk goes on, wave
+ * after wave, until every witness was asked.
+ */
 export const PERSONA_SESSION_KEEPER_LIMITS = Object.freeze({
   maxTemplates: 4_096,
+  corroborationWaveWidth: 32,
   minSoftRefreshIntervalMs: 5_000,
   consecutiveFailureThreshold: 3,
 })
