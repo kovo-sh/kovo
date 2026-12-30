@@ -351,6 +351,12 @@ installation is kept. Without `--purge`, the next install reuses the old sandbox
 On macOS, `--purge` deletes a Colima VM named `kovo` only when Kovo is known to have made it. Any other one stays, and `message`
 names its files and the command that deletes it: ask the user whose VM it is, and never run that command yourself.
 
+Without `--purge`, `message` says where Kovo's data still is, and `data.kept` lists the same. When Kovo ran in a Docker the user
+already had, its accounts and scans are in volumes of that Docker, and so is the data of the labs. Deleting `~/.kovo` does not
+delete them. If the user wants that data gone, run `kovo uninstall --purge --json` while Kovo is still installed. Afterwards,
+install Kovo again and run it then, or give the user the exact `docker` commands from `message`, which name only what is Kovo's. When
+Docker did not answer, `message` names the volumes to look for instead.
+
 When Kovo ran in a Docker the user already had, `--purge` removes Kovo's containers, volumes, networks and images from it,
 and then checks that Docker lists none of them any more. If something is left, or Docker does not answer, the answer is an
 `error` that names it: relay `message` and `remediation[]`, and read what a command deletes before the user agrees to it.

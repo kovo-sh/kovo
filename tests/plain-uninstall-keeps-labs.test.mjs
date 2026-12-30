@@ -19,6 +19,7 @@ import {
 import { writeLabRecord } from '../packages/cli/src/lab-record.mjs'
 import { labJobName } from '../packages/cli/src/setup-job-poll.mjs'
 import { materializeStack, writeState } from '../packages/cli/src/stack.mjs'
+import { cmdUninstall } from '../packages/cli/src/setup-uninstall.mjs'
 import { uninstallLocal } from '../packages/cli/src/uninstall.mjs'
 import { createContext } from '../packages/cli/src/util.mjs'
 import { harness } from './helpers/cli-setup-harness.ts'
@@ -27,6 +28,7 @@ const PROJECT = 'com.docker.compose.project'
 const SERVICE = 'com.docker.compose.service'
 const FOLDER = 'com.docker.compose.project.working_dir'
 const DATA = 'kovo_kovo_data'
+const SCRATCH = 'kovo_scratch'
 const MARKER = 'rows the user entered'
 
 const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' })
@@ -37,7 +39,7 @@ const cacheOf = lab => `buildx_buildkit_${lab}-build0_state`
 /** An in-memory Docker. `stuck`: containers that do not stop. */
 function fakeDocker() {
   const state = { container: [], volume: [], network: [], image: [] }
-  const engine = { state, stuck: new Set(), calls: [] }
+  const engine = { state, stuck: new Set(), calls: [], closed: false }
   const drop = (kind, gone) => (state[kind] = state[kind].filter(row => !gone(row)))
   const list = (rows, args) => {
     const filters = args.filter((_, i) => args[i - 1] === '--filter')
@@ -79,6 +81,7 @@ function fakeDocker() {
   }
   engine.run = args => {
     engine.calls.push(args.join(' '))
+    if (engine.closed) return no('Cannot connect to the Docker daemon')
     const [group, verb] = args
     const named = row => args.includes(row.name)
     if (group === 'compose') return compose(args)
@@ -130,10 +133,15 @@ function addStack({ state }, home) {
     networks: ['kovo_default'],
     running: true,
   })
-  state.container.push(container('kovo', [DATA]), container('docker-proxy', []))
+  state.container.push(container('kovo', [DATA, SCRATCH]), container('docker-proxy', []))
   state.network.push({ name: 'kovo_default', labels: { [PROJECT]: 'kovo' } })
-  const labels = { [PROJECT]: 'kovo', 'com.docker.compose.volume': 'kovo_data' }
-  if (!state.volume.some(v => v.name === DATA)) state.volume.push({ name: DATA, labels })
+  for (const [name, key] of [
+    [DATA, 'kovo_data'],
+    [SCRATCH, 'kovo_scratch'],
+  ]) {
+    const labels = { [PROJECT]: 'kovo', 'com.docker.compose.volume': key }
+    if (!state.volume.some(v => v.name === name)) state.volume.push({ name, labels })
+  }
 }
 
 /** The lab of the app in `repo`: containers, a database, a network, an image and a build cache, with what Kovo wrote down. */
@@ -204,17 +212,27 @@ function computer(t) {
     await runCli([...args, '--json'], { ...host, platform: 'linux', ...output })
     return JSON.parse(stdout)
   }
-  /** The uninstall on the engine Kovo installed for itself. */
-  const uninstallOwn = purge => {
-    const ctx = createContext({ ...host, platform: 'linux', stdout: () => {}, stderr: () => {} })
+  /** The engine Kovo installed for itself. */
+  const ownContext = (stdout = () => {}) => {
+    const ctx = createContext({ ...host, platform: 'linux', stdout, stderr: () => {} })
     const argv = prefix => args => [...prefix, ...args]
     ctx.stackRuntime = {
       ...{ kind: 'ready', engine: 'kovo-rootless-docker' },
       ...{ dockerArgv: argv(['docker']), composeArgv: argv(['docker', 'compose']) },
     }
-    return uninstallLocal(ctx, h.home, purge)
+    return ctx
   }
-  return { ...h, second, engine, labs, install, kovo, failing, uninstallOwn }
+  const uninstallOwn = purge => uninstallLocal(ownContext(), h.home, purge)
+  /** The answer of the plain uninstall on that engine. */
+  const answerOwn = async () => {
+    let stdout = ''
+    await cmdUninstall(
+      ownContext(text => (stdout += text)),
+      { json: true },
+    )
+    return JSON.parse(stdout).data
+  }
+  return { ...h, second, engine, labs, install, kovo, failing, uninstallOwn, answerOwn }
 }
 
 /** Nothing of a lab was removed, and none runs. */
@@ -455,4 +473,136 @@ test('the purge after an uninstall and a new install names the lab folder of eve
   pc.install()
   assertNamed((await pc.kovo('uninstall', '--purge')).data)
   assert.ok(!existsSync(pc.home))
+})
+
+// ---- Where the data is after a plain uninstall ----
+
+const volumesOf = ({ state }) => state.volume.map(({ name }) => name).sort()
+const RM_STACK = `docker volume rm ${DATA} ${SCRATCH}`
+
+/** A computer whose Docker has no lab. */
+function withoutLabs(t) {
+  const pc = computer(t)
+  for (const [kind, rows] of Object.entries(pc.engine.state))
+    pc.engine.state[kind] = rows.filter(({ name }) => !name.includes('kovo-lab-'))
+  return pc
+}
+
+test("the answer names both volumes in the user's Docker, and how to delete them, in the text and in the JSON", async t => {
+  const pc = withoutLabs(t)
+  const before = volumesOf(pc.engine)
+  const { message, kept } = (await pc.kovo('uninstall')).data
+  assert.deepEqual(volumesOf(pc.engine), before)
+  assert.deepEqual(kept, [
+    { kind: 'folder', path: pc.home, holds: "Kovo's settings" },
+    {
+      ...{ kind: 'volumes', of: 'kovo', names: [DATA, SCRATCH] },
+      remove: [RM_STACK.split(' ')],
+    },
+  ])
+  assert.ok(message.includes(`${pc.home} (Kovo's settings, for a later install)`), message)
+  assert.ok(
+    message.includes(`the volumes ${DATA}, ${SCRATCH} (Kovo's accounts and scans)`),
+    message,
+  )
+  assert.ok(message.includes(`Deleting ${pc.home} deletes nothing in your Docker.`), message)
+  assert.ok(
+    message.includes(`\`${RM_STACK}\`; or run \`kovo uninstall --purge\` after a new`),
+    message,
+  )
+  assert.doesNotMatch(message, /scan data/)
+})
+
+test('the volumes of a kept lab are named too, and the commands delete every named volume and nothing else', async t => {
+  const pc = computer(t)
+  const users = { name: 'shop_db', labels: { [PROJECT]: 'shop' } }
+  pc.engine.state.volume.push(users)
+  // The worker of a scan that was cut off still uses the scratch volume.
+  const worker = { name: 'worker-1', labels: { 'dev.kovo.run': '1' }, volumes: [SCRATCH] }
+  pc.engine.state.container.push({ ...worker, networks: [], running: false })
+  const { message, kept } = (await pc.kovo('uninstall')).data
+  const volumes = kept.filter(({ kind }) => kind === 'volumes')
+  assert.deepEqual(
+    volumes.map(({ of }) => of),
+    ['labs', 'kovo'],
+  )
+  assert.deepEqual(
+    volumes[0].names.sort(),
+    pc.labs.flatMap(lab => [`${lab}_db`, cacheOf(lab)]).sort(),
+  )
+  for (const { names, remove } of volumes) {
+    for (const name of names) assert.ok(message.includes(name), name)
+    for (const [program, ...args] of remove) {
+      assert.ok(message.includes(`\`${[program, ...args].join(' ')}\``), message)
+      // Docker keeps a volume that a container still uses.
+      const inUse = pc.engine.state.container.flatMap(c => c.volumes)
+      if (args[0] === 'volume')
+        assert.deepEqual(
+          args.filter(name => inUse.includes(name)),
+          [],
+        )
+      assert.equal(pc.engine.run(args).code, 0)
+    }
+  }
+  assert.deepEqual(pc.engine.state.volume, [users])
+  assert.deepEqual(pc.engine.state.container, [])
+})
+
+test('a volume of another project with a similar name is not named, nor one of Kovo that is not there', async t => {
+  const pc = withoutLabs(t)
+  const { state } = pc.engine
+  state.volume = state.volume.filter(({ name }) => name !== SCRATCH)
+  const similar = [`my${DATA}`, `${DATA}_backup`, 'my_kovo_scratch']
+  const labels = { [PROJECT]: 'mykovo', 'com.docker.compose.volume': 'kovo_data' }
+  for (const name of similar) state.volume.push({ name, labels })
+  const { message, kept } = (await pc.kovo('uninstall')).data
+  assert.deepEqual(
+    kept.flatMap(({ names = [] }) => names),
+    [DATA],
+  )
+  for (const name of [...similar, SCRATCH]) assert.ok(!message.includes(name), message)
+  assert.deepEqual(volumesOf(pc.engine), [DATA, ...similar].sort())
+})
+
+test("a volume that only the running stack shows to be Kovo's is named", async t => {
+  const pc = withoutLabs(t)
+  // Docker made it for a container that asked for it, so it has no label.
+  pc.engine.state.volume.find(({ name }) => name === SCRATCH).labels = {}
+  const { kept } = (await pc.kovo('uninstall')).data
+  assert.deepEqual(kept[1].names, [DATA, SCRATCH])
+})
+
+test('while Docker is closed the answer says that data may still be there, and which names to look for', async t => {
+  const pc = computer(t)
+  const before = volumesOf(pc.engine)
+  pc.engine.closed = true
+  const { status, data } = await pc.failing('uninstall')
+  assert.equal(status, 'error')
+  assert.equal(data.kept.length, 1)
+  const [{ kind, volumes, labs }] = data.kept
+  assert.deepEqual([kind, volumes, labs.sort()], ['look_for', [DATA, SCRATCH], [...pc.labs].sort()])
+  assert.match(data.message, /data may still be in your Docker/)
+  for (const name of [DATA, SCRATCH, ...pc.labs]) assert.ok(data.message.includes(name), name)
+  assert.doesNotMatch(data.message, /docker volume rm/)
+  assert.deepEqual(volumesOf(pc.engine), before)
+})
+
+test('after an uninstall that did not finish, the way to delete the data is a purge without a new install', async t => {
+  const pc = computer(t)
+  pc.engine.stuck.add(`${pc.labs[0]}-db-1`)
+  const { data } = await pc.failing('uninstall')
+  assert.ok(data.message.includes(RM_STACK), data.message)
+  assert.match(data.message, /or run `kovo uninstall --purge`, which deletes all of it/)
+})
+
+test("on Kovo's own engine the folder holds the data, and no volume is named", async t => {
+  const pc = computer(t)
+  const before = volumesOf(pc.engine)
+  const { message, kept } = await pc.answerOwn()
+  assert.deepEqual(kept, [
+    { kind: 'folder', path: pc.home, holds: "Kovo's settings and scan data" },
+  ])
+  assert.ok(message.includes(`${pc.home} (Kovo's settings and scan data, for a later install)`))
+  assert.doesNotMatch(message, /your Docker|docker volume/)
+  assert.deepEqual(volumesOf(pc.engine), before)
 })

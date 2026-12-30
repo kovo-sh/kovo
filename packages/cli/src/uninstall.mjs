@@ -216,7 +216,7 @@ const CLI_REMOVAL_STEPS = new Set(['remove_kovo_home', 'remove_bin', 'remove_cli
  * deleted nothing: it could not schedule the removal.
  * @param {StepRecord[]} steps @param {NodeJS.Platform} platform
  */
-function cliRemoved(steps, platform) {
+export function cliRemoved(steps, platform) {
   return steps.some(s => CLI_REMOVAL_STEPS.has(s.step) && (s.result.kind !== 'failed' || platform !== 'win32'))
 }
 
@@ -475,7 +475,8 @@ function labFolders(apps, home, platform) {
  * script installed on Linux, which the user may remove. `kvmGroup`: the kvm group change Kovo asked for, which they may undo.
  * `wsl`: `kept` when the sandbox is gone but WSL, which Kovo turned on, stays and no other distro uses it.
  * `keptSandboxes`: what an uninstall without `purge` stopped and turned off, and kept with its data.
- * `labFolders`: the `.kovo/` folders in the user's apps, which stay. `docker`: what stays in the user's own Docker.
+ * `labFolders`: the `.kovo/` folders in the user's apps, which stay. `docker`: what stays in the user's own Docker
+ * (`DockerReport`).
  */
 export async function uninstallLocal(ctx, home, purge) {
   if (purge) {
@@ -525,16 +526,20 @@ export async function uninstallLocal(ctx, home, purge) {
         if (!existsSync(stackPaths(home).compose))
           return { kind: 'skipped', reason: 'No stack files found.' }
         try {
+          const quiet = { ...ctx, err: () => {} }
+          await docker.beforeDown(quiet)
           // The labs stop in the next step.
-          await downStack({ ...ctx, err: () => {} }, { dir: home, json: true }, async () => {})
+          await downStack(quiet, { dir: home, json: true }, async () => {})
           return { kind: 'done', detail: 'Stopped the Kovo stack.' }
         } catch (error) {
           // This Kovo has nothing running there, so there is nothing to stop.
           if (error instanceof OtherKovoError) {
+            docker.onlyOther(error.other)
             nothingThere = { kind: 'skipped', reason: `Another Kovo (${error.other}) uses this Docker.` }
             return nothingThere
           }
           const left = await usersDockerLeft(ctx, home)
+          docker.notDown(left)
           if (left?.kind === 'gone') return (nothingThere = DOCKER_GONE)
           const start = error instanceof UsersDockerDownError ? ' Start that Docker, then run uninstall again.' : ''
           return { kind: 'failed', detail: `${redactText(error?.message ?? error)}${start}${removedForGood(left)}` }
