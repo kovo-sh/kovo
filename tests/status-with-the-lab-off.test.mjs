@@ -9,6 +9,7 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
 import { labProjectName } from '../packages/cli/src/lab-boot.mjs'
+import { recordStart } from '../packages/cli/src/lab-folders.mjs'
 import { harness } from './helpers/cli-setup-harness.ts'
 
 const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' })
@@ -31,6 +32,7 @@ async function finished(t) {
     join(h.home, 'labs', `${project}.json`),
     JSON.stringify({ projectId: 'project-1', origin: ORIGIN, restore, hostPorts: [] }),
   )
+  recordStart(h.home, project, h.repo, restore.composeFile)
   const docker = { web: 'runs', answersAt: 0, asked: 0, restored: 0 }
   const start = Date.now()
   let now = start

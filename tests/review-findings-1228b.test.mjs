@@ -24,7 +24,6 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
 import { labProjectName } from '../packages/cli/src/lab-engine.mjs'
 import { markKeptByUninstall } from '../packages/cli/src/lab-folders.mjs'
-import { writeLabRecord } from '../packages/cli/src/lab-record.mjs'
 import { runtimeFor } from '../packages/cli/src/runtime/index.mjs'
 import { engineProcess, ensureRunning, linuxPaths } from '../packages/cli/src/runtime/linux.mjs'
 import * as macos from '../packages/cli/src/runtime/macos.mjs'
@@ -33,6 +32,7 @@ import { initialSetupState, saveSetupState } from '../packages/cli/src/setup-sta
 import { createContext, defaultRunner } from '../packages/cli/src/util.mjs'
 import { harness } from './helpers/cli-setup-harness.ts'
 import { execFileAsync, startForTest } from './helpers/spawn-async.ts'
+import { recordStartedLab } from './helpers/started-lab.mjs'
 
 const SRC = resolve(import.meta.dirname, '..', 'packages', 'cli', 'src')
 const SETUP = 'kovo setup --json'
@@ -384,7 +384,7 @@ function keptLab(t, listing) {
     ...{ alias: 'web', root: h.repo, composeFile: '.kovo/lab.compose.yml' },
   }
   const record = { projectId: 'project-1', origin: 'http://web:3000', restore, hostPorts: [] }
-  writeLabRecord(h.home, project, record)
+  recordStartedLab(h.home, project, h.repo, record)
   markKeptByUninstall(h.home, project)
   h.setup.labEngine = () => ({ docker: async () => listing })
   const setup = () => h.cli(['setup', '--json', '--skip-model-key', '--app-current'])

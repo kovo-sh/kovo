@@ -12,7 +12,8 @@
 //                              replaces the lab
 //   <project>.started-in     which folder and lab file the lab was last started with: the path of the folder can lead to another one
 //                              later. With it the links on that path. A lab that an older Kovo started has none, or one without the
-//                              lab file, the real path or the links, until its next start
+//                              lab file, the real path or the links, until its next start. Without the real path that start waits
+//                              until the user says that the folder is the lab's (`folderNow`)
 //   <project>.restarts       the restart policies that a stop took from the lab's containers, by container; its next start puts them back
 //   <project>.swaps          the same for the swap limits of those that have a memory limit
 import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync } from 'node:fs'
@@ -176,8 +177,9 @@ const isSamePath = (a, b) => pathWithin(a, b, process.platform) && pathWithin(b,
  * @typedef {{ kind: 'elsewhere', then: string, now: string }} LedElsewhere
  * @typedef {{ kind: 'back', then: string, now: string }} FolderBack it led elsewhere at the last start, and leads to `now` through no link
  *   that was not there then: the lab may have been started with the folder of another app, and the user has to say whose it is
- * @typedef {{ kind: 'unclear', now: string }} FolderUnclear the last start did not write down where it led, and nothing shows that it led
- *   to `now`: the user has to say so
+ * @typedef {{ kind: 'unclear', now: string, links: { at: string, to: string }[] }} FolderUnclear the last start did not write down where
+ *   it led: the user has to say whether it led to `now`. No file time shows that: a folder that is moved keeps its own, and those of
+ *   the links in it. `links`: those on the path
  * @typedef {{ kind: 'same' } | LedElsewhere | FolderBack | FolderUnclear} FolderNow `same`: also a lab that nobody started, and a
  *   folder that was made anew at the same real path ({@link hasOtherFolder})
  */
@@ -192,7 +194,7 @@ export function folderNow(home, project, repo) {
     return { kind: isBack(home, project, repo, then) ? 'back' : 'elsewhere', then, now }
   }
   // With no folder there is nothing to start.
-  return typeof folderMark(repo) === 'string' || ledThereBefore(home, project, repo) ? { kind: 'same' } : { kind: 'unclear', now }
+  return typeof folderMark(repo) === 'string' ? { kind: 'same' } : { kind: 'unclear', now, links: linksOn(resolve(repo)) }
 }
 
 /** A link that is moved or made again has a new change time. @param {{ at: string }} link @param {bigint} since */
@@ -213,34 +215,8 @@ function isBack(home, project, repo, then) {
 }
 
 /**
- * Whether the path of a lab that an older Kovo started surely led where it leads now: the folder is the one on record, and no link on the
- * way is newer than what Kovo wrote down before that start.
- * @param {string} home @param {string} project @param {string} repo
- */
-function ledThereBefore(home, project, repo) {
-  if (hasOtherFolder(home, project, repo)) return false
-  const written = [STARTED_IN, FOLDER].map(ending => file(home, `${project}${ending}`)).find(path => existsSync(path))
-  const since = written === undefined ? null : statSync(written, { bigint: true }).mtimeNs
-  const mark = folderMark(repo)
-  if (typeof mark !== 'string' && mark.born !== null && since !== null && BigInt(mark.born) > since) return false
-  return linksOn(resolve(repo)).every(link => since !== null && isOlder(link, since))
-}
-
-/**
- * Write down where the folder of a lab is that an older Kovo started, when that is certain and its lab file is there too. It starts
- * nothing.
- * @param {string} home @param {string} project @param {string} repo
- */
-export function writeDownFolder(home, project, repo) {
-  if (!wasStarted(home, project) || startedIn(home, project).real) return
-  const labFile = startedLabFile(home, project)
-  const hasLabFile = labFile !== null && existsSync(join(repo, labFile))
-  if (hasLabFile && folderNow(home, project, repo).kind === 'same') acceptFolder(home, project, repo)
-}
-
-/**
- * The folder at `repo` is the one of the lab: somebody said so, or it is certain. When the last start used another folder, the containers
- * and images are from that one: a restore would start them, so only a boot starts the lab now.
+ * The folder at `repo` is the one of the lab: the user said so. When the last start used another folder, the containers and images are
+ * from that one: a restore would start them, so only a boot starts the lab now.
  * @param {string} home @param {string} project @param {string} repo
  */
 export function acceptFolder(home, project, repo) {

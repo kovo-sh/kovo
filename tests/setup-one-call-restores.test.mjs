@@ -9,7 +9,6 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { readJob } from '../packages/cli/src/background-job.mjs'
 import { LAB_COMPOSE_FILE, labProjectName } from '../packages/cli/src/lab-boot.mjs'
-import { writeLabRecord } from '../packages/cli/src/lab-record.mjs'
 import { labRestore } from '../packages/cli/src/lab-restore.mjs'
 import { labJobName } from '../packages/cli/src/setup-job-poll.mjs'
 import { runJobTask } from '../packages/cli/src/setup-jobs.mjs'
@@ -17,6 +16,7 @@ import { setupLogFile } from '../packages/cli/src/setup-log.mjs'
 import { harness, signInUrl, waitingSignIn } from './helpers/cli-setup-harness.ts'
 import { noProjects, withEgressFakes } from './helpers/lab-egress-engine.ts'
 import { runScheduledRemoval } from './helpers/windows-scheduled-removal.mjs'
+import { recordStartedLab } from './helpers/started-lab.mjs'
 
 const SETUP = 'kovo setup --json'
 const STATUS = 'kovo status --json'
@@ -418,7 +418,7 @@ async function refusedRestart(t, stderr) {
     ...{ alias: 'app-a-web', root: repo, composeFile: '.kovo/lab.compose.yml' },
   }
   const projectId = '00000000-0000-4000-8000-0000000000eb'
-  writeLabRecord(home, project, {
+  recordStartedLab(home, project, repo, {
     projectId,
     origin: 'http://app-a-web:3000',
     restore,

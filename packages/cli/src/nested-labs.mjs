@@ -8,7 +8,8 @@
 //   two run     an older Kovo could start both: the next setup, boot or restore stops the inner one, or the later one of one folder
 //   its folder  a lab also stops when its path leads to another folder than the one it was started with, or its lab file is gone. When the
 //               path leads elsewhere (`folderNow`), Kovo does not start it either, whoever asks: that is the lab of another app. When the
-//               last start itself used another folder and the path leads to its own again, the user says whose lab it is
+//               last start itself used another folder and the path leads to its own again, the user says whose lab it is. The user says
+//               it too when an older Kovo started the lab and did not write down where the path led. If that lab runs, it runs on
 //
 // The Kovo VM on Linux and on a Mac has its copy of an app at the app's own path, so all of this counts there too. Kovo's WSL distro has
 // each copy in a folder of its own, side by side: there two labs are always apart.
@@ -19,7 +20,7 @@ import { markRead, readJob, runningJobs } from './background-job.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { labProjectName } from './lab-engine.mjs'
 import {
-  folderNow, hasOtherFolder, isStoppedByUser, labsToBringBack, startedLabFile, wasStarted, writeDownFolder,
+  folderNow, hasOtherFolder, isStoppedByUser, labsToBringBack, startedLabFile, wasStarted,
 } from './lab-folders.mjs'
 import { labJobOf } from './lab-held-files.mjs'
 import { labsToStart } from './lab-start-list.mjs'
@@ -127,6 +128,7 @@ async function labsDue(ctx, engineOf, home, target) {
     // What a job is starting right now, it has looked at itself.
     if (!(isTarget && target?.job === 'ours') && jobAt(ctx, home, project) !== null) return []
     const led = folderNow(home, project, repo)
+    if (led.kind === 'unclear') return []
     if (led.kind === 'elsewhere' || led.kind === 'back') return [{ project, repo, why: { kind: 'led_elsewhere', now: led.now } }]
     if (hasOtherFolder(home, project, repo)) return [{ project, repo, why: { kind: 'other_folder' } }]
     // The file it runs from, not the one that a command names.
@@ -345,6 +347,9 @@ function keepsDataText(home, repo, { then, now }) {
  * @typedef {Said & ({ kind: 'elsewhere' | 'unclear' } | { kind: 'back', then: string })} OtherPlace `then`: the folder of the last start
  */
 
+/** The links on the path of a lab, for the user. @param {{ at: string, to: string }[]} links */
+export const linksText = links => links.map(({ at, to }) => `${at} is a link to ${to}`).join(', and ')
+
 /**
  * Why Kovo does not start the lab of `repo` with the folder that is there now, and the commands for a boot; null when it may.
  * @param {Pick<Ctx, 'platform'>} ctx @param {string} home @param {string} repo
@@ -377,8 +382,10 @@ export function otherPlace(ctx, home, repo, asked) {
       return { kind, then, now, reason, fixes: [{ text: 'Start the lab, if the user says that it belongs to this app', command }] }
     }
     case 'unclear': {
-      const { kind, now } = led
-      const where = now === resolve(repo) ? 'The folder there now can be another one' : `It leads to ${now} now`
+      const { kind, now, links } = led
+      const where = links.length === 0
+        ? `No link is on that path, but the folder there now can be another one. It leads to ${now} now`
+        : `On that path, ${linksText(links)}. It leads to ${now} now`
       const command = namedLabBoot(ctx, repo, isThere ? asked : labFileOf(home, repo), '--same-app')
       const reason = `Kovo does not know whether the lab of ${repo} still belongs to the folder at that path: an older Kovo started it ` +
         `and did not write down where the path led. ${where}. Is that the app this lab was started with? If so, the lab goes on with ` +
@@ -396,15 +403,6 @@ export function otherPlace(ctx, home, repo, asked) {
 function refusedPlace(ctx, home, repo) {
   const place = otherPlace(ctx, home, repo)
   return place === null ? null : { kind: 'refused', reason: place.reason, fixes: place.fixes }
-}
-
-/**
- * After an update: write down where the folder of each lab is that an older Kovo started, when that is certain (`writeDownFolder`).
- * @param {Pick<Ctx, 'now'>} ctx @param {string} home
- */
-export function writeDownFolders(ctx, home) {
-  const repos = new Set([...labFolders(home), ...appFolders(loadSetupState(home, ctx.now()))])
-  for (const repo of repos) writeDownFolder(home, labProjectName(repo), repo)
 }
 
 /**

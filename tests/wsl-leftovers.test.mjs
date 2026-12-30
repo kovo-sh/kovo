@@ -13,12 +13,12 @@ import test from 'node:test'
 import { labProjectName, RELAY_LABEL } from '../packages/cli/src/lab-engine.mjs'
 import { trackLabWrites } from '../packages/cli/src/lab-files.mjs'
 import { PROJECT_LABEL } from '../packages/cli/src/lab-network.mjs'
-import { writeLabRecord } from '../packages/cli/src/lab-record.mjs'
 import { rootRunner } from '../packages/cli/src/runtime/linux-root-runner.mjs'
 import * as windows from '../packages/cli/src/runtime/windows.mjs'
 import { stackPaths } from '../packages/cli/src/stack.mjs'
 import { harness } from './helpers/cli-setup-harness.ts'
 import { runScheduledRemoval } from './helpers/windows-scheduled-removal.mjs'
+import { recordStartedLab } from './helpers/started-lab.mjs'
 
 const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' })
 const fail = (stderr = '') => ({ code: 1, stdout: '', stderr })
@@ -202,7 +202,7 @@ function withLabs(t, platform = 'linux') {
       ...{ root: repo, composeFile: '.kovo/lab.compose.yml' },
     }
     const record = { projectId: 'project-1', origin: 'http://web:3000', restore, hostPorts: [] }
-    writeLabRecord(h.home, project, record)
+    recordStartedLab(h.home, project, repo, record)
     start(project)
   }
   const runs = repo => [...world.running.values()].some(l => l.project === labProjectName(repo))

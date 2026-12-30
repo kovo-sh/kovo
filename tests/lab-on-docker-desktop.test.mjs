@@ -15,10 +15,10 @@ import {
   labHostEnv,
   labProjectName,
 } from '../packages/cli/src/lab-boot.mjs'
-import { writeLabRecord } from '../packages/cli/src/lab-record.mjs'
 import { labRestore } from '../packages/cli/src/lab-restore.mjs'
 import { stopLab } from '../packages/cli/src/lab-stop.mjs'
 import { defaultRunner } from '../packages/cli/src/util.mjs'
+import { recordStartedLab } from './helpers/started-lab.mjs'
 
 const standIn = { skip: process.platform === 'win32' ? 'the stand-in is a script' : false }
 
@@ -179,7 +179,7 @@ for (const platform of Object.keys(GET)) {
       const { ctx, input, repo, home } = computer(t, { hasPlugin: false, platform })
       const project = labProjectName(repo)
       const file = join(repo, LAB_COMPOSE_FILE)
-      writeLabRecord(home, project, {
+      recordStartedLab(home, project, repo, {
         ...{ projectId: 'p1', origin: 'http://app-a-web:3000', hostPorts: [] },
         restore: {
           ...{

@@ -61,8 +61,9 @@ export function knownFolder(home, apps, path, counts = () => true) {
 }
 
 /**
- * {@link knownFolder} for a folder that somebody names. A path that led to another folder when its lab was last started, or may have, is
- * not the path of this one: the folder has a lab of its own. @param {string} home @param {string[]} apps @param {string} path absolute
+ * {@link knownFolder} for a folder that somebody names. A path that led to another folder when its lab was last started is not the path of
+ * this one: the folder has a lab of its own. When Kovo does not know where the path led, it is: the user is asked, and no second, empty
+ * lab starts unasked. @param {string} home @param {string[]} apps @param {string} path absolute
  */
 export const namedFolder = (home, apps, path) =>
-  knownFolder(home, apps, path, known => folderNow(home, labProjectName(known), known).kind === 'same')
+  knownFolder(home, apps, path, known => ['same', 'unclear'].includes(folderNow(home, labProjectName(known), known).kind))
