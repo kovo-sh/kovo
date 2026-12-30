@@ -260,6 +260,8 @@ interface Sealed {
   readonly served: ReadonlySet<string>
   readonly issued: readonly (readonly [place: string, value: string])[]
   readonly leaves: readonly WireLeaf[]
+  /** Every value the reply served is in `leaves` or `served`: nothing cut, masked or read two ways. */
+  readonly whole: boolean
   readonly sentText: string | null
   readonly servedText: string | null
   readonly status: number
@@ -345,6 +347,8 @@ function readArm(view: EvidenceView, ref: AttestedExchangeRef, arm: EnrollmentAr
         served.add(v)
         issued.push([nextPlace(`html:${JSON.stringify([t.name, attribute, name])}`), v])
       }
+  const read = res.kind === 'complete' || res.kind === 'opaque'
+  const cut = arm.responseSetCookieHeaderTruncated === true || arm.responseHeaderTruncated === true
   const request = sent === null ? null : requestOf(view, ref, arm, sent)
   const slots = request?.slots ?? null
   const planeText = (text: string | null, headers: unknown, decoded: Iterable<string>) =>
@@ -356,7 +360,13 @@ function readArm(view: EvidenceView, ref: AttestedExchangeRef, arm: EnrollmentAr
     names: request?.names ?? null,
     served,
     issued,
-    leaves: res.kind === 'complete' || res.kind === 'opaque' ? res.leaves : [],
+    leaves: read ? res.leaves : [],
+    whole:
+      read &&
+      !cut &&
+      reply !== null &&
+      Boolean(arm.responseHeaders) &&
+      !res.leaves.some(l => isMaskedWireValue(l.value)),
     sentText: planeText(sent, arm.requestHeaders, [arm.pathAndQuery, ...(slots?.values() ?? [])]),
     servedText: planeText(reply, arm.responseHeaders, served),
     status: view.read(view.status(ref)),
@@ -600,10 +610,13 @@ function custodyGap(k: Round): Code | null {
   const vault = new Set(k.all.filter(personaOf).flatMap(hmacsOf))
   if (outsiders.some(s => personaOf(s) || hmacsOf(s).some(h => vault.has(h))))
     return 'vault_credential_on_probe'
-  // Each session is one jar no other exchange used; a session without a jar sent no cookie.
+  // Each session is one jar no other exchange used; a session without a jar sent no cookie. No arm serves two sessions,
+  // or a session and an anonymous reader: a control that replays a single-use value is refused for the replay.
   const jars = k.sessions.map(xs => [...new Set(xs.map(s => s.arm.jarId))])
   const named = jars.flat().filter(j => j !== null)
+  const cited = [...k.sessions, k.anon]
   const isolated =
+    new Set(outsiders).size === cited.flatMap(xs => [...new Set(xs)]).length &&
     jars.every(j => j.length === 1) &&
     new Set(named).size === named.length &&
     k.all.every(s => actors.includes(s) || !named.includes(s.arm.jarId!)) &&
@@ -1127,6 +1140,12 @@ function controlGap(k: Round, c: ControlRound, value: string): Code | null {
   const [last, whole] = [c.ceremony.at(-1), c.ceremony.length === k.ceremony.length]
   if (!last || c.ceremony.length > k.ceremony.length) return 'ceremony_slot_parity_mismatch'
   let [presented, swapped] = [false, false]
+  // What names B is the same for everyone and is never used up.
+  const names = [k.input.owner.loginIdentifier, k.input.targetName, ...ownIdentifiers(k)]
+  const isSharedIssue = (v: string): boolean =>
+    !names.includes(v) &&
+    !k.mints.has(v) &&
+    k.publicReads.some(p => p.issued.some(([, w]) => w === v))
   for (const [hop, ctl] of c.ceremony.entries()) {
     const real = k.ceremony[hop]!
     if (!real.slots || !ctl.slots) return 'cae_arm_unobserved'
@@ -1141,11 +1160,13 @@ function controlGap(k: Round, c: ControlRound, value: string): Code | null {
         if (!swaps(v, w)) return 'control_factor_mismatch'
         swapped = true
       } else if (!isFactor(v)) {
-        const places = isPublic(k, real, v) ? [] : placesOf(k, real, k.enrolled, v)
+        const places = names.includes(v) ? [] : placesOf(k, real, k.enrolled, v)
+        // The real login may have used up a value both took from one anonymous reply.
+        if (places.length === 0 && isSharedIssue(v)) return 'ceremony_slot_parity_mismatch'
         // The hop that served it last: an earlier one may have served the control a value since replaced.
         const latest = places.filter(p => p.hop === places.at(-1)!.hop)
         const own = placesOf(k, ctl, c.session, w)
-        const paired = latest.some(p => own.some(q => q.hop === p.hop && q.at === p.at))
+        const paired = latest.every(p => own.some(q => q.hop === p.hop && q.at === p.at))
         if (places.length > 0 ? !paired : v !== w && !restamped(k, at, v, w))
           return 'ceremony_slot_parity_mismatch'
       }
@@ -1179,6 +1200,8 @@ function controlSessionGap(k: Round, c: ControlRound): Code | null {
     return sendsToken ? null : 'control_factor_mismatch'
   const places =
     header === null ? [] : heldPlacesOf(k, k.read, k.ceremony, tokenOf(k.read, header) ?? '')
+  // A token served in no place a session is read from: whether the control was given one is unknown.
+  if (header !== null && places.length === 0) return 'control_factor_mismatch'
   const issuedBy = (s: Sealed): readonly string[] =>
     s.issued.flatMap(([at, v]) => (places.includes(at) ? [v] : []))
   // Only the last hop that issued a token counts: it replaced a challenge token an earlier hop issued.
@@ -1186,7 +1209,7 @@ function controlSessionGap(k: Round, c: ControlRound): Code | null {
   const presented =
     given.length === 0
       ? sendsOnly(k, last, null)
-      : sendsToken && given.includes(tokenOf(last, header!) ?? '')
+      : sendsToken && given.every(v => v === tokenOf(last, header!))
   return presented ? null : 'control_factor_mismatch'
 }
 
@@ -1201,7 +1224,7 @@ function controlArgumentGap(k: Round, c: ControlRound): Code | null {
 
 /**
  * `x` repeats `probe`'s read on every non-credential slot ({@link credentialHeaderGap} reads the others); only a header
- * may differ, and only when each session sent the value it was last served in the same place.
+ * may differ, and only a trace id the host stamped: any other may name the tenant or the object the reply depends on.
  */
 function sameRead(k: Round, probe: Sealed, x: Sealed): boolean {
   const token = `hdr:${custodyHeader(k) ?? ''}`
@@ -1209,18 +1232,13 @@ function sameRead(k: Round, probe: Sealed, x: Sealed): boolean {
     [...(s.slots ?? [])].filter(
       ([at]) => !at.startsWith('cookie:') && !at.startsWith('cred:') && at !== token,
     )
-  const own = (s: Sealed, v: string): readonly string[] =>
-    k.sessions.filter(xs => xs.includes(s)).flatMap(xs => heldPlacesOf(k, s, xs, v))
   const [a, b] = [keyed(probe), new Map(keyed(x))]
   return (
     a.length > 0 &&
     a.length === b.size &&
     a.every(([at, v]) => {
       const w = b.get(at)
-      if (v === w || w === undefined || !at.startsWith('hdr:')) return v === w
-      if (restamped(k, at, v, w)) return true
-      const places = own(x, w)
-      return own(probe, v).some(p => places.includes(p))
+      return v === w || (w !== undefined && restamped(k, at, v, w))
     })
   )
 }
@@ -1335,6 +1353,9 @@ function judge(input: CrossAccountEnrollmentInput): Code | null {
     outcomeIsRedirect(foldStatus(status)) ||
     (okReading(status) === 'whole_ok' && envelopeReadingAdmits(envelope('operation'), 'credit'))
   if (!accepted) return 'cae_enrollment_refused'
+  // An unread reply may have set a cookie or served a token the next request left out.
+  if (![...k.sessions, k.owner, k.peer, k.anon].flat().every(s => s.whole))
+    return 'cae_arm_unobserved'
   const factor = factorOf(k)
   if (typeof factor === 'string') return factor
   return (

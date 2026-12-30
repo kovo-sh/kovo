@@ -61,7 +61,7 @@ test('37 clean twins reject with their named code, 9 noisy true positives confir
 
 test('the enrollment family applies every variant and no mutant confirms', () => {
   const seeds = loadAllCorpusSeeds().enrollment
-  assert.equal(seeds.length, 14)
+  assert.equal(seeds.length, 15)
   const family = CLEAN_TWIN_MUTATORS.filter(
     m => mutatorCategoryOf(m.name) === 'r305_cross_account_enrollment',
   )
@@ -272,6 +272,13 @@ const REJECTS: readonly (readonly [string, string, Parameters<typeof edited>[1],
     RECOVERY,
     (_, a) => void (a('decoy-verify').status = 429),
     'cae_private_control_unsettled',
+  ],
+  [
+    'a decoy login reply with a masked value',
+    RECOVERY,
+    (_, a) =>
+      void (a('decoy-verify').responseBody = '{"error":"invalid code","token":"[redacted]"}'),
+    'cae_arm_unobserved',
   ],
   [
     'an enrollment on a route no reply showed',

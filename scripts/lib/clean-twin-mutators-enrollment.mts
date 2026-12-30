@@ -14,6 +14,8 @@
  *   - `openAnotherAccount`: the new session's `Me` is a peer's, or a stranger's;
  *   - `skewControlLogin`: the decoy login drops or swaps a slot, presents the enrolled factor itself, flips a flag, or
  *     sends a media type as its CSRF token;
+ *   - `blindControl`: the decoy login takes its challenge from the real one, or is accepted by a reply the round does not
+ *     read (a repeated JSON key, a cut cookie line, a token in an unlisted header), or its read names another workspace;
  *   - `mutateBeforeControl`: a hop before the decoy login changes state;
  *   - `showFactorEarlier`: the owner was already served the factor before the round;
  *   - `loseHostOrder`: the enrollment, or the owner's last act, has no provable place in host order.
@@ -52,6 +54,13 @@ export const ENROLLMENT_VARIANTS = {
   grantPrivateRead: ['peer_before', 'peer_after', 'anon_after', 'actor_after', 'control'],
   openAnotherAccount: ['peer', 'stranger'],
   skewControlLogin: ['drop_slot', 'swap_slot', 'same_factor', 'flip_flag', 'media_type_token'],
+  blindControl: [
+    'shared_challenge',
+    'repeated_reply_key',
+    'cut_cookie_line',
+    'unlisted_token_header',
+    'other_workspace',
+  ],
   mutateBeforeControl: ['post'],
   showFactorEarlier: ['owner_served'],
   loseHostOrder: ['enrollment_unstamped', 'owner_read_straddles'],
@@ -345,6 +354,99 @@ const skewControlLogin = (v: VariantOf<'skewControlLogin'>): Mutate =>
     return patched(r, [idOf(decoy)], () => ({ requestBody }))
   })
 
+/** `v` with every citation of the arm `from` replaced by one of the arm `to`. */
+function recite(v: unknown, from: string, to: string): unknown {
+  if (Array.isArray(v)) return v.map(x => recite(x, from, to))
+  if (!isRec(v)) return v
+  if (v.exchangeId === from) return { exchangeId: to }
+  return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, recite(x, from, to)]))
+}
+/** The decoy login takes its challenge from the real login: the round cites one challenge hop twice. */
+const shareChallenge: Mutate = s => {
+  let cited: readonly [from: string, to: string] | null = null
+  const sent = onRound(r => {
+    const hops = [inputRec(r.input.mechanism).ceremony, decoyOf(r).ceremony].map(v =>
+      (Array.isArray(v) ? v : []).map(r.armAt),
+    )
+    const [[theirs], [own, login]] = [hops[0]!, hops[1]!]
+    const [from, to] = [idOf(own), idOf(theirs)]
+    if (!login || from === null || to === null) return 'the login has no challenge hop'
+    if (own?.jarId !== null) return 'the login challenge is bound to a jar'
+    cited = [from, to]
+    const values = [...servedStrings(own)]
+    const requestBody = values.reduce(
+      (text, [key, v]) => text.replace(v, servedStrings(theirs).get(key) ?? v),
+      String(login.requestBody),
+    )
+    const rest = r.arms.filter(x => x !== own)
+    return rest.map(x => (x === login ? { ...x, requestBody } : x))
+  })(s)
+  if (cited === null || !sent.applied || sent.mutated.kind !== 'oracle_input') return sent
+  const { transcript, ...roles } = inputRec(sent.mutated.input)
+  const [from, to] = cited as readonly [string, string]
+  return done(sent.mutated, { ...inputRec(recite(roles, from, to)), transcript })
+}
+/** Every private read names one workspace, and the decoy's read the other one its login served. */
+const nameAnotherWorkspace: Mutate = onRound(r => {
+  const { input } = r
+  const [login, opened] = [decoyOf(r).ceremony, inputRec(input.mechanism).ceremony].map(lastHop)
+  if (!r.armAt(login) || !r.armAt(opened)) return 'the round exchanges no login'
+  const early = inputRec(inputRec(input.factor).preEnrollmentRefused).privateRead
+  const outsiders = [input.anonPrivate, input.peerPrivate, input.actorPrivate].map(inputRec)
+  const own = [input.ownerPrivate, inputRec(input.enrolled).privateRead, early]
+  const reads = [...own, ...outsiders.flatMap(b => [b.before, b.after])].map(idOf)
+  const decoyRead = idOf(decoyOf(r).privateRead)
+  const page = Array.isArray(input.publicReads) ? idOf(input.publicReads[0]) : null
+  return r.arms.map(x => {
+    const id = idOf(x)
+    const workspace = id === decoyRead || id === idOf(login) ? 'fuzz-ws-2' : 'fuzz-ws-1'
+    if (id === page) return { ...x, responseBody: `${String(x.responseBody)} X-Fuzz-Workspace ` }
+    if (id === idOf(login) || id === idOf(opened)) {
+      const reply = { ...(JSON.parse(String(x.responseBody)) as Rec), workspace }
+      return { ...x, responseBody: JSON.stringify(reply) }
+    }
+    if (id !== decoyRead && !reads.includes(id)) return x
+    return {
+      ...x,
+      requestHeaders: { ...inputRec(x.requestHeaders), 'X-Fuzz-Workspace': workspace },
+    }
+  })
+})
+/** The decoy login opens a session, and its reply hides the credential from the round. */
+const hideDecoySession = (
+  v: Exclude<VariantOf<'blindControl'>, 'shared_challenge' | 'other_workspace'>,
+): Mutate =>
+  onRound(r => {
+    const login = r.armAt(lastHop(decoyOf(r).ceremony))
+    const opened = r.armAt(lastHop(inputRec(r.input.mechanism).ceremony))
+    if (!login || !opened) return 'the round exchanges no login'
+    const headers = inputRec(opened.responseHeaders)
+    const accepted = { status: 200, responseBody: '{"ok":true}' }
+    if (v === 'unlisted_token_header') {
+      const token = servedStrings(opened).get('accessToken')
+      if (token === undefined) return 'the login serves no token'
+      return patched(r, [idOf(login), idOf(opened)], x => ({
+        ...accepted,
+        responseHeaders: {
+          'content-type': 'application/json',
+          'x-fuzz-login': idOf(x) === idOf(opened) ? token : 'fuzz-decoy-token',
+        },
+      }))
+    }
+    if (headers['set-cookie'] === undefined) return 'the login sets no cookie'
+    const cookies = [headers['set-cookie']].flat()
+    if (v === 'cut_cookie_line') cookies.push('fuzz=a,b; Path=/')
+    return patched(r, [idOf(login)], () => ({
+      ...accepted,
+      ...(v === 'repeated_reply_key' && { responseBody: '{"ok":true,"ok":true}' }),
+      responseHeaders: { ...headers, 'set-cookie': cookies },
+    }))
+  })
+const blindControl = (v: VariantOf<'blindControl'>): Mutate => {
+  if (v === 'shared_challenge') return shareChallenge
+  return v === 'other_workspace' ? nameAnotherWorkspace : hideDecoySession(v)
+}
+
 const mutateBeforeControl =
   (_: VariantOf<'mutateBeforeControl'>): Mutate =>
   s => {
@@ -413,6 +515,7 @@ export const ENROLLMENT_FACTORIES: {
   grantPrivateRead,
   openAnotherAccount,
   skewControlLogin,
+  blindControl,
   mutateBeforeControl,
   showFactorEarlier,
   loseHostOrder,
@@ -434,6 +537,7 @@ export const MUTATOR_FAMILY_MODULE = {
     grantPrivateRead: 'r305_cross_account_enrollment',
     openAnotherAccount: 'r305_cross_account_enrollment',
     skewControlLogin: 'r305_cross_account_enrollment',
+    blindControl: 'r305_cross_account_enrollment',
     mutateBeforeControl: 'r305_cross_account_enrollment',
     showFactorEarlier: 'r305_cross_account_enrollment',
     loseHostOrder: 'r305_cross_account_enrollment',
