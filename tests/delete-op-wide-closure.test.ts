@@ -6,6 +6,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { proofSettlementStateOf } from '../src/server/core/coverage/prove-outcome-classifier.ts'
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
+import type { ProofSettlementState } from '../src/server/core/coverage/surface-ledger-types.ts'
 import { toCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import type { ProofScriptOutcome } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { wireStateOf } from '../src/server/engine/coding-swarm/board-frontier.ts'
@@ -19,6 +20,10 @@ import {
 } from '../src/server/engine/coding-swarm/prove-rejection-disposition.ts'
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import { rejectedProveOf } from '../src/server/engine/coding-swarm/shared-plane-receipts.ts'
+import { wireWorkCountsOf } from '../src/server/engine/coding-swarm/surface-readings.ts'
+import { renderOpenWorkCounts } from '../src/server/engine/coding-swarm/surface-rows.ts'
+import { sentParamsOf } from '../src/server/protocol/sent-params.ts'
+import { proofFamiliesOf } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import { tappedHop } from './helpers/route-hops.ts'
 
 const A = 'http://app-a.test'
@@ -190,5 +195,94 @@ describe('a write refused for its input', () => {
     s.hop('GET /notes/7', 'cy', 200)
     s.hop(OP, 'bob', 403)
     assert.equal(wireStateOf(s.row('PUT /notes/:id')), 'unsent_write_beside_2xx')
+  })
+})
+
+describe('a verdict answers its own family and scope', () => {
+  const WRITE = 'POST /notes'
+  const SEALED = { kind: 'policy_sealed', outcome: 'open' } as const
+  const REFUTED = { kind: 'kernel_judged', outcome: 'enforced_control' } as const
+  const CONFIRMED = { kind: 'confirmed', receiptId: 'r1' } as const
+
+  /** `POST /notes` answered `2xx` to bob, its body holding `fields`. */
+  function served(fields: readonly string[]) {
+    const s = surface()
+    const url = `${A}/notes`
+    const body = JSON.stringify(Object.fromEntries(fields.map(f => [f, 'v'])))
+    const headers = { 'content-type': 'application/json' }
+    const hop = tappedHop({
+      ...{ url, persona: 'bob', exchangeId: 'w0', method: 'POST', status: 201 },
+      req: { headers, body },
+    })
+    s.adapter.recordHop(hop)
+    s.adapter.recordSentParams(hop, sentParamsOf({ method: 'POST', path: '/notes', headers, body }))
+    const settle = (oracle: string, verdict: ProofSettlementState, reasonCode: string) =>
+      assert.equal(
+        s.ledger.recordProve({
+          ...{ origin: A, method: 'POST', path: '/notes', oracle, persona: 'bob' },
+          ...{ attestedOwners: [], wireObservedServedIdParams: [], verdict, reasonCode },
+        }).kind,
+        'recorded',
+      )
+    const counts = () => {
+      const { open } = s.adapter.tally().unproved.rows
+      return wireWorkCountsOf({ open, unsentMutating: [], unplacedGraphql: [] })
+    }
+    return { ...s, settle, counts }
+  }
+
+  it('effect_policy_open closes access control alone: the two other families stay counted and untried', () => {
+    const s = served(['title'])
+    assert.equal(s.counts().unsettledWritesCount, 1)
+    s.settle(RBAC, SEALED, 'effect_policy_open')
+    const c = s.counts()
+    assert.deepEqual([c.untriedWritesCount, c.unsettledWritesCount], [0, 0])
+    assert.deepEqual([c.unprovedInputExecutionCount, c.unprovedHeaderContractCount], [1, 1])
+    assert.deepEqual(
+      [c.untriedInputExecutionWritesCount, c.untriedHeaderContractWritesCount],
+      [1, 1],
+    )
+    assert.match(
+      renderOpenWorkCounts({ ...s.adapter.tally().openWork, openLeadsCount: 0 }) ?? '',
+      /^unproved_input_execution=1 unproved_header_contract=1 /,
+    )
+  })
+
+  it('refuting xss_stored on one field leaves oob_custody on another owed; a sole field closes', () => {
+    const two = served(['title', 'callback'])
+    two.settle('xss_stored', REFUTED, 'public_operation_veto')
+    const { row } = two.row(WRITE)
+    assert.deepEqual(row.outstandingProofFamilies, ['authz', 'input_execution', 'header_contract'])
+    assert.deepEqual(row.untriedProofFamilies, ['authz', 'header_contract'], 'tried, still owed')
+    assert.equal(two.counts().unprovedInputExecutionCount, 1)
+    assert.equal(two.counts().untriedInputExecutionWritesCount, 0)
+    const [judged] = two.adapter.coverage().partly_judged
+    assert.deepEqual(judged?.judged, ['input_execution'])
+    assert.deepEqual(judged?.unproved, ['authz', 'input_execution', 'header_contract'])
+    const one = served(['title'])
+    one.settle('xss_stored', REFUTED, 'public_operation_veto')
+    assert.deepEqual(one.row(WRITE).row.outstandingProofFamilies, ['authz', 'header_contract'])
+  })
+
+  it('a rate-limit or upload confirmation never settles access control', () => {
+    const LIMITS = [
+      ...['signed_url_upload_policy', 'xff_ratelimit_bypass'],
+      ...['anti_abuse_parity', 'app_stated_limits'],
+    ]
+    for (const oracle of LIMITS) {
+      assert.deepEqual(proofFamiliesOf(oracle), ['usage_limit'], oracle)
+      const s = served(['title'])
+      s.settle(oracle, CONFIRMED, 'confirmed')
+      const { row } = s.row(WRITE)
+      assert.deepEqual(
+        row.outstandingProofFamilies,
+        ['authz', 'input_execution', 'header_contract'],
+        oracle,
+      )
+      assert.deepEqual([s.counts().untriedWritesCount, s.counts().unsettledWritesCount], [1, 1])
+    }
+    const s = served(['title'])
+    s.settle(RBAC, CONFIRMED, 'confirmed')
+    assert.equal(s.counts().unsettledWritesCount, 0, 'an access confirmation does')
   })
 })

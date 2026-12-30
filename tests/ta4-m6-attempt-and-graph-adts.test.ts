@@ -261,7 +261,7 @@ describe('GraphAvailability', () => {
     await building
     assert.deepEqual(
       readCodeGraphIndex(plane, () => {}),
-      { kind: 'ready', index: { files: ['a.ts'] } },
+      { kind: 'ready', index: { sources: [{ path: 'a.ts', coverage: { kind: 'indexed' } }] } },
     )
     assert.deepEqual(frontier.unvisited(new Set())?.files, ['a.ts'])
     assert.deepEqual(frontier.unvisited(new Set(['a.ts']))?.files, [])

@@ -82,6 +82,7 @@ describe('Root untouched-surface raw facts', () => {
     for (const active of [1, 2])
       assert.deepEqual(pushedFrontier(harness({ active }).root), {
         untriedServedWrites: [],
+        untriedFamilyWrites: [],
         unreadSiblingDirs: [],
         unprovedServedReads: [],
         singlePersonaServedOps: [],

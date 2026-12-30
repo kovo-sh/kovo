@@ -164,14 +164,18 @@ export function refutationOf(
 }
 
 /**
- * How far a rejection holds back sealed leads (fail closed): its refutation, or every oracle when Stage E could not
- * settle the write. Only the refutation itself is ever exported as a `wireVetoes` entry.
+ * Which sealed leads a rejection holds back. `self_only`: Stage E could not settle this attempt's own write, so no lead
+ * rests on it, and a settled attempt on the same object still may. `cross_attempt`: its refutation (`RowRefutation.reach`)
+ * speaks for other attempts too.
  */
+export type LeadHoldReach = 'none' | 'self_only' | 'cross_attempt'
+
 export function leadHoldOf(
   s: KernelInputSnapshotV1,
   refutes: RowRefutation,
   stageE: StageEReading,
-): RefutationReach {
+): LeadHoldReach {
+  if (refutes.reach !== 'none') return 'cross_attempt'
   const isGap = s.outcome === 'rejected' && isKernelJudged(s) && stageE === 'unsettled'
-  return isGap ? 'every_oracle' : refutes.reach
+  return isGap ? 'self_only' : 'none'
 }
