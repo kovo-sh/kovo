@@ -17,6 +17,7 @@
  *     run dirs are covered in `test-sandbox-lifetime.test.ts`.
  */
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import {
   existsSync,
   mkdirSync,
@@ -723,6 +724,15 @@ describe('fast-test warm admission', () => {
     assert.equal(S.parseIsolatedHeader(`${'// filler\n'.repeat(500)}// ${HDR}\n`), null)
     assert.equal(admit('tests/h.test.ts', `const s = '${HDR}'\n${PURE_SRC}`).kind, 'warm')
   })
+})
+
+test('hermetic env: git starts no background maintenance in a test repository', () => {
+  const env = buildHermeticTestEnv(join(tmpdir(), 'kf-hermetic-git'))
+  const read = spawnSync('git', ['config', '--type=bool', 'maintenance.auto'], {
+    env,
+    encoding: 'utf8',
+  })
+  assert.equal(read.stdout, 'false\n', read.stderr)
 })
 
 test('hermetic env: a traced parent keeps only its trace preload in NODE_OPTIONS (warm / child handshakes)', () => {
