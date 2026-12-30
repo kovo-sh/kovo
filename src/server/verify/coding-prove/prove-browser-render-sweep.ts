@@ -21,8 +21,8 @@
  * runs under the remaining budget and the sweep halts once it is spent; there is no candidate count cap.
  *
  * Clean twins are captured BEFORE the write (`capturePrewriteTwins`) for every persona distinct from the writer, keyed
- * by `(viewer, url)`, and only on traced or round pages the run shows that viewer fetched 2xx before the write, so the twin renders the same page the probe will without any
- * route-name heuristic. Every `(twin, probe)` pair must land on the same WireTap document `finalUrl`, and the pair
+ * by `(viewer, url)`, and only on pages the run shows that viewer fetched 2xx before the write (traced and round pages
+ * first), so the twin renders the same page the probe will without any route-name heuristic. Every `(twin, probe)` pair must land on the same WireTap document `finalUrl`, and the pair
  * carries the write's real host `completedAtMs` (never the probe's start).
  *
  * Every sweep visit is armed with the round's host-minted `browserExecNonce` (`RenderSweepHost.attestationNonce`), so a
@@ -187,18 +187,25 @@ class PrewriteTwins {
   /** `exchanges.length` when capture finished: a write recorded at or past this index came after every twin. */
   readonly ledgerLength: number
   readonly #byViewer: ReadonlyMap<string, ReadonlyMap<string, SweptRender>>
+  readonly #standIns: ReadonlyMap<string, readonly SweptRender[]>
   constructor(
     writer: string,
     ledgerLength: number,
     byViewer: ReadonlyMap<string, ReadonlyMap<string, SweptRender>>,
+    standIns: ReadonlyMap<string, readonly SweptRender[]>,
   ) {
     this.writer = writer
     this.ledgerLength = ledgerLength
     this.#byViewer = byViewer
+    this.#standIns = standIns
   }
   /** `viewer`'s own twins by render URL; empty when none was captured (another viewer's twin never stands in). */
   of(viewer: string): ReadonlyMap<string, SweptRender> {
     return this.#byViewer.get(viewer) ?? new Map()
+  }
+  /** `viewer`'s twins that may stand in for another record of their page template (`RunRenderPlan.standInUrls`). */
+  standInsOf(viewer: string): readonly SweptRender[] {
+    return this.#standIns.get(viewer) ?? []
   }
   /** Runtime check too: a structurally-shaped object (no `#` slot) never passes as captured twins. */
   static isCaptured(x: PrewriteTwins): boolean {
@@ -314,7 +321,7 @@ const countDroppedTwin = (
 
 /**
  * Capture every distinct viewer's clean twins before the write (the sweep renders as each, and a live page may judge
- * any), only on traced or round pages whose exact URL the run shows that viewer fetched 2xx before the write
+ * any), only on pages whose exact URL the run shows that viewer fetched 2xx before the write
  * (`RunRenderPlan.twinUrls`): the twin renders a page that viewer already renders, whatever its path parameters. A page
  * whose twin visit is unsafe, failed, or out of budget gets none, and is counted by that reason.
  */
@@ -329,15 +336,20 @@ export async function capturePrewriteTwins(
   // Called before the write reaches the wire: every exchange of the round and the run precedes it.
   const write = { kind: 'sending', operationKey } as const
   const byViewer = new Map<string, Map<string, SweptRender>>()
+  const standIns = new Map<string, SweptRender[]>()
   capture: for (const viewer of viewers) {
     const twins = new Map<string, SweptRender>()
     byViewer.set(viewer, twins)
     const plan = runRenderTargetsOf({ log: host.log, round: host.exchanges, write, viewer })
+    const standInUrls = new Set(plan.standInUrls)
+    const own: SweptRender[] = []
+    standIns.set(viewer, own)
     for (const url of plan.twinUrls) {
       const settled = await visitSafely(host, viewer, url)
       switch (settled.kind) {
         case 'rendered':
           twins.set(url, settled.render)
+          if (standInUrls.has(url)) own.push(settled.render)
           break
         case 'inconclusive':
           countDroppedTwin(host, settled.reason)
@@ -350,7 +362,7 @@ export async function capturePrewriteTwins(
       }
     }
   }
-  return new PrewriteTwins(writer, host.exchanges.length, byViewer)
+  return new PrewriteTwins(writer, host.exchanges.length, byViewer, standIns)
 }
 
 /**

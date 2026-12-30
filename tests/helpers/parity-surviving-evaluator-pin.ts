@@ -21,7 +21,12 @@ import {
   freezeObservedAuthCustodyFacts,
 } from '../../src/server/core/http/auth-custody-facts.ts'
 import { evaluateWireRbac } from '../../src/server/kernel/authz/wire-rbac-core.ts'
-import { buildEvidenceFactGraph, createKernel } from '../../src/server/kernel/index.ts'
+import {
+  buildEvidenceFactGraph,
+  createKernel,
+  evaluateCrossAccountEnrollmentOracle,
+  type CrossAccountEnrollmentInput,
+} from '../../src/server/kernel/index.ts'
 import {
   evaluateAntiAbuseParity,
   type AntiAbuseParityInput,
@@ -49,7 +54,12 @@ import { withLivenessReplay } from './anti-abuse-negative-control.ts'
 import { judgeLegacyBrowserPin } from './browser-exec-legacy-pin.ts'
 import { withSinkCustody } from './browser-sink-custody.ts'
 import { fileBoundaryPinSettlement } from './parity-file-boundary-pin.ts'
-import { brandWitnessed, type PinCaseVerdict } from './parity-universal-impact-pin.ts'
+import {
+  brandWitnessed,
+  foldPinVariants,
+  type PinCaseVerdict,
+  type SelfDescribingPinCase,
+} from './parity-universal-impact-pin.ts'
 import {
   WIRE_RBAC_MEMBER_ID,
   wireRbacInputOf,
@@ -381,4 +391,29 @@ export function survivingPinRoute(c: {
   const reason = `${fps.length} FP variants rejected by ${evaluators.join(', ')} beside a confirming twin`
   const verdict = { confirmed: false, signature: `surviving_evaluator/${codes.join(',')}`, reason }
   return { kind: 'settled', verdict }
+}
+
+/** One recorded `cross_account_enrollment` round: the oracle's own input, role fields citing transcript arms by id. */
+export interface CrossAccountEnrollmentPin {
+  readonly id: string
+  readonly side: 'tp' | 'fp'
+  readonly input: CrossAccountEnrollmentInput
+  readonly expected: { readonly confirmed: boolean; readonly rejectedBy: string | null }
+}
+interface EnrollmentPinCase extends SelfDescribingPinCase {
+  readonly crossAccountEnrollmentPins?: readonly CrossAccountEnrollmentPin[]
+}
+/** A case that replays every `crossAccountEnrollmentPins` variant, on either side (`paths.crossAccountEnrollment`). */
+export const hasCrossAccountEnrollmentPins = (c: EnrollmentPinCase): boolean =>
+  c.paths.crossAccountEnrollment === true
+
+/** The case verdict over its replayed pins; throws on any per-variant drift. */
+export function crossAccountEnrollmentPinVerdict(c: EnrollmentPinCase): PinCaseVerdict {
+  const pins = c.crossAccountEnrollmentPins ?? []
+  assert.ok(pins.length > 0, `${c.id}: paths.crossAccountEnrollment needs inline pins`)
+  const variants = pins.map(({ id, side, expected, input }) => {
+    const { confirmed, rejectedBy } = evaluateCrossAccountEnrollmentOracle(input)
+    return { id, side, expected, got: { confirmed, rejectedBy } }
+  })
+  return foldPinVariants(c, 'cross-account-enrollment', 'cross_account_enrollment/', variants)
 }

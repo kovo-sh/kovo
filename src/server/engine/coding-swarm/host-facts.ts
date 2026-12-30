@@ -126,7 +126,8 @@ export function renderRootProgressLegend(): string {
 
 /** One-line meaning of every list on the `frontier` row of a `[worker events]` push. */
 const ROOT_FRONTIER_LEGEND: Readonly<Record<keyof RootFrontier, string>> = {
-  untriedServedWrites: 'writes answered 2xx on which no access prove reached a verdict',
+  untriedServedWrites:
+    'writes answered 2xx, or only by a 302 / 303, on which no access prove reached a verdict',
   untriedFamilyWrites: 'the other such writes, each with its proof families still untried',
   unreadSiblingDirs:
     'directories of registered route handlers with source files no command or anchor named: dir, unreadCount, sample, ' +
@@ -138,6 +139,10 @@ const ROOT_FRONTIER_LEGEND: Readonly<Record<keyof RootFrontier, string>> = {
   unsentMutatingOps: 'discovered state-changing operations no request has reached',
   unprovedRedirectOps: 'unproved operations answered by a redirect and never 2xx',
   unplacedGraphqlOps: 'declared GraphQL root fields no answered request has shown a path for',
+  unprovedNonAuthzOps:
+    'operations whose input_execution or header_contract is still open (named per row), whatever their access claim: reads ' +
+    'answered 2xx, and others where a prove round of any family already ran, a stored marker crossed personas, or a ' +
+    'declared parameter is unsent',
 }
 
 /** The static legend of a `[worker events]` push (`renderWorkerEvents`), and how a Root waits for the next one. */

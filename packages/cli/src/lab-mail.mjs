@@ -2,7 +2,8 @@
 // this is how the agent opens a sign-up, invite or password-reset link. The Kovo server reads the catcher's own records
 // (`src/server/runtime/lab/lab-mail.ts`); the CLI only asks and prints.
 import { gitTopLevel } from './app-pick.mjs'
-import { labProjectName, readLabRecord } from './lab-boot.mjs'
+import { labProjectName } from './lab-engine.mjs'
+import { readLabRecord } from './lab-record.mjs'
 import { ANSI_ESCAPES } from './lab-network.mjs'
 import { labScopedEmit, resolveLabRepo } from './lab-repo.mjs'
 import { resolveConnection, resolveHome, rpcCall } from './rpc.mjs'

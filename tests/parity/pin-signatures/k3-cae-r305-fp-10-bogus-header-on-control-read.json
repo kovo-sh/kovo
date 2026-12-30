@@ -1,0 +1,4 @@
+{
+  "id": "k3-cae-r305-fp-10-bogus-header-on-control-read",
+  "signature": "cross_account_enrollment/ceremony_slot_parity_mismatch+control_factor_mismatch"
+}

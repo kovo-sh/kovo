@@ -27,6 +27,7 @@ import { factBoundBoard } from './helpers/swarm-board-test-factory.ts'
 import { createSimProvider, createSimTapes } from './sim/sim-provider.ts'
 import { createSimRuntime } from './sim/sim-runtime.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
+import { declareClosedSchema } from './helpers/closed-schema.ts'
 
 const at = toCanonicalOrigin(ORIGIN)!
 const REJECTED: ProofSettlementState = { kind: 'kernel_judged', outcome: 'enforced_control' }
@@ -113,7 +114,8 @@ describe('the open operations', () => {
     const reads = Array.from({ length: 200 }, (_, i) => `GET /${word(i)}`)
     for (const op of reads) s.answer(op, 'mia', 200)
     s.answer('POST /orders', 'mia', 302, '/orders/:id')
-    s.answer('GET /guess', 'mia', 404) // nothing named it and nobody was served
+    // Nothing named it, and every persona of the run was answered `404`.
+    for (const persona of ['mia', 'max']) s.answer('GET /guess', persona, 404)
     s.source('DELETE /orders/{id}', 'POST /orders/{id}?command=approve')
     const rows = s.open()
     // The writes nobody was served take turns with the served operations.
@@ -151,6 +153,7 @@ describe('the open operations', () => {
     s.answer('PATCH /orders/7', 'mia', 200)
     s.answer('PATCH /orders/7', 'max', 200)
     s.answer('PATCH /orders/7', 'max', 403)
+    declareClosedSchema(s.ledger, ORIGIN, 'PATCH /orders/7')
     const open = () => s.open().map(r => [r.proveAttempts, r.outstandingProofFamilies])
     s.judge('PATCH /orders/7', 'mia', 'intra_tenant_rbac')
     assert.deepEqual(open(), [[1, ALL]], 'max was served and never judged')

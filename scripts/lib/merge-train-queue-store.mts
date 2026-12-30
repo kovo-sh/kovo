@@ -159,6 +159,8 @@ export interface TrainQueue {
   holds?: op.OperatorHold[]
   /** The latest operator drop of each dropped branch (merge-train-operator-drop.mts). */
   drops?: OperatorDrop[]
+  /** The `enqueue` commands at work now (merge-train-superseded-claim.mts); absent = none. */
+  enqueues?: superseded.EnqueueAtWork[]
   batchSize?: unknown
   kernelBatchSize?: unknown
   batchCeiling?: unknown
@@ -329,6 +331,42 @@ export function withQueue<T>(file: string, mutate: (q: TrainQueue, landed: strin
   return out
 }
 
+/**
+ * Run `work`, this process's enqueue of `head` from its first check to `enqueueBranch`, while no claim takes the branch's
+ * queued ticket at another head (merge-train-superseded-claim.mts `oneGateHold`). A queue lock that stays busy never fails
+ * the enqueue: it then runs without the hold, and a record that could not be removed ends with this process.
+ */
+export async function whileEnqueueAtWork<T>(
+  head: { readonly branch: string; readonly sha: string },
+  work: () => Promise<T>,
+  file: string = queuePath(),
+): Promise<T> {
+  const { branch, sha } = head
+  if (!branch || !SHA_RE.test(sha)) return work() // names no head: the enqueue refuses it
+  const at = `branch=${branch} sha=${sha.slice(0, 12)} pid=${process.pid}`
+  const since = new Date().toISOString()
+  const owner = bootIdentity(process.pid)
+  try {
+    withQueue(file, q =>
+      superseded.beginEnqueue(q, { branch, sha, pid: process.pid, owner, since }),
+    )
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== QUEUE_LOCK_BUSY) throw err
+    log(
+      `ENQUEUE_AT_WORK_UNRECORDED ${at} (${(err as Error).message}; an older head may be claimed)`,
+    )
+  }
+  try {
+    return await work()
+  } finally {
+    try {
+      withQueue(file, q => superseded.endEnqueue(q, branch, process.pid))
+    } catch (err) {
+      log(`ENQUEUE_AT_WORK_NOT_ENDED ${at} (${(err as Error).message}; it ends with this process)`)
+    }
+  }
+}
+
 /** What a caller enqueues: the branch head plus the ticket facts it states (validated below). */
 export type EnqueueTicket = {
   readonly branch: string
@@ -433,6 +471,7 @@ export function enqueueBranch(
       'enqueueBranch: movedHeadBinding must bind this branch and excludes repair / remerge bindings',
     )
   return withQueue(file, q => {
+    superseded.endEnqueue(q, branch, process.pid) // taken or refused below: this process's enqueue is over
     const at = now()
     const cur = q.entries.find(e => e.branch === branch)
     // A bound re-enqueue re-checks its park decision HERE, under the lock: an orphan repair dispatched before an

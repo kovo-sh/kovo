@@ -11,6 +11,7 @@ import { readFileSync, realpathSync } from 'node:fs'
 import http from 'node:http'
 import tls from 'node:tls'
 import { fileURLToPath } from 'node:url'
+import { TOKEN_ADDRESSES } from './administrator.mjs'
 import { wrongAdministrator, wrongWebKey } from './answers.mjs'
 import { readJsonFile } from './files.mjs'
 import { readJwt, signJwt } from './jwt.mjs'
@@ -30,7 +31,6 @@ import { CHECK_ACCOUNT } from './users.mjs'
  */
 
 const TOOLKIT = 'identitytoolkit.googleapis.com'
-const OAUTH = 'oauth2.googleapis.com'
 const TOKEN_AUDIENCE = 'https://identitytoolkit.googleapis.com/google.identity.identitytoolkit.v1.IdentityToolkit'
 const JWT_BEARER = 'urn:ietf:params:oauth:grant-type:jwt-bearer'
 
@@ -87,11 +87,12 @@ export async function checkService({ settings, ask, now = Date.now }) {
     postForm('securetoken.googleapis.com', `/v1/token?key=${key}`, { grant_type: 'refresh_token', refresh_token: token })
   const admin = (name, body, token) =>
     post(TOOLKIT, `/v1/projects/${project}/accounts:${name}`, body, { authorization: `Bearer ${token}` })
-  const accessToken = key => {
+  const accessToken = (key, address = TOKEN_ADDRESSES[0]) => {
+    const { host, pathname } = new URL(address)
     const account = accountEmailOf(project)
-    const scope = 'https://www.googleapis.com/auth/identitytoolkit'
-    const claims = { iss: account, sub: account, aud: `https://${OAUTH}/token`, scope, iat: seconds(), exp: seconds() + 3600 }
-    return postForm(OAUTH, '/token', { grant_type: JWT_BEARER, assertion: signJwt({ typ: 'JWT' }, claims, key) })
+    const scope = 'https://www.googleapis.com/auth/cloud-platform'
+    const claims = { iss: account, sub: account, aud: address, scope, iat: seconds(), exp: seconds() + 3600 }
+    return postForm(host, pathname, { grant_type: JWT_BEARER, assertion: signJwt({ typ: 'JWT' }, claims, key) })
   }
   const customToken = key => {
     const account = accountEmailOf(project)
@@ -183,7 +184,18 @@ export async function checkService({ settings, ask, now = Date.now }) {
     const someone = { localId: [CHECK_ACCOUNT.localId] }
     const owner = "`Bearer owner`, which Google's emulator takes for the administrator"
     await refuses(owner, admin('lookup', someone, 'owner'), 401, wrongAdministrator().message)
-    await refuses("the lab's service account with another key", accessToken(strangersKey), 400, 'invalid_grant')
+    for (const address of TOKEN_ADDRESSES) {
+      const at = new URL(address).host
+      // Else a refusal there may be the answer of something that is not this service.
+      await must(`the lab's own service account at ${at}`, accessToken(accountKey.privateKey, address))
+      await refuses(`the lab's service account with another key at ${at}`, accessToken(strangersKey, address), 400, 'invalid_grant')
+    }
+    const signBlob = `/v1/projects/-/serviceAccounts/${accountEmailOf(project)}:signBlob`
+    const payload = Buffer.from('kovo').toString('base64')
+    const signedBlob = as => post('iamcredentials.googleapis.com', signBlob, { payload }, { authorization: `Bearer ${as}` })
+    await must("a signature as the lab's service account", signedBlob(administrator))
+    const unsigned = "a signature as the lab's service account with a made-up access token"
+    await refuses(unsigned, signedBlob(madeUp()), 401, wrongAdministrator().message)
     const stranger = { token: customToken(strangersKey), returnSecureToken: true }
     await refuses('a custom token signed with another key', call('signInWithCustomToken', stranger), 400, 'INVALID_CUSTOM_TOKEN')
     const strangersWebKey = `AIza${madeUp().slice(0, 35)}`

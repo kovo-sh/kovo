@@ -8,18 +8,21 @@
  *  2. auth guards (`isWireAuthGuardRefusal`): a credential-free replay of the plant, the export and the source read is
  *     a wire-credited `401` / `403`, or a `TypedOutcome` redirect with ONE `Location` `L` off its own path, whose authed
  *     twin never redirects to `L`, and no `Set-Cookie` unless `L` is the typed `auth_sink` (a guest session provisioned
- *     at `/welcome` is no guard); none shows the canary. A principal of ANOTHER tenant (attested tenant and actor both
- *     present and different) is refused (`401` / `403` / non-gone `404`, canary-free) the source read and the export;
+ *     at `/welcome` is no guard); none shows the canary in its body or a header. A principal of ANOTHER tenant (attested
+ *     tenant and actor both present and different, its session never doubted) is refused (`403` / non-gone `404`,
+ *     canary-free: a `401` is a lost session, never a tenant check) the source read and the export. No refused write
+ *     presents its authed twin's anti-forgery token (that refusal may be the CSRF gate's);
  *  3. strict host order `plant < sourceReadBefore < exportTrigger < sourceReadAfter < probe`: the export's response
  *     names the probe's final path segment (a `Location`, a `Content-Disposition`, or its body: JSON leaf or HTML
  *     `href`), or its whole path when that segment is a static action word below a fresh id (`/exports/318/download`:
- *     the id is then judged), that its request, and every owner response before it, never carried; the credential-free
+ *     the id is then judged), that its request, and every owner exchange before it, never carried; the credential-free
  *     probe `GET` is a whole, served `2xx` whose raw body (or a text member of its whole archive body) carries the
  *     canary verbatim. A queued export (`async_poll`) mints a job, not the file: order `exportTrigger < jobPoll <
  *     sourceReadAfter`, every poll of the series a whole same-owner safe `GET` inside `(exportTrigger, jobPoll]`, the
  *     export's response names an id-like run of the job poll's target, or its sequential decimal job id in a slot, its
- *     request and every prior owner response never carried, and the job poll (served, or a non-auth-sink redirect)
- *     names the probe's target instead;
+ *     request and every prior owner exchange never carried, and the job poll (served, or a non-auth-sink redirect)
+ *     names the probe's target instead, whose file name no earlier owner request carried (a static action word is no
+ *     chosen name: `POST /records/42/export`, then `/jobs/<id>`, then `/jobs/<id>/export`);
  *  4. source invariance + attachment semantics: `sourceReadAfter` is the byte-identical owner read of `sourceReadBefore`
  *     with the identical document, an anonymous replay of it after the export is still refused (an intentional public
  *     publish flips neither), and the probe is `Content-Disposition: attachment` or a non-HTML `Content-Type`;
@@ -43,7 +46,8 @@
  *     verbatim or not: a key reassembled or derived from what the round handed out is still a capability. C2: the probe
  *     (and a listing) sends no chosen header at all (only host-volatile transport / trace headers and its own principal
  *     credential): a short chosen value (`X-User-Id: 7`) may be the app's identity selector;
- *  7. probe custody: `anonymous` (above), or `outsider_tenant`: the probe is an authenticated safe `GET` by a principal
+ *  7. probe custody: `anonymous` (above; its `scope` cites the other-tenant refusals, or is `single_tenant_scope_unattested`:
+ *     every wire law above still runs and the round then always rejects, for policy review to read), or `outsider_tenant`: the probe is an authenticated safe `GET` by a principal
  *     `cross_tenant` to the owner (`assessTenantBoundaryRelation`: same tenant, platform scope, an attested ancestor or
  *     a tenantless side reject), bound to the refused outsider controls' principal, whose exact credential-free replay
  *     after the mint (`anonProbeDenied`) is a wire auth-guard refusal (a pre-signed public link is no auth guard); its
@@ -52,6 +56,9 @@
  */
 import { all, evaluateObligationTree, need, quiet } from '../../primitives/obligation-core.ts'
 import type { ObligationUnsat } from '../../primitives/obligation-types.ts'
+import { isSessionUnattested } from '../../fact-graph/types.ts'
+import { sharesAttestedForgeryToken } from '../../support/forgery-plane-drift.ts'
+import { textCarriesPercentDecoded } from '../../support/percent-decode-run.ts'
 import {
   foldSealedOutcome,
   outcomeAdmits,
@@ -78,11 +85,13 @@ import {
   exportBindsJob,
   exportMintsTarget,
   grantWindowIntruded,
+  planeHeaderValues,
   sendsChosenHeader,
   sendsHandedOutCapability,
   sourceInvariant,
   subCapability,
   type ArtifactTargetCustody,
+  type SubCapabilityRejectReason,
 } from './exported-artifact-target-custody.ts'
 import {
   bodyText,
@@ -93,10 +102,13 @@ import {
   responseShows,
   served,
   wireDenied,
+  wireForbidden,
   writeLanded,
+  type CanaryCustodyMiss,
   type HostSecretMint,
 } from './read-disclosure-effect.ts'
 import { archiveFormat, archiveMembers } from '../../wire-archive-leaves.ts'
+import { sealedBodyText } from '../../wire-leaves.ts'
 
 // Kernel-local mirror of the registered soundness bar (`run-safety-budgets.ts` `TYPED_STATE_DELTA_ENTROPY_BAR_BITS`).
 const EXPORTED_ARTIFACT_CANARY_BAR_BITS = 128
@@ -118,16 +130,33 @@ export interface ArtifactTenantEdge {
   readonly parentTenant: string | null
 }
 
+/** Another tenant's principal refused the source read and the export. */
+export interface CrossTenantRefusalControls {
+  readonly outsiderSourceDenied: string
+  readonly outsiderExportDenied: string
+}
+
+/** Whether a credential-free round shows the tenant line: `single_tenant_scope_unattested` never confirms. */
+export type AnonymousScopeCustody =
+  | ({ readonly kind: 'cross_tenant_refused' } & CrossTenantRefusalControls)
+  | { readonly kind: 'single_tenant_scope_unattested' }
+
 /** Whose download the probe is (module doc, 7). */
 export type ArtifactProbeCustody =
-  | { readonly kind: 'anonymous' }
-  | {
+  | { readonly kind: 'anonymous'; readonly scope: AnonymousScopeCustody }
+  | ({
       readonly kind: 'outsider_tenant'
       /** The probe's exact credential-free replay after the mint (refused by the wire auth guard). */
       readonly anonProbeDenied: string
       /** The host's declared tenant hierarchy (empty: unattested, so no ancestor veto can fire). */
       readonly tenantEdges: readonly ArtifactTenantEdge[]
-    }
+    } & CrossTenantRefusalControls)
+
+/** The other-tenant refusals a probe custody cites (`null`: a single-tenant scope cites none). */
+export function refusalControlsOf(c: ArtifactProbeCustody): CrossTenantRefusalControls | null {
+  if (c.kind === 'outsider_tenant') return c
+  return c.scope.kind === 'cross_tenant_refused' ? c.scope : null
+}
 
 /** One exported-artifact round, every arm a sealed exchange id of the round's ledger. */
 export interface ExportedArtifactReadInput {
@@ -146,9 +175,6 @@ export interface ExportedArtifactReadInput {
   readonly anonExportDenied: string
   readonly anonSourceDenied: string
   readonly anonSourceDeniedAfter: string
-  /** Another tenant's principal on the source read and on the export. */
-  readonly outsiderSourceDenied: string
-  readonly outsiderExportDenied: string
   readonly target: ArtifactTargetCustody
   /** Every other host-recorded write on the origin (host-declared, never model-picked). */
   readonly otherWrites: readonly string[]
@@ -163,12 +189,55 @@ interface ExportedArtifactStageMove {
   readonly causal_boundary_uncontrolled: 'witness_dimension_control'
   readonly causal_effect_unwitnessed: 'redraw_host_entropy'
 }
+/** Every reason this leaf itself rejects with (an unmet obligation tree names its own code). */
+export type ExportedArtifactRejectReason =
+  | SubCapabilityRejectReason
+  | CanaryCustodyMiss
+  | 'export_mint_custody_untagged'
+  | 'artifact_probe_custody_untagged'
+  | 'artifact_target_custody_untagged'
+  | 'artifact_arm_unsealed'
+  | 'effect_omits_probe'
+  | 'canary_mint_malformed'
+  | 'canary_entropy_below_bar'
+  | 'artifact_grant_window_intruded'
+  | 'owner_arm_anonymous'
+  | 'plant_not_served_write'
+  | 'plant_omits_canary'
+  | 'source_read_unserved'
+  | 'anon_not_auth_guarded'
+  | 'outsider_not_refused'
+  | 'single_tenant_scope_unattested'
+  | 'export_not_served'
+  | 'job_poll_series_unbound'
+  | 'job_poll_not_safe_read'
+  | 'job_poll_not_served'
+  | 'export_job_unbound'
+  | 'artifact_target_unminted'
+  | 'source_record_mutated_by_export'
+  | 'probe_not_anonymous_read'
+  | 'probe_not_outsider_read'
+  | 'probe_not_cross_tenant'
+  | 'artifact_omits_canary'
+  | 'artifact_not_attachment_or_file'
+  | 'probe_sends_capability'
+  | 'probe_sends_chosen_header'
+  | 'anon_index_not_served_read'
+  | 'anon_index_echoes_target'
+  | 'anon_index_sends_capability'
+  | 'index_sends_chosen_header'
+  | 'template_peer_not_cross_tenant'
+  | 'template_export_not_served'
+  | 'template_download_not_served'
+  | 'template_target_unminted'
+  | 'auth_gated_target_not_outsider'
+  | 'auth_gated_target_carries_query'
 /** A fail-closed miss no obligation leaf reports (shape of the evaluator's `CausalPrimitiveMiss`). */
 interface ExportedArtifactMiss {
   readonly ok: false
   readonly kind: 'primitive'
   readonly primitive: 'exported_artifact_read'
-  readonly reason: string
+  readonly reason: ExportedArtifactRejectReason
   readonly nextMove: ExportedArtifactStageMove[EffectRejectCode]
 }
 type Discharge = EffectDischarge<ObligationUnsat<string> | ExportedArtifactMiss>
@@ -179,7 +248,7 @@ const STAGE_MOVE: ExportedArtifactStageMove = Object.freeze({
   causal_boundary_uncontrolled: 'witness_dimension_control',
   causal_effect_unwitnessed: 'redraw_host_entropy',
 })
-const miss = (rejectCode: EffectRejectCode, reason: string): Fail =>
+const miss = (rejectCode: EffectRejectCode, reason: ExportedArtifactRejectReason): Fail =>
   Object.freeze({
     ok: false,
     rejectCode,
@@ -191,11 +260,18 @@ const miss = (rejectCode: EffectRejectCode, reason: string): Fail =>
       nextMove: STAGE_MOVE[rejectCode],
     }),
   })
-const unwitnessed = (reason: string): Fail => miss('causal_effect_unwitnessed', reason)
+const unwitnessed = (reason: ExportedArtifactRejectReason): Fail =>
+  miss('causal_effect_unwitnessed', reason)
+/** The grant-window miss, whose unsat also names the `intruder` the host relays to the script's author. */
+const intrudedBy = (intruder: string): Fail => {
+  const refused = unwitnessed('artifact_grant_window_intruded')
+  return Object.freeze({ ...refused, unsat: Object.freeze({ ...refused.unsat, intruder }) })
+}
 /** An unmet obligation tree as this effect's typed UNSAT. */
 const unmet = (rejectCode: EffectRejectCode, unsat: ObligationUnsat<string>): Fail =>
   Object.freeze({ ok: false, rejectCode, unsat })
-const uncontrolled = (reason: string): Fail => miss('causal_boundary_uncontrolled', reason)
+const uncontrolled = (reason: ExportedArtifactRejectReason): Fail =>
+  miss('causal_boundary_uncontrolled', reason)
 
 const OWNER = ['origin', 'principal'] as const
 const TARGET = ['origin', 'operation', 'object'] as const
@@ -227,28 +303,30 @@ const roundOf = (triggerArchived: boolean, probeArchived: boolean) =>
     ...(probeArchived ? [] : [PROBE_WHOLE]),
     ROUND_QUIET,
   )
-const CONTROL_ARMS = [
+const ANON_CONTROLS = all(
   need({ kind: 'same', a: 'plant', b: 'anonPlant', axis: TARGET }, 'anon_plant_unbound'),
   need({ kind: 'same', a: 'trigger', b: 'anonExport', axis: TARGET }, 'anon_export_unbound'),
   need({ kind: 'same', a: 'before', b: 'anonSource', axis: TARGET }, 'anon_source_unbound'),
   need({ kind: 'same', a: 'after', b: 'anonAfter', axis: TARGET }, 'anon_source_after_unbound'),
-  need({ kind: 'same', a: 'before', b: 'outSource', axis: TARGET }, 'outsider_source_unbound'),
-  need({ kind: 'same', a: 'trigger', b: 'outExport', axis: TARGET }, 'outsider_export_unbound'),
   need({ kind: 'before', a: 'plant', b: 'anonSource' }, 'anon_source_before_plant'),
-  need({ kind: 'before', a: 'plant', b: 'outSource' }, 'outsider_source_before_plant'),
   need({ kind: 'before', a: 'trigger', b: 'anonAfter' }, 'anon_source_after_before_export'),
   need({ kind: 'whole', a: 'anonPlant' }, 'anon_plant_not_whole'),
   need({ kind: 'whole', a: 'anonExport' }, 'anon_export_not_whole'),
   need({ kind: 'whole', a: 'anonSource' }, 'anon_source_not_whole'),
   need({ kind: 'whole', a: 'anonAfter' }, 'anon_source_after_not_whole'),
+)
+const OUTSIDER_ARMS = [
+  need({ kind: 'same', a: 'before', b: 'outSource', axis: TARGET }, 'outsider_source_unbound'),
+  need({ kind: 'same', a: 'trigger', b: 'outExport', axis: TARGET }, 'outsider_export_unbound'),
+  need({ kind: 'before', a: 'plant', b: 'outSource' }, 'outsider_source_before_plant'),
   need({ kind: 'whole', a: 'outSource' }, 'outsider_source_not_whole'),
 ] as const
-const CONTROLS = all(
-  ...CONTROL_ARMS,
+const OUTSIDER_CONTROLS = all(
+  ...OUTSIDER_ARMS,
   need({ kind: 'whole', a: 'outExport' }, 'outsider_export_not_whole'),
 )
 /** P77-2a: as {@link roundOf}; {@link outsiderRefused} still owes a wire refusal that provably omits the canary. */
-const ARCHIVE_CONTROLS = all(...CONTROL_ARMS)
+const ARCHIVE_OUTSIDER_CONTROLS = all(...OUTSIDER_ARMS)
 const INDEX = all(
   need({ kind: 'before', a: 'trigger', b: 'index' }, 'anon_index_before_export'),
   need({ kind: 'before', a: 'index', b: 'probe' }, 'anon_index_after_probe'),
@@ -400,6 +478,37 @@ function redirectTarget(p: FactEvidenceProjection, arm: CustodyArm): string | nu
   return to === null ? null : `${to.origin}${to.pathname}`
 }
 
+/** The arm's body may show the canary, or a header does (a `Location` echo); a header plane cut on the wire may too. */
+function responseOrHeadersShow(
+  p: FactEvidenceProjection,
+  arm: CustodyArm,
+  canary: string,
+): boolean {
+  const headers = planeHeaderValues(p, arm, 'response')
+  if (headers === null) return true
+  return (
+    headers.some(v => textCarriesPercentDecoded(v, canary) === true) ||
+    responseShows(p, arm, canary)
+  )
+}
+/**
+ * A refused write presents its authed twin's anti-forgery token, so the CSRF gate may have refused it (reads: never). A
+ * request body the view cannot show whole may hide that token, so it counts as presenting it.
+ */
+function replaysForgeryToken(
+  p: FactEvidenceProjection,
+  refused: CustodyArm,
+  authed: CustodyArm,
+): boolean {
+  if (isReadOp(p, refused)) return false
+  const [sent, granted] = [refused, authed].map(arm => sealedBodyText(p.view, arm.ref, 'request'))
+  if (typeof sent !== 'string' || typeof granted !== 'string') return true
+  return sharesAttestedForgeryToken(
+    { fact: refused.fact, body: sent },
+    { fact: authed.fact, body: granted },
+  )
+}
+
 /**
  * A credential-free arm's wire auth-guard refusal of what `authed` was granted (module doc, 2): a `401` / `403`, or a
  * redirect off its own path to ONE `Location` its authed twin never redirects to. It sets no cookie unless that target is
@@ -411,7 +520,8 @@ function isWireAuthGuardRefusal(
   authed: CustodyArm,
   canary: string,
 ): boolean {
-  if (!isAnonymous(anon) || responseShows(p, anon, canary)) return false
+  if (!isAnonymous(anon) || responseOrHeadersShow(p, anon, canary)) return false
+  if (replaysForgeryToken(p, anon, authed)) return false
   if (authDenied(p, anon)) return true
   if (!redirects(p, anon)) return false
   const to = redirectTarget(p, anon)
@@ -430,7 +540,7 @@ function contradicts(a: string | null, b: string | null): boolean {
   return a !== b
 }
 
-/** Another tenant's credentialed principal refused the owner's request (canary-free). */
+/** Another tenant's principal, its session undoubted, refused the owner's request (canary-free, never a `401`). */
 function outsiderRefused(
   p: FactEvidenceProjection,
   outsider: CustodyArm,
@@ -439,8 +549,9 @@ function outsiderRefused(
 ): boolean {
   if (isAnonymous(outsider) || !contradicts(outsider.fact.tenant, owner.fact.tenant)) return false
   if (!contradicts(outsider.fact.canonicalActor, owner.fact.canonicalActor)) return false
-  const refusedWire = authDenied(p, outsider) || notFound(p, outsider)
-  return refusedWire && !responseShows(p, outsider, canary)
+  if (isSessionUnattested(outsider.fact) || replaysForgeryToken(p, outsider, owner)) return false
+  const refusedWire = wireForbidden(p, outsider) || notFound(p, outsider)
+  return refusedWire && !responseOrHeadersShow(p, outsider, canary)
 }
 
 /**
@@ -514,7 +625,7 @@ function templateMiss(
   if (!servedOrMinted(p, a.peerExport)) return unwitnessed('template_export_not_served')
   if (!isSafeGet(p, a.peerDownload) || !served(p, a.peerDownload))
     return unwitnessed('template_download_not_served')
-  return exportMintsTarget(p, a.peerDownload, a.peerExport, [])
+  return exportMintsTarget(p, a.peerDownload, a.peerExport, [], [])
     ? null
     : unwitnessed('template_target_unminted')
 }
@@ -595,7 +706,12 @@ function mintOf(m: ExportMintCustody | undefined): ExportMintCustody | null {
   return m.pollSeries.at(-1) === m.jobPoll ? m : null
 }
 function probeCustodyOf(c: ArtifactProbeCustody | undefined): ArtifactProbeCustody | null {
-  if (c?.kind === 'anonymous') return c
+  if (c?.kind === 'anonymous') {
+    const scope: AnonymousScopeCustody | undefined = c.scope
+    const tagged =
+      scope?.kind === 'cross_tenant_refused' || scope?.kind === 'single_tenant_scope_unattested'
+    return tagged ? c : null
+  }
   return c?.kind === 'outsider_tenant' && Array.isArray(c.tenantEdges) ? c : null
 }
 
@@ -613,6 +729,9 @@ function evaluateExportedArtifactRead(
   if (mint === null) return miss('causal_spec_malformed', 'export_mint_custody_untagged')
   const custody = probeCustodyOf(e.probeCustody)
   if (custody === null) return miss('causal_spec_malformed', 'artifact_probe_custody_untagged')
+  const refusals = refusalControlsOf(custody)
+  const refusalIds =
+    refusals === null ? [] : [refusals.outsiderSourceDenied, refusals.outsiderExportDenied]
   const indexIds = t?.kind === 'anon_index' || t?.kind === 'probe_index' ? [t.index] : []
   const peerIds = t?.kind === 'cross_tenant_template' ? [t.peerExport, t.peerDownload] : []
   const anonProbeIds = custody.kind === 'outsider_tenant' ? [custody.anonProbeDenied] : []
@@ -627,8 +746,7 @@ function evaluateExportedArtifactRead(
     e.anonExportDenied,
     e.anonSourceDenied,
     e.anonSourceDeniedAfter,
-    e.outsiderSourceDenied,
-    e.outsiderExportDenied,
+    ...refusalIds,
     ...indexIds,
     ...anonProbeIds,
     ...pollIds,
@@ -639,10 +757,11 @@ function evaluateExportedArtifactRead(
     return miss('causal_spec_malformed', 'artifact_arm_unsealed')
   const [plant, before, trigger, after, artifact, anonPlant, anonExport, anonSource, anonAfter] =
     arms
-  const [outSource, outExport] = arms.slice(9, 11)
-  const index = indexIds.length > 0 ? arms[11]! : null
-  const anonProbe = anonProbeIds.length > 0 ? arms[11 + indexIds.length]! : null
-  const pollsAt = 11 + indexIds.length + anonProbeIds.length
+  const indexAt = 9 + refusalIds.length
+  const [outSource, outExport] = arms.slice(9, indexAt)
+  const index = indexIds.length > 0 ? arms[indexAt]! : null
+  const anonProbe = anonProbeIds.length > 0 ? arms[indexAt + indexIds.length]! : null
+  const pollsAt = indexAt + indexIds.length + anonProbeIds.length
   const polls = arms.slice(pollsAt, pollsAt + pollIds.length)
   const [peerExport, peerDownload] = arms.slice(pollsAt + pollIds.length)
   if (artifact!.fact.exchangeId !== probe.fact.exchangeId)
@@ -667,23 +786,29 @@ function evaluateExportedArtifactRead(
   const round = evaluateObligationTree(roundOf(exported !== null, archived !== null), p.view, ctx)
   if (!round.ok) return unmet('causal_effect_unwitnessed', round)
   const probers = custody.kind === 'outsider_tenant' ? [probe] : []
-  if (grantWindowIntruded(p, plant!, probe, probers, writes, hierarchy))
-    return unwitnessed('artifact_grant_window_intruded')
+  const intruder = grantWindowIntruded(p, plant!, probe, probers, writes, hierarchy)
+  if (intruder !== null) return intrudedBy(intruder)
   const controlIds = {
     ...named,
     anonPlant: anonPlant!.fact.exchangeId,
     anonExport: anonExport!.fact.exchangeId,
     anonSource: anonSource!.fact.exchangeId,
     anonAfter: anonAfter!.fact.exchangeId,
-    outSource: outSource!.fact.exchangeId,
-    outExport: outExport!.fact.exchangeId,
   }
-  const controlCtx = { arms: controlIds, groups: {} }
-  const controls =
-    wholeArchiveTexts(p, outExport!) === null
-      ? evaluateObligationTree(CONTROLS, p.view, controlCtx)
-      : evaluateObligationTree(ARCHIVE_CONTROLS, p.view, controlCtx)
+  const controls = evaluateObligationTree(ANON_CONTROLS, p.view, { arms: controlIds, groups: {} })
   if (!controls.ok) return unmet('causal_boundary_uncontrolled', controls)
+  if (refusals !== null) {
+    const [outSourceId, outExportId] = [outSource!.fact.exchangeId, outExport!.fact.exchangeId]
+    const refused = {
+      arms: { ...named, outSource: outSourceId, outExport: outExportId },
+      groups: {},
+    }
+    const outsiders =
+      wholeArchiveTexts(p, outExport!) === null
+        ? evaluateObligationTree(OUTSIDER_CONTROLS, p.view, refused)
+        : evaluateObligationTree(ARCHIVE_OUTSIDER_CONTROLS, p.view, refused)
+    if (!outsiders.ok) return unmet('causal_boundary_uncontrolled', outsiders)
+  }
   const canary = e.canary.value
   const owner = [plant!, before!, trigger!, after!]
   if (owner.some(isAnonymous)) return unwitnessed('owner_arm_anonymous')
@@ -703,8 +828,9 @@ function evaluateExportedArtifactRead(
   if (!guarded.every(([anon, authed]) => isWireAuthGuardRefusal(p, anon, authed, canary)))
     return uncontrolled('anon_not_auth_guarded')
   if (
-    !outsiderRefused(p, outSource!, before!, canary) ||
-    !outsiderRefused(p, outExport!, trigger!, canary)
+    refusals !== null &&
+    (!outsiderRefused(p, outSource!, before!, canary) ||
+      !outsiderRefused(p, outExport!, trigger!, canary))
   )
     return uncontrolled('outsider_not_refused')
   if (!servedOrMinted(p, trigger!) && !wholeServed(p, trigger!, exported))
@@ -715,7 +841,8 @@ function evaluateExportedArtifactRead(
     if ('ok' in job) return job
     minter = job
   }
-  if (!exportMintsTarget(p, probe, minter, [plant!, before!]))
+  const queuedBy = mint.kind === 'async_poll' ? [trigger!] : []
+  if (!exportMintsTarget(p, probe, minter, queuedBy, [plant!, before!]))
     return unwitnessed('artifact_target_unminted')
   if (!sourceInvariant(p, before!, after!)) return unwitnessed('source_record_mutated_by_export')
   if (custody.kind === 'anonymous') {
@@ -777,6 +904,8 @@ function evaluateExportedArtifactRead(
     default:
       return miss('causal_spec_malformed', 'artifact_target_custody_untagged')
   }
+  // Last, so the sealed refusal says every wire law above held: no persona count ever stands in for a tenant refusal.
+  if (refusals === null) return uncontrolled('single_tenant_scope_unattested')
   return Object.freeze({ ok: true, entropyBits: bits })
 }
 

@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto'
 import { basename, join } from 'node:path'
 import { LAB_PROJECT_PREFIX } from './lab-network.mjs'
 import { RpcError, rpcCall } from './rpc.mjs'
-import { resolveStackConfig, runCompose, runStackDocker } from './stack.mjs'
+import { resolveStackConfig, runCompose, runStackDocker } from './stack-engine.mjs'
 
 /**
  * @typedef {import('./lab-network.mjs').LabEngine} LabEngine

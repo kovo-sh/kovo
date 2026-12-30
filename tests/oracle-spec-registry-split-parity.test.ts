@@ -116,6 +116,8 @@
  * The summary and note sentences on an unlisted proxy-identity header (its bare denied control, its source review)
  * re-pinned auth_bypass, the rest of its spec byte-identical.
  * The example comment on loading a cookie or CSRF page before the first arm re-pinned xff_ratelimit_bypass.
+ * The one-persona pairing (`personas: 'any'`, `confirmedPairing: 'cross_tenant'`), its summary and note, and the examples
+ * with `a` as the owner re-pinned exported_artifact_download.
  * The kernel class naming the route's own taxonomy entry (it was `auth_bypass`) re-pinned forced_session_invalidation, the
  * rest of its spec byte-identical.
  */
@@ -150,7 +152,7 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['route:auth_state_machine', 'ff76d24962d45716'],
   ['route:header_contract', '21dc8aca4d5fa9cb'],
   ['route:missing_authentication', 'fc46043630d482e1'],
-  ['route:exported_artifact_download', 'b0645d661f20a85e'],
+  ['route:exported_artifact_download', '080e787b132f0e58'],
   ['route:anti_abuse_parity', '7c1edc484ab27e63'],
   ['route:signed_url_upload_policy', '940e77d19580f48a'],
   ['route:egress_exfil', '50ad6a1fd41f91c9'],
@@ -174,7 +176,7 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['v8_family:parser_cache_differential', '529bf35b5dc4735a'],
   ['v8_family:cross_surface_pivot', '0b7bb4e2a391a9de'],
 ]
-const PRE_SPLIT_REGISTRY_SHA256 = '171fb41ee8c9296ed2d6781a4de3256b128b99266efad7619dfb4ff63029a14d'
+const PRE_SPLIT_REGISTRY_SHA256 = '784511f80004fb5acc479f883b322ad632e9632544615e04a365d8b8eedf9e02'
 
 describe('oracle-spec-registry per-route rows: byte parity', () => {
   it('every resolved oracle spec matches its pre-split digest, in routing-table order', () => {

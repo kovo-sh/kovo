@@ -43,6 +43,7 @@ import { type HostExchangeFactInput, HostFactLog } from '../src/server/host-fact
 import { primedEventStore } from './helpers/primed-event-store.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 import { createTestExecutionSeam, createTestSeamBridgeState } from './helpers/seam-test-factory.ts'
+import { declareClosedSchema } from './helpers/closed-schema.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 const brokerStore = primedEventStore('p80-2a-wire-param-frontier', after)
@@ -192,6 +193,7 @@ function run() {
   /** Settle every family on the exchange a probe of its own drew. */
   const prove = async (path: string): Promise<void> => {
     const exchangeId = await get(path)
+    declareClosedSchema(ledger, origin, `GET ${path.split('?', 1)[0]}`)
     for (const [oracle, reasonCode] of REFUTED) {
       const bumps: string[] = []
       recordProveVerdict(
@@ -359,6 +361,7 @@ describe('the open work of one route', () => {
     assert.ok(read.kind === 'loaded')
     const resumed = run()
     resumed.ledger.restore(read.surface)
+    declareClosedSchema(resumed.ledger, origin, 'GET /api/items') // a resumed run reads its specs again
     assert.deepEqual(resumed.open(), [BETA])
   })
 })

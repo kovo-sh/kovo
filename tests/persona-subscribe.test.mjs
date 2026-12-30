@@ -5,17 +5,18 @@
  * account is refused before anything is called.
  *
  * The fake is the real one (the compatibility layer's Stripe over a loopback stand-in for Emulate, with a receiver that
- * checks webhook signatures); `docker exec` runs the command's own `node -e` script on this machine. The Kovo server is a
- * loopback fake speaking the CLI's wire format. No Docker, real Stripe, network or real home directory.
+ * checks webhook signatures); `docker exec` runs the command's own `node -e` script on this machine, the first time in a
+ * Node of its own and then in one helper process (`cheap-starts-node-e.mjs`). The Kovo server is a loopback fake speaking
+ * the CLI's wire format. No Docker, real Stripe, network or real home directory.
  */
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import test from 'node:test'
+import test, { after } from 'node:test'
 import { pathToFileURL } from 'node:url'
-import { spawnAsync } from './helpers/spawn-async.ts'
+import { nodeEvalRunner } from './helpers/cheap-starts-node-e.mjs'
 import { KEY, SECRET, lab as stripeLab } from './helpers/stripe-lab.mjs'
 
 const ROOT = resolve(import.meta.dirname, '..')
@@ -37,6 +38,9 @@ const PRO = {
   unit_amount: 3000,
   recurring: { interval: 'month' },
 }
+
+const nodeEval = nodeEvalRunner(ROOT)
+after(() => nodeEval.stop())
 
 const persona = (handle, n, loginConfig) => ({
   id: `33333333-3333-4333-8333-33333333333${n}`,
@@ -130,13 +134,10 @@ async function setup(t, { vendor = { use: 'fake', decidedBy: 'kovo' }, answer, p
         stderr: '',
       }
     assert.deepEqual(argv.slice(at, at + 5), ['exec', '-i', CONTAINER, 'node', '-e'])
-    const script = { cwd: root, input: options.input, signal: t.signal }
-    const { status, stdout, stderr } = await spawnAsync(
-      t,
-      process.execPath,
-      argv.slice(at + 4),
-      script,
-    )
+    const { status, stdout, stderr } = await nodeEval.run(t, argv.slice(at + 5), {
+      cwd: root,
+      input: options.input,
+    })
     return { code: status, stdout, stderr }
   }
   const run = async argv => {

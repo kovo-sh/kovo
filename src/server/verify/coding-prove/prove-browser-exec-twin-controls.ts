@@ -382,7 +382,8 @@ export function prewriteTwinForProbe(
   const renders = [...set.of(probe.persona).values()]
   const exact = renders.find(t => withoutFragment(t.documentLoad.finalUrl) === doc)
   if (exact !== undefined) return sweptRecordOf(state, exact, CLEAN_TWIN_TAG)
-  const standIns = renders
+  const standIns = set
+    .standInsOf(probe.persona)
     .map(t => sweptRecordOf(state, t, CLEAN_TWIN_TAG))
     .filter(t => storedTwinParityDrift(probe, t, mint.nonce) === null)
   return (

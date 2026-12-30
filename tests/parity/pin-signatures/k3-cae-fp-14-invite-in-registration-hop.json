@@ -1,0 +1,4 @@
+{
+  "id": "k3-cae-fp-14-invite-in-registration-hop",
+  "signature": "cross_account_enrollment/argument_untraced+cross_principal_handoff+foreign_consent_mutation"
+}

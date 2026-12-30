@@ -24,6 +24,7 @@ export const SMALL_CORPUS = [
   'c23-fp-conservation-burst-conserved-clean-twin.json',
   'cswsh-matrix-fp.json',
   'jwt-respelled-served-jws-30431cad129d-fp.json',
+  'k3-cae-tp-04-recovery-code-exchanged-short.json',
   'r305-c60cred-own-object-outside-body-strings-fp.json',
   'r305-cc-r3-k4-read-owner-grantee-0219dcce916b-fp.json',
   'r305-fsi-keyed-failure-both-reads-94f11c24bb37-fp.json',

@@ -18,10 +18,12 @@ import {
   readKernelInputSnapshot,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import {
+  causalCapsuleClaimsOf,
   causalKisVerdictOf,
   KIS_CAUSAL_SCHEMA_VERSION,
   type KisCausalProofInput,
 } from '../src/server/verify/replay/kis-causal-capsule.ts'
+import { upcastKisCausalCapsule } from '../src/server/verify/replay/kis-causal-capsule-upcast.ts'
 import { obligationMissCode } from '../src/server/verify/replay/kis-obligation-code.ts'
 import { KIS_INLINE_ONLY } from '../src/server/verify/replay/kis-v3-store-codec.ts'
 import { recordedAs } from './helpers/kis-interim-arm-identity.ts'
@@ -242,4 +244,78 @@ describe('an obligation miss keeps its concrete facts in the verdict reason', ()
     test(code, () => {
       assert.equal(obligationMissCode({ cause, code: 'leaf' }), `obligation:${code} code=leaf`)
     })
+})
+
+describe('exported_artifact_read capsules recorded before the refusals moved into the probe custody', () => {
+  const requestsOf = (id: string, key: string): KisCausalProofInput[] => {
+    const file = readFileSync(new URL(`./parity/corpus/${id}.json`, import.meta.url), 'utf8')
+    return (JSON.parse(file) as Record<string, { request: KisCausalProofInput }[]>)[key]!.map(
+      p => p.request,
+    )
+  }
+  /** The flat shape an older run persisted. */
+  function flat(request: KisCausalProofInput): Json {
+    const { probeCustody, ...rest } = JSON.parse(JSON.stringify(request)) as Json & {
+      probeCustody: Json
+    }
+    const { scope, ...custody } = probeCustody
+    const { outsiderSourceDenied, outsiderExportDenied, ...kept } = custody
+    const { kind: _tag, ...refusals } = (scope ?? {
+      ...{ kind: '', outsiderSourceDenied, outsiderExportDenied },
+    }) as Json
+    return { ...rest, ...refusals, probeCustody: kept }
+  }
+  const current = requestsOf('r305-async-export-fp', 'asyncExportPins')
+  const withRequest = (request: unknown): Json => ({ ...capsule(TP), causal: request })
+
+  test('both probe custodies upcast losslessly and read back as the current capsule', () => {
+    const kinds = new Set<string>()
+    for (const request of current) {
+      if (request.family !== 'exported_artifact_read') throw new Error('unreachable')
+      kinds.add(request.probeCustody.kind)
+      const old = flat(request)
+      assert.ok('outsiderSourceDenied' in old && !('scope' in (old.probeCustody as Json)))
+      const up = upcastKisCausalCapsule({ schemaVersion: 3, causal: old })
+      assert.deepEqual(up?.causal, request)
+      const read1 = read(withRequest(old))
+      assert.equal(read1.ok, true, read1.ok ? '' : read1.reason)
+      assert.deepEqual(read1, read(withRequest(request)))
+    }
+    assert.deepEqual([...kinds].sort(), ['anonymous', 'outsider_tenant'])
+  })
+
+  test('a current capsule is untouched; a half-flat, doubled or unknown custody is refused whole', () => {
+    const request = current.find(
+      r => r.family === 'exported_artifact_read' && r.probeCustody.kind === 'anonymous',
+    )!
+    const now = { schemaVersion: 3, causal: request as unknown as Json }
+    assert.equal(upcastKisCausalCapsule(now), now)
+    const old = flat(request)
+    const { outsiderExportDenied: _dropped, ...half } = old
+    const doubled = {
+      ...(request as unknown as Json),
+      outsiderSourceDenied: 'x',
+      outsiderExportDenied: 'y',
+    }
+    const forged = { ...old, probeCustody: { kind: 'same_tenant' } }
+    const untaggedScope = { ...(request as unknown as Json), probeCustody: { kind: 'anonymous' } }
+    for (const bad of [half, doubled, forged, untaggedScope])
+      assert.deepEqual(read(withRequest(bad)), { ok: false, reason: 'invalid_capsule' })
+  })
+
+  test('the claims name the anonymous replay of an outsider probe, and no outsider for a one-tenant round', () => {
+    const outsider = current.find(
+      r => r.family === 'exported_artifact_read' && r.probeCustody.kind === 'outsider_tenant',
+    )!
+    if (outsider.family !== 'exported_artifact_read') throw new Error('unreachable')
+    const custody = outsider.probeCustody
+    if (custody.kind !== 'outsider_tenant') throw new Error('unreachable')
+    const claims = causalCapsuleClaimsOf(outsider)
+    assert.ok(claims.anonControls.includes(custody.anonProbeDenied))
+    assert.deepEqual(claims.controls, [custody.outsiderSourceDenied, custody.outsiderExportDenied])
+    const scope = { kind: 'single_tenant_scope_unattested' } as const
+    const single = { ...outsider, probeCustody: { kind: 'anonymous', scope } } as const
+    assert.deepEqual(causalCapsuleClaimsOf(single).controls, [])
+    assert.equal(read(withRequest(single)).ok, true)
+  })
 })

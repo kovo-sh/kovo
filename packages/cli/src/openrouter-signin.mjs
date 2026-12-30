@@ -15,8 +15,8 @@ import { startDetachedNode } from './detached-process.mjs'
 import { readPrivateFile, writePrivateFile } from './private-file.mjs'
 import { isRemoteSession, keyPromptCommand, prepareOpenRouter, remoteKeySteps, saveOpenRouter, SIGN_IN_TIMEOUT_MS } from './openrouter-auth.mjs'
 import { redactText } from './fix-prompt.mjs'
-import { resolveConnection } from './rpc.mjs'
-import { runWindowsPowerShell } from './runtime/index.mjs'
+import { loadOffAnswer, resolveConnection } from './rpc.mjs'
+import { runWindowsPowerShell } from './runtime/command-context.mjs'
 import { SIGN_IN_STAGES } from './setup-state.mjs'
 import { recordSignInFailure, supersedeSignInFailure } from './signin-failure.mjs'
 import { CliError, createContext } from './util.mjs'
@@ -365,6 +365,6 @@ export async function browserSignIn(ctx, home, options) {
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const config = JSON.parse(process.argv[2] ?? '{}')
   const ctx = createContext({ env: process.env, stdout: () => {}, stderr: () => {} })
-  await runSignInListener(ctx, config)
-  process.exit(0)
+  // No `await` here: what `loadOffAnswer` loads is built on this module too, and would wait for its end.
+  void loadOffAnswer().then(() => runSignInListener(ctx, config)).then(() => process.exit(0))
 }

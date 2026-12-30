@@ -21,8 +21,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs'
-import { createServer, type IncomingHttpHeaders, request } from 'node:http'
-import type { AddressInfo } from 'node:net'
+import { request } from 'node:http'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -71,6 +70,14 @@ const commit = process.env.KOVO_RUN_VIEWER_COMMIT
 writeFileSync('tools/run-viewer/dist/index.html', '<title>pages</title>')
 writeFileSync('tools/run-viewer/dist/viewer-build.json', JSON.stringify({ commit }))
 writeFileSync('tools/run-viewer/ui-modules.json', JSON.stringify(['src/components/shared-part.ts']))
+`
+
+/** Loaded into the updater: notes each request made with `node:http` or `fetch`, wherever it goes. */
+const RECORDER = (file: string) => `
+import { appendFileSync } from 'node:fs'
+import { subscribe } from 'node:diagnostics_channel'
+for (const channel of ['http.client.request.start', 'undici:request:create'])
+  subscribe(channel, ({ request }) => appendFileSync(${JSON.stringify(file)}, request.method + '\\n'))
 `
 
 function command(file: string, args: readonly string[], cwd: string): string {
@@ -123,6 +130,9 @@ cd "${app}/current"
   --allowed-hosts ${HOST} >/dev/null 2>&1 &
 echo $! >"${pidFile}"`,
   )
+  const recorder = join(home, 'recorder.mjs')
+  const requests = join(home, 'requests')
+  writeFileSync(recorder, RECORDER(requests))
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     PATH: `${bin}:${process.env.PATH}`,
@@ -159,17 +169,17 @@ echo $! >"${pidFile}"`,
         cpSync(join(REPO, path), join(checkout, path), { recursive: true })
       assert.equal(existsSync(join(checkout, 'node_modules')), false)
     },
-    /** Nobody is told, unless a test names its own stand-in for the room. */
-    async update(notifyUrl = '', extra: readonly string[] = []) {
+    async update(extra: readonly string[] = []) {
       const args = ['--app', app, '--roots', runs, '--auth', 'none', '--live', `unix:${socket}`]
       const { child } = spawnDisposable(
         t,
         process.execPath,
         [
+          ...['--import', recorder],
           join(checkout, DEPLOY, 'update-devbox.mts'),
           ...[...args, '--live-host', HOST, '--live-wait-seconds', '4'],
           ...['--build-workers', WORKER, '--remote-repo', REPO, '--build-dir', '~/build'],
-          ...['--notify-url', notifyUrl, ...extra],
+          ...extra,
         ],
         { env, stdio: ['ignore', 'pipe', 'pipe'] },
       )
@@ -189,6 +199,8 @@ echo $! >"${pidFile}"`,
     link: (name: string) =>
       existsSync(join(app, name)) ? basename(readlinkSync(join(app, name))) : null,
     status: () => JSON.parse(readFileSync(join(app, 'status.json'), 'utf8')),
+    /** The method of every HTTP request the updater itself has made so far. */
+    requests: () => readFileSync(requests, 'utf8').trim().split('\n'),
     async ask(path: string) {
       const response = await new Promise<import('node:http').IncomingMessage>((done, fail) => {
         request({ socketPath: socket, path, headers: { host: HOST }, agent: false }, done)
@@ -244,39 +256,6 @@ echo '{"type":"module"}' >node_modules/vite/package.json`,
   return { box, first }
 }
 
-/** A stand-in for the room's chat address. */
-async function room(t: TestContext) {
-  const posts: { method?: string; headers: IncomingHttpHeaders; body: unknown }[] = []
-  const answer = { status: 200 }
-  const http = createServer(async (incoming, response) => {
-    let text = ''
-    for await (const chunk of incoming.setEncoding('utf8')) text += String(chunk)
-    posts.push({ method: incoming.method, headers: incoming.headers, body: JSON.parse(text) })
-    response.writeHead(answer.status).end('{}')
-  })
-  http.listen(0, '127.0.0.1')
-  await once(http, 'listening')
-  t.after(() => {
-    http.closeAllConnections()
-    http.close()
-  })
-  return {
-    answer,
-    url: `http://127.0.0.1:${(http.address() as AddressInfo).port}/chat`,
-    /** The messages since the last call. */
-    take: (): string[] =>
-      posts.splice(0).map(({ method, headers, body }) => {
-        assert.deepEqual(
-          [method, headers['content-type'], headers.origin],
-          ['POST', 'application/json', undefined],
-        )
-        const { text, ...rest } = body as { text: string }
-        assert.deepEqual(rest, { route: false })
-        return text
-      }),
-  }
-}
-
 // Each has a devbox of its own, and mostly waits for other processes.
 describe('the devbox viewer updater', { concurrency: 4 }, () => {
   test('a change to anything the viewer is made of is released, and nothing else is', async t => {
@@ -329,12 +308,12 @@ describe('the devbox viewer updater', { concurrency: 4 }, () => {
     const { ino } = statSync(join(box.app, 'packages', packages!))
 
     const next = box.commit({ 'tools/run-viewer/ui/page.tsx': 'export {}' })
-    const none = await box.update('', ['--build-workers', 'away-1,away-2'])
+    const none = await box.update(['--build-workers', 'away-1,away-2'])
     assert.equal(none.code, 1)
     assert.match(none.output, /No worker could be reached[^]*away-1: no route[^]*away-2: no route/)
     assert.deepEqual([box.status().stage, box.link('current')], ['build', first])
 
-    const { code, output } = await box.update('', ['--build-workers', `away-1,${WORKER}`])
+    const { code, output } = await box.update(['--build-workers', `away-1,${WORKER}`])
     assert.equal(code, 0, output)
     await assertLive(box, next)
     assert.deepEqual(built(), [next], 'the worker keeps its last build only')
@@ -360,7 +339,7 @@ describe('the devbox viewer updater', { concurrency: 4 }, () => {
       ],
     ] as const) {
       writeFileSync(join(repo, DEPLOY, 'build-release.ts'), program)
-      const { code, output } = await box.update('', ['--worker-repo', `${WORKER}=${repo}`])
+      const { code, output } = await box.update(['--worker-repo', `${WORKER}=${repo}`])
       assert.equal(code, 1)
       assert.match(output, reason)
       assert.deepEqual([box.status().stage, box.link('current')], ['build', first])
@@ -372,7 +351,7 @@ describe('the devbox viewer updater', { concurrency: 4 }, () => {
       ['--remote-repo', 'a b'],
       ['--worker-repo', 'w1'],
     ])
-      assert.equal((await box.update('', wrong)).code, 2, wrong.join(' '))
+      assert.equal((await box.update(wrong)).code, 2, wrong.join(' '))
   })
 
   test('each update writes who may open the known vulnerabilities, or takes the list away', async t => {
@@ -385,18 +364,18 @@ describe('the devbox viewer updater', { concurrency: 4 }, () => {
     const status = JSON.stringify({ Self: { TailscaleIPs: ['100.64.0.9'] }, Peer })
     program('tailscale', `echo '${status}'`)
     program('ssh', 'echo 0.000; exit 28')
-    assert.equal((await box.update('', list)).code, 0)
+    assert.equal((await box.update(list)).code, 0)
     assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')).ips, ['100.64.0.7'])
 
     const Tags = ['tag:employee', 'tag:kovo-worker']
     const both = { ...Peer, b: { TailscaleIPs: ['100.64.0.8'], Tags } }
     const mixed = JSON.stringify({ Self: { TailscaleIPs: ['100.64.0.9'] }, Peer: both })
     program('tailscale', `echo '${mixed}'`)
-    assert.equal((await box.update('', list)).code, 0)
+    assert.equal((await box.update(list)).code, 0)
     assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')).ips, ['100.64.0.7'])
 
     program('ssh', 'echo 0.012')
-    const { code, output } = await box.update('', list)
+    const { code, output } = await box.update(list)
     assert.equal(code, 0)
     assert.match(output, /closed to everyone: w1 can connect to the viewer/)
     assert.equal(existsSync(file), false)
@@ -406,7 +385,7 @@ describe('the devbox viewer updater', { concurrency: 4 }, () => {
       list.slice(2),
       [...list.slice(0, 3), '-oProxyCommand=x'],
     ])
-      assert.notEqual((await box.update('', wrong)).code, 0, wrong.join(' '))
+      assert.notEqual((await box.update(wrong)).code, 0, wrong.join(' '))
   })
 
   test('a release that cannot be built or fails its check never touches the running viewer', async t => {
@@ -516,202 +495,99 @@ describe('the devbox viewer updater', { concurrency: 4 }, () => {
     await assertLive(box, first)
   })
 
-  test('a version that fails is announced once, in plain text, and so is the recovery', async t => {
-    const { box, first } = await running(t)
-    const { url, take } = await room(t)
-    const notice = join(box.app, 'failure-notice.json')
+  test('status.json has the whole error in plain text', async t => {
+    const { box } = await running(t)
     const a = box.commit({ 'tools/run-viewer/ui/broken.ts': '(' })
-    assert.equal((await box.update(url)).code, 1)
-    const { error } = box.status()
+    assert.equal((await box.update()).code, 1)
+    const { error, main } = box.status()
+    assert.equal(main, a)
     assert.match(error, /broken\.ts: Unexpected token NO_COLOR=1/)
     assert.ok(!error.includes('\u001b'), error)
-    const [text, ...others] = take()
-    assert.deepEqual(others, [])
-    assert.equal(
-      text,
-      `Run viewer update to ${a} failed (build). The viewer is still running ${first}.\n${error}`,
-    )
-    assert.equal(JSON.parse(readFileSync(notice, 'utf8')).main, a)
 
-    assert.equal((await box.update(url)).code, 1)
-    assert.deepEqual(take(), [])
-
-    // Without a fetch there is no new version to tell of.
-    const away = `${box.origin}-away`
-    renameSync(box.origin, away)
-    assert.equal((await box.update(url)).code, 1)
-    assert.deepEqual([box.status().stage, box.status().main, take()], ['fetch', null, []])
-    renameSync(away, box.origin)
-    assert.equal((await box.update(url)).code, 1)
-    assert.deepEqual(take(), [])
-
-    const long = `throw new Error('${'x'.repeat(5_000)}')`
-    const b = box.commit({
+    box.commit({
       'tools/run-viewer/ui/broken.ts': null,
-      'tools/run-viewer/server.mts': long,
+      'tools/run-viewer/server.mts': `throw new Error('${'x'.repeat(5_000)}')`,
     })
-    assert.equal((await box.update(url)).code, 1)
-    const second = take()
-    assert.equal(second.length, 1)
-    assert.ok(second[0]!.startsWith(`Run viewer update to ${b} failed (smoke).`), second[0])
-    assert.ok(second[0]!.endsWith(`… (cut; all of it is in ${join(box.app, 'status.json')})`))
-    assert.ok(second[0]!.length < box.status().error.length)
-
-    const fixed = box.commit({ 'tools/run-viewer/server.mts': `${server('ok')}// fixed` })
-    assert.equal((await box.update(url)).code, 0)
-    assert.deepEqual(take(), [`Run viewer update recovered: now running ${fixed}.`])
-    assert.equal(existsSync(notice), false)
-    assert.equal((await box.update(url)).code, 0)
-    assert.deepEqual([box.status().state, take()], ['up_to_date', []])
+    assert.equal((await box.update()).code, 1)
+    assert.equal(box.status().stage, 'smoke')
+    assert.ok(box.status().error.includes('x'.repeat(5_000)))
   })
 
-  test('a viewer that goes down is announced, even for a version already known to fail', async t => {
-    const { box, first } = await running(t)
-    const { url, take } = await room(t)
+  test('a viewer that goes down is reported as down until an update brings it back', async t => {
+    const { box } = await running(t)
     box.denyRestarts(true)
     const next = box.commit({ 'tools/run-viewer/ui/page.tsx': 'export {}' })
-    assert.equal((await box.update(url)).code, 1)
-    const still = take()
-    assert.equal(still.length, 1)
-    assert.match(still[0]!, new RegExp(`\\(live\\)\\. The viewer is still running ${first}\\.`))
+    assert.equal((await box.update()).code, 1)
+    assert.deepEqual([box.status().stage, box.status().isViewerDown], ['live', false])
 
     process.kill(Number(box.pid()))
-    assert.equal((await box.update(url)).code, 1)
-    assert.equal(box.status().isViewerDown, true)
-    const down = take()
-    assert.equal(down.length, 1)
-    assert.match(down[0]!, new RegExp(`\\(live\\)\\. THE VIEWER IS DOWN; [^]*${first}`))
-    assert.equal((await box.update(url)).code, 1)
-    assert.deepEqual(take(), [])
+    for (let i = 0; i < 2; i++) {
+      assert.equal((await box.update()).code, 1)
+      assert.deepEqual([box.status().stage, box.status().isViewerDown], ['live', true])
+    }
 
     box.denyRestarts(false)
-    assert.equal((await box.update(url)).code, 0)
-    assert.deepEqual(take(), [`Run viewer update recovered: now running ${next}.`])
+    assert.equal((await box.update()).code, 0)
+    assert.equal(box.status().state, 'updated')
     await assertLive(box, next)
   })
 
-  test('a message that does not get through is sent by the next update', async t => {
+  test('the time of the first failed fetch is kept until a fetch works, and nothing is posted', async t => {
     const { box } = await running(t)
-    const { url, take, answer } = await room(t)
-    const notice = join(box.app, 'failure-notice.json')
-    box.commit({ 'tools/run-viewer/ui/broken.ts': '(' })
-    // Nothing listens on port 1.
-    const unreachable = await box.update('http://127.0.0.1:1/chat')
-    assert.equal(unreachable.code, 1)
-    assert.match(unreachable.output, /Update notice not sent: fetch failed: ./)
-    assert.match(unreachable.output, /Viewer update failed \(build\)/)
-    answer.status = 500
-    const refused = await box.update(url)
-    assert.equal(refused.code, 1)
-    assert.match(refused.output, /Update notice not sent: the message was answered with HTTP 500/)
-    assert.deepEqual([take().length, existsSync(notice), box.status().stage], [1, false, 'build'])
-    answer.status = 200
-    assert.equal((await box.update(url)).code, 1)
-    assert.deepEqual([take().length, existsSync(notice)], [1, true])
-
-    box.commit({ 'tools/run-viewer/ui/broken.ts': null })
-    answer.status = 500
-    assert.equal((await box.update(url)).code, 0)
-    assert.deepEqual([take().length, existsSync(notice)], [1, true])
-    answer.status = 200
-    assert.equal((await box.update(url)).code, 0)
-    assert.deepEqual([take().length, existsSync(notice)], [1, false])
-
-    for (const wrong of ['localhost:8787/chat', 'file:///chat', 'nowhere']) {
-      const { code, output } = await box.update(wrong)
-      assert.equal(code, 2)
-      assert.match(output, /--notify-url must be an http or https URL/)
-    }
-  })
-
-  test('failed fetches are announced only once they have gone on for long enough', async t => {
-    const { box, first } = await running(t)
-    const { url, take, answer } = await room(t)
     const notice = join(box.app, 'failure-notice.json')
     const state = () => JSON.parse(readFileSync(notice, 'utf8'))
     const away = `${box.origin}-away`
-    const failFetch = async (...extra: string[]) => {
+    const failFetch = async () => {
       if (existsSync(box.origin)) renameSync(box.origin, away)
-      const { code, output } = await box.update(url, extra)
+      const { code, output } = await box.update()
       assert.equal(code, 1, output)
-      assert.equal(box.status().stage, 'fetch')
+      assert.deepEqual([box.status().stage, box.status().main], ['fetch', null])
     }
-    const failingFor = (minutes: number) =>
-      writeFileSync(
-        notice,
-        JSON.stringify({ firstFetchFailureAt: new Date(Date.now() - minutes * 60_000) }),
-      )
-
-    // A hiccup: the first failure is what counts, and nobody hears of it.
-    await failFetch()
-    const pending = state()
-    assert.deepEqual(Object.keys(pending), ['firstFetchFailureAt'])
-    await failFetch()
-    assert.deepEqual([state(), take()], [pending, []])
-    renameSync(away, box.origin)
-    assert.equal((await box.update(url)).code, 0)
-    assert.deepEqual([box.status().state, existsSync(notice), take()], ['up_to_date', false, []])
-
-    // The default is an hour. A message that does not get through leaves the time as it was.
-    await failFetch()
-    failingFor(55)
-    await failFetch()
-    assert.deepEqual(take(), [])
-    failingFor(61)
-    const long = state()
-    answer.status = 500
-    await failFetch()
-    assert.deepEqual([take().length, state()], [1, long])
-    answer.status = 200
-    await failFetch()
-    const [text, ...others] = take()
-    assert.deepEqual(others, [])
-    assert.ok(
-      text!.startsWith(`Run viewer update failed (fetch). The viewer is still running ${first}.\n`),
-      text,
-    )
-    assert.deepEqual([state().main, state().isViewerDown], [null, false])
-    await failFetch()
-    assert.deepEqual(take(), [])
-    renameSync(away, box.origin)
-    assert.equal((await box.update(url)).code, 0)
-    assert.deepEqual(take(), [`Run viewer update recovered: now running ${first}.`])
     assert.equal(existsSync(notice), false)
 
-    // A build that fails is told of at once, and its fetch worked, so the time starts anew.
+    const before = Date.now()
     await failFetch()
-    failingFor(61)
+    const first = state()
+    assert.deepEqual(Object.keys(first), ['firstFetchFailureAt'])
+    const at = Date.parse(first.firstFetchFailureAt)
+    assert.ok(before <= at && at <= Date.now(), first.firstFetchFailureAt)
+    await failFetch()
+    assert.deepEqual(state(), first)
+    // However long it goes on.
+    const long = { firstFetchFailureAt: new Date(Date.now() - 61 * 60_000).toISOString() }
+    writeFileSync(notice, JSON.stringify(long))
+    await failFetch()
+    assert.deepEqual(state(), long)
+
+    renameSync(away, box.origin)
+    assert.equal((await box.update()).code, 0)
+    assert.deepEqual([box.status().state, existsSync(notice)], ['up_to_date', false])
+
+    // What an older updater left there gives way to the time.
+    writeFileSync(notice, JSON.stringify({ notifiedAt: 'x', main: null, isViewerDown: false }))
+    await failFetch()
+    assert.deepEqual(Object.keys(state()), ['firstFetchFailureAt'])
+
+    // A build that fails had a fetch that worked, so the time starts anew.
     renameSync(away, box.origin)
     box.commit({ 'tools/run-viewer/ui/broken.ts': '(' })
-    answer.status = 500
-    assert.equal((await box.update(url)).code, 1)
-    assert.deepEqual([box.status().stage, take().length, existsSync(notice)], ['build', 1, false])
-    answer.status = 200
-    await failFetch()
-    assert.deepEqual(take(), [])
-    await failFetch('--fetch-fail-debounce-sec', '0')
-    assert.equal(take().length, 1)
+    assert.equal((await box.update()).code, 1)
+    assert.deepEqual([box.status().stage, existsSync(notice)], ['build', false])
 
-    for (const wrong of ['', '-1', 'soon']) {
-      const { code, output } = await box.update(url, [`--fetch-fail-debounce-sec=${wrong}`])
-      assert.equal(code, 2)
-      assert.match(output, /--fetch-fail-debounce-sec must be a number, zero or more/)
-    }
+    // The first release was checked over HTTP, so the requests were seen.
+    assert.deepEqual([...new Set(box.requests())], ['GET'])
   })
 
-  test('a viewer that is down is announced at once, even when the fetch fails too', async t => {
+  test('a viewer that is down is no mere failed fetch, even when the fetch fails too', async t => {
     const { box, first } = await running(t)
-    const { url, take } = await room(t)
     // As an update leaves it that was cut short after the switch.
     symlinkSync(join('releases', first), join(box.app, 'fallback'))
     box.denyRestarts(true)
     process.kill(Number(box.pid()))
     renameSync(box.origin, `${box.origin}-away`)
-    assert.equal((await box.update(url)).code, 1)
+    assert.equal((await box.update()).code, 1)
     assert.deepEqual([box.status().stage, box.status().isViewerDown], ['fetch', true])
-    const [text, ...others] = take()
-    assert.deepEqual(others, [])
-    assert.match(text!, /\(fetch\)\. THE VIEWER IS DOWN;/)
+    assert.equal(existsSync(join(box.app, 'failure-notice.json')), false)
   })
 
   test('one update at a time', async t => {

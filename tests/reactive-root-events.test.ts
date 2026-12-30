@@ -558,6 +558,7 @@ describe('event-driven Root', () => {
         unsentMutatingOps: [],
         unprovedRedirectOps: [],
         unplacedGraphqlOps: [],
+        unprovedNonAuthzOps: [],
       })
     }
     assert.equal(run.c('root.finish.inconclusive'), 1)

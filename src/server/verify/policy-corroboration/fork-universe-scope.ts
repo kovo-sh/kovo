@@ -170,9 +170,9 @@ function formValuesOf(f: KisFact): Pick<Presented, 'values' | 'files'> | null {
 
 /** Who put a value on a request. */
 type PresentedPlane =
-  /** The host's vault, in a header it attests: the sender's own session, which each fork keeps in its own jar. */
+  /** The host, in a header its vault or cookie jar filled: the sender's own session, which never leaves its fork. */
   | 'vault_auth_header'
-  /** Anything else: the path, the query, the body, or a header no vault attests. */
+  /** Anything else: the path, the query, the body, or a header the script set. */
   | 'request_non_vault'
 
 const PRESENTED_PLANES: readonly PresentedPlane[] = ['vault_auth_header', 'request_non_vault']
@@ -194,17 +194,41 @@ const queryValuesOf = perFact((f): readonly string[] => {
   return [...new Set(pairs.map(([name, value]) => (value === '' ? name : value).trim()))]
 })
 
+/**
+ * The headers of `f` (lower-cased) the host filled with the sender's own session. `attestedAuthHeaders` alone cannot say:
+ * a view read off the fact log lists the credential headers the script set beside the vault's, and one of those may carry
+ * a token another fork minted. So every value the broker recorded on the header must be bound to the persona's vault. A
+ * listed name it recorded no value for is the label the round view gives the vault's headers, but only while a bound
+ * header goes unlisted (the fact log lists them all). A script's `Cookie` is never listed. No custody: the script's.
+ */
+function hostFilledHeadersOf(f: KisFact): ReadonlySet<string> {
+  const listed = new Set((f.attestedAuthHeaders ?? []).map(name => name.trim().toLowerCase()))
+  const custody = f.wireAuthCustody?.kind === 'projected' ? f.wireAuthCustody.custody : null
+  const binding = custody?.hostPersonaBinding
+  const bound = new Set<string>(binding?.kind === 'persona' ? binding.atomHmacs : [])
+  const sent = (custody?.wireCredentialAtoms ?? []).filter(atom => atom.carrier === 'header')
+  const isLabelled = sent.some(atom => bound.has(atom.valueHmac) && !listed.has(atom.name))
+  const isHostFilled = (name: string): boolean => {
+    if (name === 'cookie') return true
+    const own = sent.filter(atom => atom.name === name)
+    return own.length === 0 ? isLabelled : own.every(atom => bound.has(atom.valueHmac))
+  }
+  return new Set([...listed].filter(isHostFilled))
+}
+
 /** What a request presents beside its path and what its query values name as links (`presentedValuesOf`). */
 const presentedBesidePathOf = perFact((f): Presented | null => {
   const args = objectArgsOf(f, decodedRequestOf(f))
   const leaves = args === null ? null : argumentReadingsOf(args)
   const form = formValuesOf(f)
   if (leaves === null || form === null) return null
-  const attested = new Set((f.attestedAuthHeaders ?? []).map(name => name.toLowerCase()))
+  const hostFilled = hostFilledHeadersOf(f)
   const headers: Record<PresentedPlane, string[]> = { vault_auth_header: [], request_non_vault: [] }
   for (const [name, value] of Object.entries(f.requestHeaders ?? {})) {
     if (isTransportHeaderKey(name)) continue
-    const plane = attested.has(name.toLowerCase()) ? 'vault_auth_header' : 'request_non_vault'
+    const plane = hostFilled.has(name.trim().toLowerCase())
+      ? 'vault_auth_header'
+      : 'request_non_vault'
     headers[plane].push(...headerValuesOf(String(value)))
   }
   const query = queryValuesOf(f)
@@ -600,7 +624,7 @@ function mayBeHidden(origin: PresentedTokenOrigin): boolean {
  * `reads`, whoever sent it, presented that value or any other `f` showed. A sealed value keeps one fingerprint across a
  * capsule, so it is compared like a readable one. A placeholder (`[redacted]`) equals nothing: beside one, a read that
  * presents any value of unknown source that could have been issued may present it, as may one that cannot be read whole or
- * uploads a file. A placeholder in a header the vault attests is the sender's own session (`PresentedPlane`), never that
+ * uploads a file. A placeholder in a header the host filled is the sender's own session (`PresentedPlane`), never that
  * value; one anywhere else may be. `PresentedTokenOrigin` lists the known sources; `hostMints` are the values the host itself minted.
  */
 export function hidValueNonePresented(

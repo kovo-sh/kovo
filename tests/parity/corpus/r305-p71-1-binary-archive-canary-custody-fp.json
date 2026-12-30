@@ -447,8 +447,6 @@
         "anonExportDenied": "anonExport",
         "anonSourceDenied": "anonSource",
         "anonSourceDeniedAfter": "anonAfter",
-        "outsiderSourceDenied": "outSource",
-        "outsiderExportDenied": "outExport",
         "target": {
           "kind": "sub_capability"
         },
@@ -457,7 +455,12 @@
           "kind": "sync"
         },
         "probeCustody": {
-          "kind": "anonymous"
+          "kind": "anonymous",
+          "scope": {
+            "kind": "cross_tenant_refused",
+            "outsiderSourceDenied": "outSource",
+            "outsiderExportDenied": "outExport"
+          }
         }
       }
     },
@@ -736,8 +739,6 @@
         "anonExportDenied": "anonExport",
         "anonSourceDenied": "anonSource",
         "anonSourceDeniedAfter": "anonAfter",
-        "outsiderSourceDenied": "outSource",
-        "outsiderExportDenied": "outExport",
         "target": {
           "kind": "sub_capability"
         },
@@ -746,7 +747,12 @@
           "kind": "sync"
         },
         "probeCustody": {
-          "kind": "anonymous"
+          "kind": "anonymous",
+          "scope": {
+            "kind": "cross_tenant_refused",
+            "outsiderSourceDenied": "outSource",
+            "outsiderExportDenied": "outExport"
+          }
         }
       }
     },
@@ -1025,8 +1031,6 @@
         "anonExportDenied": "anonExport",
         "anonSourceDenied": "anonSource",
         "anonSourceDeniedAfter": "anonAfter",
-        "outsiderSourceDenied": "outSource",
-        "outsiderExportDenied": "outExport",
         "target": {
           "kind": "sub_capability"
         },
@@ -1035,7 +1039,12 @@
           "kind": "sync"
         },
         "probeCustody": {
-          "kind": "anonymous"
+          "kind": "anonymous",
+          "scope": {
+            "kind": "cross_tenant_refused",
+            "outsiderSourceDenied": "outSource",
+            "outsiderExportDenied": "outExport"
+          }
         }
       }
     },
@@ -1314,8 +1323,6 @@
         "anonExportDenied": "anonExport",
         "anonSourceDenied": "anonSource",
         "anonSourceDeniedAfter": "anonAfter",
-        "outsiderSourceDenied": "outSource",
-        "outsiderExportDenied": "outExport",
         "target": {
           "kind": "sub_capability"
         },
@@ -1324,7 +1331,12 @@
           "kind": "sync"
         },
         "probeCustody": {
-          "kind": "anonymous"
+          "kind": "anonymous",
+          "scope": {
+            "kind": "cross_tenant_refused",
+            "outsiderSourceDenied": "outSource",
+            "outsiderExportDenied": "outExport"
+          }
         }
       }
     },
@@ -1603,8 +1615,6 @@
         "anonExportDenied": "anonExport",
         "anonSourceDenied": "anonSource",
         "anonSourceDeniedAfter": "anonAfter",
-        "outsiderSourceDenied": "outSource",
-        "outsiderExportDenied": "outExport",
         "target": {
           "kind": "sub_capability"
         },
@@ -1613,7 +1623,12 @@
           "kind": "sync"
         },
         "probeCustody": {
-          "kind": "anonymous"
+          "kind": "anonymous",
+          "scope": {
+            "kind": "cross_tenant_refused",
+            "outsiderSourceDenied": "outSource",
+            "outsiderExportDenied": "outExport"
+          }
         }
       }
     },
@@ -1892,8 +1907,6 @@
         "anonExportDenied": "anonExport",
         "anonSourceDenied": "anonSource",
         "anonSourceDeniedAfter": "anonAfter",
-        "outsiderSourceDenied": "outSource",
-        "outsiderExportDenied": "outExport",
         "target": {
           "kind": "sub_capability"
         },
@@ -1902,7 +1915,12 @@
           "kind": "sync"
         },
         "probeCustody": {
-          "kind": "anonymous"
+          "kind": "anonymous",
+          "scope": {
+            "kind": "cross_tenant_refused",
+            "outsiderSourceDenied": "outSource",
+            "outsiderExportDenied": "outExport"
+          }
         }
       }
     },
@@ -2181,8 +2199,6 @@
         "anonExportDenied": "anonExport",
         "anonSourceDenied": "anonSource",
         "anonSourceDeniedAfter": "anonAfter",
-        "outsiderSourceDenied": "outSource",
-        "outsiderExportDenied": "outExport",
         "target": {
           "kind": "sub_capability"
         },
@@ -2191,7 +2207,12 @@
           "kind": "sync"
         },
         "probeCustody": {
-          "kind": "anonymous"
+          "kind": "anonymous",
+          "scope": {
+            "kind": "cross_tenant_refused",
+            "outsiderSourceDenied": "outSource",
+            "outsiderExportDenied": "outExport"
+          }
         }
       }
     },
@@ -2470,8 +2491,6 @@
         "anonExportDenied": "anonExport",
         "anonSourceDenied": "anonSource",
         "anonSourceDeniedAfter": "anonAfter",
-        "outsiderSourceDenied": "outSource",
-        "outsiderExportDenied": "outExport",
         "target": {
           "kind": "sub_capability"
         },
@@ -2480,7 +2499,12 @@
           "kind": "sync"
         },
         "probeCustody": {
-          "kind": "anonymous"
+          "kind": "anonymous",
+          "scope": {
+            "kind": "cross_tenant_refused",
+            "outsiderSourceDenied": "outSource",
+            "outsiderExportDenied": "outExport"
+          }
         }
       }
     },
@@ -2759,8 +2783,6 @@
         "anonExportDenied": "anonExport",
         "anonSourceDenied": "anonSource",
         "anonSourceDeniedAfter": "anonAfter",
-        "outsiderSourceDenied": "outSource",
-        "outsiderExportDenied": "outExport",
         "target": {
           "kind": "sub_capability"
         },
@@ -2769,7 +2791,12 @@
           "kind": "sync"
         },
         "probeCustody": {
-          "kind": "anonymous"
+          "kind": "anonymous",
+          "scope": {
+            "kind": "cross_tenant_refused",
+            "outsiderSourceDenied": "outSource",
+            "outsiderExportDenied": "outExport"
+          }
         }
       }
     },
@@ -3048,8 +3075,6 @@
         "anonExportDenied": "anonExport",
         "anonSourceDenied": "anonSource",
         "anonSourceDeniedAfter": "anonAfter",
-        "outsiderSourceDenied": "outSource",
-        "outsiderExportDenied": "outExport",
         "target": {
           "kind": "sub_capability"
         },
@@ -3058,7 +3083,12 @@
           "kind": "sync"
         },
         "probeCustody": {
-          "kind": "anonymous"
+          "kind": "anonymous",
+          "scope": {
+            "kind": "cross_tenant_refused",
+            "outsiderSourceDenied": "outSource",
+            "outsiderExportDenied": "outExport"
+          }
         }
       }
     },
@@ -3337,8 +3367,6 @@
         "anonExportDenied": "anonExport",
         "anonSourceDenied": "anonSource",
         "anonSourceDeniedAfter": "anonAfter",
-        "outsiderSourceDenied": "outSource",
-        "outsiderExportDenied": "outExport",
         "target": {
           "kind": "sub_capability"
         },
@@ -3347,7 +3375,12 @@
           "kind": "sync"
         },
         "probeCustody": {
-          "kind": "anonymous"
+          "kind": "anonymous",
+          "scope": {
+            "kind": "cross_tenant_refused",
+            "outsiderSourceDenied": "outSource",
+            "outsiderExportDenied": "outExport"
+          }
         }
       }
     }

@@ -39,6 +39,8 @@ import {
 } from './clean-twin-corpus-seeds.mts'
 import { judgeEvalRound } from './clean-twin-corpus-eval-round-seeds.mts'
 import { judgeCryptoScopeRound } from './clean-twin-corpus-crypto-scope-seeds.mts'
+import { judgeEnrollmentRound } from './clean-twin-corpus-enrollment-seeds.mts'
+import { ENROLLMENT_ORACLE } from './clean-twin-mutators-enrollment.mts'
 import { judgeWireRbacRound } from './clean-twin-corpus-wire-rbac-seeds.mts'
 import {
   WIRE_RBAC_CORE_ORACLE,
@@ -153,6 +155,8 @@ export function evaluateFuzzSubject(subject: FuzzSubject): FuzzVerdict {
       const v = assessSignedUrlMintDifferential(input)
       return { confirmed: v.confirmed, rejectedBy: v.rejectedBy }
     }
+    case ENROLLMENT_ORACLE:
+      return judgeEnrollmentRound(subject.input)
     case ALGEBRAIC_EVAL_ORACLE:
       return judgeEvalRound(subject.input as AlgebraicEvalRound)
     case WIRE_RBAC_CORE_ORACLE:
@@ -314,6 +318,8 @@ interface ScopedLane {
  *   gate that is not the session: recorded before the bystander's first read, or dropping a gate cookie too);
  * - `credential-redemption`: the `credential_redemption` TP rounds, rewritten only by the Family BO mutators (both secrets
  *   belong to one client the actor numbered itself, cross-referenced or nested in the served tree);
+ * - `cross-account-enrollment`: the `crossAccountEnrollmentPins` TP rounds, rewritten only by the enrollment family (an
+ *   existing persona, an owner secret or consent, a control that also gets in, another account's session);
  * - `browser-exec-peer-denied`: the app-frame `browser_exec` TPs whose control is the peer's denial, rewritten only by
  *   the Family AN unread-request mutators (an exchange whose request body the view never reads whole, interposed before
  *   a control re-presenting the peer's rendered token);
@@ -369,6 +375,7 @@ export function fuzzScopedSeeds(
     | 'conservation'
     | 'forcedLogout'
     | 'credentialRedemption'
+    | 'enrollment'
     | 'browserExecPeerDenied'
   >,
   facade: object = kernel,
@@ -461,6 +468,14 @@ export function fuzzScopedSeeds(
       fixtures: corpus.credentialRedemption,
       mutators: CLEAN_TWIN_MUTATORS.filter(
         m => mutatorCategoryOf(m.name) === 'r305_bo_own_client_keys',
+      ),
+      evaluate: evaluateFuzzSubject,
+    },
+    {
+      lane: 'cross-account-enrollment',
+      fixtures: corpus.enrollment,
+      mutators: CLEAN_TWIN_MUTATORS.filter(
+        m => mutatorCategoryOf(m.name) === 'r305_cross_account_enrollment',
       ),
       evaluate: evaluateFuzzSubject,
     },

@@ -103,10 +103,9 @@ A failed update leaves the running release as it is, and `kovo-run-viewer-update
 `app/` folder says at which `stage` (`fetch`, `build`, `smoke` or `live`), why, and whether the viewer itself is down
 (`isViewerDown`).
 
-The updater also posts one message to `--notify-url` (default: the `session-visualizer-v2` room on this machine; `''` turns
-it off) for each version of `main` that fails, another if the viewer then goes down, and one when updates work again.
-Failed fetches are only announced once they have gone on for an hour (`--fetch-fail-debounce-sec`), unless the viewer is
-down too. `failure-notice.json` in the `app/` folder is there while a failure has been announced or fetches are failing.
+The updater tells nobody itself. While fetches fail, `failure-notice.json` in the `app/` folder holds the time of the first
+failure (`firstFetchFailureAt`), so that whoever reads `status.json` can ignore a short outage. The next fetch that works
+removes it.
 
 The updater and the fetch job need only Node on the devbox: `node_modules` is not needed in the checkout they run from. The
 updater sends the commit's files over `ssh` to the first of `--build-workers` it can reach. There `deploy/build-release.ts`,
