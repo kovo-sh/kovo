@@ -3,7 +3,7 @@
  *
  *   - Scripted run over the REAL engine (`codingSwarmEngine`): a child posts `kovo-board lead` and then its
  *     final text reply; both reach `postSourceLead` before the Root's first `finish_scan` (which the host holds until
- *     `wait_for_workers` delivers the child's report). After the engine completes (pool and board disposed) the kernel
+ *     the child's report was pushed). After the engine completes (pool and board disposed) the kernel
  *     port's `postSourceLead` holds BOTH records.
  *   - Seam kernel port: `postSourceLead` delegates to `swarmRuntime.persistSwarmLead` (counted), and a seam without a
  *     swarm runtime or a refused write is counted + evented, never thrown into the worker.
@@ -120,14 +120,11 @@ describe('coding-swarm source leads persist at emission time', () => {
           return reply('', [['spawn_worker', { area: 'src/api', brief: 'read handlers' }]])
         }
         // The Root asks to finish as soon as the child's final reply was emitted (persisted before any collection);
-        // finish_scan is held until wait_for_workers delivers the child's report.
+        // finish_scan is held until the child's report was pushed.
         if (turn === 1) {
           await w1Done
           assert.equal(leads.length, 2, 'both leads persist at emission, before the Root collects')
         }
-        const lastTurn = req.messages.slice(req.messages.findLastIndex(m => m.role === 'assistant'))
-        if (lastTurn.some(m => (m.content ?? '').includes('sub-worker results not delivered yet')))
-          return reply('', [['wait_for_workers', { waitSec: 5 }]])
         return reply('', [['finish_scan', { disposition: 'inconclusive', summary: 'done' }]])
       },
     }

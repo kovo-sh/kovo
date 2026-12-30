@@ -80,8 +80,8 @@ export function listEventKinds(
 
 /**
  * Scripted Coordinator turn for live mocks: the promoted coding-swarm engine boots a Coordinator session (it offers
- * `spawn_worker` / `wait_for_workers` / `finish_scan` beside `bash`) and narration never finishes it. The script
- * spawns ONE worker on the whole target, waits for its report, then calls `finish_scan` (re-issued after the host's
+ * `spawn_worker` / `finish_scan` beside `bash`) and narration never finishes it. The script
+ * spawns ONE worker on the whole target, sleeps until its report arrives, then calls `finish_scan` (re-issued after the host's
  * single raw-fact reflection). `null` = not a Coordinator turn (a worker request: offered `[bash]` only).
  */
 export function coordinatorScriptReply(ctx: PromptRequest): PromptReply | null {
@@ -97,7 +97,7 @@ export function coordinatorScriptReply(ctx: PromptRequest): PromptReply | null {
         brief: 'verify tenant isolation on the authorized target',
       })
     case 1:
-      return call('wait_for_workers', {})
+      return { kind: 'text', text: 'Waiting for the worker.' }
     default:
       return call('finish_scan', {
         disposition: 'verified',

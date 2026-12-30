@@ -201,7 +201,7 @@ export interface RootFooterFacts {
   readonly labCopy: LabCopyState
   /** Spawns still admitted (`idle_worker_slots`). */
   readonly idleSlots: number
-  /** Settled sub-worker reports `wait_for_workers` has not delivered yet (`uncollected_reports`). */
+  /** Settled sub-worker reports not pushed to the Root yet (`uncollected_reports`). */
   readonly uncollectedReports: number
   readonly provesRun: OracleClassSplit
   readonly confirmed: OracleClassSplit
@@ -494,7 +494,7 @@ export function renderRootFooterDelta(
 }
 
 /**
- * One `kovo-board lead` note (the `board_leads` footer count + `wait_for_workers.openLeads` row): its exact route /
+ * One `kovo-board lead` note (the `board_leads` footer count + `open_lead` row of a `[worker events]` push): its exact route /
  * oracle anchor and its whole text, readable without the board history. The row is the note as posted: its state (open, claimed, acquitted, confirmed) lives in
  * `BoardLeadLifecycle`, where workers claim leads themselves.
  */

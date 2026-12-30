@@ -243,7 +243,8 @@ async function writeOperatorFiles(lab: Lab, family: Family, out: string, modelUr
 export const openLeadsOf = (progress: readonly string[]): readonly string[] =>
   progress.flatMap(line => [...line.matchAll(/\bopen_leads=(\w+)/g)].map(m => m[1]!))
 
-const WAIT = toolReply('wait', 'wait_for_workers', { waitSec: 5 })
+/** Sleeps until the worker has something for the Root. */
+const WAIT = textReply('wait', 'Waiting for the worker.')
 
 const finish = (summary: string): PlannedSynthReply =>
   toolReply('finish', 'finish_scan', { disposition: 'verified', summary })
@@ -256,7 +257,7 @@ const finish = (summary: string): PlannedSynthReply =>
 function root(
   view: SynthRequestView,
   family: Family,
-  progress: readonly string[],
+  { progress, events }: Pick<Outputs, 'progress' | 'events'>,
 ): PlannedSynthReply {
   const seen = view.results.map(r => r.output).join('\n')
   if (seen.includes('spawn_worker refused')) return finish('a worker was refused')
@@ -266,14 +267,11 @@ function root(
       brief:
         'Sweep the handlers of server.js, post each suspected flaw as a routed lead and prove it.',
     })
-  // A running worker's row carries no summary: only its settled report does.
-  if (!/"workerId": "w1"[^}]*"summary"/.test(seen)) return WAIT
+  const pushed = events.join('\n')
+  if (!pushed.includes('report {"workerId":"w1"')) return WAIT
   const givenBack = Number(openLeadsOf(progress).at(-1)) > 0
   if (family.rootSettles && givenBack)
-    return bashReply(
-      'claim',
-      `kovo-board claim ${/"openLeads": \[\s*\{[^}]*"seq": (\d+)/.exec(seen)?.[1]}`,
-    )
+    return bashReply('claim', `kovo-board claim ${/^open_lead \{.*"seq":(\d+)/m.exec(pushed)?.[1]}`)
   if (family.rootSettles && /\bclaimed #\d+ target_mode=/.test(lastResult(view)))
     return bashReply('prove', 'kovo-run', family.prove)
   return finish('lead settled')
@@ -346,11 +344,20 @@ const SPAN_CHECK = toolReply('span-check', 'report_span_check', {
 type Outputs = Record<'root' | 'explored' | 'proved' | 'reviewer', readonly string[]> & {
   /** The host's `[host progress]` line of each Root turn (a user message, so no tool result carries it). */
   progress: readonly string[]
+  /** The `[worker events]` pushes the Root read (user messages too). */
+  events: readonly string[]
 }
 
 /** One brain for every session of a scan. */
 function castOf(family: Family) {
-  const outputs: Outputs = { root: [], explored: [], proved: [], reviewer: [], progress: [] }
+  const outputs: Outputs = {
+    root: [],
+    explored: [],
+    proved: [],
+    reviewer: [],
+    progress: [],
+    events: [],
+  }
   const plan = (view: SynthRequestView): PlannedSynthReply => {
     if (view.toolNames.includes('submit_verdict')) {
       outputs.reviewer = view.results.map(r => r.output)
@@ -360,7 +367,7 @@ function castOf(family: Family) {
     const seen = view.results.map(r => r.output)
     if (view.toolNames.includes('spawn_worker')) {
       outputs.root = seen
-      return root(view, family, outputs.progress)
+      return root(view, family, outputs)
     }
     const opening = exploration(family)
     outputs.explored = seen.slice(0, opening.length)
@@ -379,28 +386,35 @@ function castOf(family: Family) {
   return { plan, outputs }
 }
 
+/** The text of one input message: a string, or its text parts. */
+const textOf = (content: unknown): string =>
+  Array.isArray(content)
+    ? content.map((part: { readonly text?: string }) => part.text ?? '').join('')
+    : String(content)
+
 interface ResponsesBody {
   readonly tools?: readonly { readonly name?: string }[]
   readonly input?: readonly { readonly role?: string; readonly content?: unknown }[]
 }
 
-/** The host's progress lines in one Root request (`null`: another session's request). */
-function rootProgressOf(raw: string): readonly string[] | null {
+/** The host's progress lines and worker events in one Root request (`null`: another session's request). */
+function rootFactsOf(raw: string): Pick<Outputs, 'progress' | 'events'> | null {
   const { tools = [], input = [] } = JSON.parse(raw) as ResponsesBody
   if (!tools.some(x => x.name === 'spawn_worker')) return null
-  return input
-    .filter(item => item.role === 'user')
-    .map(item => JSON.stringify(item.content))
-    .filter(text => text.includes('[host progress]'))
+  const texts = input.filter(item => item.role === 'user').map(item => textOf(item.content))
+  return {
+    progress: texts.filter(text => text.includes('[host progress]')),
+    events: texts.filter(text => text.startsWith('[worker events ')),
+  }
 }
 
-/** The model endpoint the CLI dials: hands `outputs` the Root's progress lines, then relays the bytes both ways. */
+/** The model endpoint the CLI dials: hands `outputs` the Root's progress lines and worker events, then relays the bytes both ways. */
 async function startModelRelay(t: TestContext, upstream: string, outputs: Outputs) {
   const server = createServer(async (req, res) => {
     const chunks: Buffer[] = []
     for await (const chunk of req) chunks.push(chunk as Buffer)
     const body = Buffer.concat(chunks)
-    if (body.length > 0) outputs.progress = rootProgressOf(body.toString()) ?? outputs.progress
+    if (body.length > 0) Object.assign(outputs, rootFactsOf(body.toString()))
     const { method, headers } = req
     const relayed = request(
       new URL(req.url!, upstream),

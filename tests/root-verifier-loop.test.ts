@@ -43,9 +43,7 @@ it('a worker works its own leads in one session and gives them back unsettled', 
   ]
   const root: readonly (() => SwarmLlmResponse)[] = [
     () => reply('', [['spawn_worker', { area: 'src', brief: 'sweep' }]]),
-    () => reply('', [['wait_for_workers', {}]]),
-    () => reply('', [['wait_for_workers', {}]]),
-    () => reply('', [['wait_for_workers', {}]]),
+    () => reply('Waiting for the worker.'),
   ]
   const textOf = (id: string): string =>
     (last.get(id)?.messages ?? []).map(m => m.content ?? '').join('\n')

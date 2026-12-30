@@ -2,7 +2,7 @@
  * Phase-1 untouched-surface raw host facts and the zero-prove child notice (Rung 1, hermetic, `$0`):
  *
  *   - the Root footer carries `anchored_dirs=<n>/<total>`, `unsent_operations=<N>` and `live_routes=<N>` (raw facts, never a gate);
- *   - `wait_for_workers` closes with the same raw host summary whatever slots are busy;
+ *   - a worker-events push names the same frontier whatever slots are busy;
  *   - a child's prose-only reply gets no Root narration notice (its one warning: `WorkerTurnShape.endWarning`); the Turn-0 prompt head is byte-identical.
  */
 import assert from 'node:assert/strict'
@@ -13,7 +13,6 @@ import {
   RootOrchestrator,
   type RootOrchestrationHost,
 } from '../src/server/engine/coding-swarm/root-orchestration.ts'
-import type { RootHostSummary } from '../src/server/engine/coding-swarm/root-surface-facts.ts'
 import { narrationNotice } from '../src/server/engine/coding-swarm/root-session.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import {
@@ -21,6 +20,7 @@ import {
   type WorkerPromptRuntime,
 } from '../src/server/engine/coding-swarm/swarm-prompt-doctrine.ts'
 import { EMPTY_TALLY, emptySurfaceHost } from './helpers/root-surface-host.ts'
+import { pushedFrontier } from './helpers/worker-events.ts'
 
 const NOW = 1_000_000
 const dirs: string[] = []
@@ -29,17 +29,12 @@ afterEach(() => {
 })
 
 function harness(o: { active: number }) {
-  const summaries: RootHostSummary[] = []
   const host: RootOrchestrationHost = {
     launch: () => {},
     isRunning: () => false,
     stopWorker: () => 'not_running',
     activeChildren: () => o.active,
     uncollectedReports: () => 0,
-    waitForWorkers: async (_waitSec, hostSummary) => {
-      summaries.push(hostSummary())
-      return { text: '{}', reports: 0, openLeads: 0 }
-    },
     provesRun: () => ({ authz: 0, nonAuthz: 0 }),
     confirmed: () => ({ authz: 0, nonAuthz: 0 }),
     unresolvedTransportErrorProves: () => 0,
@@ -70,13 +65,7 @@ function harness(o: { active: number }) {
     leadPacket: () => null,
     now: () => NOW,
   })
-  return { root, summaries }
-}
-
-const waitCall = {
-  id: 'c-wait',
-  type: 'function' as const,
-  function: { name: 'wait_for_workers', arguments: '{}' },
+  return { root }
 }
 
 describe('Root untouched-surface raw facts', () => {
@@ -89,30 +78,14 @@ describe('Root untouched-surface raw facts', () => {
     )
   })
 
-  it('wait_for_workers carries the same raw summary whether a worker slot is idle or not', async () => {
-    for (const active of [1, 2]) {
-      const { root, summaries } = harness({ active })
-      await root.dispatch(waitCall)
-      assert.deepEqual(summaries, [
-        {
-          activeChildren: active,
-          maxChildren: 2,
-          liveRoutes: 3,
-          getOnlyPaths: 0,
-          unsentAllowedPaths: 0,
-          routeCoverageFile: null,
-          verbsSent: {},
-          spendUsd: 0.25,
-          budgetUsd: 2,
-          secondsLeft: 600,
-          openWork: null,
-          untriedServedWrites: [],
-          unreadSiblingDirs: [],
-          unprovedServedReads: [],
-          singlePersonaServedOps: [],
-        },
-      ])
-    }
+  it('a push names the same frontier whether a worker slot is idle or not', () => {
+    for (const active of [1, 2])
+      assert.deepEqual(pushedFrontier(harness({ active }).root), {
+        untriedServedWrites: [],
+        unreadSiblingDirs: [],
+        unprovedServedReads: [],
+        singlePersonaServedOps: [],
+      })
   })
 })
 

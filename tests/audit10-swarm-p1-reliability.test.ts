@@ -4,11 +4,11 @@
  *   06 a refused capsule write never blocks boarding, and is retried;
  *   07 an attempt's confirmation cancels only the siblings whose own lead it settles;
  *   08 a stop on a run with no deadline waits for the round in flight;
- *   09 a checkpoint reset points at the reports no turn read, and `finish_scan` is held until one did;
+ *   09 a checkpoint reset points at the tool results no turn read, and `finish_scan` is held until one did;
  *   10 failed host bookkeeping after a finished round is a note on its outcome, never a retryable host error;
  *   11 a final reply served after the stop reaches the report, the transcript and the durable leads;
  *   12 a message to a finishing child is read, else listed undelivered in its report;
- *   13 `wait_for_workers` never wakes on what the Root already read.
+ *   13 a parked Root never wakes on what it already read.
  * R4C-02: a child whose opening prompt is too large retires alone; a real provider fault still fails the run.
  */
 import { operationKey } from './helpers/branded-seams.ts'
@@ -60,6 +60,7 @@ import { exhaustedTurnError } from '../src/server/engine/live-turn-exhaustion.ts
 import { ProviderFailureError } from '../src/server/runtime/llm/provider-core-errors.ts'
 import { chaosRuntime, type ChaosRuntimeOptions } from './helpers/engine-chaos-harness.ts'
 import { UNMETERED_OUTAGE } from './helpers/outage-account.ts'
+import { nextReports } from './helpers/worker-events.ts'
 
 const TARGET = 'http://app.test'
 const roots: string[] = []
@@ -233,7 +234,7 @@ describe('A10-07: an attempt cancels only siblings whose lead it settled', () =>
 
     f.board.markConfirmed(confirmation('w1', 'r3', 'GET /api/items/:id'))
     assert.deepEqual(stopping(), [2, 2], 'w2 and w3 follow the settled lead')
-    while (f.pool.busy > 2) await f.pool.wait(f.run.signal)
+    while (f.pool.busy > 2) await nextReports(f.pool, f.run.signal)
     assert.deepEqual(
       f.pool.activeFacts().map(w => w.workerId),
       ['w1', 'w4'],
@@ -294,25 +295,22 @@ async function runEngine(
   return { result, c }
 }
 
-describe('A10-09: a checkpoint never swallows an unread report', () => {
-  it('points the fresh session at the archived report and holds finish_scan until a turn had it', async () => {
-    let step = 0
+describe('A10-09: a checkpoint never swallows an unread tool result', () => {
+  it('points the fresh session at the archived result and holds finish_scan until a turn had it', async () => {
     let opening = ''
     let archived = ''
     let held = ''
     const { c } = await runEngine(req => {
-      if (!isRoot(req)) return served('REPORT: the items handler skips the owner check')
-      step += 1
-      if (step === 1)
-        return served('', [['spawn_worker', { area: 'src/items', brief: 'read the handler' }]])
-      if (workerOf(req) === 'coordinator') {
-        if (step > 40) return served('', [FINISH]) // never reached: the scenario fails below instead of hanging
-        // The provider reports a nearly full window: the wait's result tips the session over its checkpoint.
-        return served('', [['wait_for_workers', { waitSec: 1 }]], 190_000)
-      }
+      // The provider reports a nearly full window: the command's result tips the session over its checkpoint.
+      if (workerOf(req) === 'coordinator')
+        return served(
+          '',
+          [['bash', { command: 'kovo-board note "items skips the owner check"' }]],
+          190_000,
+        )
       if (opening === '') {
         opening = transcriptOf(req)
-        const at = /wait_for_workers at line (\d+) of (\S+);/.exec(opening)
+        const at = /bash at line (\d+) of (\S+);/.exec(opening)
         assert.ok(at, opening)
         const line = readFileSync(at[2]!, 'utf8').split('\n')[Number(at[1]) - 1]!
         archived = (JSON.parse(line) as { content: string }).content
@@ -322,9 +320,9 @@ describe('A10-09: a checkpoint never swallows an unread report', () => {
       return served('', [FINISH])
     })
     assert.match(opening, /Unread tool results/)
-    assert.match(archived, /REPORT: the items handler skips the owner check/)
-    assert.match(held, /finish_scan not applied: wait_for_workers delivered reports=1 /)
-    assert.equal(c('root.finish.held_same_turn_delivery'), 1, 'held exactly once')
+    assert.match(archived, /^exit=0/)
+    assert.match(held, /finish_scan not applied: tool calls returned tool_results=1 /)
+    assert.equal(c('root.finish.held_same_turn_tool_results'), 1, 'held exactly once')
     assert.equal(c('stop.finished'), 1)
   })
 })
@@ -442,7 +440,7 @@ describe('A10-11: a final reply served after the stop is kept', () => {
     for (const id of ['w1', 'w2']) f.pool.stop(id, 'covered')
     answer.resolve()
     await f.pool.drain()
-    const { reports } = await f.pool.wait(f.run.signal)
+    const reports = await nextReports(f.pool, f.run.signal)
     const summary = (id: string) => reports.find(r => r.workerId === id)?.summary ?? ''
     assert.match(summary('w1'), /^stopped_by_root \(reason: covered\)\nFINAL: export leaks/)
     assert.doesNotMatch(summary('w2'), /going on/)
@@ -474,7 +472,7 @@ describe('A10-12: a message to a finishing child never vanishes', () => {
     })
     f.launch('w1')
     await f.pool.drain()
-    const { reports } = await f.pool.wait(f.run.signal)
+    const reports = await nextReports(f.pool, f.run.signal)
     assert.equal(turns, 2)
     assert.match(read, /also check DELETE/)
     assert.equal(reports[0]?.summary, 'GET leaks\n\nDELETE is enforced')
@@ -495,53 +493,59 @@ describe('A10-12: a message to a finishing child never vanishes', () => {
     const { seq } = f.board.postMessage(COORDINATOR_BOARD_ID, 'w1', 'also check DELETE')
     f.pool.stop('w1', 'covered')
     await f.pool.drain()
-    const { reports } = await f.pool.wait(f.run.signal)
+    const reports = await nextReports(f.pool, f.run.signal)
     assert.ok(reports[0]?.summary.startsWith(`undelivered_messages=#${seq} (no turn of w1`))
     assert.equal(f.c('worker.messages_undelivered'), 1)
     await f.close()
   })
 })
 
-describe('A10-13: wait_for_workers wakes only on what the Root has not read', () => {
+describe('A10-13: a parked Root wakes only on what it has not read', () => {
   it('sleeps through a note a Root turn already had in context, and wakes on the next one, never on a lead', async () => {
     const f = poolOf({ complete: parked })
+    const { events } = f.pool
+    const read = () => f.board.reads.acknowledge(COORDINATOR_BOARD_ID, f.board.head)
+    /** Whether a park started now ends without another event. */
+    const wakesAtOnce = async (): Promise<boolean> => {
+      const giveUp = new AbortController()
+      let released = false
+      const park = events.parkUntilEvent(giveUp.signal).then(() => void (released = true))
+      await new Promise(r => setImmediate(r))
+      const woke = released
+      giveUp.abort()
+      await park
+      return woke
+    }
     f.launch('w1')
     f.board.postLead('w1', ROOT_ONLY_LEAD_AREA, 'lead one', { kind: 'model_authored' })
     f.board.postNote('w1', 'note one')
-    f.board.reads.acknowledge(COORDINATOR_BOARD_ID, f.board.head)
-    const stale = await f.pool.wait(f.run.signal, 0.02)
-    assert.deepEqual(stale.wokeOn, ['heartbeat'])
-    assert.deepEqual(
-      stale.openLeads,
-      [],
-      'a read lead is no new delivery (it never holds finish_scan)',
-    )
-    assert.equal(stale.openLeadCount, 1)
+    read()
+    assert.equal(await wakesAtOnce(), false)
+    assert.deepEqual(events.openLeadsDelta(), { openLeadCount: 1, openLeads: [] }, 'read already')
 
     f.board.postLead('w1', 'w1', 'lead two', { kind: 'model_authored' })
-    const unwoken = await f.pool.wait(f.run.signal, 0.02)
-    assert.deepEqual(unwoken.wokeOn, ['heartbeat'], 'an unread lead wakes nothing')
+    assert.equal(await wakesAtOnce(), false, 'an unread lead wakes nothing')
     assert.deepEqual(
-      unwoken.openLeads.map(l => l.text),
+      events.openLeadsDelta().openLeads.map(l => l.text),
       ['lead two'],
-      'the next return still delivers it',
+      'the next push still delivers it',
     )
     f.board.postNote('w1', 'note two')
-    assert.deepEqual((await f.pool.wait(f.run.signal, 5)).wokeOn, ['board_post'])
+    assert.equal(await wakesAtOnce(), true)
+    read()
     f.board.postSystemAlert('host', '[auth_degraded] alice')
-    assert.deepEqual((await f.pool.wait(f.run.signal, 5)).wokeOn, ['board_post'])
+    assert.equal(await wakesAtOnce(), true)
+    read()
     f.board.markConfirmed({
       ...{ kind: 'floor', workerId: 'w1', oracle: 'cross_tenant_read', receiptId: 'rcpt-1' },
       ...{ operationKey: 'GET /api/items/:id', origin: null },
     })
-    assert.deepEqual((await f.pool.wait(f.run.signal, 5)).wokeOn, ['confirmed'])
+    assert.equal(await wakesAtOnce(), true)
     // An exit is delivered by its report alone: reading the board's `stopped` line never consumes it.
     f.pool.stop('w1', 'covered')
     await f.pool.drain()
-    f.board.reads.acknowledge(COORDINATOR_BOARD_ID, f.board.head)
-    const exit = await f.pool.wait(f.run.signal)
-    assert.deepEqual(exit.wokeOn, ['worker_exit'])
-    assert.equal(exit.reports.length, 1)
+    read()
+    assert.equal((await nextReports(f.pool, f.run.signal)).length, 1)
     await f.close()
   })
 })
@@ -577,11 +581,11 @@ describe("R4C-02: a prompt that is too large is the failing child's own, never t
     })
     f.launch('w1')
     f.launch('w2')
-    const first = await f.pool.wait(f.run.signal)
+    const first = await nextReports(f.pool, f.run.signal)
     answer.resolve()
     await f.pool.drain()
-    const rest = await f.pool.wait(f.run.signal)
-    const reports = new Map([...first.reports, ...rest.reports].map(r => [r.workerId, r]))
+    const rest = await nextReports(f.pool, f.run.signal)
+    const reports = new Map([...first, ...rest].map(r => [r.workerId, r]))
     await f.close()
     return { failed, w1: reports.get('w1'), w2: reports.get('w2'), c: f.c }
   }

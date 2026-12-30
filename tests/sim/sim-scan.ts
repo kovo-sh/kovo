@@ -233,14 +233,6 @@ export const toolCall = (
   calls: [{ name, arguments: args }],
 })
 
-/** Sub-workers still running, per the Root's latest `wait_for_workers` result (`null`: it has not waited yet). */
-function runningWorkers(view: SynthRequestView): number | null {
-  const wait = view.results.findLast(r => r.toolName === 'wait_for_workers')
-  if (wait === undefined) return null
-  const facts = JSON.parse(wait.output.slice(wait.output.indexOf('{'))) as { workers: unknown[] }
-  return facts.workers.length
-}
-
 /** One tenancy proof round over `script`. */
 export const proveTenancy = (script: string): PlannedSynthReply =>
   toolCall('prove', 'kovo_prove', {
@@ -276,9 +268,8 @@ function brain(
     const area = areas[turn]
     if (area !== undefined)
       return toolCall('spawn', 'spawn_worker', { area, brief: `verify ${area}` })
-    const refused = view.results.at(-1)?.toolName === 'finish_scan'
-    if (refused || (root === 'patient' && runningWorkers(view) !== 0))
-      return toolCall('wait', 'wait_for_workers', {})
+    if (root === 'patient' && turn === areas.length)
+      return { kind: 'text', label: 'wait', text: 'waiting for the workers' }
     return toolCall('finish', 'finish_scan', {
       disposition: 'verified',
       summary: 'every area settled',

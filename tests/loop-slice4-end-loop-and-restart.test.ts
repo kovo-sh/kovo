@@ -442,7 +442,7 @@ const empty = reply('')
 const RESTARTS: RunOptions['script'] = {
   coordinator: [
     () => reply('split', spawn('s1', `src/${SECRET}`)),
-    () => reply('wait', ['wait', 'wait_for_workers', {}]),
+    () => reply('waiting for w1'),
     () => ({ ...reply('nearly full', shell('one', 'echo one')), usage: FULL }),
     () => reply('fresh', shell('two', 'echo two')),
     () => {
@@ -466,7 +466,7 @@ test('a fresh-context restart is a system line at its place in the chat', async 
   const shape = root.turns.map(({ steps }) => chatBlocks(steps).map(({ kind }) => kind))
   assert.deepEqual(shape, [
     ['updates', 'model', 'tools'],
-    ['updates', 'model', 'tools'],
+    ['updates', 'model'],
     ['updates', 'model', 'tools'],
     ['restart', 'updates', 'model', 'tools'],
     ['updates', 'model', 'restart', 'updates', 'model', 'tools'],

@@ -51,6 +51,7 @@ import {
   ZERO_SEAM_METRICS,
 } from './helpers/seam-test-factory.ts'
 import { UNMETERED_OUTAGE } from './helpers/outage-account.ts'
+import { nextReports } from './helpers/worker-events.ts'
 
 const ORIGIN = 'http://127.0.0.1:4419'
 
@@ -462,8 +463,7 @@ async function poolHarness(t: TestContext, open: SwarmWorkspaceProvision['open']
       start: { toolCallId: 'call_1', lead: null },
     })
     await pool.drain()
-    const { reports } = await pool.wait(new AbortController().signal)
-    return reports
+    return nextReports(pool, new AbortController().signal)
   }
   return { controller, counters, failed, launch }
 }

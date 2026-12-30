@@ -141,8 +141,8 @@ async function runToAbort(runScratchDir: string | null) {
       coverageFile = coverageFile.replace(/["\\].*$/, '')
       return reply('', 'spawn_worker', { area: 'items', brief: 'prove the item read' })
     }
-    if (lastTool(req).includes('"status": "finished"')) stop.abort()
-    return reply('', 'wait_for_workers', { waitSec: 0.05 })
+    if (req.messages.some(m => m.content?.includes('"status":"finished"'))) stop.abort()
+    return reply('Waiting for the worker.')
   }, runScratchDir)
   await codingSwarmEngine.run(rt, {
     target: `${ORIGIN}/`,

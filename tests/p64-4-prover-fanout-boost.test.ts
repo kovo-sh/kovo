@@ -33,7 +33,7 @@ import {
   RUN_WORKER_CONCURRENCY_DEFAULTS,
   RUN_WORKER_CONCURRENCY_HARD_CEILINGS,
 } from '../src/server/run-safety-budgets.ts'
-import { idleSurfaceHost } from './helpers/root-surface-host.ts'
+import { emptySurfaceHost } from './helpers/root-surface-host.ts'
 
 const TABLES = { RUN_WORKER_CONCURRENCY_DEFAULTS, RUN_WORKER_CONCURRENCY_HARD_CEILINGS }
 const SLOT = SWARM_AGENT_HOST_MEMORY_BOUNDS.bytesPerAgent
@@ -61,7 +61,7 @@ function sharedPoolRoot(slots: number) {
   let running = 0
   const counters: string[] = []
   const host: RootOrchestrationHost = {
-    ...idleSurfaceHost(),
+    ...emptySurfaceHost(),
     launch: () => void (running += 1),
     isRunning: () => true,
     stopWorker: () => 'not_running',

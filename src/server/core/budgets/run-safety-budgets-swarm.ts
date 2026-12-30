@@ -9,14 +9,6 @@
 export const SWARM_DRAIN_FLUSH_GRACE_MS = 15_000
 
 /**
- * C87 W0-S3: physical ceiling (ms) of one `wait_for_workers` block with no swarm event. The wait wakes on the first of
- * this ceiling, the run's remaining wall clock, and the caller's `waitSec`, never a fraction of the remaining time
- * (`remainingMs = 500` arms ONE 500 ms timer). Never silent: a ceiling wake reports `wokeOn: ['heartbeat']` with the
- * live per-worker facts.
- */
-export const SWARM_WAIT_HEARTBEAT_MAX_MS = 30_000
-
-/**
  * Consecutive provider empty-response glitches (0 tool calls, 0 text, 0 thinking) re-asked before a worker settles as
  * `empty_response`; any non-empty turn (a tool call, prose, or thinking) resets the streak. Never silent: each re-ask
  * is counted (`coding_swarm_minimal.llm.empty_response_retry`) and the exhausted worker reports `empty_response`.

@@ -87,7 +87,7 @@ function fakeRuntime(c: Capabilities) {
 describe('engine prompt/tool parity: prompts name only tools the engine offers', () => {
   test('the vocabulary covers every engine tool channel (checker is not vacuous)', () => {
     const vocab = toolVocabulary()
-    for (const n of ['bash', 'kovo-run', 'spawn_worker', 'wait_for_workers', 'finish_scan']) {
+    for (const n of ['bash', 'kovo-run', 'spawn_worker', 'finish_scan']) {
       assert.ok(vocab.includes(n), n)
     }
     assert.deepEqual(unbacked('call spawn_worker then kovo-run', ['finish_scan']), [

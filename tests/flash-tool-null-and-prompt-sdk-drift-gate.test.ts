@@ -88,7 +88,6 @@ const call = (name: string, args: Record<string, unknown>): SwarmLlmToolCall => 
 })
 
 function rootHarness() {
-  const waits: (number | undefined)[] = []
   const launched: string[] = []
   const host: RootOrchestrationHost = {
     launch: spec => void launched.push(spec.workerId),
@@ -96,10 +95,6 @@ function rootHarness() {
     stopWorker: () => 'not_running',
     activeChildren: () => launched.length,
     uncollectedReports: () => 0,
-    waitForWorkers: async waitSec => {
-      waits.push(waitSec)
-      return { text: '{}', reports: 0, openLeads: 0 }
-    },
     provesRun: () => ({ authz: 0, nonAuthz: 0 }),
     confirmed: () => ({ authz: 0, nonAuthz: 0 }),
     unresolvedTransportErrorProves: () => 0,
@@ -124,7 +119,7 @@ function rootHarness() {
     leadPacket: () => null,
     now: () => 1_000_000,
   })
-  return { root, waits }
+  return { root }
 }
 
 /** One tool call through its real dispatcher: `null` = accepted, else the argument-error text. */
@@ -170,7 +165,7 @@ describe('check 1: every coding-swarm tool accepts JSON null for omitted optiona
     const names = tools.map(t => t.function.name).sort()
     assert.deepEqual(names, [...BASH, ...ROOT_CONTROL].sort())
     const withOptional = tools.filter(t => optionalKeys(schemaOf(t)).length > 0)
-    for (const n of ['bash', 'spawn_worker', 'wait_for_workers'])
+    for (const n of ['bash', 'spawn_worker'])
       assert.ok(
         withOptional.some(t => t.function.name === n),
         `${n} declares optional args`,
@@ -197,12 +192,6 @@ describe('check 1: every coding-swarm tool accepts JSON null for omitted optiona
       assert.equal(await dispatch({ ...base, ...allNull }), null, `${name}: every optional null`)
     })
   }
-
-  it('wait_for_workers forwards a null waitSec as omitted (undefined), never as a value', async () => {
-    const { root, waits } = rootHarness()
-    await root.dispatch(call('wait_for_workers', { waitSec: null }))
-    assert.deepEqual(waits, [undefined])
-  })
 
   it('spawn_worker with null optional args spawns a plain worker', async () => {
     const { root } = rootHarness()

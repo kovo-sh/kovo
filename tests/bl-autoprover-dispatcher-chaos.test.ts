@@ -54,7 +54,6 @@ const bash = (command: string): Call => ['bash', { command }]
 const lead = (text: string, route = ROUTE): Call =>
   bash(`kovo-board lead src --route '${route}' --oracle ${ORACLE} ${text}`)
 const worker = (area: string): Call => ['spawn_worker', { area, brief: `sweep ${area}` }]
-const WAIT: Call = ['wait_for_workers', {}]
 const FINISH: Call = ['finish_scan', { disposition: 'inconclusive', summary: 'done' }]
 
 /** One child as its opening request shows it. */
@@ -321,7 +320,7 @@ describe('gate 5: finish, budget and deadline', () => {
     const s = await scan({
       agents: 2,
       deadlineMs: Date.now() + 700,
-      root: turn => reply(turn === 0 ? worker('src') : WAIT),
+      root: turn => (turn === 0 ? reply(worker('src')) : reply()),
       child: (_who, _turn, _scan, req) => hang(req),
     })
     assert.deepEqual(ids(s), ['w1'])
@@ -359,7 +358,7 @@ describe('gate 6: a wire anomaly posts no lead and starts no worker', () => {
             if (turn === 0) return reply(explore)
             if (turn === 1)
               return reply(...(own === 1 ? [lead('no owner check')] : []), bash('kovo-board leads'))
-            return reply(turn === 2 ? WAIT : FINISH)
+            return reply(FINISH)
           },
           child: () => reply(),
         }),
@@ -377,7 +376,7 @@ describe('gate 7: a worker lost to its provider', () => {
   it('gives its lead back and is not replaced', async () => {
     const s = await scan({
       agents: 2,
-      root: turn => reply(turn === 0 ? worker('src') : turn < 3 ? WAIT : FINISH),
+      root: turn => (turn === 0 ? reply(worker('src')) : turn === 1 ? reply() : reply(FINISH)),
       child: (_who, turn) => {
         if (turn === 0) return reply(lead('one'))
         if (turn === 1) return reply(bash('kovo-board claim 2'))
@@ -387,6 +386,6 @@ describe('gate 7: a worker lost to its provider', () => {
     assert.deepEqual(ids(s), ['w1'])
     assert.equal(s.c('worker.stop.failed_isolated'), 1)
     assert.equal(s.c('board.lead_claim_released'), 1)
-    assert.match(s.text(ROOT), /"openLeadCount": 1,/)
+    assert.match(s.text(ROOT), /^open_lead \{.*"seq":2\b/m)
   })
 })

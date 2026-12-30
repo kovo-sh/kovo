@@ -315,9 +315,8 @@ describe('production coding swarm emits the passive host summary', () => {
       usage,
       model: 'mock',
     })
-    // The Root spawns one sub-worker, then ends via finish_scan (repeated past any one raw-fact reflection), collecting
-    // the sub-worker's report with wait_for_workers whenever finish_scan is held for it; the sub-worker settles on its
-    // text-only reply.
+    // The Root spawns one sub-worker, then re-issues finish_scan until the sub-worker's report was pushed; the sub-worker
+    // settles on its text-only reply.
     const llm: SwarmLlmPort = {
       model: 'mock',
       calls: () => 0,
@@ -333,9 +332,6 @@ describe('production coding swarm emits the passive host summary', () => {
             model: 'mock',
           }
         if (turn === 0) return tool('spawn_worker', { area: 'svc/api', brief: 'read' })
-        const lastTurn = req.messages.slice(req.messages.findLastIndex(m => m.role === 'assistant'))
-        if (lastTurn.some(m => (m.content ?? '').includes('sub-worker results not delivered yet')))
-          return tool('wait_for_workers', { waitSec: 5 })
         return tool('finish_scan', { disposition: 'inconclusive', summary: 'done' })
       },
     }

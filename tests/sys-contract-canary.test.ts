@@ -428,7 +428,7 @@ test('live session heads have deterministic SHA-256 prefixes across run facts', 
     kernel: { listOracles: () => oracleNames.slice(1) },
   }
   const expected = {
-    root: '7c79a8963ef675ee2b81b48bae0da3291d24137c05f462d29348e3c1c877949d',
+    root: '9ddee21c1fa253ab2c8a7340ae48150cd0765fce37739d48640f6ab5f1a5aa09',
     child_verify: 'b13fde1548fc729f50a0d8db2ad1db59c674e20b50b477b49be27e8c28e9c215',
   }
   const split = (prompt: string) => {
@@ -1666,7 +1666,7 @@ test('Check 11: C38/C43 — the live driver offers CODING_SWARM_TOOLS + COORDINA
   const contract = [...CODING_SWARM_TOOLS.map(t => t.function.name), ...COORDINATOR_SWARM_TOOLS.map(t => t.name)]
   assert.deepEqual(declared, contract, 'OPTION7_PI_TOOLS = CODING_SWARM_TOOLS + COORDINATOR_SWARM_TOOLS')
   // `spawn_worker` is the C43 Coordinator schema now (not the retired Option-7 subagent tool).
-  for (const retired of ['http_send', 'verify_finding', 'run_sandbox_script', 'read_source', 'emit_blueprint', 'complete']) {
+  for (const retired of ['http_send', 'verify_finding', 'run_sandbox_script', 'read_source', 'emit_blueprint', 'complete', 'wait_for_workers']) {
     assert.equal(declared.includes(retired), false, `retired Option-7 tool ${retired} must not exist in OPTION7_PI_TOOLS`)
   }
   assert.deepEqual(option7ActiveTools(['bash']).map(t => t.name), ['bash'], 'a worker turn offers exactly bash')
