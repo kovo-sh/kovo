@@ -261,18 +261,34 @@ describe('the production close over a real store', () => {
   const CONFIG = '/api/billing/config'
   const BILLING = JSON.stringify({ plan: 'Enterprise', seats: 48, contact: 'Harbour desk' })
 
-  for (const [name, pageFork, path, tier2] of [
-    ['TP: the lead beside a foreign form page is argued', 'fork-a', CONFIG, 1],
-    ['CLEAN: not when the page ran on the probed fork', 'fork-b', CONFIG, 0],
-    ['CLEAN: not when the page ran on no attested universe', null, CONFIG, 0],
-    ['CLEAN: not when the probe may present its token', 'fork-a', `${CONFIG}?t=${TOKEN}`, 0],
+  const ROLES = '/access-control/user-roles/list.php'
+  for (const [name, pageFork, path, tier2, scoped, opens] of [
+    ['TP: the lead beside a foreign form page is argued', 'fork-a', CONFIG, 1, 1, FORM],
+    [
+      'TP: the lead beside a roles page on the probed fork is argued',
+      'fork-b',
+      CONFIG,
+      1,
+      0,
+      ROLES,
+    ],
+    ['CLEAN: not when the page ran on the probed fork', 'fork-b', CONFIG, 0, 0, FORM],
+    ['CLEAN: not when the page ran on no attested universe', null, CONFIG, 0, 0, FORM],
+    [
+      'CLEAN: not when the probe may present its token',
+      'fork-a',
+      `${CONFIG}?t=${TOKEN}`,
+      0,
+      0,
+      FORM,
+    ],
   ] as const)
     test(name, async t => {
       const s = await closeScan(t, {
         personas: [persona('admin', 'admin'), persona('member', 'member')],
       })
       const steps: readonly RecordedHit[] = [
-        { who: 'member', status: 200, path: FORM, response: page(), forkId: pageFork },
+        { who: 'member', status: 200, path: opens, response: page(), forkId: pageFork },
         { who: null, status: 401, path, response: '{}', forkId: 'fork-b' },
         { who: 'admin', status: 200, path, response: BILLING, forkId: 'fork-b' },
         { who: 'member', status: 200, path, response: BILLING, forkId: 'fork-b' },
@@ -287,7 +303,7 @@ describe('the production close over a real store', () => {
       const facts = steps.map(({ who, path: target, status, response }, i): KisFact => {
         const { stateUniverse: _unstated, ...f } = fact(ids[i]!, who ?? '', target, UNATTESTED)
         const actor = who === null ? { actorPersona: null, actorTenant: null } : {}
-        const type = target === FORM ? { responseHeaders: HTML } : {}
+        const type = target === opens ? { responseHeaders: HTML } : {}
         return {
           ...f,
           status,
@@ -310,6 +326,6 @@ describe('the production close over a real store', () => {
       const session = s.open()
       await s.close(session, 'complete', async () => CONVICTION)
       assert.equal(s.storage.listPolicyCorroboratedAssessmentsForRun(s.runId).length, tier2)
-      assert.equal(session.graph.trace.get('policy.review.pollution_fork_scoped'), tier2)
+      assert.equal(session.graph.trace.get('policy.review.pollution_fork_scoped'), scoped)
     })
 })
