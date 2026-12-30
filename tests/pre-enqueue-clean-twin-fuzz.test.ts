@@ -6,7 +6,7 @@
  *   positive its baseline records as surviving. `--polarity both` only adds the noise lane to what `--fast` runs, and
  *   `--fast` is the gate's lane (`clean-twin-fuzz-grader.mts`, pinned) minus its `--allow-sealed-known-live`, so a change
  *   to that invocation selects this suite too;
- * - one corpus walk (`loadAllCorpusSeeds`) yields every seed lane non-empty.
+ * - one corpus walk (`loadAllCorpusSeeds`) yields every seed lane non-empty, and the small corpus keeps a seed of each.
  * The suites that prove wiring run the fuzzer over a small corpus (`tests/helpers/clean-twin-small-corpus.ts`) and rely
  * on this run for the kernel: the gate's base-pinned wiring (`PRE_ENQUEUE_CLEAN_TWIN_FUZZ`, the R3-05 closed loop, a real
  * base-pinned run) is `tests/pre-enqueue-clean-twin-fuzz-gate.test.ts`, the twin-cell scenario lane is
@@ -18,8 +18,9 @@ import assert from 'node:assert/strict'
 import { join, resolve } from 'node:path'
 import { test } from 'node:test'
 import { BMC_FAMILY_IDS } from '../scripts/lib/clean-twin-bmc.mts'
-import { loadAllCorpusSeeds } from '../scripts/lib/clean-twin-corpus-seeds.mts'
+import { CORPUS_REL, loadAllCorpusSeeds } from '../scripts/lib/clean-twin-corpus-seeds.mts'
 import { cleanTwinFuzzGrader } from '../scripts/lib/clean-twin-fuzz-grader.mts'
+import { SMALL_CORPUS } from './helpers/clean-twin-small-corpus.ts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
 
@@ -68,6 +69,11 @@ test("the run above covers the pre-enqueue gate's fuzzer lane, minus --allow-sea
 })
 
 test('one corpus walk yields every seed lane non-empty', () => {
-  for (const [lane, seeds] of Object.entries(loadAllCorpusSeeds()))
+  const small = new Set<string>(SMALL_CORPUS.map(name => `${CORPUS_REL}/${name}`))
+  type Seeds = readonly { readonly fixture: string }[]
+  for (const [lane, seeds] of Object.entries<Seeds>({ ...loadAllCorpusSeeds() })) {
     assert.ok(seeds.length > 0, lane)
+    const kept = seeds.some(s => small.has(s.fixture.slice(0, s.fixture.indexOf('#'))))
+    assert.ok(kept, `${lane}: no seed in SMALL_CORPUS (tests/helpers/clean-twin-small-corpus.ts)`)
+  }
 })
