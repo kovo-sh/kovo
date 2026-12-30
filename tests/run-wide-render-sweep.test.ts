@@ -168,7 +168,11 @@ describe('run-wide render sweep over app-a', () => {
       await explore(`await kovo.user('bob').fetch('/team')`)
       const out = await host.runProofScript(PROOF)
       assert.equal(out.confirmed, confirmed, JSON.stringify(out))
-      assert.deepEqual(visits.slice(0, 2), ['bob /u/alice', 'bob /team'], 'both are pre-write twins')
+      assert.deepEqual(
+        visits.slice(0, 2),
+        ['bob /u/alice', 'bob /team'],
+        'both are pre-write twins',
+      )
     }
   })
 
