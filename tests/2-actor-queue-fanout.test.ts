@@ -14,6 +14,7 @@ import { describe, it, type TestContext } from 'node:test'
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import type { ProofSettlementState } from '../src/server/core/coverage/surface-ledger-types.ts'
 import { renderRootBrief } from '../src/server/engine/coding-swarm/coordinator-prompts.ts'
+import { ParamFrontier } from '../src/server/engine/coding-swarm/param-frontier.ts'
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import { SourceRouteSink } from '../src/server/engine/coding-swarm/source-route-sink.ts'
 import { renderOpenWorkCounts } from '../src/server/engine/coding-swarm/surface-rows.ts'
@@ -250,7 +251,9 @@ describe('only a confirmation, a refutation or a sealed effect settles', () => {
       proofs: o.proofs.map(p => ({ ...p, phase: 'prior_run' as const })),
     }))
     assert.deepEqual(
-      unprovedOperationsOf(operations, []).sourceRoutes.map(r => r.op),
+      unprovedOperationsOf(operations, [], new ParamFrontier(prior.ledger)).sourceRoutes.map(
+        r => r.op,
+      ),
       [OP],
     )
   })

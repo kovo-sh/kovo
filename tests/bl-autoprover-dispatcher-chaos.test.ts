@@ -335,7 +335,7 @@ describe('gate 6: a wire anomaly posts no lead and starts no worker', () => {
     ...{ ok: true, exitCode: 0, consoleLines: [], notes: [] },
     browserExchanges: 0,
     exchanges: tapExchanges(
-      { recordHop: hopTap.record },
+      { recordHop: hop => hopTap.record(hop, []) },
       TARGET,
       Array.from({ length: 20 }, (_, i) => ({
         ...{ exchangeId: `e${i}`, persona: i % 2 === 0 ? 'alice' : 'bob', method: 'PUT' },
