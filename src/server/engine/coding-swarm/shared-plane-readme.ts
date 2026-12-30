@@ -189,7 +189,7 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       'phase resumed: seen by an earlier session of this run; prior_run: by the run this one resumed',
     schema:
       "{operations: [{op, origin, state: 'unsent'|'sent', sources: ['declared_spec'|'served_spec'|'wire_index'|" +
-      "'source_attested'], paramSlots: [{name, location}], " +
+      "'source_attested'|'auth_custody'], paramSlots: [{name, location}], " +
       "authEvidence: [{phase: 'live'|'resumed'|'prior_run', persona, authenticated, status, " +
       'locationTemplate, locationCarriesValue?, wireObservedServedIdParams, ' +
       "attestedOwners, workerId, roundId, exchangeId, universe: {kind: 'canonical'|'unattested'} | {kind: 'fork', forkId}}], " +

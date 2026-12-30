@@ -183,7 +183,9 @@ const operationFields = {
   origin: text,
   /** `METHOD /template[?dispatch][#protocol-op]`. */
   op: text,
-  sources: z.array(z.enum(['declared_spec', 'served_spec', 'wire_index', 'source_attested'])),
+  sources: z.array(
+    z.enum(['declared_spec', 'served_spec', 'wire_index', 'source_attested', 'auth_custody']),
+  ),
   /** Written only where the host attested it; an absent one (an older row included) is not spelled. */
   spelledInSource: z.boolean().default(false),
   /** Written only where a source route names one; an older row names none. */
