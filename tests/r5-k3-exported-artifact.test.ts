@@ -559,6 +559,27 @@ describe('a queued export and the file its job serves', () => {
     )
   })
 
+  it('a charset or a timestamp the queued export sent never hides the small id of its file', () => {
+    const worded = everyRead(recordWith({ help: 'click download' }))
+    const sent = (exportId?: string): Patches => {
+      const requestBody = JSON.stringify({ format: 'csv', asOf: '2026-12-30T06:00:00Z', exportId })
+      const type = { 'content-type': 'application/json; charset=utf-8' }
+      return {
+        trigger: { requestBody, requestHeaders: { ...OWNER, ...type } },
+        anonExport: { requestBody, requestHeaders: type },
+        outExport: { requestBody, requestHeaders: { ...OUTSIDER, ...type } },
+      }
+    }
+    const file = (id: string | number, patches: Patches): Request =>
+      served({ jobId: 318 }, '/api/export-jobs/318', `/api/exports/${id}/download`, patches)
+    for (const id of [8, 12, 30, 2026]) confirms(file(id, { ...worded, ...sent() }), `file ${id}`)
+    // An id an earlier response showed, or an opaque id the queued export itself sent, is still not minted.
+    const shown = everyRead(recordWith({ help: 'click download', lastExport: 8 }))
+    rejects(file(8, { ...shown, ...sent() }), 'artifact_target_unminted')
+    confirms(file(JOB, { ...worded, ...sent() }))
+    rejects(file(JOB, { ...worded, ...sent(JOB) }), 'artifact_target_unminted')
+  })
+
   it('a file name an earlier owner request chose is not minted, however long it is', () => {
     const poll = `/api/jobs/${JOB}`
     for (const name of ['export.csv', 'quarterly-report.csv', 'q4-2026-report.csv']) {

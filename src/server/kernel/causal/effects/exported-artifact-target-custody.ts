@@ -114,8 +114,8 @@ function namesWholePath(text: string, origin: string, path: string): boolean {
  * penultimate segment is that id. The answering request (`trigger`: the export, or a job poll) never carried the name
  * and no `prior` owner response showed it. A name that {@link mayBeChosenName} was also carried by no `queuedBy` export
  * a job poll answers for and no `prior` request: a file name the owner chose is no mint (B6). The penultimate id was
- * sent by no `trigger` or `queuedBy` request and shown by no `prior` response; an opaque one was sent by no `prior`
- * request either. A `prior` request's short number (`charset=utf-8`, a timestamp's day) is coincident, never the id.
+ * not sent by the `trigger` request and shown by no `prior` response; an opaque one was sent by no `queuedBy` or `prior`
+ * request either. A decimal one is not checked there: `charset=utf-8` or a timestamp's day spells it by coincidence.
  */
 export function exportMintsTarget(
   p: FactEvidenceProjection,
@@ -152,9 +152,9 @@ export function exportMintsTarget(
     return false
   return [...new Set([parent, id])].every(
     n =>
-      queuedBy.every(arm => !sendsNeedle(p, arm, idNeedle(n))) &&
       !sendsNeedle(p, trigger, idNeedle(n)) &&
-      (isDecimalIntKey(id) || prior.every(arm => !sendsNeedle(p, arm, idNeedle(n)))) &&
+      (isDecimalIntKey(id) ||
+        [...queuedBy, ...prior].every(arm => !sendsNeedle(p, arm, idNeedle(n)))) &&
       prior.every(arm => !showsNeedle(p, arm, idNeedle(n))),
   )
 }
