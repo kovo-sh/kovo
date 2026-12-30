@@ -42,8 +42,13 @@ gate_priority_lane_spec() {
 }
 
 # Current nice of <pid> from /proc (field 19; split after the `comm)` field, which may hold spaces); else `unknown`.
+# macOS has no /proc: `ps`.
 gate_priority_nice_of() {
   local stat
+  if [[ "$OSTYPE" == darwin* ]]; then
+    stat="$(ps -o nice= -p "$1" 2>/dev/null)" || { echo unknown; return; }
+    stat="${stat//[[:space:]]/}"; echo "${stat:-unknown}"; return
+  fi
   stat="$(cat "/proc/$1/stat" 2>/dev/null)" || { echo unknown; return; }
   stat="${stat##*) }"
   # shellcheck disable=SC2086 # word-split the numeric stat fields on purpose
@@ -53,12 +58,15 @@ gate_priority_nice_of() {
 
 gate_priority_apply() {
   local lane="$1" pid="$2" target nice_note io_note before
+  # `-n` is an increment to the BSD renice of macOS; a bare first number is the absolute level to both.
+  local -a level=(-n)
+  [[ "$OSTYPE" != darwin* ]] || level=()
   gate_priority_lane_spec "$lane" || {
     GATE_PRIORITY_LINE="GATE_PRIORITY lane=$lane error=unknown_lane (landing|speculative|advisory)"; return 2; }
   target="$GATE_LANE_NICE"
   before="$(gate_priority_nice_of "$pid")"
   if ! command -v renice >/dev/null 2>&1; then nice_note="$before(renice unavailable; lane wants $target)"
-  elif env -u POSIXLY_CORRECT renice -n "$target" -p "$pid" >/dev/null 2>&1; then nice_note="$target"
+  elif env -u POSIXLY_CORRECT renice ${level[@]+"${level[@]}"} "$target" -p "$pid" >/dev/null 2>&1; then nice_note="$target"
   else nice_note="$before(renice to $target refused)"
   fi
   if ! command -v ionice >/dev/null 2>&1; then io_note="unchanged(ionice unavailable)"

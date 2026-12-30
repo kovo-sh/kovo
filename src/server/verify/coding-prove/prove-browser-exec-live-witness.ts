@@ -272,7 +272,8 @@ function liveRecordOf(
   return Object.freeze({
     ...facts,
     navigationId: `${state.session}:live:${index + 1}`,
-    navigatedUrls: [first, ...rest] as const,
+    committedUrls: [first, ...rest] as const,
+    finalPageUrl: null,
     // One script navigation and no driven action is a single visit; anything else, a popup included, is a session.
     entry:
       window.target === 'root' &&
@@ -313,7 +314,7 @@ function deliveredByUrl(c: LiveCandidate, host: LiveWitnessHost): boolean {
     c.taints.length > 0 &&
     c.taints.every(t => t.kind === 'url') &&
     c.probe.entry === 'visit' &&
-    c.probe.navigatedUrls[0].includes(c.mint.nonce) &&
+    c.probe.committedUrls[0].includes(c.mint.nonce) &&
     settled !== null &&
     settled !== XSS_STORED
   )

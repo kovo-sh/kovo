@@ -352,7 +352,7 @@ export function firstDeltaOf(
   for (const window of readWindowsOf(snapshot, probe)) {
     const { befores, afters, before, after, between, mayBeSeparated, precedes } = window
     // The target must show the probed object: its own path, or a view that names it before or after the write.
-    if (!window.reads.some(f => f.path === probe.path || reach.object(f))) continue
+    if (!window.reads.some(f => f.path === probe.path || reach.statedObject(f))) continue
     if (!outcomeIsOk(foldStatus(before.status)) || !bears(before)) continue
     if (!between.every(w => precedes(w, probe) && isPlainServedWrite(w))) continue
     const isAlone = between.length === 0

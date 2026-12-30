@@ -29,7 +29,7 @@ const NO_BLOCKER: StoredPrewriteTwinBlocker = Object.freeze({ kind: 'none' })
 const hrefOf = (e: RecordedProveExchange): string => new URL(e.pathAndQuery, e.origin).href
 
 const probeHrefOf = (probe: BrowserAttestationRecord): string =>
-  probe.documentLoad?.finalUrl ?? probe.navigatedUrls[0]
+  probe.documentLoad?.finalUrl ?? probe.committedUrls[0]
 
 const withoutNonce = (text: string, probe: BrowserAttestationRecord): string =>
   text.split(probe.attestationNonce).join('<nonce>')

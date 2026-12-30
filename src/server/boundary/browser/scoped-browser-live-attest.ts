@@ -22,6 +22,7 @@
  * The witness is read through the lease's host-only `LiveNavCustody.execWitness` (never handed to a script); a page no
  * live lease backs answers {@link NO_LIVE_LEASE} (fail closed: no witness, no confirmation).
  */
+import { sinkNoncePlaneMayCarry } from '../../core/http/sink-nonce-plane.ts'
 import type { RuntimeBrowserAttestation } from '../../core/ports/kovo-scan-runtime.ts'
 import type { PlaywrightLivePage as Page } from './launch.ts'
 import type { ObservedDialog } from './scoped-browser-attestor.ts'
@@ -133,14 +134,27 @@ export const NO_LIVE_LEASE: LiveExecWitness = Object.freeze({
   reason: 'no_live_lease',
 })
 
-/** The URL parts of `url` carrying any of `nonces` (exact plaintext: only host handle substitution produces it). */
-function taintedUrlParts(url: URL, nonces: readonly string[]): LiveScriptTaint[] {
-  const carries = (text: string) => nonces.some(n => text.includes(n))
+/** The URL parts of `url` that may carry `nonce`, in any encoding the page may decode. */
+function taintedUrlParts(url: URL, nonce: string): LiveScriptTaint[] {
   const parts: LiveScriptTaint[] = []
-  if (carries(url.pathname)) parts.push({ kind: 'url', part: 'path' })
-  if (carries(url.search)) parts.push({ kind: 'url', part: 'query' })
-  if (carries(url.hash)) parts.push({ kind: 'url', part: 'fragment' })
+  if (sinkNoncePlaneMayCarry(url.pathname, nonce)) parts.push({ kind: 'url', part: 'path' })
+  if (sinkNoncePlaneMayCarry(url.search, nonce)) parts.push({ kind: 'url', part: 'query' })
+  if (sinkNoncePlaneMayCarry(url.hash, nonce)) parts.push({ kind: 'url', part: 'fragment' })
   return parts
+}
+
+/**
+ * What one typed value adds to the lease's typed text. A key press adds the character it types (`Shift+A`: `A`) and a
+ * named key adds nothing. A whole value ending in a cut `%XX` escape drops that tail, so it never joins the next
+ * value's first letters into an escape nobody typed.
+ */
+function typedTextOf(value: string, what: string): string {
+  if (what === 'keyboard.press' || what === 'press') {
+    const key = value.endsWith('+') ? '+' : value.slice(value.lastIndexOf('+') + 1)
+    return [...key].length === 1 ? key : ''
+  }
+  const open = value.lastIndexOf('%')
+  return value.length > 1 && open !== -1 && open >= value.length - 2 ? value.slice(0, open) : value
 }
 
 /**
@@ -153,6 +167,10 @@ export class LiveExecAttestation {
   #attestor: ShortAliasHostExecutionAttestor | null = null
   #attached: Promise<void> | null = null
   readonly #taints: LiveScriptTaint[] = []
+  /** The nonces the script handed this lease by URL or value. */
+  readonly #exposed = new Set<string>()
+  /** Everything typed into the lease, in order: a nonce typed one key at a time is whole only here. */
+  #typed = ''
   #scriptNavigations = 0
   readonly #rootDocuments: DocumentNavigationLog
   readonly #popupDocuments: PopupDocumentPool
@@ -331,17 +349,39 @@ export class LiveExecAttestation {
 
   /** A script-requested URL (navigation or `route.continue` override) entering the lease. */
   noteUrl(url: URL): void {
-    this.#taints.push(...taintedUrlParts(url, this.#nonces()))
+    for (const nonce of this.#nonces()) {
+      const parts = taintedUrlParts(url, nonce)
+      this.#taints.push(...parts)
+      if (parts.length > 0) this.#exposed.add(nonce)
+    }
   }
 
   /** A script-typed / submitted value entering the lease. */
   noteValue(value: string, what: string): void {
-    if (this.#nonces().some(n => value.includes(n))) this.#taints.push({ kind: 'typed', what })
+    this.#typed += typedTextOf(value, what)
+    this.#noteTyped(what, n => sinkNoncePlaneMayCarry(value, n) || this.#newlyTyped(n))
+  }
+
+  /** The lease's whole typed text may spell `nonce`, which nothing handed it before. */
+  #newlyTyped(nonce: string): boolean {
+    return !this.#exposed.has(nonce) && sinkNoncePlaneMayCarry(this.#typed, nonce)
+  }
+
+  #noteTyped(what: string, carries: (nonce: string) => boolean): void {
+    const carried = this.#nonces().filter(carries)
+    if (carried.length > 0) this.#taints.push({ kind: 'typed', what })
+    for (const nonce of carried) this.#exposed.add(nonce)
+  }
+
+  /** The nonces the script handed this lease so far, by URL or by value. */
+  exposedNonces(): readonly string[] {
+    return [...this.#exposed]
   }
 
   /** In-memory files the script set on an input (their raw content as given). */
   noteFiles(files: readonly BrowserInputFile[]): void {
-    for (const f of files) this.noteValue(`${f.name}\n${f.content}`, 'setInputFiles')
+    for (const f of files)
+      this.#noteTyped('setInputFiles', n => sinkNoncePlaneMayCarry(`${f.name}\n${f.content}`, n))
   }
 
   /** A script dialog listener's view: `accept(promptText)` is a typed value entering the page. */

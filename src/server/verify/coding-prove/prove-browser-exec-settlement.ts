@@ -42,14 +42,18 @@ import { replaceHandlesRaw, substituteUrlHandles } from './prove-sandbox-api.ts'
 import {
   inferPathTemplate,
   type BrowserAttestationRecord,
+  navigatedUrlsOf,
   type BrowserExecNonceMintRecord,
   type RoundState,
 } from './prove-round-state.ts'
+import { recordNonceRelease, type NonceRecipient } from './prove-handle-subst.ts'
 import { findHandlePlantingWrites } from './prove-browser-planting-write.ts'
 import {
   carriesNonceOf,
   judgedVulnClassOf,
+  nonceEgressHint,
   plantingWriteOf,
+  storedNonceEgressOf,
   XSS_STORED,
 } from './prove-browser-exec-judged-class.ts'
 import { storedPrewriteTwinBlockerOf } from './prove-browser-exec-twin-blocker.ts'
@@ -170,15 +174,28 @@ export function roundBrowserCustody(
   traces: BrowserTraceCustody,
   openWriteSeal: ProveBrowserCustody['openWriteSeal'],
 ): ProveBrowserCustody {
+  const released = (
+    resolved: string,
+    recipient: NonceRecipient,
+    via: 'page_url' | 'page_value',
+  ): string => {
+    const plane = recipient.kind === 'cross_site_page' ? 'cross_site' : via
+    recordNonceRelease(state, [resolved], recipient, plane, traces.emitCounter)
+    return resolved
+  }
   return Object.freeze({
     openWriteSeal,
-    resolveUrl: (href: string) => {
+    resolveUrl: (href: string, recipient: NonceRecipient) => {
       const url = new URL(substituteUrlHandles(href, targetOrigin, state.mints))
       // The fragment feeds client-side DOM sinks; the URL setter percent-encodes any unsafe plaintext byte.
       url.hash = replaceHandlesRaw(url.hash, state.mints)
-      return url.href
+      return released(url.href, recipient, 'page_url')
     },
-    resolveText: (text: string) => replaceHandlesRaw(text, state.mints),
+    resolveText: (text: string, recipient: NonceRecipient) =>
+      released(replaceHandlesRaw(text, state.mints), recipient, 'page_value'),
+    resolveMatcher: (text: string) => ({ hostMatcher: replaceHandlesRaw(text, state.mints) }),
+    releaseReplay: (planes: readonly string[], recipient: NonceRecipient) =>
+      void recordNonceRelease(state, planes, recipient, 'page_replay', traces.emitCounter),
     exchangeCount: () => state.exchanges.length,
     remainingRoundMs: () =>
       phaseRemainingMs(state.clock, effectiveRoundSignal(state.signal)) ?? null,
@@ -203,7 +220,7 @@ export function roundBrowserCustody(
  * page; the query / fragment a reflected variant input rides in is dropped), never an HTTP hop of the round.
  */
 function executingPageReceiptOf(rec: BrowserAttestationRecord, page: Page) {
-  const url = rec.navigatedUrls.findLast(u => samePage(pageOf(u), page))
+  const url = navigatedUrlsOf(rec).findLast(u => samePage(pageOf(u), page))
   const path = url !== undefined && URL.canParse(url) ? new URL(url).pathname : page.pathTemplate
   return { navigationId: rec.navigationId, origin: page.origin, path }
 }
@@ -266,11 +283,12 @@ function navigationTagged(
 
 /**
  * Host facts of a `browser_exec` round: `credentialOf` = the persona's host credential identity, `causal` = the
- * round's sealed ledger (`hostBrowserExecCausalPort` on the prove host).
+ * round's sealed ledger (`hostBrowserExecCausalPort` on the prove host), `emitCounter` = the run's counters.
  */
 export interface BrowserExecHost {
   readonly credentialOf: (persona: string) => string | null
   readonly causal: BrowserExecCausalPort
+  readonly emitCounter: (name: string) => void
 }
 
 /**
@@ -349,6 +367,15 @@ function sealBrowserExecNavigations(
   const planting = plantingWriteOf(state, probe, mint)
   if (planting.kind === 'ambiguous') return reject('browser_exec_write_actor_ambiguous')
   const write = planting.write
+  const egress =
+    write === undefined ? null : storedNonceEgressOf(state, probe, mint, write, host.credentialOf)
+  if (egress?.kind === 'sealed' && egress.releases.length > 0)
+    host.emitCounter('coding_prove.browser_exec.egress_sealed')
+  if (egress?.kind === 'unsealed') {
+    host.emitCounter(`coding_prove.browser_exec.egress_unsealed.${egress.reason}`)
+    const hint = nonceEgressHint(egress.reason)
+    return reject('browser_exec_write_actor_ambiguous', fallbackPath, hint)
+  }
   const vulnClass = judgedVulnClassOf(state, input, probe, mint, write)
   // B3: a stored clean twin issues the probe's request fingerprint (persona, origin, route template, query keys).
   const drift = twin === null ? null : storedTwinParityDrift(probe, twin, mint.nonce)
@@ -739,7 +766,8 @@ export async function sealHostBrowserExecRound(
   input: ProofScriptInput,
 ): Promise<SealedBrowserExecRound> {
   const credentialOf = (persona: string) => credentialFingerprintOf(core, persona)
-  const host = { credentialOf, causal: hostBrowserExecCausalPort(core) }
+  const emitCounter = (name: string) => core.onCounter?.(name)
+  const host = { credentialOf, causal: hostBrowserExecCausalPort(core), emitCounter }
   // DJ-CBR-1a: an armed Mode-2 page that executed is a cross-origin message delivery, judged before navigations.
   const delivery = await buildCrossSiteMessageDelivery(state, host.causal)
   const message = sealCrossSiteMessageDelivery(delivery, state, input)

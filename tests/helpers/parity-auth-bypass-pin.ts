@@ -1,7 +1,7 @@
 /**
  * LKD W1a: a wire-only `auth_bypass` parity-corpus case, replayed on the causal adapter that settles the route
  * (`auth-bypass-causal-adapter.ts`) over its own recorded exchanges. An FP takes this route only when its recorded
- * `-tp` / `-twin-tp` twin confirms on the same adapter; any other case keeps its receipt replay.
+ * `-tp` / `-twin-tp` twin, or the TP it names, confirms on the same adapter; any other case keeps its receipt replay.
  */
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -16,6 +16,8 @@ import type { PinCaseVerdict } from './parity-universal-impact-pin.ts'
 export interface AuthBypassPinCase {
   readonly id: string
   readonly side: string
+  /** The id of the TP this FP is told from, when that case is not its `-tp` / `-twin-tp` namesake. */
+  readonly recordedTwin?: string
   readonly personas: readonly {
     readonly handle: string
     readonly tenant?: string | null
@@ -43,6 +45,9 @@ export interface AuthBypassPinCase {
   }[]
 }
 
+/** A hop's place as the prove host stamps it: the recorded hops ran one after the other. */
+const hostPlace = (seq: number) => ({ seq, sentOrder: seq * 2, doneOrder: seq * 2 + 1 })
+
 /** The adapter's verdict on a case's recorded exchanges. */
 export function judgeRecordedAuthBypass(
   c: AuthBypassPinCase,
@@ -55,7 +60,7 @@ export function judgeRecordedAuthBypass(
     const p = e.persona ? byHandle.get(e.persona) : undefined
     return {
       exchangeId: e.id,
-      seq: e.hostSeq ?? i + 1,
+      ...hostPlace(e.hostSeq ?? i + 1),
       origin: e.originOverride ?? origin,
       method: e.method,
       pathAndQuery: e.pathAndQuery,
@@ -87,10 +92,14 @@ export function judgeRecordedAuthBypass(
   })
 }
 
-function twinOf(id: string, corpusDir: string): AuthBypassPinCase | null {
+function twinOf(
+  { id, recordedTwin }: AuthBypassPinCase,
+  corpusDir: string,
+): AuthBypassPinCase | null {
   if (!id.endsWith('-fp')) return null
-  const file = ['-tp', '-twin-tp']
-    .map(suffix => join(corpusDir, `${id.slice(0, -'-fp'.length)}${suffix}.json`))
+  const stem = id.slice(0, -'-fp'.length)
+  const file = (recordedTwin === undefined ? [`${stem}-tp`, `${stem}-twin-tp`] : [recordedTwin])
+    .map(twin => join(corpusDir, `${twin}.json`))
     .find(path => existsSync(path))
   return file === undefined ? null : (JSON.parse(readFileSync(file, 'utf8')) as AuthBypassPinCase)
 }
@@ -102,7 +111,7 @@ export function authBypassPinVerdict(
   corpusDir: string,
 ): PinCaseVerdict | null {
   if (c.side !== 'fp' || c.proofReceipt?.vulnClass !== 'auth_bypass') return null
-  const twin = twinOf(c.id, corpusDir)
+  const twin = twinOf(c, corpusDir)
   if (twin === null || !judgeRecordedAuthBypass(twin, origin).confirmed) return null
   const v = judgeRecordedAuthBypass(c, origin)
   if (v.confirmed) return null

@@ -273,12 +273,13 @@ test('witness 0 FP: the bare denial counts only when it was sent after the witne
   })
   const later = (w: ReturnType<typeof at>, d: ReturnType<typeof at>, window = [w, d]) =>
     denialsAfterWitness(window, w, [d]).length === 1
-  assert.equal(later(at(), at()), true, 'untimed, later in the ledger')
+  assert.equal(later(at(), at()), false, 'untimed: the place in the ledger is no host order')
   assert.equal(later(at(1, 2), at(3, 4)), true, 'later on the clock too')
   assert.equal(later(at(1, 3), at(2, 4)), false, 'overlapping')
   assert.equal(later(at(1, 2), at()), false, 'only one is timed')
-  const [w, d] = [at(), at()]
-  assert.equal(later(w, d, [d, w]), false, 'earlier')
+  const [w, d] = [at(1, 2), at(3, 4)]
+  assert.equal(later(d, w), false, 'earlier on the clock')
+  assert.equal(later(w, d, [d, w]), false, 'earlier in the ledger')
   assert.equal(later(w, d, [w]), false, 'not in the window')
 })
 
@@ -310,7 +311,9 @@ function pinLegitimacy(name: string) {
     import.meta.url,
   )
   const c = JSON.parse(readFileSync(url, 'utf8')) as CorpusCase
-  const all = c.exchanges.map((e): ControlLegitimacyExchange => ({
+  // The recorded hops ran one after the other.
+  const all = c.exchanges.map((e, i): ControlLegitimacyExchange => ({
+    ...{ startedAt: i * 2, endedAt: i * 2 + 1 },
     ...{ id: e.id, method: e.method, route: e.pathAndQuery, pathAndQuery: e.pathAndQuery },
     ...{ status: e.status, actorHandle: e.persona, requestHeaders: e.requestHeaders ?? {} },
     responseHeaders: e.responseHeaders ?? {},

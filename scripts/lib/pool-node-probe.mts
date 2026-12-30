@@ -52,7 +52,8 @@ import {
 } from './pool-heavy-procs.mjs'
 import { execFilePromise } from './pool-remote-run.mts'
 import { DEFAULT_SSH_TIMEOUT_MS, sshExec } from './pool-ssh-exec.mts'
-import type { SshExec } from './pool-ssh-exec.mts'
+import type { SshExec, SshExecResult } from './pool-ssh-exec.mts'
+import { MAC_PROBE_PS_SH, MAC_PROBE_READ_SH } from './host-counters.mts'
 
 export { DEFAULT_SSH_TIMEOUT_MS, sshExec }
 export type { SshExec }
@@ -230,30 +231,63 @@ const REMOTE_SCAN_LOCKS_SH =
   'sl=0; for q in "$HOME"/.cache/kovo/node-locks/*.lock/pid; do [ -r "$q" ] || continue; read -r qp < "$q" || :; ' +
   'case "$qp" in ""|*[!0-9]*) ;; *) kill -0 "$qp" 2>/dev/null && sl=$((sl + 1));; esac; done'
 
+/** Stdout line of a probe that could not read a value: the node is offline with this reason. */
+const PROBE_FAULT_MARKER = 'KOVO_PROBE_FAULT '
+/** Stdout line of a probe that runs on macOS, printed before anything is read. */
+const PROBE_DARWIN_LINE = 'KOVO_PROBE_SYSTEM darwin'
 /**
- * Remote probe script (POSIX sh, read-only). The KOVO_POOL_PROBE marker keeps the probe's own command line out of
- * the heavy-process count (REMOTE_HEAVY_PROC_AWK: parity with countHeavyProcesses, scripts/lib/pool-heavy-procs.mjs).
+ * What a complete probe exits with on macOS. Released Tailscale versions report exit 0 for every ssh command on a Mac, so
+ * failed tests would look green: each probe of a Mac must bring this code back, or the node is offline
+ * (`ssh_exit_code_lost`).
  */
-export const REMOTE_PROBE_SCRIPT = [
-  'KOVO_POOL_PROBE=1',
-  `PATH="${REMOTE_PATH_PREFIX}:$PATH"; export PATH`,
+const DARWIN_PROBE_EXIT = 97
+
+const LINUX_PROBE_READ_SH = [
   'read l1 l5 _r < /proc/loadavg',
   'n=$(nproc)',
   "t=$(awk '/^MemTotal:/{print $2}' /proc/meminfo)",
   "a=$(awk '/^MemAvailable:/{print $2}' /proc/meminfo)",
+  `ps_tree=$(ps ${HEAVY_PS_ARGS.join(' ')} 2>/dev/null) || fault ps_failed`,
+  `ps_groups=$(ps ${PGID_PS_ARGS.join(' ')} 2>/dev/null) || fault ps_failed`,
+].join('; ')
+
+/**
+ * Remote probe script (POSIX sh, read-only). The KOVO_POOL_PROBE marker keeps the probe's own command line out of
+ * the heavy-process count (REMOTE_HEAVY_PROC_AWK: parity with countHeavyProcesses, scripts/lib/pool-heavy-procs.mjs).
+ * Linux reads /proc, macOS its own commands (host-counters.mts); any other system is a fault.
+ */
+export const REMOTE_PROBE_SCRIPT = [
+  'KOVO_POOL_PROBE=1',
+  `PATH="${REMOTE_PATH_PREFIX}:$PATH"; export PATH`,
+  `fault() { echo "${PROBE_FAULT_MARKER}$1"; exit 1; }`,
+  `os=$(uname -s); probe_exit=0; case "$os" in Linux) ${LINUX_PROBE_READ_SH};; ` +
+    `Darwin) echo "${PROBE_DARWIN_LINE}"; probe_exit=${DARWIN_PROBE_EXIT}; ${MAC_PROBE_READ_SH}; ${MAC_PROBE_PS_SH};; ` +
+    '*) fault "unsupported_system_$os";; esac',
   'c=0; { command -v claude || [ -x "$HOME/.local/bin/claude" ]; } >/dev/null 2>&1 && c=1',
   'dsock=/var/run/docker.sock; case "$DOCKER_HOST" in unix://*) dsock="${DOCKER_HOST#unix://}";; esac',
   'd=0; command -v docker >/dev/null 2>&1 && [ -w "$dsock" ] && d=1',
   REMOTE_KVM_PROBE_SH,
   'pm=0; command -v podman >/dev/null 2>&1 && pm=1',
   REMOTE_SCAN_LOCKS_SH,
-  `h=$(ps ${HEAVY_PS_ARGS.join(' ')} 2>/dev/null | awk -v by=1 '${REMOTE_HEAVY_PROC_AWK}')`,
-  `b=$(ps ${PGID_PS_ARGS.join(' ')} 2>/dev/null | awk '${REMOTE_BENCH_PROC_AWK}')`,
+  `h=$(printf '%s\\n' "$ps_tree" | awk -v by=1 '${REMOTE_HEAVY_PROC_AWK}')`,
+  `b=$(printf '%s\\n' "$ps_groups" | awk '${REMOTE_BENCH_PROC_AWK}')`,
   ...REMOTE_DISK_PROBE_SH,
+  '[ "$os" != Darwin ] || [ "$dk" -ge 0 ] || fault mac_df',
   REMOTE_FAST_PSI_PROBE_SH,
   // Field 13: live scan locks; 14: retired avg60 PSI (`-1`); 15: podman on PATH; fast pressure follows bench.
   `echo "$l1 $l5 $n $t $a $c $d $k $h ${REMOTE_DISK_PROBE_FIELDS} $sl -1 $pm $b ${REMOTE_FAST_PSI_PROBE_FIELDS}"`,
+  'exit "$probe_exit"',
 ].join('; ')
+
+/** Why a finished probe call names no usable node, or null. */
+function remoteProbeFault(res: SshExecResult): string | null {
+  const lines = res.stdout.split('\n').map(l => l.trim())
+  const darwin = lines.includes(PROBE_DARWIN_LINE)
+  if (darwin && res.code === 0) return 'ssh_exit_code_lost'
+  const fault = lines.find(l => l.startsWith(PROBE_FAULT_MARKER))
+  if (fault !== undefined) return fault.slice(PROBE_FAULT_MARKER.length)
+  return res.code === (darwin ? DARWIN_PROBE_EXIT : 0) ? null : (res.error ?? 'ssh_failed')
+}
 
 /** Parse `load1 load5 nproc memTotalKb memAvailKb hasClaude hasDocker [hasKvm heavy [disk.. [scanLocks -1 [hasPodman [bench [fast-psi..]]]]]]`. */
 export function parseRemoteProbe(stdout: unknown): ProbeFields | null {
@@ -296,12 +330,13 @@ export async function probeRemote(
   const script = reaper ? reaper.withOrphanReap(REMOTE_PROBE_SCRIPT) : REMOTE_PROBE_SCRIPT // e: reaper rides the probe ssh call
   const res = await exec(node.host ?? node.name, script, { sshTimeoutMs })
   if (reaper && reap) reaper.reportOrphanReap(node.name, res.stdout, res.error ?? null, reap.say)
-  const parsed = res.code === 0 ? parseRemoteProbe(res.stdout) : null
+  const fault = remoteProbeFault(res)
+  const parsed = fault === null ? parseRemoteProbe(res.stdout) : null
   if (!parsed)
     return {
       ...node,
       online: false,
-      offlineReason: res.error ?? (res.code === 0 ? 'unparseable_probe' : 'ssh_failed'),
+      offlineReason: fault ?? 'unparseable_probe',
       probeMs: Date.now() - started,
     }
   return { ...node, online: true, ...parsed, probeMs: Date.now() - started }

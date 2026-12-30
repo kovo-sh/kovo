@@ -113,6 +113,8 @@
  * of its spec byte-identical; the same declaration (no clone decides a predicted token) re-pinned auth_state_machine.
  * Its two state-transition modes dropping the premise and pairing no kernel verdict can accept (`+witness`, `distinct_principals`)
  * re-pinned auth_state_machine.
+ * The summary and note sentences on an unlisted proxy-identity header (its bare denied control, its source review)
+ * re-pinned auth_bypass, the rest of its spec byte-identical.
  * The example comment on loading a cookie or CSRF page before the first arm re-pinned xff_ratelimit_bypass.
  */
 import assert from 'node:assert/strict'
@@ -155,7 +157,7 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['route:credential_redemption', '10dacc6bf9de5d92'],
   ['route:timing_dose', '57b925afeb46f55e'],
   ['route:blind_exec_sentinel', 'bb128085fbe78ff8'],
-  ['route:auth_bypass', '158fc8334ceca639'],
+  ['route:auth_bypass', 'dcfa93445975cf4f'],
   ['route:xff_ratelimit_bypass', 'dbf87acfb8ed70ab'],
   ['route:app_stated_limits', 'ffc6f4b7db431042'],
   ['route:browser_csrf', '58a9f7c89d700d27'],
@@ -170,7 +172,7 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['v8_family:parser_cache_differential', '529bf35b5dc4735a'],
   ['v8_family:cross_surface_pivot', '0b7bb4e2a391a9de'],
 ]
-const PRE_SPLIT_REGISTRY_SHA256 = 'f823b52c7c6523373dc605137d3b43ba66beed03b6768a22b0a2e1f855e9ac2a'
+const PRE_SPLIT_REGISTRY_SHA256 = 'ed895c4b7d0c465c8d0d93e2f4bd3748d1aab6413020414e70f7808ad6d38e4c'
 
 describe('oracle-spec-registry per-route rows: byte parity', () => {
   it('every resolved oracle spec matches its pre-split digest, in routing-table order', () => {

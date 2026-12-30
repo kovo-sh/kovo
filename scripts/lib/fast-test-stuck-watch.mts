@@ -7,8 +7,8 @@
  * Waiting is what the kernel says it is: the growth of the schedstat wait times of every thread in the file's process
  * group and its descendants (proc-tree-cpu.mts), per poll at most the wall time since the poll before. A thread that
  * ends between two polls takes its last wait with it, so a file that runs many processes shorter than a poll is
- * credited for only part of their waits. Where schedstat cannot be read (macOS) nothing is subtracted: a plain wall
- * limit, said once on stderr.
+ * credited for only part of their waits. macOS keeps no such times: there the waits are not known, nothing is subtracted
+ * and the file gets a plain wall limit, said once on stderr. The same goes for a Linux host whose schedstat cannot be read.
  *
  * A file that is stuck and still waits for cores (it left busy processes behind on a loaded host) meets the caller's
  * outer wall stop.
@@ -16,6 +16,7 @@
  * The clock starts at the first poll, so a file that ends before it costs no `/proc` scan, and a warm process never
  * brings along the waits of the files it ran before.
  */
+import { hostSystem } from './host-counters.mts'
 import { groupPids, threadWaits } from './proc-tree-cpu.mts'
 
 /** The limits of one warm file: `stuckMs` on the file's own clock, `wallMs` is the outer stop. */
@@ -32,18 +33,24 @@ export interface FileStop {
 
 const wallStop = (limitMs: number): FileStop => ({ limitMs, text: `${limitMs / 1000}s wall cap` })
 
-let unreadableSaid = false
+let unknownSaid = false
+/** Null: the waits are not known, and `why` was said once. */
+function waitsUnknown(why: string): null {
+  if (!unknownSaid) {
+    unknownSaid = true
+    process.stderr.write(
+      `fast-test-stuck-watch: waits for a core ${why}; counting plain wall time\n`,
+    )
+  }
+  return null
+}
+
 function readWaits(pgid: number, maxAgeMs: number): Map<number, number> | null {
   try {
+    if (hostSystem() === 'darwin') return waitsUnknown('not known here (macOS keeps none)')
     return threadWaits(groupPids(pgid, maxAgeMs))
   } catch (err) {
-    if (!unreadableSaid) {
-      unreadableSaid = true
-      process.stderr.write(
-        `fast-test-stuck-watch: waits for a core unreadable (${(err as Error).message}); counting plain wall time\n`,
-      )
-    }
-    return null
+    return waitsUnknown(`unreadable (${(err as Error).message})`)
   }
 }
 

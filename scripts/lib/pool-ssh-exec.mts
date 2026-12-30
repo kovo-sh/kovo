@@ -16,7 +16,7 @@ interface SshExecOpts {
   readonly sshBin?: string
   readonly sshOpts?: readonly string[]
 }
-interface SshExecResult {
+export interface SshExecResult {
   readonly code: number | null
   readonly stdout: string
   readonly error?: string

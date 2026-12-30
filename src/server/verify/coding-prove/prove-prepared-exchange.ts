@@ -9,6 +9,7 @@ import type {
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import type { HopDial } from './prove-fork-universe.ts'
 import type { HopSecretDraw, HopWireForm } from './prove-hop-vault-secrets.ts'
+import type { NonceRecipient, NonceRelease } from './prove-handle-subst.ts'
 import type { DbWriteBracketOpening } from './prove-db-row-bracket.ts'
 import type { HopPlantProvenance } from './prove-quiet-window.ts'
 import type { ProveHttpRequest } from './prove-sandbox-api.ts'
@@ -30,6 +31,8 @@ export interface PreparedExchange {
   readonly resolvedHeaders: NonNullable<HeaderBag>
   readonly resolvedWireBody: ProveWireBody | undefined
   readonly resolvedBody: string | undefined
+  /** Who the hop hands its substituted plaintext to. */
+  readonly recipient: NonceRecipient
   /**
    * `carried`: `resolvedHeaders` / `resolvedBody` still hold secret placeholders. Each send draws its own wire form
    * ({@link SentExchange.wire}) and the round records the labeled one (`prove-hop-vault-secrets.ts`).
@@ -65,4 +68,6 @@ export interface SentExchange {
   readonly doneOrder: number
   /** The headers / body the answered send put on the wire, and what of them the round may record. */
   readonly wire: HopWireForm
+  /** The sink nonces the hop released, recorded before it was handed to the transport. */
+  readonly releases: readonly NonceRelease[]
 }
