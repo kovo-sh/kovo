@@ -75,6 +75,7 @@ for (const image of ['alpine:3.24.0', 'node:24-bookworm-slim']) {
       write('/tmp/elsewhere.db'),
       'mkfifo /tmp/app/pipe.db',
       'mkdir /tmp/app/folder.db',
+      'ln -s /etc /tmp/app/folder-link.db',
       // A folder that no process of the app may read stops no search.
       'mkdir -m 700 /tmp/app/private',
       write('/tmp/app/private/x', 'none'),

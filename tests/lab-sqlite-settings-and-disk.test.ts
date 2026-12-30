@@ -1,7 +1,7 @@
 /**
  * What a setting of the app says and what is on its disk, when both name SQLite files (`lab-db-discovery.ts`): only a file that
  * is there is a database, and a setting never leaves one out. Hermetic: a scripted engine; on a real one:
- * `lab-db-discovery-sqlite-docker.test.ts`.
+ * `lab-db-discovery-sqlite-nonregular-docker.test.ts`.
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'

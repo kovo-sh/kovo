@@ -2,7 +2,7 @@
  * An env path that is a directory, socket or FIFO is never a SQLite candidate, nor is one that leads nowhere. A container that
  * declares SQLite names many bare absolute paths in its env (config dirs, data dirs, a socket); each one kept as a database
  * would be one no fork can read. Hermetic: `find`, `head` and the archives are real ones of this host, over a temp tree mirroring
- * the container paths. The same on real containers: `lab-db-discovery-sqlite-docker.test.ts`.
+ * the container paths. The same on real containers: `lab-db-discovery-sqlite-nonregular-docker.test.ts`.
  */
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
