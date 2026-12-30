@@ -95,8 +95,8 @@ The viewer runs from a release: one commit of `main`, with its pages built from 
 the commit, and every answer carries it as `x-kovo-viewer-commit`.
 
 `kovo-run-viewer-update.timer` looks at `origin/main` every 10 minutes. When something the viewer is built from or imports
-has changed, `update-devbox.mts` builds the new release beside the running one, starts it on a socket of its own, opens the
-runs list and a run with it, and only then changes `current` and restarts the viewer, which is away for a moment. If the
+has changed, `update-devbox.mts` has a worker build the new release, brings it here beside the running one, starts it on a
+socket of its own, opens the runs list and a run with it, and only then changes `current` and restarts the viewer, which is away for a moment. If the
 viewer does not come up, the old release is put back, and the new one is not tried again until something in it changes.
 
 A failed update leaves the running release as it is, and `kovo-run-viewer-update.service` fails. `status.json` in the same
@@ -108,7 +108,14 @@ it off) for each version of `main` that fails, another if the viewer then goes d
 Failed fetches are only announced once they have gone on for an hour (`--fetch-fail-debounce-sec`), unless the viewer is
 down too. `failure-notice.json` in the `app/` folder is there while a failure has been announced or fetches are failing.
 
-The updater is a user unit with its owner's git login and network. The viewer keeps its sandbox: it sees the releases
+The updater and the fetch job need only Node on the devbox: `node_modules` is not needed in the checkout they run from. The
+updater sends the commit's files over `ssh` to the first of `--build-workers` it can reach. There `deploy/build-release.ts`,
+run from that worker's own checkout (`--remote-repo`, `--worker-repo`), installs the packages and builds the pages in
+`~/.local/share/kovo-run-viewer/build` (`--build-dir`), and `rsync` brings back the release and the packages it runs with. The
+installer passes its `--workers` on, so these machines are trusted with what the viewer runs. Their checkouts must be recent
+enough to have this build program, and have `node_modules`.
+
+The updater is a user unit with its owner's git login, ssh keys and network. The viewer keeps its sandbox: it sees the releases
 read-only, and no longer the checkout. A polkit rule the installer writes lets the updater's user restart that one service.
 The updater itself runs from the checkout the installer was run from, so pull there to update the updater.
 
@@ -217,6 +224,7 @@ node --test tests/run-viewer-app.test.ts tests/run-viewer-collect.test.ts tests/
 node --test tests/run-viewer-pull-and-reserve.test.ts tests/run-viewer-tailscale-signin.test.ts
 node --test tests/run-viewer-load-list-pages.test.ts tests/run-viewer-load-compress-cache.test.ts
 node --test tests/run-viewer-devbox-no-signin.test.ts tests/vis2-catchup-updater.test.ts tests/vis2-known-vulns.test.ts
+node --test tests/devbox-no-nm-run-viewer.test.ts
 node --test tests/ui/run-viewer.test.ts tests/ui/run-timeline*.test.ts
 npx tsc --noEmit -p tools/run-viewer/tsconfig.json
 ```

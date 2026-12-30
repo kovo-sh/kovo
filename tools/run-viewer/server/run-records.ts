@@ -21,9 +21,9 @@ import { safeJsonParse } from '../../../src/server/core/ports/store-primitives.t
 import type { NamedSecret } from '../../../src/server/redact.ts'
 import { sessionDbPath } from '../../../src/server/session-query/session-db.ts'
 import type { Store } from '../../../src/server/store.ts'
-import { isMarkedCleaned } from '../collect/redact-copy.ts'
+import { isMarkedCleaned, runDbOf } from '../collect/run-copy.ts'
 import { openUntouched, type UntouchedDb } from './open-untouched.ts'
-import { columnsOf, runDbOf } from './run-index.ts'
+import { columnsOf } from './run-index.ts'
 import { loadRunLogins, loginIdsOf, loginRowsOf } from './run-logins.ts'
 
 /** Whether the run's text may be shown, and the logins to take out of it first. */

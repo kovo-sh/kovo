@@ -24,6 +24,7 @@ import { close, CONVICTS, scripted, type Scan } from './helpers/post-loop-close.
 import { withEnv } from './helpers/with-env.ts'
 import { createSimProvider, createSimTapes } from './sim/sim-provider.ts'
 import { createSimRuntime } from './sim/sim-runtime.ts'
+import { NOTHING_READ } from './helpers/review-offer.ts'
 
 const env = withEnv({
   KOVO_OFFLINE: undefined,
@@ -92,7 +93,7 @@ describe('a scan closed for real over a medium judge', () => {
     })
     const pool = provider.profiles.map(p => ({ ...p, thinkingLevel: 'medium' as const }))
     const check = liveSpanClaimCheckOf(
-      (tool, signal) =>
+      (tools, signal) =>
         createSeamLlmPort(
           {
             turnDriver: createV9TurnDriver({
@@ -104,13 +105,14 @@ describe('a scan closed for real over a medium judge', () => {
                 ...{ signal: NEVER, runtime },
               }),
               ...{ checkRunLimit: () => null, assertRunLimit: () => undefined },
-              ...{ tools: [tool], purpose: 'dedupe-judge', maxTransportRetries: 0 },
+              ...{ tools, purpose: 'dedupe-judge', maxTransportRetries: 0 },
             }),
             ...{ model: pool[0]!.model, contextWindow: pool[0]!.contextWindow },
           },
           () => undefined,
         ),
       judgedSpanClaimMessagesOf,
+      NOTHING_READ,
     )
     const spanClaims: AttorneyPort['spanClaims'] = {
       verify: (...args) => runtime.run(() => check.verify(...args)),

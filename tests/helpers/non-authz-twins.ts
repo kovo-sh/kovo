@@ -29,7 +29,7 @@ import { NO_RUN_AUTHORITY } from '../../src/server/verify/policy-corroboration/s
 import type { KernelInputSnapshotV1 } from '../../src/server/verify/replay/kernel-input-snapshot.ts'
 import { captureHostGapSnapshot } from '../../src/server/verify/replay/kis-host-gap-capsule.ts'
 import { livePhase2Signal } from './branded-seams.ts'
-import { NO_SOURCE_FACTS, WIRE_ONLY } from './review-offer.ts'
+import { NOTHING_READ, NO_SOURCE_FACTS, WIRE_ONLY } from './review-offer.ts'
 import { storeScratchDir } from './store-scratch-root.ts'
 
 const ORIGIN = 'http://app-a.test'
@@ -223,6 +223,7 @@ export function nonAuthzTwinHarness(pairs: readonly TwinPair[]) {
         spanClaims: liveSpanClaimCheckOf(
           () => spanModelOf(pair.protection, systems),
           judgedSpanClaimMessagesOf,
+          NOTHING_READ,
         ),
       },
       liveness: LEXICAL_SPAN_LIVENESS,
