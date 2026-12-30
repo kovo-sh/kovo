@@ -17,7 +17,7 @@ import { argumentReadingsOf } from './exact-object-args.ts'
 import { isOwnerRefusedRead } from './owner-refused-read.ts'
 import type { OwnerReference, PreWriteRecord } from './pre-write-owner.ts'
 import { namingIdentitiesOf, standaloneRecordsOf } from './prober-recipient.ts'
-import { foldedName, referentOf } from './referent-names.ts'
+import { foldedName, isIdListKey, referentOf } from './referent-names.ts'
 import type { ObservedDenialFact } from './sibling-facts.ts'
 import {
   decodedRequestOf,
@@ -84,6 +84,8 @@ function movesRecord(
   if (sent === null) return decodedRequestOf(probe).argSlots.length > 0
   const before = new Map(references.map(({ name, value }) => [name, value]))
   return [...sent].some(([path, readings]) => {
+    // `references` holds single ids only, so nothing recorded says whether a list of ids changed.
+    if (isIdListKey(path)) return false
     const referent = referentOf(path)
     const held = before.get(referent ?? foldedName(path.split('.').at(-1) ?? ''))
     if (referent === null && held === undefined) return false
