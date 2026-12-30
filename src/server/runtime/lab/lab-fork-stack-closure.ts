@@ -271,7 +271,11 @@ function containerOf(raw: unknown, mountsOf: (doc: Doc) => ForkMountsRead): Cont
     networkMode === 'host' ||
     networkMode.startsWith(NETNS_PATH) ||
     joinsNetns(networkMode)
-  const networks = apart ? {} : asRecord(asRecord(doc.NetworkSettings).Networks)
+  // Go renders an empty map as `null`; any other shape would hide the container's neighbours.
+  const answered = asRecord(doc.NetworkSettings).Networks ?? {}
+  if (typeof answered !== 'object' || Array.isArray(answered))
+    throw peersRefusal(`${name} answers no map of networks`)
+  const networks = apart ? {} : asRecord(answered)
   return {
     ...{ id: id as LiveContainerId, name, state: runStateOf(doc, name), networkMode, doc },
     ...{ mounts: read.mounts, unsupported: read.unsupported },
@@ -294,7 +298,8 @@ async function readEngine(
       const argv = ['inspect', '--type', 'container', ...ids]
       assertSandboxRuleArgv(argv, 'lab')
       const docs = JSON.parse((await exec.run(argv, signal)).trim()) as unknown
-      const answered = Array.isArray(docs) ? docs.map(asRecord) : []
+      if (!Array.isArray(docs)) throw new Error('inspect answered no list of containers')
+      const answered = docs.map(asRecord)
       if (answered.length !== ids.length || !ids.every((id, at) => answered[at]?.Id === id))
         throw new Error(`inspect answered ${ids.length} containers otherwise`)
       return answered

@@ -39,6 +39,8 @@ interface Spec {
   readonly mode?: string
   readonly labels?: Readonly<Record<string, string>>
   readonly state?: Doc
+  /** Answered as it is, in place of the document the other fields describe. */
+  readonly raw?: Doc
 }
 
 const vol = (Name: string, Destination: string, RW = true): Doc => ({
@@ -78,7 +80,7 @@ async function close(
   over: Partial<CloseStackInput> = {},
   locality: EngineLocality = REMOTE,
 ) {
-  const docs = new Map(specs.map(spec => [idOf(spec.name), docOf(spec)]))
+  const docs = new Map(specs.map(spec => [idOf(spec.name), spec.raw ?? docOf(spec)]))
   const run = async (argv: readonly string[], signal: AbortSignal): Promise<string> => {
     signal.throwIfAborted()
     assertSandboxRuleArgv([...argv], 'lab')
@@ -294,6 +296,12 @@ test('an answer of the engine that settles nothing refuses; an abort rejects', a
   await refused('fork_mounts_unattested', /image mount at \/i/, [WEB, image])
   const unrelated = { name: 'x', mounts: [{ Type: 'image', Destination: '/i' }] }
   assert.deepEqual(namesOf(await closed([WEB, unrelated])), ['web'])
+  const badNets = { ...docOf(WORKER), HostConfig: { NetworkMode: 'app' } }
+  for (const Networks of [[], 'app'])
+    await refused('fork_peers_unattested', /worker answers no map of networks/, [
+      WEB,
+      { ...WORKER, raw: { ...badNets, NetworkSettings: { Networks } } },
+    ])
   const fault = 'fork_engine_locality_unattested'
   await refused(fault, /silent/, [WEB], {}, { kind: 'unsettled', fault, detail: 'silent' })
   await assert.rejects(close([WEB], { signal: AbortSignal.abort(new Error('stop')) }), /stop/)
