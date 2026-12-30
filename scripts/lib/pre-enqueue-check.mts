@@ -145,7 +145,7 @@ export interface PreEnqueueStats {
    * was resolved (a skip, or a deferral raised before the check reached the refs).
    */
   testedMain?: string
-  /** Files whose run used more than half of its wall limit (pre-enqueue-slow-tests.mts). A settled check keeps only the
+  /** Files whose run used more than half of its limit (pre-enqueue-slow-tests.mts). A settled check keeps only the
    *  test files the branch changes. A warning: no verdict, exit code or ticket reads it. */
   slowTests?: SlowTest[]
 }
