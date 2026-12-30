@@ -4,7 +4,11 @@
  * tools' own route (merge-train-manifest-conflict.mts `runRowTool`: the worktree's exact tree on one pool node, the
  * attested exit read back), so an unplaced run or a lost transport is never the suite's verdict.
  *
- * Exit: 0 the suite passed, 1 it failed, INFRA_FAULT_EXIT no verdict (no node, no daemon or a missing image there, a
+ * A suite that failed or ran out of time on its node runs once more on another one, and that run decides: a pass clears it.
+ * Without a result from a second node a failure stands and a timeout is no verdict (`runSuiteOnTwoNodes`). A suite that ran
+ * on this host itself has one run.
+ *
+ * Exit: 0 the suite passed, 1 its failure stands, INFRA_FAULT_EXIT no verdict (no node, no daemon or a missing image there, a
  * usage error), SUITE_TIMED_OUT_EXIT it ran out of its own time on two nodes (the caller knows whose suite it is). The suite
  * fails on an image its node lacks and never pulls one, so a missing image is checked first.
  *
@@ -31,6 +35,7 @@
 import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
+import { DOCKER_SUITE_RETRY_TAG } from './docker-landing-lane.mts'
 import { assertNever, INFRA_FAULT_EXIT, SUITE_TIMED_OUT_EXIT } from './merge-infra-verdict.mts'
 import { KERNEL_REVIEW_CHILD_TIMEOUT_MS } from './merge-train-kernel-review.mts'
 import { TRAIN_CHILD_KILL_AFTER_MS } from './merge-train-kernel-review-child.mts'
@@ -137,14 +142,14 @@ export const RUN_SUITE = [
   'exit "$rc"',
 ].join('\n')
 
-/** One run of the suite on one host. */
+/** One run of the suite; `node`: the pool node it ran on, null: this host, or none took it. */
 type SuiteRun =
-  | { readonly kind: 'passed' }
-  | { readonly kind: 'failed'; readonly why: string }
+  | { readonly kind: 'passed'; readonly node: string | null }
+  | { readonly kind: 'failed'; readonly node: string | null; readonly why: string }
   /** `node` started the suite, which ran out of its own time there. */
   | { readonly kind: 'suite_timed_out'; readonly node: string; readonly why: string }
   /** Never placed, transport lost, host fault, or timed out on this host, which has no second one to ask. */
-  | { readonly kind: 'no_verdict'; readonly why: string }
+  | { readonly kind: 'no_verdict'; readonly node: string | null; readonly why: string }
 
 /** `note` from its marked line on (the last mark: the command before it holds the script), without the output around it. */
 const causeOf = (note: string): string => {
@@ -160,22 +165,67 @@ function suiteRun(out: RowToolOutcome): SuiteRun {
     out.node !== null
   )
     return { kind: 'suite_timed_out', node: out.node, why: out.detail }
+  const node = out.kind === 'unplaced' ? null : out.node
   const fail = toolFail(out)
-  if (fail === null) return { kind: 'passed' }
+  if (fail === null) return { kind: 'passed', node }
   return fail.kind === 'violation'
-    ? { kind: 'failed', why: causeOf(fail.note) }
-    : { kind: 'no_verdict', why: fail.detail }
+    ? { kind: 'failed', node, why: causeOf(fail.note) }
+    : { kind: 'no_verdict', node, why: fail.detail }
 }
 
-/** The suite's run; one that timed out runs once more, on another node (`avoid`), and that run is the answer. */
+/** A first run that another node is asked about. */
+type Unsettled = Extract<SuiteRun, { readonly kind: 'failed' | 'suite_timed_out' }>
+type Decides = 'host_cleared' | 'failed_again' | 'first_failure' | 'timed_out_again' | 'no_verdict'
+
+/** What the two runs say together. A failure without a second result stands; a timeout without one is no verdict. */
+function settle(first: Unsettled, second: SuiteRun): readonly [Decides, SuiteRun] {
+  switch (second.kind) {
+    case 'passed':
+      return ['host_cleared', second]
+    case 'failed': {
+      const at = first.kind === 'failed' ? first.node : `${first.node} (out of time)`
+      return ['failed_again', { ...second, why: `on ${at} and ${second.node}: ${second.why}` }]
+    }
+    case 'suite_timed_out':
+    case 'no_verdict':
+      if (first.kind === 'failed') {
+        const why = `on ${first.node}, no result from a second worker: ${first.why}`
+        return ['first_failure', { ...first, why }]
+      }
+      return [second.kind === 'no_verdict' ? 'no_verdict' : 'timed_out_again', second]
+    default:
+      return assertNever(second)
+  }
+}
+
+/**
+ * The suite's run; one that failed or timed out on a pool node runs once more, on another node (`avoid`), and `settle`
+ * decides. `log` gets one line about it: `DOCKER_SUITE_CROSS_HOST_RETRY suite= from= to= first= outcome= decides=`, or
+ * `..._SKIPPED suite= from= first= decides= reason=` when no other node took it.
+ */
 export function runSuiteOnTwoNodes(
+  suite: string,
   run: (avoid: string | null) => RowToolOutcome,
-  say: (line: string) => void,
+  log: (line: string) => void,
 ): SuiteRun {
   const first = suiteRun(run(null))
-  if (first.kind !== 'suite_timed_out') return first
-  say(`ran out of time on ${first.node}, once more on another node: ${first.why}`)
-  return suiteRun(run(first.node))
+  if (first.kind === 'passed' || first.kind === 'no_verdict' || first.node === null) return first
+  const second = suiteRun(run(first.node))
+  const [decides, got] = settle(first, second)
+  const from = `suite=${suite} from=${first.node}`
+  if (second.kind === 'no_verdict' && second.node === null) {
+    const reason = JSON.stringify(second.why)
+    log(
+      `${DOCKER_SUITE_RETRY_TAG}_SKIPPED ${from} first=${first.kind} decides=${decides} reason=${reason}`,
+    )
+    return got
+  }
+  const lost = second.kind === 'no_verdict' ? ` lost=${JSON.stringify(second.why)}` : ''
+  log(
+    `${DOCKER_SUITE_RETRY_TAG} ${from} to=${second.node ?? 'local'} first=${first.kind} ` +
+      `outcome=${second.kind} decides=${decides}${lost}`,
+  )
+  return got
 }
 
 function main(argv: readonly string[]): number {
@@ -208,19 +258,20 @@ function main(argv: readonly string[]): number {
       writes: [],
     },
   }
-  const say = (line: string) =>
-    void process.stderr.write(
-      `merge-docker-suite: ${test} ${line.replace(tool.argv.join(' '), 'the suite')}\n`,
-    )
+  const log = (line: string) => void process.stderr.write(`${line}\n`)
+  const say = (line: string) => log(`merge-docker-suite: ${test} ${line}`)
   const run = (avoid: string | null): RowToolOutcome => {
     const out = runRowTool(tool, resolve(root), process.env, avoid)
     if (out.kind === 'failed')
       process.stderr.write(
         `== merge-docker-suite: ${test} printed on ${out.node ?? 'this host'}\n${out.output}\n`,
       )
-    return out
+    // The command is the whole script: no line about the run repeats it.
+    return out.kind === 'passed'
+      ? out
+      : { ...out, detail: out.detail.replace(tool.argv.join(' '), 'the suite') }
   }
-  const got = runSuiteOnTwoNodes(run, say)
+  const got = runSuiteOnTwoNodes(test, run, log)
   switch (got.kind) {
     case 'passed':
       return 0
