@@ -62,14 +62,15 @@ app's service name in the lab file and the port the app listens on in its contai
 kovo lab boot --plan --service web --port 3000 --json
 ```
 
-When `message` begins with "This is about", the address is that of the app chosen in setup, and the current folder is another
-repository: do not use it here, and run the command that the message gives for this folder. Every `kovo lab` command says so.
-
 It starts nothing, and later boots keep the service and port. Set every such variable to its `data.origin`, allowed-origin lists such as `CORS_ALLOWED_ORIGINS` too,
 in the same pass as the other variables (and in `build.args` when the build reads them), then boot with the
 `remediation[].command` it returns. The address stays the same on later boots of this folder; renaming the service or
 changing its port changes it, and another clone has its own, so whoever boots that one sets it again. Put it directly in
 the lab file, not in `.kovo/.env`: Kovo hides every value of that file in what it reports.
+
+When `message` begins with "This is about", the current folder is another repository than the app chosen in setup, and `--plan` gave no
+address: run the command in `remediation`, which asks for this folder. The other `kovo lab` commands begin so too, but they
+did act on the chosen app; their message has the command for this folder.
 
 **The address of a second container that the browser calls** (an API or a sign-in service, such as `NEXT_PUBLIC_API_URL`) follows the
 same rule: the start of `data.origin`, with that container's service name (in lower case, `-` for any other character) and
@@ -287,7 +288,7 @@ running: the next call then returns `ok` with `data.job.kind` `cancelled` (nothi
 Kovo runs one lab at a time of two whose app folders lie one inside the other. The exception is Kovo's own Windows sandbox: each app has
 a copy of its own there, so both may run. Two apps side by side in one repository can run together, and so can one lab for the whole
 repository. `kovo lab stop --app-folder <path> --json` stops a lab and keeps its data until
-`kovo lab boot` starts it again. A lab that Kovo stopped starts only through Kovo, which checks its folder first. `docker start` and
+`kovo lab boot` starts it again, except data in memory only: the lab's Firestore is empty after a stop. A lab that Kovo stopped starts only through Kovo, which checks its folder first. `docker start` and
 Docker Desktop's start button then answer with an error about the "Memoryswap limit" (or that the network
 `kovo:start-this-lab-with-kovo-lab-boot` was not found), and start nothing. Do not change that limit or make that network; run
 `kovo lab boot --json`. Before you go back to an older Kovo, start the lab with the newer one: the older one does not put the limit back.
