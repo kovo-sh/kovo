@@ -56,24 +56,26 @@ export const QUEUED_JOB_RECIPE: readonly string[] = [
 
 /** A form or CSRF-protected write: prerequisites in `kovo.setup`, one state-changing request per arm (`tenancy_canary`). */
 export const CSRF_WRITE_RECIPE = `const alice = kovo.user('alice'), bob = kovo.user('bob') // by persona id
-const csrf = async (u: KovoUser) => ({ 'x-csrf-token': (await (await u.fetch('/api/csrf')).json()).token as string })
-const item = { method: 'POST', json: { name: kovo.mint('victimCanary') } }
-const { a, b, url } = await kovo.setup(async () => {
-  const [a, b] = [await csrf(alice), await csrf(bob)]
-  const made = await alice.fetch('/api/items', { ...item, headers: a })
-  return { a, b, url: '/api/items/' + (await made.json()).id }
+const csrf = { from: { kind: 'json', pointer: '/token', fromPath: '/api/csrf' }, to: { kind: 'header', name: 'x-csrf-token' } } satisfies CsrfBinding
+const item = { method: 'POST', json: { name: kovo.mint('victimCanary') }, csrf }
+const url = await kovo.setup(async () => {
+  const made = await alice.fetch('/api/items', item)
+  return '/api/items/' + (await made.json()).id
 })
-const edit = { method: 'PATCH', json: { name: kovo.mint('mutationCanary') } }
-await kovo.control(() => alice.fetch(url, { ...edit, headers: a, json: { name: 'plain' } }))
-await kovo.probe(() => bob.fetch(url, { ...edit, headers: b }), { observe: () => alice.fetch(url) })`
+const edit = { method: 'PATCH', json: { name: kovo.mint('mutationCanary') }, csrf }
+await kovo.control(() => alice.fetch(url, { ...edit, json: { name: 'plain' } }))
+await kovo.probe(() => bob.fetch(url, edit), { observe: () => alice.fetch(url) })`
 
 /** The page section around {@link CSRF_WRITE_RECIPE}. */
 export const CSRF_WRITE_SECTION: readonly string[] = [
   '## Write behind a form or CSRF token',
   '',
-  'Fetch the CSRF token and create prerequisite records in `kovo.setup`, then send exactly ONE state-changing request in',
-  "each of `kovo.control` / `kovo.probe`. Look personas up with `kovo.user('<id>')`. A URL is sent as written: when a path",
-  'reads `/undefined`, `console.log` the create response and fix the field `kovo.setup` returns.',
+  'Declare where the token is issued (`from`) and where the request carries it (`to`) once: the host reads it as the sending',
+  'user right before each request. Any name works; a missing token (`token_absent`) or a refused token page',
+  '(`session_expired`) throws and nothing is sent. Create prerequisite records in `kovo.setup`, then send exactly ONE',
+  "state-changing request in each of `kovo.control` / `kovo.probe`. Look personas up with `kovo.user('<id>')`. A URL is",
+  'sent as written: when a path reads `/undefined`, `console.log` the create response and fix the field `kovo.setup`',
+  'returns.',
   '',
   '```ts',
   CSRF_WRITE_RECIPE,

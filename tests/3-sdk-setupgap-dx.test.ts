@@ -1,6 +1,6 @@
 /**
  * Setup-phase guidance of the Prove SDK (Rung 1, `$0`; real prove host, broker and kernel over a loopback app):
- *   - the documented CSRF write runs verbatim: token and record in `kovo.setup`, one write per arm, open for
+ *   - the documented CSRF write runs verbatim: one `csrf` binding, record in `kovo.setup`, one write per arm, open for
  *     policy review on the vulnerable build and rejected on the clean twin;
  *   - `kovo.users.<personaId>` sends as that persona; an id of no persona fails before any request.
  * Stringified `undefined` / `NaN` segments keep `fetch()` semantics: `tests/prove-literal-path-segments.test.ts`.
@@ -18,7 +18,8 @@ describe('the documented CSRF write', () => {
     const page = renderProveSdkDocs().find(d => d.file === '04-dom-and-forms.md')?.markdown ?? ''
     assert.ok(page.includes(CSRF_WRITE_RECIPE))
     const text = page.replace(/\s+/g, ' ')
-    assert.match(text, /CSRF token and create prerequisite records in `kovo\.setup`/)
+    assert.match(text, /Create prerequisite records in `kovo\.setup`/)
+    assert.match(text, /`token_absent`.*`session_expired`.*nothing is sent/)
     assert.match(
       text,
       /exactly ONE state-changing request in each of `kovo\.control` \/ `kovo\.probe`/,

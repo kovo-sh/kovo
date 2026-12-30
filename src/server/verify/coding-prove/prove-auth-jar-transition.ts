@@ -22,6 +22,9 @@
  * never seen earlier in the round, and no vault persona binding or host-substituted vault value. A ceremony hop MAY carry
  * a vault value (a login replay); the fact says so (`ceremonyCarriedVaultSecret`). Any gap, a missing order stamp or an
  * unobserved cookie path included, fails closed (`kind: 'unattested'`).
+ *
+ * A `csrf: { from, to }` binding reads its token on the jar itself, as one more recorded hop just before its request. That
+ * read is no ceremony hop, so a ceremony request that declares one leaves the transition unsealed.
  */
 import { normalizeCookiePath } from '../../boundary/transport/broker-jar-cookies.ts'
 import { custodySetCookieLines } from '../../boundary/custody/set-cookie-lines.ts'
@@ -50,6 +53,8 @@ import { postVerdictSubRound } from './choreography/spine.ts'
 import { armerCounterSinkOf } from './support/prove-armer-helpers.ts'
 import { ANONYMOUS_PERSONA } from './persona-aliases.ts'
 import { assertNoPostSyncSerialTwin } from './prove-actor-surface.ts'
+import { bindCsrfRequest, type CsrfProofMode } from './prove-csrf-binding.ts'
+import { noteMaskedCsrfBinding } from './prove-csrf-binding-note.ts'
 import { refuseRedirectResponse } from './prove-fetch-init.ts'
 import { forkFreshStateOf } from './prove-fork-universe.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
@@ -63,9 +68,10 @@ import { NO_REALM_HANDLES, snapshotRealmInput } from './prove-realm-snapshot.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { inAfterEachCleanup } from './prove-round-lifecycle.ts'
 import { scrubMintedSecretsFromBody, type RoundState } from './prove-round-state.ts'
-import { ProveSandboxApiMisuseError, type normalizeProveHttpCall } from './prove-sandbox-api.ts'
+import type { normalizeUserFetchCall, ProveHttpRequest } from './prove-sandbox-api.ts'
+import { ProveSandboxApiMisuseError } from './prove-sandbox-misuse.ts'
 
-type NormalizedProveHttpCall = ReturnType<typeof normalizeProveHttpCall>
+type NormalizedUserFetchCall = ReturnType<typeof normalizeUserFetchCall>
 import {
   captureScriptCall,
   stampScriptCall,
@@ -166,6 +172,8 @@ interface JarRecord {
   readonly jarId: string
   readonly sessionKey: string
   readonly exchangeIds: string[]
+  /** Its answered exchanges, oldest first: where a `cookie` token binding is read. */
+  readonly answered: RecordedProveExchange[]
   /** Exchanges whose request carried >= 1 host-substituted `user.secret` vault value (a login replay). */
   readonly vaultSecretExchangeIds: Set<string>
   readonly bearer: JarBearer
@@ -198,7 +206,9 @@ export interface RoundAuthJarsDeps {
   readonly core: ProveHostCore
   readonly state: RoundState
   readonly scriptFile: string
-  readonly normalizeScoped: (...args: unknown[]) => NormalizedProveHttpCall
+  readonly normalizeScoped: (...args: unknown[]) => NormalizedUserFetchCall
+  /** Read at the call: whether a declared `csrf` binding may add its token to a request sent now. */
+  readonly csrfProofMode: () => CsrfProofMode
   readonly frameAt: (site: ScriptCallCapture) => (recorded: RecordedProveExchange) => unknown
   readonly gate: <T>(op: () => Promise<T>) => Promise<T>
   readonly cleanupWarnings: ProofCleanupWarning[]
@@ -238,7 +248,7 @@ function hopBearerOf({ bearer }: JarRecord, prepared: PreparedExchange): HopJarB
 }
 
 /** Reject `cookies` / `redirect: 'follow'` / principal credential headers so jar custody comes solely from the wire. */
-function assertHostCustodiedJarInit(init: unknown, call: NormalizedProveHttpCall): void {
+function assertHostCustodiedJarInit(init: unknown, call: NormalizedUserFetchCall): void {
   if (init !== undefined) {
     const snapped = snapshotRealmInput(init, 'init', NO_REALM_HANDLES, jarMisuse)
     if (
@@ -257,7 +267,9 @@ function assertHostCustodiedJarInit(init: unknown, call: NormalizedProveHttpCall
         'if (location) await jar.fetch(new URL(location, res.url))',
     )
   }
-  for (const name of Object.keys(call.req.headers ?? {})) {
+  const bound =
+    typeof call.csrf === 'object' && call.csrf.to.kind === 'header' ? [call.csrf.to.name] : []
+  for (const name of [...Object.keys(call.req.headers ?? {}), ...bound]) {
     if (CREDENTIAL_HEADERS.has(name.trim().toLowerCase())) {
       throw jarMisuse(
         `fetch refuses credential header "${name}"; kovo.jar() credentials must come from wire transitions`,
@@ -292,6 +304,7 @@ export function openRoundAuthJars(deps: RoundAuthJarsDeps): (...args: unknown[])
       jarId,
       sessionKey,
       exchangeIds: [],
+      answered: [],
       vaultSecretExchangeIds: new Set(),
       bearer,
       tail: Promise.resolve(),
@@ -303,6 +316,7 @@ export function openRoundAuthJars(deps: RoundAuthJarsDeps): (...args: unknown[])
       const url = urlArgumentOf(input) // read at the call: the gate normalizes later
       const framed = frameAt(captureScriptCall(fetch, scriptFile, 'kovo.jar.fetch'))
       const cleanup = inAfterEachCleanup()
+      const proofMode = deps.csrfProofMode()
       return gate(async () => {
         const call =
           init === undefined
@@ -313,14 +327,15 @@ export function openRoundAuthJars(deps: RoundAuthJarsDeps): (...args: unknown[])
         const on = cleanup
           ? (afterEachRound ??= postVerdictSubRound(state, armerCounterSinkOf(core)))
           : state
-        return inJarOrder(record, async () => {
-          const prepared = await prepareJarExchange(core, on, state, jarId, call.req)
+        const send = async (req: ProveHttpRequest) => {
+          const prepared = await prepareJarExchange(core, on, state, jarId, req)
           const recorded = await dispatchPreparedExchange(core, on, {
             ...prepared,
             jarBearer: hopBearerOf(record, prepared),
             sessionKey: record.sessionKey,
             disableAutoReauth: true,
           })
+          record.answered.push(recorded)
           if (cleanup) {
             if (recorded.status < 200 || recorded.status > 299) {
               cleanupWarnings.push({
@@ -339,7 +354,18 @@ export function openRoundAuthJars(deps: RoundAuthJarsDeps): (...args: unknown[])
             if (bearer.kind === 'declared')
               bearer.custody.settle(core, state.session, recorded.exchangeId, prepared)
           }
-          const res = framed(recorded)
+          return { recorded, res: framed(recorded) }
+        }
+        // One turn of the jar's queue: no other request of the jar comes between a token read and its request.
+        return inJarOrder(record, async () => {
+          const base = new URL(call.req.url, core.targetOrigin)
+          const bound = await bindCsrfRequest(proofMode, call.csrf, call.req, {
+            read: async path =>
+              (await send({ method: 'GET', url: new URL(path, base).href })).recorded,
+            issued: () => record.answered.filter(e => e.origin === base.origin),
+          })
+          const { recorded, res } = await send(bound.req)
+          noteMaskedCsrfBinding(state.notes, bound, recorded)
           refuseRedirectResponse(call.redirect, recorded.status)
           return res
         })
