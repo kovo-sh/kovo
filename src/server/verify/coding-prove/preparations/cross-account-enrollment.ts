@@ -6,7 +6,11 @@ import { sendRoleAnonControl } from '../prove-host-dispatch.ts'
 import { evidenceFactLog } from '../prove-host-ports.ts'
 
 export type EnrollmentEvidence =
-  | { readonly kind: 'identities'; readonly owner: readonly string[]; readonly peer: readonly string[] }
+  | {
+      readonly kind: 'identities'
+      readonly owner: readonly string[]
+      readonly peer: readonly string[]
+    }
   | { readonly kind: 'identity_unbound' }
 
 export const prepare: ArmPrepare<EnrollmentEvidence> = async ({ core, state }) => {
@@ -20,8 +24,9 @@ export const prepare: ArmPrepare<EnrollmentEvidence> = async ({ core, state }) =
   const peerIds = port.kind === 'bound' && peer ? port.identitiesByPersona.get(peer) : undefined
   return {
     kind: 'ready',
-    evidence: ownerIds && peerIds && owner !== peer
-      ? { kind: 'identities', owner: ownerIds, peer: peerIds }
-      : { kind: 'identity_unbound' },
+    evidence:
+      ownerIds && peerIds && owner !== peer
+        ? { kind: 'identities', owner: ownerIds, peer: peerIds }
+        : { kind: 'identity_unbound' },
   }
 }

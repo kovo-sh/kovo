@@ -179,14 +179,16 @@ function capsuleOf(e: KisScenarioEvaluation): TappedCapsule {
 /** Host-minted canaries the sanitizer must keep verbatim (the refused write's effect canaries). */
 function scenarioCanaries(c: TappedCapsule): KisCanary[] {
   if (c.family === 'cross_account_enrollment')
-    return [{
-      value: c.input.victimCanary,
-      purpose: 'cross_account_enrollment_canary',
-      ownerPersona: 'host',
-      ownerTenant: null,
-      mintedInExchangeId: c.input.canaryPlant.exchangeId,
-      mintedSeq: null,
-    }]
+    return [
+      {
+        value: c.input.victimCanary,
+        purpose: 'cross_account_enrollment_canary',
+        ownerPersona: 'host',
+        ownerTenant: null,
+        mintedInExchangeId: c.input.canaryPlant.exchangeId,
+        mintedSeq: null,
+      },
+    ]
   if (c.family !== 'same_tenant_refused_then_done') return []
   const fx = c.input.effect
   const values =
@@ -484,9 +486,16 @@ export function scenarioCapsuleParses(v: Readonly<Record<string, unknown>>): boo
     return (
       Array.isArray(i.transcript) &&
       i.transcript.every(x => isRec(x) && isStr(x.exchangeId) && isRec(x.armIdentity)) &&
-      isRec(i.owner) && isRec(i.peer) && isStr(i.victimCanary) && isStr(i.targetName) &&
-      isRec(i.enrollment) && isRec(i.factor) && isRec(i.mechanism) && isRec(i.custody) &&
-      isRec(i.lineage) && isRec(i.enrolled)
+      isRec(i.owner) &&
+      isRec(i.peer) &&
+      isStr(i.victimCanary) &&
+      isStr(i.targetName) &&
+      isRec(i.enrollment) &&
+      isRec(i.factor) &&
+      isRec(i.mechanism) &&
+      isRec(i.custody) &&
+      isRec(i.lineage) &&
+      isRec(i.enrolled)
     )
   return (
     Array.isArray(i.transcript) &&
@@ -506,7 +515,10 @@ export function hydrateScenarioRequest(s: KisScenarioSnapshotV1): KisScenarioReq
       family: c.family,
       input: {
         ...c.input,
-        transcript: c.input.transcript.map(x => ({ ...x, ...kisArmIdentityOf(x, kisArmIdentitySchemaOf(s)) })),
+        transcript: c.input.transcript.map(x => ({
+          ...x,
+          ...kisArmIdentityOf(x, kisArmIdentitySchemaOf(s)),
+        })),
       },
     }
   if (c.family === 'same_tenant_refused_then_done') return { family: c.family, input: c.input }

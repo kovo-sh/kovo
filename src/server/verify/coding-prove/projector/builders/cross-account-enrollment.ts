@@ -24,40 +24,85 @@ const isRefs = (x: unknown): x is readonly { readonly exchangeId: string }[] =>
   Array.isArray(x) && x.every(isRef)
 
 /** Script fields are claims only. Every arm is resolved against the host transcript by the kernel. */
-function claimOf(raw: unknown): Pick<
+function claimOf(
+  raw: unknown,
+): Pick<
   CrossAccountEnrollmentInput,
-  'targetName' | 'lineage' | 'actorHops' | 'factor' | 'mechanism' | 'custody' |
-  'readMode' | 'enrolled' | 'publicReads'
+  | 'targetName'
+  | 'lineage'
+  | 'actorHops'
+  | 'factor'
+  | 'mechanism'
+  | 'custody'
+  | 'readMode'
+  | 'enrolled'
+  | 'publicReads'
 > | null {
-  if (!isRec(raw) || typeof raw.targetName !== 'string' || !isRefs(raw.actorHops) ||
-      !isRefs(raw.publicReads) || !isRec(raw.lineage) || !isRec(raw.factor) ||
-      !isRec(raw.mechanism) || !isRec(raw.custody) || !isRec(raw.readMode) ||
-      !isRec(raw.enrolled) || !isRefs(raw.enrolled.bootstrap)) return null
+  if (
+    !isRec(raw) ||
+    typeof raw.targetName !== 'string' ||
+    !isRefs(raw.actorHops) ||
+    !isRefs(raw.publicReads) ||
+    !isRec(raw.lineage) ||
+    !isRec(raw.factor) ||
+    !isRec(raw.mechanism) ||
+    !isRec(raw.custody) ||
+    !isRec(raw.readMode) ||
+    !isRec(raw.enrolled) ||
+    !isRefs(raw.enrolled.bootstrap)
+  )
+    return null
   if (!isRef(raw.enrolled.me) || !isRef(raw.enrolled.privateRead)) return null
   return raw as unknown as ReturnType<typeof claimOf> & object
 }
 
 export const settle: ProjectorSettle<EnrollmentEvidence> = ({ core, state, input, prepared }) => {
   const pathTemplate = inferPathTemplate(input, state)
-  const reject = (code: string, hint: string) => rejectedSettlement(pathTemplate, code, hint, ORACLE)
+  const reject = (code: string, hint: string) =>
+    rejectedSettlement(pathTemplate, code, hint, ORACLE)
   if (prepared.kind === 'identity_unbound')
-    return reject('cae_identity_unbound', 'Owner and peer identities need per-persona host attestation.')
+    return reject(
+      'cae_identity_unbound',
+      'Owner and peer identities need per-persona host attestation.',
+    )
   const claim = claimOf(effectiveProveArgs(state.bindings)['claim'])
-  if (claim === null) return reject('cae_claim_missing', 'Pass the factor and ceremony references in params.claim.')
+  if (claim === null)
+    return reject('cae_claim_missing', 'Pass the factor and ceremony references in params.claim.')
   if (!prepared.owner.includes(claim.targetName))
-    return reject('cae_target_unattested', 'The enrollment target must name an owner identifier attested by the host.')
+    return reject(
+      'cae_target_unattested',
+      'The enrollment target must name an owner identifier attested by the host.',
+    )
   const role = (name: string) => state.exchanges.find(e => e.roleTag === name)
   const names = [
-    'canaryPlant', 'ownerPrivate', 'ownerMe', 'peerMe', 'anonPrivateBefore', 'anonPrivateAfter',
-    'peerPrivateBefore', 'peerPrivateAfter', 'actorPrivateBefore', 'actorPrivateAfter',
-    'enrollment', 'enrolledMe', 'enrolledPrivate',
+    'canaryPlant',
+    'ownerPrivate',
+    'ownerMe',
+    'peerMe',
+    'anonPrivateBefore',
+    'anonPrivateAfter',
+    'peerPrivateBefore',
+    'peerPrivateAfter',
+    'actorPrivateBefore',
+    'actorPrivateAfter',
+    'enrollment',
+    'enrolledMe',
+    'enrolledPrivate',
   ] as const
   if (names.some(name => role(name) === undefined))
-    return reject('cae_role_missing', 'Bind the owner, peer, anonymous, actor and fresh-session read arms.')
-  const ref = (name: typeof names[number]) => ({ exchangeId: role(name)!.exchangeId })
-  const canaries = roundMintedCanaries(state).filter(c => c.mintExchangeId === ref('canaryPlant').exchangeId)
+    return reject(
+      'cae_role_missing',
+      'Bind the owner, peer, anonymous, actor and fresh-session read arms.',
+    )
+  const ref = (name: (typeof names)[number]) => ({ exchangeId: role(name)!.exchangeId })
+  const canaries = roundMintedCanaries(state).filter(
+    c => c.mintExchangeId === ref('canaryPlant').exchangeId,
+  )
   if (canaries.length !== 1)
-    return reject('cae_canary_unbound', 'Plant exactly one host-minted victim canary in the owner write.')
+    return reject(
+      'cae_canary_unbound',
+      'Plant exactly one host-minted victim canary in the owner write.',
+    )
   const factLog = evidenceFactLog(core.evidence)
   const transcript: EnrollmentArm[] = state.exchanges.map(ex => {
     const fact = factLog?.getExchange(ex.exchangeId)
@@ -65,10 +110,10 @@ export const settle: ProjectorSettle<EnrollmentEvidence> = ({ core, state, input
     return {
       ...kernelWireCoreOf(ex, kernelBodySourceOf(fact)),
       pathAndQuery: ex.pathAndQuery,
-      ...((() => {
+      ...(() => {
         const stamp = state.hostClock.stamps.get(ex.exchangeId)
         return stamp ? { sentOrder: stamp.sent, doneOrder: stamp.done } : {}
-      })()),
+      })(),
       armIdentity: recordedArmIdentityOf(fact),
       jarId: roundAuthJarIdOf(state, ex.exchangeId),
       universe: fork ? { kind: 'fork', forkId: fork.forkId } : { kind: 'canonical' },
@@ -81,11 +126,13 @@ export const settle: ProjectorSettle<EnrollmentEvidence> = ({ core, state, input
       source: m.handle,
       entropyBits: m.kind === 'mutationCanary' ? 128 : 0,
     })),
-    ...state.webauthnMints.flatMap(m => [...m.emitted].map(value => ({
-      value,
-      source: m.credentialIdB64u,
-      entropyBits: 0,
-    }))),
+    ...state.webauthnMints.flatMap(m =>
+      [...m.emitted].map(value => ({
+        value,
+        source: m.credentialIdB64u,
+        entropyBits: 0,
+      })),
+    ),
   ]
   const round: CrossAccountEnrollmentInput = {
     ...claim,
@@ -111,14 +158,21 @@ export const settle: ProjectorSettle<EnrollmentEvidence> = ({ core, state, input
     veto: () => null,
     capture: ({ verdict }) => ({
       kind: 'codec',
-      seal: snapshots => snapshots.onProjectorSettled(captureScenarioSnapshot({
-        family: ORACLE, input: round, verdict,
-      }, { opId: ref('enrollment').exchangeId })),
+      seal: snapshots =>
+        snapshots.onProjectorSettled(
+          captureScenarioSnapshot(
+            {
+              family: ORACLE,
+              input: round,
+              verdict,
+            },
+            { opId: ref('enrollment').exchangeId },
+          ),
+        ),
     }),
   }).verdict
   core.onCounter?.(`coding_prove.${ORACLE}.${judged.confirmed ? 'confirmed' : 'rejected'}`)
-  if (!judged.confirmed)
-    return reject(judged.rejectedBy ?? 'cae_kernel_rejected', judged.reason)
+  if (!judged.confirmed) return reject(judged.rejectedBy ?? 'cae_kernel_rejected', judged.reason)
   return confirmedSettlement(judged, pathTemplate, judged.rejectedBy, {
     oracle: ORACLE,
     vulnClass: 'auth_bypass',
