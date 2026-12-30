@@ -3,17 +3,14 @@
  * re-exports the public symbols. Local /proc + ps probe, the one-call ssh probe, the fixed probe source for tests and
  * the probe journal event. The probe contract (fields, fixture env) is documented in pool-scheduler.mjs's header.
  */
-import { execFile, spawn } from 'node:child_process'
-import type { ChildProcessByStdio } from 'node:child_process'
+import { execFile } from 'node:child_process'
 import { accessSync, constants as fsConstants, readFileSync } from 'node:fs'
 import { cpus, freemem, loadavg, totalmem } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
-import type { Readable } from 'node:stream'
 import { underTestRunner } from './pool-leases.mjs'
-import { sharedSshMux, sshMuxOpts } from './gate-ssh-mux.mts'
 import { appendPoolEvent } from './pool-events.mjs'
 import { REMOTE_PATH_PREFIX } from './kovo-paths.mts'
-import { NODE_NAME_RE, PoolConfigError, loadPoolConfig, poolConfigPath } from './pool-registry.mts'
+import { PoolConfigError, loadPoolConfig, poolConfigPath } from './pool-registry.mts'
 import type { PoolNodeConfig } from './pool-registry.mts'
 import { DEFAULT_POOL } from './pool-profiles.mjs'
 import {
@@ -53,9 +50,12 @@ import {
   countHeavyProcesses,
   parseHeavyField,
 } from './pool-heavy-procs.mjs'
-import { SSH_KILL_GRACE_MS, execFilePromise } from './pool-remote-run.mts'
+import { execFilePromise } from './pool-remote-run.mts'
+import { DEFAULT_SSH_TIMEOUT_MS, sshExec } from './pool-ssh-exec.mts'
+import type { SshExec } from './pool-ssh-exec.mts'
 
-export const DEFAULT_SSH_TIMEOUT_MS = 3000
+export { DEFAULT_SSH_TIMEOUT_MS, sshExec }
+export type { SshExec }
 
 type Say = (line: string) => void
 type EnvCheck = (env: NodeJS.ProcessEnv) => boolean
@@ -74,18 +74,6 @@ interface LocalProbeDeps {
   readonly containers?: () => Partial<ContainerActivity>
   readonly cpuSampleMs?: number
 }
-interface SshExecOpts {
-  readonly sshTimeoutMs?: number
-  readonly sshBin?: string
-  readonly sshOpts?: readonly string[]
-}
-interface SshExecResult {
-  readonly code: number | null
-  readonly stdout: string
-  readonly error?: string
-}
-/** The short-lived ssh port (`sshExec`; tests inject a fake). */
-export type SshExec = (host: string, script: string, opts?: SshExecOpts) => Promise<SshExecResult>
 interface OrphanReap {
   readonly say: Say
   readonly claim: (nodes: readonly PoolNodeConfig[]) => Set<string>
@@ -296,60 +284,6 @@ export function parseRemoteProbe(stdout: unknown): ProbeFields | null {
     ...(f.length > 16 ? { benchmarkProcs: parseBenchmarkField(nums[16]) } : {}), // arena-race / experiment-smoke groups
     ...(f.length > 17 ? parseRemotePressureFields(f.slice(17)) : {}), // pool-psi-probe REMOTE_FAST_PSI_FIELDS
   }
-}
-
-/** Run ssh with a hard timeout over the shared per-host mux (gate-ssh-mux.mts). Resolves { code, stdout, error }. */
-export function sshExec(
-  host: string,
-  script: string,
-  opts: SshExecOpts = {},
-): Promise<SshExecResult> {
-  const { sshTimeoutMs = DEFAULT_SSH_TIMEOUT_MS, sshBin = process.env.KOVO_SSH_BIN || 'ssh' } = opts
-  const sshOpts = opts.sshOpts ?? sshMuxOpts(sharedSshMux())
-  return new Promise(r => {
-    if (!NODE_NAME_RE.test(host)) {
-      r({ code: null, stdout: '', error: 'invalid_host' })
-      return
-    }
-    const connectSec = String(Math.max(1, Math.ceil(sshTimeoutMs / 1000)))
-    let child: ChildProcessByStdio<null, Readable, null>
-    try {
-      const argv = [
-        ...sshOpts,
-        '-o',
-        `ConnectTimeout=${connectSec}`,
-        '-o',
-        'BatchMode=yes',
-        '--',
-        host,
-        script,
-      ]
-      child = spawn(sshBin, argv, { stdio: ['ignore', 'pipe', 'ignore'] })
-    } catch (err) {
-      r({ code: null, stdout: '', error: errCode(err) ?? 'spawn_failed' })
-      return
-    }
-    let stdout = ''
-    let settled = false
-    const done = (res: SshExecResult) => {
-      if (settled) return
-      settled = true
-      clearTimeout(timer)
-      r(res)
-    }
-    const timer = setTimeout(() => {
-      child.kill('SIGKILL')
-      done({ code: null, stdout, error: 'timeout' })
-    }, sshTimeoutMs + SSH_KILL_GRACE_MS)
-    timer.unref?.()
-    child.stdout.on('data', c => {
-      if (stdout.length < 4096) stdout += c
-    })
-    child.on('error', err => done({ code: null, stdout, error: errCode(err) ?? 'spawn_failed' }))
-    child.on('close', code =>
-      done({ code, stdout, error: code === 0 ? undefined : `exit_${code}` }),
-    )
-  })
 }
 
 /** Probe one SSH node. A failure marks it offline (`offlineReason`) and never throws. */
