@@ -62,7 +62,7 @@ export function forceLandFixture(t: TestContext) {
   commit(
     {
       'README.md': 'base\n',
-      'scripts/kernel-manifest.json': `${JSON.stringify({ files: ['src/server/kernel/k.ts'] })}\n`,
+      'scripts/kernel-manifest.json': `${JSON.stringify({ version: 1, files: ['src/server/kernel/k.ts'] })}\n`,
       'scripts/tool.mts': 'export const a = 1\n',
       'tests/tool.test.ts': "import { a } from '../scripts/tool.mts'\nconsole.log(a)\n",
       [X]: 'export {}\n',

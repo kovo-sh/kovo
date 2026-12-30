@@ -31,6 +31,7 @@ import { diagnoseSupabaseStart } from './lab-supabase.mjs'
 import { migrationFacts } from './lab-supabase-migrations.mjs'
 import { appendSetupLog } from './setup-log.mjs'
 import { dockerFailure, parseComposePs } from './stack.mjs'
+import { kovoCommand } from './user-command.mjs'
 
 /**
  * @typedef {import('./lab-network.mjs').RunResult} RunResult
@@ -380,6 +381,22 @@ export async function readServiceStates(lab) {
 export async function serviceStates(lab) {
   const read = await readServiceStates(lab)
   return read.kind === 'known' ? read.states : []
+}
+
+/**
+ * What a boot that ended without a ready lab says of the containers it has started. They go on running: their state and their logs say
+ * what is wrong, and the next boot goes on with them. What must not run, the boot has stopped before this.
+ * @param {{ platform: NodeJS.Platform }} ctx @param {import('./lab-egress.mjs').LabCompose} lab @param {string} repo
+ */
+export async function leftRunning(ctx, lab, repo) {
+  const read = await readServiceStates(lab)
+  if (read.kind === 'unknown') return ` Kovo could not see what of the lab still runs: ${redactText(read.reason)}.`
+  const running = read.states.filter(({ service, state }) =>
+    ![EGRESS_SERVICE, TRUST_SERVICE, LAB_EXT_SERVICE].includes(service) && !['created', 'exited', 'dead'].includes(state))
+  if (running.length === 0) return ' Nothing of the lab runs now.'
+  const names = running.map(({ service }) => service).join(', ')
+  const stop = kovoCommand(['lab', 'stop', '--app-folder', repo, '--json'], ctx)
+  return ` What runs of the lab goes on running (${names}), for \`kovo lab logs --json\` and for the next boot; \`${stop}\` stops it.`
 }
 
 /** Every declared service with its health (a one-shot that exited 0 is done) and log tail; the failing compose output

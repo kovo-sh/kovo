@@ -42,6 +42,24 @@ async function mayOpen(ctx, path) {
   }
 }
 
+/** @param {RuntimeCtx} ctx @param {string} user */
+async function inDockerGroup(ctx, user) {
+  const groups = await run(ctx, 'id', ['-nG', user])
+  return groups.code === 0 && groups.stdout.trim().split(/\s+/).includes(GROUP)
+}
+
+/**
+ * How the user makes the Docker of this computer, which is stopped, one that Kovo can use: words that go on in a sentence. Null
+ * when none is installed, or it is not known to be stopped.
+ * @param {RuntimeCtx} ctx @param {string} user @returns {Promise<string | null>}
+ */
+export async function startStoppedDocker(ctx, user) {
+  if ((await dockerState(ctx)).kind !== 'stopped') return null
+  const start = 'start it (with systemd: `sudo systemctl start docker`)'
+  if (await inDockerGroup(ctx, user)) return start
+  return `${start}, add the user ${user} to the group ${GROUP} (which gives the same power as an administrator), log in again`
+}
+
 /**
  * Why the Docker of this computer does not answer, and what the user does about it; null when none is installed.
  * @param {RuntimeCtx} ctx @param {string} user @returns {Promise<{ reason: string, title: string } | null>}
@@ -49,8 +67,7 @@ async function mayOpen(ctx, path) {
 export async function installedDockerGap(ctx, user) {
   const state = await dockerState(ctx)
   if (state.kind === 'missing') return null
-  const groups = await run(ctx, 'id', ['-nG', user])
-  const member = groups.code === 0 && groups.stdout.trim().split(/\s+/).includes(GROUP)
+  const member = await inDockerGroup(ctx, user)
   switch (state.kind) {
     case 'stopped':
       return {

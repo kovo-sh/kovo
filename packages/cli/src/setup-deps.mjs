@@ -1,5 +1,5 @@
 // Production ports of the setup commands (tests override them), and picking the app to test.
-import { appFolders, knownFolder } from './app-folder.mjs'
+import { appFolders, knownFolder, namedFolder } from './app-folder.mjs'
 import { gitTopLevel, listCandidates, resolveChoice } from './app-pick.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { labDown } from './lab-boot.mjs'
@@ -100,7 +100,7 @@ export async function pickApp(ctx, flags, deps, interactive) {
   }
   const known = path => {
     const home = resolveHome(ctx)
-    return knownFolder(home, appFolders(loadSetupState(home, ctx.now())), path)
+    return (choice.kind === 'folder' ? namedFolder : knownFolder)(home, appFolders(loadSetupState(home, ctx.now())), path)
   }
   const app =
     result.app.kind === 'url'

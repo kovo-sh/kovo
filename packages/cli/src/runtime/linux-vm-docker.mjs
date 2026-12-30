@@ -1,12 +1,14 @@
 // Docker in the Kovo VM's guest (`linux-vm.mjs`): the wait until it answers, and the ssh forward that brings its socket to the
 // host as `~/.kovo/run/docker.sock`.
+import { ENGINE_VERSION_ARGS, engineAnswer } from './docker-answer.mjs'
+import { shQuote } from './linux-host.mjs'
 import { exists } from './linux-vm-disk.mjs'
 import { assertNever, livePid } from './linux-vm-qemu.mjs'
 import { commandFailure, GUEST_USER, ssh, SSH_TIMEOUT_MS, sshOptions } from './linux-vm-ssh.mjs'
 
 const GUEST_DOCKER_SOCKET = '/var/run/docker.sock'
 /** Docker only: compose runs on the host, and a guest without it is no reason to restart the VM. */
-const READY_CHECK = "docker info --format '{{.ServerVersion}}'"
+const READY_CHECK = `docker ${ENGINE_VERSION_ARGS.map(shQuote).join(' ')}`
 
 const LOGIN_CHECK = 'true'
 const READY_POLL_MS = 2_000
@@ -34,7 +36,7 @@ export async function waitForDocker(ctx, p, sshPort, budget) {
     for (let i = 0; i < attempts && !passed; i++) {
       if ((await livePid(ctx, p)) === null) return { kind: 'died', reason }
       const r = await ssh(ctx, p, sshPort, [remote])
-      passed = r.code === 0
+      passed = remote === READY_CHECK ? engineAnswer(r).kind === 'answers' : r.code === 0
       if (!passed) {
         reason = commandFailure(r)
         await ctx.sleep(READY_POLL_MS)

@@ -4,14 +4,15 @@ import { join, resolve } from 'node:path'
 import { dropRead, isStop, markRead } from './background-job.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { labProjectName, LAB_COMPOSE_FILE } from './lab-boot.mjs'
+import { failed } from './lab-boot-result.mjs'
 import { buildHostsNote } from './lab-build-hosts.mjs'
 import { databaseNote } from './lab-database.mjs'
 import { purgeLabClerk } from './lab-clerk.mjs'
-import { clearStoppedByUser, isStoppedByUser, markStoppedByUser, startedLabFile, wasStarted } from './lab-folders.mjs'
+import { acceptFolder, clearStoppedByUser, isStoppedByUser, markStoppedByUser, startedLabFile, wasStarted } from './lab-folders.mjs'
 import { dropEndedStarts } from './lab-held-files.mjs'
 import { signInOrigins } from './lab-idp.mjs'
 import { restLab } from './lab-stop.mjs'
-import { settleBefore } from './nested-labs.mjs'
+import { otherPlace, settleBefore } from './nested-labs.mjs'
 import { planLab } from './lab-plan.mjs'
 import { standingLab } from './lab-standing.mjs'
 import { saveLabEntry } from './lab-state.mjs'
@@ -97,6 +98,16 @@ export async function cmdLabBoot(ctx, flags, overrides = {}) {
     const scoped = labScopedEmit(plainEmit, lab)
     const emit = (status, message, data = {}, fixes = [], warnings = []) =>
       scoped(status, message, data, fixes, [...warnings, ...settled.map(text => ({ code: 'lab_stopped', message: text }))])
+    // Before anything of the lab is read, changed or started: it is the lab of another app.
+    if (flags['same-app'] && otherPlace(ctx, home, repo)?.kind === 'unclear') acceptFolder(home, labProjectName(repo), repo)
+    const elsewhere = otherPlace(ctx, home, repo)
+    if (elsewhere?.kind === 'unclear') return emit('needs_human', elsewhere.reason, {}, elsewhere.fixes)
+    if (elsewhere !== null) {
+      // What an earlier start left running stops too. With Kovo off nothing runs, and asking Docker would start it.
+      if (!(await offSinceDown(ctx, home))) settled = (await settleBefore(ctx, () => deps.labEngine(ctx, home), home, repo)).said
+      const { reason, fixes } = elsewhere
+      return emit('lab_boot_failed', reason, labData(failed('start', 'kovo', [], reason, fixes)), fixes)
+    }
     const port = flags.port === undefined ? null : Number(flags.port)
     if (port !== null && !(/^\d+$/.test(flags.port) && port >= 1 && port <= 65535))
       throw new CliError('--port must be a TCP port between 1 and 65535.', { exitCode: 8 })

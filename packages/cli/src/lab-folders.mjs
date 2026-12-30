@@ -11,12 +11,15 @@
 //                              setup's own state is reset by then. It goes once a restore ended ready, or when a boot
 //                              replaces the lab
 //   <project>.started-in     which folder and lab file the lab was last started with: the path of the folder can lead to another one
-//                              later. A lab that an older Kovo started has none, or one without the lab file, until its next start
+//                              later. A lab that an older Kovo started has none, or one without the lab file or the real path, until
+//                              its next start
 //   <project>.restarts       the restart policies that a stop took from the lab's containers, by container; its next start puts them back
-import { existsSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
-import { join } from 'node:path'
+//   <project>.swaps          the same for the swap limits of those that have a memory limit
+import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync } from 'node:fs'
+import { dirname, join, parse, resolve } from 'node:path'
 import { writeFileDurable } from './durable-write.mjs'
 import { readLabRecord } from './lab-record.mjs'
+import { canonicalPath, pathWithin, stepsWithin } from './path-containment.mjs'
 
 const FOLDER = '.folder'
 const STOPPED = '.stopped-by-down'
@@ -24,6 +27,7 @@ const STOPPED_BY_USER = '.stopped-by-user'
 const KEPT = '.kept-by-uninstall'
 const STARTED_IN = '.started-in'
 const RESTARTS = '.restarts'
+const SWAPS = '.swaps'
 
 /** @param {string} home @param {string} name */
 const file = (home, name) => join(home, 'labs', name)
@@ -128,11 +132,92 @@ function folderMark(repo) {
 
 /**
  * The lab starts with the folder that is at `repo` now. @param {string} home @param {string} project @param {string} repo
- * @param {string} labFile relative to it
+ * @param {string | null} labFile relative to it; null when Kovo does not know it
  */
 export function recordStart(home, project, repo, labFile) {
   const mark = folderMark(repo)
-  if (typeof mark !== 'string') writeFileDurable(file(home, `${project}${STARTED_IN}`), JSON.stringify({ ...mark, labFile }), 0o600)
+  if (typeof mark === 'string') return
+  writeFileDurable(file(home, `${project}${STARTED_IN}`), JSON.stringify({ ...mark, real: leadsTo(repo), labFile }), 0o600)
+}
+
+/**
+ * What the last start wrote down; nothing of it from an older Kovo. @param {string} home @param {string} project
+ * @returns {Partial<FolderMark> & { real?: string | null, labFile?: string | null }}
+ */
+function startedIn(home, project) {
+  const path = file(home, `${project}${STARTED_IN}`)
+  return existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : {}
+}
+
+/** Where a path leads with every link followed; null when the system does not say. @param {string} path @returns {string | null} */
+function leadsTo(path) {
+  const at = canonicalPath(path)
+  if (at.kind === 'resolved') return at.path
+  return at.reason === 'dangling symlink' ? resolve(dirname(at.path), readlinkSync(at.path)) : null
+}
+
+/** @param {string} a @param {string} b both with every link followed */
+const isSamePath = (a, b) => pathWithin(a, b, process.platform) && pathWithin(b, a, process.platform)
+
+/**
+ * Where the path of a lab leads now, beside where it led at the last start. `now`, `then`: real paths.
+ * @typedef {{ kind: 'elsewhere', then: string, now: string }} LedElsewhere
+ * @typedef {{ kind: 'unclear', now: string }} FolderUnclear the last start did not write down where it led, and nothing shows that it led
+ *   to `now`: the user has to say so
+ * @typedef {{ kind: 'same' } | LedElsewhere | FolderUnclear} FolderNow `same`: also a lab that nobody started, and a folder that was
+ *   made anew at the same real path ({@link hasOtherFolder})
+ */
+
+/** @param {string} home @param {string} project @param {string} repo @returns {FolderNow} */
+export function folderNow(home, project, repo) {
+  const now = leadsTo(repo)
+  if (now === null || !wasStarted(home, project)) return { kind: 'same' }
+  const then = startedIn(home, project).real ?? null
+  if (then !== null) return isSamePath(then, now) ? { kind: 'same' } : { kind: 'elsewhere', then, now }
+  // With no folder there is nothing to start.
+  return typeof folderMark(repo) === 'string' || ledThereBefore(home, project, repo, now) ? { kind: 'same' } : { kind: 'unclear', now }
+}
+
+/** @param {string} path */
+const isLink = path => lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink() === true
+
+/**
+ * Whether the path of a lab that an older Kovo started surely led where it leads now: the folder is the one on record, and no link on the
+ * way is newer than what Kovo wrote down before that start.
+ * @param {string} home @param {string} project @param {string} repo @param {string} now its real path
+ */
+function ledThereBefore(home, project, repo, now) {
+  if (hasOtherFolder(home, project, repo)) return false
+  const written = [STARTED_IN, FOLDER].map(ending => file(home, `${project}${ending}`)).find(path => existsSync(path))
+  const since = written === undefined ? null : statSync(written, { bigint: true }).mtimeNs
+  const mark = folderMark(repo)
+  if (typeof mark !== 'string' && mark.born !== null && since !== null && BigInt(mark.born) > since) return false
+  const { root } = parse(resolve(repo))
+  const links = stepsWithin(root, resolve(repo), process.platform).filter(isLink)
+  // The links on another drive are not among those.
+  if (links.length > 0 && !isSamePath(root, parse(now).root)) return false
+  // A link that is moved or made again has a new change time.
+  return links.every(link => since !== null && lstatSync(link, { bigint: true }).ctimeNs < since)
+}
+
+/**
+ * Write down where the folder of a lab is that an older Kovo started, when that is certain and its lab file is there too. It starts
+ * nothing.
+ * @param {string} home @param {string} project @param {string} repo
+ */
+export function writeDownFolder(home, project, repo) {
+  if (!wasStarted(home, project) || startedIn(home, project).real) return
+  const labFile = startedLabFile(home, project)
+  const hasLabFile = labFile !== null && existsSync(join(repo, labFile))
+  if (hasLabFile && folderNow(home, project, repo).kind === 'same') acceptFolder(home, project, repo)
+}
+
+/**
+ * The folder at `repo` is the one of the lab: somebody said so, or it is certain.
+ * @param {string} home @param {string} project @param {string} repo
+ */
+export function acceptFolder(home, project, repo) {
+  if (leadsTo(repo) !== null) recordStart(home, project, repo, startedLabFile(home, project))
 }
 
 /**
@@ -140,9 +225,7 @@ export function recordStart(home, project, repo, labFile) {
  * @param {string} home @param {string} project @returns {string | null}
  */
 export function startedLabFile(home, project) {
-  const path = file(home, `${project}${STARTED_IN}`)
-  const started = existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : {}
-  return started.labFile ?? readLabRecord(home, project)?.restore?.composeFile ?? null
+  return startedIn(home, project).labFile ?? readLabRecord(home, project)?.restore?.composeFile ?? null
 }
 
 /** Was this lab started, and not removed since? @param {string} home @param {string} project */
@@ -163,18 +246,26 @@ export function hasOtherFolder(home, project, repo) {
 
 /** `kovo lab down` removed the lab's containers. @param {string} home @param {string} project */
 export function forgetStart(home, project) {
-  for (const ending of [STARTED_IN, RESTARTS, STOPPED_BY_USER]) rmSync(file(home, `${project}${ending}`), { force: true })
+  for (const ending of [STARTED_IN, RESTARTS, SWAPS, STOPPED_BY_USER]) rmSync(file(home, `${project}${ending}`), { force: true })
+}
+
+/** @param {string} path @returns {Record<string, any>} by container id */
+const readHeld = path => (existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : {})
+
+/** @param {string} path @param {Record<string, string | number>} held none: they are back in place */
+function writeHeld(path, held) {
+  if (Object.keys(held).length === 0) rmSync(path, { force: true })
+  else writeFileDurable(path, JSON.stringify(held), 0o600)
 }
 
 /** @param {string} home @param {string} project @returns {Record<string, string>} policy by container id */
-export function heldRestarts(home, project) {
-  const path = file(home, `${project}${RESTARTS}`)
-  return existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : {}
-}
+export const heldRestarts = (home, project) => readHeld(file(home, `${project}${RESTARTS}`))
 
 /** @param {string} home @param {string} project @param {Record<string, string>} policies none: they are back in place */
-export function holdRestarts(home, project, policies) {
-  const path = file(home, `${project}${RESTARTS}`)
-  if (Object.keys(policies).length === 0) rmSync(path, { force: true })
-  else writeFileDurable(path, JSON.stringify(policies), 0o600)
-}
+export const holdRestarts = (home, project, policies) => writeHeld(file(home, `${project}${RESTARTS}`), policies)
+
+/** @param {string} home @param {string} project @returns {Record<string, number>} memory and swap in bytes by container id, -1: no limit */
+export const heldSwaps = (home, project) => readHeld(file(home, `${project}${SWAPS}`))
+
+/** @param {string} home @param {string} project @param {Record<string, number>} swaps none: they are back in place */
+export const holdSwaps = (home, project, swaps) => writeHeld(file(home, `${project}${SWAPS}`), swaps)

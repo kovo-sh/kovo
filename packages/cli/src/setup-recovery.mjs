@@ -249,7 +249,8 @@ export function runtimeOutcome(result) {
   switch (result.kind) {
     case 'ready': {
       // A runtime that reused a sandbox from an earlier install, restarted it, or ends at logout, says so (`details.notice`), never silently.
-      const notice = joinNotices([restartNotice(result), result.reuse?.kind === 'reused' ? result.reuse.notice : result.notice])
+      const { reuse } = result
+      const notice = joinNotices([restartNotice(result), reuse && reuse.kind !== 'fresh' ? reuse.notice : result.notice])
       return completed(notice === undefined ? { engine: result.engine } : { engine: result.engine, notice })
     }
     case 'blocked':

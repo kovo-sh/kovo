@@ -86,7 +86,7 @@ The fake covers the code flow: authorize, token, keys, userinfo or Graph `/v1.0/
 Google's userinfo takes the access token as a bearer header or as `?access_token=`, not both at once. Google accounts
 carry `email_verified`, `name`, `given_name`, `family_name`, `picture` (served inside the lab), `locale` and, with
 `hd` set, `hd`. It does not cover Google One Tap, `response_mode=form_post`, or other Google and Graph APIs (those
-paths answer 404). The boot fails if the fake accepts a forged token, code or client. If a sign-in comes back to the
+paths answer 404). The boot fails if the fake accepts a forged token, code or client, and stops the lab. If a sign-in comes back to the
 app and then fails, read the app's own error with `kovo lab logs --json`. Do not name a service `kovo-ext`, `mock-idp`
 or `mock-smtp`: those are Kovo's. To add the accounts to Kovo, see
 `kovo guide test-accounts`.
@@ -698,7 +698,8 @@ listing how it was refused: `proxy` (a proxy request), `dns` (a name lookup), `t
 without failing the boot, and `data.blockedSummary` says what they mean: after a ready boot, that they did not stop
 it; after a failed one, which of them may be why: those that the failed build or a failed container asked for (`by` names the
 services that asked while the lab ran), latest attempt first.
-`data.credentialChecks` lists each made-up credential Kovo sent the fakes (`service`, `tried`, `result`). Point the app at a
+`data.credentialChecks` lists each made-up credential Kovo sent the fakes (`service`, `tried`, `result`). When one is `accepted`,
+the boot fails and stops the lab, and the data in its volumes stays. Point the app at a
 fake, or list the host in `.kovo/lab.json` if the app really needs it.
 
 Images build the same way: Kovo builds them with its own Docker buildx builder on a sealed build network whose only

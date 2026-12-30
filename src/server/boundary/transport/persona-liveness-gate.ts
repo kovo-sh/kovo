@@ -13,7 +13,7 @@ import type {
   LivenessProbeOutcome,
   LivenessTemplate,
 } from './persona-custody-host.ts'
-import { livenessKey } from './persona-liveness-request.ts'
+import { livenessKey, livenessRouteKey } from './persona-liveness-request.ts'
 
 type GateVerdict =
   | { readonly kind: 'public' }
@@ -23,7 +23,7 @@ type GatePersona = { readonly personaKey: string; readonly handle: string }
 /** The custody's liveness stores the gate reads and re-points ({@link livenessKey} keys for the GET stores). */
 export interface LivenessStores {
   readonly liveness: Map<string, LivenessTemplate>
-  /** Superseded liveness templates (never witnesses); a template proven public joins it. */
+  /** Liveness templates proven public (never witnesses). */
   readonly demoted: Set<string>
   /** Every persona `2xx` GET in insertion order (oldest first). */
   readonly okGets: ReadonlyMap<string, LivenessTemplate>
@@ -83,13 +83,46 @@ export class PersonaLivenessGate {
     return verdict.kind === 'gated' ? control : undefined
   }
 
-  /** The first anonymously-gated template of `candidates` (caller order), or `undefined`. */
+  /** Some exact query of the route was refused anonymously: its public queries say nothing about the others. */
+  private servesPrivate(personaKey: string, template: string): boolean {
+    const route = livenessRouteKey(personaKey, template)
+    for (const [key, { kind }] of this.verdicts)
+      if (kind === 'gated' && (key === route || key.startsWith(`${route}?`))) return true
+    return false
+  }
+
+  /**
+   * An anonymously-gated template of `candidates`, or `undefined`: the first already proven gated (no probe), else the
+   * first a new control proves. One query of every route is asked before a second query of any, so a public list page
+   * never stands between the persona and another route's witness. A route with no gated query yet is asked at its
+   * 1st, 2nd, 4th, 8th, ... and last unasked query: a few pages are all asked, while a long public list settles in a
+   * handful of controls. A route known to serve a private page is asked in full.
+   */
   async firstGated<T extends LivenessTemplate>(
     x: GatePersona,
     candidates: readonly T[],
     host: CustodyHost,
   ): Promise<T | undefined> {
-    for (const t of candidates) if (await this.gated(x, t, host)) return t
+    const verdictOf = (t: T) => this.verdicts.get(livenessKey(x.personaKey, t))
+    const proven = candidates.find(t => verdictOf(t)?.kind === 'gated')
+    if (proven) return proven
+    const unasked = candidates.filter(t => verdictOf(t) === undefined)
+    const asked = [...Map.groupBy(unasked, t => t.template)]
+      .flatMap(([template, queries]) => {
+        const all = this.servesPrivate(x.personaKey, template)
+        return queries.flatMap((t, rank) =>
+          all || (rank & (rank + 1)) === 0 || rank === queries.length - 1 ? [{ t, rank }] : [],
+        )
+      })
+      .sort((a, b) => a.rank - b.rank)
+    for (const { t } of asked) if (await this.gated(x, t, host)) return t
+    const skipped = unasked.length - asked.length
+    if (skipped > 0)
+      host.event(
+        'broker.persona_liveness_queries_unasked',
+        `Persona "${x.handle}": ${skipped} further queries of public routes were not asked for a witness.`,
+        { persona: x.handle, asked: asked.length, unasked: skipped },
+      )
     return undefined
   }
 

@@ -2,7 +2,7 @@
  * A resting nested lab starts only through Kovo, on a real engine and with the boot, the stop and the restore that the commands use:
  *
  * - while the other lab runs, and after that, `docker start` and `docker compose start` run nothing of the resting lab, whatever network
- *   a service has; that holds for the inner one and for the one around it;
+ *   a service has; that holds for the inner one and for the one around it, after `kovo lab stop` and after `kovo down`;
  * - its next start through Kovo has the same containers, rows, accounts, anonymous volume and files of the container's own;
  * - `kovo lab down` removes it like any other lab.
  *
@@ -24,7 +24,8 @@ const SRC = resolve(import.meta.dirname, '..', 'packages', 'cli', 'src')
 const cli = (file: string) => import(pathToFileURL(join(SRC, file)).href)
 const { labBoot, labDown, labProjectName }: any = await cli('lab-boot.mjs')
 const { labRestore }: any = await cli('lab-restore.mjs')
-const { restLab }: any = await cli('lab-stop.mjs')
+const { labsToBringBack }: any = await cli('lab-folders.mjs')
+const { restLab, stopRunningLabs }: any = await cli('lab-stop.mjs')
 const { GATE_IMAGE }: any = await cli('node-image.mjs')
 
 const skip = process.env['KOVO_REQUIRE_DOCKER_TESTS'] !== '1' && 'set KOVO_REQUIRE_DOCKER_TESTS=1'
@@ -202,6 +203,13 @@ async function computer(t: TestContext) {
         const stopped = await restLab(clock, engine, home, project, 'end')
         assert.deepEqual(stopped, { kind: 'stopped' })
       },
+      /** `kovo down`, after which the next start of Kovo restores the lab. */
+      kovoDown: async () => {
+        const down = await stopRunningLabs(clock, engine, home, false)
+        const stopped = { name: repo, stop: { kind: 'stopped' }, returns: true }
+        assert.deepEqual(down, { kind: 'done', labs: [stopped] })
+        assert.deepEqual(labsToBringBack(home), [{ project, repo }])
+      },
       down: () => labDown(engine, home, project, 'keep'),
       ids: async () => (await containers()).map(([name, id]) => `${name} ${id}`),
       starts: () => {
@@ -233,17 +241,14 @@ test('a resting nested lab starts only through Kovo, with all its data', { skip 
       const started = await docker(['start', id])
       assert.notEqual(started.code, 0, `${name} started`)
       const shares = name === 'beside'
-      assert.match(
-        started.stderr,
-        shares ? /non running container/ : /kovo:start-this-lab-with-kovo-lab-boot not found/,
-      )
+      assert.match(started.stderr, shares ? /non running container/ : /Memoryswap limit/)
     }
     const states = (await lab.containers()).map(([, , state]) => state)
     assert.deepEqual([...new Set(states)], ['exited'])
     assert.deepEqual(lab.starts(), before)
   }
   for (const start of ['restore', 'boot'] as const) {
-    await inner.stop()
+    await (start === 'restore' ? inner.kovoDown() : inner.stop())
     isReady(await outer.boot())
     await isHeld()
     await outer.stop()

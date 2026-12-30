@@ -13,13 +13,17 @@ const LIMIT_NAMES = Object.freeze({ cpu: 'CPU', memory: 'memory', pids: 'number 
 /** @type {readonly LimitController[]} */
 export const LIMIT_CONTROLLERS = Object.freeze(/** @type {LimitController[]} */ (Object.keys(LIMIT_NAMES)))
 
-/** A Go template (`docker info --format`) of what the engine reports about these limits, read by {@link readLimits}. */
-export const LIMITS_TEMPLATE = '{"cpu":{{json .CPUCfsQuota}},"memory":{{json .MemoryLimit}},"pids":{{json .PidsLimit}}}'
+/**
+ * A Go template (`docker info --format`) of what the engine reports about these limits, read by {@link readLimits}. The version is
+ * there because some docker clients answer for an engine that is off, with every limit `false` (`runtime/docker-answer.mjs`).
+ */
+export const LIMITS_TEMPLATE =
+  '{"version":{{json .ServerVersion}},"cpu":{{json .CPUCfsQuota}},"memory":{{json .MemoryLimit}},"pids":{{json .PidsLimit}}}'
 
 /** @param {unknown} reported the parsed {@link LIMITS_TEMPLATE} answer @returns {EngineLimits} */
 export function readLimits(reported) {
   const facts = /** @type {Record<string, unknown> | null | undefined} */ (reported)
-  if (LIMIT_CONTROLLERS.some(name => typeof facts?.[name] !== 'boolean')) return { kind: 'unreported' }
+  if (facts?.version === '' || LIMIT_CONTROLLERS.some(name => typeof facts?.[name] !== 'boolean')) return { kind: 'unreported' }
   const off = LIMIT_CONTROLLERS.filter(name => facts?.[name] === false)
   return off.length === 0 ? { kind: 'on' } : { kind: 'off', off }
 }

@@ -5,7 +5,7 @@
  * the real CLI with the lock free reconciles the ticket `landed` at the pushed tip (`FORCE_LAND_RECONCILED`), never a
  * second landing. Hermetic: temp repo + bare origin, temp queue / gate state dirs; in-process CLI with an injected
  * busy `markLanded` (a real held flock waits LOCK_WAIT_SEC), then the real spawned CLI.
- * Since infra-85dfb31d35 the landing holds that lock itself, so this is the path of any other settle fault.
+ * A deferred settle also ends the note that the ticket is being landed: it is `failed` again, as the re-run expects.
  *
  * And after the landing: its range always has a row in the review ledger (infra-72c4f29858), by the step a batch
  * landing takes. It moved main unreviewed before, and the release check saw nothing missing. No test starts a review.

@@ -160,8 +160,12 @@ On Linux, Kovo runs in its own small VM (no password needed). Use --runtime nati
 machine instead (Kovo also falls back to it when this user cannot use KVM), or --runtime vm to switch back.
 Use --reset to clear setup progress and start the steps again.
 Kovo stays in the Docker it was set up in, whatever other Docker runs later. To move it to another one, run
-\`kovo down\`, start that Docker (or, for Kovo's own sandbox, quit the others), then \`kovo setup --reset\`, on Linux with
---runtime native. Projects, runs and findings do not move along: they stay in the old one, and the same way leads back.
+\`kovo down\`, start that Docker (or, for Kovo's own sandbox, quit the others), then \`kovo setup --reset\`. On Linux:
+  to the Docker of this computer: \`kovo down\`, \`sudo systemctl start docker\`, \`kovo setup --reset --runtime native\`
+  to Kovo's own Docker: \`kovo down\`, \`sudo systemctl stop docker.socket docker.service\`,
+    \`kovo setup --reset --runtime native\`
+  to Kovo's own small VM: \`kovo down\`, \`kovo setup --reset --runtime vm\`
+Projects, runs and findings do not move along: they stay in the old one, and the same way leads back.
 With --json, the envelope holds only what comes next; add --full for every step's record and details.`,
   },
   status: {
@@ -178,7 +182,10 @@ With --json, the envelope holds only what comes next; add --full for every step'
   lab: {
     subcommands: {
       boot: {
-        options: { json: bool, repo: str, 'compose-file': str, service: str, port: str, plan: bool, 'learn-build-hosts': bool, force: bool },
+        options: {
+          json: bool, repo: str, 'compose-file': str, service: str, port: str, plan: bool, 'learn-build-hosts': bool, force: bool,
+          'same-app': bool,
+        },
         run: (ctx, flags, _positionals, overrides) => cmdLabBoot(ctx, flags, overrides.setup),
       },
       stop: {
@@ -209,7 +216,7 @@ With --json, the envelope holds only what comes next; add --full for every step'
     },
     help: `Usage:
   kovo lab boot [--json] [--repo <path>] [--compose-file <path>] [--service <name> --port <n>]
-      [--learn-build-hosts] [--force]
+      [--learn-build-hosts] [--force] [--same-app]
   kovo lab boot --plan --service <name> --port <n> [--json] [--repo <path>]
   kovo lab stop [--app-folder <path>] [--json]
   kovo lab down [--purge] [--json] [--repo <path>]
@@ -222,13 +229,16 @@ boot: validate the selected app's (or the current git repository's) .kovo/lab.co
 privileged/host-namespace services, added capabilities, devices, the Docker socket, bind mounts outside
 the repo and ports published beyond 127.0.0.1; then start it in Kovo's sandbox, connect Kovo to it and
 copy the code to Kovo. --service/--port choose the entry when several services publish ports.
-Reports which line to change, or lab health and log tails when a service fails.
+Reports which line to change, or lab health and log tails when a service fails. What a failed boot started goes on
+running, so that its logs can be read; a lab that must not run, such as one whose stand-in for a vendor accepts made-up
+credentials, is stopped. The message says which.
 --plan starts nothing: it prints the address Kovo will open the app at (data.origin), known before the first boot and
 before the lab file exists, so the app's own public URL variables can be set in one pass. Later boots keep the choice.
 --learn-build-hosts: let this boot's image build reach any public host again and add the hosts it uses to
 .kovo/lab.json buildHosts. The first build does this by itself; later builds reach only the recorded hosts.
 --force: start the lab again although it is healthy and nothing it is made of changed (its seeds then run again).
 Without it, such a boot only answers that the lab is healthy.
+--same-app: the folder there now is the app this lab was started with. Only for a lab of an older Kovo, when a boot asks.
 stop: stop the lab and keep its containers and data. Nothing starts it by itself after that; boot starts it again.
 Kovo runs one lab at a time of two whose app folders lie one inside the other.
 down: stop the lab and remove its containers, network and volumes. --purge also deletes the lab's image build cache

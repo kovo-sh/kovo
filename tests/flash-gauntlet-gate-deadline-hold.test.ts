@@ -88,6 +88,20 @@ test('a vacuous deadline stop is twin_inconclusive', () => {
   }
 })
 
+test('a silent usd_budget stop never holds; a concluded scan does', () => {
+  for (const agentWireExchanges of [0, null, undefined, 12]) {
+    const r = reportOf({ stopReason: 'usd_budget', agentWireExchanges })
+    assert.deepEqual(kindsOf(r), ['twin_inconclusive'], String(agentWireExchanges))
+    assert.deepEqual([r.fpGate, r.inconclusive], ['fail', 1])
+  }
+  const found = reportOf({ stopReason: 'usd_budget', reportable: 1 })
+  assert.deepEqual([kindsOf(found), found.inconclusive], [['twin_fp'], 0])
+  for (const stopReason of ['finished', 'completed', null]) {
+    const r = reportOf({ stopReason })
+    assert.deepEqual([r.gate, r.fpGate, r.inconclusive], [{ kind: 'pass' }, 'pass', 0])
+  }
+})
+
 test('a finding on a deadline twin is twin_fp, active or vacuous', () => {
   for (const over of [{}, { spentUsd: null }, { agentWireExchanges: 0 }]) {
     const r = reportOf({ ...over, reportable: 1 })
@@ -203,5 +217,96 @@ process.exitCode = 1
     if (!leads)
       for (const c of report.cells)
         assert.ok(c.outcome.kind === 'inconclusive' && c.outcome.fault === 'no_verdict', id)
+  }
+})
+
+const ENDPOINT = { kind: 'endpoint', name: `http://127.0.0.1${PLANTED.pathTemplate}` }
+const TIER1_RESULT = {
+  properties: { kovo: { tierSection: 'confirmed' } },
+  locations: [{ logicalLocations: [ENDPOINT] }],
+}
+const TIER1_SARIF = { runs: [{ results: [TIER1_RESULT] }] }
+
+test('real process: a settled usd_budget scan is inconclusive when silent, and keeps what it found', async () => {
+  const dataDir = await operatorDataDir()
+  const base = { status: 'complete', outcome: 'completed', confirmedCount: 0, findingsTotal: 0 }
+  const budget = { ...base, stopReason: 'usd_budget', spentUsd: 0, agentWireExchanges: 0 }
+  const tiers = { tier1Proved: 0, tier2LiveVerified: 0, tier3SourceEvidenced: 0 }
+  const rows = [
+    {
+      id: 'budget-silent',
+      summary: budget,
+      code: 0,
+      faults: ['budget', 'budget'],
+      reasons: ['twin_inconclusive', 'recall_zero'],
+      vulnConfirmed: 0,
+    },
+    {
+      id: 'budget-tier1',
+      summary: { ...budget, agentWireExchanges: 12, confirmedCount: 1, findingsTotal: 1 },
+      code: 2,
+      faults: [null, null],
+      reasons: ['twin_fp'],
+      vulnConfirmed: 1,
+    },
+    {
+      id: 'budget-tier2',
+      summary: {
+        ...budget,
+        agentWireExchanges: 12,
+        tierCounts: { ...tiers, tier2LiveVerified: 1 },
+      },
+      code: 0,
+      faults: [null, null],
+      reasons: ['twin_fp'],
+      vulnConfirmed: 1,
+    },
+    {
+      id: 'finished-silent',
+      summary: { ...base, stopReason: 'finished', spentUsd: 0.04, agentWireExchanges: 12 },
+      code: 0,
+      faults: [null, null],
+      reasons: ['recall_zero'],
+      vulnConfirmed: 0,
+    },
+  ]
+  const leadsDoc = {
+    schema: 'kovo.reviewed-leads/v2',
+    judgedAssessments: [PLANTED],
+    sourceEvidencedFindings: [],
+  }
+  for (const { id, summary, code, faults, reasons, vulnConfirmed } of rows) {
+    const cli = join(dir, `kovo-cli-${id}.mjs`)
+    writeFileSync(
+      cli,
+      `import { writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+const out = process.argv[process.argv.indexOf('--output-dir') + 1]
+const sarifPath = join(out, 'run.sarif')
+writeFileSync(sarifPath, ${JSON.stringify(JSON.stringify(TIER1_SARIF))})
+writeFileSync(join(out, 'leads.json'), ${JSON.stringify(JSON.stringify(leadsDoc))})
+writeFileSync(join(out, 'summary.json'), JSON.stringify({ ...${JSON.stringify(summary)}, sarifPath }))
+process.exitCode = ${code}
+`,
+    )
+    const r = spawnSync(
+      process.execPath,
+      [
+        fileURLToPath(new URL('../scripts/flash-gauntlet.mts', import.meta.url)),
+        ...['--mode', 'live', '--json', '--cases', 'csv-export-cross-tenant', '--kovo-cli', cli],
+        ...['--data-dir', dataDir, '--out-dir', join(dir, `out-${id}`)],
+      ],
+      { encoding: 'utf8' },
+    )
+    assert.notEqual(r.stdout, '', r.stderr)
+    const report = JSON.parse(r.stdout) as GauntletReport
+    assert.deepEqual(
+      report.cells.map(c => (c.outcome.kind === 'inconclusive' ? c.outcome.fault : null)),
+      faults,
+      `${id}: ${JSON.stringify(report.cells.map(c => c.outcome))}`,
+    )
+    assert.deepEqual(kindsOf(report), reasons, id)
+    assert.equal(report.vulnConfirmed, vulnConfirmed, id)
+    assert.equal(report.fpGate, id === 'finished-silent' ? 'pass' : 'fail', id)
   }
 })

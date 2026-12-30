@@ -13,15 +13,15 @@ import { elsewhereAfterUninstall } from './kovo-elsewhere.mjs'
 import { LAB_ENV_FILE } from './lab-repo-copy.mjs'
 import { osProcessPort, readSignInState, stopSignInListener } from './openrouter-signin.mjs'
 import { retireSandbox, runWindowsPowerShell, runtimeFor } from './runtime/index.mjs'
-import { usersDockerGone } from './sandbox-left.mjs'
+import { usersDockerLeft } from './sandbox-left.mjs'
 import { linuxPaths } from './runtime/linux.mjs'
 import { isKeptData } from './runtime/linux-engine-data.mjs'
 import { vmPaths } from './runtime/linux-vm.mjs'
 import { macPaths } from './runtime/macos.mjs'
 import { isKovosMachine } from './runtime/macos-vm-files.mjs'
 import { loadSetupState } from './setup-state.mjs'
-import { OtherKovoError, downStack, resolveStackConfig, stackPaths } from './stack.mjs'
-import { DOCKER_GONE, dockerPurge, isFailure, OWN_ENGINE_REMOVED } from './uninstall-docker.mjs'
+import { OtherKovoError, UsersDockerDownError, downStack, resolveStackConfig, stackPaths } from './stack.mjs'
+import { DOCKER_GONE, dockerPurge, isFailure, OWN_ENGINE_REMOVED, removedForGood } from './uninstall-docker.mjs'
 import { steadyProgress } from './uninstall-progress.mjs'
 import { MARK_BEGIN, MARK_END } from './user-command.mjs'
 import { CliError } from './util.mjs'
@@ -534,8 +534,10 @@ export async function uninstallLocal(ctx, home, purge) {
             nothingThere = { kind: 'skipped', reason: `Another Kovo (${error.other}) uses this Docker.` }
             return nothingThere
           }
-          if (await usersDockerGone(ctx, home)) return (nothingThere = DOCKER_GONE)
-          return { kind: 'failed', detail: redactText(error?.message ?? error) }
+          const left = await usersDockerLeft(ctx, home)
+          if (left?.kind === 'gone') return (nothingThere = DOCKER_GONE)
+          const start = error instanceof UsersDockerDownError ? ' Start that Docker, then run uninstall again.' : ''
+          return { kind: 'failed', detail: `${redactText(error?.message ?? error)}${start}${removedForGood(left)}` }
         }
       },
       removeDockerData: docker.data,
