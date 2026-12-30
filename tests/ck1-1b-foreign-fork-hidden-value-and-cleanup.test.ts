@@ -28,9 +28,12 @@ import {
   type KernelInputSnapshotV1,
   type KisFact,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
+import { closeScan, type RecordedHit } from './helpers/close-scan.ts'
 import { leadWitness, leadWitnessesOf } from './helpers/lead-witness.ts'
+import { ORIGIN as SCAN_ORIGIN } from './helpers/review-lead-premise-fixture.ts'
 import { NO_SOURCE_FACTS, WIRE_ONLY } from './helpers/review-offer.ts'
 import { rankedAbove } from './helpers/wire-dominance.ts'
+import type { ApprovedRunPersona } from './v4-tier-helpers.ts'
 
 const ORIGIN = 'http://app-a.test'
 const DOC = '/api/docs/7'
@@ -311,4 +314,66 @@ test('4. a correction asks for a fresh decision and steers toward no label', () 
     assert.ok(text.includes('choose the label'))
     assert.doesNotMatch(text, /another label|same\s+violation|reworded/)
   }
+})
+
+describe('5. the production close over a real store', () => {
+  const persona = (handle: string, privilege: 'member' | 'admin'): ApprovedRunPersona => ({
+    ...{ handle, roleLabel: privilege, privilege, tenantRef: 'org-a' },
+    ...{ authKind: 'bearer', secret: `synthetic-credential-of-${handle}` },
+  })
+  const BILLING = '{"plan":"Enterprise","seats":48,"contact":"Harbour desk"}'
+  const INVITES = '/api/folders/31/invites'
+
+  for (const [name, forkId, query, shown] of [
+    ['TP: a foreign-fork mint nobody presented is argued and counted', 'fork-a', '', 1],
+    ['CLEAN: not when the probe presents its token', 'fork-a', `?invite=${TOKEN}`, 0],
+    ['CLEAN: not when it was minted on the probed fork', 'fork-b', '', 0],
+  ] as const)
+    test(name, async t => {
+      const s = await closeScan(t, {
+        personas: [persona('admin', 'admin'), persona('member', 'member')],
+      })
+      const path = `/api/billing/config${query}`
+      const read = { method: 'GET', path, forkId: 'fork-b' }
+      const steps: readonly RecordedHit[] = [
+        {
+          ...{ who: 'admin', status: 201, method: 'POST', path: INVITES, forkId },
+          ...{ request: '{"to":"viewer_z"}', response: `{"token":"${TOKEN}"}` },
+        },
+        { ...read, who: null, status: 401, response: '{}' },
+        { ...read, who: 'admin', status: 200, response: BILLING },
+        { ...read, who: 'member', status: 200, response: BILLING },
+      ]
+      const ids = s.record(steps)
+      s.record(
+        [
+          { who: 'admin', status: 200, response: '{"keys":3}' },
+          { who: 'member', status: 403, response: '{}' },
+        ].map(h => ({ ...h, method: 'GET', path: '/api/admin/keys', forkId: 'fork-b' })),
+      )
+      // A stored capsule states no universe of its own: the broker rows do.
+      const facts = steps.map((h, i): KisFact => {
+        const { stateUniverse: _, ...f } = fact(ids[i]!, h.who ?? '', h.method, h.status, B, {
+          ...{ origin: SCAN_ORIGIN, path: h.path, actorTenant: 'org-a', responseBody: h.response },
+          ...{ isAnonymous: h.who === null, requestHeaders: h.request ? JSON_TYPE : {} },
+          ...(h.request ? { requestBody: h.request } : {}),
+          ...(h.who === null ? { actorPersona: null, actorTenant: null } : {}),
+        })
+        return f
+      })
+      const [g, anon, control, probe] = ids as [string, string, string, string]
+      s.seal({
+        ...round(),
+        facts,
+        oracle: 'access_control',
+        claims: {
+          ...{ probe, privilegedControl: control, anonControls: [anon], controls: [] },
+          ...{ transcript: [g, anon, control, probe], priorRunGrants: [] },
+        },
+      } as KernelInputSnapshotV1)
+      const session = s.open()
+      const { argued } = await s.close(session, 'complete')
+      assert.equal(argued.length, shown)
+      assert.equal(session.graph.trace.get('policy.review.suspected_grants_shown') ?? 0, shown)
+    })
 })
