@@ -7,6 +7,7 @@ import assert from 'node:assert/strict'
 import { describe, test, type TestContext } from 'node:test'
 import { anonymousWriteEffectOf } from '../src/server/verify/policy-corroboration/anonymous-write-effect.ts'
 import {
+  isIdListKey,
   leafKeyOf,
   referentOf,
   type LeafKeyKind,
@@ -143,4 +144,27 @@ describe('leafKeyOf', () => {
       assert.deepEqual(leafKeyOf(path), key)
       assert.equal(referentOf(path), referent)
     })
+})
+
+test('isIdListKey: a plural id key or an array mark, never a word that only ends like one', () => {
+  for (const path of [
+    '.ids',
+    '.tagIds#0',
+    '.label_ids',
+    '.a.item-ids#1',
+    '.tag_id[]',
+    '.tag_ids[]',
+  ])
+    assert.equal(isIdListKey(path), true, path)
+  for (const path of [
+    '.id',
+    '.tagId',
+    '.tagId#0',
+    '.tags#0.id',
+    '.grids#0',
+    '.kids',
+    '.tags[]',
+    '',
+  ])
+    assert.equal(isIdListKey(path), false, path)
 })

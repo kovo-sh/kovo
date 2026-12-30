@@ -54,3 +54,9 @@ export function referentOf(leafPath: string): string | null {
   if (key.kind === 'bare_id') return key.enclosing
   return key.kind === 'suffixed_id' ? key.referent : null
 }
+
+/** The key of `leafPath` holds a list of ids (`tagIds#0`, `label_ids`, `tag_id[]`), not the one id of a single reference. */
+export function isIdListKey(leafPath: string): boolean {
+  const last = leafPath.split('.').at(-1)!.split('#', 1)[0]!.toLowerCase()
+  return leafKeyOf(leafPath).kind !== 'plain' && (last.endsWith('[]') || last.endsWith('ids'))
+}
