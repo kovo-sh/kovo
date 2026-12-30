@@ -19,7 +19,10 @@ import {
   type LabDbGap,
 } from '../src/server/runtime/lab/lab-db-anchor.ts'
 import { dsnAliasAnchors } from '../src/server/runtime/lab/lab-db-anchor-peers.ts'
-import { candidateConnections, labDbConnections } from '../src/server/runtime/lab/lab-db-plant-startup.ts'
+import {
+  candidateConnections,
+  labDbConnections,
+} from '../src/server/runtime/lab/lab-db-plant-startup.ts'
 import { discoverKovoLabDbConnections } from '../src/server/runtime/lab/lab-db-scope-kovo.ts'
 import { bindLabDbSnapshotPort } from '../src/server/runtime/lab/lab-db-snapshot-binding.ts'
 import { resolveLiveLabLogContext } from '../src/server/runtime/lab/target-log-discovery.ts'
@@ -124,7 +127,8 @@ describe('the run keeps a settled discovery only', () => {
     }
     const exec: DbPlantExecutor = {
       run: async argv =>
-        sqliteListing(argv, files) ?? runFakeSqlite3Cli(argv, root, (db, sql) => printedRows(db, sql)),
+        sqliteListing(argv, files) ??
+        runFakeSqlite3Cli(argv, root, (db, sql) => printedRows(db, sql)),
       readSession: HERMETIC_READS,
     }
     let discoveries = 0
