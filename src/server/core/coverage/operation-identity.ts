@@ -189,8 +189,7 @@ export class OperationTemplateIndex {
     const dispatch = [sent.dispatch, ...formPairs].filter(Boolean).join('&')
     const declared = this.declaredWithin({ ...sent, dispatch }, pathname)
     const isKept =
-      declared !== null &&
-      (isQueryVariant(sent) || !contradicts(sent.dispatch, declared.dispatch))
+      declared !== null && (isQueryVariant(sent) || !contradicts(sent.dispatch, declared.dispatch))
     return isKept ? declared : null
   }
 

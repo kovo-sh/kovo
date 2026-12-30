@@ -268,7 +268,8 @@ function isSubmitter(control: HtmlToken): boolean {
 /** The names a form's controls submit, as spelled. */
 const submittedNamesOf = (owned: readonly HtmlToken[]): string[] =>
   owned.flatMap(control => {
-    const isField = ['input', 'select', 'textarea'].includes(control.name)
+    const { name: tag } = control
+    const isField = tag === 'input' || tag === 'select' || tag === 'textarea'
     if (!isField && !isSubmitter(control)) return []
     const name = attributeOf(control, 'name')
     if (!name || name.toLowerCase() === '_method') return []

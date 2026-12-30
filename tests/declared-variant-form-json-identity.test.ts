@@ -6,7 +6,10 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { namesDispatch, OperationTemplateIndex } from '../src/server/core/coverage/operation-identity.ts'
+import {
+  namesDispatch,
+  OperationTemplateIndex,
+} from '../src/server/core/coverage/operation-identity.ts'
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import { extractHtmlFormActions } from '../src/server/core/http/csrf-extract.ts'
 import type { RuntimeHttpRequest } from '../src/server/core/ports/kovo-scan-runtime.ts'
@@ -128,7 +131,10 @@ describe('a declared action beside a parameter nobody declared', () => {
   it('clean twin: undeclared parameters never split a declared operation', () => {
     const h = harness(SETTINGS)
     for (const q of ['', '?p=alice', '?p=bob&sort=asc', '?tab=main'])
-      for (const req of [form('type=settings&color=red'), json('{"type":"settings","color":"red"}')])
+      for (const req of [
+        form('type=settings&color=red'),
+        json('{"type":"settings","color":"red"}'),
+      ])
         h.send(`POST /app.php${q}`, req)
     h.send('POST /app.php?color=blue&type=settings')
     assert.deepEqual(h.rows(), { [SETTINGS]: true })
