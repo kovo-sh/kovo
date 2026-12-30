@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { generatePatchAction } from '../../../actions.ts'
 import type { FindingFixInfo } from '../../../findings-view.ts'
 import { useRun, useRunModel } from '../data.tsx'
-import { usePatchInFlight } from '../patch-inflight.ts'
+import { notePatchAnswer, patchButtonLabel, usePatchInFlight } from '../patch-inflight.ts'
 import { cap, fmtDate, operatorErrorCopy } from '../format.ts'
 import { CopyMorphIcon, StatusGlyph, useCopyFlash } from '../glyphs.tsx'
 import { Icon } from '../icons.tsx'
@@ -21,15 +21,9 @@ import {
   receiptTargetCurl,
   writeClipboard,
 } from './finding-proof-cards.tsx'
-import { buildFindingFixPrompt, KOVO_MCP_CONFIG_SNIPPET } from './finding-proof-model.ts'
-import type {
-  FindingPresentation,
-  FixPromptStep,
-  ProofFamily,
-  RateLimitProof,
-  ReproTarget,
-  UploadPolicyProof,
-} from './finding-proof-model.ts'
+import { findingCurl, findingFixPrompt, findingLink } from './finding-fix-prompt.ts'
+import { KOVO_MCP_CONFIG_SNIPPET } from './finding-proof-model.ts'
+import type { ReproTarget } from './finding-proof-model.ts'
 import {
   canGeneratePatch,
   canVerifyFix,
@@ -38,7 +32,6 @@ import {
   RETEST_TONE,
 } from './finding-verify-dag.tsx'
 import { PatchProposalCard } from './finding-patch-proposals.tsx'
-import { reproScriptFor } from './queue-read.tsx'
 
 /** 12px spinner for in-flight actions; static under reduced motion. */
 function BusySpinner() {
@@ -71,14 +64,13 @@ function BusySpinner() {
   )
 }
 
+const WARN_STRIP =
+  'flex items-start gap-2 rounded-[7px] bg-warn-soft px-2.5 py-2 text-[12px] leading-[17px] text-fg-muted shadow-[inset_0_0_0_1px_var(--warn-line)]'
+
 /** Inline Verify Fix failure under the action row (replaces the far-away toast-only failure). */
 function VerifyFixError({ reason, onRetry }: { reason: string; onRetry: () => void }) {
   return (
-    <div
-      role="alert"
-      data-testid="verify-fix-error"
-      className="mb-2.5 flex items-start gap-2 rounded-[7px] bg-warn-soft px-2.5 py-2 text-[12px] leading-[17px] text-fg-muted shadow-[inset_0_0_0_1px_var(--warn-line)]"
-    >
+    <div role="alert" data-testid="verify-fix-error" className={cn(WARN_STRIP, 'mb-2.5')}>
       <Icon name="alert" className="mt-0.5 flex-none text-warn" />
       <p className="m-0! min-w-0 flex-1 break-words text-[12px]! leading-[17px]! text-fg-muted!">
         <b className="font-medium text-fg">Couldn&rsquo;t queue Verify Fix</b> — {reason}
@@ -89,6 +81,40 @@ function VerifyFixError({ reason, onRetry }: { reason: string; onRetry: () => vo
         onClick={onRetry}
       >
         Retry
+      </button>
+    </div>
+  )
+}
+
+/** The budget pays for no patch: why, and the way to a fix that costs the scan nothing. */
+export function PatchOverBudgetNotice({ f, reason }: { f: FindingRow; reason: string }) {
+  const model = useRunModel()
+  const toast = useToast()
+  const [copied, flash] = useCopyFlash()
+  const copy = async () => {
+    try {
+      await writeClipboard(await findingFixPrompt(f, model))
+      flash()
+    } catch {
+      toast.show(CLIPBOARD_ERROR, { tone: 'error', sub: CLIPBOARD_ERROR_SUB })
+    }
+  }
+  return (
+    <div role="status" data-slot="patch-over-budget" className={cn(WARN_STRIP, 'flex-wrap')}>
+      <Icon name="alert" className="mt-0.5 flex-none text-warn" />
+      <p className="m-0! min-w-0 flex-1 basis-[200px] text-[12px]! leading-[17px]! text-fg-muted!">
+        <b className="font-medium text-fg">{reason}</b> Copy the fix prompt for your own coding
+        agent
+        {canVerifyFix(f) ? ', then run Verify Fix.' : '.'}
+      </p>
+      <button
+        type="button"
+        className={cn(runBtn({ size: 'sm' }), 'flex-none')}
+        title={COPY_TITLE.prompt}
+        onClick={() => void copy()}
+      >
+        <CopyMorphIcon copied={copied} />
+        {copied ? 'Copied!' : COPY_LABEL.prompt}
       </button>
     </div>
   )
@@ -186,21 +212,6 @@ const COPY_TITLE: Partial<Record<CopyKind, string>> = {
   mcp: 'Copy the MCP server config that connects your coding agent to Kovo',
 }
 
-/** Inspector-derived proof context the "Copy fix prompt" builder needs (all display-only). */
-export interface FixPromptContext {
-  family: ProofFamily
-  view: FindingPresentation
-  upload: UploadPolicyProof | null
-  rateLimit: RateLimitProof | null
-  steps: FixPromptStep[] | null
-  claimedImpact: string | null
-  reproFallback: ReproTarget | null
-}
-
-function findingLink(runId: string, id: string): string {
-  return `${window.location.origin}/runs/${encodeURIComponent(runId)}?view=findings&sel=finding:${encodeURIComponent(id)}`
-}
-
 /**
  * Split primary CTA: "Copy fix prompt" (redacted Markdown for a coding agent) + `▾` menu (cURL, MCP
  * config, redacted receipt JSON, link, redacted export) with in-button copy → check feedback.
@@ -210,13 +221,13 @@ function FindingCopyMenu({
   replay,
   primaryExchangeId,
   fixLabel,
-  prompt,
+  reproFallback,
 }: {
   f: FindingRow
   replay?: ReplayRow
   primaryExchangeId?: string
   fixLabel: string | null
-  prompt: FixPromptContext
+  reproFallback: ReproTarget | null
 }) {
   const { detail } = useRun()
   const model = useRunModel()
@@ -227,38 +238,10 @@ function FindingCopyMenu({
   const close = useCallback(() => setOpen(false), [])
   const ref = useDismiss(open, close)
   const runId = detail.run.id
-  // Only a cited proof exchange or the receipt's own target (labeled "not replayed") — never an unrelated `GET /`.
-  const receiptCurl = receiptTargetCurl(prompt.reproFallback)
-  const curlFor = async (): Promise<string | null> => {
-    if (primaryExchangeId) {
-      const out = await reproScriptFor(
-        runId,
-        f.id,
-        primaryExchangeId,
-        model.exchangeById.get(primaryExchangeId),
-      ).catch(() => null)
-      if (out) return out
-    }
-    return receiptCurl
-  }
+  const receiptCurl = receiptTargetCurl(reproFallback)
   const produce: Record<CopyKind, () => Promise<string | null>> = {
-    prompt: async () => {
-      const curl = await curlFor()
-      return buildFindingFixPrompt(f, {
-        proofReceipt: replay?.proofReceipt,
-        family: prompt.family,
-        presentation: prompt.view,
-        upload: prompt.upload,
-        rateLimit: prompt.rateLimit,
-        steps: prompt.steps,
-        claimedImpact: prompt.claimedImpact,
-        curl,
-        statusLabel: stLabel(normFStatus(f.status)),
-        severityLabel: SEV_LABEL[f.severity] ?? null,
-        link: findingLink(runId, f.id),
-      })
-    },
-    curl: curlFor,
+    prompt: () => findingFixPrompt(f, model),
+    curl: () => findingCurl(f, model, { reproId: primaryExchangeId, reproFallback }),
     mcp: async () => KOVO_MCP_CONFIG_SNIPPET,
     receipt: async () => {
       const { redactForClipboard } = await loadProof()
@@ -425,14 +408,14 @@ export function FindingFooter({
   primaryExchangeId,
   fix,
   fixLabel,
-  prompt,
+  reproFallback,
 }: {
   f: FindingRow
   replay?: ReplayRow
   primaryExchangeId?: string
   fix: FindingFixInfo
   fixLabel: string | null
-  prompt: FixPromptContext
+  reproFallback: ReproTarget | null
 }) {
   const { send, pending } = useRun()
   const toast = useToast()
@@ -469,7 +452,7 @@ export function FindingFooter({
           replay={replay}
           primaryExchangeId={primaryExchangeId}
           fixLabel={fixLabel}
-          prompt={prompt}
+          reproFallback={reproFallback}
         />
         {canRetest ? (
           <VerifyFixButton
@@ -496,8 +479,9 @@ export function FindingFooter({
 export function FixHistory({ f }: { f: FindingRow }) {
   const { detail, refresh } = useRun()
   const toast = useToast()
-  const patchInFlight = usePatchInFlight(detail.run.id)
+  const patchInFlight = usePatchInFlight(detail.run)
   const patching = patchInFlight.isPatching(f.id)
+  const { overBudgetReason } = patchInFlight
   const retests = detail.retestRuns
     .filter(r => r.findingId === f.id)
     .slice()
@@ -509,10 +493,12 @@ export function FixHistory({ f }: { f: FindingRow }) {
   const runGeneratePatch = () =>
     patchInFlight.run(f.id, async () => {
       try {
-        await generatePatchAction({
+        const answer = await generatePatchAction({
           data: { runId: detail.run.id, findingId: f.id, repo: f.codeLocations?.[0]?.repo },
         })
+        notePatchAnswer(detail.run.id, answer)
         await refresh()
+        if (answer.kind === 'over_budget') return
         toast.show('Verified patch generated', {
           icon: 'check',
           sub: f.title || 'Untitled finding',
@@ -534,11 +520,12 @@ export function FixHistory({ f }: { f: FindingRow }) {
             className={runBtn()}
             disabled={patching}
             onClick={() => void runGeneratePatch()}
-            title="Generate and verify a code patch for this finding"
+            title={overBudgetReason ?? 'Generate and verify a code patch for this finding'}
           >
             <Icon name="edit" />
-            {patching ? 'Generating patch…' : 'Generate verified patch'}
+            {patchButtonLabel(patching, overBudgetReason)}
           </button>
+          {overBudgetReason && <PatchOverBudgetNotice f={f} reason={overBudgetReason} />}
         </div>
       )}
       {retests.length > 0 && (

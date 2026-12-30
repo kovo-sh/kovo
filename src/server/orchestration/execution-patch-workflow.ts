@@ -17,6 +17,7 @@ import type { LabRunner } from '../lab-runner.ts'
 import {
   failGate6Setup,
   gate6SetupFailedStatus,
+  namePatchFailure,
   resolvePatchWorkflowRepo,
   runPatchWorkflowSingleFlight,
 } from './execution-patch-workflow-guards.ts'
@@ -255,6 +256,8 @@ async function runPatchWorkflowOnce(
         }),
     })
     retestOutcome = { status: 'complete', outcome: 'Patch Gate 6 retest finished.' }
+  } catch (error) {
+    throw namePatchFailure(error, () => host.storage.run(run.id))
   } finally {
     retestClaim?.settle(retestOutcome)
     if (retestAssignmentId) host.disposeWorkerSessionClones(retestAssignmentId)
