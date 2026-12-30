@@ -303,6 +303,19 @@ function servedIdVariantsOf(
   })
 }
 
+/**
+ * The parameters this run's `input_execution` verdicts tested on `o` whichever served-id parameters its requests carried: one
+ * tested beside some of those sets alone is still owed beside another.
+ */
+export function testedInputsOf(o: SurfaceOperationRecord): readonly ParamName[] {
+  const [first = [], ...rest] = servedIdVariantsOf(o, () => ({ kind: 'unread' })).map(v =>
+    v.settled.provedParams.filter(p => p.family === 'input_execution').map(p => p.param),
+  )
+  return first.filter(({ plane, name }) =>
+    rest.every(tested => tested.some(p => p.plane === plane && p.name === name)),
+  )
+}
+
 const isAuthzOpen = ({ settled }: ServedIdVariant): boolean => settled.outstanding.includes('authz')
 
 /** What this run's verdicts settled on one operation. */
