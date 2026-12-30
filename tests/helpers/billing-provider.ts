@@ -89,7 +89,13 @@ export function billingProvider(
         { type: 'response.content_part.added', output_index: 0, item_id: item.id, part: text },
         { type: 'response.output_text.delta', output_index: 0, item_id: item.id, delta: 'done' },
       ]
-      const usage = { input_tokens: 10, output_tokens: 10, total_tokens: 20, cost: usd }
+      // It counts what it bills: every byte a token, and the share of the ceiling it charges for.
+      const input_tokens = Buffer.byteLength(body)
+      const output_tokens = Math.round(
+        maxOutput * (answer.kind === 'served' ? (answer.shareOfMost ?? 1) : 1),
+      )
+      const total_tokens = input_tokens + output_tokens
+      const usage = { input_tokens, output_tokens, total_tokens, cost: usd }
       const tail = [
         { type: 'response.output_item.done', output_index: 0, item },
         {
@@ -141,17 +147,14 @@ export function driverOn(
     checkRunLimit: () => checkRunLimit(limits, runId, metrics, deadlineMs),
     assertRunLimit: () => assertRunLimit(limits, runId, metrics, deadlineMs),
   })
-  /** One turn: `served`, `refused` (its most no longer fits) or `failed` (the provider). */
-  const turn = async (
+  /** The next turn of a conversation: `served`, `refused` (its most no longer fits) or `failed` (the provider). */
+  const say = async (
     branchId: string,
-    chars = 1_000,
+    messages: readonly { readonly role: string; readonly content: string }[],
   ): Promise<'served' | 'refused' | 'failed'> => {
     const request = {
       ...{ asset: { assetId: 'a' }, branchId, turn: 0, toolNames: [], role: 'tactical' },
-      messages: [
-        { role: 'system', content: 'Verify the operation.' },
-        { role: 'user', content: 'x'.repeat(chars) },
-      ],
+      messages,
     } as unknown as Option7TurnRequest
     try {
       return (await driver(request)).length > 0 ? 'served' : 'refused'
@@ -160,5 +163,11 @@ export function driverOn(
       return 'failed'
     }
   }
-  return { turn, metrics }
+  /** A conversation of one turn. */
+  const turn = (branchId: string, chars = 1_000) =>
+    say(branchId, [
+      { role: 'system', content: 'Verify the operation.' },
+      { role: 'user', content: 'x'.repeat(chars) },
+    ])
+  return { turn, say, metrics }
 }

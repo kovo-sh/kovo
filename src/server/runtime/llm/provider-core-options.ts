@@ -16,7 +16,12 @@ import {
   LLM_REQUEST_DEFAULT_MAX_BYTES,
 } from '../../core/budgets/run-safety-budgets-llm.ts'
 import type { HostRuntime } from '../../core/fx/host-runtime.ts'
-import type { LlmCallHold, LlmCallRates, LlmSpendMeter } from '../../core/ports/llm-spend.ts'
+import type {
+  LlmCallAsk,
+  LlmCallHold,
+  LlmCallRates,
+  LlmSpendMeter,
+} from '../../core/ports/llm-spend.ts'
 import type { ProviderFailureKind, UsageCallback, UsageEvent } from '../../core/ports/llm-judge.ts'
 import {
   resolveBillingPricing,
@@ -25,6 +30,7 @@ import {
   type ProviderRuntimePolicy,
 } from '../../provider-runtime-policy.ts'
 import { assertNever } from '../../run-status.ts'
+import type { CallInput } from './counted-input.ts'
 import { clampRateLimitCooldownMs } from './failure-policy.ts'
 import type { LlmConcurrencyGovernor } from './llm-concurrency-governor.ts'
 import type { ProviderCircuitBreakerRouter } from './provider-circuit.ts'
@@ -331,17 +337,33 @@ export function callCeilingRates(
 }
 
 /**
- * The most one call can cost, in USD: every request byte a token (a token is never shorter) and the whole output ceiling,
- * reasoning included, at {@link callCeilingRates}.
+ * The most one call can cost, in USD: the most tokens its input can have (`counted-input.ts`; never priced as cached, a
+ * provider may miss its cache) and the whole output ceiling, reasoning included, at {@link callCeilingRates}.
  */
 export function maxCallCostUsd(
   profile: ProviderConfig,
-  requestBytes: number,
+  mostInputTokens: number,
   maxOutputTokens: number,
   listed: LlmCallRates | null,
 ): number {
   const { inputPerMtok, outputPerMtok } = callCeilingRates(profile, listed)
-  return (requestBytes * inputPerMtok + maxOutputTokens * outputPerMtok) / 1_000_000
+  return (mostInputTokens * inputPerMtok + maxOutputTokens * outputPerMtok) / 1_000_000
+}
+
+/** {@link maxCallCostUsd} as the run's meter is asked for it, which may lower the output ceiling. */
+export function callAskOf(
+  profile: ProviderConfig,
+  purpose: ProviderCallPurpose,
+  mostInputTokens: number,
+  outputTokens: number,
+  listed: LlmCallRates | null,
+): LlmCallAsk {
+  return {
+    purpose,
+    inputUsd: maxCallCostUsd(profile, mostInputTokens, 0, listed),
+    outputTokens,
+    usdPerOutputToken: maxCallCostUsd(profile, 0, 1, listed),
+  }
 }
 
 /** The output ceiling a request body carries; one without any may fill the model's whole window. */
@@ -451,6 +473,7 @@ export interface ProviderAttemptState {
   readonly budget: {
     readonly hold: LlmCallHold
     readonly listed: LlmCallRates | null
+    readonly input: CallInput
   } | null
   /** The exact request no longer fitted the run's budget, so it was never sent (no provider failure). */
   overBudget?: LlmCallOverBudgetError

@@ -12,6 +12,9 @@
 // The main part of the scan leaves the money kept back for judging (`judging-money.ts`): the same UPDATE checks both. Judging
 // spends from the same row, so there is one meter.
 import type {
+  CountedInput,
+  JudgingConversation,
+  LlmCallAsk,
   LlmCallHold,
   LlmCallRates,
   LlmCharge,
@@ -19,8 +22,9 @@ import type {
   LlmReservation,
   LlmSpendMeter,
   LlmSpendPart,
+  ProviderCallPurpose,
 } from '../core/ports/llm-spend.ts'
-import { PRICE_LOOKUP_FAILED_EVENT } from '../core/ports/llm-spend.ts'
+import { OUTPUT_CEILING_LOWERED_EVENT, PRICE_LOOKUP_FAILED_EVENT } from '../core/ports/llm-spend.ts'
 import { LlmCallOverBudgetError } from '../runtime/llm/provider.ts'
 import { assertNever } from '../../shared/run-status.ts'
 import type { Store } from '../store.ts'
@@ -55,6 +59,11 @@ interface RunHolds {
   readonly asking: LlmPriceList['asking']
   /** The failed look-ups the run already has a trace of. */
   readonly tracedLookups: Set<string>
+  readonly counted: Map<string, CountedInput>
+  /** The longest reply of the main part, per kind of call. */
+  readonly longestReply: Map<ProviderCallPurpose, number>
+  /** The kinds of call the run already has a trace of a lowered output ceiling for. */
+  readonly tracedCeilings: Set<string>
   readonly judging: JudgingMoney
 }
 
@@ -76,6 +85,9 @@ class RunHoldsRegistry {
       known: listed,
       asking: new Map(),
       tracedLookups: new Set(),
+      counted: new Map(),
+      longestReply: new Map(),
+      tracedCeilings: new Set(),
       judging: new JudgingMoney(listed),
     }
     this.byRun.set(runId, holds)
@@ -120,6 +132,13 @@ function nextSettlement(holds: RunHolds, signal: AbortSignal | undefined): Promi
     signal?.addEventListener('abort', aborted, { once: true })
   })
 }
+
+const costOf = ({ inputUsd, usdPerOutputToken }: LlmCallAsk, outputTokens: number): number =>
+  inputUsd + outputTokens * usdPerOutputToken
+
+/** What kind of conversation a judging call belongs to: only the check of claims asks as a judge of duplicates. */
+const judgingKindOf = (purpose: ProviderCallPurpose): JudgingConversation['kind'] =>
+  purpose === 'dedupe-judge' ? 'check' : 'judge'
 
 const overBudget = (
   maxUsd: number,
@@ -221,6 +240,7 @@ export function runSpendMeter(
   const holds = runHolds.of(runId)
   const { judging } = holds
   const isMain = part === 'main'
+  const conversation = typeof part === 'object' ? part : null
   const keepUsd = (): number => (isMain ? judging.keptUsd() : 0)
 
   const write = (delta: SpendWrite): void => {
@@ -243,8 +263,37 @@ export function runSpendMeter(
 
   const wake = (): void => moneyChanged(storage, runId, holds)
 
-  const holdOf = (reservedUsd: number): LlmCallHold => {
-    let heldUsd = reservedUsd
+  /** The least output worth asking for: the longest reply calls like it had. `null`: none has had one yet. */
+  const leastOutputOf = (purpose: ProviderCallPurpose): number | null =>
+    isMain
+      ? (holds.longestReply.get(purpose) ?? null)
+      : judging.longestReplyOf(judgingKindOf(purpose))
+
+  const noteReply = (purpose: ProviderCallPurpose, outputTokens: number): void => {
+    if (outputTokens <= 0) return
+    if (!isMain) return judging.replied(judgingKindOf(purpose), outputTokens)
+    const longest = Math.max(outputTokens, holds.longestReply.get(purpose) ?? 0)
+    holds.longestReply.set(purpose, longest)
+  }
+
+  const traceLowered = ({ purpose, outputTokens }: LlmCallAsk, paidTokens: number): void => {
+    const kind = JSON.stringify([isMain, purpose])
+    if (holds.tracedCeilings.has(kind)) return
+    holds.tracedCeilings.add(kind)
+    try {
+      storage.event(
+        runId,
+        OUTPUT_CEILING_LOWERED_EVENT,
+        `What is left of the budget pays for ${paidTokens} output tokens of a call that may use ${outputTokens}, so it asks for no more.`,
+        { purpose, part: isMain ? 'main' : 'judging', outputTokens, paidTokens },
+      )
+    } catch (err) {
+      onPersistFailure?.({ ...describeError(err), unpersistedUsd: 0 })
+    }
+  }
+
+  const holdOf = (ask: LlmCallAsk, outputTokens: number): LlmCallHold => {
+    let heldUsd = costOf(ask, outputTokens)
     let state: 'held' | 'sent' | 'settled' = 'held'
     const underWay = (usd: number): void => {
       holds.underWayUsd = holds.underWay === 0 ? 0 : holds.underWayUsd + usd
@@ -267,6 +316,8 @@ export function runSpendMeter(
           const releaseUsd = charge.kind === 'known' ? heldUsd : Math.min(heldUsd, usd)
           const judgingUsd = isMain ? 0 : usd
           const tokens = Math.max(0, charge.tokens)
+          if (conversation !== null) judging.charged(conversation, usd)
+          if (charge.kind === 'known') noteReply(ask.purpose, charge.outputTokens)
           write({ usd, judgingUsd, tokens, turns: turnsPerCall, releaseUsd })
           break
         }
@@ -276,6 +327,7 @@ export function runSpendMeter(
       wake()
     }
     return {
+      outputTokens,
       resize(maxUsd) {
         const growUsd = maxUsd - heldUsd
         if (state !== 'held' && state !== 'sent') return
@@ -319,18 +371,38 @@ export function runSpendMeter(
         }
       },
     },
-    async reserve(maxUsd, signal) {
+    counted: holds.counted,
+    async reserve(ask, signal) {
+      const maxUsd = costOf(ask, ask.outputTokens)
       for (;;) {
         signal?.throwIfAborted()
         const keep = keepUsd()
         const answer = storage.reserveLlmSpend(runId, maxUsd, keep)
-        if (answer.kind === 'reserved') return holdOf(maxUsd)
-        // Not even everything under way coming back for free would make room: this call never fits.
-        const settledUsd = answer.spentUsd + answer.reservedUsd - holds.underWayUsd
+        if (answer.kind === 'reserved') return holdOf(ask, ask.outputTokens)
+        const { spentUsd, reservedUsd, budgetUsd } = answer
+        const settledUsd = spentUsd + reservedUsd - holds.underWayUsd
         const leastKeepUsd = isMain ? judging.leastUsd() : 0
         const canGiveBack = holds.underWay > 0 || (isMain && judging.canGiveBack)
-        if (!canGiveBack || settledUsd + maxUsd + leastKeepUsd > answer.budgetUsd)
-          throw overBudget(maxUsd, keep, answer)
+        /** Whether everything under way coming back for free would make room. */
+        const mayFit = (usd: number): boolean =>
+          canGiveBack && settledUsd + usd + leastKeepUsd <= budgetUsd
+        if (!mayFit(maxUsd)) {
+          // With its full ceiling this call never fits: what is left decides how much it may answer.
+          const least = leastOutputOf(ask.purpose)
+          if (least === null || least >= ask.outputTokens) throw overBudget(maxUsd, keep, answer)
+          const leftUsd = budgetUsd - spentUsd - reservedUsd - keep
+          // One token less than the money pays for, so that no rounding of the sum refuses it.
+          const paid = Math.floor((leftUsd - ask.inputUsd) / ask.usdPerOutputToken) - 1
+          const outputTokens = Math.min(ask.outputTokens, paid)
+          if (outputTokens >= least) {
+            const { kind } = storage.reserveLlmSpend(runId, costOf(ask, outputTokens), keep)
+            if (kind === 'over_budget') continue // another process took some of it meanwhile
+            traceLowered(ask, outputTokens)
+            return holdOf(ask, outputTokens)
+          }
+          const leastUsd = costOf(ask, least)
+          if (!mayFit(leastUsd)) throw overBudget(leastUsd, keep, answer)
+        }
         await nextSettlement(holds, signal)
       }
     },

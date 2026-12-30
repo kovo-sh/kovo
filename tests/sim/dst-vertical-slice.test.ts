@@ -106,8 +106,11 @@ const tripOf = (s: SimScan): number =>
   ).atMs
 
 describe('the budget or the deadline ends a scan while three workers prove', () => {
-  /** What eight replies cost ($0.16), plus the most one more may cost ($0.256): the ninth reply is the last that fits. */
-  const spent: SimScanOptions = { ...UNHURRIED, seed: 22, budgetUsd: 0.426 }
+  /**
+   * The first reply needs its whole output ceiling set aside ($0.256). Later ones get the ceiling that what is left pays for,
+   * down to the length of a reply ($0.02): the thirteenth is the last that fits.
+   */
+  const spent: SimScanOptions = { ...UNHURRIED, seed: 17, budgetUsd: 0.27 }
   const spentScan = sharedScan(spent)
   const otherScan = sharedScan({ ...spent, seed: 1 })
 
@@ -129,8 +132,8 @@ describe('the budget or the deadline ends a scan while three workers prove', () 
       const stopped = only(at(s, 'run.main_part_stopped_at_budget'), 'stop of the main part')
       assert.ok(stopped >= tripOf(s))
       const { detail } = s.persisted.events.find(e => e.kind === 'run.main_part_stopped_at_budget')!
-      assert.equal(Number(detail['spentUsd']).toFixed(2), '0.18')
-      assert.ok(Number(detail['spentUsd']) + Number(detail['reservedUsd']) <= 0.426)
+      assert.equal(Number(detail['spentUsd']).toFixed(2), '0.26')
+      assert.ok(Number(detail['spentUsd']) + Number(detail['reservedUsd']) <= spent.budgetUsd)
       const begun = new Set(
         s.targetRequests.filter(r => r.route.startsWith('POST ')).map(r => r.route),
       )

@@ -10,7 +10,9 @@ import {
   runSpendMeter,
   type JudgingAccount,
 } from '../src/server/engine/llm-spend-ledger.ts'
+import type { LlmCallAsk } from '../src/server/core/ports/llm-spend.ts'
 import type { LiveRunSessionClose } from '../src/server/engine/live-adapters.ts'
+import { RECORDED_JUDGING_USE } from '../src/server/core/budgets/run-safety-budgets-llm.ts'
 import { judgingPricesOf, judgingRequestBytes } from '../src/server/orchestration/judging-money.ts'
 import { TIER2_JUDGED_EVENT } from '../src/server/orchestration/run-session-judged.ts'
 import { runRunSession } from '../src/server/orchestration/run-session.ts'
@@ -46,6 +48,10 @@ const pricesOf = (judge: ResolvedModelProfile) => {
   return prices
 }
 const never = new AbortController().signal
+/** A call whose input alone costs `usd`: no lower output ceiling makes it cheaper. */
+const costing = (usd: number): LlmCallAsk => ({
+  ...{ purpose: 'worker', inputUsd: usd, outputTokens: 0, usdPerOutputToken: 0 },
+})
 
 /** Calls of the main part, large ones and then small ones, until not even a small one is let go. */
 async function spendAll(turn: ReturnType<typeof driverOn>['turn']): Promise<number> {
@@ -82,7 +88,9 @@ describe('the budget ends in the main part', () => {
 
   for (const waiting of [0, 1, 3, 30])
     test(`with ${waiting} waiting cases, every one of them is judged to its end`, async t => {
-      const { storage, runId } = await runWith(t, 5)
+      // Thirty judgings as recorded runs had them cost $9 at this model's prices.
+      const budgetUsd = waiting === 30 ? 15 : 5
+      const { storage, runId } = await runWith(t, budgetUsd)
       const account = judgingAccount(storage, runId)
       account.begin(pricesOf(profile()))
       const cases = Array.from({ length: waiting }, (_, i) => `case-${i}`)
@@ -103,20 +111,20 @@ describe('the budget ends in the main part', () => {
       )
       assert.equal(judged.bill.calls, waiting * TURNS)
       const billed = scan.bill.usd + judged.bill.usd
-      assert.ok(billed <= 5 + DUST_USD, `billed $${billed}`)
+      assert.ok(billed <= budgetUsd + DUST_USD, `billed $${billed}`)
       const run = storage.run(runId)
       assert.ok(Math.abs(run.judgingUsd - judged.bill.usd) < DUST_USD, 'judging is told apart')
       assert.ok(Math.abs(run.spentUsd - billed) < DUST_USD)
     })
 
   test('what is kept grows with the cases, and nothing is kept once the run judges no more', async t => {
-    const { storage, runId } = await runWith(t, 5)
+    const { storage, runId } = await runWith(t, 15)
     const account = judgingAccount(storage, runId)
     const main = runSpendMeter(storage, runId, { part: 'main', turnsPerCall: 0 })
     /** The largest call the main part may still make, to a tenth of a cent. */
     const mostForMain = async (): Promise<number> => {
       for (let usd = leftOf(storage, runId); usd > 0; usd -= 0.001) {
-        const hold = await main.reserve(usd, never).catch(() => null)
+        const hold = await main.reserve(costing(usd), never).catch(() => null)
         if (hold === null) continue
         hold.release()
         return usd
@@ -124,25 +132,24 @@ describe('the budget ends in the main part', () => {
       return 0
     }
     const prices = pricesOf(profile())
-    const call = prices.callUsd(CASE_BYTES, null)
+    const { judge, check } = prices.recordedUsd
+    const call = judge + check * RECORDED_JUDGING_USE.checksPerJudging
     const near = (got: number, want: number): void =>
       assert.ok(Math.abs(got - want) < 0.0021, `${got}, ${want}`)
-    near(await mostForMain(), 5)
+    near(await mostForMain(), 15)
     account.begin(prices)
-    const atStart = await mostForMain()
-    const empty = prices.emptyRequestBytes
-    near(5 - atStart, prices.callUsd(empty, null) + prices.checkUsd(empty, null))
+    near(15 - (await mostForMain()), judge + check)
     const sizes = (n: number) => new Map(Array.from({ length: n }, (_, i) => [`c${i}`, CASE_BYTES]))
     account.setWaiting(sizes(3))
     const three = await mostForMain()
     account.setWaiting(sizes(30))
     near(three - (await mostForMain()), 27 * call)
     account.stop()
-    near(await mostForMain(), 5)
+    near(await mostForMain(), 15)
   })
 
   test('a call of the main part waits for a judging under way, which gives back what it did not need', async t => {
-    const { storage, runId } = await runWith(t, 0.6)
+    const { storage, runId } = await runWith(t, 1.25)
     const account = judgingAccount(storage, runId)
     account.begin(pricesOf(profile()))
     const sizes = [1, 2, 3].map(i => [`c${i}`, CASE_BYTES] as const)
@@ -158,7 +165,7 @@ describe('the budget ends in the main part', () => {
   })
 
   test('it also waits while found cases are being opened, and never once that is over', async t => {
-    const { storage, runId } = await runWith(t, 0.6)
+    const { storage, runId } = await runWith(t, 1.25)
     const account = judgingAccount(storage, runId)
     account.begin(pricesOf(profile()))
     const { seams } = billingProvider(() => ({ kind: 'served' }))
@@ -277,6 +284,11 @@ describe('a whole scan', () => {
     const session = s.open('ahead', undefined, { backend, profiles: [profile()] })
     const prices = pricesOf(profile())
     const COST_USD = 0.05
+    const needUsd = (bytes: number): number =>
+      Math.max(
+        prices.recordedUsd.judge,
+        prices.callUsd(bytes, RECORDED_JUDGING_USE.judge.longestReplyTokens, null),
+      )
     const sized = await briefedBytes(t)
     assert.ok(sized > prices.emptyRequestBytes, `a case is ${sized} bytes`)
     const judged: string[] = []
@@ -285,17 +297,17 @@ describe('a whole scan', () => {
       const bytes = judgingRequestBytes(brief)
       largest = Math.max(largest, bytes)
       const meter = runSpendMeter(s.storage, s.runId, { part: 'judging', turnsPerCall: 1 })
-      const hold = await meter.reserve(prices.callUsd(bytes, null), never)
+      const hold = await meter.reserve(costing(needUsd(bytes)), never)
       hold.sent()
-      hold.settle({ kind: 'known', usd: COST_USD, tokens: 1 })
+      hold.settle({ kind: 'known', usd: COST_USD, tokens: 1, outputTokens: 0 })
       judged.push(s.leads().find(l => l.id === brief.leadId)!.method)
       return ACQUITS
     })
     // Enough to start a case for as long as less than twelve and a half were charged.
-    setBudget(s, prices.callUsd(sized, null) + prices.checkUsd(sized, null) + 12.5 * COST_USD)
+    setBudget(s, needUsd(sized) + prices.recordedUsd.check + 12.5 * COST_USD)
     await close(s, reviewer, { session })
 
-    const above = prices.callUsd(largest, null) - prices.callUsd(sized, null)
+    const above = needUsd(largest) - needUsd(sized)
     assert.ok(above < COST_USD / 2, `the budget was sized for ${sized} bytes, a case is ${largest}`)
     assert.ok(judged.length >= 10 && judged.length < 30, `${judged.length} judged`)
     assert.deepEqual(judged.slice(0, 10), Array(10).fill('POST'), 'what changed state goes first')
