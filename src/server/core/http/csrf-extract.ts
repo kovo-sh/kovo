@@ -14,6 +14,7 @@ import {
   htmlTokens,
 } from './html-wire-codec.ts'
 import { effectiveMethodOf } from './request-dispatch-identity.ts'
+import { type ParamName, paramNamesOf } from '../../protocol/param-name.ts'
 
 /** A hidden `<input>` anti-forgery form field: the name and value a urlencoded form submit echoes back. */
 export interface CsrfFormFieldToken {
@@ -198,6 +199,26 @@ export interface HtmlFormAction {
   readonly method: string
   /** Same-origin pathname, with the query a `POST` keeps (a `GET` submit replaces it with the form's fields). */
   readonly path: string
+  /** The names its forms' controls submit, less the method override and the anti-forgery token (never a value). */
+  readonly fields: readonly ParamName[]
+  /** The page was cut at the scan bound, so its forms may hold fields not listed. */
+  readonly unread: boolean
+}
+
+/** A rendered `<form>`, the URL it submits to, and every element that belongs to it. */
+interface SameOriginForm extends HtmlFormScope {
+  readonly target: URL
+  /** `contents` less what a `form=` attribute hands to another form, plus what one hands to this form. */
+  readonly owned: readonly HtmlToken[]
+}
+
+/** The elements of `scope`'s form, by the WHATWG form owner rule: a `form=` id wins over the enclosing form. */
+function ownedElementsOf(scope: HtmlFormScope, page: readonly HtmlToken[]): HtmlToken[] {
+  const id = attributeOf(scope.form, 'id')
+  return [
+    ...scope.contents.filter(t => attributeOf(t, 'form') === null),
+    ...(id ? page.filter(t => !t.inTemplate && attributeOf(t, 'form') === id) : []),
+  ]
 }
 
 /**
@@ -208,31 +229,56 @@ function sameOriginForms(
   mediaType: string,
   body: string,
   pageUrl: URL,
-): readonly (HtmlFormScope & { readonly target: URL })[] {
+): readonly SameOriginForm[] {
   if (!body || !looksLikeHtml(mediaType, body)) return []
   const html = boundedCsrfHtmlScanWindow(body)
   const scopes = htmlFormScopes(html)
   if (scopes.length === 0) return []
-  const base = documentBaseOf(htmlTokens(html), pageUrl)
+  const page = htmlTokens(html)
+  const base = documentBaseOf(page, pageUrl)
   return scopes.flatMap(scope => {
     const action = attributeOf(scope.form, 'action')
     const target = action ? resolvedUrlOf(action, base) : pageUrl
-    return target?.origin === pageUrl.origin ? [{ ...scope, target }] : []
+    return target?.origin === pageUrl.origin 
+      ? [{ ...scope, target, owned: ownedElementsOf(scope, page) }]
+      : []
   })
 }
+
+/** Whether a control holds the anti-forgery token: by its name even while empty (a script fills it before the submit). */
+function isAntiForgeryControl(control: HtmlToken, name: string): boolean {
+  const kind = classifyAntiForgeryFormField(name, attributeOf(control, 'value') || 'unfilled')
+  if (kind !== 'generic_token') return kind === 'canonical'
+  // As in the harvest: a visible `invite_token` box is the app's own parameter.
+  return control.name === 'input' && attributeOf(control, 'type')?.toLowerCase() === 'hidden'
+}
+
+/** The names a form's controls submit, as spelled. */
+const submittedNamesOf = (owned: readonly HtmlToken[]): string[] =>
+  owned.flatMap(control => {
+    if (control.name !== 'input' && control.name !== 'select' && control.name !== 'textarea')
+      return []
+    const name = attributeOf(control, 'name')
+    if (!name || name.toLowerCase() === '_method') return []
+    return isAntiForgeryControl(control, name) ? [] : [name]
+  })
 
 /**
  * The distinct operations an HTML page's forms declare, in document order, whether or not a form carries an anti-forgery
  * field (none is ever a token: {@link extractFormActionCsrf}). A missing or unknown `method` is `GET` (WHATWG HTML);
- * `method="dialog"` submits nothing.
+ * `method="dialog"` submits nothing. Forms that submit to one operation are one action with all their fields.
  */
 export function extractHtmlFormActions(
   mediaType: string,
   body: string,
   pageUrl: URL,
 ): readonly HtmlFormAction[] {
-  const byOperation = new Map<string, HtmlFormAction>()
-  for (const { form, contents, target } of sameOriginForms(mediaType, body, pageUrl)) {
+  const unread = body.length > CSRF_HTML_SCAN_BUDGETS.maxScanChars
+  const byOperation = new Map<
+    string,
+    { method: string; path: string; query: string[]; body: string[] }
+  >()
+  for (const { form, contents, owned, target } of sameOriginForms(mediaType, body, pageUrl)) {
     const spelled = attributeOf(form, 'method')?.toLowerCase()
     if (spelled === 'dialog') continue
     const isPost = spelled === 'post'
@@ -248,9 +294,16 @@ export function extractHtmlFormActions(
       body: verb ? `_method=${encodeURIComponent(verb)}` : null,
     })
     const key = `${method} ${path}`
-    if (!byOperation.has(key)) byOperation.set(key, { method, path })
+    const action = byOperation.get(key) ?? { method, path, query: [], body: [] }
+    byOperation.set(key, action)
+    action[isPost ? 'body' : 'query'].push(...submittedNamesOf(owned))
   }
-  return [...byOperation.values()]
+  return [...byOperation.values()].map(({ method, path, query, body: posted }) => ({
+    method,
+    path,
+    fields: [...paramNamesOf('query', query), ...paramNamesOf('body', posted)],
+    unread,
+  }))
 }
 
 /**
