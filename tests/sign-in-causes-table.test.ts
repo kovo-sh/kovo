@@ -297,6 +297,17 @@ const ROWS: { readonly [Kind in SignInCause['kind']]: Row } = {
     message: /Its button "Go" stayed switched off\./,
     advice: [/^The page asks for scripts from cdn\.example\.test,/, 'kovo lab boot --json'],
   },
+  form_not_sent: {
+    seen: {
+      step: 'password',
+      stop: { kind: 'form_not_sent', message: 'The page sent nothing.' },
+      // Something else the page sent before the press may have carried the password, for all Kovo can read.
+      secret: { kind: 'unseen', request: null },
+    },
+    code: 'AUTH_FAILED',
+    message: /^The page sent nothing\.$/,
+    advice: [/nobody refused the account and the secret is not the problem: open /, AGAIN],
+  },
   unexplained: {
     seen: { step: 'password', stop: { kind: 'browser_error', message: 'Timeout' } },
     code: 'AUTH_FAILED',

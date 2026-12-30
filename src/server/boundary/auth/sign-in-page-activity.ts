@@ -7,7 +7,7 @@ import { comparableAddress } from './account-address.ts'
 import { SIGN_IN_STEP_BUDGET } from '../../core/budgets/run-safety-budgets-auth.ts'
 import type { HostRuntime, HostTimer } from '../../core/fx/host-runtime.ts'
 import { headerCI } from '../../core/http/header-read.ts'
-import { canonicalMethod } from '../../core/http/method-semantics.ts'
+import { canonicalMethod, isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import type { PlaywrightCdpSession } from '../browser/launch.ts'
 import { reportCustodyFailure } from '../browser/browser-custody-failure.ts'
 
@@ -86,6 +86,10 @@ export async function pageTurn(session: PageSession): Promise<void> {
     .catch(reportCustodyFailure('page_settle'))
 }
 
+/** What the page may still run, or run with; a picture or a style that comes late starts nothing. */
+const mayRun = (resourceType: string | undefined): boolean =>
+  ['script', 'fetch', 'xhr'].includes(resourceType?.toLowerCase() ?? '')
+
 /** The timer source of a sign-in's quiet window. */
 export type SignInTimers = Pick<HostRuntime, 'schedule'>
 
@@ -101,7 +105,11 @@ export class SignInPageActivity {
    * By loader id, what the page's own session told and Playwright did not yet: it waits until the browser's network process
    * has the request too, which may be long after the page sent it.
    */
-  readonly #announced = new Map<string, string>()
+  readonly #announced = new Map<string, { readonly key: string; readonly mayRun: boolean }>()
+  /** What was on its way to the page when the step started and may make its form work, by request or by loader id. */
+  readonly #awaited = new Set<RoutedSignInRequest | string>()
+  /** There was something of that kind. */
+  #awaitedAny = false
   /** The page's own session; null in a driver without CDP, where silence is all there is to go by. */
   #session: PageSession | null = null
   #page: AuthBrowserPage | null = null
@@ -110,6 +118,7 @@ export class SignInPageActivity {
   #typed: TypedInStep | null = null
   #submitted = false
   #sent = false
+  #wrote = false
   /** Everyone who waits for the page to fall silent: a wait that is given up must not end another one. */
   readonly #waiting = new Set<() => void>()
 
@@ -122,6 +131,7 @@ export class SignInPageActivity {
     for (const event of ['requestfinished', 'requestfailed'] as const)
       context.on?.(event, request => {
         this.#inFlight.delete(request)
+        this.#awaited.delete(request)
         if (event === 'requestfailed' && this.#loading === request) this.#loading = null
         this.#changed()
       })
@@ -155,15 +165,17 @@ export class SignInPageActivity {
   /** Follows what the page's own session tells. Call it before the page goes anywhere. */
   async followSession(session: Pick<PlaywrightCdpSession, 'send' | 'on'>): Promise<void> {
     session.on('Network.requestWillBeSent', ({ requestId, request, type }) => {
+      if (!isReplaySafeReadMethod(request.method)) this.#noteWrite()
       if (type === 'EventSource') return
       const key = requestKey(request.method, request.url)
       // Either of the two sessions may be the first to tell.
       if ([...this.#inFlight].some(told => keyOf(told) === key)) return
-      this.#announced.set(requestId, key)
+      this.#announced.set(requestId, { key, mayRun: mayRun(type) })
       this.#changed()
     })
     const ended = ({ requestId }: { requestId: string }): void => {
-      if (this.#announced.delete(requestId)) this.#changed()
+      const told = [this.#announced.delete(requestId), this.#awaited.delete(requestId)]
+      if (told.includes(true)) this.#changed()
     }
     session.on('Network.loadingFinished', ended)
     session.on('Network.loadingFailed', ended)
@@ -173,12 +185,31 @@ export class SignInPageActivity {
 
   /** A step starts: what was under way before is not its own. `typed`: the value whose sending means it submitted. */
   begin(typed: TypedInStep | null): void {
+    for (const request of this.#inFlight)
+      if (mayRun(request.resourceType?.())) this.#awaited.add(request)
+    for (const [id, told] of this.#announced) if (told.mayRun) this.#awaited.add(id)
+    this.#awaitedAny = this.#awaited.size > 0
     this.#inFlight.clear()
     this.#announced.clear()
     this.#loading = null
     this.#typed = typed
     this.#submitted = false
     this.#sent = false
+    this.#wrote = false
+  }
+
+  #noteWrite(): void {
+    this.#wrote = true
+    this.#changed()
+  }
+
+  /**
+   * The page sent, since the step started, something that may be the step's: a write, the typed value, or itself elsewhere.
+   * What became of it does not count. A message over a socket is none, for the sign-in's proxy lets none out. Only the page's
+   * own session shows that nothing was sent, so without one the answer is yes.
+   */
+  sentStep(): boolean {
+    return this.#session === null || this.#wrote || this.#submitted
   }
 
   /** The page sent anything at all since the step started. */
@@ -203,17 +234,19 @@ export class SignInPageActivity {
   #started(request: RoutedSignInRequest): void {
     this.#sent = true
     const key = keyOf(request)
-    const announced = [...this.#announced].find(([, told]) => told === key)
+    const announced = [...this.#announced].find(([, told]) => told.key === key)
     if (announced !== undefined) this.#announced.delete(announced[0])
     const at = navigatedPage(request)
     if (at !== null && at.page === this.#page) {
       // The document that asked for these is going away, and may never say how they ended.
       this.#inFlight.clear()
       this.#announced.clear()
+      this.#awaited.clear()
       this.#submitted = true
       this.#loading = request
     }
     if (this.#carriesTyped(request)) this.#submitted = true
+    if (!isReplaySafeReadMethod(request.method?.())) this.#wrote = true
     // An event stream stays open for as long as its page does.
     if (request.resourceType?.() !== 'eventsource') this.#inFlight.add(request)
     this.#changed()
@@ -227,6 +260,30 @@ export class SignInPageActivity {
     over: AbortSignal,
     timeoutMs: number,
     silenceMs: number = SIGN_IN_STEP_BUDGET.quietSettleMs,
+  ): Promise<void> {
+    await this.#silence(over, timeoutMs, silenceMs, {
+      startsWhen: () => true,
+      endsWhen: () => false,
+    })
+  }
+
+  /**
+   * Resolves when the page is more ready than it was at the start of the step: the scripts and data that were on their way to
+   * it then are there, and it has fallen silent since. Also when `over` aborts, when the page sends the step
+   * ({@link sentStep}), or at `timeoutMs`; a page that had nothing on its way shows no sign and takes that long.
+   */
+  async caughtUp(over: AbortSignal, timeoutMs: number): Promise<void> {
+    await this.#silence(over, timeoutMs, SIGN_IN_STEP_BUDGET.formSettleMs, {
+      startsWhen: () => this.#awaitedAny && this.#awaited.size === 0,
+      endsWhen: () => this.sentStep(),
+    })
+  }
+
+  async #silence(
+    over: AbortSignal,
+    timeoutMs: number,
+    silenceMs: number,
+    { startsWhen, endsWhen }: { startsWhen: () => boolean; endsWhen: () => boolean },
   ): Promise<void> {
     if (over.aborted) return
     const done = Promise.withResolvers<void>()
@@ -244,7 +301,9 @@ export class SignInPageActivity {
     const wake = (): void => {
       changes++
       still?.dispose()
-      if (this.#inFlight.size === 0 && this.#announced.size === 0 && this.#loading === null)
+      if (endsWhen()) return stop()
+      const silent = this.#inFlight.size === 0 && this.#announced.size === 0
+      if (silent && this.#loading === null && startsWhen())
         still = this.#timers.schedule(silenceMs, () => void askPage(), 'ref')
     }
     this.#waiting.add(wake)

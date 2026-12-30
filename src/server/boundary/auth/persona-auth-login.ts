@@ -91,11 +91,10 @@ import { reachSignInProvider } from './provider-control.ts'
 import { reachSignInForm } from './sign-in-form-control.ts'
 import { SignInNetwork } from './sign-in-network-change.ts'
 import { mailFormOn, mailNotRequested, passwordFormOn } from './sign-in-mail-form.ts'
-import { actOn, CoveredFormError, fillField } from './sign-in-cover.ts'
-import { assertTaken, prepareSubmit, type SubmitCovering } from './sign-in-submit.ts'
+import { actOn, fillField } from './sign-in-cover.ts'
+import { answerToPress, prepareSubmit, type SubmitCovering } from './sign-in-submit.ts'
 import { askedAgain, provenSignIn, refusalCode, withCode, type SoFar } from './sign-in-proof.ts'
-import { SIGN_IN_STEP_BUDGET } from '../../core/budgets/run-safety-budgets-auth.ts'
-import { onceAborted, openSignedInAtProvider } from './provider-session.ts'
+import { openSignedInAtProvider } from './provider-session.ts'
 import { reportCustodyFailure } from '../browser/browser-custody-failure.ts'
 
 /**
@@ -206,7 +205,7 @@ export async function browserLoginStrategy(
   const typedSecrets = () => typed.filter(value => value !== email)
   const network = new SignInNetwork(() => typed.length === 0 && !wrote && !wroteNow(), typedSecrets)
   // What kept the press of the step under way from its control.
-  const covering: SubmitCovering = { cover: null, off: null, spentMs: 0 }
+  const covering: SubmitCovering = { cover: null, pressed: null, spentMs: 0 }
   // Kovo opened the form with a press: Escape would close it again.
   let formPressedOpen = false
   let codeTyped = false
@@ -225,6 +224,12 @@ export async function browserLoginStrategy(
   }
   const fill = (field: AuthBrowserLocator, value: string): Promise<void> =>
     typeInto(field, value, () => fillField(field, value))
+  // Emptied first: a script that started since the first time hears of a value only when it changes.
+  const fillAgain = (field: AuthBrowserLocator, value: string): Promise<void> =>
+    typeInto(field, value, async () => {
+      await fillField(field, '')
+      await fillField(field, value)
+    })
   // Key by key, as a person types it: a code split over one-character boxes moves the focus on after each digit.
   const typeCode = (field: AuthBrowserLocator, code: string): Promise<void> =>
     typeInto(field, code, async () => {
@@ -257,28 +262,9 @@ export async function browserLoginStrategy(
     else activity.begin(intent.kind === 'mfa' ? { kind: 'exact', value: intent.typed } : null)
     await writes.withSubmit(intent, deps.timeoutMs, async submitting => {
       await act(submitting)
-      const { over, stopped } = submitting
-      // What the window or the button took counts as the step's, and as no later one's.
-      const { spentMs, off } = covering
-      Object.assign(covering, { spentMs: 0, off: null })
-      // A page that stands at a write Kovo refused shows nothing next.
-      const showing = Promise.race([
-        firstReached(p, next, Math.max(1, deps.timeoutMs - spentMs)),
-        onceAborted(stopped),
-      ])
-      if (covering.cover !== null) {
-        // Enter in a covered field may still submit it; a page that then sends nothing kept the key to its window.
-        const shown = new AbortController()
-        void showing.then(() => shown.abort())
-        const answered = AbortSignal.any([over, shown.signal])
-        await activity.quiet(answered, deps.timeoutMs, SIGN_IN_STEP_BUDGET.formSettleMs)
-        if (!answered.aborted && !activity.sentAnything())
-          throw new CoveredFormError('submit', covering.cover)
-      }
-      const reached = await showing
-      if (off !== null && reached === null && !stopped.aborted)
-        await assertTaken(p, off, next, activity, { over, timeoutMs: deps.timeoutMs })
-      if (next.length === 0 || reached?.state === 'hidden' || stopped.aborted)
+      const pressing = { submitting, activity }
+      const reached = await answerToPress(p, covering, next, pressing, deps.timeoutMs)
+      if (next.length === 0 || reached?.state === 'hidden' || submitting.stopped.aborted)
         await activity.quiet(submitting.over, deps.timeoutMs)
     })
   }
@@ -477,7 +463,7 @@ export async function browserLoginStrategy(
       step = 'identifier'
       const { field, within } = form
       await fill(field, email)
-      const submit = await submitOf(page, field, () => fill(field, email), { within })
+      const submit = await submitOf(page, field, () => fillAgain(field, email), { within })
       // Only a message that comes after the press is this sign-in's own.
       const sinceId = await mail.mailbox.newestId()
       const next = mail.secret === 'code' ? [renders(OTP_INPUT)] : []
@@ -541,7 +527,7 @@ export async function browserLoginStrategy(
           const next = [renders(passwordSelector), renders(OTP_INPUT)]
           const intent = { kind: 'identifier', typed: email } as const
           const where = { within: form.identifierWithin, instead: passwordSelector }
-          const submit = await submitOf(page, emailInput, () => fill(emailInput, email), where)
+          const submit = await submitOf(page, emailInput, () => fillAgain(emailInput, email), where)
           if (submit.kind === 'press') await submitStep(signInBrowser, intent, submit.press, next)
           else formChanged = true
         }
@@ -554,8 +540,9 @@ export async function browserLoginStrategy(
       if (await isRenderedInput(passwordInput)) {
         step = 'password'
         const typeAgain = async (): Promise<void> => {
-          if (await isEmptied(asked.identifier)) await fill(asked.identifier, email)
-          await fill(passwordInput, password)
+          await fillAgain(passwordInput, password)
+          // Second, for a script that puts back what it knows of the whole form when one field changes.
+          if (await isEmptied(asked.identifier)) await fillAgain(asked.identifier, email)
         }
         await (formChanged ? typeAgain() : fill(passwordInput, password))
         // The password page goes away (signed in, or on to a code step) or the code step renders on it.

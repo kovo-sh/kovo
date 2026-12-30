@@ -22,10 +22,10 @@ export interface ClickCover {
  */
 type FormToKeep = AuthBrowserLocator | 'none' | 'keep_open' | 'escape_pressed'
 
-/** `opened`: something lay over it and Escape closed that, so the page may offer other controls now. */
+/** `opened`: `closed` lay over it and Escape closed that, so the page may offer other controls now. */
 export type ClickPath =
   | { readonly kind: 'clear' }
-  | { readonly kind: 'opened' }
+  | { readonly kind: 'opened'; readonly closed: string }
   | { readonly kind: 'covered'; readonly cover: ClickCover }
 
 /**
@@ -102,23 +102,29 @@ export async function clearPath(
     return { kind: 'covered', cover: { element, escape: 'not_pressed' } }
   await page.keyboard.press('Escape')
   const deadlineMs = Date.now() + SIGN_IN_STEP_BUDGET.quietSettleMs
+  const closed = element
   while (element !== null && Date.now() < deadlineMs) {
     await page.waitForTimeout(POLL_MS)
     const still = await coverOf(control)
-    if (still === null) return { kind: 'opened' }
+    if (still === null) return { kind: 'opened', closed }
     element = still
   }
   return { kind: 'covered', cover: { element, escape: 'pressed' } }
 }
 
+const COVER_HELP =
+  'What helps: turn that window off for the lab (a setting of the app, or a seeded "already seen"), or use a sign-in address ' +
+  'that does not show it.'
+
 /** What lies over the page, what Kovo tried, and what helps. */
 export function coverMessage({ element, escape }: ClickCover): string {
   const tried = escape === 'pressed' ? ' Kovo pressed Escape once, and it stayed.' : ''
-  return (
-    `Another element of the page takes the click: ${element} lies over the control.${tried} What helps: turn that window off for ` +
-    'the lab (a setting of the app, or a seeded "already seen"), or use a sign-in address that does not show it.'
-  )
+  return `Another element of the page takes the click: ${element} lies over the control.${tried} ${COVER_HELP}`
 }
+
+/** What lay over a page that Kovo opened, and may have taken the time for something else. */
+export const closedCoverMessage = (element: string): string =>
+  `Another element of the page lay over its controls: ${element}. Kovo closed it with Escape and went on. ${COVER_HELP}`
 
 /** What Kovo could not do to the sign-in form because `cover` lies over it. */
 export class CoveredFormError extends PersonaAuthError {
