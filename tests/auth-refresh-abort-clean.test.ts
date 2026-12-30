@@ -15,7 +15,7 @@
  *   - persona-auth treats that cancellation as benign (zero `persona.refresh_failed` events, no
  *     circuit-breaker penalty), while genuine non-aborted failures still warn.
  */
-import { asAuthBrowserDriver, type AuthBrowserPageFake, type AuthBrowserContextFake } from './helpers/auth-browser-driver-fake.ts'
+import { asAuthBrowserDriver, idleBrowserCdp, type AuthBrowserPageFake, type AuthBrowserContextFake } from './helpers/auth-browser-driver-fake.ts'
 import type {
   AuthBrowserContext,
   AuthBrowserDriver,
@@ -144,6 +144,7 @@ function createFakeChromium(opts: { gotoMode: () => GotoMode; contextGate?: Prom
     let state = seedStorageState()
     return {
       async newPage() { return makePage() },
+      browser: idleBrowserCdp,
       async addInitScript() {},
       async route() {},
       async routeWebSocket() {},
