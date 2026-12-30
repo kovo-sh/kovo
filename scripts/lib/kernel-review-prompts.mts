@@ -10,6 +10,10 @@ export const BLOCKING_CRITERIA_LINES: readonly string[] = Object.freeze([
   '1. A script reproduces it: the answer with the change differs from the answer without it. The host runs the script on both.',
   '2. The script shows a safe app reported (however unlikely the app is), or a real catch of the base that the change loses.',
   '3. This change causes it.',
+  '- Word tables (R3-05 Rule 9), checked on top of the three: when the diff patches a lexical or stem word table, first ask',
+  '  whether the match can be deleted or replaced with a structural wire fact. If the table stays, flag as blocking a patch that',
+  '  leaves sibling entries in that table, or in any copy of it, untested or with the same fault, or that adds a new word without',
+  '  its own recorded miss. Attach a `reproScript` for a faulty sibling: the host still blocks only on what it can reproduce.',
   '- Everything else (a gap the base has too, a hardening idea, a claim without a script) is',
   '  a non-blocking note on the change: list it and PASS the change. A note opens no P0, no backlog row and no emergency fix.',
 ])

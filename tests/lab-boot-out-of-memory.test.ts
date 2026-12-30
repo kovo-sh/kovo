@@ -1,6 +1,6 @@
 /**
  * `kovo lab boot` out-of-memory classification (hermetic, fake engine, temp dirs only):
- *   - each memory-exhaustion signature (ENOMEM / BuildKit ResourceExhausted, exit code 137, an OOM-killed container,
+ *   - each memory-exhaustion signature (ENOMEM / BuildKit ResourceExhausted, exit code 137 nobody asked for, an OOM-killed container,
  *     V8's "JavaScript heap out of memory") maps to `fixBy: 'sandbox_memory'`, never to the lab file
  *   - the hint reports the sandbox's and the host's memory and lists a lighter build before a bigger sandbox
  *   - every other build failure keeps `fixBy: 'compose_file'` and its old hint
@@ -35,23 +35,34 @@ const BUILD_OOM = {
 }
 
 /** A fake engine: `docker info` reports `memTotal`; `inspect` reports `containers` rows; records docker calls. */
-function fakeEngine(memTotal: string, containers: string[] = [], buildResult: Res = ok()) {
+function fakeEngine(
+  memTotal: string,
+  containers: string[] = [],
+  buildResult: Res = ok(),
+  signals: number[] = [],
+) {
   const calls: string[] = []
-  return {
-    calls,
-    engine: withEgressFakes({
-      kovoProject: 'kovo',
-      compose: async (_args: string[]): Promise<Res> => buildResult,
-      docker: async (args: string[]) => {
-        calls.push(args.join(' '))
-        if (args[0] === 'info') return ok(`${memTotal}\n`)
-        if (args[0] === 'ps') return ok(containers.map((_, i) => `c${i}\n`).join(''))
-        if (args[0] === 'inspect')
-          return ok(containers.map((row, i) => `c${i} ${row} ${STOPPED_AT}\n`).join(''))
-        return assert.fail(`unexpected docker ${args.join(' ')}`)
-      },
-    }),
-  }
+  const engine = withEgressFakes({
+    kovoProject: 'kovo',
+    compose: async (_args: string[]): Promise<Res> => buildResult,
+    docker: async (args: string[]) => {
+      calls.push(args.join(' '))
+      if (args[0] === 'info') return ok(`${memTotal}\n`)
+      // Each container started, got `signals` through Docker, and ended.
+      if (args[0] === 'events') {
+        const sent = (i: number) => signals.map(signal => `c${i} kill ${signal}\n`).join('')
+        return ok(containers.map((_, i) => `c${i} start\n${sent(i)}c${i} die\n`).join(''))
+      }
+      if (args[0] === 'ps') return ok(containers.map((_, i) => `c${i}\n`).join(''))
+      if (args[0] === 'inspect')
+        return ok(containers.map((row, i) => `c${i} ${row} ${STOPPED_AT}\n`).join(''))
+      return assert.fail(`unexpected docker ${args.join(' ')}`)
+    },
+  })
+  const { docker } = engine
+  engine.docker = async (args: string[], options?: { input?: Buffer }) =>
+    args.includes('{{.SystemTime}}') ? ok(`${STOPPED_AT}\n`) : docker(args, options)
+  return { calls, engine }
 }
 
 const vmHost = { sandbox: { kind: 'linux', engine: 'vm' }, hostMemoryBytes: 16 * GIB }
@@ -83,15 +94,18 @@ test('an OOM-killed or exit-137 lab container is memory exhaustion; a crashed on
     oomKilled.calls.includes('ps -aq --filter label=com.docker.compose.project=kovo-lab-app'),
   )
 
-  const sigkill = fakeEngine(String(4 * GIB), ['web false 137'])
-  const by137 = await diag.diagnoseOutOfMemory(sigkill.engine, {
-    what: 'web',
-    texts: [''],
-    boot: { project: 'p', before: NO_CONTAINERS },
-    host: vmHost,
-  })
-  assert.equal(by137.kind, 'out_of_memory')
-  assert.match(by137.hint, /web was killed with exit code 137/)
+  // HUP (1) reloads a program and ends nothing, so the kernel killed it after that too.
+  for (const signals of [[], [1]]) {
+    const sigkill = fakeEngine(String(4 * GIB), ['web false 137'], ok(), signals)
+    const by137 = await diag.diagnoseOutOfMemory(sigkill.engine, {
+      what: 'web',
+      texts: [''],
+      boot: { project: 'p', before: NO_CONTAINERS },
+      host: vmHost,
+    })
+    assert.equal(by137.kind, 'out_of_memory', `signals ${signals}`)
+    assert.match(by137.hint, /web was killed with exit code 137/)
+  }
 
   const crashed = fakeEngine(String(4 * GIB), ['web false 1'])
   const none = await diag.diagnoseOutOfMemory(crashed.engine, {

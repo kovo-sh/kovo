@@ -475,7 +475,10 @@ describe('drainProofs before the last spill and the checkpoint', () => {
         ...{ origin, op, sources, proofs },
         answers: authEvidence,
       })),
-      surfaceCheckpointOf(checkpointOf(fx.first.runId)).operations,
+      // The checkpoint alone counts the undeclared sent names it leaves out.
+      surfaceCheckpointOf(checkpointOf(fx.first.runId)).operations.map(
+        ({ undeclaredSentCount: _leftOut, ...held }) => held,
+      ),
     )
   })
 })
@@ -491,6 +494,8 @@ describe('checkpoint -> --resume-run -> the next run', () => {
         ...o,
         answers: o.answers.map(a => ({ ...a, phase: 'prior_run' })),
         proofs: o.proofs.map(p => ({ ...p, phase: 'prior_run' })),
+        // What an earlier run sent and left untested is no work this run owes.
+        undeclaredSentCount: 0,
       })),
     )
   })

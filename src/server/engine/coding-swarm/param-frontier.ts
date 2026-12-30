@@ -2,7 +2,8 @@
  * How far the run got on each request parameter the app declares on an operation ({@link ParamCoverageState}): a spec's
  * `paramSlots`, a GraphQL schema's arguments and the fields of an answered page's forms, against the names the run sent and
  * the ones its settling verdicts tested. Raw facts: nothing here ranks or gates work (Harness Law 3). The run's surface
- * ledger holds every side, so this keeps no copy of any.
+ * ledger holds every side, so this keeps no copy of any. {@link inputsLeftOf} counts the inputs still owed a verdict: the
+ * declared ones, the undeclared ones sent, and the undeclared ones an earlier session sent, of which only a count is kept.
  *
  * Only declared names ever leave this module. A sent name may be data (a JSON map keyed by e-mail), so it is only ever
  * taken away. Query, body and GraphQL names stay apart: sending a body `sortBy` says nothing of `?sortBy=`.
@@ -230,8 +231,8 @@ export type InputsLeft =
 /**
  * Counts the distinct inputs `records` (every spelling of one operation) declare or were sent, an object named by its
  * fields alone, less the names in `elsewhere` and the ones `tested` names. A header or cookie counts only once declared: any
- * request may carry one no app reads. Never shown or ranked. A checkpoint keeps no undeclared sent name, so a resumed run
- * counts those it sends itself.
+ * request may carry one no app reads. Never shown or ranked. A checkpoint keeps no undeclared sent name, only how many it
+ * dropped untested (`undeclaredSentCount`): a resumed run counts those as observed, beside the ones it sends itself.
  */
 export function inputsLeftOf(
   records: readonly SurfaceOperationRecord[],
@@ -239,6 +240,31 @@ export function inputsLeftOf(
   tested: readonly ParamName[],
 ): InputsLeft {
   if (records.some(o => o.unreadRequests > 0)) return { kind: 'unread' }
+  const { left, declared } = untestedPlacesOf(records, elsewhere, tested)
+  const isDeclared = (key: string): boolean =>
+    declared.has(key) || [...parentsOf(key)].some(parent => declared.has(parent))
+  const declaredLeft = left.filter(isDeclared).length
+  const dropped = records.reduce((sum, o) => sum + o.undeclaredSentCount, 0)
+  return { kind: 'read', declared: declaredLeft, observed: left.length - declaredLeft + dropped }
+}
+
+/** The `undeclaredSentCount` to save for `o`, whose checkpoint names only `saved` of what was sent there. */
+export function undeclaredSentCountOf(
+  o: SurfaceOperationRecord,
+  saved: readonly ParamName[],
+  tested: readonly ParamName[],
+): number {
+  const { left, declared } = untestedPlacesOf([o], [], tested)
+  const named = new Set(saved.map(pathKeyOf))
+  return o.undeclaredSentCount + left.filter(key => !declared.has(key) && !named.has(key)).length
+}
+
+/** The places {@link inputsLeftOf} counts (`pathKeyOf`), and every place `records` declare. */
+function untestedPlacesOf(
+  records: readonly SurfaceOperationRecord[],
+  elsewhere: readonly string[],
+  tested: readonly ParamName[],
+): { readonly left: readonly string[]; readonly declared: ReadonlySet<string> } {
   const keysOf = (params: readonly ParamName[]): Set<string> =>
     new Set(params.filter(({ name }) => !elsewhere.includes(name)).map(pathKeyOf))
   const declared = keysOf(records.flatMap(declaredParamsOf))
@@ -248,10 +274,7 @@ export function inputsLeftOf(
   const objects = new Set([...keys].flatMap(key => [...parentsOf(key)]))
   const done = tested.map(pathKeyOf)
   const left = [...keys].filter(key => !objects.has(key) && !done.some(at => isWithin(at, key)))
-  const isDeclared = (key: string): boolean =>
-    declared.has(key) || [...parentsOf(key)].some(parent => declared.has(parent))
-  const declaredLeft = left.filter(isDeclared).length
-  return { kind: 'read', declared: declaredLeft, observed: left.length - declaredLeft }
+  return { left, declared }
 }
 
 /** A header that carries a credential or only shapes the request is no parameter, whatever a spec declares. */

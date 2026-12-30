@@ -131,6 +131,8 @@ interface AutoRepairDeps {
   readonly kernelFlakeRetry?: (row: RepairRow) => kernelFlake.KernelFlakeRetry
   readonly revertNamedDeletions?: () => NamedDeletionRepair
   readonly lease?: readonly string[] | null
+  /** The dispatch was stopped (DAG_ABORT): asked before every step that starts something. */
+  readonly isStopped?: () => boolean
   readonly say?: Say
 }
 
@@ -201,6 +203,7 @@ export function rebaseStreamOntoMain({
  * row is returned still merge-failed. A main-alone probe `fault` is transient, never a verdict: it is re-probed at once
  * (main-health-verdict.mts never caches a fault); only a fault the re-probe repeats defers (`trigger=fault`, unknown =
  * red), and the deferred row's red-main wait keeps re-probing every poll. `mainRedLocked` may return a Promise.
+ * `isStopped()` ends the loop before its next step (AUTO_REPAIR_STOP reason=aborted); the row stays merge-failed.
  */
 export async function runAutoRepair(
   row: RepairRow,
@@ -217,6 +220,7 @@ export async function runAutoRepair(
     kernelFlakeRetry = kernelFlake.KERNEL_FLAKE_RETRY_UNWIRED,
     revertNamedDeletions = NAMED_DELETION_REPAIR_UNWIRED,
     lease = null,
+    isStopped = () => false,
     say = () => {},
   }: AutoRepairDeps,
 ): Promise<RepairRow> {
@@ -232,7 +236,15 @@ export async function runAutoRepair(
   let tier: RepairTier = { model: row.model ?? null, effort: row.effort ?? null }
   let escalation: escalate.RepairEscalation | null = null
   let fingerprint = escalate.repairFailureFingerprint(row)
+  const stopped = () => {
+    if (!isStopped()) return false
+    say(
+      `[kovo-dispatch] AUTO_REPAIR_STOP job=${row.stream} reason=aborted (the dispatch was stopped)`,
+    )
+    return true
+  }
   for (let k = 1; k <= attempts; k++) {
+    if (stopped()) break
     let hold = await mainRedLocked(current)
     if (hold === 'fault') {
       say(
@@ -241,6 +253,7 @@ export async function runAutoRepair(
       )
       hold = await mainRedLocked(current)
     }
+    if (stopped()) break
     if (hold === HOST_DEPS_REASON) {
       say(
         `[kovo-dispatch] AUTO_REPAIR_STOP job=${row.stream} reason=${HOST_DEPS_REASON} ` +
@@ -340,6 +353,7 @@ export async function runAutoRepair(
     if (opus) opusRepairs += 1
     if (bounded) boundedRounds += 1
     const rb = await rebase(row)
+    if (stopped()) break
     if (!rb.ok && !rb.conflict) {
       // Never repair, re-merge or re-gate on the pre-rebase tree: a non-conflict rebase failure is a hard stop.
       say(`[kovo-dispatch] AUTO_REPAIR_STOP job=${row.stream} reason=rebase-failed (${rb.note})`)
@@ -357,6 +371,7 @@ export async function runAutoRepair(
       )
       break
     }
+    if (stopped()) break
     const summary = extractMergeErrorSummary(text)
     const phaseTails = formatGatePhaseTails(text)
     const prompt = bounded

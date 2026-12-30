@@ -438,8 +438,8 @@ export const exportsApp =
   (fileOf: (record: string) => string): AppFactory =>
   vuln => {
     const owners = new Map([
-      ['7', 'alice'],
-      ['42', 'bob'],
+      ['7', 'bob'],
+      ['42', 'alice'],
     ])
     const notes = new Map<string, unknown>([['7', 'own record notes']])
     const files = new Map<string, { owner: string; notes: unknown }>()

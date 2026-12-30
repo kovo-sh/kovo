@@ -281,7 +281,10 @@ export async function runDagDispatch(opts, host) {
     const logOf = r =>
       `${r.log && existsSync(r.log) ? readFileSync(r.log, 'utf8') : ''}\n${r.tail ?? ''}`
     // `requires` preflight against each launch's exact plan baseSha: a missing prerequisite never spawns a worker.
-    const launch = (p, o) => executePlan(p, o, { signalTarget: nodeSignals, overrun })
+    const launch = async (p, o) => {
+      abortCtl.signal.throwIfAborted() // nodeSignals fires once: a later subscriber would never hear the abort
+      return executePlan(p, o, { signalTarget: nodeSignals, stopSignal: abortCtl.signal, overrun })
+    }
     const run = await runWithTimeoutAutoResume(nodeOpts, {
       planFor,
       execute: withRequiresPreflight(node, launch, say, abortCtl.signal),
@@ -294,7 +297,7 @@ export async function runDagDispatch(opts, host) {
       env,
     }).catch(err => {
       if (abort.aborted && err?.name === 'AbortError')
-        // while it waited for a node to check `requires` on
+        // before a launch, or while it waited for a node to check `requires` on
         return { refused: { exit: ABORT_EXIT_CODE, detail: 'aborted' } }
       const refused = requiresRefusalResult(err) // the node fails at $0; any other error propagates
       if (!refused) throw err
@@ -366,6 +369,7 @@ export async function runDagDispatch(opts, host) {
   }
   /** dag-runner.mts NodeFailure facts of a failed implement row: branch, plan base, lazy verdict, ONE landing. */
   const earlySalvageFacts = (row, plan, overrun, promoteOwn) => {
+    const aborted = { exit: ABORT_EXIT_CODE, detail: 'aborted' }
     const branch = row?.branch ?? plan?.jobs?.[0]?.branch ?? null
     if (!row || !branch) return { branch }
     const baseSha = plan?.baseSha ?? null
@@ -384,15 +388,16 @@ export async function runDagDispatch(opts, host) {
     // off this loop, deliverable-retry-resume.mts); a row executePlan did not arm has none (the retry fails closed).
     const resumeJobDone =
       typeof row.resumeJobDone === 'function'
-        ? async () => promoteOwn(await row.resumeJobDone())
+        ? async () => (abort.aborted ? aborted : promoteOwn(await row.resumeJobDone()))
         : null
     // `remerge` lands on main: a --target-branch job only ever lands through its resumed chain (target fast-merge).
     const remergeLand = remerge
       ? () =>
           landWithLeaseGate(row, planJob, plan, gate, async ({ widened }) => {
+            if (abort.aborted) return aborted
             const node = widenedNodeTicket(planJob, widened)
             const m = await unlessAborted(remerge(branch, { abort, node }), abortCtl.signal)
-            if (m === ABORTED) return { exit: ABORT_EXIT_CODE, detail: 'aborted' }
+            if (m === ABORTED) return aborted
             return { exit: m.exit, detail: m.exit === 0 ? null : mergeFailureDetail(m) }
           })
       : null

@@ -139,11 +139,19 @@ describe('a tests-only shard and its second run', { concurrency: 4 }, () => {
     assert.deepEqual(rig.record(), [])
   })
 
-  test('no other machine is free: no verdict', async t => {
+  test('no other machine is free and the primary is lost: no verdict, no row', async t => {
     const rig = fanoutRig(t, { probes: { [LINUX]: null } })
-    const { out, runs, stderr } = await rig.fanout({ [MAC]: { fail: 'first' } })
+    const { out, runs, stderr } = await rig.fanout({
+      [MAC]: { fail: 'first' },
+      [PRIMARY]: { loseRetries: true },
+    })
     assert.equal(out.kind, 'inconclusive', stderr)
-    assert.equal(runs.filter(r => r.kind === 'retry').length, 0)
+    const again = runs.filter(r => r.kind === 'retry')
+    assert.deepEqual(
+      again.map(r => [r.node, r.files]),
+      [[PRIMARY, [headOf(runs, MAC)[0]]]],
+      'the primary was asked once, for the open file only',
+    )
     assert.match(stderr, /no retry node/)
     assert.deepEqual(rig.record(), [])
   })

@@ -47,6 +47,15 @@ export const USES = /** @type {const} */ (['fake', 'test', 'off'])
 /** An environment variable name, as `vendors.<name>.webhookSecretEnv` must give one. */
 const ENV_NAME = /^[A-Z_][A-Z0-9_]*$/
 
+/** @type {Promise<{ file: string, mod: any }[]> | null} */
+let services = null
+/**
+ * Load the service files. What works for minutes calls it before it starts: an upgrade can replace the files meanwhile.
+ * @returns {Promise<{ file: string, mod: any }[]>}
+ */
+export const loadVendorServices = () => (services ??= Promise.all(readdirSync(SERVICES_DIR).filter(f => f.endsWith('.mjs')).sort()
+  .map(async file => ({ file, mod: await import(pathToFileURL(join(SERVICES_DIR, file)).href) }))))
+
 /**
  * Every vendor the layer fakes, by service name, from the service files' `vendor` exports.
  * @returns {Promise<Map<string, VendorSpec>>}
@@ -54,8 +63,7 @@ const ENV_NAME = /^[A-Z_][A-Z0-9_]*$/
 export async function vendorCatalog() {
   /** @type {Map<string, VendorSpec>} */
   const out = new Map()
-  for (const file of readdirSync(SERVICES_DIR).filter(f => f.endsWith('.mjs')).sort()) {
-    const mod = await import(pathToFileURL(join(SERVICES_DIR, file)).href)
+  for (const { file, mod } of await loadVendorServices()) {
     const spec = mod.vendor
     const hosts = spec?.hosts
     const lowercase = list => Array.isArray(list) && list.every(h => typeof h === 'string' && h === h.toLowerCase())

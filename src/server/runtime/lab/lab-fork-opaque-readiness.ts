@@ -6,6 +6,7 @@
  * run the same argv, and the guest image learns nothing new. A port bound to the sibling's loopback stays not ready:
  * the app could not dial it either.
  */
+import { setTimeout as delay } from 'node:timers/promises'
 import { z } from 'zod'
 import { assertNever } from '../../../shared/run-status.ts'
 import { type ReadyOutcome, readyOrExit } from './lab-fork-ready.ts'
@@ -73,7 +74,7 @@ export type OpaqueReadiness =
   | { readonly kind: 'healthcheck' }
   /** Ports the sibling both declares and was listening on when it was frozen. */
   | { readonly kind: 'tcp_ports'; readonly ports: readonly [number, ...number[]] }
-  /** Nothing to dial: it is as ready as its process is running. */
+  /** Nothing to dial: it is ready once its process stays running ({@link waitForStayingUp}). */
   | { readonly kind: 'process_up' }
 
 type OpaqueWait = Omit<OpaqueTcpWait, 'ports' | 'network'> & {
@@ -102,6 +103,20 @@ function waitForState(
   })
 }
 
+/** How long a clone that nothing can dial must keep running: a process that fails as it starts is `running` first. */
+const PROCESS_UP_SETTLE_MS = 1_000
+
+/**
+ * Wait until the container runs, and still does {@link PROCESS_UP_SETTLE_MS} later. A clone has no restart policy, so
+ * one that exited in between is still exited at the second read, which rejects with its exit diagnostics.
+ */
+async function waitForStayingUp(engine: ReadinessEngine, wait: OpaqueWait): Promise<ReadyOutcome> {
+  const up = await waitForState(engine, wait, '{{.State.Status}}', 'running')
+  if (up.kind !== 'ready') return up
+  await delay(PROCESS_UP_SETTLE_MS, undefined, { signal: wait.signal })
+  return waitForState(engine, wait, '{{.State.Status}}', 'running')
+}
+
 /** Wait until a clone serves as `readiness` says; one that never does, or stops, rejects. */
 export async function requireOpaqueReady(
   engine: ReadinessEngine,
@@ -119,7 +134,7 @@ export async function requireOpaqueReady(
       // Running is all there is to see of one on no network.
       outcome =
         first === undefined
-          ? await waitForState(engine, wait, '{{.State.Status}}', 'running')
+          ? await waitForStayingUp(engine, wait)
           : await waitForOpaqueTcp(engine, { ...wait, network: first, ports })
       for (const network of others)
         if (outcome.kind === 'ready')
@@ -127,7 +142,7 @@ export async function requireOpaqueReady(
       break
     }
     case 'process_up':
-      outcome = await waitForState(engine, wait, '{{.State.Status}}', 'running')
+      outcome = await waitForStayingUp(engine, wait)
       break
     default:
       return assertNever(readiness)

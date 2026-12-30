@@ -49,6 +49,7 @@ import {
   containerStops,
   diagnoseOutOfMemory,
   existingLabVolumes,
+  killedNote,
   probeFailureHint,
   reusedVolumesNote,
   sandboxHost,
@@ -530,7 +531,7 @@ async function bootLab(ctx, input, secrets, egress) {
     const oom = await outOfMemory('The lab', [...tails.values()].map(t => t.join('\n')), boot)
     if (oom.kind === 'out_of_memory') return failed('health', oom.fixBy, failedList, oom.hint)
     const early = await readyTooEarly(failedList)
-    return failed('health', 'compose_file', failedList, early.kind === 'refused' ? early.hint : hint)
+    return failed('health', 'compose_file', failedList, early.kind === 'refused' ? early.hint : hint + killedNote(oom))
   }
   const { service, port, network, alias, origin } = settled === null ? targets[0] : settled.target
   if (chosen && settled !== null) saveLabEntry(input.home, project, { service, port })
@@ -556,7 +557,7 @@ async function bootLab(ctx, input, secrets, egress) {
     if (oom.kind === 'out_of_memory') return failed('health', oom.fixBy, [{ name: service, healthy: false, logTail: tail }], oom.hint)
     const early = await readyTooEarly([{ name: service, logTail: tail }])
     if (early.kind === 'refused') return failed('health', 'compose_file', [{ name: service, healthy: false, logTail: tail }], early.hint)
-    return failed('health', fixBy, [{ name: service, healthy: false, logTail: tail }], hint + reusedVolumesNote(volumes))
+    return failed('health', fixBy, [{ name: service, healthy: false, logTail: tail }], hint + killedNote(oom) + reusedVolumesNote(volumes))
   }
 
   // A labelled seed that signs accounts up through the app runs once the app answers: wait for it to exit.
@@ -662,8 +663,8 @@ async function bootLab(ctx, input, secrets, egress) {
     kind: 'ready', origin, projectId: registered.projectId, services, externalServices, warnings, blockedHosts: [],
     baseImageRegistries: [], credentialChecks: [],
     vendors: [
-      ...clerked.vendors, LAB_MAIL_REPORT, ...signInReports(signInFile), ...supabaseReports(supabase), ...firebaseReports(firebase),
-      ...notCoveredReports(prepared.notCovered),
+      ...clerked.vendors, LAB_MAIL_REPORT, ...signInReports(signInFile), ...supabaseReports(supabase),
+      ...firebaseReports(firebase, signInRoutes(signInFile)), ...notCoveredReports(prepared.notCovered),
     ],
     database,
     buildHosts: { kind: 'not_built' },

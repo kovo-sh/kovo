@@ -7,7 +7,8 @@
  * {@link lostServicesOf} names those no fork bridge stands in for (read by `lab-fork-pg-route.ts`). Two that run in no
  * known namespace are left out, since neither can be the target's: a compose service of another project, and a container
  * Kovo itself launched (a fork's sibling clone outlives the fork app it joined for a moment of its teardown). One on the
- * host's network is lost only as a service of the primary's own compose project: anybody's container may run there.
+ * host's network is lost only as a service of the primary's own compose project: anybody's container may run there. One
+ * the operator's sensors descriptor attests by its full engine id is never lost: no bridge carries it, but it is known.
  */
 import { assertNever } from '../../../shared/run-status.ts'
 import type {
@@ -59,11 +60,17 @@ export function siblingNetnsOf(member: ClosedStackMember, stack: ClosedStack): S
   }
 }
 
-/** What the app of `stack` may dial past every network the stack is on, by name and why: no fork carries any of it. */
-export function lostServicesOf({ members: [primary], unplaced }: ClosedStack): string[] {
+/**
+ * What the app of `stack` may dial past every network the stack is on, by name and why: no fork carries any of it, and
+ * the operator attests none of it (`externalBridgePeerIds`).
+ */
+export function lostServicesOf(
+  { members: [primary], unplaced }: ClosedStack,
+  externalBridgePeerIds: ReadonlySet<string>,
+): string[] {
   const projects = composeProjectsOf(primary?.labels ?? {})
-  return unplaced.flatMap(({ name, labels, netns }) => {
-    if (labels[LAB_LABELS.lab] === '1') return []
+  return unplaced.flatMap(({ id, name, labels, netns }) => {
+    if (externalBridgePeerIds.has(id) || labels[LAB_LABELS.lab] === '1') return []
     const named = composeProjectsOf(labels)
     const inStack = named.some(project => projects.includes(project))
     switch (netns) {

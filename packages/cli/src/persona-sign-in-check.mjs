@@ -5,7 +5,7 @@ import { installUpdate } from './install-update.mjs'
 import { reachClerk, silentClerk } from './lab-clerk.mjs'
 import { organizationsOf } from './lab-clerk-organizations.mjs'
 import { SEED_AGAIN } from './lab-database.mjs'
-import { MAIL_SIGN_INS } from './lab-idp.mjs'
+import { MAIL_SIGN_INS } from './lab-persona-labels.mjs'
 import {
   blockedByKovo, describeSignInObservation, parseSignInObservation, shownObservation, signInObservationFix,
 } from './persona-sign-in-observed.mjs'

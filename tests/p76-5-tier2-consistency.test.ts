@@ -143,6 +143,51 @@ describe('1. whether the written record was the actor own', () => {
             'is_owner',
           ] as const,
       ),
+      ...(
+        [
+          ['its single reference', { projectId: 7 }, { projectIds: [9] }],
+          ['its single reference, kept in the list', { projectId: 7 }, { projectIds: [7, 9] }],
+          ['its single reference, by an array mark', { projectId: 7 }, { 'project_id[]': 9 }],
+          ['its nested record', { project: { id: 7 } }, { project_ids: [9] }],
+          ['its list', { projectIds: [7, 8] }, { projectIds: [7, 9] }],
+          ['its list, by an array mark', { projectIds: [7, 8] }, { 'project_id[]': 9 }],
+          ['its empty list', { projectIds: [] }, { projectIds: [9] }],
+          ['its unset reference', { projectId: null }, { projectIds: [9] }],
+          [
+            'its single reference, now one it lists',
+            { projectId: 7, projectIds: [7, 8] },
+            { projectId: 8 },
+          ],
+        ] as const
+      ).map(
+        ([name, held, sent]) =>
+          [
+            `TP: the write moves it out of ${name}`,
+            [created(ACTOR, { userId: 2, ...held }), patch(sent)],
+            'is_owner_moving_record',
+          ] as const,
+      ),
+      ...(
+        [
+          ['the single reference it held, as a list', { projectId: 7 }, { projectIds: [7] }],
+          ['the nested record it held, as a list', { project: { id: 7 } }, { project_ids: [7] }],
+          ['a part of the list it held', { projectIds: [7, 8] }, { 'project_id[]': 8 }],
+          ['a list no answer stated', { projectId: 7 }, { tagIds: [3] }],
+          ['a list whose stated ids were rounded', { tagIds: [2 ** 60] }, { tagIds: [3] }],
+        ] as const
+      ).map(
+        ([name, held, sent]) =>
+          [
+            `CLEAN: the write sends ${name}`,
+            [created(ACTOR, { userId: 2, ...held }), patch(sent)],
+            'is_owner',
+          ] as const,
+      ),
+      [
+        'CLEAN: a list that holds the actor alone names no owner',
+        [read({ projectId: 'p-1', memberIds: [2] }), DELETE],
+        'unstated',
+      ],
       [
         'TP: an id list beside a move hides nothing',
         [created(ACTOR, { userId: 2, projectId: 7 }), patch({ tagIds: [3], projectId: 9 })],
@@ -211,7 +256,7 @@ describe('1. whether the written record was the actor own', () => {
           executedBranchPolicy: 'restricted_or_bypassed',
           ...{ restrictionBasis: basis, requirementBasis: 'executable_production_code' },
           ...{ label: 'EXPLICIT_RESTRICTION_VIOLATED', missingFact: null },
-          ...{ addressedDenials: [], citations },
+          ...{ addressedDenials: [], acquittalGrant: { kind: 'unstated' }, citations },
         },
         checks: citations.map(() => ({ kind: 'verified', span })),
         spanClaim: { kind: 'consistent' },
@@ -271,7 +316,8 @@ describe('1. whether the written record was the actor own', () => {
   })
 
   test('CLEAN: a read scope restricts nothing for the owner of the written record', () => {
-    for (const write of [DELETE, patch({ title: 'x' }), patch({ tagIds: [3, 4] })])
+    const kept = patch({ projectIds: [7] })
+    for (const write of [DELETE, patch({ title: 'x' }), patch({ tagIds: [3, 4] }), kept])
       assert.equal(settledOn([OWN, write], 'same_entity_read_restricted'), 'actor_owns_record')
   })
 
@@ -279,6 +325,12 @@ describe('1. whether the written record was the actor own', () => {
     const cases: readonly (readonly [string, readonly Hit[], RestrictionBasis])[] = [
       ['a role guard on the action', [OWN, DELETE], 'same_entity_same_operation_restricted'],
       ['a move', [OWN, patch({ projectId: 9 })], 'same_entity_read_restricted'],
+      ['a move by an id list', [OWN, patch({ projectIds: [9] })], 'same_entity_read_restricted'],
+      [
+        'a move by an array mark',
+        [OWN, patch({ 'project_id[]': 9 })],
+        'same_entity_read_restricted',
+      ],
       [
         'a move beside an id list',
         [OWN, patch({ tagIds: [3], projectId: 9 })],

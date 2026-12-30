@@ -123,6 +123,12 @@ export function registerParkedRedispatch(
   return { release: () => rmSync(own, { force: true }) }
 }
 
+/** The release of an entry this same process published before it started itself again (same pid, same file). */
+export const heldParkedRelease =
+  (stateDir: string, pid: number): (() => void) =>
+  () =>
+    rmSync(join(parkedDir(stateDir), `${pid}.json`), { force: true })
+
 /**
  * Pid of a live OTHER dispatcher parked (or past its park) for `stream` that holds this waiter, else null. Per entry, in
  * order: a dead pid (from the file name) is pruned unread, a decoded entry whose boot-safe owner proves its pid reused

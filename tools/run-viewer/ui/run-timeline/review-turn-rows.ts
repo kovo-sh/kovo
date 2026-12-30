@@ -1,5 +1,6 @@
 /** The rows under one review of a lead: its time by what its turns did. Together they last as long as the review. */
 import type { RunTimeline } from '../../../../src/actions/run-timeline.ts'
+import { plural } from '../../../../src/components/run/format.ts'
 import { fmtSpan } from './model.ts'
 import type { PiecedTime, RowStatus, TimelineRow } from './model.ts'
 
@@ -31,8 +32,10 @@ const isRest = (kind: ReviewPiece['kind']): kind is RestKind =>
 
 interface Tally {
   readonly kind: EndedPiece['kind']
-  /** The first turn of this kind. */
+  /** The first turn of this kind; for a rest, the one it follows. */
   readonly turn: number
+  /** The turns it counts, by their place in the chat; none for a rest. */
+  readonly turns: number[]
   tookMs: number
   /** Of its turns' commands, in this row or in a row of their own. */
   commandsMs: number
@@ -52,7 +55,7 @@ function talliesOf(pieces: readonly EndedPiece[]): Tally[] {
   const tallyOf = ({ kind, turn }: EndedPiece): Tally => {
     const known = tallies.get(kind)
     if (known) return known
-    const tally = { kind, turn, tookMs: 0, commandsMs: 0, isFailed: false, pieces: [] }
+    const tally = { kind, turn, turns: [], tookMs: 0, commandsMs: 0, isFailed: false, pieces: [] }
     tallies.set(kind, tally)
     return tally
   }
@@ -78,6 +81,7 @@ function talliesOf(pieces: readonly EndedPiece[]): Tally[] {
     const own = tallyOf(piece)
     const from = early ?? startedAt
     early = null
+    own.turns.push(piece.turn)
     own.tookMs += endedAt - from
     own.isFailed ||= 'isFailed' in piece && piece.isFailed
     // One piece for turns of a kind in a row, with what ran between them.
@@ -93,10 +97,8 @@ const timeOf = ({ pieces, tookMs }: Tally): PiecedTime => ({
   ...{ end: { kind: 'at', at: pieces.at(-1)!.endedAt }, pieces, tookMs },
 })
 
-const detailOf = ({ kind, commandsMs }: Tally): string | null =>
-  isRest(kind)
-    ? null
-    : `Includes the model’s thinking.${commandsMs ? ` The commands took ${fmtSpan(commandsMs)}.` : ''}`
+const turnCountOf = ({ turns }: Tally): string | null =>
+  turns.length ? plural(turns.length, 'turn') : null
 
 const endedIn = (pieces: readonly ReviewPiece[]): EndedPiece[] =>
   pieces.flatMap(piece => (piece.kind === 'under_way' ? [] : [piece]))
@@ -106,6 +108,29 @@ export const tookIn = (steps: readonly ReviewStep[], kind: TurnKind): number =>
   steps
     .flatMap(step => (step.kind === 'waiting' ? [] : talliesOf(endedIn(step.pieces))))
     .reduce((sum, tally) => sum + (tally.kind === kind ? tally.tookMs : 0), 0)
+
+/** What the row that counts one turn has no room for. */
+interface TurnRowNote {
+  readonly title: string
+  readonly text: string
+}
+
+/** About the row that counts the turn at `turn`, or the newest turn for null. Null when no row counts it yet. */
+export function turnRowNote(steps: readonly ReviewStep[], turn: number | null): TurnRowNote | null {
+  const tallies = steps.flatMap(step =>
+    step.kind === 'waiting' ? [] : talliesOf(endedIn(step.pieces)),
+  )
+  const at = turn ?? Math.max(...tallies.flatMap(({ turns }) => turns))
+  // The chat shows the last of a case's later reviews, and so does this.
+  const tally = tallies.findLast(({ turns }) => turns.includes(at))
+  if (!tally) return null
+  const { kind, commandsMs } = tally
+  const commands = commandsMs ? ` The commands took ${fmtSpan(commandsMs)}.` : ''
+  return {
+    title: `${NAMES[kind]} · ${turnCountOf(tally)}`,
+    text: `Includes the model’s thinking.${commands}`,
+  }
+}
 
 /** `rowId`: the review's row. `agentId`: its chat, which each row opens at the first turn it counts. */
 export function turnRows(
@@ -117,7 +142,7 @@ export function turnRows(
   const actionOf = (turn: number) =>
     ({ kind: 'open_chat_part', agentId, place: { part: null, turn } }) as const
   const rows = talliesOf(endedIn(pieces)).map(tally => ({
-    ...{ id: `${rowId}.${tally.kind}`, name: NAMES[tally.kind], result: detailOf(tally) },
+    ...{ id: `${rowId}.${tally.kind}`, name: NAMES[tally.kind], result: turnCountOf(tally) },
     status:
       tally.kind === 'waiting_for_fact_check'
         ? statuses.waiting

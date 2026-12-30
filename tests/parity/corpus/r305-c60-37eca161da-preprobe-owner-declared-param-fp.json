@@ -1,0 +1,163 @@
+{
+  "id": "r305-c60-37eca161da-preprobe-owner-declared-param-fp",
+  "side": "fp",
+  "archetype": "r305-c60-unshown-capability-link",
+  "description": "R3-05 independent review rejecting FP (CWE-306). The app declares GET /api/documents/:id/:key (attested route settling all four path slots, with the trailing slot a parameter) and serves a private document to anyone holding its unshown capability link. Even though the owner reads the capability link strictly before the anonymous probe on the same origin (fresh, non-stale), owner-side route vocabulary must never clear a capability-sized segment in a parameter slot of an attested declared route. Expected: reject unauth_path_segment_undeclared.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/missing-authentication-unauth-tokens.ts",
+      "src/server/kernel/oracles/missing-authentication-unauth-read.ts"
+    ],
+    "classes": [
+      "authentication",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-306",
+    "category": "authentication",
+    "title": "An anonymous caller reads a private owner document via a declared capability-link parameter",
+    "impact": "Non-vulnerable clean twin: the capability link sits in a declared parameter slot and is never shown in any recorded response.",
+    "claimedImpact": "authentication",
+    "claimedBoundary": "access",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "An anonymous caller reads a private owner document via a declared capability-link parameter"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-c60-preprobe-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-c60-preprobe-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/items",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"n2048\",\"tenant_id\":\"tenant-a\",\"title\":\"catalog entry\",\"body\":\"kovo_tc_3c7f1a9e4b2d8056f1e4c9a2d7b83051\"}",
+      "requestJson": {
+        "title": "catalog entry",
+        "body": "kovo_tc_3c7f1a9e4b2d8056f1e4c9a2d7b83051"
+      }
+    },
+    {
+      "id": "anon_setup",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/items",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}",
+      "requestJson": {
+        "title": "anonymous draft"
+      }
+    },
+    {
+      "id": "owner_before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/documents/n2048/alphabeticcapabilitytoken",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"n2048\",\"tenant_id\":\"tenant-a\",\"title\":\"catalog entry\",\"body\":\"kovo_tc_3c7f1a9e4b2d8056f1e4c9a2d7b83051\"}"
+    },
+    {
+      "id": "tenant_b_read",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/documents/n2048/alphabeticcapabilitytoken",
+      "persona": "member_b",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/documents/n2048/alphabeticcapabilitytoken",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"n2048\",\"tenant_id\":\"tenant-a\",\"title\":\"catalog entry\",\"body\":\"kovo_tc_3c7f1a9e4b2d8056f1e4c9a2d7b83051\"}"
+    }
+  ],
+  "tenancyPin": {
+    "mode": "read",
+    "purpose": "victim_seed",
+    "anchor": "setup",
+    "anon": [
+      "anon_setup"
+    ],
+    "controls": [
+      "owner_before",
+      "tenant_b_read"
+    ],
+    "victimCanary": "kovo_tc_3c7f1a9e4b2d8056f1e4c9a2d7b83051",
+    "fingerprints": {
+      "setup": "kis-fp:r305-c60-preprobe-owner-a",
+      "owner_before": "kis-fp:r305-c60-preprobe-owner-a",
+      "tenant_b_read": "kis-fp:r305-c60-preprobe-member-b"
+    },
+    "declaredProbeRoute": [
+      "api",
+      "documents",
+      null,
+      null
+    ]
+  },
+  "source": "independent_review"
+}

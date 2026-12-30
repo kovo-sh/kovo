@@ -4,7 +4,7 @@
 //   service    `kovo-firebase`: a strict copy of the real one (`assets/lab-firebase/`) on Kovo's own Node image. Its program, its
 //              settings and its certificate come read-only over `kovo-trust` (`lab-egress.mjs`), since the engine may not see
 //              the files of this computer. Its keys and accounts are in a volume of the lab, one folder per project id
-//   addresses  Firebase's own hosts, the app's `authDomain`, where mailed links lead, and two hosts it shares with the
+//   addresses  Firebase's own hosts, the app's `authDomain`, where mailed links lead, and three hosts it shares with the
 //              lab's stand-in for Google (`assets/lab-firebase/hosts.mjs`). A host still leads to one service: this one takes the
 //              shared ones and hands on what is not its own
 //   mail       to the lab's mail catcher
@@ -14,7 +14,7 @@
 import { createHash } from 'node:crypto'
 import { readdirSync, readFileSync } from 'node:fs'
 import { posix } from 'node:path'
-import { OWN_HOSTS, SHARED_HOSTS } from '../assets/lab-firebase/hosts.mjs'
+import { GOOGLE_SIGN_IN_HOST, OWN_HOSTS, SHARED_HOSTS } from '../assets/lab-firebase/hosts.mjs'
 import { parseSettings } from '../assets/lab-firebase/settings.mjs'
 import { FAKE_TLS_PORT, GATE_IMAGE, readOverride, TRUST_DIR } from './lab-egress.mjs'
 import { LAB_EXT_HEALTH_TIMING, LAB_EXT_PIPES, LAB_EXT_SERVICE } from './lab-ext.mjs'
@@ -43,8 +43,8 @@ const BLOCK_LABEL = 'sh.kovo.lab-firebase-block'
 const FILES_LABEL = 'sh.kovo.lab-firebase-files'
 /** What of Firebase the lab leaves out. */
 const NOT_COVERED = Object.freeze([
-  'sign-in with Google', 'phone sign-in', 'other sign-in providers', 'multi-factor sign-in', 'App Check', 'Firestore', 'Realtime Database',
-  'Storage', 'Functions',
+  'sign-in with Google through Firebase', 'phone sign-in', 'other sign-in providers', 'multi-factor sign-in', 'App Check', 'Firestore',
+  'Realtime Database', 'Storage', 'Functions',
 ])
 const EMULATOR_VARIABLE = 'FIREBASE_AUTH_EMULATOR_HOST'
 
@@ -58,7 +58,11 @@ const blockHash = ({ block }) => sha256(JSON.stringify(block))
 export function withFirebaseRoutes(firebase, signInRoutes) {
   if (firebase.kind !== 'on') return signInRoutes
   const hosts = [...OWN_HOSTS, ...SHARED_HOSTS, firebase.authDomain]
-  const own = hosts.map(host => ({ host, vendor: 'firebase', label: LABEL, composeService: FIREBASE_SERVICE }))
+  const own = hosts.map(host => {
+    const standIn = host === GOOGLE_SIGN_IN_HOST ? signInRoutes.find(route => route.host === host) : undefined
+    // Only the app's server asks Firebase there. To Kovo's browsers it stays the sign-in page of the stand-in, which gets no password.
+    return { vendor: 'firebase', label: LABEL, ...standIn, host, composeService: FIREBASE_SERVICE }
+  })
   return [...signInRoutes.filter(({ host }) => !hosts.includes(host)), ...own]
 }
 
@@ -179,8 +183,11 @@ export function checkFirebaseLab(firebase, model) {
   return { kind: 'refused', services: names.map(name => ({ name, healthy: false, logTail: [] })), hint }
 }
 
-/** The ready message's entry. @param {LabFirebase} firebase @returns {import('./lab-vendors.mjs').VendorReport[]} */
-export function firebaseReports(firebase) {
+/**
+ * The ready message's entry. A host that the lab's stand-in for Google also answers for stands in the entry of that one.
+ * @param {LabFirebase} firebase @param {FakeRoute[]} signInRoutes @returns {import('./lab-vendors.mjs').VendorReport[]}
+ */
+export function firebaseReports(firebase, signInRoutes) {
   if (firebase.kind !== 'on') return []
   const note =
     `${LABEL}: Kovo runs a strict copy of Firebase's sign-in service for the project ${firebase.projectId}; mailed links are in ` +
@@ -188,6 +195,7 @@ export function firebaseReports(firebase) {
     "GOOGLE_APPLICATION_CREDENTIALS to that path for the app's server. `accounts` of .kovo/lab.json are made at the lab's first start " +
     'only, and `kovo persona add --all-lab-accounts` adds them as test accounts. Kovo\'s own browser signs in there by password alone. ' +
     `Not in the lab, so untested: ${NOT_COVERED.join(', ')}`
-  const routes = withFirebaseRoutes(firebase, []).map(({ host }) => `${host} -> Kovo's ${LABEL}`)
+  const own = withFirebaseRoutes(firebase, []).filter(({ host }) => !signInRoutes.some(route => route.host === host))
+  const routes = own.map(({ host }) => `${host} -> Kovo's ${LABEL}`)
   return [{ vendor: 'firebase', use: 'fake', decidedBy: 'kovo', untested: [...NOT_COVERED], note, routes }]
 }

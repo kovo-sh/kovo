@@ -232,6 +232,8 @@ export interface DispatchDeps {
   readonly inflightLedger?: unknown
   readonly poolProbeCache?: unknown
   readonly signalTarget?: unknown
+  /** `--dag`: aborted by DAG_ABORT; then no worker and no repair step starts. A single job ends with its process. */
+  readonly stopSignal?: AbortSignal
   readonly sessions: ReturnType<typeof createWorkerSessionTracker>
   readonly mergeTrain?: DispatchMergeTrain
   readonly labelsLogged?: boolean

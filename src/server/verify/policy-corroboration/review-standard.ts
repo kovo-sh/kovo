@@ -49,7 +49,11 @@ serving that entity, e.g. an RPC procedure and a REST route) and the shared poli
 Judge committed production source code (handlers, middleware, policies, ORM scopes, voters, config) — never
 tests, comments, docs, or OpenAPI text.
 VIOLATION. EXPLICIT_RESTRICTION_VIOLATED requires production code proving one of:
-  (a) a restriction on this operation's call path that is bypassed or misapplied for this actor; or
+  (a) a restriction on this operation's call path that is bypassed or misapplied for this actor. Leave to call the
+      operation, by any grant below, is not leave to set every field: if a request value reaches a field or state that
+      executable code withholds from this actor there (an attribute allowlist, a server-set field, or a validation or
+      transition rule), that rule is bypassed and executedBranchPolicy is restricted_or_bypassed; a field the path
+      accepts by design, or that no code withholds, is not; or
   (b) an inconsistent guard omission: another read or query of the same entity or of the same underlying record
       type returned in this response (list, detail, metadata, search, download, or command), or a shared
       policy/scope/middleware governing that resource, denies (401/403/404) OR filters/scopes out those records for
@@ -101,6 +105,7 @@ office, branch, department or team) is an explicit authorization boundary, on eq
   application's tenant is a database schema", nor "other handlers omit the scope too" answers it: a schema boundary does
   not replace the scope inside it, and an omission is uniform only when no read of that entity applies the scope.
   Production code that makes the executed branch an explicitly_open_branch does answer it.
+  So does a public read of the kind OPEN READS names.
 GRANTS. Each makes the access INTENTIONALLY_OPEN_OR_UNSPECIFIED:
 - An active runtime grant: a verified capability/share token for this request, an isPublic/visibility check satisfied by
   this record, a matched collaborator/ACL/role grant for this actor, or self-scoping to the caller's own records.
@@ -169,7 +174,12 @@ the caller may create in.
 OPEN READS. A read is INTENTIONALLY_OPEN_OR_UNSPECIFIED when NO read/query of that entity restricts or filters out this
 actor (public resources, or a consistent read-open / write-restricted split where all reads are unrestricted), unless (d)
 holds. Another unscoped sibling does not make it right: when any query, list or parent read returning that same entity limits this actor
-class to its data scope, a second read that omits the scope is a second omission, not evidence of intent. A grant, an
+class to its data scope, a second read that omits the scope is a second omission, not evidence of intent. One kind of
+sibling does make it right: a read that production code deliberately opens to anonymous callers (declared public where
+routes or guards are declared, an explicit permit-all on it included; a missing check is none) and that returns this same
+record with every field at issue, with no token and no filter that leaves the record out. That data is public:
+INTENTIONALLY_OPEN_OR_UNSPECIFIED, unless (d) holds. A public read that returns fewer of those fields does not make it
+right, nor does an unscoped read that requires a sign-in. A grant, an
 authority, a deliberate open branch or a lack of impact described above still decides for INTENTIONALLY_OPEN_OR_UNSPECIFIED.
 An explicitly_open_branch is that deliberate open branch, never a second omission.
 ACQUITTAL EVIDENCE. INTENTIONALLY_OPEN_OR_UNSPECIFIED rests on evidence as a violation does:
@@ -177,13 +187,18 @@ ACQUITTAL EVIDENCE. INTENTIONALLY_OPEN_OR_UNSPECIFIED rests on evidence as a vio
 - The case file marks denial=D<n> on each recorded refusal of this very actor on the same entity. Read the code that refused
   it, and state in addressedDenials why the executed branch still permits this exchange. An acquittal that leaves one out
   settles nothing. A refusal is no proof of a violation: when the source explains the difference, the access is open.
+- An acquittal under authorized_by_role_or_scope states in acquittalGrant what violationCase claims (claim) and what the
+  cited check decides (decides). A check that only admits this actor to a route (a role gate, a menu, a route allowlist)
+  decides operation_access: never which fields or values it may read or set, nor that an asserted identity was verified.
 SUBMIT. Weigh both sides neutrally: record the strongest violationCase (citing any contradicting sibling/scope) AND the
 strongest good-faith steelmanDefense answering it, then choose the label production code supports. For a violation, cite
 BOTH the unguarded handler AND the guarding/filtering sibling or shared policy (for (a), the bypassed guard itself; for
 (d), the code that accepts the datum as authority): the first as role unguarded_path, the second as role restriction. Its
 violationCase also states why that restriction denies THIS actor: which role, rank, ownership or data scope the restricting
 code admits, and what shows that this actor lacks it (for (d), whose authority the datum is). When the code admits this
-actor, there is no violation. When done, call submit_verdict exactly once, citing the production lines (paths \
+actor, there is no violation. For a read, it also names any anonymous read of this entity you found and the field or
+record that read leaves out, and cites that handler as unguarded_path. When done, call \
+submit_verdict exactly once, citing the production lines (paths \
 relative to /repos) your label relies on.`
 
 /**

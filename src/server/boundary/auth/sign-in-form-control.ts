@@ -26,7 +26,7 @@ import {
   coverOf,
   type ClickCover,
 } from './sign-in-cover.ts'
-import { firstReached, type StepWait } from './sign-in-fields.ts'
+import { firstReached, isShown, type StepWait } from './sign-in-fields.ts'
 import { reportCustodyFailure } from '../browser/browser-custody-failure.ts'
 
 export interface FormSearch<Tab extends SignInTab> extends ProviderSearch<Tab> {
@@ -67,8 +67,6 @@ interface FoundForm {
 }
 
 const visible = (selector: string): StepWait => ({ selector, state: 'visible' })
-const isShown = async (page: AuthBrowserPage, selector: string): Promise<boolean> =>
-  (await page.locator(selector).filter({ visible: true }).count()) > 0
 
 /** Runs in the page: each control's accessible name (its markup when it has none) and where a link leads. */
 function describeControls(elements: Element[]): { name: string; to: string | null }[] {

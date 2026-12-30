@@ -20,10 +20,12 @@
  * It imports no tier's verdict, gate or store (`scripts/static-invariants/tier3-source-evidence-isolation.mts`): the
  * caller passes its brief and submission handling in, and settles the returned end itself.
  */
+import { randomUUID } from 'node:crypto'
 import { SWARM_EMPTY_RESPONSE_RETRIES } from '../core/budgets/run-safety-budgets-swarm.ts'
 import { brandPhase2AbortSignal, type Phase2AbortSignal } from '../core/lifecycle/phase-signals.ts'
 import type { Tier2AttorneyConfig } from '../core/config/index.ts'
 import { assertTier2AttorneyNotAnthropic } from '../core/config/schema.ts'
+import type { JudgingConversation } from '../core/ports/llm-spend.ts'
 import type { ReviewCodeGraph, ReviewTimeline } from '../observability/post-loop-review.ts'
 import { createStallCreditedRunTimeHorizon } from '../engine/coding-swarm/seam-contracts.ts'
 import { createSeamLlmPort } from '../engine/coding-swarm/seam-llm-port.ts'
@@ -412,10 +414,8 @@ export function bindPinnedRepoReviewer(
     checkLimit()
     assertRunLimit(limits, run.id, metrics, deadline)
   }
-  const substrate = createTurnDriverSubstrate(
-    { storage, run, runtime: hostRuntime, metrics },
-    'judging',
-  )
+  const spender = { storage, run, runtime: hostRuntime, metrics }
+  const substrate = createTurnDriverSubstrate(spender, 'judging')
   const bashTool = ATTORNEY_BASH_TOOL
   const bashPiTool = attorneyBashPiToolOf(bashTool)
   /**
@@ -425,7 +425,10 @@ export function bindPinnedRepoReviewer(
   const llmOf = (
     { tools, purpose }: Required<Pick<V9TurnDriverDeps, 'tools' | 'purpose'>>,
     callSignal: AbortSignal,
+    /** Whose money its calls spend: what one judging and one check cost decides what is kept for the next. */
+    conversation: JudgingConversation,
   ): ReturnType<typeof createSeamLlmPort> => {
+    const { spend } = createTurnDriverSubstrate(spender, conversation)
     const port = createSeamLlmPort(
       {
         turnDriver: createV9TurnDriver({
@@ -439,7 +442,7 @@ export function bindPinnedRepoReviewer(
           horizon,
           tools,
           purpose,
-          substrate,
+          substrate: { ...substrate, spend },
           maxTransportRetries: defaultMaxTransportRetries,
           checkRunLimit: checkLimit,
           assertRunLimit: assertLimit,
@@ -484,7 +487,10 @@ export function bindPinnedRepoReviewer(
   ): Promise<End> => {
     assertLimit()
     const verdictTool = brief.verdictTool
-    const llm = llmOf({ tools: [bashPiTool, verdictTool], purpose: 'worker' }, callSignal)
+    const llm = llmOf({ tools: [bashPiTool, verdictTool], purpose: 'worker' }, callSignal, {
+      kind: 'judge',
+      caseId: brief.leadId,
+    })
     const bash = await shell.open(brief.priorBodies)
     const nth = (openedOf.get(brief.leadId) ?? 0) + 1
     openedOf.set(brief.leadId, nth)
@@ -580,7 +586,11 @@ export function bindPinnedRepoReviewer(
     // One question, one report: a judge's windows, never a coding worker's. Its reads see the pass's own pinned commit.
     spanClaimsOf: messagesOf =>
       liveSpanClaimCheckOf(
-        (tools, s) => llmOf({ tools, purpose: 'dedupe-judge' }, s),
+        (tools, s) =>
+          llmOf({ tools, purpose: 'dedupe-judge' }, s, {
+            kind: 'check',
+            checkId: randomUUID(),
+          }),
         messagesOf,
         ({ review }) => ({
           repo: input.repo,

@@ -31,6 +31,7 @@ import {
   scalarLeaves,
 } from '../coding-prove/support/json-leaves.ts'
 import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
+import type { KisProberIdentity } from '../replay/kernel-input-custody-codec.ts'
 import { toOracleExchange } from '../replay/kernel-input-snapshot-hydrator.ts'
 import { kisQueryPairsOf } from '../replay/kis-capsule-arms.ts'
 import { showsSealedCredential } from '../replay/kis-fingerprint.ts'
@@ -151,7 +152,7 @@ function jsonScalarsOf(value: unknown): readonly string[] | null {
 }
 
 /** Every value a multipart form presents, a field that holds a JSON document read as one too. `null`: `formPartsOf`. */
-function formValuesOf(f: KisFact): Presented | null {
+function formValuesOf(f: KisFact): Pick<Presented, 'values' | 'files'> | null {
   const form = formPartsOf(f)
   if (form === null) return null
   const values: string[] = []
@@ -167,10 +168,21 @@ function formValuesOf(f: KisFact): Presented | null {
   }
 }
 
+/** Who put a value on a request. */
+type PresentedPlane =
+  /** The host, in a header its vault or cookie jar filled: the sender's own session, which never leaves its fork. */
+  | 'vault_auth_header'
+  /** Anything else: the path, the query, the body, or a header the script set. */
+  | 'request_non_vault'
+
+const PRESENTED_PLANES: readonly PresentedPlane[] = ['vault_auth_header', 'request_non_vault']
+
 /** What one request presents. */
 interface Presented {
-  /** Whole values, folded. */
+  /** Whole values, folded, whichever plane sent them. */
   readonly values: ReadonlySet<string>
+  /** The same values by plane; one that both planes sent is in both. */
+  readonly planes: Readonly<Record<PresentedPlane, ReadonlySet<string>>>
   /** The folded bytes of its file parts: a value may sit anywhere inside one, and nothing says which values do. */
   readonly files: readonly string[]
 }
@@ -182,24 +194,66 @@ const queryValuesOf = perFact((f): readonly string[] => {
   return [...new Set(pairs.map(([name, value]) => (value === '' ? name : value).trim()))]
 })
 
+/**
+ * The headers of `f` (lower-cased) the host filled with the sender's own session. `attestedAuthHeaders` alone cannot say:
+ * a view read off the fact log lists the credential headers the script set beside the vault's, and one of those may carry
+ * a token another fork minted. So every value the broker recorded on the header must be bound to the persona's vault. A
+ * listed name it recorded no value for is the label the round view gives the vault's headers, but only while a bound
+ * header goes unlisted (the fact log lists them all). A script's `Cookie` is never listed. No custody: the script's.
+ */
+function hostFilledHeadersOf(f: KisFact): ReadonlySet<string> {
+  const listed = new Set((f.attestedAuthHeaders ?? []).map(name => name.trim().toLowerCase()))
+  const custody = f.wireAuthCustody?.kind === 'projected' ? f.wireAuthCustody.custody : null
+  const binding = custody?.hostPersonaBinding
+  const bound = new Set<string>(binding?.kind === 'persona' ? binding.atomHmacs : [])
+  const sent = (custody?.wireCredentialAtoms ?? []).filter(atom => atom.carrier === 'header')
+  const isLabelled = sent.some(atom => bound.has(atom.valueHmac) && !listed.has(atom.name))
+  const isHostFilled = (name: string): boolean => {
+    if (name === 'cookie') return true
+    const own = sent.filter(atom => atom.name === name)
+    return own.length === 0 ? isLabelled : own.every(atom => bound.has(atom.valueHmac))
+  }
+  return new Set([...listed].filter(isHostFilled))
+}
+
 /** What a request presents beside its path and what its query values name as links (`presentedValuesOf`). */
 const presentedBesidePathOf = perFact((f): Presented | null => {
   const args = objectArgsOf(f, decodedRequestOf(f))
   const leaves = args === null ? null : argumentReadingsOf(args)
   const form = formValuesOf(f)
   if (leaves === null || form === null) return null
-  const headers = Object.entries(f.requestHeaders ?? {}).flatMap(([name, value]) =>
-    isTransportHeaderKey(name) ? [] : headerValuesOf(String(value)),
-  )
+  const hostFilled = hostFilledHeadersOf(f)
+  const headers: Record<PresentedPlane, string[]> = { vault_auth_header: [], request_non_vault: [] }
+  for (const [name, value] of Object.entries(f.requestHeaders ?? {})) {
+    if (isTransportHeaderKey(name)) continue
+    const plane = hostFilled.has(name.trim().toLowerCase())
+      ? 'vault_auth_header'
+      : 'request_non_vault'
+    headers[plane].push(...headerValuesOf(String(value)))
+  }
   const query = queryValuesOf(f)
   // The decoded arguments repeat the query: such a leaf is read as the query value it is.
   const sent = [...leaves.values()].flat().filter(v => !query.includes(v.trim()))
-  const values = [
+  const vault = headers.vault_auth_header.flatMap(wholeValuesOf)
+  const request = [
     ...query.map(v => v.toLowerCase()),
-    ...[...headers, ...sent, ...form.values].flatMap(wholeValuesOf),
+    ...[...headers.request_non_vault, ...sent, ...form.values].flatMap(wholeValuesOf),
   ]
-  return { values: new Set(values), files: form.files }
+  return presentedOf(vault, request, form.files)
 })
+
+const presentedOf = (
+  vault: Iterable<string>,
+  request: Iterable<string>,
+  files: readonly string[],
+): Presented => {
+  const planes = { vault_auth_header: new Set(vault), request_non_vault: new Set(request) }
+  return {
+    values: new Set([...planes.request_non_vault, ...planes.vault_auth_header]),
+    planes,
+    files,
+  }
+}
 
 /** What one request presents, by the links it was read with: its own, and what the declared routes leave of them. */
 const presentedByLinksOf = perFact(() => new Map<string, Presented | null>())
@@ -222,10 +276,11 @@ function presentedValuesOf(
   const presented =
     beside === null
       ? null
-      : {
-          values: new Set([...[path, ...queryLinks].flatMap(linkValuesOf), ...beside.values]),
-          files: beside.files,
-        }
+      : presentedOf(
+          beside.planes.vault_auth_header,
+          [...[path, ...queryLinks].flatMap(linkValuesOf), ...beside.planes.request_non_vault],
+          beside.files,
+        )
   byLinks.set(key, presented)
   return presented
 }
@@ -362,25 +417,60 @@ function maySend(f: KisFact, v: string): boolean {
   return presented === null || [...presented.values, ...presented.files].some(s => s.includes(v))
 }
 
+/** What the run knows of its own state beside one capsule. */
+export interface RunStateHistory {
+  /**
+   * The run's exchanges on the live target and on the reads' own forks, each naming its universe (`withRowUniverse`). It
+   * must hold every one the run recorded: a request left out may be the one that carried a value in.
+   */
+  readonly facts: readonly KisFact[]
+  /** `a` completed before `b` was sent, on the run's own record: the stamps of two capsules never compare. */
+  readonly recordedBefore: (a: KisFact, b: KisFact) => boolean
+  /** Who the run's principals are (handles, emails), set up before any fork was copied. Only an attested entry counts. */
+  readonly personaIdentities: readonly KisProberIdentity[]
+}
+
+/** The history of a capsule read on its own: its facts alone say what its state showed. */
+const NO_RUN_HISTORY: RunStateHistory = {
+  facts: [],
+  recordedBefore: () => false,
+  personaIdentities: [],
+}
+
 /**
- * What `facts` show of each read's own state. A value is known to it when an earlier exchange of one attested state (the
- * read's own fork, or the live target it was copied from) showed it and had not sent it. A value some request may have
- * carried into that state first (minted on another fork, stored here, then listed) is not, nor is one no order places.
+ * What `facts` and the run's `history` show of each read's own state. A value is known to it when an earlier exchange of
+ * one attested state (the read's own fork, or the live target it was copied from) showed it and had not sent it. A value
+ * some request may have carried into that state first (minted on another fork, stored here, then listed) is not, nor is
+ * one no order places. The identity of a provisioned principal stands on every copy, so no exchange need show it.
  */
 export function ownStateReaderOf(
   facts: readonly KisFact[],
   isBefore: (a: KisFact, b: KisFact) => boolean,
+  history: RunStateHistory = NO_RUN_HISTORY,
 ): OwnStateReader {
+  const inCapsule = new Set(facts.map(f => f.exchangeId))
+  const earlier = history.facts.filter(f => !inCapsule.has(f.exchangeId))
+  const recorded = [...facts, ...earlier]
+  const outside = new Set(earlier)
+  const precedes = (a: KisFact, b: KisFact): boolean =>
+    outside.has(a) || outside.has(b) ? history.recordedBefore(a, b) : isBefore(a, b)
+  const identities = new Set(
+    history.personaIdentities.flatMap(p =>
+      p.kind === 'attested' ? p.identities.map(id => id.trim().toLowerCase()) : [],
+    ),
+  )
   const isOwnState = (f: KisFact, read: KisFact): boolean => {
     const [from, at] = [stateUniverseOf(f), stateUniverseOf(read)]
     if (at.kind === 'unattested' || from.kind === 'unattested') return false
     return from.kind === 'canonical' || sameUniverse(from, at)
   }
+  const ownStateOf = perFact(read => recorded.filter(f => f !== read && isOwnState(f, read)))
   return (read, v) => {
-    if (isIncomparable(v)) return false
-    const own = facts.filter(f => f !== read && isOwnState(f, read))
-    const issuers = own.filter(f => isBefore(f, read) && issuedValuesOf(f).whole.has(v))
-    return issuers.some(i => own.every(f => f === i || isBefore(i, f) || !maySend(f, v)))
+    if (isIncomparable(v) || stateUniverseOf(read).kind === 'unattested') return false
+    if (identities.has(v)) return true
+    const own = ownStateOf(read)
+    const issuers = own.filter(f => precedes(f, read) && issuedValuesOf(f).whole.has(v))
+    return issuers.some(i => own.every(f => f === i || precedes(i, f) || !maySend(f, v)))
   }
 }
 
@@ -490,27 +580,29 @@ type PresentedTokenOrigin =
   /** Nothing recorded says where it came from: the hidden value may be it. */
   | 'unattributed_capability'
 
-/** Every whole value the headers the vault attests put on `read`, folded like the values it presents. */
-const vaultValuesOf = perFact((read): ReadonlySet<string> => {
-  const attested = new Set((read.attestedAuthHeaders ?? []).map(name => name.toLowerCase()))
-  return new Set(
-    Object.entries(read.requestHeaders ?? {}).flatMap(([name, value]) =>
-      attested.has(name.toLowerCase()) ? headerValuesOf(String(value)).flatMap(wholeValuesOf) : [],
-    ),
-  )
-})
-
-/** `mints`: the host's own, folded. A placeholder equals nothing, so no record attributes one. */
+/**
+ * Where the value `v` that `read` presents on `plane` came from. `mints`: the host's own, folded. A placeholder equals
+ * nothing, so only the plane it was sent on can attribute one: the same text beside a vault header stays unattributed.
+ */
 function presentedTokenOriginOf(
   v: string,
+  plane: PresentedPlane,
   read: KisFact,
+  { planes }: Presented,
   mints: ReadonlySet<string>,
   isKnown: OwnStateReader,
 ): PresentedTokenOrigin {
-  if (isIncomparable(v)) return 'unattributed_capability'
-  if (mints.has(v)) return 'host_canary'
-  if (vaultValuesOf(read).has(v)) return 'vault_session'
-  return isKnown(read, v) ? 'own_universe_shown' : 'unattributed_capability'
+  switch (plane) {
+    case 'vault_auth_header':
+      return 'vault_session'
+    case 'request_non_vault':
+      if (isIncomparable(v)) return 'unattributed_capability'
+      if (mints.has(v)) return 'host_canary'
+      if (planes.vault_auth_header.has(v)) return 'vault_session'
+      return isKnown(read, v) ? 'own_universe_shown' : 'unattributed_capability'
+    default:
+      return assertNever(plane, 'PresentedPlane')
+  }
 }
 
 /** A value of this origin may be one another fork's answer hid. */
@@ -532,7 +624,8 @@ function mayBeHidden(origin: PresentedTokenOrigin): boolean {
  * `reads`, whoever sent it, presented that value or any other `f` showed. A sealed value keeps one fingerprint across a
  * capsule, so it is compared like a readable one. A placeholder (`[redacted]`) equals nothing: beside one, a read that
  * presents any value of unknown source that could have been issued may present it, as may one that cannot be read whole or
- * uploads a file. `PresentedTokenOrigin` lists the known sources; `hostMints` are the values the host itself minted.
+ * uploads a file. A placeholder in a header the host filled is the sender's own session (`PresentedPlane`), never that
+ * value; one anywhere else may be. `PresentedTokenOrigin` lists the known sources; `hostMints` are the values the host itself minted.
  */
 export function hidValueNonePresented(
   f: KisFact,
@@ -555,10 +648,15 @@ export function hidValueNonePresented(
     const redeemable = [...presented.values].filter(mayRedeem)
     if (redeemable.some(v => sealed.some(s => v.includes(s)))) return false
     if (!hidesIncomparable) return true
-    return !redeemable.some(
-      v =>
-        (isIncomparable(v) || readsAsIssued(v)) &&
-        mayBeHidden(presentedTokenOriginOf(v, read, mints, isKnown)),
+    // `f` having sent a placeholder too (its own session) does not make it the one `read` sends.
+    const mayBeIssued = (v: string): boolean =>
+      isIncomparable(v) || (mayRedeem(v) && readsAsIssued(v))
+    return !PRESENTED_PLANES.some(plane =>
+      [...presented.planes[plane]].some(
+        v =>
+          mayBeIssued(v) &&
+          mayBeHidden(presentedTokenOriginOf(v, plane, read, presented, mints, isKnown)),
+      ),
     )
   })
 }

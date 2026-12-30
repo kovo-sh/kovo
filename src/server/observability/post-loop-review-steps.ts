@@ -14,6 +14,9 @@ type StepEnd =
   /** Nothing recorded its end. */
   | { readonly kind: 'unknown'; readonly lastSeenAt: number }
 
+/** What a reviewer concluded. `other`: a label this reader does not know. */
+type OwnVerdict = 'violation' | 'no_violation' | 'not_enough_evidence' | 'other'
+
 interface WorkStep {
   readonly kind: 'first_review' | 'second_review' | 'fact_check'
   readonly startedAt: number
@@ -21,6 +24,8 @@ interface WorkStep {
   readonly state: 'finished' | 'failed' | 'did_not_finish' | 'running'
   /** Where the chat shows it: a part of the page, and the turn to open at when the page does not have that part. */
   readonly place: { readonly part: string; readonly turn: number }
+  /** The last verdict this review itself gave, whatever the case settled on. Null: none yet, none recorded, or a fact check. */
+  readonly verdict: OwnVerdict | null
   /** What its time went to; empty for a fact check, and for a review at its first turn. */
   readonly pieces: readonly ReviewPiece[]
 }
@@ -40,6 +45,19 @@ interface ReviewPart {
   /** Null for the first review. */
   readonly reopening: Reopening | null
   readonly records: readonly ReviewBody[]
+}
+
+function ownVerdictOf(label: string): OwnVerdict {
+  switch (label) {
+    case 'EXPLICIT_RESTRICTION_VIOLATED':
+      return 'violation'
+    case 'INTENTIONALLY_OPEN_OR_UNSPECIFIED':
+      return 'no_violation'
+    case 'INSUFFICIENT_EVIDENCE':
+      return 'not_enough_evidence'
+    default:
+      return 'other'
+  }
 }
 
 const timeOf = (body: ReviewBody): number =>
@@ -130,8 +148,10 @@ export function reviewSteps(
     const nextAt = parts[index + 1]?.reopening?.at ?? settledAt
     const turns: BodyOf<'review_turn'>[] = []
     const checks: WorkStep[] = []
+    let verdict: OwnVerdict | null = null
     for (const body of records) {
       if (body.kind === 'review_turn') turns.push(body)
+      else if (body.kind === 'verdict_given') verdict = ownVerdictOf(body.verdict.label)
       else if (body.kind === 'fact_check_opened') {
         const startedAt = Math.round(body.startedAt)
         // An answer the abort cut off left no end of its own: the review's end is where it stopped.
@@ -148,7 +168,7 @@ export function reviewSteps(
             part: factCheckPart(body.startedAt),
             turn: Math.max(1, turnCount + turns.length),
           },
-          pieces: [],
+          ...{ verdict: null, pieces: [] },
         })
       } else if (checks.length && body.kind === 'fact_check_ended')
         checks.push({
@@ -197,7 +217,8 @@ export function reviewSteps(
           reopening === null
             ? { part: FIRST_REVIEW_PART, turn: 1 }
             : { part: secondReviewPart(reopening.at), turn: firstTurn },
-        pieces,
+        // A review at work again after a verdict was sent back may still change it.
+        ...{ verdict: isUnderWay ? null : verdict, pieces },
       })
     }
     work.push(...checks)

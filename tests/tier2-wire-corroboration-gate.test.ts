@@ -202,6 +202,7 @@ test('settleTier2Assessment: no live effect, no judged verdict, on a fully valid
     restrictionBasis: 'same_entity_read_restricted' as const,
     requirementBasis: 'executable_production_code' as const,
     addressedDenials: [],
+    acquittalGrant: { kind: 'unstated' } as const,
     missingFact: null,
     label: 'EXPLICIT_RESTRICTION_VIOLATED' as const,
     citations: bothRoles({ path: 'src/a.ts', startLine: 1, endLine: 1 }),

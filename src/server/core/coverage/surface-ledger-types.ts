@@ -1,6 +1,7 @@
 /** The raw facts `RunSurfaceLedger` records and the snapshot it returns: never a verdict, a rank or a rewritten key. */
 import type { DeclaredParam, ParamName } from '../../protocol/param-name-types.ts'
 import type { EgressUniverse } from '../ids/exchange-universe.ts'
+import type { RedirectTargetFact } from '../http/redirect-target-types.ts'
 import type { CanonicalOrigin } from '../ports/floor-and-load.ts'
 import type { NonceReflection } from './nonce-reflection.ts'
 import type { ObligationOutcome } from '../ports/kovo-scan-runtime.ts'
@@ -31,6 +32,12 @@ export interface SurfaceDiscovery extends OperationSpelling {
  */
 export type SightingUniverse = EgressUniverse | { readonly kind: 'unattested' }
 
+/** What the host read off the full `Location` of a redirect to a route, which its template alone no longer tells. */
+export type RedirectReading = Pick<
+  Extract<RedirectTargetFact, { readonly kind: 'route' }>,
+  'relation' | 'bounce'
+>
+
 /** What one answered request showed, bound to its host fact-log exchange. */
 export interface SurfaceSighting {
   readonly exchangeId: string
@@ -44,6 +51,8 @@ export interface SurfaceSighting {
   readonly locationTemplate: string | null
   /** The redirect handed over a query or fragment value (`RedirectTargetFact.carriesValue`); left out: none, or no tapped hop shows it. */
   readonly locationCarriesValue?: true | undefined
+  /** Left out: no redirect to a route, no tapped hop shows it, or the row predates the field. */
+  readonly redirectTarget?: RedirectReading | undefined
   /**
    * The query or body parameters whose sent value was the id of an object the app had already served, sorted and distinct (names
    * only; `[]`: none, or no tapped hop shows the request).
@@ -175,6 +184,19 @@ export interface OperationParams {
   readonly sentParams: readonly SentParam[]
   /** Requests there whose names the host could not all read. */
   readonly unreadRequests: number
+  /**
+   * How many undeclared sent inputs no verdict had tested when an earlier session's checkpoint dropped their names (a name may
+   * be data). `sentParams` holds this session's alone, so one sent again counts in both: the work stays owed, never closed.
+   */
+  readonly undeclaredSentCount: number
+}
+
+/** {@link OperationParams} while the ledger grows it, one name per plane and spelling. */
+export interface ParamEntry {
+  readonly declared: Map<string, DeclaredParam>
+  readonly sent: Map<string, SentParam>
+  unreadRequests: number
+  undeclaredSentCount: number
 }
 
 /** One operation with everything recorded about it, each list in first-seen order. */

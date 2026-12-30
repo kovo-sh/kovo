@@ -7,7 +7,7 @@ import {
 } from '../domain.ts'
 import type { RoleAffinity, ThinkingLevel } from '../domain.ts'
 import type { HostRuntime } from './core/fx/host-runtime.ts'
-import type { LlmSpendMeter } from './core/ports/llm-spend.ts'
+import type { LlmSpendMeter, ProviderCallPurpose } from './core/ports/llm-spend.ts'
 import {
   estimatedColdPrefillMs,
   PROVIDER_FAILOVER_WINDOW_BOUNDS,
@@ -51,13 +51,7 @@ export const CONSERVATIVE_FALLBACK_PRICING = {
 
 export type ProviderTimeoutTier = ProviderFailoverTier
 
-export type ProviderCallPurpose =
-  | 'worker'
-  | 'dedupe-judge'
-  | 'approval-safety-judge'
-  | 'patch-author'
-  | 'patch-reviewer'
-  | 'connection'
+export type { ProviderCallPurpose } from './core/ports/llm-spend.ts'
 
 export type PricingSource = 'explicit' | 'default_flash' | 'flash_family_zero_rate' | 'conservative_fallback'
 

@@ -32,9 +32,13 @@ export const VM_HOME = join(homedir(), '.cache', 'kovo', 'vm-loopback')
 /** The `~/.kovo` of {@link VM_HOME}. */
 export const VM_CACHE = join(VM_HOME, '.kovo')
 
-/** The relays of a run with neither a sinkhole nor external services, whose guests route to no live peer. */
+/**
+ * The relays of a run with neither a sinkhole nor external services, whose guests route to no live peer. A scripted peer
+ * answers on nothing it does not declare; `hostForkSnapshots` reads a real one.
+ */
 export const NO_RUN_RELAYS: RunRelayLookup = {
   peerRoutes: new Map(),
+  peerOpenPorts: async () => ({ kind: 'read', tcp: [], udp: [] }),
   sinkholeIpFor: () => undefined,
   extServices: new LabRunExtServices(),
 }

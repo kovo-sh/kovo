@@ -13,6 +13,14 @@
 /** Server `personaHandle` format (src/domain/persona.ts). */
 export const HANDLE_RE = /^[a-z0-9][a-z0-9_-]{0,47}$/
 export const PRIVILEGES = Object.freeze(['viewer', 'member', 'editor', 'admin', 'owner'])
+/** How an account signs in with what the app mails it (`mailSignIns` in `src/domain/persona.ts`). */
+export const MAIL_SIGN_INS = Object.freeze(/** @type {const} */ (['mail-link', 'mail-code']))
+/**
+ * `sso`: through the lab's sign-in provider; `form`: the app's own form, even for an account the provider also has;
+ * `mail-link`, `mail-code`: the app mails the account a link or a code, and there is no password.
+ * `kovo persona --help` prints this list.
+ */
+export const SIGN_IN_VIA = Object.freeze(['sso', 'form', ...MAIL_SIGN_INS])
 const KEYS = Object.freeze(['handle', 'tenant', 'privilege', 'role'])
 
 /**

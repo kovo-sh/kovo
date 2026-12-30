@@ -55,6 +55,8 @@ export type LabCgroupResolution =
       readonly cgroupId: LabCgroupV2Id
       /** The cgroup directory below the cgroup-v2 mount. */
       readonly cgroupPath: string
+      /** The container's init process, as this host numbers it. */
+      readonly initPid: number
     }
   | {
       readonly kind: 'unmapped'
@@ -125,5 +127,6 @@ export async function resolveLabContainerCgroup(
   }
   if ((await inspectInitPid(docker, container, signal)) !== pid)
     return unmapped('pid_changed', `init pid ${pid} changed while its cgroup was read`)
-  return { kind: 'resolved', container, cgroupId: ino.toString() as LabCgroupV2Id, cgroupPath }
+  const cgroupId = ino.toString() as LabCgroupV2Id
+  return { kind: 'resolved', container, cgroupId, cgroupPath, initPid: pid }
 }

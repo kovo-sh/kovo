@@ -5,6 +5,7 @@
  */
 import type { AuthBrowserLocator, AuthBrowserPage } from './auth-browser-driver.ts'
 import { PersonaAuthError } from './persona-auth-types.ts'
+import { seeing } from './sign-in-fields.ts'
 import { brandAcrossModuleCopies } from '../../core/js/module-copy-brand.ts'
 
 export interface MailForm {
@@ -34,8 +35,7 @@ interface FormField {
 }
 
 /** Runs in the page: whose form each field belongs to, and whether that asks for a password. */
-function describeFields(fields: Element[]): FormField[] {
-  const shown = (element: Element): boolean => element.checkVisibility({ visibilityProperty: true })
+function describeFields(fields: Element[], shown: (element: Element) => boolean): FormField[] {
   /** What a field without a form stands with: as far up as the first control that could send it. */
   const around = (field: Element): Element => {
     let holder = field.parentElement ?? field
@@ -80,7 +80,11 @@ export async function mailFormOn(
   const fields = page.locator(identifier)
   const only: MailForm = { field: fields.first(), within: '', asksPassword: false }
   if ((await page.locator(password).count()) === 0) return only
-  const best = firstBy(await fields.evaluateAll(describeFields), ['none', 'hidden', 'shown'])
+  const best = firstBy(await fields.evaluateAll(seeing(describeFields)), [
+    'none',
+    'hidden',
+    'shown',
+  ])
   if (best === undefined) return only
   return {
     field: page.locator(`${identifier} >> nth=${best.at}`),
@@ -91,7 +95,8 @@ export async function mailFormOn(
 
 /**
  * The fields of an account with a password. The address goes beside the password, or into the form that holds one it does not
- * show yet; a page whose forms hold none tells nothing apart, so its first field is the one.
+ * show yet; a page whose forms hold none tells nothing apart, so its first field is the one. On a page that shows no field for
+ * an address, the password is the first one it shows.
  */
 export async function passwordFormOn(
   page: AuthBrowserPage,
@@ -101,15 +106,18 @@ export async function passwordFormOn(
   const fields = page.locator(identifier)
   const secrets = page.locator(password)
   const first = { identifier: fields.first(), password: secrets.first() }
-  if ((await fields.count()) <= 1 && (await page.locator('form').count()) <= 1)
+  const [only, one] = [await fields.count(), await secrets.count()].map(count => count <= 1)
+  if (only && one && (await page.locator('form').count()) <= 1)
     return { ...first, identifierWithin: '', passwordWithin: '' }
-  const asked = await fields.evaluateAll(describeFields)
-  const held = await secrets.evaluateAll(describeFields)
+  const asked = await fields.evaluateAll(seeing(describeFields))
+  const held = await secrets.evaluateAll(seeing(describeFields))
   const field = firstBy(asked, ['shown', 'hidden', 'none'])
   const beside =
     field?.password === 'shown'
       ? held.find(secret => secret.shown && secret.form === field.form)
-      : undefined
+      : field === undefined
+        ? held.find(secret => secret.shown)
+        : undefined
   const secret = beside ?? held[0]
   const withinOf = (of: FormField | undefined): string =>
     of !== undefined && asked.some(other => other.shown && other.form !== of.form)

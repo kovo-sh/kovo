@@ -8,7 +8,6 @@
 import { posix } from 'node:path'
 import { assertNever } from '../../run-status.ts'
 import type {
-  DeclaredParam,
   ParamDeclarationSource,
   ParamName,
   SentParams,
@@ -32,8 +31,8 @@ import {
   type MountRecordResult,
   type ObservedMountFact,
   type OperationParams,
+  type ParamEntry,
   type RunSurfaceSnapshot,
-  type SentParam,
   type SightingUniverse,
   type SurfaceAnswer,
   type SurfaceDiscovery,
@@ -63,19 +62,13 @@ interface OperationEntry {
   liveExemplar: string | null
 }
 
-/** {@link OperationParams} while it grows, one name per plane and spelling. */
-interface ParamEntry {
-  readonly declared: Map<string, DeclaredParam>
-  readonly sent: Map<string, SentParam>
-  unreadRequests: number
-}
-
 const paramSlot = ({ plane, name }: ParamName): string => `${plane}:${name}`
 
 const paramsOf = (e: ParamEntry | undefined): OperationParams => ({
   declaredParams: [...(e?.declared.values() ?? [])],
   sentParams: [...(e?.sent.values() ?? [])],
   unreadRequests: e?.unreadRequests ?? 0,
+  undeclaredSentCount: e?.undeclaredSentCount ?? 0,
 })
 
 /** Facts read back from a checkpoint: an earlier session's, unless they were already another run's. */
@@ -122,6 +115,7 @@ const answerSlot = (a: SurfaceAnswer): string =>
     a.status,
     a.locationTemplate,
     a.locationCarriesValue === true,
+    a.redirectTarget?.bounce ?? null,
     a.wireObservedServedIdParams,
     a.attestedOwners.toSorted(),
   ])
@@ -351,6 +345,7 @@ export class RunSurfaceLedger {
       declaredParams,
       sentParams,
       unreadRequests,
+      undeclaredSentCount,
     } of prior.operations) {
       const entry = this.entryOf(identity)
       for (const param of declaredParams)
@@ -358,6 +353,8 @@ export class RunSurfaceLedger {
       for (const param of sentParams)
         this.recordSentParams(identity.key, { names: [param], unread: false }, param.explored)
       if (unreadRequests > 0) this.paramEntryOf(identity.key).unreadRequests += unreadRequests
+      if (undeclaredSentCount > 0)
+        this.paramEntryOf(identity.key).undeclaredSentCount += undeclaredSentCount
       for (const at of handlers) entry.handlers.add(at)
       for (const s of sources) this.addSource(entry, s)
       entry.spelledInSource ||= spelledInSource
@@ -442,7 +439,12 @@ export class RunSurfaceLedger {
   private paramEntryOf(key: ScopedOperationKey): ParamEntry {
     const known = this.params.get(key)
     if (known !== undefined) return known
-    const entry: ParamEntry = { declared: new Map(), sent: new Map(), unreadRequests: 0 }
+    const entry: ParamEntry = {
+      declared: new Map(),
+      sent: new Map(),
+      unreadRequests: 0,
+      undeclaredSentCount: 0,
+    }
     this.params.set(key, entry)
     return entry
   }

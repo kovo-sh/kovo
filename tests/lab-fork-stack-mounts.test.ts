@@ -356,7 +356,7 @@ async function copyFor(t: TestContext, seed: string, specsOf: (volume: string) =
 
 const SECRET = 'mkdir keys && printf secret > keys/key && chmod 600 keys/key && chmod 700 keys'
 
-describe('on a real engine', { skip, timeout: 120_000 }, () => {
+describe('on a real engine', { skip, concurrency: true, timeout: 120_000 }, () => {
   const pair = (a: string, b: string) => (volume: string) => [
     web(a, vol(volume, '/v')),
     worker(b, vol(volume, '/in', { subpath: 'keys' })),

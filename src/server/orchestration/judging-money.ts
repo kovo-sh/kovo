@@ -3,15 +3,12 @@
  * the run's one spend ledger (`engine/llm-spend-ledger.ts#judgingAccount`).
  */
 import { readTier2AttorneyConfig } from '../core/config/index.ts'
-import type { LlmCallRates } from '../core/ports/llm-spend.ts'
+import { RECORDED_JUDGING_USE, type RecordedUse } from '../core/budgets/run-safety-budgets-llm.ts'
 import type { JudgingPrices } from '../engine/judging-money.ts'
 import { ATTORNEY_BASH_TOOL } from '../engine/coding-swarm/tool-surface.ts'
 import type { JudgingAccount } from '../engine/llm-spend-ledger.ts'
-import {
-  resolveProviderRuntimePolicy,
-  type ProviderCallPurpose,
-} from '../provider-runtime-policy.ts'
-import { maxCallCostUsd } from '../runtime/llm/provider-core-options.ts'
+import { resolveProviderRuntimePolicy } from '../provider-runtime-policy.ts'
+import { estimateCostUsd, maxCallCostUsd } from '../runtime/llm/provider-core-options.ts'
 import { estimatedRequestBytes } from '../runtime/llm/provider-core-stream.ts'
 import { assertNever } from '../../shared/run-status.ts'
 import { deriveVerifiedCvss31 } from '../verify/cvss-v31.ts'
@@ -70,20 +67,24 @@ export function judgingPricesOf({
   if (config.kind === 'off' || turnSource === 'null' || graph.backend === null) return null
   const [profile] = attorneyPoolOf(config, graph.profiles)
   if (profile === undefined) return null
-  const mostOf = (purpose: ProviderCallPurpose) => {
-    const { maxTokens } = resolveProviderRuntimePolicy(profile, { role: 'tactical', purpose })
-    return (requestBytes: number, listed: LlmCallRates | null): number =>
-      maxCallCostUsd(profile, requestBytes, maxTokens, listed)
+  const { maxTokens } = resolveProviderRuntimePolicy(profile, {
+    role: 'tactical',
+    purpose: 'worker',
+  })
+  const priceOf = (use: RecordedUse): number => {
+    const { uncachedInputTokens, cachedInputTokens, outputTokens } = use
+    const inputTokens = uncachedInputTokens + cachedInputTokens
+    return estimateCostUsd(profile, inputTokens, outputTokens, cachedInputTokens)
   }
-  const reportUsd = mostOf('dedupe-judge')
   return {
     model: profile.model,
     emptyRequestBytes: estimatedRequestBytes([defenseAttorneySystemPromptOf(), ATTORNEY_BASH_TOOL]),
-    callUsd: mostOf('worker'),
-    // A check that reads before it reports (`fact-check-tools.ts`) sends its request once more. The few words of a read call,
-    // and any further read, are paid from what the ceilings leave over. This keeps money; it limits no check's calls.
-    checkUsd: (requestBytes, listed) =>
-      maxCallCostUsd(profile, requestBytes, 0, listed) + reportUsd(requestBytes, listed),
+    recordedUsd: {
+      judge: priceOf(RECORDED_JUDGING_USE.judge),
+      check: priceOf(RECORDED_JUDGING_USE.check),
+    },
+    callUsd: (requestBytes, outputTokens, listed) =>
+      maxCallCostUsd(profile, requestBytes, Math.min(outputTokens, maxTokens), listed),
   }
 }
 

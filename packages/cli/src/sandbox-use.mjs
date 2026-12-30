@@ -1,9 +1,10 @@
 // What Kovo asks about the sandbox before it restarts it: whether a scan needs it, and whether it can limit containers.
+import { detectActiveScans, listActiveScans } from './active-scans.mjs'
 import { askEngineLimits } from './container-limits.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { labEngine } from './lab-engine.mjs'
 import { checkHealth, resolveConnection } from './rpc.mjs'
-import { detectActiveScans, listActiveScans, resolveStackConfig } from './stack.mjs'
+import { resolveStackConfig } from './stack-engine.mjs'
 
 /**
  * What runs in the sandbox, for a runtime that wants to stop the engine: the Kovo server says whether a scan has not finished.

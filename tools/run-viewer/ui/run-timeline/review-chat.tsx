@@ -10,6 +10,7 @@ import { Explained } from './detail-parts.tsx'
 import { isBlank, LongTextView } from './long-text.tsx'
 import { fmtClock, fmtDuration } from './model.ts'
 import { leadResult, leadStatus, words } from './post-loop-rows.ts'
+import { turnRowNote, type ReviewStep } from './review-turn-rows.ts'
 import { skipSentence } from './skip-reasons.ts'
 import { StatusLabel } from './timeline-table.tsx'
 
@@ -62,6 +63,28 @@ function Labelled({
     <div className="min-w-0">
       <span className="text-[11.5px] font-medium text-fg-subtle">{label}</span>
       <LongTextView text={text} show={show} className={PARAGRAPH} />
+    </div>
+  )
+}
+
+/**
+ * Above the turns of a review: the timeline row that counts the turn in view. Always there, so that it never moves the turns.
+ */
+export function TurnRowNote({
+  steps,
+  turn,
+}: {
+  steps: readonly ReviewStep[]
+  turn: number | null
+}) {
+  const note = turnRowNote(steps, turn)
+  return (
+    <div
+      data-testid="turn-row-note"
+      className="flex-none border-b border-line px-3.5 py-1.5 text-[12px] leading-[17px] text-fg-muted"
+    >
+      <p className="m-0 font-medium">{note?.title ?? 'Current turn'}</p>
+      <p className="m-0">{note?.text ?? 'Its time is not recorded yet.'}</p>
     </div>
   )
 }

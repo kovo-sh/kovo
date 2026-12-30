@@ -14,7 +14,9 @@
  *   - every canary layout whose hex draw rides the wire unbroken binds (default `kovo_tc_` seed included); a `uuid`
  *     layout or a script-chosen literal never arms;
  *   - four clean twins reject at 0 FP: an unguessable share token, an intentional public publish, an intervening owner
- *     write inside `[plant, probe]`, and another tenant served the source read (no outsider refusal).
+ *     write inside `[plant, probe]`, and another tenant served the source read (no outsider refusal);
+ *   - with one configured persona every anonymous control is still sent and judged, and neither the vulnerable app nor the
+ *     `outsider_served` twin confirms (`single_tenant_scope_unattested`): a persona count proves no tenant line.
  */
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
@@ -118,12 +120,15 @@ interface Choreography {
   readonly index: boolean
 }
 
-function script(c: Choreography): string {
+function script(c: Choreography, outsiderExports = true): string {
   const download = c.index
     ? `const index = await kovo.control('index', () => kovo.users.anon.fetch('/api/records/export'))
 const file = (await index.json()).files.at(-1)`
     : 'const file = (await ex.json()).url'
-  return `await kovo.user('outsider').fetch('/api/records/77/export', { method: 'POST' })
+  const outsider = outsiderExports
+    ? "await kovo.user('outsider').fetch('/api/records/77/export', { method: 'POST' })"
+    : ''
+  return `${outsider}
 const rec = '${REC}'
 await kovo.control('plant', () => kovo.user('owner').fetch(rec, { method: 'PUT', json: { notes: ${c.mint} } }))
 ${c.afterPlant}
@@ -141,15 +146,24 @@ const BASE: Choreography = {
   index: false,
 }
 
-async function prove(t: TestContext, mode: AppMode, c: Choreography) {
+async function prove(
+  t: TestContext,
+  mode: AppMode,
+  c: Choreography,
+  tenants: Readonly<Partial<Record<Who, string>>> = TENANT,
+) {
   const { handler, secretOf } = app(mode)
   const listener = await listenDisposable(t, handler)
-  const { host, counters, close } = exportedArtifactLiveHost(listener.origin, TENANT, secretOf)
+  const { host, counters, close } = exportedArtifactLiveHost(
+    listener.origin,
+    tenants as Readonly<Record<Who, string>>,
+    secretOf,
+  )
   t.after(close)
   const out = await host.runProofScript({
     oracle: 'exported_artifact_download',
     ...(c.index ? { mode: 'anon_index' } : {}),
-    script: script(c),
+    script: script(c, 'outsider' in tenants),
   })
   return { out, counters }
 }
@@ -245,4 +259,22 @@ describe('P27-KU4 live exported_artifact_read producer (real host -> live egress
     assert.ok(evaluated(counters) >= 1, 'the request reaches the kernel')
     assert.match(out.hint ?? '', /outsider_not_refused/)
   })
+
+  for (const [mode, reason] of [
+    ['vulnerable', /single_tenant_scope_unattested/],
+    ['outsider_served', /single_tenant_scope_unattested/],
+    ['share_token', /artifact_capability_url_unproven/],
+    ['public_publish', /anon_not_auth_guarded/],
+  ] as const)
+    it(`one configured persona, ${mode}: judged by the kernel on every wire check, never confirmed`, async t => {
+      const { out, counters } = await prove(t, mode, BASE, { owner: 'tenant-a' })
+      assert.equal(out.confirmed, false)
+      assert.match(out.hint ?? '', reason)
+      const count = (name: string) =>
+        counters.get(`coding_prove.exported_artifact_read.${name}`) ?? 0
+      assert.ok(count('provenance_bound.sync') >= 1, 'the round is armed')
+      assert.ok(evaluated(counters) >= 1, 'the request reaches the kernel')
+      if (mode === 'vulnerable')
+        assert.ok(count('causal_rejected.causal_boundary_uncontrolled') >= 1)
+    })
 })
