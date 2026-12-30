@@ -30,6 +30,9 @@ import {
 import { listenDisposable } from './helpers/disposable.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 
+// Process-wide: the rounds below run side by side, and `node --test` gives each file its own process.
+PROVE_OOB_DRAIN_WINDOW.narrowForTests(300)
+
 const PUBLIC_BASE = 'http://198.18.0.10:8080'
 const OVERLAP = 'oob_internal_control_overlap'
 const SEND =
@@ -47,7 +50,6 @@ async function relayBroker(t: TestContext): Promise<CanaryBroker> {
 
 /** One round against a webhook that answers nothing it fetched; `fetches: false` is its clean twin. */
 async function prove(t: TestContext, broker: CanaryBroker, fetches: boolean, script: string) {
-  using _narrow = PROVE_OOB_DRAIN_WINDOW.narrowForTests(300)
   const { origin } = await listenDisposable(t, async (req, res) => {
     let raw = ''
     for await (const chunk of req) raw += String(chunk)
@@ -112,17 +114,19 @@ describe('blind OOB carriers advertised on a relay run', () => {
       for (const c of carriers) assert.ok(rungs.includes(c), `${from}: ${c} is a planner rung`)
     }
     // The two hints spell out one script: each distinct script runs once.
-    for (const [script, from] of new Map(taught.map(x => [x.script, x.from]))) {
-      const { out, counters } = await prove(t, broker, true, script)
-      assert.equal(out.confirmed, true, `${from}: ${JSON.stringify(out)}`)
-      assert.ok(
-        (counters['coding_prove.oob.causal.confirmed.internal_imds_boundary'] ?? 0) > 0,
-        from,
-      )
-      const clean = await prove(t, broker, false, script)
-      assert.equal(clean.out.confirmed, false, from)
-      assert.equal(clean.out.reasonCode, 'oob_no_connection_hit', from)
-    }
+    const scripts = [...new Map(taught.map(x => [x.script, x.from]))]
+    await Promise.all(
+      scripts.map(async ([script, from]) => {
+        const [vulnerable, clean] = await Promise.all(
+          [true, false].map(fetches => prove(t, broker, fetches, script)),
+        )
+        assert.equal(vulnerable?.out.confirmed, true, `${from}: ${JSON.stringify(vulnerable?.out)}`)
+        const tier = 'coding_prove.oob.causal.confirmed.internal_imds_boundary'
+        assert.ok((vulnerable?.counters[tier] ?? 0) > 0, from)
+        assert.equal(clean?.out.confirmed, false, from)
+        assert.equal(clean?.out.reasonCode, 'oob_no_connection_hit', from)
+      }),
+    )
   })
 
   it('a blind internal probe rejects and is steered to a confirmable proof, not to another internal probe', async t => {
