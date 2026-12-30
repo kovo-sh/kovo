@@ -341,6 +341,22 @@ export function dockerPurge(ctx, { home, config, ownedRuntime }) {
     ]
   }
 
+  /**
+   * The images of Kovo and of its labs, which an uninstall without `--purge` leaves in the user's Docker: often the most of what stays.
+   * @param {Docker} docker @param {(args: string[]) => string} command @param {import('./lab-scope.mjs').LabScope} scope
+   */
+  const imagesStay = async (docker, command, scope) => {
+    try {
+      const images = (await readImages(docker)).filter(image => isKovoImage(image) && !isOtherLabImage(image, scope))
+      if (images.length === 0) return null
+      return `Kovo's images stay in your Docker, too: ${listed(images)}. To delete them, once no container uses them: ` +
+        `\`${command(['image', 'rm', ...images.flatMap(imageRefs)])}\`.`
+    } catch (error) {
+      return `Kovo's images stay in your Docker, too, but Docker did not list them (${redactText(error?.message ?? error)}). ` +
+        `\`${command(['image', 'ls'])}\` does.`
+    }
+  }
+
   /** The labs step of an uninstall without `--purge`, once its stack is down. @returns {Promise<StepResult>} */
   const keepLabs = async () => {
     const runtime = await stackRuntime(ctx, config)
@@ -357,7 +373,8 @@ export function dockerPurge(ctx, { home, config, ownedRuntime }) {
     if (running.length > 0) return { kind: 'failed', detail: `Kovo could not stop ${running.join('; ')}.` }
     const kept = labs.length > 0 ? labsKeptNote(labs) : null
     const others = keptLabsNote(scope)
-    report.notes.push(...[kept, others].filter(note => note !== null))
+    const images = state === null ? null : await imagesStay(docker, args => printedCommand('docker', argsOn(runtime, args), ctx), scope)
+    report.notes.push(...[kept, others, images].filter(note => note !== null))
     const and = others === null ? '' : ` ${others}`
     if (labs.length > 0) return { kind: 'done', detail: `Stopped and kept ${labs.length} lab(s).${and}` }
     return { kind: 'skipped', reason: `This Kovo had no lab.${and}` }
