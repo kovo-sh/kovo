@@ -3,7 +3,8 @@
  * server (no Docker, no network, temp dirs only):
  *   - every service's newest lines, both streams in the order they were written, stopped services included;
  *   - every value of `.kovo/.env` is replaced, also URL-, HTML- and JSON-escaped and as the lines of a PEM key;
- *   - nothing of Kovo's own containers or of another lab is ever asked for;
+ *   - nothing of what Kovo puts into every lab, or of another lab, is ever asked for;
+ *   - Kovo's Firebase sign-in service and its Supabase are read only when they are asked for by name;
  *   - one service, `--tail` and `--since` reach the engine; a wrong one is a usage error that says what to pass.
  */
 import assert from 'node:assert/strict'
@@ -49,7 +50,7 @@ function fakeEngine(rows, logs) {
 }
 
 /** A lab of `web` and `db`, beside Kovo's own containers and another lab; `env` is its `.kovo/.env`. */
-function world(t, env, logs) {
+function world(t, env, logs, more = []) {
   const h = harness(t)
   mkdirSync(join(h.repo, '.kovo'))
   writeFileSync(join(h.repo, '.kovo', 'lab.json'), '{}')
@@ -63,6 +64,7 @@ function world(t, env, logs) {
       { project, id: 'c-gate', service: 'kovo-egress', status: 'Up 3 minutes (healthy)' },
       { project, id: 'c-trust', service: 'kovo-trust', status: 'Exited (0) 3 minutes ago' },
       { project, id: 'c-build', service: '', status: 'Up 1 minute' },
+      ...more.map(service => ({ project, id: `c-${service}`, service, status: 'Up 1 minute' })),
       { project: 'kovo', id: 'c-kovo', service: 'kovo', status: 'Up 1 hour' },
       { project: 'kovo-lab-other-0123abcd', id: 'c-other', service: 'web', status: 'Up 1 hour' },
     ],
@@ -240,6 +242,33 @@ test('a wrong service or range is a usage error, and nothing is read', async t =
     assert.match(data.message, says)
   }
   assert.deepEqual(readIds(calls), [])
+})
+
+test("Kovo's Firebase and Supabase are read by their names, and left out without one", async t => {
+  const copies = ['kovo-firebase', 'supabase-auth', 'supabase-migrate']
+  const { calls, run } = world(t, '', { 'c-web': ok(''), 'c-db': DB }, copies)
+  const { data } = await run([])
+  assert.deepEqual(
+    data.logs.map(log => log.name),
+    ['db', 'web'],
+  )
+  assert.match(
+    data.message,
+    /lines of db, web, .* by its name: kovo-firebase, supabase-auth, supabase-migrate\./,
+  )
+  assert.deepEqual(readIds(calls).sort(), ['c-db', 'c-web'])
+
+  const said = Object.fromEntries(
+    copies.map(name => [`c-${name}`, ok(lines([1, `${name} says`]))]),
+  )
+  const named = world(t, '', said, copies)
+  for (const name of copies) {
+    const { envelope, data: one } = await named.run([name])
+    assert.equal(envelope.status, 'ok', name)
+    assert.deepEqual(one.logs, [
+      { kind: 'read', name, state: 'Up 1 minute', lines: [`${name} says`] },
+    ])
+  }
 })
 
 test('a lab that is down says how to boot it, and an unreachable engine how to start it', async t => {

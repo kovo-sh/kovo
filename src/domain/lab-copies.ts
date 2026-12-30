@@ -75,7 +75,7 @@ export type LabCopyRefusalKind =
   | 'unknown_frozen'
   | 'unknown_copy'
   | 'lab_not_running'
-  /** The lab runs something beside one app and one database (Kovo's own containers do not count). */
+  /** The lab runs something beside one app and one database (what Kovo puts into every lab does not count). */
   | 'other_service'
   | 'no_database_on_disk'
   | 'data_in_memory'
