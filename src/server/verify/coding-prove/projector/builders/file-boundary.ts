@@ -170,13 +170,14 @@ const sealed = (
   custody,
   probeId: variant.exchangeId,
   blindRead,
-  relay: v =>
-    relayFileBoundary(
-      v,
-      variant,
-      cited.map(e => e.exchangeId),
-      readFacts,
-    ),
+  relay: v => {
+    const ids = cited.map(e => e.exchangeId)
+    const result = relayFileBoundary(v, variant, ids, readFacts)
+    // The planted path a confirmation crossed to: the engine reads which request input carried it off the wire.
+    return result.confirmed && 'sentinel' in custody
+      ? { ...result, receipt: { ...result.receipt, sentinelPath: custody.sentinel.path } }
+      : result
+  },
 })
 
 /** The round as recorded, or the sensor-fenced re-run of its blind read. */

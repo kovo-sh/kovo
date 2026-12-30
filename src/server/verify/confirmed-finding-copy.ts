@@ -163,7 +163,7 @@ export type KernelCustodyTenancy =
 
 /** Host facts a kernel producer resolves its custody tenancy from (fact-log tenant bindings, never worker prose). */
 export interface KernelCustodyTenancyFacts {
-  /** The confirming route's declared persona pairing; `null` for an oracle outside the route table. */
+  /** The persona pairing a confirm of the route crossed (`confirmedPairingOf`); `null` for an oracle outside the route table. */
   readonly pairing: PersonaPairing | null
   /** The confirming route settles an AuthZ class (its row declares `nonAuthz: false`); `false` outside the route table. */
   readonly authzRoute: boolean

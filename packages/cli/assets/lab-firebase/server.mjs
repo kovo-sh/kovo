@@ -1,16 +1,17 @@
 // A strict Firebase sign-in service for a Kovo lab: it answers the calls of the real one (`identitytoolkit`,
-// `securetoken`) as recorded in `tests/fixtures/firebase-expected.json`, so an app that signs its users in with
-// Firebase runs without a Google account. The app keeps calling Google's host names; the lab leads them here, with a
-// certificate the app trusts. Mailed links open a page of its own on the project's `authDomain`. Any other address
-// answers 404, or goes to the lab's stand-in for Google where the host is shared with it (`hosts.mjs`): this file is
-// the one place that splits them. Start: `node server.mjs <settings.json>` (`settings.mjs`). The log names calls and
-// answers, never a key, a password, a token or an address.
+// `securetoken`) as recorded in `tests/fixtures/firebase-expected.json`, and a few calls of an app's server as Google
+// describes them (`administrator.mjs`), so an app that signs its users in with Firebase runs without a Google account.
+// The app keeps calling Google's host names; the lab leads them here, with a certificate the app trusts. Mailed links open
+// a page of its own on the project's `authDomain`. Any other address answers 404, or goes to the lab's stand-in for Google
+// where the host is shared with it (`hosts.mjs`): this file is the one place that splits them.
+// Start: `node server.mjs <settings.json>` (`settings.mjs`). The log names calls and answers, never a key, a password, a
+// token or an address.
 import { mkdirSync, readFileSync, realpathSync } from 'node:fs'
 import https from 'node:https'
 import { fileURLToPath } from 'node:url'
 import { createAccountCalls } from './accounts.mjs'
 import { ACTION_PATH, createActionPage } from './action-page.mjs'
-import { createAdministrator } from './administrator.mjs'
+import { createAdministrator, TOKEN_ADDRESSES } from './administrator.mjs'
 import { noWebKey, Refusal, wrongWebKey } from './answers.mjs'
 import { certificateOf } from './certificate.mjs'
 import { createCodes } from './codes.mjs'
@@ -39,6 +40,8 @@ const OLD_NAMES = {
 }
 const OLD_PATH = '/identitytoolkit/v3/relyingparty/'
 const TOKEN_KEYS_PATH = '/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com'
+/** The same keys as a JSON Web Key Set (RFC 7517), for a server that checks tokens with a plain JWT library. */
+const TOKEN_KEY_SET_PATH = '/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com'
 
 /**
  * @typedef {{ url: URL, headers: import('node:http').IncomingHttpHeaders, body: string }} Asked
@@ -75,6 +78,16 @@ function createRoutes({ settings, now, log }) {
   const certificate = (key, name) => ({ [key.id]: certificateOf(key.privateKey, name) })
   const tokenKeys = certificate(keys.idTokens, 'securetoken.system.gserviceaccount.com')
   const cookieKeys = certificate(keys.cookies, 'session.firebase.google.com')
+  const { kty, n, e } = keys.idTokens.publicKey.export({ format: 'jwk' })
+  const tokenKeySet = { keys: [{ kty, alg: 'RS256', use: 'sig', kid: keys.idTokens.id, n, e }] }
+  // As Google publishes it for a project (OpenID Connect Discovery 1.0).
+  const aboutIssuer = {
+    issuer: `https://securetoken.google.com/${settings.project}`,
+    jwks_uri: `https://www.googleapis.com${TOKEN_KEY_SET_PATH}`,
+    response_types_supported: ['id_token'],
+    subject_types_supported: ['public'],
+    id_token_signing_alg_values_supported: ['RS256'],
+  }
 
   /** @param {Route['answer']} answer @returns {Route['answer']} */
   const withWebKey = answer => asked => {
@@ -83,12 +96,14 @@ function createRoutes({ settings, now, log }) {
     if (given.some(key => key !== keys.webKey)) throw wrongWebKey()
     return answer(asked)
   }
-  /** @param {string} project @param {import('./accounts.mjs').Call} call @returns {Route['answer']} */
-  const asAdministrator = (project, call) => asked => {
+  /** @param {string} project @param {Route['answer']} answer @returns {Route['answer']} */
+  const forAdministrator = (project, answer) => asked => {
     administrator.check(asked.headers.authorization)
     if (project !== settings.project) throw noWebKey()
-    return call(json(asked.body))
+    return answer(asked)
   }
+  /** @param {string} project @param {import('./accounts.mjs').Call} call */
+  const asAdministrator = (project, call) => forAdministrator(project, ({ body }) => call(json(body)))
   /** @type {Route} */
   const aboutProject = {
     call: 'projects',
@@ -100,6 +115,16 @@ function createRoutes({ settings, now, log }) {
 
   /** @param {string} path @returns {Route | undefined} */
   function administratorCall(path) {
+    const [, of] = /^\/v1\/projects\/([^/:]+)\/accounts$/.exec(path) ?? []
+    if (of !== undefined) {
+      const create = asAdministrator(of, administrator.create)
+      const answer = asked => {
+        // Without a credential Google looks for a web key here, and says no as it does where that is missing.
+        if (!asked.headers.authorization) throw noWebKey()
+        return create(asked)
+      }
+      return { call: 'admin accounts', answer }
+    }
     const [, project, name] = /^\/v1\/projects\/([^/:]+)(?::createSessionCookie|\/accounts:(\w+))$/.exec(path) ?? []
     if (project === undefined) return undefined
     if (name === undefined) return { call: 'admin createSessionCookie', answer: asAdministrator(project, administrator.createSessionCookie) }
@@ -107,16 +132,24 @@ function createRoutes({ settings, now, log }) {
     return call && { call: `admin accounts:${name}`, answer: asAdministrator(project, call) }
   }
 
-  /** The hosts this server stands in for. @type {Record<string, (method: string, path: string, body: string) => Route | undefined>} */
+  /** The hosts this server stands in for. @type {Record<string, (method: string, path: string) => Route | undefined>} */
   const hosts = {
     'identitytoolkit.googleapis.com': (method, path) => {
-      if (method === 'GET') return path === '/v1/projects' ? aboutProject : undefined
+      if (method === 'GET') {
+        const [, project] = /^\/v1\/projects\/([^/:]+)\/accounts:batchGet$/.exec(path) ?? []
+        if (project !== undefined) {
+          const answer = forAdministrator(project, ({ url }) => administrator.batchGet(url.searchParams))
+          return { call: 'admin accounts:batchGet', answer }
+        }
+        return path === '/v1/projects' ? aboutProject : undefined
+      }
       const [, name] = /^\/v1\/accounts:(\w+)$/.exec(path) ?? []
       return name === undefined ? administratorCall(path) : accountCall(name)
     },
     'www.googleapis.com': (method, path) => {
       if (method === 'GET') {
         if (path === TOKEN_KEYS_PATH) return { call: 'token keys', answer: () => tokenKeys }
+        if (path === TOKEN_KEY_SET_PATH) return { call: 'token key set', answer: () => tokenKeySet }
         if (path === `${OLD_PATH}publicKeys`) return { call: 'cookie keys', answer: () => cookieKeys }
         return path === `${OLD_PATH}getProjectConfig` ? aboutProject : undefined
       }
@@ -127,12 +160,32 @@ function createRoutes({ settings, now, log }) {
       method === 'POST' && path === '/v1/token'
         ? { call: 'token', answer: withWebKey(({ body }) => sessions.renew(new URLSearchParams(body))) }
         : undefined,
-    'oauth2.googleapis.com': (method, path, body) =>
-      method === 'POST' && path === '/token' && (settings.googleStandIn === null || administrator.asksAsAccount(new URLSearchParams(body)))
-        ? { call: 'access token', answer: ({ body }) => administrator.accessToken(new URLSearchParams(body)) }
+    'securetoken.google.com': (method, path) =>
+      method === 'GET' && path === `/${settings.project}/.well-known/openid-configuration`
+        ? { call: 'token issuer', answer: () => aboutIssuer }
         : undefined,
+    'iamcredentials.googleapis.com': (method, path) => {
+      const [, account] = /^\/v1\/projects\/-\/serviceAccounts\/([^/:]+):signBlob$/.exec(path) ?? []
+      if (method !== 'POST' || account === undefined) return undefined
+      const answer = ({ headers, body }) => administrator.signBlob(headers.authorization, account)(json(body))
+      return { call: 'signBlob', answer }
+    },
   }
-  return { hosts, actionPage: createActionPage({ settings, keys, calls }) }
+
+  /** A request for an access token, which Google takes at more than one address. @returns {Route | undefined} */
+  function tokenCall(/** @type {string} */ address, /** @type {string} */ body) {
+    if (!TOKEN_ADDRESSES.includes(address)) return undefined
+    const form = new URLSearchParams(body)
+    if (settings.googleStandIn !== null && !administrator.asksAsAccount(form)) return undefined
+    return { call: 'access token', answer: () => administrator.accessToken(form, address) }
+  }
+
+  /** @param {string} host @param {string} method @param {string} path @param {string} body @returns {Route | undefined} */
+  function routeOf(host, method, path, body) {
+    const route = Object.hasOwn(hosts, host) ? hosts[host](method, path) : undefined
+    return route ?? (method === 'POST' ? tokenCall(`https://${host}${path}`, body) : undefined)
+  }
+  return { routeOf, actionPage: createActionPage({ settings, keys, calls }) }
 }
 
 /** @param {import('node:http').IncomingMessage} req */
@@ -148,7 +201,7 @@ async function readBody(req) {
  */
 export async function startLabFirebase({ settings, now = Date.now, log = console.log }) {
   const { host, port, certFile, keyFile } = settings.listen
-  const { hosts, actionPage } = createRoutes({ settings, now, log })
+  const { routeOf, actionPage } = createRoutes({ settings, now, log })
 
   /** @param {string} call @param {number} status @param {string} code @param {object} body @returns {Answer} */
   const jsonAnswer = (call, status, code, body) => {
@@ -205,7 +258,7 @@ export async function startLabFirebase({ settings, now = Date.now, log = console
         return { call: 'action page', status, code, headers: { ...NOT_KEPT, ...headers }, body: text }
       })
     }
-    const route = isAsked && Object.hasOwn(hosts, name) ? hosts[name](method, path, body) : undefined
+    const route = isAsked ? routeOf(name, method, path, body) : undefined
     const { googleStandIn } = settings
     if (route === undefined && googleStandIn !== null && SHARED_HOSTS.includes(name))
       return orFailure('handed on', async () => ({ call: 'handed on', code: '-', ...(await handOn(googleStandIn, req, raw)) }))

@@ -1,7 +1,7 @@
 /**
  * The Defense-Attorney's ONE terminal tool:
  * `submit_verdict({ violationCase, steelmanDefense, platformGlobalAuthority, executedBranchData, executedBranchPolicy,
- * restrictionBasis, requirementBasis, label, missingFact?, addressedDenials?, citations })`.
+ * restrictionBasis, requirementBasis, label, missingFact?, acquittalGrant?, addressedDenials?, citations })`.
  *
  * The schema is minted per call: `label` is an enum in the host-drawn per-call permutation of the three labels, and the
  * property order puts `violationCase` then `steelmanDefense` first (both sides are argued before the choice). A citation is just a
@@ -26,7 +26,8 @@
  * sides: the `unguarded_path` lines and the `restriction` lines. `missingFact` is optional: what an `INSUFFICIENT_EVIDENCE` lacks
  * (telemetry alone, it settles nothing). `addressedDenials` is offered only when the case file marks recorded refusals of
  * this actor on the probed entity (`ReviewPremise.conflictingDenials`): an acquittal answers each, and one it leaves out
- * still decodes, but settles no acquittal (`reviewer-reply.ts#acquittalGapOf`). JSON key order is never read: provider
+ * still decodes, but settles no acquittal (`reviewer-reply.ts#acquittalGapsOf`). `acquittalGrant` is always offered and
+ * never required: left out it decodes `unstated`, which only an acquittal that rests on a grant owes. JSON key order is never read: provider
  * tool-call serializers may reorder keys (e.g. alphabetically), so a valid verdict never depends on it. In the live
  * attorney loop a rejection is the tool result (`submitVerdictRejectionText`) and the model resubmits; a conversation
  * that ends without a valid verdict settles `abstain` / `malformed_reply`. A self-contradicting conviction is not a
@@ -35,6 +36,7 @@
  */
 import { assertNever } from '../../../shared/run-status.ts'
 import {
+  type AcquittalGrant,
   type AddressedDenial,
   type DefenseAttorneyLabel,
   type DefenseAttorneyReply,
@@ -42,12 +44,14 @@ import {
   type ParsedDefenseAttorneyReply,
 } from './reviewer-reply.ts'
 import {
+  ACQUITTAL_CLAIM_KINDS,
   CITATION_ROLES,
   CONVICTING_BASES_TEXT,
   FACT_VALUES,
   factDescriptionOf,
   missingCitationRoleOf,
   offeredBasesOf,
+  settlingCheckOf,
   SOURCE_FACT_KEYS,
   type ReviewPremise,
   type RoledCitation,
@@ -100,8 +104,8 @@ const SELF_CONTRADICTIONS = {
     'restriction for that branch: either way the access is INTENTIONALLY_OPEN_OR_UNSPECIFIED.',
   restriction_contradicts_role_or_scope_grant:
     'executedBranchPolicy authorized_by_role_or_scope says the executed branch explicitly grants this ' +
-    "actor's role or scope this action or these fields, so the access is INTENTIONALLY_OPEN_OR_UNSPECIFIED by " +
-    "the source's own grant: a guard on a sibling branch or another action, or a filter on a different entity, " +
+    "actor's role or scope this action and the fields it reads or sets, so the access is " +
+    "INTENTIONALLY_OPEN_OR_UNSPECIFIED by the source's own grant: a guard on a sibling branch or another action, or a filter on a different entity, " +
     'never overrules it.',
   restriction_contradicts_restriction_basis:
     'the basis you stated does not support EXPLICIT_RESTRICTION_VIOLATED for this operation and actor class. ' +
@@ -146,6 +150,7 @@ export interface SubmitVerdictToolSchema {
 
 const ADDRESSED_DENIALS_KEY = 'addressedDenials'
 const MISSING_FACT_KEY = 'missingFact'
+const ACQUITTAL_GRANT_KEY = 'acquittalGrant'
 /** The required arguments (`optionalKeysOf` are the others). */
 const REQUIRED_KEYS: readonly string[] = [
   'violationCase',
@@ -160,6 +165,7 @@ const REQUIRED_KEYS: readonly string[] = [
 ]
 const optionalKeysOf = ({ conflictingDenials }: ConflictOffer): readonly string[] => [
   MISSING_FACT_KEY,
+  ACQUITTAL_GRANT_KEY,
   ...(conflictingDenials.length === 0 ? [] : [ADDRESSED_DENIALS_KEY]),
 ]
 const CITATION_KEYS: readonly string[] = ['path', 'startLine', 'endLine', 'role']
@@ -227,6 +233,28 @@ const addressedDenialsProperty = ({
         },
       }
 
+/** What an acquittal that rests on a grant says of it; each kind is defined by the check that settles it. */
+const ACQUITTAL_GRANT_PROPERTY = {
+  type: 'object',
+  description:
+    'Only with INTENTIONALLY_OPEN_OR_UNSPECIFIED under executedBranchPolicy authorized_by_role_or_scope. ' +
+    `${ACQUITTAL_CLAIM_KINDS.map(kind => `${kind}: settled by ${settlingCheckOf(kind)}`).join('; ')}.`,
+  properties: {
+    claim: {
+      type: 'string',
+      enum: [...ACQUITTAL_CLAIM_KINDS],
+      description: 'What violationCase claims this actor lacks.',
+    },
+    decides: {
+      type: 'string',
+      enum: [...ACQUITTAL_CLAIM_KINDS],
+      description: 'What the check you cite as the grant decides.',
+    },
+  },
+  required: ['claim', 'decides'],
+  additionalProperties: false,
+} as const
+
 /** The per-call schema: `label` offered exactly in `labels` order, each fact the values its premise leaves. */
 export function submitVerdictTool(offer: VerdictOffer): SubmitVerdictToolSchema {
   return {
@@ -253,6 +281,7 @@ export function submitVerdictTool(offer: VerdictOffer): SubmitVerdictToolSchema 
           description:
             'Only with INSUFFICIENT_EVIDENCE: the exact, concrete wire or source fact whose absence prevents a decision.',
         },
+        [ACQUITTAL_GRANT_KEY]: ACQUITTAL_GRANT_PROPERTY,
         ...addressedDenialsProperty(offer),
         citations: {
           type: 'array',
@@ -312,6 +341,18 @@ function addressedDenialsOf(
     parsed.push({ denial: offered.ref, permittedBecause })
   }
   return parsed
+}
+
+/** The stated grant of a call (`unstated` when it left it out), or `null` when what it sent is not one. */
+function acquittalGrantOf(raw: unknown): AcquittalGrant | null {
+  if (raw === undefined) return { kind: 'unstated' }
+  if (!isRecord(raw)) return null
+  const { claim, decides, ...unknown } = raw
+  const claimed = ACQUITTAL_CLAIM_KINDS.find(k => k === claim)
+  const decided = ACQUITTAL_CLAIM_KINDS.find(k => k === decides)
+  return claimed === undefined || decided === undefined || Object.keys(unknown).length > 0
+    ? null
+    : { kind: 'stated', claim: claimed, decides: decided }
 }
 
 /** The contradiction a conviction draws from its own `key` fact (exhaustive: a new fact is a `tsc` error here). */
@@ -394,6 +435,12 @@ export function decodeSubmitVerdict(raw: unknown, offer: VerdictOffer): SubmitVe
   const addressedDenials = addressedDenialsOf(raw[ADDRESSED_DENIALS_KEY], offer)
   if (typeof addressedDenials === 'string')
     return { kind: 'malformed', reason: 'addressed_denials_malformed', detail: addressedDenials }
+  const acquittalGrant = acquittalGrantOf(raw[ACQUITTAL_GRANT_KEY])
+  if (acquittalGrant === null)
+    return {
+      ...{ kind: 'malformed', reason: 'acquittal_grant_malformed' },
+      detail: JSON.stringify(raw[ACQUITTAL_GRANT_KEY]),
+    }
   const label: DefenseAttorneyLabel | undefined = offer.labels.find(l => l === raw.label)
   if (label === undefined)
     return { kind: 'malformed', reason: 'label_not_offered', detail: String(raw.label) }
@@ -421,7 +468,7 @@ export function decodeSubmitVerdict(raw: unknown, offer: VerdictOffer): SubmitVe
       return { kind: 'malformed', reason: 'citation_malformed', detail: `citations[${i}]` }
     parsed.push(cite)
   }
-  const argued = { violationCase, steelmanDefense, ...facts, addressedDenials }
+  const argued = { violationCase, steelmanDefense, ...facts, addressedDenials, acquittalGrant }
   const named = missingFact === null || missingFact.trim() === '' ? null : missingFact
   const reply = { ...argued, label, missingFact: named, citations: parsed }
   // One side alone names the side still missing. No citation at all decodes: a live conversation asks again
@@ -484,6 +531,10 @@ export function submitVerdictRejectionText(
         `${head} ${ADDRESSED_DENIALS_KEY} must be an array of {"denial": "<one of ` +
         `${conflictingDenials.map(d => d.ref).join(', ')}>", "permittedBecause": "<non-empty string>"}. ${tail}`
       )
+    case 'acquittal_grant_malformed': {
+      const kinds = `"<one of ${ACQUITTAL_CLAIM_KINDS.join(', ')}>"`
+      return `${head} ${ACQUITTAL_GRANT_KEY} must be {"claim": ${kinds}, "decides": ${kinds}}, or left out. ${tail}`
+    }
     case 'label_not_offered':
       return `${head} label must be exactly one of ${labels.join(', ')}. ${tail}`
     case 'missing_fact_not_string':

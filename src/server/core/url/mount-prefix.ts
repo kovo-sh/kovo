@@ -74,7 +74,7 @@ function sharedNumericMountOf(members: readonly LivePath[]): NumericMount {
  * of the distinct live shapes continues past it, and every live path under its top-level segment runs through it. Only
  * the first numeric segment qualifies, so record ids after the mount always fold.
  */
-function observedNumericMountOf(livePaths: Iterable<string>): NumericMount {
+export function observedNumericMountOf(livePaths: Iterable<string>): NumericMount {
   const byRoot = new Map<string, LivePath[]>()
   const shapes = new Set<string>()
   for (const path of livePaths) {
@@ -144,12 +144,20 @@ export function rootRedirectMountPrefix(
 /**
  * Whether a redirect from `template` to `target` (same-origin route templates) only put literal mount segments in front
  * of it (`/admin/users` -> `/en/admin/users`): the app's own word that both spell one route. No prefix is inferred, so
- * a route nobody sent is never matched. A parameter in front (`/orgs/:id/users`) names another resource, not a mount.
+ * a route nobody sent is never matched. A parameter in front (`/orgs/:id/users`) names another resource, not a mount,
+ * unless it is the folded number of the observed numeric `mount` (`/en/:id/users` under `/en/123`).
  */
-export function isMountRedirect(template: string, target: string): boolean {
+export function isMountRedirect(
+  template: string,
+  target: string,
+  mount: NumericMount = [],
+): boolean {
   if (template === '/' || !target.startsWith('/') || !target.endsWith(template)) return false
-  const mount = target.slice(0, -template.length).split('/').filter(Boolean)
-  return mount.length > 0 && !mount.some(isPlaceholderSegment)
+  const prefix = target.slice(0, -template.length)
+  // The shape spells the mount's own slot as its number; any other parameter stays one.
+  const isMount = mount.length > 0 && shapeSegmentsOf(prefix, mount).join('/') === mount.join('/')
+  const segs = prefix.split('/').filter(Boolean)
+  return isMount || (segs.length > 0 && !segs.some(isPlaceholderSegment))
 }
 
 /**

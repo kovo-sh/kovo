@@ -452,9 +452,8 @@ Point the app at the emulators with the settings it already has. The Admin SDKs 
 never `localhost`. Never set `FIREBASE_AUTH_EMULATOR_HOST`: the `auth` emulator accepts tokens that nobody issued, so a test with one
 proves nothing about the real app, and Kovo refuses a lab that has it beside the `firebase` block.
 
-**What does not work yet:** Kovo's own browser cannot sign in to a Firebase app. Do not add token accounts (`--kind bearer`) for it, and do
-not scan the app signed in through Firebase. Unless the app has another way to sign in, tell the user that the scan covers only what a
-visitor without an account reaches.
+**What does not work yet:** Kovo's own browser cannot sign in to an app whose page needs Firestore or the Realtime Database. `kovo guide
+firebase` says what to tell the user then.
 
 ## A second address of the app
 

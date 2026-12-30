@@ -44,6 +44,7 @@
  *     A NEW head over a GATE_FAILED record first re-runs that gate's failing test files (`failure.failedTests`);
  *     a still-failing file refuses it, exit 1 (`ENQUEUE_REFUSED_REFAIL`, pre-enqueue-refail.mts; ledgered).
  *     Before it, enqueue-autofix.mts may commit an oxfmt fix; the ticket takes the fixed sha.
+ *     While it runs, no claim takes the branch's queued ticket at another head (`whileEnqueueAtWork`).
  *   node scripts/lib/merge-train-queue.mjs status
  *   node scripts/lib/merge-train-queue.mjs red-lock-fields --run <gh-run-id> [--gh <bin>]
  *   enqueue / status / hold / release / drop / batch-band (and createDagMergeTrain) run only on the merge-train host
@@ -125,7 +126,8 @@ const pidAliveIn =
  * rest head is the kernel class when one is ready (merge-train-priority.mts `kernelLeads`, REST-BEFORE-KERNEL-HEAD).
  * `holdFacts`: the git / dispatcher facts dead operator holds are swept with (null: host facts, cwd repo).
  * A ticket whose check re-runs (`recheck_pending`, merge-train-unverified-recheck.mts) is left queued while its owner
- * lives, so the verified tickets behind it are claimed and batched (`recheckPendingHold`).
+ * lives, so the verified tickets behind it are claimed and batched (`recheckPendingHold`). So is a ticket whose branch has
+ * another head still gating or being enqueued (merge-train-superseded-claim.mts `oneGateHold`).
  */
 export function dequeueReadyBatch({
   file = queuePath(),
@@ -151,7 +153,7 @@ export function dequeueReadyBatch({
     // Dead / expired operator holds (merge-train-hold-sweep.mts): HOLD_AUTO_RELEASED / HOLD_EXPIRED
     for (const line of sweepHolds(q, holdFacts ?? hostHoldFacts(process.cwd(), env, now())))
       log(line)
-    const prior = superseded.supersededClaimHold(q.entries, pidAlive) // old-head gates still running
+    const prior = superseded.oneGateHold(q, pidAlive) // old-head gates still running, newer heads being enqueued
     for (const line of prior.lines) log(line)
     const rechecks = size.recheckPendingHold(q.entries, pidAlive) // re-checking unverified tickets stay queued
     for (const line of rechecks.lines) log(line)
@@ -277,12 +279,13 @@ const claimable = file => claimableIn(readQueue(file))
 /** `q`'s claimable tickets: the ones dequeueReadyBatch leaves queued are not. */
 const claimableIn = q => {
   const pidAlive = pidAliveIn(q.entries)
-  const prior = superseded.supersededClaimHold(q.entries, pidAlive) // a read: never written back
+  const { held } = superseded.oneGateHold(q, pidAlive) // a read: never written back
   const rechecking = size.recheckPendingHold(q.entries, pidAlive).pending // a read: never written back
-  const waits = e =>
-    op.activeHold(q, e.branch) || rechecking.has(e.branch) || prior.held.has(e.branch)
+  const waits = e => op.activeHold(q, e.branch) || rechecking.has(e.branch)
   return q.entries.filter(
-    e => (e.state === 'queued' && !waits(e)) || (e.state === 'in_flight' && !pidAlive(e.claimedBy)),
+    e =>
+      !held.has(e.branch) && // a dead claim too: the claim re-queues it first, then leaves it queued
+      ((e.state === 'queued' && !waits(e)) || (e.state === 'in_flight' && !pidAlive(e.claimedBy))),
   )
 }
 

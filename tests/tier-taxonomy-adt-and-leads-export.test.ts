@@ -120,6 +120,7 @@ function judgedVerdict(operation: string): JudgedAssessment {
         restrictionBasis: 'same_entity_read_restricted',
         requirementBasis: 'executable_production_code',
         addressedDenials: [],
+        acquittalGrant: { kind: 'unstated' },
         missingFact: null,
         label: 'EXPLICIT_RESTRICTION_VIOLATED',
         citations: bothRoles({ path: 'src/notes.ts', startLine: 3, endLine: 9 }),

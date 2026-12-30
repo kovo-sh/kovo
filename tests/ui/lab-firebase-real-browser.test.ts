@@ -7,10 +7,11 @@
  * - a password is reset and a sign-in finished by the links in the mail, through the page behind them;
  * - the boot's own check passes, leaves no account behind, and the app's server refuses the same bad tokens;
  * - after a stop and a start accounts, passwords and sessions are still there;
+ * - every version of `firebase-admin` that apps use, from 11 on, manages accounts there, and a plain JWT library checks tokens;
  * - Google's shared hosts answer for both services; the app sees the service account key and nothing else of the service.
  *
  * Runs only under `KOVO_REQUIRE_DOCKER_TESTS=1`, and then fails when there is no engine or no browser. It builds a small image with
- * two pinned npm packages.
+ * pinned npm packages.
  */
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
@@ -44,6 +45,15 @@ const { jwtOf, OTHER_KEY, partsOf }: any = await import('../helpers/lab-firebase
 const REQUIRE_DOCKER = process.env['KOVO_REQUIRE_DOCKER_TESTS'] === '1'
 const FIREBASE = '13.5.1'
 const FIREBASE_ADMIN = '14.7.0'
+/** Each asks for its access token, and signs a custom token, in a way of its own (`administrator.mjs`). */
+const ADMINS = {
+  v11: '11.11.1',
+  v12: '12.7.0',
+  v13old: '13.6.1',
+  v13: '13.10.0',
+  v14: FIREBASE_ADMIN,
+}
+const JOSE = '6.3.1'
 const WEB_KEY = `AIza${'Ab1_-'.repeat(7)}`
 const ADA = { email: 'ada@app-a.test', password: 'lab-$ada', id: 'ada', claims: { role: 'admin' } }
 const BOB = { email: 'bob@app-a.test', password: 'bob-made-this' }
@@ -66,7 +76,10 @@ function run(args: string[], { input }: { input?: Buffer } = {}) {
 
 const DOCKERFILE = `FROM ${egress.GATE_IMAGE}
 WORKDIR /app
-RUN npm install --ignore-scripts --no-audit --no-fund firebase@${FIREBASE} firebase-admin@${FIREBASE_ADMIN}
+RUN npm install --ignore-scripts --no-audit --no-fund firebase@${FIREBASE} firebase-admin@${FIREBASE_ADMIN} jose@${JOSE} \\
+  ${Object.entries(ADMINS)
+    .map(([name, version]) => `${name}@npm:firebase-admin@${version}`)
+    .join(' ')}
 COPY --chmod=0644 server.mjs page.html ./
 USER node
 CMD ["node", "server.mjs"]
@@ -133,6 +146,71 @@ net.createServer(socket => {
 }).listen(2525)
 process.getBuiltinModule('node:http')
   .createServer((req, res) => res.writeHead(403).end('Google: ' + req.headers.host + req.url)).listen(8080)
+`
+
+/** What an app's server asks for, by each version of the library: it prints, by version and call, what came back. */
+const SERVER_CALLS = `
+import { createRemoteJWKSet, jwtVerify } from 'jose'
+const project = 'app-a'
+const pause = ms => new Promise(resolve => setTimeout(resolve, ms))
+async function callsOf(name) {
+  const { applicationDefault, initializeApp } = await import(name + '/app')
+  const { getAuth } = await import(name + '/auth')
+  const auth = getAuth(initializeApp({ credential: applicationDefault() }))
+  const said = {}
+  const call = async (what, run) => {
+    try { said[what] = await run() } catch (error) { said[what] = String(error.code ?? error) }
+  }
+  const uid = 'made-by-' + name
+  const email = uid + '@app-a.test'
+  let token, cookie
+  await call('createUser', async () => (await auth.createUser({ uid, email, password: 'made-this', displayName: name })).email === email)
+  await call('createCustomToken', async () => {
+    const custom = await auth.createCustomToken(uid)
+    const to = 'https://identitytoolkit.googleapis.com/v1/accounts:signInWithCustomToken?key=${WEB_KEY}'
+    const res = await fetch(to, { method: 'POST', body: JSON.stringify({ token: custom, returnSecureToken: true }) })
+    token = (await res.json()).idToken
+    return res.ok
+  })
+  await call('verifyIdToken', async () => (await auth.verifyIdToken(token, true)).uid === uid)
+  await call('sessionCookie', async () => {
+    cookie = await auth.createSessionCookie(token, { expiresIn: 600_000 })
+    return (await auth.verifySessionCookie(cookie, true)).uid === uid
+  })
+  await call('getUser', async () => (await auth.getUser(uid)).displayName === name)
+  await call('listUsers', async () => (await auth.listUsers()).users.some(user => user.uid === uid))
+  await call('updateUser', async () => {
+    const changes = { displayName: 'Other', emailVerified: true, disabled: false }
+    const { displayName, emailVerified, disabled } = await auth.updateUser(uid, changes)
+    return displayName === 'Other' && emailVerified && !disabled
+  })
+  await call('setCustomUserClaims', async () => {
+    await auth.setCustomUserClaims(uid, { role: 'admin' })
+    return (await auth.getUser(uid)).customClaims.role === 'admin'
+  })
+  await pause(1100) // sessions end by whole seconds
+  await call('revokeRefreshTokens', async () => {
+    await auth.revokeRefreshTokens(uid)
+    return auth.verifyIdToken(token, true).then(() => 'still taken', error => error.code === 'auth/id-token-revoked')
+  })
+  const issuer = 'https://securetoken.google.com/' + project
+  const { jwks_uri } = await (await fetch(issuer + '/.well-known/openid-configuration')).json()
+  for (const [what, address] of Object.entries({
+    'jose, key set': 'https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com',
+    'jose, issuer': jwks_uri,
+  }))
+    await call(what, async () => {
+      const keys = createRemoteJWKSet(new URL(address))
+      const check = jwt => jwtVerify(jwt, keys, { issuer, audience: project }).then(() => 'taken', error => error.code)
+      const [head, claims] = token.split('.')
+      const other = [head, claims, cookie.split('.')[2]].join('.')
+      return (await check(token)) === 'taken' && (await check(other)) === 'ERR_JWS_SIGNATURE_VERIFICATION_FAILED'
+    })
+  await call('deleteUser', async () => (await auth.deleteUser(uid)) === undefined)
+  return [name, said]
+}
+const all = await Promise.all(${JSON.stringify(Object.keys(ADMINS))}.map(callsOf))
+console.log(JSON.stringify(Object.fromEntries(all)))
 `
 
 async function startLab(t: TestContext) {
@@ -417,6 +495,16 @@ test(
     )
     assert.equal(ended, 200)
     assert.deepEqual((await me(kept)).body.code, 'auth/id-token-revoked')
+
+    // The app's server on every version of the library, unchanged.
+    const calls = JSON.parse(await lab.inApp(SERVER_CALLS))
+    t.diagnostic(`server calls by version: ${JSON.stringify(calls)}`)
+    assert.deepEqual(Object.keys(calls), Object.keys(ADMINS))
+    for (const [version, said] of Object.entries<object>(calls)) {
+      assert.equal(Object.keys(said).length, 12, version)
+      for (const [call, result] of Object.entries(said))
+        assert.equal(result, true, `${version} ${call}`)
+    }
 
     // The boot's own check, now and after a restart.
     const accounts = async () => (await ofService('users.json')).users.map((u: any) => u.email)

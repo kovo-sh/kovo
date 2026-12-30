@@ -71,7 +71,9 @@ async function pagePlantedRound({ posts: rendering, frame }: Shape) {
       frame === 'keepalive_after_execution' &&
       persona === 'viewer' &&
       nonce !== undefined &&
-      url.endsWith('/1002')
+      // This round's post is stored: a pre-write twin of round 1's post opens the same URL before that.
+      url.endsWith('/1002') &&
+      post.includes(nonce)
     ) {
       await delay(10)
       clientFrame('ping')

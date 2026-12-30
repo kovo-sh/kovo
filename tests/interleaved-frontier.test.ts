@@ -240,7 +240,7 @@ describe('personas served the same operation in separate forks', () => {
       .flatMap(i => (i.kind === 'operation' && i.row.pathTemplate === '/apart' ? [i] : []))
     assert.deepEqual(
       apart.map(i => [wireStateOf(i), i.row.personaCoverage]),
-      [['cross_universe_2xx_unproved', 'single_persona_2xx']],
+      [['cross_universe_read_unproved', 'single_persona_2xx']],
     )
     const coverage = s.adapter.coverage()
     assert.ok(!coverage.unproved_cross_persona_2xx.some(r => r.op === 'GET /apart'))
