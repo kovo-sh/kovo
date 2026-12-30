@@ -54,7 +54,7 @@ import {
   PROXY_VARS,
   sortedUnique,
 } from './lab-egress-gate.mjs'
-import { LAB_EXT_ALIASES, LAB_EXT_SERVICE } from './lab-ext.mjs'
+import { HELPER_HEALTH_TIMING, LAB_EXT_ALIASES, LAB_EXT_SERVICE } from './lab-ext.mjs'
 import { LAB_EXT_VOLUME } from './lab-ext-state.mjs'
 import { FIREBASE_SERVICE, FIREBASE_VOLUME } from './lab-firebase-names.mjs'
 import { standInVolumeNames } from './lab-stand-in-data.mjs'
@@ -374,7 +374,7 @@ export function egressOverride(aliases, model, externalServices, nets, transpare
       [EGRESS_OUT_NETWORK]: {},
     },
     ports,
-    healthcheck: { test: ['CMD', 'node', '-e', GATE_HEALTH], interval: '1s', timeout: '2s', start_period: '60s' },
+    healthcheck: { test: ['CMD', 'node', '-e', GATE_HEALTH], ...HELPER_HEALTH_TIMING },
   }
   const ipam = net => ({ config: [{ subnet: net.subnet, ip_range: net.ipRange, gateway: net.gateway }] })
   const networks = {
@@ -409,7 +409,8 @@ export const readOverride = recorded =>
 
 /**
  * An override as an earlier boot recorded it ({@link egressOverride}), with what closes a lab to the computer today, and with an init
- * for the gate: an older Kovo ran it without one, and then each stop of the lab waited until Docker killed it.
+ * for the gate: an older Kovo ran it without one, and then each stop of the lab waited until Docker killed it. And with today's timing of
+ * the health checks, which an older Kovo ran every second for as long as the lab ran; only Kovo's own services have one in an override.
  * @param {string} recorded @param {(services: Record<string, any>) => void} revise changes its services in place first
  * @returns {string}
  */
@@ -417,6 +418,8 @@ export function currentOverride(recorded, revise = () => {}) {
   const doc = readOverride(recorded)
   revise(doc.services)
   if (doc.services[EGRESS_SERVICE] !== undefined) doc.services[EGRESS_SERVICE].init = true
+  for (const service of Object.values(doc.services))
+    if (service.healthcheck !== undefined) service.healthcheck = { test: service.healthcheck.test, ...HELPER_HEALTH_TIMING }
   closeToHost(doc)
   return overrideYaml(doc)
 }

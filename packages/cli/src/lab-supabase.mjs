@@ -25,7 +25,7 @@ import { posix } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { composeLiteral as literal, GATE_IMAGE, readOverride } from './lab-egress.mjs'
 import { missingImages, ociArch } from './image-prefetch.mjs'
-import { LAB_EXT_HEALTH_TIMING } from './lab-ext.mjs'
+import { HELPER_HEALTH_TIMING } from './lab-ext.mjs'
 import { SUPABASE_PROVIDERS } from './lab-idp.mjs'
 import { boundedLogTail, lastLine, output } from './lab-network.mjs'
 import { ownDownloadFailure, pullImage } from './lab-own-images.mjs'
@@ -299,7 +299,7 @@ function supabaseServices(supabase, { origin, inRepo, networks }) {
     init: true,
     cap_drop: ['ALL'], security_opt: ['no-new-privileges:true'], read_only: true, tmpfs: ['/tmp'], networks: joined([]),
   }
-  const healthy = test => ({ test, ...LAB_EXT_HEALTH_TIMING })
+  const healthy = test => ({ test, ...HELPER_HEALTH_TIMING })
   const after = (name, condition) => ({ [name]: { condition } })
   const done = name => after(name, 'service_completed_successfully')
   const up = name => after(name, 'service_healthy')
