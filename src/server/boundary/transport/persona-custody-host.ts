@@ -19,7 +19,12 @@ import type { ResolvedPersona } from '../custody/vault-types.ts'
 import { capturedBodyText, type CapturedResponseBody } from './broker-response-custody.ts'
 import type { BrokerHttpRequest } from './broker-types.ts'
 
-export type LivenessProbeOutcome = 'alive' | 'dead' | 'drifted' | 'inconclusive'
+/**
+ * `as_signed_out`: the page refused the persona with the same plain status as a signed-out caller (403 / 404 / 500 ...).
+ * A dead session reads so on a page that hides from signed-out callers, and a live one on a page deleted or failing for
+ * everyone: it proves neither.
+ */
+export type LivenessProbeOutcome = 'alive' | 'dead' | 'drifted' | 'as_signed_out' | 'inconclusive'
 
 /**
  * Confirmed session death = the persona's known-2xx liveness template now answers 401 / 419 / 440, or ANY answer
@@ -59,6 +64,7 @@ export function classifySessionConcurrency(
     case 'dead':
       return { kind: 'single_session', probedAt }
     case 'drifted':
+    case 'as_signed_out':
     case 'inconclusive':
       return { kind: 'unknown' }
     default: {
@@ -142,14 +148,15 @@ function firstHopOf(
  * Persona liveness verdict of a first hop against the template's anonymous control: a redirect to the SAME target
  * with the same status as the control is the login redirect of a dead session (the persona answered as anonymous);
  * a `2xx` that refreshes to another target proves neither (`inconclusive`, as a `3xx` elsewhere); every other answer is
- * {@link livenessProbeOutcome} on the known-good template (classified expiry included).
+ * {@link livenessProbeOutcome} on the known-good template (classified expiry included), except that a refusal which is
+ * no expiry by itself and equals the control's is `as_signed_out`.
  */
 function firstHopOutcome(hop: LivenessFirstHop, control: LivenessFirstHop): LivenessProbeOutcome {
-  const anonymousRedirect =
-    hop.redirect !== null && hop.status === control.status && hop.redirect === control.redirect
-  if (anonymousRedirect) return 'dead'
+  const asControl = hop.status === control.status && hop.redirect === control.redirect
+  if (asControl && hop.redirect !== null) return 'dead'
   const outcome = livenessProbeOutcome(hop.status, true, hop.expiry)
-  return outcome === 'alive' && hop.redirect !== null ? 'inconclusive' : outcome
+  if (outcome === 'alive') return hop.redirect !== null ? 'inconclusive' : 'alive'
+  return asControl && outcome !== 'dead' ? 'as_signed_out' : outcome
 }
 
 /** Broker capabilities the custody drives (probe through the full broker pipeline, redaction, events, clock). */
@@ -171,6 +178,8 @@ export interface CustodyHost {
   registerSecret(label: string, value: string): void
   event(kind: string, message: string, detail: Record<string, unknown>): void
   reauthSignal(): AbortSignal
+  /** The caller gave up on the exchange: a probe failing from now on says nothing about the app. */
+  callerAborted(): boolean
   now(): number
 }
 
@@ -222,7 +231,8 @@ export async function readFirstHop(
  * Bind the custody host to one broker exchange: a liveness probe and its anonymous control are ONE first-hop `GET` of
  * the template through the full broker pipeline (`send`, no auto re-auth, redirects never followed), a failed persona
  * probe is a reported `inconclusive` verdict, and a re-mint is bounded by the caller signal plus the broker re-auth
- * deadline.
+ * deadline. Concurrent probes take their rate slots in the order they were asked, so a walk the caller cuts short has
+ * asked its first witnesses.
  */
 export function createCustodyHost(
   io: Omit<HostReadIo, 'send'> & {
@@ -237,10 +247,21 @@ export function createCustodyHost(
     now(): number
   },
 ): CustodyHost {
+  let lastTurn: Promise<void> = Promise.resolve()
+  const sendInTurn = async (probe: BrokerHttpRequest, headers: Record<string, string> | null) => {
+    const { promise, resolve } = Promise.withResolvers<void>()
+    const before = lastTurn
+    lastTurn = promise
+    try {
+      return await io.send({ ...probe, slotTurn: { before, taken: resolve } }, headers)
+    } finally {
+      resolve()
+    }
+  }
   return {
     probe: async (liveness, headers, control) => {
       try {
-        const as = { ...io, send: (probe: BrokerHttpRequest) => io.send(probe, headers) }
+        const as = { ...io, send: (probe: BrokerHttpRequest) => sendInTurn(probe, headers) }
         return firstHopOutcome(await readFirstHop(as, liveness, 'persona'), control)
       } catch (err) {
         io.event(
@@ -256,7 +277,7 @@ export function createCustodyHost(
     },
     probeAnonymous: async liveness => {
       try {
-        const as = { ...io, send: (probe: BrokerHttpRequest) => io.send(probe, null) }
+        const as = { ...io, send: (probe: BrokerHttpRequest) => sendInTurn(probe, null) }
         return await readFirstHop(as, liveness, 'signed_out')
       } catch (err) {
         io.event(
@@ -273,6 +294,7 @@ export function createCustodyHost(
       const deadline = AbortSignal.timeout(BROKER_REAUTH_DEADLINE_MS)
       return io.callerSignal ? AbortSignal.any([io.callerSignal, deadline]) : deadline
     },
+    callerAborted: () => io.callerSignal?.aborted ?? false,
     now: io.now,
   }
 }

@@ -11,12 +11,24 @@
  * request that phase sends ({@link withRaw429Hops}: async context, so a helper function around the send changes nothing).
  * A host settlement control that replays an operation such a hop measured is raw too ({@link withSettlementPacing}): the
  * script just spent that operation's bucket, and waiting out its `Retry-After` would only end the settlement phase.
+ *
+ * The XFF differential also needs one credential on every arm. An app that rotates its anonymous session cookie on each
+ * response would hand every arm a new one, so an anonymous hop inside a `kovo.control` of an XFF arm slot rides the
+ * round's frozen jar ({@link withRateLimitControlSlot}, {@link rateLimitHopSessionOf}): a snapshot of the round jar,
+ * taken on the first such hop, that absorbs no response cookie.
  */
 import { AsyncLocalStorage } from 'node:async_hooks'
+import { roundReadbackJarSessionKey } from '../../broker-session-isolation.ts'
+import { isUnauthenticatedPersonaId } from '../../core/auth/unauthenticated-persona.ts'
 import type { RuntimeHttpRequest } from '../../core/ports/kovo-scan-runtime.ts'
 import { assertNever } from '../../run-status.ts'
-import { resolveOracleRoute, settlementOracleName } from './prove-oracle-routing.ts'
 import { APP_STATED_LIMITS_ORACLE } from './prove-app-stated-limits-route.ts'
+import { modeRoles } from './prove-explicit-binding-keys.ts'
+import {
+  oracleModeContractsOf,
+  resolveOracleRoute,
+  settlementOracleName,
+} from './prove-oracle-routing.ts'
 import type { RoundState } from './prove-round-state.ts'
 import { XFF_RATELIMIT_ORACLE } from './prove-xff-ratelimit-route.ts'
 
@@ -50,6 +62,31 @@ export const withRaw429Hops = <T>(phase: () => Promise<T>): Promise<T> =>
 /** Run a round's host settlement: a control replaying an operation the round measured is a `raw_429` hop. */
 export const withSettlementPacing = <T>(settle: () => Promise<T>): Promise<T> =>
   pacingPhase.run('settlement', settle)
+
+/** Every slot an XFF differential arm is tagged with: the route's registry roles and their synonyms. */
+const XFF_ARM_SLOTS: ReadonlySet<string> = new Set(
+  oracleModeContractsOf(XFF_RATELIMIT_ORACLE, undefined).flatMap(modeRoles),
+)
+
+/** Whether the running control is an XFF arm, whose anonymous hops ride the round's frozen jar. */
+const pinnedAnonArmJar = new AsyncLocalStorage<boolean>()
+
+/** Run the control filling `slot` (`null`: the unnamed one); an XFF arm slot pins its anonymous hops' jar. */
+export const withRateLimitControlSlot = <T>(
+  slot: string | null,
+  run: () => Promise<T>,
+): Promise<T> =>
+  slot !== null && XFF_ARM_SLOTS.has(slot) ? pinnedAnonArmJar.run(true, run) : run()
+
+/** The session `persona`'s hop rides: the frozen jar of `roundSession` for a pinned anonymous arm, else `resolvedSession`. */
+export const rateLimitHopSessionOf = (
+  roundSession: string,
+  resolvedSession: string,
+  persona: string,
+): string =>
+  pinnedAnonArmJar.getStore() === true && isUnauthenticatedPersonaId(persona)
+    ? roundReadbackJarSessionKey(roundSession)
+    : resolvedSession
 
 /** What {@link hopRetryAfterPolicyOf} reads of the hop. */
 interface PacedHop {

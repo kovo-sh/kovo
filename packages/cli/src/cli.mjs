@@ -69,7 +69,8 @@ Options:
 Upgrade:     kovo upgrade --help   (npx @kovo-sh/cli@latest upgrade, only when you run Kovo with npx)
              Compose only: KOVO_VERSION=<vX.Y.Z> docker compose up -d
 Environment: KOVO_HOME (default ~/.kovo), KOVO_URL, KOVO_TOKEN, KOVO_DISABLE_UPDATE_CHECK=1
-Exit codes:  0 ok · 1 error/timeout/auth · 2 scan found verified findings >= --fail-on · 3 needs the user's answer`
+Exit codes:  0 ok · 1 error/timeout/auth · 2 scan found verified findings >= --fail-on · 3 scan waits for the user
+             Every other command that only waits for your next step ends with 0: with --json, read "status".`
 
 const COMMANDS = {
   guide: {

@@ -134,7 +134,7 @@ export const setupDeps = {
   labDown,
   stopLabJob,
   restLab,
-  askLabVendors: repo => askLabVendors(repo, process.stderr),
+  askLabVendors: (repo, git) => askLabVendors(repo, process.stderr, git),
   bootId,
   ask,
   restartNow: ctx => windows.restartNow(runtimeCommandContext(ctx), { consent: true }),

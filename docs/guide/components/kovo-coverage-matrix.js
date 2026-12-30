@@ -7,18 +7,19 @@ const ITEMS = {
   postgres: {
     title: 'PostgreSQL',
     tier: 'full',
-    status: 'Full Support',
+    status: 'Full Support · Run From Repository',
     effort: 'Supported',
     impact:
-      'Full catalog reads, row-diff sensors, zero-row write detection, and isolated per-round database forks.',
+      'With Kovo run from its repository and the app in Docker: full catalog reads, row-diff sensors, zero-row write detection, and a private database copy per round. An install with kovo setup neither reads nor copies the database.',
     work: 'Already supported. Remaining edge work is minor dialect parity for unusual extensions or custom triggers.',
   },
   mysql: {
     title: 'MySQL / MariaDB',
     tier: 'full',
-    status: 'Full Support',
+    status: 'Full Support · Run From Repository',
     effort: 'Supported',
-    impact: 'Full catalog inspection, row-diff sensors, and isolated per-round database forks.',
+    impact:
+      'With Kovo run from its repository and the app in Docker: full catalog inspection, row-diff sensors, and a private database copy per round. An install with kovo setup neither reads nor copies the database.',
     work: 'Already supported. Only niche storage engines or non-standard SQL modes need incremental fixes.',
   },
   sqlite: {
@@ -27,8 +28,8 @@ const ITEMS = {
     status: 'Partial / Conditional',
     effort: 'Complexity: M',
     impact:
-      'File-backed SQLite works well, but SQLite on tmpfs or owned by root cannot fork cleanly. Live statement-journal taps cannot observe cloned forks.',
-    work: 'Add tmpfs snapshot copy-out, unprivileged UID remapping for root-owned DB files, and per-fork journal forwarding.',
+      'With Kovo run from its repository and the app in Docker: file-backed SQLite works well, but SQLite on tmpfs or owned by root gets no private copy, and live statement-journal taps cannot observe copies. An install with kovo setup neither reads nor copies the database.',
+    work: 'Add tmpfs snapshot copy-out, unprivileged UID remapping for root-owned DB files, and per-copy journal forwarding.',
   },
   mongo: {
     title: 'MongoDB / DocumentDB',
@@ -36,8 +37,8 @@ const ITEMS = {
     status: 'Unsupported · High Recall Drop',
     effort: 'Complexity: L',
     impact:
-      'No database row-diff sensors and no DB-backed forks: write-only mutations without an HTTP readback endpoint cannot prove a change and are dropped.',
-    work: 'Add a document-store diff sensor plus quiesced multi-container VM snapshot freezing.',
+      'No database row-diff sensors: write-only mutations without an HTTP readback endpoint cannot prove a change and are dropped.',
+    work: 'Add a document-store diff sensor.',
   },
   redis: {
     title: 'Redis / Valkey (Primary State)',
@@ -46,7 +47,7 @@ const ITEMS = {
     effort: 'Complexity: M–L',
     impact:
       'No database sensor driver. Sessions, rate-limit counters, feature flags, or queues stored solely in Redis are invisible to DB row-diff brackets.',
-    work: 'Add a Redis keyspace snapshot/diff sensor and quiesced sibling container freezing.',
+    work: 'Add a Redis keyspace snapshot/diff sensor.',
   },
   mssql: {
     title: 'MSSQL / Oracle DB',
@@ -54,7 +55,7 @@ const ITEMS = {
     status: 'Unsupported · High Recall Drop',
     effort: 'Complexity: L',
     impact:
-      'Unsupported wire startup protocol. Enterprise .NET/Java apps on SQL Server or Oracle lose all DB sensors and per-round forks.',
+      'Unsupported wire startup protocol. Enterprise .NET/Java apps on SQL Server or Oracle lose all DB sensors.',
     work: 'Add TDS / Oracle wire codecs, SQL dialect drivers for system catalogs, and container image support.',
   },
   nosql: {
@@ -64,7 +65,7 @@ const ITEMS = {
     effort: 'Complexity: XL',
     impact:
       'Also includes Convex, Cassandra, ScyllaDB, Elasticsearch, ClickHouse, and Neo4j. No dialect driver or row-diff brackets—blind writes fail closed.',
-    work: 'High fragmentation across vendors and local emulators. Best solved with DB-agnostic VM snapshots plus per-engine diff adapters.',
+    work: 'High fragmentation across vendors and local emulators. Best solved with per-engine diff adapters.',
   },
   stripe: {
     title: 'Stripe · GitHub · AWS S3 · Supabase',
@@ -156,23 +157,32 @@ const ITEMS = {
       'Tier 2 verifies executable code inside the mounted repo. Authorization enforced solely in external API gateways, WAFs, or separate Terraform/OPA repos cannot be cited.',
     work: 'Support multi-repo / IaC mounts and add parsers for OPA Rego, Envoy/Kong YAML, and Terraform policy blocks.',
   },
-  kvmhttp: {
-    title: 'x86_64 Linux VM · HTTP/2 · GQL · WS/SSE',
+  wire: {
+    title: 'HTTP/2 · GraphQL · WebSockets · SSE',
     tier: 'full',
     status: 'Full Support',
     effort: 'Supported',
     impact:
-      'Fast single-round VM snapshot clones on x86_64 Linux with /dev/kvm, full HTTP/1.1 & HTTP/2, JSON/forms/multipart, GraphQL, WebSockets, SSE, and Chromium.',
-    work: 'Already supported as Kovo’s primary production spine.',
+      'Full HTTP/1.1 & HTTP/2, JSON/forms/multipart, GraphQL, WebSockets, SSE, and Chromium, however you run Kovo.',
+    work: 'Already supported.',
   },
-  armmacos: {
-    title: 'ARM64 Linux / macOS / WSL2',
+  setupinstall: {
+    title: 'Installs With kovo setup',
     tier: 'part',
-    status: 'Partial · Cold Docker Only',
+    status: 'Partial · One Shared Lab',
+    effort: 'Built, Turned Off',
+    impact:
+      'On Linux, macOS and Windows alike, tests run on the one running lab: no VM snapshots and no fresh containers. Kovo confirms a bug in two rounds with new tracker strings. It cannot confirm races over a balance or stock, or changes that only the database shows.',
+    work: 'Private copies of these labs exist in the code but are turned off.',
+  },
+  vmsnapshots: {
+    title: 'VM Snapshots (Linux With KVM)',
+    tier: 'part',
+    status: 'Partial · Prepared Linux Machines',
     effort: 'Complexity: L',
     impact:
-      'ARM64 Linux, macOS Docker Desktop, and WSL2 without nested KVM fall back to slower cold Docker container boots, cutting proof throughput.',
-    work: 'ARM64 guest image and macOS virtualization snapshots are in active rollout.',
+      'Only when Kovo runs from its repository on Linux with KVM (x86_64 or ARM64), with the snapshot files and guest image set up by hand. Elsewhere, Kovo run from its repository makes slower private copies in fresh Docker containers.',
+    work: 'Support Apple virtualization, and set up the snapshot files without a manual step.',
   },
   flattenants: {
     title: 'Multi-Agency Tenants (B2B2B)',
@@ -198,7 +208,7 @@ const ITEMS = {
     status: 'Read-Only Guardrail · High Recall Drop',
     effort: 'Intentional Safety Boundary',
     impact:
-      'Production scans run strictly read-only, refuse state-changing proofs, cap at 10 RPS, pause for human approval on risky writes, and have zero DB sensors, forks, or mocks.',
+      'Production scans run strictly read-only, refuse state-changing proofs, cap at 10 RPS, pause for human approval on risky writes, and have zero DB sensors, private copies, or mocks.',
     work: 'Deliberate safety guardrail ("won’t break prod"). Run an offline local lab or ephemeral staging clone for full recall.',
   },
   grpc: {
@@ -226,14 +236,14 @@ const ITEMS = {
     effort: 'Complexity: M–L',
     impact:
       'Bugs whose side effects fire only inside nightly cron jobs, external ETL pipelines, or human review queues outside a proof round cannot produce runtime evidence.',
-    work: 'Add lab job-flush and clock-advance hooks so proof scripts can trigger queued workers deterministically inside a fork.',
+    work: 'Add lab job-flush and clock-advance hooks so proof scripts can trigger queued workers deterministically inside a private copy.',
   },
 }
 
 const ROWS = [
   {
     label: 'Databases',
-    sub: 'Row-diff & forks',
+    sub: 'Row diffs & copies',
     full: [
       ['postgres', 'PostgreSQL'],
       ['mysql', 'MySQL / MariaDB'],
@@ -272,10 +282,11 @@ const ROWS = [
   },
   {
     label: 'Runtime & Wire',
-    sub: 'VMs, Auth, Protocols',
-    full: [['kvmhttp', 'x86_64 VM · HTTP/2 · GQL · WS/SSE']],
+    sub: 'Copies, Auth, Protocols',
+    full: [['wire', 'HTTP/2 · GQL · WS/SSE']],
     part: [
-      ['armmacos', 'ARM64 / macOS / WSL2'],
+      ['setupinstall', 'Installs with kovo setup'],
+      ['vmsnapshots', 'VM snapshots'],
       ['flattenants', 'Multi-Agency Tenants'],
     ],
     none: [

@@ -26,6 +26,7 @@ import type {
 } from '../src/server/boundary/transport/broker-jar-types.ts'
 import { BrokerDenied } from '../src/server/boundary/transport/broker-types.ts'
 import type { Grant, JarKeyScope } from '../src/server/boundary/transport/broker.ts'
+import { sessionScopeKey } from '../src/server/core/auth/principal-binding.ts'
 
 const origin = 'https://app.jar-split.example'
 const grant: Grant = {
@@ -84,6 +85,20 @@ describe('broker-jar-seed', () => {
       forkFromRound: 'explore:1',
     }
     assert.deepEqual(jarSeedKeys(fork, grant, 'base'), [resolveJarKey(round).jarKey, 'base'])
+  })
+
+  it('seeds a frozen jar from its sibling round jar, then the baseline', () => {
+    const jarId = 'a1'.repeat(14)
+    const frozen = { ...round, session: sessionScopeKey({ kind: 'frozen_jar', jarId }) }
+    const session = sessionScopeKey({ kind: 'round_jar', jarId })
+    const siblingKey = resolveJarKey({ ...round, session }).jarKey
+    assert.deepEqual(jarSeedKeys(frozen, grant, 'base'), [siblingKey, 'base'])
+    assert.deepEqual(jarSeedKeys(frozen, grant, null), [siblingKey, null])
+    // A verification group's jar still clones its setup jar alone.
+    const setupKey = resolveJarKey({ ...frozen, sessionGroupRole: 'setup' }).jarKey
+    assert.deepEqual(jarSeedKeys({ ...frozen, sessionGroupRole: 'control' }, grant, 'base'), [
+      setupKey,
+    ])
   })
 
   it('names a frozen fork source only for a hop on its own frozen_jar session', () => {

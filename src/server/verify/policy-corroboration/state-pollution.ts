@@ -13,9 +13,9 @@
  * exchanges themselves (`windowGrantsOf`), whatever stage rejected the capsule, and then the run's authority flips
  * (`RunAuthority`). The capsule is read, never marked.
  *
- * One pollution is only suspected: a grant that landed in the round's window while no recorded fact ties it to the probe
- * (`SuspectedGrantFact`). The review intake shows its raw exchange to the reviewer (`WindowGrantReading`); every other
- * reader counts it as pollution.
+ * One pollution is only suspected: a grant no recorded fact ties to the probe (`SuspectedGrantFact`). It landed in the
+ * round's window, or ran on another fork and showed a sealed value that no recorded exchange presented. The review intake
+ * shows its raw exchange to the reviewer (`WindowGrantReading`); every other reader counts it as pollution.
  */
 import { isDeepStrictEqual } from 'node:util'
 import { assertNever } from '../../../shared/run-status.ts'
@@ -52,6 +52,7 @@ import {
   evidenceScopeClauseOf,
   forkScopeClauseOf,
   handedNothingTo,
+  hidValueNonePresented,
   ranOnForeignFork,
   type ForkScopeClause,
 } from './fork-universe-scope.ts'
@@ -219,7 +220,8 @@ interface GrantCandidate {
   readonly grant: KisFact
   /**
    * `tied`: a recorded fact joins it to the probe (it names the actor or the object, the actor itself sent it, it handed
-   * the probe a value, or it cannot be read whole). `window_only`: nothing but its place in the round's window does.
+   * the probe a value, or it cannot be read whole). `window_only`: nothing but its place in the round's window does, or
+   * the sealed value a foreign fork's answer showed and nobody presented (`windowGrantsOf`).
    */
   readonly tie: 'tied' | 'window_only'
   /** `route_word`: the actor's own safe read, a grant by a verb in its route alone (`namesGrantRoute`). */
@@ -334,7 +336,9 @@ interface WindowGrant extends GrantCandidate {
  * The grant candidates that may have reached the round, each with the clause that says how: one on a lab fork its reads
  * are all attested off did not. One that reached only foreign evidence (`RestingReads.foreign`) counts when the witness
  * does not hold without what the grants moved. A safe read that only its route word calls a grant changed nothing on a
- * fork the probe is attested off, so it counts there only by a value it handed to one of the round's reads.
+ * fork the probe is attested off, so it counts there only by a value it handed to one of the round's reads. One that
+ * counts for a hidden value alone (`hidden_value_shown`), which no exchange of the probe's state or of the round's evidence
+ * presented, is tied by nothing.
  */
 function windowGrantsOf(
   snapshot: KernelInputSnapshotV1,
@@ -354,6 +358,18 @@ function windowGrantsOf(
   const rests = restsOnMoved(snapshot, probe, [
     ...new Set(candidates.flatMap(c => movedBy(c.grant))),
   ])
+  const stateMovedBy = (g: KisFact): readonly KisFact[] =>
+    movedBy(g).filter(r => evidenceScopeClauseOf(g, r, routes) !== 'hidden_value_shown')
+  const besideProbe = snapshot.facts.filter(f => !ranOnForeignFork(f, [probe]))
+  const isUnpresented = (g: KisFact, clause: ForkScopeClause): boolean =>
+    clause === 'hidden_value_shown' &&
+    hidValueNonePresented(
+      g,
+      [...new Set([...own, ...foreign, ...besideProbe])].filter(r => r !== g),
+      routes,
+    ) &&
+    (stateMovedBy(g).length === 0 ||
+      !restsOnMoved(snapshot, probe, [...new Set(candidates.flatMap(c => stateMovedBy(c.grant)))]))
   const clauseOf = (g: KisFact): ForkScopeClause | null => {
     const others = own.filter(r => r !== g)
     const reachedOwn = forkScopeClauseOf(g, others, routes)
@@ -363,7 +379,9 @@ function windowGrantsOf(
   }
   return candidates.flatMap(candidate => {
     const clause = clauseOf(candidate.grant)
-    return clause === null ? [] : [{ ...candidate, clause }]
+    if (clause === null) return []
+    const tie = isUnpresented(candidate.grant, clause) ? 'window_only' : candidate.tie
+    return [{ ...candidate, tie, clause }]
   })
 }
 
@@ -461,6 +479,8 @@ export interface RunAuthority {
   /** The declared route a recorded read names: the words it spells out are no token another fork leaked. */
   readonly declaredRoute: DeclaredRouteReader
   readonly windowGrants: WindowGrantReading
+  /** `set_aside`: what the recorded wire settles by itself, asked only to tell what a pollution stands beside. */
+  readonly pollution: 'weighed' | 'set_aside'
 }
 
 /** The authority of a capsule read on its own, with no run recorded around it. */
@@ -469,6 +489,7 @@ export const NO_RUN_AUTHORITY: RunAuthority = {
   onForkScoped: () => undefined,
   declaredRoute: NO_DECLARED_ROUTES,
   windowGrants: { kind: 'pollute' },
+  pollution: 'weighed',
 }
 
 function flipPollutionOf({ flips }: RunAuthority, facts: readonly KisFact[]): PollutionFact | null {
@@ -486,6 +507,7 @@ export function statePollutionOf(
   snapshot: KernelInputSnapshotV1,
   run: RunAuthority,
 ): PollutionFact | null {
+  if (run.pollution === 'set_aside') return null
   const own = capsulePollutionOf(snapshot, run)
   if (own !== null) return own
   const probe = snapshot.facts.find(f => f.exchangeId === snapshot.claims.probe)

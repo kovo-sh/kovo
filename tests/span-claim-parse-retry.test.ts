@@ -54,7 +54,7 @@ async function checkOver(
   }
   const finding = await liveSpanClaimCheckOf(
     () => llm,
-    (user: string) => ({ system: 's', user }),
+    (user: string) => ({ system: 's', user, quotable: () => ['  return rows'] }),
   ).verify('claims', stop.signal, (prompt, run) => {
     prompts.push(prompt)
     return run()
@@ -141,7 +141,6 @@ describe('a report that is no JSON is asked for again, at most twice', () => {
 test('CLEAN: a readable verdict, or a garbled report beside another, is never re-asked', async () => {
   for (const [reports, kind] of [
     [[CONTRADICTED], 'contradicted'],
-    [[JSON.stringify({ contradictions: ['x'], verdict: 'contradicted' })], 'contradicted'],
     [[CUT, CONTRADICTED], 'contradicted'],
     [[SELF_CONTRADICTING], 'contradicted'],
     [[NOT_ESTABLISHED], 'not_established'],

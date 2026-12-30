@@ -30,6 +30,7 @@ import { ATTACH_SQLITE_FORK_MOUNT } from './lab-attach-sqlite-stage.ts'
 import type { LabForkDbEnvLaunch } from './lab-fork-db-env.ts'
 import { withLabContainerExitDiagnostics } from './lab-container-exit-diagnostics.ts'
 import {
+  atVolumeSubpath,
   copyIntoLabVolumeClone,
   createLabVolumeClone,
   forkVolumeMountArgs,
@@ -57,6 +58,14 @@ export type AttachMount =
       readonly readOnly: boolean
     }
 
+/** A mount as its container was launched with it: of a volume, also which part of it shows. */
+export type LaunchedMount =
+  | (Extract<AttachMount, { readonly kind: 'volume' }> & {
+      /** `HostConfig.Mounts[*].VolumeOptions.Subpath`, normalized; `null` when the whole volume is mounted. */
+      readonly subpath: string | null
+    })
+  | Extract<AttachMount, { readonly kind: 'bind' }>
+
 /** A primary mount of a type no fork can own a copy of (`image`, `cluster`, `npipe`, ...): it refuses the fork. */
 export interface UnsupportedAttachMount {
   readonly kind: 'unsupported'
@@ -67,7 +76,7 @@ export interface UnsupportedAttachMount {
 
 /** Every `.Mounts` entry of the inspected primary, whatever its type: none is ever skipped. */
 export type InspectedAttachMount =
-  | AttachMount
+  | LaunchedMount
   | { readonly kind: 'tmpfs'; readonly target: string; readonly readOnly: boolean }
   | UnsupportedAttachMount
 
@@ -118,7 +127,7 @@ export interface AttachForkTemplate {
   readonly user: PrimaryUser
   /** The primary's own cgroup limits, which every fork mirrors. */
   readonly quotas: ContainerQuotas
-  readonly mounts: readonly AttachMount[]
+  readonly mounts: readonly LaunchedMount[]
   /** Every primary tmpfs (`Mounts` `Type: tmpfs` and `HostConfig.Tmpfs`, one per target). */
   readonly tmpfs: readonly AttachTmpfsMount[]
   readonly networks: readonly string[]
@@ -349,7 +358,10 @@ export function buildAttachForkRunArgs(input: {
     // The SQLite data volume is swapped for its clone below.
     if (m.kind === 'volume' && isClonedLiveVolume(m, volume))
       mountArgs.push('--mount', `type=volume,source=${m.name},target=${m.target}`)
-    else mountArgs.push('--mount', ownMountFor(input.ownMounts, m))
+    else {
+      const own = ownMountFor(input.ownMounts, m)
+      mountArgs.push('--mount', m.kind === 'volume' ? atVolumeSubpath(own, m.subpath) : own)
+    }
   }
   switch (volume.kind) {
     case 'live_mounts':

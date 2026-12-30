@@ -212,6 +212,12 @@ export interface BrokerHttpRequest {
   leaseToken?: string
   /** Host-only, must not throw: fired once per exchange when the quiesce barrier admits its first hop (pre-wire). */
   onQuiesceAdmitted?: () => void
+  /**
+   * Host-only place in a queue of concurrent requests: the first hop asks for its rate slot once `before` settles and
+   * calls `taken` when it holds one, so a paced queue reaches the wire in order. The queue's owner also calls `taken` when
+   * the request settles, whatever its outcome.
+   */
+  slotTurn?: { readonly before: Promise<void>; readonly taken: () => void }
   runId?: string
   assignmentId?: string
   scopeRevision?: number

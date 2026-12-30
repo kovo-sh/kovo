@@ -10,7 +10,8 @@
  * A witness whose run changed a grant, a role or the state under test proves nothing, nor does one
  * that change may have reached: a lead with no other witness is excluded as `state_pollution`. A grant that nothing but the
  * round's window ties to the probe is only suspected: the lead is argued, and the case shows every such raw exchange that
- * may have reached the argued witness, whichever attempt recorded it.
+ * may have reached the argued witness, whichever attempt recorded it. A polluted lead also keeps what its wire settles with the
+ * pollution set aside, so the exclusion still tells when no effect was witnessed.
  * A same-tenant write that only the highest-ranked recorded persona made shows no role gap (`highest_ranked_actor_only`).
  * A publicly served object and a sensor-confirmed no-op are refused for every review, and a lead with an unreadable
  * witness is never argued.
@@ -63,6 +64,7 @@ import {
 } from './state-pollution.ts'
 import {
   settleWitnessEffect,
+  unprovedWireOf,
   type LiveEffectWitness,
   type SealedEffectSource,
   type ThinWireRefusalReason,
@@ -111,7 +113,12 @@ export type SourceReviewExclusion =
 
 /** Why an entry was excluded; a polluted lead keeps what polluted each of its witnesses, in witness order. */
 type ExclusionCause =
-  | { readonly reason: 'state_pollution'; readonly pollution: NonEmpty<PollutionFact> }
+  | {
+      readonly reason: 'state_pollution'
+      readonly pollution: NonEmpty<PollutionFact>
+      /** The most any witness of the lead settles with every pollution set aside: whether an effect was witnessed at all. */
+      readonly wire: ThinWireSettlement
+    }
   | { readonly reason: Exclude<SourceReviewExclusion, 'state_pollution'> }
 
 /** Every reason a lead of the plan goes to no reviewer. The run viewer has a plain sentence for each. */
@@ -355,11 +362,28 @@ const excluded = (sourceLeadRef: string, cause: ExclusionCause): ExcludedIntake 
 
 const UNWITNESSED: ExclusionCause = { reason: 'unwitnessed_source_only' }
 
+/** What a polluted lead's wire leaves unproved with the pollution set aside; `null`: it witnessed a live effect. */
+function unwitnessedDetailOf(wire: ThinWireSettlement): string | null {
+  switch (wire.kind) {
+    case 'live_effect':
+      return null
+    case 'source_only':
+      return `unwitnessed_source_only: ${unprovedWireOf(wire.witness)}`
+    case 'refused':
+      return `${wire.reason}: ${wire.detail}`
+    default:
+      return assertNever(wire, 'ThinWireSettlement')
+  }
+}
+
 /** What the host recorded behind an exclusion; `null`: its reason says it all. */
 export function exclusionDetailOf(entry: ExcludedIntake): string | null {
   switch (entry.reason) {
-    case 'state_pollution':
-      return pollutionDetailOf(entry.pollution)
+    case 'state_pollution': {
+      const unwitnessed = unwitnessedDetailOf(entry.wire)
+      const polluted = pollutionDetailOf(entry.pollution)
+      return unwitnessed === null ? polluted : `${polluted} | ${unwitnessed}`
+    }
     case 'unwitnessed_source_only':
     case 'highest_ranked_actor_only':
     case 'already_acquitted':
@@ -511,7 +535,16 @@ function chooseWitness(
     const [cause, ...more] = polluted.flatMap(w => w.pollution ?? [])
     // Only a polluted witness taints another, so a lead with no clean witness always names what polluted it.
     if (cause === undefined) throw new Error('A lead lost every witness to no recorded pollution.')
-    return decided(excluded(lead.id, { reason: 'state_pollution', pollution: [cause, ...more] }))
+    const wireAlone = { ...input.authority, pollution: 'set_aside' } as const
+    const wires = settled.map(w =>
+      w.pollution === null
+        ? w.wire
+        : settleWitnessEffect(w.snapshot, input.effects, wireAlone).wire,
+    )
+    const wire = wires.reduce((best, w) => (precedenceOf(w) < precedenceOf(best) ? w : best))
+    return decided(
+      excluded(lead.id, { reason: 'state_pollution', pollution: [cause, ...more], wire }),
+    )
   }
   const clean = [first, ...others]
   // Another witness of the lead may still show a lower-ranked persona served, so only the attempts that show none drop out.

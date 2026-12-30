@@ -13,7 +13,7 @@ const TERMS = [
     group: 'Layers & Trust Boundary',
     term: 'Host',
     meaning:
-      'Kovo’s trusted runtime process. It starts isolated VM snapshots, attaches test logins on outbound requests, injects tracker strings, records real traffic and database changes, and runs the kernel.',
+      'Kovo’s trusted runtime process. It runs each test on a private copy of your app where it can make one, attaches test logins on outbound requests, injects tracker strings, records real traffic and database changes, and runs the kernel.',
   },
   {
     group: 'Layers & Trust Boundary',
@@ -53,15 +53,15 @@ const TERMS = [
   },
   {
     group: 'Evidence & Test Execution',
-    term: 'VM snapshot clone',
+    term: 'Private copy',
     meaning:
-      'A fast, disposable copy of your booted app and database checked out for a single proof run so writes never collide with other workers.',
+      'A disposable copy of your booted app and its data for one proof run, so its writes never collide with other tests. Kovo makes one when it runs from its repository: in fresh Docker containers, or faster from a VM snapshot on a prepared Linux machine with KVM. An install with kovo setup makes none.',
   },
   {
     group: 'Evidence & Test Execution',
-    term: 'Clean-room Round 2',
+    term: 'Second round',
     meaning:
-      'A second confirmation run on a freshly booted server used on shared or live targets without VM snapshot isolation. Clean VM snapshot forks confirm in a single round.',
+      'The whole script run again from its first line, with new tracker strings. Both rounds must prove the bug. A test without a private copy needs it, as in an install with kovo setup, and both rounds then use the same running app. A test on a private copy usually needs one round.',
   },
   {
     group: 'Verdicts & Filtering',
@@ -114,7 +114,7 @@ export class KovoGlossary extends HTMLElement {
 
     this.innerHTML = `
       <div class="clean-search-bar gloss-search">
-        <input type="search" id="gloss-filter" placeholder="Search terms (e.g. kernel, decoy, snapshot, tainted) — press /" aria-label="Search glossary">
+        <input type="search" id="gloss-filter" placeholder="Search terms (e.g. kernel, decoy, copy, tainted) — press /" aria-label="Search glossary">
         <span class="clean-search-count" id="gloss-count">${TERMS.length} terms</span>
       </div>
       <div class="gloss-groups" id="gloss-groups"></div>

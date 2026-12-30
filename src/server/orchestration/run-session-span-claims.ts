@@ -4,9 +4,10 @@
  * model; Flash-only policy enforced by `attorneyPoolOf`), with a system prompt + one user message and the single
  * `report_span_check` tool. It sees none of the reviewer's conversation, case file or label.
  *
- * A reply no single report can be read from (`decode_failed`) settled nothing, so the same claims are asked again in a
+ * A reply no single report can be read from, or whose contradiction quotes neither the cited lines nor the probe
+ * (`decode_failed`), settled nothing, so the same claims are asked again in a
  * fresh context, with `REPORT_FORMAT_REMINDER` after them, until `SWARM_EMPTY_RESPONSE_RETRIES` re-asks are spent. Every
- * report that could be read is final at once: asking again would re-roll a verdict until it passes.
+ * other report is final at once: asking again would re-roll a verdict until it passes.
  * A claim is held only while its call is live: an identical overlapping claim is refused `decode_failed`, and a failed,
  * aborted or unsettled one releases its hold, so a later retry is served.
  */
@@ -28,6 +29,10 @@ import {
   type SpanClaimCheckInput,
   type SpanClaimFinding,
 } from '../verify/policy-corroboration/span-claim-check.ts'
+import {
+  QUOTE_SOURCE_RULE,
+  quotableTextsOf,
+} from '../verify/policy-corroboration/span-claim-quotes.ts'
 import { orLimitEnd } from './review-failure.ts'
 
 /** The pi-ai `Tool` shape the turn driver declares (`{ name, description, parameters }`). */
@@ -46,21 +51,24 @@ const SPAN_CLAIM_TOOL_DEF: SwarmLlmToolDef = {
 export interface SpanClaimMessages {
   readonly system: string
   readonly user: string
+  /** The evidence texts a reported contradiction must quote (`quotableTextsOf`): read by the host, never sent. */
+  readonly quotable: () => readonly string[]
 }
 
 /** The check's messages over the attorney's argued facts. */
 export const judgedSpanClaimMessagesOf = (input: SpanClaimCheckInput): SpanClaimMessages => ({
   system: SPAN_CLAIM_SYSTEM_PROMPT,
   user: spanClaimUserMessageOf(input),
+  quotable: () => quotableTextsOf(input),
 })
 
 /** Ends a re-asked check's user message. It states the reply's form alone, so it favors no verdict. */
 const REPORT_FORMAT_REMINDER = `\
 REPLY FORMAT: reply with exactly one ${SPAN_CLAIM_TOOL_NAME} tool call and no other text. Its arguments are one complete
-JSON object that matches the tool's schema, with no other keys.`
+JSON object that matches the tool's schema, with no other keys. In it, ${QUOTE_SOURCE_RULE}.`
 
-const remindedOf = ({ system, user }: SpanClaimMessages): SpanClaimMessages => ({
-  system,
+const remindedOf = ({ user, ...rest }: SpanClaimMessages): SpanClaimMessages => ({
+  ...rest,
   user: `${user}\n\n${REPORT_FORMAT_REMINDER}`,
 })
 
@@ -70,8 +78,12 @@ type FiledReports = SwarmLlmResponse['toolCalls']
  * What one reply reported. Several reports in one reply are no single report, but the gravest finding among them stands: a
  * contradiction filed beside another call is never re-asked.
  */
-function findingOf(reports: FiledReports, finishReason: string | null): SpanClaimFinding {
-  const findings = reports.map(report => decodeSpanClaimReport(report.function.arguments))
+function findingOf(
+  reports: FiledReports,
+  finishReason: string | null,
+  quotable: () => readonly string[],
+): SpanClaimFinding {
+  const findings = reports.map(r => decodeSpanClaimReport(r.function.arguments, quotable))
   const [only] = findings
   if (only !== undefined && findings.length === 1) return only
   return (
@@ -99,7 +111,7 @@ export function liveSpanClaimCheckOf<Input>(
 } {
   const live = new Set<string>()
   const ask = async (
-    { system, user }: SpanClaimMessages,
+    { system, user, quotable }: SpanClaimMessages,
     signal: AbortSignal,
     watch: FactCheckWatch,
   ): Promise<SpanClaimFinding> => {
@@ -115,7 +127,7 @@ export function liveSpanClaimCheckOf<Input>(
       }),
     )
     const reports = res.toolCalls.filter(c => c.function.name === SPAN_CLAIM_TOOL_NAME)
-    return findingOf(reports, res.finishReason)
+    return findingOf(reports, res.finishReason, quotable)
   }
   const check = async (
     input: Input,

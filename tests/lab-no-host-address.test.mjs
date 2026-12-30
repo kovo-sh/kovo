@@ -18,13 +18,18 @@ import {
 import { startLabBuild } from '../packages/cli/src/lab-build.mjs'
 import { FILES_HERE } from '../packages/cli/src/lab-client-files.mjs'
 import { labComposeViolations } from '../packages/cli/src/lab-compose-policy.mjs'
-import { currentOverride, egressOverride } from '../packages/cli/src/lab-egress.mjs'
+import {
+  buildGateName,
+  currentOverride,
+  EGRESS_SERVICE,
+  egressOverride,
+} from '../packages/cli/src/lab-egress.mjs'
 import { buildNetworkArgs, checkHostClosed } from '../packages/cli/src/lab-host-wall.mjs'
 import { NO_HOST_IPV4 } from '../packages/cli/src/lab-network.mjs'
 import { writeLabRecord } from '../packages/cli/src/lab-record.mjs'
 import { labRestore } from '../packages/cli/src/lab-restore.mjs'
 import { buildLabNetworkCreateArgs } from '../src/server/runtime/lab/lab-proxy-container-args.ts'
-import { noProjects, withEgressFakes } from './helpers/lab-egress-engine.ts'
+import { noProjects, startsBuildGate, withEgressFakes } from './helpers/lab-egress-engine.ts'
 
 const INHIBIT = 'com.docker.network.bridge.inhibit_ipv4'
 const ISOLATE_IPV6 = 'com.docker.network.bridge.gateway_mode_ipv6'
@@ -136,15 +141,20 @@ for (const [what, version, forms] of [
   })
 
 /** `startLabBuild` on a stubbed engine: `createFails` for the `network create` calls it refuses. */
-async function buildOn(options, createFails = () => false) {
+async function buildOn(options, createFails = () => false, project = 'kovo-lab-x') {
   const calls = []
   const seen = []
+  const composed = []
   const fakes = withEgressFakes(
     { kovoProject: 'kovo', compose: async () => ok(), docker: async () => ok() },
     { calls, ...options },
   )
   const engine = {
     ...fakes,
+    compose: async (args, opts) => {
+      if (startsBuildGate(args)) composed.push(JSON.parse(opts.input.toString()))
+      return fakes.compose(args, opts)
+    },
     docker: async (args, opts) => {
       seen.push(args)
       return args[1] === 'create' && args[0] === 'network' && createFails(args)
@@ -153,7 +163,7 @@ async function buildOn(options, createFails = () => false) {
     },
   }
   const where = {
-    project: 'kovo-lab-x',
+    project,
     externalServices: [],
     reach: { kind: 'locked', hosts: [] },
     fakedHosts: [],
@@ -165,6 +175,7 @@ async function buildOn(options, createFails = () => false) {
   return {
     build,
     seen,
+    composed,
     at: (...words) => seen.findIndex(args => words.every(w => args.includes(w))),
   }
 }
@@ -178,8 +189,25 @@ test('an image build starts only after the check on its network, in the form the
     assert.ok(created[0].includes(word), word)
   const probe = seen.findIndex(args => args.at(-1)?.startsWith('{"gate":'))
   assert.equal(seen[probe][seen[probe].indexOf('--network') + 1], 'kovo-lab-x_kovo-build')
-  assert.equal(JSON.parse(seen[probe].at(-1)).gate.host, 'kovo-lab-x-kovo-egress-build')
+  assert.equal(JSON.parse(seen[probe].at(-1)).gate.host, 'kovo-egress')
   assert.ok(probe !== -1 && probe < at('buildx', 'create'))
+})
+
+test('the build gate of a repo with a long folder name is looked up by a name DNS can hold', async () => {
+  const project = labProjectName('/r/synthetic-long-repo-folder-name-of-forty')
+  const container = buildGateName(project)
+  assert.ok(container.length > 63, 'the container name alone is no DNS label')
+  const { build, seen, composed } = await buildOn({}, undefined, project)
+  assert.equal(build.kind, 'started', JSON.stringify(build))
+  assert.equal(composed.length, 1)
+  const [{ services }] = composed
+  assert.deepEqual(Object.keys(services), [EGRESS_SERVICE])
+  assert.equal(services[EGRESS_SERVICE].container_name, container)
+  const probe = seen.find(args => args.at(-1)?.startsWith('{"gate":'))
+  assert.equal(JSON.parse(probe.at(-1)).gate.host, EGRESS_SERVICE)
+  assert.equal(EGRESS_SERVICE, 'kovo-egress')
+  assert.ok(EGRESS_SERVICE.length <= 63)
+  assert.ok(seen.some(args => args.join(' ') === `rm -f ${container}`))
 })
 
 test('an engine without IPv6 gets the build network without it', async () => {

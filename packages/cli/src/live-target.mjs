@@ -6,7 +6,7 @@
 // The same answer records how the user wants risky requests handled during the scan (`--approvals review|auto`).
 import { existsSync, mkdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
-import { AGENT_EXIT_CODES, AGENT_SCHEMA_VERSION, emitAgentEnvelope } from './agent-envelope.mjs'
+import { AGENT_SCHEMA_VERSION, agentExitCode, emitAgentEnvelope } from './agent-envelope.mjs'
 import { bootedLabs } from './lab-record.mjs'
 import { readPrivateFile, writePrivateFile } from './private-file.mjs'
 import { resolveHome } from './rpc.mjs'
@@ -218,13 +218,13 @@ function targetEnvelope(ctx, flags, started, status, data, remediation) {
   if (!flags.json) {
     ;(status === 'ok' ? ctx.out : ctx.err)(data.message)
     for (const fix of remediation) ctx.err(fix.command ? `  ${fix.text} ${fix.command}` : `  ${fix.text}`)
-    return AGENT_EXIT_CODES[status]
+    return agentExitCode(data.command, status)
   }
   return emitAgentEnvelope({
     schemaVersion: AGENT_SCHEMA_VERSION,
     command: data.command,
     status,
-    exitCode: AGENT_EXIT_CODES[status],
+    exitCode: agentExitCode(data.command, status),
     data,
     warnings: [],
     remediation: remediation.map(fix => ({ code: 'next_step', message: fix.text, command: fix.command })),

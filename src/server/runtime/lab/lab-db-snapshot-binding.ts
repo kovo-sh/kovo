@@ -256,6 +256,15 @@ function engineSource(args: LabDbSnapshotBindingArgs, servers: SnapshotServers):
   }
 }
 
+/** By table, the columns the catalog declares unique on their own: never one column of a composite key. */
+const soleUniqueColumnsOf = (graph: DbSchemaGraph): ReadonlyMap<string, readonly string[]> =>
+  new Map(
+    [...graph.tables].map(([table, { uniqueKeys }]) => [
+      table,
+      uniqueKeys.flatMap(k => (k.length === 1 ? k : [])),
+    ]),
+  )
+
 function bindSnapshotPort({
   resolve,
   discoverAnew,
@@ -336,7 +345,10 @@ function bindSnapshotPort({
         byPlant.set(plantIndex, read.keyed)
         if (read.keyless.kind === 'complete') keylessByPlant.set(plantIndex, read.keyless.rows)
       }
-      return { kind: 'complete', byPlant, keylessByPlant }
+      const uniqueColumnsByPlant = new Map(
+        r.plants.map(p => [p.plantIndex, soleUniqueColumnsOf(p.graph)] as const),
+      )
+      return { kind: 'complete', byPlant, keylessByPlant, uniqueColumnsByPlant }
     },
     digestScope,
     drainSessions,

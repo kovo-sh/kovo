@@ -19,7 +19,6 @@ const MERGE_BATCH = join(SCRIPTS, 'merge-batch.mjs')
 const STORE = pathToFileURL(join(SCRIPTS, 'lib', 'merge-train-queue-store.mts')).href
 
 export type LandingPath = 'force_land' | 'batch' | 'fast_lane'
-export const LANDING_PATHS: readonly LandingPath[] = ['force_land', 'batch', 'fast_lane']
 export const NEW_HEAD = 'e'.repeat(40)
 export const OTHER = 'agents/unrelated'
 

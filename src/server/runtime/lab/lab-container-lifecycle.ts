@@ -43,10 +43,13 @@ export function composeServiceOf(
 /** An inspected container's labels (`{}` when it has none). */
 export const labelsOfDoc = (doc: InspectDoc): Labels => asRecord(asRecord(doc.Config).Labels)
 
-/** Whether an inspected container is up: running, and not between two restarts. */
+/** Whether an inspected container is paused: Docker calls it `Running` too, Podman does not. */
+export const isPaused = (doc: InspectDoc): boolean => asRecord(doc.State).Paused === true
+
+/** Whether an inspected container is up: running, not paused, and not between two restarts. */
 export function isUp(doc: InspectDoc): boolean {
   const state = asRecord(doc.State)
-  return state.Running === true && state.Restarting !== true
+  return state.Running === true && state.Restarting !== true && !isPaused(doc)
 }
 
 /** Inspected container `doc` as a compose service that is up now, or null. */

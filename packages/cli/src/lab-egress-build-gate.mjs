@@ -21,7 +21,7 @@ import { lastLine, LAB_PROBE_PAUSE_MS } from './lab-network.mjs'
 const LOOPBACK_NAMES = Object.freeze(['localhost', '127.0.0.1', '::1'])
 const NO_PROXY_VARS = Object.freeze(['NO_PROXY', 'no_proxy'])
 
-/** The build gate's container name, which is also its name on the build network. */
+/** The build gate's container name. Too long for a DNS label (63) in some repos: on the build network it is `EGRESS_SERVICE`. */
 export const buildGateName = project => `${project}-${EGRESS_SERVICE}-build`
 /** Label on Kovo's build gate container: the lab project it serves (`lab-build.mjs` removes it with the lab). */
 export const BUILD_LABEL = 'sh.kovo.lab-build'
@@ -53,7 +53,7 @@ export async function startBuildGate(ctx, engine, { project, externalServices, r
     labels: { [BUILD_LABEL]: project },
     networks: { build: { ipv4_address: net.gate } },
   }
-  const file = { services: { [name]: service }, networks: { build: { external: true, name: network } } }
+  const file = { services: { [EGRESS_SERVICE]: service }, networks: { build: { external: true, name: network } } }
   const started = await startOwn(engine, buildGateProject(project), file)
   if (started.code !== 0) {
     await engine.docker(['rm', '-f', name])

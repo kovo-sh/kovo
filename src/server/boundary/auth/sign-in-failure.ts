@@ -36,7 +36,7 @@ import {
   labAppNotRunningMessage,
   unansweredPageMessage,
 } from './sign-in-lab-reachability.ts'
-import { coverMessage, type ClickCover } from './sign-in-cover.ts'
+import { CoveredFormError, coverMessage, type ClickCover } from './sign-in-cover.ts'
 import { networkChangedMessage } from './sign-in-network-change.ts'
 import {
   findsControl,
@@ -63,6 +63,8 @@ interface FailedSignIn {
   readonly step: SignInStep
   readonly policy: AuthOriginPolicy
   readonly observer: AuthWireObserver
+  /** The page has not come back from the identity provider that answered what Kovo typed (`standsAtProvider`). */
+  readonly atProvider: boolean
   readonly blocks: SignInBlockRecorder
   /** Every value typed into the page. */
   readonly typed: readonly string[]
@@ -128,6 +130,21 @@ function unrefusedFormMessage(
   }
 }
 
+/** The identity provider was content with what Kovo typed, and the browser never came back to the app. */
+function noWayBackMessage(address: string | null, windows: readonly FailedWindow[]): string {
+  const note = failedWindowsNote(windows)
+  return (
+    'The account seems signed in at the identity provider, which answered without an HTTP error and no longer asks for ' +
+    `anything Kovo types, but there was no way back to the app: the browser stopped at ${address ?? 'a page without a web address'}, ` +
+    `and the app gave it no session.${note === '' ? '' : ` ${note}`}`
+  )
+}
+
+/** The page's own library was refused, whoever signs in: what the page did after that says nothing of the account. */
+const sdkOutdatedMessage = (loginUrl: string, answer: SignInResponderError): string =>
+  `The Clerk library of the page ${loginUrl} is too old for this Clerk app, so nobody refused the account: Clerk answered ` +
+  `${answer.method} ${answer.url ?? 'a request'} with HTTP ${answer.status} (clerk_js_outdated).`
+
 /** The app answered an error to something Kovo typed, and never got the password or code. */
 function errorBeforeSecretMessage(loginUrl: string, answer: SignInResponderError): string {
   const who = answer.responder === 'app' ? 'the app' : "the app's identity provider"
@@ -143,6 +160,7 @@ function stopOf(error: unknown, hidden: readonly string[]): SignInStop {
     return { kind: 'headers_unproven', message: error.message }
   if (error instanceof MailNotRequestedError)
     return { kind: 'mail_not_requested', message: error.message }
+  if (error instanceof CoveredFormError) return { kind: 'covered', message: error.message }
   if (error instanceof PersonaAuthError)
     return { kind: 'told', code: error.code, message: error.message }
   // The browser's own error may quote the page.
@@ -246,12 +264,20 @@ export function describeCause(
     // Nobody refused the account.
     case 'no_session_after_provider':
       return { code: 'AUTH_FAILED', message: inFull(own) }
+    case 'no_way_back_from_provider': {
+      const said = noWayBackMessage(cause.address, beside.windows)
+      return {
+        code: 'AUTH_FAILED',
+        message: saidInFull(facts, { ...beside, windows: [] }, said, null),
+      }
+    }
     case 'secret_not_judged': {
       const cover = beside.cover === null ? '' : ` ${coverMessage(beside.cover)}`
       const said = unrefusedFormMessage(loginUrl, cause.answer) + cover
       return { code: 'AUTH_FAILED', message: inFull(said) }
     }
     case 'sdk_outdated':
+      return { code: 'AUTH_FAILED', message: inFull(sdkOutdatedMessage(loginUrl, cause.answer)) }
     case 'error_answer': {
       const { secret } = facts
       if (code !== 'INVALID_CREDENTIALS' || secret.kind === 'secret_answered')
@@ -283,9 +309,7 @@ export function describeCause(
 
 /** The app had the secret and refused its form: the account may be one of the lab's sign-in provider. */
 const refusedForm = (cause: SignInCause, { stop, secret }: SignInFacts): boolean =>
-  (cause.kind === 'credentials_refused' ||
-    cause.kind === 'error_answer' ||
-    cause.kind === 'sdk_outdated') &&
+  (cause.kind === 'credentials_refused' || cause.kind === 'error_answer') &&
   stop.kind === 'told' &&
   stop.code === 'INVALID_CREDENTIALS' &&
   secret.kind === 'secret_answered'
@@ -374,9 +398,14 @@ export async function describeSignInFailure(failed: FailedSignIn): Promise<Perso
     everywhere,
   )
   const stop = stopOf(failed.error, everywhere)
+  // A way back that Kovo refused, or that led nowhere, leaves the browser on an error page of its own.
+  const lastWindow = blocks.failedWindows(everywhere).findLast(({ inWindow }) => inWindow)
   const known: SignInFacts = {
     ...{ step, stop, notRunning, opening, codeTyped, mailed },
     ...{ inputs: seen.inputs, showedNone: seen.showedNone, provider: blocks.provider() },
+    whereabouts: failed.atProvider
+      ? { kind: 'at_provider', address: seen.url ?? lastWindow?.address ?? null }
+      : { kind: 'not_at_provider' },
     errorResponses: signInErrorResponses({ exchanges, typed, responderOf, secrets }),
     blockedRequests: blocks.blockedRequests(everywhere),
     networkChanged,

@@ -6,6 +6,8 @@
 // or network.
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import fsp from 'node:fs/promises'
+import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -516,8 +518,29 @@ test('macOS: the disk check of setup asks only the Docker of the user that Kovo 
   assert.deepEqual([...asked], [`unix://${join(pc.homedir, '.docker', 'run', 'docker.sock')}`])
 })
 
+const realFs = { ...fsp }
+
+/**
+ * The runtime sees the temp homes and none of this computer's own files: Ubuntu 24.04 restricts user namespaces (AppArmor), and
+ * setup then asks for a change as root.
+ */
+function hideThisComputer(t) {
+  const names = ['readFile', 'access', 'readdir']
+  for (const name of names)
+    fsp[name] = async (path, ...rest) => {
+      if (String(path).startsWith(tmpdir())) return realFs[name](path, ...rest)
+      throw Object.assign(new Error(`ENOENT ${path}`), { code: 'ENOENT' })
+    }
+  syncBuiltinESMExports()
+  t.after(() => {
+    for (const name of names) fsp[name] = realFs[name]
+    syncBuiltinESMExports()
+  })
+}
+
 /** Linux with `--runtime native`: Kovo's rootless Docker, which any docker client reaches, and the system's. */
 function linux(t, record) {
+  hideThisComputer(t)
   const pc = SYSTEMS.Linux.make(t)
   const { homedir, home } = pc
   const p = linuxPaths(homedir, {})

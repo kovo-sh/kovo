@@ -95,7 +95,7 @@ async function stack(t: TestContext) {
   const io = hostForkIo({ docker, exec, supervisor })
   const spec = await inspectClonedServerSpec(PG_ADAPTER, exec, {
     live: LIVE,
-    networkName: LIVE_NET,
+    networkNames: [LIVE_NET],
     fronts: () => [],
     signal: signal(),
   })

@@ -384,7 +384,7 @@ test('persona add without a secret source stops with needs_human and the user co
       },
       noPrompt,
     )
-    assert.equal(r.code, 3, r.stdout)
+    assert.equal(r.code, 0, r.stdout)
     const env = JSON.parse(r.stdout)
     assert.equal(env.status, 'needs_human')
     const command = env.remediation[0].command

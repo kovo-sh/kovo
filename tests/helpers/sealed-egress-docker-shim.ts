@@ -33,6 +33,8 @@ export interface ShimContainer {
    * as running between two starts, publishing nothing and answering no name.
    */
   readonly state: 'running' | 'created' | 'exited' | 'restarting'
+  /** Whether its processes are paused (`docker pause`; it is still `Running`, as Docker reports it). */
+  readonly paused?: boolean
   readonly lifecycle: ShimLifecycle
   readonly env: readonly string[]
   /** Its command line (none configured when omitted). */
@@ -144,6 +146,7 @@ function containerDoc(c: ShimContainer, at: number, topology: ShimTopology): Doc
     RestartCount: c.restartCount ?? 0,
     State: {
       ...{ Status: c.state, Running: running || restarting, Restarting: restarting },
+      Paused: c.paused ?? false,
       ...{ ExitCode: c.exitCode ?? 0, Pid: 0, StartedAt: c.startedAt ?? '2026-01-01T00:00:00Z' },
     },
     Config: {

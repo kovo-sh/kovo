@@ -90,7 +90,7 @@ import { reachSignInProvider } from './provider-control.ts'
 import { reachSignInForm } from './sign-in-form-control.ts'
 import { SignInNetwork } from './sign-in-network-change.ts'
 import { mailFormOn, mailNotRequested, passwordFormOn } from './sign-in-mail-form.ts'
-import { coveredFormError } from './sign-in-cover.ts'
+import { actOn, CoveredFormError, fillField } from './sign-in-cover.ts'
 import { prepareSubmit, type SubmitCovering } from './sign-in-submit.ts'
 import { SIGN_IN_STEP_BUDGET } from '../../core/budgets/run-safety-budgets-auth.ts'
 import { onceAborted, openSignedInAtProvider } from './provider-session.ts'
@@ -208,23 +208,28 @@ export async function browserLoginStrategy(
   // Kovo opened the form with a press: Escape would close it again.
   let formPressedOpen = false
   let codeTyped = false
-  const fill = async (field: AuthBrowserLocator, value: string): Promise<void> => {
+  const typeInto = async (
+    field: AuthBrowserLocator,
+    value: string,
+    act: () => Promise<void>,
+  ): Promise<void> => {
     assertNotContained()
-    opened().writes.beforeTyping()
-    opened().observer.observeTyping()
+    const { page, writes, observer } = opened()
+    writes.beforeTyping()
+    observer.observeTyping()
     typed.push(value)
-    await field.fill(value, { timeout: 5_000 })
+    const form = formPressedOpen ? 'keep_open' : field
+    await actOn(page, field, { could: 'fill in', form, shown }, act)
   }
+  const fill = (field: AuthBrowserLocator, value: string): Promise<void> =>
+    typeInto(field, value, () => fillField(field, value))
   // Key by key, as a person types it: a code split over one-character boxes moves the focus on after each digit.
-  const typeCode = async (field: AuthBrowserLocator, code: string): Promise<void> => {
-    assertNotContained()
-    opened().writes.beforeTyping()
-    opened().observer.observeTyping()
-    typed.push(code)
-    codeTyped = true
-    await field.fill('', { timeout: 5_000 })
-    await field.pressSequentially(code, { timeout: 5_000 })
-  }
+  const typeCode = (field: AuthBrowserLocator, code: string): Promise<void> =>
+    typeInto(field, code, async () => {
+      await fillField(field, '')
+      codeTyped = true
+      await field.pressSequentially(code, { timeout: 5_000 })
+    })
   const submitOf = (p: AuthBrowserPage, filled: AuthBrowserLocator, within = '') =>
     prepareSubmit(p, filled, {
       ...{ within, step, covering, shown, formPressedOpen },
@@ -259,7 +264,8 @@ export async function browserLoginStrategy(
         void showing.then(() => shown.abort())
         const answered = AbortSignal.any([over, shown.signal])
         await activity.quiet(answered, deps.timeoutMs, SIGN_IN_STEP_BUDGET.formSettleMs)
-        if (!answered.aborted && !activity.sentAnything()) throw coveredFormError(covering.cover)
+        if (!answered.aborted && !activity.sentAnything())
+          throw new CoveredFormError('submit', covering.cover)
       }
       const reached = await showing
       if (next.length === 0 || reached?.state === 'hidden' || stopped.aborted)
@@ -409,6 +415,9 @@ export async function browserLoginStrategy(
       const handOff = (await ssoLink.count()) > 0 ? ssoLink : await continueButton(page)
       if (handOff === null) return tab
       const go = async ({ press }: SignInStepHandle): Promise<void> => {
+        await actOn(page, handOff, { could: 'open', form: 'none', shown }, async () => {
+          await handOff.hover?.({ timeout: 5_000 })
+        })
         press()
         await handOff.click({ timeout: 5_000 })
       }
@@ -604,8 +613,8 @@ export async function browserLoginStrategy(
       writes.stoppedAfterProvider() &&
       ((await otpVisible(page)) || (await signInFormRendered(page)))
     ) {
-      const appUrl = `${targetOrigin}/`
-      const opening = { ...{ appUrl, timeoutMs: deps.timeoutMs }, assertLive, appCookies }
+      const urls = { appUrl: `${targetOrigin}/`, signInUrl: validatedLoginUrl }
+      const opening = { ...urls, timeoutMs: deps.timeoutMs, assertLive, appCookies }
       await openSignedInAtProvider(signInBrowser, opening)
     }
     // The page stays open while its session is read and proven: from here on it writes nothing.
@@ -753,6 +762,7 @@ export async function browserLoginStrategy(
       ...{ mailed: mailed !== null, networkChanged: network.dropped() },
       droppedBeforeSecret: network.droppedBeforeSecret(),
       ...{ page: browser.page, policy: browser.policy, observer: browser.observer },
+      atProvider: browser.writes.standsAtProvider(),
       ...{ providerSearch, emailField, passwordField, validatedLoginUrl },
     })
   } finally {

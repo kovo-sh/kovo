@@ -237,8 +237,8 @@ describe('what an answer gives the page before its sign-in goes out', () => {
     Object.fromEntries(
       Object.entries(routes).map(([path, route]): [string, FlowRoute] => [
         path,
-        async req => {
-          const answer = typeof route === 'function' ? await route(req) : route
+        async (req, body) => {
+          const answer = typeof route === 'function' ? await route(req, body) : route
           const cookies = [answer.headers?.['set-cookie'] ?? []].flat()
           const lb = `lb=${at(path)}; Path=/`
           return { ...answer, headers: { ...answer.headers, 'set-cookie': [...cookies, lb] } }

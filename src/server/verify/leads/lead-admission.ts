@@ -10,7 +10,8 @@
  *      sealed effect (`selectionClassOf`). A claim that is no access-control question (`factScopeOf`) also stands on a
  *      probe answered without a 2xx once its handler was reached (`ProbeReachability`), and on an anonymous one: a
  *      pre-auth injection needs no session. An anonymous probe of an access-control question admits only where the
- *      claim is the anonymous serve itself and the capsule shows the same object denied to anonymous;
+ *      claim is the anonymous serve itself and the capsule shows the same object denied to anonymous, or a sealed
+ *      readback shows that the credential-free write changed what a signed-in principal reads (`anonymousWriteEffectOf`);
  *   2. no committed Tier 1 finding covers the operation (template-aware either way, opId-aware) for the question its class
  *      settles, or proved the very probe exchange under another oracle of the same contract. A kernel-confirmed capsule is
  *      one round of a proof, not a finding: alone it covers nothing;
@@ -90,6 +91,7 @@ import {
   wireReachabilityOf,
   type ProbeReachability,
 } from '../policy-corroboration/probe-reachability.ts'
+import { anonymousWriteEffectOf } from '../policy-corroboration/anonymous-write-effect.ts'
 import { landedOnReadback } from '../policy-corroboration/readback-delta.ts'
 import { mayHaveLandedWrite } from '../coding-prove/support/wire-reading.ts'
 import { selectionClassOf } from './lead-admission-control-gap.ts'
@@ -272,7 +274,7 @@ interface BoundRowSummary {
   /** How far the probe got (`committed_prg`: a live authenticated Post-Redirect-Get mutation, `isLivePrgProbe`). */
   readonly reached: ProbeReachability
   readonly probeIsAnon: boolean
-  /** The claim IS this anonymous serve, and the same capsule holds an anonymous denial of the very object it reached. */
+  /** The claim IS this anonymous serve, and the capsule seals an anonymous denial of its object or a signed-in reader's change. */
   readonly isProvenAnonCrossing: boolean
   readonly probeActorPersona: string | null
   /** The exact object the probe reached. */
@@ -445,6 +447,7 @@ function boundSummaryOf(s: KernelInputSnapshotV1): BoundRowSummary | null {
   if (probed === null) return null
   const { op, probe, sameOp } = probed
   const anon = anonFactsOf(s, probe, sameOp)
+  const anonymousWriteEffect = anonymousWriteEffectOf(s, probe) !== null
   const witness: RejectCodeWitness = {
     kind: 'sealed_capsule',
     anonDeniedOnSameObject: anon.some(
@@ -456,6 +459,7 @@ function boundSummaryOf(s: KernelInputSnapshotV1): BoundRowSummary | null {
       s.policyPremise !== null &&
       s.policyPremise !== undefined &&
       s.policyPremise.hostVerified === true,
+    anonymousWriteEffect,
     outrankedStoredExecution: isOutrankedStoredExecution(s),
   }
   const code = rowCode(s)
@@ -482,7 +486,8 @@ function boundSummaryOf(s: KernelInputSnapshotV1): BoundRowSummary | null {
     probeExchangeId: probe.exchangeId,
     reached: isLivePrgProbe(s, probe, anon) ? { kind: 'committed_prg' } : wireReachabilityOf(probe),
     probeIsAnon: isAnonymousKisFact(s, probe),
-    isProvenAnonCrossing: witness.anonDeniedOnSameObject && !publicServeRefutes(s),
+    isProvenAnonCrossing:
+      anonymousWriteEffect || (witness.anonDeniedOnSameObject && !publicServeRefutes(s)),
     probeActorPersona: probe.actorPersona ?? null,
     target,
     sameOpExchangeIds: sameOp.map(f => f.exchangeId),

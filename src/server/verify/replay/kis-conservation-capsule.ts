@@ -12,7 +12,7 @@ import {
   type TwinStateBinding,
 } from '../../kernel/support/twin-state-binding.ts'
 import type { KisWireExchange } from './kernel-input-snapshot.ts'
-import { isRec, isStr } from './kis-capsule-arms.ts'
+import { isRec, isStr, isStrList } from './kis-capsule-arms.ts'
 import { fingerprintOf } from './kis-fingerprint.ts'
 import { kisWireExchange, remintWireWitness, resealWireExchange } from './kis-wire-witness.ts'
 
@@ -56,14 +56,14 @@ export const conservationArms = (i: {
 /**
  * One twin's changed rows with every cell and row key as the fingerprint of what the kernel compares (`createdStateOf`):
  * the value with the twin's own token read as the placeholder, and whether it already spelled that placeholder. Two
- * twins' seals are equal exactly when their live values compare equal. The key equal to the token stays: it is the id
- * the binding already names, and the kernel finds the created object by it.
+ * twins' seals are equal exactly when their live values compare equal. A key or cell equal to the token stays: it is the
+ * id the binding already names, and the kernel finds the created object by it.
  */
 function sealSetupChange(created: SetupStateChange, token: string): SetupStateChange {
   if (created.kind !== 'observed') return created
   const abstract = freshTokenAbstraction(token)
   const seal = (v: string): string =>
-    fingerprintOf(JSON.stringify([v.includes(FRESH_STATE), abstract(v)]))
+    v === token ? v : fingerprintOf(JSON.stringify([v.includes(FRESH_STATE), abstract(v)]))
   type RowSide = (typeof created.rows)[number]['after']
   const side = (cells: RowSide): RowSide =>
     cells &&
@@ -74,7 +74,7 @@ function sealSetupChange(created: SetupStateChange, token: string): SetupStateCh
     }))
   const rows = created.rows.map(r => ({
     ...r,
-    pk: r.pk === token ? r.pk : seal(r.pk),
+    pk: seal(r.pk),
     before: side(r.before),
     after: side(r.after),
   }))
@@ -117,6 +117,7 @@ const isRowChange = (r: unknown): boolean =>
   isStr(r.table) &&
   isStr(r.pk) &&
   typeof r.keyHeldBefore === 'boolean' &&
+  (r.newUniqueColumns === undefined || isStrList(r.newUniqueColumns)) &&
   isRowSide(r.before) &&
   isRowSide(r.after)
 const isSetupChange = (c: unknown): boolean =>

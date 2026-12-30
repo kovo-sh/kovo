@@ -101,6 +101,16 @@ const WINDOW_SAYS = 'The Kovo setup window shows what to do next.'
 const wayBackFile = home => join(home, 'run', 'back-to-chat.json')
 const openedFile = home => join(home, 'run', 'back-to-chat-opened.json')
 
+/**
+ * Leave the status of the answer for the window (`resume.ps1`): the exit code only says whether setup failed, not whether it needs
+ * the user.
+ * @param {string} home @param {import('./agent-envelope.mjs').AgentStatus} status
+ */
+export function leaveAnswer(home, status) {
+  mkdirSync(join(home, 'run'), { recursive: true, mode: 0o700 })
+  writePrivateFile(join(home, 'run', 'setup-answer.json'), `${JSON.stringify({ status })}\n`)
+}
+
 /** Where `path` really leads, or null when nothing (that this user can read) is there. */
 export function realPath(path) {
   try {

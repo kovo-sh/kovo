@@ -300,7 +300,7 @@ async function frozenServers(h: ReturnType<typeof harness>) {
         ...{ engine: 'postgres', container, user: 'app', database: 'app' },
         auth: { kind: 'password_env', password: 'pw' },
       }
-      const input = { live, networkName: NETWORK, fronts: () => [], signal: signal() }
+      const input = { live, networkNames: [NETWORK], fronts: () => [], signal: signal() }
       const spec = await inspectClonedServerSpec(PG_ADAPTER, h.io.live.exec, input)
       const volume = `kovo-lab-pgs0-00${at}`
       const digest = sha256OfParts([volume])

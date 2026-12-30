@@ -65,7 +65,7 @@ import { differentialOf } from './prove-phase-ledger.ts'
 import { roundCrossSitePagesOf } from './prove-cross-site-round-records.ts'
 import { NO_READBACKS, type PhaseReadbacks } from './prove-phase-runner.ts'
 import { type ScriptRunMark, scriptRunMarkOf, signInsAddedBy } from './prove-race-pass-sign-ins.ts'
-import { withRaw429Hops } from './prove-rate-limit-probe.ts'
+import { withRateLimitControlSlot, withRaw429Hops } from './prove-rate-limit-probe.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { ProveSandboxApiMisuseError, recordProveNote } from './prove-sandbox-api.ts'
 import { CONTROL_KEYS, PROBE_KEYS } from './prove-sdk-misuse-hints.ts'
@@ -560,7 +560,9 @@ export function createKovoPhaseBlocks({ prove }: KovoPhaseBlocksDeps): KovoPhase
         ? await runControlAlone(diff, fn, receipt)
         : ({
             kind: 'exchange',
-            exchange: await runDiffPhaseAlone(diff, 'control', fn, receipt),
+            exchange: await withRateLimitControlSlot(slot, () =>
+              runDiffPhaseAlone(diff, 'control', fn, receipt),
+            ),
           } as const)
     const after = await readAround(observe)
     return ran.kind === 'exchange' ? ran : { ...ran, before, after }

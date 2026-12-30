@@ -1,6 +1,6 @@
 // Live re-verify of a booted lab. "lab_boot done" is history, not liveness: after a reboot the lab containers have
 // exited (or the recreated Kovo server lost its lab network). `labLive` probes the registered origin from inside Kovo
-// until it answers, its entry service is gone, or the liveness grace runs out; `labRestore` brings the recorded compose project back (`compose up -d` with the same alias override), re-joins
+// until it answers, its entry service is gone, or the liveness grace runs out, once what Kovo added to it runs too; `labRestore` brings the recorded compose project back (`compose up -d` with the same alias override), re-joins
 // Kovo to its network and probes again, so status/setup never report ready for a dead lab. On the Kovo VM a lab is
 // also down when a port it had forwarded to host 127.0.0.1 no longer accepts (a reboot restarts the VM without its
 // lab forwards); the restore job publishes the ports again.
@@ -14,7 +14,6 @@ import {
   kovoContainer,
   lastLine,
   probeOrigin,
-  serviceRunning,
 } from './lab-network.mjs'
 import { redactText } from './fix-prompt.mjs'
 import {
@@ -31,6 +30,7 @@ import { validateLabCompose } from './lab-compose-validate.mjs'
 import { SEED_AGAIN } from './lab-database.mjs'
 import { currentOverride, EGRESS_SERVICE, GATE_IMAGE, groupBlockedHosts, readOverride, runtimeEgressReport } from './lab-egress.mjs'
 import { dropEndedStarts } from './lab-held-files.mjs'
+import { labRunning } from './lab-helpers.mjs'
 import { labImageNames, recordingPulls, reviseLabImages } from './lab-image-names.mjs'
 import { closeLabToHost } from './lab-host-wall.mjs'
 import { judgeKeptVolumes } from './lab-kept-volumes.mjs'
@@ -76,10 +76,13 @@ import { kovoCommand } from './user-command.mjs'
  * @typedef {import('./lab-network.mjs').LabEngine} LabEngine
  * @typedef {import('./lab-boot.mjs').LabBootResult} LabBootResult
  * @typedef {import('./lab-boot.mjs').LabProgress} LabProgress
- * @typedef {{ kind: 'live' } | { kind: 'unrecorded' } | { kind: 'down', reason: string }} LabLiveness
+ * @typedef {{ kind: 'live' } | { kind: 'unrecorded' } | { kind: 'down', reason: string } | { kind: 'part_off', off: string[] }} LabLiveness
+ *   `part_off`: the app runs, and these services that Kovo adds to its lab do not, as after a restart of the computer;
  *   `unrecorded`: no lab record for this repo (nothing Kovo could restore): the lab is not known to run, so callers
  *   must never read it as live (setup boots it again, status reports it down)
  * @typedef {{ now: () => number, sleep: (ms: number) => Promise<void>, platform: string }} Clock
+ * @typedef {Clock & { runner: (command: string, args: string[], options: object) => ReturnType<import('./lab-repo-copy.mjs').GitRunner> }}
+ *   RestoreContext
  * @typedef {(port: number) => Promise<boolean>} HostPortOpen true when host 127.0.0.1:`port` accepts a connection
  * @typedef {{ repo: string, labSource: () => Promise<import('./setup-windows.mjs').LabSource>, engine: LabEngine, home: string,
  *   rpc: import('./lab-engine.mjs').LabRpc, onProgress: (progress: LabProgress) => void,
@@ -140,7 +143,7 @@ export const LAB_LIVENESS_GRACE_MS = 60_000
 /**
  * Probe the registered lab origin from inside the Kovo server (retrying within {@link LAB_LIVENESS_GRACE_MS} while its
  * entry service runs, and never past the calling command's `deadline`: an agent's call must not block for a minute;
- * while no container of that service runs, nothing is probed),
+ * while no container of that service runs, or one that Kovo added to the lab is off, nothing is probed),
  * then one connect to each recorded host port, then whether data its seeds wrote to memory is still there and the app's folders are
  * mounted as this Kovo does it. No side effects. A lab still unanswered at the deadline is down, and
  * setup restores it in a background job.
@@ -158,8 +161,11 @@ export async function labLive(ctx, engine, home, repo, hostPortOpen, deadline) {
       ? { kind: 'none' }
       : { kind: 'service', project: labProjectName(repo), service: record.restore.service }
   // Nothing can answer for a container that does not run, and Docker's name server may take many seconds to say that it has no such name.
-  if (watch.kind === 'service' && (await serviceRunning(engine, watch.project, watch.service)).kind === 'gone')
-    return { kind: 'down', reason: `The ${watch.service} container of the lab does not run.` }
+  if (record.restore !== null) {
+    const running = await labRunning(engine, labProjectName(repo), record.restore)
+    if (running.kind === 'app_off') return { kind: 'down', reason: `The ${running.service} container of the lab does not run.` }
+    if (running.kind === 'part_off') return running
+  }
   const until = Math.min(ctx.now() + LAB_LIVENESS_GRACE_MS, deadline)
   let probe = await probeOrigin(ctx, engine, kovo.id, record.origin, Math.min(ctx.now(), until), watch)
   if (probe.kind !== 'answered' && record.restore !== null && (await isApart(engine, kovo.id, record.restore.network)))
@@ -225,7 +231,7 @@ export function loopbackPortOpen(port) {
  * Restart the recorded lab project and wait until its origin answers inside Kovo again. Like a boot, it proves that the
  * lab's fakes and its Supabase refuse forged credentials, and the result lists the repo's `.kovo/lab.json` external services and
  * carries no `.kovo/.env` value. Like a boot too, a failure while the engine is dead is Kovo's, not the lab file's.
- * @param {Clock} ctx @param {LabRestoreInput} input @returns {Promise<LabBootResult>}
+ * @param {RestoreContext} ctx @param {LabRestoreInput} input @returns {Promise<LabBootResult>}
  */
 export async function labRestore(ctx, input) {
   const project = labProjectName(input.repo)
@@ -243,7 +249,7 @@ export async function labRestore(ctx, input) {
   }
 }
 
-/** @param {Clock} ctx @param {LabRestoreInput} input @returns {Promise<LabBootResult>} */
+/** @param {RestoreContext} ctx @param {LabRestoreInput} input @returns {Promise<LabBootResult>} */
 async function restoreAndReport(ctx, input) {
   /** @param {string} hint @returns {LabBootResult} */
   const refused = hint => ({ kind: 'failed', stage: 'validate', fixBy: 'compose_file', services: [], hint, ...NOTHING_BUILT })
@@ -261,7 +267,7 @@ async function restoreAndReport(ctx, input) {
   // Before `compose up` reads `.kovo/.env`: a public default put there since the boot is replaced, never run.
   const copyIsDue = trackLabWrites(input.home, labProjectName(input.repo), input.repo)
   mintLabSupabase(input.repo, supabase, ctx.now())
-  const vendors = await settleLabVendors(input.repo)
+  const vendors = await settleLabVendors(input.repo, args => ctx.runner('git', args, {}))
   // The last write to `.kovo/` is behind us: a new writer belongs above this line.
   const copyDue = copyIsDue()
   if (vendors.kind === 'invalid')

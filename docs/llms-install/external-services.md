@@ -6,7 +6,9 @@ file rules are in `kovo guide lab-file`.
 
 ## The ladder: a fake first
 
-Never let the lab call a real third-party service when a fake can answer. Try these in order, per service:
+Never let the lab call a real third-party service when a fake can answer. **Clerk is the exception:** when the app's users
+sign in with Clerk, advise its test mode first, with a development app that Kovo creates, because the fake cannot sign anyone in
+(see "Clerk: test mode first" below). Try these in order, per service:
 
 1. **Sign-in and email: Kovo's own fakes.** `kovo lab boot` runs one mail catcher (SMTP `mock-smtp:2525`, no TLS and no
    login: leave the SMTP user and password unset) and one OpenID Connect sign-in provider (issuer `http://mock-idp:8080`)
@@ -569,11 +571,28 @@ pick test mode for the user, and never ask for a key in chat: `--use test` asks 
 prompt in their own terminal (it refuses live keys), saves it to `.kovo/.env` and lists the vendor hosts under
 `externalServices`, so the user runs that command themselves.
 
-## Clerk test mode: the app's own development keys, or an app Kovo creates
+## Clerk: test mode first
 
-Kovo's Clerk fake has no Frontend API, so the app's Clerk sign-in widgets cannot work through it. When the app signs
-users in with Clerk, its question offers Clerk test mode: `kovo lab vendor clerk --use test` needs no key typed, so you may
-run it yourself once the user picks it. Each boot takes the first keys it finds:
+When the app signs users in with Clerk, advise test mode, not the fake: Kovo's Clerk fake has no Frontend API, so the app's
+sign-in widgets cannot work through it. In test mode the lab runs on a real Clerk development app. Kovo creates one by itself, and
+nobody needs a Clerk account. List `frontend_api` in `uses`, and `organizations` when the app uses Clerk's; the boot then asks
+the user, with test mode recommended. `kovo lab vendor clerk --use test` needs no key typed, so you may run it yourself once the
+user picks it.
+
+- **It needs** internet: the app and Kovo's sign-in browser call Clerk. Without it nobody can sign in, also in a lab that ran
+  before. When `kovo persona test` says that Clerk's address does not answer, check the connection of the computer, not the app.
+- **It covers** sign-in with an email and a password, on a page of the app or on Clerk's hosted page, the session tokens, users and
+  organizations. A Clerk session token lives 60 seconds; Kovo signs in again by itself, so do nothing about it.
+- **It does not cover** sign-in with Google or another provider, nor webhooks: Clerk cannot deliver them into the lab, so a Clerk webhook
+  handler is not tested. Clerk also limits how fast accounts sign in: 5 sign-ins started in 10 seconds. Test the accounts in one
+  command, not in several at once.
+- **An old Clerk library:** a new Clerk app refuses the sign-in page of an app with `@clerk/nextjs` 4, 5 or 6
+  (`clerk_js_outdated`). When the app's lockfile names one, or without a lockfile its `package.json` allows no newer one, the
+  question about Clerk says so, and `kovo lab boot` stops before it creates anything and asks for the
+  user's own Clerk development keys, because their Clerk app still takes the old library: the user runs
+  `kovo lab vendor clerk --use test` in their own terminal and types both keys. Upgrading the library works too.
+
+Each boot takes the first keys it finds:
 
 1. Keys the user typed at that command's hidden prompts in their own terminal (kept in `.kovo/.env`).
 2. The app's own development keys: a `pk_test_` and `sk_test_` pair in `.env.development.local`, `.env.local`,
@@ -586,8 +605,7 @@ run it yourself once the user picks it. Each boot takes the first keys it finds:
    (mode 600), never in the repo or its `.env` files.
 
 When app folders hold different pairs, Kovo uses none of them and says so: set `"keysFrom": "apps/web"` (the app's
-folder) in `vendors.clerk` of `.kovo/lab.json`. `"keysFrom": "kovo"` always uses an app Kovo creates. A new Clerk app
-refuses old Clerk SDKs (`clerk_js_outdated`); the app's own development instance accepts them.
+folder) in `vendors.clerk` of `.kovo/lab.json`. `"keysFrom": "kovo"` always uses an app Kovo creates.
 
 Compose receives the keys of 2 and 3 as `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` and
 `CLERK_SECRET_KEY`, so pass both to the app in the lab file, the publishable key also as a build arg because
@@ -610,10 +628,16 @@ Map them to other names the same way (`VITE_CLERK_PUBLISHABLE_KEY: ${NEXT_PUBLIC
 reach `api.clerk.com` and the app's Frontend API host, which Kovo reads from the publishable key; list neither yourself.
 Each boot also registers that Frontend API with Kovo as the lab's sign-in provider: test accounts sign in there, and
 Kovo never scans it or sends it any other credential.
-In an app Kovo created, Kovo turns on organizations when `uses` lists `organizations`; it changes no setting of the
-user's own instance. The ready message's Clerk line says whose keys the lab uses,
-where they live, and what needs the app claimed (Clerk changes sign-in methods such as email + password only on a
-claimed app). Clerk cannot deliver webhooks into the lab, so a Clerk webhook handler is not tested. `kovo lab down --purge` deletes the keys Kovo kept.
+
+In an app Kovo created, each boot tells Clerk the lab's address, so that Clerk's hosted sign-in page can send the browser back, and
+turns on organizations when `uses` lists `organizations`. It changes no setting of the user's own instance.
+
+**Organizations.** Once a new Clerk app has them on, every user has to belong to one: until then the app answers the account as
+if it were signed out (401). So list `organizations` in `uses` when the app uses them, and give every account a `--tenant` and a
+`--privilege`: `kovo persona add` then puts it in the Clerk organization of that name, which Kovo creates when there is none
+(`kovo guide test-accounts`).
+
+The ready message's Clerk line says whose keys the lab uses and where they live. `kovo lab down --purge` deletes the keys Kovo kept.
 
 ## Faked vendor hosts (transparent mode)
 

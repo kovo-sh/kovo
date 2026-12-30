@@ -133,7 +133,7 @@ async function freeze(
   const adapter = adapterOf(flavor)
   const spec = await inspectClonedServerSpec(adapter, h.exec, {
     live,
-    networkName: NET,
+    networkNames: [NET],
     fronts: () => [],
     signal,
   })

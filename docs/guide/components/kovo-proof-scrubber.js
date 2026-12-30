@@ -1,6 +1,6 @@
 // <kovo-proof-scrubber> — Interactive script-to-runtime walkthrough
-// Reflects single-round isolated VM snapshot confirmation by default, plus optional
-// "Open policy -> Tier 2" and "Shared target (2 rounds)" views.
+// Shows confirmation on a private copy of the app (one round) by default, plus optional
+// "Open policy -> Tier 2" and "Shared app (2 rounds)" views.
 
 import { highlightKovo, highlightTs } from './highlight.js'
 
@@ -29,46 +29,46 @@ const SCRIPT_LINES = [
 
 const SINGLE_ROUND_STEPS = [
   {
-    pip: '1. Start VM',
+    pip: '1. Copy App',
     hostInserted: false,
     lines: [1, 2, 3],
-    u1: { cls: 'active', state: 'READY', meta: 'VM Clone #1' },
+    u1: { cls: 'active', state: 'READY', meta: 'Private Copy #1' },
     kicker: 'STEP 1 · HOST PREPARATION',
-    title: 'Host checks out VM Clone #1 and creates a tracker string',
-    wire: '[host] Checkout fresh VM Clone #1 from clean app snapshot\n[host] Create tracker handle for alice (real random string stays inside host)',
-    db: 'VM Clone #1: clean baseline database · fresh cookie jars',
+    title: 'Host makes Private Copy #1 and creates a tracker string',
+    wire: '[host] Make Private Copy #1 of the clean app and its data\n[host] Create tracker handle for alice (real random string stays inside host)',
+    db: 'Private Copy #1: clean baseline database · fresh cookie jars',
     explain:
-      'Before any HTTP request is sent, the host clones a clean snapshot of your app so this test cannot interfere with other workers. The worker only gets a placeholder handle—never the real random token.',
+      'Before any HTTP request is sent, the host makes a private copy of your app so this test cannot interfere with other tests. An install with kovo setup makes no copy: see “Shared app (2 rounds)”. The worker only gets a placeholder handle—never the real random token.',
   },
   {
     pip: '2. Setup',
     hostInserted: false,
     lines: [6, 7, 8, 9, 10, 11],
-    u1: { cls: 'active', state: 'RUNNING', meta: 'VM Clone #1' },
+    u1: { cls: 'active', state: 'RUNNING', meta: 'Private Copy #1' },
     kicker: 'STEP 2 · SETUP BLOCK',
-    title: 'kovo.setup creates Alice’s test loan inside VM Clone #1',
+    title: 'kovo.setup creates Alice’s test loan inside Private Copy #1',
     wire: '[setup] alice -> POST /api/loans  {"memo":"<host tracker>","amount":5000}\n        <- 201 Created            {"id":402,"officeId":"branch-a","status":"pending"}',
     db: 'Loan #402 = pending (owner: alice, branch-a)',
     explain:
-      'Setup creates the starting record inside VM Clone #1. The host marks setup traffic as preparation so it is never mistaken for the vulnerability itself.',
+      'Setup creates the starting record inside Private Copy #1. The host marks setup traffic as preparation so it is never mistaken for the vulnerability itself.',
   },
   {
     pip: '3. Control',
     hostInserted: false,
     lines: [13, 14, 15],
-    u1: { cls: 'active', state: 'RUNNING', meta: 'VM Clone #1' },
+    u1: { cls: 'active', state: 'RUNNING', meta: 'Private Copy #1' },
     kicker: 'STEP 3 · CONTROL BLOCK',
     title: 'kovo.control runs Bob’s normal own-branch approval',
     wire: '[control] bob -> POST /api/loans/108/approve  (Bob’s own Branch B loan)\n          <- 200 OK                         {"id":108,"status":"approved"}',
     db: 'Loan #108 = approved · Loan #402 = pending',
     explain:
-      'Control runs inside the same VM clone with a fresh cookie jar. It records what a normal, allowed request looks like so the kernel can compare it against the attack request.',
+      'Control runs on the same private copy with a fresh cookie jar. It records what a normal, allowed request looks like so the kernel can compare it against the attack request.',
   },
   {
     pip: '4. Auto Before',
     hostInserted: true,
     lines: [19],
-    u1: { cls: 'active', state: 'BRACKETING', meta: 'VM Clone #1' },
+    u1: { cls: 'active', state: 'BRACKETING', meta: 'Private Copy #1' },
     kicker: 'STEP 4 · ADDED AUTOMATICALLY BY HOST',
     title: 'Host runs observe() right before kovo.probe',
     wire: '[beforeRead] alice -> GET /api/loans/402\n             <- 200 OK  {"id":402,"status":"pending","officeId":"branch-a"}',
@@ -80,7 +80,7 @@ const SINGLE_ROUND_STEPS = [
     pip: '5. Controls + Probe',
     hostInserted: true,
     lines: [17, 18],
-    u1: { cls: 'active', state: 'PROBING', meta: 'VM Clone #1' },
+    u1: { cls: 'active', state: 'PROBING', meta: 'Private Copy #1' },
     kicker: 'STEP 5 · SAFETY CONTROLS + PROBE',
     title: 'Host runs an anonymous check, then sends Bob’s cross-branch request',
     wire: '[neg-ctrl] anon -> POST /api/loans/402/approve  <- 401 Unauthorized\n[probe]    bob  -> POST /api/loans/402/approve  <- 200 OK {"status":"approved"}',
@@ -92,24 +92,24 @@ const SINGLE_ROUND_STEPS = [
     pip: '6. Auto After + Kernel',
     hostInserted: true,
     lines: [17, 18, 19],
-    u1: { cls: 'disposed', state: 'DISPOSED', meta: 'VM Clone #1 torn down' },
+    u1: { cls: 'disposed', state: 'DISPOSED', meta: 'Private Copy #1 torn down' },
     kicker: 'STEP 6 · AUTO READBACK & KERNEL VERDICT',
-    title: 'Host runs observe() after the probe, evaluates in the kernel, and discards the VM',
+    title: 'Host runs observe() after the probe, evaluates in the kernel, and discards the copy',
     wire: '[afterRead] alice -> GET /api/loans/402  <- 200 OK {"status":"approved"}\n[kernel]    diff verified (pending -> approved) · TIER_1_CONFIRMED · llm_calls=0',
-    db: 'Verified diff saved · VM Clone #1 destroyed',
+    db: 'Verified diff saved · Private Copy #1 destroyed',
     explain:
-      'Because the test ran inside an isolated VM snapshot clone, one clean round is enough. The kernel evaluates the recorded traffic with zero AI calls, saves a replayable receipt, and tears down VM Clone #1.',
+      'Because the test ran on its own private copy, one clean round is enough here. The kernel evaluates the recorded traffic with zero AI calls, saves a replayable receipt, and tears down Private Copy #1.',
   },
 ]
 
 const TIER2_BRANCH = {
   hostInserted: true,
   lines: [17, 18, 19],
-  u1: { cls: 'disposed', state: 'OPEN POLICY · DISPOSED', meta: 'VM Clone #1 torn down' },
+  u1: { cls: 'disposed', state: 'OPEN POLICY · DISPOSED', meta: 'Private Copy #1 torn down' },
   kicker: 'OPEN POLICY BRANCH · HANDOFF TO TIER 2',
   title: 'Mutation succeeded with no 401/403 refusal → streamed straight to Tier 2',
   wire: '[afterRead] alice -> GET /api/loans/402  <- 200 OK {"status":"approved"}\n[kernel]    change proved, but app never returned a 401/403 refusal -> open policy question\n[host]      stream blinded review packet to Tier 2 Policy Reviewer immediately',
-  db: 'VM Clone #1 destroyed · Tier 2 checks /repos mid-scan',
+  db: 'Private Copy #1 destroyed · Tier 2 checks /repos mid-scan',
   explain:
     'When live traffic proves Bob changed Alice’s loan but the app never showed whether cross-branch approval is forbidden, the kernel refuses to guess and streams a blinded packet to Tier 2.',
 }
@@ -117,14 +117,14 @@ const TIER2_BRANCH = {
 const SHARED_TWO_ROUND_BRANCH = {
   hostInserted: false,
   lines: [1, 2, 3, 6, 7, 13, 14, 17, 18, 19],
-  u1: { cls: 'disposed', state: 'ROUND 1 PASSED', meta: 'Shared / Live Target' },
-  u2: { cls: 'active', state: 'ROUND 2 REPLAY', meta: 'Fresh Server Boot #2' },
-  kicker: 'SHARED OR LIVE TARGET · CLEAN-ROOM ROUND 2',
-  title: 'Targets without VM snapshots replay the whole script from line 1 on a fresh boot',
-  wire: '[host] Round 1 ran without an isolated VM snapshot -> booting clean server #2\n[host] Re-running kovo.setup, kovo.control, and kovo.probe with a brand-new tracker string\n[kernel] Round 1 + Round 2 both passed -> TIER_1_CONFIRMED',
-  db: 'Both independent rounds agreed · zero shared state',
+  u1: { cls: 'disposed', state: 'ROUND 1 PASSED', meta: 'The running app' },
+  u2: { cls: 'active', state: 'ROUND 2 REPLAY', meta: 'The same running app' },
+  kicker: 'SHARED APP · SECOND ROUND',
+  title: 'Without a private copy, the whole script runs again from line 1',
+  wire: '[host] Round 1 ran on the shared app -> a second round is needed\n[host] Re-running kovo.setup, kovo.control, and kovo.probe with a brand-new tracker string\n[kernel] Round 1 + Round 2 both passed -> TIER_1_CONFIRMED',
+  db: 'Both rounds agreed · same app, new test records',
   explain:
-    'When a target cannot use VM snapshots (for example, a live staging URL or an unforkable database), Kovo replays the entire script from line 1 in a second clean environment with fresh tracker strings before confirming Tier 1.',
+    'Every install with kovo setup works this way, and so does a live staging URL or an app Kovo cannot copy. Kovo replays the entire script from line 1 on the same running app with fresh tracker strings, and confirms Tier 1 only when both rounds prove the bug.',
 }
 
 export class KovoProofScrubber extends HTMLElement {
@@ -137,14 +137,14 @@ export class KovoProofScrubber extends HTMLElement {
         <div class="scrub-top">
           <div class="scrub-status">
             <span class="scrub-step-badge" id="scrub-step-badge">STEP 01 / 06</span>
-            <span class="scrub-round-tag" id="scrub-round-tag">VM Snapshot · 1-Round Proof</span>
+            <span class="scrub-round-tag" id="scrub-round-tag">Private Copy · 1-Round Proof</span>
           </div>
           <div class="scrub-controls">
             <button type="button" class="scrub-btn" id="scrub-prev">&larr; Prev</button>
             <button type="button" class="scrub-btn primary" id="scrub-next">Next &rarr;</button>
             <button type="button" class="scrub-btn" id="scrub-play">Play</button>
             <button type="button" class="scrub-btn alt-branch" id="scrub-tier2">If open policy?</button>
-            <button type="button" class="scrub-btn alt-branch" id="scrub-r2">No snapshots (2 rounds)</button>
+            <button type="button" class="scrub-btn alt-branch" id="scrub-r2">Shared app (2 rounds)</button>
           </div>
         </div>
 
@@ -162,11 +162,11 @@ export class KovoProofScrubber extends HTMLElement {
           <div class="scrub-viz-pane">
             <div class="viz-universes" id="viz-universes">
               <div class="viz-univ active" id="viz-u1">
-                <div class="u-top"><span class="u-name">VM Clone #1</span><span class="u-state" id="viz-u1-state"></span></div>
+                <div class="u-top"><span class="u-name" id="viz-u1-name"></span><span class="u-state" id="viz-u1-state"></span></div>
                 <div class="u-meta" id="viz-u1-meta"></div>
               </div>
               <div class="viz-univ idle" id="viz-u2" style="display:none;">
-                <div class="u-top"><span class="u-name">Clean Boot #2</span><span class="u-state" id="viz-u2-state"></span></div>
+                <div class="u-top"><span class="u-name">Shared App · Round 2</span><span class="u-state" id="viz-u2-state"></span></div>
                 <div class="u-meta" id="viz-u2-meta"></div>
               </div>
             </div>
@@ -199,6 +199,7 @@ export class KovoProofScrubber extends HTMLElement {
 
     const univGrid = this.querySelector('#viz-universes')
     const u1Box = this.querySelector('#viz-u1')
+    const u1Name = this.querySelector('#viz-u1-name')
     const u1State = this.querySelector('#viz-u1-state')
     const u1Meta = this.querySelector('#viz-u1-meta')
     const u2Box = this.querySelector('#viz-u2')
@@ -246,16 +247,16 @@ export class KovoProofScrubber extends HTMLElement {
           ? `STEP ${String(idx + 1).padStart(2, '0')} / ${String(SINGLE_ROUND_STEPS.length).padStart(2, '0')}`
           : mode === 'tier2'
             ? 'TIER 2 HANDOFF'
-            : '2-ROUND FALLBACK'
+            : '2 ROUNDS'
 
       roundTag.className =
         'scrub-round-tag' + (mode === 'tier2' ? ' fail' : mode === 'r2' ? ' r2' : '')
       roundTag.textContent =
         mode === 'main'
-          ? 'VM Snapshot · 1-Round Proof'
+          ? 'Private Copy · 1-Round Proof'
           : mode === 'tier2'
             ? 'Open Policy Question → Tier 2'
-            : 'Shared Target · 2 Independent Rounds'
+            : 'Shared App · 2 Independent Rounds'
 
       prevBtn.disabled = mode === 'main' && idx === 0
       nextBtn.disabled = mode === 'main' && idx === SINGLE_ROUND_STEPS.length - 1
@@ -277,6 +278,7 @@ export class KovoProofScrubber extends HTMLElement {
       })
 
       u1Box.className = `viz-univ ${s.u1.cls}`
+      u1Name.textContent = mode === 'r2' ? 'Shared App · Round 1' : 'Private Copy #1'
       u1State.textContent = s.u1.state
       u1Meta.textContent = s.u1.meta
 

@@ -26,6 +26,7 @@ import { deferRunCleanup } from '../../run-disposers.ts'
 import type { DbPlantExecutor } from './db-plant.ts'
 import {
   composeServicesAmong,
+  isPaused,
   isTransientPrimary,
   isUp,
   labelsOfDoc,
@@ -151,6 +152,8 @@ async function attestPrimary(
   const named = typeof doc.Name === 'string' ? doc.Name : ''
   if ((named.startsWith('/') ? named.slice(1) : named) !== name)
     return unsettled('fork_primary_drifted', `primary ${name} is being replaced`)
+  if (isPaused(doc))
+    return unsettled('s0_freeze_refused', `s0_quiesce_broken: primary ${name} is already paused`)
   if (!isUp(doc)) return unsettled('fork_primary_drifted', `primary ${name} is being replaced`)
   if (isTransientPrimary(labelsOfDoc(doc), runId))
     return unsettled('fork_mounts_unattested', `primary ${name} is a one-off container`)
@@ -418,22 +421,25 @@ export class S0Ledger {
   }
 }
 
-/** Why one checkout of a target attested `forkable` failed: a standing reason that shows up later is the stack moving. */
+/**
+ * The fault a standing reason is for a checkout that may not call its target unforkable: the topology it is about is
+ * unattested. None of them says the primary was replaced: only the engine's own answer about the primary does, and that
+ * alone retires the started universe (`lab-fork-pool.ts`).
+ */
 export function checkoutFaultOf(reason: StandingUnforkableReason | LabForkFault): LabForkFault {
   switch (reason) {
     case 'live_mount_shared':
-      return 'fork_mounts_unattested'
-    case 'fork_peers_unreachable':
-      return 'fork_peers_unattested'
-    case 'run_has_no_lab':
-      return 'template_retargeting'
     case 'engine_unforkable':
     case 'db_connections_ambiguous':
     case 'db_env_unrewritable':
     case 'sqlite_tmpfs_unshareable':
     case 'sqlite_root_owned':
+      return 'fork_mounts_unattested'
+    case 'fork_peers_unreachable':
     case 'attach_network_ambiguous':
-      return 'fork_primary_drifted'
+      return 'fork_peers_unattested'
+    case 'run_has_no_lab':
+      return 'template_retargeting'
     default:
       return reason
   }

@@ -3,24 +3,27 @@
 // inside the Kovo container to reach the lab: many seconds on a small machine, repeated on every call. What that
 // answer depends on is the stack and the containers behind it, so a full probe that passed records both in
 // `<kovoHome>/run/live-proof.json`; while the stack is unchanged and one `docker inspect` still finds every one of those
-// containers running since the same instant, the answer stands. A reboot, an engine restart, an upgrade, `kovo lab down`
+// containers running since the same instant, the answer stands. It is recorded only while all of the lab runs, also what Kovo added to
+// it (`lab-helpers.mjs`), so one of those that stops ends it too. A reboot, an engine restart, an upgrade, `kovo lab down`
 // or a crashed app changes one of them, and the full probe runs again. Never based on how old the proof is.
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { labEngine, labProjectName, readLabRecord } from './lab-boot.mjs'
-import { kovoContainer, PROJECT_LABEL } from './lab-network.mjs'
+import { labRunning } from './lab-helpers.mjs'
+import { kovoContainer } from './lab-network.mjs'
 import { readPrivateFile, writePrivateFile } from './private-file.mjs'
 import { resolveStackConfig, stackRuntime } from './stack.mjs'
 import { stackFingerprint, startedStackUnchanged } from './stack-fingerprint.mjs'
 
-const PROOF_SCHEMA = 'kovo.live-proof/v1'
+/** v1 was also recorded while helpers of the lab were off. */
+const PROOF_SCHEMA = 'kovo.live-proof/v2'
 const proofPath = home => join(home, 'run', 'live-proof.json')
 
 /**
  * @typedef {import('./lab-network.mjs').LabEngine} LabEngine
  * @typedef {{ id: string, startedAt: string }} RunningContainer
  * @typedef {{ kind: 'observed', origin: string, containers: RunningContainer[] } | { kind: 'unknown' }} Observation
- *   `unknown`: no lab record, or the engine did not name running containers (nothing to prove from)
+ *   `unknown`: no lab record, a part of the lab is off, or the engine did not name running containers (nothing to prove from)
  * @typedef {{ engine: string, dockerHost: string | null, docker: string[] }} RuntimeRecord `docker`: its docker argv prefix
  * @typedef {RuntimeRecord & { schema: typeof PROOF_SCHEMA, repo: string, origin: string,
  *   containers: RunningContainer[] }} Proof `containers`: the Kovo server first
@@ -68,11 +71,10 @@ async function observe(engine, home, repo) {
   if (record === null || record.origin === '') return { kind: 'unknown' }
   const [kovo, lab] = await Promise.all([
     kovoContainer(engine),
-    engine.docker(['ps', '-q', '--filter', `label=${PROJECT_LABEL}=${project}`]),
+    labRunning(engine, project, record.restore),
   ])
-  const labIds = lab.code === 0 ? lab.stdout.split(/\s+/).filter(Boolean) : []
-  if (kovo.kind === 'failed' || labIds.length === 0) return { kind: 'unknown' }
-  const containers = await inspectRunning(engine, [kovo.id, ...labIds])
+  if (kovo.kind === 'failed' || lab.kind !== 'whole' || lab.ids.length === 0) return { kind: 'unknown' }
+  const containers = await inspectRunning(engine, [kovo.id, ...lab.ids])
   return containers === null ? { kind: 'unknown' } : { kind: 'observed', origin: record.origin, containers }
 }
 

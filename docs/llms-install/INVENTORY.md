@@ -28,7 +28,7 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - GR-01 [core] The user cannot see Kovo's output: write every link or command they act on in your own reply. «**The user cannot see Kovo's output.**» «write it out in full in your own reply»
 - GR-02 [core] Kovo owns progress; never edit the state file. «It saves progress in `~/.kovo/setup-state.json`. Never edit that file.»
 - GR-03 [core] One JSON envelope on stdout; never parse stderr. «Each command prints exactly one `kovo.agent/v1` JSON envelope on stdout. Never parse stderr.»
-- GR-04 [core] Branch on `status` or the exit code. «Branch on the envelope `status` (or the exit code; they always agree).»
+- GR-04 [core] Branch on `status`; an exit code other than 0 is a failure. «Branch on the envelope `status`. An exit code other than 0 means that something failed.» «are the normal next step and end with 0: repair nothing then» «Only `kovo scan` ends with 3 on `needs_human`»
 - GR-05 [core] A `remediation[].command` is exact: run it as written. «it is an exact `kovo …` command. Run it as written»
 - GR-06 [core] A line the user runs in their own terminal: relay it, never run it. «relay this in full, never run it yourself»
 - GR-07 [core] Never put secrets on argv; never ask the user to paste a key into the chat. «Never put secrets on argv, and never ask the user to paste a key»
@@ -83,11 +83,11 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - S2-05 [ref:troubleshooting] `--full` adds every step's record. «`kovo setup --json --full`»
 - S2-06 [core] `--resume` is the same as plain setup. «A `kovo setup --json --resume` command is the same as `kovo setup --json`»
 - S2-07 [core] Exit 0 `ok`: done or still working. «`data.complete` is `true`: setup is done, go to step 5.»
-- S2-08 [core] Exit 3 `needs_human`. «Tell the user the one action in plain words.»
+- S2-08 [core] Exit 0 `needs_human`: the normal next step is the user's. «Tell the user the one action in plain words.»
 - S2-09 [core] Exit 4 `env_missing`. «`env_missing` | Run `remediation[].command`.»
 - S2-10 [core] Exit 5 `lab_boot_failed`. «`lab_boot_failed` | Fix the lab file (step 4).»
-- S2-45 [core] Exit 10 `lab_file_needed`: the normal next step after the app is chosen. «Not a failure: the lab file is not written yet.»
-- S2-47 [core] Exit 11 `rate_limited`: the app throttles sign-ins; wait, then test again. «Not a failure: the app is throttling sign-ins» «`rate_limited` is not an `error`»
+- S2-45 [core] Exit 0 `lab_file_needed`: the normal next step after the app is chosen. «The lab file is not written yet. Write it (step 4)»
+- S2-47 [core] Exit 11 `rate_limited`: the app throttles sign-ins; wait, then test again. «The app is throttling sign-ins (step 5): not tested yet.» «`rate_limited` is not an `error`»
 - S2-46 [core] Say what the sandbox script changes. «Relay the numbered list of changes in `data.message`»
 - S2-11 [core] Exit 8 `usage`. «You typed the command wrong.»
 - S2-12 [core] Exit 1 `error`: show, retry once, then stop. «Re-run once. If it fails again, stop.»
@@ -136,12 +136,14 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 
 - S3-01 [core] Always check progress first. «Always check progress first with `kovo status --json`»
 - S3-02 [core] Never start over or re-run the installer to resume. «Never start over, and never re-run the installer just to resume.»
-- S3-03 [core] `down` and `lab_down` both lead to setup. «`data.live.kind` is `down` or `lab_down`»
+- S3-03 [core] `down`, `lab_down` and `lab_part_off` all lead to setup. «`data.live.kind` is `down`, `lab_down` or `lab_part_off`»
 - S3-10 [core] A lab stopped on purpose is no fault; ask before starting it. «When `data.live.kind` is `lab_stopped`, nothing is broken»
 - S3-04 [ref:troubleshooting] Setup restarts the engine, Kovo and the lab, checking the app answers. «checking that the app answers from Kovo's network before it reports ready»
 - S3-05 [ref:troubleshooting] A lab that cannot be restored returns `lab_boot_failed`. «If the lab cannot be restored, setup returns `lab_boot_failed`»
+- S3-12 [ref:troubleshooting] A lab whose app runs while a part of Kovo's is off is not ready; setup starts that part. «it is `lab_part_off`» «Setup starts those parts, and the app keeps running.»
 - S3-06 [ref:troubleshooting] `kovo up` starts the managed engine. «`kovo up` also starts Kovo's managed engine by itself.»
 - S3-11 [ref:troubleshooting] After an update from the first candidate each lab asks once whose folder it is; only the user answers. «each lab asks this once» «never answer for them» «Only if they say yes, run the `kovo lab boot … --same-app --json` command it gives.»
+- S3-13 [ref:troubleshooting] Kovo's Docker was killed: Kovo comes back by itself, the lab with setup; when a container from before stands in the way, relay what helps. «Kovo comes back without a command. The lab needs one: `kovo setup --json`.» «setup alone does not help» «there a restart of the computer helps»
 - S3-07 [core] Setup still running: wait and check again. «if `next.kind` is `running`, wait a few seconds and check again»
 - S3-09 [core] The message that brings the user back after a Windows restart. «"continue the Kovo setup" means this step»
 - S3-08 [dropped:expectation prose with no agent action] After a restart the user sees nothing.
@@ -229,6 +231,9 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - EX-34 [ref:external-services] A host the build gate blocked is fixed in `buildHosts`. «`data.fixBy` is `build_hosts`, not `compose_file`»
 - EX-35 [ref:external-services] Point the app's Stripe webhook secret at the lab. «`"webhookSecretEnv": "STRIPE_WEBHOOK_SECRET"`» «"secret_env": "STRIPE_WEBHOOK_SECRET"»
 - EX-36 [ref:external-services] Clerk test mode uses the app's own development keys first; how to choose otherwise. «Each boot takes the first keys it finds» «`"keysFrom": "apps/web"`» «`"keysFrom": "kovo"`»
+- EX-62 [ref:external-services] Clerk is the exception to "a fake first": test mode with an app Kovo creates; what it needs, covers and does not. «**Clerk is the exception:**» «advise test mode, not the fake» «**It needs** internet» «5 sign-ins started in 10 seconds» «lives 60 seconds»
+- EX-63 [ref:external-services] An old Clerk library needs the user's own development keys. «with `@clerk/nextjs` 4, 5 or 6» «asks for the user's own Clerk development keys»
+- EX-64 [ref:external-services] In a new Clerk app every account needs an organization. «every user has to belong to one» «give every account a `--tenant` and a `--privilege`»
 - EX-37 [ref:test-accounts] Accounts created in the user's own Clerk instance stay there. «in the user's own Clerk development instance and stays there until they delete it»
 - EX-38 [ref:external-services] Seed a recurring price; paid test accounts only through the fake. «`kovo persona subscribe`» «It works only with Kovo's fake»
 - EX-39 [ref:external-services] Every vendor feature id, what it covers and whether the fake has it (`tests/llms-install-vendor-ids.test.mjs` compares the table with the code). «| Vendor | Feature id» «with the ids in the table below»
@@ -349,6 +354,9 @@ Images Kovo pins for it (`SUPABASE_IMAGES` in `packages/cli/src/lab-supabase.mjs
 - PA-38 [ref:test-accounts] A throttled test is a wait, not an error. «Status `rate_limited` (exit 11) is not an `error`»
 - PA-39 [ref:test-accounts] Every account of the lab file in one command, with its tenant and privilege from `persona` there. «kovo persona add --all-lab-accounts» «Kovo does not guess a tenant or privilege»
 - PA-40 [ref:test-accounts] Admins an app names by Clerk user id: add, set, boot again. «add the account, put its id (`data.clerkUserId` in the answer) in that setting»
+- PA-46 [ref:test-accounts] Clerk's organizations come from the tenant and the privilege; five members in each. «organization that has the name of its `--tenant`» «allows 5 members in each organization» «remove it and add it again»
+- PA-47 [ref:test-accounts] The end of a Clerk sign-in needs no change in the app. «a `ClerkProvider` on the page that `--login-url` names is enough» «change nothing in the app for this»
+- PA-48 [cli:persona-sign-in-check.mjs] A session the app refused, of an account in no Clerk organization: the likely cause, and how it joins one. «a new Clerk app treats such a user as signed out» «while `uses` of `vendors.clerk` in .kovo/lab.json does not list `organizations`»
 - PA-41 [ref:test-accounts] A role refusal on a page named for one test keeps the last good one. «that good test stays and the account still counts»
 - PA-42 [ref:test-accounts] A form behind a button needs no `--login-url`; several forms, or a window over the control. «Kovo presses the page's controls and uses the one that opens the form» «Kovo names them and types nothing» «turn that window off for the lab»
 - PA-43 [ref:test-accounts] An agency with client companies: companies are tenants, staff one `superadmin` inside one of them. «name each **company** as a tenant» «Kovo compares roles only inside one tenant»

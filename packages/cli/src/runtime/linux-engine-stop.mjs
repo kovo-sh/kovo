@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { LAB_PROJECT_PREFIX, PROJECT_LABEL } from '../lab-network.mjs'
 import { managedDocker } from './linux-clients.mjs'
 import { askFolder, containersRun, engineProcesses, folderOf, isSideFolder, outermost, sameFolder } from './linux-engine-folder.mjs'
-import { engineEnv, exists, identity, linuxPaths, readOrNull, run, runtimeDir, systemPath } from './linux-host.mjs'
+import { engineEnv, exists, identity, linuxPaths, readOrNull, run, runtimeDir, systemPath, writeScript } from './linux-host.mjs'
 import { labsScript, STOP_TIME_FORMAT } from './linux-lab-shutdown.mjs'
 import { readStopTimes, sayChanges, stopLine } from './stop-wait.mjs'
 
@@ -23,18 +23,11 @@ export const STOPS_REST = 'the stop of its labs is over, and Docker ends what el
 /** @param {string[]} labs that still run */
 export const stillRunning = labs => (labs.length === 0 ? '' : ` (still running: ${labs.join(', ')})`)
 
-/**
- * Write the script that stops the labs and starts them again. As another file: a shell reads its script while that runs, so a start
- * under way, of an older Kovo, would go on with lines from the middle of the new text.
- * @param {RuntimeCtx} ctx
- */
+/** Write the script that stops the labs and starts them again. @param {RuntimeCtx} ctx */
 export async function writeLabsScript(ctx) {
   const p = linuxPaths(ctx.homedir)
   await ctx.fs.mkdir(p.run, { recursive: true, mode: 0o700 })
-  const written = `${p.labsScript}.new`
-  await ctx.fs.writeFile(written, labsScript(p), { mode: 0o755 })
-  await ctx.fs.chmod(written, 0o755)
-  await ctx.fs.rename(written, p.labsScript)
+  await writeScript(ctx, p.labsScript, labsScript(p))
 }
 
 /** The environment of that script for the engine whose runtime dir is `xdg`. @param {RuntimeCtx} ctx @param {string} xdg */

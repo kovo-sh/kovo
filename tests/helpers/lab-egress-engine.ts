@@ -4,8 +4,8 @@
  * `compose up` / `logs` / `inspect` / `rm`, the buildx builder, the lab network seal check, the runtime gate's
  * `compose logs`; `lab-base-images.mjs`: `docker pull` and `docker save -o`, which writes an OCI layout tar), and the
  * ones that place the lab's own fakes in Kovo's data volume (`lab-ext-state.mjs`), and the liveness question a failed
- * boot asks (`lab-boot-diagnostics.mjs`), and which other labs run (`lab-shared-names.mjs`), and hands every other call to
- * the wrapped fake. No Docker, no network. Every command of either must fit on a command line of Windows.
+ * boot asks (`lab-boot-diagnostics.mjs`), and which other labs run (`lab-shared-names.mjs`), and what runs of a lab
+ * (`lab-helpers.mjs`: what the wrapped `compose ps` says runs, and Kovo's helpers), and hands every other call to the wrapped fake. No Docker, no network. Every command of either must fit on a command line of Windows.
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -19,6 +19,10 @@ import { fittingEngine } from './windows-command-line.ts'
 const cli = (file: string) => import(`../../packages/cli/src/${file}` as string)
 const { BUILDKIT_IMAGE } = (await cli('lab-build.mjs')) as { BUILDKIT_IMAGE: string }
 const { GATE_IMAGE } = (await cli('node-image.mjs')) as { GATE_IMAGE: string }
+
+const HELPERS = ((await cli('lab-helpers.mjs')) as { helperNames: () => string[] }).helperNames()
+/** How Kovo asks what runs of a lab. */
+const RUNNING_FORMAT = '{{.ID}} {{.Label "com.docker.compose.service"}}'
 
 type Res = { code: number; stdout: string; stderr: string }
 type Run = (args: string[], options?: { input?: Buffer }) => Promise<Res>
@@ -158,6 +162,8 @@ export interface EgressFakeOptions {
   pull?: (ref: string) => Res
   /** The answer to the listing of every running compose container's id (default: none runs). */
   labContainers?: () => Res
+  /** The lab's own services that run (default: those that `compose ps` of the engine lists as running). */
+  labRuns?: string[]
   /** The buildkitd config file of each `docker buildx create`, read while the call runs (its path, text and mode). */
   buildkitdConfigs?: { path: string; text: string; mode: number }[]
 }
@@ -316,6 +322,21 @@ export function withEgressFakes<More extends object>(
         const given = args.flatMap((arg, i) => (args[i - 1] === '--opt' ? [arg.split('=')] : []))
         if (args[1] === 'create') appVolume = JSON.stringify(Object.fromEntries(given))
         return mine(ok(args[1] === 'inspect' ? `${appVolume}\n` : ''))
+      }
+      if (args[0] === 'ps' && args[1] === '--filter' && args.at(-1) === RUNNING_FORMAT) {
+        const project = args[2].split('=').at(-1) ?? ''
+        let running = options.labRuns
+        if (running === undefined) {
+          const listed = await engine.compose(['-p', project, 'ps', '--all', '--format', 'json'])
+          if (listed.code !== 0) return listed
+          const rows = listed.stdout
+            .split('\n')
+            .filter(Boolean)
+            .map(line => JSON.parse(line))
+          running = rows.filter(row => row.State === 'running').map(row => row.Service)
+        }
+        const all = new Set([...running, ...(running.length === 0 ? [] : HELPERS)])
+        return ok([...all].map(name => `${name}0 ${name}\n`).join(''))
       }
       const check = hostWallAnswer(args, options)
       if (check !== null) return mine(check)

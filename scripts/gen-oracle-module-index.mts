@@ -554,6 +554,9 @@ export function renderSpecsIndex({ routes, candidates }: DiscoveredOracleIndex):
     '/** Every built-in route row `oracles/<canonical>.route.ts`, keyed by canonical name in `menuRank` order. */',
     'export const GENERATED_ROUTE_SPECS: Readonly<Record<string, RouteRow>> = Object.freeze(ROUTE_SPECS)',
     '',
+    '/** Canonical name of a built-in route: a table keyed by it that misses a new route is a `tsc` error. */',
+    'export type GeneratedRouteName = keyof typeof ROUTE_SPECS',
+    '',
     ...objectLiteral(
       'ROUTE_CAN_SETTLE',
       judged.flatMap(({ id }) => entryLines(id, `${id}_can_settle`)),

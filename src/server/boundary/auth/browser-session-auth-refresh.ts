@@ -14,6 +14,7 @@ import {
   scopeToPersona,
 } from '../custody/vault.ts'
 import type { PlaywrightStorageState } from '../custody/vault.ts'
+import { heldSameSite } from '../custody/lab-cookie-origin.ts'
 import { custodyScopeOf } from '../custody/session-snapshot-codec.ts'
 import { schemefulSite } from '../../public-suffix.ts'
 import {
@@ -172,9 +173,12 @@ type RefreshSeedCookie = PlaywrightStorageState['cookies'][number] & {
 /**
  * `cookie` as the refresh context is seeded with it. A CHIPS cookie keyed to its own site was set first-party, and
  * Playwright defaults the ancestor bit to `true`: a partition the top-level verify page never reads, so the session would
- * look signed out. One keyed to another (embedding) site keeps that default.
+ * look signed out. One keyed to another (embedding) site keeps that default. Chromium refuses the whole seed for one
+ * `SameSite=None` cookie without `Secure`, as custody records a lab cookie the app sent as `None; Secure`: it is seeded
+ * as the `Lax` one the sign-in browser held.
  */
-function refreshSeedCookie(cookie: PlaywrightStorageState['cookies'][number]): RefreshSeedCookie {
+function refreshSeedCookie(recorded: PlaywrightStorageState['cookies'][number]): RefreshSeedCookie {
+  const cookie = { ...recorded, sameSite: heldSameSite(recorded.sameSite, recorded.secure) }
   const site = cookie.partitionKey === undefined ? null : URL.parse(cookie.partitionKey)
   if (site === null) return cookie
   const scope = custodyScopeOf(cookie.domain)

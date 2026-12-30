@@ -23,7 +23,12 @@ import { resumeContainer } from '../sandbox/container-supervisor-artifact-helper
 import { isFullContainerId } from '../sandbox/container-supervisor-contract.ts'
 import type { DbPlantExecutor } from './db-plant.ts'
 import { createForkCloneVolume } from './lab-attach-fork-launch.ts'
-import type { AttachForkVolumeClone, AttachMount, PrimaryUser } from './lab-attach-fork-launch.ts'
+import type {
+  AttachForkVolumeClone,
+  AttachMount,
+  LaunchedMount,
+  PrimaryUser,
+} from './lab-attach-fork-launch.ts'
 import { containerLaunchSpec, forkUserOf } from './lab-attach-fork-template.ts'
 import type { ContainerLaunchSpec } from './lab-attach-fork-template.ts'
 import type { LabCgroupUnmappedReason } from './lab-cgroup-resolver.ts'
@@ -45,7 +50,8 @@ import {
   settleForkSteps,
 } from './lab-fork-volume-clone.ts'
 import type { OpaqueReadiness } from './lab-fork-opaque-readiness.ts'
-import { contentDigestOf, endingItsHelper, foreignEntryOf } from './lab-fork-opaque-volumes.ts'
+import type { HostIdentity } from './lab-fork-stack-closure.ts'
+import { contentDigestOf, endingItsHelper, foreignOwnerOf } from './lab-fork-opaque-volumes.ts'
 import { bindSourcesOf, siblingMountsToCopy, sourceKeyOf } from './lab-fork-opaque-sources.ts'
 import type { LiveBind, LiveVolume } from './lab-fork-opaque-sources.ts'
 import { labDataVolumeName } from './lab-proxy-container-args.ts'
@@ -58,13 +64,6 @@ import { sha256OfParts } from './lab-s0-universe.ts'
 import type { Sha256Hex } from './lab-s0-universe.ts'
 import { mintS0ImageName } from './sandbox-rule-s0-freeze.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
-
-/** The name a container's processes know themselves by: a service that keys its on-disk state by it finds none under another. */
-interface HostIdentity {
-  readonly hostname: string
-  /** Empty when the live container has none. */
-  readonly domainname: string
-}
 
 /** The network namespace a clone runs in: its own on the fork's bridge, or that of the clone of its live owner. */
 export type SiblingNetnsOwner =
@@ -89,6 +88,8 @@ export interface OpaqueSiblingS0 {
   /** Its mounts, each by the `S_0` volume holding the copy (siblings that share a source share the copy). */
   readonly mounts: readonly {
     readonly volume: string
+    /** The part of the volume it shows, `null` for all of it. */
+    readonly subpath: string | null
     readonly target: string
     readonly readOnly: boolean
   }[]
@@ -188,7 +189,7 @@ interface LiveSibling {
   readonly user: string
   readonly launch: ContainerLaunchSpec
   /** Those of `launch` its clone gets a copy of. */
-  readonly mounts: readonly AttachMount[]
+  readonly mounts: readonly LaunchedMount[]
   readonly netnsOwner: SiblingNetnsOwner
   readonly ports: readonly number[]
 }
@@ -389,13 +390,8 @@ async function readVolumes(
 
 /** Refuses a volume holding an entry of another user: the unprivileged copy would silently hand it to the clone's. */
 async function auditOwner(io: FreezeIo, input: FreezeInput, volume: LiveVolume): Promise<void> {
-  const { name, uid } = volume
-  const foreign = await foreignEntryOf(io, input, volume)
-  if (foreign !== null)
-    throw new FreezeRefusal(
-      'sibling_multi_uid',
-      `volume ${name} is written as uid ${uid}, but uid ${foreign.uid} owns ${foreign.path}`,
-    )
+  const foreign = await foreignOwnerOf(io, input, volume)
+  if (foreign !== null) throw new FreezeRefusal('sibling_multi_uid', foreign)
 }
 
 /**
@@ -614,6 +610,9 @@ function readinessOf(healthcheck: boolean, ports: readonly number[]): OpaqueRead
     : { kind: 'tcp_ports', ports: [first, ...rest] }
 }
 
+const subpathOf = (mount: LaunchedMount): string | null =>
+  mount.kind === 'volume' ? mount.subpath : null
+
 /** Phase B: hash what Phase A copied, and describe the clones that start from it. */
 async function sealCut(
   io: FreezeIo,
@@ -650,13 +649,14 @@ async function sealCut(
     manifest.push([
       name,
       rootfs.imageId,
-      mounts.map(m => [m.target, m.readOnly, digests.get(m.key)]).sort(),
+      mounts.map(m => [m.target, m.readOnly, digests.get(m.key), subpathOf(m)]).sort(),
     ])
     frozen.push({
       ...{ live: { id, name }, image: rootfs.image, launch: rest, user },
       netnsOwner,
-      mounts: mounts.map(({ key, target, readOnly }) => {
-        return { volume: copyOf(key), target, readOnly }
+      mounts: mounts.map(mount => {
+        const { key, target, readOnly } = mount
+        return { volume: copyOf(key), subpath: subpathOf(mount), target, readOnly }
       }),
       readiness: readinessOf(await hasHealthcheck(io.docker, rootfs.image, signal), ports),
     })

@@ -174,15 +174,16 @@ describe('reviewer contract', () => {
   // the claim check alone, that an identity or setup read never exposes that material by itself, and own-account reads, and,
   // in `system` alone, the explicitly open branch that impact, data scope and open reads honor, and the sibling filter the
   // actor can clear, which restricts nobody, and the stored script the host saw run in another user's browser, which
-  // all three texts now name with its own basis), not
+  // all three texts now name with its own basis, and, in `system` alone, the write sent without credentials that changed
+  // what a signed-in persona reads), not
   // re-measured on held-out decoys. The inherited and unfiltered-option checks are now
   // only in the claim check: a replay measured their `system` paragraph costing recall, so it was deleted.
   test('the access_control texts are pinned byte for byte', () => {
     const sha = (text: string) => createHash('sha256').update(text).digest('hex')
     assert.deepEqual(TEXTS.map(sha), [
-      'f6f38d5537f53e46ecf15c6acadf577e0ba3a0bacb3c4c2e56909b96bef952f2',
+      'badcd754b3e03420969171c5ab25d6050ed412d4492b144bbbb3fd4e7becfed5',
       'f990fa05acfb2eda10c42803b24d28e26bc40234af3dd41eeb90fb6f3bbc597d',
-      'a13c9351457eb54f148d818ee943d4028edb6d2f6b57c6716282f6cd726250ec',
+      'e9561b83634e7552c74522af9d8312696f3b233493462f81087d563c226bfabf',
     ])
   })
 })

@@ -1,7 +1,7 @@
 // `kovo doctor`: structured PASS/WARN/FAIL diagnostics for the local Kovo stack; independent probes run in
 // parallel and every check carries informational `durationMs` plus a remediation `hint` when not PASS.
 import { existsSync } from 'node:fs'
-import { AGENT_EXIT_CODES, AGENT_SCHEMA_VERSION } from './agent-envelope.mjs'
+import { AGENT_SCHEMA_VERSION, agentExitCode } from './agent-envelope.mjs'
 import {
   buildxCheck, copyGateChecks, engineProcessChecks, localLabCheck, nodeCheck, parseJson, reusedNote, serverImageCheck, stackFilesCheck,
   TITLES, wslKeeperChecks,
@@ -74,7 +74,7 @@ function doctorEnvelope(ctx, started, report, allPassed) {
     schemaVersion: AGENT_SCHEMA_VERSION,
     command: 'doctor',
     status,
-    exitCode: AGENT_EXIT_CODES[status],
+    exitCode: agentExitCode('doctor', status),
     data: { ...report, message },
     warnings: [],
     remediation: failed.map(c => ({

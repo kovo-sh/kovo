@@ -1,6 +1,6 @@
 /**
  * Rung 1 (<5s, `$0`, loopback only): the four findings of the span-claim check, and what each one still allows.
- *   - `contradicted` (any listed contradiction, whatever the verdict), `not_established`: back to the reviewer
+ *   - `contradicted` (a listed contradiction that quotes the evidence, whatever the verdict), `not_established`: back to the reviewer
  *     once, then the whole check again;
  *   - `decode_failed`: the check alone is asked again, at most twice.
  * Only `consistent` convicts. The check also reads which fork each recorded exchange ran on.
@@ -58,7 +58,9 @@ const NOT_ESTABLISHED = { verdict: 'not_established', unestablished: [ENTRY] }
 const UNKNOWN_VERDICT = { verdict: 'maybe' }
 
 const decoded = (report: unknown) =>
-  decodeSpanClaimReport(typeof report === 'string' ? report : JSON.stringify(report))
+  decodeSpanClaimReport(typeof report === 'string' ? report : JSON.stringify(report), () => [
+    'if (req.user.role) next()',
+  ])
 
 /** The whole policy, restated: a fifth finding does not compile here. */
 function allowedBy(kind: Kind): { readonly checks: number; readonly sentBack: number } {
@@ -88,15 +90,39 @@ describe('1. one report decodes to one finding', () => {
       for (const [contradictions, detail] of [
         [[REFUTED], REFUTED_LINE],
         [[REFUTED, REFUTED], `${REFUTED_LINE}; ${REFUTED_LINE}`],
-        [['x'], '["x"]'],
-        // An entry without its opposing quote and line is still a named contradiction.
-        [[ENTRY], JSON.stringify([ENTRY])],
-        [REFUTED, JSON.stringify(REFUTED)],
       ] as const)
         assert.deepEqual(decoded({ contradictions, verdict }), { kind: 'contradicted', detail })
     assert.deepEqual(decoded({ contradictions: [], verdict: 'contradicted' }), {
       ...{ kind: 'contradicted', detail: '(no detail)' },
     })
+  })
+
+  test('CLEAN: a contradiction that quotes the evidence stands, whatever is listed beside it', () => {
+    const unheld = { ...REFUTED, claim: 'other', opposingQuote: 'members may rotate' }
+    for (const verdict of ['consistent', 'not_established', 'contradicted', 'maybe', null])
+      for (const beside of [unheld, 'x', ENTRY, { ...REFUTED, extra: 1 }])
+        for (const contradictions of [
+          [REFUTED, beside],
+          [beside, REFUTED],
+        ])
+          assert.deepEqual(
+            decoded({ contradictions, verdict }),
+            { kind: 'contradicted', detail: REFUTED_LINE },
+            JSON.stringify(contradictions),
+          )
+  })
+
+  test('decode_failed: only entries that are not full, or quote no evidence, under any verdict', () => {
+    for (const verdict of ['consistent', 'not_established', 'contradicted', 'maybe', null])
+      for (const contradictions of [
+        ['x'],
+        [ENTRY],
+        REFUTED,
+        [{ ...REFUTED, opposingQuote: 'members may rotate' }],
+        [ENTRY, { ...REFUTED, opposingQuote: 'members may rotate' }],
+        [{ ...REFUTED, opposingQuote: '' }],
+      ])
+        assert.equal(decoded({ contradictions, verdict }).kind, 'decode_failed')
   })
 
   test('decode_failed: no JSON object, an extra key, a malformed list, an unknown verdict', () => {
@@ -113,20 +139,14 @@ describe('1. one report decodes to one finding', () => {
       assert.equal(decoded(report).kind, 'decode_failed', JSON.stringify(report))
   })
 
-  test('CLEAN: a named contradiction outranks every fault of the call, so it is never asked again', () => {
+  test('CLEAN: a quoted contradiction outranks every other fault of the call, so it is never asked again', () => {
     for (const [report, kind] of [
       [{ ...CONTRADICTED, note: 'x' }, 'contradicted'],
-      [{ contradictions: ['x'], verdict: 'contradicted' }, 'contradicted'],
       [{ ...CONTRADICTED, unestablished: [ENTRY] }, 'contradicted'],
       [{ ...SELF_INCONSISTENT, note: 'x' }, 'contradicted'],
-      [{ contradictions: ['x'], verdict: 'consistent' }, 'contradicted'],
       [{ ...NOT_ESTABLISHED, contradictions: [REFUTED] }, 'contradicted'],
       [{ ...UNKNOWN_VERDICT, contradictions: [REFUTED] }, 'contradicted'],
       [{ contradictions: [REFUTED] }, 'contradicted'],
-      [{ contradictions: ['x'], verdict: null }, 'contradicted'],
-      [{ contradictions: REFUTED, verdict: 'consistent' }, 'contradicted'],
-      [{ contradictions: REFUTED, verdict: 'maybe' }, 'contradicted'],
-      [{ contradictions: REFUTED, verdict: 'contradicted' }, 'contradicted'],
     ] as const)
       assert.equal(decoded(report).kind, kind, JSON.stringify(report))
   })
@@ -223,11 +243,10 @@ describe(REAL_CLOSE, SIDE_BY_SIDE, () => {
   const SENT_BACK = [
     ['not_established', NOT_ESTABLISHED, 'span_claim_not_established'],
     ['contradicted', CONTRADICTED, 'span_claim_mismatch'],
-    // A contradiction listed beside any other verdict, or as one bare entry.
+    // A contradiction listed beside any other verdict.
     ['contradicted', SELF_INCONSISTENT, 'span_claim_mismatch'],
     ['contradicted', { ...NOT_ESTABLISHED, contradictions: [REFUTED] }, 'span_claim_mismatch'],
     ['contradicted', { ...UNKNOWN_VERDICT, contradictions: [REFUTED] }, 'span_claim_mismatch'],
-    ['contradicted', { ...CONSISTENT, contradictions: REFUTED }, 'span_claim_mismatch'],
   ] as const
   /** The finding's text as a request body carries it. */
   const quoted = (report: unknown): string => {

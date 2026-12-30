@@ -1,4 +1,5 @@
-// A docker program for the tests of an orderly shutdown, for `$FAKE_DOCKER/containers.json` and `$FAKE_DOCKER/log`.
+// A docker program for the tests of an orderly shutdown, for `$FAKE_DOCKER/containers.json` and `$FAKE_DOCKER/log`. A container has an
+// `id`, a `project`, a `restart` policy, and maybe a `service` name or `standIn`: the label of Kovo's stand-ins.
 
 /** The docker program: containers in a JSON file, and every stop in a log. `compose stop` stops a project's services in turn. */
 export const FAKE_DOCKER = `#!${process.execPath}
@@ -29,8 +30,9 @@ if (args[0] === 'ps') {
 } else if (args[0] === 'inspect' && args[2] === '{{json .Config.StopTimeout}}') {
   for (const c of all.filter(c => args.includes(c.id))) console.log(JSON.stringify(c.stopTimeout ?? null))
 } else if (args[0] === 'inspect') {
-  if (!args[2].includes('"unless-stopped"')) throw new Error('unexpected format ' + args[2])
-  for (const c of all.filter(c => args.includes(c.id))) console.log(c.restart === 'unless-stopped' ? c.id : '')
+  if (!args[2].startsWith('{{or .HostConfig.RestartPolicy.Name "no"}} ')) throw new Error('unexpected format ' + args[2])
+  const isHelper = c => args[2].includes('"' + c.service + '"') || (c.standIn && args[2].includes('"sh.kovo.emulate-seed"'))
+  for (const c of all.filter(c => args.includes(c.id))) console.log([c.restart, c.project, isHelper(c) ? 'helper' : 'app', c.id].join(' '))
 } else if (args[0] === 'network' && ['connect', 'disconnect'].includes(args[1])) {
   // Docker takes the name of a network it does not have, for a container that does not run.
   const [name, id] = args.slice(-2)

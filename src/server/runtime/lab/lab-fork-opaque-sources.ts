@@ -8,7 +8,7 @@
  *     directory that holds one): both before anything is paused.
  */
 import { isSameMount } from './lab-attach-fork-launch.ts'
-import type { AttachMount } from './lab-attach-fork-launch.ts'
+import type { AttachMount, LaunchedMount } from './lab-attach-fork-launch.ts'
 import { checkMount } from './sandbox-rule-mounts.ts'
 
 type BindMount = Extract<AttachMount, { readonly kind: 'bind' }>
@@ -41,7 +41,7 @@ export interface LiveBind extends LiveSource {
 
 /** A sibling's mounts that `S_0` holds a copy of, or why it can hold none. */
 export type SiblingMountsRead =
-  | { readonly kind: 'copied'; readonly mounts: readonly AttachMount[] }
+  | { readonly kind: 'copied'; readonly mounts: readonly LaunchedMount[] }
   | { readonly kind: 'refused'; readonly detail: string }
 
 function bindRefusalOf({ source, target, readOnly }: BindMount): string | null {
@@ -52,7 +52,7 @@ function bindRefusalOf({ source, target, readOnly }: BindMount): string | null {
 
 /** The mounts to copy among a sibling's `mounts`: all but the host's own binds `hostOwned`, which no clone holds. */
 export function siblingMountsToCopy(
-  mounts: readonly AttachMount[],
+  mounts: readonly LaunchedMount[],
   hostOwned: readonly AttachMount[],
 ): SiblingMountsRead {
   const copied = mounts.filter(mount => !hostOwned.some(own => isSameMount(own, mount)))

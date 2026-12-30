@@ -220,6 +220,17 @@ Kovo starts it as a background process. Scans work the same way, but after a res
 `kovo` command. `~/.kovo/logs/setup.log` has the reason, in the line with `engine=background`. The `engine-process` row of
 `kovo doctor` describes the engine that is in use, also when that is another Docker on this computer.
 
+## Kovo's Docker on Linux was killed
+
+When the computer runs out of memory, Linux can kill Kovo's Docker. systemd starts it again, and Kovo comes back without a
+command. The lab needs one: `kovo setup --json`. Without systemd, that command starts Kovo's Docker again too. The containers
+outlive a Docker that was killed, so before the new one starts, each of them, the databases too, gets its own stop signal and its
+own stop time to end. The data stays.
+
+If setup says that a container from before still stands in the way, setup alone does not help. Relay the first
+`remediation[]` entry, then run `kovo setup --json`. For Kovo's own Docker, that entry stops it, and its next start ends what is
+left. Kovo ends nothing in a Docker of the user's own: there a restart of the computer helps.
+
 ## Logging out of Linux
 
 On Linux the Kovo VM keeps running when the user logs out, so a long scan goes on. For that, Kovo turns on "lingering" for
@@ -240,7 +251,10 @@ the message says so.
 
 After a restart, Kovo's sandbox engine, server and the app's lab are stopped even though earlier steps are done.
 `kovo status --json` checks that they actually answer. If Kovo does not, `data.live.kind` is `down`. If Kovo answers
-but the lab app does not, `data.live.kind` is `lab_down`. In both cases `next.command` is `kovo setup --json`. Run it:
+but the lab app does not, `data.live.kind` is `lab_down`. If the app runs, but something that Kovo runs beside it in the
+lab is off (its network gate, a stand-in for another service, or the lab's Supabase), it is `lab_part_off`, and
+`data.live.off` names what is off. A scan would then test a broken app. Setup starts those parts, and the app keeps running.
+In all three cases `next.command` is `kovo setup --json`. Run it:
 setup starts the engine and Kovo again and restarts the recorded lab, checking that the app answers from Kovo's
 network before it reports ready. The restart runs in the background, so you may get "work in progress" answers first.
 If the lab cannot be restored, setup returns `lab_boot_failed`: run `kovo lab boot --json`. `kovo up` also starts

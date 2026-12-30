@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>When something goes wrong — Kovo Docs</title>
+<meta name="color-scheme" content="light dark">
+<link rel="icon" type="image/svg+xml" href="./favicon.svg">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<script>(function(){try{var p=localStorage.getItem('kovo-rfd-theme');document.documentElement.dataset.theme=(p==='light'||p==='dark')?p:(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');}catch(_){document.documentElement.dataset.theme='dark';}})();</script>
+<link rel="stylesheet" href="./rfd.css">
+</head>
+<body>
+
+<kovo-topbar active="setup"></kovo-topbar>
+
+<section class="rfd-hero">
+  <div class="container">
+    <div class="rfd-hero-inner">
+      <h1>When something goes wrong</h1>
+      <p class="rfd-hero-sub">The problems you are most likely to meet, and what to do.</p>
+    </div>
+  </div>
+</section>
+
+<div class="rfd-body-wrap">
+  <div class="container">
+    <div class="rfd-body-cols">
+      <article class="asciidoc-body">
+        <nav class="section-nav" aria-label="Setup"><ol><li><a href="./setup.html">Install Kovo</a></li><li><a href="./setup-your-computer.html">What Kovo puts on your computer</a></li><li><a href="./setup-your-app.html">Connect your app</a></li><li><a href="./setup-everyday.html">Everyday use</a></li><li><a href="./setup-help.html" aria-current="page">When something goes wrong</a></li></ol></nav>
+<p>Two commands help with almost every problem. <code>kovo status</code> says what to do next. <code>kovo doctor</code> checks each part of Kovo and says how to repair it.</p>
+
+<p>Your agent can read the longer version of this page with <code>kovo guide troubleshooting</code>.</p>
+
+<h2 id="not-found"><span class="sec-num">1.</span>The terminal does not know <code>kovo</code></h2>
+
+<p><strong>What you see:</strong> "command not found", or in PowerShell that <code>kovo</code> is not recognized.</p>
+
+<p><strong>Why:</strong> a terminal that was open before the install does not know the new command yet.</p>
+
+<p><strong>What to do:</strong> open a new terminal. Or use the full path. On macOS and Linux:</p>
+
+<pre><code class="language-sh">~/.kovo/bin/kovo status</code></pre>
+
+<p>In PowerShell:</p>
+
+<pre><code class="language-powershell">&amp; &quot;$HOME\.kovo\bin\kovo.cmd&quot; status</code></pre>
+
+<h2 id="after-restart"><span class="sec-num">2.</span>Kovo or the lab is off after a restart</h2>
+
+<p><strong>What you see:</strong> the dashboard does not open, or <code>kovo status</code> says “Kovo is not running” or “The lab app is not running”.</p>
+
+<p><strong>Why:</strong> the restart stopped the sandbox. Your data is still there.</p>
+
+<p><strong>What to do:</strong> run <code>kovo setup</code>. It starts Kovo and the lab again.</p>
+
+<h2 id="lab-failed"><span class="sec-num">3.</span>The app does not start in the lab</h2>
+
+<p><strong>What you see:</strong> your agent says that the lab boot failed.</p>
+
+<p><strong>Why:</strong> the file that starts the app may not be right yet. For example, a setting is missing, the port is wrong, or a database migration failed.</p>
+
+<p><strong>What to do:</strong> let your agent go on. It corrects the file and tries again. If it gets stuck, ask it to read the log of the app:</p>
+
+<pre><code class="language-sh">kovo lab logs</code></pre>
+
+<p>A service that needs a long time to start can also stop the first try. Then run <code>kovo lab boot</code> again: it goes on where it was.</p>
+
+<h2 id="slow-build"><span class="sec-num">4.</span>A build seems to be stuck</h2>
+
+<p><strong>What you see:</strong> the progress says “no new build output” and counts the minutes.</p>
+
+<p><strong>Why:</strong> some steps are quiet for a long time. A first build can take over 30 minutes.</p>
+
+<p><strong>What to do:</strong> wait as long as the message says that data still arrives or that the step is computing. If it says that the open connections have received nothing for some minutes, the download has stopped. Then run these two commands. Finished steps are not repeated, but the lab's data is deleted.</p>
+
+<pre><code class="language-sh">kovo lab down
+kovo lab boot</code></pre>
+
+<h2 id="sign-in-link"><span class="sec-num">5.</span>The sign-in link for the AI model does not work</h2>
+
+<p><strong>What you see:</strong> “That sign-in link has ended.”</p>
+
+<p><strong>Why:</strong> the link works for 15 minutes.</p>
+
+<p><strong>What to do:</strong> ask your agent for a new link, or run <code>kovo setup</code>.</p>
+
+<p>If Kovo runs on another computer that you reach over ssh, no link can work. Create a key at <a href="https://openrouter.ai/settings/keys">openrouter.ai/settings/keys</a> and type it into this command, in your own terminal:</p>
+
+<pre><code class="language-sh">kovo setup --key-prompt</code></pre>
+
+<h2 id="credit"><span class="sec-num">6.</span>There is not enough credit at OpenRouter</h2>
+
+<p><strong>What you see:</strong> “Your OpenRouter key is saved, but” and then your balance, or that the scan stopped because the credit ran out.</p>
+
+<p><strong>Why:</strong> you pay OpenRouter for the AI model. Kovo needs at least $0.50 there to start a scan.</p>
+
+<p><strong>What to do:</strong> add credit at <a href="https://openrouter.ai/settings/credits">openrouter.ai/settings/credits</a>. Kovo notices it at the next check. If you have less credit than the scan may spend, you can also set a lower limit. This one is $5:</p>
+
+<pre><code class="language-sh">kovo scan --persona ada --persona bob --budget-usd 5</code></pre>
+
+<h2 id="windows"><span class="sec-num">7.</span>Windows setup does not go on</h2>
+
+<p><strong>What you see:</strong> “The Windows permission prompt was declined or timed out”.</p>
+
+<p><strong>Why:</strong> Windows closes the permission dialog after about 2 minutes, and that counts as a No.</p>
+
+<p><strong>What to do:</strong> run <code>kovo setup</code> again and click Yes within 2 minutes.</p>
+
+<p><strong>What you see:</strong> “Windows is installing updates first”.</p>
+
+<p><strong>What to do:</strong> wait. This can take 20 minutes or more, and nothing is stuck.</p>
+
+<p><strong>What you see:</strong> “Virtualization is turned off in your PC firmware”.</p>
+
+<p><strong>What to do:</strong> restart the computer and open its BIOS or UEFI settings. Turn on Intel VT-x or AMD-V (SVM), and run <code>kovo setup</code> again.</p>
+
+<h2 id="linux-admin"><span class="sec-num">8.</span>Linux needs an administrator</h2>
+
+<p><strong>What you see:</strong> Kovo asks you to run a script named <code>enable-sandbox.sh</code>.</p>
+
+<p><strong>Why:</strong> your user cannot use KVM, so Kovo installs Docker for your user. For this, some system settings or packages are missing.</p>
+
+<p><strong>What to do:</strong> read the list of changes that comes with it. Then run the line that Kovo shows, in your own terminal. If you are not an administrator of the computer, give the line to somebody who is. The script is finished when it says “Kovo: done.” Then run <code>kovo setup</code>.</p>
+
+<p>It is safe to run the script a second time.</p>
+
+<h2 id="test-account"><span class="sec-num">9.</span>A test account cannot sign in</h2>
+
+<p><strong>What you see:</strong> your agent says that the test of an account failed.</p>
+
+<p><strong>Why:</strong> the app refused the password, or it allows only a few sign-ins at a time.</p>
+
+<p><strong>What to do:</strong> let your agent read the message and correct the account. If the app limits sign-ins, the account is fine: wait, then test again. This is the command, for an account named <code>ada</code>:</p>
+
+<pre><code class="language-sh">kovo persona test ada</code></pre>
+
+<p>You may also try to sign in yourself, at the <code>127.0.0.1</code> address of the lab app. If the app uses a sign-in provider such as Google, this does not work there, and nothing is wrong. Kovo signs in from inside the lab, where it does work.</p>
+
+<h2 id="old-docker"><span class="sec-num">10.</span>Your own Docker is too old</h2>
+
+<p><strong>What you see:</strong> “This Docker has Docker Compose” and a version, and that Kovo needs a newer one. The same can come for buildx.</p>
+
+<p><strong>Why:</strong> Kovo uses the Docker that you already had. It needs Docker Engine 26.0, Docker Compose 2.24.4 and buildx 0.13.0, or newer. With Docker Compose 2.40.1 or newer, buildx must be 0.17.0 or newer.</p>
+
+<p><strong>What to do:</strong> update Docker. On Linux with KVM, you can let Kovo use its own virtual machine instead:</p>
+
+<pre><code class="language-sh">kovo setup --runtime vm</code></pre>
+
+<h2 id="report">Report a problem</h2>
+
+<p>If nothing here helps, open an issue at <a href="https://github.com/kovo-sh/kovo/issues">github.com/kovo-sh/kovo/issues</a>. Issues are public.</p>
+
+<p>Write down:</p>
+
+<ul>
+<li>what you did, what you expected, and what happened</li>
+<li>your system, for example "Windows 11"</li>
+<li>the version, from <code>kovo --version</code></li>
+<li>the text that <code>kovo doctor</code> prints</li>
+</ul>
+
+<p>The file <code>.kovo/logs/setup.log</code> in your home folder shows how long each setup step took and why one failed. Add the lines that matter.</p>
+
+<p>Read everything before you send it. Names of folders and apps can be in it.</p>
+
+<p><strong>Never send these:</strong></p>
+
+<ul>
+<li>a key, a password, or a link that signs you in</li>
+<li>the file <code>.kovo/.env</code> of your app</li>
+<li>a report or a finding, because it describes a weakness of your app</li>
+</ul>
+
+<p>If you found a security problem in Kovo itself, do not open an issue. Report it privately, as <a href="https://github.com/kovo-sh/kovo/security/policy">Kovo's security policy</a> says.</p>
+        <footer class="rfd-footer">
+          <span>Kovo Engineering Docs</span>
+          <span><a href="./setup-everyday.html">&larr; Everyday use</a> &middot; <a href="./">Overview &rarr;</a></span>
+        </footer>
+      </article>
+      <kovo-toc></kovo-toc>
+    </div>
+  </div>
+</div>
+
+<kovo-review-drawer></kovo-review-drawer>
+<script type="module" src="./components/index.js"></script>
+</body>
+</html>

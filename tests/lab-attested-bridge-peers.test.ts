@@ -120,7 +120,7 @@ async function liveStack(t: TestContext, peers: readonly PgForkEngineHost[]) {
   })
   const spec = await inspectClonedServerSpec(PG_ADAPTER, exec, {
     live: LIVE,
-    networkName: LIVE_NET,
+    networkNames: [LIVE_NET],
     fronts: () => [],
     signal: signal(),
   })

@@ -47,6 +47,7 @@ import {
   spanClaimUserMessageOf,
   type SpanClaimCheckInput,
 } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
+import { quotableTextsOf } from '../src/server/verify/policy-corroboration/span-claim-quotes.ts'
 import { submitVerdictTool } from '../src/server/verify/policy-corroboration/submit-verdict.ts'
 import { createVerdictSubmissions } from '../src/server/verify/policy-corroboration/verdict-submissions.ts'
 import {
@@ -194,7 +195,7 @@ async function judgedWith(repo: PinnedRepo, invocation: AttorneyInvocation, repo
       spanClaims: {
         verify: async input => {
           seen.push(input)
-          return decodeSpanClaimReport(report)
+          return decodeSpanClaimReport(report, () => quotableTextsOf(input))
         },
       },
     },
@@ -209,9 +210,9 @@ async function judgedWith(repo: PinnedRepo, invocation: AttorneyInvocation, repo
 const CONSISTENT = JSON.stringify({ contradictions: [], verdict: 'consistent' })
 
 test('F14: a consistent report that names a contradiction verifies nothing', async t => {
-  const naming = (claim: string) => [{ claim, opposingQuote: 'req.role', line: 'keys.js:2' }]
+  const naming = (claim: string) => [{ claim, opposingQuote: 'req.user.role', line: 'keys.js:2' }]
   const decode = (contradictions: unknown, verdict: string): string =>
-    decodeSpanClaimReport(JSON.stringify({ contradictions, verdict })).kind
+    decodeSpanClaimReport(JSON.stringify({ contradictions, verdict }), () => [KEYS_JS]).kind
   assert.equal(decode(naming('line 2 checks tenancy'), 'consistent'), 'contradicted')
   assert.equal(decode([], 'consistent'), 'consistent')
   assert.equal(decode('', 'consistent'), 'decode_failed', 'free text is not a report')
@@ -228,7 +229,7 @@ test('F14: a consistent report that names a contradiction verifies nothing', asy
   assert.equal(summary.judged, 0)
   const { reason, detail } = summary.abstentions[0]!.assessment
   assert.equal(reason, 'span_claim_mismatch')
-  assert.equal(detail, 'line 2 checks tenancy -> keys.js:2: req.role')
+  assert.equal(detail, 'line 2 checks tenancy -> keys.js:2: req.user.role')
   assert.equal((await judgedWith(repo, submitted, CONSISTENT)).summary.judged, 1)
 })
 

@@ -4,7 +4,8 @@
 import { kovoCommand } from './user-command.mjs'
 
 /**
- * @typedef {import('./lab-vendor-catalog.mjs').LabVendor} LabVendor
+ * @typedef {import('./lab-vendor-catalog.mjs').LabVendor & { oldLibrary: string | null }} LabVendor `oldLibrary`: the app's library
+ *   of an `accountless` vendor when it works with no development app Kovo could create (`oldClerkLibrary`), else null
  * @typedef {import('./lab-vendor-catalog.mjs').VendorSpec} VendorSpec
  * @typedef {import('./lab-vendor-catalog.mjs').VendorUse} VendorUse
  * @typedef {{ vendor: string, use: VendorUse | 'not_covered', decidedBy: 'kovo' | 'user' | 'lab.json', untested: string[], note: string,
@@ -51,19 +52,42 @@ export function recommendedUse(v) {
   return v.spec.features.some(f => f.fake === 'lacks' && f.signIn && lacks.includes(f.id)) ? 'test' : 'fake'
 }
 
+/** Whether the vendor's test mode runs only on the user's own keys. @param {LabVendor} v */
+const needsOwnKeys = v => v.spec.accountless && v.oldLibrary !== null
+
+/** Why the app needs the user's own keys, and where they come from. @param {LabVendor} v */
+function ownKeysText({ name, spec: { label }, oldLibrary }) {
+  return `This app needs the user's own ${label} development keys, because its ${label} library is old (${oldLibrary}) and a new ` +
+    `${label} app, such as Kovo could create, lets nobody sign in with it. Kovo reads the keys from the app's local env files ` +
+    `(such as .env.local); when they are not there, the user types them in their own terminal with \`${useTest(name)}\``
+}
+
+/** The vendor's test mode as the question offers it, between its other choices. @param {LabVendor} v */
+export function testModeOffer(v) {
+  const { label, testKey, accountless } = v.spec
+  if (testKey === null) return ''
+  if (!accountless) return ` your ${label} test account,`
+  return needsOwnKeys(v)
+    ? ` ${label} test mode (on the user's own ${label} development keys),`
+    : ` ${label} test mode (the app's own ${label} development keys, else a development app Kovo creates),`
+}
+
 /** The question's closing recommendation. @param {LabVendor} v @param {VendorUse} use */
 export function recommendation(v, use) {
   const { label } = v.spec
   if (use === 'fake') return `Recommended: the fake, which makes no real ${label} calls.`
-  const setup = v.spec.accountless
+  const own = needsOwnKeys(v) ? ` ${ownKeysText(v)}.` : ''
+  const setup = v.spec.accountless && own === ''
     ? ` (no ${label} account or user setup needed now: the app's own development keys, else an app Kovo creates)`
     : ''
   if (onlyUnnamedCalls(v)) {
     const why = `because the app makes only ${label} ${UNNAMED_CALLS}, so the fake checks nothing the app uses`
-    return use === 'test' ? `Recommended: ${label} test mode${setup}, ${why}.` : `Recommended: off, ${why}, and ${label} has no test mode.`
+    return use === 'test'
+      ? `Recommended: ${label} test mode${setup}, ${why}.${own}`
+      : `Recommended: off, ${why}, and ${label} has no test mode.`
   }
   return `Recommended: ${label} test mode${setup}, because Kovo's test accounts sign in through ${label} and the fake ` +
-    'has no browser sign-in.'
+    `has no browser sign-in.${own}`
 }
 
 /** @param {string} name @param {VendorSpec} spec @param {string[]} uses @param {VendorUse} use @param {'kovo' | 'user'} by
@@ -102,19 +126,21 @@ export const useTest = name => kovoCommand(['lab', 'vendor', name, '--use', 'tes
  */
 export function vendorOptions(v, fakeText) {
   const { label, testKey } = v.spec
+  const calls = `Real calls to ${v.spec.hosts.join(', ')} and the app's Frontend API`
   const command = use => kovoCommand(['lab', 'vendor', v.name, '--use', use, '--json'])
   /** @type {VendorOption[]} */
   const options = [{ use: 'fake', text: fakeText, command: command('fake') }]
   if (testKey !== null)
     options.push({
       use: 'test',
-      text: v.spec.accountless
-        ? `${label} test mode: your app's own ${label} development keys when its local env files (such as .env.local) hold ` +
-          `them, and Kovo's test accounts are created in that instance; else Kovo creates a ${label} development app for ` +
-          `this lab with no ${label} account. Real calls to ${v.spec.hosts.join(', ')} and the app's Frontend API; the ` +
-          'user may type other development keys in their own terminal instead'
-        : `Your ${label} test account: real test-mode calls to ${v.spec.hosts.join(', ')}; the user types a ${testKey.prefixes[0]}... ` +
-          'key in their own terminal',
+      text: needsOwnKeys(v)
+        ? `${label} test mode. ${ownKeysText(v)}. Kovo's test accounts are created in that instance. ${calls}`
+        : v.spec.accountless
+          ? `${label} test mode: your app's own ${label} development keys when its local env files (such as .env.local) hold ` +
+            `them, and Kovo's test accounts are created in that instance; else Kovo creates a ${label} development app for ` +
+            `this lab with no ${label} account. ${calls}; the user may type other development keys in their own terminal instead`
+          : `Your ${label} test account: real test-mode calls to ${v.spec.hosts.join(', ')}; the user types a ${testKey.prefixes[0]}... ` +
+            'key in their own terminal',
       command: command('test'),
     })
   options.push({ use: 'off', text: `No ${label}. Not tested: ${usesText(v.uses)}`, command: command('off') })
@@ -135,7 +161,7 @@ export function choiceMeanings(v) {
  * @returns {VendorQuestion}
  */
 function vendorQuestion(v, why) {
-  const { label, testKey } = v.spec
+  const { label } = v.spec
   const lacks = lacking(v.spec, v.uses)
   const gaps = lacks.map(id => {
     if (id === OTHER) return `${UNNAMED_CALLS}, which the fake may not answer correctly`
@@ -143,15 +169,10 @@ function vendorQuestion(v, why) {
     return feature?.fake === 'lacks' ? `${id} (${feature.gap})` : id
   })
   const options = vendorOptions(v, `Kovo's ${label} fake: ${fakeGapText(lacks)}`)
-  const test = testKey === null
-    ? ''
-    : v.spec.accountless
-      ? ` ${label} test mode (the app's own ${label} development keys, else a development app Kovo creates),`
-      : ` your ${label} test account,`
   const recommended = recommendedUse(v)
   const question =
     `${why}The app uses ${label} (${usesText(v.uses)}), and Kovo's ${label} fake does not cover ${gaps.join('; ')}. Use ` +
-    `the fake,${test} or turn ${label} off? ${choiceMeanings(v)} ${recommendation(v, recommended)}`
+    `the fake,${testModeOffer(v)} or turn ${label} off? ${choiceMeanings(v)} ${recommendation(v, recommended)}`
   return { vendor: v.name, question, lacks, recommended, options }
 }
 

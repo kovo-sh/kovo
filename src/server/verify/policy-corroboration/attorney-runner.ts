@@ -13,7 +13,7 @@
  *      rule: the first ended `label_insufficient_evidence` although it cited both an `unguarded_path` and a
  *      `restriction`, even after it was asked once, in the conversation, which fact is missing (`insufficient-
  *      evidence-followup.ts`). No other end earns either: not an acquittal, not an uncited `INSUFFICIENT_EVIDENCE`,
- *      and no conversation whose conviction the span-claim check contradicted or withheld. The second runs the whole of steps 4
+ *      and no conversation whose conviction the span-claim check withheld for good. The second runs the whole of steps 4
  *      and 5; what it answers settles the case, and when it answers nothing the first answer stands. The caller sizes
  *      `lanes` to the cases it can pay for, and the live provider's health paces how many are open within it
  *      (`attorney-burst-pacer.ts`). No per-case step, turn or call cap exists; the pass ends at the caller's `signal`
@@ -21,8 +21,9 @@
  *      is `unsettled.wall_exhausted`, one whose conversation, claim check or settlement throws is
  *      `faulted.lead_fault` (`host-review-fault.ts`: a host error is never a model abstain), and neither erases a
  *      sibling's already persisted verdict. A conviction or an acquittal waits, holding no lane, for the first reviews of
- *      its resource's other cases: when they cited lines it did not, it earns one second review that is shown what all of
- *      them cited, and only then is it recorded (`sibling-policy-reopen.ts`). A conviction still waiting when the wall
+ *      its resource's other cases: when they cited lines it did not, or one convicted over the very lines it acquitted on, it
+ *      earns one second review that is shown what all of them cited, and only then is it recorded
+ *      (`sibling-policy-reopen.ts`). A conviction still waiting when the wall
  *      aborts is recorded as it was given. A case reviewed while the scan still
  *      ran takes that answer as its first review (`first-review.ts`);
  *   4. decodes the `submit_verdict` arguments fail closed, resolves every citation at the pinned intake commit
@@ -387,6 +388,8 @@ interface HeldWaveOne {
   readonly reviewed: BriefedCase
   /** The case shows a sibling fact now that its reviewer never saw. */
   readonly factsAdded: boolean
+  /** An early review already answered this lead, and the pass argued it again: this answer is its second. */
+  readonly alreadyReopened: boolean
 }
 
 /** A first review as its siblings see it: the lines it cited, and its case settled or still held. */
@@ -404,29 +407,32 @@ function waveOneEndOf(
   pass: Tier2JudgedPass,
   reviewed: BriefedCase,
   review: WaveOneReviewOutcome['review'],
-  { hasSiblings, factsAdded }: { readonly hasSiblings: boolean; readonly factsAdded: boolean },
+  {
+    hasSiblings,
+    ...seen
+  }: { readonly hasSiblings: boolean } & Pick<HeldWaveOne, 'factsAdded' | 'alreadyReopened'>,
 ): WaveOneEnd {
   const { inspected } = review
   const first: WaveOneReviewOutcome = { kind: 'wave_one', review }
-  if ((hasSiblings || factsAdded) && isDecided(first))
-    return { kind: 'held', first, reviewed, factsAdded, inspected }
+  if ((hasSiblings || seen.factsAdded) && isDecided(first))
+    return { kind: 'held', first, reviewed, ...seen, inspected }
   const alone = settleWaveOne(first, [])
   // Alone, a review read all there is to pool.
   if (alone.kind === 'reopen') throw new Error('A review without siblings was reopened.')
   return { kind: 'settled', outcome: settle(pass, reviewed, alone), inspected }
 }
 
-/** The first review of one case. */
+/** The first review of one case in this pass. */
 async function waveOneOf(
   pass: Tier2JudgedPass,
   sealed: BriefedCase,
-  hasSiblings: boolean,
+  siblings: { readonly hasSiblings: boolean; readonly alreadyReopened: boolean },
   tally: ReviewTally,
 ): Promise<WaveOneEnd> {
   const review = assessedReviewOf(pass, sealed, await adjudicate(pass, sealed, tally), tally)
   return review.kind === 'unassessed'
     ? { kind: 'settled', outcome: review.outcome, inspected: [] }
-    : waveOneEndOf(pass, sealed, review, { hasSiblings, factsAdded: false })
+    : waveOneEndOf(pass, sealed, review, { ...siblings, factsAdded: false })
 }
 
 /** The case of a second review: the same evidence on a fresh label order, beside the pooled locations. */
@@ -564,16 +570,21 @@ export async function runTier2JudgedPass(
     return end
   }
   const hasSiblings = (c: BriefedCase): boolean => (siblings.get(c) ?? []).length > 0
-  const argue = (c: BriefedCase, position: number, open: () => void): Promise<WaveOneEnd> =>
+  const argue = (
+    c: BriefedCase,
+    position: number,
+    alreadyReopened: boolean,
+    open: () => void,
+  ): Promise<WaveOneEnd> =>
     inSandbox(c, position, () => {
       open()
       argued += 1
-      return waveOneOf(pass, c, hasSiblings(c), tally)
+      return waveOneOf(pass, c, { hasSiblings: hasSiblings(c), alreadyReopened }, tally)
     })
   /** The first review of a case, or the early one it already had. An early one still open keeps the lane it has. */
   const waveOne = async (c: BriefedCase, position: number): Promise<WaveOneEnd> => {
     const known = early.get(c)
-    if (known === undefined) return argue(c, position, () => timeline.opened(c))
+    if (known === undefined) return argue(c, position, false, () => timeline.opened(c))
     const { sealed } = known
     const ended = await Promise.race([known.ended, aborted])
     if (ended !== null && 'kind' in ended) return ended
@@ -584,14 +595,19 @@ export async function runTier2JudgedPass(
         ended.countInto(tally)
         const { review, factsAdded } = resumed
         try {
-          return waveOneEndOf(pass, sealed, review, { hasSiblings: hasSiblings(c), factsAdded })
+          return waveOneEndOf(pass, sealed, review, {
+            hasSiblings: hasSiblings(c),
+            factsAdded,
+            alreadyReopened: false,
+          })
         } catch (error) {
           timeline.threw(sealed, error)
           return { kind: 'settled', outcome: settlementFaulted(c.leadId, error), inspected: [] }
         }
       }
     }
-    return argue(c, position, () =>
+    // A review that was cut or failed answered nothing, so this one is still the first answer.
+    return argue(c, position, ended !== null, () =>
       timeline.reopened(sealed, { ...packetOf(c.brief), caseFile: c.brief.caseFile }),
     )
   }
@@ -603,7 +619,7 @@ export async function runTier2JudgedPass(
     held: HeldWaveOne,
     firstEnds: ReadonlyMap<BriefedCase, Promise<WaveOneEnd>>,
   ): Promise<LeadJudgedOutcome> => {
-    const { first, reviewed, factsAdded } = held
+    const { first, reviewed, factsAdded, alreadyReopened } = held
     /** Settled on its first review. */
     const settledBy = (settleFirst: () => LeadJudgedOutcome): LeadJudgedOutcome => {
       try {
@@ -615,12 +631,11 @@ export async function runTier2JudgedPass(
     }
     const ends = await Promise.all((siblings.get(c) ?? []).flatMap(s => firstEnds.get(s) ?? []))
     if (pass.signal.aborted) return settledBy(() => settleCut(pass, held))
-    const settled = settleWaveOne(
-      first,
-      ends.map(({ inspected }) => inspected),
-      factsAdded,
-    )
+    const settled = settleWaveOne(first, ends, factsAdded)
     if (settled.kind === 'settled') return settledBy(() => settle(pass, reviewed, settled))
+    // A conviction that already is the lead's second answer stands: no lead is argued a third time to undo one.
+    if (alreadyReopened && first.review.verdict.tier === 'judged')
+      return settledBy(() => settle(pass, reviewed, settleWaveTwo(first, null)))
     const reopened = reopenedCaseOf(c, labels, settled.pool)
     const end = await inSandbox(reopened, briefed.length + position, async () => {
       siblingReopened += 1

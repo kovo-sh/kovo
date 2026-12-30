@@ -3,23 +3,25 @@
 // Secrets come only from stdin (`--secret-stdin`) or a hidden TTY prompt (`--secret-prompt`): never argv, never echoed.
 import { randomUUID } from 'node:crypto'
 import { checkLabAddresses } from './lab-address.mjs'
-import { clerkTestAddress, newClerkPassword, registerLabSignIn } from './lab-clerk.mjs'
+import { clerkTestAddress, newClerkPassword, personaClerk, registerLabSignIn } from './lab-clerk.mjs'
 import { readLabRecord } from './lab-record.mjs'
 import { normalizeOrigin } from './live-target.mjs'
 import {
-  checkAddFlags, checkLoginUrlOrigin, mailAccountSecret, mailSignInFixes, PROCESS_IO, readSecret, readStorageState, userPromptCommand,
-  withPipedBody,
+  addAgainCommand, checkAddFlags, checkLoginUrlOrigin, mailAccountSecret, mailSignInFixes, PROCESS_IO, readSecret, readStorageState,
+  userPromptCommand, withPipedBody,
 } from './persona-add-input.mjs'
 import { addLabAccounts } from './persona-add-lab-accounts.mjs'
 import {
-  clerkUserNote, createClerkUserForPersona, labClerk, loginConfigOf, newPersona, scrub, viaSignInProvider,
+  clerkUserNote, createClerkUserForPersona, joinExistingClerkUser, labClerk, loginConfigOf, newPersona, scrub, viaSignInProvider,
 } from './persona-add-provider.mjs'
 import {
   connect, labAppOrigin, noPositionals, personaLab, personaProject, personaRef, pickPersona, textEmit, usage,
 } from './persona-context.mjs'
 import { duplicateFix, duplicateHandles, duplicateOf, duplicateSentence, sentCredentialKey } from './persona-duplicates.mjs'
 import { coverageFixes, personaCoverage, personaOrigins, personaViews } from './persona-scan.mjs'
-import { checkInTurn, checkSignIn, knownRepeat, lostAccountsAdvice, markDuplicates } from './persona-sign-in-check.mjs'
+import {
+  checkInTurn, checkSignIn, explainNoOrganization, knownRepeat, lostAccountsAdvice, markDuplicates, silentClerkAdvice,
+} from './persona-sign-in-check.mjs'
 import { personaTestReport } from './persona-test-output.mjs'
 import { verifyTarget } from './persona-verify-request.mjs'
 import { resolveHome, rpcCall } from './rpc.mjs'
@@ -111,7 +113,7 @@ export function cmdPersonaAdd(ctx, flags, positionals, io = PROCESS_IO) {
     checkLoginUrlOrigin(ctx, flags['login-url'], origins)
     if (kind === 'lab_accounts') {
       const reader = agentEmit === null ? 'terminal' : 'envelope'
-      return addLabAccounts(ctx, flags, conn, { project, detail, origins, reader }, emit)
+      return addLabAccounts(ctx, flags, conn, { project, detail, origins, reader, io }, emit)
     }
     const clerk = await labClerk(ctx, resolveHome(ctx, flags.dir), project)
     if (flags['create-in-clerk'] && clerk.kind === 'none') {
@@ -136,6 +138,7 @@ export function cmdPersonaAdd(ctx, flags, positionals, io = PROCESS_IO) {
     let sentKey = null
     /** @type {string | null} */
     let clerkUserId = null
+    let organization = ''
     const viaProvider = kind === 'login' ? await viaSignInProvider(ctx, flags, resolveHome(ctx, flags.dir), project) : { kind: /** @type {const} */ ('no') }
     if (kind === 'storage_state') {
       const storageState = readStorageState(ctx, flags['storage-state'])
@@ -158,6 +161,10 @@ export function cmdPersonaAdd(ctx, flags, positionals, io = PROCESS_IO) {
         return emit('needs_human', message, { projectId: project.projectId, handle: flags.handle },
           [{ text: 'The user runs this in their own terminal', command }, ...byMail])
       }
+      const account = { email, tenant: base.tenantRef, privilege: base.privilege }
+      const again = addAgainCommand(ctx, flags, project)
+      if (kind === 'login' && email !== undefined && !flags['create-in-clerk'])
+        organization = await joinExistingClerkUser(io, clerk, account, again)
       const loginConfig = loginConfigOf(flags, signInName, viaProvider)
       const input = {
         ...base, authKind: kind, secret: secret.value,
@@ -171,8 +178,10 @@ export function cmdPersonaAdd(ctx, flags, positionals, io = PROCESS_IO) {
       sentKey = sentCredentialKey(kind, flags['header-name'], secret.value)
       if (clerk.kind === 'clerk' && flags['create-in-clerk'] && typeof created?.id === 'string') {
         const personaId = created.id
-        clerkUserId = await createClerkUserForPersona(io, clerk.secretKey, email, secret.value, () =>
-          rpcCall(ctx, conn, 'removePersona', { requestId: randomUUID(), projectId: project.projectId, personaId }))
+        const user = await createClerkUserForPersona(io, clerk, { ...account, password: secret.value }, () =>
+          rpcCall(ctx, conn, 'removePersona', { requestId: randomUUID(), projectId: project.projectId, personaId }), again)
+        clerkUserId = user.id
+        organization = user.organization
       }
     }
     if (typeof created?.id !== 'string') throw new CliError('The Kovo server returned no persona id.')
@@ -196,7 +205,7 @@ export function cmdPersonaAdd(ctx, flags, positionals, io = PROCESS_IO) {
         ? ` It has no password: each time, Kovo asks the app to mail ${email} and ${viaProvider.signInVia === 'mail-link'
           ? 'opens the link' : 'types the code'} it finds in the lab's mail catcher.` : ''
     const message = `Added persona ${describe(persona)} to project ${project.projectId}.${duplicateSentence(persona.handle, duplicate)}`
-      + `${noRole}${clerkUser}${provider} Check that it signs in: ${test}`
+      + `${noRole}${clerkUser}${organization}${provider} Check that it signs in: ${test}`
     return emit('ok', message, data,
       [...duplicateFix(persona.handle, duplicate, project.projectId), { text: 'Check that the persona signs in', command: test }])
   })
@@ -241,13 +250,20 @@ export function cmdPersonaTest(ctx, flags, positionals, io = PROCESS_IO) {
     const checked = personas.length === 1
       ? [{ persona: personas[0], verdict: known(personas[0]) ?? await check(personas[0]), rateLimit: null }]
       : await checkInTurn(ctx, personas, known, check)
-    const after = personaViews(await rpcCall(ctx, conn, 'projectData', { projectId: project.projectId }))
-    const done = markDuplicates(before, after, checked, project.projectId)
-    const report = personaTestReport(done, project.projectId, agentEmit === null ? 'terminal' : 'envelope', ctx)
+    const now = await rpcCall(ctx, conn, 'projectData', { projectId: project.projectId })
+    const after = personaViews(now)
     const home = resolveHome(ctx, flags.dir)
-    const lab = report.status === 'error' ? await personaLab(ctx, home, project) : null
+    const lab = checked.some(({ verdict }) => verdict.status === 'error') ? await personaLab(ctx, home, project) : null
+    const clerk = lab === null ? { kind: /** @type {const} */ ('none') } : personaClerk(home, lab.name, lab.repo)
+    const silent = await silentClerkAdvice(io.fetch, clerk, checked, project.projectId, ctx)
+    const explained = lab === null || silent !== null
+      ? checked
+      : await explainNoOrganization(io.fetch, clerk, checked, now, { projectId: project.projectId, repo: lab.repo }, ctx)
+    const done = markDuplicates(before, after, explained, project.projectId)
+    const report = personaTestReport(done, project.projectId, agentEmit === null ? 'terminal' : 'envelope', ctx)
     const record = lab === null ? null : readLabRecord(home, lab.name)
     const lost = lab === null || record === null ? null : lostAccountsAdvice(after, checked, record.database, lab.repo, ctx)
+    if (silent !== null) return emit(report.status, silent.message, report.data, [silent.fix])
     if (lost === null) return emit(report.status, report.message, report.data, report.fixes)
     return emit(report.status, `${lost.message} ${report.message}`, report.data, [lost.fix, ...report.fixes])
   })

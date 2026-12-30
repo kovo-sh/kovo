@@ -18,7 +18,7 @@ const typedKey = async () => ({ kind: 'key', key: KEY })
 test('setup --key-prompt after an agent call saves the key, prints one plain line and runs no later step', async t => {
   const { cli, calls } = harness(t)
   const parked = await cli(['setup', '--json'], { setup: { browserSignIn: waitingSignIn } })
-  assert.equal(parked.code, 3, parked.stderr)
+  assert.deepEqual([parked.envelope?.status, parked.code], ['needs_human', 0], parked.stderr)
   calls.length = 0
   const result = await cli(['setup', '--key-prompt'], {
     setup: {
@@ -120,7 +120,7 @@ test('setup in a terminal with two invalid app answers returns the existing need
   const result = await cli(['setup', '--skip-model-key'], {
     setup: { ask: io.ask, listCandidates: async () => [] },
   })
-  assert.equal(result.code, 3, result.stderr)
+  assert.equal(result.code, 0, result.stderr)
   assert.match(
     result.stderr,
     /Which app should Kovo test\? Choose a folder, a GitHub repository or a running URL\./,

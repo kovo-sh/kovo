@@ -10,7 +10,7 @@ import { existsSync, lstatSync, readdirSync, rmSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { writeFileDurable } from './durable-write.mjs'
 import { redactText } from './fix-prompt.mjs'
-import { labClerkWiring, prepareLabClerk } from './lab-clerk.mjs'
+import { labClerkWiring, prepareLabClerk, TYPE_CLERK_KEYS } from './lab-clerk.mjs'
 import { LAB_COMPOSE_FILE, labAlias, labProjectName } from './lab-engine.mjs'
 import { labFilePlace, rememberLabFolder } from './lab-folders.mjs'
 import { mintSignInClients, readLabSignIn } from './lab-idp.mjs'
@@ -26,10 +26,11 @@ import { settleLabVendors } from './lab-vendors.mjs'
  *   supabase: Exclude<ReturnType<typeof readLabSupabase>, { kind: 'invalid' }>,
  *   prepared: Extract<import('./lab-repo-config.mjs').LabRepoPreflight, { kind: 'prepared' }>,
  *   vendors: import('./lab-vendors.mjs').VendorReport[],
- *   clerk: Exclude<Awaited<ReturnType<typeof prepareLabClerk>>, { kind: 'failed' }>,
+ *   clerk: Exclude<Awaited<ReturnType<typeof prepareLabClerk>>, { kind: 'failed' | 'old_library' }>,
  *   clerked: ReturnType<typeof labClerkWiring> }} WrittenLabFiles `repoDir`, `composePath`: host paths; `shown`: the lab
  *   file, repo-relative POSIX
- * @typedef {WrittenLabFiles | { kind: 'refused', fixBy: 'compose_file' | 'this_computer' | 'kovo', hint: string }
+ * @typedef {WrittenLabFiles | { kind: 'refused', fixBy: 'compose_file' | 'this_computer' | 'kovo', hint: string,
+ *   fixes: import('./lab-network.mjs').KovoFix[] }
  *   | Extract<import('./lab-boot.mjs').LabBootResult, { kind: 'lab_file_missing' | 'vendor_choice' }>} LabFiles
  */
 
@@ -78,8 +79,11 @@ export function trackLabWrites(home, project, repo) {
   }
 }
 
-/** @param {'compose_file' | 'this_computer' | 'kovo'} fixBy @param {string} hint @returns {Extract<LabFiles, { kind: 'refused' }>} */
-const refused = (fixBy, hint) => ({ kind: 'refused', fixBy, hint })
+/**
+ * @param {'compose_file' | 'this_computer' | 'kovo'} fixBy @param {string} hint @param {import('./lab-network.mjs').KovoFix[]} fixes
+ * @returns {Extract<LabFiles, { kind: 'refused' }>}
+ */
+const refused = (fixBy, hint, fixes = []) => ({ kind: 'refused', fixBy, hint, fixes })
 
 /**
  * Check the lab file is there, then write and read back the repo's lab config. The engine is not touched.
@@ -114,12 +118,16 @@ export async function writeLabFiles(ctx, input, secrets) {
   const prepared = await prepareLabRepo(repoDir, git)
   if (prepared.kind === 'refused') return refused(prepared.fixBy, redactText(prepared.hint))
   secrets.lab.push(...labSecretsToHide(repoDir))
-  const settled = await settleLabVendors(repoDir)
+  const settled = await settleLabVendors(repoDir, git)
   if (settled.kind === 'invalid') return refused('compose_file', settled.reason)
   if (settled.kind === 'ask') return { kind: 'vendor_choice', reason: settled.reason, questions: settled.questions }
   const { vendors } = settled
   const clerk = await prepareLabClerk({ fetch: input.fetch, now: ctx.now, git }, { home: input.home, project, repo: repoDir, vendors })
   if (clerk.kind === 'failed') return refused('kovo', clerk.reason)
+  if (clerk.kind === 'old_library') {
+    return refused('this_computer', clerk.reason,
+      [{ text: 'The user runs this in their own terminal and types both of their own Clerk development keys', command: TYPE_CLERK_KEYS }])
+  }
   const clerked = labClerkWiring(clerk, vendors, prepared.externalServices)
   secrets.clerk.push(...clerked.secrets)
   secrets.clerkFrom = clerked.from

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
+import { workerContainerCreateArgs } from '../src/server/runtime/sandbox/worker-backend.ts'
 
 const CONTAINER_FLAGS = [
   '--cap-drop=ALL',
@@ -47,6 +48,20 @@ const REJECTED = [
   'BAD$KEY=1',
   'BÄD=1',
 ]
+
+test('SANDBOX-RULE admits what creates a worker container, and refuses it with no log driver', () => {
+  const argv = workerContainerCreateArgs({
+    ...{ image: 'kovo-worker:v4', name: 'kovo-worker-a', assignmentId: 'a-1', runLabel: 'run-1' },
+    env: {},
+  })
+  assert.equal(assertSandboxRuleArgv(argv, 'worker'), 'container')
+  const at = argv.indexOf('--log-driver')
+  assert.equal(argv[at + 1], 'none')
+  assert.throws(() => assertSandboxRuleArgv(argv.toSpliced(at, 2), 'worker'), {
+    name: 'SandboxRuleViolation',
+    message: /missing_required.*explicit --log-driver/,
+  })
+})
 
 describe('SANDBOX-RULE env assignment', () => {
   for (const assignment of ACCEPTED) {

@@ -364,6 +364,14 @@ function inspectedName(doc: Record<string, unknown>): string {
   return name.startsWith('/') ? name.slice(1) : name
 }
 
+const immutableFactsOf = (
+  doc: Record<string, unknown>,
+  rawMounts: readonly unknown[],
+): ImmutableContainerFacts => ({
+  ...{ name: inspectedName(doc), labels: labelsOfDoc(doc), rawMounts },
+  networkMode: asRecord(doc.HostConfig).NetworkMode,
+})
+
 /** One listed container as it was read: its immutable facts, and the compose service it is. */
 interface ReadContainer {
   readonly id: string
@@ -382,10 +390,7 @@ function readInspected(
     return { unattested: `inspect of ${id} answered id ${JSON.stringify(doc.Id)}` }
   const mounts = readEngineList(doc.Mounts, '.Mounts')
   if (mounts.kind === 'malformed') return { unattested: `inspect of ${id}: ${mounts.detail}` }
-  const facts = {
-    ...{ name: inspectedName(doc), labels: labelsOfDoc(doc), rawMounts: mounts.items },
-    networkMode: asRecord(doc.HostConfig).NetworkMode,
-  }
+  const facts = immutableFactsOf(doc, mounts.items)
   mountCache.remember(id, facts)
   return { id, facts, service: standingServiceOf(doc) }
 }
@@ -490,7 +495,7 @@ async function inspectBatch(
  *
  * Containers are listed afresh every time; only those `mountCache` does not know are inspected (all of them when `read`
  * is `live`), in one batch ({@link listThenInspect}). A batch the engine rejects ONLY because a container no longer exists (an unrelated container
- * removed between `ps` and `inspect`) falls back once to a fresh `ps` and per-container `inspect`s; any other rejection
+ * removed between `ps` and `inspect`) falls back once to a fresh `ps`, inspected again in ever smaller batches; any other rejection
  * (daemon error, timeout) is `unattested`. In the fallback a container is skipped only when it is not one of
  * `protectedIds` (the primary and every live server the fork clones), its own `inspect` answers `no such`, and a
  * confirming `ps` no longer lists it (a removed container holds no mount). A protected container
@@ -588,17 +593,19 @@ export type PrimaryMountDrift =
  * still answer container `primary.id` under `primary.name`, holding every one of `mounts` with the same source, target
  * and access. A stack that removed or recreated its primary (a `:ro` mount turned `rw`) drifted; one the engine failed to
  * inspect is unattested (an abort still rejects). Neither is a standing fact of the target. Mounts the primary holds
- * beyond `mounts` (its FS sentinel, an anonymous image volume) are not drift.
+ * beyond `mounts` (its FS sentinel, an anonymous image volume) are not drift. What never changes about it joins
+ * `mountCache`: the peer survey that follows asks which network it runs in.
  */
 export async function primaryMountDrift(
   exec: DbPlantExecutor,
   input: {
     readonly primary: { readonly name: string; readonly id: string }
     readonly mounts: readonly AttachMount[]
+    readonly mountCache: LabForkMountCache
     readonly signal: AbortSignal
   },
 ): Promise<PrimaryMountDrift> {
-  const { primary, signal } = input
+  const { primary, mountCache, signal } = input
   const moved = (
     fault: Extract<PrimaryMountDrift, { kind: 'moved' }>['fault'],
     detail: string,
@@ -618,6 +625,7 @@ export async function primaryMountDrift(
   const mounts = readEngineList(doc.Mounts, '.Mounts')
   if (mounts.kind === 'malformed')
     return moved('fork_mounts_unattested', `primary ${primary.name}: ${mounts.detail}`)
+  mountCache.remember(asString(doc.Id), immutableFactsOf(doc, mounts.items))
   const inspected = inspectedMounts(mounts.items, primary.name)
   if ('unattested' in inspected) return moved('fork_mounts_unattested', inspected.unattested)
   const onHost = (m: AttachMount): AttachMount =>

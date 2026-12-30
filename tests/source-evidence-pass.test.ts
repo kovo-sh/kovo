@@ -187,7 +187,14 @@ const sourceVerdict = (
 const spanReport = (evidence = ''): PromptReply =>
   call('report_span_check', {
     contradictions:
-      evidence === '' ? [] : [{ claim: 'The cited lines carry the claim.', evidence }],
+      evidence === ''
+        ? []
+        : [
+            {
+              claim: 'The cited lines carry the claim.',
+              ...{ opposingQuote: evidence, line: 'src/webhooks.js:1' },
+            },
+          ],
     verdict: evidence === '' ? 'consistent' : 'contradicted',
   })
 const openVerdict = (): PromptReply =>
@@ -712,7 +719,7 @@ describe('Wave-0 falsification cases through the production close', () => {
       model: {
         tier2: () =>
           sourceVerdict(VIOLATED, [{ path: 'src/webhooks.js', startLine: 1, endLine: 1 }]),
-        spans: () => spanReport('the cited line is an import'),
+        spans: () => spanReport("import { accounts } from './db.js'"),
       },
     })
     assert.equal(

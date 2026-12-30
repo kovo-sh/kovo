@@ -150,7 +150,7 @@ test('after a Windows restart the window sends the user back to the agent, which
   h.toasts.length = 0
 
   const window = await h.cli(['setup', '--resume'], WINDOW)
-  assert.equal(window.code, 3, window.stderr)
+  assert.equal(window.code, 0, window.stderr)
   assert.match(
     window.stderr.replace(/\s+/g, ' '),
     /The OpenRouter sign-in is next\. Go back to your coding agent/,
@@ -191,7 +191,7 @@ test('without an agent, the window and the terminal print the explanation and th
   h.toasts.length = 0
   // It waits for the sign-in as long as the link lasts.
   const window = await h.cli(['setup', '--resume'], { ...WINDOW, sleep: () => endLink(h.home) })
-  assert.equal(window.code, 3)
+  assert.equal(window.code, 0)
   assertExplains(`${window.stderr.replace(/\s+/g, ' ')} `, link(2))
   assert.equal(h.toasts.length, 1)
   assert.equal(h.toasts[0].body, 'Kovo needs access to an AI model to test your app.')

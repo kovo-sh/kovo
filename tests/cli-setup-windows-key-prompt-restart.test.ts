@@ -77,7 +77,11 @@ async function agentParked(t: Parameters<typeof parkedWindows>[0]) {
     }
   }
   const parked = await h.cli(['setup', '--json'])
-  assert.equal(parked.code, 3, JSON.stringify(parked.data))
+  assert.deepEqual(
+    [parked.envelope?.status, parked.code],
+    ['needs_human', 0],
+    JSON.stringify(parked.data),
+  )
   assert.equal(JSON.parse(readFileSync(h.stateFile, 'utf8')).restartPending, true)
   h.win.length = 0
   return { ...h, stopped }
@@ -91,7 +95,7 @@ test('agent-driven, restart pending: a refused typed key stops at once in plain 
   const result = await h.cli(['setup', '--key-prompt'], {
     setup: { promptKey: typedKey, prepareOpenRouter: refused, ask: noQuestion },
   })
-  assert.equal(result.code, 3, result.stderr)
+  assert.equal(result.code, 0, result.stderr)
   assert.match(
     result.stderr,
     /^OpenRouter did not accept that key\. Run this line again with a valid key:\n  .*setup --key-prompt$/m,
@@ -136,7 +140,7 @@ test('agent-driven, restart pending: an accepted typed key is kept and setup sto
   const next = await h.cli(['setup', '--json'], {
     setup: { browserSignIn: async () => assert.fail('the kept key is not asked for again') },
   })
-  assert.equal(next.code, 3)
+  assert.deepEqual([next.envelope?.status, next.code], ['needs_human', 0])
   assert.match(next.data.message, /^Your OpenRouter key was received; Kovo saves it as soon/)
   assert.doesNotMatch(next.data.message, /sign in|https:/i)
   assert.deepEqual(next.data.modelKey, { kind: 'received' })
@@ -155,7 +159,7 @@ test('no agent, restart pending: an accepted typed key goes on to the app menu a
       ask: async (question: string) => (asked.push(question), answers.shift() ?? ''),
     },
   })
-  assert.equal(result.code, 3, result.stderr)
+  assert.equal(result.code, 0, result.stderr)
   assert.equal(asked.length, 2)
   assert.match(asked[0], /1\. This repo/)
   assert.match(asked[1], /Windows needs to restart to finish Kovo/)
@@ -172,7 +176,7 @@ test('no agent, restart pending: a refused typed key asks to run the line again,
   const result = await h.cli(['setup', '--key-prompt'], {
     setup: { promptKey: typedKey, prepareOpenRouter: refused, ask: noQuestion },
   })
-  assert.equal(result.code, 3, result.stderr)
+  assert.equal(result.code, 0, result.stderr)
   assert.match(
     result.stderr,
     /^OpenRouter did not accept that key\. Run this line again with a valid key:\n  \S/m,
@@ -185,7 +189,7 @@ test('a refused piped key before the restart offers the waiting link or none, ne
   const withListener = await h.cli(['setup', '--json', '--key-stdin'], {
     setup: { prepareOpenRouter: refused },
   })
-  assert.equal(withListener.code, 3)
+  assert.deepEqual([withListener.envelope?.status, withListener.code], ['needs_human', 0])
   assert.doesNotMatch(withListener.data.message, /undefined/)
   assert.ok(withListener.data.message.includes(`Or sign in to OpenRouter at ${LISTENER_URL}`))
   assert.equal(withListener.data.signInUrl, LISTENER_URL)
@@ -194,7 +198,7 @@ test('a refused piped key before the restart offers the waiting link or none, ne
   const parked = await bare.cli(['setup', '--json', '--key-stdin'], {
     setup: { prepareOpenRouter: refused },
   })
-  assert.equal(parked.code, 3)
+  assert.deepEqual([parked.envelope?.status, parked.code], ['needs_human', 0])
   assert.doesNotMatch(parked.data.message, /undefined|Or sign in to OpenRouter at/)
   assert.equal(parked.data.signInUrl, null)
 })
@@ -235,7 +239,7 @@ test('without a restart, a typed key OpenRouter refuses reads as plain words in 
       ask: noQuestion,
     },
   })
-  assert.equal(result.code, 3, result.stderr)
+  assert.equal(result.code, 0, result.stderr)
   assert.match(
     result.stderr,
     /^OpenRouter did not accept that key\. Run this line again with a valid key:\n  ~\/\.kovo\/bin\/kovo setup --key-prompt$/m,
@@ -250,7 +254,11 @@ test('without a restart, a typed key OpenRouter refuses reads as plain words in 
 test('after a Windows restart the resume window ends with a back-to-your-agent toast and opens no dashboard', async t => {
   const h = parkedWindows(t)
   const parked = await h.cli(['setup', '--json', '--skip-model-key', '--app-current'])
-  assert.equal(parked.code, 3, JSON.stringify(parked.data))
+  assert.deepEqual(
+    [parked.envelope?.status, parked.code],
+    ['needs_human', 0],
+    JSON.stringify(parked.data),
+  )
   h.state.rebooted = true
   h.toasts.length = 0
   const done = await h.cli(['setup', '--resume'], { env: { KOVO_SETUP_WINDOW: '1' } })

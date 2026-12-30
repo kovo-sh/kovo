@@ -40,14 +40,21 @@ async function templateOf(doc: PrimaryDoc) {
 }
 
 /** The outcome of one fork of a primary whose inspect document is overlaid with `config` and `mounts`, and its argv. */
-async function forkOf(t: TestContext, config: object, mounts: readonly object[] = [DATA_MOUNT]) {
+async function forkOf(
+  t: TestContext,
+  config: object,
+  mounts: readonly object[] = [DATA_MOUNT],
+  requested: readonly object[] = [],
+) {
   const h = await attachedStack(t, {
     user: '1000:1000',
     around: async (argv, answer) => {
       if (argv[0] !== 'inspect' || argv[4] !== '{{json .}}') return answer()
-      const doc = JSON.parse(answer()) as { Config?: object; Image?: unknown }
+      const doc = JSON.parse(answer()) as { Config?: object; HostConfig?: object; Image?: unknown }
       if (doc.Image !== PRIMARY_IMAGE) return answer()
-      return JSON.stringify({ ...doc, Config: { ...doc.Config, ...config }, Mounts: mounts })
+      const HostConfig = { ...doc.HostConfig, Mounts: requested }
+      const Config = { ...doc.Config, ...config }
+      return JSON.stringify({ ...doc, Config, HostConfig, Mounts: mounts })
     },
   })
   const outcome = await h.port.fork(new AbortController().signal, FRESH_STATE)
@@ -98,7 +105,7 @@ describe('mounts', () => {
       host: { Tmpfs: { '/tmp': 'size=64m' } },
     })
     assert.deepEqual(mounts, [
-      { kind: 'volume', name: 'app-a_state', target: '/data', readOnly: false },
+      { kind: 'volume', name: 'app-a_state', subpath: null, target: '/data', readOnly: false },
       { kind: 'bind', source: '/srv/app-a', target: '/conf', readOnly: true },
     ])
     assert.deepEqual(tmpfs, [
@@ -124,6 +131,39 @@ describe('mounts', () => {
       await assert.rejects(read({ mounts }), why)
     await assert.rejects(read({ host: { Tmpfs: ['/tmp'] } }), /HostConfig\.Tmpfs is not an object/)
     await assert.rejects(read({ host: { Tmpfs: { '/tmp': 1 } } }), /options of \/tmp are not/)
+  })
+
+  it("a volume's subpath is read off the requested mounts; one that leaves its volume throws", async () => {
+    const mounts = [{ Type: 'volume', Name: 'app-a_state', Destination: '/data', RW: true }]
+    const asked = (Subpath: unknown) => ({
+      host: { Mounts: [{ Type: 'volume', Target: '/data/', VolumeOptions: { Subpath } }] },
+    })
+    for (const [subpath, expected] of [
+      ['jobs/./in/', 'jobs/in'],
+      ['', null],
+      ['.', null],
+    ]) {
+      const [mount] = (await templateOf({ mounts, ...asked(subpath) })).mounts
+      assert.equal(mount?.kind === 'volume' ? mount.subpath : mount, expected)
+    }
+    for (const subpath of ['../other', 'a/../../b', '/abs'])
+      await assert.rejects(read({ mounts, ...asked(subpath) }), /leaves its volume/)
+    await assert.rejects(read({ mounts, ...asked(1) }), /is no string/)
+    await assert.rejects(
+      read({ mounts, host: { Mounts: {} } }),
+      /HostConfig\.Mounts is not an array/,
+    )
+  })
+
+  test('a fork mounts the subpath its primary was given, out of its own clone of the volume', async t => {
+    const uploads = { Type: 'volume', Name: 'app-a_uploads', Destination: '/in', RW: true }
+    const requested = [{ Type: 'volume', Target: '/in', VolumeOptions: { Subpath: 'jobs' } }]
+    const mountAt = (run: readonly string[] | undefined) => run?.find(a => a.includes('target=/in'))
+    const { outcome, run } = await forkOf(t, {}, [DATA_MOUNT, uploads], requested)
+    assert.equal(outcome.kind, 'forked', JSON.stringify(outcome))
+    assert.match(mountAt(run) ?? '', /,target=\/in,volume-subpath=kovo-clone\/jobs$/)
+    const whole = await forkOf(t, {}, [DATA_MOUNT, uploads])
+    assert.match(mountAt(whole.run) ?? '', /,target=\/in,volume-subpath=kovo-clone$/)
   })
 
   test('a mount type no fork can own refuses the fork for good, and nothing launches', async t => {

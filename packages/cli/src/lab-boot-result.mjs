@@ -22,6 +22,7 @@ import { updateCommand, updateKovo } from './install-behind.mjs'
  *       | import('./lab-restore.mjs').RefillWarning | import('./lab-stand-in-data.mjs').DataLostWarning
  *       | import('./lab-copy-gate.mjs').CopiesWarning
  *       | import('./lab-address.mjs').AddressWarning
+ *       | import('./lab-clerk.mjs').ClerkWarning
  *       | import('./nested-labs.mjs').StartWarning
  *       | import('./lab-shutdown-warning.mjs').ShutdownWarning)[], blockedHosts: BlockedHost[],
  *     baseImageRegistries: string[], credentialChecks: CredentialCheck[], vendors: import('./lab-vendors.mjs').VendorReport[],

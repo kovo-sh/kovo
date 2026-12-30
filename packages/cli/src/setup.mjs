@@ -1,6 +1,6 @@
 // Resumable onboarding. The state file contains progress only: a key that waits for the Kovo server has its own (`pendingKeyFile`).
 import { rmSync } from 'node:fs'
-import { AGENT_EXIT_CODES } from './agent-envelope.mjs'
+import { agentExitCode } from './agent-envelope.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { buildHostsNote } from './lab-build-hosts.mjs'
 import { databaseNote } from './lab-database.mjs'
@@ -52,6 +52,7 @@ import { recordSignInFailure, settleSkippedSignIn } from './signin-failure.mjs'
 import {
   chatIsBack,
   handleRestart,
+  leaveAnswer,
   notifyStopped,
   setupSurface,
   WINDOW_MARGIN,
@@ -115,7 +116,7 @@ import { explicitApp, setupDeps } from './setup-deps.mjs'
 /** The guide gives an agent this sentence for the user (docs/llms-install/guide.md); whoever runs setup without one reads it here. */
 const ADMIN_PROMPT = 'Windows may ask for admin permission once, to turn on WSL. Please click Yes within about 2 minutes; the ' +
   'dialog closes by itself after that.'
-/** @typedef {keyof typeof AGENT_EXIT_CODES} Status */
+/** @typedef {import('./agent-envelope.mjs').AgentStatus} Status */
 
 export { onboardingCommand } from './setup-envelope.mjs'
 export { cmdUninstall } from './setup-uninstall.mjs'
@@ -161,7 +162,10 @@ export async function cmdSetup(ctx, flags, overrides = {}) {
     })
     /** @type {{ code: string, message: string }[]} */
     let others = []
-    const say = (status, message, data = {}, fixes = [], warnings = []) => plainEmit(status, message, data, fixes, [...warnings, ...others])
+    const say = (status, message, data = {}, fixes = [], warnings = []) => {
+      if (windowed) leaveAnswer(home, status)
+      return plainEmit(status, message, data, fixes, [...warnings, ...others])
+    }
     const emit = chosenAppEmit(withInstallBehind(say, ctx), ctx, deps, home)
     const interactive = surface.kind === 'terminal'
     const named = explicitApp(flags)
@@ -233,21 +237,28 @@ export async function cmdSetup(ctx, flags, overrides = {}) {
     let signIn = false
     /** The window and a person alone have no agent to call back: setup keeps polling a running job and prints its progress instead. */
     const goesOn = data => (window || alone()) && data?.next?.kind === 'running'
+    /** `emit` plus what setup finds out only once: kept over the answers that are not printed, for the next one that is. */
+    let withNews = emit
+    const addNews = wrap => {
+      withNews = wrap(withNews)
+    }
     const recordEmit = (status, message, data = {}, fixes = [], ...rest) => {
       stop = { status, message, data }
-      if (goesOn(data)) return AGENT_EXIT_CODES[status]
+      if (goesOn(data)) return agentExitCode('setup', status)
+      const say = withNews
+      withNews = emit
       signIn = alone() && asksToSignIn(home, stop)
-      if (signIn) return emit(status, message, data, otherWays(fixes, data), ...rest)
+      if (signIn) return say(status, message, data, otherWays(fixes, data), ...rest)
       const end = stepEndOf(status, data)
       shown.end(end === 'agent' && alone() ? 'person' : end)
-      return emit(status, message, data, fixes, ...rest)
+      return say(status, message, data, fixes, ...rest)
     }
     try {
       for (let call = flags; ; call = nextCallFlags(flags)) {
         stop = null
         signIn = false
         const report = withCreditWarning(recordEmit, home, () => ctx.now())
-        const code = await runSetup(ctx, call, deps, home, surface.kind, { show, over: shown.over }, report)
+        const code = await runSetup(ctx, call, deps, home, surface.kind, { show, over: shown.over, addNews }, report)
         if (goesOn(stop?.data)) continue
         if (window && stop) await notifyStopped(ctx, deps, stop, home)
         if (!signIn) return code
@@ -280,9 +291,11 @@ function stepEndOf(status, data) {
 /**
  * @param {import('./setup-windows.mjs').SetupSurface['kind']} surface
  * @param {{ show: (step: import('./setup-state.mjs').SetupStep, print: boolean) => void,
- *   over: (step: import('./setup-state.mjs').SetupStep) => void }} lines the steps as the user sees them (`setup-shown-steps.mjs`)
+ *   over: (step: import('./setup-state.mjs').SetupStep) => void,
+ *   addNews: (wrap: (emit: Function) => Function) => void }} lines the steps as the user sees them (`setup-shown-steps.mjs`);
+ *   `addNews` wraps the next answer that is printed, which can be that of a later call
  */
-async function runSetup(ctx, flags, deps, home, surface, { show, over }, recordEmit) {
+async function runSetup(ctx, flags, deps, home, surface, { show, over, addNews }, recordEmit) {
   const interactive = surface === 'terminal'
   const deadline = ctx.now() + JOB_WAIT_MS
   const dataOf = now => statusData(now, labReturn(ctx, home, now, ctx.now()))
@@ -351,11 +364,10 @@ async function runSetup(ctx, flags, deps, home, surface, { show, over }, recordE
   let learned = ''
   /** What the check of a scan worker has to say although setup is ready. */
   let workerWarnings = []
-  /** Whatever this call reports from here on carries `warnings` of the lab, booted or restored. */
+  /** The next answer that is printed carries `warnings` of the lab, booted or restored. */
   const tellLabWarnings = warnings => {
     if (warnings.length === 0) return
-    const say = emit
-    emit = (status, message, data = {}, fixes = [], more = []) => say(status, message, data, fixes, [...warnings, ...more])
+    addNews(say => (status, message, data = {}, fixes = [], more = []) => say(status, message, data, fixes, [...warnings, ...more]))
   }
   if ((flags['restart-now'] || flags['restart-later']) && !state.restartPending) {
     throw new CliError('Kovo is not waiting for a Windows restart.', { exitCode: 8 })
@@ -382,7 +394,7 @@ async function runSetup(ctx, flags, deps, home, surface, { show, over }, recordE
       state = change.state
       say(change.note)
       if (change.app.kind !== 'url') {
-        emit = withCrlfWarning(emit, ctx, change.app.path, change.crlfScripts)
+        addNews(say => withCrlfWarning(say, ctx, change.app.path, change.crlfScripts))
         tell(await deps.appDriveNote(local, change.app.path))
       }
     }
@@ -615,7 +627,7 @@ async function runSetup(ctx, flags, deps, home, surface, { show, over }, recordE
           ? { kind: 'selected', app: state.app, crlfScripts: [] }
           : await pickNamedApp(local, state, flags, deps, interactive)
         if (result.kind === 'selected' && result.app.kind !== 'url')
-          emit = withCrlfWarning(emit, ctx, result.app.path, result.crlfScripts)
+          addNews(say => withCrlfWarning(say, ctx, result.app.path, result.crlfScripts))
         // Once: a later call finds the app chosen.
         if (state.app === null && result.kind === 'selected' && result.app.kind !== 'url')
           tell(await deps.appDriveNote(local, result.app.path))

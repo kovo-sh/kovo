@@ -79,7 +79,7 @@ test('an SSH setup stopped at the key says each fact once; --full keeps every st
   const h = remoteKeyHarness(t)
   const slim = await h.cli(['setup', '--json'], { env: SSH })
   assert.equal(slim.envelope?.status, 'needs_human')
-  assert.equal(slim.code, 3)
+  assert.equal(slim.code, 0)
   assert.equal(slim.data.message, REMOTE_STEPS)
   assert.equal(
     slim.stdout.split(JSON.stringify(REMOTE_STEPS).slice(1, -1)).length - 1,

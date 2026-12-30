@@ -30,6 +30,7 @@ import {
 import type { CaseForkLabel } from './case-fork-label.ts'
 import type { HostReviewFault, ReviewLimitEnd } from './host-review-fault.ts'
 import { fitProbe, requestBytesOf } from './span-claim-probe-fit.ts'
+import { QUOTE_SOURCE_RULE, unheldQuoteOf } from './span-claim-quotes.ts'
 import {
   ATTRIBUTE_OR_COMMENT_MARK,
   MASKED_SOURCE_MARK,
@@ -108,6 +109,8 @@ export interface SpanClaimProbe {
   readonly actorOrder: DefenseCaseDoc['actorOrder']
   /** The stored script the host saw run in the probe's browser, as the case file states it. */
   readonly storedExecution: DefenseCaseDoc['storedExecution']
+  /** What a signed-in party read before and after a probe that carried no credential, as the case file states it. */
+  readonly anonymousWrite: DefenseCaseDoc['anonymousWrite']
 }
 
 /** The review the claims come from: one on a sealed live effect, which always carries its probe. */
@@ -128,13 +131,13 @@ export interface SpanClaimCheckInput extends SourceReviewFacts {
 export type SpanClaimFinding =
   | { readonly kind: 'consistent' }
   /**
-   * The cited lines or the probe refute a claim: any report that names a contradiction.
+   * The cited lines or the probe refute a claim: any report whose contradictions all quote them.
    * The reviewer may correct it once, then all is checked again; the check itself is never asked again.
    */
   | { readonly kind: 'contradicted'; readonly detail: string }
   /** The evidence neither shows nor refutes a claim. The reviewer may drop or re-support it once, then all is checked again. */
   | { readonly kind: 'not_established'; readonly detail: string }
-  /** No report could be read. The check alone is asked again, never the reviewer. */
+  /** No report could be read, or one quotes what neither the cited lines nor the probe hold. The check alone is asked again, never the reviewer. */
   | { readonly kind: 'decode_failed'; readonly detail: string }
 
 /** How one check call ended: the model's settled report, or a limit of the pass before it. */
@@ -193,6 +196,7 @@ export function spanClaimProbeOf(doc: DefenseCaseDoc): SpanClaimProbe | null {
     preWriteOwner: doc.preWriteOwner,
     actorOrder: doc.actorOrder,
     storedExecution: doc.storedExecution,
+    anonymousWrite: doc.anonymousWrite,
   }
 }
 
@@ -278,7 +282,9 @@ const PROBE_GUIDE = `\
   actorOrder lists the parties the recorded wire ranks above and below the probe's own: on a read that names no object, the
   higher one was served what refused the lower one. It is an order, not a role name. storedExecution (none when the host
   witnessed none) is a host-witnessed browser execution: input the write exchange sent ran as script in the browser of the
-  view exchange's party, and did not in the earlier control exchange. actor
+  view exchange's party, and did not in the earlier control exchange. anonymousWrite (none when the host recorded none) is a
+  host-recorded state change: the probe carried no credential, and the same read by reader got the before answer ahead of it
+  and the after answer following it, with different content. actor
   is the party that sent the probe, counterparty the other party of the case, who sent its setup exchange (none when no
   other persona did). An exchangeId (x<n>) is the name the reviewer's case file gave that step, so a claim that cites x<n>
   means the timeline step with that exchangeId. fork names the copy of the application an exchange ran on: live_target, a
@@ -368,8 +374,8 @@ tenant_private_or_state_change yet the PROBE is a read whose recorded body holds
 static defaults or metadata; when restrictionBasis is same_entity_read_restricted yet every cited restriction guards a
 different entity or only writes, or the operation is a create and no cited restriction is a create rule for \
 that entity or
-container; when restrictionBasis is same_entity_same_operation_restricted yet the PROBE is a read, or
-every cited restriction guards a different entity, only reads, a write that covers more fields or actions than the
+container; when restrictionBasis is same_entity_same_operation_restricted yet the PROBE is a read, or,
+while anonymousWrite is none, every cited restriction guards a different entity, only reads, a write that covers more fields or actions than the
 unguarded_path lines change (this route is then a narrower dedicated one), or another kind of operation (an update,
 delete or decision guard cited against a create, including a create inside a container); when restrictionBasis is
 cross_principal_auth_material (no guarded sibling is needed: the cited restriction lines that accept the datum as live
@@ -400,6 +406,12 @@ rule that the executed handler lacks, unless a rule above contradicts it. The ci
 has to run on the
 executed handler itself. Report contradicted when the cited restriction spans refute that restriction, or guard only a
 different entity or an inapplicable operation kind; report not_established when they do neither and none establishes it.
+When anonymousWrite is not none, no guarded sibling write or create rule is needed: executable lines of a cited restriction
+that keep the state it shows changed from anonymous callers, a read or access guard on that state included, establish the
+restriction for the cited unguarded_path handler that takes the write without checking its sender. This is consistent: the
+rules above on guards that cover only reads, another entity or another kind of operation do not contradict it. Report contradicted when the cited handler lines check a signature, a
+secret, the caller or another capability only the rightful sender holds, or show that anyone is meant to send the request, or
+when every cited restriction guards state other than what changed.
 steelmanDefense is a required counterargument: a hypothetical defense it raises and the CITED SPANS refute is NOT a
 contradiction. Only its factual concession that a real guard, filter, configuration, deliberate open override, or active
 runtime grant (such as caller ownership, self-scoping, visibility/ACL or share grant) applies to the executed \
@@ -472,30 +484,16 @@ export function spanClaimUserMessageOf(input: SpanClaimCheckInput): string {
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   v !== null && typeof v === 'object' && !Array.isArray(v)
 
-/** A list's entries as text, or `null` when it is no list or an entry has other fields than `fields`, each a string. */
-function entryLinesOf<K extends string>(
-  raw: unknown,
-  fields: readonly K[],
-  lineOf: (entry: Readonly<Record<K, string>>) => string,
-): readonly string[] | null {
-  if (!Array.isArray(raw)) return null
-  const isEntry = (entry: unknown): entry is Record<K, string> =>
+/** Whether a list's entry is a full one: exactly `fields`, each a string. */
+const isEntryOf =
+  <K extends string>(...fields: readonly K[]) =>
+  (entry: unknown): entry is Readonly<Record<K, string>> =>
     isRecord(entry) &&
     Object.keys(entry).length === fields.length &&
     fields.every(field => typeof entry[field] === 'string')
-  const entries: readonly unknown[] = raw
-  return entries.every(isEntry) ? entries.map(lineOf) : null
-}
 
-const contradictionLinesOf = (raw: unknown): readonly string[] | null =>
-  entryLinesOf(
-    raw,
-    ['claim', 'opposingQuote', 'line'],
-    e => `${e.claim.trim()} -> ${e.line.trim()}: ${e.opposingQuote.trim()}`,
-  )
-
-const unestablishedLinesOf = (raw: unknown): readonly string[] | null =>
-  entryLinesOf(raw, ['claim', 'evidence'], e => `${e.claim.trim()} -> ${e.evidence.trim()}`)
+const isContradiction = isEntryOf('claim', 'opposingQuote', 'line')
+const isUnestablished = isEntryOf('claim', 'evidence')
 
 type ParsedReport =
   | { readonly kind: 'object'; readonly raw: Record<string, unknown> }
@@ -521,27 +519,47 @@ const isEmptyList = (raw: unknown): boolean => Array.isArray(raw) && raw.length 
 /**
  * Fail-closed decode of one `report_span_check` call's raw arguments: one variant of the union, by its `verdict` tag. The
  * schema cannot state another shape, but a model may still send one. `decode_failed` is asked again, so a call off the
- * union that names a contradiction stays `contradicted`: no second draw may replace what the check already named. An empty
- * list of another variant names nothing and is ignored.
+ * union that names a contradiction with a quote from `quotable` (`quotableTextsOf`) stays `contradicted`: no second draw may
+ * replace what the evidence shows. A contradiction that is no full entry, or quotes any other text, shows nothing: it is left
+ * out beside one that does, and a report of such entries alone is asked again. An empty list of another variant names nothing
+ * and is ignored.
  */
-export function decodeSpanClaimReport(rawArguments: string): SpanClaimFinding {
+export function decodeSpanClaimReport(
+  rawArguments: string,
+  quotable: () => readonly string[],
+): SpanClaimFinding {
   const undecoded = (detail: string): SpanClaimFinding => ({ kind: 'decode_failed', detail })
   const parsed = parseReport(rawArguments)
   if (parsed.kind === 'unreadable') return undecoded(parsed.detail)
   const { verdict, contradictions = [], unestablished = [], ...unexpected } = parsed.raw
   if (verdict === 'contradicted' || listsEntries(contradictions)) {
-    const detail = contradictionLinesOf(contradictions)?.join('; ')
-    return {
-      kind: 'contradicted',
-      detail: (detail ?? JSON.stringify(contradictions)) || '(no detail)',
+    if (isEmptyList(contradictions)) return { kind: 'contradicted', detail: '(no detail)' }
+    const listed: readonly unknown[] = Array.isArray(contradictions) ? contradictions : []
+    const named = listed.filter(isContradiction)
+    const texts = quotable()
+    const held = named.filter(e => unheldQuoteOf([e.opposingQuote], texts) === null)
+    if (held.length > 0) {
+      const lines = held.map(
+        e => `${e.claim.trim()} -> ${e.line.trim()}: ${e.opposingQuote.trim()}`,
+      )
+      return { kind: 'contradicted', detail: lines.join('; ') }
     }
+    const [unheld] = named
+    return undecoded(
+      unheld === undefined || named.length < listed.length
+        ? `contradictions not a list of { claim, opposingQuote, line }: ${QUOTE_SOURCE_RULE}`
+        : `opposingQuote ${JSON.stringify(unheld.opposingQuote)} is in no cited line and not in the PROBE: ${QUOTE_SOURCE_RULE}`,
+    )
   }
   const [extra] = Object.keys(unexpected)
   if (extra !== undefined) return undecoded(`unexpected key ${extra}`)
   if (!isEmptyList(contradictions)) return undecoded('contradictions is not a list')
-  const open = unestablishedLinesOf(unestablished)
-  if (open === null) return undecoded('unestablished not a list of { claim, evidence }')
-  if (verdict === 'not_established' || (verdict === 'consistent' && open.length > 0))
-    return { kind: 'not_established', detail: open.join('; ') || '(no detail)' }
+  const open: readonly unknown[] | null = Array.isArray(unestablished) ? unestablished : null
+  if (open === null || !open.every(isUnestablished))
+    return undecoded('unestablished not a list of { claim, evidence }')
+  if (verdict === 'not_established' || (verdict === 'consistent' && open.length > 0)) {
+    const lines = open.map(e => `${e.claim.trim()} -> ${e.evidence.trim()}`)
+    return { kind: 'not_established', detail: lines.join('; ') || '(no detail)' }
+  }
   return verdict === 'consistent' ? { kind: 'consistent' } : undecoded(`verdict ${String(verdict)}`)
 }

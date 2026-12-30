@@ -35,6 +35,20 @@ export interface TipChecks {
   readonly lc: LandingCheckResult
 }
 type TipCheckPhase = 'landing_checks' | 'kernel_review'
+
+/** The exact `<base>..<head>` commit ranges whose R3-05 review passed in this run. */
+export interface PassedRanges {
+  readonly add: (base: string, head: string) => void
+  readonly has: (base: string, head: string) => boolean
+}
+export function passedRanges(): PassedRanges {
+  const seen = new Set<string>()
+  const key = (base: string, head: string) => `${base}..${head}`
+  return {
+    add: (base, head) => void seen.add(key(base, head)),
+    has: (base, head) => seen.has(key(base, head)),
+  }
+}
 /** LANDING_TIMING hook of one check phase (identity when the caller records no timing). */
 export type TimeCheck = <T>(phase: TipCheckPhase, run: () => Promise<T>) => Promise<T>
 export interface TipCheckDeps {
@@ -49,6 +63,8 @@ export interface TipCheckDeps {
     readonly branch: string
     readonly stop: AbortSignal | null
   }) => TrainKernelReview | Promise<TrainKernelReview>
+  /** Ranges the preflight passed: a tip that is one of them has its review, any other is reviewed here. */
+  readonly passed: PassedRanges
 }
 export type RunTipChecks = (
   baseSha: string,
@@ -118,7 +134,8 @@ const untimed: TimeCheck = (_phase, run) => run()
 
 /**
  * The tip check runner: the parity lanes start first, then the R3-05 review; each is an awaited child and both only
- * read the tip.
+ * read the tip. The review reads nothing but the commits of `<base>..<tip>`, so when the preflight passed that very range
+ * (a lone branch already on top of the base) its pass stands. A merged, moved or re-composed tip is another range.
  */
 export function createTipChecks(d: TipCheckDeps): RunTipChecks {
   return async (baseSha, tip, refs, time, stop) => {
@@ -134,14 +151,15 @@ export function createTipChecks(d: TipCheckDeps): RunTipChecks {
         stop,
       }),
     )
-    const kr = time('kernel_review', () =>
-      reviewLandingTip({
+    const kr = time('kernel_review', async (): Promise<TrainKernelReview> => {
+      if (d.passed.has(baseSha, tip)) return { kind: 'pass', ok: true, note: '' }
+      return reviewLandingTip({
         repo: d.repo,
         base: baseSha,
         tip,
         review: worktree => d.kernelReview({ repo: d.repo, worktree, base: baseSha, branch, stop }),
-      }),
-    )
+      })
+    })
     await Promise.allSettled([kr, lc]) // never settle while one of them still runs
     stop?.throwIfAborted() // a stopped review or lane names no verdict, whatever it answered
     return { baseSha, tip, refs: branch, kr: await kr, lc: await lc }

@@ -7,6 +7,7 @@ import {
   commandPath, identity, LAB_SLICE, linuxPaths, oneEngineEnv, readOrNull, realPath, run, runtimeDir, shQuote,
 } from './linux-host.mjs'
 import { LAB_SLICE_UNIT, labsScript } from './linux-lab-shutdown.mjs'
+import { writeLeftScript } from './linux-left-containers.mjs'
 import { firewallTool } from './linux-root-fixes.mjs'
 import { cgroupDriverArgs } from './linux-session.mjs'
 
@@ -28,6 +29,13 @@ function systemdQuote(arg) {
 
 /** @param {Record<string, string>} env @returns {string[]} its lines in a unit */
 const environmentLines = env => Object.entries(env).map(([k, v]) => `Environment=${systemdQuote(`${k}=${v}`)}`)
+
+/**
+ * The lines of a unit that end the containers of an engine that ended hard. The service does that itself, when it stops or dies. At
+ * its start there can still be some, of a service without these lines or of an engine in the background.
+ * @param {ReturnType<typeof linuxPaths>} paths @returns {string[]}
+ */
+const leftContainersLines = ({ leftScript }) => ['ExecStartPre', 'ExecStopPost'].map(when => `${when}=-${systemdQuote(leftScript)}`)
 
 /** The folders outside {@link UNIT_DIRS} where this user's PATH has {@link ENGINE_TOOLS}. @returns {Promise<string[]>} */
 async function toolDirs(ctx) {
@@ -54,6 +62,7 @@ export function systemdUnit(paths, dockerdArgs, env, extraDirs) {
     '',
     '[Service]',
     ...environmentLines({ PATH: [paths.bin, ...UNIT_DIRS, ...extraDirs].join(':'), ...env }),
+    ...leftContainersLines(paths),
     `ExecStart=${exec}`,
     `ExecStartPost=-${systemdQuote(paths.labsScript)} start`,
     `ExecStop=-${systemdQuote(paths.labsScript)} stop`,
@@ -153,7 +162,8 @@ export async function removeUnit(ctx) {
 /**
  * systemd starts the engine with the computer, so the unit an older Kovo wrote, and its script, would stay for good: write them
  * again while the engine runs. From then on a shutdown stops the labs first; their containers move to the slice at the next start
- * of the engine, and from then on no second engine can start next to it ({@link oneEngineEnv}).
+ * of the engine, and from then on no second engine can start next to it ({@link oneEngineEnv}), and what an engine that ended hard
+ * leaves running is ended ({@link leftContainersLines}).
  * @param {RuntimeCtx} ctx
  */
 export async function updateUnit(ctx) {
@@ -164,7 +174,8 @@ export async function updateUnit(ctx) {
     if (unit.includes(p.labsScript)) {
       // The unit runs the script by its path, so a new text needs nothing else.
       if ((await readOrNull(ctx, p.labsScript)) !== labsScript(p)) await writeLabsScript(ctx)
-      const lacks = environmentLines(oneEngineEnv(p)).filter(line => !unit.includes(line))
+      await writeLeftScript(ctx)
+      const lacks = [...environmentLines(oneEngineEnv(p)), ...leftContainersLines(p)].filter(line => !unit.includes(line))
       if (lacks.length === 0) return
       await ctx.fs.writeFile(p.unit, unit.replace(/^(?=ExecStart=)/m, `${lacks.join('\n')}\n`))
       await run(ctx, 'systemctl', ['--user', 'daemon-reload'])
@@ -188,6 +199,7 @@ export async function dockerdLaunch(ctx, ident, dataRoot = linuxPaths(ctx.homedi
   const dns = await dockerdDns(ctx)
   await ctx.fs.mkdir(p.run, { recursive: true, mode: 0o700 })
   await ctx.fs.mkdir(dataRoot, { recursive: true, mode: 0o711 })
+  await writeLeftScript(ctx)
   const args = ['--data-root', realPath(dataRoot), ...dns.args]
   if ((await firewallTool(ctx)) !== 'iptables') args.push('--firewall-backend=nftables')
   const cgroupDriver = await cgroupDriverArgs(ctx, ident.uid, await runtimeDir(ctx, ident.uid))

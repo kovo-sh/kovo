@@ -14,7 +14,7 @@
  * other byte of the request (numerals, JSON keys, spacing), every header and every raw text body compares verbatim.
  */
 import type { ForkId } from '../../../shared/brands.ts'
-import type { DbCellObservation } from '../../host-db-snapshot-log.ts'
+import type { DbCellObservation, DbRowValueClass } from '../../host-db-snapshot-log.ts'
 import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
 import {
@@ -43,6 +43,12 @@ export interface SetupRowChange {
   readonly after: readonly DbCellObservation[] | null
   /** Whether some cell the fork held before the setup already spelled `pk` (the row then names an older object). */
   readonly keyHeldBefore: boolean
+  /**
+   * The columns of an inserted row the catalog declares unique on their own and whose value no cell of the fork spelled
+   * before the setup (a public code beside an internal key). Absent on a capsule recorded before the host read them:
+   * then only the row's key can name it.
+   */
+  readonly newUniqueColumns?: readonly string[]
 }
 /** What a twin's whole setup changed in its own fork's databases, or why the host could not read all of it. */
 export type SetupStateChange =
@@ -190,17 +196,57 @@ export function mintFreshStatePairs(
 
 // --- Created state ---
 
+/** Only string / UUID / untyped catalog columns name an object by a public code (never a clock, enum, JSON or number). */
+function isCodeValueClass(c: DbRowValueClass): boolean {
+  switch (c) {
+    case 'text':
+    case 'uuid':
+    case 'other':
+      return true
+    case 'temporal':
+    case 'enum':
+    case 'json':
+    case 'boolean':
+    case 'signed_int':
+    case 'unsigned_int':
+      return false
+    default: {
+      const unreachable: never = c
+      void unreachable
+      return false
+    }
+  }
+}
+/** Whether `token` is the value of one of `r`'s new unique code columns (never a clock, enum or JSON document). */
+const newCodeNames = (r: SetupRowChange, token: string): boolean =>
+  (r.after ?? []).some(
+    c =>
+      isCodeValueClass(c.valueClass) &&
+      c.value.kind === 'text' &&
+      c.value.spelling === token &&
+      r.newUniqueColumns?.includes(c.column) === true,
+  )
+/**
+ * The one row `token` names, when the setup inserted it and nothing on the fork spelled the token before: the row keyed
+ * by it, or, when no changed row is, the row holding it in a unique column. `undefined`: none, several, or an older one.
+ */
+function createdRowOf(rows: readonly SetupRowChange[], token: string): SetupRowChange | undefined {
+  const keyed = rows.filter(r => r.pk === token)
+  const named = keyed.length > 0 ? keyed : rows.filter(r => newCodeNames(r, token))
+  const [row] = named
+  if (row === undefined || named.length > 1 || row.before !== null) return undefined
+  return keyed.length > 0 && row.keyHeldBefore ? undefined : row
+}
 /**
  * The state one twin's setup left behind, its own token read as the placeholder: every changed row on both sides, as
  * one comparable text (a temporal cell only as `NULL` or some instant: two setups never share a clock, but no clock
  * explains an instant beside `NULL`, e.g. a boost window only one object holds). `null` unless the setup created the
- * object the token names: exactly one row it inserted is keyed by the token, and nothing on the fork spelled that key
- * before. An assigned existing resource inserts no such row, or its key was already held.
+ * object the token names ({@link createdRowOf}). An assigned existing resource inserts no such row, or its key or code
+ * was already held. An internal key beside a code is compared as it is, so twins whose keys differ never read as equal.
  */
 function createdStateOf(created: SetupStateChange, forkId: ForkId, token: string): string | null {
   if (created.kind !== 'observed' || created.forkId !== forkId) return null
-  const named = created.rows.filter(r => r.pk === token)
-  if (named.length !== 1 || named[0]!.before !== null || named[0]!.keyHeldBefore) return null
+  if (createdRowOf(created.rows, token) === undefined) return null
   const abstract = freshTokenAbstraction(token)
   const spelled = (v: string): string => JSON.stringify([v.includes(FRESH_STATE), abstract(v)])
   const side = (cells: readonly DbCellObservation[] | null): readonly unknown[] | null =>

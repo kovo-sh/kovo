@@ -71,10 +71,10 @@ import {
 } from './persona-death-attribution.ts'
 import { quarantineSuspect } from './persona-death-blame.ts'
 import {
-  type CarriedLivenessTemplate,
   corroborateDeath,
   livenessOf,
   promoteLiveness,
+  type SuspectedDeath,
 } from './persona-death-corroboration.ts'
 import { personaSessionKeeperKey } from '../../broker-session-isolation.ts'
 import {
@@ -91,9 +91,10 @@ import {
   PERSONA_LIVENESS_PROBE_CLASS,
   type SessionConcurrencyMode,
 } from './persona-custody-host.ts'
+import { assertNever } from '../../../shared/run-status.ts'
 import { jarSupersededVaultCookie } from './broker-jar-cookies.ts'
 import { livenessKey, sameLivenessRequest } from './persona-liveness-request.ts'
-import { admitOkGet } from './persona-ok-gets.ts'
+import { PersonaWitnessStore } from './persona-ok-gets.ts'
 import { PersonaLivenessGate } from './persona-liveness-gate.ts'
 import { settleUnattributedRedirect } from './persona-redirect-attribution.ts'
 import { LiveEgressJudges } from './live-egress-judge.ts'
@@ -154,15 +155,13 @@ export class PersonaAuthCustody {
   private readonly quarantined = new Set<string>()
   readonly lastAliveProbeAt = new Map<string, number>()
   private readonly lastRemintAt = new Map<string, number>()
-  /** `livenessKey` -> every GET that answered `2xx` + its wire carrier (promotion + corroboration). */
-  readonly okGets = new Map<string, CarriedLivenessTemplate>()
-  /** `livenessKey` of liveness templates proven public (never witnesses); a merely superseded one stays eligible. */
-  private readonly demotedLiveness = new Set<string>()
+  /** Every GET that answered `2xx`, its wire carrier and its latest answer (promotion + corroboration). */
+  readonly witnesses = new PersonaWitnessStore()
   /** Anonymous control: a witness answering `2xx` credential-free is public, never liveness (C-LIVENESS-PUBLIC). */
   readonly gate = new PersonaLivenessGate()
   /** `host.now()` a degraded persona's death was confirmed or it was last actively re-probed. */
   private readonly lastDegradedProbeAt = new Map<string, number>()
-  private okGetsOmitted = 0
+  private witnessesOmitted = 0
   /** Shared persona key -> classified single-session concurrency (absent = unknown). */
   private readonly concurrency = new Map<string, SessionConcurrencyMode>()
   /** Shared persona key -> `host.now()` an isolated sibling session of the persona last re-minted. */
@@ -288,6 +287,7 @@ export class PersonaAuthCustody {
     const evidence = this.attribution.observe(x, response.headers, host) && ok
     if (evidence) this.lastOkSentAt.set(pk, Math.max(this.lastOkSentAt.get(pk) ?? 0, x.startedAt))
     if (evidence) this.lifecycle.noteAuthenticated(x)
+    if (evidence) this.witnesses.clearWalk(pk)
     this.principalTargets.noteObserved(x)
     if (ok) this.notePoolSuccess(x)
     if (ok && x.method.toUpperCase() === 'GET') {
@@ -329,10 +329,11 @@ export class PersonaAuthCustody {
    * Expired-session signal (`expiry`: its classified reason, so the exchange's own verdict is dead, never `alive`)
    * with no successful refresh: a stale-generation expiry retries with the current credential;
    * otherwise confirm death on the liveness template (paced after an `alive` verdict by the keeper's soft-refresh
-   * interval) corroborated on another known-good GET, fall back to a still-live vault cookie the session jar had
+   * interval) corroborated on every other witnessed GET, fall back to a still-live vault cookie the session jar had
    * superseded (`clearJar` drops the dead rotation), quarantine the blamed mutation, adopt an escrowed credential or
    * re-mint, else publish ONE degraded event for the current generation (a degraded persona that cannot re-mint is
-   * re-probed, cooled). A `403` liveness verdict is reported privilege drift, never death.
+   * re-probed, cooled). A template that has no say (`as_signed_out`) lets the other witnessed pages decide
+   * (`corroborateDeath`). A `403` liveness verdict is reported privilege drift, never death.
    */
   async recover(
     x: CustodyExchange,
@@ -354,16 +355,16 @@ export class PersonaAuthCustody {
         : this.reprobeDegraded(x, host)
     const ownVerdict = livenessProbeOutcome(x.status, false, expiry)
     const isGet = x.method.toUpperCase() === 'GET'
-    // A refused page leaves the live-only `okGets` at once; only one that was known good becomes the template.
-    if (isGet && ownVerdict === 'dead' && this.okGets.delete(livenessKey(pk, x)))
+    // A refused page is marked at once; only one that was `ok` until now becomes the template.
+    if (isGet && ownVerdict === 'dead' && this.witnesses.markRefused(livenessKey(pk, x)))
       promoteLiveness(this.liveness, x, host)
-    const liveness = await this.gatedLiveness(x, host)
-    if (!liveness)
+    const template = await this.gatedLiveness(x, host)
+    if (!template)
       return ownVerdict === 'dead'
         ? this.pacedRemint(x, personaHeaders, reauth, host)
         : NOT_RECOVERED
     let verdict: LivenessProbeOutcome
-    if (isGet && sameLivenessRequest(liveness, x)) verdict = ownVerdict
+    if (isGet && sameLivenessRequest(template, x)) verdict = ownVerdict
     else {
       const last = this.lastAliveProbeAt.get(pk)
       if (
@@ -371,14 +372,30 @@ export class PersonaAuthCustody {
         host.now() - last < PERSONA_SESSION_KEEPER_LIMITS.minSoftRefreshIntervalMs
       )
         return NOT_RECOVERED
-      verdict = await this.gate.probe(x, liveness, null, host)
+      verdict = await this.gate.probe(x, template, null, host)
     }
-    if (verdict === 'alive') this.lastAliveProbeAt.set(pk, host.now())
-    if (verdict === 'drifted') this.reportPrivilegeDrift(x, liveness, host)
-    if (verdict !== 'dead') return NOT_RECOVERED
-    // A persona that cannot re-mint is about to die permanently: corroborate on another known-good GET first.
-    if (reauth?.kind !== 'remint' && !(await this.corroborateDeath(x, liveness, host)))
-      return NOT_RECOVERED
+    // The session lives: what an unfinished corroboration walk learned before is out of date.
+    if (verdict === 'alive' || verdict === 'drifted') this.witnesses.clearWalk(pk)
+    switch (verdict) {
+      case 'alive':
+        this.lastAliveProbeAt.set(pk, host.now())
+        return NOT_RECOVERED
+      case 'drifted':
+        this.reportPrivilegeDrift(x, template, host)
+        return NOT_RECOVERED
+      case 'inconclusive':
+        return NOT_RECOVERED
+      case 'dead':
+      case 'as_signed_out':
+        break
+      default:
+        return assertNever(verdict, 'LivenessProbeOutcome')
+    }
+    const decision = await this.decideDeath(x, { liveness: template, verdict }, reauth, host)
+    if (decision.kind === 'kept') return NOT_RECOVERED
+    // No page can tell: the exchange's own refusal decides, as for a persona without a liveness template.
+    if (decision.kind === 'no_say') return this.pacedRemint(x, personaHeaders, reauth, host)
+    const { liveness } = decision
     // Only the jar's rotation died so far: the vault's own cookie is judged on the wire before the persona is.
     if (personaHeaders && jarSupersededVaultCookie(x.wireCookies.sent, personaHeaders)) {
       clearJar(personaHeaders)
@@ -584,31 +601,29 @@ export class PersonaAuthCustody {
     this.lastDegradedProbeAt.set(pk, host.now())
     if ((await this.gate.probe(x, liveness, null, host)) !== 'alive') return NOT_RECOVERED
     this.lastAliveProbeAt.set(pk, host.now())
-    // The template's death removed it from `okGets`; it answers `2xx` again, so it is a witness again.
-    this.noteOkGet({ ...x, ...liveness }, host)
+    // The template's death marked it refused; it answers `2xx` again (on its own carrier, never the one of `x`).
+    this.witnesses.markOk(livenessKey(pk, liveness))
     this.healed(x, 'liveness_success', null, host)
     return NOT_RECOVERED
   }
 
-  /** Whether another known-good GET confirms the dead liveness verdict (`persona-death-corroboration.ts`). */
-  private corroborateDeath(x: CustodyExchange, liveness: LivenessTemplate, host: CustodyHost) {
-    const {
-      liveness: templates,
-      okGets,
-      demotedLiveness,
-      lastAliveProbeAt,
-      gate,
-      attribution,
-    } = this
-    const witnesses = { okGets, demotedLiveness, lastAliveProbeAt, gate, attribution }
-    const stores = { liveness: templates, ...witnesses }
-    return corroborateDeath(stores, x, liveness, host)
+  /** Whether the session is dead; a persona that cannot re-mint would die permanently, so every page is asked. */
+  private decideDeath(
+    x: CustodyExchange,
+    suspected: SuspectedDeath,
+    reauth: PersonaReauth | undefined,
+    host: CustodyHost,
+  ) {
+    const { liveness, witnesses, lastAliveProbeAt, gate, attribution } = this
+    const stores = { liveness, witnesses, lastAliveProbeAt, gate, attribution }
+    const quorum = reauth?.kind === 'remint' ? 'one_page' : 'every_page'
+    return corroborateDeath(stores, x, suspected, quorum, host)
   }
 
-  /** The persona's anonymously-gated liveness template (a public one yields to the newest gated `2xx` GET). */
+  /** The persona's anonymously-gated liveness template (a public one yields to the newest gated witnessed GET). */
   private gatedLiveness(x: Pick<CustodyExchange, 'personaKey' | 'handle'>, host: CustodyHost) {
-    const stores = { liveness: this.liveness, demoted: this.demotedLiveness, okGets: this.okGets }
-    return this.gate.liveness(x, stores, host)
+    const { liveness, witnesses } = this
+    return this.gate.liveness(x, { liveness, witnesses }, host)
   }
 
   /** `signal` once a redirect no login page explains was compared with the anonymous first hop of its template. */
@@ -618,12 +633,12 @@ export class PersonaAuthCustody {
 
   /** Record a `2xx` GET template (promotion candidate), bounded by the keeper's budget (shared fairly between routes) with telemetry. */
   private noteOkGet(x: CustodyExchange, host: CustodyHost): void {
-    if (admitOkGet(this.okGets, x)) return
-    this.okGetsOmitted += 1
+    if (this.witnesses.recordOk(x)) return
+    this.witnessesOmitted += 1
     host.event(
       'broker.persona_liveness_candidates_truncated',
       'Persona liveness-template candidate budget reached.',
-      { maxTemplates: PERSONA_SESSION_KEEPER_LIMITS.maxTemplates, omitted: this.okGetsOmitted },
+      { maxTemplates: PERSONA_SESSION_KEEPER_LIMITS.maxTemplates, omitted: this.witnessesOmitted },
     )
   }
 
@@ -678,6 +693,8 @@ export class PersonaAuthCustody {
     poolGeneration: number | null,
     host: Pick<CustodyHost, 'event' | 'now'>,
   ): number {
+    // Answers to the credential just replaced prove nothing about its successor.
+    this.witnesses.clearWalk(x.personaKey)
     const t = { kind: 'credential_healed', at: host.now(), poolGeneration } as const
     return this.lifecycle.heal(x, via, t, host)
   }
@@ -720,6 +737,7 @@ export class PersonaAuthCustody {
     this.principalTargets.disposeRun(runKey)
     this.attribution.disposeRun(runKey)
     this.gate.disposeRun(runKey)
+    this.witnesses.disposeRun(runKey)
     const prefix = `${runKey}\0`
     for (const store of [
       this.liveness,
@@ -732,11 +750,10 @@ export class PersonaAuthCustody {
       this.concurrency,
       this.siblingMintAt,
       this.driftReported,
-      this.okGets,
       this.lastDegradedProbeAt,
     ])
       for (const key of [...store.keys()]) if (key.startsWith(prefix)) store.delete(key)
-    for (const store of [this.quarantined, this.demotedLiveness])
-      for (const key of [...store]) if (key.startsWith(prefix)) store.delete(key)
+    for (const key of [...this.quarantined])
+      if (key.startsWith(prefix)) this.quarantined.delete(key)
   }
 }

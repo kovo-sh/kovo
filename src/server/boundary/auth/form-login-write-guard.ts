@@ -342,6 +342,11 @@ export class SignInCustodyGate {
     return this.#provider.kind === 'answered' && this.#provider.stopped
   }
 
+  /** Whether the page has not come back to the app since an identity provider answered, without an error, what the host typed last. */
+  standsAtProvider(): boolean {
+    return this.#provider.kind === 'answered' && this.#away
+  }
+
   /**
    * Whether an identity provider first gave one of `values` when it answered what the host typed last, or after that. When
    * they are what the app's session holds, that answer was a yes.

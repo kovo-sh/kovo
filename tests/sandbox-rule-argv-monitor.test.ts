@@ -500,12 +500,16 @@ describe('SANDBOX-RULE argv monitor: rejected run/create flags', () => {
     ])
   })
 
-  test('every run names its log driver, in each role and spelling of the verb', () => {
+  test('every run and create names its log driver, in each role and spelling of the verb', () => {
     const undriven = undrivenRunArgs()
     const missing = /missing_required.*explicit --log-driver/
     for (const role of ['lab', 'worker'] as const) {
       rejects('run', undriven, role, missing)
       rejects('container', ['container', ...undriven], role, missing)
+      const create = ['create', ...undriven.slice(2)]
+      rejects('create', create, role, missing)
+      rejects('container', ['container', ...create], role, missing)
+      admits('create', withFlags(create, ['--log-driver', 'none']), role)
       for (const driver of ['none', 'json-file'])
         admits('run', withFlags(undriven, ['--log-driver', driver]), role)
     }

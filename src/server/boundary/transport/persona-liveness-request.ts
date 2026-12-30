@@ -16,7 +16,7 @@ export const searchOf = (pathAndQuery: string): string => {
 export const livenessRouteKey = (personaKey: string, template: string): string =>
   `${personaKey}\0${template}`
 
-/** Key of every per-persona liveness store (verdicts, `2xx` GETs, demoted templates): template AND exact query. */
+/** Key of every per-persona liveness store (control verdicts, witnessed GETs): template AND exact query. */
 export const livenessKey = (
   personaKey: string,
   x: Pick<LivenessTemplate, 'template' | 'pathAndQuery'>,

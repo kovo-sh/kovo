@@ -8,9 +8,8 @@ import test, { type TestContext } from 'node:test'
 import { credentialGeneration } from '../src/server/boundary/auth/persona-auth-types.ts'
 import type { CustodyExchange } from '../src/server/boundary/transport/persona-auth-custody-types.ts'
 import type { CustodyHost } from '../src/server/boundary/transport/persona-custody-host.ts'
-import type { CarriedLivenessTemplate } from '../src/server/boundary/transport/persona-death-corroboration.ts'
 import { PersonaLivenessGate } from '../src/server/boundary/transport/persona-liveness-gate.ts'
-import { admitOkGet } from '../src/server/boundary/transport/persona-ok-gets.ts'
+import { PersonaWitnessStore } from '../src/server/boundary/transport/persona-ok-gets.ts'
 import { PERSONA_SESSION_KEEPER_LIMITS } from '../src/server/core/budgets/run-safety-budgets-auth.ts'
 import { LAB_ORIGIN, labPersona, personaBrokerLab, tick } from './helpers/persona-broker-lab.ts'
 
@@ -90,6 +89,7 @@ function controls(gated: (pathAndQuery: string) => boolean) {
     registerSecret: () => assert.fail('no credential is adopted here'),
     event: () => {},
     reauthSignal: () => new AbortController().signal,
+    callerAborted: () => false,
     now: () => 100,
   }
   return { host, asked }
@@ -149,33 +149,107 @@ test('a route known to serve one private page is asked in full', async () => {
   assert.deepEqual(await gate.firstGated(X, list(20), host), page('/list', '?page=5'))
 })
 
+for (const sessionEnds of [false, true])
+  test(`a refused list of many queries is asked once before another route; ${sessionEnds ? 'dead' : 'alive'}`, async t => {
+    const app = pagesApp(t)
+    await app.send('GET', '/home')
+    for (let i = 0; i < 6; i += 1) await app.send('GET', `/list?page=${i}`)
+    await app.send('GET', '/report')
+    app.state.refuses = path => sessionEnds || path === '/report' || path.startsWith('/list')
+    const mark = app.mark()
+    assert.equal(await app.send('GET', '/report'), 401)
+    const asked = app.credentialedSince(mark)
+    assert.deepEqual(asked.slice(0, 3), ['/report', '/list?page=5', '/home'])
+    // A live page ends the walk; a session that ended is asked on every page, each exactly once.
+    const rest = [4, 3, 2, 1, 0].map(i => `/list?page=${i}`)
+    assert.deepEqual(asked.slice(3), sessionEnds ? rest : [])
+    assert.equal(app.count('broker.persona_dead'), sessionEnds ? 1 : 0)
+  })
+
+const get = (
+  template: string,
+  search = '',
+  cookies: readonly [string, string][] = [],
+): CustodyExchange => ({
+  ...{ runKey: 'run', ...X, persona: labPersona('m', 'bearer', 'tok_mmmmmmmmmmmm') },
+  ...page(template, search),
+  ...{ method: 'GET', mutating: false, status: 200, startedAt: 50 },
+  ...{ servedGeneration: credentialGeneration(0), callerAuthHeaders: [] },
+  wireCookies: { sent: new Map(cookies), jarAdopts: false },
+})
+const keyOf = (pathAndQuery: string) => `run\0m\0${pathAndQuery}`
+/** The store's pages with `status`, in the order of their last `2xx`. */
+const held = (store: PersonaWitnessStore, status: 'ok' | 'refused') =>
+  store
+    .candidatesFor(X.personaKey)
+    .filter(w => w.status === status)
+    .map(w => w.template.pathAndQuery)
+    .reverse()
+
 test('many queries of one route never starve another route of the candidate budget', () => {
   const { maxTemplates } = PERSONA_SESSION_KEEPER_LIMITS
-  const okGets = new Map<string, CarriedLivenessTemplate>()
-  const get = (template: string, search = ''): CustodyExchange => ({
-    ...{ runKey: 'run', ...X, persona: labPersona('m', 'bearer', 'tok_mmmmmmmmmmmm') },
-    ...page(template, search),
-    ...{ method: 'GET', mutating: false, status: 200, startedAt: 50 },
-    ...{ servedGeneration: credentialGeneration(0), callerAuthHeaders: [] },
-    wireCookies: { sent: new Map(), jarAdopts: false },
-  })
-  const has = (pathAndQuery: string) => okGets.has(`run\0m\0${pathAndQuery}`)
+  const lists = new PersonaWitnessStore()
   for (let i = 0; i < maxTemplates; i += 1)
-    assert.equal(admitOkGet(okGets, get('/list', `?page=${i}`)), true)
-  assert.equal(admitOkGet(okGets, get('/list', '?page=more')), false, 'its own surplus is omitted')
-  assert.equal(has('/list?page=more'), false)
-  assert.equal(admitOkGet(okGets, get('/account')), false, 'the displaced query is reported')
-  assert.equal(admitOkGet(okGets, get('/index.php', '?q=home')), false)
-  assert.equal(admitOkGet(okGets, get('/index.php', '?q=report')), false)
-  assert.equal(admitOkGet(okGets, get('/account')), true, 'a known request loses nothing')
-  assert.ok(['/account', '/index.php?q=home', '/index.php?q=report', '/list?page=0'].every(has))
-  assert.equal(has(`/list?page=${maxTemplates - 1}`), false, 'the crowded route gave up its newest')
-  assert.equal(okGets.size, maxTemplates)
+    assert.equal(lists.recordOk(get('/list', `?page=${i}`)), true)
+  assert.equal(lists.recordOk(get('/list', '?page=more')), false, 'its own surplus is omitted')
+  assert.equal(held(lists, 'ok').includes('/list?page=more'), false)
+  assert.equal(lists.recordOk(get('/account')), false, 'the displaced query is reported')
+  assert.equal(lists.recordOk(get('/index.php', '?q=home')), false)
+  assert.equal(lists.recordOk(get('/index.php', '?q=report')), false)
+  assert.equal(lists.recordOk(get('/account')), true, 'a known request loses nothing')
+  const kept = new Set(held(lists, 'ok'))
+  assert.ok(
+    ['/account', '/index.php?q=home', '/index.php?q=report', '/list?page=0'].every(p =>
+      kept.has(p),
+    ),
+  )
+  assert.equal(
+    kept.has(`/list?page=${maxTemplates - 1}`),
+    false,
+    'the crowded route gave up its newest',
+  )
+  assert.equal(kept.size, maxTemplates)
 
   // A budget full of distinct routes keeps them all.
-  okGets.clear()
-  for (let i = 0; i < maxTemplates; i += 1) admitOkGet(okGets, get(`/r${i}`))
-  assert.equal(admitOkGet(okGets, get('/late')), false)
-  assert.equal(has('/late'), false)
-  assert.ok(has('/r0') && has(`/r${maxTemplates - 1}`))
+  const routes = new PersonaWitnessStore()
+  for (let i = 0; i < maxTemplates; i += 1) routes.recordOk(get(`/r${i}`))
+  assert.equal(routes.recordOk(get('/late')), false)
+  const all = new Set(held(routes, 'ok'))
+  assert.equal(all.has('/late'), false)
+  assert.ok(all.has('/r0') && all.has(`/r${maxTemplates - 1}`))
+
+  // Refused pages share the budget: the oldest one makes room, and a new `2xx` takes its own page back.
+  for (const path of ['/r1', '/r2']) assert.equal(routes.markRefused(keyOf(path)), true)
+  assert.equal(routes.recordOk(get('/late')), false, 'the given-up refused page is reported')
+  assert.deepEqual(held(routes, 'refused'), ['/r2'])
+  assert.equal(routes.recordOk(get('/r2')), true)
+  assert.deepEqual(held(routes, 'refused'), [])
+  const last = new Set(held(routes, 'ok'))
+  assert.ok(last.has('/late') && last.has('/r2') && last.has('/r0'))
+  assert.equal(last.size, maxTemplates)
+})
+
+test('a witnessed page has one status, and only `ok -> refused` is a refusal', () => {
+  const store = new PersonaWitnessStore()
+  assert.equal(store.markRefused(keyOf('/never')), false, 'never witnessed')
+  store.recordOk(get('/me'))
+  store.recordOk(get('/feed', '', [['sid', 's1']]))
+  assert.equal(store.markRefused(keyOf('/me')), true)
+  assert.equal(store.markRefused(keyOf('/me')), false, 'refused already')
+  assert.deepEqual([held(store, 'ok'), held(store, 'refused')], [['/feed'], ['/me']])
+  store.markOk(keyOf('/me'))
+  store.markOk(keyOf('/never'))
+  const now = store.candidatesFor(X.personaKey)
+  assert.deepEqual(
+    now.map(w => [w.template.template, w.carrier, w.status]),
+    [
+      ['/me', 'header', 'ok'],
+      ['/feed', 'header+cookies', 'ok'],
+    ],
+    'the carrier each page was witnessed with is kept',
+  )
+  store.disposeRun('other')
+  assert.equal(store.candidatesFor(X.personaKey).length, 2)
+  store.disposeRun('run')
+  assert.deepEqual(store.candidatesFor(X.personaKey), [])
 })

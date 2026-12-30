@@ -70,7 +70,7 @@ test('status --json while a restart is pending relays the waiting sign-in link',
     }
   }
   const parked = await h.cli(['setup', '--json', '--app-current'])
-  assert.equal(parked.code, 3)
+  assert.deepEqual([parked.envelope?.status, parked.code], ['needs_human', 0])
   assert.match(
     parked.data.message,
     /^Sign in to OpenRouter and approve Kovo at https:\/\/openrouter\.ai\/auth\?fresh=7\. /,

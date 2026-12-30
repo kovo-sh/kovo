@@ -123,7 +123,9 @@ export async function inspectForkServers(
   const inspected: LiveForkServer[] = []
   for (const { adapter, identities } of servers.values()) {
     const [live] = identities
-    const spec = await inspectClonedServerSpec(adapter, io.live.exec, { ...input, live })
+    const { networkName, fronts, signal } = input
+    const at = { live, networkNames: [networkName], fronts, signal }
+    const spec = await inspectClonedServerSpec(adapter, io.live.exec, at)
     inspected.push({ adapter, identities, spec })
   }
   const [head, ...rest] = inspected
@@ -528,7 +530,7 @@ async function liveMountRefusal(
   }
   const unproven = shareRefusal(rewritten)
   if (unproven !== null) return unproven
-  const drift = await primaryMountDrift(io.live.exec, { primary, mounts: held, signal })
+  const drift = await primaryMountDrift(io.live.exec, { primary, mounts: held, mountCache, signal })
   return drift.kind === 'held' ? null : unsettled(drift.fault, drift.detail)
 }
 

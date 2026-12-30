@@ -118,6 +118,8 @@ export interface DefenseCaseDoc {
   readonly suspectedGrants: readonly string[]
   /** `none`: the host witnessed no stored script running in a browser. */
   readonly storedExecution: CaseStoredExecution | 'none'
+  /** `none`: the probe carried a credential, or no signed-in persona's reads around it show a change. */
+  readonly anonymousWrite: CaseAnonymousWrite | 'none'
   /** Empty in every first review (`sibling-policy-reopen.ts`). */
   readonly siblingSpans: SymmetricSiblingSpanPool
 }
@@ -133,6 +135,18 @@ export interface CaseStoredExecution {
 interface CaseExecutionStep {
   readonly exchangeId: string
   readonly party: CaseParty
+}
+
+/** One persona's same read before and after a request that carried no credential: recorded facts, in the file's own tokens. */
+export interface CaseAnonymousWrite {
+  readonly probe: string
+  readonly reader: CaseParty
+  readonly before: CaseReadAnswer
+  readonly after: CaseReadAnswer
+}
+interface CaseReadAnswer {
+  readonly exchangeId: string
+  readonly status: number
 }
 
 export interface CasePreWriteOwner {
@@ -411,6 +425,18 @@ function caseDocOf(
     if (at < 0) throw new Error('A witnessed stored execution names an exchange its capsule lacks.')
     return { exchangeId: `x${at + 1}`, party: partyOf(facts[at]!) }
   }
+  const readAnswerOf = (id: string): CaseReadAnswer & { readonly party: CaseParty } => {
+    const at = facts.findIndex(f => f.exchangeId === id)
+    if (at < 0) throw new Error('A witnessed state change names an exchange its case file lacks.')
+    return { exchangeId: `x${at + 1}`, status: facts[at]!.status, party: partyOf(facts[at]!) }
+  }
+  const anonymousWriteOf = (): DefenseCaseDoc['anonymousWrite'] => {
+    const { anonymousWrite: wrote } = reviewed
+    if (wrote === null) return 'none'
+    const { party: reader, ...before } = readAnswerOf(wrote.before)
+    const { party: _same, ...after } = readAnswerOf(wrote.after)
+    return { probe: readAnswerOf(wrote.probe).exchangeId, reader, before, after }
+  }
   const { storedExecution: ran } = reviewed
   const statedAt = facts.findIndex(f => f.exchangeId === preWrite?.exchangeId)
   const suspected = new Set(reviewed.suspectedGrants)
@@ -466,6 +492,7 @@ function caseDocOf(
             view: executionStepOf(ran.probe),
             control: executionStepOf(ran.control).exchangeId,
           },
+    anonymousWrite: anonymousWriteOf(),
     siblingSpans: NO_SIBLING_SPANS,
   }
 }

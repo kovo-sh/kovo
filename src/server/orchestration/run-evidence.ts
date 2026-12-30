@@ -384,6 +384,7 @@ export function readRunEvidence(
       onForkScoped: probeExchangeId => void forkScoped.add(probeExchangeId),
       declaredRoute,
       windowGrants: { kind: 'pollute' },
+      pollution: 'weighed',
     },
     readExchange,
     snapshotOf,

@@ -26,6 +26,10 @@ A live run is never the first test; never test on a higher rung what a lower run
    - **Pick the fast loop that matches the fix** (before any full pulse):
      - Kernel or DB-row fix: `node ~/foundry/scripts/replay-core3-loop.mjs --mode kis --pulse-dir <dir> --guardian-dir <checkout>` replays recorded pulses offline (`$0`, under 30 seconds) and fails on any regression or decoy FP.
      - Tier 2 fix: the same command with `--mode tier2 --draws 3` (2–3 minutes, about $0.80). Judge the average and per-case stability, never one draw.
+     - Tier 2 fix, checked across more apps: three replays of recorded real-app runs, whose data is only on worker 1. None of them fails on a worse result, so compare each report with one from `main`:
+       - Intake: `node ~/foundry/scripts/replay-tier2-intake-bank.mjs --guardian-dir <checkout>` (`$0`, about 70 seconds). Look for real bugs that no longer reach review and for newly released decoys.
+       - Review verdicts: `node ~/foundry/scripts/eval-tier2-real-bank.mjs --live --guardian-dir <checkout>` (real leads and decoys; capped at $0.80 and 6 minutes by default). Without `--live` it reviews nothing.
+       - Fact-check system prompt: `node ~/foundry/scripts/replay-fact-check-bank.mjs --live --system-override <prompt.txt>` (about $0.37). It sends recorded prompts, so it cannot test any other code change. Without `--live` it only repeats the recorded verdicts.
      - Exploration or proving fix: `node ~/foundry/scripts/repro-focused-routes.mjs --app <app> --endpoints "<METHOD /path,...>" --seeds <3-5> --sha <guardian-sha>` runs about 3 minutes per seed and adds nearby decoys. Focused runs are for debugging only: never report them as recall, because Guardian marks them not benchmark-eligible.
    - **2-minute fast recall loop** (before any longer run):
      1. Freeze each uncovered real-app failure class into a gauntlet case (`node scripts/flash-gauntlet.mts --freeze-from <summary.json>`).

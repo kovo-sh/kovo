@@ -191,7 +191,7 @@ export async function cmdLabBoot(caller, flags, overrides = {}) {
     }
     // In a terminal, vendor questions are asked here before the boot; an agent gets them in the envelope.
     if (!flags.json && (overrides.interactive ?? Boolean(process.stdin.isTTY && process.stderr.isTTY)))
-      await deps.askLabVendors(repo)
+      await deps.askLabVendors(repo, args => ctx.runner('git', args, {}))
     const projectId = labProjectId(state, repo)
     const task = labBootTask(repo, {
       composeFile, service: flags.service ?? null, port, projectId, learnBuildHosts: flags['learn-build-hosts'] ?? false,

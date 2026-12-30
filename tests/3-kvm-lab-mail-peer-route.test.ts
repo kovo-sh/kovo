@@ -23,11 +23,7 @@ import type { DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
 import { labExtServicesBinding } from '../src/server/runtime/lab/lab-ext-binding.ts'
 import { LabExternalServicesHost } from '../src/server/runtime/lab/lab-external-host.ts'
 import { discoverAttachLiveDbs } from '../src/server/runtime/lab/lab-fork-adapter-attach.ts'
-import {
-  eligibleOn,
-  hostForkSnapshots,
-  peerRouteOf,
-} from '../src/server/runtime/lab/lab-fork-snapshot-host.ts'
+import { eligibleOn, hostForkSnapshots } from '../src/server/runtime/lab/lab-fork-snapshot-host.ts'
 import type { RunRelayLookup } from '../src/server/runtime/lab/lab-fork-snapshot-host.ts'
 import type { SnapshotCandidate } from '../src/server/runtime/lab/lab-fork-snapshot.ts'
 import { LabRunExtServices } from '../src/server/runtime/lab/lab-run-ext-services.ts'
@@ -41,8 +37,10 @@ import {
   NO_RUN_RELAYS,
   REQUIRE_KVM,
   VM_CACHE,
+  peerRouteOf,
   provisionedCloningHost,
   published,
+  routedBy,
 } from './helpers/vm-host-artifacts.ts'
 
 const exec = promisify(execFile)
@@ -110,11 +108,15 @@ describe('three attested sidecars beside the target', () => {
     const peerRoute = await peerRouteOf(candidate, onThisHost)
     assert.deepEqual(peerRoute, { kind: 'live_bridge_relay' })
     const extServices = services(dir => dir === front)
-    const out = await eligibleOn(HOST, candidate, { ...NO_RUN_RELAYS, peerRoute, extServices })
+    const out = await eligibleOn(HOST, candidate, {
+      ...{ ...NO_RUN_RELAYS, ...routedBy(candidate, peerRoute), extServices },
+    })
     assert.ok(out.kind === 'eligible', JSON.stringify(out))
     const { relayed } = out.plan
     assert.ok(relayed.kind === 'run_services' && relayed.ext !== null)
-    const live = [{ name: names[MAIL], ip: '10.89.0.7', port: 1025 }]
+    const live = [
+      { networkName: candidate.target.networkName, name: names[MAIL], ip: '10.89.0.7', port: 1025 },
+    ]
     assert.deepEqual(relayed.peers, live, "the run's shared inbox is relayed to no clone")
   })
 
@@ -157,12 +159,9 @@ describe('three attested sidecars beside the target', () => {
       [FRONT, { [FRONT]: doc(FRONT, '10.89.0.9', '2525/tcp', [volume]) }, ours, noBind],
     ]
     for (const [lost, changed, extServices, why] of cases) {
-      const relays = {
-        ...NO_RUN_RELAYS,
-        peerRoute: { kind: 'live_bridge_relay' },
-        extServices,
-      } as const
-      const out = await eligibleOn(HOST, candidateOf(bridge, changed), relays)
+      const candidate = candidateOf(bridge, changed)
+      const routed = routedBy(candidate, { kind: 'live_bridge_relay' })
+      const out = await eligibleOn(HOST, candidate, { ...NO_RUN_RELAYS, ...routed, extServices })
       const detail = `bridged_peer: ${names[lost]} (${why})`
       assert.deepEqual(out, { kind: 'cold_docker_only', detail })
     }
