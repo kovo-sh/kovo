@@ -1,5 +1,5 @@
 /**
- * Twins of `prior-grant-action-segment-object-tie-proof.test.ts` (pure, SYNTHETIC app): a write's last path word may be an
+ * Twins of `prior-grant-action-segment-object-tie-proof.test.ts` (pure, SYNTHETIC app): a POST's last path word may be an
  * action, but a word the capsule shows holding records of another kind, or an id the write itself made, ties nothing.
  */
 import assert from 'node:assert/strict'
@@ -37,7 +37,8 @@ function isTied(method: string, path: string, body: unknown, answer: unknown = {
 
 for (const [name, tied, method, path, body, answer] of [
   ['an action word, bare id', true, 'POST', '/api/share', { id: 7 }],
-  ['an action word, another verb', true, 'PUT', '/api/share/7', {}],
+  // PUT addresses a resource collection directly; only POST may name an action segment.
+  ['a collection a PUT addresses', false, 'PUT', '/api/share/7', {}],
   ['a held collection', false, 'POST', '/api/teams/7', {}],
   ['a held collection, bare id', false, 'POST', '/api/teams', { id: 7 }],
   ['an action on a held collection', false, 'POST', '/api/teams/invite/7', {}],
