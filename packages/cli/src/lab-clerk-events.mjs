@@ -14,8 +14,10 @@ import { createHmac, randomUUID } from 'node:crypto'
 import { answerExcerpt, DELIVERY } from '../assets/emulate-compat/stripe/webhooks.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { clerkBackend, clerkNotDone, labFileClerk } from './lab-clerk.mjs'
+import { labProjectName } from './lab-engine.mjs'
 import { LAB_EXT_SERVICE } from './lab-ext.mjs'
 import { serviceContainer } from './lab-network.mjs'
+import { readLabRecord, writeLabRecord } from './lab-record.mjs'
 import { labSecretsToHide, readLabSecrets } from './lab-repo-config.mjs'
 import { labSecretScrub } from './lab-secret-scrub.mjs'
 import { engineTime } from './lab-start-logs.mjs'
@@ -160,35 +162,93 @@ const refusedText = (delivery, { url, secretEnv }) =>
     + '(such as `event_attributes`).'
 
 /**
- * What a boot on new data says of the accounts Kovo has: the app that Kovo told of them has forgotten them (after `kovo lab down`, say).
+ * The accounts made in Clerk that the app has not been told of, as the project has them now.
+ * @param {any} detail `projectData()` of the project @param {import('./lab-record.mjs').UntoldUsers} untold
+ */
+function untoldAccounts(detail, untold) {
+  const stored = new Map((detail?.personas ?? []).map((/** @type {any} */ p) => [p?.id, p?.loginConfig]))
+  return personaViews(detail).filter(p => p.signInWith === 'email').map(persona => ({ persona, login: stored.get(persona.id) }))
+    .filter(({ persona, login }) => madeInClerk(login) && (untold.kind === 'all' || (untold.kind === 'personas' && untold.ids.includes(persona.id))))
+}
+
+/** @param {string[]} ids @returns {import('./lab-record.mjs').UntoldUsers} */
+const untoldOf = ids => (ids.length === 0 ? { kind: 'none' } : { kind: 'personas', ids })
+
+/**
+ * What a boot finds of the accounts Kovo has. On new data the app that Kovo told of them has forgotten them all (after
+ * `kovo lab down`, say); on other data it still lacks those of the record.
  * @param {{ platform: string }} ctx @param {import('./lab-engine.mjs').LabRpc} rpc
  * @param {{ repo: string, projectId: string, volumes: import('./lab-boot-diagnostics.mjs').LabVolumes,
- *   before: import('./lab-boot-diagnostics.mjs').ContainerStops }} lab `volumes`, `before`: what was there of it before this start
- * @returns {Promise<ForgottenUsersWarning[]>}
+ *   before: import('./lab-boot-diagnostics.mjs').ContainerStops, recorded: import('./lab-record.mjs').UntoldUsers }} lab `volumes`,
+ *   `before`: what was there of it before this start; `recorded`: what the record of the last boot has
+ * @returns {Promise<{ untold: import('./lab-record.mjs').UntoldUsers, warnings: ForgottenUsersWarning[] }>} `untold`: for the record
  */
-export async function forgottenClerkUsers(ctx, rpc, { repo, projectId, volumes, before }) {
-  const clerk = labFileClerk(repo)
-  if (clerk?.use !== 'test' || (clerk.webhookUrl ?? null) === null) return []
+export async function forgottenClerkUsers(ctx, rpc, { repo, projectId, volumes, before, recorded }) {
   const isNew = volumes.kind === 'known' && volumes.names.length === 0 && before.kind === 'known' && before.rows.length === 0
-  if (!isNew) return []
+  if (!isNew) return stillForgotten(ctx, rpc, { repo, projectId, untold: recorded, data: 'was made anew at an earlier boot' })
+  if (!tellsApp(repo)) return { untold: { kind: 'none' }, warnings: [] }
+  return stillForgotten(ctx, rpc, { repo, projectId, untold: { kind: 'all' }, data: 'is new' })
+}
+
+/** Whether the lab runs Clerk in test mode and wants its events. @param {string} repo */
+function tellsApp(repo) {
+  const clerk = labFileClerk(repo)
+  return clerk?.use === 'test' && (clerk.webhookUrl ?? null) !== null
+}
+
+/**
+ * @param {{ platform: string }} ctx @param {import('./lab-engine.mjs').LabRpc} rpc
+ * @param {{ repo: string, projectId: string, untold: import('./lab-record.mjs').UntoldUsers, data: string }} lab `data`: what is to be
+ *   said of the lab's data
+ * @returns {ReturnType<typeof forgottenClerkUsers>}
+ */
+async function stillForgotten(ctx, rpc, { repo, projectId, untold, data }) {
+  if (untold.kind === 'none' || !tellsApp(repo)) return { untold, warnings: [] }
   const warn = (/** @type {string} */ message) => [{ code: /** @type {const} */ ('clerk_users_not_in_app'), message }]
   let detail
   try {
     detail = await rpc('projectData', { projectId })
   } catch (error) {
-    return warn(`The lab's data is new, and Kovo could not read which accounts the project has (${redactText(String(error))}). For each one `
-      + 'made with `--create-in-clerk`, run the same `kovo persona add` command again: it tells the app about the user.')
+    return { untold, warnings: warn(`The lab's data ${data}, and Kovo could not read which accounts the project has `
+      + `(${redactText(String(error))}). For each one made with \`--create-in-clerk\`, run the same \`kovo persona add\` command again: `
+      + 'it tells the app about the user.') }
   }
-  const stored = new Map((detail?.personas ?? []).map((/** @type {any} */ p) => [p?.id, p?.loginConfig]))
-  const accounts = personaViews(detail).filter(p => p.signInWith === 'email').map(persona => ({ persona, login: stored.get(persona.id) }))
-    .filter(({ login }) => madeInClerk(login))
-  if (accounts.length === 0) return []
+  const accounts = untoldAccounts(detail, untold)
+  const left = untoldOf(accounts.map(({ persona }) => persona.id))
+  if (accounts.length === 0) return { untold: left, warnings: [] }
   const commands = accounts.map(account =>
     `\`${kovoCommand([...storedAdd(account, projectId, account.persona.tenantRef ?? undefined), '--create-in-clerk', '--json'], ctx)}\``)
   const one = accounts.length === 1
-  return warn(`The lab's data is new, so unless its seed adds them, the app has no user for ${accounts.map(a => a.persona.handle).join(', ')}, `
+  return { untold: left, warnings: warn(
+    `The lab's data ${data}, so unless its seed adds them, the app has no user for ${accounts.map(a => a.persona.handle).join(', ')}, `
     + `although Kovo still has ${one ? 'this account' : 'these accounts'}. To tell the app again, run ${commands.join(' and ')}. `
-    + `${one ? 'It' : 'Each'} leaves the account as it is and sends the app \`user.created\`.`)
+    + `${one ? 'It' : 'Each'} leaves the account as it is and sends the app \`user.created\`.`) }
+}
+
+/**
+ * The same for a lab that no boot looks at now: which users its app still lacks.
+ * @param {{ platform: string }} ctx @param {string} home @param {string} repo @param {import('./lab-engine.mjs').LabRpc} rpc
+ * @returns {Promise<ForgottenUsersWarning[]>}
+ */
+export async function forgottenUsersNow(ctx, home, repo, rpc) {
+  const record = readLabRecord(home, labProjectName(repo))
+  if (record === null) return []
+  const { projectId, untoldUsers: untold } = record
+  return (await stillForgotten(ctx, rpc, { repo, projectId, untold, data: 'was made anew at an earlier boot' })).warnings
+}
+
+/**
+ * Write down that the app knows an account again, once it took `user.created` for it. An `user.updated` does not count: an app may
+ * ignore it for a user it does not have.
+ * @param {string} home @param {string} lab its compose project @param {any} detail `projectData()` of the project
+ * @param {string} personaId @param {ClerkEventReport} told
+ */
+export function recordToldUser(home, lab, detail, personaId, { webhooks }) {
+  if (!webhooks.deliveries.some(({ type, state }) => type === 'user.created' && state === 'delivered')) return
+  const record = readLabRecord(home, lab)
+  if (record === null || record.untoldUsers.kind === 'none') return
+  const ids = untoldAccounts(detail, record.untoldUsers).map(({ persona }) => persona.id).filter(id => id !== personaId)
+  writeLabRecord(home, lab, { ...record, untoldUsers: untoldOf(ids) })
 }
 
 /** @param {{ code: string }} warning */
@@ -201,8 +261,8 @@ const isForgottenUsers = ({ code }) => code === 'clerk_users_not_in_app'
 export const forgottenUsersNote = ({ warnings }) => (warnings ?? []).filter(isForgottenUsers).map(({ message }) => ` ${message}`).join('')
 
 /**
- * A boot's warnings without that one, for a later answer about the same lab: the app may know the users by then. A result
- * without any has none.
+ * A boot's warnings without that one, for a later answer about the same lab, which asks again ({@link forgottenUsersNow}): the app may
+ * know the users by then. A result without any has none.
  * @template {{ code: string }} W @param {W[] | undefined} warnings @returns {W[]}
  */
 export const withoutForgottenUsers = warnings => (warnings ?? []).filter(warning => !isForgottenUsers(warning))
