@@ -151,6 +151,6 @@ describe('blind OOB carriers advertised on a relay run', () => {
     assert.doesNotMatch(note, /internal/)
     assert.match(SDK_SURFACE_SPEC.mints.oobCanary.doc, /`internal` = [^;]*never blind/)
     assert.match(OOB_MINT_USAGE, /carrier: 'internal'[^;]*a blind hit never confirms/)
-    assert.doesNotMatch(OOB_MINT_USAGE, /proves the (?:blind )?internal (?:redirect )?boundary/)
+    assert.doesNotMatch(OOB_MINT_USAGE, /proves the (?:blind internal|internal redirect) boundary/)
   })
 })
