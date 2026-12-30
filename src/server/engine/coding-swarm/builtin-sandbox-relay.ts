@@ -41,6 +41,7 @@ import {
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { join } from 'node:path'
 import { MAX_SHELL_COMMAND_BYTES } from '../../core/budgets/run-safety-budgets-shell.ts'
+import { unixSocketPathOverflow } from '../../core/config/unix-socket-path.ts'
 import { RunScope } from '../../core/fx/run-scope.ts'
 import { listenDisposable } from '../../runtime/disposable-handles.ts'
 import { WORKER_UID } from '../../runtime/sandbox/mount-manifest.ts'
@@ -71,8 +72,6 @@ export const RELAY_SOCKET_NAME = '.kovo-relay.sock'
 export const RELAY_DIRNAME = '.kovo-relay'
 const RELAY_WAIT_MARKER = 'waiting'
 
-// kovo-cap: physical: Linux `sockaddr_un.sun_path` is 108 bytes including the trailing NUL.
-const UNIX_SOCKET_PATH_MAX_BYTES = 107
 // Byte-identical mirror of the worker image's shell `PATH` (`worker/shell-exec.ts` `DEFAULT_PATH`; the image is built
 // from `worker/` alone): `tests/builtin-sandbox-relay.test.ts` pins it against the real `buildShellEnv`.
 const WORKER_IMAGE_SHELL_PATH =
@@ -265,7 +264,7 @@ async function withBindPath<T>(
   use: (path: string) => Promise<T>,
 ): Promise<T> {
   const direct = join(dir, name)
-  if (Buffer.byteLength(direct) <= UNIX_SOCKET_PATH_MAX_BYTES) return use(direct)
+  if (!unixSocketPathOverflow(direct)) return use(direct)
   const fd = openSync(dir, 'r')
   try {
     return await use(`/proc/self/fd/${fd}/${name}`)

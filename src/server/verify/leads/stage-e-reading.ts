@@ -11,13 +11,15 @@ import {
 } from '../../kernel/causal/wire-effect-witness.ts'
 import { responseLeaves } from '../../kernel/support/response-leaves.ts'
 import { parseJsonSafe } from '../../protocol/json-path-helpers.ts'
+import { dbRowEffectOf } from '../policy-corroboration/db-row-effect.ts'
+import { readbackDeltaOf } from '../policy-corroboration/readback-delta.ts'
 import { isAnonymousKisFact } from '../policy-corroboration/wire-facts.ts'
 import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
 
 /**
  * `refuted`: the write never persisted (the clean-twin no-op write decoy). `unsettled`: Stage E dropped the capsule
  * without observing that (an after-read that is missing, not 2xx, cut or unordered, a canary already there before the
- * probe, an unbound markup echo): no lead may rest on it, yet the wire refuted nothing. `none`: no Stage E objection.
+ * probe, an unbound markup echo): no lead may rest on that attempt, yet the wire refuted nothing. `none`: no Stage E objection.
  */
 export type StageEReading = 'refuted' | 'unsettled' | 'none'
 
@@ -49,7 +51,8 @@ function isMarkupRead(f: KisFact): boolean {
 
 /**
  * CE-11: a markup after-read binds the canary to state only when a distinct named principal reads it; the prober's own
- * session (a Post-Redirect-Get flash echo of its submitted input) or an anonymous read never does.
+ * session (a Post-Redirect-Get flash echo of its submitted input) or an anonymous read never does. It leaves nothing open
+ * where the capsule's DB bracket or another principal's readback already shows that the write persisted.
  */
 function isUnboundMarkupReadback(
   s: KernelInputSnapshotV1,
@@ -58,7 +61,8 @@ function isUnboundMarkupReadback(
   after: KisFact,
 ): boolean {
   if (rejectCode !== MARKUP_READBACK_UNBOUND && !isMarkupRead(after)) return false
-  return isAnonymousKisFact(s, after) || after.actorPersona === probe.actorPersona
+  if (!isAnonymousKisFact(s, after) && after.actorPersona !== probe.actorPersona) return false
+  return dbRowEffectOf(s) === null && readbackDeltaOf(s, probe) === null
 }
 
 /**

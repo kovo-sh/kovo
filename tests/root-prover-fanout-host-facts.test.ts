@@ -20,6 +20,7 @@ import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surfac
 import { writeCodeGraphCorpus } from './helpers/code-graph-corpus.ts'
 import { bash, progressOf, runRootOverCorpus } from './helpers/code-graph-root-run.ts'
 import { judgedVerdictOf } from './helpers/proof-settlement.ts'
+import { readyCodeGraph } from './helpers/ready-code-graph.ts'
 
 const TARGET = 'http://app-a.test'
 const sha256 = (value: unknown): string =>
@@ -186,7 +187,7 @@ describe('the unproved facts', () => {
 
   it('render in priority order ahead of the graph counts, ride every delta while open, and state a zero once', () => {
     const { adapter, answer, prove } = surface()
-    adapter.bindCodeGraph(() => ({ kind: 'ready', index: { files: ['src/a.x', 'src/b.x'] } }))
+    adapter.bindCodeGraph(() => readyCodeGraph(['src/a.x', 'src/b.x']))
     adapter.declareSource([{ method: 'DELETE', pathTemplate: '/keys/{id}' }])
     for (const persona of ['alice', 'bob']) answer('DELETE', '/keys/7', persona, 204)
     answer('GET', '/keys', 'bob', 403)
@@ -223,13 +224,17 @@ describe('the unproved facts', () => {
     // What is left to try rides every delta: the write until it is tried, the directory until it is read.
     const standing =
       'unproved_source_routes=1 unproved_cross_persona_2xx=1 (reads=0 writes=1) ' +
-      'open_work(untried_2xx_writes=1 unsettled_2xx_writes=1 unread_dirs=1)'
+      'open_work(untried_2xx_writes=1 unsettled_2xx_writes=1 unproved_input_execution=1 ' +
+      'unproved_header_contract=1 untried_input_execution_writes=1 untried_header_contract_writes=1 unread_dirs=1)'
     assert.equal(again.text, `${left} ${standing}`)
     prove('DELETE', '/keys/7')
     prove('DELETE', '/keys/7', 'bob')
     const closed = renderRootFooterDelta(rootFooterSegments(facts()), again.state)
     const none = ['source_routes', 'cross_persona_2xx', 'delete_beside_collection_403']
-    const work = 'open_work(unread_dirs=1)'
+    // Access control is settled; what its input reaches and its headers let through is still owed, and shown.
+    const work =
+      'open_work(unproved_input_execution=1 unproved_header_contract=1 untried_input_execution_writes=1 ' +
+      'untried_header_contract_writes=1 unread_dirs=1)'
     assert.equal(closed.text, `${left} ${work} ${none.map(k => `unproved_${k}=none`).join(' ')}`)
     const last = renderRootFooterDelta(rootFooterSegments(facts()), closed.state)
     assert.equal(last.text, `${left} ${work}`)

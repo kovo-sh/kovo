@@ -54,6 +54,8 @@ function appLab(t) {
   const lab = { ups: 0, states: {}, answers: true, install: null, midBuild: () => {} }
   /** `stops`: whether Docker stops the app; `reachesHost`: whether a container of the lab reaches this computer. */
   Object.assign(lab, { stops: true, isRefused: false, reachesHost: false })
+  /** What a start warns of besides. */
+  Object.assign(lab, { warning: null })
   const fake = {
     kovoProject: 'kovo',
     compose: async args => {
@@ -112,12 +114,12 @@ function appLab(t) {
   }
   const setup = {
     labEngine: () => engine,
-    labBoot: (ctx, input) =>
-      labBoot(ctx, {
-        ...input,
-        rpc: async name => answers[name] ?? assert.fail(name),
-        fetch: fakeRegistry,
-      }),
+    labBoot: async (ctx, input) => {
+      const rpc = async name => answers[name] ?? assert.fail(name)
+      const result = await labBoot(ctx, { ...input, rpc, fetch: fakeRegistry })
+      if (lab.warning === null) return result
+      return { ...result, warnings: [...result.warnings, lab.warning] }
+    },
     labLive: (ctx, labEngine, home, repo) =>
       labLive(ctx, labEngine, home, repo, async () => true, ctx.now()),
   }
@@ -176,6 +178,17 @@ test('a healthy lab that nothing changed in is not started again, and the answer
       /^The lab is healthy and Kovo reaches it at http:.*nothing was started.*--force/,
     )
   }
+})
+
+test('the users that new data lacks are named by the start that made it, and not by a later answer about the same lab', async t => {
+  const { boot, lab } = appLab(t)
+  lab.warning = { code: 'clerk_users_not_in_app', message: 'The app has no user for ada.' }
+  const first = await boot(...ENTRY)
+  assert.match(first.data.message, / The app has no user for ada\./)
+  assert.deepEqual(first.data.warnings.at(-1), lab.warning)
+  const later = await boot()
+  assert.equal(later.started, false)
+  assert.doesNotMatch(JSON.stringify(later.data), /no user for ada/)
 })
 
 test('a change of anything the lab is made of starts it again, once', async t => {

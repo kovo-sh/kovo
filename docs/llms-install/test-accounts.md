@@ -173,11 +173,12 @@ picks up the session on either one, so a `ClerkProvider` on the page that `--log
 **The app's own users table.** When the app fills it from Clerk's webhooks, set `webhookSecretEnv` and `webhookUrl` in `vendors.clerk` and
 boot before you add the accounts (see `kovo guide external-services`, "Clerk"). `kovo persona add --create-in-clerk` then also sends the
 app `user.created`, or `user.updated` when Clerk had the user already and Kovo gave it a new password. `data` of the event is what Clerk
-says of the user; the event has no `event_attributes`. The app's answer is in `data.webhooks.deliveries`. `error` with `data.webhooks`
+says of the user; the event has no `event_attributes`. The app's answer is in `data.webhooks.deliveries` (of an HTML page, its title). `error` with `data.webhooks`
 means the app did not take the event, and the account itself stays: fix the cause that `message` names, then run the same command again. A
 2xx only says that the app took it: check that the user is in the app's data.
 
-When the lab's data was deleted and made anew, the app has forgotten its users, but Kovo and Clerk have not. Then run the same
+When the lab's data was deleted and made anew (`kovo lab down`), the app has forgotten its users, but Kovo and Clerk have not. The ready
+message of the next boot then names the accounts and a command for each (`clerk_users_not_in_app` in `data.warnings`). So run the same
 `kovo persona add ... --create-in-clerk` command again for each account, without removing it first: it leaves the account as it is and
 sends `user.created` again. `--all-lab-accounts` creates no user in Clerk, so it sends nothing.
 
@@ -387,7 +388,7 @@ it (`refusedBy` `write_gate` in `data.check.signIn.blockedRequests`), an update 
 it, then add it again with `--storage-state <file>` or `--kind cookie` (see "Add each missing account" above). When it says Kovo did not let the page send the credentials to an origin, the account
 was added without that origin: remove it and add it again without `--origin`. When it says Kovo did not follow a redirect of the
 sign-in (`refusedBy` `redirect_address`), the app led to an address this account may not go to: follow `remediation`. When it says the account signed in but the page refused the session,
-follow `remediation`: in a lab with Clerk the account may belong to no organization, and otherwise the API may read only a token (see
+follow `remediation`: when Clerk has organizations on, the account may belong to none, and otherwise the API may read only a token (see
 "Token accounts for an API that ignores cookies" above). `error` with `data.check.outcome` `refused` means Kovo would not send the secret
 to that address, so the secret is fine: do not remove the account. Status `rate_limited` (exit 11) is not an
 `error`: the app is throttling sign-ins, so the account and its secret are fine. Wait `data.check.retryAfterSec` seconds, then test

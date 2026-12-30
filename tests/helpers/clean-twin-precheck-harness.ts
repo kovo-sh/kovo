@@ -18,6 +18,7 @@ import {
 import { KERNEL_REVIEW_CHILD_TIMEOUT_MS } from '../../scripts/lib/merge-train-kernel-review.mts'
 import { wallClock } from '../../scripts/lib/post-job-placement.mts'
 import { spawnPoolScheduler } from '../../scripts/lib/post-job-remote-offload.mts'
+import { smallRunEnv } from './small-fuzz-run.ts'
 
 export const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 
@@ -38,9 +39,10 @@ export function cleanTwinPrecheckHarness(scratch: string) {
     stateDir: string,
     spawn: typeof spawnSync = spawnSync,
     timeoutMs: number = KERNEL_REVIEW_CHILD_TIMEOUT_MS,
+    baseEnv: NodeJS.ProcessEnv = process.env,
   ) => {
     const lines: string[] = []
-    const env = { ...process.env, KOVO_STATE_DIR: stateDir }
+    const env = { ...baseEnv, KOVO_STATE_DIR: stateDir }
     const out = cleanTwinFuzzPrecheck(job(wt), {
       say: l => lines.push(l),
       spawnSync: spawn,
@@ -54,11 +56,13 @@ export function cleanTwinPrecheckHarness(scratch: string) {
   }
   /**
    * The pre-check on this worktree, spawning the real fuzzer `real` with its production argv and options; the other
-   * lane's launch is a process that passes at once. Asserts both lanes' argv, in order.
+   * lane's launch is a process that passes at once. The fuzzer reads its corpus from `corpusDir` (`small-fuzz-run.ts`).
+   * Asserts both lanes' argv, in order.
    */
   const runRealLane = (
     real: typeof CLEAN_TWIN_FUZZER_REL | typeof TP_INVARIANCE_FUZZER_REL,
     stateDir: string,
+    corpusDir: string,
   ) => {
     const argvs: string[][] = []
     const fuzzed: { ms: number; stderr: string }[] = []
@@ -71,7 +75,8 @@ export function cleanTwinPrecheckHarness(scratch: string) {
       fuzzed.push({ ms, stderr: String(r.stderr) })
       return r
     }) as typeof spawnSync
-    const { out, lines } = run(REPO, stateDir, spawn)
+    const env = smallRunEnv(process.env, corpusDir)
+    const { out, lines } = run(REPO, stateDir, spawn, KERNEL_REVIEW_CHILD_TIMEOUT_MS, env)
     assert.equal(out, null, JSON.stringify(out))
     assert.deepEqual(argvs, [[CLEAN_TWIN_FUZZER_REL, '--fast'], [TP_INVARIANCE_FUZZER_REL]])
     const [only, ...more] = fuzzed

@@ -7,6 +7,7 @@ export const spec: RouteRow = {
   isolation: { kind: 'token_unique' },
   nonAuthz: false,
   effectPlane: 'state',
+  proofFamily: 'authz',
   anonControlPolicy: 'none',
   preProbeIntent: 'none',
   menuRank: 170,

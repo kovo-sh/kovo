@@ -21,7 +21,11 @@ import { after, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { createRepoContext, runInvariants } from '../scripts/check-repo-invariants.mts'
 import { gateToolchain } from '../scripts/lib/gate-toolchain.mts'
-import { ENTRY_VERSION, unitIndexDigest } from '../scripts/lib/gate-unit-cache-store.mts'
+import {
+  ENTRY_VERSION,
+  HOST_SYSTEM,
+  unitIndexDigest,
+} from '../scripts/lib/gate-unit-cache-store.mts'
 import {
   openGateUnitSession,
   type GateUnitSpec,
@@ -71,7 +75,7 @@ function storeWith(where: 'replica' | 'own') {
   const harness = harnessKey(worktreeReader(root), 'test', env)
   const inputs = sha256('')
   const key = sha256(
-    JSON.stringify([ENTRY_VERSION, UNIT, 'u.mjs', toolchain, inputs, harness.digest]),
+    JSON.stringify([ENTRY_VERSION, HOST_SYSTEM, UNIT, 'u.mjs', toolchain, inputs, harness.digest]),
   )
   const index = unitIndexDigest(UNIT, 'u.mjs', inputs)
   const read = { kind: 'untracked', path: 'src.ts', digest: `100644:${sha256('export {}\n')}` }

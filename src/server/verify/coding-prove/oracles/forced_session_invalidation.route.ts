@@ -55,6 +55,7 @@ await kovo.control('controlAfter', bystander)`,
   isolation: { kind: 'plant_scoped' },
   nonAuthz: true,
   effectPlane: 'state',
+  proofFamily: 'protocol_state',
   // The kernel's revocation capsule, which has no route of its own, rests on a session that outlived its end.
   publicServe: { temporal_revocation: 'immaterial' },
   anonControlPolicy: 'none',

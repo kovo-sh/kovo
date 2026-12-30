@@ -79,6 +79,7 @@ export const spec: RouteRow = {
   isolation: { kind: 'plant_scoped' },
   nonAuthz: true,
   effectPlane: 'state',
+  proofFamily: 'protocol_state',
   anonControlPolicy: 'host_role_legs',
   preProbeIntent: 'none',
   menuRank: 180,

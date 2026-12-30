@@ -73,6 +73,21 @@ export type IsolationClaim =
  */
 export type RouteEffectPlane = 'state' | 'sink_boundary' | 'cross_site_boundary'
 
+/** The question about an operation a proof of the route answers. A verdict never answers another family's question. */
+export type ProofFamily =
+  /** Who may reach it (tenancy, role, missing authentication, disclosure). */
+  | 'authz'
+  /** What its input reaches: an interpreter, a file, a callback, a browser script. */
+  | 'input_execution'
+  /** What its response headers let through: a redirect, a CORS grant, a split header. */
+  | 'header_contract'
+  /** What another site's page can do with it (CSRF, framing, socket hijack, sign-in leak). */
+  | 'cross_site'
+  /** Whether its state machine holds (races, tokens, session ends). */
+  | 'protocol_state'
+  /** Whether a limit it sets holds (request rate, failed sign-ins, a stated quota, an upload size). */
+  | 'usage_limit'
+
 /**
  * Who sends the anonymous denied control a route's `+anon` mode contracts read:
  * - `host_replay`: the settlement asks the negative-control planner for the host's anonymous replay of its probe.
@@ -121,6 +136,8 @@ export interface RouteRow {
   readonly nonAuthz: boolean
   /** Where the effect the route claims shows (see {@link RouteEffectPlane}). */
   readonly effectPlane: RouteEffectPlane
+  /** The question a proof of the route answers (see {@link ProofFamily}); `proofFamiliesOf` is its one reader. */
+  readonly proofFamily: ProofFamily
   /** Who sends the anonymous control the route's `+anon` modes read (see {@link AnonControlPolicy}). */
   readonly anonControlPolicy: AnonControlPolicy
   /** Which kernel's pre-probe arms the host may broker for the route (see {@link PreProbeIntent}). */

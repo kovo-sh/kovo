@@ -38,6 +38,13 @@ function isTied(method: string, path: string, body: unknown, answer: unknown = {
 for (const [name, tied, method, path, body, answer] of [
   ['an action word, bare id', true, 'POST', '/api/share', { id: 7 }],
   ['an action word, another verb', true, 'PUT', '/api/share/7', {}],
+  ['an action word, another verb, bare id', true, 'PATCH', '/api/share', { id: 7 }],
+  ['a marked action word, another verb', true, 'PUT', '/api/make-public/7', {}],
+  ['an action word, DELETE', true, 'DELETE', '/api/revoke/7', {}],
+  ['any word, an extension method', true, 'LINK', '/api/things/7', {}],
+  ['a collection a PUT addresses', false, 'PUT', '/api/users/7', {}],
+  ['a collection a PUT addresses, bare id', false, 'PUT', '/api/users', { id: 7 }],
+  ['a held collection, another verb', false, 'PUT', '/api/teams/share/7', {}],
   ['a held collection', false, 'POST', '/api/teams/7', {}],
   ['a held collection, bare id', false, 'POST', '/api/teams', { id: 7 }],
   ['an action on a held collection', false, 'POST', '/api/teams/invite/7', {}],
@@ -48,9 +55,10 @@ for (const [name, tied, method, path, body, answer] of [
     assert.equal(isTied(method, path, body, answer), tied)
   })
 
-test('TP twin: a read a higher-ranked peer is refused stands beside a share of the same number in a held collection', () => {
+/** How the served read settles when a higher-ranked peer is refused it, after the owner's `method path` opened a record. */
+function settledBeside(method: string, path: string): string {
   const share = fact('write', 2, {
-    ...{ method: 'POST', path: '/api/teams/share/7', actorPersona: 'owner_a' },
+    ...{ method, path, actorPersona: 'owner_a' },
     ...{
       requestHeaders: JSON_TYPE,
       requestBody: '{"visibility":"team"}',
@@ -62,5 +70,18 @@ test('TP twin: a read a higher-ranked peer is refused stands beside a share of t
   const s = exportSnapshotOf([TEAM_READ, share, PROBE, peer, ...ranks], 'probe')
   const claims = { ...s.claims, transcript: ['probe', 'peer'], priorRunGrants: ['write'] }
   const round = { ...s, oracle: 'intra_tenant_rbac', claims } as KernelInputSnapshotV1
-  assert.equal(thinWireEffectOf(round, WIRE_ONLY).kind, 'live_effect')
+  const settled = thinWireEffectOf(round, WIRE_ONLY)
+  return settled.kind === 'refused' ? settled.reason : settled.kind
+}
+
+for (const method of ['POST', 'PUT', 'PATCH']) {
+  test(`${method}: the read is refused beside a share that may have opened it`, () => {
+    assert.equal(settledBeside(method, '/api/share/7'), 'intervening_state_pollution')
+  })
+  test(`TP twin, ${method}: the read stands beside a share of the same number in a held collection`, () => {
+    assert.equal(settledBeside(method, '/api/teams/share/7'), 'live_effect')
+  })
+}
+test('TP twin: the read stands beside a PUT that opens another record of the same number', () => {
+  assert.equal(settledBeside('PUT', '/api/users/7'), 'live_effect')
 })

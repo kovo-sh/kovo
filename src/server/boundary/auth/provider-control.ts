@@ -196,10 +196,12 @@ export async function followControl(
   const forgetRefusals = blocks.checkpoint()
   const watch = watchPage(page, signIn)
   activity.begin(null)
+  let clicked = true
   await page
     .locator(control)
     .click({ timeout: clickMs })
     .catch((error: unknown) => {
+      clicked = false
       const reason = error instanceof Error ? error.name : typeof error
       console.info(JSON.stringify({ type: 'auth.provider_control.click_failed', control, reason }))
     })
@@ -210,6 +212,8 @@ export async function followControl(
   await silent
   return {
     provider: watch.provider(),
+    /** The control took the click. */
+    clicked,
     /** The sign-in did not go through this control: what was refused since cost it nothing. */
     forgetRefusals,
     signedSomebodyIn: (openAgain: () => Promise<void>) =>

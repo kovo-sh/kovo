@@ -13,6 +13,7 @@
 
 import { isAbsolute, resolve } from 'node:path'
 import { KOVO_PATH_ENV_KEYS, resolveKovoDataDir } from './kovo-paths.ts'
+import { unixSocketPathOverflow } from './unix-socket-path.ts'
 
 /** The only legal config key kinds. Adding `'pipeline'` here is forbidden by AGENTS.md. */
 export type ConfigKeyKind = 'operational' | 'safety'
@@ -352,9 +353,6 @@ export function parseKovoVersion(raw: unknown): string | null {
   return version === '' || version.toLowerCase() === 'dev' ? null : version
 }
 
-// kovo-cap: physical: Linux `sockaddr_un.sun_path` is 108 bytes including the trailing NUL.
-const UNIX_SOCKET_PATH_MAX_BYTES = 107
-
 /**
  * Fail-closed AF_UNIX socket path: absolute, already normalized (no `..`, `//`, or trailing `/`), NUL-free, and
  * within `sun_path`. Throws naming the env key; never silently drops a set-but-invalid value.
@@ -366,9 +364,8 @@ function parseUnixSocketPath(envKey: string, raw: string): string {
   if (raw.includes('\0')) reject('it contains a NUL byte')
   if (!isAbsolute(raw)) reject('it must be an absolute path')
   if (resolve(raw) !== raw) reject('it must be a normalized path (no "..", "//", or trailing "/")')
-  const bytes = Buffer.byteLength(raw)
-  if (bytes > UNIX_SOCKET_PATH_MAX_BYTES)
-    reject(`it is ${bytes} bytes; AF_UNIX sun_path allows at most ${UNIX_SOCKET_PATH_MAX_BYTES}`)
+  const over = unixSocketPathOverflow(raw)
+  if (over) reject(`it is ${over.bytes} bytes; AF_UNIX sun_path allows at most ${over.maxBytes}`)
   return raw
 }
 
