@@ -33,6 +33,8 @@ export type SignInStop =
   | { readonly kind: 'mail_not_requested'; readonly message: string }
   /** A window over the form kept Kovo from typing or pressing: its message names it. */
   | { readonly kind: 'covered'; readonly message: string }
+  /** The form's button stayed switched off: its message names it. */
+  | { readonly kind: 'button_off'; readonly message: string }
   | {
       readonly kind: 'rate_limited'
       readonly limit: Pick<SignInRateLimit, 'message' | 'retryAfterSec'>
@@ -152,7 +154,8 @@ function missingAtStep({ step, blockedRequests, provider, mailed }: SignInFacts)
  *  6. A rate limit that any request ran into, except at a code step.
  *  7. A completed sign-in whose headers proved nothing.
  *  8. A mail the app was never asked for: an answer to the form Kovo sent instead says nothing of the account. A form that
- *     Kovo could not act on, because a window lay over it.
+ *     Kovo could not act on, because a window lay over it or, unless the provider calls the page's library too old, because
+ *     its button stayed off.
  *  9. What became of the typed values and the provider: no answer, a library the provider calls too old, accepted (with or
  *     without a way back to the app), refused, an error answer. The last answer counts.
  * 10. A page load that failed, or a page that cannot be read.
@@ -199,6 +202,8 @@ export function signInCause(facts: SignInFacts): SignInCause {
   if (stop.kind === 'covered') return { kind: 'unexplained' }
   // Before any advice on the account: a provider refuses the library of an app that is older than it allows, whoever signs in.
   if (answer?.codes.includes('clerk_js_outdated')) return { kind: 'sdk_outdated', answer }
+  if (stop.kind === 'button_off')
+    return { kind: 'button_off', ...missedScripts(facts.blockedRequests) }
   if (provider === 'accepted' && step === 'completion' && code !== null)
     return { kind: 'no_session_after_provider' }
   if (facts.whereabouts.kind === 'at_provider' && step === 'completion' && !stillAsks(facts))
