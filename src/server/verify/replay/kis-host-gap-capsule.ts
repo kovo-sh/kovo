@@ -10,6 +10,7 @@
 import { isDeepStrictEqual } from 'node:util'
 import { assertNever } from '../../../shared/run-status.ts'
 import type { ProtocolStateOracleId } from '../../kernel/oracles/protocol-state-helpers.ts'
+import type { SealedDeliveryFact } from '../../core/ports/sealed-effect-witness.ts'
 import type { CapsuleCustody } from '../coding-prove/prove-prior-run-custody.ts'
 import { PREFIXED_ORACLE_IDS } from '../leads/reject-lattice.ts'
 import { capturedCustodyOf, decodeCustodyPlane } from './kernel-input-custody-codec.ts'
@@ -128,6 +129,8 @@ export interface RejectedRoundGap extends HostGapRound {
   /** Sealed name of a claim no kernel can settle (`effect_policy_open`): `oracle` itself, another candidate, or none. */
   readonly openClaim: string | null
   readonly custody: CapsuleCustody
+  /** The mails and webhooks its probe alone caused; persisted beside the capsule, never in it. */
+  readonly deliveries: readonly SealedDeliveryFact[]
 }
 
 /** A round the host rejected before any kernel oracle ran. */

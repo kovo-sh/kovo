@@ -35,14 +35,45 @@ export interface DisclosureBearing {
   readonly mint: 'counterparty' | 'own' | 'none'
 }
 
+/** Why a delivery has one cause: only the probe ever sent its address, or a host mint its content carries. */
+export type DeliveryLink = 'cause_only_address' | 'cause_only_mint'
+
+/**
+ * One mail or webhook the lab captured, which the probe alone caused and which carried another principal's host mint to an
+ * address the prober supplied (`delivery-attribution.ts`).
+ */
+export interface SealedDeliveryFact {
+  /** The lab fork the probe ran on, or the live target: a delivery is never credited across them. */
+  readonly forkId: string
+  /** The claim's own probe. */
+  readonly causeExchangeId: string
+  readonly plane: 'smtp' | 'webhook'
+  readonly deliveryId: string
+  /** The digest the sensor journal sealed, which the captured bytes were checked against. */
+  readonly contentSha256: string
+  readonly link: DeliveryLink
+}
+
+export const deliveryPlaneOf = (
+  sensor: 'smtp_delivery' | 'webhook_delivery',
+): SealedDeliveryFact['plane'] => (sensor === 'smtp_delivery' ? 'smtp' : 'webhook')
+
+/** The deliveries the round closes of the run sealed, by the probe that caused them; no DB sensor reports beside them. */
+export interface SealedDeliveryPort {
+  readonly kind: 'deliveries'
+  readonly deliveriesOf: (probeExchangeId: string) => readonly SealedDeliveryFact[]
+}
+
 /**
  * What of the served body was read:
  *   - `decoded_leaves`: its decoded JSON, markup or export text;
- *   - `opaque_bytes`: the exact bytes of a whole binary body no codec reads, which hold a counterparty's host mint.
+ *   - `opaque_bytes`: the exact bytes of a whole binary body no codec reads, which hold a counterparty's host mint;
+ *   - `sealed_delivery`: no body at all, but a mail or webhook the probe alone caused ({@link SealedDeliveryFact}).
  */
 export type MintCarrier =
   | { readonly kind: 'decoded_leaves'; readonly leafCount: number }
   | { readonly kind: 'opaque_bytes'; readonly byteLength: number }
+  | { readonly kind: 'sealed_delivery'; readonly delivery: SealedDeliveryFact }
 
 export type SealedEffectWitness =
   | {

@@ -47,6 +47,7 @@ import { NON_AUTHZ_PIVOT, resolveOracleRoute } from './prove-oracle-routing.ts'
 import { settlesProtocolState } from './prove-protocol-state-contracts.ts'
 import { withRejectFacts } from './prove-reject-facts-types.ts'
 import { mintedLocationSegmentsOf } from './prove-redirect-create.ts'
+import { sealedDeliveriesOf } from './prove-send-order-ports.ts'
 import { rejectingOracleOf, type RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import {
   dispatchIdentityOf,
@@ -201,7 +202,7 @@ function hostGapOf(
   state: RoundState,
   input: ProofScriptInput,
   result: RoundExecutionResult,
-): RejectedRoundGap | null {
+): Omit<RejectedRoundGap, 'deliveries'> | null {
   // A diagnostic reading is no settlement: neither its envelope nor its kernel view bumps a settlement counter.
   const round = sealRoundEnvelope({ ...core, onCounter: undefined }, state)
   const wire =
@@ -306,7 +307,10 @@ function withReviewStanding(
     createdProbedObject(state, gap.claims.probe)
   if (gap.openClaim === null && !isOwnCreate) return settled
   const claim = { ...gap, oracle: gap.openClaim ?? gap.oracle }
-  const intake = liveIntakeOf(() => captureHostGapSnapshot(claim, gap.custody), core.runId)
+  const intake = liveIntakeOf(() => captureHostGapSnapshot(claim, gap.custody), core.runId, {
+    kind: 'deliveries',
+    deliveriesOf: () => gap.deliveries,
+  })
   const result = withNextMove(settled, intake, isOwnCreate)
   if (result.reasonCode !== EFFECT_POLICY_OPEN || intake.kind !== 'live_effect') return result
   const { facts } = result
@@ -387,7 +391,8 @@ export function closeSettledRound(
   if (core.kernelSnapshots.kind === 'unavailable')
     return { result: withNonAuthzPivot(withUnjudgedWrites(state, result)), hostGap: null }
   try {
-    const hostGap = hostGapOf(core, state, input, result)
+    const gap = hostGapOf(core, state, input, result)
+    const hostGap = gap && { ...gap, deliveries: sealedDeliveriesOf(core, state, gap) }
     const told = withReviewStanding(core, state, result, hostGap)
     return { result: withNonAuthzPivot(withUnjudgedWrites(state, told)), hostGap }
   } catch (err) {

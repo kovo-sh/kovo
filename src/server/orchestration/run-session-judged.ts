@@ -61,6 +61,7 @@ import {
   type Tier2JudgedPass,
 } from '../verify/policy-corroboration/attorney-runner.ts'
 import { acquittedReviewIn } from '../verify/policy-corroboration/acquittal-cache.ts'
+import { SealedDeliveryFactsRepository } from '../storage/repos/sealed-delivery-facts.ts'
 import type { SealedEffectSource } from '../verify/policy-corroboration/thin-wire-effect.ts'
 import type { ProviderStrainFeed } from '../verify/policy-corroboration/attorney-burst-pacer.ts'
 import type { PinnedRepo, RepoIntakePin } from '../verify/policy-corroboration/intake-pin.ts'
@@ -242,6 +243,7 @@ function countReview(session: Tier2JudgedSession, summary: PassSummary): void {
   )
   trace.count('policy.review.effect.db_row', db_row)
   trace.count('policy.review.mint_carrier.opaque_bytes', opaque_bytes)
+  trace.count('policy.review.mint_carrier.sealed_delivery', summary.effects.sealed_delivery)
   trace.count('policy.review.source_only', summary.sourceOnly.length)
   trace.count('policy.review.candidates_argued', summary.argued)
   trace.count('policy.review.witnesses_settled', summary.witnessesSettled)
@@ -406,11 +408,17 @@ export const observedDenialsReaderOf = (
     ...{ flips: evidence.authority.flips, readExchange: evidence.readExchange },
   })
 
-/** No sensor reports beside the capsules: a DB bracket is sealed in the capsule it was read around (`db-row-effect.ts`). */
-export const sealedEffectsOf = ({ run }: Pick<Tier2JudgedSession, 'run'>): SealedEffectSource => ({
-  runId: run.id,
-  port: { kind: 'wire_only' },
-})
+/**
+ * Only the deliveries the round closes sealed report beside the capsules: a DB bracket is sealed in the capsule it was read
+ * around (`db-row-effect.ts`).
+ */
+export const sealedEffectsOf = ({
+  run: { id: runId },
+  graph,
+}: Pick<Tier2JudgedSession, 'run' | 'graph'>): SealedEffectSource => {
+  const sealed = new SealedDeliveryFactsRepository(graph.storage, runId)
+  return { runId, port: { kind: 'deliveries', deliveriesOf: id => sealed.ofProbe(id) } }
+}
 
 /** `open` with one lead per probe exchange its review would argue, and what each kept lead is argued on. Records nothing. */
 export const reviewChoicesOf = (
