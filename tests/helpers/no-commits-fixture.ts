@@ -84,16 +84,21 @@ export interface NoCommitsFixture {
   dispose(): void
 }
 
+/** A registry whose `local` is open: the checks run here whatever registry the test host has. */
+export const OPEN_REGISTRY = JSON.stringify({ nodes: ['local'] })
+
 /** The classifier deps of the fixture at `root` (repo at `<root>/repo`). */
 export const fixtureDeps = (root: string): NoCommitsDeps => ({
   repoRoot: join(root, 'repo'),
   git,
-  // As on a placed pool node: the checks run here whatever registry the test host has.
-  env: { ...COMPILE_CACHE_ENV, KOVO_TMPDIR: join(root, 'kovo-tmp'), KOVO_POOL_REMOTE: '1' },
+  env: {
+    ...COMPILE_CACHE_ENV,
+    ...{ KOVO_TMPDIR: join(root, 'kovo-tmp'), KOVO_COMPUTE_POOL: OPEN_REGISTRY },
+  },
   inLease: fileInLease,
   say: () => {},
   runHeavy: () => {
-    throw new Error('placed on a pool node: nothing is offloaded')
+    throw new Error('the local node is open: nothing is offloaded')
   },
 })
 

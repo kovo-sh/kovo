@@ -637,7 +637,7 @@ function bootstrapFixture(
     symlinkSync(join(REPO_ROOT, 'src'), join(repo, 'src'))
     // Its two libraries; the node-pin one resolves through the symlink to this repo's `mise.toml` pin.
     mkdirSync(join(repo, 'scripts', 'lib'))
-    for (const name of ['node-runtime-pin.mts', 'guest-image-gaps.mts']) {
+    for (const name of ['node-runtime-pin.mts', 'guest-image-gaps.mts', 'git-floor.mts']) {
       const lib = join('scripts', 'lib', name)
       symlinkSync(join(REPO_ROOT, lib), join(repo, lib))
     }
