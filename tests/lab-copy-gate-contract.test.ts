@@ -42,12 +42,17 @@ test('the gate loads no installed package: nothing is installed beside it', () =
   // The set grows while it is walked.
   for (const file of files) {
     const code = stripTypeScriptTypes(readFileSync(new URL(file), 'utf8'))
-    for (const [, name = ''] of code.matchAll(/^(?:import|export|\})(?:[^'\n]* from)? '([^']+)'/gm)) {
+    for (const [, name = ''] of code.matchAll(
+      /^(?:import|export|\})(?:[^'\n]* from)? '([^']+)'/gm,
+    )) {
       assert.ok(name.startsWith('.') || name.startsWith('node:'), `${file} loads ${name}`)
       if (name.startsWith('.')) files.add(new URL(name, file).href)
     }
   }
-  assert.ok([...files].some(file => file.endsWith('/lab-sqlite-places.ts')), 'it walks the graph')
+  assert.ok(
+    [...files].some(file => file.endsWith('/lab-sqlite-places.ts')),
+    'it walks the graph',
+  )
 })
 
 test('each of the four requests is read as it is', () => {
