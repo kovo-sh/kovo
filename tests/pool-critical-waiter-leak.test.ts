@@ -1,15 +1,22 @@
 /**
  * A critical pre-enqueue pick drops its admission-board waiter whenever it stops waiting (pool-critical-waiter
- * `dropCriticalWait`, owner-scoped via pre-enqueue-shard-run `withCriticalWaitScope`): the headroom pass posts a
+ * `openCriticalWait`, owner-scoped via pre-enqueue-shard-run `withCriticalWaitScope`): the headroom pass posts a
  * `pre-enqueue-check:critical` waiter on every candidate node while it waits; falling through to a floor pick, timing
  * out or throwing must take it down, so a later normal pick on a free node places instead of yielding to a stale waiter.
- * Real `pickWithLeases` / `dropCriticalWait` over one in-memory lease store + board; the rest of the libs are stubs.
+ * A post-job offload's capacity wait (post-job-capacity-wait) keeps the same promise on every way out.
+ * Real `pickWithLeases` / `openCriticalWait` over one in-memory lease store + board; the rest of the libs are stubs.
  */
 import assert from 'node:assert/strict'
-import { describe, it } from 'node:test'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { after, describe, it } from 'node:test'
 
+import { priorityBoard } from '../scripts/lib/pool-critical-waiter.mts'
 import { createMemoryLeaseStore } from '../scripts/lib/pool-leases.mjs'
 import { memoryBoard, type WaiterBoard } from '../scripts/lib/pool-scheduler-priority.mts'
+import { offloadWithCapacityWait } from '../scripts/lib/post-job-capacity-wait.mts'
+import { runOnPoolNodeAtRef } from '../scripts/lib/post-job-remote-offload.mts'
 import { joinShardLine } from '../scripts/lib/pre-enqueue-shard-line.mts'
 import {
   placePreEnqueuePeers,
@@ -21,7 +28,7 @@ type Decision = { action: string; reason?: string; node?: string; behind?: strin
 type LeaseOpts = { store?: unknown; board: WaiterBoard; env?: Record<string, string> }
 type Lib = Parameters<typeof placePreEnqueuePeers>[0]
 type PoolRow = Parameters<typeof placePreEnqueuePeers>[1][number]
-const { pickWithLeases, dropCriticalWait } = (await import(
+const { pickWithLeases, openCriticalWait } = (await import(
   '../scripts/pool-scheduler.mjs' as string
 )) as {
   pickWithLeases: (
@@ -29,7 +36,7 @@ const { pickWithLeases, dropCriticalWait } = (await import(
     opts: Row,
     leaseOpts: LeaseOpts,
   ) => { decision: Decision; lease: null | { id: string } }
-  dropCriticalWait: (job: string, ownerPid: number, leaseOpts: LeaseOpts) => void
+  openCriticalWait: (job: string, ownerPid: number, leaseOpts: LeaseOpts) => () => void
 }
 
 const GB = 1024 * 1024
@@ -83,7 +90,7 @@ function criticalLib(floor: 'place' | 'throw') {
     roleAdmittedNodes: (nodes: Row[]) => nodes,
     pickWithLeases: (nodes: Row[], o: Row) =>
       pickWithLeases(nodes, { ...o, priority: 'critical' }, { store, board, env: {} }),
-    dropCriticalWait: (job: string, pid: number) => dropCriticalWait(job, pid, { board }),
+    openCriticalWait: (job: string, pid: number) => openCriticalWait(job, pid, { board }),
     shardFloorStragglerCheck: (n: { name: string }) => ({
       node: n.name,
       containers: null,
@@ -217,5 +224,125 @@ describe('a critical pre-enqueue pick never leaves a stale board waiter', () => 
     )
     assert.equal(coding.action, 'place', JSON.stringify(coding))
     assert.equal(coding.node, 'kovo-slow')
+  })
+})
+
+const ROOT = resolve(import.meta.dirname, '..')
+const SUITE = 'merge-train-check'
+const tmp = mkdtempSync(join(tmpdir(), 'critical-waiter-'))
+after(() => rmSync(tmp, { recursive: true, force: true }))
+
+/**
+ * A critical post-job offload whose `pick` is the real `pickWithLeases` on a board of its own; `nodes[i]` is the
+ * node pick i sees (the last repeats), or the error its transport throws. `between`: the board's waiters at each sleep.
+ */
+function offloadRig(nodes: readonly (Row | Error)[], cwd = ROOT) {
+  const ledger = join(mkdtempSync(join(tmp, 'rig-')), 'leases.json')
+  const env = { ...process.env, KOVO_JOB_PRIORITY: 'critical', KOVO_POOL_LEASES_PATH: ledger }
+  const board = priorityBoard(env)
+  const store = createMemoryLeaseStore()
+  const between: number[] = []
+  let [picks, now] = [0, 0]
+  const run = {
+    label: 'suite',
+    cwd,
+    env,
+    timeoutMs: 45_000,
+    say: () => {},
+    jobKind: SUITE,
+    baseRef: 'HEAD',
+    argv: ['true'],
+    writes: [],
+    requiredCap: null,
+    scheduler: (args: readonly string[]) => {
+      if (args[0] !== 'pick') return { status: 0, stdout: '{}', stderr: '' }
+      const at = nodes[Math.min(picks++, nodes.length - 1)]!
+      if (at instanceof Error) throw at
+      const pid = Number(args[args.indexOf('--lease-pid') + 1])
+      const job = args[args.indexOf('--job') + 1]
+      const { decision, lease } = pickWithLeases([at], { job, leasePid: pid }, { store, env, board })
+      const d = { ...decision, leaseId: lease?.id }
+      return { status: 0, stdout: JSON.stringify(d), stderr: '' }
+    },
+  }
+  const clock = {
+    now: () => now,
+    sleep: (ms: number) => {
+      between.push(board.list().length)
+      now += ms
+    },
+    mark: () => ({ path: null, offset: 0 }),
+    wake: () => 'journal_off' as const,
+  }
+  /** What another process's low-priority pre-queue Docker suite is told on a free node. */
+  const lowSuite = () =>
+    pickWithLeases(
+      [node()],
+      { job: SUITE, priority: 'low', leasePid: process.ppid, noLease: true },
+      { store: createMemoryLeaseStore(), board, env: {} },
+    ).decision
+  const wait = () => offloadWithCapacityWait({ ...run, clock }, () => runOnPoolNodeAtRef(run))
+  return { run, board, between, lowSuite, wait }
+}
+
+describe('two critical waits of one process for one job share the waiter', () => {
+  const pick = (lib: Lib, at: PoolRow) =>
+    lib.pickWithLeases([at], { job: 'pre-enqueue-check', minHeadroom: 0.25, leasePid: process.pid })
+
+  for (const end of ['gives up', 'places'] as const)
+    it(`the first ${end}: the second keeps its waiter until it ends too`, async () => {
+      const { lib, board } = criticalLib('place')
+      const second = Promise.withResolvers<void>()
+      const waiting = withCriticalWaitScope(lib, async () => {
+        await quiet(() => pick(lib, node(6)))
+        await second.promise
+      })
+      await withCriticalWaitScope(lib, async () => {
+        const { lease } = await quiet(() => pick(lib, node(end === 'places' ? 110 : 6)))
+        assert.equal(lease !== null, end === 'places')
+      })
+      assert.equal(board.list().length, 1, 'the second wait still stands on the board')
+      second.resolve()
+      await waiting
+      assert.equal(board.list().length, 0)
+    })
+})
+
+describe('a critical post-job offload never leaves a stale board waiter', () => {
+  it('given up after its time is spent: the waiter stood between the picks and is gone after', async () => {
+    const r = offloadRig([node(6)])
+    const out = await quiet(r.wait)
+    assert.ok(out.where === 'unplaced' && out.cause === 'capacity', JSON.stringify(out))
+    assert.match(out.reason, /capacity wait spent/)
+    assert.ok(r.between.length > 0 && r.between.every(n => n === 1), `${r.between}`)
+    assert.equal(r.board.list().length, 0)
+    assert.equal((await quiet(r.lowSuite)).action, 'place')
+  })
+
+  it('a pick that throws after a waiting one', async () => {
+    const r = offloadRig([node(6), new Error('transport broke')])
+    await assert.rejects(quiet(r.wait), /transport broke/)
+    assert.deepEqual(r.between, [1])
+    assert.equal(r.board.list().length, 0)
+  })
+
+  it('a repo the pool does not serve', async () => {
+    const r = offloadRig([node(6)], tmp)
+    const out = await quiet(r.wait)
+    assert.match(out.where === 'unplaced' ? out.reason : '', /repo-not-pool-served/)
+    assert.equal(r.board.list().length, 0)
+  })
+
+  it('placed after a wait', async () => {
+    const r = offloadRig([node(6), node()])
+    assert.equal((await quiet(r.wait)).where, 'remote')
+    assert.deepEqual(r.between, [1])
+    assert.equal(r.board.list().length, 0)
+  })
+
+  it('a single pick without a capacity wait', async () => {
+    const r = offloadRig([node(6)])
+    assert.equal((await quiet(() => runOnPoolNodeAtRef(r.run))).where, 'unplaced')
+    assert.equal(r.board.list().length, 0)
   })
 })

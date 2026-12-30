@@ -58,6 +58,7 @@ export function refreshTpBaseline(
   const label = `node ${args.join(' ')}`
   const placed = {
     label: 'tp-invariance-baseline',
+    jobKind: 'merge-train-check',
     cwd,
     env,
     timeoutMs: KERNEL_REVIEW_CHILD_TIMEOUT_MS,
@@ -70,7 +71,6 @@ export function refreshTpBaseline(
         ...placed,
         argv: [process.execPath, ...args],
         writes: [TP_BASELINE_REL],
-        jobKind: 'merge-train-check',
         requiredCap: null,
         runLocal: argv => {
           const bounds = { timeout: placed.timeoutMs, killSignal: 'SIGKILL' } as const
