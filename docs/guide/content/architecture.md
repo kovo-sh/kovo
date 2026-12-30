@@ -2,8 +2,8 @@
 id: overview
 title: How Kovo Works
 subtitle: AI agents write the tests. Kovo runs them and verifies the proof.
-nextLabel: Roadmap
-nextHref: ./roadmap.html
+nextLabel: Setup
+nextHref: ./setup.html
 ---
 
 <p class="lead">
