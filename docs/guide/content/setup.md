@@ -29,6 +29,8 @@ Your agent installs Kovo, starts a private copy of your app and tells you when i
 
 Run this in the folder of your app. You need Node.js {{NEEDS_NODE}} or newer.
 
+This works from Kovo 0.0.7 on. Until that is out, use the installer below.
+
 :::tabs
 == macOS / Linux
 
@@ -42,8 +44,6 @@ npx @kovo-sh/cli setup
 npx.cmd @kovo-sh/cli setup
 ```
 :::
-
-Until Kovo 0.0.7 is out, use the installer below instead.
 
 **Without Node.js,** run the installer as your normal user:
 
@@ -63,7 +63,11 @@ Until Kovo 0.0.7 is out, use the installer below instead.
 
 Then open a new terminal in the folder of your app and run `kovo setup`. If it stops, run it again: it goes on where it was.
 
-Setup needs a file that says how to start your app. A coding agent writes it for you. To write it yourself, run `kovo guide lab-file`.
+Setup needs a file that says how to start your app. A coding agent writes it for you. To write it yourself:
+
+1. Read `kovo guide lab-file` and write the file.
+2. Run `kovo lab boot`, and again until it says that the lab is healthy.
+3. Run `kovo setup` once more.
 
 ## System requirements {#requirements}
 
@@ -99,6 +103,10 @@ Run `kovo status`: it says what to do next.
 
 :::details The terminal does not know `kovo`
 Open a new terminal.
+:::
+
+:::details You have no OpenRouter account yet
+Run `kovo setup --skip-model-key`. Everything works except scans, and you can connect OpenRouter later.
 :::
 
 :::details The OpenRouter link has ended
