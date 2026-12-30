@@ -85,7 +85,7 @@ test('an image that ships no program at all is searched from outside: the log sa
   assert.deepEqual([files, gaps], [['/data/app'], []])
   assert.deepEqual(notes, [
     'sqlite discovery@app: the image has no usable find: read from outside',
-    'sqlite discovery@app: in memory, not looked at: /dev/shm',
+    'sqlite discovery@app: /dev/shm: in memory, not looked at',
   ])
 })
 
@@ -121,10 +121,37 @@ test('a database in memory is found by the container, and is a gap when its imag
   const { files, gaps } = await discovered(t, { ...app, image: 'without_find' })
   assert.deepEqual(files, [])
   assert.deepEqual(gaps, [
+    'db_unreachable: sqlite discovery@app: /ram: in memory, not looked at',
     'db_unreachable: sqlite discovery@app: DATABASE_URL: a file in memory, not looked at',
   ])
   // `/dev/shm` alone is no folder of the app's, so only the setting leads there.
   const shared = { DATABASE_URL: 'sqlite:////dev/shm/node_modules/app.db' }
   const file = '/dev/shm/node_modules/app.db'
   assert.deepEqual(await discovered(t, { env: shared, files: [file] }), only(file))
+})
+
+test('a declared folder in memory that nothing could look at is a gap, though no setting leads there', async t => {
+  const app = { tmpfs: ['/ram'], files: ['/data/app.db', '/ram/in-code.db'] }
+  assert.deepEqual((await discovered(t, app)).files, app.files)
+  const { files, gaps } = await discovered(t, { ...app, image: 'without_find' })
+  assert.deepEqual(files, ['/data/app.db'])
+  assert.deepEqual(gaps, ['db_unreachable: sqlite discovery@app: /ram: in memory, not looked at'])
+})
+
+test('a placeholder that no file found fits is an unread database, never a file that is not made yet', async t => {
+  const paths = [
+    '/%kernel.project_dir%/var/state_%kernel.environment%.db',
+    '/${STATE_DIR}/state.db',
+    '//opt/$APP_ENV/state.db',
+    '/{{ state_dir }}/state.db',
+    '//opt/my%20state.db',
+  ]
+  for (const image of ['with_find', 'without_find'] as const)
+    for (const path of paths) {
+      const env = { DATABASE_URL: `sqlite://${path}` }
+      const { files, gaps } = await discovered(t, { env, files: ['/data/other.db'], image })
+      assert.deepEqual(files, ['/data/other.db'], path)
+      const gap = 'DATABASE_URL: a placeholder that no file found fits'
+      assert.deepEqual(gaps, [`db_unreachable: sqlite discovery@app: ${gap}`], path)
+    }
 })
