@@ -127,7 +127,7 @@ export type GrantEvidenceTie =
   | 'tied'
   /** Nothing but its place in the round's window. */
   | 'window_position'
-  /** The actor's own bare safe read, whose answer set no session and sent the client nowhere. */
+  /** The actor's own bare safe read, whose answer set the probe no session and sent the client nowhere. */
   | 'inert_safe_read'
   /** The actor's own earlier try of the probed write on another object: it may have changed the actor's own role. */
   | 'earlier_try'
@@ -185,6 +185,19 @@ function mayHaveSetCredentialOf(f: KisFact, probe: KisFact): boolean {
 }
 
 /**
+ * The answer of `read` conferred nothing on the wire: inert (`inertSuccess`), a cookie it set aside when the probe provably
+ * ran under the credentials `read` itself sent (a rolling session). A redirect is never inert, nor a cookie of another fork.
+ */
+function isInertAnswer(read: KisFact, sealed: FactExchange, probe: KisFact): boolean {
+  if (inertSuccess(sealed)) return true
+  if (ranOnForeignFork(read, [probe]) || mayHaveSetCredentialOf(read, probe)) return false
+  const kept = Object.entries(sealed.responseHeaders).filter(
+    ([name]) => name.toLowerCase() !== 'set-cookie',
+  )
+  return inertSuccess({ ...sealed, responseHeaders: Object.fromEntries(kept) })
+}
+
+/**
  * The sealed exchanges behind `SEALED_GRANT_BEFORE_PROBE`: each is an effective grant (the kernel's own `isEffectiveGrant`) that is
  * not provably sent after the probe and either names the probe actor, names the probed object, or landed inside the
  * round's window (not provably before its anchor). The claim's own arms are no grant to the actor, and a control replays
@@ -231,9 +244,10 @@ export function grantCandidatesOf(
     const isBare = isBareSafeRead(f, sealed, round)
     const grantInput = isBare ? grantInputOf(f, sealed, probe) : 'none'
     const isNavigation = isBare && grantInput === 'none'
-    const isInert = isBare && grantInput !== 'names_issued_value' && inertSuccess(sealed)
+    const isInertRead = isBare && isInertAnswer(f, sealed, probe)
+    const isInert = isInertRead && grantInput !== 'names_issued_value'
     const isUnlocking = mayHaveUnlocked(f, round)
-    const isOnWire = mayGrant || isHostFlagged(f) || !isNavigation || !inertSuccess(sealed)
+    const isOnWire = mayGrant || isHostFlagged(f) || !isNavigation || !isInertRead
     if (!isOnWire && !isUnlocking && !namesGrantRoute(f, sealed)) return null
     const basis = isOnWire || isUnlocking ? 'wire' : 'route_word'
     const tie = isInert && !isUnlocking ? 'inert_safe_read' : 'tied'
