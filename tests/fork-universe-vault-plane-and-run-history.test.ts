@@ -163,7 +163,10 @@ describe('2. what the run already knew before the round', () => {
     const attested = { kind: 'attested', persona: 'member', identities: ['member', EMAIL] } as const
     assert.deepEqual(isHandover(EMAIL, {}), HANDED, 'the capsule alone')
     assert.deepEqual(isHandover(EMAIL, { personaIdentities: [attested] }), OWN)
-    assert.deepEqual(isHandover('other.two+qa8@app-a.test', { personaIdentities: [attested] }), HANDED)
+    assert.deepEqual(
+      isHandover('other.two+qa8@app-a.test', { personaIdentities: [attested] }),
+      HANDED,
+    )
     const unattested = { kind: 'unattested', persona: EMAIL, reason: 'host_unattested' } as const
     assert.deepEqual(isHandover(EMAIL, { personaIdentities: [unattested] }), HANDED, 'unattested')
   })
