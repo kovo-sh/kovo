@@ -260,6 +260,8 @@ describe('a whole scan', () => {
     const session = s.open('ahead', undefined, { backend, profiles: [profile()] })
     const prices = pricesOf(profile())
     const COST_USD = 0.05
+    /** One case's first request as measured: the review standard and tools, then its case file. */
+    const MEASURED_BYTES = 36_600
     const judged: string[] = []
     let sized = 0
     const reviewer = scripted(async brief => {
@@ -272,10 +274,11 @@ describe('a whole scan', () => {
       return ACQUITS
     })
     // Enough to start a case for as long as less than twelve and a half were charged.
-    setBudget(s, prices.callUsd(34_000, null) + prices.checkUsd(34_000, null) + 12.5 * COST_USD)
+    const startUsd = prices.callUsd(MEASURED_BYTES, null) + prices.checkUsd(MEASURED_BYTES, null)
+    setBudget(s, startUsd + 12.5 * COST_USD)
     await close(s, reviewer, { session })
 
-    assert.ok(Math.abs(sized - 34_000) < 2_000, `a case is ${sized} bytes`)
+    assert.ok(Math.abs(sized - MEASURED_BYTES) < 2_000, `a case is ${sized} bytes`)
     assert.ok(judged.length >= 10 && judged.length < 30, `${judged.length} judged`)
     assert.deepEqual(judged.slice(0, 10), Array(10).fill('POST'), 'what changed state goes first')
     const notJudged = 30 - judged.length
