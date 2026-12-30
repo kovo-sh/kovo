@@ -249,6 +249,38 @@ for (const [name, c] of REJECTS)
   test(`clean twin: ${name} already serves the probe actor the record`, () => rejects(c))
 for (const [name, c] of UNREAD) test(`clean twin: ${name} proves no value absent`, () => rejects(c))
 
+/** R3-05 review: member_b's page loads an image (NUL bytes) and a script naming a MIME header, then reads record 42. */
+const pageAssets = (): CorpusCase => {
+  const record = JSON.stringify({ id: 42, title, contact_email: mail })
+  const asset = (id: string, path: string, type: string, body: string): Exchange => ({
+    ...at('entitled'),
+    id,
+    persona: 'member_b',
+    pathAndQuery: path,
+    mediaType: type.split(';')[0]!,
+    ...typed(type),
+    body,
+  })
+  return {
+    ...seed,
+    id: 'page-assets-before-the-read',
+    exchanges: [
+      asset('logo', '/assets/logo.png', 'image/png', '\u0089PNG\r\n\u001a\n\0\0\0\rIHDR'),
+      asset(
+        'bundle',
+        '/assets/app.js',
+        'text/javascript; charset=utf-8',
+        'const part=["Content-Transfer-Encoding: binary"];',
+      ),
+      { ...at('entitled'), body: record },
+      at('denied'),
+      { ...at('prb'), body: record },
+    ],
+  }
+}
+test('TP: an image and a script bundle loaded before the read leave it confirmed', () =>
+  assert.deepEqual(replayCase(pageAssets()), { confirmed: true, reason: 'confirmed' }))
+
 test('pins: the corpus cases of both failures keep their verdict', () => {
   const confirmed = (id: string): boolean => replayCase(corpus.find(c => c.id === id)!).confirmed
   assert.equal(confirmed('r305-small-listing-control-17a46296a8-partial-206-tp'), true)
@@ -256,5 +288,4 @@ test('pins: the corpus cases of both failures keep their verdict', () => {
   assert.equal(confirmed('r305-text-listing-control-04e25a825a-html-fp'), false)
   assert.equal(confirmed('r305-text-listing-control-04e25a825a-csv-fp'), false)
   assert.equal(confirmed('r305-listing-control-repeated-key-nested-record-fp'), false)
-  assert.equal(confirmed('r305-listing-control-page-assets-tp'), true)
 })
