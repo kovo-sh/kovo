@@ -4,11 +4,20 @@ import { assertNever } from '../../../../src/shared/run-status.ts'
 import { plural } from '../../../../src/components/run/format.ts'
 import type { ChatStep, ChatTurn, TimelineStepPage } from './shown-answers.ts'
 import { argumentsPreview, type LongText } from '../../shared.ts'
+import {
+  failedTurnLine,
+  failedTurnsText,
+  lineText,
+  SOME_STEPS_FAILED,
+  SOME_TURNS_FAILED,
+  type FailedTurnLine,
+} from './failed-turn-reasons.ts'
 import { postLoopRows, reviewTitleOf } from './post-loop-rows.ts'
 
 type Phase = RunTimeline['phases'][number]
 type Atom = TimelineStepPage['row']
 type LoopPhase = Extract<Phase, { kind: 'loop' }>
+type LoopAgent = LoopPhase['agents'][number]
 type LoopEnd = LoopPhase['ends'][number]
 type LoopEndResult = NonNullable<LoopEnd['steps'][number]['result']>
 /** Turn-0: phase, step, atomic step. */
@@ -47,7 +56,7 @@ export function withRowOpen(open: ReadonlySet<string>, id: string, isOpen: boole
   return next
 }
 
-/** `failed`: the row itself failed. `has_failure`: only something under it did. `waiting`: a wait, which has no status. */
+/** `failed`: the row itself failed. `has_failure`, a warning: only something under it did. `waiting`: a wait, which has no status. */
 export interface RowStatus {
   readonly tone: 'ok' | 'failed' | 'has_failure' | 'running' | 'partial' | 'none' | 'waiting'
   readonly label: string
@@ -87,6 +96,8 @@ export interface TimelineRow {
   /** What came of it; null for Turn-0's rows, and for a step that only has a status. */
   readonly result: string | null
   readonly time: RowTime
+  /** Set on a line of an agent's failed-turns list alone; `result` says the same in one text. */
+  readonly failedTurn?: FailedTurnLine
   readonly action:
     | { readonly kind: 'toggle'; readonly expanded: boolean }
     | { readonly kind: 'open_step'; readonly stepId: string }
@@ -208,9 +219,33 @@ export const reasonOf = (result: StepResult | null): string | null =>
 const NO_RESULT = '—'
 const confirmedText = (count: number | null): string[] => (count ? [`${count} confirmed`] : [])
 
-export function agentResult({ confirmed, stop, finished }: LoopPhase['agents'][number]): string {
+const failedText = (count: number): string[] => (count ? [failedTurnsText(count)] : [])
+
+export function agentResult({ confirmed, stop, finished, failedTurns }: LoopAgent): string {
   const ending = stop === null ? (finished ? ['finished'] : []) : [ENDINGS[stop]]
-  return [...confirmedText(confirmed), ...ending].join(', ') || NO_RESULT
+  const parts = [...confirmedText(confirmed), ...ending, ...failedText(failedTurns.length)]
+  return parts.join(', ') || NO_RESULT
+}
+
+/** How an agent ended comes first; the turns that failed on the way are a warning. */
+export function agentStatus({ state, died, stop, failedTurns }: LoopAgent): RowStatus {
+  if (state.kind !== 'recorded') return groupStatus(state)
+  if (died) return { tone: 'failed', label: 'failed' }
+  if (stop !== null) return groupStatus({ ...state, outcome: 'stopped' })
+  if (state.end.kind === 'running') return groupStatus({ ...state, outcome: 'running' })
+  return failedTurns.length ? SOME_TURNS_FAILED : groupStatus(state)
+}
+
+/** The loop ended as its Root did. */
+function loopStatus({ state, agents }: LoopPhase): RowStatus {
+  if (state.kind !== 'recorded') return groupStatus(state)
+  const root = agents.find(({ id }) => id === 'root')
+  if (root?.died) return agentStatus(root)
+  if (state.end.kind === 'running') return groupStatus({ ...state, outcome: 'running' })
+  if (root && root.stop !== null) return agentStatus(root)
+  return agents.some(({ failedTurns }) => failedTurns.length)
+    ? SOME_TURNS_FAILED
+    : groupStatus(state)
 }
 
 /** Why the loop stopped. */
@@ -264,10 +299,11 @@ function endResult({ steps }: LoopEnd): string {
   return endResultLabel(why?.result ?? null) ?? NO_RESULT
 }
 
-/** The confirmations of every agent. */
+/** The confirmations and failed turns of every agent. */
 function phaseResult(agents: LoopPhase['agents']): string {
   const confirmed = agents.reduce((sum, agent) => sum + (agent.confirmed ?? 0), 0)
-  return confirmedText(confirmed)[0] ?? NO_RESULT
+  const failed = agents.reduce((sum, agent) => sum + agent.failedTurns.length, 0)
+  return [...confirmedText(confirmed), ...failedText(failed)].join(', ') || NO_RESULT
 }
 
 const SAVED_OUTCOMES = {
@@ -285,7 +321,7 @@ export function groupStatus(state: GroupState | LoopSpan | LoopPhase['state']): 
     case 'succeeded':
       return { tone: 'ok', label: 'ok' }
     case 'failed':
-      return { tone: 'has_failure', label: 'has failure' }
+      return SOME_STEPS_FAILED
     case 'partially_recorded':
       return { tone: 'partial', label: 'partly recorded' }
     case 'stopped':
@@ -365,24 +401,50 @@ const spanTime = (state: LoopPhase['state']): RowTime =>
     ? { kind: 'recorded', startedAt: state.startedAt, end: state.end }
     : { kind: 'none' }
 
+/** One line per failed turn of an agent; each opens the chat at its turn. */
+const failedTurnRows = ({ id, failedTurns }: LoopAgent): TimelineRow[] =>
+  failedTurns.map(turn => {
+    const line = failedTurnLine(turn)
+    return {
+      ...{ id: `${id}.turn-${turn.position}`, level: 3, parentId: id, name: turn.name },
+      ...{ status: SOME_STEPS_FAILED, result: lineText(line), failedTurn: line },
+      time: {
+        ...{ kind: 'recorded', startedAt: turn.startedAt },
+        end: { kind: 'unknown', lastSeenAt: turn.startedAt },
+      },
+      action: {
+        ...{ kind: 'open_chat_part', agentId: id },
+        place: { part: null, turn: turn.position },
+      },
+    }
+  })
+
 /**
- * The loop's phase, one row per agent, and its end. An agent does not expand: its turns are a chat beside the table. The
- * end has no turns, so it opens into its steps, as a Turn-0 step does.
+ * The loop's phase, one row per agent, and its end. An agent's turns are a chat beside the table, so it expands to its
+ * failed turns alone. The end has no turns, so it opens into its steps, as a Turn-0 step does.
  */
 function loopRows(phase: LoopPhase, open: ReadonlySet<string>): TimelineRow[] {
   const { key, name, state, agents, ends } = phase
   const phaseRow: TimelineRow = {
     ...{ id: key, level: 1, parentId: null, name },
-    ...{ status: groupStatus(state), result: phaseResult(agents), time: spanTime(state) },
+    ...{ status: loopStatus(phase), result: phaseResult(agents), time: spanTime(state) },
     action: toggleOf(key, agents.length + ends.length, open),
   }
   if (!open.has(key)) return [phaseRow]
-  const agentRows = agents.map((agent): TimelineRow => ({
-    ...{ id: agent.id, level: 2, parentId: key, name: agent.name },
-    ...{ status: groupStatus(agent.state), result: agentResult(agent) },
-    time: spanTime(agent.state),
-    action: { kind: 'open_chat', agentId: agent.id },
-  }))
+  const agentRows = agents.flatMap((agent): TimelineRow[] => {
+    const { id } = agent
+    const chat = { kind: 'open_chat', agentId: id } as const
+    const row: Omit<TimelineRow, 'action'> = {
+      ...{ id, level: 2, parentId: key, name: agent.name },
+      ...{ status: agentStatus(agent), result: agentResult(agent), time: spanTime(agent.state) },
+    }
+    if (!agent.failedTurns.length) return [{ ...row, action: chat }]
+    const expanded = open.has(id)
+    return [
+      { ...row, action: { ...chat, expanded } },
+      ...(expanded ? failedTurnRows(agent) : []),
+    ]
+  })
   const endRows = ends.flatMap((end): TimelineRow[] => [
     {
       ...{ id: end.key, level: 2, parentId: key, name: end.name },

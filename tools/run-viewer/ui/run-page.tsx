@@ -226,6 +226,7 @@ function LoadedTimeline({
           now={now}
           activeId={activeId}
           panelRowId={agent ?? step ?? null}
+          panelTurn={search.turn ?? null}
           isStepOpen={step !== undefined}
           onActivate={setActiveId}
           stepHref={stepId => stepHrefOf(runId, stepId, { open: openRows })}

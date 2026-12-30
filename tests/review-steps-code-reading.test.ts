@@ -490,7 +490,13 @@ test('the keyboard and the address reach the rows, and the table draws their pie
   const html = renderToStaticMarkup(
     createElement(TimelineTable, {
       ...{ timeline: { phases }, open, now: T0, activeId: null },
-      ...{ panelRowId: null, isStepOpen: false, stepHref: String, onActivate: () => {} },
+      ...{
+        panelRowId: null,
+        panelTurn: null,
+        isStepOpen: false,
+        stepHref: String,
+        onActivate: () => {},
+      },
       ...{ onOpenChange: () => {}, onOpenStep: () => {}, onOpenChat: () => {} },
     }),
   )

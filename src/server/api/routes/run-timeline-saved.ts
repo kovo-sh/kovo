@@ -255,7 +255,7 @@ export function withSavedAgents(
 ): RunTimeline {
   const rows = agents.map(({ id: agentId, name }) => ({
     ...{ id: agentId, name, state: FROM_TRANSCRIPT },
-    ...{ stop: null, finished: false, confirmed: null },
+    ...{ stop: null, finished: false, confirmed: null, died: false, failedTurns: [] },
   }))
   return {
     ...timeline,

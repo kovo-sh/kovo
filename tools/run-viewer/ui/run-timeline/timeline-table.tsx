@@ -2,12 +2,13 @@
  * The timeline as a network-panel-style tree: one row per phase, step and atomic step (in the
  * continuous loop: phase and agent, whose turns open as a chat), over one shared time axis.
  */
-import { useEffect, useRef } from 'react'
+import { Fragment, useEffect, useRef } from 'react'
 import type { KeyboardEvent, MouseEvent } from 'react'
 import type { RunTimeline } from '../../../../src/actions/run-timeline.ts'
 import { Icon } from '../../../../src/components/run/icons.tsx'
 import type { IconName } from '../../../../src/components/run/icons.tsx'
 import { cn } from '../../../../src/components/run/tw.ts'
+import type { FailedTurnLine } from './failed-turn-reasons.ts'
 import {
   barOf,
   barPartsOf,
@@ -24,17 +25,17 @@ import type { ChatPlace, RowStatus, TimeAxis, TimelineRow } from './model.ts'
 
 /** The minimum widths fit beside the side panel's default width in a 1440px window (`side-panel.tsx`). */
 const COLUMNS =
-  'grid min-w-[850px] grid-cols-[minmax(230px,1.5fr)_minmax(124px,.6fr)_minmax(150px,.8fr)_104px_92px_minmax(150px,2fr)]'
+  'grid min-w-[852px] grid-cols-[minmax(208px,1.5fr)_minmax(148px,.6fr)_minmax(150px,.8fr)_104px_92px_minmax(150px,2fr)]'
 /** With room in the Time column for "13 min work (8 min reading code), 12 min waiting", where the window has any to spare. */
 const SPLIT_COLUMNS =
-  'grid min-w-[850px] grid-cols-[minmax(230px,1.5fr)_minmax(124px,.5fr)_minmax(150px,.7fr)_104px_minmax(92px,1.8fr)_minmax(150px,1.5fr)]'
+  'grid min-w-[852px] grid-cols-[minmax(208px,1.5fr)_minmax(148px,.5fr)_minmax(150px,.7fr)_104px_minmax(92px,1.8fr)_minmax(150px,1.5fr)]'
 const CELL = 'flex min-w-0 items-center px-2.5'
 
 const WAIT_BAR = 'bg-fg-subtle/35'
 const TONES: Record<RowStatus['tone'], { icon: IconName; text: string; bar: string }> = {
   ok: { icon: 'check', text: 'text-ok-text', bar: 'bg-ok' },
   failed: { icon: 'alert', text: 'text-danger', bar: 'bg-danger' },
-  has_failure: { icon: 'alert', text: 'text-danger', bar: 'bg-fg-subtle' },
+  has_failure: { icon: 'alert', text: 'text-warn-text', bar: 'bg-fg-subtle' },
   running: { icon: 'play', text: 'text-accent-text', bar: 'bg-accent' },
   partial: { icon: 'minus', text: 'text-warn-text', bar: 'bg-fg-subtle' },
   none: { icon: 'minus', text: 'text-fg-subtle', bar: 'bg-fg-subtle' },
@@ -59,6 +60,7 @@ export function TimelineTable({
   now,
   activeId,
   panelRowId,
+  panelTurn,
   isStepOpen,
   stepHref,
   onActivate,
@@ -73,6 +75,8 @@ export function TimelineTable({
   activeId: string | null
   /** The row whose chat or details are open beside the table; for a step opened from a chat, the chat's agent. */
   panelRowId: string | null
+  /** The turn in view in that chat: its line among the agent's failed turns is marked. */
+  panelTurn: number | null
   /** Whether the panel shows a step, which then follows the keyboard from step to step. */
   isStepOpen: boolean
   stepHref: (stepId: string) => string
@@ -83,6 +87,11 @@ export function TimelineTable({
   onOpenChat: (agentId: string, place: ChatPlace | null) => void
 }) {
   const rows = timelineRows(timeline.phases, open)
+  const isOpenTurn = ({ failedTurn, parentId, action }: TimelineRow): boolean =>
+    failedTurn !== undefined &&
+    parentId === panelRowId &&
+    action.kind === 'open_chat_part' &&
+    action.place.turn === panelTurn
   const columns = rows.some(({ time }) => 'waits' in time) ? SPLIT_COLUMNS : COLUMNS
   const axis = timeAxis(timeline.phases, now)
   const active =
@@ -177,7 +186,9 @@ export function TimelineTable({
           aria-selected={
             row.action.kind === 'open_chat' || row.action.kind === 'open_step'
               ? row.id === panelRowId
-              : undefined
+              : row.failedTurn
+                ? isOpenTurn(row)
+                : undefined
           }
           tabIndex={row === active ? 0 : -1}
           data-row={row.id}
@@ -186,23 +197,33 @@ export function TimelineTable({
             'h-[26px] border-b border-line outline-none hover:bg-hover',
             'focus:bg-sel focus-visible:shadow-[inset_0_0_0_1px_var(--sel-line)]',
             row.action.kind !== 'none' && 'cursor-pointer',
-            row.id === panelRowId && 'bg-sel',
+            (row.id === panelRowId || isOpenTurn(row)) && 'bg-sel',
             row.status.tone === 'failed' ? 'text-danger' : 'text-fg',
           )}
           onFocus={() => onActivate(row.id)}
           onClick={event => onRowClick(event, row)}
         >
-          <NameCell row={row} stepHref={stepHref} onArrowClick={event => onArrowClick(event, row)} />
-          <span role="gridcell" className={cn(CELL, 'border-r border-line')}>
-            {row.status.tone !== 'waiting' && <StatusLabel status={row.status} />}
-          </span>
-          <span role="gridcell" data-result="" className={cn(CELL, 'border-r border-line')}>
-            {row.result !== null && (
-              <span className="truncate" title={row.result}>
-                {row.result}
+          {row.failedTurn ? (
+            <FailedTurnCell row={row} line={row.failedTurn} isOpen={isOpenTurn(row)} />
+          ) : (
+            <>
+              <NameCell
+                row={row}
+                stepHref={stepHref}
+                onArrowClick={event => onArrowClick(event, row)}
+              />
+              <span role="gridcell" className={cn(CELL, 'border-r border-line')}>
+                {row.status.tone !== 'waiting' && <StatusLabel status={row.status} />}
               </span>
-            )}
-          </span>
+              <span role="gridcell" data-result="" className={cn(CELL, 'border-r border-line')}>
+                {row.result !== null && (
+                  <span className="truncate" title={row.result}>
+                    {row.result}
+                  </span>
+                )}
+              </span>
+            </>
+          )}
           <span role="gridcell" className={cn(CELL, 'border-r border-line tabular-nums')}>
             {row.time.kind === 'recorded' ? fmtClock(row.time.startedAt) : '—'}
           </span>
@@ -225,6 +246,43 @@ const TimeText = ({ text }: { text: string }) => (
     {text}
   </span>
 )
+
+/** A failed turn and why, over the Name, Status and Result columns: no single one of them has room for the words. */
+function FailedTurnCell({
+  row: { level, name, result },
+  line: { count, causes },
+  isOpen,
+}: {
+  row: TimelineRow
+  line: FailedTurnLine
+  isOpen: boolean
+}) {
+  return (
+    <span
+      role="gridcell"
+      aria-colspan={3}
+      className={cn(CELL, 'col-span-3 gap-1.5 border-r border-line', INDENT[level])}
+    >
+      <span className="inline-flex w-3 flex-none justify-center text-warn-text">
+        <Icon name={isOpen ? 'chat' : 'alert'} size={12} />
+      </span>
+      <span className="flex-none font-medium">{name}</span>
+      <span className="min-w-0 truncate" title={result ?? undefined}>
+        {count !== null && `${count}: `}
+        {causes.map(({ text, note }, index) => (
+          <Fragment key={index}>
+            {index > 0 && ', '}
+            {text} <small className="text-[11px] text-fg-subtle">({note})</small>
+          </Fragment>
+        ))}
+      </span>
+    </span>
+  )
+}
+
+/** What the arrow of a row that opens a chat shows or hides. */
+const underRow = ({ level }: TimelineRow): string =>
+  level === 2 ? 'the failed turns of this agent' : 'the steps of this review'
 
 function NameCell({
   row,
@@ -252,7 +310,7 @@ function NameCell({
           // By keyboard, the arrow keys of the row do the same.
           <span
             data-arrow=""
-            title={expanded ? 'Hide the steps of this review' : 'Show the steps of this review'}
+            title={`${expanded ? 'Hide' : 'Show'} ${underRow(row)}`}
             className="-mx-1.5 inline-flex h-[25px] w-6 flex-none items-center justify-center hover:text-fg"
             onClick={onArrowClick}
           >

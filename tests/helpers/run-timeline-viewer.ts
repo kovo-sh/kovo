@@ -137,11 +137,12 @@ function timelineReaders(page: Page) {
       probe.remove()
       return color
     }, className)
-  /** Only the label of a row that merely contains a failure is red. */
-  const assertOnlyLabelRed = async (container: Locator) => {
-    const [danger, normal] = [await tokenColor('text-danger'), await tokenColor('text-fg')]
-    assert.notEqual(danger, normal)
-    assert.equal(await colorOf(container.getByText('has failure')), danger)
+  /** Only the label of a row that merely contains a failure is coloured, and as a warning. */
+  const assertOnlyLabelWarns = async (container: Locator, label: string) => {
+    const [warn, normal] = [await tokenColor('text-warn-text'), await tokenColor('text-fg')]
+    assert.notEqual(warn, normal)
+    assert.notEqual(warn, await tokenColor('text-danger'))
+    assert.equal(await colorOf(container.getByText(label)), warn)
     assert.equal(await colorOf(container), normal)
     for (const cell of [0, 2, 3, 4])
       assert.equal(await colorOf(container.getByRole('gridcell').nth(cell)), normal)
@@ -169,7 +170,7 @@ function timelineReaders(page: Page) {
   }
   return {
     ...{ step, closeStep, backToChat, row, focused },
-    ...{ colorOf, tokenColor, assertOnlyLabelRed, checkLayout },
+    ...{ colorOf, tokenColor, assertOnlyLabelWarns, checkLayout },
   }
 }
 

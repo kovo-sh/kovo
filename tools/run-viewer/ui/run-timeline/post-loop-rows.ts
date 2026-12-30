@@ -2,6 +2,7 @@
 import type { RunTimeline } from '../../../../src/actions/run-timeline.ts'
 import { assertNever } from '../../../../src/shared/run-status.ts'
 import { plural } from '../../../../src/components/run/format.ts'
+import { SOME_STEPS_FAILED } from './failed-turn-reasons.ts'
 import type { RowStatus, RowTime, TimelineRow } from './model.ts'
 import { THINNEST, tookIn, turnRows, type ReviewStep } from './review-turn-rows.ts'
 import { skipSentence } from './skip-reasons.ts'
@@ -19,7 +20,6 @@ type AtomRow = PostLoopPhase['steps'][number]['steps'][number] | PostLoopPhase['
 
 const OK: RowStatus = { tone: 'ok', label: 'ok' }
 const FAILED: RowStatus = { tone: 'failed', label: 'failed' }
-const HAS_FAILURE: RowStatus = { tone: 'has_failure', label: 'has failure' }
 const NOT_RUN: RowStatus = { tone: 'none', label: 'not run' }
 const NOT_REACHED: RowStatus = { tone: 'none', label: 'not reached' }
 const NOT_RECORDED: RowStatus = { tone: 'none', label: 'not recorded for this run' }
@@ -150,7 +150,7 @@ function spanStatus(state: SpanState): RowStatus {
     case 'succeeded':
       return OK
     case 'failed':
-      return HAS_FAILURE
+      return SOME_STEPS_FAILED
     case 'partially_recorded':
       return PARTLY
     default:
@@ -210,7 +210,7 @@ const passChild =
 /** Over the rows of "Disconnect from the target" or "Prepare the review". */
 function stepsStatus(steps: readonly PassStep[], live: boolean): RowStatus {
   const has = (kind: PassStep['state']['kind']) => steps.some(({ state }) => state.kind === kind)
-  if (has('failed')) return HAS_FAILURE
+  if (has('failed')) return SOME_STEPS_FAILED
   if (!has('not_reached')) return OK
   if (steps.every(({ state }) => state.kind === 'not_reached')) return NOT_REACHED
   return live ? RUNNING : PARTLY
@@ -370,12 +370,12 @@ function passGroups(pass: Pass | undefined, { attemptId, live }: Close): Group[]
     },
     {
       ...heads[1],
-      status: skipped && prepared !== HAS_FAILURE ? NOT_RUN : prepared,
+      status: skipped && prepared !== SOME_STEPS_FAILED ? NOT_RUN : prepared,
       result: why ?? (leads.length ? plural(leads.length, 'lead') : null),
       ...{ time: timeOver(prepare.map(({ time }) => time)), children: prepare },
     },
     {
-      ...{ ...heads[2], status: review.kind === 'failed' ? HAS_FAILURE : passStatus({ state: review }) },
+      ...{ ...heads[2], status: review.kind === 'failed' ? SOME_STEPS_FAILED : passStatus({ state: review }) },
       ...{ result: reviewResult(pass), children: reviewed },
       time: timeOver(reviewed.map(({ time }) => time)),
     },
