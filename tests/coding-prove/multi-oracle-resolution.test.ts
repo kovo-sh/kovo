@@ -153,14 +153,12 @@ describe('the tactic loop: one ledger per candidate, read-only before mutating b
   /** The loop over candidates that never confirm, each opening the one goal its binding answers. */
   async function run(bindings: Record<string, (send: () => void) => DischargerBinding>) {
     const sends: string[] = []
-    const candidates = Object.entries(bindings).map(
-      ([candidateKey, bind]): SettledCandidate => ({
-        candidateKey,
-        result: REBRACKET,
-        plan: plan('write'),
-        tactics: table(bind(() => void sends.push(candidateKey))),
-      }),
-    )
+    const candidates = Object.entries(bindings).map(([candidateKey, bind]): SettledCandidate => ({
+      candidateKey,
+      result: REBRACKET,
+      plan: plan('write'),
+      tactics: table(bind(() => void sends.push(candidateKey))),
+    }))
     const loop = await runOpenGoalTactics({
       scope: 'coding_prove.universal.opengoal',
       pass: async () => ({ out: REBRACKET, candidates }),
@@ -186,7 +184,7 @@ describe('the tactic loop: one ledger per candidate, read-only before mutating b
       },
     })
 
-  test('one candidate never spends a sibling\'s attempt, and the loop still terminates', async () => {
+  test("one candidate never spends a sibling's attempt, and the loop still terminates", async () => {
     const out = await run({ a: broker('mutates_target'), b: broker('mutates_target') })
     assert.deepEqual(out, {
       sends: ['a', 'b'],
@@ -223,7 +221,7 @@ describe('the tactic loop: one ledger per candidate, read-only before mutating b
       if (!isSent) assert.equal(end.kind === 'unavailable' && end.reason, 'probe_unbound')
     })
 
-  test('the live table: a read plan\'s anonymous replay only reads, a write plan\'s may write', () => {
+  test("the live table: a read plan's anonymous replay only reads, a write plan's may write", () => {
     const never = () => async () => assert.fail('no broker is asked here')
     const brokers: SettlementBrokers = {
       anonControl: never,
@@ -244,7 +242,7 @@ describe('the tactic loop: one ledger per candidate, read-only before mutating b
     assert.deepEqual(phases('write'), ['mutates_target', 'read_only_prep', 'mutates_target'])
   })
 
-  test('a broker\'s send is recorded as its own candidate\'s', async () => {
+  test("a broker's send is recorded as its own candidate's", async () => {
     const overlay = new CandidateTranscriptOverlay()
     const round = { exchanges: [row('s1', 'probe')] }
     const candidate = (candidateKey: string): SettledCandidate => ({

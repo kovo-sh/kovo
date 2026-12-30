@@ -32,10 +32,7 @@ import {
   universalPassOf,
   armRouteSettlements,
 } from './choreography/spine.ts'
-import {
-  liveSettlementBrokerPorts,
-  settlementBrokersOf,
-} from './choreography/dischargers.ts'
+import { liveSettlementBrokerPorts, settlementBrokersOf } from './choreography/dischargers.ts'
 import {
   mayJudgeRound,
   RECORDED_ROLES,
