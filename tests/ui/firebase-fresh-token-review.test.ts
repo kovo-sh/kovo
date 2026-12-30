@@ -18,6 +18,7 @@ import { PersonaAuthError } from '../../src/server/boundary/auth/persona-auth-ty
 import { createProjectPersona, personaSecrets } from '../../src/server/boundary/custody/vault.ts'
 import { GlobalKillSwitch } from '../../src/server/kill-switch.ts'
 import { ADA, SHOP } from '../helpers/firebase-sign-in-lab.ts'
+import { listenDisposable } from '../helpers/disposable.ts'
 import {
   arrivals,
   ID_TOKEN,
@@ -301,10 +302,10 @@ describe('a renewal at the real Google', () => {
   /** A program that plays Google at a port of its own. Kovo resolves every name to this computer in these tests. */
   async function localGoogle(t: TestContext) {
     let connections = 0
-    const server = net.createServer(socket => (connections++, socket.destroy()))
-    await new Promise<void>(done => server.listen(0, '127.0.0.1', done))
-    t.after(() => server.close())
-    return { port: (server.address() as net.AddressInfo).port, count: () => connections }
+    const { server, port } = await listenDisposable(t, (_req, res) => void res.end())
+    // A connection counts, whatever is said on it.
+    server.on('connection', socket => (connections++, socket.destroy()))
+    return { port, count: () => connections }
   }
   for (const [lab, routed] of [
     ['a lab with the service', undefined],
