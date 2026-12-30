@@ -2,7 +2,7 @@
  * Who owns each host mint, and the run-wide exchanges that touch the probed object or its actor. Pure over recorded
  * host facts; importers read it through `wire-facts.ts`.
  */
-import { isSafeMethod } from '../../core/http/method-semantics.ts'
+import { mayTargetAction } from '../../core/http/action-method.ts'
 import { canonicalLeadOperationKey } from '../../core/url/lead-operation-key.ts'
 import type { HostCanaryPurpose } from '../../kernel/support/formatted-canary-custody.ts'
 import type { KernelInputSnapshotV1, KisCanary, KisFact } from '../replay/kernel-input-snapshot.ts'
@@ -62,7 +62,8 @@ export function claimReferencedIds(snapshot: KernelInputSnapshotV1): Set<string>
 
 /**
  * How a value's referent was read. `stated`: the wire names it. `id_key`: an id key (`docId`) names a record, whatever kind
- * its name says. `written`: it is the path word a write addresses the id by, which may name an action (`POST /share/7`).
+ * its name says. `written`: it is the path word a POST addresses the id by, which may name an action (`POST /share/7`); a
+ * PUT, PATCH or DELETE addresses the record itself (`PATCH /users/7`), so its word is `stated`.
  */
 type ReferentReading = 'stated' | 'id_key' | 'written'
 
@@ -102,7 +103,7 @@ const pathNamesOf = perFact((f): PathNames => {
   for (const [i, seg] of segments.entries())
     if (folded[i] === ':id') {
       // Words after the id address something of that record, so the word before it is its collection.
-      const reading = !isSafeMethod(f.method) && i === lastAt ? 'written' : 'stated'
+      const reading = mayTargetAction(f.method) && i === lastAt ? 'written' : 'stated'
       ids.push(namedByWords(seg.toLowerCase(), tail.length > 0 ? tail : collections, reading))
       tail = []
     } else if (i > 0 && seg !== '') {
@@ -133,7 +134,7 @@ function namedAt(f: KisFact, path: string, value: string, addressed: ReferentRea
 /** Every value the request of `f` names: its path ids and each decoded argument scalar. */
 const requestNamesOf = perFact((f): readonly NamedValue[] => {
   const named = [...pathNamesOf(f).ids]
-  const addressed = !isSafeMethod(f.method) ? 'written' : 'stated'
+  const addressed = mayTargetAction(f.method) ? 'written' : 'stated'
   const walk = (value: unknown, path: string): void => {
     if (typeof value === 'string' || typeof value === 'number') {
       if (value !== '') named.push(namedAt(f, path, String(value).toLowerCase(), addressed))
@@ -167,7 +168,7 @@ const singularOf = (name: string): string => (name.endsWith('s') ? name.slice(0,
 interface PathWords {
   /** Every literal segment. */
   readonly all: ReadonlySet<string>
-  /** The words the wire shows holding a record: one before an id, unless a write may use it as an action. */
+  /** The words the wire shows holding a record: one before an id, unless a POST may use it as an action. */
   readonly holding: ReadonlySet<string>
 }
 
@@ -197,7 +198,7 @@ type RecordKinds =
 /**
  * A path referent may be an action on the collection before it (`/docs/share/7`). The wire says so when it shows a word
  * before it holding records and never the referent itself. A referent it shows holding records too (`/teams/avatars/7`) is
- * a collection of its own, so there the words before it are doubt. When a write addresses the id and no word there holds
+ * a collection of its own, so there the words before it are doubt. When a POST addresses the id and no word there holds
  * records (`/share/7`), nothing says which kind it is.
  */
 function recordKindsOf({ referent, under, reading }: NamedValue, words: PathWords): RecordKinds {
