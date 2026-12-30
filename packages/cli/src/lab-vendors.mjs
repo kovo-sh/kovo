@@ -6,7 +6,8 @@
 //
 // A faked vendor whose app verifies webhooks also names the variable the app reads the signing secret from
 // (`"webhookSecretEnv": "STRIPE_WEBHOOK_SECRET"`): Kovo mints that secret into `.kovo/.env` once, never printing it,
-// and the fake signs its webhooks with the same value (seed `webhooks[].secret_env`). Access keys a fake checks requests
+// and the fake signs its webhooks with the same value (seed `webhooks[].secret_env`). Clerk has the same setting in test mode, where
+// Kovo itself sends the app events about the accounts it adds, to `webhookUrl` (`lab-clerk-events.mjs`). Access keys a fake checks requests
 // against (`fakeKeys`: S3, Resend) are minted there the same way.
 //
 // The agent fills `uses` from the app code. Feature ids and whether each works through the fake are data in the layer's
@@ -136,9 +137,9 @@ export async function settleLabVendors(repo, git) {
     const written = writeDecisions(repo, record.map(v => ({ vendor: v, use: 'fake', by: 'kovo' })))
     if (written.kind === 'invalid') return written
   }
-  for (const v of faked) {
-    mintWebhookSecret(repo, v)
-    mintFakeKeys(repo, v)
+  for (const v of read.vendors) {
+    if (vendors.some(r => r.vendor === v.name && r.use === v.spec.webhookSecret?.signedIn)) mintWebhookSecret(repo, v)
+    if (faked.includes(v)) mintFakeKeys(repo, v)
   }
   return questions.length === 0 ? { kind: 'settled', vendors } : askVendors(questions)
 }

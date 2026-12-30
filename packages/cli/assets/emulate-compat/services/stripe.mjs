@@ -42,7 +42,7 @@ export const service = 'stripe'
  * What a lab's `.kovo/lab.json` `vendors.stripe.uses` can list, and whether each feature works through this layer
  * (`docs/emulate-compat.md`, "With Kovo layer"). `kovo lab boot` fakes Stripe without asking when every listed feature
  * works; `other` is any call this list does not name. `testKey`: the variable and documented prefixes of a test key.
- * `webhookSecret`: the prefix of a webhook signing secret Kovo mints for the lab (`vendors.stripe.webhookSecretEnv`).
+ * `webhookSecret`: the webhook signing secret Kovo mints for the lab (`vendors.stripe.webhookSecretEnv`), and that the fake signs.
  */
 export const vendor = {
   label: 'Stripe',
@@ -55,7 +55,7 @@ export const vendor = {
   assetHosts: [],
   testKey: { env: 'STRIPE_SECRET_KEY', prefixes: ['sk_test_', 'rk_test_'] },
   accountless: false,
-  webhookSecret: { prefix: 'whsec_' },
+  webhookSecret: { prefix: 'whsec_', encoding: 'hex', signedIn: 'fake' },
   fakeKeys: [],
   dataPages: 'checkout, billing and subscription pages, and any page that shows a customer or an invoice',
   features: [

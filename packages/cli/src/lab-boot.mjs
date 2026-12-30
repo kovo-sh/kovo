@@ -74,6 +74,7 @@ import { engineJoin, unreachableHint } from './lab-boot-reach.mjs'
 import { failed } from './lab-boot-result.mjs'
 import { planTransparentMode } from './lab-ca.mjs'
 import { recordReadyLab, takeLabOut } from './lab-copy-gate.mjs'
+import { clerkWebhookProblem } from './lab-clerk-events.mjs'
 import { clerkSignIn, KOVO_CLERK_KEYS, registerLabSignIn, tellClerkOrigin } from './lab-clerk.mjs'
 import { labDatabase, labDataPlaces } from './lab-database.mjs'
 import { planLabSubnets, readHostRoutes } from './lab-dns.mjs'
@@ -305,6 +306,8 @@ async function bootLab(ctx, input, secrets, egress) {
   if (keptVolumes.kind === 'refused') return refuse(failed('validate', 'kovo', [], keptVolumes.reason, keptVolumes.fixes))
   const seedProblem = onceSeedProblem(project, model, supabase)
   if (seedProblem !== null) return failed('validate', 'compose_file', [], seedProblem)
+  const hookProblem = clerkWebhookProblem(repoDir, vendors, model)
+  if (hookProblem !== null) return failed('validate', 'compose_file', [], hookProblem)
   const { emulate } = policy
   const sidecars = [...new Set(emulate.probes.map(p => p.composeService))]
   const fakes = await checkVendorFakes(repoDir, vendors, emulate.services, git)
