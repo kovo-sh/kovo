@@ -258,9 +258,7 @@ test("Kovo's Firebase and Supabase are read by their names, and left out without
   )
   assert.deepEqual(readIds(calls).sort(), ['c-db', 'c-web'])
 
-  const said = Object.fromEntries(
-    copies.map(name => [`c-${name}`, ok(lines([1, `${name} says`]))]),
-  )
+  const said = Object.fromEntries(copies.map(name => [`c-${name}`, ok(lines([1, `${name} says`]))]))
   const named = world(t, '', said, copies)
   for (const name of copies) {
     const { envelope, data: one } = await named.run([name])

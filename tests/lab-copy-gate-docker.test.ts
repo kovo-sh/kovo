@@ -25,9 +25,7 @@ import {
 } from './helpers/lab-copy-gate-rig.ts'
 import type { LabShape } from './helpers/lab-copy-gate-rig.ts'
 
-const { FIREBASE_SERVICE } = await import(
-  '../packages/cli/src/lab-firebase-names.mjs' as string
-)
+const { FIREBASE_SERVICE } = await import('../packages/cli/src/lab-firebase-names.mjs' as string)
 const { removeCopyPieces } = await import('../packages/cli/src/lab-copy-leftovers.mjs' as string)
 
 const POSTGRES = 'postgres:16-alpine'
