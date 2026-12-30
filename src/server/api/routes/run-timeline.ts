@@ -54,6 +54,7 @@ import {
   aboutAttempts,
   reviewChat,
   reviewCallPage,
+  reviewTurnKinds,
   type AttemptContext,
   type ReviewContext,
   type ReviewOutline,
@@ -221,7 +222,7 @@ export function runTimelineResponse(openStore: () => Store, query: RunTimelineQu
   const review: ReviewContext = { store, runId, events, executing, clean, secretsOf, loop }
   switch (query.kind) {
     case 'timeline': {
-      const timeline = buildRunTimeline(events, executing, clean)
+      const timeline = buildRunTimeline(events, executing, clean, reviewTurnKinds(review))
       const saved = hasLoopRecords
         ? readUnrecordedAgents(store, runId, loop())
         : readSavedAgents(store, runId)

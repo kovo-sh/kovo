@@ -10,11 +10,11 @@ import type { IconName } from '../../../../src/components/run/icons.tsx'
 import { cn } from '../../../../src/components/run/tw.ts'
 import {
   barOf,
+  barPartsOf,
   expandedOf,
   fmtClock,
   fmtSpan,
   keyAction,
-  splitOf,
   timeAxis,
   timelineRows,
   timeText,
@@ -97,7 +97,9 @@ export function TimelineTable({
   useEffect(() => {
     if (panelRowId === null && lastPanelRow.current !== null) {
       // A sub-step of the panel's row keeps the keyboard.
-      const isInside = active?.parentId === lastPanelRow.current
+      const parentOf = (id: string | null | undefined) => rows.find(row => row.id === id)?.parentId
+      const parent = active?.parentId
+      const isInside = [parent, parentOf(parent)].includes(lastPanelRow.current)
       const row = isInside ? undefined : elements.current.get(lastPanelRow.current)
       ;(row ?? (active && elements.current.get(active.id)))?.focus()
     }
@@ -216,7 +218,7 @@ export function TimelineTable({
   )
 }
 
-const INDENT = { 1: 'pl-2.5', 2: 'pl-7', 3: 'pl-[46px]', 4: 'pl-16' } as const
+const INDENT = { 1: 'pl-2.5', 2: 'pl-7', 3: 'pl-[46px]', 4: 'pl-16', 5: 'pl-[82px]' } as const
 
 const TimeText = ({ text }: { text: string }) => (
   <span className="truncate" title={text}>
@@ -236,6 +238,7 @@ function NameCell({
   const { action, name } = row
   const expanded = expandedOf(row)
   const isChatWithSteps = action.kind === 'open_chat' && expanded !== null
+  const isChatPlaceWithSteps = action.kind === 'open_chat_part' && expanded !== null
   const arrow = expanded !== null && <Icon name={expanded ? 'chevD' : 'chevR'} size={12} />
   return (
     <span
@@ -245,7 +248,7 @@ function NameCell({
       })}
     >
       <span className="inline-flex w-3 flex-none justify-center text-fg-subtle">
-        {isChatWithSteps ? (
+        {isChatWithSteps || isChatPlaceWithSteps ? (
           // By keyboard, the arrow keys of the row do the same.
           <span
             data-arrow=""
@@ -283,7 +286,8 @@ function Bar({ row, axis, now }: { row: TimelineRow; axis: TimeAxis | null; now:
   if (!axis || row.time.kind !== 'recorded') return null
   const { left, width } = barOf(row.time, axis, now)
   const tone = TONES[row.status.tone].bar
-  if ('waits' in row.time && row.time.waits.length)
+  const parts = barPartsOf(row.time, now)
+  if (parts)
     return (
       <span className="relative h-2.5 w-full" aria-hidden="true">
         <span
@@ -291,7 +295,7 @@ function Bar({ row, axis, now }: { row: TimelineRow; axis: TimeAxis | null; now:
           className="absolute h-full min-w-[3px] overflow-hidden rounded-[2px]"
           style={{ left: `min(${left}%, 100% - 3px)`, width: `${width}%` }}
         >
-          {splitOf(row.time, now).parts.map((part, index) => (
+          {parts.map((part, index) => (
             <span
               key={index}
               data-bar-part={part.kind}
