@@ -150,7 +150,7 @@ const PROOF = {
 }
 
 describe('run-wide render sweep over app-a', () => {
-  it('confirms on a page only an earlier explore round read', async t => {
+  it('TP twin: confirms on a page only an earlier explore round read', async t => {
     const { host, explore, visits, counters } = await appA(t, { team: verbatim })
     await explore(EXPLORE)
     const out = await host.runProofScript(PROOF)

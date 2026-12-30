@@ -54,7 +54,7 @@ const isGet = (e: { readonly method: string }): boolean => e.method.toUpperCase(
  * cookie (any sent cookie when the host attested none) it did not set again. An error answer clears a dead session.
  */
 function endsSession(e: WireRead, authCookie: string | null): boolean {
-  if (e.status === null || e.status >= 400) return false
+  if (e.status !== null && e.status >= 400) return false
   const lines = setCookieLines(headerCI(e.responseHeaders, 'set-cookie'))
   const sent = new Set(
     lines.length === 0
