@@ -151,7 +151,11 @@ test('the isolated retry that fails again puts its actual and expected values in
       queueDir: fx.state,
     },
     {
-      place: spec => ({ where: 'local', result: spec.runLocal(spec.argv, spec.cwd) }),
+      place: spec => ({
+        where: 'local',
+        route: 'local_enabled',
+        result: spec.runLocal(spec.argv, spec.cwd),
+      }),
       say: l => lines.push(l),
     },
   )
