@@ -16,6 +16,8 @@
  * same-credential hop otherwise identical to the succeeding control but omitting exactly that carrier was denied.
  */
 import type ts from 'typescript-v6'
+import { assertNever } from '../../../shared/run-status.ts'
+import type { BoundFieldTarget } from './prove-form-carriers.ts'
 import { compiler } from './ts-compiler.ts'
 
 import { decodeHtmlAndNumericEntities } from '../../kernel/support/wire-carrier-primitives.ts'
@@ -83,6 +85,24 @@ function stringLeaves(v: unknown, out: string[]): string[] {
 function literalPlaceholderKeysOf(ex: RecordedRoundExchange): ReadonlySet<string> {
   const names = ex.wireRequest?.literalPlaceholderCarriers ?? []
   return new Set(names.flatMap(n => [`h:${n.toLowerCase()}`, `b:${n}`]))
+}
+
+/**
+ * Whether a token a declared `csrf` binding wrote to `target` reached the target as the host's placeholder text. The
+ * broker fills a masked token only in the carrier it binds itself, so any other named carrier keeps the placeholder.
+ */
+export function boundTokenStayedLiteral(ex: RecordedRoundExchange, target: BoundFieldTarget): boolean {
+  const literal = literalPlaceholderKeysOf(ex)
+  switch (target.kind) {
+    case 'header':
+      return literal.has(`h:${target.name.toLowerCase()}`)
+    case 'body_field':
+      return literal.has(`b:${target.name}`)
+    case 'query':
+      return false // `bindCsrfRequest` never sends a masked token there
+    default:
+      return assertNever(target, 'BoundFieldTarget')
+  }
 }
 
 /**

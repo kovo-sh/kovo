@@ -22,7 +22,7 @@ import { KOVO_CROSS_SITE_DECLARATIONS } from './sdk-cross-site-spec.ts'
 import { KOVO_TARGET_LOGS_DECLARATIONS } from './sdk-logs-spec.ts'
 import { PROVE_SDK_DOCS_DIRNAME, renderProveSdkDocs } from './prove-sdk-docs.ts'
 import { renderKovoPagePolicyDts } from './prove-page-policy.ts'
-import { KOVO_AUTH_JAR_DECLARATIONS } from './sdk-auth-jar-spec.ts'
+import { KOVO_AUTH_JAR_DECLARATIONS, KOVO_CSRF_BINDING_DECLARATIONS } from './sdk-auth-jar-spec.ts'
 import { personaIdDeclaration, UNBOUND_PERSONAS } from './sdk-persona-ids.ts'
 import { KOVO_CORE_MEMBERS } from './sdk-prove-spec.ts'
 
@@ -162,6 +162,7 @@ function sdkDts(personaIds: string): string {
     KOVO_CROSS_SITE_DECLARATIONS,
     KOVO_TARGET_LOGS_DECLARATIONS,
     KOVO_AUTH_JAR_DECLARATIONS,
+    KOVO_CSRF_BINDING_DECLARATIONS,
     '/** The proof-script sandbox API (no fetch, no require, no process; `setTimeout` / `clearTimeout` are standard). */',
     'interface KovoSandbox {',
     members.join('\n'),

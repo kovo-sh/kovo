@@ -12,6 +12,7 @@ import { decodeXmlWireBody } from '../../core/http/xml-wire-codec.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import { ProveHttpBodyError, binaryCarrierBodyOf, type ProveWireBody } from './prove-http-body.ts'
 import { formatProveValue } from './prove-console.ts'
+import { type CsrfBinding, parseCsrfBinding } from './prove-csrf-binding.ts'
 import { type FetchRedirectMode, normalizeFetchInit } from './prove-fetch-init.ts'
 import { clipUtf8, PROVE_SCRIPT_IO_BUDGETS } from './prove-io-budgets.ts'
 import { realmHeadersJoinedPairsOf } from './prove-realm-fetch-web.ts'
@@ -45,7 +46,7 @@ export {
 const KOVO_HTTP_REQ_FIELDS =
   'method?, headers?, query?, cookies?, body? | json? | form? | bodyBase64? | ' +
   'multipart?: [{ name, value? | base64?, filename?, contentType? }], ' +
-  "skipOrigin?, csrf?: 'omit', raw429?, redirect?: 'manual' | 'error' | 'follow'"
+  "skipOrigin?, csrf?: 'omit' | { from, to }, raw429?, redirect?: 'manual' | 'error' | 'follow'"
 const KOVO_HTTP_USAGE =
   `user.fetch(url: string | URL, { ${KOVO_HTTP_REQ_FIELDS} }); ` +
   'user = kovo.user(id) or a kovo.users member'
@@ -74,6 +75,11 @@ interface NormalizedProveHttpCall {
   readonly req: ProveHttpRequest
   /** The Fetch redirect mode (`'follow'` is explore-only: the host decides whether it is allowed). */
   readonly redirect: FetchRedirectMode
+}
+
+/** A `user.fetch` call: `csrf` is what the script wrote, a declared token binding included (`req.csrf` never holds one). */
+interface NormalizedUserFetchCall extends NormalizedProveHttpCall {
+  readonly csrf: RuntimeCsrfMode | CsrfBinding | undefined
 }
 
 /** Every option key a `kovo.http` request object may carry; anything else is a misuse (never silently dropped). */
@@ -213,12 +219,19 @@ function requestShapeOf(args: readonly unknown[]): {
 
 /** The one `kovo.http` normalizer: `(persona, url | 'METHOD /path', init?)`, `(persona, req)`, `({ persona, url, ... })`
  *  (the senders resolve a `URL` to its href at the call, `urlArgumentOf`);
- *  `persona` is an id or a `KovoUser`. Unknown keys, conflicting carriers, 4+ args: misuse. */
+ *  `persona` is an id or a `KovoUser`. Unknown keys, conflicting carriers, 4+ args: misuse. A caller that sends exactly
+ *  one request (a `kovo.sync` arm, a `kovo.jar()`) cannot read a token first, so a declared `csrf` binding is refused. */
 export function normalizeProveHttpCall(...args: unknown[]): NormalizedProveHttpCall {
-  return normalizeHttpArgs(args)
+  const { csrf, ...call } = normalizeUserFetchCall(...args)
+  if (typeof csrf === 'object')
+    throw misuse(
+      '"csrf" must be \'auto\' or \'omit\' in kovo.sync and kovo.jar(); a { from, to } binding works on a plain user.fetch',
+    )
+  return call
 }
 
-function normalizeHttpArgs(scriptArgs: unknown[]): NormalizedProveHttpCall {
+/** {@link normalizeProveHttpCall} for the sender that resolves a declared `csrf` binding (`bindCsrfRequest`). */
+export function normalizeUserFetchCall(...scriptArgs: unknown[]): NormalizedUserFetchCall {
   // Normalizing runs on the host queue, outside the realm watchdog: only host-owned data is ever coerced below.
   const args = snapshotRealmInput(scriptArgs, 'args', HTTP_CARRIER_HANDLES, misuse) as unknown[]
   // Trailing `undefined`s are absent arguments (the host forwards optional parameters positionally).
@@ -265,9 +278,7 @@ function normalizeHttpArgs(scriptArgs: unknown[]): NormalizedProveHttpCall {
   const skipOrigin = raw['skipOrigin']
   if (isSet(raw, 'skipOrigin') && typeof skipOrigin !== 'boolean')
     throw misuse('"skipOrigin" must be a boolean')
-  const csrf = raw['csrf']
-  if (isSet(raw, 'csrf') && csrf !== 'auto' && csrf !== 'omit')
-    throw misuse("\"csrf\" must be 'auto' or 'omit'")
+  const csrf = csrfOptionOf(raw['csrf'])
   const raw429 = raw['raw429']
   if (isSet(raw, 'raw429') && typeof raw429 !== 'boolean')
     throw misuse('"raw429" must be a boolean')
@@ -282,6 +293,7 @@ function normalizeHttpArgs(scriptArgs: unknown[]): NormalizedProveHttpCall {
   return {
     persona,
     redirect: raw.redirect,
+    csrf,
     req: {
       url,
       headers,
@@ -294,6 +306,13 @@ function normalizeHttpArgs(scriptArgs: unknown[]): NormalizedProveHttpCall {
       ...(typeof raw429 === 'boolean' ? { raw429 } : {}),
     },
   }
+}
+
+function csrfOptionOf(raw: unknown): RuntimeCsrfMode | CsrfBinding | undefined {
+  if (raw === undefined || raw === null) return undefined
+  if (raw === 'auto' || raw === 'omit') return raw
+  if (isPlainObject(raw)) return parseCsrfBinding(raw)
+  throw misuse("\"csrf\" must be 'auto' or 'omit', or a { from, to } binding")
 }
 
 /** The host's opaque mint-handle grammar (`prove-handle-subst.ts`), anchored at one index. */
