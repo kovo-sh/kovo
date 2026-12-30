@@ -8,7 +8,14 @@ import { headerCI } from '../../core/http/header-read.ts'
 import { foldStatus, outcomeIsOk } from '../../protocol/wire-outcome.ts'
 import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
 import { isGrantOnWire } from './state-pollution.ts'
-import { decodedRequestOf, EFFECT_MINT, objectArgsOf, requestTextOf } from './wire-facts.ts'
+import {
+  decodedRequestOf,
+  EFFECT_MINT,
+  namesNoObject,
+  objectArgsOf,
+  probeReachOf,
+  requestTextOf,
+} from './wire-facts.ts'
 
 /** The request headers say it carried a body (no headers recorded: it may have). */
 const declaresBody = ({ requestHeaders }: KisFact): boolean =>
@@ -57,3 +64,25 @@ export const showsMint = (f: KisFact, mint: string): boolean =>
  */
 export const isPlainServedWrite = (w: KisFact): boolean =>
   outcomeIsOk(foldStatus(w.status)) && !isGrantOnWire(w)
+
+const isUnderOrOver = (a: string, b: string): boolean =>
+  a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`)
+
+/**
+ * A write sent after the probe that cannot have released its mint into the later read `after`. The probe may only have
+ * filed a pending edit which such a write then approves, so it must be plain and name nothing the probe or that read names
+ * or was answered. One that names no object at all (`POST /publish`) may release anything.
+ */
+export function cannotReleaseMint(
+  snapshot: KernelInputSnapshotV1,
+  w: KisFact,
+  probe: KisFact,
+  after: KisFact,
+): boolean {
+  if (!isPlainServedWrite(w) || namesNoObject(w)) return false
+  const named = probeReachOf(snapshot, w)
+  return (
+    [probe, after].every(f => !isUnderOrOver(f.path, w.path) && !named.object(f)) &&
+    !probeReachOf(snapshot, probe).object(w)
+  )
+}
