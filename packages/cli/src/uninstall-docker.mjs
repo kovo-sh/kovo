@@ -1,4 +1,5 @@
-// The Docker part of `kovo uninstall`. Without `--purge` that is only `keepLabs`: the labs stop, and stay with their data.
+// The Docker part of `kovo uninstall`. Without `--purge` the labs stop, and stay with their data (`keepLabs`), and
+// what stays in a Docker of the user's is listed (`report.kept`).
 //
 // The rest is for `--purge`. Kovo's own sandbox goes with its whole disk (`runtimeFor(...).cleanup`), so there the stack only
 // has to stop. In a Docker the user already had, Kovo removes its things one by one:
@@ -16,12 +17,14 @@
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import {
-  containerOwner, engineTime, imagesKovoUsed, isKovoImage, isOtherLabImage, isProxyImage, kovoSince, networkOwner, readImages,
-  volumeOwner,
+  containerOwner, engineTime, imagesKovoUsed, isKovoImage, isOtherLabImage, isProxyImage, kovoSince, networkOwner, otherKovo,
+  readImages, volumeOwner,
 } from './docker-leftovers.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { labEngine, sandboxOf } from './lab-engine.mjs'
+import { rememberedLabFolders } from './lab-folders.mjs'
 import { lastLine } from './lab-network.mjs'
+import { recordedLabs } from './lab-record.mjs'
 import { ALL_LABS, inScope, keptLabsNote, labProjectOf, labScope, labsDown } from './lab-scope.mjs'
 import { stopAndKeepLabs } from './lab-stop.mjs'
 import { systemDocker } from './runtime/index.mjs'
@@ -49,7 +52,13 @@ export const isFailure = result => result.kind === 'failed' || result.kind === '
  *   the user to run on it; `down`: removes the stack, null when this engine has no stack files; `ran`: the images Kovo's
  *   containers ran; `since`: `kovoSince`
  * @typedef {{ name: string, size: string }} KeptImage
- * @typedef {{ keptImages: KeptImage[], notes: string[] }} DockerReport `notes`: sentences for the user about what stays
+ * @typedef {{ kind: 'volumes', of: 'kovo' | 'labs', names: string[], remove: string[][] }
+ *   | { kind: 'look_for', volumes: string[], labs: string[] } | { kind: 'other_kovo', folder: string }} KeptInDocker
+ *   What a plain uninstall leaves in the user's Docker. `volumes`: those that are there and Kovo's own, of Kovo itself or of its
+ *   labs; `remove`: the commands that delete them, in order. `look_for`: Docker did not say, so these may be there: the volumes by name,
+ *   and those with the name of one of these labs in theirs. `other_kovo`: what the Kovo from `folder` uses is not named
+ * @typedef {{ keptImages: KeptImage[], notes: string[], kept: KeptInDocker[] | null }} DockerReport `notes`: sentences for the user
+ *   about what stays; `kept`: null unless a plain uninstall found that Kovo ran in the user's Docker
  */
 
 /** @type {StepResult} */
@@ -79,29 +88,16 @@ const kept = image => ({ name: imageName(image), size: sizeText(image.size) })
 const listed = images => images.map(kept).map(({ name, size }) => `${name}, ${size}`).join('; ')
 
 /**
- * A docker command for the user to run on the engine Kovo uses.
- * @param {ReturnType<typeof import('./util.mjs').createContext>} ctx @param {Awaited<ReturnType<typeof stackRuntime>>} runtime
- * @returns {(args: string[]) => string}
+ * The arguments of a docker command for the user to run on the engine Kovo uses.
+ * @param {Awaited<ReturnType<typeof stackRuntime>>} runtime @param {string[]} args
  */
-const commandOn = (ctx, runtime) => {
-  const host = 'dockerHost' in runtime && runtime.dockerHost ? ['-H', runtime.dockerHost] : []
-  return args => printedCommand('docker', [...host, ...args], ctx)
-}
+const argsOn = (runtime, args) => ['dockerHost' in runtime && runtime.dockerHost ? ['-H', runtime.dockerHost] : [], args].flat()
 
-/** Commands to run one after the other. @param {string[]} commands */
-const inOrder = commands => commands.map(line => `\`${line}\``).join(', then ')
-
-/**
- * What the user reads about the labs a plain uninstall kept.
- * @param {import('./lab-stop.mjs').KeptLab[]} labs at least one
- * @param {string[]} remove the commands that delete them, when they are in the user's own Docker
- */
-function labsKeptNote(labs, remove) {
+/** What the user reads about the labs a plain uninstall kept. @param {import('./lab-stop.mjs').KeptLab[]} labs at least one */
+function labsKeptNote(labs) {
   const names = labs.map(({ project, repo }) => `the lab ${repo === null ? project : `of ${repo}`}`).join(', ')
-  const [its, them] = labs.length === 1 ? ['its', 'it'] : ['their', 'them']
-  return `Stopped, and kept with ${its} data: ${names}. Install Kovo again and choose the same app to start its lab with that data.` +
-    (remove.length === 0 ? '' : ` To delete ${them} from your Docker instead: ${inOrder(remove)}; or run ` +
-      '`kovo uninstall --purge` after a new install.')
+  const its = labs.length === 1 ? 'its' : 'their'
+  return `Stopped, and kept with ${its} data: ${names}. Install Kovo again and choose the same app to start its lab with that data.`
 }
 
 /**
@@ -116,7 +112,9 @@ export function dockerPurge(ctx, { home, config, ownedRuntime }) {
   /** @type {Target | null} the one Docker to clean that is not Kovo's own: the stack's, else the one on this computer */
   let target = null
   /** @type {DockerReport} */
-  const report = { keptImages: [], notes: [] }
+  const report = { keptImages: [], notes: [], kept: null }
+  /** @type {Set<string>} the volumes that the stack's containers showed to be Kovo's, while they were there */
+  const proven = new Set()
   /** Whether the stack ran in Kovo's own sandbox. */
   let own = ownedRuntime || existsSync(join(home, OWN_ENGINE_REMOVED))
   /** Whether Kovo's own engine does not work: its stack and labs cannot be stopped, and go with the sandbox. */
@@ -221,7 +219,7 @@ export function dockerPurge(ctx, { home, config, ownedRuntime }) {
         await addTarget({
           docker,
           labs: labEngine(ctx, home),
-          command: commandOn(ctx, runtime),
+          command: args => printedCommand('docker', argsOn(runtime, args), ctx),
           down: () => compose(ctx, config, ['down', '--volumes']),
         }, state)
       }
@@ -257,12 +255,94 @@ export function dockerPurge(ctx, { home, config, ownedRuntime }) {
     return { kind: 'skipped', reason: note === null ? 'No labs were running.' : `This Kovo had no lab to remove. ${note}` }
   }
 
+  /** @returns {KeptInDocker[]} */
+  const lookFor = () => [{
+    kind: 'look_for',
+    volumes: [volume, config.scratchVolume],
+    labs: [...new Set([...rememberedLabFolders(home).map(({ project }) => project), ...recordedLabs(home)])],
+  }]
+
+  /**
+   * Before an uninstall without `--purge` removes the stack's containers: which volumes they show to be Kovo's.
+   * @param {typeof ctx} quiet
+   */
+  const beforeDown = async quiet => {
+    own = isOwnEngine(await stackRuntime(quiet, config))
+    if (own) return
+    // Until `keepLabs` has read what is left.
+    report.kept = lookFor()
+    const state = await readEngine(args => runStackDocker(quiet, config, args))
+    const scoped = { ...names, labs: ALL_LABS }
+    for (const v of state.volumes) if (volumeOwner(v, state, scoped) === 'ours') proven.add(v.name)
+  }
+
+  /**
+   * The stack of an uninstall without `--purge` did not stop. Without a sandbox of Kovo's own it can only be in the user's Docker.
+   * @param {Awaited<ReturnType<typeof usersDockerLeft>>} left
+   */
+  const notDown = left => {
+    if (left !== null || !own) report.kept = left?.kind === 'gone' ? [] : lookFor()
+  }
+
+  /** Only another Kovo is in this Docker. @param {string} folder */
+  const onlyOther = folder => {
+    report.kept = [{ kind: 'other_kovo', folder }]
+  }
+
+  /**
+   * What stays in the user's Docker, once the stack is down.
+   * @param {Awaited<ReturnType<typeof stackRuntime>>} runtime @param {import('./docker-leftovers.mjs').EngineState} state
+   * @param {import('./lab-scope.mjs').LabScope} scope @returns {KeptInDocker[]}
+   */
+  const keptIn = (runtime, state, scope) => {
+    const scoped = { ...names, labs: scope }
+    const ofLab = thing => {
+      const lab = labProjectOf(thing)
+      return lab !== undefined && inScope(scope, own => own === lab)
+    }
+    const isStacks = v => {
+      if (labProjectOf(v) !== undefined) return false
+      const owner = volumeOwner(v, state, scoped)
+      return owner === 'ours' || (owner === 'unsure' && proven.has(v.name))
+    }
+    const namesOf = things => things.map(({ name }) => name)
+    // Plain Docker commands with every name in them. `docker compose -p <lab> down` would first read the `.env` of whatever folder the
+    // user runs it in: it quotes a broken line of it, and takes settings such as COMPOSE_FILE from it. It would also leave the build
+    // cache, and the builder and the gate of a build that was cut off.
+    /** @param {string[]} rm @param {string[]} things */
+    const removal = (rm, things) => (things.length === 0 ? [] : [['docker', ...argsOn(runtime, [...rm, ...things])]])
+    // In this order: Docker keeps a network or a volume that a container still uses.
+    /** @param {'kovo' | 'labs'} of @param {{ containers: string[], networks: string[], volumes: string[] }} left @returns {KeptInDocker[]} */
+    const item = (of, { containers, networks, volumes }) => {
+      const remove = [
+        ...removal(['rm', '-f', '-v'], containers), ...removal(['network', 'rm'], networks), ...removal(['volume', 'rm'], volumes),
+      ]
+      return remove.length === 0 ? [] : [{ kind: 'volumes', of, names: volumes, remove }]
+    }
+    const stacks = namesOf(state.volumes.filter(isStacks))
+    // A scan that was cut off can have left its worker.
+    const holders = state.containers.filter(c =>
+      labProjectOf(c) === undefined && containerOwner(c, state, scoped) === 'ours' && c.volumes.some(name => stacks.includes(name)))
+    const other = otherKovo(state, names)
+    return [
+      // The labs first: one of their containers can use a volume of the stack.
+      ...item('labs', {
+        containers: namesOf(state.containers.filter(ofLab)),
+        networks: namesOf(state.networks.filter(ofLab)),
+        volumes: namesOf(state.volumes.filter(ofLab)),
+      }),
+      ...item('kovo', { containers: namesOf(holders), networks: [], volumes: stacks }),
+      ...(other === null ? [] : [{ kind: /** @type {const} */ ('other_kovo'), folder: other }]),
+    ]
+  }
+
   /** The labs step of an uninstall without `--purge`, once its stack is down. @returns {Promise<StepResult>} */
   const keepLabs = async () => {
     const runtime = await stackRuntime(ctx, config)
     const docker = (args, options) => runStackDocker(ctx, config, args, options)
     const state = isOwnEngine(runtime) ? null : await readEngine(docker)
     const scope = state === null ? ALL_LABS : labScope(state, names)
+    if (state !== null) report.kept = keptIn(runtime, state, scope)
     const stopped = await stopAndKeepLabs(ctx, labEngine(ctx, home, config), home, project => inScope(scope, own => own === project))
     if (stopped.kind === 'failed')
       return { kind: 'failed', detail: `Kovo could not stop the labs, because Docker did not list them: ${redactText(stopped.reason)}` }
@@ -270,26 +350,7 @@ export function dockerPurge(ctx, { home, config, ownedRuntime }) {
     const running = labs.flatMap(({ project, repo, stop }) =>
       stop.kind === 'failed' ? [`the lab of ${repo ?? project} (${redactText(stop.reason)})`] : [])
     if (running.length > 0) return { kind: 'failed', detail: `Kovo could not stop ${running.join('; ')}.` }
-    // Plain Docker commands with every name in them. `docker compose -p <lab> down` would first read the `.env` of whatever folder the
-    // user runs it in: it quotes a broken line of it, and takes settings such as COMPOSE_FILE from it. It would also leave the build
-    // cache, and the builder and the gate of a build that was cut off.
-    const ofLab = thing => {
-      const lab = labProjectOf(thing)
-      return lab !== undefined && inScope(scope, own => own === lab)
-    }
-    /** @param {string[]} rm @param {{ name: string, labels: Record<string, string> }[]} things */
-    const removal = (rm, things) => {
-      const names = things.filter(ofLab).map(({ name }) => name)
-      return names.length === 0 ? [] : [[...rm, ...names]]
-    }
-    // In this order: Docker keeps a network or a volume that a container still uses.
-    const remove = state === null ? [] : [
-      ...removal(['rm', '-f', '-v'], state.containers),
-      ...removal(['network', 'rm'], state.networks),
-      ...removal(['volume', 'rm'], state.volumes),
-    ].map(commandOn(ctx, runtime))
-    const kept = labs.length > 0 ? labsKeptNote(labs, remove)
-      : remove.length > 0 ? `Your Docker still has what earlier labs left. To delete it: ${inOrder(remove)}.` : null
+    const kept = labs.length > 0 ? labsKeptNote(labs) : null
     const others = keptLabsNote(scope)
     report.notes.push(...[kept, others].filter(note => note !== null))
     const and = others === null ? '' : ` ${others}`
@@ -325,6 +386,9 @@ export function dockerPurge(ctx, { home, config, ownedRuntime }) {
   return {
     stop,
     labs,
+    beforeDown,
+    notDown,
+    onlyOther,
     keepLabs,
     data: () => onTarget(found => removeData(found, report)),
     images: () => onTarget(found => removeImages(found, pulledImages(home), report)),

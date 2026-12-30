@@ -396,3 +396,4 @@ Images Kovo pins for it (`SUPABASE_IMAGES` in `packages/cli/src/lab-supabase.mjs
 - UN-03 [core] Stop Kovo, its labs and its own machine without removing anything. «it stops Kovo and every running lab and keeps their data» «stops too, unless something that is not Kovo's runs in it»
 - UN-04 [core] Uninstall can leave system files on Linux: `data.adminLine` says who runs the line. «follow `data.adminLine`»
 - UN-02 [ref:troubleshooting] What purge keeps and what a plain uninstall reuses. «An existing Docker installation is kept.» «Without `--purge`, the next install reuses the old sandbox and its data.»
+- UN-05 [ref:troubleshooting] A plain uninstall leaves the data in the user's own Docker: where it is, and how to delete it. «`data.kept` lists the same» «Deleting `~/.kovo` does not delete them.» «run `kovo uninstall --purge --json` while Kovo is still installed» «the volumes to look for»

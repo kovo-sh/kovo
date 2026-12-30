@@ -1,4 +1,6 @@
 import { existsSync, rmSync } from 'node:fs'
+import { join } from 'node:path'
+import { APPS_DIR } from './app-pick.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { pendingKeyFile } from './openrouter-signin.mjs'
 import { keptData } from './kept-data.mjs'
@@ -7,7 +9,15 @@ import { resolveHome } from './rpc.mjs'
 import { onboardingCommand } from './setup-envelope.mjs'
 import { normalizeRemediation } from './setup-recovery.mjs'
 import { resetKeepingAnswers } from './setup-state.mjs'
-import { uninstallLocal } from './uninstall.mjs'
+import { cliRemoved, uninstallLocal } from './uninstall.mjs'
+import { printedCommand } from './user-command.mjs'
+import { assertNever } from './util.mjs'
+
+/**
+ * @typedef {{ kind: 'folder', path: string, holds: string } | import('./uninstall-docker.mjs').KeptInDocker} Kept where data of
+ *   Kovo's still is: `data.kept` of the answer, and what its text is made from. The data in a sandbox of Kovo's own is in
+ *   `data.keptSandboxes`
+ */
 
 /** The packages Kovo's root script installed stay: other software may use them, so removing them is only an offer. */
 function keptPackagesNote(packages) {
@@ -23,15 +33,67 @@ function kvmGroupNote(change) {
 }
 
 /**
- * What is still on this computer although Kovo is gone, and why; '' when nothing is.
- * @param {{ wsl: 'kept' | 'none', labFolders: { path: string, env: boolean }[] }} kept `wsl`: `kept` only when no other distro
- *   is registered, because `wsl --uninstall` would take that one along
- * @param {string | null} dataFolder Kovo's own folder when it was kept
- * @param {import('./kept-data.mjs').KeptData[]} damaged
+ * What Kovo's own folder holds. `inDocker`: what is left in the user's Docker, when Kovo ran there: then its database is not here.
+ * @param {string} home @param {import('./uninstall-docker.mjs').DockerReport['kept']} inDocker @returns {Kept}
  */
-function stillHereNote({ wsl, labFolders }, dataFolder, damaged) {
+function keptFolder(home, inDocker) {
+  const apps = existsSync(join(home, APPS_DIR)) ? ' and the apps it cloned' : ''
+  return { kind: 'folder', path: home, holds: inDocker === null ? "Kovo's settings and scan data" : `Kovo's settings${apps}` }
+}
+
+/** What the volumes in the user's Docker hold. */
+const HOLDS = Object.freeze({ kovo: "Kovo's accounts and scans", labs: 'the data of the labs' })
+
+/** One thing of the "still on this computer" list; none when {@link dockerNote} says it. @param {Kept} item @returns {string[]} */
+function keptWords(item) {
+  switch (item.kind) {
+    case 'folder':
+      return [`${item.path} (${item.holds}, for a later install)`]
+    case 'volumes':
+      if (item.names.length === 0) return ['in your Docker, containers and networks of the labs, which have no volumes']
+      return [`in your Docker, the volume${item.names.length === 1 ? '' : 's'} ${item.names.join(', ')} (${HOLDS[item.of]})`]
+    case 'look_for':
+    case 'other_kovo':
+      return []
+    default:
+      return assertNever(item, 'kept data')
+  }
+}
+
+/**
+ * How to delete what is left in the user's Docker, and what Kovo cannot say about it; '' when there is nothing.
+ * @param {{ platform: string }} ctx @param {Kept[]} kept @param {boolean} removed whether the `kovo` command is gone
+ */
+function dockerNote(ctx, kept, removed) {
+  const folder = kept.find(item => item.kind === 'folder')
+  const ways = kept.flatMap(item => {
+    if (item.kind !== 'volumes') return []
+    const commands = item.remove.map(([program, ...args]) => `\`${printedCommand(program, args, ctx)}\``).join(', then ')
+    return [`To delete ${HOLDS[item.of]} there: ${commands}`]
+  })
+  const purge = `or run \`kovo uninstall --purge\`${removed ? ' after a new install' : ''}, which deletes all of it`
+  return [
+    ...(ways.length > 0 && folder !== undefined ? [`Deleting ${folder.path} deletes nothing in your Docker`] : []),
+    ...(ways.length > 0 ? [`${ways.join('. ')}; ${purge}`] : []),
+    ...kept.flatMap(item => {
+      if (item.kind === 'other_kovo')
+        return [`Another Kovo, from ${item.folder}, uses your Docker too: what it uses there was left alone, and is not named here`]
+      if (item.kind !== 'look_for') return []
+      const labs = item.labs.length === 0 ? '' : `, and those of the labs, with ${item.labs.join(' or ')} in their names`
+      return [`Kovo's data may still be in your Docker. Look there (\`docker volume ls\`) for the volumes ${item.volumes.join(' and ')}${labs}`]
+    }),
+  ].map(text => ` ${text}.`).join('')
+}
+
+/**
+ * What is still on this computer although Kovo is gone, and why; '' when nothing is.
+ * @param {{ wsl: 'kept' | 'none', labFolders: { path: string, env: boolean }[] }} more `wsl`: `kept` only when no other distro
+ *   is registered, because `wsl --uninstall` would take that one along
+ * @param {Kept[]} kept @param {import('./kept-data.mjs').KeptData[]} damaged
+ */
+function stillHereNote({ wsl, labFolders }, kept, damaged) {
   const things = [
-    ...(dataFolder === null ? [] : [`${dataFolder} (Kovo's settings and scan data, for a later install)`]),
+    ...kept.flatMap(keptWords),
     ...damaged.map(({ path, what, remove }) => `${path} (${what}, which no later install uses; to delete it: \`${remove}\`)`),
     ...labFolders.map(({ path, env }) =>
       `${path} (the lab files of your app${env ? ', with the lab\'s secrets in its .env' : ''}: they are part of your ` +
@@ -61,12 +123,16 @@ function keptSandboxNote(preserveRuntime, sandboxes) {
 export async function cmdUninstall(ctx, flags) {
   return onboardingCommand(ctx, flags, 'uninstall', async emit => {
     const home = resolveHome(ctx)
-    const { result, preserveRuntime, keptSandboxes, keptPackages, kvmGroup, docker, ...kept } =
+    const { result, preserveRuntime, keptSandboxes, keptPackages, kvmGroup, docker, ...more } =
       await uninstallLocal(ctx, home, Boolean(flags.purge))
-    const data = { ...result, keptSandboxes, keptPackages, kvmGroup, keptImages: docker.keptImages, ...kept }
-    const dataFolder = !flags.purge && existsSync(home) ? home : null
+    // A blocked uninstall removed nothing, so there only what it could not see in Docker is worth a word.
+    const folder = result.kind !== 'blocked' && !flags.purge && existsSync(home) ? [keptFolder(home, docker.kept)] : []
+    /** @type {Kept[]} */
+    const kept = [...folder, ...(docker.kept ?? [])]
+    const data = { ...result, kept, keptSandboxes, keptPackages, kvmGroup, keptImages: docker.keptImages, ...more }
     const dockerNotes = docker.notes.map(text => ` ${text}`).join('')
-    const stillHere = stillHereNote(kept, dataFolder, await keptData(ctx))
+    const inDocker = dockerNote(ctx, kept, cliRemoved(result.steps, ctx.platform))
+    const stillHere = `${stillHereNote(more, kept, await keptData(ctx))}${inDocker}`
     const byHand = result.steps.flatMap(({ result: step }) => (step.kind === 'left_to_user' ? [` ${step.detail}`] : [])).join('')
     const note = `${byHand}${dockerNotes}${stillHere}${keptPackagesNote(keptPackages)}${kvmGroupNote(kvmGroup)}`
     // This answer names them. A purge has deleted the list with the rest.
@@ -90,7 +156,7 @@ export async function cmdUninstall(ctx, flags) {
     return emit(
       'error',
       result.kind === 'blocked'
-        ? redactText(result.reason, unlimited)
+        ? `${redactText(result.reason, unlimited)}${inDocker === '' || /[.!?]$/.test(result.reason) ? '' : '.'}${inDocker}`
         : `Kovo is not completely uninstalled.${redactText(failures, unlimited)}${note}`,
       data,
       normalizeRemediation(result.remediation),

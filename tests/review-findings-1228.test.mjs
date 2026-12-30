@@ -237,8 +237,9 @@ for (const finished of [true, false]) {
     const purge = dockerPurge(ctx, { home, config, ownedRuntime: false })
     const step = await purge.keepLabs()
     assert.equal(step.kind, finished ? 'done' : 'skipped', JSON.stringify(step))
-    const [note] = purge.report.notes
-    const commands = [...note.matchAll(/`docker ([^`]+)`/g)].map(([, line]) => line.split(' '))
+    // The answer prints these (`plain-uninstall-keeps-labs.test.mjs`).
+    const note = JSON.stringify(purge.report)
+    const commands = purge.report.kept.flatMap(({ remove }) => remove).map(([, ...args]) => args)
     assert.ok(commands.length >= 3, note)
     for (const args of commands) {
       const { code, stderr } = docker.run(args)
