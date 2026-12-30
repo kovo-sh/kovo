@@ -131,9 +131,9 @@ function namedAt(f: KisFact, path: string, value: string, addressed: ReferentRea
   return { value, referent: referent ?? (foldedName(last) || null), under: [], reading }
 }
 
-/** Every value the request of `f` names: its path ids and each decoded argument scalar. */
-const requestNamesOf = perFact((f): readonly NamedValue[] => {
-  const named = [...pathNamesOf(f).ids]
+/** Every value the decoded arguments of `f` name (a query, a body, a call), its path ids left out. */
+const sentNamesOf = perFact((f): readonly NamedValue[] => {
+  const named: NamedValue[] = []
   const addressed = mayTargetAction(f.method) ? 'written' : 'stated'
   const walk = (value: unknown, path: string): void => {
     if (typeof value === 'string' || typeof value === 'number') {
@@ -145,6 +145,12 @@ const requestNamesOf = perFact((f): readonly NamedValue[] => {
   walk(decodedRequestOf(f).args, '')
   return named
 })
+
+/** Every value the request of `f` names: its path ids and each decoded argument scalar. */
+const requestNamesOf = (f: KisFact): readonly NamedValue[] => [
+  ...pathNamesOf(f).ids,
+  ...sentNamesOf(f),
+]
 
 /**
  * Every value the answer of `f` shows. A bare id a write answers is of what it made there (`POST /comments`). A page names
@@ -214,7 +220,7 @@ function recordKindsOf({ referent, under, reading }: NamedValue, words: PathWord
  * How sure it is that two values name one object. `stated`: the wire says so, which may credit an effect. `possible`: only
  * doubt ties them, which may veto or show a row and never credit.
  */
-type ObjectTie = 'stated' | 'possible' | 'none'
+export type ObjectTie = 'stated' | 'possible' | 'none'
 
 const namesAgree = (xs: readonly string[], ys: readonly string[]): boolean =>
   xs.some(x => ys.some(y => x.includes(y) || y.includes(x)))
@@ -236,6 +242,24 @@ function objectTieOf(a: NamedValue, b: NamedValue, words: PathWords): ObjectTie 
   if (isOfUnknownKind(a) || isOfUnknownKind(b)) return 'stated'
   if (x.doubted === 'any' || y.doubted === 'any') return 'possible'
   return namesAgree([...x.names, ...x.doubted], [...y.names, ...y.doubted]) ? 'possible' : 'none'
+}
+
+const strongestOf = (ties: readonly ObjectTie[]): ObjectTie => {
+  if (ties.includes('stated')) return 'stated'
+  return ties.includes('possible') ? 'possible' : 'none'
+}
+
+/** How sure it is that an id in the path of `read` is one the arguments of `probe` sent (`{"ids":[7]}` of `/items/7`). */
+export function sentIdTieOf(
+  snapshot: KernelInputSnapshotV1,
+  read: KisFact,
+  probe: KisFact,
+): ObjectTie {
+  const words = pathWordsOf(snapshot.facts)
+  const sent = sentNamesOf(probe)
+  return strongestOf(
+    pathNamesOf(read).ids.flatMap(id => sent.map(value => objectTieOf(id, value, words))),
+  )
 }
 
 /** Whether a recorded exchange names, targets or returns the probe's actor, respectively an id the probe names. */
@@ -270,8 +294,7 @@ export function probeReachOf(snapshot: KernelInputSnapshotV1, probe: KisFact): P
     if (shared.length === 0) return 'none'
     const words = pathWordsOf([...snapshot.facts, f])
     const ties = shared.flatMap(a => (probed.get(a.value) ?? []).map(b => objectTieOf(a, b, words)))
-    if (ties.includes('stated')) return 'stated'
-    return ties.includes('possible') ? 'possible' : 'none'
+    return strongestOf(ties)
   }
   return {
     actor: f =>
