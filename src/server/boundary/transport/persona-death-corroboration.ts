@@ -14,6 +14,26 @@ import { livenessKey, sameLivenessRequest } from './persona-liveness-request.ts'
 /** A `2xx` GET template with the wire credential carrier it rode. */
 export type CarriedLivenessTemplate = LivenessTemplate & { readonly carrier: string }
 
+/** The persona's known-good GETs by latest known answer (`livenessKey` keys; one key is in at most one store). */
+export interface KnownGetStores {
+  /** GETs whose latest known answer is `2xx`. */
+  readonly okGets: Map<string, CarriedLivenessTemplate>
+  /**
+   * GETs that answered `2xx` before and dead since. Whether the page or the whole session was refused is unknown (an
+   * outage heals), so they are kept as last-resort death witnesses until they answer `2xx` again.
+   */
+  readonly refusedGets: Map<string, CarriedLivenessTemplate>
+}
+
+/** A known-good GET answered dead: it leaves `okGets` for `refusedGets`. `false` = it was not known good. */
+export function retireOkGet(s: KnownGetStores, key: string): boolean {
+  const known = s.okGets.get(key)
+  if (known === undefined) return false
+  s.okGets.delete(key)
+  s.refusedGets.set(key, known)
+  return true
+}
+
 export const livenessOf = (x: CustodyExchange): LivenessTemplate => ({
   origin: x.origin,
   pathAndQuery: x.pathAndQuery,
@@ -25,7 +45,7 @@ export const carrierOf = (x: CustodyExchange) =>
 
 /**
  * A previously-`2xx` GET now answering 401 / 419 / 440 becomes the persona's liveness template (the caller has already
- * dropped it from `okGets`). The superseded one
+ * retired it from `okGets`). The superseded one
  * was not refused: it stays a death-corroboration witness and is restored when it still answers `2xx`.
  */
 export function promoteLiveness(
@@ -44,10 +64,8 @@ export function promoteLiveness(
 }
 
 /** The custody's stores a corroboration reads, plus the template and alive-probe clock an alive witness re-points. */
-interface DeathCorroborationStores {
+interface DeathCorroborationStores extends KnownGetStores {
   readonly liveness: Pick<Map<string, LivenessTemplate>, 'set'>
-  /** Only GETs whose latest known answer is `2xx`: one that answers dead is deleted here, a new `2xx` re-admits it. */
-  readonly okGets: Map<string, CarriedLivenessTemplate>
   readonly demotedLiveness: Pick<ReadonlySet<string>, 'has'>
   readonly lastAliveProbeAt: Pick<Map<string, number>, 'set'>
   readonly gate: Pick<PersonaLivenessGate, 'firstGated' | 'probe'>
@@ -63,7 +81,9 @@ interface DeathCorroborationStores {
  * the only witness of an app that serves every page from one script. Carrier
  * parity: the witness's `2xx` rode the SAME wire credential carrier as the failed exchange, so a revoked API
  * bearer is never kept alive by an HTML route a jar cookie session authenticates. The dead `liveness` and a witness
- * that answers dead both leave `okGets`, so neither can confirm a later death.
+ * that answers dead are retired from `okGets`: a refused page never confirms a death while a page last answered `2xx`
+ * is gated. With no such page left, every refused one is asked again before the death stands: one refused by an
+ * outage that healed since still proves the session, and another dead answer from a refused page proves nothing.
  */
 export async function corroborateDeath(
   s: DeathCorroborationStores,
@@ -73,31 +93,44 @@ export async function corroborateDeath(
 ): Promise<boolean> {
   const pk = x.personaKey
   const carrier = carrierOf(x)
-  s.okGets.delete(livenessKey(pk, liveness))
-  const newestFirst = [...s.okGets]
-    .filter(
-      ([key, t]) =>
-        key.startsWith(`${pk}\0`) &&
-        !sameLivenessRequest(t, liveness) &&
-        !sameLivenessRequest(t, x) &&
-        t.carrier === carrier &&
-        !s.demotedLiveness.has(key),
-    )
-    .map(([, t]) => t)
-    .reverse()
   const refusedEndpoint = (t: LivenessTemplate) =>
     t.template === liveness.template || t.template === x.template
-  const others = newestFirst.filter(t => !refusedEndpoint(t))
-  const witness =
-    (await s.gate.firstGated(x, others, host)) ??
-    (await s.gate.firstGated(x, newestFirst.filter(refusedEndpoint), host))
-  if (!witness) return (s.attribution.noteWitnessMissing(x, liveness, host), true)
-  const verdict = await s.gate.probe(x, witness, null, host)
-  if (verdict === 'dead') {
-    s.okGets.delete(livenessKey(pk, witness))
+  retireOkGet(s, livenessKey(pk, liveness))
+  const stillRefused = new Set<string>()
+  const witnessIn = async (store: ReadonlyMap<string, CarriedLivenessTemplate>) => {
+    const newestFirst = [...store]
+      .filter(
+        ([key, t]) =>
+          key.startsWith(`${pk}\0`) &&
+          !sameLivenessRequest(t, liveness) &&
+          !sameLivenessRequest(t, x) &&
+          t.carrier === carrier &&
+          !s.demotedLiveness.has(key) &&
+          !stillRefused.has(key),
+      )
+      .map(([, t]) => t)
+      .reverse()
+    const others = newestFirst.filter(t => !refusedEndpoint(t))
+    return (
+      (await s.gate.firstGated(x, others, host)) ??
+      (await s.gate.firstGated(x, newestFirst.filter(refusedEndpoint), host))
+    )
+  }
+  let witness = await witnessIn(s.okGets)
+  let verdict = witness && (await s.gate.probe(x, witness, null, host))
+  if (witness && verdict === 'dead') {
+    retireOkGet(s, livenessKey(pk, witness))
     return true
   }
+  while (!witness || verdict === 'dead') {
+    if (witness) stillRefused.add(livenessKey(pk, witness))
+    witness = await witnessIn(s.refusedGets)
+    if (!witness) return (s.attribution.noteWitnessMissing(x, liveness, host), true)
+    verdict = await s.gate.probe(x, witness, null, host)
+  }
   if (verdict === 'alive') {
+    const witnessKey = livenessKey(pk, witness)
+    if (s.refusedGets.delete(witnessKey)) s.okGets.set(witnessKey, witness)
     s.lastAliveProbeAt.set(pk, host.now())
     const { origin, pathAndQuery, template } = witness
     s.liveness.set(pk, { origin, pathAndQuery, template })

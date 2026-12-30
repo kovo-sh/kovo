@@ -75,6 +75,7 @@ import {
   corroborateDeath,
   livenessOf,
   promoteLiveness,
+  retireOkGet,
 } from './persona-death-corroboration.ts'
 import { personaSessionKeeperKey } from '../../broker-session-isolation.ts'
 import {
@@ -156,6 +157,8 @@ export class PersonaAuthCustody {
   private readonly lastRemintAt = new Map<string, number>()
   /** `livenessKey` -> every GET that answered `2xx` + its wire carrier (promotion + corroboration). */
   readonly okGets = new Map<string, CarriedLivenessTemplate>()
+  /** Known-good GETs that answered dead since: last-resort death witnesses (`KnownGetStores`). */
+  readonly refusedGets = new Map<string, CarriedLivenessTemplate>()
   /** `livenessKey` of liveness templates proven public (never witnesses); a merely superseded one stays eligible. */
   private readonly demotedLiveness = new Set<string>()
   /** Anonymous control: a witness answering `2xx` credential-free is public, never liveness (C-LIVENESS-PUBLIC). */
@@ -355,7 +358,7 @@ export class PersonaAuthCustody {
     const ownVerdict = livenessProbeOutcome(x.status, false, expiry)
     const isGet = x.method.toUpperCase() === 'GET'
     // A refused page leaves the live-only `okGets` at once; only one that was known good becomes the template.
-    if (isGet && ownVerdict === 'dead' && this.okGets.delete(livenessKey(pk, x)))
+    if (isGet && ownVerdict === 'dead' && retireOkGet(this, livenessKey(pk, x)))
       promoteLiveness(this.liveness, x, host)
     const liveness = await this.gatedLiveness(x, host)
     if (!liveness)
@@ -584,7 +587,7 @@ export class PersonaAuthCustody {
     this.lastDegradedProbeAt.set(pk, host.now())
     if ((await this.gate.probe(x, liveness, null, host)) !== 'alive') return NOT_RECOVERED
     this.lastAliveProbeAt.set(pk, host.now())
-    // The template's death removed it from `okGets`; it answers `2xx` again, so it is a witness again.
+    // The template's death retired it from `okGets`; it answers `2xx` again, so it is a witness again.
     this.noteOkGet({ ...x, ...liveness }, host)
     this.healed(x, 'liveness_success', null, host)
     return NOT_RECOVERED
@@ -595,12 +598,13 @@ export class PersonaAuthCustody {
     const {
       liveness: templates,
       okGets,
+      refusedGets,
       demotedLiveness,
       lastAliveProbeAt,
       gate,
       attribution,
     } = this
-    const witnesses = { okGets, demotedLiveness, lastAliveProbeAt, gate, attribution }
+    const witnesses = { okGets, refusedGets, demotedLiveness, lastAliveProbeAt, gate, attribution }
     const stores = { liveness: templates, ...witnesses }
     return corroborateDeath(stores, x, liveness, host)
   }
@@ -618,7 +622,7 @@ export class PersonaAuthCustody {
 
   /** Record a `2xx` GET template (promotion candidate), bounded by the keeper's budget (shared fairly between routes) with telemetry. */
   private noteOkGet(x: CustodyExchange, host: CustodyHost): void {
-    if (admitOkGet(this.okGets, x)) return
+    if (admitOkGet(this, x)) return
     this.okGetsOmitted += 1
     host.event(
       'broker.persona_liveness_candidates_truncated',
@@ -733,6 +737,7 @@ export class PersonaAuthCustody {
       this.siblingMintAt,
       this.driftReported,
       this.okGets,
+      this.refusedGets,
       this.lastDegradedProbeAt,
     ])
       for (const key of [...store.keys()]) if (key.startsWith(prefix)) store.delete(key)

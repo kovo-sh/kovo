@@ -337,7 +337,12 @@ test('corroborateDeath: the newest same-carrier, never-public, other GET of the 
     const templates = new Map([['run\0m', liveness]])
     const stores = {
       liveness: templates,
-      ...{ okGets: gets, demotedLiveness: new Set(['run\0m\0/api/demoted']), lastAliveProbeAt },
+      ...{
+        okGets: gets,
+        refusedGets: new Map(),
+        demotedLiveness: new Set(['run\0m\0/api/demoted']),
+        lastAliveProbeAt,
+      },
       ...{ gate: new PersonaLivenessGate(), attribution: new PersonaDeathAttribution() },
     }
     const dead = await corroborateDeath(stores, x, liveness, h.host)
