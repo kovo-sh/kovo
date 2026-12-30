@@ -8,12 +8,24 @@
  *
  * On macOS the operator's PATH (GNU tools, bash 5, node) is set in `.bash_profile`, which `ssh host cmd` never reads:
  * every remote command to a `darwin` node runs through a login bash that then starts the bash found on that PATH.
+ *
+ * Every command runs at the lowest CPU priority over the closed ssh session of tests-only-trust.mts: no environment value
+ * or agent goes along, no file is read back, and what the machine prints loses its control characters.
  */
 import { readFileSync } from 'node:fs'
 import { REMOTE_PATH_PREFIX, remoteDirExpr } from './kovo-paths.mts'
 import { loadPoolConfig } from './pool-registry.mts'
 import type { PoolNodeConfig } from './pool-registry.mts'
 import { shellQuote } from './pool-remote-run.mts'
+import type { ExecCmd } from './pool-remote-run.mts'
+import {
+  closedExec,
+  lowestPriority,
+  lowestPriorityScript,
+  sshSession,
+  type SshSession,
+  visibleText,
+} from './tests-only-trust.mts'
 
 const CHECKOUT_ENTER_SH = readFileSync(
   new URL('./remote-checkout-enter.sh', import.meta.url),
@@ -28,11 +40,15 @@ interface RunResult {
 interface SshOpts {
   readonly input?: string
   readonly keepalive?: boolean
+  readonly session?: SshSession
 }
 type Ssh<N> = (node: N, script: string, opts?: SshOpts) => Promise<RunResult>
 type Run = (cmd: string, args: readonly string[], opts?: object) => Promise<RunResult>
 interface SyncCtx<N> {
   readonly sshBin: string
+  readonly scpBin: string
+  /** The coordinator's environment; only `sshSession`'s part of it reaches an ssh process of these nodes. */
+  readonly sshEnv: NodeJS.ProcessEnv
   readonly run: Run
   readonly ssh: Ssh<N>
   readonly local: object
@@ -70,23 +86,32 @@ export function testsOnlyEntry(
 }
 
 const loginShell = (script: string): string =>
-  `exec bash -lc 'exec bash -c "$1"' kovo-pool-sync ${shellQuote(script)}`
+  `exec ${lowestPriority(`bash -lc 'exec bash -c "$1"' kovo-pool-sync ${shellQuote(script)}`)}`
 
-/** The sync context of one `testsOnly` node: guardian and root deps only, and a login shell on macOS. */
+/** The sync context of one `testsOnly` node: guardian and root deps only, closed ssh, and a login shell on macOS. */
 export function testsOnlyCtx<N, C extends SyncCtx<N>>(
   node: { readonly os?: string },
   ctx: C,
 ): C & { readonly withImage: false } {
   const local = { ...ctx.local, foundry: null, creds: null, stateFiles: {}, image: null }
-  const base = { ...ctx, local, withImage: false as const }
-  if (node.os !== 'darwin') return base
-  const run: Run = (cmd, args, opts) => {
+  const inShell =
+    node.os === 'darwin' ? loginShell : (script: string) => `exec ${lowestPriorityScript(script)}`
+  const session = sshSession({ kind: 'tests-only', asksCi: node.os === 'darwin' }, ctx.sshEnv)
+  const closed = closedExec(ctx.run as ExecCmd, session, ctx)
+  const printed = <R extends RunResult>(r: R): R => ({
+    ...r,
+    stdout: visibleText(r.stdout),
+    stderr: visibleText(r.stderr),
+  })
+  const run: Run = async (cmd, args, opts) => {
+    if (cmd !== ctx.sshBin && cmd !== ctx.scpBin) return ctx.run(cmd, args, opts)
     const script = args.at(-1)
     const wrap = cmd === ctx.sshBin && script !== undefined
-    return ctx.run(cmd, wrap ? [...args.slice(0, -1), loginShell(script)] : args, opts)
+    return printed(await closed(cmd, wrap ? [...args.slice(0, -1), inShell(script)] : args, opts))
   }
-  const ssh: Ssh<N> = (n, script, opts) => ctx.ssh(n, loginShell(script), opts)
-  return { ...base, run, ssh }
+  const ssh: Ssh<N> = async (n, script, opts) =>
+    printed(await ctx.ssh(n, inShell(script), { ...opts, session }))
+  return { ...ctx, local, withImage: false as const, run, ssh }
 }
 
 /**

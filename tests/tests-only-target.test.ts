@@ -139,7 +139,9 @@ test('resolveRemoteTarget: refusal is the default, and other nodes resolve as be
     repoDir: MAC.layout.repo,
     nodeName: MAC.poolNodeName,
     layout: MAC.layout,
+    trust: { kind: 'tests-only', asksCi: true },
   })
+  assert.deepEqual(at(LINUX.host).trust, { kind: 'pool' })
   assert.equal(at(LINUX.host).repoDir, LINUX.layout.repo)
   assert.equal(at('unregistered').nodeName, 'unregistered')
   const broker = { KOVO_COMPUTE_POOL: JSON.stringify([LINUX, { name: 'hub', brokerNode: true }]) }
