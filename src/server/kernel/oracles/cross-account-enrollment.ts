@@ -1,5 +1,5 @@
 /**
- * Standalone Tier-1 `cross_account_enrollment` oracle (R3-05 kernel; pure, sync, zero I/O, zero regexes, fail-closed): an
+ * Standalone Tier-1 `cross_account_enrollment` oracle (R3-05 kernel; pure, sync, zero I/O, fail-closed): an
  * actor with no authority over owner B attaches a login factor to B's account, and a fresh session holding only that
  * factor is served B's own identity and B's private canary.
  *
