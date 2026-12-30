@@ -137,10 +137,7 @@ test('an announcement that Escape closed is still named when the time ran out on
   if (SKIP !== null) return t.skip(SKIP)
   // None of the buttons opens a form, and there is no time to try them all.
   const buttons = Array.from({ length: 40 }, (_, i) => `<button type="button">Item ${i}</button>`)
-  const { ended, writes } = await signIn(
-    t,
-    `<main>${buttons.join('')}</main>${announcement(true)}`,
-  )
+  const { ended, writes } = await signIn(t, `<main>${buttons.join('')}</main>${announcement(true)}`)
   assert.ok(ended instanceof PersonaAuthError, String(ended))
   assert.equal(ended.code, 'AUTH_FAILED')
   assert.match(ended.message, /Its time was over before it had tried them all\./)

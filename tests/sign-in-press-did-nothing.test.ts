@@ -20,7 +20,9 @@ const LIMIT_MS = 10_000
 const EMAIL = '<input name="email" type="email">'
 const PASSWORD = '<input name="password" type="password">'
 /** A form whose own handler does nothing until `hear` gives it one; `fetch('/seen?press')` counts what the page heard of Kovo's presses. */
-const form = (inside: string) => `<form id="in" onsubmit="return false">${inside}<button>Sign in</button></form>
+const form = (
+  inside: string,
+) => `<form id="in" onsubmit="return false">${inside}<button>Sign in</button></form>
   <p id="says" role="alert"></p>
   <script>addEventListener('click', event => {
     if (event.target.tagName === 'BUTTON') fetch('/seen?press')
@@ -58,8 +60,7 @@ async function signIn(t: TestContext, page: string, over: Script = {}) {
     'GET /login': { body: page },
     'POST /enter': (_req, body) => {
       const sent = new URLSearchParams(body)
-      const known =
-        sent.get('email') === ACCOUNT.email && sent.get('password') === ACCOUNT.password
+      const known = sent.get('email') === ACCOUNT.email && sent.get('password') === ACCOUNT.password
       return known
         ? { headers: SESSION_COOKIE, json: { next: '/home' }, afterMs }
         : { status: 422, json: {}, afterMs }
@@ -113,7 +114,9 @@ describe('a press that nothing followed', { concurrency: 4 }, () => {
     if (SKIP !== null) return t.skip(SKIP)
     const slow = { json: {}, afterMs: 1_000 }
     const routes = {
-      ...library("fetch('/client').then(() => fetch('/environment')).then(() => hear(() => send()))"),
+      ...library(
+        "fetch('/client').then(() => fetch('/environment')).then(() => hear(() => send()))",
+      ),
       ...{ 'GET /client': slow, 'GET /environment': slow },
     }
     assertSignedIn(await signIn(t, FORM + LIBRARY, { routes, timeoutMs: 15_000 }))
@@ -125,10 +128,10 @@ describe('a press that nothing followed', { concurrency: 4 }, () => {
     assertSignedIn(await signIn(t, FORM + onceLoaded(empties)))
   })
 
-  test('a script that only knows what was typed since it started hears of the whole account', async t => {
+  test('a script that empties the form and keeps its own copy of it hears of the whole account', async t => {
     if (SKIP !== null) return t.skip(SKIP)
     // As a component does whose state starts empty: a change of one field draws them all from that state.
-    const starts = `const state = { email: '', password: '' }
+    const starts = `document.getElementById('in').reset(); const state = { email: '', password: '' }
       const fields = document.getElementById('in').elements
       document.getElementById('in').addEventListener('input', ({ target }) => {
         state[target.name] = target.value
@@ -184,7 +187,10 @@ describe('a press that nothing followed', { concurrency: 4 }, () => {
     const live = script('hear(() => send())')
     assertSignedIn(await signIn(t, FORM + live, { afterMs: 4_000 }), 1)
     // A script that came with a request of its own at the press shows that the page is more ready, and still sends nothing twice.
-    assertSignedIn(await signIn(t, FORM + live + LIBRARY, { afterMs: 6_000, routes: library('') }), 1)
+    assertSignedIn(
+      await signIn(t, FORM + live + LIBRARY, { afterMs: 6_000, routes: library('') }),
+      1,
+    )
   })
 
   test('a form that first reads something slow is sent once', async t => {
@@ -199,7 +205,10 @@ describe('a press that nothing followed', { concurrency: 4 }, () => {
     const digest = script("hear(() => fetch('/digest', { method: 'POST', body: '{}' }))")
     for (const status of [200, 500]) {
       const routes = { 'POST /digest': { status, json: {} } }
-      const { ended, presses, writes } = await signIn(t, FORM + digest, { routes, timeoutMs: 4_000 })
+      const { ended, presses, writes } = await signIn(t, FORM + digest, {
+        routes,
+        timeoutMs: 4_000,
+      })
       assert.ok(ended instanceof PersonaAuthError, JSON.stringify(ended))
       assert.deepEqual([presses, writes], [1, ['POST /digest']])
     }

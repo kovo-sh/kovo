@@ -78,11 +78,7 @@ export class FormNotSentError extends PersonaAuthError {
 
   readonly why: NotSent['kind']
 
-  constructor(
-    why: NotSent,
-    button: FormButton | null,
-    page: string,
-  ) {
+  constructor(why: NotSent, button: FormButton | null, page: string) {
     const lacks = button?.lacks ?? null
     const filled =
       lacks === null
@@ -242,8 +238,7 @@ async function pressAgainOnceReady(
   const form = await stillThere(page, first)
   if (form === null || saysMore(form, first) || (!form.kept && first.typeAgain === null))
     return first
-  // A script that has started since may not know what was typed before it, although the field shows it.
-  await first.typeAgain?.()
+  if (!form.kept) await first.typeAgain?.()
   const again = await first.prepare(Math.max(1, left()))
   if (again.kind === 'press' && again.off === null && nothing()) await again.press(submitting)
   const { pressed } = covering
@@ -315,8 +310,7 @@ export async function answerToPress(
       throw new CoveredFormError('submit', covering.cover)
   }
   const last =
-    pressed &&
-    (await pressAgainOnceReady(page, covering, pressed, pressing, { answered, untilMs }))
+    pressed && (await pressAgainOnceReady(page, covering, pressed, pressing, { answered, untilMs }))
   const reached = await showing
   if (last !== null && reached === null && !stopped.aborted)
     await assertTaken(page, last, next, pressing, timeoutMs)

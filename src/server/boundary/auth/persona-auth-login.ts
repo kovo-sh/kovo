@@ -224,12 +224,6 @@ export async function browserLoginStrategy(
   }
   const fill = (field: AuthBrowserLocator, value: string): Promise<void> =>
     typeInto(field, value, () => fillField(field, value))
-  // Emptied first: a script that started since the first time hears of a value only when it changes.
-  const fillAgain = (field: AuthBrowserLocator, value: string): Promise<void> =>
-    typeInto(field, value, async () => {
-      await fillField(field, '')
-      await fillField(field, value)
-    })
   // Key by key, as a person types it: a code split over one-character boxes moves the focus on after each digit.
   const typeCode = (field: AuthBrowserLocator, code: string): Promise<void> =>
     typeInto(field, code, async () => {
@@ -463,7 +457,7 @@ export async function browserLoginStrategy(
       step = 'identifier'
       const { field, within } = form
       await fill(field, email)
-      const submit = await submitOf(page, field, () => fillAgain(field, email), { within })
+      const submit = await submitOf(page, field, () => fill(field, email), { within })
       // Only a message that comes after the press is this sign-in's own.
       const sinceId = await mail.mailbox.newestId()
       const next = mail.secret === 'code' ? [renders(OTP_INPUT)] : []
@@ -527,7 +521,7 @@ export async function browserLoginStrategy(
           const next = [renders(passwordSelector), renders(OTP_INPUT)]
           const intent = { kind: 'identifier', typed: email } as const
           const where = { within: form.identifierWithin, instead: passwordSelector }
-          const submit = await submitOf(page, emailInput, () => fillAgain(emailInput, email), where)
+          const submit = await submitOf(page, emailInput, () => fill(emailInput, email), where)
           if (submit.kind === 'press') await submitStep(signInBrowser, intent, submit.press, next)
           else formChanged = true
         }
@@ -540,9 +534,8 @@ export async function browserLoginStrategy(
       if (await isRenderedInput(passwordInput)) {
         step = 'password'
         const typeAgain = async (): Promise<void> => {
-          await fillAgain(passwordInput, password)
-          // Second, for a script that puts back what it knows of the whole form when one field changes.
-          if (await isEmptied(asked.identifier)) await fillAgain(asked.identifier, email)
+          if (await isEmptied(asked.identifier)) await fill(asked.identifier, email)
+          await fill(passwordInput, password)
         }
         await (formChanged ? typeAgain() : fill(passwordInput, password))
         // The password page goes away (signed in, or on to a code step) or the code step renders on it.
