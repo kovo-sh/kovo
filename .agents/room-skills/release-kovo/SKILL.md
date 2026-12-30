@@ -52,11 +52,11 @@ Constants:
      gh api "repos/kovo-sh/kovo/actions/workflows/verify.yml/runs?head_sha=${TARGET_SHA}&per_page=20" \
        --jq '[.workflow_runs[] | select(.status == "completed")] | .[0] | {conclusion, html_url}'
      ```
-   - **Review blockers (fail closed):** no open post-merge P0s at `TARGET_SHA`. `release.yml` `prepare` also refuses a commit that holds a kernel change without an accepted review.
+   - **Review blockers (fail closed):** no post-merge P0 in the code this release ships, from `main` or a `release/v*` branch alike. `release.yml` `prepare` also refuses a commit that holds a kernel change without an accepted review.
      ```bash
-     node scripts/check-post-merge-review.mts --fail-on-open || echo "BLOCKED: open post-merge review P0(s)"
+     node scripts/check-post-merge-review.mts --fail-on-open --commit "$TARGET_SHA" || echo "BLOCKED: open post-merge review P0(s)"
      ```
-     **`release/v*` branch only:** add `--commit "$TARGET_SHA"` to this command, so that only P0s in the code this release ships block it. It still blocks on a closed P0 whose fix is missing from the branch, anything git cannot place, review errors and pending reviews. A release from `main` is still blocked by any open P0, with or without the flag.
+     Always pass `--commit`. It still blocks on a closed P0 whose fix is missing from the commit, anything git cannot place, review errors and pending reviews.
    - **Quarantine blocker:** `node scripts/check-release-quarantine.mts --ref "$TARGET_SHA"` must exit 0 (`release.yml` `prepare` fails on any `tests/QUARANTINE.json` entry).
 
 3. Summarize what ships (`git log --oneline "${PREV_TAG}..${TARGET_SHA}"`); stop if zero commits.
@@ -67,12 +67,15 @@ Constants:
 
 ### Release-ref policy: pinned green SHA + lazy release branches
 
-Pin one **exact, already-verified commit SHA on `main`** (`-f ref=<TARGET_SHA>`) with no long-lived release branches up front. Only if a surgical patch is needed **after `main` has moved on**, branch lazily from the tag:
+**A release never holds or pauses landings on `main`.** Pin the commit and test that one, whatever lands after it.
+
+Pin one **exact, already-verified commit SHA on `main`** (`-f ref=<TARGET_SHA>`) with no long-lived release branches up front. A late fix goes alone on a `release/v*` branch cut from the pinned commit, or from the last released tag for a later patch. Pushing that branch needs the user's yes, and the user never has two release cards open: if a run is waiting for approval, cancel it and close its card, then ask for the push. The approval card follows once the new commit has passed:
 
 ```bash
-git checkout -b release/vX.Y <last-released-tag>
+git checkout -b release/vX.Y <pinned-sha-or-released-tag>
 git cherry-pick -x --keep-redundant-commits <fix-sha-already-on-main>
-node scripts/check-kernel-review.ts --base <last-released-tag>
+node scripts/check-kernel-review.ts --base <pinned-sha-or-released-tag>
+# Only after the user says yes:
 git push origin release/vX.Y
 ```
 
