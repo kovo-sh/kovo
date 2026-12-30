@@ -417,7 +417,10 @@ export function bindPinnedRepoReviewer(
   )
   const bashTool = ATTORNEY_BASH_TOOL
   const bashPiTool = attorneyBashPiToolOf(bashTool)
-  /** One LLM port over the attorney pool whose turn driver declares exactly `tools` (reviewer or span-claim check). */
+  /**
+   * One LLM port over the attorney pool whose turn driver declares exactly `tools` (reviewer or span-claim check). The
+   * driver answers to the pass's signal, whose abort it latches on the shared `metrics`; `callSignal` ends its own requests.
+   */
   const llmOf = (
     { tools, purpose }: Required<Pick<V9TurnDriverDeps, 'tools' | 'purpose'>>,
     callSignal: AbortSignal,
@@ -427,7 +430,7 @@ export function bindPinnedRepoReviewer(
         turnDriver: createV9TurnDriver({
           storage,
           runtime: hostRuntime,
-          signal: callSignal,
+          signal,
           run,
           pool,
           secrets: session.secrets,
@@ -448,9 +451,19 @@ export function bindPinnedRepoReviewer(
     return {
       ...port,
       complete: req =>
-        port.complete(req).catch((err: unknown) => {
-          throw withRefusalCause(err, metrics.terminationReason)
-        }),
+        port
+          .complete({
+            ...req,
+            signal: req.signal ? AbortSignal.any([req.signal, callSignal]) : callSignal,
+          })
+          .catch((err: unknown) => {
+            // A review cut on its own was interrupted, though the pass goes on and latched nothing.
+            const limit = metrics.terminationReason
+            throw withRefusalCause(
+              err,
+              limit === 'completed' && callSignal.aborted ? 'aborted' : limit,
+            )
+          }),
     }
   }
   const conversations = openReviewerConversations({
