@@ -11,7 +11,7 @@ import {
   workspacePathCustodyOf,
   type WithheldTally,
 } from '../core/fs/secret-workspace-path.ts'
-import { isSourceCodeExtension } from '../core/fs/source-code-extensions.ts'
+import { sourceFileKindOf } from '../core/fs/source-code-extensions.ts'
 import { assertNever } from '../../shared/run-status.ts'
 import {
   isIgnored,
@@ -29,8 +29,8 @@ export interface RepoSourceFile {
 }
 /**
  * Why source the walk was asked for is missing from the index. `max_depth`, `unreadable` (on a directory) and
- * `walk_budget` stand for a whole subtree / the rest of the walk; `no_grammar` is program source the caller asked for no
- * reading of (never opened). Policy exclusions (ignored, vendored, test, secret and symlinked paths) are out of scope by
+ * `walk_budget` stand for a whole subtree / the rest of the walk; `no_grammar` is program source or a template the caller
+ * asked for no reading of (never opened). Policy exclusions (ignored, vendored, test, secret and symlinked paths) are out of scope by
  * contract and are not gaps.
  */
 export type RepoWalkSkipReason =
@@ -41,12 +41,17 @@ export type RepoWalkSkipReason =
   | 'walk_budget'
   | 'no_grammar'
 
+/** How much of a source path the graph holds: its extracted text, or only its name and why nothing more. */
+export type SourceFileCoverage =
+  | { readonly kind: 'indexed' }
+  | { readonly kind: 'listed_only'; readonly reason: RepoWalkSkipReason }
+
 /** What the walk does with a file, by its extension alone (no body is read to decide). */
 export type SourceFileEligibility =
   | { readonly kind: 'grammar_backed' }
-  /** Program source the caller has no grammar for: a recorded gap, never a silent drop. */
+  /** Program source or a template the caller has no grammar for: a recorded gap, never a silent drop. */
   | { readonly kind: 'unmapped_source'; readonly ext: string }
-  /** Data, configuration, markup, style or an extensionless file. */
+  /** Data, configuration, style or an extensionless file. */
   | { readonly kind: 'non_source_asset' }
 
 export function sourceFileEligibilityOf(
@@ -54,9 +59,16 @@ export function sourceFileEligibilityOf(
   grammarExts: ReadonlySet<string>,
 ): SourceFileEligibility {
   if (grammarExts.has(ext)) return { kind: 'grammar_backed' }
-  return isSourceCodeExtension(ext)
-    ? { kind: 'unmapped_source', ext }
-    : { kind: 'non_source_asset' }
+  const kind = sourceFileKindOf(ext)
+  switch (kind) {
+    case 'code':
+    case 'template':
+      return { kind: 'unmapped_source', ext }
+    case 'non_source_asset':
+      return { kind }
+    default:
+      return assertNever(kind, 'SourceFileKind')
+  }
 }
 export interface RepoWalkSkip {
   /** Repo-relative path (`.` = the repo root); for `walk_budget`, the first path that was not visited. */

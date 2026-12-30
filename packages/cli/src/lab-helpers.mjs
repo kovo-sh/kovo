@@ -3,12 +3,27 @@
 // them, so a scan would test a broken app. `labRunning` asks Docker once, for the liveness check of setup and status (`lab-restore.mjs`)
 // and for the proof they record (`live-proof.mjs`). The stop script of Kovo's Docker knows the same containers
 // (`runtime/linux-lab-shutdown.mjs`).
-import { EGRESS_SERVICE, readOverride } from './lab-egress.mjs'
+import { EGRESS_SERVICE, readOverride, TRUST_SERVICE } from './lab-egress.mjs'
 import { SEED_HASH_LABEL } from './lab-emulate.mjs'
 import { LAB_EXT_SERVICE } from './lab-ext.mjs'
 import { FIREBASE_SERVICE } from './lab-firebase-names.mjs'
 import { lastLine, PROJECT_LABEL, SERVICE_LABEL } from './lab-network.mjs'
 import { SERVICES } from './lab-supabase-names.mjs'
+
+/**
+ * What Kovo puts into every lab: its network gate, its mail catcher and sign-in provider, and what hands out the certificates. A
+ * function, like the others here: modules that this one imports may import it too.
+ * @param {string} name a service's
+ */
+export const isInEveryLab = name =>
+  [EGRESS_SERVICE, LAB_EXT_SERVICE, TRUST_SERVICE].includes(name)
+
+/**
+ * What Kovo runs in a lab only because `.kovo/lab.json` asks for it, in place of a vendor the app uses: Firebase sign-in, Supabase.
+ * @param {string} name a service's
+ */
+export const isVendorCopy = name =>
+  name === FIREBASE_SERVICE || SERVICES.some(service => service.name === name)
 
 /**
  * The names of the services that only Kovo adds and that run as long as the lab does, each after those it needs. The rest of what it

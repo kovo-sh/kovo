@@ -549,6 +549,7 @@ describe('event-driven Root', () => {
       assert.ok(rows[1]!.startsWith(`report {"workerId":"${id}"`), content)
       assert.deepEqual(JSON.parse(rows.at(-1)!.replace(/^frontier /, '')), {
         untriedServedWrites: [],
+        untriedFamilyWrites: [],
         unreadSiblingDirs: [],
         unprovedServedReads: [],
         singlePersonaServedOps: [],

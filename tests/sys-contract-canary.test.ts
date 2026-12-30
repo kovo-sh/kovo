@@ -428,7 +428,7 @@ test('live session heads have deterministic SHA-256 prefixes across run facts', 
     kernel: { listOracles: () => oracleNames.slice(1) },
   }
   const expected = {
-    root: '2d1956c050d6468afc7e8df2278011fa87604654ac3a5a0309757d32e5038149',
+    root: '8e0df958dfcc9aa04e6ab29a651f8a14f46655fec5aa113aa94e9a7e366c6ec6',
     child_verify: 'ed08f9e9bfc3a7aa7ea8edc5561cb6afee90b4f6de5632de62f3ca2131de67e5',
   }
   const split = (prompt: string) => {
@@ -958,17 +958,13 @@ function parseModuleReachability(rootDir: string, relPath: string): ModuleReacha
   return info
 }
 
-/**
- * R3-08 AST Production-Entry Reachability Walker:
- * Traces real runtime module & symbol edges from production entrypoints (`src/server.ts`,
- * `src/actions.ts`, `src/routes/**`, `scripts/serve.ts`, `scripts/benchmark-*.ts`, `worker/**`)
- * without scanning `tests/**`, returning both reachable modules and reachable `file::symbol` keys.
- */
-function collectReachableProductionSymbols(rootDir: string): {
+interface ProductionReachability {
   modules: Map<string, ModuleReachabilityInfo>
   reachableModules: Set<string>
   reachableSymbols: Set<string>
-} {
+}
+
+function productionEntrySeeds(rootDir: string): string[] {
   const entrySeeds: string[] = []
   for (const rel of ['src/server.ts', 'src/actions.ts', 'scripts/serve.ts', 'scripts/benchmark-realistic.ts', 'scripts/benchmark-multihop.ts']) {
     if (existsSync(join(rootDir, rel))) entrySeeds.push(rel)
@@ -984,14 +980,28 @@ function collectReachableProductionSymbols(rootDir: string): {
     }
   }
 
+  return [...new Set(entrySeeds)]
+}
+
+const isTestModule = (rel: string): boolean => rel.startsWith('tests/') || /\.test\.|\.spec\./i.test(rel)
+
+/**
+ * R3-08 AST Production-Entry Reachability Walker:
+ * Traces real runtime module & symbol edges from production entrypoints (`src/server.ts`,
+ * `src/actions.ts`, `src/routes/**`, `scripts/serve.ts`, `scripts/benchmark-*.ts`, `worker/**`)
+ * without scanning `tests/**`, returning both reachable modules and reachable `file::symbol` keys.
+ * `within` limits the walk to those modules. Edges only ever add reachability, so all a limited walk reaches is reachable.
+ */
+function collectReachableProductionSymbols(rootDir: string, within?: ReadonlySet<string>): ProductionReachability {
   const modules = new Map<string, ModuleReachabilityInfo>()
   const reachableModules = new Set<string>()
-  const modQueue = [...new Set(entrySeeds)]
+  const modQueue = productionEntrySeeds(rootDir)
 
   while (modQueue.length > 0) {
     const rel = modQueue.shift()!
     if (reachableModules.has(rel)) continue
-    if (rel.startsWith('tests/') || /\.test\.|\.spec\./i.test(rel)) continue
+    if (within && !within.has(rel)) continue
+    if (isTestModule(rel)) continue
     if (!existsSync(join(rootDir, rel))) continue
     reachableModules.add(rel)
     const info = parseModuleReachability(rootDir, rel)
@@ -1053,6 +1063,49 @@ function collectReachableProductionSymbols(rootDir: string): {
   }
 
   return { modules, reachableModules, reachableSymbols }
+}
+
+const RELATIVE_IMPORT_TEXT_RE = /\b(?:from|import)\s*\(?\s*['"](\.[^'"]+)['"]/g
+const TYPE_ONLY_IMPORT_TEXT_RE = /\b(?:import|export)\s+(?:type\b[^'"]*|\{(?:\s*type\s[^,}]*,?)+\s*\}\s*)from\s*['"][^'"]+['"]/g
+
+/**
+ * The modules worth parsing first to prove `required` reachable: each one's own module, the modules that import it, and one
+ * shortest import path from an entry to each of those. Read off the source text, so this only picks what to parse and
+ * proves nothing: an import inside a comment can put a useless module in, never change a verdict.
+ */
+function likelyReachabilityModules(rootDir: string, required: readonly { file: string; symbol: string }[]): Set<string> {
+  const via = new Map<string, string | null>(productionEntrySeeds(rootDir).map(rel => [rel, null]))
+  const targets = new Set<string>()
+  for (const rel of via.keys()) {
+    if (isTestModule(rel) || !existsSync(join(rootDir, rel))) continue
+    const text = readFileSync(join(rootDir, rel), 'utf8').replace(TYPE_ONLY_IMPORT_TEXT_RE, '')
+    const deps = new Set<string>()
+    for (const [, spec] of text.matchAll(RELATIVE_IMPORT_TEXT_RE)) {
+      const dep = resolveProductionImport(rootDir, rel, spec!)
+      if (!dep) continue
+      deps.add(dep)
+      if (!via.has(dep)) via.set(dep, rel)
+    }
+    if (required.some(r => r.file === rel || deps.has(r.file))) targets.add(rel)
+  }
+  const picked = new Set<string>()
+  for (const target of targets) {
+    for (let rel: string | null | undefined = target; rel && !picked.has(rel); rel = via.get(rel)) picked.add(rel)
+  }
+  return picked
+}
+
+/**
+ * Reachability for `required`: the walk over the likely modules when that already proves every one of them, else the
+ * walk over every production module, which alone decides that something is unreachable.
+ */
+function reachabilityOf(rootDir: string, required: readonly { file: string; symbol: string }[]): ProductionReachability {
+  const likely = collectReachableProductionSymbols(rootDir, likelyReachabilityModules(rootDir, required))
+  const proven = required.every(({ file, symbol }) => {
+    const mod = likely.modules.get(file)
+    return mod && (mod.declaredValueExports.has(symbol) || mod.reexports.has(symbol)) && likely.reachableSymbols.has(`${file}::${symbol}`)
+  })
+  return proven ? likely : collectReachableProductionSymbols(rootDir)
 }
 
 function collectAstCallsAndProps(node: ts.Node, sf: ts.SourceFile): {
@@ -1245,10 +1298,14 @@ test('Check 5: R4-H-3 / R3-08 — security primitives are never unwired and are 
   // 5c) Real AST production-entry reachability check (replaces regex export scan):
   //     every registry security symbol must be AST-exported AND reachable via import/call edges
   //     from a production entrypoint (`src/server.ts`, `src/actions.ts`, `src/routes/**`, `scripts/serve.ts`, etc.).
-  const graph = collectReachableProductionSymbols(REPO_ROOT)
+  const codingProveHost = 'src/server/verify/coding-prove/prove-host.ts'
+  const moveLedger = loadRepoMoveLedger(REPO_ROOT)
+  const graph = reachabilityOf(REPO_ROOT, [
+    ...REQUIRED_PRODUCTION_REACHABLE.map(({ file, symbol }) => ({ file: resolveCanonicalPath(file, moveLedger), symbol })),
+    { file: codingProveHost, symbol: 'createCodingProveHost' },
+  ])
   const unreachable: string[] = []
   const seenReq = new Set<string>()
-  const moveLedger = loadRepoMoveLedger(REPO_ROOT)
   for (const { file: registeredFile, symbol } of REQUIRED_PRODUCTION_REACHABLE) {
     // W1-A: a ledger-moved module (`scripts/path-moves.json`) is checked at its canonical path, never its D3=A shim.
     const file = resolveCanonicalPath(registeredFile, moveLedger)
@@ -1276,7 +1333,6 @@ test('Check 5: R4-H-3 / R3-08 — security primitives are never unwired and are 
 
   // 5d) AST call lock-in on the live coding-prove verification path (DEL-LEGACY retired verify/rpc + verify/script):
   //     the production seam builds the prove host, and every proof round settles through the shared settlement core.
-  const codingProveHost = 'src/server/verify/coding-prove/prove-host.ts'
   assert.ok(graph.reachableModules.has(codingProveHost), `${codingProveHost} must be reachable from a production entrypoint`)
   assert.ok(graph.reachableSymbols.has(`${codingProveHost}::createCodingProveHost`), 'createCodingProveHost must be production-reachable')
   const astOf = (rel: string) => {
@@ -1959,6 +2015,8 @@ async function runAgentCli(
       HOME: home,
       KOVO_DATA_DIR: join(home, 'data'),
       DOCKER_HOST: `unix://${join(home, 'engine.sock')}`,
+      // The runner's compile cache is host tooling, never an input of the CLI: without it each child compiles the graph cold.
+      ...(process.env.NODE_COMPILE_CACHE ? { NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE } : {}),
       ...opts.extraEnv,
     },
   })

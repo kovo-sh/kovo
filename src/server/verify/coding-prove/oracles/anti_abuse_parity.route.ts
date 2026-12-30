@@ -7,6 +7,7 @@ export const spec: RouteRow = {
   isolation: { kind: 'quiet_window', hold: 'exclusive_burst' },
   nonAuthz: false,
   effectPlane: 'state',
+  proofFamily: 'usage_limit',
   anonControlPolicy: 'none',
   preProbeIntent: 'none',
   menuRank: 150,

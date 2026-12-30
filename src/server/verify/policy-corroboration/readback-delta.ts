@@ -3,11 +3,13 @@
  *
  * `state_delta` from HTTP needs one principal's read of one target (`readTargetOf`) before AND after the probe, all three
  * on one state universe (`comparableReadWith`), no other write that may have caused the change between them (one that ran
- * on another lab fork cannot have: `ranOnForeignFork`; one that surely ended before the probe was sent cannot have
- * written a host mint only the probe sent: `probeOnlyMintsOf`, the first case below alone; the probe's own anonymous
- * control sent to the login page did not land: `isBouncedControl`), and one of:
- *   - a changed leaf holding a value the probe itself sent (a clock or a counter that moved on its own is no delta);
- *   - the very object the probe acted on (`readsActedObject`) turning from served to `404` / `410`;
+ * on another lab fork cannot have: `ranOnForeignFork`; one that surely ended before the probe was sent, or names nothing
+ * the probe or the read does (`cannotReleaseMint`), cannot have written a host mint only the probe sent:
+ * `probeOnlyMintsOf`, the first case below alone; the probe's own anonymous control sent to the login page did not land:
+ * `isBouncedControl`), and one of:
+ *   - a changed leaf holding a value the probe itself sent (`CreditedWriteValue`; a clock or a counter that moved on its
+ *     own is no delta);
+ *   - the very object the probe acted on (`actedObjectOf`) turning from served to `404` / `410`;
  *   - a leaf of that object that stood still over two reads before the probe, with no write between them, and shows
  *     another value after it (`movedLeavesOf`): one read before attests nothing about a leaf that drifts on its own.
  *
@@ -33,8 +35,14 @@ import {
 } from '../replay/kernel-input-snapshot.ts'
 import { clockOf } from './counterparty-witness.ts'
 import { comparableReadWith, ranOnForeignFork } from './fork-universe-scope.ts'
-import { isPlainServedWrite, probeOnlyMintsOf, showsMint } from './probe-only-mints.ts'
+import {
+  cannotReleaseMint,
+  isPlainServedWrite,
+  probeOnlyMintsOf,
+  showsMint,
+} from './probe-only-mints.ts'
 import { surelyBefore } from './state-pollution.ts'
+import { sentIdTieOf, type ObjectTie } from './wire-prior-run.ts'
 import { factScopeOf } from './verdict-facts-shared.ts'
 import {
   claimReferencedIds,
@@ -122,6 +130,25 @@ function readsActedObject(read: KisFact, probe: KisFact): boolean {
 }
 
 /**
+ * How `read` shows the object the write `probe` acted on. `path`: both address it (`readsActedObject`). `sent_id`: its path
+ * carries an id the probe sent in its query or body (`POST /items/delete {"ids":[7]}` of `/items/7`). `unnamed`: neither.
+ */
+type ActedObject = 'path' | 'sent_id' | 'unnamed'
+
+/** `least`: the weakest tie that names a sent id. Only a `stated` one credits an effect by itself (`ObjectTie`). */
+export function actedObjectOf(
+  snapshot: KernelInputSnapshotV1,
+  read: KisFact,
+  probe: KisFact,
+  least: Exclude<ObjectTie, 'none'>,
+): ActedObject {
+  if (readsActedObject(read, probe)) return 'path'
+  if (read.origin !== probe.origin) return 'unnamed'
+  const tie = sentIdTieOf(snapshot, read, probe)
+  return tie === 'stated' || tie === least ? 'sent_id' : 'unnamed'
+}
+
+/**
  * The typed scalars a complete read shows, or `null` when its body is cut, absent, undecodable or past the leaf
  * ceiling. A complete JSON body holding no scalar (`[]`, `{"items":[]}`) is a readable empty state: `[]`, not `null`.
  */
@@ -147,23 +174,39 @@ function scalarsWithinCeiling(json: unknown): readonly ScalarLeaf[] | null {
 const textOf = (value: ScalarLeaf[1]): string => String(value).trim().toLowerCase()
 const pathKey = (path: ScalarLeaf[0]): string => JSON.stringify(path)
 
-/** The leaves of `after` that changed to a value the probe sent. */
+/**
+ * A value whose appearance is credited to the probe. `host_mint`: only the probe sent it, so a page's text that holds it
+ * anywhere (`<p>Signed: kovo-mut-…</p>`) shows the write. `plain_scalar`: anyone may write it, so a leaf must equal it.
+ */
+type CreditedWriteValue =
+  | { readonly kind: 'host_mint'; readonly mint: string }
+  | { readonly kind: 'plain_scalar'; readonly path: ScalarLeaf[0]; readonly text: string }
+
+/** The leaves of `after` that changed to a value credited to the probe. */
 function writtenLeavesOf(
   before: readonly ScalarLeaf[],
   after: readonly ScalarLeaf[],
-  sent: readonly ScalarLeaf[],
+  credited: readonly CreditedWriteValue[],
 ): string[] {
   const was = new Map(before.map(([path, value]) => [pathKey(path), textOf(value)]))
   const seen = new Set(was.values())
   const wrote = ([path, value]: ScalarLeaf): boolean => {
     const text = textOf(value)
     if (text === '' || was.get(pathKey(path)) === text) return false
-    return sent.some(
-      ([sentPath, sentValue]) =>
-        textOf(sentValue) === text &&
-        // A number or flag under another name may have moved on its own; a new string the probe sent has not.
-        (sentPath.at(-1) === path.at(-1) || (typeof value === 'string' && !seen.has(text))),
-    )
+    return credited.some(sent => {
+      switch (sent.kind) {
+        case 'host_mint':
+          return text.includes(sent.mint)
+        case 'plain_scalar':
+          return (
+            sent.text === text &&
+            // A number or flag under another name may have moved on its own; a new string the probe sent has not.
+            (sent.path.at(-1) === path.at(-1) || (typeof value === 'string' && !seen.has(text)))
+          )
+        default:
+          return assertNever(sent, 'CreditedWriteValue')
+      }
+    })
   }
   return after.filter(wrote).map(([path]) => path.join('.'))
 }
@@ -219,6 +262,19 @@ export interface ReadWindow {
   readonly mayBeSeparated: (a: KisFact, b: KisFact) => boolean
   /** `a` provably ended before `b` was sent. */
   readonly precedes: (a: KisFact, b: KisFact) => boolean
+}
+
+const isGone = (f: KisFact): boolean => outcomeIsNotFound(foldStatus(f.status))
+
+/** The answer flipped from `was` to `is` across the probe, with nothing else to blame and no read that disagrees. */
+export function flipped(
+  { befores, afters, before, after, between, mayBeSeparated }: ReadWindow,
+  was: (f: KisFact) => boolean,
+  is: (f: KisFact) => boolean,
+): boolean {
+  const all = (reads: readonly KisFact[], near: KisFact, holds: (f: KisFact) => boolean) =>
+    holds(near) && reads.every(f => f === near || holds(f) || mayBeSeparated(f, near))
+  return between.length === 0 && all(befores, before, was) && all(afters, after, is)
 }
 
 /**
@@ -340,6 +396,23 @@ export function readWindowsOf(snapshot: KernelInputSnapshotV1, probe: KisFact): 
   })
 }
 
+/**
+ * The object the probe acted on is gone. One it only named by an id it sent must have stood still on both sides: every read
+ * no write separates from the nearest agrees.
+ */
+function isDeleted(acted: ActedObject, window: ReadWindow): boolean {
+  switch (acted) {
+    case 'path':
+      return true
+    case 'sent_id':
+      return flipped(window, f => outcomeIsOk(foldStatus(f.status)), isGone)
+    case 'unnamed':
+      return false
+    default:
+      return assertNever(acted, 'ActedObject')
+  }
+}
+
 /** The first delta among the read targets whose view before the probe `bears` on the question asked. */
 export function firstDeltaOf(
   snapshot: KernelInputSnapshotV1,
@@ -354,23 +427,34 @@ export function firstDeltaOf(
     // The target must show the probed object: its own path, or a view that names it before or after the write.
     if (!window.reads.some(f => f.path === probe.path || reach.statedObject(f))) continue
     if (!outcomeIsOk(foldStatus(before.status)) || !bears(before)) continue
-    if (!between.every(w => precedes(w, probe) && isPlainServedWrite(w))) continue
+    const cannotExplainMint = (w: KisFact): boolean =>
+      precedes(w, probe)
+        ? isPlainServedWrite(w)
+        : precedes(probe, w) && cannotReleaseMint(snapshot, w, probe, after)
+    if (!between.every(cannotExplainMint)) continue
     const isAlone = between.length === 0
-    const mints = isAlone
-      ? []
-      : probeOnlyMintsOf(snapshot, probe).filter(m => !showsMint(before, m))
+    // The prober's own page may echo what it just submitted, so only another reader's page is searched for the mint.
+    const isPageOfAnother =
+      after.actorPersona !== probe.actorPersona && responseLeavesOf(after).kind === 'markup'
+    const mints =
+      isAlone && !isPageOfAnother
+        ? []
+        : probeOnlyMintsOf(snapshot, probe).filter(m => !showsMint(before, m))
     // Beside another write, only a value holding such a mint is surely the probe's.
-    const credited = isAlone ? sent : sent.filter(([, v]) => mints.some(m => textOf(v).includes(m)))
+    const scalars = isAlone ? sent : sent.filter(([, v]) => mints.some(m => textOf(v).includes(m)))
+    const credited: readonly CreditedWriteValue[] = [
+      ...scalars.map(([path, v]) => ({ kind: 'plain_scalar', path, text: textOf(v) }) as const),
+      ...(isPageOfAnother ? mints.map(mint => ({ kind: 'host_mint', mint }) as const) : []),
+    ]
     const was = stateLeavesOf(before)
     if (was === null) continue
-    const isActedObject = readsActedObject(before, probe)
+    const acted = isAlone ? actedObjectOf(snapshot, before, probe, 'stated') : 'unnamed'
     const deltaOf = (): string[] => {
-      if (outcomeIsNotFound(foldStatus(after.status)))
-        return isAlone && isActedObject ? was.map(([path]) => path.join('.')) : []
+      if (isGone(after)) return isDeleted(acted, window) ? was.map(([path]) => path.join('.')) : []
       const now = outcomeIsOk(foldStatus(after.status)) ? stateLeavesOf(after) : null
       if (now === null) return []
       const written = writtenLeavesOf(was, now, credited)
-      if (written.length > 0 || !isAlone || !isActedObject) return written
+      if (written.length > 0 || acted !== 'path') return written
       // Every read no write separates from the one nearest the probe shows the same state, or the leaf drifts.
       const quietWith = (near: KisFact, all: readonly KisFact[]): readonly KisFact[] =>
         all.filter(f => f !== near && !mayBeSeparated(f, near))
