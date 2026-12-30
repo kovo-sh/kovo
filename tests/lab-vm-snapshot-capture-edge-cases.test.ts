@@ -575,7 +575,7 @@ describe('a live peer the sensors descriptor attests', () => {
 
   it('is relayed to its own exposed TCP ports on the live bridge, where a guest is routed to them', async t => {
     const { ask, doc, networkName } = await eligibility(t)
-    const ports = { '9000/tcp': {}, '53/udp': {}, '8443/tcp': {} }
+    const ports = { '9000/tcp': {}, '8443/tcp': {} }
     const { out, asked } = await ask(() => doc('10.89.0.7', ports), RELAYED)
     assert.ok(out.kind === 'eligible', JSON.stringify(out))
     const { relayed } = out.plan
@@ -614,6 +614,11 @@ describe('a live peer the sensors descriptor attests', () => {
         [notPrivate('203.0.113.7'), at('203.0.113.7'), RELAYED],
         ['declares no TCP port', () => doc('10.89.0.7', null), RELAYED],
         ['declares no TCP port', () => doc('10.89.0.7', { '53/udp': {} }), RELAYED],
+        [
+          'UDP port 53 has no stream to a clone',
+          () => doc('10.89.0.7', { ...tcp, '53/udp': {} }),
+          RELAYED,
+        ],
         ['unattested peer: the engine answered another id', stranger, RELAYED],
         [noIp, offNetwork, RELAYED],
         ['unresolved: scripted', () => assert.fail('scripted'), RELAYED],

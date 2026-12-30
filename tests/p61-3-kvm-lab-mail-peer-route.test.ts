@@ -256,9 +256,9 @@ describe('the route to a rootless Podman bridge', () => {
     NetworkSettings: { Networks: { app: { NetworkID: appNetworkOf(candidate), IPAddress: ip } } },
   })
 
-  it('leads to the exposed TCP ports of a container address in its subnet, and nowhere else', async t => {
+  it('leads to the TCP ports of a container address in its subnet, and nowhere else', async t => {
     const candidate = await candidateOf(t)
-    const ports = { '1025/tcp': {}, '53/udp': {}, '0/tcp': {}, '65536/tcp': {}, 'x/tcp': {} }
+    const ports = { '1025/tcp': {}, '0/tcp': {}, '65536/tcp': {}, 'x/tcp': {} }
     const at = (ip: string, exposed: object = ports) =>
       withPeer(candidate, docOf(candidate, ip, exposed), routedBy(candidate, ROUTE))
     const out = await at('10.89.6.7')
@@ -281,6 +281,9 @@ describe('the route to a rootless Podman bridge', () => {
     }
     assert.deepEqual(await at(''), cold(`no IP on network ${appNetworkOf(candidate)}`))
     assert.deepEqual(await at('10.89.6.7', {}), cold('declares no TCP port'))
+    // A clone's streams carry TCP alone: relayed without it, its app would miss a service a cold fork reaches.
+    const withUdp = await at('10.89.6.7', { ...ports, '53/udp': {} })
+    assert.deepEqual(withUdp, cold('UDP port 53 has no stream to a clone'))
   })
 
   it('keeps the run cold with every peer it does not lead to, and what each one lacks', async t => {
@@ -462,7 +465,7 @@ with sqlite3.connect("/data/app.db") as c:
     c.executescript("CREATE TABLE IF NOT EXISTS notes (id INTEGER PRIMARY KEY); INSERT INTO notes DEFAULT VALUES")
 http.server.ThreadingHTTPServer(("0.0.0.0", 3000), App).serve_forever()
 `
-/** Prints each recipient, on an exposed port and on one it does not expose. */
+/** Prints each recipient, on a declared port and on one it does not declare. */
 const CATCHER = `
 import socketserver, threading
 class Mail(socketserver.StreamRequestHandler):
@@ -783,8 +786,10 @@ for (const oobState of ['idle', 'active'] as const)
           assert.doesNotMatch(await ask(at, canary.path), /^failed: /)
           assert.equal(canary.hits(), 1, 'its callback reached the broker of the run')
         }
+        // It declares only 1025, but a cold fork reaches this listener too.
+        assert.equal(await ask(at, `/mail/sidecar-mail/1026/u${n}@example.test`), 'sent')
         for (const refused of [
-          `/mail/sidecar-mail/1026/f${n}@example.test`,
+          `/mail/sidecar-mail/1027/f${n}@example.test`,
           ...(oobState === 'idle' ? ['/get/sidecar-oob/8080'] : []),
           '/get/sidecar-late/9000',
           `/get/${lateIp[net].IPAddress}/9000`,
@@ -793,8 +798,9 @@ for (const oobState of ['idle', 'active'] as const)
       }),
     )
     const caught = await podman('logs', mail)
-    for (const who of ['f0', 'f1']) assert.ok(caught.includes(`${who}@example.test`), caught)
-    // The live app does reach the port that is not exposed: a clone's refusal is the relay's doing.
+    for (const who of ['f0', 'f1', 'u0', 'u1'])
+      assert.ok(caught.includes(`${who}@example.test`), caught)
+    // The live app reaches the undeclared port as its clones do.
     assert.equal(await ask(origin, '/mail/sidecar-mail/1026/live@example.test'), 'sent')
 
     await router.disposeRun(runId)
