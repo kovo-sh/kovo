@@ -321,3 +321,20 @@ test('the only Kovo stops and keeps a lab with a record and one without', async 
   assert.deepEqual(runningOf(engine.state), [])
   assert.doesNotMatch(answer.data.message, /Another Kovo/)
 })
+
+test('a plain uninstall names the volume that all labs share with the labs, and not beside another Kovo', async t => {
+  const shared = { name: 'kovo-firestore-emulator', labels: { 'dev.kovo.shared': 'x' } }
+  for (const other of [null, BESIDE['its own project name']]) {
+    const pc = computer(t)
+    recordLab(pc.home, LAB)
+    const engine = fakeDocker(kovoWithLab(pc.home))
+    engine.state.volume.push(shared)
+    if (other !== null) engine.state.container.push(other)
+    const answer = await pc.cli(engine)
+    assert.equal(answer.status, 'ok', JSON.stringify(answer))
+    const names = of => answer.data.kept.find(item => item.of === of).names
+    assert.deepEqual(names('labs'), [`${LAB}_db`, ...(other === null ? [shared.name] : [])])
+    assert.deepEqual(names('kovo'), STACK_VOLUMES)
+    assert.ok(engine.state.volume.includes(shared))
+  }
+})

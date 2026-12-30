@@ -408,6 +408,9 @@ function hasKeptEngineData(ctx) {
   return ctx.platform === 'linux' && existsSync(root) && readdirSync(root).some(isKeptData)
 }
 
+/** Whether an uninstall without `--purge` keeps a sandbox of Kovo's, or data of one. @param {object} ctx */
+export const keepsSandbox = async ctx => (await hasOwnedRuntime(ctx)) || hasKeptEngineData(ctx)
+
 /**
  * Stop the OpenRouter sign-in listener and every background job via their `<kovoHome>/run` records.
  * @param {string} home @returns {StepResult}
@@ -495,7 +498,7 @@ export async function uninstallLocal(ctx, home, purge) {
   const config = resolveStackConfig(ctx, home)
   const runtimeDir = join(ctx.homedir, '.kovo', 'runtime')
   const ownedRuntime = await hasOwnedRuntime(ctx)
-  const preserveRuntime = !purge && (ownedRuntime || hasKeptEngineData(ctx))
+  const preserveRuntime = !purge && (await keepsSandbox(ctx))
   /** @type {import('./runtime/linux.mjs').KeptPackage[]} */
   let keptPackages = []
   /** @type {import('./runtime/linux.mjs').KvmGroupChange} */

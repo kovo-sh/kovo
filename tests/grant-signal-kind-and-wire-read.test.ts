@@ -281,4 +281,49 @@ describe('an invitation whose token the actor presents', () => {
       assert.equal(tieOf(after(...earlier)), 'tied')
       assert.equal(decide(after(...earlier)), 'state_pollution')
     })
+
+  const LIVE: KisFact['stateUniverse'] = { kind: 'canonical' }
+  const NONE: KisFact['stateUniverse'] = { kind: 'unattested' }
+  const forkOf = (forkId: string): KisFact['stateUniverse'] => ({ kind: 'fork', forkId })
+  /** The whole round on fork B, but for the refusal, and the write where `wrote` says so. */
+  const refusedOn = (
+    refusal: KisFact['stateUniverse'],
+    wrote: KisFact['stateUniverse'] = forkOf('fork-b'),
+  ): KernelInputSnapshotV1 => {
+    const s = after(invite(1, naming), denied(2), read(3))
+    const universeOf = (id: string): KisFact['stateUniverse'] =>
+      id === 'd' ? refusal : id === 'w' ? wrote : forkOf('fork-b')
+    return { ...s, facts: s.facts.map(f => ({ ...f, stateUniverse: universeOf(f.exchangeId) })) }
+  }
+
+  test('TP: the fork the write and the probe ran on refused the actor after it', () => {
+    assert.equal(tieOf(refusedOn(forkOf('fork-b'))), 'actor_read_from_wire')
+    assert.equal(decide(refusedOn(forkOf('fork-b'))), 'review:w')
+  })
+
+  test('CLEAN: a refusal by a state that never received the write, or not the one probed, clears nothing', () => {
+    const cases: readonly (readonly [string, KernelInputSnapshotV1])[] = [
+      ['refused on the live target', refusedOn(LIVE)],
+      ['refused on another fork', refusedOn(forkOf('fork-a'))],
+      ['refused nobody knows where', refusedOn(NONE)],
+      ['written and refused off the probed fork', refusedOn(LIVE, LIVE)],
+    ]
+    for (const [name, s] of cases) {
+      assert.equal(tieOf(s), 'tied', name)
+      assert.equal(decide(s), 'state_pollution', name)
+    }
+  })
+
+  test('CLEAN: a write, a refusal and a probe nobody can place share no proven state', () => {
+    const search = fact('s', 4, ACTOR, `GET /api/notes?q=${TOKEN}`, 200, answering({ notes: [] }))
+    const bare = fact('p', 90, ACTOR, DOC, 200, answering({ id: 7, title: 'Plan' }))
+    const s = round([invite(1, naming), denied(2), read(3), search], bare)
+    assert.equal(tieOf(s), 'actor_read_from_wire', 'all on the live target')
+    for (const stateUniverse of [NONE, forkOf('')]) {
+      const facts = s.facts.map(f =>
+        ['w', 'd', 'p'].includes(f.exchangeId) ? { ...f, stateUniverse } : f,
+      )
+      assert.equal(tieOf({ ...s, facts }), 'tied', JSON.stringify(stateUniverse))
+    }
+  })
 })

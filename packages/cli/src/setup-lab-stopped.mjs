@@ -8,6 +8,7 @@ import { existsSync } from 'node:fs'
 import { labProjectName } from './lab-engine.mjs'
 import { clearStoppedByUser, leadsNow } from './lab-folders.mjs'
 import { linksText } from './nested-labs.mjs'
+import { confirm } from './setup-host.mjs'
 import { LAB_BOOT } from './setup-job-report.mjs'
 import { needsHuman, remediation, STEP_COMMAND_RESUME } from './setup-recovery.mjs'
 import { kovoCommand } from './user-command.mjs'
@@ -71,7 +72,7 @@ export const labUnknownAnswer = reason => ({
 /**
  * Ask the person at the terminal whether to start the lab. `sameApp`: what they said yes to, for the job that starts it; null when it was
  * only stopped. Until that start the lab stays as it is.
- * @param {{ ask: (question: string) => Promise<string> }} deps @param {string} home @param {StoppedLab} lab
+ * @param {{ ask: (question: string, onLeft: () => void) => Promise<string> }} deps @param {string} home @param {StoppedLab} lab
  * @returns {Promise<{ kind: 'no' } | { kind: 'yes', sameApp: import('./lab-folders.mjs').SameApp | null }>}
  */
 export async function askToStartLab(deps, home, { repo, off }) {
@@ -84,8 +85,7 @@ export async function askToStartLab(deps, home, { repo, off }) {
   const question = off !== null
     ? `${began}${onTheWay}, and that path leads to ${off.now} now. Is that the same app, and may Kovo start its lab?`
     : `You stopped the lab of ${repo} with \`kovo lab stop\`. Start it again?`
-  const answer = await deps.ask(`${question} [y/N]\n> `)
-  if (!/^y(es)?$/i.test(String(answer).trim())) return { kind: 'no' }
+  if ((await confirm(deps.ask, question, 'no')) !== 'yes') return { kind: 'no' }
   clearStoppedByUser(home, project)
   return { kind: 'yes', sameApp: off === null ? null : { repo, real: off.now } }
 }

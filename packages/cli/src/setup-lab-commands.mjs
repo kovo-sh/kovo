@@ -1,7 +1,7 @@
 // `kovo lab boot`, `kovo lab stop` and `kovo lab down`.
 import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { dropRead, isStop, markRead, peekJob, readJob } from './background-job.mjs'
+import { dropRead, isStop, JOB_POLL_MS, markRead, peekJob, readJob } from './background-job.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { labProjectName, LAB_COMPOSE_FILE } from './lab-boot.mjs'
 import { failed, notCoveredNote } from './lab-boot-result.mjs'
@@ -38,6 +38,7 @@ import {
   labBootEntry, labBootTask, labData, labJobName, labOutcome, pollLabTask, progressText, readQuestion, runningJobData, throwQuestion,
   yesFor,
 } from './setup-jobs.mjs'
+import { inTerminal, labJobEnd, untilJobEnds, watchLab } from './terminal-jobs.mjs'
 import { kovoCommand } from './user-command.mjs'
 import { CliError, isQuestion } from './util.mjs'
 import { setupDeps } from './setup-deps.mjs'
@@ -84,8 +85,11 @@ function labFileInstead(home, repo, composeFile) {
   return existsSync(resolve(repo, known)) ? known : null
 }
 
-export async function cmdLabBoot(caller, given, overrides = {}) {
-  return onboardingCommand(caller, given, 'lab boot', async plainEmit => {
+export async function cmdLabBoot(host, given, overrides = {}) {
+  const terminal = !given.json && inTerminal(overrides)
+  const watch = watchLab({ ...host, terminal }, given, overrides)
+  const caller = watch.ctx
+  return onboardingCommand({ ...host, terminal }, given, 'lab boot', watch.answers(async plainEmit => {
     const deps = { ...setupDeps, ...overrides }
     const home = resolveHome(caller)
     const state = loadSetupState(home, caller.now())
@@ -116,6 +120,22 @@ export async function cmdLabBoot(caller, given, overrides = {}) {
           ...warnings, ...settled.map(text => ({ code: 'lab_stopped', message: text })),
         ])
     const refuse = (reason, fixes) => emit('lab_boot_failed', reason, labData(failed('start', 'kovo', [], reason, fixes)), fixes)
+    /** The restore of this lab at work, else null. */
+    const restoring = () => {
+      const job = peekJob(home, labJobName(repo), ctx.now())
+      return job?.kind === 'running' && readJob(home, labJobName(repo))?.task.kind === 'lab_restore' ? job : null
+    }
+    // Its end is not that of a boot. A person waits for it here, where an agent calls again.
+    if (watch.kind === 'watched' && !flags.plan && restoring() !== null) {
+      watch.begin()
+      await untilJobEnds(async () => {
+        const job = restoring()
+        if (job === null) return job
+        ctx.onJobProgress(job)
+        await ctx.sleep(JOB_POLL_MS)
+        return job
+      }, job => job !== null)
+    }
     const question = flags.plan ? null : readQuestion(home, labJobName(repo), ctx.now())
     // It says what that job stopped, too. With a yes there is nothing left to ask.
     if (sameApp === null) throwQuestion(question)
@@ -162,11 +182,6 @@ export async function cmdLabBoot(caller, given, overrides = {}) {
       return emit('ok', message, plan, [remediation('Boot the lab once the lab file is written', labBootEntry(plan, ctx))])
     }
 
-    /** The restore of this lab at work, else null. */
-    const restoring = () => {
-      const job = peekJob(home, labJobName(repo), ctx.now())
-      return job?.kind === 'running' && readJob(home, labJobName(repo))?.task.kind === 'lab_restore' ? job : null
-    }
     /** A job at work, or the end of a boot that nobody has read, is what this call is about, whatever lab file it names. */
     const isAboutJob = () => {
       const job = readJob(home, labJobName(repo))
@@ -204,8 +219,7 @@ export async function cmdLabBoot(caller, given, overrides = {}) {
       saveLabFile(home, repo, filePlace)
     }
     // In a terminal, vendor questions are asked here before the boot; an agent gets them in the envelope.
-    if (!flags.json && (overrides.interactive ?? Boolean(process.stdin.isTTY && process.stderr.isTTY)))
-      await deps.askLabVendors(repo, args => ctx.runner('git', args, {}))
+    if (watch.kind === 'watched') await watch.pausedFor(() => deps.askLabVendors(repo, args => ctx.runner('git', args, {})))
     // This call only tells of a start that is there already, which knows nothing of an entry named now.
     const started = isAboutJob() ? readJob(home, labJobName(repo))?.task : null
     const missed = started && /** @type {const} */ (['service', 'port']).some(name =>
@@ -229,11 +243,14 @@ export async function cmdLabBoot(caller, given, overrides = {}) {
     // A lab that stands is answered for without a start, which would look itself.
     if (!anew) settled = (await settleBefore(ctx, () => deps.labEngine(ctx, home), home, repo)).said
     const standing = anew ? null : await standingLab(ctx, home, task, deps, deadline)
-    // Boots take minutes: the boot runs in the per-lab background job (shared with setup) and this call polls it. A restore at work is
-    // only reported: its end is not that of a boot, so the call after it boots.
-    const poll = standing !== null
-      ? { kind: /** @type {const} */ ('finished'), result: standing }
-      : restoring() ?? await pollLabTask(ctx, home, task, deps, deadline, 'agent')
+    // Boots take minutes: the boot runs in the per-lab background job (shared with setup) and this call polls it, for a person until it
+    // ends. A restore at work is only reported to an agent: its end is not that of a boot, so the call after it boots.
+    const follow = () => {
+      if (watch.kind === 'reported') return restoring() ?? pollLabTask(ctx, home, task, deps, deadline, 'agent')
+      watch.begin()
+      return labJobEnd(ctx, home, task, deps)
+    }
+    const poll = standing === null ? await follow() : { kind: /** @type {const} */ ('finished'), result: standing }
     const source = bootSource(home, repo, ctx.now(), poll)
     if (poll.kind === 'running') {
       return emit(
@@ -251,8 +268,12 @@ export async function cmdLabBoot(caller, given, overrides = {}) {
     if (result.kind === 'needs_human' || result.kind === 'vendor_choice')
       return emit('needs_human', result.reason, data, outcome.fixes)
     if (result.kind === 'lab_file_missing') return emit('lab_file_needed', outcome.reason, data, outcome.fixes)
-    if (result.kind === 'cancelled') return emit('ok', outcome.reason, data, outcome.fixes)
+    if (result.kind === 'cancelled') {
+      if (watch.kind === 'watched') watch.end('stopped')
+      return emit('ok', outcome.reason, data, outcome.fixes)
+    }
     if (result.kind === 'failed' || result.kind === 'error') {
+      if (watch.kind === 'watched') watch.end('failed')
       if (!flags.json)
         for (const entry of data.logs)
           for (const line of entry.lines) ctx.err(`  ${entry.name}: ${line}`)
@@ -268,7 +289,7 @@ export async function cmdLabBoot(caller, given, overrides = {}) {
     return emit('ok', `The lab is healthy and Kovo reaches it at ${data.origin}.${notes}`, data, [
       remediation('Continue setup'),
     ])
-  })
+  }))
 }
 
 /** Stop the lab of one app and keep it: only somebody who starts it brings it back. */

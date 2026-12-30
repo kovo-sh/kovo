@@ -252,7 +252,7 @@ test('predicate 3: a refutation in the same oracle, or a provenance taint in ANY
     'actor_role_not_below_required',
     'public_operation_veto',
     'readback_no_state_delta',
-    'oob_no_connection_hit',
+    'sentinel_absent_from_variant',
     'probe_lacks_canary',
   ]
   const taint = 'canary_provenance_tainted' // a wire fact of the object: speaks for every oracle
@@ -283,6 +283,9 @@ test('predicate 3: a refutation in the same oracle, or a provenance taint in ANY
       reasonCode,
     )
   }
+  // A silent callback round refutes its own attempt only.
+  const silent = admissible('r', PATH, { reasonCode: 'oob_no_connection_hit' })
+  assert.deepEqual(dropsOf([admissible(), silent]), { reject_class_not_admissible: 1 })
   // A refuted probe that never served (403) still suppresses the same persona on the same path...
   const denied = (persona: string) =>
     row('d', [{ id: 'd-prb', status: 403, persona }], {

@@ -23,6 +23,7 @@ import {
   recordDriver,
   reset,
   saveSetupState,
+  SETUP_STEPS,
   statusData,
   STEP_COMMANDS,
   stoppedData,
@@ -34,7 +35,9 @@ import { tellLabNews } from './lab-news.mjs'
 import { holdOldLabs, labsOffWarnings, oldLabs, refuseThroughLink } from './lab-without-record.mjs'
 import { appRepo as folderOfApp } from './setup-job-poll.mjs'
 import { askToStartLab, labStopped, labStoppedAnswer } from './setup-lab-stopped.mjs'
-import { labRecorded } from './setup-revival.mjs'
+import { confirm } from './setup-host.mjs'
+import { recordLabBoot } from './lab-boot-consent.mjs'
+import { labRecorded, labRevival, setupLabBoot } from './setup-revival.mjs'
 import { pickNamedApp } from './named-app.mjs'
 import { acquireSetupLock } from './setup-lock.mjs'
 import { commitOfferText, labCommitOffer } from './lab-commit-offer.mjs'
@@ -57,6 +60,7 @@ import {
   leaveAnswer,
   notifyStopped,
   setupSurface,
+  stepNumber,
   WINDOW_MARGIN,
   windowOutput,
   withChat,
@@ -66,6 +70,7 @@ import {
 } from './setup-person.mjs'
 import { shownSteps } from './setup-shown-steps.mjs'
 import { screenOf, stepLines } from './terminal-progress.mjs'
+import { goesOnText, inTerminal, labJobEnd, untilJobEnds } from './terminal-jobs.mjs'
 import {
   completed,
   connectModel,
@@ -86,7 +91,7 @@ import {
   STEP_COMMAND_RESUME,
 } from './setup-recovery.mjs'
 import { LAB_FILE_GONE, notCoveredNote } from './lab-boot-result.mjs'
-import { goneLabFileBoot, LAB_BOOT } from './setup-job-report.mjs'
+import { goneLabFileBoot, LAB_BOOT, labJobResult } from './setup-job-report.mjs'
 import {
   bootSource,
   dropReadyOfDownLab,
@@ -111,6 +116,7 @@ import {
   stepJobStatus,
   takeRestoreWarnings,
   whyOthersOff,
+  yesFor,
 } from './setup-jobs.mjs'
 import { CliError, isQuestion } from './util.mjs'
 import { chosenAppEmit } from './chosen-app-emit.mjs'
@@ -131,8 +137,7 @@ export async function cmdSetup(ctx, flags, overrides = {}) {
   const answers = { ...inWindow(ctx) }
   return onboardingCommand(answers, flags, 'setup', async plainEmit => {
     const deps = { ...setupDeps, ...overrides }
-    const tty = overrides.interactive ?? Boolean(process.stdin.isTTY && process.stderr.isTTY)
-    const surface = setupSurface(base, flags, tty)
+    const surface = setupSurface(base, flags, inTerminal(overrides))
     const screen = surface.kind === 'agent' ? { kind: 'silent' } : (overrides.screen ?? screenOf(process.stderr, base))
     const steps = stepLines({
       screen,
@@ -141,6 +146,7 @@ export async function cmdSetup(ctx, flags, overrides = {}) {
       margin: windowed ? (screen.kind === 'console' ? WINDOW_MARGIN.repeat(2) : WINDOW_MARGIN) : '',
       now: base.now,
       every: overrides.every,
+      goesOn: goesOnText('kovo setup'),
     })
     const home = resolveHome(ctx)
     /** Nobody but the person at this computer is there to call setup again. */
@@ -153,9 +159,12 @@ export async function cmdSetup(ctx, flags, overrides = {}) {
     // An answer can come while a step is still open: setup may wait for the sign-in it asks for.
     answers.err = ctx.err
     const { ask } = deps
-    deps.ask = question => steps.pausedFor(() => ask(question))
+    deps.ask = (...question) => steps.pausedFor(() => ask(...question))
+    const { askLabVendors } = deps
+    deps.askLabVendors = (...input) => steps.pausedFor(() => askLabVendors(...input))
     const shown = shownSteps({
       lines: steps,
+      headOf: step => stepNumber(SETUP_STEPS, step),
       keyTitle: () => modelKeyProgress(modelKeySource(ctx, home, flags)),
       plainLine: (head, title) => (windowed ? `${WINDOW_MARGIN}${head} ${title}` : `[kovo] ${title}`),
       isOpen: step => !isPassed(loadSetupState(home, base.now()).steps[step]),
@@ -255,12 +264,17 @@ export async function cmdSetup(ctx, flags, overrides = {}) {
       return say(status, message, data, fixes, ...rest)
     }
     try {
-      for (let call = flags; ; call = nextCallFlags(flags)) {
+      let call = flags
+      const oneCall = async () => {
         stop = null
         signIn = false
         const report = withCreditWarning(recordEmit, home, () => ctx.now())
         const code = await runSetup(ctx, call, deps, home, surface.kind, { show, over: shown.over, addNews }, report)
-        if (goesOn(stop?.data)) continue
+        call = nextCallFlags(flags)
+        return code
+      }
+      for (;;) {
+        const code = await untilJobEnds(oneCall, () => goesOn(stop?.data))
         if (window && stop) await notifyStopped(ctx, deps, stop, home)
         if (!signIn) return code
         ctx.err(waitsForSignIn(window))
@@ -302,7 +316,7 @@ function stepEndOf(status, data) {
  */
 async function runSetup(ctx, flags, deps, home, surface, { show, over, addNews }, recordEmit) {
   const interactive = surface === 'terminal'
-  const deadline = ctx.now() + JOB_WAIT_MS
+  let deadline = ctx.now() + JOB_WAIT_MS
   const dataOf = now => statusData(now, labReturn(ctx, home, now, ctx.now()))
   /** What a reset did with the sandbox it forgets. */
   let left = null
@@ -523,8 +537,35 @@ async function runSetup(ctx, flags, deps, home, surface, { show, over, addNews }
     if (answer.kind === 'yes' && answer.sameApp !== null) local.sameApp = answer.sameApp
     return answer.kind === 'yes'
   }
+  /** The person said no: this call does not ask again. */
+  let bootsLater = false
+  /** Setup does not boot a lab whose files changed by itself: the person at the terminal says whether they are finished. */
+  const mayBoot = async ({ changed }) => {
+    if (!interactive || keyPrompt.kind !== 'none' || bootsLater) return false
+    const question = `The lab files are written, and the lab has not started with them yet (${changed.join(', ')}). Start the lab now?`
+    bootsLater = (await confirm(deps.ask, question, 'yes')) !== 'yes'
+    return !bootsLater
+  }
+  /** What the person said yes to, as `kovo lab boot` in a terminal does it: this call waits for its end. */
+  const bootForPerson = async repo => {
+    await deps.askLabVendors(repo, args => ctx.runner('git', args, {}))
+    announce('lab_boot')
+    const poll = await labJobEnd(local, home, setupLabBoot(home, state, repo, yesFor(local, home, repo)), deps)
+    // That wait is not what the rest of this call may take.
+    deadline = ctx.now() + JOB_WAIT_MS
+    return poll
+  }
+  const outcomeOf = (repo, result, poll) =>
+    labOutcome(result, { ...labData(result), source: bootSource(home, repo, ctx.now(), poll) }, ctx)
   const bringLabBack = async () => {
     const back = await reviveLab(local, home, state, deps, deadline, announce, reader)
+    if (back.kind === 'ask' && (await mayBoot(back))) {
+      const repo = labRecorded(state)
+      const poll = await bootForPerson(repo)
+      recordLabBoot(home, outcomeOf(repo, labJobResult(poll), poll), ctx.now)
+      state = loadSetupState(home, ctx.now())
+      return labRevival(poll)
+    }
     if (back.kind !== 'stopped') return back
     if (await mayStart(back)) return reviveLab(local, home, state, deps, deadline, announce, reader)
     rests = back
@@ -537,7 +578,9 @@ async function runSetup(ctx, flags, deps, home, surface, { show, over, addNews }
   const running = rests === null ? labRecorded(state) : null
   if (running !== null) tellLabWarnings(await forgottenUsersNow(ctx, home, running, deps.labRpc(local, home, deps)))
   const call = {
-    deadline,
+    get deadline() {
+      return deadline
+    },
     reader,
     say,
     // The same recovery as after a computer restart: one background job for Kovo, which goes on with the lab.
@@ -677,13 +720,14 @@ async function runSetup(ctx, flags, deps, home, surface, { show, over, addNews }
         let task = await setupLabTask(local, home, state, repo, deps)
         if (task.kind === 'stopped' && (await mayStart(task))) task = await setupLabTask(local, home, state, repo, deps)
         const isJob = task.kind === 'lab_boot' || task.kind === 'lab_restore'
-        const poll = isJob ? await pollLabTask(local, home, task, deps, deadline, reader) : null
+        const saidYes = task.kind === 'ask' && (await mayBoot(task))
+        const poll = saidYes ? await bootForPerson(repo) : isJob ? await pollLabTask(local, home, task, deps, deadline, reader) : null
         if (poll?.kind === 'crashed') task = (await labHeld(local, home, repo, deps)) ?? task
         if (task.kind === 'stopped') {
           outcome = labStopped(local, task)
           break
         }
-        if (task.kind === 'ask') {
+        if (poll === null && task.kind === 'ask') {
           const fixes = [remediation('Boot the lab once its files are written', LAB_BOOT)]
           outcome = { kind: 'pending', status: 'ok', reason: task.reason, fixes }
           break
@@ -695,8 +739,8 @@ async function runSetup(ctx, flags, deps, home, surface, { show, over, addNews }
           return emit('error', task.reason, dataOf(state), fixes)
         }
         if (poll.kind === 'running') return emitRunning(emit, state, step, poll)
-        const result = poll.kind === 'finished' ? poll.result : { kind: 'error', reason: poll.reason, fixes: [] }
-        outcome = labOutcome(result, { ...labData(result), source: bootSource(home, repo, ctx.now(), poll) }, ctx)
+        const result = labJobResult(poll)
+        outcome = outcomeOf(repo, result, poll)
         // Setup restores it again; a boot would run the seeds on its data. Only without its lab file there is nothing to restore from.
         if (task.kind === 'lab_restore' && outcome.kind === 'failed')
           outcome = { ...outcome, remediation: restoreFixes(result), command: restoreCommand(result) }
