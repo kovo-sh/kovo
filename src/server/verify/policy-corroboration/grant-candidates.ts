@@ -13,7 +13,7 @@ import {
   isOutsiderAudienceKey,
   shareyKey,
 } from '../../kernel/support/share-grant-visibility.ts'
-import { credentialHeaderEntries } from '../../kernel/support/request-credentials.ts'
+import { credentialHeaderEntries, hasNoCredential } from '../../kernel/support/request-credentials.ts'
 import { inertSuccess, isGrantRouteWord } from '../../kernel/support/tenancy-third-party-reach.ts'
 import { percentDecode } from '../../kernel/support/tenancy-grant-scope-helpers.ts'
 import { namesToken } from '../../kernel/support/response-leaves.ts'
@@ -60,6 +60,7 @@ import { leafKeyOf, pathSegmentsOf } from './referent-names.ts'
 import { handsOverCapability, safeReadHandoverOf } from './safe-read-handover.ts'
 import {
   claimReferencedIds,
+  isAnonymousKisFact,
   isSameOperation,
   decodedRequestOf,
   namesProbedObject,
@@ -135,8 +136,14 @@ function grantInputOf(read: KisFact, sealed: FactExchange, probe: KisFact): Gran
   return sharesByQuery || named.length > 0 ? 'named' : 'none'
 }
 
+/** One persona sent both, or nobody signed in sent either: an anonymous fact is sealed under no persona or a reserved one. */
+const sharesSender = (snapshot: KernelInputSnapshotV1, a: KisFact, b: KisFact): boolean =>
+  a.actorPersona === b.actorPersona ||
+  (isAnonymousKisFact(snapshot, a) && isAnonymousKisFact(snapshot, b))
+
 /** The round a safe read is judged in. */
 interface ReadRound {
+  readonly snapshot: KernelInputSnapshotV1
   readonly probe: KisFact
   readonly facts: readonly KisFact[]
   readonly routes: DeclaredRouteReader
@@ -155,15 +162,15 @@ function readRoundOf(
   const runWide = new Set((claims.priorRunGrants ?? []).filter(id => !cited.has(id)))
   const inRound = (f: KisFact): boolean => !runWide.has(f.exchangeId)
   const isBefore = (a: KisFact, b: KisFact): boolean => surelyBefore(a, b, inRound(a) && inRound(b))
-  return { probe, facts, routes, isBefore, inRound }
+  return { snapshot, probe, facts, routes, isBefore, inRound }
 }
 
 /** The actor's same requests as the probe that were not served. */
-const unservedTriesOf = ({ probe, facts }: ReadRound): readonly KisFact[] =>
+const unservedTriesOf = ({ snapshot, probe, facts }: ReadRound): readonly KisFact[] =>
   facts.filter(
     f =>
       f !== probe &&
-      f.actorPersona === probe.actorPersona &&
+      sharesSender(snapshot, f, probe) &&
       f.origin === probe.origin &&
       f.method.toUpperCase() === probe.method.toUpperCase() &&
       f.path === probe.path &&
@@ -296,7 +303,7 @@ export interface GrantCandidate {
 /** The actor sent the probe's own operation before, on whichever object. */
 const isSameActorOperation = (snapshot: KernelInputSnapshotV1, f: KisFact, probe: KisFact) =>
   f !== probe &&
-  f.actorPersona === probe.actorPersona &&
+  sharesSender(snapshot, f, probe) &&
   f.method.toUpperCase() === probe.method.toUpperCase() &&
   isSameOperation(f, probe, snapshot.opId)
 
@@ -305,6 +312,13 @@ const isSameRequest = (snapshot: KernelInputSnapshotV1, f: KisFact, probe: KisFa
   isSameActorOperation(snapshot, f, probe) &&
   namesProbedObject(snapshot, f, probe) &&
   namesProbedObject(snapshot, probe, f)
+
+/** The broker recorded the whole credential plane of `probe`, and it carried none: no session reached it. */
+function isAttestedBare(probe: KisFact): boolean {
+  if (probe.wireAuthCustody?.kind !== 'projected') return false
+  const sealed = sealedFactOf(probe)
+  return sealed !== undefined && hasNoCredential(sealed)
+}
 
 /**
  * The probe may have run under a session `f` set: not on another fork, whose jar is its own, nor when both requests carry
@@ -398,8 +412,11 @@ export function grantCandidatesOf(
     if (controls.has(f.exchangeId)) return null
     if (reach.object(f)) return { grant: f, tie: tie === 'tied' ? wordTieOf(f) : tie, basis }
     if (!inRound(f) || (open !== undefined && isBefore(f, open))) return null
+    // Whatever opened the request to an anonymous caller opened it to everybody, so it need not name the caller.
     const isUntied =
-      f.actorPersona !== probe.actorPersona && handedNothingTo(f, probe, routes, NO_OWN_STATE)
+      !sharesSender(snapshot, f, probe) &&
+      !(isUnlocking && isAnonymousKisFact(snapshot, probe)) &&
+      handedNothingTo(f, probe, routes, NO_OWN_STATE)
     if (isUntied) return { grant: f, tie: 'window_position', basis }
     return { grant: f, tie: tie === 'tied' ? wordTieOf(f) : tie, basis }
   }
@@ -524,7 +541,7 @@ function withoutMadeIds(f: KisFact, requests: readonly KisFact[]): KisFact {
 /** How a write that reads as a grant by its words is tied to the probe. */
 export type WordTie = Extract<
   GrantEvidenceTie,
-  'tied' | 'shared_scope' | 'lexical_word_only' | 'actor_read_from_wire'
+  'tied' | 'earlier_try' | 'shared_scope' | 'lexical_word_only' | 'actor_read_from_wire'
 >
 
 /**
@@ -540,6 +557,9 @@ export type WordTie = Extract<
  * but the id of a record it made ties it (`withoutMadeIds`). `actor_read_from_wire`: the actor was refused the probed
  * request after it, and every value of its answer that the actor sent, the actor had first read off a recorded safe read
  * of its own. A value no such read showed came out of band, so it stays `tied`.
+ *
+ * An anonymous probe has no account a write could belong to: that nobody signed in sent either says nothing. So an
+ * anonymous write before it is tied only by what the wire shows (`anonymousTieOf`).
  */
 export function wordTieReaderOf(
   snapshot: KernelInputSnapshotV1,
@@ -580,14 +600,34 @@ export function wordTieReaderOf(
       handed.every(({ r, values }) => values?.every(v => wasReadBefore(r, v)) === true)
     )
   }
-  const isTied = (f: KisFact): boolean =>
+  const namesTarget = (f: KisFact): boolean =>
     writesOnProbedPath(f, probe) ||
     namesProbedSegment(f, probe) ||
+    (reach.object(f) && (isGrantRoute(f) || !reach.onlyScope(f)))
+  const isTied = (f: KisFact): boolean =>
+    namesTarget(f) ||
     reach.actor(f) ||
-    (reach.object(f) && (isGrantRoute(f) || !reach.onlyScope(f))) ||
     mayHaveUnlocked(f, round) ||
     !ofActor.every(r => handedNothingTo(f, r, routes, NO_OWN_STATE))
+  const isAnonymousPeer = (f: KisFact): boolean =>
+    isAnonymousKisFact(snapshot, probe) && isAnonymousKisFact(snapshot, f)
+  /**
+   * An anonymous write before an anonymous probe is tied when it may have set the credential the probe sent, handed it a
+   * value or opened the request to it, or when it names the probed object. An earlier try of the probed operation names
+   * that object by design.
+   */
+  const anonymousTieOf = (f: KisFact): WordTie => {
+    const isLinked =
+      reach.actor(f) ||
+      (!isAttestedBare(probe) && mayHaveSetCredentialOf(f, probe)) ||
+      mayHaveUnlocked(f, round) ||
+      !handedNothingTo(f, probe, routes, NO_OWN_STATE)
+    if (isLinked) return 'tied'
+    if (isSameActorOperation(snapshot, f, probe)) return 'earlier_try'
+    return namesTarget(f) ? 'tied' : 'shared_scope'
+  }
   const ownTieOf = (f: KisFact): WordTie => {
+    if (isAnonymousPeer(f)) return anonymousTieOf(f)
     if (!isTied(f)) return 'shared_scope'
     const unmade = withoutMadeIds(f, ofActor)
     if (unmade !== f && !isTied(unmade)) return 'lexical_word_only'
@@ -605,7 +645,7 @@ export function wordTieReaderOf(
     return facts.some(
       f =>
         !arms.has(f.exchangeId) &&
-        !mayBeActor(f) &&
+        (!mayBeActor(f) || isAnonymousPeer(f)) &&
         (!isSafeMethod(f.method) || isHostFlagged(f)) &&
         isGrantOnWire(f) &&
         !ranOnForeignFork(f, [probe]) &&
@@ -616,7 +656,7 @@ export function wordTieReaderOf(
   // The same for every write asked about: none is tied itself by the time it is read.
   let tiedBeside: boolean | null = null
   return f => {
-    if (!isLexicalWrite(f) || mayBeActor(f)) return 'tied'
+    if (!isLexicalWrite(f) || (mayBeActor(f) && !isAnonymousPeer(f))) return 'tied'
     const tie = ownTieOf(f)
     return tie !== 'tied' && (tiedBeside ??= isTiedBeside()) ? 'tied' : tie
   }
