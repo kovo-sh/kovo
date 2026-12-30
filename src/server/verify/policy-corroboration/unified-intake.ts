@@ -466,8 +466,6 @@ type WitnessChoice =
       readonly shown: ShownSiblings
       /** The raw exchanges of the suspected grants its case file must show (`suspectedGrantsOn`). */
       readonly suspectedGrants: readonly KisFact[]
-      /** Every exchange the lead's witnesses recorded, in id order: the whole evidence it was settled on. */
-      readonly evidenceIds: readonly string[]
     }
   | {
       readonly kind: 'decided'
@@ -574,9 +572,6 @@ function chooseWitness(
       return {
         ...{ kind: 'argued', witness, settled: thinWire },
         ...{ observedDenials, shown, suspectedGrants },
-        evidenceIds: [
-          ...new Set(settled.flatMap(w => w.snapshot.facts.map(f => f.exchangeId))),
-        ].toSorted(),
       }
     }
     default:
@@ -638,11 +633,10 @@ function decideLead(
   }
 }
 
-/** A lead that would argue the probe exchange, or the whole recorded evidence, another lead's review already argues. */
+/** A lead that would argue the probe exchange another lead's review already argues. */
 export interface DuplicateReview {
   readonly lead: StoredVerificationLead
   readonly reviewedAs: StoredVerificationLead
-  /** The probe exchange `lead` itself would argue. */
   readonly probeExchangeId: string
 }
 
@@ -650,11 +644,6 @@ export interface DuplicateReview {
 interface ArguedLead {
   readonly lead: StoredVerificationLead
   readonly witness: SettledWitness
-  readonly probeExchangeId: string
-  /** The operation and the argued probe exchange. */
-  readonly probeKey: string
-  /** The operation, the actor of the argued probe and every exchange the lead's witnesses recorded. */
-  readonly evidenceKey: string
 }
 
 const isReverify = ({ lead }: ArguedLead): boolean =>
@@ -663,26 +652,10 @@ const isReverify = ({ lead }: ArguedLead): boolean =>
 const standsBefore = (a: ArguedLead, b: ArguedLead): boolean =>
   isReverify(a) === isReverify(b) ? isArguedBefore(a.witness, b.witness) : isReverify(a)
 
-/** The best lead of each key, over `leads` in order. */
-function bestByKey(
-  leads: Iterable<ArguedLead>,
-  keyOf: (argued: ArguedLead) => string,
-): Map<string, ArguedLead> {
-  const best = new Map<string, ArguedLead>()
-  for (const argued of leads) {
-    const key = keyOf(argued)
-    const held = best.get(key)
-    if (held === undefined || standsBefore(argued, held)) best.set(key, argued)
-  }
-  return best
-}
-
 /**
- * One review per argued probe exchange, and per shared evidence set: a proof seals the same exchange under several
- * oracles, and two blind reviews of it can only repeat or contradict each other. Two leads whose witnesses recorded the
- * very same exchanges fold too when one actor sent both argued probes: each lead holds the other's probe, so the better
- * witness stands for both. A review asks about its ONE argued probe, so an exchange it merely has on record (an alternate
- * witness, a control, another persona's request) never folds the lead that argues that exchange on other evidence.
+ * One review per argued probe exchange: a proof seals the same exchange under several oracles, and two blind reviews of
+ * it can only repeat or contradict each other. A review asks about its ONE argued probe, so an exchange it merely has on
+ * record (an alternate witness, a control, another persona's request) never folds the lead that argues that exchange.
  * Only leads the intake would argue are folded (one it settles at `$0`, or an earlier close acquitted, neither folds nor
  * replaces another), and only within one normalized origin and operation: a batched exchange carries several. A lead the
  * operator asked to re-verify stands for its exchange first, then the better witness (`isArguedBefore`), then the earlier
@@ -701,28 +674,26 @@ export function oneReviewPerProbeExchange(
   readonly settledChoices: Map<StoredVerificationLead, SettledChoice>
 } {
   const settledChoices = new Map<StoredVerificationLead, SettledChoice>()
-  const candidates = new Map<StoredVerificationLead, ArguedLead>()
+  const reviews = new Map<string, ArguedLead>()
+  const keyOf = new Map<StoredVerificationLead, readonly [key: string, probe: string]>()
   for (const lead of leads) {
     const settled = settleChoice(input, lead)
     settledChoices.set(lead, settled)
     const { choice } = settled
     if (choice.kind === 'decided' || input.isAcquitted(reviewRefOf(lead, choice))) continue
     const { probeExchangeId } = choice.settled.effect
-    const operation = [normalizeOrigin(lead.origin), lead.operationKey]
-    const actor = probeOf(choice.witness)?.actorPersona ?? null
-    candidates.set(lead, {
-      ...{ lead, probeExchangeId, witness: choice.witness },
-      probeKey: JSON.stringify([...operation, probeExchangeId]),
-      evidenceKey: JSON.stringify([...operation, actor, choice.evidenceIds]),
-    })
+    const key = JSON.stringify([normalizeOrigin(lead.origin), lead.operationKey, probeExchangeId])
+    keyOf.set(lead, [key, probeExchangeId])
+    const argued = { lead, witness: choice.witness }
+    const best = reviews.get(key)
+    if (best === undefined || standsBefore(argued, best)) reviews.set(key, argued)
   }
-  const byProbe = bestByKey(candidates.values(), a => a.probeKey)
-  const byEvidence = bestByKey(byProbe.values(), a => a.evidenceKey)
-  const duplicates = [...candidates.values()].flatMap((argued): DuplicateReview[] => {
-    const { lead, probeExchangeId, probeKey } = argued
-    const { evidenceKey } = byProbe.get(probeKey) ?? argued
-    const review = byEvidence.get(evidenceKey) ?? argued
-    return review.lead === lead ? [] : [{ lead, reviewedAs: review.lead, probeExchangeId }]
+  const duplicates = leads.flatMap((lead): DuplicateReview[] => {
+    const [key, probeExchangeId] = keyOf.get(lead) ?? []
+    const review = key === undefined ? undefined : reviews.get(key)
+    return review === undefined || review.lead === lead || probeExchangeId === undefined
+      ? []
+      : [{ lead, reviewedAs: review.lead, probeExchangeId }]
   })
   const folded = new Set(duplicates.map(d => d.lead))
   for (const lead of folded) settledChoices.delete(lead)

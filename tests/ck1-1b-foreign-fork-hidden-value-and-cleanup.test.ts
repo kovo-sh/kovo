@@ -1,6 +1,6 @@
 /**
  * Rung-1 (<5s, `$0`, no network): what the review intake does with a value the capsule seal hid, with a polluted lead that
- * witnessed nothing, and with two leads of one evidence set.
+ * witnessed nothing, and with two leads that hold the same attempts but argue different probes.
  *
  *   TP     a token minted on another fork that no recorded exchange presented is shown to the reviewer, never a silent drop;
  *   CLEAN  a token anybody presented, one that may have been presented, and a mint on the probe's own fork stay excluded.
@@ -251,7 +251,7 @@ describe('2. a pollution never conceals that nothing was witnessed', () => {
   })
 })
 
-describe('3. one review per operation and evidence set', () => {
+describe('3. one review per argued probe, whatever else the leads recorded', () => {
   const [a, b, c] = [leadOf('a'), leadOf('b'), leadOf('c')]
   const probedAs = (probeId: string, over: Round = {}) => round([], { probeId, ...over })
   function fold(
@@ -277,30 +277,25 @@ describe('3. one review per operation and evidence set', () => {
   }
   const [one, two] = [probedAs('ex1'), probedAs('ex2', { oracle: 'tenancy_canary' })]
 
-  test('two leads of the same two attempts fold, whichever probe each argues', () => {
-    assert.deepEqual(fold([a, one, two], [b, two, one]), {
-      kept: ['a'],
-      folded: [['b', 'a', 'ex2']],
-    })
+  const NONE_FOLDED = { kept: ['a', 'b'], folded: [] }
+
+  test('TP: two leads of the same two attempts each keep the review of their own probe', () => {
+    assert.deepEqual(fold([a, one, two], [b, two, one]), NONE_FOLDED)
+    // One question over both probes: a verdict on `ex1` still says nothing about `ex2`.
+    const sameQuestion = probedAs('ex2')
+    assert.deepEqual(fold([a, one, sameQuestion], [b, sameQuestion, one]), NONE_FOLDED)
     const asked = leadOf('b', { operatorDisposition: 'reverify_requested' })
-    assert.deepEqual(fold([a, one, two], [asked, two, one]), {
-      kept: ['b'],
-      folded: [['a', 'b', 'ex1']],
-    })
+    assert.deepEqual(fold([a, one, two], [asked, two, one]), NONE_FOLDED)
   })
 
-  test('a lead folded by its probe names the review that stands in the end', () => {
+  test('CLEAN: a third lead on one of the two probes folds into the review of that probe', () => {
     assert.deepEqual(fold([a, one, two], [b, two, one], [c, two]), {
-      kept: ['a'],
-      folded: [
-        ['b', 'a', 'ex2'],
-        ['c', 'a', 'ex2'],
-      ],
+      kept: ['a', 'b'],
+      folded: [['c', 'b', 'ex2']],
     })
   })
 
   test('TP twins: more evidence, another operation or another actor keeps its own review', () => {
-    const NONE_FOLDED = { kept: ['a', 'b'], folded: [] }
     assert.deepEqual(fold([a, one, two], [b, two]), NONE_FOLDED)
     const elsewhere = leadOf('b', { operationKey: 'GET /api/files/:id' })
     assert.deepEqual(fold([a, one, two], [elsewhere, two, one]), NONE_FOLDED)
