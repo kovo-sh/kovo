@@ -54,9 +54,9 @@ Constants:
      ```
    - **Review blockers (fail closed):** no post-merge P0 in the code this release ships, from `main` or a `release/v*` branch alike. `release.yml` `prepare` also refuses a commit that holds a kernel change without an accepted review.
      ```bash
-     node scripts/check-post-merge-review.mts --fail-on-open --commit "$TARGET_SHA" || echo "BLOCKED: open post-merge review P0(s)"
+     node scripts/check-post-merge-review.mts --fail-on-open --commit "$TARGET_SHA" --snapshot-pending-wait || echo "BLOCKED: open post-merge review P0(s)"
      ```
-     Always pass `--commit`. It still blocks on a closed P0 whose fix is missing from the commit, anything git cannot place, review errors and pending reviews.
+     Always pass `--commit` and `--snapshot-pending-wait`. The check waits for the reviews already running when it starts and ignores later ones, so landings go on. It still blocks on a closed P0 whose fix is missing from the commit, anything git cannot place, review errors, and a running review that never finishes.
    - **Quarantine blocker:** `node scripts/check-release-quarantine.mts --ref "$TARGET_SHA"` must exit 0 (`release.yml` `prepare` fails on any `tests/QUARANTINE.json` entry).
 
 3. Summarize what ships (`git log --oneline "${PREV_TAG}..${TARGET_SHA}"`); stop if zero commits.

@@ -258,8 +258,8 @@ test(
     const pc = installed(t)
     const { stderr } = await pc.kovo(['persona', 'nonsense'], [])
     assert.match(stderr, /`~\/\.kovo\/bin\/kovo persona --help`/)
-    assert.match((await pc.busySetup([], [])).stderr, /\(~\/\.kovo\/bin\/kovo status --json\)/)
-    assert.match((await pc.busySetup([], [pc.bin])).stderr, /\(kovo status --json\)/)
+    assert.match((await pc.busySetup([], [])).stderr, /\(~\/\.kovo\/bin\/kovo status\)/)
+    assert.match((await pc.busySetup([], [pc.bin])).stderr, /\(kovo status\)/)
     // The help is a reference, the same everywhere.
     assert.match((await pc.kovo(['setup', '--help'], [])).stdout, /^Usage: kovo setup/)
 

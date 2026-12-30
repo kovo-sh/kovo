@@ -18,6 +18,7 @@ import { readdirSync, readFileSync, readlinkSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 // The queue's state dir (merge-train-queue-store.mts `queueStateDir`), imported from its leaf: the queue imports this module.
 import { resolveMergeTrainQueueDir as queueStateDir } from './kovo-state-dir.mts'
+import { streamKeyOf } from './merge-train-stream-key.mts'
 
 type Env = Record<string, string | undefined>
 
@@ -284,4 +285,35 @@ export function liveDispatchOwns(live: LiveDispatchOwners, ticket: OwnedTicket):
  */
 export function liveDispatchDeclares(live: LiveDispatchOwners, ticket: OwnedTicket): boolean {
   return live.owners.some(o => declares(o, ticket))
+}
+
+/**
+ * What an operator who drops `branch` is told about the live dispatchers of its jobs, one `DROP_LIVE_JOB` line each:
+ * `working` a live child names the branch or its stream; `idle` the dispatcher lists the stream but nothing works it now
+ * (not started, between two passes, or done); `unknown` its job list cannot be read. The drop is already recorded, so a
+ * process table that cannot be read is a line too, never a failed drop.
+ */
+export function liveJobLines(branch: string): string[] {
+  let table: ProcessRow[]
+  try {
+    table = readProcessTable()
+  } catch (err) {
+    return [`DROP_LIVE_JOBS_UNREADABLE branch=${branch} error=${errText(err)}`]
+  }
+  const ticket: OwnedTicket = { branch, stream: streamKeyOf(branch), state: 'failed' }
+  const named = liveDispatchOwners(table).owners.filter(
+    o => declares(o, ticket) || works(o, ticket),
+  )
+  const parents = new Map(table.map(p => [p.pid, p.ppid]))
+  const under = (pid: number): boolean => {
+    // A dispatcher's own `job-done` child is a `kovo-dispatch` process too: name only the outermost one.
+    const parent = parents.get(pid)
+    return parent !== undefined && (named.some(o => o.pid === parent) || under(parent))
+  }
+  return named
+    .filter(o => !under(o.pid))
+    .map(o => {
+      const state = works(o, ticket) ? 'working' : o.streams === null ? 'unknown' : 'idle'
+      return `DROP_LIVE_JOB branch=${branch} pid=${o.pid} state=${state} (not stopped; a job from before the drop cannot queue it)`
+    })
 }

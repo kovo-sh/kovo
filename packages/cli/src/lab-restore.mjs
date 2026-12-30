@@ -26,6 +26,7 @@ import {
   unreachableHint,
 } from './lab-boot.mjs'
 import { blamingDeadEngine, containerStops } from './lab-boot-diagnostics.mjs'
+import { LAB_FILE_GONE } from './lab-boot-result.mjs'
 import { validateLabCompose } from './lab-compose-validate.mjs'
 import { SEED_AGAIN } from './lab-database.mjs'
 import { currentOverride, EGRESS_SERVICE, GATE_IMAGE, groupBlockedHosts, readOverride, runtimeEgressReport } from './lab-egress.mjs'
@@ -57,9 +58,10 @@ import { readLabSupabase } from './lab-supabase-config.mjs'
 import { settleOnceSeeds } from './lab-seed-once.mjs'
 import { missingServiceImages, pullServiceImages } from './lab-service-images.mjs'
 import { engineTime, logsOfStart } from './lab-start-logs.mjs'
-import { setStandingAside } from './lab-state.mjs'
+import { setStandingAside, unusualLabFile } from './lab-state.mjs'
 import { beginStart, stopRefusedLab } from './lab-stop.mjs'
 import { mayKeepLab, mayStartLab } from './lab-shared-names.mjs'
+import { halfFilledNote } from './lab-shared-volumes.mjs'
 import { probeEmulateCredentials } from './lab-emulate.mjs'
 import { lostStandInData } from './lab-stand-in-data.mjs'
 import { bringLabUp, diagnoseFailedUp, diagnoseStoppedFake, readServiceStates, serviceStates } from './lab-up-failure.mjs'
@@ -68,6 +70,7 @@ import { mayRunHere, startApart } from './nested-labs.mjs'
 import { checkLabCompose } from './runtime/docker-tools.mjs'
 import { normalizeRemediation } from './setup-recovery.mjs'
 import { withAmount } from './terminal-progress.mjs'
+import { kovoCommand } from './user-command.mjs'
 
 /**
  * @typedef {import('./lab-network.mjs').LabEngine} LabEngine
@@ -121,7 +124,8 @@ const REFILLED_BY_MOUNTS = Object.freeze({
   message:
     "Kovo mounts the app's folders into the lab in a way that keeps them inside the app, so its containers were made anew and its seed ran again.",
 })
-const REBOOT = 'Run `kovo lab boot --json` to boot the lab again'
+const LAB_BOOT = 'kovo lab boot --json'
+const REBOOT = `Run \`${LAB_BOOT}\` to boot the lab again`
 
 /** How long one host port check waits for 127.0.0.1 to accept. */
 const HOST_PORT_TIMEOUT_MS = 2_000
@@ -315,7 +319,13 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
   try {
     text = readFileSync(composePath, 'utf8')
   } catch (error) {
-    return fail('validate', 'compose_file', [], `Kovo could not read the lab file ${spec.composeFile}: ${String(error)}. ${REBOOT}.`)
+    const unread = `Kovo could not read the lab file ${spec.composeFile}: ${String(error)}.`
+    if (!['ENOENT', 'ENOTDIR'].includes(/** @type {any} */ (error)?.code))
+      return fail('validate', 'compose_file', [], `${unread} ${REBOOT}.`)
+    // Nothing else remembers the name of a lab file that is gone, so the command names it.
+    const other = unusualLabFile(input.repo, spec.composeFile)
+    const boot = other === null ? LAB_BOOT : kovoCommand(['lab', 'boot', '--compose-file', other, '--json'], ctx)
+    return { ...fail('validate', 'compose_file', [], `${unread} ${LAB_FILE_GONE} Else run \`${boot}\`: Kovo says which file to write.`), labFileGone: { boot } }
   }
   const compose = checkLabCompose(await askComposeVersion(engine), ctx.platform)
   if (compose.kind === 'unfit') return fail('validate', 'this_computer', [], compose.hint)
@@ -431,7 +441,7 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
   const moved = closed.kind === 'closed' && closed.moved.kind === 'moved' ? closed.moved : null
   // It never builds: a `build:` service added since the boot fails here (reboot builds it in the gate).
   const started = closed.kind === 'gate_failed'
-    ? { kind: /** @type {const} */ ('failed'), up: closed.up, saved: null }
+    ? { kind: /** @type {const} */ ('failed'), up: closed.up, saved: null, halfFilled: [] }
     : await recordingPulls(engine, input.home, model, () =>
         bringLabUp(ctx, {
           attempt: 'restart', engine, boot, lab: upLab, override, deadline, model: full, recreate: moved !== null || mounted.remade, seeded: seeded.done,
@@ -445,7 +455,7 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
       attempt: 'restart', home: input.home, repo: hostRoot, shown: spec.composeFile, model, override, lab, up, saved, boot,
       secrets, signIn, supabase,
     })
-    const result = { ...fail(why.stage, why.fixBy, why.services, why.hint), fixes: why.fixes }
+    const result = { ...fail(why.stage, why.fixBy, why.services, why.hint + halfFilledNote(started.halfFilled)), fixes: why.fixes }
     return saved === null && refusedMount(up, mounted.services) ? refuse(result) : result
   }
   input.onProgress({ label: 'reconnecting Kovo to the lab', step: 2, total })

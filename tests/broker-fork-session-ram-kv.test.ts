@@ -18,7 +18,12 @@ import {
   ForkLoginLatches,
   type ForkCarryKey,
 } from '../src/server/boundary/auth/fork-session-contracts.ts'
-import type { BrokerHttpRequest, Grant } from '../src/server/boundary/transport/broker.ts'
+import type {
+  BrokerExchangeResult,
+  BrokerHttpRequest,
+  Grant,
+} from '../src/server/boundary/transport/broker.ts'
+import { sessionExpiredOf } from '../src/server/engine/live-egress-witness-fields.ts'
 import { bindPersonaAuthNotes } from '../src/server/engine/coding-swarm/persona-auth-notes.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import type { MinimalSwarmRuntime } from '../src/server/engine/coding-swarm/worker-loop.ts'
@@ -176,11 +181,19 @@ describe('a clone that lost the session and answers signed-out pages', () => {
   const RUN = 'run-fork-carry'
   const PAGE = 'GET /home 200'
 
+  /** What the role-denial ledger reads: session loss is never a role denial. */
+  const readsAsSessionLoss = (res: BrokerExchangeResult) =>
+    sessionExpiredOf(res, res.respHeaders, res.body, null)
+
   /** `app-a`: `/home` greets the account or offers a sign-in, both `200`; `/api/items` needs a session. */
   async function startSoft(t: TestContext, sessions: readonly string[]) {
     const held = new Set(sessions)
     const seen: string[] = []
-    const state = { loginDown: false, logoutTo: null as string | null }
+    const state = {
+      loginDown: false,
+      logoutTo: null as string | null,
+      bounceTo: null as string | null,
+    }
     const { origin } = await listenDisposable(t, (req, res) => {
       req.resume()
       req.on('end', () => {
@@ -197,6 +210,8 @@ describe('a clone that lost the session and answers signed-out pages', () => {
             held.clear()
             return [state.logoutTo === null ? 200 : 302, { ok: true }]
           }
+          if (!signedIn && req.method === 'POST' && state.bounceTo !== null)
+            return [302, { error: 'sign in' }]
           if (line === 'POST /forbidden') return [403, { error: 'forbidden' }]
           if (req.url === '/home') return [200, signedIn ? PROFILE : { welcome: 'visitor' }]
           if (req.url === '/about') return [200, { about: 'app-a' }]
@@ -205,7 +220,8 @@ describe('a clone that lost the session and answers signed-out pages', () => {
         }
         const [status, body] = answer()
         seen.push(`${line} ${status}`)
-        const location = status === 302 && state.logoutTo ? { location: state.logoutTo } : {}
+        const to = line === 'POST /logout' ? state.logoutTo : state.bounceTo
+        const location = status === 302 && to !== null ? { location: to } : {}
         res
           .writeHead(status, { 'content-type': 'application/json', ...location })
           .end(JSON.stringify(body))
@@ -399,6 +415,37 @@ describe('a clone that lost the session and answers signed-out pages', () => {
       assert.deepEqual([next.status, next.evidenceInvalid], [401, 'stale_generation'])
       assert.equal(carries().at(-1), 'lost:unisolatable_static_persona')
       assert.equal(alerts.length, 1, alerts.join('\n'))
+    })
+
+  for (const bounceTo of ['/', '/login'])
+    it(`clean twin: a write a clone without the session redirects to ${bounceTo} denies no role later`, async t => {
+      const { send, carries } = await openRun(t, { login: 'static', loginPath: '/login' })
+      const [fork, sibling] = [await startSoft(t, []), await startSoft(t, [ALICE])]
+      fork.state.bounceTo = bounceTo
+      assert.equal((await send('fork-1', fork, '/about')).evidenceInvalid, undefined)
+      const write = { method: 'POST', body: 'x=1' } as const
+      await send('fork-1', fork, '/api/items', write)
+      assert.ok(fork.seen.includes('POST /api/items 302'), fork.seen.join())
+      for (let hop = 0; hop < 2; hop += 1) {
+        const denied = await send('fork-1', fork, '/api/items')
+        assert.deepEqual([denied.status, readsAsSessionLoss(denied)], [401, true])
+      }
+      assert.ok(!carries().some(c => c.startsWith('lost')), 'the doubt is that of one fork alone')
+      const served = await send('fork-2', sibling, '/api/items')
+      assert.deepEqual([served.status, served.evidenceInvalid], [200, undefined])
+    })
+
+  for (const logoutTo of ['/', '/login'])
+    it(`TP twin: a page served before a sign-out redirected to ${logoutTo} proves the session was held`, async t => {
+      const { send, carries, alerts } = await openRun(t, { login: 'static', loginPath: '/login' })
+      const fork = await startSoft(t, [ALICE])
+      fork.state.logoutTo = logoutTo
+      assert.equal((await send('fork-1', fork, '/api/items')).status, 200)
+      await send('fork-1', fork, '/logout', { method: 'POST', body: 'x=1' })
+      const revoked = await send('fork-1', fork, '/api/items')
+      assert.deepEqual([revoked.status, revoked.evidenceInvalid], [401, undefined])
+      assert.equal(readsAsSessionLoss(revoked), false, 'the refusal stays a denial candidate')
+      assert.deepEqual([carries().at(-1), alerts], ['carried', []])
     })
 
   for (const login of ['replayable', 'static'] as const)

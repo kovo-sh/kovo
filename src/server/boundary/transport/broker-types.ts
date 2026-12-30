@@ -415,6 +415,11 @@ interface BrokerExchangeMetadata extends Partial<BrokerWireCustody> {
   /** Present when the returned hop is an expiry sent under a superseded persona credential generation (never retried). */
   evidenceInvalid?: 'stale_generation'
   /**
+   * `true` only: a fork refused the persona after a redirected write, and nothing shows it was signed in there. The
+   * answer stands, but it is session loss, never a role denial (`sessionExpiredOf`).
+   */
+  readonly sessionDoubt?: true
+  /**
    * C91 M2: the final hop's bounded `text/event-stream` capture (dispatched events secret-redacted, horizon, host ticks);
    * absent for other media and on exchanges no H1/H2 dispatch projected.
    */

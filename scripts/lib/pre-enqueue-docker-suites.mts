@@ -6,17 +6,21 @@
  * Only a diff that triggers a suite runs one (`run_docker_fidelity` decides, the same function as at landing): any other
  * branch costs a `git diff`, no checkout. They run last, once every cheaper check passed. A missing node, daemon or
  * image is no verdict: the ticket is deferred to the merge gate, whose landing check still runs them.
+ *
+ * All that a lane without a pass printed is kept as the landing check keeps it (`keepLaneLog`), and the result names it.
  */
 import { type SpawnSyncReturns, spawnSync } from 'node:child_process'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { LOAD_DOCKER_LANE_SH } from './docker-landing-lane.mts'
+import { keepLaneLog, laneLogField, LOAD_DOCKER_LANE_SH } from './docker-landing-lane.mts'
+import { resolveKovoStatePath } from './kovo-state-dir.mts'
 import { ensureKovoTmpEnv, resolveKovoTmpDir } from './kovo-tmpdir.mjs'
 import {
   closeExit,
   conclusive,
   exitStatus,
   gateVerdict,
+  inconclusive,
   type InfraVerdict,
   verdictExits,
 } from './merge-infra-verdict.mts'
@@ -51,6 +55,8 @@ export interface DockerSuitesFailure {
   readonly failedFiles: readonly string[]
   /** What the lane reported about each failed suite. */
   readonly report: readonly string[]
+  /** The `log=` field: where all the suites printed is kept, or why it is not. */
+  readonly log: string
 }
 export interface DockerSuitesRequest {
   readonly repoRoot: string
@@ -68,14 +74,17 @@ export function checkDockerSuites(
   const r: SpawnSyncReturns<string> = spawnSync('bash', ['-c', SUITES_SH, 'suites', ...argv], {
     encoding: 'utf8',
     env: ensureKovoTmpEnv({ ...req.env }),
-    maxBuffer: 64 << 20,
+    maxBuffer: Number.POSITIVE_INFINITY, // what the suites print never decides their verdict
   })
   const lines = (r.stderr ?? '').split('\n')
-  const why = lines.filter(l => /no verdict/.test(l)).at(-1) ?? ''
+  const why = lines.filter(l => /^merge-(docker-suite|stream): .*no verdict/.test(l)).at(-1) ?? ''
   const rc = r.error ? 127 : exitStatus(closeExit(r.status, r.signal, ''))
   const v = gateVerdict(rc, `docker suites: ${why}`, verdictExits({ 0: 'pass', 1: 'fail' }))
-  if (v.kind === 'inconclusive') return v
-  if (v.value === 'pass') return conclusive(null)
+  if (v.kind === 'conclusive' && v.value === 'pass') return conclusive(null)
+  const printed = [r.stderr, r.stdout, r.error?.message].filter(Boolean).join('\n')
+  const stem = `pre-enqueue-docker-${req.merged.slice(0, 12)}`
+  const log = laneLogField(keepLaneLog(resolveKovoStatePath('gate', req.env), stem, printed))
+  if (v.kind === 'inconclusive') return inconclusive(v.fault, `${v.detail} ${log}`)
   const failedFiles = r.stdout
     .split('\n')
     .filter(l => l.startsWith(FAILED))
@@ -83,7 +92,7 @@ export function checkDockerSuites(
   const report = lines.filter(l =>
     /^merge-(docker-suite|stream): .*(failed: |exited |failing closed)/.test(l),
   )
-  return conclusive({ failedFiles, report })
+  return conclusive({ failedFiles, report, log })
 }
 
 /** `checked` when it already failed, was deferred or ran nothing; else its verdict with the Docker suites'. */
@@ -107,10 +116,11 @@ export function thenDockerSuites(
   if (suites.kind === 'inconclusive')
     return deferredResult(suites.fault, suites.detail, stats.elapsedMs)
   if (suites.value === null) return { ...checked, ...stats }
-  const { failedFiles, report } = suites.value
+  const { failedFiles, report, log } = suites.value
   return {
     ...{ ok: false, reason: 'docker-suite', ...stats },
-    detail: report.join('\n'),
+    detail: [...report, log].join('\n'), // the repair brief quotes these lines
+    log,
     failedFiles: [...failedFiles],
     firstError: report[0] ?? `failed: ${failedFiles.join(', ')}`,
   }

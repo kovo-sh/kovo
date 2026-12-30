@@ -17,6 +17,7 @@ import { initialSetupState, saveSetupState } from '../packages/cli/src/setup-sta
 import { stackPaths } from '../packages/cli/src/stack.mjs'
 import { startedPath } from '../packages/cli/src/stack-started.mjs'
 import { runScheduledRemoval } from './helpers/windows-scheduled-removal.mjs'
+import { userPathRegistry } from './helpers/windows-user-path.ts'
 
 const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' })
 const failed = (stderr = '') => ({ code: 1, stdout: '', stderr })
@@ -91,6 +92,8 @@ const SYSTEMS = {
       return (cmd, args, options) => {
         if (cmd === 'wsl') return wsl(args)
         if (cmd === 'powershell') {
+          const onPath = userPathRegistry().run(cmd, args, options)
+          if (onPath !== null) return onPath
           runScheduledRemoval(options)
           return ok(args.join(' ').includes('KOVO_LISTED=') ? 'KOVO_LISTED=Ubuntu\r\n' : '')
         }

@@ -2,10 +2,13 @@
  * The Docker lane of a landing (`run_docker_fidelity`, whose one definition is in merge-stream.sh) for a script that is
  * not merge-stream.sh: the landing check (merge-batch-landing.mts), the pre-enqueue check
  * (pre-enqueue-docker-suites.mts) and the enqueue's ticket fact (`landingNeedsDocker`, merge-train-git-facts.mts).
+ * Both checks keep what a lane without a pass printed in one file of the merge logs (`keepLaneLog`).
  */
 import { spawnSync } from 'node:child_process'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { redact } from './log-redact.mts'
 import {
   exitStatus,
   gateVerdict,
@@ -13,6 +16,7 @@ import {
   spawnSyncExit,
   verdictExits,
 } from './merge-infra-verdict.mts'
+import { mergeLogFileName } from './merge-log-clock.mts'
 
 const MERGE_STREAM = join(dirname(fileURLToPath(import.meta.url)), '..', 'merge-stream.sh')
 
@@ -46,3 +50,26 @@ export function landingNeedsDocker(
   const exits = verdictExits({ 0: 'no_docker', 10: 'needs_docker' })
   return gateVerdict(exitStatus(spawnSyncExit(r)), label, exits)
 }
+
+/** Where a lane's output is kept, or why it is not: never a reason to change the lane's verdict. */
+export type LaneLog =
+  | { readonly kind: 'kept'; readonly path: string }
+  | { readonly kind: 'unwritten'; readonly why: string }
+
+/** Keep all of `text`, secrets masked, as `<gateDir>/merge-logs/<stem>-<ms>.log` (kovo-housekeeping.mts removes old ones). */
+export function keepLaneLog(gateDir: string, stem: string, text: string): LaneLog {
+  const path = join(gateDir, 'merge-logs', mergeLogFileName(stem, Date.now()))
+  try {
+    mkdirSync(dirname(path), { recursive: true })
+    writeFileSync(path, redact(text), { mode: 0o600 })
+    return { kind: 'kept', path }
+  } catch (err) {
+    return { kind: 'unwritten', why: (err as Error).message }
+  }
+}
+
+/** `log=<path>`, or `log="not written: <why>"`: the log as a field of a status line. */
+export const laneLogField = (log: LaneLog): string =>
+  log.kind === 'kept'
+    ? `log=${log.path}`
+    : `log="not written: ${log.why.replace(/\s+/g, ' ').replaceAll('"', "'")}"`

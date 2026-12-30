@@ -28,9 +28,14 @@
  *                                                                       against a revert also blocks when <sha> holds
  *                                                                       neither the revert nor the reverted change: it may
  *                                                                       hold the code the revert brought back
- *                                                                       (restored_by_revert). One git cannot place still
- *                                                                       blocks (unknown_ancestry), and so do review errors,
- *                                                                       pending reviews and unparsable lines.
+ *                                                                       (restored_by_revert), unless git proves that the
+ *                                                                       revert came with another branch of the landing
+ *                                                                       and touches no file of the P0 or its branch. A
+ *                                                                       history that starts from a snapshot of an older
+ *                                                                       one is judged joined with it, at the identical
+ *                                                                       tree. One git cannot place still blocks
+ *                                                                       (unknown_ancestry), and so do review errors, pending
+ *                                                                       reviews and unparsable lines.
  *                                                                       (scripts/lib/post-merge-review-release-scope.mts)
  *   node scripts/check-post-merge-review.mts --close <id> --by <sha>    close a finding with its fix-forward commit
  *                                                                       (`--by` must resolve to a commit in --root)

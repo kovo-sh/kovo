@@ -44,6 +44,7 @@ import { compareReleaseTags } from '../packages/cli/src/stack-release.mjs'
 import { fullPathKovo } from '../packages/cli/src/user-command.mjs'
 import { addGuide, GUIDE_SOURCE } from './helpers/cli-guide.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
+import { userPathRegistry } from './helpers/windows-user-path.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const INSTALL_SH = join(ROOT, 'install', 'install.sh')
@@ -847,19 +848,20 @@ test('the Windows launcher holds a Node.js in a home folder with an accent, and 
 })
 
 test('on Windows the folder goes on the PATH of the user, and a refusal is reported', async () => {
-  const calls = []
-  const ctx = code => ({
-    ...{ platform: 'win32', env: {}, homedir: 'C:\\Users\\Zoë', err: () => {} },
-    runner: async (command, args, options) => {
-      calls.push({ command, script: args.at(-1), bin: options.env.KOVO_ADD_BIN })
-      return { code, stdout: '', stderr: 'refused' }
-    },
+  const said = []
+  const ctx = runner => ({
+    ...{ platform: 'win32', env: {}, homedir: 'C:\\Users\\Zoë', err: line => said.push(line) },
+    runner: async (...call) => runner(...call),
   })
-  assert.deepEqual(await addToPath(ctx(0), 'kovo-dir'), [])
-  assert.deepEqual(await addToPath(ctx(1), 'kovo-dir'), [{ kind: 'windows_path' }])
-  assert.equal(calls[0].command, 'powershell')
-  assert.equal(calls[0].bin, join('kovo-dir', 'bin'))
-  assert.match(calls[0].script, /SetEnvironmentVariable\("Path", .*, "User"\)/)
+  const registry = userPathRegistry({ kind: 'String', value: 'C:\\Tools' })
+  assert.deepEqual(await addToPath(ctx(registry.run), 'kovo-dir'), [])
+  assert.deepEqual(registry.path, {
+    kind: 'String',
+    value: `${join('kovo-dir', 'bin')};C:\\Tools`,
+  })
+  const refuse = () => ({ code: 1, stdout: '', stderr: 'refused' })
+  assert.deepEqual(await addToPath(ctx(refuse), 'kovo-dir'), [{ kind: 'windows_path' }])
+  assert.deepEqual(said, ['[kovo] refused'])
 })
 
 test('releases and prereleases are in the order of SemVer', () => {

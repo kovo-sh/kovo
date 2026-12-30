@@ -3,7 +3,8 @@
  * docker-fidelity host fault (exit 75, no verdict) to fault 'infra', never the 'lane' fault that ejects a clean
  * member; a real suite failure stays 'lane', and a tip with no boundary diff passes.
  * The pre-enqueue check runs the same lane on the branch's own merged commit (`thenDockerSuites`): a red suite is the
- * branch's failure before it is queued, a host fault defers to the merge gate.
+ * branch's failure before it is queued, a host fault defers to the merge gate. Both keep all that the lane printed in the
+ * merge logs, and a log that cannot be written changes no verdict.
  * Landing overhead: scripts/velocity-gate.mjs `merge_overhead_median_sec` counts a landing's time outside its gate runs
  * (real LANDING_TIMING lines), so slow gates alone never trip the merge-speed tripwire and a slow preflight does.
  * Checks end with the use of their tip: a gate that gave no verdict, went red or threw stops the suites still running
@@ -37,18 +38,26 @@ import { DEFAULT_SHARD_REQUEST } from '../scripts/lib/merge-batch-shard-request.
 import { withSpecChecks } from '../scripts/lib/merge-batch-spec-checks.mts'
 import type { GateRequest, GateResult } from '../scripts/lib/merge-train-speculative.mts'
 import { TRAIN_CHILD_KILL_AFTER_MS } from '../scripts/lib/merge-train-kernel-review-child.mts'
-import type { PreEnqueueResult } from '../scripts/lib/pre-enqueue-check.mts'
-import { preEnqueueDeferral } from '../scripts/lib/pre-enqueue-deferral.mts'
+import { preEnqueueMerge } from '../scripts/lib/kovo-dispatch-merge-failure.mts'
+import { formatPreEnqueueLine, type PreEnqueueResult } from '../scripts/lib/pre-enqueue-check.mts'
+import {
+  preEnqueueDeferral,
+  preEnqueueStanding,
+  recordPreEnqueueVerdict,
+} from '../scripts/lib/pre-enqueue-deferral.mts'
 import { thenDockerSuites } from '../scripts/lib/pre-enqueue-docker-suites.mts'
 import { createLandingTiming } from '../scripts/lib/merge-batch-landing-timing.mts'
 
 const tmp = mkdtempSync(join(tmpdir(), 'mbl-df-host-fault-'))
 const savedPath = process.env.PATH
 const savedTmp = process.env.KOVO_TMPDIR
+const savedGate = process.env.KOVO_GATE_STATE_DIR
 after(() => {
   process.env.PATH = savedPath
   if (savedTmp === undefined) delete process.env.KOVO_TMPDIR
   else process.env.KOVO_TMPDIR = savedTmp
+  if (savedGate === undefined) delete process.env.KOVO_GATE_STATE_DIR
+  else process.env.KOVO_GATE_STATE_DIR = savedGate
   rmSync(tmp, { recursive: true, force: true })
 })
 
@@ -80,6 +89,20 @@ writeFileSync(
 )
 sh(`${g} add -A && ${g} commit -qm vm`, repo)
 const vmTip = sh('git rev-parse HEAD', repo)
+// A suite whose output says more than any status line keeps, a credential included.
+const SECRET = `ghp_${'a1B2'.repeat(9)}`
+writeFileSync(
+  join(repo, VM_SUITE),
+  `/**
+ * @landing-docker-images postgres:16-alpine
+ */
+for (let i = 0; i < 300; i++) console.log('container log line ' + i)
+console.log('the container was given ${SECRET}')
+process.exitCode = 1
+`,
+)
+sh(`${g} add -A && ${g} commit -qm loud`, repo)
+const loudTip = sh('git rev-parse HEAD', repo)
 const bin = join(tmp, 'bin')
 mkdirSync(bin)
 writeFileSync(
@@ -90,12 +113,14 @@ chmodSync(join(bin, 'docker'), 0o755)
 process.env.PATH = `${bin}:${savedPath}`
 process.env.KOVO_TMPDIR = join(tmp, 'kovo-tmp')
 mkdirSync(process.env.KOVO_TMPDIR)
+const gateDir = join(tmp, 'gate')
+process.env.KOVO_GATE_STATE_DIR = gateDir
 
 // runLandingChecks forwards the lane's stderr to process.stderr. Here that stream carries the stub suite's own
 // `node --test` failure report (`✖ … test at tests/docker-boundary-fidelity.test.ts:1:1`, `FAIL tests/docker-…`),
 // which in a gate log (a warm runner shares the gate's stderr) the failure digests would blame on the real
 // tests/docker-boundary-fidelity.test.ts. Capture it per call so it is asserted here and never reaches the gate log.
-async function check(baseSha: string, tipSha: string) {
+async function check(baseSha: string, tipSha: string, stateDir = join(tmp, 'state')) {
   const write = process.stderr.write
   let stderr = ''
   process.stderr.write = ((chunk: string | Uint8Array) => {
@@ -109,7 +134,7 @@ async function check(baseSha: string, tipSha: string) {
       tipSha,
       refs: ['agents/s1'],
       integration: false,
-      stateDir: join(tmp, 'state'),
+      stateDir,
       stop: null,
     })
     return { got, stderr }
@@ -174,6 +199,63 @@ test('a pre-enqueue lane without a verdict defers to the merge gate', () => {
   const { got } = beforeQueueing('deadbeefdeadbeefdeadbeefdeadbeefdeadbeef', tip)
   assert.ok(got.ok, JSON.stringify(got))
   assert.match(preEnqueueDeferral(got) ?? '', /cannot diff deadbeef/)
+  const log = / log=(\S+)$/.exec(preEnqueueDeferral(got) ?? '')?.[1] ?? ''
+  assert.match(readFileSync(log, 'utf8'), /cannot diff deadbeef/)
+})
+
+/** Every line of the loud suite is in the log, its credential is not. */
+function assertWhole(log: string) {
+  const text = readFileSync(log, 'utf8')
+  assert.equal(text.match(/^.*container log line \d+$/gm)?.length, 300, text)
+  assert.match(text, /the container was given \[redacted\]/)
+  assert.ok(!text.includes(SECRET))
+}
+
+test('all that a failed suite printed is kept, and the status line, the saved verdict and the repair text name the file', () => {
+  const { got } = beforeQueueing(tip, loudTip)
+  assert.ok(!got.ok, JSON.stringify(got))
+  const line = formatPreEnqueueLine('job=s', got)
+  const log = / log=(\S+) first_error="/.exec(line)?.[1] ?? ''
+  assert.equal(join(log, '..'), join(gateDir, 'merge-logs'), line)
+  assertWhole(log)
+  const queue = join(repo, '.git/queue')
+  recordPreEnqueueVerdict(queue, {
+    ...{ branch: 'agents/s', sha: loudTip },
+    result: { ...got, testedMain: tip },
+  })
+  const [row] = readdirSync(join(queue, 'pre-enqueue-verdicts'))
+  const saved = JSON.parse(readFileSync(join(queue, 'pre-enqueue-verdicts', row!), 'utf8'))
+  assert.equal(saved.verdict.log, `log=${log}`)
+  sh(`git update-ref refs/heads/main ${tip}`, repo)
+  const standing = preEnqueueStanding(queue, 'agents/s', loudTip)
+  assert.ok(standing.kind === 'refused' && standing.line.includes(` log=${log} `))
+  assert.ok(preEnqueueMerge('s', got).summary.includes(log.split('/').at(-1)!))
+})
+
+test('the landing check keeps the same output the same way', async () => {
+  const { got } = await check(tip, loudTip)
+  assert.ok(!got.ok && got.fault === 'lane', JSON.stringify(got))
+  assertWhole(got.logPath)
+})
+
+test('a log that cannot be written changes no verdict, and the line says so', async t => {
+  // A file where the log folder belongs: nobody can write below it, root included.
+  const blocked = join(tmp, 'blocked')
+  mkdirSync(blocked)
+  writeFileSync(join(blocked, 'merge-logs'), '')
+  process.env.KOVO_GATE_STATE_DIR = blocked
+  t.after(() => void (process.env.KOVO_GATE_STATE_DIR = gateDir))
+  const { got } = beforeQueueing(tip, loudTip)
+  assert.ok(!got.ok, JSON.stringify(got))
+  assert.deepEqual([got.reason, got.failedFiles], ['docker-suite', [VM_SUITE]])
+  assert.match(
+    formatPreEnqueueLine('job=s', got),
+    / log="not written: E[A-Z]+: [^"]+" first_error="/,
+  )
+  const landed = await check(tip, loudTip, blocked)
+  assert.ok(!landed.got.ok && landed.got.fault === 'lane', JSON.stringify(landed.got))
+  assert.equal(landed.got.logPath, '')
+  assert.match(landed.got.reason, /exited 1 \(log="not written: /)
 })
 
 test('a branch that triggers no suite passes unchanged, and one that already failed runs none', () => {

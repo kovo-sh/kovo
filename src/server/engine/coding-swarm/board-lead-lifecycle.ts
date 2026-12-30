@@ -39,6 +39,7 @@ import type { CanonicalOperationKey } from '../../core/url/lead-operation-key.ts
 import { LEXICAL_SPAN_LIVENESS } from '../../verify/policy-corroboration/lexical-liveness.ts'
 import { loadJailedSourceLines } from '../source-tools.ts'
 import { claimNameOf, leadNamesOperation, type FrontierClaim } from './board-frontier.ts'
+import { withoutPageFilters, type DeclaredVariants } from './lead-page-filter.ts'
 import { assertNever } from './seam-contracts.ts'
 import type { SourceAnchorPacket, SourceRouteSink } from './source-route-sink.ts'
 import {
@@ -233,13 +234,6 @@ function routesMeet(
   return covers(route, at.route) || covers(at.route, route)
 }
 
-function rowsOnRoute(rows: readonly LeadWireRow[], { origin, route }: LeadRoute): LeadWireRow[] {
-  if (route === null) return []
-  return rows.filter(r =>
-    operationMatchesLeadRoute({ origin, route }, { origin: r.origin, operationKey: r.op }),
-  )
-}
-
 /** A lead's state in one phrase (`kovo-board leads` rows and refusals). */
 export function leadStateLabel(s: BoardLeadState): string {
   switch (s.kind) {
@@ -287,11 +281,32 @@ export class BoardLeadLifecycle {
   /** The run's wire differentials and canary hits: one entry per kind and operation, never a board post. */
   private readonly anomalies: WireAnomaly[] = []
   private readonly count: (name: string) => void
+  /** The run's surface ledger once the coordinator binds it; a board without one knows of no declared variant. */
+  private declared: DeclaredVariants = { declaredPairsOf: () => new Set() }
   /** The unrouted lead `attachRoute` is posting the routed form of: that post is born in its place. */
   private attaching: { readonly row: BoardLeadRow; readonly state: LiveLeadState } | null = null
 
   constructor(count: (name: string) => void) {
     this.count = count
+  }
+
+  /** Bind the ledger of the variants source and specs declare, read again at each match: one may be declared later. */
+  bindDeclaredVariants(declared: DeclaredVariants): void {
+    this.declared = declared
+  }
+
+  /** `at` naming the operation its route is about: undeclared page filters left out (`withoutPageFilters`). */
+  operationNamedBy<T extends LeadRoute>(at: T): T {
+    return at.route === null ? at : { ...at, route: withoutPageFilters(at.route, this.declared) }
+  }
+
+  /** The recorded exchanges on the operation a lead or a frontier claim names. */
+  rowsOnRoute(rows: readonly LeadWireRow[], at: LeadRoute): LeadWireRow[] {
+    const { origin, route } = this.operationNamedBy(at)
+    if (route === null) return []
+    return rows.filter(r =>
+      operationMatchesLeadRoute({ origin, route }, { origin: r.origin, operationKey: r.op }),
+    )
   }
 
   /** Fold one appended board event: a lead opens, a confirmation settles, a stopped worker's claims reopen. */
@@ -368,7 +383,7 @@ export class BoardLeadLifecycle {
       return refused(`#${seq} is ${leadStateLabel(state)}`)
     }
     const { rows, cursor } = host.readWire(0)
-    const wire = rowsOnRoute(rows, row.lead)
+    const wire = this.rowsOnRoute(rows, row.lead)
     if (lease === 'own') return { kind: 'claimed', row, wire }
     const claimed = this.move(row, {
       kind: 'claimed',
@@ -395,7 +410,7 @@ export class BoardLeadLifecycle {
       this.frontier.set(name, { claim, workerId })
       this.count(`board.frontier_claimed_${claim.kind}`)
     }
-    const wire = claim.kind === 'operation' ? rowsOnRoute(host.readWire(0).rows, claim) : []
+    const wire = claim.kind === 'operation' ? this.rowsOnRoute(host.readWire(0).rows, claim) : []
     return { kind: 'claimed', wire }
   }
 
@@ -512,8 +527,9 @@ export class BoardLeadLifecycle {
     const repoRoot = host.repoRoot()
     const onWire = 'send the probe with kovo-run, then acquit with --basis wire --round r<N>'
     if (repoRoot === null) return refused(`this run has no source checkout: ${onWire}`)
+    const named = this.operationNamedBy(at)
     const seen = this.anomalies.filter(a =>
-      routesMeet(at, { origin: a.servedBy.origin, route: a.route }),
+      routesMeet(named, { origin: a.servedBy.origin, route: a.route }),
     )
     if (seen.length > 0)
       return refused(
@@ -545,7 +561,7 @@ export class BoardLeadLifecycle {
         `the kernel judged the proof on round ${roundId} and left its claim open, so that round rules nothing out: ` +
           'send a negative control with kovo-run and cite its [r<N>]',
       )
-    const exchanges = rowsOnRoute(host.readWire(wireCursor).rows, at).filter(
+    const exchanges = this.rowsOnRoute(host.readWire(wireCursor).rows, at).filter(
       r => r.workerId === workerId && r.roundId === roundId,
     )
     if (exchanges.length === 0)
@@ -567,7 +583,8 @@ export class BoardLeadLifecycle {
 
   private settle(c: ConfirmedEvent): void {
     for (const row of this.rows()) {
-      if (row.state.kind === 'settled_confirmed' || !confirmationSettlesLead(row.lead, c)) continue
+      if (row.state.kind === 'settled_confirmed') continue
+      if (!confirmationSettlesLead(this.operationNamedBy(row.lead), c)) continue
       const { receiptId, oracle } = c
       this.move(row, { kind: 'settled_confirmed', receiptId, oracle })
       this.count('board.lead_settled_confirmed')

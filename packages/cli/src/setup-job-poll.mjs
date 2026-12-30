@@ -134,12 +134,13 @@ export function pollTask(ctx, home, task, deps, deadline, reader) {
  * Who polls a job. An agent's call reports a job already under way at once; the window waits on it (it re-polls in a
  * loop). Who reads a lab job's end: The per-lab job is shared by the agent (`kovo setup --json`, `kovo lab boot`) and the
  * Windows resume `window`: the window shows a failed boot but leaves it for the agent, so the agent's next call
- * reports that failure instead of silently starting a second boot. A ready lab is consumed by either reader.
- * @typedef {'agent' | 'window'} JobReader
+ * reports that failure instead of silently starting a second boot. A ready lab is consumed by either reader. With no agent in
+ * setup the reader is the `person` in the window or a terminal: their setup waits like the window, and they read every end.
+ * @typedef {'agent' | 'window' | 'person'} JobReader
  */
 
 /** @param {JobReader} reader @returns {'report' | 'wait'} */
-const onRunning = reader => (reader === 'window' ? 'wait' : 'report')
+const onRunning = reader => (reader === 'agent' ? 'report' : 'wait')
 
 /**
  * The window leaves every end the agent must read; a ready lab or a lab file not written yet is none.

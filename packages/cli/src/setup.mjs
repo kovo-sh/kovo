@@ -12,6 +12,7 @@ import { creditWarning, recheckModelCredit, withCreditWarning } from './model-cr
 import { resolveHome } from './rpc.mjs'
 import {
   advance,
+  agentDriven,
   applyOutcome,
   initialSetupState,
   isPassed,
@@ -54,6 +55,9 @@ import {
   windowOutput,
   withChat,
 } from './setup-windows.mjs'
+import {
+  asksToSignIn, nextCallFlags, otherWays, personText, setUpByPerson, SIGN_IN_ENDED, signInOver, waitsForSignIn,
+} from './setup-person.mjs'
 import { shownSteps } from './setup-shown-steps.mjs'
 import { screenOf, stepLines } from './terminal-progress.mjs'
 import {
@@ -75,7 +79,8 @@ import {
   skippedFixes,
   STEP_COMMAND_RESUME,
 } from './setup-recovery.mjs'
-import { LAB_BOOT } from './setup-job-report.mjs'
+import { LAB_FILE_GONE } from './lab-boot-result.mjs'
+import { goneLabFileBoot, LAB_BOOT } from './setup-job-report.mjs'
 import {
   bootSource,
   dropReadyOfDownLab,
@@ -117,7 +122,8 @@ export async function cmdSetup(ctx, flags, overrides = {}) {
   const windowed = setupSurface(ctx, flags, false).kind === 'resume_window'
   const inWindow = to => (windowed ? windowOutput(to, process.stderr.columns ?? null) : to)
   const base = ctx
-  return onboardingCommand(inWindow(ctx), flags, 'setup', async plainEmit => {
+  const answers = { ...inWindow(ctx) }
+  return onboardingCommand(answers, flags, 'setup', async plainEmit => {
     const deps = { ...setupDeps, ...overrides }
     const tty = overrides.interactive ?? Boolean(process.stdin.isTTY && process.stderr.isTTY)
     const surface = setupSurface(base, flags, tty)
@@ -130,13 +136,18 @@ export async function cmdSetup(ctx, flags, overrides = {}) {
       now: base.now,
       every: overrides.every,
     })
+    const home = resolveHome(ctx)
+    /** Nobody but the person at this computer is there to call setup again. */
+    const alone = () => surface.kind !== 'agent' && setUpByPerson(home, base.now())
+    const note = screen.kind === 'console' ? steps.note : base.err
     ctx = {
-      ...inWindow({ ...base, err: screen.kind === 'console' ? steps.note : base.err }),
+      ...inWindow({ ...base, err: line => note(alone() ? personText(String(line)) : line) }),
       onJobProgress: job => shown.job(job),
     }
+    // An answer can come while a step is still open: setup may wait for the sign-in it asks for.
+    answers.err = ctx.err
     const { ask } = deps
     deps.ask = question => steps.pausedFor(() => ask(question))
-    const home = resolveHome(ctx)
     const shown = shownSteps({
       lines: steps,
       keyTitle: () => modelKeyProgress(modelKeySource(ctx, home, flags)),
@@ -214,22 +225,34 @@ export async function cmdSetup(ctx, flags, overrides = {}) {
       if (interactive && step === 'runtime' && ctx.platform === 'win32') ctx.err(`[kovo] ${ADMIN_PROMPT}`)
     }
     let stop = null
-    const recordEmit = (status, message, data = {}, ...rest) => {
+    /** The last answer asks a person alone for the sign-in, which this call waits for. */
+    let signIn = false
+    /** The window and a person alone have no agent to call back: setup keeps polling a running job and prints its progress instead. */
+    const goesOn = data => (window || alone()) && data?.next?.kind === 'running'
+    const recordEmit = (status, message, data = {}, fixes = [], ...rest) => {
       stop = { status, message, data }
-      // The window has no agent to call back: it keeps polling a running job and prints its progress instead.
-      if (window && data.next?.kind === 'running') return AGENT_EXIT_CODES[status]
-      shown.end(stepEndOf(status, data))
-      return emit(status, message, data, ...rest)
+      if (goesOn(data)) return AGENT_EXIT_CODES[status]
+      signIn = alone() && asksToSignIn(home, stop)
+      if (signIn) return emit(status, message, data, otherWays(fixes, data), ...rest)
+      const end = stepEndOf(status, data)
+      shown.end(end === 'agent' && alone() ? 'person' : end)
+      return emit(status, message, data, fixes, ...rest)
     }
     try {
-      let code
-      do {
+      for (let call = flags; ; call = nextCallFlags(flags)) {
         stop = null
+        signIn = false
         const report = withCreditWarning(recordEmit, home, () => ctx.now())
-        code = await runSetup(ctx, flags, deps, home, surface.kind, { show, over: shown.over }, report)
-      } while (window && stop?.data?.next?.kind === 'running')
-      if (window && stop) await notifyStopped(ctx, deps, stop, home)
-      return code
+        const code = await runSetup(ctx, call, deps, home, surface.kind, { show, over: shown.over }, report)
+        if (goesOn(stop?.data)) continue
+        if (window && stop) await notifyStopped(ctx, deps, stop, home)
+        if (!signIn) return code
+        ctx.err(waitsForSignIn(window))
+        if (await signInOver(ctx, home)) continue
+        shown.end('person')
+        ctx.err(SIGN_IN_ENDED)
+        return code
+      }
     } catch (error) {
       shown.end('failed')
       if (window) await notifyStopped(ctx, deps, { status: 'error', message: String(error?.message ?? error), data: {} }, home)
@@ -375,7 +398,7 @@ async function runSetup(ctx, flags, deps, home, surface, { show, over }, recordE
   // A revival that runs a step's job shows that step, like the step machine below does.
   const announce = step => show(step, true)
   // The window shows a failed lab boot but leaves it for the agent, which must read it before another boot starts.
-  const reader = surface === 'resume_window' ? 'window' : 'agent'
+  const reader = !agentDriven(state) ? 'person' : surface === 'resume_window' ? 'window' : 'agent'
   /**
    * Install the sandbox: a background job on Windows (UAC dialog, WSL install) and Linux (VM download and first boot), so
    * no call blocks for minutes.
@@ -611,9 +634,9 @@ async function runSetup(ctx, flags, deps, home, surface, { show, over }, recordE
         if (poll.kind === 'running') return emitRunning(emit, state, step, poll)
         const result = poll.kind === 'finished' ? poll.result : { kind: 'error', reason: poll.reason, fixes: [] }
         outcome = labOutcome(result, { ...labData(result), source: bootSource(home, repo, ctx.now(), poll) }, ctx)
-        // Setup restores it again; a boot would run the seeds on its data.
+        // Setup restores it again; a boot would run the seeds on its data. Only without its lab file there is nothing to restore from.
         if (task.kind === 'lab_restore' && outcome.kind === 'failed')
-          outcome = { ...outcome, remediation: restoreFixes(result), command: STEP_COMMAND_RESUME }
+          outcome = { ...outcome, remediation: restoreFixes(result), command: restoreCommand(result) }
         if (task.kind === 'lab_restore' && outcome.kind === 'needs_human') {
           const picked = 'Run the command of the option the user picks (data.vendorQuestions), then run setup again'
           outcome = { ...outcome, fixes: [remediation(picked, STEP_COMMAND_RESUME)] }
@@ -756,12 +779,26 @@ function emitStopped(emit, data, step, outcome) {
   )
 }
 
-/** What helps after a restore of a kept lab failed: another one. A boot is only the last way out. */
-const restoreFixes = result => [
-  ...kovoFixes(result),
-  remediation('Try again: setup restores the lab it kept, with its data', STEP_COMMAND_RESUME),
-  remediation('If that never works, boot the lab anew: this runs its seeds again on the kept data', LAB_BOOT),
-]
+/**
+ * What helps after a restore of a kept lab failed: another one. A boot is only the last way out, except when the lab file is
+ * gone: every restore fails then, and the boot says which file to write.
+ */
+const restoreFixes = result => {
+  const boot = goneLabFileBoot(result)
+  if (boot !== null)
+    return [
+      remediation(`${LAB_FILE_GONE} Else run this: Kovo says which file to write`, boot),
+      remediation('Once the lab file is back, run setup again', STEP_COMMAND_RESUME),
+    ]
+  return [
+    ...kovoFixes(result),
+    remediation('Try again: setup restores the lab it kept, with its data', STEP_COMMAND_RESUME),
+    remediation('If that never works, boot the lab anew: this runs its seeds again on the kept data', LAB_BOOT),
+  ]
+}
+
+/** The one command to run next after a failed restore: the one that {@link restoreFixes} names for it. */
+const restoreCommand = result => goneLabFileBoot(result) ?? STEP_COMMAND_RESUME
 
 /**
  * A lab revival that did not end live. @param {Exclude<import('./setup-revival.mjs').LabRevival, { kind: 'live' }>} lab
@@ -769,7 +806,7 @@ const restoreFixes = result => [
  */
 function emitLabRevival(emit, state, lab, way) {
   if (lab.kind === 'running') return emitRunning(emit, state, 'lab_boot', lab.poll)
-  const command = way === 'restore' && lab.kind === 'failed' && lab.result.kind !== 'cancelled' ? STEP_COMMAND_RESUME : LAB_BOOT
+  const command = way === 'restore' && lab.kind === 'failed' && lab.result.kind !== 'cancelled' ? restoreCommand(lab.result) : LAB_BOOT
   const stopped = stoppedData(state, { kind: 'run', step: 'lab_boot', command })
   if (lab.kind === 'ask') {
     return emit('ok', lab.reason, stopped, [

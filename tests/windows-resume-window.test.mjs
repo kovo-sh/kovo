@@ -72,7 +72,9 @@ test('a normal stop sends the user back to the agent in a neutral colour, withou
   const calm = between("if ($ending -eq 'agent') {\n", '\n} else {\n')
   assert.equal(
     calm,
-    "  Write-Host '  Kovo is running. Go back to your coding agent to continue.' -ForegroundColor Gray",
+    "  $next = if ($alone) { 'Do the step above, then open a terminal and run: kovo setup' } " +
+      "else { 'Go back to your coding agent to continue.' }\n" +
+      '  Write-Host "  Kovo is running. $next" -ForegroundColor Gray',
   )
 })
 

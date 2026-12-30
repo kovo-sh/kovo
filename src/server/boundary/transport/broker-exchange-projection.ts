@@ -316,6 +316,7 @@ export abstract class BrokerExchangeProjectionBase extends BrokerExchangeHopCust
       observation: obs,
       ...(s.quiesceStamp ? { originQuiesce: s.quiesceStamp } : {}),
       ...(s.evidenceInvalid ? { evidenceInvalid: s.evidenceInvalid } : {}),
+      ...(s.sessionDoubt ? { sessionDoubt: true } : {}),
       jarLineage: this.mintExchangeJarLineage(s, runKey),
       wireFraming: projectWireFraming(this.wireAuthCustody, runKey, hopInput, req),
       ...(s.jarSnapshot ? { jarSnapshot: s.jarSnapshot } : {}),

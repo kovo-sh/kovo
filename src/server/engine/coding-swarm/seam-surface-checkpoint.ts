@@ -267,7 +267,7 @@ export function parseSurfaceCheckpoint(
   for (const { origin, op, ...facts } of parsed.data.operations) {
     const identity = identityOf(origin, op)
     if (identity === null) return { kind: 'invalid', reason: 'operation_not_canonical' }
-    operations.push({ identity, ...facts, liveExemplar: null })
+    operations.push({ identity, ...facts, undeclared2xxActions: [], liveExemplar: null })
   }
   if (new Set(operations.map(o => o.identity.key)).size !== operations.length)
     return { kind: 'invalid', reason: 'operation_repeated' }

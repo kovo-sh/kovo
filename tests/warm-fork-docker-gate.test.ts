@@ -142,7 +142,7 @@ const onPath = (tool: string): string => {
   return found
 }
 const TOOLS = ['bash', 'env', 'git', 'grep', 'head', 'paste', 'awk', 'flock', 'mkdir', 'ps', 'sort']
-for (const tool of [...TOOLS, 'mktemp', 'rm', 'sleep', 'setsid', 'timeout'])
+for (const tool of [...TOOLS, 'mktemp', 'rm', 'sleep', 'setsid', 'tail', 'timeout'])
   symlinkSync(onPath(tool), join(tools, tool))
 put(
   join(tools, 'node'),
@@ -447,7 +447,7 @@ describe('merge-stream.sh run_docker_fidelity', { concurrency: true }, () => {
 
   test('a suite that timed out runs once more, on another node, whose answer stands; nothing else is repeated', () => {
     const exited = (code: number, node: string | null): RowToolOutcome => ({
-      ...{ kind: 'failed', detail: `exited ${code}`, node },
+      ...{ kind: 'failed', detail: `exited ${code}`, node, output: '' },
       exit: { kind: 'exited', code },
     })
     const lost: RowToolOutcome = { kind: 'unplaced', detail: 'no node', cause: 'routing' }
@@ -462,7 +462,12 @@ describe('merge-stream.sh run_docker_fidelity', { concurrency: true }, () => {
       [[exited(INFRA_FAULT_EXIT, 'a')], 'no_verdict', [null]],
       // The wait itself ran out, or this host is the only one: nobody attests that the suite had its time twice.
       [
-        [{ kind: 'failed', detail: '', node: 'a', exit: { kind: 'timed_out', detail: '' } }],
+        [
+          {
+            ...{ kind: 'failed', detail: '', node: 'a', output: '' },
+            exit: { kind: 'timed_out', detail: '' },
+          },
+        ],
         'no_verdict',
         [null],
       ],
@@ -556,6 +561,7 @@ kill -s TERM "$run"; wait "$run"`
     const aborted = await run(2 * reserve, { abort: true })
     assert.deepEqual(outlived(pids), [], aborted.err)
     assert.equal(aborted.rc, 143, aborted.err)
+    assert.match(aborted.err, /^the output so far$/m)
     const late = await run(reserve)
     assert.deepEqual([late.rc, readFileSync(pids, 'utf8')], [INFRA_FAULT_EXIT, ''], late.err)
     assert.match(late.err, /no time left to run the suite/)

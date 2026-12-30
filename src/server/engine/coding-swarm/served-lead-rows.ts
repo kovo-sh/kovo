@@ -4,7 +4,7 @@
  * gates nothing, and a claim, an acquittal or a confirmation removes the row with the lead's `open` state.
  */
 import type { SurfaceOperationRecord } from '../../core/coverage/surface-ledger-types.ts'
-import { namesDispatch } from '../../core/coverage/operation-identity.ts'
+import { namesDispatch, takesSentDispatch } from '../../core/coverage/operation-identity.ts'
 import {
   parseCanonicalOperationKey,
   splitLeadOperationKey,
@@ -34,10 +34,12 @@ export function servedLeadRowsOf(
     const named = surfaceOperationOf(method, path, 'source')
     const onPath = parseCanonicalOperationKey(route)
     if (named === null || onPath === null) return []
-    // A ledger row leaves undeclared pairs out, so a lead's page filter still names the bare script's row.
+    // A ledger row leaves undeclared pairs out: a lead's page filter still names the bare script's row, and a lead's REST
+    // action the row whose `2xx` requests sent that action before anything declared it.
     const hit = served.find(
-      ({ identity }) =>
-        namesDispatch(named, identity.operation.dispatch) &&
+      ({ identity, undeclared2xxActions }) =>
+        (namesDispatch(named, identity.operation.dispatch) ||
+          undeclared2xxActions.some(sent => takesSentDispatch(named, sent))) &&
         operationMatchesLeadRoute(
           { origin, route: onPath },
           { origin: identity.origin, operationKey: identity.operation.key },

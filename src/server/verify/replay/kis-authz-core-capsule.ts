@@ -324,9 +324,11 @@ function resealed(s: KernelInputSnapshotV1): {
   if (core === undefined || !authzCoreParses({ ...s })) return null
   // The core judged the round alone: the run's earlier exchanges beside it never enter its view.
   const judged = new Set(core.ledger.map(x => x.exchangeId))
-  const exchanges = s.facts.flatMap(f =>
-    f.seq === null || !judged.has(f.exchangeId) ? [] : [rawOf(f, f.seq)],
-  )
+  // The facts are in send order and `seq` is completion order, so overlapping hops are out of `seq` order here. The live
+  // view was sealed in `seq` order; `sealLedger` still refuses a repeated or malformed `seq`.
+  const exchanges = s.facts
+    .flatMap(f => (f.seq === null || !judged.has(f.exchangeId) ? [] : [rawOf(f, f.seq)]))
+    .toSorted((a, b) => a.seq - b.seq)
   const sealed = sealLedger(exchanges)
   if (sealed === null) return null
   const { p, arms } = sealed

@@ -2,12 +2,14 @@
  * A lab belongs to the folder its path led to when it was last started. When the path leads to another folder now, no command starts the
  * lab: `kovo lab boot`, `kovo setup`, `kovo status` and `kovo up` say where the path led and where it leads. The other folder has a lab
  * of its own when somebody names it. A folder made anew at the same real path is the same place.
+ * When the last start itself used another folder and the lab's own one is back, Kovo asks whose lab it is, and a yes starts it.
  * The real commands run; the engine keeps one container per lab, and a boot or a restore is a stand-in that writes down its start.
  */
 import assert from 'node:assert/strict'
 import {
   existsSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   renameSync,
@@ -17,7 +19,7 @@ import {
   utimesSync,
   writeFileSync,
 } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { dirname, join, win32 } from 'node:path'
 import test from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { LAB_COMPOSE_FILE, labBoot, labProjectName } from '../packages/cli/src/lab-boot.mjs'
@@ -28,9 +30,11 @@ import {
   rememberLabFolder,
   writeDownFolder,
 } from '../packages/cli/src/lab-folders.mjs'
-import { writeLabRecord } from '../packages/cli/src/lab-record.mjs'
+import { readLabRecord, writeLabRecord } from '../packages/cli/src/lab-record.mjs'
 import { labRestore } from '../packages/cli/src/lab-restore.mjs'
 import { beginStart } from '../packages/cli/src/lab-stop.mjs'
+import { otherPlace } from '../packages/cli/src/nested-labs.mjs'
+import { linksOn } from '../packages/cli/src/path-containment.mjs'
 import { startStoppedLabs } from '../packages/cli/src/setup-jobs.mjs'
 import { harness } from './helpers/cli-setup-harness.ts'
 import { SYSTEMS } from './helpers/kovo-machines.mjs'
@@ -418,6 +422,28 @@ test('the question about an unclear folder names the lab file when it is not the
   await pc.asPrinted(command, pc.shop)
 })
 
+test('the question about a lab that was started with another folder names the lab file when it is not the usual one', async t => {
+  const pc = await withOtherFile(t)
+  OLDER['the path only'](pc)
+  pc.addFile(linkOther(pc))
+  await pc.asPrinted(
+    `kovo lab boot --repo ${pc.shop} --compose-file ${OTHER_FILE} --same-app --json`,
+    pc.shop,
+  )
+  putBack(pc)
+  const command = `kovo lab boot --repo ${pc.shop} --compose-file ${OTHER_FILE} --same-app --json`
+  for (const more of [[], ['--compose-file', OTHER_FILE], ['--compose-file', '.kovo/slip.yml']]) {
+    // As in the test above: the plain text, which may say a long command twice.
+    const args = ['lab', 'boot', '--repo', pc.shop, ...more]
+    const asked = await pc.h.cli(args, { cwd: pc.top, runner: async () => ok() })
+    const said = asked.stdout + asked.stderr
+    assert.match(said, /used another folder/)
+    assert.deepEqual([...new Set(said.match(/kovo lab boot [^`\n]*--json/g))], [command])
+    assert.deepEqual(pc.starts, [])
+  }
+  await pc.asPrinted(command, pc.shop)
+})
+
 test('the refusal for a swapped path names the lab file of the other folder when it is not the usual one', async t => {
   const pc = await withOtherFile(t)
   const other = linkOther(pc)
@@ -686,3 +712,260 @@ for (const [kind, start] of Object.entries({ boot: labBoot, restore: labRestore 
     assert.ok(result.hint.includes(`that path leads to ${other} now, and led to ${pc.shop} when`))
     assert.equal(pc.isRunning(pc.shop), false)
   })
+
+/** Every file Kovo keeps about its labs, with what is in it. */
+const labNotes = home =>
+  Object.fromEntries(
+    readdirSync(join(home, 'labs'))
+      .sort()
+      .map(name => [name, readFileSync(join(home, 'labs', name), 'utf8')]),
+  )
+
+/** The other app is gone from the path of the lab, and the lab's own folder is there again. */
+function putBack(pc) {
+  unlinkSync(pc.shop)
+  renameSync(`${pc.shop}-before`, pc.shop)
+}
+
+/** `code` is a link that was there before Kovo. */
+const belowLink = top => {
+  mkdirSync(join(top, 'disk'))
+  symlinkSync(join(top, 'disk'), join(top, 'code'))
+}
+
+const PLACES = {
+  'in a git repository': { git: true },
+  'outside of git': { git: false },
+  'below a link that was always there': { prepare: belowLink },
+}
+
+for (const [where, how] of Object.entries(PLACES)) {
+  test(`${where}: another app at the path of a lab without a record of its folder starts nothing and is not written down`, async t => {
+    const pc = await finished(t, how)
+    OLDER['the path only'](pc)
+    const other = linkOther(pc)
+    pc.engine.docker(['stop', pc.project])
+    const before = labNotes(pc.home)
+    for (const [args, status] of [
+      [['lab', 'boot', '--repo', pc.shop], 'needs_human'],
+      [['lab', 'boot', '--repo', pc.shop, '--force'], 'needs_human'],
+      [['setup'], 'needs_human'],
+      [['status'], 'ok'],
+    ]) {
+      const asked = await pc.cli(...args)
+      assert.equal(asked.envelope.status, status, asked.stdout)
+      assert.ok(asked.data.message.includes(`It leads to ${other} now. Is that the app`))
+      assert.deepEqual([pc.starts, labNotes(pc.home)], [[], before])
+    }
+  })
+
+  /** What the start with the wrong folder left on record. */
+  const RECORDS = {
+    'as Kovo writes it now': () => {},
+    'without the links on the way': pc => {
+      const { links, ...started } = JSON.parse(readFileSync(startedIn(pc), 'utf8'))
+      assert.ok(links.some(({ at }) => at.endsWith('shop')))
+      writeFileSync(startedIn(pc), JSON.stringify(started))
+    },
+  }
+  for (const [record, rewrite] of Object.entries(RECORDS))
+    test(`${where}: a lab that was started with another folder goes on in its own one after a yes (record: ${record})`, async t => {
+      const pc = await finished(t, how)
+      const own = realpathSync(pc.shop)
+      OLDER['the path only'](pc)
+      const other = linkOther(pc)
+      await delay(20)
+      assert.equal((await boot(pc, '--same-app')).envelope.status, 'ok')
+      assert.deepEqual([pc.starts.splice(0), writtenPlace(pc)], [[['boot', pc.shop]], other])
+      rewrite(pc)
+      await delay(20)
+      putBack(pc)
+
+      const before = readFileSync(startedIn(pc), 'utf8')
+      const command = `kovo lab boot --repo ${pc.shop} --same-app --json`
+      for (const [args, status] of [
+        [['lab', 'boot', '--repo', pc.shop], 'needs_human'],
+        [['lab', 'boot', '--repo', pc.shop, '--force'], 'needs_human'],
+        [['status'], 'ok'],
+        [['setup'], 'needs_human'],
+      ]) {
+        const asked = await pc.cli(...args)
+        assert.equal(asked.envelope.status, status, asked.stdout)
+        assert.ok(
+          asked.data.message.includes(
+            `used another folder: that path led to ${other} then, and leads to ${own} now`,
+          ),
+          asked.stdout,
+        )
+        assert.match(asked.data.message, /Is the app in \S+ the one this lab belongs to\?/)
+        assert.doesNotMatch(asked.stdout, /[Pp]ut the folder back|kovo lab down/)
+        assert.equal(asked.envelope.remediation[0].command, command)
+        if (args[0] !== 'lab') assert.deepEqual(asked.data.live, { kind: 'lab_folder_unclear' })
+        // What ran was the other app.
+        assert.deepEqual([pc.starts, pc.isRunning(pc.shop)], [[], false])
+        assert.equal(readFileSync(startedIn(pc), 'utf8'), before)
+      }
+
+      const yes = await boot(pc, '--same-app')
+      assert.equal(yes.envelope.status, 'ok', yes.stdout)
+      assert.deepEqual([pc.starts.splice(0), writtenPlace(pc)], [[['boot', pc.shop]], own])
+      assert.ok(
+        yes.data.message.includes(
+          `Its last start used the app in ${other}, which may have changed that data.`,
+        ),
+      )
+      assert.doesNotMatch(yes.stdout, /kovo lab down/)
+      // From here on it is a lab like any other, and the other app is refused again, whoever says yes.
+      const again = await boot(pc, '--force')
+      assert.equal(again.envelope.status, 'ok', again.stdout)
+      assert.doesNotMatch(again.data.message, /may have changed/)
+      pc.starts.length = 0
+      renameSync(pc.shop, `${pc.shop}-before`)
+      symlinkSync(other, pc.shop)
+      for (const more of [[], ['--same-app']])
+        saysElsewhere(pc, await boot(pc, ...more), 'lab_boot_failed', { from: own, to: other })
+    })
+}
+
+/** The lab was started with another app, and its own folder is back. */
+async function startedWithOther(t, how) {
+  const pc = await finished(t, how)
+  OLDER['the path only'](pc)
+  const other = linkOther(pc)
+  assert.equal((await boot(pc, '--same-app')).envelope.status, 'ok')
+  pc.starts.length = 0
+  putBack(pc)
+  return { ...pc, other }
+}
+
+test('after a yes whose boot failed, setup does not restore what the start with the other app left', async t => {
+  const pc = await startedWithOther(t)
+  const { labBoot: boots } = pc.h.setup
+  pc.h.setup.labBoot = async () => {
+    // Nothing of the other app is left to restore, and none of it runs, before the boot begins.
+    assert.equal(readLabRecord(pc.home, pc.project).restore, null)
+    assert.equal(pc.isRunning(pc.shop), false)
+    throw new Error('the build failed')
+  }
+  assert.equal((await boot(pc, '--same-app')).envelope.status, 'lab_boot_failed')
+  pc.h.setup.labRestore = labRestore
+  const setup = await pc.cli('setup')
+  assert.match(setup.data.message, /no record of how this lab was started\. Run `kovo lab boot/)
+  assert.doesNotMatch(setup.stdout, /kovo lab down/)
+  assert.deepEqual(pc.starts, [])
+  pc.h.setup.labBoot = boots
+  const again = await boot(pc)
+  assert.equal(again.envelope.status, 'ok', again.stdout)
+  assert.deepEqual(pc.starts, [['boot', pc.shop]])
+  assert.equal(readLabRecord(pc.home, pc.project).projectId, recordOf(pc.shop).projectId)
+})
+
+test('while the other app cannot be stopped, a yes starts nothing and is not written down', async t => {
+  const pc = await startedWithOther(t)
+  const { docker } = pc.engine
+  pc.engine.docker = async args =>
+    args[0] === 'stop' ? { code: 1, stdout: '', stderr: 'Docker is busy' } : docker(args)
+  const before = labNotes(pc.home)[`${pc.project}.started-in`]
+  const refused = await boot(pc, '--same-app')
+  assert.equal(refused.envelope.status, 'lab_boot_failed', refused.stdout)
+  assert.match(
+    refused.data.message,
+    /could not stop what the last start left of it.*Docker is busy/,
+  )
+  assert.deepEqual([pc.starts, labNotes(pc.home)[`${pc.project}.started-in`]], [[], before])
+  pc.engine.docker = docker
+  assert.equal((await boot(pc, '--same-app')).envelope.status, 'ok')
+})
+
+test('Kovo does not bring back by itself a lab that was started with another folder, and a terminal shows the command', async t => {
+  const pc = await startedWithOther(t)
+  markStoppedByDown(pc.home, pc.project, pc.shop)
+  const ctx = { now: () => 0, sleep: async () => {}, platform: 'linux' }
+  const deps = { spawnJob: () => async () => assert.fail('nothing to start') }
+  const { starting, off } = await startStoppedLabs(ctx, pc.home, deps, null)
+  assert.deepEqual([starting, off.length], [[], 1])
+  assert.ok(off[0].reason.includes(`that path led to ${pc.other} then`))
+  const ask = async question => assert.fail(question)
+  const { stdout, stderr } = await pc.h.cli(['setup'], {
+    ...{ cwd: pc.top, runner: async () => ok(), setup: { ask } },
+  })
+  assert.ok((stdout + stderr).includes(`kovo lab boot --repo ${pc.shop} --same-app --json`))
+  assert.deepEqual(pc.starts, [])
+})
+
+for (const hasLinks of [true, false])
+  test(`an old link that comes with the folder it is in leads elsewhere (record ${hasLinks ? 'with' : 'without'} links)`, async t => {
+    let other
+    const pc = await finished(t, {
+      prepare: top => {
+        other = join(top, 'other')
+        writeLab(other)
+        mkdirSync(join(top, 'code-2'))
+        symlinkSync(other, join(top, 'code-2/shop'))
+      },
+    })
+    if (!hasLinks) {
+      const { links, ...started } = JSON.parse(readFileSync(startedIn(pc), 'utf8'))
+      assert.deepEqual(links, [])
+      writeFileSync(startedIn(pc), JSON.stringify(started))
+    }
+    renameSync(join(pc.top, 'code'), join(pc.top, 'code-1'))
+    renameSync(join(pc.top, 'code-2'), join(pc.top, 'code'))
+    for (const more of [[], ['--same-app']])
+      saysElsewhere(pc, await boot(pc, ...more), 'lab_boot_failed', { to: other })
+  })
+
+test('without a folder at its path, a lab that was started with another one is not offered for a start', async t => {
+  const pc = await startedWithOther(t)
+  renameSync(pc.shop, `${pc.shop}-before`)
+  assert.equal(folderNow(pc.home, pc.project, pc.shop).kind, 'elsewhere')
+})
+
+test('kovo up neither starts a lab without a record of its folder, nor one that was started with another folder', async t => {
+  const pc = SYSTEMS.macOS.make(t)
+  const top = realpathSync(pc.homedir)
+  const [shop, other] = [join(top, 'shop'), join(top, 'other')]
+  for (const repo of [shop, other]) writeLab(repo)
+  const project = labProjectName(shop)
+  rememberLabFolder(pc.home, project, shop)
+  writeLabRecord(pc.home, project, recordOf(shop))
+  markStoppedByDown(pc.home, project, shop)
+  await delay(20)
+  renameSync(shop, `${shop}-before`)
+  symlinkSync(other, shop)
+  const staysOff = async said => {
+    const before = labNotes(pc.home)
+    const up = await pc.cli('up', '--no-wait', '--json')
+    assert.equal(up.code, 0, up.said)
+    assert.deepEqual(up.envelope.data.labs, [])
+    const [warning] = up.envelope.warnings.filter(({ code }) => code === 'lab_led_elsewhere')
+    assert.ok(warning.message.includes(said), up.said)
+    assert.deepEqual(labNotes(pc.home), before)
+  }
+  await staysOff(`It leads to ${other} now. Is that the app`)
+  recordStart(pc.home, project, shop, LAB_COMPOSE_FILE)
+  unlinkSync(shop)
+  renameSync(`${shop}-before`, shop)
+  await staysOff(`that path led to ${other} then, and leads to ${shop} now`)
+})
+
+test('the links on a Windows path are found on every drive, and the command is one for PowerShell', async t => {
+  const links = {
+    'C:\\code': 'D:\\my disk',
+    'D:\\my disk\\shop': '..\\other',
+    'D:\\other': 'E:\\apps\\other\\',
+  }
+  const found = path => linksOn(path, win32, at => links[at] ?? null)
+  assert.deepEqual(found('C:\\code\\shop\\web'), [
+    { at: 'C:\\code', to: 'D:\\my disk' },
+    { at: 'D:\\my disk\\shop', to: 'D:\\other' },
+    { at: 'D:\\other', to: 'E:\\apps\\other' },
+  ])
+  assert.deepEqual(found('C:\\Users\\u\\shop'), [])
+  assert.deepEqual(found('\\\\server\\share\\shop'), [])
+
+  const pc = await startedWithOther(t)
+  const place = otherPlace({ platform: 'win32' }, pc.home, pc.shop)
+  assert.equal(place.kind, 'back')
+  assert.match(place.fixes[0].command, /^kovo lab boot --repo \S+ --same-app --json$/)
+})

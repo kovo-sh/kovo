@@ -4,6 +4,8 @@
  *   TP     a view clears whatever its path spells and whatever format it answers, in the window and run-wide;
  *   CLEAN  a real grant write, a cookie, a redeemed link, a value handed on, a grant verb and a read that may have
  *          unlocked the probed request all still veto.
+ * On a lab fork the probe never ran on, a grant verb in the path of such a read is no grant either, even beside the only
+ * denial the witness rests on; anywhere else it still is.
  * A claim that is no access-control question is polluted by no grant at all, only by a change of the round's own state.
  * The kernel is unchanged: its `isEffectiveGrant` still reads each of these hops as a candidate grant.
  */
@@ -16,7 +18,9 @@ import {
   SEALED_GRANT_BEFORE_PROBE,
   statePollutionOf,
 } from '../src/server/verify/policy-corroboration/state-pollution.ts'
+import type { StateUniverse } from '../src/server/verify/policy-corroboration/fork-universe-scope.ts'
 import { thinWireEffectOf } from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
+import { wirePeerDenialsOf } from '../src/server/verify/policy-corroboration/wire-facts.ts'
 import { factScopeOf } from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
 import {
   sanitizeKernelInputSnapshot,
@@ -306,5 +310,115 @@ describe('a grant beside a claim that is no access-control question', () => {
   test("CLEAN: a change of the round's own state still pollutes it", () => {
     const s = { ...roundOf(GRANTS[0]!), reasonCode: 'intervening_mutation' }
     assert.equal(codeOf(under('ssrf', s)), 'intervening_mutation')
+  })
+})
+
+describe('a grant verb in the path of a safe read on a fork the probe never ran on', () => {
+  const [A, B] = [
+    { kind: 'fork', forkId: 'fork-a' },
+    { kind: 'fork', forkId: 'fork-b' },
+  ] as const satisfies readonly StateUniverse[]
+  const LIVE: StateUniverse = { kind: 'canonical' }
+  const UNATTESTED: StateUniverse = { kind: 'unattested' }
+  const ROUTES = ['/access/create', '/members/add', '/invitations/info', `${DOC}/members/add`]
+
+  /** The probe ran on `at`; the one peer denial its witness rests on ran on fork A, where the read ran too. */
+  const besideDenial = (
+    g: KisFact,
+    {
+      at = B,
+      probed = {},
+      denied = {},
+      before = [],
+    }: {
+      at?: StateUniverse
+      probed?: Partial<KisFact>
+      denied?: Partial<KisFact>
+      before?: readonly KisFact[]
+    } = {},
+  ): KernelInputSnapshotV1 => {
+    const peer = { actorPersona: 'admin', stateUniverse: A }
+    const s = roundOf(g, {
+      probed: { stateUniverse: at, ...probed },
+      before: [
+        fact('peer', 0, DOC, { ...peer, status: 403, ...denied }),
+        fact('rank-served', 0, '/api/admin/keys', { ...peer, ...answering({ keys: 3 }) }),
+        fact('rank-refused', 0, '/api/admin/keys', { stateUniverse: A, status: 403 }),
+        ...before,
+      ],
+    })
+    const probe = s.facts.find(f => f.exchangeId === 'p')!
+    assert.deepEqual(
+      wirePeerDenialsOf(s, probe).map(f => f.exchangeId),
+      ['peer'],
+      'the witness rests on the denial',
+    )
+    return s
+  }
+  const onA = (path: string, over: Partial<KisFact> = {}): KisFact =>
+    hop(path, { stateUniverse: A, ...over })
+
+  for (const path of ROUTES)
+    test(`TP: GET ${path} pollutes nothing, and the run is told`, () => {
+      const g = onA(path)
+      assert.ok(isGrantOnWire(g), 'the kernel still reads the hop as a candidate grant')
+      for (const at of [B, LIVE]) {
+        const scoped: string[] = []
+        const run = { ...NO_RUN_AUTHORITY, onForkScoped: (id: string) => void scoped.push(id) }
+        assert.equal(statePollutionOf(besideDenial(g, { at }), run), null, at.kind)
+        assert.deepEqual(scoped, ['p'], at.kind)
+        assert.equal(codeOf(roundOf(g, { probed: { stateUniverse: at } })), null, 'no denial')
+      }
+    })
+
+  test('CLEAN: on the same fork, the live target or no attested universe it still vetoes', () => {
+    for (const path of ROUTES) {
+      for (const at of [B, LIVE, UNATTESTED])
+        vetoes(`${path} on ${at.kind}`, besideDenial(hop(path, { stateUniverse: at })))
+      vetoes(
+        `${path}, unattested probe`,
+        roundOf(onA(path), { probed: { stateUniverse: UNATTESTED } }),
+      )
+    }
+  })
+
+  test('CLEAN: wire evidence that it conferred something still vetoes', () => {
+    const conferring: readonly Record<string, string>[] = [
+      { 'set-cookie': 'role_ctx=Rk7mQ2xLp9Wz; Path=/' },
+      { location: '/home' },
+      { refresh: '0; url=/home' },
+      { 'x-auth-token': TOKEN },
+    ]
+    for (const path of ROUTES) {
+      for (const extra of conferring)
+        vetoes(
+          `${path} ${Object.keys(extra)[0]}`,
+          besideDenial(onA(path, { responseHeaders: { ...JSON_HDR, ...extra } })),
+        )
+      vetoes(`${path} ?redeem`, besideDenial(onA(`${path}?redeem=tok`)))
+      vetoes(`${path} query record`, besideDenial(onA(path, { query: { redeem: 'tok' } })))
+      vetoes(`${path} share input`, besideDenial(onA(`${path}?visibility=public`)))
+      vetoes(`${path} header`, besideDenial(onA(path, { requestHeaders: { 'x-invite': TOKEN } })))
+      vetoes(`${path} body`, besideDenial(onA(path, { requestBody: '{"grant":"admin"}' })))
+      vetoes(`${path} write`, besideDenial(onA(path, { method: 'POST' })))
+      vetoes(`${path} host flag`, besideDenial(onA(path, { isShareOrGrantMutation: true })))
+      const override = { requestHeaders: { 'x-http-method-override': 'PUT' } }
+      vetoes(`${path} override`, besideDenial(onA(path, override)))
+    }
+  })
+
+  test('CLEAN: a refusal of the probed request before it, or at no provable time, still vetoes', () => {
+    for (const seq of [1, null]) {
+      const refused = { ...refusedBefore, seq, stateUniverse: B }
+      vetoes(`seq ${seq}`, besideDenial(onA('/access/create'), { before: [refused] }))
+    }
+  })
+
+  test('CLEAN: a value it showed that the probe or the denial presents still vetoes', () => {
+    const g = onA('/invitations/info', answering({ code: TOKEN }))
+    assert.equal(codeOf(besideDenial(g)), null, 'TP: its twin nobody presents')
+    const presents = { requestHeaders: { 'x-ref': TOKEN } }
+    vetoes('the probe', besideDenial(g, { probed: presents }))
+    vetoes('the denial', besideDenial(g, { denied: presents }))
   })
 })

@@ -28,7 +28,7 @@ const STAGE_TEXT = {
 /** The failed step's remediation: retry first, then the two ways around the browser. */
 const SIGN_IN_RETRY = Object.freeze([
   { text: 'Retry the OpenRouter sign-in', command: 'kovo setup --json' },
-  { text: 'Pipe an existing OpenRouter key instead', command: 'kovo setup --json --key-stdin' },
+  { text: 'Give Kovo an existing OpenRouter key instead', command: 'kovo setup --json --key-stdin' },
   { text: 'Skip for now and add the OpenRouter key later in the dashboard', command: 'kovo setup --json --skip-model-key' },
 ])
 

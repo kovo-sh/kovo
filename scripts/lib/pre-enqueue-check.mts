@@ -160,6 +160,8 @@ export interface PreEnqueueFailure {
   failedFiles: string[]
   /** The first error line of the failing step (a failing test case / tsc error / the conflict). */
   firstError: string
+  /** `log=<path>` (docker-landing-lane.mts `laneLogField`): the full output of a check that keeps it. */
+  log?: string
 }
 export interface PreEnqueueInput {
   /** Checkout owning the refs (the coordinator repo, or any worktree of it). */

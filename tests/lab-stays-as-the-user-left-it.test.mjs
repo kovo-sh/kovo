@@ -18,6 +18,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { startLayer } from '../packages/cli/assets/emulate-compat/layer.mjs'
 import { LAB_COMPOSE_FILE, labBoot, labProjectName } from '../packages/cli/src/lab-boot.mjs'
+import { failed } from '../packages/cli/src/lab-boot-result.mjs'
 import { readSeed } from '../packages/cli/src/lab-emulate.mjs'
 import { isStoppedByUser, markStoppedByDown } from '../packages/cli/src/lab-folders.mjs'
 import { writeLabRecord } from '../packages/cli/src/lab-record.mjs'
@@ -209,6 +210,51 @@ test('setup and a new start of Kovo leave a lab alone that the user stopped, unt
   pc.lab.running = false
   assert.equal((await pc.cli('setup')).data.complete, true)
   assert.equal(pc.world.restores, 1)
+})
+
+/** `kovo lab boot` with a lab file that Kovo refuses. `wished`: whether the lab is wanted again by the time the boot has begun. */
+function refusing(pc) {
+  const hint = 'web mounts /etc of this computer. Fix it in .kovo/lab.compose.yml, then retry.'
+  const wished = []
+  pc.setup.labBoot = async () => {
+    wished.push(!isStoppedByUser(pc.home, pc.project))
+    return failed('validate', 'compose_file', [], hint)
+  }
+  return { hint, wished }
+}
+const ON_PURPOSE = /stopped on purpose|lab_stopped/
+
+test('a boot of a stopped lab that Kovo refuses is told as that failure by status, with its remedy', async t => {
+  const pc = await finished(t)
+  await pc.cli('lab', 'stop')
+  // Setup's lab step is open again.
+  await pc.cli('setup', '--reset', '--skip-model-key', '--app-current')
+  const { hint, wished } = refusing(pc)
+  // Nobody asks for a start with a plan.
+  await pc.cli('lab', 'boot', '--plan', '--service', 'web', '--port', '3000')
+  saysStopped(await pc.cli('status'), 'ok')
+
+  assert.equal((await pc.cli('lab', 'boot')).envelope.status, 'lab_boot_failed')
+  assert.deepEqual(wished, [true], 'also when the command is ended from here on')
+  const status = await pc.cli('status')
+  assert.doesNotMatch(status.stdout, ON_PURPOSE)
+  assert.equal(status.data.next.kind, 'failed')
+  assert.ok(status.data.message.includes(hint), status.stdout)
+  assert.equal(status.envelope.remediation[0].command, LAB_BOOT)
+  assert.doesNotMatch((await pc.cli('setup')).stdout, ON_PURPOSE)
+})
+
+test('after a refused boot of a stopped lab a finished setup brings the lab of the last good boot back', async t => {
+  const pc = await finished(t)
+  await pc.cli('lab', 'stop')
+  refusing(pc)
+  assert.equal((await pc.cli('lab', 'boot')).envelope.status, 'lab_boot_failed')
+  const status = await pc.cli('status')
+  assert.doesNotMatch(status.stdout, ON_PURPOSE)
+  assert.deepEqual(status.data.live, { kind: 'lab_down' })
+  assert.equal(status.envelope.remediation[0].command, 'kovo setup --json')
+  assert.equal((await pc.cli('setup')).data.complete, true)
+  assert.deepEqual([pc.lab.running, pc.world.restores], [true, 1])
 })
 
 test('in a terminal setup asks, and starts the lab only after a yes', async t => {

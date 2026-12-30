@@ -500,6 +500,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
           )
     // A signed-out answer in the persona's name, and no login on the fork replaced it: no access-control evidence.
     if (evidence === 'void') s.evidenceInvalid = 'stale_generation'
+    s.sessionDoubt = evidence === 'session_doubt'
     // A custody recovery (escrow adoption, re-mint) whose credential postdates the session end heals the dead jar too.
     const deadSince = this.sessionEnds.deadSince(runKey, loginKey)
     const supersedes = (since: number) =>
@@ -635,6 +636,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
       quiesceStamp: null,
       quiesceAdmitted: false,
       evidenceInvalid: null,
+      sessionDoubt: false,
       personaLease: null,
       rawBody: '',
       wireRequestBody: null,

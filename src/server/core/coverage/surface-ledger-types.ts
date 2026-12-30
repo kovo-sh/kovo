@@ -148,6 +148,12 @@ export interface SurfaceOperationRecord {
   readonly handlers: readonly string[]
   readonly answers: readonly SurfaceAnswer[]
   readonly proofs: readonly SurfaceProof[]
+  /**
+   * The `command=` / `action=` queries its `2xx` requests sent to a REST path that its key leaves out, because nothing had
+   * declared them when the answer landed (`undeclaredActionOf`). Distinct, first-seen order; this
+   * session's only, as a checkpoint carries none over.
+   */
+  readonly undeclared2xxActions: readonly string[]
   /** The first concrete path this run saw answer `2xx` (`null`: none it may send again). */
   readonly liveExemplar: string | null
 }

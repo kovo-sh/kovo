@@ -261,6 +261,9 @@ async function installUnless(ctx, find) {
   return createDistro(ctx)
 }
 
+/** Is Kovo's distro on this computer? Its disk says so, also while it is off. @param {RuntimeCtx} ctx @returns {Promise<boolean>} */
+export const ownSandboxHere = ctx => ctx.fs.access(distroDisk(ctx)).then(() => true, () => false)
+
 /**
  * The Docker that Kovo does not run in, and that may hold a Kovo too: Docker Desktop, or Kovo's distro. It starts neither.
  * @param {RuntimeCtx} ctx @param {Exclude<import('./last-docker.mjs').LastDocker, { kind: 'none' }>} last
@@ -269,7 +272,7 @@ async function installUnless(ctx, find) {
 export async function otherDockers(ctx, last) {
   if (last.kind === 'own')
     return [{ own: false, engine: 'docker-desktop', seenHome: home => home, docker: args => run(ctx, 'docker', args) }]
-  if (!(await ctx.fs.access(distroDisk(ctx)).then(() => true, () => false))) return []
+  if (!(await ownSandboxHere(ctx))) return []
   const docker = async (/** @type {string[]} */ args) => {
     const [wsl, ...argv] = wslRuntime().dockerArgv(args)
     return run(ctx, wsl, argv)

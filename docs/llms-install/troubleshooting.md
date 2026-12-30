@@ -259,6 +259,10 @@ starts empty.
 the place in `message` is the same app. `kovo lab boot` asks the same with `needs_human`. Only if they say yes, run the
 `kovo lab boot … --same-app --json` command it gives: from then on Kovo knows the folder and does not ask again.
 
+Kovo asks in the same way when the last start of the lab used another folder, and the path of the app leads to its own folder
+again. `message` names both. Ask the user whether the lab belongs to the app that is there now. If they say yes, the same command
+starts it with the data in its volumes; tell them that the other app may have changed that data.
+
 The warning `other_folder` of `kovo lab boot` means that the folder at the app's path was moved there, cloned again or made anew
 since the last start. The lab goes on with the data it had. If the user wants it empty, run `kovo lab down --json`, which
 deletes the lab's data, and then `kovo lab boot --json`; ask them first.
