@@ -13,7 +13,6 @@
 import { createServer as createHttpServer } from 'node:http'
 import { createConnection, createServer as createNetServer } from 'node:net'
 import { join } from 'node:path'
-import { AGENT_EXIT_CODES } from '../agent-envelope.mjs'
 import { CliError } from '../util.mjs'
 import { readUsernsRepair, usernsRepairCommand } from './chromium-userns.mjs'
 import { guestWallCommand } from './lab-wall.mjs'
@@ -170,7 +169,7 @@ export async function startVm(ctx, artifacts, opts) {
     }
   } catch (error) {
     // A question for the user, which the command asks.
-    if (error instanceof CliError && error.exitCode === AGENT_EXIT_CODES.needs_human) throw error
+    if (error instanceof CliError && error.status === 'needs_human') throw error
     return failed(`Kovo VM start failed: ${error?.message ?? error}`, retry())
   }
 }

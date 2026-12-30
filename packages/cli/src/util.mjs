@@ -16,13 +16,16 @@ const WIN = process.platform === 'win32'
 export class CliError extends Error {
   /**
    * @param {string} message
-   * @param {{ exitCode?: number, hint?: string, remediation?: { code: string, message: string, command: string }[] }} [options]
+   * @param {{ exitCode?: number, status?: 'needs_human' | null, hint?: string,
+   *   remediation?: { code: string, message: string, command: string }[] }} [options]
+   *   `status`: the command did not fail, it asks the user something first, and `agentExitCode` says what it ends with.
    *   `remediation`: the exact commands that resolve it
    */
-  constructor(message, { exitCode = 1, hint, remediation = [] } = {}) {
+  constructor(message, { exitCode = 1, status = null, hint, remediation = [] } = {}) {
     super(message)
     this.name = 'CliError'
     this.exitCode = exitCode
+    this.status = status
     this.hint = hint
     this.remediation = remediation
   }

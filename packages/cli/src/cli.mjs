@@ -1,6 +1,7 @@
 // `kovo` command-line entry: argument parsing, help/version, dispatch, and exit-code policy.
 //   0 = success; 1 = error / timeout / auth failure / failed checks; 2 = scan found verified findings >= --fail-on.
 import { parseArgs } from 'node:util'
+import { agentExitCode } from './agent-envelope.mjs'
 import { runDoctor } from './doctor.mjs'
 import { cmdGuide } from './guide.mjs'
 import { cmdTargetClear, cmdTargetConfirm, cmdTargetShow } from './live-target.mjs'
@@ -610,7 +611,7 @@ export async function runCli(argv, overrides = {}) {
     if (error instanceof CliError) {
       ctx.err(`kovo: ${redactSecrets(error.message)}`)
       if (error.hint) ctx.err(`hint: ${error.hint}`)
-      return error.exitCode
+      return error.status === null ? error.exitCode : agentExitCode(command, error.status)
     }
     ctx.err(`kovo: unexpected error: ${redactSecrets(error?.message ?? error)}`)
     if (ctx.env.KOVO_DEBUG) ctx.err(redactSecrets(error?.stack ?? ''))

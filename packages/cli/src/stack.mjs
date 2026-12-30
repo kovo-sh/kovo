@@ -3,7 +3,7 @@
 // The commands and `startStack`. The files of the Kovo home are in `stack-files.mjs`, the engine and compose calls in
 // `stack-engine.mjs`, the Docker preflights in `stack-preflight.mjs`; their public members are re-exported here.
 import { existsSync } from 'node:fs'
-import { AGENT_EXIT_CODES, AGENT_SCHEMA_VERSION, agentExitCode } from './agent-envelope.mjs'
+import { AGENT_SCHEMA_VERSION, agentExitCode } from './agent-envelope.mjs'
 import { remoteDashboardSteps } from './setup-ready.mjs'
 import {
   compose, composeUpFailure, dockerFailure, engineHome, isOwnEngine, nameStack, requireStack, resolveStackConfig, runCompose,
@@ -566,7 +566,7 @@ export async function cmdLogin(ctx, flags) {
     summary = await loginStack(ctx, flags)
   } catch (error) {
     if (!(error instanceof CliError)) throw error
-    if (error.exitCode === AGENT_EXIT_CODES.needs_human) {
+    if (error.status === 'needs_human') {
       const message = redactText(error.message, { max: Number.POSITIVE_INFINITY })
       return emitWithNews(ctx, envelope('needs_human', { message }, error.remediation))
     }

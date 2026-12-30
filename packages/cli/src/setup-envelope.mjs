@@ -1,5 +1,5 @@
 // Onboarding command envelope: one-line agent JSON envelope or human text, with shared error handling.
-import { AGENT_EXIT_CODES, AGENT_SCHEMA_VERSION, agentExitCode } from './agent-envelope.mjs'
+import { AGENT_SCHEMA_VERSION, agentExitCode } from './agent-envelope.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { emitWithNews, takeLabNews } from './lab-news.mjs'
 import { withModelKey } from './model-key-state.mjs'
@@ -75,7 +75,7 @@ export async function onboardingCommand(ctx, flags, command, run) {
   try {
     return await run(emit)
   } catch (error) {
-    if (error?.exitCode === AGENT_EXIT_CODES.needs_human) {
+    if (error?.status === 'needs_human') {
       const fixes = error.remediation.map(fix => remediation(fix.message, fix.command))
       return emit('needs_human', redactText(error.message, { max: Number.POSITIVE_INFINITY }), {}, fixes)
     }

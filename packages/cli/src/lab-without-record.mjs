@@ -70,7 +70,7 @@ function linkQuestion(led) {
   const why = 'Kovo did not start its Docker, which may start a lab together with itself, and nothing else either.'
   const back = 'Or put the folder back in place of the link, and run the same command again.'
   return new CliError(`${why} ${led.map(({ off }) => off.reason).join(' ')} ${back}`, {
-    exitCode: 3,
+    status: 'needs_human',
     remediation: led.flatMap(({ off }) => off.fixes.map(({ text, command }) => ({ code: 'lab_through_link', message: text, command }))),
   })
 }

@@ -75,7 +75,7 @@ const contextOf = (pc, write = () => {}) => ({
 
 /** @param {{ code: number, envelope: any }} answer */
 function refuses({ code, envelope }, { desk, other }) {
-  assert.deepEqual([code, envelope.status], [3, 'needs_human'], JSON.stringify(envelope))
+  assert.deepEqual([code, envelope.status], [0, 'needs_human'], JSON.stringify(envelope))
   const { message } = envelope.data
   assert.match(message, /Kovo did not start its Docker/)
   assert.ok(
@@ -110,7 +110,7 @@ for (const [system, { make, skip }] of Object.entries(SYSTEMS)) {
       )
       refuses({ code, envelope: JSON.parse(stdout) }, pc)
       const plain = await pc.cli('up')
-      assert.equal(plain.code, 3)
+      assert.equal(plain.code, 0)
       assert.ok(plain.said.includes(`${pc.desk} is a link to ${pc.other}`), plain.said)
       assert.deepEqual([pc.world.on, pc.world.did], [false, []])
 
