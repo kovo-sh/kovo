@@ -2,7 +2,7 @@
 /**
  * `auth_state_machine` with a state-changing readback, end to end: the real broker, prove host and kernel over loopback
  * HTTP. A manager refused a peer's password reset grants itself the right through a parameter the role editor trusts, and
- * the same reset then goes through. A redirect alone never confirms: a rejected form is redirected back the same way.
+ * the same reset then goes through. A redirected reset never confirms: a rejected form is redirected back the same way.
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -127,15 +127,6 @@ async function prove(t: TestContext, over: Partial<App>, witness: string) {
   })
 }
 
-test('TP: a redirected reset confirms once a signed-out login with the new password is accepted', async t => {
-  const out = await prove(t, {}, LOGIN)
-  assert.equal(out.confirmed, true, JSON.stringify(out))
-  assert.ok(out.receiptId)
-})
-test('TP: a redirected write confirms once a later read keeps showing the stored canary', async t => {
-  const out = await prove(t, {}, READ)
-  assert.equal(out.confirmed, true, JSON.stringify(out))
-})
 test('TP: a reset answered 2xx after an explicit 403 confirms by itself', async t => {
   const out = await prove(t, { answer: 'json' }, '')
   assert.equal(out.confirmed, true, JSON.stringify(out))
@@ -143,6 +134,8 @@ test('TP: a reset answered 2xx after an explicit 403 confirms by itself', async 
 
 const CLEAN: readonly (readonly [string, Partial<App>, string, string])[] = [
   ['a guarded transition', { editor: 'guarded' }, LOGIN, 'readback_not_ok'],
+  ['a redirected reset, accepted login', {}, LOGIN, 'readback_persistence_unwitnessed'],
+  ['a redirected reset, stored value read back', {}, READ, 'readback_persistence_unwitnessed'],
   ['a bounced form, no witness', { reset: 'bounced' }, '', 'readback_persistence_unwitnessed'],
   [
     'a bounced form, refused login',

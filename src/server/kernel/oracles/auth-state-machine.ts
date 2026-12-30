@@ -6,8 +6,8 @@
  * B < N < T with no non-denied exchange between N and T) must fail. R runs under B's credential or a rotated C' minted verbatim in T's response (Set-Cookie / JSON token); C'
  * never appears on another principal's exchange. No non-principal_a exchange inside the B..R window and no principal_b / third-party
  * consent anywhere targeting principal_a or T's operation.
- * A state-changing R confirms only after an explicit `403` B, and a redirected one only with a persistence witness
- * (`support/auth-state-machine-readback.ts`).
+ * A state-changing R confirms only as a clean 2xx after an explicit `403` B, with every request header repeated across B / R and
+ * N / T (a write is refused for its anti-forgery header alone). A redirected R never confirms: a rejected form answers the same.
  * C-DENIED-COMMIT: a write T answered 401 / 403 confirms only as a committed side effect (`deniedCommitReject`).
  * C60-S6C: host order, custody windows and request bodies are read only through one sealed `EvidenceView`
  * (`sealFactCustodyView`, legacy host-window custody): an unstamped-vs-stamped or straddling pair is never `before`, and a
@@ -51,7 +51,11 @@ import { extractWireLeafSet } from '../wire-leaves.ts'
 import { leafVisitor, walkJsonBounded } from '../support/bounded-json-walk.ts'
 import { decodeUrlencodedPlane } from '../support/decoded-request-plane.ts'
 import { foldStatus, outcomeIsRedirect } from '../support/typed-outcome.ts'
-import { isMaskedWireValue, principalCredParity } from '../support/request-credentials.ts'
+import {
+  isMaskedWireValue,
+  nonCredHeadersMatch,
+  principalCredParity,
+} from '../support/request-credentials.ts'
 import { type FactCustodyView, sealFactCustodyView } from '../support/shared-authz-bedrock.ts'
 import {
   HTTP_ACCEPTED,
@@ -114,8 +118,6 @@ export interface AuthStateMachineClaim {
   readonly readbackExchangeId: string
   /** Request parameter (name or value) whose presence distinguishes T from the negative control N. */
   readonly flawedParameter: string
-  /** The exchange after R that shows a redirected write persisted (read only when R is one). */
-  readonly verifyExchangeId?: string | null
 }
 export interface AuthStateMachineInput {
   readonly graph: EvidenceFactGraph
@@ -135,8 +137,6 @@ export interface AuthStateMachineVerdict {
     readonly controlExchangeId: string | null
     readonly readbackExchangeId: string | null
     readonly credentialRotated: boolean
-    /** The persistence witness a confirmed redirected write rests on (`null`: R needed none). */
-    readonly verifyExchangeId: string | null
   }
 }
 
@@ -149,7 +149,6 @@ type Ctx = {
   n?: FactExchange | undefined
   r?: FactExchange | undefined
   rotated?: boolean
-  verify?: FactExchange
 }
 
 const CRED_SET: ReadonlySet<string> = new Set(CRED_HDRS),
@@ -252,6 +251,18 @@ const resendsHeaders = (
   return Object.entries(of.requestHeaders).every(
     e => !keep(e[1]) || sent.includes(JSON.stringify(e)),
   )
+}
+/** `ex` without the request headers `requestSig` strips for `param` (by name or value). */
+const paramHdrsOff = (ex: FactExchange, param: string): FactExchange => {
+  const d = param.toLowerCase()
+  return {
+    ...ex,
+    requestHeaders: Object.fromEntries(
+      Object.entries(ex.requestHeaders).filter(
+        ([k, x]) => k.toLowerCase() !== d && x.toLowerCase() !== d,
+      ),
+    ),
+  }
 }
 /** Main's credential-plane view: credential / volatile headers (and `gone` header values) stripped, everything else raw. */
 const credHdrsOff = (q: SealedReq, gone: (v: unknown) => boolean = () => false): SealedReq => ({
@@ -504,7 +515,6 @@ function verdict(
       controlExchangeId: ctx.n?.exchangeId ?? null,
       readbackExchangeId: ctx.r?.exchangeId ?? null,
       credentialRotated: ctx.rotated === true,
-      verifyExchangeId: ctx.verify?.exchangeId ?? null,
     }),
   })
 }
@@ -644,7 +654,7 @@ export function evaluateAuthStateMachineOracle(
   const readback = readbackCapabilityOf(
     v,
     graph,
-    { b, t, r, verify: get(claim.verifyExchangeId) },
+    { b, t, r, verify: undefined },
     {
       sameOp,
       sameShape,
@@ -652,14 +662,26 @@ export function evaluateAuthStateMachineOracle(
       isInertRead: x => isInertRead(graph, x),
     },
   )
+  // A later read may show the principal's own unsaved draft, and a later login may be redirected to a challenge page.
+  if (
+    readback.kind === 'mutating_prg' ||
+    (readback.kind === 'gap' && readback.code === 'readback_persistence_unwitnessed')
+  )
+    return reject(
+      'readback_persistence_unwitnessed',
+      'a redirected write is answered like a rejected form: use a readback that is a read, or a write answered 2xx',
+      ctx,
+    )
   if (readback.kind === 'gap') return reject(readback.code, readback.reason, ctx)
-  if (readback.kind === 'mutating_prg') ctx = { ...ctx, verify: readback.verify }
+  const isWriteReadback = readback.kind !== 'read'
+  if (isWriteReadback && !nonCredHeadersMatch(b, r))
+    return reject('readback_shape_mismatch', 'a write readback must repeat every header', ctx)
 
   // Transition succeeded with the flawed parameter (or C-DENIED-COMMIT: a denied write whose effect R shows committed);
   // paired control (same op, without it) failed.
   const deniedWrite = !t.isReadOperation && isHttpAuthDenied(t.status)
   // C-DENIED-COMMIT repeats B before T: for a state-changing B that is one more write, never an inert pre-state read.
-  if (deniedWrite && readback.kind !== 'read')
+  if (deniedWrite && isWriteReadback)
     return reject('transition_not_successful', 'a denied transition needs a read readback', ctx)
   if (!deniedWrite && !isHttp2xx(t.status) && !outcomeIsRedirect(foldStatus(t.status))) {
     return reject('transition_not_successful', 'transition not 2xx/3xx', ctx)
@@ -786,7 +808,8 @@ export function evaluateAuthStateMachineOracle(
   if (
     principalCredParity(n, t) !== 'same' ||
     !sigEq(requestSig(nq, param, NO_SKIP), requestSig(tq, param, NO_SKIP)) ||
-    !resendsHeaders(n, t, v => heldKind(v, false) !== null)
+    !resendsHeaders(n, t, v => heldKind(v, false) !== null) ||
+    (isWriteReadback && !nonCredHeadersMatch(paramHdrsOff(n, param), paramHdrsOff(t, param)))
   ) {
     return reject(
       'control_not_paired',

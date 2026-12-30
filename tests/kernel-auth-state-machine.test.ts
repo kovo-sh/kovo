@@ -632,3 +632,47 @@ test('A1830 K2: a state-changing readback needs an explicit 403 baseline and a t
   const queued = rounds(403, step()).map(e => (e.exchangeId === 'read' ? { ...e, status: 202 } : e))
   expectReject(run(queued), 'readback_not_ok')
 })
+
+test('A1830 K2: a write refused only for its anti-forgery header never confirms', () => {
+  const lock = (id: string, seq: number, status: number): Ex =>
+    ex(id, seq, 'mallory', 'POST', '/users/u-7/lock', status, { on: true }, { ok: status === 200 })
+  const rounds = (): Ex[] => [lock('base', 1, 403), ctl(), step(), lock('read', 4, 200)]
+  const send = (header: string, tokens: Readonly<Record<string, string>>): Ex[] =>
+    rounds().map(e => {
+      const token = tokens[e.exchangeId]
+      return token === undefined
+        ? e
+        : { ...e, requestHeaders: { ...e.requestHeaders, [header]: token } }
+    })
+  for (const header of ['x-csrf-token', 'x-xsrf-token']) {
+    const all = { base: 'tok-1', ctl: 'tok-1', step: 'tok-1', read: 'tok-1' }
+    assert.equal(run(send(header, all)).confirmed, true, header)
+    expectReject(run(send(header, { step: 'tok-1', read: 'tok-1' })), 'readback_shape_mismatch')
+    expectReject(run(send(header, { ...all, base: 'stale' })), 'readback_shape_mismatch')
+    expectReject(run(send(header, { step: 'tok-1' })), 'control_not_paired')
+    expectReject(run(send(header, { ...all, ctl: 'stale' })), 'control_not_paired')
+    // A masked token hides its value: it equals nothing.
+    const masked = { base: '[redacted]', ctl: '[redacted]', step: '[redacted]', read: '[redacted]' }
+    expectReject(run(send(header, masked)), 'readback_shape_mismatch')
+  }
+})
+test('A1830 K2: a flawed parameter sent as a header still pairs a write readback', () => {
+  const lock = (id: string, seq: number, status: number): Ex =>
+    ex(id, seq, 'mallory', 'POST', '/users/u-7/lock', status, { on: true }, { ok: status === 200 })
+  const flawed = { ...ctl(), exchangeId: 'step', seq: 3, status: 200 }
+  const res = run(
+    [
+      lock('base', 1, 403),
+      ctl(),
+      {
+        ...flawed,
+        requestHeaders: { ...flawed.requestHeaders, 'x-role': 'admin' },
+        responseBody: '{"ok":true}',
+        responseJson: { ok: true },
+      },
+      lock('read', 4, 200),
+    ],
+    { flawedParameter: 'x-role' },
+  )
+  assert.equal(res.confirmed, true, `${res.rejectedBy}: ${res.reason}`)
+})

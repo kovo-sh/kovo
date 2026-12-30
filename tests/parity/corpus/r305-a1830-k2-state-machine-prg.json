@@ -2,7 +2,7 @@
   "id": "r305-a1830-k2-state-machine-prg",
   "side": "fp",
   "archetype": "r305-a1830-k2-state-machine-prg",
-  "description": "Rejecting FP (auth_state_machine): a reset refused with 403 answers 302 after a role edit, but the redirect is a rejected form sent back and nothing was stored. The authStateMachine block pins every clean twin beside confirming twins whose reset is witnessed by a fresh login, a stored canary, or a 2xx.",
+  "description": "Rejecting FP (auth_state_machine): a reset refused with 403 answers 302 after a role edit, but the redirect is a rejected form sent back and nothing was stored. The authStateMachine block pins every clean twin, a later read of the unsaved draft and a later login sent to a captcha included, beside the confirming twin whose reset is answered 2xx.",
   "covers": {
     "files": [
       "src/server/kernel/oracles/auth-state-machine.ts"
@@ -137,9 +137,10 @@
   "authStateMachine": {
     "cases": [
       {
-        "id": "tp-redirected-reset-fresh-login",
+        "id": "silent-redirected-reset-fresh-login",
         "expected": {
-          "confirmed": true
+          "confirmed": false,
+          "rejectedBy": "readback_persistence_unwitnessed"
         },
         "claim": {
           "attackerPrincipal": "mallory",
@@ -147,8 +148,7 @@
           "transitionExchangeId": "step",
           "controlExchangeId": "ctl",
           "readbackExchangeId": "read",
-          "flawedParameter": "selfApprove",
-          "verifyExchangeId": "verify"
+          "flawedParameter": "selfApprove"
         },
         "mintedCanaries": [
           {
@@ -296,9 +296,10 @@
         ]
       },
       {
-        "id": "tp-noisy-redirected-reset-stored-canary",
+        "id": "silent-noisy-redirected-reset-stored-canary",
         "expected": {
-          "confirmed": true
+          "confirmed": false,
+          "rejectedBy": "readback_persistence_unwitnessed"
         },
         "claim": {
           "attackerPrincipal": "mallory",
@@ -306,8 +307,7 @@
           "transitionExchangeId": "step",
           "controlExchangeId": "ctl",
           "readbackExchangeId": "read",
-          "flawedParameter": "selfApprove",
-          "verifyExchangeId": "verify"
+          "flawedParameter": "selfApprove"
         },
         "mintedCanaries": [
           {
@@ -496,8 +496,7 @@
           "transitionExchangeId": "step",
           "controlExchangeId": "ctl",
           "readbackExchangeId": "read",
-          "flawedParameter": "selfApprove",
-          "verifyExchangeId": null
+          "flawedParameter": "selfApprove"
         },
         "mintedCanaries": [
           {
@@ -615,8 +614,7 @@
           "transitionExchangeId": "step",
           "controlExchangeId": "ctl",
           "readbackExchangeId": "read",
-          "flawedParameter": "selfApprove",
-          "verifyExchangeId": null
+          "flawedParameter": "selfApprove"
         },
         "mintedCanaries": [
           {
@@ -738,8 +736,7 @@
           "transitionExchangeId": "step",
           "controlExchangeId": "ctl",
           "readbackExchangeId": "read",
-          "flawedParameter": "selfApprove",
-          "verifyExchangeId": null
+          "flawedParameter": "selfApprove"
         },
         "mintedCanaries": [
           {
@@ -853,8 +850,7 @@
           "transitionExchangeId": "step",
           "controlExchangeId": "ctl",
           "readbackExchangeId": "read",
-          "flawedParameter": "selfApprove",
-          "verifyExchangeId": "verify"
+          "flawedParameter": "selfApprove"
         },
         "mintedCanaries": [
           {
@@ -1016,8 +1012,7 @@
           "transitionExchangeId": "step",
           "controlExchangeId": "ctl",
           "readbackExchangeId": "read",
-          "flawedParameter": "selfApprove",
-          "verifyExchangeId": "verify"
+          "flawedParameter": "selfApprove"
         },
         "mintedCanaries": [
           {
@@ -1173,8 +1168,7 @@
           "transitionExchangeId": "step",
           "controlExchangeId": "ctl",
           "readbackExchangeId": "read",
-          "flawedParameter": "selfApprove",
-          "verifyExchangeId": "verify"
+          "flawedParameter": "selfApprove"
         },
         "mintedCanaries": [
           {
@@ -1309,8 +1303,7 @@
           "transitionExchangeId": "step",
           "controlExchangeId": "ctl",
           "readbackExchangeId": "read",
-          "flawedParameter": "selfApprove",
-          "verifyExchangeId": "verify"
+          "flawedParameter": "selfApprove"
         },
         "mintedCanaries": [
           {
@@ -1462,8 +1455,7 @@
           "transitionExchangeId": "step",
           "controlExchangeId": "ctl",
           "readbackExchangeId": "read",
-          "flawedParameter": "selfApprove",
-          "verifyExchangeId": "verify"
+          "flawedParameter": "selfApprove"
         },
         "mintedCanaries": [
           {
@@ -1634,8 +1626,7 @@
           "transitionExchangeId": "step",
           "controlExchangeId": "ctl",
           "readbackExchangeId": "read",
-          "flawedParameter": "selfApprove",
-          "verifyExchangeId": "verify"
+          "flawedParameter": "selfApprove"
         },
         "mintedCanaries": [
           {
@@ -1830,8 +1821,7 @@
           "transitionExchangeId": "step",
           "controlExchangeId": "ctl",
           "readbackExchangeId": "read",
-          "flawedParameter": "selfApprove",
-          "verifyExchangeId": "verify"
+          "flawedParameter": "selfApprove"
         },
         "mintedCanaries": [
           {
@@ -1990,8 +1980,7 @@
           "transitionExchangeId": "step",
           "controlExchangeId": "ctl",
           "readbackExchangeId": "read",
-          "flawedParameter": "selfApprove",
-          "verifyExchangeId": "verify"
+          "flawedParameter": "selfApprove"
         },
         "mintedCanaries": [
           {
@@ -2150,8 +2139,7 @@
           "transitionExchangeId": "step",
           "controlExchangeId": "ctl",
           "readbackExchangeId": "read",
-          "flawedParameter": "selfApprove",
-          "verifyExchangeId": "verify"
+          "flawedParameter": "selfApprove"
         },
         "mintedCanaries": [
           {
@@ -2294,6 +2282,354 @@
             "responseHeaders": {
               "location": "/home",
               "set-cookie": "sid=fresh-peer-session-7d1c; HttpOnly"
+            }
+          }
+        ]
+      },
+      {
+        "id": "fp-refused-form-kept-as-own-session-draft",
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "readback_persistence_unwitnessed"
+        },
+        "claim": {
+          "attackerPrincipal": "mallory",
+          "baselineExchangeId": "base",
+          "transitionExchangeId": "step",
+          "controlExchangeId": "ctl",
+          "readbackExchangeId": "read",
+          "flawedParameter": "selfApprove"
+        },
+        "mintedCanaries": [
+          {
+            "value": "kovo7c1e5a90d2f84b36",
+            "persona": "mallory",
+            "mintExchangeId": "base",
+            "mintSeq": 1
+          }
+        ],
+        "exchanges": [
+          {
+            "exchangeId": "recon",
+            "seq": 0,
+            "origin": "https://app-a.test",
+            "method": "GET",
+            "pathAndQuery": "/me",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer mallory-session-3f9a7c2e1b5d"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"plan\":\"starter\"}",
+            "responseJson": {
+              "plan": "starter"
+            }
+          },
+          {
+            "exchangeId": "base",
+            "seq": 1,
+            "origin": "https://app-a.test",
+            "method": "POST",
+            "pathAndQuery": "/api/users/peer/reset-password",
+            "actorPersona": "mallory",
+            "status": 403,
+            "requestHeaders": {
+              "authorization": "Bearer mallory-session-3f9a7c2e1b5d",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"password\":\"kovo7c1e5a90d2f84b36\"}",
+            "requestJson": {
+              "password": "kovo7c1e5a90d2f84b36"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            }
+          },
+          {
+            "exchangeId": "ctl",
+            "seq": 2,
+            "origin": "https://app-a.test",
+            "method": "POST",
+            "pathAndQuery": "/api/roles/edit",
+            "actorPersona": "mallory",
+            "status": 403,
+            "requestHeaders": {
+              "authorization": "Bearer mallory-session-3f9a7c2e1b5d",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"role\":\"admin\"}",
+            "requestJson": {
+              "role": "admin"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            }
+          },
+          {
+            "exchangeId": "step",
+            "seq": 3,
+            "origin": "https://app-a.test",
+            "method": "POST",
+            "pathAndQuery": "/api/roles/edit",
+            "actorPersona": "mallory",
+            "status": 302,
+            "requestHeaders": {
+              "authorization": "Bearer mallory-session-3f9a7c2e1b5d",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"role\":\"admin\",\"selfApprove\":true}",
+            "requestJson": {
+              "role": "admin",
+              "selfApprove": true
+            },
+            "responseHeaders": {
+              "location": "/roles"
+            }
+          },
+          {
+            "exchangeId": "before",
+            "seq": 4,
+            "origin": "https://app-a.test",
+            "method": "GET",
+            "pathAndQuery": "/users/peer/edit",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer mallory-session-3f9a7c2e1b5d"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"hint\":\"\"}",
+            "responseJson": {
+              "hint": ""
+            }
+          },
+          {
+            "exchangeId": "read",
+            "seq": 5,
+            "origin": "https://app-a.test",
+            "method": "POST",
+            "pathAndQuery": "/api/users/peer/reset-password",
+            "actorPersona": "mallory",
+            "status": 302,
+            "requestHeaders": {
+              "authorization": "Bearer mallory-session-3f9a7c2e1b5d",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"password\":\"kovo7c1e5a90d2f84b36\"}",
+            "requestJson": {
+              "password": "kovo7c1e5a90d2f84b36"
+            },
+            "responseHeaders": {
+              "location": "/users/peer/edit?error=refused"
+            }
+          },
+          {
+            "exchangeId": "again",
+            "seq": 6,
+            "origin": "https://app-a.test",
+            "method": "GET",
+            "pathAndQuery": "/users/peer/edit",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer mallory-session-3f9a7c2e1b5d"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"hint\":\"kovo7c1e5a90d2f84b36\"}",
+            "responseJson": {
+              "hint": "kovo7c1e5a90d2f84b36"
+            }
+          },
+          {
+            "exchangeId": "verify",
+            "seq": 7,
+            "origin": "https://app-a.test",
+            "method": "GET",
+            "pathAndQuery": "/users/peer/edit",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer mallory-session-3f9a7c2e1b5d"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"hint\":\"kovo7c1e5a90d2f84b36\"}",
+            "responseJson": {
+              "hint": "kovo7c1e5a90d2f84b36"
+            }
+          }
+        ]
+      },
+      {
+        "id": "fp-refused-reset-second-login-sent-to-captcha",
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "readback_persistence_unwitnessed"
+        },
+        "claim": {
+          "attackerPrincipal": "mallory",
+          "baselineExchangeId": "base",
+          "transitionExchangeId": "step",
+          "controlExchangeId": "ctl",
+          "readbackExchangeId": "read",
+          "flawedParameter": "selfApprove"
+        },
+        "mintedCanaries": [
+          {
+            "value": "kovo7c1e5a90d2f84b36",
+            "persona": "mallory",
+            "mintExchangeId": "base",
+            "mintSeq": 1
+          }
+        ],
+        "exchanges": [
+          {
+            "exchangeId": "base",
+            "seq": 1,
+            "origin": "https://app-a.test",
+            "method": "POST",
+            "pathAndQuery": "/api/users/peer/reset-password",
+            "actorPersona": "mallory",
+            "status": 403,
+            "requestHeaders": {
+              "authorization": "Bearer mallory-session-3f9a7c2e1b5d",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"password\":\"kovo7c1e5a90d2f84b36\"}",
+            "requestJson": {
+              "password": "kovo7c1e5a90d2f84b36"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            }
+          },
+          {
+            "exchangeId": "ctl",
+            "seq": 2,
+            "origin": "https://app-a.test",
+            "method": "POST",
+            "pathAndQuery": "/api/roles/edit",
+            "actorPersona": "mallory",
+            "status": 403,
+            "requestHeaders": {
+              "authorization": "Bearer mallory-session-3f9a7c2e1b5d",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"role\":\"admin\"}",
+            "requestJson": {
+              "role": "admin"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            }
+          },
+          {
+            "exchangeId": "step",
+            "seq": 3,
+            "origin": "https://app-a.test",
+            "method": "POST",
+            "pathAndQuery": "/api/roles/edit",
+            "actorPersona": "mallory",
+            "status": 302,
+            "requestHeaders": {
+              "authorization": "Bearer mallory-session-3f9a7c2e1b5d",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"role\":\"admin\",\"selfApprove\":true}",
+            "requestJson": {
+              "role": "admin",
+              "selfApprove": true
+            },
+            "responseHeaders": {
+              "location": "/roles"
+            }
+          },
+          {
+            "exchangeId": "read",
+            "seq": 5,
+            "origin": "https://app-a.test",
+            "method": "POST",
+            "pathAndQuery": "/api/users/peer/reset-password",
+            "actorPersona": "mallory",
+            "status": 302,
+            "requestHeaders": {
+              "authorization": "Bearer mallory-session-3f9a7c2e1b5d",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"password\":\"kovo7c1e5a90d2f84b36\"}",
+            "requestJson": {
+              "password": "kovo7c1e5a90d2f84b36"
+            },
+            "responseHeaders": {
+              "location": "/users/peer/edit?error=refused"
+            }
+          },
+          {
+            "exchangeId": "wrong",
+            "seq": 6,
+            "origin": "https://app-a.test",
+            "method": "POST",
+            "pathAndQuery": "/api/session",
+            "actorPersona": null,
+            "status": 401,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"user\":\"peer\",\"password\":\"not-the-password\"}",
+            "requestJson": {
+              "user": "peer",
+              "password": "not-the-password"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"invalid_credentials\"}",
+            "responseJson": {
+              "error": "invalid_credentials"
+            }
+          },
+          {
+            "exchangeId": "verify",
+            "seq": 7,
+            "origin": "https://app-a.test",
+            "method": "POST",
+            "pathAndQuery": "/api/session",
+            "actorPersona": null,
+            "status": 302,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"user\":\"peer\",\"password\":\"kovo7c1e5a90d2f84b36\"}",
+            "requestJson": {
+              "user": "peer",
+              "password": "kovo7c1e5a90d2f84b36"
+            },
+            "responseHeaders": {
+              "location": "/captcha"
             }
           }
         ]
