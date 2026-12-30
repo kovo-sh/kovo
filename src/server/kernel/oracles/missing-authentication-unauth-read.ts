@@ -103,6 +103,8 @@ import { decodeHtmlAttrPlane } from '../support/html-attr-planes.ts'
 import {
   exchangeAuthHeaderPredicate,
   isVolatileTransportHeader,
+  nonCredHeadersMatch,
+  repeatsHeaderName,
 } from '../support/request-credentials.ts'
 import { foldStatus } from '../support/typed-outcome.ts'
 import { oracleFactId, safeSerialize } from '../fact-graph/oracle-fact-adapter.ts'
@@ -277,8 +279,8 @@ const isNonOwner = (ex: Ex, anchor: Ex): boolean =>
 /**
  * Peer capability-URL witness for an anchor-response id `id` addressed by the probe: an authenticated non-owner of this
  * `round`, sealed strictly after the anchor (`Before`), was refused `forbidden` on the probe's exact request (same
- * concrete object, single query / body reading, same origin and Host). Any non-owner authenticated `2xx` on that target
- * in `principals` (incl. prior runs) vetoes: the URL then serves whoever holds it.
+ * concrete object, single query / body reading, matching non-credential headers, same origin and Host). Any non-owner
+ * authenticated `2xx` on that target in `principals` (incl. prior runs) vetoes: the URL then serves whoever holds it.
  */
 function peerCapabilityWitness(
   anchor: Ex,
@@ -314,10 +316,13 @@ function peerCapabilityWitness(
       isNonOwner(ex, anchor) &&
       !isStale(ex) &&
       !isMethodOverridden(f) &&
+      !repeatsHeaderName(ex) &&
+      !repeatsHeaderName(probe) &&
       hostOf(ex, f) === hostOf(probe, probeFact) &&
       sameConcreteObject(f, probeFact, [id]) &&
       sameQueryReading(f.pathAndQuery, probeFact.pathAndQuery) &&
       sameBodyReading(f, probeFact) &&
+      nonCredHeadersMatch(f, probeFact) &&
       afterAnchor(f)
     )
   })

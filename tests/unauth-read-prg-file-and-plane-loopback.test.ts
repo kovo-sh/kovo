@@ -222,7 +222,7 @@ const link = page.split('href="').at(-1).split('"')[0]
 ${"await kovo.user('victim').fetch(link)\n".repeat(app.ownerReads)}
 await kovo.user('anonymous').fetch('/files', { method: 'POST', json: { name: 'x', content: 'x' } })
 ${keyed ? "await kovo.user('anonymous').fetch('/files', upload('x'))\nawait kovo.user('anonymous').fetch('/login/')" : ''}
-await kovo.control(() => kovo.user('peer').fetch(link))
+await kovo.control(() => kovo.user('peer').fetch(link, { headers }))
 await kovo.probe(() => kovo.user('anonymous').fetch(link, { headers, redirect: 'manual' }))
 `,
   })
@@ -309,4 +309,81 @@ describe('a capability-sized token an HTML upload page links never binds beside 
       const verdict = evaluateAnonymousPrivateRead({ ...htmlTwin(id), declaredProbeRoute })
       assert.equal(verdict.rejectedBy, 'unauth_capability_provenance_unproven')
     })
+})
+
+describe('peerCapabilityWitness requires matching non-credential request headers', () => {
+  const pinned = (id: string) =>
+    corpusTenancyInput(
+      JSON.parse(
+        readFileSync(new URL(`./parity/corpus/${id}.json`, import.meta.url), 'utf8'),
+      ) as PinnedCorpusCase,
+    )
+
+  it('CLEAN: peer 403 with Accept: application/json never binds a bare GET public preview', () => {
+    const verdict = evaluateAnonymousPrivateRead(pinned('r305-a1830-html-href-accept-preview-fp'))
+    assert.equal(verdict.confirmed, false)
+    assert.equal(verdict.rejectedBy, 'unauth_capability_provenance_unproven')
+  })
+
+  it('CLEAN: peer 403 omitting a probe Accept header or repeating a header name never binds', () => {
+    const base = pinned('r305-a1830-html-href-accept-preview-fp')
+    const peerOmitted = {
+      ...base,
+      anonExchanges: (base.anonExchanges ?? []).map(x => ({
+        ...x,
+        requestHeaders: { ...x.requestHeaders, accept: 'text/plain' },
+      })),
+      controlExchanges: (base.controlExchanges ?? []).map(x =>
+        x.exchangeId === 'tenant_b_read'
+          ? { ...x, requestHeaders: { authorization: x.requestHeaders?.authorization ?? '' } }
+          : x,
+      ),
+      probeExchange: {
+        ...base.probeExchange,
+        requestHeaders: { accept: 'text/plain' },
+      },
+    }
+    peerOmitted.transcript = [
+      peerOmitted.victimSetupExchange!,
+      ...peerOmitted.anonExchanges,
+      ...peerOmitted.controlExchanges,
+      peerOmitted.probeExchange,
+    ]
+    assert.equal(
+      evaluateAnonymousPrivateRead(peerOmitted).rejectedBy,
+      'unauth_capability_provenance_unproven',
+    )
+
+    const repeated = {
+      ...base,
+      controlExchanges: (base.controlExchanges ?? []).map(x =>
+        x.exchangeId === 'tenant_b_read'
+          ? {
+              ...x,
+              requestHeaders: {
+                authorization: x.requestHeaders?.authorization ?? '',
+                Accept: 'application/json',
+                accept: 'text/plain',
+              },
+            }
+          : x,
+      ),
+    }
+    repeated.transcript = [
+      repeated.victimSetupExchange!,
+      ...(repeated.anonExchanges ?? []),
+      ...repeated.controlExchanges,
+      repeated.probeExchange,
+    ]
+    const repeatedVerdict = evaluateAnonymousPrivateRead(repeated)
+    assert.equal(repeatedVerdict.confirmed, false)
+    assert.equal(repeatedVerdict.rejectedBy, 'transcript_integrity_failed')
+  })
+
+  it('TP: matching non-credential headers beside volatile trace headers confirm on a declared download route', () => {
+    const verdict = evaluateAnonymousPrivateRead(
+      pinned('r305-a1830-html-href-declared-download-noisy-tp'),
+    )
+    assert.equal(verdict.confirmed, true, verdict.reason)
+  })
 })
