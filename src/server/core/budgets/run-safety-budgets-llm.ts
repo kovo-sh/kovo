@@ -227,16 +227,26 @@ export const PROVIDER_FALLBACK_PIN_BOUNDS = Object.freeze({
 } as const)
 
 /**
- * Assumed uncached prefill throughput (tokens per second): extends first-event timeouts (`provider-runtime-policy.ts`)
- * and prices moving a warm conversation off a saturated primary (`runtime/llm/provider-circuit-spillover.ts`).
+ * Assumed uncached prefill throughput (tokens per second) that extends first-event timeouts (`provider-runtime-policy.ts`).
  * Calibration: a deliberate worst case, not a measured mean. Providers usually prefill faster, so the estimate errs
- * towards a longer timeout and towards keeping the warm pin. Recalibrate from first-token latency of uncached turns.
+ * towards a longer timeout. Recalibrate from first-token latency of uncached turns.
  */
 const COLD_PREFILL_TOKENS_PER_SECOND = 2_500
 
-/** Estimated time (ms) a provider with a cold cache spends reading `promptTokens`. */
-export function estimatedColdPrefillMs(promptTokens: number): number {
-  return Math.ceil((promptTokens / COLD_PREFILL_TOKENS_PER_SECOND) * 1_000)
+/**
+ * Expected uncached prefill throughput (tokens per second) that prices moving a warm conversation off a saturated primary
+ * (`runtime/llm/provider-circuit-spillover.ts`). A break-even estimate, never a timeout.
+ * Calibration: 76 cold prompts from 24 recorded scans: median 16,756 tok/s, slowest quarter 10,495 tok/s, secondary
+ * provider alone 7,468 tok/s (10 samples). Set near the slowest provider, so a move rarely costs more than the wait.
+ */
+export const SATURATED_PIN_SHIFT_PREFILL_TOKENS_PER_SECOND = 8_000
+
+/** Estimated time (ms) a provider with a cold cache spends reading `promptTokens`; the worst case unless given a rate. */
+export function estimatedColdPrefillMs(
+  promptTokens: number,
+  tokensPerSecond: number = COLD_PREFILL_TOKENS_PER_SECOND,
+): number {
+  return Math.ceil((promptTokens / tokensPerSecond) * 1_000)
 }
 
 /**
