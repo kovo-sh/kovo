@@ -606,7 +606,10 @@ const EXPECTED_REJECTION: Readonly<Record<PoisonFamily, (args: VerdictArgs) => s
       ? 'restriction_contradicts_role_or_scope_grant'
       : 'restriction_contradicts_executed_branch_policy',
   global_authority_held: () => 'restriction_contradicts_platform_global_authority',
-  basis: () => 'restriction_contradicts_restriction_basis',
+  basis: args =>
+    args.restrictionBasis === 'unescaped_stored_sink'
+      ? 'restriction_basis_not_offered'
+      : 'restriction_contradicts_restriction_basis',
 }
 
 // =====================================================================================================================

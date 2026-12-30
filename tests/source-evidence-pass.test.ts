@@ -950,7 +950,7 @@ describe('clean-twin FP pins: closed facts, sticky admissions, executable restri
   test('the schema offers the shared enum values, before the label', () => {
     const { properties, required } = submitVerdictTool({
       labels: LABELS,
-      conflictingDenials: [],
+      ...WRITE_PREMISE,
     }).parameters as {
       properties: Record<string, { enum?: unknown }>
       required: string[]
@@ -958,7 +958,10 @@ describe('clean-twin FP pins: closed facts, sticky admissions, executable restri
     assert.deepEqual(properties['platformGlobalAuthority']!.enum, PLATFORM_GLOBAL_AUTHORITIES)
     assert.deepEqual(properties['executedBranchData']!.enum, EXECUTED_BRANCH_DATA)
     assert.deepEqual(properties['executedBranchPolicy']!.enum, EXECUTED_BRANCH_POLICIES)
-    assert.deepEqual(properties['restrictionBasis']!.enum, RESTRICTION_BASES)
+    assert.deepEqual(
+      properties['restrictionBasis']!.enum,
+      RESTRICTION_BASES.filter(b => b !== 'unescaped_stored_sink'),
+    )
     assert.deepEqual(properties['requirementBasis']!.enum, REQUIREMENT_BASES)
     const order = Object.keys(properties)
     for (const key of SOURCE_FACT_KEYS) {
@@ -982,10 +985,18 @@ describe('clean-twin FP pins: closed facts, sticky admissions, executable restri
     for (const key of SOURCE_FACT_KEYS) {
       for (const value of FACT_VALUES[key]) {
         const decoded = decode({ [key]: value })
+        const acquitted = decode({ [key]: value, label: OPEN })
+        if (value === 'unescaped_stored_sink') {
+          // No stored script ran here: the value is not offered under any label, and stating it admits nothing.
+          for (const refused of [decoded, acquitted]) {
+            assert.ok(refused.kind === 'fact_rejected' && refused.fault === 'not_offered')
+            assert.equal(selfContradictionOf(refused), null)
+          }
+          continue
+        }
         const convicts = convicting[key].includes(value)
         assert.equal(decoded.kind === 'parsed', convicts, `${key} ${value}`)
         assert.equal(selfContradictionOf(decoded) === null, convicts, `${key} ${value}`)
-        const acquitted = decode({ [key]: value, label: OPEN })
         assert.equal(acquitted.kind, 'parsed', `${key} ${value}`)
       }
       for (const unknown of ['not_applicable', 'constructor', undefined])

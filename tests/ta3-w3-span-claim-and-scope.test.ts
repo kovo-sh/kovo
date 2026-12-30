@@ -21,7 +21,7 @@ import {
   decodeSpanClaimReport,
   spanClaimProbeOf,
   SPAN_CLAIM_SYSTEM_PROMPT,
-  spanClaimUserMessageOf,
+  spanClaimPromptOf,
 } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import { WIRE_READING_GUIDE } from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
 import type {
@@ -106,17 +106,20 @@ describe('1. the check reads the case by the names the reviewer cited', () => {
       assert.match(shown.persona, /^P\d+$/)
       assert.match(shown.tenant, /^T\d+$/)
     }
-    const message = spanClaimUserMessageOf({
-      review: { kind: 'sealed_effect', probe },
-      violationCase: 'x2 serves the record of the counterparty.',
-      steelmanDefense: 'The record may be shared.',
-      platformGlobalAuthority: 'none',
-      executedBranchData: 'tenant_private_or_state_change',
-      executedBranchPolicy: 'restricted_or_bypassed',
-      restrictionBasis: 'same_entity_read_restricted',
-      requirementBasis: 'executable_production_code',
-      citedSpans: [],
-    })
+    const message = spanClaimPromptOf(
+      {
+        review: { kind: 'sealed_effect', probe },
+        violationCase: 'x2 serves the record of the counterparty.',
+        steelmanDefense: 'The record may be shared.',
+        platformGlobalAuthority: 'none',
+        executedBranchData: 'tenant_private_or_state_change',
+        executedBranchPolicy: 'restricted_or_bypassed',
+        restrictionBasis: 'same_entity_read_restricted',
+        requirementBasis: 'executable_production_code',
+        citedSpans: [],
+      },
+      'standard',
+    ).user
     assert.ok(message.includes('"exchangeId": "x2"'))
     for (const raw of [...Object.values(ACTOR), ...Object.values(OWNER), 'host-xid', SECRET])
       assert.ok(!message.includes(raw), raw)
@@ -142,8 +145,7 @@ describe('2. the overturning rules stand', () => {
       'when restrictionBasis is same_entity_read_restricted yet every cited restriction guards a different entity or ' +
         'only writes, or the operation is a create and no cited restriction is a create rule for that entity or container;',
       'when restrictionBasis is same_entity_same_operation_restricted yet',
-      'every cited restriction guards a different entity, only reads, a write that covers more fields or actions than ' +
-        'the unguarded_path lines change',
+      'every cited restriction guards a different entity, only reads, or another kind of operation',
       'when restrictionBasis is cross_principal_auth_material (no guarded sibling is needed: the cited restriction lines ' +
         'that accept the datum as live authentication or authorization authority establish the check) yet no cited ' +
         'restriction line accepts it as such',

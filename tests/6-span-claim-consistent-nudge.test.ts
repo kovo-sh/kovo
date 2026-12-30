@@ -87,7 +87,6 @@ test('CLEAN: every report that states a finding is final after one model call', 
     [[{ contradictions: [REAL], verdict: 'consistent' }], 'contradicted'],
     [[NOTED, CONTRADICTED], 'contradicted'],
     [[CONTRADICTED], 'contradicted'],
-    [[{ contradictions: [], verdict: 'contradicted' }], 'contradicted'],
     [[CONSISTENT], 'consistent'],
   ] as const) {
     // A second call would file a consistent report.
@@ -97,8 +96,11 @@ test('CLEAN: every report that states a finding is final after one model call', 
   }
 })
 
-test('a confirming note filed as a contradiction is asked again, and passes nothing while it stays', async () => {
-  for (const noted of [NOTED, NOTED_ENTRY, { contradictions: [NOTE], verdict: 'contradicted' }]) {
+test('a confirming note filed as a contradiction, or none at all, is asked again, and passes nothing while it stays', async () => {
+  for (const noted of [
+    ...[NOTED, NOTED_ENTRY, { contradictions: [NOTE], verdict: 'contradicted' }],
+    { contradictions: [], verdict: 'contradicted' },
+  ]) {
     const kept = await checkOver([noted], [noted], [noted], [CONSISTENT])
     assert.deepEqual([kept.finding.kind, kept.requests.length], ['decode_failed', 3])
     const real = await checkOver([noted], [CONTRADICTED], [CONSISTENT])

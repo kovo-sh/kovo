@@ -29,7 +29,12 @@ import {
 } from './case-file.ts'
 import type { CaseForkLabel } from './case-fork-label.ts'
 import type { HostReviewFault, ReviewLimitEnd } from './host-review-fault.ts'
-import { fitProbe, requestBytesOf } from './span-claim-probe-fit.ts'
+import {
+  fitProbe,
+  requestBytesOf,
+  type FittedProbe,
+  type ProbeProjection,
+} from './span-claim-probe-fit.ts'
 import { QUOTE_SOURCE_RULE, unheldQuoteOf } from './span-claim-quotes.ts'
 import {
   ATTRIBUTE_OR_COMMENT_MARK,
@@ -111,6 +116,8 @@ export interface SpanClaimProbe {
   readonly storedExecution: DefenseCaseDoc['storedExecution']
   /** What a signed-in party read before and after a probe that carried no credential, as the case file states it. */
   readonly anonymousWrite: DefenseCaseDoc['anonymousWrite']
+  /** Which values the host planted. The check is shown the bytes around them, never this list. */
+  readonly hostMints: DefenseCaseDoc['hostMints']
 }
 
 /** The review the claims come from: one on a sealed live effect, which always carries its probe. */
@@ -157,7 +164,8 @@ export interface SpanClaimCheck {
 
 /**
  * The probe exchange of a projected case document (`null` when the snapshot carried none), with exactly the wire facts
- * the same document handed the attorney, whole (`spanClaimUserMessageOf` cuts what no request can carry): every timeline step that has its exchange row (a step without one is never
+ * the same document handed the attorney, whole (`spanClaimPromptOf` shows long bodies by their cited parts): every
+ * timeline step that has its exchange row (a step without one is never
  * invented), the observed denials and the identity reads. The probe's bodies are stated once, at the top level.
  */
 export function spanClaimProbeOf(doc: DefenseCaseDoc): SpanClaimProbe | null {
@@ -197,6 +205,7 @@ export function spanClaimProbeOf(doc: DefenseCaseDoc): SpanClaimProbe | null {
     actorOrder: doc.actorOrder,
     storedExecution: doc.storedExecution,
     anonymousWrite: doc.anonymousWrite,
+    hostMints: doc.hostMints,
   }
 }
 
@@ -317,8 +326,7 @@ contradicted carries contradictions, one entry per factual contradiction: the cl
 refute it, never bytes that confirm it) and line (where they stand). Report not_established,
 never contradicted, when nothing refutes any claim but the CLAIMS state as fact, about a line they cite or an exchange
 they name, something it neither shows nor refutes: list each such claim in unestablished. A claim about code outside the
-cited lines is not one, unless a rule above requires the cited spans to establish it, and any contradiction makes the
-verdict contradicted. Call
+cited lines is not one, and any contradiction makes the verdict contradicted. Call
 ${SPAN_CLAIM_TOOL_NAME} exactly once.`
 
 /** The check's system prompt (fresh context: no case file, no label, no attorney conversation). */
@@ -347,9 +355,7 @@ compares with), and the cited declaration, registration or body of that handler 
 invoke it; or it says a filter withholds records from a role, and the cited branch of that filter which the \
 claim relies on
 withholds none (an option labelled "All" whose branch adds no condition is unfiltered, whoever may select \
-it); or it calls a
-role-gated list or filter option an access restriction, and the cited lines offer that same role an unfiltered "All" or
-default option over a query that is itself unscoped. Check each against the lines themselves, never a name. A \
+it). Check each against the lines themselves, never a name. A \
 claim that a sibling has a restriction the executed handler lacks is
 not contradicted by the executed handler lacking it; it states a status, field or value that
 no PROBE exchange (the probe, a timeline step, a probedObjectDenials, probedObjectNotFound, actorIdentity or \
@@ -369,15 +375,14 @@ no exchange and is never contradicted by the PROBE recording none. Also report c
 executedBranchPolicy is restricted_or_bypassed yet the cited executed-branch lines explicitly override, reset or
 widen an inherited / parent scope by design, or the steelmanDefense concedes the executed branch is a deliberate open
 override; when platformGlobalAuthority is none or bypassed_or_misapplied yet the cited executed-branch lines check a
-platform-global authority flag the steelmanDefense or the PROBE shows this actor holds; when executedBranchData is
-tenant_private_or_state_change yet the PROBE is a read whose recorded body holds only non-sensitive lookup labels,
-static defaults or metadata; when restrictionBasis is same_entity_read_restricted yet every cited restriction guards a
+platform-global authority flag the steelmanDefense or the PROBE shows this actor holds; \
+when restrictionBasis is same_entity_read_restricted yet every cited restriction guards a
 different entity or only writes, or the operation is a create and no cited restriction is a create rule for \
 that entity or
 container; when restrictionBasis is same_entity_same_operation_restricted yet the PROBE is a read, or,
-while anonymousWrite is none, every cited restriction guards a different entity, only reads, a write that covers more fields or actions than the
-unguarded_path lines change (this route is then a narrower dedicated one), or another kind of operation (an update,
-delete or decision guard cited against a create, including a create inside a container); when restrictionBasis is
+while anonymousWrite is none, every cited restriction guards a different entity, only reads, or another kind of
+operation (an update, delete or decision guard cited against a create, including a create inside a container);
+when restrictionBasis is
 cross_principal_auth_material (no guarded sibling is needed: the cited restriction lines that accept the datum as live
 authentication or authorization authority establish the check) yet no cited restriction line accepts it as \
 such, or the CITED
@@ -389,23 +394,16 @@ when restrictionBasis is
 unescaped_stored_sink (no guarded access-control sibling is needed: cited lines that render the stored value unescaped, or
 that treat it as an ordinary text field or escape it elsewhere, establish the check, and a script the PROBE's storedExecution
 witnessed is tenant_private_or_state_change, never public_lookup_or_form_defaults, whatever the recorded body holds) yet
-storedExecution is none, or the cited lines show an intentional HTML, CMS, widget or template editor; when requirementBasis is
+storedExecution is none; when requirementBasis is
 executable_production_code yet no cited span holds executable code that establishes the check; when it calls \
 a peer's refusal the refusal of the probe's own party; when violationCase says the probe's
 write changed another party's record while preWriteOwner.actor is is_owner,
 is_owner_refused_read or is_owner_moving_record; or when violationCase says a cited restriction denies this \
 actor's role, and the cited lines of that
 restriction admit that role.
-Every restriction violationCase relies on to call the executed branch restricted or inconsistent MUST be established in
-executable lines of at least one cited restriction span. A filter or guard on a different entity, or for an inapplicable
-operation kind (such as a read-only filter cited against a create), never establishes it. A same-entity \
-sibling read, query
-or policy does (for reads, updates or deletes of existing records), and so does a same-entity same-or-wider \
-write or create
-rule that the executed handler lacks, unless a rule above contradicts it. The cited restriction span never \
-has to run on the
-executed handler itself. Report contradicted when the cited restriction spans refute that restriction, or guard only a
-different entity or an inapplicable operation kind; report not_established when they do neither and none establishes it.
+A same-entity sibling read, query or policy establishes a restriction (for reads, updates or deletes of existing records),
+and so does a same-entity same-or-wider write or create rule that the executed handler lacks, unless a rule above
+contradicts it. The cited restriction span never has to run on the executed handler itself.
 When anonymousWrite is not none, no guarded sibling write or create rule is needed: executable lines of a cited restriction
 that keep the state it shows changed from anonymous callers, a read or access guard on that state included, establish the
 restriction for the cited unguarded_path handler that takes the write without checking its sender. This is consistent: the
@@ -420,8 +418,9 @@ exchange — or that the cited restriction does not apply to this operation or i
 contradicts the
 violation.
 Report consistent otherwise. Judge literal facts only, never whether the reviewer's conclusion is right, and never treat
-a claim about code outside the cited lines as contradicted merely because those lines do not show it. That excuses
-incidental context alone (uncited routing, middleware or helpers), never a restriction violationCase itself relies on.
+a claim about code outside the cited lines as contradicted merely because those lines do not show it. Whether the policy
+should restrict the access, how sensitive its data is and whether the route is narrower by design were settled by the
+reviewer, who read the whole repository: they are no factual claims, and you do not judge them.
 ${REPORT_RULE}`
 
 /** How to read `STRING_LITERAL_MARK`: stated beside the spans that carry it, so every other check reads the same text as ever. */
@@ -430,19 +429,20 @@ A line tagged ${STRING_LITERAL_MARK} holds text of a string the code uses, e.g. 
 interpolates is what the code does; prose or a comment inside the string states nothing about the code.`
 
 /**
- * The PROBE paragraph beside `rest`, the message's other text. Bodies are cut only when the request would pass the
- * provider's size limit, what the claims quote of them last, and the message then says so (the run timeline records it with the prompt).
+ * The probe beside `rest`, the message's other text: its long bodies by their cited parts, and the message then says so (the
+ * run timeline records it with the prompt).
  */
-function probeLinesOf(
+function fittedProbeOf(
   { review, violationCase, steelmanDefense }: SpanClaimCheckInput,
   rest: string,
-): readonly string[] {
+  projection: ProbeProjection,
+): FittedProbe {
   const others = [SPAN_CLAIM_SYSTEM_PROMPT, JSON.stringify(SPAN_CLAIM_TOOL), rest]
-  const fitted = fitProbe(
-    review.probe,
-    others.reduce((bytes, text) => bytes + requestBytesOf(text), 0),
-    [violationCase, steelmanDefense],
-  )
+  const otherBytes = others.reduce((bytes, text) => bytes + requestBytesOf(text), 0)
+  return fitProbe(review.probe, otherBytes, [violationCase, steelmanDefense], projection)
+}
+
+function probeLinesOf(fitted: FittedProbe): readonly string[] {
   switch (fitted.kind) {
     case 'whole':
       return ['', 'PROBE', fitted.json]
@@ -453,8 +453,17 @@ function probeLinesOf(
   }
 }
 
+/** The check's one user message, and the probe's JSON exactly as it stands in it. */
+export interface SpanClaimPrompt {
+  readonly user: string
+  readonly probeJson: string
+}
+
 /** The check's one user message: its inputs, and the legend of a mark they carry. */
-export function spanClaimUserMessageOf(input: SpanClaimCheckInput): string {
+export function spanClaimPromptOf(
+  input: SpanClaimCheckInput,
+  projection: ProbeProjection,
+): SpanClaimPrompt {
   const spans = input.citedSpans.map(s => {
     const lines = s.text.replace(/\n$/, '').split('\n')
     return [
@@ -478,7 +487,8 @@ export function spanClaimUserMessageOf(input: SpanClaimCheckInput): string {
       : []),
     ...(spans.length === 0 ? ['(none)'] : spans),
   ].join('\n')
-  return [rest, ...probeLinesOf(input, rest)].join('\n')
+  const fitted = fittedProbeOf(input, rest, projection)
+  return { user: [rest, ...probeLinesOf(fitted)].join('\n'), probeJson: fitted.json }
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
@@ -521,8 +531,8 @@ const isEmptyList = (raw: unknown): boolean => Array.isArray(raw) && raw.length 
  * schema cannot state another shape, but a model may still send one. `decode_failed` is asked again, so a call off the
  * union that names a contradiction with a quote from `quotable` (`quotableTextsOf`) stays `contradicted`: no second draw may
  * replace what the evidence shows. A contradiction that is no full entry, or quotes any other text, shows nothing: it is left
- * out beside one that does, and a report of such entries alone is asked again. An empty list of another variant names nothing
- * and is ignored.
+ * out beside one that does, and a report of such entries alone, or of none, is asked again. An empty list of another variant
+ * names nothing and is ignored.
  */
 export function decodeSpanClaimReport(
   rawArguments: string,
@@ -533,7 +543,8 @@ export function decodeSpanClaimReport(
   if (parsed.kind === 'unreadable') return undecoded(parsed.detail)
   const { verdict, contradictions = [], unestablished = [], ...unexpected } = parsed.raw
   if (verdict === 'contradicted' || listsEntries(contradictions)) {
-    if (isEmptyList(contradictions)) return { kind: 'contradicted', detail: '(no detail)' }
+    if (isEmptyList(contradictions))
+      return undecoded(`verdict contradicted lists no contradiction: ${QUOTE_SOURCE_RULE}`)
     const listed: readonly unknown[] = Array.isArray(contradictions) ? contradictions : []
     const named = listed.filter(isContradiction)
     const texts = quotable()

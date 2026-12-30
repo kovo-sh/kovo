@@ -12,7 +12,8 @@
  * A conviction that contradicts its own structured fact (`selfContradictionOf`, e.g. `checked_and_held`) admits the
  * access is open. The admission stands: the call is rejected once, and any later conviction, or a second contradiction,
  * ends the conversation without a verdict (it abstains). Only an acquittal or `INSUFFICIENT_EVIDENCE` may follow, so the
- * fact can never be flipped until the same conviction passes.
+ * fact can never be flipped until the same conviction passes. A basis its premise does not offer (`not_offered`) admits
+ * nothing, so that call is only corrected.
  *
  * The same arguments sent again in the next verdict turn, with no `bash` call in between, and rejected word for word as
  * before are zero progress: the model neither read more nor changed anything, so the conversation ends `unfinished`.

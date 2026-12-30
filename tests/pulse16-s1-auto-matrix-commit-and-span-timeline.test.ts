@@ -14,7 +14,7 @@ import { NO_SIBLING_SPANS } from '../src/server/verify/policy-corroboration/sibl
 import {
   SPAN_CLAIM_SYSTEM_PROMPT,
   spanClaimProbeOf,
-  spanClaimUserMessageOf,
+  spanClaimPromptOf,
 } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 
 const party = (persona: string, tenant: string): CaseParty => ({
@@ -34,6 +34,7 @@ const leadDoc: DefenseCaseDoc = {
   actorOrder: { above: [], below: [] },
   storedExecution: 'none',
   anonymousWrite: 'none',
+  hostMints: [],
   suspectedGrants: [],
   siblingSpans: NO_SIBLING_SPANS,
   timeline: [
@@ -155,17 +156,20 @@ describe('spanClaimProbeOf carries the host-recorded timeline and probed-object 
       ['PATCH /api/records/:id'],
     )
     // The check's one user message carries those exact recorded facts.
-    const message = spanClaimUserMessageOf({
-      review: { kind: 'sealed_effect', probe },
-      violationCase: 'GET /api/records/7 -> 404 for the actor, and the list shows totalCount: 0',
-      steelmanDefense: '',
-      platformGlobalAuthority: 'none' as const,
-      executedBranchData: 'tenant_private_or_state_change' as const,
-      executedBranchPolicy: 'restricted_or_bypassed',
-      restrictionBasis: 'same_entity_read_restricted',
-      requirementBasis: 'executable_production_code',
-      citedSpans: [],
-    })
+    const message = spanClaimPromptOf(
+      {
+        review: { kind: 'sealed_effect', probe },
+        violationCase: 'GET /api/records/7 -> 404 for the actor, and the list shows totalCount: 0',
+        steelmanDefense: '',
+        platformGlobalAuthority: 'none' as const,
+        executedBranchData: 'tenant_private_or_state_change' as const,
+        executedBranchPolicy: 'restricted_or_bypassed',
+        restrictionBasis: 'same_entity_read_restricted',
+        requirementBasis: 'executable_production_code',
+        citedSpans: [],
+      },
+      'standard',
+    ).user
     assert.ok(message.includes('"path": "/api/records/7"') && message.includes('"status": 404'))
     assert.ok(message.includes('totalCount'))
     assert.match(SPAN_CLAIM_SYSTEM_PROMPT, /timeline/u)
