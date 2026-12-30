@@ -36,6 +36,7 @@ import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 import { DOCKER_SUITE_RETRY_TAG } from './docker-landing-lane.mts'
+import { redact } from './log-redact.mts'
 import { assertNever, INFRA_FAULT_EXIT, SUITE_TIMED_OUT_EXIT } from './merge-infra-verdict.mts'
 import { KERNEL_REVIEW_CHILD_TIMEOUT_MS } from './merge-train-kernel-review.mts'
 import { TRAIN_CHILD_KILL_AFTER_MS } from './merge-train-kernel-review-child.mts'
@@ -271,7 +272,8 @@ function main(argv: readonly string[]): number {
       ? out
       : { ...out, detail: out.detail.replace(tool.argv.join(' '), 'the suite') }
   }
-  const got = runSuiteOnTwoNodes(test, run, log)
+  // Its reason may quote the suite's output.
+  const got = runSuiteOnTwoNodes(test, run, line => log(redact(line)))
   switch (got.kind) {
     case 'passed':
       return 0
