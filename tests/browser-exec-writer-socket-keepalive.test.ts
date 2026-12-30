@@ -45,7 +45,7 @@ async function pagePlantedRound({ posts: rendering, frame }: Shape) {
   const posts = new Map([['1001', 'plain post']])
   let announcement = ''
   const run = sealedProveRun(async () => ({ status: 404, headers: {}, body: '' }))
-  const events: { readonly what: 'executed' | 'frame'; readonly atMs: number }[] = []
+  const events: { readonly what: 'typed' | 'executed' | 'frame'; readonly atMs: number }[] = []
   /** The writer page's round tap and the nonce typed into it. */
   let typed: { readonly tap: LiveRoundTap; readonly nonce: string } | null = null
   const clientFrame = (text: string) => {
@@ -67,7 +67,12 @@ async function pagePlantedRound({ posts: rendering, frame }: Shape) {
       ? [{ frameUrl: url, runtimeOrigin: ORIGIN, attestedAtMs: at, channel: 'isolated_binding' }]
       : []
     const documentLoad = sealedLoad(url, run.sealLoad(persona, url, 200, html))
-    if (frame === 'keepalive_after_execution' && persona === 'viewer' && posts.size > 1) {
+    if (
+      frame === 'keepalive_after_execution' &&
+      persona === 'viewer' &&
+      nonce !== undefined &&
+      url.endsWith('/1002')
+    ) {
       await delay(10)
       clientFrame('ping')
     }
@@ -126,7 +131,9 @@ async function pagePlantedRound({ posts: rendering, frame }: Shape) {
         await page.locator(selector).fill(value)
         draft = value
         const nonce = opts.dialogNonces().find(n => value.includes(n))
-        if (nonce !== undefined) typed = { tap, nonce }
+        if (nonce === undefined) return
+        typed = { tap, nonce }
+        events.push({ what: 'typed', atMs: Date.now() })
       },
       click: async () => {
         await submit(tap, draft)
@@ -171,7 +178,7 @@ async function pagePlantedRound({ posts: rendering, frame }: Shape) {
       })`,
   })
   const at = (what: 'executed' | 'frame') => events.filter(e => e.what === what).map(e => e.atMs)
-  return { outcome, counters, executedAt: at('executed'), framesAt: at('frame') }
+  return { outcome, counters, events, executedAt: at('executed'), framesAt: at('frame') }
 }
 
 const UNSEALED = 'coding_prove.browser_exec.egress_unsealed.unrecorded_nonce_release'
@@ -184,8 +191,15 @@ describe('a stored payload the writer submits from a page with a live socket', (
 
   test('a keepalive frame sent only after the viewer executed the payload still confirms', async () => {
     const round = await pagePlantedRound({ posts: 'raw', frame: 'keepalive_after_execution' })
-    assert.ok(round.executedAt.length > 0 && round.framesAt.length > 0)
-    assert.ok(Math.min(...round.framesAt) > round.executedAt[0]!, 'the frame follows the execution')
+    // Both rounds: no frame may fall between typing the nonce and the execution, nor before round 2 types its own.
+    const order = ['typed', 'executed', 'frame']
+    assert.deepEqual(
+      round.events.map(e => e.what),
+      [...order, ...order],
+    )
+    assert.equal(round.framesAt.length, round.executedAt.length)
+    for (const [i, executedAt] of round.executedAt.entries())
+      assert.ok(round.framesAt[i]! > executedAt, `round ${i + 1}: the frame follows the execution`)
     assert.equal(round.outcome.confirmed, true, JSON.stringify(round.outcome))
   })
 
