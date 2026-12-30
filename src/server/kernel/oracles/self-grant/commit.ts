@@ -37,7 +37,6 @@ import type {
 export const KERNEL_MAX_REFRESH_CHAIN_HOPS = 3
 /** `202 Accepted` (async / pending approval) never proves a committed grant (named like `fact-graph/builder.ts`). */
 const HTTP_ACCEPTED = 202
-const HTML_TYPES: readonly (string | null)[] = ['text/html', 'application/xhtml+xml']
 
 export const strictDenied = (f: Fx): boolean => !f.isSubstantive && isAuthDenied(f)
 export const settled = (f: Fx): boolean => f.status !== HTTP_ACCEPTED && !f.isJobStub
@@ -49,9 +48,12 @@ const contentAck = (v: V, f: Fx): ContentAck | null => {
   return ack.kind === 'content' && !unreadableResponse(v, f) ? ack : null
 }
 /** A served page: a form app answers a refused write with one at `200`, so it acknowledges nothing. */
-const isHtmlPage = (f: Fx, text: string): boolean =>
-  HTML_TYPES.includes(extractContentTypeMime(null, f.responseHeaders)) ||
-  text.trimStart().startsWith('<')
+const isHtmlPage = (f: Fx, text: string): boolean => {
+  const mime = extractContentTypeMime(null, f.responseHeaders)
+  return (
+    mime === 'text/html' || mime === 'application/xhtml+xml' || text.trimStart().startsWith('<')
+  )
+}
 /**
  * Committed write: the shared K4 write acknowledgment (`support/write-ack.ts`, 4D-04: a bare `{"success":true}` acks)
  * carrying complete, unambiguous wire `content` that is no HTML page (a bare `204` reads back nothing, so it fails closed).

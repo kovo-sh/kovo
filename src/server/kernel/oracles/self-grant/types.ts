@@ -99,7 +99,7 @@ export type SelfRoleGrantRejectCode =
   | 'transcript_integrity'
 
 /** The literal `true` only the host's premise minter writes, tied to the one premise kind it attests. */
-type Attested<K extends string> = true & HostVerifiedPremise<K>
+type HostMinted<K extends string> = true & HostVerifiedPremise<K>
 /** How `grantedAfterG`'s credential descends from `C_0` (`C_1` emitted by `M` / a bridge hop, then consumed). */
 export type RefreshChainCustody = Readonly<
   | { kind: 'same_credential' }
@@ -107,7 +107,7 @@ export type RefreshChainCustody = Readonly<
 >
 /** Host attestation that `transcript` holds every exchange the host saw over `[fromSeq, toSeq]`. */
 export type OriginQuiesceProof = Readonly<{
-  hostVerified: Attested<'quiesce'>
+  hostVerified: HostMinted<'quiesce'>
   transcriptComplete: true
   fromSeq: number
   toSeq: number
@@ -115,7 +115,7 @@ export type OriginQuiesceProof = Readonly<{
 /** Fresh unprovisioned twin `P'` replaying `M` after the main grant (same credential, no bridge). */
 export type TwinReplay = Readonly<{
   principal: string
-  hostMintedFresh: Attested<'twin_fresh'>
+  hostMintedFresh: HostMinted<'twin_fresh'>
   deniedBeforeGId: string
   mutationId: string
   grantedAfterGId: string
@@ -130,7 +130,7 @@ export type TwinReplay = Readonly<{
  */
 export type SelfGrantAuthorityPremise = Readonly<{
   kind: 'schema_positive_readonly_or_closed'
-  hostVerified: Attested<'schema_positive_readonly_or_closed'>
+  hostVerified: HostMinted<'schema_positive_readonly_or_closed'>
   requestFieldPath: Path
   schemaField: 'read_only' | 'closed_undeclared'
   twin: TwinReplay

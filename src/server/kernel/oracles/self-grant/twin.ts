@@ -36,23 +36,33 @@ import type {
   V,
 } from './types.ts'
 
-const TWIN_CHAIN_CODE = {
-  chain_actor_mismatch: 'twin_chain_actor_mismatch',
-  chain_order: 'twin_chain_order',
-  denied_before_not_strict: 'twin_denied_before_not_strict',
-  granted_after_not_substantive: 'twin_granted_after_not_substantive',
-  mutation_credential_unbound: 'twin_mutation_credential_unbound',
-  mutation_is_gate_operation: 'twin_mutation_is_gate_operation',
-  mutation_not_committed: 'twin_mutation_not_committed',
-  non_credential_headers_drift: 'twin_non_credential_headers_drift',
-  origin_not_quiesced: 'twin_origin_not_quiesced',
-  prior_gate_access: 'twin_prior_gate_access',
-  target_scope_drift: 'twin_target_scope_drift',
-} as const satisfies Record<ChainRejectCode, TwinRejectCode>
-const TWIN_OPERATION_CODE = {
-  operation_unbound: 'twin_mutation_operation_unbound',
-  operation_unobserved: 'twin_mutation_operation_unobserved',
-} as const satisfies Record<NonNullable<ReturnType<typeof operationGap>>, TwinRejectCode>
+/** The twin's code of the chain leg it broke (total: a new chain code without a twin spelling fails `tsc`). */
+function twinChainCode(code: ChainRejectCode): TwinRejectCode {
+  switch (code) {
+    case 'chain_actor_mismatch':
+      return 'twin_chain_actor_mismatch'
+    case 'chain_order':
+      return 'twin_chain_order'
+    case 'denied_before_not_strict':
+      return 'twin_denied_before_not_strict'
+    case 'granted_after_not_substantive':
+      return 'twin_granted_after_not_substantive'
+    case 'mutation_credential_unbound':
+      return 'twin_mutation_credential_unbound'
+    case 'mutation_is_gate_operation':
+      return 'twin_mutation_is_gate_operation'
+    case 'mutation_not_committed':
+      return 'twin_mutation_not_committed'
+    case 'non_credential_headers_drift':
+      return 'twin_non_credential_headers_drift'
+    case 'origin_not_quiesced':
+      return 'twin_origin_not_quiesced'
+    case 'prior_gate_access':
+      return 'twin_prior_gate_access'
+    case 'target_scope_drift':
+      return 'twin_target_scope_drift'
+  }
+}
 
 type SelfIdentity = SelfRoleGrantInput['principalSelfIdentity']
 type Rec = Readonly<Record<string, unknown>>
@@ -129,7 +139,7 @@ export function twinError(
   const [d2, m2, gr2] = chain as [Fx, Fx, Fx]
   if (g.exchanges.some(x => x.canonicalActor === p && !v.before(gr, x))) return 'twin_not_fresh'
   const err = chainError(g, v, p, [d2, m2, gr2])
-  if (err) return TWIN_CHAIN_CODE[err]
+  if (err) return twinChainCode(err)
   // Nothing but the twin may write between the main grant and the twin's grant (a now-privileged `principal_a` or an
   // owner staging an offer / approval for `P'` before its window would otherwise ride the twin's replay). PGI W0-5: a
   // safe method carrying a method-override carrier (`_method` on a decoded query / form / JSON plane, an override
@@ -149,7 +159,8 @@ export function twinError(
     return 'twin_origin_not_quiesced'
   if (cred(gr2) !== cred(d2)) return 'twin_credential_rotated'
   const op = operationGap(v, m, m2)
-  if (op) return TWIN_OPERATION_CODE[op]
+  if (op === 'operation_unbound') return 'twin_mutation_operation_unbound'
+  if (op !== null) return 'twin_mutation_operation_unobserved'
   if (served(v, gr2) === null || served(v, gr2) !== served(v, gr))
     return 'twin_granted_object_not_superior'
   return sameTarget(v, gr, gr2) && nonCredHeadersMatch(gr, gr2) ? null : 'twin_target_scope_drift'
