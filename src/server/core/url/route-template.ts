@@ -67,9 +67,9 @@ const isParamName = (v: string): boolean =>
   (isLetter(v[0]!) || v[0] === '_') &&
   every(v, ch => isAlnum(ch) || isIdSep(ch))
 
-/** Express `:name`. */
+/** Express `:name`, and the path-to-regexp catch-alls `:name+` / `:name*`. */
 function expressParamName(segment: string): string | undefined {
-  const name = segment.slice(1)
+  const name = segment.slice(1, segment.endsWith('+') || segment.endsWith('*') ? -1 : undefined)
   return segment.startsWith(':') && isParamName(name) ? name : undefined
 }
 
@@ -280,7 +280,7 @@ function frameworkParamName(segment: string): string | undefined {
 
 /**
  * THE named route-placeholder grammar: the parameter name of an Express / Next.js / OpenAPI / Django template
- * segment (`:orgId`, `[...slug]`, `{orgId}`, `{orgId:uuid}`, `<int:id>` -> `orgId` / `slug` / `orgId` / `id`); `undefined` otherwise.
+ * segment (`:orgId`, `:slug+`, `[...slug]`, `{orgId}`, `{orgId:uuid}`, `<int:id>` -> `orgId` / `slug` / `orgId` / `id`); `undefined` otherwise.
  */
 export function placeholderName(segment: string): string | undefined {
   return expressParamName(segment) ?? frameworkParamName(segment)
@@ -308,6 +308,30 @@ export function isPlaceholderSegment(segment: string): boolean {
     isDelimitedParam(decoded, '[', ']') ||
     isDelimitedParam(decoded, '[[', ']]')
   )
+}
+
+/** What one template segment stands for: its own text, one path segment, or every segment left (`min`: how many at least). */
+export type RouteSegment =
+  | { readonly kind: 'literal' }
+  | { readonly kind: 'param' }
+  | { readonly kind: 'catch_all'; readonly min: 0 | 1 }
+
+export type SegmentKind = RouteSegment['kind']
+
+const CATCH_ALL = { kind: 'catch_all', min: 1 } as const
+const OPTIONAL_CATCH_ALL = { kind: 'catch_all', min: 0 } as const
+
+/**
+ * Reads one template segment, percent-encoded or not. Catch-alls: Next.js `[...slug]` (one segment or more) and
+ * `[[...slug]]` (none or more), path-to-regexp `:slug+` / `:slug*` for the same two, and the wildcards `*` / `*rest`.
+ */
+export function routeSegmentOf(segment: string): RouteSegment {
+  if (!isPlaceholderSegment(segment)) return { kind: 'literal' }
+  const decoded = decodeSegmentSafe(segment)
+  if (enclosed(decoded, '[[', ']]')?.startsWith('...')) return OPTIONAL_CATCH_ALL
+  if (enclosed(decoded, '[', ']')?.startsWith('...') || decoded.startsWith('*')) return CATCH_ALL
+  if (expressParamName(decoded) === undefined) return { kind: 'param' }
+  return decoded.endsWith('*') ? OPTIONAL_CATCH_ALL : decoded.endsWith('+') ? CATCH_ALL : { kind: 'param' }
 }
 
 /** Length of a leading RFC 3986 `scheme://` (`scheme = ALPHA *( ALPHA / DIGIT / "+" / "-" / "." )`), else `0`. */
@@ -363,7 +387,8 @@ export type CanonicalRouteTemplate = string & { readonly [canonicalRouteTemplate
  *
  * Handles Express (`:id`), OpenAPI (`{id}`), Next.js (`[id]` / `[...slug]`), and Django/Flask
  * (`<int:id>` / `<id>`) param templates as well as concrete runtime IDs (UUIDs, ULIDs, numeric IDs,
- * hex/base64url opaque tokens, and generic prefixed IDs).
+ * hex/base64url opaque tokens, and generic prefixed IDs). The text is a persisted key, so a catch-all reads `:id` too: a
+ * reader that has to tell them apart asks {@link routeSegmentOf} of the template as spelled.
  */
 export function normalizeRouteTemplate(path?: string | null, options?: RouteTemplateOptions): CanonicalRouteTemplate {
   return toCanonicalRouteTemplate(path ?? '', options)

@@ -103,11 +103,12 @@ export type FrontierClaim =
   | { readonly kind: 'source_dir'; readonly dir: string }
 
 type OperationItem = Extract<FrontierItem, { readonly kind: 'operation' }>
+type SiblingItem = Extract<FrontierItem, { readonly kind: 'unsent_sibling' }>
 
 /**
- * Where an open operation stands on the wire, in list order. `unsent_*`: nobody was served and no telling redirect came
- * back (`PersonaCoverage`), whether no request reached it or every answer was a refusal or a signed-out bounce (one
- * persona's refusal says nothing about the others).
+ * Where an open operation stands on the wire, in list order within its lane. `unsent_*`: nobody was served and no telling
+ * redirect came back (`PersonaCoverage`), whether no request reached it or every answer was a refusal or a signed-out
+ * bounce (one persona's refusal says nothing about the others).
  */
 type WireState =
   /** A persona was served an object the host attests a higher-ranked one's, and no round as it settled that. */
@@ -115,15 +116,16 @@ type WireState =
   | 'cross_persona_unproved'
   /** Several personas were served, no two in one state universe: worth one replay in one state, and no evidence yet. */
   | 'cross_universe_2xx_unproved'
-  | 'unsent_write_beside_2xx'
   /** Sent, never served, and answered `400` / `422`: the target refused the request's input. */
   | 'refused_write_400_422'
   | 'single_persona_write_unproved'
   | 'redirected_write_unproved'
   | 'single_persona_read_unproved'
   | 'redirected_read_unproved'
-  | 'unsent_write'
   | 'unsent_read'
+  /** The lane of its own: writes that served nobody, those on a path another operation served first. */
+  | 'unsent_write_beside_2xx'
+  | 'unsent_write'
 
 /** Distinct personas answered `2xx` there, whatever state drew each answer: it orders rows, never a proof. */
 const servedPersonaCountOf = ({ answeringPersonas }: OpenOperationRow): number =>
@@ -166,18 +168,17 @@ export function wireStateOf({
 const isServedAcross = (item: OperationItem): boolean => servedPersonaCountOf(item.row) > 1
 
 /**
- * The run's one work list over one read of the surface (`dirs` is `null` while the run has no ready code graph). Three
- * lanes take turns, so none waits behind the length of another: the operations, the directories no session read a file
- * of, and the object paths only `GET` was sent to while no row names a write there. Directories some file of which was
- * read follow.
+ * The run's one work list over one read of the surface (`dirs` is `null` while the run has no ready code graph). Four
+ * lanes take turns, so none waits behind the length of another: the operations that were served or are reads, the writes
+ * that served nobody, the directories no session read a file of, and the object paths only `GET` was sent to while no row
+ * names a write there. Directories some file of which was read follow.
  *
- * Operations go by wire state: those that served a persona a higher-ranked owner's object; served `2xx` across personas,
- * those of one state universe first; writes that served nobody on a path another operation served, then writes whose
- * input was refused (`400` / `422`); writes served to a single persona, then ones answered only by a redirect, then
- * reads served to a single persona, then ones answered only by a redirect; every other
- * operation that served nobody, the ones an `Allow` header or a `<form>` declared included. No access
- * refusal and no prove attempt that left a family open moves a row down. Unsent writes
- * keep the order of `unsentMutating`, the rest theirs.
+ * The first lane goes by wire state: operations that served a persona a higher-ranked owner's object; served `2xx` across
+ * personas, those of one state universe first; writes whose input was refused (`400` / `422`); writes served to a single
+ * persona, then ones answered only by a redirect, then reads served to a single persona, then ones answered only by a
+ * redirect; reads that served nobody. The write lane starts with the writes on a path another operation served, then the
+ * other ones, and ends with those an `Allow` header or a `<form>` declared. No access refusal and no prove attempt that
+ * left a family open moves a row down. Unsent writes keep the order of `unsentMutating`, the rest theirs.
  */
 export function frontierItemsOf(f: {
   readonly open: readonly OpenOperationRow[]
@@ -227,7 +228,7 @@ export function frontierItemsOf(f: {
     }),
   )
   /** The row of an operation no earlier row names (a header and a form may both declare one). */
-  const siblingOf = (op: FrontierOperation, basis: SiblingBasis): FrontierItem[] => {
+  const siblingOf = (op: FrontierOperation, basis: SiblingBasis): SiblingItem[] => {
     const name = nameOf(op)
     if (listed.has(name)) return []
     listed.add(name)
@@ -248,11 +249,7 @@ export function frontierItemsOf(f: {
   ]
   // A write some row already names on the path stands for it: that row says more than the `GET` alone does.
   const writePlaces = new Set(
-    [...operations, ...siblings].flatMap(item =>
-      item.kind !== 'source_dir' && isStateChangingMethod(operationPartsOf(item.op.route).method)
-        ? [placeOf(item.op)]
-        : [],
-    ),
+    [...operations, ...siblings].flatMap(({ op }) => (isWriteOn(op) ? [placeOf(op)] : [])),
   )
   const isUnwritten = (item: OperationItem): boolean =>
     item.isGetOnlyObject &&
@@ -265,14 +262,18 @@ export function frontierItemsOf(f: {
   )
   const operationsIn = (...states: readonly WireState[]): OperationItem[] =>
     states.flatMap(state => (byState.get(state) ?? []).toSorted((a, b) => turnOf(a) - turnOf(b)))
-  const operationLane: FrontierItem[] = [
+  const servedLane: FrontierItem[] = [
     ...operationsIn('cross_rank_owner_unproved'),
     ...operationsIn('cross_persona_unproved', 'cross_universe_2xx_unproved'),
-    ...operationsIn('unsent_write_beside_2xx', 'refused_write_400_422'),
+    ...operationsIn('refused_write_400_422'),
     ...operationsIn('single_persona_write_unproved', 'redirected_write_unproved'),
     ...operationsIn('single_persona_read_unproved', 'redirected_read_unproved'),
-    ...operationsIn('unsent_write', 'unsent_read'),
-    ...siblings,
+    ...operationsIn('unsent_read'),
+    ...siblings.filter(({ op }) => !isWriteOn(op)),
+  ]
+  const unsentWriteLane: FrontierItem[] = [
+    ...operationsIn('unsent_write_beside_2xx', 'unsent_write'),
+    ...siblings.filter(({ op }) => isWriteOn(op)),
   ]
   const getOnlyLane: FrontierItem[] = [
     ...operations.filter(isUnwritten),
@@ -287,7 +288,7 @@ export function frontierItemsOf(f: {
   const dirs = (f.dirs ?? []).map(row => ({ kind: 'source_dir', ...row }) as const)
   const unreadDirs = dirs.filter(d => d.readFiles === 0)
   return [
-    ...takeTurns<FrontierItem>([operationLane, unreadDirs, getOnlyLane]),
+    ...takeTurns<FrontierItem>([servedLane, unsentWriteLane, unreadDirs, getOnlyLane]),
     ...dirs.filter(d => d.readFiles > 0),
   ]
 }
@@ -314,6 +315,9 @@ const bareOperation = (
 
 const nameOf = ({ origin, route, wireObservedServedIdParams }: FrontierOperation): string =>
   `${withServedIdParams(route, wireObservedServedIdParams)} @${origin}`
+
+const isWriteOn = ({ route }: Pick<FrontierOperation, 'route'>): boolean =>
+  isStateChangingMethod(operationPartsOf(route).method)
 
 /** The path an operation is on, its method and variant left out. */
 const placeOf = ({ origin, route }: Pick<FrontierOperation, 'origin' | 'route'>): string =>

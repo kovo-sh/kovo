@@ -172,7 +172,7 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
     writer: 'every explore round of every worker, one appended line per exchange',
     schema:
       '{workerId, roundId, origin, method, pathTemplate, persona, status, bytes, bodyDigest, ' +
-      'redirectLocationTemplate, fork, opId, surfacePath}',
+      'redirectLocationTemplate, fork, opId, surfacePath, wireRoute} (wireRoute: the path as sent, ids unfolded)',
     oneLiner: `jq -r '[.origin, .method, .pathTemplate, .persona, .status] | @tsv' ${S('route-ledger.jsonl')} | sort -u`,
   },
   {
@@ -189,7 +189,7 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       'phase resumed: seen by an earlier session of this run; prior_run: by the run this one resumed',
     schema:
       "{operations: [{op, origin, state: 'unsent'|'sent', sources: ['declared_spec'|'served_spec'|'wire_index'|" +
-      "'source_attested'], paramSlots: [{name, location}], " +
+      "'source_attested'|'auth_custody'], paramSlots: [{name, location}], " +
       "authEvidence: [{phase: 'live'|'resumed'|'prior_run', persona, authenticated, status, " +
       'locationTemplate, locationCarriesValue?, wireObservedServedIdParams, ' +
       "attestedOwners, workerId, roundId, exchangeId, universe: {kind: 'canonical'|'unattested'} | {kind: 'fork', forkId}}], " +
@@ -205,7 +205,7 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       'partly_judged: [{op, origin, judged: [family], unproved: [family], unjudgedPersonas}], ' +
       'open_operations: [{method, pathTemplate, origin, wireObservedServedIdParams, answeringPersonas, personaCoverage, redirectLocations, ' +
       'proveAttempts, proberOwnerPairs: [{prober, attestedOwner}], ' +
-      "servedOwners: [{prober, owner: {kind: 'attested', persona} | {kind: 'unattested'}}], outstandingProofFamilies, " +
+      "servedOwners: [{prober, owner: {kind: 'attested', persona} | {kind: 'unattested'}}], outstandingProofFamilies, untriedProofFamilies, " +
       'unsentParams: {names: [{plane, name}], unreadRequests}}], ' +
       'anchoredDirs, unvisitedDirs, declared_spec_ops, ' +
       'unsent_mutating_ops: [{op, origin, sibling2xxPersonas}], ' +
@@ -219,10 +219,11 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       'kovo-board open spells each ?name=:id, body ones too; ' +
       'unproved_*: no access-control prove of this run settled it (confirmed, sealed for policy review, or refuted: a reject that faults only its ' +
       'own attempt settles nothing), or none sent as some persona it answered 2xx (unjudgedPersonas); refusedElsewhere: those of them another operation answered 403; ' +
-      'partly_judged: some proof family is settled there, and those in unproved, or unjudgedPersonas, are still open; ' +
+      'partly_judged: some proof family is settled there, and those in unproved, or unjudgedPersonas, are still open ' +
+      '(input_execution in both: settled for the input proved, open for the others there); ' +
       'otherPersonas: answered there, never 2xx; ' +
       'unsent_mutating_ops: discovered state-changing operations no request has reached; ' +
-      'sibling2xxPersonas: not declared admin, answered 2xx by another operation on the same path; ' +
+      'sibling2xxPersonas: answered 2xx by another operation on the same path; ' +
       'get_only_paths: GET was sent there and no state-changing method was; ' +
       'unsent_allowed_methods: methods the Allow header of a 405 / OPTIONS answer named that no request used there; ' +
       'unplaced_graphql_operations: schema root fields counted in declared_spec_ops whose serving path no answered ' +

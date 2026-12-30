@@ -1,8 +1,8 @@
 /**
- * QA-SYSTEMIC-16FF98511A: fail-closed fork DB env rewrite and a boot-safe `kovo setup` lock (hermetic, < 5s, no Docker).
+ * QA-SYSTEMIC-16FF98511A: a fork's env rides verbatim, and a boot-safe `kovo setup` lock (hermetic, < 5s, no Docker).
  *
- * - `rewriteForkDbEnv` keeps every postgres env value verbatim (the fork runs isolated on its own bridge against a
- *   clone of the live server), and still refuses a SQLite env value that names the live file.
+ * - Every env value rides verbatim, however it names a database (the fork runs isolated on its own bridge against a clone
+ *   of the live server).
  * - `bootedLabForks`: one caller's `AbortSignal` never reaches the run's shared `S_0` freeze, and a fork launch racing
  *   `disposeRun` is torn down (container, server clone, bridge, target file, `S_0`) before `disposeRun` resolves.
  * - `setup-lock.mjs`: a lock whose pid was recycled (boot / start-time identity mismatch) or belongs to another user
@@ -25,7 +25,6 @@ import type { TestContext } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import { ContainerSupervisor, writeLabRunRecord } from '../src/server/lab-runner.ts'
-import { rewriteForkDbEnv } from '../src/server/runtime/lab/lab-fork-db-env.ts'
 import type { LabForkTemplate } from '../src/server/runtime/lab/lab-fork-adapter-booted.ts'
 import { fromTest } from './helpers/disposable.ts'
 import { CANNED_OK, serveForkSocket, withForkIngress } from './helpers/fork-ingress-engine.ts'
@@ -43,74 +42,7 @@ const LIVE_PG = {
   database: 'appdb',
   auth: { kind: 'container_local' },
 } as const
-const FORK_DB = 'kovo_fork_00112233aabbccdd'
 const PRIMARY = { name: 'kovo-lab-app-aabbccdd00', id: 'a'.repeat(64) }
-const BASE = { primaryData: { kind: 'none' }, primaryContainer: PRIMARY } as const
-
-const pgRewrite = (env: Record<string, string>, live = LIVE_PG as typeof LIVE_PG | typeof SHARED) =>
-  rewriteForkDbEnv({
-    ...BASE,
-    pairs: [{ live, fork: { ...live, database: FORK_DB } }],
-    env,
-    extraEnv: {},
-  })
-
-/** The live DB and its owner role share one name (the stock postgres image default). */
-const SHARED = { ...LIVE_PG, user: 'app', database: 'app' } as const
-
-test('postgres env (jdbc URLs, libpq conninfo, stock compose slots) rides verbatim to the isolated fork', () => {
-  for (const [env, live] of [
-    [
-      {
-        JDBC_URL: 'jdbc:postgresql://db:5432/appdb?user=app&password=pw',
-        JDBC_OPAQUE: 'jdbc:postgresql:appdb',
-        PG_DSN: "host=db port=5432 dbname='appdb' user=app",
-        URL_PARAM: 'postgresql://app@db/?dbname=appdb',
-        ASYNC: 'postgres+asyncpg://app:pw@db:5432/appdb',
-        PDO: 'pgsql:host=db;port=5432;dbname=appdb',
-        NPGSQL: 'Host=db;Database=appdb;Username=app',
-      },
-      LIVE_PG,
-    ],
-    [
-      {
-        POSTGRES_DB: 'app',
-        POSTGRES_USER: 'app',
-        POSTGRES_PASSWORD: 'app',
-        DATABASE_URL: 'postgresql://app:pw@db:5432/app',
-        DB_NAME: 'app',
-      },
-      SHARED,
-    ],
-  ] as const) {
-    const out = pgRewrite({ ...env }, live)
-    assert.deepEqual(
-      out,
-      { kind: 'cloned_server', env, extraEnv: {} },
-      'never rewritten, never refused by key-name guessing',
-    )
-  }
-})
-
-test('a SQLite env value still naming the live file beside a rewritten key fails closed', () => {
-  const live = { engine: 'sqlite', container: PRIMARY.id, file: '/app/data/app.db' } as const
-  const sqlite = rewriteForkDbEnv({
-    env: { DATABASE_URL: 'sqlite:/app/data/app.db', RELATIVE_DB: 'file:./data/app.db?mode=rwc' },
-    extraEnv: {},
-    pairs: [{ live, fork: { ...live, file: '/app/data/kovo-fork-00112233aabbccdd.sqlite' } }],
-    primaryData: {
-      kind: 'volume',
-      volumeName: 'kovo-lab-data-runforka-app-aa11',
-      volumeNonce: 'aa11',
-      dataDir: '/app/data',
-      baselineVolume: null,
-      user: '10001:10001',
-    },
-    primaryContainer: PRIMARY,
-  })
-  assert.deepEqual(sqlite, { kind: 'refused', reason: 'db_env_unrewritable' })
-})
-
 function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
   let resolve!: (value: T) => void
   const promise = new Promise<T>(r => (resolve = r))
@@ -119,7 +51,11 @@ function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
 
 async function routerHarness(
   t: TestContext,
-  opts: { freeze: () => Promise<void>; dockerRun: () => Promise<void> },
+  opts: {
+    freeze: () => Promise<void>
+    dockerRun: () => Promise<void>
+    env?: Readonly<Record<string, string>>
+  },
 ) {
   const stateDir = mkdtempSync(join(tmpdir(), 'kqs-'))
   const proxyDir = mkdtempSync(join(tmpdir(), 'kqd-'))
@@ -164,7 +100,7 @@ async function routerHarness(
       cmd: ['node', '/app/server.js'],
       internalPort: 8080,
       mountArgs: [],
-      env: { DATABASE_URL: 'postgres://app:pw@db:5432/appdb' },
+      env: opts.env ?? { DATABASE_URL: 'postgres://app:pw@db:5432/appdb' },
       extraEnv: {},
       memoryLimit: '512m',
       cpus: '1.0',
@@ -178,7 +114,6 @@ async function routerHarness(
       networkIdentity: { kind: 'service_aliases' },
     },
     primaryContainer: PRIMARY,
-    primaryData: { kind: 'none' },
     proxyContainer: 'kovo-lab-proxy-0011aabb',
     proxyDir,
     liveOrigin: 'http://127.0.0.1:18080',
@@ -210,6 +145,27 @@ async function routerHarness(
   })
   return { router, calls, startSignals, proxyDir, engine }
 }
+
+test('postgres env (jdbc URLs, libpq conninfo, stock compose slots) rides verbatim to the isolated fork', async t => {
+  const env = {
+    JDBC_URL: 'jdbc:postgresql://db:5432/appdb?user=app&password=pw',
+    JDBC_OPAQUE: 'jdbc:postgresql:appdb',
+    PG_DSN: "host=db port=5432 dbname='appdb' user=app",
+    URL_PARAM: 'postgresql://app@db/?dbname=appdb',
+    ASYNC: 'postgres+asyncpg://app:pw@db:5432/appdb',
+    PDO: 'pgsql:host=db;port=5432;dbname=appdb',
+    NPGSQL: 'Host=db;Database=appdb;Username=app',
+    ...{ POSTGRES_DB: 'app', POSTGRES_USER: 'app', POSTGRES_PASSWORD: 'app', DB_NAME: 'app' },
+    DATABASE_URL: 'postgresql://app:pw@db:5432/app',
+  }
+  const h = await routerHarness(t, { freeze: async () => {}, dockerRun: async () => {}, env })
+  const outcome = await h.router.portFor('run-fork-a').fork(AbortSignal.timeout(4_000), FRESH_STATE)
+  assert.equal(outcome.kind, 'forked', JSON.stringify(outcome))
+  const [run = []] = h.engine.forkApps
+  for (const [key, value] of Object.entries(env))
+    assert.ok(run.includes(`${key}=${value}`), `${key} is never rewritten`)
+  await h.router.disposeRun('run-fork-a')
+})
 
 test("one caller's abort never tears down the shared S_0 freeze for another caller", async t => {
   const warm = deferred<void>()

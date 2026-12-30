@@ -53,6 +53,8 @@ interface Container {
   readonly env: readonly string[]
   readonly user: string
   readonly workdir: string
+  readonly hostname: string
+  readonly networkMode: string
   readonly cmd: readonly string[]
   readonly mounts: readonly Mount[]
   /** Network name -> the container's address on it. */
@@ -120,7 +122,7 @@ export interface ContainerEngine {
     readonly workdir: string
     readonly cmd: readonly string[]
     readonly env: Readonly<Record<string, string>>
-    /** The host directory bind-mounted as the app's data dir. */
+    /** The host directory behind the named volume that is the app's data dir. */
     readonly data: { readonly hostDir: string; readonly target: string }
     readonly port: number
   }): Promise<{ readonly origin: string }>
@@ -223,6 +225,8 @@ class ProcessContainerEngine implements ContainerEngine {
   readonly #dir: string
   readonly #containers = new Map<string, Container>()
   readonly #volumes = new Map<string, Readonly<Record<string, string>>>()
+  /** Where the volume of a target the operator started already is. */
+  readonly #liveVolumeDirs = new Map<string, string>()
   readonly #networks = new Map<string, Readonly<Record<string, string>>>()
   readonly #images = new Map<string, { readonly workdir: string; readonly hostDir: string }>()
   readonly #killMarkers = new Set<string>()
@@ -260,6 +264,8 @@ class ProcessContainerEngine implements ContainerEngine {
   async runTarget(input: Parameters<ContainerEngine['runTarget']>[0]) {
     const { name, image, workdir, cmd, data, port } = input
     this.#networks.set(`${name}_default`, {})
+    this.#liveVolumeDirs.set(`${name}_data`, data.hostDir)
+    this.#createVolume(`${name}_data`, {})
     const env = Object.entries(input.env).flatMap(([k, v]) => ['--env', `${k}=${v}`])
     await this.#run([
       ...[
@@ -278,7 +284,7 @@ class ProcessContainerEngine implements ContainerEngine {
         'com.docker.compose.service=web',
       ],
       ...['--publish', `127.0.0.1:0:${port}`, '--workdir', workdir, ...env],
-      ...['--mount', `type=bind,source=${data.hostDir},target=${data.target}`, image, ...cmd],
+      ...['--mount', `type=volume,source=${name}_data,target=${data.target}`, image, ...cmd],
     ])
     const hostPort = this.#container(name).ports.get(port)
     return { origin: `http://127.0.0.1:${hostPort}` }
@@ -404,8 +410,12 @@ class ProcessContainerEngine implements ContainerEngine {
             .filter(v => this.#matches(flags, v, this.#volumes.get(v)!))
             .join('\n'),
         )
+      case 'volume inspect':
+        return ok(rest.map(n => `${renderTemplate(format, this.#volumeDocument(n))}\n`).join(''))
       case 'volume rm':
         for (const name of rest) {
+          if (this.#liveVolumeDirs.has(name))
+            throw new EngineRefusal(`the live volume ${name} is not Kovo's to remove`)
           this.#volumes.delete(name)
           rmSync(this.#volumeDir(name), { recursive: true, force: true })
         }
@@ -447,7 +457,7 @@ class ProcessContainerEngine implements ContainerEngine {
   }
 
   #volumeDir(name: string): string {
-    return join(this.#dir, 'volumes', name)
+    return this.#liveVolumeDirs.get(name) ?? join(this.#dir, 'volumes', name)
   }
 
   #createVolume(name: string, labels: Readonly<Record<string, string>>): void {
@@ -482,6 +492,8 @@ class ProcessContainerEngine implements ContainerEngine {
       env: [...(flags.get('--env') ?? []), ...(flags.get('-e') ?? [])],
       user: flags.get('--user')?.[0] ?? '',
       workdir: flags.get('--workdir')?.[0] ?? '',
+      hostname: flags.get('--hostname')?.[0] ?? id.slice(0, 12),
+      networkMode: network,
       cmd: [...entrypoint, ...cmd],
       mounts: (flags.get('--mount') ?? []).flatMap(spec => this.#mountOf(spec)),
       networks: new Map(network === 'none' ? [] : [[network, this.#address()]]),
@@ -510,6 +522,7 @@ class ProcessContainerEngine implements ContainerEngine {
     }
     container.state = 'running'
     if (container.name.startsWith('kovo-lab-attachproxy-')) await this.#serveForks(container)
+    else if (container.cmd[0] === 'sleep') this.#idle(container)
     else await this.#boot(container)
     return { code: 0, stdout: `${container.id}\n`, stderr: '' }
   }
@@ -539,6 +552,14 @@ class ProcessContainerEngine implements ContainerEngine {
       ...opts,
       stdio: ['pipe', 'pipe', stderr],
     })
+  }
+
+  /** A container that only stands by for its `exec`s: it serves nothing. */
+  #idle(container: Container): void {
+    const [file = '', ...args] = container.cmd
+    const env = { PATH: process.env.PATH ?? '' }
+    container.process = this.#spawnTethered(file, args, { env }, 'inherit')
+    container.process.child.once('exit', () => Object.assign(container, { state: 'exited' }))
   }
 
   /** Run a target image's command: the fixture app prints its loopback port once it listens. */
@@ -735,8 +756,11 @@ class ProcessContainerEngine implements ContainerEngine {
         ExitCode: 0,
         Pid: c.process?.child.pid ?? 0,
         StartedAt: c.createdAt,
+        FinishedAt: '0001-01-01T00:00:00Z',
       },
       Config: {
+        Hostname: c.hostname,
+        Domainname: '',
         Image: c.image,
         Env: c.env,
         Labels: c.labels,
@@ -747,6 +771,7 @@ class ProcessContainerEngine implements ContainerEngine {
         Volumes: null,
       },
       HostConfig: {
+        NetworkMode: c.networkMode,
         Tmpfs: null,
         ReadonlyRootfs: false,
         IpcMode: 'private',
@@ -769,6 +794,13 @@ class ProcessContainerEngine implements ContainerEngine {
         ),
       },
     }
+  }
+
+  #volumeDocument(name: string): Record<string, unknown> {
+    const labels = this.#volumes.get(name)
+    if (!labels) throw new EngineRefusal(`Error response from daemon: get ${name}: no such volume`)
+    const Mountpoint = this.#volumeDir(name)
+    return { Name: name, Driver: 'local', Mountpoint, Labels: labels, Options: null }
   }
 
   #networkDocument(name: string): Record<string, unknown> {

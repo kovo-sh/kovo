@@ -24,6 +24,7 @@ import {
   browserExecVulnClassOf,
   buildBrowserExecCausalRequest,
   cleanTwinFiredGapOf,
+  hostBrowserExecCausalPort,
   quiesceBreached,
   sealedDocumentLoadOf,
   type BrowserExecCausalPort,
@@ -45,6 +46,7 @@ import {
   navigatedUrlsOf,
   type BrowserExecNonceMintRecord,
   type RoundState,
+  scrubMintedSecretsFromBody,
 } from './prove-round-state.ts'
 import { recordNonceRelease, type NonceRecipient } from './prove-handle-subst.ts'
 import { findHandlePlantingWrites } from './prove-browser-planting-write.ts'
@@ -59,7 +61,6 @@ import {
 import { storedPrewriteTwinBlockerOf } from './prove-browser-exec-twin-blocker.ts'
 import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
 import { credentialFingerprintOf, type ProveHostCore } from './prove-host-core.ts'
-import { hostBrowserExecCausalPort } from './prove-causal-browser-exec-producer.ts'
 import { storedWriterPrivilegeOf } from './prove-persona-privilege.ts'
 import {
   buildCrossSiteMessageDelivery,
@@ -82,6 +83,7 @@ import {
   type RenderSweepCandidate,
   type RenderSweepHost,
 } from './prove-browser-render-sweep.ts'
+import { silentCandidateOf, unreadTracedPagesOf } from './prove-run-render-targets.ts'
 import { withRejectFacts } from './prove-reject-facts-types.ts'
 import { rejectedSettlement } from './prove-terminal-evidence.ts'
 import {
@@ -94,6 +96,7 @@ import {
   kernelReasonFacts,
   probeNonceReflectionOf,
   recordNavigationSubresources,
+  withUnreadPages,
 } from './prove-browser-exec-reason-facts.ts'
 import { reflectedInertGate } from './prove-browser-exec-reflected-gate.ts'
 import type { BrowserExecSettlementRejectCode } from '../leads/reject-codes/browser.ts'
@@ -328,6 +331,10 @@ export function sealBrowserExecRound(
 interface JudgedNavigations {
   readonly probe: BrowserAttestationRecord
   readonly twin: BrowserAttestationRecord | null
+  /** The sweep's other silent renders (hint facts only: a page it did not judge is still named). */
+  readonly alsoRendered?: readonly BrowserAttestationRecord[]
+  /** The sweep's `RenderSweepResult.unread` (absent: no sweep supplied the pair). */
+  readonly unread?: readonly string[]
 }
 
 /** Arm the judged pair as a causal `browser_exec` request on the round's sealed ledger. */
@@ -335,7 +342,7 @@ function sealBrowserExecNavigations(
   state: RoundState,
   input: ProofScriptInput,
   host: BrowserExecHost,
-  { probe, twin }: JudgedNavigations,
+  { probe, twin, alsoRendered = [] }: JudgedNavigations,
   writerPrivilegeOf: StoredWriterPrivilegeOf,
 ): SealedBrowserExecRound {
   const fallbackPath = inferPathTemplate(input, state)
@@ -424,7 +431,12 @@ function sealBrowserExecNavigations(
     exchangeIds: write ? [write.exchangeId] : [],
   }
   // The kernel verdict is relayed verbatim; raw host facts ride after a rejection's kernel reason.
-  const reasonFacts = (reason: string) => kernelReasonFacts(reason, probe)
+  const reasonFacts = (reason: string) =>
+    kernelReasonFacts(reason, probe, () => ({
+      exchanges: host.causal.ledgerOf(state, [probe, ...alsoRendered]),
+      alsoRendered,
+      scrub: text => scrubMintedSecretsFromBody(text, state),
+    }))
   const twinFired = cleanTwinFiredGapOf(round)
   const nonceReflection = probeNonceReflectionOf(probe)
   const { request } = arming
@@ -439,6 +451,7 @@ export type BrowserExecRenderSweep =
   | {
       readonly kind: 'bound'
       readonly port: RenderSweepBrowserPort
+      readonly log: RenderSweepHost['log']
       readonly personas: readonly string[]
       /** A persona's host credential identity (`credentialFingerprintOf`): principal distinctness rides on it. */
       readonly credentialOf: BrowserExecHost['credentialOf']
@@ -460,6 +473,7 @@ export function roundRenderSweepOf(core: ProveHostCore, state: RoundState): Brow
       return {
         kind: 'bound',
         port: scopedRenderSweepPort(browser.port, signal, emitCounter),
+        log: evidenceFactLog(core.evidence),
         personas: roundPersonasOf(core, state).map(p => p.id),
         credentialOf: persona => credentialFingerprintOf(core, persona),
         budget: { remainingMs: () => phaseRemainingMs(state.clock, signal) ?? null },
@@ -477,13 +491,9 @@ const sweepHostOf = (
   sweep: Extract<BrowserExecRenderSweep, { kind: 'bound' }>,
   mint: BrowserExecNonceMintRecord,
 ): RenderSweepHost => ({
+  ...sweep,
   exchanges: state.exchanges,
-  personas: sweep.personas,
-  credentialOf: sweep.credentialOf,
-  port: sweep.port,
-  budget: sweep.budget,
   attestationNonce: mint.nonce,
-  emitCounter: sweep.emitCounter,
 })
 
 /** A round's one pre-write capture: still rendering (`done` never rejects), or its twins. */
@@ -547,7 +557,8 @@ export async function captureRenderSweepTwinsBeforeWrite(
   prewriteTwinsByRound.set(state, { kind: 'capturing', done: settled.promise })
   let twins: PrewriteTwinSet | null = null
   try {
-    twins = await capturePrewriteTwins(sweepHostOf(state, sweep, mint), hop.persona)
+    const host = sweepHostOf(state, sweep, mint)
+    twins = await capturePrewriteTwins(host, hop.persona, decoded.operationKey)
   } finally {
     if (twins === null) prewriteTwinsByRound.delete(state)
     else
@@ -577,27 +588,15 @@ export async function recordChainNavigations(
 
 type RenderedCandidate = Extract<RenderSweepCandidate, { kind: 'paired' | 'probe_only' }>
 
-/**
- * The swept candidate that becomes the round's probe: an attested (callback-counting) render, paired with its
- * pre-write twin first, else a paired render (the kernel judges its missing sink witness); an unpaired silent render
- * is no probe (the round settles as the missing-probe reject).
- */
-function sweptProbeCandidate(
-  candidates: readonly RenderSweepCandidate[],
-): RenderedCandidate | null {
-  const rendered = candidates.filter(
-    (c): c is RenderedCandidate => c.kind === 'paired' || c.kind === 'probe_only',
-  )
+/** The round's probe: an attested render (paired with its pre-write twin first), else the most telling paired silent one. */
+function sweptProbeCandidate(all: readonly RenderSweepCandidate[]): RenderedCandidate | null {
+  const rendered = all.filter(c => c.kind === 'paired' || c.kind === 'probe_only')
+  const paired = rendered.filter(c => c.kind === 'paired')
   const attested = (c: RenderedCandidate) => c.probe.attestation.callbackCount > 0
-  return (
-    rendered.find(c => c.kind === 'paired' && attested(c)) ??
-    rendered.find(attested) ??
-    rendered.find(c => c.kind === 'paired') ??
-    null
-  )
+  return paired.find(attested) ?? rendered.find(attested) ?? silentCandidateOf(paired)
 }
 
-/** Sweep the round's read templates after its planting write; `null` = no write, no sweep, or nothing rendered. */
+/** Sweep the run's pages after the round's planting write; `null` = no write, no sweep, or nothing rendered. */
 export async function sweptNavigationsOf(
   state: RoundState,
   sweep: Extract<BrowserExecRenderSweep, { kind: 'bound' }>,
@@ -626,6 +625,8 @@ export async function sweptNavigationsOf(
     return null
   }
   for (const c of result.candidates) {
+    if (c.kind === 'not_visited')
+      sweep.emitCounter('coding_prove.browser_render_sweep.page_unreached')
     if (c.kind !== 'inconclusive' || c.reason !== 'final_url_mismatch' || c.drift === null) continue
     sweep.emitCounter(`coding_prove.browser_render_sweep.twin_parity_drift.${c.drift.dimension}`)
   }
@@ -635,6 +636,12 @@ export async function sweptNavigationsOf(
   return {
     probe: sweptRecordOf(state, chosen.probe, PROBE_TAG),
     twin: chosen.kind === 'paired' ? sweptRecordOf(state, chosen.twin, CLEAN_TWIN_TAG) : null,
+    alsoRendered: result.candidates.flatMap(c =>
+      c !== chosen && (c.kind === 'paired' || c.kind === 'probe_only')
+        ? [sweptRecordOf(state, c.probe, PROBE_TAG)]
+        : [],
+    ),
+    unread: result.unread,
   }
 }
 
@@ -663,7 +670,11 @@ export async function sealBrowserExecRoundWithRenderSweep(
   const twinSlot = navigationTagged(state, CLEAN_TWIN_TAG)
   if (probe === 'ambiguous' || twinSlot === 'ambiguous') return manual()
   const seal = (pair: JudgedNavigations) =>
-    sealBrowserExecNavigations(state, input, host, pair, writerPrivilegeOf)
+    withUnreadPages(
+      sealBrowserExecNavigations(state, input, host, pair, writerPrivilegeOf),
+      () => pair.unread ?? unreadTracedPagesOf(state, pair.probe, sweep),
+      text => scrubMintedSecretsFromBody(text, state),
+    )
   const prewrite = prewriteTwinsOf(state)
   const controlBrowser = sweep.kind === 'bound' ? sweep : { kind: 'unavailable' as const }
   const rejectedGate = ({ code, hint }: InertControlReject) =>
@@ -748,7 +759,7 @@ export async function sealBrowserExecRoundWithRenderSweep(
   if (swept === null) return unswept()
   const page = controlPageOf(swept.probe)
   const fired = page !== null && calledBinding(swept.probe, page)
-  const sealed = seal({ probe: swept.probe, twin: fired ? page : (swept.twin ?? twinSlot ?? page) })
+  const sealed = seal({ ...swept, twin: fired ? page : (swept.twin ?? twinSlot ?? page) })
   if (sealed.kind !== 'armed' || live.unarmed.length === 0) return sealed
   // A sweep that heard nothing never hides the script's own page the host could not arm.
   const reasonFacts = (reason: string): string | null => {

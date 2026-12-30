@@ -1,6 +1,6 @@
 /**
  * Attach fork (hermetic, < 5s, scripted engine edge) of a primary whose writable volume its own image cannot clone: a
- * root primary (its volume is root-owned, the fork runs as `65534:65534`) and a distroless one (no `cp`). Both fork on
+ * root primary (its volume is root-owned, the fork runs as `65532:65532`) and a distroless one (no `cp`). Both fork on
  * a clone the fork user owns, copied by the relay image under a volume subpath. A copy the engine refuses (content the
  * fork user may not read) is the typed `fork_volume_clone_failed`, from `fork` and `prewarm`, and leaks nothing; once a
  * cold fork clones again, the standby refills.
@@ -25,7 +25,7 @@ const signal = (): AbortSignal => AbortSignal.timeout(4_000)
 const CLONE_FAILED = { kind: 'unavailable', reason: 'fork_volume_clone_failed' } as const
 
 for (const { label, user, forkUser } of [
-  { label: 'root', user: '0:0', forkUser: '65534:65534' },
+  { label: 'root', user: '0:0', forkUser: '65532:65532' },
   { label: 'distroless non-root', user: '1000:1000', forkUser: '1000:1000' },
 ])
   test(`a ${label} primary's writable volume clones on the relay image, owned by the fork user`, async t => {
@@ -82,7 +82,7 @@ test('a refused volume clone is a typed unavailable on fork and prewarm, leaks n
   assert.ok(!h.calls.some(isForkRun), 'no fork launched without its own volume')
   const kept = h.pg.volumes.filter(v => !h.pg.removedVolumes.includes(v))
   assert.ok(
-    kept.every(v => /^kovo-lab-(?:pgs0-|vol-.*-apps0-)/.test(v)),
+    kept.every(v => /^kovo-lab-(?:pgs0-|vol-.*-opaques0-)/.test(v)),
     `only the run's S_0 is left: ${kept.join(' ')}`,
   )
   assert.deepEqual(h.pg.removedNetworks, h.pg.networks)

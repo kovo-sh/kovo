@@ -51,6 +51,7 @@ export {
 export {
   servesAnonymously,
   publicServeRefutes,
+  objectExposureOf,
   probedObjectServedAnonymously,
   servesProbeAnonymously,
 } from './wire-public-serving.ts'

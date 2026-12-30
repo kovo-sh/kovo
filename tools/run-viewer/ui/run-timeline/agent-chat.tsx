@@ -53,6 +53,7 @@ export function AgentChat({
   timeline,
   now,
   turn,
+  part,
   coveredBy,
   stepHref,
   onOpenStep: openStep,
@@ -68,6 +69,8 @@ export function AgentChat({
   now: number
   /** The turn to open at; null opens at the newest. Read once: from then on the chat reports the turn in view. */
   turn: number | null
+  /** The part to open at, before the turn; null for none, and passed over when the chat does not show it. Read once. */
+  part: string | null
   /** The step shown over the chat, if any. The chat stays as it is under it, for the way back. */
   coveredBy: string | null
   onTurnChange: (turn: number) => void
@@ -81,12 +84,13 @@ export function AgentChat({
   /** Whether the next change keeps the newest turn in view. */
   const following = useRef(false)
   const jumping = useRef(false)
-  /** The turn to open at, until the reader scrolls: turns that load around it must not push it away. */
-  const aiming = useRef(turn)
+  /** Where to open, until the reader scrolls: turns that load around it must not push it away. */
+  const aiming = useRef(turn === null && part === null ? null : { turn, part })
   /** The turn being read and where it was, so what is added above it does not move it. */
   const anchor = useRef({ position: 0, top: 0 })
   const ownScrollTop = useRef(-1)
-  const reported = useRef(turn)
+  /** The URL still names the part until a turn is reported. */
+  const reported = useRef(part === null ? turn : null)
   const reportTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
   const [atNewest, setAtNewest] = useState(true)
 
@@ -97,6 +101,11 @@ export function AgentChat({
   /** The turns on screen now, for what runs between two renders. */
   const shownTurns = useRef<readonly ChatTurn[]>([])
   const topOf = (position: number) => turnNodes.current.get(position)?.offsetTop ?? 0
+  const aimedPart = () => {
+    const name = aiming.current?.part ?? null
+    if (name === null) return null
+    return scroller.current?.querySelector<HTMLElement>(`[data-part="${CSS.escape(name)}"]`) ?? null
+  }
   /** The turn at the top edge. */
   const turnInView = () => {
     const readingAt = (scroller.current?.scrollTop ?? 0) + 1
@@ -150,14 +159,17 @@ export function AgentChat({
     const toBottom = () => void (el.scrollTop = el.scrollHeight)
     if (!opened.current) {
       opened.current = true
-      const node = aiming.current === null ? undefined : turnNodes.current.get(aiming.current)
-      if (node && aiming.current !== chat.turnCount) el.scrollTop = node.offsetTop
+      const at = aiming.current?.turn ?? null
+      const turnNode = at === null || at === chat.turnCount ? undefined : turnNodes.current.get(at)
+      const node = aimedPart() ?? turnNode
+      if (node) el.scrollTop = node.offsetTop
       else {
         aiming.current = null
         toBottom()
         report()
       }
-    } else if (aiming.current !== null) el.scrollTop = topOf(aiming.current)
+    } else if (aiming.current !== null)
+      el.scrollTop = aimedPart()?.offsetTop ?? topOf(aiming.current.turn ?? chat.turnCount)
     else if (following.current) {
       toBottom()
       report()

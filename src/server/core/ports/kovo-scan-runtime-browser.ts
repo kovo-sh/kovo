@@ -221,6 +221,26 @@ export type RuntimeBrowserHydration =
     }
   | { readonly kind: 'unreadable'; readonly reason: string; readonly elapsedMs: number }
 
+/**
+ * Node-bound CDP CSP telemetry (`Audits.issueAdded`): `nonceNodeBlocked` counts ONLY enforced violations whose
+ * violating DOM node itself (attributes / own text) carries the visit's minted attestation nonce; `unresolved` counts
+ * node reads that failed or were still pending when the visit budget closed. Telemetry only: never proof.
+ */
+export type BrowserCspTelemetry =
+  | { readonly kind: 'unarmed' }
+  | { readonly kind: 'unavailable'; readonly reason: string }
+  | {
+      readonly kind: 'observed'
+      readonly issues: number
+      readonly nonceNodeBlocked: number
+      readonly unresolved: number
+    }
+
+/** Whether the whole rendered DOM holds the visit's armed nonce, and the redacted markup around it (`<nonce>` for it). */
+export type RuntimeBrowserNonceDom =
+  | { readonly kind: 'found'; readonly excerpt: string }
+  | { readonly kind: 'not_found' }
+
 /** Rendered (post-JS) page state from a real broker-proxied browser visit; zero credential material. */
 export interface RuntimeBrowserVisitResult {
   readonly status: number | null
@@ -231,6 +251,10 @@ export interface RuntimeBrowserVisitResult {
   readonly domHtml: string
   /** True when the registered DOM snapshot ceiling clipped `domHtml` (the rendered page is longer). */
   readonly domHtmlTruncated: boolean
+  /** The armed nonce in the WHOLE rendered DOM, read before `domHtml` was clipped; absent = the host did not look. */
+  readonly nonceDom?: RuntimeBrowserNonceDom
+  /** CSP violations of the armed visit; absent = no armed isolated visit watched them. Never proof. */
+  readonly csp?: BrowserCspTelemetry
   /** XHR records the script does not see: report-window overflow plus records outside the approved origins. */
   readonly exchangesOmitted: number
   readonly exchanges: readonly RuntimeBrowserExchange[]

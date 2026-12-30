@@ -7,10 +7,13 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { checkService } from '../packages/cli/assets/lab-firebase/check.mjs'
 import { LAB_COMPOSE_FILE, labBoot, labProjectName } from '../packages/cli/src/lab-boot.mjs'
 import { readOverride } from '../packages/cli/src/lab-egress.mjs'
 import { labRestore } from '../packages/cli/src/lab-restore.mjs'
+import { leftRunning } from '../packages/cli/src/lab-up-failure.mjs'
 import { withEgressFakes } from './helpers/lab-egress-engine.ts'
+import { startRig } from './helpers/lab-firebase-rig.mjs'
 
 const WEB_KEY = `AIza${'Ab1_-'.repeat(7)}`
 const BLOCK = {
@@ -25,7 +28,10 @@ const PASSES = {
   checks: [refused('a made-up renewal token'), refused('an old one')],
 }
 
-/** `state.reports`: what the check in the service's container prints, one after another; the last one stays. */
+/**
+ * `state.reports`: what the check in the service's container prints, one after another; the last one stays. A function makes the
+ * report when it is asked for.
+ */
 function firebaseLab(t, block = BLOCK) {
   const base = mkdtempSync(join(tmpdir(), 'kovo-firebase-lab-'))
   t.after(() => rmSync(base, { recursive: true, force: true }))
@@ -58,7 +64,7 @@ function firebaseLab(t, block = BLOCK) {
       if (args[0] === 'exec' && args.includes('fire0001')) {
         state.checks.push({ args, input: JSON.parse(options.input.toString()) })
         const report = state.reports.length > 1 ? state.reports.shift() : state.reports[0]
-        return ok(JSON.stringify(report))
+        return ok(JSON.stringify(typeof report === 'function' ? await report() : report))
       }
       if (cmd.startsWith('ps -q --filter'))
         return ok(cmd.endsWith('=kovo-firebase') ? 'fire0001\n' : 'kovo0001\n')
@@ -181,6 +187,40 @@ test('a check without an answer is made again, for as long as the lab has time',
   state.reports = [silent]
   const failed = await boot()
   assert.match(failed.hint, /x gave no answer/)
+})
+
+test('a lab whose service loses its first answer once boots, and one that never gives it fails with that as the reason', async t => {
+  const { state, boot } = firebaseLab(t)
+  const service = await startRig(t)
+  let [asked, lost] = [0, 0]
+  /** The real check against the real service, whose first `lost` answers do not arrive. */
+  const check = () =>
+    checkService({
+      settings: service.settings,
+      now: () => service.clock.at,
+      ask: async ({ host, path, ...more }) => {
+        const { status, body } = await service.ask(host, path, more)
+        return asked++ < lost ? { status: 0, body: null } : { status, body }
+      },
+    })
+  state.reports = [check]
+  lost = 1
+  const ready = await boot()
+  assert.equal(ready.kind, 'ready', JSON.stringify(ready))
+  assert.equal(state.checks.length, 2)
+
+  lost = Infinity
+  const failed = await boot()
+  assert.deepEqual([failed.kind, failed.stage, failed.fixBy], ['failed', 'health', 'kovo'])
+  assert.match(failed.hint, /does not work.*: the lab's own service account gave no answer\./)
+  assert.ok(state.checks.length > 1)
+})
+
+test('a failed boot names the sign-in service among what goes on running, and nothing that is in every lab', async () => {
+  const names = ['kovo-egress', 'kovo-ext', 'kovo-firebase', 'web']
+  const rows = names.map(Service => JSON.stringify({ Service, State: 'running', Health: '' }))
+  const said = await leftRunning({ platform: 'linux' }, async () => ok(rows.join('\n')), '/app-a')
+  assert.match(said, /goes on running \(kovo-firebase, web\)/)
 })
 
 test("a service on Google's emulator is refused before anything starts, at a boot and at a restart", async t => {

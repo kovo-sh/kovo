@@ -10,6 +10,9 @@ type Close = PostLoopPhase['closes'][number]
 type Pass = PostLoopPhase['passes'][number]
 type PassStep = Pass['disconnect'][number]
 type Lead = Pass['leads'][number]
+type ReviewStep = Pass['reviewSteps'][string][number]
+type WaitStep = Extract<ReviewStep, { kind: 'waiting' }>
+type WorkStep = Exclude<ReviewStep, WaitStep>
 export type LeadResult = Lead['result']
 type SpanState = PostLoopPhase['state']
 type AtomRow = PostLoopPhase['steps'][number]['steps'][number] | PostLoopPhase['results']['steps'][number]
@@ -155,7 +158,11 @@ function spanStatus(state: SpanState): RowStatus {
   }
 }
 
-interface Child extends Pick<TimelineRow, 'id' | 'name' | 'status' | 'result' | 'time' | 'action'> {}
+interface Row extends Pick<TimelineRow, 'id' | 'name' | 'status' | 'result' | 'time' | 'action'> {}
+interface Child extends Row {
+  /** A review's sub-steps. */
+  readonly children: readonly Row[]
+}
 
 /** One of the five steps with what it opens to. */
 interface Group extends Pick<TimelineRow, 'name' | 'status' | 'result' | 'time'> {
@@ -170,6 +177,7 @@ const atomChild = ({ stepId, name, startedAt, state }: AtomRow): Child => ({
   ...{ id: stepId, name, time: timeOf(startedAt, state.durationMs), action: openStep(stepId) },
   status: state.kind === 'succeeded' ? OK : state.kind === 'failed' ? FAILED : NOT_RUN,
   result: state.kind === 'not_run' ? state.why : null,
+  children: [],
 })
 
 function passStatus({ state }: Pick<PassStep, 'state'>): RowStatus {
@@ -197,7 +205,7 @@ const passChild =
     status: step.state.kind === 'not_reached' ? unreached : passStatus(step),
     result: 'why' in step.state ? step.state.why : null,
     time: timeOf(step.startedAt, step.durationMs),
-    action: openStep(step.stepId),
+    ...{ action: openStep(step.stepId), children: [] },
   })
 
 /** Over the rows of "Disconnect from the target" or "Prepare the review". */
@@ -234,18 +242,94 @@ function reviewResult({ skipped, leads }: Pass): string | null {
   )
 }
 
-function leadChildren({ attemptId, leads }: Pass): Child[] {
+const WORK_NAMES: Record<WorkStep['kind'], string> = {
+  first_review: 'First review',
+  second_review: 'Second review',
+  fact_check: 'Fact check',
+}
+const WAIT_NAMES: Record<WaitStep['until'], string> = {
+  loop_end: 'Waiting for the loop to end',
+  second_review: 'Waiting for the second review',
+  final_result: 'Waiting for the final result',
+  unclear: 'Waiting',
+}
+const WORK_STATUS: Record<WorkStep['state'], RowStatus> = {
+  finished: OK,
+  failed: FAILED,
+  did_not_finish: { tone: 'failed', label: 'did not finish' },
+  running: RUNNING,
+}
+const WAITING: RowStatus = { tone: 'waiting', label: '' }
+
+/** A finished wait under this share of its review is too thin to see in the review's bar, so it gets no row. */
+const THINNEST_WAIT = 0.01
+
+/** The rows under a review. Its own time counts every wait, also one without a row. */
+function stepRows(reviewId: string, steps: readonly ReviewStep[], time: RowTime): Row[] {
+  const totalMs =
+    time.kind === 'recorded' && time.end.kind === 'at' ? time.end.at - time.startedAt : 0
+  const seen = new Map<ReviewStep['kind'], number>()
+  return steps.flatMap((step): Row[] => {
+    const { kind, startedAt, end } = step
+    const place = (seen.get(kind) ?? 0) + 1
+    seen.set(kind, place)
+    const own = {
+      ...{ id: `${reviewId}.${kind}-${place}`, result: null },
+      time: { kind: 'recorded', startedAt, end },
+    } as const
+    if (step.kind !== 'waiting')
+      return [
+        {
+          ...{ ...own, name: WORK_NAMES[step.kind], status: WORK_STATUS[step.state] },
+          action: { kind: 'open_chat_part', agentId: reviewId, place: step.place },
+        },
+      ]
+    if (end.kind === 'at' && end.at - startedAt < totalMs * THINNEST_WAIT) return []
+    return [{ ...own, name: WAIT_NAMES[step.until], status: WAITING, action: { kind: 'none' } }]
+  })
+}
+
+/** A review's time with its waits. A review that never ended was last seen at the end of its last sub-step. */
+function splitTime(time: RowTime, steps: readonly ReviewStep[]): RowTime {
+  if (time.kind === 'none' || !steps.length) return time
+  const { startedAt, end } = time
+  const lastSeenAt = Math.max(
+    ...steps.map(step =>
+      step.end.kind === 'at'
+        ? step.end.at
+        : step.end.kind === 'unknown'
+          ? step.end.lastSeenAt
+          : step.startedAt,
+    ),
+  )
+  return {
+    ...{ kind: 'recorded', startedAt: Math.round(startedAt) },
+    // The sub-steps are in whole milliseconds, and add up to the review's own time.
+    end:
+      end.kind === 'at'
+        ? { kind: 'at', at: Math.round(end.at) }
+        : end.kind === 'unknown'
+          ? { kind: 'unknown', lastSeenAt }
+          : end,
+    waits: steps.filter(step => step.kind === 'waiting'),
+  }
+}
+
+function leadChildren({ attemptId, leads, reviewSteps }: Pass): Child[] {
   const names = new Map(leads.map(lead => [lead.leadId, leadName(lead)]))
   const uses = Map.groupBy(leads, leadName)
   return leads.map((lead, index) => {
     const { reviewId, result, vulnClass, startedAt, durationMs } = lead
+    const steps = (reviewId === null ? null : reviewSteps[reviewId]) ?? []
+    const time = splitTime(timeOf(startedAt, durationMs, result.kind === 'running'), steps)
     const isShared = uses.get(leadName(lead))!.length > 1 && vulnClass !== null
     return {
       id: reviewId ?? `${attemptId}.lead-${index + 1}`,
       name: isShared ? `${leadName(lead)} (${vulnClass})` : leadName(lead),
       status: leadStatus(result),
       result: leadResult(result, id => names.get(id) ?? 'another lead'),
-      time: timeOf(startedAt, durationMs, result.kind === 'running'),
+      time,
+      children: reviewId === null ? [] : stepRows(reviewId, steps, time),
       action: reviewId === null ? { kind: 'none' } : { kind: 'open_chat', agentId: reviewId },
     }
   })
@@ -345,7 +429,17 @@ export function postLoopRows(phase: PostLoopPhase, open: ReadonlySet<string>): T
     ...groups.flatMap(({ children, key: id, ...group }): TimelineRow[] => [
       { ...group, id, level: 2, parentId: key, action: toggle(id, children.length) },
       ...(open.has(id)
-        ? children.map((child): TimelineRow => ({ ...child, level: 3, parentId: id }))
+        ? children.flatMap(({ children: steps, ...child }): TimelineRow[] => {
+            const row: TimelineRow = { ...child, level: 3, parentId: id }
+            if (!steps.length || child.action.kind !== 'open_chat') return [row]
+            const expanded = open.has(child.id)
+            return [
+              { ...row, action: { ...child.action, expanded } },
+              ...(expanded
+                ? steps.map((step): TimelineRow => ({ ...step, level: 4, parentId: child.id }))
+                : []),
+            ]
+          })
         : []),
     ]),
   ]

@@ -21,6 +21,7 @@ import {
   skip,
   stateNow,
 } from './helpers/lab-copy-gate-rig.ts'
+import { strangerOwned } from './helpers/owner-labels.ts'
 
 /** Bytes no engine can pack, so an image of them takes seconds. */
 const FILL = `for (let i = 0; i < 12; i++)
@@ -85,8 +86,8 @@ describe('what the lab copy gate leaves', { skip }, () => {
     const labels = (gate: string): string[] =>
       [`${COPY_LABEL}=${lab}`, `${GATE_LABEL}=${gate}`].flatMap(label => ['--label', label])
     const [anothers, renamed] = [`kovo-copy-${other}-data0`, `${rig.tag}-by-hand`]
-    await docker('volume', 'create', ...labels(`${rig.tag}-other`), anothers)
-    await docker('volume', 'create', ...labels(rig.reachNetwork), renamed)
+    await docker('volume', 'create', ...strangerOwned, ...labels(`${rig.tag}-other`), anothers)
+    await docker('volume', 'create', ...strangerOwned, ...labels(rig.reachNetwork), renamed)
 
     // Paused by a gate nobody has a word of.
     await docker('kill', '--signal', 'KILL', rig.gate)

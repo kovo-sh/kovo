@@ -1,13 +1,8 @@
 /**
- * File names of Kovo's own SQLite copies beside a live database (`layer: runtime`): how the `S_0` freeze
- * (`lab-fork-sqlite-s0.ts`) mints them, how SQLite discovery recognizes one an interrupted run orphaned, and how a
- * volume clone recognizes one another run removed mid-copy. A leaf module, so discovery (which the freeze's SQL client imports) reads it without an import cycle.
+ * File names of the SQLite copies an older Kovo made beside a live database (`layer: runtime`): an interrupted run left
+ * some, and SQLite discovery must not take one for a database of the app. Nothing makes them any more.
  */
-import { randomBytes } from 'node:crypto'
 import { posix } from 'node:path'
-
-/** A fresh host-minted `S_0` database id: its file is `<id>.sqlite`. */
-export const mintS0FileId = (): string => `kovo-s0-${randomBytes(8).toString('hex')}`
 
 /** Whether `path` names a host-minted database copy: an `S_0`, an older Kovo's per-fork copy, or one of their journals. */
 export const isLabUniverseScratchFile = (path: string): boolean =>

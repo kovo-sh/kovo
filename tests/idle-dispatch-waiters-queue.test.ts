@@ -81,6 +81,8 @@ exec '${realGit}' "$@"
   writeFileSync(gitLog, '')
   const env: Record<string, string | undefined> = {
     HOME: dir,
+    // Bytecode only: 22 waiters otherwise compile the same modules from source, most of this file's CPU.
+    NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE || join(root, 'compile-cache'),
     KOVO_STATE_DIR: state,
     PATH: `${bin}:${process.env.PATH ?? ''}`,
   }

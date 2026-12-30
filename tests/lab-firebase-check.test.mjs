@@ -103,6 +103,28 @@ test('a service that lets nobody in does not pass for one that refuses', async t
   assert.equal(kept.kind, 'account_left')
 })
 
+test('a first answer that got lost is reported like any other, and a clear no as one', async t => {
+  const lab = await startRig(t)
+  const lost = { status: 0, body: null }
+  const no = { status: 400, body: { error: 'invalid_grant' } }
+  const first = [
+    ['/token', "the lab's own service account"],
+    [':lookup', "the administrator's look at an account"],
+  ]
+  for (const [path, tried] of first)
+    for (const [reply, said, answered] of [
+      [lost, 'gave no answer', false],
+      [no, 'answered 400 invalid_grant', true],
+    ]) {
+      const report = await check(lab, (question, real) =>
+        question.path.endsWith(path) ? reply : real,
+      )
+      assert.deepEqual(report, { kind: 'not_working', tried, said, answered })
+    }
+  assert.equal((await check(lab)).kind, 'asked')
+  assert.deepEqual(emails(lab), [])
+})
+
 test('token keys that do not fit the tokens stop the check', async t => {
   const lab = await startRig(t)
   const other = await startRig(t)

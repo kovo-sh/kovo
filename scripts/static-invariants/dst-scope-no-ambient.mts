@@ -59,6 +59,8 @@ const DST_SCOPE: readonly string[] = [
   'src/server/runtime/llm/provider-circuit-failback.ts',
   'src/server/runtime/llm/provider-circuit-failure.ts',
   'src/server/runtime/llm/provider-circuit-record.ts',
+  'src/server/runtime/llm/provider-circuit-session-pins.ts',
+  'src/server/runtime/llm/provider-circuit-spillover.ts',
   'src/server/runtime/llm/provider-circuit.ts',
   'src/server/runtime/llm/provider-core-pool.ts',
   'src/server/runtime/llm/provider-failure-classifier.ts',

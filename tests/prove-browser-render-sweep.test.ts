@@ -125,6 +125,7 @@ function host(
     personas: ['alice', 'bob'],
     credentialOf: p => p,
     port,
+    log: undefined,
     budget: { remainingMs },
     attestationNonce: 'sweep-nonce-0123456789abcdef',
     emitCounter: name => void counters.push(name),
@@ -138,7 +139,7 @@ describe('cross-principal render sweep', () => {
     const { port, visits } = fakePort(clock, () => ({}))
     const ledger = [exchange('alice', 'GET', '/comments'), exchange('bob', 'GET', '/comments')]
     const { h, counters } = host(ledger, port)
-    const twins = await capturePrewriteTwins(h, 'alice')
+    const twins = await capturePrewriteTwins(h, 'alice', 'POST /comments')
     const write = exchange('alice', 'POST', '/comments', 201)
     ledger.push(write, exchange('alice', 'GET', '/comments/42'))
     clock.now = 1_500
@@ -175,7 +176,7 @@ describe('cross-principal render sweep', () => {
     )
     const ledger = [exchange('alice', 'GET', '/feed'), exchange('bob', 'GET', '/feed')]
     const { h } = host(ledger, port)
-    const twins = await capturePrewriteTwins(h, 'alice')
+    const twins = await capturePrewriteTwins(h, 'alice', 'POST /comments')
     const write = exchange('alice', 'POST', '/feed', 201)
     ledger.push(write)
     afterWrite = true
@@ -321,7 +322,7 @@ describe('cross-principal render sweep', () => {
       exchange('bob', 'GET', '/denied', 403),
     ]
     const { h } = host(ledger, port)
-    const twins = await capturePrewriteTwins(h, 'alice')
+    const twins = await capturePrewriteTwins(h, 'alice', 'POST /comments')
     assert.ok(twins)
     const fetchedByBob = [`${ORIGIN}/both`, `${ORIGIN}/items/12345`, `${ORIGIN}/search?q=x`]
     assert.deepEqual([...twins.of('bob').keys()], fetchedByBob)
@@ -340,7 +341,7 @@ describe('cross-principal render sweep', () => {
     const ledger = ['/unsafe', '/broken', '/ok'].map(path => exchange('bob', 'GET', path))
     const dropped = async (remainingMs?: () => number | null) => {
       const { h, counters } = host(ledger, port, remainingMs)
-      const twins = await capturePrewriteTwins(h, 'alice')
+      const twins = await capturePrewriteTwins(h, 'alice', 'POST /comments')
       const name = 'coding_prove.browser_render_sweep.prewrite_twin_dropped.'
       assert.ok(counters.every(c => c.startsWith(name)))
       return { kept: twins?.of('bob').size, reasons: counters.map(c => c.slice(name.length)) }
@@ -355,7 +356,7 @@ describe('cross-principal render sweep', () => {
     const write = exchange('alice', 'POST', '/both', 201)
     const ledger = [exchange('alice', 'GET', '/both'), exchange('bob', 'GET', '/both'), write]
     const { h } = host(ledger, port)
-    const late = await capturePrewriteTwins(h, 'alice')
+    const late = await capturePrewriteTwins(h, 'alice', 'POST /comments')
     const res = await sweepCrossPrincipalRenders(
       h,
       { exchangeId: write.exchangeId, handle: HANDLE, completedAtMs: 0 },

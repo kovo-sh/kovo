@@ -158,9 +158,15 @@ export function startForTest(
   t: Pick<TestContext, 'after'>,
   file: string,
   args: readonly string[],
-  options: { readonly cwd: string; readonly env: NodeJS.ProcessEnv },
+  options: {
+    readonly cwd: string
+    readonly env: NodeJS.ProcessEnv
+    /** `pipe`: the test ends the child's stdin itself, as a signal it can wait for (default: an empty one). */
+    readonly stdin?: 'ignore' | 'pipe'
+  },
 ): RunningChild {
-  const child = spawnGroupForTest(t, file, args, { ...options, stdio: ['ignore', 'pipe', 'pipe'] })
+  const { cwd, env, stdin = 'ignore' } = options
+  const child = spawnGroupForTest(t, file, args, { cwd, env, stdio: [stdin, 'pipe', 'pipe'] })
   let text = ''
   child.stdout?.setEncoding('utf8').on('data', (chunk: string) => (text += chunk))
   child.stderr?.setEncoding('utf8').on('data', (chunk: string) => (text += chunk))

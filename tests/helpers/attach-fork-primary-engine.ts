@@ -25,7 +25,7 @@ export const PRIMARY_IMAGE = `sha256:${'c'.repeat(64)}`
 export const DATA_MOUNT = { Type: 'volume', Name: 'app-a_state', Destination: '/data', RW: true }
 const ORIGIN = 'http://127.0.0.1:18080'
 const PRIMARY_ID = 'a'.repeat(64)
-const DB_ID = 'b'.repeat(64)
+export const DB_ID = 'b'.repeat(64)
 
 export const nameOfRun = (argv: readonly string[]): string => argv[argv.indexOf('--name') + 1] ?? ''
 export const isForkRun = (argv: readonly string[]): boolean =>
@@ -39,7 +39,7 @@ export const isStateCopy = (argv: readonly string[]): boolean =>
 export const isOwnCopy = (argv: readonly string[]): boolean =>
   argv[0] === 'run' &&
   nameOfRun(argv).startsWith('kovo-lab-volclone-') &&
-  flagValues(argv, '--mount').some(m => m.includes('-apps0-') && m.includes('/kovo-baseline'))
+  flagValues(argv, '--mount').some(m => m.includes('-opaques0-') && m.includes('/kovo-baseline'))
 export const isVolumeCreate = (argv: readonly string[], prefix: string): boolean =>
   argv[0] === 'volume' && argv[1] === 'create' && (argv.at(-1) ?? '').startsWith(prefix)
 
@@ -64,7 +64,8 @@ export async function attachedStack(
     ) => Promise<string>
     /** Runs on every health request the booted fork answers. */
     readonly onHealth?: () => void
-    readonly stopped?: readonly PgForkEngineHost[]
+    /** Other running containers on no live network, read on every call (a test may start one mid-run). */
+    readonly others?: readonly PgForkEngineHost[]
   },
 ) {
   const stateDir = mkdtempSync(join(tmpdir(), 'kqa-owner-'))
@@ -76,7 +77,7 @@ export async function attachedStack(
   const pg = pgForkEngine({
     network: 'app-a_backend',
     servers: [{ container: DB_ID, aliases: ['db'] }],
-    stopped: opts.stopped,
+    others: opts.others,
   })
   const env = ['DATABASE_URL=postgres://app:pw@db:5432/appdb']
   const portsOn = (hostPort: string) => ({

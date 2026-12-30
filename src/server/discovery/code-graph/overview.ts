@@ -4,10 +4,12 @@
  * ready-to-run example commands built from those frequencies. Pure counting over the graph; no heuristics.
  */
 import { DatabaseSync, type SQLOutputValue } from 'node:sqlite'
+import type { RepoWalkSkipReason, SourceFileCoverage } from '../repo-walk.ts'
 import { codeGraphGaps } from './coverage.ts'
 import { tierToRank } from './grammar-fields.ts'
 import { rowOf, rowsOf } from './schema.ts'
 
+const PATH = { path: 'str' } as const
 const COUNT = { head: 'str', c: 'int' } as const
 const HEAD = { role: 'str', head: 'str', c: 'int', path: 'str', line: 'int' } as const
 
@@ -50,20 +52,37 @@ export function renderHeaderHeads(dbPath: string): string {
   }
 }
 
+/** One repo-relative source path of the graph; for `max_depth` it is the directory the walk did not enter. */
+export interface GraphSource {
+  readonly path: string
+  readonly coverage: SourceFileCoverage
+}
+
 /**
- * Every source file of the graph at `dbPath`, repo-relative, in path order: the indexed ones, and the ones it only lists
- * as `no_grammar` gaps.
+ * The gaps that name first-party source the checkout still holds in readable form. A `walk_budget` row names whichever
+ * path came next, unclassified, so it is no source fact.
  */
-export function readGraphSourceFiles(dbPath: string): string[] {
+const LISTED_ONLY_REASONS = [
+  'max_depth',
+  'no_grammar',
+  'oversize',
+] as const satisfies readonly RepoWalkSkipReason[]
+
+/** Every source path of the graph at `dbPath`: the indexed files, then the ones it only lists, per reason. */
+export function readGraphSourceFiles(dbPath: string): GraphSource[] {
   const db = new DatabaseSync(dbPath, { readOnly: true })
   try {
-    const rows = db
-      .prepare(
-        `SELECT path FROM files
-         UNION SELECT path FROM coverage_gaps WHERE reason = 'no_grammar' ORDER BY path`,
-      )
-      .all()
-    return rowsOf(rows, { path: 'str' }).map(r => r.path)
+    const indexed = rowsOf(db.prepare('SELECT path FROM files ORDER BY path').all(), PATH)
+    const gapsOf = db.prepare('SELECT path FROM coverage_gaps WHERE reason = ? ORDER BY path')
+    return [
+      ...indexed.map(({ path }): GraphSource => ({ path, coverage: { kind: 'indexed' } })),
+      ...LISTED_ONLY_REASONS.flatMap(reason =>
+        rowsOf(gapsOf.all(reason), PATH).map(({ path }): GraphSource => ({
+          path,
+          coverage: { kind: 'listed_only', reason },
+        })),
+      ),
+    ]
   } finally {
     db.close()
   }

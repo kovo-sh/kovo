@@ -28,13 +28,14 @@ export interface AuthBrowserDriverFake {
 export const asAuthBrowserDriver = (fake: AuthBrowserDriverFake): AuthBrowserDriver =>
   fake as unknown as AuthBrowserDriver
 
-/** `locator.evaluateAll` of a fake's one input: only its form owner is scripted, and nothing lies over it. */
+/** `locator.evaluateAll` of a fake's one input: only its form owner is scripted, no button is off and nothing lies over it. */
 export const evaluateFieldOf =
   (form: object | null): AuthBrowserLocator['evaluateAll'] =>
   async fn =>
     fn([
       {
         form,
+        ...{ checkVisibility: () => true, getRootNode: () => ({ querySelectorAll: () => [] }) },
         scrollIntoView: () => {},
         getBoundingClientRect: () => ({ x: 0, y: 0, width: 0, height: 0 }),
         ownerDocument: { elementFromPoint: () => null },

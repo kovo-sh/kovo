@@ -26,5 +26,5 @@ export const StepLink = ({ stepId, children }: { stepId: string; children: React
 
 /** An agent's chat, in place of the step. */
 export const AgentLink = ({ agentId, children }: { agentId: string; children: ReactNode }) => (
-  <PanelLink change={{ agent: agentId, turn: undefined, step: undefined }}>{children}</PanelLink>
+  <PanelLink change={{ agent: agentId, turn: undefined, part: undefined, step: undefined }}>{children}</PanelLink>
 )

@@ -293,6 +293,7 @@ export const hopFactsOf = (hop: RouteHop | undefined) => ({
   fork: hop === undefined ? null : exchangeUniverseIdOf(hop.fork),
   opId: hop?.opId ?? null,
   surfacePath: hop?.surfacePath ?? null,
+  wireRoute: hop?.wireRoute ?? null,
 })
 
 export type RouteUniverse = EgressUniverse['kind']

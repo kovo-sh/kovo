@@ -68,10 +68,15 @@ describe('1. a value handed from one fork to another', () => {
         assert.equal(clauseOf(shows(shown), sends(token)), 'shown_value_presented', shown)
   })
 
-  test('CLEAN: a bare long word may be a letters-only token, wherever the read presents it', () => {
-    const word = 'workspaces'
-    for (const read of [sends(word), fact('p', 'fork-b', { path: `/api/${word}/config` })])
-      assert.equal(clauseOf(shows(word), read), 'shown_value_presented')
+  test('CLEAN: a long run of letters nobody can speak may be a token, wherever the read presents it', () => {
+    const presenting = (word: string) => [
+      sends(word),
+      fact('p', 'fork-b', { path: `/api/${word}/config` }),
+    ]
+    for (const read of presenting('crmwrkspcs'))
+      assert.equal(clauseOf(shows('crmwrkspcs'), read), 'shown_value_presented')
+    for (const read of presenting('workspaces'))
+      assert.equal(clauseOf(shows('workspaces'), read), null, 'TP: a spoken word is none')
   })
 
   test('CLEAN: an answer that hides a value, or that nobody can read, still counts', () => {

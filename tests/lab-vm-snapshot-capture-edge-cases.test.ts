@@ -28,7 +28,7 @@ import { promisify } from 'node:util'
 import { RunScope } from '../src/server/core/fx/run-scope.ts'
 import { LAB_PROXY_IMAGE_DEFAULT } from '../src/server/lab-proxy.ts'
 import { listenDisposableStream } from '../src/server/runtime/disposable-handles.ts'
-import type { PgForkBridgePeer } from '../src/server/runtime/lab/lab-fork-pg-peers.ts'
+import type { ForkBridgePeer } from '../src/server/runtime/lab/lab-fork-pg-bridge.ts'
 import { SQLITE_HELPER_IMAGE } from '../src/server/runtime/lab/db-plant-sqlite-client.ts'
 import { createDbPlant } from '../src/server/runtime/lab/db-plant.ts'
 import { eligibleOn } from '../src/server/runtime/lab/lab-fork-snapshot-host.ts'
@@ -53,7 +53,13 @@ import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 import { claimPort } from './helpers/claimed-port.ts'
 import { attachedSqliteLab } from './helpers/attached-sqlite-lab.ts'
 import { FRESH_STATE } from './helpers/fork-db-ports.ts'
-import { NO_RUN_RELAYS, published, routedBy } from './helpers/vm-host-artifacts.ts'
+import {
+  NO_RUN_RELAYS,
+  appNetworkOf,
+  peerOn,
+  published,
+  routedBy,
+} from './helpers/vm-host-artifacts.ts'
 
 const exec = promisify(execFile)
 const HOST_ID = `sha256:${'a'.repeat(64)}`
@@ -180,13 +186,19 @@ else { process.stderr.write('No such image: ' + images); process.exitCode = 1 }
   it('stages the SQLite helper for a SQLite database, and for no server', async t => {
     const candidate = await sqliteCandidate(t)
     assert.deepEqual(snapshotPodOf(candidate, GUEST, []).cachedImages, [SQLITE_HELPER_IMAGE])
-    const pg = { kind: 'frozen', servers: [{ spec: { image: 'app-1-db:16' } }] }
-    const sql = { kind: 'cloned_server', servers: pg.servers }
-    const s0 = { ...candidate.s0, sql } as unknown as SnapshotCandidate['s0']
+    const servers = [{ spec: { image: 'app-1-db:16' } }]
+    const s0 = {
+      ...{ ...candidate.s0, servers, observers: [{ kind: 'server' }] },
+    } as unknown as SnapshotCandidate['s0']
     const served = snapshotPodOf({ ...candidate, s0 }, GUEST, [])
     assert.deepEqual(served.cachedImages, [])
     assert.ok(served.images.includes('app-1-db:16'))
     assert.equal(served.images.includes(SQLITE_HELPER_IMAGE), false)
+    // Beside a server it is staged all the same.
+    const both = { ...candidate.s0, servers } as unknown as SnapshotCandidate['s0']
+    const mixed = snapshotPodOf({ ...candidate, s0: both }, GUEST, [])
+    assert.deepEqual(mixed.cachedImages, [SQLITE_HELPER_IMAGE])
+    assert.ok(mixed.images.includes('app-1-db:16'))
   })
 
   it('runs the helper beside distroless-sqlite-app by the id the guest loaded it under', async t => {
@@ -200,7 +212,7 @@ else { process.stderr.write('No such image: ' + images); process.exitCode = 1 }
     })
     assert.equal(guestImageOf(map, SQLITE_HELPER_IMAGE), GUEST_ID)
     const live = { engine: 'sqlite', container: 'app', file: '/data/app.db' } as const
-    const reason = 'sibling_private_sqlite_unobserved'
+    const reason = 'dsn_unread'
     const detail = 'sqlite@sidecar-a: /state/s.db'
     const gaps = [{ permanence: 'standing', reason, detail }] as const
     const sql = guestSqlOf({ kind: 'sql', connections: [live], gaps }, map)
@@ -291,7 +303,7 @@ describe('the reader of a live volume', () => {
   const reader = (image = 'relay:1', volume = VOLUME, name = 'kovo-lab-volread-1') =>
     volumeReaderArgv(
       { volume, mountedAt: '/kovo-from', entry: '.' },
-      { image, name, labels: ['--label', 'dev.kovo.lab=1'] },
+      { image, name, labels: ['--label', 'dev.kovo.lab=1'], reader: { kind: 'root' } },
     )
   const admits = (argv: readonly string[], role: SandboxRuleRole = 'lab'): boolean => {
     try {
@@ -528,16 +540,16 @@ describe('a live peer the sensors descriptor attests', () => {
     })
     assert.equal((await lab.port.fork(AbortSignal.timeout(10_000), FRESH_STATE)).kind, 'forked')
     const candidate = seen[0] ?? assert.fail('the coordinator asked for no eligibility')
-    const { networkName } = candidate.target
+    const networkName = appNetworkOf(candidate)
     const doc = (ip: string, ports: object | null, id = container) => ({
       Id: id,
       Config: { ExposedPorts: ports },
-      NetworkSettings: { Ports: {}, Networks: { [networkName]: { IPAddress: ip } } },
+      NetworkSettings: { Ports: {}, Networks: { app: { NetworkID: networkName, IPAddress: ip } } },
     })
     const ask = async (
       answer: () => object,
       peerRoute: GuestPeerRoute,
-      attestedBy: PgForkBridgePeer['attestedBy'] = 'sensors_descriptor',
+      attestedBy: ForkBridgePeer['attestedBy'] = 'sensors_descriptor',
     ) => {
       const asked: string[][] = []
       const run = async (argv: readonly string[]): Promise<string> => {
@@ -545,7 +557,8 @@ describe('a live peer the sensors descriptor attests', () => {
         return JSON.stringify(answer())
       }
       const { io } = candidate
-      const peers = [{ container, name: 'app-1-lab-idp', aliases: ['idp'], attestedBy }]
+      const peer = { container, name: 'app-1-lab-idp', aliases: ['idp'], attestedBy }
+      const peers = [peerOn(candidate, peer)]
       const out = await eligibleOn(
         host,
         {

@@ -3,7 +3,7 @@
  * dispatch:
  *   - an access verdict answers for the persona its probe was sent as, never for another one served there;
  *   - a read served to an account another route refused names that account;
- *   - unsent writes take turns between resource families, the source-spelled ones first;
+ *   - unsent writes take turns between resource families, the source-spelled ones in turns with the rest;
  *   - the prompts say what is never scored, when to fan out and to try unauthenticated, and gate nothing.
  */
 import assert from 'node:assert/strict'
@@ -327,7 +327,7 @@ describe('unsent_mutating_ops takes turns between resource families', () => {
     )
   })
 
-  it('source-spelled writes of every family come before any spec-only one', (t: TestContext) => {
+  it('source-spelled and spec-only writes take turns, the spelled one first', (t: TestContext) => {
     const dir = mkdtempSync(join(tmpdir(), 'p68-2-'))
     t.after(() => rmSync(dir, { recursive: true, force: true }))
     const repoRoot = join(dir, 'repo')
@@ -344,10 +344,10 @@ describe('unsent_mutating_ops takes turns between resource families', () => {
     assert.equal(out.kind, 'registered')
     assert.deepEqual(s.unsent().slice(0, 5), [
       'POST /keys/:id',
-      'POST /seats',
-      'POST /keys/:id/rotate',
       'DELETE /api/v1/hooks/:id',
+      'POST /seats',
       BULK[0],
+      'POST /keys/:id/rotate',
     ])
   })
 })
@@ -404,9 +404,14 @@ describe('prompt facts, never gates', () => {
     const s = surface()
     s.answer('GET /summary', 'mia', 200)
     const work = () => ({ ...s.adapter.tally().openWork, openLeadsCount: 0 })
-    assert.equal(renderOpenWorkCounts(work()), 'unproved_2xx_reads=1')
+    assert.equal(
+      renderOpenWorkCounts(work()),
+      'unproved_2xx_reads=1 unproved_input_execution=1 unproved_header_contract=1',
+    )
     s.answer('POST /summary', 'mia', 201)
-    const counts = 'untried_2xx_writes=1 unsettled_2xx_writes=1 unproved_2xx_reads=1'
+    const counts =
+      'untried_2xx_writes=1 unsettled_2xx_writes=1 unproved_2xx_reads=1 unproved_input_execution=2 ' +
+      'unproved_header_contract=2 untried_input_execution_writes=1 untried_header_contract_writes=1'
     assert.equal(renderOpenWorkCounts(work()), counts)
     assert.equal(
       renderOpenWorkCounts({ ...work(), unreadDirsCount: 2, openLeadsCount: 3 }),

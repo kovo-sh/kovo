@@ -55,7 +55,8 @@ export type TemporalRoundAblation =
   /** The ablation arms, and the replay (with its anonymous control) that settles in place of `superseded`. */
   | {
       readonly kind: 'sent'
-      readonly superseded: SupersededReplay
+      /** `null`: the round's own replay settles it. */
+      readonly superseded: SupersededReplay | null
       readonly replay: RecordedRoundExchange
       /** The anonymous control of `replay`'s very request (the round's own, unless the request changed). */
       readonly anonControl: RecordedRoundExchange
@@ -179,30 +180,29 @@ export function typedDeltaEffectOf(
 }
 
 /**
- * {@link typedDeltaEffectOf} of a replay the host sent again: both writes are deltas of the one created entity, so the
- * effect cites a round for each, and neither is a stray write in the other's window.
+ * {@link typedDeltaEffectOf} of a replay the host sent more than once (`copies`: the one it superseded, or the one with
+ * part of the login): each write is a delta of the one created entity, so the effect cites a round for each, in host
+ * order. Every copy is `named`: none is the entity's create, nor a stray write in another's window.
  */
 function replayedDeltaEffectOf(
   round: CausalDeltaEffectRound,
   probe: RecordedRoundExchange,
-  superseded: SupersededReplay | null,
+  copies: readonly RecordedRoundExchange[],
   named: ReadonlySet<string>,
 ): TypedDeltaEffectArming {
-  if (superseded === null) return typedDeltaEffectOf(round, probe, named)
-  // The first replay may answer with the entity it changed: it never stands for the entity's create.
-  const exchanges = round.exchanges.filter(e => e !== superseded.replay)
-  const again = typedDeltaEffectOf({ ...round, exchanges }, probe, named)
-  if (again.kind !== 'armed') return again
-  const first = typedDeltaEffectOf(round, superseded.replay, named)
-  if (first.kind !== 'armed' || first.effect.create !== again.effect.create) return again
-  const stray = new Set(first.effect.otherWrites)
+  const own = typedDeltaEffectOf(round, probe, named)
+  if (own.kind !== 'armed') return own
+  const writes = [...copies, probe].sort((a, b) => a.seq - b.seq)
+  const effects = writes.flatMap(write => {
+    const armed = write === probe ? own : typedDeltaEffectOf(round, write, named)
+    return armed.kind === 'armed' && armed.effect.create === own.effect.create ? [armed.effect] : []
+  })
   return {
     kind: 'armed',
     effect: {
-      ...again.effect,
-      hostMints: [...first.effect.hostMints, ...again.effect.hostMints],
-      rounds: [...first.effect.rounds, ...again.effect.rounds],
-      otherWrites: again.effect.otherWrites.filter(id => stray.has(id)),
+      ...own.effect,
+      hostMints: effects.flatMap(e => e.hostMints),
+      rounds: effects.flatMap(e => e.rounds),
     },
   }
 }
@@ -221,10 +221,18 @@ export function buildTemporalRevocationCausalRequest(
     ...Object.values(core).map(a => a.exchangeId),
     ...scopeArmIds(revocationScope),
     ...ablationArmIds(credentialAblation),
-    // A refusal, like the control that replaced it; the kernel adds it back to the other writes if it was none.
-    ...(superseded === null ? [] : [superseded.anonControl.exchangeId]),
+    // The replay and control the host sent again. The kernel reads the ledger itself: it adds back to the other writes
+    // a replay that was a write and is no cited round, and a control that was no refusal.
+    ...(superseded === null
+      ? []
+      : [superseded.replay.exchangeId, superseded.anonControl.exchangeId]),
   ])
-  const typed = replayedDeltaEffectOf(round, probe, superseded, named)
+  const alone =
+    credentialAblation.kind === 'isolated_subset' ? credentialAblation.replaySubset : null
+  const copies = round.exchanges.filter(
+    e => e.exchangeId === superseded?.replay.exchangeId || e.exchangeId === alone,
+  )
+  const typed = replayedDeltaEffectOf(round, probe, copies, named)
   if (typed.kind === 'unarmed') return typed
   const effect: TemporalRevocationCausalRequest['effect'] =
     typed.kind === 'armed'

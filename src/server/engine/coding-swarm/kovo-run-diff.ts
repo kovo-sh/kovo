@@ -64,7 +64,8 @@ export function renderRoundRawFacts(f: RoundRawFacts): string {
 /** `PATCH /api/me bio -> GET /team viewer=bob excerpt=`<td>[mint]&lt;</td>``: raw page bytes, no judgement of them. */
 function renderSinkLanding(l: SinkLanding): string {
   const earlier = l.presentBeforeWrite ? ' present_before_write' : ''
-  const head = `${l.writeOp} ${l.field} -> GET ${l.sinkPage} viewer=${l.viewer ?? 'anonymous'}${earlier}`
+  const at = l.context.kind === 'json_field' ? ` ${l.context.path}` : ''
+  const head = `${l.writeOp} ${l.field} -> ${l.sinkMethod} ${l.sinkPage}${at} viewer=${l.viewer ?? 'anonymous'}${earlier}`
   return `${head} excerpt=\`${l.excerpt}\``
 }
 

@@ -1,7 +1,8 @@
 /**
  * The dispatcher pre-check on this worktree with the real clean-twin fuzzer (split from
  * `tests/kernel-clean-twin-fuzzer-precheck.test.ts`): its production argv (`--fast`) passes, pinning the real CLI's
- * summary: all seven BMC families, no unrealized cell, no retired-grid lane.
+ * summary: all seven BMC families, no unrealized cell, no retired-grid lane. It reads a small corpus: the same argv plus
+ * the noise lane passes the whole one in `tests/pre-enqueue-clean-twin-fuzz.test.ts`.
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -11,7 +12,9 @@ import { after, describe, test } from 'node:test'
 
 import { CLEAN_TWIN_FUZZER_REL } from '../scripts/lib/kernel-clean-twin-precheck.mts'
 import { cleanTwinPrecheckHarness } from './helpers/clean-twin-precheck-harness.ts'
+import { SMALL_CORPUS } from './helpers/clean-twin-small-corpus.ts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
+import { corpusDirOf } from './helpers/small-fuzz-run.ts'
 
 const scratch = mkdtempSync(join(tmpdir(), 'clean-twin-precheck-real-'))
 after(() => rmSync(scratch, { recursive: true, force: true }))
@@ -19,7 +22,9 @@ after(() => rmSync(scratch, { recursive: true, force: true }))
 describe('cleanTwinFuzzPrecheck (dispatcher pre-R3-05 hook, real spawn)', () => {
   const { runRealLane } = cleanTwinPrecheckHarness(scratch)
   test('the real fuzzer on this worktree passes the pre-check (the --fast summary)', () => {
-    const { lines, ms, stderr } = runRealLane(CLEAN_TWIN_FUZZER_REL, join(scratch, 'state-real'))
+    const corpus = corpusDirOf(join(scratch, 'corpus'), SMALL_CORPUS)
+    const state = join(scratch, 'state-real')
+    const { lines, ms, stderr } = runRealLane(CLEAN_TWIN_FUZZER_REL, state, corpus)
     const name = 'clean-twin-fuzzer-fast-cli'
     checkPerfBudget({ file: import.meta.filename, name, ms, budgetMs: 5000 })
     const pass = lines.find(l => l.includes('KERNEL_CLEAN_TWIN_FUZZ_PASS job=fuzz-stream '))

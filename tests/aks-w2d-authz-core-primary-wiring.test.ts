@@ -61,15 +61,15 @@ describe('the kernel facade binds the wire RBAC core', () => {
     })
 })
 
-/** Mia reads Olga's report in its one spelling; `again`: she re-reads her own report between the plant and the probe. */
-const singleRoute = (again: boolean): string => `
+/** Mia reads Olga's report in its one spelling; `hop`: her extra read (a suffix of her own report) between the plant and the probe. */
+const singleRoute = (hop: '' | '/comments' | null): string => `
 const make = async (who, note) =>
   (await (await kovo.user(who).fetch('/api/reports', { method: 'POST', json: { note } })).json()).id
 const own = await make('mia', 'mine')
 await kovo.user('mia').fetch('/api/reports/' + own)
 const id = await make('olga', String(kovo.mint('victimCanary')))
 await kovo.user('olga').fetch('/api/reports/' + id)
-${again ? "await kovo.user('mia').fetch('/api/reports/' + own)" : ''}
+${hop === null ? '' : `await kovo.user('mia').fetch('/api/reports/' + own + '${hop}')`}
 await kovo.probe(() => kovo.user('mia').fetch('/api/reports/' + id))
 `
 
@@ -86,7 +86,7 @@ describe('a foreign read on an attested fork', () => {
   }
 
   test('a read nobody was ever refused is an open policy, never a confirmation', async () => {
-    const r = await proveOnForks({ ...round, script: singleRoute(false), guard: 'none' })
+    const r = await proveOnForks({ ...round, script: singleRoute(null), guard: 'none' })
     assert.equal(r.out.confirmed, false, r.why)
     assert.equal(r.out.reasonCode, 'effect_policy_open', r.why)
     assert.ok(r.rows.length > 0, r.why)
@@ -125,15 +125,24 @@ describe('a foreign read on an attested fork', () => {
   })
 
   test('clean twin: a guarded report confirms nothing and reopens nothing', async () => {
-    const r = await proveOnForks({ ...round, script: singleRoute(false), guard: 'decoded_path' })
+    const r = await proveOnForks({ ...round, script: singleRoute(null), guard: 'decoded_path' })
     assert.equal(r.out.confirmed, false, r.why)
     assert.equal(r.counters[REOPENED], undefined, r.why)
     assertReplays(r)
   })
 
+  test('her own report re-read in the window leaves the round closed: open policy, never confirmed', async () => {
+    const r = await proveOnForks({ ...round, script: singleRoute(''), guard: 'none' })
+    assert.equal(r.out.confirmed, false, r.why)
+    assert.equal(r.out.reasonCode, 'effect_policy_open', r.why)
+    const refusals = Object.keys(r.counters).filter(k => k.includes('.authz_effect.refused.'))
+    assert.deepEqual(refusals, [], r.why)
+    assertReplays(r)
+  })
+
   test('a round the core refuses keeps its own settlement and its replayable capsules', async () => {
-    const r = await proveOnForks({ ...round, script: singleRoute(true), guard: 'none' })
-    const refused = 'coding_prove.authz.authz_effect.refused.in_fork_intervening_safe_read'
+    const r = await proveOnForks({ ...round, script: singleRoute('/comments'), guard: 'none' })
+    const refused = 'coding_prove.authz.authz_effect.refused.in_fork_intervening_mutation'
     assert.ok((r.counters[refused] ?? 0) > 0, r.why)
     assert.equal(r.out.reasonCode, 'effect_policy_open', r.why)
     assert.equal(r.out.confirmed, false, r.why)

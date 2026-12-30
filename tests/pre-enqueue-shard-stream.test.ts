@@ -27,6 +27,7 @@ import { deliverGateBatch, LOCAL_SHARD_HOST } from '../scripts/lib/gate-batch-di
 import { runStreamedShards } from '../scripts/lib/pre-enqueue-shard-run.mts'
 import { resolveFastTestJobs } from '../scripts/lib/preflight-test-select.ts'
 import { shardVerdict } from '../scripts/lib/pre-enqueue-tree-result.mts'
+import { openFiles } from '../scripts/lib/tests-only-failures.mts'
 import { spawnAsync } from './helpers/spawn-async.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')
@@ -79,9 +80,10 @@ async function shard(
   const env = {
     ...base,
     KOVO_ALLOW_LOCAL_HEAVY: '1',
-    KOVO_CACHE_DIR: join(repo, '.cache'),
+    // Bytecode and guard derivations of the shards before this one, never the host's.
+    KOVO_CACHE_DIR: join(scratch, 'cache'),
     KOVO_DATA_DIR: join(repo, '.data'),
-    KOVO_FAST_TEST_COMPILE_CACHE: '0',
+    KOVO_FAST_TEST_COMPILE_CACHE: join(scratch, 'compile-cache'),
     KOVO_FAST_TEST_JOBS: '2',
     KOVO_FAST_TEST_TIMINGS: '0',
     KOVO_FLAKE_LEDGER: join(repo, '.flakes.jsonl'),
@@ -124,6 +126,8 @@ async function shard(
         cancel: () => stop.abort(),
       }
     },
+    refused: () => false,
+    secondRun: () => null,
     verdict: (s, status, attests) =>
       shardVerdict(status, readFileSync(s.logPath, 'utf8'), 'n1', attests, true),
     say: () => {},
@@ -201,6 +205,23 @@ test('bundle', () => void readFileSync('build/server/server.js'))
   const red = (await shard(t, 'unbuilt', suites, [ok], [[consumer]])).only.result
   assert.ok(red.kind === 'conclusive' && !red.value.ok, JSON.stringify(red))
   assert.match(red.value.detail, /npm run build did not produce the production server bundle/)
+})
+
+test('the receipt counts the cases of every file, so one that skipped some is told apart', async t => {
+  const [ok, part, red] = ['tests/ok.test.ts', 'tests/part.test.ts', 'tests/red.test.ts']
+  const suites = { [ok]: PASS, [part]: `${PASS}test('needs a daemon', { skip: true }, () => {})\n` }
+  const green = (await shard(t, 'cases', suites, [ok], [[part]])).only.result
+  assert.ok(green.kind === 'conclusive' && green.value.ok, JSON.stringify(green))
+  assert.deepEqual(
+    openFiles(green.value, [ok, part]).map(o => [o.file, o.why]),
+    [[part, 'skipped']],
+  )
+  const failed = (await shard(t, 'cases-red', { ...suites, [red]: failing('boom') }, [red], [[ok]]))
+    .only.result
+  assert.ok(failed.kind === 'conclusive' && !failed.value.ok, JSON.stringify(failed))
+  const [open, ...others] = openFiles(failed.value, [red, ok])
+  assert.deepEqual([open?.file, open?.why, others], [red, 'failed', []])
+  assert.match(open?.reason ?? '', /boom/)
 })
 
 type Result = { file: string; ok: boolean }

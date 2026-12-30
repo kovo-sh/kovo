@@ -361,7 +361,7 @@ export class RunSurfaceLedger {
     this.routeDirs.clear()
   }
 
-  /** Specs and sources write templates; a browser frame is one concrete request. */
+  /** Specs and sources write templates; a browser frame or a sign-in is one concrete request. */
   private discoveredIdentityOf(discovery: SurfaceDiscovery): OperationIdentityResult {
     switch (discovery.source) {
       case 'declared_spec':
@@ -370,6 +370,7 @@ export class RunSurfaceLedger {
       case 'source_attested':
         return sourceIdentityOf(discovery)
       case 'wire_index':
+      case 'auth_custody':
         return this.identityOf(discovery)
       default:
         return assertNever(discovery.source)

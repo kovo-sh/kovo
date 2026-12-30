@@ -4,7 +4,7 @@
  *   - callers asking the same at once cost the engine one survey, whose container inspects are batched;
  *   - a caller that asks while a survey runs is answered by the next one, never by reads older than its request;
  *   - a caller that aborts leaves alone: the survey goes on for the others, and is aborted once nobody waits;
- *   - a peer the batched inspect does not settle refuses the fork (`fork_peers_unattested`), whatever its position.
+ *   - a container the batched inspect does not settle refuses the fork (`fork_peers_unattested`), whatever its position.
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -24,6 +24,8 @@ import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts
 import { bareRefusal } from './helpers/bare-refusal.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 import { idOf } from './helpers/pg-fork-server-engine.ts'
+import { wholeInspect } from './helpers/whole-inspect.ts'
+import type { LiveNetworkId } from '../src/server/runtime/lab/lab-fork-stack-closure.ts'
 import { hostForkIo } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
 
 const RUN = 'run-shared-survey'
@@ -39,29 +41,26 @@ const batchOf = (argv: Argv): readonly string[] | null =>
   argv[0] === 'inspect' && !argv.includes('--format') ? argv.slice(3) : null
 /** The listing every survey starts with. */
 const isPs = (argv: Argv): boolean => argv[0] === 'ps' && argv.includes('--all')
-/** The listing that finds containers in the network namespace of another. */
-const isRunningPs = (argv: Argv): boolean => argv[0] === 'ps' && !argv.includes('--all')
-const isListing = (argv: Argv): boolean => argv[0] === 'network' && argv.at(-1) === NETWORK
-
-const docOf = (name: string) => ({
-  Id: idOf(name),
-  Name: `/${name}`,
-  State: { Status: 'running', Running: true },
-  Config: {
-    Labels:
-      name === PRIMARY.name
-        ? {}
-        : { 'dev.kovo.lab': '1', 'dev.kovo.run': RUN, 'dev.kovo.role': 'proxy' },
-  },
-  Mounts: [],
-  NetworkSettings: { Networks: { [NETWORK]: { Aliases: [`svc-${name}`], DNSNames: [] } } },
-})
+const docOf = (name: string) =>
+  wholeInspect({
+    Id: idOf(name),
+    Name: `/${name}`,
+    Config: {
+      Labels:
+        name === PRIMARY.name
+          ? {}
+          : { 'dev.kovo.lab': '1', 'dev.kovo.run': RUN, 'dev.kovo.role': 'proxy' },
+    },
+    Mounts: [],
+    NetworkSettings: { Networks: { [NETWORK]: { Aliases: [`svc-${name}`], DNSNames: [] } } },
+  })
 const peersOf = (names: readonly string[]) => ({
   kind: 'admitted',
   peers: names
     .map(name => ({
       ...{ container: idOf(name), name, aliases: [`svc-${name}`] },
       attestedBy: 'run_egress_sink' as const,
+      endpoints: [{ network: `net-${NETWORK}` as LiveNetworkId, aliases: [`svc-${name}`] }],
     }))
     .sort((a, b) => a.container.localeCompare(b.container)),
 })
@@ -81,9 +80,7 @@ function engineOf(t: TestContext) {
   const calls: string[][] = []
   const answerOf = (argv: Argv): string => {
     const names = [PRIMARY.name, ...state.relays]
-    if (isPs(argv) || isRunningPs(argv)) return names.map(idOf).join('\n')
-    if (isListing(argv))
-      return JSON.stringify(Object.fromEntries(names.map(name => [idOf(name), { Name: name }])))
+    if (isPs(argv)) return names.map(idOf).join('\n')
     if (argv[0] === 'info') return JSON.stringify({ Name: hostname(), DockerRootDir: tmpdir() })
     assert.equal(argv[0], 'inspect', argv.join(' '))
     const batch = batchOf(argv)
@@ -113,8 +110,8 @@ function engineOf(t: TestContext) {
   const mountCache = new LabForkMountCache()
   /** A fresh object per call, as every launch builds its own. */
   const inputOf = (over: Partial<IsolatedForkInput> = {}): IsolatedForkInput => ({
-    ...{ runId: RUN, networkName: NETWORK, otherNetworks: [], primary: { ...PRIMARY } },
-    ...{ primaryMounts: [], replacedMounts: [], servers: [], mountCache, signal: signal() },
+    ...{ runId: RUN, primary: { ...PRIMARY }, hostOwnedMounts: [] },
+    ...{ primaryMounts: [], servers: [], mountCache, signal: signal() },
     siblings: new Set<string>(),
     externalBridgePeerIds: new Set<string>(),
     ...over,
@@ -139,22 +136,14 @@ function holdFirst(h: ReturnType<typeof engineOf>, matches: (argv: Argv) => bool
   return { reached: reached.promise, release: () => gate.resolve() }
 }
 
-test('10 overlapping admissions cost one survey with one batched inspect per question', async t => {
+test('10 overlapping admissions cost one survey: one listing and one batched inspect of every container', async t => {
   const h = engineOf(t)
   const admitted = await Promise.all(Array.from({ length: 10 }, () => h.admit()))
   for (const admission of admitted) assert.deepEqual(admission, peersOf(RELAYS))
-  // One batch for every container's mounts, one for every peer's names.
   const batches = h.calls.flatMap(argv => (batchOf(argv) === null ? [] : [batchOf(argv)]))
-  assert.deepEqual(batches, [RELAYS.map(idOf), RELAYS.map(idOf)])
+  assert.deepEqual(batches, [[PRIMARY.name, ...RELAYS].map(idOf)])
   assert.equal(h.count(isPs), 1)
-  assert.equal(h.count(isRunningPs), 1)
-  assert.equal(h.count(isListing), 1)
-  const single = h.calls.filter(argv => argv[0] === 'inspect' && argv.includes('--format'))
-  assert.deepEqual(
-    single.map(argv => argv.at(-1)),
-    [PRIMARY.id],
-    'only the primary is inspected on its own',
-  )
+  assert.ok(!h.calls.some(argv => argv[0] === 'inspect' && argv.includes('--format')))
   // Nothing outlives the survey: the next caller asks the engine again.
   await h.admit()
   assert.equal(h.count(isPs), 2)
@@ -170,7 +159,7 @@ test('admissions that ask for different things never share a survey', async t =>
 test('a caller that asks while a survey runs is answered by the one after it', async t => {
   const h = engineOf(t)
   h.state.relays = ['relay-1']
-  const held = holdFirst(h, isListing)
+  const held = holdFirst(h, argv => batchOf(argv) !== null)
   const first = h.admit()
   await held.reached
   // Survey 1 has read the old network; everyone from here on must see the new one.
@@ -217,24 +206,21 @@ test('a survey nobody waits for is aborted, and a due one starts without it', as
   assert.equal(h.count(isPs), 2)
 })
 
-/** Answer the peers' batched inspect only: the mounts' batch comes before the network is listed. */
-function onPeerBatch(h: ReturnType<typeof engineOf>, answer: () => string): void {
-  let listed = false
-  h.state.answer = argv => {
-    if (isListing(argv)) listed = true
-    return listed && batchOf(argv) !== null ? answer() : undefined
-  }
+/** Answer the batched inspect of every container. */
+function onBatch(h: ReturnType<typeof engineOf>, answer: () => string): void {
+  h.state.answer = argv => (batchOf(argv) === null ? undefined : answer())
 }
 
-test('batched peers are matched by id, never by position', async t => {
+test('batched containers are matched by id, never by position', async t => {
   const h = engineOf(t)
-  onPeerBatch(h, () => JSON.stringify(RELAYS.map(docOf).reverse()))
+  onBatch(h, () => JSON.stringify([PRIMARY.name, ...RELAYS].map(docOf).reverse()))
   assert.deepEqual(await h.admit(), peersOf(RELAYS))
 })
 
-test('a batch that fails or does not answer every peer exactly once refuses the fork', async t => {
+test('a batch that fails or does not answer every container exactly once refuses the fork', async t => {
   const h = engineOf(t)
   const [one, two, three] = RELAYS.map(docOf)
+  const web = docOf(PRIMARY.name)
   const answers: Readonly<Record<string, () => string>> = {
     'daemon error': () => {
       throw new Error('Cannot connect to the Docker daemon')
@@ -242,14 +228,14 @@ test('a batch that fails or does not answer every peer exactly once refuses the 
     'not JSON': () => '[{',
     empty: () => '',
     'no list': () => JSON.stringify(one),
-    'one omitted': () => JSON.stringify([one, three]),
-    'one under another id': () => JSON.stringify([one, { ...two, Id: idOf('else') }, three]),
-    'one answered twice': () => JSON.stringify([one, two, two, three]),
-    'one without an id': () => JSON.stringify([one, { ...two, Id: undefined }, three]),
-    'one that is no document': () => JSON.stringify([one, null, three]),
+    'one omitted': () => JSON.stringify([web, one, three]),
+    'one under another id': () => JSON.stringify([web, one, { ...two, Id: idOf('else') }, three]),
+    'one answered twice': () => JSON.stringify([web, one, two, two, three]),
+    'one without an id': () => JSON.stringify([web, one, { ...two, Id: undefined }, three]),
+    'one that is no document': () => JSON.stringify([web, one, null, three]),
   }
   for (const [what, answer] of Object.entries(answers)) {
-    onPeerBatch(h, answer)
+    onBatch(h, answer)
     const refused = await Promise.all([h.admit(), h.admit()])
     assert.deepEqual(bareRefusal(refused), [UNATTESTED, UNATTESTED], what)
   }
@@ -259,24 +245,22 @@ test('a peer gone from the batch is skipped only once a fresh listing no longer 
   const h = engineOf(t)
   const lost = 'relay-2'
   const left = RELAYS.filter(name => name !== lost)
-  /** The engine lost `lost` right after the network listed it; later listings hold `then`. */
+  /** The engine lost `lost` right after it was listed; later listings hold `then`. */
   const vanish = (then: readonly string[]): void => {
     let listings = 0
     h.calls.length = 0
     h.state.answer = argv => {
-      if (isListing(argv)) {
-        const names = ++listings === 1 ? RELAYS : then
-        return JSON.stringify(Object.fromEntries(names.map(n => [idOf(n), { Name: n }])))
-      }
-      if (listings > 0 && argv[0] === 'inspect' && argv.includes(idOf(lost)))
+      if (isPs(argv))
+        return [PRIMARY.name, ...(++listings === 1 ? RELAYS : then)].map(idOf).join('\n')
+      if (argv[0] === 'inspect' && argv.includes(idOf(lost)))
         throw new Error(`Error: No such container: ${idOf(lost)}`)
       return undefined
     }
   }
   vanish(left)
   assert.deepEqual(await h.admit(), peersOf(left))
-  assert.equal(h.count(isListing), 2, 'one fresh listing')
+  assert.equal(h.count(isPs), 2, 'one fresh listing')
   vanish(RELAYS)
   assert.deepEqual(bareRefusal(await h.admit()), UNATTESTED)
-  assert.equal(h.count(isListing), 2, 'one fresh listing')
+  assert.equal(h.count(isPs), 3, 'one fresh listing, and one that confirms what is still there')
 })

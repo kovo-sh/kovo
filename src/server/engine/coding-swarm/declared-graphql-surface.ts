@@ -6,6 +6,9 @@
  * A file is bound to a path by evidence alone: the path answered a root field only that file declares, or that file is the
  * only one declaring every declared field the path answered. Two schemas sharing a field stay unbound until another field
  * tells them apart. Advisory facts: nothing is ranked or gated, and nothing here confirms a finding.
+ *
+ * A schema the target itself answers with (introspection) needs none of that: the path that answered it serves it
+ * (`parseGraphqlIntrospectionOperations`, `introspectedPathOf`).
  */
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -19,10 +22,17 @@ import {
   type GraphqlOpType,
 } from '../../discovery/declared-spec-operation.ts'
 import { readSdlDocuments } from '../../discovery/providers/phase0/static-routes.ts'
-import { parseGraphqlSdlOperations } from '../../discovery/route-ir/graphql-sdl.ts'
+import {
+  argPathsOf,
+  parseGraphqlSdlOperations,
+  type GraphqlInputField,
+} from '../../discovery/route-ir/graphql-sdl.ts'
 import type { SurfaceTopology } from '../../discovery/surface-topology.ts'
 import { GRAPHQL_OPERATIONS_DOC } from './shared-plane-readme.ts'
 import { isMissingFile } from './wire-index-tail.ts'
+
+/** One root field and its argument paths (`input.ownerId`), whoever declares it. */
+type GraphqlRootField = Pick<DeclaredGraphqlRow, 'opType' | 'field' | 'args'>
 
 /** One declared root field, its argument paths (`input.ownerId`) and where it is declared (a `graphql-operations.jsonl` row). */
 export interface DeclaredGraphqlRow {
@@ -34,7 +44,7 @@ export interface DeclaredGraphqlRow {
 }
 
 /** A declared root field on the path that serves it, with its argument paths. */
-interface PlacedGraphqlOperation extends Pick<DeclaredGraphqlRow, 'args'> {
+export interface PlacedGraphqlOperation extends Pick<DeclaredGraphqlRow, 'args'> {
   readonly operation: DeclaredSpecOperation
 }
 
@@ -71,6 +81,72 @@ export function declaredGraphqlRowsOf(
     }
   }
   return { rows, unread, withheldDocuments }
+}
+
+const isRecord = (v: unknown): v is Readonly<Record<string, unknown>> =>
+  typeof v === 'object' && v !== null && !Array.isArray(v)
+
+const recordsOf = (v: unknown): readonly Readonly<Record<string, unknown>>[] =>
+  Array.isArray(v) ? v.filter(isRecord) : []
+
+/** The named type below every `NON_NULL` / `LIST` wrapper (`''`: the query asked for too few `ofType` levels to show it). */
+function namedTypeOf(type: unknown): string {
+  let at = type
+  while (isRecord(at) && isRecord(at['ofType'])) at = at['ofType']
+  return isRecord(at) && typeof at['name'] === 'string' ? at['name'] : ''
+}
+
+const inputFieldsOf = (v: unknown): GraphqlInputField[] =>
+  recordsOf(v).flatMap(({ name, type }) =>
+    typeof name === 'string' ? [{ name, type: namedTypeOf(type) }] : [],
+  )
+
+/**
+ * The root fields an introspection answer (`data.__schema.types`) declares, in type order, each with the argument paths a
+ * schema document of it would give (`argPathsOf`: an input type is expanded once per operation, so a cycle ends). `[]`: any
+ * other JSON. A root the query did not ask for has its default name; one answered `null` does not exist.
+ */
+export function parseGraphqlIntrospectionOperations(json: unknown): GraphqlRootField[] {
+  const data = isRecord(json) ? json['data'] : null
+  const schema = isRecord(data) ? data['__schema'] : null
+  if (!isRecord(schema)) return []
+  const types = recordsOf(schema['types'])
+  const roots = new Map<unknown, GraphqlOpType>()
+  for (const type of ['Query', 'Mutation', 'Subscription'] as const) {
+    const opType = graphqlOpTypeOf(type)
+    const root = schema[`${opType}Type`]
+    if (root === undefined) roots.set(type, opType)
+    else if (isRecord(root) && typeof root['name'] === 'string') roots.set(root['name'], opType)
+  }
+  const inputs = new Map(
+    types.flatMap(({ kind, name, inputFields }) =>
+      kind === 'INPUT_OBJECT' && typeof name === 'string'
+        ? [[name, inputFieldsOf(inputFields)] as const]
+        : [],
+    ),
+  )
+  return types.flatMap(({ name, fields }) => {
+    const opType = roots.get(name)
+    if (opType === undefined) return []
+    return recordsOf(fields).flatMap(({ name: field, args }) =>
+      typeof field === 'string'
+        ? [{ opType, field, args: argPathsOf(inputFieldsOf(args), inputs) }]
+        : [],
+    )
+  })
+}
+
+/**
+ * The path a GraphQL answer came from (`null`: not one). A schema dump a plain `GET` downloads carries the same JSON, but
+ * says nothing of where its operations are served.
+ */
+export function introspectedPathOf(ex: {
+  readonly method: string
+  readonly path: string
+}): string | null {
+  const url = URL.parse(ex.path, 'http://path.invalid')
+  if (url === null) return null
+  return ex.method.toUpperCase() === 'POST' || url.searchParams.has('query') ? url.pathname : null
 }
 
 export function writeDeclaredGraphqlDoc(rows: readonly DeclaredGraphqlRow[], outDir: string): void {

@@ -38,7 +38,6 @@ import { CANNED_OK, withForkIngress } from './helpers/fork-ingress-engine.ts'
 import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import { ContainerSupervisor } from '../src/server/lab-runner.ts'
 import { LabForkMountCache } from '../src/server/runtime/lab/lab-fork-mount-cache.ts'
-import { attestPgForkPeers } from '../src/server/runtime/lab/lab-fork-pg-peers.ts'
 import { PG_ADAPTER } from '../src/server/runtime/lab/lab-fork-pg-server.ts'
 import type {
   PgServerSpec,
@@ -56,9 +55,15 @@ import {
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { hostForkIo } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
 import { flagValues, pgForkEngine } from './helpers/pg-fork-server-engine.ts'
+import { closedSurvey } from './helpers/stack-survey.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 import { labRunLabels } from './helpers/lab-run-labels.ts'
-import { NO_SIBLINGS } from './helpers/fork-db-ports.ts'
+import { kovoOwned } from './helpers/owner-labels.ts'
+import { noSiblings } from './helpers/fork-db-ports.ts'
+
+/** The engine's id of `network`, by which a closed stack names it. */
+const networkIdOf = async (docker: DockerRunner, network: string, signal: AbortSignal) =>
+  (await docker(['network', 'inspect', '--format', '{{.Id}}', network], signal)).trim()
 
 /** The PostgreSQL adapter's inspect / freeze (the route calls the generic core with its registered adapter). */
 const inspectPgServerSpec = (
@@ -141,7 +146,7 @@ test('scripted: the isolation topology is one-way by construction and stop leave
       servers: [s0],
       peers: [],
       resolver: ENGINE,
-      ...NO_SIBLINGS,
+      ...noSiblings(liveNet),
       readyTimeoutMs: 1_000,
       signal,
     },
@@ -159,7 +164,10 @@ test('scripted: the isolation topology is one-way by construction and stop leave
     'none',
   ]
   await docker(
-    ['run', '-d', '--name', app, '--network', iso.network, ...appHardening, '--', 'app-a'],
+    [
+      ...['run', '-d', ...kovoOwned, '--name', app, '--network', iso.network],
+      ...[...appHardening, '--', 'app-a'],
+    ],
     signal,
   )
   const proxies = new AttachRunIngress(io, { kind: 'lab_proxy_default' }, {})
@@ -169,7 +177,7 @@ test('scripted: the isolation topology is one-way by construction and stop leave
     io,
     {
       ...{ runId: 'run-topo', forkId: 'topo', container: app, forkNetwork: iso.network },
-      ...{ peers: [], binding, port: 3000, originBase: LOOPBACK, signal },
+      ...{ peers: [], bridges: iso.bridges, binding, port: 3000, originBase: LOOPBACK, signal },
     },
     ledger,
     lifetime,
@@ -322,7 +330,7 @@ test(
     }
     const spec = await inspectPgServerSpec(exec, {
       live,
-      networkNames: [liveNet],
+      networkNames: [await networkIdOf(docker, liveNet, signal)],
       fronts: () => [],
       signal,
     })
@@ -350,20 +358,19 @@ test(
       ],
       signal,
     )
-    const primary = { name: 'kovo-lab-app-none', id: 'f'.repeat(64) }
-    const attested = await attestPgForkPeers(exec, {
-      runId,
-      networkName: liveNet,
-      primary,
-      servers: [s0],
-      siblings: new Set<string>(),
-      externalBridgePeerIds: new Set<string>(),
-      mountCache: new LabForkMountCache(),
-      signal,
-    })
-    assert.deepEqual(attested.unreachable, [])
+    // The app whose fork this is: the stack closes around it, over the live network's own id.
+    const app = `kovo-lab-app-${runId}`
+    const appLabels = [...labels, '--label', 'dev.kovo.service=app']
+    const launch = ['run', '-d', ...appLabels, '--pull=never', '--name', app, '--network', liveNet]
+    const appId = (
+      await docker([...launch, ...hardened, '--', RELAY_IMAGE, 'sleep', '600'], signal)
+    ).trim()
+    const networkId = await networkIdOf(docker, liveNet, signal)
+    const primary = { name: app, id: appId }
+    const survey = await closedSurvey(exec, { runId, primary, servers: [s0], signal })
+    assert.deepEqual([survey.refused, survey.siblings], [[], []])
     assert.deepEqual(
-      attested.bridgeable.map(p => [p.name, p.aliases]),
+      survey.peers.map(p => [p.name, p.aliases]),
       [[sibling, ['cache']]],
     )
     const ledger: ForkLedger = { runId, created: [] }
@@ -372,9 +379,9 @@ test(
       {
         runId,
         servers: [s0],
-        peers: attested.bridgeable,
+        peers: survey.peers,
         resolver: ENGINE,
-        ...NO_SIBLINGS,
+        ...noSiblings(networkId),
         readyTimeoutMs: 60_000,
         signal,
       },
@@ -405,7 +412,7 @@ test(
       io,
       {
         ...{ runId, forkId: 'live', container: clone, forkNetwork: iso.network, peers: [] },
-        ...{ binding, port: 5432, originBase: LOOPBACK, signal },
+        ...{ bridges: iso.bridges, binding, port: 5432, originBase: LOOPBACK, signal },
       },
       ledger,
       lifetime,
@@ -599,7 +606,7 @@ test(
         servers: [rwS0],
         peers: [],
         resolver: ENGINE,
-        ...NO_SIBLINGS,
+        ...noSiblings(liveNet),
         readyTimeoutMs: 60_000,
         signal,
       },

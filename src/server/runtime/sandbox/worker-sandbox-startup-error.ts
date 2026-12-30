@@ -7,19 +7,11 @@
  * as `sandbox_unavailable` instead of burning its wall-clock budget on a dead shell.
  */
 import type { DockerRunner } from './worker-backend-types.ts'
+import { WORKER_SANDBOX_STARTUP_CODES } from '../../../shared/infra-error-tokens.ts'
 import { brandAcrossModuleCopies } from '../../core/js/module-copy-brand.ts'
 import { parseProbeDoc } from './container-runtime-profile.ts'
 
-/** Every startup refusal code (also the `workerSandboxUnavailable` class of `scripts/lib/infra-error-counters.mts`). */
-export const WORKER_SANDBOX_STARTUP_CODES = [
-  'ROOTLESS_DOCKER_MOUNT_IDENTITY',
-  'PODMAN_CLI_UNAVAILABLE',
-  'VOLUME_SUBPATH_UNSUPPORTED',
-  'REPOS_MOUNT_MISSING',
-  'WORKER_IMAGE_MISSING',
-  'CONTAINER_ENGINE_UNAVAILABLE',
-  'CONTAINER_LIMITS_UNSUPPORTED',
-] as const
+export { WORKER_SANDBOX_STARTUP_CODES }
 export type WorkerSandboxStartupCode = (typeof WORKER_SANDBOX_STARTUP_CODES)[number]
 
 export class WorkerSandboxStartupError extends Error {

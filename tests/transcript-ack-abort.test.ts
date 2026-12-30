@@ -22,6 +22,7 @@ import {
   UNANSWERED_TOOL_CALL_RESULT,
 } from '../src/server/engine/coding-swarm/transcript-tool-calls.ts'
 import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
+import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { createV9DurableTranscriptWriter } from '../src/server/engine/live-transcript-writer.ts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
 import { NO_FRONTIER_STORE, ZERO_SEAM_METRICS } from './helpers/seam-test-factory.ts'
@@ -103,7 +104,7 @@ describe('durable transcript commit acknowledgments', () => {
       principals: [],
       swarmRuntime: {
         persistSwarmLead: () => {}, // no durable run board in this harness
-        factLog: { size: 0, orderedExchanges: () => [], getExchange: () => undefined },
+        factLog: new HostFactLog(),
         personas: new Map(),
       },
       transcript: { directory, sessionId: 'seam-ack' },

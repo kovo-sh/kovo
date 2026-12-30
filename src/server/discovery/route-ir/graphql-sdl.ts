@@ -85,9 +85,14 @@ const DEFINITION_KEYWORDS: Readonly<Record<string, true>> = {
 /** Field-grammar position inside a definition body at depth 0: `name (args)? : Type @directive(args)*`. */
 type FieldState = 'head' | 'named' | 'args_done' | 'type' | 'after_type' | 'directive'
 
-/** One body field or argument; `type` is its named type, read through any list wrapper. */
-interface SdlField {
+/** An argument or input field; `type` is its named type, read through any list or non-null wrapper. */
+export interface GraphqlInputField {
   readonly name: string
+  readonly type: string
+}
+
+/** One body field or argument. */
+interface SdlField extends GraphqlInputField {
   readonly line: number
   type: string
   args: readonly SdlField[]
@@ -243,9 +248,9 @@ function inputTypesOf(definitions: readonly SdlDefinition[]): ReadonlyMap<string
  * expanded once per operation and only listed where it recurs, so a filter type that refers to itself or is shared by
  * many relations (`and` / `or` / `not`) stays bounded by the declared types, never by the paths through them.
  */
-function argPathsOf(
-  args: readonly SdlField[],
-  inputs: ReadonlyMap<string, readonly SdlField[]>,
+export function argPathsOf(
+  args: readonly GraphqlInputField[],
+  inputs: ReadonlyMap<string, readonly GraphqlInputField[]>,
 ): string[] {
   const paths = new Set<string>()
   const expanded = new Set<string>()

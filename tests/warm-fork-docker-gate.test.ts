@@ -151,6 +151,12 @@ for (const tool of [...TOOLS, 'mktemp', 'rm', 'sleep', 'setsid', 'tail', 'timeou
 put(
   join(tools, 'node'),
   `#!/usr/bin/env bash
+if [[ "$1" == */docker-owner-sweep.mts ]]; then
+  alive=0
+  for pid in $([[ -z "\${HANG:-}" ]] || echo "$(<"$HANG")"); do ! kill -s 0 "$pid" 2>/dev/null || alive=$(( alive + 1 )); done
+  echo "sweep \${*:2} started=$([[ -z "\${HANG:-}" ]] || grep -c . "$HANG") alive=$alive" >>"$CALLS"
+  exit "\${SWEEP_RC:-0}"
+fi
 echo "node require=\${KOVO_REQUIRE_DOCKER_TESTS-unset} context=\${NODE_TEST_CONTEXT-unset} $*\${KOVO_WORKER_IMAGE:+ image=$KOVO_WORKER_IMAGE}\${KOVO_REQUIRE_KVM_TESTS:+ kvm=$KOVO_REQUIRE_KVM_TESTS}" >>"$CALLS"
 if [[ -n "\${HANG:-}" ]]; then
   [[ -z "\${IGNORES_TERM:-}" ]] || trap '' TERM
@@ -449,42 +455,77 @@ describe('merge-stream.sh run_docker_fidelity', { concurrency: true }, () => {
     }
   })
 
-  test('a suite that timed out runs once more, on another node, whose answer stands; nothing else is repeated', () => {
+  test('a suite that failed or timed out on a node runs once more, on another, whose answer stands; nothing else is repeated', () => {
     const exited = (code: number, node: string | null): RowToolOutcome => ({
       ...{ kind: 'failed', detail: `exited ${code}`, node, output: '' },
       exit: { kind: 'exited', code },
     })
     const lost: RowToolOutcome = { kind: 'unplaced', detail: 'no node', cause: 'routing' }
     const hung = (node: string | null) => exited(SUITE_TIMED_OUT_EXIT, node)
-    for (const [runs, kind, avoided] of [
-      [[hung('a'), hung('b')], 'suite_timed_out', [null, 'a']],
-      [[hung('a'), { kind: 'passed' }], 'passed', [null, 'a']],
-      [[hung('a'), exited(1, 'b')], 'failed', [null, 'a']],
-      [[hung('a'), lost], 'no_verdict', [null, 'a']],
-      [[hung('a'), exited(INFRA_FAULT_EXIT, 'b')], 'no_verdict', [null, 'a']],
-      [[lost], 'no_verdict', [null]],
-      [[exited(INFRA_FAULT_EXIT, 'a')], 'no_verdict', [null]],
-      // The wait itself ran out, or this host is the only one: nobody attests that the suite had its time twice.
+    const passed = (node: string | null): RowToolOutcome => ({ kind: 'passed', node })
+    const cutOff: RowToolOutcome = {
+      ...{ kind: 'failed', detail: '', node: 'b', output: '' },
+      exit: { kind: 'timed_out', detail: '' },
+    }
+    const line = (to: string, first: string, outcome: string, decides: string) =>
+      `RETRY suite=s from=a to=${to} first=${first} outcome=${outcome} decides=${decides}`
+    const skipped = (first: string, decides: string) =>
+      `RETRY_SKIPPED suite=s from=a first=${first} decides=${decides}`
+    const noVerdict = (first: string, decides: string) => line('b', first, 'no_verdict', decides)
+    for (const [runs, kind, avoided, said] of [
+      // A failure: a pass elsewhere clears it, a second failure or no second result leaves it.
       [
-        [
-          {
-            ...{ kind: 'failed', detail: '', node: 'a', output: '' },
-            exit: { kind: 'timed_out', detail: '' },
-          },
-        ],
-        'no_verdict',
-        [null],
+        [exited(1, 'a'), passed('b')],
+        ...['passed', [null, 'a'], line('b', 'failed', 'passed', 'host_cleared')],
       ],
-      [[hung(null)], 'no_verdict', [null]],
-      [[exited(1, 'a')], 'failed', [null]],
-      [[{ kind: 'passed' }], 'passed', [null]],
-    ] as const satisfies readonly (readonly [readonly RowToolOutcome[], string, unknown])[]) {
+      [
+        [exited(1, 'a'), exited(1, 'b')],
+        ...['failed', [null, 'a'], line('b', 'failed', 'failed', 'failed_again')],
+      ],
+      [
+        [exited(1, 'a'), hung('b')],
+        ...['failed', [null, 'a'], line('b', 'failed', 'suite_timed_out', 'first_failure')],
+      ],
+      [[exited(1, 'a'), lost], 'failed', [null, 'a'], skipped('failed', 'first_failure')],
+      [
+        [exited(1, 'a'), exited(INFRA_FAULT_EXIT, 'b')],
+        ...['failed', [null, 'a'], noVerdict('failed', 'first_failure')],
+      ],
+      [[exited(1, 'a'), cutOff], 'failed', [null, 'a'], noVerdict('failed', 'first_failure')],
+      [
+        [hung('a'), hung('b')],
+        ...['suite_timed_out', [null, 'a']],
+        line('b', 'suite_timed_out', 'suite_timed_out', 'timed_out_again'),
+      ],
+      [
+        [hung('a'), passed('b')],
+        ...['passed', [null, 'a'], line('b', 'suite_timed_out', 'passed', 'host_cleared')],
+      ],
+      [
+        [hung('a'), exited(1, 'b')],
+        ...['failed', [null, 'a'], line('b', 'suite_timed_out', 'failed', 'failed_again')],
+      ],
+      [[hung('a'), lost], 'no_verdict', [null, 'a'], skipped('suite_timed_out', 'no_verdict')],
+      [
+        [hung('a'), exited(INFRA_FAULT_EXIT, 'b')],
+        ...['no_verdict', [null, 'a'], noVerdict('suite_timed_out', 'no_verdict')],
+      ],
+      [[lost], 'no_verdict', [null], ''],
+      [[exited(INFRA_FAULT_EXIT, 'a')], 'no_verdict', [null], ''],
+      // The wait itself ran out, or this host is the only one: nobody attests that the suite had its time twice.
+      [[cutOff], 'no_verdict', [null], ''],
+      [[hung(null)], 'no_verdict', [null], ''],
+      [[exited(1, null)], 'failed', [null], ''],
+      [[passed('a')], 'passed', [null], ''],
+    ] as [RowToolOutcome[], string, (string | null)[], string][]) {
       const asked: (string | null)[] = []
+      const lines: string[] = []
       const got = runSuiteOnTwoNodes(
+        's',
         avoid => runs[asked.push(avoid) - 1] ?? assert.fail('a third run'),
-        () => {},
+        l => lines.push(l.replace(/^.*CROSS_HOST_/, '').replace(/ (?:lost|reason)=".*"$/, '')),
       )
-      assert.deepEqual([got.kind, asked], [kind, avoided])
+      assert.deepEqual([got.kind, asked, lines], [kind, avoided, said ? [said] : []])
     }
   })
 
@@ -522,11 +563,17 @@ describe('merge-stream.sh run_docker_fidelity', { concurrency: true }, () => {
     assert.deepEqual(outlived(pids), [])
     assert.equal(r.status, INFRA_FAULT_EXIT, r.stderr)
     assert.match(r.stderr, new RegExp(`exited ${SUITE_TIMED_OUT_EXIT}: .*the output so far`))
-    const asked = readFileSync(limits, 'utf8').trim()
-    const given = /^--signal=TERM --kill-after=(\d+) (\d+)$/.exec(asked)
-    const [killAfter, limit] = [Number(given?.[1]), Number(given?.[2])]
-    assert.ok(limit > 0 && killAfter > 0, asked)
-    assert.ok((limit + killAfter) * 1000 < KERNEL_REVIEW_CHILD_TIMEOUT_MS, asked)
+    const asked = readFileSync(limits, 'utf8').trim().split('\n')
+    // The suite's own limit, and that of the sweep once it was ended.
+    assert.equal(asked.length, 2, asked.join('\n'))
+    const spent = asked.map(line => {
+      const given = /^--signal=TERM --kill-after=(\d+) (\d+)$/.exec(line)
+      const [killAfter, limit] = [Number(given?.[1]), Number(given?.[2])]
+      assert.ok(limit > 0 && killAfter > 0, line)
+      return limit + killAfter
+    })
+    const all = spent.reduce((sum, sec) => sum + sec, 0)
+    assert.ok(all * 1000 < KERNEL_REVIEW_CHILD_TIMEOUT_MS, asked.join('\n'))
   })
 
   test('a suite the node left too little time is ended without a verdict; an abort ends its processes too', async t => {
@@ -539,7 +586,10 @@ describe('merge-stream.sh run_docker_fidelity', { concurrency: true }, () => {
     const abortOnceStarted = `"$@" & run=$!
 until [[ "$(grep -c . "$HANG")" == 3 ]]; do sleep 0.05; done
 kill -s TERM "$run"; wait "$run"`
-    const run = async (leftSec: number, on: { abort?: true; ignoresTerm?: true } = {}) => {
+    const run = async (
+      leftSec: number,
+      on: { abort?: true; ignoresTerm?: true; beside?: true } = {},
+    ) => {
       writeFileSync(calls, '')
       writeFileSync(pids, '')
       const script = ['bash', '-c', RUN_SUITE, 'suite', WARM_SUITE, '0', '0', 'postgres:16-alpine']
@@ -547,25 +597,37 @@ kill -s TERM "$run"; wait "$run"`
         ? ['bash', '-c', abortOnceStarted, 'abort', ...script]
         : script
       const deadline = Math.floor(Date.now() / 1000) + leftSec
-      const r = await exec('env', ['-C', repo, cmd!, ...args], {
+      // Another suite runs on the node all the while.
+      const lock = join(home, '.cache/kovo/docker-suites.lock')
+      const beside = on.beside ? [onPath('flock'), '--shared', lock] : []
+      const r = await exec('env', ['-C', repo, ...beside, cmd!, ...args], {
         PATH: [bin, dockerBin, tools].join(delimiter),
         ...{ HOME: home, CALLS: calls, REAL: onPath('timeout'), INFO_RC: '0', IMAGE: 'stale' },
         ...{ HANG: pids, IGNORES_TERM: on.ignoresTerm ? '1' : '', WARM_RC: '0' },
         [ROW_TOOL_DEADLINE_ENV]: String(deadline),
       })
-      return { rc: r.status, err: r.stderr }
+      const sweeps = readFileSync(calls, 'utf8')
+        .split('\n')
+        .filter(l => l.startsWith('sweep '))
+      return { rc: r.status, err: r.stderr, sweeps }
     }
+    /** Before the suite starts, and once every process of the suite that was stopped is gone. */
+    const bothSweeps = ['sweep docker started=0 alive=0', 'sweep docker started=3 alive=0']
     const reserve = KERNEL_REVIEW_CHILD_TIMEOUT_MS / 1000 / 10
     for (const on of [{}, { ignoresTerm: true }] as const) {
       const squeezed = await run(reserve + 2, on)
       assert.deepEqual(outlived(pids), [], squeezed.err)
       assert.equal(squeezed.rc, INFRA_FAULT_EXIT, squeezed.err)
       assert.match(squeezed.err, /the suite was ended after its \d s/)
+      assert.deepEqual(squeezed.sweeps, bothSweeps)
     }
+    const beside = await run(reserve + 2, { beside: true })
+    assert.deepEqual([beside.rc, beside.sweeps], [INFRA_FAULT_EXIT, []], beside.err)
     const aborted = await run(2 * reserve, { abort: true })
     assert.deepEqual(outlived(pids), [], aborted.err)
     assert.equal(aborted.rc, 143, aborted.err)
     assert.match(aborted.err, /^the output so far$/m)
+    assert.deepEqual(aborted.sweeps, bothSweeps)
     const late = await run(reserve)
     assert.deepEqual([late.rc, readFileSync(pids, 'utf8')], [INFRA_FAULT_EXIT, ''], late.err)
     assert.match(late.err, /no time left to run the suite/)
@@ -584,6 +646,7 @@ kill -s TERM "$run"; wait "$run"`
     const run = async (
       host: Partial<Host>,
       images = 'postgres:16-alpine node:24-bookworm-slim',
+      sweepRc = '0',
     ) => {
       const h = { ...HOST, ...host }
       writeFileSync(calls, '')
@@ -598,6 +661,7 @@ kill -s TERM "$run"; wait "$run"`
           KOVO_POOL_OFF: '1',
           NODE_TEST_CONTEXT: 'child-v8',
           CALLS: calls,
+          SWEEP_RC: sweepRc,
           INFO_RC: h.docker === 'up' ? '0' : '1',
           IMAGE: h.image,
           ENGINES: h.engines,
@@ -628,6 +692,9 @@ kill -s TERM "$run"; wait "$run"`
     for (const warmRc of [0, 1]) {
       const got = await run({ warmRc })
       assert.equal(got.rc, warmRc, got.err)
+      const unswept = await run({ warmRc }, undefined, '1')
+      assert.deepEqual([unswept.rc, unswept.suites], [warmRc, [WARM_RUN]], unswept.err)
+      if (warmRc === 1) assert.match(unswept.err, /the owner sweep failed on /)
       assert.deepEqual(got.suites, [WARM_RUN])
       const report = got.err.split('\n').find(l => l.startsWith('merge-docker-suite: '))
       if (warmRc === 0) assert.equal(report, undefined)
@@ -813,13 +880,14 @@ kill -s TERM "$run"; wait "$run"`
         ...{ HOME: home, KOVO_STATE_DIR: join(home, 'state'), KOVO_POOL_OFF: '1', CALLS: calls },
         ...{ INFO_RC: '0', IMAGE: 'stale', WARM_RC: '0', FIDELITY_RC: '0', PODMAN: podman },
       })
-      const suites = readFileSync(calls, 'utf8')
-        .split('\n')
-        .filter(l => l.startsWith('node '))
-      return { rc: r.status, suites, err: r.stderr }
+      const log = readFileSync(calls, 'utf8').split('\n')
+      const suites = log.filter(l => l.startsWith('node '))
+      const sweeps = log.filter(l => l.startsWith('sweep '))
+      return { rc: r.status, suites, sweeps, err: r.stderr }
     }
     const usable = await run('rootless')
     assert.deepEqual([usable.rc, usable.suites], [0, [WARM_RUN]], usable.err)
+    assert.deepEqual(usable.sweeps, ['sweep docker podman started= alive=0'])
     for (const [podman, why] of [
       ['absent', /no usable rootless Podman/],
       ['rootful', /no usable rootless Podman/],

@@ -1312,8 +1312,8 @@ CONTAINER_POOL_PATHS_RE+="|src/server/engine/coding-swarm/seam-workspace\.ts|${C
 # whatever the state of the kovo-worker image, on pool nodes when this host lacks what one needs: a Docker daemon, an
 # image, KVM or Podman (lib/merge-docker-suite.mts; no node is 75, never a skip), and their failure returns before the boundary
 # suite.
-# A suite that ran out of its own time on two pool nodes fails the diff that adds or changes it, and is no verdict (75) on
-# any other diff.
+# A suite that failed on a pool node ran on a second one before its exit gets here, so a 1 stands. One that ran out of its
+# own time on both fails the diff that adds or changes it, and is no verdict (75) on any other diff.
 # A container-pool diff (CONTAINER_POOL_PATHS_RE) then runs CONTAINER_POOL_TEST the same way, on a pool node too when
 # this host's kovo-worker image is missing or stale.
 # The tagged suites run side by side, and the first one the tree under test fails (exit 1, a repeated timeout of its own

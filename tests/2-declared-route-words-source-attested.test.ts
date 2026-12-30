@@ -1,6 +1,6 @@
 /**
- * A target with no spec: a worker reads `GET /api/workspaces/config` in the source and registers it at its `file:line`.
- * Another fork's page shows the menu word `workspaces`. The route spells that word out, so the page leaked no token and
+ * A target with no spec: a worker reads `GET /api/crmwrkspcs/config` in the source and registers it at its `file:line`.
+ * Another fork's page shows the menu word `crmwrkspcs`, letters nobody can speak, so it may be a token. The route spells that word out, so the page leaked no token and
  * the round is reviewed. Rung 1 (127.0.0.1 only): the real route sink, surface checkpoint and production close.
  * The clean twins still veto: a route only the wire showed, and a leaked token a worker registered as if it were a route.
  */
@@ -37,7 +37,7 @@ import { closeScan, type RecordedHit } from './helpers/close-scan.ts'
 import { ORIGIN } from './helpers/review-lead-premise-fixture.ts'
 import type { ApprovedRunPersona } from './v4-tier-helpers.ts'
 
-const CONFIG = '/api/workspaces/config'
+const CONFIG = '/api/crmwrkspcs/config'
 /** A letters-only value the running app minted: no source file spells it. */
 const TOKEN = 'xkqvbmzt'
 const ROUTES_FILE = 'src/routes.js'
@@ -106,13 +106,18 @@ describe('the declared route reader', () => {
   })
 
   test('TP: a word a source-attested route spells out is no token', () => {
-    assert.equal(codeUnder([route(CONFIG, 'source_attested')], CONFIG, 'workspaces'), null)
+    assert.equal(codeUnder([route(CONFIG, 'source_attested')], CONFIG, 'crmwrkspcs'), null)
+  })
+
+  test('TP: a long spoken word needs no route to clear it', () => {
+    assert.equal(codeUnder([], '/api/workspaces/config', 'workspaces'), null)
+    assert.equal(codeUnder([], CONFIG, 'crmwrkspcs'), SEALED_GRANT_BEFORE_PROBE, 'CLEAN twin')
   })
 
   test('CLEAN: a wire-only route, and a token in a parameter of a source-attested one', () => {
     for (const provenance of ['captured', 'placeholder'] as const)
       assert.equal(
-        codeUnder([route(CONFIG, provenance)], CONFIG, 'workspaces'),
+        codeUnder([route(CONFIG, provenance)], CONFIG, 'crmwrkspcs'),
         SEALED_GRANT_BEFORE_PROBE,
         provenance,
       )
@@ -128,13 +133,13 @@ describe('the host reads the words of a source route in the anchored file', () =
     assert.equal(sourceSpellsRoute(CONFIG, file), true)
     assert.equal(sourceSpellsRoute('/join/:token', file), true)
     assert.equal(sourceSpellsRoute('/v/admin/:id', file), true, 'short words redeem nothing')
-    const byPath = { path: 'app/api/workspaces/[id]/route.ts', lines: ['export const GET = 1'] }
-    assert.equal(sourceSpellsRoute('/api/workspaces/:id', byPath), true)
+    const byPath = { path: 'app/api/crmwrkspcs/[id]/route.ts', lines: ['export const GET = 1'] }
+    assert.equal(sourceSpellsRoute('/api/crmwrkspcs/:id', byPath), true)
   })
 
   test('CLEAN: a value the file does not spell', () => {
     assert.equal(sourceSpellsRoute(`/join/${TOKEN}`, file), false)
-    assert.equal(sourceSpellsRoute('/api/workspaces/ZQ81', file), false)
+    assert.equal(sourceSpellsRoute('/api/crmwrkspcs/ZQ81', file), false)
   })
 
   test('the fact survives the checkpoint; a row saved without it is not spelled', t => {
@@ -190,12 +195,12 @@ describe('the production close of a spec-less run', () => {
   for (const { name, path, shown, rows, reviewed } of [
     {
       name: 'TP: the menu word of a route a worker read in the source',
-      ...{ path: CONFIG, shown: 'workspaces', reviewed: 1 },
+      ...{ path: CONFIG, shown: 'crmwrkspcs', reviewed: 1 },
       rows: [`GET ${CONFIG} ${ROUTES_FILE}:1`],
     },
     {
       name: 'CLEAN: the same round when only the wire showed the route',
-      ...{ path: CONFIG, shown: 'workspaces', reviewed: 0 },
+      ...{ path: CONFIG, shown: 'crmwrkspcs', reviewed: 0 },
       rows: [],
     },
     {

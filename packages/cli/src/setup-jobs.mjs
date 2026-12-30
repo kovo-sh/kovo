@@ -107,7 +107,7 @@ export {
  *   still have to come back. `notice`: a sentence about the sandbox that the user has to know
  * @typedef {StartResult | LabJobResult | RuntimeJobResult} JobResult every result a job stores. Each reader below switches over
  *   its job's part of it and ends in `assertNever`, so a kind only the writer knows does not compile (`tsconfig.json`)
- * @typedef {{ labBoot: typeof labBoot, labRestore: typeof labRestore, labEngine: typeof labEngine,
+ * @typedef {{ labBoot: typeof labBoot, labRestore: typeof labRestore, labEngine: typeof labEngine, labRpc: typeof serverRpc,
  *   enableLocalLab: typeof enableLocalLab, runtime: typeof runtimeFor, startStack: typeof startStack,
  *   readContainerSessionToken: typeof readContainerSessionToken, loadImages: typeof loadImages,
  *   imageDownloads: typeof imageDownloads, scanWorkerReady: typeof scanWorkerReady,
@@ -598,6 +598,7 @@ export const jobDeps = {
   labBoot,
   labRestore,
   labEngine,
+  labRpc: serverRpc,
   enableLocalLab,
   runtime: runtimeFor,
   startStack,

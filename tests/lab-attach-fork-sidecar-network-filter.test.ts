@@ -1,12 +1,9 @@
 /**
- * Attach fork network choice for a single-container stack (hermetic, < 3s, no Docker; the engine CLI is the wire
- * boundary): a primary hosting its own SQLite DB on several networks forks onto the ONE network left after dropping
- * every network whose non-primary members are all host-attested `bridgePeers` sidecars.
- *
- *   - 1 app net + 1 attested-sidecar-only net resolves to the app net (the router reaches its next gate).
- *   - Unattested (no descriptor), a second app net, or an unattested member beside the attested sidecar refuses as
- *     `fork_peers_unattested`: an empty net or an unlabelled member proves no standing ambiguity.
- *   - Every net being sidecar-only is `attach_network_ambiguous`.
+ * A primary on several networks (hermetic, < 3s, no Docker; the engine CLI is the wire boundary): its fork mirrors every one
+ * of them, so no network of the stack is ever chosen, dropped or refused, whoever is on it and whoever the operator's
+ * descriptor attests. What is on each network is for the stack closure to find: a sidecar the descriptor attests is
+ * carried, any other container is a sibling `S_0` has to hold (`lab-fork-unified-isolation-leak5-leak6.test.ts`,
+ * `lab-multi-bridge-segmentation.test.ts`).
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -21,6 +18,7 @@ import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts
 import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 import { hostAttachForks, FRESH_STATE } from './helpers/fork-db-ports.ts'
+import { freezableEngine } from './helpers/whole-inspect.ts'
 
 const ORIGIN = 'http://127.0.0.1:18080'
 const RUN_ID = 'run-sidecar-net'
@@ -30,7 +28,7 @@ const STRANGER_ID = 'c'.repeat(64)
 const LIVE: DbConnection = { engine: 'sqlite', container: PRIMARY_ID, file: '/data/app.db' }
 const signal = (): AbortSignal => AbortSignal.timeout(5_000)
 
-/** Each network's member ids (the primary is added to every one). */
+/** Each network's member ids beside the primary, which is on every one. */
 type Topology = Readonly<Record<string, readonly string[]>>
 
 /** A root-user primary publishing 3000/tcp on host 18080, attached to every network of `topology`. */
@@ -57,17 +55,11 @@ function engine(topology: Topology) {
           Networks: Object.fromEntries(Object.keys(topology).map(n => [n, {}])),
         },
       })
-    if (verb === 'network' && args[1] === 'inspect') {
-      const members = topology[args.at(-1)!] ?? assert.fail(`unknown network ${args.at(-1)}`)
-      const entries = [PRIMARY_ID, ...members].map(id => [
-        id,
-        { Name: id === PRIMARY_ID ? 'app-a-web-1' : `peer-${id.slice(0, 4)}`, IPv4Address: '' },
-      ])
-      return JSON.stringify(Object.fromEntries(entries))
-    }
-    return assert.fail(`unexpected engine call: ${args.join(' ')}`)
+    // The stack is completed from the documents above.
+    const isWhole = verb === 'info' || (verb === 'inspect' && args[3] !== '--format')
+    return isWhole ? '' : assert.fail(`unexpected engine call: ${args.join(' ')}`)
   }
-  return { calls, docker }
+  return { calls, docker: freezableEngine(docker) }
 }
 
 async function forkReason(
@@ -93,28 +85,22 @@ async function forkReason(
   t.after(() => router.disposeAll())
   if (peers !== null) router.attestBridgePeers(RUN_ID, peers)
   const outcome = await router.portFor(RUN_ID, ORIGIN).fork(signal(), FRESH_STATE)
-  assert.equal(outcome.kind, 'unavailable')
+  assert.equal(outcome.kind, 'unavailable', JSON.stringify(outcome))
   return outcome.kind === 'unavailable' ? outcome.reason : ''
 }
 
 const APP_AND_SIDECAR: Topology = { 'app-a_default': [], 'app-a_mail': [SIDECAR_ID] }
 
-test('1 app net + 1 attested-sidecar-only net resolves to the app net', async t => {
-  // A root-owned SQLite primary is the next gate after the network: reaching it proves the network resolved.
-  assert.equal(await forkReason(t, APP_AND_SIDECAR, new Set([SIDECAR_ID])), 'sqlite_root_owned')
-})
-
-test('without the attestation the sidecar net stays an app candidate: unsettled', async t => {
-  assert.equal(await forkReason(t, APP_AND_SIDECAR, null), 'fork_peers_unattested')
-  assert.equal(await forkReason(t, APP_AND_SIDECAR, new Set()), 'fork_peers_unattested')
-})
-
-test('an unattested peer network or member, or no app net left, fails closed', async t => {
+test('no network of the primary refuses its fork, attested or not: the next gate is reached with every one of them', async t => {
+  // A root-owned SQLite primary is the next gate after the networks: reaching it proves none of them decided anything.
   const attested = new Set([SIDECAR_ID])
-  const extraAppNet = { ...APP_AND_SIDECAR, 'app-a_other': [STRANGER_ID] }
-  assert.equal(await forkReason(t, extraAppNet, attested), 'fork_peers_unattested')
-  const mixed = { 'app-a_default': [], 'app-a_mail': [SIDECAR_ID, STRANGER_ID] }
-  assert.equal(await forkReason(t, mixed, attested), 'fork_peers_unattested')
-  const allSidecar = { 'app-a_mail': [SIDECAR_ID], 'app-a_hooks': [SIDECAR_ID] }
-  assert.equal(await forkReason(t, allSidecar, attested), 'attach_network_ambiguous')
+  const topologies: readonly Topology[] = [
+    APP_AND_SIDECAR,
+    { ...APP_AND_SIDECAR, 'app-a_other': [STRANGER_ID] },
+    { 'app-a_default': [], 'app-a_mail': [SIDECAR_ID, STRANGER_ID] },
+    { 'app-a_mail': [SIDECAR_ID], 'app-a_hooks': [SIDECAR_ID] },
+  ]
+  for (const topology of topologies)
+    for (const peers of [attested, new Set<string>(), null])
+      assert.equal(await forkReason(t, topology, peers), 'sqlite_root_owned')
 })

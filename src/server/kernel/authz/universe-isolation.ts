@@ -1,8 +1,8 @@
 /**
  * AuthZ kernel, universe isolation (M1; pure, sync, zero wordlists, zero length caps). It proves two things:
  *  1. Closed round: the ledger is exactly what the universe served, and between the owner's plant and the probe only
- *     arms the round names ran. Any other hop refuses whatever its method (a `GET` can redeem an invite); the code
- *     alone tells a fork round whose unlisted hops were all attested plain reads (`isNonMutatingSafeRead`).
+ *     arms the round names ran. Any other hop refuses whatever its method (a `GET` can redeem an invite), except, on a
+ *     fork, one the sealed wire shows to be inert (`UnlistedForkHopClass`): refused, bounced to login, or a plain re-read.
  *  2. G-TEMPLATE: the probe equals the prober's own-object control byte for byte except for address atoms, and the wire
  *     first showed each swapped-in atom in the owner's plant or locator response. A share token or PIN minted anywhere
  *     else is an extra slot or an unborn atom, however short it is.
@@ -12,6 +12,7 @@
 import type { AttestedExchangeRef } from '../../../shared/brands.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { parseWireJsonText } from '../../core/json/wire-json.ts'
+import { decodeProtocolResponse } from '../../protocol/operation-ir.ts'
 import {
   foldStatus,
   outcomeIsDeniedOrNotFound,
@@ -30,6 +31,7 @@ import {
 } from '../support/first-sight.ts'
 import { extractRequestAddressSurface } from '../support/object-address.ts'
 import type { AddressRequest } from '../support/object-address-planes.ts'
+import { isSingleLocationUri } from '../support/redirect-target-grammar.ts'
 import { isMethodOverridden } from '../support/tenancy-visibility-helpers.ts'
 import { originQuiesceReject } from '../support/tenancy-window-soundness.ts'
 import { assertNever } from '../wire-body-dispatch.ts'
@@ -125,12 +127,19 @@ function addressSwaps(own: AddressRequest, probe: AddressRequest): readonly Swap
   return a.rawPlanes.every((p, i) => bytesSwap(p, b.rawPlanes[i]!, spelled)) ? swaps : null
 }
 
-/** Who may be served an unlisted read, and which request targets the round itself named. */
-interface SafeReadScope {
+/** What one unlisted hop inside a fork round's window did, on sealed wire facts alone. Only the last kind refuses. */
+type UnlistedForkHopClass =
+  | { readonly kind: 'inert_denial_or_login_bounce' }
+  | { readonly kind: 'inert_query_free_read' }
+  | { readonly kind: 'potential_state_mutation' }
+
+/** The round's own reads: an unlisted hop is a plain re-read only when it repeats one of them for the same principal. */
+interface ForkRoundReads {
   readonly owner: string | null
   readonly prober: string
+  readonly locatorTarget: string
   readonly controlTarget: string
-  readonly listedTargets: ReadonlySet<string>
+  readonly probeTarget: string
 }
 
 /** The answer is content, not a bare action ack (`{"ok":true}`): text, or JSON with a non-empty string or a number. */
@@ -147,44 +156,90 @@ function servesContent(view: EvidenceView, ref: Ref): boolean {
   return walk.kind === 'ok' && walk.value
 }
 
+/** The view never names an origin, so only a `Location` relative to the request is proven same-origin. */
+const UNNAMED_ORIGIN = 'http://kernel.invalid'
+
 /**
- * Whether an unlisted hop is, on sealed wire facts alone, a read that granted nothing: a bodiless safe method that set no
- * cookie and sent the client nowhere, and was refused, or served content to the owner or as the prober's own control
- * again. A served query the round never named may be a redeemed token. Anything unobserved, cut or ambiguous is `false`.
+ * Whether a credential-free request was bounced to a same-origin login page without being acted on: the codec reads the
+ * `3xx` as a login redirect, and either the round itself reads that very target or the login URL carries the whole request
+ * back to retry. A link that consumes its token and then lands on the login page shows neither.
  */
-function isNonMutatingSafeRead(
+function isLoginBounceHop(view: EvidenceView, hop: SightingExchange, reads: ForkRoundReads) {
+  const { ref, principal, request } = hop
+  const operation = view.decodedOperation(ref)
+  const lines = view.wireHeaders(ref, 'response', 'location')
+  if (principal !== null || !operation.ok || 'kind' in lines || lines.length !== 1) return false
+  const location = view.read(lines[0]!)
+  const status = view.read(view.status(ref))
+  if (!outcomeIsRedirect(foldStatus(status)) || !isSingleLocationUri(location)) return false
+  const decoded = decodeProtocolResponse(operation.value, { status, headers: { location } })
+  if (decoded.outcome !== 'denied' || decoded.denial.basis !== 'auth_redirect') return false
+  const from = URL.parse(request.target, UNNAMED_ORIGIN)
+  const to = from && URL.parse(location, from)
+  if (!from || !to || to.origin !== from.origin) return false
+  const { locatorTarget, controlTarget, probeTarget } = reads
+  if ([locatorTarget, controlTarget, probeTarget].includes(request.target)) return true
+  return [...to.searchParams.values()].some(
+    v => v.startsWith('/') && URL.parse(v, from)?.href === from.href,
+  )
+}
+
+/**
+ * Classifies one unlisted hop. A body, an unsafe or overridden method, a cookie set, or anything unobserved, cut or
+ * ambiguous may have changed state. A `401` / `403` / `404` or a login bounce is inert whatever its query. A served read is
+ * inert only when it carries no query and repeats the owner's locator or the prober's control: a `GET` route the round never
+ * read (`/docs/1/publish`, `/join/48192`) looks like any other read on the wire, so it is never taken for one.
+ */
+function classifyUnlistedForkHop(
   view: EvidenceView,
   hop: SightingExchange | undefined,
-  scope: SafeReadScope,
-): boolean {
-  if (!hop || !isReplaySafeReadMethod(hop.request.method)) return false
+  reads: ForkRoundReads,
+): UnlistedForkHopClass {
+  const mutation = { kind: 'potential_state_mutation' } as const
+  const inertDenial = { kind: 'inert_denial_or_login_bounce' } as const
+  if (!hop || !isReplaySafeReadMethod(hop.request.method)) return mutation
   const { ref, principal, request } = hop
-  if (request.headers.kind !== 'folded') return false
+  if (request.headers.kind !== 'folded') return mutation
   const requestHeaders = Object.fromEntries(request.headers.entries)
-  if (isMethodOverridden({ pathAndQuery: request.target, requestHeaders })) return false
+  if (isMethodOverridden({ pathAndQuery: request.target, requestHeaders })) return mutation
   const operation = view.decodedOperation(ref)
-  if (!operation.ok || !operation.value.isReadOperation) return false
-  if (request.body !== null && request.body !== '') return false
+  if (!operation.ok || !operation.value.isReadOperation) return mutation
+  if (request.body !== null && request.body !== '') return mutation
   const sent = view.rawBodyText(ref, 'request')
-  if ('kind' in sent ? sent.suffix !== 'envelope_absent' : view.read(sent) !== '') return false
+  if ('kind' in sent ? sent.suffix !== 'envelope_absent' : view.read(sent) !== '') return mutation
   const linesOf = (name: string): number | null => {
     const lines = view.wireHeaders(ref, 'response', name)
     return 'kind' in lines ? null : lines.length
   }
-  const absent = (name: string): boolean => linesOf(name) === 0
-  // A fact graph folds an unrecorded header plane to an empty one: only a header it does show proves the others absent.
-  if (!linesOf('content-type')) return false
-  if (!absent('set-cookie') || !absent('location') || !absent('refresh')) return false
+  if (linesOf('set-cookie') !== 0 || linesOf('refresh') !== 0) return mutation
+  if (view.envelope(ref).kind !== 'complete') return mutation
+  // A fact graph folds an unrecorded header plane to an empty one: only a header it does show (here the bounce's own
+  // `Location`, below a `Content-Type`) proves the others absent.
+  if (isLoginBounceHop(view, hop, reads)) return inertDenial
+  if (!linesOf('content-type') || linesOf('location') !== 0) return mutation
   const status = foldStatus(view.read(view.status(ref)))
-  if (outcomeIsRedirect(status) || view.envelope(ref).kind !== 'complete') return false
-  if (outcomeIsDeniedOrNotFound(status)) return true
+  if (outcomeIsDeniedOrNotFound(status)) return inertDenial
   const query = view.queryPairs(ref)
-  const namedQuery =
-    query.ok && (query.value.length === 0 || scope.listedTargets.has(request.target))
-  const confined =
-    principal === scope.owner ||
-    (principal === scope.prober && request.target === scope.controlTarget)
-  return outcomeIsWholeOk(status) && namedQuery && confined && servesContent(view, ref)
+  const rereads =
+    (principal === reads.owner && request.target === reads.locatorTarget) ||
+    (principal === reads.prober && request.target === reads.controlTarget)
+  const plain = query.ok && query.value.length === 0 && rereads
+  return plain && outcomeIsWholeOk(status) && servesContent(view, ref)
+    ? { kind: 'inert_query_free_read' }
+    : mutation
+}
+
+/** Whether a fork round stays closed around a hop of this class. */
+function keepsRoundClosed(hop: UnlistedForkHopClass): boolean {
+  switch (hop.kind) {
+    case 'inert_denial_or_login_bounce':
+    case 'inert_query_free_read':
+      return true
+    case 'potential_state_mutation':
+      return false
+    default:
+      return assertNever(hop)
+  }
 }
 
 const refuse = (code: UniverseIsolationRejectCode): UniverseIsolationResult =>
@@ -236,19 +291,19 @@ export function evaluateUniverseIsolation(input: UniverseIsolationInput): Univer
   const unlisted = [...refs].filter(r => !listed.has(r) && inWindow(r))
   if (unlisted.length > 0) {
     if (live) return refuse('canonical_unlisted_hop')
-    const listedTargets = new Set(
-      [...listed].flatMap(r => (r ? (at(r)?.request.target ?? []) : [])),
-    )
-    const scope = { owner, prober, controlTarget: control.request.target, listedTargets }
+    const reads: ForkRoundReads = {
+      owner,
+      prober,
+      locatorTarget: locator.request.target,
+      controlTarget: control.request.target,
+      probeTarget: probe.request.target,
+    }
     // A cited control that is no swap of the probe may itself be the redeemed link: in the window it vouches for nothing.
     const swaps = addressSwaps(control.request, probe.request)
     const templated = !!swaps?.length && swaps.every(born)
-    return refuse(
-      (templated || !inWindow(control.ref)) &&
-        unlisted.every(r => isNonMutatingSafeRead(view, at(r), scope))
-        ? 'in_fork_intervening_safe_read'
-        : 'in_fork_intervening_mutation',
-    )
+    const inert = unlisted.every(r => keepsRoundClosed(classifyUnlistedForkHop(view, at(r), reads)))
+    if (!inert || (!templated && inWindow(control.ref)))
+      return refuse('in_fork_intervening_mutation')
   }
 
   if (live) {

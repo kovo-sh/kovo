@@ -49,6 +49,8 @@ const BACKEND_PLAYWRIGHT_ALLOWLIST: Readonly<Record<string, string>> = Object.fr
     'static Playwright lockfile/Dockerfile pin parity only; the host Chromium boot leg lives in tests/ui/',
   'tests/r3-chromium-sandbox.test.ts':
     'launches playwright-core against a stub executablePath shell script to capture argv; no real Chromium',
+  'tests/pool-sync-tests-only.test.ts':
+    'names playwright-core only as a fixture dependency with a stub CLI that prints paths; never loads it or a browser',
 })
 
 /** UI suites that launch real Chromium indirectly via Kovo's ScopedBrowser host rather than importing Playwright directly. */

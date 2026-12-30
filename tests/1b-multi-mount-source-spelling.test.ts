@@ -6,11 +6,23 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
+import type { ObservedMountKind } from '../src/server/core/coverage/surface-ledger-types.ts'
+import { freezeObservedAuthCustodyFacts } from '../src/server/core/http/auth-custody-facts.ts'
 import { MethodSiblingFrontier } from '../src/server/engine/coding-swarm/method-sibling-frontier.ts'
-import { mountedSpellingsOf } from '../src/server/engine/coding-swarm/mounted-source-spelling.ts'
+import {
+  mountedSpellingsOf,
+  seedAuthCustodyRoutes,
+} from '../src/server/engine/coding-swarm/mounted-source-spelling.ts'
 import { ParamFrontier } from '../src/server/engine/coding-swarm/param-frontier.ts'
 import { unprovedOperationsOf } from '../src/server/engine/coding-swarm/unproved-operations.ts'
+import {
+  parseSurfaceCheckpoint,
+  surfaceCheckpointOf,
+} from '../src/server/engine/coding-swarm/seam-surface-checkpoint.ts'
+import { buildCodingSwarmRuntimeFromSeam } from '../src/server/engine/coding-swarm/seam-runtime-bridge.ts'
+import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { buildRunCoverageSummary } from '../src/server/orchestration/run-coverage-summary.ts'
+import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 
 const APP = 'http://app-a.test'
 const SPELLED = 'DELETE /items/:id'
@@ -51,7 +63,6 @@ function appServing(...mounts: string[]) {
     assert.equal(ledger.recordMount({ kind: 'served_spec', origin: APP, path }).kind, 'recorded')
     send(`GET ${path}/items/7`, 'mia', 200)
   }
-  const personas = ['mia', 'max'].map(id => ({ id, authenticated: true }))
   return {
     send,
     /** A spec the app serves names `op`: on record, though nobody sent it. */
@@ -68,7 +79,7 @@ function appServing(...mounts: string[]) {
     },
     unsent: () => {
       const { operations, mounts: observed } = ledger.snapshot()
-      return new MethodSiblingFrontier(personas).read(operations, observed).unsentMutating
+      return new MethodSiblingFrontier().read(operations, observed).unsentMutating
     },
     unproved: () => {
       const { operations, mounts: observed } = ledger.snapshot()
@@ -190,5 +201,105 @@ describe('(d) each mount keeps its own personas', () => {
     assert.deepEqual(opsOf(app.unproved().sourceRoutes), [ON_A, ON_B])
     const { found, requested, proved } = app.report()
     assert.deepEqual([found, requested, proved], [2, 2, 1])
+  })
+})
+
+/** Source spells `GET /items`, `404` as spelled and `200` under `/ctx`; `path` is all the run saw of a mount. */
+function sightedAt(kind: ObservedMountKind, path: string, mountedStatus = 200): string[] {
+  const ledger = new RunSurfaceLedger()
+  ledger.recordDiscovery({ source: 'source_attested', origin: APP, method: 'GET', path: '/items' })
+  for (const [at, status] of [
+    ['/items', 404],
+    ['/ctx/items', mountedStatus],
+  ] as const)
+    ledger.recordExchange({
+      ...{ origin: APP, method: 'GET', path: at, persona: 'mia', status, authenticated: true },
+      ...{ locationTemplate: null, wireObservedServedIdParams: [], attestedOwners: [] },
+      ...{ exchangeId: at, workerId: 'w1', roundId: at, liveExemplar: null },
+      universe: { kind: 'canonical' },
+    })
+  assert.equal(ledger.recordMount({ kind, origin: APP, path }).kind, 'recorded')
+  const { operations, mounts } = ledger.snapshot()
+  return mountedSpellingsOf(operations, mounts)(operations[0]!).map(m => m.operation.key)
+}
+
+describe('(e) a root redirect or a sign-in path as a mount', () => {
+  it('mounts a route once the app answered beneath that very path', () => {
+    for (const kind of ['root_redirect', 'auth_path'] as const) {
+      assert.deepEqual(sightedAt(kind, '/ctx/'), ['GET /ctx/items'], kind)
+      assert.deepEqual(sightedAt(kind, '/ctx/', 404), [], kind)
+      // A page under a mount never names the mount.
+      assert.deepEqual(sightedAt(kind, '/ctx/login'), [], kind)
+    }
+  })
+})
+
+describe('(f) the sign-in routes the host used before the run', () => {
+  const SECRET = 'eyJhbGciOiJIUzI1NiJ9_abc123'
+  const factLog = () =>
+    new HostFactLog({
+      authCustodyFacts: freezeObservedAuthCustodyFacts({
+        verifiedLoginTargets: [
+          { origin: APP, method: 'POST', path: '/api/auth/login' },
+          { origin: APP, method: 'POST', path: `/magic/${SECRET}` },
+          { origin: 'http://idp.test', method: 'POST', path: '/token' },
+        ],
+        idpOrigins: ['http://idp.test'],
+        attestedPrincipalValues: [],
+        authLifecycleNamespaces: ['cookie:sid'],
+        publicRoutes: [],
+      }),
+    })
+  const OPENED = ['POST /api/auth/login', 'POST /magic/:id']
+
+  it("open on the run's own origins, method and path alone, and survive a checkpoint", () => {
+    const ledger = new RunSurfaceLedger()
+    assert.equal(seedAuthCustodyRoutes(ledger, factLog().authCustody(), [APP]), 2)
+    const { operations, mounts } = ledger.snapshot()
+    assert.deepEqual(
+      operations.map(o => [o.identity.operation.key, o.sources, o.answers]),
+      OPENED.map(op => [op, ['auth_custody'], []]),
+    )
+    assert.deepEqual(
+      mounts.map(m => [m.kind, m.path]),
+      [
+        ['auth_path', '/api/auth/login'],
+        ['auth_path', '/magic/:id'],
+      ],
+    )
+    const saved = surfaceCheckpointOf(ledger.snapshot())
+    assert.doesNotMatch(JSON.stringify(saved), new RegExp(`${SECRET}|idp\\.test`))
+    const read = parseSurfaceCheckpoint(saved)
+    assert.ok(read.kind === 'loaded')
+    assert.deepEqual(read.surface.operations[0]!.sources, ['auth_custody'])
+  })
+
+  it('open nothing when the run observed no sign-in', () => {
+    const ledger = new RunSurfaceLedger()
+    assert.equal(seedAuthCustodyRoutes(ledger, new HostFactLog({}).authCustody(), [APP]), 0)
+    assert.deepEqual(ledger.snapshot().operations, [])
+  })
+
+  it('are in the real run ledger at session start', async t => {
+    const rt = await createSeamScanRuntime({
+      target: APP,
+      personas: { bob: { headers: { 'x-persona': 'bob' }, tenant: 't1', role: 'member' } },
+      seedTemplates: [],
+    })
+    let closeBridge = async (): Promise<void> => {}
+    t.after(async () => {
+      await closeBridge()
+      await rt.dispose()
+    })
+    const { seam, run } = rt.cell
+    assert.ok(seam.swarmRuntime)
+    const swarmRuntime = { ...seam.swarmRuntime, factLog: factLog() }
+    const bridge = buildCodingSwarmRuntimeFromSeam({ ...seam, swarmRuntime }, { id: run.id })
+    closeBridge = async () => void (await bridge.close())
+    assert.deepEqual(
+      bridge.runtime.surfaceLedger.snapshot().operations.map(o => o.identity.operation.key),
+      OPENED,
+    )
+    assert.equal(bridge.snapshot().counters['surface.auth_custody_routes_seeded'], 2)
   })
 })

@@ -1,7 +1,7 @@
 /**
  * Three host fixes over real seams (`<5s`, `$0`, Rung 1; the faked edges are the lab's `docker exec`, the clock and the
  * loopback target):
- *   (1) SQLite discovery never lists the fork pool's own orphaned `S_0` / fork copies, so one app database stays one;
+ *   (1) SQLite discovery never lists an older Kovo's orphaned `S_0` / fork copies, so one app database stays one;
  *   (2) a probe's parent-collection read keeps the probe's scoping query, and drops only a pair naming the item;
  *   (3) a forked round reads no live DB.
  */
@@ -14,7 +14,6 @@ import { DatabaseSync } from 'node:sqlite'
 import { after, describe, it } from 'node:test'
 import type { DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
 import { discoverSqliteFiles } from '../src/server/runtime/lab/lab-db-discovery.ts'
-import { selectForkDbConnections } from '../src/server/runtime/lab/lab-fork-db-env.ts'
 import { labDbConnections } from '../src/server/runtime/lab/lab-db-plant-startup.ts'
 import { bindLabDbSnapshotPort } from '../src/server/runtime/lab/lab-db-snapshot-binding.ts'
 import { snapshotPortOn } from '../src/server/verify/coding-prove/prove-db-universe-port.ts'
@@ -85,7 +84,6 @@ describe('(1) SQLite discovery ignores the fork pool scratch copies', () => {
       ['/data/app.sqlite'],
     )
     assert.deepEqual(found.unreachable, [])
-    assert.equal(selectForkDbConnections({ conns: found.conns, gaps: [] }).kind, 'selected')
   })
 })
 

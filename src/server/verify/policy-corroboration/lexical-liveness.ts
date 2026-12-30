@@ -11,9 +11,10 @@
  *     `/*`, `<!--`);
  *   - inside a prose document (Markdown / plain text / reStructuredText / AsciiDoc): no line of prose is executable.
  * Lexical only: zero call-graph or reachability analysis, so a Spring annotation, a Django decorator, a YAML policy
- * key, or a SQL grant line stays live exactly like a JS guard call. Masking more is the fail-closed direction: a live
- * `#[attr]` or `--flag` line only rejects the citation, never mints a Judged verdict. `maskedLines` still SHOWS a
- * line-leading `#[` line, tagged `ATTRIBUTE_OR_COMMENT_MARK`, so the span-claim check can see a guard attribute, and a
+ * key, or a SQL grant line stays live exactly like a JS guard call. Rust has no `#` comment, so a `#[attr]` / `#![attr]`
+ * line of a `.rs` file is live too. Masking more is the fail-closed direction: a live `#[attr]` line of any other file, or
+ * a `--flag` line, only rejects the citation, never mints a Judged verdict. `maskedLines` still SHOWS such a line-leading
+ * `#[` line, tagged `ATTRIBUTE_OR_COMMENT_MARK`, so the span-claim check can see a guard attribute, and a
  * triple-quoted string inside an expression, tagged `STRING_LITERAL_MARK`, so it can see what a sink is handed.
  */
 import { extname } from 'node:path'
@@ -154,10 +155,10 @@ const AWAITS_OPERAND = '([,=+\\'
 
 /**
  * Every span of `text` that is no code, in order: comments (`//`, `/* … *\/`, `# `, `<!-- … -->`), `"""` / `'''` strings
- * (delimiters included) and every line-head string literal that is a whole statement. A triple-quoted string is prose
- * only at statement position (it heads its line, no expression is open and nothing follows it), its prefix included; any
- * other one is part of an expression. Other strings and backtick templates are skipped, so their content never opens a
- * comment or a block.
+ * (delimiters included) and every string literal that is a whole statement. A string is prose only at statement position
+ * (it heads its line, no code before it awaits an operand and nothing follows it), a triple-quoted one with its prefix; any
+ * other one is part of an expression. Other plain strings and backtick templates are skipped, so their content never
+ * opens a comment or a block.
  */
 function lexicalSpansOf(text: string): readonly LexicalSpan[] {
   const spans: LexicalSpan[] = []
@@ -185,12 +186,12 @@ function lexicalSpansOf(text: string): readonly LexicalSpan[] {
       k = commentEnd
       continue
     }
+    const isOperand = lastCode !== '' && AWAITS_OPERAND.includes(lastCode)
     // Mid-line, a prefix was already read as code: only a line-head one belongs to the statement.
     const triple = lineHead || c === '"' || c === "'" ? tripleQuoteOpen(text, k) : -1
     if (triple >= 0) {
       const close = tripleQuoteClose(text, triple, text[triple]!)
       const end = close >= 0 ? close + 3 : triple + 3
-      const isOperand = lastCode !== '' && AWAITS_OPERAND.includes(lastCode)
       const isStatement = lineHead && !isOperand && endsStatement(text, end)
       // An unclosed quote holds no string: only its delimiter is masked.
       const kind = isStatement || close < 0 ? 'masked_prose' : 'expr_triple_string'
@@ -201,7 +202,7 @@ function lexicalSpansOf(text: string): readonly LexicalSpan[] {
     }
     if (c === '"' || c === "'") {
       const end = skipLineString(text, k)
-      if (lineHead && endsStatement(text, end))
+      if (lineHead && !isOperand && endsStatement(text, end))
         spans.push({ kind: 'masked_prose', from: k, to: end })
       k = end
     } else if (c === '`') {
@@ -228,16 +229,26 @@ const ECMASCRIPT_EXTENSIONS: ReadonlySet<string> = new Set([
   '.svelte',
 ])
 
+/** Rust sources: `#` opens no comment there, only an attribute. */
+// @syntactic-regex: wire-grammar IANA media-type file extension of Rust sources — never authz / role / tenancy vocabulary
+const RUST_EXTENSIONS: ReadonlySet<string> = new Set(['.rs'])
+
+/** Whether `body` (a line's text from its first non-blank character) opens a Rust attribute: `#[attr]` or `#![attr]`. */
+const opensRustAttribute = (path: string, body: string): boolean =>
+  (body.startsWith('#[') || body.startsWith('#![')) &&
+  RUST_EXTENSIONS.has(extname(path).toLowerCase())
+
 // @syntactic-regex: wire-grammar ECMAScript PrivateIdentifier (`#` + IdentifierStart) — never a word list
 const PRIVATE_MEMBER = /^#[\p{ID_Start}$_]/u
 
 /**
  * Whether `body` (a line of the file at `path`, from its first non-blank character) opens a comment in any grammar the file
- * can use. `#guard(user) {` is a class member in ECMAScript, where a bare `#` opens no comment.
+ * can use. `#guard(user) {` is a class member in ECMAScript and `#[guard]` an attribute in Rust: neither is a comment.
  */
 function opensAnyGrammarComment(path: string, body: string): boolean {
   if (PRIVATE_MEMBER.test(body) && ECMASCRIPT_EXTENSIONS.has(extname(path).toLowerCase()))
     return false
+  if (opensRustAttribute(path, body)) return false
   const [a, b] = [body[0], body[1]]
   return (
     a === '#' ||
@@ -275,12 +286,13 @@ export const LEXICAL_SPAN_LIVENESS: SourceLiveness = Object.freeze({
         const tagged = `${kept} ${STRING_LITERAL_MARK}`
         return kept === line.trimEnd() ? tagged : `${tagged} ${MASKED_SOURCE_MARK}`
       }
-      // `#[Attr]` opens an attribute in some grammars and a comment in others: shown, tagged, never counted live.
-      if (kept.trimStart().startsWith('#[')) {
+      // `#[Attr]` opens an attribute in some grammars and a comment in others (never in Rust): shown, tagged, never counted live.
+      const body = kept.trimStart()
+      if (body.startsWith('#[') && !opensRustAttribute(path, body)) {
         const tagged = `${kept} ${ATTRIBUTE_OR_COMMENT_MARK}`
         return kept === line.trimEnd() ? tagged : `${tagged} ${MASKED_SOURCE_MARK}`
       }
-      const shown = opensAnyGrammarComment(path, kept.trimStart()) ? '' : kept
+      const shown = opensAnyGrammarComment(path, body) ? '' : kept
       if (shown === line.trimEnd()) return line
       return shown === '' ? MASKED_SOURCE_MARK : `${shown} ${MASKED_SOURCE_MARK}`
     })

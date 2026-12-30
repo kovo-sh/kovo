@@ -31,6 +31,12 @@ export interface CliRunResult {
   readonly stderr: string
 }
 
+/** The `env` overlay that leaves a run with exactly `env`: every other key of this process is deleted for the run. */
+export const exactEnv = (env: NodeJS.ProcessEnv): Record<string, string | undefined> => ({
+  ...Object.fromEntries(Object.keys(process.env).map(k => [k, undefined])),
+  ...env,
+})
+
 interface Capture {
   stdout: string
   stderr: string

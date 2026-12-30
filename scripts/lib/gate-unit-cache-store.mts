@@ -3,7 +3,8 @@
  * unit PASSes, and the node-side replica reader.
  *
  *   layout:   `$KOVO_CACHE_DIR/gate-unit-cache/<index>/<entry-digest>.json` = `{"body":<UnitEntry>,"mac":<hex>}`, where
- *             `index` = sha256 of the unit's IndexKey WITHOUT its toolchain (unit, normalized argv, out-of-band inputs)
+ *             `index` = sha256 of the unit's IndexKey WITHOUT its toolchain (system + CPU type, unit, normalized argv,
+ *             out-of-band inputs)
  *             and `entry-digest` = sha256 of the body text. The toolchain rides inside the body, so a node on another
  *             `node` / `ts` / deps / day sees `GATE_UNIT miss reason=toolchain:<field>`, never a silent 0% hit rate.
  *             (Slice 1's node-local PASSes stay flat `<key>.json` files in the same dir: names never collide.)
@@ -132,9 +133,12 @@ export function producerOf(env: NodeJS.ProcessEnv): ProducerRun {
 
 const sha256 = (s: string): string => createHash('sha256').update(s).digest('hex')
 
+/** The system and CPU type a PASS holds on: a file that skips itself on macOS proves nothing for Linux. */
+export const HOST_SYSTEM = `${process.platform}/${process.arch}`
+
 /** The store index of a unit: its IndexKey minus the toolchain (matched per entry, so skew is a named miss). */
 export function unitIndexDigest(unit: string, argv: string, inputs: string): string {
-  return sha256(JSON.stringify([ENTRY_VERSION, unit, argv, inputs]))
+  return sha256(JSON.stringify([ENTRY_VERSION, HOST_SYSTEM, unit, argv, inputs]))
 }
 
 /** `$KOVO_CACHE_DIR/gate-unit-cache` (Slice 1's local store root and the coordinator store root). */

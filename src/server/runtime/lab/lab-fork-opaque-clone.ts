@@ -1,34 +1,109 @@
 /**
- * One fork's own clones of the siblings frozen in its run's `S_0` (`layer: runtime`): what `lab-fork-opaque-sibling.ts`
- * froze, started on the fork's bridge, by a cold fork and by the pod a VM template is captured from alike. The clone of a
- * sibling that runs in another container's network namespace joins the clone of that container, once it runs: a
- * sibling's as part of {@link startOpaqueSiblingClones}, the primary's when the fork's app does.
+ * One fork's own copies of its run's `S_0` (`layer: runtime`): what `lab-fork-opaque-sibling.ts` froze, copied once for this
+ * fork and started on its bridges, by a cold fork and by the pod a VM template is captured from alike.
+ *
+ *   - {@link cloneStackSources} copies each frozen source ONCE. The fork's app and every sibling clone mount that one copy,
+ *     so what one of them writes the others see, as they do live, and no fork writes `S_0` or a live volume.
+ *   - {@link startOpaqueSiblingClones} starts a clone of each frozen sibling on the bridge of every live network it is on,
+ *     answering the names it answers there. The clone of one that runs in another container's network namespace joins the
+ *     clone of that container, once it runs: a sibling's as part of this step, the primary's when the fork's app does.
+ *   - A clone run from a committed image carries none of the live container's labels: compose, or an attach discovery,
+ *     would take it for a service of the live stack.
  */
 import { randomBytes } from 'node:crypto'
 import { channel } from 'node:diagnostics_channel'
 import { assertNever } from '../../../shared/run-status.ts'
-import type { ForkIo } from './lab-fork-cloned-server-contracts.ts'
+import { createForkCloneVolume } from './lab-attach-fork-launch.ts'
+import type { AttachForkVolumeClone, AttachForkVolumeIo } from './lab-attach-fork-launch.ts'
+import { bridgeMirroring } from './lab-fork-cloned-server-contracts.ts'
+import type { ForkIo, MirroredBridges } from './lab-fork-cloned-server-contracts.ts'
 import type { ForkLedger } from './lab-fork-cloned-server-isolation.ts'
+import type { SiblingNetnsOwner } from './lab-fork-netns-peers.ts'
 import { requireOpaqueReady } from './lab-fork-opaque-readiness.ts'
 import type { OpaqueSiblingS0 } from './lab-fork-opaque-sibling.ts'
 import { endingItsHelper } from './lab-fork-opaque-volumes.ts'
+import { runOnBridges } from './lab-fork-pg-bridge.ts'
+import type { BridgeEndpoint } from './lab-fork-pg-bridge.ts'
+import { sourceKeyOfMount } from './lab-fork-host-paths.ts'
+import type {
+  CanonicalMount,
+  ForkVolumeName,
+  FrozenSource,
+  SourceKey,
+} from './lab-fork-stack-closure.ts'
+import { stackMountValue } from './lab-fork-stack-mounts.ts'
+import type { StackMountSource } from './lab-fork-stack-mounts.ts'
 import {
+  LAB_MOUNT_CLONE_ROOT,
   LAB_MOUNT_CLONE_SUBPATH,
-  atVolumeSubpath,
   copyMountIntoLabVolumeClone,
-  createLabVolumeClone,
   labVolumeCloneLabels,
-  mountCloneValue,
   settleForkSteps,
 } from './lab-fork-volume-clone.ts'
 import { labDataVolumeName } from './lab-proxy-container-args.ts'
 import { LAB_LABELS } from './lab-proxy-spec.ts'
 import { mirrorContainerQuotas } from './lab-runner-boot.ts'
 import { LOGGED } from './sandbox-rule-log-driver.ts'
-import { assertSandboxRuleArgv } from './sandbox-rule.ts'
 
 /** One message per sibling clone that serves its fork: `{ by, runId, sibling, readiness }`. */
 const siblingReady = channel('lab.fork.opaque_sibling_ready')
+
+/** What a fork mounts each source of the stack from. */
+export type ForkSources = ReadonlyMap<SourceKey, StackMountSource>
+
+/** The `--mount` value that gives a container of the fork `mount`; a source `S_0` does not hold throws. */
+export function forkMountValue(sources: ForkSources, mount: CanonicalMount): string {
+  const key = sourceKeyOfMount(mount)
+  const source = sources.get(key)
+  if (source === undefined) throw new Error(`lab fork: S_0 holds no copy of ${key}`)
+  return stackMountValue(source, mount)
+}
+
+/**
+ * One fork's own copy of every frozen source, made side by side and each owned by the user its `S_0` copy is; a volume
+ * nothing can write is itself. Every volume is claimed and in `clones` before it exists, for the caller to reap.
+ */
+export async function cloneStackSources(
+  io: AttachForkVolumeIo,
+  input: {
+    readonly runId: string
+    readonly sources: ReadonlyMap<SourceKey, FrozenSource>
+    /** The image whose `cp` copies every source (the fork's relay image, whatever the stack ships). */
+    readonly helperImage: string
+  },
+  clones: AttachForkVolumeClone[],
+  signal: AbortSignal,
+): Promise<ForkSources> {
+  const { runId, helperImage: imageName } = input
+  const docker = endingItsHelper(io.docker)
+  const cloneOf = async (source: FrozenSource): Promise<readonly [SourceKey, StackMountSource]> => {
+    const { key } = source
+    switch (source.kind) {
+      case 'writer_free_ro':
+        return [key, source]
+      case 'copied_volume':
+      case 'copied_bind': {
+        const { s0Volume, ownerUser: user } = source
+        const volumeName = labDataVolumeName(runId, 'fork', randomBytes(4).toString('hex'))
+        const into = {
+          ...({ kind: 'volume', volumeName, volumeNonce: '', baselineVolume: null } as const),
+          ...{ dataDir: LAB_MOUNT_CLONE_ROOT, user },
+        }
+        // Runs up to its first engine call before the next source starts: `clones` keeps their order.
+        const labels = await createForkCloneVolume(io, { runId, into }, clones, signal)
+        const from = `type=volume,source=${s0Volume},volume-subpath=${LAB_MOUNT_CLONE_SUBPATH}`
+        const context = `lab fork clone of ${key}`
+        const copy = { volumeName, user, source: from, imageName, labels, context }
+        await copyMountIntoLabVolumeClone(docker, copy, signal)
+        return [key, { kind: 'fork_copy', volume: volumeName as ForkVolumeName }]
+      }
+      default:
+        return assertNever(source)
+    }
+  }
+  const copies = [...input.sources.values()].map(cloneOf)
+  return new Map(await settleForkSteps(copies, 'lab fork stack source clones', signal))
+}
 
 /** One clone that serves. */
 export interface OpaqueSiblingClone {
@@ -36,18 +111,29 @@ export interface OpaqueSiblingClone {
   readonly container: string
 }
 
-/** The clones on the fork's bridge, and how those of the primary's network namespace start. */
+/** The clones on the fork's bridges, and how those of the primary's network namespace start. */
 export interface StartedSiblingClones {
   readonly clones: readonly OpaqueSiblingClone[]
-  /** Start every clone that joins the network namespace of the running fork app `container`, and wait until it serves. */
-  readonly joinPrimary: (container: string) => Promise<readonly OpaqueSiblingClone[]>
+  /**
+   * Start every clone that joins the network namespace of the running fork app `container`, on `networks`, and wait
+   * until it serves.
+   */
+  readonly joinPrimary: (
+    container: string,
+    networks: readonly string[],
+  ) => Promise<readonly OpaqueSiblingClone[]>
 }
 
-type OwnNetns = Extract<OpaqueSiblingS0['netnsOwner'], { readonly kind: 'own' }>
+type OwnNetns = Extract<SiblingNetnsOwner, { readonly kind: 'own' }>
 
-/** The argv that puts a clone on `network` alone, answering every live name. */
-const bridgeArgs = (network: string, { aliases, hostIdentity }: OwnNetns): string[] => [
-  ...['--network', network, ...aliases.flatMap(alias => ['--network-alias', alias])],
+/** The bridge in place of each live network of a sibling, with the names its clone answers there. */
+const bridgesOf = ({ endpoints }: OwnNetns, bridges: MirroredBridges): BridgeEndpoint[] =>
+  endpoints.map(({ network, aliases }) => ({ bridge: bridgeMirroring(bridges, network), aliases }))
+
+/** The argv that puts a clone on its first bridge (or on no network), under the host name of the live one. */
+const bridgeArgs = (first: BridgeEndpoint | undefined, { hostIdentity }: OwnNetns): string[] => [
+  ...['--network', first?.bridge ?? 'none'],
+  ...(first?.aliases ?? []).flatMap(alias => ['--network-alias', alias]),
   ...['--hostname', hostIdentity.hostname],
   ...(hostIdentity.domainname === '' ? [] : ['--domainname', hostIdentity.domainname]),
 ]
@@ -62,7 +148,7 @@ interface NetnsGroup {
   readonly joined: readonly OpaqueSiblingS0[]
 }
 
-/** The groups on the bridge, and the siblings in the primary's namespace; one whose owner is not frozen throws. */
+/** The groups on the bridges, and the siblings in the primary's namespace; one whose owner is not frozen throws. */
 function byNetns(siblings: readonly OpaqueSiblingS0[]): {
   readonly groups: readonly NetnsGroup[]
   readonly ofPrimary: readonly OpaqueSiblingS0[]
@@ -101,12 +187,13 @@ function cloneRunArgs(input: {
   readonly name: string
   readonly netns: readonly string[]
   readonly sibling: OpaqueSiblingS0
-  readonly volumeOf: (s0Volume: string) => string
+  readonly sources: ForkSources
+  /** The `--label` argv that names the run and its owner. */
   readonly labels: readonly string[]
   readonly env: NodeJS.ProcessEnv
 }): string[] {
-  const { sibling, volumeOf } = input
-  const { launch, user, image } = sibling
+  const { sibling, sources } = input
+  const { launch, user, image, inheritedLabels } = sibling
   const limits = mirrorContainerQuotas(launch.quotas, input.env)
   const { entrypoint } = launch
   const [head, args] =
@@ -116,11 +203,11 @@ function cloneRunArgs(input: {
     ...['--user', user, '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges:true'],
     ...LOGGED,
     ...['--memory', limits.memoryLimit, '--memory-swap', limits.memoryLimit],
-    ...['--cpus', limits.cpus, '--pids-limit', String(limits.pidsLimit), ...input.labels],
-    ...sibling.mounts.flatMap(({ volume, subpath, target, readOnly }) => {
-      const value = atVolumeSubpath(mountCloneValue(volumeOf(volume), target), subpath)
-      return ['--mount', readOnly ? `${value},readonly` : value]
-    }),
+    ...['--cpus', limits.cpus, '--pids-limit', String(limits.pidsLimit)],
+    // Its own come last: the engine keeps the last value of a label.
+    ...inheritedLabels.flatMap(key => ['--label', `${key}=`]),
+    ...input.labels,
+    ...sibling.mounts.flatMap(mount => ['--mount', forkMountValue(sources, mount)]),
     ...launch.tmpfs.flatMap(({ target, options }) => ['--tmpfs', `${target}:${options.join(',')}`]),
     ...Object.entries(launch.env).flatMap(([key, value]) => ['--env', `${key}=${value}`]),
     ...(launch.workdir === '' ? [] : ['--workdir', launch.workdir]),
@@ -129,18 +216,19 @@ function cloneRunArgs(input: {
 }
 
 /**
- * Start one fork's own clones of `siblings` on its bridge `network`: each `S_0` volume is copied once for this fork, so
- * clones that shared a live volume share its copy and no fork writes `S_0`. Those that serve a port or report their health
- * start first and are waited for; the rest (a worker, a consumer) only dial them, and start after. Clones that share a
+ * Start one fork's own clones of `siblings` on the bridges that mirror their live networks, over the fork's own copy of
+ * every source ({@link cloneStackSources}). Those that serve a port or report their health start first and are waited
+ * for, on each of their bridges; the rest (a worker, a consumer) only dial them, and start after. Clones that share a
  * network namespace start with its owner, right after it runs and before anything waits for it: a port the owner
- * declares may be served by one of them. Every resource lands
- * in `ledger`, claimed before it is made: the caller reaps it with `stopForkIsolation`, whatever fails.
+ * declares may be served by one of them. Every container lands in `ledger`, claimed before it is made: the caller reaps
+ * it with `stopForkIsolation`, whatever fails.
  */
 export async function startOpaqueSiblingClones(
   io: Pick<ForkIo, 'pod' | 'supervisor'>,
   input: {
     readonly siblings: readonly OpaqueSiblingS0[]
-    readonly network: string
+    readonly bridges: MirroredBridges
+    readonly sources: ForkSources
     readonly helperImage: string
     /** Operator env holding the `KOVO_LAB_MAX_*` ceilings a clone's limits clamp to. */
     readonly env: NodeJS.ProcessEnv
@@ -149,7 +237,7 @@ export async function startOpaqueSiblingClones(
   },
   ledger: ForkLedger,
 ): Promise<StartedSiblingClones> {
-  const { siblings, network, helperImage: imageName, env, signal } = input
+  const { siblings, bridges, sources, helperImage: probeImage, env, signal } = input
   const { groups, ofPrimary } = byNetns(siblings)
   const { docker } = io.pod
   const { runId } = ledger
@@ -157,65 +245,51 @@ export async function startOpaqueSiblingClones(
     [LAB_LABELS.role]: 'fork',
     ...io.supervisor.ownerExtraLabels(),
   })
-  const users = new Map(siblings.flatMap(s => s.mounts.map(m => [m.volume, s.user] as const)))
-  const copyFor = async ([s0Volume, user]: readonly [string, string]) => {
-    const volumeName = labDataVolumeName(runId, 'fork', randomBytes(4).toString('hex'))
-    io.supervisor.claimArtifact(runId, { kind: 'volume', name: volumeName, scope: 'fork' })
-    ledger.created.push({ kind: 'volume', name: volumeName })
-    await createLabVolumeClone(docker, { volumeName, labels }, signal)
-    const source = `type=volume,source=${s0Volume},volume-subpath=${LAB_MOUNT_CLONE_SUBPATH}`
-    const copy = { volumeName, user, source, imageName, labels, context: 'lab fork opaque clone' }
-    await copyMountIntoLabVolumeClone(endingItsHelper(docker), copy, signal)
-    return [s0Volume, volumeName] as const
-  }
   const context = 'lab fork opaque sibling clones'
-  const own = new Map(await settleForkSteps([...users].map(copyFor), context, signal))
-  const volumeOf = (s0Volume: string): string => {
-    const volume = own.get(s0Volume)
-    if (volume === undefined) throw new Error(`lab fork: S_0 volume ${s0Volume} was never cloned`)
-    return volume
-  }
-  /** Run one clone; it may not serve yet. */
-  const launch = async (sibling: OpaqueSiblingS0, netns: readonly string[]): Promise<string> => {
+  /** Run one clone, on every one of its bridges; it may not serve yet. */
+  const launch = async (
+    sibling: OpaqueSiblingS0,
+    netns: readonly string[],
+    further: readonly BridgeEndpoint[],
+  ): Promise<string> => {
     const name = `kovo-lab-opaque-${randomBytes(6).toString('hex')}`
-    const argv = cloneRunArgs({ name, netns, sibling, volumeOf, labels, env })
+    const argv = cloneRunArgs({ name, netns, sibling, sources, labels, env })
     io.supervisor.claimArtifact(runId, { kind: 'container', name, scope: 'fork' })
     ledger.created.push({ kind: 'container', name })
-    assertSandboxRuleArgv(argv, 'lab')
-    await docker(argv, signal)
+    await runOnBridges(docker, argv, { name, further }, signal)
     return name
   }
-  /** Wait until the clone `name` serves at the address of `netnsContainer`. */
+  /** Wait until the clone `name` serves at the address `netnsContainer` has on each of `networks`. */
   const served = async (
     sibling: OpaqueSiblingS0,
     name: string,
-    netnsContainer: string,
+    at: { readonly netnsContainer: string; readonly networks: readonly string[] },
   ): Promise<OpaqueSiblingClone> => {
-    const wait = {
-      containerName: name,
-      netnsContainer,
-      network,
-      probeImage: imageName,
-      labels,
-      signal,
-    }
-    await requireOpaqueReady(io.pod, sibling.readiness, {
-      ...wait,
+    const { live, readiness } = sibling
+    await requireOpaqueReady(io.pod, readiness, {
+      ...{ containerName: name, ...at, probeImage, labels, signal },
       timeoutMs: input.readyTimeoutMs,
     })
-    siblingReady.publish({
-      by: 1,
-      runId,
-      sibling: sibling.live.name,
-      readiness: sibling.readiness.kind,
-    })
-    return { live: sibling.live, container: name }
+    siblingReady.publish({ by: 1, runId, sibling: live.name, readiness: readiness.kind })
+    return { live, container: name }
   }
-  const join = async (sibling: OpaqueSiblingS0, owner: string): Promise<OpaqueSiblingClone> =>
-    served(sibling, await launch(sibling, joinArgs(owner)), owner)
+  const join = async (
+    sibling: OpaqueSiblingS0,
+    netnsContainer: string,
+    networks: readonly string[],
+  ): Promise<OpaqueSiblingClone> =>
+    served(sibling, await launch(sibling, joinArgs(netnsContainer), []), {
+      ...{ netnsContainer, networks },
+    })
   const startGroup = async ({ owner, own, joined }: NetnsGroup): Promise<OpaqueSiblingClone[]> => {
-    const name = await launch(owner, bridgeArgs(network, own))
-    const all = [served(owner, name, name), ...joined.map(sibling => join(sibling, name))]
+    const on = bridgesOf(own, bridges)
+    const [first, ...further] = on
+    const name = await launch(owner, bridgeArgs(first, own), further)
+    const networks = on.map(({ bridge }) => bridge)
+    const all = [
+      served(owner, name, { netnsContainer: name, networks }),
+      ...joined.map(sibling => join(sibling, name, networks)),
+    ]
     return settleForkSteps(all, context, signal)
   }
   const onlyDials = ({ readiness }: OpaqueSiblingS0): boolean => readiness.kind === 'process_up'
@@ -233,7 +307,7 @@ export async function startOpaqueSiblingClones(
   const groupDials = ({ owner, joined }: NetnsGroup) => [owner, ...joined].every(onlyDials)
   return {
     clones: await inWaves(groups, groupDials, startGroup),
-    joinPrimary: container =>
-      inWaves(ofPrimary, onlyDials, async sibling => [await join(sibling, container)]),
+    joinPrimary: (container, networks) =>
+      inWaves(ofPrimary, onlyDials, async sibling => [await join(sibling, container, networks)]),
   }
 }

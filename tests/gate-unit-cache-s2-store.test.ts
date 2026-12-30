@@ -17,6 +17,7 @@
  *    other lane takes every lane's runner; verify re-derives an entry under its own unit's lane.
  */
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
   existsSync,
@@ -38,6 +39,7 @@ import { gateToolchain } from '../scripts/lib/gate-toolchain.mts'
 import {
   ENTRY_VERSION,
   gateUnitCustodyDir,
+  HOST_SYSTEM,
   lookupReplica,
   openCoordinatorStore,
   unitIndexDigest,
@@ -170,7 +172,7 @@ test('lookup-time Bedrock: an entry reading a path the checkout manifest names N
   const harness = harnessKey(worktreeReader(root), 'l', env)
   const inputs = sha256('')
   const key = sha256(
-    JSON.stringify([ENTRY_VERSION, 'l:u', 'u.mjs', toolchain, inputs, harness.digest]),
+    JSON.stringify([ENTRY_VERSION, HOST_SYSTEM, 'l:u', 'u.mjs', toolchain, inputs, harness.digest]),
   )
   const index = unitIndexDigest('l:u', 'u.mjs', inputs)
   const entry = {
@@ -479,4 +481,22 @@ test('verify: a test unit tagged `@kernel` in the target tree is Bedrock (name m
     reason: 'bedrock',
     detail: `kernel_test:${file}`,
   })
+})
+
+test('a PASS holds on its own system and CPU type only: another one has another store index', () => {
+  const store = new URL('../scripts/lib/gate-unit-cache-store.mts', import.meta.url).href
+  const indexOn = (platform: string, arch: string) => {
+    const code =
+      `Object.defineProperty(process, 'platform', { value: ${JSON.stringify(platform)} })\n` +
+      `Object.defineProperty(process, 'arch', { value: ${JSON.stringify(arch)} })\n` +
+      `const { unitIndexDigest } = await import(${JSON.stringify(store)})\n` +
+      `process.stdout.write(unitIndexDigest('test:t', 'argv', ''))`
+    const r = spawnSync(process.execPath, ['--input-type=module', '-e', code], { encoding: 'utf8' })
+    assert.equal(r.status, 0, r.stderr)
+    return r.stdout
+  }
+  const here = unitIndexDigest('test:t', 'argv', '')
+  assert.equal(indexOn(process.platform, process.arch), here)
+  const others = [indexOn('darwin', 'arm64'), indexOn('linux', 'arm64'), indexOn('linux', 'x64')]
+  assert.equal(new Set(others).size, 3)
 })

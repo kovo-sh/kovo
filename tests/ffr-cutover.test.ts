@@ -14,8 +14,7 @@
  */
 import assert from 'node:assert/strict'
 import { channel } from 'node:diagnostics_channel'
-import { readdirSync, statSync } from 'node:fs'
-import { join } from 'node:path'
+import { statSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { describe, it, type TestContext } from 'node:test'
 import type { LabForkOutcome } from '../src/server/runtime/lab/lab-fork-coordinator.ts'
@@ -54,7 +53,10 @@ const forkOf = (outcome: LabForkOutcome) => {
 describe('one frozen SQLite S_0', () => {
   it('16 checkouts at once: one freeze, 16 forks with an inode each, and nothing left behind', async t => {
     const runId = 'run-ffr-burst'
-    const cloned = published<{ runId: string; from: string }>(t, 'lab.fork.sqlite_s0_cloned')
+    const rebound = published<{ runId: string; observers: number; gaps: number }>(
+      t,
+      'lab.fork.db_rebound',
+    )
     const h = await attachedSqliteLab(t, runId)
     const served: number[] = []
     const checkouts = Array.from({ length: 16 }, async (_, at) => {
@@ -69,24 +71,24 @@ describe('one frozen SQLite S_0', () => {
       assert.equal(heap.origin.boot, entropy, 'the heap is clean by this very boot')
     }
     assert.equal(new Set(forks.map(fork => JSON.stringify(fork.entropy))).size, 16)
-    assert.deepEqual(h.execs, { vacuum: 1, base64: 1 }, 'the live primary is read once')
-    assert.ok(cloned.filter(c => c.runId === runId && c.from === 'host_file').length >= 16)
+    assert.deepEqual(h.reads(), { pauses: 1, copies: 1 }, 'the live primary is read once')
+    const own = rebound.filter(message => message.runId === runId)
+    assert.ok(own.length >= 16 && own.every(({ observers, gaps }) => observers === 1 && gaps === 0))
 
     h.live.exec("INSERT INTO notes (owner, body) VALUES ('tenant-a', 'live-later')")
-    const [s0Name = ''] = readdirSync(h.staging).filter(name => name.endsWith('.sqlite'))
-    const files = forks.map(fork => join(h.staging, fork.forkId, s0Name))
-    const inodes = [join(h.staging, s0Name), ...files].map(file => statSync(file).ino)
-    assert.equal(new Set(inodes).size, 17, 'no fork shares an inode with S_0 or another fork')
+    const files = forks.map(fork => h.fileOf(fork.containerName))
+    const inodes = files.map(file => statSync(file).ino)
+    assert.equal(new Set(inodes).size, 16, 'no fork shares an inode with another fork')
     const [first, ...others] = files.map(file => openSqlite(t, file))
     assert.ok(first)
     first.exec('PRAGMA journal_mode=WAL; DELETE FROM notes')
     for (const db of others) assert.deepEqual(rowsOf(db), SEED, 'S_0 with its WAL rows, no more')
     assert.deepEqual(rowsOf(h.live), [...SEED, 'tenant-a:live-later'])
-    assert.deepEqual(h.leaks().besideLive, [], 'the snapshot left the live dir')
+    assert.deepEqual(h.leaks().besideLive, [], 'nothing is left beside the live file')
 
     const late = forkOf(await h.port.fork(signal(), FRESH_STATE))
-    assert.deepEqual(rowsOf(openSqlite(t, join(h.staging, late.forkId, s0Name))), SEED)
-    assert.equal(h.execs.vacuum, 1)
+    assert.deepEqual(rowsOf(openSqlite(t, h.fileOf(late.containerName))), SEED)
+    assert.deepEqual(h.reads(), { pauses: 1, copies: 1 })
     await h.router.disposeRun(runId)
     assert.deepEqual(h.leaks(), NOTHING)
   })
@@ -94,7 +96,7 @@ describe('one frozen SQLite S_0', () => {
 
 describe('one launch pipeline', () => {
   const PHASES: readonly ForkPhase[] = [
-    ...(['admit', 'ingress', 'isolation', 'db_copy', 'mounts'] as const),
+    ...(['admit', 'ingress', 'isolation', 'mounts'] as const),
     ...(['readmit', 'app_boot', 'expose', 'health', 'attest'] as const),
   ]
 
@@ -106,7 +108,7 @@ describe('one launch pipeline', () => {
     const own = seen.filter(p => p.runId === runId && p.forkId === fork.forkId)
     assert.deepEqual(own.map(p => p.phase).sort(), [...PHASES].sort())
     const at = (phase: ForkPhase) => own.find(p => p.phase === phase)!
-    const side = (['ingress', 'isolation', 'db_copy', 'mounts'] as const).map(at)
+    const side = (['ingress', 'isolation', 'mounts'] as const).map(at)
     const ends = side.map(p => p.startMs + p.ms)
     for (const stage of side) {
       assert.ok(stage.startMs >= at('admit').startMs + at('admit').ms, 'nothing before admission')

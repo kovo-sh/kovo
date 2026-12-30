@@ -1,0 +1,4 @@
+{
+  "id": "r305-2b1-unauth-header-bounce-extra-accept-fp",
+  "signature": "tenancy_canary/unauth_probe_not_credential_free"
+}

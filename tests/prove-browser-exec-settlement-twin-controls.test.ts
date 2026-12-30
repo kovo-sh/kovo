@@ -220,6 +220,7 @@ function browserOf(model: PageModel, hydration: RuntimeBrowserHydration = QUIESC
     port,
     personas: ['alice', 'bob'],
     credentialOf: p => `fp-${p}`,
+    log: undefined,
     budget: { remainingMs: () => 30_000 },
     openWriteSeal: openTestWriteSeal,
     emitCounter: name => void counters.push(name),
@@ -536,14 +537,22 @@ describe('B4 inert control as the clean twin of a round that tagged none', () =>
 
 describe('the reflection fact of a silent probe', () => {
   it('rides the round facts and the stored capsule, and alone decides whether the code vetoes', async () => {
+    const excerpt = 'attribute value of <input>: `<nonce>`'
+    const found = { nonceDom: { kind: 'found', excerpt }, stated: excerpt } as const
     const cases = [
-      { carries: true, truncated: false, reflection: 'live_markup', vetoes: 0 },
-      { carries: true, truncated: true, reflection: 'live_markup', vetoes: 0 },
-      { carries: false, truncated: false, reflection: 'absent', vetoes: 1 },
+      { carries: true, truncated: false, reflection: 'live_markup', vetoes: 0, ...found },
+      { carries: true, truncated: true, reflection: 'live_markup', vetoes: 0, ...found },
+      {
+        ...{ carries: false, truncated: false, reflection: 'absent', vetoes: 1 },
+        ...{ nonceDom: { kind: 'not_found' } as const, stated: 'not_in_rendered_page' },
+      },
       // The host read only part of the page: a nonce it did not find is never sealed as absent.
-      { carries: false, truncated: true, reflection: 'unattested', vetoes: 0 },
+      {
+        ...{ carries: false, truncated: true, reflection: 'unattested', vetoes: 0 },
+        ...{ nonceDom: undefined, stated: 'unread' },
+      },
     ] as const
-    for (const { carries, truncated, reflection, vetoes } of cases) {
+    for (const { carries, truncated, reflection, vetoes, nonceDom, stated } of cases) {
       const { state } = untwinnedRound('guarded')
       const [executed] = state.browserAttestations
       const nonce = state.browserExecNonces[0]!.nonce
@@ -552,6 +561,7 @@ describe('the reflection fact of a silent probe', () => {
       state.browserAttestations[0] = {
         ...{ ...executed, ...quiet },
         ...{ renderedMarkupCarriesNonce: carries, renderedMarkupTruncated: truncated },
+        ...(nonceDom === undefined ? {} : { nonceDom }),
       }
       const empty: PageModel = { stored: new Map(), search: 'reflects', sticky: null }
       visit(state, empty, '/search', 'control', nonce)
@@ -572,8 +582,7 @@ describe('the reflection fact of a silent probe', () => {
       await settled()
 
       assert.equal(out.reasonCode, 'binding_not_invoked', JSON.stringify(out))
-      const stated = { live_markup: 'true', absent: 'false', unattested: 'unknown' }[reflection]
-      assert.ok(String(out.hint).includes(`rawReflection=${stated}`), String(out.hint))
+      assert.ok(String(out.hint).includes(`; dom=${stated}`), String(out.hint))
       assert.deepEqual(
         out.facts,
         reflection === 'unattested'

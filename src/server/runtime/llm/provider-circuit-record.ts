@@ -148,3 +148,29 @@ export function tripBackoffMs(
   const base = cause === 'rate_limited' ? c.rateLimitCooldownMs : c.cooldownMs
   return Math.min(c.maxCooldownMs, base * 2 ** (rec.consecutiveOpens - 1))
 }
+
+export interface ProviderCircuitProviderSnapshot {
+  state: ProviderCircuitState
+  trips: number
+  consecutiveFailures: number
+  consecutiveOpens: number
+  windowCalls: number
+  windowErrors: number
+  errorRate: number
+  cooldownUntilMs: number | null
+  halfOpenProbeInFlight: boolean
+}
+
+export interface ProviderCircuitTotals {
+  trips: number
+  stickyHits: number
+  stickyFailovers: number
+  avoidedRetries: number
+  allOpenFallbacks: number
+  activeStickySessions: number
+}
+
+export interface ProviderCircuitRouterSnapshot {
+  providers: Record<string, ProviderCircuitProviderSnapshot>
+  totals: ProviderCircuitTotals
+}

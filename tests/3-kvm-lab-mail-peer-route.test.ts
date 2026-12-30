@@ -35,6 +35,8 @@ import { FRESH_STATE, hostAttachForks } from './helpers/fork-db-ports.ts'
 import { VM_HOST, scratch } from './helpers/scripted-qemu.ts'
 import {
   NO_RUN_RELAYS,
+  appNetworkOf,
+  peerOn,
   REQUIRE_KVM,
   VM_CACHE,
   peerRouteOf,
@@ -42,6 +44,7 @@ import {
   published,
   routedBy,
 } from './helpers/vm-host-artifacts.ts'
+import { strangerOwned } from './helpers/owner-labels.ts'
 
 const exec = promisify(execFile)
 
@@ -69,7 +72,10 @@ describe('three attested sidecars beside the target', () => {
     const base = seen[0] ?? assert.fail('the coordinator asked for no eligibility')
     const doc = (Id: string, ip: string, port: string, mounts: readonly object[]) => ({
       ...{ Id, Config: { ExposedPorts: { [port]: {} } }, Mounts: mounts },
-      NetworkSettings: { Ports: {}, Networks: { [base.target.networkName]: { IPAddress: ip } } },
+      NetworkSettings: {
+        Ports: {},
+        Networks: { app: { NetworkID: appNetworkOf(base), IPAddress: ip } },
+      },
     })
     const bind = (Source: string, Destination: string) => ({ Type: 'bind', Source, Destination })
     const docs: Record<string, object> = {
@@ -82,10 +88,12 @@ describe('three attested sidecars beside the target', () => {
       const { live } = base.io
       const run = async (argv: readonly string[]): Promise<string> =>
         JSON.stringify(argv[0] === 'network' ? network() : { ...docs, ...changed }[argv.at(-1)!])
-      const peers = [MAIL, OOB, FRONT].map(container => ({
-        ...{ container, name: names[container]!, aliases: aliases[container]! },
-        attestedBy: 'sensors_descriptor' as const,
-      }))
+      const peers = [MAIL, OOB, FRONT].map(container =>
+        peerOn(base, {
+          ...{ container, name: names[container]!, aliases: aliases[container]! },
+          attestedBy: 'sensors_descriptor',
+        }),
+      )
       return {
         ...{ ...base, env: {} },
         io: { ...base.io, live: { ...live, exec: { ...live.exec, run } } },
@@ -115,7 +123,7 @@ describe('three attested sidecars beside the target', () => {
     const { relayed } = out.plan
     assert.ok(relayed.kind === 'run_services' && relayed.ext !== null)
     const live = [
-      { networkName: candidate.target.networkName, name: names[MAIL], ip: '10.89.0.7', port: 1025 },
+      { networkName: appNetworkOf(candidate), name: names[MAIL], ip: '10.89.0.7', port: 1025 },
     ]
     assert.deepEqual(relayed.peers, live, "the run's shared inbox is relayed to no clone")
   })
@@ -241,13 +249,17 @@ it(
     const from = `FROM alpine:3.24.0\nRUN apk add --no-cache python3 sqlite && ${own}\nCOPY --chmod=644 *.py /\n`
     writeFileSync(join(context, 'Dockerfile'), from)
     await docker('build', '--quiet', '--tag', image, context)
-    await docker('network', 'create', net)
+    await docker('network', 'create', ...strangerOwned, net)
+    await docker('volume', 'create', ...strangerOwned, data)
     const hardened = [
       ...['--user', '1000:1000', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges'],
       ...['--memory', '256m', '--network', net],
     ]
     const sidecar = (name: string, alias: string, ...rest: string[]) =>
-      docker('run', '--detach', '--name', name, '--network-alias', alias, ...hardened, ...rest)
+      docker(
+        ...['run', '--detach', ...strangerOwned, '--name', name, '--network-alias', alias],
+        ...[...hardened, ...rest],
+      )
     const peers = await Promise.all([
       sidecar(mail, 'lab-mail', '--expose', '1025', image, 'python3', '/mail.py'),
       sidecar(oob, 'oob-relay', '--volume', `${oobDir}:/run/oob`, image, 'sleep', 'infinity'),
@@ -262,7 +274,8 @@ it(
       ),
     ])
     await docker(
-      ...['run', '--detach', '--name', runId, ...hardened, '--volume', `${data}:/data`],
+      ...['run', '--detach', ...strangerOwned, '--name', runId, ...hardened],
+      ...['--volume', `${data}:/data`],
       ...['--label', `com.docker.compose.project=${runId}`],
       ...[
         '--label',

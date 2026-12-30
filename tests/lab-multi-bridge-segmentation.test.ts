@@ -16,10 +16,18 @@ import {
   hostForkIo,
   inspectClonedServerSpec,
   startForkIsolation,
+  stopForkIsolation,
 } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
 import type { ForkLedger } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
+import type {
+  ForkBridgePeer,
+  LabForkSinkholeSpec,
+} from '../src/server/runtime/lab/lab-fork-pg-bridge.ts'
 import { PG_ADAPTER } from '../src/server/runtime/lab/lab-fork-pg-server.ts'
 import type { PgLiveConnection } from '../src/server/runtime/lab/lab-fork-pg-server.ts'
+import type { LiveNetworkId } from '../src/server/runtime/lab/lab-fork-stack-closure.ts'
+import type { DockerRunner } from '../src/server/runtime/lab/lab-proxy-spec.ts'
+import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { peerRoutesForStack } from '../src/server/runtime/lab/lab-podman-peer-route.ts'
 import { sha256OfParts } from '../src/server/runtime/lab/lab-s0-universe.ts'
 import { openCloneRelays } from '../src/server/runtime/lab/vm/vm-clone-relays.ts'
@@ -31,7 +39,8 @@ import { listenDisposableStream } from '../src/server/runtime/disposable-handles
 import { ContainerSupervisor } from '../src/server/runtime/sandbox/container-supervisor.ts'
 import { fromTest } from './helpers/disposable.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
-import { pgForkEngine } from './helpers/pg-fork-server-engine.ts'
+import { noSiblings } from './helpers/fork-db-ports.ts'
+import { flagValues, pgForkEngine } from './helpers/pg-fork-server-engine.ts'
 import { BRIDGE_MAC, NETWORK_ID, ipv4, podmanShim, routeTable } from './helpers/podman-shim.ts'
 import { scratch } from './helpers/scripted-qemu.ts'
 import { published } from './helpers/vm-host-artifacts.ts'
@@ -121,31 +130,100 @@ test('each live network has a bridge of its own, or there is no fork', async () 
     assert.throws(() => mirroredBridges(pairs), /not one to one/)
 })
 
-test('an isolation with one bridge refuses servers of two networks before it creates anything', async t => {
+/** Every engine call of an isolation of `app-a`'s database, and what `start` left in its ledger. */
+async function isolationOf(
+  t: TestContext,
+  over: Partial<Parameters<typeof startForkIsolation>[1]> = {},
+) {
   const { exec, inspect } = stack()
-  const docker = async (argv: readonly string[]) => assert.fail(argv.join(' '))
+  const calls: string[][] = []
+  const docker: DockerRunner = async argv => {
+    assertSandboxRuleArgv(argv, 'lab')
+    calls.push([...argv])
+    return ''
+  }
   const supervisor = new ContainerSupervisor({ docker, stateDir: scratch(t), env: {} })
   const digest = sha256OfParts(['s0'])
   const s0 = { volume: 's0', layout: 'volume_root', adapter: PG_ADAPTER, digest } as const
-  const [back, oob, both] = [
-    await inspect([BACKEND], []),
-    await inspect([OOB], []),
-    await inspect([BACKEND, OOB], []),
-  ]
-  for (const specs of [[both], [back, oob]]) {
-    const ledger: ForkLedger = { runId: 'run-multi', created: [] }
-    const started = startForkIsolation(
-      hostForkIo({ docker, exec, supervisor }),
+  const spec = await inspect([BACKEND, OOB], [])
+  const ledger: ForkLedger = { runId: 'run-multi', created: [] }
+  const io = hostForkIo({ docker, exec, supervisor })
+  const start = () =>
+    startForkIsolation(
+      io,
       {
-        ...{ runId: 'run-multi', servers: specs.map(spec => ({ ...s0, spec })), siblings: [] },
-        ...{ helperImage: 'kovo-relay:local', env: {}, peers: [], readyTimeoutMs: 1_000 },
-        ...{ resolver: { kind: 'engine_internal' }, signal: signal() },
+        ...{ runId: 'run-multi', servers: [{ ...s0, spec }], peers: [], readyTimeoutMs: 1_000 },
+        ...{ ...noSiblings(FRONTEND, BACKEND), resolver: { kind: 'engine_internal' } },
+        ...{ signal: signal(), ...over },
       },
       ledger,
     )
-    await assert.rejects(started, /not one to one/)
-    assert.deepEqual(ledger.created, [])
+  return { calls, ledger, io, start }
+}
+
+test('an isolation makes one bridge for each network, and starts a server only once it is on all of its own', async t => {
+  const mail: ForkBridgePeer = {
+    ...{ container: 'e'.repeat(64), name: 'app-a-mail-1', aliases: ['mail', 'smtp'] },
+    attestedBy: 'sensors_descriptor',
+    endpoints: [
+      { network: FRONTEND as LiveNetworkId, aliases: ['mail'] },
+      { network: OOB as LiveNetworkId, aliases: ['smtp'] },
+      { network: 'app-b_default' as LiveNetworkId, aliases: ['mail'] },
+    ],
   }
+  const { calls, ledger, io, start } = await isolationOf(t, { peers: [mail] })
+  const isolation = await start()
+  const created = calls.filter(argv => argv[1] === 'create' && argv[0] === 'network')
+  assert.equal(created.length, 3)
+  assert.ok(created.every(argv => argv.includes('--internal')))
+  const [front, , oob] = created.map(argv => argv.at(-1) ?? '')
+  const [{ bridge: back } = { bridge: '' }] = isolation.appBridges
+  assert.equal(isolation.network, front)
+  assert.equal(new Set([front, back, oob]).size, 3)
+
+  // The server is created on one of its two networks, joins the other, and only then runs: never on the frontend's.
+  const run = calls.find(argv => argv[0] === 'create') ?? assert.fail('no server was created')
+  const name = flagValues(run, '--name')[0] ?? ''
+  assert.deepEqual(flagValues(run, '--network'), [back])
+  assert.ok(flagValues(run, '--network-alias').includes('db'))
+  assert.ok(!flagValues(run, '--network-alias').includes('db-admin'))
+  const ofServer = calls.filter(argv => argv.at(-1) === name && argv[0] !== 'exec')
+  const joinOob = ofServer[0] ?? []
+  assert.deepEqual(joinOob.slice(0, 2), ['network', 'connect'])
+  assert.equal(joinOob.at(-2), oob)
+  assert.ok(flagValues(joinOob, '--alias').includes('db-admin'))
+  assert.deepEqual(ofServer[1], ['start', name])
+  assert.equal(ofServer.length, 2)
+
+  // An attested sidecar is on each bridge of a network it is on, under its names there, and on no other.
+  assert.deepEqual(
+    calls.filter(argv => argv.at(-1) === mail.container).map(argv => argv.slice(2, -1)),
+    [
+      ['--alias', 'mail', front],
+      ['--alias', 'smtp', oob],
+    ],
+  )
+  await stopForkIsolation(io, ledger)
+  assert.deepEqual(ledger.created, [])
+  const removed = calls.filter(argv => argv[0] === 'network' && argv[1] === 'rm')
+  assert.equal(removed.length, 3)
+})
+
+test('an app on no engine network still gets a bridge, and nothing else is on it', async t => {
+  const { calls, start } = await isolationOf(t, { ...noSiblings(), servers: [] })
+  const isolation = await start()
+  const [created, ...others] = calls.filter(argv => argv[0] === 'network')
+  assert.deepEqual([created?.at(-1), others], [isolation.network, []])
+  assert.deepEqual(isolation.appBridges, [])
+})
+
+test('one sinkhole never answers for two networks: refused before anything is created', async t => {
+  const spec = { sensorDir: '/none' } as LabForkSinkholeSpec
+  const { calls, ledger, start } = await isolationOf(t, {
+    resolver: { kind: 'fork_sinkhole', spec },
+  })
+  await assert.rejects(start(), /one sinkhole cannot answer for 3 networks/)
+  assert.deepEqual([calls, ledger.created], [[], []])
 })
 
 test('each network of a stack has its own route, and one without a route takes none from another', async t => {

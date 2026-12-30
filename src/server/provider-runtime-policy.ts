@@ -9,6 +9,7 @@ import type { RoleAffinity, ThinkingLevel } from '../domain.ts'
 import type { HostRuntime } from './core/fx/host-runtime.ts'
 import type { LlmSpendMeter } from './core/ports/llm-spend.ts'
 import {
+  estimatedColdPrefillMs,
   PROVIDER_FAILOVER_WINDOW_BOUNDS,
   type ProviderFailoverTier,
   SPAN_CLAIM_OUTPUT_FLOOR_TOKENS,
@@ -34,8 +35,6 @@ export { CONSERVATIVE_UNKNOWN_CONTEXT_WINDOW, MIN_EXPLICIT_CONTEXT_WINDOW }
 /** Largest explicit context window accepted for a profile (tokens). */
 // kovo-cap: physical:CONTEXT_WINDOW_TOKENS
 export const MAX_EXPLICIT_CONTEXT_WINDOW = 2_000_000
-/** Assumed worst-case uncached prefill throughput used to extend first-event timeouts (tokens / second). */
-export const PREFILL_TOKENS_PER_SECOND = 2_500
 /** Upper bound on a prefill-extended first-event timeout (ms). */
 export const MAX_PREFILL_FIRST_EVENT_TIMEOUT_MS = 240_000
 
@@ -553,7 +552,7 @@ export interface TurnTimeouts {
 
 /**
  * Prefill-aware per-turn timeouts. The first-event window grows linearly with the ACTUAL uncached prompt tokens
- * (`PREFILL_TOKENS_PER_SECOND`) so a cold prefill never false-stalls, on the last candidate or with a backup queued (a
+ * (`estimatedColdPrefillMs`) so a cold prefill never false-stalls, on the last candidate or with a backup queued (a
  * cold failback re-prefills the whole prompt; the only ceiling is `MAX_PREFILL_FIRST_EVENT_TIMEOUT_MS`). With a backup
  * queued, the policy tier's `PROVIDER_FAILOVER_WINDOW_BOUNDS` switch windows apply to the base: `firstEventSwitchMs` and
  * `idleSwitchMs`, each floored at the profile's rolling served-latency p99 (never above its policy window). The total
@@ -561,7 +560,7 @@ export interface TurnTimeouts {
  */
 export function resolveTurnTimeouts(policy: ProviderRuntimePolicy, input: TurnTimeoutInput = {}): TurnTimeouts {
   const uncached = isPositiveFinite(input.uncachedPromptTokens) ? Math.floor(input.uncachedPromptTokens) : 0
-  const prefillAllowanceMs = Math.ceil((uncached / PREFILL_TOKENS_PER_SECOND) * 1_000)
+  const prefillAllowanceMs = estimatedColdPrefillMs(uncached)
   const failover = PROVIDER_FAILOVER_WINDOW_BOUNDS.tiers[policy.timeoutTier]
   const observedMs = isPositiveFinite(input.rollingLatencyP99Ms) ? Math.ceil(input.rollingLatencyP99Ms) : 0
   const baseFirstEvent = input.hasBackup
