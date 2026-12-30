@@ -593,6 +593,9 @@ export function barPartsOf(
   }))
 }
 
+/** A shorter wait says nothing about a review, so its closed row leaves it out. */
+const SHORTEST_WAIT_MS = 1_000
+
 /** The Time column. A closed review says how much of its time was reading code and waiting; an open one has rows for that. */
 export function timeText(row: TimelineRow, now: number): string {
   const { time } = row
@@ -600,9 +603,10 @@ export function timeText(row: TimelineRow, now: number): string {
   if (!('waits' in time) || time.end.kind === 'unknown' || expandedOf(row)) return total
   const { workMs, waitingMs } = splitOf(time, now)
   const { readingCodeMs } = time
+  const hasWaited = waitingMs >= SHORTEST_WAIT_MS
   if (readingCodeMs === 0)
-    return waitingMs > 0 ? `${fmtSpan(workMs)} work, ${fmtSpan(waitingMs)} waiting` : total
-  const waiting = waitingMs > 0 ? `, ${fmtMinutes(waitingMs)} waiting` : ''
+    return hasWaited ? `${fmtSpan(workMs)} work, ${fmtSpan(waitingMs)} waiting` : total
+  const waiting = hasWaited ? `, ${fmtMinutes(waitingMs)} waiting` : ''
   return `${fmtMinutes(workMs)} work (${fmtMinutes(readingCodeMs)} reading code)${waiting}`
 }
 

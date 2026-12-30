@@ -99,6 +99,17 @@ export function leadResult(result: LeadResult, leadName: (leadId: string) => str
   }
 }
 
+/** The steps of the review `reviewId` names; none for the chat of a loop agent, or of a review of an older run. */
+export const reviewStepsOf = (
+  phases: RunTimeline['phases'],
+  reviewId: string,
+): readonly ReviewStep[] =>
+  phases.flatMap(phase =>
+    phase.kind === 'post_loop'
+      ? phase.passes.flatMap(({ reviewSteps }) => reviewSteps[reviewId] ?? [])
+      : [],
+  )
+
 const leadName = ({ operation }: Lead): string => operation ?? 'a lead that names no operation'
 
 export const reviewTitleOf = ({ passes }: PostLoopPhase, reviewId: string): string | undefined => {
@@ -246,6 +257,12 @@ const WORK_NAMES: Record<WorkStep['kind'], string> = {
   second_review: 'Second review',
   fact_check: 'Fact check',
 }
+const VERDICTS: Record<NonNullable<WorkStep['verdict']>, string> = {
+  violation: 'violation',
+  no_violation: 'no violation',
+  not_enough_evidence: 'not enough evidence',
+  other: 'another verdict',
+}
 const WAIT_NAMES: Record<WaitStep['until'], string> = {
   loop_end: 'Waiting for the loop to end',
   second_review: 'Waiting for the second review',
@@ -279,6 +296,7 @@ function stepRows(reviewId: string, steps: readonly ReviewStep[], time: RowTime)
       return [
         {
           ...{ ...own, name: WORK_NAMES[step.kind], status: WORK_STATUS[step.state] },
+          result: step.verdict && VERDICTS[step.verdict],
           action: { kind: 'open_chat_part', agentId: reviewId, place: step.place },
           children: turnRows(own.id, reviewId, step.pieces, TURN_STATUS).map(row => ({
             ...{ ...row, children: [] },

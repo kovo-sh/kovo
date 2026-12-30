@@ -85,9 +85,12 @@ export function openReviewRun(sink: RunTimelineSink, runId: string, startAt: num
         })
         return transcript
       },
-      verdict: (packet: { readonly leadId: string; readonly packetSha256: string }) =>
+      verdict: (
+        packet: { readonly leadId: string; readonly packetSha256: string },
+        label = 'EXPLICIT_RESTRICTION_VIOLATED',
+      ) =>
         review.verdictGiven(packet, () => ({
-          ...{ label: 'EXPLICIT_RESTRICTION_VIOLATED', violationCase: 'Nothing checks the role.' },
+          ...{ label, violationCase: 'Nothing checks the role.' },
           ...{ steelmanDefense: 'It may be open.', facts: {}, citations: [] },
         })),
     }

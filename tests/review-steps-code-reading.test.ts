@@ -34,6 +34,8 @@ import {
   timeText,
   type TimelineRow,
 } from '../tools/run-viewer/ui/run-timeline/model.ts'
+import { reviewStepsOf } from '../tools/run-viewer/ui/run-timeline/post-loop-rows.ts'
+import { turnRowNote } from '../tools/run-viewer/ui/run-timeline/review-turn-rows.ts'
 import { hostBashSession } from './helpers/host-bash-session.ts'
 import {
   LINES,
@@ -230,6 +232,10 @@ function tookUnder(rows: readonly TimelineRow[], parent: TimelineRow, now = T0) 
   return took.map(([name, ms]) => [name, ms])
 }
 
+/** What the chat of the only lead's review says above its turns. */
+const noteAt = (phases: Phases, turn: number | null) =>
+  turnRowNote(reviewStepsOf(phases, named(allRows(phases), 'POST /a').id), turn)
+
 test('every kind of turn has its row, and turns of a kind in a row are one piece of its bar', () => {
   const all = run()
   const { review, packet, plan, turn, verdict } = all
@@ -264,7 +270,15 @@ test('every kind of turn has its row, and turns of a kind in a row are one piece
     [3_000, 4_000],
   ])
   assert.equal(reading.level, 5)
-  assert.equal(reading.result, 'Includes the model’s thinking.')
+  assert.equal(reading.result, '3 turns')
+  assert.equal(named(rows, 'Giving the verdict').result, '1 turn')
+  // The chat beside the table says the rest, for the row that counts the turn in view.
+  assert.deepEqual(noteAt(all.phases(), 4), {
+    ...{ title: 'Reading code · 3 turns', text: 'Includes the model’s thinking.' },
+  })
+  assert.equal(noteAt(all.phases(), 3)?.title, 'Reading recorded requests · 1 turn')
+  assert.equal(noteAt(all.phases(), null)?.title, 'Giving the verdict · 1 turn', 'the newest')
+  assert.equal(noteAt(all.phases(), 99), null)
   assert.equal(named(rows, 'Not recorded').status.label, 'failed')
   assert.ok(reading.time.kind === 'recorded')
   assert.deepEqual(barPartsOf(reading.time, T0), [
@@ -293,8 +307,9 @@ test('time between turns is a row only when it can be seen, and always counts', 
     turn('verdict', a, 2_000 + gap, 3_000)
     verdict(a)
     review.settled(a, FLAW)
-    const rows = allRows(all.phases())
-    return { rows, took: tookUnder(rows, named(rows, 'First review')) }
+    const phases = all.phases()
+    const rows = allRows(phases)
+    return { phases, rows, took: tookUnder(rows, named(rows, 'First review')) }
   })
   const [seen, thin] = [both[0]!, both[1]!]
   assert.deepEqual(seen.took, [
@@ -305,7 +320,11 @@ test('time between turns is a row only when it can be seen, and always counts', 
   ])
   const reading = named(seen.rows, 'Reading code')
   assert.deepEqual(piecesOf(reading), [[100, 2_000]])
-  assert.equal(reading.result, 'Includes the model’s thinking. The commands took 200 ms.')
+  assert.equal(reading.result, '2 turns')
+  assert.equal(
+    noteAt(seen.phases, 1)?.text,
+    'Includes the model’s thinking. The commands took 200 ms.',
+  )
   assert.equal(named(seen.rows, 'Running commands').result, null)
   // 5 ms before a turn is under a hundredth of the review; its commands are still told apart.
   assert.deepEqual(thin.took, [
@@ -313,8 +332,9 @@ test('time between turns is a row only when it can be seen, and always counts', 
     ['Giving the verdict', 995],
   ])
   assert.deepEqual(piecesOf(named(thin.rows, 'Reading code')), [[0, 2_005]])
+  assert.equal(named(thin.rows, 'Reading code').result, '2 turns')
   assert.equal(
-    named(thin.rows, 'Reading code').result,
+    noteAt(thin.phases, 1)?.text,
     'Includes the model’s thinking. The commands took 10 ms.',
   )
 })
