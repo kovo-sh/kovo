@@ -126,6 +126,8 @@ export async function writeLabFiles(ctx, input, secrets) {
   if (settled.kind === 'invalid') return refused('compose_file', settled.reason)
   if (settled.kind === 'ask') return { kind: 'vendor_choice', reason: settled.reason, questions: settled.questions }
   const { vendors } = settled
+  // Again, now with the secrets just made for the vendors.
+  secrets.lab.splice(0, secrets.lab.length, ...labSecretsToHide(repoDir))
   const clerk = await prepareLabClerk({ fetch: input.fetch, now: ctx.now, git }, { home: input.home, project, repo: repoDir, vendors })
   if (clerk.kind === 'failed') return refused('kovo', clerk.reason)
   if (clerk.kind === 'old_library') {

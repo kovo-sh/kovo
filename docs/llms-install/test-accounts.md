@@ -170,6 +170,17 @@ Clerk's Next.js library ends a sign-in with a POST to the app. Kovo does not sen
 it opens the app's first page again and, when that gives no session, the address of the sign-in page (`--login-url`). The library
 picks up the session on either one, so a `ClerkProvider` on the page that `--login-url` names is enough: change nothing in the app for this.
 
+**The app's own users table.** When the app fills it from Clerk's webhooks, set `webhookSecretEnv` and `webhookUrl` in `vendors.clerk` and
+boot before you add the accounts (see `kovo guide external-services`, "Clerk"). `kovo persona add --create-in-clerk` then also sends the
+app `user.created`, or `user.updated` when Clerk had the user already and Kovo gave it a new password. `data` of the event is what Clerk
+says of the user; the event has no `event_attributes`. The app's answer is in `data.webhooks.deliveries`. `error` with `data.webhooks`
+means the app did not take the event, and the account itself stays: fix the cause that `message` names, then run the same command again. A
+2xx only says that the app took it: check that the user is in the app's data.
+
+When the lab's data was deleted and made anew, the app has forgotten its users, but Kovo and Clerk have not. Then run the same
+`kovo persona add ... --create-in-clerk` command again for each account, without removing it first: it leaves the account as it is and
+sends `user.created` again. `--all-lab-accounts` creates no user in Clerk, so it sends nothing.
+
 **Admins named by user id.** Some apps list their admins by Clerk user id in a setting (for example `ADMIN_USER_IDS`), and that id
 exists only once the user is made. So, in this order: add the account, put its id (`data.clerkUserId` in the answer) in that
 setting in the lab file, then run `kovo lab boot --json` again and test the account. The id stays the same when you remove the

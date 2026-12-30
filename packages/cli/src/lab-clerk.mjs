@@ -31,6 +31,7 @@
 //             with the lab's secret key, as a Clerk test address (`alice+clerk_test@example.com`) whose email-code
 //             step Kovo's sign-in answers with Clerk's fixed development code. When `uses` lists `organizations`, the user
 //             also joins the organization of its tenant (`lab-clerk-organizations.mjs`).
+//   events    Clerk cannot reach the lab, so Kovo itself tells the app about each user it made (`lab-clerk-events.mjs`).
 import { randomBytes, randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { join } from 'node:path'
@@ -88,7 +89,7 @@ const appFile = (home, project) => join(clerkAppDir(home, project), 'app.json')
 const localKeysFile = (home, project) => join(clerkAppDir(home, project), 'local-keys.json')
 
 /** `vendors.clerk` of `.kovo/lab.json` (`settleLabVendors` checks it at every boot), or null. @param {string} repo */
-function labFileClerk(repo) {
+export function labFileClerk(repo) {
   const manifest = readManifestObject(repo)
   const entry = manifest.kind === 'object' ? manifest.value.vendors?.clerk : undefined
   return entry !== undefined && entry !== null && typeof entry === 'object' ? entry : null
@@ -315,10 +316,13 @@ async function emailPasswordSignIn(fetch, frontendHost) {
   return missing.length === 0 ? { kind: 'on' } : { kind: 'off', missing }
 }
 
-/** What the boot cannot do for a Clerk app, whoever's keys it runs on. @param {string[]} uses */
-function webhookNotes(uses) {
-  if (!uses.includes('webhooks')) return []
-  return ['Clerk cannot deliver webhooks into the lab (the lab is not reachable from the internet), so the app\'s Clerk webhook handler is not tested']
+/** What the boot cannot do for a Clerk app, whoever's keys it runs on. @param {string} repo */
+function webhookNotes(repo) {
+  const gap = clerkVendor.testGaps.find(({ id }) => id === 'webhooks' && clerkUses(repo).includes(id))
+  if (gap === undefined) return []
+  if ((labFileClerk(repo)?.webhookUrl ?? null) !== null) return [`${gap.withAddress.gap}: ${gap.withAddress.id} are not tested`]
+  return [`${gap.gap} (the lab is not reachable from the internet), so the app's Clerk webhook handler is not tested; with `
+    + '`webhookUrl` in vendors.clerk, Kovo tells it about the accounts it adds']
 }
 
 /**
@@ -333,7 +337,7 @@ export function storedLabClerk(lab) {
 /** @param {string} home @param {string} project @param {string} repo @returns {LabClerk} */
 function storedClerk(home, project, repo) {
   const lab = { home, project, repo }
-  const notes = webhookNotes(clerkUses(lab.repo))
+  const notes = webhookNotes(lab.repo)
   const user = userKeys(lab.repo)
   if (user !== null) return { kind: 'user_keys', frontendHost: user.frontendHost, publishableKey: user.publishableKey, notes }
   const folder = bootKeysFolder(home, project)
@@ -367,7 +371,7 @@ function localKeys({ keys, files }, notes) {
 export async function prepareLabClerk(port, lab) {
   if (!clerkInTestMode(lab.vendors)) return { kind: 'off' }
   const uses = clerkUses(lab.repo)
-  const notes = webhookNotes(uses)
+  const notes = webhookNotes(lab.repo)
   const user = userKeys(lab.repo)
   const bootedBefore = bootKeysFolder(lab.home, lab.project)
   rmSync(localKeysFile(lab.home, lab.project), { force: true })

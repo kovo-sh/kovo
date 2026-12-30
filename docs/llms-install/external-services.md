@@ -588,14 +588,37 @@ user picks it.
   before. When `kovo persona test` says that Clerk's address does not answer, check the connection of the computer, not the app.
 - **It covers** sign-in with an email and a password, on a page of the app or on Clerk's hosted page, the session tokens, users and
   organizations. A Clerk session token lives 60 seconds; Kovo signs in again by itself, so do nothing about it.
-- **It does not cover** sign-in with Google or another provider, nor webhooks: Clerk cannot deliver them into the lab, so a Clerk webhook
-  handler is not tested. Clerk also limits how fast accounts sign in: 5 sign-ins started in 10 seconds. Test the accounts in one
-  command, not in several at once.
+- **It does not cover** sign-in with Google or another provider, nor most webhooks: Clerk cannot deliver them into the lab. Kovo itself
+  sends the app `user.created` and `user.updated` (below); a handler for organizations, sessions or deletions is not tested. Clerk
+  also limits how fast accounts sign in: 5 sign-ins started in 10 seconds. Test the accounts in one command, not in several at once.
 - **An old Clerk library:** a new Clerk app refuses the sign-in page of an app with `@clerk/nextjs` 4, 5 or 6
   (`clerk_js_outdated`). When the app's lockfile names one, or without a lockfile its `package.json` allows no newer one, the
   question about Clerk says so, and `kovo lab boot` stops before it creates anything and asks for the
   user's own Clerk development keys, because their Clerk app still takes the old library: the user runs
   `kovo lab vendor clerk --use test` in their own terminal and types both keys. Upgrading the library works too.
+
+**Does the app fill its own users table from Clerk's webhooks?** Look in its code for a route that calls `verifyWebhook` (of
+`@clerk/nextjs/webhooks`, `@clerk/backend/webhooks` and the like) or `new Webhook(...)` (of `svix` or `standardwebhooks`) and then writes
+to the app's database. Such an app does not know an account of Clerk until it gets `user.created`, so an account that signs in still has
+no user there. Add `webhooks` to `uses`, the variable the code reads the secret from, and the address of that route inside the lab, a
+service of the lab file with its port:
+
+```json
+{
+  "vendors": {
+    "clerk": {
+      "uses": ["users", "frontend_api", "webhooks"],
+      "webhookSecretEnv": "CLERK_WEBHOOK_SECRET",
+      "webhookUrl": "http://web:3000/api/webhooks/clerk"
+    }
+  }
+}
+```
+
+The boot writes a `whsec_` secret into `.kovo/.env` once. Pass it to the app in the lab file, under the name its code reads
+(`CLERK_WEBHOOK_SECRET: ${CLERK_WEBHOOK_SECRET}`; without an option, `verifyWebhook` reads `CLERK_WEBHOOK_SIGNING_SECRET`). From then on
+`kovo persona add --create-in-clerk` tells the app about each account, signed as Clerk signs, from inside the lab (see "Accounts by
+sign-in service" in `kovo guide test-accounts`). It works the same on the user's own Clerk keys: nothing of it goes to Clerk.
 
 Each boot takes the first keys it finds:
 

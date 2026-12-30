@@ -16,9 +16,11 @@ import {
 } from 'node:fs'
 import { dirname, join } from 'node:path'
 import test from 'node:test'
+import { takeJob } from '../packages/cli/src/background-job.mjs'
 import { labBoot, LAB_COMPOSE_FILE, labProjectName } from '../packages/cli/src/lab-boot.mjs'
 import { labLive, labRestore } from '../packages/cli/src/lab-restore.mjs'
 import { runCli } from '../packages/cli/src/cli.mjs'
+import { labJobName } from '../packages/cli/src/setup-jobs.mjs'
 import { cmdLabBoot } from '../packages/cli/src/setup-lab-commands.mjs'
 import { createContext } from '../packages/cli/src/util.mjs'
 import { harness } from './helpers/cli-setup-harness.ts'
@@ -499,4 +501,23 @@ test('.kovo/ linked to another folder of the app: what Kovo writes there is no c
   assert.equal((await boot()).started, false)
   write('.kovo/seed.sql', 'insert 1;')
   assert.equal((await boot()).started, true)
+})
+
+test('a boot that is already under way, such as one that setup began, says that it takes no entry from this call', async t => {
+  const { run, home, repo, lab } = appLab(t)
+  const task = { ...{ composeFile: LAB_COMPOSE_FILE, projectId: null, force: false }, repo }
+  Object.assign(task, { learnBuildHosts: false, source: { kind: 'not_copied' }, kind: 'lab_boot' })
+  assert.ok(takeJob(home, labJobName(repo), { ...task, service: null, port: null }, Date.now()))
+  const asked = await run(...ENTRY)
+  assert.match(asked.data.message, /in progress.*did not take --service and --port from this call/)
+  assert.match(asked.data.message, /run this command again with both/)
+  assert.doesNotMatch((await run()).data.message, /did not take/)
+  assert.equal(lab.ups, 0)
+})
+
+test('a boot under way that has the entry already does not say that it was not taken', async t => {
+  const { run, home, repo } = appLab(t)
+  const task = { kind: 'lab_boot', repo, composeFile: LAB_COMPOSE_FILE, service: 'web', port: 3000 }
+  assert.ok(takeJob(home, labJobName(repo), task, Date.now()))
+  assert.doesNotMatch((await run(...ENTRY)).data.message, /did not take/)
 })
