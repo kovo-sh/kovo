@@ -58,6 +58,42 @@ without an account reaches. Whether one user can reach the data of another stays
   After a change to `accounts`, run `kovo lab down --json` (it deletes the lab's
   data) and boot again.
 
+## Firestore
+
+An app that keeps its data in Firestore may get that in the lab too: Google's own emulator, which judges the app's security rules as
+production does, behind a strict server of Kovo's that takes only the lab's own tokens. **Turn it on only when the app asks Firestore from
+its server in plain calls**: `firebase/firestore/lite`, or REST. These do not work with it yet:
+
+- Google's libraries for servers (`firebase-admin`, `@google-cloud/firestore`), which speak gRPC;
+- pages that use `firebase/firestore`: it listens for changes, also for a single `getDoc`;
+- a query whose index is missing: the lab answers it, and production refuses it;
+- data after a stop: the emulator keeps nothing. Kovo says so when the lab starts again; `kovo lab boot --force --json` runs the seed again;
+- Kovo's own browser, which is refused every call there.
+
+For such an app leave the block out and run the emulator yourself ("Firebase" in `kovo guide external-services`), or tell the user what
+stays untested.
+
+```json
+{
+  "firebase": {
+    "projectId": "app-a",
+    "webKey": "AIza...",
+    "firestore": { "rules": "firestore.rules" }
+  }
+}
+```
+
+- `rules` is the app's own rules file, by its path in the repo (`firebase.json` names it under `firestore`). **Never write rules yourself**:
+  the scan would test yours. If the repo has none, ask the user for the text: Firebase console, Firestore, Rules. Google takes at most
+  256 KB, and so does Kovo. A mistake in the file fails the boot, with its line and column. After a change to it, boot the lab again.
+- `indexes` is not there yet, and Kovo refuses it.
+- The app stays as it is and calls `firestore.googleapis.com`. **Never set `FIRESTORE_EMULATOR_HOST`** with this block: with it Google's
+  library sends the word `owner` in place of a token. Kovo refuses to boot such a lab.
+- The first boot downloads the emulator from Google (140 MB) and a Java image (110 MB), once for all labs.
+- `kovo lab logs kovo-firestore --json` shows every call and its answer, without tokens or documents.
+
+At every boot Kovo proves from the lab's networks that nothing but its own server reaches the emulator.
+
 ## The app's own server
 
 The app's server gets its rights from a service account key. In the lab it is a file that every service finds at the same place:
@@ -118,8 +154,9 @@ setting, set it to the lab's address of the app (`kovo lab boot --plan --service
 ## What the lab does not have
 
 Sign-in with Google and other providers, by phone and with a second factor, and App Check. The ready message of `kovo lab boot` and
-the closing message of `kovo setup` list them, and the scan does not test them. **Firestore, the Realtime Database, Storage and Functions are not part of it.** When the app needs one, run Google's
-emulator for it as "Firebase" in `kovo guide external-services` says, with the same project id, and leave its `auth` emulator out.
+the closing message of `kovo setup` list them, and the scan does not test them. **The Realtime Database, Storage and Functions are not
+part of it**, and Firestore only as "Firestore" above says. When the app needs one, run Google's emulator for it as "Firebase" in
+`kovo guide external-services` says, with the same project id, and leave its `auth` emulator out.
 
 A call that the service does not know is refused with `UNEXPECTED_PARAMETER` or `404`. `kovo lab logs kovo-firebase --json` shows
 every call and its answer, without keys or tokens. Without that name the command shows only the app's own services.

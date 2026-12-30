@@ -70,7 +70,10 @@ test("the lab's stand-in for Google works and refuses as before behind the Fireb
 
 test("Google's sign-in window stays that of the stand-in to Kovo's browsers, and without one belongs to nobody", () => {
   const google = { kind: 'on', providers: [{ kind: 'google' }], accounts: [] }
-  const firebase = { kind: 'on', authDomain: 'app-a.firebaseapp.com' }
+  const firebase = {
+    ...{ kind: 'on', authDomain: 'app-a.firebaseapp.com' },
+    firestore: { kind: 'off' },
+  }
   const routesWith = (signIn: object): LabVendorRoutes => ({
     kind: 'gate',
     proxy: { host: '10.0.0.2', port: 3128 },

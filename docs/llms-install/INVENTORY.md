@@ -300,12 +300,15 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - FB-09 [ref:firebase] Never the emulator's variable. «**Never set `FIREBASE_AUTH_EMULATOR_HOST`.**» «Kovo refuses to boot such a lab.»
 - FB-10 [ref:firebase] The app keeps its `firebase-admin`; what `updateUser` changes, which calls the lab refuses, and that the app is not changed for it. «11, 12, 13 and 14 all work» «A server that checks tokens with a plain JWT library works too» «`updateUser` changes the email address» «**It refuses** a phone number of an account» «tell the user what stays untested»
 - FB-11 [ref:firebase] Mail goes to the catcher, and its links open in the lab. «Its links open in the lab» «set it to the lab's address of the app»
-- FB-12 [ref:firebase] What the lab does not have, and the emulators for the databases. «**Firestore, the Realtime Database, Storage and Functions are not part of it.**»
+- FB-12 [ref:firebase] What the lab does not have, and the emulators for the databases. «**The Realtime Database, Storage and Functions are not part of it**»
 - FB-13 [ref:firebase] The checks at every boot. «One that is accepted, or one unclear answer, fails the boot.»
-- FB-14 [ref:lab-file] The reserved names. «a service or alias named `kovo-firebase` and a volume named `kovo-firebase-data`»
+- FB-14 [ref:lab-file] The reserved names. «a service or alias named `kovo-firebase` and a volume named `kovo-firebase-data`» «a service or alias named `kovo-firestore` or `kovo-firestore-emulator`»
 - FB-15 [ref:firebase] What Kovo's browser sends to the service, and the one write after the sign-in. «Its pages may sign the account in once, read the account and read the project's settings.» «After the sign-in the page may write once, to the app» «as `Authorization` (`Bearer ...`) or as a value in the body or the query»
 - FB-16 [ref:firebase] An app whose page needs Firestore or the Realtime Database: no signed-in scan, and what to tell the user. «cannot be signed in to yet.**» «Whether one user can reach the data of another stays untested.»
 - FB-17 [ref:firebase] A request that Kovo held back although the account signed in: what the app may lack, and the seed for it. «`data.check.heldBack` lists each one with its reason» «let the lab's seed make it»
+- FB-18 [ref:firebase] Firestore in the lab: for which apps to turn it on, and what does not work with it yet. «**Turn it on only when the app asks Firestore from its server in plain calls**» «or tell the user what stays untested»
+- FB-19 [ref:firebase] Its rules file is the app's own; where the text is when the repo has none; never the emulator's variable. «**Never write rules yourself**» «Firebase console, Firestore, Rules» «**Never set `FIRESTORE_EMULATOR_HOST`**»
+- FB-20 [ref:external-services] The vendor page leads there for plain calls, and to Google's emulator for the rest. «Kovo runs it, see "Firestore" in `kovo guide firebase`»
 
 Images Kovo pins for Supabase (`SUPABASE_IMAGES` in `packages/cli/src/lab-supabase.mjs`; the versions the Supabase CLI pinned on
 2026-12-07): `supabase/postgres` 17.12.0.006 and 15.20.0.006, `supabase/gotrue` v2.199.0, `supabase/storage-api` v1.104.6, `postgrest/postgrest` v16.7,
