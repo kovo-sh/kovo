@@ -11,7 +11,8 @@
  *  - own credentials: every cookie of a session was set earlier in that session and holds the value set last, and a
  *    credential-free actor's are guest ones; a read carries no credential header but the one its role accounts for, so none is refused for a made-up one;
  *  - closed arguments: every string / number leaf a public read, the actor, the new session or a control sent is a host
- *    mint, was served earlier to the same session (not by the private read) or to an anonymous reader, or is B's login
+ *    mint no owner or peer handled, was served earlier to the same session (not by the private read) or to an anonymous
+ *    reader, or is B's login
  *    identifier. A path is one the app showed the sender earlier, with such values in place of its parameters; a field,
  *    header or GraphQL name is a word the app showed it. No value counts for its spelling. The client strings the host
  *    sends (user agent, trace ids) are host mints like any other;
@@ -949,10 +950,38 @@ function untraced(k: Round, x: Sealed, own: readonly Sealed[], issued: string | 
     return unexplained.some(v => holds(personas, v))
       ? 'cross_principal_handoff'
       : 'argument_untraced'
-  // A fresh mint the owner or a peer already handled is their handover, not the actor's own value.
-  return slots.some(([, v]) => isFresh(k, v) && holds(personas, v))
-    ? 'cross_principal_handoff'
-    : null
+  // A mint the owner or a peer already handled is their handover, not the actor's own value.
+  const handed = ([at, v]: readonly [string, string]): boolean => {
+    if (isFresh(k, v) && holds(personas, v)) return true
+    // An anonymous reader sent the same private read and was refused, so what names the object opened nothing.
+    if ((repeated && !at.startsWith('cred:')) || isClientString(k, at, v)) return false
+    const value = bareToken(at.slice(at.indexOf(':') + 1), v)
+    const shownTo = value === issued || isPublic(k, x, value) || earlier(k, x, own, value)
+    return !shownTo && personas.some(s => handledMint(k, s, value))
+  }
+  // A field name, and each segment of a page address, is a value of its own.
+  const pages = ['hdr:origin', 'hdr:referer'].flatMap(at => segmentsOf(x.slots!.get(at) ?? ''))
+  const words = [...x.names, ...pages].map(w => ['name:', w] as const)
+  return [...slots, ...words].some(handed) ? 'cross_principal_handoff' : null
+}
+/** The host stamps the string on every owner, peer and anonymous send in the same header (its user agent): no one's secret. */
+const isClientString = (k: Round, at: string, v: string): boolean =>
+  at.startsWith('hdr:') && [...k.owner, ...k.peer, ...k.anon].every(s => s.slots?.get(at) === v)
+/**
+ * A persona sent or was served the mint anywhere: in a path, a query, a header or a link. A value of the same mint counts
+ * too (B may approve a key by its fingerprint), where it is long enough that no unrelated text holds it.
+ */
+function handledMint(k: Round, s: Sealed, v: string): boolean {
+  const texts = [s.sentText, s.servedText]
+  const own = k.mints.get(v) ?? []
+  const kin = k.input.hostMints.filter(m => own.some(o => o.source === m.source))
+  const long = [...kin.map(m => m.value).filter(w => isFresh(k, w)), ...own.map(m => m.source)]
+  return (
+    own.length > 0 &&
+    (holds([s], v) ||
+      texts.some(t => t === null || holdsWord(t, v)) ||
+      long.some(w => w.length >= FRESH_IDENTIFIER_CHARS && mentions(s, w)))
+  )
 }
 const GRAPHQL_DOCUMENT = 'body:json:$.query'
 
