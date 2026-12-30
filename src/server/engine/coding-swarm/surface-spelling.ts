@@ -57,6 +57,14 @@ export const hopSpellingOf = (hop: RouteHop): OperationSpelling => ({
   path: hop.surfacePath,
 })
 
+/** `SurfaceSighting.locationCarriesValue` of a tapped hop. */
+export const carriedValueOf = (
+  hop: RouteHop | undefined,
+): Pick<SurfaceAnswer, 'locationCarriesValue'> =>
+  hop?.redirectTarget && hop.redirectTarget.kind !== 'unparsable' && hop.redirectTarget.carriesValue
+    ? { locationCarriesValue: true }
+    : {}
+
 /** The concrete path a tapped hop proves live (`null`: not a `2xx`, a lab fork's, or a host value was scrubbed out of it). */
 export function liveExemplarOf(hop: RouteHop): string | null {
   if (hop.status < 200 || hop.status >= 300 || hop.fork.kind !== 'canonical') return null

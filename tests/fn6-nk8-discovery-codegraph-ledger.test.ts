@@ -262,6 +262,11 @@ async function booted(t: TestContext, files: Readonly<Record<string, string>>) {
       allowedMethods: [],
       formActions: [],
       wireObservedServedIdParams: [],
+      // The answer executed every root field the opId names.
+      graphqlEnvelope: {
+        ...{ kind: 'graphql_envelope', hasData: true, hasErrors: false, forbiddenPaths: [] },
+        dataKeys: path.split(':').at(-1)!.split(','),
+      },
       fork: { kind: 'canonical' },
     } as Parameters<RunSurfaceAdapter['recordHop']>[0])
   }
