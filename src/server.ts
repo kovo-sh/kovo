@@ -1,6 +1,8 @@
 import handler, { createServerEntry } from '@tanstack/react-start/server-entry'
 import { getAppRuntime } from './server/app-runtime.ts'
 import type { AppRuntime, AppRuntimeOptions } from './server/app-runtime.ts'
+import { actionContext } from './server/app/action-context.ts'
+import { projectSchedulerOf } from './server/app/rpc/schedules.ts'
 import { execution } from './server/execution.ts'
 
 export function initialize(options?: AppRuntimeOptions): AppRuntime {
@@ -10,6 +12,7 @@ export function initialize(options?: AppRuntimeOptions): AppRuntime {
   void runtime.store
   void runtime.startupRecover().catch(() => undefined)
   execution().start()
+  projectSchedulerOf(actionContext())
   return runtime
 }
 

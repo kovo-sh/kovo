@@ -41,6 +41,7 @@ import {
   markStoreStartupRecovered,
   type ReclaimedLabContainerRef,
 } from './lifecycle.ts'
+import { ProjectScheduler, type LaunchScan } from './scheduler/project-scheduler.ts'
 import { OobRelay } from './storage/oob-relay.ts'
 import { assertValidRunId, InvalidRunIdError, RunContext } from './run-context.ts'
 import type { RunContextOptions, RunDrainReport } from './run-context.ts'
@@ -79,6 +80,10 @@ export interface AppRuntimeOptions {
    * Default `true` so standalone/test runtimes recover pre-crash rows at Store open before seeding new runs.
    */
   autoRecoverStore?: boolean
+  /** License check of the project scheduler: `false` pauses scheduled scans and alerts. Default: always active. */
+  isSchedulerEnabled?: () => boolean
+  /** Origin the dashboard is reached at, for links in outbound alerts. Default: the local port 8000. */
+  dashboardOrigin?: () => string
 }
 
 export interface AppRuntimeDisposeReport {
@@ -165,6 +170,9 @@ export class AppRuntime {
   private oobRelayInstance: OobRelay | null
   private canaryBrokerInstance: CanaryBroker | null
   private maintenanceInstance: StorageMaintenanceController | null = null
+  private projectSchedulerInstance: ProjectScheduler | null = null
+  private readonly isSchedulerLicensed: () => boolean
+  private readonly dashboardOrigin: () => string
   private readonly disposers = new Map<string, () => void | Promise<void>>()
   private disposed = false
   private disposePromise: Promise<AppRuntimeDisposeReport> | null = null
@@ -180,6 +188,8 @@ export class AppRuntime {
     this.autoStartMaintenance = options.autoStartMaintenance ?? true
     this.autoRecoverStore = options.autoRecoverStore ?? true
     this.maintenanceOptions = options.maintenance || { ttlRetention: { kind: 'from_env' } }
+    this.isSchedulerLicensed = options.isSchedulerEnabled ?? (() => true)
+    this.dashboardOrigin = options.dashboardOrigin ?? (() => 'http://127.0.0.1:8000')
     this.storeInstance = options.store ?? null
     this.oobRelayInstance = options.oobRelay ?? options.canaryBroker?.oob ?? null
     this.canaryBrokerInstance = options.canaryBroker ?? null
@@ -295,6 +305,28 @@ export class AppRuntime {
       this.maintenanceInstance = this.createMaintenanceController(this.storeInstance)
     }
     this.maintenanceInstance.start()
+  }
+
+  /**
+   * The per-project scan scheduler, started on the first call. The caller hands in `launchScan`, because starting a
+   * scan needs `Execution`, which sits above this module. `dispose()` stops the scheduler before the Store closes.
+   */
+  startProjectScheduler(launchScan: LaunchScan): ProjectScheduler {
+    this.assertNotDisposed()
+    if (!this.projectSchedulerInstance) {
+      const scheduler = new ProjectScheduler({
+        client: () => this.store.client,
+        launchScan,
+        isSchedulerEnabled: () => !this.killSwitch.isActive() && this.isSchedulerLicensed(),
+        dashboardOrigin: this.dashboardOrigin,
+        webhookPolicy: { allowLoopback: this.config.safety.allowLoopbackSlackWebhook },
+        now: Date.now,
+      })
+      this.registerDisposer('project-scheduler', () => scheduler.stop())
+      scheduler.start()
+      this.projectSchedulerInstance = scheduler
+    }
+    return this.projectSchedulerInstance
   }
 
   /** Whether `store` has been materialized yet (useful for lazy-init assertions). */
