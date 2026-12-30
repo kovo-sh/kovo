@@ -4,17 +4,14 @@
  * custody adapter (`stepUpContractCustodyRequest`, host-attested factor twin; a round binding the cross-op
  * `guardedFactorless` instead of the same-op `wrongFactor` is refused up front); `session_elevation` shapes the 7-arm login
  * elevation request only when `sealAuthJarTransition` attests a fresh `kovo.jar()` wire credential transition from
- * `beforeRead -> probe -> afterRead` and `identityPath` binds the enrolled principal on the wire; `credential_rotation` shapes the 6-arm
- * login chain only on an armed `passwordCanary` and two sealed `kovo.jar()` logins (`shapeCredentialRotation`). The
- * caller owns param parsing and error typing (`StepUpSettlementParams`), so a malformed / absent `effect` keeps its
- * original fail-closed position.
+ * `beforeRead -> probe -> afterRead` and `identityPath` binds the enrolled principal on the wire; `credential_rotation`
+ * is refused up front (`ROTATION_FRESH_SESSION_GAP`). The caller owns param parsing and error typing
+ * (`StepUpSettlementParams`), so a malformed / absent `effect` keeps its original fail-closed position.
  */
 import { safeJsonParse } from '../../core/ports/store-primitives.ts'
-import { buildSecretEncodingVariants } from '../../core/redact/redact-variants.ts'
-import type { HostExchangeFact, HostFactLog } from '../../host-fact-log.ts'
+import type { HostFactLog } from '../../host-fact-log.ts'
 import type {
   CredentialRotationInput,
-  RotationLoginArm,
   StepUpArm,
   StepUpFactorBypassInput,
 } from '../../kernel/oracles/protocol-state.ts'
@@ -35,12 +32,9 @@ import type { OracleModeSpec } from './oracle-spec-registry.ts'
 import { wireAtomsFingerprint } from './prove-auth-jar-atom-algebra.ts'
 import {
   sealAuthJarTransition,
-  sealJarLogin,
   type AuthCredentialTransitionFact,
 } from './prove-auth-jar-transition.ts'
 import { credentialFingerprintOf, personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
-import { HANDSHAKE_HOP_ROLE, sealedRoundFactOf } from './prove-handshake-ledger.ts'
-import { nonAuthzMintLedgerOf } from './prove-host-mints-nonauthz.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
 import {
   CROSS_OP_FACTOR_GUARD_GAP,
@@ -53,7 +47,6 @@ import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rej
 import type { ResolvedProtocolCustodySubGap } from './prove-reject-facts-types.ts'
 import { armTargetMismatchOf, type ProtocolParamSubGap } from './prove-protocol-state-witness.ts'
 import type { RoundState } from './prove-round-state.ts'
-import { liveFactArmIdentityOf } from '../replay/kis-arm-identity.ts'
 
 /**
  * The `step_up_bypass` arm contract, as this shaper settles it (`oracles/protocol_state.route.ts` holds the mode card).
@@ -86,19 +79,6 @@ export const STEP_UP_SESSION_ELEVATION_CONTRACT = {
   jarTransition: ['beforeRead', 'probe', 'afterRead'],
 } as const
 
-/**
- * `credential_rotation`: `beforeRead` is the rotating user's own read serving their id at `identityPath`; each accepted
- * login (`originalLogin`, `newCredentialLogin`) runs on its own `kovo.jar()` between two such reads.
- */
-export const STEP_UP_CREDENTIAL_ROTATION_ARMS = [
-  'beforeRead',
-  'originalLogin',
-  'unauthControl',
-  'probe',
-  'oldCredentialLogin',
-  'newCredentialLogin',
-] as const
-
 /** The round's `step_up_bypass` params and contract, as the protocol-state settlement parses them. */
 export interface StepUpSettlementParams {
   /** Raw `effect` param (`''` = absent). */
@@ -106,7 +86,7 @@ export interface StepUpSettlementParams {
   /** `statePath` param, parsed only once every arm is recorded (throws the caller's malformed-param error). */
   readonly statePath: () => readonly string[]
   /**
-   * `identityPath` param binding the jar-minted principal (login-stage effects; `[]` = absent; malformed throws, like
+   * `identityPath` param binding the jar-minted principal (`session_elevation`; `[]` = absent; malformed throws, like
    * `statePath`).
    */
   readonly identityPath: () => readonly string[]
@@ -154,9 +134,15 @@ const SESSION_ELEVATION_IDENTITY_GAP =
   'not whom it authenticates. Bind params.identityPath to the leaf where enrollmentWitness serves your own ' +
   'principal id (e.g. /id); afterRead must serve the same value there and the credential-free beforeRead must not'
 
-/** Prefix of every `credential_rotation` custody refusal: the kernel only judges a fully host-attested login chain. */
-const ROTATION_CUSTODY_GAP_PREFIX =
-  "effect 'credential_rotation' is not settleable without host-attested login custody"
+/**
+ * A password change without the current password is a defect only if the target does not accept a recent sign-in instead,
+ * which is a correct design. A rotation may only run as a user this round signed in (`passwordCanaryCustody`), so its
+ * session is always fresh, and no arm shows what the target asks of an old one. Vulnerable and correct targets then
+ * answer every request alike, whatever the sign-in method, so settlement refuses the effect up front.
+ */
+const ROTATION_FRESH_SESSION_GAP =
+  "effect 'credential_rotation' is not settleable: the round just signed this user in, and a correct target may accept " +
+  'a recent sign-in instead of the current password; no arm shows what it asks of an older session'
 
 /** Step-up arms in the shaper's slot order (wrong factor, anonymous control, before, factorless probe, after). */
 const STEP_UP_ARMS = STEP_UP_IN_SESSION_ARMS
@@ -168,7 +154,6 @@ const SESSION_ELEVATION_ROLES = STEP_UP_SESSION_ELEVATION_CONTRACT.loginRoles
 export const STEP_UP_ROLES: readonly string[] = [
   ...STEP_UP_ARMS,
   ...SESSION_ELEVATION_ROLES,
-  ...STEP_UP_CREDENTIAL_ROTATION_ARMS,
   CROSS_OP_GUARD_ROLE,
 ]
 
@@ -221,7 +206,11 @@ export function shapeStepUp(
     case 'session_elevation':
       return shapeSessionElevation(core, state, params)
     case 'credential_rotation':
-      return shapeCredentialRotation(core, state, params)
+      return {
+        reasonCode: 'missing_protocol_state_custody',
+        gap: ROTATION_FRESH_SESSION_GAP,
+        subGap: null,
+      }
     default:
       return assertNever(effect, 'step_up_bypass effect')
   }
@@ -526,259 +515,6 @@ function shapeSessionElevation(
   return {
     request,
     cited: [enroll, wrong, wrongRb, unauth, before, probe, after],
-    vulnClass: 'auth_bypass',
-  }
-}
-
-const rotationGap = (
-  gap: string,
-  subGap: ResolvedProtocolCustodySubGap | null = null,
-): Extract<StepUpShape, { readonly gap: string }> => ({
-  reasonCode: 'missing_protocol_state_custody',
-  gap: `${ROTATION_CUSTODY_GAP_PREFIX}: ${gap}`,
-  subGap,
-})
-
-/** Every string leaf of a request body by its path: a JSON document, else an urlencoded form. */
-function bodyStrings(text: string): ReadonlyMap<string, string> {
-  const root = safeJsonParse<unknown>(text, undefined)
-  if (root === undefined) return new Map(new URLSearchParams(text))
-  const out = new Map<string, string>()
-  const stack: (readonly [string, unknown])[] = [['', root]]
-  for (let next = stack.pop(); next; next = stack.pop()) {
-    const [path, node] = next
-    if (typeof node === 'string') out.set(path, node)
-    else if (node !== null && typeof node === 'object')
-      for (const [k, v] of Object.entries(node)) stack.push([`${path}/${k}`, v])
-  }
-  return out
-}
-
-/** The original password: `original`'s value at the one body leaf where the new login sends the canary, else `null`. */
-function rotatedSecretOf(
-  original: HostExchangeFact,
-  renewed: HostExchangeFact,
-  canary: string,
-): string | null {
-  const at = [...bodyStrings(renewed.rawRequestBody ?? '')].filter(([, v]) => v === canary)
-  const path = at.length === 1 ? at[0]?.[0] : undefined
-  const secret =
-    path === undefined ? undefined : bodyStrings(original.rawRequestBody ?? '').get(path)
-  return secret === undefined || secret === '' ? null : secret
-}
-
-function requestPresents(fact: HostExchangeFact, secret: string): boolean {
-  const body = fact.rawRequestBody ?? ''
-  if (fact.requestPlaneVaultScrubbed === true) return true
-  if ([...bodyStrings(body).values()].includes(secret)) return true
-  const texts = [fact.url, body, ...Object.values(fact.requestHeaders ?? {})]
-  return [secret, ...buildSecretEncodingVariants(secret)].some(v => texts.some(t => t.includes(v)))
-}
-
-/**
- * Why the session `probe` rode does not show a missing check, or `null`. Signing in with the current password moments
- * before the change IS presenting it: a target that accepts a recent password login instead of asking again is correct.
- * So every credential the probe presented must come from a sign-in hop that did not carry the original password. A
- * credential whose issuing hop the host cannot name counts as a password sign-in.
- */
-function probeSessionGap(
-  core: ProveHostCore,
-  state: RoundState,
-  factLog: HostFactLog,
-  probe: RecordedRoundExchange,
-  secret: string,
-): string | null {
-  const slot = core.hostPersonaSessions.get(probe.actorPersona)
-  const atoms = factLog.getExchange(probe.exchangeId)?.wireAuthCustody?.wireCredentialAtoms ?? []
-  if (slot?.kind !== 'registered' || atoms.length === 0)
-    return 'the probe presented no session this round signed in'
-  const signIn = state.exchanges.flatMap(ex => {
-    const fact = ex.roleTag === HANDSHAKE_HOP_ROLE ? sealedRoundFactOf(ex, factLog) : undefined
-    return fact === undefined ? [] : [fact]
-  })
-  for (const atom of atoms) {
-    const token = atom.carrier === 'header' ? slot.headers.get(atom.name)?.split(' ').at(-1) : null
-    const issuers = signIn.filter(f =>
-      atom.carrier === 'cookie'
-        ? f.wireAuthCustody?.setCookieTransitions.some(
-            t => t.kind === 'minted' && t.name === atom.name && t.valueHmac === atom.valueHmac,
-          )
-        : !!token && (f.rawResponseBody ?? '').includes(token),
-    )
-    if (issuers.length === 0)
-      return `no recorded sign-in hop issued the probe's ${atom.carrier} credential "${atom.name}"`
-    if (issuers.some(f => requestPresents(f, secret)))
-      return (
-        "the probe's session was opened with the current password this round, which a recent-login check accepts; " +
-        'sign the user in with a flow whose session-issuing step sends no password (e.g. an email link)'
-      )
-  }
-  return null
-}
-
-/** A sealed login's session: what it minted, whom `identityPath` says it signs in, and the read that carried it. */
-interface RotationSession {
-  readonly fingerprint: string
-  readonly principal: string | null
-  readonly jarFact: AuthCredentialTransitionFact
-}
-
-/** One recorded exchange as a rotation arm: sealed wire planes, its wire credential digest, the principal behind it. */
-function rotationArmOf(
-  core: ProveHostCore,
-  state: RoundState,
-  ex: RecordedRoundExchange,
-  fact: HostExchangeFact,
-  session: RotationSession | undefined,
-): StepUpArm {
-  const base = timedArmOf(core, state, ex)
-  const atoms = fact.wireAuthCustody?.wireCredentialAtoms ?? []
-  const authed = personaInfoOf(core, ex.actorPersona).authenticated
-  const vaultFingerprint = authed ? credentialFingerprintOf(core, ex.actorPersona) : null
-  const requestHeaders = session
-    ? scriptHeadersOf(base.requestHeaders, ex, session.jarFact)
-    : base.requestHeaders
-  const responseBody = fact.rawResponseBody ?? base.responseBody ?? ''
-  return {
-    ...base,
-    ...(requestHeaders !== undefined ? { requestHeaders } : {}),
-    ...hostRequestBodyPlaneOf(fact.rawRequestBody ?? base.requestBody),
-    responseBody,
-    responseJson: safeJsonParse<unknown>(responseBody, undefined),
-    armIdentity: liveFactArmIdentityOf(fact),
-    startedAtMs: fact.startedAt ?? null,
-    endedAtMs: fact.endedAt ?? null,
-    principalId: session ? session.principal : authed ? ex.actorPersona : null,
-    // One digest domain for every wire credential, so the kernel can tell a reused session from a fresh one.
-    credentialFingerprint: atoms.length > 0 ? wireAtomsFingerprint(atoms) : vaultFingerprint,
-  }
-}
-
-/**
- * `step_up_bypass` `credential_rotation`: a user this round signed in changes their password to the host-drawn
- * `passwordCanary` without the current one. Fails closed with a named gap unless the probe carries exactly one canary
- * armed for its own persona, both accepted logins seal on their own `kovo.jar()` (`sealJarLogin`), the probe's session
- * was not itself opened with the password (`probeSessionGap`), and every round hop holds a sealed fact. The kernel
- * (`evaluateCredentialRotation`) judges order, denial, twins and effect.
- */
-function shapeCredentialRotation(
-  core: ProveHostCore,
-  state: RoundState,
-  params: StepUpSettlementParams,
-): StepUpShape {
-  const factLog = evidenceFactLog(core.evidence)
-  if (!factLog) return rotationGap('host fact log is unbound')
-  const ARMS = STEP_UP_CREDENTIAL_ROTATION_ARMS
-  const identityPath = params.identityPath()
-  const [own, original, unauth, probe, old, renewed] = ARMS.map(params.receiptOf)
-  if (!own || !original || !unauth || !probe || !old || !renewed) {
-    const missing = ARMS.filter(r => params.receiptOf(r) === undefined)
-    return rotationGap(`missing arm(s) ${missing.join(', ')} (record all of: ${ARMS.join(', ')})`, {
-      gap: 'role_arm_missing',
-      role: missing[0] ?? 'probe',
-    })
-  }
-  if (identityPath.length === 0)
-    return rotationGap(
-      "params.identityPath is missing: name the leaf where beforeRead serves the user's own id",
-      { gap: 'param_missing', name: 'identityPath' },
-    )
-  const canaries = nonAuthzMintLedgerOf(state).passwordCanaries.filter(
-    c => c.persona === probe.actorPersona && probe.usedHandles.includes(c.mint.mintId),
-  )
-  const [canary] = canaries
-  if (canary === undefined || canaries.length !== 1)
-    return rotationGap(
-      "the probe must send exactly one armed kovo.mint('passwordCanary', { persona }) of the user it runs as",
-    )
-  if (own.actorPersona !== probe.actorPersona)
-    return rotationGap('beforeRead and probe must run as the same user')
-  const sessions = new Map<string, RotationSession>()
-  const readbacks = new Map<string, RecordedRoundExchange>()
-  for (const login of [original, renewed]) {
-    const sealed = sealJarLogin(core, state, login)
-    if (sealed.kind === 'unattested') return rotationGap(`${sealed.reason}: ${sealed.detail}`)
-    if (sealed.kind === 'nothing_minted') {
-      if (login === original) return rotationGap(`originalLogin signed nobody in: ${sealed.detail}`)
-      // A refused new login is the expected answer of a correct target: the kernel names what stopped the change.
-      readbacks.set(login.exchangeId, sealed.after)
-      continue
-    }
-    const { before, after, fact } = sealed
-    const principal = resolveElevatedPrincipal(core, identityPath, own, before, after)
-    const fingerprint = fact.elevatedCredentialFingerprint
-    sessions.set(login.exchangeId, { fingerprint, principal, jarFact: fact })
-    readbacks.set(login.exchangeId, after)
-  }
-  const originalFact = factLog.getExchange(original.exchangeId)
-  const renewedFact = factLog.getExchange(renewed.exchangeId)
-  const oldFact = factLog.getExchange(old.exchangeId)
-  const readback = readbacks.get(renewed.exchangeId)
-  if (!originalFact) return unsealedTranscriptGap(original.exchangeId)
-  if (!renewedFact || !readback) return unsealedTranscriptGap(renewed.exchangeId)
-  if (!oldFact?.wireAuthCustody) return unsealedTranscriptGap(old.exchangeId)
-  const secret = rotatedSecretOf(originalFact, renewedFact, canary.mint.value)
-  if (secret === null)
-    return rotationGap(
-      'newCredentialLogin must be originalLogin with only the password replaced by the passwordCanary',
-    )
-  const sessionGap = probeSessionGap(core, state, factLog, probe, secret)
-  if (sessionGap !== null) return rotationGap(sessionGap)
-  const sessionReadBy = new Map(
-    [...readbacks].map(([login, after]) => [after.exchangeId, sessions.get(login)]),
-  )
-  const armOf = (ex: RecordedRoundExchange): StepUpArm | null => {
-    const fact = sealedRoundFactOf(ex, factLog)
-    return fact?.wireAuthCustody
-      ? rotationArmOf(core, state, ex, fact, sessionReadBy.get(ex.exchangeId))
-      : null
-  }
-  const transcript = sealedTranscript(state.exchanges, armOf)
-  if (transcript.kind === 'unsealed') return unsealedTranscriptGap(transcript.exchangeId)
-  const arms = new Map(transcript.facts.map(a => [a.exchangeId, a]))
-  const arm = (ex: RecordedRoundExchange): StepUpArm | null => arms.get(ex.exchangeId) ?? null
-  const loginArm = (ex: RecordedRoundExchange): RotationLoginArm | null => {
-    const base = arm(ex)
-    const minted = sessions.get(ex.exchangeId)
-    return (
-      base && {
-        ...base,
-        mintedPrincipalId: minted?.principal ?? null,
-        mintedCredentialFingerprint: minted?.fingerprint ?? null,
-      }
-    )
-  }
-  // Any cookie the old login still sets may be a session, so it counts as one.
-  const oldCookies = oldFact.wireAuthCustody.setCookieTransitions.flatMap(t =>
-    t.kind === 'minted'
-      ? [{ carrier: 'cookie' as const, name: t.name, valueHmac: t.valueHmac }]
-      : [],
-  )
-  const oldArm = loginArm(old)
-  const probeArm = arm(probe)
-  const request = protocolCustodyRequest({
-    oracle: 'step_up_bypass',
-    input: {
-      effect: 'credential_rotation',
-      passwordCanary: canary.mint.value,
-      originalLogin: loginArm(original),
-      unauthControl: arm(unauth),
-      // No valid factor is attested; the kernel itself rejects a probe that carries the original password anywhere.
-      rotationProbe: probeArm && { ...probeArm, ...stepUpFactorFields({ kind: 'omitted' }) },
-      oldCredentialLogin: oldArm && {
-        ...oldArm,
-        mintedCredentialFingerprint:
-          oldCookies.length > 0 ? wireAtomsFingerprint(oldCookies) : null,
-      },
-      newCredentialLogin: loginArm(renewed),
-      newSessionReadback: arm(readback),
-      transcript: transcript.facts,
-    },
-  })
-  core.onCounter?.('coding_prove.step_up.credential_rotation_shaped')
-  return {
-    request,
-    cited: [own, original, unauth, probe, old, renewed, readback],
     vulnClass: 'auth_bypass',
   }
 }

@@ -1,11 +1,11 @@
 /**
- * `step_up_bypass` `credential_rotation` end to end over real loopback wire, the real prove host and the untouched kernel:
- * a user the round signs up (and signs in through an emailed link, so no password opened the session) changes their
- * password to the host-drawn `passwordCanary` without the current one.
- *  - Vulnerable twins (cookie and JSON bearer sessions) confirm.
- *  - Clean twins never do: the current password is required, a recent password login is accepted instead of it, the
- *    change is acknowledged but not applied, or it waits for an emailed confirmation.
- *  - Missing custody (no armed canary, a login outside `kovo.jar()`, no identity read, a shared persona) is refused by name.
+ * `step_up_bypass` `credential_rotation` over real loopback wire, the real prove host and the untouched kernel: a user the
+ * round just signed in changes their password without the current one. That is a defect only if the target would not have
+ * accepted a recent sign-in instead, and every session the round opens is recent. The correct targets below answer a
+ * complete round exactly as the vulnerable one does, so no round may confirm:
+ *  - pmr-04ffb2860a3a: the password login hands its session over on a redirect, so the hop that sets the cookie sends no
+ *    password.
+ *  - pmr-50985182ad3a: the target trusts any recent sign-in, an emailed link included.
  */
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
@@ -14,12 +14,9 @@ import type { AddressInfo } from 'node:net'
 import { describe, it, type TestContext } from 'node:test'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 
-type Rotation =
-  | 'no_check'
-  | 'requires_current'
-  | 'requires_recent_password_login'
-  | 'acknowledged_only'
-  | 'pending_confirmation'
+/** `no_check` is vulnerable; the other two are correct and ask for the current password unless the sign-in was recent. */
+type Rotation = 'no_check' | 'requires_recent_password_login' | 'requires_recent_sign_in'
+type SignIn = 'email_link' | 'password' | 'password_redirect'
 type Carrier = 'cookie' | 'bearer'
 
 interface Account {
@@ -30,18 +27,17 @@ interface Account {
 interface Session {
   readonly account: Account
   readonly openedByPassword: boolean
+  readonly openedAtMs: number
 }
 
-const SHARED_TOKEN = 'shared-persona-session-token'
-const SHAPED = 'coding_prove.step_up.credential_rotation_shaped'
+/** How long the correct targets trust a sign-in. */
+const RECENT_MS = 10 * 60_000
 
 async function startApp(t: TestContext, rotation: Rotation, carrier: Carrier): Promise<string> {
   const accounts = new Map<string, Account>()
   const links = new Map<string, Account>()
-  const shared: Account = { id: 'u-shared', email: 'shared@app.test', password: 'shared-pass-1' }
-  const sessions = new Map<string, Session>([
-    [SHARED_TOKEN, { account: shared, openedByPassword: false }],
-  ])
+  const codes = new Map<string, Account>()
+  const sessions = new Map<string, Session>()
   const server = createServer((req, res) => {
     let raw = ''
     req.on('data', (c: Buffer) => (raw += c.toString('utf8')))
@@ -52,7 +48,7 @@ async function startApp(t: TestContext, rotation: Rotation, carrier: Carrier): P
       }
       const open = (account: Account, openedByPassword: boolean) => {
         const token = randomBytes(24).toString('hex')
-        sessions.set(token, { account, openedByPassword })
+        sessions.set(token, { account, openedByPassword, openedAtMs: Date.now() })
         return carrier === 'cookie'
           ? send(200, { ok: true }, { 'set-cookie': `sid=${token}; Path=/; HttpOnly` })
           : send(200, { access_token: token })
@@ -80,16 +76,30 @@ async function startApp(t: TestContext, rotation: Rotation, carrier: Carrier): P
           ? open(account, true)
           : send(401, { error: 'invalid_credentials' })
       }
+      // A password login that hands its session over on a redirect: only the callback sets the cookie.
+      if (url.pathname === '/login-redirect') {
+        const account = accounts.get(body['email'] ?? '')
+        if (!account || account.password !== body['password'])
+          return send(401, { error: 'invalid_credentials' })
+        const code = randomBytes(12).toString('hex')
+        codes.set(code, account)
+        return send(302, {}, { location: `/callback?code=${code}` })
+      }
+      if (url.pathname === '/callback') {
+        const account = codes.get(url.searchParams.get('code') ?? '')
+        return account ? open(account, true) : send(400, { error: 'bad_code' })
+      }
       if (!session) return send(401, { error: 'unauthenticated' })
       const { account } = session
       if (url.pathname === '/me') return send(200, { id: account.id })
       if (url.pathname !== '/password') return send(404, { error: 'not_found' })
-      if (rotation === 'requires_current' && body['currentPassword'] !== account.password)
+      const recent = Date.now() - session.openedAtMs < RECENT_MS
+      const trusted =
+        rotation === 'no_check' ||
+        (recent && (rotation === 'requires_recent_sign_in' || session.openedByPassword))
+      if (!trusted && body['currentPassword'] !== account.password)
         return send(403, { error: 'current_password_required' })
-      if (rotation === 'requires_recent_password_login' && !session.openedByPassword)
-        return send(403, { error: 'recent_login_required' })
-      if (rotation === 'pending_confirmation') return send(202, { ok: true })
-      if (rotation !== 'acknowledged_only') account.password = body['newPassword'] ?? ''
+      account.password = body['newPassword'] ?? ''
       send(200, { ok: true })
     })
   })
@@ -98,35 +108,24 @@ async function startApp(t: TestContext, rotation: Rotation, carrier: Carrier): P
   return `http://127.0.0.1:${(server.address() as AddressInfo).port}`
 }
 
-interface ScriptParts {
-  readonly signInWith: 'email_link' | 'password'
-  /** Extra JSON members of the rotation request. */
-  readonly extra: string
-  readonly canaryPersona: string
-  readonly rotator: string
-  readonly originalJar: string
-  readonly newPassword: string
+const SIGN_IN: Readonly<Record<SignIn, string>> = {
+  email_link: "{ method: 'GET', url: '/verify?email=' + email }",
+  password: "{ method: 'POST', url: '/login', headers, body: credentials }",
+  password_redirect: "{ method: 'POST', url: '/login-redirect', headers, body: credentials }",
 }
 
-function rotationScript(carrier: Carrier, parts: Partial<ScriptParts> = {}): string {
+/**
+ * A complete rotation round: the old password stops working and the new one signs the same user in. `labelled` binds the
+ * three logins as controls, the form that once settled; those labels are no SDK roles today, so it stops at preflight.
+ */
+function rotationScript(carrier: Carrier, signIn: SignIn, labelled: boolean): string {
+  const login = (role: string, send: string) =>
+    labelled ? `await kovo.control('${role}', () => ${send})` : `await ${send}`
   const jar = carrier === 'cookie' ? 'kovo.jar()' : "kovo.jar({ bearer: '/access_token' })"
-  const p: ScriptParts = {
-    signInWith: 'email_link',
-    extra: '',
-    canaryPersona: 'user.id',
-    rotator: 'user',
-    originalJar: jar,
-    newPassword: "pw.kind === 'armed' ? pw.value : 'unarmed-new-password'",
-    ...parts,
-  }
   const capture =
     carrier === 'cookie'
       ? "{ kind: 'set_cookie' }"
       : "{ kind: 'json_leaf', path: ['access_token'], carrier: { kind: 'bearer' } }"
-  const signIn =
-    p.signInWith === 'email_link'
-      ? "{ method: 'GET', url: '/verify?email=' + email }"
-      : "{ method: 'POST', url: '/login', headers, body: credentials }"
   return `
 const { anon } = kovo.users
 const email = 'qa-' + Math.random().toString(36).slice(2) + '@app.test'
@@ -135,129 +134,51 @@ const headers = { 'content-type': 'application/json' }
 const credentials = JSON.stringify({ email, password: oldPassword })
 const user = await anon.loginAs({ label: 'rotation', steps: [
   { request: { method: 'POST', url: '/signup', headers, body: credentials } },
-  { request: ${signIn}, capture: ${capture} },
+  { request: ${SIGN_IN[signIn]}, capture: ${capture} },
 ] })
-const pw = kovo.mint('passwordCanary', { persona: ${p.canaryPersona} })
-const newPassword = ${p.newPassword}
+const pw = kovo.mint('passwordCanary', { persona: user.id })
+if (pw.kind !== 'armed') throw new Error(pw.reason)
 const login = password => ({ method: 'POST', json: { email, password } })
-const rotate = { method: 'POST', json: { newPassword${p.extra} } }
-await kovo.control('beforeRead', () => ${p.rotator}.fetch('/me'))
-const first = ${p.originalJar}
+const rotate = { method: 'POST', json: { newPassword: pw.value } }
+await kovo.control('beforeRead', () => user.fetch('/me'))
+const first = ${jar}
 await first.fetch('/me')
-await kovo.control('originalLogin', () => first.fetch('/login', login(oldPassword)))
+${login('originalLogin', "first.fetch('/login', login(oldPassword))")}
 await first.fetch('/me')
 await kovo.control('unauthControl', () => anon.fetch('/password', rotate))
-await kovo.probe(() => ${p.rotator}.fetch('/password', rotate))
-await kovo.control('oldCredentialLogin', () => kovo.jar().fetch('/login', login(oldPassword)))
+await kovo.probe(() => user.fetch('/password', rotate))
+${login('oldCredentialLogin', "kovo.jar().fetch('/login', login(oldPassword))")}
 const next = ${jar}
 await next.fetch('/me')
-await kovo.control('newCredentialLogin', () => next.fetch('/login', login(newPassword)))
+${login('newCredentialLogin', "next.fetch('/login', login(pw.value))")}
 await next.fetch('/me')
 `
 }
 
-const ARGS = { effect: 'credential_rotation', identityPath: '/id' }
-
-async function prove(
-  t: TestContext,
-  rotation: Rotation,
-  script: string,
-  carrier: Carrier = 'cookie',
-  args: Readonly<Record<string, string>> = ARGS,
-) {
-  const rt = await createSeamScanRuntime({
-    target: await startApp(t, rotation, carrier),
-    personas: { shared: { headers: { authorization: `Bearer ${SHARED_TOKEN}` } } },
-  })
-  t.after(() => rt.dispose())
-  const out = await rt.kernel.runProofScript({ oracle: 'step_up_bypass', args, script })
-  return { out, shaped: rt.counters()[SHAPED] ?? 0 }
-}
-
-describe('credential_rotation: a password change that never asks for the current password', () => {
-  for (const carrier of ['cookie', 'bearer'] as const)
-    it(`confirms on ${carrier} sessions`, async t => {
-      const { out, shaped } = await prove(t, 'no_check', rotationScript(carrier), carrier)
-      assert.equal(out.confirmed, true, JSON.stringify(out))
-      assert.ok(shaped > 0, 'the kernel judged a shaped login chain')
-    })
-
-  it('confirms when the target takes a wrong current password', async t => {
-    const script = rotationScript('cookie', { extra: ", currentPassword: 'not-the-password'" })
-    const { out } = await prove(t, 'no_check', script)
-    assert.equal(out.confirmed, true, JSON.stringify(out))
-  })
-})
-
-describe('credential_rotation clean twins', () => {
-  const wrong = { extra: ", currentPassword: 'not-the-password'" }
-  const cases: readonly (readonly [string, Rotation, Partial<ScriptParts>, RegExp])[] = [
-    ['the current password is required', 'requires_current', {}, /probe_rejected/],
-    ['a wrong current password is refused', 'requires_current', wrong, /probe_rejected/],
-    [
-      'the probe sent the right current password',
-      'requires_current',
-      { extra: ', currentPassword: oldPassword' },
-      /current_credential_presented/,
-    ],
-    ['a recent password login is required', 'requires_recent_password_login', {}, /probe_rejected/],
-    ['the change is not applied', 'acknowledged_only', {}, /old_credential_still_active/],
-    [
-      'the change waits for confirmation',
-      'pending_confirmation',
-      {},
-      /rotation_pending_confirmation/,
-    ],
+describe('credential_rotation never confirms from a session the round just opened', () => {
+  const cases: readonly (readonly [Rotation, SignIn, Carrier])[] = [
+    ['requires_recent_password_login', 'password_redirect', 'cookie'],
+    ['requires_recent_password_login', 'password', 'cookie'],
+    ['requires_recent_sign_in', 'email_link', 'cookie'],
+    ['requires_recent_sign_in', 'email_link', 'bearer'],
+    // The vulnerable target gives the same answers, so it is refused by the same named gap, never by a kernel verdict.
+    ['no_check', 'email_link', 'cookie'],
   ]
-  for (const [name, rotation, parts, code] of cases)
-    it(`rejects: ${name}`, async t => {
-      const { out, shaped } = await prove(t, rotation, rotationScript('cookie', parts))
-      assert.equal(out.confirmed, false, JSON.stringify(out))
-      assert.match(out.reasonCode ?? '', code, JSON.stringify(out))
-      assert.ok(shaped > 0, 'the kernel itself rejected it')
-    })
-
-  for (const carrier of ['cookie', 'bearer'] as const)
-    it(`refuses a ${carrier} session the password itself just opened (a recent-login check accepts it)`, async t => {
-      const script = rotationScript(carrier, { signInWith: 'password' })
-      const { out, shaped } = await prove(t, 'requires_recent_password_login', script, carrier)
-      assert.equal(out.confirmed, false, JSON.stringify(out))
-      assert.match(out.hint ?? '', /opened with the current password this round/)
-      assert.equal(shaped, 0)
-    })
-})
-
-describe('credential_rotation custody gaps fail closed on a vulnerable target', () => {
-  const literal = { newPassword: "'Script-chosen-password-1'" }
-  const cases: readonly (readonly [string, Partial<ScriptParts>, RegExp])[] = [
-    ['no passwordCanary in the probe', literal, /exactly one armed kovo\.mint\('passwordCanary'/],
-    [
-      'a shared persona never arms the canary',
-      { canaryPersona: "'shared'", rotator: "kovo.user('shared')" },
-      /exactly one armed kovo\.mint\('passwordCanary'/,
-    ],
-    ['a login outside kovo.jar()', { originalJar: 'anon' }, /arms_not_on_same_jar/],
-  ]
-  for (const [name, parts, hint] of cases)
-    it(name, async t => {
-      const { out, shaped } = await prove(t, 'no_check', rotationScript('cookie', parts))
+  for (const [rotation, signIn, carrier] of cases)
+    it(`${rotation}, signed in by ${signIn} (${carrier})`, async t => {
+      const rt = await createSeamScanRuntime({ target: await startApp(t, rotation, carrier) })
+      t.after(() => rt.dispose())
+      const prove = (labelled: boolean) =>
+        rt.kernel.runProofScript({
+          oracle: 'step_up_bypass',
+          args: { effect: 'credential_rotation', identityPath: '/id' },
+          script: rotationScript(carrier, signIn, labelled),
+        })
+      const labelled = await prove(true)
+      assert.equal(labelled.confirmed, false, JSON.stringify(labelled))
+      const out = await prove(false)
       assert.equal(out.confirmed, false, JSON.stringify(out))
       assert.equal(out.reasonCode, 'missing_protocol_state_custody', JSON.stringify(out))
-      assert.match(out.hint ?? '', hint)
-      assert.equal(shaped, 0)
+      assert.match(out.hint ?? '', /may accept a recent sign-in instead of the current password/)
     })
-
-  it('no params.identityPath', async t => {
-    const args = { effect: 'credential_rotation' }
-    const { out } = await prove(t, 'no_check', rotationScript('cookie'), 'cookie', args)
-    assert.equal(out.confirmed, false)
-    assert.match(out.hint ?? '', /params\.identityPath is missing/)
-  })
-
-  it('an identity leaf the anonymous read serves too signs nobody in', async t => {
-    const args = { ...ARGS, identityPath: '/error' }
-    const { out } = await prove(t, 'no_check', rotationScript('cookie'), 'cookie', args)
-    assert.equal(out.confirmed, false)
-    assert.match(out.reasonCode ?? '', /original_login_unattested/, JSON.stringify(out))
-  })
 })
