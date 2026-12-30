@@ -4,7 +4,10 @@
  * A warm conversation moves at most once, and only when its last permit wait outlasted a cold prefill on the sibling.
  */
 import { sameModelFamily } from '../../../domain.ts'
-import { estimatedColdPrefillMs } from '../../core/budgets/run-safety-budgets-llm.ts'
+import {
+  estimatedColdPrefillMs,
+  SATURATED_PIN_SHIFT_PREFILL_TOKENS_PER_SECOND,
+} from '../../core/budgets/run-safety-budgets-llm.ts'
 import type { LlmConcurrencyGovernorSnapshot } from './llm-concurrency-governor.ts'
 
 /** Whether one more call to a profile would queue for a permit. */
@@ -58,7 +61,10 @@ export function saturatedPinShift(
   isSaturated: ProviderSaturationCheck,
   isEligible: (profileId: string) => boolean,
 ): ProviderSaturationShift | null {
-  const coldPrefillMs = estimatedColdPrefillMs(congestion.servedPromptTokens)
+  const coldPrefillMs = estimatedColdPrefillMs(
+    congestion.servedPromptTokens,
+    SATURATED_PIN_SHIFT_PREFILL_TOKENS_PER_SECOND,
+  )
   if (congestion.lastPermitWaitMs <= coldPrefillMs || !isSaturated(pinned.id)) return null
   const target = routable.find(
     c =>
