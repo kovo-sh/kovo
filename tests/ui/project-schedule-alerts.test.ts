@@ -56,7 +56,8 @@ it(
         alerts.push(body)
         res.end('ok')
       })
-    }).listen(0, '127.0.0.1')
+    })
+    slack.listen(0, '127.0.0.1')
     await once(slack, 'listening')
     t.after(() => {
       slack.closeAllConnections()
