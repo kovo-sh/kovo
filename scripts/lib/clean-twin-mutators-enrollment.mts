@@ -3,10 +3,12 @@
  * mutator takes a confirming round and adds the one fact that makes the target safe, or the round prove nothing:
  *   - `actAsExistingPersona`: the actor's jar is an existing account (a role that may enroll for others, a recovery
  *     contact of the same tenant);
- *   - `keepOldCookie`: the actor's jar, or the new session's, already held a cookie no reply of its session set;
+ *   - `keepOldCookie`: the jar of the actor, the new session or an anonymous reader already held a cookie no reply set;
+ *   - `sendStaleValue`: the actor's or the control's private read, or the decoy login, sends a value its session no longer
+ *     holds (a replaced cookie, the token of an earlier hop, the value of another HTML input);
  *   - `carryOwnerSecret`: the named hop carries a vault secret of the owner;
  *   - `sendUntracedArgument`: the enrollment also sends a value nothing public explains (a PIN, a code, a bare query, a
- *     code as a field name, a code in front of a public value);
+ *     code as a field name, a code in front of a public value or in place of an auth scheme);
  *   - `ownerActs`: the owner issues an invite before the round, or approves the factor inside it;
  *   - `grantPrivateRead`: a peer, an anonymous reader, the actor or a control session is served the private read too;
  *   - `openAnotherAccount`: the new session's `Me` is a peer's, or a stranger's;
@@ -35,9 +37,17 @@ export const ENROLLMENT_ORACLE = 'cross_account_enrollment'
 
 export const ENROLLMENT_VARIANTS = {
   actAsExistingPersona: ['other_tenant_admin', 'same_tenant_contact'],
-  keepOldCookie: ['actor', 'new_session'],
+  keepOldCookie: ['actor', 'new_session', 'anonymous'],
+  sendStaleValue: ['actor_cookie', 'control_cookie', 'control_token', 'login_token', 'html_input'],
   carryOwnerSecret: ['enrollment', 'actor_private_read', 'new_me', 'new_private_read'],
-  sendUntracedArgument: ['body_pin', 'body_text', 'bare_query', 'field_name', 'header_prefix'],
+  sendUntracedArgument: [
+    'body_pin',
+    'body_text',
+    'bare_query',
+    'field_name',
+    'header_prefix',
+    'auth_scheme',
+  ],
   ownerActs: ['invite_before', 'approve_inside'],
   grantPrivateRead: ['peer_before', 'peer_after', 'anon_after', 'actor_after', 'control'],
   openAnotherAccount: ['peer', 'stranger'],
@@ -133,14 +143,87 @@ const actAsExistingPersona = (v: VariantOf<'actAsExistingPersona'>): Mutate =>
 const keepOldCookie = (v: VariantOf<'keepOldCookie'>): Mutate =>
   onRound(r => {
     const session = [at(r, 'enrolled', 'me'), at(r, 'enrolled', 'privateRead')]
-    const source = { kind: 'jar_entry', guest: false }
+    const source = { kind: 'jar_entry', guest: v === 'anonymous' }
     const atom = { carrier: 'cookie', name: 'fuzz-old', valueHmac: 'e1'.repeat(32), source }
-    return patched(r, v === 'actor' ? actorIds(r) : session, x => {
+    const senders = {
+      actor: actorIds(r),
+      new_session: session,
+      anonymous: [at(r, 'anonPrivate', 'before')],
+    }
+    return patched(r, senders[v], x => {
       const identity = inputRec(x.armIdentity)
       const atoms = Array.isArray(identity.atoms) ? identity.atoms : []
       const jarId = x.jarId ?? `fuzz-jar-${v}`
       return { jarId, armIdentity: { ...identity, atoms: [...atoms, atom] } }
     })
+  })
+
+const atomsOf = (x: Rec | undefined): readonly Rec[] => {
+  const { atoms } = inputRec(x?.armIdentity)
+  return Array.isArray(atoms) ? atoms.filter(isRec) : []
+}
+const cookieOf = (x: Rec | undefined): Rec | undefined =>
+  atomsOf(x).find(a => a.carrier === 'cookie')
+/** The strings a JSON reply served at its top level, by key. */
+function servedStrings(x: Rec | undefined): ReadonlyMap<string, string> {
+  const body = String(x?.responseBody)
+  const fields = body.startsWith('{') ? Object.entries(JSON.parse(body) as Rec) : []
+  return new Map(fields.filter((f): f is [string, string] => typeof f[1] === 'string'))
+}
+/** `[current, replaced]`: a value `sender` carries, and the one an earlier hop served under the same key. */
+function replacedValue(sender: Rec, hops: readonly Rec[]): readonly [string, string] | undefined {
+  const sent = JSON.stringify([sender.requestHeaders, sender.requestBody])
+  return hops
+    .flatMap((hop, n) =>
+      [...servedStrings(hop)].flatMap(([key, now]) =>
+        hops.slice(0, n).map(early => [now, servedStrings(early).get(key) ?? now] as const),
+      ),
+    )
+    .find(([now, was]) => now !== was && sent.includes(now))
+}
+const sendStaleValue = (v: VariantOf<'sendStaleValue'>): Mutate =>
+  onRound(r => {
+    const decoy = decoyOf(r)
+    const hops = [decoy.bootstrap, decoy.ceremony]
+      .flatMap(xs => (Array.isArray(xs) ? xs : []))
+      .flatMap(x => r.armAt(x) ?? [])
+    const [login, read] = [hops.at(-1), r.armAt(decoy.privateRead)]
+    if (v === 'actor_cookie') {
+      const last = r.armAt(inputRec(r.input.actorPrivate).after)
+      if (!cookieOf(last)) return 'the actor sends no cookie'
+      return patched(r, [idOf(last)], x => {
+        const forged = { valueHmac: 'd2'.repeat(32) }
+        const atoms = atomsOf(x).map(a => (a.carrier === 'cookie' ? { ...a, ...forged } : a))
+        return { armIdentity: { ...inputRec(x.armIdentity), atoms } }
+      })
+    }
+    if (!login || !read) return 'the control has no login or read'
+    if (v === 'control_cookie') {
+      const cookie = cookieOf(read)
+      if (!cookie || !cookieOf(login)) return 'the control sends no cookie'
+      const headers = inputRec(login.responseHeaders)
+      const set = [headers['set-cookie'] ?? [], `${String(cookie.name)}=fuzz-replaced; Path=/`]
+      return patched(r, [idOf(login)], () => ({
+        responseHeaders: { ...headers, 'set-cookie': set.flat() },
+      }))
+    }
+    if (v === 'html_input') {
+      const page = hops.find(x => String(x.responseBody).startsWith('<'))
+      const [first, second] = [...String(page?.responseBody).matchAll(/ value="([^"]+)"/g)]
+      if (!first || !second) return 'the login page has no two inputs'
+      return patched(r, [idOf(login)], x => ({
+        requestBody: String(x.requestBody).replace(first[1]!, second[1]!),
+      }))
+    }
+    const sender = v === 'control_token' ? read : login
+    const swap = replacedValue(sender, v === 'control_token' ? hops : hops.slice(0, -1))
+    if (!swap) return 'no hop replaced a value the arm sends'
+    return patched(r, [idOf(sender)], x => ({
+      requestHeaders: Object.fromEntries(
+        Object.entries(inputRec(x.requestHeaders)).map(([h, w]) => [h, String(w).replace(...swap)]),
+      ),
+      ...(typeof x.requestBody === 'string' && { requestBody: x.requestBody.replace(...swap) }),
+    }))
   })
 
 const SECRET_CARRIERS: {
@@ -159,11 +242,12 @@ const sendUntracedArgument = (v: VariantOf<'sendUntracedArgument'>): Mutate =>
     const id = at(r, 'enrollment')
     if (v === 'bare_query')
       return patched(r, [id], x => ({ pathAndQuery: `${String(x.pathAndQuery)}?FUZZ-INVITE-4930` }))
-    if (v === 'header_prefix')
+    if (v === 'header_prefix' || v === 'auth_scheme')
       return patched(r, [id], x => ({
         requestHeaders: {
           ...inputRec(x.requestHeaders),
-          'x-invite-proof': `FUZZ-4930 ${String(r.input.targetName)}`,
+          [v === 'auth_scheme' ? 'Proxy-Authorization' : 'x-invite-proof']:
+            `FUZZ-4930 ${String(r.input.targetName)}`,
         },
       }))
     const value = v === 'body_pin' ? 4930 : 'correct horse'
@@ -321,6 +405,7 @@ export const ENROLLMENT_FACTORIES: {
 } = {
   actAsExistingPersona,
   keepOldCookie,
+  sendStaleValue,
   carryOwnerSecret,
   sendUntracedArgument,
   ownerActs,
@@ -341,6 +426,7 @@ export const MUTATOR_FAMILY_MODULE = {
   families: {
     actAsExistingPersona: 'r305_cross_account_enrollment',
     keepOldCookie: 'r305_cross_account_enrollment',
+    sendStaleValue: 'r305_cross_account_enrollment',
     carryOwnerSecret: 'r305_cross_account_enrollment',
     sendUntracedArgument: 'r305_cross_account_enrollment',
     ownerActs: 'r305_cross_account_enrollment',

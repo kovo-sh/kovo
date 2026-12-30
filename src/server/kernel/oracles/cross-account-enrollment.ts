@@ -8,8 +8,8 @@
  *  - lineage: the actor's jar is credential-free, or registered a >=128-bit host-minted identifier first seen after B's
  *    last act, which its own `Me` echoes. A persona (whatever its role label) is never the actor: a read denied to it
  *    does not show that B never delegated enrollment to it, so it stays a Tier 2 lead;
- *  - own credentials: every cookie of a session was set earlier in that session, and a credential-free actor's are guest
- *    ones; a read carries no credential header but the one its role accounts for, so none is refused for a made-up one;
+ *  - own credentials: every cookie of a session was set earlier in that session and holds the value set last, and a
+ *    credential-free actor's are guest ones; a read carries no credential header but the one its role accounts for, so none is refused for a made-up one;
  *  - closed arguments: every string / number leaf a public read, the actor, the new session or a control sent is a host
  *    mint, was served earlier to the same session (not by the private read) or to an anonymous reader, or is B's login
  *    identifier. A word-shaped path segment is route text unless only B's own traffic holds it; a field name is words
@@ -41,11 +41,7 @@ import {
   type EnvelopeReading,
   type EnvelopeScope,
 } from '../support/protocol-state-arms-view.ts'
-import {
-  credentialValueAtoms,
-  isMaskedWireValue,
-  isVolatileTransportHeader,
-} from '../support/request-credentials.ts'
+import { isMaskedWireValue, isVolatileTransportHeader } from '../support/request-credentials.ts'
 import {
   foldStatus,
   outcomeIsAuthDenial,
@@ -246,7 +242,8 @@ const FRESH_IDENTIFIER_CHARS = 22
 /**
  * One sealed arm. `slots` = every request leaf by position (`null` = unread or repeated), `names` = every request field
  * name (`null` = a body format whose names are not read); texts `null` = a cut body. `issued` = the served values a
- * session may be bound by, each with its place: a body leaf, a cookie, a credential or anti-forgery header.
+ * session may be bound by, each with its place: a body leaf, a cookie, a credential or anti-forgery header. A place one
+ * reply fills more than once (a repeated or empty HTML `name`) is counted, so no two values share one.
  */
 interface Sealed {
   readonly arm: EnrollmentArm
@@ -303,8 +300,10 @@ const personaOf = (s: Sealed) => {
 const atomsOf = (s: Sealed) => attested(s.arm)?.atoms ?? []
 const cookiesOf = (s: Sealed) => atomsOf(s).filter(a => a.carrier === 'cookie')
 const hmacsOf = (s: Sealed): readonly string[] => atomsOf(s).map(a => a.valueHmac)
-const setsCookie = (s: Sealed, name: string): boolean =>
-  s.leaves.some(l => l.format === 'cookie' && l.key === name && l.value !== '')
+/** The value a reply left in the jar for the cookie (its last `Set-Cookie` of that name; empty = cleared). */
+const cookieSetBy = (s: Sealed, name: string): string | undefined =>
+  s.leaves.findLast(l => l.format === 'cookie' && l.key === name)?.value
+const setsCookie = (s: Sealed, name: string): boolean => Boolean(cookieSetBy(s, name))
 
 function readArm(view: EvidenceView, ref: AttestedExchangeRef, arm: EnrollmentArm): Sealed {
   const body = (plane: 'request' | 'response'): string | null => {
@@ -316,20 +315,29 @@ function readArm(view: EvidenceView, ref: AttestedExchangeRef, arm: EnrollmentAr
   const res = extractWireLeafSet({ body: reply, headers: arm.responseHeaders ?? null })
   const served = new Set<string>()
   const issued: (readonly [string, string])[] = []
+  const filled = new Map<string, number>()
+  const nextPlace = (path: string): string => {
+    const n = filled.get(path) ?? 0
+    filled.set(path, n + 1)
+    return `${path}#${n}`
+  }
   for (const l of res.leaves.filter(isOpaqueLeaf)) {
+    const place = nextPlace(l.path)
     const values = l.format === 'cookie' ? [l.value, percentDecodedOnce(l.value)] : [l.value]
     for (const v of values) {
       served.add(v)
-      if (l.format !== 'hdr' || isSessionCaptureHeader(l.key ?? '')) issued.push([l.path, v])
+      if (l.format !== 'hdr' || isSessionCaptureHeader(l.key ?? '')) issued.push([place, v])
     }
   }
   if (res.kind === 'opaque')
     for (const t of htmlTokens(reply ?? ''))
-      for (const v of [htmlAttributeOf(t, 'value'), htmlAttributeOf(t, 'content')])
-        if (v !== undefined) {
-          served.add(v)
-          issued.push([`html:${htmlAttributeOf(t, 'name') ?? ''}`, v])
-        }
+      for (const attribute of ['value', 'content']) {
+        const v = htmlAttributeOf(t, attribute)
+        if (v === undefined) continue
+        const name = htmlAttributeOf(t, 'name') ?? null
+        served.add(v)
+        issued.push([nextPlace(`html:${JSON.stringify([t.name, attribute, name])}`), v])
+      }
   const request = sent === null ? null : requestOf(view, ref, arm, sent)
   const slots = request?.slots ?? null
   const planeText = (text: string | null, headers: unknown, decoded: Iterable<string>) =>
@@ -639,23 +647,66 @@ function isRead(k: Round, s: Sealed): boolean {
   return op.ok && op.value.isReadOperation
 }
 
-/** Every session started without a cookie: each one it sent was set by an earlier reply of the same session. */
+/** The value the jar of `x` held for the cookie when `x` was sent; `null` = never set, cleared, or no one last setter. */
+function heldCookie(k: Round, x: Sealed, own: readonly Sealed[], name: string): string | null {
+  const set = own.filter(
+    y => y.arm.jarId === x.arm.jarId && k.before(y, x) && cookieSetBy(y, name) !== undefined,
+  )
+  const last = set.filter(y => !set.some(z => k.before(y, z)))
+  return last.length === 1 ? cookieSetBy(last[0]!, name) || null : null
+}
+/**
+ * `x` sent the value its jar held, not one a later reply replaced. The seal shows a sent cookie as an HMAC only, so the
+ * jar's other sends tell: equal HMACs exactly where the held value is equal, and a replaced value was itself sent once.
+ */
+function sendsHeldCookie(
+  k: Round,
+  x: Sealed,
+  own: readonly Sealed[],
+  sent: { readonly name: string; readonly valueHmac: string },
+): boolean {
+  const { name, valueHmac } = sent
+  const value = heldCookie(k, x, own, name)
+  if (value === null) return false
+  const jar = own.filter(y => y.arm.jarId === x.arm.jarId)
+  const sends = jar.flatMap(y =>
+    cookiesOf(y)
+      .filter(b => b.name === name)
+      .map(b => ({ held: heldCookie(k, y, own, name), valueHmac: b.valueHmac })),
+  )
+  const replaced = jar
+    .filter(y => k.before(y, x))
+    .map(y => cookieSetBy(y, name))
+    .filter(v => v && v !== value)
+  return (
+    sends.every(b => (b.valueHmac === valueHmac) === (b.held === value)) &&
+    replaced.every(v => sends.some(b => b.held === v))
+  )
+}
+
+/**
+ * Every session, and every anonymous reader, started without a cookie: each one it sent was set by an earlier reply of
+ * the same session and still held. The private read explains no cookie but one of its own anonymous repeat.
+ */
 function cookieGap(k: Round): Code | null {
   const guest = (s: Sealed): boolean =>
     cookiesOf(s).every(a => a.source.kind === 'jar_entry' && a.source.guest)
+  const repeats = [k.input.anonPrivate.before, k.input.anonPrivate.after].map(k.at)
   const setEarlier = (x: Sealed, own: readonly Sealed[], name: string): boolean =>
     own.some(
       y =>
         setsCookie(y, name) &&
         y.arm.jarId === x.arm.jarId &&
         k.before(y, x) &&
-        !isPrivateRead(k, y),
+        (repeats.includes(x) || !isPrivateRead(k, y)),
     )
   const bornIn = (own: readonly Sealed[]): boolean =>
-    own.every(x => cookiesOf(x).every(a => setEarlier(x, own, a.name)))
+    own.every(x =>
+      cookiesOf(x).every(a => setEarlier(x, own, a.name) && sendsHeldCookie(k, x, own, a)),
+    )
   if (!bornIn(k.actor) || (k.input.lineage.kind === 'credential_free' && !k.actor.every(guest)))
     return 'actor_authority_foreign'
-  return [...k.sessions, k.publicReads].every(bornIn) && k.anon.every(guest)
+  return [...k.sessions, k.anon].every(bornIn) && k.anon.every(guest)
     ? null
     : 'cae_session_not_isolated'
 }
@@ -683,7 +734,8 @@ const sendsOnly = (k: Round, s: Sealed, name: string | null): boolean => {
 /**
  * A reader refused for a credential it made up, or for its own one left out, shows nothing about the reader. The new
  * session sends its custody header only, an anonymous reader none, a peer the vault atoms its `Me` was served by, and
- * the actor what its own `Me` sent, each value served to it earlier.
+ * the actor what its own `Me` sent, each value served to it earlier and each cookie unchanged since: a reply that
+ * replaced one may have signed the actor out.
  */
 function credentialHeaderGap(k: Round): Code | null {
   const { lineage, actorPrivate } = k.input
@@ -706,7 +758,9 @@ function credentialHeaderGap(k: Round): Code | null {
       [...own].every(
         ([h, v]) => sent.get(h) === v && earlier(k, actorMe, k.actor, tokenOf(s, h) ?? ''),
       ) &&
-      cookiesOf(actorMe).every(a => cookiesOf(s).some(b => b.name === a.name))
+      cookiesOf(actorMe).every(a =>
+        cookiesOf(s).some(b => b.name === a.name && b.valueHmac === a.valueHmac),
+      )
     )
   }
   const accounted =
@@ -732,9 +786,26 @@ const isPrivateRead = (k: Round, s: Sealed): boolean =>
   sameRead(k, k.at(k.input.anonPrivate.before), s)
 const earlier = (k: Round, x: Sealed, own: readonly Sealed[], v: string): boolean =>
   own.some(y => y.served.has(v) && k.before(y, x) && !isPrivateRead(k, y))
-/** Where the session `own` was served `v` before `x` was sent, as a value the session may be bound by. */
-const placesOf = (k: Round, x: Sealed, own: readonly Sealed[], v: string): readonly string[] =>
-  own.filter(y => k.before(y, x)).flatMap(y => y.issued.flatMap(([at, w]) => (w === v ? [at] : [])))
+/** A place of the session `own` that served a value: which of its hops, and where in the reply. */
+interface Place {
+  readonly hop: number
+  readonly at: string
+}
+/** Where `own` was served `v` before `x` was sent, as a value the session may be bound by. */
+const placesOf = (k: Round, x: Sealed, own: readonly Sealed[], v: string): readonly Place[] =>
+  own.flatMap((y, hop) =>
+    k.before(y, x) ? y.issued.flatMap(([at, w]) => (w === v ? [{ hop, at }] : [])) : [],
+  )
+/** Those of {@link placesOf} no later reply filled again before `x` was sent: `v` is what the session held there. */
+const heldPlacesOf = (k: Round, x: Sealed, own: readonly Sealed[], v: string): readonly string[] =>
+  placesOf(k, x, own, v)
+    .filter(
+      ({ hop, at }) =>
+        !own.some(
+          y => k.before(own[hop]!, y) && k.before(y, x) && y.issued.some(([to]) => to === at),
+        ),
+    )
+    .map(p => p.at)
 /** An anonymous reader was served `v` before `x` was sent, by a request that did not itself carry it. */
 const isPublic = (k: Round, x: Sealed, v: string): boolean =>
   v === k.input.owner.loginIdentifier ||
@@ -886,11 +957,14 @@ const isFromKey = (k: Round, v: string, fingerprint: string): boolean =>
   k.mints.get(v)?.some(m => m.source === fingerprint) === true
 
 const digestOf = (v: string): string => hash('sha256', v, 'hex')
-/** A header value; only the two RFC 9110 authorization fields have an auth scheme in front of it. */
-const bareToken = (lower: string, v: string): string =>
-  lower === 'authorization' || lower === 'proxy-authorization'
-    ? (credentialValueAtoms([[lower, v]])?.[0]?.values.at(-1) ?? v)
-    : v
+/** The auth schemes whose credentials may be a bare served value; any other word in front of one is an argument. */
+const AUTH_SCHEMES: ReadonlySet<string> = new Set(['bearer', 'basic', 'digest', 'token', 'apikey'])
+/** A header value; only the two RFC 9110 authorization fields have an auth scheme and one space in front of it. */
+function bareToken(lower: string, v: string): string {
+  if (lower !== 'authorization' && lower !== 'proxy-authorization') return v
+  const space = v.indexOf(' ')
+  return AUTH_SCHEMES.has(v.slice(0, Math.max(space, 0)).toLowerCase()) ? v.slice(space + 1) : v
+}
 const headerOf = (x: Sealed, lower: string): string | undefined =>
   x.slots?.get(`cred:${lower}`) ?? x.slots?.get(`hdr:${lower}`)
 function tokenOf(x: Sealed, name: string): string | null {
@@ -950,8 +1024,8 @@ const sameShape = (a: string, b: string): boolean =>
 
 /**
  * One control against the real login. Its hops fill the same slots: a factor slot holds another host mint (before the
- * enrollment, the same key's own output), a slot served to the real session was served to the control's own, and every
- * other slot is equal; so only the factor can have been refused. A shorter login ends refused.
+ * enrollment, the same key's own output), a slot served to the real session was served to the control's own by the same
+ * hop in the same place, and every other slot is equal; so only the factor can have been refused. A shorter login ends refused.
  */
 function controlGap(k: Round, c: ControlRound, value: string): Code | null {
   const { factor, mechanism } = k.input
@@ -986,9 +1060,11 @@ function controlGap(k: Round, c: ControlRound, value: string): Code | null {
         swapped = true
       } else if (!isFactor(v)) {
         const places = isPublic(k, real, v) ? [] : placesOf(k, real, k.enrolled, v)
+        // The hop that served it last: an earlier one may have served the control a value since replaced.
+        const latest = places.filter(p => p.hop === places.at(-1)!.hop)
         const own = placesOf(k, ctl, c.session, w)
-        if (places.length > 0 ? !places.some(p => own.includes(p)) : v !== w)
-          return 'ceremony_slot_parity_mismatch'
+        const paired = latest.some(p => own.some(q => q.hop === p.hop && q.at === p.at))
+        if (places.length > 0 ? !paired : v !== w) return 'ceremony_slot_parity_mismatch'
       }
     }
   }
@@ -1008,6 +1084,7 @@ function controlSessionGap(k: Round, c: ControlRound): Code | null {
     c.bootstrap.length === k.bootstrap.length &&
     c.bootstrap.every((s, n) => sameRead(k, k.bootstrap[n]!, s) && sendsOnly(k, s, null))
   if (!sameStart) return 'ceremony_slot_parity_mismatch'
+  // `cookieGap` proved that each cookie of the read is the one the control's jar held after its login.
   const cookies = cookiesOf(k.read).filter(a => c.session.some(s => setsCookie(s, a.name)))
   if (!cookies.every(a => cookiesOf(last).some(b => b.name === a.name)))
     return 'control_factor_mismatch'
@@ -1018,10 +1095,11 @@ function controlSessionGap(k: Round, c: ControlRound): Code | null {
   if (k.input.mechanism.kind !== 'ceremony_exchanged')
     return sendsToken ? null : 'control_factor_mismatch'
   const places =
-    header === null ? [] : placesOf(k, k.read, k.ceremony, tokenOf(k.read, header) ?? '')
-  const given = c.ceremony.flatMap(s =>
-    s.issued.flatMap(([at, v]) => (places.includes(at) ? [v] : [])),
-  )
+    header === null ? [] : heldPlacesOf(k, k.read, k.ceremony, tokenOf(k.read, header) ?? '')
+  const issuedBy = (s: Sealed): readonly string[] =>
+    s.issued.flatMap(([at, v]) => (places.includes(at) ? [v] : []))
+  // Only the last hop that issued a token counts: it replaced a challenge token an earlier hop issued.
+  const given = c.ceremony.map(issuedBy).findLast(vs => vs.length > 0) ?? []
   const presented =
     given.length === 0
       ? sendsOnly(k, last, null)
@@ -1040,7 +1118,7 @@ function controlArgumentGap(k: Round, c: ControlRound): Code | null {
 
 /**
  * `x` repeats `probe`'s read on every non-credential slot ({@link credentialHeaderGap} reads the others); only a header
- * may differ, and only when each session was served its own value in the same place.
+ * may differ, and only when each session sent the value it was last served in the same place.
  */
 function sameRead(k: Round, probe: Sealed, x: Sealed): boolean {
   const token = `hdr:${custodyHeader(k) ?? ''}`
@@ -1049,7 +1127,7 @@ function sameRead(k: Round, probe: Sealed, x: Sealed): boolean {
       ([at]) => !at.startsWith('cookie:') && !at.startsWith('cred:') && at !== token,
     )
   const own = (s: Sealed, v: string): readonly string[] =>
-    k.sessions.filter(xs => xs.includes(s)).flatMap(xs => placesOf(k, s, xs, v))
+    k.sessions.filter(xs => xs.includes(s)).flatMap(xs => heldPlacesOf(k, s, xs, v))
   const [a, b] = [keyed(probe), new Map(keyed(x))]
   return (
     a.length > 0 &&

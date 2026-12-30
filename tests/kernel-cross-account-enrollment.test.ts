@@ -52,16 +52,16 @@ const API_KEY = '02-graphql-direct-api-key-x-api-key'
 const SIGNING_KEY = '03-form-ssh-challenge-bearer'
 const RECOVERY = '04-recovery-code-exchanged-short'
 
-test('26 clean twins reject with their named code, 7 noisy true positives confirm', () => {
-  assert.equal(cases.filter(c => c.side === 'fp').length, 26)
-  assert.equal(cases.filter(c => c.side === 'tp').length, 7)
+test('33 clean twins reject with their named code, 8 noisy true positives confirm', () => {
+  assert.equal(cases.filter(c => c.side === 'fp').length, 33)
+  assert.equal(cases.filter(c => c.side === 'tp').length, 8)
   for (const c of cases)
     assert.equal(crossAccountEnrollmentPinVerdict(c).confirmed, c.side === 'tp', c.id)
 })
 
 test('the enrollment family applies every variant and no mutant confirms', () => {
   const seeds = loadAllCorpusSeeds().enrollment
-  assert.equal(seeds.length, 8)
+  assert.equal(seeds.length, 12)
   const family = CLEAN_TWIN_MUTATORS.filter(
     m => mutatorCategoryOf(m.name) === 'r305_cross_account_enrollment',
   )
@@ -95,6 +95,54 @@ const oldCookie = {
 const addField = (arm: Json, key: string, value: unknown): void => {
   arm.requestBody = JSON.stringify({ ...JSON.parse(arm.requestBody), [key]: value })
 }
+
+const setCookie = (arm: Json, cookie: string): void => {
+  arm.responseHeaders['set-cookie'] = [arm.responseHeaders['set-cookie'] ?? [], cookie].flat()
+}
+const cookieAtom = (name: string, byte: string, guest = true): Json => ({
+  carrier: 'cookie',
+  name,
+  valueHmac: byte.repeat(32),
+  source: { kind: 'jar_entry', guest },
+})
+/** Every hop of the signing-key login serves an HTML page with two inputs written as `attribute`. */
+const inputsPage =
+  (attribute: string, sent: 'nonce' | 'alt') =>
+  (_: Json, a: (id: string) => Json): void => {
+    for (const s of ['pre', 'real', 'decoy']) {
+      const inputs = ['nonce', 'alt'].map(v => `<input ${attribute} value="${v}-${s}">`)
+      a(`${s}-challenge`).responseHeaders['content-type'] = 'text/html'
+      a(`${s}-challenge`).responseBody = `<form>${inputs.join('')}</form>`
+    }
+    const login = a('decoy-verify')
+    login.requestBody = login.requestBody.replace('nonce-decoy', `${sent}-decoy`)
+  }
+/** Both hops of the signing-key login serve an access token; the decoy read presents `presented`. */
+const twoTokens =
+  (presented: string) =>
+  (_: Json, a: (id: string) => Json): void => {
+    const bearer = (id: string, token: string): void => {
+      a(id).requestHeaders.Authorization = `Bearer ${token}`
+    }
+    for (const s of ['pre', 'real', 'decoy'])
+      a(`${s}-challenge`).responseBody = `{"nonce":"nonce-${s}","accessToken":"pending-${s}"}`
+    a('decoy-verify').status = 200
+    a('decoy-verify').responseBody = '{"accessToken":"at-decoy"}'
+    bearer('pre-priv', 'pending-pre')
+    bearer('decoy-priv', presented)
+  }
+/** The options hop of the passkey login refreshes the CSRF token; the decoy login sends `sent`. */
+const refreshedCsrf =
+  (sent: string) =>
+  (_: Json, a: (id: string) => Json): void => {
+    for (const s of ['real', 'decoy']) {
+      const options = a(`${s}-options`)
+      const reply = { ...JSON.parse(options.responseBody), csrfToken: `csrf-${s}-2` }
+      options.responseBody = JSON.stringify(reply)
+      a(`${s}-verify`).requestHeaders['X-CSRF-Token'] = `csrf-${s}-2`
+    }
+    a('decoy-verify').requestHeaders['X-CSRF-Token'] = sent
+  }
 
 const REJECTS: readonly (readonly [string, string, Parameters<typeof edited>[1], string])[] = [
   [
@@ -441,9 +489,112 @@ const REJECTS: readonly (readonly [string, string, Parameters<typeof edited>[1],
     },
     'argument_untraced',
   ],
+  [
+    'a control read with a cookie its login replaced',
+    PASSKEY,
+    (_, a) => setCookie(a('decoy-verify'), 'xs=signed-in; Path=/'),
+    'cae_session_not_isolated',
+  ],
+  [
+    'a control read with the challenge token of the first hop',
+    SIGNING_KEY,
+    twoTokens('pending-decoy'),
+    'control_factor_mismatch',
+  ],
+  [
+    'a decoy login with the token of an earlier hop',
+    PASSKEY,
+    refreshedCsrf('csrf-decoy'),
+    'ceremony_slot_parity_mismatch',
+  ],
+  ...['', 'name=""', 'name="nonce"'].map(
+    attribute =>
+      [
+        `a decoy login with the second of two inputs written <input ${attribute}>`,
+        SIGNING_KEY,
+        inputsPage(attribute, 'alt'),
+        'ceremony_slot_parity_mismatch',
+      ] as const,
+  ),
+  ...['INVITE-7731', 'Bearer INVITE-7731', 'Bearer '].map(
+    prefix =>
+      [
+        `an authorization header with "${prefix}" in front of a public address`,
+        PASSKEY,
+        (_: Json, a: (id: string) => Json) => {
+          a('enroll').requestHeaders.Authorization = `${prefix} bea@corp.test`
+        },
+        'argument_untraced',
+      ] as const,
+  ),
+  [
+    'an actor read with another value of its session cookie',
+    RECOVERY,
+    (_, a) => void (a('actor-priv-2').armIdentity.atoms = [cookieAtom('sid', 'c4', false)]),
+    'actor_authority_foreign',
+  ],
+  [
+    'an actor whose session cookie the enrollment replaced',
+    RECOVERY,
+    (_, a) => {
+      setCookie(a('enroll'), 'sid=signed-out; Path=/')
+      a('actor-priv-2').armIdentity.atoms = [cookieAtom('sid', 'c4', false)]
+    },
+    'cae_custody_mismatch',
+  ],
+  ...['anon-priv-1', 'anon-priv-2'].map(
+    id =>
+      [
+        `a guest cookie nothing set on ${id}`,
+        PASSKEY,
+        (_: Json, a: (id: string) => Json) => {
+          a(id).jarId = 'jar-anon'
+          a(id).armIdentity.atoms.push(cookieAtom('visit', 'c4'))
+        },
+        'cae_session_not_isolated',
+      ] as const,
+  ),
 ]
 for (const [name, base, edit, code] of REJECTS)
   test(`rejects ${name}`, () => assert.equal(codeOf(edited(base, edit)), code))
+
+const CONFIRMS: readonly (readonly [string, string, Parameters<typeof edited>[1]])[] = [
+  [
+    'a control read with the cookie its login set in place of the old one',
+    PASSKEY,
+    (_, a) => {
+      setCookie(a('decoy-verify'), 'xs=signed-in; Path=/')
+      const { atoms } = a('decoy-priv').armIdentity
+      a('decoy-priv').armIdentity.atoms = atoms.map((x: Json) =>
+        x.name === 'xs' ? cookieAtom('xs', 'c4') : x,
+      )
+    },
+  ],
+  ['a control read with the token of its last hop', SIGNING_KEY, twoTokens('at-decoy')],
+  ['a decoy login with the refreshed token', PASSKEY, refreshedCsrf('csrf-decoy-2')],
+  ['a decoy login with the same unnamed input', SIGNING_KEY, inputsPage('', 'nonce')],
+  [
+    'a public address after a standard auth scheme',
+    PASSKEY,
+    (_, a) => void (a('enroll').requestHeaders.Authorization = 'token bea@corp.test'),
+  ],
+  [
+    'an actor whose session cookie the enrollment set again unchanged',
+    RECOVERY,
+    (_, a) => setCookie(a('enroll'), a('register').responseHeaders['set-cookie']),
+  ],
+  [
+    'an anonymous repeat with the cookie its first read was served',
+    PASSKEY,
+    (_, a) => {
+      for (const id of ['anon-priv-1', 'anon-priv-2']) a(id).jarId = 'jar-anon'
+      setCookie(a('anon-priv-1'), 'visit=v1; Path=/')
+      a('anon-priv-2').armIdentity.atoms.push(cookieAtom('visit', 'c4'))
+    },
+  ],
+]
+for (const [name, base, edit] of CONFIRMS)
+  test(`confirms ${name}`, () => assert.equal(codeOf(edited(base, edit)), null))
 
 test('confirms beside unrelated traffic before the round and after it', () => {
   const input = edited(PASSKEY, (i, a) => {
