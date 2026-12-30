@@ -13,10 +13,9 @@
  * two pinned npm packages.
  */
 import assert from 'node:assert/strict'
-import { execFile, spawn } from 'node:child_process'
+import { execFile } from 'node:child_process'
 import { createPrivateKey, randomBytes } from 'node:crypto'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import net, { type AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { test, type TestContext } from 'node:test'
@@ -24,8 +23,9 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 import { chromium } from 'playwright'
+import { listenDisposableStream, spawnDisposable } from '../src/server/runtime/disposable-handles.ts'
+import { fromTest } from './helpers/disposable.ts'
 import { idleSandbox } from './helpers/idle-sandbox.ts'
-import { jwtOf, OTHER_KEY, partsOf } from './helpers/lab-firebase-rig.mjs'
 
 const SRC = resolve(import.meta.dirname, '..', 'packages', 'cli', 'src')
 const cli = (file: string) => import(pathToFileURL(join(SRC, file)).href)
@@ -36,6 +36,9 @@ const { signInRoutes }: any = await cli('lab-idp.mjs')
 const egress: any = await cli('lab-egress.mjs')
 const { planTransparentMode }: any = await cli('lab-ca.mjs')
 const { LAB_UP_ARGS, labDown }: any = await cli('lab-boot.mjs')
+const { jwtOf, OTHER_KEY, partsOf }: any = await import(
+  './helpers/lab-firebase-rig.mjs' as string
+)
 
 const REQUIRE_DOCKER = process.env['KOVO_REQUIRE_DOCKER_TESTS'] === '1'
 const FIREBASE = '13.5.1'
@@ -251,24 +254,27 @@ type Lab = Awaited<ReturnType<typeof startLab>>
 async function openBrowser(t: TestContext, lab: Lab) {
   const pipe =
     "const s=process.getBuiltinModule('node:net').connect(3128,'kovo-egress');process.stdin.pipe(s).pipe(process.stdout)"
-  const tunnel = net.createServer(async socket => {
-    socket.on('error', () => {})
-    socket.pause()
-    const way = spawn('docker', ['exec', '-i', await lab.idOf('web'), 'node', '-e', pipe], {
-      stdio: ['pipe', 'pipe', 'ignore'],
-    })
-    way.stdin.on('error', () => {})
-    socket.on('close', () => way.kill())
-    socket.pipe(way.stdin)
-    way.stdout.pipe(socket)
-  })
-  await new Promise<void>(done => tunnel.listen(0, '127.0.0.1', done))
-  const { port } = tunnel.address() as AddressInfo
+  const host = fromTest(t)
+  const tunnel = await listenDisposableStream(
+    host,
+    async socket => {
+      socket.on('error', () => {})
+      socket.pause()
+      const args = ['exec', '-i', await lab.idOf('web'), 'node', '-e', pipe]
+      const way = spawnDisposable(host, 'docker', args, { stdio: ['pipe', 'pipe', 'ignore'] })
+      const { stdin, stdout } = way.child
+      assert.ok(stdin && stdout)
+      stdin.on('error', () => {})
+      socket.on('close', () => void way.killGroup())
+      socket.pipe(stdin)
+      stdout.pipe(socket)
+    },
+    { host: '127.0.0.1' },
+  )
+  assert.equal(tunnel.kind, 'tcp')
+  const { port } = tunnel as { port: number }
   const browser = await chromium.launch({ proxy: { server: `http://127.0.0.1:${port}` } })
-  t.after(async () => {
-    await browser.close()
-    tunnel.close()
-  })
+  t.after(() => browser.close())
   const context = await browser.newContext({ ignoreHTTPSErrors: true })
   const page = await context.newPage()
   /** Run code of the app's page, with the library's functions. */

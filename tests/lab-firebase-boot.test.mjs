@@ -20,7 +20,10 @@ const BLOCK = {
 }
 const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' })
 const refused = tried => ({ tried, result: 'refused', said: 'answered 400', answered: true })
-const PASSES = { kind: 'asked', checks: [refused('a made-up renewal token'), refused('an old one')] }
+const PASSES = {
+  kind: 'asked',
+  checks: [refused('a made-up renewal token'), refused('an old one')],
+}
 
 /** `state.reports`: what the check in the service's container prints, one after another; the last one stays. */
 function firebaseLab(t, block = BLOCK) {
@@ -133,10 +136,23 @@ test('one bad credential that is taken, or one unclear answer, fails a boot and 
     [restore, true],
   ]) {
     for (const [report, says, stops] of [
-      [odd('accepted', 'answered 200', true), /did not refuse `Bearer owner`: it answered 200/, true],
-      [odd('unproven', 'answered 404', true), /did not refuse `Bearer owner`: it answered 404/, false],
       [
-        { kind: 'not_working', tried: 'an account signing in', said: 'answered 400', answered: true },
+        odd('accepted', 'answered 200', true),
+        /did not refuse `Bearer owner`: it answered 200/,
+        true,
+      ],
+      [
+        odd('unproven', 'answered 404', true),
+        /did not refuse `Bearer owner`: it answered 404/,
+        false,
+      ],
+      [
+        {
+          kind: 'not_working',
+          tried: 'an account signing in',
+          said: 'answered 400',
+          answered: true,
+        },
         /does not work.*an account signing in answered 400/,
         false,
       ],

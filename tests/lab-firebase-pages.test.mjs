@@ -154,10 +154,7 @@ test("at the shared hosts the service answers its own and hands on the rest as i
   const lab = await startRig(t, { googleStandIn: google.address })
   const own = [
     ['www.googleapis.com', '/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com'],
-    [
-      'www.googleapis.com',
-      `/identitytoolkit/v3/relyingparty/getProjectConfig?key=${lab.apiKey}`,
-    ],
+    ['www.googleapis.com', `/identitytoolkit/v3/relyingparty/getProjectConfig?key=${lab.apiKey}`],
   ]
   for (const [host, path] of own)
     assert.equal((await lab.ask(host, path, { method: 'GET' })).status, 200, path)

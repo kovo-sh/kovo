@@ -310,10 +310,9 @@ const dnsOverride = servers => `${OVERRIDE}${servers}`
  *   (`planLabSubnets`) @param {TransparentPlan} transparent faked vendor hosts, the lab CA and the sidecars' leaves
  *   (`planTransparentMode`) @returns {string}
  *
- * `kovo-ext` and `kovo-firebase`, which Kovo added to `aliases` (`withLabExt`, `withLabFirebase`), join every lab network under
- * their names and get their certificates when they serve faked hosts; they have no proxy, no name server of Kovo's and no published
- * port. The lab's
- * Supabase services (`withLabSupabase`) are in `model` too, so they get what every app service gets.
+ * `kovo-ext` and `kovo-firebase`, which Kovo added to `aliases` (`withLabExt`, `withLabFirebase`), join every lab network under their
+ * names and get their certificates when they serve faked hosts; they have no proxy, no name server of Kovo's and no published port.
+ * The lab's Supabase services (`withLabSupabase`) are in `model` too, so they get what every app service gets.
  */
 export function egressOverride(aliases, model, externalServices, nets, transparent) {
   const parsed = JSON.parse(aliases)

@@ -222,8 +222,7 @@ test('the service has no rights and no port, and only it gets its files; the app
   const seen = JSON.stringify(
     Object.values(services).map(s => [s.entrypoint, s.command, s.environment, s.labels]),
   )
-  for (const secret of [WEB_KEY, DOUBLED, ADA.password])
-    assert.ok(!seen.includes(secret))
+  for (const secret of [WEB_KEY, DOUBLED, ADA.password]) assert.ok(!seen.includes(secret))
   assert.ok(text.includes(DOUBLED), 'compose reads the settings as a file')
 })
 
