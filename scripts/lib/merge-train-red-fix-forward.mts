@@ -61,6 +61,8 @@ import {
   type WaivedGate,
   observeBase,
   proveOwedRedLock,
+  type RowlessGate,
+  rowlessFault,
   runWaivingMergeBatch,
 } from './merge-train-red-revert-landing.mts'
 import { provenLockClear } from './merge-train-red-revert.mts'
@@ -188,7 +190,7 @@ type Settled = {
   readonly detail: string
 }
 
-type Gate = WaivedGate | { readonly kind: 'threw'; readonly detail: string }
+type Gate = WaivedGate | RowlessGate
 
 type Claim = { readonly branch: string; readonly sha: string }
 
@@ -200,7 +202,7 @@ function gateRow(claim: Claim, gate: Gate) {
     const note = `red fix-forward still fails tests red on the base: ${row.note ?? ''}`.trim()
     return { ...row, status: 'GATE_FAILED', note }
   }
-  const [fault, note] = gate.kind === 'threw' ? ['spawn', gate.detail] : ['no_verdict', gate.status]
+  const { fault, note } = rowlessFault(gate)
   return {
     branch: claim.branch,
     status: MERGE_STATUS.UNRESOLVED,
