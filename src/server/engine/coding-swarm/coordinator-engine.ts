@@ -592,6 +592,7 @@ async function runCodingSwarmCoordinator(
       board.leads.observeAnomaly(a)
     },
   })
+  board.leads.bindDeclaredVariants(srt.surfaceLedger)
   const untapHops = srt.hopTap.subscribe(hop => routeLedger.recordHop(hop))
   const failures: unknown[] = []
   const liveness = bindOriginLiveness({

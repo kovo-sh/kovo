@@ -33,7 +33,6 @@ import {
   SOURCE_ROUTES_FILE,
 } from './shared-plane-readme.ts'
 import {
-  operationMatchesLeadRoute,
   renderSwarmBoardEvent,
   UNANCHORED_LEAD,
   type LeadAnchor,
@@ -160,6 +159,8 @@ function postBoardLead(
   if (!words.trim()) return boardUsageError('kovo-board lead: empty text')
   const anchor = packet === null ? '' : `${packet.path}:${packet.line}`
   const text = packet === null ? words : `at ${anchor}: ${words}`
+  // Registered first: a post is matched to the run's confirmations at once, by the variants declared so far.
+  const registered = route === null ? '' : registerLeadRoute(sources, workerId, route, packet)
   const { kind, event: e } = board.postLead(
     workerId,
     targetArea,
@@ -174,7 +175,7 @@ function postBoardLead(
   const next =
     route === null
       ? `; no route yet: name its request with kovo-board attach ${e.seq} --route 'METHOD /path'`
-      : registerLeadRoute(sources, workerId, route, packet)
+      : registered
   return kind === 'posted'
     ? { exitCode: 0, text: `posted lead #${e.seq} for area ${area}${verified}${next}` }
     : {
@@ -222,7 +223,12 @@ function attachLeadRoute(
   if (route === null) return refuse(`missing --route: ${LEAD_ROUTE_HINT}`)
   if (!isOneEndpoint(route))
     return refuse(`--route '${route}' is not one endpoint: ${LEAD_ROUTE_HINT}`)
+  const source = sources.leadPacket(seq)
+  const packet = source.kind === 'read' ? source.packet : null
+  let registered = ''
   const out = board.leads.attachRoute(seq, workerId, lead => {
+    // Before the post, as in `postBoardLead`.
+    registered = registerLeadRoute(sources, workerId, route, packet)
     const anchor = { origin, route, oracle: oracle ?? lead.oracle }
     const text = board.uncutTextOf(lead)
     // The text keeps its author: routing a lead never turns a host note into a worker's claim.
@@ -238,11 +244,8 @@ function attachLeadRoute(
       state.workerId,
       `#${seq} is now lead #${lead.seq} on [${route}]; you hold the claim on #${lead.seq}`,
     )
-  const source = sources.leadPacket(seq)
-  const packet = source.kind === 'read' ? source.packet : null
   if (packet !== null) sources.followLead(lead.seq, packet)
   const unread = source.kind === 'refused' ? `; source not read: ${source.reason}` : ''
-  const registered = registerLeadRoute(sources, workerId, route, packet)
   return {
     exitCode: 0,
     text: `#${seq} is now lead #${lead.seq} on [${route}] (${leadStateLabel(state)})${unread}${registered}`,
@@ -264,15 +267,12 @@ const leadLine = (r: BoardLeadRow): string =>
   `[${leadStateLabel(r.state)}] ${renderSwarmBoardEvent(r.lead)}`
 
 /** A lead the caller holds, with what the wire has answered on its route so far. */
-function heldLeadLine({ lead, state }: BoardLeadRow, wire: readonly LeadWireRow[]): string {
-  const { origin, route } = lead
-  const onRoute =
-    route === null
-      ? []
-      : wire.filter(w =>
-          operationMatchesLeadRoute({ origin, route }, { origin: w.origin, operationKey: w.op }),
-        )
-  const observed = `observed_wire=${observedWireOf(onRoute)}`
+function heldLeadLine(
+  { lead, state }: BoardLeadRow,
+  board: SwarmBoard,
+  wire: readonly LeadWireRow[],
+): string {
+  const observed = `observed_wire=${observedWireOf(board.leads.rowsOnRoute(wire, lead))}`
   return `held by you: [${leadStateLabel(state)}] ${observed} ${renderSwarmBoardEvent(lead)}`
 }
 
@@ -292,7 +292,7 @@ function listBoardLeads(
     state.kind === 'claimed' && state.workerId === workerId
   const rows = board.leads.unsettledRows().filter(r => r.state.kind === 'open' || isHeld(r))
   const wire = rows.some(isHeld) ? host.readWire(0).rows : []
-  const lines = rows.map(r => (isHeld(r) ? heldLeadLine(r, wire) : leadLine(r)))
+  const lines = rows.map(r => (isHeld(r) ? heldLeadLine(r, board, wire) : leadLine(r)))
   return { exitCode: 0, text: lines.join('\n') || 'no open leads' }
 }
 

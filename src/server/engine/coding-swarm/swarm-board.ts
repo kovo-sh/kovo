@@ -113,9 +113,11 @@ export type LeadPost =
 /**
  * Whether a confirmation's `operationKey` is the lead's exact route: method-exact, and the same path template (or one
  * template matching the other's concrete path). A lead naming a dispatch query or protocol op takes only that operation,
- * so one query variant of a script never stands for a sibling; one naming the bare URL takes any operation on it. A key that is not `METHOD /path` (an oracle name, a bare path, an
- * absolute URL) never matches: an unrelated confirmation never settles a lead. A lead that names its origin takes only
- * an operation attested on that origin (one attesting none, `null`, is no proof about it).
+ * so one query variant of a script never stands for a sibling; one naming the bare URL takes any operation on it. A page
+ * filter nobody declared is left out of the lead first (`BoardLeadLifecycle.operationNamedBy`). A key that is not
+ * `METHOD /path` (an oracle name, a bare path, an absolute URL) never matches: an unrelated confirmation never settles a
+ * lead. A lead that names its origin takes only an operation attested on that origin (one attesting none, `null`, is no
+ * proof about it).
  */
 export function operationMatchesLeadRoute(
   anchor: { readonly origin: string | null; readonly route: string },

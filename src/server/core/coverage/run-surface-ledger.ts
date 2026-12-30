@@ -147,6 +147,14 @@ export class RunSurfaceLedger {
     return concreteIdentityOf(request, this.templates)
   }
 
+  /**
+   * The query pairs of a page script's `path` that source or a spec declared, on any origin: a source route is recorded on
+   * the target, whichever origin serves it.
+   */
+  declaredPairsOf(method: string, path: string): ReadonlySet<string> {
+    return new Set([...this.templates.values()].flatMap(t => t.declaredPairsOf(method, path)))
+  }
+
   recordDiscovery(discovery: SurfaceDiscovery): SurfaceRecordResult {
     const result = this.discoveredIdentityOf(discovery)
     if (result.kind === 'rejected') return this.reject(result.reason)
