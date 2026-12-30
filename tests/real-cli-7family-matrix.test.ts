@@ -448,10 +448,7 @@ describe('real `kovo scan` over 7 families and their clean twins', { concurrency
     assert.match(clean.outputs.proved[0]!, /served: \[403,403,200\]/)
     // The kernel seals each proof and names no Tier 1 flaw: open where `ann` is served, no premise where refused.
     assert.match(vulnerable.outputs.proved[0]!, /^REJECTED \[kernel_open\] effect_policy_open /m)
-    assert.match(
-      clean.outputs.proved[0]!,
-      /^REJECTED \[kernel_open\] missing_role_restriction_premise /m,
-    )
+    assert.match(clean.outputs.proved[0]!, /^REJECTED \[kernel_open\] rbac_probe_not_served /m)
     const [judged] = vulnerable.leads['judgedAssessments'] as Record<string, unknown>[]
     assert.equal(judged?.['tier'], 'tier_2_live_verified')
     assert.equal(judged?.['operationKey'], TEAM_GUARD.route)

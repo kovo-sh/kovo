@@ -282,7 +282,7 @@ describe('batched JSON-RPC role-dominance premise (real host -> live egress -> s
   it('clean twin: every batch call authorized like a single call -> never confirms', async t => {
     const { out } = await prove(t, 'clean_twin')
     assert.equal(out.confirmed, false, why(out))
-    assert.equal(out.reasonCode, 'missing_role_restriction_premise', why(out))
+    assert.equal(out.reasonCode, 'rbac_probe_not_served', why(out))
   })
 
   it('a -32602 validation error is no authorization refusal -> never confirms', async t => {

@@ -208,6 +208,7 @@ export const REASON_CLASS = Object.freeze({
   terminal_oracle_rejected: 'open',
   tenancy_canary_rejected: 'open',
   intra_tenant_rbac_rejected: 'open',
+  rbac_probe_not_served: 'open',
   custody_oracle_rejected: 'open',
   ambiguous_multi_oracle: 'open',
   universal_no_candidate: 'host_unarmed',
@@ -267,6 +268,7 @@ function codeClass(code: unknown): SettledClass | null {
  */
 const GUARD_ANCHOR_STAGE_NAMESPACE = 'guard_anchor_'
 const ROLE_PREMISE_GAP_CODE: RejectReasonCode = 'missing_role_restriction_premise'
+const RBAC_PROBE_NOT_SERVED: RejectReasonCode = 'rbac_probe_not_served'
 
 /**
  * A white-box guard-anchor premise candidate the host rejected (`failedStage` = `guard_anchor_<reason>`): the route's
@@ -664,8 +666,8 @@ export function proveGapKindOf(evidence: ProveOutcomeEvidence): ProveGapKind {
 
 /**
  * Whether a reject is the kernel's verdict on the round's own claim (attribution only, never a settlement input): the
- * kernel judged it (`kernel_open`), the oracle applied (not `not_applicable`), its role premise was not the gap and the
- * wire did not leave its policy open (`effect_policy_open`: the source decides, no kernel did). Of a
+ * kernel judged it (`kernel_open`), the oracle applied (not `not_applicable`), its role premise was not the gap, the
+ * target served the role probe (`rbac_probe_not_served` judged no allow) and the wire did not leave its policy open (`effect_policy_open`: the source decides, no kernel did). Of a
  * universal set's rejected candidates, the first verdict-bearing one is the one the rejection is attributed to (a
  * cross-tenant round's `tenancy_canary` reject, not an inapplicable `intra_tenant_rbac` twin's premise gap).
  */
@@ -675,6 +677,7 @@ export function isVerdictBearingReject(evidence: ProveOutcomeEvidence): boolean 
     proveGapKindOf(evidence) === 'kernel_open' &&
     rolePremiseGapOf(evidence) === null &&
     evidence.reasonCode !== EFFECT_POLICY_OPEN &&
+    evidence.reasonCode !== RBAC_PROBE_NOT_SERVED &&
     classifyProveOutcome(evidence) !== 'not_applicable'
   )
 }
