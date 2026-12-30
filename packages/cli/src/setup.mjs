@@ -90,7 +90,7 @@ import {
   skippedFixes,
   STEP_COMMAND_RESUME,
 } from './setup-recovery.mjs'
-import { LAB_FILE_GONE } from './lab-boot-result.mjs'
+import { LAB_FILE_GONE, notCoveredNote } from './lab-boot-result.mjs'
 import { goneLabFileBoot, LAB_BOOT, labJobResult } from './setup-job-report.mjs'
 import {
   bootSource,
@@ -826,7 +826,10 @@ async function runSetup(ctx, flags, deps, home, surface, { show, over, addNews }
   // Only the agent asks the user about committing `.kovo/`, and only for an app in a git repo.
   const appRepo = state.app === null || state.app.kind === 'url' ? null : state.app.path
   const commit = readyFor === 'agent' ? commitOfferText(labCommitOffer(appRepo)) : ''
-  return emit('ok', `${report.message}${learned}${commit}`, { ...dataOf(state), dashboardUrl, ...report.data }, [
+  // From the record: the lab can be from an earlier call, or from `kovo lab boot`.
+  const booted = state.steps.lab_boot
+  const notCovered = booted.status === 'done' ? notCoveredNote(/** @type {any} */ (booted.details).vendors) : ''
+  return emit('ok', `${report.message}${notCovered}${learned}${commit}`, { ...dataOf(state), dashboardUrl, ...report.data }, [
     ...report.fixes,
     ...skippedFixes(state),
   ], workerWarnings)

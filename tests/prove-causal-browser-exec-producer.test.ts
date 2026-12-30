@@ -70,6 +70,7 @@ const nav = (
   endedAtMs: at + 100,
   bindingInstalled: true,
   carriesNonce: id === 'probe' && a.nonce !== NONCE,
+  committedUrls: [`${ORIGIN}/search`],
   attestation: a,
   frameLoad,
 })
@@ -164,6 +165,34 @@ describe('causal browser_exec producer', () => {
     const arming = buildBrowserExecCausalRequest(r)
     assert.equal(arming.kind === 'armed' && arming.request.sinkCustody.twin.bindingInvoked, true)
     assert.equal(judge(r), 'clean_twin_fired')
+  })
+
+  it('relays every committed URL: a viewer page opened on the encoded nonce never proves the stored write', () => {
+    const write = {
+      ...load('write', 2, '/comments'),
+      method: 'POST',
+      actorPersona: 'bob',
+      requestHeaders: { cookie: 'sid=fp-bob', 'content-type': 'application/json' },
+      wireAuthCustody: testWireAuthCustody('fp-bob', 'bob'),
+      requestBody: JSON.stringify({ body: NONCE }),
+      status: 201,
+      responseBody: '{"id":"c-1"}',
+    }
+    const viewedAt = (...committedUrls: readonly [string, ...string[]]) =>
+      judge(
+        round({
+          vulnClass: 'xss_stored',
+          probe: { ...nav('probe', 5_000, attestation(FIRES)), carriesNonce: false, committedUrls },
+          write: { exchangeId: 'load-write', writer: 'low' },
+          ledger: [load('twin', 1), write, load('probe', 3)],
+        }),
+      )
+    const encoded = NONCE.replace('K', '%4b')
+    assert.equal(viewedAt(`${ORIGIN}/search`), 'confirmed')
+    assert.equal(
+      viewedAt(`${ORIGIN}/search#${encoded}`, `${ORIGIN}/search`),
+      'stored_render_carries_payload',
+    )
   })
 
   it('settles only the registered browser_exec classes', () => {

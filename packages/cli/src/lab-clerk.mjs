@@ -31,7 +31,8 @@
 //             with the lab's secret key, as a Clerk test address (`alice+clerk_test@example.com`) whose email-code
 //             step Kovo's sign-in answers with Clerk's fixed development code. When `uses` lists `organizations`, the user
 //             also joins the organization of its tenant (`lab-clerk-organizations.mjs`).
-//   events    Clerk cannot reach the lab, so Kovo itself tells the app about each user it made (`lab-clerk-events.mjs`).
+//   events    Clerk cannot reach the lab, so Kovo itself tells the app about each user it made, its organization and its membership
+//             (`lab-clerk-events.mjs`).
 import { randomBytes, randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { join } from 'node:path'
@@ -96,7 +97,7 @@ export function labFileClerk(repo) {
 }
 
 /** The Clerk features the lab file lists (`vendors.clerk.uses`). @param {string} repo @returns {string[]} */
-function clerkUses(repo) {
+export function clerkUses(repo) {
   const uses = labFileClerk(repo)?.uses
   return Array.isArray(uses) ? uses.filter(u => typeof u === 'string') : []
 }
@@ -201,14 +202,18 @@ function readJson(text) {
 /**
  * Clerk's Backend API with the instance's secret key: one call, and its answer or what was wrong with it.
  * @param {ClerkFetch} fetch @param {string} secretKey
+ * @param {string | null} [version] the API version to ask for, null for the one Clerk takes by itself
  */
-export const clerkBackend = (fetch, secretKey) =>
+export const clerkBackend = (fetch, secretKey, version = null) =>
   /** @param {'GET' | 'POST' | 'PATCH'} method @param {string} path @param {object} [body] @returns {Promise<ClerkAnswer>} */
   async (method, path, body) => {
     try {
       const res = await clerkRequest(fetch, `${CLERK_API}${path}`, {
         method,
-        headers: { Authorization: `Bearer ${secretKey}`, ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
+        headers: {
+          Authorization: `Bearer ${secretKey}`, ...(version === null ? {} : { 'Clerk-API-Version': version }),
+          ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+        },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       })
       if (!res.ok) return { kind: 'failed', status: res.status, detail: await clerkError(res) }

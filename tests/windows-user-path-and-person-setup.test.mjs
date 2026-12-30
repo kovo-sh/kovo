@@ -230,12 +230,15 @@ const spoken = file =>
     .replace(/\\(['"`])/g, '$1')
     .replace(/(['"`])\s*\+\s*(['"`])/g, '')
 
-/** Modules whose words reach a person through `personText`: all but the ones about runs, test accounts and live apps. */
+/**
+ * Modules whose words reach a person through `personText`: all but the ones about runs, test accounts and live apps, which print
+ * by themselves. Only `kovo persona` says what `lab-clerk-organizations.mjs` has.
+ */
 const spokenFiles = () =>
   readdirSync(join(import.meta.dirname, '../packages/cli/src'), { recursive: true })
     .map(String)
     .filter(file => file.endsWith('.mjs') && file !== 'person-words.mjs')
-    .filter(file => !/^(?:cli|runs?|run-.*|live-.*|persona.*)\.mjs$/.test(file))
+    .filter(file => !/^(?:cli|runs?|run-.*|live-.*|persona.*|lab-clerk-organizations)\.mjs$/.test(file))
 
 /** Only in \`data\`, which nobody sees without \`--json\`, or in the answer that only an agent gets. */
 const ONLY_DATA = [

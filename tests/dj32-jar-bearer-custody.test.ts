@@ -30,7 +30,7 @@ import type { ProveForkUniversePort } from '../src/server/verify/coding-prove/pr
 import { openRoundSandbox } from '../src/server/verify/coding-prove/prove-host-sandbox.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import {
-  normalizeProveHttpCall,
+  normalizeUserFetchCall,
   ProveSandboxApiMisuseError,
 } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
 import { sendBrokerProveHop } from '../src/server/verify/replay/broker-prove-hop.ts'
@@ -341,7 +341,8 @@ async function openRound(
     for (const release of state.deferred.splice(0).reverse()) await release()
   })
   const open = openRoundAuthJars({
-    ...{ core, state, scriptFile: 'proof.ts', normalizeScoped: normalizeProveHttpCall },
+    ...{ core, state, scriptFile: 'proof.ts', normalizeScoped: normalizeUserFetchCall },
+    csrfProofMode: () => 'token_allowed',
     ...{ frameAt: () => recorded => recorded, gate: op => op(), cleanupWarnings: [] },
   })
   const jar = (...args: unknown[]) => {

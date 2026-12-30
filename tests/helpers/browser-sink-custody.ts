@@ -30,6 +30,8 @@ export function browserNavigation(
     bindingInstalled: true,
     bindingInvoked: true,
     carriesNonce: false,
+    // The corpus pins persist custody sealed before the host relayed committed URLs.
+    committedUrls: undefined,
     witnesses: [{ context: 'isolated_binding', nonce, origin, navigationId, observedAtMs: 1_500 }],
     executingContexts: {
       tuples: [{ frameUrl: `${origin}${framePath}`, runtimeOrigin: origin }],

@@ -12,6 +12,8 @@
 
 /** Server `personaHandle` format (src/domain/persona.ts). */
 export const HANDLE_RE = /^[a-z0-9][a-z0-9_-]{0,47}$/
+/** The key of a role in Clerk's organizations, as Clerk takes one (`clerkRole` in `src/domain/persona.ts`). */
+export const CLERK_ROLE_RE = /^org:[a-z0-9_]+$/
 export const PRIVILEGES = Object.freeze(['viewer', 'member', 'editor', 'admin', 'owner'])
 /** How an account signs in with what the app mails it (`mailSignIns` in `src/domain/persona.ts`). */
 export const MAIL_SIGN_INS = Object.freeze(/** @type {const} */ (['mail-link', 'mail-code']))

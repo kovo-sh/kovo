@@ -355,15 +355,28 @@ function decodedLayers(raw: string): readonly string[] | null {
 }
 
 /**
+ * Custody holds no single reading of the request's header plane: it was never recorded (an empty stand-in, not a request
+ * that sent no header), or a name repeats, so the server may have read another copy.
+ */
+function headerPlaneUnread(p: FactEvidenceProjection, arm: CustodyArm): boolean {
+  const names = Object.keys(arm.fact.requestHeaders)
+  // An unrecorded plane is unobserved under any name, so an empty one is asked for a name every request sends.
+  return (names.length === 0 ? ['host'] : names).some(name => {
+    const lines = p.view.wireHeaders(arm.ref, 'request', name)
+    return 'kind' in lines || lines.length > 1
+  })
+}
+
+/**
  * The sealed request may carry `nonce` (a5a9, S1-RK7): `requestCarries` sees it (verbatim, percent-decoded or in the
  * decoded JSON tree), or a request plane carries it under a codec the browser or the app may decode on render: any layer
  * of its decode closure (`decodedLayers`: percent, JS / JSON string escapes, HTML references, alone or combined, at any
  * nesting), canonical reflection text included, spells it verbatim, as CSS escapes, or as a Base64 / Base64URL core at
- * any byte alignment (the CSS and Base64 scans read the raw plane AND every decoded layer). An unreadable body or an opaque plane fails
- * closed; a bare `%` or an unrelated escape no longer does (`requestCarries`'s undecidable `null` is decided here).
+ * any byte alignment (the CSS and Base64 scans read the raw plane AND every decoded layer). An unreadable body, an unread
+ * header plane (`headerPlaneUnread`) or an opaque plane fails closed; a bare `%` or an unrelated escape no longer does (`requestCarries`'s undecidable `null` is decided here).
  */
 function requestMayCarry(p: FactEvidenceProjection, arm: CustodyArm, nonce: string): boolean {
-  if (requestCarries(p, arm, nonce) === true) return true
+  if (headerPlaneUnread(p, arm) || requestCarries(p, arm, nonce) === true) return true
   const planes = [arm.fact.pathAndQuery, ...Object.values(arm.fact.requestHeaders)]
   const body = p.view.rawBodyText(arm.ref, 'request')
   if ('kind' in body && body.suffix !== 'envelope_absent') return true
@@ -476,13 +489,14 @@ function storedViewGate(
   if (c.mint.mintedByHost !== true)
     return miss('causal_effect_unwitnessed', 'stored_nonce_not_host_minted')
   if (!writeCommitted(p, write)) return miss('causal_effect_unwitnessed', 'stored_write_unserved')
-  // a5a9: a render request that may carry the nonce (a reflection, never the stored copy).
-  if (requestMayCarry(p, probe, c.mint.nonce))
-    return miss('causal_effect_unwitnessed', 'stored_render_carries_payload')
   const ids = { probe: probe.fact.exchangeId, twin: twin.fact.exchangeId }
   const arms = { ...ids, write: write.fact.exchangeId }
   const order = tree(p, STORED_VIEW, arms)
   if (order !== null) return order
+  // a5a9: a render request that may carry the nonce (a reflection, never the stored copy). Judged after `STORED_VIEW`, which names an unrecorded
+  // header plane as the principal it leaves unproven.
+  if (requestMayCarry(p, probe, c.mint.nonce))
+    return miss('causal_effect_unwitnessed', 'stored_render_carries_payload')
   // A broker-attested credential-free write (the gate admits an `anon` writer only so) is no principal: the viewer must be.
   const w = write.fact.wireAuthCustody
   if (w !== null && w.wireCredentialAtoms.length === 0 && w.hostPersonaBinding.kind === 'unbound')

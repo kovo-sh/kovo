@@ -2,7 +2,7 @@
 // a browser session file.
 import { randomBytes } from 'node:crypto'
 import { isAbsolute, resolve } from 'node:path'
-import { HANDLE_RE, MAIL_SIGN_INS, PRIVILEGES, SIGN_IN_VIA } from './lab-persona-labels.mjs'
+import { CLERK_ROLE_RE, HANDLE_RE, MAIL_SIGN_INS, PRIVILEGES, SIGN_IN_VIA } from './lab-persona-labels.mjs'
 import { readHiddenLine, readProcessStdin } from './openrouter-auth.mjs'
 import { outsideFetch } from './outside-request.mjs'
 import { sameAdd } from './persona-add-again.mjs'
@@ -144,7 +144,7 @@ function addExample(flags) {
 
 /** The `add` flags that say something of one account, so none goes with `--all-lab-accounts`. */
 const ONE_ACCOUNT_FLAGS = Object.freeze(['handle', 'kind', 'email', 'username', 'sign-in-via', 'adapter', 'header-name', 'role', 'tenant',
-  'privilege', 'storage-state', 'secret-stdin', 'secret-prompt', 'create-in-clerk'])
+  'privilege', 'storage-state', 'secret-stdin', 'secret-prompt', 'create-in-clerk', 'clerk-role'])
 
 /** @param {string | undefined} loginUrl @param {string} example */
 function checkLoginUrl(loginUrl, example) {
@@ -191,6 +191,10 @@ export function checkAddFlags(flags) {
   if (flags['create-in-clerk'] && /\.test$/i.test(flags.email))
     throw usage(`Clerk refuses ${flags.email} (a .test address): pass --email with a domain such as example.com.`,
       `${example.replace(' --secret-prompt', '')} --create-in-clerk`)
+  if (flags['clerk-role'] !== undefined && !(flags['create-in-clerk'] && flags.tenant && CLERK_ROLE_RE.test(flags['clerk-role'])))
+    throw usage('--clerk-role is the role of the account in the Clerk organization of its tenant, such as org:manager: `org:`, then '
+      + 'lowercase letters, digits and "_". Use it with --create-in-clerk and --tenant.',
+    `${example.replace(' --secret-prompt', '')} --create-in-clerk --clerk-role org:manager`)
   if (flags['storage-state'] !== undefined) {
     if (flags.kind !== undefined) throw usage('--storage-state is its own kind of persona: drop --kind.', example)
     if (flags['secret-stdin'] || flags['secret-prompt']) {

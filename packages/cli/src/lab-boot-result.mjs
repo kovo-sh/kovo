@@ -113,3 +113,11 @@ export function ownBuildFailed(ctx, name, services) {
     : [{ text: 'Update Kovo, if the network works and the build still fails', command: update.command }]
   return failed('build', 'kovo', services, hint, fixes)
 }
+
+/**
+ * What the lab does not cover, for every message that calls it ready: the line of each stand-in or service that leaves something untested,
+ * each with a leading space; '' when nothing is left out. The record of a boot can be without reports (a running app has no lab).
+ * @param {import('./lab-vendors.mjs').VendorReport[] | undefined} vendors
+ */
+export const notCoveredNote = (vendors = []) =>
+  vendors.filter(v => v.untested.length > 0).map(v => ` ${v.note}.`).join('')

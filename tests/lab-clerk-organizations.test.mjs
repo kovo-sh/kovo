@@ -52,6 +52,7 @@ const noGit = async () => assert.fail('a plain folder never runs git')
  */
 function fakeClerk({ most = 5, organizationsOn = true, listsWhileOff = false } = {}) {
   const state = { users: [], organizations: [], memberships: [], instance: {}, calls: [] }
+  const roles = ['org:admin', 'org:member', 'org:manager']
   const json = (status, body) => new Response(JSON.stringify(body), { status })
   const refuse = (status, code, message) => json(status, { errors: [{ code, message }] })
   const page = (rows, query) => {
@@ -60,8 +61,8 @@ function fakeClerk({ most = 5, organizationsOn = true, listsWhileOff = false } =
   }
   const organization = ({ id, name }) => ({ object: 'organization', id, name })
   const answer = (method, url, body) => {
-    const [, kind, id, more] = url.pathname.split('/').slice(1)
-    const route = `${method} ${kind}${id === undefined ? '' : '/:id'}${more === undefined ? '' : `/${more}`}`
+    const [, kind, id, more, user] = url.pathname.split('/').slice(1)
+    const route = `${method} ${kind}${id === undefined ? '' : '/:id'}${more === undefined ? '' : `/${more}`}${user === undefined ? '' : '/:user'}`
     switch (route) {
       case 'POST accountless_applications':
         return json(200, { publishable_key: KOVO.pk, secret_key: KOVO.sk, claim_url: CLAIM })
@@ -113,6 +114,15 @@ function fakeClerk({ most = 5, organizationsOn = true, listsWhileOff = false } =
           return refuse(403, 'made_up_limit_code', 'You have reached your limit.')
         state.memberships.push({ org: id, user: body.user_id, role: body.role })
         return json(200, { role: body.role, organization: { id } })
+      case 'GET organization_roles':
+        return page(
+          roles.map(key => ({ object: 'role', key })),
+          url.searchParams,
+        )
+      case 'PATCH organizations/:id/memberships/:user': {
+        const member = state.memberships.find(m => m.org === id && m.user === user)
+        return json(200, Object.assign(member, body))
+      }
       default:
         return assert.fail(`Clerk has no such call: ${route}`)
     }
@@ -369,6 +379,21 @@ test('accounts that Clerk has already join theirs with --all-lab-accounts, also 
   const third = await lab.persona(['add', '--all-lab-accounts'])
   assert.equal(third.status, 'ok')
   assert.deepEqual(clerk.writes(), [])
+})
+
+test('--all-lab-accounts gives an account that is there the Clerk role it was added with', async t => {
+  const clerk = fakeClerk()
+  const lab = await bootedLab(t, clerk, { more: LISTED })
+  const email = 'ada+clerk_test@example.com'
+  await lab.persona([
+    ...['add', '--handle', 'ada', '--kind', 'login', '--email', email, '--tenant', 'org-a'],
+    ...['--create-in-clerk', '--clerk-role', 'org:manager'],
+  ])
+  assert.deepEqual(clerk.members(), [`${email} org-a org:manager`])
+  clerk.memberships[0].role = 'org:member'
+  const run = await lab.persona(['add', '--all-lab-accounts'])
+  assert.match(run.message, /In Clerk, Kovo gave ada the role it was added with/)
+  assert.deepEqual(clerk.members(), [`${email} org-a org:manager`])
 })
 
 test('one account of the lab file that Clerk refuses stops none of the others', async t => {
