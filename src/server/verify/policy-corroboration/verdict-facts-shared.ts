@@ -131,7 +131,8 @@ export const ADJUDICATION_FACT_SPECS = {
         means:
           'this operation is a write, and either its own guard is bypassed or misapplied for this actor, or another write ' +
           'of the SAME entity refuses this actor class while performing the same action or changing no more than this one ' +
-          'does, e.g. an unguarded delete of a whole record whose update requires an admin',
+          'does, e.g. an unguarded delete of a whole record whose update requires an admin; or the UNAUTHENTICATED WRITE rule ' +
+          'finds a violation',
         convicts: 'write_operation',
       },
       cross_principal_auth_material: {

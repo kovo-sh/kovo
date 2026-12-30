@@ -33,6 +33,7 @@ test('it never refutes and never admits a lead, even beside every admitting witn
     anonDeniedOnSameObject: true,
     bodyless204WriteNoReadback: true,
     policyPremiseVerified: true,
+    anonymousWriteEffect: false,
     outrankedStoredExecution: false,
   })
   for (const cls of [classifyKernelRejectCode(CODE), witnessed]) {

@@ -10,6 +10,7 @@
  *   probed record before this write: ...         (its ids, and whether they name the actor; omitted when none is certain)
  *   actor order on the wire: ...                 (who the wire ranks above and below the actor; omitted when nobody)
  *   stored browser execution (host-witnessed): ... (whose stored input ran as script in whose browser; omitted when none)
+ *   state change after a request without credentials (host-recorded): ... (whose read changed; omitted when none)
  *   timeline:                                    (the shared `kovo-run --prove` renderer, byte-identical rows)
  *   exchanges (host-shuffled order): one row per recorded exchange with its raw HTTP status, request and response body
  *     (`CaseBody`: whole, cut by the broker, binary, or not recorded), and the idempotency and cache-status headers it had
@@ -236,6 +237,16 @@ const storedExecutionLines = (ran: DefenseCaseDoc['storedExecution']): readonly 
           `${ran.control} (control) did not execute`,
       ]
 
+/** Two answers of one read around the probe: whether anyone was meant to make that change is the reviewer's question. */
+const anonymousWriteLines = (wrote: DefenseCaseDoc['anonymousWrite']): readonly string[] =>
+  wrote === 'none'
+    ? []
+    : [
+        `state change after a request without credentials (host-recorded): ${wrote.probe} (probe) carried no credential; ` +
+          `the same read by persona=${wrote.reader.persona} answered ${wrote.before.status} in ${wrote.before.exchangeId} ` +
+          `before it and ${wrote.after.status} in ${wrote.after.exchangeId} after it, with different content`,
+      ]
+
 /** The grants the reviewer must weigh: raw exchanges and an open question, never the host's reading of them. */
 const suspectedGrantLines = (steps: readonly string[]): readonly string[] =>
   steps.length === 0
@@ -263,6 +274,7 @@ export function projectDefenseCaseFile(doc: DefenseCaseDoc): string {
     ...preWriteLines(doc.preWriteOwner),
     ...actorOrderLines(doc.actorOrder),
     ...storedExecutionLines(doc.storedExecution),
+    ...anonymousWriteLines(doc.anonymousWrite),
     '',
     ...renderProveTimelineLines(doc.timeline),
     '',

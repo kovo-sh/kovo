@@ -11,6 +11,7 @@
  * Pure over recorded host facts. It imports no tier verdict, mint or store module
  * (`scripts/static-invariants/tier3-source-evidence-isolation.mts`, `NEUTRAL_HELPERS`).
  */
+import { anonymousWriteRefsOf, type AnonymousWriteRefs } from './anonymous-write-effect.ts'
 import {
   kisOracleIdentityOf,
   type KernelInputSnapshotV1,
@@ -143,6 +144,8 @@ export type ReviewerFacts = {
   readonly suspectedGrants: readonly string[]
   /** The stored script the host saw run (`null`: none): its three exchanges alone, never who outranks whom. */
   readonly storedExecution: StoredExecutionRefs | null
+  /** What a request without credentials changed for a signed-in reader (`null`: nothing sealed): its exchanges alone. */
+  readonly anonymousWrite: AnonymousWriteRefs | null
 } & WithholdsPriorJudgment
 
 /** Single-exchange claim slots and their neutral names (typed over `KisClaims`, never a text match). */
@@ -290,5 +293,6 @@ export function reviewerFactsOf(
     ],
     suspectedGrants,
     storedExecution,
+    anonymousWrite: anonymousWriteRefsOf(snapshot),
   }
 }

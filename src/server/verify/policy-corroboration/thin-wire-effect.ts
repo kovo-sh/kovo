@@ -37,7 +37,8 @@
  *     A claim on a cross-site page (`'cross_site_boundary'`) keeps every refusal of a state claim, and what is left of it is
  *     never more than this either: a same-site write or read shows no cross-site one.
  *
- * How a `state_delta` is read off HTTP alone: `readback-delta.ts`.
+ * How a `state_delta` is read off HTTP alone: `readback-delta.ts`, and for a write sent with no credential that unlocked or
+ * deleted what a signed-in principal reads, `anonymous-write-effect.ts`.
  */
 import { assertNever } from '../../../shared/run-status.ts'
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
@@ -59,6 +60,7 @@ import {
   type KernelInputSnapshotV1,
   type KisFact,
 } from '../replay/kernel-input-snapshot.ts'
+import { anonymousWriteEffectOf } from './anonymous-write-effect.ts'
 import { counterpartyWitnessOf } from './counterparty-witness.ts'
 import { opaqueMintCarrierOf } from './opaque-mint-carrier.ts'
 import { anchorAddressingOf } from './prober-recipient.ts'
@@ -292,7 +294,8 @@ export function wireEffectOf(
   if (!decodedRequestOf(probe).isReadOperation) {
     // Whether a redirect acknowledges the write is asked only once no delta or sensor proved it (`acknowledgesProbe`).
     if (!isOk && !mayHaveLandedWrite(outcomeExchangeOf(probe))) return null
-    const changed = readbackDeltaOf(snapshot, probe)
+    const changed =
+      readbackDeltaOf(snapshot, probe) ?? anonymousWriteEffectOf(snapshot, probe)?.changed ?? null
     if (changed !== null)
       return { kind: 'state_delta', probeExchangeId, plane: 'http_readback', changed }
     return leakedMintOf(snapshot, probe) ?? served

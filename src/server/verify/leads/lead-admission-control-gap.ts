@@ -12,6 +12,7 @@ import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import { foldStatus, outcomeIsOk } from '../../protocol/wire-outcome.ts'
 import { routeEffectPlaneOf } from '../coding-prove/prove-oracle-routing.ts'
 import { mayHaveLandedWrite } from '../coding-prove/support/wire-reading.ts'
+import { anonymousWriteEffectOf } from '../policy-corroboration/anonymous-write-effect.ts'
 import { opaqueMintCarrierOf } from '../policy-corroboration/opaque-mint-carrier.ts'
 import { anchorAddressingOf } from '../policy-corroboration/prober-recipient.ts'
 import { carriesCounterpartyMint, readbackDeltaOf } from '../policy-corroboration/readback-delta.ts'
@@ -67,7 +68,9 @@ function disclosesCounterpartyMint(s: KernelInputSnapshotV1, probe: KisFact): bo
 export function controlGapEffectOf(s: KernelInputSnapshotV1, probe: KisFact): ControlGapEffect {
   const isLandedWrite =
     !decodedRequestOf(probe).isReadOperation && mayHaveLandedWrite(outcomeExchangeOf(probe))
-  if (isLandedWrite && readbackDeltaOf(s, probe) !== null) return { kind: 'state_delta' }
+  const isStateChanged = (): boolean =>
+    readbackDeltaOf(s, probe) !== null || anonymousWriteEffectOf(s, probe) !== null
+  if (isLandedWrite && isStateChanged()) return { kind: 'state_delta' }
   return disclosesCounterpartyMint(s, probe) ? { kind: 'counterparty_mint' } : { kind: 'none' }
 }
 
