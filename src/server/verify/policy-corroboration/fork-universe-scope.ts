@@ -324,7 +324,7 @@ interface IssuedValues {
   readonly texts: readonly string[]
 }
 
-/** Read apart from `shownAnswerOf`: an answer that hides a value rarely gets this far. */
+/** Read apart from `shownAnswerOf`: only an answer compared with a read needs them. */
 const issuedValuesOf = perFact((f): IssuedValues => {
   const shown = shownAnswerOf(f)
   if (shown.kind === 'hands_on') return { whole: new Set(), texts: [] }
@@ -336,6 +336,16 @@ const issuedValuesOf = perFact((f): IssuedValues => {
     texts: [text, percentDecode(text)],
   }
 })
+
+/** What a read presents beside the words its declared route spells out. */
+const presentedByOf =
+  (routes: DeclaredRouteReader) =>
+  (read: KisFact): ReadonlySet<string> | null =>
+    presentedValuesOf(
+      read,
+      pathWithoutDeclaredWords(read, routes),
+      queryValuesOf(read).map(v => linkWithoutDeclaredWords(v, read, routes)),
+    )
 
 /**
  * Whether `f` may have handed one of `reads` a value it sent, and how (`null`: it did not): a whole value the read
@@ -359,12 +369,7 @@ function handoverClauseOf(
   const shown = shownAnswerOf(f)
   if (shown.kind === 'hands_on') return shown.clause
   const { mayRedeem } = shown
-  const presentedBy = (read: KisFact): ReadonlySet<string> | null =>
-    presentedValuesOf(
-      read,
-      pathWithoutDeclaredWords(read, routes),
-      queryValuesOf(read).map(v => linkWithoutDeclaredWords(v, read, routes)),
-    )
+  const presentedBy = presentedByOf(routes)
   if (shown.hidesValue) {
     const mayPresentHidden = (read: KisFact): boolean => {
       if (read.actorPersona && f.actorPersona && read.actorPersona !== f.actorPersona) return false
@@ -373,6 +378,16 @@ function handoverClauseOf(
     }
     if (!isInertFormPage(f) || reads.some(mayPresentHidden)) return 'hidden_value_shown'
   }
+  return presentedClauseOf(f, reads, presentedBy, mayRedeem)
+}
+
+/** Whether one of `reads` presents a value `f` showed, or cannot be read whole while `f` showed one that could redeem. */
+function presentedClauseOf(
+  f: KisFact,
+  reads: readonly KisFact[],
+  presentedBy: (read: KisFact) => ReadonlySet<string> | null,
+  mayRedeem: (v: string) => boolean,
+): 'unreadable_read' | 'shown_value_presented' | null {
   const { whole, texts } = issuedValuesOf(f)
   if (whole.size === 0) return null
   for (const read of reads) {
@@ -393,6 +408,43 @@ function handoverClauseOf(
  */
 export const handedNothingTo = (f: KisFact, read: KisFact, routes: DeclaredRouteReader): boolean =>
   presentedValuesOf(f) !== null && handoverClauseOf(f, [read], routes) === null
+
+/** A value the seal hid without a fingerprint, or one inside a text no seal could decode: it equals no recorded value. */
+const isIncomparable = (v: string): boolean =>
+  v.includes(REDACTED) || (showsSealedCredential(v) && v.includes('%'))
+
+/**
+ * `f` ran on a lab fork every one of `reads` is attested off, its answer shows a value the capsule seal hid, and none of
+ * `reads`, whoever sent it, presented that value or any other `f` showed. A sealed value keeps one fingerprint across a
+ * capsule, so it is compared like a readable one. A placeholder (`[redacted]`) equals nothing: beside one, a read that
+ * presents any value of unknown source that could have been issued may present it, as may one that cannot be read whole.
+ */
+export function hidValueNonePresented(
+  f: KisFact,
+  reads: readonly KisFact[],
+  routes: DeclaredRouteReader,
+): boolean {
+  const shown = shownAnswerOf(f)
+  if (shown.kind === 'hands_on' || !shown.hidesValue || !ranOnForeignFork(f, reads)) return false
+  const { mayRedeem, values } = shown
+  const presentedBy = presentedByOf(routes)
+  if (presentedClauseOf(f, reads, presentedBy, mayRedeem) !== null) return false
+  const hidesIncomparable = values.some(isIncomparable)
+  const sealed = [...issuedValuesOf(f).whole].filter(showsSealedCredential)
+  return reads.every(read => {
+    const presented = presentedBy(read)
+    return (
+      presented !== null &&
+      ![...presented].some(
+        v =>
+          mayRedeem(v) &&
+          (isIncomparable(v) ||
+            sealed.some(s => v.includes(s)) ||
+            (hidesIncomparable && readsAsIssued(v))),
+      )
+    )
+  })
+}
 
 /** Why what `f` did may have changed what `reads` were answered (`null`: it cannot have). */
 export function forkScopeClauseOf(

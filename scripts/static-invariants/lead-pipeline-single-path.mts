@@ -48,6 +48,8 @@ const READS: Readonly<Record<string, PinnedRead>> = {
   settleWitnessEffect: inSrc(
     `${REVIEW}/thin-wire-effect.ts#thinWireEffectOf`,
     `${REVIEW}/unified-intake.ts#chooseWitness`,
+    // The same capsule with its pollution set aside, only for a lead excluded as polluted: what the exclusion records.
+    `${REVIEW}/unified-intake.ts#chooseWitness`,
   ),
   statePollutionOf: inSrc(
     `${LEADS}/run-wire-dominance.ts#withRunDominance`,

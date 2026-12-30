@@ -365,6 +365,7 @@ describe('3. a polluted lead is never argued', () => {
               forkScope: ['unattested_universe'],
             },
           ],
+          wire: thinWireEffectOf(capsule(), WIRE_ONLY),
         },
       ])
     const { pollution } = settleWitnessEffect(polluted, WIRE_ONLY, NO_RUN_AUTHORITY)

@@ -10,7 +10,8 @@
  * A witness whose run changed a grant, a role or the state under test proves nothing, nor does one
  * that change may have reached: a lead with no other witness is excluded as `state_pollution`. A grant that nothing but the
  * round's window ties to the probe is only suspected: the lead is argued, and the case shows every such raw exchange that
- * may have reached the argued witness, whichever attempt recorded it.
+ * may have reached the argued witness, whichever attempt recorded it. A polluted lead also keeps what its wire settles with the
+ * pollution set aside, so the exclusion still tells when no effect was witnessed.
  * A same-tenant write that only the highest-ranked recorded persona made shows no role gap (`highest_ranked_actor_only`).
  * A publicly served object and a sensor-confirmed no-op are refused for every review, and a lead with an unreadable
  * witness is never argued.
@@ -63,6 +64,7 @@ import {
 } from './state-pollution.ts'
 import {
   settleWitnessEffect,
+  unprovedWireOf,
   type LiveEffectWitness,
   type SealedEffectSource,
   type ThinWireRefusalReason,
@@ -111,7 +113,12 @@ export type SourceReviewExclusion =
 
 /** Why an entry was excluded; a polluted lead keeps what polluted each of its witnesses, in witness order. */
 type ExclusionCause =
-  | { readonly reason: 'state_pollution'; readonly pollution: NonEmpty<PollutionFact> }
+  | {
+      readonly reason: 'state_pollution'
+      readonly pollution: NonEmpty<PollutionFact>
+      /** The most any witness of the lead settles with every pollution set aside: whether an effect was witnessed at all. */
+      readonly wire: ThinWireSettlement
+    }
   | { readonly reason: Exclude<SourceReviewExclusion, 'state_pollution'> }
 
 /** Every reason a lead of the plan goes to no reviewer. The run viewer has a plain sentence for each. */
@@ -355,11 +362,28 @@ const excluded = (sourceLeadRef: string, cause: ExclusionCause): ExcludedIntake 
 
 const UNWITNESSED: ExclusionCause = { reason: 'unwitnessed_source_only' }
 
+/** What a polluted lead's wire leaves unproved with the pollution set aside; `null`: it witnessed a live effect. */
+function unwitnessedDetailOf(wire: ThinWireSettlement): string | null {
+  switch (wire.kind) {
+    case 'live_effect':
+      return null
+    case 'source_only':
+      return `unwitnessed_source_only: ${unprovedWireOf(wire.witness)}`
+    case 'refused':
+      return `${wire.reason}: ${wire.detail}`
+    default:
+      return assertNever(wire, 'ThinWireSettlement')
+  }
+}
+
 /** What the host recorded behind an exclusion; `null`: its reason says it all. */
 export function exclusionDetailOf(entry: ExcludedIntake): string | null {
   switch (entry.reason) {
-    case 'state_pollution':
-      return pollutionDetailOf(entry.pollution)
+    case 'state_pollution': {
+      const unwitnessed = unwitnessedDetailOf(entry.wire)
+      const polluted = pollutionDetailOf(entry.pollution)
+      return unwitnessed === null ? polluted : `${polluted} | ${unwitnessed}`
+    }
     case 'unwitnessed_source_only':
     case 'highest_ranked_actor_only':
     case 'already_acquitted':
@@ -442,6 +466,8 @@ type WitnessChoice =
       readonly shown: ShownSiblings
       /** The raw exchanges of the suspected grants its case file must show (`suspectedGrantsOn`). */
       readonly suspectedGrants: readonly KisFact[]
+      /** Every exchange the lead's witnesses recorded, in id order: the whole evidence it was settled on. */
+      readonly evidenceIds: readonly string[]
     }
   | {
       readonly kind: 'decided'
@@ -511,7 +537,16 @@ function chooseWitness(
     const [cause, ...more] = polluted.flatMap(w => w.pollution ?? [])
     // Only a polluted witness taints another, so a lead with no clean witness always names what polluted it.
     if (cause === undefined) throw new Error('A lead lost every witness to no recorded pollution.')
-    return decided(excluded(lead.id, { reason: 'state_pollution', pollution: [cause, ...more] }))
+    const wireAlone = { ...input.authority, pollution: 'set_aside' } as const
+    const wires = settled.map(w =>
+      w.pollution === null
+        ? w.wire
+        : settleWitnessEffect(w.snapshot, input.effects, wireAlone).wire,
+    )
+    const wire = wires.reduce((best, w) => (precedenceOf(w) < precedenceOf(best) ? w : best))
+    return decided(
+      excluded(lead.id, { reason: 'state_pollution', pollution: [cause, ...more], wire }),
+    )
   }
   const clean = [first, ...others]
   // Another witness of the lead may still show a lower-ranked persona served, so only the attempts that show none drop out.
@@ -539,6 +574,9 @@ function chooseWitness(
       return {
         ...{ kind: 'argued', witness, settled: thinWire },
         ...{ observedDenials, shown, suspectedGrants },
+        evidenceIds: [
+          ...new Set(settled.flatMap(w => w.snapshot.facts.map(f => f.exchangeId))),
+        ].toSorted(),
       }
     }
     default:
@@ -600,10 +638,11 @@ function decideLead(
   }
 }
 
-/** A lead that would argue the probe exchange another lead's review already argues. */
+/** A lead that would argue the probe exchange, or the whole recorded evidence, another lead's review already argues. */
 export interface DuplicateReview {
   readonly lead: StoredVerificationLead
   readonly reviewedAs: StoredVerificationLead
+  /** The probe exchange `lead` itself would argue. */
   readonly probeExchangeId: string
 }
 
@@ -611,6 +650,11 @@ export interface DuplicateReview {
 interface ArguedLead {
   readonly lead: StoredVerificationLead
   readonly witness: SettledWitness
+  readonly probeExchangeId: string
+  /** The operation and the argued probe exchange. */
+  readonly probeKey: string
+  /** The operation, the actor of the argued probe and every exchange the lead's witnesses recorded. */
+  readonly evidenceKey: string
 }
 
 const isReverify = ({ lead }: ArguedLead): boolean =>
@@ -619,10 +663,26 @@ const isReverify = ({ lead }: ArguedLead): boolean =>
 const standsBefore = (a: ArguedLead, b: ArguedLead): boolean =>
   isReverify(a) === isReverify(b) ? isArguedBefore(a.witness, b.witness) : isReverify(a)
 
+/** The best lead of each key, over `leads` in order. */
+function bestByKey(
+  leads: Iterable<ArguedLead>,
+  keyOf: (argued: ArguedLead) => string,
+): Map<string, ArguedLead> {
+  const best = new Map<string, ArguedLead>()
+  for (const argued of leads) {
+    const key = keyOf(argued)
+    const held = best.get(key)
+    if (held === undefined || standsBefore(argued, held)) best.set(key, argued)
+  }
+  return best
+}
+
 /**
- * One review per argued probe exchange: a proof seals the same exchange under several oracles, and two blind reviews of
- * it can only repeat or contradict each other. A review asks about its ONE argued probe, so an exchange it merely has on
- * record (an alternate witness, a control, another persona's request) never folds the lead that argues that exchange.
+ * One review per argued probe exchange, and per shared evidence set: a proof seals the same exchange under several
+ * oracles, and two blind reviews of it can only repeat or contradict each other. Two leads whose witnesses recorded the
+ * very same exchanges fold too when one actor sent both argued probes: each lead holds the other's probe, so the better
+ * witness stands for both. A review asks about its ONE argued probe, so an exchange it merely has on record (an alternate
+ * witness, a control, another persona's request) never folds the lead that argues that exchange on other evidence.
  * Only leads the intake would argue are folded (one it settles at `$0`, or an earlier close acquitted, neither folds nor
  * replaces another), and only within one normalized origin and operation: a batched exchange carries several. A lead the
  * operator asked to re-verify stands for its exchange first, then the better witness (`isArguedBefore`), then the earlier
@@ -641,26 +701,28 @@ export function oneReviewPerProbeExchange(
   readonly settledChoices: Map<StoredVerificationLead, SettledChoice>
 } {
   const settledChoices = new Map<StoredVerificationLead, SettledChoice>()
-  const reviews = new Map<string, ArguedLead>()
-  const keyOf = new Map<StoredVerificationLead, readonly [key: string, probe: string]>()
+  const candidates = new Map<StoredVerificationLead, ArguedLead>()
   for (const lead of leads) {
     const settled = settleChoice(input, lead)
     settledChoices.set(lead, settled)
     const { choice } = settled
     if (choice.kind === 'decided' || input.isAcquitted(reviewRefOf(lead, choice))) continue
     const { probeExchangeId } = choice.settled.effect
-    const key = JSON.stringify([normalizeOrigin(lead.origin), lead.operationKey, probeExchangeId])
-    keyOf.set(lead, [key, probeExchangeId])
-    const argued = { lead, witness: choice.witness }
-    const best = reviews.get(key)
-    if (best === undefined || standsBefore(argued, best)) reviews.set(key, argued)
+    const operation = [normalizeOrigin(lead.origin), lead.operationKey]
+    const actor = probeOf(choice.witness)?.actorPersona ?? null
+    candidates.set(lead, {
+      ...{ lead, probeExchangeId, witness: choice.witness },
+      probeKey: JSON.stringify([...operation, probeExchangeId]),
+      evidenceKey: JSON.stringify([...operation, actor, choice.evidenceIds]),
+    })
   }
-  const duplicates = leads.flatMap((lead): DuplicateReview[] => {
-    const [key, probeExchangeId] = keyOf.get(lead) ?? []
-    const review = key === undefined ? undefined : reviews.get(key)
-    return review === undefined || review.lead === lead || probeExchangeId === undefined
-      ? []
-      : [{ lead, reviewedAs: review.lead, probeExchangeId }]
+  const byProbe = bestByKey(candidates.values(), a => a.probeKey)
+  const byEvidence = bestByKey(byProbe.values(), a => a.evidenceKey)
+  const duplicates = [...candidates.values()].flatMap((argued): DuplicateReview[] => {
+    const { lead, probeExchangeId, probeKey } = argued
+    const { evidenceKey } = byProbe.get(probeKey) ?? argued
+    const review = byEvidence.get(evidenceKey) ?? argued
+    return review.lead === lead ? [] : [{ lead, reviewedAs: review.lead, probeExchangeId }]
   })
   const folded = new Set(duplicates.map(d => d.lead))
   for (const lead of folded) settledChoices.delete(lead)
