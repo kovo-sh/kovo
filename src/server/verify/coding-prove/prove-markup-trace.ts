@@ -88,6 +88,7 @@ const SHOWN_REDACTED = '[redacted]'
 // @syntactic-regex: redaction `redactExcerptSecrets` — quoted key/value pair; a false hit only over-redacts
 const QUOTED_PAIR_RE = /([\w$.-]{1,64})\\*["']?\s*[:=]\s*\\*["']([^"'\\<>]+)/g
 
+// @syntactic-regex: canary `SEED_RE` — host-minted seed grammar
 const drawsIn = (text: string): string[] => [...text.matchAll(SEED_RE)].map(m => m[1]!)
 
 const isSecretField = (name: string, value: string): boolean =>
@@ -106,6 +107,7 @@ function namedSecretValuesOf(text: string): Set<string> {
   }
   // JSON in an attribute is entity-encoded: its keys are only readable decoded.
   for (const spelled of new Set([text, decodeHtmlWireCharRefs(text)]))
+    // @syntactic-regex: redaction `QUOTED_PAIR_RE` — a false hit only over-redacts
     for (const [, name, value] of spelled.matchAll(QUOTED_PAIR_RE))
       if (isSecretField(name!, value!)) values.add(value!)
   return values
@@ -146,6 +148,7 @@ function excerptAt(redactedPage: string, slot: number): string {
   const at = redactedPage.indexOf(label)
   if (at < 0) return SHOWN_REDACTED
   const side = PROVE_SCRIPT_IO_BUDGETS.canaryHitContextBytes
+  // @syntactic-regex: canary `SLOT_RE` — this module's own occurrence label
   const shown = (part: string): string => part.replace(SLOT_RE, SHOWN_MINT)
   // Labels shrink to `[mint]` (never under a third of their length), so a slice of `4 * side` always fills the cut.
   const from = at + label.length
@@ -256,6 +259,7 @@ class RunMarkupTrace implements MarkupTrace {
     if (!hasMediaType(fact.responseHeaders, 'text/html')) return
     /** The draw of each labelled occurrence, by its `[mint#<n>]` number. */
     const slots: string[] = []
+    // @syntactic-regex: canary `DRAW_RE` — host-minted seed grammar
     const labelled = body.replace(DRAW_RE, (spelled, draw: string) =>
       this.markers.has(draw) ? `[mint#${slots.push(draw) - 1}]` : spelled,
     )
@@ -271,6 +275,7 @@ class RunMarkupTrace implements MarkupTrace {
     const universe = this.universeOf(fact)
     const placed = new Set<number>()
     for (const value of htmlWireValues(labelled).values)
+      // @syntactic-regex: canary `SLOT_RE` — this module's own occurrence label
       for (const [, digits] of value.raw.matchAll(SLOT_RE)) {
         const slot = Number(digits)
         const draw = slots[slot]
@@ -299,6 +304,7 @@ class RunMarkupTrace implements MarkupTrace {
     for (const write of writes) {
       if (write.universe !== universe || sentAfter < write.fact.seq) continue
       const shown = {
+        // @syntactic-regex: canary `SEED_RE` — host-minted seed grammar
         writeOp: write.fact.operation.operationKey.replace(SEED_RE, SHOWN_MINT),
         field: write.field,
         sinkPage: page,
