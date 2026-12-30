@@ -114,7 +114,9 @@ export function surfaceTallyOf({
   unplaced,
   unread,
   verbsSent,
+  tracedSinks,
 }: SurfaceReading & {
+  readonly tracedSinks: RouteLedgerTally['tracedSinks']
   /** `null`: the run has no ready graph. */
   readonly unread: UnreadSource | null
   readonly verbsSent: ReadonlyMap<string, number>
@@ -150,6 +152,7 @@ export function surfaceTallyOf({
             indexedFiles: graph.indexedFiles,
           },
     unplacedGraphql: unplaced,
+    tracedSinks,
     openWork: {
       ...wireWorkCountsOf({
         open: unproved.rows.open,
