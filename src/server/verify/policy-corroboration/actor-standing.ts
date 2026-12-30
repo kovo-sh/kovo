@@ -15,13 +15,9 @@ import type { RequestObject } from './denial-object-binding.ts'
 import { readOwnExactId } from './exact-id.ts'
 import { argumentReadingsOf } from './exact-object-args.ts'
 import { isOwnerRefusedRead } from './owner-refused-read.ts'
-import {
-  foldedName,
-  referentOf,
-  type OwnerReference,
-  type PreWriteRecord,
-} from './pre-write-owner.ts'
+import type { OwnerReference, PreWriteRecord } from './pre-write-owner.ts'
 import { namingIdentitiesOf, standaloneRecordsOf } from './prober-recipient.ts'
+import { foldedName, referentOf } from './referent-names.ts'
 import type { ObservedDenialFact } from './sibling-facts.ts'
 import {
   decodedRequestOf,

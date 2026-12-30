@@ -95,19 +95,6 @@ const isDecisive = (fact: SealedDbEffectFact): boolean =>
   fact.custody === 'bracketed_clean' && fact.captureIntegrity === 'complete'
 
 /**
- * The one fact that speaks for a probe several sensors reported on. A decisive mutation outranks a no-op (another
- * table simply saw nothing); an indecisive fact outranks a no-op too, so a no-op stands only unopposed.
- */
-export function standingDbEffect(facts: readonly SealedDbEffectFact[]): SealedDbEffectFact | null {
-  return (
-    facts.find(f => f.kind === 'db_row_mutation' && isDecisive(f)) ??
-    facts.find(f => !isDecisive(f)) ??
-    facts[0] ??
-    null
-  )
-}
-
-/**
  * Settle a wire witness against the sensor plane, fail closed. A decisive no-op vetoes a write claim; a decisive
  * mutation upgrades `served_only` to `state_delta`. A `disclosure` claims a read, which mutates no row by nature, so a
  * no-op never refutes it.

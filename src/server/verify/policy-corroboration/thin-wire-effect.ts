@@ -5,7 +5,7 @@
  *
  * Refused as a live effect:
  *   - `anonymous_public_object`: an access-control / tenancy claim on an object a sealed anonymous fact was served;
- *   - `db_sensor_confirmed_noop`: a clean, complete DB sensor bracket saw the write change no row;
+ *   - `db_sensor_confirmed_noop`: a clean, complete DB bracket saw the write change no row (`db-row-effect.ts`);
  *   - `own_object_disclosed`: an access-control / tenancy claim where the only host mint in the served body is the
  *     actor's own, or the owner's anchor write assigned one of the actor's distinctive host-attested identifiers
  *     (`to=<actor login>`, `prober-recipient.ts`; a purely numeric id may be a count, so it vetoes nothing): the object was addressed to the actor (a disclosure only: a write or delete that changed
@@ -45,6 +45,7 @@ import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import {
   settleDbEffect,
   type DbEffectBearing,
+  type DbEffectSettlement,
   type DisclosureBearing,
   type MintCarrier,
   type SealedDbEffectPort,
@@ -62,6 +63,7 @@ import {
 } from '../replay/kernel-input-snapshot.ts'
 import { anonymousWriteEffectOf } from './anonymous-write-effect.ts'
 import { counterpartyWitnessOf } from './counterparty-witness.ts'
+import { dbRowEffectOf } from './db-row-effect.ts'
 import { opaqueMintCarrierOf } from './opaque-mint-carrier.ts'
 import { anchorAddressingOf } from './prober-recipient.ts'
 import { carriesCounterpartyMint, landedOnReadback, readbackDeltaOf } from './readback-delta.ts'
@@ -485,7 +487,7 @@ function obtainedEffectOf(
           effect: { kind: 'stored_sink_execution', probeExchangeId: probe.exchangeId },
           bearing: 'fact_not_decisive',
         }
-      return mayStandOnSource(snapshot, probe) || provesLanding(witness, effects)
+      return mayStandOnSource(snapshot, probe) || provesLanding(snapshot, witness, effects)
         ? servedOnlyOf(probe.exchangeId, probe.status)
         : notServed()
     case 'cross_site_boundary':
@@ -496,9 +498,27 @@ function obtainedEffectOf(
   }
 }
 
+/** `witness` beside the DB bracket its own capsule sealed; a capsule with none is settled by what the run's sensors report. */
+function settledByDb(
+  snapshot: KernelInputSnapshotV1,
+  witness: SealedEffectWitness,
+  { runId, port }: SealedEffectSource,
+): DbEffectSettlement {
+  const fact = dbRowEffectOf(snapshot)
+  return settleDbEffect(
+    fact === null ? port : { kind: 'bound', effectForProbe: () => fact },
+    runId,
+    witness,
+  )
+}
+
 /** Whether a probe its status alone does not acknowledge landed all the same: a readback delta or a sensor's mutation. */
-function provesLanding(witness: SealedEffectWitness, effects: SealedEffectSource): boolean {
-  const settled = settleDbEffect(effects.port, effects.runId, witness)
+function provesLanding(
+  snapshot: KernelInputSnapshotV1,
+  witness: SealedEffectWitness,
+  effects: SealedEffectSource,
+): boolean {
+  const settled = settledByDb(snapshot, witness, effects)
   return settled.kind === 'stands' && settled.witness.kind === 'state_delta'
 }
 
@@ -510,7 +530,7 @@ function stateEffectOf(
   effects: SealedEffectSource,
   notServed: () => ObtainedSettlement,
 ): ObtainedSettlement {
-  const settled = settleDbEffect(effects.port, effects.runId, witness)
+  const settled = settledByDb(snapshot, witness, effects)
   if (settled.kind === 'veto')
     // A no-op of a redirect that never reached the write says nothing about the operation: no lead-wide veto.
     return acknowledgesProbe(probe)
