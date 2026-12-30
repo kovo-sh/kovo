@@ -17,7 +17,7 @@ import { localConnection, remediation, skippedFixes, STEP_COMMAND_RESUME } from 
 import {
   JOB_WAIT_MS, labLiveness, labReturn, markFailureShown, setupJobStatus, setupRunStatus, stepJobStatus, unreadRestoreWarnings,
 } from './setup-jobs.mjs'
-import { labsDueWarnings } from './nested-labs.mjs'
+import { labsDueWarnings, labsLeftOffWarnings } from './nested-labs.mjs'
 import { serverStatus } from './server-pin.mjs'
 import { setupDeps } from './setup-deps.mjs'
 import { offSinceDown } from './runtime/index.mjs'
@@ -88,7 +88,7 @@ export async function cmdSetupStatus(ctx, flags, overrides = {}) {
         remediation('Continue setup', STEP_COMMAND_RESUME),
       ])
     }
-    /** Labs that the next `kovo setup` stops, and what a finished restore of the lab has to tell, which that setup still tells. */
+    /** Labs that the next `kovo setup` stops, labs that stay off, and what a finished restore of the lab has to tell, which that setup still tells. */
     let labSays = []
     /** What there is to say of setup's lab when the user stopped it. */
     let rests = lab === 'stopped' && data.next.step === 'lab_boot' ? labStoppedAnswer(ctx, home, state.app.path) : null
@@ -101,7 +101,10 @@ export async function cmdSetupStatus(ctx, flags, overrides = {}) {
         return { message: restore.message, job: { job: restore.job } }
       }
       const health = await deps.checkHealth(ctx, localConnection(ctx, home))
-      if (health.ok) labSays = await labsDueWarnings(ctx, () => deps.labEngine(ctx, home), home, labRecorded(state))
+      if (health.ok) {
+        const engineOf = () => deps.labEngine(ctx, home)
+        labSays = [...(await labsDueWarnings(ctx, engineOf, home, labRecorded(state))), ...(await labsLeftOffWarnings(ctx, engineOf, home))]
+      }
       const live = health.ok ? await labLiveness(ctx, home, state, deps, ctx.now() + JOB_WAIT_MS) : null
       if (live?.kind === 'stopped') rests = labStoppedAnswer(ctx, home, live.repo)
       else if (live !== null && live.kind !== 'live') {

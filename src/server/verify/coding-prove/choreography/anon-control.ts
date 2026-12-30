@@ -621,9 +621,10 @@ export async function sendCounted(
 /**
  * C104b Change 2: follow the control's `Location L` on a fresh credential-free `closure` jar and re-request the
  * control. Only a reader-attested single, unclipped, non-self `Location` (`attestedRedirectTarget`) in scope is followed
- * (fail closed: no closure); an unsafe reprobe needs `L` to have armed the closure jar's anti-forgery pair (a token
- * refusal is no auth denial). The one closure of every host anonymous control: the settlement-time one
- * ({@link runIsolatedAnonControl}) and a delete's pre-probe arm (`hostAnonControlArmDispatch`) alike.
+ * (fail closed: no closure); an unsafe reprobe needs `L` to have handed the closure jar an anti-forgery carrier, a
+ * generic `<meta>` token included (a token refusal is no auth denial). The one closure of every host anonymous
+ * control: the settlement-time one ({@link runIsolatedAnonControl}) and a delete's pre-probe arm
+ * (`hostAnonControlArmDispatch`) alike.
  */
 export async function closeCredentialFreeRedirect(
   core: ProveHostCore,
@@ -665,8 +666,8 @@ async function redirectClosureOf(
   if (landing === null) return { kind: 'refused', reason: 'send_failed' }
   if (
     !read &&
-    csrfSurfaceStatus({ headers: landing.responseHeaders, body: landing.responseBody }).kind !==
-      'armed'
+    csrfSurfaceStatus({ headers: landing.responseHeaders, body: landing.responseBody }).kind ===
+      'unarmed'
   )
     return { kind: 'refused', reason: 'unarmed_write' }
   const reprobe = await sendCounted(core, () => send(req, 'closure'))

@@ -98,6 +98,8 @@ interface Scenario {
   readonly onLine?: (line: string) => void
   /** `single`: dispatch the one job without a `--dag` manifest. */
   readonly launch?: 'dag' | 'single'
+  /** The merge train of the run (say = the dispatcher's log), instead of the scripted `git merge`. */
+  readonly mergeTrain?: (say: (line: string) => void) => Rec
   /** Stands in for the `--promote-main` merge-stream.sh child. */
   readonly mergeSpawnSync?: (cmd: string, args: string[]) => Rec
 }
@@ -196,7 +198,12 @@ export async function run(f: Fixture, s: Scenario) {
     events.push(`landed:${stream}`)
     return { exit: 0, status: 'MERGED', line: `merge-train: MERGED ${branch}` }
   }
-  const mergeTrain = { enqueue: land, remerge: land, flakeRetry: land }
+  const mergeTrain = s.mergeTrain?.(l => stderr.write(`${l}\n`)) ?? {
+    jobStarted: () => {},
+    enqueue: land,
+    remerge: land,
+    flakeRetry: land,
+  }
   let summary = ''
   const launch =
     s.launch === 'single'

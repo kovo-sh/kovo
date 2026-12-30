@@ -305,11 +305,11 @@ async function computer(t) {
   })
   const rpc = answer
 
-  const boot = name => {
+  const boot = (name, composeFile = LAB_COMPOSE_FILE) => {
     const { repo } = labs[name]
     const ctx = { cwd: repo, ...clock, platform: 'linux', runner: async () => fail('no git') }
     return labBoot(ctx, {
-      ...{ repo, home, engine, rpc, composeFile: LAB_COMPOSE_FILE, service: 'web', port: 3000 },
+      ...{ repo, home, engine, rpc, composeFile, service: 'web', port: 3000 },
       ...{ knownProjectId: null, learnBuildHosts: false, onProgress: () => {} },
       labSource: async () => ({ kind: 'host', path: repo }),
       enableLocalLab: async () => assert.fail('already enabled'),
@@ -389,6 +389,17 @@ test('a lab that starts after the other was scanned changes no address of that s
   assert.equal((await pc.scan('app-b')).status, 'ok')
   ready(await pc.boot('app-a'))
   for (const origin of pc.scans[0].origins) assert.equal(pc.leadsTo(origin), 'app-b', origin)
+})
+
+test('the way out by a new boot names the lab file of that lab when it is not the usual one', async t => {
+  const pc = await computer(t)
+  const { repo } = pc.labs['app-a']
+  writeFileSync(join(repo, '.kovo/other.yml'), 'services: {}\n')
+  ready(await pc.boot('app-a', '.kovo/other.yml'))
+  pc.madeByOlderKovo('app-a')
+  const { hint } = await pc.boot('app-b')
+  const command = `kovo lab boot --repo ${repo} --compose-file .kovo/other.yml --force --json`
+  assert.ok(hint.includes(`in the dashboard and run \`${command}\``), hint)
 })
 
 for (const [stored, other] of [

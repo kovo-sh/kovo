@@ -53,6 +53,8 @@ async function runningLab(t, { isCopy = false } = {}) {
   write('../beside/app.env', 'MARK=beside\n')
   const [project, root] = [labProjectName(repo), isCopy ? copy : repo]
   const state = { onCompose: () => {}, ups: [], stops: 0, runs: false, copies: 0, said: [], now: 0 }
+  /** What a stop of Kovo's changes about the container. */
+  const held = { swap: 0, networks: {} }
   /** What `docker compose config` makes of the lab file, or its error. */
   const config = (args, input) => {
     const given = flag => args.filter((_, i) => args[i - 1] === flag)
@@ -115,17 +117,14 @@ async function runningLab(t, { isCopy = false } = {}) {
         return ok(
           JSON.stringify({
             ...{ id: LAB_ID, policy: { Name: 'no', MaximumRetryCount: 0 }, mode: 'default' },
-            ...{
-              state: { Status: state.runs ? 'running' : 'exited' },
-              memory: 0,
-              swap: state.swap ?? 0,
-            },
-            networks: state.isHeld ? { [KOVO_STARTS_IT]: { NetworkID: '' } } : {},
+            ...{ state: { Status: state.runs ? 'running' : 'exited' }, memory: 0, ...held },
           }),
         )
-      if (args[0] === 'update' && args[1] === '--memory-swap') state.swap = Number(args[2])
+      if (args[0] === 'update' && args[1] === '--memory-swap') held.swap = Number(args[2])
       if (args[0] === 'network' && args.includes(KOVO_STARTS_IT))
-        state.isHeld = args[1] === 'connect'
+        held.networks = args[1] === 'connect' ? { [KOVO_STARTS_IT]: { NetworkID: '' } } : {}
+      if (cmd.startsWith('ps -q --filter') && cmd.includes('kovo-lab-'))
+        return ok(state.runs && cmd.endsWith(`compose.project=${project}`) ? `${LAB_ID}\n` : '')
       if (cmd.startsWith('ps -q --filter')) return ok(`${KOVO_ID}\n`)
       if (cmd.startsWith('ps -aq --filter') && cmd.endsWith(`project=${project}`))
         return ok(state.ups.length > 0 ? `${LAB_ID}\n` : '')

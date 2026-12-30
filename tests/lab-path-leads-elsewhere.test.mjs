@@ -369,6 +369,102 @@ test('a start that did not write down the real path never refuses: it is asked a
   await askedOnce(join(pc.top, 'disk/shop'))
 })
 
+const OTHER_FILE = '.kovo/other.yml'
+
+/** The lab of `finished`, started with a lab file of another name. `files`: the lab file of every boot from then on. */
+async function withOtherFile(t) {
+  const pc = await finished(t)
+  const files = []
+  const { labBoot: start } = pc.setup
+  pc.setup.labBoot = async (ctx, input) => {
+    files.push(input.composeFile)
+    return start(ctx, input)
+  }
+  const addFile = repo => renameSync(join(repo, LAB_COMPOSE_FILE), join(repo, OTHER_FILE))
+  addFile(pc.shop)
+  const booted = await boot(pc, '--compose-file', OTHER_FILE)
+  assert.equal(booted.envelope.status, 'ok', booted.stdout)
+  assert.deepEqual([files.splice(0), pc.starts.splice(0)], [[OTHER_FILE], [['boot', pc.shop]]])
+  /** Run a command as it was printed: it boots the lab of `repo` with its lab file. */
+  const asPrinted = async (command, repo) => {
+    const args = command.split(' ').slice(1, -1)
+    const answer = await pc.cli(...args)
+    assert.equal(answer.envelope.status, 'ok', answer.stdout)
+    assert.deepEqual([files.splice(0), pc.starts.splice(0)], [[OTHER_FILE], [['boot', repo]]])
+  }
+  return { ...pc, files, addFile, asPrinted }
+}
+
+test('the question about an unclear folder names the lab file when it is not the usual one', async t => {
+  const pc = await withOtherFile(t)
+  OLDER['the mark of the folder'](pc)
+  pc.addFile(linkOther(pc))
+  pc.engine.docker(['stop', pc.project])
+  const command = `kovo lab boot --repo ${pc.shop} --compose-file ${OTHER_FILE} --same-app --json`
+  // With `--full` and in the plain text, an answer may say a long command twice.
+  for (const step of ['status', 'setup']) {
+    const asked = await pc.cli(step, '--full')
+    assert.equal(asked.envelope.remediation[0].command, command, asked.stdout)
+    assert.ok(asked.data.message.includes(`\`${command}\``), asked.stdout)
+  }
+  const inText = async (...more) => {
+    const args = ['lab', 'boot', '--repo', pc.shop, ...more]
+    const asked = await pc.h.cli(args, { cwd: pc.top, runner: async () => ok() })
+    return [...new Set((asked.stdout + asked.stderr).match(/kovo lab boot [^`\n]*--json/g))]
+  }
+  assert.deepEqual(await inText(), [command])
+  assert.deepEqual(await inText('--compose-file', OTHER_FILE), [command])
+  // The call names the usual lab file, which is there too: that one is asked about.
+  writeLab(pc.shop)
+  assert.deepEqual(await inText('--compose-file', LAB_COMPOSE_FILE), [
+    `kovo lab boot --repo ${pc.shop} --same-app --json`,
+  ])
+  await pc.asPrinted(command, pc.shop)
+})
+
+test('the question about a lab that was started with another folder names the lab file when it is not the usual one', async t => {
+  const pc = await withOtherFile(t)
+  OLDER['the path only'](pc)
+  pc.addFile(linkOther(pc))
+  await pc.asPrinted(
+    `kovo lab boot --repo ${pc.shop} --compose-file ${OTHER_FILE} --same-app --json`,
+    pc.shop,
+  )
+  putBack(pc)
+  const command = `kovo lab boot --repo ${pc.shop} --compose-file ${OTHER_FILE} --same-app --json`
+  for (const more of [[], ['--compose-file', OTHER_FILE], ['--compose-file', '.kovo/slip.yml']]) {
+    // As in the test above: the plain text, which may say a long command twice.
+    const args = ['lab', 'boot', '--repo', pc.shop, ...more]
+    const asked = await pc.h.cli(args, { cwd: pc.top, runner: async () => ok() })
+    const said = asked.stdout + asked.stderr
+    assert.match(said, /used another folder/)
+    assert.deepEqual([...new Set(said.match(/kovo lab boot [^`\n]*--json/g))], [command])
+    assert.deepEqual(pc.starts, [])
+  }
+  await pc.asPrinted(command, pc.shop)
+})
+
+test('the refusal for a swapped path names the lab file of the other folder when it is not the usual one', async t => {
+  const pc = await withOtherFile(t)
+  const other = linkOther(pc)
+  const command = `kovo lab boot --repo ${other} --compose-file ${OTHER_FILE} --json`
+  const offered = async (...more) => {
+    const refused = await boot(pc, ...more)
+    saysElsewhere(pc, refused, 'lab_boot_failed', { to: other })
+    return refused.envelope.remediation.map(fix => fix.command)
+  }
+  // It has the usual one only.
+  assert.deepEqual(await offered(), [`kovo lab boot --repo ${other} --json`])
+  // The one that this lab was started with is there.
+  pc.addFile(other)
+  assert.deepEqual(await offered(), [command])
+  assert.deepEqual(await offered('--compose-file', OTHER_FILE), [command])
+  await pc.asPrinted(command, other)
+  // From here on that folder has a lab of its own, and a lab file that Kovo knows.
+  writeLab(other)
+  assert.deepEqual(await offered('--compose-file', '.kovo/slip.yml'), [command])
+})
+
 for (const [what, makeOlder] of Object.entries(OLDER)) {
   test(`after an update, setup writes down the place of a lab once (on record: ${what})`, async t => {
     // A link that was there before the lab.

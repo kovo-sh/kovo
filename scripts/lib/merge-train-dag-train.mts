@@ -23,6 +23,7 @@ import {
 import { assertTrainHostLocal } from './merge-train-host.mts'
 import type { Sweep } from './merge-train-dag-wait.mts'
 import { runOnceDrain } from './merge-train-once-kick.mts'
+import { jobStartFor } from './merge-train-operator-drop.mts'
 import type { TicketPriority } from './merge-train-priority.mts'
 import {
   enqueueBranch,
@@ -53,6 +54,11 @@ export interface MergeTrainOutcome {
   readonly summary?: string
 }
 export interface MergeTrain {
+  /**
+   * A job that will enqueue `branch` starts now. The first call per branch counts: a repair or escalation of the job is
+   * the same job, so an operator drop since its first pass stops every later enqueue (merge-train-operator-drop.mts).
+   */
+  jobStarted(branch: string): void
   enqueue(
     branch: string,
     opts: {
@@ -133,6 +139,8 @@ export function createDagMergeTrain({
   /** branch -> { sha, opts, since } of its last enqueue; `since` = this train's first enqueue (run-scoped). */
   const tickets = new Map<string, { sha: string; opts: RemergeTicketOpts; since: string }>()
   const startedAt = new Date().toISOString()
+  /** branch -> the start of its job in this run (`jobStarted`). */
+  const jobStarts = new Map<string, string>()
   let tick: Promise<Sweep> | undefined
   const kick = () => {
     tick ??= delay(COALESCE_MS)
@@ -242,6 +250,8 @@ export function createDagMergeTrain({
     // a drop / held decision landing while the auto-repair ran is never revived (merge-train-repair-binding.mts).
     const repairBinding = repairBindingFor(env, branch)
     const remergeBinding = remerge && !repairBinding ? { branch, dispatchedAt: since } : null
+    // Every enqueue here is a job's: started where it was handed down from, else `jobStarted`, else with this train.
+    const jobStartedAt = jobStartFor(env, branch) ?? jobStarts.get(branch) ?? startedAt
     // A busy queue flock is transient (a holder frozen mid-mutation): retry on the landing wait's poll cadence
     // within its lock budget, never settle the node on it. Only a real ticket (or the spent budget) is a result.
     const deadline = Date.now() + lockTimeoutMs
@@ -257,6 +267,7 @@ export function createDagMergeTrain({
           mainSha: mainHead(repo),
           repairBinding,
           remergeBinding,
+          jobStartedAt,
           rearm,
         },
         { file },
@@ -297,6 +308,9 @@ export function createDagMergeTrain({
     return outcome(branch, MERGE_STATUS.DROPPED, 1, `remerge refused: ${facts.message}`)
   }
   return {
+    jobStarted: branch => {
+      if (!jobStarts.has(branch)) jobStarts.set(branch, new Date().toISOString())
+    },
     enqueue: async (branch, opts) => enqueueTip(branch, opts, MAIN_MOVED_REARM, false),
     /**
      * Re-merge after an auto-repair / red-main wait: re-enqueue at the branch's CURRENT tip with the first

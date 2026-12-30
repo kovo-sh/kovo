@@ -56,6 +56,11 @@ import {
   movedHeadEnqueueRefusal,
 } from './merge-train-moved-head-binding.mts'
 import * as op from './merge-train-operator.mts'
+import {
+  type OperatorDrop,
+  operatorDropRefusal,
+  recordOperatorDrop,
+} from './merge-train-operator-drop.mts'
 import * as lane from './merge-train-priority.mts'
 import { type RepairBinding, repairEnqueueRefusal } from './merge-train-repair-binding.mts'
 import * as reslice from './merge-train-reslice.mts'
@@ -152,6 +157,8 @@ export interface TrainQueue {
   entries: TrainEntry[]
   /** Operator holds (merge-train-operator.mts). */
   holds?: op.OperatorHold[]
+  /** The latest operator drop of each dropped branch (merge-train-operator-drop.mts). */
+  drops?: OperatorDrop[]
   batchSize?: unknown
   kernelBatchSize?: unknown
   batchCeiling?: unknown
@@ -256,11 +263,14 @@ export function setHold(
   })
 }
 
-/** Operator drop (merge-train-operator.mts `applyDrop`) under the queue flock; returns the dropped ticket count. */
+/** Operator drop (merge-train-operator.mts `applyDrop`) under the queue flock; returns the dropped ticket count. It is
+ *  recorded even at 0: no job that started before it queues the branch (merge-train-operator-drop.mts). */
 export function dropBranch(branch: string, reason: string, file: string = queuePath()): number {
   return withQueue(file, q => {
     refuseWhileLanding(ticketOf(q, branch), 'drop')
-    return op.applyDrop(q, branch, reason, new Date().toISOString())
+    const at = new Date().toISOString()
+    recordOperatorDrop(q, { branch, reason, at })
+    return op.applyDrop(q, branch, reason, at)
   })
 }
 
@@ -337,6 +347,8 @@ export type EnqueueTicket = {
   readonly repairBinding?: RepairBinding | null
   readonly remergeBinding?: RepairBinding | null
   readonly movedHeadBinding?: MovedHeadBinding | null
+  /** When the job that enqueues started; absent = its repair / remerge binding's dispatch, else an enqueue by hand. */
+  readonly jobStartedAt?: string | null
 } & Readonly<Record<string, unknown>>
 
 /** The upserted ticket, or the untouched one with why it was not (re-)admitted. */
@@ -366,6 +378,8 @@ export type EnqueueResult = TrainEntry & {
  * after that train first enqueued it, or a moved-head requeue (`ticket.movedHeadBinding`) over a ticket no longer the failed, unparked
  * generation it read, is refused unchanged: `{ ...cur, enqueued: false, refused: <why> }` (the caller ledgers it), and so is
  * a SHA another branch's ticket carries in flight / landed; a queued / failed one retires to this branch instead.
+ * An enqueue by a job (`ticket.jobStartedAt`, else a repair / remerge binding) is refused the same way when an operator
+ * dropped the branch at or after the start of that job (merge-train-operator-drop.mts).
  * `ticket.rearm` (merge-train-head-refusal.mts `RearmRequest`, default `main-moved`): a `flake-retry` re-arms a failed
  * same head ONCE despite an unmoved main and records it on the ticket (`flakeRearmSha`; kernel-branch-flake-retry.mts).
  * Pre-enqueue standing (pre-enqueue-deferral.mts, the verdict ledger beside the queue file): a head whose last
@@ -424,9 +438,11 @@ export function enqueueBranch(
     // A bound re-enqueue re-checks its park decision HERE, under the lock: an orphan repair dispatched before an
     // operator parked the ticket (merge-train-repair-binding), or a moved head read off a failed ticket an operator
     // dropped / parked since (merge-train-moved-head-binding), never re-arms it.
-    const refused = parkBinding
-      ? repairEnqueueRefusal(cur, parkBinding)
-      : moved && movedHeadEnqueueRefusal(cur, moved)
+    const refused =
+      operatorDropRefusal(q, branch, ticket.jobStartedAt ?? parkBinding?.dispatchedAt ?? null) ??
+      (parkBinding
+        ? repairEnqueueRefusal(cur, parkBinding)
+        : moved && movedHeadEnqueueRefusal(cur, moved))
     if (refused) return { ...cur, enqueued: false, refused } as EnqueueResult
     if (cur?.sha !== sha) refuseWhileLanding(cur, `enqueue of ${sha.slice(0, 12)}`)
     const standing = preEnqueueStanding(dirname(file), branch, sha)

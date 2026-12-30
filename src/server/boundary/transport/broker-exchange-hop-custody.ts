@@ -112,6 +112,8 @@ export interface ExchangeHopState {
   quiesceAdmitted: boolean
   /** The hop is an expiry sent under a superseded persona credential generation (custody generation check). */
   evidenceInvalid: 'stale_generation' | null
+  /** The hop's refusal may be the answer to nobody signed in (`ForkSentinelResult`). */
+  sessionDoubt: boolean
   /** The persona round lease the exchange rides (`null` = no persona, or the shared persona session). */
   personaLease: PersonaRoundLease | null
   /** DJ-RCP S2: the exchange's jar lineage across its hops (`stampHopJarLineage`, minted at projection). */
