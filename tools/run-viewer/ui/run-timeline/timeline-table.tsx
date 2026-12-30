@@ -8,6 +8,7 @@ import type { RunTimeline } from '../../../../src/actions/run-timeline.ts'
 import { Icon } from '../../../../src/components/run/icons.tsx'
 import type { IconName } from '../../../../src/components/run/icons.tsx'
 import { cn } from '../../../../src/components/run/tw.ts'
+import { failedTurnsText } from './failed-turn-reasons.ts'
 import type { FailedTurnLine } from './failed-turn-reasons.ts'
 import {
   barOf,
@@ -25,10 +26,10 @@ import type { ChatPlace, RowStatus, TimeAxis, TimelineRow } from './model.ts'
 
 /** The minimum widths fit beside the side panel's default width in a 1440px window (`side-panel.tsx`). */
 const COLUMNS =
-  'grid min-w-[852px] grid-cols-[minmax(208px,1.5fr)_minmax(148px,.6fr)_minmax(150px,.8fr)_104px_92px_minmax(150px,2fr)]'
+  'grid min-w-[852px] grid-cols-[minmax(200px,1.5fr)_minmax(156px,.6fr)_minmax(150px,.8fr)_104px_92px_minmax(150px,2fr)]'
 /** Time fits "13 min work (8 min reading code), 12 min waiting" in a 1440px window, and no more: Result gets the rest. */
 const SPLIT_COLUMNS =
-  'grid min-w-[852px] grid-cols-[minmax(208px,1.5fr)_minmax(148px,.5fr)_minmax(150px,1fr)_104px_minmax(92px,1.5fr)_minmax(150px,1.5fr)]'
+  'grid min-w-[852px] grid-cols-[minmax(200px,1.5fr)_minmax(156px,.5fr)_minmax(150px,1fr)_104px_minmax(92px,1.5fr)_minmax(150px,1.5fr)]'
 const CELL = 'flex min-w-0 items-center px-2.5'
 
 const WAIT_BAR = 'bg-fg-subtle/35'
@@ -51,6 +52,44 @@ export function StatusLabel({ status }: { status: RowStatus }) {
         {status.label}
       </span>
     </span>
+  )
+}
+
+/** The status of an agent with failed turns: it opens and closes their list, and leaves the chat to the rest of the row. */
+function StatusButton({
+  status,
+  failedTurnCount,
+  isOpen,
+  tabIndex,
+  onClick,
+}: {
+  status: RowStatus
+  failedTurnCount: number
+  isOpen: boolean
+  /** Tab goes from the row the keyboard is on to its status, not through every agent's. */
+  tabIndex: 0 | -1
+  onClick: (event: MouseEvent) => void
+}) {
+  return (
+    <button
+      type="button"
+      aria-label={`Show ${failedTurnsText(failedTurnCount)}`}
+      aria-expanded={isOpen}
+      title={status.label}
+      tabIndex={tabIndex}
+      className={cn(
+        '-mx-1.5 inline-flex h-5 min-w-0 cursor-pointer items-center gap-1 rounded-[4px] border-0',
+        'bg-transparent pl-1.5 pr-1 font-normal text-fg-subtle shadow-none hover:bg-press hover:text-fg',
+      )}
+      onClick={onClick}
+      // Enter presses the button; on the row it opens the chat.
+      onKeyDown={event => {
+        if (event.key === 'Enter') event.stopPropagation()
+      }}
+    >
+      <StatusLabel status={status} />
+      <Icon name={isOpen ? 'chevU' : 'chevD'} size={10} className="flex-none" />
+    </button>
   )
 }
 
@@ -138,6 +177,11 @@ export function TimelineTable({
     else if (action.kind === 'open_chat') onOpenChat(action.agentId, null)
     else if (action.kind === 'open_chat_part') onOpenChat(action.agentId, action.place)
   }
+  /** The status of an agent with failed turns. It keeps the keyboard, so that the same key closes the list again. */
+  const onStatusClick = (event: MouseEvent, row: TimelineRow) => {
+    event.stopPropagation()
+    onOpenChange(withRowOpen(open, row.id, !expandedOf(row)))
+  }
   /** The arrow of a row that opens a chat: the rest of that row leaves its sub-steps alone. */
   const onArrowClick = (event: MouseEvent, row: TimelineRow) => {
     event.stopPropagation()
@@ -213,7 +257,17 @@ export function TimelineTable({
                 onArrowClick={event => onArrowClick(event, row)}
               />
               <span role="gridcell" className={cn(CELL, 'border-r border-line')}>
-                {row.status.tone !== 'waiting' && <StatusLabel status={row.status} />}
+                {row.failedTurnCount !== undefined ? (
+                  <StatusButton
+                    status={row.status}
+                    failedTurnCount={row.failedTurnCount}
+                    isOpen={expandedOf(row) === true}
+                    tabIndex={row === active ? 0 : -1}
+                    onClick={event => onStatusClick(event, row)}
+                  />
+                ) : (
+                  row.status.tone !== 'waiting' && <StatusLabel status={row.status} />
+                )}
               </span>
               <span role="gridcell" data-result="" className={cn(CELL, 'border-r border-line')}>
                 {row.result !== null && (
@@ -280,10 +334,6 @@ function FailedTurnCell({
   )
 }
 
-/** What the arrow of a row that opens a chat shows or hides. */
-const underRow = ({ level }: TimelineRow): string =>
-  level === 2 ? 'the failed turns of this agent' : 'the steps of this review'
-
 function NameCell({
   row,
   stepHref,
@@ -294,7 +344,8 @@ function NameCell({
   onArrowClick: (event: MouseEvent) => void
 }) {
   const { action, name } = row
-  const expanded = expandedOf(row)
+  // An agent's failed turns open from its status.
+  const expanded = row.failedTurnCount === undefined ? expandedOf(row) : null
   const isChatWithSteps = action.kind === 'open_chat' && expanded !== null
   const isChatPlaceWithSteps = action.kind === 'open_chat_part' && expanded !== null
   const arrow = expanded !== null && <Icon name={expanded ? 'chevD' : 'chevR'} size={12} />
@@ -310,7 +361,7 @@ function NameCell({
           // By keyboard, the arrow keys of the row do the same.
           <span
             data-arrow=""
-            title={`${expanded ? 'Hide' : 'Show'} ${underRow(row)}`}
+            title={`${expanded ? 'Hide' : 'Show'} the steps of this review`}
             className="-mx-1.5 inline-flex h-[25px] w-6 flex-none items-center justify-center hover:text-fg"
             onClick={onArrowClick}
           >

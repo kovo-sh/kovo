@@ -34,7 +34,8 @@ import {
   slowLine,
   vmEngine,
 } from './helpers/lab-start-engine.mjs'
-import { startForTest, THE_TEST_RUNS } from './helpers/spawn-async.ts'
+import { heldIn } from './helpers/cheap-starts-lab-docker.ts'
+import { startForTest } from './helpers/spawn-async.ts'
 
 describe('a stop while Docker starts the labs again', { concurrency: true }, () => {
   test(
@@ -142,19 +143,12 @@ describe('a stop while Docker starts the labs again', { concurrency: true }, () 
           const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' })
           if (args[0] === 'rm') {
             removing.push(pc.running(), pc.toStart())
-            pc.save(pc.containers().filter(c => !args.includes(c.id)))
+            pc.remove(args)
           }
           if (args[0] === 'ps' && args[1] !== '-aq') return pc.port.docker(args)
           // The lab has only containers: no network, volume, port relay or builder.
           const ofLab = args[0] === 'ps' && args.at(-1) === `label=${PROJECT_LABEL}=${LAB}`
-          return ok(
-            ofLab
-              ? pc
-                  .containers()
-                  .map(c => c.id)
-                  .join('\n')
-              : '',
-          )
+          return ok(ofLab ? pc.ids().join('\n') : '')
         }
         const result = await duringStart(pc, () =>
           remove({ ...pc.port, docker, kovoProject: 'kovo' }, pc.home),
@@ -226,7 +220,7 @@ describe('a stop while Docker starts the labs again', { concurrency: true }, () 
       ])
         await assert.rejects(end(), TypeError, String(end))
       assert.deepEqual(pc.toStart(), ['a', 'b', 'c'])
-      assert.equal(pc.containers().length, 3)
+      assert.equal(pc.ids().length, 3)
     },
   )
 
@@ -336,7 +330,7 @@ describe('a stop while Docker starts the labs again', { concurrency: true }, () 
       // Another stop has the turn meanwhile.
       pc.set('held')
       const turn = `${pc.p.labsToStart}.turn`
-      const wait = `: >${pc.dir}/has-turn; while [ -e ${pc.dir}/held ] && ${THE_TEST_RUNS}; do sleep 0.02; done`
+      const wait = `${heldIn(pc.dir)}\nheld held has-turn`
       const other = pc.exec('flock', [turn, 'sh', '-c', wait])
       await pc.until(() => existsSync(join(pc.dir, 'has-turn')))
       time.at(10, () => pc.clear('held'))
