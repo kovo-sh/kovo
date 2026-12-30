@@ -6,7 +6,8 @@
  */
 import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import { isHttp2xx } from '../fact-graph/predicates.ts'
-import type { FactExchange } from '../fact-graph/types.ts'
+import type { EvidenceFactGraph, FactExchange } from '../fact-graph/types.ts'
+import { followedLoginBounceLandings } from '../support/anon-replay-refusal.ts'
 import { leafVisitor, walkJsonBounded } from '../support/bounded-json-walk.ts'
 import { evaluateObligationTree, need } from '../primitives/index.ts'
 import { assertNever } from '../wire-body-dispatch.ts'
@@ -53,6 +54,31 @@ const jsonKeys = (root: unknown, out: Set<string>): void => {
 }
 /** One request-plane token of the anonymous probe: a path segment, a query / body key, or a query / body value. */
 export type ProbeToken = { readonly at: 'segment' | 'key' | 'value'; readonly text: string }
+/** The raw path segments of `f`'s request path. */
+const rawSegments = (f: FactExchange): string[] => objPath(f).split('/').filter(Boolean)
+/**
+ * `f` is a wire-proven followed login bounce ({@link followedLoginBounceLandings}) that speaks for the probe's own auth
+ * layer. An app may guard its HTML pages by cookie and its API by a header, and the page guard ignores that header, so
+ * a bounce there says nothing about it. The bounce must therefore be on the owner anchor's operation, and the probe's
+ * path must be the bounced path itself or its direct child (`POST /posts` then `GET /posts/7`, never `/app` then
+ * `/app/api/posts/7`). The caller checks the arm's strict credential-free identity and its authority.
+ */
+export function bouncedOnProbePlane(
+  f: FactExchange,
+  graph: EvidenceFactGraph,
+  anchorFact: FactExchange,
+  probeFact: FactExchange,
+): boolean {
+  const bounced = rawSegments(f),
+    probed = rawSegments(probeFact)
+  return (
+    f.operationKey === anchorFact.operationKey &&
+    bounced.length > 0 &&
+    (probed.length === bounced.length || probed.length === bounced.length + 1) &&
+    bounced.every((s, i) => s === probed[i]) &&
+    followedLoginBounceLandings(f, graph) !== null
+  )
+}
 /** Subdelimiter- and non-alphanumeric-split runs of one path segment (zero regexes). */
 function segSubtokens(s: string): string[] {
   const out: string[] = []

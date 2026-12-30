@@ -4,8 +4,9 @@
  * probe both settle through: an anonymous read of a fresh seed object whose setup write was auth-guarded and on which a
  * named non-principal_b tenant is denied. DJ-K1: the probe's request headers carry wire-attested credential provenance
  * (never a header-name wordlist): every pair is host-volatile, the authority, or carried verbatim, all together, by ONE
- * credential-free anonymous request the server refused `401` on the probe's authority; an anchor-response id (W5-L3
- * file body, HTML href) binds only with a peer `403` capability-URL witness.
+ * credential-free anonymous request the server refused on the probe's authority (a `401`, or a followed login bounce on
+ * the probe's own auth layer, {@link bouncedOnProbePlane}; never a `403`); an anchor-response id (W5-L3 file body, HTML
+ * href) binds only with a peer `403` capability-URL witness.
  */
 import { mutationMayHaveCommitted } from '../fact-graph/builder.ts'
 import {
@@ -115,6 +116,7 @@ import {
   sealFacts,
 } from '../support/missing-authentication-request-authority.ts'
 import {
+  bouncedOnProbePlane,
   capabilitySized,
   credParts,
   declaredKeys,
@@ -193,8 +195,8 @@ const selfAttested = (k: string, v: unknown, body: string): boolean => {
 /**
  * Wire-attested header provenance of the anonymous probe: `attested` carries the probe's own non-self-attested header
  * pairs ({@link pairKey}), all of which ONE credential-free, fresh anonymous request of `round` sent together while the
- * server refused it `401` on the probe's authority. Pairs are never unioned across controls: two halves of a multi-header
- * credential each refused alone say nothing about the pair together.
+ * server refused it on the probe's authority: a `401`, or a {@link bouncedOnProbePlane} login bounce. Pairs are never unioned
+ * across controls: two halves of a multi-header credential each refused alone say nothing about the pair together.
  */
 type UnauthHeaderProvenance =
   | { readonly kind: 'attested'; readonly pairs: ReadonlySet<string> }
@@ -205,6 +207,7 @@ function unauthHeaderProvenance(
   probe: Ex,
   probeFact: FactExchange,
   probeBody: string,
+  anchorFact: FactExchange,
   round: readonly Ex[],
 ): UnauthHeaderProvenance {
   const need = new Set(
@@ -217,11 +220,11 @@ function unauthHeaderProvenance(
   const auth = authorityOf(probeFact, rawHdr(probe, 'host'))
   const witnessed = round.some(x => {
     const f = graph.exchangesById.get(oracleFactId(x))
+    if (!f || isStale(x) || authorityOf(f, rawHdr(x, 'host')) !== auth) return false
+    const arm = anonArmOf(x, f, graph)
     if (
-      !f ||
-      isStale(x) ||
-      authorityOf(f, rawHdr(x, 'host')) !== auth ||
-      !isAnonReplayRefused(anonArmOf(x, f, graph), UNAUTHENTICATED, false)
+      !isAnonReplayRefused(arm, UNAUTHENTICATED, false) &&
+      !(isCredentialFreeAnon(arm) && bouncedOnProbePlane(f, graph, anchorFact, probeFact))
     )
       return false
     const carried = new Set(Object.entries(x.requestHeaders ?? {}).map(([k, v]) => pairKey(k, v)))
@@ -440,7 +443,7 @@ export function assessUnauthClaim(
     ...(input.anonExchanges ?? []),
     ...(input.transcript ?? []),
   ].filter((ex): ex is Ex => !!ex && oracleFactId(ex) !== oracleFactId(probe))
-  const prov = body ? unauthHeaderProvenance(probe, probeFact, body.text, round) : null
+  const prov = body ? unauthHeaderProvenance(probe, probeFact, body.text, anchorFact, round) : null
   if (!body || normStr(probe.origin).includes('@') || prov?.kind !== 'attested')
     return rejectUnauth('unauth_probe_not_credential_free')
   const principals = [
