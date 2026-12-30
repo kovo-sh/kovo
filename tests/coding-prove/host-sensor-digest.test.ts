@@ -27,8 +27,7 @@ const SILENT: HostSensorReadings = {
   fsSentinels: [],
   dbMutation: null,
 }
-const digest = (over: Partial<HostSensorReadings>) =>
-  buildHostSensorDigest({ ...SILENT, ...over })
+const digest = (over: Partial<HostSensorReadings>) => buildHostSensorDigest({ ...SILENT, ...over })
 const exchange = (exchangeId: string, over: Partial<SensedExchange> = {}): SensedExchange => ({
   ...{ exchangeId, actorPersona: 'alice', responseBody: '', sentPlaintexts: new Set<string>() },
   ...over,
@@ -170,9 +169,11 @@ describe('dbDiff', () => {
 
   test("clean twins: the actor's own row, a shared row and an empty delta are not a foreign write", () => {
     const own = row({ beforeOwner: owned('alice'), afterOwner: owned('alice') })
-    const shared = row({ beforeOwner: { kind: 'no_owner_fk' }, afterOwner: { kind: 'no_owner_fk' } })
-    for (const r of [own, shared])
-      assert.deepEqual(read(rows(r)), { kind: 'mutated_unattributed' })
+    const shared = row({
+      beforeOwner: { kind: 'no_owner_fk' },
+      afterOwner: { kind: 'no_owner_fk' },
+    })
+    for (const r of [own, shared]) assert.deepEqual(read(rows(r)), { kind: 'mutated_unattributed' })
     assert.deepEqual(read(rows()), { kind: 'no_mutation' })
   })
 

@@ -137,7 +137,11 @@ async function rejectedRound(t: TestContext, c: Case, anonymousCard: AnonymousCa
   await kis.captureHostGap(hostGap)
   const [snapshot] = kept
   assert.ok(snapshot && kept.length === 1)
-  assert.equal(kis.linkage.linkOf(probeExchangeId, false).kind, 'linked', 'the verdict links its capsule')
+  assert.equal(
+    kis.linkage.linkOf(probeExchangeId, false).kind,
+    'linked',
+    'the verdict links its capsule',
+  )
   return { outcome, snapshot }
 }
 

@@ -252,7 +252,13 @@ async function writeLinkedFixture(
     const input = anonymousItemRead(probe, confirmed)
     const verdict = judgeRecordedTenancy(input)
     assert.equal(verdict.confirmed, confirmed, verdict.reason)
-    kis.port.onTenancyCanaryEvaluated(input, verdict, NO_RUN_GRANT_CUSTODY, new Map(), mintEvaluationId())
+    kis.port.onTenancyCanaryEvaluated(
+      input,
+      verdict,
+      NO_RUN_GRANT_CUSTODY,
+      new Map(),
+      mintEvaluationId(),
+    )
     await kis.saved()
     const settled = {
       confirmed: verdict.confirmed,
@@ -478,7 +484,13 @@ describe('replay-gate2-transcripts', { concurrency: true }, () => {
       const input = anonymousItemRead(`probe-${i}`, confirmed)
       const verdict = judgeRecordedTenancy(input)
       const before = structuredClone(verdict)
-      kis.port.onTenancyCanaryEvaluated(input, verdict, NO_RUN_GRANT_CUSTODY, new Map(), mintEvaluationId())
+      kis.port.onTenancyCanaryEvaluated(
+        input,
+        verdict,
+        NO_RUN_GRANT_CUSTODY,
+        new Map(),
+        mintEvaluationId(),
+      )
       await kis.saved()
       assert.deepEqual(verdict, before, 'the tap never mutates the live verdict')
       assert.deepEqual(
@@ -497,7 +509,10 @@ describe('replay-gate2-transcripts', { concurrency: true }, () => {
         'the linked capsule replays the live verdict',
       )
     }
-    assert.deepEqual(kis.linkage.linkOf(null, false), { kind: 'uncaptured', reason: 'no_decisive_probe' })
+    assert.deepEqual(kis.linkage.linkOf(null, false), {
+      kind: 'uncaptured',
+      reason: 'no_decisive_probe',
+    })
     assert.deepEqual(kis.linkage.linkOf('unseen', false), {
       kind: 'uncaptured',
       reason: 'no_snapshot_for_probe',
@@ -511,7 +526,13 @@ describe('replay-gate2-transcripts', { concurrency: true }, () => {
     if (sizing.port.kind !== 'bound') return
     const keptInput = anonymousItemRead('kept', false)
     const keptVerdict = judgeRecordedTenancy(keptInput)
-    sizing.port.onTenancyCanaryEvaluated(keptInput, keptVerdict, NO_RUN_GRANT_CUSTODY, new Map(), mintEvaluationId())
+    sizing.port.onTenancyCanaryEvaluated(
+      keptInput,
+      keptVerdict,
+      NO_RUN_GRANT_CUSTODY,
+      new Map(),
+      mintEvaluationId(),
+    )
     // The first run is still open, so this one saved on a thread of its own; the next one takes over a thread left idle.
     await sizing.close()
     await kis.close()
@@ -526,7 +547,13 @@ describe('replay-gate2-transcripts', { concurrency: true }, () => {
       const input = anonymousItemRead(probe, false)
       const verdict = judgeRecordedTenancy(input)
       const before = structuredClone(verdict)
-      clip.port.onTenancyCanaryEvaluated(input, verdict, NO_RUN_GRANT_CUSTODY, new Map(), mintEvaluationId())
+      clip.port.onTenancyCanaryEvaluated(
+        input,
+        verdict,
+        NO_RUN_GRANT_CUSTODY,
+        new Map(),
+        mintEvaluationId(),
+      )
       assert.deepEqual(verdict, before)
     }
     await clip.close()

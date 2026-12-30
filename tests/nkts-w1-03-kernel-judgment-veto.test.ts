@@ -221,7 +221,9 @@ test('persistV11Kis returns its result and names the lost probe', async () => {
   assert.deepEqual(uncaptured, { ...failure, probe: null })
   assert.deepEqual(reported, [lost, uncaptured])
   assert.equal(
-    await persistV11Kis({ ...ctx, kisSink: () => undefined }, mintEvaluationId(), ORACLE, () => replayable()),
+    await persistV11Kis({ ...ctx, kisSink: () => undefined }, mintEvaluationId(), ORACLE, () =>
+      replayable(),
+    ),
     null,
   )
   await saves.close()

@@ -141,12 +141,18 @@ test('linkOf names a ceiling clip distinctly from a plain capture gap', async ()
     mintEvaluationId(),
   )
   await roomy.close()
-  assert.equal(roomy.linkage.linkOf('probe-open', judgeRecordedTenancy(input).confirmed).kind, 'linked')
+  assert.equal(
+    roomy.linkage.linkOf('probe-open', judgeRecordedTenancy(input).confirmed).kind,
+    'linked',
+  )
   assert.deepEqual(roomy.linkage.linkOf('unseen', false), {
     kind: 'uncaptured',
     reason: 'no_snapshot_for_probe',
   })
-  assert.deepEqual(roomy.linkage.linkOf(null, false), { kind: 'uncaptured', reason: 'no_decisive_probe' })
+  assert.deepEqual(roomy.linkage.linkOf(null, false), {
+    kind: 'uncaptured',
+    reason: 'no_decisive_probe',
+  })
 
   // A ceiling that admits exactly the first capsule's full persisted bytes: the second never overshoots it.
   const tight = memorySeam()
@@ -175,12 +181,19 @@ test('linkOf names a ceiling clip distinctly from a plain capture gap', async ()
   }
   await clip.close()
   assert.equal(tight.rows.length, 1)
-  assert.equal(clip.linkage.linkOf('kept', judgeRecordedTenancy(tenancyInput('kept')).confirmed).kind, 'linked', 'a pre-clip capsule stays linked')
+  assert.equal(
+    clip.linkage.linkOf('kept', judgeRecordedTenancy(tenancyInput('kept')).confirmed).kind,
+    'linked',
+    'a pre-clip capsule stays linked',
+  )
   assert.deepEqual(clip.linkage.linkOf('clipped', false), {
     kind: 'uncaptured',
     reason: 'storage_ceiling_clipped',
   })
-  assert.deepEqual(clip.linkage.linkOf(null, false), { kind: 'uncaptured', reason: 'no_decisive_probe' })
+  assert.deepEqual(clip.linkage.linkOf(null, false), {
+    kind: 'uncaptured',
+    reason: 'no_decisive_probe',
+  })
   assert.equal(tight.counters.get('kis.run_storage_ceiling_clipped'), 1)
   assert.equal(tight.events.filter(k => k === 'kis.run_storage_ceiling_clipped').length, 1)
 })
@@ -220,7 +233,10 @@ test("the run ceiling admits a capsule's externalized bodies before writing: no 
     kind: 'uncaptured',
     reason: 'storage_ceiling_clipped',
   })
-  assert.equal(kis.linkage.linkOf('small', judgeRecordedTenancy(tenancyInput('small')).confirmed).kind, 'linked')
+  assert.equal(
+    kis.linkage.linkOf('small', judgeRecordedTenancy(tenancyInput('small')).confirmed).kind,
+    'linked',
+  )
   assert.equal(run.counters.get('kis.run_storage_ceiling_clipped'), 1)
   assert.equal(run.events.filter(k => k === 'kis.run_storage_ceiling_clipped').length, 1)
 })

@@ -6,6 +6,7 @@
 import assert from 'node:assert/strict'
 import { describe, test, type TestContext } from 'node:test'
 import { seamKernelSnapshotPort } from '../../src/server/engine/coding-swarm/seam-role-witness-port.ts'
+import { ContractViolationError } from '../../src/server/core/contracts/index.ts'
 import { createKernel } from '../../src/server/kernel/index.ts'
 import type { KernelInputSnapshotInsert } from '../../src/server/store.ts'
 import {
@@ -26,7 +27,9 @@ import { anonymousItemRead } from '../helpers/anonymous-read-round.ts'
 import { createTestExecutionSeam } from '../helpers/seam-test-factory.ts'
 import { withKisReadBack } from '../helpers/kis-read-back.ts'
 
-const CONTRACT = /verify\.prove\.one_snapshot_per_evaluation/
+const ONE_SNAPSHOT = 'verify.prove.one_snapshot_per_evaluation'
+const breaches = (err: unknown): boolean =>
+  err instanceof ContractViolationError && String(err.violation.id) === ONE_SNAPSHOT
 const NO_CUSTODY = runGrantIsolationCustodyOf(undefined, '')
 
 /** The run's real snapshot port over a store that names each row as `idOf` says (`null`: the insert fails). */
@@ -153,7 +156,7 @@ describe('fail closed', () => {
     const { kis, judge } = run(() => 'kis-same')
     judge('p', true)()
     judge('q', true)()
-    await assert.rejects(kis.saved(), CONTRACT)
+    await assert.rejects(kis.saved(), breaches)
     await kis.close()
   })
 
@@ -163,7 +166,7 @@ describe('fail closed', () => {
     const taps = tapsOfEvaluation(bound, mintEvaluationId())
     for (let i = 0; i < 2; i++)
       taps.onTenancyCanaryEvaluated(input, judgeRecordedTenancy(input), NO_CUSTODY, new Map())
-    await assert.rejects(kis.saved(), CONTRACT)
+    await assert.rejects(kis.saved(), breaches)
     await kis.close()
   })
 
@@ -173,8 +176,8 @@ describe('fail closed', () => {
     const snapshotId = 'kis-1' as SnapshotId
     const capsule = { kind: 'capsule', snapshotId, confirmed: true } as const
     ledger.bindEvaluation(first, ['p', 'p'], capsule)
-    assert.throws(() => ledger.bindEvaluation(second, ['q'], capsule), CONTRACT)
-    assert.throws(() => ledger.bindEvaluation(first, ['q'], { kind: 'kernel_direct' }), CONTRACT)
+    assert.throws(() => ledger.bindEvaluation(second, ['q'], capsule), breaches)
+    assert.throws(() => ledger.bindEvaluation(first, ['q'], { kind: 'kernel_direct' }), breaches)
     assert.deepEqual(ledger.evaluationsOn('p'), [capsule])
     assert.deepEqual(ledger.evaluationsOn('q'), [])
     assert.deepEqual(ledger.snapshotOf('q', false), { kind: 'missing' })
