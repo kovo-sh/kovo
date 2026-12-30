@@ -106,6 +106,8 @@ export type SourceReviewExclusion =
   | 'highest_ranked_actor_only'
   /** An earlier close acquitted the same case on the same evidence (`acquittal-cache.ts`). */
   | 'already_acquitted'
+  /** An earlier close convicted the same case on the same evidence, and its row stands (`conviction-cache.ts`). */
+  | 'already_judged'
 
 /** Why an entry was excluded; a polluted lead keeps what polluted each of its witnesses, in witness order. */
 type ExclusionCause =
@@ -127,6 +129,8 @@ export type ReviewIntake =
       readonly shownDenials: readonly string[]
       /** The keys of the identity reads the case shows (`shownIdentityKeysOf`). */
       readonly shownIdentityKeys: readonly string[]
+      /** The recorded exchanges of the suspected grants the case shows: evidence of its conviction key. */
+      readonly suspectedGrantIds: readonly string[]
     }
   | {
       readonly kind: 'refused'
@@ -161,7 +165,7 @@ export interface BoardLeadPost {
   readonly text: string
 }
 
-/** What the run left besides its leads, and the acquittals of earlier closes. */
+/** What the run left besides its leads, and what earlier closes decided. */
 export interface SourceReviewFactsOfRun {
   readonly boardLeads: readonly BoardLeadPost[]
   /** The run's known routes: a lead is shown under the declared one its probe names. */
@@ -172,6 +176,8 @@ export interface SourceReviewFactsOfRun {
   }[]
   /** The keys of every sealed effect an earlier close acquitted (`acquittal-cache.ts`). */
   readonly acquitted: ReadonlySet<string>
+  /** The keys of every conviction an earlier close recorded (`conviction-cache.ts`). */
+  readonly convicted: ReadonlySet<string>
 }
 
 /** One witness as its lead names it (with the provenance of its own attempt) and its capsule, read back. */
@@ -357,6 +363,7 @@ export function exclusionDetailOf(entry: ExcludedIntake): string | null {
     case 'unwitnessed_source_only':
     case 'highest_ranked_actor_only':
     case 'already_acquitted':
+    case 'already_judged':
       return null
     default:
       return assertNever(entry, 'ExclusionCause')
@@ -561,18 +568,20 @@ function decideLead(
   const { witness, settled, observedDenials, shown, suspectedGrants } = choice
   const { snapshot, caseLead } = witness
   const { secrets } = input
+  const suspectedGrantIds = suspectedGrants.map(f => f.exchangeId)
   const doc = defenseCaseDocOf(
     {
       ...{ lead: caseLead, secrets, draw, observedDenials },
       snapshot: besideGrants(snapshot, suspectedGrants),
     },
     shown,
-    suspectedGrants.map(f => f.exchangeId),
+    suspectedGrantIds,
   )
   return {
     kind: 'review',
     ...reviewRefOf(lead, choice),
     shownIdentityKeys: shownIdentityKeysOf(shown),
+    suspectedGrantIds,
     case: {
       kind: 'sealed_effect',
       doc,

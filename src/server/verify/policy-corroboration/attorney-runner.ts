@@ -4,8 +4,8 @@
  *
  * Per case, the host:
  *   1. decides at `$0` what review it earns (`unified-intake.ts`): a sealed LIVE effect is argued here; a vetoed lead, one
- *      no live effect was sealed for (a board post included), and one an earlier close of the run acquitted on the same
- *      evidence (`acquittal-cache.ts`) are not;
+ *      no live effect was sealed for (a board post included), and one an earlier close of the run acquitted or convicted on
+ *      the same evidence (`acquittal-cache.ts`, `conviction-cache.ts`) are not;
  *   2. projects the blinded case file from the ONE witness picked by host wire facts (an endpoint whose witness settled
  *      `abstain.label_intentionally_open` is never re-argued on another draw) and draws
  *      the per-call `submit_verdict` label permutation (`host-draw.ts`);
@@ -69,6 +69,7 @@ import type {
   WithholdsPriorJudgment,
 } from './blindness.ts'
 import { sealAcquittal } from './acquittal-cache.ts'
+import { convictionKeyOf, type ConvictionKey } from './conviction-cache.ts'
 import type { JudgedAssessment } from './verdict.ts'
 import type { RunAuthority } from './state-pollution.ts'
 import type { SealedEffectSource } from './thin-wire-effect.ts'
@@ -218,13 +219,18 @@ export interface Tier2JudgedPass {
   readonly observedDenialsOf: (lead: StoredVerificationLead) => readonly ObservedDenialFact[]
   /** The leads the plan already settled (empty: none): read while the briefs are built, never after. */
   readonly settledChoices: SettledChoices
-  /** What the run left besides its leads, and the acquittals of its earlier closes. */
+  /** What the run left besides its leads, and what its earlier closes decided. */
   readonly source: SourceReviewFactsOfRun
   /** The run's DB / OS sensor facts (`wire_only`: none bound). */
   readonly effects: SealedEffectSource
   /** The run's own authority changes, which every witness is settled under (`NO_RUN_AUTHORITY`: no run is recorded). */
   readonly authority: RunAuthority
-  readonly record: (lead: StoredVerificationLead, verdict: JudgedAssessment) => void
+  /** `key`: what a later close of the run knows this conviction by. */
+  readonly record: (
+    lead: StoredVerificationLead,
+    verdict: JudgedAssessment,
+    key: ConvictionKey,
+  ) => void
   /** Told of every abstain as its case settles, so an acquittal outlives a crash later in the pass. */
   readonly onAbstain: (abstained: AbstainedOutcome) => void
   /** Told what the pass planned and how each review went; it changes neither. */
@@ -327,18 +333,23 @@ export type BriefedCase = ReviewPacket & {
   readonly bearing: SealedEffectCase['bearing']
 }
 
-/** Record what a case settled on before the wall. */
+/**
+ * Record what a case settled on. After the wall only a conviction is: whoever settles one here had its answer in time (a late
+ * one is no answer, `assessedReviewOf`). An acquittal stays unsettled, so a resumed run asks again.
+ */
 const settle = (
   pass: Tier2JudgedPass,
   reviewed: BriefedCase,
   settled: SettledTier2Outcome,
 ): LeadJudgedOutcome =>
-  pass.signal.aborted ? WALL_EXHAUSTED : recordSettled(pass, reviewed, settled)
+  pass.signal.aborted && settled.review.verdict.tier !== 'judged'
+    ? WALL_EXHAUSTED
+    : recordSettled(pass, reviewed, settled)
 
 /** The one caller of `record`, and of `onAbstain` for an argued case. */
 function recordSettled(
   pass: Tier2JudgedPass,
-  { lead, question, shownDenials, shown }: BriefedCase,
+  { lead, question, shownDenials, shown, entry }: BriefedCase,
   settled: SettledTier2Outcome,
 ): LeadJudgedOutcome {
   const { verdict, reply } = settled.review
@@ -359,7 +370,7 @@ function recordSettled(
       return outcome
     }
     case 'judged':
-      pass.record(lead, verdict)
+      pass.record(lead, verdict, convictionKeyOf(pass.repo.intakeHeadSha, entry))
       return { kind: 'judged' }
     default:
       return assertNever(verdict, 'Tier2Assessment')
@@ -436,6 +447,8 @@ async function waveTwoOf(
   tally: ReviewTally,
 ): Promise<LeadJudgedOutcome> {
   const end = await adjudicateReopened(pass, reopened, tally)
+  // The wall already settled the held case on its first answer (`settleCut`).
+  if (pass.signal.aborted) return WALL_EXHAUSTED
   const second = assessedReviewOf(pass, reopened, end, tally)
   return settle(pass, reopened, settleWaveTwo(first, second.kind === 'assessed' ? second : null))
 }

@@ -10,7 +10,8 @@
  *     review of `sibling-policy-reopen.ts`, as it is when a sibling cited lines it did not read;
  *   - any other answer is settled again by the host gate on the final facts. A conviction that would now show a further
  *     identity read (it may excuse the actor), or an undecided answer beside any new fact, is no answer to this case
- *     either. A conviction that stands is held like an acquittal while a sibling may have cited lines it did not read.
+ *     either. A conviction that stands is held like an acquittal while a sibling may have cited lines it did not read, and
+ *     is recorded even when the pass was aborted meanwhile: it was given in time.
  */
 import {
   adjudicate,
@@ -36,9 +37,23 @@ export interface UnassessedReview {
   readonly outcome: LeadJudgedOutcome
 }
 
-/** What the host makes of one finished conversation. Nothing is recorded here. */
-export function assessedReviewOf(
+/**
+ * What the host makes of a conversation that ended just now. Nothing is recorded here. Once the pass aborted, its lead was
+ * already reported unsettled: a late verdict is never persisted behind the summary.
+ */
+export const assessedReviewOf = (
   pass: ConversationPass,
+  c: BriefedCase,
+  outcome: Adjudication,
+  tally: ReviewTally,
+): AssessedReview | UnassessedReview =>
+  pass.signal.aborted
+    ? { kind: 'unassessed', outcome: WALL_EXHAUSTED }
+    : settledAnswerOf(pass, c, outcome, tally)
+
+/** The same for an answer whenever it was given: one the scan already had stands however the pass ends. */
+function settledAnswerOf(
+  pass: Pick<ConversationPass, 'repo'>,
   { lead, brief, packetSha256, effect, bearing, entry }: BriefedCase,
   outcome: Adjudication,
   { checked }: ReviewTally,
@@ -47,8 +62,7 @@ export function assessedReviewOf(
     kind: 'unassessed',
     outcome: end,
   })
-  // The lead was already reported unsettled at the abort: a late verdict is never persisted behind the summary.
-  if (pass.signal.aborted || outcome.kind === 'wall_exhausted') return unassessed(WALL_EXHAUSTED)
+  if (outcome.kind === 'wall_exhausted') return unassessed(WALL_EXHAUSTED)
   if (outcome.kind === 'not_paid') return unassessed(NOT_PAID)
   if (outcome.kind === 'host_fault') {
     checked(outcome)
@@ -153,12 +167,7 @@ export function resumeFirstReview(
   const identityAdded = c.shownIdentityKeys.some(key => !seenIdentity.has(key))
   if (review.verdict.tier === 'judged' ? identityAdded : factsAdded) return { kind: 'argue_again' }
   // The packet its reviewer read, under the effect and premise the final evidence settles.
-  const settled = assessedReviewOf(
-    pass,
-    { ...c, packetSha256: sealed.packetSha256 },
-    outcome,
-    tally,
-  )
+  const settled = settledAnswerOf(pass, { ...c, packetSha256: sealed.packetSha256 }, outcome, tally)
   return settled.kind === 'assessed'
     ? { kind: 'stands', review: settled, factsAdded: false }
     : { kind: 'argue_again' }

@@ -19,6 +19,7 @@ import {
 } from '../src/server/orchestration/run-session-close.ts'
 import {
   acquittedKeysOf,
+  convictedKeysOf,
   judgedRoutesOf,
   observedDenialsReaderOf,
   sealedEffectsOf,
@@ -125,7 +126,12 @@ async function plannedOver(
     snapshotOf: (_lead: unknown, witness: Parameters<RunEvidence['snapshotOf']>[0]) =>
       evidence.snapshotOf(witness),
     observedDenialsOf: observedDenialsReaderOf(session, evidence, routes),
-    source: { boardLeads: [], acquitted: acquittedKeysOf(session), routes },
+    source: {
+      boardLeads: [],
+      acquitted: acquittedKeysOf(session),
+      convicted: convictedKeysOf(session),
+      routes,
+    },
     ...{ effects: sealedEffectsOf(session), authority: evidence.authority },
     secrets: session.secrets,
   }
