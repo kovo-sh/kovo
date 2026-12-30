@@ -242,8 +242,14 @@ const fullFacts: RootFooterFacts = {
     declaredSpecOps: 2,
     unanchoredSiblingFiles: 1,
     codeGraph: { unvisitedDirs: 1, indexedDirs: 2, unvisitedFiles: 3, indexedFiles: 4 },
+    unplacedGraphql: [],
     openWork: {
       untriedWritesCount: 1,
+      unsentMutatingCount: 1,
+      unsettledWritesCount: 1,
+      unprovedReadsCount: 3,
+      unprovedRedirectsCount: 1,
+      unplacedGraphqlCount: 0,
       unreadSiblingsTotal: 3,
       unreadSiblingDirCount: 2,
       unreadDirsCount: 1,
@@ -267,7 +273,7 @@ describe('typed Root footer legend + delta footer', () => {
     assert.equal(new Set(ROOT_FOOTER_KEYS).size, ROOT_FOOTER_KEYS.length)
   })
 
-  test('first footer full, then left and only changed segments, a dropped segment reads none', () => {
+  test('first footer full, then left, the open counts and only changed segments, a dropped segment reads none', () => {
     const footer = renderRootFooter(fullFacts)
     const left = footer.slice(0, footer.indexOf(' active_children='))
     const first = renderRootFooterDelta(rootFooterSegments(fullFacts), FRESH_ROOT_FOOTER)
@@ -288,16 +294,21 @@ describe('typed Root footer legend + delta footer', () => {
     assert.ok(footer.endsWith(' route_coverage=/kovo-shared/route-coverage.json'), footer)
     assert.equal(footer.includes(origin), false, footer)
     // Spend moved (left only) and nothing else: the delta is the runway, the lab copy still being prepared,
-    // the open work and the coverage file pointer.
+    // the open-surface counts and the coverage file pointer.
+    const open =
+      'unproved_source_routes=4 unproved_cross_persona_2xx=3 (reads=2 writes=1) ' +
+      'unproved_single_persona_2xx=1 (reads=1 writes=0 untried_by_others=1) ' +
+      'unproved_redirect_only=1 (reads=0 writes=1) unsent_mutating_ops=1 (sibling_2xx=1)'
     const pointer =
       'lab_copy=preparing(12s; kovo-run waits for it, spawn_worker and source reading do not) ' +
-      'open_work(untried_2xx_writes=1 unread_siblings=3 in 2 dirs unread_dirs=1) ' +
+      'open_work(untried_2xx_writes=1 unsent_mutating_ops=1 unsettled_2xx_writes=1 unproved_2xx_reads=3 ' +
+      'unproved_3xx_ops=1 unread_siblings=3 in 2 dirs unread_dirs=1 open_leads=1) ' +
       'route_coverage=/kovo-shared/route-coverage.json'
     const spentFacts = { ...fullFacts, spendUsd: 4 }
     const spent = renderRootFooter(spentFacts)
     assert.equal(
       renderRootFooterDelta(rootFooterSegments(spentFacts), first.state).text,
-      `${spent.slice(0, spent.indexOf(' active_children='))} ${pointer}`,
+      `${spent.slice(0, spent.indexOf(' active_children='))} ${open} ${pointer}`,
     )
     const changed = renderRootFooterDelta(
       rootFooterSegments({ ...fullFacts, activeChildren: 3, idleSlots: 1, boardLeads: 0 }),
@@ -305,7 +316,7 @@ describe('typed Root footer legend + delta footer', () => {
     )
     assert.equal(
       changed.text,
-      `${left} active_children=3 idle_worker_slots=1 ${pointer} board_leads=none`,
+      `${left} active_children=3 ${open} idle_worker_slots=1 ${pointer} board_leads=none`,
     )
     // A fresh baseline (checkpoint reset) renders every segment again.
     assert.equal(
@@ -336,15 +347,26 @@ test('spawn_worker documents every row and field of a [worker events] push', () 
       ],
       unprovedServedReads: [],
       singlePersonaServedOps: [],
+      unsentMutatingOps: ['POST /e'],
+      unprovedRedirectOps: [],
+      unplacedGraphqlOps: [],
     },
+    gapDigest: '[surface gap digest] active_children=0 open_work(untried_2xx_writes=1)',
   }
   const [head, ...rows] = renderWorkerEvents(push).split('\n')
   assert.equal(head, '[worker events e1] reports=1 running=1')
+  assert.equal(rows.pop(), push.gapDigest, 'the digest closes the push')
+  assert.ok(!renderWorkerEvents({ ...push, gapDigest: null }).includes('surface gap digest'))
   const names = rows.map(row => /^\w+/.exec(row)![0])
   assert.deepEqual(names, ['report', 'quiet_worker', 'running', 'open_lead', 'frontier'])
   const { description } = SPAWN_WORKER_PI_TOOL
   const fields = [push.reports[0]!, push.frontier, push.frontier.unreadSiblingDirs[0]!]
-  for (const word of ['[worker events]', ...names, ...fields.flatMap(Object.keys)])
+  for (const word of [
+    '[worker events]',
+    '[surface gap digest]',
+    ...names,
+    ...fields.flatMap(Object.keys),
+  ])
     assert.ok(description.includes(word), word)
 })
 

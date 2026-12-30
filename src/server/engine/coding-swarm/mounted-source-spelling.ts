@@ -1,7 +1,8 @@
 /**
  * The mounted spelling of a route the source spells without its base path (`DELETE /users/:id` -> `DELETE /api/users/:id`).
- * A mount is only what the app itself said: the base path of a spec it serves, or a redirect of its own that added one.
- * No prefix is guessed from the shape of the live paths, and no ledger record is re-keyed: only the open-work lists read this.
+ * A mount is what the app itself said (the base path of a spec it serves, or a redirect of its own that added one), or, for
+ * the routes of one handler file only, the prefix two or more of them share on the wire (`handlerMountsOf`). One shared
+ * suffix alone names no mount, and no ledger record is re-keyed: only the open-work lists read this.
  * An app may serve one path both at its root and under a mount. Those are two routes, so a spelling stands for the mounted
  * one only once the app said it is not served as spelled. The live target and each lab fork of it speak for the app, but
  * only for themselves: the answer on the spelling and the one on its mounted twin count as a pair within one universe.
@@ -95,14 +96,69 @@ const isUnservedSourceSpelling = (o: SurfaceOperationRecord): boolean =>
   o.proofs.length === 0 &&
   o.answers.every(a => a.status === 404)
 
+const filesOf = ({ handlers }: SurfaceOperationRecord): string[] => [
+  ...new Set(handlers.map(at => at.slice(0, at.lastIndexOf(':')))),
+]
+
+/**
+ * The mounts each handler file's own routes show: a literal prefix `P` under which two or more of its routes, each answered
+ * only `404` as spelled, drew `2xx` at `P + template` with the same method in the same universe. A live path another file
+ * registered is that file's route, and a template without a literal segment (`/`, `/:id`) matches any path: neither counts.
+ */
+function handlerMountsOf(
+  operations: readonly SurfaceOperationRecord[],
+): (o: SurfaceOperationRecord) => ReadonlySet<string> {
+  interface ServedUnder {
+    readonly prefix: string
+    readonly answers: readonly SurfaceAnswer[]
+    readonly files: readonly string[]
+  }
+  /** Each operation answered `2xx`, by every template that ends its path after a literal prefix. */
+  const served = new Map<string, ServedUnder[]>()
+  for (const o of operations) {
+    const { origin, operation } = o.identity
+    const answers = o.answers.filter(a => a.status >= 200 && a.status < 300)
+    if (answers.length === 0 || !isBare(operation)) continue
+    const segments = operation.template.split('/').slice(1)
+    for (let cut = 1; cut < segments.length && segments[cut - 1] !== ':id'; cut += 1) {
+      const key = placeOf(origin, `${operation.method} /${segments.slice(cut).join('/')}`)
+      const under = { prefix: `/${segments.slice(0, cut).join('/')}`, answers, files: filesOf(o) }
+      served.set(key, [...(served.get(key) ?? []), under])
+    }
+  }
+  /** `<origin> <file>` -> prefix -> the routes that show it. */
+  const shown = new Map<string, Map<string, Set<string>>>()
+  for (const o of operations) {
+    const { origin, operation } = o.identity
+    const isLiteral = operation.template.split('/').some(s => s !== '' && s !== ':id')
+    if (!isLiteral || !isBare(operation) || !isUnservedSourceSpelling(o)) continue
+    for (const { prefix, answers, files } of served.get(placeOf(origin, operation.key)) ?? []) {
+      if (!isObservedPair(o.answers, answers)) continue
+      for (const file of filesOf(o)) {
+        if (files.length > 0 && !files.includes(file)) continue
+        const at = placeOf(origin, file)
+        const byPrefix = shown.get(at) ?? new Map<string, Set<string>>()
+        shown.set(at, byPrefix.set(prefix, (byPrefix.get(prefix) ?? new Set()).add(operation.key)))
+      }
+    }
+  }
+  return o =>
+    new Set(
+      filesOf(o)
+        .flatMap(file => [...(shown.get(placeOf(o.identity.origin, file)) ?? [])])
+        .flatMap(([prefix, routes]) => (routes.size >= 2 ? [prefix] : [])),
+    )
+}
+
 /** A template and, for an item, its collection: a hidden or missing record answers `404` on a path its collection proves live. */
 const withCollection = (template: string): string[] =>
   template.endsWith('/:id') ? [template, template.slice(0, -'/:id'.length) || '/'] : [template]
 
 /**
  * Reads the mounted spellings of each operation: the one the app redirected it to, else, for a source spelling the app
- * does not serve as spelled, every operation an observed mount of its origin joins it to, where a universe that was asked
- * for the spelling answered with any method. Each is a route of its own: what was sent or proved under one mount says
+ * does not serve as spelled, every operation an observed mount of its origin or of its handler file joins it to, where a
+ * universe that was asked for the spelling answered with any method. Each is a route of its own: what
+ * was sent or proved under one mount says
  * nothing of another. `[]`: it stands as spelled (no such operation, or no word yet that the path is not served there).
  */
 export function mountedSpellingsOf(
@@ -146,6 +202,7 @@ export function mountedSpellingsOf(
     const { origin, operation } = record.identity
     observe(origin, operation.template.slice(0, -o.identity.operation.template.length))
   }
+  const mountsOfHandler = handlerMountsOf(operations)
   return o => {
     const to = redirected.get(o)
     if (to !== undefined) return [{ operation: to.identity.operation, record: to }]
@@ -154,7 +211,7 @@ export function mountedSpellingsOf(
     const spelled = answersOn(origin, operation.template)
     // Nested mounts (`/x`, `/x/api`) can join one spelling to the same operation: that is one match, not two.
     const matches = new Map<string, MountedSpelling>()
-    for (const prefix of prefixes.get(origin) ?? []) {
+    for (const prefix of new Set([...(prefixes.get(origin) ?? []), ...mountsOfHandler(o)])) {
       const variant = operation.dispatch === '' ? '' : `?${operation.dispatch}`
       const path = `${joinMountPath(prefix, operation.template)}${variant}`
       const at = surfaceOperationOf(operation.method, path, 'source')

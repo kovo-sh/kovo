@@ -102,9 +102,9 @@ export type FrontierClaim =
 type OperationItem = Extract<FrontierItem, { readonly kind: 'operation' }>
 
 /**
- * Where an open operation stands on the wire, in list order. `unsent_*`: nobody was served and no authenticated persona
- * redirected there, whether no request reached it or every answer was a refusal or a signed-out redirect (one persona's
- * refusal says nothing about the others).
+ * Where an open operation stands on the wire, in list order. `unsent_*`: nobody was served and no telling redirect came
+ * back (`PersonaCoverage`), whether no request reached it or every answer was a refusal or a signed-out bounce (one
+ * persona's refusal says nothing about the others).
  */
 type WireState =
   /** A persona was served an object the host attests a higher-ranked one's, and no round as it settled that. */
@@ -118,9 +118,9 @@ type WireState =
   | 'single_persona_write_unproved'
   | 'redirected_write_unproved'
   | 'single_persona_read_unproved'
+  | 'redirected_read_unproved'
   | 'unsent_write'
   | 'unsent_read'
-  | 'redirected_read_unproved'
 
 /** Distinct personas answered `2xx` there, whatever state drew each answer: it orders rows, never a proof. */
 const servedPersonaCountOf = ({ answeringPersonas }: OpenOperationRow): number =>
@@ -171,9 +171,9 @@ const isServedAcross = (item: OperationItem): boolean => servedPersonaCountOf(it
  * Operations go by wire state: those that served a persona a higher-ranked owner's object; served `2xx` across personas,
  * those of one state universe first; writes that served nobody on a path another operation served, then writes whose
  * input was refused (`400` / `422`); writes served to a single persona, then ones answered only by a redirect, then
- * reads served to a single persona; every other
- * operation that served nobody, the ones an `Allow` header or a `<form>` declared included; reads answered only by a
- * redirect. No access refusal and no prove attempt that left a family open moves a row down. Unsent writes
+ * reads served to a single persona, then ones answered only by a redirect; every other
+ * operation that served nobody, the ones an `Allow` header or a `<form>` declared included. No access
+ * refusal and no prove attempt that left a family open moves a row down. Unsent writes
  * keep the order of `unsentMutating`, the rest theirs.
  */
 export function frontierItemsOf(f: {
@@ -265,10 +265,9 @@ export function frontierItemsOf(f: {
     ...operationsIn('cross_persona_unproved', 'cross_universe_2xx_unproved'),
     ...operationsIn('unsent_write_beside_2xx', 'refused_write_400_422'),
     ...operationsIn('single_persona_write_unproved', 'redirected_write_unproved'),
-    ...operationsIn('single_persona_read_unproved'),
+    ...operationsIn('single_persona_read_unproved', 'redirected_read_unproved'),
     ...operationsIn('unsent_write', 'unsent_read'),
     ...siblings,
-    ...operationsIn('redirected_read_unproved'),
   ]
   const getOnlyLane: FrontierItem[] = [
     ...operations.filter(isUnwritten),

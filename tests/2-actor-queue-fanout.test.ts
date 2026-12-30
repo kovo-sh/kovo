@@ -400,13 +400,14 @@ describe('prompt facts, never gates', () => {
   it('unread directories stay a count beside the untried writes, and a zero count is left out', () => {
     const s = surface()
     s.answer('GET /summary', 'mia', 200)
-    assert.equal(renderOpenWorkCounts(s.adapter.tally().openWork), null, 'a served read is no work')
+    const work = () => ({ ...s.adapter.tally().openWork, openLeadsCount: 0 })
+    assert.equal(renderOpenWorkCounts(work()), 'unproved_2xx_reads=1')
     s.answer('POST /summary', 'mia', 201)
-    const { openWork } = s.adapter.tally()
-    assert.equal(renderOpenWorkCounts(openWork), 'untried_2xx_writes=1')
+    const counts = 'untried_2xx_writes=1 unsettled_2xx_writes=1 unproved_2xx_reads=1'
+    assert.equal(renderOpenWorkCounts(work()), counts)
     assert.equal(
-      renderOpenWorkCounts({ ...openWork, unreadDirsCount: 2 }),
-      'untried_2xx_writes=1 unread_dirs=2',
+      renderOpenWorkCounts({ ...work(), unreadDirsCount: 2, openLeadsCount: 3 }),
+      `${counts} unread_dirs=2 open_leads=3`,
     )
   })
 })

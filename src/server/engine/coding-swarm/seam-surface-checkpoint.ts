@@ -37,6 +37,7 @@ const legacyAnswerFields = {
   authenticated: z.boolean(),
   status: z.number().int(),
   locationTemplate: z.string().nullable(),
+  locationCarriesValue: z.literal(true).optional(),
   workerId: z.string(),
   roundId: z.string(),
   wireObservedServedIdParams,
@@ -267,7 +268,10 @@ export function parseSurfaceCheckpoint(
   for (const { origin, op, ...facts } of parsed.data.operations) {
     const identity = identityOf(origin, op)
     if (identity === null) return { kind: 'invalid', reason: 'operation_not_canonical' }
-    operations.push({ identity, ...facts, undeclared2xxActions: [], liveExemplar: null })
+    operations.push({
+      ...{ identity, ...facts },
+      ...{ undeclared2xxActions: [], paramSlots: [], liveExemplar: null },
+    })
   }
   if (new Set(operations.map(o => o.identity.key)).size !== operations.length)
     return { kind: 'invalid', reason: 'operation_repeated' }
