@@ -48,12 +48,7 @@ import { FRESH_STATE, databasesOf } from './fork-db-ports.ts'
 import { createSeamScanRuntime } from './seam-scan-runtime.ts'
 import { storeScratchDir } from './store-scratch-root.ts'
 import { openPrimedStore } from './store-template.ts'
-import {
-  REQUIRE_KVM,
-  VM_HOME,
-  provisionedCloningHost,
-  published,
-} from './vm-host-artifacts.ts'
+import { REQUIRE_KVM, VM_HOME, provisionedCloningHost, published } from './vm-host-artifacts.ts'
 
 const exec = promisify(execFile)
 const HOME = homedir()
@@ -396,7 +391,9 @@ export function registerVmSidecarSuite(): void {
         await new Promise(resolve => setTimeout(resolve, 100))
       const live = await mail(lab.handle.origin)
       assert.match(live, /^"220 /)
-      const out = await lab.runner.forkPortFor(lab.runId, { kind: 'lab' }).fork(t.signal, FRESH_STATE)
+      const out = await lab.runner
+        .forkPortFor(lab.runId, { kind: 'lab' })
+        .fork(t.signal, FRESH_STATE)
       assert.ok(out.kind === 'forked', out.kind)
       assert.deepEqual(await mail(out.fork.origin), live)
       assert.equal(out.fork.entropy.kind, 'independent_boot')
