@@ -96,7 +96,7 @@ import {
 
 const SHARED_SUBJECT_USAGE =
   "kovo.users.disposableUser as the revoked subject, then kovo.probe(fn, { params: { revocationKind: '<kind>' } })"
-import { roundRetryAfterPolicyOf } from './prove-rate-limit-probe.ts'
+import { rateLimitHopSessionOf, roundRetryAfterPolicyOf } from './prove-rate-limit-probe.ts'
 import { dispatchExchange } from './prove-host-dispatch.ts'
 import { runProveWebsocket } from './prove-ws-dispatch.ts'
 import { dispatchBurst, type ProveBurstArm } from './prove-burst.ts'
@@ -290,7 +290,8 @@ export function openRoundSandbox(
     notes,
     console: new ProveConsoleBuffer(t => scrubMintedSecretsFromBody(t, state), core.onCounter),
     session: plan.session,
-    personaSessionOf: personaSessions.sessionOf,
+    personaSessionOf: persona =>
+      rateLimitHopSessionOf(plan.session, personaSessions.sessionOf(persona), persona),
     caller: input.caller ?? RUN_SESSION_CALLER,
     bindings: newProveRoundBindings(input.args ?? {}),
     ...newRoundExecLedgers(),

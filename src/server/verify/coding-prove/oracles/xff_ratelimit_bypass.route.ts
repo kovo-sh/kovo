@@ -17,6 +17,8 @@ export const spec: RouteRow = {
     {
       spec: 'xff_ratelimit_bypass xff_bypass | +witness | baseline > spoofed > spoofedFollowUp postSpoofControl',
       ex: `const search = ip => () => a.fetch('/fixture-a/search', { headers: { 'X-Forwarded-For': ip } })
+// A page that issues a cookie or CSRF token first? Fetch it before the first arm, outside every named control: the
+// anonymous arms then all send the cookies held at the first arm, even when each response sets new ones.
 // One request per call: each repeat of a named slot adds its own request.
 for (let i = 0; i < 3; i++) await kovo.control('baseline', search('203.0.113.7'))
 await kovo.control('spoofed', search('198.51.100.9'))

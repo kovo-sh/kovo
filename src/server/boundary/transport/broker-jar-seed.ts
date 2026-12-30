@@ -4,7 +4,7 @@
  *
  * Split out of `broker-jar.ts` (behavior-preserving); `BrokerJarBase` is the only caller.
  */
-import { sessionScopeOf } from '../../core/auth/principal-binding.ts'
+import { sessionScopeKey, sessionScopeOf } from '../../core/auth/principal-binding.ts'
 import { FORK_JAR_SCOPE } from './broker-contracts.ts'
 import { cloneSeedCsrfTokens, csrfSlotKey } from './broker-jar-csrf.ts'
 import {
@@ -30,7 +30,9 @@ export const isClonedCookie = (entry: JarCookieEntry): boolean => CLONED_COOKIES
  * persona's run-scoped baseline jar, so harvested form tokens and rotated session cookies seed every round while one
  * round's writes never reach a sibling round (nor the baseline, except the token-less gap-fill of
  * `adoptRoundCsrfPair`). A round fork (`forkFromRound`: a `kovo.diff` control / probe page) clones its parent round
- * jar, else the persona baseline that round jar itself clones on first use; the fork never writes back into either.
+ * jar, else the persona baseline that round jar itself clones on first use; the fork never writes back into either. A
+ * round's `frozen_jar` clones its sibling `round_jar` (same jar id: the cookies and CSRF tokens the round holds at that
+ * moment), else the persona baseline.
  */
 export function jarSeedKeys(
   req: JarKeyScope,
@@ -44,6 +46,11 @@ export function jarSeedKeys(
   }
   if (req.sessionGroupRole === 'control' || req.sessionGroupRole === 'probe')
     return [resolveJarKey({ ...req, sessionGroupRole: 'setup' }, grant).jarKey]
+  const scope = sessionScopeOf(req.session)
+  if ((req.sessionGroupRole ?? 'default') === 'default' && scope?.kind === 'frozen_jar') {
+    const session = sessionScopeKey({ kind: 'round_jar', jarId: scope.jarId })
+    return [resolveJarKey({ ...req, session }, grant).jarKey, baseKey]
+  }
   return [
     (req.sessionGroupRole ?? 'default') === 'default' && req.session !== undefined ? baseKey : null,
   ]
