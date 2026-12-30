@@ -41,9 +41,8 @@
  *
  * Usage: node scripts/preflight-node-capabilities.ts [--json] [--no-docker] [--no-browser] [--require-kvm]
  *          [--playwright-exec <path>] [--shared-check-dir <dir>]
- *        node scripts/preflight-node-capabilities.ts --print-headless-shell-dir | --print-git-min
+ *        node scripts/preflight-node-capabilities.ts --print-headless-shell-dir
  *   --print-headless-shell-dir  Print the pinned `chromium_headless_shell-<rev>` dir name (sync-warm-farm parity).
- *   --print-git-min             Print GIT_MIN_VERSION (pool-join.sh parity: one floor for both preflights).
  * Env:   KOVO_WORKER_IMAGE (default kovo-worker:v4), KOVO_TMPDIR (probe scratch root, default ~/.cache/kovo/tmp),
  *        PLAYWRIGHT_BROWSERS_PATH (browser cache, default ~/.cache/ms-playwright).
  * Exit:  0 every enabled check passed, 1 any check failed, 2 usage error.
@@ -93,6 +92,7 @@ import {
   WORKER_SCRATCH_MOUNT_TARGET,
   WORKER_SHARED_MOUNT_TARGET,
 } from '../src/server/runtime/sandbox/worker-backend-mounts.ts'
+import { GIT_MIN_VERSION } from './lib/git-floor.mts'
 import { guestImageGaps } from './lib/guest-image-gaps.mts'
 import type { SnapshotGap } from './lib/guest-image-gaps.mts'
 import { checkNodePin, hostPinVerdict, processRuntime } from './lib/node-runtime-pin.mts'
@@ -106,12 +106,10 @@ const WORKER_UID = 10001
 const BROWSER_OK_TEXT = 'kovo-preflight-ok'
 const BROWSER_DEADLINE_MS = 8_000
 const DOCKER_DEADLINE_MS = 30_000
-/** Relative worktree paths (`extensions.relativeWorktrees`) landed in git 2.48; older git refuses such repos. */
-const GIT_MIN_VERSION = '2.48.0'
 const GIT_DEADLINE_MS = 10_000
 const USAGE =
   'usage: node scripts/preflight-node-capabilities.ts [--json] [--no-docker] [--no-browser] [--require-kvm] ' +
-  '[--playwright-exec <path>] [--shared-check-dir <dir>] | --print-headless-shell-dir | --print-git-min'
+  '[--playwright-exec <path>] [--shared-check-dir <dir>] | --print-headless-shell-dir'
 
 interface Options {
   json: boolean
@@ -119,7 +117,6 @@ interface Options {
   browser: boolean
   requireKvm: boolean
   printHeadlessShellDir: boolean
-  printGitMin: boolean
   playwrightExec: string | null
   sharedCheckDir: string | null
 }
@@ -179,7 +176,6 @@ function parseArgs(argv: readonly string[]): Options {
     browser: true,
     requireKvm: false,
     printHeadlessShellDir: false,
-    printGitMin: false,
     playwrightExec: null,
     sharedCheckDir: null,
   }
@@ -195,7 +191,6 @@ function parseArgs(argv: readonly string[]): Options {
     else if (a === '--no-browser') opts.browser = false
     else if (a === '--require-kvm') opts.requireKvm = true
     else if (a === '--print-headless-shell-dir') opts.printHeadlessShellDir = true
-    else if (a === '--print-git-min') opts.printGitMin = true
     else if (a === '--playwright-exec') opts.playwrightExec = value(i++, a)
     else if (a === '--shared-check-dir') opts.sharedCheckDir = resolve(value(i++, a))
     else throw new Error(`unknown argument: ${a}`)
@@ -661,10 +656,6 @@ async function main(argv: readonly string[]): Promise<number> {
   }
   if (opts.printHeadlessShellDir) {
     process.stdout.write(`${headlessShellDirName()}\n`)
-    return 0
-  }
-  if (opts.printGitMin) {
-    process.stdout.write(`${GIT_MIN_VERSION}\n`)
     return 0
   }
   const started = Date.now()

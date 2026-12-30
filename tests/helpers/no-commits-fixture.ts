@@ -88,12 +88,12 @@ export interface NoCommitsFixture {
 export const fixtureDeps = (root: string): NoCommitsDeps => ({
   repoRoot: join(root, 'repo'),
   git,
-  // Pool off: the checks run here whatever registry the test host has.
-  env: { ...COMPILE_CACHE_ENV, KOVO_TMPDIR: join(root, 'kovo-tmp'), KOVO_POOL_OFF: '1' },
+  // As on a placed pool node: the checks run here whatever registry the test host has.
+  env: { ...COMPILE_CACHE_ENV, KOVO_TMPDIR: join(root, 'kovo-tmp'), KOVO_POOL_REMOTE: '1' },
   inLease: fileInLease,
   say: () => {},
   runHeavy: () => {
-    throw new Error('pool off: nothing is offloaded')
+    throw new Error('placed on a pool node: nothing is offloaded')
   },
 })
 

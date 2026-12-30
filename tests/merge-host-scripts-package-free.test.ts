@@ -23,6 +23,7 @@ const ENTRY_POINTS: readonly string[] = [
   'scripts/merge-batch.mjs',
   'scripts/lib/merge-train-queue.mjs',
   'scripts/lib/merge-train-land.mts',
+  'scripts/lib/merge-train-queued-recheck.mts',
   'scripts/lib/merge-train-kernel-review.mts',
   'scripts/lib/merge-train-manifest-conflict.mts',
   'scripts/lib/merge-train-compose-child.mts',
@@ -50,6 +51,9 @@ const ENTRY_POINTS: readonly string[] = [
   'scripts/run-batch.mjs',
   'scripts/pool-scheduler.mjs',
   'scripts/pool-exec.mjs',
+  'scripts/pool-drift-sync-cron.mts',
+  'scripts/kovo-pool-sync.mjs',
+  'scripts/sync-remote-main.mjs',
   // Timers, landing subscribers and audits.
   'scripts/coord-backlog.mts',
   'scripts/coord-backlog-drainer.mts',

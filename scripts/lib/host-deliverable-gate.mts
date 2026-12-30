@@ -30,7 +30,7 @@ import {
   manifestToWire,
   parseDeliverableCheck,
 } from './cutover-manifest-check.mts'
-import { registryParked } from './host-parked.mts'
+import { hostParked } from './host-parked.mts'
 import type { JobDoneHeavyRunner } from './job-done-offload.mts'
 import { gateVerdict } from './merge-infra-verdict.mts'
 import type { RunResult } from './post-job-remote-offload.mts'
@@ -109,7 +109,7 @@ export function pinnedCheckerBase(repoRoot: string, sha: string, git: Git): stri
 
 /** The checker must leave this host (its registry parks `local`): it parses the tree, and exit_commands may run a test. */
 export function deliverableLeavesHost(env: Env): boolean {
-  return registryParked(env).kind !== 'open'
+  return hostParked(env).kind !== 'open'
 }
 
 /**
