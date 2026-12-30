@@ -10,12 +10,12 @@ import type { CustodyExchange } from './persona-auth-custody-types.ts'
 import { vaultCarried } from './persona-caller-carrier.ts'
 import type { CustodyHost, LivenessTemplate } from './persona-custody-host.ts'
 import type { PersonaLivenessGate } from './persona-liveness-gate.ts'
-import { livenessKey } from './persona-liveness-request.ts'
+import { livenessKey, sameLivenessRequest } from './persona-liveness-request.ts'
 
 /** The custody's stores this reads (`livenessKey` keys for `okGets`). */
 interface RedirectAttributionStores {
   readonly gate: PersonaLivenessGate
-  readonly okGets: ReadonlyMap<string, LivenessTemplate>
+  readonly okGets: Pick<Map<string, LivenessTemplate>, 'get' | 'delete' | typeof Symbol.iterator>
   /** Shared with the death confirmation, so a persona just proven alive is not probed again on every redirect. */
   readonly lastAliveProbeAt: Map<string, number>
 }
@@ -42,6 +42,8 @@ export async function settleUnattributedRedirect(
   if (last !== undefined && host.now() - last < interval) return signal
   const verdict = await s.gate.probe(x, known, null, host)
   if (verdict === 'alive') s.lastAliveProbeAt.set(x.personaKey, host.now())
+  // A stored sibling query that answered dead is no witness any more; `x` itself is dropped by the recovery.
+  if (verdict === 'dead' && !sameLivenessRequest(known, x)) s.okGets.delete(livenessKey(pk, known))
   return verdict === 'dead'
     ? { expired: true, reason: 'login_redirect', redirectTarget: signal.redirectTarget }
     : signal

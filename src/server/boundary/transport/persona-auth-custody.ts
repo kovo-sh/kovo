@@ -354,8 +354,8 @@ export class PersonaAuthCustody {
         : this.reprobeDegraded(x, host)
     const ownVerdict = livenessProbeOutcome(x.status, false, expiry)
     const isGet = x.method.toUpperCase() === 'GET'
-    const knownOk = this.okGets.get(livenessKey(pk, x))
-    if (isGet && ownVerdict === 'dead' && sameLivenessRequest(knownOk, x))
+    // A refused page leaves the live-only `okGets` at once; only one that was known good becomes the template.
+    if (isGet && ownVerdict === 'dead' && this.okGets.delete(livenessKey(pk, x)))
       promoteLiveness(this.liveness, x, host)
     const liveness = await this.gatedLiveness(x, host)
     if (!liveness)
@@ -584,6 +584,8 @@ export class PersonaAuthCustody {
     this.lastDegradedProbeAt.set(pk, host.now())
     if ((await this.gate.probe(x, liveness, null, host)) !== 'alive') return NOT_RECOVERED
     this.lastAliveProbeAt.set(pk, host.now())
+    // The template's death removed it from `okGets`; it answers `2xx` again, so it is a witness again.
+    this.noteOkGet({ ...x, ...liveness }, host)
     this.healed(x, 'liveness_success', null, host)
     return NOT_RECOVERED
   }

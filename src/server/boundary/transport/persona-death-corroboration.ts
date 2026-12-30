@@ -9,7 +9,7 @@ import { personaCredentialCarrier } from './persona-credential-carrier.ts'
 import type { CustodyHost, LivenessTemplate } from './persona-custody-host.ts'
 import type { PersonaDeathAttribution } from './persona-death-attribution.ts'
 import type { PersonaLivenessGate } from './persona-liveness-gate.ts'
-import { sameLivenessRequest } from './persona-liveness-request.ts'
+import { livenessKey, sameLivenessRequest } from './persona-liveness-request.ts'
 
 /** A `2xx` GET template with the wire credential carrier it rode. */
 export type CarriedLivenessTemplate = LivenessTemplate & { readonly carrier: string }
@@ -24,7 +24,8 @@ export const carrierOf = (x: CustodyExchange) =>
   wireCarrierSignature(personaCredentialCarrier(x.persona), x.wireCookies)
 
 /**
- * A previously-`2xx` GET now answering 401 / 419 / 440 becomes the persona's liveness template. The superseded one
+ * A previously-`2xx` GET now answering 401 / 419 / 440 becomes the persona's liveness template (the caller has already
+ * dropped it from `okGets`). The superseded one
  * was not refused: it stays a death-corroboration witness and is restored when it still answers `2xx`.
  */
 export function promoteLiveness(
@@ -45,7 +46,8 @@ export function promoteLiveness(
 /** The custody's stores a corroboration reads, plus the template and alive-probe clock an alive witness re-points. */
 interface DeathCorroborationStores {
   readonly liveness: Pick<Map<string, LivenessTemplate>, 'set'>
-  readonly okGets: ReadonlyMap<string, CarriedLivenessTemplate>
+  /** Only GETs whose latest known answer is `2xx`: one that answers dead is deleted here, a new `2xx` re-admits it. */
+  readonly okGets: Map<string, CarriedLivenessTemplate>
   readonly demotedLiveness: Pick<ReadonlySet<string>, 'has'>
   readonly lastAliveProbeAt: Pick<Map<string, number>, 'set'>
   readonly gate: Pick<PersonaLivenessGate, 'firstGated' | 'probe'>
@@ -60,7 +62,8 @@ interface DeathCorroborationStores {
  * query of the refused endpoint is asked only when no other endpoint is gated: it may share the refusal, yet it is
  * the only witness of an app that serves every page from one script. Carrier
  * parity: the witness's `2xx` rode the SAME wire credential carrier as the failed exchange, so a revoked API
- * bearer is never kept alive by an HTML route a jar cookie session authenticates.
+ * bearer is never kept alive by an HTML route a jar cookie session authenticates. The dead `liveness` and a witness
+ * that answers dead both leave `okGets`, so neither can confirm a later death.
  */
 export async function corroborateDeath(
   s: DeathCorroborationStores,
@@ -70,6 +73,7 @@ export async function corroborateDeath(
 ): Promise<boolean> {
   const pk = x.personaKey
   const carrier = carrierOf(x)
+  s.okGets.delete(livenessKey(pk, liveness))
   const newestFirst = [...s.okGets]
     .filter(
       ([key, t]) =>
@@ -89,7 +93,10 @@ export async function corroborateDeath(
     (await s.gate.firstGated(x, newestFirst.filter(refusedEndpoint), host))
   if (!witness) return (s.attribution.noteWitnessMissing(x, liveness, host), true)
   const verdict = await s.gate.probe(x, witness, null, host)
-  if (verdict === 'dead') return true
+  if (verdict === 'dead') {
+    s.okGets.delete(livenessKey(pk, witness))
+    return true
+  }
   if (verdict === 'alive') {
     s.lastAliveProbeAt.set(pk, host.now())
     const { origin, pathAndQuery, template } = witness
