@@ -16,8 +16,10 @@
  * A cookie name is NOT an identity carrier when its value is trivial, or when it is identical across
  * every persona that holds it while another cookie, at least as strong, is pairwise distinct across
  * those same personas (that other cookie is what tells the identities apart; the uniform one cannot
- * be). With no such distinct witness, a shared non-trivial value fails closed: those personas ride
- * one server session.
+ * be). The same holds when only some personas share a value, but there only for a guessable value (see
+ * `isGuessable`: a sign-in time in seconds, equal for two sign-ins within one second): a session token
+ * that some personas share and others do not stays a carrier beside any witness. With no such distinct
+ * witness, a shared non-trivial value fails closed: those personas ride one server session.
  *
  * Raw cookie values are never retained: the ledger keeps a truncated SHA-256 digest plus shape.
  */
@@ -31,6 +33,8 @@ export type CookieStrength = 0 | 1 | 2 | 3
 export interface CookieFingerprint {
   readonly digest: string
   readonly strength: CookieStrength
+  /** Too few possible values to be a session token (`isGuessable`), so two sign-ins can hold one by chance. */
+  readonly guessable: boolean
 }
 
 export type JarFingerprint = ReadonlyMap<string, CookieFingerprint>
@@ -43,7 +47,7 @@ export type JarReading =
 /** Per-run ledger: origin → persona handle → fingerprinted jar (values never stored). */
 export type PersonaCookieLedger = Map<string, Map<string, JarReading>>
 
-export type AuxiliaryCookieReason = 'trivial_value' | 'uniform_with_distinct_witness'
+export type AuxiliaryCookieReason = 'trivial_value' | 'uniform_with_distinct_witness' | 'guessable_with_distinct_witness'
 
 export interface IdentityCarrierSet {
   /** Cookie names whose values carry (or may carry, fail-closed) per-persona identity. */
@@ -67,6 +71,8 @@ export type SessionShareReading =
   | { readonly kind: 'unproven_clipped'; readonly omitted: number }
 
 const MIN_IDENTITY_ENTROPY_BITS = 48
+/** 2^24 times fewer values than the 64 bits a session token needs (OWASP); a time in seconds has 31 bits. */
+const GUESSABLE_BELOW_BITS = 40
 const MAX_TRIVIAL_VALUE_LENGTH = 8
 /** What Chromium and Firefox keep per registrable domain, so no jar a browser filled is ever clipped. */
 const MAX_COOKIES_PER_JAR = 180
@@ -108,9 +114,21 @@ export function isBehavioralIdentityCookie(value: string): boolean {
   return cookieValueStrength(value) >= 2
 }
 
+/**
+ * Whether a value is a plain whole number below 2^40, so at most 13 decimal digits. Its size is read, not
+ * its Shannon entropy, which rates a random 10-character token as weak as a time. Any value that is not a
+ * plain number counts as a possible session token.
+ */
+function isGuessable(raw: string): boolean {
+  const value = decodeCookieValue(raw.trim())
+  const number = Number(value)
+  return Number.isInteger(number) && String(number) === value && number >= 0 && number < 2 ** GUESSABLE_BELOW_BITS
+}
+
 const fingerprintOf = (value: string): CookieFingerprint => ({
   digest: createHash('sha256').update(value).digest('hex').slice(0, 16),
   strength: cookieValueStrength(value),
+  guessable: isGuessable(value),
 })
 
 /** Fingerprint a raw name→value cookie jar for the ledger. Raw values are dropped. */
@@ -145,6 +163,27 @@ function toJarFingerprint(jar: CookieJarInput): JarFingerprint {
 }
 
 /**
+ * Whether a cookie other than `name`, at least as strong as the value `sharers` share under it, differs
+ * between every two of them and from its value in each of `outsiders`.
+ */
+function hasDistinctWitness(name: string, sharers: readonly JarFingerprint[], outsiders: readonly JarFingerprint[]): boolean {
+  const [first, ...rest] = sharers
+  const shared = first?.get(name)
+  if (!first || !shared) return false
+  for (const [other, own] of first) {
+    if (other === name) continue
+    const values = [own, ...rest.map(jar => jar.get(other))]
+    const digests = new Set(values.map(value => value?.digest))
+    if (
+      values.every(value => value !== undefined && value.strength >= shared.strength) &&
+      digests.size === sharers.length &&
+      outsiders.every(jar => !jar.has(other) || !digests.has(jar.get(other)!.digest))
+    ) return true
+  }
+  return false
+}
+
+/**
  * Behavioral classification of one cookie name over the jars of every authenticated persona on an
  * origin. `undefined` means carrier (including the fail-closed "no distinct witness" case).
  */
@@ -152,25 +191,22 @@ function auxiliaryReason(
   name: string,
   jars: ReadonlyMap<string, JarFingerprint>,
 ): AuxiliaryCookieReason | undefined {
-  const holders: JarFingerprint[] = []
-  for (const jar of jars.values()) if (jar.has(name)) holders.push(jar)
-  const values = holders.map(jar => jar.get(name)!)
-  if (values.every(value => value.strength === 0)) return 'trivial_value'
-  if (holders.length < 2 || values.some(value => value.digest !== values[0]!.digest)) return undefined
-  const strength = values[0]!.strength
-  const witnessNames = new Set<string>()
-  for (const jar of holders) for (const other of jar.keys()) if (other !== name) witnessNames.add(other)
-  for (const other of witnessNames) {
-    const digests = new Set<string>()
-    let witness = true
-    for (const jar of holders) {
-      const fp = jar.get(other)
-      if (!fp || fp.strength < strength || digests.has(fp.digest)) { witness = false; break }
-      digests.add(fp.digest)
-    }
-    if (witness) return 'uniform_with_distinct_witness'
+  const byDigest = new Map<string, { readonly value: CookieFingerprint; readonly holders: JarFingerprint[] }>()
+  for (const jar of jars.values()) {
+    const value = jar.get(name)
+    if (!value) continue
+    const group = byDigest.get(value.digest)
+    if (group) group.holders.push(jar)
+    else byDigest.set(value.digest, { value, holders: [jar] })
   }
-  return undefined
+  const groups = [...byDigest.values()]
+  if (groups.every(({ value }) => value.strength === 0)) return 'trivial_value'
+  const shared = groups.filter(({ value, holders }) => value.strength > 0 && holders.length > 1)
+  if (shared.length === 0) return undefined
+  if (groups.length === 1) return hasDistinctWitness(name, groups[0]!.holders, []) ? 'uniform_with_distinct_witness' : undefined
+  const setAside = shared.every(({ value, holders }) =>
+    value.guessable && hasDistinctWitness(name, holders, [...jars.values()].filter(jar => !holders.includes(jar))))
+  return setAside ? 'guessable_with_distinct_witness' : undefined
 }
 
 /**
