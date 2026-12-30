@@ -11,7 +11,7 @@ import { linuxPaths } from './runtime/linux-host.mjs'
 import { livePid, vmPaths } from './runtime/linux-vm.mjs'
 import { macPaths } from './runtime/macos.mjs'
 import { DISTRO } from './runtime/windows.mjs'
-import { linuxEngine, loadSetupState } from './setup-state.mjs'
+import { linuxEngine, loadSetupState, recordedSandbox } from './setup-state.mjs'
 import { lastEngine } from './stack-started.mjs'
 import { CliError } from './util.mjs'
 
@@ -253,13 +253,17 @@ export async function sandboxLeft(ctx, home, state) {
 
 /**
  * What is left of the user's Docker that Kovo last ran in, once it does not answer; null when Kovo is not known to have run in one.
- * `gone`: what Kovo had there went with it, so an uninstall has nothing to stop.
+ * `gone`: what Kovo had there went with it, so an uninstall has nothing to stop. A damaged setup file says nothing, and does not stop an
+ * uninstall by itself: the record of the last start still counts.
  * @param {object} ctx @param {string} home @returns {Promise<SandboxLeft | null>}
  */
 export async function usersDockerLeft(ctx, home) {
-  const state = loadSetupState(home, ctx.now())
-  const last = lastDocker(ctx, home, () => state)
-  if (last.kind !== 'users' || (ctx.platform === 'linux' && linuxEngine(state) === 'vm')) return null
+  const last = lastDocker(ctx, home)
+  if (last.kind !== 'users') return null
+  if (ctx.platform === 'linux') {
+    const sandbox = recordedSandbox(home, ctx.now())
+    if (sandbox.kind === 'recorded' && sandbox.engine === 'vm') return null
+  }
   if (ctx.platform !== 'win32') return posixReusedLeft(ctx, last)
   const probe = await runWindowsPowerShell(ctx, FIND_SANDBOX_PS, { timeoutMs: PROBE_TIMEOUT_MS })
   return reusedLeft(ctx, answer(probe, 'KOVO_DOCKER'), last)
