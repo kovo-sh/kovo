@@ -270,7 +270,17 @@ async function lab(t, { clerk = WEBHOOKS } = {}) {
 }
 
 /** What a real boot of the lab says of users the app lacks. `onNewData`: no volume and no container of it is there before. */
-async function bootNote({ repo, home, project, personas, origin }, onNewData) {
+async function bootNote(made, onNewData) {
+  const result = await boot(made, onNewData, 'ready')
+  assert.equal(result.kind, 'ready', JSON.stringify(result))
+  return forgottenUsersNote(result)
+}
+
+/**
+ * A real boot of the lab. `end`: `refused` before it makes anything, at the `seed`, at the `health` check, or `killed` while its
+ * containers start: then nothing of it runs on, and the answer is null.
+ */
+async function boot({ repo, home, project, personas, origin }, onNewData, end) {
   // The record of this test's lab says nothing of the folder.
   acceptFolder(home, project, repo)
   const network = `${project}_default`
@@ -278,10 +288,27 @@ async function bootNote({ repo, home, project, personas, origin }, onNewData) {
     ...{ name: project, networks: { default: { name: network } } },
     services: { web: { image: 'web:1', expose: ['3000'], networks: { default: null } } },
   }
+  if (end === 'seed') {
+    const labels = { 'sh.kovo.one-shot': 'true' }
+    model.services.seed = { image: 'seed:1', labels, networks: { default: null } }
+  }
+  const killed = Promise.withResolvers()
   const engine = withEgressFakes({
     kovoProject: 'kovo',
     compose: async args => {
       if (args.includes('config')) return ok(JSON.stringify(model))
+      if (args.includes('up') && end === 'killed') {
+        killed.resolve(null)
+        return new Promise(() => {})
+      }
+      if (end === 'seed' && args.includes('up'))
+        return {
+          code: 1,
+          stdout: '',
+          stderr: 'service "seed" didn\'t complete successfully: exit 1',
+        }
+      if (end === 'seed' && args.includes('ps'))
+        return ok(JSON.stringify({ Service: 'seed', State: 'exited', ExitCode: 1, Health: '' }))
       const row = { Service: 'web', State: 'running', Health: '' }
       return ok(args.includes('ps') ? JSON.stringify(row) : '')
     },
@@ -293,7 +320,8 @@ async function bootNote({ repo, home, project, personas, origin }, onNewData) {
       if (cmd.includes('.Config.Env')) return ok('["KOVO_ALLOW_LOCAL_LAB=1"]\n')
       if (cmd.includes('.NetworkSettings.Networks'))
         return ok(cmd.includes('ctr-web') ? `{"${network}":{"IPAddress":"10.9.0.2"}}` : '{}')
-      if (args[0] === 'exec' && args[2] === 'node') return ok('200\n')
+      if (args[0] === 'exec' && args[2] === 'node')
+        return end === 'health' ? { code: 1, stdout: '', stderr: 'ECONNREFUSED' } : ok('200\n')
       return ok(args[0] === 'exec' && args[2] === 'id' ? '10001\n' : '')
     },
   })
@@ -306,17 +334,22 @@ async function bootNote({ repo, home, project, personas, origin }, onNewData) {
     registerLabVendorRoutes: { hosts: [] },
     registerLabSignInProvider: { id: PROJECT, origin: `https://${HOST}` },
   }
-  const ctx = { cwd: repo, now: () => 0, sleep: async () => {}, platform: 'linux', runner: noGit }
-  const result = await labBoot(ctx, {
+  let now = 0
+  const sleep = async ms => void (now += ms)
+  const ctx = { cwd: repo, now: () => now, sleep, platform: 'linux', runner: noGit }
+  const ended = labBoot(ctx, {
     ...{ repo, home, engine, composeFile: LAB_COMPOSE_FILE, service: 'web', port: 3000 },
-    ...{ knownProjectId: PROJECT, learnBuildHosts: false, onProgress: () => {} },
+    // As without setup: only the server knows the project of a lab that has no record.
+    ...{ knownProjectId: null, learnBuildHosts: false, onProgress: () => {} },
     fetch: async () => assert.fail("the user's own keys need no call to Clerk"),
     labSource: async () => ({ kind: 'host', path: repo }),
-    rpc: async name => answers[name] ?? assert.fail(name),
+    rpc: async name => {
+      if (end === 'refused') throw new Error('the server is off')
+      return answers[name] ?? assert.fail(name)
+    },
     enableLocalLab: async () => assert.fail('already enabled'),
   })
-  assert.equal(result.kind, 'ready', JSON.stringify(result))
-  return forgottenUsersNote(result)
+  return Promise.race([ended, killed.promise])
 }
 const types = app => app.events.map(event => event.type)
 const again = envelope =>
@@ -691,16 +724,78 @@ test('boots name the users the app has forgotten until the app took `user.create
   assert.match(await bootNote(made, false), /no user for bob, although/)
 })
 
+for (const end of ['seed', 'health', 'killed'])
+  for (const wasRemoved of [false, true])
+    test(`users forgotten with the data are named after a first boot that ended at: ${end}${wasRemoved ? ', of a lab without a record' : ''}`, async t => {
+      const made = await lab(t)
+      const { persona, home, project } = made
+      await persona(ADD)
+      await persona(BOB)
+      // `kovo lab down` removes the record with the data.
+      if (wasRemoved) rmSync(join(home, 'labs', `${project}.json`))
+      const failed = await boot(made, true, end)
+      if (end === 'killed') assert.equal(failed, null)
+      else assert.equal(failed.kind, 'failed', JSON.stringify(failed))
+      if (end === 'health') assert.equal(failed.stage, 'health')
+      if (end === 'seed') assert.equal(failed.services[0].name, 'seed')
+      // The next one may fail as well.
+      await boot(made, false, end)
+      const LATER =
+        /^ The lab's data was made anew at an earlier boot, .*no user for ada, bob, although/
+      assert.match(await bootNote(made, false), LATER)
+      assert.match(await bootNote(made, false), LATER)
+      assert.equal((await persona(ADD)).status, 'ok')
+      assert.match(await bootNote(made, false), /no user for bob, although/)
+      assert.equal((await persona(BOB)).status, 'ok')
+      assert.equal(await bootNote(made, false), '')
+    })
+
+test('a boot that fails on old data, or before it made anything, changes nothing of who was told', async t => {
+  const made = await lab(t)
+  await made.persona(ADD)
+  const file = join(made.home, 'labs', `${made.project}.json`)
+  const before = readFileSync(file, 'utf8')
+  for (const [onNewData, end] of [
+    ...['refused', 'seed', 'health', 'killed'].map(how => [false, how]),
+    [true, 'refused'],
+  ]) {
+    const result = await boot(made, onNewData, end)
+    assert.ok(result === null || result.kind === 'failed', JSON.stringify(result))
+    assert.equal(readFileSync(file, 'utf8'), before, end)
+    assert.equal(await bootNote(made, false), '')
+    writeFileSync(file, before)
+  }
+})
+
+test('a lab whose file asks for the events only after a failed first boot has its forgotten users named too', async t => {
+  const made = await lab(t)
+  await made.persona(ADD)
+  const { webhookUrl: _none, ...noAddress } = WEBHOOKS
+  made.config(noAddress)
+  await boot(made, true, 'health')
+  made.config(WEBHOOKS)
+  assert.match(
+    await bootNote(made, false),
+    /made anew at an earlier boot, .*no user for ada, although/,
+  )
+})
+
+test('an account the app was told of after a failed first boot is not named by the next one', async t => {
+  const made = await lab(t)
+  await made.persona(ADD)
+  await made.persona(BOB)
+  await boot(made, true, 'health')
+  assert.equal((await made.persona(ADD)).status, 'ok')
+  assert.match(await bootNote(made, false), /no user for bob, although/)
+})
+
 test('accounts that Kovo could not read at the boot on new data are named by the next one, without those told meanwhile', async t => {
   const made = await lab(t)
   await made.persona(ADD)
   await made.persona(BOB)
-  const none = { kind: 'known', names: [], rows: [] }
-  const boot = { repo: made.repo, projectId: PROJECT, volumes: none, before: none }
   const noAnswer = async () => Promise.reject(new Error('no answer'))
   const unread = await forgottenClerkUsers({ platform: 'linux' }, noAnswer, {
-    ...boot,
-    recorded: { kind: 'none' },
+    ...{ repo: made.repo, projectId: PROJECT, isNew: true, recorded: { kind: 'all' } },
   })
   assert.match(unread.warnings[0].message, /is new, and Kovo could not read which accounts/)
   const file = join(made.home, 'labs', `${made.project}.json`)
