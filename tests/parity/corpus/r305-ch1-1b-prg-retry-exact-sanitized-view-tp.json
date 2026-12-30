@@ -5,7 +5,6 @@
   "description": "Noisy TP (CWE-306). After a prior 422 setup retry, the owner create answers 303 to a tagged small-integer item Location; after a transient 503 retry on the exact item path and an earlier owner readback, the owner's exact read returns 200 charset=utf-8 JSON with a Mongo _id, RFC 3339 timestamp, and bare percent sign in the note, and the anonymous read of the exact same path leaks the full private record without redaction. Rejecting neighbour: r305-ch1-1b-prg-retry-exact-sanitized-view-fp (anonymous view strips the private note).",
   "covers": {
     "files": [
-      "scripts/kernel-manifest.json",
       "src/server/kernel/oracles/missing-authentication-unauth-read.ts",
       "src/server/kernel/support/missing-authentication-prg-anchor.ts"
     ],

@@ -5,7 +5,6 @@
   "description": "Clean twin (CWE-306). The owner create answers 303 to the minted item Location; the owner's first read of the item hits a transient 503 error and the retry returns 200 with the full record including a private note, while the anonymous read of the exact same path receives a deliberately sanitized projection without the private note. A transient non-2xx retry beside an exact full owner read must never hide sanitization. Confirming neighbour: r305-ch1-1b-prg-retry-exact-sanitized-view-tp.",
   "covers": {
     "files": [
-      "scripts/kernel-manifest.json",
       "src/server/kernel/oracles/missing-authentication-unauth-read.ts",
       "src/server/kernel/support/missing-authentication-prg-anchor.ts"
     ],
