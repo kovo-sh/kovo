@@ -6,6 +6,7 @@
 import { mutationMayHaveCommitted } from '../../fact-graph/builder.ts'
 import { isAuthDenied, isHttp2xx, isSubstantiveSuccess } from '../../fact-graph/predicates.ts'
 import type { EvidenceFactGraph } from '../../fact-graph/types.ts'
+import { readBodyJson } from '../../support/json-leaves.ts'
 import { extractContentTypeMime } from '../../support/modern-saas-custody-bind.ts'
 import { nonCredHeadersMatch } from '../../support/request-credentials.ts'
 import { foldStatus, outcomeIsRedirect, outcomeIsWholeOk } from '../../support/typed-outcome.ts'
@@ -18,6 +19,7 @@ import {
   distinctOperation,
   NO_CRED,
   responseJsonOf,
+  sameJson,
   sameTarget,
   unreadableResponse,
 } from './planes.ts'
@@ -47,6 +49,15 @@ const contentAck = (v: V, f: Fx): ContentAck | null => {
   const ack = writeAcknowledgement(f, v.responseText(f))
   return ack.kind === 'content' && !unreadableResponse(v, f) ? ack : null
 }
+/**
+ * The acknowledged content is one JSON document, bare or behind a standard anti-hijacking guard (`)]}'`, `while(1);`,
+ * `for(;;);`). A guarded one counts only when it is the record the fact graph's refusal checks read.
+ */
+const isJsonAck = (v: V, f: Fx, ack: ContentAck): boolean => {
+  if (ack.json.kind === 'json') return true
+  const guarded = readBodyJson({ body: ack.text })
+  return guarded.kind === 'parsed' && sameJson(guarded.value, responseJsonOf(v, f))
+}
 /** A served page: a form app answers a refused write with one at `200`, so it acknowledges nothing. */
 const isHtmlPage = (f: Fx, text: string): boolean => {
   const mime = extractContentTypeMime(null, f.responseHeaders)
@@ -61,10 +72,13 @@ const isHtmlPage = (f: Fx, text: string): boolean => {
  */
 export const committed = (v: V, f: Fx): boolean => {
   const ack = contentAck(v, f)
-  return ack !== null && (ack.json.kind === 'json' || !isHtmlPage(f, ack.text))
+  return ack !== null && (isJsonAck(v, f, ack) || !isHtmlPage(f, ack.text))
 }
 /** A commit nothing else proves (the skeleton control's): only a JSON acknowledgment tells it from an error page. */
-export const committedJson = (v: V, f: Fx): boolean => contentAck(v, f)?.json.kind === 'json'
+export const committedJson = (v: V, f: Fx): boolean => {
+  const ack = contentAck(v, f)
+  return ack !== null && isJsonAck(v, f, ack)
+}
 /** c60-5f5dd12640: a credited bridge hop is a whole-request 2xx or a redirect, never a per-item `207` / `208`. */
 const hopOk = (b: Fx): boolean =>
   outcomeIsWholeOk(foldStatus(b.status)) || outcomeIsRedirect(foldStatus(b.status))
