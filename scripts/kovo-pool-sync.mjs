@@ -166,7 +166,9 @@ export function resolveNodes(
   const source = resolvePoolSource(env, exists)
   // A pool file shares the compute-pool schema: parse it through the one registry parser.
   const poolEnv = source.file ? { ...env, KOVO_COMPUTE_POOL: readFile(source.file) } : env
-  const registry = loadPoolConfig({ env: poolEnv, readFile, exists })
+  // A testsOnly node is synced only when --nodes names it: the unattended sync of the whole pool leaves it alone.
+  const includeTestsOnlyNodes = opts.nodes.length > 0
+  const registry = loadPoolConfig({ env: poolEnv, readFile, exists, includeTestsOnlyNodes })
   const nodes = opts.nodes.length
     ? opts.nodes.map(n => {
         const reg = findRemoteNode(registry, n.name)

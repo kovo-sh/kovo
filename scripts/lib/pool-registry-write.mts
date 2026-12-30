@@ -81,6 +81,7 @@ export function updatePoolRegistry<T>(
       warn: () => {},
       includeDisabled: true,
       includeBrokerNodes: true,
+      includeTestsOnlyNodes: true,
     })
     const mode = text === null ? 0o600 : statSync(path).mode & 0o777
     const tmp = join(dirname(path), `.${basename(path)}.${process.pid}.tmp`)
@@ -127,6 +128,7 @@ export function writeNodeLifecycle(
       warn: () => {},
       includeDisabled: true,
       includeBrokerNodes: true,
+      includeTestsOnlyNodes: true,
     }).find(n => n.name === name)
     if (!prev) throw new PoolConfigError(`${path}: no node "${name}"`)
     const nodes = spec.list.map(e => {
