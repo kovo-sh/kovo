@@ -7,10 +7,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
-import {
-  FARM_OOB_RELAY_SOCKET,
-  resolveFarmOobRelay,
-} from '../scripts/lib/upper-bound-oob-relay.ts'
+import { FARM_OOB_RELAY_SOCKET, resolveFarmOobRelay } from '../scripts/lib/upper-bound-oob-relay.ts'
 import { buildCanaryRelayConfig } from '../src/server/core/config/schema.ts'
 import { unixSocketPathOverflow } from '../src/server/core/config/unix-socket-path.ts'
 import { LabExternalServicesHost } from '../src/server/runtime/lab/lab-external-host.ts'
@@ -72,7 +69,7 @@ test('farm OOB relay: the longest path resolves, one byte more gives no relay', 
 
 test('lab external host: the longest path really binds, one byte more is refused before binding', async t => {
   const base = scratch(t)
-  const hostAt = async (bytes: number) => {
+  const startAt = async (bytes: number) => {
     const socketDir = pathOf(bytes, base, '/oidc.sock').slice(0, -'/oidc.sock'.length)
     mkdirSync(socketDir, { mode: 0o700 })
     const host = await LabExternalServicesHost.create(
@@ -84,11 +81,16 @@ test('lab external host: the longest path really binds, one byte more is refused
         nowMs: () => Date.now(),
       },
     )
-    t.after(() => host.close())
-    return host
+    try {
+      return await host.start()
+    } finally {
+      await host.close()
+    }
   }
-  const endpoints = await (await hostAt(HOST_LIMIT)).start()
+  const endpoints = await startAt(HOST_LIMIT)
   assert.equal(Buffer.byteLength(endpoints.oidc.socketPath), HOST_LIMIT)
-  const tooLong = await hostAt(HOST_LIMIT + 1)
-  await assert.rejects(tooLong.start(), new RegExp(`exceeds the ${HOST_LIMIT}-byte sun_path limit`))
+  await assert.rejects(
+    startAt(HOST_LIMIT + 1),
+    new RegExp(`exceeds the ${HOST_LIMIT}-byte sun_path limit`),
+  )
 })
