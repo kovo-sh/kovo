@@ -38,11 +38,7 @@ import {
   CONFIRMED_FINDINGS_FILE,
   RECEIPT_CAPSULES_SUBDIR,
 } from '../src/server/engine/coding-swarm/shared-plane-readme.ts'
-import {
-  ROOT_ONLY_LEAD_AREA,
-  SwarmBoard,
-  UNANCHORED_LEAD,
-} from '../src/server/engine/coding-swarm/swarm-board.ts'
+import { SwarmBoard, UNANCHORED_LEAD } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import type { SettleableLead } from '../src/server/engine/coding-swarm/worker-prefix-fork.ts'
 import {
   COORDINATOR_BOARD_ID,
@@ -508,7 +504,7 @@ describe('A10-12: a message to a finishing child never vanishes', () => {
 })
 
 describe('A10-13: a parked Root wakes only on what it has not read', () => {
-  it('sleeps through a note a Root turn already had in context, and wakes on the next one, never on a lead', async () => {
+  it('sleeps through a note a Root turn already had in context, and wakes on the next one or a lead', async () => {
     const f = poolOf({ complete: parked })
     const { events } = f.pool
     const read = () => f.board.reads.acknowledge(COORDINATOR_BOARD_ID, f.board.head)
@@ -524,19 +520,21 @@ describe('A10-13: a parked Root wakes only on what it has not read', () => {
       return woke
     }
     f.launch('w1')
-    f.board.postLead('w1', ROOT_ONLY_LEAD_AREA, 'lead one', { kind: 'model_authored' })
+    f.board.postLead('w1', 'w1', 'lead one', { kind: 'model_authored' })
     f.board.postNote('w1', 'note one')
     read()
     assert.equal(await wakesAtOnce(), false)
     assert.deepEqual(events.openLeadsDelta(), { openLeadCount: 1, openLeads: [] }, 'read already')
 
     f.board.postLead('w1', 'w1', 'lead two', { kind: 'model_authored' })
-    assert.equal(await wakesAtOnce(), false, 'an unread lead wakes nothing')
+    assert.equal(await wakesAtOnce(), true, 'an unread lead wakes the Root')
     assert.deepEqual(
       events.openLeadsDelta().openLeads.map(l => l.text),
       ['lead two'],
-      'the next push still delivers it',
+      'the next push names it until the Root read its board line',
     )
+    read()
+    assert.equal(await wakesAtOnce(), false)
     f.board.postNote('w1', 'note two')
     assert.equal(await wakesAtOnce(), true)
     read()

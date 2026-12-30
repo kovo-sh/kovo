@@ -13,7 +13,6 @@ import type { ExploreScriptExchange } from '../src/server/core/ports/kovo-scan-r
 import type { MutationIdentity } from '../src/server/core/dedup/finding-fingerprint.ts'
 import { agenticConfirmationOf } from '../src/server/engine/coding-swarm/shared-plane-receipts.ts'
 import { confirmedOracleRefs } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
-import { ROOT_ONLY_LEAD_AREA } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import { SourceLeadEmitter } from '../src/server/engine/coding-swarm/source-leads.ts'
 import { SourceRouteSink } from '../src/server/engine/coding-swarm/source-route-sink.ts'
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
@@ -40,7 +39,13 @@ const SOURCE = [
   'remove(row)',
   '',
 ].join('\n')
-const GUARD = ['--basis', 'source', '--at', `${FILE}:2`, 'the query binds the session org']
+const GUARD = ['--basis', 'source', 'the query binds the session org']
+/** One persona refused, and the wire basis citing the round that drew it. */
+const DENIED = ['p2', 'DELETE /api/projects/7', 403] as const
+const onWire = (round: string, text = 'the other org is refused') => [
+  ...['--basis', 'wire', '--round', round],
+  text,
+]
 
 const BOARD_LOCAL =
   'scope=board_local: board posts are team coordination notes only; only sealed prove rounds enter Tier 1 ' +
@@ -226,17 +231,7 @@ describe('claim is one compare-and-swap', () => {
     assert.match(openFor('w2'), held)
     assert.equal(openFor('w3'), 'no open leads', "another worker's claim stays omitted")
 
-    h.refused(
-      'w2',
-      /line out of range/,
-      'acquit',
-      '1',
-      '--basis',
-      'source',
-      '--at',
-      `${FILE}:99`,
-      'x',
-    )
+    h.refused('w2', /acquit_source_disabled/, 'acquit', '1', ...GUARD)
     assert.match(openFor('w2'), held, 'a refused acquittal leaves the lead in sight')
 
     h.ok('w1', ...lead('csrf', 'no token'))
@@ -252,9 +247,9 @@ describe('claim is one compare-and-swap', () => {
       /^\[claimed by w2\] #1 lead [^\n]*\n\[open\] #2 lead [^\n]*\n\[claimed by w3\] #3 lead [^\n]*$/,
     )
 
-    h.ok('w2', 'acquit', '1', ...GUARD)
+    h.ok('w2', 'acquit', '1', ...onWire('r1'))
     assert.match(openFor('w2'), /^\[open\] #2 lead [^\n]*$/, 'a settled lead leaves the list')
-    assert.match(h.ok('w2', 'leads'), /^\[acquitted by w2 \(source\)\] #1 lead /)
+    assert.match(h.ok('w2', 'leads'), /^\[acquitted by w2 \(wire\)\] #1 lead /)
   })
 
   it("a stopped worker's claims reopen; its settled leads do not", t => {
@@ -262,7 +257,8 @@ describe('claim is one compare-and-swap', () => {
     for (const oracle of ['bola', 'csrf', 'xss']) h.ok('w1', ...lead(oracle, oracle))
     for (const seq of ['1', '2']) h.ok('w2', 'claim', seq)
     h.ok('w3', 'claim', '3')
-    h.ok('w2', 'acquit', '1', ...GUARD)
+    h.explore('w2', 'r1', DENIED)
+    h.ok('w2', 'acquit', '1', ...onWire('r1'))
     h.board.recordWorkerLifecycle('w2', { phase: 'stopped', cause: FINISHED })
     assert.deepEqual(
       h.board.leads.rows().map(r => r.state.kind),
@@ -276,7 +272,8 @@ describe('claim is one compare-and-swap', () => {
     const h = harness(t)
     for (const oracle of ['bola', 'csrf']) h.ok('w1', ...lead(oracle, oracle))
     h.ok('w2', 'claim', '1')
-    h.ok('w2', 'acquit', '1', ...GUARD)
+    h.explore('w2', 'r1', DENIED)
+    h.ok('w2', 'acquit', '1', ...onWire('r1'))
     h.board.markConfirmed({
       kind: 'floor',
       workerId: 'w3',
@@ -290,62 +287,55 @@ describe('claim is one compare-and-swap', () => {
   })
 })
 
-describe('acquit on source', () => {
+describe('acquit', () => {
   it('retires the claimed lead only, never a sibling of its pair, and its event survives the board', t => {
     const h = harness(t)
     h.ok('w1', ...lead('bola', 'no owner check'))
     h.ok('w1', ...lead('bola', 'the same pair, worded otherwise'))
     h.ok('w1', ...lead('csrf', 'no token'))
     h.ok('w1', ...lead('bola', 'another route', 'GET /api/projects/:id'))
-    h.refused('w2', /#1 is open: only the worker holding its claim/, 'acquit', '1', ...GUARD)
+    const offer = onWire('r1')
+    h.refused('w2', /#1 is open: only the worker holding its claim/, 'acquit', '1', ...offer)
     h.ok('w2', 'claim', '1')
-    h.refused('w3', /#1 is claimed by w2: only the worker/, 'acquit', '1', ...GUARD)
-    const said = h.ok('w2', 'acquit', '1', ...GUARD)
-    assert.ok(said.startsWith(`acquitted #1 for [${ROUTE} bola] on source evidence`), said)
+    h.refused('w3', /#1 is claimed by w2: only the worker/, 'acquit', '1', ...offer)
+    h.explore('w2', 'r1', DENIED)
+    const said = h.ok('w2', 'acquit', '1', ...offer)
+    assert.ok(said.startsWith(`acquitted #1 for [${ROUTE} bola] on wire evidence`), said)
     assert.ok(said.includes(BOARD_LOCAL), said)
     assert.doesNotMatch(said, /blind review/)
     assert.deepEqual(
       h.board.leads.rows().map(r => r.state.kind),
       ['acquitted', 'open', 'open', 'open'],
     )
-    h.refused('w2', /#1 is acquitted by w2/, 'acquit', '1', ...GUARD)
-    assert.equal(h.counters.get('board.lead_acquitted_source'), 1)
+    h.refused('w2', /#1 is acquitted by w2/, 'acquit', '1', ...offer)
+    assert.equal(h.counters.get('board.lead_acquitted_wire'), 1)
     h.board.dispose()
-    assert.deepEqual(h.acquittals(), [
-      {
-        seq: 1,
-        workerId: 'w2',
-        route: ROUTE,
-        oracle: 'bola',
-        basis: {
-          kind: 'source',
-          anchor: { path: FILE, line: 2 },
-          steelman: 'the query binds the session org',
-        },
-        scope: 'board_local',
-      },
-    ])
+    const [acquittal, ...others] = h.acquittals()
+    assert.deepEqual(others, [])
+    const { basis, ...facts } = acquittal!
+    const expected = { seq: 1, workerId: 'w2', route: ROUTE, oracle: 'bola', scope: 'board_local' }
+    assert.deepEqual(facts, expected)
+    const { kind, roundId, summary } = basis as Record<string, unknown>
+    assert.deepEqual([kind, roundId, summary], ['wire', 'r1', 'the other org is refused'])
   })
 
-  it('refuses a stale, comment, blank, prose or unnamed line and keeps the claim', t => {
+  it('refuses every source basis with its reason, an unnamed or incomplete one, and keeps the claim', t => {
     const h = harness(t)
     h.ok('w1', ...lead('bola', 'no owner check'))
     h.ok('w2', 'claim', '1')
-    const offers: readonly (readonly [string, RegExp])[] = [
-      [`${FILE}:99`, /line out of range/],
-      ['src/gone.ts:1', /PATH_NOT_FOUND/],
-      [`${FILE}:1`, /not executable source/],
-      [`${FILE}:3`, /not executable source/],
-      [`${FILE}:5`, /not executable source/],
-      ['README.md:1', /not executable source/],
-      [FILE, /is not file:line/],
-    ]
-    for (const [at, reason] of offers)
-      h.refused('w2', reason, 'acquit', '1', '--basis', 'source', '--at', at, 'guarded')
-    h.refused('w2', /exactly --at/, 'acquit', '1', '--basis', 'source', 'guarded')
-    h.refused('w2', /say what rules/, 'acquit', '1', ...GUARD.slice(0, 4))
-    h.refused('w2', /name --basis/, 'acquit', '1', 'guarded')
-    assert.equal(h.counters.get('board.source_acquit_refused'), offers.length)
+    for (const offer of [
+      GUARD,
+      ['--basis', 'source', '--at', `${FILE}:2`, 'guarded'],
+      ['--basis', 'source'],
+    ])
+      h.refused(
+        'w2',
+        /^kovo-board acquit: acquit_source_disabled: .*--basis wire --round r<N>$/,
+        ...['acquit', '1', ...offer],
+      )
+    h.refused('w2', /exactly --round/, 'acquit', '1', '--basis', 'wire', 'guarded')
+    h.refused('w2', /say what rules/, 'acquit', '1', ...onWire('r1').slice(0, 4))
+    h.refused('w2', /name --basis wire/, 'acquit', '1', 'guarded')
     assert.equal(h.board.leads.rows()[0]?.state.kind, 'claimed')
     assert.deepEqual(h.acquittals(), [])
   })
@@ -354,7 +344,7 @@ describe('acquit on source', () => {
     const h = harness(t, 'blackbox')
     h.ok('w1', ...lead('bola', 'no owner check'))
     assert.match(h.ok('w2', 'claim', '1'), /target_mode=blackbox/)
-    h.refused('w2', /no source checkout/, 'acquit', '1', ...GUARD)
+    h.refused('w2', /acquit_source_disabled/, 'acquit', '1', ...GUARD)
     h.explore('w2', 'r1', ['p2', 'DELETE /api/projects/7', 403])
     h.ok('w2', 'acquit', '1', '--basis', 'wire', '--round', 'r1', 'the other org is refused')
     assert.deepEqual(h.acquittals()[0]?.['basis'], {
@@ -378,7 +368,7 @@ describe('acquit on source', () => {
 })
 
 describe('a route the wire answered anomalously', () => {
-  it('is never ruled out from source, only by a later round of the holder on that route', t => {
+  it('is ruled out only by a later round of the holder on that route', t => {
     const h = harness(t)
     h.ok('w1', ...lead('bola', 'no owner check'))
     h.explore(
@@ -391,8 +381,7 @@ describe('a route the wire answered anomalously', () => {
     assert.equal(h.board.leads.rows().length, 2, 'the anomaly posts no lead of its own')
     assert.match(h.ok('w2', 'claim', '1'), /observed_wire=p1 204 w1:r1, p2 204 w1:r1/)
     h.ok('w2', 'claim', '2')
-    for (const seq of ['1', '2'])
-      h.refused('w2', /anomalously on .* \(multi_persona_write exchanges=/, 'acquit', seq, ...GUARD)
+    for (const seq of ['1', '2']) h.refused('w2', /acquit_source_disabled/, 'acquit', seq, ...GUARD)
 
     const wire = (round: string) => ['--basis', 'wire', '--round', round, 'both rows are shared']
     h.explore('w3', 'r1', ['p2', 'DELETE /api/projects/7', 204])
@@ -408,7 +397,7 @@ describe('a route the wire answered anomalously', () => {
     h.explore('w2', 'r7', ['p2', 'DELETE /api/projects/9', 403])
     h.ok('w2', 'acquit', '1', ...wire('r7'))
     // One hypothesis the wire refuted says nothing about its sibling: that one needs its own wire basis.
-    h.refused('w2', /anomalously on/, 'acquit', '2', ...GUARD)
+    assert.equal(h.board.leads.rows()[1]?.state.kind, 'claimed')
     h.ok('w2', 'acquit', '2', ...wire('r5'))
     assert.equal(h.acquittals().length, 2)
   })
@@ -511,7 +500,11 @@ describe('what a wire answer rules out', () => {
       h.refused('w2', NOTHING, ...wire(`r${i}`))
     }
     h.explore('w2', 'r9', ['p1', ITEM, 200])
-    h.refused('w2', /names no oracle the host knows/, ...wire('r9', '2'))
+    h.refused(
+      'w2',
+      /names oracle 'not_an_oracle', which the host does not know/,
+      ...wire('r9', '2'),
+    )
     h.ok('w2', ...wire('r9'))
   })
 })
@@ -587,23 +580,24 @@ describe('the verbs as a model types them (real dispatcher)', () => {
   it('claim #14 is a lead number, and an acquittal text is prose', async t => {
     const h = harness(t)
     h.ok('w1', ...lead('bola', 'no owner check'))
-    h.ok('w1', ...lead('csrf', 'no token'))
+    h.ok('w1', ...lead('csrf_bypass', 'no token'))
     const claimed = await h.bash('w2', 'kovo-board claim #1 # the first one')
     assert.match(claimed.text, /^claimed #1 target_mode=whitebox /)
     await h.bash('w2', 'kovo-board claim 2')
+    h.explore('w2', 'r1', DENIED)
     for (const [seq, text] of [
       ['#1', "the guard isn't bypassable (org_id <> null) -> 403"],
       ['2', "it's bound to `session.orgId` > $(nothing)"],
     ])
       assert.deepEqual(
-        await h.bash('w2', `kovo-board acquit ${seq} --basis source --at ${FILE}:2 ${text}`),
+        await h.bash('w2', `kovo-board acquit ${seq} --basis wire --round r1 ${text}`),
         {
           exitCode: 0,
-          text: `acquitted #${seq!.replace('#', '')} for [${ROUTE} ${seq === '2' ? 'csrf' : 'bola'}] on source evidence (${BOARD_LOCAL})`,
+          text: `acquitted #${seq!.replace('#', '')} for [${ROUTE} ${seq === '2' ? 'csrf_bypass' : 'bola'}] on wire evidence (${BOARD_LOCAL})`,
         },
       )
     assert.deepEqual(
-      h.acquittals().map(a => (a['basis'] as { steelman: string }).steelman),
+      h.acquittals().map(a => (a['basis'] as { summary: string }).summary),
       [
         "the guard isn't bypassable (org_id <> null) -> 403",
         "it's bound to `session.orgId` > $(nothing)",
@@ -632,12 +626,12 @@ describe('the verbs as a model types them (real dispatcher)', () => {
 describe('openSnapshot', () => {
   it('counts live open leads and delivers a given-back lead again, a read post never', t => {
     const h = harness(t)
-    // Only a Root-only lead is its own board line for the Root; an area lead reaches it by a snapshot alone.
+    // Every lead is its own board line for the Root; only a given-back one needs a snapshot after that.
     const at = (area: string, oracle: string) => {
       const [verb, , ...rest] = lead(oracle, oracle)
       h.ok('w1', verb!, area, ...rest)
     }
-    at(ROOT_ONLY_LEAD_AREA, 'bola')
+    at('web', 'bola')
     at('src', 'csrf')
     const shown = (delivered: number, read: number) => {
       const s = h.board.leads.openSnapshot({ delivered, read })
@@ -645,11 +639,7 @@ describe('openSnapshot', () => {
     }
     assert.deepEqual(shown(0, 0), [2, [1, 2]])
     assert.deepEqual(shown(0, 1), [2, [2]], 'the reader had #1 in context as a board line')
-    assert.deepEqual(
-      shown(0, 2),
-      [2, [2]],
-      'an area lead is on no board line, so it is still delivered',
-    )
+    assert.deepEqual(shown(0, 2), [2, []], 'both were read as board lines')
     assert.deepEqual(shown(2, 0), [2, []])
     h.ok('w2', 'claim', '1')
     assert.deepEqual(shown(0, 0), [1, [2]], 'a claimed lead is not open')

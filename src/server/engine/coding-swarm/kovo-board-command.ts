@@ -34,12 +34,7 @@ import {
   SOURCE_ROUTES_FILE,
 } from './shared-plane-readme.ts'
 import { anchoredRouteOf } from './scoped-operation-spelling.ts'
-import {
-  renderSwarmBoardEvent,
-  UNANCHORED_LEAD,
-  type LeadAnchor,
-  type SwarmBoard,
-} from './swarm-board.ts'
+import { renderSwarmBoardEvent, type LeadAnchor, type SwarmBoard } from './swarm-board.ts'
 // Type-only: `tool-surface.ts` imports `KOVO_BOARD_USAGE` from here, so a value import back would be an ESM cycle.
 import type { SourceAnchorPacket, SourceRouteSink } from './source-route-sink.ts'
 import type { CodingSwarmToolOutput } from './tool-surface.ts'
@@ -50,12 +45,12 @@ import { mutatedInputLabel, type LeadInput } from './worker-prefix-fork.ts'
  * The ONE copy: the `bash` tool schema (`tool-surface.ts`) and the usage error both render it.
  */
 export const KOVO_BOARD_USAGE =
-  "kovo-board note <text> | kovo-board fact [--prelude | --route 'METHOD /path' --oracle <id>] <text> | " +
+  "kovo-board note <text> | kovo-board fact [--route 'METHOD /path' --oracle <id>] <text> | " +
   "kovo-board lead <area> [--route 'METHOD /path'] [--at <file:line>] [--oracle <id>] [--param <name>] <text> " +
   '(--route, --at or both; --route takes another in-scope origin as METHOD http://host/path or --origin <origin>) | kovo-board leads [--open] | kovo-board open | ' +
   "kovo-board claim (<lead#> | 'METHOD /path' | '<opType> <field>' | <dir>/) | " +
   "kovo-board attach <lead#> --route 'METHOD /path' [--oracle <id>] [--param <name>] | " +
-  'kovo-board acquit <lead#> (--basis source --at <file:line> | --basis wire --round r<N>) <text> | ' +
+  'kovo-board acquit <lead#> --basis wire --round r<N> <text> | ' +
   'kovo-board route METHOD[,METHOD] /path --at <file:line> ' +
   '[--origin <origin>] [--params (query|body):<name>,... [--params-at <file:line>]...] [guard] ' +
   '(or - with stdin rows: METHOD[,METHOD] /path file:line [--params ...] [guard])'
@@ -77,9 +72,9 @@ const LEAD_ROUTE_HINT =
  * Root, rendered `#N lead`; only a confirmation of the exact route settles it) on the run's one `SwarmBoard`. For
  * `note` and `fact` every word (an area included) is the text.
  *
- * `fact --prelude` also offers the fact to the write-once app prelude every sub-worker opens with. `lead --at file:line`
+ * `fact --prelude` is refused: the app prelude every sub-worker opens with holds host facts only. `lead --at file:line`
  * is refused unless the line exists in `/repos`; its area defaults to that file. With an
- * anchor, `--route` may wait: the unrouted lead stays open until `attach` names its request or `acquit` closes it.
+ * anchor, `--route` may wait: the unrouted lead stays open until `attach` names its request.
  * A lead with neither is refused. `route` registers one line of source-declared routes, or a stdin batch of them, with `sources` (`GET,POST /path` is one operation per method);
  * `--params` declares the parameters its handler reads.
  *
@@ -103,18 +98,9 @@ export function runKovoBoardCommand(
   if (kind === 'open') return listOpenWork(board, workerId, rest, sources)
   if (kind === 'claim') return claimBoardRow(board, workerId, rest, sources, host)
   if (kind === 'attach') return attachLeadRoute(board, workerId, rest, sources)
-  if (kind === 'acquit') return acquitBoardLead(board, workerId, rest, stdin, sources, host)
+  if (kind === 'acquit') return acquitBoardLead(board, workerId, rest, stdin, host)
   if (kind === 'route') return registerSourceRoutes(sources, workerId, boardTextOf(rest, stdin))
-  if (
-    kind === 'fact' &&
-    rest[0] === '--prelude' &&
-    (rest[1] === '--route' || rest[1] === '--oracle')
-  )
-    return boardUsageError(
-      'kovo-board fact --prelude: a prelude fact is app-wide (drop --route / --oracle)',
-    )
-  if (kind === 'fact' && rest[0] === '--prelude')
-    return postPreludeFact(board, workerId, boardTextOf(rest.slice(1), stdin), sources)
+  if (kind === 'fact' && rest[0] === '--prelude') return boardUsageError(PRELUDE_REFUSED)
   if (kind === 'fact') return postBoardFact(board, workerId, rest, stdin, sources)
   if (kind === 'note') {
     const text = boardTextOf(rest, stdin)
@@ -129,6 +115,11 @@ export function runKovoBoardCommand(
     return postBoardLead(board, workerId, rest, stdin, sources)
   return boardUsageError(`usage: ${KOVO_BOARD_USAGE}`)
 }
+
+/** The app prelude opens every sub-worker as fact, so no worker's own words are ever frozen into it. */
+const PRELUDE_REFUSED =
+  `kovo-board fact --prelude: refused: ${KOVO_SHARED_DIR}/${APP_PRELUDE_FILE} holds host facts only; nothing was posted. ` +
+  'Share it with kovo-board fact <text>'
 
 /** `kovo-board lead`: a host-verified `--at` anchor heads the text and is kept for the worker spawned on the lead. */
 function postBoardLead(
@@ -248,9 +239,8 @@ function attachLeadRoute(
     // Before the post, as in `postBoardLead`.
     registered = registerLeadRoute(sources, workerId, { origin, route }, packet)
     const anchor = { origin, route, oracle: oracle ?? lead.oracle }
-    const text = board.uncutTextOf(lead)
     // The text keeps its author: routing a lead never turns a host note into a worker's claim.
-    const { targetArea, authorship, input } = lead
+    const { targetArea, authorship, input, text } = lead
     const named = param ?? (input.kind === 'named' ? input.input : null)
     return board.postLead(
       ...([workerId, targetArea, text, authorship, anchor, routePath, lead.seq, named] as const),
@@ -419,7 +409,12 @@ function claimBoardLead(
   return { exitCode: 0, text: lines.join('\n') }
 }
 
-/** The leading `--basis` / `--at` / `--round` flags of an acquittal (each at most once), then its text. */
+/** Reading source rules nothing out: only an answer the host recorded does. */
+const SOURCE_ACQUIT_REFUSED =
+  'acquit_source_disabled: reading source rules no lead out; send a negative control with kovo-run and cite it with ' +
+  '--basis wire --round r<N>'
+
+/** The leading `--basis` / `--round` flags of an acquittal (each at most once), then its text. */
 function acquittalOfferOf(
   tail: readonly string[],
   stdin: string | undefined,
@@ -428,21 +423,17 @@ function acquittalOfferOf(
   let i = 0
   for (; i < tail.length; i += 2) {
     const flag = tail[i]!
-    if (flag !== '--basis' && flag !== '--at' && flag !== '--round') break
+    if (flag !== '--basis' && flag !== '--round') break
     if (flags.has(flag)) return `duplicate ${flag}`
     flags.set(flag, tail[i + 1]?.trim() ?? '')
   }
   const text = boardTextOf(tail.slice(i), stdin).trim()
-  const [basis, at, roundId] = [flags.get('--basis'), flags.get('--at'), flags.get('--round')]
-  if (basis !== 'source' && basis !== 'wire') return 'name --basis source or --basis wire'
+  const [basis, roundId] = [flags.get('--basis'), flags.get('--round')]
+  if (basis === 'source') return SOURCE_ACQUIT_REFUSED
+  if (basis !== 'wire') return 'name --basis wire'
+  if (!roundId) return '--basis wire takes exactly --round r<N>'
   if (text === '') return 'say what rules the lead out after the flags'
-  if (basis === 'source')
-    return at && roundId === undefined
-      ? { kind: 'source', at, text }
-      : '--basis source takes exactly --at <file:line>'
-  return roundId && at === undefined
-    ? { kind: 'wire', roundId, text }
-    : '--basis wire takes exactly --round r<N>'
+  return { roundId, text }
 }
 
 /** `kovo-board acquit <lead#> --basis ... <text>`. */
@@ -451,7 +442,6 @@ function acquitBoardLead(
   workerId: string,
   rest: readonly string[],
   stdin: string | undefined,
-  sources: SourceRouteSink,
   host: BoardLeadHost,
 ): CodingSwarmToolOutput {
   const seq = leadSeqOf(rest[0])
@@ -461,7 +451,7 @@ function acquitBoardLead(
     )
   const offer = acquittalOfferOf(rest.slice(1), stdin)
   if (typeof offer === 'string') return boardUsageError(`kovo-board acquit: ${offer}`)
-  const out = board.leads.acquit(seq, workerId, offer, sources, host)
+  const out = board.leads.acquit(seq, workerId, offer, host)
   if (out.kind === 'refused')
     return boardUsageError(`kovo-board acquit: ${out.reason}; nothing was acquitted`)
   const { route, oracle, scope } = out.acquittal
@@ -469,7 +459,7 @@ function acquitBoardLead(
   return {
     exitCode: 0,
     text:
-      `acquitted #${seq} for [${pair}] on ${offer.kind} evidence (scope=${scope}: board posts are team ` +
+      `acquitted #${seq} for [${pair}] on wire evidence (scope=${scope}: board posts are team ` +
       'coordination notes only; only sealed prove rounds enter Tier 1 confirmation or Tier 2 policy review)',
   }
 }
@@ -611,28 +601,3 @@ function postBoardFact(
 
 const factPostedLine = (seq: number): string =>
   `posted fact #${seq} (delivered to every sibling worker; mirrored to ${KOVO_SHARED_DIR}/${SHARED_FACTS_FILE})`
-
-/** `kovo-board fact --prelude`: a shared fact whose scrubbed text is also offered to the write-once app prelude. */
-function postPreludeFact(
-  board: SwarmBoard,
-  workerId: string,
-  text: string,
-  sources: SourceRouteSink,
-): CodingSwarmToolOutput {
-  if (!text.trim()) return boardUsageError('kovo-board fact --prelude: empty text')
-  if (!sources.isBound())
-    return boardUsageError('kovo-board fact --prelude: no run plane is bound; nothing was posted')
-  const e = board.postFact(workerId, text, UNANCHORED_LEAD)
-  if (e?.kind !== 'note')
-    return {
-      exitCode: 0,
-      text: 'fact already on the board (exact-text duplicate; not re-posted, prelude unchanged)',
-    }
-  const frozen = sources.freezePrelude(e.text)
-  const file = `${KOVO_SHARED_DIR}/${APP_PRELUDE_FILE}`
-  const prelude =
-    frozen?.prior === 'unfrozen'
-      ? `froze it into ${file} (sha256=${frozen.sha256}), which opens every later sub-worker`
-      : `${file} was already frozen, so it is unchanged`
-  return { exitCode: 0, text: `${factPostedLine(e.seq)}; ${prelude}` }
-}

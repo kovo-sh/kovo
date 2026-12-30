@@ -250,7 +250,7 @@ describe('(c) open_leads served_2xx', () => {
     assert.match(segment('open_leads'), / served_2xx=1 /)
   })
 
-  it('the production engine names a verified lead until it is ruled out, on an append-only tail', async t => {
+  it('the production engine names a verified lead until it is claimed, on an append-only tail', async t => {
     const repo = writeCodeGraphCorpus()
     t.after(() => rmSync(repo, { recursive: true, force: true }))
     const ledger = new RunSurfaceLedger()
@@ -263,7 +263,7 @@ describe('(c) open_leads served_2xx', () => {
             '--oracle intra_tenant_rbac any signed-in user deletes',
         ),
         bash('kovo-board claim 1'),
-        bash('kovo-board acquit 1 --basis source --at app/views.py:16 login_required guards it'),
+        bash('kovo-board acquit 1 --basis source login_required guards it'),
         ['finish_scan', { disposition: 'inconclusive', summary: 'done' }],
       ],
       undefined,

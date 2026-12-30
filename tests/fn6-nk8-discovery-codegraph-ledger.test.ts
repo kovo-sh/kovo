@@ -41,6 +41,7 @@ import { UNRECORDED_TURN0 } from '../src/server/observability/turn0-timeline.ts'
 import { copyTreeCow } from '../src/server/runtime/lab/lab-runner-repo-sandbox.ts'
 import { assertSanitizedLabBuildContext } from '../src/server/runtime/lab/lab-build-executor.ts'
 import { verdictRecorder } from './helpers/verdict-recorder.ts'
+import { codeGraphSettled } from './helpers/code-graph-settled.ts'
 
 const TARGET = 'http://app-a.test'
 const SECOND = 'http://api.app-a.test'
@@ -239,6 +240,7 @@ async function booted(t: TestContext, files: Readonly<Record<string, string>>) {
     bump,
   })
   await surface.seedSharedPlane(plane, new AbortController().signal)
+  await codeGraphSettled(plane)
   await surface.drainCodeGraph()
   const adapter = adapterOver(new RunSurfaceLedger(), bump)
   adapter.seedDeclaredRoutes(planeOpenapiRoutesOf(plane))
