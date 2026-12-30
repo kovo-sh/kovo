@@ -5,7 +5,7 @@
  * processes in lsof's own format, so the clean-up works on real processes. The scripts under test are the shipped ones.
  */
 import assert from 'node:assert/strict'
-import { type ChildProcess, execFileSync, spawn, spawnSync } from 'node:child_process'
+import { type ChildProcess, execFileSync, spawnSync } from 'node:child_process'
 import {
   chmodSync,
   existsSync,
@@ -28,6 +28,7 @@ import { probeRemote, REMOTE_PROBE_SCRIPT, type SshExec } from '../scripts/lib/p
 import { remoteWorktreeLifecycle } from '../scripts/lib/pool-remote-run.mts'
 import { shardVerdict } from '../scripts/lib/pre-enqueue-tree-result.mts'
 import { REMOTE_TMP_GC_JS } from '../scripts/lib/remote-tmp-gc.mts'
+import { startForTest } from './helpers/spawn-async.ts'
 
 const ROOT = new URL('..', import.meta.url).pathname
 const lib = (name: string) => pathToFileURL(join(ROOT, 'scripts/lib', name)).href
@@ -213,11 +214,7 @@ function cleanupShims(t: TestContext): Shims {
   }
 }
 function sleeper(t: TestContext, cwd: string, script = 'exec sleep 300'): ChildProcess {
-  const child = spawn('sh', ['-c', script], { cwd, detached: true, stdio: 'ignore' })
-  t.after(() => {
-    if (child.exitCode === null && child.signalCode === null) process.kill(-child.pid!, 'SIGKILL')
-  })
-  return child
+  return startForTest(t, 'sh', ['-c', script], { cwd, env: process.env }).child
 }
 const ended = (c: ChildProcess) =>
   c.signalCode !== null ? c.signalCode : new Promise(r => c.once('exit', (_, sig) => r(sig)))
@@ -322,9 +319,9 @@ test('the temp-folder clean-up on a Mac removes only folders it can prove dead',
     assert.match(blind.stdout, new RegExp(`every dir kept: .* pid ${worker.pid}\\n`))
     assert.deepEqual(kept(dirs), all)
   }
-  for (const over of [{ lsof: 'exit 2' }, { sysctl: 'exit 1' }, { ps: 'exit 1' }]) {
-    assert.notEqual(gc(over).status, 0)
-    assert.deepEqual(kept(dirs), all, JSON.stringify(over))
+  for (const tool of ['lsof', 'sysctl', 'ps']) {
+    assert.notEqual(gc({ [tool]: 'exit 2' }).status, 0)
+    assert.deepEqual(kept(dirs), all, tool)
   }
   const r = gc()
   assert.equal(r.status, 0, r.stderr)
@@ -389,11 +386,23 @@ function onMac(t: TestContext, shims: Shims, code: string, env: NodeJS.ProcessEn
 
 test('process trees on a Mac add up across calls, and an odd ps answer throws', t => {
   const answers = scratch(t)
-  const table = (rows: string) => `  PID  PPID  PGID      TIME\n    1     0     1 123:45.67\n${rows}`
+  const table = (rows: string) =>
+    `  PID  PPID  PGID      TIME\n    1     0     1 123:45.67\n${rows}`
   // The runner (10) loses child 11 (9 s) and starts 12; 11 comes back as a new process that burnt less.
-  writeFileSync(join(answers, '1'), table('   10     1    10   0:01.00\n   11    10    11   0:09.00\n'))
-  writeFileSync(join(answers, '2'), table('   10     1    10   0:01.50\n   12    10    12   0:02.00\n'))
-  writeFileSync(join(answers, '3'), table('   10     1    10   0:01.50\n   11    12    11   1:00.25\n   12    10    12   0:02.00\n'))
+  writeFileSync(
+    join(answers, '1'),
+    table('   10     1    10   0:01.00\n   11    10    11   0:09.00\n'),
+  )
+  writeFileSync(
+    join(answers, '2'),
+    table('   10     1    10   0:01.50\n   12    10    12   0:02.00\n'),
+  )
+  writeFileSync(
+    join(answers, '3'),
+    table(
+      '   10     1    10   0:01.50\n   11    12    11   1:00.25\n   12    10    12   0:02.00\n',
+    ),
+  )
   const ps = `read n < '${answers}/n'; echo $((n + 1)) > '${answers}/n'; cat "${answers}/$n"; echo "$PPID 1 $PPID 0:00.10"`
   writeFileSync(join(answers, 'n'), '1\n')
   const code = `const { procTreeTicks } = await import('${lib('proc-tree-cpu.mts')}')
