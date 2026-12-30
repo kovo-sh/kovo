@@ -7,7 +7,8 @@
 //               (`startOnlyThroughKovo`)
 //   two run     an older Kovo could start both: the next setup, boot or restore stops the inner one, or the later one of one folder
 //   its folder  a lab also stops when its path leads to another folder than the one it was started with, or its lab file is gone. When the
-//               path leads elsewhere (`folderNow`), Kovo does not start it either, whoever asks: that is the lab of another app
+//               path leads elsewhere (`folderNow`), Kovo does not start it either, whoever asks: that is the lab of another app. When the
+//               last start itself used another folder and the path leads to its own again, the user says whose lab it is
 //
 // The Kovo VM on Linux and on a Mac has its copy of an app at the app's own path, so all of this counts there too. Kovo's WSL distro has
 // each copy in a folder of its own, side by side: there two labs are always apart.
@@ -126,7 +127,7 @@ async function labsDue(ctx, engineOf, home, target) {
     // What a job is starting right now, it has looked at itself.
     if (!(isTarget && target?.job === 'ours') && jobAt(ctx, home, project) !== null) return []
     const led = folderNow(home, project, repo)
-    if (led.kind === 'elsewhere') return [{ project, repo, why: { kind: 'led_elsewhere', now: led.now } }]
+    if (led.kind === 'elsewhere' || led.kind === 'back') return [{ project, repo, why: { kind: 'led_elsewhere', now: led.now } }]
     if (hasOtherFolder(home, project, repo)) return [{ project, repo, why: { kind: 'other_folder' } }]
     // The file it runs from, not the one that a command names.
     const started = isTarget ? startedLabFile(home, project) : null
@@ -340,10 +341,15 @@ function keepsDataText(home, repo, { then, now }) {
 }
 
 /**
+ * @typedef {{ now: string, reason: string, fixes: { text: string, command: string }[] }} Said
+ * @typedef {Said & ({ kind: 'elsewhere' | 'unclear' } | { kind: 'back', then: string })} OtherPlace `then`: the folder of the last start
+ */
+
+/**
  * Why Kovo does not start the lab of `repo` with the folder that is there now, and the commands for a boot; null when it may.
  * @param {Pick<Ctx, 'platform'>} ctx @param {string} home @param {string} repo
  * @param {string} [asked] the lab file that the command names, else the one Kovo knows
- * @returns {{ kind: 'elsewhere' | 'unclear', now: string, reason: string, fixes: { text: string, command: string }[] } | null}
+ * @returns {OtherPlace | null}
  */
 export function otherPlace(ctx, home, repo, asked) {
   const led = folderNow(home, labProjectName(repo), repo)
@@ -361,6 +367,14 @@ export function otherPlace(ctx, home, repo, asked) {
       // The folder there now may have a lab of its own, with a lab file of its own.
       const command = namedLabBoot(ctx, now, isThere ? asked : labFileOf(home, now, labFileOf(home, repo)))
       return { kind, now, reason, fixes: existsSync(now) ? [{ text, command }] : [] }
+    }
+    case 'back': {
+      const { kind, then, now } = led
+      const command = namedLabBoot(ctx, repo, isThere ? asked : labFileOf(home, repo), '--same-app')
+      const reason = `The last start of the lab of ${repo} used another folder: that path led to ${then} then, and leads to ${now} now. ` +
+        `Is the app in ${now} the one this lab belongs to? If so, the lab goes on with its data, which the app in ${then} may have ` +
+        `changed: \`${command}\`. If the lab belongs to the app in ${then}, it goes on once that path leads there again.`
+      return { kind, then, now, reason, fixes: [{ text: 'Start the lab, if the user says that it belongs to this app', command }] }
     }
     case 'unclear': {
       const { kind, now } = led
@@ -415,7 +429,7 @@ export function labsComingBack(ctx, home) {
  */
 export async function stopLedElsewhere(ctx, engine, home, repo, said) {
   const place = otherPlace(ctx, home, repo)
-  if (place?.kind !== 'elsewhere') return ''
+  if (place === null || place.kind === 'unclear') return ''
   const why = said.includes(place.reason) ? '' : ` ${place.reason}`
   const stop = await restLab(ctx, engine, home, labProjectName(repo), 'ours')
   switch (stop.kind) {

@@ -11,15 +11,15 @@
 //                              setup's own state is reset by then. It goes once a restore ended ready, or when a boot
 //                              replaces the lab
 //   <project>.started-in     which folder and lab file the lab was last started with: the path of the folder can lead to another one
-//                              later. A lab that an older Kovo started has none, or one without the lab file or the real path, until
-//                              its next start
+//                              later. With it the links on that path. A lab that an older Kovo started has none, or one without the
+//                              lab file, the real path or the links, until its next start
 //   <project>.restarts       the restart policies that a stop took from the lab's containers, by container; its next start puts them back
 //   <project>.swaps          the same for the swap limits of those that have a memory limit
 import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync } from 'node:fs'
-import { dirname, join, parse, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { writeFileDurable } from './durable-write.mjs'
-import { readLabRecord } from './lab-record.mjs'
-import { canonicalPath, pathWithin, stepsWithin } from './path-containment.mjs'
+import { readLabRecord, writeLabRecord } from './lab-record.mjs'
+import { canonicalPath, linksOn, pathWithin } from './path-containment.mjs'
 
 const FOLDER = '.folder'
 const STOPPED = '.stopped-by-down'
@@ -137,12 +137,13 @@ function folderMark(repo) {
 export function recordStart(home, project, repo, labFile) {
   const mark = folderMark(repo)
   if (typeof mark === 'string') return
-  writeFileDurable(file(home, `${project}${STARTED_IN}`), JSON.stringify({ ...mark, real: leadsTo(repo), labFile }), 0o600)
+  const started = { ...mark, real: leadsTo(repo), links: linksOn(resolve(repo)), labFile }
+  writeFileDurable(file(home, `${project}${STARTED_IN}`), JSON.stringify(started), 0o600)
 }
 
 /**
  * What the last start wrote down; nothing of it from an older Kovo. @param {string} home @param {string} project
- * @returns {Partial<FolderMark> & { real?: string | null, labFile?: string | null }}
+ * @returns {Partial<FolderMark> & { real?: string | null, links?: { at: string, to: string }[], labFile?: string | null }}
  */
 function startedIn(home, project) {
   const path = file(home, `${project}${STARTED_IN}`)
@@ -162,10 +163,12 @@ const isSamePath = (a, b) => pathWithin(a, b, process.platform) && pathWithin(b,
 /**
  * Where the path of a lab leads now, beside where it led at the last start. `now`, `then`: real paths.
  * @typedef {{ kind: 'elsewhere', then: string, now: string }} LedElsewhere
+ * @typedef {{ kind: 'back', then: string, now: string }} FolderBack it led elsewhere at the last start, and leads to `now` through no link
+ *   that was not there then: the lab may have been started with the folder of another app, and the user has to say whose it is
  * @typedef {{ kind: 'unclear', now: string }} FolderUnclear the last start did not write down where it led, and nothing shows that it led
  *   to `now`: the user has to say so
- * @typedef {{ kind: 'same' } | LedElsewhere | FolderUnclear} FolderNow `same`: also a lab that nobody started, and a folder that was
- *   made anew at the same real path ({@link hasOtherFolder})
+ * @typedef {{ kind: 'same' } | LedElsewhere | FolderBack | FolderUnclear} FolderNow `same`: also a lab that nobody started, and a
+ *   folder that was made anew at the same real path ({@link hasOtherFolder})
  */
 
 /** @param {string} home @param {string} project @param {string} repo @returns {FolderNow} */
@@ -173,31 +176,43 @@ export function folderNow(home, project, repo) {
   const now = leadsTo(repo)
   if (now === null || !wasStarted(home, project)) return { kind: 'same' }
   const then = startedIn(home, project).real ?? null
-  if (then !== null) return isSamePath(then, now) ? { kind: 'same' } : { kind: 'elsewhere', then, now }
+  if (then !== null) {
+    if (isSamePath(then, now)) return { kind: 'same' }
+    return { kind: isBack(home, project, repo, then) ? 'back' : 'elsewhere', then, now }
+  }
   // With no folder there is nothing to start.
-  return typeof folderMark(repo) === 'string' || ledThereBefore(home, project, repo, now) ? { kind: 'same' } : { kind: 'unclear', now }
+  return typeof folderMark(repo) === 'string' || ledThereBefore(home, project, repo) ? { kind: 'same' } : { kind: 'unclear', now }
 }
 
-/** @param {string} path */
-const isLink = path => lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink() === true
+/** A link that is moved or made again has a new change time. @param {{ at: string }} link @param {bigint} since */
+const isOlder = ({ at }, since) => lstatSync(at, { bigint: true }).ctimeNs < since
+
+/**
+ * Whether a folder is at the path of a lab, and every link on the way was there at the last start too, which led elsewhere.
+ * @param {string} home @param {string} project @param {string} repo @param {string} then the real path of the last start
+ */
+function isBack(home, project, repo, then) {
+  if (typeof folderMark(repo) === 'string') return false
+  const links = linksOn(resolve(repo))
+  const { links: before } = startedIn(home, project)
+  if (before !== undefined) return links.every(({ at, to }) => before.some(link => link.at === at && link.to === to))
+  const since = statSync(file(home, `${project}${STARTED_IN}`), { bigint: true }).mtimeNs
+  // No link is on the way to a real path. So one that is there now came later, however old it is: with the folder it is in.
+  return links.every(link => isOlder(link, since) && !pathWithin(link.at, then, process.platform))
+}
 
 /**
  * Whether the path of a lab that an older Kovo started surely led where it leads now: the folder is the one on record, and no link on the
  * way is newer than what Kovo wrote down before that start.
- * @param {string} home @param {string} project @param {string} repo @param {string} now its real path
+ * @param {string} home @param {string} project @param {string} repo
  */
-function ledThereBefore(home, project, repo, now) {
+function ledThereBefore(home, project, repo) {
   if (hasOtherFolder(home, project, repo)) return false
   const written = [STARTED_IN, FOLDER].map(ending => file(home, `${project}${ending}`)).find(path => existsSync(path))
   const since = written === undefined ? null : statSync(written, { bigint: true }).mtimeNs
   const mark = folderMark(repo)
   if (typeof mark !== 'string' && mark.born !== null && since !== null && BigInt(mark.born) > since) return false
-  const { root } = parse(resolve(repo))
-  const links = stepsWithin(root, resolve(repo), process.platform).filter(isLink)
-  // The links on another drive are not among those.
-  if (links.length > 0 && !isSamePath(root, parse(now).root)) return false
-  // A link that is moved or made again has a new change time.
-  return links.every(link => since !== null && lstatSync(link, { bigint: true }).ctimeNs < since)
+  return linksOn(resolve(repo)).every(link => since !== null && isOlder(link, since))
 }
 
 /**
@@ -213,11 +228,16 @@ export function writeDownFolder(home, project, repo) {
 }
 
 /**
- * The folder at `repo` is the one of the lab: somebody said so, or it is certain.
+ * The folder at `repo` is the one of the lab: somebody said so, or it is certain. When the last start used another folder, the containers
+ * and images are from that one: a restore would start them, so only a boot starts the lab now.
  * @param {string} home @param {string} project @param {string} repo
  */
 export function acceptFolder(home, project, repo) {
-  if (leadsTo(repo) !== null) recordStart(home, project, repo, startedLabFile(home, project))
+  if (leadsTo(repo) === null) return
+  const labFile = startedLabFile(home, project)
+  const record = readLabRecord(home, project)
+  if (record !== null && folderNow(home, project, repo).kind === 'back') writeLabRecord(home, project, { ...record, restore: null })
+  recordStart(home, project, repo, labFile)
 }
 
 /**
