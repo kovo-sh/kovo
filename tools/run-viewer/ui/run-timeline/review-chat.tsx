@@ -24,16 +24,20 @@ const PARAGRAPH = cn('m-0', TEXT)
 function Card({
   label,
   kind,
+  part,
   children,
 }: {
   label: string
   kind: string
+  /** The name the timeline's rows open it by; null when no row does. */
+  part: string | null
   children: ReactNode
 }) {
   return (
     <section
       aria-label={label}
       data-review={kind}
+      data-part={part ?? undefined}
       className={cn(
         'my-2.5 flex min-w-0 flex-col gap-1.5 rounded-[7px] border px-2.5 py-2 text-[12.5px] leading-[19px] text-fg',
         kind === 'sent-back' ? 'border-warn bg-warn-soft' : 'border-line-2 bg-panel',
@@ -70,7 +74,7 @@ export function ReviewOpening({
   turnCount: number
 }) {
   return (
-    <div className="flex flex-col gap-2.5 py-2.5">
+    <div data-part="first" className="flex flex-col gap-2.5 py-2.5">
       {'caseFile' in opening ? (
         <Message from="kovo" speaker="Kovo, the case file">
           <LongTextView text={opening.caseFile} className={PARAGRAPH} />
@@ -94,7 +98,10 @@ export function ReviewOpening({
 /** Where the second review of one case starts: what follows is a new reviewer on its own case file. */
 export function SecondReviewOpening({ second: { caseFile, startedAt } }: { second: SecondReview }) {
   return (
-    <section aria-label="Second review" className="flex flex-col gap-2.5 pb-4">
+    <section
+      aria-label="Second review"
+      data-part={`second-${startedAt}`}
+      className="flex flex-col gap-2.5 pb-4">
       <h3
         data-review="second"
         className="m-0 border-t-2 border-line-2 pt-2.5 text-[12.5px] font-medium text-fg"
@@ -114,7 +121,7 @@ type SentBack = Extract<ChatStep['detail'], { kind: 'verdict_sent_back' }>
 /** A verdict the reviewer had to correct. */
 export function SentBackCard({ detail: { reason, saved } }: { detail: SentBack }) {
   return (
-    <Card label="Verdict sent back for correction" kind="sent-back">
+    <Card label="Verdict sent back for correction" kind="sent-back" part={null}>
       <Labelled label="Kovo answered" text={reason} />
       {saved.kind === 'saved' ? (
         <Folded title="The verdict as submitted" text={saved.value.arguments} show={argumentsPreview} />
@@ -137,11 +144,11 @@ export function ReviewClosing({ review, ...links }: { review: ReviewOutline } & 
       {!sentBackRecorded && (
         <p className={SUBTLE}>Verdicts sent back for correction: not recorded</p>
       )}
-      <Card label="Result" kind="result">
+      <Card label="Result" kind="result" part={null}>
         <Result review={review} />
       </Card>
       {verdict !== null && (
-        <Card label="Verdict" kind="verdict">
+        <Card label="Verdict" kind="verdict" part={null}>
           {'citations' in verdict ? (
             <VerdictBody verdict={verdict} />
           ) : (
@@ -150,7 +157,11 @@ export function ReviewClosing({ review, ...links }: { review: ReviewOutline } & 
         </Card>
       )}
       {factCheck !== null && (
-        <Card label="Fact check by a second model" kind="fact-check">
+        <Card
+          label="Fact check by a second model"
+          kind="fact-check"
+          part={factCheck.kind === 'recorded' ? `check-${factCheck.startedAt}` : null}
+        >
           {factCheck.kind === 'recorded' ? (
             <FactCheckBody check={factCheck} />
           ) : (
@@ -158,7 +169,7 @@ export function ReviewClosing({ review, ...links }: { review: ReviewOutline } & 
           )}
         </Card>
       )}
-      <Card label="For the team only" kind="team-only">
+      <Card label="For the team only" kind="team-only" part={null}>
         <p className={SUBTLE}>The reviewer never saw this.</p>
         {teamOnly.kind === 'recorded' ? (
           <OriginBody origin={teamOnly} {...links} />
