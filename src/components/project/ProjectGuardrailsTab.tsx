@@ -3,8 +3,8 @@ import {
   updateProjectLabConfigAction,
   updateProjectSandboxAllowlistAction,
 } from '../../actions.ts'
-import type { IastRuntime, SandboxWriteRuleChange, SandboxWriteRuleKey } from '../../domain.ts'
-import { iastRuntimes, isSameSandboxWriteRule, labConfigSchema, legacyLabSeedCommandMigration } from '../../domain.ts'
+import type { SandboxWriteRuleChange, SandboxWriteRuleKey } from '../../domain.ts'
+import { isSameSandboxWriteRule, labConfigSchema, legacyLabSeedCommandMigration } from '../../domain.ts'
 import { FormError, useAction } from '../common.tsx'
 import { Badge } from '../ui/badge.tsx'
 import { Button } from '../ui/button.tsx'
@@ -79,18 +79,38 @@ export function parseLabEnv(raw: string): Record<string, unknown> | undefined {
   return Object.keys(out).length > 0 ? out : undefined
 }
 
+type ProjectEnvironment = ProjectLoaderData['project']['environment']
+
+/** Which scans read the write rules (`request-admission-admit-stages.ts`): only Passive runs with test accounts. */
+const writeRuleScopeCopy: Record<ProjectEnvironment, string> = {
+  public:
+    'These rules apply only to Passive runs with test accounts, which send a write only to a POST endpoint listed here. '
+    + 'Supervised and Autonomous runs ignore them: Supervised refuses writes on public sites, and Autonomous can send writes without a rule.',
+  'local-lab':
+    'These rules apply only to Passive runs with test accounts. Once you add a rule, those runs send POST writes only to the endpoints listed here. '
+    + 'Supervised and Autonomous runs ignore the rules and can send writes to the lab without one.',
+}
+
+const writeRuleEmptyCopy: Record<ProjectEnvironment, string> = {
+  public: 'Passive runs with test accounts send no writes until you approve a POST endpoint here. Autonomous runs do not need a rule.',
+  'local-lab': 'Without a rule, Passive runs with test accounts can send POST writes to any lab endpoint. Add a rule to limit them.',
+}
+
+/** Request admission matches only `POST` rules, or `*` from older projects; a rule for any other method never applies. */
+function isUsableWriteRule(rule: SandboxWriteRuleKey): boolean {
+  return rule.method === 'POST' || rule.method === '*'
+}
+
 export function ProjectGuardrailsTab({ data }: Props) {
   const { project, localLabEnvEnabled } = data
   const labAllowed = project.environment === 'local-lab' && localLabEnvEnabled
 
   const [addRuleOpen, setAddRuleOpen] = useState(false)
   const [allowOrigin, setAllowOrigin] = useState(() => project.seeds[0] ?? '')
-  const [allowMethod, setAllowMethod] = useState('POST')
   const [allowPath, setAllowPath] = useState('')
   const [allowNotice, setAllowNotice] = useState('')
   const [editingRule, setEditingRule] = useState<SandboxWriteRuleKey | null>(null)
   const [editOrigin, setEditOrigin] = useState('')
-  const [editMethod, setEditMethod] = useState('POST')
   const [editPath, setEditPath] = useState('')
 
   const [labEnabled, setLabEnabled] = useState(() => Boolean(project.labConfig?.enabled))
@@ -100,8 +120,6 @@ export function ProjectGuardrailsTab({ data }: Props) {
   )
   const [labSeedRecipe, setLabSeedRecipe] = useState(() => project.labConfig?.seedRecipe ?? '')
   const seedMigration = legacyLabSeedCommandMigration(project.labConfig)
-  const [labIastEnabled, setLabIastEnabled] = useState(() => Boolean(project.labConfig?.iastEnabled))
-  const [labIastRuntime, setLabIastRuntime] = useState<IastRuntime>(() => project.labConfig?.iastRuntime ?? 'node')
   const [labHealthPath, setLabHealthPath] = useState(() => project.labConfig?.healthPath ?? '/')
   const [labInternalPort, setLabInternalPort] = useState(() =>
     project.labConfig?.internalPort ? String(project.labConfig.internalPort) : '8080',
@@ -136,8 +154,6 @@ export function ProjectGuardrailsTab({ data }: Props) {
     setLabComposeFile('')
     setLabServicesJson('')
     setLabSeedRecipe('')
-    setLabIastEnabled(false)
-    setLabIastRuntime('node')
     setLabHealthPath('/')
     setLabInternalPort('8080')
     setLabRepo('')
@@ -179,8 +195,9 @@ export function ProjectGuardrailsTab({ data }: Props) {
               seedRecipe: optional(labSeedRecipe),
               // A persisted legacy shell seed command is retired: saving drops it (never re-submitted).
               seedCommand: undefined,
-              iastEnabled: labIastEnabled,
-              iastRuntime: labIastRuntime,
+              // Runtime telemetry is retired: saving drops any stored values.
+              iastEnabled: undefined,
+              iastRuntime: undefined,
               healthPath: optional(labHealthPath),
               internalPort: optionalNumber(labInternalPort),
             }
@@ -216,7 +233,7 @@ export function ProjectGuardrailsTab({ data }: Props) {
         </CardHeader>
         <CardBody className="grid gap-3 py-3.5">
           <p className="m-0 text-[12px] text-fg-subtle">
-            Isolated local Docker target stack with optional test-account seeding and runtime code telemetry.
+            Isolated local Docker target stack.
             {!labAllowed && (
               <span> Available only on Local Lab projects when enabled on this server.</span>
             )}
@@ -259,7 +276,11 @@ export function ProjectGuardrailsTab({ data }: Props) {
                 disabled={!labAllowed || labAction.pending}
                 onChange={e => setLabSeedRecipe(e.target.value)}
                 placeholder="seed-recipe.json"
+                aria-describedby="lab-seed-recipe-note"
               />
+              <span id="lab-seed-recipe-note" className="font-normal text-fg-subtle">
+                Starting the lab does not create test accounts. Run <code>kovo seed apply</code> with this recipe to create them.
+              </span>
             </label>
           </div>
           {seedMigration && (
@@ -283,7 +304,7 @@ export function ProjectGuardrailsTab({ data }: Props) {
               placeholder='[{"name":"app","internalPort":8080},{"name":"postgres"}]'
             />
           </label>
-          <div className="grid grid-cols-1 items-start gap-2.5 sm:grid-cols-3">
+          <div className="grid grid-cols-1 items-start gap-2.5 sm:grid-cols-2">
             <label className="grid gap-1 text-[12px] font-medium text-fg-muted">
               Health path
               <Input
@@ -308,30 +329,7 @@ export function ProjectGuardrailsTab({ data }: Props) {
                 onChange={e => setLabInternalPort(e.target.value)}
               />
             </label>
-            <label className="grid gap-1 text-[12px] font-medium text-fg-muted">
-              Target runtime
-              <NativeSelect
-                className="w-full"
-                name="iastRuntime"
-                value={labIastRuntime}
-                disabled={!labAllowed || labAction.pending}
-                onChange={e => setLabIastRuntime(e.target.value as IastRuntime)}
-              >
-                {iastRuntimes.map(rt => <option key={rt} value={rt}>{rt}</option>)}
-              </NativeSelect>
-            </label>
           </div>
-          <label className="inline-flex cursor-pointer select-none items-center gap-[7px] text-[12.5px] font-normal text-fg-muted">
-            <Checkbox
-              checked={labIastEnabled}
-              disabled={!labAllowed || labAction.pending}
-              aria-label="Enable runtime telemetry"
-              onCheckedChange={checked => setLabIastEnabled(Boolean(checked))}
-            />
-            <span title="Redacted local-lab runtime telemetry sink and coverage side-channel">
-              Enable runtime telemetry (capture redacted code coverage and sink traces in the local lab)
-            </span>
-          </label>
           <Disclosure className="border-t border-line pt-2.5">
             <DisclosureTrigger className="px-0 py-0.5 text-[12px] font-medium text-fg-muted hover:bg-transparent hover:text-fg">
               <span>Advanced lab settings</span>
@@ -483,11 +481,8 @@ export function ProjectGuardrailsTab({ data }: Props) {
             <h2 className="m-0 text-[13px] font-semibold text-fg">
               Approved write rules <span className="font-normal tabular-nums text-fg-subtle">({rules.length})</span>
             </h2>
-            <p
-              className="mt-0.5 text-[12px] text-fg-subtle"
-              title="Write requests stay blocked until you approve a specific endpoint"
-            >
-              Allow non-destructive POST checks on specific staging or test-account endpoints. Write requests are blocked by default on public projects.
+            <p className="mt-0.5 max-w-[760px] text-[12px] text-fg-subtle" data-slot="write-rule-scope">
+              {writeRuleScopeCopy[project.environment]}
             </p>
           </div>
           {(rules.length > 0 || addRuleOpen) && (
@@ -525,7 +520,7 @@ export function ProjectGuardrailsTab({ data }: Props) {
                 event.preventDefault()
                 const rule = {
                   origin: allowOrigin.trim(),
-                  method: allowMethod.trim().toUpperCase(),
+                  method: 'POST',
                   pathPattern: allowPath.trim(),
                 }
                 submitRuleChange({ kind: 'add', rule }, () => {
@@ -554,15 +549,8 @@ export function ProjectGuardrailsTab({ data }: Props) {
                   </label>
                   <label className="grid gap-1 text-[12px] font-medium text-fg-muted">
                     Method
-                    <NativeSelect
-                      className="w-full"
-                      name="allowMethod"
-                      value={allowMethod}
-                      onChange={e => setAllowMethod(e.target.value)}
-                    >
+                    <NativeSelect className="w-full" name="allowMethod" defaultValue="POST">
                       <option value="POST">POST</option>
-                      <option value="PUT">PUT</option>
-                      <option value="PATCH">PATCH</option>
                     </NativeSelect>
                   </label>
                   <label className="grid gap-1 text-[12px] font-medium text-fg-muted">
@@ -604,7 +592,7 @@ export function ProjectGuardrailsTab({ data }: Props) {
                     event.preventDefault()
                     const next = {
                       origin: editOrigin.trim(),
-                      method: editMethod.trim().toUpperCase(),
+                      method: rule.method,
                       pathPattern: editPath.trim(),
                     }
                     submitRuleChange({ kind: 'change', target: rule, rule: next }, () => {
@@ -623,18 +611,9 @@ export function ProjectGuardrailsTab({ data }: Props) {
                       disabled={allowlistAction.pending}
                       onChange={e => setEditOrigin(e.target.value)}
                     />
-                    <NativeSelect
-                      className="w-full"
-                      name="editAllowMethod"
-                      aria-label="Edit HTTP method"
-                      value={editMethod}
-                      disabled={allowlistAction.pending}
-                      onChange={e => setEditMethod(e.target.value)}
-                    >
-                      <option value="POST">POST</option>
-                      <option value="PUT">PUT</option>
-                      <option value="PATCH">PATCH</option>
-                    </NativeSelect>
+                    <span className="flex items-center" data-slot="write-rule-method">
+                      <Badge variant="accent">{rule.method}</Badge>
+                    </span>
                     <Input
                       className="w-full font-mono text-[12px]"
                       name="editAllowPathPattern"
@@ -673,23 +652,27 @@ export function ProjectGuardrailsTab({ data }: Props) {
                     <Badge variant="accent">{rule.method}</Badge>
                     <strong className="font-mono text-[12px] font-semibold">{rule.origin}</strong>
                     <code className="font-mono text-[12px] text-fg-subtle">{rule.pathPattern}</code>
+                    {!isUsableWriteRule(rule) && (
+                      <span className="text-[12px] font-normal text-warn-text">No effect: only POST rules are used</span>
+                    )}
                   </div>
                   <div className="flex flex-none items-center gap-1">
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      disabled={allowlistAction.pending}
-                      aria-label={`Edit rule ${rule.method} ${rule.origin}${rule.pathPattern}`}
-                      onClick={() => {
-                        setAllowNotice('')
-                        setEditingRule(rule)
-                        setEditOrigin(rule.origin)
-                        setEditMethod(rule.method)
-                        setEditPath(rule.pathPattern)
-                      }}
-                    >
-                      Edit
-                    </Button>
+                    {isUsableWriteRule(rule) && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        disabled={allowlistAction.pending}
+                        aria-label={`Edit rule ${rule.method} ${rule.origin}${rule.pathPattern}`}
+                        onClick={() => {
+                          setAllowNotice('')
+                          setEditingRule(rule)
+                          setEditOrigin(rule.origin)
+                          setEditPath(rule.pathPattern)
+                        }}
+                      >
+                        Edit
+                      </Button>
+                    )}
                     <Button
                       type="button"
                       variant="ghost"
@@ -710,8 +693,8 @@ export function ProjectGuardrailsTab({ data }: Props) {
           <div className="mt-3.5 rounded-card border border-line bg-sunk">
             <EmptyState
               icon={<GuardrailsEmptyIllustration />}
-              title="Write requests are blocked by default"
-              description="Kovo will not send state-changing requests unless you explicitly approve a staging or test-account endpoint here."
+              title="No write rules yet"
+              description={writeRuleEmptyCopy[project.environment]}
               className="max-w-[440px] py-9 [&_[data-slot=empty-state-icon]]:size-auto [&_[data-slot=empty-state-icon]>svg]:h-[88px] [&_[data-slot=empty-state-icon]>svg]:w-[180px]"
               action={
                 !addRuleOpen ? (

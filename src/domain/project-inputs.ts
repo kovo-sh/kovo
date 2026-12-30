@@ -21,9 +21,6 @@ import {
   shortText,
 } from './primitives.ts'
 
-export const iastRuntimes = ['node', 'python', 'jvm', 'generic'] as const
-export type IastRuntime = (typeof iastRuntimes)[number]
-
 export const labServiceSchema = z.object({
   name: z
     .string()
@@ -118,7 +115,7 @@ export const labConfigSchema = z.object({
     })
     .optional(),
   iastEnabled: z.boolean().optional(),
-  iastRuntime: z.enum(iastRuntimes).optional(),
+  iastRuntime: z.enum(['node', 'python', 'jvm', 'generic']).optional(),
   /** Per-project opt-out of `kovo.repoExec` Tier-2 public-registry dependency installs (absent = allowed). */
   allowPublicRegistryDeps: z.boolean().optional(),
 })
