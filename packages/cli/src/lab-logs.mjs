@@ -13,7 +13,7 @@ import { isInEveryLab, isVendorCopy } from './lab-helpers.mjs'
 import { ANSI_ESCAPES, LAB_BOOT_LOG_TAIL_LINES, lastLine, PROJECT_LABEL, SERVICE_LABEL } from './lab-network.mjs'
 import { labSecretsToHide } from './lab-repo-config.mjs'
 import { LAB_ENV_FILE } from './lab-repo-copy.mjs'
-import { labScopedEmit, resolveLabRepo } from './lab-repo.mjs'
+import { labCommandEmit, resolveLabRepo } from './lab-repo.mjs'
 import { labSecretScrub } from './lab-secret-scrub.mjs'
 import { resolveHome } from './rpc.mjs'
 import { machineOff, machineOffText } from './sandbox-stop.mjs'
@@ -128,7 +128,7 @@ export async function cmdLabLogs(ctx, flags, overrides = {}, positionals = []) {
     const deps = { gitTopLevel, labEngine, ...overrides }
     const home = resolveHome(ctx)
     const lab = await resolveLabRepo(ctx, home, flags, deps, loadSetupState(home, ctx.now()))
-    const emit = labScopedEmit(plainEmit, lab)
+    const emit = labCommandEmit(plainEmit, lab, { command: 'logs', flags, positionals: positionals, folderFlag: '--repo' })
     const range = logRange(flags)
     const off = await machineOff(ctx, home)
     if (off !== null) {
