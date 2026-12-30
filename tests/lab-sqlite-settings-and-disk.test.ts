@@ -67,7 +67,10 @@ test('a placeholder inside a file name is the file on the disk', async t => {
 })
 
 test('an image that ships no program at all is searched from outside: the log says so, and it is no gap', async t => {
-  const { files, gaps, notes } = await discovered(t, { files: ['/data/app'], image: 'without_find' })
+  const { files, gaps, notes } = await discovered(t, {
+    files: ['/data/app'],
+    image: 'without_find',
+  })
   assert.deepEqual([files, gaps], [['/data/app'], []])
   assert.deepEqual(notes, [
     'sqlite discovery@app: the image has no usable find: read from outside',

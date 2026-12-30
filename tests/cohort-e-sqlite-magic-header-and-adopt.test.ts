@@ -62,7 +62,7 @@ describe('1. magic-header SQLite discovery', () => {
     }
     const places = { workdir: app, mounts: [], ram: { tmpfs: [], shm: 'absent' } } as const
     const found = await findSqlite({ id: 'ctr-app', env: new Map(), ...places }, exec, signal)
-    assert.deepEqual(found, { files: [live], unread: [], notes: [] })
+    assert.deepEqual(found, { files: [live], unread: [], awaited: [], notes: [] })
   })
 })
 

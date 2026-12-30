@@ -1,7 +1,7 @@
 /**
  * How the SQLite files of a live lab are found (`findSqlite`), in real containers and through the production engine runner: a
- * database in a volume, one in the container's own files and one in memory, on GNU and BusyBox images, and with no program in
- * reach of the container at all.
+ * database in a volume, one in the container's own files and one in memory, on GNU and BusyBox images, by the container's own
+ * `find` and `head`, and from outside when one of them or every program is out of its reach.
  *
  * Runs only under `KOVO_REQUIRE_DOCKER_TESTS=1`, and then a missing daemon or image fails it (never pulled).
  *
@@ -78,14 +78,23 @@ for (const image of ['alpine:3.24.0', 'node:24-bookworm-slim']) {
       // A folder that no process of the app may read stops no search.
       'mkdir -m 700 /tmp/app/private',
       write('/tmp/app/private/x', 'none'),
+      // Nor does a file that it may not read: the engine says what that is.
+      write('/tmp/app/locked.db'),
+      write('/tmp/app/locked-text.db', 'plain text, no database'),
+      'chmod 600 /tmp/app/locked.db /tmp/app/locked-text.db',
     )
     const files = [
       '/dev/shm/shared.db',
       '/ram/memory.db',
+      '/tmp/app/locked.db',
       '/tmp/app/own',
       '/tmp/data/deep/volume.db',
     ]
-    assert.deepEqual(await found(t, name), { files, unread: [], notes: [] })
+    const notes = [
+      'unsearchable /tmp/app/private',
+      'unreadable /tmp/app/locked-text.db is no SQLite file',
+    ]
+    assert.deepEqual(await found(t, name), { files, unread: [], awaited: [], notes })
   })
 
   test(`${image}: nothing of it is run to find what is on its disk`, { skip }, async t => {
@@ -98,13 +107,39 @@ for (const image of ['alpine:3.24.0', 'node:24-bookworm-slim']) {
       'ln -s real.db /opt/state/link.db',
       'ln -s /dev/null /etc/x.db',
     )
-    const { files, unread, notes } = await found(t, name)
-    assert.deepEqual([files, unread], [['/opt/state/link.db'], []])
-    assert.equal(notes.length, 3, notes.join('\n'))
-    assert.match(notes[0] ?? '', /^in memory, not looked at: \/dev\/shm \/ram: .*tar/)
-    assert.equal(notes[1], 'DATA_DIR names no SQLite file that is there')
-    assert.equal(notes[2], 'left out /tmp/data/volume.db: the settings name /opt/state/link.db')
+    assert.deepEqual(await found(t, name), {
+      ...{ files: ['/opt/state/link.db', '/tmp/data/volume.db'], unread: [], awaited: [] },
+      notes: [
+        'the image has no usable find: read from outside',
+        'in memory, not looked at: /dev/shm /ram',
+        'DATA_DIR is no SQLite file',
+      ],
+    })
   })
+
+  test(
+    `${image}: a find without a head is not used; a link to a file it found is no second one`,
+    { skip },
+    async t => {
+      const settings = ['DATABASE_URL=sqlite:////tmp/app/link.db', 'NEXT_DB=/tmp/data/later.db']
+      const name = start(t, image, '/opt/programs', settings)
+      prepare(
+        name,
+        'mkdir -p /opt/programs /tmp/app',
+        'ln -s "$(command -v find)" /opt/programs/find',
+        write('/tmp/data/volume.db'),
+        'ln -s ../data/volume.db /tmp/app/link.db',
+      )
+      const awaited = ['NEXT_DB names no SQLite file that is there']
+      const outside = await found(t, name)
+      assert.deepEqual(outside.awaited, awaited)
+      assert.equal(outside.notes[0], 'the image has no usable head: read from outside')
+      assert.ok(outside.files.includes('/tmp/data/volume.db'))
+      prepare(name, 'for p in head readlink; do ln -s "$(command -v $p)" /opt/programs/$p; done')
+      const files = ['/tmp/data/volume.db']
+      assert.deepEqual(await found(t, name), { files, unread: [], awaited, notes: [] })
+    },
+  )
 }
 
 test(

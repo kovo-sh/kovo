@@ -53,7 +53,7 @@ test('an archive that is cut is an error, though the command ends well', async t
 })
 
 test('of a folder that a setting names, nothing is read after its first file', async t => {
-  const endless = `const more = () => process.stdout.write(file('data/app.db'), more)
+  const endless = `const more = err => err ? process.exit(1) : process.stdout.write(file('data/app.db'), more)
     process.stdout.on('error', () => process.exit(1))
     more()`
   assert.equal(await ask(t, endless, namedFile('app', '/data')), '[]')

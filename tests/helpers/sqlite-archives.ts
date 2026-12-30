@@ -48,7 +48,7 @@ export async function treeListing(
   hostOf: (path: string) => string,
 ): Promise<string | null> {
   const [verb, , program = '', ...words] = argv
-  if (verb === 'exec' && ['find', 'ls', 'id'].includes(program)) {
+  if (verb === 'exec' && ['find', 'ls', 'id', 'readlink'].includes(program)) {
     // The paths come first, or after `--`; what follows them are tests of `find`.
     const tests = words.findIndex((word, at) => at > 0 && word.startsWith('-') && word !== '--')
     const mapped = words.map((word, at) =>

@@ -118,6 +118,10 @@ const sqliteListedIn = (listing: string): string[] =>
     .slice(0, -1)
     .map(before => before.slice(before.lastIndexOf('==> ') + 4))
 
+/** The absolute paths that a program prints, one a line. */
+const linesOf = (output: string): string[] =>
+  output.split('\n').filter(line => line.startsWith('/'))
+
 /** What a container's own programs say of its SQLite files. */
 type SqliteSearch =
   | {
@@ -183,10 +187,9 @@ async function searchInside(
         failed(err)
         continue
       }
-      const linesOf = async (...rest: string[]): Promise<string[]> =>
-        (await find(...rest)).split('\n').filter(line => line.startsWith('/'))
+      const pathsOf = async (...rest: string[]): Promise<string[]> => linesOf(await find(...rest))
       const unsearchable =
-        denied === null ? [] : await linesOf('-type', 'd', ...denied, '-prune', '-print')
+        denied === null ? [] : await pathsOf('-type', 'd', ...denied, '-prune', '-print')
       // `ls` itself has to run (every user may search the root folder) for its failure to be the OS that refuses.
       let isAttested = unsearchable.length === 0 || (await isSearchable(''))
       for (const dir of unsearchable) isAttested &&= !(await isSearchable(dir))
@@ -194,7 +197,7 @@ async function searchInside(
       const named = anyOf(SQLITE_FILE_EXTENSIONS.map(extension => ['-name', `*.${extension}`]))
       const isDenied = ['!', '-exec', 'test', '-r', '{}', ';', '-print']
       const unreadable =
-        each === '+' ? [] : await linesOf(...past, '-type', 'f', ...named, ...isDenied)
+        each === '+' ? [] : await pathsOf(...past, '-type', 'f', ...named, ...isDenied)
       return { kind: 'listed', files, unreadable, unsearchable }
     }
   } catch (err) {
@@ -297,8 +300,13 @@ export async function findSqlite(
       files = await read(['exec', meta.id, ...itself], sqliteListedIn)
     }
     if (!(files instanceof Error)) {
-      if (files.length > 0) found.add(path)
-      else if (!isMeant) notes.push(`${who} is no SQLite file`)
+      if (files.length === 0) {
+        if (!isMeant) notes.push(`${who} is no SQLite file`)
+        continue
+      }
+      // One file that is also reached by a link is one database.
+      const real = await read(['exec', meta.id, 'readlink', '-f', path], linesOf)
+      if (real instanceof Error || !real.some(file => found.has(file))) found.add(path)
     } else if (!isNoSuchFile(files)) unread.push(`${who}: ${files.message}`)
     else if (!isMeant) awaited.push(`${who} names no SQLite file that is there`)
   }

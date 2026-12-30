@@ -237,7 +237,9 @@ function engineSource(args: LabDbSnapshotBindingArgs, servers: SnapshotServers):
         tables: new Set(graph.tables.keys()),
       })),
       skipped: [
-        ...named.filter(isUnreadDb).map(g => redactSecrets(`${g.reason}: ${g.detail}`, found.conns)),
+        ...named
+          .filter(isUnreadDb)
+          .map(g => redactSecrets(`${g.reason}: ${g.detail}`, found.conns)),
         ...silent.map(g => g.detail),
       ],
     }
