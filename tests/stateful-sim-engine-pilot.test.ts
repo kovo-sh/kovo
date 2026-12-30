@@ -5,7 +5,7 @@
  *                             2..4 concurrent workers interleaved by recorded schedule picks — exclusive prove leases
  *                             (contested FIFO waits, re-entrant own mutations), sibling explore mutations, passive
  *                             reads, and blank-owner acquisitions;
- *   - restart recovery        `sendThroughOriginRecovery` (`seam-circuit-recovery.ts`): breaker opens (unsent / sent),
+ *   - restart recovery        `sendThroughOriginRecovery` (`origin-outage-recovery.ts`): breaker opens (unsent / sent),
  *                             timeout quarantine, connect refusals during a restart, mid-flight `ECONNRESET`, target
  *                             recovery inside the grace window, and run abort;
  *   - prove attempt ledger    `recordProveVerdict` over the run's `RunSurfaceLedger`: kernel rejections / confirmations,
@@ -28,7 +28,7 @@ import {
 import {
   sendThroughOriginRecovery,
   type OriginRecoveryPolicy,
-} from '../src/server/engine/coding-swarm/seam-circuit-recovery.ts'
+} from '../src/server/boundary/transport/origin-outage-recovery.ts'
 import {
   check,
   crc32c,

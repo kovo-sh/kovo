@@ -263,7 +263,11 @@ describe('W0-B WireTap live-page isolation foundations', () => {
     assert.deepEqual(
       denied.filter(d => d.reason.kind === 'broker_failed').map(d => d.reason),
       [
-        { kind: 'broker_failed', code: 'network_error' },
+        {
+          kind: 'broker_failed',
+          code: 'network_error',
+          detail: 'Error: upstream timed out',
+        },
         { kind: 'broker_failed', code: 'response_body_ceiling' },
       ],
     )

@@ -436,7 +436,7 @@ function sealBrowserExecNavigations(
       exchanges: host.causal.ledgerOf(state, [probe, ...alsoRendered]),
       alsoRendered,
       scrub: text => scrubMintedSecretsFromBody(text, state),
-    }))
+    }), () => round.ledger.find(r => r.exchangeId === twinNav?.frameLoad))
   const twinFired = cleanTwinFiredGapOf(round)
   const nonceReflection = probeNonceReflectionOf(probe)
   const { request } = arming
