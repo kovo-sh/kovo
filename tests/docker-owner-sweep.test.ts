@@ -78,6 +78,8 @@ test('only what a gone process of this host owns is removed, of every kind', asy
     'network no-namespace': owned(300, '7000', ''),
     'container no-labels': {},
     'network of-a-lab-run': { 'dev.kovo.lab': '1', 'dev.kovo.run': 'run-1' },
+    // It may hold the data of somebody's lab.
+    'volume of-a-lab': owned(300, '7000'),
     'container broken-pid': owned(Number.NaN, '7000'),
     // A fork takes over the labels of the app it was made from.
     'container fork-of-a-gone-app': {
@@ -114,7 +116,9 @@ test('two suites that sweep at once: neither fails, nor touches what the other o
     ['container', 'network', 'volume'].flatMap(kind => [
       [`${kind} of-suite-1`, owned(100, '5000')],
       [`${kind} of-suite-2`, owned(200, '6000')],
-      ...[1, 2, 3].map(n => [`${kind} gone-${n}`, owned(300, '7000')] as const),
+      ...[1, 2, 3].map(
+        n => [`${kind} gone-${n}`, owned(300, '7000', HERE, STRANGER_OWNER)] as const,
+      ),
     ]),
   )
   const engine = engineOf(things)

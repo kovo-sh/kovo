@@ -1,6 +1,6 @@
 /**
- * Removes what a gone process left on a container engine: every container, network and volume whose owner labels name a
- * process of this host that no longer runs. A Docker suite that is stopped midway runs no clean-up of its own, and the
+ * Removes what a gone process left on a container engine: every container and network, and every volume of a test, whose
+ * owner labels name a process of this host that no longer runs. A Docker suite that is stopped midway runs no clean-up of its own, and the
  * engine has address space for about 30 networks only.
  *
  * Facts, never guesses: the owner's pid, its pid namespace and its start time, judged as the lab supervisor judges them
@@ -8,6 +8,7 @@
  * (its pids say nothing here), and whatever carries no owner label. `ContainerSupervisor.recoverAll` cannot stand in: it
  * works by lab run, goes by age for networks and volumes, and takes a lab container without an owner for an orphan.
  *
+ * A volume with Kovo's own owner labels is left: it may hold the data of somebody's lab, and it takes no address space.
  * A network that something still uses is left: a living process may own the user. Two sweeps may run at once.
  *
  *   node scripts/lib/docker-owner-sweep.mts <docker|podman>...
@@ -79,23 +80,27 @@ const thisHost = (): OwnerHost => ({
   readPidStartTime: readProcStartTicks,
 })
 
-/** Containers first: they hold the networks and volumes. */
+const OWNERS = [KOVO_OWNER, STRANGER_OWNER]
+
+/** Containers first: they hold the networks and volumes. `of`: whose things of the kind are looked at. */
 const KINDS = [
   {
     ...{ kind: 'container', list: ['--all', '--no-trunc'], labels: '.Config.Labels' },
+    of: OWNERS,
     remove: (id: string) => labContainerRmArgs(id),
   },
   {
     ...{ kind: 'network', list: ['--no-trunc'], labels: '.Labels' },
+    of: OWNERS,
     remove: (id: string) => ['network', 'rm', id],
   },
   {
     ...{ kind: 'volume', list: [], labels: '.Labels' },
+    of: [STRANGER_OWNER],
     remove: (id: string) => ['volume', 'rm', id],
   },
 ] as const
 
-const OWNERS = [KOVO_OWNER, STRANGER_OWNER]
 const ENGINE_CALL_MS = 30_000
 
 export interface OwnerSweep {
@@ -108,9 +113,9 @@ export interface OwnerSweep {
 export async function sweepGoneOwners(docker: DockerRunner, host: OwnerHost): Promise<OwnerSweep> {
   const [removed, kept]: [string[], string[]] = [[], []]
   const ask = (args: string[]): Promise<string> => docker(args, AbortSignal.timeout(ENGINE_CALL_MS))
-  for (const { kind, list, labels, remove } of KINDS) {
+  for (const { kind, list, labels, of, remove } of KINDS) {
     const ids = new Set<string>()
-    for (const { pid } of OWNERS)
+    for (const { pid } of of)
       for (const id of (
         await ask([kind, 'ls', ...list, '--quiet', '--filter', `label=${pid}`])
       ).split('\n'))

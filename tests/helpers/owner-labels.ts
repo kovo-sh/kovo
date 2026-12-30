@@ -5,6 +5,7 @@
  *
  * `strangerOwned` for what the lab code under test meets as somebody else's (the app, its database, their network):
  * Kovo takes whatever carries a `dev.kovo.*` label for its own. `kovoOwned` for what stands in for a thing of Kovo's.
+ * The sweep leaves a volume with `kovoOwned` alone: it could be a lab's data.
  * A container that belongs to a lab run has `labRunLabels` (`lab-run-labels.ts`), which names the owner too.
  */
 import { KOVO_OWNER, ownerLabels, STRANGER_OWNER } from '../../scripts/lib/docker-owner-sweep.mts'
