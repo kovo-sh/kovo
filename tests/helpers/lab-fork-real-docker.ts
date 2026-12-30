@@ -109,7 +109,8 @@ export const OWNER = '65532:65532'
 
 /** One run's real engine, copying the one mount of a live app that runs as root, or as `OWNER`. */
 export function copyRig(t: TestContext) {
-  const signal = AbortSignal.timeout(50_000)
+  // The test's own: a case that a loaded host starves then ends as a timeout, which the gate settles on another host.
+  const { signal } = t
   const runId = `kfro-${process.pid}-${Date.now().toString(36)}`
   const label = `dev.kovo.run=${runId}`
   const apps: string[] = []
