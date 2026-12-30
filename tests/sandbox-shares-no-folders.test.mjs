@@ -210,6 +210,7 @@ test('a new sandbox shares no folders, from its first start and at every later o
       },
       interruptedScans: async () => assert.fail('nothing is stopped'),
       serverReachesDocker: async () => assert.fail('nothing is stopped'),
+      beforeRestart: async () => assert.fail('nothing is stopped'),
     })
   const result = await install()
   assert.equal(result.kind, 'ready', result.reason)
@@ -349,10 +350,19 @@ test('a Kovo that runs well is started again by setup only while its sandbox is 
       spawnJob: () => async () => process.pid,
     }
     const state = JSON.parse(readFileSync(join(pc.home, 'setup-state.json'), 'utf8'))
-    await reviveStack(local, pc.home, state, deps, 0, step => steps.push(step), {
-      onRunning: 'report',
-      keep: () => true,
-    })
+    await reviveStack(
+      local,
+      pc.home,
+      state,
+      deps,
+      0,
+      step => steps.push(step),
+      {
+        onRunning: 'report',
+        keep: () => true,
+      },
+      () => {},
+    )
     assert.deepEqual(steps, older ? ['start'] : [], `older: ${older}`)
   }
 })

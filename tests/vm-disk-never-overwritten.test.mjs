@@ -244,6 +244,7 @@ function mac(t, { disk, record }) {
     ...{ fs: fsp, homedir: () => home, env: {}, log: () => {}, interactive: false },
     sleep: async () => assert.fail('Docker answers at once'),
     interruptedScans: async () => assert.fail('nothing was running'),
+    beforeRestart: async () => assert.fail('nothing is stopped'),
     exec: async (cmd, args) => {
       if (cmd !== paths.colima) return started.length > 0 ? ok() : fail('Cannot connect')
       if (args[0] === 'start') {

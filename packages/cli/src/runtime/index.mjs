@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs'
 import * as fs from 'node:fs/promises'
 import { arch } from 'node:os'
 import { redactText } from '../fix-prompt.mjs'
+import { labsWithoutRecord } from '../lab-folders.mjs'
 import { outsideFetch } from '../outside-request.mjs'
 import { resolveHome } from '../rpc.mjs'
 import { loadSetupState, recordedSandbox, selectedLinuxEngine, setupStatePath } from '../setup-state.mjs'
@@ -64,21 +65,41 @@ function hostFor(ctx, interactive) {
     // Loaded here only: it is built on the stack commands, which run on this module.
     interruptedScans: async () => (await import('../sandbox-use.mjs')).interruptedScans(ctx, resolveHome(ctx)),
     serverReachesDocker: async () => (await import('../sandbox-use.mjs')).serverReachesDocker(ctx, resolveHome(ctx)),
+    beforeRestart: async () => (await oldLabs(ctx))?.beforeDockerRestart(ctx, resolveHome(ctx)),
     // Setup's sandbox job asks the Kovo server; without it, whether a scan runs is not known.
     sandboxUse: ctx.sandboxUse ?? (async () => ({ project: '', scans: { kind: 'unknown', reason: 'nothing asked the Kovo server' } })),
   }
 }
 
 /**
- * The sandbox runtime of this system. Once its engine runs, the machine is no longer off (`own-machine.mjs`).
- * @param {ReturnType<import('../util.mjs').createContext>} ctx @param {boolean} interactive
+ * Docker may start a lab together with itself of which Kovo does not know the folder: `../lab-without-record.mjs`, only when there is one.
+ * Loaded here only: it is built on the stack commands, which run on this module.
+ * @param {ReturnType<import('../util.mjs').createContext>} ctx
  */
-export function runtimeFor(ctx, interactive) {
+async function oldLabs(ctx) {
+  const { started, prepared } = labsWithoutRecord(resolveHome(ctx))
+  return started.length + prepared.length === 0 ? null : import('../lab-without-record.mjs')
+}
+
+/**
+ * The sandbox runtime of this system. Once its engine runs, the machine is no longer off (`own-machine.mjs`). Every start of Kovo's own
+ * Docker goes through here, so here Kovo asks before it and looks after it ({@link oldLabs}).
+ * @param {ReturnType<import('../util.mjs').createContext>} ctx @param {boolean} interactive
+ * @param {() => void} [onStart] called when nothing holds the start back
+ */
+export function runtimeFor(ctx, interactive, onStart = () => {}) {
   const runtime = systemRuntime(ctx, interactive)
   /** @template {() => Promise<{ kind: string }>} F @param {F} start @returns {F} */
   const starting = start => /** @type {F} */ (async () => {
+    const home = resolveHome(ctx)
+    const labs = await oldLabs(ctx)
+    await labs?.beforeDockerStart(ctx, home)
+    onStart()
     const result = await start()
-    if (result.kind === 'ready') clearMachineOff(ctx)
+    if (result.kind === 'ready') {
+      clearMachineOff(ctx)
+      await labs?.afterDockerStart(ctx, home, /** @type {ReadyRuntime} */ (result))
+    }
     return result
   })
   return { ...runtime, ensureRunning: starting(runtime.ensureRunning), install: starting(runtime.install) }

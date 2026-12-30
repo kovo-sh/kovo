@@ -76,7 +76,9 @@ export { apparmorProfile, keptPackages } from './linux-root-fixes.mjs'
  *   log(line: string): void,
  *   interactive: boolean,
  *   notice(event: RuntimeNotice): void,
- * }} RuntimeCtx `now`: the wall clock
+ *   beforeRestart(): Promise<void>,
+ * }} RuntimeCtx `now`: the wall clock; `beforeRestart`: before an engine that is on stops and starts again. It throws when the user has
+ *   to answer something first
  * @typedef {{ kind: 'progress', label: string, step: number, total: number | null }
  *   | { kind: 'engine_restarting', names: string }} RuntimeNotice `total: null`: a wait that Kovo does not limit, so every command
  *   says it to its user. `engine_restarting`: the engine stops now, with Kovo and its lab
@@ -309,6 +311,7 @@ async function withLimits(ctx, engine, pinTable, last) {
       const stop = await mayStopForLimits(ctx, engine, gap.names)
       if (stop.kind !== 'may_stop') return askEngineRestart(ctx, stop, gap.names)
       const again = await oneInstall(ctx, async () => {
+        await ctx.beforeRestart()
         if (!(await stopOwnEngine(ctx, stop.own))) return null
         ctx.log(`linux runtime: starting the engine again so that it can limit containers (${gap.names})`)
         return prepareEngine(ctx, pinTable, last)

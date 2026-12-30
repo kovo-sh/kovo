@@ -1,6 +1,6 @@
 // `kovo upgrade`: active-scan detection + in-place stack upgrade (pull what is missing, recreate, wait for /health).
 import { isDeepStrictEqual } from 'node:util'
-import { AGENT_EXIT_CODES, AGENT_SCHEMA_VERSION, emitAgentEnvelope } from './agent-envelope.mjs'
+import { AGENT_EXIT_CODES, AGENT_SCHEMA_VERSION } from './agent-envelope.mjs'
 import { redactText } from './fix-prompt.mjs'
 import {
   checkHealth, DEGRADED_DOCKER_HINT, degradedDockerRemediation, describeHealth, listWorkspace, normalizeServerUrl, resolveConnection,
@@ -9,6 +9,9 @@ import {
 import { ServerMismatchError, assertImagePin, describePin, serverMismatchEnvelope } from './server-pin.mjs'
 import { pinnedNote, updateWay } from './install-behind.mjs'
 import { installUpdate } from './install-update.mjs'
+import { labEngine } from './lab-engine.mjs'
+import { emitWithNews } from './lab-news.mjs'
+import { holdAndTell } from './lab-without-record.mjs'
 import { maybePrintUpdateHint } from './stack-release.mjs'
 import {
   assertChromiumSandbox, assertDockerPreflights, compose, composeUpFailure, dockerFailure, materializeStack, pullProxyImage,
@@ -140,29 +143,30 @@ export async function cmdUpgrade(ctx, flags) {
     summary = await upgradeStack(ctx, flags)
   } catch (error) {
     if (error instanceof ServerMismatchError) {
-      return emitAgentEnvelope(serverMismatchEnvelope('upgrade', error, Math.max(0, Math.floor(ctx.now() - started))), { write: ctx.write })
+      return emitWithNews(ctx, serverMismatchEnvelope('upgrade', error, Math.max(0, Math.floor(ctx.now() - started))))
     }
     if (!(error instanceof CliError)) throw error
     const status = error.exitCode === 8 ? 'usage' : error.exitCode === 4 ? 'env_missing' : 'error'
     const message = redactText(error.message, { max: Number.POSITIVE_INFINITY })
+    if (error.exitCode === AGENT_EXIT_CODES.needs_human) return emitWithNews(ctx, envelope('needs_human', { message }, error.remediation))
     const fixes = error.hint ? [{ code: 'next_step', message: redactText(error.hint), command: null }] : []
-    return emitAgentEnvelope(envelope(status, { message }, fixes), { write: ctx.write })
+    return emitWithNews(ctx, envelope(status, { message }, fixes))
   }
-  if (summary.kind === 'current') return emitAgentEnvelope(envelope('ok', { message: summary.message }, []), { write: ctx.write })
+  if (summary.kind === 'current') return emitWithNews(ctx, envelope('ok', { message: summary.message }, []))
   if (summary.kind === 'reinstall') {
     const fix = { code: 'next_step', message: `${summary.how}: ${summary.command}`, command: summary.command }
     const answer = summary.checked
       ? envelope('env_missing', { complete: false, message: summary.message }, [fix])
       : envelope('error', { message: summary.message }, [fix])
-    return emitAgentEnvelope(answer, { write: ctx.write })
+    return emitWithNews(ctx, answer)
   }
   if (summary.kind === 'unchanged') {
     const { newer, ...data } = summary
     const fixes = newer.command === null ? [] : [{ code: 'next_step', ...newer }]
-    return emitAgentEnvelope(envelope('ok', { ...data, message: `${sameVersion(summary)} ${newer.message}` }, fixes), { write: ctx.write })
+    return emitWithNews(ctx, envelope('ok', { ...data, message: `${sameVersion(summary)} ${newer.message}` }, fixes))
   }
   const message = `Kovo ${summary.healthy ? 'upgraded' : 'upgrading'} to ${summary.tag}.`
-  return emitAgentEnvelope(envelope('ok', { ...summary, message }, []), { write: ctx.write })
+  return emitWithNews(ctx, envelope('ok', { ...summary, message }, []))
 }
 
 /**
@@ -216,6 +220,8 @@ async function upgradeStack(ctx, flags) {
     return AGENT_EXIT_CODES.env_missing
   }
   requireStack(config)
+  // Before anything else of Kovo starts, also when Docker was on.
+  await holdAndTell(ctx, () => labEngine(ctx, home, config), home)
   const before = readState(home)
   const previousTag = before.tag ?? null
 

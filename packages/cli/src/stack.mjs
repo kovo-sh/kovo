@@ -3,7 +3,7 @@
 // The commands and `startStack`. The files of the Kovo home are in `stack-files.mjs`, the engine and compose calls in
 // `stack-engine.mjs`, the Docker preflights in `stack-preflight.mjs`; their public members are re-exported here.
 import { existsSync } from 'node:fs'
-import { AGENT_EXIT_CODES, AGENT_SCHEMA_VERSION, emitAgentEnvelope } from './agent-envelope.mjs'
+import { AGENT_EXIT_CODES, AGENT_SCHEMA_VERSION } from './agent-envelope.mjs'
 import { remoteDashboardSteps } from './setup-ready.mjs'
 import {
   compose, composeUpFailure, dockerFailure, engineHome, isOwnEngine, nameStack, requireStack, resolveStackConfig, runCompose,
@@ -22,7 +22,9 @@ import { LAB_BOOT_LOG_TAIL_LINES, output, PROJECT_LABEL } from './lab-network.mj
 import { hasCopyGate } from './lab-copy-gate.mjs'
 import { labEngine } from './lab-engine.mjs'
 import { labsToBringBack } from './lab-folders.mjs'
+import { emitWithNews, takeLabNews } from './lab-news.mjs'
 import { stopRunningLabs } from './lab-stop.mjs'
+import { holdAndTell, labsOffWarnings } from './lab-without-record.mjs'
 import { allowWslUp, keepThisWslUp, letThisWslStop, offSinceDown } from './runtime/index.mjs'
 import { closeSandboxFolders } from './sandbox-folders.mjs'
 import { machineStopText, offText, stopOwnMachine } from './sandbox-stop.mjs'
@@ -239,6 +241,10 @@ async function closeFolders(ctx, flags) {
 /** @param {{ setup?: object }} [overrides] setup port overrides for hermetic tests */
 export async function cmdUp(ctx, flags, overrides = {}) {
   const started = ctx.now()
+  const planned = resolveStackConfig(ctx, resolveHome(ctx, flags.dir), flags, { forUp: true })
+  const engineOf = () => (overrides.setup?.labEngine ?? labEngine)(ctx, planned.home, planned)
+  // Before anything else of Kovo starts, also when Docker was on.
+  await holdAndTell(ctx, engineOf, planned.home)
   const folders = await closeFolders(ctx, flags)
   let config, summary
   try {
@@ -247,7 +253,7 @@ export async function cmdUp(ctx, flags, overrides = {}) {
   } catch (error) {
     if (!(flags.json && error instanceof ServerMismatchError)) throw error
     const envelope = serverMismatchEnvelope('up', error, Math.max(0, Math.floor(ctx.now() - started)))
-    return emitAgentEnvelope(envelope, { write: ctx.write })
+    return emitWithNews(ctx, envelope)
   }
   let pairing = null
   if (summary.healthy) {
@@ -259,8 +265,9 @@ export async function cmdUp(ctx, flags, overrides = {}) {
   }
   const { starting: labs, off } = await bringLabsBack(ctx, summary.dir, overrides.setup)
   summary.warnings.push(...off.map(({ reason }) => ({ code: 'lab_led_elsewhere', message: reason })))
+  summary.warnings.push(...(await labsOffWarnings(ctx, engineOf, summary.dir, off.map(({ repo }) => repo))), ...takeLabNews(ctx))
   const result = { ...summary, pairingUrl: pairing?.url ?? null, pairingExpiresAt: pairing?.expiresAt ?? null, labs }
-  if (flags.json) return emitAgentEnvelope(upEnvelope(result, Math.max(0, Math.floor(ctx.now() - started))), { write: ctx.write })
+  if (flags.json) return emitWithNews(ctx, upEnvelope(result, Math.max(0, Math.floor(ctx.now() - started))))
   emitUp(ctx, result)
   return 0
 }
@@ -293,7 +300,7 @@ function emitUp(ctx, summary) {
     ctx.out('  Sign in    : run `kovo login` once the stack is healthy')
   }
   for (const lab of summary.labs) ctx.out(`  Lab        : ${lab} (starting again in the background)`)
-  for (const { code, message } of summary.warnings) if (code === 'lab_led_elsewhere') ctx.out(`  Lab        : ${message}`)
+  for (const { code, message } of summary.warnings) if (code.startsWith('lab_')) ctx.out(`  Lab        : ${message}`)
   ctx.out(`  Stack dir  : ${summary.dir}`)
   ctx.out('')
 }
@@ -559,9 +566,13 @@ export async function cmdLogin(ctx, flags) {
     summary = await loginStack(ctx, flags)
   } catch (error) {
     if (!(error instanceof CliError)) throw error
+    if (error.exitCode === AGENT_EXIT_CODES.needs_human) {
+      const message = redactText(error.message, { max: Number.POSITIVE_INFINITY })
+      return emitWithNews(ctx, envelope('needs_human', { message }, error.remediation))
+    }
     const status = error.exitCode === 8 ? 'usage' : error.exitCode === 4 ? 'env_missing' : 'error'
     const fixes = error.hint ? [{ code: 'next_step', message: redactText(error.hint), command: null }] : []
-    return emitAgentEnvelope(envelope(status, { message: redactText(error.message) }, fixes), { write: ctx.write })
+    return emitWithNews(ctx, envelope(status, { message: redactText(error.message) }, fixes))
   }
   const remote = isRemoteSession(ctx.env)
   const forward = remote
@@ -570,7 +581,7 @@ export async function cmdLogin(ctx, flags) {
       'editors with remote support (VS Code Remote-SSH, Cursor, JetBrains Gateway) forward it automatically.'
     : ''
   const message = `Open this one-time sign-in link (it expires in a few minutes): ${summary.pairingUrl}${forward}`
-  return emitAgentEnvelope(envelope('ok', { ...summary, remote, message }, []), { write: ctx.write })
+  return emitWithNews(ctx, envelope('ok', { ...summary, remote, message }, []))
 }
 
 /** `kovo login`: mint a one-time sign-in link; with `--json` the caller wraps the returned summary in an envelope. */

@@ -144,6 +144,7 @@ function computer(t, code, { files = {}, groups = 'ana docker' } = {}) {
     sleep: async () => {},
     now: () => 0,
     sandboxUse: async () => ({ project: '', scans: { kind: 'none' } }),
+    beforeRestart: async () => {},
     fetch: async url =>
       new Response(
         downloads[['extras', 'compose', 'buildx'].find(part => url.includes(part)) ?? 'docker'],

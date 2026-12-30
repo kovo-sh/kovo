@@ -152,6 +152,7 @@ function computer(t, { served = {}, docker = false } = {}) {
     ...{ homedir, env, interactive: false, notice: () => {}, sleep: async () => {} },
     log: line => log.push(line),
     sandboxUse: async () => ({ project: '', scans: { kind: 'none' } }),
+    beforeRestart: async () => {},
     fetch: async url => {
       const name = ['extras', 'compose', 'buildx'].find(part => url.includes(part)) ?? 'docker'
       fetched.push(name)

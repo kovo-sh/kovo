@@ -2,8 +2,10 @@
 // Setup's background jobs as their callers see them: the name and the task of each, and the calls that start or poll one until
 // it ends or the caller's budget is spent. The work itself is in `setup-jobs.mjs`, what a poll says to the user in
 // `setup-job-report.mjs`.
-import { awaitJob, dropOutdatedReady, isStop, markRead, peekJob, readJob } from './background-job.mjs'
+import { awaitJob, isStop, markRead, peekJob, readJob, takeOutdatedReady } from './background-job.mjs'
 import { labProjectName, LAB_PROJECT_PREFIX } from './lab-boot.mjs'
+import { newsOf, tellLabNews } from './lab-news.mjs'
+import { whyOff } from './nested-labs.mjs'
 import * as windows from './runtime/windows.mjs'
 import { assertNever } from './util.mjs'
 
@@ -99,20 +101,33 @@ export async function installRuntimeJob(local, home, deps, deadline, reader) {
   }
 }
 
-/** The sandbox is missing or lacks something, so an install's "ready" nobody read is from before. @param {string} home @param {number} now */
-export const dropRuntimeReady = (home, now) => dropOutdatedReady(home, RUNTIME_JOB, now)
+/**
+ * {@link takeOutdatedReady}, with what that job did to other labs in the answer of this command.
+ * @param {Pick<JobCtx, 'now' | 'labNews'>} ctx @param {string} home @param {string} name
+ */
+export function dropOutdatedReady(ctx, home, name) {
+  const result = takeOutdatedReady(home, name, ctx.now())
+  if (result !== null) tellLabNews(ctx, newsOf(result))
+  return result
+}
+
+/**
+ * The sandbox is missing or lacks something, so an install's "ready" nobody read is from before.
+ * @param {Pick<JobCtx, 'now' | 'labNews'>} ctx @param {string} home
+ */
+export const dropRuntimeReady = (ctx, home) => void dropOutdatedReady(ctx, home, RUNTIME_JOB)
 
 /**
  * {@link awaitJob} for `kovo setup`: a job that was killed did not fail, so the call that finds out starts it again and tells the
- * user. Only once: a job killed again after that is reported, or setup would start it for ever.
+ * user. Only once: a job killed again after that is reported, or setup would start it for ever. Not at all when `mayRestart` says no.
  * @template {JobTask} T
  * @param {JobCtx} ctx @param {string} home @param {string} name @param {T} task @param {Parameters<typeof awaitJob>[4]} options
- * @returns {Promise<JobPoll<JobResultOf<T>>>}
+ * @param {() => Promise<boolean>} mayRestart @returns {Promise<JobPoll<JobResultOf<T>>>}
  */
-async function awaitOrRestart(ctx, home, name, task, options) {
+async function awaitOrRestart(ctx, home, name, task, options, mayRestart) {
   const again = readJob(home, name)?.task?.again === true
   const poll = await awaitJob(ctx, home, name, task, options)
-  if (poll.kind !== 'crashed' || again || ctx.onJobRestarted === undefined) return poll
+  if (poll.kind !== 'crashed' || again || ctx.onJobRestarted === undefined || !(await mayRestart())) return poll
   ctx.onJobRestarted(poll.reason.replace(/\.$/, ', so setup started it again.'))
   return awaitJob(ctx, home, name, { ...task, again: true }, options)
 }
@@ -124,10 +139,12 @@ async function awaitOrRestart(ctx, home, name, task, options) {
  * @param {JobCtx} ctx @param {string} home @param {T} task
  * @param {JobDeps} deps @param {number} deadline @param {JobReader} reader @returns {Promise<JobPoll<JobResultOf<T>>>}
  */
-export function pollTask(ctx, home, task, deps, deadline, reader) {
+export async function pollTask(ctx, home, task, deps, deadline, reader) {
   const name = task.kind === 'start' ? START_JOB : RUNTIME_JOB
   const options = { spawnJob: deps.spawnJob(ctx, deps), deadline, yieldOn: waitsOnHuman, keep: () => false, onRunning: onRunning(reader) }
-  return awaitOrRestart(ctx, home, name, task, options)
+  const poll = await awaitOrRestart(ctx, home, name, task, options, async () => true)
+  if (poll.kind === 'finished') tellLabNews(ctx, newsOf(poll.result))
+  return poll
 }
 
 /**
@@ -162,7 +179,10 @@ export async function pollLabTask(ctx, home, task, deps, deadline, reader) {
   const keep = reader === 'window' ? leftForAgent : () => false
   const options = { spawnJob: deps.spawnJob(ctx, deps), deadline, yieldOn: waitsOnHuman, keep, onRunning: onRunning(reader) }
   // The window leaves a killed job for the agent, like a failed one.
-  const poll = await (reader === 'window' ? awaitJob : awaitOrRestart)(ctx, home, name, task, options)
+  const mayRestart = async () => (await whyOff(ctx, () => deps.labEngine(ctx, home), home, task.repo)) === null
+  const poll = await (reader === 'window'
+    ? awaitJob(ctx, home, name, task, options)
+    : awaitOrRestart(ctx, home, name, task, options, mayRestart))
   if (reader === 'window' && poll.kind !== 'running' && readJob(home, name)?.task?.kind === 'lab_restore')
     markRead(home, name, ctx.now(), end => !isStop(end))
   return poll

@@ -10,8 +10,8 @@ import { endJob, forgetEnded, runningJobs } from './background-job.mjs'
 import { BUILD_LABEL } from './lab-egress.mjs'
 import { labProjectName, RELAY_LABEL, stopInOrder } from './lab-engine.mjs'
 import {
-  clearStoppedByDown, clearStoppedByUser, heldRestarts, heldSwaps, holdRestarts, holdSwaps, labsToBringBack, markKeptByUninstall,
-  markStoppedByDown, recordStart, rememberedLabFolders,
+  clearStoppedByDown, clearStoppedByUser, heldRestarts, heldSwaps, holdRestarts, holdSwaps, isOwnFolder, labsToBringBack,
+  markKeptByUninstall, markStoppedByDown, recordStart, rememberedLabFolders,
 } from './lab-folders.mjs'
 import { dropEndedStarts, LAB_JOB_PREFIX, labJobOf } from './lab-held-files.mjs'
 import { LAB_PROJECT_PREFIX, lastLine, PROJECT_LABEL } from './lab-network.mjs'
@@ -116,13 +116,16 @@ async function update({ docker }, flag, value, ids) {
   if (updated.code !== 0) throw new Error(`Docker did not change the ${SETTINGS[flag]} of the lab's containers: ${lastLine(updated)}`)
 }
 
+/** @param {LabContainer} container */
+const hasPolicy = ({ policy }) => policy.Name !== '' && policy.Name !== 'no'
+
 /**
  * From here on Docker starts none of these containers by itself, until {@link beginStart} puts their restart policies back.
  * @param {Pick<Engine, 'docker'>} engine @param {string} home @param {string} project @param {LabContainer[]} containers
  * @returns {Promise<boolean>} whether one of them had a policy
  */
 async function takeRestarts(engine, home, project, containers) {
-  const policies = Object.fromEntries(containers.filter(({ policy }) => policy.Name !== '' && policy.Name !== 'no').map(({ id, policy }) =>
+  const policies = Object.fromEntries(containers.filter(hasPolicy).map(({ id, policy }) =>
     [id, policy.MaximumRetryCount > 0 ? `${policy.Name}:${policy.MaximumRetryCount}` : policy.Name]))
   if (Object.keys(policies).length === 0) return false
   // Written down first: whatever ends Kovo here, the next start puts them back.
@@ -152,7 +155,7 @@ export async function stopRefusedLab(ctx, engine, home, project) {
   // When Docker does not say, the stop does.
   const containers = await labContainers(engine, project).catch(() => null)
   if (containers?.length === 0) return ''
-  const ran = containers === null || containers.some(({ state }) => !['created', 'exited', 'dead'].includes(state.Status))
+  const ran = containers === null || containers.some(isOn)
   const stop = await held(engine, home, project, await restUnlocked(ctx, engine, home, project, 'ours', 'all_at_once'))
   if (stop.kind === 'failed')
     return ` Kovo could not stop the lab that an earlier start left (${stop.reason}): run \`kovo lab down --json\`, which also deletes ` +
@@ -247,6 +250,35 @@ async function refuseFirst(engine, home, project, containers) {
   const swaps = Object.fromEntries(due.filter(({ memory }) => memory > 0).map(({ id, swap }) => [id, swap]))
   holdSwaps(home, project, { ...heldSwaps(home, project), ...swaps })
   await update(engine, '--memory-swap', String(REFUSED_SWAP), due.map(({ id }) => id))
+}
+
+/** Whether it runs now, or Docker is starting it. @param {LabContainer} container */
+export const isOn = ({ state }) => !['created', 'exited', 'dead'].includes(state.Status)
+
+/** Whether Docker may start it when it starts itself. @param {LabContainer} container */
+const startsByPolicy = container => !isDead(container) && hasPolicy(container)
+
+/**
+ * From now on no start of Docker or of the computer starts this lab, until {@link beginStart}. What runs of it goes on as it is; a lab
+ * of which nothing runs starts only through Kovo ({@link startOnlyThroughKovo}).
+ * @param {Engine} engine @param {string} home @param {string} project
+ * @returns {Promise<{ runs: boolean, failure: string | null }>} `failure`: why that is not certain
+ */
+export async function holdLab(engine, home, project) {
+  // First: after that no start of it is under way.
+  const starts = await takeOffStartList(engine, project)
+  let runs = false
+  try {
+    const containers = await labContainers(engine, project)
+    runs = containers.some(isOn)
+    if (runs) await takeRestarts(engine, home, project, containers.filter(startsByPolicy))
+    else await startOnlyThroughKovo(engine, home, project)
+    if (containers.some(startsByPolicy) && (await labContainers(engine, project)).some(startsByPolicy))
+      throw new Error("the containers of the lab still have a restart policy after Docker's yes")
+  } catch (error) {
+    return { runs, failure: String(error?.message ?? error) }
+  }
+  return { runs, failure: starts.kind === 'failed' ? starts.reason : null }
 }
 
 /**
@@ -363,7 +395,8 @@ export async function stopRunningLabs(ctx, engine, home, ownEngine) {
     // Before the stop, so that a stop that ends halfway is undone by the next start too.
     if (readLabRecord(home, project) !== null) markStoppedByDown(home, project, repo)
     const stop = await stopLab(ctx, engine, home, project)
-    labs.push({ name: repo ?? project, stop, returns: labsToBringBack(home).some(lab => lab.project === project) })
+    const isMarked = labsToBringBack(home).some(lab => lab.project === project)
+    labs.push({ name: repo ?? project, stop, returns: isMarked && repo !== null && isOwnFolder(home, project, repo) })
   }
   await dropEndedStarts(ctx, home, null)
   return { kind: 'done', labs }

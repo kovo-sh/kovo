@@ -121,6 +121,7 @@ async function startInTurn(ctx, paths, args, ask) {
   const scans = await ctx.interruptedScans()
   const hold = holdRestart({ why: first.reason, dockerAnswers: await ctx.serverReachesDocker(), scans })
   if (hold !== null) return blocked(paths, hold.reason, hold.remediation)
+  await ctx.beforeRestart()
   const stop = ['stop', '--profile', COLIMA_PROFILE]
   log(ctx, `${first.reason}. Restarting the VM.`)
   const killed = (await colima(ctx, paths, stop, COLIMA_STOP_TIMEOUT_MS)).code !== 0

@@ -418,7 +418,16 @@ test(
       const state = JSON.parse(readFileSync(join(c.home, 'setup-state.json'), 'utf8'))
       const reader = { onRunning: 'report', keep: () => true }
       const asked = c.world.commands.length
-      await reviveStack(local, c.home, state, deps, 0, step => seen.push(step), reader)
+      await reviveStack(
+        local,
+        c.home,
+        state,
+        deps,
+        0,
+        step => seen.push(step),
+        reader,
+        () => {},
+      )
       rmSync(join(c.home, 'jobs'), { recursive: true, force: true })
       return { seen, asked: c.world.commands.slice(asked) }
     }

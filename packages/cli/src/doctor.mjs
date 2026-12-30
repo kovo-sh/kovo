@@ -1,7 +1,7 @@
 // `kovo doctor`: structured PASS/WARN/FAIL diagnostics for the local Kovo stack; independent probes run in
 // parallel and every check carries informational `durationMs` plus a remediation `hint` when not PASS.
 import { existsSync } from 'node:fs'
-import { AGENT_EXIT_CODES, AGENT_SCHEMA_VERSION, emitAgentEnvelope } from './agent-envelope.mjs'
+import { AGENT_EXIT_CODES, AGENT_SCHEMA_VERSION } from './agent-envelope.mjs'
 import {
   buildxCheck, copyGateChecks, engineProcessChecks, localLabCheck, nodeCheck, parseJson, reusedNote, serverImageCheck, stackFilesCheck,
   TITLES, wslKeeperChecks,
@@ -12,6 +12,7 @@ import { describeStackSocket, evaluateComposeIsolation, evaluateRuntimeIsolation
 import {
   check, containerLimitsChecks, engineHost, FAIL, firstLine, foldersCheck, isProbeFailure, PASS, scanWorkerCheck, WARN,
 } from './doctor-scan-checks.mjs'
+import { emitWithNews } from './lab-news.mjs'
 import { keptData, keptDataChecks } from './kept-data.mjs'
 import { askWhere } from './kovo-elsewhere.mjs'
 import { DEGRADED_DOCKER_HINT, checkHealth, degradedDockerRemediation, describeHealth, resolveHome } from './rpc.mjs'
@@ -326,7 +327,7 @@ async function reportDoctor(ctx, flags, { started, home, checks: others, where, 
     // The one envelope has every row, so what is known by now goes to stderr.
     if (known === null) ctx.err(`${rowsText(shown)}\n[kovo] ${where.waitText()}`)
     const checks = [...others, ...(await where.rows)]
-    emitAgentEnvelope(doctorEnvelope(ctx, started, { ok, dir: home, checks, runtimeProfile }, allPassed), { write: ctx.write })
+    emitWithNews(ctx, doctorEnvelope(ctx, started, { ok, dir: home, checks, runtimeProfile }, allPassed))
     return ok ? 0 : 1
   }
   ctx.out(rowsText(shown))

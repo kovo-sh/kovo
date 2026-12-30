@@ -8,11 +8,15 @@ import { failed } from './lab-boot-result.mjs'
 import { buildHostsNote } from './lab-build-hosts.mjs'
 import { databaseNote } from './lab-database.mjs'
 import { purgeLabClerk } from './lab-clerk.mjs'
-import { acceptFolder, clearStoppedByUser, isStoppedByUser, labFilePlace, markStoppedByUser, wasStarted } from './lab-folders.mjs'
+import {
+  acceptFolder, clearStoppedByUser, hasNoStartRecord, heldRestarts, isStoppedByUser, labFilePlace, markStoppedByUser, neverLooked,
+  wasStarted,
+} from './lab-folders.mjs'
 import { dropEndedStarts } from './lab-held-files.mjs'
 import { signInOrigins } from './lab-idp.mjs'
 import { restLab } from './lab-stop.mjs'
 import { otherPlace, settleBefore } from './nested-labs.mjs'
+import { refuseThroughLink } from './lab-without-record.mjs'
 import { planLab } from './lab-plan.mjs'
 import { standingLab } from './lab-standing.mjs'
 import { labFileOf, saveLabEntry, saveLabFile, unusualLabFile } from './lab-state.mjs'
@@ -30,6 +34,7 @@ import { LAB_BOOT } from './setup-job-report.mjs'
 import {
   bootSource,
   dropEndedRestore,
+  dropOutdatedReady,
   dropReadyOfDownLab,
   JOB_WAIT_MS,
   labBootEntry,
@@ -87,8 +92,12 @@ function labFileInstead(home, repo, composeFile) {
   return existsSync(resolve(repo, known)) ? known : null
 }
 
-export async function cmdLabBoot(ctx, flags, overrides = {}) {
-  return onboardingCommand(ctx, flags, 'lab boot', async plainEmit => {
+/** A command about one lab that does not ask about the others, whose path leads through a link, before it starts Kovo's own Docker. */
+const goingOn = ctx => ({ ...ctx, throughLink: 'go_on' })
+
+export async function cmdLabBoot(caller, flags, overrides = {}) {
+  return onboardingCommand(caller, flags, 'lab boot', async plainEmit => {
+    const ctx = goingOn(caller)
     const deps = { ...setupDeps, ...overrides }
     const home = resolveHome(ctx)
     const state = loadSetupState(home, ctx.now())
@@ -108,6 +117,12 @@ export async function cmdLabBoot(ctx, flags, overrides = {}) {
       labScopedEmit(plainEmit, { ...lab, labFile })(status, `${message}${accepted}`, data, fixes, [
         ...warnings, ...settled.map(text => ({ code: 'lab_stopped', message: text })),
       ])
+    if (!flags.plan) await refuseThroughLink(ctx, home, repo)
+    const project = labProjectName(repo)
+    // Only a start writes the record of it and gives the lab its restart policies back.
+    const unrecorded = hasNoStartRecord(home, project)
+    // So a "ready" that nobody has read is of a start before that.
+    if (!flags.plan && unrecorded && neverLooked(home, project)) dropOutdatedReady(ctx, home, labJobName(repo))
     // Before anything of the lab is read, changed or started: it is the lab of another app.
     if (flags['same-app'] && otherPlace(ctx, home, repo)?.kind === 'unclear') acceptFolder(home, labProjectName(repo), repo)
     const elsewhere = otherPlace(ctx, home, repo, asked ?? undefined)
@@ -158,7 +173,7 @@ export async function cmdLabBoot(ctx, flags, overrides = {}) {
     if (instead === null) {
       // The user knows how the last boot ended (`kovo lab down` stopped it, or `kovo status` showed its failure): this call boots.
       dropRead(home, labJobName(repo), ctx.now(), () => true)
-      dropEndedRestore(home, repo, ctx.now())
+      dropEndedRestore(ctx, home, repo)
       await dropReadyOfDownLab(ctx, home, state, repo, deps, deadline)
       if (!isAboutJob()) instead = labFileInstead(home, repo, composeFile)
     }
@@ -183,7 +198,8 @@ export async function cmdLabBoot(ctx, flags, overrides = {}) {
       force: flags.force ?? false,
     })
     // One call too many after "healthy" must not start the lab again; what asks for a new start always gets one.
-    const anew = flags.force || task.learnBuildHosts || (await offSinceDown(ctx, home))
+    const anew = flags.force || task.learnBuildHosts || unrecorded || Object.keys(heldRestarts(home, project)).length > 0 ||
+      (await offSinceDown(ctx, home))
     // A lab that stands is answered for without a start, which would look itself.
     if (!anew) settled = (await settleBefore(ctx, () => deps.labEngine(ctx, home), home, repo)).said
     const standing = anew ? null : await standingLab(ctx, home, task, deps, deadline)
@@ -230,8 +246,9 @@ export async function cmdLabBoot(ctx, flags, overrides = {}) {
 }
 
 /** Stop the lab of one app and keep it: only somebody who starts it brings it back. */
-export async function cmdLabStop(ctx, flags, overrides = {}) {
-  return onboardingCommand(ctx, flags, 'lab stop', async plainEmit => {
+export async function cmdLabStop(caller, flags, overrides = {}) {
+  return onboardingCommand(caller, flags, 'lab stop', async plainEmit => {
+    const ctx = goingOn(caller)
     const deps = { ...setupDeps, ...overrides }
     const home = resolveHome(ctx)
     const lab = await resolveLabRepo(ctx, home, { repo: flags['app-folder'] }, deps, loadSetupState(home, ctx.now()))
@@ -262,8 +279,9 @@ export async function cmdLabStop(ctx, flags, overrides = {}) {
   })
 }
 
-export async function cmdLabDown(ctx, flags, overrides = {}) {
-  return onboardingCommand(ctx, flags, 'lab down', async plainEmit => {
+export async function cmdLabDown(caller, flags, overrides = {}) {
+  return onboardingCommand(caller, flags, 'lab down', async plainEmit => {
+    const ctx = goingOn(caller)
     const deps = { ...setupDeps, ...overrides }
     const home = resolveHome(ctx)
     const lab = await resolveLabRepo(ctx, home, flags, deps, loadSetupState(home, ctx.now()))

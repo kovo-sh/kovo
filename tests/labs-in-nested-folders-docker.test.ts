@@ -11,12 +11,10 @@
  * - all of that holds too for a lab that `kovo setup` stops because the user moved on to another app;
  * - then a lab in a folder inside this one's may start, which it may not after a plain `docker stop`.
  *
- * The engine that restarts is one of its own, without rights on this computer and without a network: the test starts it in namespaces
- * of its own (Linux with `dockerd`, `unshare` and a systemd user session; elsewhere that test is skipped and says so).
+ * The engine that restarts is one of its own (`helpers/own-docker-engine.ts`); where there can be none, that test is skipped and says so.
  * Runs only under `KOVO_REQUIRE_DOCKER_TESTS=1`, and then fails when there is no engine. It pulls one pinned image.
  */
 import assert from 'node:assert/strict'
-import { execFile, spawnSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import {
   chmodSync,
@@ -24,21 +22,18 @@ import {
   lstatSync,
   mkdirSync,
   mkdtempSync,
-  openSync,
   readdirSync,
-  readFileSync,
   renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs'
-import { homedir, tmpdir } from 'node:os'
+import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
-import { promisify } from 'node:util'
-import { spawnDisposable } from '../src/server/runtime/disposable-handles.ts'
+import { ownEngine, run, type Engine, type Options } from './helpers/own-docker-engine.ts'
 
 const SRC = resolve(import.meta.dirname, '..', 'packages', 'cli', 'src')
 const cli = (file: string) => import(pathToFileURL(join(SRC, file)).href)
@@ -61,26 +56,6 @@ const { stopLeftLabs }: any = await cli('setup-app.mjs')
 const { initialSetupState }: any = await cli('setup-state.mjs')
 
 const skip = process.env['KOVO_REQUIRE_DOCKER_TESTS'] !== '1' && 'set KOVO_REQUIRE_DOCKER_TESTS=1'
-type Res = { code: number; stdout: string; stderr: string }
-type Options = { input?: Buffer }
-/** `restart`: an orderly one; `crash`: the engine and all it runs are killed, and it starts again. */
-type Again = { restart: () => Promise<void>; crash: () => Promise<void> }
-type Engine = { env: NodeJS.ProcessEnv; image: string; again: Again | null }
-
-const execFileAsync = promisify(execFile)
-/** One command run to its end, whatever its exit code. */
-async function run(cmd: string, args: string[], env: NodeJS.ProcessEnv, options: Options = {}) {
-  const running = execFileAsync(cmd, args, { env, maxBuffer: Infinity })
-  running.child.stdin?.end(options.input)
-  return running.then(
-    ({ stdout, stderr }): Res => ({ code: 0, stdout, stderr }),
-    (error): Res => ({
-      code: Number(error.code) || 1,
-      stdout: error.stdout,
-      stderr: error.stderr || String(error.message),
-    }),
-  )
-}
 
 const POLICIES = {
   always: 'always',
@@ -390,99 +365,12 @@ test(
   },
 )
 
-/** `$1`: a folder for the engine's data and socket. It is root only in its own user namespace. */
-const OWN_ENGINE = `
-mount -t tmpfs none /run && mount -t cgroup2 none /sys/fs/cgroup && mkdir /sys/fs/cgroup/init || exit 1
-for p in $(cat /sys/fs/cgroup/cgroup.procs); do echo $p >/sys/fs/cgroup/init/cgroup.procs; done 2>/dev/null
-export XDG_RUNTIME_DIR=/run
-exec dockerd --data-root "$1/data" --exec-root /run/d --pidfile /run/d.pid -H "unix://$1/s.sock" --bridge=none \\
-  --iptables=false --ip6tables=false --config-file "$1/none.json"`
-const ROOT_INSIDE = ['--user', '--map-auto', '--map-root-user']
-const SPACES = [
-  ...ROOT_INSIDE,
-  '--mount',
-  '--net',
-  '--pid',
-  '--cgroup',
-  '--fork',
-  '--kill-child',
-  '--mount-proc',
-]
-const SCOPE = ['--user', '--scope', '--quiet', '-p', 'Delegate=yes', 'unshare', ...SPACES]
-
 test(
   'a resting lab starts only through Kovo, also when the engine restarts or crashes',
   { skip },
   async t => {
-    const can = spawnSync('systemd-run', [...SCOPE, 'dockerd', '--version'], { encoding: 'utf8' })
-    if (can.status !== 0)
-      return t.skip(`no engine of its own here: ${String(can.error ?? can.stderr).trim()}`)
-    // On a disk: the engine cannot lay its images over a RAM file system in a user namespace everywhere.
-    const cache = join(homedir(), '.cache')
-    mkdirSync(cache, { recursive: true })
-    const dir = mkdtempSync(join(cache, 'kovo-own-engine-'))
-    writeFileSync(join(dir, 'none.json'), '{}')
-    const env: NodeJS.ProcessEnv = { ...process.env, DOCKER_HOST: `unix://${join(dir, 's.sock')}` }
-    delete env['DOCKER_CONTEXT']
-    const log = join(dir, 'log')
-    const begin = async () => {
-      const host = { defer: (end: () => unknown) => t.after(async () => void (await end())) }
-      const command = [...SCOPE, 'sh', '-c', OWN_ENGINE, 'sh', dir]
-      const { child: started } = spawnDisposable(host, 'systemd-run', command, {
-        stdio: ['ignore', openSync(log, 'a'), openSync(log, 'a')],
-      })
-      const ended = new Promise<void>(done => started.on('exit', () => done()))
-      while ((await run('docker', ['version'], env)).code !== 0) {
-        assert.equal(started.exitCode, null, readFileSync(log, 'utf8').slice(-2_000))
-        await delay(200)
-      }
-      return { pid: started.pid, ended }
-    }
-    let own: Awaited<ReturnType<typeof begin>> | null = null
-    /** The process of `dockerd`: the one child of `unshare`. */
-    const engineOf = (pid: number | undefined) =>
-      Number(readFileSync(`/proc/${pid}/task/${pid}/children`, 'utf8').trim())
-    /** An orderly stop, as the service manager does it: the signal is for `dockerd`. */
-    const end = async () => {
-      if (own === null) return
-      process.kill(engineOf(own.pid), 'SIGTERM')
-      await own.ended
-      own = null
-    }
-    t.after(async () => {
-      await end()
-      // What the engine wrote belongs to users of its namespace.
-      const gone = await run('unshare', [...ROOT_INSIDE, 'rm', '-rf', dir], process.env)
-      assert.equal(gone.code, 0, gone.stderr)
-    })
-    own = await begin()
-    const pulled = await run('docker', ['pull', '--quiet', GATE_IMAGE], process.env)
-    assert.equal(pulled.code, 0, pulled.stderr)
-    const saved = join(dir, 'image.tar')
-    for (const [args, on] of [
-      [['save', '-o', saved, GATE_IMAGE], process.env],
-      [['load', '-i', saved], env],
-    ] as const) {
-      const done = await run('docker', [...args], on)
-      assert.equal(done.code, 0, done.stderr)
-    }
-    const image = (await run('docker', ['images', '-aq', '--no-trunc'], env)).stdout.trim()
-    const again: Again = {
-      restart: async () => {
-        await end()
-        own = await begin()
-      },
-      crash: async () => {
-        if (own === null) return
-        const dockerd = engineOf(own.pid)
-        // With `unshare` goes the first process of its namespace, and with that all the others.
-        process.kill(own.pid as number, 'SIGKILL')
-        await own.ended
-        // It ends last, and has its files open until then.
-        while (existsSync(`/proc/${dockerd}`)) await delay(50)
-        own = await begin()
-      },
-    }
-    await t.test('stop, restart, start', nested => stopAndStart(nested, { env, image, again }))
+    const own = await ownEngine(t)
+    if ('missing' in own) return t.skip(`no engine of its own here: ${own.missing}`)
+    await t.test('stop, restart, start', nested => stopAndStart(nested, own))
   },
 )

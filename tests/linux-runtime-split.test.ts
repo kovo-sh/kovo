@@ -48,6 +48,7 @@ function computer(t: TestContext, exec: Exec = () => undefined) {
     notice: (event: { kind: string }) => void notices.push(event),
     sleep: async () => {},
     sandboxUse: async (): Promise<object> => ({ project: 'kovo', scans: { kind: 'none' } }),
+    beforeRestart: async () => {},
     fs: {
       readFile: async (path: string) => files.get(path) ?? Promise.reject(missing(path)),
       access: async (path: string) => {
@@ -177,6 +178,16 @@ describe('linux-limits', () => {
     const idle = running(t, [])
     assert.equal(await limits.stopIdleEngine(idle.ctx, probe.systemDocker()), true)
     assert.ok(idle.calls.includes(`kill -TERM ${PID}`))
+  })
+
+  test('an idle engine runs on while the user has to answer first', async t => {
+    const idle = running(t, [])
+    const question = new Error('whose lab is it?')
+    idle.ctx.beforeRestart = async () => {
+      throw question
+    }
+    await assert.rejects(limits.stopIdleEngine(idle.ctx, probe.systemDocker()), question)
+    assert.ok(!idle.calls.some(line => line.startsWith('kill')))
   })
 })
 

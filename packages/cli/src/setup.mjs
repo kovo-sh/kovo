@@ -28,6 +28,9 @@ import {
 } from './setup-state.mjs'
 import { appPlaceRefusal, changeApp, stopLeftLabs } from './setup-app.mjs'
 import { settleBefore } from './nested-labs.mjs'
+import { tellLabNews } from './lab-news.mjs'
+import { holdOldLabs, labsOffWarnings, refuseThroughLink } from './lab-without-record.mjs'
+import { appRepo as folderOfApp } from './setup-job-poll.mjs'
 import { askToStartLab, labStopped, labStoppedAnswer } from './setup-lab-stopped.mjs'
 import { labRecorded } from './setup-revival.mjs'
 import { pickNamedApp } from './named-app.mjs'
@@ -91,6 +94,7 @@ import {
   labData,
   kovoFixes,
   labBootFixes,
+  labHeld,
   labOutcome,
   labReturn,
   labWarnings,
@@ -207,7 +211,7 @@ export async function cmdSetup(ctx, flags, overrides = {}) {
       const setupRun = { kind: 'already_running', pid, step, startedAt }
       if (flags['key-prompt']) {
         const state = loadSetupState(home, ctx.now())
-        return emitKeySaved(emit, flags, home, state, { ...statusData(state, labReturn(home, state, ctx.now())), setupRun })
+        return emitKeySaved(emit, flags, home, state, { ...statusData(state, labReturn(ctx, home, state, ctx.now())), setupRun })
       }
       return withCreditWarning(emit, home, () => ctx.now())(
         'needs_human',
@@ -281,7 +285,7 @@ function stepEndOf(status, data) {
 async function runSetup(ctx, flags, deps, home, surface, { show, over }, recordEmit) {
   const interactive = surface === 'terminal'
   const deadline = ctx.now() + JOB_WAIT_MS
-  const dataOf = now => statusData(now, labReturn(home, now, ctx.now()))
+  const dataOf = now => statusData(now, labReturn(ctx, home, now, ctx.now()))
   /** What a reset did with the sandbox it forgets. */
   let left = null
   if (flags.reset) {
@@ -366,6 +370,8 @@ async function runSetup(ctx, flags, deps, home, surface, { show, over }, recordE
   const tell = text => {
     if (text !== null) say(text)
   }
+  // The job that starts Docker would find this out only later.
+  await refuseThroughLink(local, home, null)
   if (requestedApp !== undefined && state.app !== null) {
     const change = await changeApp(local, home, state, requestedApp, flags, deps)
     if (change.kind === 'needs_human') {
@@ -438,42 +444,62 @@ async function runSetup(ctx, flags, deps, home, surface, { show, over }, recordE
     if (job.result.kind !== 'ready') return emitRuntimeIssue(emit, state, 'runtime', job.result)
     if (job.result.restarted) say(ENGINE_RESTARTED)
   }
-  let live = await recover(await reviveStack(local, home, state, deps, deadline, announce, reader))
+  const engineOf = () => deps.labEngine(local, home)
+  /**
+   * Once Docker runs: nothing but the user starts a lab without a start record from here on.
+   * @returns the answer that ends this call when that is not certain, else null
+   */
+  const holdLabs = async () => {
+    const { said, failed: open } = await holdOldLabs(local, engineOf, home)
+    tellLabNews(local, said.map(message => ({ code: 'lab_stopped', message })))
+    // The proof is from before that.
+    if (said.length > 0) live = { ...live, lab: 'unproven' }
+    if (open.length === 0) return null
+    const next = { kind: 'run', step: 'start', command: STEP_COMMAND_RESUME }
+    return emit('error', open.join(' '), stoppedData(state, next), [remediation('Try again', STEP_COMMAND_RESUME)])
+  }
+  let live = await recover(await reviveStack(local, home, state, deps, deadline, announce, reader, tell))
   if (live.kind === 'installing') return emitRunning(emit, state, 'runtime', live.poll)
   if (live.kind === 'reopened') state = live.state
   // With the sandbox back, or its steps open again, this goes on like any other call.
   if (live.kind === 'reopened' || live.kind === 'repaired')
-    live = await reviveStack(local, home, state, deps, deadline, announce, reader)
+    live = await reviveStack(local, home, state, deps, deadline, announce, reader, tell)
   if (live.kind !== 'live') return emitStart(emit, state, 'start', live)
   if (isPassed(state.steps.start)) over('start')
-  tell(live.note)
+  const notHeld = isPassed(state.steps.start) ? await holdLabs() : null
+  if (notHeld !== null) return notHeld
   if (live.lab === 'unproven' && isPassed(state.steps.start)) {
     const limits = await limitsBeforeLab(local, home, deps, state, { deadline, reader, say })
     if (limits.kind === 'running') return emitRunning(emit, state, 'runtime', limits.poll)
     if (limits.kind === 'issue') return emitRuntimeIssue(emit, state, 'runtime', limits.result)
-    if (limits.kind === 'restarted') live = await reviveStack(local, home, state, deps, deadline, announce, reader)
+    if (limits.kind === 'restarted') live = await reviveStack(local, home, state, deps, deadline, announce, reader, tell)
     if (live.kind !== 'live') return emitStart(emit, state, 'start', live)
   }
   if (isPassed(state.steps.start)) {
     state = await stopLeftLabs(local, home, state, deps, say)
-    const settled = await settleBefore(local, () => deps.labEngine(local, home), home, labRecorded(state))
+    const settled = await settleBefore(local, engineOf, home, labRecorded(state))
     settled.said.forEach(say)
     // The proof is from before that.
     if (settled.stopped.length > 0) live = { ...live, lab: 'unproven' }
+    tellLabWarnings(await labsOffWarnings(local, engineOf, home, [folderOfApp(state)]))
   }
   state = (await recheckModelCredit(ctx, home, state, deps.testModel)).state
-  /** The app folder of a lab that the user stopped and does not want back now: setup goes on without it. @type {string | null} */
+  /**
+   * A lab that Kovo does not start by itself, and the user does not want back now: setup goes on without it.
+   * @type {import('./setup-revival.mjs').StoppedLab | null}
+   */
   let rests = null
-  const mayStart = async repo => interactive && keyPrompt.kind === 'none' && rests === null && (await askToStartLab(deps, home, repo))
+  const mayStart = async stopped =>
+    interactive && keyPrompt.kind === 'none' && rests === null && (await askToStartLab(deps, home, stopped))
   const bringLabBack = async () => {
     const back = await reviveLab(local, home, state, deps, deadline, announce, reader)
     if (back.kind !== 'stopped') return back
-    if (await mayStart(back.repo)) return reviveLab(local, home, state, deps, deadline, announce, reader)
-    rests = back.repo
+    if (await mayStart(back)) return reviveLab(local, home, state, deps, deadline, announce, reader)
+    rests = back
     return { kind: 'live', warnings: [] }
   }
   const lab = live.lab === 'proven' ? { kind: 'live', warnings: takeRestoreWarnings(home, state, ctx.now()) } : await bringLabBack()
-  if (lab.kind !== 'live') return emitLabRevival(emit, state, lab, labReturn(home, state, ctx.now()))
+  if (lab.kind !== 'live') return emitLabRevival(emit, state, lab, labReturn(ctx, home, state, ctx.now()))
   if (isPassed(state.steps.lab_boot)) over('lab_boot')
   tellLabWarnings(lab.warnings)
   const call = {
@@ -482,7 +508,7 @@ async function runSetup(ctx, flags, deps, home, surface, { show, over }, recordE
     say,
     // The same recovery as after a computer restart: one background job for Kovo, which goes on with the lab.
     bringBack: async () => {
-      const started = await reviveStack(local, home, state, deps, deadline, announce, reader)
+      const started = await reviveStack(local, home, state, deps, deadline, announce, reader, tell)
       if (started.kind !== 'live') return { kind: 'kovo_down', started }
       over('start')
       const back = await bringLabBack()
@@ -571,6 +597,9 @@ async function runSetup(ctx, flags, deps, home, surface, { show, over }, recordE
         if (started.kind === 'reopened' || started.kind === 'repaired') continue
         if (started.kind !== 'live') return emitStart(emit, state, step, started)
         tell(started.note)
+        const open = await holdLabs()
+        if (open !== null) return open
+        tellLabWarnings(await labsOffWarnings(local, engineOf, home, [folderOfApp(state)]))
         outcome = completed({ url: localConnection(local, home).origin })
         break
       }
@@ -612,9 +641,12 @@ async function runSetup(ctx, flags, deps, home, surface, { show, over }, recordE
         const repo = state.app.path
         await dropReadyOfDownLab(local, home, state, repo, deps, deadline)
         let task = await setupLabTask(local, home, state, repo, deps)
-        if (task.kind === 'stopped' && (await mayStart(repo))) task = await setupLabTask(local, home, state, repo, deps)
+        if (task.kind === 'stopped' && (await mayStart(task))) task = await setupLabTask(local, home, state, repo, deps)
+        const isJob = task.kind === 'lab_boot' || task.kind === 'lab_restore'
+        const poll = isJob ? await pollLabTask(local, home, task, deps, deadline, reader) : null
+        if (poll?.kind === 'crashed') task = (await labHeld(local, home, repo, deps)) ?? task
         if (task.kind === 'stopped') {
-          outcome = labStopped(local, home, repo)
+          outcome = labStopped(local, task)
           break
         }
         if (task.kind === 'ask') {
@@ -628,7 +660,6 @@ async function runSetup(ctx, flags, deps, home, surface, { show, over }, recordE
           state = advance(home, step, { ...failed(task.reason, fixes), command: STEP_COMMAND_RESUME }, ctx.now())
           return emit('error', task.reason, dataOf(state), fixes)
         }
-        const poll = await pollLabTask(local, home, task, deps, deadline, reader)
         if (poll.kind === 'running') return emitRunning(emit, state, step, poll)
         const result = poll.kind === 'finished' ? poll.result : { kind: 'error', reason: poll.reason, fixes: [] }
         outcome = labOutcome(result, { ...labData(result), source: bootSource(home, repo, ctx.now(), poll) }, ctx)
@@ -647,7 +678,7 @@ async function runSetup(ctx, flags, deps, home, surface, { show, over }, recordE
       }
       case 'ready': {
         const worker = await scanWorkerOutcome(local, home, deps, null, call)
-        if (isRecovering(worker)) return emitRecovering(emit, state, worker, labReturn(home, state, ctx.now()))
+        if (isRecovering(worker)) return emitRecovering(emit, state, worker, labReturn(ctx, home, state, ctx.now()))
         if (worker.kind !== 'done') {
           outcome = worker
           break
@@ -684,7 +715,7 @@ async function runSetup(ctx, flags, deps, home, surface, { show, over }, recordE
   // before the lab answers again.
   if (!revivedOnly) {
     const after = await bringLabBack()
-    if (after.kind !== 'live') return emitLabRevival(emit, state, after, labReturn(home, state, ctx.now()))
+    if (after.kind !== 'live') return emitLabRevival(emit, state, after, labReturn(ctx, home, state, ctx.now()))
     over('lab_boot')
     tellLabWarnings(after.warnings)
   }
@@ -692,7 +723,7 @@ async function runSetup(ctx, flags, deps, home, surface, { show, over }, recordE
     // The engine may have changed since setup finished: a scan worker must still start.
     const proven = live.lab === 'proven' ? deps.liveProof.server(home) : null
     const worker = await scanWorkerOutcome(local, home, deps, proven, call)
-    if (isRecovering(worker)) return emitRecovering(emit, state, worker, labReturn(home, state, ctx.now()))
+    if (isRecovering(worker)) return emitRecovering(emit, state, worker, labReturn(ctx, home, state, ctx.now()))
     // A revive that ends ready records a fresh `ready`: the window a failed revive left open closes on that signal.
     const outcome = worker.kind === 'done' ? completed(state.steps.ready.details) : worker
     state = advance(home, 'ready', outcome, ctx.now())
@@ -707,7 +738,7 @@ async function runSetup(ctx, flags, deps, home, surface, { show, over }, recordE
     if (stopped !== null) return stopped
   }
   if (rests !== null) {
-    const { message, next, live: stopped, fixes } = labStoppedAnswer(local, home, rests)
+    const { message, next, live: stopped, fixes } = labStoppedAnswer(local, rests)
     return emit('needs_human', message, { ...stoppedData(state, next), live: stopped }, [...fixes, ...skippedFixes(state)], workerWarnings)
   }
   // Only the dashboard origin: a `delivered` flag an older setup recorded no longer means anything.
@@ -810,6 +841,10 @@ function emitLabRevival(emit, state, lab, way) {
     return emit('ok', lab.reason, stopped, [
       remediation('Boot the lab once its files are written', LAB_BOOT),
     ])
+  }
+  if (lab.kind === 'error') {
+    const next = { kind: 'run', step: 'lab_boot', command: STEP_COMMAND_RESUME }
+    return emit('error', lab.reason, stoppedData(state, next), [remediation('Try again once Docker answers', STEP_COMMAND_RESUME)])
   }
   if (lab.kind !== 'failed') throw new CliError('Unexpected lab revival result.')
   if (lab.result.kind === 'cancelled')

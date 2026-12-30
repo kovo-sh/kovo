@@ -20,6 +20,7 @@ import { cmdDown, cmdLogin, cmdLogs, cmdStatus, cmdUp, cmdUpgrade } from './stac
 import { cmdLabAddress } from './lab-address.mjs'
 import { cmdLabLogs } from './lab-logs.mjs'
 import { LAB_BOOT_LOG_TAIL_LINES } from './lab-network.mjs'
+import { takeLabNews } from './lab-news.mjs'
 import { cmdLabMail } from './lab-mail.mjs'
 import { cmdLabVendor } from './lab-vendors.mjs'
 import { helpFor, kovoCommand } from './user-command.mjs'
@@ -613,5 +614,8 @@ export async function runCli(argv, overrides = {}) {
     ctx.err(`kovo: unexpected error: ${redactSecrets(error?.message ?? error)}`)
     if (ctx.env.KOVO_DEBUG) ctx.err(redactSecrets(error?.stack ?? ''))
     return 1
+  } finally {
+    // A command without an envelope of its own.
+    for (const { message } of takeLabNews(ctx)) ctx.err(`[kovo] ${redactSecrets(message)}`)
   }
 }

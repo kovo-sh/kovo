@@ -87,7 +87,7 @@ function world(t) {
   /** What setup's next lab step starts, and what the commands it prints lead to. */
   const next = async () => ({
     task: (await setupLabTask(clock, home, setup, repo, { labEngine: () => engine })).kind,
-    printed: labReturn(home, setup, now),
+    printed: labReturn(clock, home, setup, now),
   })
   const live = () => labLive(clock, engine, home, repo, async () => true, now + 1_000)
   return { state, boot, next, live, record: () => readLabRecord(home, project) }

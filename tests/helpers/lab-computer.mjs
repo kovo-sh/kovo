@@ -1,0 +1,120 @@
+/**
+ * A stand-in computer of `kovo-machines.mjs` with labs in its Docker: `desk` is a lab without a record of the folder it was last started
+ * with, and `shop` one with such a record. Docker starts its labs together with the machine, by their restart policies.
+ */
+import { mkdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { LAB_COMPOSE_FILE, labProjectName } from '../../packages/cli/src/lab-boot.mjs'
+import {
+  markStoppedByDown,
+  recordStart,
+  rememberLabFolder,
+} from '../../packages/cli/src/lab-folders.mjs'
+import { writeLabRecord } from '../../packages/cli/src/lab-record.mjs'
+import { macPaths } from '../../packages/cli/src/runtime/macos-host.mjs'
+import { clearMachineOff } from '../../packages/cli/src/runtime/own-machine.mjs'
+import { dockerOf } from './lab-docker.mjs'
+
+/** @param {import('node:test').TestContext} t @param {(t: import('node:test').TestContext) => any} make */
+export async function labComputer(t, make) {
+  const pc = make(t)
+  await pc.world.ready?.()
+  const top = realpathSync(pc.homedir)
+  const [desk, other, shop] = ['desk', 'other', 'shop'].map(name => join(top, name))
+  for (const repo of [desk, other, shop]) {
+    mkdirSync(join(repo, '.kovo'), { recursive: true })
+    writeFileSync(join(repo, LAB_COMPOSE_FILE), 'services:\n  always:\n    image: web:1\n')
+  }
+  const labs = dockerOf(pc.homedir)
+  const deskProject = labProjectName(desk)
+  const projects = new Set()
+  const { world } = pc
+  let isOn = world.on
+  /** The labs stop and start with the machine. */
+  const follow = () => {
+    if (isOn === world.on) return
+    isOn = world.on
+    if (isOn) {
+      world.did.push('its Docker started')
+      labs.boot()
+    } else labs.shutdown()
+  }
+  const { runner } = world
+  world.runner = async (cmd, args, options) => {
+    follow()
+    const at = [cmd, ...args].findIndex(word => /^([^=]*[\\/])?docker(\.exe)?$/.test(word))
+    const words = at < 0 ? [] : args.slice(at)
+    if (words[0] === '--host') words.splice(0, 2)
+    const mine = words.some(word => [...projects].some(project => word.includes(project)))
+    if (mine && world.on && !world.broken) {
+      const ran = labs.runs(deskProject)
+      const answer = await (words[0] === 'compose'
+        ? labs.engine.compose(words)
+        : labs.engine.docker(words))
+      if (ran && !labs.runs(deskProject)) world.did.push('the lab of desk stopped')
+      return answer
+    }
+    // The Docker in the machine is broken, not the programs of this computer that reach it.
+    const asksGuest = args[0] === 'ssh' || /\bdocker (info|version|ps)\b/.test(args.join(' '))
+    if (world.broken && asksGuest) return { code: 1, stdout: '', stderr: 'no Docker answers' }
+    if (world.broken && at === 0 && words[0] === '--version')
+      return { code: 0, stdout: 'Docker version 29.0.0\n', stderr: '' }
+    const answer = await runner(cmd, args, options)
+    follow()
+    if (words[0] !== 'ps' || answer.code !== 0) return answer
+    return { ...answer, stdout: answer.stdout + (await labs.engine.docker(words)).stdout }
+  }
+  /** A lab of an older Kovo that runs. */
+  const lab = repo => {
+    const project = labProjectName(repo)
+    projects.add(project)
+    mkdirSync(join(repo, '.kovo'), { recursive: true })
+    writeFileSync(join(repo, LAB_COMPOSE_FILE), 'services:\n  always:\n    image: web:1\n')
+    rememberLabFolder(pc.home, project, repo)
+    labs.up(project)
+    writeLabRecord(pc.home, project, {
+      ...{ projectId: '00000000-0000-4000-8000-0000000000ca', origin: 'http://always:3000' },
+      ...{ hostPorts: [], database: { kind: 'none' } },
+      restore: {
+        ...{ args: ['-p', project], override: '{}', service: 'always', network: 'n', alias: 'a' },
+        ...{ root: repo, composeFile: LAB_COMPOSE_FILE },
+      },
+    })
+    return project
+  }
+  lab(desk)
+  const shopProject = lab(shop)
+  recordStart(pc.home, shopProject, shop, LAB_COMPOSE_FILE)
+  const turnOff = async () => {
+    const down = await pc.cli('down')
+    if (down.code !== 0) throw new Error(down.said)
+    follow()
+    markStoppedByDown(pc.home, deskProject, desk)
+    labs.asOlderKovoLeftIt(deskProject)
+    world.did.length = 0
+  }
+  return {
+    ...pc,
+    ...{ desk, other, shop, lab, deskProject, shopProject, labs },
+    /** The user starts Kovo's machine on a Mac, without Kovo. */
+    startMachine: [
+      macPaths({ homedir: () => pc.homedir, env: {} }).colima,
+      ['start', '--profile', 'kovo'],
+    ],
+    /** The machine is off since the computer was restarted, and not since `kovo down`: then these commands start it. */
+    offByRestart: async () => {
+      await turnOff()
+      clearMachineOff({ homedir: pc.homedir, env: {}, platform: pc.platform })
+    },
+    /** Kovo is off. The lab of `desk` has the restart policies that an older Kovo left it, so Docker starts it with itself. */
+    off: turnOff,
+    link: () => {
+      renameSync(desk, `${desk}-before`)
+      symlinkSync(other, desk)
+    },
+    putBack: () => {
+      rmSync(desk)
+      renameSync(`${desk}-before`, desk)
+    },
+  }
+}

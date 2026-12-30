@@ -193,10 +193,12 @@ function removeEnded(home, name, ended, now) {
  * before (e.g. a reboot) and {@link awaitJob} must start a fresh job instead of handing it out. A failure stays: its
  * reader has not seen it yet. While another caller holds the claim, that caller is the one taking the result.
  * @param {string} home @param {string} name @param {number} now
+ * @returns {JobResult | null} the "ready" that this caller took: what it has to tell the user, nobody has said
  */
-export function dropOutdatedReady(home, name, now) {
+export function takeOutdatedReady(home, name, now) {
   const view = viewJob(home, name, now)
-  if (view.kind === 'finished' && view.record.result?.kind === 'ready') removeEnded(home, name, view.record, now)
+  if (view.kind !== 'finished' || view.record.result?.kind !== 'ready') return null
+  return removeEnded(home, name, view.record, now) === 'removed' && view.record.read !== true ? view.record.result : null
 }
 
 /** @typedef {(end: Exclude<JobPoll, { kind: 'running' }>) => boolean} EndTest which ends of a job a caller means */

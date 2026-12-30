@@ -17,10 +17,12 @@
 //                              until the user says that the folder is the lab's (`folderNow`)
 //   <project>.restarts       the restart policies that a stop took from the lab's containers, by container; its next start puts them back
 //   <project>.swaps          the same for the swap limits of those that have a memory limit
+//   docker-started           Kovo started its own Docker while there were labs without a start record, and Docker may have started those
+//                              together with itself. It goes once Kovo has looked (`lab-without-record.mjs`)
 import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync } from 'node:fs'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { writeFileDurable } from './durable-write.mjs'
-import { readLabRecord, writeLabRecord } from './lab-record.mjs'
+import { readLabRecord, recordedLabs, recordPath, writeLabRecord } from './lab-record.mjs'
 import { canonicalPath, linksOn, pathWithin } from './path-containment.mjs'
 
 const FOLDER = '.folder'
@@ -30,6 +32,7 @@ const KEPT = '.kept-by-uninstall'
 const STARTED_IN = '.started-in'
 const RESTARTS = '.restarts'
 const SWAPS = '.swaps'
+const DOCKER_STARTED = 'docker-started'
 
 /** @param {string} home @param {string} name */
 const file = (home, name) => join(home, 'labs', name)
@@ -74,6 +77,9 @@ export function forgetLabFolders(home) {
 
 /** @param {string} home @param {string} project @param {string | null} repo */
 export const markStoppedByDown = (home, project, repo) => writeFileDurable(file(home, `${project}${STOPPED}`), repo ?? '', 0o600)
+
+/** Did `kovo down` stop this lab, and nobody start it since? @param {string} home @param {string} project */
+export const isStoppedByDown = (home, project) => existsSync(file(home, `${project}${STOPPED}`))
 
 /** The lab starts again, or the user moved on from it. @param {string} home @param {string} project */
 export const clearStoppedByDown = (home, project) => rmSync(file(home, `${project}${STOPPED}`), { force: true })
@@ -163,6 +169,41 @@ function startedIn(home, project) {
   return existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : {}
 }
 
+/** Does the record of the lab's last start say which real folder that was? @param {string} home @param {string} project */
+export const hasStartRecord = (home, project) => typeof startedIn(home, project).real === 'string'
+
+/** Was this lab started, and does nothing say in which real folder? @param {string} home @param {string} project */
+export const hasNoStartRecord = (home, project) => existsSync(recordPath(home, project)) && !hasStartRecord(home, project)
+
+/**
+ * Has no start of this lab looked where its folder really is? Else a missing place says that the system did not tell, and the next start
+ * would not know more. @param {string} home @param {string} project
+ */
+export const neverLooked = (home, project) => !('real' in startedIn(home, project))
+
+/**
+ * The labs that nothing but the user may start. `started`: Kovo has no record of the real folder of their last start. `prepared`: Kovo
+ * prepared the folder, and no first start of the lab ended. Nothing says which folder that start used, or another one is at the path
+ * now. Of these Docker may have what such a start left, or nothing at all.
+ * @param {string} home @returns {{ started: string[], prepared: string[] }} their projects
+ */
+export function labsWithoutRecord(home) {
+  // Other files of a lab end in `.json` too: `<project>.standing.json`.
+  const started = recordedLabs(home).filter(project => !project.includes('.') && hasNoStartRecord(home, project))
+  const prepared = rememberedLabFolders(home).filter(({ project, repo }) => !existsSync(recordPath(home, project)) &&
+    (!hasStartRecord(home, project) || !isOwnFolder(home, project, repo)))
+  return { started, prepared: prepared.map(({ project }) => project) }
+}
+
+/** Call before Kovo starts its own Docker. @param {string} home */
+export const noteDockerStart = home => writeFileDurable(file(home, DOCKER_STARTED), '', 0o600)
+
+/** Did Kovo start its own Docker since it last looked at the labs without a start record? @param {string} home */
+export const isDockerStartNoted = home => existsSync(file(home, DOCKER_STARTED))
+
+/** @param {string} home */
+export const forgetDockerStart = home => rmSync(file(home, DOCKER_STARTED), { force: true })
+
 /** Where a path leads with every link followed; null when the system does not say. @param {string} path @returns {string | null} */
 function leadsTo(path) {
   const at = canonicalPath(path)
@@ -197,6 +238,12 @@ export function folderNow(home, project, repo) {
   // With no folder there is nothing to start.
   return typeof folderMark(repo) === 'string' ? { kind: 'same' } : { kind: 'unclear', now, links: linksOn(resolve(repo)) }
 }
+
+/** Where the path of a lab leads now, null when the system does not say, and by which links. @param {string} repo */
+export const leadsNow = repo => ({ now: leadsTo(repo), links: linksOn(resolve(repo)) })
+
+/** Is the folder of the last start at the path of the lab? @param {string} home @param {string} project @param {string} repo */
+export const isOwnFolder = (home, project, repo) => folderNow(home, project, repo).kind === 'same' && !hasOtherFolder(home, project, repo)
 
 /** A link that is moved or made again has a new change time. @param {{ at: string }} link @param {bigint} since */
 const isOlder = ({ at }, since) => lstatSync(at, { bigint: true }).ctimeNs < since

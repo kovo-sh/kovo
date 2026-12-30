@@ -213,7 +213,7 @@ sh '${guest}/power-off' >/dev/null 2>&1 &
   const ctx = {
     ...{ homedir: home, env: { PATH: env.PATH }, exec, log: () => {} },
     ...{ sleep: () => new Promise(resolve => setImmediate(resolve)) },
-    ...{ now: () => Date.now(), notice: () => {} },
+    ...{ now: () => Date.now(), notice: () => {}, beforeRestart: async () => {} },
     fs: {
       ...fsp,
       open: async (path, flags) =>
@@ -636,6 +636,7 @@ function runningVm(
     env: {},
     log: () => {},
     now: () => NOON + vm.now,
+    beforeRestart: async () => {},
     notice: ({ label }) => vm.labels.push(label),
     sleep: async ms => {
       vm.now += ms

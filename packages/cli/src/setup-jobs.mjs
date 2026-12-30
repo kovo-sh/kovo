@@ -10,7 +10,7 @@
 import * as fsp from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import {
-  awaitJob, detachedSpawner, dropOutdatedReady, dropRead, JOB_SCHEMA, JOB_STARTING, markRead, peekJob, publishJob, readJob, takeJob,
+  awaitJob, detachedSpawner, dropRead, JOB_SCHEMA, JOB_STARTING, markRead, peekJob, publishJob, readJob, takeJob,
 } from './background-job.mjs'
 import { redactText } from './fix-prompt.mjs'
 import {
@@ -19,14 +19,16 @@ import {
 import { connectedLabRpc, labBoot, labEngine, labProjectName, recordLabHostPorts } from './lab-boot.mjs'
 import { refreshLabCopy } from './lab-copy.mjs'
 import { markCopyDue } from './lab-files.mjs'
-import { clearKeptByUninstall } from './lab-folders.mjs'
+import { clearKeptByUninstall, hasNoStartRecord } from './lab-folders.mjs'
+import { newsOf, takeLabNews, tellLabNews } from './lab-news.mjs'
 import { labLive, labRestore, loopbackPortOpen } from './lab-restore.mjs'
 import { shutdownWarning } from './lab-shutdown-warning.mjs'
 import { labMadeOf, recordStanding } from './lab-standing.mjs'
 import { labFileOf, namedLabBoot } from './lab-state.mjs'
 import { labVmDeps } from './lab-vm.mjs'
+import { holdAndTell } from './lab-without-record.mjs'
 import { liveProof } from './live-proof.mjs'
-import { labsComingBack } from './nested-labs.mjs'
+import { labsComingBack, withSaid } from './nested-labs.mjs'
 import { removeOlderImages } from './older-images.mjs'
 import { outsideFetch } from './outside-request.mjs'
 import { recordingPull } from './pulled-image-ids.mjs'
@@ -39,7 +41,7 @@ import { closeSandboxFolders } from './sandbox-folders.mjs'
 import { engineLimits, sandboxUse } from './sandbox-use.mjs'
 import { scanWorkerReady } from './scan-worker.mjs'
 import { appendSetupLog } from './setup-log.mjs'
-import { appRepo, labJobName } from './setup-job-poll.mjs'
+import { dropOutdatedReady, appRepo, labJobName } from './setup-job-poll.mjs'
 import { localConnection, normalizeRemediation } from './setup-recovery.mjs'
 import { labRecorded, labRecovery } from './setup-revival.mjs'
 import { isPassed, loadSetupState } from './setup-state.mjs'
@@ -59,14 +61,16 @@ import { assertNever, createContext } from './util.mjs'
 
 export { JOB_WAIT_MS } from './background-job.mjs'
 export {
-  bootSource, dropRuntimeReady, installRuntimeJob, labBootTask, labJobName, liveLabBoot, pollLabTask, pollTask, waitsOnHuman,
+  bootSource, dropOutdatedReady, dropRuntimeReady, installRuntimeJob, labBootTask, labJobName, liveLabBoot, pollLabTask, pollTask,
+  waitsOnHuman,
 } from './setup-job-poll.mjs'
 export {
   dropShownFailures, emitRunning, kovoFixes, LAB_BOOT, labBootEntry, labBootFixes, labData, labJobResult, labOutcome,
   markFailureShown, progressText, runningJobData, setupJobStatus, setupRunStatus, stepJobStatus, UAC_THEN,
 } from './setup-job-report.mjs'
 export {
-  dropReadyOfDownLab, labLiveness, labReturn, labWarnings, reviveLab, reviveStack, setupLabTask, startRevival, takeRestoreWarnings,
+  dropReadyOfDownLab, labHeld, labLiveness, labReturn, labWarnings, reviveLab, reviveStack, setupLabTask, setupLabWay, startRevival,
+  takeRestoreWarnings,
   unreadRestoreWarnings,
 } from './setup-revival.mjs'
 
@@ -90,19 +94,21 @@ export {
  *   | { kind: 'lab_restore', repo: string }
  *   | { kind: 'start' } | { kind: 'runtime' }) & { again?: true }} JobTask `runtime`: the Windows sandbox install (UAC dialog, WSL).
  *   `again`: setup started this job again after one that was killed
- * @typedef {{ kind: 'ready', origin: string, note: string | null }
+ * @typedef {{ kind: 'ready', origin: string, note: string | null, labNews?: import('./lab-news.mjs').LabNews[] }
  *   | { kind: 'runtime_issue', result: import('./setup-recovery.mjs').RuntimeIssue }
- *   | JobError} StartResult `note`: a sentence about this start that the user has to know
+ *   | JobError} StartResult `note`: a sentence about this start that the user has to know. `labNews`: what
+ *   it did to other labs; absent without any
  * @typedef {{ kind: 'error', reason: string, fixes: import('./lab-network.mjs').KovoFix[] }} JobError `fixes`: the
  *   commands that resolve it, before the job is retried
  * @typedef {{ kind: 'cancelled', reason: string }} JobCancelled `kovo lab down` stopped the job (`lab-lock.mjs`)
  * @typedef {(Exclude<LabBootResult, { kind: 'ready' }> | JobError | JobCancelled
  *   | (Extract<LabBootResult, { kind: 'ready' }> & { hostPorts: import('./lab-vm.mjs').PublishResult }))
- *   & { source?: BootSource }} LabJobResult
+ *   & { source?: BootSource, labNews?: import('./lab-news.mjs').LabNews[] }} LabJobResult
  *   `hostPorts`: the lab's published ports forwarded from host 127.0.0.1 (Kovo VM; none on a native engine). `source`: only a
  *   boot that ran to its end has one
  * @typedef {Exclude<import('./setup-recovery.mjs').InstallResult, { kind: 'ready' }>
- *   | { kind: 'ready', engine: string, restarted: boolean, notice?: string } | JobError} RuntimeJobResult the install result without the ready
+ *   | { kind: 'ready', engine: string, restarted: boolean, notice?: string,
+ *   labNews?: import('./lab-news.mjs').LabNews[] } | JobError} RuntimeJobResult the install result without the ready
  *   runtime's argv functions (the job record is JSON). `restarted`: the engine started again under Kovo and its lab, which
  *   still have to come back. `notice`: a sentence about the sandbox that the user has to know
  * @typedef {StartResult | LabJobResult | RuntimeJobResult} JobResult every result a job stores. Each reader below switches over
@@ -213,10 +219,12 @@ const RUNTIME_STEPS = 2
 /**
  * Run one task to completion, publishing progress and the final result. Never throws. Once Kovo is started, the same
  * process goes on with the lab when that is down.
- * @param {JobCtx} ctx CLI context (`createContext`) @param {string} home @param {string} name @param {JobTask} task
+ * @param {JobCtx} caller CLI context (`createContext`) @param {string} home @param {string} name @param {JobTask} task
  * @param {JobDeps} deps @param {number} startedAt
  */
-export async function runJobTask(ctx, home, name, task, deps, startedAt) {
+export async function runJobTask(caller, home, name, task, deps, startedAt) {
+  // What this job has to tell about labs goes into its own result.
+  const ctx = { ...caller, labNews: [] }
   /** @type {import('./background-job.mjs').JobOwner} */
   let record = { schema: JOB_SCHEMA, pid: process.pid, identity: identityOf(process.pid), task, startedAt }
   let shown = ''
@@ -243,8 +251,9 @@ export async function runJobTask(ctx, home, name, task, deps, startedAt) {
     if (task.kind === 'start' && result.kind === 'ready') {
       lab = await takeLabRecovery(ctx, home, deps, onProgress)
       const { off } = await startStoppedLabs(ctx, home, deps, lab === null ? null : lab.repo)
-      // Of its own app's lab setup speaks itself.
-      const others = off.filter(({ repo }) => repo !== appRepo(loadSetupState(home, ctx.now()))).map(({ reason }) => reason)
+      // Of its own app's lab setup speaks itself, and of those without a start record, too (`labsOffWarnings`).
+      const app = appRepo(loadSetupState(home, ctx.now()))
+      const others = off.filter(({ repo }) => repo !== app && !hasNoStartRecord(home, labProjectName(repo))).map(({ reason }) => reason)
       if ('note' in result) result = { ...result, note: joinNotices([result.note, ...others]) ?? null }
     }
     // The lab's job goes on from here and checks at its own end.
@@ -254,6 +263,7 @@ export async function runJobTask(ctx, home, name, task, deps, startedAt) {
     const reason = redactText(/** @type {any} */ (error)?.message ?? error, { max: Number.POSITIVE_INFINITY })
     result = { kind: 'error', reason, fixes: errorFixes(error) }
   }
+  result = withNews(task, result, takeLabNews(ctx))
   logFailure(home, task, result)
   if (record.task.kind === 'lab_boot') result = { .../** @type {LabJobResult} */ (result), source: record.task.source }
   publishJob(home, name, { ...record, kind: 'finished', result })
@@ -261,6 +271,30 @@ export async function runJobTask(ctx, home, name, task, deps, startedAt) {
   if (task.kind === 'lab_restore' && result.kind === 'ready') clearKeptByUninstall(home, labProjectName(task.repo))
   if (lab !== null) await runJobTask(ctx, home, lab.name, lab.task, deps, lab.startedAt)
 }
+
+/**
+ * The end of a job, with what it did to other labs. What it could not make sure of after a start, the setup call that finds this job done
+ * asks Docker again, and says itself.
+ * @param {JobTask} task @param {JobResult} result @param {import('./lab-news.mjs').LabNews[]} all @returns {JobResult}
+ */
+function withNews(task, result, all) {
+  const news = task.kind === 'start' && result.kind === 'ready' ? all.filter(({ code }) => code === 'lab_stopped') : all
+  if (news.length === 0) return result
+  const text = news.map(({ message }) => message).join(' ')
+  const isLab = task.kind === 'lab_boot' || task.kind === 'lab_restore'
+  // How a restore ended can be forgotten before anybody reads it (`dropEndedRestore`); this is said then.
+  const apart = isLab ? { labNews: news } : {}
+  if (result.kind === 'error' || result.kind === 'cancelled') return { ...result, ...apart, reason: `${result.reason} ${text}` }
+  if (result.kind === 'runtime_issue') return { ...result, result: /** @type {typeof result.result} */ (issueWith(result.result, text)) }
+  if (isLab) return { ...withSaid(/** @type {any} */ (result), news), ...(result.kind === 'ready' ? {} : apart) }
+  if (result.kind !== 'ready') return /** @type {JobResult} */ (issueWith(result, text))
+  return /** @type {JobResult} */ ({ ...result, labNews: news })
+}
+
+/** @param {{ kind: string, reason?: string, plan?: string }} issue @param {string} text */
+const issueWith = (issue, text) => (issue.kind === 'missing'
+  ? { ...issue, plan: `${issue.plan} ${text}` }
+  : { ...issue, reason: [issue.reason, text].filter(Boolean).join(' ') })
 
 /**
  * The last part of a job that brought Kovo or the lab back after setup was finished: a new server or engine asks for a new check
@@ -318,11 +352,14 @@ async function takeLabRecovery(ctx, home, deps, onProgress) {
 
 /**
  * Forget how a restore of this lab ended. Kovo restores a lab by itself, so an old end of that answers nobody who wants the lab started
- * now. A restore at work goes on, and the end of a boot stays: whoever wrote the lab file has to learn it.
- * @param {string} home @param {string} repo @param {number} now
+ * now. A restore at work goes on, and the end of a boot stays: whoever wrote the lab file has to learn it. What the restore did to other
+ * labs is said.
+ * @param {JobCtx} ctx @param {string} home @param {string} repo
  */
-export function dropEndedRestore(home, repo, now) {
-  const name = labJobName(repo)
+export function dropEndedRestore(ctx, home, repo) {
+  const [name, now] = [labJobName(repo), ctx.now()]
+  const left = readJob(home, name)
+  if (left?.kind === 'finished' && left.task.kind === 'lab_restore' && left.read !== true) tellLabNews(ctx, newsOf(left.result))
   const isRestore = () => readJob(home, name)?.task.kind === 'lab_restore'
   markRead(home, name, now, isRestore)
   dropRead(home, name, now, isRestore)
@@ -340,9 +377,9 @@ export async function startStoppedLabs(ctx, home, deps, skip) {
   const repos = []
   for (const repo of starting.filter(one => one !== skip)) {
     // From before the lab was stopped, or known already.
-    dropOutdatedReady(home, labJobName(repo), ctx.now())
+    dropOutdatedReady(ctx, home, labJobName(repo))
     dropRead(home, labJobName(repo), ctx.now(), () => true)
-    dropEndedRestore(home, repo, ctx.now())
+    dropEndedRestore(ctx, home, repo)
     const left = peekJob(home, labJobName(repo), ctx.now())
     if (left !== null && left.kind !== 'running') {
       const command = namedLabBoot(ctx, repo, labFileOf(home, repo))
@@ -371,12 +408,16 @@ const serverRpc = (ctx, home, deps) =>
   connectedLabRpc(ctx, { connect: () => localConnection(ctx, home), remint: () => remintSession(ctx, home, deps) })
 
 /** @param {JobTask} task @returns {Promise<StartResult | LabJobResult | RuntimeJobResult>} */
-async function executeTask(ctx, home, task, deps, onProgress, onSource) {
+async function executeTask(caller, home, task, deps, onProgress, onSource) {
   if (task.kind === 'lab_boot') clearKeptByUninstall(home, labProjectName(task.repo))
+  // The command that started a boot has asked about the other labs, and its user has answered.
+  const ctx = task.kind === 'lab_boot' ? { ...caller, throughLink: /** @type {const} */ ('go_on') } : caller
   switch (task.kind) {
     case 'lab_boot': {
       // `kovo down` stopped Kovo with its machine, and a lab boots with a server only: the user did not have to start that first.
       const off = await offSinceDown(ctx, home)
+      // Before anything else of Kovo starts. The lab of this job is not among them.
+      await holdAndTell(ctx, () => deps.labEngine(ctx, home), home)
       if (off || serverOutdated(ctx, home)) {
         /** @type {Tell} */
         const say = (label, amount) => onProgress(withAmount({ label, step: 0, total: null }, amount))
@@ -462,6 +503,8 @@ async function executeTask(ctx, home, task, deps, onProgress, onSource) {
       const runtime = await deps.runtime({ ...ctx, onRuntimeNotice }, false).ensureRunning()
       if (runtime.kind !== 'ready') return { kind: 'runtime_issue', result: runtime }
       const local = { ...ctx, stackRuntime: runtime }
+      // Before anything else of Kovo starts, also when Docker was on.
+      await holdAndTell(local, () => deps.labEngine(local, home), home)
       const where = { engine: runtime.engine, host: runtime.dockerHost }
       const closed = await closeSandboxFolders(local, resolveStackConfig(local, home, {}, { forUp: true }),
         async () => (await deps.sandboxUse(local, home)).scans,

@@ -4,7 +4,8 @@
 import { existsSync, rmSync } from 'node:fs'
 import * as fsp from 'node:fs/promises'
 import { userInfo } from 'node:os'
-import { discardJob, runningJobs } from './background-job.mjs'
+import { discardJob, readJob, runningJobs } from './background-job.mjs'
+import { newsOf, tellLabNews } from './lab-news.mjs'
 import { osProcessPort } from './openrouter-signin.mjs'
 import { sessionPath } from './rpc.mjs'
 import { engineThatAnswers } from './runtime/linux.mjs'
@@ -149,6 +150,8 @@ export async function stopSandboxBeforeReset(ctx, flags, deps, home) {
 async function endJobsOfOldSandbox(ctx, home) {
   const port = { ...osProcessPort, kill: pid => osProcessPort.kill(pid, 'SIGTERM'), now: ctx.now, sleep: ctx.sleep }
   for (const name of new Set([RUNTIME_JOB, START_JOB, ...runningJobs(home, ctx.now())])) {
+    const left = readJob(home, name)
+    if (left?.kind === 'finished' && left.read !== true) tellLabNews(ctx, newsOf(left.result))
     if ((await discardJob(home, name, port)) === 'outlived')
       throw new CliError(`Kovo could not change its sandbox: its background job "${name}" for the old one is still running.`, {
         hint: 'Wait a minute, then run the same command again.',
@@ -190,7 +193,7 @@ const CHECK_AGAIN = remediation('Check again', STEP_COMMAND_RESUME)
  *   | { kind: 'restarted' } | { kind: 'unchanged' }>} `unchanged`: the install sees nothing wrong
  */
 async function allowLimits(local, home, deps, { deadline, reader, say }) {
-  dropRuntimeReady(home, local.now())
+  dropRuntimeReady(local, home)
   const job = await installRuntimeJob(local, home, deps, deadline, reader)
   if (job.kind === 'running') return job
   if (job.result.kind !== 'ready') return { kind: 'issue', result: job.result }

@@ -179,6 +179,7 @@ export function computer(t, home = tempHome(t)) {
     sleep,
     interruptedScans: async () => world.scans,
     serverReachesDocker: async () => vm !== null && world.answers.server && world.sick !== 'docker',
+    beforeRestart: async () => {},
     log: () => {},
   }
   const artifacts = {

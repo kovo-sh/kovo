@@ -15,14 +15,16 @@ import { restartStatusWithSignIn } from './signin-failure.mjs'
 import { RESTART_QUESTION, restartChoices, waitingRestartSignIn } from './setup-windows.mjs'
 import { localConnection, remediation, skippedFixes, STEP_COMMAND_RESUME } from './setup-recovery.mjs'
 import {
-  JOB_WAIT_MS, labLiveness, labReturn, markFailureShown, setupJobStatus, setupRunStatus, stepJobStatus, unreadRestoreWarnings,
+  JOB_WAIT_MS, labLiveness, labReturn, markFailureShown, setupJobStatus, setupLabWay, setupRunStatus, stepJobStatus, unreadRestoreWarnings,
 } from './setup-jobs.mjs'
 import { labsDueWarnings, labsLeftOffWarnings } from './nested-labs.mjs'
+import { labsOffWarnings } from './lab-without-record.mjs'
 import { serverStatus } from './server-pin.mjs'
 import { setupDeps } from './setup-deps.mjs'
 import { offSinceDown } from './runtime/index.mjs'
 import { offText } from './sandbox-stop.mjs'
-import { labStoppedAnswer } from './setup-lab-stopped.mjs'
+import { appRepo } from './setup-job-poll.mjs'
+import { labStoppedAnswer, labUnknownAnswer } from './setup-lab-stopped.mjs'
 import { uncheckedWarning } from './scan-worker.mjs'
 
 const STATUS = 'kovo status --json'
@@ -47,7 +49,7 @@ export async function cmdSetupStatus(ctx, flags, overrides = {}) {
     const received = keyReceived(home)
     const state = received ? withReceivedKey(recorded) : recorded
     // The pinned server image and the running one the last start verified (`kovo doctor` re-reads it live).
-    const lab = labReturn(home, state, ctx.now())
+    const lab = labReturn(ctx, home, state, ctx.now())
     const data = { ...statusData(state, lab), server: serverStatus(ctx, home) }
     if (run) {
       // Records of the parked steps describe the previous run, not this one.
@@ -80,7 +82,17 @@ export async function cmdSetupStatus(ctx, flags, overrides = {}) {
         remediation('Check setup progress', STATUS),
       ])
     }
-    if (job?.kind === 'crashed') {
+    const health = isPassed(state.steps.start) && !state.restartPending ? await deps.checkHealth(ctx, localConnection(ctx, home)) : null
+    /** What there is to say of setup's lab when Kovo does not start it by itself. */
+    let rests = null
+    const restsBy = found => {
+      if (found.kind === 'stopped') rests = labStoppedAnswer(ctx, found)
+      if (found.kind === 'error') rests = labUnknownAnswer(found.reason)
+    }
+    // Without the server the answer is about Kovo, and asking Docker could start its machine.
+    if (health?.ok && data.next.step === 'lab_boot' && appRepo(state) !== null)
+      restsBy(await setupLabWay(ctx, home, state, appRepo(state), deps))
+    if (job?.kind === 'crashed' && rests === null) {
       markFailureShown(home, state, job.step, ctx.now(), { kind: 'crash' })
       // Nothing runs any more (e.g. after a restart): polling status would wait forever, so send the agent to setup.
       const next = { kind: 'run', step: job.step, command: STEP_COMMAND_RESUME }
@@ -90,9 +102,7 @@ export async function cmdSetupStatus(ctx, flags, overrides = {}) {
     }
     /** Labs that the next `kovo setup` stops, labs that stay off, and what a finished restore of the lab has to tell, which that setup still tells. */
     let labSays = []
-    /** What there is to say of setup's lab when the user stopped it. */
-    let rests = lab === 'stopped' && data.next.step === 'lab_boot' ? labStoppedAnswer(ctx, home, state.app.path) : null
-    if (isPassed(state.steps.start) && !state.restartPending) {
+    if (health !== null) {
       // What is down now may be down because the job that was restoring it crashed: then say so.
       const downBecause = (step, message) => {
         const restore = stepJobStatus(home, state, step, ctx.now())
@@ -100,14 +110,17 @@ export async function cmdSetupStatus(ctx, flags, overrides = {}) {
         markFailureShown(home, state, step, ctx.now(), { kind: 'crash' })
         return { message: restore.message, job: { job: restore.job } }
       }
-      const health = await deps.checkHealth(ctx, localConnection(ctx, home))
       if (health.ok) {
         const engineOf = () => deps.labEngine(ctx, home)
-        labSays = [...(await labsDueWarnings(ctx, engineOf, home, labRecorded(state))), ...(await labsLeftOffWarnings(ctx, engineOf, home))]
+        labSays = [
+          ...(await labsDueWarnings(ctx, engineOf, home, labRecorded(state))),
+          ...(await labsLeftOffWarnings(ctx, engineOf, home)),
+          ...(await labsOffWarnings(ctx, engineOf, home, [appRepo(state)])),
+        ]
       }
       const live = health.ok ? await labLiveness(ctx, home, state, deps, ctx.now() + JOB_WAIT_MS) : null
-      if (live?.kind === 'stopped') rests = labStoppedAnswer(ctx, home, live.repo)
-      else if (live !== null && live.kind !== 'live') {
+      if (live !== null) restsBy(live)
+      if (live !== null && !['live', 'stopped', 'error'].includes(live.kind)) {
         const command = STEP_COMMAND_RESUME
         const why = downBecause('lab_boot', 'The lab app is not running (for example after a restart). Run setup to restore it.')
         return emit(

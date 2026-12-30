@@ -153,6 +153,7 @@ function computer(
     log: () => {},
     notice: event => pc.notices.push(event),
     sandboxUse: async () => ({ project: 'kovo', scans: { kind: 'none' } }),
+    beforeRestart: async () => {},
     sleep: async ms => pass(ms),
     fetch: async url => assert.fail(`no download expected: ${url}`),
     fs: {
@@ -221,6 +222,16 @@ for (const end of ['inactive', 'failed']) {
     assertToldOnce(pc.notices)
   })
 }
+
+test('an engine that has to stop so that it can limit containers runs on while the user has to answer first', async t => {
+  const pc = computer(t, { stopMs: SLOW, end: 'inactive' })
+  const question = new Error('whose lab is it?')
+  pc.ctx.beforeRestart = async () => {
+    throw question
+  }
+  await assert.rejects(linux.install(pc.ctx), question)
+  assert.deepEqual([pc.state, pc.cpu, pc.now], ['active', false, 0])
+})
 
 test('the repair of the data starts no second engine until the first has stopped', async t => {
   const pc = computer(t, { stopMs: SLOW })
