@@ -387,6 +387,8 @@ function requestMayCarry(p: FactEvidenceProjection, arm: CustodyArm, nonce: stri
  * stored write the `reflected` / `dom` label would launder past the privileged-writer veto), unless the host seals it
  * strictly after the probe load as a decoded read (the probe page's own subresource echoing its URL never plants).
  * A request that may carry it under any decoded layer (`requestMayCarry`: an escape, a nested encoding) is such a path.
+ * K1d: the cited writer's own request sealed before the view (`writerPriorRequest`: a retry after a `422`, a draft before
+ * its publish) is that writer's delivery too, so it is no alternate path.
  */
 function nonceDeliveredOffProbe(
   p: FactEvidenceProjection,
@@ -400,6 +402,7 @@ function nonceDeliveredOffProbe(
     const arm = p.arm(fact)
     if (arm === null) return true
     if (!requestMayCarry(p, arm, nonce)) return false
+    if (write !== null && writerPriorRequest(p, probe, write, arm, nonce)) return false
     const op = p.view.decodedOperation(arm.ref)
     const laterRead = op.ok && op.value.isReadOperation
     return !(laterRead && p.view.order(probe.ref, arm.ref) === 'before')
@@ -437,6 +440,28 @@ const attestedPersona = (f: CustodyArm['fact']): boolean => {
     c.hostPersonaBinding.kind === 'persona' &&
     c.wireCredentialAtoms.length > 0 &&
     c.livenessAblatedAtomHmac === null
+  )
+}
+
+/**
+ * K1d: `arm` is the cited writer's own request, sealed strictly before the view. Both hops are broker-attested personas
+ * and their persona axis binds (one handle, only vault atoms on the wire). An anonymous, unbound or jar-mixed hop, any
+ * other persona (a privileged author, the viewer) and an unordered or later request never qualify. Nor does a request that
+ * only may carry the nonce (`requestMayCarry`: an HTML reference, a CSS escape, an unreadable body): it must be proven.
+ */
+function writerPriorRequest(
+  p: FactEvidenceProjection,
+  probe: CustodyArm,
+  write: CustodyArm,
+  arm: CustodyArm,
+  nonce: string,
+): boolean {
+  return (
+    requestCarries(p, arm, nonce) === true &&
+    p.view.order(arm.ref, probe.ref) === 'before' &&
+    attestedPersona(arm.fact) &&
+    attestedPersona(write.fact) &&
+    !('kind' in p.view.bind(arm.ref, write.ref, ['persona'], { baseline: null }))
   )
 }
 
