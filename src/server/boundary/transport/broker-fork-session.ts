@@ -131,10 +131,13 @@ export const forkPageAnswer = (
   expired,
 })
 
-/** The recovery of one fork hop, and whether its answer is evidence (`void`: a signed-out answer in the persona's name). */
+/**
+ * The recovery of one fork hop, and whether its answer is evidence. `void`: a signed-out answer in the persona's name.
+ * `session_doubt`: a refusal after a redirected write, which either ended the session or found none; no role is denied.
+ */
 export interface ForkSentinelResult {
   readonly recovery: PersonaRecoveryOutcome | null
-  readonly evidence: 'valid' | 'void'
+  readonly evidence: 'valid' | 'session_doubt' | 'void'
 }
 
 /**
@@ -183,13 +186,14 @@ export async function runForkSessionSentinel(
   // A dead fork login nobody could replace denies nobody.
   const dead = recovery?.kind === 'failed'
   const lost = carry !== null && carry.latches.carryOf(carry.key).kind === 'lost'
-  const unproven =
+  if (dead || lost) return { recovery, evidence: 'void' }
+  const doubted =
     carry !== null && recovery?.kind !== 'recovered' && (await refusesNobody(x, carry))
-  return { recovery, evidence: dead || lost || unproven ? 'void' : 'valid' }
+  return { recovery, evidence: doubted ? 'session_doubt' : 'valid' }
 }
 
 /**
- * Whether a refusal on a fork with a redirected write may be the answer to somebody never signed in there: it is, until a
+ * Whether a refusal on a fork with a redirected write may be the answer to somebody not signed in there: it is, until a
  * page proves that the clone held the session. The doubt is this fork's alone, so no loss is settled for its siblings.
  */
 async function refusesNobody(x: PersonaSessionSentinel, carry: ForkCarry): Promise<boolean> {
