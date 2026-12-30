@@ -6,6 +6,7 @@
  * Structure and value alone, never a field, role or status wordlist, and never the config role: nobody checked that against
  * the application. A number is an id of any kind of record, so by itself it never settles whose record it was.
  */
+import { assertNever } from '../../../shared/run-status.ts'
 import { isNumericSegment } from '../../core/url/id-segment-shape.ts'
 import { selfIdNorm } from '../../kernel/support/response-leaves.ts'
 import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
@@ -74,22 +75,49 @@ function nestedAccountOf(
   )
 }
 
+/** What the record held before the write under the key of one sent value. */
+type HeldBefore =
+  /** These ids, or none when empty: any other id is a new reference. */
+  | { readonly kind: 'recorded'; readonly ids: ReadonlySet<string> }
+  /** The key sets a list of ids, and no recorded answer states what the record held under that name. */
+  | { readonly kind: 'unrecorded_list' }
+  | { readonly kind: 'no_reference' }
+
+/**
+ * A list is compared with every id the record stated under that name, single or listed, so the spelling of the key hides no
+ * move. A single reference is compared with the single one alone: an id the record merely lists is not the one it refers to.
+ */
+function heldBeforeAt(path: string, { references, heldIds }: PreWriteRecord): HeldBefore {
+  const referent = referentOf(path)
+  if (isIdListKey(path)) {
+    if (referent === null) return { kind: 'no_reference' }
+    const ids = heldIds.get(referent)
+    return ids === undefined ? { kind: 'unrecorded_list' } : { kind: 'recorded', ids }
+  }
+  const name = referent ?? foldedName(path.split('.').at(-1) ?? '')
+  const ids = new Set(references.flatMap(r => (r.name === name ? [r.value] : [])))
+  return referent === null && ids.size === 0 ? { kind: 'no_reference' } : { kind: 'recorded', ids }
+}
+
 /** The write sets a reference the record did not hold with that value, or the host cannot read what it sets. */
 function movesRecord(
   probe: KisFact,
-  references: readonly OwnerReference[],
+  before: PreWriteRecord,
   objectIds: ReadonlySet<string>,
 ): boolean {
   const sent = argumentReadingsOf(objectArgsOf(probe, decodedRequestOf(probe)) ?? undefined)
   if (sent === null) return decodedRequestOf(probe).argSlots.length > 0
-  const before = new Map(references.map(({ name, value }) => [name, value]))
   return [...sent].some(([path, readings]) => {
-    // `references` holds single ids only, so nothing recorded says whether a list of ids changed.
-    if (isIdListKey(path)) return false
-    const referent = referentOf(path)
-    const held = before.get(referent ?? foldedName(path.split('.').at(-1) ?? ''))
-    if (referent === null && held === undefined) return false
-    return !readings.some(value => value === held || objectIds.has(value))
+    const held = heldBeforeAt(path, before)
+    switch (held.kind) {
+      case 'recorded':
+        return !readings.some(value => held.ids.has(value) || objectIds.has(value))
+      case 'unrecorded_list':
+      case 'no_reference':
+        return false
+      default:
+        return assertNever(held, 'HeldBefore')
+    }
   })
 }
 
@@ -123,7 +151,7 @@ export function actorOwnerRelationOf(
   }
   if (named.has(probe.actorPersona)) {
     if (!isCertainOwner(probe.actorPersona)) return 'may_be_owner'
-    if (movesRecord(probe, references, objectIds)) return 'is_owner_moving_record'
+    if (movesRecord(probe, before, objectIds)) return 'is_owner_moving_record'
     return isOwnerRefusedRead(snapshot, probe, probed, stated)
       ? 'is_owner_refused_read'
       : 'is_owner'
