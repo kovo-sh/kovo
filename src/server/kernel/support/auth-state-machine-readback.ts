@@ -18,6 +18,7 @@ import type { EvidenceFactGraph, FactExchange } from '../fact-graph/types.ts'
 import { requestSends } from './canary-request-planes.ts'
 import { exchangeRefusal, isRefusedExchange } from './canonical-refusal.ts'
 import { bindEvidence, operationRequirement } from './evidence-binding.ts'
+import { sealedResponseJsonReadings } from './principal-planes.ts'
 import { principalCredParity } from './request-credentials.ts'
 import { exchangeIsPostRedirectGet } from './typed-outcome.ts'
 
@@ -107,13 +108,15 @@ export function readbackCapabilityOf(
       'readback_not_read',
       'readback is not a read, and its baseline was not refused with 403',
     )
-  if (isCleanOk(r) && writeAccepted(r).kind === 'acknowledged')
-    return r.responseJson !== undefined || v.responseText(r) === ''
+  if (isCleanOk(r) && writeAccepted(r).kind === 'acknowledged') {
+    const json = sealedResponseJsonReadings(r)
+    return (json.kind === 'read' && json.readings.length > 0) || v.responseText(r) === ''
       ? { kind: 'mutating_2xx', r }
       : gap(
           'readback_persistence_unwitnessed',
           'a page or text answered 2xx may be the rejected form shown again',
         )
+  }
   if (!exchangeIsPostRedirectGet(r) || r.hasTypedDenialError || r.isMasked || r.isJobStub)
     return gap('readback_not_ok', 'readback neither a clean 2xx nor a same-origin 302 / 303')
   if (verify === undefined || !isPersisted(v, graph, { ...arms, verify }, compare))
