@@ -414,9 +414,10 @@ function changeTeam(
 
 function inviteMember(ctx: ActionContext, data: { githubLogin: string; role: WorkspaceRole }) {
   const db = ctx.store()
-  const githubLogin = data.githubLogin.startsWith('@') ? data.githubLogin.slice(1) : data.githubLogin
-  if (!isGithubLogin(githubLogin))
-    throw new Error('Enter a GitHub username, for example octocat.')
+  const githubLogin = data.githubLogin.startsWith('@')
+    ? data.githubLogin.slice(1)
+    : data.githubLogin
+  if (!isGithubLogin(githubLogin)) throw new Error('Enter a GitHub username, for example octocat.')
   changeTeam(db, (actor, license) => {
     requireTeamWrites(license)
     const invite = db.teamAuth.createInvite({

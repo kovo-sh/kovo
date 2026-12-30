@@ -430,7 +430,10 @@ describe('team workspace through the local server', () => {
     const viewer = ws.browser()
     await admin.call('inviteMemberAction', { githubLogin: '@Acme-Dev', role: 'member' })
     await admin.call('inviteMemberAction', { githubLogin: 'acme-audit', role: 'viewer' })
-    assert.match((await admin.call('inviteMemberAction', { githubLogin: 'not a login', role: 'admin' })).text, /GitHub username/)
+    assert.match(
+      (await admin.call('inviteMemberAction', { githubLogin: 'not a login', role: 'admin' })).text,
+      /GitHub username/,
+    )
     assert.equal((await member.signIn(2, 'acme-dev')).json.status, 'authorized')
     assert.equal((await viewer.signIn(3, 'acme-audit')).json.status, 'authorized')
     return { ...ws, admin, member, viewer }
