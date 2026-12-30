@@ -13,8 +13,7 @@ const read = file => readFileSync(join(ROOT, file), 'utf8')
 const PAGES = globSync('setup*.html', { cwd: join(ROOT, 'docs/guide') }).sort()
 const docs = new Map(PAGES.map(page => [page, parseHTML(read(`docs/guide/${page}`)).document]))
 const words = text => text.replace(/\s+/g, ' ').trim()
-const textOf = page =>
-  words(docs.get(page).querySelector('article').textContent)
+const textOf = page => words(docs.get(page).querySelector('article').textContent)
 
 /** Ways the pages write the program: by name, by its full path, and through npx. */
 const PROGRAM =

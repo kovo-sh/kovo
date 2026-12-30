@@ -19,7 +19,7 @@ import { describeOracles } from '../src/server/verify/coding-prove/prove-oracle-
 import { renderProveSdkDocs } from '../src/server/verify/coding-prove/prove-sdk-docs.ts'
 import { SDK_SURFACE_SPEC } from '../src/server/verify/coding-prove/sdk-surface-spec.ts'
 import { defenseAttorneySystemPromptOf } from '../src/server/verify/policy-corroboration/review-standard.ts'
-import { cliFacts } from './lib/docs-cli-facts.mjs'
+import { cliFacts } from './lib/docs-cli-facts.mts'
 
 const REPO_ROOT = resolve(import.meta.dirname, '..')
 const GUIDE_DIR = join(REPO_ROOT, 'docs', 'guide')
