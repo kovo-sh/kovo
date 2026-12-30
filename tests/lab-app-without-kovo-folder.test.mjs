@@ -19,11 +19,13 @@ import test from 'node:test'
 import { readJob } from '../packages/cli/src/background-job.mjs'
 import { runCli } from '../packages/cli/src/cli.mjs'
 import { LAB_COMPOSE_FILE, labBoot, labProjectName } from '../packages/cli/src/lab-boot.mjs'
+import { blamingDeadEngine } from '../packages/cli/src/lab-boot-diagnostics.mjs'
 import { forgetStart, markStoppedByDown, recordStart } from '../packages/cli/src/lab-folders.mjs'
 import { recordPath, writeLabRecord } from '../packages/cli/src/lab-record.mjs'
 import { labRestore } from '../packages/cli/src/lab-restore.mjs'
 import { labFileOf } from '../packages/cli/src/lab-state.mjs'
 import { labJobName } from '../packages/cli/src/setup-job-poll.mjs'
+import { goneLabFileBoot } from '../packages/cli/src/setup-job-report.mjs'
 import { runJobTask } from '../packages/cli/src/setup-jobs.mjs'
 import { harness } from './helpers/cli-setup-harness.ts'
 import { SYSTEMS } from './helpers/kovo-machines.mjs'
@@ -41,17 +43,17 @@ const engineIn = homedir => ({
   },
 })
 
-function writeLab(repo) {
+function writeLab(repo, file = LAB_COMPOSE_FILE) {
   mkdirSync(join(repo, '.kovo'), { recursive: true })
-  writeFileSync(join(repo, LAB_COMPOSE_FILE), 'services:\n  web:\n    image: web:1\n')
+  writeFileSync(join(repo, file), 'services:\n  web:\n    image: web:1\n')
   // From before setup began: setup leaves a lab alone whose files changed since.
-  utimesSync(join(repo, LAB_COMPOSE_FILE), 1, 1)
+  utimesSync(join(repo, file), 1, 1)
 }
 
 /** What a boot that ended ready leaves in Kovo's home. */
-function recordBoot(home, repo) {
+function recordBoot(home, repo, file = LAB_COMPOSE_FILE) {
   const project = labProjectName(repo)
-  recordStart(home, project, repo, LAB_COMPOSE_FILE)
+  recordStart(home, project, repo, file)
   writeLabRecord(home, project, {
     ...{ projectId: '00000000-0000-4000-8000-0000000000ca', origin: 'http://web:3000' },
     ...{ hostPorts: [], database: { kind: 'none' } },
@@ -63,7 +65,7 @@ function recordBoot(home, repo) {
         network: 'n',
         alias: 'a',
       },
-      ...{ root: repo, copied: false, composeFile: LAB_COMPOSE_FILE },
+      ...{ root: repo, copied: false, composeFile: file },
     },
   })
 }
@@ -86,17 +88,17 @@ function loseFolder(repo, folder) {
   FOLDERS[folder](join(repo, '.kovo'))
 }
 
-/** Setup is finished, its lab went down, and its `.kovo/` is gone. `named`: a boot with a lab file in the app root was refused since. */
-async function lost(t, folder, named) {
+/** Setup is finished, and its lab, booted from `file`, went down. */
+async function wentDown(t, file = LAB_COMPOSE_FILE) {
   const h = harness(t)
-  writeLab(h.repo)
+  writeLab(h.repo, file)
   const world = { live: true, down: 'down', kovo: true, restores: 0 }
   Object.assign(h.setup, {
     labEngine: () => engineIn(h.home),
     labLive: async () =>
       world.live ? { kind: 'live' } : { kind: world.down, reason: 'it exited' },
     labBoot: async () => {
-      recordBoot(h.home, h.repo)
+      recordBoot(h.home, h.repo, file)
       return READY
     },
     labRestore: async (...args) => {
@@ -114,6 +116,13 @@ async function lost(t, folder, named) {
   assert.equal(done.data.complete, true, done.stdout)
   h.setup.labBoot = labBoot
   world.live = false
+  return { ...h, h, cli, world }
+}
+
+/** {@link wentDown}, and its `.kovo/` is gone. `named`: a boot with a lab file in the app root was refused since. */
+async function lost(t, folder, named) {
+  const pc = await wentDown(t)
+  const { h, cli } = pc
   loseFolder(h.repo, folder)
   if (named) {
     writeFileSync(join(h.repo, ROOT_FILE), 'services: {}\n')
@@ -125,7 +134,7 @@ async function lost(t, folder, named) {
     )
     assert.equal(labFileOf(h.home, h.repo), ROOT_FILE)
   }
-  return { ...h, h, cli, world }
+  return pc
 }
 
 /** The lab file is what is missing, whatever is in place of its folder. */
@@ -139,6 +148,83 @@ const seen = repo => {
 }
 
 const commandsOf = ({ envelope }) => envelope.remediation.map(({ command }) => command)
+
+const SETUP = 'kovo setup --json'
+/** Both ways through setup that restore a lab: the return of a stopped one, and the lab step of a setup from the beginning. */
+const WAYS = [[], ['--reset', '--skip-model-key', '--app-current']]
+/** What setup says of a failed restore while the lab file is there. */
+const RESTORE_AGAIN = [
+  ['Try again: setup restores the lab it kept, with its data', SETUP],
+  [
+    'If that never works, boot the lab anew: this runs its seeds again on the kept data',
+    'kovo lab boot --json',
+  ],
+]
+
+/** Setup fails to restore the lab, both ways: its advice is `fixes`, and its next step is the first of them. */
+async function advises(pc, fixes) {
+  for (const [i, flags] of WAYS.entries()) {
+    const setup = await pc.cli('setup', ...flags)
+    assert.equal(setup.envelope.status, 'lab_boot_failed', setup.stdout)
+    const said = setup.envelope.remediation.map(({ message, command }) => [message, command])
+    assert.deepEqual(said, fixes)
+    assert.equal(setup.data.next.command, fixes[0][1])
+    assert.equal(pc.world.restores, i + 1)
+  }
+  // The failed lab step is on record now.
+  const status = await pc.cli('status')
+  assert.equal(status.data.next.command, fixes[0][1], status.stdout)
+}
+
+test('a lab file with another name is gone: the boot that setup names first asks for that file', async t => {
+  const file = '.kovo/other.yml'
+  const pc = await wentDown(t, file)
+  rmSync(join(pc.repo, file))
+  const boot = `kovo lab boot --compose-file ${file} --json`
+  await advises(pc, [
+    ['The lab file is gone. Run this: Kovo says which file to write', boot],
+    ['Once the lab file is back, run setup again: it goes on with the lab', SETUP],
+  ])
+  const booted = await pc.cli(...boot.split(' ').slice(1, -1))
+  assert.ok(booted.data.message.includes(join(pc.repo, file)), booted.stdout)
+})
+
+test('a lab file that is there and cannot be read is not gone: setup restores first', async t => {
+  const pc = await wentDown(t)
+  rmSync(join(pc.repo, LAB_COMPOSE_FILE))
+  mkdirSync(join(pc.repo, LAB_COMPOSE_FILE))
+  await advises(pc, RESTORE_AGAIN)
+})
+
+test('a result of an older Kovo does not say that the lab file is gone: setup restores first', async t => {
+  const pc = await wentDown(t)
+  rmSync(join(pc.repo, LAB_COMPOSE_FILE))
+  const restore = pc.h.setup.labRestore
+  pc.h.setup.labRestore = async (...args) => {
+    const { labFileGone, ...older } = await restore(...args)
+    assert.deepEqual(labFileGone, { boot: 'kovo lab boot --json' })
+    return older
+  }
+  await advises(pc, RESTORE_AGAIN)
+})
+
+test('the engine stopped, and the lab file is gone: the engine comes first', async () => {
+  const gone = {
+    ...{ kind: 'failed', stage: 'validate', fixBy: 'compose_file', services: [], hint: '' },
+    labFileGone: { boot: 'kovo lab boot --json' },
+  }
+  const dead = async () => ({ code: 1, stdout: '', stderr: 'no daemon' })
+  const { result, stopped } = await blamingDeadEngine(
+    { docker: dead, compose: dead },
+    async engine => {
+      await engine.docker(['ps'])
+      return gone
+    },
+  )
+  assert.equal(stopped, true)
+  assert.equal(goneLabFileBoot(result), null)
+  assert.equal(goneLabFileBoot(gone), 'kovo lab boot --json')
+})
 
 for (const folder of Object.keys(FOLDERS)) {
   for (const named of [false, true]) {
@@ -158,7 +244,8 @@ for (const folder of Object.keys(FOLDERS)) {
         const setup = await pc.cli('setup', ...flags)
         assert.equal(setup.envelope.status, 'lab_boot_failed', setup.stdout)
         assert.match(setup.data.message, NO_LAB_FILE)
-        assert.deepEqual(commandsOf(setup), ['kovo setup --json', boot.join(' ')])
+        assert.deepEqual(commandsOf(setup), [boot.join(' '), 'kovo setup --json'])
+        assert.equal(setup.data.next.command, boot.join(' '))
       }
       await isDown()
       await setupSays()

@@ -75,7 +75,7 @@ import {
   skippedFixes,
   STEP_COMMAND_RESUME,
 } from './setup-recovery.mjs'
-import { LAB_BOOT } from './setup-job-report.mjs'
+import { goneLabFileBoot, LAB_BOOT } from './setup-job-report.mjs'
 import {
   bootSource,
   dropReadyOfDownLab,
@@ -611,9 +611,9 @@ async function runSetup(ctx, flags, deps, home, surface, { show, over }, recordE
         if (poll.kind === 'running') return emitRunning(emit, state, step, poll)
         const result = poll.kind === 'finished' ? poll.result : { kind: 'error', reason: poll.reason, fixes: [] }
         outcome = labOutcome(result, { ...labData(result), source: bootSource(home, repo, ctx.now(), poll) }, ctx)
-        // Setup restores it again; a boot would run the seeds on its data.
+        // Setup restores it again; a boot would run the seeds on its data. Only without its lab file there is nothing to restore from.
         if (task.kind === 'lab_restore' && outcome.kind === 'failed')
-          outcome = { ...outcome, remediation: restoreFixes(result), command: STEP_COMMAND_RESUME }
+          outcome = { ...outcome, remediation: restoreFixes(result), command: restoreCommand(result) }
         if (task.kind === 'lab_restore' && outcome.kind === 'needs_human') {
           const picked = 'Run the command of the option the user picks (data.vendorQuestions), then run setup again'
           outcome = { ...outcome, fixes: [remediation(picked, STEP_COMMAND_RESUME)] }
@@ -756,12 +756,26 @@ function emitStopped(emit, data, step, outcome) {
   )
 }
 
-/** What helps after a restore of a kept lab failed: another one. A boot is only the last way out. */
-const restoreFixes = result => [
-  ...kovoFixes(result),
-  remediation('Try again: setup restores the lab it kept, with its data', STEP_COMMAND_RESUME),
-  remediation('If that never works, boot the lab anew: this runs its seeds again on the kept data', LAB_BOOT),
-]
+/**
+ * What helps after a restore of a kept lab failed: another one. A boot is only the last way out, except when the lab file is
+ * gone: every restore fails then, and the boot says which file to write.
+ */
+const restoreFixes = result => {
+  const boot = goneLabFileBoot(result)
+  if (boot !== null)
+    return [
+      remediation('The lab file is gone. Run this: Kovo says which file to write', boot),
+      remediation('Once the lab file is back, run setup again: it goes on with the lab', STEP_COMMAND_RESUME),
+    ]
+  return [
+    ...kovoFixes(result),
+    remediation('Try again: setup restores the lab it kept, with its data', STEP_COMMAND_RESUME),
+    remediation('If that never works, boot the lab anew: this runs its seeds again on the kept data', LAB_BOOT),
+  ]
+}
+
+/** The one command to run next after a failed restore: the one that {@link restoreFixes} names for it. */
+const restoreCommand = result => goneLabFileBoot(result) ?? STEP_COMMAND_RESUME
 
 /**
  * A lab revival that did not end live. @param {Exclude<import('./setup-revival.mjs').LabRevival, { kind: 'live' }>} lab
@@ -769,7 +783,7 @@ const restoreFixes = result => [
  */
 function emitLabRevival(emit, state, lab, way) {
   if (lab.kind === 'running') return emitRunning(emit, state, 'lab_boot', lab.poll)
-  const command = way === 'restore' && lab.kind === 'failed' && lab.result.kind !== 'cancelled' ? STEP_COMMAND_RESUME : LAB_BOOT
+  const command = way === 'restore' && lab.kind === 'failed' && lab.result.kind !== 'cancelled' ? restoreCommand(lab.result) : LAB_BOOT
   const stopped = stoppedData(state, { kind: 'run', step: 'lab_boot', command })
   if (lab.kind === 'ask') {
     return emit('ok', lab.reason, stopped, [

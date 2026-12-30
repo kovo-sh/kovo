@@ -33,7 +33,7 @@ import { updateCommand, updateKovo } from './install-behind.mjs'
  *   | { kind: 'failed', stage: LabBootStage, fixBy: LabBootFixBy, services: FailedLabService[], hint: string,
  *     fixes: import('./lab-network.mjs').KovoFix[], blockedHosts: BlockedHost[],
  *     baseImageRegistries: string[], credentialChecks: CredentialCheck[],
- *     buildHosts: BuildHostsReport }
+ *     buildHosts: BuildHostsReport, labFileGone?: LabFileGone }
  * } LabBootResult `blockedHosts`: outside hosts the lab's egress gate refused (`lab-egress.mjs`); a block alone never
  *   fails a boot. `fixes`: the commands to run before booting again, empty when only `fixBy` says what to do.
  *   `baseImageRegistries`: the registries the engine pulled the builds' base images from.
@@ -42,6 +42,9 @@ import { updateCommand, updateKovo } from './install-behind.mjs'
  *   `lab_file_missing`: nobody wrote the lab compose file (`path`) yet, the normal state right after the app is chosen;
  *   `said`: what Kovo did about a lab that still ran, else ''.
  *   `vendor_choice`: a vendor the lab uses needs the user's fake/test/off choice (`lab-vendors.mjs`)
+ * @typedef {{ boot: string }} LabFileGone a restore found no lab file where the lab was started from, so every other restore fails too
+ *   until it is back. `boot`: the command that says which file to write. Absent: the restore failed for another reason, or an older
+ *   Kovo wrote the result
  * @typedef {Extract<LabBootResult, { kind: 'failed' }>} LabBootFailure
  * @typedef {import('./lab-engine.mjs').LabRpc} LabRpc
  * @typedef {import('./lab-network.mjs').EnableLocalLab} EnableLocalLab writes the CLI's local-lab consent overlay
