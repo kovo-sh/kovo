@@ -17,6 +17,7 @@ import { createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypt
 import { s3SignedHeaders } from './lab-emulate.mjs'
 import { lastLine, LAB_PROBE_ATTEMPT_TIMEOUT_MS, LAB_PROBE_PAUSE_MS, serviceContainer } from './lab-network.mjs'
 import { makeOwnAccount, OWN_ACCOUNT } from './lab-supabase-check-account.mjs'
+import { SUPABASE_DB } from './lab-supabase-names.mjs'
 import { jwtPart as part, newSigningKeyPair, publicKeyPem, signingKeyPair, signJwtWithPair } from './lab-supabase-signing.mjs'
 
 /**
@@ -58,8 +59,7 @@ export const PUBLIC_CLI_DEFAULTS = Object.freeze({
 /** The fixed claims of the CLI's published demo keys, in its order. */
 const DEMO_CLAIMS = Object.freeze({ iss: 'supabase-demo', exp: 1983812996 })
 
-/** The compose service of the lab's Postgres, and the superuser-like roles the CLI gives its default password. */
-export const SUPABASE_DB = 'supabase-db'
+/** The superuser-like roles the CLI gives its default password. */
 const DB_ROLES = Object.freeze(['postgres', 'supabase_admin', 'authenticator'])
 
 const REST = 'Supabase PostgREST'

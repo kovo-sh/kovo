@@ -1,8 +1,7 @@
 // What the user reads about the lab's Supabase stack (`lab-supabase.mjs`): why it did not start, and the ready envelope's line.
 import { updateKovo } from './install-behind.mjs'
-import { SUPABASE_DB } from './lab-supabase-checks.mjs'
 import { migrationFailureHint, schemaFileFailureHint } from './lab-supabase-migrations.mjs'
-import { BOOTSTRAP, BUCKETS, MIGRATE, REST, SEED, SERVICES, SUPABASE_NAME } from './lab-supabase-names.mjs'
+import { BOOTSTRAP, BUCKETS, MIGRATE, REST, SEED, SERVICES, SUPABASE_DB, SUPABASE_NAME } from './lab-supabase-names.mjs'
 import { ERROR_MARK, NO_STORAGE_TABLES, OTHER_SCHEMA } from './lab-supabase-scripts.mjs'
 
 /**

@@ -31,11 +31,11 @@ import { boundedLogTail, lastLine, output } from './lab-network.mjs'
 import { ownDownloadFailure, pullImage } from './lab-own-images.mjs'
 import { readLabSecrets } from './lab-repo-config.mjs'
 import { OWN_ACCOUNT, OWN_ACCOUNT_EMAIL } from './lab-supabase-check-account.mjs'
-import { issuedClaims, PUBLIC_CLI_DEFAULTS, signJwt, SUPABASE_DB, verifiedClaims } from './lab-supabase-checks.mjs'
+import { issuedClaims, PUBLIC_CLI_DEFAULTS, signJwt, verifiedClaims } from './lab-supabase-checks.mjs'
 import { authCallback, GATEWAY_PORT, PASSWORD_SIGN_IN_HOOKS } from './lab-supabase-config.mjs'
 import { templatesService, TEMPLATES_SERVICE } from './lab-supabase-mail.mjs'
 import {
-  AUTH, BOOTSTRAP, BUCKETS, dbUrl, KONG, MIGRATE, ref, REST, ROLES, SEED, SERVICES, signingEnvironment, STORAGE, VAR,
+  AUTH, BOOTSTRAP, BUCKETS, dbUrl, KONG, MIGRATE, ref, REST, ROLES, SEED, SERVICES, signingEnvironment, STORAGE, SUPABASE_DB, VAR,
 } from './lab-supabase-names.mjs'
 import {
   APP_DIR, BOOTSTRAP_SCRIPT, BUCKETS_SCRIPT, MIGRATE_SCRIPT, REPO_DIR, ROLES_SCRIPT, SEED_SCRIPT,

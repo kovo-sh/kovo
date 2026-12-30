@@ -224,7 +224,7 @@ function computer(t) {
   const ctx = createContext({ ...host, stdout: () => {}, stderr: () => {} })
   return {
     ...{ home: h.home, repo: h.repo, envFile, project, state, kovo, ctx },
-    engine: withEgressFakes(labEngine(ctx, h.home)),
+    engine: withEgressFakes(labEngine(ctx, h.home), { labRuns: ['web'] }),
   }
 }
 

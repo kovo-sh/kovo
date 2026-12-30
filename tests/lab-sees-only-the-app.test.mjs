@@ -84,6 +84,8 @@ function lab(t, { volumes = {}, more = {}, text = 'services: {}\n', copy = null,
     kovoProject: 'kovo',
     compose: async args => {
       if (args.at(-1) === 'stop') return ok()
+      const web = JSON.stringify({ Service: 'web', State: 'running', Health: '' })
+      if (!args.includes('-f')) return ok(web)
       const file = args[args.indexOf('-f') + 1]
       const verb = ['config', 'build', 'up', 'ps', 'stop', 'down', 'logs'].find(v =>
         args.includes(v),
@@ -99,9 +101,7 @@ function lab(t, { volumes = {}, more = {}, text = 'services: {}\n', copy = null,
         state.meanwhile()
         return ok(JSON.stringify(model))
       }
-      return ok(
-        verb === 'ps' ? JSON.stringify({ Service: 'web', State: 'running', Health: '' }) : '',
-      )
+      return ok(verb === 'ps' ? web : '')
     },
     docker: async args => {
       const cmd = args.join(' ')

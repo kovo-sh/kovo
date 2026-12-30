@@ -134,7 +134,7 @@ restarted, Kovo's own window went on with setup and sent the user back to you.
 Always check progress first with `kovo status --json`. Its `data.guide` names this guide for an agent that has not read it;
 you have. Then run its `next.command` (usually `kovo setup --json`; if `next.kind` is `running`, wait a few seconds and check again).
 When `data.complete` is `true`, run `kovo setup --json` all the same: it answers within seconds, and step 5 goes on from there.
-When `data.live.kind` is `down` or `lab_down`, that one setup call restarts Kovo and then the lab, in the background
+When `data.live.kind` is `down`, `lab_down` or `lab_part_off`, that one setup call restarts what is off, in the background
 when it takes longer than the call: check `kovo status --json` until `next.kind` is no longer `running`. If something
 could not be restored, status names a `next.command` again: run it, and it says why and what to do. Never start over,
 and never re-run the installer just to resume.
