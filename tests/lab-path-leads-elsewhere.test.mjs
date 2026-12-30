@@ -446,14 +446,16 @@ test('the question about an unclear folder names the lab file when it is not the
   const inText = async (...more) => {
     const args = ['lab', 'boot', '--repo', pc.shop, ...more]
     const asked = await pc.h.cli(args, { cwd: pc.top, runner: async () => ok() })
-    return [...new Set((asked.stdout + asked.stderr).match(/kovo lab boot [^`\n]*--json/g))]
+    return [...new Set((asked.stdout + asked.stderr).match(/kovo lab boot [^`\n]*--same-app(?: --json)?/g))]
   }
-  assert.deepEqual(await inText(), [command])
-  assert.deepEqual(await inText('--compose-file', OTHER_FILE), [command])
+  // A person types it without `--json`.
+  const typed = command.replace(' --json', '')
+  assert.deepEqual(await inText(), [typed])
+  assert.deepEqual(await inText('--compose-file', OTHER_FILE), [typed])
   // The call names the usual lab file, which is there too: that one is asked about.
   writeLab(pc.shop)
   assert.deepEqual(await inText('--compose-file', LAB_COMPOSE_FILE), [
-    `kovo lab boot --repo ${pc.shop} --same-app --json`,
+    `kovo lab boot --repo ${pc.shop} --same-app`,
   ])
   await pc.asPrinted(command, pc.shop)
 })
@@ -474,7 +476,8 @@ test('the question about a lab that was started with another folder names the la
     const asked = await pc.h.cli(args, { cwd: pc.top, runner: async () => ok() })
     const said = asked.stdout + asked.stderr
     assert.match(said, /used another folder/)
-    assert.deepEqual([...new Set(said.match(/kovo lab boot [^`\n]*--json/g))], [command])
+    const commands = said.match(/kovo lab boot [^`\n]*--same-app(?: --json)?/g)
+    assert.deepEqual([...new Set(commands)], [command.replace(' --json', '')])
     assert.deepEqual(pc.starts, [])
   }
   await pc.asPrinted(command, pc.shop)

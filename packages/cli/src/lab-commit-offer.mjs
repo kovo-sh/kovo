@@ -9,7 +9,10 @@ import { join } from 'node:path'
  *   `no_lab`: no repo (a running URL) or no `.kovo/` lab to commit
  */
 
-/** With the question the agent asks, word for word; a person reads it as `person-words.mjs` has it. Kovo never commits; the user decides. */
+/**
+ * With the question the agent asks, word for word; a person reads it as `person-words.mjs` has it. Kovo never commits; the user
+ * decides.
+ */
 const LAB_COMMIT_OFFER =
   ' If you have not asked yet, ask the user (and never commit for them): "Kovo\'s lab setup is in `.kovo/`. ' +
   'Do you want to commit it so anyone can boot the same lab? Secrets stay in `.kovo/.env`, which git ignores."'

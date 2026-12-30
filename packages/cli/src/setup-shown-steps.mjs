@@ -20,9 +20,9 @@ const TITLES = Object.freeze({
 
 /**
  * @param {{ lines: Pick<ReturnType<typeof import('./terminal-progress.mjs').stepLines>, 'begin' | 'progress' | 'hasJob' | 'end'>,
- *   headOf: (step: SetupStep) => string, keyTitle: () => string, plainLine: (head: string, title: string) => string, isOpen: (step: SetupStep) => boolean,
- *   now: () => number }} port `headOf`: what stands before the title; `keyTitle`: the title of `model_key`; `plainLine`: a step where lines are plain; `isOpen`: setup has
- *   not passed this step yet
+ *   headOf: (step: SetupStep) => string, keyTitle: () => string, plainLine: (head: string, title: string) => string,
+ *   isOpen: (step: SetupStep) => boolean, now: () => number }} port `headOf`: what stands before the title; `keyTitle`: the title of
+ *   `model_key`; `plainLine`: a step where lines are plain; `isOpen`: setup has not passed this step yet
  */
 export function shownSteps({ lines, headOf, keyTitle, plainLine, isOpen, now }) {
   /** @type {SetupStep | null} */

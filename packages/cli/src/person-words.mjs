@@ -1,8 +1,8 @@
 // @ts-check
 // What Kovo's commands say to a coding agent ("ask the user to …"), and the same for a person who types the command. The agent's
 // sentence is written where it belongs, and an answer with `--json` carries it as it is; this list alone says what a person reads
-// instead (`personText` in `setup-person.mjs`). `windows-user-path-and-person-setup.test.mjs` fails for a sentence in the setup and lab modules
-// that speaks to an agent and is not here, and for one here that no module says any more.
+// instead (`personText` in `setup-person.mjs`). `windows-user-path-and-person-setup.test.mjs` fails for a sentence in the
+// setup and lab modules that speaks to an agent and is not here, and for one here that no module says any more.
 
 /** [to an agent, to a person], longer pieces before the ones they contain. @type {readonly (readonly [string, string])[]} */
 export const PERSON_WORDS = Object.freeze([
@@ -55,7 +55,8 @@ export const PERSON_WORDS = Object.freeze([
   ['only if the user wants that', 'only if you want that'],
   ['would be committed. Ask the user to run', 'would be committed. Run'],
   ['If it is a part of the app, the user can turn off', 'If it is a part of the app, you can turn off'],
-  ['Leave "google" out and tell the user that sign-in with Google is not tested', 'Leave "google" out: sign-in with Google is not tested then'],
+  ['Leave "google" out and tell the user that sign-in with Google is not tested',
+    'Leave "google" out: sign-in with Google is not tested then'],
 
   // The services an app calls
   [' Ask the user each question in data.vendorQuestions as written, then run the command of the option they pick; never pick test mode ' +

@@ -86,7 +86,16 @@ function computer(t, platform, { files, commands, state = {} }) {
     await allowWslUp(ctx)
     return runtimeFor(ctx, false).install()
   }
-  return { homedir, home, world, data, uninstall, typed, install, command: join(home, 'bin', 'kovo') }
+  return {
+    homedir,
+    home,
+    world,
+    data,
+    uninstall,
+    typed,
+    install,
+    command: join(home, 'bin', 'kovo'),
+  }
 }
 
 function mac(t) {

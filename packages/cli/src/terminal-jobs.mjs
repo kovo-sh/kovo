@@ -47,7 +47,8 @@ const endOf = status => (status === 'ok' ? 'done' : status === 'needs_human' || 
 /**
  * How this `kovo lab boot` follows its job.
  * @param {JobCtx} ctx @param {{ json?: boolean }} flags
- * @param {{ interactive?: boolean, screen?: import('./terminal-progress.mjs').Screen, every?: import('./terminal-progress.mjs').Every }} overrides
+ * @param {{ interactive?: boolean, screen?: import('./terminal-progress.mjs').Screen,
+ *   every?: import('./terminal-progress.mjs').Every }} overrides
  * @returns {LabWatch}
  */
 export function watchLab(ctx, flags, overrides) {

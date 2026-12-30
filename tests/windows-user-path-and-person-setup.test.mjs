@@ -282,11 +282,17 @@ test('a finished lab boot offers the commit to a person, and asks an agent to as
   assert.doesNotMatch(person.stdout, /ask the user|"/)
   assert.match(person.stdout, /\(kovo setup\)/)
   const { data } = await h.cli(['lab', 'boot', '--json'])
-  assert.match(data.message, / If you have not asked yet, ask the user \(and never commit for them\): "/)
+  assert.match(
+    data.message,
+    / If you have not asked yet, ask the user \(and never commit for them\): "/,
+  )
   // Without a terminal, only the setup state says who is there.
   const pipe = { setup: { interactive: false } }
   assert.match((await h.cli(['lab', 'boot'], pipe)).stdout, / If you commit it, /)
-  saveSetupState(h.home, { ...initialSetupState(Date.now()), driver: { kind: 'agent', since: new Date().toISOString() } })
+  saveSetupState(h.home, {
+    ...initialSetupState(Date.now()),
+    driver: { kind: 'agent', since: new Date().toISOString() },
+  })
   assert.match((await h.cli(['lab', 'boot'], pipe)).stdout, /ask the user \(and never commit/)
   assert.match((await h.cli(['lab', 'boot'])).stdout, / If you commit it, /)
 })

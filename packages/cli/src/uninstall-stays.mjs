@@ -109,5 +109,6 @@ export async function dataThatStays(ctx, home) {
 /** How much stays and where, and how to delete it once Kovo is gone. @param {Stays} stays */
 export function staysText({ places, bytes, isAll, remove }) {
   const commands = remove.map(command => `\`${command}\``).join(', then ')
-  return `What stays in ${places.join(' and ')} takes ${isAll ? '' : 'at least '}${sizeText(bytes)}. To delete it later without Kovo: ${commands}.`
+  const size = `${isAll ? '' : 'at least '}${sizeText(bytes)}`
+  return `What stays in ${places.join(' and ')} takes ${size}. To delete it later without Kovo: ${commands}.`
 }
