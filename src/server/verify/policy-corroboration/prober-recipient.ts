@@ -34,6 +34,7 @@ import { kisQueryPairsOf } from '../replay/kis-capsule-arms.ts'
 import { spellsConfigRole } from '../replay/kis-config-roles.ts'
 import { readOwnExactId } from './exact-id.ts'
 import { perFact } from './per-fact-memo.ts'
+import { sharesAccount } from './shared-account.ts'
 import {
   decodedRequestOf,
   isAnonymousKisFact,
@@ -174,11 +175,12 @@ const isMailbox = (text: string): boolean => {
   return !!local && !!domain && rest.length === 0 && [...text].every(c => c.trim() !== '')
 }
 
-/** The self records `handle` was served, each stating one of `attested`. */
+/** The self records `handle` was served, each stating one of `attested` and served to nobody `isOther` tells from it. */
 function selfRecordsOf(
   snapshot: KernelInputSnapshotV1,
   handle: string,
   attested: ReadonlySet<string>,
+  isOther: (persona: string | null) => boolean,
 ): JsonRecord[] {
   const reads = snapshot.facts.filter(
     f =>
@@ -190,7 +192,7 @@ function selfRecordsOf(
     .filter(f => f.actorPersona === handle)
     .flatMap(own => {
       const others = reads
-        .filter(f => f.actorPersona !== handle && f.origin === own.origin && f.path === own.path)
+        .filter(f => isOther(f.actorPersona) && f.origin === own.origin && f.path === own.path)
         .map(standaloneRecordsOf)
       return [...standaloneRecordsOf(own)].flatMap(([path, record]) => {
         const texts = Object.values(record).map(selfIdNorm)
@@ -212,7 +214,7 @@ const selfRecordIdsOf = (
   handle: string,
   attested: ReadonlySet<string>,
 ): string[] =>
-  selfRecordsOf(snapshot, handle, attested).flatMap(record => {
+  selfRecordsOf(snapshot, handle, attested, persona => persona !== handle).flatMap(record => {
     const id = readOwnPrimaryId(record)
     return [
       ...(id === null ? [] : [id]),
@@ -267,6 +269,7 @@ function addressedSelfIdsOf(
   handle: string,
   identities: ReadonlySet<string>,
   ownIds: ReadonlySet<string>,
+  isOther: (persona: string | null) => boolean,
 ): readonly string[] {
   const reads = snapshot.facts.filter(
     f => f.exchangeId !== snapshot.claims.probe && !isAnonymousKisFact(snapshot, f),
@@ -281,7 +284,7 @@ function addressedSelfIdsOf(
         : kisQueryPairsOf(own).some(([, value]) => selfIdNorm(value) === id)
     const isShared = reads.some(
       f =>
-        f.actorPersona !== handle &&
+        isOther(f.actorPersona) &&
         f.origin === own.origin &&
         f.path === own.path &&
         rootIdOf(f) === id,
@@ -290,7 +293,10 @@ function addressedSelfIdsOf(
   })
 }
 
-/** The primary ids each recorded persona's own self records state, `reads` (any persona's) beside the capsule's own. */
+/**
+ * The primary ids each recorded persona's own self records state, `reads` (any persona's) beside the capsule's own. Two
+ * handles of one attested account (`sharesAccount`) are answered one record, which is each one's own and no shared one.
+ */
 export function recordedPrincipalIdsOf(
   snapshot: KernelInputSnapshotV1,
   reads: readonly KisFact[],
@@ -299,9 +305,11 @@ export function recordedPrincipalIdsOf(
   return new Map(
     snapshot.personas.map(({ handle }) => {
       const identities = namingIdentitiesOf(snapshot, handle)
-      const records = selfRecordsOf(beside, handle, identities)
+      const isOther = (persona: string | null): boolean =>
+        persona === null || !sharesAccount(beside, handle, persona)
+      const records = selfRecordsOf(beside, handle, identities, isOther)
       const own = new Set(records.flatMap(record => readOwnExactId(record) ?? []))
-      const ids = [...own, ...addressedSelfIdsOf(beside, handle, identities, own)]
+      const ids = [...own, ...addressedSelfIdsOf(beside, handle, identities, own, isOther)]
       return [handle, new Set(ids.filter(id => !isMailbox(id)))]
     }),
   )

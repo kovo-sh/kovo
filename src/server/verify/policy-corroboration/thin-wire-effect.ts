@@ -11,7 +11,9 @@
  *     actor's own, or the owner's anchor write assigned one of the actor's distinctive host-attested identifiers
  *     (`to=<actor login>`, `prober-recipient.ts`; a purely numeric id may be a count, so it vetoes nothing): the object was addressed to the actor (a disclosure only: a write or delete that changed
  *     the object is never vetoed by being addressed to the actor). A non-authz claim never rests on who may access
- *     the object, so its mints are not classified at all;
+ *     the object, so its mints are not classified at all. Under a claim of a foreign read, another handle of the actor's
+ *     own account is the actor (`ownDataHandlesOf`): its mint, or its anchor write where nothing shows another
+ *     principal's data, is the actor's own. A claim on a role or a scope never is refused so;
  *   - `wire_read_lacks_counterparty_data`: an access-control / tenancy read (`publicServeRefutes`) whose body carries no
  *     counterparty mint and that no recorded fact attests as another principal's data (`counterparty-witness.ts`): the
  *     route may have ignored the foreign selector and served the actor's own rows. A non-authz claim never rests on
@@ -90,6 +92,7 @@ import {
   leafCarries,
   mintsOf,
   outcomeExchangeOf,
+  ownDataHandlesOf,
   probedObjectServedAnonymously,
   publicServeRefutes,
   responseLeavesOf,
@@ -503,6 +506,16 @@ function isAddressedToProber(
   return probe !== undefined && publicServeRefutes(snapshot) && anchorNamesProber(snapshot, probe)
 }
 
+/** The object's owner is the actor's own account under another handle (`ownDataHandlesOf`). */
+function isAnchoredByOwnAccount(snapshot: KernelInputSnapshotV1, probe: KisFact): boolean {
+  const owner = snapshot.facts.find(f => f.exchangeId === snapshot.claims.anchor)?.actorPersona
+  return (
+    typeof owner === 'string' &&
+    owner !== probe.actorPersona &&
+    ownDataHandlesOf(snapshot, probe).has(owner)
+  )
+}
+
 /**
  * The settlement as it stands, unless it is an access-control / tenancy disclosure with no counterparty mint: that one is
  * refused when no recorded fact ties it to another principal, and names the witness it rests on when two roles do.
@@ -520,6 +533,11 @@ function witnessedReadOf(
   const witness = probe === undefined ? null : counterpartyWitnessOf(snapshot, probe)
   switch (witness) {
     case null:
+      if (probe !== undefined && isAnchoredByOwnAccount(snapshot, probe))
+        return refuse(
+          'own_object_disclosed',
+          "another handle of the actor's own host-attested account set the object up: the actor read its own data",
+        )
       return refuse(
         'wire_read_lacks_counterparty_data',
         "no counterparty mint in the served body, and no recorded exchange attests that its data is not the actor's own",

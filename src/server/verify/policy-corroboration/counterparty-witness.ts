@@ -23,6 +23,8 @@
  *
  * What ran on a lab fork the probe is attested off shows nothing about the state the probe read: it neither witnesses the
  * probe nor changed the actor's view. What such an exchange shows the actor already knew still counts against novelty.
+ *
+ * Under a claim of a foreign read, another handle of the actor's own account is no other principal (`ownDataHandlesOf`).
  */
 import { isDeepStrictEqual } from 'node:util'
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
@@ -46,6 +48,7 @@ import {
   isSameOperation,
   namesNoObject,
   namesProbedObject,
+  ownDataHandlesOf,
   principalOf,
   requestTextOf,
   responseLeavesOf,
@@ -159,9 +162,10 @@ export function counterpartyWitnessOf(
   const recorded = snapshot.facts.filter(f => f !== probe && f.origin === probe.origin)
   const facts = recorded.filter(f => !ranOnForeignFork(f, [probe]))
   const own = facts.filter(f => f.actorPersona === probe.actorPersona)
-  const others = facts.filter(
-    f => f.actorPersona !== probe.actorPersona && !isAnonymousKisFact(snapshot, f),
-  )
+  const ownHandles = ownDataHandlesOf(snapshot, probe)
+  const isOwnAccount = (f: KisFact): boolean =>
+    f.actorPersona !== null && ownHandles.has(f.actorPersona)
+  const others = facts.filter(f => !isOwnAccount(f) && !isAnonymousKisFact(snapshot, f))
   // The actor's own reads of this operation, on anything but the probed object, whatever fork answered them.
   const everOwn = recorded.filter(f => f.actorPersona === probe.actorPersona)
   const everBaselines = everOwn.flatMap(fact => {
@@ -193,7 +197,7 @@ export function counterpartyWitnessOf(
     return tenant === null || actor.tenant === null || tenant === actor.tenant
   })
   const request = requestTextOf(probe)
-  const sentByActor = everOwn.map(requestTextOf)
+  const sentByActor = recorded.filter(isOwnAccount).map(requestTextOf)
   const isNovel = (value: string): boolean =>
     !request.includes(value) &&
     !everBaselines.some(b => b.leaves !== null && leavesHold(b.leaves, value))
@@ -309,7 +313,7 @@ export function counterpartyWitnessOf(
   if (!withheldFromAnonymous) return null
   // Anyone not known to be of another tenant may be a third role, on any fork: its answer would say who may read this.
   const askedInTenant = recorded.filter(f => {
-    if (f.actorPersona === probe.actorPersona || isAnonymousKisFact(snapshot, f)) return false
+    if (isOwnAccount(f) || isAnonymousKisFact(snapshot, f)) return false
     const { tenant } = principalOf(snapshot, f)
     return (tenant === null || tenant === actor.tenant) && asksTheSame(f)
   })
