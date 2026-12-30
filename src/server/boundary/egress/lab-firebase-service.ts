@@ -12,11 +12,15 @@
  *                                     its account came with passes as the service made it, whatever it holds. Any other is a
  *                                     text of the page: neither a secret nor, in what it encodes, a password may stand in it
  *   read the settings      both       no credential
- *   everything else        none       refused: a new account, a change, mail, Google, a renewed session
+ *   renew the session      sign-in    the form the library sends and nothing beside it: `grant_type=refresh_token`, and as
+ *                                     `refresh_token` one that the service gave this very browser. An app may ask for a fresh
+ *                                     token right after the sign-in, before it hands one to its server. A scan browser gets a
+ *                                     fresh session from Kovo, which signs the account in again
+ *   everything else        none       refused: a new account, a change, mail, Google
  *
  * A credential is taken out of its one place here; the caller searches everything else of the request for secrets, the tokens
- * the service gave included, as it does for every vendor. What leaves is the JSON that was read and judged, written anew, so a
- * field that stands twice in a body or is spelled with escapes cannot hide one from the judge. Of the headers, those that the
+ * the service gave included, as it does for every vendor. What leaves is the JSON or form that was read and judged, written anew,
+ * so a field that stands twice in a body or is spelled with escapes cannot hide one from the judge. Of the headers, those that the
  * browser and the unchanged library write whoever signs in do not leave ({@link staysWithKovo}).
  *
  * The service is known by the lab's own route (`firebase`) and by nothing else. On `www.googleapis.com` it shares the host with
@@ -24,9 +28,8 @@
  * only the app's server asks for Firebase, and a browser gets the rules of every stand-in. In a lab without a stand-in for Google
  * it is this service that answers there, a browser too.
  *
- * Not known as tokens: one in an answer with an error, and one in a field other than `idToken` and `refreshToken`. Of the
- * service's answers only that to a renewal has other fields (`id_token`, `access_token`, `refresh_token`), and no browser gets
- * one: the call is refused. A renewal token says nothing of itself that would tell it from any other text.
+ * Not known as tokens: one in an answer with an error, and one in a field other than those of the service's two answers that
+ * give any ({@link firebaseTokensOf}). A renewal token says nothing of itself that would tell it from any other text.
  */
 import type { LabVendorRoutes } from '../../../domain.ts'
 import { assertNever } from '../../../shared/run-status.ts'
@@ -41,9 +44,10 @@ const VENDOR = 'firebase'
 const SHARED_HOST = 'www.googleapis.com'
 /** Led to the service for the app's own server alone (`SHARED_HOSTS` in `packages/cli/assets/lab-firebase/hosts.mjs`). */
 const SERVER_HOST = 'oauth2.googleapis.com'
+const TOKEN_HOST = 'securetoken.googleapis.com'
 const OLD_PATH = '/identitytoolkit/v3/relyingparty/'
 
-export type FirebaseCall = 'password_sign_in' | 'account_lookup' | 'project_settings'
+export type FirebaseCall = 'password_sign_in' | 'account_lookup' | 'project_settings' | 'renewal'
 
 /** The path as the service reads it (`pathOf` in its `server.mjs`), or null when it has a malformed escape. */
 function readPath({ pathname }: URL): string | null {
@@ -77,8 +81,8 @@ export function asksLabFirebase(
 }
 
 /**
- * Which call a request to the service is, or null for one that no browser of Kovo's makes. Each has two addresses: the one the
- * libraries use from version 9 on, and that of the ones before.
+ * Which call a request to the service is, or null for one that no browser of Kovo's makes. All but the renewal have two
+ * addresses: the one the libraries use from version 9 on, and that of the ones before.
  */
 export function firebaseCallOf(method: string, { host, pathname }: URL): FirebaseCall | null {
   switch (`${method} ${host}${pathname}`) {
@@ -91,17 +95,22 @@ export function firebaseCallOf(method: string, { host, pathname }: URL): Firebas
     case 'GET identitytoolkit.googleapis.com/v1/projects':
     case `GET ${SHARED_HOST}${OLD_PATH}getProjectConfig`:
       return 'project_settings'
+    case `POST ${TOKEN_HOST}/v1/token`:
+      return 'renewal'
     default:
       return null
   }
 }
 
 const SIGNS_IN_AGAIN = 'Kovo signs the account in again itself, so no page renews its session'
+const RENEWS =
+  "only Kovo's sign-in browser renews a session, with exactly the form of Firebase's library and a renewal token that the " +
+  "lab's Firebase sign-in service had given this browser"
 
 /** Why a call that {@link firebaseCallOf} does not know is refused. */
 export const refusedFirebaseCall = ({ hostname }: URL): string =>
-  hostname === 'securetoken.googleapis.com'
-    ? SIGNS_IN_AGAIN
+  hostname === TOKEN_HOST
+    ? RENEWS
     : "Kovo's browsers ask the lab's Firebase sign-in service only to sign in with the password Kovo typed and to read the " +
       'signed-in account and the project; a new account, a change to one, mail and other ways to sign in are refused'
 
@@ -141,7 +150,7 @@ function encodesPassword(value: string, passwords: readonly string[]): boolean {
   return searchSecrets('', new Map(), { kind: 'texts', texts }, passwords) === 'secret'
 }
 
-/** The tokens of an answer that signed somebody in, by the fields that hold them. */
+/** The tokens of an answer that signed somebody in or renewed a session, by the fields that hold them. */
 export interface FirebaseTokens {
   readonly idTokens: readonly string[]
   readonly refreshTokens: readonly string[]
@@ -149,9 +158,13 @@ export interface FirebaseTokens {
 
 export function firebaseTokensOf(answer: string): FirebaseTokens {
   const read = jsonObject(answer)
-  const field = (name: string): string[] =>
-    typeof read?.[name] === 'string' && read[name] !== '' ? [read[name]] : []
-  return { idTokens: field('idToken'), refreshTokens: field('refreshToken') }
+  const fields = (...names: string[]): string[] =>
+    names.flatMap(name => (typeof read?.[name] === 'string' && read[name] ? [read[name]] : []))
+  return {
+    // A sign-in names them the first way, a renewal the others: its access token is the ID token once more.
+    idTokens: fields('idToken', 'id_token', 'access_token'),
+    refreshTokens: fields('refreshToken', 'refresh_token'),
+  }
 }
 
 /** What Kovo typed: the password and the account's name. */
@@ -234,6 +247,11 @@ export class LabFirebaseCustody {
     const call = firebaseCallOf(method, url)
     if (call === null) return refuse(refusedFirebaseCall(url))
     if (call === 'project_settings') return { kind: 'admitted', call, body: null, searched: [] }
+    if (call === 'renewal') {
+      const renewal = this.#renewal(body?.toString('utf8') ?? '')
+      if (typeof renewal === 'string') return refuse(renewal)
+      return { kind: 'admitted', call, body: Buffer.from(String(renewal)), searched: [] }
+    }
     const asked = jsonObject(body?.toString('utf8') ?? '')
     if (asked === null || Object.values(asked).some(value => typeof value === 'object'))
       return refuse(
@@ -248,6 +266,15 @@ export class LabFirebaseCustody {
       ...{ kind: 'admitted', call, body: Buffer.from(JSON.stringify(asked)) },
       searched: [...Object.entries(rest).flat().map(String), JSON.stringify(rest)],
     }
+  }
+
+  /** The form that renews this browser's session, written anew, or why it may not leave. */
+  #renewal(asked: string): URLSearchParams | string {
+    if (this.#browser.kind !== 'sign_in') return SIGNS_IN_AGAIN
+    const form = new URLSearchParams(asked)
+    const token = form.get('refresh_token')
+    const isWhole = form.size === 2 && form.get('grant_type') === 'refresh_token'
+    return isWhole && token !== null && this.#refreshTokens.has(token) ? form : RENEWS
   }
 
   /** A sign-in without the two fields that hold what Kovo typed, or why it may not leave. */
@@ -295,9 +322,9 @@ export class LabFirebaseCustody {
 
   /** The service answered `call`. */
   answered(call: FirebaseCall, status: number, body: Buffer): void {
-    if (call !== 'password_sign_in') return
+    if (call !== 'password_sign_in' && call !== 'renewal') return
     if (status >= 400) {
-      this.#signIn = 'open'
+      if (call === 'password_sign_in') this.#signIn = 'open'
       return
     }
     const { idTokens, refreshTokens } = firebaseTokensOf(body.toString('utf8'))
