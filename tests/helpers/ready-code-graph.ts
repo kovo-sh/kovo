@@ -3,5 +3,5 @@ import type { GraphAvailability } from '../../src/server/engine/coding-swarm/cod
 
 export const readyCodeGraph = (files: readonly string[]): GraphAvailability => ({
   kind: 'ready',
-  index: { sources: files.map(path => ({ path, coverage: { kind: 'indexed' } })) },
+  index: { sources: files.map(path => ({ path, coverage: { kind: 'indexed' } })), handlers: [] },
 })

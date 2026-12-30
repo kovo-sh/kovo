@@ -287,7 +287,7 @@ describe('source without a grammar is a gap', () => {
     const b = await booted(t, { 'src/a.ts': 'export {}\n', 'app/Orders.kt': 'class Orders\n' })
     assert.equal(b.counts['surface.code_graph.skipped.no_grammar'], 1)
     assert.deepEqual(b.adapter.coverage().unvisited_graph_files, ['app/Orders.kt', 'src/a.ts'])
-    b.adapter.recordLeadFile('app/Orders.kt')
+    b.adapter.recordLeadAnchor('app/Orders.kt', 1)
     assert.deepEqual(b.adapter.coverage().unvisited_graph_files, ['src/a.ts'])
   })
 

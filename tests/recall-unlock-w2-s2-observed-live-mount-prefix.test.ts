@@ -126,6 +126,7 @@ describe('dynamic surfacing', () => {
       'unvisited_graph_dirs',
       'unvisited_graph_files',
       'source_dirs',
+      'unread_handlers',
     ])
   })
 })

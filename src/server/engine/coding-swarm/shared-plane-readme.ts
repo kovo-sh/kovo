@@ -215,7 +215,7 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       'get_only_paths: [{path, origin, statuses}], unsent_allowed_methods: [{path, origin, methods, exchangeId}], ' +
       'unplaced_graphql_operations: [{opType, field, args, declaringFile, line}], ' +
       'unanchored_sibling_files: [path], unvisited_graph_dirs: [dir]|null, unvisited_graph_files: [path]|null, ' +
-      'source_dirs: [{dir, readFiles, indexedFiles, anchoredFiles}]|null} ' +
+      'source_dirs: [{dir, readFiles, indexedFiles, anchoredFiles}]|null, unread_handlers: [{path, line, name}]|null} ' +
       '(wireObservedServedIdParams: the query parameters, form fields and JSON body paths (source.ref) sent with the id of ' +
       'an object the app had already served; every ' +
       'unproved_*, partly_judged and open_operations row has it, one row per distinct set, each proved on its own, and ' +
@@ -233,6 +233,8 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       'request has shown yet; ' +
       'unvisited: source the code graph indexed or has no grammar for, named by no verified file:line; null: no code ' +
       'graph; open_operations and source_dirs: the OP and DIR rows of kovo-board open, claimed ones included; ' +
+      'unread_handlers: functions no indexed code calls, in a file a verified file:line names, that no such line is in ' +
+      'or hands over; ' +
       "proberOwnerPairs: who sent a prove probe or an explored request there and which persona's object the host recorded " +
       'in it, whatever the verdict; ' +
       "servedOwners: whose object each persona answered 2xx there was served, by the owner's canary in the body, until an " +
