@@ -26,6 +26,8 @@ export interface NonceWireFacts {
   readonly sent: string | null
   /** The probe page's own document around the nonce; `unread` = its body was not recorded whole. */
   readonly served: string | 'not_in_document' | 'unread'
+  /** The probe's rendered page around the nonce; `unread` = the host never read the whole DOM. */
+  readonly dom: string | 'not_in_rendered_page' | 'unread'
   /** Every other page that showed the nonce without its own request carrying it, one row per page and viewer. */
   readonly alsoServedOn: readonly {
     readonly sinkPage: string
@@ -119,6 +121,21 @@ function servedOf(
   return carriesBodyTruncatedMark(document.responseHeaders ?? {}) ? 'unread' : 'not_in_document'
 }
 
+function domOf(
+  { nonceDom }: BrowserAttestationRecord,
+  scrub: (text: string) => string,
+): NonceWireFacts['dom'] {
+  if (nonceDom === undefined) return 'unread'
+  switch (nonceDom.kind) {
+    case 'found':
+      return scrub(nonceDom.excerpt)
+    case 'not_found':
+      return 'not_in_rendered_page'
+    default:
+      return assertNever(nonceDom, 'RuntimeBrowserNonceDom')
+  }
+}
+
 export function nonceWireFactsOf(input: NonceWireInput): NonceWireFacts {
   const { probe, exchanges, alsoRendered } = input
   const nonce = probe.attestationNonce
@@ -147,7 +164,7 @@ export function nonceWireFactsOf(input: NonceWireInput): NonceWireFacts {
     if (load !== undefined) rendered.add(load.exchangeId)
     const served = servedOf(load, nonce, scrub)
     const wire = served === 'unread' || served === 'not_in_document' ? null : served
-    const dom = rec.nonceDom?.kind === 'found' ? rec.nonceDom.excerpt : null
+    const dom = rec.nonceDom?.kind === 'found' ? scrub(rec.nonceDom.excerpt) : null
     const url = new URL(rec.documentLoad?.finalUrl ?? rec.committedUrls[0])
     const page = shownPath(`${url.pathname}${url.search}`, input)
     if ((wire ?? dom) === null || !elsewhere(page, rec.persona)) continue
@@ -165,6 +182,7 @@ export function nonceWireFactsOf(input: NonceWireInput): NonceWireFacts {
   return {
     sent: sentOf(input, document, scrub),
     served: servedOf(document, nonce, scrub),
+    dom: domOf(probe, scrub),
     alsoServedOn: [...rows.values()],
   }
 }

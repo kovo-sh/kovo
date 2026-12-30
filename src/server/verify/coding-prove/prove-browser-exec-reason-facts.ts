@@ -53,28 +53,14 @@ export function probeNonceReflectionOf(
   return probe.renderedMarkupTruncated ? 'unattested' : 'absent'
 }
 
-/** The rendered page around the nonce; `unread` = no visit read the whole DOM and what was read showed none. */
-function domFact(probe: BrowserAttestationRecord): string {
-  const { nonceDom } = probe
-  if (nonceDom === undefined) return 'unread'
-  switch (nonceDom.kind) {
-    case 'found':
-      return nonceDom.excerpt
-    case 'not_found':
-      return 'not_in_rendered_page'
-    default:
-      return assertNever(nonceDom, 'RuntimeBrowserNonceDom')
-  }
-}
-
 function nonceFacts(input: NonceWireInput): string {
-  const { sent, served, alsoServedOn } = nonceWireFactsOf(input)
+  const { sent, served, dom, alsoServedOn } = nonceWireFactsOf(input)
   const others = alsoServedOn.map(o => `${o.sinkPage} as ${o.viewer ?? 'anonymous'} (${o.context})`)
   const csp = cspFact(input.probe.csp)
   return [
     `sent=${sent ?? 'unrecorded'}`,
     `served=${served}`,
-    `dom=${domFact(input.probe)}`,
+    `dom=${dom}`,
     ...(others.length > 0 ? [`alsoServedOn=[${others.join(', ')}]`] : []),
     ...(csp === null ? [] : [`csp=${csp}`]),
   ].join('; ')
