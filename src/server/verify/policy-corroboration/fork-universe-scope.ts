@@ -314,7 +314,7 @@ const issuedValuesOf = perFact((f): IssuedValues => {
  * Whether `f` may have handed one of `reads` a value it sent, and how (`null`: it did not): a whole value the read
  * presents that `f` showed anywhere (a token inside a JSON message, a page or a link alike), never sent itself, and that
  * could redeem something (the kernel's `opaqueRun`: never a 1-3 digit id, a year or a short word; nor a bare origin).
- * Between two forks it must also read as issued (`readsAsIssued`): a date, a name or a plain word stands on every copy. An
+ * Between two forks it must also read as issued (`readsAsIssued`): a date or a numbered name stands on every copy. An
  * answer or a read that cannot be read whole, or an answer that issued a credential (a sealed one no longer compares),
  * counts as handing one. A `Set-Cookie` does not: the host keeps each fork's sessions in that fork's own jar
  * (`forkSessionKey`). Nor does a word the read's declared route spells out (`pathWithoutDeclaredWords`): every client of

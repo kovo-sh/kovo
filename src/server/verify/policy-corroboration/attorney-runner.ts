@@ -21,7 +21,7 @@
  *      is `unsettled.wall_exhausted`, one whose conversation, claim check or settlement throws is
  *      `faulted.lead_fault` (`host-review-fault.ts`: a host error is never a model abstain), and neither erases a
  *      sibling's already persisted verdict. A conviction or an acquittal waits, holding no lane, for the first reviews of
- *      its resource's other cases: when they cited lines it did not, or one answered the opposite over the same lines, it
+ *      its resource's other cases: when they cited lines it did not, or one convicted over the very lines it acquitted on, it
  *      earns one second review that is shown what all of them cited, and only then is it recorded
  *      (`sibling-policy-reopen.ts`). A conviction still waiting when the wall
  *      aborts is recorded as it was given. A case reviewed while the scan still

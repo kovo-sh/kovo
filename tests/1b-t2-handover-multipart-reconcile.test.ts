@@ -1,9 +1,9 @@
 /**
  * Tier 2 keeps a lead whose foreign-fork evidence only looks like a handover, and never publishes two opposite answers over
  * the same lines unasked (rung 1, `<5s`, `$0`, SYNTHETIC generic app):
- *   1. a date, a name or a plain word that two forks both show is no value handed over; a minted token still is;
+ *   1. a date, a name or a phrase that two forks both show is no value handed over; a minted token still is;
  *   2. a multipart form of text fields is read whole; a file part, binary bytes or a cut body is not;
- *   3. a conviction and an acquittal that read the same lines are each reviewed once more, blind to the disagreement.
+ *   3. an acquittal beside a conviction over the same lines is reviewed once more, blind to the disagreement.
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
@@ -12,7 +12,10 @@ import {
   forkScopeClauseOf,
   handedNothingTo,
 } from '../src/server/verify/policy-corroboration/fork-universe-scope.ts'
-import { siblingSpanLines } from '../src/server/verify/policy-corroboration/sibling-policy-reopen.ts'
+import {
+  siblingSpanLines,
+  symmetricSiblingSpanPoolOf,
+} from '../src/server/verify/policy-corroboration/sibling-policy-reopen.ts'
 import type { KisFact } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import {
   acquits,
@@ -49,12 +52,12 @@ const TOKENS = [
 ]
 
 describe('1. a value handed from one fork to another', () => {
-  test('TP: a date, a name, a plain word or a small number is none', () => {
+  test('TP: a date, a name, a short word, a phrase or a small number is none', () => {
     for (const value of [
       ...['2026-01-01', '20260101', '01/01/2026', '12:34:56', 'report-2026-01-01'],
       ...['2026-01-01T10:00:00.000Z', '2026-01-01T10:00:00+02:00', '2026-01-01 12:34:56'],
       ...['alice', 'admin', 'alice42', 'alice.johnson', 'member-account', 'Alice Johnson'],
-      ...['documentation', 'administrator', 'Harbour lease draft', '/docs/settings', '1042'],
+      ...['Harbour lease draft', '/docs/draft', '1042'],
     ])
       assert.equal(clauseOf(shows(value), sends(value)), null, value)
   })
@@ -63,6 +66,12 @@ describe('1. a value handed from one fork to another', () => {
     for (const token of TOKENS)
       for (const shown of [token, `https://app-a.test/join/${token}`, `Your code is ${token}.`])
         assert.equal(clauseOf(shows(shown), sends(token)), 'shown_value_presented', shown)
+  })
+
+  test('CLEAN: a bare long word may be a letters-only token, wherever the read presents it', () => {
+    const word = 'workspaces'
+    for (const read of [sends(word), fact('p', 'fork-b', { path: `/api/${word}/config` })])
+      assert.equal(clauseOf(shows(word), read), 'shown_value_presented')
   })
 
   test('CLEAN: an answer that hides a value, or that nobody can read, still counts', () => {
@@ -131,33 +140,27 @@ describe('3. opposite answers over the same lines', () => {
   const convicting = () => convicts(RESTRICTED, READ, SCOPED_LIST)
   const acquitting = () => acquits(READ, SCOPED_LIST)
 
-  test('TP: both are reviewed once more and settle on what they then answer', async t => {
+  test('TP: the acquittal is reviewed once more and settles on what it then answers', async t => {
     const run = await passOf(t, DOC, {
       a: { route, review: convicting },
       b: { route: HISTORY, review: (_b, nth) => (nth === 1 ? acquitting() : convicting()) },
     })
-    assert.deepEqual([run.reviews, run.summary.siblingReopened], [{ a: 2, b: 2 }, 2])
+    assert.deepEqual([run.reviews, run.summary.siblingReopened], [{ a: 1, b: 2 }, 1])
     assert.deepEqual(run.judged.toSorted(), ['a', 'b'])
-    // The second case file adds the pooled places alone, the same for both: nothing says that a sibling disagreed.
-    const added = ['a', 'b'].map(id => {
-      const [first, second] = run.briefs[id]!
-      assert.ok(second!.caseFile.startsWith(first!.caseFile))
-      return second!.caseFile.slice(first!.caseFile.length + 1)
-    })
+    // The second case file adds the pooled places alone: nothing says that a sibling disagreed.
+    const [first, second] = run.briefs['b']!
     const span = ([path, startLine, endLine]: typeof READ) => ({ path, startLine, endLine })
-    const pool = [span(SCOPED_LIST), span(READ)] as unknown as Parameters<
-      typeof siblingSpanLines
-    >[0]
-    const section = siblingSpanLines(pool).join('\n')
-    assert.deepEqual(added, [section, section])
+    const pool = symmetricSiblingSpanPoolOf([[span(READ), span(SCOPED_LIST)]])
+    assert.equal(second!.caseFile, [first!.caseFile, ...siblingSpanLines(pool)].join('\n'))
   })
 
-  test('CLEAN: a reconciled acquittal withdraws the conviction', async t => {
+  test('CLEAN: an acquittal that stands is asked no third time, and the conviction was never reopened', async t => {
     const run = await passOf(t, DOC, {
-      a: { route, review: (_b, nth) => (nth === 1 ? convicting() : acquitting()) },
+      a: { route, review: convicting },
       b: { route: HISTORY, review: acquitting },
     })
-    assert.deepEqual([run.reviews, run.judged], [{ a: 2, b: 2 }, []])
+    assert.deepEqual([run.reviews, run.judged], [{ a: 1, b: 2 }, ['a']])
+    assert.equal(typeof run.endOf('b')?.acquittalKey, 'string')
   })
 
   test('CLEAN: agreeing, undecided and unrelated siblings are not asked again', async t => {

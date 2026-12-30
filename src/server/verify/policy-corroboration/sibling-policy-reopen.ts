@@ -9,9 +9,9 @@
  *   - A conviction or an acquittal that cited every pooled line settles as it is. One that did not earns ONE fresh review,
  *     which is shown the pool, whatever it or its siblings concluded. What that review answers settles the case; there is no
  *     third. An undecided answer settles at once: `attorney-conversation.ts` already asked it again.
- *   - A conviction and an acquittal that each cited every line the other did contradict each other over one reading, and no
- *     unread line will reopen either. Both earn that same one second review, shown the same pool: neither is told that a
- *     sibling disagreed. When one of the two still has lines to read, its own second review comes first and the other stands.
+ *   - An acquittal whose sibling convicted, each having cited every line the other did, contradicts it over one reading, and
+ *     no unread line will reopen either. The acquittal earns that same one second review, shown the same pool and not told
+ *     that a sibling disagreed. The conviction stands: only lines it never read reopen one.
  *   - An acquittal given before the run ended (`first-review.ts`) earns the same one second review when its case has since
  *     gained a sibling fact it was not shown; one whose resource gained neither a fact nor a citation settles as it is.
  *   - A second review that answered nothing leaves the first answer standing, an acquittal unsealed: a resumed run asks again.
@@ -111,15 +111,14 @@ export type SiblingEnd = { readonly inspected: readonly CommittedSpanCoord[] } &
   | { readonly kind: 'settled' }
 )
 
-/** One convicted, the other acquitted, and each cited every line the other did. */
-function contradicts({ review }: WaveOneReviewOutcome, sibling: SiblingEnd): boolean {
-  if (sibling.kind === 'settled' || review.inspected.length === 0) return false
-  const other = sibling.first.review
+/** An acquittal beside a conviction, each of which cited every line the other did. */
+function isContradicted(first: WaveOneReviewOutcome, sibling: SiblingEnd): boolean {
+  if (!isAcquittal(first) || sibling.kind === 'settled') return false
+  const [own, other] = [first.review.inspected, sibling.first.review.inspected]
   return (
-    isDecided(sibling.first) &&
-    review.verdict.tier !== other.verdict.tier &&
-    other.inspected.every(span => isInspected(span, review.inspected)) &&
-    review.inspected.every(span => isInspected(span, other.inspected))
+    sibling.first.review.verdict.tier === 'judged' &&
+    other.every(span => isInspected(span, own)) &&
+    own.every(span => isInspected(span, other))
   )
 }
 
@@ -137,7 +136,7 @@ export function settleWaveOne(
   return isDecided(first) &&
     (factsAdded ||
       !pool.every(span => isInspected(span, review.inspected)) ||
-      siblings.some(s => contradicts(first, s)))
+      siblings.some(s => isContradicted(first, s)))
     ? { kind: 'reopen', pool }
     : { kind: 'settled', review, siblingSpans: 'covered' }
 }

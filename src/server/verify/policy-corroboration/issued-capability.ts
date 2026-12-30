@@ -1,8 +1,8 @@
 /**
- * Which value a lab fork's answer showed could have been issued there. Every fork is a copy of one target, so dates, names,
- * plain words and small numbers stand on all of them, and a read that sends one proves no handover. Only a value that reads
- * as minted does: the kernel's issued-capability floor (`isWireCapabilityToken`), or a shorter code that is no word.
- * Pure, shape only: no field name and no wordlist decides.
+ * Which value a lab fork's answer showed could have been issued there. Every fork is a copy of one target, so dates,
+ * numbered names, phrases, slugs and small numbers stand on all of them, and a read that sends one proves no handover. A
+ * value counts when it clears the kernel's issued-capability floor (`isWireCapabilityToken`), is a shorter code that is no
+ * word, or is one bare long word. Pure, shape only: no field name and no wordlist decides.
  */
 import { isWordIdentifierChain } from '../../core/text/word-chain.ts'
 import { CAPABILITY_FLOOR_CHARS } from '../../kernel/support/tenancy-visibility-helpers.ts'
@@ -74,8 +74,16 @@ const isCode = (word: string): boolean =>
     return s.length >= (runs.length > 1 ? MIXED_CODE_CHARS : CAPABILITY_FLOOR_CHARS)
   })
 
-/** Some word of the case-folded `value` reads as minted by a server, not as a date, a name, a plain word or a small number. */
+/**
+ * One bare run of letters at the capability floor. No shape tells a long word from a letters-only token (`workspaces`,
+ * `xkqvbmzt`), so it counts (fail closed); only a declared route clears one (`declared-route-words.ts`).
+ */
+const isBareLongWord = (value: string): boolean =>
+  value.length >= CAPABILITY_FLOOR_CHARS && [...value].every(isLetter)
+
+/** The case-folded `value` may have been minted by a server: it is no date, numbered name, phrase, slug or small number. */
 export const readsAsIssued = (value: string): boolean =>
+  isBareLongWord(value) ||
   value
     .split(/\s+/)
     .some(w => !isPlain(w) && (isWireCapabilityToken(w, CAPABILITY_FLOOR_CHARS) || isCode(w)))
