@@ -40,7 +40,6 @@ import { readableMountsOfArgs } from '../src/server/runtime/lab/lab-fork-mount-a
 import type { LabForkTemplate } from '../src/server/runtime/lab/lab-fork-adapter-booted.ts'
 import type { LabForkOutcome } from '../src/server/runtime/lab/lab-fork-coordinator.ts'
 import { LAB_LABELS, LAB_RELAY_ROLES } from '../src/server/runtime/lab/lab-proxy-spec.ts'
-import type { LabPrimaryVolume } from '../src/server/runtime/lab/lab-runner-base.ts'
 import type { LabFsSentinelMount } from '../src/server/runtime/lab/lab-runner-types.ts'
 import {
   buildLabFsSentinelMountArgs,
@@ -54,7 +53,6 @@ import {
   loopbackApp,
 } from './helpers/fork-ingress-engine.ts'
 import { fromTest, listenDisposable } from './helpers/disposable.ts'
-import { labUniverseLedger } from './helpers/lab-universe-ledger.ts'
 import { mysqlForkEngine } from './helpers/mysql-fork-server-engine.ts'
 import { flagValues, idOf, pgForkEngine } from './helpers/pg-fork-server-engine.ts'
 import type { PgForkEngineHost } from './helpers/pg-fork-server-engine.ts'
@@ -67,15 +65,8 @@ import { hostAttachForks, hostBootedForks, FRESH_STATE } from './helpers/fork-db
 const RUN = 'run-leak56'
 const NETWORK = 'kovo-lab-runleak-0011aabb'
 const PRIMARY = { name: 'kovo-lab-app-aabbccdd00', id: idOf('kovo-lab-app-aabbccdd00') }
-const VOLUME: LabPrimaryVolume = {
-  kind: 'volume',
-  volumeName: 'kovo-lab-data-runleak-app-aa11',
-  volumeNonce: 'aa11',
-  dataDir: '/app/data',
-  baselineVolume: null,
-  user: '10001:10001',
-}
-const LIVE_MOUNT = `type=volume,source=${VOLUME.volumeName},target=/app/data`
+const VOLUME = 'kovo-lab-data-runleak-app-aa11'
+const LIVE_MOUNT = `type=volume,source=${VOLUME},target=/app/data`
 const LIVE_SQLITE: DbConnection = {
   engine: 'sqlite',
   container: PRIMARY.id,
@@ -120,28 +111,21 @@ function hostDir(t: TestContext): string {
 const liveSocket = (t: TestContext, socketPath: string) =>
   listenDisposableStream(fromTest(t), socket => socket.end(), { socketPath })
 
-/** The run's `S_0` snapshot left the live data dir again: nothing the run minted leaks. */
-function assertPoolDropped(calls: readonly string[][]): void {
-  const { frozen, dropped } = labUniverseLedger(calls)
-  assert.ok(frozen.length > 0, 'the run froze an S_0')
-  assert.deepEqual(dropped, frozen, 'the snapshot is removed')
-}
+/** Nothing ever runs in the live primary. */
+const assertPrimaryUntouched = (calls: readonly string[][]): void =>
+  assert.ok(!calls.some(argv => argv[0] === 'exec' && argv.includes(PRIMARY.id)))
 
-/** Refused before the live database was read: the run wrote no snapshot into the live data dir. */
+/** Refused before the live stack was touched: nothing of it was copied. */
 const assertNothingFrozen = (calls: readonly string[][]): void =>
-  assert.deepEqual(
-    labUniverseLedger(calls).frozen,
-    [],
-    'no snapshot of the live database was taken',
-  )
+  assert.ok(!calls.some(argv => isCloneHelper(argv) || argv[0] === 'commit'))
 
-/** The fork primary's own `docker run` (labelled `role=fork`; never a relay, a clone or a `--rm` volume helper). */
+/** The fork primary's own `docker run` (never a relay, a clone or a helper). */
 const forkRunOf = (calls: readonly string[][]): string[] | undefined =>
   calls.find(
     a =>
       (a[0] === 'run' || a[0] === 'create') &&
-      !a.includes('--rm') &&
-      a.includes(`${LAB_LABELS.role}=fork`),
+      a.includes(`${LAB_LABELS.role}=fork`) &&
+      (flagValues(a, '--name')[0] ?? '').startsWith('kovo-lab-fork-'),
   )
 
 /** A booted volume-SQLite lab's `bootedLabForks`: `mountArgs` beyond the live data volume, an optional sentinel. */
@@ -172,7 +156,6 @@ async function booted(
   })
   const mountArgs = ['--mount', LIVE_MOUNT, ...(opts.mountArgs ?? [])]
   const calls: string[][] = []
-  // The pool's own `sqlite3` / `rm` execs in the primary answer nothing, like the real CLI.
   const engineCli: DockerRunner = async args => {
     calls.push([...args])
     await opts.before?.(args)
@@ -214,7 +197,6 @@ async function booted(
       networkIdentity: { kind: 'service_aliases' },
     },
     primaryContainer: PRIMARY,
-    primaryData: VOLUME,
     proxyContainer: PROXY.container,
     proxyDir,
     liveOrigin: 'http://127.0.0.1:18080',
@@ -427,7 +409,7 @@ test('a booted SQLite fork runs on its own --internal bridge, carrying only the 
     h.engine.networks,
     'the bridge is reaped with the fork',
   )
-  assertPoolDropped(h.calls)
+  assertPrimaryUntouched(h.calls)
 })
 
 test('an attached SQLite fork runs on its own --internal bridge behind the run attach proxy', async t => {
@@ -440,7 +422,7 @@ test('an attached SQLite fork runs on its own --internal bridge behind the run a
   assert.deepEqual(flagValues(proxy, '--network'), [...h.ingress.holders], 'never the live network')
   assert.ok(!proxy.includes('--publish'))
   await outcome.fork.dispose()
-  assertPoolDropped(h.calls)
+  assertPrimaryUntouched(h.calls)
 })
 
 test('a SQLite fork beside a live compose sibling S_0 cannot freeze is refused on both paths, never launched', async t => {
@@ -476,7 +458,7 @@ function cloneOf(calls: readonly string[][], source: string): string {
 
 /** The run's one `S_0` volume, cloned from the live data volume. */
 const s0VolumeOf = (calls: readonly string[][]): string =>
-  cloneOf(calls, `type=volume,source=${VOLUME.volumeName}`)
+  cloneOf(calls, `type=volume,source=${VOLUME}`)
 
 /** The fork's own copy of app mount `source`: a clone of the run's one `S_0` copy of it, never of the live mount. */
 const appCloneOf = (calls: readonly string[][], source: string): string =>
@@ -509,7 +491,7 @@ test('every mount but a writer-free read-only volume is a clone on both paths, r
   const staticClone = (calls: readonly string[][]): string =>
     `type=volume,source=${appCloneOf(calls, `type=bind,source=${dir}`)},target=/app/static,volume-subpath=kovo-clone,readonly`
   assert.deepEqual(flagValues(run, '--mount'), [
-    `type=volume,source=${cloneOf(b.calls, `type=volume,source=${s0VolumeOf(b.calls)}`)},target=/app/data`,
+    `type=volume,source=${appCloneOf(b.calls, `type=volume,source=${VOLUME}`)},target=/app/data,volume-subpath=kovo-clone`,
     `type=volume,source=${appCloneOf(b.calls, socketVolume)},target=/app/run,volume-subpath=kovo-clone`,
     staticClone(b.calls),
     secrets,
@@ -548,12 +530,10 @@ test('every mount but a writer-free read-only volume is a clone on both paths, r
   if (attachedFork.kind !== 'forked') return
   const forkRun = forkRunOf(a.calls) ?? []
   assertSandboxRuleArgv(forkRun, 'lab')
-  const volume = (source: string, target: string): string =>
-    `type=volume,source=${cloneOf(a.calls, source)},target=${target}`
   const own = (source: string, target: string): string =>
     `type=volume,source=${appCloneOf(a.calls, source)},target=${target},volume-subpath=kovo-clone`
   assert.deepEqual(flagValues(forkRun, '--mount'), [
-    volume(`type=volume,source=${cloneOf(a.calls, 'type=volume,source=app-a_data')}`, '/app/data'),
+    own('type=volume,source=app-a_data', '/app/data'),
     own(socketVolume, '/app/run'),
     own(anonymous, '/app/cache'),
     own(`type=bind,source=${other}`, '/app/uploads'),
@@ -696,19 +676,19 @@ test('a booted cold fork whose stack changed while it booted is refused once hea
     'S_0 stays for the next fork',
   )
   assert.deepEqual(h.engine.removedNetworks, h.engine.networks)
-  assertPoolDropped(h.calls)
+  assertPrimaryUntouched(h.calls)
 })
 
 test('a target frozen forkable keeps its S_0 attestation across disposeRun and resume, forking again', async t => {
   const stacks = [
-    { make: () => booted(t, {}), spawns: 2 },
-    { make: () => attached(t, {}), spawns: 2 },
+    { make: () => booted(t, {}), spawns: 4 },
+    { make: () => attached(t, {}), spawns: 4 },
   ]
   for (const { make, spawns } of stacks) {
     const h = await make()
     const first = await h.port.forkability(signal())
     assert.ok(first.kind === 'attested' && first.value.kind === 'forkable', JSON.stringify(first))
-    assert.equal(first.trialContainerSpawns, spawns, 'the helpers that fill and digest S_0')
+    assert.equal(first.trialContainerSpawns, spawns, 'the helpers that fill, digest and check S_0')
     assert.equal(forkRunOf(h.calls), undefined, 'attested before any fork launched')
     assert.equal((await h.fork()).kind, 'forked')
     await h.router.disposeRun(RUN)
@@ -735,7 +715,7 @@ test('a booted data-volume clone whose create fails is a typed refusal that stil
     h.calls.some(a => a[0] === 'volume' && a[1] === 'rm' && a.includes(created)),
     'the engine may have made it before the CLI failed',
   )
-  assertPoolDropped(h.calls)
+  assertPrimaryUntouched(h.calls)
 })
 
 test('an attached MySQL fork is refused by the router over a socket dir; each network of its primary gets a bridge', async t => {
@@ -820,7 +800,7 @@ test('a booted fork with an armed FS sentinel gets its own write dir and is neve
     ...{ runId: RUN, primary: PRIMARY, servers: [], signal: signal() },
     mountCache: new LabForkMountCache(),
     primaryMounts: readableMountsOfArgs(sentinelArgs),
-    ...{ replacedMounts: [], hostOwnedMounts: [] },
+    ...{ hostOwnedMounts: [] },
     siblings: new Set<string>(),
     externalBridgePeerIds: new Set<string>(),
   })

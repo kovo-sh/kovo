@@ -144,7 +144,7 @@ async function liveStack(t: TestContext, peers: readonly PgForkEngineHost[]) {
   const inputOf = (externalBridgePeerIds: ReadonlySet<string>) => ({
     runId: RUN_ID,
     primary: PRIMARY,
-    ...{ primaryMounts: [], replacedMounts: [], hostOwnedMounts: [] },
+    ...{ primaryMounts: [], hostOwnedMounts: [] },
     servers: [s0],
     siblings: new Set<string>(),
     externalBridgePeerIds,

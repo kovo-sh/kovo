@@ -3,7 +3,8 @@
  * the guest image built beside it (`vm-guest-image.ts`), probed once per process and only when a run forks. The probe
  * hashes every file it would run or boot, and starts nothing.
  *
- * A host that has all of it clones every target but those on several networks and those {@link lossOrPeersOf} names, which stay on cold Docker with the reason.
+ * A host that has all of it clones every target but those {@link lossOrPeersOf} names, which stay on cold Docker with the
+ * reason.
  * A run's filesystem sentinel and sinkhole do not hold it back: no host-bound sensor counts as reaching a clone, so a
  * round that relies on one takes an independent boot (`prove-sensor-clone-reach.ts`). Each clone gets its own host streams
  * of what the run has ({@link relayedOf}). Of the services the app itself dials over the lab network, a sidecar of the
@@ -25,10 +26,7 @@ import {
 import { assertNever } from '../../../shared/run-status.ts'
 import { readCanaryRelayConfig } from '../../core/config/index.ts'
 import { hasActiveCanaryRelayBinding } from '../../core/ports/canary-relay-binding.ts'
-import type { ForkPgResolverPlan } from './lab-fork-pg-bridge.ts'
-import { networkEndpoint } from './lab-fork-pg-peers.ts'
-import type { PgForkBridgePeer } from './lab-fork-pg-peers.ts'
-import { serversOf } from './lab-fork-run-s0.ts'
+import type { ForkBridgePeer, ForkPgResolverPlan } from './lab-fork-pg-bridge.ts'
 import { snapshotPodOf } from './lab-fork-snapshot-pod.ts'
 import { VM_SNAPSHOT_ENGINE } from './lab-fork-snapshot.ts'
 import type {
@@ -181,7 +179,12 @@ const lost = (why: string): LostPeer => ({ kind: 'lost', why })
 const peerDoc = z.looseObject({
   Id: z.string(),
   Config: z.looseObject({ ExposedPorts: z.record(z.string(), z.unknown()).nullish() }),
-  NetworkSettings: z.looseObject({ Ports: z.record(z.string(), z.unknown()).nullish() }),
+  NetworkSettings: z.looseObject({
+    Ports: z.record(z.string(), z.unknown()).nullish(),
+    Networks: z
+      .record(z.string(), z.looseObject({ NetworkID: z.string(), IPAddress: z.string().nullish() }))
+      .nullish(),
+  }),
   Mounts: z
     .array(z.looseObject({ Type: z.string(), Source: z.string(), Destination: z.string() }))
     .nullish(),
@@ -277,33 +280,37 @@ function exposedTcpPorts({ Config, NetworkSettings }: PeerDoc): readonly number[
   return ports.sort((a, b) => a - b)
 }
 
-/** `peer`'s exposed TCP endpoints on the live bridge, or what it lacks. Its own lack of a port comes before the route's. */
+/** `peer`'s exposed TCP ports on every live network of the stack it is on, or what it lacks on one of them. */
 function liveBridgeReachOf(
   doc: PeerDoc,
-  networkName: string,
-  { name }: PgForkBridgePeer,
+  { name, endpoints }: ForkBridgePeer,
   routes: GuestPeerRoutes,
 ): PeerReach {
   const ports = exposedTcpPorts(doc)
   if (ports.length === 0) return lost('declares no TCP port')
-  const route = routes.get(networkName)
-  if (route === undefined || route.kind === 'none') return lost('no bridge route to guest')
-  const endpoint = networkEndpoint(doc, networkName)
-  const ip = endpoint.kind === 'endpoint' ? endpoint.ep.IPAddress : null
-  if (typeof ip !== 'string' || ip === '') return lost(`no IP on network ${networkName}`)
-  const why = addressLossOf(route, ip)
-  return why === null
-    ? { kind: 'relayed', targets: ports.map(port => ({ networkName, name, ip, port })) }
-    : lost(why)
+  const targets: ClonePeerTarget[] = []
+  for (const { network: networkName } of endpoints) {
+    const route = routes.get(networkName)
+    if (route === undefined || route.kind === 'none') return lost('no bridge route to guest')
+    const [endpoint, ...others] = Object.values(doc.NetworkSettings.Networks ?? {}).filter(
+      ({ NetworkID }) => NetworkID === networkName,
+    )
+    const ip = others.length === 0 ? (endpoint?.IPAddress ?? '') : ''
+    if (ip === '') return lost(`no IP on network ${networkName}`)
+    const why = addressLossOf(route, ip)
+    if (why !== null) return lost(why)
+    targets.push(...ports.map(port => ({ networkName, name, ip, port })))
+  }
+  return { kind: 'relayed', targets }
 }
 
 /** What becomes of a peer that the operator's sensors descriptor attests, as the engine describes it now. */
 async function descriptorPeerReachOf(
   candidate: SnapshotCandidate,
-  peer: PgForkBridgePeer,
+  peer: ForkBridgePeer,
   relays: RunRelayLookup,
 ): Promise<PeerReach> {
-  const { io, target, signal } = candidate
+  const { io, signal } = candidate
   const argv = ['inspect', '--type', 'container', '--format', '{{json .}}', peer.container]
   assertSandboxRuleArgv(argv, 'lab')
   const doc = peerDoc.parse(JSON.parse(await io.live.exec.run(argv, signal)))
@@ -311,12 +318,12 @@ async function descriptorPeerReachOf(
   if (await isIdleSocketRelay(doc, candidate, relays)) return { kind: 'idle' }
   // A clone has its own streams of these: no route to the live bridge is needed.
   const own = ownServicesOf(doc, candidate, relays)
-  return own ?? liveBridgeReachOf(doc, target.networkName, peer, relays.peerRoutes)
+  return own ?? liveBridgeReachOf(doc, peer, relays.peerRoutes)
 }
 
 async function peerReachOf(
   candidate: SnapshotCandidate,
-  peer: PgForkBridgePeer,
+  peer: ForkBridgePeer,
   relays: RunRelayLookup,
 ): Promise<PeerReach> {
   const { attestedBy } = peer
@@ -351,12 +358,11 @@ interface ReachedPeers {
 /** What stands in for `peers`, or every peer that has nothing and needs it, as `name (why)`. */
 async function peerTargetsOf(
   candidate: SnapshotCandidate,
-  peers: readonly PgForkBridgePeer[],
+  peers: readonly ForkBridgePeer[],
   relays: RunRelayLookup,
 ): Promise<ReachedPeers | { readonly kind: 'lost'; readonly unreachable: string }> {
-  const { networkName } = candidate.target
   const reached: {
-    readonly peer: PgForkBridgePeer
+    readonly peer: ForkBridgePeer
     readonly reach: Exclude<PeerReach, LostPeer>
   }[] = []
   const unreachable: string[] = []
@@ -369,15 +375,20 @@ async function peerTargetsOf(
   const targets = reached.flatMap(({ reach }) => (reach.kind === 'relayed' ? reach.targets : []))
   // The rows `openCloneRelays` binds for the same targets.
   const rows = peerRelayPorts(targets)
-  const standIns = reached.flatMap(({ peer: { name, aliases }, reach }): GuestPeer[] => {
+  const standIns = reached.flatMap(({ peer: { name, endpoints }, reach }): GuestPeer[] => {
     switch (reach.kind) {
       case 'relayed': {
         const own = rows.filter(({ target }) => reach.targets.includes(target))
-        const ports = own.map(row => ({ port: row.target.port, relayPort: row.guestPort }))
-        return [{ networkName, name, aliases, ports }]
+        return endpoints.map(({ network: networkName, aliases }) => {
+          const here = own.filter(({ target }) => target.networkName === networkName)
+          const ports = here.map(row => ({ port: row.target.port, relayPort: row.guestPort }))
+          return { networkName, name, aliases, ports }
+        })
       }
       case 'own_services':
-        return [{ networkName, name, aliases, ports: reach.ports }]
+        return endpoints.map(({ network: networkName, aliases }) => ({
+          ...{ networkName, name, aliases, ports: reach.ports },
+        }))
       case 'idle':
         return []
       default:
@@ -385,17 +396,6 @@ async function peerTargetsOf(
     }
   })
   return { kind: 'reached', targets, standIns }
-}
-
-/** Whether every server and sibling of a stack whose app is on one network is on that one alone. */
-const onNoOtherNetwork = ({ appNetworks, sql, siblings }: SnapshotCandidate['s0']): boolean => {
-  const joined = [
-    ...serversOf(sql).flatMap(({ spec }) => spec.networks.map(({ networkName }) => networkName)),
-    ...siblings.flatMap(({ netnsOwner }) =>
-      netnsOwner.kind === 'own' ? netnsOwner.endpoints.map(({ network }) => network) : [],
-    ),
-  ]
-  return joined.every(network => network === appNetworks[0])
 }
 
 /**
@@ -407,10 +407,7 @@ async function lossOrPeersOf(
   sinkholeIp: LabBridgeIpv4 | null,
   relays: RunRelayLookup,
 ): Promise<string | ReachedPeers> {
-  const { target, peers, s0 } = candidate
-  // The guest routes to an app on one network, and has one stand-in per peer.
-  if (s0.appNetworks.length !== 1 || !onNoOtherNetwork(s0))
-    return 'networks: a clone holds a stack of one network only'
+  const { target, peers } = candidate
   const resolverLoss = resolverLossOf(target.resolver, sinkholeIp)
   if (resolverLoss !== null) return resolverLoss
   if (target.originBase.bind !== '127.0.0.1')
@@ -507,8 +504,9 @@ export function hostForkSnapshots(
       )
       const host = await probed
       if (host.kind === 'cold_docker_only') return host
-      const { io, target, env, signal } = candidate
-      const stack = { networkNames: [target.networkName], exec: io.live.exec, env, signal }
+      const { io, peers, env, signal } = candidate
+      const on = peers.flatMap(({ endpoints }) => endpoints.map(({ network }) => network))
+      const stack = { networkNames: [...new Set(on)], exec: io.live.exec, env, signal }
       return eligibleOn(host, candidate, {
         ...relays,
         peerRoutes: await peerRoutesForStack(stack),

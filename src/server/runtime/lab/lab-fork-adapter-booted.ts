@@ -3,42 +3,37 @@
  * repeats the live primary's own launch input (already-built image, non-root `--user`, `--cap-drop ALL`,
  * `no-new-privileges`, `--read-only`) under a fresh name with no live service alias, on its own bridge.
  *
- *   - Databases: the run's own lab databases (`kovo_lab` scope, `dev.kovo.run` label), behind the run's `kovo-db-tap`
- *     fronts, without a SQLite file private to a sibling (`lab-fork-private-sqlite.ts`); a lab without one forks its app, its mounts and its other services alone. A run whose template is away
+ *   - Databases: every one of the run's own lab databases (`kovo_lab` scope, `dev.kovo.run` label), a server behind the
+ *     run's `kovo-db-tap` fronts; a lab without one forks its app, its mounts and its other services alone. The freeze says
+ *     why no fork can have one (`lab-fork-db-rebind.ts`), and the env rides verbatim. A run whose template is away
  *     (startup, a patch swap) lists no container.
- *   - Data: a SQLite file on the primary's data volume forks into a clone of that volume; any other SQLite placement is
- *     `sqlite_tmpfs_unshareable`. Server engines keep the env verbatim.
  *   - Resolver: the fork bridge gets its own `kovo-net-sinkhole` when the live launch names the run's.
  *   - Ingress: the lab's own proxy.
  */
 import { createHash } from 'node:crypto'
-import { assertNever } from '../../../shared/run-status.ts'
 import { canonicalJson } from '../../core/scope/policy-manifest.ts'
 import { LabForkCoordinator } from './lab-fork-coordinator.ts'
 import type {
   AttestedForkUniverse,
-  ForkDbPlan,
   ForkRunInput,
   ForkTarget,
   ForkTargetAdapter,
   LabForkCoordinatorDeps,
 } from './lab-fork-coordinator.ts'
-import { rewriteForkDbEnv, selectForkDbConnections } from './lab-fork-db-env.ts'
+import { appImageOf, inheritedLabelArgs } from './lab-attach-fork-launch.ts'
 import { forkOriginBase } from './lab-fork-origin.ts'
 import type { ForkPgResolverPlan } from './lab-fork-pg-bridge.ts'
 import { primaryMountsOfArgs } from './lab-fork-mount-argv.ts'
 import type { PgServerFronts } from './lab-fork-pg-route.ts'
-import { withoutPrivateSiblingSqlite } from './lab-fork-private-sqlite.ts'
 import { bootedForkMountArgs, readonlyMountArgs } from './lab-fork-shared-mounts.ts'
 import type { LabForkLiveDbDiscovery } from './lab-fork-universe-discovery.ts'
 import { buildLabContainerRunArgs } from './lab-proxy-container-args.ts'
 import type { LabContainerRunArgsInput } from './lab-proxy-container-args.ts'
 import { LAB_LABELS } from './lab-proxy-spec.ts'
-import type { LabPrimaryData } from './lab-runner-base.ts'
-import { ambiguousDbFinding, unsettled } from './lab-s0-forkability.ts'
+import { unsettled } from './lab-s0-forkability.ts'
 import type { RefusedFinding, UnsettledFinding } from './lab-s0-forkability.ts'
 
-/** The live primary's verbatim launch: the fork re-runs it (rewritten DB env, fresh name, no live alias). */
+/** The live primary's verbatim launch: the fork re-runs it (its env verbatim, fresh name, no live alias). */
 export type LabForkPrimaryLaunch =
   | { readonly kind: 'none' }
   | {
@@ -51,7 +46,6 @@ export type LabForkPrimaryLaunch =
 export interface LabForkTemplate {
   readonly runArgs: LabContainerRunArgsInput
   readonly primaryContainer: { readonly name: string; readonly id: string }
-  readonly primaryData: LabPrimaryData
   /** The run's proxy: its container, and the host dir of its sockets and target files. */
   readonly proxyContainer: string
   readonly proxyDir: string
@@ -86,11 +80,10 @@ export interface BootedLabForkDeps extends LabForkCoordinatorDeps {
 export function buildLabForkRunArgs(
   { runArgs }: Pick<LabForkTemplate, 'runArgs'>,
   // A booted lab runs every service as one unprivileged user, so the fork's is the launch's own.
-  input: Omit<ForkRunInput, 'runId' | 'staged' | 'owner' | 'forkUser'>,
+  input: Omit<ForkRunInput, 'runId' | 'owner' | 'forkUser'>,
 ): string[] {
-  const { rewrite, isolation, volume, ownMounts, addedMounts, droppedMounts } = input
+  const { rootfs, isolation, ownMounts, addedMounts, droppedMounts } = input
   const mounts = bootedForkMountArgs(runArgs.mountArgs, {
-    clone: volume.kind === 'clone' ? volume : null,
     own: ownMounts,
     added: addedMounts,
     dropped: droppedMounts,
@@ -98,15 +91,16 @@ export function buildLabForkRunArgs(
   const [verb, detach, ...rest] = buildLabContainerRunArgs({
     ...runArgs,
     containerName: input.containerName,
-    env: rewrite.env,
-    extraEnv: rewrite.extraEnv,
+    imageName: appImageOf(rootfs, runArgs.imageName),
     mountArgs: [...readonlyMountArgs(mounts.shared), ...mounts.own],
     networkAliases: [],
     networkIdentity: { kind: 'fork_unaliased' },
     networkName: isolation.network,
     resolver: isolation.resolver,
   })
-  return [verb, detach, '--label', `${LAB_LABELS.role}=fork`, ...rest]
+  // Emptied first: of two values of one label, the engine keeps the last.
+  const emptied = inheritedLabelArgs(rootfs)
+  return [verb, detach, ...emptied, '--label', `${LAB_LABELS.role}=fork`, ...rest]
 }
 
 /** The fork engine over the labs this runner booted or adopted. */
@@ -142,7 +136,7 @@ function bootedForkAdapter(deps: BootedLabForkDeps): ForkTargetAdapter<null, Tem
 }
 
 async function attestBootedLab(
-  { live: { exec }, discover, templateFor, dbFronts }: BootedLabForkDeps,
+  { discover, templateFor, dbFronts }: BootedLabForkDeps,
   runId: string,
   signal: AbortSignal,
 ): Promise<AttestedForkUniverse<null> | RefusedFinding> {
@@ -152,14 +146,8 @@ async function attestBootedLab(
   const template = templateFor(runId)
   if (template === undefined) return retargeting(runId)
   const { primaryContainer: primary } = template
-  const live = await withoutPrivateSiblingSqlite(exec, { primary, conns: discovery.conns, signal })
-  const selected = selectForkDbConnections(live)
-  if (selected.kind === 'unavailable') {
-    const holders = live.conns.map(conn => conn.container)
-    return ambiguousDbFinding(exec, { runId, primary, holders, signal })
-  }
-  const { sql } = selected
-  return { kind: 'attested', sql, primary, fronts: dbFronts(runId), facts: null }
+  const { conns: databases } = discovery
+  return { kind: 'attested', databases, primary, fronts: dbFronts(runId), facts: null }
 }
 
 function bootedTarget(
@@ -180,47 +168,14 @@ function bootedTarget(
     kind: 'target',
     primary,
     image: runArgs.imageName,
-    env: runArgs.env,
-    extraEnv: runArgs.extraEnv,
-    forkUser: runArgs.user,
     primaryUser: { kind: 'non_root', user: runArgs.user },
     mounts: booted.mounts,
-    networkName: runArgs.networkName,
     externalBridgePeerIds: new Set(), // a booted lab's bridge carries only its own relays
     resolver,
     originBase: forkOriginBase(template.liveOrigin),
     internalPort: template.internalPort,
     healthPath: template.healthPath,
     healthTimeoutMs: template.healthTimeoutMs,
-    planDb: pairs => bootedDbPlan(template, pairs),
     runArgs: input => buildLabForkRunArgs(template, input),
-  }
-}
-
-function bootedDbPlan(
-  { runArgs, primaryData, primaryContainer }: LabForkTemplate,
-  pairs: Parameters<ForkTarget['planDb']>[0],
-): ForkDbPlan {
-  const rewrite = rewriteForkDbEnv({
-    env: runArgs.env,
-    extraEnv: runArgs.extraEnv,
-    pairs,
-    primaryData:
-      primaryData.kind === 'volume' ? { kind: 'volume_clone', volume: primaryData } : primaryData,
-    primaryContainer,
-  })
-  switch (rewrite.kind) {
-    case 'exact_volume_clone':
-      return { kind: 'launch', staging: { kind: 'in_place', rewrite } }
-    case 'refused':
-      return rewrite
-    // A booted lab primary is never host-staged, and a server is cloned whole: refuse them all the same.
-    case 'rewritten':
-    case 'exact_file_mount':
-    case 'sibling_volume_clone':
-    case 'cloned_server':
-      return { kind: 'refused', reason: 'db_env_unrewritable' }
-    default:
-      return assertNever(rewrite)
   }
 }

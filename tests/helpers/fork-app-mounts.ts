@@ -49,10 +49,11 @@ export async function freezeAndCloneMounts(
     return mounted
   })
   const frozen = await freezeStackS0(io, {
-    ...{ ...attested, stack, app: { primaryUser, mounts: own }, helperImage },
+    ...{ ...attested, stack, app: { primaryUser, mounts: own }, databases: [], helperImage },
     host: input.host ?? SCRIPTED_HOST,
   })
   if (frozen.kind === 'refused') throw new StackNotFrozen(`${frozen.reason}: ${frozen.detail}`)
+  if (frozen.kind === 'database_refused') throw new StackNotFrozen(frozen.refusal.detail)
   const { app, sources, held: made } = frozen.s0
   held.push(...made.volumes)
   const fork = { runId, sources, helperImage }

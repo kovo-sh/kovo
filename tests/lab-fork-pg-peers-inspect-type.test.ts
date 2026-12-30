@@ -236,7 +236,7 @@ for (const connected of [true, false])
       s.io,
       {
         ...{ runId: RUN_ID, forkId: 'kovo_fork_a', container, forkNetwork: iso.network },
-        ...{ peers: [], port: 3000, signal: signal() },
+        ...{ peers: [], bridges: iso.bridges, port: 3000, signal: signal() },
         binding: { kind: 'booted_run_proxy', proxyDir, proxyContainer },
         originBase: { scheme: 'http', host: '127.0.0.1', bind: '127.0.0.1' },
       },

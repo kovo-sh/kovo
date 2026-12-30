@@ -173,7 +173,7 @@ test('scripted: the isolation topology is one-way by construction and stop leave
     io,
     {
       ...{ runId: 'run-topo', forkId: 'topo', container: app, forkNetwork: iso.network },
-      ...{ peers: [], binding, port: 3000, originBase: LOOPBACK, signal },
+      ...{ peers: [], bridges: iso.bridges, binding, port: 3000, originBase: LOOPBACK, signal },
     },
     ledger,
     lifetime,
@@ -408,7 +408,7 @@ test(
       io,
       {
         ...{ runId, forkId: 'live', container: clone, forkNetwork: iso.network, peers: [] },
-        ...{ binding, port: 5432, originBase: LOOPBACK, signal },
+        ...{ bridges: iso.bridges, binding, port: 5432, originBase: LOOPBACK, signal },
       },
       ledger,
       lifetime,

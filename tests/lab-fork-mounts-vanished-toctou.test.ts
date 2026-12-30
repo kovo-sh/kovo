@@ -349,7 +349,7 @@ async function admit(input: {
       runId: 'run-a',
       primary: PRIMARY,
       primaryMounts: [UPLOADS],
-      ...{ replacedMounts: [], hostOwnedMounts: [] },
+      ...{ hostOwnedMounts: [] },
       servers: input.servers ?? [],
       siblings: new Set<string>(),
       externalBridgePeerIds: new Set<string>(),

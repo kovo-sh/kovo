@@ -60,6 +60,11 @@ const APP_PORT = 3000
 /** Where the scanned repo is mounted (read-only) and where the app may write (a sticky tmpfs: rootless Podman takes no `uid=`). */
 const REPO_TARGET = '/srv/repo'
 const VOLUME_TARGET = '/srv/app'
+/**
+ * Where a `fork` cell keeps its database: an anonymous volume, since no fork gets a true copy of a file in memory. The
+ * image's own sticky `/tmp` makes the fresh volume writable to any user.
+ */
+const DATA_TARGET = '/tmp'
 const PUBLISH = `--publish=127.0.0.1::${APP_PORT}`
 
 /** The container's entry: the repo's own `src/app.mjs`, listening on every address of the container's namespace. */
@@ -106,16 +111,17 @@ export function labCellRunArgv(spec: LabCellSpec, env: NodeJS.ProcessEnv): strin
     ...['--network', spec.name, PUBLISH, '--read-only', ...LOGGED],
     ...['--memory', DEFAULT_LAB_MEMORY_LIMIT, '--cpus', DEFAULT_LAB_CPUS],
     ...['--pids-limit', String(DEFAULT_LAB_PIDS_LIMIT)],
-    ...['--tmpfs', `${VOLUME_TARGET}:mode=1777,nosuid,nodev`],
     ...toMountArg({ target: REPO_TARGET, readonly: true }, spec.repoDir, env),
     ...(spec.sentinel === null ? [] : buildLabFsSentinelMountArgs(spec.sentinel)),
     ...['--env', `PRINCIPALS_JSON=${JSON.stringify(spec.principals)}`],
   ]
   switch (spec.capability) {
     case 'fs_sentinel':
+      argv.push('--tmpfs', `${VOLUME_TARGET}:mode=1777,nosuid,nodev`)
       break
     case 'fork':
-      argv.push('--env', `${APP_DATABASE_URL_ENV}=file:${VOLUME_TARGET}/data/app.sqlite`)
+      argv.push('--mount', `type=volume,target=${DATA_TARGET}`)
+      argv.push('--env', `${APP_DATABASE_URL_ENV}=file:${DATA_TARGET}/data/app.sqlite`)
       break
     default:
       return assertNever(spec.capability)

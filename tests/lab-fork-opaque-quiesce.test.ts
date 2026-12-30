@@ -248,7 +248,7 @@ async function rig(t: TestContext): Promise<Rig> {
       const mounts = of === app ? [] : (stack.members[0]?.mounts ?? [])
       return {
         ...{ ...attested, stack, app: { primaryUser: APP_USER, mounts }, helperImage: IMAGE },
-        ...{ host: LOCAL_CONTAINER_HOST, ...over },
+        ...{ host: LOCAL_CONTAINER_HOST, databases: [], ...over },
       }
     },
     clones: async (io, s0, cleanup) => {
@@ -291,7 +291,7 @@ async function rig(t: TestContext): Promise<Rig> {
 }
 
 function frozen(outcome: FreezeOutcome): OpaqueS0 {
-  if (outcome.kind === 'refused') assert.fail(`refused ${outcome.reason}: ${outcome.detail}`)
+  if (outcome.kind !== 'frozen') assert.fail(JSON.stringify(outcome))
   return outcome.s0
 }
 
@@ -537,7 +537,10 @@ describe('opaque sibling freeze', { skip, concurrency: 4 }, () => {
       cleanup.defer(async () => void (await raw(['volume', 'rm', '--force', guest])))
       const reader = volumeReaderArgv(
         { volume, mountedAt: '/kovo-from', entry: 'kovo-clone' },
-        { image: IMAGE, name: `${guest}-reader`, labels: [] },
+        {
+          ...{ image: IMAGE, name: `${guest}-reader`, labels: [] },
+          reader: { kind: 'own_user', user: '1000:1000', denied: 'ends_stream' },
+        },
       )
       assertSandboxRuleArgv(reader, 'lab')
       const { stdout } = await execFileAsync('docker', reader, { encoding: 'buffer' })
@@ -639,6 +642,7 @@ await freezeStackS0(
     ...attested,
     stack,
     app: ${JSON.stringify({ primaryUser: APP_USER, mounts: [] })},
+    databases: [],
     helperImage: ${JSON.stringify(IMAGE)},
     host: LOCAL_CONTAINER_HOST,
   },
@@ -913,6 +917,7 @@ await freezeStackS0(
       return {
         ...{ runId: r.runId, stack, app, ...attested, hostOwnedMounts: [], helperImage: IMAGE },
         ...{ host: LOCAL_CONTAINER_HOST, mountCache: new LabForkMountCache(), signal },
+        databases: [],
       }
     }
     const first = await input()

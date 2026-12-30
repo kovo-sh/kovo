@@ -77,7 +77,7 @@ function engineOf(t: TestContext) {
   const mountCache = new LabForkMountCache()
   const inputOf = (signal: AbortSignal): IsolatedForkInput => ({
     ...{ runId: RUN, primary: PRIMARY, hostOwnedMounts: [] },
-    ...{ primaryMounts: [], replacedMounts: [], servers: [], mountCache, signal },
+    ...{ primaryMounts: [], servers: [], mountCache, signal },
     siblings: new Set<string>(),
     externalBridgePeerIds: new Set<string>(),
   })

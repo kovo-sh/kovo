@@ -24,7 +24,6 @@
  */
 import type { DbConnection, DbPlantExecutor } from './db-plant.ts'
 import type { AttachMount } from './lab-attach-fork-launch.ts'
-import type { ContainerLaunchSpec } from './lab-attach-fork-template.ts'
 import { labelsOfDoc } from './lab-container-lifecycle.ts'
 import { shortId } from './lab-db-anchor.ts'
 import {
@@ -34,24 +33,22 @@ import {
   readEngineStrings,
   settledListing,
 } from './lab-engine-list.ts'
-import type { ClonedServerLive, ClonedServerS0 } from './lab-fork-cloned-server-contracts.ts'
+import type { ClonedServerLive } from './lab-fork-cloned-server-contracts.ts'
 import { readForkMounts, sourceKeyOfMount } from './lab-fork-host-paths.ts'
 import type { CanonicalMount, ForkMountsRead, SourceKey } from './lab-fork-host-paths.ts'
 import type { LabForkMountCache } from './lab-fork-mount-cache.ts'
-import type { OpaqueReadiness } from './lab-fork-opaque-readiness.ts'
 import { overlaps } from './lab-fork-pg-mounts.ts'
 import { joinsNetns, netnsOwnerOf } from './lab-netns-owner.ts'
 import { LAB_LABELS } from './lab-proxy-spec.ts'
 import { unsettled } from './lab-s0-forkability.ts'
 import type { LabForkFault, UnsettledFinding } from './lab-s0-forkability.ts'
-import type { FrozenStateDigest } from './lab-s0-universe.ts'
 import { isPlainHostAlias } from './sandbox-rule-add-host.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
 import { fullContainerId } from './target-log-arm-ledger.ts'
 
 export type { CanonicalMount, SourceKey } from './lab-fork-host-paths.ts'
 
-/** Set by {@link closeStack} alone: a {@link StackS0} carries it over from the closed stack it froze. */
+/** Set by {@link closeStack} alone. */
 const CLOSED_STACK: unique symbol = Symbol('closed_stack')
 /** Set by {@link frozenCopyOf} alone. */
 const PAUSED_CUT: unique symbol = Symbol('paused_cut')
@@ -143,32 +140,6 @@ export type PhysicalDbObserver =
       readonly ownerId: LiveContainerId
       readonly physicalKey: string
     }
-
-/** One frozen member: everything its clone is launched from but the sources it mounts. */
-export interface FrozenMemberS0 {
-  readonly id: LiveContainerId
-  readonly name: string
-  /** The live container's own image, or the one its changed rootfs was committed to. */
-  readonly image: string
-  readonly launch: Omit<ContainerLaunchSpec, 'image' | 'mounts'>
-  readonly user: NonRootUidGid
-  readonly netns: ClosedNetns
-  readonly mounts: readonly CanonicalMount[]
-  readonly readiness: OpaqueReadiness
-}
-
-/** A closed stack as every fork of a run starts from it. */
-export interface StackS0 {
-  readonly [CLOSED_STACK]: true
-  readonly networks: readonly LiveNetworkId[]
-  /** `null` only for a single container on Podman's `pasta`, which is on no network. */
-  readonly ingressNetwork: LiveNetworkId | null
-  readonly members: readonly FrozenMemberS0[]
-  readonly servers: readonly ClonedServerS0[]
-  readonly sources: ReadonlyMap<SourceKey, FrozenSource>
-  readonly observers: readonly PhysicalDbObserver[]
-  readonly digest: FrozenStateDigest
-}
 
 /** One running container of the closed stack. */
 export interface ClosedStackMember {

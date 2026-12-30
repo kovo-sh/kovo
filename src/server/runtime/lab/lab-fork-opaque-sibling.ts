@@ -3,8 +3,9 @@
  * about, a document store, a cache, a queue. No driver asks one for a dump. The kernel stops its processes, its writable
  * state is copied as it stands, and a clone recovers from that copy as it would from a power cut.
  *
- *   - The app's rootfs is not frozen, but it stands still with its siblings while a mount of its own is copied, so what it
- *     wrote there and what it told a sibling are of one instant.
+ *   - The app's rootfs is frozen only when a SQLite database is in it (`planPhysicalObservers`, `lab-fork-db-rebind.ts`).
+ *     The app stands still with its siblings while that or a mount of its own is copied, so what it wrote there and what it
+ *     told a sibling are of one instant.
  *   - What is copied, and as whom, is planned before anything is paused (`planStackMounts`, `lab-fork-stack-mounts.ts`):
  *     one copy per volume or host path, however many of the app and its siblings mount it. A refused plan touches nothing.
  *   - Phase A, under the cgroup freezer ({@link quiesced}): lock the containers, name each one paused in the run's crash
@@ -21,13 +22,20 @@ import { assertNever } from '../../../shared/run-status.ts'
 import { LAB_S0_UNPAUSE_TIMEOUT_MS } from '../../run-safety-budgets.ts'
 import { resumeContainer } from '../sandbox/container-supervisor-artifact-helpers.ts'
 import { isFullContainerId } from '../sandbox/container-supervisor-contract.ts'
-import type { DbPlantExecutor } from './db-plant.ts'
-import type { AttachForkVolumeClone, AttachMount, PrimaryUser } from './lab-attach-fork-launch.ts'
+import type { DbConnection, DbPlantExecutor } from './db-plant.ts'
+import type {
+  AppRootfs,
+  AttachForkVolumeClone,
+  AttachMount,
+  PrimaryUser,
+} from './lab-attach-fork-launch.ts'
 import { containerLaunchSpec } from './lab-attach-fork-template.ts'
 import type { ContainerLaunchSpec } from './lab-attach-fork-template.ts'
 import type { LabCgroupUnmappedReason } from './lab-cgroup-resolver.ts'
 import type { ContainerHost } from './lab-container-processes.ts'
 import type { ForkSupervisor } from './lab-fork-cloned-server-contracts.ts'
+import { planPhysicalObservers } from './lab-fork-db-rebind.ts'
+import type { DbHolderLaunch, PhysicalDbPlan } from './lab-fork-db-rebind.ts'
 import { withFreezeLocks } from './lab-fork-freeze-lock.ts'
 import type { LabForkMountCache } from './lab-fork-mount-cache.ts'
 import { siblingNetnsOf } from './lab-fork-netns-peers.ts'
@@ -43,6 +51,7 @@ import type {
   FrozenSource,
   LiveContainerId,
   NonRootUidGid,
+  PhysicalDbObserver,
   SourceKey,
 } from './lab-fork-stack-closure.ts'
 import { copyStackSource, planStackMounts } from './lab-fork-stack-mounts.ts'
@@ -76,6 +85,9 @@ export interface OpaqueSiblingS0 {
 
 /** The app as every fork of the run launches it. */
 export interface FrozenApp {
+  /** The live app's full engine id. */
+  readonly id: LiveContainerId
+  readonly rootfs: AppRootfs
   /** Who its fork runs as: its own user, or that of the siblings a root app shares a volume with. */
   readonly user: string
   readonly mounts: readonly CanonicalMount[]
@@ -90,6 +102,8 @@ export interface HeldOpaqueS0 {
 export interface OpaqueS0 {
   readonly siblings: readonly OpaqueSiblingS0[]
   readonly app: FrozenApp
+  /** Every database of the stack, each once. */
+  readonly observers: readonly PhysicalDbObserver[]
   /** Everything the app and its siblings mount, each source once. */
   readonly sources: ReadonlyMap<SourceKey, FrozenSource>
   /** Over every frozen sibling's rootfs image and mounts, and every copied app mount; `null` when nothing was copied. */
@@ -121,6 +135,10 @@ export type FreezeOutcome =
       /** Names the container and the fact that refused it. */
       readonly detail: string
     }
+  /** No fork can have a true copy of one of its databases. */
+  | { readonly kind: 'database_refused'; readonly refusal: DatabaseRefusal }
+
+type DatabaseRefusal = Exclude<PhysicalDbPlan, { readonly kind: 'planned' }>
 
 /** Unwinds a freeze to {@link freezeStackS0}, which answers it as `refused`. */
 class FreezeRefusal extends Error {
@@ -130,6 +148,17 @@ class FreezeRefusal extends Error {
     super(detail)
     this.name = 'FreezeRefusal'
     this.reason = reason
+  }
+}
+
+/** The same for a stack one of whose databases refused it. */
+class FreezeDatabaseRefusal extends Error {
+  readonly refusal: DatabaseRefusal
+
+  constructor(refusal: DatabaseRefusal) {
+    super(refusal.detail)
+    this.name = 'FreezeDatabaseRefusal'
+    this.refusal = refusal
   }
 }
 
@@ -149,6 +178,8 @@ export interface FreezeInput {
     /** Those of its live mounts its forks launch with a copy of. */
     readonly mounts: readonly CanonicalMount[]
   }
+  /** Every database discovered in the stack. */
+  readonly databases: readonly DbConnection[]
   /** The binds the host minted into the target's services: no clone holds them. */
   readonly hostOwnedMounts: readonly AttachMount[]
   /** Engine ids the operator attests as external sidecars. */
@@ -297,13 +328,18 @@ const isMountpointChange = (line: string, targets: readonly string[]): boolean =
   return kind !== 'D' && targets.some(target => target === path || target.startsWith(`${path}/`))
 }
 
-/** The image holding a paused sibling's rootfs: its own when nothing in the rootfs changed, else a fresh commit. */
+interface RootfsImage {
+  readonly image: string
+  readonly imageId: string
+}
+
+/** The image holding a paused container's rootfs: its own when nothing in the rootfs changed, else a fresh commit. */
 async function freezeRootfs(
   io: FreezeIo,
   input: FreezeInput,
-  { id, launch }: LiveSibling,
+  { id, launch }: Pick<LiveSibling, 'id' | 'launch'>,
   held: HeldOpaqueS0,
-): Promise<{ readonly image: string; readonly imageId: string }> {
+): Promise<RootfsImage> {
   const targets = [...launch.mounts, ...launch.tmpfs].map(mount => mount.target)
   const diff = await admitted(io.docker, ['diff', id], input.signal)
   const changed = diff.split('\n').some(line => line !== '' && !isMountpointChange(line, targets))
@@ -321,6 +357,9 @@ async function freezeRootfs(
 
 type PlannedStack = Extract<StackMountPlan, { readonly kind: 'planned' }>
 
+/** The live app, read because its rootfs is to be committed. */
+type LiveApp = Pick<LiveSibling, 'id' | 'launch' | 'labels'>
+
 /** Everything read and decided before the pause. */
 interface LiveStack {
   readonly siblings: readonly LiveSibling[]
@@ -328,6 +367,9 @@ interface LiveStack {
   readonly stack: ClosedStack
   readonly primary: ClosedStackMember
   readonly plan: PlannedStack
+  readonly observers: readonly PhysicalDbObserver[]
+  /** `null`: its forks run on its own image. */
+  readonly committedApp: LiveApp | null
   readonly paused: readonly RunningContainer[]
 }
 
@@ -335,7 +377,9 @@ interface LiveStack {
 interface FrozenCut {
   readonly sources: ReadonlyMap<SourceKey, FrozenSource>
   /** In the order of the siblings. */
-  readonly rootfs: readonly { readonly image: string; readonly imageId: string }[]
+  readonly rootfs: readonly RootfsImage[]
+  /** `null`: nothing asked for it. */
+  readonly appRootfs: RootfsImage | null
   readonly pausedMs: number
 }
 
@@ -440,7 +484,7 @@ async function copySource(
 async function copyPaused(
   io: FreezeIo,
   input: FreezeInput,
-  { siblings, stack, primary, plan, paused }: LiveStack,
+  { siblings, stack, primary, plan, committedApp, paused }: LiveStack,
   held: HeldOpaqueS0,
 ): Promise<Omit<FrozenCut, 'pausedMs'>> {
   const { runId, signal, mountCache, hostOwnedMounts, externalBridgePeerIds } = input
@@ -448,9 +492,10 @@ async function copyPaused(
   const planned = [...plan.sources.values()]
   const copies = planned.filter(isToCopy).map(source => copySource(io, input, source, held))
   const rootfs = siblings.map(sibling => freezeRootfs(io, input, sibling, held))
+  const ofApp = committedApp === null ? null : freezeRootfs(io, input, committedApp, held)
   try {
-    const [copied, images] = await settleForkSteps(
-      [settleForkSteps(copies, context, signal), settleForkSteps(rootfs, context, signal)],
+    const [copied, images, appRootfs] = await settleForkSteps(
+      [settleForkSteps(copies, context, signal), settleForkSteps(rootfs, context, signal), ofApp],
       context,
       signal,
     )
@@ -462,7 +507,7 @@ async function copyPaused(
     if (stray !== null) throw new FreezeRefusal('s0_quiesce_broken', stray)
     await assertHeldPaused(io, paused, signal)
     const live = planned.flatMap(s => (s.kind === 'writer_free_ro' ? [[s.key, s] as const] : []))
-    return { sources: new Map([...copied, ...live]), rootfs: images }
+    return { sources: new Map([...copied, ...live]), rootfs: images, appRootfs }
   } catch (err) {
     if (signal.aborted) throw err
     // A copy that failed because a container was let go says so; a refused copy outranks the ones it doomed.
@@ -502,9 +547,9 @@ function cloneUserOf({ cloneUsers }: PlannedStack, id: LiveContainerId): NonRoot
 async function sealCut(
   io: FreezeIo,
   input: FreezeInput,
-  { siblings, primary, plan, paused }: LiveStack,
-  { sources, rootfs }: FrozenCut,
-): Promise<Pick<OpaqueS0, 'siblings' | 'app' | 'sources' | 'digest'>> {
+  { siblings, primary, plan, observers, committedApp, paused }: LiveStack,
+  { sources, rootfs, appRootfs }: FrozenCut,
+): Promise<Pick<OpaqueS0, 'siblings' | 'app' | 'observers' | 'sources' | 'digest'>> {
   const { signal } = input
   const digestOf = async (source: FrozenSource): Promise<readonly [SourceKey, string]> => {
     // Nothing can write it: its name says what it holds.
@@ -536,9 +581,16 @@ async function sealCut(
       readiness: readinessOf(await hasHealthcheck(io.docker, held.image, signal), ports),
     })
   }
-  const app = { user: cloneUserOf(plan, primary.id), mounts: primary.mounts }
-  const digest = paused.length === 0 ? null : sha256OfParts([manifest, manifestOf(app.mounts)])
-  return { siblings: frozen, app, sources, digest }
+  const app: FrozenApp = {
+    ...{ id: primary.id, user: cloneUserOf(plan, primary.id), mounts: primary.mounts },
+    rootfs:
+      committedApp === null || appRootfs === null || appRootfs.image === committedApp.launch.image
+        ? { kind: 'own_image' }
+        : { kind: 'committed', image: appRootfs.image, inheritedLabels: committedApp.labels },
+  }
+  const ofApp = [manifestOf(app.mounts), appRootfs?.imageId ?? null]
+  const digest = paused.length === 0 ? null : sha256OfParts([manifest, ...ofApp])
+  return { siblings: frozen, app, observers, sources, digest }
 }
 
 /** Remove what a freeze holds, once no fork is cloned from it (idempotent); rejects with every failure, keeping its claim. */
@@ -566,9 +618,20 @@ export async function dropOpaqueS0(io: FreezeIo, runId: string, held: HeldOpaque
     throw new AggregateError(failures, `lab opaque freeze: dropping S_0 of run ${runId} failed`)
 }
 
+/** The running app as it was launched; its mounts were read when the stack was closed. */
+async function readApp(io: FreezeIo, { id, labels }: ClosedStackMember, signal: AbortSignal) {
+  const running = await readRunning(io.docker, id, signal)
+  const read = containerLaunchSpec(running.doc)
+  if (read.kind === 'launch')
+    return { running, live: { id, launch: read.launch, labels: Object.keys(labels) } }
+  const [{ type, target }] = read.mounts
+  const detail = `${running.name} has a ${type} mount at ${target}`
+  throw new FreezeRefusal('sibling_mount_unsupported', detail)
+}
+
 /** Read everything the freeze needs of the live containers, and plan its copies, before one is paused. */
 async function readStack(io: FreezeIo, input: FreezeInput): Promise<LiveStack> {
-  const { app, signal } = input
+  const { app, databases, signal } = input
   const [live, ...others] = input.stack.members
   if (live === undefined) throw new Error('lab opaque freeze: a closed stack has no primary')
   const primary = { ...live, mounts: app.mounts }
@@ -576,6 +639,22 @@ async function readStack(io: FreezeIo, input: FreezeInput): Promise<LiveStack> {
   const siblings: LiveSibling[] = []
   for (const member of others)
     if (member.role === 'sibling') siblings.push(await readSibling(io, input, member))
+  // Only what is said of a SQLite file depends on how the app was started.
+  const holdsFiles = databases.some(({ engine }) => engine === 'sqlite')
+  const read = holdsFiles ? await readApp(io, live, signal) : null
+  const holders = new Map<LiveContainerId, DbHolderLaunch>(
+    siblings.map(({ id, launch, user }) => [
+      id,
+      {
+        launch,
+        user: user.uid === 0 ? { kind: 'root' } : { kind: 'non_root', user: String(user.uid) },
+      },
+    ]),
+  )
+  if (read !== null) holders.set(live.id, { launch: read.live.launch, user: app.primaryUser })
+  const dbs = planPhysicalObservers({ stack: input.stack, databases, holders })
+  if (dbs.kind !== 'planned') throw new FreezeDatabaseRefusal(dbs)
+  const committedApp = dbs.primaryRootfs === 'commit' ? (read?.live ?? null) : null
   const users = new Map(siblings.map(({ id, user }) => [id, user]))
   users.set(primary.id, liveUserOf(app.primaryUser))
   const plan = await planStackMounts(io.exec, { stack, users, signal })
@@ -584,8 +663,13 @@ async function readStack(io: FreezeIo, input: FreezeInput): Promise<LiveStack> {
     const source = plan.sources.get(sourceKeyOfMount(mount))
     return source !== undefined && isToCopy(source)
   })
-  const beside = copiesOfApp ? [await readRunning(io.docker, primary.id, signal)] : []
-  return { siblings, stack, primary, plan, paused: [...siblings, ...beside] }
+  const isCopied = copiesOfApp || committedApp !== null
+  const beside = isCopied
+    ? [read?.running ?? (await readRunning(io.docker, primary.id, signal))]
+    : []
+  const { observers } = dbs
+  const paused = [...siblings, ...beside]
+  return { siblings, stack, primary, plan, observers, committedApp, paused }
 }
 
 /** What a stack with nothing to copy froze to: it is never paused. */
@@ -593,7 +677,7 @@ const uncopied = ({ plan }: LiveStack): FrozenCut => ({
   sources: new Map(
     [...plan.sources].flatMap(([key, s]) => (s.kind === 'writer_free_ro' ? [[key, s]] : [])),
   ),
-  ...{ rootfs: [], pausedMs: 0 },
+  ...{ rootfs: [], appRootfs: null, pausedMs: 0 },
 })
 
 /**
@@ -625,6 +709,8 @@ export async function freezeStackS0(io: FreezeIo, input: FreezeInput): Promise<F
     }
     if (err instanceof FreezeRefusal)
       return { kind: 'refused', reason: err.reason, detail: err.message }
+    if (err instanceof FreezeDatabaseRefusal)
+      return { kind: 'database_refused', refusal: err.refusal }
     throw err
   }
 }

@@ -27,9 +27,8 @@ import type {
   ClonedServerS0,
   ForkLedger,
 } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
-import type { ForkDb } from '../src/server/runtime/lab/lab-fork-launch-pipeline.ts'
 import {
-  importDatabases,
+  importServers,
   seededRootProbeArgv,
 } from '../src/server/runtime/lab/lab-fork-snapshot-pod.ts'
 import type { DockerRunner } from '../src/server/runtime/lab/lab-proxy-spec.ts'
@@ -79,9 +78,9 @@ const frozen = (volume: string, image: string): ClonedServerS0 => ({
   },
 })
 
-type Transfer = Parameters<typeof importDatabases>[0]
+type Transfer = Parameters<typeof importServers>[0]
 
-/** What `importDatabases` copies for one server whose image seeds `root`, and the server as the guest then holds it. */
+/** What `importServers` copies for one server whose image seeds `root`, and the server as the guest then holds it. */
 async function importedServer(
   s0: ClonedServerS0,
   root: Awaited<ReturnType<Transfer['seededRoot']>>,
@@ -95,10 +94,7 @@ async function importedServer(
       return root
     },
   }
-  const db = { kind: 'cloned_server', servers: [s0] } as unknown as ForkDb
-  const app = { image: 'app-a:1', relayImage: 'relay:1', containerName: 'fork-1' }
-  const { bound, servers } = await importDatabases(transfer, db, app)
-  assert.equal(bound, null, 'a server is bound with its isolation')
+  const servers = await importServers(transfer, [s0], 'relay:1')
   assert.deepEqual(probed, [{ user: USER, seed: { image: s0.spec.image, dir: MOUNT } }])
   const [server] = servers
   assert.ok(server && servers.length === 1)
@@ -166,7 +162,7 @@ test('a server image with a root-owned data mount is unpacked and served under t
   assert.deepEqual(copies, [
     {
       ...{ volume: 'app-a-s0', user: USER, seed: { image: 'relay:1', dir: '/tmp' } },
-      ...{ entry: 'kovo-clone', mountedAt: '/kovo-from/kovo-clone' },
+      ...{ entry: 'kovo-clone', mountedAt: '/kovo-from/kovo-clone', denied: 'ends_stream' },
     },
   ])
   const { copy, serve, volume } = await isolated(t, answersAll, server, 'relay:1')
@@ -187,7 +183,7 @@ test('a server image that chowned its data mount keeps its volume root', async t
   assert.deepEqual(copies, [
     {
       ...{ volume: 'app-a-s0', user: USER, seed: { image: 'db-a:1', dir: MOUNT } },
-      ...{ entry: '.', mountedAt: '/kovo-from' },
+      ...{ entry: '.', mountedAt: '/kovo-from', denied: 'ends_stream' },
     },
   ])
   const { copy, serve, volume } = await isolated(t, answersAll, server, 'relay:1')

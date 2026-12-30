@@ -97,7 +97,7 @@ function exposing(t: TestContext, proxyDir: string, signal: AbortSignal) {
   >[0]
   const input = {
     ...{ runId: 'run-a', forkId: FORK, container: 'kovo-lab-fork-a', forkNetwork: network },
-    ...{ peers: [], port: 3000, signal },
+    ...{ peers: [], bridges: new Map(), port: 3000, signal },
     binding: { kind: 'booted_run_proxy', proxyDir, proxyContainer: 'kovo-lab-proxy-a' },
     originBase: { scheme: 'http', host: '127.0.0.1', bind: '127.0.0.1' },
   } as const

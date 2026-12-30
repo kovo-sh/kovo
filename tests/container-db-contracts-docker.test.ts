@@ -597,7 +597,7 @@ for (const engine of TARGETS) {
           primary,
           primaryMounts: [{ kind: 'volume', name: sockets, target: '/sockets', readOnly: false }],
           servers: [],
-          ...{ replacedMounts: [], hostOwnedMounts: [] },
+          ...{ hostOwnedMounts: [] },
           siblings: new Set<string>(),
           externalBridgePeerIds: new Set<string>(),
           mountCache: new LabForkMountCache(),

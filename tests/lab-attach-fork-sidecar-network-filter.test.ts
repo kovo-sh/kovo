@@ -18,6 +18,7 @@ import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts
 import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 import { hostAttachForks, FRESH_STATE } from './helpers/fork-db-ports.ts'
+import { freezableEngine } from './helpers/whole-inspect.ts'
 
 const ORIGIN = 'http://127.0.0.1:18080'
 const RUN_ID = 'run-sidecar-net'
@@ -54,9 +55,11 @@ function engine(topology: Topology) {
           Networks: Object.fromEntries(Object.keys(topology).map(n => [n, {}])),
         },
       })
-    return assert.fail(`unexpected engine call: ${args.join(' ')}`)
+    // The stack is completed from the documents above.
+    const isWhole = verb === 'info' || (verb === 'inspect' && args[3] !== '--format')
+    return isWhole ? '' : assert.fail(`unexpected engine call: ${args.join(' ')}`)
   }
-  return { calls, docker }
+  return { calls, docker: freezableEngine(docker) }
 }
 
 async function forkReason(
@@ -82,7 +85,7 @@ async function forkReason(
   t.after(() => router.disposeAll())
   if (peers !== null) router.attestBridgePeers(RUN_ID, peers)
   const outcome = await router.portFor(RUN_ID, ORIGIN).fork(signal(), FRESH_STATE)
-  assert.equal(outcome.kind, 'unavailable')
+  assert.equal(outcome.kind, 'unavailable', JSON.stringify(outcome))
   return outcome.kind === 'unavailable' ? outcome.reason : ''
 }
 

@@ -35,6 +35,8 @@ import { FRESH_STATE, hostAttachForks } from './helpers/fork-db-ports.ts'
 import { VM_HOST, scratch } from './helpers/scripted-qemu.ts'
 import {
   NO_RUN_RELAYS,
+  appNetworkOf,
+  peerOn,
   REQUIRE_KVM,
   VM_CACHE,
   peerRouteOf,
@@ -69,7 +71,10 @@ describe('three attested sidecars beside the target', () => {
     const base = seen[0] ?? assert.fail('the coordinator asked for no eligibility')
     const doc = (Id: string, ip: string, port: string, mounts: readonly object[]) => ({
       ...{ Id, Config: { ExposedPorts: { [port]: {} } }, Mounts: mounts },
-      NetworkSettings: { Ports: {}, Networks: { [base.target.networkName]: { IPAddress: ip } } },
+      NetworkSettings: {
+        Ports: {},
+        Networks: { app: { NetworkID: appNetworkOf(base), IPAddress: ip } },
+      },
     })
     const bind = (Source: string, Destination: string) => ({ Type: 'bind', Source, Destination })
     const docs: Record<string, object> = {
@@ -82,10 +87,12 @@ describe('three attested sidecars beside the target', () => {
       const { live } = base.io
       const run = async (argv: readonly string[]): Promise<string> =>
         JSON.stringify(argv[0] === 'network' ? network() : { ...docs, ...changed }[argv.at(-1)!])
-      const peers = [MAIL, OOB, FRONT].map(container => ({
-        ...{ container, name: names[container]!, aliases: aliases[container]! },
-        attestedBy: 'sensors_descriptor' as const,
-      }))
+      const peers = [MAIL, OOB, FRONT].map(container =>
+        peerOn(base, {
+          ...{ container, name: names[container]!, aliases: aliases[container]! },
+          attestedBy: 'sensors_descriptor',
+        }),
+      )
       return {
         ...{ ...base, env: {} },
         io: { ...base.io, live: { ...live, exec: { ...live.exec, run } } },
@@ -115,7 +122,7 @@ describe('three attested sidecars beside the target', () => {
     const { relayed } = out.plan
     assert.ok(relayed.kind === 'run_services' && relayed.ext !== null)
     const live = [
-      { networkName: candidate.target.networkName, name: names[MAIL], ip: '10.89.0.7', port: 1025 },
+      { networkName: appNetworkOf(candidate), name: names[MAIL], ip: '10.89.0.7', port: 1025 },
     ]
     assert.deepEqual(relayed.peers, live, "the run's shared inbox is relayed to no clone")
   })

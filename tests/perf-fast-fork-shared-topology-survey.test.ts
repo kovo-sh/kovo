@@ -111,7 +111,7 @@ function engineOf(t: TestContext) {
   /** A fresh object per call, as every launch builds its own. */
   const inputOf = (over: Partial<IsolatedForkInput> = {}): IsolatedForkInput => ({
     ...{ runId: RUN, primary: { ...PRIMARY }, hostOwnedMounts: [] },
-    ...{ primaryMounts: [], replacedMounts: [], servers: [], mountCache, signal: signal() },
+    ...{ primaryMounts: [], servers: [], mountCache, signal: signal() },
     siblings: new Set<string>(),
     externalBridgePeerIds: new Set<string>(),
     ...over,

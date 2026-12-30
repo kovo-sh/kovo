@@ -9,7 +9,7 @@
  *     inspected on the live network (its host-known fronts folded in) and frozen into its `S_0` volume through its
  *     engine's registered `ClonedServerAdapter` (`lab-fork-cloned-server.ts`); {@link dropClonedForkServers}
  *     removes them when the run is disposed.
- *   - {@link admitIsolatedFork}: the ONE admission of every fork, whatever its engine (a SQLite / pool universe passes
+ *   - {@link admitIsolatedFork}: the ONE admission of every fork, whatever its engine (a stack without one passes
  *     no servers). It closes the stack around the primary (`lab-fork-stack-closure.ts`): every running container its forks
  *     have to clone beside it, over any number of networks and shared volumes. What the stack's own single copy of each
  *     source covers refuses nothing, and a stopped container writes nothing. Refused is what no copy covers: a primary
@@ -25,7 +25,6 @@
  *     attestation reads it, `lab-s0-forkability.ts`); {@link readmitIsolatedFork} asks the same again right before a
  *     fork runs and before a standby is handed over, and only ever answers a fault. Callers that ask the same at once
  *     share one survey, always one that started after each of them asked ({@link nextForkSurvey}).
- *   - {@link pgForkConnections}: the fork's DB connections, each live member's own database on its server's clone.
  */
 import { channel } from 'node:diagnostics_channel'
 import { isDeepStrictEqual } from 'node:util'
@@ -45,7 +44,6 @@ import type {
   ClonedServerLive,
   ClonedServerS0,
   ForkIo,
-  ForkIsolation,
   LabForkRelayImage,
 } from './lab-fork-cloned-server.ts'
 import { withFreezeLocks } from './lab-fork-freeze-lock.ts'
@@ -69,7 +67,6 @@ import type {
 } from './lab-s0-forkability.ts'
 import { MARIADB_ADAPTER, MYSQL_ADAPTER } from './lab-fork-mysql-server.ts'
 import { PG_ADAPTER } from './lab-fork-pg-server.ts'
-import type { LabUniverseMembers } from './lab-runner-types.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
 
 /** Every engine whose live servers a fork can clone (one adapter per connection engine). */
@@ -91,11 +88,6 @@ export interface LiveForkServer extends Pick<ClonedServerS0, 'spec' | 'adapter'>
   readonly identities: readonly ClonedServerLive[]
 }
 
-/** Every live server of a selected universe; none unless every member's engine has an adapter (else: a SQLite universe). */
-export type LiveForkServers =
-  | { readonly kind: 'none' }
-  | { readonly kind: 'servers'; readonly servers: readonly [LiveForkServer, ...LiveForkServer[]] }
-
 /** Every network `container` is on, by engine id: the server answers its names on each, wherever its clients are. */
 async function networksOf(
   { live: { exec } }: Pick<ForkIo, 'live'>,
@@ -114,17 +106,18 @@ const serverNetworks = z.object({
 })
 
 /**
- * Read every live server of a selected universe through its engine's registered adapter: each grouped by container and
+ * Read every live server of a target through its engine's registered adapter: each grouped by container and
  * inspected, on every network it is on, through its first member's identity.
  */
 export async function inspectForkServers(
   io: Pick<ForkIo, 'live'>,
   input: {
-    readonly live: LabUniverseMembers
+    /** Every live database on a server. */
+    readonly live: readonly ClonedServerLive[]
     readonly fronts: PgServerFronts
     readonly signal: AbortSignal
   },
-): Promise<LiveForkServers> {
+): Promise<readonly LiveForkServer[]> {
   const servers = new Map<
     string,
     {
@@ -134,7 +127,7 @@ export async function inspectForkServers(
   >()
   for (const conn of input.live) {
     const found = clonedServerAdapterFor(CLONED_SERVER_ADAPTERS, conn)
-    if (found.kind === 'none') return { kind: 'none' }
+    if (found.kind === 'none') throw new Error(`lab fork: no adapter clones ${conn.engine}`)
     const { adapter } = found
     const identity = adapter.liveOf(found.live)
     const group = servers.get(conn.container)
@@ -154,8 +147,7 @@ export async function inspectForkServers(
     const spec = await inspectClonedServerSpec(adapter, io.live.exec, at)
     inspected.push({ adapter, identities, spec })
   }
-  const [head, ...rest] = inspected
-  return head === undefined ? { kind: 'none' } : { kind: 'servers', servers: [head, ...rest] }
+  return inspected
 }
 
 /**
@@ -166,17 +158,16 @@ export async function freezeClonedForkServers(
   io: ForkIo,
   input: {
     readonly runId: string
-    readonly servers: readonly [LiveForkServer, ...LiveForkServer[]]
+    readonly servers: readonly LiveForkServer[]
     readonly signal: AbortSignal
   },
-): Promise<readonly [ClonedServerS0, ...ClonedServerS0[]]> {
+): Promise<readonly ClonedServerS0[]> {
   const { runId, signal } = input
-  const [first, ...others] = input.servers
   const freeze = ({ adapter, spec, identities }: LiveForkServer): Promise<ClonedServerS0> =>
     freezeServerS0(adapter, io, { runId, spec, identities, signal })
-  const frozen: [ClonedServerS0, ...ClonedServerS0[]] = [await freeze(first)]
+  const frozen: ClonedServerS0[] = []
   try {
-    for (const server of others) frozen.push(await freeze(server))
+    for (const server of input.servers) frozen.push(await freeze(server))
   } catch (err) {
     await dropClonedForkServers(io, runId, frozen).catch((dropErr: unknown) => {
       throw new AggregateError([err, dropErr], 'lab fork: S_0 freeze and its drop both failed')
@@ -232,12 +223,10 @@ export interface IsolatedForkInput {
   readonly runId: string
   readonly primary: { readonly name: string; readonly id: string }
   /**
-   * The primary's mounts, as it holds them, but the ones in `replacedMounts` and the host-minted FS sentinel: each
+   * The primary's mounts, as it holds them, but the host-minted FS sentinel: each
    * launches as the fork's own clone, a read-only one still `readonly` (a writer-free read-only volume is shared).
    */
   readonly primaryMounts: readonly AttachMount[]
-  /** The primary's mounts the fork never shares because its DB fork replaces them (the cloned SQLite data volume). */
-  readonly replacedMounts: readonly AttachMount[]
   /** The binds the host minted into the target's services (its FS sentinel): no fork copies them. */
   readonly hostOwnedMounts: readonly AttachMount[]
   /** The live servers `S_0` holds, or will: a plan reads them before any is dumped. */
@@ -292,10 +281,10 @@ async function surveyForkIsolation(
 /** A mount the caller read of the primary that the engine does not attest of it now, or null. */
 function movedMountOf(
   { members: [primary] }: ClosedStack,
-  { primaryMounts, replacedMounts }: IsolatedForkInput,
+  { primaryMounts }: IsolatedForkInput,
 ): string | null {
   const held = primary?.mounts ?? []
-  const lost = [...primaryMounts, ...replacedMounts].find(m => heldMountOf(held, m) === undefined)
+  const lost = primaryMounts.find(m => heldMountOf(held, m) === undefined)
   if (lost === undefined) return null
   const access = lost.readOnly ? 'read-only' : 'writable'
   return `primary ${primary?.name ?? ''} holds no ${access} mount at ${lost.target}`
@@ -578,7 +567,7 @@ async function liveMountRefusal(
   input: IsolatedForkInput,
   closure: StackClosure,
 ): Promise<ForkIsolationRefusal | null> {
-  const { primaryMounts, replacedMounts, mountCache, signal } = input
+  const { primaryMounts, mountCache, signal } = input
   const cached = await otherMountRefusal(io, input, closure, 'cached')
   const reached =
     cached.services === 'claimed' && cached.refusal !== null
@@ -588,7 +577,7 @@ async function liveMountRefusal(
   const written = primaryMounts.filter(m => !m.readOnly)
   const own = {
     primaryMounts: primaryMounts.filter(m => m.readOnly && !written.some(rw => sameSource(rw, m))),
-    livePgMounts: [...written, ...replacedMounts.filter(m => !m.readOnly)],
+    livePgMounts: written,
     otherMounts: [],
     unixSocketDirs: [],
     mountCache,
@@ -723,21 +712,6 @@ function shareRefusal(share: LiveMountShare): ForkIsolationRefusal | null {
     default:
       return assertNever(share)
   }
-}
-
-/** The fork's DB connections: each live member's own database (same identity) on its server's clone. */
-export function pgForkConnections(
-  live: LabUniverseMembers,
-  isolation: Pick<ForkIsolation, 'clones'>,
-): LabUniverseMembers {
-  const cloneOf = (container: string): string => {
-    const clone = isolation.clones.find(c => c.live.container === container)
-    if (clone === undefined) throw new Error(`lab fork: live server ${container} has no clone`)
-    return clone.container
-  }
-  const [head, ...rest] = live.map(conn => ({ ...conn, container: cloneOf(conn.container) }))
-  if (head === undefined) throw new Error('lab fork: a universe has no members')
-  return [head, ...rest]
 }
 
 /** The attach proxy and mount copy image: the run's lab proxy image override (`KOVO_LAB_PROXY_IMAGE`), else the default. */

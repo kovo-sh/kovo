@@ -78,6 +78,8 @@ export interface ForkIsolation {
   readonly network: string
   /** The bridges in place of the primary's other networks, which its app joins before it starts (`runOnBridges`). */
   readonly appBridges: readonly BridgeEndpoint[]
+  /** Which bridge stands in for each live network. */
+  readonly bridges: MirroredBridges
   readonly clones: readonly { readonly live: ClonedServerLive; readonly container: string }[]
   /** Per frozen sibling the clone answering its names there. */
   readonly siblings: readonly OpaqueSiblingClone[]
@@ -161,8 +163,7 @@ async function cloneServerS0(
         kind: 'volume',
         ...{ volumeName, volumeNonce: '', baselineVolume: null, dataDir, user },
       } as const
-      const content = { kind: 'whole' } as const
-      const copy = { into, fromVolume: s0.volume, imageName: image, labels, context, content }
+      const copy = { into, fromVolume: s0.volume, imageName: image, labels, context }
       return copyIntoLabVolumeClone(docker, copy, signal)
     }
     case 'clone_subpath': {
@@ -310,7 +311,7 @@ export async function startForkIsolation(
   const { helperImage, env, readyTimeoutMs, siblings } = input
   const beside = { siblings, bridges, sources, helperImage, env, readyTimeoutMs, signal }
   const started = await startOpaqueSiblingClones(io, beside, ledger)
-  const isolation = { network, appBridges, clones, siblings: started.clones, resolver }
+  const isolation = { network, appBridges, bridges, clones, siblings: started.clones, resolver }
   const joinPrimary = async (container: string): Promise<ForkIsolation> => {
     const networks = [network, ...appBridges.map(({ bridge }) => bridge)]
     const joined = await started.joinPrimary(container, networks)

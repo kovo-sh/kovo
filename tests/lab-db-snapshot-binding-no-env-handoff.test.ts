@@ -228,15 +228,15 @@ describe('introspect-first lab DB discovery', () => {
   })
 })
 
-describe('a fork that left out the private SQLite of a sidecar or of its primary', () => {
-  const SIDECAR_GAP: LabDbGap = {
+describe('a fork that left a database out', () => {
+  const DSN_GAP: LabDbGap = {
     permanence: 'standing',
-    reason: 'sibling_private_sqlite_unobserved',
+    reason: 'dsn_unread',
     detail: 'sqlite@555555555555: /state/s.db',
   }
-  const PRIMARY_GAP: LabDbGap = {
+  const EMPTY_GAP: LabDbGap = {
     permanence: 'standing',
-    reason: 'primary_sqlite_unobserved',
+    reason: 'no_tables',
     detail: 'sqlite@aaaaaaaaaaaa: /srv/app-a/libs/captcha.sq3',
   }
   /** A fork's port as a run binds it, over the clone of its one database server. */
@@ -258,7 +258,7 @@ describe('a fork that left out the private SQLite of a sidecar or of its primary
   const targets = [{ table: 'invoices', pk: '1', owner: null }]
   const ownership = { personas: [] }
 
-  for (const gap of [SIDECAR_GAP, PRIMARY_GAP])
+  for (const gap of [DSN_GAP, EMPTY_GAP])
     test(`refuses every whole-lab read by ${gap.reason}, and answers the ones its server holds`, async () => {
       const port = forkPort([gap])
       const named = `${gap.reason}: ${gap.detail}`
@@ -273,7 +273,7 @@ describe('a fork that left out the private SQLite of a sidecar or of its primary
       assert.equal(captured.capture.kind, 'complete', JSON.stringify(captured.capture))
       const planted = await port.capturePlant(0, targets, ownership, signal)
       assert.equal(planted.capture.kind, 'complete', JSON.stringify(planted.capture))
-      // A table no verified database holds may be in the file left out.
+      // A table no verified database holds may be in the one left out.
       const elsewhere = [{ table: 'grants', pk: '1', owner: null }]
       const missing = await port.capture(elsewhere, ownership, signal)
       assert.deepEqual(missing.capture, { kind: 'refused', reason })

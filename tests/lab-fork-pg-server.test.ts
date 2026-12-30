@@ -692,6 +692,7 @@ async function exposable(t: TestContext, h: ReturnType<typeof harness>, forkNetw
   const proxyContainer = 'kovo-lab-proxy-0011aabb'
   const input = {
     ...{ runId: 'run-iso', forkId: 'kovo_fork_a', container, forkNetwork, port: 3000 },
+    bridges: new Map([[LIVE_NET, forkNetwork]]),
     binding: { kind: 'booted_run_proxy', proxyDir, proxyContainer },
     originBase: { scheme: 'http', host: '127.0.0.1', bind: '127.0.0.1' },
     signal: signal(),
@@ -726,7 +727,7 @@ test('exposeFork joins the run proxy to the bridge, dials the fork address on it
   assert.deepEqual(h.engine.removedNetworks, [iso.network])
 })
 
-test('exposeFork never joins a proxy admission already bridged, by its name or its id', async t => {
+test('exposeFork never joins a proxy admission already bridged there, by its name or its id', async t => {
   const network = 'kovo-lab-forknet-0011aabbccdd'
   for (const peer of [
     { name: 'kovo-lab-proxy-0011aabb', container: 'f'.repeat(64) },
@@ -736,10 +737,19 @@ test('exposeFork never joins a proxy admission already bridged, by its name or i
     h.engine.networks.push(network)
     const x = await exposable(t, h, network)
     const ledger: ForkLedger = { runId: 'run-iso', created: [] }
-    const peers = [{ ...peer, aliases: ['kovo-egress'], attestedBy: 'run_egress_sink' as const }]
-    await exposeFork(h.io, { ...x.input, peers }, ledger, x.lifetime)
+    const on = (live: string) => {
+      const aliases = ['kovo-egress']
+      const endpoints = [{ network: live as LiveNetworkId, aliases }]
+      return [{ ...peer, aliases, endpoints, attestedBy: 'run_egress_sink' as const }]
+    }
+    await exposeFork(h.io, { ...x.input, peers: on(LIVE_NET) }, ledger, x.lifetime)
     assert.deepEqual(h.engine.connects, [])
     assert.deepEqual(ledger.created, [], 'the peer endpoint is already in the isolation ledger')
+    // On another bridge of the fork alone, it could not dial the app.
+    const bridges = new Map([...x.input.bridges, ['net-backend', 'kovo-lab-forknet-bb']])
+    const beside = { ...x.input, bridges, peers: on('net-backend') }
+    await exposeFork(h.io, beside, ledger, x.lifetime)
+    assert.deepEqual(h.engine.connects, [['network', 'connect', network, x.proxyContainer]])
   }
 })
 
@@ -991,7 +1001,7 @@ async function admit(
   const admission = await admitIsolatedFork(h.io, {
     ...input,
     servers,
-    ...{ replacedMounts: [], hostOwnedMounts: [] },
+    ...{ hostOwnedMounts: [] },
     siblings: new Set<string>(),
     externalBridgePeerIds: new Set<string>(),
     mountCache: new LabForkMountCache(),

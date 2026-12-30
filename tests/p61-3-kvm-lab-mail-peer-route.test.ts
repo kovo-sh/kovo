@@ -61,6 +61,8 @@ import type { Namespace } from './helpers/podman-shim.ts'
 import { VM_HOST, scratch } from './helpers/scripted-qemu.ts'
 import {
   NO_RUN_RELAYS,
+  appNetworkOf,
+  peerOn,
   REQUIRE_KVM,
   VM_CACHE,
   peerRouteOf,
@@ -232,7 +234,7 @@ describe('the route to a rootless Podman bridge', () => {
     relays: Partial<RunRelayLookup>,
   ) => {
     const peer = { container: doc.Id, name: 'sidecar-mail', aliases: ['lab-mail'] }
-    const peers = [{ ...peer, attestedBy: 'sensors_descriptor' as const }]
+    const peers = [peerOn(candidate, { ...peer, attestedBy: 'sensors_descriptor' })]
     return eligibleOn(
       HOST,
       {
@@ -250,7 +252,7 @@ describe('the route to a rootless Podman bridge', () => {
     Mounts: object[] = [],
   ) => ({
     ...{ Id: MAIL, Config: { ExposedPorts: ports }, Mounts },
-    NetworkSettings: { Networks: { [candidate.target.networkName]: { IPAddress: ip } } },
+    NetworkSettings: { Networks: { app: { NetworkID: appNetworkOf(candidate), IPAddress: ip } } },
   })
 
   it('leads to the exposed TCP ports of a container address in its subnet, and nowhere else', async t => {
@@ -260,7 +262,7 @@ describe('the route to a rootless Podman bridge', () => {
       withPeer(candidate, docOf(candidate, ip, exposed), routedBy(candidate, ROUTE))
     const out = await at('10.89.6.7')
     assert.ok(out.kind === 'eligible' && out.plan.relayed.kind === 'run_services')
-    const { networkName } = candidate.target
+    const networkName = appNetworkOf(candidate)
     const { peers, peerTransports } = out.plan.relayed
     assert.deepEqual(peers, [{ networkName, name: 'sidecar-mail', ip: '10.89.6.7', port: 1025 }])
     assert.deepEqual([...peerTransports.keys()], [networkName])
@@ -276,17 +278,19 @@ describe('the route to a rootless Podman bridge', () => {
       const outside = `peer IP outside bridge subnet: ${ip} is no container address of 10.89.6.0/24`
       assert.deepEqual(await at(ip), cold(outside))
     }
-    assert.deepEqual(await at(''), cold(`no IP on network ${candidate.target.networkName}`))
+    assert.deepEqual(await at(''), cold(`no IP on network ${appNetworkOf(candidate)}`))
     assert.deepEqual(await at('10.89.6.7', {}), cold('declares no TCP port'))
   })
 
   it('keeps the run cold with every peer it does not lead to, and what each one lacks', async t => {
     const candidate = await candidateOf(t)
     const ids = { mail: MAIL, idp: 'b'.repeat(64), oob: FRONT }
-    const peers = Object.entries(ids).map(([name, container]) => ({
-      ...{ container, name: `sidecar-${name}`, aliases: [] },
-      attestedBy: 'sensors_descriptor' as const,
-    }))
+    const peers = Object.entries(ids).map(([name, container]) =>
+      peerOn(candidate, {
+        ...{ container, name: `sidecar-${name}`, aliases: [] },
+        attestedBy: 'sensors_descriptor',
+      }),
+    )
     /** The eligibility of `app-a` whose sidecars are at these addresses, exposing these ports. */
     const withAll = (
       at: Record<keyof typeof ids, readonly [string, object]>,

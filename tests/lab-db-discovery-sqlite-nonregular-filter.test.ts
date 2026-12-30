@@ -1,7 +1,7 @@
 /**
  * An env path that is a directory, socket or FIFO is never a SQLite candidate. A container that declares SQLite names
- * many bare absolute paths in its env (config dirs, data dirs, a socket); each one kept as a database made the fork
- * refuse with `db_connections_ambiguous`. Hermetic: `test` and `od` are the host's real POSIX binaries over a temp tree
+ * many bare absolute paths in its env (config dirs, data dirs, a socket); each one kept as a database would be one no
+ * fork can read. Hermetic: `test` and `od` are the host's real POSIX binaries over a temp tree
  * mirroring the container paths. The same commands on real images: `lab-db-discovery-sqlite-nonregular-docker.test.ts`.
  */
 import assert from 'node:assert/strict'
@@ -15,7 +15,6 @@ import { after, describe, test } from 'node:test'
 import type { DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
 import { sqliteCandidateFiles } from '../src/server/runtime/lab/lab-db-discovery.ts'
 import { labDbConnections } from '../src/server/runtime/lab/lab-db-plant-startup.ts'
-import { selectForkDbConnections } from '../src/server/runtime/lab/lab-fork-db-env.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
@@ -26,7 +25,6 @@ const signal = new AbortController().signal
 const DB = '/app/database/sqlite/database.sqlite'
 const DIRS = ['/config', '/data', '/usr/local/etc/php']
 const SOCKET = '/run/oob/oob.sock'
-const AMBIGUOUS = { kind: 'unavailable', reason: 'db_connections_ambiguous' }
 
 /** A container filesystem under a host temp dir; `missing` names the binaries its image does not ship. */
 function container(missing: readonly string[] = []) {
@@ -79,7 +77,7 @@ describe('non-regular env paths are never SQLite candidates', () => {
     ['a real SQLite file', writeSqlite],
     ['an empty regular file', (file: string) => writeFileSync(file, '')],
   ] as const)
-    test(`${name} beside directories and a socket is the one connection a fork selects`, async t => {
+    test(`${name} beside directories and a socket is the one database a fork has`, async t => {
       const c = container()
       write(c.host(DB))
       const server = createServer()
@@ -94,10 +92,6 @@ describe('non-regular env paths are never SQLite candidates', () => {
       const conns = await c.connections()
       const only = { engine: 'sqlite', container: 'ctr-app', file: DB } as const
       assert.deepEqual(conns, [only])
-      assert.deepEqual(selectForkDbConnections({ conns, gaps: [] }), {
-        kind: 'selected',
-        sql: { kind: 'sql', connections: [only], gaps: [] },
-      })
     })
 
   test('a symlink to a SQLite file is kept; one to a directory is dropped', async () => {
@@ -144,13 +138,13 @@ describe('non-regular env paths are never SQLite candidates', () => {
     assert.deepEqual(await sqliteCandidateFiles('ctr-app', files, named, signal), files)
   })
 
-  test('two genuine SQLite files still refuse the fork as ambiguous', async () => {
+  test('two genuine SQLite files are two databases', async () => {
     const c = container()
     writeSqlite(c.host(DB))
     writeSqlite(c.host('/data/second.sqlite'))
     c.env.push('SECOND_PATH=/data/second.sqlite', 'CONFIG_PATH=/config')
     const conns = await c.connections()
-    assert.equal(conns.length, 2)
-    assert.deepEqual(selectForkDbConnections({ conns, gaps: [] }), AMBIGUOUS)
+    const files = conns.map(conn => (conn.engine === 'sqlite' ? conn.file : conn.engine))
+    assert.deepEqual(files.sort(), [DB, '/data/second.sqlite'].sort())
   })
 })

@@ -106,8 +106,8 @@ export const SCRIPTED_HOST: ContainerHost = {
 }
 
 /**
- * {@link inspectingWhole} of an engine that can freeze: it pauses and resumes containers, finds no changed rootfs and no
- * health check, and digests each volume its own way.
+ * {@link inspectingWhole} of an engine that can freeze: it pauses and resumes containers, finds no changed rootfs, no
+ * health check and no damaged SQLite file, and digests each volume its own way.
  */
 export function freezableEngine(inner: DockerRunner): DockerRunner {
   const paused = new Set<string>()
@@ -123,6 +123,8 @@ export function freezableEngine(inner: DockerRunner): DockerRunner {
     if (verb === 'image' && ids[0] === 'inspect') return '{}'
     // The owner audit found every entry its user's.
     if (argv.some(arg => arg.includes('const foreign = path'))) return 'null'
+    // SQLite found nothing wrong in a file nobody made.
+    if (verb === 'exec' && argv.includes('--experimental-sqlite')) return 'whole'
     return argv.some(arg => arg.startsWith('kovo-lab-s0read-'))
       ? createHash('sha256')
           .update(argv.filter(arg => arg.startsWith('type=')).join())

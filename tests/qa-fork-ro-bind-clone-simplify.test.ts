@@ -76,7 +76,6 @@ function harness(t: TestContext, mountArgs: readonly string[]) {
   const input = {
     ...{ runId: RUN, primary: PRIMARY, servers: [], hostOwnedMounts: [] },
     primaryMounts: readableMountsOfArgs(mountArgs),
-    replacedMounts: [],
     siblings: new Set<string>(),
     externalBridgePeerIds: new Set<string>(),
     mountCache: new LabForkMountCache(),

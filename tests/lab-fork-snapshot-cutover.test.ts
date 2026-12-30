@@ -30,8 +30,10 @@ import {
 } from '../src/server/orchestration/run-fork-prewarm.ts'
 import { eligibleOn, hostForkSnapshots } from '../src/server/runtime/lab/lab-fork-snapshot-host.ts'
 import type { RunRelayLookup } from '../src/server/runtime/lab/lab-fork-snapshot-host.ts'
-import type { ForkPgResolverPlan } from '../src/server/runtime/lab/lab-fork-pg-bridge.ts'
-import type { PgForkBridgePeer } from '../src/server/runtime/lab/lab-fork-pg-peers.ts'
+import type {
+  ForkBridgePeer,
+  ForkPgResolverPlan,
+} from '../src/server/runtime/lab/lab-fork-pg-bridge.ts'
 import { mintLabFsSentinel, removeLabFsSentinel } from '../src/server/runtime/lab/oss-onboarder.ts'
 import { parseLabBridgeIpv4 } from '../src/server/runtime/lab/sandbox-rule-dns.ts'
 import { hashFrozenStateDigest } from '../src/server/runtime/lab/lab-s0-universe.ts'
@@ -565,8 +567,8 @@ describe('the eligibility of a run on this host', () => {
     spec: { emit } as unknown as SinkholeSpec,
   } as const
   const peer = { container: 'c'.repeat(64), name: 'app-a-relay', aliases: ['relay'] }
-  const bridging = (...attestedBy: readonly PgForkBridgePeer['attestedBy'][]) => ({
-    peers: attestedBy.map(by => ({ ...peer, attestedBy: by })),
+  const bridging = (...attestedBy: readonly ForkBridgePeer['attestedBy'][]) => ({
+    peers: attestedBy.map(by => ({ ...peer, attestedBy: by, endpoints: [] })),
   })
 
   it('stays on cold Docker for whatever no clone of the run can stand in for', async t => {

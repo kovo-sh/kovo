@@ -12,12 +12,17 @@ import http from 'node:http'
 import type { IncomingMessage } from 'node:http'
 import { PassThrough, Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
+import { brandAcrossModuleCopies } from '../../core/js/module-copy-brand.ts'
 
 /** Docker Engine 26, the oldest one Kovo accepts: the first that mounts a folder of a volume. */
 const API = '/v1.45'
 
 /** The engine said no. `message` may hold text of the lab: for the gate's own log only. */
 export class EngineError extends Error {
+  static {
+    brandAcrossModuleCopies(this, 'EngineError')
+  }
+
   readonly status: number
 
   constructor(status: number, call: string, detail: string) {

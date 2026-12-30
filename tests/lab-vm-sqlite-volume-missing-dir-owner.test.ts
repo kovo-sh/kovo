@@ -2,9 +2,12 @@
  * `app-a` runs as `10001` with `WORKDIR /data` on a SQLite volume, and no layer of its image holds `/data`. Rootless Podman
  * gives that volume to the app's user; a guest's Docker leaves its root `0:0`, where no unprivileged writer can put a copy.
  *
- *   (1) `$0`, no engine: where each kind of image's volume is copied, and how the app then mounts it;
- *   (2) the exact probe that tells them apart, on a real Docker engine (`KOVO_REQUIRE_DOCKER_TESTS=1`: a missing one fails);
- *   (3) with `KOVO_REQUIRE_KVM_TESTS=1`, the real thing: rootless Podman, a real guest, an unreadable secrets volume and three
+ * A SQLite volume is copied as any mount of the app is, whatever its image ships. The data volume of a server may keep the
+ * root its image seeds (`kvm-nonroot-db-volume-subpath.test.ts`):
+ *
+ *   (1) the exact probe that tells the two roots apart, on a real Docker engine (`KOVO_REQUIRE_DOCKER_TESTS=1`: a missing
+ *       one fails);
+ *   (2) with `KOVO_REQUIRE_KVM_TESTS=1`, the real thing: rootless Podman, a real guest, an unreadable secrets volume and three
  *       attested sidecars, one of them bound to a canary broker. A missing `/dev/kvm`, `podman` or image FAILS it.
  *
  * @landing-docker-images python:3.12-alpine node:24-bookworm-slim alpine:3.24.0
@@ -34,13 +37,8 @@ import {
 import { runEngineArgv } from '../src/server/runtime/lab/container-engine-runner.ts'
 import type { DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
 import { discoverAttachLiveDbs } from '../src/server/runtime/lab/lab-fork-adapter-attach.ts'
-import type { ForkDb } from '../src/server/runtime/lab/lab-fork-launch-pipeline.ts'
 import { hostForkSnapshots } from '../src/server/runtime/lab/lab-fork-snapshot-host.ts'
-import {
-  importDatabases,
-  seededRootProbeArgv,
-} from '../src/server/runtime/lab/lab-fork-snapshot-pod.ts'
-import { forkVolumeMountArgs } from '../src/server/runtime/lab/lab-fork-volume-clone.ts'
+import { seededRootProbeArgv } from '../src/server/runtime/lab/lab-fork-snapshot-pod.ts'
 import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { ContainerSupervisor } from '../src/server/runtime/sandbox/container-supervisor.ts'
@@ -55,73 +53,7 @@ import {
 
 const exec = promisify(execFile)
 const USER = '10001:10001'
-const LIVE = {
-  ...{ kind: 'volume', volumeName: 'app-a_data', volumeNonce: '', dataDir: '/data' },
-  ...{ baselineVolume: null, user: USER },
-} as const
-const SQLITE: ForkDb = {
-  kind: 'sqlite',
-  s0: {
-    file: '/data/s0.db',
-    live: { engine: 'sqlite', container: 'app-a', file: '/data/app.db' },
-    copy: { kind: 'volume', liveVolume: LIVE.volumeName, volume: 'app-a-s0' },
-  } as Extract<ForkDb, { kind: 'sqlite' }>['s0'],
-  staging: {
-    kind: 'in_place',
-    rewrite: { kind: 'exact_volume_clone', volume: LIVE, liveFile: '/data/app.db' },
-  } as Extract<ForkDb, { kind: 'sqlite' }>['staging'],
-}
-
-describe('the SQLite volume of a pod', () => {
-  type Transfer = Parameters<typeof importDatabases>[0]
-  async function imported(root: Awaited<ReturnType<Transfer['seededRoot']>>) {
-    const copies: Parameters<Transfer['volume']>[0][] = []
-    const probed: Parameters<Transfer['seededRoot']>[0][] = []
-    const transfer: Transfer = {
-      volume: async copy => void copies.push(copy),
-      seededRoot: async asked => {
-        probed.push(asked)
-        return root
-      },
-    }
-    const app = { image: 'app-a:1', relayImage: 'relay:1', containerName: 'fork-1' }
-    const { bound } = await importDatabases(transfer, SQLITE, app)
-    assert.ok(bound?.volume.kind === 'clone')
-    const { live, cloneName, layout } = bound.volume
-    const mount = ['--mount', 'type=volume,source=app-a_data,target=/data']
-    assert.deepEqual(probed, [{ user: USER, seed: { image: 'app-a:1', dir: '/data' } }])
-    assert.deepEqual(bound.sql, {
-      kind: 'sql',
-      connections: [{ engine: 'sqlite', container: 'fork-1', file: '/data/app.db' }],
-      gaps: [],
-    })
-    return { copies, mount: forkVolumeMountArgs(mount, live, cloneName, layout)[1] }
-  }
-
-  it('keeps the root an image that ships the directory seeds, owner and all', async () => {
-    assert.deepEqual(await imported('own'), {
-      copies: [
-        {
-          ...{ volume: 'app-a-s0', user: USER, seed: { image: 'app-a:1', dir: '/data' } },
-          ...{ entry: '.', mountedAt: '/kovo-from' },
-        },
-      ],
-      mount: 'type=volume,source=app-a-s0,target=/data',
-    })
-  })
-
-  it('is laid out as an app mount where the image seeds a root the user does not own', async () => {
-    assert.deepEqual(await imported('foreign'), {
-      copies: [
-        {
-          ...{ volume: 'app-a-s0', user: USER, seed: { image: 'relay:1', dir: '/tmp' } },
-          ...{ entry: 'kovo-clone', mountedAt: '/kovo-from/kovo-clone' },
-        },
-      ],
-      mount: 'type=volume,source=app-a-s0,target=/data,volume-subpath=kovo-clone',
-    })
-  })
-
+describe('the root a guest gives the data volume of a server', () => {
   it('is probed by a container with no user but its own and no capability', () => {
     const argv = seededRootProbeArgv({ user: USER, seed: { image: 'app-a:1', dir: '/data' } })
     assert.equal(assertSandboxRuleArgv(argv, 'lab'), 'run')
@@ -177,6 +109,7 @@ class App(http.server.BaseHTTPRequestHandler):
         try:
             if words[0] == "add": sql("INSERT INTO notes (body) VALUES ('added')")
             body = json.dumps([row[0] for row in sql("SELECT body FROM notes ORDER BY id")])
+            if words[0] == "secrets": body = str(os.listdir('/secrets'))
             if words[0] == "root": body = f"{os.stat('/data').st_uid} {os.getcwd()} {sorted(os.listdir('/data/files'))}"
             if words[0] == "get": body = urllib.request.urlopen(f"http://{words[1]}:{words[2]}/", timeout=10).read().decode()
         except Exception as e: body = "failed: " + repr(e)
@@ -221,6 +154,7 @@ async function clonesOfAppA(t: TestContext): Promise<void> {
   const podman = async (...args: string[]) => (await exec('podman', args)).stdout.trim()
   const cold = published(t, 'lab.fork.snapshot_cold_docker_only')
   const captured = published(t, 'lab.fork.vm_template_captured')
+  const leftOut = published(t, 'lab.fork.snapshot_entries_left_out')
   const served = published(t, 'lab.fork.vm_clone_served')
   const runId = `sqlown-${process.pid}-${Date.now().toString(36)}`
   const [dir, sockets] = [mkdtempSync(join(VM_CACHE, 'app-')), mkdtempSync('/var/tmp/kvs-')]
@@ -337,6 +271,7 @@ async function clonesOfAppA(t: TestContext): Promise<void> {
   const forks = await Promise.all([open(), open()])
   assert.deepEqual(cold, [], 'snapshot_cold_docker_only === 0')
   assert.equal(captured.length, 1)
+  assert.deepEqual(leftOut, [{ by: 1, runId, volume: secrets, entries: 1 }], 'told, never read')
   assert.ok(served.length > 0, 'vm_clone_served > 0')
   const gateway = await podman(
     ...['network', 'inspect', '--format', '{{(index .Subnets 0).Gateway}}', net],
@@ -348,6 +283,7 @@ async function clonesOfAppA(t: TestContext): Promise<void> {
     assert.equal(entropy.kind, 'template_clone')
     assert.equal(await ask(at), ROWS)
     assert.equal(await ask(at, '/root'), ROOT, 'its own directory, as on Podman')
+    assert.equal(await ask(at, '/secrets'), '[]', 'what the live app was denied is not there')
     for (const [alias, on] of [
       ['sidecar-mail', 1025],
       ['sidecar-idp', 9000],

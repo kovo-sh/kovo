@@ -130,10 +130,10 @@ async function liveAndClone(t: TestContext, flags: readonly string[], request: s
   if (closure.kind === 'unsettled') assert.fail(`${closure.fault}: ${closure.detail}`)
   const { stack } = closure
   const outcome = await freezeStackS0(io, {
-    ...{ ...attested, stack, helperImage: IMAGE, host: LOCAL_CONTAINER_HOST },
+    ...{ ...attested, stack, databases: [], helperImage: IMAGE, host: LOCAL_CONTAINER_HOST },
     app: { mounts: [], primaryUser: { kind: 'non_root', user: '1000:1000' } },
   })
-  if (outcome.kind === 'refused') assert.fail(`refused ${outcome.reason}: ${outcome.detail}`)
+  if (outcome.kind !== 'frozen') assert.fail(JSON.stringify(outcome))
   const { siblings, held, sources: frozen } = outcome.s0
   cleanup.defer(() => dropOpaqueS0(io, runId, held))
   const copies: AttachForkVolumeClone[] = []

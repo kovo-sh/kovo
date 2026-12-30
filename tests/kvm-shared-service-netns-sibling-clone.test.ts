@@ -272,8 +272,8 @@ test('the pod starts a backend of the primary after the app and before the app i
   const candidate = {
     ...{ runId: 'run-netns', io, env: {}, relayImage: RELAY, peers: [], sentinelSpec: undefined },
     s0: {
-      ...{ sql: { kind: 'none' }, sources: new Map(), appNetworks: [NET] },
-      app: { user: '1000:1000', mounts: [] },
+      ...{ servers: [], observers: [], sources: new Map(), appNetworks: [NET] },
+      app: { id: FRONT.id, user: '1000:1000', rootfs: { kind: 'own_image' }, mounts: [] },
       siblings: [frozen('backend', { kind: 'primary' }, serves(8000))],
     },
     target: {
@@ -415,10 +415,10 @@ test('real engine: a backend in the network of front is frozen, cloned and answe
   )
   const outcome = await freezeStackS0(io, {
     ...{ runId, stack: survey.stack, hostOwnedMounts: [], helperImage: IMAGE, ...attestation },
-    ...{ host: LOCAL_CONTAINER_HOST, mountCache: new LabForkMountCache() },
+    ...{ host: LOCAL_CONTAINER_HOST, mountCache: new LabForkMountCache(), databases: [] },
     app: { mounts: [], primaryUser: { kind: 'non_root', user: '1000:1000' } },
   })
-  if (outcome.kind === 'refused') assert.fail(`refused ${outcome.reason}: ${outcome.detail}`)
+  if (outcome.kind !== 'frozen') assert.fail(JSON.stringify(outcome))
   const { siblings, held } = outcome.s0
   cleanup.defer(() => dropOpaqueS0(io, runId, held))
   const readiness = new Map(siblings.map(s => [s.live.name, s.readiness]))

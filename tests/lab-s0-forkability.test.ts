@@ -160,7 +160,7 @@ function surveyed(t: TestContext, topology: ShimTopology, opts: Surveyed = {}) {
     runId: RUN,
     primary: { name: web.name, id: web.id },
     primaryMounts,
-    ...{ replacedMounts: [], hostOwnedMounts: [], servers: [] },
+    ...{ hostOwnedMounts: [], servers: [] },
     siblings: new Set(opts.frozen ?? []),
     externalBridgePeerIds: new Set<string>(),
     mountCache,
@@ -1002,7 +1002,6 @@ describe('S_0 forkability through the coordinators', { concurrency: true }, () =
           networkIdentity: { kind: 'service_aliases' },
         },
         primaryContainer: { name, id },
-        primaryData: { kind: 'none' },
         ...{ proxyContainer: 'kovo-lab-proxy-0a', proxyDir: '/nonexistent' },
         ...{ liveOrigin: ORIGIN, internalPort: 3000 },
         ...{ healthPath: '/', healthTimeoutMs: 1_000 },
@@ -1279,18 +1278,20 @@ describe('S_0 forkability through the coordinators', { concurrency: true }, () =
     assert.equal(faultOf(await lab.read()), 's0_freeze_refused')
   })
 
-  test('a DB holder named by a short id or a name is the primary it inspects as', async t => {
+  test('a DB holder named by its id or its name is the primary it inspects as', async t => {
     const ports = [{ container: 3000, host: 3000 }]
-    const web = plain('web', { ports, env: [] })
+    const web = plain('web', { ports, env: [], tmpfs: { '/data': '' } })
     const db = (container: string, file: string): DbConnection => ({
       ...{ engine: 'sqlite', container, file },
     })
-    const conns = [db(web.id.slice(0, 12), '/data/a.db'), db(web.name, '/data/b.db')]
-    const h = attachPort(t, { ...stack(['web']), containers: [web] }, ORIGIN, conns)
-    assert.deepEqual(standingOf(await h.port.forkability(t.signal)), {
-      reason: 'db_connections_ambiguous',
-      topology: { kind: 'primary', primary: { containerId: web.id, composeOneOff: false } },
-    })
+    for (const holder of [web.id, web.name]) {
+      const conns = [db(holder, '/data/a.db')]
+      const h = attachPort(t, { ...stack(['web']), containers: [web] }, ORIGIN, conns)
+      assert.deepEqual(standingOf(await h.port.forkability(t.signal)), {
+        reason: 'sqlite_tmpfs_unshareable',
+        topology: { kind: 'primary', primary: { containerId: web.id, composeOneOff: false } },
+      })
+    }
   })
 
   test('a primary on several networks is never refused for them: what is on each one is for S_0 to hold', async t => {
@@ -1323,19 +1324,22 @@ describe('S_0 forkability through the coordinators', { concurrency: true }, () =
     const runId = `${RUN}-shared`
     const { origin, port } = await hostNative(t)
     const full = stack(['web'])
-    const web = { ...serviceOf(full, 'web'), env: [], ports: [{ container: 3000, host: port }] }
+    const web = {
+      ...{ ...serviceOf(full, 'web'), env: [], ports: [{ container: 3000, host: port }] },
+      tmpfs: { '/app/ram': '' },
+    }
     const shim = dockerShim(t, { ...full, containers: [web] })
     const stateDir = mkdtempSync(join(tmpdir(), 'kovo-s0-runner-'))
     t.after(() => rmSync(stateDir, { recursive: true, force: true }))
     const engine = dockerOf(t, shim)
-    // The shim runs nothing inside a container: this one holds two SQLite files no fork can tell apart.
+    // The shim runs nothing inside a container: this one holds a SQLite file in memory, of which no fork gets a true copy.
     const docker: DockerRunner = async (argv, signal) =>
-      argv[0] === 'exec' && argv.includes('find') ? '/app/a.db\n/app/b.db\n' : engine(argv, signal)
+      argv[0] === 'exec' && argv.includes('find') ? '/app/ram/a.db\n' : engine(argv, signal)
     const runner = new LabRunner({ docker, stateDir })
     t.after(() => disposeRunScope(runId))
     const attach = runner.forkPortFor(runId, { kind: 'attach_origin', origin })
     const first = await attach.forkability(t.signal)
-    assert.equal(standingOf(first).reason, 'db_connections_ambiguous')
+    assert.equal(standingOf(first).reason, 'sqlite_tmpfs_unshareable')
     const booted = runner.forkPortFor(runId, { kind: 'lab' })
     assert.equal(faultOf(await booted.forkability(t.signal)), 'template_retargeting')
     assert.deepEqual(bareRefusal(await booted.fork(t.signal, FRESH_STATE)), {

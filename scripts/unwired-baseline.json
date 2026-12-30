@@ -62,10 +62,6 @@
     "src/server/remediation/github-repo-sync.ts::measureDirectoryBytes",
     "src/server/run-safety-budgets.ts::WITNESS_FLIGHT_MAX_STRUCTURAL_NODES",
     "src/server/run-safety-budgets.ts::WITNESS_RESPONSE_MAX_JSON_LEAVES",
-    "src/server/runtime/lab/lab-fork-db-rebind.ts::checkFrozenSqlite",
-    "src/server/runtime/lab/lab-fork-db-rebind.ts::planPhysicalObservers",
-    "src/server/runtime/lab/lab-fork-db-rebind.ts::rebindForkSql",
-    "src/server/runtime/lab/lab-s0-universe.ts::forkSqlStateOf",
     "src/server/runtime/llm/token-telemetry.ts::getTrackedRunTelemetryCount",
     "src/server/runtime/sandbox/untrusted-compute-pool.ts::closeSharedUntrustedComputePool",
     "src/server/runtime/sandbox/worker-backend.ts::WORKER_SESSION_LABEL",
@@ -151,30 +147,6 @@
       "key": "src/server/run-safety-budgets.ts::WITNESS_RESPONSE_MAX_JSON_LEAVES",
       "owner": "del-legacy-w2a2",
       "ticket": "DEL-LEGACY-W2A3-COMPILER-CASCADE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/runtime/lab/lab-fork-db-rebind.ts::checkFrozenSqlite",
-      "owner": "s0-db-rebind",
-      "ticket": "S1-COORD-POD",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/runtime/lab/lab-fork-db-rebind.ts::planPhysicalObservers",
-      "owner": "s0-db-rebind",
-      "ticket": "S1-COORD-POD",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/runtime/lab/lab-fork-db-rebind.ts::rebindForkSql",
-      "owner": "s0-db-rebind",
-      "ticket": "S1-COORD-POD",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/runtime/lab/lab-s0-universe.ts::forkSqlStateOf",
-      "owner": "s0-db-rebind",
-      "ticket": "S1-COORD-POD",
       "expires": "2027-01-31"
     },
     {
