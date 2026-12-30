@@ -42,7 +42,7 @@ import { awaitCoolingSibling } from './live-turn-cooldown-wait.ts'
 import { awaitPeakLoadRetry, providerErrorFields } from './live-turn-peak-load-retry.ts'
 import { earliestPoolRecovery, exhaustedTurnError, TurnExhaustion } from './live-turn-exhaustion.ts'
 import {
-  emitFailbackEvents, type FailbackTelemetrySink, noteFailbackDemotedLead, noteFailbackPinReleased,
+  emitFailbackEvents, type FailbackTelemetrySink, noteFailbackDemotedLead, noteFailbackPinReleased, notePinSaturationShift,
 } from './live-turn-failback-telemetry.ts'
 import { resolveActiveStreamTotalTimeoutMs } from '../core/budgets/run-safety-budgets-llm.ts'
 import type { HostTimer } from '../core/fx/host-runtime.ts'
@@ -128,7 +128,7 @@ async function runCandidateAttempt(
   attempt: InFlightAttempt,
   hasBackup: boolean,
   prefill: CandidatePrefill,
-  tally: LlmTurnTally, spend: LlmSpendMeter, callOrigins: ServedCallOrigins,
+  tally: LlmTurnTally, spend: LlmSpendMeter, callOrigins: ServedCallOrigins, lastPermitWaitMs: Map<string, number>,
 ): Promise<CandidateAttemptOutcome> {
   const attemptStartMs = attempt.startedAtMs
   const oneShotPlanner = isOneShotPlannerRequest(req)
@@ -155,6 +155,10 @@ async function runCandidateAttempt(
     }, 'unref')
   }
   const onPermitGranted = (grant: LlmPermitGrant) => {
+    if (!oneShotPlanner) {
+      if (grant.permitWaitMs > 0) lastPermitWaitMs.set(sessionKey, grant.permitWaitMs)
+      else lastPermitWaitMs.delete(sessionKey)
+    }
     try {
       deps.storage.event(deps.run.id, 'llm.permit_acquired', `${candidate.name} granted a permit after ${grant.permitWaitMs}ms.`, {
         // The store redacts `sessionId`: the asset and branch name the conversation in the persisted row.
@@ -320,6 +324,8 @@ export function createV9TurnDriver(input: V9TurnDriverDeps): Option7TurnDriver {
   const kvPrefix = createKvPrefixGuard()
   /** Estimated prompt tokens of each conversation's last served request per profile (bounded by conversations x pool). */
   const servedPromptTokens = new Map<string, number>()
+  /** How long each conversation's last granted call queued for its permit (absent when it did not). */
+  const lastPermitWaitMs = new Map<string, number>()
   /** Failback demotion lives in the run-shared circuit (ONE state machine); this sink only reports its transitions. */
   const failback: FailbackTelemetrySink = {
     storage: deps.storage, run: deps.run, bumpCounter: (key, detail) => bumpTraceCounter(deps, key, detail),
@@ -392,11 +398,17 @@ export function createV9TurnDriver(input: V9TurnDriverDeps): Option7TurnDriver {
     const promptTokens = estimateRequestTokens(sendReq.messages)
     // Turn boundary: the only place a slow / aged fallback pin is released (`v9.option7.provider_failback_released`);
     // mid-turn re-routes below pass no session, so the KV prefix never moves inside a turn.
-    const { ordered, allOpenFallback, failbackDemoted, failbackReleased } = circuitRouter.orderCandidates(
-      hardFailed.route(deps.pool), oneShotPlanner ? undefined : { sessionId: sessionKey }, isSaturated,
+    const pinnedId = oneShotPlanner ? null : circuitRouter.getStickyProvider(sessionKey)
+    const congestion = pinnedId === null ? null : {
+      lastPermitWaitMs: lastPermitWaitMs.get(sessionKey) ?? 0,
+      servedPromptTokens: servedPromptTokens.get(servedPrefixKey(sessionKey, pinnedId)) ?? promptTokens,
+    }
+    const { ordered, allOpenFallback, failbackDemoted, failbackReleased, saturationShift } = circuitRouter.orderCandidates(
+      hardFailed.route(deps.pool), oneShotPlanner ? undefined : { sessionId: sessionKey }, isSaturated, congestion,
     )
     noteFailbackDemotedLead(failback, req, failbackDemoted)
     noteFailbackPinReleased(failback, req, failbackReleased)
+    notePinSaturationShift(failback, req, saturationShift)
     if (allOpenFallback && ordered.length > 1) noteAllCooling(req, ordered.map(c => c.id))
     // A lone-profile pool re-sends every transient failure to it, bounded by the run horizon, aborts, backoff and, for
     // stalls and broken streams, the caller's `maxTransportRetries`; a multi-profile pool walks its routed hops, then waits
@@ -457,6 +469,7 @@ export function createV9TurnDriver(input: V9TurnDriverDeps): Option7TurnDriver {
           }
           const send = (): Promise<CandidateAttemptOutcome> => runCandidateAttempt(
             deps, candidate, sendReq, sessionKey, deps.horizon.remainingMs(), attempt, hasBackup, prefill, tally, spend, callOrigins,
+            lastPermitWaitMs,
           )
           outcome = await send()
           if (outcome.hasPriceRisen) {

@@ -1,13 +1,15 @@
 /**
  * A new conversation does not queue behind a primary whose local permits are all taken while a healthy sibling has one
- * free; a conversation that is already warm somewhere never moves for that. Every granted permit records how long the
+ * free; a conversation warm on the primary moves at most once, after queueing longer than a cold prefill costs. Every granted permit records how long the
  * call waited and the governor it found. Injected clocks and simulated time; only the model is scripted.
  */
 import assert from 'node:assert/strict'
 import { rmSync } from 'node:fs'
 import { after, describe, test, type TestContext } from 'node:test'
 import { normalizeContext } from '@earendil-works/pi-ai'
+import { sameModelFamily } from '../src/domain.ts'
 import {
+  estimatedColdPrefillMs,
   LLM_CONCURRENCY_GOVERNOR_BOUNDS,
   RUN_SHARED_COOLDOWN_POLICY,
 } from '../src/server/core/budgets/run-safety-budgets-llm.ts'
@@ -23,7 +25,10 @@ import {
   type LlmConcurrencyGovernor,
 } from '../src/server/runtime/llm/llm-concurrency-governor.ts'
 import { isGovernorSaturated } from '../src/server/runtime/llm/provider-circuit-spillover.ts'
-import { ProviderCircuitBreakerRouter } from '../src/server/runtime/llm/provider-circuit.ts'
+import {
+  ProviderCircuitBreakerRouter,
+  type ProviderSaturationShift,
+} from '../src/server/runtime/llm/provider-circuit.ts'
 import type { LlmPermitGrant } from '../src/server/runtime/llm/provider-core-options.ts'
 import { openProfileStream } from '../src/server/runtime/llm/provider-core-stream.ts'
 import type { ProviderUsageTelemetryInput } from '../src/server/runtime/llm/token-telemetry.ts'
@@ -153,6 +158,133 @@ describe('router', () => {
   })
 })
 
+describe('saturated primary pin', () => {
+  const FLASH = [
+    { id: 'primary', model: 'deepseek/deepseek-v4.1-flash-1017' },
+    { id: 'second', model: 'DeepSeek-V4.1-Flash-1017' },
+    { id: 'third', model: 'deepseek/deepseek-v4.1-flash-1017' },
+  ]
+  const servedPromptTokens = 100_000
+  const prefillMs = estimatedColdPrefillMs(servedPromptTokens)
+
+  /** A conversation warm on a primary whose only permit is taken. */
+  async function saturated(pool: readonly { id: string; model: string }[] = FLASH) {
+    const base = rig()
+    const { router, governor, serve } = base
+    serve('primary', 3_000, 'warm')
+    const releasePrimary = await hold(governor('primary'), 1)
+    const turn = (lastPermitWaitMs: number) =>
+      router.orderCandidates(
+        pool,
+        'warm',
+        id => isGovernorSaturated(governor(id).snapshot()),
+        { lastPermitWaitMs, servedPromptTokens },
+      )
+    const lead = (lastPermitWaitMs: number) => turn(lastPermitWaitMs).ordered[0]?.id
+    return { ...base, releasePrimary, turn, lead }
+  }
+
+  test('(a) a wait no longer than a cold prefill keeps the warm primary', async () => {
+    const { turn, lead, releasePrimary } = await saturated()
+    assert.equal(turn(0).saturationShift, null)
+    assert.equal(lead(prefillMs), 'primary')
+    releasePrimary()
+    assert.equal(lead(prefillMs + 1), 'primary', 'nor does a past wait once a permit is free')
+  })
+
+  test('(b) a longer wait moves it once to the same model under another spelling, for good', async () => {
+    const { router, governor, turn, serve } = await saturated()
+    const shifted = turn(prefillMs + 1)
+    assert.deepEqual(
+      shifted.ordered.map(c => c.id),
+      ['second', 'primary', 'third'],
+    )
+    assert.deepEqual(shifted.saturationShift, {
+      ...{ fromProfileId: 'primary', toProfileId: 'second' },
+      ...{ lastPermitWaitMs: prefillMs + 1, servedPromptTokens },
+      estimatedColdPrefillMs: prefillMs,
+    })
+    serve('second', 3_000, 'warm')
+    assert.equal(router.getStickyProvider('warm'), 'second')
+    await hold(governor('second'), 1)
+    for (let n = 0; n < 3; n += 1) {
+      const next = turn(prefillMs * 10)
+      assert.equal(next.saturationShift, null)
+      assert.equal(next.ordered[0]?.id, 'second')
+      serve('second', 3_000, 'warm')
+    }
+  })
+
+  test('(b) the one shift stays spent after the pin returned to the primary', async () => {
+    const { clock, governor, turn, lead, serve, releasePrimary } = await saturated()
+    assert.equal(lead(prefillMs + 1), 'second')
+    serve('second', 30_000, 'warm')
+    clock.t += HOLD_MS
+    assert.equal(turn(0).failbackReleased, null, 'never back onto a saturated primary')
+    releasePrimary()
+    assert.equal(turn(0).failbackReleased?.reason, 'slow_fallback')
+    serve('primary', 3_000, 'warm')
+    await hold(governor('primary'), 1)
+    assert.equal(lead(prefillMs * 10), 'primary')
+  })
+
+  test('(b) a shift whose sibling failed is spent too', async () => {
+    const { clock, router, lead, serve } = await saturated()
+    assert.equal(lead(prefillMs + 1), 'second')
+    router.recordFailure('second', { kind: 'stream_drop', startedAtMs: clock.t })
+    serve('primary', 3_000, 'warm')
+    assert.equal(lead(prefillMs + 1), 'primary')
+  })
+
+  test('(c) a demoted, cooling, saturated or slow sibling is never the target', async () => {
+    const demoted = await saturated()
+    demoted.router.recordFailure('second', { kind: 'stream_drop', startedAtMs: demoted.clock.t })
+    assert.equal(demoted.router.getProviderState('second'), 'CLOSED')
+    assert.equal(demoted.lead(prefillMs + 1), 'third')
+
+    const cooling = await saturated()
+    for (let n = 0; cooling.router.getProviderState('second') !== 'OPEN'; n += 1) {
+      assert.ok(n < 20, 'repeated server errors open the circuit')
+      cooling.clock.t += 1
+      cooling.router.recordFailure('second', { kind: 'server', startedAtMs: cooling.clock.t })
+    }
+    assert.equal(cooling.lead(prefillMs + 1), 'third')
+
+    const busy = await saturated()
+    await hold(busy.governor('second'), 1)
+    const releaseThird = await hold(busy.governor('third'), 1)
+    assert.equal(busy.lead(prefillMs + 1), 'primary')
+    releaseThird()
+    assert.equal(busy.lead(prefillMs + 1), 'third', 'a refused shift is not spent')
+
+    const slow = await saturated()
+    slow.serve('second', 30_000)
+    assert.equal(slow.lead(prefillMs + 1), 'third')
+  })
+
+  test('(d) a sibling of another model is never the target, warm or new', async () => {
+    const [primary, second, third] = FLASH
+    const other = { ...second!, model: 'another-model' }
+    const alone = await saturated([primary!, other])
+    assert.equal(alone.lead(prefillMs + 1), 'primary')
+    const { router, governor, lead } = await saturated([primary!, other, third!])
+    assert.equal(lead(prefillMs + 1), 'third')
+    const fresh = (pool: readonly { id: string; model: string }[]) =>
+      router.orderCandidates(pool, 'new', id => isGovernorSaturated(governor(id).snapshot()))
+        .ordered[0]?.id
+    assert.equal(fresh([primary!, other]), 'primary')
+    assert.equal(fresh([primary!, other, third!]), 'third')
+  })
+
+  test('sameModelFamily: equal ids or two Flash spellings, never an unknown id', () => {
+    assert.equal(sameModelFamily(FLASH[0]!.model, FLASH[1]!.model), true)
+    assert.equal(sameModelFamily('m', 'm'), true)
+    assert.equal(sameModelFamily('m', FLASH[0]!.model), false)
+    assert.equal(sameModelFamily(undefined, undefined), false)
+    assert.equal(sameModelFamily('m', undefined), false)
+  })
+})
+
 /** The live driver over scripted profiles on simulated time. */
 async function driverRig(t: TestContext, profileIds: readonly string[]) {
   const dir = storeScratchDir('kovo-governor-spillover-')
@@ -200,10 +332,16 @@ async function driverRig(t: TestContext, profileIds: readonly string[]) {
       .eventsAfter(runId, 0)
       .filter(e => e.kind === 'llm.permit_acquired')
       .map(e => e.detail as unknown as LlmPermitGrant & { profileId: string; branchId: string })
+  const shifts = () =>
+    storage
+      .eventsAfter(runId, 0)
+      .filter(e => e.kind === 'v9.option7.provider_saturated_pin_shift')
+      .map(e => e.detail as unknown as ProviderSaturationShift & { turn: number })
   return {
     runtime,
     turn,
     permits,
+    shifts,
     governor: (id: string) => llmConcurrencyGovernorFor(id, runtime),
   }
 }
@@ -228,6 +366,47 @@ describe('live turn driver', () => {
       for (const { branchId, profileId } of permits().slice(3))
         assert.equal(profileId, first.get(branchId))
     })
+  })
+
+  test('a conversation that queued longer than a cold prefill leaves the full primary once', async t => {
+    const { runtime, turn, permits, shifts, governor } = await driverRig(t, ['p1', 'p2'])
+    /** One turn that queues `waitMs` behind a full primary (or is served elsewhere at once). */
+    const behindFullPrimary = async (n: number, waitMs: number) => {
+      const release = await hold(governor('p1'), LIMIT)
+      const served = turn('a', n)
+      await runtime.sleep(waitMs, NEVER)
+      release()
+      await served
+    }
+    await runtime.run(async () => {
+      await turn('a', 1)
+      await behindFullPrimary(2, 700)
+      await turn('a', 3) // granted at once: the earlier wait no longer counts
+      await behindFullPrimary(4, 700)
+      assert.equal(shifts().length, 0)
+      await behindFullPrimary(5, 5_000)
+      await behindFullPrimary(6, 5_000)
+      await turn('a', 7)
+    })
+    assert.deepEqual(
+      permits().map(p => [p.profileId, p.permitWaitMs]),
+      [
+        ['p1', 0],
+        ['p1', 700],
+        ['p1', 0],
+        ['p1', 700],
+        ['p2', 0],
+        ['p2', 0],
+        ['p2', 0],
+      ],
+    )
+    const [shift, ...more] = shifts()
+    assert.deepEqual(more, [])
+    assert.deepEqual(
+      [shift?.turn, shift?.fromProfileId, shift?.toProfileId, shift?.lastPermitWaitMs],
+      [5, 'p1', 'p2', 700],
+    )
+    assert.ok(shift!.servedPromptTokens > 0 && shift!.estimatedColdPrefillMs < 700)
   })
 
   test('(d) every call persists its permit wait and the governor it found', async t => {
