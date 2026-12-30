@@ -102,7 +102,7 @@ describe('surface readings', () => {
   const ledger = seededLedger()
   const snapshot = ledger.snapshot()
   const params = new ParamFrontier(ledger)
-  const siblings = new MethodSiblingFrontier([{ id: 'alice', authenticated: true }]).read(
+  const siblings = new MethodSiblingFrontier().read(
     snapshot.operations,
     snapshot.mounts,
   )

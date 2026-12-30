@@ -1,7 +1,8 @@
 /**
  * The open work is one interleaved list (Rung 1, `$0`, no internal mocks): directories nobody read and object paths only
  * `GET` was sent to take turns with the operations however many there are, and two personas served in two forks move an
- * operation up without ever counting as one state's evidence.
+ * operation up without ever counting as one state's evidence. The writes nobody was served take turns too, so any number
+ * of served reads leaves them near the top.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -16,10 +17,13 @@ import {
 } from '../src/server/engine/coding-swarm/board-frontier.ts'
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import { readyCodeGraph } from './helpers/ready-code-graph.ts'
+import { tappedHop } from './helpers/route-hops.ts'
 
 const ORIGIN = 'https://app-a.test'
 const CANONICAL = { kind: 'canonical' } as const
 const fork = (forkId: string) => ({ kind: 'fork', forkId }) as const
+
+const ADMIN = { id: 'root', authenticated: true, role: 'admin' }
 
 /** Letters only: a digit-bearing segment could template to `:id`. */
 const word = (i: number): string =>
@@ -29,7 +33,7 @@ function surface(files: readonly string[] = []) {
   const ledger = new RunSurfaceLedger()
   const adapter = new RunSurfaceAdapter({
     ...{ target: ORIGIN, ledger, counter: () => {}, onAnomaly: () => {} },
-    personas: ['mia', 'max'].map(id => ({ id, authenticated: true })),
+    personas: [...['mia', 'max'].map(id => ({ id, authenticated: true })), ADMIN],
   })
   if (files.length > 0) adapter.bindCodeGraph(() => readyCodeGraph(files))
   let n = 0
@@ -43,6 +47,19 @@ function surface(files: readonly string[] = []) {
       adapter.declareSource(
         ops.map(spelled).map(({ method, path }) => ({ method, pathTemplate: path })),
       ),
+    /** Operations a served OpenAPI document names. */
+    spec: (...ops: string[]) => {
+      for (const op of ops) {
+        const out = ledger.recordDiscovery({ source: 'served_spec', ...spelled(op) })
+        assert.equal(out.kind, 'recorded')
+      }
+    },
+    /** A write the host read in the source file it was anchored at. */
+    spell: (op: string) => {
+      const { method, path } = spelled(op)
+      adapter.declareSource([{ method, pathTemplate: path }])
+      adapter.recordSourceSpelling({ method, pathTemplate: path })
+    },
     answer: (
       op: string,
       persona: string,
@@ -73,6 +90,14 @@ function surface(files: readonly string[] = []) {
       })
       assert.equal(out.kind, 'recorded')
     },
+    /** An `OPTIONS` answer whose `Allow` header names `methods` on `path`. */
+    allow: (path: string, methods: readonly string[]) =>
+      adapter.recordHop(
+        tappedHop({
+          ...{ url: `${ORIGIN}${path}`, persona: 'mia', exchangeId: `x${++n}`, method: 'OPTIONS' },
+          ...{ status: 204, allow: methods.join(', ') },
+        }),
+      ),
     names: () => adapter.frontier().map(i => claimNameOf(claimOf(i)).replace(` @${ORIGIN}`, '')),
     line: (op: string) => {
       const found = frontierItemNamed(adapter.frontier(), op)
@@ -134,7 +159,49 @@ describe('the interleaved frontier', () => {
     s.source('DELETE /items/:id')
     s.answer('POST /drafts', 'mia', 201)
     s.answer('GET /items/7', 'mia', 200)
-    assert.deepEqual(s.names(), ['DELETE /items/:id', 'POST /drafts', 'GET /items/:id'])
+    assert.deepEqual(s.names(), ['POST /drafts', 'DELETE /items/:id', 'GET /items/:id'])
+  })
+})
+
+describe('unsent writes beside many served reads', () => {
+  const SPEC = ['PUT /settings', 'POST /invites', 'PUT /items/:id']
+
+  for (const readers of [['mia'], ['mia', 'max']])
+    it(`stand in the top ten under 100 GETs served to ${readers.join(' and ')}`, () => {
+      const s = surface(['src/aa/a.ts', 'src/bb/b.ts', 'src/cc/c.ts'])
+      for (let i = 0; i < 100; i += 1)
+        for (const persona of readers) s.answer(`GET /${word(i)}`, persona, 200)
+      s.spec(...SPEC)
+      s.answer('GET /settings', ADMIN.id, 200) // only the admin is served there
+      const names = s.names()
+      const top = names.slice(0, 10)
+      for (const op of SPEC) assert.ok(top.includes(op), `${op}: ${top.join()}`)
+      assert.ok(top.indexOf('PUT /settings') < top.indexOf('POST /invites'), 'a live path leads')
+      assert.match(s.line('PUT /settings'), /\tsibling2xxPersonas=root(\t|$)/)
+      assert.equal(names.length, 100 + 1 + SPEC.length + 3, 'nothing is clipped')
+      assert.equal(new Set(names).size, names.length)
+    })
+
+  it('that only an Allow header declares stand there too', () => {
+    const s = surface()
+    for (let i = 0; i < 100; i += 1) s.answer(`GET /${word(i)}`, 'mia', 200)
+    s.allow('/uploads', ['GET', 'DELETE'])
+    const names = s.names()
+    assert.equal(names.indexOf('DELETE /uploads'), 1)
+    assert.equal(names.at(-1), 'GET /uploads', 'an unsent read keeps its place after the served ones')
+  })
+
+  it('from source and from a spec take turns, however many families either names', () => {
+    for (const [many, one] of [
+      ['spell', 'spec'],
+      ['spec', 'spell'],
+    ] as const) {
+      const s = surface()
+      for (let i = 0; i < 50; i += 1) s[many](`POST /${word(i)}`)
+      s[one]('PUT /settings')
+      const at = s.names().indexOf('PUT /settings')
+      assert.ok(at === 0 || at === 1, `${one} beside 50 ${many}: ${at}`)
+    }
   })
 })
 

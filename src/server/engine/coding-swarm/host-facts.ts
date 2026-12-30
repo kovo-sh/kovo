@@ -64,8 +64,8 @@ const ROOT_PROGRESS_LEGEND: Readonly<Record<RootFooterKey, string>> = {
   unproved_delete_beside_collection_403:
     'unproved item DELETEs whose collection answered some persona 403; kovo-board open shows which rows nobody holds',
   unsent_mutating_ops:
-    'discovered state-changing operations no request has reached (source-spelled first, resource families in turns); ' +
-    'sibling_2xx: the path answered a persona not declared admin 2xx',
+    'discovered state-changing operations no request has reached (source-spelled and other ones in turns, resource families too); ' +
+    'sibling_2xx: the path answered some persona 2xx',
   get_only_paths: 'paths GET was sent to and no state-changing method was',
   unsent_allowed_methods:
     'paths whose 405 / OPTIONS Allow header named methods no request used there',
