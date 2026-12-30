@@ -42,8 +42,8 @@ export type ProveSourceRepoPort =
   | { readonly kind: 'unavailable'; readonly reason: string }
 
 /**
- * The routes the run holds right now, read per settlement (workers register source routes as they go); `unavailable`
- * clears no path segment, so every one may be a token.
+ * The routes the run holds, read per settlement. Only those of a spec the host parsed clear a path segment, never a route a
+ * worker read in the source; `unavailable` clears none, so every segment may be a token.
  */
 export type ProveDeclaredRoutesPort =
   | { readonly kind: 'bound'; readonly held: () => readonly HeldRoute[] }

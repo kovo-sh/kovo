@@ -1,22 +1,16 @@
 /**
  * @kernel
  * K1b: an anonymous read of a private object rides a path whose static words look like issued capabilities. The host
- * seals the words the app's own route declares; the kernel then passes them and still refuses a token in a parameter.
+ * seals the words the app's own spec declares; the kernel then passes them and still refuses a token in a parameter. A route
+ * a worker read in the source (`source_attested`) seals nothing (C60-SOURCE-ATTESTED-TIER1: a).
  *
- * The end-to-end rounds run on real seams: a loopback app <- `CodingProveHost` <- the real source route sink and surface
- * ledger, then the capsule's JSON replay. Kernel pins: `tests/parity/corpus/k1b-*.json`.
+ * The end-to-end rounds run on real seams: a loopback app <- `CodingProveHost` <- the spec's routes and the real source
+ * route sink and surface ledger, then the capsule's JSON replay. Kernel pins: `tests/parity/corpus/k1b-*.json`.
  */
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { createServer } from 'node:http'
-import type { AddressInfo } from 'node:net'
-import { tmpdir } from 'node:os'
+import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { describe, test, type TestContext } from 'node:test'
-import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
-import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
-import { SourceRouteSink } from '../src/server/engine/coding-swarm/source-route-sink.ts'
-import { HostFactLog } from '../src/server/host-fact-log.ts'
+import { describe, test } from 'node:test'
 import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
 import { evaluateAnonymousPrivateRead } from '../src/server/kernel/oracles/missing-authentication-unauth-read.ts'
 import { unissuedCapabilityGap } from '../src/server/kernel/oracles/missing-authentication-unauth-tokens.ts'
@@ -25,10 +19,8 @@ import type {
   DeclaredProbeRoute,
   TenancyCanaryExchange,
 } from '../src/server/kernel/support/tenancy-types.ts'
-import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import {
   declaredProbeRouteOf,
-  spelledRoutesOf,
   type HeldRoute,
 } from '../src/server/verify/policy-corroboration/declared-route-words.ts'
 import {
@@ -41,12 +33,7 @@ import {
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { KIS_INLINE_ONLY } from '../src/server/verify/replay/kis-v3-store-codec.ts'
 import { corpusTenancyInput, type PinnedCorpusCase } from './helpers/ep-corpus-tenancy-input.ts'
-import {
-  attestedPersonas,
-  boundKernelSnapshotTestPort,
-  proveHostTestPorts,
-  testProvePersona,
-} from './helpers/prove-host-test-ports.ts'
+import { heldAfter, proveAnonymousRead, startDocumentApp } from './helpers/declared-route-round.ts'
 
 const ORIGIN = 'http://127.0.0.1:4730'
 /** A letters-only capability: only a declared route tells it from a static word. */
@@ -70,7 +57,7 @@ const ex = (
 })
 const route = (
   pathTemplate: string,
-  provenance: HeldRoute['provenance'] = 'source_attested',
+  provenance: HeldRoute['provenance'] = 'declared',
   method = 'GET',
 ): HeldRoute => ({ origin: ORIGIN, method, pathTemplate, provenance })
 const sealedFor = (path: string, routes: readonly HeldRoute[]): DeclaredProbeRoute =>
@@ -97,7 +84,7 @@ describe('unissuedCapabilityGap honours the sealed declared route (@kernel)', ()
 
     const after = '/api/items/42/export/summary'
     assert.equal(gapOf(after, UNATTESTED), UNDECLARED)
-    const spec = [route('/api/items/:id/export/summary', 'declared')]
+    const spec = [route('/api/items/:id/export/summary')]
     assert.equal(gapOf(after, sealedFor(after, spec)), null)
   })
 
@@ -106,7 +93,7 @@ describe('unissuedCapabilityGap honours the sealed declared route (@kernel)', ()
     assert.equal(gapOf(share, sealedFor(share, [route('/share/:token')]), [TOKEN]), ISSUED)
     const trailing = `/api/items/42/${TOKEN}`
     const sealed = sealedFor(trailing, [route('/api/items/:id/:key')])
-    assert.deepEqual(sealed, { kind: 'attested', segments: [null, null, null, null] })
+    assert.deepEqual(sealed, { kind: 'attested', segments: ['api', 'items', null, null] })
     assert.equal(gapOf(trailing, sealed), UNDECLARED)
     assert.equal(gapOf(trailing, sealed, [TOKEN]), ISSUED)
   })
@@ -126,12 +113,13 @@ describe('unissuedCapabilityGap honours the sealed declared route (@kernel)', ()
 describe('the host seals only words the app wrote', () => {
   const path = `/share/${TOKEN}`
 
-  test('a spec or a source route attests; a recorded or placeholder path, another method or origin does not', () => {
-    const sealed = (...segments: (string | null)[]) => ({ kind: 'attested', segments })
-    assert.deepEqual(sealedFor(path, [route(path, 'declared')]), sealed('share', TOKEN))
-    // The host never looks a short source word up in the file, so `share` rests on the worker alone.
-    assert.deepEqual(sealedFor(path, [route(path)]), sealed(null, TOKEN))
+  const attested = (...segments: (string | null)[]) => ({ kind: 'attested', segments })
+
+  test('a spec attests; a source, recorded or placeholder path, another method or origin does not', () => {
+    assert.deepEqual(sealedFor(path, [route(path)]), attested('share', TOKEN))
     for (const held of [
+      route(path, 'source_attested'),
+      route('/share/:token', 'source_attested'),
       route(path, 'captured'),
       route(path, 'placeholder'),
       route(path, 'declared', 'POST'),
@@ -140,14 +128,27 @@ describe('the host seals only words the app wrote', () => {
       assert.deepEqual(sealedFor(path, [held]), UNATTESTED)
   })
 
-  test('CLEAN: a short token a worker registered as a source route still rejects', () => {
-    const short = '/api/items/42/xkqvb'
-    assert.equal(gapOf(short, sealedFor(short, [route('/api/items/:id/xkqvb')])), UNDECLARED)
+  test('CLEAN: a token a worker registered as a source route still rejects, short or long', () => {
+    for (const last of ['xkqvb', TOKEN]) {
+      const sent = `/api/items/42/${last}`
+      const held = [route(`/api/items/:id/${last}`, 'source_attested')]
+      assert.equal(gapOf(sent, sealedFor(sent, held)), UNDECLARED)
+    }
+    const served = `/api/items/42/${TOKEN}`
+    const claimed = sealedFor(served, [route(`/api/items/:id/${TOKEN}`, 'source_attested')])
+    assert.equal(gapOf(served, claimed, [TOKEN]), ISSUED)
   })
 
   test('a word another declared route takes as a parameter is not attested', () => {
-    const routes = [route(path), route('/share/:token', 'declared')]
-    assert.deepEqual(sealedFor(path, routes), { kind: 'attested', segments: ['share', null] })
+    const routes = [route(path), route('/share/:token')]
+    assert.deepEqual(sealedFor(path, routes), attested('share', null))
+  })
+
+  test('a source route neither adds a word to a spec nor takes one away', () => {
+    const parameter = [route('/share/:token'), route(path, 'source_attested')]
+    assert.deepEqual(sealedFor(path, parameter), attested('share', null))
+    const word = [route(path), route('/share/:token', 'source_attested')]
+    assert.deepEqual(sealedFor(path, word), attested('share', TOKEN))
   })
 })
 
@@ -219,139 +220,42 @@ app.get('/api/documents/:id/statement', statement)
 app.get('/api/documents/:id/:key', byKey)
 `
 
-/** The run's held routes after a worker ran `kovo-board route` on `rows` over a real checkout. */
-function heldAfter(t: TestContext, origin: string, rows: readonly string[]) {
-  const dir = mkdtempSync(join(tmpdir(), 'kovo-k1b-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
-  mkdirSync(join(dir, 'repo/src'), { recursive: true })
-  writeFileSync(join(dir, 'repo', ROUTES_FILE), ROUTES_SOURCE)
-  const ledger = new RunSurfaceLedger()
-  const sink = new SourceRouteSink()
-  sink.bind({
-    repoRoot: join(dir, 'repo'),
-    plane: { hostDir: join(dir, 'shared'), mountedAt: '/kovo-shared' },
-    routeLedger: new RunSurfaceAdapter({
-      ...{ ledger, target: origin, personas: [], onAnomaly: () => {}, counter: () => {} },
-    }),
-    spillRouteCoverage: () => {},
-  })
-  for (const row of rows) assert.equal(sink.registerRoutes('w1', row).kind, 'registered', row)
-  return () => spelledRoutesOf(ledger.snapshot().operations)
-}
-
-/** An app whose `statement` read forgets its sign-in check, and whose create response issues a capability link by design. */
-async function startApp(t: TestContext): Promise<string> {
-  let body = ''
-  const srv = createServer((req, res) => {
-    const chunks: Buffer[] = []
-    req.on('data', c => chunks.push(c as Buffer))
-    req.on('end', () => {
-      const actor = req.headers['x-session']
-      const json = (status: number, value: unknown): void => {
-        res.writeHead(status, { 'content-type': 'application/json' })
-        res.end(JSON.stringify(value))
-      }
-      const record = { id: '101', tenant: 'tenant-a', kind: 'documents', body }
-      if (req.method === 'POST') {
-        if (actor === undefined) return json(401, { error: 'unauthorized' })
-        body = (JSON.parse(Buffer.concat(chunks).toString('utf8')) as { body: string }).body
-        return json(201, { ...record, body, link: `/api/documents/101/${TOKEN}` })
-      }
-      if (actor === 'peer') return json(403, { error: 'forbidden' })
-      const open = ['/api/documents/101/statement', `/api/documents/101/${TOKEN}`]
-      return open.includes(req.url ?? '') ? json(200, record) : json(404, { error: 'not_found' })
-    })
-  })
-  await new Promise<void>(resolve => srv.listen(0, '127.0.0.1', resolve))
-  t.after(() => new Promise<void>(done => (srv.closeAllConnections(), srv.close(() => done()))))
-  return `http://127.0.0.1:${(srv.address() as AddressInfo).port}`
-}
-
-describe('CodingProveHost seals the route a worker read in the source', () => {
-  for (const { name, last, rows, rejectedBy } of [
+describe('CodingProveHost seals the route the spec declares, never one a worker read in the source', () => {
+  const STATEMENT = '/api/documents/:id/statement'
+  for (const { name, last, spec, rows, sealed, rejectedBy } of [
     {
       name: 'TP: a declared read with no sign-in check confirms',
-      last: 'statement',
-      rows: [`GET /api/documents/:id/statement ${ROUTES_FILE}:2`],
-      rejectedBy: null,
+      ...{ last: 'statement', spec: [STATEMENT], rows: [] },
+      ...{ sealed: 'attested', rejectedBy: null },
+    },
+    {
+      name: 'the same read confirms no Tier 1 finding on the source route alone',
+      ...{ last: 'statement', spec: [], rows: [`GET ${STATEMENT} ${ROUTES_FILE}:2`] },
+      ...{ sealed: 'unattested', rejectedBy: ISSUED },
     },
     {
       name: 'CLEAN: a capability link on the declared parameter rejects',
-      last: TOKEN,
-      rows: [`GET /api/documents/:id/:key ${ROUTES_FILE}:3`],
-      rejectedBy: ISSUED,
+      ...{ last: TOKEN, spec: ['/api/documents/:id/:key'], rows: [] },
+      ...{ sealed: 'attested', rejectedBy: ISSUED },
     },
     {
       name: 'CLEAN: a link a worker registered as a route its file never spells rejects',
-      last: TOKEN,
-      rows: [`GET /api/documents/:id/${TOKEN} ${ROUTES_FILE}:3`],
-      rejectedBy: ISSUED,
+      ...{ last: TOKEN, spec: [], rows: [`GET /api/documents/:id/${TOKEN} ${ROUTES_FILE}:3`] },
+      ...{ sealed: 'unattested', rejectedBy: ISSUED },
     },
   ])
     test(name, async t => {
-      const origin = await startApp(t)
-      const factLog = new HostFactLog()
-      const recordedIds = new Set<string>()
-      const capsules: KernelInputSnapshotV1[] = []
-      const counters: string[] = []
-      const host = createCodingProveHost({
-        ...proveHostTestPorts({ kind: 'recorded', factLog, recordedIds }),
-        runId: 'run-k1b',
-        targetOrigin: origin,
-        personas: attestedPersonas([
-          testProvePersona('victim', 'tenant-a'),
-          testProvePersona('peer', 'tenant-b'),
-        ]),
-        declaredRoutes: { kind: 'bound', held: heldAfter(t, origin, rows) },
-        kernelSnapshots: boundKernelSnapshotTestPort({
-          onTenancyCanaryEvaluated: (input, verdict) =>
-            void capsules.push(captureTenancyCanarySnapshot(input, verdict)),
-        }),
-        onCounter: n => void counters.push(n),
-        send: async (actor, req, signal) => {
-          const headers = {
-            ...req.headers,
-            ...(actor === 'anonymous' ? {} : { 'x-session': actor }),
-          }
-          const res = await fetch(req.url, {
-            ...{ method: req.method, headers, signal },
-            ...(req.body === undefined ? {} : { body: req.body as string }),
-          })
-          const body = await res.text()
-          const url = new URL(req.url)
-          const exchangeId = `k1b:x${recordedIds.size + 1}`
-          factLog.recordExchange({
-            ...{ exchangeId, method: req.method, origin: url.origin },
-            pathAndQuery: `${url.pathname}${url.search}`,
-            ...{ status: res.status, requestHeaders: headers },
-            rawRequestBody: (req.body as string | undefined) ?? null,
-            responseHeaders: Object.fromEntries(res.headers),
-            ...{ rawResponseBody: body, actor: actor === 'anonymous' ? null : actor },
-          })
-          recordedIds.add(exchangeId)
-          return {
-            status: res.status,
-            headers: { ...Object.fromEntries(res.headers), 'x-kovo-exchange-id': exchangeId },
-            body,
-          }
-        },
-      })
-      const out = await host.runProofScript({
-        ...{ oracle: 'missing_authentication', mode: 'read' },
-        targetPath: `/api/documents/101/${last}`,
-        script: `
-const c = kovo.mint('victimCanary')
-await kovo.setup(() => kovo.user('victim').fetch('/api/items', { method: 'POST', json: { body: c } }))
-await kovo.user('anonymous').fetch('/api/items', { method: 'POST', json: { body: 'x' } })
-await kovo.control(() => kovo.user('peer').fetch('/api/documents/101/${last}'))
-await kovo.probe(() => kovo.user('anonymous').fetch('/api/documents/101/${last}'))
-`,
+      const origin = await startDocumentApp(t, TOKEN)
+      const inSource = heldAfter(t, origin, { [ROUTES_FILE]: ROUTES_SOURCE }, rows)
+      const inSpec = spec.map(pathTemplate => ({ ...route(pathTemplate), origin }))
+      const { out, capsules, counters } = await proveAnonymousRead({
+        ...{ origin, path: `/api/documents/101/${last}` },
+        held: () => [...inSpec, ...inSource()],
       })
       assert.equal(out.confirmed, rejectedBy === null, JSON.stringify(out))
       const judged = capsules.at(-1)
       assert.ok(judged, 'the kernel judged the round')
       assert.equal(judged.verdict.rejectedBy, rejectedBy)
-      const sealed = rows[0]!.includes(TOKEN) ? 'unattested' : 'attested'
       assert.ok(counters.includes(`coding_prove.tenancy.declared_probe_route.${sealed}`))
       const replayed = evaluateAnonymousPrivateRead(hydrateTenancyCanaryInput(judged))
       assert.equal(replayed.rejectedBy, rejectedBy)

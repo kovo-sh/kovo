@@ -86,29 +86,25 @@ export const spelledRoutesOf = (
 
 /**
  * The declared route of an anonymous probe, sealed for the confirmation kernel: each segment the one declared template
- * spells, `null` for a parameter. A word counts only when every declared route of that operation the path also fits
- * spells it there: beside `/share/:token`, a `/share/<word>` read in a seed file may name an issued token. A word too
- * short for {@link sourceSpellsRoute} to look up is only the worker's word, so it counts from a spec alone.
+ * spells, `null` for a parameter. Only a spec the host parsed (`declared`) counts. A `source_attested` route is a worker's
+ * claim that a file line routes it: a seed file or a comment spells an issued token just as well. A word counts only when
+ * every declared route of that operation the path also fits spells it there.
  */
 export function declaredProbeRouteOf(
   probe: KisFact,
   routes: readonly HeldRoute[],
 ): DeclaredProbeRoute {
-  const template = declaredRouteReaderOf(routes)(probe)
+  const inSpec = routes.filter(r => r.provenance === 'declared')
+  const template = declaredRouteReaderOf(inSpec)(probe)
   const url = template === null ? null : reachedUrlOf(probe.path)
   if (template === null || url === null) return { kind: 'unattested' }
   const operation = operationKeyOf(probe.origin, probe.method)
-  const fitting = routes
-    .filter(r => writtenByApp(r) && operationKeyOf(r.origin, r.method) === operation)
+  const fitting = inSpec
+    .filter(r => operationKeyOf(r.origin, r.method) === operation)
     .filter(r => matchesTemplate(r.pathTemplate, url.pathname))
-    .map(r => ({ words: segmentsOf(erasedRoute(r.pathTemplate)), provenance: r.provenance }))
-  const inSpec = fitting.some(r => r.provenance === 'declared')
+    .map(r => segmentsOf(erasedRoute(r.pathTemplate)))
   const segments = segmentsOf(erasedRoute(template)).map((word, i) =>
-    word !== '{id}' &&
-    fitting.every(r => r.words[i] === word) &&
-    (inSpec || opaqueRun(word.toLowerCase()))
-      ? word
-      : null,
+    word !== '{id}' && fitting.every(words => words[i] === word) ? word : null,
   )
   return segments.length === 0 ? { kind: 'unattested' } : { kind: 'attested', segments }
 }
