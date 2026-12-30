@@ -103,6 +103,7 @@
  * upload-then-extract example re-pinned egress_exfil, file_boundary and xss_stored.
  * The queued-job note re-pinned compute_expr; the step_up_bypass `effect` summary marking credential_rotation as not
  * settleable, and its `statePath` summary limiting each readback to one read, re-pinned protocol_state.
+ * Its `effect` summary naming the credential_rotation arms, now that the settlement shapes them, re-pinned protocol_state.
  * The `singleHopSealedAs` declaration (a single-hop round is judged and sealed as `auth_bypass`) re-pinned
  * auth_state_machine, the rest of its spec byte-identical.
  * The note asking for a bystander page that repeats (one with a field moving on every read is refused) re-pinned
@@ -156,7 +157,7 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['route:anti_abuse_parity', '7c1edc484ab27e63'],
   ['route:signed_url_upload_policy', '940e77d19580f48a'],
   ['route:egress_exfil', '50ad6a1fd41f91c9'],
-  ['route:protocol_state', 'f46abf2146b1f96f'],
+  ['route:protocol_state', 'a94f3fe6eb999e2f'],
   ['route:forced_session_invalidation', '5f7e55312a56a003'],
   ['route:credential_redemption', '10dacc6bf9de5d92'],
   ['route:timing_dose', '57b925afeb46f55e'],

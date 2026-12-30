@@ -273,8 +273,9 @@ describe('3. step_up_bypass effects', () => {
     for (const text of [summaryOf('effect'), CROSS_OP_FACTOR_GUARD_GAP]) {
       assert.match(text, IN_SESSION)
       assert.match(text, /session_elevation/)
-      assert.match(text, /credential_rotation is not settleable/)
-      assert.equal(text.split('credential_rotation').length, 2, 'named once, as not settleable')
+      assert.equal(text.split('credential_rotation').length, 2, 'named once, as a password change')
+      assert.match(text, /password change/)
+      assert.doesNotMatch(text, /not settleable/)
     }
   })
 

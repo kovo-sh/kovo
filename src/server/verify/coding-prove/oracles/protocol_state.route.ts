@@ -175,17 +175,20 @@ await kovo.probe(() => write({ tier: 'owner' }), { after: read })`,
     },
     {
       // The shaper contract is `prove-protocol-step-up-settlement.ts` STEP_UP_IN_SESSION_ARMS (the 5 roles) and
-      // STEP_UP_SESSION_ELEVATION_CONTRACT (what `session_elevation` adds).
+      // STEP_UP_SESSION_ELEVATION_CONTRACT / STEP_UP_CREDENTIAL_ROTATION_ARMS (what the login-stage effects bind).
       spec: 'protocol_state_step_up_bypass step_up_bypass | +anon | wrongFactor unauthControl > beforeRead > probe > afterRead',
       params: [
         p(
           'effect',
           'string',
           'The state effect the step-up guards. in_session (the 5 roles): factor_removal | resource_deletion | ' +
-            'secret_rotation | identity_rebind (credential_rotation is not settleable). session_elevation (login stage) binds 7 ' +
+            'secret_rotation | identity_rebind. session_elevation (login stage) binds 7 ' +
             'arms: enrollmentWitness, wrongFactor, wrongFactorReadback, unauthControl, beforeRead, probe, afterRead; ' +
             'sets params.identityPath (enrolled principal id leaf); runs beforeRead > probe > afterRead back to back on ' +
-            "ONE kovo.jar() (no manual cookies or credential headers, no redirect: 'follow').",
+            "ONE kovo.jar() (no manual cookies or credential headers, no redirect: 'follow'). " +
+            "credential_rotation (password change without the current password) binds beforeRead (the user's own id read), " +
+            'originalLogin, unauthControl, probe, oldCredentialLogin, newCredentialLogin; sets params.identityPath; the new ' +
+            "password is kovo.mint('passwordCanary', { persona }) of a user this round signed in without that password.",
         ),
         p(
           'statePath',
