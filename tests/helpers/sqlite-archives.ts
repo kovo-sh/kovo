@@ -30,6 +30,8 @@ export function sqliteListing(argv: readonly string[], files: readonly string[])
     files.filter(file => file === folder || file.startsWith(`${folder}/`))
   const roots = searchedRoots(argv)
   if (roots !== null) return JSON.stringify([...new Set(roots.flatMap(below))])
+  // No path here is a link.
+  if (argv[2] === 'readlink') return `${argv.at(-1)}\n`
   const isFind = argv[2] === 'find' && argv[3] === '-L'
   const path = isFind ? argv[4] : archivedPath(argv)
   if (path === null || path === undefined) return null
