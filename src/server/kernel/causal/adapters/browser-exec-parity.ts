@@ -264,36 +264,6 @@ export function browserSinkGate(
   return twin.frameLoad === twinLoad.exchangeId ? null : uncontrolled('clean_twin_load_unbound')
 }
 
-/**
- * The writer-rank half of every actor-entitlement arm, structurally (no evaluator import: the `browser_sink` effect
- * imports this file). The adapter passes its `ActorEntitlement`, so a new entitlement arm fails `tsc` at that call.
- */
-type WriterEntitlement =
-  | { readonly kind: 'credential_custody' | 'existing_entity_anon_mutation' }
-  | { readonly kind: 'victim_tenancy'; readonly tenancy: string }
-  | { readonly kind: 'outranked_peer_denied'; readonly peerRole: string }
-  | { readonly kind: 'role_withheld_projection'; readonly victimRole: string }
-
-/**
- * Legacy `xss_stored_privileged_writer`: host persona custody puts the writer strictly below the sink's owner (a
- * privileged writer authors markup by design). The evaluator holds each arm too; this names the veto up front.
- */
-export function writerOutranked(ent: WriterEntitlement): boolean {
-  switch (ent.kind) {
-    case 'credential_custody':
-    case 'existing_entity_anon_mutation':
-      return true
-    case 'victim_tenancy':
-      return ent.tenancy === 'cross_tenant'
-    case 'outranked_peer_denied':
-      return ent.peerRole === 'outranks_actor'
-    case 'role_withheld_projection':
-      return ent.victimRole === 'outranks_actor'
-    default:
-      return assertNever(ent)
-  }
-}
-
 function assertNever(x: never): never {
   throw new TypeError(`unknown browser_exec arm ${JSON.stringify(x)}`)
 }
