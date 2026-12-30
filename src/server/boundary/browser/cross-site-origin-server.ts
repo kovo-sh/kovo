@@ -307,7 +307,7 @@ export function wrapCrossSiteLivePage(deps: {
     let existing = observers.get(p)
     if (existing === undefined) {
       existing = attachPassiveDialogObserver(p, {
-        nonces: [],
+        nonces: () => [],
         onNonceSeen: () => undefined,
         onListenerError: err => latch.record(err),
       })

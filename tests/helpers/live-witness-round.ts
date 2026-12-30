@@ -475,7 +475,7 @@ export async function liveRound(
     drive: (lease: LiveExecAttestation) => Promise<void> | void,
   ): Promise<void> => {
     const lease = new LiveExecAttestation({
-      nonces: [mint.nonce],
+      nonces: () => [mint.nonce],
       helpers: attestor.helpers,
       scrub: t => t,
       signal: new AbortController().signal,

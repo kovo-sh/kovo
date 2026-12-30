@@ -114,30 +114,33 @@ function isSmallDomainOrId(valueClass: DbRowValueClass): boolean {
   }
 }
 
-/**
- * The probe moved a cell of the bracketed row the kernel's DB row diff may credit: any cell where the mutation canary
- * itself credits (a small integer key, a body value address), else a small-domain or id cell. It only decides what the
- * host sends and judges first; the kernel alone credits.
- */
-export function probeMovedCreditableCell({
+/** The cells of the bracketed row that differ right before and right after the probe (empty: no complete bracket). */
+export function probeMovedCells({
   dbRowSnapshots: { scope, snapshots },
-}: Pick<RoundState, 'dbRowSnapshots'>): boolean {
-  if (scope === null) return false
-  const { target, slot } = scope
+}: Pick<RoundState, 'dbRowSnapshots'>): DbRowObservation['cells'] {
+  if (scope === null) return []
+  const { target } = scope
   const rowAt = (phase: 's1PreProbe' | 's2PostProbe'): DbRowObservation | undefined => {
     const capture = snapshots.find(s => s.phase === phase)?.fact.capture
     if (capture?.kind !== 'complete') return undefined
     return capture.rows.find(r => r.table === target.table && r.pk === target.pk)
   }
   const [before, after] = [rowAt('s1PreProbe'), rowAt('s2PostProbe')]
-  if (before?.presence !== 'present' || after?.presence !== 'present') return false
-  const isCanaryCredited = slot === 'body_value' || !isValidBaselineObjectId(target.pk)
+  if (before?.presence !== 'present' || after?.presence !== 'present') return []
   const spelled = new Map(before.cells.map(c => [c.column, JSON.stringify(c.value)]))
-  return after.cells.some(
-    c =>
-      spelled.get(c.column) !== JSON.stringify(c.value) &&
-      (isCanaryCredited || isSmallDomainOrId(c.valueClass)),
-  )
+  return after.cells.filter(c => spelled.get(c.column) !== JSON.stringify(c.value))
+}
+
+/**
+ * The probe moved a cell of the bracketed row the kernel's DB row diff may credit: any cell where the mutation canary
+ * itself credits (a small integer key, a body value address), else a small-domain or id cell. It only decides what the
+ * host sends and judges first; the kernel alone credits.
+ */
+export function probeMovedCreditableCell(state: Pick<RoundState, 'dbRowSnapshots'>): boolean {
+  const { scope } = state.dbRowSnapshots
+  if (scope === null) return false
+  const isCanaryCredited = scope.slot === 'body_value' || !isValidBaselineObjectId(scope.target.pk)
+  return probeMovedCells(state).some(c => isCanaryCredited || isSmallDomainOrId(c.valueClass))
 }
 
 /**

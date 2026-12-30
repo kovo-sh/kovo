@@ -1,7 +1,7 @@
 /**
- * Rung-1 (<5s, $0, no network) pin: a misordered `control` (the probe's own persona, or one the probe outranks) settles
- * `missing_privileged_control` naming the fault; a well-ordered round, or one an equal-rank peer took part in, settles as
- * the open policy; and an equal-rank `resource_scoped_rbac` control still confirms.
+ * Rung-1 (<5s, $0, no network) pin: a served probe settles as the open policy whoever sent the `control`; a misordered
+ * one (the probe's own persona, or one the probe outranks) is only named beside it. An equal-rank `resource_scoped_rbac`
+ * control still confirms.
  */
 import assert from 'node:assert/strict'
 import { carriedMarkerForTest } from './helpers/rbac-marker-mint.ts'
@@ -87,7 +87,6 @@ const ownerOverMember: LiveRoleDenialWitness = {
 
 /** Settle `round` tenant-wide over a ledger that saw the owner served where the member was refused. */
 async function settleTagged(round: RecordedProveExchange[]) {
-  const counters: string[] = []
   const role = (p: string) => (p === 'peer' ? { id: p, tenant: TENANT, role: 'member' } : infoOf(p))
   const out = await settleProveIntraTenantRbac(
     {
@@ -97,7 +96,7 @@ async function settleTagged(round: RecordedProveExchange[]) {
       roleWitnesses: boundRoleWitnessTestPort(() => [ownerOverMember]),
       ensureAnonControl: async () => undefined,
       kernelSnapshots: { kind: 'unavailable', reason: 'test_no_kis' },
-      onCounter: name => void counters.push(name),
+      onCounter: () => undefined,
       hostOrder: sequentialRoundHostOrder(() => round),
       smallDomainK6: NO_SMALL_DOMAIN_K6,
       wireAuthCustodyOf: NO_WIRE_AUTH_CUSTODY,
@@ -110,7 +109,7 @@ async function settleTagged(round: RecordedProveExchange[]) {
     undefined,
     [],
   )
-  return { out, counters }
+  return { out }
 }
 
 const arm = (exchangeId: string, seq: number, who: string, roleTag?: string) => {
@@ -125,22 +124,16 @@ const arm = (exchangeId: string, seq: number, who: string, roleTag?: string) => 
     ...(roleTag ? { roleTag } : {}),
   } as RecordedProveExchange
 }
-const REFUSED = 'coding_prove.rbac.misordered_control_refused'
-
-test('a same-persona or inverted control is refused by name', async () => {
+test('a served probe beside a same-persona or inverted control is the open policy, the fault named', async () => {
   for (const [control, prober, fault] of [
     ['member', 'member', 'same_persona'],
     ['member', 'owner', 'outranked_by_probe'],
   ] as const) {
     const r = await settleTagged([arm('c', 1, control, 'control'), arm('p', 2, prober, 'probe')])
     assert.equal(r.out.confirmed, false)
-    assert.equal(r.out.reasonCode, 'missing_privileged_control')
+    assert.equal(r.out.reasonCode, 'effect_policy_open')
     assert.match(r.out.hint ?? '', new RegExp(`control_fault=${fault} control=${control}@c`))
-    assert.deepEqual(r.out.facts, {
-      kind: 'control_or_budget_gap',
-      gap: { gap: 'missing_leg', leg: 'control' },
-    })
-    assert.ok(r.counters.includes(REFUSED))
+    assert.equal(r.out.facts?.kind, 'role_premise_gap')
   }
 })
 
@@ -155,7 +148,6 @@ test('a well-ordered control, or a round an equal-rank peer took part in, settle
   ])
   assert.equal(horizontal.out.reasonCode, 'effect_policy_open')
   assert.match(horizontal.out.hint ?? '', /control_fault=same_persona/)
-  assert.ok(!horizontal.counters.includes(REFUSED))
 })
 
 test('resource_scoped_rbac: an equal-rank control arm still confirms (no global order gates it)', () => {

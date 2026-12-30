@@ -133,17 +133,22 @@ export function withRenderedLivePages(
     const root = leasePage()
     let url = 'about:blank'
     let closed = false
-    await lease.attach({
+    const rootPage = {
       ...root.page,
       isClosed: () => closed,
       content: async () => renders.at(-1)?.domHtml ?? '',
       url: () => url,
-    })
-    const nonce = opts.dialogNonces.at(-1)
-    const visitOptions = {
-      requestGuard: opts.requestGuard,
-      signal: opts.signal,
-      ...(nonce === undefined ? {} : { attestationNonce: nonce }),
+    }
+    const unarmed = { requestGuard: opts.requestGuard, signal: opts.signal }
+    let visitOptions: typeof unarmed & { readonly attestationNonce?: string } = unarmed
+    let armed = false
+    /** The first `goto` arms the lease with the latest nonce, as the real page does. */
+    const arm = async (): Promise<void> => {
+      if (armed) return
+      armed = true
+      const nonce = opts.dialogNonces().at(-1)
+      if (nonce !== undefined) visitOptions = { ...unarmed, attestationNonce: nonce }
+      await lease.attach(rootPage)
     }
     const show = (visit: Visit, driven: string): void => {
       const load = visit.documentLoad
@@ -236,6 +241,7 @@ export function withRenderedLivePages(
       ...UNUSED_PAGE_MEMBERS,
       goto: async target => {
         lease.noteUrl(new URL(target))
+        await arm()
         lease.noteScriptNavigation()
         const visit = await render(target, () => runtime.visitPage(persona, target, visitOptions))
         show(visit, target)

@@ -86,7 +86,7 @@ const REQ: LivePageRequest = {
   universe: CANONICAL_LOGIN,
   quiesceOf: HOP_LEASE_ONLY,
   requestGuard: UNGUARDED_REQUESTS,
-  dialogNonces: [],
+  dialogNonces: () => [],
   onExchange: null,
   scrub: text => text,
   entry: { kind: 'navigate' },
