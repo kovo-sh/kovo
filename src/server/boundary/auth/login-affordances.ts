@@ -59,7 +59,10 @@ export interface SubmitControlLocator<L> {
  */
 export type SubmitChoice<L> =
   | { readonly kind: 'click'; readonly control: L; readonly selector: string }
-  | { readonly kind: 'press_enter'; readonly reason: 'no_actionable_control' | 'ambiguous' }
+  | {
+      readonly kind: 'press_enter'
+      readonly reason: 'no_actionable_control' | 'ambiguous' | 'switched_off'
+    }
 
 /**
  * The submit control a person would click: per catalog selector (explicit `type=submit` before an untyped form
@@ -86,6 +89,56 @@ export async function chooseSubmitControl<L extends SubmitControlLocator<L>>(
 }
 
 export const LOGIN_AFFORDANCES: LoginAffordanceSelectors = parseLoginAffordances(raw)
+
+/** The one submit button of the form of a field just filled, switched off. */
+export interface OffButton {
+  /** What it says, or its markup. */
+  readonly words: string
+  /** What a person would still have to fill in there: the name of a field, or null when Kovo sees none. */
+  readonly lacks: { readonly kind: 'password' | 'field'; readonly name: string } | null
+}
+
+/** The form of a field just filled: `gone` when the page no longer shows the field, `kept`: what was typed is still in it. */
+type FilledForm =
+  | { readonly kind: 'gone' }
+  | { readonly kind: 'shown'; readonly kept: boolean; readonly off: OffButton | null }
+
+/**
+ * Runs in the page. The form's button is the one `submitControls` ranks first; with two of a rank none is the form's one. A
+ * field without a form goes with the controls and fields that no form owns either. Only what the page shows counts: nobody
+ * could fill in a hidden field to switch the button on.
+ */
+export function describeFilledForm([field]: Element[]): FilledForm {
+  const shown = (element: Element): boolean => element.checkVisibility({ visibilityProperty: true })
+  if (field === undefined || !shown(field)) return { kind: 'gone' }
+  const { form, value } = field as HTMLInputElement
+  const page = field.getRootNode() as Document | ShadowRoot
+  const own = <E extends HTMLButtonElement | HTMLInputElement>(selector: string): E[] =>
+    [...page.querySelectorAll<E>(selector)].filter(
+      element => element.form === form && shown(element),
+    )
+  const explicit = own('button[type="submit"], input[type="submit"], input[type="image"]')
+  const buttons = explicit.length > 0 ? explicit : own('button:not([type])')
+  const [button] = buttons
+  const isOff = button?.matches(':disabled, [aria-disabled="true"], [aria-disabled="true"] *')
+  const kept = value !== ''
+  if (button === undefined || buttons.length > 1 || !isOff)
+    return { kind: 'shown', kept, off: null }
+  const said = [button.getAttribute('aria-label'), button.innerText, button.value, button.title]
+  const words = said.find(text => text?.trim())?.replace(/\s+/g, ' ')
+  const fields = own<HTMLInputElement>('input, select, textarea')
+  const password = fields.find(other => other.type === 'password' && other.value === '')
+  const empty = password ?? fields.find(other => other.willValidate && other.validity.valueMissing)
+  const name = empty?.name || empty?.id || empty?.type || ''
+  const kind = password === undefined ? 'field' : 'password'
+  return {
+    ...{ kind: 'shown', kept },
+    off: {
+      words: words?.trim() ?? `<${button.tagName.toLowerCase()}>`,
+      lacks: empty === undefined ? null : { kind, name },
+    },
+  }
+}
 
 /** The submit controls that go with the field just filled, by its form owner (`input.form`, a `form=` attribute included). */
 export async function submitControlsOf(filled: {

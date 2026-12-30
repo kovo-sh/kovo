@@ -186,6 +186,8 @@ export type SignInCause =
   | { readonly kind: 'mail_not_used' }
   /** No form that asks for a mail was sent, so the app's mail has nothing to say. */
   | ({ readonly kind: 'mail_not_requested' } & MissedScripts)
+  /** The form's one button stayed switched off, so nothing was sent: a script it waits for may be missing. */
+  | ({ readonly kind: 'button_off' } & MissedScripts)
   /** None of the above: the message says all there is. */
   | { readonly kind: 'unexplained' }
 

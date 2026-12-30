@@ -54,6 +54,7 @@ import {
 } from './session-header-settlement.ts'
 import {
   firstReached,
+  isEmptied,
   isRenderedInput,
   loginFieldSelector,
   OTP_INPUT,
@@ -91,7 +92,14 @@ import { reachSignInForm } from './sign-in-form-control.ts'
 import { SignInNetwork } from './sign-in-network-change.ts'
 import { mailFormOn, mailNotRequested, passwordFormOn } from './sign-in-mail-form.ts'
 import { actOn, CoveredFormError, fillField } from './sign-in-cover.ts'
-import { prepareSubmit, type SubmitCovering } from './sign-in-submit.ts'
+import { assertTaken, prepareSubmit, type SubmitCovering } from './sign-in-submit.ts'
+import {
+  askedAgain,
+  provedByCode,
+  provenSignIn,
+  refusalCode,
+  type ProofSoFar,
+} from './sign-in-proof.ts'
 import { SIGN_IN_STEP_BUDGET } from '../../core/budgets/run-safety-budgets-auth.ts'
 import { onceAborted, openSignedInAtProvider } from './provider-session.ts'
 import { reportCustodyFailure } from '../browser/browser-custody-failure.ts'
@@ -203,8 +211,8 @@ export async function browserLoginStrategy(
   const wroteNow = (): boolean => browser?.writes.wroteAnything() ?? false
   const typedSecrets = () => typed.filter(value => value !== email)
   const network = new SignInNetwork(() => typed.length === 0 && !wrote && !wroteNow(), typedSecrets)
-  // What stayed over the control of the step under way, after Kovo tried to close it.
-  const covering: SubmitCovering = { cover: null, spentMs: 0 }
+  // What kept the press of the step under way from its control.
+  const covering: SubmitCovering = { cover: null, off: null, spentMs: 0 }
   // Kovo opened the form with a press: Escape would close it again.
   let formPressedOpen = false
   let codeTyped = false
@@ -230,10 +238,15 @@ export async function browserLoginStrategy(
       codeTyped = true
       await field.pressSequentially(code, { timeout: 5_000 })
     })
-  const submitOf = (p: AuthBrowserPage, filled: AuthBrowserLocator, within = '') =>
+  const submitOf = (
+    p: AuthBrowserPage,
+    filled: AuthBrowserLocator,
+    typeAgain: (() => Promise<void>) | null,
+    { within = '', instead = null }: { within?: string; instead?: string | null } = {},
+  ) =>
     prepareSubmit(p, filled, {
-      ...{ within, step, covering, shown, formPressedOpen },
-      persona: persona.handle,
+      ...{ within, step, covering, shown, formPressedOpen, typeAgain, instead },
+      ...{ persona: persona.handle, timeoutMs: deps.timeoutMs },
     })
   // Submit a step and wait for what the page shows next. A form that only went away may not have posted yet (it reads
   // first, or an identity provider sends the browser back to post), so such a step lasts until the page falls silent.
@@ -251,8 +264,9 @@ export async function browserLoginStrategy(
     await writes.withSubmit(intent, deps.timeoutMs, async submitting => {
       await act(submitting)
       const { over, stopped } = submitting
-      // What trying to close the window took counts as the step's.
-      const spentMs = covering.cover === null ? 0 : covering.spentMs
+      // What the window or the button took counts as the step's, and as no later one's.
+      const { spentMs, off } = covering
+      Object.assign(covering, { spentMs: 0, off: null })
       // A page that stands at a write Kovo refused shows nothing next.
       const showing = Promise.race([
         firstReached(p, next, Math.max(1, deps.timeoutMs - spentMs)),
@@ -268,6 +282,8 @@ export async function browserLoginStrategy(
           throw new CoveredFormError('submit', covering.cover)
       }
       const reached = await showing
+      if (off !== null && reached === null && !stopped.aborted)
+        await assertTaken(p, off, next, activity, { over, timeoutMs: deps.timeoutMs })
       if (next.length === 0 || reached?.state === 'hidden' || stopped.aborted)
         await activity.quiet(submitting.over, deps.timeoutMs)
     })
@@ -317,7 +333,6 @@ export async function browserLoginStrategy(
   if (isMailSignIn(config.signInVia) && (mail === null || plaintext !== 'local_lab'))
     throw new PersonaAuthError('AUTH_FAILED', NO_LAB_MAIL)
   let mailed: MailedSecret | null = null
-  const refusedCode = viaProvider || mail !== null ? 'AUTH_FAILED' : 'INVALID_CREDENTIALS'
   // A trip closes the browser at once and stays decisive for this sign-in, even when the switch is reset meanwhile.
   const containment = deps.killSwitch.bindSignal(new AbortController().signal, tenantId)
   const assertNotContained = (): void => {
@@ -450,6 +465,7 @@ export async function browserLoginStrategy(
         `Declared login ${label} "${field.name}" was not found on ${page.url()}; refusing to submit credentials.`,
       )
     }
+    let soFar: ProofSoFar
     const labRequest = atLabIdp(page)
     if (labRequest !== null) {
       step = 'identifier'
@@ -459,17 +475,20 @@ export async function browserLoginStrategy(
       blocks.onProvider('asked')
       await submitStep(signInBrowser, { kind: 'handoff' }, answer, [gone])
       blocks.onProvider('accepted')
+      soFar = { kind: 'lab_provider' }
     } else if (mail !== null) {
       await assertDeclaredFieldRendered(emailField, 'emailField')
       const form = await mailFormOn(page, emailSelector, passwordSelector)
       if (!(await isRenderedInput(form.field))) throw new PersonaAuthError('AUTH_FAILED', noForm)
       step = 'identifier'
       await fill(form.field, email)
-      const submit = await submitOf(page, form.field, form.within)
+      const { field, within } = form
+      const submit = await submitOf(page, field, () => fill(field, email), { within })
       // Only a message that comes after the press is this sign-in's own.
       const sinceId = await mail.mailbox.newestId()
       const next = mail.secret === 'code' ? [renders(OTP_INPUT)] : []
-      await submitStep(signInBrowser, { kind: 'identifier', typed: email }, submit, next)
+      if (submit.kind === 'press')
+        await submitStep(signInBrowser, { kind: 'identifier', typed: email }, submit.press, next)
       step = 'mail'
       mailed = await awaitMailedSecret({
         ...{ mail, email, sinceId, timeoutMs: deps.timeoutMs, timers: deps.signInTimers },
@@ -494,18 +513,22 @@ export async function browserLoginStrategy(
           openedPage({ kind: 'answered', status: navigationStatus(answered) })
         }
         await submitStep(signInBrowser, { kind: 'mailed_link', url }, open, [])
+        soFar = { kind: 'mailed', secret: 'link' }
       } else if (!(await otpVisible(page)))
         throw new PersonaAuthError(
           'AUTH_FAILED',
           `The app mailed ${persona.handle} a code, but ${page.url()} shows no one-time-code field to type it in ` +
             '(an input with autocomplete="one-time-code").',
         )
+      else soFar = { kind: 'none', because: 'mailed_code_not_typed' }
     } else {
+      soFar = { kind: 'none', because: 'password_not_asked' }
       await assertDeclaredFieldRendered(emailField, 'emailField')
       if (!(await hasCredentialInput(page))) throw new PersonaAuthError('AUTH_FAILED', noForm)
 
       const form = await passwordFormOn(page, emailSelector, passwordSelector)
       const emailInput = form.identifier
+      let formChanged = false
       if ((await emailInput.count()) > 0) {
         step = 'identifier'
         await fill(emailInput, email)
@@ -523,28 +546,34 @@ export async function browserLoginStrategy(
           // The next step is the password page, or an email-code page for a passwordless identifier.
           const next = [renders(passwordSelector), renders(OTP_INPUT)]
           const intent = { kind: 'identifier', typed: email } as const
-          const submit = await submitOf(page, emailInput, form.identifierWithin)
-          await submitStep(signInBrowser, intent, submit, next)
+          const where = { within: form.identifierWithin, instead: passwordSelector }
+          const submit = await submitOf(page, emailInput, () => fill(emailInput, email), where)
+          if (submit.kind === 'press') await submitStep(signInBrowser, intent, submit.press, next)
+          else formChanged = true
         }
       }
 
       await assertDeclaredFieldRendered(passwordField, 'passwordField')
       // Asked again: the page may have gone on since the address was typed.
-      const { password: passwordInput, passwordWithin } = await passwordFormOn(
-        page,
-        emailSelector,
-        passwordSelector,
-      )
-      if ((await passwordInput.count()) > 0) {
+      const asked = await passwordFormOn(page, emailSelector, passwordSelector)
+      const { password: passwordInput, passwordWithin: within } = asked
+      if (await isRenderedInput(passwordInput)) {
         step = 'password'
-        await fill(passwordInput, password)
+        const typeAgain = async (): Promise<void> => {
+          if (await isEmptied(asked.identifier)) await fill(asked.identifier, email)
+          await fill(passwordInput, password)
+        }
+        await (formChanged ? typeAgain() : fill(passwordInput, password))
         // The password page goes away (signed in, or on to a code step) or the code step renders on it.
         const intent = { kind: 'secret', typed: password, account: email } as const
-        const submit = await submitOf(page, passwordInput, passwordWithin)
-        await submitStep(signInBrowser, intent, submit, [
-          renders(OTP_INPUT),
-          { selector: passwordSelector, state: 'hidden' },
-        ])
+        const submit = await submitOf(page, passwordInput, typeAgain, { within })
+        if (submit.kind === 'press') {
+          await submitStep(signInBrowser, intent, submit.press, [
+            renders(OTP_INPUT),
+            { selector: passwordSelector, state: 'hidden' },
+          ])
+          soFar = { kind: viaProvider ? 'provider_page' : 'password' }
+        } else soFar = { kind: 'none', because: 'password_not_sent' }
       }
     }
 
@@ -584,9 +613,9 @@ export async function browserLoginStrategy(
         )
         await activity.quiet(AbortSignal.any([submitting.over, left.signal]), deps.timeoutMs)
         if (activity.submitted() || !(await isRenderedInput(codeInput))) return
-        const submit = await submitOf(page, codeInput)
+        const submit = await submitOf(page, codeInput, null)
         // Asked again right before the press: a click now would send the code twice, or hit a button of the next page.
-        if (!activity.submitted()) await submit(submitting)
+        if (submit.kind === 'press' && !activity.submitted()) await submit.press(submitting)
       }
       const intent = { kind: 'mfa', typed: code } as const
       await submitStep(signInBrowser, intent, enterCode, [{ selector: OTP_INPUT, state: 'hidden' }])
@@ -597,7 +626,10 @@ export async function browserLoginStrategy(
           throw new PersonaAuthError('AUTH_FAILED', refusedMailMessage(persona.handle, mailed.kind))
         throw new PersonaAuthError('MFA_REQUIRED', deps.mfaAbortMessage(email))
       }
+      soFar = provedByCode(soFar, viaProvider)
     }
+    const signedInAt = { account: persona.handle, loginUrl: validatedLoginUrl }
+    const proof = provenSignIn(soFar, { ...signedInAt, page: shown(page.url()) })
     step = 'completion'
     // Every path's cookies: a `urls` argument would also path-match and drop `Path=/app` ones. Identity-provider
     // cookies stay out, so they never pass for this app's session.
@@ -628,21 +660,12 @@ export async function browserLoginStrategy(
       throw new PersonaRateLimitedError(limited.message, limited.retryAfterSec)
     // Structural completion check (vendor-agnostic): still on the login origin with the sign-in form rendered means
     // the login did not complete — rejected credentials, or any interactive challenge (CAPTCHA, anti-bot) blocking it.
-    if (mailed !== null && (await asksToSignInAgain(page))) {
+    if (
+      (proof.kind === 'mailed' && (await asksToSignInAgain(page))) ||
+      (new URL(page.url()).origin === loginTarget.url.origin && (await signInFormRendered(page)))
+    ) {
       await assertNoDroppedSecureCookie()
-      throw new PersonaAuthError('AUTH_FAILED', refusedMailMessage(persona.handle, mailed.kind))
-    }
-    if (new URL(page.url()).origin === loginTarget.url.origin && (await signInFormRendered(page))) {
-      await assertNoDroppedSecureCookie()
-      throw new PersonaAuthError(
-        refusedCode,
-        viaProvider || labRequest !== null
-          ? `The lab's sign-in provider signed the account in, but the app came back to its sign-in page ` +
-              `${validatedLoginUrl}: the app refused the provider's answer (its log says why).`
-          : `Browser login on ${validatedLoginUrl} did not complete (credentials rejected or an interactive challenge ` +
-              'blocked the submit; Kovo never bypasses CAPTCHA / anti-bot challenges — use a cookie-based or token-based ' +
-              'persona instead).',
-      )
+      throw askedAgain(proof, signedInAt)
     }
 
     const cookieRecords = await appCookies()
@@ -697,7 +720,7 @@ export async function browserLoginStrategy(
           unprovenHeadersMessage(validatedLoginUrl, settled.unproven),
         )
       throw new PersonaAuthError(
-        refusedCode,
+        refusalCode(proof),
         `Browser login on ${validatedLoginUrl} produced no session cookies, token headers or Bearer JWT for allowlisted origins.` +
           (storageRead.unread.length > 0 ? ` ${unreadPlanesNote(storageRead.unread)}` : ''),
       )
@@ -707,7 +730,7 @@ export async function browserLoginStrategy(
     console.info(
       JSON.stringify({
         type: 'auth.sign_in_operation.derived',
-        persona: persona.handle,
+        ...{ persona: persona.handle, provedBy: proof.kind },
         ...(signIn.kind === 'ok' ? { target: signIn.target } : { refused: signIn.reason }),
       }),
     )

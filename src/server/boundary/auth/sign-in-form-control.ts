@@ -19,7 +19,7 @@ import {
   type ProviderSearch,
   type SignInTab,
 } from './provider-control.ts'
-import { clearPath, coverMessage, type ClickCover } from './sign-in-cover.ts'
+import { clearPath, coverMessage, coverOf, type ClickCover } from './sign-in-cover.ts'
 import { firstReached, type StepWait } from './sign-in-fields.ts'
 import { reportCustodyFailure } from '../browser/browser-custody-failure.ts'
 
@@ -219,6 +219,8 @@ async function openForm<Tab extends SignInTab>(
     const againMs = forms.size > 0 ? openingMs + pressMs : 0
     return Date.now() + nextMs + againMs <= deadlineMs
   }
+  const covered = (element: string) =>
+    ({ kind: 'covered', cover: { element, escape: 'not_pressed' } }) as const
   /** Press `control` on a page nothing was pressed on, and see which form that shows. */
   const press = async ({ control }: PageControl) => {
     const path = await clearPath(tab.page, tab.page.locator(control), 'none')
@@ -238,6 +240,9 @@ async function openForm<Tab extends SignInTab>(
     const form = await shownForm(tab, search)
     showing = form?.key ?? null
     if (form !== null) return { kind: 'form', form } as const
+    // A window that came after the look above took the click.
+    const over = went.clicked ? null : await coverOf(tab.page.locator(control))
+    if (over !== null) return covered(over)
     const signedIn = await went.signedSomebodyIn(async () => {
       await tab.page.goto(loginUrl, { waitUntil: 'domcontentloaded', timeout: timeoutMs })
       await settled(tab.page, groups, left())
@@ -258,6 +263,9 @@ async function openForm<Tab extends SignInTab>(
       }
       if (!inTime) {
         ended = 'out_of_time'
+        // Nothing was pressed on this page, so what lies over it came by itself.
+        const over = untouched ? await coverOf(tab.page.locator(next.control)) : null
+        if (over !== null) ({ cover } = covered(over))
         break search
       }
       const startedMs = Date.now()

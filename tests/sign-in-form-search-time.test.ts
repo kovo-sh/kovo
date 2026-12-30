@@ -25,10 +25,29 @@ interface Script {
   readonly openMs: number
   /** How often "Sign in" shows its form before it no longer does. */
   readonly showsForm: number
+  /** A window lies over every page but the first one. */
+  readonly windowLater?: true
+}
+
+/** A control's element with a window over it, as the page finds it there. */
+const COVERED = {
+  ...{ scrollIntoView: () => {}, closest: () => null, matches: () => false },
+  getBoundingClientRect: () => ({ x: 0, y: 0, width: 10, height: 10 }),
+  ownerDocument: {
+    elementFromPoint: () => ({
+      ...{
+        id: 'news',
+        tagName: 'DIV',
+        getAttribute: (name: string) => (name === 'id' ? 'news' : null),
+      },
+      ...{ closest: () => null, contains: () => false, querySelector: () => null },
+    }),
+    querySelectorAll: () => [],
+  },
 }
 
 /** A home page with the buttons "Sign in", which opens a form, and "Later", which does nothing. */
-function searchOn(t: TestContext, { limitMs = LIMIT_MS, openMs, showsForm }: Script) {
+function searchOn(t: TestContext, { limitMs = LIMIT_MS, openMs, showsForm, windowLater }: Script) {
   t.mock.timers.enable({ apis: ['Date'], now: 1_000_000 })
   const pass = async (ms: number): Promise<void> => {
     t.mock.timers.tick(ms)
@@ -41,6 +60,7 @@ function searchOn(t: TestContext, { limitMs = LIMIT_MS, openMs, showsForm }: Scr
   const newTab = () => {
     const form = Promise.withResolvers<void>()
     let formShown = false
+    const over = windowLater && opened > 0 ? [COVERED] : []
     const control = (name: string) => ({
       ...{ id: '', tagName: 'BUTTON', innerText: name },
       ...{ getAttribute: () => null, querySelector: () => null },
@@ -57,7 +77,7 @@ function searchOn(t: TestContext, { limitMs = LIMIT_MS, openMs, showsForm }: Scr
         count: async () => elements.length,
         waitFor: async () => (isButtons ? undefined : await form.promise),
         // Nothing lies over a control: the page finds no other element there.
-        evaluateAll: async fn => fn((nth === undefined ? elements : []) as unknown as Element[]),
+        evaluateAll: async fn => fn((nth === undefined ? elements : over) as unknown as Element[]),
         click: async ({ timeout = limitMs } = {}) => {
           await pass(Math.min(timeout, CLICK_MS))
           if (timeout < CLICK_MS) throw new Error('the click did not land in time')
@@ -146,4 +166,18 @@ test('a control that shows its form only once is told as that', async t => {
   const message = lostForm(await search.ended)
   assert.match(message, /did not show again in a new browser/)
   assert.doesNotMatch(message, /time was over/)
+})
+
+test('a window over the page the search ran out of time on is named', async t => {
+  // The page looks for the hit through shadow roots, which Node does not have.
+  const globals = globalThis as { ShadowRoot?: unknown }
+  globals.ShadowRoot = class {}
+  t.after(() => delete globals.ShadowRoot)
+  const slow = { openMs: LIMIT_MS, showsForm: 0 }
+  const search = searchOn(t, { ...slow, windowLater: true })
+  const ended = await search.ended
+  assert.ok(ended instanceof PersonaAuthError, String(ended))
+  assert.match(ended.message, /Its time was over before it had tried them all\./)
+  assert.match(ended.message, /<div id="news"> lies over the control/)
+  assert.deepEqual(search.pressed, ['Sign in'])
 })
