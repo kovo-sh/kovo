@@ -4,7 +4,7 @@
  * clone that does have the packages. Every test drives the production entry points from the package-less checkout.
  */
 import assert from 'node:assert/strict'
-import { execFile, spawnSync } from 'node:child_process'
+import { spawnSync } from 'node:child_process'
 import {
   copyFileSync,
   existsSync,
@@ -22,6 +22,7 @@ import { pathToFileURL } from 'node:url'
 import { runAutoRepair } from '../scripts/lib/kovo-dispatch-auto-repair.mts'
 import { FORMATTER_NO_VERDICT } from '../scripts/lib/pre-gate-oxfmt-sha.mts'
 import { IDLE_PROBE, probeFixture } from './helpers/pool-probe-fixture.ts'
+import { spawnAsync } from './helpers/spawn-async.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const NODE = 'kovo-test-node-a'
@@ -104,12 +105,9 @@ function mergeHost(t: TestContext) {
         `process.stdout.write('\\n' + JSON.stringify(out) + '\\n')`,
       ].join('\n'),
     )
-    const io = { cwd: host, env: { ...env, ...over }, encoding: 'utf8' } as const
-    const r = await new Promise<{ stdout: string; stderr: string }>((done, fail) =>
-      execFile(process.execPath, [driver], io, (err, stdout, stderr) =>
-        err ? fail(new Error(`${stdout}\n${stderr}`)) : done({ stdout, stderr }),
-      ),
-    )
+    const io = { cwd: host, env: { ...env, ...over }, signal: t.signal }
+    const r = await spawnAsync(t, process.execPath, [driver], io)
+    assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`)
     assert.equal(existsSync(join(host, 'node_modules')), false, 'the host has no packages')
     return {
       out: JSON.parse(r.stdout.trim().split('\n').at(-1)!) as T,
