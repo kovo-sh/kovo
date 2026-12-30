@@ -262,6 +262,7 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - SB-21 [ref:supabase] Look in the app's documents for what production sets, above all a confirmed address, which the lab asks for unless they say otherwise. «**Check in the app's documents what production sets.**» «do not copy it»
 - SB-22 [ref:supabase] How a new sign-up is confirmed: its mail is in the mail catcher. «open the link of that mail in the lab»
 - SB-23 [ref:supabase] What the gateway refuses, as a hosted project does. «the list of tables (`GET /rest/v1/`)»
+- SB-24 [ref:supabase] Users' tokens are signed with a key pair; the one sign of an app that needs the legacy JWT secret, and its setting. «**The sign:** the app's own server code passes the JWT secret» «{ "auth": { "legacyJwtSecret": true } }»
 - SB-05 [ref:supabase] List what the lab cannot run in `unmapped`; what is not in the lab yet. «in `unmapped`, by its `config.toml` name» «**Not in the lab yet:** Realtime, Edge Functions»
 - SB-06 [ref:supabase] One Supabase URL from `--plan`; keys from `.kovo/.env`. «`data.supabase.url` is the one Supabase URL, for the browser and the server alike» «NEXT_PUBLIC_SUPABASE_ANON_KEY: ${KOVO_SUPABASE_ANON_KEY}»
 - SB-07 [ref:supabase] Never the CLI's local keys; no `depends_on`. «Never paste the Supabase CLI's local keys» «Do not add `depends_on` for Supabase.»

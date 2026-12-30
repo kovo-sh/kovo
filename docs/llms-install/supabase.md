@@ -101,8 +101,9 @@ services:
 ```
 
 - `KOVO_SUPABASE_PUBLISHABLE_KEY` and `KOVO_SUPABASE_SECRET_KEY` are the new-style `sb_publishable_` and `sb_secret_` keys.
-- `KOVO_SUPABASE_DB_URL` is the Postgres address, for an app that also connects directly, and `KOVO_SUPABASE_JWT_SECRET`
-  is for one that verifies tokens itself.
+- `KOVO_SUPABASE_DB_URL` is the Postgres address, for an app that also connects directly.
+- `KOVO_SUPABASE_JWT_SECRET` is the "Legacy JWT secret" of the Supabase dashboard, for an app that reads it (often as
+  `SUPABASE_JWT_SECRET`): see the next section.
 - An app that reaches Supabase Storage over S3 uses the endpoint `<data.supabase.url>/storage/v1/s3`, region `local`, path-style
   addresses, and the keys `KOVO_SUPABASE_S3_ACCESS_KEY_ID` and `KOVO_SUPABASE_S3_SECRET_ACCESS_KEY`. The `aws` fake is for
   Amazon S3 itself and has no part in this.
@@ -111,6 +112,26 @@ services:
   at build time must be rendered at run time.
 - Never paste the Supabase CLI's local keys: every lab has its own, and Kovo replaces those.
 - Do not add `depends_on` for Supabase. Kovo makes every service of the lab file wait for it.
+
+## An app that checks tokens with the JWT secret
+
+Like a new hosted project, the lab signs the tokens of signed-in users with a private key of its own (ES256) and publishes the public
+key at `<data.supabase.url>/auth/v1/.well-known/jwks.json`. `supabase.auth.getClaims()`, `getUser()` and a check against that address
+work with nothing to set.
+
+A project from before signing keys has one shared secret for everything. **The sign:** the app's own server code passes the JWT secret
+(`SUPABASE_JWT_SECRET` or the app's name for it) to a function that _verifies_ a user's token, such as `jwtVerify`, `jwt.verify` or
+`jwt.decode` with `HS256`, and has no other way to check one. With a signing key that check refuses every signed-in user, so production
+still signs with the old secret. Then set the name the dashboard has for it:
+
+```json
+{ "auth": { "legacyJwtSecret": true } }
+```
+
+It goes in `supabase`, next to `accounts`. Leave it out in every other case: when the variable is only listed in an example file, when
+the app only _signs_ tokens of its own with the secret (the lab accepts those either way), or when it can check with the published key
+too. The `anon` and `service_role` keys work the same with both. Do not copy `auth.signing_keys_path` from `config.toml`: the lab makes
+its own key.
 
 ## Migrations and seed
 
@@ -203,8 +224,10 @@ Add the test accounts to Kovo (one command: `kovo persona add --all-lab-accounts
 ## What Kovo checks at every boot
 
 Before the lab counts as ready, Kovo sends the stack forged credentials (tokens signed with the Supabase CLI's public
-secret, made-up and published keys, an unsigned token, the anon key where `service_role` is needed, a wrong password, a
-changed signed URL, made-up and published S3 keys, the default database password). Any that is accepted fails the boot.
+secret, made-up and published keys, the anon key where `service_role` is needed, a wrong password, a changed signed URL, made-up and
+published S3 keys, the default database password). Auth, the data API and Storage each also get a token signed with another key
+pair, one that names an unknown key, one signed with the public key as if it were a shared secret, an unsigned one and an expired one.
+Any that is accepted fails the boot.
 Kovo then stops the lab, and the data in its volumes stays.
 `data.credentialChecks` lists them. Kovo sends them again when it restarts a stopped lab. After a change to `supabase` in
 `.kovo/lab.json`, boot the lab again: a restart refuses it. The gateway is part of

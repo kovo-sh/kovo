@@ -30,7 +30,7 @@ import { containment, repoFile } from './path-containment.mjs'
  * @typedef {{ kind: 'on', block: Record<string, unknown>, url: string, alias: string, postgres: 15 | 17, folder: SupabaseFolder,
  *   schemaFiles: string[], migrations: Migration[], skipped: Migration[], templates: import('./lab-supabase-mail.mjs').EmailTemplate[],
  *   seeds: string[], settings: SettingReport[], env: Record<SettingTarget, Record<string, string>>, redirectPaths: string[],
- *   adminEmail: string, external: ExternalProvider[], hooks: { env: string, uri: string }[], accounts: SupabaseAccount[],
+ *   signing: import('./lab-supabase-signing.mjs').SupabaseSigning, adminEmail: string, external: ExternalProvider[], hooks: { env: string, uri: string }[], accounts: SupabaseAccount[],
  *   buckets: StorageBucket[], untested: string[], notes: string[] }} SupabaseOn `block`: as the lab file has it; `env`: the
  *   settings as each service reads them; `hooks`: `env`, the prefix
  *   of its variables; `seeds`: relative to `folder`, so one in the repo's `.kovo` folder starts with `../`; `schemaFiles`:
@@ -140,7 +140,7 @@ const TOP_KEYS = Object.freeze([
 /** The objects of settings, and the settings in them that a rule below reads. */
 const SECTIONS = Object.freeze(['api', 'auth', 'storage'])
 const OWN_RULE = Object.freeze([
-  'auth.redirectPaths', 'auth.external', 'auth.hooks', 'auth.email.adminEmail', 'auth.email.template', 'storage.buckets',
+  'auth.legacyJwtSecret', 'auth.redirectPaths', 'auth.external', 'auth.hooks', 'auth.email.adminEmail', 'auth.email.template', 'storage.buckets',
 ])
 const BUCKET_KEYS = Object.freeze(['public', 'fileSizeLimit', 'allowedMimeTypes'])
 /** The CLI's own rule for a bucket's name. */
@@ -225,6 +225,14 @@ export function readLabSupabase(repo, signIn, alias) {
   }
   settings.push({ name: 'postgres', value: postgres, from: block.postgres === undefined ? 'cli-default' : 'lab.json' })
 
+  // Not in `config.toml`: a hosted project's signing keys are set in its dashboard, which has this name for the old secret.
+  const legacyJwtSecret = given.get('auth.legacyJwtSecret') ?? false
+  if (!TYPES.flag.ok(legacyJwtSecret)) return invalid(`.auth.legacyJwtSecret must be ${TYPES.flag.says}`)
+  settings.push({
+    name: 'auth.legacyJwtSecret', value: legacyJwtSecret, from: given.has('auth.legacyJwtSecret') ? 'lab.json' : 'hosted-default',
+  })
+  const signing = legacyJwtSecret ? 'legacy_secret' : 'key_pair'
+
   const redirectPaths = given.get('auth.redirectPaths') ?? []
   if (!isTextList(redirectPaths) || !redirectPaths.every(isAppPath))
     return invalid('.auth.redirectPaths must list paths of the app, such as /auth/callback')
@@ -289,7 +297,7 @@ export function readLabSupabase(repo, signIn, alias) {
   return {
     kind: 'on', block, url: supabaseOrigin(alias), alias, postgres, folder, schemaFiles: sql.schemaFiles, migrations: sql.migrations,
     skipped: sql.skipped, seeds: sql.seeds, templates: mails.templates,
-    settings, env, redirectPaths, adminEmail, external, hooks, accounts: accounts.accounts, buckets: buckets.buckets,
+    settings, env, signing, redirectPaths, adminEmail, external, hooks, accounts: accounts.accounts, buckets: buckets.buckets,
     untested: [...new Set([...NOT_RUN, ...unmapped, ...sql.untested])], notes: sql.notes,
   }
 }

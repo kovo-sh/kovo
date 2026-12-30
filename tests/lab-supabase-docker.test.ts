@@ -12,14 +12,16 @@
  * - Supabase Auth signs a user in with GitHub through Kovo's GitHub fake, on GitHub's real host names;
  * - the gateway refuses what a hosted project refuses: the list of tables without a secret key, and a secret key from a browser;
  *   a new address signs in only after its mail is opened, unless the lab file turns that off;
+ * - Auth signs with the lab's key pair: the official `@supabase/supabase-js` checks a token by itself, a signed-out user's token
+ *   too until it expires; a lab that signed with the shared secret keeps its data and its signed-in user;
  * - with no account in the lab file, Kovo's own check account works, and nothing in the app's tables or in Auth's shows it after.
  *
- * Runs only under `KOVO_REQUIRE_DOCKER_TESTS=1`, and then fails when there is no engine. It pulls the pinned images.
+ * Runs only under `KOVO_REQUIRE_DOCKER_TESTS=1`, and then fails when there is no engine. It pulls the pinned images, and one pinned npm package.
  */
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { randomBytes } from 'node:crypto'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { createHash, randomBytes } from 'node:crypto'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { test, type TestContext } from 'node:test'
@@ -186,9 +188,12 @@ async function supabaseLab(t: TestContext, describe: (gateway: string) => LabFil
     const logs = await lab(['-f', '-', 'logs', '--no-color', '--tail', '60'], override)
     return { supabase, up, logs: logs.stdout }
   }
+  /** The stack as the last boot read it: a test may change the lab file between two. */
+  let latest: any
   const boot = async () => {
     const { supabase, up, logs } = await start()
     assert.equal(up.code, 0, `${up.stderr}\n${logs}`)
+    latest = supabase
     return { supabase, logs }
   }
   const { supabase } = await boot()
@@ -200,7 +205,7 @@ async function supabaseLab(t: TestContext, describe: (gateway: string) => LabFil
       kovoId,
       project,
       deadline: Date.now() + 30_000,
-      ...probe,
+      ...stack.supabaseProbe(repo, latest),
     })
   /**
    * One request from the app's container, to the gateway unless `path` is a whole URL. Follows no redirect. `openssl`:
@@ -251,6 +256,12 @@ async function supabaseLab(t: TestContext, describe: (gateway: string) => LabFil
     assert.equal(res.code, 0, res.stderr)
     return res.stdout
   }
+  /** The output of a CommonJS program run in the app's container. It travels on stdin. */
+  const inApp = async (program: string) => {
+    const res = await run(['exec', '-i', kovoId, 'node', '-'], { input: Buffer.from(program) })
+    assert.equal(res.code, 0, res.stderr)
+    return res.stdout
+  }
   const { publicHeaders } = stack.supabaseGateway(repo, supabase)
   const down = () => labDown(engine, home, project, 'remove')
   const secret = (name: string): string =>
@@ -262,6 +273,8 @@ async function supabaseLab(t: TestContext, describe: (gateway: string) => LabFil
     down,
     supabase,
     keys: probe.keys,
+    probe,
+    inApp,
     secret,
     publicHeaders,
     prove,
@@ -502,6 +515,168 @@ for (const postgres of [17, 15])
       assert.equal(await everything(), before)
     },
   )
+
+/** The official client, as one file that needs no other package: `dist/umd/supabase.js` of its npm package, checked by hash. */
+const SUPABASE_JS = {
+  url: 'https://registry.npmjs.org/@supabase/supabase-js/-/supabase-js-2.120.0.tgz',
+  sha512:
+    'OYTEJXaNElU3rx1lyIIsaA2kiGGN0yKDCWRhoYfL528hHyHAjiHaQw8Hulte+xRTaUkYLOCs2USyaGiL9xgRlA==',
+}
+async function supabaseJs(t: TestContext): Promise<string> {
+  const res = await fetch(SUPABASE_JS.url)
+  assert.equal(res.status, 200)
+  const bytes = Buffer.from(await res.arrayBuffer())
+  assert.equal(createHash('sha512').update(bytes).digest('base64'), SUPABASE_JS.sha512)
+  const dir = mkdtempSync(join(tmpdir(), 'kovo-supabase-js-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const file = 'package/dist/umd/supabase.js'
+  writeFileSync(join(dir, 'client.tgz'), bytes)
+  await execFileAsync('tar', ['-xzf', join(dir, 'client.tgz'), '-C', dir, file])
+  return readFileSync(join(dir, file), 'utf8')
+}
+
+const decoded = (part: string | undefined) =>
+  JSON.parse(Buffer.from(part ?? '', 'base64url').toString())
+
+test(
+  'Auth signs with a key pair: the official client checks a token by itself, and an older lab moves over with its users',
+  { skip: REQUIRE_DOCKER ? false : 'live Docker contract: set KOVO_REQUIRE_DOCKER_TESTS=1 to run' },
+  async t => {
+    const library = await supabaseJs(t)
+    const manifest = (auth: object) => ({ supabase: { accounts: [ADA, BOB], auth } })
+    // What a Kovo from before the key pair gave every lab.
+    const older = manifest({ legacyJwtSecret: true })
+    const { write, boot, probe, secret, prove, ask, sql, inApp } = await supabaseLab(t, () => ({
+      manifest: older,
+      files: {
+        'supabase/migrations/001_notes.sql': MIGRATIONS['001_notes.sql'],
+        'supabase/seed.sql': SEED,
+      },
+      services: {},
+    }))
+    const { anonKey, jwtSecret } = probe.keys
+    /** Runs `body` in the app's container, with the official client as `supabase` and the paths it asks for in `asked`. */
+    const official = async (body: string) => {
+      const options =
+        'auth:{persistSession:false,autoRefreshToken:false},global:{fetch:(url,init)=>{asked.push(new URL(url).pathname);return fetch(url,init)}}'
+      const { url } = probe
+      const res = await inApp(
+        `${library}\n;(async()=>{const asked=[];` +
+          `const client=()=>supabase.createClient(${JSON.stringify(url)},${JSON.stringify(anonKey)},{${options}});` +
+          `const out=await(async()=>{${body}})();console.log(JSON.stringify(out))})()`,
+      )
+      return JSON.parse(res)
+    }
+    const signIn = ({ email, password }: typeof ADA) =>
+      `const c=client();const signed=await c.auth.signInWithPassword(${JSON.stringify({ email, password })});` +
+      'if(signed.error)throw signed.error;const{access_token,refresh_token}=signed.data.session;'
+    const published = async () => {
+      const res = await ask('/auth/v1/.well-known/jwks.json')
+      assert.equal(res.status, 200, res.body)
+      return res.body
+    }
+    const proven = async () => {
+      const proof = await prove()
+      assert.equal(proof.kind, 'proven', JSON.stringify(proof, null, 2))
+      assert.ok(proof.checks.every((c: any) => c.result === 'refused'))
+      return proof.checks.map((c: any) => `${c.service}: ${c.tried}`)
+    }
+    const call = (path: string, token: string) =>
+      ask(path, { headers: { apikey: anonKey, authorization: `Bearer ${token}` } })
+    const ownNotes = async (token: string) => {
+      const res = await call('/rest/v1/notes?select=body', token)
+      assert.equal(res.status, 200, res.body)
+      return JSON.parse(res.body)
+    }
+
+    // An older project: the app may check a token with the shared secret, and nothing is published.
+    const before = await official(
+      `${signIn(ADA)}const claims=await c.auth.getClaims(access_token);return{access_token,refresh_token,sub:claims.data.claims.sub,asked}`,
+    )
+    assert.equal(checks.verifiedClaims(before.access_token, jwtSecret).sub, ADA.id)
+    assert.deepEqual(JSON.parse(await published()), { keys: [] })
+    assert.equal(before.sub, ADA.id)
+    assert.ok(before.asked.includes('/auth/v1/user'), 'the client has to ask Auth')
+    await proven()
+    await sql(`insert into public.notes (owner, body) values ('${ADA.id}', 'from before')`)
+    const wasSecret = secret('KOVO_SUPABASE_JWT_SECRET')
+
+    // The change of keys: the data stays, and so does the session.
+    write('.kovo/lab.json', JSON.stringify(manifest({ jwtExpiry: 8 })))
+    await boot()
+    assert.equal(secret('KOVO_SUPABASE_JWT_SECRET'), wasSecret)
+    assert.equal((await call('/auth/v1/user', before.access_token)).status, 200)
+    assert.equal((await call('/storage/v1/bucket', before.access_token)).status, 200)
+    const notes = [{ body: 'ada costs $5' }, { body: 'from before' }]
+    assert.deepEqual(await ownNotes(before.access_token), notes)
+    const renewed = await official(
+      `const c=client();const r=await c.auth.refreshSession({refresh_token:${JSON.stringify(before.refresh_token)}});return r.data.session.access_token`,
+    )
+    const [head, claims] = renewed.split('.')
+    const kid = secret('KOVO_SUPABASE_SIGNING_KEY_ID')
+    assert.deepEqual(decoded(head), { alg: 'ES256', kid, typ: 'JWT' })
+    assert.equal(decoded(claims).sub, ADA.id)
+    assert.equal(decoded(claims).session_id, decoded(before.access_token.split('.')[1]).session_id)
+    assert.deepEqual(await ownNotes(renewed), notes)
+
+    const text = await published()
+    assert.deepEqual(JSON.parse(text), {
+      keys: [
+        {
+          alg: 'ES256',
+          crv: 'P-256',
+          key_ops: ['verify'],
+          kid,
+          kty: 'EC',
+          use: 'sig',
+          x: secret('KOVO_SUPABASE_SIGNING_KEY_X'),
+          y: secret('KOVO_SUPABASE_SIGNING_KEY_Y'),
+        },
+      ],
+    })
+    for (const name of ['SIGNING_KEY_PRIVATE', 'JWT_SECRET', 'JWT_SECRET_BASE64URL'])
+      assert.ok(!text.includes(secret(`KOVO_SUPABASE_${name}`)), name)
+
+    // As `getClaims()` works in production: no question about the user, so a signed-out one passes until the token is over.
+    // The clients of one program share the keys they fetched.
+    const bob = await official(
+      `${signIn(BOB)}asked.length=0;const own=await c.auth.getClaims(access_token);` +
+        'const out=await c.auth.admin.signOut(access_token);if(out.error)throw out.error;' +
+        'const fresh=client();const after=await fresh.auth.getClaims(access_token);' +
+        'const again=await fresh.auth.refreshSession({refresh_token});const user=await fresh.auth.getUser(access_token);' +
+        'const left=own.data.claims.exp*1000-Date.now();await new Promise(r=>setTimeout(r,left+1000));' +
+        'const over=await fresh.auth.getClaims(access_token);' +
+        'return{sub:own.data.claims.sub,after:after.data?.claims.sub,again:again.error?.code,user:user.error?.name,over:over.error?.message,asked}',
+    )
+    assert.deepEqual(bob, {
+      sub: BOB.id,
+      after: BOB.id,
+      again: 'refresh_token_not_found',
+      user: 'AuthSessionMissingError',
+      over: 'JWT has expired',
+      asked: [
+        '/auth/v1/.well-known/jwks.json',
+        '/auth/v1/logout',
+        '/auth/v1/token',
+        '/auth/v1/user',
+      ],
+    })
+
+    const tried = await proven()
+    for (const service of ['Supabase Auth', 'Supabase PostgREST', 'Supabase Storage'])
+      for (const what of [
+        "signed with another key pair under the id of the lab's",
+        "signed with the Supabase CLI's published signing key",
+        "signed with the lab's public key as if it were a shared secret",
+        'without a signature',
+        'that has expired',
+      ])
+        assert.ok(
+          tried.some((c: string) => c.startsWith(`${service}: `) && c.includes(what)),
+          `${service} ${what}`,
+        )
+  },
+)
 
 /** A small mail server, and the last mail it got at `http://mock-smtp:8025`. */
 const MAIL_CATCHER = `

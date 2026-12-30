@@ -50,6 +50,7 @@ async function prove(t, more, { told = '', failing = /$^/, tamper = a => a } = {
       const nobody = { email: '', password: '', id: '' }
       const signedIn = {
         ...probe.keys,
+        now: NOW,
         account: state.account ?? nobody,
         emailSignIn: more.auth === undefined,
       }

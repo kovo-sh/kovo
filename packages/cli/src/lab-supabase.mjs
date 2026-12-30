@@ -5,7 +5,8 @@
 //                   "accounts": [{ "email": "ada@app-a.test", "password": "lab-ada" }] } }
 //
 //   settings  `lab-supabase-config.mjs` reads that block, and says which default a setting it leaves out has.
-//   secrets   each lab makes up its own JWT secret, keys and database password, once, in `.kovo/.env` (`mintLabSupabase`).
+//   secrets   each lab makes up its own JWT secret, signing key pair, API keys and database password, once, in `.kovo/.env`
+//             (`mintLabSupabase`).
 //             The override names them only as `${KOVO_SUPABASE_*}`, which compose reads from that file, so neither the
 //             recorded override nor the lab record holds a value. The CLI's public defaults are never kept.
 //   start     supabase-db, -roles, -templates (only with mail templates of the app's own), -auth, -storage, -migrate, -bootstrap, -seed, -buckets, -rest, -kong, then the lab's own
@@ -14,6 +15,7 @@
 //             project. Kong routes Auth, Storage, PostgREST and GraphQL only: the CLI's other routes include `/pg/`, a database admin
 //             API with no login, which would be a finding of the lab's own making.
 //   checks    `lab-supabase-checks.mjs`, at every boot.
+//   signing   `lab-supabase-signing.mjs`: how users' tokens are signed, and which keys each server gets.
 //   the rest  `lab-supabase-names.mjs` (services and variables), `lab-supabase-scripts.mjs` (what the one-shots run),
 //             `lab-supabase-settings.mjs` (Kong and Auth), `lab-supabase-reports.mjs` (a failed start, the ready line).
 //
@@ -33,12 +35,13 @@ import { issuedClaims, PUBLIC_CLI_DEFAULTS, signJwt, SUPABASE_DB, verifiedClaims
 import { authCallback, GATEWAY_PORT, PASSWORD_SIGN_IN_HOOKS } from './lab-supabase-config.mjs'
 import { templatesService, TEMPLATES_SERVICE } from './lab-supabase-mail.mjs'
 import {
-  AUTH, BOOTSTRAP, BUCKETS, dbUrl, KONG, MIGRATE, ref, REST, ROLES, SEED, SERVICES, STORAGE, VAR,
+  AUTH, BOOTSTRAP, BUCKETS, dbUrl, KONG, MIGRATE, ref, REST, ROLES, SEED, SERVICES, signingEnvironment, STORAGE, VAR,
 } from './lab-supabase-names.mjs'
 import {
   APP_DIR, BOOTSTRAP_SCRIPT, BUCKETS_SCRIPT, MIGRATE_SCRIPT, REPO_DIR, ROLES_SCRIPT, SEED_SCRIPT,
 } from './lab-supabase-scripts.mjs'
 import { authEnvironment, kongConfig } from './lab-supabase-settings.mjs'
+import { encodedSecret, newSigningKeyPair, signingKeyPair } from './lab-supabase-signing.mjs'
 import { saveLabSecret } from './lab-vendors.mjs'
 
 export { SUPABASE_NAME } from './lab-supabase-names.mjs'
@@ -121,7 +124,8 @@ const sqlInputs = services => [
 
 /**
  * Make sure `.kovo/.env` holds this lab's own secrets, making up each one that is missing or is a public default of the
- * Supabase CLI, and signing the two JWT keys again when the secret changed. Never prints a value. Call before the lab
+ * Supabase CLI, and what is made from another one when that changed (the two JWT keys, the public part of the signing key).
+ * Never prints a value. Call before the lab
  * file is read, so its variables resolve on the first boot.
  * @param {string} repo @param {LabSupabase} supabase @param {number} now epoch ms
  */
@@ -145,6 +149,12 @@ export function mintLabSupabase(repo, supabase, now) {
     }
     keep(name, fits, () => signJwt(jwtSecret, { iss: 'supabase', ref: supabase.alias, role, ...issuedClaims(now, tenYears) }))
   }
+  keep(VAR.jwtSecretEncoded, v => v === encodedSecret(jwtSecret), () => encodedSecret(jwtSecret))
+  // Kept in parts: the scrub of a result then hides the private part wherever it stands, not only in one spelling of the whole.
+  const ownPair = d => (d === PUBLIC_CLI_DEFAULTS.signingKey ? null : signingKeyPair(d))
+  const pair = ownPair(keep(VAR.signingKeyPrivate, v => ownPair(v) !== null, () => newSigningKeyPair().d))
+  for (const [name, part] of [[VAR.signingKeyId, 'kid'], [VAR.signingKeyX, 'x'], [VAR.signingKeyY, 'y']])
+    keep(name, v => v === pair[part], () => pair[part])
   const opaque = (name, prefix, published) => {
     const fits = v => v !== published && v.startsWith(prefix) && /^[A-Za-z0-9_-]{32}$/.test(v.slice(prefix.length))
     keep(name, fits, () => `${prefix}${randomBytes(24).toString('base64url')}`)
@@ -160,8 +170,8 @@ export function mintLabSupabase(repo, supabase, now) {
   hex(VAR.s3SecretAccessKey, 32, PUBLIC_CLI_DEFAULTS.s3SecretAccessKey)
 }
 
-/** The lab's keys. @param {string} repo @returns {import('./lab-supabase-checks.mjs').SupabaseKeys} */
-function supabaseKeys(repo) {
+/** The lab's keys. @param {string} repo @param {SupabaseOn} supabase @returns {import('./lab-supabase-checks.mjs').SupabaseKeys} */
+function supabaseKeys(repo, { signing }) {
   const have = new Map(readLabSecrets(repo).map(s => [s.name, s.value]))
   const read = name => {
     const value = have.get(name)
@@ -171,6 +181,12 @@ function supabaseKeys(repo) {
   return {
     jwtSecret: read(VAR.jwtSecret), anonKey: read(VAR.anonKey), serviceRoleKey: read(VAR.serviceRoleKey),
     publishableKey: read(VAR.publishableKey),
+    signing: signing === 'legacy_secret'
+      ? { kind: signing }
+      : {
+          kind: signing,
+          pair: { kid: read(VAR.signingKeyId), x: read(VAR.signingKeyX), y: read(VAR.signingKeyY), d: read(VAR.signingKeyPrivate) },
+        },
     s3AccessKeyId: read(VAR.s3AccessKeyId), s3SecretAccessKey: read(VAR.s3SecretAccessKey),
   }
 }
@@ -182,7 +198,7 @@ function supabaseKeys(repo) {
  */
 export function supabaseGateway(repo, supabase) {
   if (supabase.kind !== 'on') return { kind: 'none' }
-  const { anonKey, publishableKey } = supabaseKeys(repo)
+  const { anonKey, publishableKey } = supabaseKeys(repo, supabase)
   const publicHeaders = [anonKey, publishableKey].flatMap(key => [
     { name: 'authorization', value: `Bearer ${key}` },
     { name: 'apikey', value: key },
@@ -192,7 +208,7 @@ export function supabaseGateway(repo, supabase) {
 
 /** What `probeLabSupabase` needs to know of this lab. @param {string} repo @param {SupabaseOn} supabase */
 export function supabaseProbe(repo, supabase) {
-  return { url: supabase.url, keys: supabaseKeys(repo), account: checkAccount(supabase), hooks: supabase.hooks.map(h => h.uri) }
+  return { url: supabase.url, keys: supabaseKeys(repo, supabase), account: checkAccount(supabase), hooks: supabase.hooks.map(h => h.uri) }
 }
 
 /** The account the checks use: the lab file's first, else one of Kovo's own. @param {SupabaseOn} supabase
@@ -351,7 +367,7 @@ function supabaseServices(supabase, { origin, inRepo, networks }) {
       environment: {
         ANON_KEY: ref(VAR.anonKey),
         SERVICE_KEY: ref(VAR.serviceRoleKey),
-        AUTH_JWT_SECRET: ref(VAR.jwtSecret),
+        ...signingEnvironment(supabase.signing).storage,
         DATABASE_URL: dbUrl('supabase_storage_admin', ref(VAR.dbPassword)),
         STORAGE_BACKEND: 'file',
         STORAGE_FILE_BACKEND_PATH: '/mnt',
@@ -421,7 +437,7 @@ function supabaseServices(supabase, { origin, inRepo, networks }) {
       environment: {
         PGRST_DB_URI: dbUrl('authenticator', ref(VAR.dbPassword)),
         PGRST_DB_ANON_ROLE: 'anon',
-        PGRST_JWT_SECRET: ref(VAR.jwtSecret),
+        ...signingEnvironment(supabase.signing).rest,
         // The image has no shell or HTTP client: its own `--ready` asks this port, which needs a real address.
         PGRST_ADMIN_SERVER_HOST: '127.0.0.1',
         PGRST_ADMIN_SERVER_PORT: '3001',

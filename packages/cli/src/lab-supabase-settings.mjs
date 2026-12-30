@@ -3,7 +3,7 @@
 import { composeLiteral as literal } from './lab-egress.mjs'
 import { authCallback } from './lab-supabase-config.mjs'
 import { templateVariables } from './lab-supabase-mail.mjs'
-import { AUTH, dbUrl, ref, REST, STORAGE, VAR } from './lab-supabase-names.mjs'
+import { AUTH, dbUrl, ref, REST, signingEnvironment, STORAGE, VAR } from './lab-supabase-names.mjs'
 
 /** @typedef {import('./lab-supabase-config.mjs').SupabaseOn} SupabaseOn */
 
@@ -86,7 +86,7 @@ export function kongConfig() {
 }
 
 /** @param {SupabaseOn} supabase @param {string} origin the app's */
-export function authEnvironment({ url, env, redirectPaths, adminEmail, external, hooks, templates }, origin) {
+export function authEnvironment({ url, env, signing, redirectPaths, adminEmail, external, hooks, templates }, origin) {
   const base = `${url}/auth/v1`
   const verify = `${base}/verify`
   const minted = client => ({ CLIENT_ID: ref(`${client}_CLIENT_ID`), SECRET: ref(`${client}_CLIENT_SECRET`) })
@@ -111,7 +111,7 @@ export function authEnvironment({ url, env, redirectPaths, adminEmail, external,
     GOTRUE_DB_DATABASE_URL: dbUrl('supabase_auth_admin', ref(VAR.dbPassword)),
     GOTRUE_SITE_URL: origin,
     GOTRUE_URI_ALLOW_LIST: literal([...redirectPaths.map(p => `${origin}${p}`), `${origin}/**`].join(',')),
-    GOTRUE_JWT_SECRET: ref(VAR.jwtSecret),
+    ...signingEnvironment(signing).auth,
     GOTRUE_JWT_ISSUER: base,
     GOTRUE_JWT_ADMIN_ROLES: 'service_role',
     GOTRUE_JWT_AUD: 'authenticated',
