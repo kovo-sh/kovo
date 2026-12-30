@@ -149,7 +149,7 @@ function rawHealPrompt({
     '2. Fix the root cause in product or test code. NEVER skip, delete, `.todo`, quarantine, or weaken a test or assertion; NEVER raise a ratchet baseline, budget, or cap to get green.',
     '3. NEVER flip a `confirmed`/verdict assertion and never edit TP/FP parity fixtures. If the only fix requires that, stop and explain in your final message (the coordinator will take over).',
     "4. Do not revert other streams' commits; do not touch `main`, push, or merge. Commit cleanly on your branch with a conventional `fix(ci): ...` subject.",
-    '5. Validate with targeted `node --test` runs, `npx tsc --noEmit --incremental --tsBuildInfoFile .kovo/tsc.tsbuildinfo`, and `bash scripts/sim-gate.sh`.',
+    '5. Validate with targeted `node --test` runs and `npx tsc --noEmit --incremental --tsBuildInfoFile .kovo/tsc.tsbuildinfo`.',
     '6. Never print secrets, tokens, or raw probe strings.',
     '',
     ...healDeliverableCheck(dossier, ciOnly),
