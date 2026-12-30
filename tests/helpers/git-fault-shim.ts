@@ -55,10 +55,7 @@ export function gitFaultRepo(t: TestContext, opts: { readonly conflict: boolean 
     const bin = join(dir, 'bin')
     mkdirSync(bin, { recursive: true })
     const act = fault === 'kill' ? 'kill -9 $$' : `exit ${fault}`
-    const body = [
-      `for a in "$@"; do [ "$a" = ${sub} ] && ${act}; done`,
-      `exec ${REAL_GIT} "$@"`,
-    ]
+    const body = [`for a in "$@"; do [ "$a" = ${sub} ] && ${act}; done`, `exec ${REAL_GIT} "$@"`]
     fakeTool(join(bin, 'git'), `${body.join('\n')}\n`)
     process.env.PATH = `${bin}:${saved.PATH ?? ''}`
   }

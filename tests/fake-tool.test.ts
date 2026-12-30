@@ -82,6 +82,9 @@ test('a tool written again is replaced, whatever its kind, and no checked-in scr
 test('a script without its executable bit is named, and the tool stays as it was', t => {
   const tool = join(folder(t), 'tool')
   fakeTool(tool, 'echo one\n')
-  assert.throws(() => linkFakeTool(tool, '../fake-tool.ts'), /fake-tool\.ts lost its executable bit/)
+  assert.throws(
+    () => linkFakeTool(tool, '../fake-tool.ts'),
+    /fake-tool\.ts lost its executable bit/,
+  )
   assert.equal(run(tool).stdout, 'one\n')
 })
