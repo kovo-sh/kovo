@@ -21,6 +21,8 @@
 //                              together with itself. It goes once Kovo has looked (`lab-without-record.mjs`)
 //   leaving-docker           the labs that Kovo holds because it leaves its Docker, by project: each container that had a restart policy
 //                              or ran, and whether it ran. It goes once Kovo has left, or once they have them again
+//   left-while-off           the labs that can be in Kovo's machine, which was off when Kovo left it, so that Docker in it could not be told
+//                              to start none. The next start of that machine by Kovo stops and holds them (`lab-without-record.mjs`)
 import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync } from 'node:fs'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { writeFileDurable } from './durable-write.mjs'
@@ -38,6 +40,7 @@ const FROM_OLDER = '.from-older-kovo'
 const LOOKED_FOR_OLDER = 'looked-for-older-kovo'
 const DOCKER_STARTED = 'docker-started'
 const LEAVING = 'leaving-docker'
+const LEFT_OFF = 'left-while-off'
 
 /** @param {string} home @param {string} name */
 const file = (home, name) => join(home, 'labs', name)
@@ -261,6 +264,47 @@ export const noteLeaving = (home, labs) => writeHeld(file(home, LEAVING), labs)
 export function hasLeft(home) {
   for (const project of Object.keys(leavingLabs(home))) clearStoppedByDown(home, project)
   noteLeaving(home, {})
+  const { projects } = leftOff(home)
+  writeLeftOff(home, { projects, left: true })
+}
+
+/**
+ * `left`: Kovo has left the machine for certain. Until then a command that was cut off may have left Kovo in it.
+ * @param {string} home @returns {{ projects: string[], left: boolean }}
+ */
+function leftOff(home) {
+  const path = file(home, LEFT_OFF)
+  return existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : { projects: [], left: false }
+}
+
+/** @param {string} home @param {ReturnType<typeof leftOff>} note */
+function writeLeftOff(home, note) {
+  if (note.projects.length === 0) rmSync(file(home, LEFT_OFF), { force: true })
+  else writeFileDurable(file(home, LEFT_OFF), JSON.stringify(note), 0o600)
+}
+
+/**
+ * Call before Kovo leaves its machine, which is off. What an earlier leaving wrote down still holds: that machine has not run since.
+ * @param {string} home @param {string[]} projects
+ */
+export function noteLeftOff(home, projects) {
+  const before = leftOff(home)
+  writeLeftOff(home, { projects: [...new Set([...before.projects, ...projects])], left: before.left })
+}
+
+/**
+ * Kovo's machine runs again, and Kovo in it: the labs to hold there. None when Kovo never left. @param {string} home @returns {string[]}
+ */
+export function labsLeftOff(home) {
+  const { projects, left } = leftOff(home)
+  if (!left) writeLeftOff(home, { projects: [], left })
+  return left ? projects : []
+}
+
+/** This lab is held, or somebody starts it. @param {string} home @param {string} project */
+export function dropLeftOff(home, project) {
+  const { projects, left } = leftOff(home)
+  writeLeftOff(home, { projects: projects.filter(one => one !== project), left })
 }
 
 /** Where a path leads with every link followed; null when the system does not say. @param {string} path @returns {string | null} */

@@ -304,6 +304,10 @@ export function stepLines({ screen, print, margin, now, every = realEvery, onExi
     hasJob() {
       if (open !== null) open.hasJob = true
     },
+    /** From now on Ctrl+C says this, where the caller learns only on its way what the job is about. @param {string} text */
+    goesOnWith(text) {
+      goesOn = text
+    },
     /** The open step is over. @param {StepEnd} how */
     end,
     /** Print something else while a step is open. @param {string} text */

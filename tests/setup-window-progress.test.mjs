@@ -785,7 +785,7 @@ function labTerminal(t, boot) {
     await new Promise(resolve => setImmediate(resolve))
   }
   const run = (...args) => h.cli(['lab', 'boot', ...args], { now: () => now, sleep })
-  return { h, run, until, starts, asked: () => asked }
+  return { h, run, until, sleep, now: () => now, starts, asked: () => asked }
 }
 
 const longBoot = async ({ onProgress, until, healthy }) => {
@@ -807,6 +807,34 @@ test('a lab boot in a terminal waits for as long as the boot takes, with the pro
   assert.match(out.stdout, /^The lab is healthy and Kovo reaches it at http:\/\/web:3000\./)
   assert.doesNotMatch(out.stdout + out.stderr, /in progress|Check again|--json/)
   assert.deepEqual([lab.starts.length, lab.asked()], [1, 1])
+})
+
+test('Ctrl+C in a lab boot names the command for that very lab, also from another folder', async t => {
+  let ready = () => {}
+  const isBuilding = new Promise(resolve => (ready = resolve))
+  const lab = labTerminal(t, async ({ onProgress, until, healthy }) => {
+    onProgress({ label: 'building web', step: 2, total: 6 })
+    await until(5_000)
+    ready()
+    await until(5_000)
+    return healthy()
+  })
+  // The signal would end this process, and the test runner listens to it too.
+  const { kill } = process
+  t.mock.method(process, 'kill', (pid, signal) =>
+    signal === 'SIGINT' ? true : kill.call(process, pid, signal),
+  )
+  const others = process.listeners('SIGINT')
+  void isBuilding.then(() => {
+    for (const listener of process.listeners('SIGINT'))
+      if (!others.includes(listener)) listener('SIGINT')
+  })
+  const { repo } = lab.h
+  const { stderr } = await lab.h.cli(['lab', 'boot', '--repo', repo], {
+    ...{ now: lab.now, sleep: lab.sleep, cwd: dirname(repo) },
+  })
+  const again = `Run \`kovo lab boot --repo ${repo}\` to watch it again.`
+  assert.ok(stderr.includes(`goes on with this in the background. ${again}`), stderr)
 })
 
 test('with --json a lab boot reports the job as before, and never waits for it', async t => {

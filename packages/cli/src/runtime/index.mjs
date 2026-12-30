@@ -13,7 +13,7 @@ import { runtimeCommandContext } from './command-context.mjs'
 import { NEVER_RAN, OWN_DOCKER } from './last-docker.mjs'
 import * as linux from './linux.mjs'
 import { exists } from './linux-host.mjs'
-import { nodeVmNet, vmProvenOff } from './linux-vm.mjs'
+import { nodeVmNet, vmHoldsNothing, vmProvenOff } from './linux-vm.mjs'
 import { createVmRuntime, VM_PORTS } from './linux-vm-runtime.mjs'
 import * as macos from './macos.mjs'
 import { clearMachineOff, isKovosEngine, isMarkedOff, machineOf } from './own-machine.mjs'
@@ -312,7 +312,7 @@ async function machineRuns(ctx) {
  * Is Kovo's machine off for certain, so that nothing runs in it? It only looks.
  * @returns {Promise<boolean>} false: it runs, or that is not known
  */
-export async function machineProvenOff(ctx) {
+async function machineProvenOff(ctx) {
   const host = hostFor(ctx, false)
   const homedir = () => ctx.homedir
   switch (ctx.platform) {
@@ -325,6 +325,17 @@ export async function machineProvenOff(ctx) {
     default:
       return false
   }
+}
+
+/**
+ * What can be in Kovo's machine that setup is leaving. What Kovo has written down about it comes first, then whether it is on. It only
+ * looks. Setup leaves a machine on a Mac or on Windows only when Kovo ran in it, so there its first start is long over.
+ * @returns {Promise<'nothing' | 'off' | 'unknown'>} `nothing`: there is none, or Docker in it has never been ready; `off`: labs and other
+ *   containers can be in it, and nothing runs; `unknown`: only its Docker can say
+ */
+export async function machineContent(ctx) {
+  if (ctx.platform === 'linux' && (await vmHoldsNothing({ ...linuxHost(ctx), net: nodeVmNet() }))) return 'nothing'
+  return (await machineProvenOff(ctx)) ? 'off' : 'unknown'
 }
 
 /** @typedef {{ kind: 'mac' | 'windows', host: any }} OwnMachine a machine of Kovo's that an older Kovo let see this computer */

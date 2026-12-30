@@ -10,7 +10,8 @@
 //              that lab (`yesFor`) is the answer, and so is a command that stops or removes such a lab
 //   after      what Docker started of them without a yes stops at once, and the user reads what may have run ({@link afterDockerStart})
 //   for good   before Kovo leaves this Docker for another one, no lab in it starts by itself any more. When Kovo stays after all, those
-//              with a start record have their restart policies again ({@link leaveDocker})
+//              with a start record have their restart policies again ({@link leaveDocker}). A machine that is off is not started for that:
+//              its next start by Kovo holds them ({@link leaveMachineOff})
 //
 // `kovo lab boot` undoes all of that and writes the record (`beginStart`).
 import { existsSync } from 'node:fs'
@@ -18,9 +19,9 @@ import { runningJobs } from './background-job.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { labEngine, labProjectName } from './lab-engine.mjs'
 import {
-  forgetDockerStart, forgetStart, hasOtherFolder, hasStartRecord, isDockerStartNoted, isKeptByUninstall, isOwnFolder,
-  isStoppedByDown, isStoppedByUser, labsWithoutRecord, leadsNow, leaveOlderKovo, leavingLabs, markStoppedByDown,
-  noteDockerStart, noteLeaving, rememberedLabFolders,
+  dropLeftOff, forgetDockerStart, forgetStart, hasOtherFolder, hasStartRecord, isDockerStartNoted, isKeptByUninstall, isOwnFolder,
+  isStoppedByDown, isStoppedByUser, labsLeftOff, labsWithoutRecord, leadsNow, leaveOlderKovo, leavingLabs, markStoppedByDown,
+  noteDockerStart, noteLeaving, noteLeftOff, rememberedLabFolders,
 } from './lab-folders.mjs'
 import { labJobOf } from './lab-held-files.mjs'
 import { lastLine } from './lab-network.mjs'
@@ -30,6 +31,7 @@ import { labsToStart } from './lab-start-list.mjs'
 import { forgetStanding } from './lab-state.mjs'
 import { holdLab, isOn, labContainers, labFolder, letStart, setupFolders, startsByPolicy, stopAndHold } from './lab-stop.mjs'
 import { inDocker, leadsText, RAN_ON_DATA, reasonOf, runsText, stopCommand, whyOldOff } from './nested-labs.mjs'
+import { machineOf } from './runtime/own-machine.mjs'
 import { ownDockerOff } from './sandbox-stop.mjs'
 import { yesFor } from './setup-job-poll.mjs'
 import { kovoCommand } from './user-command.mjs'
@@ -121,7 +123,32 @@ export function beforeDockerRestart(ctx, home) {
  * @param {CommandCtx} ctx @param {string} home @param {import('./runtime/index.mjs').ReadyRuntime} runtime
  */
 export async function afterDockerStart(ctx, home, runtime) {
-  if (isDockerStartNoted(home)) await holdAndTell(ctx, () => labEngine({ ...ctx, stackRuntime: runtime }, home), home)
+  const engineOf = () => labEngine({ ...ctx, stackRuntime: runtime }, home)
+  if (isDockerStartNoted(home)) await holdAndTell(ctx, engineOf, home)
+  if (machineOf(runtime.engine) !== null) await holdLeftOff(ctx, engineOf, home)
+}
+
+/**
+ * Kovo is back in the machine that was off when it left ({@link leaveMachineOff}): its labs are as after any other leaving, held until
+ * `kovo lab boot`. One that somebody starts right now is theirs.
+ * @param {CommandCtx} ctx @param {() => LabEngine} engineOf @param {string} home
+ */
+async function holdLeftOff(ctx, engineOf, home) {
+  for (const project of labsLeftOff(home)) {
+    if (!isStarting(ctx, home, project)) {
+      const stop = await stopAndHold(engineOf(), home, project)
+      const repo = labFolder(ctx, home, project)
+      const began = `Docker started ${nameOf(ctx, home, project)} together with itself, because this machine was off when Kovo left it`
+      const ran = repo === null || isOwnFolder(home, project, repo) ? '' : ` ${RAN_ON_DATA}.`
+      if (stop.kind === 'stopped') tellLabNews(ctx, [{ code: 'lab_stopped', message: `${began}.${ran} Kovo stopped it and kept the data.` }])
+      if (stop.kind === 'failed') {
+        const next = repo === null ? '' : ` Run \`${stopCommand(ctx, repo)}\`.`
+        const message = `Docker may start ${nameOf(ctx, home, project)} by itself, because Kovo could not prevent that: ${redactText(stop.reason)}.${next}`
+        tellLabNews(ctx, [{ code: 'lab_may_start', message }])
+      }
+    }
+    dropLeftOff(home, project)
+  }
 }
 
 /** What to call a lab in a sentence. @param {Ctx} ctx @param {string} home @param {string} project */
@@ -244,6 +271,26 @@ export async function holdAndTell(ctx, engineOf, home, own) {
   return failed
 }
 
+/** Every lab that Kovo knows of, by project. @param {Ctx} ctx @param {string} home @returns {string[]} */
+function knownLabs(ctx, home) {
+  const known = [...rememberedLabFolders(home).map(({ project }) => project), ...recordedLabs(home), ...(setupApps(ctx, home) ?? [])]
+  return [...new Set(known.filter(one => !one.includes('.')))]
+}
+
+/**
+ * {@link leaveDocker} for a machine that is off: nothing runs in it, and it is not started to be told so. Which labs Docker would start
+ * with it only that Docker knows, so all are written down for its next start ({@link holdLeftOff}).
+ * @param {Ctx} ctx @param {string} home @param {boolean} ranHere false: Kovo only guesses that it ran in this machine, so a lab that has to
+ *   come back (`isStoppedByDown`) can be in the other Docker
+ */
+export function leaveMachineOff(ctx, home, ranHere) {
+  const known = knownLabs(ctx, home)
+  const comeBack = ranHere ? known.filter(one => isStoppedByDown(home, one)) : []
+  // They stay here, too. Nothing is taken from them: when Kovo stays after all, there is nothing to give back.
+  if (comeBack.length > 0) noteLeaving(home, { ...Object.fromEntries(comeBack.map(one => [one, {}])), ...leavingLabs(home) })
+  noteLeftOff(home, known)
+}
+
 /**
  * Kovo leaves the Docker it runs in, and what it notes of its labs from then on is about another one. So each lab is held here before
  * `stop`, whatever is on record of it. When Docker does not confirm that, or `stop` fails, Kovo stays, and this throws, with the policies
@@ -252,11 +299,11 @@ export async function holdAndTell(ctx, engineOf, home, own) {
  * @param {CommandCtx} ctx @param {string} home @param {() => Promise<void>} stop ends Kovo, and that Docker, there
  */
 export async function leaveDocker(ctx, home, stop) {
-  const known = [...rememberedLabFolders(home).map(({ project }) => project), ...recordedLabs(home), ...(setupApps(ctx, home) ?? [])]
+  const known = knownLabs(ctx, home)
   if (known.length === 0) return stop()
   const engine = labEngine(ctx, home)
   try {
-    await holdEach(ctx, engine, home, new Set(known.filter(one => !one.includes('.'))))
+    await holdEach(ctx, engine, home, known)
     await stop()
   } catch (error) {
     // What went wrong first is what the user has to know, and what is not given back here is still noted.
@@ -267,7 +314,7 @@ export async function leaveDocker(ctx, home, stop) {
 
 /**
  * A Docker that does not start holds up nothing, and the user reads it.
- * @param {CommandCtx} ctx @param {LabEngine} engine @param {string} home @param {Set<string>} projects
+ * @param {CommandCtx} ctx @param {LabEngine} engine @param {string} home @param {string[]} projects
  */
 async function holdEach(ctx, engine, home, projects) {
   try {

@@ -208,7 +208,7 @@ export async function cmdSetup(ctx, flags, overrides = {}) {
     let typed = null
     if (flags['key-prompt']) {
       const got = await deps.promptKey()
-      if (got.kind !== 'key') return emitKeyPromptIssue(ctx, emit, got)
+      if (got.kind !== 'key') return emitKeyPromptIssue(ctx, emit, home, got)
       // From here on the typed key takes the exact `--key-stdin` path.
       typed = got.key
       const readStdin = async () => typed ?? ''
