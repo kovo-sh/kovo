@@ -24,7 +24,7 @@ import {
 import { PRE_ENQUEUE_REMOTE_TIMEOUT_MS, parseShardTestList } from './gate-batch-dispatch.mts'
 import { shellQuote } from './shell-quote.mts'
 import { isLocalNodeDisabled } from './post-job-remote-offload.mts'
-import { forkDiff } from './pre-enqueue-remote-plan.mts'
+import { forkDiff } from './fork-diff.mts'
 import { LOCAL_BUILDINFO } from './incremental-tsc.mts'
 import { syncGateVerdict } from './merge-infra-spawn-sync.mts'
 import {
@@ -40,7 +40,7 @@ import {
   trailerGuardPhase,
   type CommitTrailerReason,
 } from './pre-enqueue-trailer-guards.mts'
-import { memoCheckMergedTree } from './pre-enqueue-tree-memo.mts'
+import { memoCheckMergedTree, treeScope } from './pre-enqueue-tree-memo.mts'
 import {
   CHECKS_PASSED_MARKER,
   remoteTreeVerdict,
@@ -58,15 +58,14 @@ import {
   withSetupMs,
 } from './pre-enqueue-phase-ms.mts'
 import { preEnqueueShardCliMode, runPreEnqueueShardCli } from './pre-enqueue-shard-run.mts'
-import { preEnqueueContractFailure } from './pre-enqueue-static-ratchets.mts'
-import { mergedTreeTestScope } from './pre-enqueue-test-scope.mts'
+import { preEnqueueContractFailure } from './pre-enqueue-guard-suites.mts'
+import { localHeavyDeferral } from './pre-enqueue-static-ratchets.mts'
 import {
   gateFailureShellArgs,
   gateFailureSource,
   OWN_STATE,
   resolveSentGateFailures,
 } from './pre-enqueue-gate-failures.mts'
-import { selectPreEnqueueTests } from './preflight-test-select.ts'
 import {
   formatProviderSecretFinding,
   PROVIDER_SECRET_LABEL,
@@ -94,7 +93,6 @@ export { parseTreeResult } from './pre-enqueue-tree-result.mts'
 export { PRE_ENQUEUE_TSC_TIMEOUT_MS } from './pre-enqueue-tree-check.mts'
 export { PRE_ENQUEUE_REMOTE_TIMEOUT_MS } from './gate-batch-dispatch.mts'
 export { mergedCommit } from './pre-enqueue-merged-commit.mts'
-export { selectPreEnqueueTests }
 const MAIN_REF = 'refs/heads/main'
 /** This module, run by the pool node inside its checkout of the merged commit (`tree` mode). */
 const TREE_SCRIPT = 'scripts/lib/pre-enqueue-check.mts'
@@ -361,6 +359,8 @@ function checkInScratch(
   deps: PreEnqueueDeps & { warmBuildInfo?: string; tests?: readonly string[] },
 ): PreEnqueueResult {
   const { git = defaultGit, env = process.env } = deps
+  const parked = localHeavyDeferral('pre-enqueue merged-tree check', env)
+  if (parked) return deferToMergeGate('setup', parked, stats)
   // `checkout`: the scratch worktree's add (lapped on entry) + its removal (lapped after the check's mark).
   const result = withScratchWorktree(
     { repoRoot, sha: prep.merged, env, git, prefix: 'kovo-pre-enqueue-' },
@@ -370,7 +370,7 @@ function checkInScratch(
       const checked = planTimed(
         () => {
           const tree = { wt, diff, gateFailures: OWN_STATE }
-          return mergedTreeTestScope(runsTests(env), env, deps.tests, stats, tree)
+          return treeScope().mergedTreeTestScope(runsTests(env), env, deps.tests, stats, tree)
         },
         scope =>
           memoCheckMergedTree(wt, prep, scope.stats, { ...deps, ...scope, git, env: runEnv }),
@@ -566,7 +566,7 @@ export function runPreEnqueueTreeCli(
   const r = planTimed(
     () => {
       const tree = diff && { wt: io.cwd, diff, gateFailures }
-      return mergedTreeTestScope(runsTests(io.env), io.env, tests, stats, tree)
+      return treeScope().mergedTreeTestScope(runsTests(io.env), io.env, tests, stats, tree)
     },
     scope =>
       memoCheckMergedTree(io.cwd, { main, changedFiles }, scope.stats, {

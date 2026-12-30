@@ -13,11 +13,7 @@ import {
   DEFAULT_REVIEW_MODEL,
   KERNEL_REVIEWER_MODELS,
 } from './kovo-dispatch-kernel-review-brief.mts'
-import {
-  buildKernelCheckCommands,
-  kernelGatesFailure,
-  tail,
-} from './kovo-dispatch-kernel-review-gates.mts'
+import { kernelGatesFailure, kernelRangeGate, tail } from './kovo-dispatch-kernel-review-gates.mts'
 import { branchHeadSha, KERNEL_REVIEW_BASE } from './kovo-dispatch-kernel-review-lane.mts'
 import {
   type KernelReviewJob,
@@ -31,6 +27,7 @@ import {
   type ReviewVerdict,
   type SpawnFn,
 } from './kovo-dispatch-review-commit.mts'
+import { poolOpPorts } from './pool-op.mts'
 import { spawnPoolScheduler } from './post-job-remote-offload.mts'
 
 /** The chain state one review pass reads; `attestedHead` = the head `headMoved` last accepted. */
@@ -95,7 +92,7 @@ function memoStaleReason(
   const git = reviewChainGit(c.repoRoot, c.spawnSync as SessionDeps['spawnSync'])
   const from = reviewedMain(readReviewerSessions(c.env), git, c.base, reviewedHead)
   const stale = from
-    ? staleKernelImports({ ...c, reviewedMain: from, head: c.branch })
+    ? staleKernelImports({ ...c, reviewedMain: from, head: c.branch }, poolOpPorts(c.env))
     : { kind: 'unreadable' as const, reason: `no merge-base ${c.base}...${reviewedHead}` }
   if (stale.kind === 'unreadable') return `cannot tell whether the review is stale: ${stale.reason}`
   return stale.files.length ? `stale review: main changed ${stale.files.join(',')}` : null
@@ -153,7 +150,7 @@ export function hostReviewCommit(
     verdict,
     reviewerModel: reviewer.model,
     fixesTrailers,
-    baseGate: buildKernelCheckCommands()[0]!,
+    baseGate: kernelRangeGate(job, { spawnSync, opts }),
     restamp,
     spawnSync,
     env: opts.env,

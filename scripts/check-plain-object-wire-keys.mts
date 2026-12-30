@@ -26,13 +26,12 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import ts from 'typescript-v6'
-import { loadKernelManifestStrict } from './kernel-manifest-membership.ts'
+import { kernelMembership } from './kernel-manifest-membership.ts'
 import { unwrapExpression } from './lib/ts-unwrap-expression.mts'
 
 const TAG = 'check-plain-object-wire-keys'
 export const BASELINE_REL = 'scripts/plain-object-wire-keys-baseline.json'
 const SCAN_DIR = 'src/server'
-const KERNEL_DIRS = ['src/server/kernel/', 'src/server/proof-kernel/'] as const
 const GUIDANCE =
   'accumulate runtime-keyed fields in a Map (Object.fromEntries at the edge) or Object.create(null) + Object.hasOwn'
 
@@ -194,12 +193,6 @@ export function scanRepo(rootDir: string): { files: number; sites: PlainObjectKe
     files: files.length,
     sites: files.flatMap(rel => scanSource(rel, readFileSync(join(rootDir, rel), 'utf8'))),
   }
-}
-
-/** Whether a repo-relative path is confirmation-kernel code, which the ledger may never pin. */
-export function kernelMembership(rootDir: string): (rel: string) => boolean {
-  const { files } = loadKernelManifestStrict(rootDir)
-  return rel => files.has(rel) || KERNEL_DIRS.some(dir => rel.startsWith(dir))
 }
 
 const isText = (v: unknown): v is string => typeof v === 'string' && v.length > 0

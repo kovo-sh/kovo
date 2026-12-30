@@ -13,12 +13,14 @@
 
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
+import { kernelLaneOf } from './kernel-lane.mts'
 import type { GateFailureHistory } from './gate-failure-history.mts'
 import type { PreEnqueueStats } from './pre-enqueue-check.mts'
 import { gateFailuresFrom, type GateFailureSource } from './pre-enqueue-gate-failures.mts'
-import { matchedGuardTests, type ForkDiff } from './pre-enqueue-matched-guards.mts'
-import { kernelGuardTests, scriptContractSuites } from './pre-enqueue-static-ratchets.mts'
-import { selectGatePreflightTests } from './preflight-test-select.ts'
+import type { ForkDiff } from './fork-diff.mts'
+import { matchedGuardTests } from './pre-enqueue-matched-guards.mts'
+import { KERNEL_GUARD_SUITES, scriptContractSuites } from './pre-enqueue-guard-suites.mts'
+import { selectGatePreflightTests, selectPreEnqueueTests } from './preflight-test-select.ts'
 import { importGraphSession, listFastTests, type ImportGraphSession } from './test-impact.ts'
 
 type Env = Readonly<Record<string, string | undefined>>
@@ -52,6 +54,28 @@ const mechanicalPinSuites = (root: string, changed: readonly string[]): string[]
     .map(t => `tests/${t}.test.ts`)
     .filter(t => existsSync(join(root, t)))
     .sort()
+
+/** Impacted suites a kernel-lane branch runs pre-enqueue: the kernel suites + the path-parity corpus. */
+const KERNEL_IMPACTED_SUITE_RE = /^tests\/(?:kernel-[^/]+|path-parity)\.test\.ts$/
+
+/**
+ * Pre-enqueue suites of a kernel-lane branch (null when `changed` touches no kernel-lane path of `root`'s
+ * manifest): the impacted kernel / path-parity suites of the graph selection ∪ the KERNEL_GUARD_SUITES in `root`.
+ * `graphs`: the plan's session (its repo-guard scan and import graphs are shared with the matched-guard floor).
+ */
+function kernelGuardTests(
+  root: string,
+  changed: readonly string[],
+  env: Readonly<Record<string, string | undefined>>,
+  graphs: ImportGraphSession,
+): { tests: string[]; lane: string[] } | null {
+  const lane = kernelLaneOf(root, changed)
+  if (lane.length === 0) return null
+  const impacted = selectPreEnqueueTests(root, changed, env, { graphs }).tests
+  const guards = KERNEL_GUARD_SUITES.filter(t => existsSync(join(root, t)))
+  const kernel = impacted.filter(t => KERNEL_IMPACTED_SUITE_RE.test(t))
+  return { tests: [...new Set([...kernel, ...guards])].sort(), lane }
+}
 
 /** `root`'s floor suites for `diff` (sorted, deduplicated), the selection label naming why ('' when none) and the
  *  matched guard count (guards `selected` already runs are never matched again). `graphs`: the plan's session, shared
@@ -130,7 +154,7 @@ interface ScopeTree {
 
 /**
  * The merged-tree check's test scope: a pinned list as given; else (`runs`, the default) the `tree`'s impacted suites
- * plus its floor suites (`selectPreEnqueueScope`; no tree: checkMergedTree selects); opted out: the floor suites alone
+ * plus its floor suites (`selectPreEnqueueScope`; it needs the tree); opted out: the floor suites alone
  * (`preEnqueueFloorSuites`), its passing verdict labelled `static-only` when there are none (tsc + static ratchets).
  */
 export function mergedTreeTestScope(
@@ -139,8 +163,9 @@ export function mergedTreeTestScope(
   tests: readonly string[] | undefined,
   stats: Stats,
   tree: ScopeTree | null,
-): { tests?: readonly string[]; stats: Stats } {
-  if (tests || (runs && !tree)) return { tests, stats }
+): { tests: readonly string[]; stats: Stats } {
+  if (tests) return { tests, stats }
+  if (runs && !tree) throw new Error('pre-enqueue: no merged tree to select tests in')
   const scope = (t: ScopeTree) => {
     if (runs)
       return selectPreEnqueueScope(t.wt, t.diff, env, gateFailuresFrom(t.gateFailures, t.wt, env))

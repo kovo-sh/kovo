@@ -15,7 +15,8 @@ import {
   type DagParallelismHint,
   lintDagParallelism,
 } from '../scripts/lib/dag-parallelism-lint.mts'
-import { buildRepoSymbolMap, resolveHeadSha } from '../scripts/lib/repo-symbol-neighborhood.mts'
+import { resolveHeadSha } from '../scripts/lib/symbol-map.mts'
+import { buildRepoSymbolMap } from '../scripts/lib/symbol-map-op.mts'
 
 const REPO = resolve(fileURLToPath(new URL('..', import.meta.url)))
 const dir = mkdtempSync(join(tmpdir(), 'dag-edge-overlap-'))

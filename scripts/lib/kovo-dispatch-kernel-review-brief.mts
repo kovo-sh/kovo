@@ -30,7 +30,7 @@ import {
   reviewerPreExitChecklist,
   verifiedStaticGuardsSection,
 } from './kovo-dispatch-review-commit.mts'
-import { tpScenariosReviewLines } from './pre-enqueue-static-ratchets.mts'
+import { tpScenariosReviewLines } from './pre-enqueue-guard-suites.mts'
 import { R305_PROMPT_CACHE_TTL } from './r305-review-receipt.mts'
 
 /** Every reviewer ID an R3-05 reviewer commit may attest (`Author-model:`); one per commit / session. */

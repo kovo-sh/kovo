@@ -618,7 +618,9 @@ async function refreshNorthStar(opts, stateDir, repoDir) {
       readGate0Ceiling(runsDir),
     ]
     const queueDir = resolveMergeTrainQueueDir() // the merge-train queue dir (merge-train-queue-store.mts queueStateDir)
+    const { askBlDebt } = await import('./lib/bl-debt-ask.mts') // top-level await below it: never a static import here
     syncNorthStar({
+      blDebt: askBlDebt,
       path,
       runsDir,
       stateDir,

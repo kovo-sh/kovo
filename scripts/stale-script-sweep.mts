@@ -15,13 +15,15 @@
  * States: `watch` (beacon planned or running), `due` (deleted by --apply), `held` (kept, with the reason), `unwatch`
  * (gained a caller or `@keep-rare`: its beacon is removed). Everything is read from the committed `main` of each repo.
  * Policy: lib/stale-sweep-plan.mts. Caller rules: lib/stale-sweep-callers.mts.
- * Exit: 0 ok | 1 a repo, registry or git step failed | 2 bad usage.
+ * A host without a parser has the files parsed on a pool node (lib/stale-sweep-syntax.mts); no answer is exit 1.
+ * Exit: 0 ok | 1 a repo, registry, git or pool step failed | 2 bad usage.
  */
 import { resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { applyPlan, type ApplyResult } from './lib/stale-sweep-apply.mts'
 import { hasBeacon } from './lib/stale-sweep-beacon.mts'
 import { findCallers } from './lib/stale-sweep-callers.mts'
+import { readSyntax } from './lib/stale-sweep-syntax.mts'
 import { planRepo, type Verdict } from './lib/stale-sweep-plan.mts'
 import {
   readLedgers,
@@ -112,7 +114,8 @@ export function main(argv: readonly string[] = process.argv.slice(2)): number {
     if (names.size !== repos.length) throw new Error('two --repo checkouts share one repo name')
     const system = readSystem(values['system-dir'] ?? [], process.env)
     const ledgers = readLedgers(process.env)
-    const callers = findCallers(repos, system.texts)
+    const syntax = readSyntax(repos)
+    const callers = findCallers(repos, system.texts, syntax)
 
     const plans = repos.map(repo => {
       const facts = callers.get(repo.name)!
@@ -136,7 +139,7 @@ export function main(argv: readonly string[] = process.argv.slice(2)): number {
       repo: repo.name,
       head: repo.head,
       verdicts,
-      applied: values.apply ? applyPlan(repo, verdicts, now) : null,
+      applied: values.apply ? applyPlan(repo, verdicts, now, syntax) : null,
     }))
     if (values.json) {
       const json = reports.map(({ verdicts, ...rest }) => ({

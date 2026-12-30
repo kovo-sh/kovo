@@ -1,6 +1,7 @@
 /** Type surface for `kovo-dispatch-results.mjs` consumed by `.mts` modules (extend when a typed caller needs more). */
 import type { spawnSync } from 'node:child_process'
 import type { CollectedRun } from './kovo-dispatch-merge-spawn.mts'
+import type { PoolOpPorts } from './pool-op.mts'
 type Env = Readonly<Record<string, string | undefined>>
 type Say = (line: string) => void
 type Git = (cwd: string, args: string[]) => { code: number; stdout: string; stderr?: string }
@@ -25,6 +26,8 @@ export interface PreGateOxfmtDeps {
   readonly repoRoot?: string
   readonly spawnSync?: typeof spawnSync
   readonly exists?: (path: string) => boolean
+  /** The pool transport of a parked host (default: the production one). */
+  readonly ports?: PoolOpPorts
 }
 export declare class KovoDispatchUsageError extends Error {}
 export declare const ABORT_EXIT_CODE: number

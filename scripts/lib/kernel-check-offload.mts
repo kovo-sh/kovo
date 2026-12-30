@@ -1,7 +1,7 @@
 /**
  * Kernel-check offload (`ho-b4f80b66ddec` Wave 1): the R3-05 checker children (`check-kernel-review.ts`, its
- * widened-manifest re-run, `kernel-format-equivalence.ts`, the kernel fast guard) leave a dispatcher host whose
- * `local` node is disabled for heavy compute, through post-job-remote-offload.mts `runOffloadedPostJobCommand`;
+ * widened-manifest re-run, the kernel fast guard) leave a dispatcher host whose `local` node is disabled for heavy
+ * compute (host-parked.mts `registryParked`), through post-job-remote-offload.mts `runOnPoolNodeAtRef`;
  * every run that stays local holds the host-wide `withLocalPostJobLock(label)` (concurrency 1).
  *
  * A remote run uses the same inputs as the local check:
@@ -12,7 +12,7 @@
  *    the candidate leaves `scripts/` and the package manifests byte-identical to `--base` (landed code); otherwise
  *    (`checker_inputs_changed`) the pool node checks out the trusted tree at `--base` beside the snapshot and runs
  *    THAT checker against `--root .` (`trustedBaseCommand`), never the candidate's copy and never this host.
- *  - `pinLocal` names host-only inputs (e.g. the `--delta-session` host-custody ledger).
+ *  - `pinLocal` names host-only inputs (a custom checker script); `stateFile` ships one (the `--delta-session` ledger).
  *  - A clean worktree runs at its exact HEAD, which can reuse the scheduler's commit bundle.
  * The remote command's stdout crosses `remote-exec --json` (which routes it to stderr) as ONE base64 frame line.
  * Fail closed: an unplaced pick, an unreachable remote, a missing frame or any routing error is `unplaced` /
@@ -26,6 +26,7 @@
  * on any other repo (a temp fixture) is a routing miss at once: no later pick could place it.
  */
 import { spawnSync } from 'node:child_process'
+import { gzipSync } from 'node:zlib'
 import {
   type ChildExit,
   childVerdict,
@@ -33,6 +34,7 @@ import {
   foldInfraVerdict,
   INFRA_FAULT_EXIT,
 } from './merge-infra-verdict.mts'
+import { registryParked } from './host-parked.mts'
 import {
   framedRemoteArgv,
   nodeShellCommand,
@@ -43,7 +45,6 @@ import { offloadWithCapacityWait } from './post-job-capacity-wait.mts'
 import type { WaitClock } from './post-job-placement.mts'
 import { underTestRunner } from './pool-leases.mjs'
 import {
-  isLocalNodeDisabled,
   type RunResult,
   runOffloadedPostJobCommand,
   runOnPoolNodeAtRef,
@@ -52,6 +53,7 @@ import {
   type UnplacedCause,
   withLocalPostJobLock,
 } from './post-job-remote-offload.mts'
+import { snapshotWorktree } from './worktree-snapshot.mts'
 
 type Env = Record<string, string | undefined>
 /** Inputs a `trusted-host` checker's remote copy must leave unchanged vs `--base`. */
@@ -61,7 +63,7 @@ const CHECKER_INPUTS = ['scripts', ':(top,glob)package*.json'] as const
  * landing's own check is not held behind waiting gates); its 5-min lease TTL is stretched to the check's
  * `timeoutMs` by pool-lease-hold `holdLeaseForWork` while `remote-exec` blocks.
  */
-export const KERNEL_CHECK_JOB_KIND = 'merge-train-check'
+const KERNEL_CHECK_JOB_KIND = 'merge-train-check'
 /** The dispatch-row detail of a kernel check the pool never placed in its budget: an infra fault, not a verdict. */
 export const KERNEL_CHECK_UNPLACED = 'kernel-check-unplaced'
 
@@ -87,6 +89,8 @@ export interface KernelCheckSpec {
   readonly checker: 'worktree' | 'trusted-host'
   /** Why this check must stay on this host, else null. */
   readonly pinLocal: string | null
+  /** A host-custody state file the check reads (`<KOVO_STATE_DIR>/<name>`), shipped with a remote run; null: none. */
+  readonly stateFile: { readonly name: string; readonly text: string } | null
   /** The check's run timeout, local (`LocalCheckBounds`) or remote; also the capacity wait's budget (from the first pick). */
   readonly timeoutMs: number
   /** The capacity wait's clock (production: post-job-placement `wallClock`). */
@@ -160,7 +164,7 @@ function remoteCommand(s: KernelCheckSpec): RemoteCommand {
  * the candidate snapshot (`--root .`), and removes the trusted checkout. Any setup failure is a nonzero exit (a failed
  * check, never a pass). Only a checker under `scripts/` (one of CHECKER_INPUTS) has a trusted copy at `base`.
  */
-export function trustedBaseCommand(base: string, script: string, args: readonly string[]): string {
+function trustedBaseCommand(base: string, script: string, args: readonly string[]): string {
   const t = '"$KOVO_TRUSTED_BASE"'
   const add = `git -c core.hooksPath=/dev/null worktree add -q --detach ${t} ${shellQuote(base)} >&2`
   const run = ['node', `${t}/${shellQuote(script)}`, ...args.map(shellQuote)].join(' ')
@@ -171,18 +175,17 @@ export function trustedBaseCommand(base: string, script: string, args: readonly 
   )
 }
 
-/** `transport` whose remote-exec also ships the commits `refs` (each outside the shipped commit's ancestry). */
-export function withExtraRefs(
-  transport: SchedulerSpawn,
-  refs: readonly string[],
-  env: Env,
-): SchedulerSpawn {
-  // Preserve the shared transport's identity check that disarms SSH in test processes.
-  const testTransport =
-    transport === spawnPoolScheduler && (underTestRunner() || underTestRunner(env, []))
-  if (refs.length === 0 || testTransport) return transport
-  const flags = refs.flatMap(ref => ['--extra-ref', ref])
-  return (args, opts) => transport(args[0] === 'remote-exec' ? [...args, ...flags] : args, opts)
+/** `cmd` with `KOVO_STATE_DIR` = a scratch state root on the node holding only `file`; it is removed after. */
+function withStateFile(
+  file: { readonly name: string; readonly text: string },
+  cmd: string,
+): string {
+  const packed = shellQuote(gzipSync(file.text).toString('base64'))
+  return (
+    `KOVO_STATE_DIR="$(mktemp -d)" || exit ${INFRA_FAULT_EXIT}; export KOVO_STATE_DIR; ` +
+    `trap 'rm -rf "$KOVO_STATE_DIR"' EXIT; ` +
+    `printf %s ${packed} | base64 -d | gunzip > "$KOVO_STATE_DIR"/${shellQuote(file.name)} || exit ${INFRA_FAULT_EXIT}; ${cmd}`
+  )
 }
 
 const unframe = (r: RunResult): RunResult => unframeOutput(r, 'remote kernel check')
@@ -204,7 +207,9 @@ export function runKernelCheck(s: KernelCheckSpec): KernelCheckRun {
       scheduler: s.scheduler,
       say: s.say,
     }
-    if (!isLocalNodeDisabled(undefined, s.env)) {
+    const registry = registryParked(s.env)
+    if (registry.kind === 'unreadable') throw new Error(registry.why)
+    if (registry.kind === 'open') {
       const out = runOffloadedPostJobCommand({ ...command, argv: s.local })
       return out.where === 'remote' ? { where: 'remote', result: unframe(out.result) } : out
     }
@@ -215,19 +220,24 @@ export function runKernelCheck(s: KernelCheckSpec): KernelCheckRun {
     }
     const route = remoteCommand(s)
     if ('reason' in route) return { where: 'unplaced', cause: 'routing', reason: route.reason }
-    const argv = framedRemoteArgv(route.cmd)
-    const extraRefs = route.extraRef === null ? [] : [route.extraRef]
-    const scheduler = withExtraRefs(s.scheduler, extraRefs, s.env)
+    const argv = framedRemoteArgv(s.stateFile ? withStateFile(s.stateFile, route.cmd) : route.cmd)
+    const transport = s.scheduler
+    const extraRef = route.extraRef
+    // Preserve the shared transport's identity check that disarms SSH in test processes.
+    const testTransport =
+      transport === spawnPoolScheduler && (underTestRunner() || underTestRunner(s.env, []))
+    const scheduler: SchedulerSpawn =
+      extraRef === null || testTransport
+        ? transport
+        : (args, opts) =>
+            transport(args[0] === 'remote-exec' ? [...args, '--extra-ref', extraRef] : args, opts)
     const remote = { ...command, argv, scheduler }
     const status = gitOk(s.cwd, ['status', '--porcelain', '--untracked-files=normal'], s.env)
     const head = gitOk(s.cwd, ['rev-parse', '--verify', 'HEAD'], s.env)
     if (!status.ok || !head.ok || !head.out)
       return { where: 'unplaced', cause: 'routing', reason: 'candidate worktree state unreadable' }
-    const out = offloadWithCapacityWait(s, () =>
-      status.out
-        ? runOffloadedPostJobCommand(remote)
-        : runOnPoolNodeAtRef({ ...remote, baseRef: head.out }),
-    )
+    const baseRef = status.out ? snapshotWorktree(s.cwd, s.env) : head.out
+    const out = offloadWithCapacityWait(s, () => runOnPoolNodeAtRef({ ...remote, baseRef }))
     return out.where === 'remote' ? { where: 'remote', result: unframe(out.result) } : out
   } catch (err) {
     return {
@@ -238,11 +248,11 @@ export function runKernelCheck(s: KernelCheckSpec): KernelCheckRun {
   }
 }
 
-/** A capacity-unplaced kernel check (its wait budget spent): no verdict exists, so no caller may read one. */
+/** A kernel check nobody ran (the wait budget spent, or no pool answer): no verdict exists, so no caller may read one. */
 export class KernelCheckUnplacedError extends Error {
   readonly reason: string
   constructor(reason: string) {
-    super(`kernel check not run (${reason}); capacity wait spent, failing closed`)
+    super(`kernel check not run (${reason}); failing closed`)
     this.name = 'KernelCheckUnplacedError'
     this.reason = reason
   }

@@ -36,7 +36,7 @@ import {
   NODE_TEST_EXITS,
 } from './merge-infra-verdict.mts'
 import { CONTRACT_CHANGE_EXITS } from '../check-contract-change.ts'
-import { LAYER_BOUNDARIES_EXITS } from '../check-layer-boundaries.ts'
+import { LAYER_BOUNDARIES_EXITS } from './check-layer-boundaries-exits.mts'
 import { VERDICT_FLIP_EXITS } from '../check-verdict-flip.ts'
 import { kernelLaneOf } from './kernel-lane.mts'
 import { gateStaticSpecs, localHeavyDeferral } from './pre-enqueue-static-ratchets.mts'

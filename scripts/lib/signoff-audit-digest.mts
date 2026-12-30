@@ -26,6 +26,7 @@ import { createRequire } from 'node:module'
 import type ts from 'typescript-v6'
 import { fileURLToPath } from 'node:url'
 import { gateGitRead } from './gate-git.mts'
+import { poolOpMain } from './pool-op-main.mts'
 
 /** Both verdict modules a sign-off audit must see untouched (the brief's kernel path and its tracked successor). */
 export const VERDICT_FILES = [
@@ -296,18 +297,15 @@ function runOssScan(repoRoot: string, base: string): OssScanStatus {
   return { kind: 'error', exit: r.status, detail: tail }
 }
 
-/** Gather the facts of `base..head` in `repoRoot` and build the digest. Throws on a failed git read. */
-export function collectSignoffAuditDigest(o: {
-  readonly repoRoot: string
+/** The two commits a digest is asked for. */
+export interface SignoffRange {
   readonly base: string
   readonly head: string
-}): SignoffAuditDigest {
-  const sha = (ref: string): string =>
-    gateGitRead(o.repoRoot, ['rev-parse', '--verify', `${ref}^{commit}`]).trim()
-  const base = sha(o.base)
-  const head = sha(o.head)
-  const checkout = sha('HEAD')
-  const raw = gateGitRead(o.repoRoot, ['diff', '--name-status', '--no-renames', '-z', base, head])
+}
+
+/** Every fact of `base..head` but the OSS scan, read from git objects. Throws on a failed git read. */
+export function signoffFacts(repoRoot: string, { base, head }: SignoffRange): SignoffAuditDigest {
+  const raw = gateGitRead(repoRoot, ['diff', '--name-status', '--no-renames', '-z', base, head])
   const parts = raw.split('\0')
   const entries: { status: string; path: string }[] = []
   for (let i = 0; i + 1 < parts.length; i += 2)
@@ -315,16 +313,34 @@ export function collectSignoffAuditDigest(o: {
   const texts = new Map<string, string>()
   const files = entries.map((e): ChangedFile => {
     if (e.status === 'D') return { path: e.path, status: 'deleted', lines: null }
-    const text = gateGitRead(o.repoRoot, ['show', `${head}:${e.path}`])
+    const text = gateGitRead(repoRoot, ['show', `${head}:${e.path}`])
     texts.set(e.path, text)
     return { path: e.path, status: 'changed', lines: countLines(text) }
   })
+  const ossScan = { kind: 'skipped', reason: 'not run with the facts' } as const
+  return signoffAuditDigest({ base, head, files, texts, ossScan })
+}
+
+/**
+ * Gather the facts of `base..head` in `repoRoot` and build the digest. `facts` answers `signoffFacts` where a parser is
+ * (pending-signoffs.mts asks through pool-op.mts); the OSS scan has no packages and reads this checkout, so it runs here.
+ */
+export function collectSignoffAuditDigest(
+  o: SignoffRange & { readonly repoRoot: string },
+  facts: (repoRoot: string, range: SignoffRange) => SignoffAuditDigest = signoffFacts,
+): SignoffAuditDigest {
+  const sha = (ref: string): string =>
+    gateGitRead(o.repoRoot, ['rev-parse', '--verify', `${ref}^{commit}`]).trim()
+  const base = sha(o.base)
+  const head = sha(o.head)
   const ossScan: OssScanStatus =
-    head === checkout
+    head === sha('HEAD')
       ? runOssScan(o.repoRoot, base)
       : {
           kind: 'skipped',
           reason: `--head ${head.slice(0, 12)} is not the checked-out HEAD the checker scans`,
         }
-  return signoffAuditDigest({ base, head, files, texts, ossScan })
+  return { ...facts(o.repoRoot, { base, head }), ossScan }
 }
+
+poolOpMain(import.meta.url, signoffFacts)

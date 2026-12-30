@@ -195,19 +195,21 @@ test('no job kind is ever placed on a tests-only node, also when it is the only 
   assert.match(cli('status').stdout, new RegExp(`^${MAC} +online\\(tests only\\)`, 'm'))
 })
 
-test('a formatter run (runTrustedToolOnPool) never reaches a tests-only node', t => {
+test('an operation of a host without packages (runPoolOp) never reaches a tests-only node', t => {
   const run = (linux: string | null) => {
     const { env, calls } = pool(t, linux)
-    const tool = pathToFileURL(join(REPO, 'scripts/lib/pool-trusted-tool.mts')).href
+    const op = pathToFileURL(join(REPO, 'scripts/lib/pool-op.mts')).href
+    const offload = pathToFileURL(join(REPO, 'scripts/lib/post-job-remote-offload.mts')).href
+    // The real transport behind a wrapper: the pool otherwise serves only repositories it knows.
     const script = `
-      const { runTrustedToolOnPool } = await import(${JSON.stringify(tool)})
-      const { execFileSync } = await import('node:child_process')
-      const tip = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()
-      const say = line => console.error(line)
-      const r = runTrustedToolOnPool({ label: 'fmt', repoRoot: process.cwd(), tip, commits: [],
-        script: 'scripts/lib/pool-oxfmt-node.mts', args: [], timeoutMs: 1000, env: process.env, say })
+      const { poolOpPorts, runPoolOp } = await import(${JSON.stringify(op)})
+      const { spawnPoolScheduler } = await import(${JSON.stringify(offload)})
+      const r = runPoolOp({ label: 'fmt', script: 'scripts/lib/pool-oxfmt-node.mts', input: {},
+        repo: process.cwd(), tree: 'none', refs: [], waitForCapacity: false, timeoutMs: 1000,
+        here: () => 'ran on this host', decode: v => v },
+        { ...poolOpPorts(), scheduler: (...a) => spawnPoolScheduler(...a) })
       console.log(JSON.stringify(r))`
-    // A repo of its own with a local main: the tool resolves refs/heads/main before it picks a node.
+    // A repo of its own with a local main: the operation resolves refs/heads/main before it picks a node.
     const repo = mkdtempSync(join(tmpdir(), 'kovo-tests-only-repo-'))
     t.after(() => rmSync(repo, { recursive: true, force: true }))
     const git = (...args: string[]) =>

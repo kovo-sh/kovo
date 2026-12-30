@@ -30,9 +30,10 @@ import {
   manifestToWire,
   parseDeliverableCheck,
 } from './cutover-manifest-check.mts'
+import { registryParked } from './host-parked.mts'
 import type { JobDoneHeavyRunner } from './job-done-offload.mts'
 import { gateVerdict } from './merge-infra-verdict.mts'
-import { isLocalNodeDisabled, type RunResult } from './post-job-remote-offload.mts'
+import type { RunResult } from './post-job-remote-offload.mts'
 import {
   formatWorktreeAddFailure,
   withScratchWorktree,
@@ -106,9 +107,12 @@ export function pinnedCheckerBase(repoRoot: string, sha: string, git: Git): stri
   return fork.code === 0 ? fork.stdout.trim() : ''
 }
 
-/** A manifest whose exit_commands must leave this host (its registry parks `local`). */
-export function deliverableLeavesHost(manifest: DeliverableManifest, env: Env): boolean {
-  return manifest.exit_commands.length > 0 && isLocalNodeDisabled(undefined, env)
+/**
+ * The checker must leave this host: it parses the tree, and exit_commands may run a test. The registry alone decides, no
+ * switch: not even `KOVO_ALLOW_LOCAL_HEAVY` gives a parked host the packages the checker needs.
+ */
+export function deliverableLeavesHost(env: Env): boolean {
+  return registryParked(env).kind !== 'open'
 }
 
 /**
@@ -132,7 +136,7 @@ export function runPinnedDeliverableCheck(
     args: ['--manifest-b64', b64, '--repo', '.', '--stream', stream],
     subject: [],
   })
-  const offload = deliverableLeavesHost(manifest, deps.env)
+  const offload = deliverableLeavesHost(deps.env)
   const { repoRoot, env, git } = deps
   const scratch = { repoRoot, sha, env, git, prefix: 'kovo-deliverable-' }
   return withScratchWorktree(scratch, (wt, runEnv): RunResult => {
@@ -144,7 +148,7 @@ export function runPinnedDeliverableCheck(
       cwd: wt,
       argv,
       timeoutMs: deliverableTimeoutMs(childEnv),
-      env: childEnv,
+      env: { ...childEnv, KOVO_POOL_OFF: undefined }, // it would bring the checker back to this parked host
       runLocal: (a, cwd) => localRun(a, cwd, childEnv),
       say: deps.say,
     })
