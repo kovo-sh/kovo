@@ -13,13 +13,36 @@ const REPOS_ROOT = '/repos'
 const isUnderRepos = (path: string): boolean =>
   path === REPOS_ROOT || path.startsWith(`${REPOS_ROOT}/`)
 
-/** Commands that never print a file's text. */
-const METADATA_COMMANDS: ReadonlySet<string> = new Set(['ls', 'find', 'stat', 'wc'])
+/** The POSIX utilities that print a file's name, metadata or size and never its text. */
+type MetadataUtility = 'ls' | 'find' | 'stat' | 'wc'
+const METADATA_UTILITIES: ReadonlySet<string> = new Set<MetadataUtility>([
+  'ls',
+  'find',
+  'stat',
+  'wc',
+])
 
-/** Words after which the shell reads a command name: its control operators, and the reserved words that open a list. */
-const COMMAND_OPENERS: ReadonlySet<string> = new Set([
-  ...['\n', ';', '&', '&&', '|', '|&', '||'],
-  ...['{', '!', 'if', 'then', 'elif', 'else', 'while', 'until', 'do'],
+/** The shell tokens a command name follows (POSIX shell grammar, XCU 2.10): control operators and list openers. */
+type CommandOpener =
+  | ('\n' | ';' | '&' | '&&' | '|' | '|&' | '||')
+  | ('{' | '!' | 'if' | 'then' | 'elif' | 'else' | 'while' | 'until' | 'do')
+const COMMAND_OPENERS: ReadonlySet<string> = new Set<CommandOpener>([
+  '\n',
+  ';',
+  '&',
+  '&&',
+  '|',
+  '|&',
+  '||',
+  '{',
+  '!',
+  'if',
+  'then',
+  'elif',
+  'else',
+  'while',
+  'until',
+  'do',
 ])
 
 /** The repo-relative paths `words` (quote-removed, operators included) name, in order. */
@@ -32,7 +55,7 @@ export function namedSourcePathsOf(words: readonly string[]): string[] {
     if (COMMAND_OPENERS.has(word)) isCommandNext = true
     else if (isCommandNext) {
       isCommandNext = false
-      isMetadataOnly = METADATA_COMMANDS.has(posix.basename(word))
+      isMetadataOnly = METADATA_UTILITIES.has(posix.basename(word))
     }
     if (!posix.isAbsolute(word) && cwd === null) continue
     const path = posix.resolve(cwd ?? '/', word)
