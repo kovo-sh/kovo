@@ -36,6 +36,8 @@ import {
   BATCH_DECISION_LEDGER_FILE,
   type BatchDecisionRow,
 } from '../scripts/lib/merge-batch-decision-ledger.mts'
+import { gitScript } from './helpers/git-script.ts'
+import { spawnFromSmallParent } from './helpers/spawn-from-small-parent.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -43,7 +45,7 @@ const MERGE_BATCH = pathToFileURL(join(REPO_ROOT, 'scripts', 'merge-batch.mjs'))
 
 const BATCH_ENV = 'KOVO_TEST_TRIAGE_BATCH'
 /** Child processes the end-to-end cases are dealt to in turn. */
-const BATCHES = 4
+const BATCHES = 2
 /** The batch of end-to-end cases this process runs; undefined in the process that registers the tests. */
 const CHILD_BATCH = process.env[BATCH_ENV]
 /** Starts the line a child prints once a case and its cleanups are through: exit 0 alone is no pass. */
@@ -141,31 +143,26 @@ function setup(t: CaseContext, names: readonly string[]) {
     rmSync(repo, { recursive: true, force: true })
     rmSync(stateDir, { recursive: true, force: true })
   })
-  const git = (...args: string[]) => {
-    const r = spawnSync('git', args, { cwd: repo, encoding: 'utf8', env: GIT_ENV })
-    assert.equal(r.status, 0, `git ${args.join(' ')}: ${r.stderr}`)
-    return r.stdout.trim()
+  const at = { cwd: repo, env: GIT_ENV }
+  mkdirSync(join(repo, 'src'))
+  mkdirSync(join(repo, 'tests'))
+  writeFileSync(join(repo, 'src/lib.ts'), 'export const v = 1\n')
+  writeFileSync(join(repo, FAILING), 'import "../src/lib.ts"\n')
+  // One commit per branch off main, each adding `<name>.md`.
+  const build = `git init -q -b main; git config maintenance.auto false; git add -A; git commit -q -m base
+for b; do git checkout -q -b "$b" main; echo "$b" > "$b.md"; git add -A; git commit -q -m "$b"; done
+git checkout -q main`
+  gitScript(at, build, ...names)
+  const members = (sha: string) => {
+    const files = new Set(gitScript(at, 'exec git ls-tree --name-only "$1"', sha).split('\n'))
+    return names.filter(n => files.has(`${n}.md`))
   }
-  const write = (files: Record<string, string>, msg: string) => {
-    for (const [f, text] of Object.entries(files)) {
-      mkdirSync(dirname(join(repo, f)), { recursive: true })
-      writeFileSync(join(repo, f), text)
-    }
-    git('add', '-A')
-    git('commit', '-q', '-m', msg)
+  return {
+    repo,
+    stateDir,
+    members,
+    head: (name: string) => gitScript(at, 'exec git rev-parse "$1"', name),
   }
-  git('init', '-q', '-b', 'main')
-  write({ 'src/lib.ts': 'export const v = 1\n', [FAILING]: 'import "../src/lib.ts"\n' }, 'base')
-  for (const name of names) {
-    git('checkout', '-q', '-b', name, 'main')
-    write({ [`${name}.md`]: `${name}\n` }, name)
-  }
-  git('checkout', '-q', 'main')
-  const has = (sha: string, name: string) =>
-    spawnSync('git', ['cat-file', '-e', `${sha}:${name}.md`], { cwd: repo, env: GIT_ENV })
-      .status === 0
-  const members = (sha: string) => names.filter(n => has(sha, n))
-  return { repo, stateDir, members, head: (name: string) => git('rev-parse', name) }
 }
 type Env = ReturnType<typeof setup>
 type Row = { branch: string; status: string; note: string }
@@ -587,7 +584,9 @@ if (CHILD_BATCH === undefined)
   )
 else {
   endToEndCases()
-  await runChildBatch(Number(CHILD_BATCH))
+  // merge-batch starts ~500 git children per batch from this process.
+  const stop = spawnFromSmallParent()
+  await runChildBatch(Number(CHILD_BATCH)).finally(stop)
 }
 
 suite('runSmartTriage (pure orchestration)', () => {

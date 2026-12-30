@@ -12,7 +12,7 @@ import {
 import { responseLeaves } from '../../kernel/support/response-leaves.ts'
 import { parseJsonSafe } from '../../protocol/json-path-helpers.ts'
 import { dbRowEffectOf } from '../policy-corroboration/db-row-effect.ts'
-import { readbackDeltaOf } from '../policy-corroboration/readback-delta.ts'
+import { firstDeltaOf } from '../policy-corroboration/readback-delta.ts'
 import { isAnonymousKisFact } from '../policy-corroboration/wire-facts.ts'
 import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
 
@@ -52,7 +52,8 @@ function isMarkupRead(f: KisFact): boolean {
 /**
  * CE-11: a markup after-read binds the canary to state only when a distinct named principal reads it; the prober's own
  * session (a Post-Redirect-Get flash echo of its submitted input) or an anonymous read never does. It leaves nothing open
- * where the capsule's DB bracket or another principal's readback already shows that the write persisted.
+ * where the capsule's DB bracket or another principal's readback already shows that the write persisted; the
+ * prober's own readback never does, not even of a page that carries another principal's mint.
  */
 function isUnboundMarkupReadback(
   s: KernelInputSnapshotV1,
@@ -62,7 +63,8 @@ function isUnboundMarkupReadback(
 ): boolean {
   if (rejectCode !== MARKUP_READBACK_UNBOUND && !isMarkupRead(after)) return false
   if (!isAnonymousKisFact(s, after) && after.actorPersona !== probe.actorPersona) return false
-  return dbRowEffectOf(s) === null && readbackDeltaOf(s, probe) === null
+  const isReadByAnother = (before: KisFact): boolean => before.actorPersona !== probe.actorPersona
+  return dbRowEffectOf(s) === null && firstDeltaOf(s, probe, isReadByAnother) === null
 }
 
 /**

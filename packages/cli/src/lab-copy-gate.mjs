@@ -19,9 +19,9 @@
 // write takes a lock and replaces the file whole: `kovo up` brings several labs back at once.
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, rmSync } from 'node:fs'
-import { EGRESS_SERVICE, literal } from './lab-egress-gate.mjs'
-import { LAB_EXT_SERVICE } from './lab-ext.mjs'
+import { literal } from './lab-egress-gate.mjs'
 import { gateId, letLabsGoOn, removeCopyPieces } from './lab-copy-leftovers.mjs'
+import { isInEveryLab } from './lab-helpers.mjs'
 import { lastLine, PROJECT_LABEL, SERVICE_LABEL } from './lab-network.mjs'
 import { recordedLabs } from './lab-record.mjs'
 import { GATE_IMAGE } from './node-image.mjs'
@@ -61,8 +61,6 @@ const CLOSED = [
 const WRITER_LABEL = 'dev.kovo.lab-copies-writer'
 const [GATE_NETWORK, REACH_NETWORK] = COPIES_NETWORKS
 const [RECORD_VOLUME, STATE_VOLUME] = COPIES_VOLUMES
-/** Kovo's own containers in a lab that is ready: the gate pauses them with it and never copies them. */
-const KOVOS = new Set([EGRESS_SERVICE, LAB_EXT_SERVICE])
 const EGRESS_PROGRAM = new URL('../assets/lab-egress/gate.mjs', import.meta.url)
 
 /** Changes the record by a {@link RecordChange} on standard input. */
@@ -328,11 +326,13 @@ export async function recordLab(engine, home, { project, service, origin }) {
   const ids = is => rows.filter(([, name]) => is(name)).map(([id]) => id)
   const [app, ...more] = ids(name => name === service)
   if (app === undefined) return failed(`its service ${service} has no running container`)
+  // A copy does without what is in every lab: the gate only pauses that. It cannot do without Kovo's copy of a vendor, which it cannot
+  // copy yet either, so that one is a service like the app's and the gate refuses the lab.
   const entry = {
     lab: project,
     app: { container: app, port: Number(new URL(origin).port || 80) },
-    services: [...more, ...ids(name => name !== service && !KOVOS.has(name))],
-    kovo: ids(name => KOVOS.has(name)),
+    services: [...more, ...ids(name => name !== service && !isInEveryLab(name))],
+    kovo: ids(isInEveryLab),
   }
   const made = await makeVolume(engine.docker, engine.kovoProject, RECORD_VOLUME)
   const wrote = made.code === 0 ? await changeRecord(engine, home, { without: project, labs: [entry] }) : made

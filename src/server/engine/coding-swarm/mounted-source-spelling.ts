@@ -1,6 +1,7 @@
 /**
  * The mounted spelling of a route the source spells without its base path (`DELETE /users/:id` -> `DELETE /api/users/:id`).
- * A mount is what the app itself said (the base path of a spec it serves, or a redirect of its own that added one), or, for
+ * A mount is what the app itself said (the base path of a spec it serves, a redirect of its own that added one, or a path
+ * its root redirect or a sign-in showed, once it answers beneath that very path), or, for
  * the routes of one handler file only, the prefix two or more of them share on the wire (`handlerMountsOf`). One shared
  * suffix alone names no mount, and no ledger record is re-keyed: only the open-work lists read this.
  * An app may serve one path both at its root and under a mount. Those are two routes, so a spelling stands for the mounted
@@ -8,6 +9,7 @@
  * only for themselves: the answer on the spelling and the one on its mounted twin count as a pair within one universe.
  */
 import { isQueryVariant } from '../../core/coverage/operation-identity.ts'
+import type { RunSurfaceLedger } from '../../core/coverage/run-surface-ledger.ts'
 import type {
   ObservedMountFact,
   SurfaceAnswer,
@@ -15,9 +17,34 @@ import type {
 } from '../../core/coverage/surface-ledger-types.ts'
 import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
 import { exchangeUniverseIdOf } from '../../core/ids/exchange-universe.ts'
-import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
+import { toCanonicalOrigin, type CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { surfaceOperationOf, type SurfaceOperation } from '../../core/url/lead-operation-key.ts'
 import { isMountRedirect, joinMountPath } from '../../core/url/mount-prefix.ts'
+import type { HostAuthCustody } from '../../host-fact-log.ts'
+
+/**
+ * Open the sign-in and refresh routes the host itself used before the run, each with its path as an `auth_path` sighting, on
+ * the run's own origins (an outside identity provider is none of its surface). Method and path alone: an id-shaped segment
+ * reads `:id`, and no credential, query or answer is recorded. Returns how many the ledger took.
+ */
+export function seedAuthCustodyRoutes(
+  ledger: RunSurfaceLedger,
+  custody: HostAuthCustody,
+  allowedOrigins: readonly string[],
+): number {
+  if (custody.kind === 'unobserved') return 0
+  const allowed = new Set(allowedOrigins.map(toCanonicalOrigin))
+  let opened = 0
+  for (const { origin, method, path } of custody.facts.verifiedLoginTargets) {
+    if (!allowed.has(toCanonicalOrigin(origin))) continue
+    const out = ledger.recordDiscovery({ source: 'auth_custody', origin, method, path })
+    const record = out.kind === 'recorded' ? ledger.operation(out.key) : null
+    if (record === null) continue
+    ledger.recordMount({ kind: 'auth_path', origin, path: record.identity.operation.template })
+    opened += 1
+  }
+  return opened
+}
 
 /** One mounted operation a source spelling stands for; `record` is `null` while nothing named or sent that method there. */
 export interface MountedSpelling {
@@ -91,7 +118,7 @@ function redirectedRecordOf(
 /** Whether only source (or the repo's own spec) spells `o`, and no request with its method found a route there. */
 const isUnservedSourceSpelling = (o: SurfaceOperationRecord): boolean =>
   o.sources.includes('source_attested') &&
-  !o.sources.some(s => s === 'served_spec' || s === 'wire_index') &&
+  !o.sources.some(s => s === 'served_spec' || s === 'wire_index' || s === 'auth_custody') &&
   (isBare(o.identity.operation) || isQueryVariant(o.identity.operation)) &&
   o.proofs.length === 0 &&
   o.answers.every(a => a.status === 404)
@@ -192,8 +219,9 @@ export function mountedSpellingsOf(
     const prefix = path.endsWith('/') ? path.slice(0, -1) : path
     if (prefix !== '') prefixes.set(origin, (prefixes.get(origin) ?? new Set()).add(prefix))
   }
-  // The other sightings (`root_redirect`, `auth_path`) name a page under a mount, not the mount.
-  for (const m of mounts) if (m.kind === 'served_spec') observe(m.origin, m.path)
+  // A `root_redirect` / `auth_path` sighting counts as the path it is, never the directory above it: `/ctx/login` names a
+  // page, `/ctx/` a mount. Either way only an answer beneath it (`isObservedPair`) makes it one.
+  for (const m of mounts) observe(m.origin, m.path)
   const redirected = new Map<SurfaceOperationRecord, SurfaceOperationRecord>()
   for (const o of operations) {
     const record = redirectedRecordOf(o, byKey)

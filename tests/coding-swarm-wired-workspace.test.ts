@@ -39,6 +39,7 @@ import type {
   EngineHttpResponse,
 } from '../src/server/engine/engine-contracts.ts'
 import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
+import { HostFactLog } from '../src/server/host-fact-log.ts'
 import {
   createWorkerShellPool,
   type WorkerShellSession,
@@ -154,7 +155,7 @@ function seamFixture(opts: { failMountedStarts?: number } = {}) {
     maxDurationMs: 60_000,
     swarmRuntime: {
       persistSwarmLead: () => {}, // no durable run board in this harness
-      factLog: { size: 0, orderedExchanges: () => [], getExchange: () => undefined },
+      factLog: new HostFactLog(),
       personas: new Map([['victim', {}]]),
       hostBreaker: { check: () => ({ quarantined: false }) },
       workerShellPool: pool,

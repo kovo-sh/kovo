@@ -14,9 +14,9 @@ export interface RecordedLab {
   readonly lab: LabName
   /** The container that serves the app, and the port it listens on. */
   readonly app: { readonly container: string; readonly port: number }
-  /** Every other container that keeps running, except Kovo's own. */
+  /** Every other container that keeps running, also Kovo's copy of a vendor (Firebase sign-in, Supabase). */
   readonly services: readonly string[]
-  /** Kovo's own containers in the lab (`kovo-egress`, `kovo-ext`): paused with it, never copied. */
+  /** What Kovo puts into every lab (`kovo-egress`, `kovo-ext`): paused with it, never copied. */
   readonly kovo: readonly string[]
 }
 
