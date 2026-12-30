@@ -42,8 +42,7 @@ again only when its database, its logins or the file it stopped at has changed, 
 an older format, which lack a table or column that copying or showing them needs, are only counted (`olderFormatSkipped`
 with `--json`), not listed.
 
-A sweep ends with its counts and the disk space used (`--json` for a script). Bytes per day are all the copies divided by
-the days since the first one, at least one day, so the number is high right after the first sweep.
+A sweep ends with its counts and how many runs the list holds in all (`totalRuns` with `--json`).
 
 ## One shared machine
 
