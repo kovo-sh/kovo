@@ -153,7 +153,11 @@ describe('pmr-59b34e222d6f: the real broker projection reaches the kernel throug
 
   it('hostWireAuthCustodyOf output seals as attested custody carrying the broker persona binding', () => {
     const custody = hostWireAuthCustodyOf(
-      { wireCredentialAtoms: [stamped('sid', SESSION, 'pre_run_vault')], setCookieTransitions: [] },
+      {
+        wireCredentialAtoms: [stamped('sid', SESSION, 'pre_run_vault')],
+        setCookieTransitions: [],
+        livenessAblatedAtomHmac: null,
+      },
       provenance,
     )
     const g = buildEvidenceFactGraph({
@@ -169,12 +173,20 @@ describe('pmr-59b34e222d6f: the real broker projection reaches the kernel throug
 
   it('a jar-only hop carrying atoms (host `unbound`) is never anonymous nor a persona contradiction', () => {
     const jarOnly = hostWireAuthCustodyOf(
-      { wireCredentialAtoms: [stamped('sid', SESSION, 'in_run_jar')], setCookieTransitions: [] },
+      {
+        wireCredentialAtoms: [stamped('sid', SESSION, 'in_run_jar')],
+        setCookieTransitions: [],
+        livenessAblatedAtomHmac: null,
+      },
       { personaHandle: null, vaultHeaderNames: [], vaultCookieNames: [] },
     )
     assert.equal(jarOnly.hostPersonaBinding.kind, 'unbound')
     const vault = hostWireAuthCustodyOf(
-      { wireCredentialAtoms: [stamped('sid', SESSION, 'pre_run_vault')], setCookieTransitions: [] },
+      {
+        wireCredentialAtoms: [stamped('sid', SESSION, 'pre_run_vault')],
+        setCookieTransitions: [],
+        livenessAblatedAtomHmac: null,
+      },
       provenance,
     )
     const exchanges = [

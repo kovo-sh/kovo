@@ -198,7 +198,7 @@ describe('C104a W0-A2: broker wire-auth custody plumbing (Edge E1)', () => {
 
   test('a persona handle without vault-carrier atoms stays unbound', () => {
     const custody: HostWireAuthCustody = hostWireAuthCustodyOf(
-      { wireCredentialAtoms: [], setCookieTransitions: [] },
+      { wireCredentialAtoms: [], setCookieTransitions: [], livenessAblatedAtomHmac: null },
       provenance('alice'),
     )
     assert.deepEqual(custody.hostPersonaBinding, { kind: 'unbound' })

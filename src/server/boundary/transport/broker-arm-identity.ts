@@ -88,6 +88,7 @@ export interface HopWireAuthInput {
     | 'vaultCookies'
     | 'companionHeaders'
     | 'hopCookieLineage'
+    | 'livenessAblatedAtomHmac'
   >
   readonly req: Pick<BrokerHttpRequest, 'session' | 'hostCookieSlotSwap'>
   readonly secrets: readonly NamedSecret[]
@@ -112,7 +113,10 @@ export function projectHopWireAuth(
   redirectHops: readonly Readonly<HostArmIdentity>[],
 ): HopWireAuthProjection {
   const tick = custody.openObservation(runKey)
-  const wireAuth = projectWireAuthCustody(custody, store, runKey, wireAuthInputOf(hop))
+  const wireAuth = {
+    ...projectWireAuthCustody(custody, store, runKey, wireAuthInputOf(hop)),
+    livenessAblatedAtomHmac: hop.s.livenessAblatedAtomHmac,
+  }
   const observed = (hmac: AttestedWireAtom['valueHmac']) =>
     custody.observedBefore(runKey, hmac, tick)
   const final = mintArmIdentity(custody, runKey, observed, hop, wireAuth.wireCredentialAtoms)
