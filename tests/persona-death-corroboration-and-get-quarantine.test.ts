@@ -729,7 +729,10 @@ test('a page whose signed-out control was throttled, down or unanswered is skipp
   const template = livenessOf(deadGet('/api/me'))
   const beside = await run(down(503), ['/p0', '/p1'], { liveness: template, verdict: 'dead' })
   assert.deepEqual([beside.during, beside.asked], ['dead', []])
-  const mute = await run(down(503), ['/p0', '/p1'], { liveness: template, verdict: 'as_signed_out' })
+  const mute = await run(down(503), ['/p0', '/p1'], {
+    liveness: template,
+    verdict: 'as_signed_out',
+  })
   assert.deepEqual([mute.during, mute.asked, mute.after], ['no_say', [], 'dead'])
   // A public page is no witness at all: with nothing else to ask, the death stands and is reported as unwitnessed.
   const open = await run(down(200), ['/p0', '/p1'])
