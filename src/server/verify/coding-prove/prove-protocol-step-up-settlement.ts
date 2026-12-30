@@ -750,7 +750,9 @@ function shapeCredentialRotation(
   }
   // Any cookie the old login still sets may be a session, so it counts as one.
   const oldCookies = oldFact.wireAuthCustody.setCookieTransitions.flatMap(t =>
-    t.kind === 'minted' ? [{ carrier: 'cookie' as const, name: t.name, valueHmac: t.valueHmac }] : [],
+    t.kind === 'minted'
+      ? [{ carrier: 'cookie' as const, name: t.name, valueHmac: t.valueHmac }]
+      : [],
   )
   const oldArm = loginArm(old)
   const probeArm = arm(probe)
@@ -765,7 +767,8 @@ function shapeCredentialRotation(
       rotationProbe: probeArm && { ...probeArm, ...stepUpFactorFields({ kind: 'omitted' }) },
       oldCredentialLogin: oldArm && {
         ...oldArm,
-        mintedCredentialFingerprint: oldCookies.length > 0 ? wireAtomsFingerprint(oldCookies) : null,
+        mintedCredentialFingerprint:
+          oldCookies.length > 0 ? wireAtomsFingerprint(oldCookies) : null,
       },
       newCredentialLogin: loginArm(renewed),
       newSessionReadback: arm(readback),

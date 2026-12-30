@@ -653,7 +653,11 @@ export type JarLoginSeal =
       readonly after: RecordedProveExchange
     }
   /** Both reads ran, but the login issued no credential (a refused login). */
-  | { readonly kind: 'nothing_minted'; readonly after: RecordedProveExchange; readonly detail: string }
+  | {
+      readonly kind: 'nothing_minted'
+      readonly after: RecordedProveExchange
+      readonly detail: string
+    }
   | Extract<AuthJarTransitionSeal, { kind: 'unattested' }>
 
 /**
