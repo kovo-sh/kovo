@@ -128,18 +128,19 @@ for (const [cutBy, isCut] of [
 
 test('a cold attach fork whose stack changed while it booted is refused once healthy and reaped', async t => {
   t.mock.method(console, 'warn', () => undefined)
-  const stopped: PgForkEngineHost[] = []
+  const others: PgForkEngineHost[] = []
   const h = await attachedStack(t, {
     user: '0:0',
-    stopped,
+    others,
     onHealth: () => {
-      if (stopped.length === 0)
-        stopped.push({ container: 'app-a-sidecar-1', aliases: [], mounts: [DATA_MOUNT] })
+      // A running service that shares the app's volume, and that `S_0` was frozen without.
+      if (others.length === 0)
+        others.push({ container: 'app-a-sidecar-1', aliases: [], mounts: [DATA_MOUNT] })
     },
   })
   assert.deepEqual(bareRefusal(await h.port.fork(signal(), FRESH_STATE)), {
     kind: 'unavailable',
-    reason: 'fork_mounts_unattested',
+    reason: 'fork_peers_unattested',
   })
   const launched = nameOfRun(h.calls.find(isForkRun) ?? [])
   assert.ok(

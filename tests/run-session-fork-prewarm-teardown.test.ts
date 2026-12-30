@@ -85,6 +85,17 @@ const CFG = ${JSON.stringify(cfg)}
 const ID = ${JSON.stringify('c0ffee'.padEnd(64, '0'))}, PROJECT = 'app-a'
 const PORTS = { '8080/tcp': [{ HostIp: '127.0.0.1', HostPort: String(CFG.port) }] }
 const ENV = ['DATABASE_URL=sqlite:///data/app.db']
+const NET = 'app-a_default'
+const DOC = {
+  Id: ID, Name: '/app-a-web-1', Image: 'sha256:' + 'a'.repeat(64),
+  State: { Status: 'running', Running: true },
+  Config: {
+    Env: ENV, Entrypoint: null, Cmd: ['node', 'server.js'], WorkingDir: '/', User: CFG.user, Hostname: ID.slice(0, 12),
+  },
+  HostConfig: { NetworkMode: NET },
+  Mounts: [],
+  NetworkSettings: { Ports: PORTS, Networks: { [NET]: { NetworkID: 'net-' + NET, Aliases: ['web'] } } },
+}
 const ok = (s = '') => { process.stdout.write(s); process.exit(0) }
 const fail = m => { process.stderr.write(m); process.exit(1) }
 const blockOn = (gate, what, then) => {
@@ -99,18 +110,15 @@ if (a[0] === 'ps') {
   const v = a[f + 1]
   ok(v === 'label=io.podman.compose.project=' + PROJECT || v === 'label=com.docker.compose.project=' + PROJECT ? ID + '\\n' : '')
 }
+// The engine runs on this host, and lists its one container whole.
+if (a[0] === 'info') ok(JSON.stringify({ Name: require('node:os').hostname(), DockerRootDir: '/var/lib/docker' }) + '\\n')
+if (a[0] === 'inspect' && !a.includes('--format') && a.slice(3).join() === ID) ok(JSON.stringify([DOC]) + '\\n')
 if (a[0] === 'inspect' && a.at(-1) === ID) {
   if (fmt.startsWith('[{{json .Id}},{{json .NetworkSettings.Ports}}'))
     ok(JSON.stringify([ID, PORTS, { 'com.docker.compose.project': PROJECT }]) + '\\n')
   if (fmt === '{{json .Config.Healthcheck}}') ok('null\\n')
   if (fmt === '{{json .}}')
-    ok(JSON.stringify({
-      Id: ID, Name: '/app-a-web-1', Image: 'sha256:' + 'a'.repeat(64),
-      State: { Status: 'running', Running: true },
-      Config: { Env: ENV, Entrypoint: null, Cmd: ['node', 'server.js'], WorkingDir: '/', User: CFG.user },
-      Mounts: [],
-      NetworkSettings: { Ports: PORTS, Networks: { 'app-a_default': {} } },
-    }) + '\\n')
+    ok(JSON.stringify(DOC) + '\\n')
   if (fmt.startsWith('[{{json .Name}}')) ok(JSON.stringify(['/app-a-web-1', ENV, '/', [], null]) + '\\n')
 }
 // Every fork runs on its own bridge (\`net-<fork>\` records it), which the run's proxy joins.
