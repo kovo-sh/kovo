@@ -10,9 +10,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
-import type { LabCopyRefusalKind } from '../src/domain/lab-copies.ts'
+import type { LabCopyDatabase, LabCopyRefusalKind } from '../src/domain/lab-copies.ts'
+import { recordRunForkLaunches } from '../src/server/orchestration/run-fork-launch-log.ts'
 import {
   InstalledLabCopies,
+  LAB_COPIES_FROZEN,
   LAB_COPIES_REFUSED,
 } from '../src/server/runtime/lab/lab-fork-adapter-installed.ts'
 import type { LabForkOutcome } from '../src/server/runtime/lab/lab-fork-coordinator.ts'
@@ -26,12 +28,17 @@ const OWN_BOOT = { kind: 'independent_boot', why: 'round_two' } as const
 type T = Pick<TestContext, 'after'>
 
 /** A lab with its gate, and the server's side of it, which goes first when the test ends. */
-async function lab(t: T, answer: Answer = plainAnswer, appWaitMs = 60_000) {
+async function lab(
+  t: T,
+  answer: Answer = plainAnswer,
+  appWaitMs = 60_000,
+  rows?: () => readonly LabCopyDatabase[],
+) {
   const stateDir = mkdtempSync(join(tmpdir(), 'installed-copies-'))
   const copies = new InstalledLabCopies(appWaitMs, stateDir)
   t.after(() => copies.disposeAll())
   t.after(() => rmSync(stateDir, { recursive: true, force: true }))
-  return { copies, gate: await fakeLabCopyGate(t, answer), stateDir }
+  return { copies, gate: await fakeLabCopyGate(t, answer, rows), stateDir }
 }
 
 /** Why each run got no copy, as its report hears it. */
@@ -192,6 +199,56 @@ test('a lab whose app held a table back at the first freeze is asked again by th
 function serverLog(t: Pick<TestContext, 'mock'>): () => string {
   const { mock } = t.mock.method(console, 'warn', () => {})
   return () => mock.calls.map(({ arguments: said }) => said.map(String).join(' ')).join('\n')
+}
+
+const EMPTY_CATALOG = { columns: [], primaryKeys: [], foreignKeys: [], uniqueKeys: [] }
+for (const { engine, ...cost } of [
+  { engine: 'postgres', pausedMs: 137, copiedBytes: 4_096 },
+  { engine: 'mysql', pausedMs: 2_911, copiedBytes: 8_192 },
+] as const) {
+  const database = { engine, name: 'shop', catalog: EMPTY_CATALOG, tables: [], unreadable: [] }
+  const frozenLab = async (t: T) => {
+    const made = await lab(t, plainAnswer, 60_000, () => [database])
+    made.gate.freezeTakes(cost)
+    return made
+  }
+
+  test(`how long a ${engine} lab stood still is told once for each freeze, to its own run`, async t => {
+    const log = serverLog(t)
+    const { gate, copies } = await frozenLab(t)
+    const heard: unknown[] = []
+    const hear = (message: unknown): void => void heard.push(message)
+    subscribe(LAB_COPIES_FROZEN, hear)
+    t.after(() => unsubscribe(LAB_COPIES_FROZEN, hear))
+    const events: unknown[][] = []
+    t.after(
+      recordRunForkLaunches('run-a', (kind, _text, detail) => void events.push([kind, detail])),
+    )
+
+    const { sql } = forked(await copies.portFor('run-a', gate.at).fork(never, FRESH))
+    assert.ok(sql.kind === 'copy_rows')
+    assert.equal((await sql.read(never)).databases[0]?.engine, engine)
+    forked(await copies.portFor('run-b', gate.at).fork(never, FRESH))
+    assert.deepEqual(heard, [
+      { runId: 'run-a', ...cost },
+      { runId: 'run-b', ...cost },
+    ])
+    assert.deepEqual(
+      events.filter(([kind]) => kind === LAB_COPIES_FROZEN),
+      [['lab.fork.copies_frozen', cost]],
+    )
+    assert.doesNotMatch(log(), /stood still/, 'the log is only for a server where nobody listens')
+  })
+
+  test(`with nobody listening, the log says how long a ${engine} lab stood still`, async t => {
+    const log = serverLog(t)
+    const { gate, copies } = await frozenLab(t)
+    forked(await copies.portFor('run-a', gate.at).fork(never, FRESH))
+    assert.equal(
+      log(),
+      `[lab] ${gate.at.lab} stood still for ${cost.pausedMs} ms while ${cost.copiedBytes} bytes of its data were copied`,
+    )
+  })
 }
 
 test('an answer nobody can read is no stopped gate: the copy counts as left, and is removed at the end', async t => {

@@ -22,6 +22,11 @@ import type { DisposableListener } from './disposable.ts'
 /** How one app answers a request, given what its lab's data holds. */
 export type Answer = (req: IncomingMessage, res: ServerResponse, data: string) => void
 
+export type FreezeCost = Pick<
+  Extract<LabCopyAnswer, { readonly kind: 'frozen' }>,
+  'pausedMs' | 'copiedBytes'
+>
+
 export interface FakeGate {
   readonly at: InstalledLab
   /** Every request, as `kind` or `kind:what`, in the order the gate took them. */
@@ -32,6 +37,8 @@ export interface FakeGate {
   refuse(kind: LabCopyRequest['kind'], refusal: LabCopyRefusalKind, once?: boolean): void
   /** The next request of `kind` is done, and `text` comes back in place of its answer. */
   garble(kind: LabCopyRequest['kind'], text: string): void
+  /** What every freeze from now on says it took. */
+  freezeTakes(cost: FreezeCost): void
   /** What the lab's data holds from now on. */
   write(data: string): void
   /** How the copies answer from now on; the original stays as it is. */
@@ -62,6 +69,7 @@ export async function fakeLabCopyGate(
   if (!isLabName(LAB)) throw new Error('no lab name')
   let data = 'as seeded'
   let copyAnswer = original
+  let freezeCost: FreezeCost = { pausedMs: 1, copiedBytes: 1 }
   const asked: string[] = []
   const frozen = new Map<FrozenId, string>()
   const copies = new Map<CopyId, { app: DisposableListener; from: FrozenId; data: string }>()
@@ -95,7 +103,7 @@ export async function fakeLabCopyGate(
         const mine = id(isFrozenId)
         frozen.set(mine, data)
         const none = { startsEmpty: [], leftOut: [], notChecked: [] }
-        return { kind: 'frozen', frozen: mine, pausedMs: 1, copiedBytes: 1, ...none }
+        return { kind: 'frozen', frozen: mine, ...freezeCost, ...none }
       }
       case 'copy': {
         const held = frozen.get(request.frozen)
@@ -161,6 +169,7 @@ export async function fakeLabCopyGate(
     held: () => [...frozen.keys(), ...copies.keys()],
     refuse: (kind, refusal, once = true) => void refusals.push({ kind, refusal, once }),
     garble: (kind, text) => void garbled.push({ kind, text }),
+    freezeTakes: cost => void (freezeCost = cost),
     write: now => void (data = now),
     copiesAnswer: answer => void (copyAnswer = answer),
     restart: async () => {

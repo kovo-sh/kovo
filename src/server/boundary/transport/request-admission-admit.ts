@@ -560,6 +560,7 @@ function admitCallerHeaders(
       ...(kind !== 'websocket' && request.isRedeemedToken
         ? { isRedeemedToken: request.isRedeemedToken }
         : {}),
+      ...(request.isVaultSecretValue ? { isVaultSecretValue: request.isVaultSecretValue } : {}),
     })
     if (!hdrCheck.ok) {
       return build(

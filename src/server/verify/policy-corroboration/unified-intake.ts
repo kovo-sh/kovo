@@ -652,6 +652,9 @@ function decideLead(
     },
     shown,
     suspectedGrantIds,
+    settled.effect.kind === 'disclosure' && settled.effect.carrier.kind === 'sealed_delivery'
+      ? settled.effect.carrier.delivery
+      : 'none',
   )
   return {
     kind: 'review',

@@ -23,7 +23,6 @@ import {
 import {
   custodyAuthHeaderPredicate,
   livenessAblated,
-  isSyntheticProbeSentinelHeader,
 } from '../kernel/support/request-credentials.ts'
 import { ANTI_FORGERY_HEADER_NAMES } from '../core/http/credential-headers.ts'
 import { bindOperationPair, type RecordedRequest } from '../kernel/support/observed-operation.ts'
@@ -34,6 +33,11 @@ import {
   swapsQueryObjectId,
 } from './reflection.ts'
 import { probeDifferentialValues, recarriesProbeDifferentialValue } from './publicness.ts'
+import {
+  denialsAfterWitness,
+  isUnissuableCredentialValue,
+  witnessUsesProbeBypassHeader,
+} from '../kernel/support/non-public-wire-stage.ts'
 import * as carrierProof from './auth-bypass-carrier-proof.ts'
 import {
   addressedObjectId,
@@ -77,6 +81,9 @@ export interface ControlLegitimacyExchange {
   readonly body?: string | null
   readonly json?: unknown
   readonly timestampMs?: number
+  /** Host clock window (ms), when the host timed the exchange. */
+  readonly startedAt?: number
+  readonly endedAt?: number
   readonly wireCredentialProvenance?: Readonly<WireCredentialProvenance> | null
 }
 
@@ -100,11 +107,6 @@ export interface ControlLegitimacyResult {
 const ROUTE_COLLECTION_SEGMENT_RE =
   /^(?:tenants|orgs|organizations|users|accounts|workspaces|projects|teams|buckets|repos|customers|clients|members)$/i
 const SYNTH_INVALID_CRED_RE = /kovo-synth-invalid-/i
-/** Whole host-minted synthetic invalid credential value (broker auth-probe / API-key-probe nonce, kernel synth namespace). */
-const HOST_MINTED_INVALID_CRED_RE =
-  /^(?:Bearer[ \t]+)?kovo-(?:invalid-auth-probe|invalid-api-key-probe|synth-invalid)-[0-9a-f]{8,64}$/i
-/** Whole empty-signature JWT (`header.payload.`), optionally `Bearer`-prefixed: carries no signature to verify. */
-const UNSIGNED_JWT_RE = /^(?:Bearer[ \t]+)?([A-Za-z0-9_-]+)\.[A-Za-z0-9_-]+\.$/i
 /** Host redaction / sealed-capability / vault marker: a value the kernel cannot read is never a provably forged artifact. */
 const SEALED_OR_VAULT_MARKER_RE = /\[(?:redacted(?::[^\]]*)?|persona:[^\]]+:secret)\]/i
 const ROLE_RANK_MAP: Readonly<Record<string, number>> = { viewer: 0, member: 1, admin: 2, owner: 3 }
@@ -579,7 +581,8 @@ function isValueGatedSiblingDifferential(
  * Permit-all witness: a credential-free request that drops >= 1 probe element (loose on purpose, extra headers / params
  * allowed: a `2xx` witness can only reject), or a request that sends nothing beyond transport headers at all. A request
  * re-carrying a probe-differential value is never credential-free (`recarriesProbeDifferentialValue`), and a
- * value-gated sibling differential is not permit-all (`isValueGatedSiblingDifferential`).
+ * value-gated sibling differential is not permit-all (`isValueGatedSiblingDifferential`), nor is the probe's own bypass
+ * proxy header sent with another address or same-target rewrite (`witnessUsesProbeBypassHeader`).
  */
 const isAnonymousAblationWitness = (
   e: ControlLegitimacyExchange,
@@ -587,10 +590,17 @@ const isAnonymousAblationWitness = (
   route: string,
   probe: ControlLegitimacyExchange,
   differential: ReadonlySet<string>,
+  bareCandidates: readonly ControlLegitimacyExchange[],
   allEntries: readonly ControlLegitimacyExchange[],
 ): boolean =>
   isCredentialFreeOn(e, method, route) &&
   !recarriesProbeDifferentialValue(e, differential) &&
+  !witnessUsesProbeBypassHeader(
+    e,
+    probe,
+    differential,
+    denialsAfterWitness(allEntries, e, bareCandidates),
+  ) &&
   (dropsProbeElement(e, probe) || isBareAnonymousAblationExchange(e, method, route)) &&
   !isValueGatedSiblingDifferential(e, probe, allEntries, method, route)
 
@@ -804,26 +814,6 @@ function checkProbeHostCredentialEscalation(
  * the sole exemption is a value no target can have issued (`isUnissuableCredentialValue`). Any request element (header, query pair, body leaf) the probe adds with a host redaction
  * marker value is unreadable to the kernel, so it can never be proven a forged bypass artifact and fails closed too.
  */
-/**
- * A credential value no target can have issued, so its acceptance is the bypass itself: the exact fixed synthetic
- * sentinel, a whole host-minted synthetic invalid credential, or an unsigned JWT whose header segment decodes to a JSON
- * object naming a string `alg` (the broker's only admitted caller-minted bearer shapes). Anything else, including
- * redacted or opaque values, is indistinguishable from a valid issued credential.
- */
-function isUnissuableCredentialValue(name: string, value: string): boolean {
-  if (isSyntheticProbeSentinelHeader(name, value) || HOST_MINTED_INVALID_CRED_RE.test(value))
-    return true
-  const header = UNSIGNED_JWT_RE.exec(value)?.[1]
-  if (!header) return false
-  let decoded: unknown
-  try {
-    decoded = JSON.parse(Buffer.from(header, 'base64url').toString('utf8'))
-  } catch {
-    return false // undecodable header: not a provable unsigned JWT, so the value stays a credential (fail closed)
-  }
-  return isPlainObject(decoded) && typeof decoded.alg === 'string'
-}
-
 function checkProbePrincipalCredential(
   control: ControlLegitimacyExchange,
   probe: ControlLegitimacyExchange,
@@ -1721,17 +1711,31 @@ function checkAnonymousAblation(
       e => isHttpAuthDenied(e.status) || isAnonymousPathLeavingRedirect(e, probe),
     ),
   ]
-  const anchored = denied.some(
+  const bound = denied.filter(
     e =>
       (e.method ?? '').toUpperCase() === method &&
       normalizeRoutePath(e.route ?? e.pathAndQuery) === route &&
       bindOperationPair(recordedRequest(probe), recordedRequest(e)),
   )
-  const differential = probeDifferentialValues(probe, anchored ? denied : [])
+  const differential = probeDifferentialValues(probe, bound.length > 0 ? denied : [])
+  const bareCandidates = bound.filter(
+    e =>
+      isHttpAuthDenied(e.status) &&
+      isCredentialFreeOn(e, method, route) &&
+      evaluateOriginParity(e, probe).ok,
+  )
   const witness = allEntries.find(
     e =>
       evaluateOriginParity(e, probe).ok &&
-      isAnonymousAblationWitness(e, method, route, probe, differential, allEntries) &&
+      isAnonymousAblationWitness(
+        e,
+        method,
+        route,
+        probe,
+        differential,
+        bareCandidates,
+        allEntries,
+      ) &&
       is2xxStatus(e.status),
   )
   if (witness) {

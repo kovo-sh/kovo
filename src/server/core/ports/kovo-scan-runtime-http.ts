@@ -88,6 +88,11 @@ export interface RuntimeHttpRequest extends RuntimeWireBody {
    */
   readonly roundMints?: readonly string[]
   /**
+   * Host-only: the vault values the host itself substituted into this hop (`user.secret` on a `kovo.jar()` hop, a
+   * `user.loginAs` step). The broker refuses any other vault value in an anonymous hop's headers. Absent => none.
+   */
+  readonly hostVaultSecrets?: readonly string[]
+  /**
    * Host-only: the round's evaluation challenges this hop carries. The broker admits server-side code in an upload part
    * only beside one of them (`admitUploadBody`). Absent => the hop carries none, so such an upload is refused.
    */

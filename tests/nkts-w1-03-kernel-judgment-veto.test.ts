@@ -145,7 +145,7 @@ test('a kernel capsule the store did not keep seals its round as kernel_capsule_
     s.port.onProjectorSettled(replayable())
     await s.saved()
     assert.equal(s.kept.length, 0)
-    await s.captureHostGap({ ...round(), openClaim: null, custody: NO_CUSTODY })
+    await s.captureHostGap({ ...round(), openClaim: null, custody: NO_CUSTODY, deliveries: [] })
     assert.deepEqual(
       s.kept.map(k => k.custody),
       ['kernel_capsule_lost'],
@@ -163,7 +163,7 @@ test('a kernel capsule the store did not keep seals its round as kernel_capsule_
 test('the strongest custody of a round decides, and an unjudged round stays a host gap', async () => {
   const saved = kisPort(() => 'keep')
   saved.port.onProjectorSettled(replayable())
-  await saved.captureHostGap({ ...round(), openClaim: null, custody: NO_CUSTODY })
+  await saved.captureHostGap({ ...round(), openClaim: null, custody: NO_CUSTODY, deliveries: [] })
   assert.deepEqual(
     saved.kept.map(k => k.custody),
     [undefined],
@@ -179,7 +179,7 @@ test('the strongest custody of a round decides, and an unjudged round stays a ho
 
   const direct = kisPort(() => 'keep')
   direct.port.onDirectKernelEvaluated(['p'])
-  await direct.captureHostGap({ ...round(), openClaim: null, custody: NO_CUSTODY })
+  await direct.captureHostGap({ ...round(), openClaim: null, custody: NO_CUSTODY, deliveries: [] })
   assert.deepEqual(
     direct.kept.map(k => k.custody),
     ['kernel_direct'],
@@ -187,8 +187,8 @@ test('the strongest custody of a round decides, and an unjudged round stays a ho
 
   // A host gap whose own capsule failed to save is still no kernel judgment, and speaks for no other round.
   const gap = kisPort(nth => (nth === 1 ? 'throw' : 'keep'))
-  await gap.captureHostGap({ ...round(), openClaim: null, custody: NO_CUSTODY })
-  await gap.captureHostGap({ ...round(), openClaim: null, custody: NO_CUSTODY })
+  await gap.captureHostGap({ ...round(), openClaim: null, custody: NO_CUSTODY, deliveries: [] })
+  await gap.captureHostGap({ ...round(), openClaim: null, custody: NO_CUSTODY, deliveries: [] })
   assert.deepEqual(
     gap.kept.map(k => k.custody),
     ['host_gap'],
