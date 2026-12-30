@@ -10,13 +10,13 @@ import { execFileAsync, startForTest } from './helpers/spawn-async.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const GUIDE = join(ROOT, 'docs', 'guide')
-const PAGES = ['index', 'roadmap', 'vulnerabilities', 'sdk', 'goals', 'glossary'].map(
-  p => `${p}.html`,
-)
+const SETUP = ['setup', 'setup-your-computer', 'setup-your-app', 'setup-everyday', 'setup-help']
+const NAMES = ['index', ...SETUP, 'roadmap', 'vulnerabilities', 'sdk', 'goals', 'glossary']
+const PAGES = NAMES.map(p => `${p}.html`)
 const GENERATED = [...PAGES, 'data/generated.json']
 const read = (dir: string, file: string): string => readFileSync(join(dir, file), 'utf8')
 
-test('docs/guide ships exactly the six pages and their data, with no review page or home paths', () => {
+test('docs/guide ships exactly its pages and their data, with no review page or home paths', () => {
   assert.deepEqual(globSync('*.html', { cwd: GUIDE }).sort(), [...PAGES].sort())
   assert.ok(JSON.parse(read(GUIDE, 'data/generated.json')).sdk.members.length > 0)
   const files = globSync('**/*.{html,json,js,css,md,svg}', { cwd: GUIDE })
@@ -42,6 +42,29 @@ test('every page link and asset is relative and resolves inside docs/guide', () 
       assert.ok(existsSync(join(GUIDE, link === './' ? 'index.html' : link)), `${page}: ${link}`)
     }
   }
+})
+
+test('the top bar has Setup after Overview, and each Setup page lists all of them', () => {
+  const labels = [...read(GUIDE, 'components/kovo-topbar.js').matchAll(/label: '([^']+)'/g)]
+  assert.deepEqual(labels.slice(0, 2).map(m => m[1]), ['Overview', 'Setup'])
+  for (const page of SETUP) {
+    const html = read(GUIDE, `${page}.html`)
+    assert.match(html, /<kovo-topbar active="setup">/)
+    const nav = /<nav class="section-nav"[\s\S]*?<\/nav>/.exec(html)![0]
+    assert.deepEqual([...nav.matchAll(/href="\.\/([^"]+)\.html"/g)].map(m => m[1]), SETUP)
+    assert.equal(/href="\.\/([^"]+)\.html" aria-current="page"/.exec(nav)?.[1], page)
+  }
+})
+
+test('the committed Setup pages are what build-docs makes of their sources', async t => {
+  const out = mkdtempSync(join(tmpdir(), 'kovo-docs-setup-build-'))
+  t.after(() => rmSync(out, { recursive: true, force: true }))
+  await execFileAsync(t, process.execPath, [join(ROOT, 'scripts/build-docs.mts'), '--out', out], {
+    cwd: ROOT,
+    signal: t.signal,
+  })
+  for (const page of SETUP)
+    assert.equal(read(GUIDE, `${page}.html`), read(out, `${page}.html`), `npm run docs:build`)
 })
 
 test('build-docs writes the full site deterministically', async t => {
@@ -82,7 +105,7 @@ test('docs-dev serves the pages and keeps the review queue outside the repo', as
     await res.arrayBuffer()
     return res.status
   }
-  const routes = ['/', '/overview', '/roadmap', '/vulnerabilities', '/sdk', '/goals', '/glossary']
+  const routes = ['/', '/overview', ...NAMES.slice(1).map(p => `/${p}`)]
   const assets = ['/rfd.css', '/favicon.svg', '/components/index.js', '/data/generated.json']
   for (const path of [...routes, ...PAGES.map(p => `/${p}`), ...assets, '/review'])
     assert.equal(await status(path), 200, path)

@@ -4031,3 +4031,105 @@ code.inline-sym {
   color: var(--accent-text);
   font-weight: 600;
 }
+
+/* Setup section: the list of its pages at the top, and tables that stay readable on a phone */
+.section-nav {
+  margin: 0 0 28px;
+}
+article.asciidoc-body .section-nav ol {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+article.asciidoc-body .section-nav li {
+  margin: 0;
+}
+.section-nav a {
+  display: block;
+  padding: 5px 11px;
+  border-radius: 7px;
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--fg-2);
+  box-shadow: inset 0 0 0 1px var(--line-2);
+}
+.section-nav a:hover {
+  color: var(--fg);
+  background: var(--hover);
+  text-decoration: none;
+}
+.section-nav a[aria-current='page'] {
+  color: var(--accent-text);
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px var(--accent-line);
+}
+
+/* The light theme's box around inline code is not for code blocks */
+[data-theme='light'] pre code {
+  background: transparent;
+  box-shadow: none;
+}
+@media (max-width: 680px) {
+  /* Long commands wrap, so that the copy button covers nothing. It copies them without the line breaks. */
+  .section-nav ~ .pre-wrap pre {
+    padding-right: 72px;
+  }
+  .section-nav ~ .pre-wrap pre code {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  /* Three columns do not fit: each row becomes a block */
+  .section-nav ~ .rfd-table-wrap:has(th:nth-child(3)) :is(table, tbody, tr, td) {
+    display: block;
+  }
+  .section-nav ~ .rfd-table-wrap:has(th:nth-child(3)) thead {
+    display: none;
+  }
+  .section-nav ~ .rfd-table-wrap:has(th:nth-child(3)) tr {
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--line);
+  }
+  .section-nav ~ .rfd-table-wrap:has(th:nth-child(3)) tr:last-child {
+    border-bottom: 0;
+  }
+  .section-nav ~ .rfd-table-wrap:has(th:nth-child(3)) tbody td {
+    padding: 2px 0;
+    border: 0;
+  }
+  .section-nav ~ .rfd-table-wrap:has(th:nth-child(3)) td:first-child {
+    font-weight: 600;
+  }
+}
+
+/* On a phone the links of the top bar are a row of their own that scrolls sideways */
+@media (max-width: 860px) {
+  html {
+    scroll-padding-top: 108px;
+  }
+  header.rfd-header {
+    height: auto;
+    flex-wrap: wrap;
+    gap: 0 14px;
+    padding: 8px 18px 0;
+  }
+  .header-left {
+    display: contents;
+  }
+  .header-divider {
+    display: none;
+  }
+  nav.doc-nav-links {
+    display: flex;
+    order: 3;
+    flex: 0 0 100%;
+    overflow-x: auto;
+    padding: 6px 0 8px;
+    scrollbar-width: none;
+  }
+  nav.doc-nav-links a.nav-tab {
+    flex: none;
+  }
+}

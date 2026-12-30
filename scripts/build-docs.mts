@@ -3,7 +3,7 @@
 /**
  * Generates the static docs site under `docs/guide/` (published as kovo.sh/guide/):
  *   1. reads the live SDK spec, mints, topic guides, `kovo.d.ts`, Tier 2 reviewer prompt, oracle routes, code-graph
- *      languages, Golden Tenets and Harness Laws from this checkout;
+ *      languages, Golden Tenets and Harness Laws from this checkout, and for the Setup pages what the CLI needs;
  *   2. compiles `docs/guide/content/*.md` to `docs/guide/*.html`;
  *   3. writes `docs/guide/data/generated.json`, which the Web Components fetch at runtime.
  *
@@ -14,6 +14,21 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
+import { vendorCatalog } from '../packages/cli/src/lab-vendor-catalog.mjs'
+import { BUDGET_PRESETS } from '../packages/cli/src/live-target.mjs'
+import {
+  MIN_WINDOWS_BUILD,
+  RECOMMENDED_RAM_BYTES,
+  REQUIRED_DISK_BYTES,
+} from '../packages/cli/src/preflight.mjs'
+import {
+  BAKING_COMPOSE,
+  MIN_BUILDX,
+  MIN_BUILDX_TO_BAKE,
+  MIN_COMPOSE,
+} from '../packages/cli/src/runtime/docker-tools.mjs'
+import { MIN_VZ_MACOS_MAJOR } from '../packages/cli/src/runtime/macos.mjs'
+import { MIN_NODE_VERSION } from '../packages/cli/src/version.mjs'
 import { renderKovoSdkDts } from '../src/server/verify/coding-prove/kovo-sdk-dts.ts'
 import { describeOracles } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import { renderProveSdkDocs } from '../src/server/verify/coding-prove/prove-sdk-docs.ts'
@@ -24,15 +39,26 @@ const REPO_ROOT = resolve(import.meta.dirname, '..')
 const GUIDE_DIR = join(REPO_ROOT, 'docs', 'guide')
 const CONTENT_DIR = join(GUIDE_DIR, 'content')
 
+interface DocPage {
+  source: string
+  page: string
+  toc: boolean
+  /** Pages of one section list each other at the top. */
+  section: string | null
+}
+
 /** Content source -> published page. */
-const PAGES = [
-  { source: 'architecture', page: 'index', toc: true },
-  { source: 'limitations', page: 'roadmap', toc: true },
-  { source: 'catalog', page: 'vulnerabilities', toc: true },
-  { source: 'sdk', page: 'sdk', toc: true },
-  { source: 'development', page: 'goals', toc: false },
-  { source: 'glossary', page: 'glossary', toc: false },
-] as const
+const PAGES: readonly DocPage[] = [
+  { source: 'architecture', page: 'index', toc: true, section: null },
+  ...['setup', 'setup-your-computer', 'setup-your-app', 'setup-everyday', 'setup-help'].map(
+    name => ({ source: name, page: name, toc: true, section: 'Setup' }),
+  ),
+  { source: 'limitations', page: 'roadmap', toc: true, section: null },
+  { source: 'catalog', page: 'vulnerabilities', toc: true, section: null },
+  { source: 'sdk', page: 'sdk', toc: true, section: null },
+  { source: 'development', page: 'goals', toc: false, section: null },
+  { source: 'glossary', page: 'glossary', toc: false, section: null },
+]
 
 const { values: args } = parseArgs({ options: { out: { type: 'string' } } })
 const OUT_DIR = resolve(args.out ?? GUIDE_DIR)
@@ -80,7 +106,32 @@ function inlineMd(text: string): string {
   return s
 }
 
-// Block Markdown compiler (handles headings with {#id}, fenced code, ul, paragraphs, and raw HTML/Web Components)
+const isOrderedItem = (line: string): boolean => /^\d+\.\s+/.test(line)
+const isTableRow = (line: string): boolean => /^\|.*\|\s*$/.test(line)
+const tableCells = (row: string): string[] =>
+  row
+    .trim()
+    .slice(1, -1)
+    .split('|')
+    .map(cell => inlineMd(cell.trim()))
+
+/** A `|` table: header row, separator row, body rows. */
+function compileTable(rows: string[]): string {
+  const [head, separator, ...body] = rows
+  if (!head || !separator || !/^\|[\s:|-]+\|\s*$/.test(separator))
+    throw new Error(`build-docs: a table needs a header and a separator row: ${head}`)
+  const ths = tableCells(head)
+  const trs = body.map(row => {
+    const cells = tableCells(row)
+    if (cells.length !== ths.length)
+      throw new Error(`build-docs: a table row needs ${ths.length} cells: ${row}`)
+    return `<tr>${cells.map(cell => `<td>${cell}</td>`).join('')}</tr>`
+  })
+  const thead = `<thead><tr>${ths.map(cell => `<th>${cell}</th>`).join('')}</tr></thead>`
+  return `<div class="rfd-table-wrap"><table class="rfd-table">${thead}<tbody>\n${trs.join('\n')}\n</tbody></table></div>`
+}
+
+// Block Markdown compiler (handles headings with {#id}, fenced code, ul, ol, tables, paragraphs, and raw HTML/Web Components)
 function compileMarkdown(md: string): string {
   const lines = md.replace(/\r\n/g, '\n').split('\n')
   const out: string[] = []
@@ -183,6 +234,30 @@ function compileMarkdown(md: string): string {
         items.push(`<li>${inlineMd(item)}</li>`)
       }
       out.push(`<ul>\n${items.join('\n')}\n</ul>`)
+      continue
+    }
+
+    // Ordered list
+    if (isOrderedItem(line)) {
+      const items: string[] = []
+      while (i < lines.length && isOrderedItem(lines[i])) {
+        let item = lines[i].replace(/^\d+\.\s+/, '')
+        i++
+        while (i < lines.length && /^\s{2,}\S/.test(lines[i])) {
+          item += ' ' + lines[i].trim()
+          i++
+        }
+        items.push(`<li>${inlineMd(item)}</li>`)
+      }
+      out.push(`<ol>\n${items.join('\n')}\n</ol>`)
+      continue
+    }
+
+    // Table
+    if (isTableRow(line)) {
+      const rows: string[] = []
+      while (i < lines.length && isTableRow(lines[i])) rows.push(lines[i++])
+      out.push(compileTable(rows))
       continue
     }
 
@@ -477,6 +552,13 @@ writeFileSync(
   'utf8',
 )
 
+const gigabytes = (bytes: number): string => String(bytes / 1024 ** 3)
+/** The services Kovo has a stand-in for, without Clerk, whose lab runs on Clerk's own test mode. */
+const standIns = [...(await vendorCatalog()).values()]
+  .filter(vendor => !vendor.accountless)
+  .map(vendor => vendor.label)
+  .sort()
+
 // 2. Render each Markdown page in content/ into <page>.html
 const PLACEHOLDERS: Record<string, string> = {
   '{{LIVE_PROMPT_ACCESS_CONTROL}}': escHtml(accessControlPrompt),
@@ -489,11 +571,37 @@ const PLACEHOLDERS: Record<string, string> = {
   '{{EMULATE_COMPAT_TABLE}}': emulate.tableHtml,
   '{{EMULATE_GAPS_LIST}}': emulate.gapsHtml,
   '{{EMULATE_GAP_COUNT}}': String(emulate.gapCount),
+  '{{NEEDS_WINDOWS_BUILD}}': String(MIN_WINDOWS_BUILD),
+  '{{NEEDS_MACOS}}': String(MIN_VZ_MACOS_MAJOR),
+  '{{NEEDS_MEMORY_GB}}': gigabytes(RECOMMENDED_RAM_BYTES),
+  '{{NEEDS_DISK_GB}}': gigabytes(REQUIRED_DISK_BYTES),
+  '{{NEEDS_NODE}}': MIN_NODE_VERSION,
+  '{{NEEDS_COMPOSE}}': MIN_COMPOSE,
+  '{{NEEDS_BUILDX}}': MIN_BUILDX,
+  '{{BAKING_COMPOSE}}': BAKING_COMPOSE,
+  '{{NEEDS_BUILDX_TO_BAKE}}': MIN_BUILDX_TO_BAKE,
+  '{{BUDGET_QUICK}}': `$${BUDGET_PRESETS.quick}`,
+  '{{BUDGET_STANDARD}}': `$${BUDGET_PRESETS.standard}`,
+  '{{BUDGET_DEEP}}': `$${BUDGET_PRESETS.deep}`,
+  '{{LAB_STAND_INS}}': escHtml(nonEmpty(standIns, 'lab stand-ins').join(', ')),
 }
 
-function renderDocPage({ source, page, toc }: (typeof PAGES)[number]): void {
-  const raw = readFileSync(join(CONTENT_DIR, `${source}.md`), 'utf8')
-  const { meta, body } = parseFrontmatter(raw)
+const readPage = (source: string): ReturnType<typeof parseFrontmatter> =>
+  parseFrontmatter(readFileSync(join(CONTENT_DIR, `${source}.md`), 'utf8'))
+
+/** The list of the section's pages, for the top of each of them. */
+function sectionNav({ page: current, section }: DocPage): string {
+  if (section === null) return ''
+  const links = PAGES.filter(doc => doc.section === section).map(({ source, page }) => {
+    const here = page === current ? ' aria-current="page"' : ''
+    return `<li><a href="./${page}.html"${here}>${escHtml(readPage(source).meta.title)}</a></li>`
+  })
+  return `<nav class="section-nav" aria-label="${escHtml(section)}"><ol>${links.join('')}</ol></nav>\n`
+}
+
+function renderDocPage(doc: DocPage): void {
+  const { source, page, toc } = doc
+  const { meta, body } = readPage(source)
   let htmlBody = compileMarkdown(body)
   for (const [k, v] of Object.entries(PLACEHOLDERS)) {
     htmlBody = htmlBody.replaceAll(k, () => v)
@@ -539,7 +647,7 @@ function renderDocPage({ source, page, toc }: (typeof PAGES)[number]): void {
   <div class="container">
     <div class="rfd-body-cols${toc ? '' : ' no-toc'}">
       <article class="asciidoc-body">
-        ${htmlBody}
+        ${sectionNav(doc)}${htmlBody}
         <footer class="rfd-footer">
           <span>Kovo Engineering Docs</span>
           <span>${navFooterLinks.join(' &middot; ')}</span>

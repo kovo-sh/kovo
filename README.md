@@ -65,6 +65,8 @@ AI pentesters are notorious for confident-sounding findings that don't reproduce
 
 First pentest in five minutes—run with Docker Compose (recommended) or build from source.
 
+From Kovo 0.0.7 on, your coding agent can install Kovo and connect your app: see [Install Kovo](https://kovo.sh/docs/setup.html).
+
 ### 1. Start Kovo
 
 #### Option A — Docker Compose (recommended)

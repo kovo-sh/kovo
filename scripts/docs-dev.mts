@@ -60,7 +60,19 @@ const SEC_HEADERS = {
   ].join('; '),
 }
 
-const PAGES = ['index', 'roadmap', 'vulnerabilities', 'sdk', 'goals', 'glossary']
+const PAGES = [
+  'index',
+  'setup',
+  'setup-your-computer',
+  'setup-your-app',
+  'setup-everyday',
+  'setup-help',
+  'roadmap',
+  'vulnerabilities',
+  'sdk',
+  'goals',
+  'glossary',
+]
 /** Friendly routes and static file names both resolve, so the pages' relative links work unchanged. */
 const PAGE_ROUTES = new Map<string, string>([
   ['/', 'index.html'],
