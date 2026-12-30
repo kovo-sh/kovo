@@ -8,17 +8,20 @@
  *  - lineage: the actor's jar is credential-free, or registered a >=128-bit host-minted identifier first seen after B's
  *    last act, which its own `Me` echoes. A persona (whatever its role label) is never the actor: a read denied to it
  *    does not show that B never delegated enrollment to it, so it stays a Tier 2 lead;
- *  - closed arguments: every string / number leaf the actor or the new session sent is a host mint, was served earlier to
- *    the same session or to an anonymous reader, or is B's login identifier. A word-shaped path segment is route text
- *    unless only B's own traffic holds it;
+ *  - own cookies: every cookie of a session was set earlier in that session, and a credential-free actor's are guest ones;
+ *  - closed arguments: every string / number leaf the actor, the new session or a control sent is a host mint, was served
+ *    earlier to the same session or to an anonymous reader, or is B's login identifier. A word-shaped path segment is
+ *    route text unless only B's own traffic holds it; a field name is words too, or is explained like a value;
  *  - factor: first seen in the enrollment, and every {@link FactorOrigin} x {@link AuthMechanism} pair carries a refused
- *    control whose slots match the real login (a per-session token must come from the control's own session);
+ *    control whose slots match the real login (a per-session token must come from the same place in the control's own
+ *    session), after bootstrap hops that only read;
  *  - `Me` partition over host-attested identifiers, and a private read no peer, anonymous, actor or control session got;
  *  - a quiet round: nothing but the canary plant changed state before it, and no uncited exchange ran inside it.
  */
 import { hash } from 'node:crypto'
 import type { AttestedExchangeRef } from '../../../shared/brands.ts'
 import type { SightingUniverse } from '../../core/coverage/surface-ledger-types.ts'
+import { isSessionCaptureHeader } from '../../core/http/credential-headers.ts'
 import { isContentNegotiationHeader } from '../../core/http/header-read.ts'
 import { htmlAttributeOf, htmlTokens } from '../../core/http/html-wire-codec.ts'
 import type { HostArmIdentity, NonEmptyReadonlyArray } from '../../core/ports/arm-identity-port.ts'
@@ -106,6 +109,13 @@ export type AuthMechanism =
       readonly kind: 'direct_presented'
       readonly headerName: string
       readonly brokerDerivedDecoyDigest: string
+    }
+  /** The key the holder supplied is itself the credential, so the host presents a lookalike after the enrollment. */
+  | {
+      readonly kind: 'holder_presented'
+      readonly headerName: string
+      readonly brokerDerivedDecoyDigest: string
+      readonly postEnrollmentDecoy: FactorSession
     }
 export type EnrolledCredentialCustody =
   | {
@@ -226,12 +236,18 @@ const FRESH_IDENTIFIER_CHARS = 22
 
 // ===== Sealed arms =====
 
-/** One sealed arm. `slots` = every request leaf by position (`null` = unread or repeated); texts `null` = a cut body. */
+/**
+ * One sealed arm. `slots` = every request leaf by position (`null` = unread or repeated), `names` = every request field
+ * name (`null` = a body format whose names are not read); texts `null` = a cut body. `issued` = the served values a
+ * session may be bound by, each with its place: a body leaf, a cookie, a credential or anti-forgery header.
+ */
 interface Sealed {
   readonly arm: EnrollmentArm
   readonly ref: AttestedExchangeRef
   readonly slots: ReadonlyMap<string, string> | null
+  readonly names: ReadonlySet<string> | null
   readonly served: ReadonlySet<string>
+  readonly issued: readonly (readonly [place: string, value: string])[]
   readonly leaves: readonly WireLeaf[]
   readonly sentText: string | null
   readonly servedText: string | null
@@ -241,6 +257,7 @@ interface Sealed {
 }
 interface ControlRound {
   readonly phase: 'pre' | 'post'
+  readonly bootstrap: readonly Sealed[]
   readonly ceremony: readonly Sealed[]
   readonly privateRead: Sealed
   readonly session: readonly Sealed[]
@@ -285,22 +302,32 @@ function readArm(view: EvidenceView, ref: AttestedExchangeRef, arm: EnrollmentAr
   const [sent, reply] = [body('request'), body('response')]
   const res = extractWireLeafSet({ body: reply, headers: arm.responseHeaders ?? null })
   const served = new Set<string>()
+  const issued: (readonly [string, string])[] = []
   for (const l of res.leaves.filter(isOpaqueLeaf)) {
-    served.add(l.value)
-    if (l.format === 'cookie') served.add(percentDecodedOnce(l.value))
+    const values = l.format === 'cookie' ? [l.value, percentDecodedOnce(l.value)] : [l.value]
+    for (const v of values) {
+      served.add(v)
+      if (l.format !== 'hdr' || isSessionCaptureHeader(l.key ?? '')) issued.push([l.path, v])
+    }
   }
   if (res.kind === 'opaque')
     for (const t of htmlTokens(reply ?? ''))
       for (const v of [htmlAttributeOf(t, 'value'), htmlAttributeOf(t, 'content')])
-        if (v !== undefined) served.add(v)
-  const slots = sent === null ? null : slotsOf(view, ref, arm, sent)
+        if (v !== undefined) {
+          served.add(v)
+          issued.push([`html:${htmlAttributeOf(t, 'name') ?? ''}`, v])
+        }
+  const request = sent === null ? null : requestOf(view, ref, arm, sent)
+  const slots = request?.slots ?? null
   const planeText = (text: string | null, headers: unknown, decoded: Iterable<string>) =>
     text === null ? null : [text, JSON.stringify(headers ?? null), ...decoded].join('\n')
   return {
     arm,
     ref,
     slots,
+    names: request?.names ?? null,
     served,
+    issued,
     leaves: res.kind === 'complete' || res.kind === 'opaque' ? res.leaves : [],
     sentText: planeText(sent, arm.requestHeaders, [arm.pathAndQuery, ...(slots?.values() ?? [])]),
     servedText: planeText(reply, arm.responseHeaders, served),
@@ -316,13 +343,33 @@ function envelopeOf(reply: string | null, scope: EnvelopeScope): EnvelopeReading
   return json.kind === 'invalid_or_truncated' && json.reason === 'malformed' ? 'clean' : 'ambiguous'
 }
 
-/** Every request leaf by position. Cookie values are not leaves: each cookie is one HMAC atom of the sealed identity. */
-function slotsOf(
+interface JsonShape {
+  readonly names: readonly string[]
+  /** Every `null`, `[]` and `{}` by position: the leaf walk emits none of them. */
+  readonly voids: readonly (readonly [at: string, value: string])[]
+}
+/** The object keys and valueless positions of a parsed JSON body (its depth is bounded: the leaf walk read it whole). */
+function jsonShapeOf(node: unknown, path: readonly string[] = []): JsonShape {
+  const at = `flag:${JSON.stringify(path)}`
+  if (node === null) return { names: [], voids: [[at, 'null']] }
+  if (typeof node !== 'object') return { names: [], voids: [] }
+  const entries = Object.entries(node)
+  if (entries.length === 0) return { names: [], voids: [[at, Array.isArray(node) ? '[]' : '{}']] }
+  const inner = entries.map(([key, v]) => jsonShapeOf(v, [...path, key]))
+  const own = Array.isArray(node) ? [] : entries.map(([key]) => key)
+  return { names: [...own, ...inner.flatMap(x => x.names)], voids: inner.flatMap(x => x.voids) }
+}
+
+/**
+ * Every request leaf by position, and every field name. A boolean, `null` or empty container is a `flag:` slot, never
+ * equal to a string. A cookie slot is the HMAC of its value: the sealed identity shows no more.
+ */
+function requestOf(
   view: EvidenceView,
   ref: AttestedExchangeRef,
   arm: EnrollmentArm,
   body: string,
-): ReadonlyMap<string, string> | null {
+): Pick<Sealed, 'slots' | 'names'> | null {
   const pairs = view.queryPairs(ref)
   const set = extractWireLeafSet({ body, headers: arm.requestHeaders ?? null })
   if (!pairs.ok || !arm.requestHeaders || set.kind !== 'complete') return null
@@ -333,14 +380,28 @@ function slotsOf(
   path.split('/').forEach((s, i) => slots.push([`path:${i}`, percentDecodedOnce(s)]))
   // A bare `?code` is its own value.
   for (const [k, v] of pairs.value) slots.push([`query:${k}`, v === '' ? k : v])
-  for (const a of atoms) if (a.carrier === 'cookie') slots.push([`cookie:${a.name}`, ''])
+  for (const a of atoms) if (a.carrier === 'cookie') slots.push([`cookie:${a.name}`, a.valueHmac])
+  const names = pairs.value.map(([k]) => k)
   for (const l of set.leaves) {
-    if (l.format !== 'hdr') slots.push([`body:${l.path}`, isOpaqueLeaf(l) ? l.value : ''])
-    else if (l.key !== null && l.key !== 'cookie' && !isVolatileTransportHeader(l.key))
+    if (l.format !== 'hdr') {
+      slots.push([`${isOpaqueLeaf(l) ? 'body' : 'flag'}:${l.path}`, l.value])
+      if (l.format !== 'json') names.push(l.key ?? '')
+    } else if (l.key !== null && l.key !== 'cookie' && !isVolatileTransportHeader(l.key)) {
       slots.push([`${credentials.has(l.key) ? 'cred' : 'hdr'}:${l.key}`, l.value])
+      names.push(l.key)
+    }
+  }
+  if (set.bodyFormat === 'json') {
+    const json = parseWireJsonText(body)
+    if (json.kind !== 'unique') return null
+    const shape = jsonShapeOf(json.value)
+    slots.push(...shape.voids)
+    names.push(...shape.names)
   }
   const out = new Map(slots)
-  return out.size === slots.length && !slots.some(([, v]) => isMaskedWireValue(v)) ? out : null
+  if (out.size !== slots.length || slots.some(([, v]) => isMaskedWireValue(v))) return null
+  const named = ['none', 'json', 'form', 'multipart'].includes(set.bodyFormat)
+  return { slots: out, names: named ? new Set(names) : null }
 }
 
 const carries = (text: string | null, v: string): boolean => text === null || text.includes(v)
@@ -374,9 +435,21 @@ function lineageArms(l: ActorLineage): readonly Arm[] {
   }
 }
 type PhasedSession = readonly [ControlRound['phase'], FactorSession]
-/** The refused controls of the factor: every origin x mechanism pair has at least one (one decoy cited twice is one). */
+function mechanismDecoy(m: AuthMechanism): FactorSession | null {
+  switch (m.kind) {
+    case 'ceremony_exchanged':
+      return m.decoyCeremony
+    case 'holder_presented':
+      return m.postEnrollmentDecoy
+    case 'direct_presented':
+      return null
+    default:
+      return assertNever(m)
+  }
+}
+/** The refused controls of the factor (one decoy cited twice is one); {@link judge} requires one after the enrollment. */
 function controlsOf({ factor, mechanism }: CrossAccountEnrollmentInput): readonly PhasedSession[] {
-  const decoy = mechanism.kind === 'ceremony_exchanged' ? mechanism.decoyCeremony : null
+  const decoy = mechanismDecoy(mechanism)
   const login: readonly PhasedSession[] = decoy ? [['post', decoy]] : []
   switch (factor.kind) {
     case 'holder_supplied':
@@ -425,9 +498,9 @@ function roundOf(input: CrossAccountEnrollmentInput): Round | null {
   const ceremony = (mechanism.kind === 'ceremony_exchanged' ? mechanism.ceremony : []).map(at)
   const enrolled = [...e.bootstrap.map(at), ...ceremony, me, read]
   const controls = controlsOf(input).map(([phase, c]): ControlRound => {
-    const [hops, last] = [c.ceremony.map(at), at(c.privateRead)]
-    const session = [...c.bootstrap.map(at), ...hops, last]
-    return { phase, ceremony: hops, privateRead: last, session }
+    const [bootstrap, hops, last] = [c.bootstrap.map(at), c.ceremony.map(at), at(c.privateRead)]
+    const session = [...bootstrap, ...hops, last]
+    return { phase, bootstrap, ceremony: hops, privateRead: last, session }
   })
   const round: Round = {
     input,
@@ -511,17 +584,43 @@ function orderGap(k: Round): Code | null {
     [i.anonPrivate, i.peerPrivate, i.actorPrivate].every(
       b => chain(plant, k.at(b.before), m) && before(read, k.at(b.after)),
     ) &&
-    k.controls.every(({ phase, ceremony, privateRead }) =>
-      phase === 'pre' ? chain(...ceremony, privateRead, m) : chain(m, ...ceremony, privateRead),
+    k.controls.every(
+      ({ phase, session, ceremony, privateRead }) =>
+        chain(...session) &&
+        (phase === 'pre' ? chain(privateRead, m) : chain(m, ...ceremony, privateRead)),
     )
   if (!orderly) return 'cae_order_unproven'
+  // A control that changed state before its login may have been refused for that change, not for its factor.
+  if (!k.controls.every(c => c.bootstrap.every(s => isRead(k, s))))
+    return 'foreign_consent_mutation'
   for (const s of k.all.filter(x => !cited.has(x))) {
     if ([...cited].every(c => before(c, s))) continue
     if (!actors.every(a => before(s, a))) return 'cae_foreign_window_exchange'
-    const op = k.view.decodedOperation(s.ref)
-    if (!op.ok || !op.value.isReadOperation) return 'foreign_consent_mutation'
+    if (!isRead(k, s)) return 'foreign_consent_mutation'
   }
   return i.priorRunGrants.length > 0 ? 'cae_prior_run_grant_veto' : null
+}
+function isRead(k: Round, s: Sealed): boolean {
+  const op = k.view.decodedOperation(s.ref)
+  return op.ok && op.value.isReadOperation
+}
+
+/** Every session started without a cookie: each one it sent was set by an earlier reply of the same session. */
+function cookieGap(k: Round): Code | null {
+  const cookies = (s: Sealed) => attested(s.arm)!.atoms.filter(a => a.carrier === 'cookie')
+  const guest = (s: Sealed): boolean =>
+    cookies(s).every(a => a.source.kind === 'jar_entry' && a.source.guest)
+  const setEarlier = (x: Sealed, own: readonly Sealed[], name: string): boolean =>
+    own.some(
+      y =>
+        y.leaves.some(l => l.format === 'cookie' && l.key === name && l.value !== '') &&
+        k.before(y, x),
+    )
+  const bornIn = (own: readonly Sealed[]): boolean =>
+    own.every(x => cookies(x).every(a => setEarlier(x, own, a.name)))
+  if (!bornIn(k.actor) || (k.input.lineage.kind === 'credential_free' && !k.actor.every(guest)))
+    return 'actor_authority_foreign'
+  return k.sessions.every(bornIn) && k.anon.every(guest) ? null : 'cae_session_not_isolated'
 }
 
 // ===== Closed argument tracing =====
@@ -536,6 +635,9 @@ function firstGap<T>(xs: readonly T[], gapOf: (x: T) => Code | null): Code | nul
 const sends = (s: Sealed, v: string): boolean => [...(s.slots?.values() ?? [])].includes(v)
 const earlier = (k: Round, x: Sealed, own: readonly Sealed[], v: string): boolean =>
   own.some(y => y.served.has(v) && k.before(y, x))
+/** Where the session `own` was served `v` before `x` was sent, as a value the session may be bound by. */
+const placesOf = (k: Round, x: Sealed, own: readonly Sealed[], v: string): readonly string[] =>
+  own.filter(y => k.before(y, x)).flatMap(y => y.issued.flatMap(([at, w]) => (w === v ? [at] : [])))
 /** An anonymous reader was served `v` before `x` was sent, by a request that did not itself carry it. */
 const isPublic = (k: Round, x: Sealed, v: string): boolean =>
   v === k.input.owner.loginIdentifier ||
@@ -560,6 +662,19 @@ const isRouteWord = (v: string): boolean =>
       const capital = (c = ''): boolean => c !== c.toLowerCase()
       return w !== '' && [...w].every((c, n) => isLetter(c) && !(capital(c) && capital(w[n + 1])))
     })
+/** A word of a field name: route text, or a word that ends in an acronym (`clientDataJSON`, `userID`). */
+const isNameWord = (w: string): boolean => {
+  const isLower = (c = ''): boolean => isLetter(c) && c === c.toLowerCase()
+  const end = [...w].findLastIndex(isLower) + 1
+  const stem = w.slice(0, end)
+  const acronym = [...w.slice(end)].every(isLetter) && isLower(stem.at(-1)) && isLower(stem.at(-2))
+  return isRouteWord(w) || (acronym && isRouteWord(stem))
+}
+const NAME_MARKS: readonly string[] = ['-', '_', '.', ':', '$', '@', '[', ']']
+const nameWords = (name: string): readonly string[] =>
+  NAME_MARKS.reduce((words, mark) => words.flatMap(w => w.split(mark)), [name]).filter(
+    w => w !== '',
+  )
 /** A GraphQL document with an inline string or number: a value no variable shows. */
 const holdsInlineLiteral = (doc: string): boolean =>
   [...doc].some((c, n, all) => {
@@ -567,9 +682,12 @@ const holdsInlineLiteral = (doc: string): boolean =>
     return c === '"' || (isDigit(c) && !(isDigit(before) || isLetter(before) || before === '_'))
   })
 
-/** The first leaf of `x` no allowed source explains. A read an outsider sent too is explained but for its credentials. */
+/**
+ * The first leaf or field name of `x` no allowed source explains. A read an outsider sent too is explained but for its
+ * credentials.
+ */
 function untraced(k: Round, x: Sealed, own: readonly Sealed[], issued: string | null): Code | null {
-  if (x.slots === null) return 'cae_arm_unobserved'
+  if (x.slots === null || x.names === null) return 'cae_arm_unobserved'
   const outsiders = [k.input.anonPrivate.before, k.input.peerMe].map(k.at)
   const repeated = outsiders.some(p => sameRead(k, p, x))
   const op = k.view.decodedOperation(x.ref)
@@ -583,11 +701,13 @@ function untraced(k: Round, x: Sealed, own: readonly Sealed[], issued: string | 
     v === '' || (isRouteWord(v) && (!holds(ofOwner, v) || holds(ofOthers, v)))
   const explained = (at: string, v: string): boolean => {
     if (v === '' || at === 'method' || traced(v)) return true
+    // One of a few fixed words; `cookieGap` proved where a cookie came from.
+    if (at.startsWith('flag:') || at.startsWith('cookie:')) return true
     if (repeated && !at.startsWith('cred:')) return true
     if (at.startsWith('path:')) return routeText(v)
     if (document && at === GRAPHQL_DOCUMENT) return !holdsInlineLiteral(v)
     if (document && at === 'body:json:$.operationName') return document.includes(v)
-    if (at.startsWith('cred:')) return traced(bareToken(v))
+    if (at.startsWith('cred:')) return traced(bareToken(at.slice('cred:'.length), v))
     if (!at.startsWith('hdr:')) return false
     const name = at.slice('hdr:'.length)
     if (name === 'origin' || name === 'referer') {
@@ -598,8 +718,17 @@ function untraced(k: Round, x: Sealed, own: readonly Sealed[], issued: string | 
         tail.split('/').every(routeText)
       )
     }
-    return isContentNegotiationHeader(name) || name.startsWith('sec-fetch-') || traced(bareToken(v))
+    return (
+      isContentNegotiationHeader(name) ||
+      name.startsWith('sec-fetch-') ||
+      traced(bareToken(name, v))
+    )
   }
+  const named = (name: string): boolean =>
+    traced(name) || nameWords(name).every(w => isNameWord(w) || traced(w))
+  const stray = repeated ? undefined : [...x.names].find(name => !named(name))
+  if (stray !== undefined)
+    return holds(personas, stray) ? 'cross_principal_handoff' : 'argument_untraced'
   return firstGap([...x.slots], ([at, v]) => {
     const handed = holds(personas, v)
     if (!explained(at, v)) return handed ? 'cross_principal_handoff' : 'argument_untraced'
@@ -661,20 +790,22 @@ const isFromKey = (k: Round, v: string, fingerprint: string): boolean =>
   k.mints.get(v)?.some(m => m.source === fingerprint) === true
 
 const digestOf = (v: string): string => hash('sha256', v, 'hex')
-/** A header value without its RFC 9110 auth scheme. */
-const bareToken = (v: string): string =>
-  credentialValueAtoms([['authorization', v]])?.[0]?.values.at(-1) ?? v
+/** A header value; only the two RFC 9110 authorization fields have an auth scheme in front of it. */
+const bareToken = (lower: string, v: string): string =>
+  lower === 'authorization' || lower === 'proxy-authorization'
+    ? (credentialValueAtoms([[lower, v]])?.[0]?.values.at(-1) ?? v)
+    : v
 function tokenOf(x: Sealed, name: string): string | null {
   const lower = name.toLowerCase()
   const v = x.slots?.get(`cred:${lower}`) ?? x.slots?.get(`hdr:${lower}`)
-  return v === undefined ? null : bareToken(v)
+  return v === undefined ? null : bareToken(lower, v)
 }
 
 /** The new session's credential was born in the login (or is the enrolled factor itself) and nowhere before. */
 function credentialGap(k: Round, factor: string): Code | null {
   const { custody, mechanism } = k.input
   const reads = [k.me, k.read]
-  const direct = mechanism.kind === 'direct_presented'
+  const direct = mechanism.kind !== 'ceremony_exchanged'
   switch (custody.kind) {
     case 'cookie_jar_transition': {
       if (direct) return 'cae_custody_mismatch'
@@ -723,7 +854,7 @@ function controlGap(k: Round, c: ControlRound, value: string): Code | null {
   const [holder, pre] = [factor.kind === 'holder_supplied', c.phase === 'pre']
   const swaps = (v: string, w: string): boolean =>
     !pre && k.mints.has(w) && (holder || sameShape(v, w))
-  if (mechanism.kind === 'direct_presented') {
+  if (mechanism.kind !== 'ceremony_exchanged') {
     const token = tokenOf(c.privateRead, mechanism.headerName)
     if (token === null || c.ceremony.length > 0) return 'control_factor_mismatch'
     const decoy = digestOf(token) === mechanism.brokerDerivedDecoyDigest && sameShape(value, token)
@@ -743,13 +874,16 @@ function controlGap(k: Round, c: ControlRound, value: string): Code | null {
     for (const [at, v] of real.slots) {
       const w = ctl.slots.get(at)
       if (w === undefined) return 'ceremony_slot_parity_mismatch'
+      // Each session holds its own value of a cookie both were set.
+      if (at.startsWith('cookie:')) continue
       presented ||= isFactor(v)
       if (isFactor(v) && !isFactor(w)) {
         if (!swaps(v, w)) return 'control_factor_mismatch'
         swapped = true
       } else if (!k.mints.has(v) || !k.mints.has(w)) {
-        const perSession = !isPublic(k, real, v) && earlier(k, real, k.enrolled, v)
-        if (perSession ? !earlier(k, ctl, c.session, w) : v !== w)
+        const places = isPublic(k, real, v) ? [] : placesOf(k, real, k.enrolled, v)
+        const own = placesOf(k, ctl, c.session, w)
+        if (places.length > 0 ? !places.some(p => own.includes(p)) : v !== w)
           return 'ceremony_slot_parity_mismatch'
       }
     }
@@ -759,9 +893,19 @@ function controlGap(k: Round, c: ControlRound, value: string): Code | null {
   return refusal || okReading(last.status) === 'whole_ok' ? null : 'cae_private_control_unsettled'
 }
 
+/** The first leaf of a control no allowed source explains; the decoy the host derived is the control's own value. */
+function controlArgumentGap(k: Round, c: ControlRound): Code | null {
+  const { mechanism: m } = k.input
+  const token = m.kind === 'ceremony_exchanged' ? null : tokenOf(c.privateRead, m.headerName)
+  return firstGap(c.session, s => untraced(k, s, c.session, token))
+}
+
 // ===== Reads =====
 
-/** `x` repeats `probe`'s read on every non-credential slot; only a header its own session was served may differ. */
+/**
+ * `x` repeats `probe`'s read on every non-credential slot; only a header may differ, and only when each session was
+ * served its own value in the same place.
+ */
 function sameRead(k: Round, probe: Sealed, x: Sealed): boolean {
   const { custody } = k.input
   const token = custody.kind === 'header_token' ? `hdr:${custody.headerName.toLowerCase()}` : null
@@ -769,15 +913,17 @@ function sameRead(k: Round, probe: Sealed, x: Sealed): boolean {
     [...(s.slots ?? [])].filter(
       ([at]) => !at.startsWith('cookie:') && !at.startsWith('cred:') && at !== token,
     )
-  const own = (s: Sealed, v: string): boolean =>
-    k.sessions.some(xs => xs.includes(s) && earlier(k, s, xs, v))
+  const own = (s: Sealed, v: string): readonly string[] =>
+    k.sessions.filter(xs => xs.includes(s)).flatMap(xs => placesOf(k, s, xs, v))
   const [a, b] = [keyed(probe), new Map(keyed(x))]
   return (
     a.length > 0 &&
     a.length === b.size &&
     a.every(([at, v]) => {
       const w = b.get(at)
-      return v === w || (w !== undefined && at.startsWith('hdr:') && own(probe, v) && own(x, w))
+      if (v === w || w === undefined || !at.startsWith('hdr:')) return v === w
+      const places = own(x, w)
+      return own(probe, v).some(p => places.includes(p))
     })
   )
 }
@@ -871,6 +1017,7 @@ function judge(input: CrossAccountEnrollmentInput): Code | null {
   if (k === null) return 'cae_transcript_incomplete'
   const custody = custodyGap(k) ?? orderGap(k)
   if (custody) return custody
+  if (!k.controls.some(c => c.phase === 'post')) return 'control_factor_mismatch'
   const { status, envelope } = k.enrollment
   const accepted =
     outcomeIsRedirect(foldStatus(status)) ||
@@ -882,7 +1029,8 @@ function judge(input: CrossAccountEnrollmentInput): Code | null {
     readGap(k) ??
     argumentGap(k, input.factor.kind === 'issuer_served' ? factor.value : null) ??
     credentialGap(k, factor.value) ??
-    firstGap(k.controls, c => controlGap(k, c, factor.value)) ??
+    cookieGap(k) ??
+    firstGap(k.controls, c => controlGap(k, c, factor.value) ?? controlArgumentGap(k, c)) ??
     identityGap(k) ??
     privacyGap(k)
   )

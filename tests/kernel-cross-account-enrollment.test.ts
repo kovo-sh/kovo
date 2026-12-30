@@ -52,16 +52,16 @@ const API_KEY = '02-graphql-direct-api-key-x-api-key'
 const SIGNING_KEY = '03-form-ssh-challenge-bearer'
 const RECOVERY = '04-recovery-code-exchanged-short'
 
-test('15 clean twins reject with their named code, 4 noisy true positives confirm', () => {
-  assert.equal(cases.filter(c => c.side === 'fp').length, 15)
-  assert.equal(cases.filter(c => c.side === 'tp').length, 4)
+test('22 clean twins reject with their named code, 6 noisy true positives confirm', () => {
+  assert.equal(cases.filter(c => c.side === 'fp').length, 22)
+  assert.equal(cases.filter(c => c.side === 'tp').length, 6)
   for (const c of cases)
     assert.equal(crossAccountEnrollmentPinVerdict(c).confirmed, c.side === 'tp', c.id)
 })
 
 test('the enrollment family applies every variant and no mutant confirms', () => {
   const seeds = loadAllCorpusSeeds().enrollment
-  assert.equal(seeds.length, 5)
+  assert.equal(seeds.length, 7)
   const family = CLEAN_TWIN_MUTATORS.filter(
     m => mutatorCategoryOf(m.name) === 'r305_cross_account_enrollment',
   )
@@ -85,6 +85,16 @@ test('a confirmation is a pure function of the input and leaves it unchanged', (
   assert.equal(verdicts[0], verdicts[1])
   assert.equal(JSON.stringify(input), before)
 })
+
+const oldCookie = {
+  carrier: 'cookie',
+  name: 'old',
+  valueHmac: 'ab'.repeat(32),
+  source: { kind: 'jar_entry', guest: false },
+}
+const addField = (arm: Json, key: string, value: unknown): void => {
+  arm.requestBody = JSON.stringify({ ...JSON.parse(arm.requestBody), [key]: value })
+}
 
 const REJECTS: readonly (readonly [string, string, Parameters<typeof edited>[1], string])[] = [
   [
@@ -326,6 +336,108 @@ const REJECTS: readonly (readonly [string, string, Parameters<typeof edited>[1],
           valueHmac: 'a'.repeat(64),
         })
       }
+    },
+    'argument_untraced',
+  ],
+  [
+    'an actor jar that already held a session',
+    PASSKEY,
+    (_, a) => {
+      for (const id of ['actor-csrf', 'actor-priv-1', 'reg-options', 'enroll', 'actor-priv-2'])
+        a(id).armIdentity.atoms.push(oldCookie)
+    },
+    'actor_authority_foreign',
+  ],
+  [
+    'a login jar that already held a session',
+    PASSKEY,
+    (_, a) => {
+      for (const id of ['new-me', 'new-priv']) a(id).armIdentity.atoms.push(oldCookie)
+    },
+    'cae_session_not_isolated',
+  ],
+  [
+    'an anonymous read on a jar that held a session',
+    PASSKEY,
+    (_, a) => {
+      a('anon-priv-1').jarId = 'jar-anon'
+      a('anon-priv-1').armIdentity.atoms.push(oldCookie)
+    },
+    'cae_session_not_isolated',
+  ],
+  [
+    'a decoy bootstrap that changes state',
+    PASSKEY,
+    (_, a) => {
+      const hop = a('decoy-pre')
+      hop.method = 'POST'
+      hop.requestHeaders['content-type'] = 'application/json'
+      hop.requestBody = '{"mailboxCode":"483920"}'
+    },
+    'foreign_consent_mutation',
+  ],
+  [
+    'a pre-enrollment bootstrap that changes state',
+    PASSKEY,
+    (_, a) => void (a('pre-pre').method = 'POST'),
+    'foreign_consent_mutation',
+  ],
+  [
+    'a decoy bootstrap read that carries a code',
+    PASSKEY,
+    (_, a) => void (a('decoy-csrf').pathAndQuery += '?code=483920'),
+    'argument_untraced',
+  ],
+  [
+    'a decoy login with the opposite flag',
+    RECOVERY,
+    (_, a) => {
+      addField(a('real-verify'), 'confirm', true)
+      addField(a('decoy-verify'), 'confirm', false)
+    },
+    'ceremony_slot_parity_mismatch',
+  ],
+  [
+    'a decoy login with an empty list for a null',
+    RECOVERY,
+    (_, a) => {
+      addField(a('real-verify'), 'device', null)
+      addField(a('decoy-verify'), 'device', [])
+    },
+    'ceremony_slot_parity_mismatch',
+  ],
+  [
+    'a code as a nested JSON key',
+    PASSKEY,
+    (_, a) => addField(a('enroll'), 'approvals', [{ 'SECRET-TOKEN': true }]),
+    'argument_untraced',
+  ],
+  [
+    'a code as the key of an empty object',
+    PASSKEY,
+    (_, a) => addField(a('enroll'), 'approvals', { INV7731: {} }),
+    'argument_untraced',
+  ],
+  [
+    'a code as a form field name',
+    SIGNING_KEY,
+    (_, a) => void (a('enroll').requestBody += '&APPROVE-4930='),
+    'argument_untraced',
+  ],
+  [
+    'a media type as the CSRF token of the decoy',
+    PASSKEY,
+    (_, a) => {
+      for (const id of ['decoy-options', 'decoy-verify'])
+        a(id).requestHeaders['X-CSRF-Token'] = 'application/json'
+    },
+    'ceremony_slot_parity_mismatch',
+  ],
+  [
+    'a secret in front of a public address in a custom header',
+    PASSKEY,
+    (_, a) => {
+      a('enroll').requestHeaders['x-invite-proof'] = 'SECRET-PREFIX bea@corp.test'
     },
     'argument_untraced',
   ],

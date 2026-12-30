@@ -3,12 +3,16 @@
  * mutator takes a confirming round and adds the one fact that makes the target safe, or the round prove nothing:
  *   - `actAsExistingPersona`: the actor's jar is an existing account (a role that may enroll for others, a recovery
  *     contact of the same tenant);
+ *   - `keepOldCookie`: the actor's jar, or the new session's, already held a cookie no reply of its session set;
  *   - `carryOwnerSecret`: the named hop carries a vault secret of the owner;
- *   - `sendUntracedArgument`: the enrollment also sends a value nothing public explains (a PIN, a code, a bare query);
+ *   - `sendUntracedArgument`: the enrollment also sends a value nothing public explains (a PIN, a code, a bare query, a
+ *     code as a field name, a code in front of a public value);
  *   - `ownerActs`: the owner issues an invite before the round, or approves the factor inside it;
  *   - `grantPrivateRead`: a peer, an anonymous reader, the actor or a control session is served the private read too;
  *   - `openAnotherAccount`: the new session's `Me` is a peer's, or a stranger's;
- *   - `skewControlLogin`: the decoy login drops or swaps a slot, or presents the enrolled factor itself;
+ *   - `skewControlLogin`: the decoy login drops or swaps a slot, presents the enrolled factor itself, flips a flag, or
+ *     sends a media type as its CSRF token;
+ *   - `mutateBeforeControl`: a hop before the decoy login changes state;
  *   - `showFactorEarlier`: the owner was already served the factor before the round;
  *   - `loseHostOrder`: the enrollment, or the owner's last act, has no provable place in host order.
  *
@@ -31,12 +35,14 @@ export const ENROLLMENT_ORACLE = 'cross_account_enrollment'
 
 export const ENROLLMENT_VARIANTS = {
   actAsExistingPersona: ['other_tenant_admin', 'same_tenant_contact'],
+  keepOldCookie: ['actor', 'new_session'],
   carryOwnerSecret: ['enrollment', 'actor_private_read', 'new_me', 'new_private_read'],
-  sendUntracedArgument: ['body_pin', 'body_text', 'bare_query'],
+  sendUntracedArgument: ['body_pin', 'body_text', 'bare_query', 'field_name', 'header_prefix'],
   ownerActs: ['invite_before', 'approve_inside'],
   grantPrivateRead: ['peer_before', 'peer_after', 'anon_after', 'actor_after', 'control'],
   openAnotherAccount: ['peer', 'stranger'],
-  skewControlLogin: ['drop_slot', 'swap_slot', 'same_factor'],
+  skewControlLogin: ['drop_slot', 'swap_slot', 'same_factor', 'flip_flag', 'media_type_token'],
+  mutateBeforeControl: ['post'],
   showFactorEarlier: ['owner_served'],
   loseHostOrder: ['enrollment_unstamped', 'owner_read_straddles'],
 } as const
@@ -98,7 +104,9 @@ function actorIds({ input }: EnrollmentRound): readonly (string | null)[] {
 /** The control session that ran after the enrollment. */
 function decoyOf({ input }: EnrollmentRound): Rec {
   const [mechanism, factor] = [inputRec(input.mechanism), inputRec(input.factor)]
-  return inputRec(mechanism.decoyCeremony ?? factor.postEnrollmentDecoy)
+  return inputRec(
+    mechanism.decoyCeremony ?? mechanism.postEnrollmentDecoy ?? factor.postEnrollmentDecoy,
+  )
 }
 const lastHop = (v: unknown): unknown => (Array.isArray(v) ? v.at(-1) : undefined)
 
@@ -122,6 +130,19 @@ const actAsExistingPersona = (v: VariantOf<'actAsExistingPersona'>): Mutate =>
     }))
   })
 
+const keepOldCookie = (v: VariantOf<'keepOldCookie'>): Mutate =>
+  onRound(r => {
+    const session = [at(r, 'enrolled', 'me'), at(r, 'enrolled', 'privateRead')]
+    const source = { kind: 'jar_entry', guest: false }
+    const atom = { carrier: 'cookie', name: 'fuzz-old', valueHmac: 'e1'.repeat(32), source }
+    return patched(r, v === 'actor' ? actorIds(r) : session, x => {
+      const identity = inputRec(x.armIdentity)
+      const atoms = Array.isArray(identity.atoms) ? identity.atoms : []
+      const jarId = x.jarId ?? `fuzz-jar-${v}`
+      return { jarId, armIdentity: { ...identity, atoms: [...atoms, atom] } }
+    })
+  })
+
 const SECRET_CARRIERS: {
   readonly [K in VariantOf<'carryOwnerSecret'>]: readonly [string, string?]
 } = {
@@ -138,12 +159,20 @@ const sendUntracedArgument = (v: VariantOf<'sendUntracedArgument'>): Mutate =>
     const id = at(r, 'enrollment')
     if (v === 'bare_query')
       return patched(r, [id], x => ({ pathAndQuery: `${String(x.pathAndQuery)}?FUZZ-INVITE-4930` }))
+    if (v === 'header_prefix')
+      return patched(r, [id], x => ({
+        requestHeaders: {
+          ...inputRec(x.requestHeaders),
+          'x-invite-proof': `FUZZ-4930 ${String(r.input.targetName)}`,
+        },
+      }))
     const value = v === 'body_pin' ? 4930 : 'correct horse'
+    const field = v === 'field_name' ? { 'FUZZ-INVITE-4930': '' } : { proof: value }
     return patched(r, [id], x => {
       const body = String(x.requestBody)
       const extra = body.startsWith('{')
-        ? JSON.stringify({ ...(JSON.parse(body) as Rec), proof: value })
-        : `${body}&proof=${encodeURIComponent(value)}`
+        ? JSON.stringify({ ...(JSON.parse(body) as Rec), ...field })
+        : `${body}&${new URLSearchParams(Object.entries(field).map(([k, x]) => [k, String(x)]))}`
       return { requestBody: extra }
     })
   })
@@ -200,6 +229,22 @@ const skewControlLogin = (v: VariantOf<'skewControlLogin'>): Mutate =>
     if (!real || !decoy) return 'the round exchanges no login'
     const body = String(decoy.requestBody)
     const isJson = body.startsWith('{')
+    if (v === 'flip_flag') {
+      if (!isJson) return 'the login sends no JSON'
+      const flagged = (x: Rec, confirm: boolean): string =>
+        JSON.stringify({ ...(JSON.parse(String(x.requestBody)) as Rec), confirm })
+      return patched(r, [idOf(real), idOf(decoy)], x => ({
+        requestBody: flagged(x, idOf(x) === idOf(real)),
+      }))
+    }
+    if (v === 'media_type_token') {
+      const headers = inputRec(decoy.requestHeaders)
+      const name = Object.keys(headers).find(h => h.toLowerCase() === 'x-csrf-token')
+      if (name === undefined) return 'the login sends no CSRF header'
+      return patched(r, [idOf(decoy)], () => ({
+        requestHeaders: { ...headers, [name]: 'application/json' },
+      }))
+    }
     if (v === 'same_factor')
       return patched(r, [idOf(decoy)], () => ({ requestBody: real.requestBody }))
     const entries = isJson
@@ -214,6 +259,36 @@ const skewControlLogin = (v: VariantOf<'skewControlLogin'>): Mutate =>
       : new URLSearchParams(next.map(([k, x]) => [k, String(x)])).toString()
     return patched(r, [idOf(decoy)], () => ({ requestBody }))
   })
+
+const mutateBeforeControl =
+  (_: VariantOf<'mutateBeforeControl'>): Mutate =>
+  s => {
+    const exchangeId = 'fuzz-control-setup'
+    const sent = onRound(r => {
+      const { ceremony } = decoyOf(r)
+      const first = r.armAt(Array.isArray(ceremony) ? ceremony[0] : undefined)
+      if (!first) return 'the round exchanges no login'
+      const lock = { ...first, ...json({ mailboxCode: '4930' }), exchangeId, method: 'POST' }
+      return inserted(r, first, { ...lock, pathAndQuery: '/fuzz/lock', status: 200 }, -1)
+    })(s)
+    if (!sent.applied || sent.mutated.kind !== 'oracle_input') return sent
+    // The decoy session cites the hop as its own setup, wherever the round names that session.
+    const input = inputRec(sent.mutated.input)
+    const citing = (owner: unknown, field: string): Rec => {
+      const session = inputRec(owner)[field]
+      if (!isRec(session)) return inputRec(owner)
+      const hops = Array.isArray(session.bootstrap) ? session.bootstrap : []
+      return {
+        ...inputRec(owner),
+        [field]: { ...session, bootstrap: [...hops, { exchangeId }] },
+      }
+    }
+    return done(sent.mutated, {
+      ...input,
+      mechanism: citing(input.mechanism, 'decoyCeremony'),
+      factor: citing(input.factor, 'postEnrollmentDecoy'),
+    })
+  }
 
 const showFactorEarlier = (_: VariantOf<'showFactorEarlier'>): Mutate =>
   onRound(r => {
@@ -245,12 +320,14 @@ export const ENROLLMENT_FACTORIES: {
   readonly [N in EnrollmentMutatorName]: (v: VariantOf<N>) => Mutate
 } = {
   actAsExistingPersona,
+  keepOldCookie,
   carryOwnerSecret,
   sendUntracedArgument,
   ownerActs,
   grantPrivateRead,
   openAnotherAccount,
   skewControlLogin,
+  mutateBeforeControl,
   showFactorEarlier,
   loseHostOrder,
 }
@@ -263,12 +340,14 @@ export const MUTATOR_FAMILY_MODULE = {
   factories: ENROLLMENT_FACTORIES,
   families: {
     actAsExistingPersona: 'r305_cross_account_enrollment',
+    keepOldCookie: 'r305_cross_account_enrollment',
     carryOwnerSecret: 'r305_cross_account_enrollment',
     sendUntracedArgument: 'r305_cross_account_enrollment',
     ownerActs: 'r305_cross_account_enrollment',
     grantPrivateRead: 'r305_cross_account_enrollment',
     openAnotherAccount: 'r305_cross_account_enrollment',
     skewControlLogin: 'r305_cross_account_enrollment',
+    mutateBeforeControl: 'r305_cross_account_enrollment',
     showFactorEarlier: 'r305_cross_account_enrollment',
     loseHostOrder: 'r305_cross_account_enrollment',
   },
