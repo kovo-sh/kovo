@@ -338,7 +338,13 @@ test('clean twin: a 206 control without a raw wire body stays unread even when j
     route: '/api/records',
     pathAndQuery: '/api/records',
     status: 206,
-    actor: { handle: 'member_b', role: 'member', tenant: 'tenant-b', auth: 'bearer', sameSite: null },
+    actor: {
+      handle: 'member_b',
+      role: 'member',
+      tenant: 'tenant-b',
+      auth: 'bearer',
+      sameSite: null,
+    },
     responseHeaders: { 'content-type': 'application/json', 'content-range': 'items 0-0/40' },
   }
   assert.equal(controlReading({ ...baseStep, json: null }).kind, 'unread')
