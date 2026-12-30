@@ -24,7 +24,7 @@ export type SignInProof =
   | { readonly kind: 'provider_page' }
 
 /** What a sign-in has until its end: a proof, or the reason why there is none yet. */
-export type ProofSoFar =
+export type SoFar =
   | SignInProof
   | {
       readonly kind: 'none'
@@ -32,7 +32,7 @@ export type ProofSoFar =
     }
 
 /** The proof after a one-time code was typed: it is one by itself only when nothing proved the account before. */
-export function provedByCode(soFar: ProofSoFar, viaProvider: boolean): SignInProof {
+export function withCode(soFar: SoFar, viaProvider: boolean): SignInProof {
   if (soFar.kind !== 'none') return soFar
   if (soFar.because === 'mailed_code_not_typed') return { kind: 'mailed', secret: 'code' }
   return { kind: viaProvider ? 'provider_page' : 'one_time_code' }
@@ -40,7 +40,7 @@ export function provedByCode(soFar: ProofSoFar, viaProvider: boolean): SignInPro
 
 /** The proof the end of the sign-in needs; without one it fails here, and says so. */
 export function provenSignIn(
-  soFar: ProofSoFar,
+  soFar: SoFar,
   /** `page`: the address the browser stands on. */
   at: { readonly account: string; readonly loginUrl: string; readonly page: string },
 ): SignInProof {

@@ -113,12 +113,12 @@ export function describeFilledForm([field]: Element[]): FilledForm {
   if (field === undefined || !shown(field)) return { kind: 'gone' }
   const { form, value } = field as HTMLInputElement
   const page = field.getRootNode() as Document | ShadowRoot
-  const own = <E extends HTMLButtonElement | HTMLInputElement>(selector: string): E[] =>
-    [...page.querySelectorAll<E>(selector)].filter(
-      element => element.form === form && shown(element),
-    )
-  const explicit = own('button[type="submit"], input[type="submit"], input[type="image"]')
-  const buttons = explicit.length > 0 ? explicit : own('button:not([type])')
+  const controls = [
+    ...page.querySelectorAll<HTMLInputElement>('button, input, select, textarea'),
+  ].filter(control => control.form === form && shown(control))
+  const submits = controls.filter(({ type }) => type === 'submit' || type === 'image')
+  const explicit = submits.filter(control => control.hasAttribute('type'))
+  const buttons = explicit.length > 0 ? explicit : submits
   const [button] = buttons
   const isOff = button?.matches(':disabled, [aria-disabled="true"], [aria-disabled="true"] *')
   const kept = value !== ''
@@ -126,9 +126,9 @@ export function describeFilledForm([field]: Element[]): FilledForm {
     return { kind: 'shown', kept, off: null }
   const said = [button.getAttribute('aria-label'), button.innerText, button.value, button.title]
   const words = said.find(text => text?.trim())?.replace(/\s+/g, ' ')
-  const fields = own<HTMLInputElement>('input, select, textarea')
-  const password = fields.find(other => other.type === 'password' && other.value === '')
-  const empty = password ?? fields.find(other => other.willValidate && other.validity.valueMissing)
+  const password = controls.find(other => other.type === 'password' && other.value === '')
+  const empty =
+    password ?? controls.find(other => other.willValidate && other.validity.valueMissing)
   const name = empty?.name || empty?.id || empty?.type || ''
   const kind = password === undefined ? 'field' : 'password'
   return {

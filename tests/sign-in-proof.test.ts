@@ -9,7 +9,7 @@ import { test, type TestContext } from 'node:test'
 import { PersonaAuthError } from '../src/server/boundary/auth/persona-auth-types.ts'
 import {
   askedAgain,
-  provedByCode,
+  withCode,
   provenSignIn,
   refusalCode,
   type SignInProof,
@@ -135,16 +135,16 @@ test('each proof of a sign-in says what an app that asks again refused', () => {
     assert.equal(error.code, code)
     assert.match(error.message, message)
     assert.equal(provenSignIn(proof, { ...at, page: 'p' }), proof)
-    assert.equal(provedByCode(proof, false), proof, 'a second factor adds no proof')
+    assert.equal(withCode(proof, false), proof, 'a second factor adds no proof')
   }
 })
 
 test('a code is a proof of its own only when nothing proved the account before', () => {
   const notAsked = { kind: 'none', because: 'password_not_asked' } as const
-  assert.deepEqual(provedByCode(notAsked, false), { kind: 'one_time_code' })
-  assert.deepEqual(provedByCode(notAsked, true), { kind: 'provider_page' })
+  assert.deepEqual(withCode(notAsked, false), { kind: 'one_time_code' })
+  assert.deepEqual(withCode(notAsked, true), { kind: 'provider_page' })
   const mailed = { kind: 'none', because: 'mailed_code_not_typed' } as const
-  assert.deepEqual(provedByCode(mailed, false), { kind: 'mailed', secret: 'code' })
+  assert.deepEqual(withCode(mailed, false), { kind: 'mailed', secret: 'code' })
   const at = { account: 'ada', loginUrl: 'http://app-a-web:3000/login', page: 'the page' }
   for (const [because, message] of [
     ['password_not_asked', /never asked for its password/],

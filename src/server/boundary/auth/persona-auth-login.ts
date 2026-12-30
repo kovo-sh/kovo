@@ -93,13 +93,7 @@ import { SignInNetwork } from './sign-in-network-change.ts'
 import { mailFormOn, mailNotRequested, passwordFormOn } from './sign-in-mail-form.ts'
 import { actOn, CoveredFormError, fillField } from './sign-in-cover.ts'
 import { assertTaken, prepareSubmit, type SubmitCovering } from './sign-in-submit.ts'
-import {
-  askedAgain,
-  provedByCode,
-  provenSignIn,
-  refusalCode,
-  type ProofSoFar,
-} from './sign-in-proof.ts'
+import { askedAgain, provenSignIn, refusalCode, withCode, type SoFar } from './sign-in-proof.ts'
 import { SIGN_IN_STEP_BUDGET } from '../../core/budgets/run-safety-budgets-auth.ts'
 import { onceAborted, openSignedInAtProvider } from './provider-session.ts'
 import { reportCustodyFailure } from '../browser/browser-custody-failure.ts'
@@ -465,7 +459,7 @@ export async function browserLoginStrategy(
         `Declared login ${label} "${field.name}" was not found on ${page.url()}; refusing to submit credentials.`,
       )
     }
-    let soFar: ProofSoFar
+    let soFar: SoFar
     const labRequest = atLabIdp(page)
     if (labRequest !== null) {
       step = 'identifier'
@@ -481,8 +475,8 @@ export async function browserLoginStrategy(
       const form = await mailFormOn(page, emailSelector, passwordSelector)
       if (!(await isRenderedInput(form.field))) throw new PersonaAuthError('AUTH_FAILED', noForm)
       step = 'identifier'
-      await fill(form.field, email)
       const { field, within } = form
+      await fill(field, email)
       const submit = await submitOf(page, field, () => fill(field, email), { within })
       // Only a message that comes after the press is this sign-in's own.
       const sinceId = await mail.mailbox.newestId()
@@ -626,7 +620,7 @@ export async function browserLoginStrategy(
           throw new PersonaAuthError('AUTH_FAILED', refusedMailMessage(persona.handle, mailed.kind))
         throw new PersonaAuthError('MFA_REQUIRED', deps.mfaAbortMessage(email))
       }
-      soFar = provedByCode(soFar, viaProvider)
+      soFar = withCode(soFar, viaProvider)
     }
     const signedInAt = { account: persona.handle, loginUrl: validatedLoginUrl }
     const proof = provenSignIn(soFar, { ...signedInAt, page: shown(page.url()) })
