@@ -1,16 +1,18 @@
 /**
  * Docker starts labs together with itself. Every command that starts Kovo's own Docker goes through one place (`runtimeFor`), which asks
  * first while the path of a lab without a start record leads through a link, and looks afterwards at what Docker started. What Kovo
- * stopped then is in the answer of that command. The typed boot of that lab, `kovo lab stop` and `kovo lab down` go on without the question.
+ * stopped then is in the answer of that command. Only the user's yes for that lab, and `kovo lab stop` and `kovo lab down` of such a lab,
+ * go on without the question. Setup's app counts as such a lab too when nothing of it is on record, until Docker had nothing of it.
  * The real commands and runtimes run on the stand-in computers of `helpers/lab-computer.mjs`.
  */
 import assert from 'node:assert/strict'
-import { mkdirSync, renameSync, rmSync, symlinkSync } from 'node:fs'
+import { mkdirSync, readdirSync, renameSync, rmSync, symlinkSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import test from 'node:test'
 import { LAB_COMPOSE_FILE } from '../packages/cli/src/lab-boot.mjs'
 import { recordStart } from '../packages/cli/src/lab-folders.mjs'
 import { recordPath } from '../packages/cli/src/lab-record.mjs'
+import { loadSetupState, saveSetupState } from '../packages/cli/src/setup-state.mjs'
 import { cmdUpgrade } from '../packages/cli/src/stack-upgrade.mjs'
 import { createContext } from '../packages/cli/src/util.mjs'
 import { SYSTEMS } from './helpers/kovo-machines.mjs'
@@ -63,23 +65,25 @@ for (const [system, { make, skip }] of Object.entries(SYSTEMS))
 for (const [system, { make, skip }] of Object.entries(SYSTEMS))
   for (const word of ['stop', 'down'])
     test(
-      `${system}: kovo lab ${word} of another lab goes on without the question, and says which lab Kovo stopped`,
+      `${system}: kovo lab ${word} asks when it is about another lab; of that lab it goes on, and says what ran`,
       { skip },
       async t => {
         for (const json of [[], ['--json']]) {
           const pc = await labComputer(t, make)
           await pc.off()
           pc.link()
-          const done = await pc.cli(
-            'lab',
-            word,
-            word === 'stop' ? '--app-folder' : '--repo',
-            pc.shop,
-            ...json,
-          )
+          const flag = word === 'stop' ? '--app-folder' : '--repo'
+          const asked = await pc.cli('lab', word, flag, pc.shop, ...json)
+          assert.match(asked.said, /Kovo did not start its Docker/)
+          assert.ok(asked.said.includes(`${pc.desk} is a link to ${pc.other}`), asked.said)
+          assert.deepEqual([pc.world.on, pc.world.did], [false, []])
+          const done = await pc.cli('lab', word, flag, pc.desk, ...json)
           assert.equal(done.code, 0, done.said)
           assert.doesNotMatch(done.said, /did not start its Docker/)
-          assert.match(done.said, RAN)
+          assert.match(
+            done.said,
+            /Docker started the lab of \S+desk together with itself, .*may have run on this lab's data\. Kovo stopped it and kept the data\./,
+          )
           assert.ok(done.said.includes(`Its path leads to ${pc.other} now`), done.said)
           if (done.envelope !== null)
             assert.ok(
@@ -233,4 +237,52 @@ test('kovo upgrade --json says what Kovo stopped also when the image is another 
     answer.said,
   )
   assert.deepEqual(pc.world.did, ['the lab of desk stopped'])
+})
+
+/** `desk` is setup's app, and nothing at all of its lab is on record. Kovo is off. */
+async function setupsAppWithoutRecord(t) {
+  const pc = await labComputer(t, SYSTEMS.macOS.make)
+  saveSetupState(pc.home, {
+    ...loadSetupState(pc.home, 0),
+    app: { kind: 'repo', path: pc.desk },
+  })
+  await pc.off()
+  for (const name of readdirSync(join(pc.home, 'labs')))
+    if (name.startsWith(pc.deskProject)) rmSync(join(pc.home, 'labs', name))
+  return pc
+}
+
+test("setup's app of which nothing is on record: behind a link Kovo asks, in a plain folder it stops what Docker started", async t => {
+  const pc = await setupsAppWithoutRecord(t)
+  pc.link()
+  const asked = await pc.cli('up', '--no-wait', '--json')
+  assert.equal(asked.envelope.status, 'needs_human', asked.said)
+  assert.ok(asked.envelope.data.message.includes(`${pc.desk} is a link to ${pc.other}`), asked.said)
+  assert.deepEqual([pc.world.on, pc.world.did], [false, []])
+
+  pc.putBack()
+  const up = await pc.cli('up', '--no-wait', '--json')
+  assert.equal(up.envelope.status, 'ok', up.said)
+  const said = up.envelope.warnings.filter(({ code }) => code === 'lab_stopped')
+  assert.equal(said.length, 1, up.said)
+  assert.match(
+    said[0].message,
+    /^Docker started the lab of \S+desk together with itself, and Kovo has no record of the folder .*may have run on this lab's data\. Kovo stopped it/,
+  )
+  const { did } = pc.world
+  assert.ok(did.indexOf('the lab of desk stopped') > did.indexOf('its Docker started'))
+  assert.ok(did.indexOf('the lab of desk stopped') < did.indexOf('Kovo started'), did.join())
+  pc.labs.restart()
+  assert.equal(pc.labs.runs(pc.deskProject), false)
+})
+
+test("setup's app of which Docker had nothing keeps nothing off, also behind a link", async t => {
+  const pc = await setupsAppWithoutRecord(t)
+  pc.labs.remove(pc.deskProject)
+  assert.equal((await pc.cli('up', '--no-wait', '--json')).envelope.status, 'ok')
+  assert.equal((await pc.cli('down', '--json')).envelope.status, 'ok')
+  assert.equal(pc.world.on, false)
+  pc.link()
+  const up = await pc.cli('up', '--no-wait', '--json')
+  assert.deepEqual([up.envelope.status, pc.world.on], ['ok', true], up.said)
 })

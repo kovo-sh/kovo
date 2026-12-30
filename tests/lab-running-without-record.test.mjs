@@ -20,7 +20,7 @@ import {
 } from 'node:fs'
 import { dirname, join } from 'node:path'
 import test from 'node:test'
-import { JOB_SCHEMA, publishJob } from '../packages/cli/src/background-job.mjs'
+import { JOB_SCHEMA, publishJob, readJob } from '../packages/cli/src/background-job.mjs'
 import { runCli } from '../packages/cli/src/cli.mjs'
 import { LAB_COMPOSE_FILE, labProjectName } from '../packages/cli/src/lab-boot.mjs'
 import {
@@ -473,6 +473,43 @@ test('a typed boot stops another lab without a start record that Docker started 
   const shop = labProjectName(pc.shop)
   assert.deepEqual([pc.runs(shop), pc.policies(shop)], [true, POLICIES])
   assert.equal(recordedPlace(pc, pc.desk), null)
+})
+
+/** Nothing at all is on record of a lab. */
+function forgetAll(pc, repo) {
+  const project = labProjectName(repo)
+  for (const ending of ['.folder', '.json', '.started-in'])
+    rmSync(join(pc.home, 'labs', `${project}${ending}`), { force: true })
+}
+
+test("setup's own lab, of which nothing is on record, in a plain folder: it runs on, and is off after a restart", async t => {
+  const pc = await computer(t)
+  const project = labProjectName(pc.shop)
+  forgetAll(pc, pc.shop)
+  await pc.kovo('setup')
+  assert.deepEqual([pc.runs(project), pc.policies(project)], [true, NONE])
+  pc.restart()
+  assert.equal(pc.runs(project), false)
+})
+
+test('a lab that a job is starting keeps its policies, and when Docker started it, it stops without that job', async t => {
+  const pc = await computer(t)
+  const project = labProjectName(pc.desk)
+  for (const ending of ['.json', '.started-in'])
+    rmSync(join(pc.home, 'labs', `${project}${ending}`))
+  const name = labJobName(pc.desk)
+  publishJob(pc.home, name, {
+    ...{ schema: JOB_SCHEMA, pid: process.pid, identity: null, startedAt: Date.now() },
+    ...{ kind: 'running', task: { kind: 'lab_boot', repo: pc.desk, sameApp: null } },
+    progress: { label: 'x', step: 1, total: null },
+  })
+  await pc.kovo('setup')
+  assert.deepEqual([pc.runs(project), pc.policies(project)], [true, POLICIES])
+  noteDockerStart(pc.home)
+  const { stdout } = await pc.kovo('setup')
+  assert.match(stdout, /Docker started the lab of \S+desk together with itself/)
+  assert.equal(pc.runs(project), false)
+  assert.equal(readJob(pc.home, name)?.kind, 'running')
 })
 
 test('before Kovo itself starts, the labs without a start record have lost their restart policies', async t => {

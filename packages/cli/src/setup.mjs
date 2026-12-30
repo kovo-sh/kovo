@@ -387,7 +387,7 @@ async function runSetup(ctx, flags, deps, home, surface, { show, over, addNews }
     if (text !== null) say(text)
   }
   // The job that starts Docker would find this out only later.
-  await refuseThroughLink(local, home, null)
+  await refuseThroughLink(local, home)
   if (requestedApp !== undefined && state.app !== null) {
     const change = await changeApp(local, home, state, requestedApp, flags, deps)
     if (change.kind === 'needs_human') {

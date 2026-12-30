@@ -229,8 +229,8 @@ export function createContext(overrides = {}) {
     write: s => out(s),
     /** What this command has to tell about labs, whatever its answer is (`lab-news.mjs`). A copy of this context shares it. */
     labNews: /** @type {import('./lab-news.mjs').LabNews[]} */ ([]),
-    /** A lab without a start record whose path leads through a link, before Kovo's own Docker starts: `go_on` once that is settled. */
-    throughLink: /** @type {'ask' | 'go_on'} */ ('ask'),
+    /** The app folder of the lab that this command stops or removes (`lab-without-record.mjs`). */
+    takesDown: /** @type {string | null} */ (null),
   }
 }
 

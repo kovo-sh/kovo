@@ -11,52 +11,52 @@
 //              `kovo down` had stopped it: Docker started it together with itself, and nobody looked at its folder
 //              Kovo has started its own Docker since it last looked (`noteDockerStart`): the same
 //
-// Docker can start such a lab together with itself, before Kovo can ask it anything. So while the path of one leads through a link, Kovo
-// does not start its own Docker. Every start of that Docker goes through `runtimeFor` (`runtime/index.mjs`), which asks before it
-// ({@link beforeDockerStart}, {@link beforeDockerRestart}) and looks after it ({@link afterDockerStart}).
+// Docker can start such a lab together with itself, before Kovo can ask it anything. So there is one list of these labs ({@link oldLabs})
+// and one rule for each start and restart of Kovo's own Docker (`runtimeFor` and `closeMachineFolders` in `runtime/index.mjs`):
 //
-// `kovo lab boot` undoes all of that and writes the record (`beginStart`). A lab that a background job starts right now is that job's.
+//   before     while the path of one of them leads through a link, Kovo asks and starts nothing ({@link askFirst}). The user's yes for
+//              that lab (`yesFor`) is the answer, and so is a command that stops or removes such a lab
+//   after      what Docker started of them without a yes stops at once, and the user reads what may have run ({@link afterDockerStart})
+//
+// `kovo lab boot` undoes all of that and writes the record (`beginStart`).
 import { existsSync } from 'node:fs'
 import { appFolders } from './app-folder.mjs'
 import { runningJobs } from './background-job.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { labEngine, labProjectName } from './lab-engine.mjs'
 import {
-  forgetDockerStart, hasStartRecord, isDockerStartNoted, isKeptByUninstall, isStoppedByDown, isStoppedByUser, labsWithoutRecord, leadsNow,
-  noteDockerStart, wasStarted,
+  forgetDockerStart, hasStartRecord, isDockerStartNoted, isKeptByUninstall, isNotInDocker, isStoppedByDown, isStoppedByUser,
+  labsWithoutRecord, leadsNow, markNotInDocker, noteDockerStart, wasStarted,
 } from './lab-folders.mjs'
 import { labJobOf } from './lab-held-files.mjs'
 import { tellLabNews } from './lab-news.mjs'
 import { recordPath } from './lab-record.mjs'
-import { holdLab, isOn, labContainers, labFolder, stopLab } from './lab-stop.mjs'
-import { leadsText, stopCommand, whyOldOff } from './nested-labs.mjs'
+import { holdLab, isOn, labContainers, labFolder, stopAndHold } from './lab-stop.mjs'
+import { leadsText, RAN_ON_DATA, stopCommand, whyOldOff } from './nested-labs.mjs'
 import { ownDockerOff } from './sandbox-stop.mjs'
+import { yesFor } from './setup-job-poll.mjs'
 import { loadSetupState } from './setup-state.mjs'
 import { kovoCommand } from './user-command.mjs'
 import { CliError, isQuestion } from './util.mjs'
 
 /**
  * @typedef {import('./lab-network.mjs').LabEngine} LabEngine
- * @typedef {{ now: () => number, sleep: (ms: number) => Promise<void>, platform: string }} Ctx
- * @typedef {ReturnType<typeof import('./util.mjs').createContext>} CommandCtx
+ * @typedef {{ now: () => number, sleep: (ms: number) => Promise<void>, platform: string,
+ *   sameApp?: import('./lab-folders.mjs').SameApp }} Ctx `sameApp`: the user's yes, given to this very command
+ * @typedef {ReturnType<typeof import('./util.mjs').createContext> & Pick<Ctx, 'sameApp'>} CommandCtx
  * @typedef {{ code: string, message: string }} Warning
  */
 
-/** Those that no job starts now. @param {Ctx} ctx @param {string} home @param {string[]} projects */
-function atRest(ctx, home, projects) {
-  const jobs = runningJobs(home, ctx.now())
-  return projects.filter(project => !jobs.includes(labJobOf(project)))
-}
-
 /**
- * Their projects, and those of which only Docker knows whether they were started. Of the first start of setup's app by an older Kovo
- * nothing at all may be on record: that counts where its path leads through a link.
+ * The labs of which Kovo does not know the folder, by project: `labsWithoutRecord`, and those of setup's apps of which nothing at all is on
+ * record. An older Kovo can have left that of a first start that did not end. Whether there is a lab that no start ended of, only Docker
+ * knows: once it had no container of it, it cannot start one.
  * @param {Ctx} ctx @param {string} home
  */
 function oldLabs(ctx, home) {
   const { started, prepared } = labsWithoutRecord(home)
-  const apps = setupApps(ctx, home).filter(repo => !wasStarted(home, labProjectName(repo)) && leadsNow(repo).links.length > 0)
-  return atRest(ctx, home, [...new Set([...started, ...prepared, ...apps.map(repo => labProjectName(repo))])])
+  const apps = setupApps(ctx, home).map(repo => labProjectName(repo)).filter(project => !wasStarted(home, project))
+  return [...new Set([...started, ...[...prepared, ...apps].filter(project => !isNotInDocker(home, project))])]
 }
 
 /** The app folders that setup knows; none from a damaged setup file, which setup itself reports. @param {Ctx} ctx @param {string} home */
@@ -69,20 +69,22 @@ function setupApps(ctx, home) {
   }
 }
 
+/** Is a boot or a restore of it at work? @param {Ctx} ctx @param {string} home @param {string} project */
+const isStarting = (ctx, home, project) => runningJobs(home, ctx.now()).includes(labJobOf(project))
+
 const reasonOf = (/** @type {any} */ error) => redactText(error?.message ?? error)
 
 /**
- * The labs that a start of Docker may run with the folder that a link leads to. Kovo's own files tell. Of a folder that was only
- * prepared nothing was started, as far as they say.
- * @param {Ctx} ctx @param {string} home @returns {{ repo: string, off: import('./nested-labs.mjs').Off }[]}
+ * Those that a start of Docker may run with the folder that a link leads to, and for which there is no yes of the user.
+ * @param {CommandCtx} ctx @param {string} home @param {{ repo: string, asked?: string }} [named] the lab file that the command names
+ * @returns {{ repo: string, off: import('./nested-labs.mjs').Off }[]}
  */
-function ledThroughLink(ctx, home) {
-  const { started, prepared } = labsWithoutRecord(home)
-  return atRest(ctx, home, [...started, ...prepared.filter(project => hasStartRecord(home, project))]).flatMap(project => {
+function ledThroughLink(ctx, home, named) {
+  return oldLabs(ctx, home).flatMap(project => {
     const repo = labFolder(ctx, home, project)
     // Where no folder is, no app can run.
-    if (repo === null || !existsSync(repo) || leadsNow(repo).links.length === 0) return []
-    return [{ repo, off: whyOldOff(ctx, home, repo, false) }]
+    if (repo === null || !existsSync(repo) || leadsNow(repo).links.length === 0 || yesFor(ctx, home, repo) !== null) return []
+    return [{ repo, off: whyOldOff(ctx, home, repo, false, repo === named?.repo ? named.asked : undefined) }]
   })
 }
 
@@ -105,26 +107,32 @@ function linkQuestion(ctx, led) {
 }
 
 /**
- * For a command whose background job starts Kovo's own Docker, and which has to ask in its own answer: throws the question while that
- * Docker is off and the path of one of these labs leads through a link. Nothing is started for it.
- * @param {CommandCtx} ctx @param {string} home
- * @param {string | null} booting the app folder of a typed `kovo lab boot`: that command asks the user about its lab itself
+ * The question before a start of Kovo's own Docker, thrown. The command that it names for a user who has no answer, `kovo lab down`, needs
+ * that Docker, as `kovo lab stop` of such a lab does: these two go on.
+ * @param {CommandCtx} ctx @param {string} home @param {Parameters<typeof ledThroughLink>[2]} [named]
  */
-export async function refuseThroughLink(ctx, home, booting) {
-  const led = ledThroughLink(ctx, home)
-  if (led.length > 0 && !led.some(({ repo }) => repo === booting) && (await ownDockerOff(ctx, home))) throw linkQuestion(ctx, led)
+export function askFirst(ctx, home, named) {
+  const led = ledThroughLink(ctx, home, named)
+  if (led.length > 0 && !led.some(({ repo }) => repo === ctx.takesDown)) throw linkQuestion(ctx, led)
+}
+
+/**
+ * {@link askFirst} while that Docker is off, for a command that has to ask in its own answer: its background job starts it, for example.
+ * @param {CommandCtx} ctx @param {string} home @param {Parameters<typeof ledThroughLink>[2]} [named]
+ */
+export async function refuseThroughLink(ctx, home, named) {
+  if (ledThroughLink(ctx, home, named).length > 0 && (await ownDockerOff(ctx, home))) askFirst(ctx, home, named)
 }
 
 /** Before Kovo starts its own Docker, which may be on already. @param {CommandCtx} ctx @param {string} home */
 export async function beforeDockerStart(ctx, home) {
-  if (await ownDockerOff(ctx, home)) beforeDockerRestart(ctx, home)
+  if (oldLabs(ctx, home).length > 0 && (await ownDockerOff(ctx, home))) beforeDockerRestart(ctx, home)
 }
 
 /** Before Kovo stops its own Docker, which is on, and starts it again. @param {CommandCtx} ctx @param {string} home */
 export function beforeDockerRestart(ctx, home) {
-  const led = ctx.throughLink === 'go_on' ? [] : ledThroughLink(ctx, home)
-  if (led.length > 0) throw linkQuestion(ctx, led)
-  noteDockerStart(home)
+  askFirst(ctx, home)
+  if (oldLabs(ctx, home).length > 0) noteDockerStart(home)
 }
 
 /**
@@ -142,12 +150,14 @@ const capital = text => `${text.slice(0, 1).toUpperCase()}${text.slice(1)}`
 const nameOf = (ctx, home, project) => `the lab of ${labFolder(ctx, home, project) ?? project}`
 
 /**
- * Why one of these labs that runs has to stop, for the user; null when it goes on. That Docker started it is said only when Kovo knows it.
+ * Why one of these labs that runs has to stop, for the user; null when it goes on, with the user's yes for example. That Docker started it
+ * is said only when Kovo knows it.
  * @param {Ctx} ctx @param {string} home @param {string} project
  */
 function whyStop(ctx, home, project) {
   const isDown = isStoppedByDown(home, project)
   const repo = labFolder(ctx, home, project)
+  if (repo !== null && yesFor(ctx, home, repo) !== null) return null
   const led = repo === null ? null : leadsNow(repo)
   const leads = led === null || led.links.length === 0 ? null : leadsText(led)
   const byDocker = isDown || isDockerStartNoted(home)
@@ -172,25 +182,26 @@ export async function holdOldLabs(ctx, engineOf, home) {
   /** @type {Awaited<ReturnType<typeof holdOldLabs>>} */
   const done = { said: [], failed: [] }
   for (const project of oldLabs(ctx, home)) {
+    const reason = whyStop(ctx, home, project)
+    // The start that is at work gives it its policies, and must not lose them again.
+    if (reason === null && isStarting(ctx, home, project)) continue
     const engine = engineOf()
-    const { runs: isRunning, failure } = await holdLab(engine, home, project)
+    const { runs: isRunning, isThere, failure } = await holdLab(engine, home, project)
+    if (!isThere && failure === null && !existsSync(recordPath(home, project))) markNotInDocker(home, project)
     if (failure !== null) {
       const name = nameOf(ctx, home, project)
       done.failed.push(`Docker may start ${name} by itself, because Kovo could not prevent that: ${redactText(failure)}.`)
     }
-    const why = isRunning ? whyStop(ctx, home, project) : null
-    if (why === null) continue
+    if (!isRunning || reason === null) continue
     // It keeps the mark that it has: `kovo down` stopped it.
-    const stop = await stopLab(ctx, engine, home, project)
-    const ran = "The app in that folder may have run on this lab's data"
+    const stop = await stopAndHold(engine, home, project)
     if (stop.kind !== 'failed') {
-      done.said.push(`${why} ${ran}. Kovo stopped it and kept the data.`)
+      done.said.push(`${reason} ${RAN_ON_DATA}. Kovo stopped it and kept the data.`)
       continue
     }
     const repo = labFolder(ctx, home, project)
     const next = repo === null ? '' : ` Run \`${stopCommand(ctx, repo)}\`.`
-    const open = "The app in that folder may have run on this lab's data, and Kovo could not stop it for certain"
-    done.failed.push(`${why} ${open}: ${redactText(stop.reason)}.${next}`)
+    done.failed.push(`${reason} ${RAN_ON_DATA}, and Kovo could not stop it for certain: ${redactText(stop.reason)}.${next}`)
   }
   if (done.failed.length === 0) forgetDockerStart(home)
   return done
@@ -221,7 +232,7 @@ export async function holdAndTell(ctx, engineOf, home) {
 export async function labsOffWarnings(ctx, engineOf, home, named) {
   /** @type {Warning[]} */
   const said = []
-  for (const project of oldLabs(ctx, home)) {
+  for (const project of oldLabs(ctx, home).filter(one => !isStarting(ctx, home, one))) {
     const repo = labFolder(ctx, home, project)
     /** @type {import('./lab-stop.mjs').LabContainer[]} */
     let containers

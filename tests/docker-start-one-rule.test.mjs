@@ -1,0 +1,184 @@
+/**
+ * The one rule for a start of Kovo's own Docker, in a typed `kovo lab boot` and in its background job: while the path of a lab whose folder
+ * Kovo does not know leads through a link, only the user's yes for that very lab lets Docker start. A yes that has to wait for the answer
+ * about another lab counts once that one is answered. What Docker started of a lab with a yes runs on; a boot that Kovo refuses anyway
+ * starts no Docker.
+ * The real commands, jobs and runtimes run on the stand-in Mac of `helpers/lab-computer.mjs`; the containers' start is a stand-in.
+ */
+import assert from 'node:assert/strict'
+import { existsSync, renameSync, rmSync, symlinkSync } from 'node:fs'
+import { join } from 'node:path'
+import test from 'node:test'
+import {
+  JOB_SCHEMA,
+  JOB_STARTING,
+  publishJob,
+  readJob,
+} from '../packages/cli/src/background-job.mjs'
+import { LAB_COMPOSE_FILE, labProjectName } from '../packages/cli/src/lab-boot.mjs'
+import { recordStart, yesTo } from '../packages/cli/src/lab-folders.mjs'
+import { recordPath } from '../packages/cli/src/lab-record.mjs'
+import { beginStart } from '../packages/cli/src/lab-stop.mjs'
+import { runtimeFor } from '../packages/cli/src/runtime/index.mjs'
+import { jobDeps, labBootTask, labJobName, runJobTask } from '../packages/cli/src/setup-jobs.mjs'
+import { createContext } from '../packages/cli/src/util.mjs'
+import { SYSTEMS } from './helpers/kovo-machines.mjs'
+import { labComputer } from './helpers/lab-computer.mjs'
+
+/** Of the first start of a lab only the prepared folder is on record. */
+const isUnfinished = (pc, project) => {
+  for (const ending of ['.started-in', '.json', '.stopped-by-down'])
+    rmSync(join(pc.home, 'labs', `${project}${ending}`), { force: true })
+}
+
+/** Kovo is off since `how`, and Docker starts the lab of `desk` with itself. `boots`: the folders that a boot started. */
+async function computer(t, how = 'off') {
+  const pc = await labComputer(t, SYSTEMS.macOS.make)
+  const boots = []
+  const ports = {
+    imageDownloads: async () => [],
+    enableLocalLab: async ctx => {
+      assert.equal((await runtimeFor(ctx, false).ensureRunning()).kind, 'ready')
+      pc.world.did.push('Kovo started')
+      return { kind: 'enabled' }
+    },
+    checkHealth: async () => ({ ok: true, status: 200 }),
+    labBoot: async (_ctx, { repo, engine }) => {
+      const project = labProjectName(repo)
+      // The first command of a boot starts a Docker that is off.
+      await engine.docker(['ps', '-aq'])
+      boots.push({ repo, runs: pc.labs.runs(project) })
+      const begun = await beginStart(engine, pc.home, project, repo, LAB_COMPOSE_FILE)
+      assert.equal(begun.kind, 'begun', begun.reason)
+      return {
+        ...{ kind: 'ready', origin: 'http://always:3000', projectId: 'project-1', vendors: [] },
+        ...{ services: [{ name: 'always', healthy: true }], warnings: [], blockedHosts: [] },
+        ...{ baseImageRegistries: [], buildHosts: { kind: 'not_built' } },
+      }
+    },
+    publishLabPorts: async () => ({ kind: 'not_applicable', reason: 'a stand-in' }),
+    spawnJob: (ctx, deps) => async (home, name, task, startedAt) => {
+      publish(pc, task, process.pid)
+      await runJobTask(ctx, home, name, task, deps, startedAt)
+      return process.pid
+    },
+  }
+  pc.world.setup = ports
+  await pc[how]()
+  const boot = (repo, ...more) => pc.cli('lab', 'boot', '--repo', repo, ...more, '--json')
+  return { ...pc, ports, boots, boot }
+}
+
+const publish = (pc, task, pid) =>
+  publishJob(pc.home, labJobName(task.repo), {
+    ...{ schema: JOB_SCHEMA, pid, identity: null, startedAt: Date.now(), kind: 'running', task },
+    progress: JOB_STARTING,
+  })
+
+const taskOf = (repo, sameApp) =>
+  labBootTask(repo, {
+    ...{ composeFile: LAB_COMPOSE_FILE, service: null, port: null, projectId: null },
+    ...{ learnBuildHosts: false, force: false, sameApp },
+  })
+
+/** The boot job of `repo` runs to its end. */
+async function runJob(pc, repo, sameApp) {
+  const task = taskOf(repo, sameApp)
+  publish(pc, task, process.pid)
+  const ctx = createContext({
+    env: { PATH: join(pc.homedir, 'no-programs') },
+    ...{ homedir: pc.homedir, cwd: pc.homedir, platform: pc.platform, sleep: async () => {} },
+    ...{ runner: pc.world.runner, stdout: () => {}, stderr: () => {} },
+  })
+  await runJobTask(ctx, pc.home, labJobName(repo), task, { ...jobDeps, ...pc.ports }, Date.now())
+  return readJob(pc.home, labJobName(repo)).result
+}
+
+/** Kovo asks about the lab of `repo`, and nothing was started. */
+function asks(pc, { envelope, said }, repo) {
+  assert.equal(envelope.status, 'needs_human', said)
+  assert.match(envelope.data.message, /Kovo did not start its Docker/)
+  assert.ok(envelope.data.message.includes(`whether the lab of ${repo} still belongs`), said)
+  assert.deepEqual([pc.world.on, pc.world.did, pc.boots], [false, [], []])
+}
+
+for (const how of ['off', 'offByRestart'])
+  test(`a typed boot of a lab whose first start did not end asks before Docker starts, and with the yes boots in one go: ${how}`, async t => {
+    const pc = await computer(t, how)
+    isUnfinished(pc, pc.deskProject)
+    pc.link()
+    asks(pc, await pc.boot(pc.desk), pc.desk)
+    const yes = await pc.boot(pc.desk, '--same-app')
+    assert.equal(yes.envelope.status, 'ok', yes.said)
+    // Docker started it with the folder that the user said yes to.
+    assert.deepEqual(pc.boots, [{ repo: pc.desk, runs: true }])
+    assert.ok(!pc.world.did.includes('the lab of desk stopped'))
+    assert.doesNotMatch(yes.said, /may have run on this lab's data/)
+  })
+
+test('the job of a boot asks too: about its own lab without a yes, and about another one', async t => {
+  const pc = await computer(t)
+  isUnfinished(pc, pc.deskProject)
+  pc.link()
+  for (const [repo, sameApp] of [
+    [pc.desk, null],
+    [pc.desk, { repo: pc.desk, real: '/somewhere/else' }],
+    [pc.shop, yesTo(pc.shop)],
+  ]) {
+    const result = await runJob(pc, repo, sameApp)
+    assert.deepEqual([result.kind, result.status], ['error', 'needs_human'], result.reason)
+    assert.ok(result.reason.includes(`whether the lab of ${pc.desk} still belongs`), result.reason)
+    assert.deepEqual([pc.world.on, pc.world.did, pc.boots], [false, [], []])
+    rmSync(join(pc.home, 'run', `${labJobName(repo)}.json`))
+  }
+  assert.equal((await runJob(pc, pc.desk, yesTo(pc.desk))).kind, 'ready')
+  assert.deepEqual(pc.boots, [{ repo: pc.desk, runs: true }])
+})
+
+test('the job of a typed boot in a plain folder stops what Docker started of that lab, says so, and goes on', async t => {
+  const pc = await computer(t)
+  isUnfinished(pc, pc.deskProject)
+  const result = await runJob(pc, pc.desk, null)
+  assert.equal(result.kind, 'ready', result.reason)
+  assert.deepEqual(pc.boots, [{ repo: pc.desk, runs: false }])
+  const { did } = pc.world
+  assert.ok(did.indexOf('the lab of desk stopped') < did.indexOf('Kovo started'), did.join())
+  const [said] = result.warnings.filter(({ code }) => code === 'lab_stopped')
+  assert.match(said.message, /Docker started the lab of \S+desk .*may have run on this lab's data/)
+})
+
+test('of two such labs whose links lead to one folder, each needs its own yes, and the first one is kept', async t => {
+  const pc = await computer(t)
+  const attic = join(pc.homedir, 'attic')
+  const project = pc.lab(attic)
+  pc.labs.shutdown()
+  pc.link()
+  renameSync(attic, `${attic}-before`)
+  symlinkSync(pc.other, attic)
+  const first = await pc.boot(pc.desk, '--same-app')
+  asks(pc, first, attic)
+  assert.ok(!first.said.includes(`whether the lab of ${pc.desk} still belongs`), first.said)
+  assert.ok(first.said.includes(`Kovo keeps the user's yes for the lab of ${pc.desk}`), first.said)
+
+  assert.equal((await pc.boot(attic, '--same-app')).envelope.status, 'ok')
+  assert.equal(pc.labs.runs(pc.deskProject), true)
+  assert.equal((await pc.boot(pc.desk, '--same-app')).envelope.status, 'ok')
+  assert.deepEqual(
+    pc.boots.map(({ repo }) => repo),
+    [attic, pc.desk],
+  )
+  for (const one of [project, pc.deskProject])
+    assert.ok(existsSync(join(pc.home, 'labs', `${one}.started-in`)))
+})
+
+for (const flags of [[], ['--same-app']])
+  test(`a boot that Kovo refuses starts no Docker, also after a restart of the computer: ${flags.join() || 'no flags'}`, async t => {
+    const pc = await computer(t, 'offByRestart')
+    recordStart(pc.home, pc.deskProject, pc.desk, LAB_COMPOSE_FILE)
+    rmSync(recordPath(pc.home, pc.deskProject))
+    pc.link()
+    const { envelope, said } = await pc.boot(pc.desk, ...flags)
+    assert.equal(envelope.status, 'lab_boot_failed', said)
+    assert.ok(envelope.data.message.includes(`that path leads to ${pc.other} now`), said)
+    assert.deepEqual([pc.world.on, pc.world.did, pc.boots], [false, [], []])
+  })

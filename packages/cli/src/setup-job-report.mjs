@@ -3,7 +3,7 @@
 // and the envelope data of both. `kovo setup`, `kovo status` and `kovo lab boot` all take their words from here.
 import { dropRead, isStop, markRead, peekJob, readJob } from './background-job.mjs'
 import { blockedHostsSummary } from './lab-egress.mjs'
-import { appRepo, labJobName, RUNTIME_JOB, SETUP_AGAIN, START_JOB, throwQuestion, waitsOnHuman } from './setup-job-poll.mjs'
+import { appRepo, labJobName, RUNTIME_JOB, SETUP_AGAIN, START_JOB, throwQuestion, waitsOnHuman, yesFor } from './setup-job-poll.mjs'
 import { completed, failed, needsHuman, remediation } from './setup-recovery.mjs'
 import { isPassed, nextStep, stoppedData } from './setup-state.mjs'
 import { percentOf } from './terminal-progress.mjs'
@@ -118,7 +118,10 @@ export function askLeftQuestion(home, state, now) {
 export function dropShownFailures(home, state, now) {
   for (const step of RESTORED_STEPS) {
     const name = stepJobName(state, step)
-    if (name !== null) dropRead(home, name, now, end => !isStop(end))
+    const repo = step === 'lab_boot' ? appRepo(state) : null
+    // A job that was killed goes on with the user's yes (`pollLabTask`).
+    const isAnswered = repo !== null && yesFor({}, home, repo) !== null
+    if (name !== null) dropRead(home, name, now, end => !isStop(end) && !(end.kind === 'crashed' && isAnswered))
   }
 }
 

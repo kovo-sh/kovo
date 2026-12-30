@@ -16,6 +16,7 @@ import { dropEndedStarts } from './lab-held-files.mjs'
 import { signInOrigins } from './lab-idp.mjs'
 import { restLab } from './lab-stop.mjs'
 import { otherPlace, settleBefore, whyAsk } from './nested-labs.mjs'
+import { newsOf, tellLabNews } from './lab-news.mjs'
 import { refuseThroughLink } from './lab-without-record.mjs'
 import { planLab } from './lab-plan.mjs'
 import { standingLab } from './lab-standing.mjs'
@@ -41,14 +42,16 @@ import {
   labBootTask,
   labData,
   labJobName,
+  keepYes,
   labOutcome,
   pollLabTask,
   progressText,
   runningJobData,
+  throwQuestion,
   yesFor,
 } from './setup-jobs.mjs'
 import { kovoCommand } from './user-command.mjs'
-import { CliError } from './util.mjs'
+import { CliError, isQuestion } from './util.mjs'
 import { setupDeps } from './setup-deps.mjs'
 
 /** @typedef {Extract<import('./setup-jobs.mjs').LabJobResult, { kind: 'ready' }>} ReadyLab */
@@ -93,17 +96,16 @@ function labFileInstead(home, repo, composeFile) {
   return existsSync(resolve(repo, known)) ? known : null
 }
 
-/** A command about one lab that does not ask about the others, whose path leads through a link, before it starts Kovo's own Docker. */
-const goingOn = ctx => ({ ...ctx, throughLink: 'go_on' })
-
 export async function cmdLabBoot(caller, flags, overrides = {}) {
   return onboardingCommand(caller, flags, 'lab boot', async plainEmit => {
-    const ctx = goingOn(caller)
     const deps = { ...setupDeps, ...overrides }
-    const home = resolveHome(ctx)
-    const state = loadSetupState(home, ctx.now())
-    const lab = await resolveLabRepo(ctx, home, flags, deps, state)
+    const home = resolveHome(caller)
+    const state = loadSetupState(home, caller.now())
+    const lab = await resolveLabRepo(caller, home, flags, deps, state)
     const { repo, selectedRepo } = lab
+    // The user's yes goes with the boot, and only the start writes it down: whatever ends the boot before that leaves the lab as it is.
+    const sameApp = flags['same-app'] ? yesTo(repo) : null
+    const ctx = sameApp === null ? caller : { ...caller, sameApp }
     /** What had to stop before this lab may run. @type {string[]} */
     let settled = []
     const composeFile = flags['compose-file'] ?? LAB_COMPOSE_FILE
@@ -120,28 +122,44 @@ export async function cmdLabBoot(caller, flags, overrides = {}) {
       labScopedEmit(plainEmit, { ...lab, labFile })(status, `${message}${status === 'ok' ? goesOn : ''}${missedFlags}`, data, fixes, [
         ...warnings, ...settled.map(text => ({ code: 'lab_stopped', message: text })),
       ])
-    if (!flags.plan) await refuseThroughLink(ctx, home, repo)
+    /** The end of a job that asks. @param {Exclude<import('./background-job.mjs').JobPoll, { kind: 'running' }>} end */
+    const isAsking = end => end.kind === 'finished' && end.result.kind === 'error' && end.result.status !== undefined
+    const left = flags.plan || readJob(home, labJobName(repo))?.read === true ? null : peekJob(home, labJobName(repo), ctx.now())
+    if (left?.kind === 'finished' && isAsking(left)) {
+      markRead(home, labJobName(repo), ctx.now(), isAsking)
+      // It says what that job stopped, too. With the yes in this call there is nothing left to ask.
+      if (sameApp === null) throwQuestion(left.result)
+      tellLabNews(ctx, newsOf(left.result))
+    }
     const project = labProjectName(repo)
     // Only a start writes the record of it and gives the lab its restart policies back.
     const unrecorded = hasNoStartRecord(home, project)
     // So a "ready" that nobody has read is of a start before that.
     if (!flags.plan && unrecorded && neverLooked(home, project)) dropOutdatedReady(ctx, home, labJobName(repo))
-    // Before anything of the lab is read, changed or started: it is the lab of another app.
-    // The user's yes goes with the boot, and only the start writes it down: whatever ends the boot before that leaves the lab as it is.
-    const sameApp = flags['same-app'] ? yesTo(repo) : null
     /** A boot with that yes is at work, or nobody has read how it ended: this call is about that one. */
     const isUnderWay = readJob(home, labJobName(repo))?.read !== true && yesFor({}, home, repo) !== null
     const named = { asked: asked ?? undefined }
     /** What the yes is about; null: nothing had to be asked. */
     const place = isUnderWay ? null : otherPlace(ctx, home, repo, named)
     const elsewhere = isYesFor(sameApp, repo) && place?.kind !== 'elsewhere' ? null : place
+    // Before anything of the lab is read, changed or started: it is the lab of another app.
     if (elsewhere?.kind === 'unclear') return emit('needs_human', elsewhere.reason, {}, elsewhere.fixes)
     if (elsewhere !== null) {
-      // What an earlier start left running stops too. With Kovo off nothing runs, and asking Docker would start it.
-      if (!(await offSinceDown(ctx, home))) settled = (await settleBefore(ctx, () => deps.labEngine(ctx, home), home, repo)).said
+      // What an earlier start left running stops too. With Docker off nothing runs, and asking it would start it.
+      if (!(await ownDockerOff(ctx, home))) settled = (await settleBefore(ctx, () => deps.labEngine(ctx, home), home, repo)).said
       const { reason, fixes } = elsewhere
       if (elsewhere.kind === 'back') return emit('needs_human', reason, {}, fixes)
       return emit('lab_boot_failed', reason, labData(failed('start', 'kovo', [], reason, fixes)), fixes)
+    }
+    if (!flags.plan) {
+      try {
+        await refuseThroughLink(ctx, home, { repo, asked: named.asked })
+      } catch (error) {
+        if (sameApp !== null && isQuestion(error)) error.message += keepYes(ctx, home, labBootTask(repo, {
+          composeFile, service: null, port: null, projectId: labProjectId(state, repo), learnBuildHosts: false, force: false, sameApp,
+        }))
+        throw error
+      }
     }
     const port = flags.port === undefined ? null : Number(flags.port)
     if (port !== null && !(/^\d+$/.test(flags.port) && port >= 1 && port <= 65535))
@@ -167,9 +185,6 @@ export async function cmdLabBoot(caller, flags, overrides = {}) {
     const deadline = ctx.now() + JOB_WAIT_MS
     // How the start with the other app ended says nothing about this one.
     if (place?.kind === 'back') markRead(home, labJobName(repo), ctx.now(), () => true)
-    // The yes answers what an earlier start had to ask.
-    const isAnswered = end => end.kind === 'finished' && end.result.kind === 'error' && end.result.status !== undefined
-    if (sameApp !== null) markRead(home, labJobName(repo), ctx.now(), isAnswered)
     // Before anything is stopped, dropped or started: a slip in the name changes nothing.
     let instead = isAboutJob() ? null : labFileInstead(home, repo, composeFile)
     if (instead === null) {
@@ -278,11 +293,11 @@ export async function cmdLabBoot(caller, flags, overrides = {}) {
 /** Stop the lab of one app and keep it: only somebody who starts it brings it back. */
 export async function cmdLabStop(caller, flags, overrides = {}) {
   return onboardingCommand(caller, flags, 'lab stop', async plainEmit => {
-    const ctx = goingOn(caller)
     const deps = { ...setupDeps, ...overrides }
-    const home = resolveHome(ctx)
-    const lab = await resolveLabRepo(ctx, home, { repo: flags['app-folder'] }, deps, loadSetupState(home, ctx.now()))
+    const home = resolveHome(caller)
+    const lab = await resolveLabRepo(caller, home, { repo: flags['app-folder'] }, deps, loadSetupState(home, caller.now()))
     const { repo } = lab
+    const ctx = { ...caller, takesDown: repo }
     const emit = labScopedEmit(plainEmit, lab)
     const project = labProjectName(repo)
     const { result, machine } = await leavingMachineAsFound(ctx, home, async () => {
@@ -311,11 +326,11 @@ export async function cmdLabStop(caller, flags, overrides = {}) {
 
 export async function cmdLabDown(caller, flags, overrides = {}) {
   return onboardingCommand(caller, flags, 'lab down', async plainEmit => {
-    const ctx = goingOn(caller)
     const deps = { ...setupDeps, ...overrides }
-    const home = resolveHome(ctx)
-    const lab = await resolveLabRepo(ctx, home, flags, deps, loadSetupState(home, ctx.now()))
+    const home = resolveHome(caller)
+    const lab = await resolveLabRepo(caller, home, flags, deps, loadSetupState(home, caller.now()))
     const { repo } = lab
+    const ctx = { ...caller, takesDown: repo }
     const emit = labScopedEmit(plainEmit, lab)
     const project = labProjectName(repo)
     const retry = [remediation('Retry removing the lab', flags.purge ? 'kovo lab down --purge --json' : 'kovo lab down --json')]

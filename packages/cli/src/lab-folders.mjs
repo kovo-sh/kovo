@@ -17,6 +17,8 @@
 //                              until the user says that the folder is the lab's (`folderNow`)
 //   <project>.restarts       the restart policies that a stop took from the lab's containers, by container; its next start puts them back
 //   <project>.swaps          the same for the swap limits of those that have a memory limit
+//   <project>.not-in-docker  Docker had no container of this lab when Kovo last looked, or `kovo lab down` removed them. Only a start makes
+//                              one again, and removes this
 //   docker-started           Kovo started its own Docker while there were labs without a start record, and Docker may have started those
 //                              together with itself. It goes once Kovo has looked (`lab-without-record.mjs`)
 import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync } from 'node:fs'
@@ -32,6 +34,7 @@ const KEPT = '.kept-by-uninstall'
 const STARTED_IN = '.started-in'
 const RESTARTS = '.restarts'
 const SWAPS = '.swaps'
+const NOT_IN_DOCKER = '.not-in-docker'
 const DOCKER_STARTED = 'docker-started'
 
 /** @param {string} home @param {string} name */
@@ -150,13 +153,22 @@ function folderMark(repo) {
 }
 
 /**
- * The lab starts with the folder that is at `repo` now. @param {string} home @param {string} project @param {string} repo
- * @param {string | null} labFile relative to it; null when Kovo does not know it
+ * What is at the path of a lab now. @param {string} repo
+ * @returns {{ mark: ReturnType<typeof folderMark>, real: string | null, links: { at: string, to: string }[] }} `real`: its real path,
+ *   null when the system does not say it; `links`: those on the path
  */
-export function recordStart(home, project, repo, labFile) {
-  const mark = folderMark(repo)
+export const placeAt = repo => ({ mark: folderMark(repo), real: leadsTo(repo), links: linksOn(resolve(repo)) })
+
+/** @typedef {ReturnType<typeof placeAt>} Place */
+
+/**
+ * The lab starts with the folder of `place`. @param {string} home @param {string} project @param {string} repo
+ * @param {string | null} labFile relative to it; null when Kovo does not know it
+ * @param {Place} [place] what was at `repo` when Kovo looked whether it may start
+ */
+export function recordStart(home, project, repo, labFile, { mark, real, links } = placeAt(repo)) {
   if (typeof mark === 'string') return
-  const started = { ...mark, real: leadsTo(repo), links: linksOn(resolve(repo)), labFile }
+  const started = { ...mark, real, links, labFile }
   writeFileDurable(file(home, `${project}${STARTED_IN}`), JSON.stringify(started), 0o600)
 }
 
@@ -194,6 +206,15 @@ export function labsWithoutRecord(home) {
     (!hasStartRecord(home, project) || !isOwnFolder(home, project, repo)))
   return { started, prepared: prepared.map(({ project }) => project) }
 }
+
+/** Docker has no container of this lab. @param {string} home @param {string} project */
+export const markNotInDocker = (home, project) => writeFileDurable(file(home, `${project}${NOT_IN_DOCKER}`), '', 0o600)
+
+/** A start of the lab is about to make its containers. @param {string} home @param {string} project */
+export const clearNotInDocker = (home, project) => rmSync(file(home, `${project}${NOT_IN_DOCKER}`), { force: true })
+
+/** Can Docker have nothing of this lab that it could start? @param {string} home @param {string} project */
+export const isNotInDocker = (home, project) => existsSync(file(home, `${project}${NOT_IN_DOCKER}`))
 
 /** Call before Kovo starts its own Docker. @param {string} home */
 export const noteDockerStart = home => writeFileDurable(file(home, DOCKER_STARTED), '', 0o600)
@@ -248,15 +269,16 @@ export const isOwnFolder = (home, project, repo) => folderNow(home, project, rep
 /**
  * The user's yes that the folder at the path of a lab is the lab's. `real`: where that path led when the user was asked; null when the
  * system did not say. It is written down nowhere but in the task of the job that starts the lab, until that start writes its own record
- * (`beginStart`). @typedef {{ real: string | null }} SameApp
+ * (`beginStart`). It is about the lab of `repo` only: the path of another lab can lead to the same folder.
+ * @typedef {{ repo: string, real: string | null }} SameApp
  */
 
 /** The user says yes to what is at `repo` now. @param {string} repo @returns {SameApp} */
-export const yesTo = repo => ({ real: leadsTo(repo) })
+export const yesTo = repo => ({ repo, real: leadsTo(repo) })
 
-/** Does the path still lead to what the user said yes to? @param {SameApp | null | undefined} yes @param {string} repo */
+/** Is this yes about that lab, and does its path still lead there? @param {SameApp | null | undefined} yes @param {string} repo */
 export function isYesFor(yes, repo) {
-  if (yes === null || yes === undefined) return false
+  if (yes === null || yes === undefined || resolve(yes.repo) !== resolve(repo)) return false
   const now = leadsTo(repo)
   return now === null || yes.real === null ? now === yes.real : isSamePath(yes.real, now)
 }
@@ -280,11 +302,13 @@ function isBack(home, project, repo, then) {
 
 /**
  * Call before {@link recordStart}. When the last start used another folder, the containers and images are from that one: a restore would
- * start them, so until a boot has ended only a boot starts the lab. @param {string} home @param {string} project @param {string} repo
+ * start them, so until a boot has ended only a boot starts the lab. @param {string} home @param {string} project @param {Place} place
  */
-export function dropRestoreOfOther(home, project, repo) {
+export function dropRestoreOfOther(home, project, { real }) {
   const record = readLabRecord(home, project)
-  if (record !== null && folderNow(home, project, repo).kind === 'back') writeLabRecord(home, project, { ...record, restore: null })
+  const then = startedIn(home, project).real ?? null
+  if (record === null || then === null || real === null || isSamePath(then, real)) return
+  writeLabRecord(home, project, { ...record, restore: null })
 }
 
 /**

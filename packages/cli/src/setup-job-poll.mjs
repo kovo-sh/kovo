@@ -2,10 +2,12 @@
 // Setup's background jobs as their callers see them: the name and the task of each, and the calls that start or poll one until
 // it ends or the caller's budget is spent. The work itself is in `setup-jobs.mjs`, what a poll says to the user in
 // `setup-job-report.mjs`.
-import { awaitJob, isStop, markRead, peekJob, readJob, takeOutdatedReady } from './background-job.mjs'
-import { labProjectName, LAB_PROJECT_PREFIX } from './lab-boot.mjs'
+import { awaitJob, isStop, JOB_SCHEMA, markRead, peekJob, publishJob, readJob, takeOutdatedReady } from './background-job.mjs'
+import { labProjectName } from './lab-engine.mjs'
 import { isYesFor } from './lab-folders.mjs'
+import { LAB_PROJECT_PREFIX } from './lab-network.mjs'
 import { newsOf, tellLabNews } from './lab-news.mjs'
+import { namedLabBoot } from './lab-state.mjs'
 import { whyOff } from './nested-labs.mjs'
 import * as windows from './runtime/windows.mjs'
 import { assertNever, CliError } from './util.mjs'
@@ -63,6 +65,26 @@ export function yesFor(ctx, home, repo) {
   const job = readJob(home, labJobName(repo))
   const left = job === null || (job.kind === 'finished' && job.read === true) ? null : taskYes(job.task)
   return [ctx.sameApp ?? null, left].find(yes => isYesFor(yes, repo)) ?? null
+}
+
+/**
+ * A boot with the user's yes that starts nothing, because Kovo has to ask about another lab first: the yes counts ({@link yesFor}) when the
+ * user has answered that too, so that several labs can be answered for one after the other. A job at work has its own.
+ * @param {JobCtx} ctx @param {string} home @param {Extract<JobTask, { kind: 'lab_boot' }>} task
+ * @returns {string} what to add to that question
+ */
+export function keepYes(ctx, home, task) {
+  const [name, now] = [labJobName(task.repo), ctx.now()]
+  if (peekJob(home, name, now)?.kind === 'running') return ''
+  const command = namedLabBoot(ctx, task.repo, task.composeFile, '--same-app')
+  const why = 'because it had to ask about another lab first'
+  const reason = `Kovo did not start the lab of ${task.repo} yet, ${why}. Start it with \`${command}\`.`
+  const fixes = [{ text: 'Start the lab', command }]
+  publishJob(home, name, {
+    ...{ schema: JOB_SCHEMA, pid: process.pid, identity: null, task, startedAt: now, kind: 'finished' },
+    result: { kind: 'error', status: 'needs_human', reason, fixes },
+  })
+  return ` Kovo keeps the user's yes for the lab of ${task.repo}. After the answer, \`${command}\` starts that lab.`
 }
 
 /** @param {JobTask | undefined} task */

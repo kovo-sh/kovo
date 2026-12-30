@@ -2,7 +2,7 @@
  * Docker can start a lab together with itself. So while Kovo's own Docker is off, and the path of a lab without a start record leads
  * through a link, `kovo up`, `kovo setup` and a typed `kovo lab boot` of another lab start nothing, not even that Docker. They answer
  * `needs_human`: which lab, which link, where it leads, the two ways on, and the command that removes the lab with its data for a user who
- * can take neither. The boot of that same lab goes on.
+ * can take neither. The boot of that same lab asks too, and goes on with the user's yes.
  * `kovo upgrade` asks the same. A start of Kovo's own Docker is noted while there is a lab without a start record, so that the next look
  * stops what Docker started with it.
  * The real commands and runtimes on the stand-in computers of `helpers/kovo-machines.mjs`.

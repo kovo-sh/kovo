@@ -1290,7 +1290,14 @@ for (const [where, step] of Object.entries(STEPS)) {
       for (const command of ['status', 'setup', 'status']) {
         const { data, envelope, stdout } = await pc.cli(command)
         assert.equal(envelope.status, command === 'setup' ? 'error' : 'ok', stdout)
-        assert.match(data.message, /did not start the lab of .*: the Docker daemon is not there/)
+        // Setup first sees to it that Docker does not start the lab by itself.
+        const isHeldFirst = command === 'setup' && listing === 'ps -aq'
+        assert.match(
+          data.message,
+          isHeldFirst
+            ? /Docker may start the lab of .* by itself, .*: the Docker daemon is not there/
+            : /did not start the lab of .*: the Docker daemon is not there/,
+        )
         assert.deepEqual([data.complete, data.next.command], [false, 'kovo setup --json'])
         assert.doesNotMatch(stdout, /kovo lab boot|stopped on purpose/)
       }

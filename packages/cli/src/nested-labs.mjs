@@ -22,15 +22,15 @@ import { markRead, readJob, runningJobs } from './background-job.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { labProjectName } from './lab-engine.mjs'
 import {
-  folderNow, hasNoStartRecord, hasOtherFolder, hasStartRecord, isStoppedByUser, isYesFor, labsToBringBack, leadsNow, startedLabFile,
-  wasStarted,
+  folderNow, hasNoStartRecord, hasOtherFolder, hasStartRecord, isStoppedByUser, isYesFor, labsToBringBack, leadsNow, placeAt,
+  startedLabFile, wasStarted,
 } from './lab-folders.mjs'
 import { labJobOf } from './lab-held-files.mjs'
 import { APP_FOLDER_VOLUME } from './lab-mount-policy.mjs'
 import { lastLine, PROJECT_LABEL } from './lab-network.mjs'
 import { labsToStart } from './lab-start-list.mjs'
 import { labFileOf, namedLabBoot } from './lab-state.mjs'
-import { labContainers, restLab, startOnlyThroughKovo, startsOnlyThroughKovo } from './lab-stop.mjs'
+import { isOn, labContainers, restLab, startOnlyThroughKovo, startsOnlyThroughKovo } from './lab-stop.mjs'
 import { stepsWithin } from './path-containment.mjs'
 import { loadSetupState } from './setup-state.mjs'
 import { startedEngine } from './stack-started.mjs'
@@ -558,6 +558,11 @@ export async function whyAsk(ctx, engineOf, home, repo, answer) {
   return isPlain ? null : whyNoBoot(ctx, engineOf, home, repo, answer)
 }
 
+/**
+ * Is that a question for the user? Else Kovo refuses, or does not know. @param {Off | Unknown | null} off @returns {off is Off}
+ */
+const isAsked = off => off !== null && off.kind !== 'elsewhere' && off.kind !== 'unknown'
+
 /** @param {Off | Unknown | null} off @returns {Extract<StartCheck, { kind: 'refused' }> | null} */
 const refusal = off => (off === null ? null : { kind: 'refused', reason: off.reason, fixes: off.kind === 'unknown' ? [] : off.fixes })
 
@@ -626,21 +631,50 @@ function otherFolderText(ctx, home, repo) {
 }
 
 /**
- * The question of a boot, thrown: whichever command reads the end of its job asks the user (`isQuestion`). What runs of a lab whose path
- * leads through a link stops first: nothing says that the app there is the lab's.
- * @param {Ctx} ctx @param {LabEngine} engine @param {string} home @param {string} repo @param {Off} off @param {string[]} said
- * @returns {Promise<never>}
+ * What the lab of `repo` may start with, right before its containers change: what took its time until then may have moved its path. Throws
+ * the question whether that is the lab's folder.
+ * @param {Ctx} ctx @param {LabEngine} engine @param {string} home @param {string} repo @param {SameApp | null} sameApp
+ * @returns {Promise<{ kind: 'here', place: import('./lab-folders.mjs').Place } | Extract<StartCheck, { kind: 'refused' }>>} `place`: from
+ *   before the look
  */
-async function askInstead(ctx, engine, home, repo, off, said) {
-  const stop = leadsNow(repo).links.length === 0 ? null : await restLab(ctx, engine, home, labProjectName(repo), 'ours')
+export async function placeToStart(ctx, engine, home, repo, sameApp) {
+  const place = placeAt(repo)
+  const why = await whyAsk(ctx, () => engine, home, repo, { sameApp })
+  if (isAsked(why)) return askInstead(ctx, engine, home, repo, why)
+  return refusal(why) ?? { kind: 'here', place }
+}
+
+/** That the folder at the path of a lab may have been the wrong one while the lab ran. */
+export const RAN_ON_DATA = "The app in that folder may have run on this lab's data"
+
+/**
+ * The question of a start, thrown: whichever command reads the end of its job asks the user (`isQuestion`). What runs of a lab whose path
+ * leads through a link stops first: nothing says that the app there is the lab's.
+ * @param {Ctx} ctx @param {LabEngine} engine @param {string} home @param {string} repo @param {Off} off @returns {Promise<never>}
+ */
+async function askInstead(ctx, engine, home, repo, off) {
+  const project = labProjectName(repo)
+  const isLed = leadsNow(repo).links.length > 0
+  const ran = isLed && (await maybeRuns(engine, project)) ? [`${RAN_ON_DATA}.`] : []
+  const stop = isLed ? await restLab(ctx, engine, home, project, 'ours') : null
   const stopped = stop?.kind === 'stopped' ? ['Kovo stopped the lab, and its data stays.'] : []
   const open = stop?.kind === 'failed'
     ? [`Kovo could not stop the lab (${redactText(stop.reason)}). Run \`${stopCommand(ctx, repo)}\`.`]
     : []
-  throw new CliError([off.reason, ...stopped, ...open, ...said].join(' '), {
+  throw new CliError([off.reason, ...ran, ...stopped, ...open].join(' '), {
     status: 'needs_human',
     remediation: off.fixes.map(({ text, command }) => ({ code: 'next_step', message: text, command })),
   })
+}
+
+/** Whether anything of a lab runs; also when Docker does not say. @param {LabEngine} engine @param {string} project */
+async function maybeRuns(engine, project) {
+  try {
+    return (await labContainers(engine, project)).some(isOn)
+  } catch (error) {
+    if (isQuestion(error)) throw error
+    return true
+  }
 }
 
 /**
@@ -664,15 +698,19 @@ export async function startApart(ctx, { engine, home, repo, otherFolder, sameApp
     warnings.push({ code: 'other_folder', message: otherFolderText(ctx, home, repo) })
   /** @returns {Promise<R>} */
   const run = async () => {
-    if (why !== null && otherFolder === 'start' && why.kind !== 'elsewhere' && why.kind !== 'unknown')
-      return askInstead(ctx, engine, home, repo, why, said)
+    if (otherFolder === 'start' && isAsked(why)) return askInstead(ctx, engine, home, repo, why)
     if (elsewhere !== null) return refused(elsewhere)
     if (failed.includes(repo)) return refused({ kind: 'refused', reason: 'Kovo did not start this lab.', fixes: [] })
     if (other !== null && otherFolder === 'refuse') return refused(other)
     const may = await mayRunHere(ctx, engine, home, repo, sameApp)
     return may.kind === 'refused' ? refused(may) : start()
   }
-  return withSaid(await run(), warnings)
+  try {
+    return withSaid(await run(), warnings)
+  } catch (error) {
+    if (isQuestion(error)) error.message = [error.message, ...said].join(' ')
+    throw error
+  }
 }
 
 /** @template {import('./lab-boot-result.mjs').LabBootResult} R @param {R} result @param {StartWarning[]} said @returns {R} */

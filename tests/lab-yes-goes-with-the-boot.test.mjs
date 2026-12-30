@@ -222,6 +222,7 @@ test('a boot job without a yes asks too, and stops what runs of the lab behind t
     pc.desk[kind]()
     pc.desk.link()
     assert.equal(pc.runs(pc.desk.project), true)
+    pc.starts.length = 0
     pc.desk.job(process.pid)
     const { task, startedAt } = readJob(pc.home, labJobName(pc.desk.repo))
     // The task of an older Kovo says nothing of a yes.
@@ -231,7 +232,9 @@ test('a boot job without a yes asks too, and stops what runs of the lab behind t
       ...{ sleep: async () => {}, stdout: () => {}, stderr: () => {} },
     })
     await runJobTask(ctx, pc.home, labJobName(pc.desk.repo), task, pc.h.setup, startedAt)
-    asks(pc, await pc.desk.boot(), pc.desk.repo)
+    const asked = await pc.desk.boot()
+    asks(pc, asked, pc.desk.repo)
+    assert.equal(saidOf(asked).split("may have run on this lab's data").length, 2, asked.stdout)
     pc.desk.isOff()
     assert.equal(pc.desk.place(), null)
 
@@ -403,7 +406,7 @@ for (const [what, wait] of Object.entries(WAITING)) {
       wait(pc)
       const place = pc.shop.place()
       pc.shutdown()
-      pc.shop.job(gone(), { sameApp })
+      pc.shop.job(gone(), { sameApp: sameApp && { repo: pc.shop.repo, ...sameApp } })
       const { envelope, stdout } = await pc.kovo('setup')
       assert.equal(envelope.status, 'needs_human', stdout)
       assert.deepEqual(envelope.data.live, { kind: 'lab_folder_unclear' })
@@ -411,6 +414,18 @@ for (const [what, wait] of Object.entries(WAITING)) {
     }
   })
 }
+
+test('kovo status tells of a killed boot, and setup starts it again with the yes that it had', async t => {
+  const pc = await computer(t)
+  pc.shop.isOlder()
+  pc.shutdown()
+  pc.shop.job(gone(), { sameApp: yesTo(pc.shop.repo) })
+  const status = await pc.kovo('status')
+  assert.match(status.data.message, /stopped before it finished/, status.stdout)
+  const answer = await pc.kovo('setup')
+  assert.equal(answer.data.complete, true, answer.stdout)
+  assert.deepEqual([pc.starts, pc.shop.place()], [[['boot', pc.shop.repo]], pc.shop.repo])
+})
 
 test('a boot job whose path leads elsewhere by the time it starts does not count the yes', async t => {
   const pc = await computer(t)

@@ -9,6 +9,7 @@ import { labEngine } from './lab-engine.mjs'
 import { PROJECT_LABEL } from './lab-network.mjs'
 import { labProjectOf } from './lab-scope.mjs'
 import { runningLabJobs, stopRunningLabs } from './lab-stop.mjs'
+import { askFirst } from './lab-without-record.mjs'
 import { closeMachineFolders, machineFolders } from './runtime/index.mjs'
 import { machineHere } from './runtime/own-machine.mjs'
 import { usersOwnInMachine } from './sandbox-stop.mjs'
@@ -60,7 +61,8 @@ async function stopLabs(ctx, config) {
 export async function closeSandboxFolders(ctx, config, scanUse, onRestart) {
   // Elsewhere there is nothing to look at, and asking for the engine would already open the dashboard's port.
   if (ctx.platform !== 'darwin' && ctx.platform !== 'win32') return { kind: 'nothing_to_do' }
-  const { engine } = await stackRuntime(ctx, config)
+  const runtime = await stackRuntime(ctx, config)
+  const { engine } = runtime
   const before = await machineFolders(ctx, engine)
   if (before.kind === 'none' || before.kind === 'not_checked') return { kind: 'nothing_to_do' }
   const machine = machineHere(ctx)
@@ -76,10 +78,12 @@ export async function closeSandboxFolders(ctx, config, scanUse, onRestart) {
     ? 'a lab is being started in it'
     : scanInTheWay(await scanUse()) ?? (await usersOwnInMachine(ctx, config, isKovos(config)))
   if (busy !== null) return leftOpen(busy, once)
+  // Before a lab stops for it.
+  askFirst(ctx, config.home)
   onRestart()
   const labRuns = await stopLabs(ctx, config)
   if (labRuns !== null) return leftOpen(labRuns, once)
-  const closed = await closeMachineFolders(ctx, engine)
+  const closed = await closeMachineFolders(ctx, config.home, runtime)
   if (closed.kind === 'blocked') return { kind: 'failed', reason: redactText(closed.reason), remediation: closed.remediation }
   // Docker starts a lab with a `restart:` policy again by itself, before it has its copy of the app.
   const again = await stopLabs(ctx, config)

@@ -3,7 +3,6 @@ import { existsSync } from 'node:fs'
 import * as fs from 'node:fs/promises'
 import { arch } from 'node:os'
 import { redactText } from '../fix-prompt.mjs'
-import { labsWithoutRecord } from '../lab-folders.mjs'
 import { outsideFetch } from '../outside-request.mjs'
 import { resolveHome } from '../rpc.mjs'
 import { loadSetupState, recordedSandbox, selectedLinuxEngine, setupStatePath } from '../setup-state.mjs'
@@ -65,21 +64,17 @@ function hostFor(ctx, interactive) {
     // Loaded here only: it is built on the stack commands, which run on this module.
     interruptedScans: async () => (await import('../sandbox-use.mjs')).interruptedScans(ctx, resolveHome(ctx)),
     serverReachesDocker: async () => (await import('../sandbox-use.mjs')).serverReachesDocker(ctx, resolveHome(ctx)),
-    beforeRestart: async () => (await oldLabs(ctx))?.beforeDockerRestart(ctx, resolveHome(ctx)),
+    beforeRestart: async () => (await oldLabs()).beforeDockerRestart(ctx, resolveHome(ctx)),
     // Setup's sandbox job asks the Kovo server; without it, whether a scan runs is not known.
     sandboxUse: ctx.sandboxUse ?? (async () => ({ project: '', scans: { kind: 'unknown', reason: 'nothing asked the Kovo server' } })),
   }
 }
 
 /**
- * Docker may start a lab together with itself of which Kovo does not know the folder: `../lab-without-record.mjs`, only when there is one.
- * Loaded here only: it is built on the stack commands, which run on this module.
- * @param {ReturnType<import('../util.mjs').createContext>} ctx
+ * Docker may start a lab together with itself of which Kovo does not know the folder. Loaded here only: it is built on the stack commands,
+ * which run on this module.
  */
-async function oldLabs(ctx) {
-  const { started, prepared } = labsWithoutRecord(resolveHome(ctx))
-  return started.length + prepared.length === 0 ? null : import('../lab-without-record.mjs')
-}
+const oldLabs = () => import('../lab-without-record.mjs')
 
 /**
  * The sandbox runtime of this system. Once its engine runs, the machine is no longer off (`own-machine.mjs`). Every start of Kovo's own
@@ -92,13 +87,13 @@ export function runtimeFor(ctx, interactive, onStart = () => {}) {
   /** @template {() => Promise<{ kind: string }>} F @param {F} start @returns {F} */
   const starting = start => /** @type {F} */ (async () => {
     const home = resolveHome(ctx)
-    const labs = await oldLabs(ctx)
-    await labs?.beforeDockerStart(ctx, home)
+    const labs = await oldLabs()
+    await labs.beforeDockerStart(ctx, home)
     onStart()
     const result = await start()
     if (result.kind === 'ready') {
       clearMachineOff(ctx)
-      await labs?.afterDockerStart(ctx, home, /** @type {ReadyRuntime} */ (result))
+      await labs.afterDockerStart(ctx, home, /** @type {ReadyRuntime} */ (result))
     }
     return result
   })
@@ -355,11 +350,18 @@ export async function machineSetToShare(ctx, engine) {
   return machine.kind === 'mac' ? macos.setToShareFolders(machine.host) : windows.setToShare(machine.host)
 }
 
-/** Start the machine {@link machineFolders} finds folders in anew, without them. @param {string} engine */
-export async function closeMachineFolders(ctx, engine) {
-  const machine = machineOfEngine(ctx, engine)
-  if (machine === null) throw new CliError(`Kovo has no machine of its own for the engine ${engine}.`)
-  return (machine.kind === 'mac' ? macos : windows).closeFolders(machine.host)
+/**
+ * Start the machine {@link machineFolders} finds folders in anew, without them. That starts its Docker too: Kovo asks before it and looks
+ * after it, as {@link runtimeFor} does. @param {string} home @param {ReadyRuntime} runtime of that machine
+ */
+export async function closeMachineFolders(ctx, home, runtime) {
+  const machine = machineOfEngine(ctx, runtime.engine)
+  if (machine === null) throw new CliError(`Kovo has no machine of its own for the engine ${runtime.engine}.`)
+  const labs = await oldLabs()
+  labs.beforeDockerRestart(ctx, home)
+  const closed = await (machine.kind === 'mac' ? macos : windows).closeFolders(machine.host)
+  if (closed.kind !== 'blocked') await labs.afterDockerStart(ctx, home, runtime)
+  return closed
 }
 
 /** The stack of a Kovo home without a setup runs on the system's Docker; Windows has none. @param {string} home */

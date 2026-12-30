@@ -69,7 +69,7 @@ import { probeEmulateCredentials } from './lab-emulate.mjs'
 import { lostStandInData } from './lab-stand-in-data.mjs'
 import { bringLabUp, diagnoseFailedUp, diagnoseStoppedFake, readServiceStates, serviceStates } from './lab-up-failure.mjs'
 import { settleLabVendors } from './lab-vendors.mjs'
-import { mayRunHere, otherPlace, startApart } from './nested-labs.mjs'
+import { mayRunHere, placeToStart, startApart } from './nested-labs.mjs'
 import { checkLabCompose } from './runtime/docker-tools.mjs'
 import { normalizeRemediation } from './setup-recovery.mjs'
 import { withAmount } from './terminal-progress.mjs'
@@ -415,6 +415,8 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
     const apart = await mayRunHere(ctx, engine, input.home, hostRoot, input.sameApp)
     return apart.kind === 'free' ? mayStartLab(ctx, engine, input.rpc, input.home, { project, projectId: record.projectId, model }) : apart
   }
+  const early = await placeToStart(ctx, engine, input.home, hostRoot, input.sameApp)
+  if (early.kind === 'refused') return { ...fail('start', 'kovo', [], early.reason), fixes: early.fixes }
   const alone = await beside()
   if (alone.kind === 'refused') return { ...fail('start', 'kovo', [], alone.reason), fixes: alone.fixes }
   const seeded = await onceSeeds()
@@ -449,9 +451,9 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
   const standsAgain = setStandingAside(input.home, project)
   const uncopied = await takeLabOut(engine, input.home, project)
   if (uncopied.kind === 'held') return fail('start', 'kovo', [], uncopied.reason)
-  const elsewhere = otherPlace(ctx, input.home, hostRoot, { sameApp: input.sameApp })
-  if (elsewhere !== null) return { ...fail('start', 'kovo', [], elsewhere.reason), fixes: elsewhere.fixes }
-  const begun = await beginStart(engine, input.home, project, hostRoot, spec.composeFile)
+  const here = await placeToStart(ctx, engine, input.home, hostRoot, input.sameApp)
+  if (here.kind === 'refused') return { ...fail('start', 'kovo', [], here.reason), fixes: here.fixes }
+  const begun = await beginStart(engine, input.home, project, hostRoot, spec.composeFile, here.place)
   if (begun.kind === 'failed') return fail('start', 'kovo', [], redactText(begun.reason))
   // The time the lab has to start, as in a boot: a long download, or a private copy that has to end first, uses up none of it.
   const deadline = ctx.now() + file.leftMs

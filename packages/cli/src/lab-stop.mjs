@@ -11,8 +11,8 @@ import { endJob, forgetEnded, runningJobs } from './background-job.mjs'
 import { BUILD_LABEL } from './lab-egress.mjs'
 import { labProjectName, RELAY_LABEL, stopInOrder } from './lab-engine.mjs'
 import {
-  clearStoppedByDown, clearStoppedByUser, dropRestoreOfOther, hasNoStartRecord, heldRestarts, heldSwaps, holdRestarts, holdSwaps,
-  isOwnFolder, labsToBringBack, markKeptByUninstall, markStoppedByDown, recordStart, rememberedLabFolders,
+  clearNotInDocker, clearStoppedByDown, clearStoppedByUser, dropRestoreOfOther, hasNoStartRecord, heldRestarts, heldSwaps, holdRestarts,
+  holdSwaps, isOwnFolder, labsToBringBack, markKeptByUninstall, markStoppedByDown, placeAt, recordStart, rememberedLabFolders,
 } from './lab-folders.mjs'
 import { dropEndedStarts, LAB_JOB_PREFIX, labJobOf } from './lab-held-files.mjs'
 import { LAB_PROJECT_PREFIX, lastLine, PROJECT_LABEL } from './lab-network.mjs'
@@ -46,9 +46,16 @@ import { isQuestion } from './util.mjs'
 export async function stopLab(ctx, engine, home, project) {
   const ended = await endLabJob(ctx, home, project)
   if (ended.kind === 'failed') return ended
-  const stop = await stopContainers(engine, project, 'dependents_first')
-  return held(engine, home, project, stop.kind === 'not_running' && ended.kind === 'ended' ? { kind: 'stopped' } : stop)
+  const stop = await stopAndHold(engine, home, project)
+  return stop.kind === 'not_running' && ended.kind === 'ended' ? { kind: 'stopped' } : stop
 }
+
+/**
+ * {@link stopLab} for what runs of a lab without its job: a job at work goes on, and starts the lab itself.
+ * @param {Engine} engine @param {string} home @param {string} project @returns {Promise<LabStop>}
+ */
+export const stopAndHold = async (engine, home, project) =>
+  held(engine, home, project, await stopContainers(engine, project, 'dependents_first'))
 
 /**
  * @param {Clock} ctx @param {string} home @param {string} project
@@ -268,14 +275,16 @@ const startsByPolicy = container => !isDead(container) && hasPolicy(container)
  * From now on no start of Docker or of the computer starts this lab, until {@link beginStart}. What runs of it goes on as it is; a lab
  * of which nothing runs starts only through Kovo ({@link startOnlyThroughKovo}).
  * @param {Engine} engine @param {string} home @param {string} project
- * @returns {Promise<{ runs: boolean, failure: string | null }>} `failure`: why that is not certain
+ * @returns {Promise<{ runs: boolean, isThere: boolean, failure: string | null }>} `isThere`: it has containers, as far as Kovo knows;
+ *   `failure`: why that is not certain
  */
 export async function holdLab(engine, home, project) {
   // First: after that no start of it is under way.
   const starts = await takeOffStartList(engine, project)
-  let runs = false
+  let [runs, isThere] = [false, true]
   try {
     const containers = await labContainers(engine, project)
+    isThere = containers.length > 0
     runs = containers.some(isOn)
     if (runs) await takeRestarts(engine, home, project, containers.filter(startsByPolicy))
     else await startOnlyThroughKovo(engine, home, project)
@@ -284,9 +293,9 @@ export async function holdLab(engine, home, project) {
   } catch (error) {
     // Docker is not on, because Kovo asks the user first: nothing can start the lab.
     if (isQuestion(error)) throw error
-    return { runs, failure: String(error?.message ?? error) }
+    return { runs, isThere, failure: String(error?.message ?? error) }
   }
-  return { runs, failure: starts.kind === 'failed' ? starts.reason : null }
+  return { runs, isThere, failure: starts.kind === 'failed' ? starts.reason : null }
 }
 
 /**
@@ -318,9 +327,11 @@ async function held(engine, home, project, stop) {
  * here is it written down whose folder that is, also when the user said so. When this fails, a lab that Kovo held is held again.
  * @param {Pick<Engine, 'docker'>} engine @param {string} home @param {string} project @param {string} repo
  * @param {string} labFile relative to `repo`
+ * @param {import('./lab-folders.mjs').Place} [place] what was at `repo` when Kovo looked whether the lab may start (`placeToStart`). That
+ *   is written down, so the look after the start finds a path that has come to lead elsewhere since
  * @returns {Promise<{ kind: 'begun' } | { kind: 'failed', reason: string }>}
  */
-export async function beginStart(engine, home, project, repo, labFile) {
+export async function beginStart(engine, home, project, repo, labFile, place = placeAt(repo)) {
   const [held, swaps] = [heldRestarts(home, project), heldSwaps(home, project)]
   let wasHeld = Object.keys(held).length > 0
   try {
@@ -347,8 +358,9 @@ export async function beginStart(engine, home, project, repo, labFile) {
     const open = failure === null ? '' : ` Docker may start the lab by itself, because Kovo could not prevent that: ${failure}`
     return { kind: 'failed', reason: `${error?.message ?? error}${open}` }
   }
-  dropRestoreOfOther(home, project, repo)
-  recordStart(home, project, repo, labFile)
+  clearNotInDocker(home, project)
+  dropRestoreOfOther(home, project, place)
+  recordStart(home, project, repo, labFile, place)
   clearStoppedByUser(home, project)
   clearStoppedByDown(home, project)
   return { kind: 'begun' }

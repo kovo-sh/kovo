@@ -61,8 +61,8 @@ import { assertNever, createContext, isQuestion } from './util.mjs'
 
 export { JOB_WAIT_MS } from './background-job.mjs'
 export {
-  bootSource, dropOutdatedReady, dropRuntimeReady, installRuntimeJob, labBootTask, labJobName, liveLabBoot, pollLabTask, pollTask,
-  waitsOnHuman, yesFor,
+  bootSource, dropOutdatedReady, dropRuntimeReady, installRuntimeJob, keepYes, labBootTask, labJobName, liveLabBoot, pollLabTask, pollTask,
+  throwQuestion, waitsOnHuman, yesFor,
 } from './setup-job-poll.mjs'
 export {
   askLeftQuestion, dropShownFailures, emitRunning, kovoFixes, LAB_BOOT, labBootEntry, labBootFixes, labData, labJobResult, labOutcome,
@@ -414,15 +414,13 @@ const serverRpc = (ctx, home, deps) =>
   connectedLabRpc(ctx, { connect: () => localConnection(ctx, home), remint: () => remintSession(ctx, home, deps) })
 
 /** @param {JobTask} task @returns {Promise<StartResult | LabJobResult | RuntimeJobResult>} */
-async function executeTask(caller, home, task, deps, onProgress, onSource) {
+async function executeTask(ctx, home, task, deps, onProgress, onSource) {
   if (task.kind === 'lab_boot') clearKeptByUninstall(home, labProjectName(task.repo))
-  // The command that started a boot has asked about the other labs, and its user has answered.
-  const ctx = task.kind === 'lab_boot' ? { ...caller, throughLink: /** @type {const} */ ('go_on') } : caller
   switch (task.kind) {
     case 'lab_boot': {
       // `kovo down` stopped Kovo with its machine, and a lab boots with a server only: the user did not have to start that first.
       const off = await offSinceDown(ctx, home)
-      // Before anything else of Kovo starts. The lab of this job is not among them.
+      // Before anything else of Kovo starts.
       await holdAndTell(ctx, () => deps.labEngine(ctx, home), home)
       if (off || serverOutdated(ctx, home)) {
         /** @type {Tell} */

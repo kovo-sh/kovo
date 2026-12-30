@@ -8,7 +8,7 @@ import { letLabsGoOn } from './lab-copy-leftovers.mjs'
 import { labVolumes, mountedVolumes } from './lab-down-volumes.mjs'
 import { LAB_PROJECT_PREFIX, RELAY_LABEL } from './lab-engine.mjs'
 import { removeLabExt } from './lab-ext-state.mjs'
-import { forgetStart } from './lab-folders.mjs'
+import { forgetStart, markNotInDocker } from './lab-folders.mjs'
 import { kovoContainer, lastLine, leaveLabNetworks, PROJECT_LABEL } from './lab-network.mjs'
 import { readLabRecord, recordPath } from './lab-record.mjs'
 import { takeOffStartList } from './lab-start-list.mjs'
@@ -84,6 +84,7 @@ export async function labDown(engine, home, project, buildCache) {
   }
   endLabCopy(home, project)
   forgetStart(home, project)
+  markNotInDocker(home, project)
   rmSync(recordPath(home, project), { force: true })
   removeLabCa(home, project)
   return { kind: 'down', project, removed }

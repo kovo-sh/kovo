@@ -768,41 +768,116 @@ for (const [how, { policy, limits = [0, 0], rest }] of Object.entries({
     }
   })
 
+/** When the path moves while a start prepares. `hooks`: what moves it. */
+const MOMENTS = {
+  'while Kovo prepares the lab': move => ({ onProgress: move }),
+  // The last thing before the start: Kovo asks its server about the addresses of the projects.
+  'at the last look before the start': move => ({
+    rpc: async method => {
+      move()
+      return method === 'workspaceData' ? { projects: [], openRuns: [] } : {}
+    },
+  }),
+}
 for (const start of ['boot', 'restore'])
-  test(`a ${start} whose path comes to lead elsewhere while it prepares does not count the user's yes`, async t => {
+  for (const [when, hooks] of Object.entries(MOMENTS))
+    test(`a ${start} whose path comes to lead elsewhere ${when} asks the user, and does not count the yes`, async t => {
+      const pc = apps(t)
+      const [desk] = await both(pc, 'desk')
+      const other = pc.app('other').repo
+      const record = join(pc.home, 'labs', `${desk.project}.started-in`)
+      // A lab of which no record at all is left is booted, never restored.
+      for (const keeps of start === 'boot' ? [true, false] : [true])
+        for (const runs of [true, false]) {
+          desk.isOlder()
+          if (!keeps) rmSync(join(pc.home, 'labs', `${desk.project}.json`), { force: true })
+          if (runs) desk.runs()
+          pc.calls.length = 0
+          const { sameApp } = desk.yes()
+          let moved = false
+          const move = () => {
+            if (!moved) {
+              renameSync(desk.repo, `${desk.repo}-before`)
+              symlinkSync(other, desk.repo)
+            }
+            moved = true
+          }
+          await assert.rejects(desk[start]({ sameApp, ...hooks(move) }), error => {
+            assert.equal(error.status, 'needs_human')
+            assert.match(error.message, /It leads to \S+other now\. Is that the app/)
+            assert.equal(error.message.includes("may have run on this lab's data"), runs)
+            assert.equal(
+              error.remediation[0].command,
+              `kovo lab boot --repo ${desk.repo} --same-app --json`,
+            )
+            return true
+          })
+          assert.equal(moved, true)
+          assert.deepEqual([pc.calls, existsSync(record)], [[], false])
+          isHeld(desk)
+          rmSync(desk.repo)
+          renameSync(`${desk.repo}-before`, desk.repo)
+        }
+      isReady(await desk[start](desk.yes()))
+      assert.equal(JSON.parse(readFileSync(record, 'utf8')).real, desk.repo)
+    })
+
+for (const start of ['boot', 'restore'])
+  test(`a ${start} whose path moves after the last look records the folder that Kovo looked at, and does not go on running`, async t => {
     const pc = apps(t)
     const [desk] = await both(pc, 'desk')
     const other = pc.app('other').repo
-    const record = join(pc.home, 'labs', `${desk.project}.started-in`)
-    // A lab of which no record at all is left is booted, never restored.
-    for (const keeps of start === 'boot' ? [true, false] : [true]) {
-      desk.isOlder()
-      if (!keeps) rmSync(join(pc.home, 'labs', `${desk.project}.json`))
-      pc.calls.length = 0
-      const before = structuredClone(desk.container())
-      const { sameApp } = desk.yes()
-      let moved = false
-      // The last thing before the start: Kovo asks its server about the addresses of the projects.
-      const rpc = async method => {
-        if (!moved) {
-          renameSync(desk.repo, `${desk.repo}-before`)
-          symlinkSync(other, desk.repo)
-        }
+    isReady(await desk.boot())
+    await stopRunningLabs(clock, pc.engine, pc.home, true)
+    desk.isOlder()
+    const { docker } = pc.engine
+    let moved = false
+    // Docker lets the containers start again.
+    pc.engine.docker = async (args, ...more) => {
+      if (args[1] === 'disconnect' && args.includes(NOT_THERE) && !moved) {
         moved = true
-        return method === 'workspaceData' ? { projects: [], openRuns: [] } : {}
+        renameSync(desk.repo, `${desk.repo}-before`)
+        symlinkSync(other, desk.repo)
       }
-      const result = await desk[start]({ sameApp, rpc })
-      assert.equal(moved, true)
-      assert.equal(result.kind, 'failed', JSON.stringify(result))
-      assert.match(result.hint, /It leads to \S+other now\. Is that the app/)
-      assert.deepEqual([pc.calls, existsSync(record)], [[], false])
-      assert.deepEqual(desk.container(), before)
-      rmSync(desk.repo)
-      renameSync(`${desk.repo}-before`, desk.repo)
+      return docker(args, ...more)
     }
-    isReady(await desk[start === 'boot' ? 'boot' : 'restore'](desk.yes()))
-    assert.equal(JSON.parse(readFileSync(record, 'utf8')).real, desk.repo)
+    const result = await desk[start](desk.yes())
+    assert.equal(moved, true)
+    assert.equal(result.kind, 'failed', JSON.stringify(result))
+    assert.ok(result.hint.includes(`leads to ${other} now, and led to ${desk.repo}`), result.hint)
+    assert.equal(desk.isRunning(), false)
+    const record = join(pc.home, 'labs', `${desk.project}.started-in`)
+    const { real, links } = JSON.parse(readFileSync(record, 'utf8'))
+    assert.deepEqual([real, links], [desk.repo, []])
   })
+
+test('a first boot whose path moves while Docker answers the last look does not go on running', async t => {
+  const pc = apps(t)
+  const [first, other] = ['first', 'other'].map(name => pc.app(name).repo)
+  const repo = join(pc.top, 'desk')
+  symlinkSync(first, repo)
+  const desk = pc.app('desk')
+  const { docker } = pc.engine
+  let [isPrepared, moved] = [false, false]
+  const { rpc } = MOMENTS['at the last look before the start'](() => (isPrepared = true))
+  // Docker has nothing of the lab, and with that answer the look ends.
+  pc.engine.docker = async (args, ...more) => {
+    const answer = await docker(args, ...more)
+    if (args[0] === 'volume' && isPrepared && !moved) {
+      moved = true
+      rmSync(repo)
+      symlinkSync(other, repo)
+    }
+    return answer
+  }
+  const result = await desk.boot({ rpc })
+  assert.equal(moved, true)
+  assert.equal(result.kind, 'failed', JSON.stringify(result))
+  assert.ok(result.hint.includes(`leads to ${other} now, and led to ${first}`), result.hint)
+  assert.equal(desk.isRunning(), false)
+  const record = join(pc.home, 'labs', `${desk.project}.started-in`)
+  assert.equal(JSON.parse(readFileSync(record, 'utf8')).real, first)
+})
 
 test('a nested lab that Kovo stops because both run starts only through Kovo', async t => {
   const pc = apps(t)

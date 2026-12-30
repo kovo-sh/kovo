@@ -15,7 +15,8 @@
  *
  * Kovo's server is a stand-in, and so is what a boot does around the containers; their start is the real one. The engine that restarts is
  * one of its own (`helpers/own-docker-engine.ts`): it restarts, and never that of this computer.
- * Runs only under `KOVO_REQUIRE_DOCKER_TESTS=1`, and then fails when there is no engine. It pulls one pinned image.
+ * Runs only under `KOVO_REQUIRE_DOCKER_TESTS=1`. The two tests without a restart then use the engine of this computer, and fail when
+ * there is none. The two with a restart skip, and say why, where this computer cannot run an engine of its own. It pulls one pinned image.
  */
 import assert from 'node:assert/strict'
 import {

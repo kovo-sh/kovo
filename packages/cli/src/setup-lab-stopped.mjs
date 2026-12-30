@@ -87,5 +87,5 @@ export async function askToStartLab(deps, home, { repo, off }) {
   const answer = await deps.ask(`${question} [y/N]\n> `)
   if (!/^y(es)?$/i.test(String(answer).trim())) return { kind: 'no' }
   clearStoppedByUser(home, project)
-  return { kind: 'yes', sameApp: off === null ? null : { real: off.now } }
+  return { kind: 'yes', sameApp: off === null ? null : { repo, real: off.now } }
 }

@@ -151,7 +151,7 @@ export async function runDoctor(ctx, flags) {
   const started = ctx.now()
   const config = resolveStackConfig(ctx, home, flags)
   // The checks below start Kovo's Docker, and each would take the question for its own failure.
-  await refuseThroughLink(ctx, home, null)
+  await refuseThroughLink(ctx, home)
   const paths = stackPaths(home)
   const haveCompose = existsSync(paths.compose)
   const probes = runtimeProbes(ctx, config)

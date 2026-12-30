@@ -134,7 +134,7 @@ import {
   bringLabUp, diagnoseFailedUp, diagnoseStoppedFake, leftRunning, readServiceStates, serviceStates,
 } from './lab-up-failure.mjs'
 import { checkVendorFakes, fakedVendorHosts, fakeVendorRoutes } from './lab-vendors.mjs'
-import { mayRunHere, startApart, stopLedElsewhere, whyAsk } from './nested-labs.mjs'
+import { mayRunHere, placeToStart, startApart, stopLedElsewhere } from './nested-labs.mjs'
 import { checkLabCompose } from './runtime/docker-tools.mjs'
 import { normalizeRemediation } from './setup-recovery.mjs'
 import { withAmount } from './terminal-progress.mjs'
@@ -428,6 +428,8 @@ async function bootLab(ctx, input, secrets, egress) {
     const apart = await mayRunHere(ctx, engine, input.home, repo, input.sameApp)
     return apart.kind === 'free' ? mayStartLab(ctx, engine, input.rpc, input.home, { project, projectId: knownId, model }) : apart
   }
+  const early = await placeToStart(ctx, engine, input.home, repo, input.sameApp)
+  if (early.kind === 'refused') return failed('start', 'kovo', [], early.reason, early.fixes)
   const alone = await beside()
   if (alone.kind === 'refused') return failed('start', 'kovo', [], alone.reason, alone.fixes)
   const seeded = await onceSeeds()
@@ -440,9 +442,9 @@ async function bootLab(ctx, input, secrets, egress) {
   // Waiting for a private copy to end uses up none of the lab's time.
   deadline += ctx.now() - outAt
   // The images took their time, and so can that copy: what is started is what the user said yes to.
-  const moved = await whyAsk(ctx, () => engine, input.home, repo, { sameApp: input.sameApp })
-  if (moved !== null) return failed('start', 'kovo', [], moved.reason, moved.kind === 'unknown' ? [] : moved.fixes)
-  const begun = await beginStart(engine, input.home, project, repo, shown)
+  const here = await placeToStart(ctx, engine, input.home, repo, input.sameApp)
+  if (here.kind === 'refused') return failed('start', 'kovo', [], here.reason, here.fixes)
+  const begun = await beginStart(engine, input.home, project, repo, shown, here.place)
   if (begun.kind === 'failed') return failed('start', 'kovo', [], redactText(begun.reason))
   egress.begun = true
   const mounts = labMounts(full.model, { root: labRoot, repo: repoDir, files: appFilesNow })
