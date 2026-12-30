@@ -211,7 +211,7 @@ for (const enforcesOwnership of [false, true]) {
       script: SCRIPT,
       args: { decoy: DECOY, decoyDigest: sha256(DECOY), factorDigest: sha256(FACTOR) },
     })
-    assert.equal(outcome.confirmed, !enforcesOwnership, outcome.hint ?? outcome.reasonCode)
+    assert.equal(outcome.confirmed, !enforcesOwnership, JSON.stringify(outcome))
     const settled = enforcesOwnership ? 'rejected' : 'confirmed'
     assert.ok((counters.get(`coding_prove.cross_account_enrollment.${settled}`) ?? 0) > 0)
   })
