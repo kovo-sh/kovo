@@ -121,7 +121,10 @@ describe('TP: a write that shares only the namespace id is shown, not dropped', 
   test('the open round: the write is told as a suspected grant and its raw exchange reaches the reviewer', () => {
     assert.ok(isGrantOnWire(SCOPED), 'the kernel reads the write as a grant')
     const s = round(SCOPED)
-    const reach = probeReachOf(s, s.facts.find(f => f.exchangeId === 'p')!)
+    const reach = probeReachOf(
+      s,
+      s.facts.find(f => f.exchangeId === 'p')!,
+    )
     assert.deepEqual(
       [reach.actor(SCOPED), reach.object(SCOPED), reach.onlyScope(SCOPED)],
       [false, true, true],
@@ -165,8 +168,7 @@ describe('TP: a write that shares only the namespace id is shown, not dropped', 
     ],
     ['two such writes', round(SCOPED, { beside: [{ ...SCOPED, exchangeId: 'w2' }] })],
   ]
-  for (const [name, s] of others)
-    test(name, () => assert.equal(outcomeOf(decide(s)), 'review'))
+  for (const [name, s] of others) test(name, () => assert.equal(outcomeOf(decide(s)), 'review'))
 })
 
 describe('CLEAN: what a recorded fact ties to the probe stays excluded', () => {
