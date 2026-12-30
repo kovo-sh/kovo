@@ -599,10 +599,27 @@ test('a landing suite that waits goes before a pre-queue one, even of a critical
   // No room: neither is placed, and only the landing's suite is waited for.
   waited(preQueue({ ...noRoom, ...criticalJob }).log, 'pick: pool_saturated', 'pre-queue')
   assert.deepEqual(waiters(), [])
-  const landing = l.landing(noRoom)
+  // What stands on the board as a refused pick is reported: its wait is still open then.
+  const seen = join(dirname(l.board), 'seen.json')
+  const spy = join(dirname(l.board), 'spy.mjs')
+  writeFileSync(
+    spy,
+    `import { readdirSync, readFileSync, writeFileSync } from 'node:fs'
+const [board, write] = [${JSON.stringify(l.board)}, process.stderr.write]
+process.stderr.write = function (text, ...rest) {
+  if (String(text).startsWith('POST_JOB_OFFLOAD host=none')) {
+    const rows = readdirSync(board).map(f => JSON.parse(readFileSync(board + '/' + f, 'utf8')))
+    writeFileSync(${JSON.stringify(seen)}, JSON.stringify(rows))
+  }
+  return write.call(this, text, ...rest)
+}
+`,
+  )
+  const landing = l.landing({ ...noRoom, NODE_OPTIONS: `--import=${spy}` })
   assert.ok(!landing.got.ok && landing.got.fault === 'infra', JSON.stringify(landing.got))
   waited(landing.stderr, 'pick: pool_saturated', 'landing')
-  const posted = waiters()
+  assert.deepEqual(waiters(), [], 'it gave up: nobody yields to it any more')
+  const posted = JSON.parse(readFileSync(seen, 'utf8')) as Record<string, unknown>[]
   assert.deepEqual(
     posted.map(w => [w.priority, w.job, w.nodes]),
     [['critical', 'merge-train-check', [NODE]]],

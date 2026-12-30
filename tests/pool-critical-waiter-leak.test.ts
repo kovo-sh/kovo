@@ -260,7 +260,11 @@ function offloadRig(nodes: readonly (Row | Error)[], cwd = ROOT) {
       if (at instanceof Error) throw at
       const pid = Number(args[args.indexOf('--lease-pid') + 1])
       const job = args[args.indexOf('--job') + 1]
-      const { decision, lease } = pickWithLeases([at], { job, leasePid: pid }, { store, env, board })
+      const { decision, lease } = pickWithLeases(
+        [at],
+        { job, leasePid: pid },
+        { store, env, board },
+      )
       const d = { ...decision, leaseId: lease?.id }
       return { status: 0, stdout: JSON.stringify(d), stderr: '' }
     },
