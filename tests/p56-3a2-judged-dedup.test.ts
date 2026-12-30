@@ -24,6 +24,7 @@ import type {
 import { ACQUITS, closeScan, onPath, probedBy, REVOKE, stripped } from './helpers/close-scan.ts'
 import { leadWitness, leadWitnessesOf } from './helpers/lead-witness.ts'
 import { NO_SOURCE_FACTS, WIRE_ONLY } from './helpers/review-offer.ts'
+import { ORIGIN as SCAN_ORIGIN } from './helpers/review-lead-premise-fixture.ts'
 import { rankedAbove } from './helpers/wire-dominance.ts'
 
 const under = (oracle: string, s: KernelInputSnapshotV1): KernelInputSnapshotV1 => ({
@@ -73,6 +74,34 @@ describe('one review per probe exchange', () => {
       assert.equal(run.wall, wallOf(2))
       assert.deepEqual(run.folded, [])
     }
+  })
+})
+
+describe('leads that recorded the very same exchanges', () => {
+  /** One actor reads the record twice, and both reads are on record; `probe` is the one the lead argues. */
+  const both = (probe: 'read-1' | 'read-2'): KernelInputSnapshotV1 => {
+    const other = fact(probe === 'read-1' ? 'read-2' : 'read-1', 'prober', 'GET', DOC, 200, {
+      responseBody: '{"id":7,"title":"Plan"}',
+    })
+    const s = attempt(probe, 'outranks', { extra: [other] })
+    return { ...s, facts: s.facts.map(f => ({ ...f, origin: SCAN_ORIGIN })) }
+  }
+
+  test('TP: another probe under another question is argued, even when the first is acquitted', async t => {
+    const s = await closeScan(t)
+    s.seal(both('read-1'))
+    s.seal(under('bola', both('read-2')))
+    const { argued } = await s.close(s.open(), 'complete', async () => ACQUITS)
+    const leads = s.leads().map(l => l.id)
+    assert.equal(leads.length, 2)
+    assert.deepEqual([...argued].sort(), [...leads].sort())
+  })
+
+  test('CLEAN: one probe under two questions still buys one review', async t => {
+    const run = await closeOver(t, [both('read-1'), under('bola', both('read-1'))])
+    assert.equal(run.leads.length, 2)
+    assert.equal(run.argued.length, 1)
+    assert.equal(run.folded.length, 1)
   })
 })
 

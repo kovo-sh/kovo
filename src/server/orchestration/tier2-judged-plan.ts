@@ -21,8 +21,8 @@ import {
 type DistinctReviews = Pick<Tier2JudgedPlan, 'leads' | 'settledChoices'>
 
 /**
- * `open` with one lead per probe exchange or evidence set its review would argue (`oneReviewPerProbeExchange`). Each
- * folded lead stays an internal one and leaves a `lead_deduplicated` event naming the review that covers it. A lead an earlier close acquitted
+ * `open` with one lead per probe exchange its review would argue (`oneReviewPerProbeExchange`). Each folded lead stays an
+ * internal one and leaves a `lead_deduplicated` event naming the review that covers it. A lead an earlier close acquitted
  * at `intakeHeadSha` covers none. A single lead has nothing to fold with, so none is settled here.
  */
 function* distinctReviewsOf(
@@ -48,7 +48,7 @@ function* distinctReviewsOf(
     reviewEvent(
       session,
       TIER2_JUDGED_EVENT.leadDeduplicated,
-      'Another review argues the probe exchange or the whole recorded evidence of this lead.',
+      'Another review argues the probe exchange of this lead.',
       { leadId: lead.id, reviewedAs: reviewedAs.id, probeExchangeId, ciExitPolicy: 0 },
     )
   return { leads, settledChoices }
