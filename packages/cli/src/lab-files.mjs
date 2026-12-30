@@ -51,10 +51,10 @@ export const markCopyDue = (home, project) => writeFileDurable(copyDueFile(home,
 /** The engine reads what `.kovo/` holds now. @param {string} home @param {string} project */
 export const clearCopyDue = (home, project) => rmSync(copyDueFile(home, project), { force: true })
 
-/** Every file under the repo's `.kovo/` with what changes when it is written or replaced. @param {string} repo */
+/** Every file under the repo's `.kovo/` with what changes when it is written or replaced; none without that folder. @param {string} repo */
 function labFileStamps(repo) {
   const root = join(repo, '.kovo')
-  if (!existsSync(root)) return ''
+  if (!existsSync(root) || !statSync(root).isDirectory()) return ''
   const names = readdirSync(root, { recursive: true, encoding: 'utf8' }).sort()
   return JSON.stringify(names.map(name => {
     const st = lstatSync(join(root, name), { bigint: true, throwIfNoEntry: false })
