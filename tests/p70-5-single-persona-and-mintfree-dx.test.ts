@@ -156,8 +156,8 @@ describe('the open work keeps one row per operation', () => {
     s.judge(CANCEL, 'max', 'intra_tenant_rbac')
     const rows = s.queue()
     assert.equal(s.open().length, 4)
-    // The bare path is an unsent write beside a `2xx`; the variants keep their own wire state, proved or not.
-    assert.deepEqual(rows, inOrder(s.open(), ['POST /orders/:id', APPROVE, CANCEL, 'GET /other']))
+    // The bare path is an unsent write, in turns with the rest; the variants keep their own wire state, proved or not.
+    assert.deepEqual(rows, inOrder(s.open(), [APPROVE, 'POST /orders/:id', CANCEL, 'GET /other']))
     const byOp = new Map(rows.map(r => [`${r.method} ${r.pathTemplate}`, r]))
     assert.deepEqual([...byOp.keys()].sort(), ['GET /other', 'POST /orders/:id', APPROVE, CANCEL])
     assert.deepEqual(byOp.get(APPROVE)?.answeringPersonas, { mia: [200] })
@@ -176,9 +176,9 @@ describe('the open work keeps one row per operation', () => {
       assert.deepEqual(names(s.queue()), [stated])
       s.source(CANCEL)
       const rows = s.queue()
-      // An unsent write on a path that answered `2xx` stands before the write one persona was served.
-      assert.deepEqual(names(rows), [CANCEL, stated])
-      assert.deepEqual(rows[0]?.answeringPersonas, {}, 'no request reached it')
+      // The unsent write takes its turn right after the write one persona was served.
+      assert.deepEqual(names(rows), [stated, CANCEL])
+      assert.deepEqual(rows[1]?.answeringPersonas, {}, 'no request reached it')
     })
 
   it('a variant judged in every family leaves under its own spelling, and its sibling stands', () => {
@@ -208,14 +208,14 @@ describe('the open work keeps one row per operation', () => {
     s.answer('POST /graphql#gql:query:orders', 'mia', 200)
     s.answer('POST /graphql#gql:mutation:approve', 'mia', 200)
     assert.equal(s.open().length, 6)
+    const first = 'POST /index.php?action=list'
     const served = [
-      'POST /index.php?action=list',
       'POST /index.php?action=edit',
       'POST /graphql#gql:query:orders',
       'POST /graphql#gql:mutation:approve',
     ]
-    const unsent = [APPROVE, 'GET /orders/:id']
-    assert.deepEqual(s.queue(), inOrder(s.open(), [...served, ...unsent]))
+    const inTurns = [first, APPROVE, ...served, 'GET /orders/:id']
+    assert.deepEqual(s.queue(), inOrder(s.open(), inTurns))
   })
 })
 

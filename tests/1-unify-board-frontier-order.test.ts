@@ -91,25 +91,24 @@ describe('the order of kovo-board open', () => {
     h.hop('GET /shared/7', 'bob', 200)
     h.declare('POST /refused')
     assert.deepEqual(h.names(), [
-      'GET /shared/:id', // two personas served, never proved
-      'DELETE /mine/:id', // unsent writes beside a 2xx
-      'PUT /shared/:id',
-      'POST /drafts', // one persona served, never proved: the write first
-      'GET /mine/:id',
-      'POST /refused', // everything else nobody was served, refused or unsent
-      'POST /alone',
-      'GET /unsent',
-      'PATCH /declares',
+      // Each served operation or read, then one write nobody was served.
+      ...['GET /shared/:id', 'DELETE /mine/:id'], // two personas served; unsent beside a 2xx
+      ...['POST /drafts', 'PUT /shared/:id'], // one persona served, the write first; beside a 2xx
+      ...['GET /mine/:id', 'POST /refused'], // one persona served; refused, nothing served beside it
+      ...['GET /unsent', 'POST /alone'], // neither was served nor has a served sibling
+      'PATCH /declares', // only an `Allow` header names it
     ])
   })
 
-  it('takes turns between resource families among the unsent writes beside a 2xx, spelled ones first', t => {
+  it('takes turns between resource families among the unsent writes beside a 2xx, spelled ones in turns with the rest', t => {
     const h = harness(t)
     const [a1, a2, b1] = ['PATCH /a/:id', 'DELETE /a/:id', 'DELETE /b/:id']
     h.declare('POST /c/:id', a1, a2, b1)
     for (const op of [a1, a2, b1]) h.spell(op)
     for (const path of ['/a/7', '/b/7', '/c/7']) h.hop(`GET ${path}`, 'ada', 200)
-    assert.deepEqual(h.names().slice(0, 4), [a1, b1, a2, 'POST /c/:id'])
+    const writes = h.names().filter(name => !name?.startsWith('GET '))
+    assert.deepEqual(writes, [a1, 'POST /c/:id', b1, a2])
+    assert.deepEqual(h.names().slice(0, 4), ['GET /a/:id', a1, 'GET /b/:id', 'POST /c/:id'])
   })
 
   it('a prove attempt that left a family open moves no row', t => {
@@ -136,8 +135,8 @@ describe('the order of kovo-board open', () => {
       .rows()
       .map(([name, ...facts]) => [name, facts.filter(f => f.startsWith('sibling2xxPersonas='))])
     assert.deepEqual(shown, [
-      ['DELETE /mine/:id', ['sibling2xxPersonas=bob']],
       ['GET /mine/:id', []],
+      ['DELETE /mine/:id', ['sibling2xxPersonas=bob']],
       ['POST /alone', []],
     ])
   })

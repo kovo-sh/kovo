@@ -223,7 +223,7 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       '(input_execution in both: settled for the input proved, open for the others there); ' +
       'otherPersonas: answered there, never 2xx; ' +
       'unsent_mutating_ops: discovered state-changing operations no request has reached; ' +
-      'sibling2xxPersonas: not declared admin, answered 2xx by another operation on the same path; ' +
+      'sibling2xxPersonas: answered 2xx by another operation on the same path; ' +
       'get_only_paths: GET was sent there and no state-changing method was; ' +
       'unsent_allowed_methods: methods the Allow header of a 405 / OPTIONS answer named that no request used there; ' +
       'unplaced_graphql_operations: schema root fields counted in declared_spec_ops whose serving path no answered ' +

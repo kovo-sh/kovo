@@ -138,7 +138,7 @@ export class RunSurfaceAdapter {
   /** Every tapped hop by operation: what the run drew before a round (`RouteLedgerDelta.prior`). */
   private readonly priors: RoutePriorIndex
   private readonly codeGraph: CodeGraphFrontier
-  private readonly siblings: MethodSiblingFrontier
+  private readonly siblings = new MethodSiblingFrontier()
   private readonly personas: readonly string[]
   /** Declared rank per persona id (`null`: none declared, so it orders no pair). */
   private readonly ranks: ReadonlyMap<string, number | null>
@@ -164,7 +164,6 @@ export class RunSurfaceAdapter {
     this.counter = o.counter
     this.codeGraph = new CodeGraphFrontier(o.counter)
     this.settlement = new RouteLedgerSettlement(target, o.counter)
-    this.siblings = new MethodSiblingFrontier(o.personas)
     this.personas = o.personas.map(p => p.id)
     this.ranks = new Map(
       o.personas.map(p => [p.id, declaredPersonaRank({ ...p, role: p.role ?? null })]),

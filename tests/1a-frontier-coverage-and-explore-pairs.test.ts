@@ -131,10 +131,10 @@ describe('a signed-out redirect', () => {
     s.explore('DELETE /orders/7', 'anonymous', 302, { to: '/welcome' })
     assert.equal(wireStateOf(s.item('DELETE /orders/:id')), 'unsent_write_beside_2xx')
     assert.deepEqual(s.order(), [
-      'DELETE /orders/:id',
-      'PATCH /orders/:id',
       'PUT /profile',
+      'DELETE /orders/:id',
       'GET /orders/:id',
+      'PATCH /orders/:id',
     ])
   })
 

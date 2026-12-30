@@ -230,15 +230,16 @@ describe('2. redirects', () => {
     assert.deepEqual(flags, [undefined, true])
   })
 
-  it('a redirected read stands beside the reads served to one persona, ahead of unsent work', t => {
+  it('a redirected read stands beside the reads served to one persona, ahead of unsent reads, in turns with unsent writes', t => {
     const s = run(t)
-    s.adapter.declareSource([{ method: 'POST', pathTemplate: '/unsent' }])
+    s.adapter.declareSource(['GET', 'POST'].map(method => ({ method, pathTemplate: '/unsent' })))
     s.send('GET /moved', 302, { location: '/new' })
     s.send('GET /served', 200)
     assert.deepEqual(s.states(), [
       'GET /served single_persona_read_unproved',
-      'GET /moved redirected_read_unproved',
       'POST /unsent unsent_write',
+      'GET /moved redirected_read_unproved',
+      'GET /unsent unsent_read',
     ])
   })
 })

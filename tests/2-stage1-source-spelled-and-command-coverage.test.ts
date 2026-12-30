@@ -130,8 +130,8 @@ describe('unsent_mutating_ops order', () => {
     const unsent = h.unsent()
     assert.deepEqual(unsent.slice(0, 4), [
       'PATCH /resource/:id',
-      'POST /resource',
       'DELETE /phantom/:id',
+      'POST /resource',
       'POST /phantom-x',
     ])
     assert.equal(unsent.length, words.length + 3, 'no row is dropped')
