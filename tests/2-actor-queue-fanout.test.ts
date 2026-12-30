@@ -404,7 +404,10 @@ describe('prompt facts, never gates', () => {
     const s = surface()
     s.answer('GET /summary', 'mia', 200)
     const work = () => ({ ...s.adapter.tally().openWork, openLeadsCount: 0 })
-    assert.equal(renderOpenWorkCounts(work()), 'unproved_2xx_reads=1 unproved_input_execution=1 unproved_header_contract=1')
+    assert.equal(
+      renderOpenWorkCounts(work()),
+      'unproved_2xx_reads=1 unproved_input_execution=1 unproved_header_contract=1',
+    )
     s.answer('POST /summary', 'mia', 201)
     const counts =
       'untried_2xx_writes=1 unsettled_2xx_writes=1 unproved_2xx_reads=1 unproved_input_execution=2 ' +

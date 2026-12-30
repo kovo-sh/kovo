@@ -86,23 +86,14 @@ function checkedRoutePolicy(spec: RouteOracleSpec): RoutePolicy & Pick<RouteRow,
     )
   const { proofFamily } = row
   if (
-    PLANE_OF_FAMILY[proofFamily] !== spec.effectPlane ||
-    (proofFamily === 'authz' && spec.nonAuthz)
+    (proofFamily === 'authz' && (spec.nonAuthz || spec.effectPlane !== 'state')) ||
+    (proofFamily === 'input_execution' && spec.effectPlane !== 'sink_boundary') ||
+    (proofFamily === 'cross_site') !== (spec.effectPlane === 'cross_site_boundary')
   )
     throw new TypeError(
       `oracle routing: route "${spec.canonicalName}" cannot answer proofFamily ${proofFamily}`,
     )
   return { ...policy, proofFamily }
-}
-
-/** Where the effect that answers each family's question shows. */
-const PLANE_OF_FAMILY: Readonly<Record<ProofFamily, RouteEffectPlane>> = {
-  authz: 'state',
-  protocol_state: 'state',
-  usage_limit: 'state',
-  cross_site: 'cross_site_boundary',
-  input_execution: 'sink_boundary',
-  header_contract: 'sink_boundary',
 }
 
 const ORACLE_ROUTES: readonly ProveOracleRoute[] = Object.freeze(

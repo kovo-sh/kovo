@@ -432,7 +432,9 @@ describe('7. the surface gap digest', () => {
     s.settle('POST /orders', { kind: 'policy_sealed', outcome: 'open' }, 'effect_policy_open')
     s.sourceRoutes.noteShellCommand(['cat', ...FILES])
     assert.equal(
-      renderWorkerEvents(s.push(['w1'], [])).split('\n').at(-1),
+      renderWorkerEvents(s.push(['w1'], []))
+        .split('\n')
+        .at(-1),
       `${DIGEST} active_children=0 open_work(unproved_input_execution=1 unproved_header_contract=1 ` +
         'untried_input_execution_writes=1 untried_header_contract_writes=1)',
       'an access seal settles no other family',

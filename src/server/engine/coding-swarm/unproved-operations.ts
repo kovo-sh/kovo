@@ -48,7 +48,10 @@ export type AskedProofFamily = (typeof OPEN_ON_EVERY_OPERATION)[number]
  * - `object`: who may reach the served object, for the persona the probe was sent as.
  */
 export type SettledClaim =
-  | { readonly scope: 'operation'; readonly family: Exclude<ProofFamily, 'authz' | 'input_execution'> }
+  | {
+      readonly scope: 'operation'
+      readonly family: Exclude<ProofFamily, 'authz' | 'input_execution'>
+    }
   | { readonly scope: 'input'; readonly family: 'input_execution' }
   | { readonly scope: 'object'; readonly family: 'authz'; readonly persona: string }
 
@@ -213,19 +216,9 @@ const personasAnswered = (
 ): string[] => personasDrawing(liveAnswersOf(answers), is)
 
 function settledClaimOf(family: ProofFamily, persona: string): SettledClaim {
-  switch (family) {
-    case 'authz':
-      return { scope: 'object', family, persona }
-    case 'input_execution':
-      return { scope: 'input', family }
-    case 'header_contract':
-    case 'cross_site':
-    case 'protocol_state':
-    case 'usage_limit':
-      return { scope: 'operation', family }
-    default:
-      return assertNever(family, 'ProofFamily')
-  }
+  if (family === 'authz') return { scope: 'object', family, persona }
+  if (family === 'input_execution') return { scope: 'input', family }
+  return { scope: 'operation', family }
 }
 
 /**
@@ -288,7 +281,11 @@ function servedIdVariantsOf(
     const elsewhere = [...sets.values()]
       .flat()
       .filter(name => !wireObservedServedIdParams.includes(name))
-    return { wireObservedServedIdParams, ...own, settled: settledCoverageOf(own, inputsOf(elsewhere)) }
+    return {
+      wireObservedServedIdParams,
+      ...own,
+      settled: settledCoverageOf(own, inputsOf(elsewhere)),
+    }
   })
 }
 
@@ -350,9 +347,7 @@ function settledCoverageOf(
     claims.flatMap(c => (c.scope === 'object' ? [canonicalPersonaId(c.persona)] : [])),
   )
   const tried = new Set(
-    o.proofs
-      .filter(p => p.verdict.kind !== 'host_unarmed')
-      .flatMap(p => proofFamiliesOf(p.oracle)),
+    o.proofs.filter(p => p.verdict.kind !== 'host_unarmed').flatMap(p => proofFamiliesOf(p.oracle)),
   )
   const served = o.answers.filter(a => is2xx(a.status))
   const unjudgedPersonas = [...new Set(served.map(a => a.persona))].filter(
@@ -569,7 +564,10 @@ export function unprovedOperationsOf(
     const asSpelled = standsAsSpelled(mounted)
     const named = asSpelled
       ? [{ operation, variants: own }]
-      : mounted.map(m => ({ operation: m.operation, variants: variantsOf(m.record, origin, m.operation) }))
+      : mounted.map(m => ({
+          operation: m.operation,
+          variants: variantsOf(m.record, origin, m.operation),
+        }))
     if (o.sources.length > 0 || isServed(o))
       for (const { operation: at, variants } of named) {
         const declaredBy = declarers.get(placeOf(origin, at.key)) ?? []
@@ -641,9 +639,7 @@ export const openOpOf = ({ method, pathTemplate }: OpenOperationRow): string =>
 
 /** The rows of `open` answered `2xx`. */
 export const openServedOf = (open: readonly OpenOperationRow[]): OpenOperationRow[] =>
-  open.filter(
-    ({ personaCoverage: c }) => c === 'cross_persona_2xx' || c === 'single_persona_2xx',
-  )
+  open.filter(({ personaCoverage: c }) => c === 'cross_persona_2xx' || c === 'single_persona_2xx')
 
 /** The writes among `open` answered `2xx`, each with a family no prove round reached a verdict on. */
 export const untriedWritesOf = (open: readonly OpenOperationRow[]): OpenOperationRow[] =>

@@ -284,7 +284,10 @@ describe('served2xxRoutes', () => {
     s.register(['GET /api/users modules/Billing/InvoiceController.php:3'])
     assert.deepEqual(servedOf(s), joined, 'both spellings of one route are one operation')
     for (const line of [before, s.progress()]) {
-      assert.match(line, / open_work\((unproved_2xx_reads=1 unproved_input_execution=1 unproved_header_contract=1 )?unread_siblings=3 in 2 dirs\)/)
+      assert.match(
+        line,
+        / open_work\((unproved_2xx_reads=1 unproved_input_execution=1 unproved_header_contract=1 )?unread_siblings=3 in 2 dirs\)/,
+      )
       assert.doesNotMatch(line, /served2xx|modules/)
     }
   })
