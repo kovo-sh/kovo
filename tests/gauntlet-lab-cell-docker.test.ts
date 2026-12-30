@@ -16,7 +16,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { after, describe, test } from 'node:test'
-import { promisify } from 'node:util'
+import { inspect, promisify } from 'node:util'
 import type { GauntletReport } from '../scripts/lib/flash-gauntlet/gate.mts'
 import { LAB_CELL_COUNTER } from '../scripts/lib/flash-gauntlet/lab-cell.mts'
 import {
@@ -212,7 +212,7 @@ describe('gauntlet lab cells (docker)', { skip, concurrency: 2 }, () => {
       const card = `/api/prepaid-cards/${(JSON.parse(made.body) as { id: string }).id}`
       const port = runner.forkPortFor(runId, labRunAttachScope(false, cell.server.origin))
       const forked = await port.fork(t.signal, FRESH_STATE)
-      assert.equal(forked.kind, 'forked', JSON.stringify(forked))
+      assert.equal(forked.kind, 'forked', inspect(forked)) // it holds a BigInt
       if (forked.kind !== 'forked') return
       const fork = { ...live, origin: forked.fork.origin }
       const debit = await send(fork, `${card}/debits`, { as: ada, body: { amount: 40 } })
