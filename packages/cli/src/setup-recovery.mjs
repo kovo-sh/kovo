@@ -7,22 +7,13 @@ import { keyReceived } from './model-key-state.mjs'
 import { dropPendingKey, isPidAlive, pendingKeyRecord, readSignInState, waitingResult } from './openrouter-signin.mjs'
 import { resolveConnection } from './rpc.mjs'
 import { joinNotices, restartNotice } from './runtime/sick-vm.mjs'
-import { isPassed, loadSetupState, SKIPPABLE_STEPS, STEP_COMMANDS, stoppedData } from './setup-state.mjs'
+import { isPassed, loadSetupState, remediation, RESUME, SKIPPABLE_STEPS, STEP_COMMANDS, stoppedData } from './setup-state.mjs'
 import { recordSignInFailure, signInFailureMessage } from './signin-failure.mjs'
-import { resolveStackConfig } from './stack.mjs'
+import { resolveStackConfig } from './stack-engine.mjs'
 import { assertNever, CliError } from './util.mjs'
 
+export { remediation, RESUME }
 export const STEP_COMMAND_RESUME = 'kovo setup --json'
-export const RESUME = 'kovo setup --json --resume'
-export const remediation = (text, command = RESUME) => ({ text, command })
-/**
- * The same `kovo …` command with `--json` (a `--json` invocation's remediation keeps the agent on the JSON contract).
- * @param {string | null} command @returns {string | null}
- */
-export function withJsonFlag(command) {
-  if (typeof command !== 'string' || !command.startsWith('kovo ')) return command
-  return command.split(' ').includes('--json') ? command : `${command} --json`
-}
 export const normalizeRemediation = items =>
   items.map(item => remediation(item.text ?? item.title ?? item.why, item.command))
 export const completed = details => ({ kind: /** @type {const} */ ('done'), details })

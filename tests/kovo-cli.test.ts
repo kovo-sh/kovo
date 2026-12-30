@@ -6,7 +6,7 @@
  */
 import assert from 'node:assert/strict'
 import { execFile, spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import type { IncomingMessage, Server, ServerResponse } from 'node:http'
 import { tmpdir } from 'node:os'
@@ -138,6 +138,90 @@ async function fakeKovo(t: { after: (fn: () => void) => void }, handlers: Handle
   const port = (server.address() as { port: number }).port
   return { url: `http://127.0.0.1:${port}`, port, calls, pairingCalls }
 }
+
+// --- What a command loads -------------------------------------------------------------------------
+
+/** The code of a module without its comments, where types are named with `import('…')` too. */
+const codeOf = (file: string) => readFileSync(file, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '')
+/** An `import(…)` of the module itself, not one in the text of a program that another process runs. */
+const LATE_IMPORT = /(?<![\w.'"`])import\(/
+
+test('version, help and a mistyped command load the module of no command', () => {
+  const commands = [...codeOf(join(PKG_DIR, 'src', 'cli.mjs')).matchAll(/import\('\.\/([^']+)'\)/g)].map(m => m[1]!)
+  assert.ok(['setup.mjs', 'stack.mjs', 'persona.mjs', 'guide.mjs'].every(name => commands.includes(name)), commands.join())
+  const script = `
+    import { registerHooks } from 'node:module'
+    const loaded = []
+    registerHooks({ load: (url, context, next) => (loaded.push(url), next(url, context)) })
+    const { runCli } = await import(process.argv[1])
+    const quiet = { stdout: () => {}, stderr: () => {} }
+    const codes = []
+    for (const line of ['--version', '--help', 'persona --help', 'persona test --help', 'presona list', 'persona tset'])
+      codes.push(await runCli(line.split(' '), quiet))
+    console.log(JSON.stringify({ loaded, codes }))`
+  const cliModule = pathToFileURL(join(PKG_DIR, 'src', 'cli.mjs')).href
+  const child = spawnSync(process.execPath, ['--input-type=module', '-e', script, cliModule], { encoding: 'utf8' })
+  assert.equal(child.status, 0, child.stderr)
+  const { loaded, codes } = JSON.parse(child.stdout) as { loaded: string[]; codes: number[] }
+  assert.deepEqual(codes, [0, 0, 0, 0, 1, 1])
+  assert.ok(loaded.includes(cliModule), 'the list has the files of this start')
+  assert.deepEqual(commands.filter(name => loaded.includes(pathToFileURL(join(PKG_DIR, 'src', name)).href)), [])
+})
+
+test('nothing but the start of a command imports a module later', () => {
+  const src = join(PKG_DIR, 'src')
+  const late = (readdirSync(src, { recursive: true }) as string[])
+    .filter(name => name.endsWith('.mjs') && LATE_IMPORT.test(codeOf(join(src, name))))
+  // `cli.mjs` calls the two loaders, `loadOffAnswer` and `loadVendorServices`, before a command starts. `self-install.mjs` has the
+  // Kovo it found in `~/.kovo` write its own launcher.
+  assert.deepEqual(late.sort(), ['cli.mjs', 'lab-vendor-catalog.mjs', 'rpc.mjs', 'self-install.mjs'])
+})
+
+test('a command that waits while an upgrade replaces the installed files ends as it would have; a broken install is told by Node.js', async t => {
+  const dir = tempDir(t)
+  const [install, home] = [join(dir, 'cli'), join(dir, '.kovo')]
+  const src = join(install, 'src')
+  for (const part of ['bin', 'src', 'assets', 'package.json']) cpSync(join(PKG_DIR, part), join(install, part), { recursive: true })
+  let asked = 0
+  // The server goes away in the middle of the request, and the files of the command are those of another version by then.
+  const server = createServer(req => {
+    asked += 1
+    for (const name of readdirSync(src, { recursive: true }) as string[])
+      if (name.endsWith('.mjs')) writeFileSync(join(src, name), "throw new Error('a file of another version')\n")
+    req.socket.destroy()
+  })
+  await new Promise<void>(done => server.listen(0, '127.0.0.1', done))
+  t.after(() => {
+    server.closeAllConnections()
+    server.close()
+  })
+  const { port } = server.address() as { port: number }
+  mkdirSync(home)
+  // `kovo setup` made this home, so an answer about a server that is gone asks first whether `kovo down` stopped it.
+  writeFileSync(join(home, 'setup-state.json'), '{}')
+  writeFileSync(join(home, 'kovo-cli.json'), JSON.stringify({ port }))
+  const env = { HOME: dir, USERPROFILE: dir, KOVO_TOKEN: TOKEN }
+  const kovo = (...args: string[]): Promise<{ code: number; stdout: string; stderr: string }> =>
+    promisify(execFile)(process.execPath, [join(install, 'bin', 'kovo.mjs'), ...args], { cwd: dir, env }).then(
+      said => ({ code: 0, ...said }),
+      error => error,
+    )
+  const list = ['persona', 'list', '--project', PROJECT_ID, '--json']
+  const ended = await kovo(...list)
+  assert.ok(asked > 0, 'the files were replaced while the command waited')
+  assert.equal(ended.code, 1, ended.stderr)
+  const envelope = JSON.parse(ended.stdout)
+  assert.equal(envelope.status, 'error')
+  assert.match(envelope.data.message, /^Cannot reach Kovo at http:\/\/127\.0\.0\.1:/)
+  assert.equal(envelope.remediation[0].command, 'kovo setup --json')
+
+  cpSync(join(PKG_DIR, 'src'), src, { recursive: true })
+  rmSync(join(src, 'persona.mjs'))
+  const broken = await kovo(...list)
+  assert.equal(broken.code, 1)
+  assert.equal(broken.stdout, '')
+  assert.match(broken.stderr, /ERR_MODULE_NOT_FOUND/)
+})
 
 // --- Package hygiene ------------------------------------------------------------------------------
 
