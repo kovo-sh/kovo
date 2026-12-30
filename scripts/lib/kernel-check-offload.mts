@@ -237,7 +237,8 @@ export function runKernelCheck(s: KernelCheckSpec): KernelCheckRun {
     if (!status.ok || !head.ok || !head.out)
       return { where: 'unplaced', cause: 'routing', reason: 'candidate worktree state unreadable' }
     const baseRef = status.out ? snapshotWorktree(s.cwd, s.env) : head.out
-    const out = offloadWithCapacityWait(s, () => runOnPoolNodeAtRef({ ...remote, baseRef }))
+    const wait = { ...s, jobKind: KERNEL_CHECK_JOB_KIND }
+    const out = offloadWithCapacityWait(wait, () => runOnPoolNodeAtRef({ ...remote, baseRef }))
     return out.where === 'remote' ? { where: 'remote', result: unframe(out.result) } : out
   } catch (err) {
     return {

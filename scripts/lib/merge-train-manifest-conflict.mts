@@ -329,14 +329,14 @@ function runOnRowHost(
     )
   }
   let tool = attested()
-  const run = { label: host.label, cwd: wt, env, timeoutMs: KERNEL_REVIEW_CHILD_TIMEOUT_MS, say }
+  const { label, jobKind } = host
+  const run = { label, jobKind, cwd: wt, env, timeoutMs: KERNEL_REVIEW_CHILD_TIMEOUT_MS, say }
   const out = offloadWithCapacityWait({ ...run, clock: wallClock }, () => {
     tool = attested()
     return runOffloadedPostJobCommand({
       ...run,
       argv: tool.argv,
       writes: host.writes,
-      jobKind: host.jobKind,
       requiredCap: host.requiredCap,
       runLocal: (_attested, cwd) => {
         // the raw tool: spawnSync observes its exit directly

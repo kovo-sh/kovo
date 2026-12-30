@@ -71,7 +71,8 @@ export type JobDoneHeavyCall = Omit<JobDoneHeavySpec, 'scheduler' | 'clock'>
  */
 function placeJobDoneHeavy(s: JobDoneHeavySpec): OffloadOutcome {
   const { label, jobKind } = JOB_DONE_HEAVY[s.kind]
-  const wait = { label, cwd: s.cwd, env: s.env, timeoutMs: s.timeoutMs, clock: s.clock, say: s.say }
+  const { cwd, env, timeoutMs, clock, say } = s
+  const wait = { label, jobKind, cwd, env, timeoutMs, clock, say }
   return offloadWithCapacityWait(wait, () =>
     runOffloadedPostJobCommand({
       label,
