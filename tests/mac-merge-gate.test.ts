@@ -1,0 +1,335 @@
+/**
+ * Tests-only machines in a merge gate (scripts/lib/tests-only-gate.mts), over the real gate engine, placement, lease
+ * ledger, `remote-gate` and batch delivery with a scripted ssh (helpers/mac-gate-rig.ts). A file such a machine proved
+ * runs nowhere else; every other file it was handed is decided by a pool node; nothing it does fails a gate.
+ */
+import assert from 'node:assert/strict'
+import { existsSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { describe, test } from 'node:test'
+import { createBatchDispatch } from '../scripts/lib/gate-batch-dispatch.mts'
+import { gateLogHostRuns } from '../scripts/lib/gate-worker-health-evidence.mts'
+import { harvestShardFlakeRows } from '../scripts/lib/flake-ledger-sink.mts'
+import { failingTestFilesFromGateLog } from '../scripts/lib/merge-batch-main-red.mts'
+import { openFiles, type SuiteCases } from '../scripts/lib/tests-only-failures.mts'
+import { RESULT_MARKER } from '../scripts/lib/tests-only-trust.mts'
+import {
+  BATCHES,
+  type GateNodeScript,
+  HEADS,
+  MAC_HEAD,
+  macGateRig,
+} from './helpers/mac-gate-rig.ts'
+import {
+  FILES,
+  fanoutRig,
+  LINUX,
+  MAC,
+  MAC_ENTRY,
+  type NodeScript,
+  PRIMARY,
+  ranOn,
+  type RigRun,
+} from './helpers/tests-only-fanout-rig.ts'
+
+type Rig = ReturnType<typeof macGateRig>
+type Gate = Awaited<ReturnType<Rig['gate']>>
+type Script = NodeScript | GateNodeScript
+
+const [M0 = '', M1 = ''] = MAC_HEAD
+/** Both pool nodes ask for their first batch once `when`, so the machine is sure to get its share. */
+const pool = (when: GateNodeScript['pullAfter'], more: GateNodeScript = {}) => ({
+  [PRIMARY]: { pullAfter: when, ...more },
+  [LINUX]: { pullAfter: when, ...more },
+})
+const onPool = (runs: readonly RigRun[]) => [...ranOn(runs, PRIMARY), ...ranOn(runs, LINUX)]
+const share = (g: Gate) => {
+  const m = /^MAC_SHARES node=(\S+) handed=(\d+) proven=(\d+) open=(\d+)$/m.exec(g.log)
+  assert.ok(m, g.log)
+  return { node: m[1], handed: Number(m[2]), proven: Number(m[3]), open: Number(m[4]) }
+}
+const provenIn = (g: Gate): string[] => {
+  const files = /^MAC_PROVEN node=\S+ files=(\S+)$/m.exec(g.log)?.[1] ?? '-'
+  return files === '-' ? [] : files.split(',')
+}
+const green = (g: Gate) => {
+  assert.deepEqual([g.r.ok, g.r.unavailable], [true, false], `${g.log}\n${g.stderr}`)
+  // Every selected file is proven there or passed on a pool node, exactly once.
+  assert.deepEqual([...provenIn(g), ...onPool(g.runs)].sort(), FILES)
+}
+/** Nothing in the gate log reads as a run, a failure or a flake of the machine. */
+const noTrace = (rig: Rig, g: Gate) => {
+  const runs = gateLogHostRuns(g.log, g.r.host, 'a'.repeat(40))
+  assert.ok(runs.length > 0 && runs.every(r => r.node !== MAC))
+  assert.deepEqual(harvestShardFlakeRows(g.log), { rows: [], malformed: 0, noHost: 0 })
+  const state = [String(rig.env.KOVO_STATE_DIR), String(rig.env.KOVO_GATE_STATE_DIR)]
+  for (const dir of state) assert.ok(!existsSync(join(dir, 'flake-ledger.jsonl')))
+}
+/** The machine's health rows (its remote runs that passed or never gave a verdict; never a failed test file). */
+const healthRows = (rig: Rig): string[] => {
+  const path = join(String(rig.env.KOVO_GATE_STATE_DIR), 'gate-worker-health.jsonl')
+  if (!existsSync(path)) return []
+  return readFileSync(path, 'utf8')
+    .split('\n')
+    .filter(l => l.includes(MAC))
+}
+
+describe('a gate with a tests-only machine', { concurrency: 4 }, () => {
+  test('it proves its batches, from the short end: they run nowhere else and the gate passes', async t => {
+    const rig = macGateRig(t)
+    const g = await rig.gate(pool('mac-started'))
+    green(g)
+    const mac = ranOn(g.runs, MAC)
+    assert.deepEqual(mac.slice(0, 2), MAC_HEAD, 'the last queued batch is its first')
+    assert.deepEqual([...provenIn(g)].sort(), [...mac].sort())
+    assert.deepEqual(share(g), { node: MAC, handed: mac.length, proven: mac.length, open: 0 })
+    assert.equal(g.r.host, `sharded:${PRIMARY}+${LINUX}`, 'it is no shard of the gate')
+    assert.match(g.log, / K=2 weights=rig-primary:1.00,rig-linux:1.00 /)
+    assert.match(g.log, /\[sharded-gate\] PASS/)
+    noTrace(rig, g)
+    assert.deepEqual(rig.record(), [])
+  })
+
+  test('it fails a file while pool nodes still pull: the file goes back in the queue, passes, and is kept off', async t => {
+    const rig = macGateRig(t)
+    const g = await rig.gate({ ...pool('mac-gone'), [MAC]: { fail: [M0] } })
+    green(g)
+    assert.equal(share(g).open, 1)
+    assert.ok(onPool(g.runs).includes(M0))
+    assert.doesNotMatch(g.log, /SHARD_GATE_OPEN_FILES/)
+    assert.match(g.log, new RegExp(`^MAC_OPEN node=${MAC} red=${M0} skipped=- unrun=- log=`, 'm'))
+    assert.deepEqual(failingTestFilesFromGateLog(g.log), [])
+    noTrace(rig, g)
+    assert.deepEqual(healthRows(rig), [])
+    const rows = rig.record().map(r => [r.file, r.why, r.first.node, r.first.os, r.second.os])
+    assert.deepEqual(rows, [[M0, 'failed', MAC, 'darwin', 'linux']])
+
+    // Its content is the same in the next gate: the machine gets the other file of that batch only.
+    const again = await rig.gate({ ...pool('mac-gone'), [MAC]: { fail: [M0] } })
+    green(again)
+    assert.equal(ranOn(again.runs, MAC)[0], M1)
+    assert.ok(!ranOn(again.runs, MAC).includes(M0))
+    assert.equal(share(again).open, 0)
+  })
+
+  test('every pool shard got END while it still held files: a new shard on a pool node runs the open one', async t => {
+    const rig = macGateRig(t)
+    const holdEnd = [`${PRIMARY}:gate`, `${LINUX}:gate`]
+    const g = await rig.gate({ ...pool('mac-started'), [MAC]: { skip: [M0], holdEnd } })
+    green(g)
+    assert.match(g.log, /SHARD_GATE_OPEN_FILES shard=3\/3@\S+ after=rig-mac files=1/)
+    const last = g.runs.filter(r => r.kind === 'gate' && r.phase === 'start').at(-1)
+    assert.deepEqual(last?.files, [M0], 'exactly the open file')
+    assert.deepEqual(
+      rig.record().map(r => [r.file, r.why]),
+      [[M0, 'skipped']],
+    )
+    noTrace(rig, g)
+  })
+
+  test('the file fails on the pool node too: the gate is red with that output', async t => {
+    const rig = macGateRig(t)
+    const holdEnd = [`${PRIMARY}:gate`, `${LINUX}:gate`]
+    const fail = { fail: [M0] }
+    for (const script of [
+      { ...pool('mac-gone', fail), [MAC]: fail },
+      { ...pool('mac-started', fail), [MAC]: { ...fail, holdEnd } },
+    ] satisfies Record<string, Script>[]) {
+      const g = await rig.gate(script)
+      assert.deepEqual([g.r.ok, g.r.unavailable], [false, false], g.log)
+      assert.deepEqual(failingTestFilesFromGateLog(g.log), [M0])
+      assert.match(g.log, /AssertionError on rig-(primary|linux)/)
+      assert.doesNotMatch(g.log, /boom on rig-mac/)
+      assert.ok(gateLogHostRuns(g.log, '', 'a').every(r => r.node !== MAC))
+    }
+    assert.deepEqual(rig.record(), [], 'a failure on both is the branch’s')
+  })
+
+  test('it is lost in the middle: every file it was handed runs on the pool', async t => {
+    const rig = macGateRig(t)
+    const g = await rig.gate({ ...pool('mac-gone'), [MAC]: { die: true } })
+    green(g)
+    const { handed, proven, open } = share(g)
+    assert.ok(handed > MAC_HEAD.length, 'it had pulled a batch')
+    assert.deepEqual([proven, open], [0, handed])
+    assert.deepEqual(onPool(g.runs).sort(), FILES)
+    assert.deepEqual(rig.record(), [], 'no result says nothing about a file')
+    noTrace(rig, g)
+  })
+
+  const row = (file: string, over: Partial<SuiteCases> = {}): SuiteCases => ({
+    ...{ file, ok: true, tests: 2, pass: 2, skipped: 0, reason: '' },
+    ...over,
+  })
+  const forged: Readonly<Record<string, NodeScript>> = {
+    'two result lines': { prints: { stdout: `${RESULT_MARKER}{"ok":true}\n` } },
+    'a file it was not handed': { rows: { [M1]: row(FILES[0]!) } },
+    'one file twice, red and then green': {
+      fail: [M0],
+      rows: { [M0]: row(M0, { ok: false, pass: 1 }), [M1]: row(M0) },
+    },
+    'more passes than cases': { rows: { [M1]: row(M1, { pass: 3 }) } },
+  }
+  for (const [what, mac] of Object.entries(forged))
+    test(`its receipt names ${what}: it proves nothing`, async t => {
+      const rig = macGateRig(t)
+      const g = await rig.gate({ ...pool('mac-gone'), [MAC]: mac })
+      green(g)
+      assert.equal(share(g).proven, 0, g.log)
+    })
+
+  test('no pool node can run the open file: no verdict, never green', async t => {
+    const rig = macGateRig(t)
+    const holdEnd = [`${PRIMARY}:gate`, `${LINUX}:gate`]
+    const mac = { fail: [M0], holdEnd }
+    const g = await rig.gate({ ...pool('mac-started', { loseOpen: 1 }), [MAC]: mac })
+    assert.deepEqual([g.r.ok, g.r.unavailable], [false, true], g.log)
+    assert.match(g.log, /INCONCLUSIVE/)
+    // A pool node that is gone altogether sends the whole gate to one node, as for any shard.
+    const gone = await rig.gate({ ...pool('mac-started', { loseOpen: 255 }), [MAC]: mac })
+    assert.equal(gone.result, null, gone.log)
+    assert.match(gone.log, /SINGLE_NODE_GATE/)
+    assert.deepEqual(rig.record(), [])
+  })
+
+  test('the only pool shard is the coordinator’s own worktree: it runs the open file after its shard', async t => {
+    const rig = macGateRig(t, { probes: { [PRIMARY]: null, [LINUX]: null } })
+    const mac = { fail: [M0], holdEnd: ['local:gate'] }
+    const script = { local: { pullAfter: 'mac-started' }, [MAC]: mac } as const
+    const g = await rig.gate(script, { local: rig.local })
+    assert.deepEqual([g.r.ok, g.r.unavailable], [true, false], `${g.log}\n${g.stderr}`)
+    assert.deepEqual([...provenIn(g), ...ranOn(g.runs, 'local')].sort(), FILES)
+    assert.equal(ranOn(g.runs, 'local').at(-1), M0)
+  })
+
+  test('a pool shard fails while the machine runs: it is stopped, and the log shows the unfinished work', async t => {
+    const rig = macGateRig(t)
+    const holdEnd = ['nobody:gate']
+    const fail = { headAfterMac: true, fail: HEADS[0]! }
+    const g = await rig.gate({ ...pool('mac-gone'), [PRIMARY]: fail, [MAC]: { holdEnd } })
+    assert.deepEqual([g.r.ok, g.r.unavailable], [false, false], g.log)
+    assert.deepEqual(failingTestFilesFromGateLog(g.log), HEADS[0])
+    assert.equal(share(g).proven, 0)
+    const [, done, planned] = /batches=(\d+)\/(\d+)/.exec(g.log) ?? []
+    assert.ok(Number(done) < Number(planned), 'no reader takes this gate for a full run')
+  })
+})
+
+describe('who joins', { concurrency: 4 }, () => {
+  const alone = (g: Gate) => {
+    assert.deepEqual([g.r.ok, g.r.unavailable], [true, false], `${g.log}\n${g.stderr}`)
+    assert.deepEqual(onPool(g.runs).sort(), FILES)
+    assert.deepEqual(ranOn(g.runs, MAC), [])
+    assert.doesNotMatch(g.log, /MAC_/)
+  }
+
+  test('a batch that touches the kernel lane, by its folder or by the manifest: none', async t => {
+    const rig = macGateRig(t)
+    for (const file of ['src/server/kernel/a.ts', 'src/server/verdict.ts']) {
+      rig.batch({ [file]: 'export const a = 1\n' })
+      const g = await rig.gate({})
+      alone(g)
+      assert.match(
+        g.stderr,
+        new RegExp(`TESTS_ONLY_GATE_SKIPPED reason=kernel_branch files=${file}`),
+      )
+    }
+  })
+
+  test('files that name Docker, KVM or the kernel corpus never go there', async t => {
+    const rig = macGateRig(t)
+    rig.batch({
+      [FILES[9]!]: '// KOVO_REQUIRE_DOCKER_TESTS\n',
+      [FILES[7]!]: "readFileSync('/dev/kvm')\n",
+      [FILES[6]!]: "join(ROOT, 'tests/parity/corpus')\n",
+    })
+    const g = await rig.gate(pool('mac-gone'))
+    green(g)
+    const mac = ranOn(g.runs, MAC)
+    assert.deepEqual(mac.slice(0, 2), [FILES[8], FILES[5]], 'the rest of a batch still goes there')
+    for (const i of [6, 7, 9]) assert.ok(!mac.includes(FILES[i]!))
+  })
+
+  test('gateDisabled keeps the machine out of gates, silently, and in the pre-queue check', async t => {
+    const off = (rig: Pick<Rig, 'env'>) => {
+      const { nodes } = JSON.parse(String(rig.env.KOVO_COMPUTE_POOL)) as {
+        nodes: { name: string }[]
+      }
+      const marked = nodes.map(n => (n.name === MAC_ENTRY.name ? { ...n, gateDisabled: true } : n))
+      rig.env.KOVO_COMPUTE_POOL = JSON.stringify({ nodes: marked })
+    }
+    const rig = macGateRig(t)
+    off(rig)
+    const g = await rig.gate({})
+    alone(g)
+    assert.doesNotMatch(g.stderr, /TESTS_ONLY|tests-only|MAC_/)
+    const check = fanoutRig(t)
+    off(check)
+    const { out, runs, stderr } = await check.fanout({})
+    assert.ok(out.kind === 'conclusive' && out.value.result.ok, stderr)
+    assert.ok(ranOn(runs, MAC).length > 0, stderr)
+  })
+
+  test('only the machine is free: the gate has no node, and nothing runs there', async t => {
+    const rig = macGateRig(t, { probes: { [PRIMARY]: null, [LINUX]: null } })
+    const g = await rig.gate({})
+    assert.deepEqual([g.r.ok, g.r.unavailable], [false, true])
+    assert.deepEqual(g.runs, [])
+  })
+
+  test('a gate that waits for a second pool node still gets the machine', async t => {
+    // Online and admitted, but without memory for a shard: the gate records its demand and starts on one node.
+    const full = '0.00 0.00 64 268435456 2097152 1 1 1 0'
+    const rig = macGateRig(t, { probes: { [LINUX]: full } })
+    const g = await rig.gate(pool('mac-gone'))
+    assert.match(g.log, /SHARD_GATE_DEMAND nodes=1/)
+    green(g)
+    assert.ok(share(g).proven > 0)
+  })
+
+  test('a nearly drained queue: it takes none', async t => {
+    const rig = macGateRig(t)
+    const g = await rig.gate(
+      {},
+      {
+        heads: [FILES.slice(0, 4), FILES.slice(4, 8)],
+        batches: [FILES.slice(8)],
+      },
+    )
+    alone(g)
+  })
+})
+
+test('the queue: the short end goes out without barred files, and what comes back is next', async () => {
+  const d = createBatchDispatch([], BATCHES, async () => true)
+  const may = (f: string) => f !== FILES[9] && f !== FILES[7]
+  assert.equal(
+    d.takeShort(may, () => false),
+    null,
+  )
+  assert.deepEqual(
+    d.takeShort(may, () => true),
+    [FILES[8]],
+  )
+  assert.deepEqual(d.pending().at(-1), [FILES[9]], 'the barred file stays queued')
+  assert.equal(d.sideBatches(), 0)
+  assert.deepEqual(
+    d.takeShort(may, () => true),
+    [FILES[6]],
+  )
+  assert.equal(d.sideBatches(), -1)
+  d.giveBack([[FILES[6]!]])
+  assert.equal(d.sideBatches(), 0)
+  assert.deepEqual(d.pending()[0], [FILES[6]])
+  d.stop()
+  assert.equal(
+    d.takeShort(may, () => true),
+    null,
+  )
+})
+
+test('openFiles: two rows for one file prove nothing', () => {
+  const ok = { file: 'a', ok: true, tests: 1, pass: 1, skipped: 0, reason: '' }
+  assert.deepEqual(openFiles({ ok: true, suites: [ok] }, ['a']), [])
+  assert.equal(openFiles({ ok: true, suites: [ok, ok] }, ['a'])[0]?.why, 'unrun')
+})

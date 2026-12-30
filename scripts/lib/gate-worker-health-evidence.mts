@@ -15,6 +15,8 @@
  *     A pass on another tree (the base re-run, a bisect half or solo gate without
  *     the culprit) says nothing about X: the failing tree differs;
  *   - neither otherwise.
+ * A tests-only machine's share of a gate (tests-only-gate.mts) is no run here: a file that fails there and passes on a pool
+ * node is expected, so the gate log holds none of its output and gives it no section.
  * `flush()` appends one `gate_run` row per per-host gate run and returns the hosts left drained.
  */
 import { existsSync, readFileSync } from 'node:fs'

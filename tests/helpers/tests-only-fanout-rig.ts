@@ -51,13 +51,18 @@ export interface NodeScript {
   readonly loseRetries?: boolean
   /** Its streamed run finishes its first list only after `<node>:<kind>` has started. */
   readonly holdFor?: string
+  /** Its streamed run is lost right after its first batch: no receipt. */
+  readonly die?: boolean
+  /** Its streamed run prints its receipt only after `<node>:<kind>` ended as often as nodes are named here. */
+  readonly holdEnd?: readonly string[]
   /** Its first test run kills this process. */
   readonly kill?: number
   /** Printed as it is before its receipt, on stdout and on stderr. */
   readonly prints?: { readonly stdout?: string; readonly stderr?: string }
 }
 export interface RigRun {
-  readonly kind: 'checks' | 'stream' | 'retry'
+  /** `gate`: a merge-gate shard (mac-gate-rig.ts). */
+  readonly kind: 'checks' | 'stream' | 'retry' | 'gate'
   readonly node: string
   readonly files: readonly string[]
   /** `end`: it reached its own end (a cancelled run has none). */
@@ -107,7 +112,13 @@ if (kind === 'stream') {
     if (batch[0] === 'END') break
     files.push(...batch)
     console.log('[gate-batch] DONE ' + token + ' ' + n)
+    if (me.die) process.kill(process.pid, 'SIGKILL')
   }
+  if (me.holdEnd) until(me.holdEnd, () => {
+    const ended = readFileSync(${JSON.stringify(runs)}, 'utf8').split('\\n').filter(Boolean).map(l => JSON.parse(l))
+      .filter(r => r.phase === 'end').map(r => r.node + ':' + r.kind)
+    return me.holdEnd.every(e => ended.includes(e))
+  })
 }
 const hit = (rule, file) => (rule === 'first' ? file === first : (rule ?? []).includes(file))
 const suites = files.map(file => {
