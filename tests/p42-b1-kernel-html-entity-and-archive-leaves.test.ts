@@ -180,12 +180,17 @@ function request(
     anonExportDenied: 'anonExport',
     anonSourceDenied: 'anonSource',
     anonSourceDeniedAfter: 'anonAfter',
-    outsiderSourceDenied: 'outSource',
-    outsiderExportDenied: 'outExport',
     target: { kind: 'sub_capability' },
     otherWrites: [],
     exportMint: { kind: 'sync' },
-    probeCustody: { kind: 'anonymous' },
+    probeCustody: {
+      kind: 'anonymous',
+      scope: {
+        kind: 'cross_tenant_refused',
+        outsiderSourceDenied: 'outSource',
+        outsiderExportDenied: 'outExport',
+      },
+    },
   }
 }
 

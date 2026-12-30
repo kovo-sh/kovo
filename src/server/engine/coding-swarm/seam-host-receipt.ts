@@ -47,6 +47,7 @@ import {
 } from '../../verify/confirmed-finding-copy.ts'
 import type { FindingSink } from '../../verify/finding-sink.ts'
 import { resolveOracleRoute } from '../../verify/coding-prove/index.ts'
+import { confirmedPairingOf } from '../../verify/coding-prove/oracle-spec-compile.ts'
 import { spec as BROWSER_CSRF_ROUTE } from '../../verify/coding-prove/oracles/browser_csrf.route.ts'
 import { carrierSlot } from '../../verify/coding-prove/prove-exchange-custody.ts'
 import { routeSettlesNonAuthz } from '../../verify/coding-prove/prove-oracle-routing.ts'
@@ -615,7 +616,7 @@ function persistHostConfirmedReceipt(
     oobEventIds,
     actor: target.actor,
     tenancy: kernelCustodyTenancyOf({
-      pairing: route?.spec.personas ?? null,
+      pairing: route === null ? null : confirmedPairingOf(route.spec),
       authzRoute: route !== null && !routeSettlesNonAuthz(route),
       actor: target.actor,
       method: wireVerb,

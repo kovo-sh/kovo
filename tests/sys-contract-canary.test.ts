@@ -250,7 +250,7 @@ test('live worker prompts and schemas advertise one registry catalog to each ver
     // the host primitive that adds the missing principal.
     assert.deepEqual(factLines.slice(-3), [
       'Unwitnessed capability (distinct_tenants): cross_tenant_read, cross_tenant_write, tenancy_handle_squat, ' +
-        'exported_artifact_download, egress_exfil, dual_tenant_abac',
+        'egress_exfil, dual_tenant_abac',
       'Unwitnessed capability (ranked_same_tenant_pair): intra_tenant_rbac, sensitive_disclosure',
       'An unwitnessed pairing needs another principal: on an SSO / OIDC sign-in target, mint one now with ' +
         'kovo.users.anon.loginAs({ label, steps }).',

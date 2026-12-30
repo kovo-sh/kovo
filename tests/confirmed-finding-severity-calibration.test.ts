@@ -23,6 +23,7 @@ import {
   type KernelCustodyActor,
   type KernelCustodyTenancy,
 } from '../src/server/verify/confirmed-finding-copy.ts'
+import { settledQuestionOf } from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
 import { createRecordingFindingSink } from './helpers/finding-sink-fake.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
@@ -169,7 +170,15 @@ function tenancyLog(attacker: Persona, owner: Persona): HostFactLog {
   return log
 }
 
-async function persistTenancy(t: TestContext, attacker: Persona, owner: Persona) {
+async function persistTenancy(
+  t: TestContext,
+  attacker: Persona,
+  owner: Persona,
+  route: { readonly oracle: string; readonly vulnClass: string } = {
+    oracle: 'cross_tenant_read',
+    vulnClass: 'bola',
+  },
+) {
   const labEnv = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
   const dataDir = mkdtempSync(join(tmpdir(), 'kovo-severity-calibration-'))
   const storage = new Store(dataDir)
@@ -187,8 +196,7 @@ async function persistTenancy(t: TestContext, attacker: Persona, owner: Persona)
     secrets: [],
   })
   const ref = persist({
-    oracle: 'cross_tenant_read',
-    vulnClass: 'bola',
+    ...route,
     confirmed: true,
     reasonCode: 'kernel_confirmed',
     exchangeIds: ['ex_plant', 'ex_probe', 'ex_reread'],
@@ -218,6 +226,19 @@ describe('seam host receipt -> real FindingSink -> sqlite finding row', () => {
       cvssScore: 7.7,
       primitive: 'bola',
     })
+  })
+
+  it('an outsider download of an export, on a route one persona may call, keeps its cross-tenant receipt and review scope', async t => {
+    const oracle = 'exported_artifact_download'
+    const { outcome } = await persistTenancy(
+      t,
+      { actor: 'alice', tenant: 'tenant-a', privilege: 'member' },
+      { actor: 'bob', tenant: 'tenant-b', privilege: 'owner' },
+      { oracle, vulnClass: 'auth_bypass' },
+    )
+    assert.equal(outcome.receipt.receipt.resourceTenant, 'tenant-b')
+    assert.equal(outcome.receipt.receipt.actorTier, 'low_privilege')
+    assert.deepEqual(settledQuestionOf(oracle), { kind: 'access_control', actor: 'cross_tenant' })
   })
 
   it('same-tenant twin (non-sensitive read) persists no tenant crossing and stays Medium', async t => {

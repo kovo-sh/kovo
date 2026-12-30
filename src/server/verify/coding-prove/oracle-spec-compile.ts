@@ -72,6 +72,8 @@ export interface RouteOracleSpec {
   readonly settlement: ProveSettlementKind
   /** Route persona pairing: `cross_tenant` needs two attested tenants (Run facts flags it on single-tenant runs). */
   readonly personas: PersonaPairing
+  /** The pairing every confirm of the route crossed, when stricter than `personas` ({@link confirmedPairingOf}). */
+  readonly confirmedPairing?: PersonaPairing
   /** The origin isolation the route's verdict needs (its row's declaration; `prove-quiet-window.ts` reads it). */
   readonly isolation: IsolationClaim
   /** Whether the route settles a non-AuthZ class (its row's declaration; `routeSettlesNonAuthz` reads it). */
@@ -114,6 +116,11 @@ export interface V8FamilyOracleSpec {
 }
 
 export type OracleSpec = RouteOracleSpec | V8FamilyOracleSpec
+
+/** The persona pairing a confirm of the route crossed (its tenancy receipt and review scope read it). */
+export const confirmedPairingOf = (
+  spec: Pick<RouteOracleSpec, 'personas' | 'confirmedPairing'>,
+): PersonaPairing => spec.confirmedPairing ?? spec.personas
 
 const words = (s: string): string[] => s.split(/\s+/).filter(Boolean)
 /** Whether a mint kind may be a dialect premise (`SDK_MINT_SPECS` `dialectPremise`, owned by the registry). */

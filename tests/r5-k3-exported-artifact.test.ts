@@ -121,12 +121,17 @@ function request(rows: readonly Row[], patches: Patches, o: Partial<Request>): R
     anonExportDenied: 'anonExport',
     anonSourceDenied: 'anonSource',
     anonSourceDeniedAfter: 'anonAfter',
-    outsiderSourceDenied: 'outSource',
-    outsiderExportDenied: 'outExport',
     target: { kind: 'sub_capability' },
     otherWrites: [],
     exportMint: { kind: 'sync' },
-    probeCustody: { kind: 'anonymous' },
+    probeCustody: {
+      kind: 'anonymous',
+      scope: {
+        kind: 'cross_tenant_refused',
+        outsiderSourceDenied: 'outSource',
+        outsiderExportDenied: 'outExport',
+      },
+    },
     ...o,
   }
 }
@@ -143,7 +148,13 @@ const crossTenant = (url: string, patches: Patches = {}): Request =>
     patches,
     {
       target: { kind: 'auth_gated_resource_id' },
-      probeCustody: { kind: 'outsider_tenant', anonProbeDenied: 'anonProbe', tenantEdges: [] },
+      probeCustody: {
+        kind: 'outsider_tenant',
+        anonProbeDenied: 'anonProbe',
+        tenantEdges: [],
+        outsiderSourceDenied: 'outSource',
+        outsiderExportDenied: 'outExport',
+      },
     },
   )
 /** A queued export whose `202` answers `triggerBody`; the owner polls `pollPath`, which names the file. */

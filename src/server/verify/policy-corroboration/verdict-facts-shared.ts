@@ -21,6 +21,7 @@ import {
   routesOfLabel,
   type ProveOracleDescriptor,
 } from '../coding-prove/prove-oracle-routing.ts'
+import { confirmedPairingOf } from '../coding-prove/oracle-spec-compile.ts'
 
 /**
  * What a review was opened on. A reviewer never states it: it is what a stated `restrictionBasis` is checked against.
@@ -572,7 +573,7 @@ export const factScopeOf = (vulnClass: string): FactScope =>
 export const reviewedContractOf = (vulnClass: string): string => termsOfClass(vulnClass).contract
 
 function routeActorScopeOf(route: ProveOracleDescriptor): ReviewActorScope {
-  const pairing = route.spec.personas
+  const pairing = confirmedPairingOf(route.spec)
   switch (pairing) {
     case 'cross_tenant':
       return 'cross_tenant'

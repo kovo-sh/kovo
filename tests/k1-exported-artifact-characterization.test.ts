@@ -7,8 +7,7 @@
  *    `tests/parity/corpus/r305-k1-*-fp.json` cases (`exportedArtifactPins`) and are replayed here with their reasons.
  *  - KNOWN DEBT, owner-spelled publish: when the public path repeats only words the owner already sent, the same
  *    intentional publication confirms.
- *  - KNOWN DEBT, sealer write floor: a grant write that is in the ledger but missing from `otherWrites` is not noticed.
- *    The live producer declares every such write itself, so this is a gap in the sealer's own defence.
+ *  - Sealer write floor: a grant write that is in the ledger but missing from `otherWrites` rejects like a declared one.
  *
  * The `KNOWN DEBT` assertions record current behaviour, not desired behaviour. The kernel change that closes a gap
  * flips its assertion to the rejection in the same reviewed diff.
@@ -120,12 +119,17 @@ function round(
     anonExportDenied: 'anonExport',
     anonSourceDenied: 'anonSource',
     anonSourceDeniedAfter: 'anonAfter',
-    outsiderSourceDenied: 'outSource',
-    outsiderExportDenied: 'outExport',
     target: { kind: 'sub_capability' },
     otherWrites,
     exportMint: { kind: 'sync' },
-    probeCustody: { kind: 'anonymous' },
+    probeCustody: {
+      kind: 'anonymous',
+      scope: {
+        kind: 'cross_tenant_refused',
+        outsiderSourceDenied: 'outSource',
+        outsiderExportDenied: 'outExport',
+      },
+    },
   }
 }
 
@@ -237,8 +241,11 @@ describe('exported artifact: grant writes the request does not declare', () => {
       assert.equal(reasonOf(settled), 'artifact_grant_window_intruded')
     })
 
-    it(`KNOWN DEBT: the same ledger with the grant ${name} left undeclared confirms`, () => {
-      assert.equal(settle(round(EXPORT, EXPORT_CSV, [grantAt(at)])), 'confirmed')
+    it(`the same ledger with the grant ${name} left undeclared rejects too`, () => {
+      assert.equal(
+        settle(round(EXPORT, EXPORT_CSV, [grantAt(at)])),
+        'artifact_grant_window_intruded',
+      )
     })
   }
 })
