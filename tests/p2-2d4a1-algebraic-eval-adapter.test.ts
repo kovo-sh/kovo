@@ -201,9 +201,12 @@ describe('algebraic_eval producer: a recorded compute_expr round seals end to en
     const probe = challenges[1]!.delivery.arm
     const replayOf = (status: number) => ({
       privilege: 'low' as const,
-      exchange: toOutcomeOracleExchange(
-        send((probe.requestJson as { tpl: string }).tpl, status, '<p>n/a</p>'),
-      ),
+      delivery: {
+        kind: 'direct' as const,
+        exchange: toOutcomeOracleExchange(
+          send((probe.requestJson as { tpl: string }).tpl, status, '<p>n/a</p>'),
+        ),
+      },
     })
     const tierOf = (): ActorTier<ReturnType<typeof replayOf>> => {
       if (actor.kind !== 'privileged') return actor

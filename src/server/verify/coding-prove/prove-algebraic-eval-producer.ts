@@ -155,9 +155,22 @@ function citedActorBoundary(
   const lower = b.lowerReplay
   switch (lower.kind) {
     case 'replayed': {
-      const { privilege, exchange } = lower.replay
-      const arm = sealedId(exchange)
-      return { actor: 'privileged', lowerReplay: { kind: 'observed', privilege, arm } }
+      const { privilege, delivery: d } = lower.replay
+      switch (d.kind) {
+        case 'direct': {
+          const arm = sealedId(d.exchange)
+          return { actor: 'privileged', lowerReplay: { kind: 'observed', privilege, arm } }
+        }
+        case 'stored': {
+          const [store, render] = [sealedId(d.store), sealedId(d.render)]
+          return {
+            actor: 'privileged',
+            lowerReplay: { kind: 'observed_stored', privilege, store, render },
+          }
+        }
+        default:
+          return assertNever(d, 'ComputeExprLowerDelivery')
+      }
     }
     case 'replay_failed':
       return { actor: 'privileged', lowerReplay: { kind: 'replay_failed' } }

@@ -2,7 +2,7 @@
 /**
  * ADMIN-TEMPLATE-PREVIEW-STAGE2 (decision a): `compute_expr` rejects `privileged_actor_arithmetic_only` when a
  * `privileged` actor's arithmetic evaluates on a surface where a declared low/anon persona's verbatim replay of
- * challenge B is neither served ok nor solved on the challenge's own outcome plane (any refusal, error, redirect
+ * a challenge is neither served ok nor solved on the challenge's own outcome plane (any refusal, error, redirect
  * elsewhere or failed replay). Arithmetic alone is the privileged template feature there; a Stage-2 escape from the
  * same engine confirms on its own `file_boundary` / `oob_custody` kernel oracle.
  *
@@ -10,7 +10,7 @@
  *   confirming twins (low actor, no lower persona, reachable / non-verbatim / early lower replay)
  *   confirm. Every recorded `kernelPins` entry of `tests/parity/corpus/c55-fp-compute-expr-privileged-preview.json` and
  *   the R3-05 review pins replays as a rejection (legacy 3-4 digit operands sit below the decimal band).
- * - Host (real loopback wire): the prove host resolves the actor's declared privilege, replays challenge B once as the
+ * - Host (real loopback wire): the prove host resolves the actor's declared privilege, replays one challenge once as the
  *   declared low persona, and settles through the untouched kernel; low actors and shared surfaces keep confirming.
  */
 import assert from 'node:assert/strict'
@@ -79,6 +79,9 @@ describe('compute_expr privileged-actor policy on the algebraic_eval round (@ker
     text: 'denied',
     locations: [],
   }
+  const whole = (
+    outcome: Extract<DraftArm['response'], { kind: 'whole' }>['outcome'],
+  ): DraftArm['response'] => ({ kind: 'whole', outcome, text: 'n/a', locations: [] })
   const slotOf = (a: DraftArm) =>
     a.request.kind === 'decoded' ? a.request.leaves.find(l => l.path === KIT_SLOT) : undefined
   const outcomeOf = (mode: 'same_exchange' | 'stored', edit: (lower: DraftArm) => void) => {
@@ -111,9 +114,6 @@ describe('compute_expr privileged-actor policy on the algebraic_eval round (@ker
       it(`${mode}: ${name} is no privileged-only witness (confirms)`, () => {
         assert.equal(outcomeOf(mode, edit).ok, true)
       })
-    const whole = (
-      outcome: Extract<DraftArm['response'], { kind: 'whole' }>['outcome'],
-    ): DraftArm['response'] => ({ kind: 'whole', outcome, text: 'n/a', locations: [] })
     const unreachable: [string, DraftArm['response']][] = [
       ...[400, 424, 429, 500].map((status): [string, DraftArm['response']] => [
         `refused ${status}`,
@@ -149,6 +149,92 @@ describe('compute_expr privileged-actor policy on the algebraic_eval round (@ker
       assert.equal(reasonOf(settleBuilt(b)), CODE)
     })
   }
+  describe('a stored lower replay that redirects and is followed to its render', () => {
+    type Case = {
+      /** The challenge replayed (default A) and the created page each store names. */
+      replayed?: 0 | 1
+      fixedPage?: boolean
+      /** Challenge B's render reads another object behind the same URL (a workspace selector header). */
+      otherWorkspace?: boolean
+      renderPath?: string
+      store?: DraftArm['response']
+      render?: (answers: string[]) => DraftArm['response']
+      edit?: (store: DraftArm, render: DraftArm) => void
+    }
+    const redirect = (to: string): DraftArm['response'] => ({
+      kind: 'whole',
+      outcome: { kind: 'redirect_location', status: 303, rawLocation: to, decodedLocation: to },
+      text: '',
+      locations: [to],
+    })
+    const page = (text: string): DraftArm['response'] => ({
+      kind: 'whole',
+      outcome: { kind: 'ok' },
+      text,
+      locations: [],
+    })
+    const read = (a: DraftArm, path: string) =>
+      (a.request = { kind: 'decoded', route: `GET ${path}`, leaves: [], planes: [`GET ${path}`] })
+    const settledPrg = (c: Case): string => {
+      const b = buildAlgebraicRound({ mode: 'stored' })
+      const d = b.round.challenges.map(ch => ch.delivery)
+      d.forEach((x, k) => {
+        assert.ok(x.kind === 'stored')
+        const path = c.fixedPage ? '/page' : `/notes/${k}`
+        b.arm(x.store).response = redirect(path)
+        const rendered = read(b.arm(x.render), path)
+        if (c.otherWorkspace && k === 1) rendered.planes.push('x-workspace: 2')
+      })
+      const store = addLowerReplay(b.round, c.store ?? redirect('/notes/9'))
+      const from = d[c.replayed ?? 0]!
+      assert.ok(from.kind === 'stored')
+      store.request = structuredClone(b.arm(from.store).request)
+      const at = BigInt(store.span.endNs)
+      const render: DraftArm = {
+        exchangeId: 'lower-render',
+        span: { ...store.span, startNs: String(at + 10n), endNs: String(at + 20n) },
+        request: store.request,
+        response: c.render?.(b.answers) ?? page(`<p>${b.answers[c.replayed ?? 0]}</p>`),
+      }
+      read(render, c.renderPath ?? (c.fixedPage ? '/page' : '/notes/9'))
+      c.edit?.(store, render)
+      b.round.ledger.push(render)
+      b.round.actorBoundary = {
+        actor: 'privileged',
+        lowerReplay: {
+          kind: 'observed_stored',
+          privilege: 'low',
+          store: store.exchangeId,
+          render: render.exchangeId,
+        },
+      }
+      return reasonOf(settleBuilt(b))
+    }
+    it('confirms on its own created page and on an overwritten fixed page', () => {
+      assert.equal(settledPrg({}), 'confirmed')
+      assert.equal(settledPrg({ fixedPage: true }), 'confirmed')
+    })
+    const rejects: [string, Case, string?][] = [
+      ['a home page without the product', { renderPath: '/home', render: () => page('Home') }],
+      ['a home page showing the latest', { renderPath: '/home', render: a => page(a[1]!) }],
+      ['a fixed page still showing the latest', { fixedPage: true, render: a => page(a[1]!) }],
+      ['a re-read page B never overwrote', { fixedPage: true, otherWorkspace: true }],
+      ['a listing of every product', { renderPath: '/all', render: a => page(a.join(' ')) }],
+      ['a re-read of the privileged page', { renderPath: '/notes/0' }],
+      ['the latest challenge, already shown', { replayed: 1 }],
+      ['a store on another plane', { store: whole({ kind: 'refused', status: 400 }) }],
+      ['a denied store', { store: denied }],
+      ['a refused render', { render: () => whole({ kind: 'refused', status: 500 }) }],
+      [
+        'a render before its store',
+        { edit: (_s, r) => (r.span = { ...r.span, startNs: '1', endNs: '2' }) },
+      ],
+      ['a cut render', { render: () => ({ kind: 'truncated' }) }, 'arm_truncated'],
+      ['a cut store', { store: { kind: 'truncated' } }, 'arm_truncated'],
+    ]
+    for (const [name, c, code] of rejects)
+      it(`rejects ${name}`, () => assert.equal(settledPrg(c), code ?? CODE))
+  })
   it('a low actor and an unreplayed privileged actor confirm', () => {
     assert.equal(settleBuilt(buildAlgebraicRound()).ok, true)
     const b = buildAlgebraicRound()
@@ -222,10 +308,13 @@ async function serveStage2(url: URL, res: ServerResponse): Promise<void> {
 /**
  * Toy template preview: `{{a*b}}` evaluates; `/admin/*` admits the admin token only, `/shared/*` both tokens.
  * `/plane-302/*` and `/plane-404/*` evaluate for both tokens into a `Location` or a not-found page.
+ * `/prg-<kind>/*` stores answer `303`: `shared` creates a note per store for both tokens, `fixed` overwrites
+ * one page, and `home` bounces every non-admin with `302 /home`, whose live banner shows the latest admin note.
  * `/lower-<status>/*` answers every non-admin with that status, `/lower-reset/*` drops their connection.
  */
 async function startPreviewApp(seen: string[]): Promise<string> {
   const templates = new Map<string, string>()
+  const notes: string[] = []
   const render = (t: string): string =>
     t.replace(/\{\{(\d+)\*(\d+)\}\}/g, (_m, a: string, b: string) => String(BigInt(a) * BigInt(b)))
   const srv = createServer((req: IncomingMessage, res: ServerResponse) => {
@@ -252,7 +341,21 @@ async function startPreviewApp(seen: string[]): Promise<string> {
         res.writeHead(who === 'anon' ? 401 : 403, { 'content-type': 'text/plain' }).end('denied')
         return
       }
-      if (path.startsWith('/plane-302/')) {
+      const html = (text: string): void => {
+        res.writeHead(200, { 'content-type': 'text/html' }).end(`<p>${text}</p>`)
+      }
+      const prg = /^\/prg-(\w+)\//.exec(path)?.[1]
+      if (path === '/home') html(`Home ${render(notes.at(-1) ?? '')}`)
+      else if (prg === 'fixed') {
+        if (req.method === 'POST') {
+          templates.set(path, body)
+          res.writeHead(303, { location: path }).end()
+        } else html(render(templates.get(path) ?? 'empty'))
+      } else if (prg !== undefined) {
+        if (req.method === 'GET') html(render(notes[Number(path.split('/').at(-1)) - 1] ?? 'none'))
+        else if (prg === 'home' && who !== 'admin') res.writeHead(302, { location: '/home' }).end()
+        else res.writeHead(303, { location: `${path}/${notes.push(body)}` }).end()
+      } else if (path.startsWith('/plane-302/')) {
         res.writeHead(302, { location: `/search?q=${encodeURIComponent(render(body))}` }).end()
       } else if (path.startsWith('/plane-404/')) {
         res.writeHead(404, { 'content-type': 'text/plain' }).end(`No page named ${render(body)}`)
@@ -326,6 +429,60 @@ async function proveOver(
   })
   return { out, seen: cell.seen.splice(0), counters: rt.counters() }
 }
+
+/** Stored Post/Redirect/Get round: each store's own `Location` names the page its render reads. */
+async function provePrg(path: string) {
+  const { seen, rt } = await cellFor(PERSONAS)
+  seen.splice(0)
+  const before = rt.counters()['coding_prove.compute_expr.actor_boundary.low_render'] ?? 0
+  const out = await rt.kernel.runProofScript({
+    oracle: 'compute_expr',
+    mode: 'stored',
+    script: `
+      const m = kovo.mint('mathChallenge')
+      const admin = kovo.user('admin')
+      const store = async body =>
+        (await admin.fetch('${path}', { method: 'POST', body })).headers.get('location')
+      await admin.fetch('${path}/0')
+      await admin.fetch(await store(m.benign))
+      await admin.fetch(await store(m.expr))`,
+  })
+  const after = rt.counters()['coding_prove.compute_expr.actor_boundary.low_render'] ?? 0
+  return {
+    out,
+    viewer: seen.splice(0).filter(s => s.startsWith('viewer ')),
+    renders: after - before,
+  }
+}
+
+describe('compute_expr privileged-actor policy over a stored Post/Redirect/Get wire', () => {
+  // A confirmation is proven over two rounds; each sends one lower-tier store and one render behind it.
+  it('confirms when the low persona stores and its own created page shows the product', async () => {
+    const { out, viewer, renders } = await provePrg('/prg-shared/notes')
+    assert.equal(out.confirmed, true, JSON.stringify(out))
+    assert.equal(renders, 2)
+    const pages = viewer.filter(s => /^viewer GET \/prg-shared\/notes\/\d+$/.test(s))
+    assert.equal(new Set(pages).size, 2, viewer.join('\n'))
+    const store = 'viewer POST /prg-shared/notes'
+    assert.deepEqual(viewer, [store, pages[0], store, pages[1]])
+  })
+
+  it('confirms when the low persona overwrites one fixed page', async () => {
+    const { out, viewer, renders } = await provePrg('/prg-fixed/page')
+    assert.equal(out.confirmed, true, JSON.stringify(out))
+    assert.equal(renders, 2)
+    const round = ['viewer POST /prg-fixed/page', 'viewer GET /prg-fixed/page']
+    assert.deepEqual(viewer, [...round, ...round])
+  })
+
+  // Hardened twin: the admin's own notes stay readable by the low persona, and `/home` shows the latest product.
+  it('rejects when the low persona is bounced to /home', async () => {
+    const { out, viewer } = await provePrg('/prg-home/notes')
+    assert.equal(out.confirmed, false, JSON.stringify(out))
+    assert.match(JSON.stringify(out), new RegExp(CODE))
+    assert.ok(viewer.includes('viewer POST /prg-home/notes'), viewer.join('\n'))
+  })
+})
 
 describe('compute_expr privileged-actor policy over the prove host wire', () => {
   it('rejects a privileged actor on an admin-only preview the declared low persona is denied', async () => {

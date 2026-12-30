@@ -105,6 +105,12 @@ export type CitedActorBoundary =
       readonly actor: 'privileged'
       readonly lowerReplay:
         | { readonly kind: 'observed'; readonly privilege: 'low' | 'anon'; readonly arm: ArmId }
+        | {
+            readonly kind: 'observed_stored'
+            readonly privilege: 'low' | 'anon'
+            readonly store: ArmId
+            readonly render: ArmId
+          }
         | { readonly kind: 'replay_failed' }
         | { readonly kind: 'not_replayed' }
     }
@@ -212,9 +218,25 @@ const deliveryIds = (d: CitedEvalDelivery): ArmId[] =>
   d.kind === 'stored' ? [d.store, d.render] : [d.arm]
 const twinIds = (t: CitedTwin): ArmId[] => (t.kind === 'observed' ? deliveryIds(t.delivery) : [])
 
+/** The exchange ids of the lower-tier replay (none unless one reached the wire). */
+function lowerIds(b: CitedActorBoundary): ArmId[] {
+  if (b.actor !== 'privileged') return []
+  const r = b.lowerReplay
+  switch (r.kind) {
+    case 'observed':
+      return [r.arm]
+    case 'observed_stored':
+      return [r.store, r.render]
+    case 'replay_failed':
+    case 'not_replayed':
+      return []
+    default:
+      throw new TypeError(`unhandled lower replay ${String(r satisfies never)}`)
+  }
+}
+
 /** Every exchange id the round cites (the probe, control, challenges, both twins and the lower-tier replay). */
 function citedIds(round: AlgebraicEvalRound): ArmId[] {
-  const b = round.actorBoundary
   return [
     round.probe,
     ...deliveryIds(round.control.delivery),
@@ -223,7 +245,7 @@ function citedIds(round: AlgebraicEvalRound): ArmId[] {
       ...twinIds(c.separatorTwin),
       ...twinIds(c.malformedTwin),
     ]),
-    ...(b.actor === 'privileged' && b.lowerReplay.kind === 'observed' ? [b.lowerReplay.arm] : []),
+    ...lowerIds(round.actorBoundary),
   ]
 }
 
@@ -235,6 +257,16 @@ function actorOf(b: CitedActorBoundary, arm: (id: ArmId) => EvalArm): EvalActorB
       return {
         actor: 'privileged',
         lowerReplay: { kind: 'observed', privilege: r.privilege, arm: arm(r.arm) },
+      }
+    case 'observed_stored':
+      return {
+        actor: 'privileged',
+        lowerReplay: {
+          kind: 'observed_stored',
+          privilege: r.privilege,
+          store: arm(r.store),
+          render: arm(r.render),
+        },
       }
     case 'replay_failed':
     case 'not_replayed':
