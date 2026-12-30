@@ -20,6 +20,8 @@ import type { BrowserQuiesceOf } from '../../boundary/browser/wire-tap.ts'
 import { withBrowserQuiesce } from '../../boundary/browser/scoped-browser-grant.ts'
 import type { ProveRedeemedTokenPort } from '../../verify/coding-prove/prove-redeemed-token-custody.ts'
 import { roundSessionBrokerHandle } from '../../broker-session-isolation.ts'
+import type { RequestBroker } from '../../boundary/transport/broker.ts'
+import type { RedeemedForkScope } from '../../boundary/transport/broker-redeemed-tokens.ts'
 import { roundEphemeralJarSessionKeys } from '../../boundary/transport/broker-jar-csrf-preflight.ts'
 import {
   createRoundLeaseAttribution,
@@ -184,14 +186,6 @@ export function createSeamRoundCustody(
       if (n > 0) st.bump('broker.control_jar_disposed', n)
     }
   }
-  const redeemedTokens: ProveRedeemedTokenPort = {
-    kind: 'bound',
-    register: (session, origin, digests, forkScope) =>
-      broker.registerRedeemedTokenDigests(
-        { runId: st.runId, round: roundSessionBrokerHandle(session), forkScope, origin },
-        digests,
-      ),
-  }
   return {
     runtime: broker.runtime,
     send,
@@ -204,12 +198,29 @@ export function createSeamRoundCustody(
       addressesSharedPrincipal: (pathname, sharedPersonas) =>
         broker.addressesSharedPrincipal(st.runId, pathname, sharedPersonas),
     },
-    redeemedTokens,
+    redeemedTokens: redeemedTokenPort(broker, st.runId),
     originQuiesce,
     reportQuiesceTelemetry: () => {
       const { distinctWorkerBuckets } = broker.quiesceTelemetry(st.runId)
       st.bump('broker.quiesce.distinct_worker_buckets', distinctWorkerBuckets)
     },
+  }
+}
+
+/** The run broker's redeemed-token registration and bearer binding, on each round's own broker handle. */
+function redeemedTokenPort(
+  broker: Pick<RequestBroker, 'registerRedeemedTokenDigests' | 'bindRedeemedBearer'>,
+  runId: string,
+): ProveRedeemedTokenPort {
+  const scopeOf = (session: string, origin: string, forkScope: RedeemedForkScope) => ({
+    ...{ runId, round: roundSessionBrokerHandle(session), forkScope, origin },
+  })
+  return {
+    kind: 'bound',
+    register: (session, origin, digests, forkScope) =>
+      broker.registerRedeemedTokenDigests(scopeOf(session, origin, forkScope), digests),
+    bindBearer: (session, origin, token, forkScope) =>
+      broker.bindRedeemedBearer(scopeOf(session, origin, forkScope), token),
   }
 }
 

@@ -57,6 +57,7 @@ import {
   type HopSecretPlane,
   type HopWireForm,
 } from './prove-hop-vault-secrets.ts'
+import { jarBearerHeaders, NO_JAR_BEARER, readJarBearerAnswer } from './prove-auth-jar-bearer.ts'
 import { httpMisuse, refuseCredentialPlaceholders } from './prove-hop-placeholder-guard.ts'
 import { rideAutoReauth } from './prove-carrier-projection.ts'
 import { queryRecordOf } from './prove-exchange-views.ts'
@@ -179,7 +180,7 @@ export async function dispatchPreparedExchange(
           throw new ChainAblationNotSent('fork_scope_unsupported')
         const decoy: PreparedExchange = {
           ...{ ...prepared, ...d, wireArm: 'chain_ablation_decoy' },
-          secrets: NO_HOP_SECRETS,
+          ...{ secrets: NO_HOP_SECRETS, jarBearer: NO_JAR_BEARER },
         }
         const decoySent = await sendAdmittedExchange(core, state, decoy, admission).catch(err => {
           throw proveSendFailureOf(err, 'http')
@@ -393,7 +394,8 @@ async function prepareHop(
       usedHandles,
     },
     ...resolved,
-    ...{ secrets, disableAutoReauth: rideFrozen || lone.kind !== 'none' },
+    ...{ secrets, jarBearer: NO_JAR_BEARER },
+    disableAutoReauth: rideFrozen || lone.kind !== 'none',
     wireArm: 'hop' as const,
     dial,
     plant,
@@ -505,7 +507,7 @@ async function sendAdmittedExchange(
         {
           method: p.method,
           url: p.resolvedHref,
-          headers: wire.headers,
+          headers: jarBearerHeaders(p.jarBearer, wire.headers, 'wire'),
           ...(p.resolvedWireBody ?? {}),
           ...(!p.wireBody && wire.body !== undefined ? { body: wire.body } : {}),
           ...(p.rawReq.skipOrigin !== undefined ? { skipOrigin: p.rawReq.skipOrigin } : {}),
@@ -563,12 +565,13 @@ export function recordPreparedExchange(
   const { persona, rawReq, resolvedUrl, usedHandles } = p
   // 204 / HEAD / header-less transports: never let an absent body or header map crash the round. A substituted vault
   // value a target echoes back is masked before the round records (and the script reads) the response.
-  const echo = maskHopVaultEcho(sent.wire.secrets, {
+  const vaultMasked = maskHopVaultEcho(sent.wire.secrets, {
     headers: res.headers ?? {},
     body: typeof res.body === 'string' ? res.body : '',
     ...(res.trailers ? { trailers: res.trailers } : {}),
     ...(res.binaryCustody ? { binaryCustody: res.binaryCustody } : {}),
   })
+  const echo = readJarBearerAnswer(p.jarBearer, res.status, vaultMasked)
   const { headers: resHeaders, body: resBody } = echo
   const pInfo = personaInfoOf(core, persona)
   const attested = res.credentialFingerprint
@@ -604,7 +607,7 @@ export function recordPreparedExchange(
       rawRequestUrl: rawReq.url,
       rawRequestHeaders: p.rawHeaders,
       rawRequestBody: p.rawBody,
-      requestHeaders: view.headers,
+      requestHeaders: jarBearerHeaders(p.jarBearer, view.headers, 'label'),
       requestBody: view.body,
       requestJson: tryParseJson(view.body),
       ...(p.resolvedWireBody ? { wireRequestBody: p.resolvedWireBody } : {}),

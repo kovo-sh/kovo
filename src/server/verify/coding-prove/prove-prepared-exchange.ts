@@ -7,6 +7,7 @@ import type {
   RuntimeHttpResponse,
 } from '../../core/ports/kovo-scan-runtime-http.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
+import type { HopJarBearer } from './prove-auth-jar-bearer.ts'
 import type { HopDial } from './prove-fork-universe.ts'
 import type { HopSecretDraw, HopWireForm } from './prove-hop-vault-secrets.ts'
 import type { NonceRecipient, NonceRelease } from './prove-handle-subst.ts'
@@ -38,6 +39,8 @@ export interface PreparedExchange {
    * ({@link SentExchange.wire}) and the round records the labeled one (`prove-hop-vault-secrets.ts`).
    */
   readonly secrets: HopSecretDraw
+  /** The `kovo.jar({ bearer })` custody the hop runs under; `none` on every other hop. */
+  readonly jarBearer: HopJarBearer
   /** Broker 401 re-auth retry off: after a recorded revocation event. */
   readonly disableAutoReauth: boolean
   /**

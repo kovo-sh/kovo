@@ -63,6 +63,7 @@ import {
   sha256Hex,
 } from './broker-ephemeral-tokens.ts'
 import { BrokerH1ExchangeBase } from './broker-exchange-h1.ts'
+import type { WireBindingHmac } from './wire-auth-atoms.ts'
 import type { RedeemedTokenRegistration, RedeemedTokenScope } from './broker-redeemed-tokens.ts'
 import { isRedeemedTokenAdmitted, vaultSecretValues } from './broker-redeemed-admission.ts'
 import type { ExchangeHopState } from './broker-exchange-stages.ts'
@@ -606,14 +607,11 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
     return this.redeemedTokens.register(runKey, scope, digests, this.runCustodyDigests(runKey), this.options.storage)
   }
 
-  /**
-   * A same-format stand-in of the registered `token` (`deriveCredentialDecoy`), admitted on the caller plane through the
-   * run's derivation ledger; `null` when `token` is not registered on `scope`, so no vault value ever seeds one.
-   */
-  deriveRedeemedTokenDecoy(scope: RedeemedTokenScope, token: string): string | null {
+  /** The `authorization` atom HMAC of a hop sending `Bearer <token>`; `null` when `token` is not registered on `scope`. */
+  bindRedeemedBearer(scope: RedeemedTokenScope, token: string): WireBindingHmac | null {
     const runKey = normalizeRunKey(scope.runId)
     if (!this.redeemedTokens.has(runKey, scope, sha256Hex(token))) return null
-    return this.wireAuthCustody.deriveCredentialDecoy(runKey, token)
+    return this.wireAuthCustody.bind(runKey, `Bearer ${token}`)
   }
 
   /** Anonymous-only redemption of a registered token on `origin` (`isRedeemedTokenAdmitted`). */
