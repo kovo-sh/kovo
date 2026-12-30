@@ -14,7 +14,7 @@ import type { AuthzEffectClaim, AuthzEffectInput } from '../../kernel/authz/auth
 import type { WireRbacInput } from '../../kernel/authz/wire-rbac-core.ts'
 import { sealLedger } from '../../kernel/causal/adapters/authz-causal-bridge.ts'
 import type { EvidenceView } from '../../kernel/evidence-view/types.ts'
-import type { RawFactExchangeInput } from '../../kernel/fact-graph/types.ts'
+import { sessionEvidenceTagsOf, type RawFactExchangeInput } from '../../kernel/fact-graph/types.ts'
 import type { WitnessedAuthzOutcome } from '../../kernel/index.ts'
 import type { SightingExchange } from '../../kernel/support/first-sight.ts'
 import type { CustodyArm, FactEvidenceProjection } from '../../kernel/support/typed-outcome.ts'
@@ -70,6 +70,8 @@ function factOf(e: RawFactExchangeInput): KisFact {
     armIdentity: _identity,
     sentOrder,
     doneOrder,
+    evidenceInvalid,
+    sessionDoubt,
     ...rest
   } = actor
   const lost = Object.entries(rest).find(([, v]) => v !== undefined && v !== null)
@@ -92,6 +94,7 @@ function factOf(e: RawFactExchangeInput): KisFact {
     ...kisCapturedArmIdentityOf(e),
     ...(typeof sentOrder === 'number' ? { sentOrder } : {}),
     ...(typeof doneOrder === 'number' ? { doneOrder } : {}),
+    ...sessionEvidenceTagsOf({ evidenceInvalid, sessionDoubt }),
   }
 }
 
@@ -127,6 +130,7 @@ const rawOf = (f: KisFact, seq: number): RawFactExchangeInput => ({
   responseBody: f.responseBody ?? null,
   ...(f.responseJson !== undefined ? { responseJson: f.responseJson } : {}),
   responseBinary: f.responseBinary ?? null,
+  ...sessionEvidenceTagsOf(f),
 })
 
 // ---- capture ----

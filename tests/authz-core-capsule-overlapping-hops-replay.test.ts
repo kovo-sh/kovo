@@ -9,7 +9,10 @@ import type { WireRbacInput } from '../src/server/kernel/authz/wire-rbac-core.ts
 import type { HostCanary } from '../src/server/kernel/causal/db-row-diff-types.ts'
 import { sealLiveEvidenceView } from '../src/server/kernel/evidence-view/seal.ts'
 import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
-import type { RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
+import type {
+  RawFactExchangeInput,
+  SessionEvidenceTags,
+} from '../src/server/kernel/fact-graph/types.ts'
 import { settleWireRbac } from '../src/server/kernel/index.ts'
 import { foldRequestHeaders } from '../src/server/kernel/support/object-address-planes.ts'
 import { projectFactEvidence } from '../src/server/kernel/support/typed-outcome.ts'
@@ -34,6 +37,7 @@ interface Hop {
   readonly target: string
   readonly status: number
   readonly span: readonly [sent: number, done: number]
+  readonly tags?: SessionEvidenceTags
 }
 /** One same-tenant refusal round in send order; only the first two hops' completion differs between the twins. */
 const roundOf = (superiorDone: number): readonly Hop[] => [
@@ -49,10 +53,10 @@ const OVERLAPPING = roundOf(5)
 /** The hops as the host records them: listed in send order, `seq` in completion order. */
 function recorded(hops: readonly Hop[]): readonly RawFactExchangeInput[] {
   const completed = hops.map(h => h.span[1]).toSorted((a, b) => a - b)
-  return hops.map(({ id, who, target, status, span: [sentOrder, doneOrder] }) => ({
+  return hops.map(({ id, who, target, status, span: [sentOrder, doneOrder], tags }) => ({
     exchangeId: id,
     seq: completed.indexOf(doneOrder) + 1,
-    ...{ sentOrder, doneOrder, status },
+    ...{ sentOrder, doneOrder, status, ...tags },
     origin: 'https://app-a.example.test',
     method: 'GET',
     pathAndQuery: target,
@@ -144,6 +148,18 @@ describe('AuthZ core capsule: a round with overlapping hops', () => {
   it('replays the live refusal of a round whose probe was denied', () => {
     const captured = judged(OVERLAPPING.map(h => (h.id === 'probe' ? { ...h, status: 403 } : h)))
     assert.equal(captured.verdict.confirmed, false)
+    assert.deepEqual(replay(captured), captured.verdict)
+  })
+
+  it('keeps the session tags of a hop, so a round holding one is still captured and replayed', () => {
+    const tags = { evidenceInvalid: 'stale_generation', sessionDoubt: true } as const
+    const captured = judged(SERIAL.map(h => (h.id === 'superior' ? { ...h, tags } : h)))
+    const tagsOf = (id: string) => {
+      const f = captured.facts.find(x => x.exchangeId === id)
+      return [f?.evidenceInvalid, f?.sessionDoubt]
+    }
+    assert.deepEqual(tagsOf('superior'), ['stale_generation', true])
+    assert.deepEqual(tagsOf('probe'), [undefined, undefined])
     assert.deepEqual(replay(captured), captured.verdict)
   })
 

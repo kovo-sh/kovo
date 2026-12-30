@@ -38,6 +38,7 @@ import {
 } from './predicates.ts'
 import {
   isFactExchangeArm,
+  sessionEvidenceTagsOf,
   type BuildEvidenceFactGraphInput,
   type ControlFact,
   type EvidenceFactGraph,
@@ -664,6 +665,7 @@ function normalizeExchange(raw: RawFactExchangeInput): NormalizedExchange {
     emittedCapabilities: freeze([...(raw.emittedCapabilities ?? [])]),
     consumedCapabilities: freeze([...(raw.consumedCapabilities ?? [])]),
     hasAuthHeaders,
+    ...sessionEvidenceTagsOf(raw),
   })
   const repeatedHeaders = lReq.repeats || lRes.repeats,
     roots = [requestJson, responseJson, decodedJson, args]

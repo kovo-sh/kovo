@@ -46,6 +46,7 @@ import { hydrateKisTenantHierarchy } from './kis-tenant-hierarchy-codec.ts'
 export const windowStamps = ({
   factLogSeq: s,
   evidenceInvalid: t,
+  sessionDoubt: d,
   attestedAuthHeaders: h,
   jarLineage: j,
   stateUniverse: u,
@@ -53,6 +54,7 @@ export const windowStamps = ({
 }: KisWindowStamps & Pick<KisFact, 'exchangeId'>) => ({
   ...(s !== undefined ? { factLogSeq: s } : {}),
   ...(t !== undefined ? { evidenceInvalid: t } : {}),
+  ...(d !== undefined ? { sessionDoubt: d } : {}),
   ...(h !== undefined ? { attestedAuthHeaders: h } : {}),
   ...(j !== undefined ? { jarLineage: freezeJarLineage(j) } : {}),
   ...(u !== undefined ? { stateUniverse: u } : {}),
