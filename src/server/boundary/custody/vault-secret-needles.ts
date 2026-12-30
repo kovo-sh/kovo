@@ -20,7 +20,7 @@ import {
 } from './vault-credential-files.ts'
 import { issuedHeaderValues } from './vault-header-custody.ts'
 import { indexedDbSecretCandidates } from './vault-indexeddb.ts'
-import { personaTotpSeed, personaVaultSlotValue } from './vault-persona-slots.ts'
+import { personaSlotSecrets, personaTotpSeed } from './vault-persona-slots.ts'
 import { personaExtraHeaderSecrets, registerLoginHeaderNeedles } from './vault-login-headers.ts'
 
 /** Minimum length for exact-scrub heuristic/derived persona secret needles (R3-H-10; raised from 4 to 8). */
@@ -516,10 +516,9 @@ export function createSecretNeedleBuilder(): SecretNeedleBuilder {
 
     // 1b. The remaining operator vault slots a `user.secret(slot)` placeholder can put on the wire (`email`, `apiKey`;
     // `password` / `secret` are `persona.secret` above): a target echoing one back must mask exactly like a password.
-    for (const slot of ['email', 'apiKey'] as const) {
-      const value = personaVaultSlotValue(persona, slot)
-      if (value !== null) addRaw(placeholder, value, 'primary_credential')
-    }
+    // A bare login name (`admin`) is an identifier, never a needle (`personaSlotSecrets`).
+    for (const value of personaSlotSecrets(persona))
+      addRaw(placeholder, value, 'primary_credential')
     // The enrolled TOTP seed never rides a request, but an enrollment page may render it.
     const totpSeed = personaTotpSeed(persona)
     if (totpSeed !== null) addRaw(placeholder, totpSeed, 'primary_credential')
