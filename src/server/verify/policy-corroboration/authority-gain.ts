@@ -23,7 +23,6 @@ import {
   type KisFact,
 } from '../replay/kernel-input-snapshot.ts'
 import { showsSealedCredential } from '../replay/kis-fingerprint.ts'
-import { flipped } from './anonymous-write-effect.ts'
 import {
   askedKeyOf,
   inFlippedFamily,
@@ -34,7 +33,13 @@ import type { DeclaredRouteReader } from './declared-route-words.ts'
 import { handedNothingTo } from './fork-universe-scope.ts'
 import { surelyBefore } from './grant-candidates.ts'
 import { namingIdentitiesOf, recordedPrincipalIdsOf } from './prober-recipient.ts'
-import { pathIdsOf, readWindowsOf, sentScalarsOf, type ReadWindow } from './readback-delta.ts'
+import {
+  flipped,
+  pathIdsOf,
+  readWindowsOf,
+  sentScalarsOf,
+  type ReadWindow,
+} from './readback-delta.ts'
 import { issuesCredential, isSignInAnswer } from './sign-in-answer.ts'
 import { factScopeOf } from './verdict-facts-shared.ts'
 import {

@@ -41,6 +41,7 @@ import {
   type Engine,
   type Options,
 } from './helpers/own-docker-engine.ts'
+import { strangerOwned } from './helpers/owner-labels.ts'
 
 const SRC = resolve(import.meta.dirname, '..', 'packages', 'cli', 'src')
 const cli = (file: string) => import(pathToFileURL(join(SRC, file)).href)
@@ -194,7 +195,7 @@ async function labOn(
   // Beside it a container of another lab, which Kovo's scripts and Docker start again.
   const label = `com.docker.compose.project=kovo-lab-${neighbour.slice(-20)}`
   const beside = ['--name', neighbour, '--label', label, '--restart', 'unless-stopped']
-  await ask('run', '-d', ...beside, ...locked, ...idle)
+  await ask('run', '-d', ...strangerOwned, ...beside, ...locked, ...idle)
   /** The engine is through with what it starts by itself once the neighbour runs again, and a moment later. */
   const engineRestarts = async (restart: () => Promise<void>) => {
     const look = () => ask('inspect', '-f', '{{.State.Running}} {{.State.StartedAt}}', neighbour)

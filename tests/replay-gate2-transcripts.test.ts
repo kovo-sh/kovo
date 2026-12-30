@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { availableParallelism } from 'node:os'
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { describe, test, type TestContext } from 'node:test'
@@ -42,7 +42,7 @@ const CLI = join(REPO_ROOT, 'scripts', 'replay-gate2-transcripts.mts')
 const CANARY = anonymousItemRead('probe', true).victimCanary
 
 function scratch(t: TestContext): string {
-  const root = mkdtempSync(join(REPO_ROOT, '.replay-gate2-test-'))
+  const root = storeScratchDir('kovo-replay-gate2-')
   t.after(() => rmSync(root, { recursive: true, force: true }))
   return root
 }
@@ -102,16 +102,22 @@ function fixture(
   return path
 }
 
+/**
+ * The CLI may read everything and write nothing but Node's own compile cache, where this process runs with one. Without
+ * that grant Node drops the cache, and each CLI child compiles the whole kernel graph again (3x the CPU of its replay).
+ */
+const COMPILE_CACHE = process.env.NODE_COMPILE_CACHE
+const READ_ONLY_CLI = [
+  '--permission',
+  '--allow-fs-read=*',
+  ...(COMPILE_CACHE ? [`--allow-fs-write=${COMPILE_CACHE}`] : []),
+]
+
 function run(t: TestContext, root: string, ...args: string[]) {
-  return spawnAsync(
-    t,
-    process.execPath,
-    ['--permission', '--allow-fs-read=*', CLI, '--run-dir', root, ...args],
-    {
-      cwd: REPO_ROOT,
-      signal: t.signal,
-    },
-  )
+  return spawnAsync(t, process.execPath, [...READ_ONLY_CLI, CLI, '--run-dir', root, ...args], {
+    cwd: REPO_ROOT,
+    signal: t.signal,
+  })
 }
 
 function recordFinalSettlement(db: DatabaseSync, confirmed: boolean): void {
@@ -126,6 +132,17 @@ function recordFinalSettlement(db: DatabaseSync, confirmed: boolean): void {
       outcome: confirmed ? 'confirmed' : 'rejected',
     }),
   )
+}
+
+/**
+ * Live runs take turns. A closed run leaves its snapshot-save thread to the next one; overlapping (or never closed) runs
+ * each start their own, which loads the kernel again at about 0.8 s of CPU. Only the KIS tap case holds two at once.
+ */
+let lastLiveRun: Promise<unknown> = Promise.resolve()
+function inTurn<T>(liveRun: () => Promise<T>): Promise<T> {
+  const turn = lastLiveRun.then(liveRun)
+  lastLiveRun = turn.catch(() => undefined)
+  return turn
 }
 
 /**
@@ -207,7 +224,10 @@ function liveSeam(recordEvent: (kind: string, detail: unknown) => void): {
  * A post-cutover run DB written by the REAL live producers (`seamKernelSnapshotPort` KIS tap + `reportSeamVerdict`):
  * one kernel-evaluated settlement per attempt plus one pre-kernel (unroutable) rejection.
  */
-async function linkedFixture(
+const linkedFixture = (root: string, cell: string, attempts: readonly boolean[]): Promise<string> =>
+  inTurn(() => writeLinkedFixture(root, cell, attempts))
+
+async function writeLinkedFixture(
   root: string,
   cell: string,
   attempts: readonly boolean[],
@@ -272,6 +292,7 @@ async function linkedFixture(
     { kind: 'pre_kernel', stage: 'oracle_unroutable' },
     { kind: 'unattributed', gap: 'no_recorded_exchange' },
   )
+  await kis.close()
   assert.equal(counters.get('kis.verify_result_linked_count'), attempts.length)
   assert.equal(counters.get('kis.verify_result_pre_kernel_reject_count'), 1)
   // The live Store's KIS rows are the run DB's capsules (the CLI reads them from the cell's kovo.sqlite).
@@ -444,7 +465,7 @@ describe('replay-gate2-transcripts', { concurrency: true }, () => {
     assert.deepEqual(readFileSync(path), baseline)
   })
 
-  test('the universal KIS tap is write-only: kernel verdicts never change and each capsule links its probe', async () => {
+  const writeOnlyTap = async (): Promise<void> => {
     using live = liveSeam(() => {})
     const { seam, counters } = live
     const bump = (name: string) => void counters.set(name, (counters.get(name) ?? 0) + 1)
@@ -489,7 +510,9 @@ describe('replay-gate2-transcripts', { concurrency: true }, () => {
     const keptInput = anonymousItemRead('kept', false)
     const keptVerdict = judgeRecordedTenancy(keptInput)
     sizing.port.onTenancyCanaryEvaluated(keptInput, keptVerdict, NO_RUN_GRANT_CUSTODY, new Map())
+    // The first run is still open, so this one saved on a thread of its own; the next one takes over a thread left idle.
     await sizing.close()
+    await kis.close()
     const [keptRow] = sizingRun.rows()
     assert.ok(keptRow)
     const keptBytes = Buffer.byteLength(keptRow.snapshotJson, 'utf8')
@@ -513,7 +536,9 @@ describe('replay-gate2-transcripts', { concurrency: true }, () => {
     })
     assert.equal(counters.get('kis.run_storage_ceiling_clipped'), 2)
     assert.equal(clippedRun.storeEventCount('kis.run_storage_ceiling_clipped'), 1)
-  })
+  }
+  test('the universal KIS tap is write-only: kernel verdicts never change and each capsule links its probe', () =>
+    inTurn(writeOnlyTap))
 
   test('FP firewall: a pre_kernel_reject linkage can never carry a confirmed verdict', async t => {
     const events: string[] = []
@@ -621,15 +646,7 @@ describe('replay-gate2-transcripts', { concurrency: true }, () => {
     ])
     fixture(root, 'wave/docs-clean-twin', [[false, false]])
     await linkedFixture(root, 'wave/notes', [false])
-    const parallelArgs = [
-      '--permission',
-      '--allow-fs-read=*',
-      '--allow-worker',
-      CLI,
-      '--run-dir',
-      root,
-      '--json',
-    ]
+    const parallelArgs = [...READ_ONLY_CLI, '--allow-worker', CLI, '--run-dir', root, '--json']
     const [serial, parallel] = await Promise.all([
       run(t, root, '--json'),
       spawnAsync(t, process.execPath, parallelArgs, { cwd: REPO_ROOT, signal: t.signal }),

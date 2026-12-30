@@ -17,6 +17,7 @@ import { checkPerfBudget } from './helpers/perf-budget.ts'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { buildCodingSwarmRuntimeFromSeam } from '../src/server/engine/coding-swarm/index.ts'
 import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
+import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { NO_FRONTIER_STORE, ZERO_SEAM_METRICS } from './helpers/seam-test-factory.ts'
 
 const TARGET = 'http://app.test'
@@ -51,7 +52,7 @@ function hangingShutdownSeam(isClosing: () => boolean): V9Option7ExecutionSeam {
     deadlineMs: 1_700_000_000_000,
     swarmRuntime: {
       persistSwarmLead: () => {}, // no durable run board in this harness
-      factLog: { size: 0 },
+      factLog: new HostFactLog(),
       personas: new Map([['alice', {}]]),
       hostBreaker: { check: () => ({ quarantined: false }) },
       workerShellPool: {

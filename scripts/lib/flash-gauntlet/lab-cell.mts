@@ -46,6 +46,7 @@ import {
   resolveWorkerDockerHost,
   workerDockerCliEnv,
 } from '../../../src/server/runtime/sandbox/worker-backend-portability.ts'
+import { KOVO_OWNER, ownerLabels } from '../docker-owner-sweep.mts'
 import { assertNever } from './gate.mts'
 import { APP_DATABASE_URL_ENV } from './sqlite-fixture.mts'
 import type { GauntletCellCapability, GauntletPrincipal } from './types.mts'
@@ -70,6 +71,15 @@ const server = createServer(app)
 if (app.onUpgrade !== undefined) server.on('upgrade', app.onUpgrade)
 server.listen(${APP_PORT}, '0.0.0.0')
 `
+
+/** A cell never outlives this process: its owner labels let the Docker lane's sweep remove what a killed run left. */
+const LAB_CELL_LABELS = [
+  ...['--label', 'dev.kovo.gauntlet=1'],
+  ...Object.entries(ownerLabels(KOVO_OWNER)).flatMap(([key, value]) => [
+    '--label',
+    `${key}=${value}`,
+  ]),
+]
 
 /** The argv without its one loopback publish; any other publish (or none, or two) throws. */
 function splitPublish(argv: readonly string[]): string[] {
@@ -100,7 +110,7 @@ export function labCellRunArgv(spec: LabCellSpec, env: NodeJS.ProcessEnv): strin
   const argv = [
     ...['run', '--detach', '--rm', '--init', '--pull=missing', '--name', spec.name],
     // An attached lab is found as a compose service: the cell is the one service of its own one-container project.
-    ...['--label', 'dev.kovo.gauntlet=1', '--label', `com.docker.compose.project=${spec.name}`],
+    ...[...LAB_CELL_LABELS, '--label', `com.docker.compose.project=${spec.name}`],
     ...['--label', 'com.docker.compose.service=app', '--label', 'com.docker.compose.oneoff=False'],
     ...['--user', user, '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges:true'],
     ...['--network', spec.name, PUBLISH, '--read-only', ...LOGGED],
@@ -131,7 +141,7 @@ export function labCellRunArgv(spec: LabCellSpec, env: NodeJS.ProcessEnv): strin
  * publishes no port of an internal bridge.
  */
 function labCellNetworkArgv(name: string): string[] {
-  const create = ['network', 'create', '--driver', 'bridge', '--label', 'dev.kovo.gauntlet=1']
+  const create = ['network', 'create', '--driver', 'bridge', ...LAB_CELL_LABELS]
   assertSandboxRuleArgv([...create, '--internal', name], 'lab')
   return [...create, name]
 }

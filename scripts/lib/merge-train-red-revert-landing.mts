@@ -18,6 +18,7 @@
  *     operator).
  *   - `proveOwedRedLock`: both red lanes' one proof of the lock that is still there on main's current head.
  */
+import { readdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseMergeBatchResultV1 } from './harness-contracts.mts'
@@ -31,6 +32,7 @@ import { type GitRun, trainGit } from './merge-infra-git.mts'
 import { assertNever } from './merge-infra-verdict.mts'
 import { MERGE_STATUS } from './merge-status.mts'
 import { namedReds, parseRedLock } from './merge-train-red-lock.mts'
+import { readProcCmdline } from './merge-train-stall.mts'
 import {
   type MergeOutcomeState,
   type SettledMerge,
@@ -121,6 +123,15 @@ export async function runWaivingMergeBatch(
 }
 
 /**
+ * A gate of `branch` pinned to `sha` (`runWaivingMergeBatch`) is running on this host. It leads its own process group, so
+ * it can outlive a consumer that was killed, and land the branch later.
+ */
+export const pinnedGateRuns = (branch: string, sha: string): boolean =>
+  readdirSync('/proc').some(
+    pid => /^\d+$/.test(pid) && readProcCmdline(Number(pid))?.includes(`${branch}=${sha}`),
+  )
+
+/**
  * The infra fault behind merge-batch's row for the revert, or null when the row judges the revert itself. An
  * `infra_fault` row says so. `FF_FAILED` means the gate passed and only the publish was refused: a verdict when origin's
  * push protection refused this branch's content (merge-batch's typed push incident), else a fault of the host or of
@@ -151,6 +162,24 @@ const out = (r: GitRun) => (r.kind === 'exited' ? r.stdout.trim() : '')
 
 const describeRun = (r: GitRun) =>
   r.kind === 'fault' ? r.detail : `rc=${r.code} ${r.stderr.trim().split('\n')[0] ?? ''}`.trim()
+
+/** Delete `branch` only while it is still at `sha`, a revert that did not land; false: git left it there, or cannot say. */
+export function dropRevertBranch(repo: string, branch: string, sha: string): boolean {
+  const ref = `refs/heads/${branch}`
+  git(repo, ['update-ref', '-d', ref, sha])
+  const left = git(repo, ['rev-parse', '--verify', '--quiet', ref]) // exit 1: no such ref
+  return left.kind === 'exited' && left.code <= 1 && out(left) !== sha
+}
+
+/**
+ * `process.env` under which git flushes the objects it writes. By default it flushes only refs: a power cut could then
+ * keep a ledger entry or a branch that names a revert commit which is gone, and nobody could read whether that landed.
+ */
+export function durableGitEnv(): Record<string, string | undefined> {
+  const n = Number(process.env.GIT_CONFIG_COUNT || 0)
+  const flush = { [`GIT_CONFIG_KEY_${n}`]: 'core.fsync', [`GIT_CONFIG_VALUE_${n}`]: 'committed' }
+  return { ...process.env, ...flush, GIT_CONFIG_COUNT: String(n + 1) }
+}
 
 /** The oldest first-parent commit of `ref` containing `sha`: `sha` itself when it is on that chain (fast-forward). */
 function landingCommit(repo: string, sha: string, ref: string): string {
@@ -349,9 +378,8 @@ export async function landRevertBranch(io: {
     }
   }
   const gate = `merge-batch ${branch}`
-  const dropRef = () => git(repo, ['update-ref', '-d', `refs/heads/${branch}`, sha]) // CAS: only our own revert ref
   if (row.verdict === 'reported') {
-    dropRef()
+    dropRevertBranch(repo, branch, sha)
     return notLanded(settled, gate)
   }
   const seen = observeBase(repo, base, io.push, sha)
@@ -363,7 +391,7 @@ export async function landRevertBranch(io: {
     case 'landed':
       return { kind: 'landed', landedSha: seen.landedSha }
     case 'absent':
-      dropRef()
+      dropRevertBranch(repo, branch, sha)
       return notLanded(settled, gate)
     case 'unknown':
       return {

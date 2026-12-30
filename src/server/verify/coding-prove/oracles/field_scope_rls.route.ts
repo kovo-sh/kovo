@@ -64,6 +64,7 @@ await kovo.probe(() => list('none'), { params: { objectIds: ids } })`,
   isolation: { kind: 'quiet_window', hold: 'exclusive_prove' },
   nonAuthz: false,
   effectPlane: 'state',
+  proofFamily: 'authz',
   anonControlPolicy: 'host_replay',
   preProbeIntent: 'none',
 }

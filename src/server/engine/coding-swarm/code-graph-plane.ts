@@ -207,8 +207,8 @@ export function readCodeGraphIndex(
         return { kind: 'unavailable', reason: 'build_failed' }
       case 'ready': {
         reason = 'index_unreadable'
-        const files = readGraphSourceFiles(join(planeHostDir, CODE_GRAPH_DB_FILE))
-        return { kind: 'ready', index: { files } }
+        const sources = readGraphSourceFiles(join(planeHostDir, CODE_GRAPH_DB_FILE))
+        return { kind: 'ready', index: { sources } }
       }
       default:
         return assertNever(status, 'code graph status')

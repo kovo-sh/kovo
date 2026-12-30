@@ -31,14 +31,15 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { after, before, test } from 'node:test'
 import { basePinnedGraderCmd, runBasePinnedGrader } from '../scripts/lib/base-pinned-grader.mts'
-import { CORPUS_REL, loadAllCorpusSeeds } from '../scripts/lib/clean-twin-corpus-seeds.mts'
+import { CORPUS_REL } from '../scripts/lib/clean-twin-corpus-seeds.mts'
 import { cleanTwinFuzzGrader } from '../scripts/lib/clean-twin-fuzz-grader.mts'
 import {
   CLEAN_TWIN_FUZZ_TAG,
   cleanTwinFuzzFailure,
 } from '../scripts/lib/pre-enqueue-clean-twin-fuzz.mts'
 import { PROOF_GT_REPLAY_TIMEOUT_MS } from '../scripts/lib/pre-enqueue-proof-gt-replay.mts'
-import { smallCorpusFiles } from './helpers/clean-twin-small-corpus.ts'
+import { SMALL_CORPUS } from './helpers/clean-twin-small-corpus.ts'
+import { smallPoolEnv } from './helpers/small-fuzz-run.ts'
 
 const REPO = resolve(import.meta.dirname, '..')
 const { NODE_TEST_CONTEXT: _parent, ...baseEnv } = process.env
@@ -401,10 +402,14 @@ test("the gate's grader, materialized from HEAD, runs the real fuzzer over this 
   assert.match(head.sha, /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/, 'HEAD is a full commit sha')
   const store = join(root, 'small-corpus')
   mkdirSync(store)
-  const base = withCorpus(store, head, smallCorpusFiles(loadAllCorpusSeeds()))
+  const keep = SMALL_CORPUS.map(name => `${CORPUS_REL}/${name}`)
+  const base = withCorpus(store, head, keep)
   const r = runBasePinnedGrader(cleanTwinFuzzGrader(base), {
     cwd: REPO,
-    env: { ...gitEnv, GIT_ALTERNATE_OBJECT_DIRECTORIES: join(store, '.git', 'objects') },
+    env: {
+      ...smallPoolEnv(gitEnv),
+      GIT_ALTERNATE_OBJECT_DIRECTORIES: join(store, '.git', 'objects'),
+    },
     timeoutMs: PROOF_GT_REPLAY_TIMEOUT_MS,
     maxBufferBytes: 64 << 20,
   })

@@ -14,6 +14,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
 import { pathToFileURL } from 'node:url'
+import { strangerOwned } from './helpers/owner-labels.ts'
 
 const CLI = resolve(import.meta.dirname, '..', 'packages', 'cli')
 const load = (...path: string[]) => import(pathToFileURL(join(CLI, ...path)).href)
@@ -653,6 +654,7 @@ test(
     docker(
       'run',
       '-d',
+      ...strangerOwned,
       '--name',
       name,
       '--read-only',

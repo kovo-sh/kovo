@@ -13,7 +13,9 @@ import { THIS_COMPUTER, kovoCommand } from './user-command.mjs'
  *   between two accounts is in the words, so equal words for one handle mean one group
  * @typedef {{ message: string, fixes: Fix[] }} AccountNote what is true of one account only (it repeats another one); an empty
  *   message when there is nothing to add
- * @typedef {{ persona: PersonaView, status: TestStatus, check: import('./persona-sign-in-check.mjs').SignInCheck, say: Say,
+ * @typedef {'yes' | 'no' | 'cannot_tell' | 'page_refused' | 'not_checked'} SignsIn what Kovo knows of the sign-in. `page_refused`: it
+ *   worked, but the check page did not let the account in or is not there; `not_checked`: Kovo or the app did not let the check happen
+ * @typedef {{ persona: PersonaView, status: TestStatus, signsIn: SignsIn, check: import('./persona-sign-in-check.mjs').SignInCheck, say: Say,
  *   appSays: import('./persona-app-says.mjs').AppFact[] | null,
  *   note: AccountNote, rateLimit: import('./persona-sign-in-check.mjs').RateLimitWait | null, duplicateOf: string[] }} TestedPersona
  * @typedef {{ status: TestStatus, message: string, data: Record<string, unknown>, fixes: Fix[] }} TestReport
@@ -80,6 +82,33 @@ const worstOf = tested =>
   /** @type {const} */ (['error', 'rate_limited', 'inconclusive']).find(status => tested.some(t => t.status === status)) ?? 'ok'
 
 /**
+ * How the first sentence says each kind, in this order. `who`: how many accounts; `one`: that is a bare 1.
+ * @type {[SignsIn, (who: string, one: boolean) => string][]}
+ */
+const COUNTED = [
+  ['yes', (who, one) => `${who} ${one ? 'signs' : 'sign'} in`],
+  ['no', (who, one) => `${who} ${one ? 'does' : 'do'} not sign in`],
+  ['page_refused', who => `${who} signed in, but did not pass the check`],
+  ['cannot_tell', (who, one) => `Kovo cannot tell yet whether ${who} ${one ? 'signs' : 'sign'} in`],
+  ['not_checked', who => `Kovo did not check ${who}`],
+]
+
+/** How many accounts sign in, as far as Kovo knows; with several kinds, whom each is about. @param {TestedPersona[]} tested */
+function countOf(tested) {
+  const kinds = COUNTED.flatMap(([kind, say]) => {
+    const handles = tested.filter(({ signsIn }) => signsIn === kind).map(({ persona }) => persona.handle)
+    return handles.length === 0 ? [] : [{ kind, say, handles }]
+  })
+  if (kinds.length === 1 && kinds[0].kind === 'yes') return `All ${tested.length} personas sign in.`
+  const clauses = kinds.map(({ kind, say, handles }, i) => {
+    const said = i === 0 ? say(`${handles.length} of ${tested.length} personas`, false) : say(String(handles.length), handles.length === 1)
+    // The ones that sign in are named after this sentence, and those of a single kind too.
+    return kinds.length === 1 || kind === 'yes' ? said : `${said} (${handles.join(', ')})`
+  })
+  return `${clauses.join('; ')}.`
+}
+
+/**
  * One account answers `data.check`; several answer `data.checks`, one entry each, with every group's words in the message.
  * @param {TestedPersona[]} tested @param {string} projectId
  * @param {'terminal' | 'envelope'} reader an envelope has each account's note in its entry; a terminal prints it as a line
@@ -92,17 +121,12 @@ export function personaTestReport(tested, projectId, reader, ctx = THIS_COMPUTER
   const failed = tested.filter(({ status }) => status !== 'ok')
   const groups = groupsOf(failed)
   const noted = tested.filter(({ note }) => note.message !== '')
-  const working = tested.length - failed.length
   const usedSession = (/** @type {'reused' | 'signed_in'} */ session, /** @type {string} */ lead) => {
     const handles = tested.filter(({ status, check }) => status === 'ok' && check.session === session).map(({ persona }) => persona.handle)
     return handles.length === 0 ? '' : ` ${lead}: ${handles.join(', ')}.`
   }
   const sessions = usedSession('signed_in', 'Kovo signed in for this check')
     + usedSession('reused', 'Kovo reused the session it already held, with no new sign-in')
-  const count = failed.length === 0
-    ? `All ${tested.length} personas sign in.`
-    : `${working} of ${tested.length} personas sign in`
-      + (working === 0 ? '.' : `; not ${failed.map(({ persona }) => persona.handle).join(', ')}.`)
   const same = noted.length === 0
     ? ''
     : ` Same account as another persona: ${noted.map(({ persona }) => persona.handle).join(', ')}.`
@@ -113,7 +137,7 @@ export function personaTestReport(tested, projectId, reader, ctx = THIS_COMPUTER
     : ['Compare what the app says of each account with how you added it' + (reader === 'envelope' ? ' (data.checks[].appSays).' : ':'),
       ...(reader === 'terminal' ? app.lines.values() : [])]
   const lines = [
-    count + sessions + same, ...told, ...app.notes, ...groups.map(({ message }) => message), ...(reader === 'terminal' ? notes : []),
+    countOf(tested) + sessions + same, ...told, ...app.notes, ...groups.map(({ message }) => message), ...(reader === 'terminal' ? notes : []),
   ]
   return {
     status: worstOf(tested),

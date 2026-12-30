@@ -44,6 +44,25 @@ export function personaVaultSlotValue(persona: ResolvedPersona, rawSlot: string)
   }
 }
 
+/** A full email address: an `@` with a non-empty local part and domain. Any other login name is a bare identifier. */
+function isFullEmailAddress(value: string): boolean {
+  const text = value.trim()
+  const at = text.lastIndexOf('@')
+  return at > 0 && at < text.length - 1
+}
+
+/**
+ * The operator vault slots beside `password` / `secret` whose value is redacted like a password. A login name that is no
+ * full email address (`admin`) is an identifier: as a substring needle it would rewrite static URL path segments.
+ */
+export function personaSlotSecrets(persona: ResolvedPersona): string[] {
+  const email = personaVaultSlotValue(persona, 'email')
+  const apiKey = personaVaultSlotValue(persona, 'apiKey')
+  return [email !== null && isFullEmailAddress(email) ? email : null, apiKey].filter(
+    (value): value is string => value !== null,
+  )
+}
+
 /**
  * The persona's enrolled TOTP seed, `null` when its record holds none. Deliberately no `PersonaVaultSlot`: a script may
  * send a step-up code (`factor-custody.ts`), never the seed itself.

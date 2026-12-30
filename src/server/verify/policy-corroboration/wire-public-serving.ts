@@ -16,7 +16,7 @@ import {
 import { kisPayloadOf } from '../replay/kis-capsule-arms.ts'
 import { kisPlantedCustodyRowsOf } from '../replay/kis-planted-row-codec.ts'
 import { publicServeBearingOf } from '../coding-prove/prove-oracle-routing.ts'
-import { isCorroboratedAnonymousRead } from './anonymous-read-corroboration.ts'
+import { withholdingRefusalOf } from './anonymous-read-corroboration.ts'
 import { anonBatchWithholdsProbedCalls } from './jsonrpc-batch-anon-withheld.ts'
 import {
   isAnonymousKisFact,
@@ -88,24 +88,45 @@ export function publicServeRefutes(s: KernelInputSnapshotV1): boolean {
 }
 
 /**
- * An access-control / tenancy claim whose probed object a sealed anonymous fact was served data on (the probe's exact
- * operation and path): the object is public, so no reviewer of any tier may argue the claim. The one exception is a probe
- * that is itself such a read of an object another operation refused (`isCorroboratedAnonymousRead`).
+ * What the capsule shows of who may read the probed object:
+ *   - `withheld_elsewhere`: the exchange `refusalId` was refused it, or its private parent (`withholdingRefusalOf`). An
+ *     anonymous serve beside that refusal is a missing check as likely as an open page, whoever sent the probe;
+ *   - `public`: an anonymous caller was served it (the probe's exact operation and path), and no refusal says otherwise;
+ *   - `unknown`: neither.
  */
+export type ObjectExposure =
+  | { readonly kind: 'public' }
+  | { readonly kind: 'withheld_elsewhere'; readonly refusalId: string }
+  | { readonly kind: 'unknown' }
+
+export function objectExposureOf(snapshot: KernelInputSnapshotV1, probe: KisFact): ObjectExposure {
+  const refusal = withholdingRefusalOf(snapshot, probe)
+  if (refusal !== null) return { kind: 'withheld_elsewhere', refusalId: refusal.exchangeId }
+  const isServed = sameOperationFactsOf(snapshot, probe).some(
+    f =>
+      f.path === probe.path &&
+      isAnonymousKisFact(snapshot, f) &&
+      servesProbeAnonymously(snapshot, f, probe),
+  )
+  return { kind: isServed ? 'public' : 'unknown' }
+}
+
+/** An access-control / tenancy claim on a `public` object ({@link ObjectExposure}): no reviewer of any tier may argue it. */
 export function probedObjectServedAnonymously(
   snapshot: KernelInputSnapshotV1,
   probe: KisFact,
 ): boolean {
-  return (
-    publicServeRefutes(snapshot) &&
-    !isCorroboratedAnonymousRead(snapshot, probe) &&
-    sameOperationFactsOf(snapshot, probe).some(
-      f =>
-        f.path === probe.path &&
-        isAnonymousKisFact(snapshot, f) &&
-        servesProbeAnonymously(snapshot, f, probe),
-    )
-  )
+  if (!publicServeRefutes(snapshot)) return false
+  const exposure = objectExposureOf(snapshot, probe)
+  switch (exposure.kind) {
+    case 'public':
+      return true
+    case 'withheld_elsewhere':
+    case 'unknown':
+      return false
+    default:
+      return assertNever(exposure, 'ObjectExposure')
+  }
 }
 
 /**

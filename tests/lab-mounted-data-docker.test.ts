@@ -19,6 +19,7 @@ import { join, resolve } from 'node:path'
 import test, { type TestContext } from 'node:test'
 import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
+import { strangerOwned } from './helpers/owner-labels.ts'
 
 const SRC = resolve(import.meta.dirname, '..', 'packages', 'cli', 'src')
 const cli = (file: string) => import(pathToFileURL(join(SRC, file)).href)
@@ -92,7 +93,7 @@ async function copiedApp(t: TestContext) {
   const startLab = async (script: string) => {
     const mounts = ['-v', `${engineDir}/app/data:/data`, '-v', `${engineDir}/app:/app`]
     const own = ['--name', name, '--network', 'none', '--user', '0:0', '--entrypoint', 'node']
-    await done('run', '-d', ...own, ...mounts, SERVER_BASE, '-e', script)
+    await done('run', '-d', ...strangerOwned, ...own, ...mounts, SERVER_BASE, '-e', script)
   }
   const inside = (script: string) => done('exec', name, 'node', '-p', script)
   return { repo, name, engineDir, refresh, refreshFromFolder, startLab, inside }

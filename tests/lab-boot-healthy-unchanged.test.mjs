@@ -17,6 +17,7 @@ import {
 import { dirname, join } from 'node:path'
 import test from 'node:test'
 import { takeJob } from '../packages/cli/src/background-job.mjs'
+import { recordToldUser } from '../packages/cli/src/lab-clerk-events.mjs'
 import { labBoot, LAB_COMPOSE_FILE, labProjectName } from '../packages/cli/src/lab-boot.mjs'
 import { labLive, labRestore } from '../packages/cli/src/lab-restore.mjs'
 import { runCli } from '../packages/cli/src/cli.mjs'
@@ -54,8 +55,6 @@ function appLab(t) {
   const lab = { ups: 0, states: {}, answers: true, install: null, midBuild: () => {} }
   /** `stops`: whether Docker stops the app; `reachesHost`: whether a container of the lab reaches this computer. */
   Object.assign(lab, { stops: true, isRefused: false, reachesHost: false })
-  /** What a start warns of besides. */
-  Object.assign(lab, { warning: null })
   const fake = {
     kovoProject: 'kovo',
     compose: async args => {
@@ -116,10 +115,9 @@ function appLab(t) {
     labEngine: () => engine,
     labBoot: async (ctx, input) => {
       const rpc = async name => answers[name] ?? assert.fail(name)
-      const result = await labBoot(ctx, { ...input, rpc, fetch: fakeRegistry })
-      if (lab.warning === null) return result
-      return { ...result, warnings: [...result.warnings, lab.warning] }
+      return labBoot(ctx, { ...input, rpc, fetch: fakeRegistry })
     },
+    labRpc: () => async name => answers[name] ?? assert.fail(name),
     labLive: (ctx, labEngine, home, repo) =>
       labLive(ctx, labEngine, home, repo, async () => true, ctx.now()),
   }
@@ -154,7 +152,7 @@ function appLab(t) {
     assert.equal(status, 'ok', JSON.stringify(data))
     return { data, started }
   }
-  return { ...h, lab, write, run, boot, restore }
+  return { ...h, lab, write, run, boot, restore, project, rpcAnswers: answers, setupDeps: setup }
 }
 
 const ENTRY = ['--service', 'web', '--port', '3000']
@@ -180,15 +178,55 @@ test('a healthy lab that nothing changed in is not started again, and the answer
   }
 })
 
-test('the users that new data lacks are named by the start that made it, and not by a later answer about the same lab', async t => {
-  const { boot, lab } = appLab(t)
-  lab.warning = { code: 'clerk_users_not_in_app', message: 'The app has no user for ada.' }
+test('the users that new data lacks are named again by later answers of boot and setup, until the app was told of each', async t => {
+  const { boot, lab, home, project, cli, write, rpcAnswers, setupDeps } = appLab(t)
+  const key = `pk_test_${Buffer.from('own-keys-34.clerk.accounts.dev$').toString('base64')}`
+  const keys = `CLERK_SECRET_KEY=sk_test_MadeUpOwnKeysA1b2C3d4E5f6\nNEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=${key}\n`
+  write('.kovo/.env', keys)
+  const clerk = {
+    ...{ uses: ['users', 'webhooks'], use: 'test', decidedBy: 'user' },
+    ...{ webhookSecretEnv: 'CLERK_WEBHOOK_SECRET', webhookUrl: 'http://web:3000/api/hook' },
+  }
+  write('.kovo/lab.json', JSON.stringify({ vendors: { clerk } }))
+  const personas = ['ada', 'bob'].map(handle => ({
+    ...{ id: `id-${handle}`, handle, authKind: 'login', roleLabel: '', tenantRef: 'org-a' },
+    ...{ privilege: 'admin' },
+    loginConfig: { adapter: 'browser_session', email: `${handle}+clerk_test@example.com` },
+  }))
+  Object.assign(rpcAnswers, {
+    projectData: { assets: [], personas },
+    registerLabSignInProvider: { id: 'p', origin: 'https://own-keys-34.clerk.accounts.dev' },
+  })
+  const said = data => data.warnings.filter(w => w.code === 'clerk_users_not_in_app')
   const first = await boot(...ENTRY)
-  assert.match(first.data.message, / The app has no user for ada\./)
-  assert.deepEqual(first.data.warnings.at(-1), lab.warning)
+  assert.match(first.data.message, / The lab's data is new, .*no user for ada, bob, /)
   const later = await boot()
   assert.equal(later.started, false)
-  assert.doesNotMatch(JSON.stringify(later.data), /no user for ada/)
+  assert.equal(said(later.data).length, 1)
+  assert.match(later.data.message, / made anew at an earlier boot, .*no user for ada, bob, /)
+
+  const setup = async (...flags) => {
+    const { envelope } = await cli(['setup', '--json', ...flags], { setup: setupDeps })
+    assert.equal(envelope.status, 'ok', JSON.stringify(envelope))
+    return said(envelope).map(w => w.message)
+  }
+  await setup('--app-current')
+  const starts = lab.ups
+  const [again, ...more] = await setup()
+  assert.deepEqual(more, [])
+  assert.match(again, /no user for ada, bob, /)
+
+  const taken = {
+    webhooks: { deliveries: [{ type: 'user.created', state: 'delivered' }] },
+  }
+  const { projectData } = rpcAnswers
+  recordToldUser(home, project, projectData, 'id-ada', taken)
+  assert.match(said((await boot()).data)[0].message, /no user for bob, /)
+  assert.match((await setup())[0], /no user for bob, /)
+  recordToldUser(home, project, projectData, 'id-bob', taken)
+  assert.deepEqual(said((await boot()).data), [])
+  assert.deepEqual(await setup(), [])
+  assert.equal(lab.ups, starts)
 })
 
 test('a change of anything the lab is made of starts it again, once', async t => {

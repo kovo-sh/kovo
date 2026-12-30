@@ -641,7 +641,11 @@ async function bootLab(ctx, input, secrets, egress) {
   if (linked.kind === 'failed') return failed('register', 'kovo', [], linked.reason)
   const seen = { root: labRoot, copied: place.copied, composeFile: shown }
   const restore = { args: base, override: recorded, service, network: network.name, alias, ...seen }
-  const record = { projectId: registered.projectId, origin, restore, hostPorts: [], database }
+  const untoldBefore = readLabRecord(input.home, project)?.untoldUsers ?? { kind: 'none' }
+  const forgotten = await forgottenClerkUsers(ctx, input.rpc, {
+    repo: repoDir, projectId: registered.projectId, volumes, before, recorded: untoldBefore,
+  })
+  const record = { projectId: registered.projectId, origin, restore, hostPorts: [], database, untoldUsers: forgotten.untold }
   // Copying the code deletes the server's old copy first, and a restore never copies. So until the copy is complete the record
   // has no origin, which reads as a lab that is not booted: whatever stops the copy, setup boots the lab again.
   writeLabRecord(input.home, project, { ...record, origin: '' })
@@ -654,11 +658,10 @@ async function bootLab(ctx, input, secrets, egress) {
   const to = { home: input.home, kovoId: kovo.id, projectId: registered.projectId, repo: repoDir }
   const addressed = await addNamedAddresses(ctx, engine, input.rpc, to, lent)
   const lost = await lostStandInData(engine, { project, probes: emulate.probes, after: { kind: 'boot' } })
-  const forgotten = await forgottenClerkUsers(ctx, input.rpc, { repo: repoDir, projectId: registered.projectId, volumes, before })
   const noCopies = await recordReadyLab(engine, input.home, uncopied, { project, service, origin })
   const warnings = [
     ...withoutOverriddenVendorKeys(prepared.warnings, model), ...signInWarnings(signInFile), ...addressed, ...lost,
-    ...noCopies, ...clerkWarnings, ...forgotten,
+    ...noCopies, ...clerkWarnings, ...forgotten.warnings,
   ]
   return {
     kind: 'ready', origin, projectId: registered.projectId, services, externalServices, warnings, blockedHosts: [],

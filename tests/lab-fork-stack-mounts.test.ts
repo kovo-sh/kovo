@@ -38,6 +38,7 @@ import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts
 import { ContainerSupervisor } from '../src/server/runtime/sandbox/container-supervisor.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 import { idOf } from './helpers/pg-fork-server-engine.ts'
+import { strangerOwned } from './helpers/owner-labels.ts'
 
 type Doc = Record<string, unknown>
 interface MountSpec {
@@ -318,6 +319,7 @@ async function copyFor(t: TestContext, seed: string, specsOf: (volume: string) =
     await engineCli(['volume', 'rm', '--force', ...names])
     rmSync(stateDir, { recursive: true, force: true })
   })
+  await engineCli(['volume', 'create', ...strangerOwned, volume])
   const asRoot = ['--cap-add', 'CHOWN', '--cap-add', 'FOWNER', '--cap-add', 'DAC_OVERRIDE']
   await inVolume(`type=volume,source=${volume},target=/v`, '0:0', `cd /v && ${seed}`, asRoot)
   const plan = await planned(specsOf(volume))

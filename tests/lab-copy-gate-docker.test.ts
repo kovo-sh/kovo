@@ -25,6 +25,7 @@ import {
 } from './helpers/lab-copy-gate-rig.ts'
 import type { LabShape } from './helpers/lab-copy-gate-rig.ts'
 
+const { FIREBASE_SERVICE } = await import('../packages/cli/src/lab-firebase-names.mjs' as string)
 const { removeCopyPieces } = await import('../packages/cli/src/lab-copy-leftovers.mjs' as string)
 
 const POSTGRES = 'postgres:16-alpine'
@@ -80,6 +81,22 @@ describe('the lab copy gate with Postgres', { skip }, () => {
     assert.equal(await kind(freezeOf(rig.record('redis', lab.app, [db, redis]))), 'other_service')
     assert.equal(await kind(freezeOf(rig.record('only-redis', lab.app, [redis]))), 'other_service')
     await docker('rm', '--force', '--volumes', redis)
+
+    // Kovo's own sign-in service, as compose labels it: beside an app with a database, and beside one without.
+    const label = ['--label', `com.docker.compose.service=${FIREBASE_SERVICE}`]
+    const firebase = await rig.idle('firebase', label)
+    for (const [name, services] of [
+      ['firebase', [db, firebase]],
+      ['only-firebase', [firebase]],
+    ] as const) {
+      const refusal = expectKind(
+        await freezeOf(rig.record(name, lab.app, services)),
+        'other_service',
+      )
+      assert.match(refusal.reason, /Kovo's Firebase sign-in service, which Kovo cannot copy yet/)
+    }
+    await docker('rm', '--force', firebase)
+    assert.deepEqual(await live(lab), { uid: 1000, balance: '100' })
 
     const extra = { kind: 'freeze', lab: lab.name, image: 'evil' }
     assert.equal(await kind(rig.ask(extra)), 'malformed_request')

@@ -49,6 +49,7 @@ import { FRESH_STATE, hostAttachForks } from './helpers/fork-db-ports.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 import type { ShimContainer } from './helpers/sealed-egress-docker-shim.ts'
 import { composeTopology, dockerShim } from './helpers/sealed-egress-lab.ts'
+import { kovoOwned, strangerOwned } from './helpers/owner-labels.ts'
 
 type Sqlite = Extract<DbConnection, { readonly engine: 'sqlite' }>
 
@@ -307,7 +308,8 @@ test('the pod mounts the volume on the clone of the backend, and its database is
       }) => {
         assert.deepEqual([run.volume, run.staged], [{ kind: 'live_mounts' }, { kind: 'none' }])
         return [
-          ...['run', '--detach', '--name', run.containerName, '--network', run.isolation.network],
+          ...['run', '--detach', ...kovoOwned, '--name', run.containerName],
+          ...['--network', run.isolation.network],
           ...['--user', '1000:1000', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges'],
           ...['--log-driver', 'none', 'front:1'],
         ]
@@ -376,14 +378,15 @@ test('real engine: a fork of front holds the rows of its backend, and none of it
   const stateDir = mkdtempSync(join(base, 'sibsql-'))
   await using cleanup = new AsyncDisposableStack()
   cleanup.defer(() => rmSync(stateDir, { recursive: true, force: true }))
-  await raw('network', 'create', network)
+  await raw('network', 'create', ...strangerOwned, network)
   cleanup.defer(async () => void (await raw('network', 'rm', network)))
-  await raw('volume', 'create', volume)
+  await raw('volume', 'create', ...strangerOwned, volume)
   cleanup.defer(async () => void (await raw('volume', 'rm', '--force', volume)))
   cleanup.defer(async () => void (await raw('rm', '--force', '--volumes', front, backend)))
   const start = (name: string, service: string, js: string, ...where: string[]) =>
     raw(
-      ...['run', '--detach', '--name', name, '--pull=never', '--user', '1000:1000'],
+      ...['run', '--detach', ...strangerOwned, '--name', name, '--pull=never'],
+      ...['--user', '1000:1000'],
       ...['--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--memory', '256m'],
       ...['--label', `com.docker.compose.project=${tag}`],
       ...['--label', `com.docker.compose.service=${service}`],

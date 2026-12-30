@@ -4,6 +4,7 @@
 import { randomUUID } from 'node:crypto'
 import { checkLabAddresses } from './lab-address.mjs'
 import { clerkTestAddress, newClerkPassword, personaClerk, registerLabSignIn } from './lab-clerk.mjs'
+import { recordToldUser } from './lab-clerk-events.mjs'
 import { readLabRecord } from './lab-record.mjs'
 import { normalizeOrigin } from './live-target.mjs'
 import {
@@ -136,6 +137,7 @@ export function cmdPersonaAdd(ctx, flags, positionals, io = PROCESS_IO) {
     if (clerk.kind === 'clerk' && tellApp !== null && there !== undefined) {
       const remove = kovoCommand(['persona', 'remove', there.handle, '--project', project.projectId], ctx)
       const { id, told } = await tellAppAgain(io, clerk, tellApp, { handle: there.handle, email, again, remove })
+      recordToldUser(resolveHome(ctx, flags.dir), /** @type {NonNullable<typeof lab>} */ (lab).name, detail, there.id, told)
       const { status, said, data, fixes } = toldApp(told, again)
       const personas = personaViews(detail)
       return emit(status, `Persona ${describe(there)} is in project ${project.projectId} already, and stays as it is.${said}`, {
@@ -202,7 +204,10 @@ export function cmdPersonaAdd(ctx, flags, positionals, io = PROCESS_IO) {
         clerkUser = clerkUserNote(clerk, email, user)
         organization = user.organization
         // Last, so Clerk's answer about the user has everything Kovo did there.
-        if (tellApp !== null) told = await tellApp(user.id, user.created ? 'user.created' : 'user.updated')
+        if (tellApp !== null && lab !== null) {
+          told = await tellApp(user.id, user.created ? 'user.created' : 'user.updated')
+          recordToldUser(resolveHome(ctx, flags.dir), lab.name, detail, personaId, told)
+        }
       }
     }
     if (typeof created?.id !== 'string') throw new CliError('The Kovo server returned no persona id.')

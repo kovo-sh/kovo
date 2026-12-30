@@ -7,6 +7,8 @@
 import { SEEDED_MARK } from '../custody/session-snapshot-codec.ts'
 import type { BrokerExchangeResult } from '../transport/broker.ts'
 import type { SecondOrderStore } from '../transport/canary-broker-types.ts'
+import { nonceHtmlExcerpt } from '../../core/http/excerpt-redaction.ts'
+import type { RuntimeBrowserNonceDom } from '../../core/ports/kovo-scan-runtime-browser.ts'
 import { createEgressSanitizer } from '../egress/sanitizer.ts'
 import { DOM_SINK_TRACE_PREVIEW_CHARS } from './scoped-browser-launch-guards.ts'
 import { documentLoadOf, followedRedirectOf } from './browser-session-hydration.ts'
@@ -35,6 +37,17 @@ function clippedDomSnippet(html: string): { domSnippet: string; domSnippetTrunca
     domSnippet: html.slice(0, maxDomSnippetChars),
     domSnippetTruncated: html.length > maxDomSnippetChars,
   }
+}
+
+/** The armed nonce in the whole rendered DOM, read before {@link clippedDomSnippet} cuts it. */
+function nonceDomOf(
+  html: string,
+  nonce: string,
+  scrub: (text: string) => string,
+): { nonceDom?: RuntimeBrowserNonceDom } {
+  if (nonce === '') return {}
+  const excerpt = nonceHtmlExcerpt(html, nonce, scrub)
+  return { nonceDom: excerpt === null ? { kind: 'not_found' } : { kind: 'found', excerpt } }
 }
 
 /** `{ shown, total }` window of one capped visit-report list (`totalIsLowerBound`: the collector itself was full). */
@@ -451,6 +464,7 @@ export async function assembleProbeVisitResult(
     title,
     status: input.status(),
     ...clippedDomSnippet(egress.redactText(snapshot.domHtml, 'browser_result')),
+    ...nonceDomOf(snapshot.domHtml, attestation.nonce, t => egress.redactText(t, 'browser_result')),
     links,
     forms: snapshot.forms,
     xhrRequests: input.xhrRequests.slice(0, 100),

@@ -140,7 +140,8 @@ describe('unsent mutating operations, GET-only paths and unsent Allow methods', 
     // The open counts stand; the unchanged ones that are no open work (`get_only_paths`, ...) are stated once.
     const open =
       'left=$1.00 (100%) / none unproved_single_persona_2xx=1 (reads=1 writes=0 untried_by_others=1) ' +
-      'unsent_mutating_ops=1 (sibling_2xx=1) open_work(unsent_mutating_ops=1 unproved_2xx_reads=1)'
+      'unsent_mutating_ops=1 (sibling_2xx=1) open_work(unsent_mutating_ops=1 unproved_2xx_reads=1 ' +
+      'unproved_input_execution=1 unproved_header_contract=1)'
     for (const { text } of [second, third]) assert.equal(text, open)
     h.hop('POST', `${A}/items`, 403)
     h.hop('POST', `${A}/orders`, 403)
@@ -151,7 +152,7 @@ describe('unsent mutating operations, GET-only paths and unsent Allow methods', 
     assert.equal(
       after.text,
       'left=$1.00 (100%) / none unproved_single_persona_2xx=1 (reads=1 writes=0 untried_by_others=1) ' +
-        'open_work(unproved_2xx_reads=1)',
+        'open_work(unproved_2xx_reads=1 unproved_input_execution=1 unproved_header_contract=1)',
     )
   })
 })

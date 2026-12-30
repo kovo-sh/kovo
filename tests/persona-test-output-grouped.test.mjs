@@ -98,7 +98,7 @@ test('three accounts with one inconclusive outcome are one group that names its 
   assert.equal(code, 7)
   assert.match(
     env.data.message,
-    /^0 of 3 personas sign in\. ada, alice, bob reached http:\/\/app-a-web:3000\/ \(HTTP 200\), but/,
+    /^Kovo cannot tell yet whether 3 of 3 personas sign in\. ada, alice, bob reached http:\/\/app-a-web:3000\/ \(HTTP 200\), but/,
   )
   assert.deepEqual(
     env.remediation.map(r => r.command),
@@ -150,7 +150,7 @@ test('different outcomes are separate groups, each with its own accounts and com
   assert.equal(code, 1)
   assert.match(
     env.data.message,
-    /^1 of 5 personas sign in; not ada, alice, bob, carl\. ada, bob reached .* alice, carl did not sign in \(rejected\)/,
+    /^1 of 5 personas sign in; 2 do not sign in \(alice, carl\); Kovo cannot tell yet whether 2 sign in \(ada, bob\)\. .*ada, bob reached .* alice, carl did not sign in \(rejected\)/,
   )
   assert.deepEqual(
     env.remediation.map(r => r.command),
@@ -208,4 +208,42 @@ test('the terminal says a group in a few lines', async t => {
   assert.equal(lines.length, 5, stderr)
   assert.match(lines[1], /^ada, alice, bob reached/)
   assert.ok(lines[2].includes(testAll))
+})
+
+test('the first sentence counts what Kovo knows of each account, and no more', async t => {
+  const refused = { outcome: 'expired', status: 401 }
+  const signedIn = { outcome: 'ok' }
+  const cases = [
+    [all(signedIn), 'All 3 personas sign in.'],
+    [all(rejected), '3 of 3 personas do not sign in.'],
+    [all(refused), '3 of 3 personas signed in, but did not pass the check.'],
+    [
+      { ada: signedIn, alice: signedIn, bob: rejected },
+      '2 of 3 personas sign in; 1 does not sign in (bob).',
+    ],
+    [
+      { ada: signedIn, alice: refused, bob: unsure },
+      '1 of 3 personas sign in; 1 signed in, but did not pass the check (alice); Kovo cannot tell yet whether 1 signs in (bob).',
+    ],
+    [
+      { ada: unsure, alice: unsure, bob: { outcome: 'refused' } },
+      'Kovo cannot tell yet whether 2 of 3 personas sign in (ada, alice); Kovo did not check 1 (bob).',
+    ],
+  ]
+  for (const [answers, sentence] of cases) {
+    const people = HANDLES.map(handle => row(handle))
+    const { env } = await personaTest(t, people, answers)
+    assert.ok(env.data.message.startsWith(sentence), env.data.message)
+  }
+})
+
+test('a session refused after a good sign-in is not called expired; the outcome stays for agents', async t => {
+  const refused = { outcome: 'expired', status: 401 }
+  const { env } = await personaTest(t, [row('ada')], { ada: refused })
+  assert.match(
+    env.data.message,
+    /^Persona ada signed in, but .* \(HTTP 401\) refused the session\. /,
+  )
+  assert.doesNotMatch(env.data.message, /expired/)
+  assert.equal(env.data.check.outcome, 'expired')
 })

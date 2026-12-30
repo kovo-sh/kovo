@@ -19,7 +19,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { bothRoles, offerOf, SENSOR_SAW_MUTATION, NO_SOURCE_FACTS } from './helpers/review-offer.ts'
 import type { StoredVerificationLead } from '../src/server/storage/repos/verification-leads.ts'
@@ -37,6 +37,7 @@ import { exportPinnedTree } from '../src/server/verify/policy-corroboration/inta
 import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration/lexical-liveness.ts'
 import {
   pinRepoIntake,
+  rejectedSpanText,
   releaseRepoIntake,
   verifyCitedSpans,
   type PinnedRepo,
@@ -235,7 +236,7 @@ test('F14: a consistent report that names a contradiction verifies nothing', asy
   assert.equal((await judgedWith(repo, submitted, CONSISTENT)).summary.judged, 1)
 })
 
-test('F15: a verdict beside any other tool call never settles; its admission still stands', async t => {
+test('F15: a verdict beside any other tool call never settles and admits nothing; a sole admission stands', async t => {
   const dir = scratch(t)
   const repo = await pinned(t, committed(dir, { 'keys.js': KEYS_JS }), join(dir, 'pins'))
   const [a, b, c] = DEFENSE_ATTORNEY_LABELS
@@ -265,9 +266,16 @@ test('F15: a verdict beside any other tool call never settles; its admission sti
     invocation: { kind: 'submitted', args: conviction },
   })
 
-  const admitting = open()
+  const drafted = open()
   const admission = { ...conviction, platformGlobalAuthority: 'checked_and_held' }
-  admitting.submit(2, JSON.stringify(admission))
+  drafted.submit(2, JSON.stringify(admission))
+  assert.deepEqual(drafted.submit(1, valid), {
+    kind: 'accepted',
+    invocation: { kind: 'submitted', args: conviction },
+  })
+
+  const admitting = open()
+  admitting.submit(1, JSON.stringify(admission))
   const flipped = admitting.submit(1, valid)
   assert.ok(flipped.kind === 'accepted' && flipped.invocation.kind === 'no_verdict')
   assert.match(flipped.invocation.detail, /^sticky_contradiction: /)
@@ -318,6 +326,104 @@ test('F17: a clean checkout pins HEAD; a dirty one pins exactly the tree the sca
   atHead.release()
 })
 
+/** A committed repository at `<parent>/<name>` holding `files`. */
+function repoAt(parent: string, name: string, files: Readonly<Record<string, string>>): string {
+  const root = join(parent, name)
+  mkdirSync(parent, { recursive: true })
+  renameSync(committed(parent, files), root)
+  return root
+}
+
+test('a multi-repo parent pins every nested working tree as files, each by its own ignore rules', async t => {
+  const dir = scratch(t)
+  const parent = join(dir, 'repos')
+  const files = { '.gitignore': '*.log\n', 'keys.js': KEYS_JS, 'forced.log': 'allow(owner)\n' }
+  const a = repoAt(parent, 'service-a', files)
+  const b = repoAt(parent, 'service-b', { 'keys.js': KEYS_JS.replace('owner', 'admin') })
+  const unborn = join(parent, 'org', 'service-c')
+  mkdirSync(unborn, { recursive: true })
+  gitIn(unborn, 'init', '-q')
+  writeFileSync(join(unborn, 'new.js'), 'create()\n')
+  writeFileSync(join(a, 'keys.js'), KEYS_JS.replace('owner', 'editor'))
+  writeFileSync(join(a, 'debug.log'), 'ignored in a\n')
+  writeFileSync(join(b, 'debug.log'), 'kept(b)\n')
+  writeFileSync(join(b, '.git', 'info', 'exclude'), 'local.js\n')
+  writeFileSync(join(b, 'local.js'), 'excluded()\n')
+  writeFileSync(join(a, 'local.js'), 'included()\n')
+  // A repository inside a nested repository is expanded too.
+  repoAt(join(b, 'lib'), 'inner', { 'deep.js': 'deep()\n' })
+  const statuses = [a, b].map(root => gitIn(root, 'status', '--porcelain'))
+
+  const repo = await pinned(t, parent, join(dir, 'pins'))
+  assert.equal(repo.store, 'intake_snapshot')
+  assert.deepEqual(repo.unmaterialized, [])
+  assert.match(check(repo, 'service-a/keys.js', 2), /'editor'/, 'the working tree, not HEAD')
+  assert.match(check(repo, 'service-b/keys.js', 2), /'admin'/)
+  assert.equal(check(repo, 'service-a/forced.log', 1), 'allow(owner)')
+  assert.equal(check(repo, 'service-a/debug.log', 1), 'not_a_committed_file')
+  assert.equal(check(repo, 'service-b/debug.log', 1), 'kept(b)')
+  assert.equal(check(repo, 'service-a/local.js', 1), 'included()')
+  assert.equal(check(repo, 'service-b/local.js', 1), 'not_a_committed_file')
+  assert.equal(check(repo, 'service-b/lib/inner/deep.js', 1), 'deep()')
+  assert.equal(check(repo, 'org/service-c/new.js', 1), 'create()')
+  // Outside the pinned tree nothing resolves.
+  assert.equal(check(repo, 'keys.js', 1), 'not_a_committed_file')
+  assert.equal(check(repo, 'service-z/keys.js', 1), 'not_a_committed_file')
+  assert.equal(check(repo, 'service-a', 1), 'not_a_committed_file')
+  assert.equal(check(repo, '../repos/service-a/keys.js', 1), 'path_escape')
+  assert.equal(check(repo, 'service-a/.git/HEAD', 1), 'path_escape')
+
+  const tree = exportPinnedTree(repo)
+  t.after(tree.release)
+  assert.deepEqual(readdirSync(tree.dir).sort(), ['org', 'service-a', 'service-b'])
+  assert.equal(readFileSync(join(tree.dir, 'service-b/lib/inner/deep.js'), 'utf8'), 'deep()\n')
+  const after = [a, b].map(root => gitIn(root, 'status', '--porcelain'))
+  assert.deepEqual(after, statuses, 'no nested checkout is written')
+})
+
+test('a submodule with no files on disk is named, never exported empty; a checked-out one is files', async t => {
+  const dir = scratch(t)
+  const root = committed(dir, { 'keys.js': KEYS_JS })
+  const link = (path: string): string =>
+    gitIn(root, 'update-index', '--add', '--cacheinfo', `160000,${'a'.repeat(40)},${path}`)
+  for (const path of ['vendor/empty', 'vendor/gone', 'vendor/plain', 'vendor/live']) link(path)
+  gitIn(root, 'commit', '-qm', 'submodules')
+  mkdirSync(join(root, 'vendor/empty'), { recursive: true })
+  const gitlinks = (...paths: string[]) =>
+    paths.map(path => ({ kind: 'unmaterialized_gitlink', path }))
+
+  const bare = await pinned(t, root, join(dir, 'pins'))
+  assert.equal(bare.store, 'repo_git', 'missing submodule files alone never make a checkout dirty')
+  const all = ['vendor/empty', 'vendor/gone', 'vendor/live', 'vendor/plain']
+  assert.deepEqual(bare.unmaterialized, gitlinks(...all))
+
+  repoAt(join(root, 'vendor'), 'live', { 'live.js': 'live()\n' })
+  mkdirSync(join(root, 'vendor/plain'))
+  writeFileSync(join(root, 'vendor/plain/plain.js'), 'plain()\n')
+  const repo = await pinned(t, root, join(dir, 'pins'))
+  assert.deepEqual(repo.unmaterialized, gitlinks('vendor/empty', 'vendor/gone'))
+  assert.equal(check(repo, 'vendor/live/live.js', 1), 'live()')
+  assert.equal(check(repo, 'vendor/plain/plain.js', 1), 'plain()')
+  assert.equal(check(repo, 'keys.js', 2), `  ${GUARD}`)
+  for (const path of ['vendor/empty', 'vendor/empty/src/x.js', 'vendor/gone/x.js'])
+    assert.equal(check(repo, path, 1), 'unmaterialized_gitlink')
+  assert.equal(check(repo, 'vendor/emptyish.js', 1), 'not_a_committed_file')
+  const cite = { path: 'vendor/empty/x.js', startLine: 1, endLine: 1 }
+  const [rejected] = verifyCitedSpans(LEXICAL_SPAN_LIVENESS, repo, [cite])
+  assert.ok(rejected!.kind === 'rejected')
+  assert.match(rejectedSpanText(rejected), /unmaterialized_gitlink \(vendor\/empty is a submodule/)
+  const tree = exportPinnedTree(repo)
+  t.after(tree.release)
+  assert.deepEqual(readdirSync(join(tree.dir, 'vendor')).sort(), ['live', 'plain'])
+
+  // The same submodule inside one repo of a multi-repo parent is named under that repo's prefix.
+  const outer = await pinned(t, dir, join(tmpdir(), `${basename(dir)}-pins`))
+  t.after(() => rmSync(outer.snapshotParent, { recursive: true, force: true }))
+  assert.deepEqual(outer.unmaterialized, gitlinks('repo/vendor/empty', 'repo/vendor/gone'))
+  assert.equal(check(outer, 'repo/vendor/gone/x.js', 1), 'unmaterialized_gitlink')
+  assert.equal(check(outer, 'repo/vendor/live/live.js', 1), 'live()')
+})
+
 test('F17: pinning and exporting run no command an untrusted checkout configures', async t => {
   const dir = scratch(t)
   const root = committed(dir, { 'keys.js': KEYS_JS, '.gitattributes': '* filter=x\n' })
@@ -328,6 +434,13 @@ test('F17: pinning and exporting run no command an untrusted checkout configures
   const dirty = await pinned(t, root, join(dir, 'pins'))
   exportPinnedTree(dirty).release()
   assert.equal(dirty.store, 'intake_snapshot')
+  // Nor does sealing it as a repository nested in a multi-repo parent.
+  const parent = join(dir, 'repos')
+  mkdirSync(parent)
+  renameSync(root, join(parent, 'service-a'))
+  const nested = await pinned(t, parent, join(dir, 'pins'))
+  exportPinnedTree(nested).release()
+  assert.equal(check(nested, 'service-a/keys.js', 2), `  ${GUARD}`)
   assert.equal(existsSync(ran), false)
 })
 

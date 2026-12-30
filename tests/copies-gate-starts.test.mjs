@@ -366,7 +366,7 @@ const OTHER = {
 }
 
 /** A lab with a database and a stack whose gate runs. `during`: what the record held at each `compose up` of the lab. */
-function labOf(t, { on = true, gateSays = { kind: 'removed' } } = {}) {
+function labOf(t, { on = true, gateSays = { kind: 'removed' }, more = [] } = {}) {
   const root = tempDir(t)
   const [home, repo] = [join(root, 'home'), join(root, 'app-a')]
   mkdirSync(join(repo, '.kovo'), { recursive: true })
@@ -435,7 +435,7 @@ function labOf(t, { on = true, gateSays = { kind: 'removed' } } = {}) {
         return state.answers ? ok(JSON.stringify(gateSays)) : no('Error: socket hang up')
       }
       if (cmd.startsWith('ps --no-trunc')) {
-        const names = ['web', 'db', 'kovo-egress', 'kovo-ext']
+        const names = ['web', 'db', ...more, 'kovo-egress', 'kovo-ext']
         return ok(names.map(name => `${idOf(name)} ${name}\n`).join(''))
       }
       if (cmd.startsWith('ps -q --filter')) return ok('kovo1\n')
@@ -505,6 +505,14 @@ test('a lab is in the record only while it is ready: not during a boot, a restor
   assert.equal((await down()).kind, 'down')
   assert.deepEqual([record.labs(), state.asked], [[OTHER], [removal]])
   assert.deepEqual(readdirSync(record.dir), ['labs.json'], 'no half-written file is left')
+})
+
+test("Kovo's copy of a vendor is recorded as a service, so the gate never takes the lab for one it can copy", async t => {
+  const { record, entry, boot } = labOf(t, { more: ['kovo-firebase', 'supabase-auth'] })
+  assert.equal((await boot()).kind, 'ready')
+  const { services, kovo } = record.labs().at(-1)
+  assert.equal(services.length, 3)
+  assert.deepEqual([services[0], kovo], [entry().services[0], entry().kovo])
 })
 
 test('without a gate a lab boots, restores and goes as ever', async t => {
