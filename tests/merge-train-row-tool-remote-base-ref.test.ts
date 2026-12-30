@@ -185,7 +185,16 @@ function sandbox(t: TestContext, tipCount: number) {
   /** The Docker suite runner over the same route, on the pool of `nodes`; `cmd` stands in for its script. */
   const suiteRun = (nodes: readonly string[], cmd: string) => {
     const pool = nodes.map(name => ({ name, repoDir: remote }))
-    const args = ['--root', local, '--images', 'x', '--test', 'tests/x.test.ts']
+    const args = [
+      '--root',
+      local,
+      '--lane',
+      'landing',
+      '--images',
+      'x',
+      '--test',
+      'tests/x.test.ts',
+    ]
     return {
       argv: [process.execPath, join(ROOT, 'scripts/lib/merge-docker-suite.mts'), ...args],
       cwd: local,
@@ -271,7 +280,7 @@ trap 'echo yes >${ended}; exit 143' TERM; sleep 1000 & echo "$$ $!" >${pids}; wa
   const script = `set -u
 ms='${join(ROOT, 'scripts/merge-stream.sh')}'; SCRIPT_DIR='${join(ROOT, 'scripts')}'
 eval "$(awk '/^DOCKER_FIDELITY_TEST=/{p=1} p{print} p&&/^}$/{exit}' "$ms")"
-rc=0; run_docker_fidelity '${local}' '${base}' "$(git -C '${local}' rev-parse HEAD)" || rc=$?
+rc=0; run_docker_fidelity '${local}' '${base}' "$(git -C '${local}' rev-parse HEAD)" landing || rc=$?
 echo "rc=$rc failed=\${DOCKER_FAILED_SUITES[*]}"`
   const at = Date.now()
   const r = spawnSync('bash', ['-c', script], {
@@ -419,13 +428,13 @@ function lane(
   mkdirSync(bin)
   writeFileSync(join(bin, 'docker'), '#!/bin/sh\nexit 1\n', { mode: 0o755 })
   mkdirSync(join(dir, 'tmp'), { recursive: true })
-  const run = <T>(name: string, body: string) => {
-    const at = join(dir, name)
-    mkdirSync(at)
+  const run = <T>(name: string, body: string, over: NodeJS.ProcessEnv = {}) => {
+    const at = mkdtempSync(join(dir, `${name}-`))
     const call = suiteRun(nodes, cmd(at))
     const driver = join(at, 'driver.mts')
     writeFileSync(driver, `${body}\nprocess.stdout.write(JSON.stringify(got))\n`)
-    const env = { ...call.env, KOVO_GATE_STATE_DIR: at, PATH: `${bin}:${process.env.PATH}` }
+    const own = { KOVO_GATE_STATE_DIR: at, PATH: `${bin}:${process.env.PATH}` }
+    const env = { ...call.env, ...own, ...over }
     const r = spawnSync(process.execPath, [driver], { cwd: local, env, encoding: 'utf8' })
     assert.equal(r.status, 0, r.stderr)
     const retries = [...r.stderr.matchAll(RETRIED)].map(m => m.slice(1))
@@ -442,19 +451,23 @@ function lane(
   }
   return {
     files,
-    beforeQueueing: () =>
+    /** The admission board the picks of both callers share. */
+    board: join(dir, 'pool-admission-waiters'),
+    beforeQueueing: (over: NodeJS.ProcessEnv = {}) =>
       run<PreEnqueueResult>(
         'queue',
         `const { thenDockerSuites } = await import(${JSON.stringify(lib('pre-enqueue-docker-suites.mts'))})
 const req = { repoRoot: ${JSON.stringify(local)}, main: '${main}', merged: '${merged}', env: process.env }
 const got = thenDockerSuites(${JSON.stringify(checked)}, req, ${say})`,
+        over,
       ),
-    landing: () =>
+    landing: (over: NodeJS.ProcessEnv = {}) =>
       run<LandingCheckResult>(
         'landing',
         `const { runLandingChecks } = await import(${JSON.stringify(lib('merge-batch-landing.mts'))})
 const at = { repo: ${JSON.stringify(local)}, baseSha: '${main}', tipSha: '${merged}' }
 const got = await runLandingChecks({ ...at, refs: [], integration: false, stateDir: process.env.KOVO_GATE_STATE_DIR, stop: null })`,
+        over,
       ),
   }
 }
@@ -551,6 +564,55 @@ echo yes >${at}/cleared`,
     assert.ok(existsSync(join(at, 'ended')), stderr)
     assert.doesNotMatch(stderr, /; stopping /)
   }
+})
+
+test('a landing suite that waits goes before a pre-queue one, even of a critical job; both waits name their caller', t => {
+  const l = lane(t, [NODE], 1, () => 'exit 0')
+  /** Idle, with 2 of its 256 GiB of memory free. */
+  const full = '0.00 0.00 64 268435456 2097152 1 1 1 0'
+  const noRoom = { KOVO_POOL_PROBE_FIXTURE: probeFixture({ local: null, [NODE]: full }) }
+  const criticalJob = { KOVO_JOB_PRIORITY: 'critical' }
+  const waiters = () =>
+    existsSync(l.board)
+      ? readdirSync(l.board).map(f => JSON.parse(readFileSync(join(l.board, f), 'utf8')))
+      : []
+  const waited = (log: string, why: string, caller: string) =>
+    assert.match(
+      log,
+      new RegExp(
+        `^POST_JOB_OFFLOAD host=none .*${why}.* caller=${caller} suite=${l.files[0]}$`,
+        'm',
+      ),
+    )
+  const preQueue = (over: NodeJS.ProcessEnv) => {
+    const { got, at } = l.beforeQueueing(over)
+    const logs = join(at, 'merge-logs')
+    const kept = existsSync(logs) ? readdirSync(logs) : []
+    return { got, log: kept.map(f => readFileSync(join(logs, f), 'utf8')).join('\n') }
+  }
+  // No room: neither is placed, and only the landing's suite is waited for.
+  waited(preQueue({ ...noRoom, ...criticalJob }).log, 'pick: pool_saturated', 'pre-queue')
+  assert.deepEqual(waiters(), [])
+  const landing = l.landing(noRoom)
+  assert.ok(!landing.got.ok && landing.got.fault === 'infra', JSON.stringify(landing.got))
+  waited(landing.stderr, 'pick: pool_saturated', 'landing')
+  const posted = waiters()
+  assert.deepEqual(
+    posted.map(w => [w.priority, w.job, w.nodes]),
+    [['critical', 'merge-train-check', [NODE]]],
+  )
+  // The node is free, and a landing that lives (this process) still waits for it.
+  const live = join(l.board, 'live.json')
+  writeFileSync(live, JSON.stringify({ ...posted[0], pid: process.pid, boot: undefined }))
+  const held = preQueue(criticalJob)
+  assert.ok(held.got.ok && held.got.skipped, JSON.stringify(held.got))
+  waited(held.log, 'pick: priority_yield', 'pre-queue')
+  const next = l.landing()
+  assert.ok(next.got.ok, next.stderr)
+  // Nobody waits any more.
+  rmSync(live)
+  const free = preQueue(criticalJob)
+  assert.ok(free.got.ok && !free.got.skipped, JSON.stringify(free.got))
 })
 
 test('a pool run whose wait ran out still returns what the job had printed', t => {

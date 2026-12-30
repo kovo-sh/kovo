@@ -54,7 +54,7 @@ function run(scriptDir: string, b: string): { rc: number; verdict: string; err: 
     `eval "$(awk '/^DOCKER_FIDELITY_TEST=/{p=1} p{print} p&&/^}$/{exit}' "$ms")"\n` +
     `source '${RC_LIB}'\nt0=$(date +%s); BASE_REF=main; BASE_SHA=${base}; MERGED_SHA=${tip}\n` +
     'emit_result() { echo "emit $1"; }\n' +
-    `rc=0; run_docker_fidelity '${repo}' '${b}' '${tip}' || rc=$?\necho "rc=$rc"\n` +
+    `rc=0; run_docker_fidelity '${repo}' '${b}' '${tip}' landing || rc=$?\necho "rc=$rc"\n` +
     `(( rc == 0 )) || ( fail_check "$rc" 'scripts/lib/merge-infra-verdict.mts#NODE_TEST_EXITS' GATE_FAILED df )\n`
   const r = spawnSync('bash', ['-c', script], {
     encoding: 'utf8',

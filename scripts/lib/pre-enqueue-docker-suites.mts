@@ -50,7 +50,7 @@ drop_scratch() {
   [[ -z "$scratch" ]] || { git -C "$repo" worktree remove --force "$scratch/wt" >&2; rm -rf "$scratch"; }
 }
 trap drop_scratch EXIT
-rc=0; run_docker_fidelity "$repo" "$main" "$merged" || rc=$?
+rc=0; run_docker_fidelity "$repo" "$main" "$merged" pre-queue || rc=$?
 (( rc != 75 )) || exit 75
 (( rc == 0 )) || for suite in "\${DOCKER_FAILED_SUITES[@]}"; do echo "${DOCKER_FAILED_SUITE}$suite"; done
 (( rc == 0 )) || exit 1

@@ -453,8 +453,10 @@ export function pickWithLeases(state, opts = {}, leaseOpts = {}) {
     if (gateCores) scoreLines.push(gateCores)
     if (reserveDemandLine) scoreLines.push(reserveDemandLine)
     if (yielded) scoreLines.push(`POOL_PRIORITY_YIELD job=${job} priority=${priority} behind=${yielded.behind}`)
-    // A waiter is posted only on nodes that can ever take it: a gateDisabled node refuses a merge gate permanently.
-    if (priority === 'critical' && !dryRun) postCriticalWait(board, { job, ownerPid, decision: res.decision, nodes: takers, now })
+    // A waiter is posted only on nodes that can ever take it: a gateDisabled node refuses a merge gate permanently, and
+    // one without `--require-cap` (a suite that needs Podman) refuses every such pick.
+    const { capable } = partitionByCapability(takers, requiredCap)
+    if (priority === 'critical' && !dryRun) postCriticalWait(board, { job, ownerPid, decision: res.decision, nodes: capable, now })
     for (const line of scoreLines) process.stderr.write(`[pool-scheduler] ${line}\n`)
     return res
   } catch (err) {

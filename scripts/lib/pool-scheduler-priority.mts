@@ -14,6 +14,9 @@
  *    another process is posted on (the run-batch admission board, `<ledger dir>/pool-admission-waiters/`, shared with
  *    run-batch-admission.mjs), so freed capacity goes to the P0 first; all candidates contested -> a `priority_yield`
  *    wait. A `critical` pick that waits posts itself there (pool-scheduler `postCriticalWait`) and takes itself down once placed.
+ *    A `low` pick of a LOW_YIELD_JOB_KINDS kind (a pre-queue Docker suite, merge-docker-suite.mts) yields only to a
+ *    `critical` waiter of its own kind: the landing's suite, or a kernel check of a `critical` job, which asks as the same
+ *    kind. The merge train's row tools, which ask as that kind in `normal`, yield to nobody.
  *    A waiter whose pid is gone is pruned by readers, so a crashed P0 never holds the pool.
  */
 import {
@@ -50,6 +53,8 @@ const PREEMPT_JOB_KINDS: readonly string[] = Object.freeze([
 ])
 /** Non-critical kinds that yield to a waiting `critical` job. */
 const YIELD_JOB_KINDS: readonly string[] = Object.freeze(['coding-worker', 'pre-enqueue-check'])
+/** Kinds that yield in the `low` lane only, and only to a `critical` waiter of the same kind. */
+const LOW_YIELD_JOB_KINDS: readonly string[] = Object.freeze(['merge-train-check'])
 const WAITERS_DIR = 'pool-admission-waiters'
 
 /** One admission-board entry (run-batch-admission.mjs writes the same shape). */
@@ -154,7 +159,7 @@ export type CriticalYield =
 
 /**
  * The nodes of `candidates` a live `critical` waiter of ANOTHER pid (`selfPid`) is posted on, for a non-critical
- * YIELD_JOB_KINDS pick; `clear` for every other pick.
+ * YIELD_JOB_KINDS pick, or a waiter of its own kind for a `low` LOW_YIELD_JOB_KINDS pick; `clear` for every other pick.
  */
 export function yieldToCritical(
   jobKind: unknown,
@@ -163,13 +168,15 @@ export function yieldToCritical(
   waiters: readonly BoardWaiter[],
   selfPid: number,
 ): CriticalYield {
-  if (lane === 'critical' || typeof jobKind !== 'string' || !YIELD_JOB_KINDS.includes(jobKind))
-    return { kind: 'clear' }
+  if (lane === 'critical' || typeof jobKind !== 'string') return { kind: 'clear' }
+  const toOwnKind = lane === 'low' && LOW_YIELD_JOB_KINDS.includes(jobKind)
+  if (!toOwnKind && !YIELD_JOB_KINDS.includes(jobKind)) return { kind: 'clear' }
   const names = new Set(candidates)
   const nodes = new Set<string>()
   let by: BoardWaiter | null = null
   for (const w of waiters) {
     if (w.priority !== 'critical' || w.pid === selfPid) continue
+    if (toOwnKind && w.job !== jobKind) continue
     const hit = (Array.isArray(w.nodes) ? w.nodes : []).filter(n => names.has(n))
     for (const n of hit) nodes.add(n)
     if (hit.length > 0 && (by === null || w.since < by.since)) by = w
