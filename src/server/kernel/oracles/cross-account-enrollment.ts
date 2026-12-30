@@ -26,13 +26,17 @@ import type { HostArmIdentity, NonEmptyReadonlyArray } from '../../core/ports/ar
 import type { WireBindingHmac } from '../../core/ports/kernel-host-ports.ts'
 import { decodeURIComponentSafe } from '../../core/url/decode-uri-component.ts'
 import { isStaticRouteLiteral } from '../../core/url/static-route-literal.ts'
+import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import { isBatchOperation } from '../../protocol/operation-ir.ts'
 import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
 import type { EvidenceView, ProtocolStateSealExchange } from '../evidence-view/types.ts'
+import { evaluateObligationTree, need } from '../primitives/index.ts'
 import {
   envelopeReadingAdmits,
   okReading,
   readEnvelope,
+  type EnvelopeReading,
+  type EnvelopeScope,
 } from '../support/protocol-state-arms-view.ts'
 import { isMaskedWireValue, isVolatileTransportHeader } from '../support/request-credentials.ts'
 import {
@@ -41,7 +45,7 @@ import {
   outcomeIsNotFound,
   outcomeIsRedirect,
 } from '../support/typed-outcome.ts'
-import { extractWireLeafSet, type WireLeaf } from '../wire-leaves.ts'
+import { extractWireLeafSet, wireLeafValuesAt, type WireLeaf } from '../wire-leaves.ts'
 
 /** One host-recorded arm: its wire planes, order stamps, egress identity, jar, state universe and sealed vault fact. */
 export interface EnrollmentArm extends ProtocolStateSealExchange {
@@ -230,7 +234,8 @@ interface Sealed {
   readonly sentText: string | null
   readonly servedText: string | null
   readonly status: number
-  readonly json: unknown
+  /** The structured outcome of the reply; a cut or repeated-key body has no single one (`ambiguous`). */
+  readonly envelope: (scope: EnvelopeScope) => EnvelopeReading
 }
 interface ControlRound {
   readonly phase: 'pre' | 'post'
@@ -269,7 +274,7 @@ const personaOf = (s: Sealed) => {
 }
 const hmacsOf = (s: Sealed): readonly string[] => attested(s.arm)?.atoms.map(a => a.valueHmac) ?? []
 
-function sealArm(view: EvidenceView, ref: AttestedExchangeRef, arm: EnrollmentArm): Sealed {
+function readArm(view: EvidenceView, ref: AttestedExchangeRef, arm: EnrollmentArm): Sealed {
   const body = (plane: 'request' | 'response'): string | null => {
     const raw = view.rawBodyText(ref, plane)
     if ('kind' in raw) return raw.suffix === 'envelope_absent' ? '' : null
@@ -287,7 +292,6 @@ function sealArm(view: EvidenceView, ref: AttestedExchangeRef, arm: EnrollmentAr
       for (const v of [htmlAttributeOf(t, 'value'), htmlAttributeOf(t, 'content')])
         if (v !== undefined) served.add(v)
   const slots = sent === null ? null : slotsOf(view, ref, arm, sent)
-  const json = view.responseJson(ref)
   const planeText = (text: string | null, headers: unknown, decoded: Iterable<string>) =>
     text === null ? null : [text, JSON.stringify(headers ?? null), ...decoded].join('\n')
   return {
@@ -299,8 +303,15 @@ function sealArm(view: EvidenceView, ref: AttestedExchangeRef, arm: EnrollmentAr
     sentText: planeText(sent, arm.requestHeaders, [arm.pathAndQuery, ...(slots?.values() ?? [])]),
     servedText: planeText(reply, arm.responseHeaders, served),
     status: view.read(view.status(ref)),
-    json: 'kind' in json ? undefined : view.read(json),
+    envelope: scope => envelopeOf(reply, scope),
   }
+}
+
+function envelopeOf(reply: string | null, scope: EnvelopeScope): EnvelopeReading {
+  if (reply === null) return 'ambiguous'
+  const json = parseWireJsonText(reply)
+  if (json.kind === 'unique') return readEnvelope(json.value, scope)
+  return json.kind === 'invalid_or_truncated' && json.reason === 'malformed' ? 'clean' : 'ambiguous'
 }
 
 /** Every request leaf by position. Cookie values are not leaves: each cookie is one HMAC atom of the sealed identity. */
@@ -336,14 +347,16 @@ const mentions = (s: Sealed, v: string): boolean =>
 const requestLeaf = (s: Sealed, path: JsonPath): string | undefined =>
   s.slots?.get(`body:json:$.${path.join('.')}`) ?? s.slots?.get(`body:form:${path.join('.')}`)
 const servedWhole = (s: Sealed): boolean =>
-  okReading(s.status) === 'whole_ok' &&
-  envelopeReadingAdmits(readEnvelope(s.json, 'single_read'), 'credit')
+  okReading(s.status) === 'whole_ok' && envelopeReadingAdmits(s.envelope('single_read'), 'credit')
 const refused = (s: Sealed): boolean =>
   outcomeIsAuthDenial(foldStatus(s.status)) ||
   outcomeIsNotFound(foldStatus(s.status)) ||
-  (okReading(s.status) === 'whole_ok' && readEnvelope(s.json) === 'whole_failure')
+  (okReading(s.status) === 'whole_ok' && s.envelope('operation') === 'whole_failure')
 
 // ===== Round roles =====
+
+/** Host order places arm `a` wholly before arm `b` (unstamped, straddling or concurrent: never). */
+const BEFORE = need({ kind: 'before', a: 'a', b: 'b' }, 'cae_order_unproven')
 
 function assertNever(x: never): never {
   throw new TypeError(`unhandled cross_account_enrollment variant: ${JSON.stringify(x)}`)
@@ -377,7 +390,7 @@ function controlsOf({ factor, mechanism }: CrossAccountEnrollmentInput): readonl
 }
 
 /** Seals the host transcript once; `null` when an id repeats, an arm does not seal, or a role cites no arm of it. */
-function sealRound(input: CrossAccountEnrollmentInput): Round | null {
+function roundOf(input: CrossAccountEnrollmentInput): Round | null {
   let view: EvidenceView
   try {
     view = sealLiveEvidenceView({
@@ -394,7 +407,7 @@ function sealRound(input: CrossAccountEnrollmentInput): Round | null {
   for (const x of input.transcript) {
     const ref = view.ref(x.exchangeId)
     if ('kind' in ref) return null
-    byId.set(x.exchangeId, sealArm(view, ref, x))
+    byId.set(x.exchangeId, readArm(view, ref, x))
   }
   let complete = true
   const at = (x: Arm): Sealed => {
@@ -424,7 +437,10 @@ function sealRound(input: CrossAccountEnrollmentInput): Round | null {
     all: [...byId.values()],
     mints: Map.groupBy(input.hostMints, m => m.value),
     at,
-    before: (x, y) => view.order(x.ref, y.ref) === 'before',
+    before: (x, y) => {
+      const arms = { a: x.arm.exchangeId, b: y.arm.exchangeId }
+      return evaluateObligationTree(BEFORE, view, { arms, groups: {} }).ok
+    },
     ...{ enrollment, me, read, plant, lineage, actor, ceremony, enrolled, controls },
     sessions: [actor, enrolled, ...controls.map(c => c.session)],
     owner: [plant, ...[input.ownerPrivate, input.ownerMe].map(at)],
@@ -620,8 +636,7 @@ function factorOf(k: Round): { readonly value: string } | Code {
       return seenBesides(value, tried) ? 'factor_preexisting' : { value }
     }
     case 'issuer_served': {
-      const path = `json:$.${factor.credentialPath.join('.')}`
-      const value = m.leaves.find(l => l.path === path)?.value
+      const [value] = wireLeafValuesAt(m.leaves, `json:$.${factor.credentialPath.join('.')}`)
       if (!value) return 'enrolled_factor_unobserved'
       return seenBesides(value, []) || carries(m.sentText, value) ? 'factor_preexisting' : { value }
     }
@@ -774,6 +789,10 @@ function readGap(k: Round): Code | null {
   return bound ? null : 'operation_unbound'
 }
 
+/** `s` was served the exact leaf: its position, JSON type and value. */
+const holdsLeaf = (s: Sealed, l: WireLeaf): boolean =>
+  s.leaves.some(x => JSON.stringify(x) === JSON.stringify(l))
+
 /** The new session's `Me` is B's at every attested leaf that tells callers apart, and names no peer and no actor. */
 function identityGap(k: Round): Code | null {
   const { owner, peer, lineage, ownerMe, peerMe } = k.input
@@ -787,13 +806,13 @@ function identityGap(k: Round): Code | null {
   if (held.length === 0) return 'owner_identity_unattested'
   const single = held.filter(l => !l.path.includes('['))
   if (single.length === 0) return 'identity_path_array_segment'
-  const at = (s: Sealed, l: WireLeaf) => s.leaves.find(x => x.path === l.path)
-  const varying = single.filter(l => (at(theirs, l)?.value ?? l.value) !== l.value)
+  const varying = single.filter(l =>
+    wireLeafValuesAt(theirs.leaves, l.path).some(v => v !== l.value),
+  )
   if (varying.length === 0) return 'self_identity_not_caller_varying'
   if (others.some(v => me.served.has(v) && !mine.served.has(v)))
     return 'self_enrollment_actor_retained'
-  const same = (l: WireLeaf): boolean => at(me, l)?.value === l.value && at(me, l)?.kind === l.kind
-  return varying.every(same) ? null : 'session_not_owner'
+  return varying.every(l => holdsLeaf(me, l)) ? null : 'session_not_owner'
 }
 
 /** B planted the canary, only B and the new session were served it, and no request but the plant carried it. */
@@ -828,8 +847,8 @@ function privacyGap(k: Round): Code | null {
     return readMode.kind === 'self_isolated' ? null : reach
   })
   if (reached) return reached
-  const paths = kept.leaves.filter(l => l.value === canary).map(l => l.path)
-  if (!servedWhole(read) || !read.leaves.some(l => l.value === canary && paths.includes(l.path)))
+  const keptLeaves = kept.leaves.filter(l => l.value === canary)
+  if (!servedWhole(read) || !keptLeaves.some(l => holdsLeaf(read, l)))
     return 'canary_absent_in_enrolled_read'
   const holders = [...k.owner, k.me, read]
   return k.all.some(s => !holders.includes(s) && carries(s.servedText, canary))
@@ -840,14 +859,14 @@ function privacyGap(k: Round): Code | null {
 // ===== Verdict =====
 
 function judge(input: CrossAccountEnrollmentInput): Code | null {
-  const k = sealRound(input)
+  const k = roundOf(input)
   if (k === null) return 'cae_transcript_incomplete'
   const custody = custodyGap(k) ?? orderGap(k)
   if (custody) return custody
-  const { status, json } = k.enrollment
+  const { status, envelope } = k.enrollment
   const accepted =
     outcomeIsRedirect(foldStatus(status)) ||
-    (okReading(status) === 'whole_ok' && envelopeReadingAdmits(readEnvelope(json), 'credit'))
+    (okReading(status) === 'whole_ok' && envelopeReadingAdmits(envelope('operation'), 'credit'))
   if (!accepted) return 'cae_enrollment_refused'
   const factor = factorOf(k)
   if (typeof factor === 'string') return factor

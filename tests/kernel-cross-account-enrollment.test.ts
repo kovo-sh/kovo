@@ -170,6 +170,12 @@ const REJECTS: readonly (readonly [string, string, Parameters<typeof edited>[1],
     'cae_enrollment_refused',
   ],
   [
+    'an enrollment reply that repeats its error key',
+    PASSKEY,
+    (_, a) => void (a('enroll').responseBody = '{"ok":true,"error":"no","error":null}'),
+    'cae_enrollment_refused',
+  ],
+  [
     'a cookie that was live before the login ended',
     PASSKEY,
     (_, a) => {
