@@ -134,8 +134,8 @@ function distinctDeclaredRoutes(routes: readonly OpenapiRouteRow[]): OpenapiRout
 }
 
 /**
- * The repo specs' rows, one per in-scope server that deploys the operation (`placeDeclaredRoute`). `openapi-routes.jsonl`
- * lists exactly these.
+ * The repo specs' rows, one per in-scope server that deploys the operation (`placeDeclaredRoute`). A server that names no
+ * origin may be any of the run's, so its operation is a row on each. `openapi-routes.jsonl` lists exactly these.
  */
 export function repoSpecRows(
   records: readonly RouteGuardIRRecord[],
@@ -145,7 +145,7 @@ export function repoSpecRows(
   const inScope = new Set(origins.map(o => o.toLowerCase()))
   return distinctDeclaredRoutes(
     records.flatMap(r =>
-      placeDeclaredRoute(r, [target], o => inScope.has(o.toLowerCase())).routes.map(route =>
+      placeDeclaredRoute(r, origins, o => inScope.has(o.toLowerCase())).routes.map(route =>
         openapiRouteRow(r, route, target),
       ),
     ),

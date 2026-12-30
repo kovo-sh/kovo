@@ -28,7 +28,11 @@ import type {
 } from '../../core/coverage/surface-ledger-types.ts'
 import { canonicalMethod } from '../../core/http/method-semantics.ts'
 import { locationTemplateOf } from '../../core/http/redirect-location.ts'
-import { toCanonicalOrigin, type CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
+import {
+  requireCanonicalOrigin,
+  toCanonicalOrigin,
+  type CanonicalOrigin,
+} from '../../core/ports/floor-and-load.ts'
 import type {
   ExploreForeignCanaryHit,
   ExploreScriptExchange,
@@ -76,6 +80,7 @@ import {
   type ServedSpecFold,
   type ServedSpecScan,
 } from './served-openapi-ops.ts'
+import { readScopedOperation, type ScopedOperationSpelling } from './scoped-operation-spelling.ts'
 import { hopFactsOf, RoutePriorIndex, scrubWireRoute, type RouteHop } from './swarm-hop-tap.ts'
 import { surfaceCoverageOf, surfaceTallyOf } from './surface-readings.ts'
 import type {
@@ -142,6 +147,8 @@ export class RunSurfaceAdapter {
   private readonly ledger: RunSurfaceLedger
   private readonly params: ParamFrontier
   private readonly target: CanonicalOrigin
+  /** Where a worker may place a route: the target alone until {@link bindAllowedOrigins}. */
+  private allowedOrigins: ReadonlySet<CanonicalOrigin>
   /** Answered sends per effective method: each tapped hop once, plus each folded exchange no tap saw. */
   private readonly verbsSent = new Map<string, number>()
   /** Last rendered fact per operation, kind and universe: a fact resurfaces only when its sightings change. */
@@ -168,6 +175,7 @@ export class RunSurfaceAdapter {
     const target = toCanonicalOrigin(o.target)
     if (target === null) throw new Error(`run surface: '${o.target}' is not an http(s) target`)
     this.target = target
+    this.allowedOrigins = new Set([target])
     this.ledger = o.ledger
     this.params = new ParamFrontier(o.ledger)
     this.priors = new RoutePriorIndex(target)
@@ -187,6 +195,21 @@ export class RunSurfaceAdapter {
     )
     this.authenticated = new Set(o.personas.filter(p => p.authenticated).map(p => p.id))
     this.onAnomaly = o.onAnomaly
+  }
+
+  /** Bind the run's approved origins; the target is always one. */
+  bindAllowedOrigins(origins: readonly string[]): void {
+    this.allowedOrigins = new Set([this.target, ...origins.map(requireCanonicalOrigin)])
+  }
+
+  /** Read an operation a worker named against the run's origins (`named`: its `--origin`). */
+  readOperation({ method, pathTemplate }: NamedRoute, named: string | null): ScopedOperationSpelling {
+    return readScopedOperation({ method, path: pathTemplate }, named, this.allowedOrigins)
+  }
+
+  /** `path` as a {@link NamedRoute} spells it: rooted on the target, absolute elsewhere. */
+  templateOn(origin: CanonicalOrigin, path: string): string {
+    return origin === this.target ? path : `${origin}${path}`
   }
 
   /**
@@ -279,12 +302,20 @@ export class RunSurfaceAdapter {
 
   /**
    * Record routes a worker read in the source, as the source spells them (a mount is its own fact, never a prefix), each
-   * with the parameters it named there. Returns the rows the ledger took.
+   * with the parameters it named there. A row on an origin out of scope is counted, never recorded. Returns the rows the
+   * ledger took.
    */
   declareSource(rows: readonly SourceRoute[]): ReadonlySet<NamedRoute> {
     const taken = new Set<NamedRoute>()
     for (const r of rows) {
-      const key = this.discover(spellingOf(r, this.target), 'source_attested')
+      const read = this.readOperation(r, null)
+      if (read.kind === 'refused') {
+        this.counter(`route_ledger.source_route_${read.code}`)
+        continue
+      }
+      const origin = read.kind === 'scoped' ? read.origin : this.target
+      const { method, path } = read
+      const key = this.discover({ origin, method, path }, 'source_attested')
       if (key === null) continue
       taken.add(r)
       const params = r.params ?? []
@@ -740,8 +771,7 @@ export class RunSurfaceAdapter {
 
   /** `METHOD /template` on the target, `METHOD https://other/template` elsewhere. */
   private shownRoute({ origin, operation }: OperationIdentity): string {
-    if (origin === this.target) return operation.key
     const { method, path } = spelledOperation(operation.key)
-    return `${method} ${origin}${path}`
+    return `${method} ${this.templateOn(origin, path)}`
   }
 }

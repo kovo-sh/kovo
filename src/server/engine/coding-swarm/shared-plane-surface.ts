@@ -42,6 +42,7 @@ import { redact, type NamedSecret } from '../../redact.ts'
 import { HOST_MARKER_RE } from '../../verify/coding-prove/support/host-persona-directory.ts'
 import { assertNever } from './seam-contracts.ts'
 import type { RunSharedPlane } from './run-artifacts.ts'
+import { anchoredRouteOf } from './scoped-operation-spelling.ts'
 import {
   APP_PRELUDE_FILE,
   isInFlightPlaneEntry,
@@ -157,7 +158,7 @@ export function appendSharedFact(
   const line = JSON.stringify({
     seq: fact.seq,
     workerId: fact.workerId,
-    route: fact.route,
+    route: anchoredRouteOf(fact),
     oracle: fact.oracle,
     text: redact(fact.text, secrets),
   })

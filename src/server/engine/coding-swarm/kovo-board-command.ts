@@ -33,6 +33,7 @@ import {
   SHARED_FACTS_FILE,
   SOURCE_ROUTES_FILE,
 } from './shared-plane-readme.ts'
+import { anchoredRouteOf } from './scoped-operation-spelling.ts'
 import {
   renderSwarmBoardEvent,
   UNANCHORED_LEAD,
@@ -51,12 +52,12 @@ import { mutatedInputLabel, type LeadInput } from './worker-prefix-fork.ts'
 export const KOVO_BOARD_USAGE =
   "kovo-board note <text> | kovo-board fact [--prelude | --route 'METHOD /path' --oracle <id>] <text> | " +
   "kovo-board lead <area> [--route 'METHOD /path'] [--at <file:line>] [--oracle <id>] [--param <name>] <text> " +
-  '(--route, --at or both) | kovo-board leads [--open] | kovo-board open | ' +
+  '(--route, --at or both; --route takes another in-scope origin as METHOD http://host/path or --origin <origin>) | kovo-board leads [--open] | kovo-board open | ' +
   "kovo-board claim (<lead#> | 'METHOD /path' | <dir>/) | " +
   "kovo-board attach <lead#> --route 'METHOD /path' [--oracle <id>] [--param <name>] | " +
   'kovo-board acquit <lead#> (--basis source --at <file:line> | --basis wire --round r<N>) <text> | ' +
   'kovo-board route METHOD[,METHOD] /path --at <file:line> ' +
-  '[--params (query|body):<name>,... [--params-at <file:line>]...] [guard] ' +
+  '[--origin <origin>] [--params (query|body):<name>,... [--params-at <file:line>]...] [guard] ' +
   '(or - with stdin rows: METHOD[,METHOD] /path file:line [--params ...] [guard])'
 
 /** The `usageError` exit-2 shape of `tool-surface.ts` (not imported: `tool-surface.ts` imports this module). */
@@ -113,7 +114,7 @@ export function runKovoBoardCommand(
     )
   if (kind === 'fact' && rest[0] === '--prelude')
     return postPreludeFact(board, workerId, boardTextOf(rest.slice(1), stdin), sources)
-  if (kind === 'fact') return postBoardFact(board, workerId, rest, stdin)
+  if (kind === 'fact') return postBoardFact(board, workerId, rest, stdin, sources)
   if (kind === 'note') {
     const text = boardTextOf(rest, stdin)
     if (!text.trim()) return boardUsageError(`kovo-board ${kind}: empty text`)
@@ -137,7 +138,7 @@ function postBoardLead(
   sources: SourceRouteSink,
 ): CodingSwarmToolOutput {
   const named = rest[0]!.startsWith('--') ? null : rest[0]!.trim()
-  const parsed = leadFlagsOf(named === null ? rest : rest.slice(1))
+  const parsed = leadFlagsOf(named === null ? rest : rest.slice(1), sources)
   if (typeof parsed === 'string') return boardUsageError(`kovo-board lead: ${parsed}`)
   const { origin, route, routePath, oracle, at, param } = parsed
   // A flag after the text is text, so a late --route would be lost without a word.
@@ -164,7 +165,8 @@ function postBoardLead(
   const anchor = packet === null ? '' : `${packet.path}:${packet.line}`
   const text = packet === null ? words : `at ${anchor}: ${words}`
   // Registered first: a post is matched to the run's confirmations at once, by the variants declared so far.
-  const registered = route === null ? '' : registerLeadRoute(sources, workerId, route, packet)
+  const registered =
+    route === null ? '' : registerLeadRoute(sources, workerId, { origin, route }, packet)
   const { kind, event: e } = board.postLead(
     workerId,
     targetArea,
@@ -205,10 +207,11 @@ const isOneEndpoint = (route: NonNullable<LeadAnchor['route']>): boolean => {
 function registerLeadRoute(
   sources: SourceRouteSink,
   workerId: string,
-  route: NonNullable<LeadAnchor['route']>,
+  anchor: Pick<LeadAnchor, 'origin' | 'route'>,
   packet: SourceAnchorPacket | null,
 ): string {
-  if (packet === null) return ''
+  const route = anchoredRouteOf(anchor)
+  if (packet === null || route === null) return ''
   const row = `${route.replace(' ', '\t')}\t${packet.path}:${packet.line}`
   const registered = sources.registerRoutes(workerId, row)
   return registered.kind === 'refused'
@@ -227,7 +230,7 @@ function attachLeadRoute(
     boardUsageError(`kovo-board attach: ${reason}; nothing was attached`)
   const seq = leadSeqOf(rest[0])
   if (seq === null) return refuse(`name one lead number; ${COMPOUND_NUMBER_HINT}`)
-  const parsed = leadFlagsOf(rest.slice(1))
+  const parsed = leadFlagsOf(rest.slice(1), sources)
   if (typeof parsed === 'string') return refuse(parsed)
   const { origin, route, routePath, oracle, at, param, words } = parsed
   if (at !== null || words.length > 0)
@@ -242,7 +245,7 @@ function attachLeadRoute(
   let registered = ''
   const out = board.leads.attachRoute(seq, workerId, lead => {
     // Before the post, as in `postBoardLead`.
-    registered = registerLeadRoute(sources, workerId, route, packet)
+    registered = registerLeadRoute(sources, workerId, { origin, route }, packet)
     const anchor = { origin, route, oracle: oracle ?? lead.oracle }
     const text = board.uncutTextOf(lead)
     // The text keeps its author: routing a lead never turns a host note into a worker's claim.
@@ -254,18 +257,19 @@ function attachLeadRoute(
   })
   if (out.kind === 'refused') return refuse(out.reason)
   const { lead, state } = out.routed
+  const on = anchoredRouteOf({ origin, route })
   // The claim moved under its holder, who learns the new number before its next turn.
   if (state.kind === 'claimed' && state.workerId !== workerId)
     board.postMessage(
       workerId,
       state.workerId,
-      `#${seq} is now lead #${lead.seq} on [${route}]; you hold the claim on #${lead.seq}`,
+      `#${seq} is now lead #${lead.seq} on [${on}]; you hold the claim on #${lead.seq}`,
     )
   if (packet !== null) sources.followLead(lead.seq, packet)
   const unread = source.kind === 'refused' ? `; source not read: ${source.reason}` : ''
   return {
     exitCode: 0,
-    text: `#${seq} is now lead #${lead.seq} on [${route}] (${leadStateLabel(state)})${unread}${registered}`,
+    text: `#${seq} is now lead #${lead.seq} on [${on}] (${leadStateLabel(state)})${unread}${registered}`,
   }
 }
 
@@ -487,10 +491,10 @@ function namedInputOf(value: string): MutatedInput {
   return { kind: 'param', name: value }
 }
 
-/** Leading `--route "METHOD /path"` / `--oracle <oracle>` / `--at <file:line>` / `--param <name>` flags (each at most once), then text. */
-function leadFlagsOf(tail: readonly string[]): LeadFlags | string {
-  let route: LeadAnchor['route'] = null
-  let routePath: string | null = null
+/** Leading `--route "METHOD [origin]/path"` / `--origin <origin>` / `--oracle <oracle>` / `--at <file:line>` / `--param <name>` flags (each at most once), then text. */
+function leadFlagsOf(tail: readonly string[], sources: SourceRouteSink): LeadFlags | string {
+  let spelled: string | null = null
+  let named: string | null = null
   let oracle: string | null = null
   let at: string | null = null
   let param: MutatedInput | null = null
@@ -499,12 +503,11 @@ function leadFlagsOf(tail: readonly string[]): LeadFlags | string {
     const flag = tail[i]
     const value = tail[i + 1]?.trim() ?? ''
     if (flag === '--route') {
-      if (route !== null) return 'duplicate --route'
-      const named = parseSourceOperationKey(value)
-      if (named === null)
-        return `--route '${value}' is not "METHOD /path" (usage: ${KOVO_BOARD_USAGE})`
-      route = withSpelledVariant(named, value)
-      routePath = splitLeadOperationKey(value).path
+      if (spelled !== null) return 'duplicate --route'
+      spelled = value
+    } else if (flag === '--origin') {
+      if (named !== null) return 'duplicate --origin'
+      named = value
     } else if (flag === '--oracle') {
       if (oracle !== null) return 'duplicate --oracle'
       if (value === '' || value.includes(' ')) return `--oracle '${value}' is not one oracle id`
@@ -514,14 +517,29 @@ function leadFlagsOf(tail: readonly string[]): LeadFlags | string {
       at = value
     } else if (flag === '--param') {
       if (param !== null) return 'duplicate --param: post one lead per input'
-      const named = namedInputOf(value)
-      if (named.name === '' || value.includes(' '))
+      const input = namedInputOf(value)
+      if (input.name === '' || value.includes(' '))
         return `--param '${value}' is not one input name`
-      param = named
+      param = input
     } else break
   }
-  // `--route` takes a bare `METHOD /path`: the poster names no origin.
-  return { origin: null, route, routePath, oracle, at, param, words: tail.slice(i) }
+  const words = tail.slice(i)
+  if (spelled === null) {
+    if (named !== null) return `--origin '${named}' needs --route`
+    return { ...{ origin: null, route: null, routePath: null }, oracle, at, param, words }
+  }
+  // A flag after the text is text: a late --origin would leave the route on any origin without a word.
+  if (named === null && words.includes('--origin')) return 'write --origin before the text'
+  const read = sources.readOperation(splitLeadOperationKey(spelled), named)
+  if (read.kind === 'refused') return `--route '${spelled}': ${read.reason}`
+  const bare = `${read.method} ${read.path}`
+  const key = parseSourceOperationKey(bare)
+  if (key === null)
+    return `--route '${spelled}' is not "METHOD /path" (usage: ${KOVO_BOARD_USAGE})`
+  // A bare `METHOD /path` names no origin: the route alone decides.
+  const origin = read.kind === 'scoped' ? read.origin : null
+  const route = withSpelledVariant(key, bare)
+  return { origin, route, routePath: read.path, oracle, at, param, words }
 }
 
 /** `kovo-board route`: the valid rows, each refused one named beside them; exit 2 when none is valid. */
@@ -567,8 +585,9 @@ function postBoardFact(
   workerId: string,
   rest: readonly string[],
   stdin: string | undefined,
+  sources: SourceRouteSink,
 ): CodingSwarmToolOutput {
-  const parsed = leadFlagsOf(rest)
+  const parsed = leadFlagsOf(rest, sources)
   if (typeof parsed === 'string') return boardUsageError(`kovo-board fact: ${parsed}`)
   if (parsed.at !== null || parsed.param !== null)
     return boardUsageError(
@@ -583,7 +602,7 @@ function postBoardFact(
   })
   if (e === null)
     return { exitCode: 0, text: 'fact already on the board (exact-text duplicate; not re-posted)' }
-  const scope = [parsed.route, parsed.oracle].filter(v => v !== null).join(' ')
+  const scope = [anchoredRouteOf(parsed), parsed.oracle].filter(v => v !== null).join(' ')
   return {
     exitCode: 0,
     text: factPostedLine(e.seq) + (scope === '' ? '' : ` scoped to [${scope}]`),

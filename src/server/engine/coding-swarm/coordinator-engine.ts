@@ -592,6 +592,7 @@ async function runCodingSwarmCoordinator(
       board.leads.observeAnomaly(a)
     },
   })
+  routeLedger.bindAllowedOrigins(srt.allowedOrigins)
   board.leads.bindDeclaredVariants(srt.surfaceLedger)
   const untapHops = srt.hopTap.subscribe((hop, sent) => {
     routeLedger.recordHop(hop)
