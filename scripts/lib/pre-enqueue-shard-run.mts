@@ -331,12 +331,15 @@ export async function placePreEnqueuePeers(
 
 /**
  * Dynamic plan over the held shards' capacities plus `slots` provisional late-join shards (weighted as the smallest
- * held one): held shards get their heads, the unheld slots' heads lead the tail queue. Throws on a non-exact cover.
+ * held one): held shards get their heads, the unheld slots' heads lead the tail queue. `pinned.files` join only the
+ * heads of the held shards `pinned.shards`, each where it is predicted to finish first: a tests-only machine never gets
+ * them, and neither does the tail queue it pulls from. Throws on a non-exact cover.
  */
 export function planPreEnqueueStream(
   tests: readonly string[],
   held: readonly number[],
   slots: number,
+  pinned: { readonly files: readonly string[]; readonly shards: readonly number[] },
   verifyExactCover: (
     all: readonly string[],
     parts: readonly (readonly string[])[],
@@ -348,11 +351,21 @@ export function planPreEnqueueStream(
   const timings = readPlacementTimings(path, repoRoot, process.env)
   const plan = planDynamicShards(tests, capacities, timings, readShard1PreloadMs(path))
   const heads = plan.heads.map(h => h.files)
+  const msOf = medianExpectedMs(timings)
+  const slowestFirst = (a: string, b: string) => msOf(b) - msOf(a) || a.localeCompare(b)
+  const load = plan.heads.map(h => h.expectedMs)
+  for (const file of [...pinned.files].sort(slowestFirst)) {
+    const ends = (i: number) => (load[i] + msOf(file)) / held[i]
+    const at = pinned.shards.reduce((best, i) => (ends(i) < ends(best) ? i : best))
+    heads[at].push(file)
+    load[at] += msOf(file)
+  }
+  if (pinned.files.length) for (const i of pinned.shards) heads[i].sort(slowestFirst)
   const out = {
     heads: heads.slice(0, held.length),
     batches: [...heads.slice(held.length), ...plan.batches],
   }
-  if (!verifyExactCover(tests, [...out.heads, ...out.batches]).ok)
+  if (!verifyExactCover([...tests, ...pinned.files], [...out.heads, ...out.batches]).ok)
     throw new Error('invalid pre-enqueue stream plan: heads + batches are not an exact cover')
   return out
 }
@@ -376,6 +389,8 @@ interface SettledShard {
   readonly result: ShardResult
   /** Every file the shard was handed (head + delivered batches): what an inconclusive shard leaves unattested. */
   readonly handed: readonly string[]
+  /** The run on another node that decides for this shard (`StreamRun.secondRun`); `result` is then no verdict. */
+  readonly second: Promise<ShardResult> | null
 }
 export interface LateJoin {
   readonly slots: number
@@ -399,6 +414,17 @@ interface StreamRun {
   readonly signal: AbortSignal
   readonly deliver: DeliverBatch
   launch(shard: StreamShard): ShardLaunch
+  /** The branch failed in a second run: hand out no more batches. */
+  refused(): boolean
+  /**
+   * Starts the run that decides for an exited shard whose own result does not (a tests-only machine left some of its
+   * `handed` files open); null: `verdict` decides. Its siblings go on meanwhile.
+   */
+  secondRun(
+    shard: StreamShard,
+    status: number,
+    handed: readonly string[],
+  ): Promise<ShardResult> | null
   /** An exited shard's verdict over exactly the files it attests (head + finished batches). */
   verdict(shard: StreamShard, status: number, attests: readonly string[]): ShardResult
   say(line: string): void
@@ -455,6 +481,13 @@ export async function runStreamedShards(run: StreamRun): Promise<{
     const done = l.done.flatMap(d => d.files)
     const handed = [...s.head, ...done, ...l.claimed.flatMap(c => c.files)]
     const where = `pre-enqueue shard ${i + 1} on ${s.node.node}`
+    const sound = fault === null && l.lost?.kind !== 'protocol_violation'
+    const second = sound ? run.secondRun(s, exits[i] ?? 1, handed) : null
+    if (second) {
+      const result = inconclusive('no_verdict', `${where}: a run on another node decides`)
+      settled[i] = { shard: s, result, handed, second }
+      return
+    }
     const own = (): ShardResult => {
       const v = run.verdict(s, exits[i] ?? 1, [...s.head, ...done])
       if (v.kind === 'conclusive' && !v.value.ok) return v
@@ -464,7 +497,7 @@ export async function runStreamedShards(run: StreamRun): Promise<{
         : v
     }
     const result = settleLostShard(l.lost, `${where} lost`, own, r => !r.ok)
-    settled[i] = { shard: s, result, handed }
+    settled[i] = { shard: s, result, handed, second: null }
     if (result.kind === 'conclusive' && !result.value.ok) {
       failed = true
       // A failing suite drains the queue so in-flight siblings report their failures too; anything else cancels.
@@ -511,6 +544,10 @@ export async function runStreamedShards(run: StreamRun): Promise<{
   try {
     while (settled.some(s => s === null)) {
       // Exits recorded before this poll: the poll reads those logs to their end.
+      if (!failed && run.refused()) {
+        failed = true
+        dispatch.drain()
+      }
       const exited = exits.flatMap((e, i) => (e !== null && settled[i] === null ? [i] : []))
       for (const i of await dispatch.poll()) launches[i].cancel()
       for (const i of exited) settle(i, null)

@@ -232,6 +232,8 @@ test('a failing shard drains the queue: its in-flight sibling finishes (never ca
       signal: new AbortController().signal,
       deliver,
       launch: s => (s.token.endsWith('-1') ? launch(s, 1, true) : launch(s, 150, false)),
+      refused: () => false,
+      secondRun: () => null,
       verdict: (s, status) => {
         assert.equal(status, 1)
         return conclusive(testFailure([...s.head]))

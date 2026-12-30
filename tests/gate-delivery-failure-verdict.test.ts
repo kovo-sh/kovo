@@ -258,6 +258,8 @@ for (const ok of [false, true])
         })(),
         cancel: () => void cancels++,
       }),
+      refused: () => false,
+      secondRun: () => null,
       verdict: (_s, _status, attests) =>
         conclusive(
           ok

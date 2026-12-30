@@ -240,7 +240,11 @@ function checkMergedTreeTimed(
   )
   testsDone()
   if (runnerFault) return runnerFault
-  const ended = { ...done, ...(t.slowTests ? { slowTests: t.slowTests } : {}) }
+  const ended = {
+    ...done,
+    ...(t.slowTests ? { slowTests: t.slowTests } : {}),
+    ...(t.suites ? { suites: t.suites } : {}),
+  }
   if (t.status === 0) return conclusive({ ok: true, tsc: tscState, ran: tests, ...ended })
   return conclusive(suitesFailure(t, ended))
 }
