@@ -338,7 +338,8 @@ async function recordManualVisit(
   recordBrowserAttestation(state, {
     ...visit.attestation,
     ...(binding === undefined ? {} : { binding }),
-    navigatedUrls: [FEED, visit.finalUrl],
+    committedUrls: [FEED],
+    finalPageUrl: visit.finalUrl,
     entry: 'visit',
     stepsCarryNonce: false,
     persona,

@@ -8,7 +8,7 @@ import type { RouteCanSettle } from '../oracle-module-contract.ts'
 export const spec: RouteRow = {
   personas: 'any',
   route: ['auth_bypass', 'missing_authentication', 'auth_bypass'],
-  summary: 'A client-supplied identity header / cookie turns an anonymous denial into a 2xx.',
+  summary: 'A client-supplied identity header / cookie turns a bare anonymous denial into a 2xx.',
   note:
     'Single-request bypass: a `control` the target denies anonymously (401/403, or a 3xx redirect leaving ' +
     'the probed path) plus a `probe` on the same method + route differing only in a client-supplied ' +
@@ -16,7 +16,10 @@ export const spec: RouteRow = {
     "signed-in persona first writes a fresh value (kovo.mint('victimCanary'), or any unique id it then reads back on " +
     'this route) ' +
     'that the probe is served, or, for a write, reads the target before and after the probe. Without that proof the ' +
-    'bypass goes to policy review.',
+    'bypass goes to policy review. A proxy client-IP or URL-rewrite header (`X-Forwarded-For`, `X-Original-URL`) can ' +
+    'confirm on that proof. Any other identity header (`Remote-User`, `X-User-Id`) may look like a secret on the wire, so it can ' +
+    'go to source review instead: send the `control` with no added header (401/403) and still show the owner value ' +
+    'served or the write read back.',
   modes: [
     {
       spec: 'auth_bypass_client_identity client_supplied_identity | +anon | control probe',

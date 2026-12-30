@@ -15,6 +15,7 @@ import { execFile, spawn } from 'node:child_process'
 import type { ChildProcess } from 'node:child_process'
 import { constants as osConstants } from 'node:os'
 import { StringDecoder } from 'node:string_decoder'
+import { MAC_PROCS_JS } from './host-counters.mts'
 import { nodeCompileCacheShellLines } from './node-compile-cache.mts'
 import { shellQuote } from './shell-quote.mts'
 
@@ -267,12 +268,7 @@ const WORKTREE_TEARDOWN_UNDER_LOCK = [
 // Linux exposes the physical cwd even after a process has been reparented or its worktree has been unlinked.
 // Open each matching proc directory before rechecking the cwd. Its descriptor still names the original
 // process if the numeric pid is reused, so we can check that identity again before sending a signal.
-const REAP_WORKTREE_CWDS = String.raw`
-const fs = require('node:fs');
-const path = require('node:path');
-const wt = process.argv[1];
-const root = path.join(fs.realpathSync(path.dirname(wt)), path.basename(wt));
-const stopped = new Map();
+const REAP_CWDS_LINUX = String.raw`
 function read(fn) {
   try { return fn(); } catch (err) {
     if (!['ENOENT', 'ESRCH', 'EACCES', 'EPERM'].includes(err.code)) throw err;
@@ -297,7 +293,6 @@ function running(fd) {
   // D is a kernel sleep. A pending stop/kill will take effect before userspace resumes.
   return stat && !'TtZXD'.includes(stat[stat.lastIndexOf(') ') + 2]);
 }
-const wait = new Int32Array(new SharedArrayBuffer(4));
 try {
   let found;
   do {
@@ -337,6 +332,69 @@ try {
   }
   if (killed) console.error('worktree cleanup: SIGKILLed ' + killed + ' process(es) in ' + wt);
 }
+`
+
+// macOS has neither /proc nor a descriptor that pins a process, so a process is its pid plus its start time, and a pass
+// that reads both again comes right before the kill. A group whose every member works in the worktree is stopped as
+// one, so a fork in it cannot get away; anything else (a member in a sibling worktree, this script's own group) is taken
+// process by process, only where the folder is inside. If a pass cannot be read, all go on running and the clean-up fails.
+const REAP_CWDS_DARWIN = String.raw`
+${MAC_PROCS_JS}
+const groups = new Set();
+const inside = (cwd) => cwd !== undefined && (cwd === root || cwd.startsWith(root + '/'));
+function send(target, signal) {
+  try { return process.kill(target, signal); } catch (err) {
+    if (err.code !== 'ESRCH') throw err;
+    return false;
+  }
+}
+try {
+  for (;;) {
+    const cwds = macCwds();
+    const procs = macProcs();
+    for (const [pid, start] of stopped) {
+      if (procs.get(pid)?.start === start && inside(cwds.get(pid))) continue;
+      stopped.delete(pid);
+      send(pid, 'SIGCONT');
+    }
+    // A group stop also reaches a member that left the worktree since the pass before: it runs on.
+    for (const [pid, p] of procs) if (groups.has(p.pgid) && !inside(cwds.get(pid))) send(pid, 'SIGCONT');
+    const fresh = [...cwds].filter(([pid, cwd]) => pid !== process.pid && inside(cwd) && procs.has(pid) && !stopped.has(pid));
+    const own = procs.get(process.pid).pgid;
+    const whole = (pgid) => pgid > 1 && pgid !== own &&
+      [...procs].every(([pid, p]) => p.pgid !== pgid || p.stat.startsWith('Z') || inside(cwds.get(pid)));
+    const targets = new Set();
+    for (const [pid] of fresh) {
+      const { pgid, start } = procs.get(pid);
+      if (whole(pgid)) groups.add(pgid);
+      targets.add(groups.has(pgid) ? -pgid : pid);
+      stopped.set(pid, start);
+    }
+    for (const target of targets) send(target, 'SIGSTOP');
+    // U is a kernel sleep: a pending stop takes effect before the process runs again.
+    if (!fresh.length && [...stopped.keys()].every((pid) => /^[TU]/.test(procs.get(pid).stat))) break;
+    if (!fresh.length) Atomics.wait(wait, 0, 0, 5);
+  }
+} catch (err) {
+  for (const target of [...stopped.keys(), ...[...groups].map((pgid) => -pgid)]) send(target, 'SIGCONT');
+  throw err;
+}
+let killed = 0;
+for (const pid of stopped.keys()) if (send(pid, 'SIGKILL')) killed++;
+if (killed) console.error('worktree cleanup: SIGKILLed ' + killed + ' process(es) in ' + wt);
+`
+
+/** Kill every process of this user that works in the worktree `argv[1]`, and nothing else. */
+const REAP_WORKTREE_CWDS = String.raw`
+const fs = require('node:fs');
+const path = require('node:path');
+const wt = process.argv[1];
+const root = path.join(fs.realpathSync(path.dirname(wt)), path.basename(wt));
+const stopped = new Map();
+const wait = new Int32Array(new SharedArrayBuffer(4));
+if (process.platform === 'linux') {${REAP_CWDS_LINUX}
+} else if (process.platform === 'darwin') {${REAP_CWDS_DARWIN}
+} else throw new Error('worktree cleanup: unsupported_system_' + process.platform);
 `
 
 /**

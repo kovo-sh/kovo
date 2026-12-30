@@ -47,6 +47,7 @@ import {
   NESTED_BUILD_INPUT_RE,
   SELECTOR_ROOT,
 } from './test-impact-routes.mts'
+import { withNamedEdges } from './test-impact-named-edges.mts'
 import { type ChangeBase, narrowClosureTests } from './test-impact-barrel-symbols.mts'
 import {
   directObserverTests,
@@ -84,7 +85,6 @@ export {
   buildImportGraph,
   buildReverseEdges,
   codeMask,
-  DYNAMIC_IMPORT_RESOLUTIONS,
   dynamicImportResolution,
   isCodeFile,
   isTypeOnlyClause,
@@ -420,9 +420,12 @@ export function computeImpactedTests(
     const graphRoots = [...new Set([...universe, ...kRoots])]
     const guardScan = loadGuards()
     let graph = graphs.graph(root, graphRoots, !!narrowLane, ghosts, guardScan.edges)
-    let kernelView = kernelObservedFiles(graph, kRoots)
+    let kernelView = kernelObservedFiles(withNamedEdges(graph), kRoots)
     if (narrowLane && kernelView.dynamic)
-      kernelView = kernelObservedFiles(graphs.graph(root, kRoots, false, ghosts), kRoots)
+      kernelView = kernelObservedFiles(
+        withNamedEdges(graphs.graph(root, kRoots, false, ghosts)),
+        kRoots,
+      )
     const kernelChangedSet = new Set(kernelChanged)
     const inKernelDir = (f: string): boolean => KERNEL_DIRS.some(d => f.startsWith(`${d}/`))
     const kernelDeps = changed.filter(
@@ -441,6 +444,9 @@ export function computeImpactedTests(
       narrowLane = undefined // a kernel dependency is never narrowed: rebuild with every scope edge
       graph = graphs.graph(root, graphRoots, false, ghosts, guardScan.edges)
     }
+    // A changed kernel file or kernel suite selects by every edge, also one whose literal only names its target.
+    if (kernelCore || changed.some(f => kernel.has(f) || inKernelDir(f) || KERNEL_SUITE_RE.test(f)))
+      graph = withNamedEdges(graph)
     const narrow = narrowLane
     scannedFiles = graph.forward.size
     const opaqueScriptSources = [...graph.opaque].filter(
@@ -498,7 +504,8 @@ export function computeImpactedTests(
         ...dirObservers(f, graph.runtimeDirRefs),
         ...(shellRunners.get(f) ?? []),
       ]
-      if (observers.length === 0)
+      // A gate rule scoped to the folder reads the file in every merge check: an observer that seeds no suite.
+      if (observers.length === 0 && dirObservers(f, graph.ruleDirRefs).length === 0)
         return full(
           `${isCodeFile(f) ? 'shipped' : 'non-code'} file under ${f.split('/')[0]}/ has no path referrer or ancestor directory reference: ${f}`,
         )

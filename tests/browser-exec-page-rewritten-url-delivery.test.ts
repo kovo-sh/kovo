@@ -92,7 +92,7 @@ describe('browser_exec navigation delivery reads host facts, never the page-repo
     )
     // Page attribution still sees the page-reported final URL ...
     assert.notEqual(rec.judged, rec.live, 'the host watched the page settle itself')
-    assert.equal(rec.judged.navigatedUrls.at(-1), `${ORIGIN}/notes/7?echo=${NONCE}`)
+    assert.equal(rec.judged.finalPageUrl, `${ORIGIN}/notes/7?echo=${NONCE}`)
     // ... but it never counts as delivery of the variant input.
     assert.deepEqual(deliveredIn(rec), [false, false])
   })

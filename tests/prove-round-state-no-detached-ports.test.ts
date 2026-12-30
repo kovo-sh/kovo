@@ -38,6 +38,7 @@ test('newRoundExecLedgers builds no hard-wired detached port', () => {
     'fork',
     'hostClock',
     'jarRotationListeners',
+    'nonceEgress',
     'openWsSockets',
     'phases',
     'preProbeObserve',

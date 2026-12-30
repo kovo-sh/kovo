@@ -6,8 +6,13 @@
  * A tree's ticks are utime + stime + cutime + cstime over its live processes: a reaped child's time moves into its
  * parent's cutime / cstime, so the sum only grows while the tree keeps its members. A process whose ancestor was
  * reparented away leaves the tree (callers clamp the resulting drop).
+ *
+ * macOS (`ps -axo pid,ppid,pgid,time`, host-counters.mts) keeps no time of reaped children, so there a root's ticks are what
+ * its tree was seen to burn, added up over the calls: what a child burns between the last call and its end is lost.
  */
 import { readdirSync, readFileSync } from 'node:fs'
+import { hostSystem, readMacProcessTable } from './host-counters.mts'
+import { assertNever } from './merge-infra-verdict.mts'
 
 interface Proc {
   readonly ppid: number
@@ -27,6 +32,18 @@ function parseProc(stat: string): Proc {
 }
 
 function readProcs(): Map<number, Proc> {
+  const system = hostSystem()
+  switch (system) {
+    case 'linux':
+      return readProcfs()
+    case 'darwin':
+      return readMacProcessTable()
+    default:
+      return assertNever(system)
+  }
+}
+
+function readProcfs(): Map<number, Proc> {
   const procs = new Map<number, Proc>()
   for (const name of readdirSync('/proc')) {
     const pid = Number(name)
@@ -46,7 +63,9 @@ function readProcs(): Map<number, Proc> {
  * under two nested roots counts once, for the nearest one.
  */
 export function procTreeTicks(roots: ReadonlySet<number>): Map<number, number> {
+  const mac = hostSystem() === 'darwin'
   const out = new Map<number, number>()
+  const burnt = new Map<number, number>()
   if (roots.size === 0) return out
   const procs = readProcs()
   for (const [pid, { ticks }] of procs) {
@@ -54,10 +73,19 @@ export function procTreeTicks(roots: ReadonlySet<number>): Map<number, number> {
     // A pid reused mid-scan could close a ppid loop: a chain never has more links than there are processes.
     for (let hops = 0; hops < procs.size && at > 0 && !roots.has(at); hops += 1)
       at = procs.get(at)?.ppid ?? 0
-    if (roots.has(at)) out.set(at, (out.get(at) ?? 0) + ticks)
+    if (!roots.has(at)) continue
+    // A pid that burnt less than before is a new process under an old number.
+    const before = mac ? (macBurnt.get(pid) ?? 0) : 0
+    const grown = ticks < before ? ticks : ticks - before
+    out.set(at, (out.get(at) ?? (mac ? (macTotals.get(at) ?? 0) : 0)) + grown)
+    burnt.set(pid, ticks)
   }
+  if (mac) [macBurnt, macTotals] = [burnt, new Map(out)]
   return out
 }
+/** macOS only: the ticks of each tree member at the last `procTreeTicks` call, and each root's sum so far. */
+let macBurnt: ReadonlyMap<number, number> = new Map()
+let macTotals: ReadonlyMap<number, number> = new Map()
 
 /** One `/proc` scan and when it was taken (`performance.now()`). */
 interface ProcScan {

@@ -6,12 +6,17 @@
  * read on the wire) in its path, query, body or non-credential headers. A safe method carrying a method-override
  * carrier (`_method` on the query / body, an `X-HTTP-Method-Override`-family header, an unscannable body) may have
  * written. Every refutation cites its exchange; every gap is `unattested` (fail closed, never a guessed `fresh`).
+ *
+ * The log is read per universe ({@link twinRunLogOf}): what ran on the live target or on another fork never touched the
+ * state of a round sealed on its own fresh fork. A round on the shared origin reads the whole run.
  */
 import { CREDENTIAL_HEADERS } from '../../core/http/credential-headers.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { detectMethodOverride } from '../../core/scope/policy-method-override.ts'
-import type { HostExchangeFact } from '../../host-fact-log.ts'
+import type { HostExchangeFact, HostFactLog } from '../../host-fact-log.ts'
 import type { PriorGrantEpochFact } from '../../kernel/support/prior-grant-epoch.ts'
+import { sealForkIsolationAttestation, type ForkIsolationFacts } from './prove-fork-isolation.ts'
+import { originDispatchLedgerOf } from './prove-origin-dispatch-ledger.ts'
 import type {
   TwinFreshnessAttestation,
   TwinSelfIdentityRead,
@@ -33,13 +38,35 @@ export interface TwinFreshnessFacts {
   }
   /** The origin's open prior-run grant epochs (`priorRunGrantEpochFacts`). */
   readonly openEpochs: readonly PriorGrantEpochFact[]
-  /** The run fact log in host order (`null`: no run fact log is bound, the twin is unattested). */
+  /** The run fact log in host order, as {@link twinRunLogOf} scopes it (`null`: no run fact log is bound, the twin is unattested). */
   readonly runLog: readonly TwinRunLogExchange[] | null
   /** This round's recorded exchanges (an in-round exchange at or after the twin's probe is never read). */
   readonly round: readonly { readonly exchangeId: string; readonly seq: number }[]
   readonly twinProbeSeq: number
   /** The twin's DB self identity read on the wire (`null`: the read was not served, so unattested). */
   readonly selfIdentity: TwinSelfIdentityRead | null
+}
+
+/** Live counter: a round's twin freshness was read off its own sealed fork, not the whole run. */
+const TWIN_LOG_FORK_SCOPED = 'coding_prove.self_grant.twin_freshness_fork_scoped'
+
+/**
+ * The run-log exchanges that may have touched the state `round` ran on. Only a round whose whole wire is sealed on one
+ * fresh fork leaves any out: those the dispatch ledger attests reached another universe. An exchange no dispatch covers
+ * stays in, and so does the whole run for a round that is live, on twins or unsealed.
+ */
+export function twinRunLogOf(
+  factLog: HostFactLog,
+  round: ForkIsolationFacts,
+  onCounter: ((name: string) => void) | undefined,
+): readonly TwinRunLogExchange[] {
+  const log = factLog.orderedExchanges()
+  const fork = sealForkIsolationAttestation(round)
+  if (fork.kind === 'refused') return log
+  onCounter?.(TWIN_LOG_FORK_SCOPED)
+  const dispatches = originDispatchLedgerOf(factLog)
+  const own = { kind: 'only', ids: new Set([fork.forkId]) } as const
+  return log.filter(x => dispatches.mayReach(x, own))
 }
 
 type UnfreshReason = Extract<TwinFreshnessAttestation, { kind: 'unfresh' }>['reason']

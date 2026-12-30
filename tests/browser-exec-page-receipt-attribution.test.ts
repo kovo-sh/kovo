@@ -108,7 +108,7 @@ function exchange(
 /** One attested visit: `urls` = start URL (+ host-observed final URL); `attestOn` = the callback's frame URL. */
 function visit(
   state: RoundState,
-  urls: readonly [string, ...string[]],
+  urls: readonly [string, string?],
   roleTag: 'probe' | 'control',
   nonce: string,
   attestOn: string | null,
@@ -116,7 +116,8 @@ function visit(
   const startedAtMs = Date.now()
   const endedAtMs = startedAtMs + 5
   recordBrowserAttestation(state, {
-    navigatedUrls: urls,
+    committedUrls: [urls[0]],
+    finalPageUrl: urls[1] ?? null,
     entry: 'visit',
     renderedMarkupCarriesNonce: attestOn !== null,
     renderedMarkupTruncated: false,

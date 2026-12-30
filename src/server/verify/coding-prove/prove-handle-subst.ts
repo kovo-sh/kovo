@@ -5,6 +5,7 @@
  */
 
 import { hasMediaType, type HeaderBag } from '../../core/http/header-read.ts'
+import { sinkNoncePlaneMayCarry } from '../../core/http/sink-nonce-plane.ts'
 
 /** Fewest random hex chars in a handle (64 bits); a handle grows past it to match its plaintext's byte length. */
 export const MINT_HANDLE_MIN_HEX = 16
@@ -226,4 +227,148 @@ export function substituteBodyHandles(
     return replaceHandlesPercentEncoded(rawBody, mints)
   const json = asJsonText(rawBody)
   return json === null ? replaceHandlesRaw(rawBody, mints) : replaceHandlesJson(json, mints)
+}
+
+/** Who a host substitution hands plaintext to. `kovo.jar()` is its own recipient: it may be signed in as anyone. */
+export type NonceRecipient =
+  | {
+      readonly kind: 'persona'
+      readonly persona: string
+      readonly credentialFingerprint: string | null
+    }
+  | { readonly kind: 'anonymous' }
+  | { readonly kind: 'jar'; readonly jarId: string }
+  | { readonly kind: 'cross_site_page' }
+
+/** One hand-over of a sink nonce, recorded before the text leaves the host. */
+export interface NonceReleaseFact {
+  readonly recipient: NonceRecipient
+  readonly via: 'http' | 'ws' | 'page_url' | 'page_value' | 'page_replay' | 'cross_site'
+  /** The round exchange this release settled into (`null`: refused, aborted, failed or not sent yet). */
+  readonly settledExchangeId: string | null
+  readonly releasedAtMs: number
+}
+
+/** A release on the round's ledger: `prepared` until a send claims it, `sent` until its exchange is recorded. */
+export interface NonceRelease {
+  readonly handle: string
+  readonly recipient: NonceRecipient
+  readonly via: NonceReleaseFact['via']
+  readonly releasedAtMs: number
+  progress:
+    | { readonly kind: 'prepared' }
+    | { readonly kind: 'sent' }
+    | { readonly kind: 'settled'; readonly exchangeId: string }
+}
+
+/** A sink nonce a page put on the wire with no round exchange to show for it. */
+export interface NonceBreach {
+  readonly handle: string
+  readonly reason: 'unrecorded_nonce_release' | 'uncommitted_hop_carried_nonce'
+}
+
+/** Where every sink nonce of the round went. */
+export interface NonceEgressLedger {
+  readonly releases: NonceRelease[]
+  readonly breaches: NonceBreach[]
+}
+
+/** The round fields a release is recorded on. */
+export interface NonceCustody {
+  readonly browserExecNonces: readonly { readonly handle: string; readonly nonce: string }[]
+  readonly nonceEgress: NonceEgressLedger
+}
+
+/** Live counter: one sink nonce release was recorded before its text left the host. */
+const NONCE_RELEASE_COUNTER = 'coding_prove.browser_exec.nonce_release_recorded'
+
+/** The handles of the round's sink nonces that `planes` may carry, whatever the encoding. */
+export const nonceHandlesIn = (
+  custody: Pick<NonceCustody, 'browserExecNonces'>,
+  planes: readonly string[],
+): readonly string[] =>
+  custody.browserExecNonces
+    .filter(m => planes.some(p => sinkNoncePlaneMayCarry(p, m.nonce)))
+    .map(m => m.handle)
+
+const sameRecipient = (a: NonceRecipient, b: NonceRecipient): boolean => {
+  if (a.kind === 'persona') return b.kind === 'persona' && a.persona === b.persona
+  if (a.kind === 'jar') return b.kind === 'jar' && a.jarId === b.jarId
+  return a.kind === b.kind
+}
+
+/**
+ * Record that `planes` (already substituted) are about to be handed to `recipient`: one release per sink nonce they may
+ * carry. A captured page request is only `prepared` here; the send that carries it claims that release as its own.
+ */
+export function recordNonceRelease(
+  custody: NonceCustody,
+  planes: readonly string[],
+  recipient: NonceRecipient,
+  via: NonceReleaseFact['via'],
+  onCounter: ((name: string) => void) | undefined,
+): readonly NonceRelease[] {
+  const { releases } = custody.nonceEgress
+  return nonceHandlesIn(custody, planes).map(handle => {
+    const claimed = releases.find(
+      r =>
+        via === 'http' &&
+        r.progress.kind === 'prepared' &&
+        r.handle === handle &&
+        sameRecipient(r.recipient, recipient),
+    )
+    if (claimed !== undefined) {
+      claimed.progress = { kind: 'sent' }
+      return claimed
+    }
+    const kind = via === 'page_replay' ? 'prepared' : 'sent'
+    const release: NonceRelease = {
+      ...{ handle, recipient, via, releasedAtMs: Date.now() },
+      progress: { kind },
+    }
+    releases.push(release)
+    onCounter?.(NONCE_RELEASE_COUNTER)
+    return release
+  })
+}
+
+/** The exchange that carried `releases` is on the round's ledger. */
+export function settleNonceReleases(releases: readonly NonceRelease[], exchangeId: string): void {
+  for (const release of releases) release.progress = { kind: 'settled', exchangeId }
+}
+
+/** A committed page hop of `persona` settles what the script had handed that persona's pages of the nonces it carried. */
+export function settlePageReleases(
+  custody: NonceCustody,
+  persona: string,
+  handles: ReadonlySet<string>,
+  exchangeId: string,
+): void {
+  settleNonceReleases(
+    custody.nonceEgress.releases.filter(
+      r =>
+        (r.via === 'page_url' || r.via === 'page_value') &&
+        r.progress.kind === 'sent' &&
+        r.recipient.kind === 'persona' &&
+        r.recipient.persona === persona &&
+        handles.has(r.handle),
+    ),
+    exchangeId,
+  )
+}
+
+/** The release as the sealed fact a verdict reads. */
+export const nonceReleaseFactOf = (r: NonceRelease): NonceReleaseFact => ({
+  recipient: r.recipient,
+  via: r.via,
+  settledExchangeId: r.progress.kind === 'settled' ? r.progress.exchangeId : null,
+  releasedAtMs: r.releasedAtMs,
+})
+
+/**
+ * Text a page is searched with (a selector, a url pattern), never text it receives. It is no `string`, so handing one to
+ * `fill`, `goto` or `route.continue` does not compile; only a matcher argument unwraps it.
+ */
+export interface HostMatcherText {
+  readonly hostMatcher: string
 }

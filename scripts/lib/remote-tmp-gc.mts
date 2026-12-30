@@ -19,6 +19,10 @@
  *     Only `none` is ever collected.
  * A record of this boot with no owner pid (`-`: preflight allocated it, the coordinator still holds it) is kept.
  *
+ * macOS (no `/proc`): boot id and time from `sysctl`, live pids from a null signal, folders in use from `lsof`. Where it
+ * cannot tell whether someone works in a dir (a process of this user whose folder lsof did not name) every dir is kept, and
+ * so is a dir whose record names no boot. A command that fails ends the run before anything is removed.
+ *
  * Removal takes the per-repo worktree flock that every pool worktree add / remove / prune holds
  * (pool-remote-run `remoteWorktreeLifecycle`, `<git common dir>/kovo-worktree.lock`) once PER DIR, runs
  * `git worktree remove --force --force` on its `wt`, deletes the dir, and finally `git worktree prune`s each repo it
@@ -29,6 +33,7 @@
  * report lands in `<KOVO_TMPDIR>/.kovo-remote-gc.log` (crashes in `.kovo-remote-gc.err`), and the preflight's ssh
  * round trip never waits for it.
  */
+import { MAC_PROCS_JS } from './host-counters.mts'
 import { BOOT_ID_PATH, REMOTE_OWNER_FILE } from './node-boot-identity.mts'
 import { shellQuote } from './pool-remote-run.mts'
 
@@ -65,19 +70,46 @@ function read(fn) {
     if (!['ENOENT', 'ESRCH', 'EACCES', 'EPERM', 'ENOTDIR'].includes(err.code)) throw err;
   }
 }
-const boot = String(fs.readFileSync(${JSON.stringify(BOOT_ID_PATH)}, 'utf8')).trim();
-const btime = /^btime (\d+)$/m.exec(fs.readFileSync('/proc/stat', 'utf8'));
-if (!boot || !btime) throw new Error('cannot read boot id / boot time');
-const bootStartMs = Number(btime[1]) * 1000;
-const alive = (pid) => /^\d+$/.test(pid || '') && Boolean(read(() => fs.statSync('/proc/' + pid)));
-// Every live process cwd, once: a dir someone still works in is never collected.
-const cwds = [];
-for (const entry of fs.readdirSync('/proc')) {
-  if (!/^\d+$/.test(entry)) continue;
-  const cwd = read(() => fs.readlinkSync('/proc/' + entry + '/cwd'));
-  if (cwd) cwds.push(cwd.replace(/ \(deleted\)$/, ''));
-}
 const lines = [];
+// { boot, bootStartMs, exists(pid), cwds, unknown }: cwds = every live process cwd, once: a dir someone still works in
+// is never collected; unknown = why no dir can be proven unused, else null.
+function linuxHost() {
+  const boot = String(fs.readFileSync(${JSON.stringify(BOOT_ID_PATH)}, 'utf8')).trim();
+  const btime = /^btime (\d+)$/m.exec(fs.readFileSync('/proc/stat', 'utf8'));
+  if (!boot || !btime) throw new Error('cannot read boot id / boot time');
+  const cwds = [];
+  for (const entry of fs.readdirSync('/proc')) {
+    if (!/^\d+$/.test(entry)) continue;
+    const cwd = read(() => fs.readlinkSync('/proc/' + entry + '/cwd'));
+    if (cwd) cwds.push(cwd.replace(/ \(deleted\)$/, ''));
+  }
+  const exists = (pid) => Boolean(read(() => fs.statSync('/proc/' + pid)));
+  return { boot, bootStartMs: Number(btime[1]) * 1000, exists, cwds, unknown: null };
+}
+${MAC_PROCS_JS}
+function macHost() {
+  const boot = macRead('sysctl', ['-n', 'kern.bootsessionuuid'], [0]).trim().toLowerCase();
+  const btime = /^\{ sec = (\d+), usec = \d+ \}/.exec(macRead('sysctl', ['-n', 'kern.boottime'], [0]).trim());
+  if (!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(boot) || !btime) throw new Error('cannot read boot id / boot time');
+  const before = macProcs();
+  const cwds = macCwds();
+  const after = macProcs();
+  const nameless = [...after].filter(([pid, p]) => p.uid === process.getuid() && !p.stat.startsWith('Z') &&
+    before.has(pid) && !cwds.has(pid)).map(([pid]) => pid);
+  const unknown = nameless.length ? 'lsof names no folder for pid ' + nameless.join(' ') : null;
+  const exists = (pid) => {
+    try { return process.kill(Number(pid), 0); } catch (err) {
+      if (err.code !== 'ESRCH' && err.code !== 'EPERM') throw err;
+      return err.code === 'EPERM';
+    }
+  };
+  return { boot, bootStartMs: Number(btime[1]) * 1000, exists, cwds: [...cwds.values()], unknown };
+}
+const HOSTS = { linux: linuxHost, darwin: macHost };
+if (!Object.hasOwn(HOSTS, process.platform)) throw new Error('unsupported_system_' + process.platform);
+const { boot, bootStartMs, exists, cwds, unknown } = HOSTS[process.platform]();
+if (unknown) lines.push('remote-tmp-gc: every dir kept: ' + unknown);
+const alive = (pid) => /^\d+$/.test(pid || '') && exists(pid);
 const counts = { scanned: 0, removed: 0, young: 0, live: 0, kept: 0, stranded: 0, failed: 0 };
 const commons = new Set();
 // 'bundle' | 'kept' | 'none': the unconsumed result a finished job left in dir (see the module doc).
@@ -96,10 +128,11 @@ function verdict(dir, st) {
     default: throw new Error('unknown result state ' + state);
   }
   const real = read(() => fs.realpathSync(dir)) || dir;
-  if (cwds.some((c) => c === real || c.startsWith(real + '/'))) return ['live'];
+  if (unknown || cwds.some((c) => c === real || c.startsWith(real + '/'))) return ['live'];
   const rec = read(() => fs.readFileSync(path.join(dir, ${JSON.stringify(REMOTE_OWNER_FILE)}), 'utf8'));
   if (rec === undefined) return st.mtimeMs < bootStartMs ? ['dead', 'no owner record, last modified before this boot'] : ['live'];
   const [recBoot, pid] = rec.trim().split(' ');
+  if (process.platform === 'darwin' && recBoot === 'none') return ['live'];
   if (recBoot !== boot) return ['dead', 'prior boot ' + recBoot];
   if (!/^\d+$/.test(pid || '')) return ['live'];
   const cmdPid = (read(() => fs.readFileSync(path.join(dir, 'cmd.pid'), 'utf8')) || '').trim();
