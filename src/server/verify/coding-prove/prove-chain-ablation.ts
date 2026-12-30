@@ -24,6 +24,7 @@ import {
 } from '../../protocol/wire-target.ts'
 import type { AblationNotSentReason, ChainValueHandle } from './prove-chain-types.ts'
 import {
+  type NonceRecipient,
   replaceHandlesRaw,
   substituteBodyHandles,
   substituteUrlHandles,
@@ -68,6 +69,8 @@ interface ResolvedProveWire {
   readonly resolvedHeaders: Readonly<Record<string, string>>
   readonly resolvedWireBody: ProveWireBody | undefined
   readonly resolvedBody: string | undefined
+  /** Who the substituted request is sent as. */
+  readonly recipient: NonceRecipient
 }
 
 /**
@@ -94,10 +97,11 @@ function withoutOperationKey(
   return { url: `${url.origin}${wire.path}`, headers: asRawCallerHeaders(wire.headers) }
 }
 
-/** The one handle resolver of a `kovo.http` hop and of its chain ablation decoy. */
+/** The one handle resolver of a `kovo.http` hop and of its chain ablation decoy, both sent as `recipient`. */
 export function resolveProveWire(
   targetOrigin: string,
   mints: RoundState['mints'],
+  recipient: NonceRecipient,
   raw: ProveRawWire,
 ): ResolvedProveWire {
   const resolvedWireBody = raw.wireBody
@@ -117,7 +121,7 @@ export function resolveProveWire(
   const resolvedHeaders = Object.fromEntries(
     Object.entries(named.headers).map(([k, v]) => [k, replaceHandlesRaw(v, mints)] as const),
   )
-  return { resolvedHref, resolvedUrl, resolvedHeaders, resolvedWireBody, resolvedBody }
+  return { resolvedHref, resolvedUrl, resolvedHeaders, resolvedWireBody, resolvedBody, recipient }
 }
 
 /** The prepared-hop pieces a decoy is derived from. */
@@ -127,6 +131,7 @@ interface ChainDecoySource {
   readonly rawBody: string | undefined
   readonly wireBody: ProveWireBody | undefined
   readonly usedHandles: ReadonlySet<string>
+  readonly recipient: NonceRecipient
 }
 
 /**
@@ -240,7 +245,7 @@ export async function sendChainDecoyFirst(
   const raw = { method, url: rawReq.url, headers, wireBody, body: rawBody }
   try {
     await send({
-      ...resolveProveWire(targetOrigin, state.mints, raw),
+      ...resolveProveWire(targetOrigin, state.mints, hop.recipient, raw),
       ...{ rawReq, rawHeaders, rawBody, wireBody, usedHandles: new Set(swaps.values()) },
       ledgerActor: chainAblationActorOf(hop.persona, hop.authenticated),
     })

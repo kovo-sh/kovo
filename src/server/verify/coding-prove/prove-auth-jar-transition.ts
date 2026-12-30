@@ -234,7 +234,7 @@ export function openRoundAuthJars(deps: RoundAuthJarsDeps): (...args: unknown[])
           ? (afterEachRound ??= postVerdictSubRound(state, armerCounterSinkOf(core)))
           : state
         return inJarOrder(record, async () => {
-          const prepared = await prepareJarExchange(core, on, state, call.req)
+          const prepared = await prepareJarExchange(core, on, state, jarId, call.req)
           const recorded = await dispatchPreparedExchange(core, on, {
             ...prepared,
             sessionKey: record.sessionKey,

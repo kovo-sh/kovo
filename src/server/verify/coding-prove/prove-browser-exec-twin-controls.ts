@@ -27,10 +27,11 @@ import type {
   BrowserExecCausalUnarmedReason,
   BrowserExecVulnClass,
 } from './prove-causal-browser-exec-producer.ts'
-import type {
-  BrowserAttestationRecord,
-  BrowserExecNonceMintRecord,
-  RoundState,
+import {
+  navigatedUrlsOf,
+  type BrowserAttestationRecord,
+  type BrowserExecNonceMintRecord,
+  type RoundState,
 } from './prove-round-state.ts'
 import type {
   PrewriteTwinSet,
@@ -122,7 +123,7 @@ export function twinHydrationUnsettledHint(
     const unrendered = `${live}and the host holds no settled pre-write render of the judged page as '${probe.persona}'. `
     const sibling = appendOnlyTwinStep(round.blocker, probe)
     if (sibling !== null) return unrendered + sibling
-    const href = probe.documentLoad?.finalUrl ?? probe.navigatedUrls[0]
+    const href = probe.documentLoad?.finalUrl ?? probe.committedUrls[0]
     const url = href.split(probe.attestationNonce).join('<nonce>')
     return (
       `${unrendered}Before the planting write, have that viewer GET the exact URL with a 2xx answer (await user.fetch('${url}') as ` +
@@ -242,9 +243,9 @@ function cleanTwinMissingHint(vulnClass: BrowserExecVulnClass, round: TwinHintRo
  * spanning several pages names none (`null`: fail closed, never the start URL).
  */
 export function executingPageOf(
-  rec: Pick<BrowserAttestationRecord, 'navigatedUrls' | 'entry' | 'callback'>,
+  rec: Pick<BrowserAttestationRecord, 'committedUrls' | 'finalPageUrl' | 'entry' | 'callback'>,
 ): Page | null {
-  const pages = rec.navigatedUrls.map(pageOf)
+  const pages = navigatedUrlsOf(rec).map(pageOf)
   const first = pages[0]!
   if (pages.every(p => samePage(p, first))) return first
   if (rec.entry === 'session') return null
@@ -263,7 +264,10 @@ export function executingPageOf(
  * document load falls back to its executing page.
  */
 export function wirePageOf(
-  rec: Pick<BrowserAttestationRecord, 'navigatedUrls' | 'entry' | 'callback' | 'documentLoad'>,
+  rec: Pick<
+    BrowserAttestationRecord,
+    'committedUrls' | 'finalPageUrl' | 'entry' | 'callback' | 'documentLoad'
+  >,
 ): Page | null {
   return rec.documentLoad?.finalUrl ? pageOf(rec.documentLoad.finalUrl) : executingPageOf(rec)
 }
@@ -277,7 +281,8 @@ export function sweptRecordOf(
   return Object.freeze({
     ...render.attestation,
     navigationId: `${state.session}:sweep:${tag}`,
-    navigatedUrls: render.navigatedUrls,
+    committedUrls: [render.url] as const,
+    finalPageUrl: render.finalPageUrl,
     entry: 'visit',
     stepsCarryNonce: false,
     persona: render.persona,
@@ -382,7 +387,7 @@ export function manualOrPrewriteTwin(
 /** The host-observed navigation facts a request fingerprint is read from. */
 type FingerprintedNavigation = Pick<
   BrowserAttestationRecord,
-  'persona' | 'navigatedUrls' | 'entry' | 'callback' | 'documentLoad'
+  'persona' | 'committedUrls' | 'finalPageUrl' | 'entry' | 'callback' | 'documentLoad'
 >
 
 /**
@@ -392,7 +397,7 @@ type FingerprintedNavigation = Pick<
  * differs in. `null` = unparsable request URL or malformed percent-encoding.
  */
 function queryKeysOf(rec: FingerprintedNavigation, nonce: string): readonly string[] | null {
-  const requested = rec.navigatedUrls[0]
+  const requested = rec.committedUrls[0]
   if (!URL.canParse(requested)) return null
   const plane = parseDecodedQueryPlane(new URL(requested).search)
   if (plane.kind === 'malformed_percent_encoding') return null
@@ -539,8 +544,8 @@ async function observedVisitOf(
       // A visit that rendered another page (or an error) proves nothing about this page's silence.
       if (!onPage) return { kind: 'unrun', reason: 'document_off_page' }
       // A callback that fired is a fact whatever the settlement; silence is evidence only on a page observed settled.
-      const navigatedUrls = [url, visit.finalUrl] as const
-      const facts = { persona, url, documentLoad, startedAtMs, endedAtMs, navigatedUrls }
+      const finalPageUrl = visit.finalUrl
+      const facts = { persona, url, documentLoad, startedAtMs, endedAtMs, finalPageUrl }
       const render = { ...facts, attestation, attestationNonce: nonce, priorExchangeCount }
       switch (hydration.kind) {
         case 'quiesced': {
@@ -572,7 +577,7 @@ async function runInertControl(
   browser: Extract<InertControlBrowser, { kind: 'bound' }>,
 ): Promise<ReflectedInertControl> {
   const inert = inertMintOf(nonce)
-  const url = probe.navigatedUrls[0].split(nonce).join(inert)
+  const url = probe.committedUrls[0].split(nonce).join(inert)
   const visit = await observedVisitOf(probe, url, nonce, inert, probe.priorExchangeCount, browser)
   if (visit.kind === 'unrun') return visit
   const { callbackCount, render } = visit
@@ -593,11 +598,11 @@ export async function observedLiveRecordOf(
 ): Promise<BrowserAttestationRecord> {
   if (live.callbackCount > 0 || live.rejectedAttempts > 0 || live.entry !== 'visit') return live
   if (browser.kind === 'unavailable') return live
-  const { navigatedUrls, attestationNonce } = live
+  const { committedUrls, attestationNonce } = live
   const priorExchangeCount = state.exchanges.length
   const visit = await observedVisitOf(
     live,
-    navigatedUrls[0],
+    committedUrls[0],
     attestationNonce,
     attestationNonce,
     priorExchangeCount,
@@ -617,7 +622,7 @@ export async function reflectedInertControlOf(
   nonce: string,
   browser: InertControlBrowser,
 ): Promise<ReflectedInertControl> {
-  if (probe.entry !== 'visit' || !probe.navigatedUrls[0].includes(nonce)) {
+  if (probe.entry !== 'visit' || !probe.committedUrls[0].includes(nonce)) {
     if (browser.kind === 'bound')
       browser.emitCounter('coding_prove.browser_exec.inert_control.not_replayable')
     return { kind: 'not_replayable' }

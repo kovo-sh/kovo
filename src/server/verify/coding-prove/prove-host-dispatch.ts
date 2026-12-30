@@ -64,6 +64,7 @@ import type { ProveWireBody } from './prove-http-body.ts'
 import {
   proveWireBodyHandleCarrier,
   proveWireBodyOf,
+  proveWireBodyScanText,
   proveWireBodyTranscript,
 } from './prove-recorded-wire-body.ts'
 import {
@@ -78,9 +79,16 @@ import { sendThroughThrottle } from './prove-hop-throttle.ts'
 import {
   dispatchPersonaOf,
   exchangeCredentialFingerprintOf,
+  nonceRecipientOf,
   personaInfoOf,
   type ProveHostCore,
 } from './prove-host-core.ts'
+import {
+  recordNonceRelease,
+  settleNonceReleases,
+  type NonceRecipient,
+  type NonceRelease,
+} from './prove-handle-subst.ts'
 import { brokerHopPreWindow, sealDbBracketOnProbeArrival } from './prove-host-dispatch-db.ts'
 import type { PreparedExchange, SentExchange } from './prove-prepared-exchange.ts'
 import { commitRoundExchange } from './prove-round-exchange-ledger.ts'
@@ -211,7 +219,10 @@ export async function prepareExchange(
       state,
       personaInfoOf(core, persona).authenticated ? { kind: 'persona', persona } : OWNER_SENDER,
     )
-  return prepareHop(core, state, requestedPersona, scriptReq, followRedirects, plane, ROUND_DIAL)
+  return prepareHop(
+    ...([core, state, requestedPersona, scriptReq, followRedirects, plane, ROUND_DIAL] as const),
+    persona => nonceRecipientOf(core, persona),
+  )
 }
 
 /** A raw hop's secret plane: `stepUpFactor` handles of its round resolve, every other placeholder refuses it. */
@@ -223,19 +234,22 @@ const factorsOnlyPlaneOf = (state: RoundState, sender: FactorSender): HopSecretP
 
 /**
  * A `kovo.jar()` hop (`anonymous` on the jar's own session key): {@link prepareExchange} whose `user.secret`
- * placeholders resolve to the wire from the registries of the round that owns the jar (`owner`).
+ * placeholders resolve to the wire from the registries of the round that owns the jar (`owner`). The jar may be signed in
+ * as anyone, so its hops hand plaintext to jar `jarId`, never to the anonymous persona.
  */
 export function prepareJarExchange(
   core: ProveHostCore,
   state: RoundState,
   owner: RoundState,
+  jarId: string,
   scriptReq: ProveHttpRequest,
 ): Promise<PreparedExchange> {
   const plane = (): HopSecretPlane => ({
     kind: 'substitute_vault',
     custody: roundSecretCustodyOf(owner),
   })
-  return prepareHop(core, state, ANONYMOUS_PERSONA, scriptReq, false, plane, ROUND_DIAL)
+  const jar = (): NonceRecipient => ({ kind: 'jar', jarId })
+  return prepareHop(core, state, ANONYMOUS_PERSONA, scriptReq, false, plane, ROUND_DIAL, jar)
 }
 
 async function prepareHop(
@@ -246,6 +260,7 @@ async function prepareHop(
   followRedirects: boolean,
   secretPlaneOf: (persona: string) => HopSecretPlane,
   dialSource: HopDialSource,
+  recipientOf: (persona: string) => NonceRecipient,
 ): Promise<PreparedExchange> {
   const rawReq = snapshotRealmInput(
     scriptReq,
@@ -295,7 +310,9 @@ async function prepareHop(
   const factors = factorHandlesOf(secretPlane.custody)
   const { urlHandles, usedHandles } = hopMintHandlesOf(state.mints, factors, raw, core.onCounter)
   // A binary body's handle substitution refuses with its own reason (`binary_substitution_length_mismatch`).
-  const resolved = asMisuse(() => resolveProveWire(core.targetOrigin, state.mints, raw))
+  const resolved = asMisuse(() =>
+    resolveProveWire(core.targetOrigin, state.mints, recipientOf(persona), raw),
+  )
   const { resolvedHref, resolvedUrl, resolvedHeaders, resolvedBody } = resolved
   // Again on the resolved carriers: a mint's plaintext can complete a credential placeholder the raw text only held in
   // parts, and the factor substitution below reads the same registry.
@@ -406,6 +423,14 @@ const hopCarriersOf = (
   ...(wireBody ? [proveWireBodyHandleCarrier(wireBody)] : []),
 ]
 
+/** Every text of the resolved request, byte bodies included. */
+const wirePlanesOf = (p: PreparedExchange): readonly string[] => [
+  p.resolvedHref,
+  ...Object.values(p.resolvedHeaders),
+  ...(p.resolvedBody === undefined ? [] : [p.resolvedBody]),
+  ...(p.resolvedWireBody ? [proveWireBodyScanText(p.resolvedWireBody)] : []),
+]
+
 /** The hop's surfaceable route; a decoy, fork replay or host cookie-custody readback is host-internal (no stamp). */
 function routeStampOf(
   state: RoundState,
@@ -452,6 +477,7 @@ async function sendAdmittedExchange(
   quiesce: ProveHopQuiesce,
 ): Promise<{ readonly sent: SentExchange; readonly admission: ProveHopQuiesce }> {
   let sentOrder = 0
+  let releases: readonly NonceRelease[] = []
   let admission = quiesce
   const origin = p.resolvedUrl.origin
   const aroundWait = async (wait: () => Promise<void>): Promise<void> => {
@@ -469,7 +495,11 @@ async function sendAdmittedExchange(
       // Drawn per attempt: a throttled hop's code may have expired while it waited.
       const wire = await drawHopWire(core, state, p, aroundWait)
       // First hand-off wins: a throttled re-admission never narrows the span (fail closed).
-      if (sentOrder === 0) sentOrder = nextHostTick(state)
+      if (sentOrder === 0) {
+        sentOrder = nextHostTick(state)
+        // Before the send: one the transport refuses, aborts or loses leaves its release unsettled.
+        releases = recordNonceRelease(state, wirePlanesOf(p), p.recipient, 'http', core.onCounter)
+      }
       const res = await core.sendFn(
         p.persona,
         {
@@ -519,7 +549,7 @@ async function sendAdmittedExchange(
   )
   if (p.secrets.kind === 'carried' && p.secrets.carriesFactor)
     core.onCounter?.(STEP_UP_FACTOR_DISPATCHED_COUNTER)
-  return { sent: { res, sentOrder, doneOrder: nextHostTick(state), wire }, admission }
+  return { sent: { res, sentOrder, doneOrder: nextHostTick(state), wire, releases }, admission }
 }
 
 /** Record one answered hop on the round (seq, exchange id, canary attribution, persona custody). */
@@ -599,6 +629,7 @@ export function recordPreparedExchange(
       usedHandles: [...usedHandles],
     }),
   })
+  settleNonceReleases(sent.releases, committed.exchangeId)
   if (committed.wireRequestBody) core.onCounter?.(WIRE_BODY_SEALED_COUNTER)
   recordForkScope(state, committed.exchangeId, p, res.forkSession ?? UNREAD_FORK_SESSION)
   if (wire.jarSnapshot) committedHostHopOf(committed).stampJarSnapshot(wire.jarSnapshot)
@@ -652,6 +683,7 @@ async function sendHostControl(
           false,
           () => factorsOnlyPlaneOf(state, sender),
           dialSource,
+          sentAs => nonceRecipientOf(core, sentAs),
         )),
         sessionKey,
       }),

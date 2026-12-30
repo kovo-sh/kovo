@@ -67,12 +67,30 @@ const AUTH_BYPASS = {
   auth_bypass_content_unproven: 'premise_gap',
 } as const satisfies Record<AuthBypassCausalReject, NonRefutedRejectClass>
 
+/**
+ * The stage codes the `auth_bypass` settlement reports in place of `auth_bypass_control_illegitimate` or
+ * `auth_bypass_own_credential` (`assertLegitimateControl`, `carrierProofRejection`, the derived-credential guard). Each
+ * says this pair of requests isolates no crossed boundary; none shows the target safe, so none is a refutation. None is
+ * a `premise_gap` either: such a round reaches policy review only beside an effect the host sealed (`selectionClassOf`).
+ */
+const CONTROL_LEGITIMACY = {
+  self_sabotaged_control: 'flash_suppliable',
+  missing_anonymous_ablation: 'flash_suppliable',
+  probe_host_credential_escalation: 'flash_suppliable',
+  derived_credential_requires_composite: 'flash_suppliable',
+  pre_creation_nonexistence_404: 'flash_suppliable',
+  // A wrong value was denied: a secret the target checks, or an identity name it trusts. The wire cannot tell which.
+  probe_value_gated_credential_carrier: 'inconclusive',
+  unreadable_request_body: 'inconclusive',
+} as const satisfies Readonly<Record<string, NonRefutedRejectClass>>
+
 export const CAUSAL_PROOF_REJECT_CODES: OracleRejectCodes = {
   registry: 'causal-proof',
   kernel: {
     ...KERNEL,
     ...PARSER_CACHE,
     ...AUTH_BYPASS,
+    ...CONTROL_LEGITIMACY,
     // Gap 2A W2 (Move 6) `causal_effect_unwitnessed` reason: the owner's calibration of the same action-button submitter
     // moved the field to another value than the owner's observed after value (a wrong-direction coincidental flip).
     // Not a refutation: the owner's flip is unexplained by the probe, and a fresh calibration window may re-witness.

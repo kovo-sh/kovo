@@ -4,23 +4,25 @@
  * an opaque repo wildcard), the reviewed dynamic-import registry narrows run-static-checks (to the gate registry's
  * static_check sites) / serve edges, and the real
  * selector CLI keeps a non-kernel fixture edit on the spine (live-repo bounds: test-impact-kernel-closure.test.ts).
+ * The registry's keys are fresh and make no edge, and the one check whose rule folders make none runs in every gate.
  * Also `.test.mjs` files (scripts/lib/mjs-suite-shards.mts): every one belongs to exactly one shard, one that fails, crashes
  * or runs no case fails it, and a change to one or to anything it imports selects its shard.
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import ts from 'typescript-v6'
 import {
   MJS_SHARD_COUNT,
   mjsShardIndex,
   mjsSuites,
   mjsSuitesOfShard,
 } from '../scripts/lib/mjs-suite-shards.mts'
-import { buildImportGraph } from '../scripts/lib/test-impact-graph.ts'
+import { buildImportGraph, listCodeFiles } from '../scripts/lib/test-impact-graph.ts'
 import {
   directObserverTests,
   reverseReach,
@@ -146,6 +148,67 @@ test('registry: run-static-checks loads the gate registry checks only; serve.ts 
   )
   for (const f of ['scripts/run-static-checks.ts', 'scripts/serve.ts'])
     assert.equal(graph.opaque.has(f), false, `${f} is not opaque`)
+})
+
+const REGISTRY = 'scripts/lib/test-impact-opaque.mts'
+
+/** The registry's keys, read from its source: the table is private, so that its keys provably stay names. */
+function registryKeys(): string[] {
+  const text = readFileSync(join(ROOT, REGISTRY), 'utf8')
+  const keys: string[] = []
+  ts.forEachChild(ts.createSourceFile(REGISTRY, text, ts.ScriptTarget.Latest, true), s => {
+    const d = ts.isVariableStatement(s) ? s.declarationList.declarations[0] : undefined
+    if (d?.name.getText() !== 'DYNAMIC_IMPORT_RESOLUTIONS' || !d.initializer) return
+    assert.ok(ts.isObjectLiteralExpression(d.initializer))
+    for (const p of d.initializer.properties) {
+      assert.ok(p.name && ts.isStringLiteral(p.name), p.getText())
+      keys.push(p.name.text)
+    }
+  })
+  assert.ok(keys.length > 0, 'the registry table was not found')
+  return keys
+}
+
+test('registry: every key names a file or folder that still has a non-literal import', () => {
+  const stale = registryKeys().filter(key => {
+    const files = key.endsWith('/') ? listCodeFiles(ROOT, key.slice(0, -1)) : [key]
+    return !files.some(f =>
+      /\b(?:import|require)\(\s*[^\s'")]/.test(readFileSync(join(ROOT, f), 'utf8')),
+    )
+  })
+  assert.deepEqual(stale, [], 'renamed, moved, deleted or no longer dynamic: update the registry')
+})
+
+test('registry: a key makes no edge; a deleted one still selects this suite, a real import still counts', () => {
+  const key = 'scripts/lib/flash-dx-eval-discovery.mts'
+  const suite = 'tests/test-impact-opaque.test.ts'
+  assert.ok(registryKeys().includes(key))
+  const live = buildImportGraph(ROOT, [REGISTRY, 'scripts/flash-dx-eval.mts'])
+  assert.deepEqual(
+    [...live.forward.get(REGISTRY)!].filter(([, kind]) => kind === 'path'),
+    [],
+  )
+  assert.equal(live.forward.get('scripts/flash-dx-eval.mts')?.get(key), 'import')
+  const gone = buildImportGraph(ROOT, [suite], false, new Set([key]))
+  assert.equal(gone.forward.get(REGISTRY)?.get(key), 'path')
+  assert.equal(gone.forward.get(suite)?.get(REGISTRY), 'import')
+})
+
+test('gate rules: only the repo-invariants check loads rules by folder, and every gate declares it whole', () => {
+  const graph = buildImportGraph(ROOT, ['scripts/run-static-checks.ts'], false, new Set(), true)
+  const rules = new Set([...graph.ruleDirRefs.values()].flatMap(refs => [...refs]))
+  assert.ok(rules.size > 0)
+  assert.deepEqual(
+    [...rules].filter(f => !f.startsWith('scripts/static-invariants/')),
+    [],
+  )
+  const r = spawnSync('bash', ['scripts/worker-gate.sh', '--print-static-checks'], {
+    cwd: ROOT,
+    encoding: 'utf8',
+  })
+  assert.equal(r.status, 0, r.stderr)
+  const declared = r.stdout.split('\n').map(line => line.split('\t').slice(1).join(' ').trim())
+  assert.ok(declared.includes('node scripts/check-repo-invariants.mts'), r.stdout)
 })
 
 test('registry: the bounded model checker loads its family modules only, never all of scripts/lib', () => {

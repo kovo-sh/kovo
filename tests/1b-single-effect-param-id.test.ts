@@ -3,7 +3,7 @@
  *   EFFECT  one sealed effect buys one review and one conviction, which carries every claim made on it as a set, also when
  *           a second claim is sealed after the first close convicted it;
  *   PARAM   two actions of one path whose sealed objects ride different query parameters are two stored leads, while a
- *           display parameter (`?sort=`) never keys one;
+ *           display parameter (`?sort=`) never keys one, and what a later attempt seals never renames a stored one;
  *   EVENT   a lead write that puts another sealed effect in an occupied slot says so.
  */
 import assert from 'node:assert/strict'
@@ -18,6 +18,10 @@ import {
 import { TIER2_JUDGED_EVENT } from '../src/server/orchestration/run-session-judged.ts'
 import { LEAD_EFFECT_REPLACED_EVENT } from '../src/server/storage/repos/verification-leads.ts'
 import { selectWireLeads } from '../src/server/verify/leads/lead-admission.ts'
+import {
+  leadKeyReaderOf,
+  type ObjectSelection,
+} from '../src/server/verify/leads/sealed-object-selector.ts'
 import type { AttorneyInvocation } from '../src/server/verify/policy-corroboration/attorney-runner.ts'
 import type { KernelInputSnapshotV1 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { ACQUITS, closeScan, probedBy, stripped } from './helpers/close-scan.ts'
@@ -177,11 +181,89 @@ describe('PARAM: the sealed object selector is part of the operation', () => {
 
   test('one action stays one lead however much each of its rounds sealed', () => {
     const unsealed = attempt('p-2', { doc_id: FILE_ID }, null)
-    for (const rounds of [
-      [byDoc, unsealed],
-      [unsealed, byDoc],
-    ])
-      assert.deepEqual(keysOf(...rounds), [`${PLAIN}?doc_id=:id`])
+    assert.deepEqual(keysOf(byDoc, unsealed), [`${PLAIN}?doc_id=:id`])
+    // The lead was stored under the plain key before the selector was sealed, so it keeps that key.
+    assert.deepEqual(keysOf(unsealed, byDoc), [PLAIN])
+  })
+
+  test('a later attempt never renames an earlier one, whatever order they are sealed in', () => {
+    const selections: readonly ObjectSelection[] = [
+      { sent: new Set(['doc_id']), sealed: null },
+      { sent: new Set(['doc_id', 'file_id']), sealed: null },
+      { sent: new Set(['doc_id', 'sort']), sealed: 'doc_id' },
+      { sent: new Set(['file_id']), sealed: 'file_id' },
+      { sent: new Set(['sort']), sealed: null },
+    ]
+    const op = `${ORIGIN} ${PLAIN}`
+    const operationKey = canonicalLeadOperationKey('POST', PAGE)
+    const ordersOf = <T>(items: readonly T[]): readonly (readonly T[])[] =>
+      items.length === 0
+        ? [[]]
+        : items.flatMap(first =>
+            ordersOf(items.filter(i => i !== first)).map(rest => [first, ...rest]),
+          )
+    for (const order of ordersOf(selections)) {
+      const attempts = order.map(selection => ({ op, operationKey, selection }))
+      const settled = attempts.map(leadKeyReaderOf(attempts))
+      attempts.forEach((_, i) => {
+        const soFar = attempts.slice(0, i + 1)
+        assert.deepEqual(soFar.map(leadKeyReaderOf(soFar)), settled.slice(0, i + 1))
+      })
+      const sealed = settled.filter((_, i) => order[i]!.sealed !== null)
+      assert.equal(new Set(sealed).size, 2, 'two sealed selectors stay two leads')
+    }
+  })
+
+  test('a selector sealed in a later close keeps the stored lead, its conviction and its triage', async t => {
+    const s = await closeScan(t)
+    s.seal(attempt('p-first', { doc_id: FILE_ID }, null))
+    const { argued } = await convict(s)
+    const [lead] = s.leads()
+    assert.ok(lead !== undefined)
+    assert.deepEqual(argued, [lead.id])
+
+    s.seal(byDoc)
+    const again = await convict(s)
+    assert.deepEqual(again.argued, [], 'the convicted effect is not paid for twice')
+    assert.equal(again.settled?.['retracted'], 0)
+    assert.deepEqual(
+      s.leads().map(l => l.id),
+      [lead.id],
+    )
+    assert.deepEqual(
+      convictionsOf(s).map(c => [c.leadId, c.standing.kind]),
+      [[lead.id, 'standing']],
+    )
+
+    // TP twin: an action bound through another parameter is still a lead and a conviction of its own.
+    s.seal(byFile)
+    assert.equal((await convict(s)).argued.length, 1)
+    assert.deepEqual(
+      s
+        .leads()
+        .map(l => l.operationKey)
+        .toSorted(),
+      [PLAIN, `${PLAIN}?file_id=:id`],
+    )
+    assert.deepEqual(
+      convictionsOf(s).map(c => c.standing.kind),
+      ['standing', 'standing'],
+    )
+  })
+
+  test('a lead the operator dismissed stays dismissed once its selector is sealed', async t => {
+    const s = await closeScan(t)
+    s.seal(attempt('p-first', { doc_id: FILE_ID }, null))
+    await s.close(s.open(), 'complete')
+    const [lead] = s.leads()
+    assert.ok(lead !== undefined)
+    s.storage.setVerificationLeadDisposition(s.runId, lead.id, 'dismissed')
+    s.seal(byDoc)
+    assert.deepEqual((await convict(s)).argued, [])
+    assert.deepEqual(
+      s.leads().map(l => [l.id, l.operatorDisposition]),
+      [[lead.id, 'dismissed']],
+    )
   })
 
   test('the key reads back as it was minted, and only its own selector or the plain key covers it', () => {

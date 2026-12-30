@@ -65,6 +65,7 @@ import { frameProveHttpResponse } from './prove-web-response.ts'
 import {
   dispatchPersonaOf,
   exploreSendsAs,
+  nonceRecipientOf,
   sandboxPersonasOf,
   type ProveHostCore,
 } from './prove-host-core.ts'
@@ -483,6 +484,7 @@ export function openRoundSandbox(
   const userPages = roundUserPages({
     browser,
     custody: browserCustody,
+    recipientOf: persona => nonceRecipientOf(core, persona),
     mask: t => scrubMintedSecretsFromBody(t, state),
     // `owner.secret(...)` fill values resolve through the round's ONE placeholder registry (`user.loginAs`'s).
     secrets: handshake.secretCustody,
