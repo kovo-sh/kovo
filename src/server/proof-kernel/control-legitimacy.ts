@@ -84,6 +84,9 @@ export interface ControlLegitimacyExchange {
   /** Host clock window (ms), when the host timed the exchange. */
   readonly startedAt?: number
   readonly endedAt?: number
+  /** Host event-order stamps, when the exchange was read off a sealed fact. */
+  readonly sentOrder?: number
+  readonly doneOrder?: number
   readonly wireCredentialProvenance?: Readonly<WireCredentialProvenance> | null
 }
 
@@ -413,14 +416,19 @@ export function transcriptEntryToControlExchange(entry: {
   consumedCapabilities?: readonly string[]
   wireCredentialProvenance?: Readonly<WireCredentialProvenance> | null
   timestampMs?: number
+  startedAt?: number
+  endedAt?: number
   step: ExchangeStepShape
 }): ControlLegitimacyExchange {
+  const { startedAt, endedAt } = entry
   return buildExchangeFromStep(entry.exchangeId, entry.step, {
     ...(entry.origin ? { origin: entry.origin } : {}),
     sessionId: entry.sessionId ?? null,
     consumedCapabilityId: entry.consumedCapabilityId ?? null,
     consumedCapabilities: entry.consumedCapabilities,
     ...(entry.timestampMs !== undefined ? { timestampMs: entry.timestampMs } : {}),
+    // The entry's own clock wins over its step's, both bounds together (`clockSpanOf`).
+    ...(startedAt === undefined && endedAt === undefined ? {} : { startedAt, endedAt }),
     wireCredentialProvenance: entry.wireCredentialProvenance ?? null,
   })
 }
