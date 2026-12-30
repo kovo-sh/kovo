@@ -453,7 +453,7 @@ Common options: --url <url>, --token <hex>, --dir <path>`,
           ...DIR, ...CONN, project: str, handle: str, role: str, tenant: str, privilege: str, kind: str, email: str, username: str,
           'login-url': str, 'sign-in-via': str, adapter: str, 'header-name': str, origin: { type: 'string', multiple: true },
           'verify-path': str, 'storage-state': str, 'secret-stdin': bool, 'secret-prompt': bool, json: bool,
-          'create-in-clerk': bool, 'all-lab-accounts': bool,
+          'create-in-clerk': bool, 'clerk-role': str, 'all-lab-accounts': bool,
         },
         load: persona,
         run: ({ cmdPersonaAdd }, ctx, flags, positionals, overrides) => cmdPersonaAdd(ctx, flags, positionals, overrides.personaIo),
@@ -541,6 +541,9 @@ Options:
                         --verify-path and --origin go for all
   --create-in-clerk     Lab running Clerk in test mode: create the user in its Clerk app with a password Kovo
                         makes up and keeps (no secret needed)
+  --clerk-role <role>   The account's role in the Clerk organization of its --tenant, such as org:manager, when the
+                        app's code compares it with a word of its own (--create-in-clerk; default: org:admin for
+                        --privilege owner and admin, else org:member)
   --price <id>          Stripe price of the plan (subscribe)
   --customer-metadata, --subscription-metadata <k=v>
                         Fields the app links the Stripe customer or subscription to its user by (subscribe; repeatable)

@@ -73,9 +73,15 @@ function refusal(secret, headers, body, now = Date.now()) {
   return good ? null : 'No matching signature found'
 }
 
-/** The lab's app: a users table that only Clerk's events fill. `secret`: what it checks with; `answer`: what it says instead. */
+/**
+ * The lab's app: a table of users and one of who is in which team, that only Clerk's events fill. `secret`: what it checks with;
+ * `answer`: what it says instead; `refuses`: the type of event it has no use for.
+ */
 async function usersApp(t) {
-  const app = { secret: '', answer: null, users: new Map(), events: [], requests: [] }
+  const app = {
+    ...{ secret: '', answer: null, refuses: null },
+    ...{ users: new Map(), teams: new Map(), events: [], requests: [] },
+  }
   const { origin } = await listenDisposable(t, async (req, res) => {
     let body = ''
     for await (const chunk of req) body += chunk
@@ -86,16 +92,24 @@ async function usersApp(t) {
     const why = refusal(app.secret, req.headers, body)
     if (why !== null) return say(400, why)
     const event = JSON.parse(body)
+    if (event.type === app.refuses) return say(422, 'no such event')
     app.events.push(event)
-    app.users.set(event.data.id, event.data.email_addresses[0].email_address)
+    const { data } = event
+    if (event.type.startsWith('user.'))
+      app.users.set(data.id, data.email_addresses[0].email_address)
+    if (event.type.startsWith('organizationMembership.'))
+      app.teams.set(data.public_user_data.user_id, `${data.organization.id} ${data.role}`)
     return say(200, 'ok')
   })
   return Object.assign(app, { origin })
 }
 
-/** One Clerk instance. `state.instance`: its answer about itself. */
+/** One Clerk instance. `state.instance`: its answer about itself; `state.made`: the bodies of the roles it was asked to make. */
 function fakeClerk() {
-  const state = { users: [], calls: [], instance: [200, { object: 'instance', id: INSTANCE }] }
+  const state = {
+    ...{ users: [], organizations: [], memberships: [], roles: ['org:admin', 'org:member'] },
+    ...{ calls: [], made: [], instance: [200, { object: 'instance', id: INSTANCE }] },
+  }
   const json = (status, body) => new Response(JSON.stringify(body), { status })
   const fetch = async (address, init) => {
     const url = new URL(address)
@@ -109,6 +123,51 @@ function fakeClerk() {
     state.calls.push(`${init.method} ${url.pathname}`)
     const id = url.pathname.split('/')[3]
     const user = state.users.find(u => u.id === id)
+    const list = rows => json(200, { data: rows, total_count: rows.length })
+    const [, , kind, , more, member] = url.pathname.split('/')
+    if (kind === 'organization_roles') {
+      // The first version of the API has no such address.
+      assert.ok(init.headers['Clerk-API-Version'] >= '2024-10-01')
+      if (init.method === 'GET') return list(state.roles.map(key => ({ object: 'role', key })))
+      state.made.push(body)
+      state.roles.push(body.key)
+      return json(200, { object: 'role', key: body.key })
+    }
+    if (more === 'organization_memberships')
+      return list(state.memberships.filter(m => m.public_user_data.user_id === id))
+    if (more === 'memberships') {
+      const mine = m => m.organization.id === id
+      if (init.method === 'GET') {
+        const asked = url.searchParams.get('user_id')
+        return list(
+          state.memberships.filter(m => mine(m) && m.public_user_data.user_id === asked),
+        )
+      }
+      if (!state.roles.includes(body.role)) return json(404, { errors: [{ code: 'no_role' }] })
+      if (init.method === 'PATCH') {
+        const found = state.memberships.find(m => mine(m) && m.public_user_data.user_id === member)
+        return json(200, Object.assign(found, { role: body.role }))
+      }
+      const joined = {
+        ...{ object: 'organization_membership', id: `orgmem_${state.memberships.length + 1}` },
+        ...{ role: body.role, permissions: [], public_metadata: {} },
+        organization: state.organizations.find(o => o.id === id),
+        public_user_data: { user_id: body.user_id, first_name: null, last_name: null },
+      }
+      state.memberships.push(joined)
+      return json(200, joined)
+    }
+    if (kind === 'organizations') {
+      if (init.method === 'GET' && id === undefined) return list(state.organizations)
+      if (init.method === 'GET')
+        return json(
+          200,
+          state.organizations.find(o => o.id === id),
+        )
+      const made = { object: 'organization', id: `org_${state.organizations.length + 1}` }
+      state.organizations.push({ ...made, name: body.name, slug: body.name, public_metadata: {} })
+      return json(200, state.organizations.at(-1))
+    }
     if (url.pathname === '/v1/instance') return json(...state.instance)
     if (init.method === 'GET' && id !== undefined) return json(200, user)
     if (init.method === 'GET') {
@@ -141,8 +200,11 @@ function fakeClerk() {
   return { ...state, state, fetch }
 }
 
-/** A lab whose app is `app`, booted and with Clerk in test mode on the user's own keys. `clerk`: `vendors.clerk` of its lab file. */
-async function lab(t, { clerk = WEBHOOKS } = {}) {
+/**
+ * A lab whose app is `app`, booted and with Clerk in test mode on the user's own keys, or in the Clerk app that Kovo made
+ * (`kovoApp`). `clerk`: `vendors.clerk` of its lab file.
+ */
+async function lab(t, { clerk = WEBHOOKS, kovoApp = false } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'kovo-clerk-events-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const [home, repo] = [join(root, 'home'), join(root, 'app-a')]
@@ -156,7 +218,7 @@ async function lab(t, { clerk = WEBHOOKS } = {}) {
     )
   config(clerk)
   write('lab.compose.yml', 'services: {}\n')
-  write('.env', KEYS)
+  write('.env', kovoApp ? '' : KEYS)
   // What a boot does with the lab file.
   const settled = await settleLabVendors(repo, noGit)
   const secret = /^CLERK_WEBHOOK_SECRET=(.*)$/m.exec(
@@ -164,6 +226,14 @@ async function lab(t, { clerk = WEBHOOKS } = {}) {
   )?.[1]
   const [project, app, fake] = [labProjectName(repo), await usersApp(t), fakeClerk()]
   app.secret = secret ?? ''
+  if (kovoApp) {
+    const made = { claimUrl: 'https://dashboard.clerk.com/made-up', createdAt: '2026-01-01' }
+    mkdirSync(join(home, 'labs', `${project}.clerk`))
+    writeFileSync(
+      join(home, 'labs', `${project}.clerk`, 'app.json'),
+      JSON.stringify({ publishableKey: PK, secretKey: SK, organizations: true, ...made }),
+    )
+  }
   const origin = `http://${labAlias(project, 'web')}:3000`
   const record = { projectId: PROJECT, origin, restore: null, hostPorts: [] }
   writeFileSync(join(home, 'labs', `${project}.json`), JSON.stringify(record))
@@ -591,11 +661,11 @@ test('the secret is made once, as Svix writes one, and a lab file without it sto
     readFileSync(join(repo, '.kovo/.env'), 'utf8').includes(`CLERK_WEBHOOK_SECRET=${secret}\n`),
   )
   assert.deepEqual(settled.vendors[0].untested, [
-    'webhooks on organizations, sessions and deletions',
+    "webhooks on deletions, sessions, invitations and changes made in Clerk's own dashboard",
   ])
   assert.match(
     settled.vendors[0].note,
-    /Clerk cannot deliver webhooks into the lab, and Kovo sends the app only `user\.created` and `user\.updated`/,
+    /Clerk cannot deliver webhooks into the lab, and Kovo sends the app only what it does itself .*`user\.created` and `user\.updated`, .*`organization\.created`, `organizationMembership\.created` and `organizationMembership\.updated`/,
   )
   assert.ok(home)
 
@@ -803,4 +873,174 @@ test('accounts that Kovo could not read at the boot on new data are named by the
   writeFileSync(file, JSON.stringify({ ...record, untoldUsers: unread.untold }))
   assert.equal((await made.persona(ADD)).status, 'ok')
   assert.match(await bootNote(made, false), /no user for bob, although/)
+})
+
+const TEAMS = { ...WEBHOOKS, uses: [...WEBHOOKS.uses, 'organizations'] }
+const IN_ORDER = ['user.created', 'organization.created', 'organizationMembership.created']
+/** Takes the events so far, so that the next check sees only new ones. */
+const sentNow = app => types({ events: app.events.splice(0) })
+const states = envelope => envelope.data.webhooks.deliveries.map(({ type, state }) => [type, state])
+
+test('the app hears of a new organization and its members in the order of Clerk, of one that was there only the member, and on new data of all again', async t => {
+  const made = await lab(t, { clerk: TEAMS })
+  const { app, clerk, persona } = made
+  const added = await persona(ADD)
+  assert.equal(added.status, 'ok', added.message)
+  assert.deepEqual(types(app), IN_ORDER)
+  assert.deepEqual(
+    app.events.map(event => event.data),
+    [clerk.users[0], clerk.organizations[0], clerk.memberships[0]],
+    'each with what Clerk says of it, and nothing else',
+  )
+  for (const { instance_id, object } of app.events)
+    assert.deepEqual([instance_id, object], [INSTANCE, 'event'])
+  assert.deepEqual(
+    states(added),
+    IN_ORDER.map(type => [type, 'delivered']),
+  )
+  assert.equal(new Set(added.data.webhooks.deliveries.map(d => d.event)).size, 3)
+  const inOrgA = { id: 'org_1', name: 'org-a', role: 'org:member' }
+  assert.deepEqual(added.data.clerkOrganization, inOrgA)
+  assert.match(
+    added.message,
+    /It is org:member of the Clerk organization "org-a", which Kovo created\. The id of that organization is org_1\./,
+  )
+  assert.match(
+    added.message,
+    /\(`user\.created`, `organization\.created` and `organizationMembership\.created` to .*answered HTTP 200\. .*now knows the user and its organization\./,
+  )
+  assert.doesNotMatch(added.message, /Clerk had this/)
+
+  sentNow(app)
+  const second = await persona([...BOB, '--tenant', 'org-a', '--privilege', 'admin'])
+  assert.deepEqual(sentNow(app), ['user.created', 'organizationMembership.created'])
+  assert.match(second.message, /Clerk had this organization before\. .*`organization\.created` too/)
+  assert.deepEqual(second.data.clerkOrganization, { ...inOrgA, role: 'org:admin' })
+
+  const said = await bootNote(made, true)
+  assert.match(
+    said,
+    /sends the app `user\.created`, and `organization\.created` and `organizationMembership\.created`/,
+  )
+  app.teams.clear()
+  clerk.calls.length = 0
+  for (const [, command] of said.matchAll(/`kovo ([^`]*--create-in-clerk --json)`/g)) {
+    const told = await persona(command.split(' ').slice(1, -1))
+    assert.equal(told.status, 'ok', told.message)
+    assert.match(told.message, /in the Clerk organization "org-a" already, as org:\w+\. The id of/)
+    assert.deepEqual(sentNow(app), IN_ORDER, 'all of it, though Clerk had it')
+  }
+  assert.deepEqual(
+    [...app.teams],
+    [
+      ['user_1', 'org_1 org:member'],
+      ['user_2', 'org_1 org:admin'],
+    ],
+  )
+  assert.ok(
+    clerk.calls.every(call => call.startsWith('GET ')),
+    'Clerk is only asked',
+  )
+  assert.equal(await bootNote(made, false), '')
+
+  // Somebody took the account out of the organization at Clerk.
+  clerk.memberships.shift()
+  const alone = await persona(ADD)
+  assert.deepEqual(sentNow(app), ['user.created'])
+  assert.match(alone.message, /Clerk does not have it in an organization "org-a"/)
+  assert.equal(alone.data.clerkOrganization, undefined)
+})
+
+test('an app that refuses the event about an organization still gets the one about the member, and the answer names the refused one', async t => {
+  const { app, persona, personas } = await lab(t, { clerk: TEAMS })
+  app.refuses = 'organization.created'
+  const added = await persona(ADD)
+  assert.equal(added.status, 'error')
+  assert.deepEqual(states(added), [
+    ['user.created', 'delivered'],
+    ['organization.created', 'failed'],
+    ['organizationMembership.created', 'delivered'],
+  ])
+  assert.equal(added.data.webhooks.state, 'failed')
+  assert.equal(app.teams.get('user_1'), 'org_1 org:member')
+  assert.equal(personas.length, 1, 'the account stays')
+  assert.match(
+    added.message,
+    /did not take 1 of the 3 events Kovo sent it\. organization\.created: HTTP 422 no such event\. Common causes.*no use for events about organizations, that it refuses them does no harm/,
+  )
+  assert.match(again(added).message, /`organization\.created` and `organizationMembership\.created`/)
+})
+
+test("in the Clerk app Kovo made, a role of the app's own is made once and given also to an account that is in the organization already", async t => {
+  const { app, clerk, persona, personas } = await lab(t, { clerk: TEAMS, kovoApp: true })
+  await persona(ADD)
+  assert.deepEqual(clerk.made, [], 'without the option no role is asked for')
+  assert.equal(personas[0].loginConfig.clerkRole, undefined)
+  await persona(['remove', 'ada'])
+  sentNow(app)
+
+  const manager = [...ADD, '--clerk-role', 'org:manager']
+  const changed = await persona(manager)
+  assert.equal(changed.status, 'ok', changed.message)
+  assert.deepEqual(clerk.made, [
+    { name: 'manager', key: 'org:manager', include_in_initial_role_set: true },
+  ])
+  assert.deepEqual(sentNow(app), ['user.updated', 'organizationMembership.updated'])
+  assert.equal(app.teams.get('user_1'), 'org_1 org:manager')
+  assert.match(
+    changed.message,
+    /created the role org:manager in the lab's Clerk app\. It has no permissions\. It was in .* already, as org:member, and Kovo made it org:manager\. The id of that organization is org_1\./,
+  )
+  assert.equal(changed.data.clerkOrganization.role, 'org:manager')
+  assert.equal(personas[0].loginConfig.clerkRole, 'org:manager')
+
+  const found = await persona([...BOB, '--tenant', 'org-b', '--clerk-role', 'org:manager'])
+  assert.deepEqual(sentNow(app), IN_ORDER)
+  assert.match(found.message, /It is org:manager of the Clerk organization "org-b", which Kovo/)
+  assert.doesNotMatch(found.message, /created the role/)
+  assert.equal(clerk.made.length, 1)
+})
+
+test("in the user's own Clerk instance only a role that exists is used, and nobody's role changes; new data keeps the option in the command", async t => {
+  const made = await lab(t, { clerk: TEAMS })
+  const { app, clerk, persona, personas } = made
+  const manager = [...ADD, '--clerk-role', 'org:manager']
+  const missing = await persona(manager)
+  assert.equal(missing.status, 'error')
+  assert.match(
+    missing.message,
+    /own Clerk instance has no role org:manager, .*Its roles are org:admin, org:member\. .*No persona was added/,
+  )
+  assert.deepEqual([clerk.made, clerk.users, personas, app.requests], [[], [], [], []])
+
+  clerk.roles.push('org:manager')
+  const added = await persona(manager)
+  assert.equal(added.data.clerkOrganization.role, 'org:manager', added.message)
+  const [, command] = /`kovo ([^`]*)`/.exec(await bootNote(made, true))
+  assert.match(command, / --tenant org-a --clerk-role org:manager --create-in-clerk --json$/)
+  sentNow(app)
+  assert.equal((await persona(command.split(' ').slice(1, -1))).status, 'ok')
+  assert.deepEqual(sentNow(app), IN_ORDER)
+
+  await persona(['remove', 'ada'])
+  const kept = await persona([...ADD, '--clerk-role', 'org:admin'])
+  assert.deepEqual(sentNow(app), ['user.updated'])
+  assert.equal(clerk.memberships[0].role, 'org:manager')
+  assert.match(kept.message, /as org:manager, not org:admin: Kovo changes no member of the user's/)
+})
+
+test('a role that no organization can have is refused before anything is made', async t => {
+  const { clerk, persona, personas } = await lab(t)
+  const role = ['--clerk-role', 'org:manager']
+  for (const [argv, why] of [
+    [[...ADD, '--clerk-role', 'manager'], /such as org:manager/],
+    [[...BOB, ...role], /with --create-in-clerk and --tenant/],
+    [['add', ...ADA, '--secret-stdin', ...role], /with --create-in-clerk and --tenant/],
+    [[...ADD, ...role], /does not list `organizations`/],
+  ]) {
+    const refused = await persona(argv)
+    assert.notEqual(refused.code, 0)
+    assert.match(refused.message, why)
+  }
+  assert.deepEqual([clerk.calls, personas], [[], []])
 })

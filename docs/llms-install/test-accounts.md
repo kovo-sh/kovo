@@ -164,12 +164,29 @@ Clerk instance (`https://<instance>.accounts.dev`, when the app redirects there)
 scanned and never receive other credentials.
 
 **Clerk's organizations.** When `uses` of `vendors.clerk` in `.kovo/lab.json` lists `organizations`, the account also joins the Clerk
-organization that has the name of its `--tenant`. Kovo creates it when there is none, so to use one that the app's seed made, give its exact name.
-`--privilege owner` and `admin` become Clerk's `org:admin`, all others `org:member`. An outsider gets a tenant of its own, never
-none: in a new Clerk app an account without an organization is treated as signed out (401). An account that is in the
-organization already keeps the role it has there. A new Clerk app allows 5 members in each organization, and Kovo says so when Clerk refuses a sixth.
-In a Clerk app Kovo created, `kovo persona add` without `--create-in-clerk`, and `--all-lab-accounts`, do the same for every account
-that Clerk has already. An account an older Kovo added is in no organization: remove it and add it again.
+organization that has the name of its `--tenant`. Kovo creates it when there is none, so to use one that the app's seed made, give its
+exact name. `--privilege owner` and `admin` become Clerk's `org:admin`, all others `org:member`. An outsider gets a tenant of its own,
+never none: in a new Clerk app an account without an organization is treated as signed out (401). An account that is in the organization
+already keeps the role it has there. The answer has the organization's id in Clerk and the role in `data.clerkOrganization`. A new Clerk
+app allows 5 members in each organization, and Kovo says so when Clerk refuses a sixth. In a Clerk app Kovo created, `kovo persona add`
+without `--create-in-clerk`, and `--all-lab-accounts`, do the same for every account that Clerk has already. An account an older Kovo
+added is in no organization: remove it and add it again.
+
+**A Clerk role of the app's own.** Search the app's code for the roles it compares: `has({ role: 'org:manager' })`, `orgRole`, or the
+`role` of a membership event. When one is neither `org:admin` nor `org:member`, add the account that should have it with that role, or no
+account reaches what the role opens:
+
+```sh
+kovo persona add --handle mia --tenant org-a --privilege editor --clerk-role org:manager --kind login --email mia@example.com \
+  --create-in-clerk --json
+```
+
+Kovo keeps the role with the account. In a Clerk app Kovo created, it makes the role when it is missing, and an account that is in the
+organization already gets it: for an account you added before, run `kovo persona remove`, then add it with the option. In the user's own
+Clerk instance Kovo adds no role and leaves members the role they have: it uses a role that is there, else it says which there are, and
+the user adds the role in Clerk. When the code checks permissions instead (`has({ permission: 'org:invoices:manage' })`), a role that Kovo
+made has none, and the check fails. Kovo does not guess them: tell the user that what those permissions open is not tested, or use the
+user's own Clerk instance, whose roles have theirs.
 
 Clerk's Next.js library ends a sign-in with a POST to the app. Kovo does not send it, as it sends no write of a signed-in page:
 it opens the app's first page again and, when that gives no session, the address of the sign-in page (`--login-url`). The library
@@ -177,16 +194,19 @@ picks up the session on either one, so a `ClerkProvider` on the page that `--log
 
 **The app's own users table.** When the app fills it from Clerk's webhooks, set `webhookSecretEnv` and `webhookUrl` in `vendors.clerk` and
 boot before you add the accounts (see `kovo guide external-services`, "Clerk"). `kovo persona add --create-in-clerk` then also sends the
-app `user.created`, or `user.updated` when Clerk had the user already and Kovo gave it a new password. `data` of the event is what Clerk
-says of the user; the event has no `event_attributes`. The app's answer is in `data.webhooks.deliveries` (of an HTML page, its title). `error` with `data.webhooks`
-means the app did not take the event, and the account itself stays: fix the cause that `message` names, then run the same command again. A
-2xx only says that the app took it: check that the user is in the app's data.
+app `user.created`, or `user.updated` when Clerk had the user already and Kovo gave it a new password. When `uses` lists `organizations`,
+it then sends `organization.created` if Kovo made the organization, and `organizationMembership.created` (`organizationMembership.updated`
+when Kovo changed the role). `data` of each event is what Clerk says of the object; the event has no `event_attributes`. The app's answer
+is in `data.webhooks.deliveries` (of an HTML page, its title). `error` with `data.webhooks` means the app did not take an event, and the
+account itself stays: fix the cause that `message` names, then run the same command again: it sends all of them, also about an
+organization Clerk had before. An app that has no use for events about organizations may refuse them, which does no harm. A 2xx only says
+that the app took it: check that the user, and its team, are in the app's data.
 
 When the lab's data was deleted and made anew (`kovo lab down`), the app has forgotten its users, but Kovo and Clerk have not. The ready
-message of the next boot then names the accounts and a command for each (`clerk_users_not_in_app` in `data.warnings`), and later answers of
-`kovo lab boot` and `kovo setup` repeat it for each account until the app took `user.created` for it. So run the same
-`kovo persona add ... --create-in-clerk` command again for each account, without removing it first: it leaves the account as it is and
-sends `user.created` again. `--all-lab-accounts` creates no user in Clerk, so it sends nothing.
+message of the next boot then names the accounts and a command for each (`clerk_users_not_in_app` in `data.warnings`), and later answers
+of `kovo lab boot` and `kovo setup` repeat it for each account until the app took `user.created` for it. So run the same `kovo persona add
+... --create-in-clerk` command again for each account, without removing it first: it leaves the account as it is and sends `user.created`
+again, and the organization and the membership too. `--all-lab-accounts` creates no user in Clerk, so it sends nothing.
 
 **Admins named by user id.** Some apps list their admins by Clerk user id in a setting (for example `ADMIN_USER_IDS`), and that id
 exists only once the user is made. So, in this order: add the account, put its id (`data.clerkUserId` in the answer) in that
