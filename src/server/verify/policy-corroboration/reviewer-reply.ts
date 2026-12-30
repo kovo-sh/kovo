@@ -179,9 +179,8 @@ export function acquittalGapsOf(
 }
 
 /** The first thing an acquittal owes: the one reason the mint abstains with (`null`: nothing). */
-export const acquittalGapOf = (
-  ...args: Parameters<typeof acquittalGapsOf>
-): AcquittalGap | null => acquittalGapsOf(...args)[0] ?? null
+export const acquittalGapOf = (...args: Parameters<typeof acquittalGapsOf>): AcquittalGap | null =>
+  acquittalGapsOf(...args)[0] ?? null
 
 export const conflictingDenialText = ({ ref, operation, status }: ConflictingDenial): string =>
   `${ref} (${operation}, status ${status})`

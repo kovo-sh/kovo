@@ -87,7 +87,9 @@ test('A: a conviction stating the grant is still a self-contradiction, by the na
   assert.match(String(selfContradictionOf(parse)), /authorized_by_role_or_scope/)
   assert.ok(parse.kind !== 'parsed')
   assert.ok(
-    submitVerdictRejectionText(parse, offer).includes('this action and the fields it reads or sets'),
+    submitVerdictRejectionText(parse, offer).includes(
+      'this action and the fields it reads or sets',
+    ),
   )
 })
 

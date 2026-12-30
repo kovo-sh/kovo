@@ -242,7 +242,9 @@ const reviewer: Brain = v => {
     executedBranchPolicy: skipped ? 'restricted_or_bypassed' : 'authorized_by_role_or_scope',
     restrictionBasis: skipped ? 'same_entity_read_restricted' : 'explicit_read_grant_or_write_only',
     label: skipped ? 'EXPLICIT_RESTRICTION_VIOLATED' : 'INTENTIONALLY_OPEN_OR_UNSPECIFIED',
-    ...(skipped ? {} : { acquittalGrant: { claim: 'operation_access', decides: 'operation_access' } }),
+    ...(skipped
+      ? {}
+      : { acquittalGrant: { claim: 'operation_access', decides: 'operation_access' } }),
     citations: [cite(line + 1, 'unguarded_path'), cite(line, 'restriction')],
   })
 }
