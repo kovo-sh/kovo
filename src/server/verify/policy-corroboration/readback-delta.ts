@@ -119,7 +119,10 @@ function readsActedObject(read: KisFact, probe: KisFact): boolean {
   if (mine.transport === 'rest') {
     if (read.path === probe.path) return true
     const ids = pathIdsOf(read)
-    const [shown, acted] = [read, probe].map(f => pathSegmentsOf(f.path).join('/')) as [string, string]
+    const [shown, acted] = [read, probe].map(f => pathSegmentsOf(f.path).join('/')) as [
+      string,
+      string,
+    ]
     return (
       ids.length > 0 &&
       (acted === shown || acted.startsWith(`${shown}/`)) &&
