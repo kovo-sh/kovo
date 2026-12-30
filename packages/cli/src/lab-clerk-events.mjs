@@ -1,11 +1,12 @@
-// Kovo tells the app about the Clerk users it makes. Many apps keep a users table of their own and fill it from Clerk's signed
-// events, and Clerk cannot reach into a lab. So when `kovo persona add --create-in-clerk` made a user, or gave it a new password,
-// Kovo sends the event itself: to `vendors.clerk.webhookUrl` of `.kovo/lab.json`, which is a service of the lab, from Kovo's own
-// container in the lab (`kovo-ext`). It never goes to Clerk or out of the lab, whoever's Clerk instance the lab runs on.
+// Kovo tells the app what it does in Clerk. Many apps keep a users table of their own, and one of who belongs to which team, and fill
+// them from Clerk's signed events, and Clerk cannot reach into a lab. So when `kovo persona add --create-in-clerk` made a user, or gave
+// it a new password, made an organization, or made the user a member of one, Kovo sends the events itself, in that order: to
+// `vendors.clerk.webhookUrl` of `.kovo/lab.json`, which is a service of the lab, from Kovo's own container in the lab (`kovo-ext`). They
+// never go to Clerk or out of the lab, whoever's Clerk instance the lab runs on.
 //
-//   content    `data` is what Clerk's Backend API answers about the user (the same `User` object that Clerk's own events carry), and
-//              `instance_id` what it says of its instance. Kovo makes up no field: `event_attributes`, which tells of the browser
-//              that made the change, is left out, because there was none.
+//   content    `data` is what Clerk's Backend API answers about the object (the same `User`, `Organization` or `OrganizationMembership`
+//              that Clerk's own events carry), and `instance_id` what it says of its instance. Kovo makes up no field:
+//              `event_attributes`, which tells of the browser that made the change, is left out, because there was none.
 //   signature  Standard Webhooks with Svix's header names, as Clerk signs: `svix-signature: v1,<base64 of HMAC-SHA256>` over
 //              `<svix-id>.<svix-timestamp>.<body>`, keyed with the bytes that the secret holds in base64 after `whsec_`. It is made
 //              here, at the time of the lab's engine: an app refuses a time more than five minutes off, and the clock of a sandbox can
@@ -13,7 +14,7 @@
 import { createHmac, randomUUID } from 'node:crypto'
 import { answerExcerpt, DELIVERY } from '../assets/emulate-compat/stripe/webhooks.mjs'
 import { redactText } from './fix-prompt.mjs'
-import { clerkBackend, clerkNotDone, labFileClerk } from './lab-clerk.mjs'
+import { clerkBackend, clerkNotDone, clerkUses, labFileClerk } from './lab-clerk.mjs'
 import { labProjectName } from './lab-engine.mjs'
 import { LAB_EXT_SERVICE } from './lab-ext.mjs'
 import { serviceContainer } from './lab-network.mjs'
@@ -29,12 +30,17 @@ import { kovoCommand } from './user-command.mjs'
 import { CliError } from './util.mjs'
 
 /**
- * @typedef {'user.created' | 'user.updated'} ClerkUserEvent
+ * @typedef {'user.created' | 'user.updated' | 'organization.created' | 'organizationMembership.created'
+ *   | 'organizationMembership.updated'} ClerkEventType
+ * @typedef {{ type: ClerkEventType, what: string, path: string, pick: (body: any) => unknown }} ClerkEvent an event about one object of
+ *   Clerk: `path` asks its Backend API for it, `pick` takes it out of the answer, and `what` names it
  * @typedef {{ kind: 'on', url: string, service: string, secretEnv: string, secret: string }} ClerkWebhook `service`: the lab's
  *   service that `url` names; `secretEnv`: the variable of `.kovo/.env` that holds `secret`
  * @typedef {{ webhooks: { state: 'delivered' | 'failed', endpoints: 1, deliveries: import('./lab-webhook-delivery.mjs').Delivery[] },
- *   said: string }} ClerkEventReport `webhooks`: as `kovo persona subscribe` has it, without a delivery when nothing was sent; `said`:
- *   what the message adds, with a space before it
+ *   said: string }} ClerkEventReport `webhooks`: as `kovo persona subscribe` has it, `failed` when the app lacks one of the events, and
+ *   without a delivery for one that was not sent; `said`: what the message adds, with a space before it
+ * @typedef {{ kind: 'sent', delivery: import('./lab-webhook-delivery.mjs').Delivery }
+ *   | { kind: 'not_sent', type: ClerkEventType, why: string }} SentEvent
  * @typedef {{ code: 'clerk_users_not_in_app', message: string }} ForgottenUsersWarning
  */
 
@@ -94,51 +100,98 @@ function scrubFor(repo, clerkKey, secret) {
   return text => redactText(hide(text))
 }
 
+/** @param {'user.created' | 'user.updated'} type @param {string} userId @returns {ClerkEvent} */
+export const userEvent = (type, userId) =>
+  ({ type, what: 'the user', path: `/v1/users/${encodeURIComponent(userId)}`, pick: body => body })
+
+/** @param {string} id @returns {ClerkEvent} */
+export const organizationEvent = id =>
+  ({ type: 'organization.created', what: 'the organization', path: `/v1/organizations/${encodeURIComponent(id)}`, pick: body => body })
+
 /**
- * Ask Clerk about a user, and send the app one event about it. The account is there whatever comes of it, so nothing here throws it away.
+ * @param {'organizationMembership.created' | 'organizationMembership.updated'} type @param {string} organizationId
+ * @param {string} userId @returns {ClerkEvent}
+ */
+export const membershipEvent = (type, organizationId, userId) => ({
+  type, what: 'the membership', pick: body => body?.data?.[0],
+  path: `/v1/organizations/${encodeURIComponent(organizationId)}/memberships?${new URLSearchParams({ user_id: userId })}`,
+})
+
+/**
+ * Send the app events about objects of Clerk, one after another, each with what Clerk says of its object now. One that the app refuses
+ * stops none of the others. The account is there whatever comes of them, so nothing here throws it away.
  * @param {{ now: () => number }} ctx @param {{ fetch: import('./lab-clerk.mjs').ClerkFetch,
  *   engine: import('./lab-network.mjs').LabEngine, lab: import('./project-resolve.mjs').ProjectLab, secretKey: string,
- *   hook: ClerkWebhook }} via @param {string} userId in Clerk @param {ClerkUserEvent} type
+ *   hook: ClerkWebhook }} via @param {readonly ClerkEvent[]} events in Clerk's own order
  * @returns {Promise<ClerkEventReport>}
  */
-export async function sendClerkUserEvent(ctx, { fetch, engine, lab, secretKey, hook }, userId, type) {
-  /** @returns {ClerkEventReport} */
-  const notSent = (/** @type {string} */ why) => ({
-    webhooks: { state: 'failed', endpoints: 1, deliveries: [] },
-    said: ` The account itself stays, but Kovo did not tell the app about it (\`${type}\`): ${why}.`,
-  })
+export async function sendClerkEvents(ctx, { fetch, engine, lab, secretKey, hook }, events) {
   const clerk = clerkBackend(fetch, secretKey)
-  const user = await clerk('GET', `/v1/users/${encodeURIComponent(userId)}`)
-  if (user.kind === 'failed') {
-    const { reason, check } = clerkNotDone('to say what it has of the user', user)
-    return notSent(check === null ? reason : `${reason}. ${check}`)
-  }
   const instance = await clerk('GET', '/v1/instance')
   const instanceId = instance.kind === 'answer' && typeof instance.body?.id === 'string' ? instance.body.id : null
   const app = await serviceContainer(engine, lab.name, hook.service)
   const kovo = app.kind === 'failed' ? app : await serviceContainer(engine, lab.name, LAB_EXT_SERVICE)
-  if (kovo.kind === 'failed') return notSent(`the lab does not run (${kovo.reason}). Boot it with \`kovo lab boot --json\``)
-
-  const time = await engineTime(engine)
-  const timestamp = time === null ? ctx.now() : Date.parse(time)
-  const body = JSON.stringify({
-    data: user.body, object: 'event', type, timestamp, ...(instanceId === null ? {} : { instance_id: instanceId }),
-  })
-  const id = `msg_${randomUUID().replaceAll('-', '')}`
-  const answer = await requestInLab(engine, kovo.id, {
-    url: hook.url, method: 'POST', headers: signedHeaders(hook.secret, id, Math.floor(timestamp / 1000), body), body,
-    timeoutMs: DELIVERY.timeoutMs,
-  })
   const scrub = scrubFor(lab.repo, secretKey, hook.secret)
-  const taken = answer.kind === 'http' && answer.status >= 200 && answer.status < 300
-  /** @type {import('./lab-webhook-delivery.mjs').Delivery} */
-  const delivery = { event: id, type, url: hook.url, state: taken ? 'delivered' : 'failed', attempts: 1, answer: shown(answer, scrub) }
-  const lacks = instanceId === null ? ' Clerk did not say the id of its instance, so the event has no `instance_id`.' : ''
-  return {
-    webhooks: { state: taken ? 'delivered' : 'failed', endpoints: 1, deliveries: [delivery] },
-    said: (taken ? takenText(delivery) : refusedText(delivery, hook)) + lacks,
+
+  /** @param {ClerkEvent} event @returns {Promise<SentEvent>} */
+  const send = async ({ type, what, path, pick }) => {
+    const notSent = (/** @type {string} */ why) => ({ kind: /** @type {const} */ ('not_sent'), type, why })
+    if (kovo.kind === 'failed') return notSent(`the lab does not run (${kovo.reason}). Boot it with \`kovo lab boot --json\``)
+    const asked = await clerk('GET', path)
+    if (asked.kind === 'failed') {
+      const { reason, check } = clerkNotDone(`to say what it has of ${what}`, asked)
+      return notSent(check === null ? reason : `${reason}. ${check}`)
+    }
+    const data = pick(asked.body)
+    if (data === undefined || data === null) return notSent(`Clerk does not have ${what} any more`)
+    const time = await engineTime(engine)
+    const timestamp = time === null ? ctx.now() : Date.parse(time)
+    const body = JSON.stringify({ data, object: 'event', type, timestamp, ...(instanceId === null ? {} : { instance_id: instanceId }) })
+    const id = `msg_${randomUUID().replaceAll('-', '')}`
+    const answer = await requestInLab(engine, kovo.id, {
+      url: hook.url, method: 'POST', headers: signedHeaders(hook.secret, id, Math.floor(timestamp / 1000), body), body,
+      timeoutMs: DELIVERY.timeoutMs,
+    })
+    const taken = answer.kind === 'http' && answer.status >= 200 && answer.status < 300
+    return {
+      kind: 'sent',
+      delivery: { event: id, type, url: hook.url, state: taken ? 'delivered' : 'failed', attempts: 1, answer: shown(answer, scrub) },
+    }
   }
+  /** @type {SentEvent[]} */
+  const sent = []
+  for (const event of events) sent.push(await send(event))
+  return eventReport(sent, hook, instanceId)
 }
+
+/** @param {readonly SentEvent[]} sent @param {ClerkWebhook} hook @param {string | null} instanceId @returns {ClerkEventReport} */
+function eventReport(sent, hook, instanceId) {
+  const deliveries = sent.flatMap(event => (event.kind === 'sent' ? [event.delivery] : []))
+  const notSent = sent.flatMap(event => (event.kind === 'not_sent' ? [event] : []))
+  const taken = deliveries.filter(({ state }) => state === 'delivered')
+  const refused = deliveries.filter(({ state }) => state !== 'delivered')
+  const why = [...new Set(notSent.map(event => event.why))]
+  const said = [
+    ...(taken.length === 0 ? [] : [takenText(taken)]),
+    ...(refused.length === 0 ? [] : [refusedText(refused, sent.length, hook)]),
+    ...why.map(reason => ' The account itself stays, but Kovo did not tell the app about it '
+      + `(${typesText(notSent.filter(event => event.why === reason))}): ${reason}.`),
+    ...(taken.length === 0 || refused.length + notSent.length > 0 ? [] : [laterText(taken)]),
+    ...(instanceId !== null || deliveries.length === 0 ? [] : [' Clerk did not say the id of its instance, so '
+      + `${deliveries.length === 1 ? 'the event has' : 'the events have'} no \`instance_id\`.`]),
+  ].join('')
+  const failed = refused.length + notSent.length > 0
+  return { webhooks: { state: failed ? 'failed' : 'delivered', endpoints: 1, deliveries }, said }
+}
+
+/** @param {readonly { type: string }[]} events */
+const typesText = events => listed(events.map(({ type }) => `\`${type}\``))
+/** @param {readonly string[]} parts */
+const listed = parts => (parts.length < 2 ? parts.join('') : `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`)
+/** @param {readonly { type: string }[]} events @param {string} type */
+const has = (events, type) => events.some(event => event.type === type)
+/** @param {readonly { type: string }[]} events */
+const aboutTeams = events => events.some(({ type }) => type.startsWith('organization'))
 
 /** @param {import('./lab-webhook-delivery.mjs').LabAnswer} answer @param {(text: string) => string} scrub */
 function shown(answer, scrub) {
@@ -147,19 +200,35 @@ function shown(answer, scrub) {
   return { ...answer, body: answerExcerpt(body), bodyChars: body.length }
 }
 
-/** @param {import('./lab-webhook-delivery.mjs').Delivery} delivery */
-const takenText = ({ type, url, answer }) =>
-  ` Kovo told the app about it (\`${type}\` to ${url}), and the app answered HTTP ${answer.kind === 'http' ? answer.status : ''}. `
-    + 'That only says that the app took it: check that the app now knows the user.'
-    + (type === 'user.created' ? '' : ' Clerk had this user before. If the app does not have it (its data was made anew, say), run the '
-      + 'same command again: it sends `user.created`.')
+/** @param {readonly import('./lab-webhook-delivery.mjs').Delivery[]} taken */
+function takenText(taken) {
+  const statuses = [...new Set(taken.map(({ answer }) => (answer.kind === 'http' ? answer.status : '')))].join(' and ')
+  const [it, knows] = [taken.length === 1 ? 'it' : 'them', aboutTeams(taken) ? 'the user and its organization' : 'the user']
+  return ` Kovo told the app about it (${typesText(taken)} to ${taken[0].url}), and the app answered HTTP ${statuses}. `
+    + `That only says that the app took ${it}: check that the app now knows ${knows}.`
+}
 
-/** @param {import('./lab-webhook-delivery.mjs').Delivery} delivery @param {ClerkWebhook} hook */
-const refusedText = (delivery, { url, secretEnv }) =>
-  ` The account itself stays, but the app did not take the event Kovo sent it. ${deliveryLine(delivery)}. Common causes: ${url} `
+/** What the app may lack although it took everything: what Clerk had before. @param {readonly { type: string }[]} taken */
+function laterText(taken) {
+  const again = 'run the same command again: it sends'
+  if (!has(taken, 'user.created')) {
+    return ` Clerk had this user before. If the app does not have it (its data was made anew, say), ${again} \`user.created\`.`
+  }
+  return has(taken, 'organizationMembership.created') && !has(taken, 'organization.created')
+    ? ` Clerk had this organization before. If the app does not have it, ${again} \`organization.created\` too.` : ''
+}
+
+/**
+ * @param {readonly import('./lab-webhook-delivery.mjs').Delivery[]} refused @param {number} all how many events there were
+ * @param {ClerkWebhook} hook
+ */
+const refusedText = (refused, all, { url, secretEnv }) =>
+  ` The account itself stays, but the app did not take ${all === 1 ? 'the event' : `${refused.length} of the ${all} events`} Kovo sent it. `
+    + `${refused.map(deliveryLine).join('. ')}. Common causes: ${url} `
     + `is not the address (port and path) of the app's Clerk webhook handler, the app checks with another secret than ${secretEnv} (the `
     + 'lab file has to pass that variable to the app under the name its code reads), or the app wants a field that the event lacks '
     + '(such as `event_attributes`).'
+    + (aboutTeams(refused) ? ' If the app has no use for events about organizations, that it refuses them does no harm.' : '')
 
 /**
  * The accounts made in Clerk that the app has not been told of, as the project has them now.
@@ -231,10 +300,12 @@ async function stillForgotten(ctx, rpc, { repo, projectId, untold, data }) {
   const commands = accounts.map(account =>
     `\`${kovoCommand([...storedAdd(account, projectId, account.persona.tenantRef ?? undefined), '--create-in-clerk', '--json'], ctx)}\``)
   const one = accounts.length === 1
+  const sends = clerkUses(repo).includes('organizations')
+    ? '`user.created`, and `organization.created` and `organizationMembership.created` when it is in an organization' : '`user.created`'
   return { untold: left, warnings: warn(
     `The lab's data ${data}, so unless its seed adds them, the app has no user for ${accounts.map(a => a.persona.handle).join(', ')}, `
     + `although Kovo still has ${one ? 'this account' : 'these accounts'}. To tell the app again, run ${commands.join(' and ')}. `
-    + `${one ? 'It' : 'Each'} leaves the account as it is and sends the app \`user.created\`.`) }
+    + `${one ? 'It' : 'Each'} leaves the account as it is and sends the app ${sends}.`) }
 }
 
 /**

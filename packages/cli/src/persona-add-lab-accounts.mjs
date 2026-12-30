@@ -7,7 +7,7 @@ import { readLabSignIn } from './lab-idp.mjs'
 import { HANDLE_RE, parsePersonaLabels } from './lab-persona-labels.mjs'
 import { readManifestObject } from './lab-repo-config.mjs'
 import { mailAccountSecret } from './persona-add-input.mjs'
-import { labClerk, loginConfigOf, newPersona, scrub, viaSignInProvider } from './persona-add-provider.mjs'
+import { labClerk, loginConfigOf, newPersona, scrub, storedClerkRole, viaSignInProvider } from './persona-add-provider.mjs'
 import { personaLab, usage } from './persona-context.mjs'
 import { coverageFixes, emailAccountKey, personaCoverage, personaViews } from './persona-scan.mjs'
 import { removeEach } from './persona-test-output.mjs'
@@ -104,18 +104,21 @@ export async function addLabAccounts(ctx, flags, conn, { project, detail, origin
   const rows = []
   /** Accounts that are new in the Clerk organization of their tenant. @type {string[]} */
   const joined = []
+  /** Those that got back the Clerk role they were added with. @type {string[]} */
+  const changedRole = []
   /** @returns {Promise<string | null>} why Clerk refused, else null */
   const join = async (/** @type {string} */ email, /** @type {string} */ handle, /** @type {string | null} */ tenant,
-    /** @type {string | null} */ privilege) => {
-    const membership = await joinAsExistingUser(io.fetch, clerk, { email, tenant, privilege })
+    /** @type {string | null} */ privilege, /** @type {string | null} */ clerkRole) => {
+    const membership = await joinAsExistingUser(io.fetch, clerk, { email, tenant, privilege, clerkRole })
     if (membership.kind === 'joined') joined.push(handle)
+    if (membership.kind === 'changed') changedRole.push(handle)
     return membership.kind === 'failed' ? membership.reason : null
   }
   for (const { email, password, labels } of accounts) {
     const there = before.find(p => p.signInWith === 'email' && p.accountKey === emailAccountKey(email))
     if (there !== undefined) {
       const { handle, tenantRef, privilege } = there
-      const refused = await join(email, handle, tenantRef, privilege)
+      const refused = await join(email, handle, tenantRef, privilege, storedClerkRole(detail, there.id))
       if (refused !== null) {
         rows.push({ email, handle, result: 'failed', reason: `The account was there already, but ${refused}` })
         continue
@@ -130,7 +133,7 @@ export async function addLabAccounts(ctx, flags, conn, { project, detail, origin
       rows.push({ email, handle, result: 'failed', reason })
       continue
     }
-    const refused = await join(email, handle, labels.tenant, labels.privilege)
+    const refused = await join(email, handle, labels.tenant, labels.privilege, null)
     if (refused !== null) {
       rows.push({ email, handle, result: 'failed', reason: refused })
       continue
@@ -153,7 +156,7 @@ export async function addLabAccounts(ctx, flags, conn, { project, detail, origin
   const failed = rows.flatMap(r => (r.result === 'failed' ? [r] : []))
   const changed = rows.flatMap(r => (r.result === 'already_there' && r.differs.length > 0 ? [r.handle] : []))
   const again = 'run this command again'
-  return emit(failed.length === 0 ? 'ok' : 'error', summary(rows, project.projectId, changed, joined, reader),
+  return emit(failed.length === 0 ? 'ok' : 'error', summary(rows, project.projectId, changed, { joined, changedRole }, reader),
     { projectId: project.projectId, accounts: rows, coverage }, [
       ...(failed.length === 0 ? [] : [{
         text: `Fix what stopped ${failed.map(r => r.email).join(', ')}, then ${again}: it adds only what is missing`, command: null,
@@ -171,8 +174,8 @@ function mailPassword(email) {
 }
 
 /** @param {AccountRow[]} rows @param {string} projectId @param {string[]} changed
- * @param {string[]} joined @param {'terminal' | 'envelope'} reader */
-function summary(rows, projectId, changed, joined, reader) {
+ * @param {{ joined: string[], changedRole: string[] }} inClerk @param {'terminal' | 'envelope'} reader */
+function summary(rows, projectId, changed, { joined, changedRole }, reader) {
   const names = (/** @type {AccountRow['result']} */ result) => rows.filter(r => r.result === result).map(r => r.handle ?? r.email)
   const [added, there] = [names('added'), names('already_there')]
   const failed = rows.flatMap(r => (r.result === 'failed' ? [r] : []))
@@ -183,6 +186,7 @@ function summary(rows, projectId, changed, joined, reader) {
     there.length === 0 ? '' : `Already there, not changed: ${there.join(', ')}.`,
     changed.length === 0 ? '' : `The lab file now gives another tenant or role to ${changed.join(', ')}.`,
     joined.length === 0 ? '' : `In Clerk, Kovo made ${joined.join(', ')} a member of the organization of its tenant.`,
+    changedRole.length === 0 ? '' : `In Clerk, Kovo gave ${changedRole.join(', ')} the role it was added with (\`--clerk-role\`).`,
     unlabelled.length === 0 ? '' : `The lab file gives no tenant or privilege for ${unlabelled.join(', ')}: `
       + "they go in the account's `persona` there.",
     failed.length === 0 ? '' : `Not added: ${reader === 'terminal'
