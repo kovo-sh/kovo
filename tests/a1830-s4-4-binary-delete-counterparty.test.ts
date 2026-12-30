@@ -61,7 +61,11 @@ const sends = (body: unknown): Over => ({
 
 const snapshotOf = (facts: readonly KisFact[]): KernelInputSnapshotV1 => ({
   ...exportSnapshotOf(facts, 'probe'),
-  personas: ['owner', 'bob'].map(handle => ({ handle, tenantRef: `tenant-${handle}`, role: 'member' })),
+  personas: ['owner', 'bob'].map(handle => ({
+    handle,
+    tenantRef: `tenant-${handle}`,
+    role: 'member',
+  })),
   canaries: [mintOf(OWNER_MINT, 'owner'), mintOf(BOB_MINT, 'bob')],
 })
 const settle = (facts: readonly KisFact[], effects: SealedEffectSource = WIRE_ONLY) =>
@@ -82,7 +86,8 @@ describe('a binary part of a file that vanishes with the file', () => {
   })
   const whole = binary(bytes.toString('base64'))
   const gone: Over = { status: 404, ...json({ error: 'missing' }) }
-  const before = (over: Over = whole, path = STREAM) => fact('before', 1, 'owner', 'GET', path, over)
+  const before = (over: Over = whole, path = STREAM) =>
+    fact('before', 1, 'owner', 'GET', path, over)
   const probe = (path = FILE) => fact('probe', 5, 'bob', 'DELETE', path, json({ ok: true }))
   const after = (over: Over = gone, path = STREAM) => fact('after', 9, 'owner', 'GET', path, over)
 
@@ -110,11 +115,7 @@ describe('a binary part of a file that vanishes with the file', () => {
     ['an empty binary body', [before(binary('')), probe(), after()]],
     [
       'a body the broker cut',
-      [
-        before({ ...whole, responseHeaders: { 'x-kovo-truncated': '1' } }),
-        probe(),
-        after(),
-      ],
+      [before({ ...whole, responseHeaders: { 'x-kovo-truncated': '1' } }), probe(), after()],
     ],
     ['a part that was already gone', [before(gone), probe(), after()]],
     ['a part of another file', [before(), probe('/api/files/43'), after()]],
@@ -128,12 +129,7 @@ describe('a binary part of a file that vanishes with the file', () => {
     ],
     [
       'a part that came and went before the delete',
-      [
-        fact('earlier', 0, 'owner', 'GET', STREAM, gone),
-        before(),
-        probe(),
-        after(),
-      ],
+      [fact('earlier', 0, 'owner', 'GET', STREAM, gone), before(), probe(), after()],
     ],
     [
       "the prober's own view of a file nothing shows to be another's",
@@ -208,20 +204,11 @@ describe("a write that brings another principal's data into the prober's own vie
     ],
     [
       'an earlier request of the prober was not recorded whole',
-      [
-        { ...sentEarlier({}), requestBody: undefined },
-        before(),
-        probe(),
-        after(),
-      ],
+      [{ ...sentEarlier({}), requestBody: undefined }, before(), probe(), after()],
     ],
     [
       'a first read the broker cut',
-      [
-        before({ ...listing(), responseHeaders: { 'x-kovo-truncated': '1' } }),
-        probe(),
-        after(),
-      ],
+      [before({ ...listing(), responseHeaders: { 'x-kovo-truncated': '1' } }), probe(), after()],
     ],
     [
       'a later read the broker cut',

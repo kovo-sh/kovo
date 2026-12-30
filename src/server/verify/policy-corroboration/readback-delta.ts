@@ -147,9 +147,7 @@ function showsPartOf(read: KisFact, probe: KisFact): boolean {
   const ids = pathIdsOf(read)
   const [shown, acted] = [read, probe].map(f => pathSegmentsOf(f.path).join('/'))
   return (
-    ids.length > 0 &&
-    shown!.startsWith(`${acted!}/`) &&
-    isDeepStrictEqual(ids, pathIdsOf(probe))
+    ids.length > 0 && shown!.startsWith(`${acted!}/`) && isDeepStrictEqual(ids, pathIdsOf(probe))
   )
 }
 
@@ -355,9 +353,7 @@ export function counterpartyMintsOf(
 ): readonly string[] {
   const request = requestTextOf(f)
   return [...mintsOf(snapshot, f)].flatMap(([mint, custody]) =>
-    custody === 'counterparty' &&
-    !request.includes(mint.toLowerCase()) &&
-    leafCarries(leaves, mint)
+    custody === 'counterparty' && !request.includes(mint.toLowerCase()) && leafCarries(leaves, mint)
       ? [mint]
       : [],
   )
