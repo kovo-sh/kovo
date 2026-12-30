@@ -364,6 +364,7 @@ describe('a differential: multi-write ambiguity fails closed', () => {
                 url: new URL('/notes/9', 'http://127.0.0.1:9'),
                 headers: H({}),
                 body: { kind: 'none' },
+                sentAtMs: Date.now(),
               }),
             ),
           )

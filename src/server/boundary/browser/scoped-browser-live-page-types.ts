@@ -332,6 +332,11 @@ export interface LiveRoundPendingHop {
 /** The request bytes of a page hop that gets no round exchange. */
 export type LiveUncommittedHop = Pick<LiveRoundPendingHop, 'url' | 'headers' | 'body'>
 
+/** A hop the broker never answered, told once it failed: `sentAtMs` is the host clock just before it was sent. */
+export interface LiveUnansweredHop extends LiveUncommittedHop {
+  readonly sentAtMs: number
+}
+
 /** The round jar's broker assignment ({@link LiveRoundTap.assignment}). */
 export type LiveRoundJarAssignment =
   | { readonly kind: 'bound'; readonly assignmentId: string }
@@ -371,8 +376,8 @@ export interface LiveRoundTap {
    */
   readonly beforeSend: (hop: LiveRoundPendingHop) => Promise<void>
   /** An admitted operation-bearing hop the broker never answered (it may have reached the wire); like `commit`. */
-  readonly onUnrecorded: (hop: LiveUncommittedHop) => void
-  /** A passive static-resource hop: never committed, so the round only reads its bytes for a sink nonce. */
+  readonly onUnrecorded: (hop: LiveUnansweredHop) => void
+  /** A passive static-resource hop, told just before it is sent: never committed, only read for a sink nonce. */
   readonly onStaticHop: (hop: LiveUncommittedHop) => void
   /** A page socket sent a client frame after the script had handed the lease `nonces` (frame bytes are never read). */
   readonly onExposedSocketFrame: (nonces: readonly string[]) => void

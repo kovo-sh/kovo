@@ -4,8 +4,9 @@
  *
  * A plane may carry the nonce when any layer of its decode closure (percent, JS / JSON string escapes and HTML character
  * references, alone or combined, at any nesting) spells it verbatim, as CSS escapes, around zero-width characters, or as
- * a Base64 / Base64URL run at any byte alignment. A `%XX` run that is not UTF-8 has no single reading, so it fails
- * closed. The answer only ever withholds a confirmation, never grants one.
+ * a Base64 / Base64URL run at any byte alignment. A `%XX` byte that is not UTF-8 (a legacy Latin-1 name) is no nonce
+ * character and hides none: the bytes around it are still compared. The answer only ever withholds a confirmation, never
+ * grants one.
  */
 import { namedCharRefAt } from './html-char-refs.ts'
 
@@ -32,24 +33,34 @@ function runEnd(t: string, i: number, ok: (c: number) => boolean, limit = t.leng
 const scalarText = (cp: number): string =>
   cp === 0 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff) ? '\uFFFD' : String.fromCodePoint(cp)
 
-/** One decoded introducer: its text and end index, `opaque` (no single reading), or `null` (it stays literal). */
-type Step = readonly [text: string, end: number] | 'opaque' | null
+/** One decoded introducer: its text and end index, or `null` (it stays literal). */
+type Step = readonly [text: string, end: number] | null
 
-/** `%XX` runs as UTF-8 and the legacy `unescape` `%uHHHH`; a `%` before anything else stays literal (WHATWG). */
+/**
+ * A `%XX` byte that is part of no UTF-8 sequence. It reads as U+00AD, which {@link withoutZeroWidth} drops, so a nonce is
+ * found whether its reader keeps such a byte, drops it, or reads Latin-1 (where `%AD` is that very character).
+ */
+const NON_UTF8_BYTE = '\u00AD'
+
+/** The UTF-8 character the `%XX` escapes at `t[i]` spell, else its first byte alone as {@link NON_UTF8_BYTE}. */
+function percentCharAt(t: string, i: number): readonly [text: string, end: number] {
+  const lead = hexAt(t, i + 1, 2) ?? 0
+  const end = i + 3 * (lead < 0xc0 ? 1 : lead < 0xe0 ? 2 : lead < 0xf0 ? 3 : 4)
+  try {
+    return [decodeURIComponent(t.slice(i, end)), end]
+  } catch (err) {
+    if (err instanceof URIError) return [NON_UTF8_BYTE, i + 3]
+    throw err
+  }
+}
+
+/** One `%XX` character and the legacy `unescape` `%uHHHH`; a `%` before anything else stays literal (WHATWG). */
 function percentStep(t: string, i: number): Step {
   if (t[i + 1] === 'u' || t[i + 1] === 'U') {
     const cp = hexAt(t, i + 2, 4)
     return cp === null ? null : [String.fromCharCode(cp), i + 6]
   }
-  let j = i
-  while (t[j] === '%' && hexAt(t, j + 1, 2) !== null) j += 3
-  if (j === i) return null
-  try {
-    return [decodeURIComponent(t.slice(i, j)), j]
-  } catch (err) {
-    if (err instanceof URIError) return 'opaque'
-    throw err
-  }
+  return hexAt(t, i + 1, 2) === null ? null : percentCharAt(t, i)
 }
 
 /** A JS `SingleEscapeCharacter`'s value; any other non-escape character stands for itself. */
@@ -125,14 +136,13 @@ type Introducer = keyof typeof STEPS
  */
 const DECODERS: readonly (readonly Introducer[])[] = [['%', '\\', '&'], ['%'], ['\\'], ['&']]
 
-/** One left-to-right pass of `codecs`; `null` = an opaque run. */
-function decodePass(t: string, codecs: readonly Introducer[]): string | null {
+/** One left-to-right pass of `codecs`. */
+function decodePass(t: string, codecs: readonly Introducer[]): string {
   let out = ''
   let copied = 0
   for (let i = 0; i < t.length;) {
     const codec = codecs.find(c => c === t[i])
     const step = codec === undefined ? null : STEPS[codec](t, i)
-    if (step === 'opaque') return null
     if (step === null) {
       i += 1
       continue
@@ -145,7 +155,7 @@ function decodePass(t: string, codecs: readonly Introducer[]): string | null {
 
 /**
  * `raw` and every text any sequence of {@link DECODERS} passes reaches. Each changing pass strictly shortens the text, so
- * the closure is finite; `null` = an opaque run, or a pass that did not shorten (never expected).
+ * the closure is finite; `null` = a pass that did not shorten (never expected).
  */
 function decodedLayers(raw: string): readonly string[] | null {
   const layers = [raw]
@@ -153,7 +163,6 @@ function decodedLayers(raw: string): readonly string[] | null {
   for (const cur of layers) {
     for (const codecs of DECODERS) {
       const next = decodePass(cur, codecs)
-      if (next === null) return null
       if (seen.has(next)) continue
       if (next.length >= cur.length) return null
       seen.add(next)

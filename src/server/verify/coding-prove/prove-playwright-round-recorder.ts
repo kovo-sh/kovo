@@ -15,7 +15,8 @@
  *
  * A hop that gets no exchange may still have planted a sink nonce, so its request bytes are read for one: a hop known to
  * be uncommittable before it is sent (`beforeSend`), one the broker never answered, and a passive static resource. Any
- * that may carry a nonce is a breach on the round's nonce ledger, which withholds a stored `browser_exec` verdict.
+ * that may carry a nonce is a breach on the round's nonce ledger, with its page and send time: one that may have delivered
+ * the nonce withholds a stored `browser_exec` verdict.
  *
  * `kovo.diff` jar forks: a page opened in a `control` / `probe` phase rides the broker's fork of the round jar
  * (`jarFork`: `sessionGroupRole` + `forkFromRound`), cloned from the round jar on first use, so its `Set-Cookie` rotations
@@ -42,8 +43,10 @@ import type {
   LiveRoundJarFork,
   LiveRoundPendingHop,
   LiveRoundTap,
+  LiveUnansweredHop,
   LiveUncommittedHop,
 } from '../../boundary/browser/scoped-browser-live-page-types.ts'
+import { isTopLevelDocumentExchange } from '../../boundary/browser/browser-session-hydration.ts'
 import { assertNever } from '../../run-status.ts'
 import { roundSessionBrokerHandle } from '../../broker-session-isolation.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
@@ -65,6 +68,7 @@ import {
   settlePageReleases,
   tryParseJson,
   type NonceBreach,
+  type NonceBreachSender,
 } from './prove-handle-subst.ts'
 import {
   exchangeCredentialFingerprintOf,
@@ -177,19 +181,26 @@ function noteBreaches(
   core: ProveHostCore,
   state: RoundState,
   handles: readonly string[],
-  reason: NonceBreach['reason'],
+  breach: Omit<NonceBreach, 'handle'>,
 ): void {
   for (const handle of handles) {
-    state.nonceEgress.breaches.push({ handle, reason })
-    core.onCounter?.(`${NONCE_BREACH}.${reason}`)
+    state.nonceEgress.breaches.push({ handle, ...breach })
+    core.onCounter?.(`${NONCE_BREACH}.${breach.reason}`)
   }
 }
 
 /** A page hop with no round exchange: a breach when its request bytes may carry a sink nonce, else nothing. */
-function noteUncommittedHop(core: ProveHostCore, state: RoundState, hop: LiveUncommittedHop): void {
+function noteUncommittedHop(
+  core: ProveHostCore,
+  state: RoundState,
+  hop: LiveUncommittedHop,
+  sender: NonceBreachSender,
+  sentAtMs: number,
+): void {
   const { url, headers, body } = hop
   const planes = [url.href, ...Object.values(headers), ...(body.kind === 'none' ? [] : [body.text])]
-  noteBreaches(core, state, nonceHandlesIn(state, planes), 'uncommitted_hop_carried_nonce')
+  const reason = 'uncommitted_hop_carried_nonce'
+  noteBreaches(core, state, nonceHandlesIn(state, planes), { sender, sentAtMs, reason })
 }
 
 /** Hook 1: the claimed state-changing page hop of a `kovo.diff` probe phase brokers the round's pre-probe arms first. */
@@ -207,11 +218,14 @@ async function beforeProbePageHop(
   const query = losslessQueryOf(hop.url)
   // The ledger never commits such a hop.
   const uncommittable = query === null || hop.body.kind === 'bytes'
-  if (uncommittable) noteUncommittedHop(core, state, hop)
+  const persona = hop.persona ?? ANONYMOUS_PERSONA
+  if (uncommittable) {
+    const sender = { kind: 'page', persona, documentRef: null } as const
+    noteUncommittedHop(core, state, hop, sender, Date.now())
+  }
   // A safe read brokers no arm.
   if (isReplaySafeReadMethod(hop.method)) return
   const inherit: HopDialSource = { kind: 'inherit', dial }
-  const persona = hop.persona ?? ANONYMOUS_PERSONA
   // The round's isolated `control` jar holds the anonymous principal's own anti-forgery pair before any anonymous arm
   // (pre-probe here, post-probe at settlement) rides it: an unwarmed jar strips none of the prober's foreign carriers.
   const surface = {
@@ -261,6 +275,10 @@ export function openPlaywrightRoundRecorder(
   state: RoundState,
   page: HopDial,
 ): LiveRoundTap {
+  // Whose page this is and the document it shows, as its answered hops attest them.
+  let lease: NonceBreachSender = { kind: 'unattributed' }
+  const senderOf = (send: 'static_resource' | 'other'): NonceBreachSender =>
+    lease.kind === 'page' && send === 'other' ? { ...lease, documentRef: null } : lease
   return Object.freeze({
     scopeRef: roundSessionBrokerHandle(state.session),
     assignment: roundJarAssignmentOf(core, state),
@@ -272,21 +290,27 @@ export function openPlaywrightRoundRecorder(
     tick: () => nextHostTick(state),
     onJarRotated: (listener: (origin: string) => void) => onRoundJarRotated(state, listener),
     beforeSend: (hop: LiveRoundPendingHop) => beforeProbePageHop(core, state, page, hop),
-    onStaticHop: (hop: LiveUncommittedHop) => noteUncommittedHop(core, state, hop),
+    onStaticHop: (hop: LiveUncommittedHop) =>
+      noteUncommittedHop(core, state, hop, senderOf('static_resource'), Date.now()),
     onExposedSocketFrame: (nonces: readonly string[]) =>
       noteBreaches(
         core,
         state,
         state.browserExecNonces.filter(m => nonces.includes(m.nonce)).map(m => m.handle),
-        'unrecorded_nonce_release',
+        { sender: senderOf('other'), sentAtMs: Date.now(), reason: 'unrecorded_nonce_release' },
       ),
-    onUnrecorded: (hop: LiveUncommittedHop) => {
+    onUnrecorded: (hop: LiveUnansweredHop) => {
       core.onCounter?.(LIVE_ROUND_UNANSWERED_UNRECORDED)
-      noteUncommittedHop(core, state, hop)
+      noteUncommittedHop(core, state, hop, senderOf('other'), hop.sentAtMs)
       noteDiffArmUnrecordedPageHop()
     },
     commit: (hop: LiveRoundHop) => {
       const { request, exchange, url } = hop
+      // The broker-attested principal of the hop (a hop the WireTap sent with no persona is anonymous on the wire).
+      const persona = exchange.personaHandle ?? ANONYMOUS_PERSONA
+      const shown = lease.kind === 'page' ? lease.documentRef : null
+      const documentRef = isTopLevelDocumentExchange(exchange) ? hop.exchangeRef : shown
+      lease = { kind: 'page', persona, documentRef }
       if (request.body.kind === 'bytes') {
         core.onCounter?.(LIVE_ROUND_BYTES_BODY_UNRECORDED)
         noteDiffArmUnrecordedPageHop()
@@ -302,8 +326,6 @@ export function openPlaywrightRoundRecorder(
       const body = request.body.kind === 'text' ? request.body.text : undefined
       const masked = maskedRequestOf(state, { url, headers: request.headers }, body)
       const usedHandles = masked.usedHandles
-      // The broker-attested principal of the hop (a hop the WireTap sent with no persona is anonymous on the wire).
-      const persona = exchange.personaHandle ?? ANONYMOUS_PERSONA
       // The wire's own bytes beside the wire `Content-Length`, as a `kovo.http` hop records them: a redaction marker is
       // longer than the token it replaces. Without a raw capture both planes stay the broker's redacted projection.
       const resHeaders = hop.wireView?.headers ?? exchange.respHeaders

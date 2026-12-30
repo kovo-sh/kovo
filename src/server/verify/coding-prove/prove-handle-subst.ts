@@ -261,9 +261,21 @@ export interface NonceRelease {
     | { readonly kind: 'settled'; readonly exchangeId: string }
 }
 
+/**
+ * The page that sent a breach. `unattributed`: the broker had answered none of its hops, so the host cannot say whose page
+ * it is. `documentRef`: for a static resource, the recorder exchange id of the page's last top-level document answered
+ * before the resource was sent; `null` for every other send.
+ */
+export type NonceBreachSender =
+  | { readonly kind: 'unattributed' }
+  | { readonly kind: 'page'; readonly persona: string; readonly documentRef: string | null }
+
 /** A sink nonce a page put on the wire with no round exchange to show for it. */
 export interface NonceBreach {
   readonly handle: string
+  readonly sender: NonceBreachSender
+  /** Host clock no later than the send, never the answer's: a hop sent before an instant is never stamped after it. */
+  readonly sentAtMs: number
   readonly reason: 'unrecorded_nonce_release' | 'uncommitted_hop_carried_nonce'
 }
 
