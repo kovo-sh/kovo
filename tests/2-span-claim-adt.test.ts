@@ -97,13 +97,29 @@ describe('1. one report decodes to one finding', () => {
     })
   })
 
-  test('decode_failed: a contradiction that is no full entry, or quotes no evidence, under any verdict', () => {
+  test('CLEAN: a contradiction that quotes the evidence stands, whatever is listed beside it', () => {
+    const unheld = { ...REFUTED, claim: 'other', opposingQuote: 'members may rotate' }
+    for (const verdict of ['consistent', 'not_established', 'contradicted', 'maybe', null])
+      for (const beside of [unheld, 'x', ENTRY, { ...REFUTED, extra: 1 }])
+        for (const contradictions of [
+          [REFUTED, beside],
+          [beside, REFUTED],
+        ])
+          assert.deepEqual(
+            decoded({ contradictions, verdict }),
+            { kind: 'contradicted', detail: REFUTED_LINE },
+            JSON.stringify(contradictions),
+          )
+  })
+
+  test('decode_failed: only entries that are not full, or quote no evidence, under any verdict', () => {
     for (const verdict of ['consistent', 'not_established', 'contradicted', 'maybe', null])
       for (const contradictions of [
         ['x'],
         [ENTRY],
         REFUTED,
-        [REFUTED, { ...REFUTED, opposingQuote: 'members may rotate' }],
+        [{ ...REFUTED, opposingQuote: 'members may rotate' }],
+        [ENTRY, { ...REFUTED, opposingQuote: 'members may rotate' }],
         [{ ...REFUTED, opposingQuote: '' }],
       ])
         assert.equal(decoded({ contradictions, verdict }).kind, 'decode_failed')

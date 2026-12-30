@@ -81,7 +81,7 @@ describe('1. a quote of the reviewer or of nothing asks the check again, never t
   for (const [name, report] of [
     ['the steelman', FABRICATED],
     ['a line nobody recorded', quoting('requireOwner(req)')],
-    ['one real line and the steelman', quoting(SOURCE_LINE, STEELMAN)],
+    ['two quotes, neither of them recorded', quoting('requireOwner(req)', STEELMAN)],
   ] as const)
     test(`TP: ${name}: the re-asked check passes the same conviction`, async t => {
       const { bodies, end } = await reviewed(t, [FIRST, report, CONSISTENT])
@@ -119,6 +119,29 @@ test('2. CLEAN: a contradiction that quotes a cited line goes to the reviewer on
   })
   assert.ok(bodies[2]!.includes(SENT_BACK) && bodies[2]!.includes('CLAIM UNDER REVIEW'))
 })
+
+for (const [name, mixed] of [
+  ['before', quoting(SOURCE_LINE, STEELMAN)],
+  ['after', quoting(STEELMAN, SOURCE_LINE)],
+] as const)
+  describe(`2b. a cited line listed ${name} a quote of the steelman`, () => {
+    test('CLEAN: it is never asked again, and a second one convicts nothing', async t => {
+      const { end } = await reviewed(t, [FIRST, mixed, SECOND, mixed])
+      assert.deepEqual(end, {
+        ...{ outcomes: { 'abstain.span_claim_mismatch': 1 }, requests: 4, sentBack: 1 },
+        ...{ clarified: 0, retried: 0 },
+      })
+    })
+
+    test('TP: the reviewer sees it, and a corrected conviction still passes', async t => {
+      const { bodies, end } = await reviewed(t, [FIRST, mixed, SECOND, CONSISTENT])
+      assert.deepEqual(end, {
+        ...{ outcomes: { judged: 1 }, requests: 4, sentBack: 1, clarified: 0, retried: 0 },
+      })
+      assert.ok(bodies[2]!.includes(SENT_BACK) && bodies[2]!.includes(SOURCE_LINE))
+      assert.ok(!bodies[2]!.includes(`src/keys.js:2: ${STEELMAN}`))
+    })
+  })
 
 describe('3. a well-cited INSUFFICIENT_EVIDENCE after a contradiction', () => {
   test('TP: it is asked which fact is missing, and the conviction that follows is checked', async t => {
