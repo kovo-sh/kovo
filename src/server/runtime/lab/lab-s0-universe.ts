@@ -6,6 +6,7 @@
 import { createHash } from 'node:crypto'
 import { z } from 'zod'
 import { assertNever } from '../../../shared/run-status.ts'
+import type { DbConnection } from './db-plant.ts'
 import type { LabDbGap } from './lab-db-anchor.ts'
 import type { LabUniverseMembers } from './lab-runner-types.ts'
 
@@ -16,7 +17,7 @@ export type Sha256Hex = z.infer<typeof sha256HexDigest>
 /** A universe's SQL databases: at least one. */
 export type NonEmptySqlMembers = LabUniverseMembers
 
-/** SQL databases, beside every database known to be left out of them (never dropped: it refuses whole-lab reads). */
+/** SQL databases, server databases and SQLite files in any mix, beside every database known to be left out of them (never dropped: it refuses whole-lab reads). */
 export interface ForkSqlMembers {
   readonly connections: NonEmptySqlMembers
   readonly gaps: readonly LabDbGap[]
@@ -24,6 +25,17 @@ export interface ForkSqlMembers {
 
 /** The SQL part of a fork universe; `none` is a stack without a SQL database, never an unread one. */
 export type ForkSqlState = { readonly kind: 'none' } | ({ readonly kind: 'sql' } & ForkSqlMembers)
+
+/** The state of `connections`, whatever engines they mix; with none of them read, a gap is no stack without a database. */
+export function forkSqlStateOf(
+  connections: readonly DbConnection[],
+  gaps: readonly LabDbGap[],
+): ForkSqlState {
+  const [first, ...rest] = connections
+  if (first !== undefined) return { kind: 'sql', connections: [first, ...rest], gaps }
+  if (gaps.length === 0) return { kind: 'none' }
+  throw new Error(`lab fork: ${gaps.length} database(s) left out and none read`)
+}
 
 /**
  * How a fork's state was forked; `opaque_s0` and `hybrid_sql_opaque` carry opaque siblings, alone or beside SQL databases,
