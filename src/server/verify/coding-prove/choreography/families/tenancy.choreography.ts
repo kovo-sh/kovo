@@ -32,6 +32,7 @@ import { planSecondaryFkSettlement } from '../../prove-secondary-fk-settlement.t
 import { secondaryFkBindingsOf } from '../../prove-explicit-bindings.ts'
 import { planDerivedCopySettlement, roundKernelView } from '../../prove-derived-copy-plan.ts'
 import {
+  anonymousReadReadbackOf,
   adoptedOwnerBinding,
   adoptGetFallbackBinding,
   bindMutationCanary,
@@ -436,7 +437,8 @@ async function settleBoundTenancy(
   if (arms.kind === 'refuter_unsent') return rejectedSettlement(pathTemplate, arms.kind, arms.hint)
   const afterRead = arms.afterRead ?? readbacks.afterRead
   if (mode === 'read' && isAnonExchange(probe)) {
-    const extras = { grantSeed, mutationMint, beforeRead, afterRead }
+    const stored = anonymousReadReadbackOf(state.exchanges, victimSetup, victimCanary, afterRead)
+    const extras = { grantSeed, mutationMint, beforeRead, afterRead: stored }
     const facts = {
       ...{ mode, probe, victimCanary, victimMint: ownerMint, victimTenant: ownerTenant },
       ...{ victimSetup, baseline, ...extras },

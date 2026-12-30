@@ -376,6 +376,7 @@
     "src/server/kernel/support/missing-authentication-binary-upload.ts",
     "src/server/kernel/support/missing-authentication-cookie-plane.ts",
     "src/server/kernel/support/missing-authentication-lifecycle.ts",
+    "src/server/kernel/support/missing-authentication-prg-anchor.ts",
     "src/server/kernel/support/missing-authentication-request-authority.ts",
     "src/server/kernel/support/modern-saas-custody-bind.ts",
     "src/server/kernel/support/negotiation-binding.ts",
@@ -4620,6 +4621,7 @@
       "matchedExports": [],
       "reachableFrom": [
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
+        "src/server/kernel/oracles/missing-authentication-unauth-read.ts::evaluateAnonymousPrivateRead",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
         "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
         "src/server/oracle-invariants.ts::assessImpactEvidence",
@@ -4893,6 +4895,7 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
+        "src/server/kernel/oracles/missing-authentication-unauth-read.ts::evaluateAnonymousPrivateRead",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat"
       ]
     },
@@ -5718,6 +5721,19 @@
       "matchedExports": [],
       "reachableFrom": [
         "src/server/kernel/invariants/oracle-invariants-7.ts::re-export"
+      ]
+    },
+    {
+      "file": "src/server/kernel/support/missing-authentication-prg-anchor.ts",
+      "reasons": [
+        "call_graph_reachable",
+        "export_signature"
+      ],
+      "matchedExports": [
+        "assessOwnerWriteAnchor"
+      ],
+      "reachableFrom": [
+        "src/server/kernel/oracles/missing-authentication-unauth-read.ts::evaluateAnonymousPrivateRead"
       ]
     },
     {
