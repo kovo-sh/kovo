@@ -17,8 +17,8 @@
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import {
-  containerOwner, engineTime, imagesKovoUsed, isKovoImage, isOtherLabImage, isProxyImage, kovoSince, networkOwner, otherKovo,
-  readImages, volumeOwner,
+  containerOwner, engineTime, imagesKovoUsed, isKovoImage, isOtherLabImage, isProxyImage, isSharedVolume, kovoSince, networkOwner,
+  otherKovo, readImages, volumeOwner,
 } from './docker-leftovers.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { labEngine, sandboxOf } from './lab-engine.mjs'
@@ -306,7 +306,7 @@ export function dockerPurge(ctx, { home, config, ownedRuntime }) {
       return lab !== undefined && inScope(scope, own => own === lab)
     }
     const isStacks = v => {
-      if (labProjectOf(v) !== undefined) return false
+      if (labProjectOf(v) !== undefined || isSharedVolume(v)) return false
       const owner = volumeOwner(v, state, scoped)
       return owner === 'ours' || (owner === 'unsure' && proven.has(v.name))
     }
@@ -334,7 +334,7 @@ export function dockerPurge(ctx, { home, config, ownedRuntime }) {
       ...item('labs', {
         containers: namesOf(state.containers.filter(ofLab)),
         networks: namesOf(state.networks.filter(ofLab)),
-        volumes: namesOf(state.volumes.filter(ofLab)),
+        volumes: namesOf(state.volumes.filter(v => ofLab(v) || (isSharedVolume(v) && volumeOwner(v, state, scoped) === 'ours'))),
       }),
       ...item('kovo', { containers: namesOf(holders), networks: [], volumes: stacks }),
       ...(other === null ? [] : [{ kind: /** @type {const} */ ('other_kovo'), folder: other }]),
@@ -457,6 +457,9 @@ async function removeData({ docker, command, down, names }, report) {
   const left = nowThings(state)
   const note = leftAloneNote(stackThings(state, names).filter(isForeign))
   if (note !== null) report.notes.push(note)
+  const shared = state.volumes.filter(v => isSharedVolume(v) && volumeOwner(v, state, names) === 'foreign').map(v => v.name)
+  if (shared.length > 0)
+    report.notes.push(`The volume ${shared.join(', ')} stays in Docker: the labs of the other Kovo there use it too.`)
   /** @type {{ line: string, fix: Fix }[]} */
   const lines = []
   /**
