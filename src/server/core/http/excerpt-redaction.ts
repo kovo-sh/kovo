@@ -3,11 +3,7 @@
  * windows of a rendered or served page around an armed browser nonce.
  */
 import { SPAN_CLAIM_EXCERPT_CONTEXT_CHARS } from '../budgets/run-safety-budgets-llm.ts'
-import {
-  isSensitiveCredentialKey,
-  redact,
-  redactExactValues,
-} from '../../redact.ts'
+import { isSensitiveCredentialKey, redact, redactExactValues } from '../../redact.ts'
 import { assertNever } from '../../run-status.ts'
 import { classifyAntiForgeryFormField } from './credential-headers.ts'
 import {
@@ -89,8 +85,9 @@ function windowAround(text: string, start: number, end: number): string {
   // @syntactic-regex: redaction `WORD_END_RE` — markup / query delimiters
   if (to < text.length) while (to > end && !WORD_END_RE.test(text[to - 1]!)) to -= 1
   const shown = text.slice(from, to).split(NONCE_LABEL).join(SHOWN_NONCE)
-  // @syntactic-regex: redaction whitespace fold — the excerpt stays on its hint line
-  return `${from > 0 ? '…' : ''}${shown.replace(/\s+/g, ' ')}${to < text.length ? '…' : ''}`
+  // The excerpt stays on its hint line.
+  const line = shown.split('\n').map(l => l.trim()).filter(l => l !== '').join(' ')
+  return `${from > 0 ? '…' : ''}${line}${to < text.length ? '…' : ''}`
 }
 
 /** `text` with the nonce labelled, or `null` when it holds none. A parsed tag or attribute name is lower-cased. */

@@ -17,9 +17,7 @@ import type { ExploreScriptOutcome } from '../src/server/core/ports/kovo-scan-ru
 import { RunRoundLedger } from '../src/server/engine/coding-swarm/run-round-ledger.ts'
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
-import {
-  markupTraceOf,
-} from '../src/server/verify/coding-prove/prove-markup-trace.ts'
+import { markupTraceOf } from '../src/server/verify/coding-prove/prove-markup-trace.ts'
 import { originDispatchLedgerOf } from '../src/server/verify/coding-prove/prove-origin-dispatch-ledger.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'

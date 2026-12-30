@@ -135,15 +135,11 @@ export function decodedFieldsOf(
   request: Parameters<typeof decodeProtocolRequest>[0],
 ): (readonly [string, string])[] {
   const fields: (readonly [string, string])[] = []
-  walkJson(
-    decodeProtocolRequest(request).args,
-    WHOLE_DOCUMENT,
-    (key, value, around: JsonPlace) => {
-      const place = { around, key }
-      if (typeof value === 'string') fields.push([jsonPathOf(place), value])
-      return place
-    },
-  )
+  walkJson(decodeProtocolRequest(request).args, WHOLE_DOCUMENT, (key, value, around: JsonPlace) => {
+    const place = { around, key }
+    if (typeof value === 'string') fields.push([jsonPathOf(place), value])
+    return place
+  })
   return fields
 }
 

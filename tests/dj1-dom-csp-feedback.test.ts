@@ -53,6 +53,7 @@ const VIEWS: Record<string, (t: string) => string> = {
   '/attribute': t => `<input value="${escapeTags(t)}">`,
   '/attribute-safe': t => `<input value="${escapeAll(t)}">`,
   '/rich': t => `<div>${richText(t)}</div>`,
+  '/rich-unsafe': t => `<div>${t}</div>`,
   '/escaped': t => `<p>${escapeAll(t)}</p>`,
   '/blocked': t => `<section>${t}</section>`,
 }
@@ -212,7 +213,7 @@ function host() {
 
 const TAG = `'<script>${BINDING}("' + n + '")</script>'`
 const QUOTE_BREAK = `'x" autofocus onfocus="${BINDING}(\\'' + n + '\\')'`
-const HANDLER = `'<b onclick="${BINDING}(\\'' + n + '\\')">' + n + '</b>'`
+const HANDLER = `'<b tabindex="1" autofocus onfocus="${BINDING}(\\'' + n + '\\')">' + n + '</b>'`
 
 type Outcome = Awaited<ReturnType<ReturnType<typeof host>['runProofScript']>>
 
@@ -276,7 +277,13 @@ describe('a silent browser_exec probe states the raw facts of its nonce', () => 
     above = ''
     const facts = silentFacts(await prove('/rich', HANDLER))
     assert.match(facts, /served=escaped or plain text: `[^`]*<div><b><nonce><\/b><\/div>/)
-    assert.doesNotMatch(facts, /served=[^`]*attribute onclick/)
+    assert.doesNotMatch(facts, /served=[^`]*attribute onfocus/)
+  })
+
+  it('TP twin: the same <b> on a page that keeps its handler confirms', async () => {
+    above = ''
+    const out = await prove('/rich-unsafe', HANDLER)
+    assert.equal(out.confirmed, true, JSON.stringify(out))
   })
 
   it('every silent page is named: the escaped one never hides the CSP-blocked one', async () => {
