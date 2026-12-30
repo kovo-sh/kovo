@@ -12,7 +12,7 @@
  *   a base grader that cannot be materialized, exit 75 = a pool worker that crashed or never reported) is
  *   `inconclusive`, never a blame.
  * - R3-05 closed loop (`ENCODE-R305-CLOSED-LOOP`): a kernel P0 fix — a branch commit carrying a `Fixes-kernel-review:`
- *   trailer or a `Fixes-post-merge:` line naming a kernel review P0 id (post-merge-p0-id.mts `kind: 'kernel'`) — must
+ *   trailer or a `Fixes-post-merge:` line naming a P0 id of either family (`pmr-…` or `kernel-…`) — must
  *   teach the fuzzer the FP class it fixes, by any of: its diff edits `scripts/lib/clean-twin-mutator*.mts` or a BMC
  *   family (`scripts/lib/clean-twin-bmc-family-*.mts`), or a commit carries `Mutator-family: <name>` naming a registered
  *   `CLEAN_TWIN_MUTATORS` mutator or `Bmc-family: <id>` naming a `BMC_FAMILY_IDS` family. A single-case corpus pin is no
@@ -35,7 +35,6 @@ import {
 } from './merge-infra-verdict.mts'
 import type { PreEnqueueFailure } from './pre-enqueue-check.mts'
 import { parseFixesPostMergeIds } from './post-merge-p0-fixes-line.mts'
-import { parseP0Id } from './post-merge-p0-id.mts'
 import { PROOF_GT_REPLAY_TIMEOUT_MS } from './pre-enqueue-proof-gt-replay.mts'
 import { kernelLaneOf } from './kernel-lane.mts'
 
@@ -88,7 +87,7 @@ const trailerValues = (text: string, key: string): string[] =>
 
 /**
  * The R3-05 closed-loop verdict of the merged tree `wt` (HEAD = the merged commit, `main` = its base): conclusive null
- * = not an R3-05 kernel P0 fix, or its fix is linked to a mutator or a BMC family; a failure names what is missing.
+ * = no commit names a P0 it fixes, or its fix is linked to a mutator or a BMC family; a failure names what is missing.
  */
 function mutatorLinkFailure(
   wt: string,
@@ -100,9 +99,7 @@ function mutatorLinkFailure(
   if (log.code !== 0) return inconclusive('setup', `git log ${range}: ${log.stderr ?? ''}`.trim())
   const fixes = [
     ...trailerValues(log.stdout, FIX_TRAILER).map(v => `${FIX_TRAILER} ${v}`),
-    ...parseFixesPostMergeIds(log.stdout)
-      .filter(id => parseP0Id(id)?.kind === 'kernel')
-      .map(id => `${FIXES_POST_MERGE} ${id}`),
+    ...parseFixesPostMergeIds(log.stdout).map(id => `${FIXES_POST_MERGE} ${id}`),
   ]
   if (fixes.length === 0) return conclusive(null)
   const teaches = (f: string): boolean =>
