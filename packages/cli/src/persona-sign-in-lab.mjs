@@ -10,6 +10,7 @@ import { lastLine, PROJECT_LABEL, SERVICE_LABEL } from './lab-network.mjs'
 import { personaLab } from './persona-context.mjs'
 import { NO_LAB } from './persona-sign-in-observed.mjs'
 import { resolveHome } from './rpc.mjs'
+import { CliError } from './util.mjs'
 
 /**
  * @typedef {import('./persona-sign-in-observed.mjs').RefusedToApp} RefusedToApp
@@ -22,6 +23,17 @@ import { resolveHome } from './rpc.mjs'
  * @param {Date} since @returns {Promise<RefusedToApp>}
  */
 export async function hostsRefusedToApp(engine, project, since) {
+  try {
+    return await readRefused(engine, project, since)
+  } catch (error) {
+    // The sandbox is off or gone: the sign-in's own verdict stands without this.
+    if (!(error instanceof CliError)) throw error
+    return { kind: 'unread', reason: error.message }
+  }
+}
+
+/** @type {typeof hostsRefusedToApp} */
+async function readRefused(engine, project, since) {
   const labels = [`label=${PROJECT_LABEL}=${project}`, `label=${SERVICE_LABEL}=${EGRESS_SERVICE}`]
   const gate = await engine.docker(['ps', '-q', '--no-trunc', ...labels.flatMap(label => ['--filter', label])])
   if (gate.code !== 0) return { kind: 'unread', reason: lastLine(gate) }
