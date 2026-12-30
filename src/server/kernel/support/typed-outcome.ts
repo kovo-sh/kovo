@@ -624,13 +624,14 @@ function anonContrastGap(
  * the probe made, with nothing but the principal changed. Returns `no_premise` with the first failing check:
  *   - `unsealed`: either arm is foreign, cloned or the same exchange, or does not fold; or the `principal` bind is
  *     unobserved and no anonymous arm is attested beside a credentialed one (`anonContrastGap`);
- *   - `session_unattested`: the broker tagged the control's hop as stale or its session as doubted, so it denied nobody;
  *   - `header_plane_drift`: bidirectional non-credential request-header parity fails (`nonCredHeadersMatch`: a control
  *     that drops or adds an anti-forgery, origin, mode or role-selector header);
  *   - `request_drift` (R3-05): sealed origin, object, operation, exact wire-order query pairs or raw request body differ;
  *   - `principal_unchanged` (R3-05): identical credentials, or both arms anonymous;
  *   - `forgery_plane_drift` (NC-B1): both arms present one host-attested anti-forgery digest, so the control replayed the
  *     probe principal's token outside its custody and its denial may be the forgery plane (`forgery-plane-drift.ts`);
+ *   - `session_unattested`: the broker tagged a credentialed control's denial as stale or its session as doubted, so it
+ *     denied nobody (judged after request parity and non-denials, so a tagged non-refused twin still vetoes);
  *   - `login_wall_only`: `unauthenticated` or an auth-sink redirect; `gone`: `410`;
  *   - `not_denied`: anything that does not credit a denial (a wire `403`) or a non-gone wire `404`;
  *   - `edge_challenge_not_authz`: the control's response media type differs from the probe's (an HTML edge challenge
@@ -655,7 +656,6 @@ export function assessBoundDenialControl(
   const c = foldSealedOutcome(p.view, control.ref)
   if (c.kind === 'unsealed' || foldSealedOutcome(p.view, probe.ref).kind === 'unsealed')
     return noPremise('unsealed')
-  if (isSessionUnattested(control.fact)) return noPremise('session_unattested')
   const plane = headerPlaneOf(probe, swap)
   if (plane === null || !nonCredHeadersMatch(control.fact, plane))
     return noPremise('header_plane_drift')
@@ -674,9 +674,15 @@ export function assessBoundDenialControl(
   const side = (a: CustodyArm) => ({ fact: a.fact, body: requestBodyOf(p, a) ?? null })
   if (sharesAttestedForgeryToken(side(control), side(probe)))
     return noPremise('forgery_plane_drift')
-  if (c.kind === 'denied' && c.outcome.kind !== 'forbidden') return noPremise('login_wall_only')
   if (c.kind === 'ok') return noPremise('not_denied')
   if (c.outcome.kind === 'not_found' && c.outcome.gone) return noPremise('gone')
+  if (
+    !control.fact.isAnonymous &&
+    isSessionUnattested(control.fact) &&
+    (c.kind === 'denied' || outcomeAdmits(c, 'not_found', 'credit'))
+  )
+    return noPremise('session_unattested')
+  if (c.kind === 'denied' && c.outcome.kind !== 'forbidden') return noPremise('login_wall_only')
   if (!outcomeAdmits(c, 'denied', 'credit') && !outcomeAdmits(c, 'not_found', 'credit'))
     return noPremise('not_denied')
   const [cm, qm] = [responseMediaType(p, control), probeMediaType(p, probe, acceptance)]

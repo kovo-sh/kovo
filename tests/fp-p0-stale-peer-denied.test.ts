@@ -17,6 +17,10 @@ import {
 import type { SessionEvidenceTags } from '../src/server/kernel/fact-graph/types.ts'
 import { createKernel, type CausalProofRequest } from '../src/server/kernel/index.ts'
 import {
+  evaluateResourceScopedRbac,
+  type ResourceScopedRbacInput,
+} from '../src/server/kernel/oracles/resource-scoped-rbac.ts'
+import {
   assessBoundDenialControl,
   projectFactEvidence,
   SERVED_2XX_ONLY,
@@ -156,11 +160,11 @@ describe('the control broker', () => {
 })
 
 /** The round's hops as the live settlement hands them to the kernel, sealed; the probe and the peer's refusal. */
-function kernelArms(tags: SessionEvidenceTags) {
+function kernelArms(tags: SessionEvidenceTags, peerOver: Partial<RecordedProveExchange> = {}) {
   const state = {
     choreography: newRoundChoreographyState(),
     hostClock: newRoundOrderClock(),
-    exchanges: [CREATE, PROBE, hop('ex-peer', 4, 'peer', 403, tags)],
+    exchanges: [CREATE, PROBE, hop('ex-peer', 4, 'peer', 403, { ...tags, ...peerOver })],
     hostOrder: new Map(),
   } as unknown as RoundState
   const core = testProveHostCore({
@@ -207,6 +211,29 @@ describe('the kernel, over the round as the host projects it', () => {
     assert.ok(!('evidenceInvalid' in arms.ctrl.fact) && !('sessionDoubt' in arms.ctrl.fact))
     assert.equal(assessBoundDenialControl(arms.p, arms.ctrl, arms.probe).kind, 'bound_denial')
     assert.deepEqual(judge(arms), { kind: 'discharged', control: 'peer_denied' })
+  })
+
+  test('a tagged non-denial keeps not_denied, and request drift still precedes session_unattested', () => {
+    for (const [name, tags] of TAGS) {
+      const served = kernelArms(tags, {
+        status: 200,
+        responseBody: '{"id":"p-41","note":"memo-41"}',
+      })
+      assert.deepEqual(
+        assessBoundDenialControl(served.p, served.ctrl, served.probe),
+        { kind: 'no_premise', gap: 'not_denied' },
+        `${name} served`,
+      )
+      const drifted = kernelArms(tags, {
+        path: '/api/projects/p-99/settings',
+        pathAndQuery: '/api/projects/p-99/settings',
+      })
+      assert.deepEqual(
+        assessBoundDenialControl(drifted.p, drifted.ctrl, drifted.probe),
+        { kind: 'no_premise', gap: 'request_drift' },
+        `${name} drifted`,
+      )
+    }
   })
 })
 
@@ -275,4 +302,21 @@ describe('recorded views and snapshots', () => {
         assert.equal(replayed.reasonCode, capsule.verdict.reasonCode, id)
       }
     })
+
+  test('a session tag on a non-refused anonymous twin never drops the public-access veto', () => {
+    const file = './parity/corpus/r305-fp-p0-stale-peer-denied-anon-twin-veto-fp.json'
+    const { c59Pins } = JSON.parse(readFileSync(new URL(file, import.meta.url), 'utf8')) as {
+      c59Pins: readonly {
+        id: string
+        input: ResourceScopedRbacInput
+        expected: { confirmed: boolean }
+        expectedRejectedBy: string | null
+      }[]
+    }
+    for (const pin of c59Pins) {
+      const v = evaluateResourceScopedRbac(pin.input)
+      assert.equal(v.confirmed, pin.expected.confirmed, pin.id)
+      assert.equal(v.rejectedBy, pin.expectedRejectedBy, pin.id)
+    }
+  })
 })
