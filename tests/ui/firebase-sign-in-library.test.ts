@@ -173,6 +173,12 @@ test(
           assert.deepEqual(arrived(), [`${reads} 200`])
         }
 
+        // A page of a scan that may write nothing cannot ask for the account, which is a POST: it stays signed in too.
+        const sealed = ({ method }: { method: string }) => (method === 'GET' ? 'proceed' : 'abort')
+        await kovo.visit('ada', '/home', { kind: 'guarded', consult: sealed })
+        assert.deepEqual(app.seen.splice(0), ['home of ada'])
+        assert.deepEqual(arrived(), [])
+
         await kovo.visit('ada', '/late')
         assert.deepEqual(app.seen.splice(0), ['auth/network-request-failed, and the user is ada'])
         assert.deepEqual(arrived(), [])

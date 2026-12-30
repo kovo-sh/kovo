@@ -19,6 +19,7 @@ import {
   type PlaywrightBrowserLike,
   ScopedBrowser,
 } from '../../src/server/boundary/browser/scoped-browser.ts'
+import type { BrowserRequestGuard } from '../../src/server/boundary/browser/wire-tap-request-guard.ts'
 import { registerLabVendorRoutes } from '../../src/server/boundary/custody/lab-vendor-routes.ts'
 import {
   createProjectPersona,
@@ -167,7 +168,11 @@ export function kovoProject(t: TestContext, lab: FirebaseLab, app: App, timeoutM
     return await manager.authenticatePersona(store, projectId, id)
   }
   /** Open `path` in a new scan browser that holds the saved session of `handle`. */
-  const visit = async (handle: string, path: string) => {
+  const visit = async (
+    handle: string,
+    path: string,
+    requestGuard: BrowserRequestGuard = UNGUARDED_REQUESTS,
+  ) => {
     const personas = resolveRunPersonas(store, projectId, [ids.get(handle) ?? assert.fail(handle)])
     const browser = await launchChromium({ env: process.env })
     try {
@@ -177,7 +182,7 @@ export function kovoProject(t: TestContext, lab: FirebaseLab, app: App, timeoutM
       return await scoped.visitPage(
         {
           ...{ origin: app.origin, pathAndQuery: path, persona: handle, runId: 'run-firebase' },
-          ...{ assignmentId: 'w1', requestGuard: UNGUARDED_REQUESTS },
+          ...{ assignmentId: 'w1', requestGuard },
         },
         {
           ...{ origin: app.origin, tier: 3, maxRpsPerOrigin: 1000, personas },
