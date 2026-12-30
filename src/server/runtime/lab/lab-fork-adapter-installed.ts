@@ -66,6 +66,9 @@ export interface InstalledLab {
 /** One message each time a run is refused a copy, with the reason in plain words: `{ runId, reason }`. */
 export const LAB_COPIES_REFUSED = 'lab.fork.copies_refused'
 const copiesRefused = channel(LAB_COPIES_REFUSED)
+/** One message per freeze, with how long the lab stood still for it: `{ runId, pausedMs, copiedBytes }`. */
+export const LAB_COPIES_FROZEN = 'lab.fork.copies_frozen'
+const copiesFrozen = channel(LAB_COPIES_FROZEN)
 
 type CopyLease = ForkLease<LaunchedForkUniverse>
 type MadeCopy =
@@ -235,6 +238,13 @@ class FrozenLab {
     if (answer.kind !== 'frozen') return { kind: 'refused', reason: refusalIn(answer) }
     this.#frozen = answer.frozen
     this.#ledger.holds(this.#at.gate, answer.frozen)
+    const { pausedMs, copiedBytes } = answer
+    if (copiesFrozen.hasSubscribers)
+      copiesFrozen.publish({ runId: this.#runId, pausedMs, copiedBytes })
+    else
+      console.warn(
+        `[lab] ${this.#at.lab} stood still for ${pausedMs} ms while ${copiedBytes} bytes of its data were copied`,
+      )
     if (answer.startsEmpty.length > 0)
       console.warn(
         `[lab] copies of ${this.#at.lab} start without what its app keeps only in memory, in ` +
