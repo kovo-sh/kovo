@@ -17,6 +17,7 @@ import {
   endWslKeeper, lastDocker, linuxVmStatus, machineProvenOff, otherDockers, ownSandboxHere, runtimeCommandContext, stopMachine,
 } from './runtime/index.mjs'
 import { machineHere } from './runtime/own-machine.mjs'
+import { machineDisk } from './sandbox-disk.mjs'
 import { isKovos, stopLabs } from './sandbox-folders.mjs'
 import { stillRunsText, usersOwnInMachine } from './sandbox-stop.mjs'
 import { uncheckedWarning } from './scan-worker.mjs'
@@ -32,6 +33,7 @@ import { recordStartedStack } from './stack-fingerprint.mjs'
 import { OtherKovoError, downStack, resolveStackConfig, runStackDocker, stackPaths } from './stack.mjs'
 import { stackRuntime } from './stack-engine.mjs'
 import { isStackContainer, readEngine } from './stack-owner.mjs'
+import { sizeText } from './uninstall-docker.mjs'
 import { assertNever, capital, CliError, isQuestion } from './util.mjs'
 
 /**
@@ -130,6 +132,14 @@ const stillOnNote = (ctx, stop) => (stop.kind === 'stopped' ? '' : ` ${capital(s
 const labsStay = (/** @type {string} */ where) =>
   `Labs in ${where} stay there with their data, and once Kovo runs there again, \`kovo lab boot\` starts each.`
 
+/** Where the data of the machine that Kovo left is, and how it goes. @param {object} ctx @returns {Promise<string>} after another sentence */
+async function diskNote(ctx) {
+  const disk = await machineDisk(ctx)
+  if (disk === null) return ''
+  const size = disk.bytes === null ? '' : ` (${sizeText(disk.bytes)})`
+  return ` That data is in ${disk.path}${size}. Only \`kovo uninstall --purge\` deletes it, together with everything else of Kovo.`
+}
+
 /**
  * `--reset` deletes the record of the sandbox Kovo ran in, so the one that setup will not choose again stops first, with its data
  * kept. When it does not stop, this throws and nothing is reset. Of a record that cannot be read, whatever is there of the
@@ -151,7 +161,7 @@ export async function stopSandboxBeforeReset(ctx, flags, deps, home) {
     const what = stop.kind === 'stopped'
       ? `Kovo stopped ${machine}.`
       : `Kovo and its labs stopped, but ${stillRunsText(machine, stop.why)}`
-    return `${what} ${labsStay(machine)}`
+    return `${what} ${labsStay(machine)}${await diskNote(ctx)}`
   }
   const recorded = recordedSandbox(home, ctx.now())
   if (recorded.kind === 'none') return null

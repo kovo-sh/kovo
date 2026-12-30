@@ -4,26 +4,37 @@
 //   { "firebase": { "projectId": "my-app", "webKey": "AIza...", "authDomain": "my-app.firebaseapp.com",
 //                   "signInMethods": ["password", "emailLink"], "hideAddresses": true,
 //                   "accounts": [{ "email": "ada@app-a.test", "password": "lab-ada", "id": "ada", "claims": { "role": "admin" },
-//                                  "persona": { "privilege": "admin" } }] } }
+//                                  "persona": { "privilege": "admin" } }],
+//                   "firestore": { "rules": "firestore.rules" } } }
 //
+// `firestore` is for an app that keeps its data there (`lab-firestore.mjs`): its rules file, by its path in the repo. The lab judges
+// by the text of that file, so a change of it is one of the block.
 // `persona` is for `kovo persona add --all-lab-accounts` (`lab-persona-labels.mjs`); the service never hears of it.
 // The web key is no secret: it stands in every page of such an app (https://firebase.google.com/docs/projects/api-keys). A key
 // of the user's service account never belongs here. No message repeats the web key or a password.
+import { realpathSync, readFileSync, statSync } from 'node:fs'
+import { isAbsolute, join, relative, sep } from 'node:path'
 import { OWN_HOSTS, SHARED_HOSTS } from '../assets/lab-firebase/hosts.mjs'
+import { FIRESTORE_HOST } from '../assets/lab-firestore/names.mjs'
 import { CHECK_ACCOUNT, firstUsers } from '../assets/lab-firebase/users.mjs'
 import { parsePersonaLabels } from './lab-persona-labels.mjs'
 import { isHostName, readManifestObject } from './lab-repo-config.mjs'
 
 /**
  * @typedef {import('../assets/lab-firebase/settings.mjs').FirstAccount} FirstAccount
+ * @typedef {{ kind: 'off' } | { kind: 'on', rulesFile: string, rules: string }} LabFirestore `rulesFile`: as the block names it;
+ *   `rules`: its text
  * @typedef {{ kind: 'on', block: Record<string, unknown>, projectId: string, webKey: string, authDomain: string,
- *   signInMethods: ('password' | 'emailLink')[], hideAddresses: boolean, accounts: FirstAccount[] }} FirebaseOn `block`: as the
+ *   signInMethods: ('password' | 'emailLink')[], hideAddresses: boolean, accounts: FirstAccount[], firestore: LabFirestore }} FirebaseOn
+ *   `block`: as the
  *   lab file has it, but for what it says of the accounts to Kovo alone: a change of that is none of the service
  * @typedef {{ kind: 'off' } | { kind: 'invalid', reason: string } | FirebaseOn} LabFirebase
  */
 
-const KEYS = ['projectId', 'webKey', 'authDomain', 'signInMethods', 'hideAddresses', 'accounts']
+const KEYS = ['projectId', 'webKey', 'authDomain', 'signInMethods', 'hideAddresses', 'accounts', 'firestore']
 const ACCOUNT_KEYS = ['email', 'password', 'id', 'name', 'claims', 'emailVerified', 'disabled', 'persona']
+/** The largest rules file that Google takes (https://firebase.google.com/docs/firestore/quotas#security_rules). */
+const RULES_BYTES = 256 * 1024
 const METHODS = /** @type {const} */ (['password', 'emailLink'])
 
 const isObject = v => v !== null && typeof v === 'object' && !Array.isArray(v)
@@ -69,15 +80,53 @@ export function readLabFirebase(repo) {
 
   const accounts = readAccounts(listed)
   if (accounts.kind === 'invalid') return invalid(accounts.why)
+  const firestore = readFirestore(repo, block.firestore)
+  if (firestore.kind === 'invalid') return invalid(firestore.why)
+  const answered = [...googles, domain, ...(firestore.kind === 'on' ? [FIRESTORE_HOST] : [])]
   const outside = (Array.isArray(externalServices) ? externalServices : []).map(s => String(s?.host).toLowerCase())
-  const both = [...googles, domain].find(host => outside.includes(host))
+  const both = answered.find(host => outside.includes(host))
   if (both !== undefined)
     return invalid(` answers for ${both}, which externalServices also lists; Kovo never forwards such a host. Remove it there`)
   const ofService = accounts.accounts.length === 0 ? block : { ...block, accounts: listed.map(({ persona: _, ...account }) => account) }
   return {
     kind: 'on', block: ofService, projectId, webKey, authDomain: domain, signInMethods: [...new Set(signInMethods)], hideAddresses,
-    accounts: accounts.accounts,
+    accounts: accounts.accounts, firestore,
   }
+}
+
+/** `firebase.firestore`. @param {string} repo @param {unknown} block @returns {LabFirestore | { kind: 'invalid', why: string }} */
+function readFirestore(repo, block) {
+  if (block === undefined) return { kind: 'off' }
+  const invalid = why => ({ kind: /** @type {const} */ ('invalid'), why: `.firestore${why}` })
+  if (!isObject(block)) return invalid(' must be an object such as { "rules": "firestore.rules" }')
+  if (Object.hasOwn(block, 'indexes'))
+    return invalid(".indexes is not there yet: the lab runs every query, also one whose index is missing. Leave it out and tell the user")
+  const extra = Object.keys(block).find(key => key !== 'rules')
+  if (extra !== undefined) return invalid(` has "${extra}"; it takes rules`)
+  const { rules: file } = block
+  const wrong = why =>
+    invalid(
+      `.rules ${why}. It must be the app's own security rules, in a file of the repo by its path there. If the repo has none, ask the ` +
+        'user for the text (Firebase console, Firestore, Rules) and save it there',
+    )
+  if (!isText(file)) return wrong('names no file')
+  const path = join(repo, file)
+  let real
+  let size
+  try {
+    real = realpathSync(path)
+    const stats = statSync(real)
+    if (!stats.isFile()) return wrong(`names ${file}, which is no file`)
+    ;({ size } = stats)
+  } catch (error) {
+    if (!['ENOENT', 'ENOTDIR'].includes(/** @type {NodeJS.ErrnoException} */ (error).code ?? '')) throw error
+    return wrong(`names ${file}, which does not exist`)
+  }
+  const inRepo = relative(realpathSync(repo), real)
+  if (isAbsolute(file) || isAbsolute(inRepo) || inRepo === '..' || inRepo.startsWith(`..${sep}`))
+    return wrong(`names ${file}, which is outside the repo`)
+  if (size > RULES_BYTES) return wrong(`names ${file}, which is larger than the 256 KB that Google takes`)
+  return { kind: 'on', rulesFile: file, rules: readFileSync(real, 'utf8') }
 }
 
 /** @param {unknown} listed @returns {{ kind: 'accounts', accounts: FirstAccount[] } | { kind: 'invalid', why: string }} */

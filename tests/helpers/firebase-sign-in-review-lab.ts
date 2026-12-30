@@ -103,7 +103,9 @@ export async function startReviewLab(
 ) {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-firebase-review-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
-  const own = withFirebaseRoutes({ kind: 'on', authDomain: 'app-a.firebaseapp.com' }, []) as {
+  const firestore = { kind: 'off' }
+  const block = { kind: 'on', authDomain: 'app-a.firebaseapp.com', firestore }
+  const own = withFirebaseRoutes(block, []) as {
     host: string
     vendor: string
     label: string

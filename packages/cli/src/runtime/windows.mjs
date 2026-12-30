@@ -15,7 +15,7 @@ import { adoptDistro, earlierDisk, provisionDistro } from './windows-distro.mjs'
 import * as folders from './windows-folders.mjs'
 import { ensureDistroBuildx, ensureDistroDockerd, stopDistroDockerd, toWslPath, wslRuntime } from './windows-engine.mjs'
 import {
-  elevate, registeredDistros, VM_PLATFORM, windowsFeatures, WSL_COMPONENT, wslInUse, wslPackage,
+  elevate, registeredDistros, VM_PLATFORM, windowsFeatures, WSL_COMPONENT, wslInUse, wslIsGone, wslPackage,
 } from './windows-features.mjs'
 import {
   blocked, DISTRO, distroDir, distroDisk, exists, kovoDir, listsKovo, RESUME_COMMAND, run, tellPart, wslFailure, wslText,
@@ -302,12 +302,13 @@ export async function distroRuns(ctx) {
 }
 
 /**
- * Is the `kovo` distro off for certain? Only a list that WSL gave, and that does not name it, says so: a `wsl` that does not start names no
- * error of WSL either ({@link distroRuns}). @param {RuntimeCtx} ctx @returns {Promise<boolean>} false: it runs, or that is not known
+ * Is the `kovo` distro off for certain? A list that WSL gave, and that does not name it, says so, and else only that this computer has no
+ * WSL: a `wsl` that does not start names no error of WSL either ({@link distroRuns}).
+ * @param {RuntimeCtx} ctx @returns {Promise<boolean>} false: it runs, or that is not known
  */
 export async function distroProvenOff(ctx) {
   const running = await run(ctx, 'wsl', ['--list', '--running', '--quiet'])
-  return running.code === 0 && !listsKovo(running)
+  return running.code === 0 ? !listsKovo(running) : wslIsGone(ctx)
 }
 
 /**
@@ -326,6 +327,8 @@ export async function stop(ctx) {
 async function terminateDistro(ctx) {
   const end = await run(ctx, 'wsl', ['--terminate', DISTRO], { timeoutMs: TERMINATE_TIMEOUT_MS })
   if (end.code !== 0) {
+    // Windows can still list the distro of a WSL that is gone.
+    if (await distroProvenOff(ctx)) return null
     // WSL also refuses a distro it does not know, and one that is not registered does not run.
     const distros = await registeredDistros(ctx)
     return distros !== null && !distros.includes(DISTRO) ? null : wslFailure(end)

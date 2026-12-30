@@ -197,6 +197,45 @@ describe('FP pins 2 - 4: the other premises still hold', () => {
   })
 })
 
+describe('FP pin 5: a preview the anonymous caller may read, beside a private record in another format', () => {
+  const asJson = { requestHeaders: { accept: 'application/json' } }
+  const record = json({ ...RECORD, accountNumber: '9930-1182-4471' })
+  const previewAs = (type: string, body: string): Partial<Ex> => ({
+    responseHeaders: { 'content-type': type },
+    responseJson: undefined,
+    responseBody: body,
+  })
+  const text = previewAs('text/plain', `Preview: ${String(RECORD.body)}`)
+  const link = '<a href="/api/items/n2048">Open</a>'
+  const html = previewAs('text/html', `<!doctype html><p>${String(RECORD.body)}</p>${link}`)
+  const owner = BASE.victimSetupExchange!.requestHeaders
+  const jsonRead = (seq: number) =>
+    ownerRead(`record-${seq}`, seq, {
+      ...record,
+      requestHeaders: { ...owner, ...asJson.requestHeaders },
+    })
+  const edits = (prb: Partial<Ex>): AnonymousReadEdits => {
+    const peer = BASE.controlExchanges![0]!.requestHeaders
+    const refused = { requestHeaders: { ...peer, ...asJson.requestHeaders } }
+    return { tenant_b_read: { ...json({ error: 'forbidden' }, 403), ...refused }, prb }
+  }
+  it('the owner download of the same preview never stands in for the JSON readback', () => {
+    for (const requestHeaders of [owner, { ...owner, accept: 'text/plain' }]) {
+      const download = ownerRead('preview', 13, { ...text, requestHeaders })
+      rejects(UNVERIFIED, prgRound({ reads: [download, jsonRead(16)], edits: edits(text) }))
+      rejects(
+        UNVERIFIED,
+        prgRound({ reads: [jsonRead(12), { ...download, seq: 16 }], edits: edits(text) }),
+      )
+    }
+  })
+  it('an HTML page the owner lands on never binds the object it links', () => {
+    const [first, last] = [ownerRead('page-1', 12, html), ownerRead('page-2', 16, html)]
+    const round = prgRound({ reads: [first, jsonRead(14), last], edits: edits(html) })
+    rejects('unauth_capability_provenance_unproven', round)
+  })
+})
+
 /** `leaky`: the read guard skips anonymous callers; `guarded`: it refuses them; `rejecting`: the create stores nothing. */
 type Twin = 'leaky' | 'guarded' | 'rejecting'
 const TOKENS = { victim: 'victim-session-3c71e9a04b', peer: 'peer-session-58d2f6b1c7' } as const

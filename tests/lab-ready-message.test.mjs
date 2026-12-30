@@ -154,7 +154,10 @@ test('each service the lab leaves out is named as untested, with why, and is no 
 
 test('the closing message of setup says what the lab does not cover in the words of the ready message, also in a later call', async t => {
   const firebase = firebaseReports(
-    { kind: 'on', projectId: 'demo-app', authDomain: 'demo-app.firebaseapp.com' },
+    {
+      ...{ kind: 'on', projectId: 'demo-app', authDomain: 'demo-app.firebaseapp.com' },
+      firestore: { kind: 'off' },
+    },
     [],
   )
   const clerkReport = {

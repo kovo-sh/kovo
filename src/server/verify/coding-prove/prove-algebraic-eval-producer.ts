@@ -40,6 +40,7 @@ import {
   extractWireLeafSet,
   wireHeaderValues,
 } from '../../kernel/wire-leaves.ts'
+import { assertNever } from '../../run-status.ts'
 import type { ComputeExprActorBoundary } from './prove-compute-expr-actor-boundary.ts'
 import { toOutcomeOracleExchange, type ComputeExprExchange } from './prove-exchange-views.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
@@ -145,6 +146,47 @@ function decode(ex: ComputeExprExchange, state: RoundState, epoch: OrderEpochId)
   return { arm, leaves }
 }
 
+/** The round's cited actor boundary: a failed replay stays distinct from a run with no lower persona. */
+function citedActorBoundary(
+  b: ComputeExprActorBoundary,
+  sealedId: (ex: ComputeExprExchange) => string,
+): CitedActorBoundary {
+  if (b.actorPrivilege !== 'privileged') return { actor: b.actorPrivilege }
+  const lower = b.lowerReplay
+  switch (lower.kind) {
+    case 'replayed': {
+      const { privilege, delivery: d } = lower.replay
+      switch (d.kind) {
+        case 'direct': {
+          const arm = sealedId(d.exchange)
+          return { actor: 'privileged', lowerReplay: { kind: 'observed', privilege, arm } }
+        }
+        case 'stored': {
+          const [left, right] = d.factors
+          return {
+            actor: 'privileged',
+            lowerReplay: {
+              kind: 'observed_stored',
+              privilege,
+              operands: { kind: 'host_minted', left, right },
+              store: sealedId(d.store),
+              renders: d.renders.map(sealedId),
+            },
+          }
+        }
+        default:
+          return assertNever(d, 'ComputeExprLowerDelivery')
+      }
+    }
+    case 'replay_failed':
+      return { actor: 'privileged', lowerReplay: { kind: 'replay_failed' } }
+    case 'no_lower_persona':
+      return { actor: 'privileged', lowerReplay: { kind: 'not_replayed' } }
+    default:
+      return assertNever(lower, 'LowerTierReplay')
+  }
+}
+
 /** Seals one `algebraic_eval` round from a recorded `compute_expr` round (module doc). */
 export function produceAlgebraicEvalRound(
   core: ProveHostCore,
@@ -213,18 +255,7 @@ export function produceAlgebraicEvalRound(
   }
   const control = cite(input.control)
   const controlReq = view(toOutcomeOracleExchange(reqOf(input.control)))
-  const b = input.actorBoundary
-  let actorBoundary: CitedActorBoundary
-  if (b.actorPrivilege !== 'privileged') actorBoundary = { actor: b.actorPrivilege }
-  else if (b.lowerReplay === null)
-    actorBoundary = { actor: 'privileged', lowerReplay: { kind: 'not_replayed' } }
-  else {
-    const arm = seal(b.lowerReplay.exchange).arm.exchangeId
-    actorBoundary = {
-      actor: 'privileged',
-      lowerReplay: { kind: 'observed', privilege: b.lowerReplay.privilege, arm },
-    }
-  }
+  const actorBoundary = citedActorBoundary(input.actorBoundary, ex => seal(ex).arm.exchangeId)
   const round: AlgebraicEvalRound = {
     ledger: [...ledger.values()],
     probe: input.probe,
