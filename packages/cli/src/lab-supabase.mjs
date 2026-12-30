@@ -4,7 +4,7 @@
 //   { "supabase": { "auth": { "redirectPaths": ["/auth/callback"] },
 //                   "accounts": [{ "email": "ada@app-a.test", "password": "lab-ada" }] } }
 //
-//   settings  `lab-supabase-config.mjs` reads that block; every setting it leaves out is the Supabase CLI's own default.
+//   settings  `lab-supabase-config.mjs` reads that block, and says which default a setting it leaves out has.
 //   secrets   each lab makes up its own JWT secret, keys and database password, once, in `.kovo/.env` (`mintLabSupabase`).
 //             The override names them only as `${KOVO_SUPABASE_*}`, which compose reads from that file, so neither the
 //             recorded override nor the lab record holds a value. The CLI's public defaults are never kept.
@@ -160,7 +160,7 @@ export function mintLabSupabase(repo, supabase, now) {
   hex(VAR.s3SecretAccessKey, 32, PUBLIC_CLI_DEFAULTS.s3SecretAccessKey)
 }
 
-/** The lab's keys. @param {string} repo @returns {import('./lab-supabase-checks.mjs').SupabaseKeys & { publishableKey: string }} */
+/** The lab's keys. @param {string} repo @returns {import('./lab-supabase-checks.mjs').SupabaseKeys} */
 function supabaseKeys(repo) {
   const have = new Map(readLabSecrets(repo).map(s => [s.name, s.value]))
   const read = name => {
@@ -441,7 +441,7 @@ function supabaseServices(supabase, { origin, inRepo, networks }) {
         KONG_PREFIX: '/tmp/kong',
         // No server or version headers: a scan must not report the lab's own gateway.
         KONG_HEADERS: 'off',
-        KONG_PLUGINS: 'request-transformer,cors',
+        KONG_PLUGINS: 'request-transformer,cors,pre-function',
         KONG_PROXY_LISTEN: `0.0.0.0:${GATEWAY_PORT}`,
         KONG_ADMIN_LISTEN: 'off',
         KONG_ANONYMOUS_REPORTS: 'off',
@@ -503,7 +503,12 @@ export function recordsSupabase(override, supabase, { origin, inRepo }) {
   if (supabase.kind !== 'on') return labels[SETTINGS_LABEL] === undefined ? same : changed()
   const services = supabaseServices(supabase, { origin, inRepo, networks: [] })
   const wanted = settingsLabels(supabase, services)
-  if (labels[SETTINGS_LABEL] !== wanted[SETTINGS_LABEL]) return changed()
+  if (labels[SETTINGS_LABEL] !== wanted[SETTINGS_LABEL]) {
+    if (labels[BLOCK_LABEL] !== wanted[BLOCK_LABEL]) return changed()
+    const what = 'This lab was booted with other Supabase settings than Kovo would give it now, though `supabase` in .kovo/lab.json is ' +
+      'the same: Kovo was updated, or another lab file changed. A boot applies them and keeps the data.'
+    return { kind: 'changed', what }
+  }
   if (labels[BLOCK_LABEL] !== undefined) return labels[BLOCK_LABEL] === wanted[BLOCK_LABEL] ? same : changed()
   return isDeepStrictEqual(sqlInputs(recorded), sqlInputs(services))
     ? same

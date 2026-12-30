@@ -10,6 +10,8 @@
  * - a schema file of the repo makes the database instead of the migrations folder, once, and a failing statement is named by
  *   file and line; Auth sends the app's own mail template;
  * - Supabase Auth signs a user in with GitHub through Kovo's GitHub fake, on GitHub's real host names;
+ * - the gateway refuses what a hosted project refuses: the list of tables without a secret key, and a secret key from a browser;
+ *   a new address signs in only after its mail is opened, unless the lab file turns that off;
  * - with no account in the lab file, Kovo's own check account works, and nothing in the app's tables or in Auth's shows it after.
  *
  * Runs only under `KOVO_REQUIRE_DOCKER_TESTS=1`, and then fails when there is no engine. It pulls the pinned images.
@@ -217,6 +219,16 @@ async function supabaseLab(t: TestContext, describe: (gateway: string) => LabFil
     assert.equal(res.code, 0, res.stderr)
     return JSON.parse(res.stdout) as { status: number; headers: [string, string][]; body: string }
   }
+  /** The status of a request to the gateway whose path goes out as written: `fetch` would tidy up `/./` and `/../` first. */
+  const askAsWritten = async (method: string, path: string, headers: object) => {
+    const script =
+      "let raw='';process.stdin.on('data',d=>raw+=d).on('end',()=>{const{url,...q}=JSON.parse(raw);" +
+      "process.getBuiltinModule('http').request(url,q,r=>{console.log(r.statusCode);r.resume()}).end()})"
+    const input = Buffer.from(JSON.stringify({ url: supabase.url, method, path, headers }))
+    const res = await run(['exec', '-i', kovoId, 'node', '-e', script], { input })
+    assert.equal(res.code, 0, res.stderr)
+    return Number(res.stdout)
+  }
   /** The output of these statements, run as the database's superuser. */
   const sql = async (statements: string) => {
     const labels = { project, service: 'supabase-db' }
@@ -241,7 +253,22 @@ async function supabaseLab(t: TestContext, describe: (gateway: string) => LabFil
   }
   const { publicHeaders } = stack.supabaseGateway(repo, supabase)
   const down = () => labDown(engine, home, project, 'remove')
-  return { write, boot, start, down, supabase, keys: probe.keys, publicHeaders, prove, ask, sql }
+  const secret = (name: string): string =>
+    repoConfig.readLabSecrets(repo).find((s: any) => s.name === name).value
+  return {
+    write,
+    boot,
+    start,
+    down,
+    supabase,
+    keys: probe.keys,
+    secret,
+    publicHeaders,
+    prove,
+    ask,
+    askAsWritten,
+    sql,
+  }
 }
 
 for (const postgres of [17, 15])
@@ -494,6 +521,128 @@ process.getBuiltinModule('net').createServer(socket => {
 }).listen(2525)
 process.getBuiltinModule('http').createServer((q, s) => s.end(mail)).listen(8025)`
 
+/** The lab's mail server, as a service of the lab file. */
+const MOCK_SMTP = {
+  image: egress.GATE_IMAGE,
+  user: 'node',
+  cap_drop: ['ALL'],
+  networks: ['default'],
+  command: ['node', '-e', MAIL_CATCHER.replaceAll('$', '$$$$')],
+}
+
+test(
+  'refuses what a hosted project refuses, and a sign-up waits for its mail',
+  { skip: REQUIRE_DOCKER ? false : 'live Docker contract: set KOVO_REQUIRE_DOCKER_TESTS=1 to run' },
+  async t => {
+    const manifest = (auth: object) => ({ supabase: { accounts: [ADA], auth } })
+    const { write, boot, keys, secret, prove, ask, askAsWritten, sql } = await supabaseLab(
+      t,
+      () => ({
+        manifest: manifest({ email: { confirm: false } }),
+        files: {
+          'supabase/migrations/001_plans.sql':
+            'create table public.plans (id int primary key); insert into public.plans values (1);',
+        },
+        services: { 'mock-smtp': MOCK_SMTP },
+      }),
+    )
+    const secretKey = secret('KOVO_SUPABASE_SECRET_KEY')
+    const chrome =
+      'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36'
+    const status = async (path: string, headers: object, method = 'GET') =>
+      (await ask(path, { method, headers })).status
+    const table = '/rest/v1/plans?select=id'
+    const bearer = (key: string) => ({ apikey: key, authorization: `Bearer ${key}` })
+
+    const needsSecret = {
+      message: 'Secret API key required',
+      hint: 'Only secret API keys can be used for this endpoint.',
+    }
+    const publicCallers = [
+      { apikey: keys.publishableKey },
+      { apikey: keys.anonKey },
+      bearer(keys.publishableKey),
+      bearer(keys.anonKey),
+      { authorization: `Bearer ${keys.anonKey}` },
+    ]
+    for (const headers of publicCallers) {
+      const root = await ask('/rest/v1/', { headers })
+      assert.equal(root.status, 401, root.body)
+      assert.deepEqual(JSON.parse(root.body), needsSecret)
+      assert.deepEqual(
+        root.headers.filter(([k, v]) => /kong/i.test(`${k}${v}`)),
+        [],
+      )
+      assert.equal(await status('/rest/v1/', headers, 'HEAD'), 401)
+      assert.equal(await status(table, headers), 200)
+      assert.equal(await status(table, { ...headers, 'user-agent': chrome }), 200)
+    }
+    assert.equal(await status('/rest/v1/', {}), 401, 'and without any key')
+    // No other way to write the root gets the list.
+    for (const path of ['?select=*', '/', '%2F', '.', './', '%2e', 'x/..', 'x/../', '../v1/'])
+      for (const method of ['GET', 'HEAD']) {
+        const got = await askAsWritten(method, `/rest/v1/${path}`, bearer(keys.anonKey))
+        assert.ok(got >= 400, `${method} /rest/v1/${path}: ${got}`)
+      }
+
+    for (const headers of [
+      { apikey: secretKey },
+      bearer(secretKey),
+      { apikey: keys.serviceRoleKey },
+      bearer(keys.serviceRoleKey),
+      { authorization: `Bearer ${keys.serviceRoleKey}` },
+    ]) {
+      const root = await ask('/rest/v1/', { headers })
+      assert.equal(root.status, 200, root.body)
+      assert.ok('/plans' in JSON.parse(root.body).paths)
+      assert.equal(await status('/rest/v1/', headers, 'HEAD'), 200)
+    }
+
+    const apis = ['/rest/v1/', table, '/auth/v1/admin/users', '/storage/v1/bucket']
+    for (const path of apis) {
+      assert.equal(await status(path, { apikey: secretKey }), 200, path)
+      assert.equal(await status(path, { apikey: secretKey, 'user-agent': 'curl/8.11.1' }), 200)
+      const browser = await ask(path, { headers: { apikey: secretKey, 'user-agent': chrome } })
+      assert.equal(browser.status, 401, path)
+      assert.equal(JSON.parse(browser.body).message, 'Forbidden use of secret API key in browser')
+      const legacy = { ...bearer(keys.serviceRoleKey), 'user-agent': chrome }
+      assert.equal(await status(path, legacy), 200, 'the rule is for the new keys alone')
+    }
+
+    const post = async (path: string, body: object) => {
+      const headers = { apikey: keys.anonKey, 'content-type': 'application/json' }
+      const res = await ask(path, { method: 'POST', headers, body: JSON.stringify(body) })
+      return { status: res.status, body: JSON.parse(res.body) }
+    }
+    const signUp = (email: string) => post('/auth/v1/signup', { email, password: 'lab-new' })
+    const signIn = (email: string, password: string) =>
+      post('/auth/v1/token?grant_type=password', { email, password })
+    const early = 'early@app-a.test'
+    assert.ok((await signUp(early)).body.access_token, 'the lab file says production does not ask')
+
+    write('.kovo/lab.json', JSON.stringify(manifest({})))
+    await boot()
+    assert.equal(await sql('select id from public.plans;'), '1\n', 'the data stays')
+    assert.equal((await signIn(early, 'lab-new')).status, 200)
+    assert.equal((await signIn(ADA.email, ADA.password)).status, 200)
+    const late = 'late@app-a.test'
+    const made = await signUp(late)
+    assert.deepEqual([made.status, made.body.access_token], [200, undefined])
+    const refused = await signIn(late, 'lab-new')
+    assert.deepEqual([refused.status, refused.body.error_code], [400, 'email_not_confirmed'])
+    const mail = (await ask('http://mock-smtp:8025/')).body
+      .replaceAll('=\r\n', '')
+      .replaceAll('=3D', '=')
+    assert.match(mail, /^To: late@app-a\.test\r$/m)
+    const link = /href="([^"]*\/auth\/v1\/verify\?[^"]*)"/.exec(mail)?.[1] ?? ''
+    const opened = await ask(link.replaceAll('&amp;', '&'), { headers: { 'user-agent': chrome } })
+    assert.equal(opened.status, 303, opened.body)
+    const now = await signIn(late, 'lab-new')
+    assert.equal(now.status, 200, JSON.stringify(now.body))
+    assert.equal((await prove()).kind, 'proven')
+  },
+)
+
 /** As `pg_dump` writes one: psql's own commands, an empty search path and rows for COPY. */
 const BASELINE = `\\restrict labtoken
 select pg_catalog.set_config('search_path', '', false);
@@ -534,15 +683,7 @@ test(
         'supabase/seed.sql': "insert into public.plans (id, name) values (4, 'seeded');",
         [mail]: reset,
       },
-      services: {
-        'mock-smtp': {
-          image: egress.GATE_IMAGE,
-          user: 'node',
-          cap_drop: ['ALL'],
-          networks: ['default'],
-          command: ['node', '-e', MAIL_CATCHER.replaceAll('$', '$$$$')],
-        },
-      },
+      services: { 'mock-smtp': MOCK_SMTP },
     }))
     const { write, boot, start, down, keys, prove, ask } = world
     const headers = { apikey: keys.anonKey, 'content-type': 'application/json' }

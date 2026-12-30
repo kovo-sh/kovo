@@ -35,15 +35,16 @@ tables gets them from its seed.
 
 ## Copy the app's own settings
 
-Read `supabase/config.toml` and copy what it sets. A setting you leave out is the Supabase CLI's default, and the ready
-result lists each setting with `from` (`lab.json` or `cli-default`) in the `supabase` entry of `data.vendors`. Without a
-`config.toml`, leave them all out, but for the next paragraph.
+Read `supabase/config.toml` and copy what it sets, except `enable_confirmations` (next paragraph). A setting you leave out is the
+Supabase CLI's default, and `auth.email.confirm` a hosted project's. The ready result lists each setting with `from` (`lab.json`,
+`cli-default` or `hosted-default`) in the `supabase` entry of `data.vendors`. Without a `config.toml`, leave them all out.
 
 **Check in the app's documents what production sets.** `config.toml` is for the developer's own computer, and the hosted project can
-differ. Above all, look in the README and the deployment or self-hosting pages for whether production asks for a confirmed email
-address ("Confirm email", `enable_confirmations`). If it does, set `"auth": { "email": { "confirm": true } }`, whatever `config.toml`
-says: otherwise anyone signs up with an address that is not theirs, and Kovo may report what production does not allow. If the
-documents do not say, ask the user.
+differ. Above all, a hosted project asks for a confirmed email address before the first sign-in, and so does the lab.
+`enable_confirmations = false` in `config.toml` is what the CLI writes for a developer's computer: do not copy it. Set
+`"auth": { "email": { "confirm": false } }` only when the README, the deployment or self-hosting pages or the production settings say
+that production does not ask for it ("Confirm email" is off). Otherwise leave `confirm` out: without it anyone signs up with an address
+that is not theirs, and Kovo may report what production does not allow.
 
 | `config.toml`                                                                                                                                       | `supabase` in `.kovo/lab.json`                                                                                                 |
 | --------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
@@ -148,6 +149,10 @@ skipped migration as untested: tell the user. Skip nothing else: a later migrati
 
 Supabase Auth sends its mail to Kovo's mail catcher: `kovo lab mail --json` lists the links and codes.
 
+The `accounts` of the lab file can sign in at once. Someone who signs up in the lab cannot until the address is confirmed: Auth
+answers `email_not_confirmed`. Run `kovo lab mail --to <address> --latest --json` and open the link of that mail in the lab, or type its
+code where the app asks for one. Then the account signs in.
+
 If `config.toml` sets `auth.email.template.<name>`, copy it: the app may need the links of its own mails, such as the one that
 resets a password. The names are `invite`, `confirmation`, `recovery`, `magic_link`, `email_change` and `reauthentication`.
 `contentPath` is `content_path` as `config.toml` has it, from the folder that holds `supabase`, and must stay in the repo:
@@ -204,3 +209,7 @@ Kovo then stops the lab, and the data in its volumes stays.
 `data.credentialChecks` lists them. Kovo sends them again when it restarts a stopped lab. After a change to `supabase` in
 `.kovo/lab.json`, boot the lab again: a restart refuses it. The gateway is part of
 the scan, like the app: a table anyone can read with the anon key is a real finding, because that key is in every browser.
+
+The gateway refuses what a hosted project refuses, with 401: the list of tables (`GET /rest/v1/`) without the secret or
+`service_role` key, and an `sb_secret_` key in a request whose `User-Agent` is a browser's. If the app's server passes its visitor's
+`User-Agent` on to Supabase with that key, it fails in production too.

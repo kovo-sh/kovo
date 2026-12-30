@@ -19,9 +19,48 @@ const BEARER =
   `or (headers.apikey == '${ref(VAR.publishableKey)}' and 'Bearer ${ref(VAR.anonKey)}') ` +
   "or (headers.apikey ~= nil and 'Bearer ' .. headers.apikey) or headers.authorization)"
 
-/** The gateway's routes and nothing else: a trimmed copy of the Supabase CLI's `kong.yml` (compose fills in the keys). */
+/**
+ * Two refusals of a hosted project that the Supabase CLI's gateway lacks, as Lua for Kong's `pre-function`, which runs before the
+ * keys are exchanged. Read on 2026-12-29:
+ *
+ *   a browser   https://supabase.com/docs/guides/getting-started/api-keys: a secret key does not work in a browser, "Supabase matches
+ *               on the `User-Agent` header and returns HTTP 401 Unauthorized". Supabase publishes no exact rule. Every browser's header
+ *               starts with `Mozilla/`, and hosted projects are reported to refuse PowerShell's `Mozilla/5.0 (...) PowerShell/7.4.6` too,
+ *               which names no browser. The message is in https://github.com/orgs/supabase/discussions/52680.
+ *   the root    the same page, "Known limitations": `GET /rest/v1/`, the list of tables, "accepts only secret keys"; the service_role
+ *               key keeps it (https://supabase.com/changelog/42949-breaking-change-removing-access-to-openapi-spec-via-the-anon-key).
+ *               The message is what a publishable key got from a hosted project
+ *               (https://erfi.dev/reference/supabase-data-surface-lockdown/), not the one the changelog announced. The rule reads the
+ *               path PostgREST would get, so no other spelling of the root passes.
+ */
+const NO_SECRET_KEY_IN_BROWSER = `
+if (kong.request.get_header('apikey') or ''):sub(1, 10) == 'sb_secret_'
+  and (kong.request.get_header('user-agent') or ''):sub(1, 8) == 'Mozilla/' then
+  return kong.response.exit(401, {
+    message = 'Forbidden use of secret API key in browser',
+    hint = 'Secret API keys can only be used in a protected environment and should never be used in a browser. ' ..
+      'Delete this secret API key immediately!',
+  })
+end`
+const ROOT_NEEDS_SECRET_KEY = `
+local method, key = kong.request.get_method(), kong.request.get_header('apikey')
+if (method == 'GET' or method == 'HEAD') and ngx.var.upstream_uri == '/'
+  and key ~= '${ref(VAR.secretKey)}' and key ~= '${ref(VAR.serviceRoleKey)}'
+  and kong.request.get_header('authorization') ~= 'Bearer ${ref(VAR.serviceRoleKey)}' then
+  return kong.response.exit(401, {
+    message = 'Secret API key required',
+    hint = 'Only secret API keys can be used for this endpoint.',
+  })
+end`
+
+/**
+ * The gateway's routes and nothing else: a trimmed copy of the Supabase CLI's `kong.yml` (compose fills in the keys), with the
+ * refusals of a hosted project.
+ */
 export function kongConfig() {
   const cors = { name: 'cors' }
+  const refuse = (...access) => ({ name: 'pre-function', config: { access } })
+  const noBrowser = refuse(NO_SECRET_KEY_IN_BROWSER)
   const authorize = (...headers) => {
     const authorization = `Authorization: ${BEARER}`
     return { name: 'request-transformer', config: { add: { headers: [...headers, authorization] }, replace: { headers: [authorization] } } }
@@ -36,12 +75,12 @@ export function kongConfig() {
       service('auth-v1-open', `${auth}/verify`, '/auth/v1/verify', [cors]),
       service('auth-v1-open-callback', `${auth}/callback`, '/auth/v1/callback', [cors]),
       service('auth-v1-open-authorize', `${auth}/authorize`, '/auth/v1/authorize', [cors]),
-      service('auth-v1', `${auth}/`, '/auth/v1/', [cors, authorize()]),
-      service('rest-v1', `${rest}/`, '/rest/v1/', [cors, authorize()]),
-      service('graphql-v1', `${rest}/rpc/graphql`, '/graphql/v1', [cors, authorize('Content-Profile: graphql_public')]),
+      service('auth-v1', `${auth}/`, '/auth/v1/', [cors, noBrowser, authorize()]),
+      service('rest-v1', `${rest}/`, '/rest/v1/', [cors, refuse(NO_SECRET_KEY_IN_BROWSER, ROOT_NEEDS_SECRET_KEY), authorize()]),
+      service('graphql-v1', `${rest}/rpc/graphql`, '/graphql/v1', [cors, noBrowser, authorize('Content-Profile: graphql_public')]),
       // S3 clients sign their requests: `Authorization` must reach Storage as sent.
       service('storage-v1-s3', `${storage}/s3`, '/storage/v1/s3/', [cors]),
-      service('storage-v1', `${storage}/`, '/storage/v1/', [cors, authorize()]),
+      service('storage-v1', `${storage}/`, '/storage/v1/', [cors, noBrowser, authorize()]),
     ],
   }
 }

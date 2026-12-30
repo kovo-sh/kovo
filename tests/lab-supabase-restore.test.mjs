@@ -174,6 +174,26 @@ for (const older of [false, true]) {
   })
 }
 
+test('after an update of Kovo that changes the stack, a restart asks for a boot and does not blame the lab file', async t => {
+  const { home, repo, restore, boot, state } = await booted(t, MANIFEST)
+  const project = labProjectName(repo)
+  const record = readLabRecord(home, project)
+  const override = record.restore.override.replace(
+    /("sh\.kovo\.lab-supabase-settings":")[0-9a-f]{64}/,
+    `$1${'0'.repeat(64)}`,
+  )
+  assert.notEqual(override, record.restore.override)
+  writeLabRecord(home, project, { ...record, restore: { ...record.restore, override } })
+  const refused = await restore()
+  assert.deepEqual([refused.kind, refused.stage], ['failed', 'validate'])
+  assert.doesNotMatch(refused.hint, /lab\.json changed/)
+  assert.match(refused.hint, /Kovo was updated.*keeps the data.*`kovo lab boot --json`/)
+  assert.deepEqual(state.verbs, [])
+  assert.equal((await boot()).kind, 'ready')
+  assert.deepEqual(state.verbs, ['up'], 'a boot takes nothing down')
+  assert.equal((await restore()).kind, 'ready')
+})
+
 test('a restart does not mind the order of the keys, nor a migration added since, which only a boot applies', async t => {
   const { write, restore, repo } = await booted(t, fromSql(), undefined, undefined, SQL)
   write({ supabase: Object.fromEntries(Object.entries(fromSql().supabase).reverse()) })

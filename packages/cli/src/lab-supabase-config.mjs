@@ -1,7 +1,8 @@
 // The `supabase` block of `.kovo/lab.json`: what the app's own Supabase config asks of the lab (`lab-supabase.mjs` runs it).
 //
 // The Kovo CLI has no dependencies, so no TOML parser: the agent reads `supabase/config.toml` and writes what it sets here,
-// and Kovo checks it. A setting left out is the Supabase CLI's own default, and the ready envelope says which is which
+// and Kovo checks it. A setting left out is the Supabase CLI's own default, or a hosted project's where the CLI's allows more than
+// production does (`auth.email.confirm`), and the ready envelope says which is which
 // (`SettingReport.from`), so a finding that rests on a default can be traced to it. A setting the lab cannot run is refused:
 // the agent lists it in `unmapped`, and the envelope reports it as untested. Migrations are read from the app's
 // `supabase` folder, seed files from there or from the repo's `.kovo` folder, schema files and mail templates from anywhere in
@@ -19,9 +20,10 @@ import { containment, repoFile } from './path-containment.mjs'
 
 /**
  * @typedef {import('./lab-idp.mjs').LabSignIn} LabSignIn
- * @typedef {{ name: string, value: unknown, from: 'lab.json' | 'cli-default' }} SettingReport one Supabase setting the lab runs
+ * @typedef {{ name: string, value: unknown, from: 'lab.json' | SettingDefault }} SettingReport one Supabase setting the lab runs
  *   with: `lab.json`, what `.kovo/lab.json` says, which Kovo does not compare with the app; `cli-default`, what the Supabase CLI
- *   uses when nothing is set
+ *   uses when nothing is set; `hosted-default`, what a new hosted project does
+ * @typedef {'cli-default' | 'hosted-default'} SettingDefault
  * @typedef {{ version: string, file: string }} Migration `file`: its name in `<dir>/migrations`
  * @typedef {{ email: string, password: string, id: string | null, appMetadata: Record<string, unknown> }} SupabaseAccount
  * @typedef {{ kind: 'none' | 'folder', dir: string }} SupabaseFolder the app's `supabase` folder, repo-relative; `none`: it does not exist
@@ -94,9 +96,11 @@ const TYPES = Object.freeze({
 })
 /**
  * Every setting the agent may copy from `supabase/config.toml`: its path under `supabase` in `.kovo/lab.json`, the CLI's
- * default (its `config.toml` template), and the variable the service reads, as the CLI's own service builders set it.
+ * default (its `config.toml` template), and the variable the service reads, as the CLI's own service builders set it. `presetFrom`
+ * says so where the default is a hosted project's instead: `enable_confirmations` is false in the CLI's template, for a
+ * developer's computer, and on in a hosted project (https://supabase.com/docs/guides/auth/passwords, read on 2026-12-29).
  * @type {readonly { path: string, type: keyof typeof TYPES, preset: unknown, target: SettingTarget, env: string,
- *   write: (value: any) => string }[]}
+ *   write: (value: any) => string, presetFrom: SettingDefault }[]}
  */
 const SETTINGS = Object.freeze([
   ['api.schemas', 'names', ['public', 'graphql_public'], 'rest', 'PGRST_DB_SCHEMAS', v => v.join(',')],
@@ -112,7 +116,7 @@ const SETTINGS = Object.freeze([
   ['auth.minimumPasswordLength', 'count', 6, 'auth', 'GOTRUE_PASSWORD_MIN_LENGTH'],
   ['auth.passwordRequirements', 'passwords', '', 'auth', 'GOTRUE_PASSWORD_REQUIRED_CHARACTERS', v => PASSWORD_CLASSES[v]],
   ['auth.email.enableSignup', 'flag', true, 'auth', 'GOTRUE_EXTERNAL_EMAIL_ENABLED'],
-  ['auth.email.confirm', 'flag', false, 'auth', 'GOTRUE_MAILER_AUTOCONFIRM', v => String(!v)],
+  ['auth.email.confirm', 'flag', true, 'auth', 'GOTRUE_MAILER_AUTOCONFIRM', v => String(!v), 'hosted-default'],
   ['auth.email.doubleConfirmChanges', 'flag', true, 'auth', 'GOTRUE_MAILER_SECURE_EMAIL_CHANGE_ENABLED'],
   ['auth.email.securePasswordChange', 'flag', false, 'auth', 'GOTRUE_SECURITY_UPDATE_PASSWORD_REQUIRE_REAUTHENTICATION'],
   ['auth.email.maxFrequency', 'duration', '1s', 'auth', 'GOTRUE_SMTP_MAX_FREQUENCY'],
@@ -126,7 +130,8 @@ const SETTINGS = Object.freeze([
   ['auth.rateLimit.signInSignUps', 'count', 30, 'auth', 'GOTRUE_RATE_LIMIT_OTP'],
   ['auth.rateLimit.tokenVerifications', 'count', 30, 'auth', 'GOTRUE_RATE_LIMIT_VERIFY'],
   ['storage.fileSizeLimit', 'size', '50MiB', 'storage', 'FILE_SIZE_LIMIT', v => String(sizeBytes(v))],
-].map(([path, type, preset, target, env, write = String]) => /** @type {any} */ ({ path, type, preset, target, env, write })))
+].map(([path, type, preset, target, env, write = String, presetFrom = 'cli-default']) =>
+  /** @type {any} */ ({ path, type, preset, target, env, write, presetFrom })))
 
 /** Keys of the block that are not settings, each read by its own rule below. */
 const TOP_KEYS = Object.freeze([
@@ -215,7 +220,7 @@ export function readLabSupabase(repo, signIn, alias) {
     const isGiven = given.has(s.path)
     const value = isGiven ? given.get(s.path) : s.preset
     if (!TYPES[s.type].ok(value)) return invalid(`.${s.path} must be ${TYPES[s.type].says}`)
-    settings.push({ name: s.path, value, from: isGiven ? 'lab.json' : 'cli-default' })
+    settings.push({ name: s.path, value, from: isGiven ? 'lab.json' : s.presetFrom })
     env[s.target][s.env] = s.write(value)
   }
   settings.push({ name: 'postgres', value: postgres, from: block.postgres === undefined ? 'cli-default' : 'lab.json' })
