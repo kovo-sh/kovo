@@ -30,7 +30,7 @@ import {
 import { appPlaceRefusal, changeApp, stopLeftLabs } from './setup-app.mjs'
 import { settleBefore } from './nested-labs.mjs'
 import { tellLabNews } from './lab-news.mjs'
-import { holdOldLabs, labsOffWarnings, refuseThroughLink } from './lab-without-record.mjs'
+import { holdOldLabs, labsOffWarnings, oldLabs, refuseThroughLink } from './lab-without-record.mjs'
 import { appRepo as folderOfApp } from './setup-job-poll.mjs'
 import { askToStartLab, labStopped, labStoppedAnswer } from './setup-lab-stopped.mjs'
 import { labRecorded } from './setup-revival.mjs'
@@ -307,6 +307,8 @@ async function runSetup(ctx, flags, deps, home, surface, { show, over, addNews }
   /** What a reset did with the sandbox it forgets. */
   let left = null
   if (flags.reset) {
+    // While setup's apps are on record.
+    oldLabs(ctx, home)
     left = await stopSandboxBeforeReset(ctx, flags, deps, home)
     if (left !== null) ctx.err(`[kovo] ${left}`)
     reset(home, ctx.now())

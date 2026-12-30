@@ -2,20 +2,22 @@
 // Setup's background jobs as their callers see them: the name and the task of each, and the calls that start or poll one until
 // it ends or the caller's budget is spent. The work itself is in `setup-jobs.mjs`, what a poll says to the user in
 // `setup-job-report.mjs`.
-import { awaitJob, isStop, JOB_SCHEMA, markRead, peekJob, publishJob, readJob, takeOutdatedReady } from './background-job.mjs'
+import { awaitJob, dropRead, isStop, JOB_SCHEMA, markRead, peekJob, publishJob, readJob, takeOutdatedReady } from './background-job.mjs'
 import { labProjectName } from './lab-engine.mjs'
 import { isYesFor } from './lab-folders.mjs'
 import { LAB_PROJECT_PREFIX } from './lab-network.mjs'
 import { newsOf, tellLabNews } from './lab-news.mjs'
-import { namedLabBoot } from './lab-state.mjs'
+import { unusualLabFile } from './lab-state.mjs'
 import { whyOff } from './nested-labs.mjs'
 import * as windows from './runtime/windows.mjs'
+import { kovoCommand } from './user-command.mjs'
 import { assertNever, CliError } from './util.mjs'
 
 /**
  * @typedef {import('./setup-jobs.mjs').JobCtx} JobCtx
  * @typedef {import('./setup-jobs.mjs').JobDeps} JobDeps
  * @typedef {import('./setup-jobs.mjs').JobTask} JobTask
+ * @typedef {Extract<JobTask, { kind: 'lab_boot' | 'lab_restore' }>} LabTask
  * @typedef {import('./setup-jobs.mjs').JobResult} JobResult
  * @typedef {import('./setup-jobs.mjs').BootSource} BootSource
  * @typedef {import('./setup-jobs.mjs').LabJobResult} LabJobResult
@@ -63,9 +65,8 @@ export function liveLabBoot(home, repo, now) {
  */
 export function yesFor(ctx, home, repo) {
   const job = readJob(home, labJobName(repo))
-  const isOver = job === null || (job.kind === 'finished' && job.read === true && !isAsking(job.result))
-  const left = isOver ? null : taskYes(job.task)
-  return [ctx.sameApp ?? null, left].find(yes => isYesFor(yes, repo)) ?? null
+  const isOver = job?.kind === 'finished' && job.read === true && !isAsking(job.result)
+  return [ctx.sameApp, isOver ? null : taskYes(job?.task)].find(yes => isYesFor(yes, repo)) ?? null
 }
 
 /**
@@ -77,19 +78,69 @@ export function yesFor(ctx, home, repo) {
 export function keepYes(ctx, home, task) {
   const [name, now] = [labJobName(task.repo), ctx.now()]
   if (peekJob(home, name, now)?.kind === 'running') return ''
-  const command = namedLabBoot(ctx, task.repo, task.composeFile, '--same-app')
+  const named = Object.entries(bootFlags(task)).flatMap(([flag, value]) => [`--${flag}`, ...(value === true ? [] : [value])])
+  const command = kovoCommand(['lab', 'boot', '--repo', task.repo, ...named, '--same-app', '--json'], ctx)
   const why = 'because it had to ask about another lab first'
   const reason = `Kovo did not start the lab of ${task.repo} yet, ${why}. Start it with \`${command}\`.`
-  const fixes = [{ text: 'Start the lab', command }]
   publishJob(home, name, {
     ...{ schema: JOB_SCHEMA, pid: process.pid, identity: null, task, startedAt: now, kind: 'finished' },
-    result: { kind: 'error', status: 'needs_human', reason, fixes },
+    result: { kind: 'error', status: 'needs_human', reason, fixes: [{ text: 'Start the lab', command }] },
   })
   return ` Kovo keeps the user's yes for the lab of ${task.repo}. After the answer, \`${command}\` starts that lab.`
 }
 
-/** @param {JobTask | undefined} task */
+/** The flags of `kovo lab boot` for this start, without the user's yes. @param {LabTask} task @returns {Record<string, string | true>} */
+export function bootFlags(task) {
+  if (task.kind === 'lab_restore') return {}
+  const { repo, composeFile, service, port, learnBuildHosts, force } = task
+  const flags = { 'compose-file': unusualLabFile(repo, composeFile), service, port: port && String(port), force }
+  const all = Object.entries({ ...flags, 'learn-build-hosts': learnBuildHosts })
+  return Object.fromEntries(all.flatMap(([flag, value]) => (value ? [[flag, value]] : [])))
+}
+
+/** @param {JobTask | null | undefined} task */
 const taskYes = task => (task?.kind === 'lab_boot' || task?.kind === 'lab_restore' ? task.sameApp ?? null : null)
+
+/**
+ * The start that the user said yes to, to be made again; null without a yes that still holds.
+ * @param {JobTask | null | undefined} task @param {string} repo
+ */
+function sameStart(task, repo) {
+  if ((task?.kind !== 'lab_boot' && task?.kind !== 'lab_restore') || !isYesFor(taskYes(task), repo)) return null
+  return task.kind === 'lab_boot' ? { ...task, source: NOT_COPIED } : task
+}
+
+// A job that ended with a question has started nothing. Its record is there for the question, until somebody has read it
+// ({@link readQuestion}), and for the user's yes in its task ({@link keptStart}), until a start takes its place or the lab is removed
+// ({@link dropQuestion}).
+
+/** @param {Exclude<JobPoll, { kind: 'running' }>} end */
+const isQuestionEnd = end => end.kind === 'finished' && isAsking(end.result)
+
+/** The question that nobody has read yet, which counts as read from here on. @param {string} home @param {string} name @param {number} now */
+export function readQuestion(home, name, now) {
+  const job = readJob(home, name)
+  if (job?.kind !== 'finished' || job.read === true || !isAsking(job.result)) return null
+  markRead(home, name, now, isQuestionEnd)
+  return job.result
+}
+
+/** The start that waits with the user's yes for the answer to such a question, else null. @param {string} home @param {string} repo */
+export function keptStart(home, repo) {
+  const job = readJob(home, labJobName(repo))
+  return job?.kind === 'finished' && isAsking(job.result) ? sameStart(job.task, repo) : null
+}
+
+/**
+ * Nobody has to answer it any more. What that job did to other labs is said.
+ * @param {Pick<JobCtx, 'now' | 'labNews'>} ctx @param {string} home @param {string} repo
+ */
+export function dropQuestion(ctx, home, repo) {
+  const name = labJobName(repo)
+  const question = readQuestion(home, name, ctx.now())
+  if (question !== null) tellLabNews(ctx, newsOf(question))
+  dropRead(home, name, ctx.now(), isQuestionEnd)
+}
 
 /** @type {BootSource} */
 const NOT_COPIED = Object.freeze({ kind: 'not_copied' })
@@ -197,10 +248,10 @@ export const isAsking = result => result.kind === 'error' && result.status !== u
 
 /**
  * A question that came up in a job is a question of the command that reads the end of that job, as if it had come up there.
- * @param {JobResult} result
+ * @param {JobResult | null} result
  */
 export function throwQuestion(result) {
-  if (!isAsking(result)) return
+  if (result === null || !isAsking(result)) return
   const remediation = result.fixes.map(({ text, command }) => ({ code: 'next_step', message: text, command }))
   throw new CliError(result.reason, { status: result.status, remediation })
 }
@@ -229,26 +280,30 @@ const leftForAgent = end => end.kind === 'crashed' || !['ready', 'lab_file_missi
  * A restore that failed counts as read once the window has shown it, like a failure `kovo status` has shown: Kovo restores
  * a lab by itself, so an old failure of that answers no `kovo lab boot`, which boots instead. A failed boot stays unread, because
  * the agent that wrote the lab file has to learn why. What `kovo lab down` stopped stays stopped until the agent has heard it.
- * @param {JobCtx} ctx @param {string} home @param {Extract<JobTask, { kind: 'lab_boot' | 'lab_restore' }>} task
+ * A yes that Kovo keeps ({@link keptStart}) is used here: that start goes, unless this very call has a yes of its own.
+ * @param {JobCtx} ctx @param {string} home @param {LabTask} task
  * @param {JobDeps} deps @param {number} deadline @param {JobReader} reader @returns {Promise<JobPoll<LabJobResult>>}
  */
 export async function pollLabTask(ctx, home, task, deps, deadline, reader) {
   const name = labJobName(task.repo)
-  const keep = reader === 'window' ? leftForAgent : () => false
+  const kept = keptStart(home, task.repo)
+  if (kept !== null) dropQuestion(ctx, home, task.repo)
+  const start = ctx.sameApp ? task : kept ?? task
+  const keep = end => (reader === 'window' && leftForAgent(end)) || keptStart(home, task.repo) !== null
   const options = { spawnJob: deps.spawnJob(ctx, deps), deadline, yieldOn: waitsOnHuman, keep, onRunning: onRunning(reader) }
-  /** With the user's yes it is the same start again, and not what setup would start: only that one is what they said yes to. */
   const toStart = async (/** @type {JobTask | null} */ killed) => {
-    const isAnswered = (killed?.kind === 'lab_boot' || killed?.kind === 'lab_restore') && isYesFor(taskYes(killed), task.repo)
-    const same = isAnswered && killed.kind === 'lab_boot' ? { ...killed, source: NOT_COPIED } : isAnswered ? killed : task
+    const same = sameStart(killed, task.repo) ?? start
     const off = await whyOff(ctx, () => deps.labEngine(ctx, home), home, task.repo, { sameApp: taskYes(same) })
     return off === null ? same : null
   }
   // The window leaves a killed job for the agent, like a failed one.
   const poll = await (reader === 'window'
-    ? awaitJob(ctx, home, name, task, options)
-    : awaitOrRestart(ctx, home, name, task, options, toStart))
+    ? awaitJob(ctx, home, name, start, options)
+    : awaitOrRestart(ctx, home, name, start, options, toStart))
   if (reader === 'window' && poll.kind !== 'running' && readJob(home, name)?.task?.kind === 'lab_restore')
     markRead(home, name, ctx.now(), end => !isStop(end))
-  if (poll.kind === 'finished') throwQuestion(poll.result)
+  if (poll.kind !== 'finished') return poll
+  if (reader !== 'window') readQuestion(home, name, ctx.now())
+  throwQuestion(poll.result)
   return poll
 }

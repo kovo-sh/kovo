@@ -20,7 +20,7 @@ import {
   labProjectName,
 } from '../packages/cli/src/lab-boot.mjs'
 import { forgottenClerkUsers, forgottenUsersNote } from '../packages/cli/src/lab-clerk-events.mjs'
-import { acceptFolder } from '../packages/cli/src/lab-folders.mjs'
+import { recordStart } from '../packages/cli/src/lab-folders.mjs'
 import { settleLabVendors } from '../packages/cli/src/lab-vendors.mjs'
 import * as wire from '../packages/cli/src/wire.mjs'
 import { listenDisposable } from './helpers/disposable.ts'
@@ -272,7 +272,7 @@ async function lab(t, { clerk = WEBHOOKS } = {}) {
 /** What a real boot of the lab says of users the app lacks. `onNewData`: no volume and no container of it is there before. */
 async function bootNote({ repo, home, project, personas, origin }, onNewData) {
   // The record of this test's lab says nothing of the folder.
-  acceptFolder(home, project, repo)
+  recordStart(home, project, repo, LAB_COMPOSE_FILE)
   const network = `${project}_default`
   const model = {
     ...{ name: project, networks: { default: { name: network } } },

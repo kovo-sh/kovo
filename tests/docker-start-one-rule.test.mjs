@@ -218,3 +218,115 @@ for (const between of [['status'], ['lab', 'boot', '--repo', 'desk'], ['status',
       [attic, pc.desk],
     )
   })
+
+/**
+ * `desk` is setup's app, and its boot with `--same-app` and more flags waits, because Kovo asks about `attic` first. Both are behind links.
+ */
+async function keptYes(t, ...more) {
+  const pc = await computer(t)
+  const attic = join(pc.homedir, 'attic')
+  pc.lab(attic)
+  pc.labs.shutdown()
+  pc.link()
+  renameSync(attic, `${attic}-before`)
+  symlinkSync(`${attic}-before`, attic)
+  const state = loadSetupState(pc.home, 0)
+  const done = { status: 'done', at: '2026-12-29T10:00:00.000Z', details: {} }
+  const steps = { ...state.steps, model_key: done, app: done }
+  saveSetupState(pc.home, { ...state, steps, app: { kind: 'repo', path: pc.desk } })
+  const flags = []
+  const { labBoot } = pc.ports
+  pc.ports.labBoot = async (ctx, input) => {
+    const { repo, service, port, force, learnBuildHosts } = input
+    flags.push({ repo, service, port, force, learnBuildHosts })
+    return labBoot(ctx, input)
+  }
+  const first = await pc.boot(pc.desk, ...more, '--same-app')
+  asks(pc, first, attic)
+  return { ...pc, attic, flags, first }
+}
+const FLAGS = ['--service', 'always', '--port', '4000', '--force', '--learn-build-hosts']
+
+/** What the user or the agent runs once the other lab is answered for. */
+const GOES_ON = {
+  'kovo setup': () => ['setup'],
+  'kovo lab boot without a flag': pc => ['lab', 'boot', '--repo', pc.desk],
+  'the command that Kovo printed': pc => {
+    const command = `kovo lab boot --repo ${pc.desk} ${FLAGS.join(' ')} --same-app --json`
+    assert.ok(pc.first.said.includes(`\`${command}\``), pc.first.said)
+    return command.split(' ').slice(1, -1)
+  },
+}
+for (const [what, argsOf] of Object.entries(GOES_ON))
+  for (const between of [[], ['status']])
+    test(`a yes that Kovo keeps is used, with the flags of its boot, by ${what}${between.length > 0 ? ', also after kovo status' : ''}`, async t => {
+      const pc = await keptYes(t, ...FLAGS)
+      for (const command of between) await pc.cli(command, '--json')
+      assert.equal((await pc.boot(pc.attic, '--same-app')).envelope.status, 'ok')
+      const { said } = await pc.cli(...argsOf(pc), '--json')
+      assert.doesNotMatch(said, /did not start the lab of|still belongs/)
+      assert.deepEqual(pc.flags.slice(1), [
+        { repo: pc.desk, service: 'always', port: 4000, force: true, learnBuildHosts: true },
+      ])
+      assert.ok(existsSync(join(pc.home, 'labs', `${pc.deskProject}.started-in`)))
+      // It is used up: another folder at the path is asked about anew.
+      assert.equal(readJob(pc.home, labJobName(pc.desk)), null)
+    })
+
+test('a call that names an entry of its own starts the lab with it, and with the yes that Kovo keeps', async t => {
+  const pc = await keptYes(t, ...FLAGS)
+  assert.equal((await pc.boot(pc.attic, '--same-app')).envelope.status, 'ok')
+  const { said, envelope } = await pc.boot(pc.desk, '--port', '5000')
+  assert.equal(envelope.status, 'ok', said)
+  assert.deepEqual([pc.flags[1].service, pc.flags[1].port], ['always', 5000])
+})
+
+test('kovo setup keeps the yes for its app while Kovo still asks about another lab', async t => {
+  const pc = await keptYes(t)
+  for (let call = 0; call < 2; call++) asks(pc, await pc.cli('setup', '--json'), pc.attic)
+  assert.equal((await pc.boot(pc.attic, '--same-app')).envelope.status, 'ok')
+  await pc.cli('setup', '--json')
+  assert.deepEqual(
+    pc.boots.map(({ repo }) => repo),
+    [pc.attic, pc.desk],
+  )
+})
+
+test('a yes that Kovo keeps does not count for another folder that is at the path by then', async t => {
+  const pc = await keptYes(t)
+  assert.equal((await pc.boot(pc.attic, '--same-app')).envelope.status, 'ok')
+  rmSync(pc.desk)
+  symlinkSync(pc.shop, pc.desk)
+  for (let call = 0; call < 2; call++) {
+    const { said, envelope } = await pc.cli('setup', '--json')
+    assert.equal(envelope.status, 'needs_human', said)
+  }
+  const { said, envelope } = await pc.boot(pc.desk)
+  assert.equal(envelope.status, 'needs_human', said)
+  assert.ok(said.includes(`whether the lab of ${pc.desk} still belongs`), said)
+  assert.equal(pc.boots.length, 1)
+})
+
+test('kovo lab stop of a lab for which Kovo keeps a yes needs no other answer, and the lab stays off', async t => {
+  const pc = await keptYes(t)
+  const stop = await pc.cli('lab', 'stop', '--app-folder', pc.desk, '--json')
+  assert.equal(stop.envelope.status, 'ok', stop.said)
+  // Whoever wants it again is asked again.
+  const { said, envelope } = await pc.boot(pc.attic, '--same-app')
+  assert.equal(envelope.status, 'needs_human', said)
+  assert.ok(said.includes(`whether the lab of ${pc.desk} still belongs`), said)
+  assert.deepEqual([pc.world.on, pc.boots], [false, []])
+})
+
+test('kovo lab down leaves nothing of a lab for which Kovo keeps a yes: no command speaks of it again', async t => {
+  const pc = await keptYes(t)
+  for (const repo of [pc.desk, pc.attic]) {
+    const down = await pc.cli('lab', 'down', '--repo', repo, '--json')
+    assert.equal(down.envelope.status, 'ok', down.said)
+  }
+  for (const project of [pc.deskProject, labProjectName(pc.attic)]) pc.labs.remove(project)
+  for (const command of ['status', 'setup']) {
+    const { said } = await pc.cli(command, '--json')
+    assert.doesNotMatch(said, /did not start the lab of|--same-app/)
+  }
+})

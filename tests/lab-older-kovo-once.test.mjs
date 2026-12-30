@@ -5,7 +5,15 @@
  * The real commands and runtimes run on the stand-in computers of `helpers/lab-computer.mjs`.
  */
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, renameSync, rmSync, symlinkSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { dirname, join } from 'node:path'
 import test from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -178,6 +186,103 @@ test('a reset that moves Kovo from its own machine to a Docker of the user holds
     // Without such a Docker setup takes the same machine again.
     assert.deepEqual(pc.labs.policies(pc.shopProject), answers ? NONE : POLICIES)
   }
+})
+
+/** A Mac where Kovo ran in its own machine, and where Docker Desktop answers. */
+async function withDesktop(t) {
+  const pc = await labComputer(t, SYSTEMS.macOS.make)
+  recordStartedStack(pc.home, { fingerprint: null, engine: 'Kovo Colima profile', host: null })
+  const socket = join(pc.homedir, '.docker', 'run', 'docker.sock')
+  put(socket)
+  const { kovoSocket } = macPaths({ homedir: () => pc.homedir, env: {} })
+  const desktop = dockerIn({ containers: new Map(), did: [] })
+  const { runner } = pc.world
+  pc.world.runner = async (cmd, args, options) => {
+    const at = args.indexOf('--host') + 1
+    if (args[at] === `unix://${socket}`) return desktop(args.slice(at + 1))
+    const isElsewhere = at > 0 && args[at] !== `unix://${kovoSocket}`
+    return isElsewhere ? { code: 1, stdout: '', stderr: 'no engine' } : runner(cmd, args, options)
+  }
+  return pc
+}
+
+for (const [what, before] of Object.entries({
+  'is on': async () => {},
+  'is off since a restart': pc => pc.offByRestart(),
+  'is off since kovo down': pc => pc.off(),
+}))
+  test(`a reset that moves Kovo to a Docker of the user leaves Kovo's own machine off, with its labs held: the machine ${what}`, async t => {
+    const pc = await withDesktop(t)
+    await before(pc)
+    const { said } = await pc.cli('setup', '--reset', '--json')
+    assert.equal(pc.world.on, false, said)
+    assert.match(said, /virtual machine stay there with their data/)
+    for (const project of [pc.deskProject, pc.shopProject])
+      assert.deepEqual(pc.labs.policies(project), NONE)
+    // What Docker ran for that moment, the user reads.
+    const ran = /Docker started the lab of \S+desk together with itself.*Kovo stopped it/
+    if (what !== 'is on') assert.match(said, ran)
+  })
+
+test('a reset does not go on when the machine that Kovo leaves does not stop', async t => {
+  const pc = await withDesktop(t)
+  pc.world.stops = false
+  const { said, envelope } = await pc.cli('setup', '--reset', '--json')
+  assert.equal(envelope.status, 'error', said)
+  assert.match(said, /VM is busy/)
+  assert.equal(loadSetupState(pc.home, 0).steps.start.status, 'done')
+})
+
+test(
+  'Kovo leaves its VM after kovo down: a lab that rested by then with its policies is held too',
+  linux,
+  async t => {
+    const pc = await twoDockers(t)
+    await pc.change('vm')
+    recordStart(pc.home, pc.deskProject, pc.desk, LAB_COMPOSE_FILE)
+    for (const project of pc.projects) pc.labs.up(project)
+    pc.labs.stop(pc.shopProject)
+    assert.equal((await pc.cli('down')).code, 0)
+    await pc.change('native')
+    await pc.world.settled()
+    assert.equal(pc.world.on, false)
+    assert.deepEqual(
+      pc.projects.map(one => pc.labs.policies(one)),
+      [NONE, NONE],
+    )
+  },
+)
+
+/** Of the lab of setup's app, below a link, Docker alone knows: an older Kovo had begun it. */
+async function onlyInDocker(t) {
+  const pc = await labComputer(t, SYSTEMS.macOS.make)
+  recordStart(pc.home, pc.deskProject, pc.desk, LAB_COMPOSE_FILE)
+  await pc.off()
+  const repo = appBelowLink(pc)
+  chooseApp(pc, repo)
+  leftByOlderKovo(pc.home)
+  return { ...pc, repo, asks: said => said.includes(`whether the lab of ${repo} still belongs`) }
+}
+
+test("a setup file that cannot be read hides the lab of setup's app from no later command", async t => {
+  const pc = await onlyInDocker(t)
+  const path = join(pc.home, 'setup-state.json')
+  const good = readFileSync(path)
+  writeFileSync(path, '{')
+  await up(pc)
+  await pc.cli('down')
+  writeFileSync(path, good)
+  const asked = await up(pc)
+  assert.ok(pc.asks(asked.said), asked.said)
+})
+
+test("a reset as the first command of this Kovo keeps the lab of setup's app on the list", async t => {
+  const pc = await onlyInDocker(t)
+  await pc.cli('setup', '--reset', '--json')
+  // The user names the app again.
+  rememberLabFolder(pc.home, labProjectName(pc.repo), pc.repo)
+  const asked = await up(pc)
+  assert.ok(pc.asks(asked.said), asked.said)
 })
 
 for (const [what, add] of Object.entries({

@@ -1,10 +1,10 @@
 // @ts-check
 // What setup's background jobs report: a running job's progress, a crashed or finished one's outcome with the commands that help,
 // and the envelope data of both. `kovo setup`, `kovo status` and `kovo lab boot` all take their words from here.
-import { dropRead, isStop, markRead, peekJob, readJob } from './background-job.mjs'
+import { dropRead, isStop, markRead, peekJob } from './background-job.mjs'
 import { blockedHostsSummary } from './lab-egress.mjs'
 import {
-  appRepo, isAsking, labJobName, RUNTIME_JOB, SETUP_AGAIN, START_JOB, throwQuestion, waitsOnHuman, yesFor,
+  appRepo, labJobName, readQuestion, RUNTIME_JOB, SETUP_AGAIN, START_JOB, throwQuestion, waitsOnHuman, yesFor,
 } from './setup-job-poll.mjs'
 import { completed, failed, needsHuman, remediation } from './setup-recovery.mjs'
 import { isPassed, nextStep, stoppedData } from './setup-state.mjs'
@@ -105,10 +105,7 @@ export function markFailureShown(home, state, step, now, shown) {
 export function askLeftQuestion(home, state, now) {
   for (const step of RESTORED_STEPS) {
     const name = stepJobName(state, step)
-    const end = name === null ? null : peekJob(home, name, now)
-    if (name === null || end?.kind !== 'finished' || !isAsking(end.result) || readJob(home, name)?.read === true) continue
-    markRead(home, name, now, () => true)
-    throwQuestion(end.result)
+    if (name !== null) throwQuestion(readQuestion(home, name, now))
   }
 }
 

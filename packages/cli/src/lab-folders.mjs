@@ -194,7 +194,7 @@ export const neverLooked = (home, project) => !('real' in startedIn(home, projec
 /**
  * The labs that nothing but the user may start, by project: those whose record does not say the real folder of the last start, those
  * whose first start did not end while another folder is at the path now, and what an older Kovo can have begun.
- * @param {string} home @param {string[]} apps the projects of setup's apps
+ * @param {string} home @param {string[] | null} apps the projects of setup's apps; null: its file is damaged
  */
 export function labsWithoutRecord(home, apps) {
   // Other files of a lab end in `.json` too: `<project>.standing.json`.
@@ -205,13 +205,13 @@ export function labsWithoutRecord(home, apps) {
   return [...new Set([...started, ...unended.map(({ project }) => project), ...older])]
 }
 
-/** @param {string} home @param {string[]} apps */
+/** The list is complete only with setup's apps. @param {string} home @param {string[] | null} apps */
 function fromOlderKovo(home, apps) {
   const looked = file(home, LOOKED_FOR_OLDER)
   if (existsSync(home) && !existsSync(looked)) {
-    for (const project of [...rememberedLabFolders(home).map(lab => lab.project), ...apps])
+    for (const project of [...rememberedLabFolders(home).map(lab => lab.project), ...(apps ?? [])])
       if (!wasStarted(home, project)) writeFileDurable(file(home, `${project}${FROM_OLDER}`), '', 0o600)
-    writeFileDurable(looked, '', 0o600)
+    if (apps !== null) writeFileDurable(looked, '', 0o600)
   }
   return marked(home, FROM_OLDER).map(({ project }) => project)
 }

@@ -13,7 +13,7 @@ import { engineThatAnswers } from './runtime/linux.mjs'
 import { haltEngine } from './runtime/linux-engine.mjs'
 import { probeKvm, recordKvmGroupAsk } from './runtime/linux-kvm.mjs'
 import {
-  endWslKeeper, lastDocker, linuxVmStatus, otherDockers, ownSandboxHere, runtimeCommandContext, stopLinuxVm,
+  endWslKeeper, lastDocker, linuxVmStatus, otherDockers, ownSandboxHere, runtimeCommandContext, stopMachine,
 } from './runtime/index.mjs'
 import { machineHere } from './runtime/own-machine.mjs'
 import { uncheckedWarning } from './scan-worker.mjs'
@@ -128,8 +128,10 @@ export async function stopSandboxBeforeReset(ctx, flags, deps, home) {
     // Setup takes a Docker of the user's that answers before Kovo's own.
     const answers = await Promise.all((await otherDockers(ctx, last)).map(({ docker }) => docker?.(['version'])))
     if (!answers.some(answer => answer?.code === 0)) return null
-    await leaveDocker({ ...ctx }, home)
-    return labsStay(machineHere(ctx))
+    await endJobsOfOldSandbox(ctx, home)
+    await deps.stopSandbox(ctx, home, 'vm')
+    rmSync(sessionPath(home), { force: true })
+    return `Kovo stopped ${machineHere(ctx)}. ${labsStay(machineHere(ctx))}`
   }
   const recorded = recordedSandbox(home, ctx.now())
   if (recorded.kind === 'none') return null
@@ -295,15 +297,15 @@ export function withNote(emit, note) {
 }
 
 /**
- * Stop the sandbox Kovo is leaving: the VM (its stack stops with it), or the native stack (frees the dashboard port)
+ * Stop the sandbox Kovo is leaving: its machine (its stack stops with it), or the native stack (frees the dashboard port)
  * and then Kovo's own rootless Docker daemon. Installed files stay, so switching back is quick.
  * @param {object} ctx @param {string} home @param {'vm' | 'native'} engine
  */
 async function stopSandbox(ctx, home, engine) {
   if (engine === 'vm') {
-    if ((await linuxVmStatus(ctx)).kind !== 'absent') await leaveDocker({ ...ctx }, home)
-    const stopped = await stopLinuxVm(ctx)
-    if (stopped.kind === 'failed') throw new CliError(`Kovo could not stop its VM: ${stopped.reason}`)
+    if (ctx.platform !== 'linux' || (await linuxVmStatus(ctx)).kind !== 'absent') await leaveDocker({ ...ctx }, home)
+    const stopped = await stopMachine(ctx)
+    if (stopped.kind === 'failed') throw new CliError(`Kovo did not leave ${machineHere(ctx)}: ${stopped.reason}`)
     await endWslKeeper(ctx)
     return
   }

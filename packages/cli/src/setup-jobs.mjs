@@ -61,8 +61,8 @@ import { assertNever, createContext, isQuestion } from './util.mjs'
 
 export { JOB_WAIT_MS } from './background-job.mjs'
 export {
-  bootSource, dropOutdatedReady, dropRuntimeReady, installRuntimeJob, isAsking, keepYes, labBootTask, labJobName, liveLabBoot, pollLabTask,
-  pollTask, throwQuestion, waitsOnHuman, yesFor,
+  bootFlags, bootSource, dropOutdatedReady, dropQuestion, dropRuntimeReady, installRuntimeJob, keepYes, keptStart, labBootTask, labJobName,
+  liveLabBoot, pollLabTask, pollTask, readQuestion, throwQuestion, waitsOnHuman, yesFor,
 } from './setup-job-poll.mjs'
 export {
   askLeftQuestion, dropShownFailures, emitRunning, kovoFixes, LAB_BOOT, labBootEntry, labBootFixes, labData, labJobResult, labOutcome,
@@ -421,7 +421,7 @@ async function executeTask(ctx, home, task, deps, onProgress, onSource) {
       // `kovo down` stopped Kovo with its machine, and a lab boots with a server only: the user did not have to start that first.
       const off = await offSinceDown(ctx, home)
       // Before anything else of Kovo starts.
-      await holdAndTell(ctx, () => deps.labEngine(ctx, home), home)
+      await holdAndTell(ctx, () => deps.labEngine(ctx, home), home, labProjectName(task.repo))
       if (off || serverOutdated(ctx, home)) {
         /** @type {Tell} */
         const say = (label, amount) => onProgress(withAmount({ label, step: 0, total: null }, amount))

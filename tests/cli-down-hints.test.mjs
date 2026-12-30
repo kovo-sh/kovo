@@ -124,7 +124,7 @@ test('a remote, unknown or never set up server gets the general advice and no se
 
 test('a command outside the runs/persona family also turns that hint into the command (e.g. lab mail)', async () => {
   let stdout = ''
-  const ctx = { now: () => 0, write: text => (stdout += text) }
+  const ctx = { now: () => 0, write: text => (stdout += text), labNews: [] }
   await onboardingCommand(ctx, { json: true }, 'lab mail', () => {
     throw new CliError('Cannot reach Kovo.', { hint: 'kovo setup --json' })
   })

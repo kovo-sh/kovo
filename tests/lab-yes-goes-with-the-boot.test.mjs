@@ -293,6 +293,44 @@ for (const [what, boot] of Object.entries(EARLY))
     desk.isBack()
   })
 
+test('a boot with a yes is the first command of this Kovo and ends early: nothing but Kovo starts that lab, or another one like it', async t => {
+  for (const runs of [true, false]) {
+    const pc = await computer(t)
+    const { desk, shop } = pc
+    for (const lab of [desk, shop]) lab.isOlder()
+    pc.addToList(desk.project)
+    if (!runs) pc.stop(desk.project)
+    pc.early.end = async refused => refused({ reason: 'the build failed', fixes: [] })
+    const { spawnJob } = pc.h.setup
+    // Its record names the job as at work from the first moment on.
+    pc.h.setup.spawnJob =
+      (...args) =>
+      async (home, name, task, ...more) => {
+        desk.job(process.pid, task)
+        return spawnJob(...args)(home, name, task, ...more)
+      }
+    const failed = await desk.boot('--same-app')
+    pc.h.setup.spawnJob = spawnJob
+    assert.match(failed.data.message, /the build failed/)
+    // One that ran goes on.
+    assert.equal(pc.runs(desk.project), runs)
+    for (const { project } of [desk, shop]) {
+      assert.deepEqual(pc.policies(project), NONE)
+      assert.equal(Object.keys(heldRestarts(pc.home, project)).length, 3)
+    }
+    assert.ok(!pc.list().some(name => name.includes(desk.project)))
+
+    // Another app is at the path when the computer restarts.
+    desk.link()
+    pc.restart()
+    desk.isOff()
+    desk.putBack()
+    pc.early.end = null
+    assert.equal((await desk.boot('--same-app')).envelope.status, 'ok')
+    desk.isBack()
+  }
+})
+
 test('a lab that was started with another app is asked about again after a boot with a yes that ended early', async t => {
   const pc = await computer(t)
   const { desk } = pc

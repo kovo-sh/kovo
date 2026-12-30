@@ -34,22 +34,8 @@ import { onboardingCommand } from './setup-envelope.mjs'
 import { remediation } from './setup-recovery.mjs'
 import { LAB_BOOT } from './setup-job-report.mjs'
 import {
-  bootSource,
-  dropEndedRestore,
-  dropOutdatedReady,
-  dropReadyOfDownLab,
-  JOB_WAIT_MS,
-  labBootEntry,
-  labBootTask,
-  labData,
-  labJobName,
-  isAsking,
-  keepYes,
-  labOutcome,
-  pollLabTask,
-  progressText,
-  runningJobData,
-  throwQuestion,
+  bootFlags, bootSource, dropEndedRestore, dropOutdatedReady, dropQuestion, dropReadyOfDownLab, JOB_WAIT_MS, keepYes, keptStart,
+  labBootEntry, labBootTask, labData, labJobName, labOutcome, pollLabTask, progressText, readQuestion, runningJobData, throwQuestion,
   yesFor,
 } from './setup-jobs.mjs'
 import { kovoCommand } from './user-command.mjs'
@@ -98,15 +84,18 @@ function labFileInstead(home, repo, composeFile) {
   return existsSync(resolve(repo, known)) ? known : null
 }
 
-export async function cmdLabBoot(caller, flags, overrides = {}) {
-  return onboardingCommand(caller, flags, 'lab boot', async plainEmit => {
+export async function cmdLabBoot(caller, given, overrides = {}) {
+  return onboardingCommand(caller, given, 'lab boot', async plainEmit => {
     const deps = { ...setupDeps, ...overrides }
     const home = resolveHome(caller)
     const state = loadSetupState(home, caller.now())
-    const lab = await resolveLabRepo(caller, home, flags, deps, state)
+    const lab = await resolveLabRepo(caller, home, given, deps, state)
     const { repo, selectedRepo } = lab
+    /** A boot with a yes that Kovo keeps goes on with it, and with the flags it was given. */
+    const kept = given.plan || given['same-app'] ? null : keptStart(home, repo)
+    const flags = kept === null ? given : { ...bootFlags(kept), ...given }
     // The user's yes goes with the boot, and only the start writes it down: whatever ends the boot before that leaves the lab as it is.
-    const sameApp = flags['same-app'] ? yesTo(repo) : null
+    const sameApp = flags['same-app'] ? yesTo(repo) : kept?.sameApp ?? null
     const ctx = sameApp === null ? caller : { ...caller, sameApp }
     /** What had to stop before this lab may run. @type {string[]} */
     let settled = []
@@ -125,13 +114,10 @@ export async function cmdLabBoot(caller, flags, overrides = {}) {
         ...warnings, ...settled.map(text => ({ code: 'lab_stopped', message: text })),
       ])
     const refuse = (reason, fixes) => emit('lab_boot_failed', reason, labData(failed('start', 'kovo', [], reason, fixes)), fixes)
-    const left = flags.plan || readJob(home, labJobName(repo))?.read === true ? null : peekJob(home, labJobName(repo), ctx.now())
-    if (left?.kind === 'finished' && isAsking(left.result)) {
-      markRead(home, labJobName(repo), ctx.now(), () => true)
-      // It says what that job stopped, too. With the yes in this call there is nothing left to ask.
-      if (sameApp === null) throwQuestion(left.result)
-      tellLabNews(ctx, newsOf(left.result))
-    }
+    const question = flags.plan ? null : readQuestion(home, labJobName(repo), ctx.now())
+    // It says what that job stopped, too. With a yes there is nothing left to ask.
+    if (sameApp === null) throwQuestion(question)
+    else if (question !== null) tellLabNews(ctx, newsOf(question))
     const project = labProjectName(repo)
     // Only a start writes the record of it and gives the lab its restart policies back.
     const unrecorded = hasNoStartRecord(home, project)
@@ -151,19 +137,21 @@ export async function cmdLabBoot(caller, flags, overrides = {}) {
       const { kind, reason, fixes } = elsewhere
       return kind === 'back' ? emit('needs_human', reason, {}, fixes) : refuse(reason, fixes)
     }
+    const port = flags.port === undefined ? null : Number(flags.port)
+    if (port !== null && !(/^\d+$/.test(flags.port) && port >= 1 && port <= 65535))
+      throw new CliError('--port must be a TCP port between 1 and 65535.', { exitCode: 8 })
+    const task = labBootTask(repo, {
+      composeFile, service: flags.service ?? null, port, projectId: labProjectId(state, repo),
+      learnBuildHosts: flags['learn-build-hosts'] ?? false, force: flags.force ?? false, sameApp,
+    })
     if (!flags.plan) {
       try {
         await refuseThroughLink(ctx, home, { repo, asked: named.asked })
       } catch (error) {
-        if (sameApp !== null && isQuestion(error)) error.message += keepYes(ctx, home, labBootTask(repo, {
-          composeFile, service: null, port: null, projectId: labProjectId(state, repo), learnBuildHosts: false, force: false, sameApp,
-        }))
+        if (sameApp !== null && isQuestion(error)) error.message += keepYes(ctx, home, task)
         throw error
       }
     }
-    const port = flags.port === undefined ? null : Number(flags.port)
-    if (port !== null && !(/^\d+$/.test(flags.port) && port >= 1 && port <= 65535))
-      throw new CliError('--port must be a TCP port between 1 and 65535.', { exitCode: 8 })
     if (flags.plan) {
       const plan = planLab(repo, flags.service, port)
       saveLabEntry(home, labProjectName(repo), plan)
@@ -216,11 +204,6 @@ export async function cmdLabBoot(caller, flags, overrides = {}) {
     // In a terminal, vendor questions are asked here before the boot; an agent gets them in the envelope.
     if (!flags.json && (overrides.interactive ?? Boolean(process.stdin.isTTY && process.stderr.isTTY)))
       await deps.askLabVendors(repo, args => ctx.runner('git', args, {}))
-    const projectId = labProjectId(state, repo)
-    const task = labBootTask(repo, {
-      composeFile, service: flags.service ?? null, port, projectId, learnBuildHosts: flags['learn-build-hosts'] ?? false,
-      force: flags.force ?? false, sameApp,
-    })
     // This call only tells of a start that is there already, which knows nothing of an entry named now.
     const started = isAboutJob() ? readJob(home, labJobName(repo))?.task : null
     const missed = started && /** @type {const} */ (['service', 'port']).some(name =>
@@ -309,6 +292,7 @@ export async function cmdLabStop(caller, flags, overrides = {}) {
       const message = `Kovo could not stop the lab: ${redactText(result.reason)}${offAgain}`
       return emit('error', message, { lab: { kind: 'failed' } }, retry, warnings)
     }
+    dropQuestion(ctx, home, repo)
     const stays = isStoppedByUser(home, project) ? ' Nothing starts it by itself. `kovo lab boot --json` starts it again.' : ''
     const message = result.kind === 'stopped'
       ? `Stopped the lab. Its containers and data were kept.${stays}`
@@ -337,6 +321,7 @@ export async function cmdLabDown(caller, flags, overrides = {}) {
     })
     if (result.kind === 'failed') return emit('error', `${redactText(result.reason)}${offAgain}`, result, retry, warnings)
     markRead(home, labJobName(repo), ctx.now(), isStop)
+    dropQuestion(ctx, home, repo)
     const stopped =
       stop.kind === 'stopped'
         ? `Stopped the lab ${stop.task === 'lab_boot' ? 'boot' : 'restore'} that was under way (it was ${stop.was}). `

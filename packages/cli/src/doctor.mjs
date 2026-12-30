@@ -25,7 +25,7 @@ import { offText } from './sandbox-stop.mjs'
 import { setupStatePath } from './setup-state.mjs'
 import {
   checkChromiumSandbox, checkDockerApiVersion, compose, localLabConsent, maybePrintUpdateHint, resolveStackConfig, runCompose,
-  runStackDocker, stackPaths,
+  runStackDocker, stackPaths, stackRuntime,
 } from './stack.mjs'
 import { printedCommand } from './user-command.mjs'
 import { CliError, isQuestion, table } from './util.mjs'
@@ -108,6 +108,7 @@ function runtimeProbes(ctx, config) {
   const docker = (args, options = {}) => viaRuntime(() => runStackDocker(ctx, config, args, options))
   return {
     docker,
+    findEngine: () => viaRuntime(() => stackRuntime(ctx, config)),
     askUser: () => {
       if (question !== null) throw question
     },
@@ -162,10 +163,11 @@ export async function runDoctor(ctx, flags) {
     : { kind: /** @type {const} */ ('not_wsl') }
 
   const where = askWhere(ctx, home)
-  // Alone: it finds the engine, and what Kovo has to ask the user before it starts that again, no other probe has to find out too.
-  const dockerInfo = Promise.resolve(await probes.docker([...ENGINE_VERSION_ARGS]))
+  // Alone: what Kovo has to ask the user before it starts the engine again, no probe has to find out too.
+  await probes.findEngine()
   probes.askUser()
   // Independent probes start immediately; dependent checks chain on exactly the facts they need.
+  const dockerInfo = probes.docker([...ENGINE_VERSION_ARGS])
   const dockerOkP = dockerInfo.then(info => engineAnswer(info).kind === 'answers')
   const hostNeedsP = dockerInfo.then(async info => ((await dockerOkP) ? { kind: 'nothing' } : hostNeeds(ctx, home, info)))
   const composeVersion = probes.composeVersion()
