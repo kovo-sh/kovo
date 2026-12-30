@@ -36,7 +36,11 @@ import type {
 import { appendLineShared, mkdirShared } from '../../core/scratch/shared-plane-files.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import { splitOperationSuffix, withOperationSuffix } from '../../protocol/operation-key.ts'
-import { type ParamDeclarationSource, paramNamesOf } from '../../protocol/param-name.ts'
+import {
+  type ParamDeclarationSource,
+  type ParamName,
+  paramNamesOf,
+} from '../../protocol/param-name.ts'
 import type { SentParams } from '../../protocol/sent-params.ts'
 import { verticalCanaryHitsOf } from '../../verify/coding-prove/prove-explore-foreign-canary.ts'
 import { declaredPersonaRank } from '../../verify/coding-prove/prove-persona-privilege.ts'
@@ -109,6 +113,9 @@ export type {
 
 /** A declared-spec row as the ledger takes it (`paramSlots` left out: the row declares none). */
 type DeclaredRoute = NamedRoute & Partial<Pick<OpenapiRouteRow, 'paramSlots'>>
+
+/** A route a worker read in the source, with the verified parameters it named there (left out: it named none). */
+type SourceRoute = NamedRoute & Partial<{ readonly params: readonly ParamName[] }>
 
 /** `/kovo-shared/<file>`: one raw JSONL line per explored exchange of the whole run. */
 export const ROUTE_LEDGER_FILE = 'route-ledger.jsonl'
@@ -271,13 +278,19 @@ export class RunSurfaceAdapter {
   }
 
   /**
-   * Record routes a worker read in the source, as the source spells them (a mount is its own fact, never a prefix).
-   * Returns the rows the ledger took.
+   * Record routes a worker read in the source, as the source spells them (a mount is its own fact, never a prefix), each
+   * with the parameters it named there. Returns the rows the ledger took.
    */
-  declareSource(rows: readonly NamedRoute[]): ReadonlySet<NamedRoute> {
+  declareSource(rows: readonly SourceRoute[]): ReadonlySet<NamedRoute> {
     const taken = new Set<NamedRoute>()
-    for (const r of rows)
-      if (this.discover(spellingOf(r, this.target), 'source_attested') !== null) taken.add(r)
+    for (const r of rows) {
+      const key = this.discover(spellingOf(r, this.target), 'source_attested')
+      if (key === null) continue
+      taken.add(r)
+      const params = r.params ?? []
+      this.params.declare(key, params, ['source_anchored'])
+      if (params.length > 0) this.counter('route_ledger.source_params_declared', params.length)
+    }
     this.counter('route_ledger.source_routes_registered', rows.length)
     return taken
   }

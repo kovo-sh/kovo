@@ -55,8 +55,9 @@ export const KOVO_BOARD_USAGE =
   "kovo-board claim (<lead#> | 'METHOD /path' | <dir>/) | " +
   "kovo-board attach <lead#> --route 'METHOD /path' [--oracle <id>] [--param <name>] | " +
   'kovo-board acquit <lead#> (--basis source --at <file:line> | --basis wire --round r<N>) <text> | ' +
-  'kovo-board route METHOD[,METHOD] /path --at <file:line> [guard] ' +
-  '(or - with stdin rows: METHOD[,METHOD] /path file:line [guard])'
+  'kovo-board route METHOD[,METHOD] /path --at <file:line> ' +
+  '[--params (query|body):<name>,... [--params-at <file:line>]...] [guard] ' +
+  '(or - with stdin rows: METHOD[,METHOD] /path file:line [--params ...] [guard])'
 
 /** The `usageError` exit-2 shape of `tool-surface.ts` (not imported: `tool-surface.ts` imports this module). */
 const boardUsageError = (text: string): CodingSwarmToolOutput => ({ exitCode: 2, text })
@@ -78,7 +79,8 @@ const LEAD_ROUTE_HINT =
  * `fact --prelude` also offers the fact to the write-once app prelude every sub-worker opens with. `lead --at file:line`
  * is refused unless the line exists in `/repos`; its area defaults to that file. With an
  * anchor, `--route` may wait: the unrouted lead stays open until `attach` names its request or `acquit` closes it.
- * A lead with neither is refused. `route` registers one line of source-declared routes, or a stdin batch of them, with `sources` (`GET,POST /path` is one operation per method).
+ * A lead with neither is refused. `route` registers one line of source-declared routes, or a stdin batch of them, with `sources` (`GET,POST /path` is one operation per method);
+ * `--params` declares the parameters its handler reads.
  *
  * `leads` lists the whole run's leads with their state (`--open`: the open ones and those this worker holds),
  * `open` lists the operations and source directories nobody else holds, `claim` takes a lead or one of those rows for
@@ -534,6 +536,10 @@ function registerSourceRoutes(
       ['kovo-board route: nothing was registered (fix and resend)', ...r.reasons].join('\n'),
     )
   const known = r.known === 0 ? '' : `, ${r.known} already registered`
+  const params =
+    r.declaredParams === 0
+      ? ''
+      : `; declared ${r.declaredParams} parameter(s), and kovo-board open lists the unsent ones as unsentParams=`
   const refused =
     r.refusedRows.length === 0
       ? ''
@@ -542,7 +548,7 @@ function registerSourceRoutes(
     exitCode: 0,
     text:
       `registered ${r.added} source-attested route(s)${known} -> ${KOVO_SHARED_DIR}/${SOURCE_ROUTES_FILE} ` +
-      `(route_ledger=${r.discovered}d/${r.wireSent}s)${refused}`,
+      `(route_ledger=${r.discovered}d/${r.wireSent}s)${params}${refused}`,
   }
 }
 

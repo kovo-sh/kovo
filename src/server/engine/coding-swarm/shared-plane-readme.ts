@@ -94,9 +94,14 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       'one script picks by query (`GET /page.php?view=a/b.php`, a space as %20) and each query ' +
       'parameter the handler branches on, by bare name (`GET /items/new?source_id`, never page / sort / filter ones): ' +
       'give it one row. The host checks each file:line against /repos; ' +
-      'one bad row exits 2 and registers nothing. ' +
+      'valid rows are registered and each refused one is named with its reason (resend only those); exit 2 means no row ' +
+      'was valid. A one-method row may name the request parameters its handler reads, before the guard: ' +
+      '`POST /items file:line --params body:title,meta.source,query:notify --params-at file:line`. A plane (query or ' +
+      'body) holds until the next one (body:title,body:meta.source is the same), a nested field is a dotted path, and ' +
+      'array entries add no step. Each step must be a whole identifier or quoted key in the handler file or a ' +
+      '--params-at file (repeatable), else the row is refused. ' +
       "A flaw goes to the board instead: `kovo-board lead --at file:line --route 'METHOD /path' --oracle <id> <text>`",
-    schema: '{workerId, method, pathTemplate, at, note}',
+    schema: '{workerId, method, pathTemplate, at, note, params?: [{plane, name}]}',
     oneLiner: `jq -r '[.method, .pathTemplate, .at] | @tsv' ${S(SOURCE_ROUTES_FILE)}`,
   },
   {
@@ -246,11 +251,11 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       'locationCarriesValue: the Location had a query or fragment value, which locationTemplate leaves out; ' +
       'paramSlots: the request parameters a spec declares; ' +
       'probedInput: the parameters a prove round tested; unattributed: the host cannot tell which; ' +
-      'unsentParams (unsent= in kovo-board open): parameters a spec, GraphQL schema or page form declares there that no ' +
-      '2xx / 3xx explore request sent and no settled prove tested, so a 400 / 401 / 403 / 422 leaves them listed; ' +
-      'exploredOnlyParams (explored_only=): sent and answered 2xx / 3xx, but no input_execution prove settled on them; ' +
-      'input_execution stays outstanding until every declared parameter has one ' +
-      '(kovo-board open prints body fields meta.source and meta.locale as body:meta.{source,locale}); unreadRequests: requests there whose ' +
+      'unsentParams: parameters a spec, GraphQL schema, page form or kovo-board route --params declares there that no ' +
+      '2xx / 3xx explore request sent and no settled prove tested (a 400 / 401 / 403 / 422 leaves them listed), printed by ' +
+      'kovo-board open as unsentParams= (body fields meta.source and meta.locale read body:meta.{source,locale}); ' +
+      'exploredOnlyParams (explored_only= there): sent and answered 2xx / 3xx, but no input_execution prove settled on them; ' +
+      'input_execution stays outstanding until every declared parameter has one; unreadRequests: requests there whose ' +
       'parameter names the host could not all read; ' +
       'readFiles: indexed files a successful command named by path)',
     oneLiner: `jq -r '.operations[] | select(.state == "unsent") | [.origin, .op] | @tsv' ${S('route-coverage.json')}`,

@@ -99,11 +99,11 @@ function run(ledger = new RunSurfaceLedger()) {
       const paramSlots = slots.map(([location, name]) => ({ name, location }))
       adapter.seedDeclaredRoutes([{ method, pathTemplate, paramSlots } as never])
     },
-    /** The `unsent=` and `explored_only=` cells of a row. */
+    /** The `unsentParams=` and `explored_only=` cells of a row. */
     cells: (op: string) =>
       renderFrontierItem(item(op), 'open')
         .split('\t')
-        .filter(c => c.startsWith('unsent=') || c.startsWith('explored_only=')),
+        .filter(c => c.startsWith('unsentParams=') || c.startsWith('explored_only=')),
     row: (op: string) => item(op).row,
     owes: (op: string) => item(op).row.outstandingProofFamilies.includes('input_execution'),
   }
@@ -117,7 +117,7 @@ describe('a declared parameter', () => {
       const s = run()
       s.declare(OP, ['body', 'q'])
       s.explore(post('/search', { q: 'a' }), status)
-      assert.deepEqual(s.cells(OP), ['unsent=body:q'])
+      assert.deepEqual(s.cells(OP), ['unsentParams=body:q'])
     })
 
   for (const status of [200, 302])
@@ -126,14 +126,14 @@ describe('a declared parameter', () => {
       s.declare(OP, ['body', 'q'], ['body', 'sort'])
       s.explore(post('/search', { q: 'a' }), status)
       s.explore(post('/search', { q: 'a', sort: 'b' }), 422)
-      assert.deepEqual(s.cells(OP), ['unsent=body:sort', 'explored_only=body:q'])
+      assert.deepEqual(s.cells(OP), ['unsentParams=body:sort', 'explored_only=body:q'])
     })
 
   it('is not advanced by a prove round that settled nothing', () => {
     const s = run()
     s.declare(OP, ['body', 'q'])
     s.prove({ probe: post('/search', { q: 'a' }) }, { reasonCode: ATTEMPT_DEFECT })
-    assert.deepEqual(s.cells(OP), ['unsent=body:q'])
+    assert.deepEqual(s.cells(OP), ['unsentParams=body:q'])
     assert.equal(s.owes(OP), true)
   })
 
@@ -146,6 +146,12 @@ describe('a declared parameter', () => {
       { plane: 'body', name: 'title', sources: ['openapi', 'html_form'] },
       { plane: 'body', name: 'tag', sources: ['html_form'] },
     ])
+    const tag = { plane: 'body', name: 'tag' } as const
+    s.adapter.declareSource([{ method: 'POST', pathTemplate: '/notes', params: [tag] }])
+    assert.deepEqual(s.row('POST /notes').unsentParams.names[1], {
+      ...tag,
+      sources: ['html_form', 'source_anchored'],
+    })
   })
 })
 
@@ -238,7 +244,7 @@ describe('input_execution', () => {
     assert.ok(read.kind === 'loaded')
     const row = read.surface.operations.find(o => o.identity.operation.key === 'POST /notes')
     const tag = { plane: 'body', name: 'tag' }
-    assert.deepEqual(row?.declaredParams, [{ ...tag, sources: ['html_form'] }])
+    assert.deepEqual(row?.declaredParams, [{ ...tag, sources: [] }])
     assert.deepEqual(row?.sentParams, [{ ...tag, explored: false }])
   })
 })
@@ -266,9 +272,9 @@ describe('the header and cookie planes', () => {
   it('a spec that declares a credential header declares no parameter', () => {
     const s = run()
     s.declare(OP, ['header', 'Authorization'], ['header', 'X-Region'], ['cookie', 'theme'])
-    assert.deepEqual(s.cells(OP), ['unsent=header:x-region,cookie:theme'])
+    assert.deepEqual(s.cells(OP), ['unsentParams=header:x-region,cookie:theme'])
     s.explore({ method: 'POST', path: '/search', headers: { 'x-region': 'eu' } })
-    assert.deepEqual(s.cells(OP), ['unsent=cookie:theme', 'explored_only=header:x-region'])
+    assert.deepEqual(s.cells(OP), ['unsentParams=cookie:theme', 'explored_only=header:x-region'])
   })
 
   it('name the filename and type of a multipart part', () => {

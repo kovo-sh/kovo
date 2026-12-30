@@ -60,7 +60,7 @@ const legacyAnswerSchema = z
 /** Folded again on read: a saved name that is data never comes back as one. */
 const paramFields = { plane: z.enum(PARAM_PLANES), name: text.transform(schemaParamNameOf) }
 const paramName = z.strictObject(paramFields)
-/** A row saved before it named its sources: only a schema declared an argument then, and only a page's form a field. */
+/** A row saved before it named its sources: only a schema declares an argument; what declared a field is not known. */
 const declaredParam = z
   .strictObject({
     ...paramFields,
@@ -68,7 +68,7 @@ const declaredParam = z
   })
   .transform(({ sources, ...param }) => ({
     ...param,
-    sources: sources ?? [param.plane === 'graphql_arg' ? ('graphql' as const) : 'html_form'],
+    sources: sources ?? (param.plane === 'graphql_arg' ? (['graphql'] as const) : []),
   }))
 /** A row saved before it kept what the target answered: the name was sent, and nothing says a request with it was served. */
 const sentParam = z.strictObject({ ...paramFields, explored: z.boolean().default(false) })

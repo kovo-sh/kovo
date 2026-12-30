@@ -60,6 +60,8 @@ export interface SwarmFloorPersona extends TypedPersonaPrivilege {
   readonly signIn?: PersonaSignInSurface
   /** The grant persona's vault custody policy (`personaCustodyOf`); absent = `shared_any` (no sidecar declared one). */
   readonly custody?: PersonaCustodyPolicy
+  /** The host vault holds a usable enrolled TOTP factor for the persona (never the seed); absent = none attested. */
+  readonly hasStepUpFactor?: boolean
 }
 
 /** The run ledger's brokered-send tallies and per-oracle confirmations. */

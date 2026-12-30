@@ -423,13 +423,13 @@ test('live session heads have deterministic SHA-256 prefixes across run facts', 
     repo: { rootDir: '/repos', readSlice: async () => '' },
     personas: [
       ...promptRuntime.personas!,
-      { id: 'second', authenticated: true, tenant: 'tenant-b', role: 'owner' },
+      { id: 'second', authenticated: true, tenant: 'tenant-b', role: 'owner', hasStepUpFactor: true },
     ],
     kernel: { listOracles: () => oracleNames.slice(1) },
   }
   const expected = {
-    root: '5c1d87b05dc31f3901ab0f4f9f41829f7f2f6b7bd21b6ad4c51b9f72756a41f5',
-    child_verify: 'ed08f9e9bfc3a7aa7ea8edc5561cb6afee90b4f6de5632de62f3ca2131de67e5',
+    root: '1a822221c2b51d45321ce18f045d0c1927e0e2f7bc892908f0fd9585739cf58f',
+    child_verify: '1274738b201e88b230b6dec90b16daae251261509796039333c73fb53db71833',
   }
   const split = (prompt: string) => {
     const [head, facts] = prompt.split('\nRun facts:\n')
@@ -2266,7 +2266,7 @@ test('Check 33: the Web Response surface is ONE contract across the runtime view
   }
 })
 
-test('Check 34: stepUpFactor is ONE contract across the host mint table, kovo.d.ts and the swarm preamble', () => {
+test('Check 34: stepUpFactor is ONE contract across the host mint table, kovo.d.ts and the enrolled-run facts', () => {
   const [host, sdk] = [SDK_MINT_SPECS.stepUpFactor, SDK_SURFACE_SPEC.mints.stepUpFactor]
   assert.equal(host.returns, 'handle')
   assert.deepEqual([sdk.opts, sdk.optsRequired], ['{ persona: string; decoy?: boolean }', true])
@@ -2274,8 +2274,21 @@ test('Check 34: stepUpFactor is ONE contract across the host mint table, kovo.d.
   assert.ok(renderKovoSdkDts().includes(`stepUpFactor: { opts: ${sdk.opts}; returns: KovoMintHandle }`))
   const mintsLine = CODING_SWARM_PROOF_API_PREAMBLE.split('\n').find(l => l.startsWith('- Mints:')) ?? ''
   assert.match(mintsLine, /second options argument: .*'stepUpFactor'/)
-  for (const call of ["kovo.mint('stepUpFactor', { persona: alice.id })", 'decoy: true'])
-    assert.ok(CODING_SWARM_PROOF_API_PREAMBLE.includes(call), call)
+  // The call recipe is a run fact: only a run whose vault holds an enrolled factor can use the mint.
+  const factsOf = (kind: (typeof sessionKinds)[number], hasStepUpFactor: boolean) => {
+    const personas = [{ id: 'enrolled', authenticated: true, tenant: 'tenant-a', role: 'member', hasStepUpFactor }]
+    const facts = buildWorkerSystemPrompt({ ...promptRuntime, personas }, promptOrigin, kind).split('\nRun facts:\n')[1]
+    assert.ok(facts, kind)
+    return facts
+  }
+  for (const call of ["kovo.mint('stepUpFactor', { persona: <id> })", 'decoy: true']) {
+    assert.equal(CODING_SWARM_PROOF_API_PREAMBLE.includes(call), false, call)
+    for (const kind of sessionKinds) {
+      assert.ok(factsOf(kind, true).includes(call), `${kind}: ${call}`)
+      assert.equal(factsOf(kind, false).includes(call), false, `${kind}: ${call}`)
+    }
+  }
+  assert.equal(CODING_SWARM_PROOF_API_PREAMBLE.includes("kovo.mint('stepUpFactor'"), false)
 })
 
 test('Check 34b: webauthnKeypair is ONE contract across the host mint table, kovo.d.ts and the swarm preamble', () => {

@@ -186,7 +186,7 @@ function run(ledger = new RunSurfaceLedger()) {
   const cells = (op: string): string[] =>
     row(op)
       .split('\t')
-      .filter(c => c.startsWith('unsent=') || c.startsWith('unreadRequests='))
+      .filter(c => c.startsWith('unsentParams=') || c.startsWith('unreadRequests='))
   return { adapter, ledger, post, rows, row, cells }
 }
 
@@ -198,14 +198,14 @@ describe('an operation a spec declares', () => {
     const s = run()
     s.adapter.seedDeclaredRoutes(specRows())
     assert.deepEqual(s.cells(ITEM), [
-      'unsent=query:sortBy,header:x-trace,body:title,body:sortBy,body:meta.{source,locale,tz}',
+      'unsentParams=query:sortBy,header:x-trace,body:title,body:sortBy,body:meta.{source,locale,tz}',
     ])
     await s.post('/items/7', json({ sortBy: VALUE, meta: { source: VALUE } }))
     assert.deepEqual(s.cells(ITEM), [
-      'unsent=query:sortBy,header:x-trace,body:title,body:meta.{locale,tz}',
+      'unsentParams=query:sortBy,header:x-trace,body:title,body:meta.{locale,tz}',
     ])
     await s.post('/items/7?sortBy=asc', json({ meta: { locale: VALUE } }))
-    assert.deepEqual(s.cells(ITEM), ['unsent=header:x-trace,body:title,body:meta.tz'])
+    assert.deepEqual(s.cells(ITEM), ['unsentParams=header:x-trace,body:title,body:meta.tz'])
   })
 
   it('has the row of an operation that declares none, plus what was only explored, once all were sent', async () => {
@@ -258,7 +258,7 @@ describe('an operation a spec declares', () => {
     assert.match(s.cells(MOUNTED).join(), /query:sortBy,header:x-trace,body:title/)
     await s.post('/api/items/7?sortBy=asc', json({ title: VALUE }))
     assert.deepEqual(s.cells(MOUNTED), [
-      'unsent=header:x-trace,body:sortBy,body:meta.{source,locale,tz}',
+      'unsentParams=header:x-trace,body:sortBy,body:meta.{source,locale,tz}',
     ])
   })
 })
@@ -276,11 +276,11 @@ describe('operations a schema or a form declares', () => {
     )
     await s.post('/graphql', json({ query: '{ me }' }))
     assert.deepEqual(s.cells(UPDATE), [
-      'unsent=graphql_arg:id,graphql_arg:input.{title,ownerId,visibility}',
+      'unsentParams=graphql_arg:id,graphql_arg:input.{title,ownerId,visibility}',
     ])
     const query = `mutation M($i: ItemInput!) { updateItem(id: "7", input: $i) archiveItem(reason: "x") }`
     await s.post('/graphql', json({ query, variables: { i: { title: VALUE } } }))
-    assert.deepEqual(s.cells(UPDATE), ['unsent=graphql_arg:input.{ownerId,visibility}'])
+    assert.deepEqual(s.cells(UPDATE), ['unsentParams=graphql_arg:input.{ownerId,visibility}'])
     assert.deepEqual(s.cells('POST /graphql#gql:mutation:archiveItem'), [])
     await s.post('/graphql', json({ query: 'mutation { updateItem(' }))
     assert.equal(s.cells(UPDATE).length, 1, 'an unparsed document names no root field')
@@ -290,11 +290,11 @@ describe('operations a schema or a form declares', () => {
     const s = run()
     await s.post('/form', { method: 'GET' })
     assert.deepEqual(s.cells('POST /settings'), [
-      'unsent=body:title,body:perm[:id],body:visibility',
+      'unsentParams=body:title,body:perm[:id],body:visibility',
     ])
     const headers = { 'content-type': 'application/x-www-form-urlencoded' }
     await s.post('/settings', { headers, body: `title=${VALUE}` })
-    assert.deepEqual(s.cells('POST /settings'), ['unsent=body:perm[:id],body:visibility'])
+    assert.deepEqual(s.cells('POST /settings'), ['unsentParams=body:perm[:id],body:visibility'])
     await s.post('/settings', { headers, body: `visibility=x&perm[${EMAIL}]=1` })
     assert.deepEqual(s.cells('POST /settings'), [])
   })
@@ -329,7 +329,7 @@ describe('what is kept', () => {
     const resumed = resumedAs(read.surface)
     for (const op of [ITEM, 'POST /settings']) assert.deepEqual(resumed.cells(op), s.cells(op))
     assert.deepEqual(s.cells('POST /settings'), [
-      'unsent=body:perm[:id],body:visibility',
+      'unsentParams=body:perm[:id],body:visibility',
       'unreadRequests=1',
     ])
     const prior = asPriorRun(read.surface)

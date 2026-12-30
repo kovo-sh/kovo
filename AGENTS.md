@@ -34,9 +34,9 @@
 ## Communication & design docs
 
 - **Plain engineering English for all human writing:** applies to every human-facing artifact—docs, PRs, design proposals, reviews, and summaries. Write for a capable software engineer unfamiliar with security jargon or Kovo internals. Fewer words win: cut throat-clearing, state each idea once, and explain what actually happens instead of using internal shorthand (`K6`, `B1–B11`, `egress`, `taint`, `abstain`, `$0`, `R3-05`, `clean-twin fuzzing`).
-- **Human-facing docs & web pages:** follow [`.agents/skills/writing-human-facing-docs/SKILL.md`](.agents/skills/writing-human-facing-docs/SKILL.md) — keep docs evergreen (zero hardcoded `file:line` or SHA anchors), auto-generate live catalogs and prompts from source, favor clean hairline hierarchy over nested boxes, and visually inspect both light and dark modes in Chromium before shipping.
+- **Human-facing docs & web pages:** follow [`.agents/skills/writing-human-facing-docs/SKILL.md`](.agents/skills/writing-human-facing-docs/SKILL.md).
 - **Motivating examples first (every design `.md` and proposal):** open every exploration doc, blueprint, or design proposal with **`## 1. Motivating Examples`** _above_ any architecture diagram, ADT, schema, or seam-edge table:
-  1. **Plain-English story (zero internal codes):** 2–4 sentences on a real app showing what fails today and what changes — no `K6`, `B1–B11`, or `Tier 1a/1b` jargon up front.
+  1. **Plain-English story (zero internal codes):** 2–4 sentences on a real app showing what fails today and what changes.
   2. **Concrete `BEFORE (main today)` vs. `AFTER` code/artifacts:** runnable TypeScript proof scripts, literal CLI/rejection outputs, literal agent intake packets, or real repo slices built from recorded runs (label any synthetic fill; never compare against a strawman draft).
   3. **Architecture, types, invariants, and slices go in Section 2+**, never Section 1.
 - **Clarity, unit math & honesty:** explain boundaries with a 1-line rule plus concrete real-route lists; quantify trade-offs in exact tokens, bytes, lines, or dollars; split confidence when soundness and expected lift differ; and list the irreducible **Bedrock** beside major deletions.

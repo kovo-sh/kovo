@@ -8,7 +8,7 @@ import { alternateWitnessRefsOf, ownWitnessRefOf, type StoredWitnessRef } from '
 import { assertNever } from '../../../shared/run-status.ts'
 import { drained } from '../../core/async/sliced-steps.ts'
 import { withoutAcquitted } from './acquittal-cache.ts'
-import { withoutConvicted } from './conviction-cache.ts'
+import { withoutConvicted, type DecideWithout } from './conviction-cache.ts'
 import type { LeadJudgedOutcome } from './attorney-outcomes.ts'
 import type { AttorneyBrief, BriefedCase, Tier2JudgedPass } from './attorney-runner.ts'
 import { defenseAttorneySystemPromptOf, projectDefenseCaseFile } from './case-file.ts'
@@ -26,6 +26,7 @@ import {
   type LeadWitnesses,
   type ReviewIntake,
   type SealedEffectCase,
+  type UnifiedIntakeInput,
 } from './unified-intake.ts'
 import { thinWireGapOf, type AbstainAssessment } from './verdict.ts'
 
@@ -72,6 +73,18 @@ export function witnessesOf(
   return lost === undefined
     ? { kind: 'complete', witnesses }
     : { kind: 'partial', witnesses, unreadable: [lost, ...others] }
+}
+
+/** `read` without the witnesses that sealed one of `probeExchangeIds`; `null`: no other can be argued. */
+function withoutProbes(
+  read: LeadWitnesses,
+  probeExchangeIds: ReadonlySet<string>,
+): LeadWitnesses | null {
+  if (read.kind !== 'complete') return null
+  const [first, ...others] = read.witnesses.filter(
+    ({ snapshot }) => !probeExchangeIds.has(snapshot.claims.probe),
+  )
+  return first === undefined ? null : { kind: 'complete', witnesses: [first, ...others] }
 }
 
 /** The brief of one sealed case: a function of the case and the draw alone, so nothing withheld can reach it. */
@@ -142,26 +155,35 @@ export function* prepareInSteps(pass: IntakePass, draw: HostDraw): Generator<voi
     leads: IntakePass['leads'],
     boardLeads: IntakePass['source']['boardLeads'],
   ): readonly ReviewIntake[] => {
-    const candidates = selectUnifiedReviewCandidates(
-      {
-        leads,
-        witnessesOf: lead => {
-          const witnesses = witnessesOf(pass, lead)
-          witnessesSettled += witnesses.kind === 'unreadable' ? 0 : witnesses.witnesses.length
-          return witnesses
-        },
-        observedDenialsOf: pass.observedDenialsOf,
-        effects: pass.effects,
-        authority: pass.authority,
-        secrets,
-        source: { ...source, boardLeads },
-        settledChoices,
+    const input: UnifiedIntakeInput = {
+      leads,
+      witnessesOf: lead => {
+        const witnesses = witnessesOf(pass, lead)
+        witnessesSettled += witnesses.kind === 'unreadable' ? 0 : witnesses.witnesses.length
+        return witnesses
       },
-      draw,
-    )
+      observedDenialsOf: pass.observedDenialsOf,
+      effects: pass.effects,
+      authority: pass.authority,
+      secrets,
+      source: { ...source, boardLeads },
+      settledChoices,
+    }
+    const decideWithout: DecideWithout = (lead, probeExchangeIds) => {
+      const witnesses = withoutProbes(witnessesOf(pass, lead), probeExchangeIds)
+      if (witnesses === null) return null
+      const alone = { ...input, leads: [lead], witnessesOf: () => witnesses }
+      // The close settled its choice over every witness.
+      const [decision] = selectUnifiedReviewCandidates(
+        { ...alone, settledChoices: new Map() },
+        draw,
+      )
+      return decision ?? null
+    }
     const { intakeHeadSha } = pass.repo
+    const candidates = selectUnifiedReviewCandidates(input, draw)
     const open = withoutAcquitted(candidates, intakeHeadSha, source)
-    return withoutConvicted(open, intakeHeadSha, source)
+    return withoutConvicted(open, intakeHeadSha, source, decideWithout)
   }
   const intake: ReviewIntake[] = []
   for (const lead of pass.leads) {

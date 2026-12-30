@@ -4,10 +4,7 @@ description: >-
   Canonical single-owner doctrine for designing, reviewing, and modifying Kovo's
   LLM agent harness (`src/server/engine/**`, `src/server/runtime/**`,
   `src/server/verify/coding-prove/**`). Expands the 6 Harness Design Laws
-  (preserve KV cache prefix and verbatim memory, depth over fragmentation, raw
-  host facts over cages, universal tools over crippled fallbacks, fix structural
-  causes over metric symptoms, monotonic compute scaling) with the Anti-Patterns
-  Checklist and Pre-Change Harness Review Gate.
+  with the Anti-Patterns Checklist and Pre-Change Harness Review Gate.
 ---
 
 # Harness Design Doctrine (Canonical Owner)
@@ -59,15 +56,13 @@ Every harness change is judged empirically by scaling recall without false posit
 
 ## Anti-Patterns Checklist (Reject on Sight)
 
-| Anti-Pattern                                | Failure Mode                                                                                                                                        | Required Alternative                                                                                                                                                                                                |
-| :------------------------------------------ | :-------------------------------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **Mid-history compaction**                  | Breaks KV-cache prefix (5–10× cost/latency spike) and erases working memory                                                                         | Fix call-time tool ergonomics (`rg`, `jq`, `/kovo-scratch` spill pointers); never mutate history autonomously                                                                                                       |
-| **Static budget-blind concurrency**         | Spawns $N$ cold workers on small budgets that die before reaching `prove`                                                                           | Scale concurrency dynamically from `budgetUsd`, `durationSec`/`deadlineMs`, and live `$/sec` burn rate                                                                                                              |
-| **Hardcoded framework / phase cages**       | Rigid turn cutoffs or framework-specific loops override LLM reasoning                                                                               | Surface raw host facts (`spend/budget`, `elapsed/deadline`, `turns`, `explores_since_prove`) and let the LLM decide                                                                                                 |
-| **Crippled sandbox fallbacks**              | Degraded tool stubs fail with `exit 127` or silently lose browser/scratch access                                                                    | Use the real universal container toolchain (`openWorkspace`, `rg`/`jq`/`ast-grep`, `/kovo-scratch`, `kovo.browser`)                                                                                                 |
-| **Unshared arena-vs-prod runtime adapters** | Arena benchmarks pass while production `Execution` drifts (or vice versa)                                                                           | Route arena and production through the one shared runtime spine                                                                                                                                                     |
-| **Unmeasured speculative heuristics**       | Symptom patches inflate LOC and flatten compute scaling                                                                                             | Trace the structural layer first; prove monotonic scaling at `0.0%` clean-twin FP or delete                                                                                                                         |
-| **Host repo/route partitioners**            | Host code bin-packs repos or routes into worker shards by file counts, path prefixes or size caps, splitting features the model would keep together | Publish the raw compressed repo tree (`repoTree` / `repo-tree.md`, `src/server/discovery/repo-topology.ts`) and coverage facts (`route-coverage.json`, `RouteCoverageFacts`) and let the LLM partition semantically |
+- **Mid-history compaction:** Breaks KV-cache prefix (5–10× cost/latency spike) and erases working memory. Instead: Fix call-time tool ergonomics (`rg`, `jq`, `/kovo-scratch` spill pointers); never mutate history autonomously.
+- **Static budget-blind concurrency:** Spawns $N$ cold workers on small budgets that die before reaching `prove`. Instead: Scale concurrency dynamically from `budgetUsd`, `durationSec`/`deadlineMs`, and live `$/sec` burn rate.
+- **Hardcoded framework / phase cages:** Rigid turn cutoffs or framework-specific loops override LLM reasoning. Instead: Surface raw host facts (`spend/budget`, `elapsed/deadline`, `turns`, `explores_since_prove`) and let the LLM decide.
+- **Crippled sandbox fallbacks:** Degraded tool stubs fail with `exit 127` or silently lose browser/scratch access. Instead: Use the real universal container toolchain (`openWorkspace`, `rg`/`jq`/`ast-grep`, `/kovo-scratch`, `kovo.browser`).
+- **Unshared arena-vs-prod runtime adapters:** Arena benchmarks pass while production `Execution` drifts (or vice versa). Instead: Route arena and production through the one shared runtime spine.
+- **Unmeasured speculative heuristics:** Symptom patches inflate LOC and flatten compute scaling. Instead: Trace the structural layer first; prove monotonic scaling at `0.0%` clean-twin FP or delete.
+- **Host repo/route partitioners:** Host code bin-packs repos or routes into worker shards by file counts, path prefixes or size caps, splitting features the model would keep together. Instead: Publish the raw compressed repo tree (`repoTree` / `repo-tree.md`, `src/server/discovery/repo-topology.ts`) and coverage facts (`route-coverage.json`, `RouteCoverageFacts`) and let the LLM partition semantically.
 
 ## Pre-Change Harness Review Gate
 

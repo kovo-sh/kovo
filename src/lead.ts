@@ -77,7 +77,7 @@ export interface VerificationLead {
   readonly kisSnapshotId: string
   /**
    * Every further admissible rejected attempt on the SAME operation and oracle that probed a distinct
-   * `(persona, path, RPC / GraphQL arguments)` object
+   * `(persona, path, decoded arguments)` object
    * (attempt order): the Judged pass's alternate witnesses (it argues exactly one witness per lead).
    */
   readonly alternateWitnesses: readonly WitnessRef[]
