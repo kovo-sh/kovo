@@ -41,6 +41,7 @@ import {
   probeOnlyMintsOf,
   showsMint,
 } from './probe-only-mints.ts'
+import { pathSegmentsOf } from './referent-names.ts'
 import { surelyBefore } from './state-pollution.ts'
 import { sentIdTieOf, type ObjectTie } from './wire-prior-run.ts'
 import { factScopeOf } from './verdict-facts-shared.ts'
@@ -77,10 +78,10 @@ function readTargetOf(f: KisFact): string | null {
   return stableCanonicalJson([...base, decoded.opId, args, documents])
 }
 
-/** The concrete ids a path names, each with its position. */
+/** The concrete ids a path names, each with its position; its query names none. */
 export const pathIdsOf = (f: KisFact): readonly string[] => {
   const folded = canonicalLeadOperationKey(f.method, f.path).split('/')
-  return f.path.split('/').flatMap((seg, i) => (folded[i] === ':id' ? [`${i}:${seg}`] : []))
+  return pathSegmentsOf(f.path).flatMap((seg, i) => (folded[i] === ':id' ? [`${i}:${seg}`] : []))
 }
 
 /**
@@ -108,7 +109,8 @@ function callArgsOf(f: KisFact, decoded: DecodedRequest): readonly (readonly [st
 /**
  * `read` shows the very object the write `probe` acted on: the same REST path, or the parent resource an action route
  * hangs under (`/orders/7` of `/orders/7/approve`) naming the same path ids; on a multiplexed endpoint, equal non-empty
- * arguments. One shared scalar (`page=1`, `orgId=1`) is no identity.
+ * arguments. One shared scalar (`page=1`, `orgId=1`) is no identity. A query is left out only of a path that names an id:
+ * `/doc?id=7` and `/doc?id=8` may be two objects.
  */
 function readsActedObject(read: KisFact, probe: KisFact): boolean {
   if (read.origin !== probe.origin) return false
@@ -117,9 +119,10 @@ function readsActedObject(read: KisFact, probe: KisFact): boolean {
   if (mine.transport === 'rest') {
     if (read.path === probe.path) return true
     const ids = pathIdsOf(read)
+    const [shown, acted] = [read, probe].map(f => pathSegmentsOf(f.path).join('/')) as [string, string]
     return (
       ids.length > 0 &&
-      probe.path.startsWith(`${read.path}/`) &&
+      (acted === shown || acted.startsWith(`${shown}/`)) &&
       isDeepStrictEqual(ids, pathIdsOf(probe))
     )
   }
