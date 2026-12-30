@@ -55,11 +55,11 @@ function rootOver(dirs: readonly string[] = []) {
     const out = ledger.recordExchange({ origin: A, ...spelled(op), ...by, ...round })
     assert.equal(out.kind, 'recorded')
   }
-  const prove = (op: string): void => {
+  const prove = (op: string, persona = 'mia'): void => {
     const verdict = { kind: 'kernel_judged', outcome: 'enforced_control' } as const
     const by = {
       oracle: 'intra_tenant_rbac',
-      persona: 'mia',
+      persona,
       verdict,
       reasonCode: 'public_operation_veto',
     }
@@ -251,11 +251,18 @@ describe('the open_work segment', () => {
     }
     answer('DELETE /items/7', 'mia', 204)
     answer('GET /denied', 'mia', 403)
-    assert.equal(openWork(), 'untried_2xx_writes=2')
+    assert.equal(openWork(), 'untried_2xx_writes=2 unsettled_2xx_writes=2 unproved_2xx_reads=1')
     prove('DELETE /items/7')
-    assert.equal(openWork(), 'untried_2xx_writes=1')
+    assert.equal(openWork(), 'untried_2xx_writes=1 unsettled_2xx_writes=1 unproved_2xx_reads=1')
     prove('POST /items')
-    assert.equal(openWork(), null, 'the served read left open is no open work')
+    assert.equal(
+      openWork(),
+      'unsettled_2xx_writes=1 unproved_2xx_reads=1',
+      'max was served and never judged there',
+    )
+    prove('POST /items', 'max')
+    for (const p of ['mia', 'max']) prove('GET /items', p)
+    assert.equal(openWork(), null)
     assert.deepEqual(launched, [], 'the host starts no worker')
   })
 
@@ -271,7 +278,7 @@ describe('the open_work segment', () => {
       for (const name of names) answer(`POST /${name}`, 'mia', 201)
       const line = openWork() ?? assert.fail('writes are open')
       assert.ok(!line.includes('\n') && !line.includes('src/'), line)
-      assert.equal(line, `untried_2xx_writes=${count}`)
+      assert.equal(line, `untried_2xx_writes=${count} unsettled_2xx_writes=${count}`)
       return line.replaceAll(/\d+/g, 'N')
     }
     assert.equal(over(400), over(40))

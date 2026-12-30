@@ -1,7 +1,7 @@
 /** Finds the run folders below a root, however deep a benchmark put them. Only reads folder listings. */
 import { lstatSync, readdirSync } from 'node:fs'
 import { basename, dirname, join, relative, sep } from 'node:path'
-import { CLEANED_MARKER } from './redact-copy.ts'
+import { CLEANED_MARKER } from './run-copy.ts'
 
 const RUN_DB = 'kovo.sqlite'
 

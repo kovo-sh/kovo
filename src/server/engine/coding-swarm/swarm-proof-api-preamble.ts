@@ -61,28 +61,27 @@ Source-to-live discovery: resolve ids the advisory surface index lacks in an exp
 collection reads; the page and its <script src> bundles).
 Proofs: mark the ONE probe once, in awaited blocks that run in this order, no oracle or slot names:
   await kovo.setup(fn)   await kovo.control(fn)   await kovo.probe(fn, { observe?, witness?, params? })
-  setup: creates the record under test and returns it; every kovo.probe thunk receives what it returned.
-  control: the permitted or benign counterpart the probe is compared with: one request, or one newPage() visit.
-  probe: the ONE request under test, or the write that plants a payload plus the newPage() visit that renders it.
-  observe: the owner's read, run right before and after the probe.
+  setup: creates and returns the record under test; every kovo.probe thunk receives it.
+  control: the probe's permitted or benign counterpart: one request, or one newPage() visit.
+  probe: the ONE request under test, or the write planting a payload plus the newPage() visit that renders it.
+  Its CSRF token GET may come first. Returns { probe, control, before, after }, a Response or null each.
+  observe: the owner's read right before and after the probe.
   The host sends the anonymous, third-tenant and owner-read controls itself. Shape:
   await kovo.setup(async () =>
     (await (await alice.fetch('/api/items', { method: 'POST', json: {} })).json()) as { id: string })
   await kovo.probe(made => alice.fetch('/api/items/' + made.id))
-  Races: omit kovo.control when the probe calls kovo.sync, the host replays the arms one by one as the control:
+  Races: omit kovo.control when the probe calls kovo.sync, the host replays the arms serially as the control:
   await kovo.probe(made => kovo.sync([() => owner.fetch(...), () => owner.fetch(...)]), { observe: made => owner.fetch(...) })
-  setup runs again for that replay, so read made from the thunk's argument, never an outer const.
+  setup reruns for that replay: read made from the thunk argument, never an outer const.
   Queued job (202): await kovo.settle(() => owner.fetch(jobUrl), { windowMs: 5000, until: async r => (await r.json()).done })
-  The host settles through the one oracle its sealed facts admit; fails closed when several confirm
-  (ambiguous_multi_oracle).
+  The host settles through the one oracle its sealed facts admit; several fail closed (ambiguous_multi_oracle).
   Omit witness unless the round is one of these (shape: { kind } only):
-  - 'handle_squat': the attacker pre-claimed a handle before the victim used it
+  - 'handle_squat': the attacker claimed a handle before the victim
   - 'identity_binding': a link / invite binds the caller to another principal
   - 'self_grant': the probe raises its own role or permissions
-  - 'secondary_fk': the probe writes a reference to another tenant's object
-  - 'field_scope': the probe reaches an out-of-scope field on an object it may access
-  - 'protocol_state': parallel probes overrun a one-use or counted limit, or the probe skips or reorders a
-    required step
+  - 'secondary_fk': the probe references another tenant's object
+  - 'field_scope': the probe reaches a forbidden field of an object it may access
+  - 'protocol_state': probes overrun a one-use or counted limit, or skip or reorder a required step
   - 'browser_exec': a payload's __kovoAttestExecution(nonce) runs in a host visit; nonce: kovo.mint('browserExecNonce')
   - 'oob_custody': a kovo.mint('oobCanary') value reaches the host's OOB listener
   - 'timing_dose': a kovo.mint('timingDose', opts) delay the response time tracks

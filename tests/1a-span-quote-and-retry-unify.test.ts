@@ -8,6 +8,7 @@
 import assert from 'node:assert/strict'
 import { describe, test, type TestContext } from 'node:test'
 import { TIER2_JUDGED_EVENT } from '../src/server/orchestration/run-session-judged.ts'
+import { fitProbe } from '../src/server/verify/policy-corroboration/span-claim-probe-fit.ts'
 import { defenseCaseDocOf } from '../src/server/verify/policy-corroboration/case-file.ts'
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
 import {
@@ -196,18 +197,16 @@ describe('5. what counts as a quote of the evidence', () => {
     }),
   )
   assert.ok(probe !== null)
-  const texts = quotableTextsOf({
-    review: {
-      kind: 'sealed_effect',
-      probe: { ...probe, response: { kind: 'full', text: BODY } },
-    },
-    citedSpans: [
+  const answered = { ...probe, response: { kind: 'full', text: BODY } } as const
+  const texts = quotableTextsOf(
+    [
       {
         ...{ path: 'src/a.js', startLine: 3, endLine: 4, role: 'restriction' },
         text: 'if (!user.canRead) [masked]\n  throw new Denied()',
       },
     ],
-  })
+    fitProbe(answered, 0, [], 'standard').json,
+  )
 
   test('CLEAN: a faithful copy is held, however it was spaced, numbered or escaped', () => {
     for (const quote of [

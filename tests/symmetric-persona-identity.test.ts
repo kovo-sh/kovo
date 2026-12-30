@@ -27,7 +27,7 @@ import {
   type SpanClaimProbe,
 } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import { fitProbe } from '../src/server/verify/policy-corroboration/span-claim-probe-fit.ts'
-import { authorityFlipReader } from '../src/server/verify/policy-corroboration/state-pollution.ts'
+import { authorityFlipReader } from '../src/server/verify/policy-corroboration/authority-flips.ts'
 import {
   decodeCustodyPlane,
   sanitizeCustodyPlane,
@@ -352,7 +352,7 @@ describe('4. the claim check keeps who a party is', () => {
     timeline: [...probe.timeline, { ...prior, response: text(chars) }],
   })
   const fitted = (probe: SpanClaimProbe) => {
-    const fit = fitProbe(probe, 0, [])
+    const fit = fitProbe(probe, 0, [], 'standard')
     assert.ok(fit.kind === 'bodies_cut')
     return { notice: fit.notice.join(' '), shown: JSON.parse(fit.json) as SpanClaimProbe }
   }
@@ -364,10 +364,10 @@ describe('4. the claim check keeps who a party is', () => {
     assert.deepEqual(shown.ownerIdentity, base.ownerIdentity)
     const log = shown.timeline.at(-1)!
     assert.ok('response' in log && log.response.kind === 'cut' && log.response.text.length > 0)
-    assert.ok(notice.includes('each recorded body of a slot=prior step, so'), notice)
+    assert.ok(notice.includes('characters of each recorded body.'), notice)
   })
 
-  test('identity reads are cut next, and the probe own exchange last', () => {
+  test('a giant identity read is cut without shortening the probe own exchange', () => {
     const [read] = base.actorIdentity
     const huge = { ...read!, response: text(2 * SPAN_CLAIM_REQUEST_MAX_BYTES) }
     const identity = fitted(withPrior({ ...base, actorIdentity: [huge] }, 10))

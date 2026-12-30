@@ -228,7 +228,7 @@ const specOf = (key: SourceFactKey): AdjudicationFactSpec => ADJUDICATION_FACT_S
 type ConvictionPremise = Pick<ReviewPremise, 'operation' | 'effectPlane'>
 
 /** Whether a conviction under this premise may state `value` for `key` (the ONE host truth table every site reads). */
-function valueConvicts(
+export function valueConvicts(
   key: SourceFactKey,
   value: string,
   { operation, effectPlane }: ConvictionPremise,
@@ -255,6 +255,18 @@ function valueConvicts(
 }
 export const basisConvicts = (basis: RestrictionBasis, premise: ConvictionPremise): boolean =>
   valueConvicts('restrictionBasis', basis, premise)
+
+/**
+ * The `restrictionBasis` values a review under this premise offers: each one a conviction may rest on here, and each one that
+ * describes an unrestricted access. One that convicts only under another premise (a write restriction on a read the host
+ * decoded, a stored sink the host never saw run) describes nothing here.
+ */
+export const offeredBasesOf = (premise: ConvictionPremise): readonly RestrictionBasis[] =>
+  RESTRICTION_BASES.filter(
+    basis =>
+      basisConvicts(basis, premise) ||
+      ADJUDICATION_FACT_SPECS.restrictionBasis.values[basis].convicts === 'never',
+  )
 
 const definitionsOf = (key: SourceFactKey): string =>
   Object.entries(specOf(key).values)

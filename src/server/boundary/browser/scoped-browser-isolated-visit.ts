@@ -553,7 +553,7 @@ export async function runIsolatedVisit(
       )
     // Passive diagnostic only: a nonce-bearing dialog is logged, never attested; no script listener, so host-dismissed.
     attachPassiveDialogObserver(page, {
-      nonces: [attestor.nonce],
+      nonces: () => [attestor.nonce],
       onNonceSeen: seen => recordDialogNonceSeen(secondOrderStorage, req.runId ?? null, seen),
       onListenerError: reportDialogSettleFailure,
     })

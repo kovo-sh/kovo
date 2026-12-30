@@ -234,6 +234,7 @@ function countReview(session: Tier2JudgedSession, summary: PassSummary): void {
   const { consistent, contradicted, not_established, decode_failed } = summary.spanClaims
   trace.count('policy.review.effect.state_delta', state_delta)
   trace.count('policy.review.effect.disclosure', disclosure)
+  trace.count('policy.review.effect.authority_gain', summary.effects.authority_gain)
   trace.count('policy.review.effect.stored_sink_execution', stored_sink_execution)
   trace.count(
     'policy.review.effect.admin_equals_member_identical_body',
@@ -405,9 +406,10 @@ export const observedDenialsReaderOf = (
     ...{ flips: evidence.authority.flips, readExchange: evidence.readExchange },
   })
 
-export const sealedEffectsOf = ({ run, graph }: Tier2JudgedSession): SealedEffectSource => ({
+/** No sensor reports beside the capsules: a DB bracket is sealed in the capsule it was read around (`db-row-effect.ts`). */
+export const sealedEffectsOf = ({ run }: Pick<Tier2JudgedSession, 'run'>): SealedEffectSource => ({
   runId: run.id,
-  port: graph.storage.sealedEffectFacts.port(),
+  port: { kind: 'wire_only' },
 })
 
 /** `open` with one lead per probe exchange its review would argue, and what each kept lead is argued on. Records nothing. */

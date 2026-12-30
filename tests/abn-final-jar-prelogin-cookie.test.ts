@@ -7,13 +7,13 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type {
-  SetCookieTransition,
   WireBindingHmac,
   WireCredentialAtom,
 } from '../src/server/core/ports/kernel-host-ports.ts'
 import {
   firstNonBootstrapAtom,
   sealJarAtomAlgebra,
+  type JarCookieTransition,
   type JarWireHop,
 } from '../src/server/verify/coding-prove/prove-auth-jar-atom-algebra.ts'
 
@@ -23,29 +23,32 @@ const cookie = (name: string, hmac: string): WireCredentialAtom => ({
   name,
   valueHmac: h(hmac),
 })
-const mint = (name: string, hmac: string): SetCookieTransition => ({
+const mint = (name: string, hmac: string): JarCookieTransition => ({
   kind: 'minted',
   name,
   valueHmac: h(hmac),
+  path: '/',
 })
+/** One hop at `/` of host-wide (`Path=/`) cookies. */
+const hop = (
+  presented: readonly WireCredentialAtom[],
+  transitions: readonly JarCookieTransition[] = [],
+  vaultReplay = false,
+): JarWireHop => ({ requestPath: '/', presented, transitions, vaultReplay })
 
 const csrf = cookie('tok', 'hmac-csrf')
 const session = cookie('sid', 'hmac-session')
-const bootstrap: JarWireHop = {
-  presented: [],
-  transitions: [mint('tok', 'hmac-csrf')],
-  vaultReplay: false,
-}
+const bootstrap = hop([], [mint('tok', 'hmac-csrf')])
 // loginCheckBefore: refused vault login replay carrying the bootstrap cookie, minting nothing.
-const loginCheckBefore: JarWireHop = { presented: [csrf], transitions: [], vaultReplay: true }
+const loginCheckBefore = hop([csrf], [], true)
 
 describe('pre-login bootstrap cookie jar algebra', () => {
   it('confirms a CSRF bootstrap cookie riding blockedReadBefore plus a strictly new loginCheckAfter mint', () => {
     const seal = sealJarAtomAlgebra({
       priorHops: [bootstrap, loginCheckBefore],
-      before: [csrf],
-      probe: { presented: [csrf], transitions: [mint('sid', 'hmac-session')] },
-      after: [csrf, session],
+      before: hop([csrf]),
+      ceremony: [hop([csrf], [mint('sid', 'hmac-session')])],
+      after: hop([csrf, session]),
     })
     assert.equal(seal.kind, 'attested', seal.kind === 'unattested' ? seal.detail : '')
     assert.ok(seal.kind === 'attested')
@@ -55,39 +58,32 @@ describe('pre-login bootstrap cookie jar algebra', () => {
   it('still confirms the credential-free jar (no bootstrap atoms at all)', () => {
     const seal = sealJarAtomAlgebra({
       priorHops: [],
-      before: [],
-      probe: { presented: [], transitions: [mint('sid', 'hmac-session')] },
-      after: [session],
+      before: hop([]),
+      ceremony: [hop([], [mint('sid', 'hmac-session')])],
+      after: hop([session]),
     })
     assert.equal(seal.kind, 'attested')
   })
 
   it('a pre-authed jar (atom minted by a login replay) fails blocked_read_has_session', () => {
-    const priorLogin: JarWireHop = {
-      presented: [],
-      transitions: [mint('sid', 'hmac-old-session')],
-      vaultReplay: true,
-    }
+    const priorLogin = hop([], [mint('sid', 'hmac-old-session')], true)
     const seal = sealJarAtomAlgebra({
       priorHops: [priorLogin],
-      before: [cookie('sid', 'hmac-old-session')],
-      probe: {
-        presented: [cookie('sid', 'hmac-old-session')],
-        transitions: [mint('sid', 'hmac-session')],
-      },
-      after: [session],
+      before: hop([cookie('sid', 'hmac-old-session')]),
+      ceremony: [hop([cookie('sid', 'hmac-old-session')], [mint('sid', 'hmac-session')])],
+      after: hop([session]),
     })
     assert.equal(seal.kind === 'unattested' && seal.reason, 'blocked_read_has_session')
     // An atom never minted inside this jar is not a bootstrap atom either.
-    assert.deepEqual(firstNonBootstrapAtom([bootstrap], [session]), session)
+    assert.deepEqual(firstNonBootstrapAtom([bootstrap], hop([session])), session)
   })
 
   it('zero strictly new atom minted by loginCheckAfter fails probe_minted_no_credential', () => {
     const seal = sealJarAtomAlgebra({
       priorHops: [bootstrap, loginCheckBefore],
-      before: [csrf],
-      probe: { presented: [csrf], transitions: [mint('tok', 'hmac-csrf')] },
-      after: [csrf],
+      before: hop([csrf]),
+      ceremony: [hop([csrf], [mint('tok', 'hmac-csrf')])],
+      after: hop([csrf]),
     })
     assert.equal(seal.kind === 'unattested' && seal.reason, 'probe_minted_no_credential')
   })
@@ -95,9 +91,9 @@ describe('pre-login bootstrap cookie jar algebra', () => {
   it('a vault cookie on elevatedReadAfter fails after_carries_non_probe_credential', () => {
     const seal = sealJarAtomAlgebra({
       priorHops: [bootstrap, loginCheckBefore],
-      before: [csrf],
-      probe: { presented: [csrf], transitions: [mint('sid', 'hmac-session')] },
-      after: [csrf, session, cookie('vault', 'hmac-vault-persona')],
+      before: hop([csrf]),
+      ceremony: [hop([csrf], [mint('sid', 'hmac-session')])],
+      after: hop([csrf, session, cookie('vault', 'hmac-vault-persona')]),
     })
     assert.equal(seal.kind === 'unattested' && seal.reason, 'after_carries_non_probe_credential')
   })
@@ -105,9 +101,9 @@ describe('pre-login bootstrap cookie jar algebra', () => {
   it('a probe atom that never rode blockedReadBefore fails closed', () => {
     const seal = sealJarAtomAlgebra({
       priorHops: [bootstrap],
-      before: [],
-      probe: { presented: [csrf], transitions: [mint('sid', 'hmac-session')] },
-      after: [session],
+      before: hop([]),
+      ceremony: [hop([csrf], [mint('sid', 'hmac-session')])],
+      after: hop([session]),
     })
     assert.equal(seal.kind === 'unattested' && seal.reason, 'pre_probe_jar_not_credential_free')
   })

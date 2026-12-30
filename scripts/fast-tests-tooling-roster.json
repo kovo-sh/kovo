@@ -5,7 +5,6 @@
       "spawns",
       "slow"
     ],
-    "tests/brief-lease-caller-gap.test.ts": [],
     "tests/check-contract-change-history.test.ts": [
       "spawns",
       "slow"

@@ -618,10 +618,10 @@ export interface ShardReport {
 }
 
 /**
- * Wall-clock hang guard for a `before()` hook that does a whole suite's work. node:test applies the runner's per-case
- * `--test-timeout` (25s in `run-fast-tests`) to hooks too, so a loaded host cancelled the shard's `before()` mid-run
- * even though no cell hung. An explicit hook timeout overrides that default; the runner's per-file kill stays the
- * outer bound. This is never a performance gate — `checkShardBudget` is.
+ * Wall-clock hang guard for a `before()` hook that does a whole suite's work. node:test applies a runner's per-case
+ * `--test-timeout` (merge-stream.sh, ci-heal-local-verify.mts; `run-fast-tests` sets none for backend files) to hooks
+ * too, so a loaded host cancelled the shard's `before()` mid-run even though no cell hung. An explicit hook timeout
+ * overrides that default; the runner's per-file kill stays the outer bound. This is never a performance gate — `checkShardBudget` is.
  */
 export const SUITE_HOOK_HANG_GUARD_MS = 180_000
 

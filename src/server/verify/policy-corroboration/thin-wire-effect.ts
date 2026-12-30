@@ -5,7 +5,8 @@
  *
  * Refused as a live effect:
  *   - `anonymous_public_object`: an access-control / tenancy claim on an object a sealed anonymous fact was served;
- *   - `db_sensor_confirmed_noop`: a clean, complete DB sensor bracket saw the write change no row;
+ *   - `db_sensor_confirmed_noop`: a sensor bound to the run attests that the write changed no row (a capsule's
+ *     own bracket reads too few rows to say so, `db-row-effect.ts`);
  *   - `own_object_disclosed`: an access-control / tenancy claim where the only host mint in the served body is the
  *     actor's own, or the owner's anchor write assigned one of the actor's distinctive host-attested identifiers
  *     (`to=<actor login>`, `prober-recipient.ts`; a purely numeric id may be a count, so it vetoes nothing): the object was addressed to the actor (a disclosure only: a write or delete that changed
@@ -28,12 +29,15 @@
  *     ordinary `2xx` body, so it settles nothing and is reviewed from source alone (Tier 3). A `state_delta` of such a claim
  *     is a `bare_delta` for the same reason: a safe implementation persists an ordinary write too, whoever reads it back and
  *     whichever plane attests it;
+ *   - `authority_gain`: an access-control write that only answered a success status, and after which a principal it had
+ *     refused was served the same read (`authority-gain.ts`), every other write of the run excluded. Where another write may
+ *     explain the change as well, the witness is polluted instead;
  *   - `served_only`: a success status and nothing else. A silent zero-row `200` / `204` looks exactly like a persisted
  *     write, whatever its own body echoes, so it is reviewed from source alone (Tier 3), never as Tier 2. Only a sensor's
  *     `db_row_mutation` upgrades it. An access-control write that only the prober's own readback shows is one too: a route
  *     that ignores the id it was sent and writes the caller's own row looks the same. A claim on a sink (`effectPlane: 'sink_boundary'`) is never more than this: neither
  *     its answer nor a changed row shows that the input reached the sink, and an unchanged row refutes nothing. The one
- *     exception is `stored_sink_execution`: the host itself saw the stored input run (`isOutrankedStoredExecution`).
+ *     exception is `stored_sink_execution`: the host itself saw the stored input run (`isCrossPrincipalStoredExecution`).
  *     A claim on a cross-site page (`'cross_site_boundary'`) keeps every refusal of a state claim, and what is left of it is
  *     never more than this either: a same-site write or read shows no cross-site one.
  *
@@ -45,6 +49,7 @@ import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import {
   settleDbEffect,
   type DbEffectBearing,
+  type DbEffectSettlement,
   type DisclosureBearing,
   type MintCarrier,
   type SealedDbEffectPort,
@@ -54,20 +59,23 @@ import { foldStatus, outcomeIsOk } from '../../protocol/wire-outcome.ts'
 import type { RouteEffectPlane } from '../coding-prove/oracle-spec-row-helpers.ts'
 import { routeEffectPlaneOf } from '../coding-prove/prove-oracle-routing.ts'
 import { mayHaveLandedWrite } from '../coding-prove/support/wire-reading.ts'
-import { isOutrankedStoredExecution } from '../leads/stored-sink-outranked-writer.ts'
+import { isCrossPrincipalStoredExecution } from '../leads/stored-sink-outranked-writer.ts'
 import {
   kisOracleIdentityOf,
   type KernelInputSnapshotV1,
   type KisFact,
 } from '../replay/kernel-input-snapshot.ts'
 import { anonymousWriteEffectOf } from './anonymous-write-effect.ts'
+import { authorityGainEffectOf, contestedGainOf, type AuthorityGain } from './authority-gain.ts'
 import { counterpartyWitnessOf } from './counterparty-witness.ts'
+import { dbRowEffectOf } from './db-row-effect.ts'
 import { opaqueMintCarrierOf } from './opaque-mint-carrier.ts'
 import { anchorAddressingOf } from './prober-recipient.ts'
 import { carriesCounterpartyMint, landedOnReadback, readbackDeltaOf } from './readback-delta.ts'
 import { redirectAcknowledgesWrite } from './redirect-acknowledgement.ts'
 import { replaysEarlierAnswer } from './replay-provenance.ts'
 import {
+  flipPollution,
   NO_RUN_AUTHORITY,
   statePollutionOf,
   type PollutionFact,
@@ -104,6 +112,8 @@ type AccessEffect =
         | { readonly kind: 'two_role_identical_body' }
     })
   | Extract<SealedEffectWitness, { kind: 'state_delta' }>
+  /** `probeExchangeId`: its cause, under the name every live effect gives the claim's probe. */
+  | (AuthorityGain & { readonly probeExchangeId: string })
 /**
  * The live effect a claim of each scope can have. A defect claim has none: its safe twin answers and persists an ordinary
  * request just the same, so no recorded effect tells the two apart.
@@ -112,7 +122,7 @@ export interface LiveEffectByScope {
   readonly access_control: AccessEffect
   readonly not_access_control: never
 }
-/** One user's stored input the host saw run as script in the browser of a principal who outranks that user. */
+/** One user's stored input the host saw run as script in the browser of another principal that user does not outrank. */
 export interface StoredSinkExecutionWitness {
   readonly kind: 'stored_sink_execution'
   /** The viewer's page load. */
@@ -330,8 +340,33 @@ export function settleWitnessEffect(
   effects: SealedEffectSource,
   run: RunAuthority,
 ): WitnessSettlement {
-  const pollution = statePollutionOf(snapshot, run)
-  return { wire: settledWireOf(snapshot, effects, pollution), pollution }
+  const obtained = obtainedEffectOf(snapshot, effects)
+  const { settled, contested } = withAuthorityGain(snapshot, obtained, run)
+  const pollution = statePollutionOf(snapshot, run) ?? contested
+  return { wire: settledWireOf(snapshot, settled, pollution), pollution }
+}
+
+/**
+ * A write whose own answer and readbacks show nothing may still have given somebody access: `settled` rests on that gain, or
+ * `contested` names the run's flip that another write may explain as well.
+ */
+function withAuthorityGain(
+  snapshot: KernelInputSnapshotV1,
+  settled: ObtainedSettlement,
+  run: RunAuthority,
+): { readonly settled: ObtainedSettlement; readonly contested: PollutionFact | null } {
+  const probe = probeOf(snapshot)
+  if (settled.kind !== 'source_only' || probe === undefined) return { settled, contested: null }
+  const input = { snapshot, probe, record: run.record() }
+  const gain = authorityGainEffectOf(input)
+  if (gain !== null) {
+    const effect = { ...gain, probeExchangeId: gain.causeExchangeId }
+    return { settled: { kind: 'obtained', effect, bearing: settled.bearing }, contested: null }
+  }
+  const flip = run.pollution === 'set_aside' ? null : contestedGainOf(input)
+  if (flip === null) return { settled, contested: null }
+  const others = flip.writesBetween.filter(id => id !== probe.exchangeId)
+  return { settled, contested: flipPollution(flip, others) }
 }
 
 /** The wire settlement of a capsule read on its own, with no run recorded around it (offline replays). */
@@ -343,10 +378,9 @@ export const thinWireEffectOf = (
 /** Refused, reviewable on the live effect, or reviewable from source alone. */
 function settledWireOf(
   snapshot: KernelInputSnapshotV1,
-  effects: SealedEffectSource,
+  settled: ObtainedSettlement,
   pollution: PollutionFact | null,
 ): ThinWireSettlement {
-  const settled = obtainedEffectOf(snapshot, effects)
   if (settled.kind === 'refused') return settled
   if (isAddressedToProber(snapshot, settled))
     return refuse(
@@ -479,13 +513,13 @@ function obtainedEffectOf(
   const { plane } = claimAxesOf(snapshot)
   switch (plane) {
     case 'sink_boundary':
-      if (isOutrankedStoredExecution(snapshot))
+      if (isCrossPrincipalStoredExecution(snapshot))
         return {
           kind: 'obtained',
           effect: { kind: 'stored_sink_execution', probeExchangeId: probe.exchangeId },
           bearing: 'fact_not_decisive',
         }
-      return mayStandOnSource(snapshot, probe) || provesLanding(witness, effects)
+      return mayStandOnSource(snapshot, probe) || provesLanding(snapshot, witness, effects)
         ? servedOnlyOf(probe.exchangeId, probe.status)
         : notServed()
     case 'cross_site_boundary':
@@ -496,9 +530,27 @@ function obtainedEffectOf(
   }
 }
 
+/** `witness` beside the DB bracket its own capsule sealed; a capsule with none is settled by what the run's sensors report. */
+function settledByDb(
+  snapshot: KernelInputSnapshotV1,
+  witness: SealedEffectWitness,
+  { runId, port }: SealedEffectSource,
+): DbEffectSettlement {
+  const fact = dbRowEffectOf(snapshot)
+  return settleDbEffect(
+    fact === null ? port : { kind: 'bound', effectForProbe: () => fact },
+    runId,
+    witness,
+  )
+}
+
 /** Whether a probe its status alone does not acknowledge landed all the same: a readback delta or a sensor's mutation. */
-function provesLanding(witness: SealedEffectWitness, effects: SealedEffectSource): boolean {
-  const settled = settleDbEffect(effects.port, effects.runId, witness)
+function provesLanding(
+  snapshot: KernelInputSnapshotV1,
+  witness: SealedEffectWitness,
+  effects: SealedEffectSource,
+): boolean {
+  const settled = settledByDb(snapshot, witness, effects)
   return settled.kind === 'stands' && settled.witness.kind === 'state_delta'
 }
 
@@ -510,7 +562,7 @@ function stateEffectOf(
   effects: SealedEffectSource,
   notServed: () => ObtainedSettlement,
 ): ObtainedSettlement {
-  const settled = settleDbEffect(effects.port, effects.runId, witness)
+  const settled = settledByDb(snapshot, witness, effects)
   if (settled.kind === 'veto')
     // A no-op of a redirect that never reached the write says nothing about the operation: no lead-wide veto.
     return acknowledgesProbe(probe)

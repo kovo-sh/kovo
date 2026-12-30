@@ -111,6 +111,20 @@ interface KovoUsers {
   readonly disposableUser: KovoUser | undefined
 }
 
+/** A passkey credential as \`PublicKeyCredential.toJSON()\` spells it (base64url strings): send it verbatim as JSON. */
+interface KovoPasskeyCredential<R> {
+  readonly id: string; readonly rawId: string; readonly type: 'public-key'
+  readonly authenticatorAttachment: 'platform'; readonly clientExtensionResults: {}; readonly response: R
+}
+type KovoPasskeyRegistration = KovoPasskeyCredential<{
+  readonly clientDataJSON: string; readonly attestationObject: string; readonly authenticatorData: string
+  readonly publicKey: string; readonly publicKeyAlgorithm: number; readonly transports: readonly string[]
+}>
+type KovoPasskeyAssertion = KovoPasskeyCredential<{
+  readonly clientDataJSON: string; readonly authenticatorData: string; readonly signature: string
+  readonly userHandle?: string
+}>
+
 /** The closed \`kovo.users\` slot names \`kovo.user\` also takes. */
 type KovoUserSlot = 'owner' | 'outsider' | 'peer' | 'admin' | 'anon'
 interface KovoPersona {

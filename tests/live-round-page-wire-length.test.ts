@@ -218,7 +218,7 @@ function roundLab() {
         universe: CANONICAL_LOGIN,
         quiesceOf: HOP_LEASE_ONLY,
         requestGuard: UNGUARDED_REQUESTS,
-        dialogNonces: [],
+        dialogNonces: () => [],
         onExchange: () => `run-ex-${++recordedRuns}`,
         scrub: text => text,
         entry: { kind: 'navigate' },

@@ -16,6 +16,7 @@ import {
 import { kisPayloadOf } from '../replay/kis-capsule-arms.ts'
 import { kisPlantedCustodyRowsOf } from '../replay/kis-planted-row-codec.ts'
 import { publicServeBearingOf } from '../coding-prove/prove-oracle-routing.ts'
+import { isCorroboratedAnonymousRead } from './anonymous-read-corroboration.ts'
 import { anonBatchWithholdsProbedCalls } from './jsonrpc-batch-anon-withheld.ts'
 import {
   isAnonymousKisFact,
@@ -88,7 +89,8 @@ export function publicServeRefutes(s: KernelInputSnapshotV1): boolean {
 
 /**
  * An access-control / tenancy claim whose probed object a sealed anonymous fact was served data on (the probe's exact
- * operation and path): the object is public, so no reviewer of any tier may argue the claim.
+ * operation and path): the object is public, so no reviewer of any tier may argue the claim. The one exception is a probe
+ * that is itself such a read of an object another operation refused (`isCorroboratedAnonymousRead`).
  */
 export function probedObjectServedAnonymously(
   snapshot: KernelInputSnapshotV1,
@@ -96,6 +98,7 @@ export function probedObjectServedAnonymously(
 ): boolean {
   return (
     publicServeRefutes(snapshot) &&
+    !isCorroboratedAnonymousRead(snapshot, probe) &&
     sameOperationFactsOf(snapshot, probe).some(
       f =>
         f.path === probe.path &&

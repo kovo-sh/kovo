@@ -32,14 +32,22 @@ export interface LedgeredSwarmRuntime extends MinimalSwarmRuntime {
   readonly roundLedger: RunRoundLedger
 }
 
+/** The run's non-dry-run proves. */
+export interface RunProveTally {
+  /** Proves that ran a round, split by oracle class. */
+  authz: number
+  nonAuthz: number
+  /** Preflight refusals: no round ran and no request was sent, yet the session got its verdict. */
+  refusedUnsent: number
+}
+
 export interface RunRoundLedgerDeps {
   readonly srt: MinimalSwarmRuntime
   readonly liveness: OriginLivenessMonitor
   readonly routeLedger: RunSurfaceAdapter
   readonly receiptCapsules: SharedReceiptCapsules
   readonly refusedWrites: RefusedWriteFrontier
-  /** Every non-dry-run kernel prove, split by oracle class. */
-  readonly provesRun: { authz: number; nonAuthz: number }
+  readonly provesRun: RunProveTally
   readonly anchoredDirs: () => readonly string[]
   /** The checkout's live source directories, read once at run start. */
   readonly liveSourceDirs: () => LiveSourceDirs
@@ -89,7 +97,8 @@ export class RunRoundLedger {
     if (input.dryRun === true) return srt.kernel.runProofScript(input)
     const outcome = liveness.classifyProve(await srt.kernel.runProofScript(input))
     // A universal (flagless `kovo.prove`) proof tallies under the oracle it settled through (unsettled: AuthZ).
-    if (isSwarmNonAuthzOracle(settledOracleOf(input.oracle, outcome))) provesRun.nonAuthz += 1
+    if (outcome.preflightRefused === true) provesRun.refusedUnsent += 1
+    else if (isSwarmNonAuthzOracle(settledOracleOf(input.oracle, outcome))) provesRun.nonAuthz += 1
     else provesRun.authz += 1
     this.transportErrors.settle(input, outcome)
     const disposition = proveDispositionOf(input, outcome)
@@ -121,8 +130,11 @@ export class RunRoundLedger {
     // The round ran: its outcome is always delivered; each failed projection below is a host note on it.
     const projections = new RoundProjections('explore', counter)
     const personas = srt.personas ?? []
+    const landings = projections.run('sink_trace', [], () => srt.sinkLandings())
     const folded = projections.run('route_ledger', outcome, () =>
-      foldExploreRound({ ledger: routeLedger, input, outcome, personas, sessionWorkerId, counter }),
+      foldExploreRound({
+        ...{ ledger: routeLedger, input, outcome, personas, landings, sessionWorkerId, counter },
+      }),
     )
     // An unbound round (no archive: counted `route_ledger.round_unbound`) has no replay handle to cite.
     if (input.archive !== undefined) {

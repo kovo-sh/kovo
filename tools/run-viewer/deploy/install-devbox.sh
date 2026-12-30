@@ -11,7 +11,7 @@
 #          [--auth token [--bind-host 127.0.0.1]]
 #          [--auth none --allowed-hosts <h1,h2,...>]
 #   --roots        benchmark folders on the workers; quote it, so that ~ is the worker's home folder
-#   --workers      machines to fetch from (default: kovo-worker-0 to kovo-worker-4)
+#   --workers      machines to fetch from, and to build the viewer on: the first that can be reached (default: kovo-worker-0 to kovo-worker-4)
 #   --dest         folder here for the cleaned copies (default: ~/.local/share/kovo-run-viewer/runs)
 #   --staging      folder on each worker for copies on their way (default: ~/.local/share/kovo-run-viewer/staging)
 #   --min-free-gb  stop fetching at this much free disk space, in GiB (default: 50)
@@ -242,7 +242,7 @@ fi
 
 echo 'To let the updater restart the viewer, and nothing else:'
 echo "  sudo install -m 0644 \"$APP/$RESTART_RULE\" $RULE_TARGET"
-echo 'To build the first release from main and start the viewer:'
+echo 'To have a worker build the first release from main, and start the viewer:'
 echo '  systemctl --user daemon-reload'
 echo '  systemctl --user start kovo-run-viewer-update.service'
 echo "  sudo install -m 0644 \"$VIEWER_DIR/$VIEWER_UNIT\" /etc/systemd/system/$VIEWER_UNIT"

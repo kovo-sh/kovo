@@ -9,10 +9,12 @@
  *     side names it (`split`), e.g. an `auth_state_machine` round whose script read `B` itself, sent the denied
  *     transition `N` as its control and leaves only the readback after `T` to the host (`B < N < T < R`).
  *   - The probe's attributed request is its phase's first claimable one: the host arms its pre-probe negative controls on
- *     that hop, so preparation inside the probe is refused.
+ *     that hop, so preparation inside the probe is refused. One preparation is allowed: replay-safe reads that fetched the
+ *     anti-forgery token the attributed write carries (the host arms the controls on that write again).
  */
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import type { CrossSitePageRecord } from './prove-cross-site-round-records.ts'
+import { carriesFetchedToken } from './prove-csrf-token-carrier.ts'
 import type { ScriptCallback } from './prove-exchange-scope.ts'
 import type { PhaseExchangeRef, RoundPhaseLedger } from './prove-phase-ledger.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
@@ -34,7 +36,7 @@ export interface PhaseRun {
 
 /** What the host does inside a running phase. */
 export interface PhaseHooks {
-  /** Runs once, on a `probe` phase's first claimable hop, before that hop leaves. */
+  /** Runs on each hop a `probe` phase claims (`claimDiffProbeHop`), before that hop leaves. */
   readonly onProbeHop: () => void
   /** Runs right before each cross-site page click of the phase dispatches (`null`: nothing to do). */
   readonly beforeCrossSiteClick: (() => Promise<void>) | null
@@ -153,7 +155,7 @@ export type ProbeOutcome =
 export interface ProbeSteps {
   /** The readback before the probe was attributed. */
   readonly onBeforeRead: (ex: RecordedProveExchange) => void
-  /** The probe's first claimable hop is about to leave. */
+  /** A hop the probe phase claimed is about to leave. */
   readonly onProbeHop: () => void
   /** The probe was attributed, and no readback after it ran yet. */
   readonly onProbe: (ex: RecordedProveExchange) => Promise<void>
@@ -161,7 +163,8 @@ export interface ProbeSteps {
 
 const PROBE_NOT_FIRST =
   'probe sent a preparation request before its attributed request; the host arms its pre-probe negative ' +
-  "controls on the probe phase's first request: move preparation into setup, e.g. " +
+  "controls on the probe phase's first request (only a GET whose anti-forgery token the write then sends may precede " +
+  'it): move preparation into setup, e.g. ' +
   "const csrf = await kovo.setup(async () => (await (await user.fetch('/csrf')).json()).token); " +
   "await kovo.probe(() => user.fetch('/items', { method: 'POST', headers: { 'x-csrf-token': csrf }, json: {} }))"
 
@@ -203,10 +206,12 @@ export async function runProbePhase<R extends PhaseRun>(
     throw spine.misuse('control used kovo.crossSite() but probe did not')
   const exchange = spine.attribute('probe', ran)
   // The armed hop is the phase's first claimable one: a script hop, or a state-changing page hop.
-  const claimable = ran.recorded.find(
+  const claimable = ran.recorded.filter(
     e => !ran.pageHopIds.has(e.exchangeId) || !isReplaySafeReadMethod(e.method),
   )
-  if (claimable !== undefined && claimable !== exchange) throw spine.misuse(PROBE_NOT_FIRST)
+  const at = claimable.indexOf(exchange)
+  if (at > 0 && !carriesFetchedToken(exchange, claimable.slice(0, at)))
+    throw spine.misuse(PROBE_NOT_FIRST)
   await steps.onProbe(exchange)
   const after = await readbackOf(spine, 'afterRead', afterReadbackOf(readbacks))
   spine.ledger.records.push({

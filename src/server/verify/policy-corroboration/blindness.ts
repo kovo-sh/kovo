@@ -22,7 +22,7 @@ import {
 import { headerCI } from '../../core/http/header-read.ts'
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import {
-  outrankedStoredExecutionOf,
+  crossPrincipalStoredExecutionOf,
   type StoredExecutionRefs,
 } from '../leads/stored-sink-outranked-writer.ts'
 import { credentialFieldSealerOf } from '../replay/kis-sanitize.ts'
@@ -274,7 +274,7 @@ export function reviewerFactsOf(
 ): ReviewerFacts {
   const { claims } = snapshot
   const { touching, unrelated } = priorRunExchangesOf(snapshot)
-  const storedExecution = outrankedStoredExecutionOf(snapshot)
+  const storedExecution = crossPrincipalStoredExecutionOf(snapshot)
   const shown = new Set([...suspectedGrants, ...Object.values(storedExecution ?? {})])
   const left = new Set(unrelated.filter(f => !shown.has(f.exchangeId)))
   const nameOf = slotNamesOf(claims)

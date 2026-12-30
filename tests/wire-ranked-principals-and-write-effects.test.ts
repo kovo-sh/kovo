@@ -19,7 +19,7 @@ import type {
   KisFact,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { exportSnapshotOf } from './fixtures/c111-open-by-design/timestamped-export-twin.ts'
-import { offerOf, WIRE_ONLY } from './helpers/review-offer.ts'
+import { offerOf, WIRE_ONLY, WRITE_PREMISE } from './helpers/review-offer.ts'
 import { wireSummariesOf } from './helpers/run-wire-summaries.ts'
 
 const ORIGIN = 'http://app-a.test'
@@ -309,7 +309,12 @@ test('each fact value is defined once in the reviewer prompt, and never again in
     'INTENTIONALLY_OPEN_OR_UNSPECIFIED',
     'INSUFFICIENT_EVIDENCE',
   ] as const
-  const tool = JSON.stringify(submitVerdictTool(offerOf(labels)))
+  // Each basis is offered under the premise it can describe, so the two effect planes together offer them all.
+  const tool = (['state', 'stored_sink_execution'] as const)
+    .map(effectPlane =>
+      JSON.stringify(submitVerdictTool(offerOf(labels, { ...WRITE_PREMISE, effectPlane }))),
+    )
+    .join('\n')
   for (const key of SOURCE_FACT_KEYS)
     for (const [value, { means }] of Object.entries(ADJUDICATION_FACT_SPECS[key].values)) {
       assert.equal(prompt.split(`${value} (${means})`).length - 1, 1, `${key} ${value}`)

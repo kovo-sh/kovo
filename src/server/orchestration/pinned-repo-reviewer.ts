@@ -54,6 +54,7 @@ import type { ReviewLimitEnd } from '../verify/policy-corroboration/host-review-
 import { exportPinnedTree, type PinnedRepo } from '../verify/policy-corroboration/intake-pin.ts'
 import type { PriorExchangeBody } from '../verify/policy-corroboration/prior-exchange-bodies.ts'
 import { packetOf } from '../verify/policy-corroboration/review-packet.ts'
+import { LEXICAL_SPAN_LIVENESS } from '../verify/policy-corroboration/lexical-liveness.ts'
 import type { SpanClaimCheckInput } from '../verify/policy-corroboration/span-claim-check.ts'
 import { assertNever } from '../../shared/run-status.ts'
 import {
@@ -64,7 +65,7 @@ import {
 import type { RunSession } from './run-session.ts'
 import { orLimitEnd, ReviewWallExhaustedError, withRefusalCause } from './review-failure.ts'
 import { openReviewerConversations } from './reviewer-conversation.ts'
-import { liveSpanClaimCheckOf, type SpanClaimMessages } from './run-session-span-claims.ts'
+import { liveSpanClaimCheckOf, type SpanClaimMessagesOf } from './run-session-span-claims.ts'
 
 /** The run session facts a review pass binds its reviewer from (a strict subset of `RunSession`). */
 export type ReviewerSession = Pick<RunSession, 'run' | 'assignment' | 'secrets' | 'turnSource'> & {
@@ -212,7 +213,7 @@ export interface BoundPinnedRepoReviewer {
   ) => Promise<End | ReviewLimitEnd>
   /** The fresh-context span-claim check on the same pool (`messagesOf` states the claims). */
   readonly spanClaimsOf: (
-    messagesOf: (input: SpanClaimCheckInput) => SpanClaimMessages,
+    messagesOf: SpanClaimMessagesOf<SpanClaimCheckInput>,
   ) => ReturnType<typeof liveSpanClaimCheckOf<SpanClaimCheckInput>>
   readonly spendUsd: () => number
   /** Read before `close`, which wakes every waiter and releases every dedicated lease. */
@@ -576,11 +577,16 @@ export function bindPinnedRepoReviewer(
     model: lead!.model,
     review: (brief, submissions, callSignal) =>
       orLimitEnd(() => converse(brief, submissions, callSignal)),
-    // One question, one report: a judge's windows, never a coding worker's.
+    // One question, one report: a judge's windows, never a coding worker's. Its reads see the pass's own pinned commit.
     spanClaimsOf: messagesOf =>
       liveSpanClaimCheckOf(
-        (tool, s) => llmOf({ tools: [tool], purpose: 'dedupe-judge' }, s),
+        (tools, s) => llmOf({ tools, purpose: 'dedupe-judge' }, s),
         messagesOf,
+        ({ review }) => ({
+          repo: input.repo,
+          liveness: LEXICAL_SPAN_LIVENESS,
+          probe: review.probe,
+        }),
       ),
     spendUsd: () => metrics.costUsd,
     poolStats: () => {

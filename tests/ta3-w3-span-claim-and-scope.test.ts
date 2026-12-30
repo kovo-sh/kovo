@@ -21,7 +21,7 @@ import {
   decodeSpanClaimReport,
   spanClaimProbeOf,
   SPAN_CLAIM_SYSTEM_PROMPT,
-  spanClaimUserMessageOf,
+  spanClaimPromptOf,
 } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import { WIRE_READING_GUIDE } from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
 import type {
@@ -106,17 +106,20 @@ describe('1. the check reads the case by the names the reviewer cited', () => {
       assert.match(shown.persona, /^P\d+$/)
       assert.match(shown.tenant, /^T\d+$/)
     }
-    const message = spanClaimUserMessageOf({
-      review: { kind: 'sealed_effect', probe },
-      violationCase: 'x2 serves the record of the counterparty.',
-      steelmanDefense: 'The record may be shared.',
-      platformGlobalAuthority: 'none',
-      executedBranchData: 'tenant_private_or_state_change',
-      executedBranchPolicy: 'restricted_or_bypassed',
-      restrictionBasis: 'same_entity_read_restricted',
-      requirementBasis: 'executable_production_code',
-      citedSpans: [],
-    })
+    const message = spanClaimPromptOf(
+      {
+        review: { kind: 'sealed_effect', probe },
+        violationCase: 'x2 serves the record of the counterparty.',
+        steelmanDefense: 'The record may be shared.',
+        platformGlobalAuthority: 'none',
+        executedBranchData: 'tenant_private_or_state_change',
+        executedBranchPolicy: 'restricted_or_bypassed',
+        restrictionBasis: 'same_entity_read_restricted',
+        requirementBasis: 'executable_production_code',
+        citedSpans: [],
+      },
+      'standard',
+    ).user
     assert.ok(message.includes('"exchangeId": "x2"'))
     for (const raw of [...Object.values(ACTOR), ...Object.values(OWNER), 'host-xid', SECRET])
       assert.ok(!message.includes(raw), raw)

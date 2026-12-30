@@ -1,6 +1,6 @@
 /**
  * The DB / OS sensor port contract against the real SQLite `Store`: which sealed facts upgrade or veto a wire witness
- * (and which never may), the fact store's round trip, and the `seam.lead.*` counters of a settlement.
+ * (and which never may), that no second copy of a fact is stored, and the `seam.lead.*` counters of a settlement.
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -10,7 +10,6 @@ import test, { type TestContext } from 'node:test'
 import { createSeamTrace } from '../src/server/core/ports/run-graph.ts'
 import {
   settleDbEffect,
-  standingDbEffect,
   type SealedDbEffectFact,
   type SealedDbEffectPort,
   type SealedEffectWitness,
@@ -51,9 +50,9 @@ const noop = (over: Partial<Noop> = {}): Noop => ({
   attestationSha256: 'b'.repeat(64),
   ...over,
 })
-const bound = (...facts: SealedDbEffectFact[]): SealedDbEffectPort => ({
+const bound = (fact: SealedDbEffectFact | null = null): SealedDbEffectPort => ({
   kind: 'bound',
-  effectForProbe: () => standingDbEffect(facts),
+  effectForProbe: () => fact,
 })
 
 const served: SealedEffectWitness = { kind: 'served_only', probeExchangeId: PROBE, status: 204 }
@@ -137,20 +136,10 @@ test('wire_only and a bound port without a fact leave every witness unchanged', 
   }
 })
 
-test('several facts on one probe: a mutation outranks a no-op, and a no-op stands only unopposed', () => {
-  const intruded = mutation({ custody: 'window_intruded' })
-  assert.deepEqual(standingDbEffect([noop(), intruded, mutation()]), mutation())
-  assert.deepEqual(standingDbEffect([noop(), intruded]), intruded)
-  assert.deepEqual(standingDbEffect([noop()]), noop())
-  assert.equal(standingDbEffect([]), null)
-})
-
-test('the sensor plane is the row bracket alone, at compile time and at rest', async t => {
+test('the sensor plane is the row bracket alone, at compile time', () => {
   // @ts-expect-error no sensor writes another plane
   const other = mutation({ plane: 'os_runtime' })
-  const { storage, run } = await approvedRun(t)
-  assert.throws(() => storage.sealedEffectFacts.record(run.id, other), /CHECK constraint/)
-  assert.deepEqual(storage.sealedEffectFacts.listForProbe(run.id, PROBE), [])
+  assert.equal(other.kind, 'db_row_mutation')
 })
 
 async function approvedRun(t: TestContext) {
@@ -166,36 +155,13 @@ async function approvedRun(t: TestContext) {
   return { storage, run }
 }
 
-test('the fact store round-trips, scopes by run and probe, and refuses conflicts', async t => {
-  const { storage, run } = await approvedRun(t)
-  const repo = storage.sealedEffectFacts
-  // No sensor ever wrote: no table, no fact.
-  assert.deepEqual(repo.listForProbe(run.id, PROBE), [])
-  assert.deepEqual(repo.settle(run.id, served), {
-    kind: 'stands',
-    witness: served,
-    bearing: 'no_fact',
-  })
-
-  repo.record(run.id, noop())
-  repo.record(run.id, noop())
-  assert.deepEqual(repo.listForProbe(run.id, PROBE), [noop()])
-  assert.equal(repo.settle(run.id, served).kind, 'veto')
-  repo.record(run.id, mutation())
-  assert.deepEqual(repo.listForProbe(run.id, PROBE), [noop(), mutation()])
-  const upgraded = repo.settle(run.id, served)
-  assert.ok(upgraded.kind === 'stands' && upgraded.bearing === 'upgraded')
-
-  assert.deepEqual(repo.listForProbe(run.id, 'another-probe'), [])
-  assert.deepEqual(repo.listForProbe('another-run', PROBE), [])
-  assert.throws(() => repo.record(run.id, mutation({ table: 'orders' })), /different effect/)
-  assert.throws(() => repo.record(run.id, mutation({ rowKeyDigest: '' })), /malformed/)
-  assert.throws(() => repo.record('another-run', noop()), /FOREIGN KEY/)
-  assert.deepEqual(repo.listForProbe(run.id, PROBE), [noop(), mutation()])
-
-  // A damaged row throws: it is never read as "no fact".
-  storage.client.exec("UPDATE sealed_effect_facts SET changed_columns_json = '[]'")
-  assert.throws(() => repo.settle(run.id, served), /malformed/)
+test('the run store keeps no second copy of a DB effect: the capsule that sealed its bracket is the one record', async t => {
+  const { storage } = await approvedRun(t)
+  assert.equal('sealedEffectFacts' in storage, false)
+  const table = storage.client
+    .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sealed_effect_facts'")
+    .get()
+  assert.equal(table, undefined)
 })
 
 test('lead settlement counts evaluated / admitted, and unreadable only for a damaged capsule', async t => {

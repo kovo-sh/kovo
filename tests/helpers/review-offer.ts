@@ -4,7 +4,12 @@ import type {
   ThinWireSettlement,
 } from '../../src/server/verify/policy-corroboration/thin-wire-effect.ts'
 import type { SpanClaimProbe } from '../../src/server/verify/policy-corroboration/span-claim-check.ts'
-import type { SpanCitation } from '../../src/server/verify/policy-corroboration/span-attestor.ts'
+import type { FactCheckToolContext } from '../../src/server/verify/policy-corroboration/fact-check-tools.ts'
+import { LEXICAL_SPAN_LIVENESS } from '../../src/server/verify/policy-corroboration/lexical-liveness.ts'
+import type {
+  PinnedRepo,
+  SpanCitation,
+} from '../../src/server/verify/policy-corroboration/span-attestor.ts'
 import type { VerdictOffer } from '../../src/server/verify/policy-corroboration/submit-verdict.ts'
 import {
   CITATION_ROLES,
@@ -53,7 +58,15 @@ export const BARE_PROBE: SpanClaimProbe = {
   actorOrder: { above: [], below: [] },
   storedExecution: 'none',
   anonymousWrite: 'none',
+  hostMints: [],
 }
+
+/** The read context of a fact check whose scripted model reads nothing: no repository is ever opened. */
+export const NOTHING_READ = (): FactCheckToolContext => ({
+  repo: {} as PinnedRepo,
+  liveness: LEXICAL_SPAN_LIVENESS,
+  probe: BARE_PROBE,
+})
 
 /** A settled live effect (a whole served read). */
 export const LIVE_EFFECT: ThinWireSettlement = {

@@ -174,6 +174,12 @@ export interface RuntimeHostOnlyVaultAtom {
   readonly name: string
 }
 
+/** One credential a hop leaves out, by its wire slot: a header, cookie or query parameter name. */
+export interface RuntimeHostOmitCredentialAtom {
+  readonly carrier: 'cookie' | 'header' | 'query'
+  readonly name: string
+}
+
 declare const JAR_SNAPSHOT: unique symbol
 /**
  * The broker's opaque handle on the jar entries one persona read presented (`broker-jar-snapshot.ts`): an empty object
@@ -189,6 +195,8 @@ export interface RuntimeJarSnapshotHandle {
  * round session key's jar (the hop's own session is the round's frozen readback jar). `jar_snapshot` (recall-074ad9ed52)
  * records no raw `Cookie`: the hop presents the jar entries `snapshot` holds instead of its session jar's.
  * `vault_atom` (recall-a86a57f88a) records none either: the persona read presents that one vault credential alone.
+ * `omit_atoms` records none either: the hop leaves the `omit` credentials out, on a frozen fork of the
+ * `frozenForkFromJarId` round session key's jar and with that session's own login.
  */
 export type RuntimeHostCookieCustody =
   | { readonly kind: 'raw_cookie' }
@@ -199,6 +207,11 @@ export type RuntimeHostCookieCustody =
     }
   | { readonly kind: 'jar_snapshot'; readonly snapshot: RuntimeJarSnapshotHandle }
   | { readonly kind: 'vault_atom'; readonly atom: RuntimeHostOnlyVaultAtom }
+  | {
+      readonly kind: 'omit_atoms'
+      readonly omit: readonly RuntimeHostOmitCredentialAtom[]
+      readonly frozenForkFromJarId: string
+    }
 
 /**
  * Host-attested custody of a state-changing hop. `isolated_prove` = prove-host choreography (a `kovo-run --prove` proof

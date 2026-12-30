@@ -62,6 +62,7 @@ describe('2. a cited restriction has to run where the claim says', () => {
   test('CLEAN: the check reports both as contradictions', () =>
     has(check, [
       'shows that it does not inherit, carry or invoke it',
+      'an option labelled "All" whose branch adds no condition is unfiltered, whoever may select it',
       'or it calls a role-gated list or filter option an access restriction, and the cited lines offer that same role an ' +
         'unfiltered "All" or default option over a query that is itself unscoped.',
     ]))

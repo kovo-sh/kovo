@@ -263,7 +263,7 @@ describe('browser session and page C-8 options', () => {
         forRound: () => ({
           ...rendered,
           openLivePage: (persona, opts) => {
-            opened.push({ dialogNonces: opts.dialogNonces, viewport: opts.emulation.viewport })
+            opened.push({ dialogNonces: opts.dialogNonces(), viewport: opts.emulation.viewport })
             return rendered.openLivePage(persona, opts)
           },
         }),

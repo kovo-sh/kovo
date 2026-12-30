@@ -24,6 +24,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import ts from 'typescript-v6'
 import { createProjectPersona } from '../src/server/boundary/custody/vault.ts'
 import { Store } from '../src/server/store.ts'
+import { checkDiskReserve } from '../tools/run-viewer/collect/destination.ts'
 import {
   type ManifestEntry,
   manifestPath,
@@ -32,12 +33,12 @@ import {
   recordRun,
 } from '../tools/run-viewer/collect/manifest.ts'
 import {
-  isRemotePath,
   type PullRequest,
   type PullRunner,
   pullSweep,
 } from '../tools/run-viewer/collect/pull-sweep.mts'
-import { checkDiskReserve, sweepRoots } from '../tools/run-viewer/collect/sweep-runs.ts'
+import { sweepRoots } from '../tools/run-viewer/collect/sweep-runs.ts'
+import { isRemotePath } from '../tools/run-viewer/remote.ts'
 import { RunIndex } from '../tools/run-viewer/server/run-index.ts'
 
 // Node strips types but does not compile JSX.
@@ -507,7 +508,8 @@ test('a --worker-repo for a machine that is not fetched from is refused, by both
   assert.deepEqual(readdirSync(home), [])
   const { status, stdout, stderr } = install([...workers, ...known])
   assert.equal(status, 0, stderr)
-  assert.ok(stdout.includes('--worker-repo "worker-10=~/own"'), stdout)
+  // Once for fetching runs from it, and once for building the viewer on it.
+  assert.equal(stdout.split('--worker-repo "worker-10=~/own"').length, 3, stdout)
 })
 
 test('a path on a worker is a plain one', () => {

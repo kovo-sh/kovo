@@ -72,6 +72,7 @@ export const BROWSER_REJECT_CODES: OracleRejectCodes = {
     // round is unproven: a Tier 1 ceiling, never a refutation of the sink.
     stored_write_unserved: 'structural_block',
     clean_twin_unserved: 'structural_block',
+    // Like `xss_stored_privileged_writer` below: a Tier 1 ceiling beside a sealed cross-principal execution.
     xss_stored_writer_undeclared: 'flash_suppliable',
     viewer_not_attested_persona: 'flash_suppliable',
     // A callback from another origin than the frame load's (e.g. a Mode-2 canary page invoking the binding itself):
@@ -110,7 +111,8 @@ export const BROWSER_REJECT_CODES: OracleRejectCodes = {
     stored_write_lacks_sink_nonce: 'attempt_defect',
     anon_writer_credentialed: 'attempt_defect',
     // C55-K5: privileged-role authoring of rendered HTML / SVG / template content is the feature, not XSS.
-    // Beside a sealed execution in a higher-ranked viewer's browser it is a Tier 1 ceiling (`reject-lattice.ts`).
+    // Beside a sealed execution in the browser of another principal the writer does not outrank, it is a Tier 1 ceiling
+    // (`reject-lattice.ts`).
     xss_stored_privileged_writer: 'attempt_defect',
     // 3k3 stored view: twin before write before view, the twin the viewer's own visit, writer != viewer.
     clean_twin_after_sink_write: 'attempt_defect',

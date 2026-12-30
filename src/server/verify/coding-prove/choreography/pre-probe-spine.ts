@@ -34,7 +34,7 @@
  * Every other arm rides the shared round-local sandwich (`control-arm-builders.ts`): one dispatch per demand per round.
  * A failed send is counted and never blocks the probe: the kernel judges a missing arm fail-closed.
  *
- * The probe hop is a `kovo.diff` probe phase's first hop (`claimDiffProbeHop`) or a host arm tagged `probe`.
+ * The probe hop is a hop a `kovo.diff` probe phase claims (`claimDiffProbeHop`) or a host arm tagged `probe`.
  */
 import { withRecordedNegotiation } from '../../../boundary/transport/broker-request-send.ts'
 import { headerCI } from '../../../core/http/header-read.ts'

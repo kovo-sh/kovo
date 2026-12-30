@@ -14,6 +14,7 @@ import { describe, it, type TestContext } from 'node:test'
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import type { ProofSettlementState } from '../src/server/core/coverage/surface-ledger-types.ts'
 import { renderRootBrief } from '../src/server/engine/coding-swarm/coordinator-prompts.ts'
+import { ParamFrontier } from '../src/server/engine/coding-swarm/param-frontier.ts'
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import { SourceRouteSink } from '../src/server/engine/coding-swarm/source-route-sink.ts'
 import { renderOpenWorkCounts } from '../src/server/engine/coding-swarm/surface-rows.ts'
@@ -250,7 +251,9 @@ describe('only a confirmation, a refutation or a sealed effect settles', () => {
       proofs: o.proofs.map(p => ({ ...p, phase: 'prior_run' as const })),
     }))
     assert.deepEqual(
-      unprovedOperationsOf(operations, []).sourceRoutes.map(r => r.op),
+      unprovedOperationsOf(operations, [], new ParamFrontier(prior.ledger)).sourceRoutes.map(
+        r => r.op,
+      ),
       [OP],
     )
   })
@@ -400,13 +403,14 @@ describe('prompt facts, never gates', () => {
   it('unread directories stay a count beside the untried writes, and a zero count is left out', () => {
     const s = surface()
     s.answer('GET /summary', 'mia', 200)
-    assert.equal(renderOpenWorkCounts(s.adapter.tally().openWork), null, 'a served read is no work')
+    const work = () => ({ ...s.adapter.tally().openWork, openLeadsCount: 0 })
+    assert.equal(renderOpenWorkCounts(work()), 'unproved_2xx_reads=1')
     s.answer('POST /summary', 'mia', 201)
-    const { openWork } = s.adapter.tally()
-    assert.equal(renderOpenWorkCounts(openWork), 'untried_2xx_writes=1')
+    const counts = 'untried_2xx_writes=1 unsettled_2xx_writes=1 unproved_2xx_reads=1'
+    assert.equal(renderOpenWorkCounts(work()), counts)
     assert.equal(
-      renderOpenWorkCounts({ ...openWork, unreadDirsCount: 2 }),
-      'untried_2xx_writes=1 unread_dirs=2',
+      renderOpenWorkCounts({ ...work(), unreadDirsCount: 2, openLeadsCount: 3 }),
+      `${counts} unread_dirs=2 open_leads=3`,
     )
   })
 })

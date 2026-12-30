@@ -3,8 +3,7 @@
  * (`violationCase`, `steelmanDefense`), so it can quote that prose, or a line nobody recorded, against the reviewer. A quote
  * counts only when a cited span or the recorded probe holds it.
  */
-import { probeJsonOf } from './span-claim-probe-fit.ts'
-import type { SpanClaimCheckInput } from './span-claim-check.ts'
+import type { SpanClaimSpan } from './span-claim-check.ts'
 import {
   ATTRIBUTE_OR_COMMENT_MARK,
   MASKED_SOURCE_MARK,
@@ -13,23 +12,45 @@ import {
 
 /** Where a quote may come from. Stated to the check when its report is refused, and it favors no verdict. */
 export const QUOTE_SOURCE_RULE = `\
-copy every opposingQuote verbatim from one place in the CITED SPANS or the PROBE, never from CLAIMS (such as \
-steelmanDefense)`
+copy every opposingQuote verbatim from one place in the CITED SPANS, the PROBE or what a read returned, never from CLAIMS \
+(such as steelmanDefense)`
+
+const isRecord = (v: unknown): v is Record<string, unknown> =>
+  v !== null && typeof v === 'object' && !Array.isArray(v)
+
+/** The unbroken stretches a shortened body shows: an excerpt that starts where the text before it ends continues it. */
+function shownStretchesOf({ text, citedExcerpts }: Record<string, unknown>): readonly string[] {
+  if (typeof text !== 'string' || !Array.isArray(citedExcerpts)) return []
+  const stretches = [{ end: text.length, text }]
+  for (const excerpt of citedExcerpts as readonly { offset: number; text: string }[]) {
+    const last = stretches.at(-1)!
+    const end = excerpt.offset + excerpt.text.length
+    if (excerpt.offset === last.end)
+      stretches[stretches.length - 1] = { end, text: last.text + excerpt.text }
+    else stretches.push({ end, text: excerpt.text })
+  }
+  return stretches.map(stretch => stretch.text)
+}
 
 /**
- * The texts a report may quote: each cited span as shown, and the recorded probe, as its JSON and as the plain text of each
- * string in it (a body's line breaks are escaped in the JSON). Never the reviewer's prose.
+ * The texts a report may quote: each cited span as shown, and the probe exactly as the check was shown it (`probeJson`), as
+ * its JSON and as the plain text of each string in it (a body's line breaks are escaped in the JSON). Never the reviewer's
+ * prose, and never a part of a body the host left out: the check cannot have read it there.
  */
-export function quotableTextsOf({
-  review,
-  citedSpans,
-}: Pick<SpanClaimCheckInput, 'review' | 'citedSpans'>): readonly string[] {
-  const texts = [...citedSpans.map(span => span.text), probeJsonOf(review.probe)]
+export function quotableTextsOf(
+  citedSpans: readonly SpanClaimSpan[],
+  probeJson: string,
+): readonly string[] {
+  const texts = [...citedSpans.map(span => span.text), probeJson]
   const collect = (value: unknown): void => {
     if (typeof value === 'string') texts.push(value)
-    else if (value !== null && typeof value === 'object') Object.values(value).forEach(collect)
+    else if (Array.isArray(value)) value.forEach(collect)
+    else if (isRecord(value)) {
+      texts.push(...shownStretchesOf(value))
+      Object.values(value).forEach(collect)
+    }
   }
-  collect(review.probe)
+  collect(JSON.parse(probeJson))
   return texts
 }
 

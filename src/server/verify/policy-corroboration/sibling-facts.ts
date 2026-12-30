@@ -49,13 +49,12 @@ import {
 import { exactJsonLeavesOf } from './exact-id.ts'
 import { stateUniverseOf, type StateUniverse } from './fork-universe-scope.ts'
 import {
-  foldedName,
   preWriteRecordOf,
   referenceQueriedBy,
-  referentOf,
   type OwnerReference,
   type PreWriteRecord,
 } from './pre-write-owner.ts'
+import { foldedName, referentOf } from './referent-names.ts'
 import { recordedPrincipalIdsOf } from './prober-recipient.ts'
 import type { RedirectRefusal } from './redirect-refusal.ts'
 import { decodedRequestOf, isAnonymousKisFact } from './wire-facts.ts'

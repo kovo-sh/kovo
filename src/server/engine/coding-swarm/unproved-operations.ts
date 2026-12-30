@@ -7,7 +7,7 @@
  * rows, nor does a round as one persona while another one served `2xx` there has had none. `partlyJudged` names what is still open on each judged operation.
  * Nothing is clipped or gated (Harness Law 3), and no path is guessed: a collection is the item's own template without its
  * last parameter, on the same origin, and a source route is listed under its mounted spellings, one row each, only on
- * mounts the app itself named (`mountedSpellingsOf`).
+ * mounts the app named or its handler file's own routes show (`mountedSpellingsOf`).
  * An operation is `(method, path template, wireObservedServedIdParams)`: requests that sent served object ids in different
  * query or body parameters reach different objects, so each distinct set of them is a row of its own, settled by its own rounds.
  */
@@ -21,14 +21,16 @@ import type {
 import { canonicalPersonaId } from '../../core/auth/unauthenticated-persona.ts'
 import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
-import { splitLeadOperationKey } from '../../core/url/lead-operation-key.ts'
+import { splitLeadOperationKey, type SurfaceOperation } from '../../core/url/lead-operation-key.ts'
 import {
   routeSettlesNonAuthz,
   routesOfLabel,
   type ProveOracleDescriptor,
 } from '../../verify/coding-prove/prove-oracle-routing.ts'
 import { refutedReadingOf } from '../../verify/leads/reject-lattice.ts'
+import type { ParamFrontier, UnsentParams } from './param-frontier.ts'
 import { assertNever } from './seam-contracts.ts'
+import { foldOutcome } from '../../protocol/wire-outcome.ts'
 import { withServedIdParams } from './served-id-params.ts'
 import {
   isRedirect,
@@ -56,8 +58,8 @@ type AskedProofFamily = (typeof OPEN_ON_EVERY_OPERATION)[number]
 
 /**
  * How far this run's personas got on an operation, strongest first: `2xx` to two or more in one state universe, `2xx` but
- * never to two in one universe, an authenticated persona redirected and no `2xx`, or neither (refused, failed, never sent,
- * or redirected signed out only, which shows how no account is answered).
+ * never to two in one universe, no `2xx` but a redirect that `isTellingRedirect` keeps (a signed-in persona's, or a
+ * signed-out one's that hands something over), or neither (refused, failed, never sent, or only bounced signed out).
  */
 type PersonaCoverage = 'cross_persona_2xx' | 'single_persona_2xx' | 'redirect_only' | 'unserved'
 
@@ -123,6 +125,8 @@ export interface OpenOperationRow {
   readonly servedOwners: readonly ServedOwner[]
   /** Asked families not settled there; `authz` stays while a persona served `2xx` has no settlement of its own. */
   readonly outstandingProofFamilies: readonly AskedProofFamily[]
+  /** Parameters the app declares there that no request of any persona sent: it orders and settles nothing. */
+  readonly unsentParams: UnsentParams
 }
 
 /** An unproved operation answered `2xx`. */
@@ -148,8 +152,9 @@ export interface SinglePersonaRow extends ServedRow {
 }
 
 /**
- * An unproved operation the wire answered an authenticated persona by a redirect and nobody `2xx`
- * ({@link PersonaCoverage}): a Post/Redirect/Get write, or a read that only points elsewhere. Whether that is a served action or a bounce to sign-in is the reader's judgment, off `locations`.
+ * An unproved operation nobody was answered `2xx` on and the wire answered by a telling redirect ({@link PersonaCoverage}):
+ * a Post/Redirect/Get write, a read that only points elsewhere, or a signed-out hand-off of a value or
+ * to another origin. Whether that is a served action or a bounce to sign-in is the reader's judgment, off `locations`.
  */
 export interface RedirectOnlyRow extends UnprovedOperationRow {
   readonly access: 'read' | 'write'
@@ -178,7 +183,10 @@ export interface UnprovedOperations {
   readonly singlePersona2xx: readonly SinglePersonaRow[]
   readonly redirectOnly: readonly RedirectOnlyRow[]
   readonly deleteBesideCollection403: readonly RefusedCollectionRow[]
-  /** The writes of the two `2xx` lists no prove round of this run was sent on, whatever its verdict: one attempt retires a row. */
+  /**
+   * The writes of the two `2xx` lists on which no prove round of this run ended in a verdict: the first one any kernel
+   * reached retires a row, and a round the host never armed (`host_unarmed`) retires none.
+   */
   readonly untriedWrites: readonly (CrossPersonaRow | SinglePersonaRow)[]
   readonly partlyJudged: readonly PartlyJudgedRow[]
   /** Every operation with a proof family still open (`board-frontier.ts` reads it). */
@@ -381,11 +389,34 @@ const locationsOf = (answers: readonly SurfaceAnswer[]): string[] => [
   ...new Set(answers.filter(a => isRedirect(a.status)).flatMap(a => a.locationTemplate ?? [])),
 ]
 
-function personaCoverageOf(answers: readonly SurfaceAnswer[]): PersonaCoverage {
+/** Whether a redirect points at a sign-in page, by the one protocol classifier. */
+function isSignInBounce({ status }: SurfaceAnswer, location: string): boolean {
+  const outcome = foldOutcome({ status, responseHeaders: { location } }, { envelope: false })
+  return outcome.kind === 'redirect' && outcome.redirect === 'auth_sink'
+}
+
+const idCountOf = (template: string): number =>
+  template.split('/').filter(segment => segment === ':id').length
+
+/**
+ * Whether a redirect says more than "sign in first" about the operation at `template`. A signed-in persona's always does.
+ * A signed-out one does when it leaves the origin or hands over a value (a query or fragment, or an id or token segment
+ * the request did not have), unless it points at a sign-in page or back at the same path.
+ */
+function isTellingRedirect(a: SurfaceAnswer, template: string): boolean {
+  if (!isRedirect(a.status)) return false
+  if (a.authenticated) return true
+  const to = a.locationTemplate
+  if (to === null || to === template || isSignInBounce(a, to)) return false
+  return (
+    to.includes('://') || a.locationCarriesValue === true || idCountOf(to) > idCountOf(template)
+  )
+}
+
+function personaCoverageOf(answers: readonly SurfaceAnswer[], template: string): PersonaCoverage {
   if (crossPersonasOf(answers).length > 0) return 'cross_persona_2xx'
   if (personasDrawing(answers, is2xx).length > 0) return 'single_persona_2xx'
-  const authenticated = answers.filter(a => a.authenticated)
-  return personasDrawing(authenticated, isRedirect).length > 0 ? 'redirect_only' : 'unserved'
+  return answers.some(a => isTellingRedirect(a, template)) ? 'redirect_only' : 'unserved'
 }
 
 const servedOwnersOf = (
@@ -411,8 +442,9 @@ function proberOwnerPairsOf(
 /** `null` once every asked family is settled. */
 function openRowOf(
   origin: CanonicalOrigin,
-  key: string,
+  { key, template }: SurfaceOperation,
   { wireObservedServedIdParams, answers, proofs, settled }: ServedIdVariant,
+  unsentParams: UnsentParams,
 ): OpenOperationRow | null {
   const outstandingProofFamilies = settled.outstanding
   if (outstandingProofFamilies.length === 0) return null
@@ -426,12 +458,13 @@ function openRowOf(
     origin,
     wireObservedServedIdParams,
     answeringPersonas: Object.fromEntries([...statuses].map(([p, drawn]) => [p, [...drawn]])),
-    personaCoverage: personaCoverageOf(answers),
+    personaCoverage: personaCoverageOf(answers, template),
     redirectLocations: locationsOf(answers),
     proveAttempts: proofs.reduce((sum, p) => sum + p.attempts, 0),
     proberOwnerPairs: proberOwnerPairsOf([...proofs, ...answers]),
     servedOwners: servedOwnersOf(answers, settled),
     outstandingProofFamilies,
+    unsentParams,
   }
 }
 
@@ -449,10 +482,23 @@ const isServed = (o: SurfaceOperationRecord): boolean =>
 export function unprovedOperationsOf(
   operations: readonly SurfaceOperationRecord[],
   mounts: readonly ObservedMountFact[],
+  params: ParamFrontier,
 ): UnprovedOperations {
   const refusals = refusalsByPlace(operations)
   const refusedSomewhere = refusedPersonasOf(operations)
   const spellingsOf = mountedSpellingsOf(operations, mounts)
+  const spelled = operations.map(o => ({ o, mounted: spellingsOf(o) }))
+  /** Every record that spells an operation: its own, and each unmounted spelling that stands for it. */
+  const declarers = new Map<string, SurfaceOperationRecord[]>()
+  for (const { o, mounted } of spelled) {
+    const stands = standsAsSpelled(mounted) ? [o.identity] : mounted
+    for (const { operation } of stands) {
+      const place = placeOf(o.identity.origin, operation.key)
+      const known = declarers.get(place)
+      if (known === undefined) declarers.set(place, [o])
+      else known.push(o)
+    }
+  }
   // Keyed by `rowKeyOf`: a route the source spells both unmounted and mounted is one row.
   const sourceRoutes = new Map<string, UnprovedOperationRow>()
   const crossPersona2xx: CrossPersonaRow[] = []
@@ -464,9 +510,8 @@ export function unprovedOperationsOf(
   const partlyJudged: PartlyJudgedRow[] = []
   // Keyed by `rowKeyOf`: a route spelled both unmounted and mounted is one row, with the mounted one's facts.
   const open = new Map<string, OpenOperationRow>()
-  for (const o of operations) {
+  for (const { o, mounted } of spelled) {
     const { origin, operation } = o.identity
-    const mounted = spellingsOf(o)
     const own = servedIdVariantsOf(o)
     // What the spelling stands for: each mounted operation with its own variants, unless the row stands as spelled.
     const asSpelled = standsAsSpelled(mounted)
@@ -474,11 +519,14 @@ export function unprovedOperationsOf(
       ? [{ operation, variants: own }]
       : mounted.map(m => ({ operation: m.operation, variants: servedIdVariantsOf(m.record) }))
     if (o.sources.length > 0 || isServed(o))
-      for (const { operation: at, variants } of named)
+      for (const { operation: at, variants } of named) {
+        const declaredBy = declarers.get(placeOf(origin, at.key)) ?? []
+        const unsentParams = params.unsentOn(declaredBy, origin, at.key)
         for (const variant of variants) {
-          const openRow = openRowOf(origin, at.key, variant)
+          const openRow = openRowOf(origin, at, variant, unsentParams)
           if (openRow !== null) open.set(rowKeyOf({ op: at.key, ...openRow }), openRow)
         }
+      }
     const access = isStateChangingMethod(operation.method) ? 'write' : 'read'
     for (const { wireObservedServedIdParams, answers, proofs, settled } of own) {
       const row = { op: operation.key, origin, wireObservedServedIdParams }
@@ -494,7 +542,8 @@ export function unprovedOperationsOf(
       )
       const live = liveAnswersOf(answers)
       const cross = crossPersonasOf(live)
-      const isUntriedWrite = access === 'write' && proofs.length === 0
+      const isUntriedWrite =
+        access === 'write' && proofs.every(p => p.verdict.kind === 'host_unarmed')
       if (cross.length > 0) {
         const servedRow: CrossPersonaRow = { ...row, access, personas: cross, refusedElsewhere }
         crossPersona2xx.push(servedRow)
@@ -508,7 +557,7 @@ export function unprovedOperationsOf(
         }
         rows.push(servedRow)
         if (isUntriedWrite) untried.add(servedRow)
-      } else if (personaCoverageOf(live) === 'redirect_only' && asSpelled)
+      } else if (personaCoverageOf(live, operation.template) === 'redirect_only' && asSpelled)
         redirectOnly.push({
           ...{ ...row, access, personas: personasDrawing(live, isRedirect) },
           locations: locationsOf(live),

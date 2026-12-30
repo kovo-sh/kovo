@@ -1,6 +1,6 @@
 // The lab's private JSON files. Each is replaced as a whole, so a stop in the middle leaves the one before, and only the
-// user the server runs as can read it. An error names the file, never what it holds.
-import { readFileSync, renameSync, writeFileSync } from 'node:fs'
+// user the server runs as can read it, unless the caller says otherwise. An error names the file, never what it holds.
+import { chmodSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 
 /** @param {string} path @returns {any} undefined: there is no such file */
 export function readJsonFile(path) {
@@ -19,8 +19,9 @@ export function readJsonFile(path) {
   }
 }
 
-/** @param {string} path @param {unknown} value */
-export function writeJsonFile(path, value) {
-  writeFileSync(`${path}.new`, JSON.stringify(value), { mode: 0o600 })
+/** @param {string} path @param {unknown} value @param {number} [mode] who may read it */
+export function writeJsonFile(path, value, mode = 0o600) {
+  writeFileSync(`${path}.new`, JSON.stringify(value), { mode })
+  chmodSync(`${path}.new`, mode) // whatever the process's own mask leaves out
   renameSync(`${path}.new`, path)
 }

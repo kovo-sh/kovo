@@ -128,6 +128,7 @@ describe('(a) pre-ledger scrub and host-probe filter', () => {
       surfacePath: '/api/notes/:id?q', // the parameter's name, never its value
       ...{ opId: 'GET /api/notes/:id', persona: 'alice', status: 200, exchangeId: 'x1' },
       redirectLocationTemplate: null,
+      redirectCarriesValue: false,
       allowedMethods: [],
       formActions: [],
       wireObservedServedIdParams: [],
@@ -351,6 +352,7 @@ describe('(d) monotonic, non-redundant exploration', () => {
       assert.equal(outcome.ok, true, JSON.stringify(outcome.error))
       const personas = rt.personas
       return foldExploreRound({
+        landings: [],
         ...{ ledger, input, outcome, personas, sessionWorkerId: 'root', counter: () => {} },
       })
     }

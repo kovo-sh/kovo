@@ -120,6 +120,8 @@ export interface DefenseCaseDoc {
   readonly storedExecution: CaseStoredExecution | 'none'
   /** `none`: the probe carried a credential, or no signed-in persona's reads around it show a change. */
   readonly anonymousWrite: CaseAnonymousWrite | 'none'
+  /** The values the host planted, for the host alone: no reader is shown the list (`span-claim-probe-fit.ts`). */
+  readonly hostMints: readonly string[]
   /** Empty in every first review (`sibling-policy-reopen.ts`). */
   readonly siblingSpans: SymmetricSiblingSpanPool
 }
@@ -493,6 +495,7 @@ function caseDocOf(
             control: executionStepOf(ran.control).exchangeId,
           },
     anonymousWrite: anonymousWriteOf(),
+    hostMints: canaries,
     siblingSpans: NO_SIBLING_SPANS,
   }
 }

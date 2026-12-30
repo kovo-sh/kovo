@@ -1,4 +1,5 @@
 /** The raw facts `RunSurfaceLedger` records and the snapshot it returns: never a verdict, a rank or a rewritten key. */
+import type { ParamName } from '../../protocol/param-name-types.ts'
 import type { EgressUniverse } from '../ids/exchange-universe.ts'
 import type { CanonicalOrigin } from '../ports/floor-and-load.ts'
 import type { NonceReflection } from './nonce-reflection.ts'
@@ -37,6 +38,8 @@ export interface SurfaceSighting {
   readonly status: number
   /** The scrubbed route a `3xx` answer pointed at (`null`: no redirect, or no `Location`). */
   readonly locationTemplate: string | null
+  /** The redirect handed over a query or fragment value (`redirectCarriesValue`); left out: none, or no tapped hop shows it. */
+  readonly locationCarriesValue?: true | undefined
   /**
    * The query or body parameters whose sent value was the id of an object the app had already served, sorted and distinct (names
    * only; `[]`: none, or no tapped hop shows the request).
@@ -138,8 +141,24 @@ export interface SurfaceProof extends Omit<SurfaceProve, keyof OperationSpelling
   readonly attempts: number
 }
 
+/** One request parameter a spec declares on an operation: its name and where it rides (`path`, `query`, `body`, ...). */
+export interface DeclaredParamSlot {
+  readonly name: string
+  readonly location: string
+}
+
+/** The parameter names the run holds on one operation, each list in first-seen order. */
+export interface OperationParams {
+  /** What a GraphQL schema or a page's form declares there; a spec's parameters are `paramSlots`. */
+  readonly declaredParams: readonly ParamName[]
+  /** What requests sent there. A name may be data, so it is only ever subtracted: never shown to a worker or saved as sent. */
+  readonly sentParams: readonly ParamName[]
+  /** Requests there whose names the host could not all read. */
+  readonly unreadRequests: number
+}
+
 /** One operation with everything recorded about it, each list in first-seen order. */
-export interface SurfaceOperationRecord {
+export interface SurfaceOperationRecord extends OperationParams {
   readonly identity: OperationIdentity
   readonly sources: readonly SurfaceDiscoverySource[]
   /** The host read the operation's words in the source file a registration anchored it at (never the worker's word). */
@@ -154,6 +173,11 @@ export interface SurfaceOperationRecord {
    * session's only, as a checkpoint carries none over.
    */
   readonly undeclared2xxActions: readonly string[]
+  /**
+   * The distinct request parameters every spec that names it declares, first-seen order (`[]`: no spec declares one). This
+   * session's only: a resumed run reads its specs again.
+   */
+  readonly paramSlots: readonly DeclaredParamSlot[]
   /** The first concrete path this run saw answer `2xx` (`null`: none it may send again). */
   readonly liveExemplar: string | null
 }

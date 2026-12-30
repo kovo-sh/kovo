@@ -46,9 +46,10 @@ import {
 } from '../verify/leads/run-wire-rows.ts'
 import {
   authorityFlipReader,
+  authorityRecordOf,
   type AuthorityFlipReader,
-  type RunAuthority,
-} from '../verify/policy-corroboration/state-pollution.ts'
+} from '../verify/policy-corroboration/authority-flips.ts'
+import type { RunAuthority } from '../verify/policy-corroboration/state-pollution.ts'
 import {
   declaredRouteReaderOf,
   type DeclaredRouteReader,
@@ -240,8 +241,14 @@ export function readRunEvidence(
     trace.count('seam.evidence.index_built')
     return rows
   })
-  const flips = kept(() => authorityFlipReader(wire.get()))
+  const record = kept(() => authorityRecordOf(wire.get()))
+  const flips = kept(() => authorityFlipReader(wire.get(), record.get().flips))
   const universes = kept(() => new Map(wire.get().map(r => [r.id, r.forkId])))
+  const places = kept(() => new Map(wire.get().map(r => [r.id, r.wireSeq])))
+  const recordedBefore: RunAuthority['recordedBefore'] = (a, b) => {
+    const [at, then] = [a, b].map(f => places.get().get(f.exchangeId))
+    return at !== undefined && then !== undefined && at < then
+  }
   const rowUniverseOf: RowUniverseReader = id => universes.get().get(id)
   const declared = kept(() => declaredRouteReaderOf(routes()))
   const declaredRoute: DeclaredRouteReader = request => declared.get()(request)
@@ -381,8 +388,10 @@ export function readRunEvidence(
     wire: wire.get,
     authority: {
       flips: readFlips,
+      record: record.get,
       onForkScoped: probeExchangeId => void forkScoped.add(probeExchangeId),
       declaredRoute,
+      recordedBefore,
       windowGrants: { kind: 'pollute' },
       pollution: 'weighed',
     },
@@ -397,8 +406,10 @@ export function readRunEvidence(
         capsules,
         sealed,
         wire,
+        record,
         flips,
         universes,
+        places,
         declared,
         exchanges,
         snapshots,

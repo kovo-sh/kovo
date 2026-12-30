@@ -54,6 +54,7 @@ function lab(loginConfig: LoginConfig, target: 'forkable' | 'unforkable' = 'fork
       return { kind: 'minted', headers: { cookie: `sid=fork-login-session-${logins.length}` } }
     },
     ...{ acquireQuiesceHold: unused, releaseQuiesceLease: unused, quiesceHoldDeadline: unused },
+    ...{ renewQuiesceHold: unused },
     ...{ yieldQuiesceLease: unused, releaseRoundSessionJar: unused, quiesceTelemetry: unused },
     ...{ snapshotQuiesceLease: unused, registerRedeemedTokenDigests: unused },
     ...{ openSessionEndingRound: unused, addressesSharedPrincipal: unused },

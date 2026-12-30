@@ -222,7 +222,7 @@ export function lateralFalseConfirms(cases: readonly CorpusFile[]): {
   return { totalPermutations, falseConfirms }
 }
 
-/** FP cases per sweep test (~2.5s of kernel CPU): every chunk is its own test with its own `--test-timeout` budget. */
+/** FP cases per sweep test (~2.5s of kernel CPU): every chunk is its own test. */
 const LATERAL_SWEEP_CHUNK_SIZE = 48
 type LateralSweep = ReturnType<typeof lateralFalseConfirms>
 

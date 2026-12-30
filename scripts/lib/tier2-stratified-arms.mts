@@ -5,7 +5,7 @@
  */
 import {
   judgedSpanClaimMessagesOf,
-  type SpanClaimMessages,
+  type SpanClaimMessagesOf,
 } from '../../src/server/orchestration/run-session-span-claims.ts'
 import type { AttorneyBrief } from '../../src/server/verify/policy-corroboration/attorney-runner.ts'
 import { defenseAttorneySystemPromptOf } from '../../src/server/verify/policy-corroboration/case-file.ts'
@@ -71,8 +71,8 @@ function enumFreeToolOf(tool: SubmitVerdictToolSchema): SubmitVerdictToolSchema 
   return { ...tool, description, parameters }
 }
 
-function enumFreeSpanMessagesOf(input: SpanClaimCheckInput): SpanClaimMessages {
-  const { system, user, quotable } = judgedSpanClaimMessagesOf(input)
+const enumFreeSpanMessagesOf: SpanClaimMessagesOf<SpanClaimCheckInput> = (input, projection) => {
+  const { system, user, quotable } = judgedSpanClaimMessagesOf(input, projection)
   let s = swap(system, 'five closed facts', 'four closed facts')
   s = swap(s, `, ${BASIS} (what the restriction relied on restricts) and`, ' and')
   s = cut(s, ` when ${BASIS} is same_entity_read_restricted`, ' when requirementBasis is')
@@ -112,7 +112,7 @@ interface Arm {
   readonly toolOf: (tool: SubmitVerdictToolSchema) => SubmitVerdictToolSchema
   readonly callOf: (raw: string) => AdaptedCall
   readonly toolResultOf: (text: string) => string
-  readonly spanMessagesOf: (input: SpanClaimCheckInput) => SpanClaimMessages
+  readonly spanMessagesOf: SpanClaimMessagesOf<SpanClaimCheckInput>
 }
 
 export const ARMS: Readonly<Record<ArmId, Arm>> = {

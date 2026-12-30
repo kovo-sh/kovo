@@ -13,7 +13,7 @@ import { SPAN_CLAIM_SYSTEM_PROMPT } from '../src/server/verify/policy-corroborat
 import { submitVerdictTool } from '../src/server/verify/policy-corroboration/submit-verdict.ts'
 import { thinWireEffectOf } from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
 import { factScopeOf } from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
-import { SENSOR_SAW_MUTATION, WIRE_ONLY } from './helpers/review-offer.ts'
+import { offerOf, SENSOR_SAW_MUTATION, WIRE_ONLY } from './helpers/review-offer.ts'
 import {
   NON_AUTHZ_LABELS,
   capsule,
@@ -152,7 +152,7 @@ describe('thin wire: an ordinary 2xx proves no defect', () => {
 /** Every pinned text a reviewer or its checker reads. */
 const TEXTS = [
   defenseAttorneySystemPromptOf(),
-  JSON.stringify(submitVerdictTool({ labels: LABELS, conflictingDenials: [] })),
+  JSON.stringify(submitVerdictTool(offerOf(LABELS))),
   SPAN_CLAIM_SYSTEM_PROMPT,
 ]
 
@@ -175,14 +175,15 @@ describe('reviewer contract', () => {
   // in `system` alone, the explicitly open branch that impact, data scope and open reads honor, and the sibling filter the
   // actor can clear, which restricts nobody, and the stored script the host saw run in another user's browser, which
   // all three texts now name with its own basis, and, in `system` alone, the write sent without credentials that changed
-  // what a signed-in persona reads), not
+  // what a signed-in persona reads, the read sent without credentials of a record refused elsewhere, and an actor's own
+  // sign-in answer, and, in the tool, the bases another premise alone offers, which left it), not
   // re-measured on held-out decoys. The inherited and unfiltered-option checks are now
   // only in the claim check: a replay measured their `system` paragraph costing recall, so it was deleted.
   test('the access_control texts are pinned byte for byte', () => {
     const sha = (text: string) => createHash('sha256').update(text).digest('hex')
     assert.deepEqual(TEXTS.map(sha), [
-      'badcd754b3e03420969171c5ab25d6050ed412d4492b144bbbb3fd4e7becfed5',
-      'f990fa05acfb2eda10c42803b24d28e26bc40234af3dd41eeb90fb6f3bbc597d',
+      '3ac4b66544d0cf86b469bac50bb2ce52213f50eca788a5e66afb6d3fcb9aa2a9',
+      'a8c6de3fe3fbe79422dec9cc73ee2fa97d24b5638ae14a39d4125ce4a63d5c1e',
       'e9561b83634e7552c74522af9d8312696f3b233493462f81087d563c226bfabf',
     ])
   })

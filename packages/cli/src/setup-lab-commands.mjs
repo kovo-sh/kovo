@@ -102,7 +102,7 @@ export async function cmdLabBoot(ctx, flags, overrides = {}) {
     const asked = flags['compose-file'] === undefined ? null : place
     /** The lab file that the commands in the answer are about. @type {string | null} */
     let labFile = asked === null ? lab.labFile : unusualLabFile(repo, asked)
-    /** What the user has to know once they said that the lab belongs to this app. */
+    /** What else the user has to know: they said that the lab belongs to this app, or a flag was not taken. */
     let accepted = ''
     const emit = (status, message, data = {}, fixes = [], warnings = []) =>
       labScopedEmit(plainEmit, { ...lab, labFile })(status, `${message}${accepted}`, data, fixes, [
@@ -182,6 +182,13 @@ export async function cmdLabBoot(ctx, flags, overrides = {}) {
       composeFile, service: flags.service ?? null, port, projectId, learnBuildHosts: flags['learn-build-hosts'] ?? false,
       force: flags.force ?? false,
     })
+    // This call only tells of a start that is there already, which knows nothing of an entry named now.
+    const started = isAboutJob() ? readJob(home, labJobName(repo))?.task : null
+    const missed = started && /** @type {const} */ (['service', 'port']).some(name =>
+      task[name] !== null && (started.kind !== 'lab_boot' || started[name] !== task[name]))
+    if (missed)
+      accepted += ' Kovo did not take --service and --port from this call: the lab was being started already, without them. Once that '
+        + 'start has ended, run this command again with both.'
     // One call too many after "healthy" must not start the lab again; what asks for a new start always gets one.
     const anew = flags.force || task.learnBuildHosts || (await offSinceDown(ctx, home))
     // A lab that stands is answered for without a start, which would look itself.

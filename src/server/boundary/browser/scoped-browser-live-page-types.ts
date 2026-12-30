@@ -414,8 +414,11 @@ export interface LivePageRequest {
   readonly universe: LoginUniverse
   readonly quiesceOf: BrowserQuiesceOf
   readonly requestGuard: BrowserRequestGuard
-  /** Host-minted nonces the passive dialog observer watches for (`dialog_nonce_seen` diagnostics only). */
-  readonly dialogNonces: readonly string[]
+  /**
+   * The host-minted nonces so far. The execution witness arms the latest one at the root page's first `goto`; the passive
+   * dialog observer reads them at each dialog (`dialog_nonce_seen` diagnostics only).
+   */
+  readonly dialogNonces: () => readonly string[]
   /** Run exchange recorder (host fact log) every brokered page exchange persists through; `null` = no run store. */
   readonly onExchange: VisitExchangeSink | null
   /** Grant-level egress scrub layered over the page's own secret redaction. */

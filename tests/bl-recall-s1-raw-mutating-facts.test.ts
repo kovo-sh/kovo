@@ -126,7 +126,7 @@ describe('unsent mutating operations, GET-only paths and unsent Allow methods', 
     )
   })
 
-  it('are stated once while unchanged, then read none once when the sends clear them', () => {
+  it('ride every delta while unsent writes are open, then read none once when the sends clear them', () => {
     const h = harness()
     h.declare('POST', '/items')
     h.hop('GET', `${A}/items`, 200)
@@ -137,14 +137,22 @@ describe('unsent mutating operations, GET-only paths and unsent Allow methods', 
     assert.ok(first.text.includes(` ${rows.join(' ')} `), first.text)
     const second = renderRootFooterDelta(h.segments(), first.state)
     const third = renderRootFooterDelta(h.segments(), second.state)
-    for (const { text } of [second, third]) assert.equal(text, 'left=$1.00 (100%) / none')
+    // The open counts stand; the unchanged ones that are no open work (`get_only_paths`, ...) are stated once.
+    const open =
+      'left=$1.00 (100%) / none unproved_single_persona_2xx=1 (reads=1 writes=0 untried_by_others=1) ' +
+      'unsent_mutating_ops=1 (sibling_2xx=1) open_work(unsent_mutating_ops=1 unproved_2xx_reads=1)'
+    for (const { text } of [second, third]) assert.equal(text, open)
     h.hop('POST', `${A}/items`, 403)
     h.hop('POST', `${A}/orders`, 403)
     const cleared = renderRootFooterDelta(h.segments(), third.state)
     assert.deepEqual(h.adapter.coverage().unsent_mutating_ops, [])
     for (const key of KEYS) assert.ok(cleared.text.includes(`${key}=none`), key)
     const after = renderRootFooterDelta(h.segments(), cleared.state)
-    assert.equal(after.text, 'left=$1.00 (100%) / none')
+    assert.equal(
+      after.text,
+      'left=$1.00 (100%) / none unproved_single_persona_2xx=1 (reads=1 writes=0 untried_by_others=1) ' +
+        'open_work(unproved_2xx_reads=1)',
+    )
   })
 })
 

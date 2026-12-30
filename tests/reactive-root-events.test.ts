@@ -552,6 +552,9 @@ describe('event-driven Root', () => {
         unreadSiblingDirs: [],
         unprovedServedReads: [],
         singlePersonaServedOps: [],
+        unsentMutatingOps: [],
+        unprovedRedirectOps: [],
+        unplacedGraphqlOps: [],
       })
     }
     assert.equal(run.c('root.finish.inconclusive'), 1)

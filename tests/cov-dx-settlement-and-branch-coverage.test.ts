@@ -313,15 +313,16 @@ describe('source-declared query-parameter branches', () => {
     assert.deepEqual(s.ops(), ['GET /items/:id sent'])
   })
 
-  it('a branch the anchored file never spells is refused, and nothing is registered', t => {
+  it('a branch the anchored file never spells is refused by name, beside the valid row', t => {
     const s = surface(t)
     const out = s.register(BY_SOURCE, 'GET /items/new?invented')
-    assert.ok(out.kind === 'refused')
+    assert.ok(out.kind === 'registered')
     assert.match(
-      out.reasons.join(),
+      out.refusedRows.join(),
       /^row 2: routes\.ts never spells the query parameter 'invented'/,
     )
-    assert.deepEqual(s.ops(), [])
+    assert.deepEqual(s.ops(), [`${BY_SOURCE} unsent`])
+    assert.equal(s.register('GET /items/new?invented').kind, 'refused')
   })
 
   it('a branch keeps its row under the mount the app serves it at, and across a checkpoint', t => {

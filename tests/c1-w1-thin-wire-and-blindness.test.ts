@@ -519,7 +519,7 @@ describe('write-side guard basis', () => {
       'cross_principal_auth_material',
     ])
     assert.equal(reasonOf(conviction()), 'parsed')
-    assert.equal(reasonOf(conviction(), READ), 'restriction_basis_operation_mismatch')
+    assert.equal(reasonOf(conviction(), READ), 'restriction_basis_not_offered')
     for (const basis of RESTRICTION_BASES.filter(
       b =>
         !basisConvicts(b, {
@@ -529,7 +529,9 @@ describe('write-side guard basis', () => {
     ))
       assert.equal(
         reasonOf(conviction({ restrictionBasis: basis })),
-        'restriction_contradicts_restriction_basis',
+        basis === 'unescaped_stored_sink'
+          ? 'restriction_basis_not_offered'
+          : 'restriction_contradicts_restriction_basis',
         basis,
       )
   })
@@ -634,6 +636,7 @@ test('the pass: a served-only write is never argued; a sensor-attested one settl
   assert.deepEqual(attested.summary.effects, {
     state_delta: 1,
     disclosure: 0,
+    authority_gain: 0,
     stored_sink_execution: 0,
     admin_equals_member_identical_body: 0,
     db_row: 1,

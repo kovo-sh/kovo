@@ -22,6 +22,7 @@ import {
   type PathReading,
 } from '../../core/url/lead-operation-key.ts'
 import { outcomeFromHttpStatus } from '../../protocol/wire-error.ts'
+import { groupUnsentParamNames, type UnsentParams } from './param-frontier.ts'
 import { assertNever } from './seam-contracts.ts'
 import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
 import {
@@ -84,6 +85,8 @@ export type FrontierItem =
       readonly kind: 'unsent_sibling'
       readonly op: FrontierOperation
       readonly basis: SiblingBasis
+      /** What the page's form offers there. */
+      readonly unsentParams: UnsentParams
     }
   /** An object path only `GET` was sent to, whose `GET` is no open operation (settled, or refused and unnamed). */
   | {
@@ -102,9 +105,9 @@ export type FrontierClaim =
 type OperationItem = Extract<FrontierItem, { readonly kind: 'operation' }>
 
 /**
- * Where an open operation stands on the wire, in list order. `unsent_*`: nobody was served and no authenticated persona
- * redirected there, whether no request reached it or every answer was a refusal or a signed-out redirect (one persona's
- * refusal says nothing about the others).
+ * Where an open operation stands on the wire, in list order. `unsent_*`: nobody was served and no telling redirect came
+ * back (`PersonaCoverage`), whether no request reached it or every answer was a refusal or a signed-out bounce (one
+ * persona's refusal says nothing about the others).
  */
 type WireState =
   /** A persona was served an object the host attests a higher-ranked one's, and no round as it settled that. */
@@ -118,9 +121,9 @@ type WireState =
   | 'single_persona_write_unproved'
   | 'redirected_write_unproved'
   | 'single_persona_read_unproved'
+  | 'redirected_read_unproved'
   | 'unsent_write'
   | 'unsent_read'
-  | 'redirected_read_unproved'
 
 /** Distinct personas answered `2xx` there, whatever state drew each answer: it orders rows, never a proof. */
 const servedPersonaCountOf = ({ answeringPersonas }: OpenOperationRow): number =>
@@ -171,9 +174,9 @@ const isServedAcross = (item: OperationItem): boolean => servedPersonaCountOf(it
  * Operations go by wire state: those that served a persona a higher-ranked owner's object; served `2xx` across personas,
  * those of one state universe first; writes that served nobody on a path another operation served, then writes whose
  * input was refused (`400` / `422`); writes served to a single persona, then ones answered only by a redirect, then
- * reads served to a single persona; every other
- * operation that served nobody, the ones an `Allow` header or a `<form>` declared included; reads answered only by a
- * redirect. No access refusal and no prove attempt that left a family open moves a row down. Unsent writes
+ * reads served to a single persona, then ones answered only by a redirect; every other
+ * operation that served nobody, the ones an `Allow` header or a `<form>` declared included. No access
+ * refusal and no prove attempt that left a family open moves a row down. Unsent writes
  * keep the order of `unsentMutating`, the rest theirs.
  */
 export function frontierItemsOf(f: {
@@ -184,6 +187,8 @@ export function frontierItemsOf(f: {
   readonly unsentForms: readonly UnsentFormRow[]
   readonly dirs: readonly SourceDirRow[] | null
   readonly sibling2xxOf: Sibling2xxReader
+  /** What a form declares on an operation nothing else named. */
+  readonly unsentParamsOf: (op: FrontierOperation) => UnsentParams
   /** Every persona id of the run. */
   readonly personas: readonly string[]
   /** A persona's host-declared rank; `null` (none declared) orders no pair. */
@@ -226,7 +231,7 @@ export function frontierItemsOf(f: {
     const name = nameOf(op)
     if (listed.has(name)) return []
     listed.add(name)
-    return [{ kind: 'unsent_sibling', op, basis }]
+    return [{ kind: 'unsent_sibling', op, basis, unsentParams: f.unsentParamsOf(op) }]
   }
   const siblings = [
     ...f.unsentAllowed.flatMap(({ origin, path, methods, exchangeId }) =>
@@ -265,10 +270,9 @@ export function frontierItemsOf(f: {
     ...operationsIn('cross_persona_unproved', 'cross_universe_2xx_unproved'),
     ...operationsIn('unsent_write_beside_2xx', 'refused_write_400_422'),
     ...operationsIn('single_persona_write_unproved', 'redirected_write_unproved'),
-    ...operationsIn('single_persona_read_unproved'),
+    ...operationsIn('single_persona_read_unproved', 'redirected_read_unproved'),
     ...operationsIn('unsent_write', 'unsent_read'),
     ...siblings,
-    ...operationsIn('redirected_read_unproved'),
   ]
   const getOnlyLane: FrontierItem[] = [
     ...operations.filter(isUnwritten),
@@ -389,6 +393,15 @@ function declarerOf(basis: SiblingBasis): string {
 /** No state-changing method was sent to the row's path. */
 const NO_WRITE_SENT = 'stateChangingSent=none'
 
+/** Nothing at all once every declared parameter was sent, so such a row reads as if none were declared. */
+const unsentParamCells = ({ names, unreadRequests }: UnsentParams): string[] =>
+  names.length === 0
+    ? []
+    : [
+        `unsentParams=${groupUnsentParamNames(names).join(',')}`,
+        ...(unreadRequests > 0 ? [`unreadRequests=${unreadRequests}`] : []),
+      ]
+
 /** One row as tab-separated cells: `OP` or `DIR`, the name `claim` takes, whose it is, then its raw facts. */
 export function renderFrontierItem(item: FrontierItem, state: 'open' | 'held_by_you'): string {
   const name = claimNameOf(claimOf(item))
@@ -424,13 +437,15 @@ export function renderFrontierItem(item: FrontierItem, state: 'open' | 'held_by_
           ? [`sibling2xxPersonas=${item.sibling2xxPersonas.join(',')}`]
           : []),
         ...(item.isGetOnlyObject ? [NO_WRITE_SENT] : []),
+        ...unsentParamCells(item.row.unsentParams),
       ]
       return ['OP', name, state, ...facts].join('\t')
     }
     case 'unsent_sibling':
-      return ['OP', name, state, 'answered=none', `declared_by=${declarerOf(item.basis)}`].join(
-        '\t',
-      )
+      return [
+        ...['OP', name, state, 'answered=none', `declared_by=${declarerOf(item.basis)}`],
+        ...unsentParamCells(item.unsentParams),
+      ].join('\t')
     case 'get_only_path':
       return ['OP', name, state, `getStatuses=${item.statuses.join('/')}`, NO_WRITE_SENT].join('\t')
     case 'source_dir': {

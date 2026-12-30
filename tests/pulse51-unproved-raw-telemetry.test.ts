@@ -141,7 +141,7 @@ describe('unproved_* footer segments', () => {
     assert.deepEqual(unproved(), ['unproved_source_routes=300'])
   })
 
-  it('a newly opened route rides the next delta, the unchanged counts do not', () => {
+  it('a newly opened route rides the next delta beside the counts still open', () => {
     const { adapter, answer, segments, unproved } = surface()
     for (const persona of ['alice', 'bob']) answer('GET', '/orders', persona, 200)
     const first = renderRootFooterDelta(segments(), FRESH_ROOT_FOOTER)
@@ -152,6 +152,7 @@ describe('unproved_* footer segments', () => {
       'unproved_cross_persona_2xx=1 (reads=1 writes=0)',
     ])
     assert.ok(second.text.includes(' unproved_source_routes=1'), second.text)
-    assert.ok(!second.text.includes('unproved_cross_persona_2xx'), second.text)
+    assert.ok(second.text.includes(' unproved_cross_persona_2xx=1 '), second.text)
+    assert.ok(!second.text.includes('declared_spec_ops'), 'an unchanged count that is no open work')
   })
 })

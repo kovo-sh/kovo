@@ -27,16 +27,25 @@ import type { EgressUniverse } from '../../core/ports/universe-dial.ts'
 import type { OperationSpelling } from '../../core/coverage/operation-identity.ts'
 import { extractHtmlFormActions } from '../../core/http/csrf-extract.ts'
 import { headerCI, type HeaderBag } from '../../core/http/header-read.ts'
-import { redirectLocationTemplateOf } from '../../core/http/redirect-location.ts'
+import {
+  redirectCarriesValue,
+  redirectLocationTemplateOf,
+} from '../../core/http/redirect-location.ts'
 import { allowedMethodsOf } from './method-sibling-frontier.ts'
 import { assertNever } from './seam-contracts.ts'
 import type { ServedIdParamsOf } from './served-id-params.ts'
 import { countHostMarkers } from './shared-plane-surface.ts'
+import type { ParamName, SentParams } from '../../protocol/param-name.ts'
 
 /** Who sent a hop: a hop attributed at once (floor, proof round, direct send), or one its explore round claims. */
 type RouteHopLane =
   | { readonly kind: 'settled'; readonly workerId: string; readonly roundId: string }
   | { readonly kind: 'explore_round' }
+
+/** One operation a page's `<form>`s submit to, and the names of the fields they offer. */
+export interface FormAction extends OperationSpelling {
+  readonly fields: readonly ParamName[]
+}
 
 /** One answered, scrubbed wire hop (raw host facts; never a raw header, body, mint, marker or REST query). */
 export interface RouteHop {
@@ -59,16 +68,19 @@ export interface RouteHop {
   readonly status: number
   /** The scrubbed route a `3xx` answer's `Location` names (`null`: no redirect, or no `Location`). */
   readonly redirectLocationTemplate: string | null
+  /** The `Location` handed over a query or fragment value, which the template leaves out (`redirectCarriesValue`). */
+  readonly redirectCarriesValue: boolean
   /** The methods a `405` / `OPTIONS` answer's `Allow` header names (`allowedMethodsOf`; `[]`: it declared none). */
   readonly allowedMethods: readonly string[]
   /** The operations the answered page's `<form>`s submit to, scrubbed and spelled as a sent hop is (`[]`: none). */
-  readonly formActions: readonly OperationSpelling[]
+  readonly formActions: readonly FormAction[]
   /** The query or body parameters that carried the id of an object the app had already served (`servedIdParamsReader`). */
   readonly wireObservedServedIdParams: readonly string[]
   readonly exchangeId: string
 }
 
-export type RouteHopSink = (hop: RouteHop) => void
+/** `sent`: the parameter names the hop sent, beside the hop because they never enter a route. */
+export type RouteHopSink = (hop: RouteHop, sent: readonly SentParams[]) => void
 
 /** The runtime's hop feed: a sink sees every hop recorded while it is subscribed; the return value unsubscribes. */
 export interface RouteHopTap {
@@ -85,10 +97,10 @@ export function createRouteHopTap(
       sinks.add(sink)
       return () => void sinks.delete(sink)
     },
-    record(hop) {
+    record(hop, sent) {
       for (const sink of sinks) {
         try {
-          sink(hop)
+          sink(hop, sent)
         } catch {
           bump('route_ledger.hop_sink_failed')
         }
@@ -206,10 +218,11 @@ function formActionsOf(
   h: AnsweredHop,
   mints: readonly string[],
   bump: (name: string) => void,
-): OperationSpelling[] {
+): FormAction[] {
   const page = new URL(h.pageUrl)
   const mediaType = headerCI(h.responseHeaders, 'content-type')
-  return extractHtmlFormActions(mediaType, h.responseBody, page).flatMap(({ method, path }) => {
+  return extractHtmlFormActions(mediaType, h.responseBody, page).flatMap(action => {
+    const { method, path, fields, unread } = action
     const url = new URL(`${page.origin}${path}`)
     const route = scrubWireRoute(url.pathname, mints)
     if (route === null) {
@@ -217,7 +230,9 @@ function formActionsOf(
       return []
     }
     const { template, query } = requestSpellingOf(method, url, route, mints)
-    return [{ origin: page.origin, method, path: `${template}${query}` }]
+    if (unread) bump('route_ledger.form_fields_unread')
+    const named = fields.filter(({ name }) => hostFreeOf(name, mints) !== '')
+    return [{ origin: page.origin, method, path: `${template}${query}`, fields: named }]
   })
 }
 
@@ -246,6 +261,7 @@ function tappedHopOf(h: AnsweredHop, bump: (name: string) => void): RouteHop | n
   })
   const { template, query } = requestSpellingOf(method, url, wireRoute, mints)
   const protocolOp = hostFreeOf(splitOperationSuffix(h.operationKeyOf(exchangeId)).opId, mints)
+  const redirect = { status, headers: h.responseHeaders, requestUrl: req.url }
   return {
     lane,
     origin: url.origin,
@@ -258,9 +274,10 @@ function tappedHopOf(h: AnsweredHop, bump: (name: string) => void): RouteHop | n
     status,
     // A value no single segment holds folds the whole path (the redirect itself stays a fact).
     redirectLocationTemplate: redirectLocationTemplateOf(
-      { status, headers: h.responseHeaders, requestUrl: req.url },
+      redirect,
       part => scrubWireRoute(part, mints) ?? UNROUTABLE_EXPLORE_ROUTE,
     ),
+    redirectCarriesValue: redirectCarriesValue(redirect),
     // An answer no route could be read for says nothing about the path that stands in for it.
     allowedMethods:
       scrubbed === null ? [] : allowedMethodsOf(req.method, status, h.responseHeaders),

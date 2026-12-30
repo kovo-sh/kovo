@@ -238,7 +238,7 @@ describe('live witness -> browser_exec settlement (hermetic, untouched kernel)',
       reason: 'no_live_lease',
     })
     const lease = new LiveExecAttestation({
-      nonces: [],
+      nonces: () => [],
       helpers: attestorHelper(1).helpers,
       scrub: t => t,
       signal: new AbortController().signal,
@@ -322,7 +322,7 @@ describe('live lease auto-arms the host C-8 binding (real Chromium, loopback app
       universe: CANONICAL_LOGIN,
       quiesceOf: HOP_LEASE_ONLY,
       requestGuard: UNGUARDED_REQUESTS,
-      dialogNonces: nonces,
+      dialogNonces: () => nonces,
       entry: { kind: 'navigate' },
       jar: { jar: 'lease' },
       ...PLAIN_LIVE_PAGE,

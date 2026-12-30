@@ -7,6 +7,7 @@
  */
 import { posix } from 'node:path'
 import { assertNever } from '../../run-status.ts'
+import type { ParamName, SentParams } from '../../protocol/param-name-types.ts'
 import { toCanonicalOrigin, type CanonicalOrigin } from '../ports/floor-and-load.ts'
 import {
   concreteIdentityOf,
@@ -21,9 +22,11 @@ import {
 } from './operation-identity.ts'
 import {
   surfaceOutcomeOf,
+  type DeclaredParamSlot,
   type MountObservation,
   type MountRecordResult,
   type ObservedMountFact,
+  type OperationParams,
   type RunSurfaceSnapshot,
   type SightingUniverse,
   type SurfaceAnswer,
@@ -49,8 +52,23 @@ interface OperationEntry {
   /** One row per `proofSlot`. */
   readonly proofs: Map<string, SurfaceProof>
   readonly undeclared2xxActions: Set<string>
+  /** One slot per location and name. */
+  readonly paramSlots: Map<string, DeclaredParamSlot>
   liveExemplar: string | null
 }
+
+/** {@link OperationParams} while it grows, one name per plane and spelling. */
+interface ParamEntry {
+  readonly declared: Map<string, ParamName>
+  readonly sent: Map<string, ParamName>
+  unreadRequests: number
+}
+
+const paramsOf = (e: ParamEntry | undefined): OperationParams => ({
+  declaredParams: [...(e?.declared.values() ?? [])],
+  sentParams: [...(e?.sent.values() ?? [])],
+  unreadRequests: e?.unreadRequests ?? 0,
+})
 
 /** Facts read back from a checkpoint: an earlier session's, unless they were already another run's. */
 const restoredPhaseOf = (phase: SurfacePhase): SurfacePhase =>
@@ -95,6 +113,7 @@ const answerSlot = (a: SurfaceAnswer): string =>
     a.persona,
     a.status,
     a.locationTemplate,
+    a.locationCarriesValue === true,
     a.wireObservedServedIdParams,
     a.attestedOwners.toSorted(),
   ])
@@ -116,7 +135,7 @@ const proofSlot = (p: SurfaceProof): string =>
 const namedBySpec = ({ sources }: OperationEntry): boolean =>
   sources.has('declared_spec') || sources.has('served_spec')
 
-const recordOf = (e: OperationEntry): SurfaceOperationRecord => ({
+const recordOf = (e: OperationEntry, params: OperationParams): SurfaceOperationRecord => ({
   identity: e.identity,
   sources: [...e.sources],
   spelledInSource: e.spelledInSource,
@@ -124,11 +143,15 @@ const recordOf = (e: OperationEntry): SurfaceOperationRecord => ({
   answers: [...e.answers.values()],
   proofs: [...e.proofs.values()],
   undeclared2xxActions: [...e.undeclared2xxActions],
+  paramSlots: [...e.paramSlots.values()],
   liveExemplar: e.liveExemplar,
+  ...params,
 })
 
 export class RunSurfaceLedger {
   private readonly operations = new Map<ScopedOperationKey, OperationEntry>()
+  /** Kept beside the operations: a form or a request may name one nothing else has recorded, which adds no operation. */
+  private readonly params = new Map<ScopedOperationKey, ParamEntry>()
   /** Id-shaped literal templates per origin, which a concrete request is read against (`identityOf`). */
   private readonly templates = new Map<CanonicalOrigin, OperationTemplateIndex>()
   private readonly mounts = new Map<string, ObservedMountFact>()
@@ -163,6 +186,35 @@ export class RunSurfaceLedger {
     if (result.kind === 'rejected') return this.reject(result.reason)
     this.entryOf(result.identity).sources.add(discovery.source)
     return { kind: 'recorded', key: result.identity.key }
+  }
+
+  /** The request parameters a spec declares on an operation already recorded. */
+  recordParamSlots(key: ScopedOperationKey, slots: readonly DeclaredParamSlot[]): void {
+    const held = this.operations.get(key)?.paramSlots
+    for (const { name, location } of slots) held?.set(`${location}:${name}`, { name, location })
+  }
+
+  /** The parameters a GraphQL schema or a page's form declares on an operation, recorded or not. */
+  recordDeclaredParams(key: ScopedOperationKey, names: readonly ParamName[]): void {
+    if (names.length === 0) return
+    const { declared } = this.paramEntryOf(key)
+    for (const param of names) declared.set(`${param.plane}:${param.name}`, param)
+  }
+
+  /** The parameters one request sent an operation, recorded or not. */
+  recordSentParams(
+    key: ScopedOperationKey,
+    { names, unread }: Pick<SentParams, 'names' | 'unread'>,
+  ): void {
+    if (names.length === 0 && !unread) return
+    const entry = this.paramEntryOf(key)
+    for (const param of names) entry.sent.set(`${param.plane}:${param.name}`, param)
+    if (unread) entry.unreadRequests += 1
+  }
+
+  /** The parameter names held on an operation, recorded or not. */
+  paramsAt(key: ScopedOperationKey): OperationParams {
+    return paramsOf(this.params.get(key))
   }
 
   /** The anchored source file spells the words of this `source_attested` route. */
@@ -253,8 +305,14 @@ export class RunSurfaceLedger {
       handlers,
       answers,
       proofs,
+      declaredParams,
+      sentParams,
+      unreadRequests,
     } of prior.operations) {
       const entry = this.entryOf(identity)
+      this.recordDeclaredParams(identity.key, declaredParams)
+      this.recordSentParams(identity.key, { names: sentParams, unread: false })
+      if (unreadRequests > 0) this.paramEntryOf(identity.key).unreadRequests += unreadRequests
       for (const at of handlers) entry.handlers.add(at)
       for (const s of sources) entry.sources.add(s)
       entry.spelledInSource ||= spelledInSource
@@ -276,13 +334,13 @@ export class RunSurfaceLedger {
   /** One operation as recorded so far (`null`: nothing named or answered it). */
   operation(key: ScopedOperationKey): SurfaceOperationRecord | null {
     const entry = this.operations.get(key)
-    return entry === undefined ? null : recordOf(entry)
+    return entry === undefined ? null : recordOf(entry, this.paramsAt(key))
   }
 
   /** Everything recorded so far, detached from later recording. */
   snapshot(): RunSurfaceSnapshot {
     return {
-      operations: [...this.operations.values()].map(recordOf),
+      operations: [...this.operations].map(([key, e]) => recordOf(e, this.paramsAt(key))),
       mounts: [...this.mounts.values()],
       declaredSpecOps: [...this.operations.values()].filter(namedBySpec).length,
       unanchoredSiblingFiles: [...this.routeDirs.values()]
@@ -295,6 +353,7 @@ export class RunSurfaceLedger {
   /** Drop every recorded fact (the run is over). */
   dispose(): void {
     this.operations.clear()
+    this.params.clear()
     this.templates.clear()
     this.mounts.clear()
     this.routeFiles.clear()
@@ -317,6 +376,14 @@ export class RunSurfaceLedger {
     }
   }
 
+  private paramEntryOf(key: ScopedOperationKey): ParamEntry {
+    const known = this.params.get(key)
+    if (known !== undefined) return known
+    const entry: ParamEntry = { declared: new Map(), sent: new Map(), unreadRequests: 0 }
+    this.params.set(key, entry)
+    return entry
+  }
+
   private entryOf(identity: OperationIdentity): OperationEntry {
     const known = this.operations.get(identity.key)
     if (known !== undefined) return known
@@ -328,6 +395,7 @@ export class RunSurfaceLedger {
       answers: new Map(),
       proofs: new Map(),
       undeclared2xxActions: new Set(),
+      paramSlots: new Map(),
       liveExemplar: null,
     }
     this.operations.set(identity.key, entry)

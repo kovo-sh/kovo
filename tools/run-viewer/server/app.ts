@@ -19,6 +19,7 @@ import { redact, redactExactValues } from '../../../src/server/redact.ts'
 import { assertNever } from '../../../src/shared/run-status.ts'
 import type { AgentChat } from '../../../src/actions/run-timeline.ts'
 import { findLongText, foldChat, foldStep } from './long-text.ts'
+import { runDbOf } from '../collect/run-copy.ts'
 import {
   argumentsPreview,
   type RunPage,
@@ -37,7 +38,7 @@ import {
 } from './known-vulns-pages.ts'
 import { listPage } from './list-page.ts'
 import { listRunFiles, readRunFile } from './run-files.ts'
-import { type FoundRun, runDbOf, RunIndex } from './run-index.ts'
+import { type FoundRun, RunIndex } from './run-index.ts'
 import { lookAtRun, RunRecords, type TextRule } from './run-records.ts'
 import {
   OpenAccessGuard,

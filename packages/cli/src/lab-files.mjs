@@ -13,6 +13,7 @@ import { redactText } from './fix-prompt.mjs'
 import { labClerkWiring, prepareLabClerk, TYPE_CLERK_KEYS } from './lab-clerk.mjs'
 import { LAB_COMPOSE_FILE, labAlias, labProjectName } from './lab-engine.mjs'
 import { labFilePlace, rememberLabFolder } from './lab-folders.mjs'
+import { readLabFirebase } from './lab-firebase-config.mjs'
 import { mintSignInClients, readLabSignIn } from './lab-idp.mjs'
 import { labEnvProblem, labSecretsToHide, prepareLabRepo } from './lab-repo-config.mjs'
 import { mintLabSupabase, SUPABASE_NAME } from './lab-supabase.mjs'
@@ -24,6 +25,7 @@ import { settleLabVendors } from './lab-vendors.mjs'
  *   git: import('./lab-repo-copy.mjs').GitRunner,
  *   signInFile: Exclude<ReturnType<typeof readLabSignIn>, { kind: 'invalid' }>,
  *   supabase: Exclude<ReturnType<typeof readLabSupabase>, { kind: 'invalid' }>,
+ *   firebase: Exclude<ReturnType<typeof readLabFirebase>, { kind: 'invalid' }>,
  *   prepared: Extract<import('./lab-repo-config.mjs').LabRepoPreflight, { kind: 'prepared' }>,
  *   vendors: import('./lab-vendors.mjs').VendorReport[],
  *   clerk: Exclude<Awaited<ReturnType<typeof prepareLabClerk>>, { kind: 'failed' | 'old_library' }>,
@@ -109,6 +111,8 @@ export async function writeLabFiles(ctx, input, secrets) {
   // Before the lab file and `.kovo/.env` are read: the app's sign-in client id and secret must be in there.
   const signInFile = readLabSignIn(repoDir)
   if (signInFile.kind === 'invalid') return refused('compose_file', signInFile.reason)
+  const firebase = readLabFirebase(repoDir)
+  if (firebase.kind === 'invalid') return refused('compose_file', firebase.reason)
   const project = labProjectName(repoDir)
   beforeLabWrites(input.home, project, repoDir)
   mintSignInClients(repoDir, signInFile)
@@ -122,6 +126,8 @@ export async function writeLabFiles(ctx, input, secrets) {
   if (settled.kind === 'invalid') return refused('compose_file', settled.reason)
   if (settled.kind === 'ask') return { kind: 'vendor_choice', reason: settled.reason, questions: settled.questions }
   const { vendors } = settled
+  // Again, now with the secrets just made for the vendors.
+  secrets.lab.splice(0, secrets.lab.length, ...labSecretsToHide(repoDir))
   const clerk = await prepareLabClerk({ fetch: input.fetch, now: ctx.now, git }, { home: input.home, project, repo: repoDir, vendors })
   if (clerk.kind === 'failed') return refused('kovo', clerk.reason)
   if (clerk.kind === 'old_library') {
@@ -131,5 +137,5 @@ export async function writeLabFiles(ctx, input, secrets) {
   const clerked = labClerkWiring(clerk, vendors, prepared.externalServices)
   secrets.clerk.push(...clerked.secrets)
   secrets.clerkFrom = clerked.from
-  return { kind: 'written', repoDir, composePath, shown, project, git, signInFile, supabase, prepared, vendors, clerk, clerked }
+  return { kind: 'written', repoDir, composePath, shown, project, git, signInFile, supabase, firebase, prepared, vendors, clerk, clerked }
 }

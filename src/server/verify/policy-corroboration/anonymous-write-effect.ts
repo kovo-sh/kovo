@@ -13,8 +13,6 @@
  * The state must not be public: a read target an anonymous caller was served is set aside. Whether the route is open by
  * design (a contact form, a mailed code) looks the same on the wire, so it stays the reviewer's question.
  */
-import { CREDENTIAL_HEADERS } from '../../core/http/credential-headers.ts'
-import { headerCI } from '../../core/http/header-read.ts'
 import { foldStatus, outcomeIsNotFound, outcomeIsOk } from '../../protocol/wire-outcome.ts'
 import { routeEffectPlaneOf } from '../coding-prove/prove-oracle-routing.ts'
 import {
@@ -22,6 +20,7 @@ import {
   type KernelInputSnapshotV1,
   type KisFact,
 } from '../replay/kernel-input-snapshot.ts'
+import { isCredentialFree } from './anonymous-read-corroboration.ts'
 import {
   firstDeltaOf,
   pathIdsOf,
@@ -51,12 +50,6 @@ export interface AnonymousWriteRefs {
   readonly after: string
 }
 
-/** The request is recorded with its headers, and none of them carries a credential. */
-const isCredentialFree = (snapshot: KernelInputSnapshotV1, f: KisFact): boolean =>
-  isAnonymousKisFact(snapshot, f) &&
-  f.requestHeaders !== undefined &&
-  [...CREDENTIAL_HEADERS].every(name => headerCI(f.requestHeaders, name) === '')
-
 /** The claim is that the anonymous request itself should have been refused: a public answer never refutes it. */
 function claimsAnonymousAccess(snapshot: KernelInputSnapshotV1): boolean {
   const oracle = kisOracleIdentityOf(snapshot)
@@ -81,7 +74,7 @@ const isForbidden = (f: KisFact): boolean => foldStatus(f.status).kind === 'forb
 const isGone = (f: KisFact): boolean => outcomeIsNotFound(foldStatus(f.status))
 
 /** The answer flipped from `was` to `is` across the probe, with nothing else to blame and no read that disagrees. */
-function flipped(
+export function flipped(
   { befores, afters, before, after, between, mayBeSeparated }: ReadWindow,
   was: (f: KisFact) => boolean,
   is: (f: KisFact) => boolean,

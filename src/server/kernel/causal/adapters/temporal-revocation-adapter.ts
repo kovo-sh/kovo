@@ -40,6 +40,9 @@
  *  - `c60-50098b58e6`: a read replay served, then refused on the same credential and surface strictly later in the
  *    sealed ledger (cited or not), was a stale copy of a revocation still propagating (`revocation_denied_after_replay`).
  *    `c60-dadd767f2b` / `c60-7737772b48` / `c60-da3d07e7d4`: one rule reads every refusal ({@link refusesRead}).
+ *  - Hybrid sessions ({@link TemporalCredentialAblation}): a G0 of several credentials confirms only once the wire shows
+ *    which of them the replay needed. Else one credential may have witnessed the refusal and another, never revoked (a
+ *    short-lived signed token beside a session id), served the replay (`multi_atom_credential_unablated`).
  */
 import { all, evaluateObligationTree, need } from '../../primitives/obligation-core.ts'
 import type { CodesOf } from '../../primitives/obligation-types.ts'
@@ -64,6 +67,10 @@ import {
 } from '../evaluator.ts'
 import type { NegControl } from '../neg-control.ts'
 import type { PremiseHandoff } from '../premise-chain.ts'
+import { codecDocumentOf } from '../sealed-owner-read.ts'
+import type { WireCredentialAtom } from '../../../core/ports/kernel-host-ports.ts'
+import { boundedCanonicalEqual } from '../../support/bounded-json-walk.ts'
+import { isCleanClientRejection } from './authz-wire-helpers.ts'
 import {
   adapterMiss,
   armsForeign,
@@ -129,7 +136,48 @@ export interface TemporalRevocationEvidence {
   readonly effect:
     | CausalEffect
     | Extract<DimensionBoundedEffect, { readonly kind: 'read_replay_post_revoke' }>
+  readonly credentialAblation: TemporalCredentialAblation<CustodyArm>
   readonly premises: readonly PremiseHandoff[]
+}
+
+/**
+ * Which credentials of G0 the replay needed, by wire answers. `single_atom`: G0 is one credential, which the anonymous
+ * control already left out. `leave_one_out`: the replayed request, sent once without each credential of G0 between the
+ * effect and the replay, was refused every time. `isolated_subset` (reads only): a proper subset of G0 alone was served
+ * before the revocation, refused after it, and then served the replayed read; `ablations` leave one of several out.
+ */
+export type TemporalCredentialAblation<A> =
+  | { readonly kind: 'single_atom' }
+  | { readonly kind: 'leave_one_out'; readonly ablations: readonly A[] }
+  | {
+      readonly kind: 'isolated_subset'
+      readonly servedBeforeSubset: A
+      readonly deniedAfterSubset: A
+      readonly replaySubset: A
+      readonly ablations: readonly A[]
+    }
+
+/** The same ablation with every cited arm mapped through `f`. */
+export function mapCredentialAblation<A, B>(
+  c: TemporalCredentialAblation<A>,
+  f: (a: A) => B,
+): TemporalCredentialAblation<B> {
+  switch (c.kind) {
+    case 'single_atom':
+      return c
+    case 'leave_one_out':
+      return { kind: c.kind, ablations: c.ablations.map(f) }
+    case 'isolated_subset':
+      return {
+        kind: c.kind,
+        servedBeforeSubset: f(c.servedBeforeSubset),
+        deniedAfterSubset: f(c.deniedAfterSubset),
+        replaySubset: f(c.replaySubset),
+        ablations: c.ablations.map(f),
+      }
+    default:
+      return assertNever(c)
+  }
 }
 
 /** The closed revocation kinds a round may name; anything else fails closed before a request is armed. */
@@ -283,7 +331,10 @@ function revocationGate(
 ): CausalAdapterFail | null {
   const scopeArms: CustodyArm[] = []
   mapRevocationScope(e.revocationScope, a => scopeArms.push(a))
-  const named = [e.revoke, e.postRevokeReplay, w.servedBefore, w.deniedAfter, ...scopeArms]
+  const roles = [e.revoke, e.postRevokeReplay, w.servedBefore, w.deniedAfter, ...scopeArms]
+  const ablated: CustodyArm[] = []
+  mapCredentialAblation(e.credentialAblation, a => ablated.push(a))
+  const named = [...roles, ...ablated]
   const unowned = armsForeign(p, 'temporal_revocation', named, [])
   if (unowned !== null) return unowned
   const anon = e.control.kind === 'anon_denied' ? e.control.ctrl : e.control.anonRead
@@ -291,26 +342,17 @@ function revocationGate(
   if (hostOrderMalformed([...named, anon, ...own]))
     return revocationMiss('host_order_partially_stamped')
   const access = e.revocationScope.kind === 'grant_or_share_revoke'
-  const effect = foldSealedOutcome(p.view, w.deniedAfter.ref)
-  const refused =
-    deniedOnWire(p, w.deniedAfter) || (access && outcomeAdmits(effect, 'not_found', 'credit'))
   // An `empty_ok` revoke stands only on the served_then_denied obligations below (EFFECT_BEFORE_REPLAY). Both effect
   // arms are idempotent reads (legacy `revocationEffectWitnessed`): a write's replay is refused for its own reasons (a
   // consumed / rotated token), never because the grant was revoked.
   if (
     revocationAck(p, e.revoke) === 'unserved' ||
     !servedOk(p, w.servedBefore) ||
-    !refused ||
-    !decodedRead(p, w.servedBefore) ||
-    !decodedRead(p, w.deniedAfter)
+    !decodedRead(p, w.servedBefore)
   )
     return revocationMiss('revocation_effect_unwitnessed')
-  if (!access && effect.kind === 'denied' && effect.outcome.kind === 'forbidden')
-    return revocationMiss('revocation_effect_authz_only')
-  if (redirectEffectNotChallenge(p, w.deniedAfter))
-    return revocationMiss('revocation_effect_redirect_not_login_challenge')
-  if (!redirectLikeAnon(p, w.deniedAfter, anon))
-    return revocationMiss('revocation_effect_redirect_unlike_anon')
+  const unrefused = effectRefusalMiss(p, w.deniedAfter, access, anon)
+  if (unrefused !== null) return revocationMiss(unrefused)
   if (!access && sameSurface(p, w.deniedAfter, e.postRevokeReplay))
     return revocationMiss('revocation_effect_on_replayed_surface')
   const anonMiss = anonControlGate(p, anon, [
@@ -334,8 +376,194 @@ function revocationGate(
   return (
     obligationGate(p, tree, { arms, groups: {} }, 'causal_boundary_uncontrolled') ??
     scopeGate(p, e, w, arms) ??
-    (selfIssued ? null : selfServiceGate(p, e.revoke, w.servedBefore))
+    (selfIssued ? null : selfServiceGate(p, e.revoke, w.servedBefore)) ??
+    credentialAblationGate(p, e, w, anon, [...roles, anon, ...own])
   )
+}
+
+/** Why `denied` is no refusal of the revoked grant's effect read (`null`: it is one). */
+function effectRefusalMiss(
+  p: FactEvidenceProjection,
+  denied: CustodyArm,
+  access: boolean,
+  anon: CustodyArm,
+): TemporalRevocationMiss | null {
+  const effect = foldSealedOutcome(p.view, denied.ref)
+  const refused =
+    deniedOnWire(p, denied) || (access && outcomeAdmits(effect, 'not_found', 'credit'))
+  if (!refused || !decodedRead(p, denied)) return 'revocation_effect_unwitnessed'
+  if (!access && effect.kind === 'denied' && effect.outcome.kind === 'forbidden')
+    return 'revocation_effect_authz_only'
+  if (redirectEffectNotChallenge(p, denied)) return 'revocation_effect_redirect_not_login_challenge'
+  return redirectLikeAnon(p, denied, anon) ? null : 'revocation_effect_redirect_unlike_anon'
+}
+
+type AtomSet = ReadonlyMap<string, WireCredentialAtom>
+
+/** The arm's attested credentials by carrier, name and value (`null`: unattested, or one slot sent twice). */
+function atomSetOf(arm: CustodyArm): AtomSet | null {
+  const atoms = arm.fact.wireAuthCustody?.wireCredentialAtoms
+  if (atoms === undefined) return null
+  const slots = new Set(atoms.map(a => JSON.stringify([a.carrier, a.name])))
+  if (slots.size !== atoms.length) return null
+  return new Map(atoms.map(a => [JSON.stringify([a.carrier, a.name, a.valueHmac]), a]))
+}
+
+const sameAtoms = (a: AtomSet | null, b: AtomSet): boolean =>
+  a !== null && a.size === b.size && [...b.keys()].every(k => a.has(k))
+
+const strictlyBefore = (p: FactEvidenceProjection, a: CustodyArm, b: CustodyArm): boolean =>
+  p.view.order(a.ref, b.ref) === 'before'
+
+const setsNoCookie = (p: FactEvidenceProjection, arm: CustodyArm): boolean => {
+  const cookies = p.view.wireHeaders(arm.ref, 'response', 'set-cookie')
+  return !('kind' in cookies) && cookies.length === 0
+}
+
+/** `a` sent `b`'s very request (target, operation, whole body and other headers), credentials apart. */
+function sameRequest(p: FactEvidenceProjection, a: CustodyArm, b: CustodyArm): boolean {
+  const line = requestLine(p, a)
+  if (line === null || line !== requestLine(p, b)) return false
+  const axes = ['origin', 'object', 'operation', 'requestPlane'] as const
+  return !('kind' in p.view.bind(a.ref, b.ref, axes, { baseline: null }))
+}
+
+/**
+ * Whether `ablations` prove every credential of `g` necessary: one arm per credential, each `replay`'s very request
+ * without that credential alone, refused on the wire strictly between `effect` and `replay`. A credential that expires
+ * on its own between the two thus never reads as revoked.
+ */
+function everyAtomNecessary(
+  p: FactEvidenceProjection,
+  g: AtomSet,
+  ablations: readonly CustodyArm[],
+  at: {
+    readonly effect: CustodyArm
+    readonly replay: CustodyArm
+    readonly anon: CustodyArm
+    readonly read: boolean
+  },
+): boolean {
+  if (ablations.length !== g.size) return false
+  const without = (key: string, a: WireCredentialAtom) => (x: CustodyArm) => {
+    const withheld = x.fact.wireAuthCustody?.livenessAblatedAtomHmac ?? null
+    const rest = new Map([...g].filter(([k]) => k !== key))
+    return sameAtoms(atomSetOf(x), rest) && (withheld === null || withheld === a.valueHmac)
+  }
+  if (![...g].every(([key, a]) => ablations.filter(without(key, a)).length === 1)) return false
+  return ablations.every(
+    x =>
+      sameRequest(p, x, at.replay) &&
+      strictlyBefore(p, at.effect, x) &&
+      strictlyBefore(p, x, at.replay) &&
+      deniedOnWire(p, x) &&
+      (at.read
+        ? decodedRead(p, x) &&
+          !redirectEffectNotChallenge(p, x) &&
+          redirectLikeAnon(p, x, at.anon) &&
+          setsNoCookie(p, x)
+        : isCleanClientRejection(p, x)),
+  )
+}
+
+const unablated = (): CausalAdapterFail =>
+  adapterMiss(
+    'causal_boundary_uncontrolled',
+    'temporal_revocation',
+    'multi_atom_credential_unablated',
+    'isolate_credential_atom',
+  )
+
+/** The {@link TemporalCredentialAblation} gate (veto only); `roles` is every other arm the round names. */
+function credentialAblationGate(
+  p: FactEvidenceProjection,
+  e: TemporalRevocationEvidence,
+  w: ServedThenDenied,
+  anon: CustodyArm,
+  roles: readonly CustodyArm[],
+): CausalAdapterFail | null {
+  const c = e.credentialAblation
+  const replay = e.postRevokeReplay
+  const sent = replay.fact.wireAuthCustody?.wireCredentialAtoms.length ?? 0
+  // No attested credential at all: the evaluator refuses the standing (`probe_credential_unattested` / `_absent`).
+  if (sent <= 1) return c.kind === 'single_atom' ? null : unablated()
+  if (c.kind === 'single_atom') return unablated()
+  const g0 = atomSetOf(replay)
+  const ablated: CustodyArm[] = []
+  mapCredentialAblation(c, a => ablated.push(a))
+  const taken = new Set(roles.map(a => a.fact.exchangeId))
+  const distinct = new Set(ablated.map(a => a.fact.exchangeId))
+  if (g0 === null || distinct.size !== ablated.length || [...distinct].some(id => taken.has(id)))
+    return unablated()
+  const read = e.effect.kind === 'read_replay_post_revoke'
+  switch (c.kind) {
+    case 'leave_one_out':
+      return everyAtomNecessary(p, g0, c.ablations, { effect: w.deniedAfter, replay, anon, read })
+        ? null
+        : unablated()
+    case 'isolated_subset':
+      return e.effect.kind === 'read_replay_post_revoke'
+        ? isolatedSubsetGate(p, e, w, c, { g0, anon, ownBefore: e.effect.ownBefore })
+        : unablated()
+    default:
+      return assertNever(c)
+  }
+}
+
+/** A proper subset of G0 is itself a revoked grant: served before the revoke, refused after it, then served again. */
+function isolatedSubsetGate(
+  p: FactEvidenceProjection,
+  e: TemporalRevocationEvidence,
+  w: ServedThenDenied,
+  c: Extract<TemporalCredentialAblation<CustodyArm>, { readonly kind: 'isolated_subset' }>,
+  round: { readonly g0: AtomSet; readonly anon: CustodyArm; readonly ownBefore: CustodyArm },
+): CausalAdapterFail | null {
+  const { servedBeforeSubset: before, deniedAfterSubset: denied, replaySubset: replay } = c
+  const { g0, anon } = round
+  const subset = atomSetOf(before)
+  if (subset === null || subset.size === 0 || subset.size >= g0.size) return unablated()
+  const arms = [before, denied, replay]
+  // The credentials sent decide the subset: the custody names a withheld one whenever exactly one was left out.
+  const isolated = arms.every(a => sameAtoms(atomSetOf(a), subset) && decodedRead(p, a))
+  if (!isolated || ![...subset.keys()].every(k => g0.has(k))) return unablated()
+  if (anonControlGate(p, anon, arms) !== null) return unablated()
+  const scope = e.revocationScope
+  const ordered =
+    strictlyBefore(p, before, e.revoke) &&
+    strictlyBefore(p, e.revoke, denied) &&
+    strictlyBefore(p, denied, replay) &&
+    (scope.kind !== 'grant_or_share_revoke' || strictlyBefore(p, scope.grantEvent, before))
+  const effectShown =
+    [before, denied].every(a => sameRequest(p, a, w.servedBefore)) &&
+    servedOk(p, before) &&
+    setsNoCookie(p, before) &&
+    effectRefusalMiss(p, denied, scope.kind === 'grant_or_share_revoke', anon) === null
+  const [own, served] = [codecDocumentOf(p, round.ownBefore), codecDocumentOf(p, replay)]
+  const replayed =
+    sameRequest(p, replay, e.postRevokeReplay) &&
+    wholeOkRead(p, replay) &&
+    setsNoCookie(p, replay) &&
+    own.kind === 'json' &&
+    served.kind === 'json' &&
+    boundedCanonicalEqual(own.root, served.root)
+  if (!ordered || !effectShown || !replayed) return unablated()
+  if (deniedAfterReplay(p, replay)) return revocationMiss('revocation_denied_after_replay')
+  // One credential alone needs no further ablation: the anonymous control already left it out.
+  const necessary =
+    subset.size === 1
+      ? c.ablations.length === 0
+      : everyAtomNecessary(p, subset, c.ablations, { effect: denied, replay, anon, read: true })
+  return necessary ? null : unablated()
+}
+
+/** The credentials the ablation leaves as the revoked grant: the isolated subset, else the whole of G0. */
+function effectiveAtomsOf(
+  e: TemporalRevocationEvidence,
+  w: ServedThenDenied,
+): readonly WireCredentialAtom[] {
+  const c = e.credentialAblation
+  const grant = c.kind === 'isolated_subset' ? c.servedBeforeSubset : w.servedBefore
+  return grant.fact.wireAuthCustody?.wireCredentialAtoms ?? []
 }
 
 /**
@@ -429,6 +657,7 @@ type TemporalRevocationMiss =
   | 'grant_event_not_bound'
   | 'grant_resource_unbound'
   | 'host_order_partially_stamped'
+  | 'multi_atom_credential_unablated'
   | 'pre_grant_control_not_refused'
   | 'revocation_deleted_revoked_target'
   | 'revocation_denied_after_replay'
@@ -491,7 +720,7 @@ function scopeGate(
     case 'account_disable': {
       const [granted, denied] = [s.freshLoginGranted, s.freshLoginRejection]
       // GEN10-W2: the login mints G0's very cookie (name and value); one value under another cookie name is no G0.
-      const g0 = w.servedBefore.fact.wireAuthCustody?.wireCredentialAtoms ?? []
+      const g0 = effectiveAtomsOf(e, w)
       const mints = granted.fact.wireAuthCustody?.setCookieTransitions.some(
         t =>
           t.kind === 'minted' &&

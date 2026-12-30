@@ -7,6 +7,20 @@
 import { normalizePathTemplate } from '../url/path-shape.ts'
 import { type HeaderBag, headerCI } from './header-read.ts'
 
+/**
+ * Whether the `Location` of a `3xx` answer hands the client a value: a query, or a fragment of `name=value` pairs. Its
+ * template never shows either, so this is the one fact that says something was there.
+ */
+export function redirectCarriesValue(r: {
+  readonly status: number
+  readonly headers: HeaderBag
+  readonly requestUrl: string
+}): boolean {
+  if (r.status < 300 || r.status > 399) return false
+  const to = URL.parse(headerCI(r.headers, 'location'), r.requestUrl)
+  return to !== null && (to.search !== '' || to.hash.includes('='))
+}
+
 /** A `Location` no URL parser reads: the redirect stays visible, its target is never guessed. */
 export const UNPARSABLE_LOCATION = '(unparsable)'
 

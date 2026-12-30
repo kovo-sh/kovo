@@ -41,6 +41,7 @@ import { storeScratchDir } from './helpers/store-scratch-root.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
 import { testRunHorizon } from './helpers/synth-turn-driver.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
+import { NOTHING_READ } from './helpers/review-offer.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')
 
@@ -230,6 +231,7 @@ describe('span-claim check: retry after an unsettled claim, one live claim at a 
     const check = liveSpanClaimCheckOf(
       () => llm,
       (user: string) => ({ system: 's', user, quotable: () => ['line 3 has no guard'] }),
+      NOTHING_READ,
     )
     const verify = (claim: string, on: AbortSignal) => check.verify(claim, on, UNWATCHED_FACT_CHECK)
     return { verify, calls: () => calls }

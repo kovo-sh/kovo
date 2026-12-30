@@ -325,7 +325,7 @@ const refutationOfCapsule = (s: KernelInputSnapshotV1) => {
     ...{ anonDeniedOnSameObject: false, bodyless204WriteNoReadback: false },
     policyPremiseVerified: false,
     anonymousWriteEffect: false,
-    outrankedStoredExecution: false,
+    crossPrincipalStoredExecution: false,
   })
   return refutationOf(s, cls, code, 'none')
 }

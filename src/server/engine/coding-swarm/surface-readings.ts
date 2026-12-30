@@ -13,12 +13,19 @@ import type { DeclaredGraphqlRow } from './declared-graphql-surface.ts'
 import { dirOf } from './live-source-dirs.ts'
 import { wasSent, type MethodSiblings } from './method-sibling-frontier.ts'
 import { mountedSpellingsOf, placeOf } from './mounted-source-spelling.ts'
-import type { RouteLedgerTally, SurfaceCoverage } from './surface-rows.ts'
-import { is2xx, unprovedOperationsOf, unprovedTallyOf } from './unproved-operations.ts'
+import type { ParamFrontier } from './param-frontier.ts'
+import type { RouteLedgerTally, SurfaceCoverage, SurfaceWorkCounts } from './surface-rows.ts'
+import {
+  is2xx,
+  unprovedOperationsOf,
+  unprovedTallyOf,
+  type UnprovedOperations,
+} from './unproved-operations.ts'
 
 /** One moment of the run's surface, as its owner read it. */
 interface SurfaceReading {
   readonly snapshot: RunSurfaceSnapshot
+  readonly params: ParamFrontier
   /** `null`: the run has no ready graph. */
   readonly graph: UnvisitedCodeGraph | null
   readonly siblings: MethodSiblings
@@ -49,9 +56,34 @@ function servedByDir(
   return served
 }
 
+/** The rows the wire and spec half of the open-work counts stand for. */
+export interface OpenWireRows extends Pick<
+  UnprovedOperations,
+  'crossPersona2xx' | 'singlePersona2xx' | 'untriedWrites' | 'redirectOnly'
+> {
+  readonly unsentMutating: MethodSiblings['unsentMutating']
+  readonly unplacedGraphql: readonly DeclaredGraphqlRow[]
+}
+
+export function wireWorkCountsOf(
+  r: OpenWireRows,
+): Omit<SurfaceWorkCounts, 'unreadSiblingsTotal' | 'unreadSiblingDirCount' | 'unreadDirsCount'> {
+  const served = [...r.crossPersona2xx, ...r.singlePersona2xx]
+  const writes = served.filter(row => row.access === 'write').length
+  return {
+    untriedWritesCount: r.untriedWrites.length,
+    unsentMutatingCount: r.unsentMutating.length,
+    unsettledWritesCount: writes,
+    unprovedReadsCount: served.length - writes,
+    unprovedRedirectsCount: r.redirectOnly.length,
+    unplacedGraphqlCount: r.unplacedGraphql.length,
+  }
+}
+
 /** The counts of `RunSurfaceAdapter.tally`. */
 export function surfaceTallyOf({
   snapshot,
+  params,
   graph,
   siblings,
   unplaced,
@@ -64,7 +96,7 @@ export function surfaceTallyOf({
 }): RouteLedgerTally {
   const { operations, mounts, declaredSpecOps, unanchoredSiblingFiles } = snapshot
   const count = (is: (o: SurfaceOperationRecord) => boolean): number => operations.filter(is).length
-  const unproved = unprovedTallyOf(unprovedOperationsOf(operations, mounts))
+  const unproved = unprovedTallyOf(unprovedOperationsOf(operations, mounts, params))
   const siblingDirs = unread?.siblingDirs ?? []
   const served = siblingDirs.length === 0 ? null : servedByDir(operations, mounts)
   const unreadSiblingDirs = siblingDirs.map(d => ({
@@ -92,8 +124,13 @@ export function surfaceTallyOf({
             unvisitedFiles: graph.files.length,
             indexedFiles: graph.indexedFiles,
           },
+    unplacedGraphql: unplaced,
     openWork: {
-      untriedWritesCount: unproved.rows.untriedWrites.length,
+      ...wireWorkCountsOf({
+        ...unproved.rows,
+        unsentMutating: siblings.unsentMutating,
+        unplacedGraphql: unplaced,
+      }),
       unreadSiblingsTotal: unreadSiblingDirs.reduce((sum, d) => sum + d.unreadCount, 0),
       unreadSiblingDirCount: unreadSiblingDirs.length,
       unreadDirsCount: unread?.dirCount ?? 0,
@@ -105,13 +142,14 @@ export function surfaceTallyOf({
 /** The rows of `RunSurfaceAdapter.coverage`. */
 export function surfaceCoverageOf({
   snapshot,
+  params,
   graph,
   siblings,
   unplaced,
   sourceDirs,
 }: SurfaceReading & { readonly sourceDirs: readonly SourceDirRow[] | null }): SurfaceCoverage {
   const { operations, mounts, declaredSpecOps, unanchoredSiblingFiles } = snapshot
-  const unproved = unprovedOperationsOf(operations, mounts)
+  const unproved = unprovedOperationsOf(operations, mounts, params)
   const { unsentMutating, getOnlyPaths, unsentAllowed } = siblings
   return {
     operations: operations.map(o => ({
@@ -119,6 +157,7 @@ export function surfaceCoverageOf({
       origin: o.identity.origin,
       state: wasSent(o) ? 'sent' : 'unsent',
       sources: o.sources,
+      paramSlots: o.paramSlots,
       authEvidence: o.answers,
       proofs: o.proofs,
       liveExemplar: o.liveExemplar,

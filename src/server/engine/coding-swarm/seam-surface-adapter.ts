@@ -35,13 +35,19 @@ import type {
 import { appendLineShared, mkdirShared } from '../../core/scratch/shared-plane-files.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import { splitOperationSuffix, withOperationSuffix } from '../../protocol/operation-key.ts'
+import { paramNamesOf } from '../../protocol/param-name.ts'
+import type { SentParams } from '../../protocol/sent-params.ts'
 import { verticalCanaryHitsOf } from '../../verify/coding-prove/prove-explore-foreign-canary.ts'
 import { declaredPersonaRank } from '../../verify/coding-prove/prove-persona-privilege.ts'
-import { declaredTemplateOf } from '../../discovery/declared-spec-operation.ts'
+import {
+  declaredTemplateOf,
+  graphqlOperationSuffix,
+} from '../../discovery/declared-spec-operation.ts'
 import { frontierItemsOf, type FrontierItem } from './board-frontier.ts'
 import { CodeGraphFrontier, type GraphAvailability } from './code-graph-frontier.ts'
 import { DeclaredGraphqlSurface, type DeclaredGraphqlRow } from './declared-graphql-surface.ts'
 import { MethodSiblingFrontier, wasSent, type SiblingPersona } from './method-sibling-frontier.ts'
+import { ParamFrontier } from './param-frontier.ts'
 import type { Phase0ServedDocument } from './phase0-served-spec-rows.ts'
 import type { ProveDisposition } from './prove-rejection-disposition.ts'
 import { OPENAPI_ROUTES_DOC, type OpenapiRouteRow } from './seam-surface.ts'
@@ -66,6 +72,7 @@ import type {
   RouteLedgerFold,
   RouteLedgerTally,
   SurfaceCoverage,
+  SurfaceWorkCounts,
 } from './surface-rows.ts'
 import {
   hopSpellingOf,
@@ -79,6 +86,7 @@ import {
 } from './surface-spelling.ts'
 import { unprovedOperationsOf } from './unproved-operations.ts'
 import { isMissingFile, readFrom, wireIndexFrameOf } from './wire-index-tail.ts'
+import { workerWorkCountsOf, type WorkerScope } from './worker-open-work.ts'
 
 export { recordProveVerdict } from './prove-verdict-record.ts'
 export type {
@@ -90,6 +98,9 @@ export type {
   SurfaceOperationRow,
   UnvisitedGraphTally,
 } from './surface-rows.ts'
+
+/** A declared-spec row as the ledger takes it (`paramSlots` left out: the row declares none). */
+type DeclaredRoute = NamedRoute & Partial<Pick<OpenapiRouteRow, 'paramSlots'>>
 
 /** `/kovo-shared/<file>`: one raw JSONL line per explored exchange of the whole run. */
 export const ROUTE_LEDGER_FILE = 'route-ledger.jsonl'
@@ -105,9 +116,14 @@ export interface RunSurfaceAdapterOptions {
   readonly onAnomaly: (anomaly: WireAnomaly) => void
 }
 
+/** `SurfaceSighting.locationCarriesValue` of a tapped hop. */
+const carriedValueOf = (hop: RouteHop | undefined): Pick<SurfaceAnswer, 'locationCarriesValue'> =>
+  hop?.redirectCarriesValue === true ? { locationCarriesValue: true } : {}
+
 /** Run-scoped: one per run, shared by every worker. */
 export class RunSurfaceAdapter {
   private readonly ledger: RunSurfaceLedger
+  private readonly params: ParamFrontier
   private readonly target: CanonicalOrigin
   /** Answered sends per effective method: each tapped hop once, plus each folded exchange no tap saw. */
   private readonly verbsSent = new Map<string, number>()
@@ -136,6 +152,7 @@ export class RunSurfaceAdapter {
     if (target === null) throw new Error(`run surface: '${o.target}' is not an http(s) target`)
     this.target = target
     this.ledger = o.ledger
+    this.params = new ParamFrontier(o.ledger)
     this.priors = new RoutePriorIndex(target)
     this.servedSpecs = {
       target,
@@ -165,11 +182,16 @@ export class RunSurfaceAdapter {
     this.settlement.settle(d)
   }
 
-  /** Record the plane's `openapi-routes.jsonl` rows (`planeOpenapiRoutesOf`) as `declared_spec` operations. */
-  seedDeclaredRoutes(rows: readonly NamedRoute[]): void {
+  /**
+   * Record the plane's `openapi-routes.jsonl` rows (`planeOpenapiRoutesOf`) as `declared_spec` operations, each with the
+   * request parameters its row declares.
+   */
+  seedDeclaredRoutes(rows: readonly DeclaredRoute[]): void {
     for (const r of rows) {
       const key = this.discover(spellingOf(r, this.target), 'declared_spec')
-      if (key !== null) this.publishedSpecOps.add(publishedSpecKeyOf(key, r))
+      if (key === null) continue
+      this.ledger.recordParamSlots(key, r.paramSlots ?? [])
+      this.publishedSpecOps.add(publishedSpecKeyOf(key, r))
     }
     this.counter('route_ledger.declared_routes_seeded', rows.length)
   }
@@ -189,11 +211,11 @@ export class RunSurfaceAdapter {
   private placeGraphql(identity: OperationIdentity, status: number): void {
     if (status < 200 || status >= 300) return
     const { origin, operations } = this.graphql.observe(identity)
-    for (const op of operations)
-      this.discover(
-        { origin, method: 'POST', path: declaredTemplateOf(op, origin) },
-        'declared_spec',
-      )
+    for (const { operation, args } of operations) {
+      const path = declaredTemplateOf(operation, origin)
+      const key = this.discover({ origin, method: 'POST', path }, 'declared_spec')
+      if (key !== null) this.params.declare(key, paramNamesOf('graphql_arg', args))
+    }
     if (operations.length > 0)
       this.counter('route_ledger.graphql_operations_placed', operations.length)
   }
@@ -256,6 +278,7 @@ export class RunSurfaceAdapter {
     for (const { row } of servedSpecOpsOf(f, this.servedSpecs)) {
       const key = this.discover(spellingOf(row, this.target), 'served_spec')
       if (key === null) continue
+      this.ledger.recordParamSlots(key, row.paramSlots)
       const published = publishedSpecKeyOf(key, row)
       if (this.publishedSpecOps.has(published)) continue
       this.publishedSpecOps.add(published)
@@ -387,6 +410,7 @@ export class RunSurfaceAdapter {
     const anchored = this.ledger.anchoredFiles()
     return surfaceTallyOf({
       snapshot,
+      params: this.params,
       graph: this.codeGraph.unvisited(anchored),
       unread: this.codeGraph.unread(anchored, snapshot.unanchoredSiblingFiles),
       siblings: this.siblings.read(snapshot.operations, snapshot.mounts),
@@ -395,12 +419,21 @@ export class RunSurfaceAdapter {
     })
   }
 
+  /** What one sub-worker leaves open of its own (`workerWorkCountsOf`). */
+  openWorkOf(worker: WorkerScope): SurfaceWorkCounts {
+    const { operations, mounts } = this.ledger.snapshot()
+    const anchored = this.ledger.anchoredFiles()
+    const dirs = this.codeGraph.dirRows(anchored) ?? []
+    return workerWorkCountsOf({ tally: this.tally(), operations, mounts, dirs }, worker)
+  }
+
   /** Every raw operation row, mount sighting and spec / file fact in one read (the `route-coverage.json` spill). */
   coverage(): SurfaceCoverage {
     const snapshot = this.ledger.snapshot()
     const anchored = this.ledger.anchoredFiles()
     return surfaceCoverageOf({
       snapshot,
+      params: this.params,
       graph: this.codeGraph.unvisited(anchored),
       siblings: this.siblings.read(snapshot.operations, snapshot.mounts),
       unplaced: this.graphql.unplaced(),
@@ -413,7 +446,8 @@ export class RunSurfaceAdapter {
     const { operations, mounts } = this.ledger.snapshot()
     return frontierItemsOf({
       ...this.siblings.read(operations, mounts),
-      open: unprovedOperationsOf(operations, mounts).open,
+      open: unprovedOperationsOf(operations, mounts, this.params).open,
+      unsentParamsOf: ({ origin, route }) => this.params.unsentOn([], origin, route),
       dirs: this.codeGraph.dirRows(this.ledger.anchoredFiles()),
       sibling2xxOf: this.siblings.sibling2xxOf(operations),
       personas: this.personas,
@@ -473,6 +507,7 @@ export class RunSurfaceAdapter {
       const by = {
         ...{ persona, status, locationTemplate, attestedOwners },
         ...{ workerId, roundId, exchangeId },
+        ...carriedValueOf(hop),
       }
       this.sight(identity, by, hop)
       // Not only a new answer's operation: a hop of another lane may have drawn it first (`recordHop`) and opened nothing.
@@ -522,8 +557,39 @@ export class RunSurfaceAdapter {
     const by = {
       ...{ persona, status, locationTemplate, attestedOwners: [] },
       ...{ workerId, roundId, exchangeId },
+      ...carriedValueOf(hop),
     }
     this.sight(identified.identity, by, hop)
+  }
+
+  /**
+   * The parameter names one tapped hop sent, whatever its lane. A GraphQL request sends each root field its own arguments,
+   * so every field counts as its own operation too; what the request sent beside them (a query name, a part the host could
+   * not read) counts for each. One request is one observation per operation.
+   */
+  recordSentParams(hop: RouteHop, sent: readonly SentParams[]): void {
+    const spelling = hopSpellingOf(hop)
+    const { path } = splitOperationSuffix(spelling.path)
+    const beside = sent.filter(s => s.rootField === null)
+    const byKey = new Map<ScopedOperationKey, SentParams[]>()
+    const add = (at: string, entry: readonly SentParams[]): void => {
+      const named = this.ledger.identityOf({ ...spelling, path: at })
+      if (named.kind === 'rejected') return this.counter('route_ledger.unparsable_sent_params')
+      const { key } = named.identity
+      byKey.set(key, [...(byKey.get(key) ?? []), ...entry])
+    }
+    add(spelling.path, beside)
+    for (const entry of sent)
+      if (entry.rootField !== null) {
+        const { opType, field } = entry.rootField
+        add(`${path}${graphqlOperationSuffix(opType, field)}`, [entry, ...beside])
+      }
+    for (const [key, entries] of byKey)
+      this.params.observe(key, {
+        rootField: null,
+        names: entries.flatMap(e => e.names),
+        unread: entries.some(e => e.unread),
+      })
   }
 
   /** The roster personas an answer's canary hits name (a seed several personas hold names each of them). */
@@ -553,7 +619,13 @@ export class RunSurfaceAdapter {
     })
     if (out.kind === 'rejected') return this.counter(`route_ledger.${out.reason}`)
     if (hop === undefined) this.counter('route_ledger.universe_unattested')
-    else this.siblings.observe(identity, hop, action => this.ledger.identityOf(action))
+    else {
+      this.siblings.observe(identity, hop, action => this.ledger.identityOf(action))
+      for (const action of hop.formActions) {
+        const named = this.ledger.identityOf(action)
+        if (named.kind === 'identified') this.params.declare(named.identity.key, action.fields)
+      }
+    }
     this.placeGraphql(identity, s.status)
   }
 

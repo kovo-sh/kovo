@@ -46,6 +46,8 @@ const KERNEL = {
   fresh_login_denial_inconclusive: 'flash_suppliable',
   // The identical login still succeeds: this revocation never took effect (an unapplied reset is retried, never refuted).
   fresh_login_still_granted: 'flash_suppliable',
+  // Several credentials rode the replay and none was shown necessary: the next round isolates one (never a refutation).
+  multi_atom_credential_unablated: 'flash_suppliable',
   // LKD W0d: the `adaptTemporalRevocation` codes no table named. Each keeps the class an unregistered code already read
   // as, so naming them admits no new lead; `satisfies` now fails `tsc` on the next unnamed one.
   anon_control_straddles_revocation: 'inconclusive',

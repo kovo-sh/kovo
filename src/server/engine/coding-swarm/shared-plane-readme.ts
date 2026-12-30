@@ -141,8 +141,10 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       'its live mount prefix may differ',
     schema:
       "{opKey, method, pathTemplate, sourceFile, line, security: {kind: 'undeclared'|'anonymous_only'} | " +
-      "{kind: 'required', alternatives: [[{scheme, scopes}]], allowsAnonymous}, paramSlots} (any one alternative " +
-      'suffices, all schemes inside it together)',
+      "{kind: 'required', alternatives: [[{scheme, scopes}]], allowsAnonymous}, paramSlots: [{name, location}]} " +
+      '(any one alternative suffices, all schemes inside it together; a nested body key is a dotted path, array entries ' +
+      'adding no segment: profile.tier; a schema used in several places is expanded at the first and only named at the ' +
+      'others)',
     oneLiner: `jq -r '[.method, .pathTemplate, "\\(.sourceFile):\\(.line)"] | @tsv' ${S(OPENAPI_ROUTES_DOC)}`,
   },
   {
@@ -150,8 +152,11 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
     writer:
       'plane preparation, white-box repos with GraphQL schema documents only: the root fields each document declares. A ' +
       'schema names no URL; the path serving it is whatever the wire shows',
-    schema: "{opType: 'query'|'mutation'|'subscription', field, declaringFile, line}",
-    oneLiner: `jq -r '[.opType, .field, "\\(.declaringFile):\\(.line)"] | @tsv' ${S(GRAPHQL_OPERATIONS_DOC)}`,
+    schema:
+      "{opType: 'query'|'mutation'|'subscription', field, args: [path], declaringFile, line} (args: every declared " +
+      'argument, input type fields as dotted paths: input.ownerId; an input type used in several places is expanded at ' +
+      'the first and only named at the others, and one declared in another document is only named)',
+    oneLiner: `jq -r '[.opType, .field, (.args | join(",")), "\\(.declaringFile):\\(.line)"] | @tsv' ${S(GRAPHQL_OPERATIONS_DOC)}`,
   },
   {
     path: S('personas.json'),
@@ -179,12 +184,15 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       'names it. A source route stays as the source spells ' +
       'it: when the app serves it under a base path, mounts names the path seen and the sent row shows the mounted one ' +
       '(unproved_source_routes and unsent_mutating_ops list the mounted one once the app answered on that path under a ' +
-      'base path its served spec or its own redirect named, and only 404 or a redirect there as the source spells it). ' +
+      'base path its served spec or its own redirect named, or under which two routes of the ' +
+      'same handler file answered 2xx, and only 404 or a redirect there as the source spells it). ' +
       'phase resumed: seen by an earlier session of this run; prior_run: by the run this one resumed',
     schema:
       "{operations: [{op, origin, state: 'unsent'|'sent', sources: ['declared_spec'|'served_spec'|'wire_index'|" +
-      "'source_attested'], authEvidence: [{phase: 'live'|'resumed'|'prior_run', persona, authenticated, status, " +
-      "locationTemplate, wireObservedServedIdParams, attestedOwners, workerId, roundId, exchangeId, universe: {kind: 'canonical'|'unattested'} | {kind: 'fork', forkId}}], " +
+      "'source_attested'], paramSlots: [{name, location}], " +
+      "authEvidence: [{phase: 'live'|'resumed'|'prior_run', persona, authenticated, status, " +
+      'locationTemplate, locationCarriesValue?, wireObservedServedIdParams, ' +
+      "attestedOwners, workerId, roundId, exchangeId, universe: {kind: 'canonical'|'unattested'} | {kind: 'fork', forkId}}], " +
       'proofs: [{phase, oracle, persona, attestedOwners, wireObservedServedIdParams, ' +
       "verdict: {kind: 'confirmed', receiptId} | {kind: 'kernel_judged', outcome} | " +
       "{kind: 'policy_sealed', outcome} | {kind: 'host_unarmed', outcome}, reasonCode, attempts}], liveExemplar}], " +
@@ -197,11 +205,12 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       'partly_judged: [{op, origin, judged: [family], unproved: [family], unjudgedPersonas}], ' +
       'open_operations: [{method, pathTemplate, origin, wireObservedServedIdParams, answeringPersonas, personaCoverage, redirectLocations, ' +
       'proveAttempts, proberOwnerPairs: [{prober, attestedOwner}], ' +
-      "servedOwners: [{prober, owner: {kind: 'attested', persona} | {kind: 'unattested'}}], outstandingProofFamilies}], " +
+      "servedOwners: [{prober, owner: {kind: 'attested', persona} | {kind: 'unattested'}}], outstandingProofFamilies, " +
+      'unsentParams: {names: [{plane, name}], unreadRequests}}], ' +
       'anchoredDirs, unvisitedDirs, declared_spec_ops, ' +
       'unsent_mutating_ops: [{op, origin, sibling2xxPersonas}], ' +
       'get_only_paths: [{path, origin, statuses}], unsent_allowed_methods: [{path, origin, methods, exchangeId}], ' +
-      'unplaced_graphql_operations: [{opType, field, declaringFile, line}], ' +
+      'unplaced_graphql_operations: [{opType, field, args, declaringFile, line}], ' +
       'unanchored_sibling_files: [path], unvisited_graph_dirs: [dir]|null, unvisited_graph_files: [path]|null, ' +
       'source_dirs: [{dir, readFiles, indexedFiles, anchoredFiles}]|null} ' +
       '(wireObservedServedIdParams: the query parameters, form fields and JSON body paths (source.ref) sent with the id of ' +
@@ -225,8 +234,13 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       "servedOwners: whose object each persona answered 2xx there was served, by the owner's canary in the body, until an " +
       'access-control prove as that persona settles; unattested (? in kovo-board open): the host cannot tell, so find the ' +
       'owner yourself; crossRankServed in kovo-board open: the pairs whose owner has the higher declared role; ' +
-      'unproved_redirect_only and coverage=redirect_only: a signed-in persona was redirected (a signed-out redirect alone ' +
-      'counts as unserved); ' +
+      'unproved_redirect_only and coverage=redirect_only: a signed-in persona was redirected, or a signed-out one off the ' +
+      'origin or with a value handed over (a signed-out bounce to a sign-in page or a plain path counts as unserved); ' +
+      'locationCarriesValue: the Location had a query or fragment value, which locationTemplate leaves out; ' +
+      'paramSlots: the request parameters a spec declares; ' +
+      'unsentParams: parameters a spec, GraphQL schema or page form declares there that no request sent ' +
+      '(kovo-board open prints body fields meta.source and meta.locale as body:meta.{source,locale}); unreadRequests: requests there whose ' +
+      'parameter names the host could not all read; ' +
       'readFiles: indexed files a successful command named by path)',
     oneLiner: `jq -r '.operations[] | select(.state == "unsent") | [.origin, .op] | @tsv' ${S('route-coverage.json')}`,
   },

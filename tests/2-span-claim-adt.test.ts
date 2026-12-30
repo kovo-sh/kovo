@@ -28,7 +28,7 @@ import {
   SPAN_CLAIM_TOOL_NAME,
   spanClaimProbeOf,
   SPAN_CLAIM_SYSTEM_PROMPT,
-  spanClaimUserMessageOf,
+  spanClaimPromptOf,
   type SpanClaimFinding,
 } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import type { Tier2Assessment } from '../src/server/verify/policy-corroboration/verdict.ts'
@@ -92,9 +92,12 @@ describe('1. one report decodes to one finding', () => {
         [[REFUTED, REFUTED], `${REFUTED_LINE}; ${REFUTED_LINE}`],
       ] as const)
         assert.deepEqual(decoded({ contradictions, verdict }), { kind: 'contradicted', detail })
-    assert.deepEqual(decoded({ contradictions: [], verdict: 'contradicted' }), {
-      ...{ kind: 'contradicted', detail: '(no detail)' },
-    })
+    // One that lists none names no evidence at all: it is asked again, never sent to the reviewer.
+    for (const empty of [
+      { contradictions: [], verdict: 'contradicted' },
+      { verdict: 'contradicted' },
+    ])
+      assert.equal(decoded(empty).kind, 'decode_failed')
   })
 
   test('CLEAN: a contradiction that quotes the evidence stands, whatever is listed beside it', () => {
@@ -398,14 +401,17 @@ describe('3. every recorded exchange names the fork it ran on', () => {
     assert.equal([...labels].filter(l => l.startsWith('fork_')).length, 2, 'two forks, two labels')
     assert.equal(labels.has('live_target'), probe.timeline.length > 2)
 
-    const message = spanClaimUserMessageOf({
-      ...{ review: { kind: 'sealed_effect', probe }, citedSpans: [] },
-      ...{ violationCase: 'v', steelmanDefense: 's', platformGlobalAuthority: 'none' },
-      ...{ executedBranchData: 'tenant_private_or_state_change' },
-      ...{ executedBranchPolicy: 'restricted_or_bypassed' },
-      ...{ restrictionBasis: 'same_entity_read_restricted' },
-      ...{ requirementBasis: 'executable_production_code' },
-    })
+    const message = spanClaimPromptOf(
+      {
+        ...{ review: { kind: 'sealed_effect', probe }, citedSpans: [] },
+        ...{ violationCase: 'v', steelmanDefense: 's', platformGlobalAuthority: 'none' },
+        ...{ executedBranchData: 'tenant_private_or_state_change' },
+        ...{ executedBranchPolicy: 'restricted_or_bypassed' },
+        ...{ restrictionBasis: 'same_entity_read_restricted' },
+        ...{ requirementBasis: 'executable_production_code' },
+      },
+      'standard',
+    ).user
     // The top-level probe and every step carry one.
     assert.ok(message.split('"fork": ').length > probe.timeline.length + 1)
     for (const text of [message, projectDefenseCaseFile(doc)])

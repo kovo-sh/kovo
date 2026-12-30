@@ -192,6 +192,7 @@ function readReplay(o: Opts = {}) {
   } as const
   const e: TemporalRevocationEvidence = {
     family: 'temporal_revocation',
+    credentialAblation: { kind: 'single_atom' },
     revoke: rev,
     effectWitness: o.pending
       ? { kind: 'revocation_pending' }

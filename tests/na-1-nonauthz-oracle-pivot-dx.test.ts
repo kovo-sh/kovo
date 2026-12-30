@@ -172,16 +172,6 @@ describe('the AuthZ rejections a worker loops on name the other families', () =>
         await kovo.probe(() => kovo.user('a').fetch('/api/drafts/7', { method: 'POST', json: { note: kovo.mint('mutationCanary') } }))
       `,
     },
-    {
-      // The only control is the probe's own persona, so no higher role stands beside it.
-      code: 'missing_privileged_control',
-      ...{ oracle: 'intra_tenant_rbac', mode: undefined },
-      script: `
-        const send = () => kovo.user('a').fetch('/api/notes', { method: 'POST', json: { note: kovo.mint('mutationCanary') } })
-        await kovo.control(send)
-        await kovo.probe(send)
-      `,
-    },
   ]
   for (const { code, oracle, mode, script } of cases)
     test(`${code}: the hint ends its own words with one pivot line`, async t => {
@@ -216,13 +206,21 @@ describe('the AuthZ rejections a worker loops on name the other families', () =>
          kovo.user('a').fetch('/api/notes', { method: 'POST', json: { note: kovo.mint('mutationCanary') } }))`,
     )
     assert.equal(open.reasonCode, 'effect_policy_open', JSON.stringify(open))
+    // The only control is the probe's own persona: the served probe is the same open policy.
+    const samePersona = await prove(
+      'intra_tenant_rbac',
+      `const send = () => kovo.user('a').fetch('/api/notes', { method: 'POST', json: { note: kovo.mint('mutationCanary') } })
+       await kovo.control(send)
+       await kovo.probe(send)`,
+    )
+    assert.equal(samePersona.reasonCode, 'effect_policy_open', JSON.stringify(samePersona))
     const math = await prove(
       'compute_expr',
       `const m = kovo.mint('mathChallenge')
        await kovo.probe(() => kovo.user('a').fetch('/api/notes', { method: 'POST', json: { note: m.expr } }))`,
     )
     assert.notEqual(math.reasonCode, 'sandbox_api_misuse', JSON.stringify(math))
-    for (const out of [open, math]) {
+    for (const out of [open, samePersona, math]) {
       assert.equal(out.confirmed, false, JSON.stringify(out))
       assert.equal(out.hint?.includes(NON_AUTHZ_PIVOT), false, out.hint ?? 'no hint')
     }

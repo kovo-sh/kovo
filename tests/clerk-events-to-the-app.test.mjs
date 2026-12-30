@@ -1,0 +1,569 @@
+/**
+ * An app that fills its users table from Clerk's signed events hears of the accounts Kovo makes: Clerk cannot reach into a lab, so
+ * `kovo persona add --create-in-clerk` sends the event itself, signed as Standard Webhooks and Svix describe it.
+ *
+ * The real CLI runs over a fake Clerk, a fake Kovo server and a small app that checks the signature by itself, from the open
+ * description, with none of Kovo's code. `docker exec` runs the command's own script on this machine, where the name `web` of the lab
+ * leads to that app. No Docker, no Clerk, no real home directory.
+ */
+import assert from 'node:assert/strict'
+import { createHmac, timingSafeEqual } from 'node:crypto'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import test from 'node:test'
+import { runCli } from '../packages/cli/src/cli.mjs'
+import {
+  labAlias,
+  labBoot,
+  LAB_COMPOSE_FILE,
+  labProjectName,
+} from '../packages/cli/src/lab-boot.mjs'
+import { settleLabVendors } from '../packages/cli/src/lab-vendors.mjs'
+import * as wire from '../packages/cli/src/wire.mjs'
+import { listenDisposable } from './helpers/disposable.ts'
+import { withEgressFakes } from './helpers/lab-egress-engine.ts'
+import { spawnAsync } from './helpers/spawn-async.ts'
+
+const PROJECT = '11111111-1111-4111-8111-111111111111'
+const INSTANCE = 'ins_made_up'
+const HOST = 'own-keys-34.clerk.accounts.dev'
+const PK = `pk_test_${Buffer.from(`${HOST}$`).toString('base64')}`
+const SK = 'sk_test_MadeUpOwnKeysA1b2C3d4E5f6'
+const KEYS = `CLERK_SECRET_KEY=${SK}\nNEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=${PK}\n`
+const HOOK = 'http://web:3000/api/webhooks/clerk'
+const WEBHOOKS = {
+  uses: ['users', 'webhooks'],
+  webhookSecretEnv: 'CLERK_WEBHOOK_SECRET',
+  webhookUrl: HOOK,
+}
+const EMAIL = 'ada+clerk_test@example.com'
+const ADA = [
+  '--handle',
+  'ada',
+  '--kind',
+  'login',
+  '--email',
+  'ada@example.com',
+  '--tenant',
+  'org-a',
+]
+const ADD = ['add', ...ADA, '--create-in-clerk']
+const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' })
+const noGit = async () => assert.fail('a plain folder never runs git')
+
+/**
+ * The rules of the open description (standardwebhooks.com and docs.svix.com/receiving/verifying-payloads/how-manual), written out:
+ * why a receiver refuses the request, or null.
+ */
+function refusal(secret, headers, body, now = Date.now()) {
+  const [id, at, given] = ['id', 'timestamp', 'signature'].map(name => headers[`svix-${name}`])
+  if (!id || !at || !given) return 'Missing required headers'
+  if (!/^\d+$/.test(at) || Math.abs(now / 1000 - Number(at)) > 5 * 60)
+    return 'Timestamp out of tolerance'
+  const key = Buffer.from(secret.split('_')[1], 'base64')
+  const wanted = createHmac('sha256', key).update(`${id}.${at}.${body}`).digest()
+  const good = given.split(' ').some(part => {
+    const [version, signature] = part.split(',')
+    const bytes = Buffer.from(signature ?? '', 'base64')
+    return version === 'v1' && bytes.length === wanted.length && timingSafeEqual(bytes, wanted)
+  })
+  return good ? null : 'No matching signature found'
+}
+
+/** The lab's app: a users table that only Clerk's events fill. `secret`: what it checks with; `answer`: what it says instead. */
+async function usersApp(t) {
+  const app = { secret: '', answer: null, users: new Map(), events: [], requests: [] }
+  const { origin } = await listenDisposable(t, async (req, res) => {
+    let body = ''
+    for await (const chunk of req) body += chunk
+    app.requests.push({ method: req.method, path: req.url, headers: req.headers, body })
+    const say = (status, text) => void res.writeHead(status).end(text)
+    if (app.answer !== null) return say(...app.answer)
+    if (req.url !== '/api/webhooks/clerk') return say(404, 'Not found')
+    const why = refusal(app.secret, req.headers, body)
+    if (why !== null) return say(400, why)
+    const event = JSON.parse(body)
+    app.events.push(event)
+    app.users.set(event.data.id, event.data.email_addresses[0].email_address)
+    return say(200, 'ok')
+  })
+  return Object.assign(app, { origin })
+}
+
+/** One Clerk instance. `state.instance`: its answer about itself. */
+function fakeClerk() {
+  const state = { users: [], calls: [], instance: [200, { object: 'instance', id: INSTANCE }] }
+  const json = (status, body) => new Response(JSON.stringify(body), { status })
+  const fetch = async (address, init) => {
+    const url = new URL(address)
+    assert.equal(
+      url.origin,
+      'https://api.clerk.com',
+      `not a call to Clerk's Backend API: ${address}`,
+    )
+    assert.equal(init.headers.Authorization, `Bearer ${SK}`)
+    const body = init.body === undefined ? null : JSON.parse(init.body)
+    state.calls.push(`${init.method} ${url.pathname}`)
+    const id = url.pathname.split('/')[3]
+    const user = state.users.find(u => u.id === id)
+    if (url.pathname === '/v1/instance') return json(...state.instance)
+    if (init.method === 'GET' && id !== undefined) return json(200, user)
+    if (init.method === 'GET') {
+      const email = url.searchParams.get('email_address')
+      return json(
+        200,
+        state.users.filter(u => u.email_addresses[0].email_address === email),
+      )
+    }
+    if (init.method === 'PATCH')
+      return json(200, Object.assign(user, { updated_at: user.updated_at + 1 }))
+    const [email_address] = body.email_address
+    if (state.users.some(u => u.email_addresses[0].email_address === email_address))
+      return json(422, { errors: [{ code: 'form_identifier_exists', message: 'taken' }] })
+    const made = {
+      ...{
+        object: 'user',
+        id: `user_${state.users.length + 1}`,
+        first_name: null,
+        last_name: null,
+      },
+      email_addresses: [{ object: 'email_address', id: 'idn_1', email_address }],
+      ...{ primary_email_address_id: 'idn_1', password_enabled: true, public_metadata: {} },
+      ...{ created_at: 1_798_000_000_000, updated_at: 1_798_000_000_000 },
+    }
+    state.users.push(made)
+    // What a create answers is not what the user is once it is complete.
+    return json(200, { ...made, first_name: 'half made' })
+  }
+  return { ...state, state, fetch }
+}
+
+/** A lab whose app is `app`, booted and with Clerk in test mode on the user's own keys. `clerk`: `vendors.clerk` of its lab file. */
+async function lab(t, { clerk = WEBHOOKS } = {}) {
+  const root = mkdtempSync(join(tmpdir(), 'kovo-clerk-events-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const [home, repo] = [join(root, 'home'), join(root, 'app-a')]
+  mkdirSync(join(home, 'labs'), { recursive: true })
+  mkdirSync(join(repo, '.kovo'), { recursive: true })
+  const write = (name, text) => writeFileSync(join(repo, '.kovo', name), text)
+  const config = vendor =>
+    write(
+      'lab.json',
+      JSON.stringify({ vendors: { clerk: { ...vendor, use: 'test', decidedBy: 'user' } } }),
+    )
+  config(clerk)
+  write('lab.compose.yml', 'services: {}\n')
+  write('.env', KEYS)
+  // What a boot does with the lab file.
+  const settled = await settleLabVendors(repo, noGit)
+  const secret = /^CLERK_WEBHOOK_SECRET=(.*)$/m.exec(
+    readFileSync(join(repo, '.kovo/.env'), 'utf8'),
+  )?.[1]
+  const [project, app, fake] = [labProjectName(repo), await usersApp(t), fakeClerk()]
+  app.secret = secret ?? ''
+  const origin = `http://${labAlias(project, 'web')}:3000`
+  const record = { projectId: PROJECT, origin, restore: null, hostPorts: [] }
+  writeFileSync(join(home, 'labs', `${project}.json`), JSON.stringify(record))
+
+  const personas = []
+  const answer = (name, data) => {
+    switch (name) {
+      case 'projectData':
+        return { assets: [{ origin, thirdParty: false }], personas }
+      case 'registerLabSignInProvider':
+        return { id: PROJECT, origin: `https://${HOST}` }
+      case 'registerPersona': {
+        assert.ok(!personas.some(p => p.handle === data.handle), 'the server takes a handle once')
+        const id = `id-${data.handle}`
+        personas.push({ ...data, id, secret: undefined, signInCheck: null })
+        return { id, handle: data.handle }
+      }
+      case 'removePersona':
+        personas.splice(
+          personas.findIndex(p => p.id === data.personaId),
+          1,
+        )
+        return { id: data.personaId }
+      default:
+        return assert.fail(`unexpected call ${name}`)
+    }
+  }
+  const names = new Map(Object.keys(wire.SERVER_FNS).map(name => [wire.serverFnId(name), name]))
+  const { origin: url } = await listenDisposable(t, async (req, res) => {
+    let body = ''
+    for await (const chunk of req) body += chunk
+    const at = new URL(req.url, 'http://x')
+    const payload = JSON.parse(body || at.searchParams.get('payload') || 'null')
+    const data = payload === null ? undefined : wire.decodePayload(payload).data
+    const result = answer(names.get(at.pathname.split('/').at(-1)), data)
+    res.writeHead(200, { 'content-type': 'application/json' })
+    res.end(JSON.stringify(wire.encodePayload({ result }).t))
+  })
+  /** The sandbox: which services run, how far its clock is off, and every command it got. */
+  const engine = { running: ['web', 'kovo-ext'], skewMs: 0, commands: [] }
+  const runner = async (_program, argv, options = {}) => {
+    engine.commands.push(argv)
+    const words = argv.join(' ')
+    if (argv.includes('info')) return ok(`${new Date(Date.now() + engine.skewMs).toISOString()}\n`)
+    if (argv.includes('ps')) {
+      assert.ok(words.includes(`compose.project=${project}`), words)
+      const service = engine.running.find(name => words.endsWith(`compose.service=${name}`))
+      return ok(service === undefined ? '' : `ctr-${service}\n`)
+    }
+    const at = argv.indexOf('exec')
+    assert.deepEqual(argv.slice(at, at + 5), ['exec', '-i', 'ctr-kovo-ext', 'node', '-e'], words)
+    // The name `web`, as the lab's network resolves it.
+    const request = JSON.parse(options.input.toString())
+    const input = JSON.stringify({
+      ...request,
+      url: request.url.replace('http://web:3000', app.origin),
+    })
+    const script = { cwd: root, input: Buffer.from(input), signal: t.signal }
+    const { status, stdout, stderr } = await spawnAsync(
+      t,
+      process.execPath,
+      argv.slice(at + 4),
+      script,
+    )
+    return { code: status, stdout, stderr }
+  }
+  const persona = async (argv, how = ['--json']) => {
+    let [stdout, stderr] = ['', '']
+    const code = await runCli(['persona', ...argv, ...how], {
+      env: { KOVO_HOME: home, KOVO_URL: url, KOVO_TOKEN: 'a'.repeat(64) },
+      ...{ homedir: root, cwd: repo, platform: 'linux', sleep: async () => {}, runner },
+      ...{ stdout: s => (stdout += s), stderr: s => (stderr += s), setup: {} },
+      personaIo: {
+        readStdin: async () => ({ kind: 'text', text: 'pw-made-up' }),
+        prompt: async () => assert.fail('no secret is prompted'),
+        fetch: fake.fetch,
+      },
+    })
+    const shown = [stdout, stderr, JSON.stringify(engine.commands)].join('\n')
+    for (const hidden of [
+      SK,
+      PK,
+      ...(secret === undefined ? [] : [secret, secret.slice('whsec_'.length)]),
+    ])
+      assert.ok(!shown.includes(hidden), 'no key or secret in the answer or on a command line')
+    if (how.length === 0) return { code, stdout, stderr }
+    const envelope = JSON.parse(stdout)
+    return { ...envelope, code, message: envelope.data.message }
+  }
+  return {
+    repo,
+    home,
+    project,
+    app,
+    clerk: fake.state,
+    engine,
+    secret,
+    settled,
+    personas,
+    persona,
+    config,
+    origin,
+  }
+}
+const types = app => app.events.map(event => event.type)
+const again = envelope =>
+  envelope.remediation.find(r => /sends the app `user\.created`/.test(r.message))
+
+test('a new account sends the app one signed `user.created` with what Clerk says of the user', async t => {
+  const { app, clerk, persona, engine } = await lab(t)
+  const before = Date.now()
+  const added = await persona(ADD)
+  assert.equal(added.status, 'ok', added.message)
+  assert.equal(app.requests.length, 1)
+  const [{ method, path, headers }] = app.requests
+  assert.deepEqual(
+    [method, path, headers['content-type']],
+    ['POST', '/api/webhooks/clerk', 'application/json'],
+  )
+  const [{ timestamp, ...event }] = app.events
+  assert.deepEqual(event, {
+    data: clerk.users[0],
+    object: 'event',
+    type: 'user.created',
+    instance_id: INSTANCE,
+  })
+  assert.ok(timestamp >= before && timestamp <= Date.now(), 'milliseconds, as Clerk has it')
+  assert.equal(app.users.get('user_1'), EMAIL)
+  assert.deepEqual(added.data.webhooks, {
+    ...{ state: 'delivered', endpoints: 1 },
+    deliveries: [
+      {
+        ...{
+          event: headers['svix-id'],
+          type: 'user.created',
+          url: HOOK,
+          state: 'delivered',
+          attempts: 1,
+        },
+        answer: { kind: 'http', status: 200, body: 'ok', bodyChars: 2 },
+      },
+    ],
+  })
+  assert.equal(added.data.clerkUserId, 'user_1')
+  assert.match(added.message, /the app answered HTTP 200\. That only says that the app took it/)
+  assert.equal(engine.commands.filter(argv => argv.includes('exec')).length, 1)
+  assert.equal(again(added), undefined)
+
+  await persona([
+    'add',
+    '--handle',
+    'bob',
+    '--kind',
+    'login',
+    '--email',
+    'bob@example.com',
+    '--create-in-clerk',
+  ])
+  assert.deepEqual(types(app), ['user.created', 'user.created'], 'one for each account')
+  assert.notEqual(app.requests[0].headers['svix-id'], app.requests[1].headers['svix-id'])
+})
+
+test('the receiver of this test refuses what a receiver has to refuse', async t => {
+  const { app, secret, persona } = await lab(t)
+  await persona(ADD)
+  const [{ headers, body }] = app.requests
+  const other = `whsec_${Buffer.alloc(24, 7).toString('base64')}`
+  assert.equal(refusal(secret, headers, body), null)
+  assert.match(refusal(other, headers, body), /signature/)
+  assert.match(refusal(secret, headers, body.replace('user_1', 'user_2')), /signature/)
+  assert.match(refusal(secret, {}, body), /headers/)
+  assert.match(refusal(secret, headers, body, Date.now() + 6 * 60_000), /Timestamp/)
+})
+
+test('a user Clerk had already gets a new password and the app `user.updated`', async t => {
+  const { app, persona, personas } = await lab(t)
+  await persona(ADD)
+  await persona(['remove', 'ada'])
+  assert.deepEqual(personas, [])
+  const added = await persona(ADD)
+  assert.equal(added.status, 'ok', added.message)
+  assert.deepEqual(types(app), ['user.created', 'user.updated'])
+  assert.match(
+    added.message,
+    /If the app does not have it.*run the same command again: it sends `user\.created`/,
+  )
+})
+
+test('after the data of the lab was made anew, the same command sends `user.created` again and changes nothing else', async t => {
+  const { app, clerk, persona, personas } = await lab(t)
+  await persona(ADD)
+  const stored = structuredClone(personas)
+  app.users.clear()
+  clerk.calls.length = 0
+  const told = await persona(ADD)
+  assert.equal(told.status, 'ok', told.message)
+  assert.match(told.message, /is in project .* already, and stays as it is\./)
+  assert.deepEqual(types(app), ['user.created', 'user.created'])
+  assert.equal(app.users.get('user_1'), EMAIL)
+  assert.deepEqual(personas, stored)
+  assert.ok(
+    clerk.calls.every(call => call.startsWith('GET ')),
+    'Clerk is only asked',
+  )
+  assert.equal(told.data.webhooks.state, 'delivered')
+
+  // An account that Clerk no longer has.
+  clerk.users.length = 0
+  const gone = await persona(ADD)
+  assert.equal(gone.status, 'error')
+  assert.match(gone.message, /Clerk has no user .* any more/)
+  assert.match(gone.remediation[0].command, /^kovo persona remove ada /)
+  assert.equal(app.events.length, 2)
+})
+
+test('an event the app refuses is an error with the usual causes and the command to send it again; the account stays', async t => {
+  const { app, secret, persona, personas, clerk } = await lab(t)
+  app.secret = `whsec_${Buffer.alloc(24, 7).toString('base64')}`
+  const refused = await persona(ADD)
+  assert.equal(refused.status, 'error')
+  assert.equal(refused.code, 1)
+  assert.match(
+    refused.message,
+    /^Added persona ada .*The account itself stays.*user\.created: HTTP 400 No matching signature found/,
+  )
+  assert.match(
+    refused.message,
+    /not the address \(port and path\) of .*another secret than CLERK_WEBHOOK_SECRET.*a field that the event lacks/,
+  )
+  assert.equal(refused.data.webhooks.state, 'failed')
+  assert.equal(refused.data.webhooks.deliveries[0].answer.status, 400)
+  assert.deepEqual([personas.length, clerk.users.length, app.events.length], [1, 1, 0])
+
+  app.secret = secret
+  const { command } = again(refused)
+  assert.equal(
+    command,
+    `kovo persona add --project ${PROJECT} ${ADA.join(' ')} --create-in-clerk --json`,
+  )
+  const sent = await persona(command.split(' ').slice(2, -1))
+  assert.equal(sent.status, 'ok', sent.message)
+  assert.deepEqual(types(app), ['user.created'])
+  assert.deepEqual([personas.length, clerk.users.length], [1, 1])
+})
+
+test('what the app answers is shown without the secrets of the lab, and cut after its start', async t => {
+  const { app, secret, persona } = await lab(t)
+  app.answer = [
+    500,
+    `key ${secret} or ${secret.slice('whsec_'.length)}, ${SK}. ${'x'.repeat(2000)}`,
+  ]
+  const { data } = await persona(ADD)
+  const [{ answer }] = data.webhooks.deliveries
+  assert.match(answer.body, /^key \[CLERK_WEBHOOK_SECRET\] or \[webhook secret\], \[/)
+  assert.ok(answer.body.length < answer.bodyChars)
+  app.answer = [500, `key ${secret}`]
+  const { stdout, stderr } = await persona(ADD, [])
+  assert.match(`${stdout}${stderr}`, /HTTP 500 key \[CLERK_WEBHOOK_SECRET\]/)
+})
+
+test("the signature has the time of the lab's engine, not of this computer", async t => {
+  const { engine, app, persona } = await lab(t)
+  engine.skewMs = -60 * 60_000
+  await persona(ADD)
+  const at = Number(app.requests[0].headers['svix-timestamp'])
+  assert.ok(Math.abs(at - (Date.now() - 60 * 60_000) / 1000) < 60)
+})
+
+test('an app that does not run, and a Clerk that does not name its instance, are said; the account stays', async t => {
+  const { engine, app, clerk, persona, personas } = await lab(t)
+  engine.running = []
+  const off = await persona(ADD)
+  assert.equal(off.status, 'error')
+  assert.match(
+    off.message,
+    /The account itself stays, but .*no running web container.*kovo lab boot --json/,
+  )
+  assert.deepEqual(off.data.webhooks, { state: 'failed', endpoints: 1, deliveries: [] })
+  assert.equal(personas.length, 1)
+  assert.ok(again(off))
+
+  engine.running = ['web', 'kovo-ext']
+  clerk.instance.splice(0, 2, 404, {})
+  const sent = await persona(ADD)
+  assert.equal(sent.status, 'ok', sent.message)
+  assert.ok(!('instance_id' in app.events[0]), 'Kovo makes up no field')
+  assert.match(sent.message, /the event has no `instance_id`/)
+})
+
+test('without an address in the lab file nothing is sent, and nothing else changes', async t => {
+  const { webhookUrl: _none, ...clerk } = WEBHOOKS
+  const { app, persona, engine, secret, settled } = await lab(t, { clerk })
+  const added = await persona(ADD)
+  assert.equal(added.status, 'ok', added.message)
+  assert.equal(added.data.webhooks, undefined)
+  assert.deepEqual([app.requests.length, engine.commands.length], [0, 0])
+  assert.match(secret, /^whsec_/)
+  assert.deepEqual(settled.vendors[0].untested, ['webhooks'])
+  assert.match(
+    settled.vendors[0].note,
+    /webhooks not tested \(Clerk cannot deliver webhooks into the lab\)/,
+  )
+})
+
+test('the secret is made once, as Svix writes one, and a lab file without it stops before an account is made', async t => {
+  const { repo, home, secret, settled, persona, config, clerk, personas } = await lab(t)
+  assert.equal(Buffer.from(/^whsec_([A-Za-z0-9+/]{32})$/.exec(secret)[1], 'base64').length, 24)
+  assert.ok(!JSON.stringify(settled).includes(secret))
+  await settleLabVendors(repo, noGit)
+  assert.ok(
+    readFileSync(join(repo, '.kovo/.env'), 'utf8').includes(`CLERK_WEBHOOK_SECRET=${secret}\n`),
+  )
+  assert.deepEqual(settled.vendors[0].untested, [
+    'webhooks on organizations, sessions and deletions',
+  ])
+  assert.match(
+    settled.vendors[0].note,
+    /Kovo sends the app only `user\.created` and `user\.updated`/,
+  )
+  assert.ok(home)
+
+  config({ ...WEBHOOKS, webhookSecretEnv: 'ANOTHER_SECRET' })
+  const refused = await persona(ADD)
+  assert.equal(refused.status, 'error')
+  assert.match(refused.message, /No account was added or changed/)
+  assert.equal(refused.remediation[0].command, 'kovo lab boot --json')
+  assert.deepEqual([clerk.calls, personas], [[], []])
+})
+
+test('the lab file names only what fits: a setting of Clerk, whole, and an address inside the lab', async t => {
+  const { repo } = await lab(t)
+  const settle = async vendors => {
+    writeFileSync(join(repo, '.kovo/lab.json'), JSON.stringify({ vendors }))
+    const settled = await settleLabVendors(repo, noGit)
+    assert.equal(settled.kind, 'invalid', JSON.stringify(vendors))
+    return settled.reason
+  }
+  for (const webhookUrl of ['/api/webhooks', 'ftp://web/x', 'http://me:pw@web:3000/', 7])
+    assert.match(
+      await settle({ clerk: { ...WEBHOOKS, webhookUrl } }),
+      /webhookUrl must be the address of/,
+    )
+  const { webhookSecretEnv: _none, ...unsigned } = WEBHOOKS
+  assert.match(await settle({ clerk: unsigned }), /webhookUrl needs webhookSecretEnv/)
+  assert.match(
+    await settle({ clerk: { ...WEBHOOKS, uses: ['users'] } }),
+    /needs "webhooks" in vendors\.clerk\.uses/,
+  )
+  const stripe = { uses: ['webhooks'], webhookUrl: HOOK }
+  assert.match(await settle({ stripe }), /vendors\.stripe\.webhookUrl does not apply to Stripe/)
+})
+
+test('a boot refuses an address that is no service of the lab file, and shows no secret it just made', async t => {
+  for (const [host, reason] of [
+    [
+      'hooks.example.com',
+      /names hooks\.example\.com, which is no service of the lab file.*only to a service of the lab: web\./,
+    ],
+    ['web', null],
+  ]) {
+    const { repo, home, project, config } = await lab(t)
+    config({ ...WEBHOOKS, webhookUrl: `http://${host}:3000/api/webhooks/clerk` })
+    // A lab that was never booted: this boot makes its secret.
+    rmSync(join(home, 'labs', `${project}.json`))
+    writeFileSync(join(repo, '.kovo/.env'), KEYS)
+    const secretNow = () =>
+      /^CLERK_WEBHOOK_SECRET=(.*)$/m.exec(readFileSync(join(repo, '.kovo/.env'), 'utf8'))[1]
+    const model = {
+      ...{ name: project, networks: { default: { name: `${project}_default` } } },
+      services: { web: { image: 'web:1', expose: ['3000'], networks: { default: null } } },
+    }
+    const engine = withEgressFakes({
+      kovoProject: 'kovo',
+      compose: async args => {
+        if (args.includes('config')) return ok(JSON.stringify(model))
+        // The app prints its settings and ends.
+        if (args.includes('logs')) return ok(`loaded ${secretNow()} now\n`)
+        const row = { Service: 'web', State: 'exited', ExitCode: 1, Health: '' }
+        if (args.includes('ps')) return ok(JSON.stringify(row))
+        return args.includes('up')
+          ? { code: 1, stdout: '', stderr: `loaded ${secretNow()} now` }
+          : ok()
+      },
+      docker: async args => ok(args.join(' ').startsWith('ps -q --filter') ? 'kovo0000f00d\n' : ''),
+    })
+    const ctx = { cwd: repo, now: () => 0, sleep: async () => {}, platform: 'linux', runner: noGit }
+    const result = await labBoot(ctx, {
+      ...{ repo, home, engine, composeFile: LAB_COMPOSE_FILE, service: 'web', port: 3000 },
+      ...{ knownProjectId: PROJECT, learnBuildHosts: false, onProgress: () => {} },
+      fetch: async () => assert.fail("the user's own keys need no call to Clerk"),
+      labSource: async () => ({ kind: 'host', path: repo }),
+      rpc: async name =>
+        name === 'workspaceData' ? { openRuns: [], projects: [] } : assert.fail(name),
+      enableLocalLab: async () => assert.fail('not reached'),
+    })
+    assert.equal(result.kind, 'failed', JSON.stringify(result))
+    if (reason === null)
+      assert.ok(
+        JSON.stringify(result).includes('[CLERK_WEBHOOK_SECRET from .kovo/.env]'),
+        JSON.stringify(result),
+      )
+    else assert.match(result.hint, reason)
+    assert.ok(!JSON.stringify(result).includes(secretNow()))
+  }
+})

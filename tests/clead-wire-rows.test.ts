@@ -31,8 +31,8 @@ import {
 } from '../src/server/verify/leads/run-wire-rows.ts'
 import { defenseCaseDocOf } from '../src/server/verify/policy-corroboration/case-file.ts'
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
+import { authorityFlipsOf } from '../src/server/verify/policy-corroboration/authority-flips.ts'
 import {
-  authorityFlipsOf,
   NO_RUN_AUTHORITY,
   RUN_CAPSULE_UNREADABLE,
   SEALED_GRANT_BEFORE_PROBE,
@@ -183,11 +183,11 @@ describe('operation identity', () => {
     const lead = canonicalLeadOperationKey('post', '/index.php?action=approve')
     const prover = parseCanonicalOperationKey('POST /index.php?action=approve')
     assert.ok(prover)
-    // @ts-expect-error a lead key dropped the dispatch query: it never stands for the prover's identity
+    // @ts-expect-error a lead key folds digit-bearing words its own way: it never stands for the prover's identity
     const asProver: CanonicalOperationKey = lead
-    // @ts-expect-error a prover key keeps the dispatch query: it never stands for a persisted lead key
+    // @ts-expect-error a prover key folds them the kernel's way: it never stands for a persisted lead key
     const asLead: LeadOperationKey = prover
-    assert.deepEqual([asProver, asLead], ['POST /index.php', 'POST /index.php?action=approve'])
+    assert.deepEqual([asProver, asLead], Array(2).fill('POST /index.php?action=approve'))
   })
 
   test('routeReaderOf: a decoded call never ties with another call of its endpoint', () => {

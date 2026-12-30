@@ -13,8 +13,8 @@ import { CANONICAL_UNIVERSE } from '../src/server/core/ids/exchange-universe.ts'
 import { observedDenialIndexOf } from '../src/server/orchestration/judged-observed-denials.ts'
 import { pairedDenials } from './helpers/paired-denials.ts'
 import { decodedWireOf, type RunWireSummary } from '../src/server/verify/leads/run-wire-rows.ts'
+import { authorityFlipReader } from '../src/server/verify/policy-corroboration/authority-flips.ts'
 import {
-  authorityFlipReader,
   NO_RUN_AUTHORITY,
   type RunAuthority,
 } from '../src/server/verify/policy-corroboration/state-pollution.ts'

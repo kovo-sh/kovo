@@ -7,6 +7,7 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import { MethodSiblingFrontier } from '../src/server/engine/coding-swarm/method-sibling-frontier.ts'
+import { ParamFrontier } from '../src/server/engine/coding-swarm/param-frontier.ts'
 import { recordProveVerdict } from '../src/server/engine/coding-swarm/prove-verdict-record.ts'
 import {
   surfaceCoverageOf,
@@ -98,7 +99,9 @@ describe('surface spelling', () => {
 })
 
 describe('surface readings', () => {
-  const snapshot = seededLedger().snapshot()
+  const ledger = seededLedger()
+  const snapshot = ledger.snapshot()
+  const params = new ParamFrontier(ledger)
   const siblings = new MethodSiblingFrontier([{ id: 'alice', authenticated: true }]).read(
     snapshot.operations,
     snapshot.mounts,
@@ -107,7 +110,7 @@ describe('surface readings', () => {
 
   test('the tally counts sent, unsent, named and live operations and the graph it was handed', () => {
     const verbsSent = new Map([['GET', 2]])
-    const reading = { snapshot, siblings, unplaced: [], verbsSent }
+    const reading = { snapshot, params, siblings, unplaced: [], verbsSent }
     const siblingDirs = [{ dir: 'src/', unreadCount: 2, sample: 'src/a.ts' }]
     const tally = surfaceTallyOf({ ...reading, graph, unread: { siblingDirs, dirCount: 1 } })
     assert.deepEqual(
@@ -117,6 +120,11 @@ describe('surface readings', () => {
     )
     assert.deepEqual(tally.openWork, {
       untriedWritesCount: 0,
+      unsentMutatingCount: 1,
+      unsettledWritesCount: 0,
+      unprovedReadsCount: 1,
+      unprovedRedirectsCount: 0,
+      unplacedGraphqlCount: 0,
       unreadSiblingsTotal: 2,
       unreadSiblingDirCount: 1,
       unreadDirsCount: 1,
@@ -136,7 +144,7 @@ describe('surface readings', () => {
   })
 
   test('the coverage lists every operation and keeps an absent graph apart from an empty one', () => {
-    const reading = { snapshot, siblings, unplaced: [], sourceDirs: null }
+    const reading = { snapshot, params, siblings, unplaced: [], sourceDirs: null }
     const none = surfaceCoverageOf({ ...reading, graph: null })
     assert.deepEqual(
       none.operations.map(o => [o.op, o.state]),

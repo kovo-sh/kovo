@@ -1,5 +1,5 @@
 # Written by tools/run-viewer/deploy/install-devbox.sh, which fills in the names between @ signs.
-# A user unit: it needs its owner's ssh keys, which the viewer itself never sees.
+# A user unit: it needs its owner's ssh keys, which the viewer itself never sees. The checkout here needs no packages.
 [Unit]
 Description=Fetch finished benchmark runs from the workers for the Kovo run viewer
 

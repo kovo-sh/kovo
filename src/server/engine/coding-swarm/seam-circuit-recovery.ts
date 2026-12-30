@@ -17,7 +17,8 @@
  *     mid-flight reset / broken pipe reached the target (it may have acted, whatever the method: a GET can write, and
  *     a host settlement replay is never silently doubled), and a redirect-following exchange's loss may come from a
  *     later hop: both propagate, their verdict transport-indeterminate, never an obligation attempt
- *     (`reachedNoProveRound`).
+ *     (`reachedNoProveRound`). The one exception is {@link resendingExploreReset}: an explore round's `GET` / `HEAD`,
+ *     which no kernel judges, is re-sent once after an `ECONNRESET`.
  *   - an origin open the broker tripped on a connect refusal carries that refusal as its `cause`: a single-hop
  *     request re-admits it like the bare refusal (zero bytes of its only hop left), even though the exchange pipeline
  *     stamps every open it propagates from a dispatched hop `sent`.
@@ -37,7 +38,9 @@ import {
   type OriginRecoveryPhase,
 } from '../../boundary/transport/run-keyed-feed.ts'
 import { type HostRuntime, liveHostRuntime } from '../../core/fx/host-runtime.ts'
-import { socketLossOf } from '../../core/coverage/prove-outcome-classifier.ts'
+import { errorCodeOf, socketLossOf } from '../../core/coverage/prove-outcome-classifier.ts'
+import { isBodilessReadMethod } from '../../core/http/method-semantics.ts'
+import type { HopCustody } from '../../core/ports/kovo-scan-runtime-http.ts'
 import { resolveOriginRestartGraceMs } from '../../run-safety-budgets.ts'
 import { TARGET_LOAD_POLICY_DEFAULTS } from '../../target-load-policy.ts'
 
@@ -81,6 +84,37 @@ export type ResendScope = 'unsent' | 'unconnected'
 
 export function resendScopeOf(followRedirects: boolean): ResendScope {
   return followRedirects ? 'unsent' : 'unconnected'
+}
+
+/** The facts of a hop that decide whether a reset may be re-sent. */
+export interface ResetHop {
+  readonly method: string
+  readonly hopCustody: HopCustody
+}
+
+/**
+ * `send`, re-sent ONE time over all its calls when an explore round's bodiless read (`GET` / `HEAD`) dies on an
+ * `ECONNRESET` (a target dropping a kept-alive socket). A mutating verb may have acted, and a proof hop
+ * (`isolated_prove`) is evidence the kernel counts, so neither is ever re-sent; `onResend` fires before the second send.
+ */
+export function resendingExploreReset<T>(
+  send: () => Promise<T>,
+  hop: ResetHop,
+  signal: AbortSignal | undefined,
+  onResend: () => void,
+): () => Promise<T> {
+  if (hop.hopCustody === 'isolated_prove' || !isBodilessReadMethod(hop.method)) return send
+  let resent = false
+  return async () => {
+    try {
+      return await send()
+    } catch (err) {
+      if (resent || signal?.aborted === true || errorCodeOf(err) !== 'ECONNRESET') throw err
+      resent = true
+      onResend()
+      return await send()
+    }
+  }
 }
 
 /** A pre-wire origin outage the breaker half-opens on its own: worth waiting out. */

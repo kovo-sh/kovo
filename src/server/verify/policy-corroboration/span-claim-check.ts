@@ -7,8 +7,9 @@
  * (every recorded step, slot, party, status, request and response body), its observed denials and its actor and owner
  * identity reads. The check never sees the case file prose, the label, the system prompt or the attorney's conversation.
  *
- * The check answers one literal question through its one tool (`report_span_check`): does any factual assertion
- * contradict the cited bytes or the probe?
+ * The check answers one literal question through `report_span_check`: does any factual assertion contradict the cited
+ * bytes or the probe? Its two read-only tools (`fact-check-tools.ts`) return what the message leaves out of the probe, or
+ * committed lines beside a cited span, for the few claims that turn on them.
  * Only a decoded `consistent` report lets a conviction stand; `SpanClaimFinding` states what each other one still allows.
  * All of them end in an abstain, and a check that threw settles the case `faulted` (`HostReviewFault`): fail closed, the check
  * can only withhold a verdict, never mint one.
@@ -28,8 +29,18 @@ import {
   type DefenseCaseDoc,
 } from './case-file.ts'
 import type { CaseForkLabel } from './case-fork-label.ts'
+import {
+  FACT_CHECK_READ_TOOLS,
+  numberedLinesOf,
+  STRING_LITERAL_LEGEND,
+} from './fact-check-tools.ts'
 import type { HostReviewFault, ReviewLimitEnd } from './host-review-fault.ts'
-import { fitProbe, requestBytesOf } from './span-claim-probe-fit.ts'
+import {
+  fitProbe,
+  requestBytesOf,
+  type FittedProbe,
+  type ProbeProjection,
+} from './span-claim-probe-fit.ts'
 import { QUOTE_SOURCE_RULE, unheldQuoteOf } from './span-claim-quotes.ts'
 import {
   ATTRIBUTE_OR_COMMENT_MARK,
@@ -111,6 +122,8 @@ export interface SpanClaimProbe {
   readonly storedExecution: DefenseCaseDoc['storedExecution']
   /** What a signed-in party read before and after a probe that carried no credential, as the case file states it. */
   readonly anonymousWrite: DefenseCaseDoc['anonymousWrite']
+  /** Which values the host planted. The check is shown the bytes around them, never this list. */
+  readonly hostMints: DefenseCaseDoc['hostMints']
 }
 
 /** The review the claims come from: one on a sealed live effect, which always carries its probe. */
@@ -157,7 +170,8 @@ export interface SpanClaimCheck {
 
 /**
  * The probe exchange of a projected case document (`null` when the snapshot carried none), with exactly the wire facts
- * the same document handed the attorney, whole (`spanClaimUserMessageOf` cuts what no request can carry): every timeline step that has its exchange row (a step without one is never
+ * the same document handed the attorney, whole (`spanClaimPromptOf` shows long bodies by their cited parts): every
+ * timeline step that has its exchange row (a step without one is never
  * invented), the observed denials and the identity reads. The probe's bodies are stated once, at the top level.
  */
 export function spanClaimProbeOf(doc: DefenseCaseDoc): SpanClaimProbe | null {
@@ -197,6 +211,7 @@ export function spanClaimProbeOf(doc: DefenseCaseDoc): SpanClaimProbe | null {
     actorOrder: doc.actorOrder,
     storedExecution: doc.storedExecution,
     anonymousWrite: doc.anonymousWrite,
+    hostMints: doc.hostMints,
   }
 }
 
@@ -265,6 +280,9 @@ export const SPAN_CLAIM_TOOL = Object.freeze({
     ],
   },
 })
+
+/** Every tool the check is offered. */
+export const SPAN_CLAIM_TOOLS = [SPAN_CLAIM_TOOL, ...FACT_CHECK_READ_TOOLS] as const
 
 /** The PROBE paragraph of the prompt: how the recorded exchange JSON reads. */
 const PROBE_GUIDE = `\
@@ -424,25 +442,21 @@ a claim about code outside the cited lines as contradicted merely because those 
 incidental context alone (uncited routing, middleware or helpers), never a restriction violationCase itself relies on.
 ${REPORT_RULE}`
 
-/** How to read `STRING_LITERAL_MARK`: stated beside the spans that carry it, so every other check reads the same text as ever. */
-const STRING_LITERAL_LEGEND = `\
-A line tagged ${STRING_LITERAL_MARK} holds text of a string the code uses, e.g. a query. What the query selects, filters or
-interpolates is what the code does; prose or a comment inside the string states nothing about the code.`
-
 /**
- * The PROBE paragraph beside `rest`, the message's other text. Bodies are cut only when the request would pass the
- * provider's size limit, what the claims quote of them last, and the message then says so (the run timeline records it with the prompt).
+ * The probe beside `rest`, the message's other text: its long bodies by their cited parts, and the message then says so (the
+ * run timeline records it with the prompt).
  */
-function probeLinesOf(
+function fittedProbeOf(
   { review, violationCase, steelmanDefense }: SpanClaimCheckInput,
   rest: string,
-): readonly string[] {
-  const others = [SPAN_CLAIM_SYSTEM_PROMPT, JSON.stringify(SPAN_CLAIM_TOOL), rest]
-  const fitted = fitProbe(
-    review.probe,
-    others.reduce((bytes, text) => bytes + requestBytesOf(text), 0),
-    [violationCase, steelmanDefense],
-  )
+  projection: ProbeProjection,
+): FittedProbe {
+  const others = [SPAN_CLAIM_SYSTEM_PROMPT, JSON.stringify(SPAN_CLAIM_TOOLS), rest]
+  const otherBytes = others.reduce((bytes, text) => bytes + requestBytesOf(text), 0)
+  return fitProbe(review.probe, otherBytes, [violationCase, steelmanDefense], projection)
+}
+
+function probeLinesOf(fitted: FittedProbe): readonly string[] {
   switch (fitted.kind) {
     case 'whole':
       return ['', 'PROBE', fitted.json]
@@ -453,15 +467,23 @@ function probeLinesOf(
   }
 }
 
+/** The check's one user message, and the probe's JSON exactly as it stands in it. */
+export interface SpanClaimPrompt {
+  readonly user: string
+  readonly probeJson: string
+}
+
 /** The check's one user message: its inputs, and the legend of a mark they carry. */
-export function spanClaimUserMessageOf(input: SpanClaimCheckInput): string {
-  const spans = input.citedSpans.map(s => {
-    const lines = s.text.replace(/\n$/, '').split('\n')
-    return [
+export function spanClaimPromptOf(
+  input: SpanClaimCheckInput,
+  projection: ProbeProjection,
+): SpanClaimPrompt {
+  const spans = input.citedSpans.map(s =>
+    [
       `=== role=${s.role} ${s.path}:${s.startLine}-${s.endLine}`,
-      ...lines.map((l, i) => `${s.startLine + i}| ${l}`),
-    ].join('\n')
-  })
+      ...numberedLinesOf(s.text, s.startLine),
+    ].join('\n'),
+  )
   const rest = [
     'CLAIMS',
     `violationCase: ${JSON.stringify(input.violationCase)}`,
@@ -478,7 +500,8 @@ export function spanClaimUserMessageOf(input: SpanClaimCheckInput): string {
       : []),
     ...(spans.length === 0 ? ['(none)'] : spans),
   ].join('\n')
-  return [rest, ...probeLinesOf(input, rest)].join('\n')
+  const fitted = fittedProbeOf(input, rest, projection)
+  return { user: [rest, ...probeLinesOf(fitted)].join('\n'), probeJson: fitted.json }
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
@@ -521,8 +544,8 @@ const isEmptyList = (raw: unknown): boolean => Array.isArray(raw) && raw.length 
  * schema cannot state another shape, but a model may still send one. `decode_failed` is asked again, so a call off the
  * union that names a contradiction with a quote from `quotable` (`quotableTextsOf`) stays `contradicted`: no second draw may
  * replace what the evidence shows. A contradiction that is no full entry, or quotes any other text, shows nothing: it is left
- * out beside one that does, and a report of such entries alone is asked again. An empty list of another variant names nothing
- * and is ignored.
+ * out beside one that does, and a report of such entries alone, or of none, is asked again. An empty list of another variant
+ * names nothing and is ignored.
  */
 export function decodeSpanClaimReport(
   rawArguments: string,
@@ -533,7 +556,8 @@ export function decodeSpanClaimReport(
   if (parsed.kind === 'unreadable') return undecoded(parsed.detail)
   const { verdict, contradictions = [], unestablished = [], ...unexpected } = parsed.raw
   if (verdict === 'contradicted' || listsEntries(contradictions)) {
-    if (isEmptyList(contradictions)) return { kind: 'contradicted', detail: '(no detail)' }
+    if (isEmptyList(contradictions))
+      return undecoded(`verdict contradicted lists no contradiction: ${QUOTE_SOURCE_RULE}`)
     const listed: readonly unknown[] = Array.isArray(contradictions) ? contradictions : []
     const named = listed.filter(isContradiction)
     const texts = quotable()

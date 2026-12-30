@@ -58,7 +58,7 @@ export function misorderedControlOf<E extends RecordedProveExchange>(
   return { control: first.control, fault: first.fault }
 }
 
-/** The misordered `control` arm as raw round facts. */
+/** The misordered `control` arm as raw round facts: they word the round's settlement and never decide it. */
 export const misorderedControlHint = (
   m: MisorderedControl<RecordedProveExchange>,
   probe: RecordedProveExchange,

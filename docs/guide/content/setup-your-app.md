@@ -58,8 +58,9 @@ These parts are not covered yet:
 
 - **Supabase:** Realtime, Edge Functions and image transformations.
 - **Clerk:** sign-in with Google or another provider, and webhooks.
-- **Firebase:** Google's emulators can run in the lab, but Kovo cannot sign in. A scan covers only what a visitor without an account can
-  reach.
+- **Firebase:** your app's users can sign in within the lab, but Kovo's own browser cannot yet. Unless your app has another way to sign in,
+  a scan covers only what a visitor without an account can reach. Google's emulators can stand in for Firestore and the other
+  databases.
 
 The report names what was left out, under “Not tested”.
 

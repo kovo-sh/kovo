@@ -11,9 +11,11 @@
  * A text-only reply the provider cut at its output ceiling is one reply with its continuation: the cut part is held
  * (`holdCutReply`) and heads the next prose turn, so the report and the durable final reply carry both.
  *
- * A child's first text-only reply is answered with ONE appended notice (`endWarning`); its next one ends the session.
+ * A child's first text-only reply is answered with ONE appended notice (`endWarning`), which states what it leaves open of
+ * its own; its next one ends the session, whatever is left.
  */
 import { SWARM_EMPTY_RESPONSE_RETRIES } from '../../core/budgets/run-safety-budgets-swarm.ts'
+import { renderOpenWorkCounts, type OpenWorkCounts } from './surface-rows.ts'
 
 /** What the worker does with a text-only (no tool call) turn. */
 export type TextOnlyTurn =
@@ -102,11 +104,16 @@ export class WorkerTurnShape {
     return { kind: 'retry', notice: EMPTY_RESPONSE_NOTICE }
   }
 
-  /** The one notice before a text-only reply ends the session; `null` once it was given. */
-  endWarning(): string | null {
+  /**
+   * The one notice before a text-only reply ends the session, with the worker's own open work (`openWork` answers `null`
+   * when the run has no surface to read); `null` once it was given.
+   */
+  endWarning(openWork: () => OpenWorkCounts | null): string | null {
     if (this.endWarned) return null
     this.endWarned = true
-    return TEXT_ONLY_END_NOTICE
+    const counts = openWork()
+    if (counts === null) return TEXT_ONLY_END_NOTICE
+    return `${TEXT_ONLY_END_NOTICE} Your open_work: ${renderOpenWorkCounts(counts) ?? 'none'}.`
   }
 
   /** The latest reply does not end the session (unread message, or its one warning): keep it for the report. */
