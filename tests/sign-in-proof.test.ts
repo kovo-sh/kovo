@@ -12,8 +12,11 @@ import {
   withCode,
   provenSignIn,
   refusalCode,
+  signInByHand,
   type SignInProof,
 } from '../src/server/boundary/auth/sign-in-proof.ts'
+import { FormNotSentError } from '../src/server/boundary/auth/sign-in-submit.ts'
+import { hasLabFirebase } from '../src/server/boundary/egress/lab-firebase-service.ts'
 import { signInAt } from './helpers/form-login-driver.ts'
 import { chromiumGap, signedInAs, SESSION_COOKIE } from './helpers/real-sign-in-browser.ts'
 import { signInFlowApp, type FlowRoute } from './helpers/sign-in-flow-app.ts'
@@ -134,7 +137,7 @@ test('each proof of a sign-in says what an app that asks again refused', () => {
     const error = askedAgain(proof, { ...at, otherwise: 'Use a cookie' })
     assert.equal(error.code, code)
     assert.match(error.message, message)
-    assert.equal(provenSignIn(proof, { ...at, page: 'p' }), proof)
+    assert.equal(provenSignIn(proof, { ...at, page: 'p', byHand: '' }), proof)
     assert.equal(withCode(proof, false), proof, 'a second factor adds no proof')
   }
 })
@@ -145,11 +148,37 @@ test('a code is a proof of its own only when nothing proved the account before',
   assert.deepEqual(withCode(notAsked, true), { kind: 'provider_page' })
   const mailed = { kind: 'none', because: 'mailed_code_not_typed' } as const
   assert.deepEqual(withCode(mailed, false), { kind: 'mailed', secret: 'code' })
-  const at = { account: 'ada', loginUrl: 'http://app-a-web:3000/login', page: 'the page' }
+  const at = {
+    ...{ account: 'ada', loginUrl: 'http://app-a-web:3000/login', page: 'the page' },
+    byHand: signInByHand(false),
+  }
   for (const [because, message] of [
     ['password_not_asked', /never asked for its password/],
     ['password_not_sent', /did not send its password/],
     ['mailed_code_not_typed', /did not take the code the app mailed/],
   ] as const)
     assert.throws(() => provenSignIn({ kind: 'none', because }, at), message)
+})
+
+test("in a lab with Kovo's Firebase no session made by hand is advised, wherever the sign-in stopped", () => {
+  const hosts = [{ host: 'identitytoolkit.googleapis.com', vendor: 'firebase', label: 'Firebase' }]
+  const gate = { kind: 'gate', proxy: { host: '127.0.0.1', port: 1 }, caPem: null } as const
+  assert.equal(hasLabFirebase({ ...gate, hosts }), true)
+  assert.equal(hasLabFirebase({ ...gate, hosts: [{ ...hosts[0]!, vendor: 'google' }] }), false)
+  assert.equal(hasLabFirebase({ kind: 'none' }), false)
+  const at = { account: 'ada', loginUrl: 'http://app-a-web:3000/login', page: 'the page' }
+  const said = (labFirebase: boolean): string[] => {
+    const byHand = signInByHand(labFirebase)
+    const asked = () =>
+      provenSignIn({ kind: 'none', because: 'password_not_asked' }, { ...at, byHand })
+    const sent = new FormNotSentError({ kind: 'button_off' }, null, 'the page', byHand)
+    const messages = [sent.message]
+    assert.throws(asked, ({ message }: Error) => messages.push(message) > 0)
+    return messages
+  }
+  for (const message of said(true)) {
+    assert.match(message, /tell the user that Kovo cannot sign in to this account/)
+    assert.doesNotMatch(message, /storage-state/)
+  }
+  for (const message of said(false)) assert.match(message, /`--storage-state <file>`\.$/)
 })

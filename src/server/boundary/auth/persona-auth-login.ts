@@ -24,7 +24,7 @@ import {
   type SecondSignInNeeded,
   type SignedIn,
 } from './browser-login-session.ts'
-import { isLabFirebaseOrigin } from '../egress/lab-firebase-service.ts'
+import { hasLabFirebase, isLabFirebaseOrigin } from '../egress/lab-firebase-service.ts'
 import { openSignInBrowser, type SignInBrowser } from './sign-in-browser.ts'
 import { normalizePlaywrightStorageState, type MintedPersonaSession } from '../custody/vault.ts'
 import { cookieAppliesToOrigin } from '../custody/vault-bundle.ts'
@@ -97,7 +97,15 @@ import { SignInNetwork } from './sign-in-network-change.ts'
 import { mailFormOn, mailNotRequested, passwordFormOn } from './sign-in-mail-form.ts'
 import { actOn, fillField } from './sign-in-cover.ts'
 import { answerToPress, prepareSubmit, type SubmitCovering } from './sign-in-submit.ts'
-import { askedAgain, provenSignIn, refusalCode, withCode, type SoFar } from './sign-in-proof.ts'
+import {
+  askedAgain,
+  NoSessionError,
+  provenSignIn,
+  refusalCode,
+  signInByHand,
+  withCode,
+  type SoFar,
+} from './sign-in-proof.ts'
 import { openSignedInAtProvider } from './provider-session.ts'
 import { reportCustodyFailure } from '../browser/browser-custody-failure.ts'
 
@@ -207,6 +215,7 @@ export async function browserLoginStrategy(
   // Kovo opened the form with a press: Escape would close it again.
   let formPressedOpen = false
   let codeTyped = false
+  const byHand = signInByHand(hasLabFirebase(labSignIn.vendorRoutes))
   const typeInto = async (
     field: AuthBrowserLocator,
     value: string,
@@ -236,7 +245,7 @@ export async function browserLoginStrategy(
     { within = '', instead = null }: { within?: string; instead?: string | null } = {},
   ) =>
     prepareSubmit(p, filled, {
-      ...{ within, step, covering, shown, formPressedOpen, typeAgain, instead },
+      ...{ within, step, covering, shown, formPressedOpen, typeAgain, instead, byHand },
       ...{ persona: persona.handle, timeoutMs: deps.timeoutMs },
     })
   // Submit a step and wait for what the page shows next. A form that only went away may not have posted yet (it reads
@@ -393,7 +402,8 @@ export async function browserLoginStrategy(
     const atLabIdp = (p: AuthBrowserPage) => labIdpRequest(vendorRoutes, p.url())
     const reachForm = async (landed: SignInBrowser): Promise<SignInBrowser> => {
       const { tab, by } = await reachSignInForm(landed, {
-        ...{ ...providerSearch, identifier: emailSelector, password: passwordSelector, noForm },
+        ...{ ...providerSearch, identifier: emailSelector, password: passwordSelector },
+        ...{ noForm, byHand },
         ...{ typesPassword: mail === null, pressesControls: plaintext === 'local_lab' },
         pageLost: network.pageLost(),
         starts: [...signInInputs, renders(SSO_HANDOFF_LINK)],
@@ -632,7 +642,7 @@ export async function browserLoginStrategy(
       soFar = withCode(soFar, viaProvider)
     }
     const signedInAt = { account: persona.handle, loginUrl: validatedLoginUrl }
-    const proof = provenSignIn(soFar, { ...signedInAt, page: shown(page.url()) })
+    const proof = provenSignIn(soFar, { ...signedInAt, page: shown(page.url()), byHand })
     step = 'completion'
     // Every path's cookies: a `urls` argument would also path-match and drop `Path=/app` ones. Identity-provider
     // cookies stay out, so they never pass for this app's session.
@@ -721,7 +731,7 @@ export async function browserLoginStrategy(
         throw new UnprovenSessionHeadersError(
           unprovenHeadersMessage(validatedLoginUrl, settled.unproven),
         )
-      throw new PersonaAuthError(
+      throw new NoSessionError(
         refusalCode(proof),
         `Browser login on ${validatedLoginUrl} produced no session cookies, token headers or Bearer JWT for allowlisted origins.` +
           (storageRead.unread.length > 0 ? ` ${unreadPlanesNote(storageRead.unread)}` : ''),
@@ -778,7 +788,7 @@ export async function browserLoginStrategy(
     if (browser === undefined || error instanceof KillSwitchTrippedError) throw error
     if (error instanceof PersonaAuthError && error.observation !== null) throw error
     throw await describeSignInFailure({
-      ...{ error, step, blocks, typed, responderOf, secretsIn, codeTyped },
+      ...{ error, step, blocks, typed, responderOf, isLabFirebase, secretsIn, codeTyped },
       cover: covering.cover,
       ...{ typedSecrets: typedSecrets(), account: email },
       ...{ mailed: mailed !== null, networkChanged: network.dropped() },

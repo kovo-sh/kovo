@@ -2,6 +2,7 @@
  * What a failed browser sign-in (`persona-auth-login.ts`) reports: it reads the record and the page into the facts, has the
  * one cause chosen (`sign-in-cause.ts`), and gives the error the caller sees the words for that cause.
  */
+import { isDeepStrictEqual } from 'node:util'
 import type { AuthBrowserPage } from './auth-browser-driver.ts'
 import type { AuthOriginPolicy } from './auth-origin-policy.ts'
 import type { AuthWireObserver } from './auth-wire-observer.ts'
@@ -28,6 +29,8 @@ import {
   type FailedWindow,
   type SignInBlockRecorder,
 } from './sign-in-blocked-requests.ts'
+import { acceptedSecret } from './sign-in-accepted.ts'
+import { NoSessionError } from './sign-in-proof.ts'
 import { MailNotRequestedError } from './sign-in-mail-form.ts'
 import { signInCause, type SignInFacts, type SignInStop } from './sign-in-cause.ts'
 import { OTP_INPUT, SSO_HANDOFF_LINK, type LoginFieldSelector } from './sign-in-fields.ts'
@@ -83,6 +86,7 @@ interface FailedSignIn {
   /** One that the page made before it sent the password: the form may have lacked something for it. */
   readonly droppedBeforeSecret: boolean
   readonly responderOf: (origin: string) => SignInResponder | null
+  readonly isLabFirebase: (origin: string) => boolean
   /** Every secret the sign-in handled, with what `exchanges` issued: that may be a live token. */
   readonly secretsIn: (exchanges: readonly CapturedExchange[]) => readonly string[]
   readonly providerSearch: ProviderSearch
@@ -152,6 +156,39 @@ function errorBeforeSecretMessage(loginUrl: string, answer: SignInResponderError
   return (
     `Browser login on ${loginUrl} did not complete: ${who} answered ${answer.method} ${answer.url ?? 'a request'} with ` +
     `HTTP ${answer.status}, and Kovo saw no answer to a request that carried the password or code.`
+  )
+}
+
+/**
+ * What became of an accepted sign-in in the app. Its error answer goes before every other one (`AcceptedSecret`), so without one
+ * it is known that nobody refused the account. HTTP's own two statuses for that say that the app did; any other error may also
+ * be for a wrong address, a missing field or the server's own failure, and is told as it is.
+ */
+function madeOfAccepted(answer: SignInResponderError | null): string {
+  if (answer?.status === 401 || answer?.status === 403) return 'it then refused the account.'
+  const kept = 'it kept its sign-in form or set no session.'
+  return (answer?.status ?? 0) >= 400 ? kept : `${kept} Nobody refused the account.`
+}
+
+/** The account is signed in where it is judged, and the app then refused it or made nothing of it. */
+function appDidNotFinishMessage(
+  loginUrl: string,
+  cause: Extract<SignInCause, { kind: 'app_did_not_finish' }>,
+): string {
+  const { service, answer, missingHosts } = cause
+  const secret = cause.took === 'code' ? 'one-time code' : 'password'
+  const answered =
+    answer === null
+      ? 'Kovo saw no request of the page that gave the app a token of that sign-in.'
+      : `To ${answer.method} ${answer.url ?? 'a request'}, which carried the token of that sign-in, the app answered HTTP ` +
+        `${answer.status}.`
+  const missing =
+    missingHosts.length === 0
+      ? ''
+      : ` The page also asked ${missingHosts.join(', ')} for data, which this lab does not have.`
+  return (
+    `${service ?? 'The app'} accepted the ${secret}, and the app did not finish its sign-in on ${loginUrl}: ` +
+    `${madeOfAccepted(answer)} ${answered}${missing}`
   )
 }
 
@@ -273,6 +310,8 @@ export function describeCause(
         message: saidInFull(facts, { ...beside, windows: [] }, said, null),
       }
     }
+    case 'app_did_not_finish':
+      return { code: 'AUTH_FAILED', message: inFull(appDidNotFinishMessage(loginUrl, cause)) }
     case 'secret_not_judged': {
       const cover = beside.cover === null ? '' : ` ${coverMessage(beside.cover)}`
       const said = unrefusedFormMessage(loginUrl, cause.answer) + cover
@@ -402,6 +441,19 @@ export async function describeSignInFailure(failed: FailedSignIn): Promise<Perso
     everywhere,
   )
   const stop = stopOf(failed.error, everywhere)
+  const endedWithoutSession =
+    failed.error instanceof NoSessionError || failed.error instanceof UnprovenSessionHeadersError
+  const accepted = endedWithoutSession
+    ? await acceptedSecret({
+        ...{ exchanges, account: failed.account, secrets: failed.typedSecrets, typed },
+        ...{ hidden: secrets, responderOf },
+        serviceAt(origin) {
+          if (failed.isLabFirebase(origin)) return 'Firebase'
+          const { host } = new URL(origin)
+          return host === new URL(validatedLoginUrl).host ? null : host
+        },
+      })
+    : null
   // A way back that Kovo refused, or that led nowhere, leaves the browser on an error page of its own.
   const lastWindow = blocks.failedWindows(everywhere).findLast(({ inWindow }) => inWindow)
   const known: SignInFacts = {
@@ -416,6 +468,7 @@ export async function describeSignInFailure(failed: FailedSignIn): Promise<Perso
     // A code works once: the lost request may have used it up, so its refusal may follow from the change.
     refusedDespiteChange:
       networkChanged &&
+      accepted === null &&
       !codeTyped &&
       stop.kind === 'told' &&
       stop.code === 'INVALID_CREDENTIALS' &&
@@ -425,7 +478,7 @@ export async function describeSignInFailure(failed: FailedSignIn): Promise<Perso
       ...{ exchanges, sinceTyped, account: failed.account, secrets: failed.typedSecrets },
       responderOf,
     }),
-    otherWayIn: null,
+    ...{ accepted, otherWayIn: null },
   }
   const beside: Beside = {
     ...{ loginUrl: validatedLoginUrl, inLab: policy.allowLocalLab },
@@ -450,9 +503,15 @@ export async function describeSignInFailure(failed: FailedSignIn): Promise<Perso
   const cause = signInCause(facts)
   const { code, message } = describeCause(cause, facts, beside)
   const { pageLoad, httpStatus } = pageLoadOf(opening)
+  const toToken = accepted?.answer ?? null
+  const isTold =
+    toToken === null ||
+    toToken.status < 400 ||
+    facts.errorResponses.some(told => isDeepStrictEqual(told, toToken))
   const observation: SignInObservation = {
     ...{ step, url: seen.url, httpStatus: notRunning === null ? httpStatus : null, pageLoad },
-    ...{ inputs: seen.inputs, errorResponses: facts.errorResponses },
+    ...{ inputs: seen.inputs },
+    errorResponses: isTold ? facts.errorResponses : [...facts.errorResponses, toToken],
     blockedRequests: neededByPage(facts.blockedRequests, seen),
     ...{ providerControl: facts.otherWayIn, notRunning, cause },
   }

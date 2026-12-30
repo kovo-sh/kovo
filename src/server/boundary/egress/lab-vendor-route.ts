@@ -39,6 +39,7 @@ import { parseRawHeadersNullProto } from './gateway-headers.ts'
 import {
   asksLabFirebase,
   LabFirebaseCustody,
+  renewalSearch,
   staysWithKovo,
   type Asking,
   type FirebaseBrowser,
@@ -118,6 +119,7 @@ type Refused = Extract<LabVendorOutcome, { kind: 'refused' }>
 interface LetGo {
   readonly kind: 'let_go'
   readonly call: FirebaseCall | null
+  readonly path: string
   readonly headers: ReadonlyMap<string, string>
   readonly body: Buffer | null
 }
@@ -244,15 +246,20 @@ export class LabVendorSession {
         `Kovo refused a request to the faked vendor host ${match.host}: its URL or body has a malformed percent ` +
           'escape, so it cannot be checked for persona credentials.',
       )
+    // Everything of the page was searched; of a renewal only what was written anew leaves.
+    const renews = asked?.call === 'renewal'
+    if (renews) headers.clear()
     headers.set('accept-encoding', 'identity')
     const cookies = this.#jar.get(match.host)
     if (cookies !== undefined && cookies.size > 0)
       headers.set('cookie', [...cookies].map(([name, value]) => `${name}=${value}`).join('; '))
     if (body !== null) headers.set('content-length', String(body.length))
-    // Every call to the service with a body is JSON, written anew.
-    if (asked !== null && body !== null) headers.set('content-type', 'application/json')
+    // The body of a call to the service was written anew: a renewal is a form, every other one JSON.
+    if (asked !== null && body !== null)
+      headers.set('content-type', renews ? 'application/x-www-form-urlencoded' : 'application/json')
     headers.set('host', req.url.host)
-    return { kind: 'let_go', call: asked?.call ?? null, headers, body }
+    const path = req.url.pathname + (renews ? renewalSearch(req.url) : req.url.search)
+    return { kind: 'let_go', call: asked?.call ?? null, path, headers, body }
   }
 
   #remember(host: string, setCookies: readonly string[]): void {
@@ -371,7 +378,7 @@ function vendorPageBody(
 /** `letGo` is asked once the connection stands, and what it says then is what leaves. */
 async function exchangeThroughGate(
   match: VendorMatch,
-  req: Pick<LabVendorRequest, 'method' | 'url'>,
+  req: Pick<LabVendorRequest, 'method'>,
   letGo: () => LetGo | Refused,
   signal: AbortSignal,
 ): Promise<GateExchange> {
@@ -426,7 +433,7 @@ async function exchangeThroughGate(
       const request = http.request({
         createConnection: () => stream,
         method: req.method,
-        path: req.url.pathname + req.url.search,
+        path: going.path,
         headers: Object.fromEntries(going.headers),
       })
       request.once('error', error =>

@@ -7,8 +7,9 @@ import { organizationsOf } from './lab-clerk-organizations.mjs'
 import { SEED_AGAIN } from './lab-database.mjs'
 import { MAIL_SIGN_INS } from './lab-persona-labels.mjs'
 import {
-  blockedByKovo, describeSignInObservation, parseSignInObservation, shownObservation, signInObservationFix,
+  blockedByKovo, describeSignInObservation, NO_LAB, parseSignInObservation, shownObservation, signInObservationFix,
 } from './persona-sign-in-observed.mjs'
+import { signInLab } from './persona-sign-in-lab.mjs'
 import { joinAgainFixes } from './persona-add-provider.mjs'
 import { withCheckProgress } from './persona-check-progress.mjs'
 import { parseAppSays } from './persona-app-says.mjs'
@@ -187,6 +188,13 @@ function wordsForMadeUp(madeUp, persona, where, nameOther) {
   })
 }
 
+/** What the app's own server asked in vain meanwhile. @param {import('./persona-sign-in-observed.mjs').RefusedToApp} refused */
+function refusedToAppText(refused) {
+  if (refused.kind === 'unread') return ` Kovo could not read which outside hosts the app's server asked for (${refused.reason}).`
+  return refused.hosts.length === 0 ? ''
+    : ` Meanwhile the app's server asked for ${refused.hosts.join(', ')}, which this lab does not have.`
+}
+
 /**
  * Sign in as one persona on the server and say its verdict (`ok` signed in; `inconclusive` proved no account;
  * `rate_limited` the app is throttling sign-ins; anything else failed).
@@ -202,6 +210,7 @@ export async function checkSignIn(ctx, conn, flags, target, project, persona, wo
   const nameOther = (/** @type {string[]} */ handles, /** @type {string} */ pageText, /** @type {string | undefined} */ postPath) =>
     verifyFixes(ctx, testArgs(handles), pageText, postPath)
   const signedInPage = 'Retry with a page only signed-in users can open'
+  const since = new Date(ctx.now())
   let result
   try {
     result = await withCheckProgress(ctx, conn, persona, rpcCall(ctx, conn, 'testPersonaAuthAction', {
@@ -303,10 +312,11 @@ export async function checkSignIn(ctx, conn, flags, target, project, persona, wo
   // Only a refusal of Kovo's own asks GitHub whether a newer Kovo exists.
   /** @type {import('./install-update.mjs').InstallUpdate | null} */
   const update = signIn !== null && blockedByKovo(signIn) ? await installUpdate(ctx, { kind: 'passing' }) : null
-  if (signIn !== null && signInObservationFix(signIn, [persona.handle], project.projectId, update, ctx) !== null) {
+  const lab = signIn === null ? NO_LAB : await signInLab(ctx, flags, project, signIn, since)
+  if (signIn !== null && signInObservationFix(signIn, [persona.handle], project.projectId, update, ctx, lab) !== null) {
     return { status: 'error', signsIn: 'no', check, say: handles => ({
-      message: `${subject(handles)} did not sign in (${check.outcome}).${observed}${saw}`,
-      fixes: signInObservationFix(signIn, handles, project.projectId, update, ctx) ?? [], facts: null,
+      message: `${subject(handles)} did not sign in (${check.outcome}).${observed}${saw}${refusedToAppText(lab.refusedToApp)}`,
+      fixes: signInObservationFix(signIn, handles, project.projectId, update, ctx, lab) ?? [], facts: null,
     }) }
   }
   if (check.outcome === 'failed' && (check.httpStatus === 404 || check.httpStatus === 405)) {

@@ -212,9 +212,9 @@ function onceEach(out: { stdout: string }) {
   assert.deepEqual(repeatedFacts(JSON.parse(out.stdout)), [], out.stdout)
 }
 
-async function cli(cwd: string, argv: string[]) {
+async function cli(cwd: string, argv: string[], more: Record<string, unknown> = {}) {
   const sink = io(cwd)
-  const code = await runCli(argv, sink.overrides)
+  const code = await runCli(argv, { ...sink.overrides, ...more })
   if (argv.includes('--json')) onceEach(sink.out())
   return { code, ...sink.out() }
 }
@@ -650,6 +650,63 @@ test("persona test: a browser sign-in that stopped on a step shows what Kovo saw
     refused.remediation[0].command,
     `kovo persona remove bob --project ${PROJECT_ID} --json`,
   )
+})
+
+test('persona test: an accepted password is never said to be refused, and the lab says what its app asked in vain', async t => {
+  const { home, repo } = labRepo(t)
+  const fake = await fakeKovo(t)
+  const answer = {
+    ...{ responder: 'app', method: 'POST', url: `${LAB_ORIGIN}/api/session`, status: 401 },
+    ...{ codes: [], message: 'This token has no email' },
+  }
+  fake.handlers.testPersonaAuthAction = () => ({
+    ...{ ok: false, outcome: 'failed', origin: LAB_ORIGIN, path: '/', status: 0, durationMs: 0 },
+    authHint: 'Firebase accepted the password, and the app did not finish its sign-in.',
+    signIn: {
+      ...{
+        step: 'completion',
+        url: `${LAB_ORIGIN}/sign-in`,
+        httpStatus: 200,
+        pageLoad: 'finished',
+      },
+      ...{ inputs: null, errorResponses: [answer], blockedRequests: [], providerControl: null },
+      ...{ notRunning: null },
+      cause: {
+        ...{ kind: 'app_did_not_finish', service: 'Firebase', took: 'password', answer },
+        missingHosts: [],
+      },
+    },
+  })
+  const asked: string[] = []
+  const gate = `${JSON.stringify({ kovoEgress: 'blocked', phase: 'runtime', host: 'firestore.googleapis.com', via: 'dns' })}\n`
+  const runner = async (_command: string, args: string[]) => {
+    asked.push(args.join(' '))
+    const stdout = args.includes('logs') ? gate : args.includes('ps') ? 'gate-1\n' : ''
+    return { code: 0, stdout, stderr: '' }
+  }
+  const test = ['persona', 'test', 'alice', ...conn(home, fake.url)]
+  const r = await cli(repo, test, { runner })
+  assert.equal(r.code, 1)
+  const env = JSON.parse(r.stdout)
+  assert.equal(env.data.check.signIn.cause, 'app_did_not_finish')
+  assert.match(env.data.message, /Firebase accepted the password/)
+  assert.match(
+    env.data.message,
+    /the app's server asked for firestore\.googleapis\.com, which this/,
+  )
+  assert.doesNotMatch(r.stdout, /refused these credentials|persona remove/)
+  assert.match(env.remediation[0].message, /^Firebase accepted the password, so do not change/)
+  assert.match(env.remediation[1].message, /Firebase Emulator Suite/)
+  assert.ok(asked.some(args => args.includes('logs --since 2026-12-01T00:00:00.000Z gate-1')))
+
+  // Without the gate's log the verdict stands, and says what is missing.
+  const broken = async () => ({ code: 1, stdout: '', stderr: 'Cannot connect to the engine' })
+  const without = JSON.parse((await cli(repo, test, { runner: broken })).stdout)
+  assert.match(
+    without.data.message,
+    /Kovo could not read which outside hosts the app's server asked/,
+  )
+  assert.equal(without.remediation[0].message, env.remediation[0].message)
 })
 
 test("persona test: an identity provider's error answer to the sign-in names its owner's fix, never the secret", async t => {

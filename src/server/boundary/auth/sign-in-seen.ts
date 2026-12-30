@@ -84,6 +84,18 @@ export type TypedSecretAnswer =
     }
   | { readonly kind: 'nothing_sent' }
 
+/** Who judges the account answered the password or code Kovo typed last with a token of it (`sign-in-accepted.ts`). */
+export interface AcceptedSecret {
+  /** Its name, `Firebase` for the lab's own service, else its host; null for the origin of the sign-in page. */
+  readonly service: string | null
+  /**
+   * What the app answered to a request of the page with such a token, whatever the status: its last error, that to a write (which
+   * hands the token over) before one to a read, else its last answer.
+   * Null when Kovo saw no such request.
+   */
+  readonly answer: SignInErrorResponse | null
+}
+
 export interface SignInBlockedRequest {
   /**
    * Chromium's resource type of the request (`script`, `fetch`, …); null when the page never announced a request the
@@ -168,6 +180,16 @@ export type SignInCause =
    * back to the app. `address`: where it stopped, `null` when the page was at no web address.
    */
   | { readonly kind: 'no_way_back_from_provider'; readonly address: string | null }
+  /** Whoever judges the account took the secret, and the app then kept its sign-in form or set no session. */
+  | {
+      readonly kind: 'app_did_not_finish'
+      /** As in {@link AcceptedSecret}. */
+      readonly service: string | null
+      readonly took: 'password' | 'code'
+      readonly answer: SignInResponderError | null
+      /** Outside hosts that a script of the page asked and the lab does not have. */
+      readonly missingHosts: readonly string[]
+    }
   | { readonly kind: 'no_account_at_provider' }
   /** The app refused its password form, and another control of the page leads to the lab's sign-in provider. */
   | { readonly kind: 'other_way_in'; readonly provider: string }
@@ -212,7 +234,8 @@ export interface SignInObservation {
   /** null when the page could no longer be read (closed or crashed), never a guess of what it rendered. */
   readonly inputs: SignInInputs | null
   /**
-   * HTTP error answers to requests that carried a typed sign-in value, in wire order (empty when there were none). One that
+   * HTTP error answers to requests that carried a typed sign-in value, in wire order (empty when there were none), and the
+   * app's to a request with a token that a sign-in service gave for one. One that
    * Kovo's own proxy made, because the app gave no answer, says so (`responder: 'kovo_proxy'`) and why.
    */
   readonly errorResponses: readonly SignInErrorResponse[]
