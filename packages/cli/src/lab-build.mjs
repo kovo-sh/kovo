@@ -22,6 +22,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { BUILD_LABEL, buildGateName, gateEvents, startBuildGate, stopBuildGate } from './lab-egress.mjs'
+import { EGRESS_SERVICE } from './lab-egress-gate.mjs'
 import { buildNetworkArgs, checkHostClosed } from './lab-host-wall.mjs'
 import { boundedLogTail, lastLine, PROJECT_LABEL } from './lab-network.mjs'
 import { checkBuildx, updateDockerTool } from './runtime/docker-tools.mjs'
@@ -123,7 +124,7 @@ export async function startLabBuild(ctx, engine, { project, externalServices, re
     await engine.docker(['network', 'rm', network])
     return { kind: 'failed', fixBy: 'kovo', reason: gate.reason, logTail: [] }
   }
-  const checked = await checkHostClosed(ctx, engine, { project, networks: [{ network, gate: buildGateName(project) }], deadline })
+  const checked = await checkHostClosed(ctx, engine, { project, networks: [{ network, gate: EGRESS_SERVICE }], deadline })
   if (checked.kind === 'open') {
     await stopBuildGate(engine, gate)
     await engine.docker(['network', 'rm', network])
