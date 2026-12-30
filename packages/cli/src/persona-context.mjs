@@ -1,7 +1,7 @@
 // What every `kovo persona` command starts from: its usage errors and human output, the server connection, the project it
 // acts on (and that project's lab), and the persona it names.
 import { agentExitCode } from './agent-envelope.mjs'
-import { readLabRecord } from './lab-boot.mjs'
+import { readLabRecord } from './lab-record.mjs'
 import { personaViews, resolvePersonaRefs } from './persona-scan.mjs'
 import { resolveProject } from './project-resolve.mjs'
 import { resolveConnection, resolveHome } from './rpc.mjs'

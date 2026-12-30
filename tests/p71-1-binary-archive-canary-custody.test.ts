@@ -365,13 +365,14 @@ describe('P71-1 pre-plant archives that may show the canary', () => {
         length: headers({ 'content-length': String(bytes.length + 1) }),
         coding: headers({ 'content-encoding': 'br' }),
         partial: preplant(bytes, { status: 206 }),
-        notModified: preplant(bytes, { status: 304 }),
         cutBytes: preplant(bytes.subarray(0, bytes.length - 5)),
         png: preplant(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0xff])),
         pdf: preplant(Buffer.concat([Buffer.from('%PDF-1.7\n'), Buffer.from([0xe2, 0xe3])])),
       },
       SEEN,
     )
+    // No served 2xx: the undeclared exchange is not even a proven read, so the write floor refuses it first.
+    each({ notModified: preplant(bytes, { status: 304 }) }, 'artifact_grant_window_intruded')
   })
 
   it('FP pin: a canary or an unread field in a gzip header rejects', () => {

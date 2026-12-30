@@ -183,6 +183,41 @@ export const SPAN_CLAIM_OUTPUT_FLOOR_TOKENS = 65_536
 /** The most of a profile's context window that floor may take, so the prompt still fits a small local model. */
 export const SPAN_CLAIM_OUTPUT_WINDOW_SHARE = 0.25
 
+/** What one conversation of a judging used in all, and its longest single reply. */
+export interface RecordedUse {
+  readonly uncachedInputTokens: number
+  readonly cachedInputTokens: number
+  readonly outputTokens: number
+  readonly longestReplyTokens: number
+}
+
+/**
+ * What judging one case uses, until the run has judged one itself. It only sizes the money the main part leaves; what a call
+ * is set aside at is a true bound of its own, so an estimate too low never overspends.
+ * Source: the 1,532 judgings and 863 checks of 184 recorded runs (2026-12-25 to 2026-12-30), the mean over runs of each
+ * run's mean. A judging cost $0.006 on small targets and $0.033 on real applications.
+ */
+export const RECORDED_JUDGING_USE = Object.freeze({
+  judge: {
+    uncachedInputTokens: 70_072,
+    cachedInputTokens: 716_225,
+    outputTokens: 11_034,
+    longestReplyTokens: 2_314,
+  },
+  check: {
+    uncachedInputTokens: 19_963,
+    cachedInputTokens: 3_218,
+    outputTokens: 7_475,
+    longestReplyTokens: 6_847,
+  },
+  /** Only a conviction has its claims checked. */
+  checksPerJudging: 0.5,
+} as const satisfies {
+  readonly judge: RecordedUse
+  readonly check: RecordedUse
+  readonly checksPerJudging: number
+})
+
 /** Longest wait for OpenRouter's record of a finished generation; past it the turn keeps no upstream name. */
 // kovo-cap: physical:OPENROUTER_GENERATION_LOOKUP_TIMEOUT_MS
 export const OPENROUTER_GENERATION_LOOKUP_TIMEOUT_MS = 3_000

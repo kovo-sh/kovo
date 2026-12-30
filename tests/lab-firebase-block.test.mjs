@@ -19,7 +19,7 @@ import {
   withLabFirebase,
 } from '../packages/cli/src/lab-firebase.mjs'
 import { readLabFirebase } from '../packages/cli/src/lab-firebase-config.mjs'
-import { signInRoutes } from '../packages/cli/src/lab-idp.mjs'
+import { signInReports, signInRoutes } from '../packages/cli/src/lab-idp.mjs'
 
 const WEB_KEY = `AIza${'Ab1_-'.repeat(7)}`
 const ADA = { email: 'Ada@app-a.test', password: 'lab-$ada', id: 'ada', claims: { role: 'admin' } }
@@ -154,6 +154,9 @@ test("without Kovo's stand-in for Google all of the hosts lead to the Firebase s
     'securetoken.googleapis.com': 'kovo-firebase',
     'oauth2.googleapis.com': 'kovo-firebase',
     'www.googleapis.com': 'kovo-firebase',
+    'accounts.google.com': 'kovo-firebase',
+    'securetoken.google.com': 'kovo-firebase',
+    'iamcredentials.googleapis.com': 'kovo-firebase',
     'app-a.firebaseapp.com': 'kovo-firebase',
   })
   assert.equal(JSON.parse(file('settings.json')).googleStandIn, null)
@@ -161,13 +164,14 @@ test("without Kovo's stand-in for Google all of the hosts lead to the Firebase s
 
 test('with it the Firebase service takes the shared hosts and knows whom to hand the rest to', t => {
   const { leadsTo, file, services } = started(t, read(t, { firebase: BLOCK }), GOOGLE)
-  for (const host of ['www.googleapis.com', 'oauth2.googleapis.com', 'app-a.firebaseapp.com'])
-    assert.equal(leadsTo[host], 'kovo-firebase', host)
   for (const host of [
+    'www.googleapis.com',
+    'oauth2.googleapis.com',
     'accounts.google.com',
-    'openidconnect.googleapis.com',
-    'lh3.googleusercontent.com',
+    'app-a.firebaseapp.com',
   ])
+    assert.equal(leadsTo[host], 'kovo-firebase', host)
+  for (const host of ['openidconnect.googleapis.com', 'lh3.googleusercontent.com'])
     assert.equal(leadsTo[host], 'kovo-ext', host)
   assert.deepEqual(JSON.parse(file('settings.json')).googleStandIn, {
     host: 'kovo-ext',
@@ -182,7 +186,7 @@ test('a lab without the block stays as it is', t => {
   const off = { kind: 'off' }
   assert.deepEqual(withFirebaseRoutes(off, signInRoutes(GOOGLE)), signInRoutes(GOOGLE))
   assert.equal(withLabFirebase('{"a":1}', MODEL, off, { kind: 'off' }), '{"a":1}')
-  assert.deepEqual(firebaseReports(off), [])
+  assert.deepEqual(firebaseReports(off, []), [])
   const { services, volumes } = started(t, off, GOOGLE)
   assert.equal(services['kovo-firebase'], undefined)
   assert.ok(!Object.keys(volumes).some(name => name.includes('firebase')))
@@ -284,11 +288,12 @@ test("a service that points Google's library at an emulator is refused, an empty
 })
 
 test('the ready message names the hosts, the path of the key and what is not covered, and no key', t => {
-  const [report] = firebaseReports(read(t, { firebase: BLOCK }))
+  const firebase = read(t, { firebase: BLOCK })
+  const [report] = firebaseReports(firebase, signInRoutes(NO_SIGN_IN))
   assert.equal(report.vendor, 'firebase')
   assert.ok(report.note.includes('/etc/kovo-firebase/service-account.json'))
   assert.deepEqual(report.untested, [
-    'sign-in with Google',
+    'sign-in with Google through Firebase',
     'phone sign-in',
     'other sign-in providers',
     'multi-factor sign-in',
@@ -298,6 +303,11 @@ test('the ready message names the hosts, the path of the key and what is not cov
     'Storage',
     'Functions',
   ])
-  assert.equal(report.routes.length, 5)
+  assert.equal(report.routes.length, 8)
+  // Beside the stand-in for Google, whose own entry names its hosts, no host is named twice.
+  const both = [...signInReports(GOOGLE), ...firebaseReports(firebase, signInRoutes(GOOGLE))]
+  const hosts = both.flatMap(({ routes }) => routes.map(route => route.split(' ')[0]))
+  assert.deepEqual(hosts, [...new Set(hosts)])
+  assert.equal(hosts.length, 10)
   assert.ok(!JSON.stringify(report).includes(WEB_KEY))
 })

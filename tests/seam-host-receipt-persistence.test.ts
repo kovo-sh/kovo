@@ -432,14 +432,15 @@ test('the published host proof names the same mutation its persisted finding is 
   t.after(() => capsules.dispose())
   const h = await harness(t)
   const tenancy = { oracle: 'tenancy_canary', mode: 'read', script: GRAPHQL_SCRIPT }
-  for (const [proof, kind] of [
-    [tenancy, 'whole_operation'],
-    [h.proof('file_boundary'), 'unrecorded'],
+  const name = { kind: 'param', name: 'name', location: 'query' }
+  for (const [proof, mutation] of [
+    [tenancy, { kind: 'whole_operation' }],
+    [h.proof('file_boundary'), { kind: 'input', input: name }],
   ] as const) {
     const out = await h.kernel.runProofScript(proof)
     assert.ok(out.confirmed && out.receiptId, JSON.stringify(out))
     const published = capsules.takeHostProof(out.receiptId)
-    assert.equal(published?.mutation.kind, kind)
+    assert.deepEqual(published?.mutation, mutation)
     assert.deepEqual(published?.mutation, h.confirms.at(-1)!.mutation)
   }
 })

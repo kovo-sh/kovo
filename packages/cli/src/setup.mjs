@@ -121,9 +121,6 @@ const ADMIN_PROMPT = 'Windows may ask for admin permission once, to turn on WSL.
   'dialog closes by itself after that.'
 /** @typedef {import('./agent-envelope.mjs').AgentStatus} Status */
 
-export { onboardingCommand } from './setup-envelope.mjs'
-export { cmdUninstall } from './setup-uninstall.mjs'
-
 /** @param {object} overrides setup port overrides for hermetic flow tests */
 export async function cmdSetup(ctx, flags, overrides = {}) {
   // The window surface never depends on a TTY; its final lines share the window's margin.

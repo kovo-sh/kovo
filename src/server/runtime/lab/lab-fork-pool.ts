@@ -24,7 +24,7 @@ import type { ForkServedFrom } from '../../core/ports/target-forkability.ts'
 import type { DbPlantExecutor } from './db-plant.ts'
 import { checkLeasesReaped } from './lab-fork-contracts.ts'
 import { asThrown, forksIn, LabForkLaunchQueue, standbyLive } from './lab-fork-launch-queue.ts'
-import { hold } from './lab-fork-lifetime.ts'
+import { errDetail, hold } from './lab-fork-lifetime.ts'
 import type {
   BootedFork,
   BootFault,
@@ -65,8 +65,6 @@ const PRIMARY_DRIFTED = { kind: 'unavailable', reason: 'fork_primary_drifted' } 
 
 /** One message per fork delivered after its containers were read alive: `{ runId, forkId }`. */
 const handoverAlive = channel('lab.fork.handover_alive')
-
-const errDetail = (err: unknown): string => (err instanceof Error ? err.message : String(err))
 
 const throwAll = (failures: readonly unknown[], message: string): void => {
   if (failures.length === 1) throw failures[0]
@@ -629,9 +627,10 @@ export class LabForkPool<
       case 'unavailable':
         return cause
       case 'failed':
-        throw new Error(`${this.#engine.label}: standby launch for run ${runId} failed`, {
-          cause: cause.error,
-        })
+        throw new Error(
+          `${this.#engine.label}: standby launch for run ${runId} failed: ${errDetail(cause.error)}`,
+          { cause: cause.error },
+        )
       default:
         return assertNever(cause)
     }

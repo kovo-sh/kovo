@@ -12,6 +12,12 @@ them all with `kovo persona add --all-lab-accounts --json`, or one by one as any
 An account that signs in with a mailed link or with Google cannot be a test account yet. If the app offers nothing else, tell the user
 that the scan covers only what a visitor without an account reaches.
 
+**An app whose page needs Firestore or the Realtime Database cannot be signed in to yet.** That is a page that reads or writes one of them
+from the browser (`firebase/firestore` or `firebase/database` in the page's code) while it signs somebody in or right after. The app's
+server may use them. Do not change the app for it, and do not add its accounts as tokens (`--kind bearer`). Tell the user: "Kovo cannot
+sign in to this app yet, because its pages talk to Firestore (or the Realtime Database) directly. The scan covers only what a visitor
+without an account reaches. Whether one user can reach the data of another stays untested."
+
 ## Turn it on in `.kovo/lab.json`
 
 ```json
@@ -70,9 +76,12 @@ An app that reads the key from a variable of its own gets it from that file when
   Kovo refuses to boot such a lab. The app's pages must not call `connectAuthEmulator` either.
 - Do not add `depends_on` for it. Kovo makes every service of the lab file wait.
 - Do not list Google's sign-in addresses under `externalServices`: a host leads to one place.
-- Use `firebase-admin` 14 or newer, or the library of another language. Older versions of `firebase-admin` can check tokens in the lab, but
-  they ask for their own access at an address that the lab does not answer, so calls such as `revokeRefreshTokens`,
-  `setCustomUserClaims` and `createSessionCookie` fail. Do not change the app for it: tell the user what stays untested.
+- The app keeps its version of `firebase-admin`: 11, 12, 13 and 14 all work. A server that checks tokens with a plain JWT library works
+  too, whether it reads the keys from `www.googleapis.com` or finds them through `https://securetoken.google.com/<projectId>`.
+- The lab has the calls that check a token or make a session cookie, `createCustomToken`, `getUser`, `createUser`, `listUsers` (without
+  password hashes), `updateUser`, `deleteUser`, `setCustomUserClaims`, `revokeRefreshTokens` and the mail links.
+- **It refuses** a new email address in `updateUser`, a photo or a phone number of an account, second factors, `importUsers` and
+  `deleteUsers`. Do not change the app for it: tell the user what stays untested.
 
 ## What Kovo's browser sends there
 
@@ -107,6 +116,7 @@ every call and its answer, without keys or tokens. Without that name the command
 Before the lab counts as ready, an account of Kovo's own signs in, and its token and its renewal must work. Then the service has
 to refuse a token that was changed, one without a signature, one signed with another key and one that has expired, a made-up renewal
 token, `Bearer owner` (which Google's emulator takes for the administrator), a renewal after the administrator signed the account
-out, and a web key that is not the app's. One that is accepted, or one unclear answer, fails the boot. Kovo then removes its account.
+out, a web key that is not the app's, and whoever claims to be the lab's service account without its key, at each address that gives a
+server its access. One that is accepted, or one unclear answer, fails the boot. Kovo then removes its account.
 `data.credentialChecks` lists the checks. Kovo makes them again when it restarts a stopped lab. After a change to `firebase` in
 `.kovo/lab.json`, boot the lab again: a restart refuses it.

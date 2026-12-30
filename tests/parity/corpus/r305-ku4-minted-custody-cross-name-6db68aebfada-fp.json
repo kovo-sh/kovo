@@ -601,8 +601,6 @@
         "anonExportDenied": "anonExport",
         "anonSourceDenied": "anonSource",
         "anonSourceDeniedAfter": "anonAfter",
-        "outsiderSourceDenied": "outSource",
-        "outsiderExportDenied": "outExport",
         "target": {
           "kind": "auth_gated_resource_id"
         },
@@ -613,7 +611,9 @@
         "probeCustody": {
           "kind": "outsider_tenant",
           "anonProbeDenied": "anonProbe",
-          "tenantEdges": []
+          "tenantEdges": [],
+          "outsiderSourceDenied": "outSource",
+          "outsiderExportDenied": "outExport"
         }
       }
     },
@@ -1030,8 +1030,6 @@
         "anonExportDenied": "anonExport",
         "anonSourceDenied": "anonSource",
         "anonSourceDeniedAfter": "anonAfter",
-        "outsiderSourceDenied": "outSource",
-        "outsiderExportDenied": "outExport",
         "target": {
           "kind": "auth_gated_resource_id"
         },
@@ -1042,7 +1040,9 @@
         "probeCustody": {
           "kind": "outsider_tenant",
           "anonProbeDenied": "anonProbe",
-          "tenantEdges": []
+          "tenantEdges": [],
+          "outsiderSourceDenied": "outSource",
+          "outsiderExportDenied": "outExport"
         }
       }
     },
@@ -1474,8 +1474,6 @@
         "anonExportDenied": "anonExport",
         "anonSourceDenied": "anonSource",
         "anonSourceDeniedAfter": "anonAfter",
-        "outsiderSourceDenied": "outSource",
-        "outsiderExportDenied": "outExport",
         "target": {
           "kind": "auth_gated_resource_id"
         },
@@ -1486,7 +1484,9 @@
         "probeCustody": {
           "kind": "outsider_tenant",
           "anonProbeDenied": "anonProbe",
-          "tenantEdges": []
+          "tenantEdges": [],
+          "outsiderSourceDenied": "outSource",
+          "outsiderExportDenied": "outExport"
         }
       }
     }

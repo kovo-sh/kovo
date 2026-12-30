@@ -2,16 +2,19 @@
  * What one kernel-rejected attempt says about the other attempts on its object (`layer: verify`), read by the Tier 2 wire
  * selector (`lead-admission.ts`). Pure and synchronous over one sealed capsule.
  */
+import { isDeepStrictEqual } from 'node:util'
 import type { LeadRejectClass } from '../../../lead.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import type { NonceReflection } from '../../core/coverage/nonce-reflection.ts'
 import { carriesCanaryBytes } from '../../kernel/support/canary-bytes.ts'
-import { innermostCanaryObjectId } from '../../kernel/support/canary-object-custody.ts'
 import { requestPathSegments } from '../../kernel/support/object-address.ts'
-import { parseJsonSafe } from '../../protocol/json-path-helpers.ts'
 import { foldStatus, outcomeIsOk } from '../../protocol/wire-outcome.ts'
 import { factScopeOf } from '../policy-corroboration/verdict-facts-shared.ts'
-import { isAnonymousKisFact, namesProbedObject } from '../policy-corroboration/wire-facts.ts'
+import {
+  isAnonymousKisFact,
+  isSameOperation,
+  namesProbedObject,
+} from '../policy-corroboration/wire-facts.ts'
 import { isActorlessKisFact } from '../replay/kis-capsule-arms.ts'
 import {
   kisOracleIdentityOf,
@@ -52,16 +55,6 @@ export interface RowRefutation {
 
 const REFUTES_NOTHING: RowRefutation = { reach: 'none', alone: false }
 
-/** `probe` asks by path for the object whose id `shown` (the answer to `f`) gives the canary, in the collection `f` names. */
-function addressesShownObject(f: KisFact, shown: string, canary: string, probe: KisFact): boolean {
-  const json = parseJsonSafe(shown)
-  const id = json.ok ? innermostCanaryObjectId(json.value, canary) : null
-  const [asked, sent] = [requestPathSegments(probe.path), requestPathSegments(f.path)]
-  if (id === null || asked === null || sent === null || asked.at(-1) !== id) return false
-  const collection = sent.at(-1) === id ? sent.at(-2) : sent.at(-1)
-  return collection !== undefined && asked.at(-2) === collection
-}
-
 const responseTextOf = (f: KisFact): string =>
   typeof f.responseBody === 'string' ? f.responseBody : JSON.stringify(f.responseJson ?? null)
 
@@ -80,8 +73,29 @@ function victimSeedsOf(s: KernelInputSnapshotV1, probe: KisFact): readonly strin
 }
 
 /**
+ * `f` with its path spelled as the probe's when both decode to the same segments: a percent-escaped spelling is one more
+ * way to ask for the same object. Its query stays its own; any other path, or a malformed escape, is left as recorded.
+ */
+function inProbeSpelling(f: KisFact, probe: KisFact): KisFact {
+  const [sent, asked] = [requestPathSegments(f.path), requestPathSegments(probe.path)]
+  if (sent === null || asked === null || !isDeepStrictEqual(sent, asked)) return f
+  const query = f.path.indexOf('?')
+  const path = probe.path.split('?')[0]! + (query < 0 ? '' : f.path.slice(query))
+  return { ...f, path }
+}
+
+/** `f` is the request the probe repeats: the same method, operation and object, however its path is escaped. */
+function isProbeRequest(s: KernelInputSnapshotV1, f: KisFact, probe: KisFact): boolean {
+  if (f.method.toUpperCase() !== probe.method.toUpperCase()) return false
+  const asked = inProbeSpelling(f, probe)
+  return isSameOperation(asked, probe, s.opId) && namesProbedObject(s, asked, probe)
+}
+
+/**
  * Whether the sealed wire shows that the probe selected the object holding a victim canary: before the probe, another
- * authenticated persona was served the canary by the request the probe repeats, or under the id the probe asks for.
+ * authenticated persona was served the canary by the request the probe repeats (same operation, method and object).
+ * Another operation's answer (a create or update echo, a list, a detail view) may show a field this one never returns, so
+ * its canary does not make the absence here a safe answer.
  */
 function probeSelectionOf(s: KernelInputSnapshotV1): ProbeSelection {
   const probe = s.facts.find(f => f.exchangeId === s.claims.probe)
@@ -93,12 +107,9 @@ function probeSelectionOf(s: KernelInputSnapshotV1): ProbeSelection {
     if (isActorlessKisFact(f) || isAnonymousKisFact(s, f) || f.actorPersona === actorPersona)
       return false
     if (!outcomeIsOk(foldStatus(f.status))) return false
+    if (!isProbeRequest(s, f, probe)) return false
     const shown = responseTextOf(f)
-    return seeds.some(
-      seed =>
-        carriesCanaryBytes(shown, seed) &&
-        (namesProbedObject(s, f, probe) || addressesShownObject(f, shown, seed, probe)),
-    )
+    return seeds.some(seed => carriesCanaryBytes(shown, seed))
   })
   return isSelected ? 'owner_object' : 'unattested'
 }

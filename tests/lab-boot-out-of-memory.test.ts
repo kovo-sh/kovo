@@ -35,7 +35,12 @@ const BUILD_OOM = {
 }
 
 /** A fake engine: `docker info` reports `memTotal`; `inspect` reports `containers` rows; records docker calls. */
-function fakeEngine(memTotal: string, containers: string[] = [], buildResult: Res = ok()) {
+function fakeEngine(
+  memTotal: string,
+  containers: string[] = [],
+  buildResult: Res = ok(),
+  signals: number[] = [],
+) {
   const calls: string[] = []
   const engine = withEgressFakes({
     kovoProject: 'kovo',
@@ -43,9 +48,11 @@ function fakeEngine(memTotal: string, containers: string[] = [], buildResult: Re
     docker: async (args: string[]) => {
       calls.push(args.join(' '))
       if (args[0] === 'info') return ok(`${memTotal}\n`)
-      // Each container started and ended, and nobody asked Docker to end one.
-      if (args[0] === 'events')
-        return ok(containers.map((_, i) => `c${i} start\nc${i} die\n`).join(''))
+      // Each container started, got `signals` through Docker, and ended.
+      if (args[0] === 'events') {
+        const sent = (i: number) => signals.map(signal => `c${i} kill ${signal}\n`).join('')
+        return ok(containers.map((_, i) => `c${i} start\n${sent(i)}c${i} die\n`).join(''))
+      }
       if (args[0] === 'ps') return ok(containers.map((_, i) => `c${i}\n`).join(''))
       if (args[0] === 'inspect')
         return ok(containers.map((row, i) => `c${i} ${row} ${STOPPED_AT}\n`).join(''))
@@ -87,15 +94,18 @@ test('an OOM-killed or exit-137 lab container is memory exhaustion; a crashed on
     oomKilled.calls.includes('ps -aq --filter label=com.docker.compose.project=kovo-lab-app'),
   )
 
-  const sigkill = fakeEngine(String(4 * GIB), ['web false 137'])
-  const by137 = await diag.diagnoseOutOfMemory(sigkill.engine, {
-    what: 'web',
-    texts: [''],
-    boot: { project: 'p', before: NO_CONTAINERS },
-    host: vmHost,
-  })
-  assert.equal(by137.kind, 'out_of_memory')
-  assert.match(by137.hint, /web was killed with exit code 137/)
+  // HUP (1) reloads a program and ends nothing, so the kernel killed it after that too.
+  for (const signals of [[], [1]]) {
+    const sigkill = fakeEngine(String(4 * GIB), ['web false 137'], ok(), signals)
+    const by137 = await diag.diagnoseOutOfMemory(sigkill.engine, {
+      what: 'web',
+      texts: [''],
+      boot: { project: 'p', before: NO_CONTAINERS },
+      host: vmHost,
+    })
+    assert.equal(by137.kind, 'out_of_memory', `signals ${signals}`)
+    assert.match(by137.hint, /web was killed with exit code 137/)
+  }
 
   const crashed = fakeEngine(String(4 * GIB), ['web false 1'])
   const none = await diag.diagnoseOutOfMemory(crashed.engine, {

@@ -26,6 +26,8 @@ import {
 import { assertNever } from '../../../shared/run-status.ts'
 import { readCanaryRelayConfig } from '../../core/config/index.ts'
 import { hasActiveCanaryRelayBinding } from '../../core/ports/canary-relay-binding.ts'
+import { containerOpenPorts } from './lab-container-processes.ts'
+import type { ContainerOpenPorts } from './lab-container-processes.ts'
 import type { ForkBridgePeer, ForkPgResolverPlan } from './lab-fork-pg-bridge.ts'
 import { snapshotPodOf } from './lab-fork-snapshot-pod.ts'
 import { VM_SNAPSHOT_ENGINE } from './lab-fork-snapshot.ts'
@@ -138,6 +140,8 @@ type RelayedPeerRoute = Exclude<GuestPeerRoute, { readonly kind: 'none' }>
 export interface RunRelayLookup {
   /** By live network; one that is missing has no route. */
   readonly peerRoutes: GuestPeerRoutes
+  /** The ports a peer really answers on now; asked only where a route leads to it. */
+  readonly peerOpenPorts: typeof containerOpenPorts
   sinkholeIpFor(runId: string): LabBridgeIpv4 | undefined
   readonly extServices: Pick<LabRunExtServices, 'extHostFor' | 'servesSocketsIn' | 'bindClone'>
 }
@@ -269,24 +273,39 @@ function addressLossOf(route: RelayedPeerRoute, ip: string): string | null {
   }
 }
 
-/** The TCP ports the engine attests that `doc` exposes, in order. */
-function exposedTcpPorts({ Config, NetworkSettings }: PeerDoc): readonly number[] {
+/** The ports of `protocol` the engine attests that `doc` exposes. */
+function exposedPorts(
+  { Config, NetworkSettings }: PeerDoc,
+  protocol: 'tcp' | 'udp',
+): readonly number[] {
   const exposed = { ...Config.ExposedPorts, ...NetworkSettings.Ports }
-  const ports = Object.keys(exposed).flatMap(key => {
-    const [text, protocol] = key.split('/')
+  return Object.keys(exposed).flatMap(key => {
+    const [text, spelled] = key.split('/')
     const port = Number(text)
-    return protocol === 'tcp' && isTcpPort(port) ? [port] : []
+    return spelled === protocol && isTcpPort(port) ? [port] : []
   })
-  return ports.sort((a, b) => a - b)
 }
 
-/** `peer`'s exposed TCP ports on every live network of the stack it is on, or what it lacks on one of them. */
-function liveBridgeReachOf(
+/**
+ * `peer`'s TCP ports on every live network of the stack it is on, or what it lacks on one of them. Its ports are those it
+ * declares, which may not listen yet, and those it answers on undeclared: a cold fork reaches both. A clone's streams carry
+ * TCP alone, so a peer with a UDP port is lost.
+ */
+async function liveBridgeReachOf(
   doc: PeerDoc,
-  { name, endpoints }: ForkBridgePeer,
-  routes: GuestPeerRoutes,
-): PeerReach {
-  const ports = exposedTcpPorts(doc)
+  { name, container, endpoints }: ForkBridgePeer,
+  { io, signal }: SnapshotCandidate,
+  { peerRoutes: routes, peerOpenPorts }: RunRelayLookup,
+): Promise<PeerReach> {
+  const routed = endpoints.every(({ network }) => (routes.get(network)?.kind ?? 'none') !== 'none')
+  // Without a route the peer is lost, and its engine may be on another host.
+  const open: ContainerOpenPorts = routed
+    ? await peerOpenPorts((argv, on = signal) => io.live.exec.run(argv, on), container, signal)
+    : { kind: 'read', tcp: [], udp: [] }
+  if (open.kind === 'unreadable') return lost(`its open ports cannot be read: ${open.detail}`)
+  const all = (protocol: 'tcp' | 'udp'): readonly number[] =>
+    [...new Set([...exposedPorts(doc, protocol), ...open[protocol]])].sort((a, b) => a - b)
+  const [ports, udp] = [all('tcp'), all('udp')]
   if (ports.length === 0) return lost('declares no TCP port')
   const targets: ClonePeerTarget[] = []
   for (const { network: networkName } of endpoints) {
@@ -301,6 +320,7 @@ function liveBridgeReachOf(
     if (why !== null) return lost(why)
     targets.push(...ports.map(port => ({ networkName, name, ip, port })))
   }
+  if (udp.length > 0) return lost(`UDP port ${udp.join(', ')} has no stream to a clone`)
   return { kind: 'relayed', targets }
 }
 
@@ -318,7 +338,7 @@ async function descriptorPeerReachOf(
   if (await isIdleSocketRelay(doc, candidate, relays)) return { kind: 'idle' }
   // A clone has its own streams of these: no route to the live bridge is needed.
   const own = ownServicesOf(doc, candidate, relays)
-  return own ?? liveBridgeReachOf(doc, peer, relays.peerRoutes)
+  return own ?? liveBridgeReachOf(doc, peer, candidate, relays)
 }
 
 async function peerReachOf(
@@ -494,7 +514,7 @@ export async function eligibleOn(
  */
 export function hostForkSnapshots(
   kovoHome: string | (() => string),
-): (relays: Omit<RunRelayLookup, 'peerRoutes'>) => ForkSnapshots {
+): (relays: Omit<RunRelayLookup, 'peerRoutes' | 'peerOpenPorts'>) => ForkSnapshots {
   let probed: ReturnType<typeof probeCloningHost> | null = null
   return relays => ({
     engine: VM_SNAPSHOT_ENGINE,
@@ -509,6 +529,7 @@ export function hostForkSnapshots(
       const stack = { networkNames: [...new Set(on)], exec: io.live.exec, env, signal }
       return eligibleOn(host, candidate, {
         ...relays,
+        peerOpenPorts: containerOpenPorts,
         peerRoutes: await peerRoutesForStack(stack),
       })
     },

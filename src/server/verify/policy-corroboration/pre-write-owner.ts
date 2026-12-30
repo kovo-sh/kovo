@@ -30,7 +30,13 @@ export interface OwnerReference {
 export interface PreWriteRecord {
   /** The exchange that stated it. */
   readonly exchangeId: string
+  /** The single ids it stated, each under a name that stated no other. A list of ids names no owner, so none is here. */
   readonly references: readonly OwnerReference[]
+  /**
+   * Every id it stated under a name, alone (`projectId`) or in a list (`projectIds`). An empty set: it stated that it holds
+   * none. No entry: it stated nothing readable under that name, so nobody can tell what the record held.
+   */
+  readonly heldIds: ReadonlyMap<string, ReadonlySet<string>>
 }
 
 /** The one path object a request names: its collection and its id. */
@@ -73,13 +79,26 @@ function recordIn(f: KisFact, object: PathObject): JsonRecord | null {
   return own?.[1] ?? null
 }
 
-function referencesOf(
+/** The ids `value` states under an id key: one, or a whole list. `null`: any of them is unreadable. */
+function idsStatedBy(value: unknown): readonly string[] | null {
+  const stated: readonly unknown[] = Array.isArray(value) ? value : value === null ? [] : [value]
+  const ids = stated.map(id => (isExactId(id) ? selfIdNorm(id) : ''))
+  return ids.includes('') ? null : ids
+}
+
+function heldBy(
   record: JsonRecord,
   principalIds: ReadonlySet<string>,
-): readonly OwnerReference[] {
+): Pick<PreWriteRecord, 'references' | 'heldIds'> {
   const values = new Map<string, Set<string>>()
+  const heldIds = new Map<string, ReadonlySet<string>>()
+  const hold = (name: string, ids: readonly string[]): void => {
+    heldIds.set(name, new Set([...(heldIds.get(name) ?? []), ...ids]))
+  }
   const put = (name: string, value: string): void => {
-    if (value !== '') values.set(name, (values.get(name) ?? new Set()).add(value))
+    if (value === '') return
+    values.set(name, (values.get(name) ?? new Set()).add(value))
+    hold(name, [value])
   }
   const bare: (readonly [name: string, value: string, isExact: boolean])[] = []
   for (const [key, value] of Object.entries(record)) {
@@ -89,9 +108,13 @@ function referencesOf(
     }
     const leaf = leafKeyOf(`.${key}`)
     switch (leaf.kind) {
-      case 'suffixed_id':
-        put(leaf.referent, isExactId(value) ? selfIdNorm(value) : '')
+      case 'suffixed_id': {
+        const ids = idsStatedBy(value)
+        if (ids === null) break
+        hold(leaf.referent, ids)
+        if (!Array.isArray(value)) put(leaf.referent, ids[0] ?? '')
         break
+      }
       case 'plain':
         bare.push([leaf.name ?? '', selfIdNorm(value), isExactId(value)])
         break
@@ -109,9 +132,10 @@ function referencesOf(
     )
       put(name, value)
   // One name with two values says nothing for certain.
-  return [...values].flatMap(([name, [value, ...others]]) =>
+  const references = [...values].flatMap(([name, [value, ...others]]) =>
     value === undefined || others.length > 0 ? [] : [{ name, value }],
   )
+  return { references, heldIds }
 }
 
 /** What was recorded beside a probe on the state it acted on, and which of it the probe still found unchanged. */
@@ -163,8 +187,9 @@ export function preWriteRecordOf(
   if (object === null) return null
   const stated = (f: KisFact): PreWriteRecord | null => {
     const record = recordIn(f, object)
-    const references = record === null ? [] : referencesOf(record, principalIds)
-    return references.length === 0 ? null : { exchangeId: f.exchangeId, references }
+    if (record === null) return null
+    const held = heldBy(record, principalIds)
+    return held.references.length === 0 ? null : { exchangeId: f.exchangeId, ...held }
   }
   const own = decodedRequestOf(probe).isReadOperation ? stated(probe) : null
   if (own !== null) return own

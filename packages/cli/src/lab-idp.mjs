@@ -25,7 +25,7 @@ import { randomBytes, randomInt, randomUUID } from 'node:crypto'
 import { GATE_PORT } from './lab-egress.mjs'
 import { LAB_EXT_SERVICE, LAB_OIDC_ISSUER } from './lab-ext.mjs'
 import { lastLine } from './lab-network.mjs'
-import { parsePersonaLabels } from './lab-persona-labels.mjs'
+import { MAIL_SIGN_INS, parsePersonaLabels } from './lab-persona-labels.mjs'
 import { readLabSecrets, readManifestObject } from './lab-repo-config.mjs'
 import { saveLabSecret } from './lab-vendors.mjs'
 
@@ -112,8 +112,6 @@ const SIGN_IN_PROVIDERS = Object.freeze({
 const KINDS = /** @type {SignInKind[]} */ (Object.keys(SIGN_IN_PROVIDERS))
 const SIGN_IN_KEYS = [...KINDS, 'accounts', 'claimNames', 'mail']
 const MAIL_ACCOUNT_KEYS = ['email', 'via', 'hint', 'persona']
-/** How an account signs in with what the app mails it (`mailSignIns` in `src/domain/persona.ts`). */
-export const MAIL_SIGN_INS = Object.freeze(/** @type {const} */ (['mail-link', 'mail-code']))
 const ACCOUNT_KEYS = ['email', 'password', 'name', 'roles', 'groups', 'hd', 'provider', 'persona']
 
 const isText = v => typeof v === 'string' && v.trim() !== ''

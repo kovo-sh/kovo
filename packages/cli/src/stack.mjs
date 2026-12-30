@@ -6,8 +6,8 @@ import { existsSync } from 'node:fs'
 import { AGENT_SCHEMA_VERSION, agentExitCode } from './agent-envelope.mjs'
 import { remoteDashboardSteps } from './setup-ready.mjs'
 import {
-  compose, composeUpFailure, dockerFailure, engineHome, isOwnEngine, nameStack, requireStack, resolveStackConfig, runCompose,
-  runStackDocker, stackDockerSocket, stackRuntime, stoppedDistroError,
+  compose, composeUpFailure, dockerFailure, engineHome, isOwnEngine, nameStack, readContainerSessionToken, requireStack,
+  resolveStackConfig, runCompose, runStackDocker, stackDockerSocket, stackRuntime, stoppedDistroError,
 } from './stack-engine.mjs'
 import {
   COPY_GATE_SERVICE, SERVICES, dataVolumeName, materializeStack, renderLocalLabFile, renderPinFile, stackPaths, writeAtomic, writeState,
@@ -21,17 +21,14 @@ import { redactText } from './fix-prompt.mjs'
 import { LAB_BOOT_LOG_TAIL_LINES, output, PROJECT_LABEL } from './lab-network.mjs'
 import { hasCopyGate } from './lab-copy-gate.mjs'
 import { labEngine } from './lab-engine.mjs'
-import { emitWithNews, takeLabNews } from './lab-news.mjs'
+import { emitWithNews } from './lab-news.mjs'
 import { stopRunningLabs } from './lab-stop.mjs'
-import { holdAndTell, labsOffWarnings } from './lab-without-record.mjs'
-import { labsComingBack } from './nested-labs.mjs'
 import { allowWslUp, keepThisWslUp, letThisWslStop, offSinceDown } from './runtime/index.mjs'
-import { closeSandboxFolders } from './sandbox-folders.mjs'
 import { machineStopText, offText, stopOwnMachine } from './sandbox-stop.mjs'
 import { kovoCommand } from './user-command.mjs'
 import { CliError, isQuestion, STATE_FILE, parseIntOption, readState } from './util.mjs'
 import {
-  ServerMismatchError, assertImagePin, assertServerPin, nearestImageWarning, serverMismatchEnvelope, errorFixes,
+  assertImagePin, assertServerPin, nearestImageWarning, errorFixes,
 } from './server-pin.mjs'
 import {
   DEGRADED_DOCKER_HINT, checkHealth, degradedDockerRemediation, describeHealth, mintPairingLink, normalizeServerUrl, resolveHome,
@@ -52,7 +49,8 @@ export {
 } from './stack-files.mjs'
 export {
   ManagedEngineError, UsersDockerDownError, compose, composeArgs, composeEnv, composeUpFailure, dockerFailure, engineHome, isOwnEngine,
-  managedEngineError, nameStack, noUserSessionError, requireStack, resolveStackConfig, runCompose, runStackDocker, stackDockerSocket, stackRuntime,
+  managedEngineError, nameStack, noUserSessionError, readContainerSessionToken, requireStack, resolveStackConfig, runCompose,
+  runStackDocker, stackDockerSocket, stackRuntime,
   stoppedDistroError,
 } from './stack-engine.mjs'
 export {
@@ -80,19 +78,6 @@ export async function enableLocalLab(ctx, home) {
     const reason = redactText(`Kovo could not restart with local labs enabled: ${message}.${hint}`, { max: Number.POSITIVE_INFINITY })
     return { kind: 'failed', reason, fixes: errorFixes(error) }
   }
-}
-
-/** Read the owner session token from the running `kovo` container (`/data/local-session`). */
-export async function readContainerSessionToken(ctx, config) {
-  const res = await compose(ctx, config, ['exec', '-T', 'kovo', 'cat', '/data/local-session'])
-  const token = String(res.stdout ?? '').trim()
-  if (res.code !== 0 || !TOKEN_RE.test(token)) {
-    const failure = 'Could not read the Kovo session from the running container'
-    throw await stoppedDistroError(ctx, config, failure) ?? new CliError(`${failure}.`, {
-      hint: 'Is the stack running? Check `kovo status` / `kovo logs`.',
-    })
-  }
-  return token
 }
 
 /** Read the per-start bootstrap secret (fallback when pairing links cannot be minted). */
@@ -207,105 +192,6 @@ export async function startStack(ctx, flags) {
     summary.warnings.push({ code: 'chromium_sandbox_unchecked', message: `Chromium sandbox ${sandbox.detail}` })
   }
   return { config, note, summary: { ...summary, healthy: true } }
-}
-
-/**
- * Start the restore of the labs `kovo down` stopped, each in its background job.
- * @returns {Promise<{ starting: string[], off: { repo: string, reason: string }[] }>} their app folders, and those of labs that stay off
- */
-async function bringLabsBack(ctx, home, overrides) {
-  const labs = labsComingBack(ctx, home)
-  if (labs.starting.length === 0) return labs
-  // Loaded here only: the setup jobs are built on this module.
-  const { jobDeps, startStoppedLabs } = await import('./setup-jobs.mjs')
-  return startStoppedLabs(ctx, home, { ...jobDeps, ...overrides }, null, 'all')
-}
-
-/**
- * Before the stack starts: the sandbox of an older Kovo restarts once, so that it shares no folders with this computer.
- * @returns {Promise<{ code: string, message: string }[]>} the warnings of `kovo up`
- */
-async function closeFolders(ctx, flags) {
-  const config = resolveStackConfig(ctx, resolveHome(ctx, flags.dir), flags, { forUp: true })
-  // Loaded here only: it is built on this module.
-  const scanUse = async () => (await (await import('./sandbox-use.mjs')).sandboxUse(ctx, config.home)).scans
-  const closed = await closeSandboxFolders(ctx, config, scanUse, () => {})
-  if (closed.kind === 'nothing_to_do') return []
-  if (closed.kind === 'failed') {
-    const [{ title, command }] = closed.remediation
-    const remediation = [{ code: 'sandbox_not_ready', message: title, command }]
-    throw new CliError(closed.reason, { hint: `${title}: \`${command}\``, remediation })
-  }
-  if (!flags.json) ctx.err(`[kovo] ${closed.notice}`)
-  return [{ code: 'sandbox_folders', message: closed.notice }]
-}
-
-/** @param {{ setup?: object }} [overrides] setup port overrides for hermetic tests */
-export async function cmdUp(ctx, flags, overrides = {}) {
-  const started = ctx.now()
-  const planned = resolveStackConfig(ctx, resolveHome(ctx, flags.dir), flags, { forUp: true })
-  const engineOf = () => (overrides.setup?.labEngine ?? labEngine)(ctx, planned.home, planned)
-  // Before anything else of Kovo starts, also when Docker was on.
-  await holdAndTell(ctx, engineOf, planned.home)
-  const folders = await closeFolders(ctx, flags)
-  let config, summary
-  try {
-    ({ config, summary } = await startStack(ctx, flags))
-    summary.warnings.unshift(...folders)
-  } catch (error) {
-    if (!(flags.json && error instanceof ServerMismatchError)) throw error
-    const envelope = serverMismatchEnvelope('up', error, Math.max(0, Math.floor(ctx.now() - started)))
-    return emitWithNews(ctx, envelope)
-  }
-  let pairing = null
-  if (summary.healthy) {
-    try {
-      pairing = (await loginLocal(ctx, config)).pairing
-    } catch (error) {
-      if (isQuestion(error)) throw error
-      if (!flags.json) ctx.err(`[kovo] Could not mint a pairing link: ${error.message}`)
-    }
-  }
-  const { starting: labs, off } = await bringLabsBack(ctx, summary.dir, overrides.setup)
-  summary.warnings.push(...off.map(({ reason }) => ({ code: 'lab_led_elsewhere', message: reason })))
-  summary.warnings.push(...(await labsOffWarnings(ctx, engineOf, summary.dir, off.map(({ repo }) => repo))), ...takeLabNews(ctx))
-  const result = { ...summary, pairingUrl: pairing?.url ?? null, pairingExpiresAt: pairing?.expiresAt ?? null, labs }
-  if (flags.json) return emitWithNews(ctx, upEnvelope(result, Math.max(0, Math.floor(ctx.now() - started))))
-  emitUp(ctx, result)
-  return 0
-}
-
-/** The `kovo.agent/v1` success envelope of `kovo up --json`: the stack summary is `data`. */
-function upEnvelope(summary, durationMs) {
-  const state = summary.healthy === null ? 'starting' : 'running'
-  const signIn = summary.pairingUrl ? ` Sign in once with ${summary.pairingUrl} (one-time link; kovo login mints a new one).` : ''
-  const labs = summary.labs.map(lab => ` The lab of ${lab} is starting again in the background.`).join('')
-  return {
-    schemaVersion: AGENT_SCHEMA_VERSION,
-    command: 'up',
-    status: 'ok',
-    exitCode: agentExitCode('up', 'ok'),
-    data: { message: `Kovo ${summary.tag} is ${state} at ${summary.url}.${signIn}${labs}`, ...summary },
-    warnings: summary.warnings,
-    remediation: [],
-    telemetry: { durationMs, runId: null },
-  }
-}
-
-function emitUp(ctx, summary) {
-  ctx.out('')
-  ctx.out(`  Kovo ${summary.tag} is ${summary.healthy === null ? 'starting' : 'running'}`)
-  ctx.out(`  URL        : ${summary.url}`)
-  if (summary.pairingUrl) {
-    ctx.out(`  Sign in    : ${summary.pairingUrl}`)
-    ctx.out('               (one-time link, expires in 5 minutes — run `kovo login` for a new one)')
-  } else if (summary.healthy === null) {
-    ctx.out('  Sign in    : run `kovo login` once the stack is healthy')
-  }
-  for (const lab of summary.labs) ctx.out(`  Lab        : ${lab} (starting again in the background)`)
-  for (const { code, message } of summary.warnings) if (code.startsWith('lab_')) ctx.out(`  Lab        : ${message}`)
-  ctx.out(`  Stack dir  : ${summary.dir}`)
-  ctx.out('')
 }
 
 /**
@@ -622,4 +508,4 @@ async function loginStack(ctx, flags) {
 export {
   RELEASES_LATEST_API, compareReleaseTags, fetchLatestReleaseTag, maybePrintUpdateHint,
 } from './stack-release.mjs'
-export { cmdUpgrade, detectActiveScans, listActiveScans } from './stack-upgrade.mjs'
+export { listActiveScans } from './active-scans.mjs'

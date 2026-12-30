@@ -668,8 +668,8 @@ async function bootLab(ctx, input, secrets, egress) {
     kind: 'ready', origin, projectId: registered.projectId, services, externalServices, warnings, blockedHosts: [],
     baseImageRegistries: [], credentialChecks: [],
     vendors: [
-      ...clerked.vendors, LAB_MAIL_REPORT, ...signInReports(signInFile), ...supabaseReports(supabase), ...firebaseReports(firebase),
-      ...notCoveredReports(prepared.notCovered),
+      ...clerked.vendors, LAB_MAIL_REPORT, ...signInReports(signInFile), ...supabaseReports(supabase),
+      ...firebaseReports(firebase, signInRoutes(signInFile)), ...notCoveredReports(prepared.notCovered),
     ],
     database,
     buildHosts: { kind: 'not_built' },

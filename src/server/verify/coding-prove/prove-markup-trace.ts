@@ -70,10 +70,17 @@ export interface MarkupTrace {
    */
   landings(vaultSecrets: readonly NamedSecret[]): readonly SinkLanding[]
   /**
-   * The landings of the last {@link landings} call, folding nothing: a reader that holds no vault secrets must never be
-   * the one to cut an excerpt, since a row keeps the redaction it was folded with.
+   * Every place a marker landed, up to the last exchange the log holds now. It shows no page text, so a reader without
+   * the vault's secrets (a prove sweep) can fold the run's newest exchanges: {@link landings} still cuts their excerpts.
    */
-  readonly folded: readonly SinkLanding[]
+  sinks(): readonly MarkerSink[]
+}
+
+/** Which write reached which read: ids and the write's operation, never page text. */
+export interface MarkerSink {
+  /** Canonical operation of the write, as the wire decoded it. */
+  readonly writeOp: string
+  readonly sinkExchangeId: string
 }
 
 // @syntactic-regex: canary `kovo_exp_` / `kovo_tc_` — host-minted seed grammar (prefix + lowercase hex draw)
@@ -112,18 +119,15 @@ function contextOf(value: HtmlWireValue): SinkLanding['context'] {
 type PagePlace = readonly [raw: string, context: SinkLanding['context']]
 
 /** Every text and key of a labelled JSON answer; none when it does not parse (cut short, or no container). */
-function jsonPlacesOf(labelled: string, scrub: (text: string) => string): PagePlace[] {
+function jsonPlacesOf(labelled: string): PagePlace[] {
   const document = tryParseJson(labelled)
   if (!isContainer(document)) return []
   const places: PagePlace[] = []
   walkJson(document, WHOLE_DOCUMENT, (key, value, around: JsonPlace) => {
     const place = { around, key }
     const raw = typeof value === 'string' ? `${key} ${value}` : key
-    if (raw.includes(SLOT_PREFIX)) {
-      // @syntactic-regex: canary `SLOT_RE` — this module's own occurrence label
-      const path = scrub(jsonPathOf(place)).replace(SLOT_RE, SHOWN_MINT)
-      places.push([raw, { kind: 'json_field', path }])
-    }
+    if (raw.includes(SLOT_PREFIX))
+      places.push([raw, { kind: 'json_field', path: jsonPathOf(place) }])
     return place
   })
   return places
@@ -150,13 +154,22 @@ interface MarkerWrite {
   readonly universe: string
 }
 interface MarkerSighting {
-  readonly page: string
-  readonly seq: number
+  readonly fact: Readonly<HostExchangeFact>
   readonly universe: string
 }
 interface Marker {
   readonly writes: MarkerWrite[]
   readonly sightings: MarkerSighting[]
+}
+/** A landing whose page text no reader has asked for yet: it is redacted only when {@link MarkupTrace.landings} shows it. */
+interface UnshownLanding {
+  readonly write: MarkerWrite
+  readonly sink: MarkerSighting
+  readonly marker: Marker
+  /** The page with each occurrence spelled `[mint#<n>]`, not redacted. */
+  readonly labelled: string
+  readonly slot: number
+  readonly context: SinkLanding['context']
 }
 
 /** Every text the request put on the wire outside its cookies, by the field name a landing shows. */
@@ -239,6 +252,9 @@ class RunMarkupTrace implements MarkupTrace {
   private readonly markers = new Map<string, Marker>()
   /** Credential values any exchange of the run carried: a page may show another persona's. */
   private readonly secrets = new Map<string, NamedSecret>()
+  private readonly placed: MarkerSink[] = []
+  /** Landings {@link show} has not redacted yet; each call empties it. */
+  private readonly unshown: UnshownLanding[] = []
   private readonly found: SinkLanding[] = []
   private readonly seen = new Set<string>()
 
@@ -247,20 +263,26 @@ class RunMarkupTrace implements MarkupTrace {
   }
 
   landings(vaultSecrets: readonly NamedSecret[]): readonly SinkLanding[] {
+    this.fold()
+    this.show(vaultSecrets)
+    return this.found
+  }
+
+  sinks(): readonly MarkerSink[] {
+    this.fold()
+    return this.placed
+  }
+
+  private fold(): void {
     const fresh = this.log.orderedExchanges().filter(f => f.seq > this.foldedSeq)
     // Credentials first: a page may show a session a later exchange of this batch is the first to carry.
     for (const fact of fresh)
       for (const s of exchangeCredentialSecrets(fact)) this.secrets.set(s.value, s)
     for (const fact of fresh) {
       this.foldedSeq = fact.seq
-      this.foldPage(fact, vaultSecrets)
+      this.foldPage(fact)
       this.foldWrite(fact)
     }
-    return this.found
-  }
-
-  get folded(): readonly SinkLanding[] {
-    return this.found
   }
 
   private universeOf(fact: Readonly<HostExchangeFact>): string {
@@ -280,7 +302,7 @@ class RunMarkupTrace implements MarkupTrace {
     }
   }
 
-  private foldPage(fact: Readonly<HostExchangeFact>, vaultSecrets: readonly NamedSecret[]): void {
+  private foldPage(fact: Readonly<HostExchangeFact>): void {
     const body = fact.rawResponseBody
     if (this.markers.size === 0 || body === null) return
     const kind = pageKindOf(fact)
@@ -294,17 +316,11 @@ class RunMarkupTrace implements MarkupTrace {
     const stored = new Set(slots.filter(draw => !requestHolds(fact, draw)))
     if (stored.size === 0) return
 
-    const exact = [...vaultSecrets, ...this.secrets.values()]
-    const scrub = (text: string): string => redactExcerptSecrets(redactExactValues(text, exact))
-    const page = exploreWirePathOf(fact.pathAndQuery, text =>
-      redactSignedUrlQueryParams(scrub(text)),
-    )
-    const redactedPage = scrub(labelled)
-    const universe = this.universeOf(fact)
+    const sink = { fact, universe: this.universeOf(fact) }
     const placed = new Set<number>()
     const places =
       kind === 'json'
-        ? jsonPlacesOf(labelled, scrub)
+        ? jsonPlacesOf(labelled)
         : htmlWireValues(labelled).values.map((v): PagePlace => [v.raw, contextOf(v)])
     for (const [raw, context] of places)
       // @syntactic-regex: canary `SLOT_RE` — this module's own occurrence label
@@ -314,28 +330,38 @@ class RunMarkupTrace implements MarkupTrace {
         // A dropped repeated attribute shows its whole tag again: the first value an occurrence sits in places it.
         if (draw === undefined || !stored.has(draw) || placed.has(slot)) continue
         placed.add(slot)
-        this.land({ fact, draw, page, universe }, context, excerptAt(redactedPage, slot))
+        this.land({ sink, marker: this.markers.get(draw)!, labelled, slot, context })
       }
-    for (const draw of stored)
-      this.markers.get(draw)!.sightings.push({ page, seq: fact.seq, universe })
+    for (const draw of stored) this.markers.get(draw)!.sightings.push(sink)
   }
 
-  private land(
-    sink: {
-      readonly fact: Readonly<HostExchangeFact>
-      readonly draw: string
-      readonly page: string
-      readonly universe: string
-    },
-    context: SinkLanding['context'],
-    excerpt: string,
-  ): void {
-    const { fact, draw, page, universe } = sink
-    const { writes, sightings } = this.markers.get(draw)!
+  private land(at: Omit<UnshownLanding, 'write'>): void {
+    const { fact, universe } = at.sink
     const sentAfter = originDispatchLedgerOf(this.log).dispatchedAfterSeq(fact)
-    for (const write of writes) {
+    for (const write of at.marker.writes) {
       if (write.universe !== universe || sentAfter < write.fact.seq) continue
-      if (context.kind === 'json_field' && write.fact.actor === fact.actor) continue
+      if (at.context.kind === 'json_field' && write.fact.actor === fact.actor) continue
+      this.placed.push({
+        writeOp: write.fact.operation.operationKey,
+        sinkExchangeId: fact.exchangeId,
+      })
+      this.unshown.push({ ...at, write })
+    }
+  }
+
+  /** Cut and redact the page text of every landing folded since the last call, with the run's exact secrets now. */
+  private show(vaultSecrets: readonly NamedSecret[]): void {
+    if (this.unshown.length === 0) return
+    const exact = [...vaultSecrets, ...this.secrets.values()]
+    const scrub = (text: string): string => redactExcerptSecrets(redactExactValues(text, exact))
+    const pageOf = (fact: Readonly<HostExchangeFact>): string =>
+      exploreWirePathOf(fact.pathAndQuery, text => redactSignedUrlQueryParams(scrub(text)))
+    // The landings of one page are folded in a row: its body is redacted once.
+    let shownPage = { labelled: '', redacted: '' }
+    for (const { write, sink, marker, labelled, slot, context } of this.unshown.splice(0)) {
+      if (shownPage.labelled !== labelled) shownPage = { labelled, redacted: scrub(labelled) }
+      const { fact, universe } = sink
+      const page = pageOf(fact)
       const shown = {
         // @syntactic-regex: canary `SEED_RE` — host-minted seed grammar
         writeOp: write.fact.operation.operationKey.replace(SEED_RE, SHOWN_MINT),
@@ -344,14 +370,19 @@ class RunMarkupTrace implements MarkupTrace {
         sinkMethod: fact.method.toUpperCase(),
         sinkPage: page,
         viewer: fact.actor,
-        context,
-        excerpt,
-        presentBeforeWrite: sightings.some(
-          s => s.page === page && s.universe === universe && s.seq < write.fact.seq,
+        context:
+          context.kind === 'json_field'
+            ? // @syntactic-regex: canary `SLOT_RE` — this module's own occurrence label
+              { ...context, path: scrub(context.path).replace(SLOT_RE, SHOWN_MINT) }
+            : context,
+        excerpt: excerptAt(shownPage.redacted, slot),
+        presentBeforeWrite: marker.sightings.some(
+          s => s.fact.seq < write.fact.seq && s.universe === universe && pageOf(s.fact) === page,
         ),
       }
       // A repeat of the same fact (a reload, the same script run again with a fresh mint) is no new landing.
-      const key = JSON.stringify(shown)
+      // Another writer's marker on the same page is one: only it may cross personas.
+      const key = JSON.stringify([write.fact.actor, shown])
       if (this.seen.has(key)) continue
       this.seen.add(key)
       this.found.push({

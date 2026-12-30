@@ -113,10 +113,17 @@ const basics = user => ({
 })
 
 /** @param {User[]} users */
-export const lookupAnswer = users => ({
-  kind: 'identitytoolkit#GetAccountInfoResponse',
-  ...(users.length === 0 ? {} : { users: users.map(lookupEntry) }),
+export const lookupAnswer = users => ({ kind: 'identitytoolkit#GetAccountInfoResponse', ...listed(users) })
+
+/** One page of all accounts. @param {User[]} users @param {string | null} nextPageToken null: the last page */
+export const pageAnswer = (users, nextPageToken) => ({
+  kind: 'identitytoolkit#DownloadAccountResponse',
+  ...listed(users),
+  ...(nextPageToken === null ? {} : { nextPageToken }),
 })
+
+/** @param {User[]} users */
+const listed = users => (users.length === 0 ? {} : { users: users.map(lookupEntry) })
 
 /** @param {User} user */
 const lookupEntry = user => ({

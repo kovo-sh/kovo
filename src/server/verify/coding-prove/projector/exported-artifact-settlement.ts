@@ -52,7 +52,7 @@ export function settlePreparedExportedArtifact(
         `The probe repeats the exportTrigger request, so it cannot also be the outsider's refused export, and ` +
           `${outsider}'s other send of it (${unrefused.exchangeId}) answered ${unrefused.status}. Bind as exportTrigger ` +
           `the owner request that creates the file (another method or path than the download), one ${outsider} is ` +
-          `refused with 401, 403 or 404: await kovo.control('outsiderExportDenied', () => ` +
+          `refused with 403 or 404: await kovo.control('outsiderExportDenied', () => ` +
           `kovo.user('${outsider}').fetch(exportUrl, init)).`,
         stage,
       )
@@ -99,7 +99,7 @@ export function settlePreparedExportedArtifact(
   if (!result.ok)
     return withRejectFacts(
       causalMissRejection(probePath, result),
-      grantWindowIntrudersOf(core.kernel, request, result) ?? canaryEchoesOf(request, result),
+      grantWindowIntrudersOf(request, result) ?? canaryEchoesOf(request, result),
     )
   return confirmedSettlement(result.verdict, probePath, result.verdict.reason, {
     oracle: EXPORTED_ARTIFACT_DOWNLOAD_ORACLE,

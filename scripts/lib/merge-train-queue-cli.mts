@@ -29,6 +29,7 @@ import {
   queueStateDir,
   readQueue,
   setHold,
+  whileEnqueueAtWork,
   withQueue,
 } from './merge-train-queue-store.mts'
 import { diagnoseCiRun, redLockFields } from './merge-train-red-lock.mts'
@@ -138,6 +139,94 @@ function cliArgs(argv: readonly string[]): CliArgs {
   return o
 }
 
+/** `enqueue` of `branch` at `sha`: its refusals and checks, then the ticket. Returns the exit code. */
+async function enqueueHead(
+  o: CliArgs,
+  { repo, branch, sha }: { readonly repo: string; readonly branch: string; readonly sha: string },
+): Promise<number> {
+  const current = readQueue().entries.find(e => e.branch === branch) ?? null // same-SHA bump: no re-check
+  const requested = lane.parseTicketPriority(o.priority) ?? lane.entryPriority(current ?? {})
+  drumLane.resolveTicketDrum(o.drum, requested, current) // --drum needs a high ticket: reject before the check
+  const refusal = sameHeadRefusal(current, sha, repoRefusalIo(repo)) // a known deterministic verdict
+  if (refusal.kind === 'refused') return (process.stderr.write(`merge-train: ${refusal.line}\n`), 1)
+  const standing = preEnqueueStanding(queueStateDir(), branch, sha) // a FAIL head never re-checks: new sha
+  if (standing.kind === 'refused')
+    return (process.stderr.write(`merge-train: ${standing.line}\n`), 1)
+  const rearm = rearmRefusal(current, sha, mainHead(repo), MAIN_MOVED_REARM) // enqueueBranch would no-op: say so
+  if (rearm.kind === 'refused') return (process.stderr.write(`merge-train: ${rearm.line}\n`), 1)
+  // A behavioural kernel change enqueues only with its pre-landing R3-05 review, before any pre-enqueue work.
+  const kernelLane = runEnqueueKernelLane({ repo, branch, sha, env: process.env }, log)
+  if (kernelLane.kind === 'refused')
+    return (
+      process.stderr.write(`merge-train: ${kernelLane.line}\n`), kernelLane.retryable ? 75 : 1
+    )
+  const check = {
+    repoRoot: repo,
+    branch,
+    sha,
+    skip: o.skipCheck === true,
+    stream: o.stream || branch,
+    ticket: current,
+  }
+  const checkedSha = preEnqueueCheckCli(check, log) // the enqueue autofix may move the branch
+  if (checkedSha === null) return 1
+  const main = mainHead(repo)
+  const docs = await docsLane.classifyDocsLane({
+    repo,
+    mainSha: main,
+    head: checkedSha,
+    env: process.env,
+  })
+  const ticket = {
+    branch,
+    sha: checkedSha,
+    stream: o.stream,
+    preflightVerified: o.preflightVerified,
+    skipPreflightReview: o.skipPreflightReview,
+    ...branchLaneFacts(repo, 'main', checkedSha),
+    docsOnly: docs.kind === 'docs-only',
+    gateLane: docsLane.decisionGateLane(docs),
+    opusReviewSha: o['opus-review-sha'],
+    priority: o.priority,
+    drum: o.drum ?? null,
+    criticalReason: o['critical-reason'] ?? null,
+    resliceOf: o['reslice-of'] ?? null,
+    mainSha: main,
+    landing: DEFAULT_LANDING,
+    repairBinding: repairBindingFor(process.env, branch), // set only inside an orphan repair's process tree
+    jobStartedAt: jobStartFor(process.env, branch), // null: somebody enqueues by hand
+  }
+  const r = enqueueBranch(ticket)
+  // A docs-only ticket skips the priority line: it lands through the operator fast lane (merge-batch-docs-lane.mts).
+  const fast =
+    docs.kind === 'docs-only' && r.enqueued === true
+      ? docsLane.launchDocsLane({
+          repo,
+          branch,
+          push: trainPush({ push: null, repo }),
+          logDir: join(queueStateDir(), 'merge-queue-logs'),
+          env: process.env,
+        })
+      : null
+  log(docsLane.docsLaneLine({ branch, sha: checkedSha, decision: docs, fastLane: fast }))
+  process.stdout.write(`${JSON.stringify(r)}\n`)
+  if (r.enqueued === false && !r.refused && ['failed', 'superseded', 'dropped'].includes(r.state))
+    process.stderr.write(
+      `merge-train: ENQUEUE_NOT_REARMED branch=${branch} sha=${checkedSha.slice(0, 12)} state=${r.state} ` +
+        `failed_main=${String(r.failedMainSha || 'unknown').slice(0, 12)} (re-arms once main moves; see rearmRefusal)\n`,
+    )
+  const why = enqueueRefusalOf(r)
+  if (why.kind !== 'refused') return 0 // admitted, or a SHA in flight / landed on another ticket (no refusal)
+  const rec = {
+    branch,
+    sha: checkedSha,
+    stream: o.stream || branch,
+    message: why.message,
+  }
+  await recordRepairEnqueueRefusal(process.env, rec, l => process.stderr.write(`${l}\n`))
+  return 1
+}
+
 export async function cli(argv: readonly string[]): Promise<number> {
   let o: CliArgs
   try {
@@ -206,88 +295,8 @@ export async function cli(argv: readonly string[]): Promise<number> {
     const sha =
       o.sha ||
       gitOut(repo, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}^{commit}`]).out
-    const current = readQueue().entries.find(e => e.branch === branch) ?? null // same-SHA bump: no re-check
-    const requested = lane.parseTicketPriority(o.priority) ?? lane.entryPriority(current ?? {})
-    drumLane.resolveTicketDrum(o.drum, requested, current) // --drum needs a high ticket: reject before the check
-    const refusal = sameHeadRefusal(current, sha, repoRefusalIo(repo)) // a known deterministic verdict
-    if (refusal.kind === 'refused')
-      return (process.stderr.write(`merge-train: ${refusal.line}\n`), 1)
-    const standing = preEnqueueStanding(queueStateDir(), branch, sha) // a FAIL head never re-checks: new sha
-    if (standing.kind === 'refused')
-      return (process.stderr.write(`merge-train: ${standing.line}\n`), 1)
-    const rearm = rearmRefusal(current, sha, mainHead(repo), MAIN_MOVED_REARM) // enqueueBranch would no-op: say so
-    if (rearm.kind === 'refused') return (process.stderr.write(`merge-train: ${rearm.line}\n`), 1)
-    // A behavioural kernel change enqueues only with its pre-landing R3-05 review, before any pre-enqueue work.
-    const kernelLane = runEnqueueKernelLane({ repo, branch, sha, env: process.env }, log)
-    if (kernelLane.kind === 'refused')
-      return (
-        process.stderr.write(`merge-train: ${kernelLane.line}\n`), kernelLane.retryable ? 75 : 1
-      )
-    const check = {
-      repoRoot: repo,
-      branch,
-      sha,
-      skip: o.skipCheck === true,
-      stream: o.stream || branch,
-      ticket: current,
-    }
-    const checkedSha = preEnqueueCheckCli(check, log) // the enqueue autofix may move the branch
-    if (checkedSha === null) return 1
-    const main = mainHead(repo)
-    const docs = await docsLane.classifyDocsLane({
-      repo,
-      mainSha: main,
-      head: checkedSha,
-      env: process.env,
-    })
-    const ticket = {
-      branch,
-      sha: checkedSha,
-      stream: o.stream,
-      preflightVerified: o.preflightVerified,
-      skipPreflightReview: o.skipPreflightReview,
-      ...branchLaneFacts(repo, 'main', checkedSha),
-      docsOnly: docs.kind === 'docs-only',
-      gateLane: docsLane.decisionGateLane(docs),
-      opusReviewSha: o['opus-review-sha'],
-      priority: o.priority,
-      drum: o.drum ?? null,
-      criticalReason: o['critical-reason'] ?? null,
-      resliceOf: o['reslice-of'] ?? null,
-      mainSha: main,
-      landing: DEFAULT_LANDING,
-      repairBinding: repairBindingFor(process.env, branch), // set only inside an orphan repair's process tree
-      jobStartedAt: jobStartFor(process.env, branch), // null: somebody enqueues by hand
-    }
-    const r = enqueueBranch(ticket)
-    // A docs-only ticket skips the priority line: it lands through the operator fast lane (merge-batch-docs-lane.mts).
-    const fast =
-      docs.kind === 'docs-only' && r.enqueued === true
-        ? docsLane.launchDocsLane({
-            repo,
-            branch,
-            push: trainPush({ push: null, repo }),
-            logDir: join(queueStateDir(), 'merge-queue-logs'),
-            env: process.env,
-          })
-        : null
-    log(docsLane.docsLaneLine({ branch, sha: checkedSha, decision: docs, fastLane: fast }))
-    process.stdout.write(`${JSON.stringify(r)}\n`)
-    if (r.enqueued === false && !r.refused && ['failed', 'superseded', 'dropped'].includes(r.state))
-      process.stderr.write(
-        `merge-train: ENQUEUE_NOT_REARMED branch=${branch} sha=${checkedSha.slice(0, 12)} state=${r.state} ` +
-          `failed_main=${String(r.failedMainSha || 'unknown').slice(0, 12)} (re-arms once main moves; see rearmRefusal)\n`,
-      )
-    const why = enqueueRefusalOf(r)
-    if (why.kind !== 'refused') return 0 // admitted, or a SHA in flight / landed on another ticket (no refusal)
-    const rec = {
-      branch,
-      sha: checkedSha,
-      stream: o.stream || branch,
-      message: why.message,
-    }
-    await recordRepairEnqueueRefusal(process.env, rec, l => process.stderr.write(`${l}\n`))
-    return 1
+    const head = { repo, branch, sha }
+    return whileEnqueueAtWork(head, () => enqueueHead(o, head)) // no claim gates an older head meanwhile
   }
   process.stderr.write(
     'usage: merge-train-queue.mjs enqueue --branch <b> [--sha s] [--skip-preflight-review]' +

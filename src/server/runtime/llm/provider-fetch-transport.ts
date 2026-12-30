@@ -22,6 +22,7 @@ import {
   parseRetryAfterMs,
   withProviderFailureContext,
 } from './provider-core-errors.ts'
+import { wirePartsOf } from './counted-input.ts'
 import {
   cacheWriteTelemetry,
   costTelemetry,
@@ -119,15 +120,25 @@ export function makeFetch(
   const holdExactly = (wire: OutboundWire): void => {
     if (!attempt.budget) return
     const outputTokens = requestedOutputTokens(wire.payload, candidatePolicy.contextWindow)
-    const { listed } = attempt.budget
+    const { listed, input } = attempt.budget
+    const inputTokens = input.mostSent(
+      wirePartsOf(settings, wire.payload, Buffer.byteLength(wire.body, 'utf8')),
+    )
     try {
-      attempt.budget.hold.resize(
-        maxCallCostUsd(settings, Buffer.byteLength(wire.body, 'utf8'), outputTokens, listed),
-      )
+      attempt.budget.hold.resize(maxCallCostUsd(settings, inputTokens, outputTokens, listed))
     } catch (error) {
       if (error instanceof LlmCallOverBudgetError) attempt.overBudget = error
       throw error
     }
+  }
+
+  /** Later calls count on the provider's count of a finished call, unless it was charged for more than it counted. */
+  const noteCounted = ({ usage, reported }: ReturnType<typeof settleAttemptUsage>): void => {
+    const { inputTokens, outputTokens, costUsd, costEstimated } = usage
+    if (!attempt.budget || !reported || costEstimated) return
+    const { listed, input } = attempt.budget
+    const most = maxCallCostUsd(settings, inputTokens, outputTokens, listed)
+    if (costUsd <= most * (1 + Number.EPSILON * 8)) input.countedAs(usage)
   }
 
   /** One interleaved grouped tool replay (`GROUPED_TOOL_REPLAY_INTERLEAVED_COUNTER`); never counted as a call. */
@@ -461,6 +472,7 @@ export function makeFetch(
             const settlement = settleAttemptUsage(settings, usageAccumulator, abortUsage, failed)
             const { usage, reported } = settlement
             const refusedUnserved = sawErrorFrame && !attempt.outputStarted
+            if (!failed) noteCounted(settlement)
             hold?.settle(chargeOfStream(settlement, { failed, refusedUnserved }))
             if (reported) notifyUsageObserver(options.onUsage, { ...usage, profileId })
             if (emitTelemetry) {

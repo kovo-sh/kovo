@@ -5,6 +5,7 @@
 import { isUnauthenticatedPersonaId } from '../../core/auth/unauthenticated-persona.ts'
 import type { SealedDeliveryFact } from '../../core/ports/sealed-effect-witness.ts'
 import type { HostExchangeFact, HostFactLog } from '../../host-fact-log.ts'
+import { SeedRecipeDriftError } from '../../runtime/lab/ext-mock-http.ts'
 import { mailTextOf } from '../../runtime/lab/ext-mock-smtp.ts'
 import {
   attributeSealedDeliveries,
@@ -37,14 +38,25 @@ export const sendOrderPortsOf = (
 
 type BoundCaptures = Extract<ProvePlaneCapturePort, { readonly kind: 'bound' }>['port']
 
-/** A captured delivery's bytes, and its text with every transfer encoding of a mail undone. */
-function contentOf(port: BoundCaptures, record: DeliveryRecord): { bytes: Buffer; text: string } {
-  if (record.kind === 'smtp_delivery') {
-    const { raw } = port.smtp.get(record.mailSeq)
-    return { bytes: Buffer.from(raw, 'latin1'), text: mailTextOf(raw) }
+/**
+ * A captured delivery's bytes, and its text with every transfer encoding of a mail undone. `null`: later captures pushed
+ * it out of the ring, whose journal record outlives it. Any other failed read is a host defect and still throws.
+ */
+function contentOf(
+  port: BoundCaptures,
+  record: DeliveryRecord,
+): { bytes: Buffer; text: string } | null {
+  try {
+    if (record.kind === 'smtp_delivery') {
+      const { raw } = port.smtp.get(record.mailSeq)
+      return { bytes: Buffer.from(raw, 'latin1'), text: mailTextOf(raw) }
+    }
+    const bytes = Buffer.from(port.http.exchange(record.exchangeSeq).bodyBase64, 'base64')
+    return { bytes, text: bytes.toString('utf8') }
+  } catch (err) {
+    if (err instanceof SeedRecipeDriftError) return null
+    throw err
   }
-  const bytes = Buffer.from(port.http.exchange(record.exchangeSeq).bodyBase64, 'base64')
-  return { bytes, text: bytes.toString('utf8') }
 }
 
 const universeIdOf = (log: HostFactLog, fact: Readonly<HostExchangeFact>): string | null => {
@@ -113,7 +125,11 @@ export function sealedDeliveriesOf(
     counterpartyMints: [...mintsOf(snapshot, probe)].flatMap(([mint, custody]) =>
       custody === 'counterparty' ? [mint] : [],
     ),
-    contentOf: record => contentOf(captures.port, record),
+    contentOf: record => {
+      const content = contentOf(captures.port, record)
+      if (content === null) core.onCounter?.(`coding_prove.host_gap.${record.kind}_evicted`)
+      return content
+    },
     round: state.exchanges,
     order: sendOrderPortsOf(core, state),
   })

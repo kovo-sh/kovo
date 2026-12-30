@@ -2,12 +2,14 @@
 import { existsSync } from 'node:fs'
 import * as fs from 'node:fs/promises'
 import { arch } from 'node:os'
-import { redactText } from '../fix-prompt.mjs'
+import * as oldLabs from '../lab-without-record.mjs'
 import { outsideFetch } from '../outside-request.mjs'
 import { resolveHome } from '../rpc.mjs'
+import { interruptedScans, serverReachesDocker } from '../sandbox-use.mjs'
 import { loadSetupState, recordedSandbox, selectedLinuxEngine, setupStatePath } from '../setup-state.mjs'
 import { lastEngine, readStarted, startedEngine } from '../stack-started.mjs'
 import { CliError } from '../util.mjs'
+import { runtimeCommandContext } from './command-context.mjs'
 import { NEVER_RAN, OWN_DOCKER } from './last-docker.mjs'
 import * as linux from './linux.mjs'
 import { exists } from './linux-host.mjs'
@@ -15,33 +17,11 @@ import { createVmRuntime, VM_PORTS } from './linux-vm-runtime.mjs'
 import * as macos from './macos.mjs'
 import { clearMachineOff, isKovosEngine, isMarkedOff, machineOf } from './own-machine.mjs'
 import * as windows from './windows.mjs'
-import { wslenvWithoutPaths } from './windows-host.mjs'
 import { engineInUse } from './reused-docker.mjs'
 import { endKeeper, keeperNews, keeperState, keepWslUp, turnKeeperOff, turnKeeperOn, windowsDriveNote } from './wsl-guest.mjs'
 
 export { systemDocker } from './linux.mjs'
-
-/** Use the CLI's environment and runner for native runtime commands. */
-export function runtimeCommandContext(ctx) {
-  return {
-    exec: (command, args, options) => {
-      const env = { ...ctx.env, ...options?.env }
-      return ctx.runner(command, args, { ...options, env: env.WSLENV ? { ...env, WSLENV: wslenvWithoutPaths(env.WSLENV) } : env })
-    },
-    log: line => {
-      if (ctx.env.KOVO_DEBUG) ctx.err(redactText(line))
-    },
-  }
-}
-
-/** Run Windows PowerShell without a profile or terminal input. */
-export function runWindowsPowerShell(ctx, script, options = {}) {
-  return runtimeCommandContext(ctx).exec(
-    'powershell',
-    ['-NoProfile', '-NonInteractive', '-Command', script],
-    options,
-  )
-}
+export { runtimeCommandContext, runWindowsPowerShell } from './command-context.mjs'
 
 /** @typedef {Extract<Awaited<ReturnType<typeof linux.install | typeof macos.install | typeof windows.install>>, {kind:'ready'}>
  *   | import('./linux-vm-runtime.mjs').VmReady} ReadyRuntime */
@@ -61,24 +41,18 @@ function hostFor(ctx, interactive) {
     notice: ctx.onRuntimeNotice ?? (event => {
       if (event.kind === 'progress' && event.total === null) ctx.err(`[kovo] ${event.label}`)
     }),
-    // Loaded here only: it is built on the stack commands, which run on this module.
-    interruptedScans: async () => (await import('../sandbox-use.mjs')).interruptedScans(ctx, resolveHome(ctx)),
-    serverReachesDocker: async () => (await import('../sandbox-use.mjs')).serverReachesDocker(ctx, resolveHome(ctx)),
-    beforeRestart: async () => (await oldLabs()).beforeDockerRestart(ctx, resolveHome(ctx)),
+    interruptedScans: async () => interruptedScans(ctx, resolveHome(ctx)),
+    serverReachesDocker: async () => serverReachesDocker(ctx, resolveHome(ctx)),
+    beforeRestart: async () => oldLabs.beforeDockerRestart(ctx, resolveHome(ctx)),
     // Setup's sandbox job asks the Kovo server; without it, whether a scan runs is not known.
     sandboxUse: ctx.sandboxUse ?? (async () => ({ project: '', scans: { kind: 'unknown', reason: 'nothing asked the Kovo server' } })),
   }
 }
 
 /**
- * Docker may start a lab together with itself of which Kovo does not know the folder. Loaded here only: it is built on the stack commands,
- * which run on this module.
- */
-const oldLabs = () => import('../lab-without-record.mjs')
-
-/**
  * The sandbox runtime of this system. Once its engine runs, the machine is no longer off (`own-machine.mjs`). Every start of Kovo's own
- * Docker goes through here, so here Kovo asks before it and looks after it ({@link oldLabs}).
+ * Docker goes through here, so here Kovo asks before it and looks after it (`lab-without-record.mjs`): Docker may start a lab together
+ * with itself of which Kovo does not know the folder.
  * @param {ReturnType<import('../util.mjs').createContext>} ctx @param {boolean} interactive
  * @param {() => void} [onStart] called when nothing holds the start back
  */
@@ -87,13 +61,12 @@ export function runtimeFor(ctx, interactive, onStart = () => {}) {
   /** @template {() => Promise<{ kind: string }>} F @param {F} start @returns {F} */
   const starting = start => /** @type {F} */ (async () => {
     const home = resolveHome(ctx)
-    const labs = await oldLabs()
-    await labs.beforeDockerStart(ctx, home)
+    await oldLabs.beforeDockerStart(ctx, home)
     onStart()
     const result = await start()
     if (result.kind === 'ready') {
       clearMachineOff(ctx)
-      await labs.afterDockerStart(ctx, home, /** @type {ReadyRuntime} */ (result))
+      await oldLabs.afterDockerStart(ctx, home, /** @type {ReadyRuntime} */ (result))
     }
     return result
   })
@@ -357,10 +330,9 @@ export async function machineSetToShare(ctx, engine) {
 export async function closeMachineFolders(ctx, home, runtime) {
   const machine = machineOfEngine(ctx, runtime.engine)
   if (machine === null) throw new CliError(`Kovo has no machine of its own for the engine ${runtime.engine}.`)
-  const labs = await oldLabs()
-  labs.beforeDockerRestart(ctx, home)
+  oldLabs.beforeDockerRestart(ctx, home)
   const closed = await (machine.kind === 'mac' ? macos : windows).closeFolders(machine.host)
-  if (closed.kind !== 'blocked') await labs.afterDockerStart(ctx, home, runtime)
+  if (closed.kind !== 'blocked') await oldLabs.afterDockerStart(ctx, home, runtime)
   return closed
 }
 

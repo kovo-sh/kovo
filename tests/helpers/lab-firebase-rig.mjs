@@ -160,16 +160,18 @@ export async function startRig(t, settings = {}) {
         body: JSON.stringify(body),
       })
     },
-    accessToken(claims = {}, key = accountKey) {
+    /** An access token, asked for at `address` with an assertion made for it. */
+    accessToken(claims = {}, key = accountKey, address = account.token_uri) {
+      const { host, pathname } = new URL(address)
       const iat = seconds()
       const about = {
         iss: account.client_email,
-        aud: account.token_uri,
+        aud: address,
         scope: 'https://www.googleapis.com/auth/cloud-platform',
       }
       const assertion = jwtOf({ typ: 'JWT' }, { ...about, iat, exp: iat + 3600, ...claims }, key)
       const form = { grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion }
-      return ask('oauth2.googleapis.com', '/token', { body: new URLSearchParams(form).toString() })
+      return ask(host, pathname, { body: new URLSearchParams(form).toString() })
     },
     /** A custom token as the official library makes it. @param {string} uid @param {object} [changes] */
     customToken(uid, changes = {}, { header = {}, key = accountKey } = {}) {

@@ -27,10 +27,11 @@ import { OPENROUTER_GENERATION_LOOKUP_TIMEOUT_MS } from '../../core/budgets/run-
 import { liveHostRuntime } from '../../core/fx/host-runtime.ts'
 import { defaultRuntimeEnv } from '../../core/fx/runtime-env.ts'
 import { assertNever } from '../../run-status.ts'
+import { CallInput, transcriptPartsOf } from './counted-input.ts'
 import {
+  callAskOf,
   callCeilingRates,
   compactWireSessionKey,
-  maxCallCostUsd,
   providerId,
   resolveProviderTimeouts,
   type LlmPermitGrant,
@@ -196,9 +197,11 @@ async function reserveAttempt(
   const listed = offline
     ? null
     : await dearestListedRates(settings, options.spend.prices, wireFetch)
-  const requestBytes = estimatedRequestBytes(transcript)
-  const maxUsd = maxCallCostUsd(settings, requestBytes, policy.maxTokens, listed)
-  return { hold: await options.spend.reserve(maxUsd, options.signal), listed }
+  const { counted } = options.spend
+  const input = new CallInput(counted, transcriptPartsOf(settings, transcript, WIRE_FRAMING_BYTES))
+  const purpose = options.purpose ?? 'worker'
+  const ask = callAskOf(settings, purpose, input.mostAsked(), policy.maxTokens, listed)
+  return { hold: await options.spend.reserve(ask, options.signal), listed, input }
 }
 
 /**
@@ -305,7 +308,7 @@ function startProtocolStream(
       affinity: { headers: hooked.headers, ...(sessionId ? { sessionId } : {}) },
       testSeams,
     }),
-    maxTokens: policy.maxTokens,
+    maxTokens: attempt.budget?.hold.outputTokens ?? policy.maxTokens,
     maxRetries: 0,
     timeoutMs: resolveProviderTimeouts(options.timeouts, policy).totalMs,
     ...(sessionId ? { sessionId } : {}),

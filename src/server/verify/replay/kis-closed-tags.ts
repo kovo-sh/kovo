@@ -12,6 +12,7 @@ import type {
   TemporalRevocationCausalRequest,
   VisibilityDenial,
 } from '../../kernel/index.ts'
+import type { AnonymousScopeCustody } from '../../kernel/causal/effects/exported-artifact-read-effect.ts'
 import type { AddressCarrier } from '../../kernel/support/object-address-planes.ts'
 
 export type ClosedTags<T extends string> = Readonly<Record<T, true>>
@@ -27,6 +28,7 @@ type Family<F extends CausalProofRequest['family']> = Extract<
   CausalProofRequest,
   { readonly family: F }
 >
+type ExportedArtifact = Family<'exported_artifact_read'>
 type Boundary = Family<'sensitive_disclosure'>['boundary']
 type SmallDomainEffect = Family<'small_domain_transition'>['effect']
 
@@ -151,6 +153,29 @@ export const STATE_MINTS: ClosedTags<CrossTenantDeltaRequest['hostMints'][number
 export const DB_BRACKETS: ClosedTags<NonNullable<CrossTenantDeltaRequest['dbRowDiff']>['kind']> = {
   db_row_read: true,
   db_row_diff: true,
+}
+
+export const ARTIFACT_TARGET_CUSTODIES: ClosedTags<ExportedArtifact['target']['kind']> = {
+  sub_capability: true,
+  anon_index: true,
+  probe_index: true,
+  auth_gated_resource_id: true,
+  cross_tenant_template: true,
+}
+
+export const EXPORT_MINT_CUSTODIES: ClosedTags<ExportedArtifact['exportMint']['kind']> = {
+  sync: true,
+  async_poll: true,
+}
+
+export const ARTIFACT_PROBE_CUSTODIES: ClosedTags<ExportedArtifact['probeCustody']['kind']> = {
+  anonymous: true,
+  outsider_tenant: true,
+}
+
+export const ANONYMOUS_SCOPE_CUSTODIES: ClosedTags<AnonymousScopeCustody['kind']> = {
+  cross_tenant_refused: true,
+  single_tenant_scope_unattested: true,
 }
 
 export const ADDRESS_PLANES: ClosedTags<AddressCarrier['plane']> = {

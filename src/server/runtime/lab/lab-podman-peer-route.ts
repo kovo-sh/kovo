@@ -173,7 +173,7 @@ export async function podmanNetnsRouteOf(input: {
  * Whether a guest's app reaches a live peer that the operator's sensors descriptor attests.
  *
  *   - `none`: this host has no route to the live bridge, so a peer that must be dialed there is lost.
- *   - `live_bridge_relay`: each clone relays the peer's exposed TCP ports to its address on the live bridge
+ *   - `live_bridge_relay`: each clone relays the peer's TCP ports to its address on the live bridge
  *     (`openCloneRelays`), and a stand-in in the guest leads the peer's names to those relays (`snapshotPodOf`).
  *   - `podman_rootless_netns_relay`: the same, but the bridge is in rootless Podman's network namespace, and each clone's
  *     relay runs in there (`vm-podman-peer-relay.ts`).

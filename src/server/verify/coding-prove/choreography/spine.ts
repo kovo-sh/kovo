@@ -12,6 +12,7 @@ import { HOST_CONTROL_ORIGIN_DOWN_RESENDS } from '../../../core/budgets/run-safe
 import { type RoundState, subRoundOf, type RoundExecutionResult } from '../prove-round-state.ts'
 import type { ArmSettlementTable } from '../oracle-module-contract.ts'
 import type { MissingControlArm } from '../../../kernel/primitives/missing-control-unsat.ts'
+import { confirmedPairingOf } from '../oracle-spec-compile.ts'
 import type { PersonaPairing } from '../oracle-spec-persona-preamble.ts'
 import type { GuardWitnessRefusal } from '../prove-missing-auth-witness.ts'
 import type { AnonControlRefusal } from '../support/anon-control-custody.ts'
@@ -228,11 +229,11 @@ export interface SettlementBrokers {
 type Unsat = NonNullable<RoundExecutionResult['obligationUnsat']>
 type PrimitiveMiss = NonNullable<RoundExecutionResult['primitiveMiss']>
 
-/** The persona pairing the plan's route row declares (`null`: unrouted, the script binds every control). */
-const pairingOf = (plan: AutoArmerPlan): PersonaPairing | null =>
-  plan.kind === 'resolved'
-    ? (resolveOracleRoute(plan.route.canonical)?.spec.personas ?? null)
-    : null
+/** The persona pairing a confirm of the plan's route crosses (`null`: unrouted, the script binds every control). */
+function pairingOf(plan: AutoArmerPlan): PersonaPairing | null {
+  const route = plan.kind === 'resolved' ? resolveOracleRoute(plan.route.canonical) : null
+  return route === null ? null : confirmedPairingOf(route.spec)
+}
 
 /** A route row pairing same-tenant principals: its principal boundary is a role boundary. */
 const roleBoundary = (plan: AutoArmerPlan): boolean => {

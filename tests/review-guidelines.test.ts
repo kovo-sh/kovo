@@ -79,6 +79,19 @@ test('R3-05: a finding blocks only on all three criteria; everything else is a n
   ])
 })
 
+test('R3-05: a word-table patch must cover every sibling entry and copy, and a new word needs its own miss', () => {
+  includesAll(KERNEL, [
+    'when the diff patches a lexical or stem word table',
+    'deleted or replaced with a structural wire fact',
+    'flag as blocking a patch that leaves sibling entries in that table, or in any copy of it, untested or with the same fault',
+    'adds a new word without its own recorded miss',
+  ])
+  assert.ok(
+    KERNEL.indexOf('Word tables (R3-05 Rule 9)') < KERNEL.indexOf('- Everything else'),
+    'the word-table check must precede the non-blocking catch-all',
+  )
+})
+
 test('R3-05: the prompt lists every field the corpus validator requires and names its real pre-submit check', () => {
   const contract = KERNEL.slice(
     KERNEL.indexOf('Corpus JSON contract'),

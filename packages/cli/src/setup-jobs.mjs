@@ -25,6 +25,7 @@ import { labLive, labRestore, loopbackPortOpen } from './lab-restore.mjs'
 import { shutdownWarning } from './lab-shutdown-warning.mjs'
 import { labMadeOf, recordStanding } from './lab-standing.mjs'
 import { labFileOf, namedLabBoot } from './lab-state.mjs'
+import { loadVendorServices } from './lab-vendor-catalog.mjs'
 import { labVmDeps } from './lab-vm.mjs'
 import { holdAndTell } from './lab-without-record.mjs'
 import { liveProof } from './live-proof.mjs'
@@ -32,7 +33,7 @@ import { isTried, labsComingBack, withSaid } from './nested-labs.mjs'
 import { removeOlderImages } from './older-images.mjs'
 import { outsideFetch } from './outside-request.mjs'
 import { recordingPull } from './pulled-image-ids.mjs'
-import { checkHealth, describeHealth, resolveHome, writeSession } from './rpc.mjs'
+import { checkHealth, describeHealth, loadOffAnswer, resolveHome, writeSession } from './rpc.mjs'
 import { identityOf } from './process-identity.mjs'
 import { offSinceDown, runtimeCommandContext, runtimeFor } from './runtime/index.mjs'
 import { joinNotices, restartNotice } from './runtime/sick-vm.mjs'
@@ -688,6 +689,7 @@ export const jobDeps = {
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const { home, name, task, startedAt } = JSON.parse(process.argv[2] ?? '{}')
   const ctx = createContext({ env: process.env, stdout: () => {}, stderr: () => {} })
+  await Promise.all([loadOffAnswer(), loadVendorServices()])
   await runJobTask(ctx, home, name, task, jobDeps, startedAt)
   process.exit(0)
 }

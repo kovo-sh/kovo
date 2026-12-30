@@ -7,7 +7,7 @@
 // URL-, HTML- or JSON-escaped; the CLI's generic redactor then covers credentials Kovo did not make up.
 import { gitTopLevel } from './app-pick.mjs'
 import { redactText } from './fix-prompt.mjs'
-import { labEngine, labProjectName } from './lab-boot.mjs'
+import { labEngine, labProjectName } from './lab-engine.mjs'
 import { CLERK_ENV, KOVO_CLERK_KEYS, personaClerk } from './lab-clerk.mjs'
 import { isInEveryLab, isVendorCopy } from './lab-helpers.mjs'
 import { ANSI_ESCAPES, LAB_BOOT_LOG_TAIL_LINES, lastLine, PROJECT_LABEL, SERVICE_LABEL } from './lab-network.mjs'

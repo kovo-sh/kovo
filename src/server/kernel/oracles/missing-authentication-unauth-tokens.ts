@@ -25,6 +25,7 @@ import { isAnonExchange, normStr } from '../support/tenant-identity.ts'
 import { oracleFactId, safeSerialize } from '../fact-graph/oracle-fact-adapter.ts'
 import {
   isRec,
+  isStale,
   objPath,
   refIn,
   sealFacts,
@@ -266,6 +267,11 @@ export function probeTokens(
   }
   return pairs(body.text, 'form') ? out : null
 }
+/** An owner request vouches for route vocabulary only when it completed before the probe was sent. */
+const OWNER_ROUTE_BEFORE_PROBE = need(
+  { kind: 'before', a: 'owner', b: 'probe' },
+  'owner_route_not_before_probe',
+)
 /** Why the anonymous probe may carry an issued or out-of-band capability ({@link unissuedCapabilityGap}). */
 export type UnissuedCapabilityGap =
   | 'unauth_capability_provenance_unproven'
@@ -280,11 +286,14 @@ export type UnissuedCapabilityGap =
  * object id — has unknown origin: capability-sized residue may be an out-of-band capability and fails; sub-floor
  * residue values (and undeclared keys matching any served scalar/header token) must never have been served (an issued
  * short code), and then only a same-plane named-tenant denial credits the private witness (`assessUnauthPrivateWitness` (`missing-authentication-unauth-read.ts`)).
- * (4) Every path segment after the id segment is a path segment an authenticated victim-tenant request sent (owner-side
- * route vocabulary; an outsider control mirroring the probe, or an anonymous request, never vouches for a trailing read key).
+ * (4) Every path segment after the id segment is owner-side route vocabulary: a path segment that a non-stale authenticated
+ * victim-tenant request sent on the probe's origin, sealed strictly before the probe. The host replays the probe's own
+ * request as the owner after the probe, so a later owner read only echoes the probe and never vouches for a read key; an
+ * outsider control mirroring the probe, or an anonymous request, never does either.
  * (5) A path segment the app's own declared route spells out ({@link declaredLiterals}) is a static word, so (1) and (4)
- * pass it. A parameter of that route is still checked. The gap names the check that failed: (4) alone is
- * `unauth_path_segment_undeclared`.
+ * pass it. A parameter of that route is still checked: when a declared route of the probe's path length is attested,
+ * owner-side vocabulary never clears a capability-sized segment that route does not spell out, even one the owner
+ * requested before the probe. The gap names the check that failed: (4) alone is `unauth_path_segment_undeclared`.
  */
 export function unissuedCapabilityGap(
   probeFact: FactExchange,
@@ -300,9 +309,17 @@ export function unissuedCapabilityGap(
   const facts = buildOracleFactGraph(others).exchanges,
     ownerSide = new Set(
       others
-        .filter(ex => !isAnonExchange(ex) && normStr(ex.actorTenant) === victimTenant)
+        .filter(
+          ex => !isStale(ex) && !isAnonExchange(ex) && normStr(ex.actorTenant) === victimTenant,
+        )
         .map(oracleFactId),
     )
+  /** `f` completed before the probe was sent (sealed host order; an unsealed or unordered pair fails closed). */
+  const beforeProbe = (f: FactExchange): boolean => {
+    const v = sealFacts([f, probeFact])
+    const arms = { owner: f.exchangeId, probe: probeFact.exchangeId }
+    return !!v && evaluateObligationTree(OWNER_ROUTE_BEFORE_PROBE, v, { arms, groups: {} }).ok
+  }
   // The served plane through each fact's seal: response wire text, JSON and header values. `servedUnobservable`: some
   // response is unobservable (a cut / truncated wire body, even with pre-parsed JSON beside it, or an unsealable
   // record) and may have served any token.
@@ -360,9 +377,10 @@ export function unissuedCapabilityGap(
     )
   )
     return 'unauth_capability_provenance_unproven'
+  const probeSegs = objPath(probeFact).split('/').filter(Boolean)
   const route = new Set(
     facts
-      .filter(f => ownerSide.has(f.exchangeId))
+      .filter(f => ownerSide.has(f.exchangeId) && f.origin === probeFact.origin && beforeProbe(f))
       .flatMap(f =>
         objPath(f)
           .split('/')
@@ -373,6 +391,13 @@ export function unissuedCapabilityGap(
           }),
       ),
   )
+  /** Owner-side vocabulary clears `t`, unless `t` is capability-sized and an attested declared route settles its slot. */
+  const routeSettled =
+    declaredRoute.kind === 'attested' &&
+    probeSegs.length > 0 &&
+    declaredRoute.segments.length === probeSegs.length
+  const routeAllows = (t: ProbeToken): boolean =>
+    route.has(t.text) && !(routeSettled && capabilitySized(t.text))
   const issuedNeedles = residue.flatMap(t =>
     t.at === 'value' && t.text.trim() ? [t.text.trim()] : [],
   )
@@ -383,7 +408,7 @@ export function unissuedCapabilityGap(
   for (const t of toks) {
     if (t.at === 'key' || isId(t.text) || shared.has(t) || declared.has(t)) continue
     if (capabilitySized(t.text)) issuedNeedles.push(t.text.trim())
-    if (!route.has(t.text)) {
+    if (!routeAllows(t)) {
       for (const sub of segSubtokens(t.text))
         if (!isId(sub) && capabilitySized(sub)) issuedNeedles.push(sub.trim())
     }
@@ -396,17 +421,14 @@ export function unissuedCapabilityGap(
   const segs = toks.filter(t => t.at === 'segment')
   const at = segs.findIndex(t => t.text === victimId)
   if (at >= 0)
-    return segs.slice(at + 1).some(t => !route.has(t.text) && !declared.has(t))
+    return segs.slice(at + 1).some(t => !routeAllows(t) && !declared.has(t))
       ? 'unauth_path_segment_undeclared'
       : null
   if (toks.some(t => t.at === 'value' && t.text === victimId)) return null
   // WRU-K1 (fail closed): a probe naming the victim id in no path segment and no query / body value (a listing, or a
   // composite `appId/0` slot) vouches for none of its URL path: every segment must be owner-side route vocabulary. A
   // declared route does not help here: a public listing has one too.
-  return objPath(probeFact)
-    .split('/')
-    .filter(Boolean)
-    .some(sg => !route.has(segDecoded(sg) ?? sg))
+  return probeSegs.some(sg => !route.has(segDecoded(sg) ?? sg))
     ? 'unauth_capability_provenance_unproven'
     : null
 }

@@ -35,6 +35,7 @@ import { spawnEngineArgv } from './container-engine-runner.ts'
 import { SQLITE_HELPER_IMAGE } from './db-plant-sqlite-client.ts'
 import type { DbConnection } from './db-plant.ts'
 import { appImageOf, waitForForkHealthOrExit } from './lab-attach-fork-launch.ts'
+import { withLabContainerExitDiagnostics } from './lab-container-exit-diagnostics.ts'
 import { bridgeMirroring } from './lab-fork-cloned-server-contracts.ts'
 import type { MirroredBridges } from './lab-fork-cloned-server-contracts.ts'
 import { forkVolumeIo, startForkIsolation } from './lab-fork-cloned-server.ts'
@@ -260,9 +261,10 @@ class PodTransfer {
   }
 }
 
+/** A container that does not run has pid 0, and no address on any network it is still listed on. */
 const inspected = z.tuple([
-  z.number().int().positive(),
-  z.record(z.string(), z.object({ IPAddress: z.ipv4() })),
+  z.number().int().nonnegative(),
+  z.record(z.string(), z.object({ IPAddress: z.union([z.ipv4(), z.literal('')]) })).nullable(),
 ])
 
 /** Start the candidate's stack on `engine`, and resolve once its app answers on the guest's app port. */
@@ -458,9 +460,12 @@ const asMountClone = (relayImage: string): Pick<VolumeImport, 'seed' | 'entry' |
   mountedAt: posix.join(VOLUME_READER_DIR, LAB_MOUNT_CLONE_SUBPATH),
 })
 
-/** The guest's pid of `container`, and its address on `bridge`. */
-async function endpointOf(
-  engine: VmGuestEngine,
+/**
+ * The guest's pid of `container`, and its address on `bridge`. One that has none, as it stopped or never ran, rejects with
+ * its state and the end of its logs: the guest ends with the failed capture, and they are gone with it.
+ */
+export async function endpointOf(
+  engine: Pick<VmGuestEngine, 'docker'>,
   container: string,
   bridge: string,
   signal: AbortSignal,
@@ -469,9 +474,12 @@ async function endpointOf(
   const argv = ['inspect', '--type', 'container', '--format', format, container]
   assertSandboxRuleArgv(argv, 'lab')
   const [pid, networks] = inspected.parse(JSON.parse(await engine.docker(argv, signal)))
-  const endpoint = networks[bridge]
-  if (endpoint === undefined) throw new Error(`${container} is not on ${bridge}`)
-  return { pid, ip: endpoint.IPAddress }
+  const ip = networks?.[bridge]?.IPAddress
+  if (pid > 0 && ip) return { pid, ip }
+  signal.throwIfAborted()
+  const why = pid === 0 ? 'is not running' : `has no address on ${bridge}`
+  const failure = new Error(`container ${container} ${why}`)
+  throw await withLabContainerExitDiagnostics(engine.docker, container, failure)
 }
 
 /** The candidate's stack as `RunForkTemplate` captures it, with a stand-in for each of `peers`. */

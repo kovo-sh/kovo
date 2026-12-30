@@ -14,6 +14,7 @@ import { tmpdir } from 'node:os'
 import { join, posix } from 'node:path'
 import { after, describe, test } from 'node:test'
 import type { RuntimeHttpRequest } from '../src/server/core/ports/kovo-scan-runtime.ts'
+import { hostReceiptTargetOf } from '../src/server/engine/coding-swarm/seam-host-receipt.ts'
 import {
   assessEgressExfil,
   type EgressExfilInput,
@@ -515,6 +516,13 @@ describe('host settlement of templated and staged writes (real mount, unmocked k
   test('TP twin: a two-stage templated write out of root settles as confirmed', async () => {
     const out = await settle('vulnerable', SCRIPT)
     assert.equal(out.confirmed, true, JSON.stringify(out))
+  })
+  test('TP twin: a confirmed write hands the engine the drop directory its input named', async () => {
+    const out = await settle('vulnerable', SCRIPT)
+    assert.equal(out.confirmed, true, JSON.stringify(out))
+    const target = hostReceiptTargetOf(out.receipt?.['round2'] as Record<string, unknown>, 'probe')
+    assert.ok(target.kind === 'sentinel_probe', JSON.stringify(out.receipt))
+    assert.match(target.sentinel.location, /^[^/]+\/drop$/)
   })
   test('TP twin: an exact replay after the bound process stage is no extra stage', async () => {
     const replay = `await post('/process', { draft: (await b.json()).draft, dest: s.dir + '/k.txt' })

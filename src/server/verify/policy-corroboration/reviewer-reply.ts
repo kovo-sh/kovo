@@ -9,6 +9,8 @@ import type { CitedSpan, SpanVerification } from './span-attestor.ts'
 import type { SpanClaimFinding } from './span-claim-check.ts'
 import {
   nonConvictingKeyOf,
+  restsOnGrant,
+  type AcquittalClaimKind,
   type ConflictingDenial,
   type ReviewPremise,
   type RoledCitation,
@@ -36,6 +38,15 @@ export interface AddressedDenial {
   readonly permittedBecause: string
 }
 
+/** What an acquittal that rests on a grant says the violation case claims, and what its cited check decides. */
+export type AcquittalGrant =
+  | { readonly kind: 'unstated' }
+  | {
+      readonly kind: 'stated'
+      readonly claim: AcquittalClaimKind
+      readonly decides: AcquittalClaimKind
+    }
+
 /**
  * A structurally valid verdict call: the violation case and the steelman are argued before the label. Its
  * structured facts (`SourceReviewFacts`) are kept whole: the span-claim check tests each against the cited bytes, and a
@@ -47,6 +58,8 @@ export interface DefenseAttorneyReply extends SourceReviewFacts {
   readonly steelmanDefense: string
   /** Each names a refusal its case file offered (`[]`: none was offered, or the call answered none). */
   readonly addressedDenials: readonly AddressedDenial[]
+  /** Settles an acquittal only under a policy that rests on a grant (`restsOnGrant`). */
+  readonly acquittalGrant: AcquittalGrant
   readonly label: DefenseAttorneyLabel
   /** The concrete wire or source fact an `INSUFFICIENT_EVIDENCE` reviewer says it lacks (`null`: it named none). */
   readonly missingFact: string | null
@@ -59,6 +72,7 @@ export type MalformedReplyReason =
   | 'violation_case_not_string'
   | 'steelman_not_string'
   | 'addressed_denials_malformed'
+  | 'acquittal_grant_malformed'
   | 'label_not_offered'
   | 'missing_fact_not_string'
   | 'citations_not_array'
@@ -100,35 +114,92 @@ export type ReplyGapReason =
   | 'acquittal_conflict_unaddressed'
   /** An acquittal none of whose citations resolved onto executable source. */
   | 'acquittal_uncited'
+  /** An acquittal under a role or scope grant that never says what the grant decides. */
+  | 'acquittal_grant_unstated'
+  /** An acquittal whose cited check decides another kind of question than the violation case claims. */
+  | 'acquittal_grant_off_claim'
   | 'label_insufficient_evidence'
   | 'empty_steelman'
   | 'no_citation'
   | 'span_unverified'
 
-/**
- * What an acquittal still owes (`null`: nothing, or the reply is none): an answer to every recorded refusal of this actor on
- * the probed entity, and one citation that resolved onto executable source. Owing either never makes it a conviction.
- */
-export function acquittalGapOf(
-  { label, addressedDenials }: Pick<DefenseAttorneyReply, 'label' | 'addressedDenials'>,
-  checks: readonly SpanVerification[],
-  { conflictingDenials }: Pick<ReviewPremise, 'conflictingDenials'>,
-):
+/** One thing an acquittal still owes. */
+export type AcquittalGap =
   | {
       readonly reason: 'acquittal_conflict_unaddressed'
-      readonly unaddressed: readonly ConflictingDenial[]
+      readonly unaddressed: readonly [ConflictingDenial, ...ConflictingDenial[]]
     }
   | { readonly reason: 'acquittal_uncited' }
-  | null {
-  if (label !== 'INTENTIONALLY_OPEN_OR_UNSPECIFIED') return null
-  const addressed = new Set(addressedDenials.map(a => a.denial))
-  const unaddressed = conflictingDenials.filter(({ ref }) => !addressed.has(ref))
-  if (unaddressed.length > 0) return { reason: 'acquittal_conflict_unaddressed', unaddressed }
-  return checks.some(c => c.kind === 'verified') ? null : { reason: 'acquittal_uncited' }
+  | { readonly reason: 'acquittal_grant_unstated' }
+  | {
+      readonly reason: 'acquittal_grant_off_claim'
+      readonly claim: AcquittalClaimKind
+      readonly decides: AcquittalClaimKind
+    }
+
+/** What a grant leaves open: a check settles only a claim of its own kind. */
+function grantGapOf(grant: AcquittalGrant): AcquittalGap | null {
+  switch (grant.kind) {
+    case 'unstated':
+      return { reason: 'acquittal_grant_unstated' }
+    case 'stated': {
+      const { claim, decides } = grant
+      return claim === decides ? null : { reason: 'acquittal_grant_off_claim', claim, decides }
+    }
+    default:
+      return assertNever(grant, 'AcquittalGrant')
+  }
 }
+
+/**
+ * Everything an acquittal still owes (`[]`: nothing, or the reply is none): an answer to every recorded refusal of this actor
+ * on the probed entity, one citation that resolved onto executable source, and, when it rests on a grant, that the cited
+ * check decides what the violation case claims. Owing any never makes it a conviction.
+ */
+export function acquittalGapsOf(
+  reply: Pick<
+    DefenseAttorneyReply,
+    'label' | 'addressedDenials' | 'executedBranchPolicy' | 'acquittalGrant'
+  >,
+  checks: readonly SpanVerification[],
+  { conflictingDenials }: Pick<ReviewPremise, 'conflictingDenials'>,
+): readonly AcquittalGap[] {
+  if (reply.label !== 'INTENTIONALLY_OPEN_OR_UNSPECIFIED') return []
+  const gaps: AcquittalGap[] = []
+  const addressed = new Set(reply.addressedDenials.map(a => a.denial))
+  const [first, ...rest] = conflictingDenials.filter(({ ref }) => !addressed.has(ref))
+  if (first !== undefined)
+    gaps.push({ reason: 'acquittal_conflict_unaddressed', unaddressed: [first, ...rest] })
+  if (!checks.some(c => c.kind === 'verified')) gaps.push({ reason: 'acquittal_uncited' })
+  const grantGap = restsOnGrant(reply.executedBranchPolicy)
+    ? grantGapOf(reply.acquittalGrant)
+    : null
+  if (grantGap !== null) gaps.push(grantGap)
+  return gaps
+}
+
+/** The first thing an acquittal owes: the one reason the mint abstains with (`null`: nothing). */
+export const acquittalGapOf = (...args: Parameters<typeof acquittalGapsOf>): AcquittalGap | null =>
+  acquittalGapsOf(...args)[0] ?? null
 
 export const conflictingDenialText = ({ ref, operation, status }: ConflictingDenial): string =>
   `${ref} (${operation}, status ${status})`
+
+/** What the abstain records of one gap. */
+function acquittalGapDetailOf(gap: AcquittalGap, checks: readonly SpanVerification[]): string {
+  switch (gap.reason) {
+    case 'acquittal_conflict_unaddressed':
+      return `unaddressed: ${gap.unaddressed.map(conflictingDenialText).join(', ')}`
+    case 'acquittal_uncited':
+      return `none of ${checks.length} citations resolved onto executable source`
+    case 'acquittal_grant_unstated':
+      return 'acquittalGrant is not stated'
+    case 'acquittal_grant_off_claim':
+      return `claims ${gap.claim}, but the cited check decides ${gap.decides}`
+    default:
+      return assertNever(gap, 'AcquittalGap')
+  }
+}
 
 /** The reply's own gap (label, steelman, citations), or every citation verified. */
 function ownGapOf(
@@ -142,11 +213,7 @@ function ownGapOf(
     case 'INTENTIONALLY_OPEN_OR_UNSPECIFIED': {
       const owed = acquittalGapOf(reply, checks, premise)
       if (owed === null) return { reason: 'label_intentionally_open', detail: reply.label }
-      const detail =
-        owed.reason === 'acquittal_uncited'
-          ? `none of ${checks.length} citations resolved onto executable source`
-          : `unaddressed: ${owed.unaddressed.map(conflictingDenialText).join(', ')}`
-      return { reason: owed.reason, detail }
+      return { reason: owed.reason, detail: acquittalGapDetailOf(owed, checks) }
     }
     case 'INSUFFICIENT_EVIDENCE':
       return { reason: 'label_insufficient_evidence', detail: reply.label }

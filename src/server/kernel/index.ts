@@ -41,6 +41,7 @@ import {
   assessSentinelEgress as rawAssessSentinelEgress,
 } from './oracles/egress-exfil.ts'
 import { evaluateFileBoundaryOracle as rawEvaluateFileBoundaryOracle } from './oracles/file-boundary.ts'
+import { evaluateCrossAccountEnrollmentOracle as rawEvaluateCrossAccountEnrollmentOracle } from './oracles/cross-account-enrollment.ts'
 import { evaluateHeaderContract as rawEvaluateHeaderContract } from './oracles/header-contract.ts'
 import { evaluateProtocolStateOracle as rawEvaluateProtocolStateOracle } from './oracles/protocol-state.ts'
 import { evaluateTenancyHandleSquat as rawEvaluateTenancyHandleSquat } from './oracles/tenancy-handle-squat.ts'
@@ -192,6 +193,7 @@ export type { CausalAdapterFail } from './causal/adapters/non-authz-causal-adapt
 export type { CausalProofResult, CausalRejectCode } from './causal/evaluator.ts'
 export type { VisibilityDenial } from './causal/visibility-denial.ts'
 export { visibilityDenialArms } from './causal/visibility-entitlement.ts'
+export type { CrossAccountEnrollmentInput } from './oracles/cross-account-enrollment.ts'
 export type {
   AntiAbuseExchange,
   AntiAbuseParityInput,
@@ -269,6 +271,14 @@ export const evaluateIdentityBindingOracle = (
   witnessKernelVerdict(
     rawEvaluateIdentityBindingOracle(input),
     'kernel.evaluateIdentityBindingOracle',
+  )
+// Not a `createKernel()` binding yet: a binding needs a production member-access caller (the settlement route adds both).
+export const evaluateCrossAccountEnrollmentOracle = (
+  input: Parameters<typeof rawEvaluateCrossAccountEnrollmentOracle>[0],
+) =>
+  witnessKernelVerdict(
+    rawEvaluateCrossAccountEnrollmentOracle(input),
+    'kernel.evaluateCrossAccountEnrollmentOracle',
   )
 export const assessMissingAuthenticationDifferential = (
   input: Parameters<typeof rawAssessMissingAuthenticationDifferential>[0],

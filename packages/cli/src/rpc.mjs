@@ -102,6 +102,14 @@ function setupHomeOf(home, url, stackUrl) {
   return sameServer(url, normalizeServerUrl(stackUrl ?? DEFAULT_URL)) ? home : null
 }
 
+/** @type {Promise<[typeof import('./runtime/index.mjs'), typeof import('./sandbox-stop.mjs')]> | null} */
+let offModules = null
+/**
+ * Load what {@link offAnswer} says it with. Both are built on this module, so it cannot import them at its top. A command loads
+ * them before it starts: the server goes away while an upgrade replaces these files too.
+ */
+export const loadOffAnswer = () => (offModules ??= Promise.all([import('./runtime/index.mjs'), import('./sandbox-stop.mjs')]))
+
 /**
  * The one answer of every command that needs the server while Kovo is off since `kovo down`: that it is, and what starts it. It
  * starts nothing. Null when Kovo is not off, or `conn` is not the server of a Kovo on this computer.
@@ -109,8 +117,7 @@ function setupHomeOf(home, url, stackUrl) {
  */
 export async function offAnswer(ctx, { setupHome = null }) {
   if (setupHome === null) return null
-  // Loaded here only: both are built on this module.
-  const [{ offSinceDown }, { offText }] = await Promise.all([import('./runtime/index.mjs'), import('./sandbox-stop.mjs')])
+  const [{ offSinceDown }, { offText }] = await loadOffAnswer()
   if (!(await offSinceDown(ctx, setupHome))) return null
   const hint = setupHome === resolveHome(ctx) ? STEP_COMMANDS.start : kovoCommand(['up', '--dir', setupHome], ctx)
   return { message: offText(ctx), hint }

@@ -33,7 +33,7 @@ test('what the lab file says of an account to Kovo alone is no part of what the 
   assert.deepEqual(labelled, plain)
   const wrong = read(t, [{ ...ADA, persona: { privilege: 'boss' } }])
   assert.match(wrong.reason, /firebase\.accounts\[0\]\.persona\.privilege must be one of/)
-  const [{ note }] = firebaseReports(plain)
+  const [{ note }] = firebaseReports(plain, [])
   assert.match(note, /`kovo persona add --all-lab-accounts` adds them/)
   assert.doesNotMatch(note, /cannot sign in/)
 })

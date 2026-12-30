@@ -2,7 +2,7 @@
  * Whether a lab container with exit code 137 ran out of memory or was stopped (`packages/cli/src/lab-boot-diagnostics.mjs`):
  *
  * - Docker's own mark, or an end that nobody asked for, is a lack of memory;
- * - a stop or kill through Docker is not, and the words name its signals;
+ * - a stop or kill through Docker that sent signal 9 is not, and the words name that signal; another signal explains nothing;
  * - when Docker no longer has the events, the words name both and which to look at first;
  * - on a real engine: one that the kernel kills at its memory limit, one that ignores SIGTERM and is stopped, one killed by hand, and
  *   one whose events are gone.
@@ -97,15 +97,22 @@ test('a container that was killed and that nobody asked Docker to end ran out of
 
 test('a container that was stopped or killed through Docker is not told as out of memory', async () => {
   const cases = {
-    'signal 15, then 9': ['id-web start', 'id-web kill 15', 'id-web kill 9', 'id-web die'],
-    'signal 9': ['id-web start', 'id-web kill 9', 'id-web die'],
+    'docker stop': ['id-web start', 'id-web kill 15', 'id-web kill 9', 'id-web die'],
+    'docker kill': ['id-web start', 'id-web kill 9', 'id-web die'],
+    'HUP, then docker stop': [
+      'id-web start',
+      'id-web kill 1',
+      'id-web kill 15',
+      'id-web kill 9',
+      'id-web die',
+    ],
     // The start is no longer among the events, the kill is.
-    'signal 3': ['id-web kill 3', 'id-web die'],
+    'docker kill, start forgotten': ['id-web kill 9', 'id-web die'],
   }
-  for (const [signals, events] of Object.entries(cases)) {
+  for (const [how, events] of Object.entries(cases)) {
     const { said } = await diagnose({ containers: [{ service: 'web' }], events })
-    assert.equal(said.kind, 'killed', signals)
-    assert.ok(said.note.includes(`Docker was asked to end it (${signals})`), said.note)
+    assert.equal(said.kind, 'killed', how)
+    assert.ok(said.note.includes('Docker was asked to end it (signal 9)'), `${how}: ${said.note}`)
     assert.match(said.note, /change nothing and run `kovo lab boot --json` again/)
     assert.doesNotMatch(said.note, /more memory|GiB/)
   }
@@ -114,7 +121,7 @@ test('a container that was stopped or killed through Docker is not told as out o
 test('a stop of an earlier run says nothing about the last one', async () => {
   const { said } = await diagnose({
     containers: [{ service: 'web' }],
-    events: ['id-web start', 'id-web kill 15', 'id-web die', 'id-web start', 'id-web die'],
+    events: ['id-web start', 'id-web kill 9', 'id-web die', 'id-web start', 'id-web die'],
   })
   assert.equal(said.kind, 'out_of_memory')
 })
@@ -124,6 +131,11 @@ test('without the events, the words name a stop and a lack of memory, the stop f
   const cases: Record<string, Lab> = {
     'no longer has the events of that time': { containers: web, events: [] },
     'no longer has the events of that time)': { containers: web, events: ['id-web die'] },
+    // A signal that does not explain the end, and the start is gone: one with 9 may be gone too.
+    'Docker no longer has the events of that time': {
+      containers: web,
+      events: ['id-web kill 1', 'id-web die'],
+    },
     'did not list its events: no such thing': {
       containers: web,
       events: { code: 1, stdout: '', stderr: 'no such thing' },
@@ -265,7 +277,8 @@ test('a real engine tells the four ends apart', { skip: needsDocker }, async t =
   t.diagnostic(`Docker ${await docker('version', '--format', '{{.Server.Version}}')}`)
   const project = `kovo-lab-ends-${randomBytes(4).toString('hex')}`
   const engine = { docker: run }
-  const DEAF = "process.on('SIGTERM', () => {}); console.log('ready'); setInterval(() => {}, 1000)"
+  const DEAF =
+    "process.on('SIGTERM', () => {}); process.on('SIGHUP', () => {}); console.log('ready'); setInterval(() => {}, 1000)"
   const GREEDY = 'const held = []; for (;;) held.push(Buffer.alloc(1e6, 1))'
   /** Run one container of a lab alone, end it, and say what Kovo makes of it. */
   const ended = async (
@@ -311,11 +324,12 @@ test('a real engine tells the four ends apart', { skip: needsDocker }, async t =
 
   const stopped = await ended('deaf', DEAF, [], async id => {
     await ready(id)
+    await docker('kill', '--signal', 'SIGHUP', id)
     await docker('stop', '-t', '1', id)
   })
   assert.match(
     killedNote(stopped),
-    /deaf has exit code 137 because Docker was asked to end it \(signal 15, then 9\)/,
+    /deaf has exit code 137 because Docker was asked to end it \(signal 9\)/,
   )
 
   const killed = await ended('killed', DEAF, [], async id => {
