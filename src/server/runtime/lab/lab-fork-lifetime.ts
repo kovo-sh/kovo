@@ -8,6 +8,7 @@
  */
 import { FORWARDER_CLOSE_GRACE_MS } from '../sandbox/container-supervisor-reaper.ts'
 import type { DbPlantExecutor } from './db-plant.ts'
+import { withLabContainerExitDiagnostics } from './lab-container-exit-diagnostics.ts'
 import { containerGone } from './lab-engine-list.ts'
 import type {
   ForkLifetime,
@@ -19,7 +20,7 @@ import type {
 import type { DockerRunner } from './lab-proxy-spec.ts'
 import { settledWithin } from './until-aborted.ts'
 
-const errDetail = (err: unknown): string => (err instanceof Error ? err.message : String(err))
+export const errDetail = (err: unknown): string => (err instanceof Error ? err.message : String(err))
 
 /** Hold `work` in `held` until it settles, whatever its outcome (its own owner reads that). */
 export function hold(held: Set<Promise<void>>, work: Promise<unknown>): void {
@@ -65,7 +66,10 @@ export function openForkLifetime(
   }
 }
 
-/** Whether every one of a fork's `containers` runs now. A daemon error or an abort answers nothing and rejects. */
+/**
+ * Whether every one of a fork's `containers` runs now. A daemon error or an abort answers nothing and rejects. The
+ * detail of one that stopped carries its exit diagnostics, read here because the caller removes it next.
+ */
 export async function readForkVitality(
   docker: DockerRunner,
   containers: readonly string[],
@@ -92,7 +96,13 @@ export async function readForkVitality(
   for (const container of containers) {
     const state = status.get(container)
     if (state === undefined) throw new Error(`docker inspect did not answer for ${container}`)
-    if (state !== 'running') return { kind: 'dead', container, detail: `container is ${state}` }
+    if (state === 'running') continue
+    const bound: DockerRunner = (args, on, role) =>
+      docker(args, on === undefined ? signal : AbortSignal.any([on, signal]), role)
+    const stopped = `container is ${state}`
+    const { message: detail } = await withLabContainerExitDiagnostics(bound, container, stopped)
+    signal.throwIfAborted()
+    return { kind: 'dead', container, detail }
   }
   return { kind: 'alive' }
 }
