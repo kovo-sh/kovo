@@ -2,12 +2,13 @@
 import { existsSync } from 'node:fs'
 import * as fs from 'node:fs/promises'
 import { arch } from 'node:os'
-import { redactText } from '../fix-prompt.mjs'
 import { outsideFetch } from '../outside-request.mjs'
 import { resolveHome } from '../rpc.mjs'
+import { interruptedScans, serverReachesDocker } from '../sandbox-use.mjs'
 import { loadSetupState, recordedSandbox, selectedLinuxEngine, setupStatePath } from '../setup-state.mjs'
 import { lastEngine, readStarted, startedEngine } from '../stack-started.mjs'
 import { CliError } from '../util.mjs'
+import { runtimeCommandContext } from './command-context.mjs'
 import { NEVER_RAN, OWN_DOCKER } from './last-docker.mjs'
 import * as linux from './linux.mjs'
 import { exists } from './linux-host.mjs'
@@ -15,33 +16,11 @@ import { createVmRuntime, VM_PORTS } from './linux-vm-runtime.mjs'
 import * as macos from './macos.mjs'
 import { clearMachineOff, isKovosEngine, isMarkedOff, machineOf } from './own-machine.mjs'
 import * as windows from './windows.mjs'
-import { wslenvWithoutPaths } from './windows-host.mjs'
 import { engineInUse } from './reused-docker.mjs'
 import { endKeeper, keeperNews, keeperState, keepWslUp, turnKeeperOff, turnKeeperOn, windowsDriveNote } from './wsl-guest.mjs'
 
 export { systemDocker } from './linux.mjs'
-
-/** Use the CLI's environment and runner for native runtime commands. */
-export function runtimeCommandContext(ctx) {
-  return {
-    exec: (command, args, options) => {
-      const env = { ...ctx.env, ...options?.env }
-      return ctx.runner(command, args, { ...options, env: env.WSLENV ? { ...env, WSLENV: wslenvWithoutPaths(env.WSLENV) } : env })
-    },
-    log: line => {
-      if (ctx.env.KOVO_DEBUG) ctx.err(redactText(line))
-    },
-  }
-}
-
-/** Run Windows PowerShell without a profile or terminal input. */
-export function runWindowsPowerShell(ctx, script, options = {}) {
-  return runtimeCommandContext(ctx).exec(
-    'powershell',
-    ['-NoProfile', '-NonInteractive', '-Command', script],
-    options,
-  )
-}
+export { runtimeCommandContext, runWindowsPowerShell } from './command-context.mjs'
 
 /** @typedef {Extract<Awaited<ReturnType<typeof linux.install | typeof macos.install | typeof windows.install>>, {kind:'ready'}>
  *   | import('./linux-vm-runtime.mjs').VmReady} ReadyRuntime */
@@ -61,9 +40,8 @@ function hostFor(ctx, interactive) {
     notice: ctx.onRuntimeNotice ?? (event => {
       if (event.kind === 'progress' && event.total === null) ctx.err(`[kovo] ${event.label}`)
     }),
-    // Loaded here only: it is built on the stack commands, which run on this module.
-    interruptedScans: async () => (await import('../sandbox-use.mjs')).interruptedScans(ctx, resolveHome(ctx)),
-    serverReachesDocker: async () => (await import('../sandbox-use.mjs')).serverReachesDocker(ctx, resolveHome(ctx)),
+    interruptedScans: async () => interruptedScans(ctx, resolveHome(ctx)),
+    serverReachesDocker: async () => serverReachesDocker(ctx, resolveHome(ctx)),
     // Setup's sandbox job asks the Kovo server; without it, whether a scan runs is not known.
     sandboxUse: ctx.sandboxUse ?? (async () => ({ project: '', scans: { kind: 'unknown', reason: 'nothing asked the Kovo server' } })),
   }

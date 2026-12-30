@@ -2,7 +2,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { runCli } from '../packages/cli/src/cli.mjs'
-import { checkAddFlags, SIGN_IN_VIA } from '../packages/cli/src/persona-add-input.mjs'
+import { SIGN_IN_VIA } from '../packages/cli/src/lab-persona-labels.mjs'
+import { checkAddFlags } from '../packages/cli/src/persona-add-input.mjs'
 
 const add = via =>
   checkAddFlags({ handle: 'ada', kind: 'login', email: 'ada@app-a.test', 'sign-in-via': via })
