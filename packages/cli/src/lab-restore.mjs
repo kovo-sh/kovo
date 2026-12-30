@@ -541,7 +541,8 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
     }
   }
   if (supabase.kind === 'on') {
-    input.onProgress({ label: "checking that the lab's Supabase refuses forged credentials", step: total - (firebase.kind === 'on' ? 1 : 0), total })
+    const step = total - (firebase.kind === 'on' ? 1 : 0)
+    input.onProgress({ label: "checking that the lab's Supabase refuses forged credentials", step, total })
     const proof = await probeLabSupabase(ctx, engine, { kovoId: kovo.id, project, deadline, ...supabaseProbe(input.repo, supabase) })
     credentialChecks.push(...proof.checks)
     // The lab is registered and its app answers, so left running it would pass for a live one.

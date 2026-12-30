@@ -17,6 +17,7 @@ import { readJwt, signJwt } from './jwt.mjs'
 import { accountEmailOf, keysFile, signingKey } from './keys.mjs'
 import { CLOCK_SECONDS } from './sessions.mjs'
 import { readSettings } from './settings.mjs'
+import { CHECK_ACCOUNT } from './users.mjs'
 
 /**
  * @typedef {{ host: string, method: 'GET' | 'POST', path: string, headers: Record<string, string>, body: string }} Question
@@ -28,8 +29,6 @@ import { readSettings } from './settings.mjs'
  *   | { kind: 'account_left', said: string }} Report
  */
 
-/** The account the checks use. The address belongs to nobody (RFC 2606), and no lab file may list it. */
-export const CHECK_ACCOUNT = Object.freeze({ localId: 'kovo-lab-check', email: 'check@kovo-lab.invalid' })
 const TOOLKIT = 'identitytoolkit.googleapis.com'
 const OAUTH = 'oauth2.googleapis.com'
 const TOKEN_AUDIENCE = 'https://identitytoolkit.googleapis.com/google.identity.identitytoolkit.v1.IdentityToolkit'
@@ -129,7 +128,10 @@ export async function checkService({ settings, ask, now = Date.now }) {
   async function signIn() {
     const returnSecureToken = true
     if (!signInMethods.includes('password'))
-      return must("a custom token of the app's server", call('signInWithCustomToken', { token: customToken(accountKey.privateKey), returnSecureToken }))
+      return must(
+        "a custom token of the app's server",
+        call('signInWithCustomToken', { token: customToken(accountKey.privateKey), returnSecureToken }),
+      )
     const { email } = CHECK_ACCOUNT
     const password = madeUp()
     await must('a new account signing up', call('signUp', { email, password, returnSecureToken }))
@@ -151,11 +153,16 @@ export async function checkService({ settings, ask, now = Date.now }) {
     await must('the token of a signed-in account', lookup(idToken))
     // What the app's own server does with a token.
     const keysPath = '/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com'
-    const published = await must('the published token keys', ask({ host: 'www.googleapis.com', method: 'GET', path: keysPath, headers: {}, body: '' }))
+    const keysAsked = ask({ host: 'www.googleapis.com', method: 'GET', path: keysPath, headers: {}, body: '' })
+    const published = await must('the published token keys', keysAsked)
     const certificate = published[String(header.kid)]
     const isSigned =
-      typeof certificate === 'string' && verify('sha256', Buffer.from(jwt.signedPart), new X509Certificate(certificate).publicKey, jwt.signature)
-    if (!isSigned) throw new NotWorking('the published token keys', { status: 200, body: null }, 'do not fit the token of a signed-in account')
+      typeof certificate === 'string' &&
+      verify('sha256', Buffer.from(jwt.signedPart), new X509Certificate(certificate).publicKey, jwt.signature)
+    if (!isSigned) {
+      const said = 'do not fit the token of a signed-in account'
+      throw new NotWorking('the published token keys', { status: 200, body: null }, said)
+    }
     await must('the renewal of a session', renew(refreshToken))
     // The expired token below differs from this one in its time alone.
     const signed = (changes, key = idTokenKey.privateKey) => signJwt(header, { ...claims, ...changes }, key)

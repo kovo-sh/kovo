@@ -7,9 +7,8 @@
 //
 // The web key is no secret: it stands in every page of such an app (https://firebase.google.com/docs/projects/api-keys). A key
 // of the user's service account never belongs here. No message repeats the web key or a password.
-import { CHECK_ACCOUNT } from '../assets/lab-firebase/check.mjs'
 import { OWN_HOSTS, SHARED_HOSTS } from '../assets/lab-firebase/hosts.mjs'
-import { firstUsers } from '../assets/lab-firebase/users.mjs'
+import { CHECK_ACCOUNT, firstUsers } from '../assets/lab-firebase/users.mjs'
 import { isHostName, readManifestObject } from './lab-repo-config.mjs'
 
 /**
@@ -106,7 +105,8 @@ function readAccounts(listed) {
     } catch (error) {
       return invalid(`${at} is one that Firebase refuses (${String(error?.message).split(' is not valid: ').at(-1)})`)
     }
-    if (first.email === CHECK_ACCOUNT.email || id === CHECK_ACCOUNT.localId) return invalid(`${at} is an account Kovo keeps for its own check`)
+    if (first.email === CHECK_ACCOUNT.email || id === CHECK_ACCOUNT.localId)
+      return invalid(`${at} is an account Kovo keeps for its own check`)
     if (accounts.some(other => other.email === first.email || (id !== undefined && other.localId === id)))
       return invalid(`.accounts has the \`email\` or the \`id\` of accounts[${i}] twice`)
     accounts.push(first)

@@ -390,7 +390,8 @@ async function bootLab(ctx, input, secrets, egress) {
   if (extPlace.kind === 'failed') return failed('start', 'kovo', [], extPlace.reason)
   const routes = [...(await fakeVendorRoutes(repoDir, vendors, emulate.probes)), ...idpRoutes]
   const appHosts = Object.keys(model.services).map(service => labAlias(project, service))
-  const transparent = withFirebaseFiles(planTransparentMode(input.home, project, routes, ctx.now()), firebase, { appHosts, signIn: signInFile })
+  const leading = planTransparentMode(input.home, project, routes, ctx.now())
+  const transparent = withFirebaseFiles(leading, firebase, { appHosts, signIn: signInFile })
   const own = { origin: targets[0].origin, inRepo: path => engineJoin(labRoot, path.split('/')) }
   const named = withLabNames(aliasesOverride(targets), model, s => labAlias(project, s))
   const standIns = withStandInData(withSeedHash(withLabImages(named, model, names), repoDir, sidecars), model, sidecars)

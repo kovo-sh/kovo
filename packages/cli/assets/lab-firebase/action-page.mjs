@@ -26,11 +26,12 @@ function page(status, code, title, content) {
   }
 }
 
-/** The end of a link: on to the app at once, with a button for whoever reads it. @param {string} title @param {string | null} next */
-const done = (title, next) =>
-  next === null
-    ? page(200, 'OK', title, '<p>You can close this page.</p>')
-    : page(200, 'OK', title, `<meta http-equiv="refresh" content="0; url=${escaped(next)}">\n<p><a href="${escaped(next)}">Continue</a></p>`)
+/** The end of a link: on to the app at once, with a link for whoever reads it. @param {string} title @param {string | null} next */
+function done(title, next) {
+  if (next === null) return page(200, 'OK', title, '<p>You can close this page.</p>')
+  const to = escaped(next)
+  return page(200, 'OK', title, `<meta http-equiv="refresh" content="0; url=${to}">\n<p><a href="${to}">Continue</a></p>`)
+}
 
 /** @param {string} email @param {string | null} problem @param {string} code */
 const passwordForm = (email, problem, code) =>

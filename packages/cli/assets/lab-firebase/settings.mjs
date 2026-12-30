@@ -6,9 +6,10 @@
 //     "smtp": { "host": "mock-smtp", "port": 2525 }, "google": { "issuer": "https://idp.test", "clientId": "app-a" },
 //     "webKey": "AIza...", "authDomain": "app-a.firebaseapp.com", "accountFile": "/app/service-account.json",
 //     "googleStandIn": { "host": "kovo-ext", "port": 8080 } }
-// `webKey`: the app's own, which stands in every page of it; without one the lab makes one. `authDomain`: where mailed links
-// lead. `accountFile`: a copy of the service account key for the app's server. `googleStandIn`: gets what is asked at Google's
-// shared hosts (`hosts.mjs`) and is not this service's. Only `project`, `dataDir` and `listen` must be there. `accounts` counts at a lab's first start only.
+// `webKey`: the app's own, which stands in every page of it; without one the lab makes one. `authDomain`: where mailed
+// links lead. `accountFile`: a copy of the service account key for the app's server. `googleStandIn`: gets what is
+// asked at Google's shared hosts (`hosts.mjs`) and is not this service's. Only `project`, `dataDir` and `listen` must
+// be there. `accounts` counts at a lab's first start only.
 import { isObject } from './answers.mjs'
 import { readJsonFile } from './files.mjs'
 

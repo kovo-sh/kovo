@@ -1,8 +1,9 @@
-// A strict Firebase sign-in service for a Kovo lab: it answers the calls of the real one (`identitytoolkit`, `securetoken`)
-// as recorded in `tests/fixtures/firebase-expected.json`, so an app that signs its users in with Firebase runs without a
-// Google account. The app keeps calling Google's host names; the lab leads them here, with a certificate the app trusts.
-// Mailed links open a page of its own on the project's `authDomain`. Any other address answers 404, or goes to the lab's
-// stand-in for Google where the host is shared with it (`hosts.mjs`): this file is the one place that splits them. Start: `node server.mjs <settings.json>` (`settings.mjs`). The log names calls and
+// A strict Firebase sign-in service for a Kovo lab: it answers the calls of the real one (`identitytoolkit`,
+// `securetoken`) as recorded in `tests/fixtures/firebase-expected.json`, so an app that signs its users in with
+// Firebase runs without a Google account. The app keeps calling Google's host names; the lab leads them here, with a
+// certificate the app trusts. Mailed links open a page of its own on the project's `authDomain`. Any other address
+// answers 404, or goes to the lab's stand-in for Google where the host is shared with it (`hosts.mjs`): this file is
+// the one place that splits them. Start: `node server.mjs <settings.json>` (`settings.mjs`). The log names calls and
 // answers, never a key, a password, a token or an address.
 import { mkdirSync, readFileSync, realpathSync } from 'node:fs'
 import https from 'node:https'

@@ -6,7 +6,8 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { CHECK_ACCOUNT, checkService } from '../packages/cli/assets/lab-firebase/check.mjs'
+import { checkService } from '../packages/cli/assets/lab-firebase/check.mjs'
+import { CHECK_ACCOUNT } from '../packages/cli/assets/lab-firebase/users.mjs'
 import { startRig } from './helpers/lab-firebase-rig.mjs'
 
 /** The service's own way to ask, without the lab's gate. `tamper(question, reply)` may change what comes back. */

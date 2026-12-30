@@ -73,15 +73,15 @@ An app that reads the key from a variable of its own gets it from that file when
 ## Mail
 
 Mail to reset a password, to confirm an address and to sign in goes to the lab's mail catcher:
-`kovo lab mail --to <address> --latest --json`. Its links open in the lab, on a small page of Kovo's own at `authDomain`. That page does what the
-link says and goes on to the address the app named (`url` in the app's code), if that is the app's own address in the lab. Firebase
-refuses to send a link that leads anywhere else (`auth/unauthorized-continue-uri`): if the app builds that address from a
-setting, set it to the lab's address of the app (`kovo lab boot --plan`).
+`kovo lab mail --to <address> --latest --json`. Its links open in the lab, on a small page of Kovo's own at `authDomain`. That page does
+what the link says and goes on to the address the app named (`url` in the app's code), if that is the app's own address in the lab.
+Firebase refuses to send a link that leads anywhere else (`auth/unauthorized-continue-uri`): if the app builds that address from a
+setting, set it to the lab's address of the app (`kovo lab boot --plan --service web --port 3000 --json` says it before the first boot).
 
 ## What the lab does not have
 
-Sign-in with Google and other providers, by phone and with a second factor, and App Check. The ready message lists them, and the
-scan does not test them. **Firestore, the Realtime Database, Storage and Functions are not part of it.** When the app needs one, run Google's
+Sign-in with Google and other providers, by phone and with a second factor, and App Check. The ready message lists them, and the scan does
+not test them. **Firestore, the Realtime Database, Storage and Functions are not part of it.** When the app needs one, run Google's
 emulator for it as "Firebase" in `kovo guide external-services` says, with the same project id, and leave its `auth` emulator out.
 
 A call that the service does not know is refused with `UNEXPECTED_PARAMETER` or `404`. `kovo lab logs kovo-firebase --json` shows

@@ -49,9 +49,9 @@ API, a payment provider without a fake, an AI model), add an entry to `.kovo/lab
 ```
 
 `why` is a word of your own: `off` for one you switched off, `unsupported` for one nothing in the lab can stand in for. Do not list
-what is in `vendors`, `signIn`, `externalServices`, the `supabase` or the `firebase` block: Kovo reports those itself. The ready message, `data.vendors`
-(`use` is `not_covered`) and the scan's `report.md` then name each as untested. When the app's main purpose is on the list, tell the
-user before the scan.
+what is in `vendors`, `signIn`, `externalServices`, the `supabase` or the `firebase` block: Kovo reports those itself. The ready
+message, `data.vendors` (`use` is `not_covered`) and the scan's `report.md` then name each as untested. When the app's main purpose is
+on the list, tell the user before the scan.
 
 **The app's own public URL** (such as `APP_URL`, `FRONTEND_URL` or `NEXTAUTH_URL`) must be the address Kovo opens, or
 sign-in redirects, cookies and links lead away from the lab. Ask Kovo for that address before the first boot, with the
@@ -193,8 +193,8 @@ clone:
 - Seed files the lab file runs, such as `seed.sql` or `seed.sh` for test data (committed). With Kovo's Supabase, list a
   lab-only `.kovo/seed.sql` in `supabase.seed` of `lab.json` as `../.kovo/seed.sql`, its path from the `supabase` folder.
 - `emulate.config.json`: the Emulate seed, if the app uses Emulate (committed). Kovo writes `emulate/` next to it.
-- `lab.json`: vendor choices, the `supabase` and `firebase` blocks, the real external services the app still needs and what the lab does not have
-  (committed).
+- `lab.json`: vendor choices, the `supabase` and `firebase` blocks, the real external services the app still needs and what the lab
+  does not have (committed).
 - `.env.example`: the variable names from `.env` with empty values, so the next person knows what to fill in
   (committed).
 - `.env`: secrets and test-mode keys for real services, and nothing else. **Never committed.**

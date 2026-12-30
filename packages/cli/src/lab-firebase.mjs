@@ -106,8 +106,8 @@ export function withFirebaseFiles(transparent, firebase, { appHosts, signIn }) {
 /** @returns {{ path: string, content: string }[]} */
 function programFiles() {
   const assets = new URL('../assets/', import.meta.url)
-  const paths = PROGRAM.flatMap(path =>
-    path.endsWith('.mjs') ? [path] : readdirSync(new URL(path, assets)).filter(name => name.endsWith('.mjs')).sort().map(name => `${path}/${name}`))
+  const inFolder = path => readdirSync(new URL(path, assets)).filter(name => name.endsWith('.mjs')).sort().map(name => `${path}/${name}`)
+  const paths = PROGRAM.flatMap(path => (path.endsWith('.mjs') ? [path] : inFolder(path)))
   return paths.map(path => ({ path: `firebase/${path}`, content: readFileSync(new URL(path, assets), 'utf8') }))
 }
 
