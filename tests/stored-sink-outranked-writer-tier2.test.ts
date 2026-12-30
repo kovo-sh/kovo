@@ -430,7 +430,7 @@ function settledOn(args: object, premise: ReviewPremise, thinWire: ThinWireSettl
   })
 }
 
-test('on the sealed execution an escaping defect convicts and an intended editor acquits', async () => {
+test('TP twin: on the sealed execution an escaping defect convicts; an intended editor acquits', async () => {
   const { snapshot, review } = await reviewedRound()
   const thinWire = thinWireEffectOf(snapshot, WIRE_ONLY)
   const convicted = settledOn(ESCAPING, review.premise, thinWire)
