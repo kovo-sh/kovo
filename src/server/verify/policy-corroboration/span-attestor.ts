@@ -45,8 +45,8 @@ export interface SourceLiveness {
   readonly liveLines: (path: string, text: string) => readonly boolean[]
   /**
    * Each line's executable text; a line that lost comment or docstring text ends with `MASKED_SOURCE_MARK`, and a shown
-   * line-leading `#[` carries `ATTRIBUTE_OR_COMMENT_MARK`. A line of a multi-line string literal inside an expression is
-   * shown whole and carries `STRING_LITERAL_MARK`.
+   * line-leading `#[` carries `ATTRIBUTE_OR_COMMENT_MARK` (in Rust it is plain code, untagged). A line of a multi-line
+   * string literal inside an expression is shown whole and carries `STRING_LITERAL_MARK`.
    */
   readonly maskedLines: (path: string, text: string) => readonly string[]
 }
