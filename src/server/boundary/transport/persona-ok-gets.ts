@@ -32,6 +32,12 @@ export interface WitnessedGet {
 /** What a death-corroboration walk learned from a page that did not show a live session. */
 export type WalkOutcome = Extract<LivenessProbeOutcome, 'dead' | 'as_signed_out'>
 
+/** `once` = asked before an earlier caller gave up (the page may have healed since); `again` = and asked once more. */
+export interface RememberedOutcome {
+  readonly verdict: WalkOutcome
+  readonly asked: 'once' | 'again'
+}
+
 /** The route part of a stored `livenessKey` (its exact query cut off). */
 const routeKeyOf = (key: string, t: LivenessTemplate): string =>
   key.slice(0, key.length - searchOf(t.pathAndQuery).length)
@@ -40,10 +46,10 @@ export class PersonaWitnessStore {
   /** `livenessKey` -> witnessed GET, in the order of the last `2xx` (oldest first). */
   private readonly gets = new Map<string, WitnessedGet>()
   /**
-   * Persona key -> `livenessKey` -> answer of the persona's unfinished death-corroboration walk (its caller gave up), so
-   * the next refusal asks only the pages still open. Dropped once the persona shows life or the walk ends.
+   * Persona key -> `livenessKey` -> newest answer of the persona's unfinished death-corroboration walk (its caller gave
+   * up), so the next refusal goes on where it stopped. Dropped once the persona shows life or the walk ends.
    */
-  private readonly walkOutcomes = new Map<string, Map<string, WalkOutcome>>()
+  private readonly walkOutcomes = new Map<string, Map<string, RememberedOutcome>>()
 
   /** Record the `2xx` of `x`. `false` = the full budget lost a witness (`x` itself, or the one it displaced). */
   recordOk(x: CustodyExchange): boolean {
@@ -78,13 +84,15 @@ export class PersonaWitnessStore {
     this.gets.set(key, { ...known, status: 'ok' })
   }
 
+  /** A walk asks each page at most once per refusal, so a second answer comes from a later refusal. */
   recordWalkOutcome(personaKey: string, key: string, verdict: WalkOutcome): void {
-    const walk = this.walkOutcomes.get(personaKey) ?? new Map<string, WalkOutcome>()
-    this.walkOutcomes.set(personaKey, walk.set(key, verdict))
+    const walk = this.walkOutcomes.get(personaKey) ?? new Map<string, RememberedOutcome>()
+    const asked = walk.has(key) ? 'again' : 'once'
+    this.walkOutcomes.set(personaKey, walk.set(key, { verdict, asked }))
   }
 
-  /** What the persona's unfinished walk already learned from `key` (`undefined` = still to ask). */
-  walkOutcomeOf(personaKey: string, key: string): WalkOutcome | undefined {
+  /** What the persona's unfinished walk already learned from `key` (`undefined` = not asked yet). */
+  walkOutcomeOf(personaKey: string, key: string): RememberedOutcome | undefined {
     return this.walkOutcomes.get(personaKey)?.get(key)
   }
 
