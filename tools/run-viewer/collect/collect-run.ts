@@ -5,7 +5,8 @@
  * Two source layouts: Kovo's data folder itself, or a benchmark folder with result files beside `data/`. The copy always
  * has the data folder's layout with the result files next to the run database.
  *
- * The source is only ever read, and SQLite never opens a file in it. Text is cleaned in a private work folder on the
+ * The source is only ever read, and SQLite never changes a file in it. Whatever can be known to fail (logins that do not
+ * load, a file that may not be read) is looked at in place first, before the whole database is copied. Text is cleaned in a private work folder on the
  * source machine, so the destination never holds uncleaned text, not even in staging.
  */
 import {
@@ -22,7 +23,9 @@ import {
 import { dirname, join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { renameDurable } from '../../../scripts/lib/atomic-write.mts'
+import { kovoCredentialsDir } from '../../../src/server/core/config/kovo-paths.ts'
 import { parseRunId } from '../../../src/server/core/ids/custody-ids.ts'
+import { RedactionUnavailableError } from '../../../src/server/core/result/stage-result.ts'
 import { type NamedSecret, redact, redactExactValues } from '../../../src/server/redact.ts'
 import { verifyStoreSchema } from '../../../src/server/storage/store-facade-schema.ts'
 import { openReadOnlySqlite } from '../../../src/server/storage/sqlite-read-only.ts'
@@ -35,7 +38,16 @@ import {
   recordedFacts,
   withFacts,
 } from '../server/run-index.ts'
+import { openUntouched } from '../server/open-untouched.ts'
 import { LOGIN_COLUMNS, loadRunLogins } from '../server/run-logins.ts'
+import {
+  type FailureStamp,
+  isSameStamp,
+  isUnchanged,
+  type SourceState,
+  sourceState,
+  stampOf,
+} from './failure-stamp.ts'
 import {
   CollectionBusyError,
   type ManifestEntry,
@@ -57,6 +69,7 @@ import {
   snapshotSqlite,
 } from './redact-copy.ts'
 import {
+  checkRegularFile,
   CLEANED_MARKER,
   DENIED_DIRS,
   isLockFile,
@@ -129,22 +142,50 @@ export const hasEnded = (source: string, status: string): boolean =>
   isTerminalRunStatus(status) ||
   (status !== 'running' && isPlain(join(source, RUN_ENDED_FILE), 'file'))
 
+const pathIn = (error: unknown): string | null =>
+  error instanceof Error && 'path' in error && typeof error.path === 'string' ? error.path : null
+
 /** A failure whose `reason` is safe to list: no path, no saved text. */
 class NotCopied extends Error {
   readonly reason: string
-  constructor(reason: string, cause: unknown) {
+  /** The file or folder it stopped at, when that is known. */
+  readonly blockedBy: string | null
+  constructor(reason: string, cause: unknown, file: string | null = null) {
     super(messageOf(cause), { cause })
     this.reason = reason
+    this.blockedBy = pathIn(cause) ?? file
   }
 }
 
-function attemptOr<T>(reason: string, fn: () => T): T {
+/** `file`: the one `fn` is about. */
+function attemptOr<T>(reason: string, fn: () => T, file: string | null = null): T {
   try {
     return fn()
   } catch (error) {
     if (error instanceof NotCopied || error instanceof Refusal) throw error
-    throw new NotCopied(reason, error)
+    throw new NotCopied(reason, error, file)
   }
+}
+
+const DB_UNREADABLE = 'run database could not be read'
+const COPY_FAILED = 'the copy failed'
+
+const MACHINE_ERRORS: ReadonlySet<unknown> = new Set([
+  ...['ENOSPC', 'EDQUOT', 'EMFILE', 'ENFILE', 'ENOMEM', 'EIO', 'EROFS'],
+])
+/** SQLite's primary result codes BUSY, NOMEM, IOERR and FULL. */
+const SQLITE_MACHINE_ERRORS: ReadonlySet<number> = new Set([5, 7, 10, 13])
+
+/** Whether the machine failed rather than the run, such as a full disk: the same files may go through next time. */
+function isMachineFailure(error: unknown): boolean {
+  if (!(error instanceof Error)) return false
+  if (error instanceof RedactionUnavailableError)
+    return error.failures.some(({ transient }) => transient)
+  if ('code' in error && MACHINE_ERRORS.has(error.code)) return true
+  if ('errcode' in error && typeof error.errcode === 'number')
+    // The low byte of an extended code is the primary one.
+    return SQLITE_MACHINE_ERRORS.has(error.errcode & 0xff)
+  return isMachineFailure(error.cause)
 }
 
 function dataDirOf(source: string): string {
@@ -193,51 +234,55 @@ interface RunFacts {
 }
 
 /** `source`: the folder with the run's result files. */
-function readRunFacts(dbPath: string, wanted: string | null, source: string): RunFacts {
-  const db = openReadOnlySqlite(dbPath)
-  try {
-    if (!isCurrentFormat(db)) throw olderFormat()
-    // `*`: a column this run's Kovo did not have yet reads as not recorded.
-    const rows = db.prepare('SELECT * FROM runs').all()
-    if (wanted === null && rows.length !== 1)
-      throw new Refusal(`the folder holds ${rows.length} runs; name one with --run-id`)
-    const row = wanted === null ? rows[0] : rows.find(({ id }) => id === wanted)
-    const runId = parseRunId(row?.id)
-    if (row === undefined || runId === null) throw new Refusal('the folder does not hold this run')
-    const sessions = db.prepare('SELECT run_id, session_id FROM assignments').all()
-    const sessionsOf = (own: boolean) =>
-      new Set(sessions.filter(s => (s.run_id === runId) === own).map(s => String(s.session_id)))
-    const number = (value: unknown) => (typeof value === 'number' ? value : null)
-    return {
-      runId,
-      projectId: String(row.project_id),
-      status: String(row.status),
-      startedAt: number(row.created_at),
-      spentUsd: number(row.spent_usd),
-      recorded: recordedFacts(db, runId, source),
-      shared: rows.length > 1,
-      sessionIds: sessionsOf(true),
-      otherRunIds: rows.map(({ id }) => String(id)).filter(id => id !== runId),
-      otherSessionIds: sessionsOf(false),
-    }
-  } finally {
-    db.close()
+function readRunFacts(db: DatabaseSync, wanted: string | null, source: string): RunFacts {
+  if (!isCurrentFormat(db)) throw olderFormat()
+  // `*`: a column this run's Kovo did not have yet reads as not recorded.
+  const rows = db.prepare('SELECT * FROM runs').all()
+  if (wanted === null && rows.length !== 1)
+    throw new Refusal(`the folder holds ${rows.length} runs; name one with --run-id`)
+  const row = wanted === null ? rows[0] : rows.find(({ id }) => id === wanted)
+  const runId = parseRunId(row?.id)
+  if (row === undefined || runId === null) throw new Refusal('the folder does not hold this run')
+  const sessions = db.prepare('SELECT run_id, session_id FROM assignments').all()
+  const sessionsOf = (own: boolean) =>
+    new Set(sessions.filter(s => (s.run_id === runId) === own).map(s => String(s.session_id)))
+  const number = (value: unknown) => (typeof value === 'number' ? value : null)
+  return {
+    runId,
+    projectId: String(row.project_id),
+    status: String(row.status),
+    startedAt: number(row.created_at),
+    spentUsd: number(row.spent_usd),
+    recorded: recordedFacts(db, runId, source),
+    shared: rows.length > 1,
+    sessionIds: sessionsOf(true),
+    otherRunIds: rows.map(({ id }) => String(id)).filter(id => id !== runId),
+    otherSessionIds: sessionsOf(false),
   }
 }
 
-/** The run's test logins, read in place: the work copy of the database is joined to the source's own logins folder. */
-function loadLogins(work: string, dataDir: string, run: RunFacts): readonly NamedSecret[] {
-  const db = openReadOnlySqlite(join(work, RUN_DB))
-  try {
-    if (isOlderFormat(db)) throw olderFormat()
-    attemptOr('run database is damaged or from a newer Kovo version', () => refuseNewerFormat(db))
-    const { runId: id, projectId } = run
-    return attemptOr('logins could not be loaded', () =>
-      loadRunLogins(db, dataDir, { id, projectId }, 'run collection'),
-    )
-  } finally {
-    db.close()
-  }
+/** The run's test logins, read in place: `db`, the run's database or a copy, is joined to the source's logins folder. */
+function loadLogins(db: DatabaseSync, dataDir: string, run: RunFacts): readonly NamedSecret[] {
+  if (isOlderFormat(db)) throw olderFormat()
+  attemptOr('run database is damaged or from a newer Kovo version', () => refuseNewerFormat(db))
+  const { runId: id, projectId } = run
+  return attemptOr('logins could not be loaded', () =>
+    loadRunLogins(db, dataDir, { id, projectId }, 'run collection'),
+  )
+}
+
+interface Snapshot {
+  readonly run: RunFacts
+  readonly secrets: readonly NamedSecret[]
+}
+
+/** Copy the run's database into `work`, and read from that copy alone what cleaning it takes. */
+function takeSnapshot(work: string, { source, dataDir }: Places, runId: string): Snapshot {
+  const copy = join(work, RUN_DB)
+  attemptOr(DB_UNREADABLE, () => snapshotSqlite(join(dataDir, RUN_DB), copy))
+  using db = attemptOr(DB_UNREADABLE, () => openReadOnlySqlite(copy))
+  const run = attemptOr(DB_UNREADABLE, () => readRunFacts(db, runId, source))
+  return { run, secrets: loadLogins(db, dataDir, run) }
 }
 
 interface SourceFile {
@@ -294,9 +339,12 @@ function writeOwnerOnly(path: string, bytes: Uint8Array | string): void {
   chmodSync(path, 0o600)
 }
 
+const isNamedAfterLogin = ({ to }: SourceFile, secrets: readonly NamedSecret[]): boolean =>
+  redactExactValues(to, secrets) !== to
+
 /** Clean one source file into `staging`; false when it holds something that cannot be cleaned. */
 function stageFile(file: SourceFile, staging: string, work: string, cleaner: Cleaner): boolean {
-  if (redactExactValues(file.to, cleaner.secrets) !== file.to) return false
+  if (isNamedAfterLogin(file, cleaner.secrets)) return false
   const target = join(staging, file.to)
   const bytes = readRegularFile(file.from)
   if (bytes.subarray(0, SQLITE_MAGIC.length).equals(SQLITE_MAGIC)) {
@@ -322,6 +370,20 @@ interface Places {
   readonly workRoot: string
 }
 
+const sourceFiles = ({ source, dataDir, workRoot }: Places, run: RunFacts): SourceFile[] => [
+  ...transcriptFiles(dataDir, run),
+  ...workingFiles(join(dataDir, 'scratch', run.runId), join('scratch', run.runId)),
+  ...workingFiles(join(dataDir, 'artifacts', run.runId), join('artifacts', run.runId)),
+  ...resultFiles(source, workRoot, run),
+]
+
+/** Throws when a file {@link stageRun} is going to read may not be read. */
+function checkReadable(places: Places, run: RunFacts, secrets: readonly NamedSecret[]): void {
+  for (const file of attemptOr(COPY_FAILED, () => sourceFiles(places, run)))
+    if (!isNamedAfterLogin(file, secrets))
+      attemptOr(COPY_FAILED, () => checkRegularFile(file.from), file.from)
+}
+
 /** Build the cleaned copy in `staging`; returns the working files left behind. */
 function stageRun(
   staging: string,
@@ -331,16 +393,12 @@ function stageRun(
   cleaner: Cleaner,
 ): string[] {
   const omitted: string[] = []
-  const files = [
-    ...transcriptFiles(places.dataDir, run),
-    ...workingFiles(join(places.dataDir, 'scratch', run.runId), join('scratch', run.runId)),
-    ...workingFiles(join(places.dataDir, 'artifacts', run.runId), join('artifacts', run.runId)),
-    ...resultFiles(places.source, places.workRoot, run),
-  ]
-  for (const file of files) {
-    if (stageFile(file, staging, work, cleaner)) continue
-    if (file.need === 'required')
-      throw new Error('a transcript or result file is not readable text')
+  for (const file of sourceFiles(places, run)) {
+    if (attemptOr(COPY_FAILED, () => stageFile(file, staging, work, cleaner), file.from)) continue
+    if (file.need === 'required') {
+      const why = 'a transcript or result file is not readable text'
+      throw new NotCopied(COPY_FAILED, why, file.from)
+    }
     omitted.push(redactExactValues(file.to, cleaner.secrets))
   }
   cleanSqlite(join(work, RUN_DB), cleaner, run.shared ? run.runId : null)
@@ -370,21 +428,25 @@ function recordNotCopied(
   runId: string,
   run: RunFacts | null,
   failure: NotCopied,
+  stamp: FailureStamp | undefined,
 ): CollectResult {
   const { reason } = failure
   const listed = readManifest(dest).runs[runId]
   if (listed?.status === 'collected')
     return { status: 'already_collected', runId, path: join(dest, 'runs', runId) }
-  const isListed =
+  const earlier =
     listed?.status === 'not_copied' && listed.reason === reason && listed.from === request.from
-  if (reason !== OLDER_FORMAT && !isListed)
+      ? listed
+      : null
+  if (reason !== OLDER_FORMAT && !(earlier && isSameStamp(earlier.failure, stamp)))
     recordRun(dest, {
       status: 'not_copied',
       runId,
       from: request.from,
       ...labelsOf(request, run, text => redact(text)),
       reason,
-      recordedAt: new Date().toISOString(),
+      recordedAt: earlier?.recordedAt ?? new Date().toISOString(),
+      failure: stamp,
     })
   return { status: 'not_copied', runId, reason, detail: redact(failure.message) }
 }
@@ -457,37 +519,71 @@ function alreadyCollected(dest: string, request: CollectRequest, run: RunFacts):
   return { status: 'already_collected', runId, path }
 }
 
+const stateOf = (dataDir: string): SourceState =>
+  sourceState(join(dataDir, RUN_DB), kovoCredentialsDir(dataDir))
+
+/** What a sweep says of a failure it did not try again. */
+export const UNCHANGED = 'nothing it failed on has changed since'
+
+/** Whether collecting the run in `dataDir` again would only fail as it did before. */
+export const isUnchangedIn = (dataDir: string, failed: FailureStamp): boolean =>
+  isUnchanged(failed, join(dataDir, RUN_DB), kovoCredentialsDir(dataDir))
+
+/** None for a machine's failure, and for one at a path that would itself have to be cleaned: both are tried again. */
+function stampFor(
+  failure: NotCopied,
+  before: SourceState,
+  secrets: readonly NamedSecret[],
+): FailureStamp | undefined {
+  const { blockedBy } = failure
+  if (isMachineFailure(failure)) return undefined
+  if (blockedBy !== null && redact(blockedBy, secrets) !== blockedBy) return undefined
+  return stampOf(before, blockedBy)
+}
+
 function collectInto(dest: string, source: string, request: CollectRequest, work: string) {
   const dataDir = dataDirOf(source)
   const places = { source, dataDir, workRoot: realTarget(request.workRoot) }
-  const workDb = join(work, RUN_DB)
+  const before = stateOf(dataDir)
+  const isCopied = ({ runId }: RunFacts) => existsSync(join(dest, 'runs', runId))
+  const notFinished = ({ runId, status }: RunFacts) =>
+    refusal(runId, `the run is not finished (${status})`)
+  let run: RunFacts | null = null
+  let secrets: readonly NamedSecret[] = []
   try {
-    const run = attemptOr('run database could not be read', () => {
-      snapshotSqlite(join(dataDir, RUN_DB), workDb)
-      return readRunFacts(workDb, request.runId, source)
-    })
-    if (!hasEnded(source, run.status))
-      return refusal(run.runId, `the run is not finished (${run.status})`)
-    return withCollectionLock(dest, () => {
-      if (existsSync(join(dest, 'runs', run.runId))) return alreadyCollected(dest, request, run)
-      try {
-        const secrets = loadLogins(work, dataDir, run)
-        return attemptOr('the copy failed', () =>
-          deliver(dest, request, work, places, run, secrets),
-        )
-      } catch (error) {
-        if (!(error instanceof NotCopied)) throw error
-        return recordNotCopied(dest, request, run.runId, run, error)
-      }
-    })
+    {
+      using opened = attemptOr(DB_UNREADABLE, () =>
+        openUntouched(join(dataDir, RUN_DB), places.workRoot),
+      )
+      const found = attemptOr(DB_UNREADABLE, () => readRunFacts(opened.db, request.runId, source))
+      run = found
+      if (!hasEnded(source, found.status)) return notFinished(found)
+      if (isCopied(found))
+        return withCollectionLock(dest, () => alreadyCollected(dest, request, found))
+      secrets = loadLogins(opened.db, dataDir, found)
+      checkReadable(places, found, secrets)
+    }
+    // Only what the copy itself says counts from here on, should the run have changed since.
+    const copied = takeSnapshot(work, places, run.runId)
+    run = copied.run
+    secrets = copied.secrets
+    if (!hasEnded(source, copied.run.status)) return notFinished(copied.run)
+    return withCollectionLock(dest, () =>
+      isCopied(copied.run)
+        ? alreadyCollected(dest, request, copied.run)
+        : attemptOr(COPY_FAILED, () =>
+            deliver(dest, request, work, places, copied.run, copied.secrets),
+          ),
+    )
   } catch (error) {
     if (!(error instanceof NotCopied)) throw error
-    const { runId } = request
+    const runId = run?.runId ?? request.runId
     if (runId === null) {
       const hint = error.reason === OLDER_FORMAT ? '' : '; name the run with --run-id to list it'
       return refusal(null, `${error.reason}${hint}`)
     }
-    return withCollectionLock(dest, () => recordNotCopied(dest, request, runId, null, error))
+    const stamp = stampFor(error, before, secrets)
+    return withCollectionLock(dest, () => recordNotCopied(dest, request, runId, run, error, stamp))
   }
 }
 
@@ -523,32 +619,57 @@ export function collectRun(request: CollectRequest): CollectResult {
 
 /**
  * Add the report of a run that was collected without one, cleaned like the rest: to its copy, or when that is no longer
- * here, at {@link lateReportPath}. The copy is not made again. Returns whether there was a report to add.
+ * here, at {@link lateReportPath}. The copy is not made again. Returns whether there was a report to add, and throws when it
+ * could not be. `failed` is what the list says of an earlier failure: it is not repeated until something has changed.
  */
 export function addLateReport({
   source,
   dest,
   runId,
   workRoot,
-}: Pick<CollectRequest, 'source' | 'dest' | 'workRoot'> & { readonly runId: string }): boolean {
+  failed,
+}: Pick<CollectRequest, 'source' | 'dest' | 'workRoot'> & {
+  readonly runId: string
+  readonly failed: FailureStamp | undefined
+}): boolean {
   const from = findReportNaming(realpathSync(source), runId, realTarget(workRoot))
   if (from === null) return false
+  const dataDir = dataDirOf(source)
+  if (failed?.blockedBy?.path === from && isUnchangedIn(dataDir, failed))
+    throw new Error(UNCHANGED)
+  const before = stateOf(dataDir)
+  let secrets: readonly NamedSecret[] = []
   mkdirSync(workRoot, { recursive: true, mode: 0o700 })
   const work = mkdtempSync(join(workRoot, 'kovo-report-'))
   try {
-    const dataDir = dataDirOf(source)
-    snapshotSqlite(join(dataDir, RUN_DB), join(work, RUN_DB))
-    const run = readRunFacts(join(work, RUN_DB), runId, source)
-    const cleaner = cleanerFor(run, loadLogins(work, dataDir, run))
     const text = decodeText(readRegularFile(from))
     if (text === null) throw new Error('the report is not readable text')
-    const cleaned = cleanFileText(text, cleaner)
+    {
+      using opened = openUntouched(join(dataDir, RUN_DB), workRoot)
+      secrets = loadLogins(opened.db, dataDir, readRunFacts(opened.db, runId, source))
+    }
+    const copied = takeSnapshot(work, { source, dataDir, workRoot }, runId)
+    secrets = copied.secrets
+    const cleaned = cleanFileText(text, cleanerFor(copied.run, secrets))
     withCollectionLock(dest, () => {
       const copy = join('runs', runId)
       const to = existsSync(join(dest, copy)) ? join(copy, REPORT_FILE) : lateReportPath(runId)
       placeReport(dest, runId, to, cleaned)
     })
     return true
+  } catch (error) {
+    if (error instanceof CollectionBusyError) throw error
+    // Always about this report, so that another one is tried.
+    const failure = new NotCopied('the report could not be added', messageOf(error), from)
+    const stamp = isMachineFailure(error) ? undefined : stampFor(failure, before, secrets)
+    withCollectionLock(dest, () =>
+      updateRuns(dest, entry =>
+        entry.runId === runId && entry.status === 'collected'
+          ? { ...entry, reportFailure: stamp }
+          : entry,
+      ),
+    )
+    throw error
   } finally {
     rmSync(work, { recursive: true, force: true })
   }

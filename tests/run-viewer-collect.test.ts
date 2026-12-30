@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import {
+import fs, {
   chmodSync,
   copyFileSync,
   existsSync,
@@ -17,6 +17,7 @@ import {
   utimesSync,
   writeFileSync,
 } from 'node:fs'
+import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -25,7 +26,7 @@ import { createProjectPersona } from '../src/server/boundary/custody/vault.ts'
 import { openReadOnlySqlite } from '../src/server/storage/sqlite-read-only.ts'
 import { Store } from '../src/server/store.ts'
 import { collectRun, type CollectRequest } from '../tools/run-viewer/collect/collect-run.ts'
-import { type ManifestEntry, readManifest } from '../tools/run-viewer/collect/manifest.ts'
+import { type ManifestEntry, manifestPath, readManifest } from '../tools/run-viewer/collect/manifest.ts'
 import { cleanFileText, cleanText } from '../tools/run-viewer/collect/redact-copy.ts'
 import { sweepRoots } from '../tools/run-viewer/collect/sweep-runs.ts'
 
@@ -317,6 +318,181 @@ test('a run whose logins cannot be loaded is listed as not copied, then copied o
   write(join(logins, name!), LOGIN)
   assert.equal(collectRun(f.request).status, 'collected')
   assert.equal(readManifest(f.dest).runs[f.runId]?.status, 'collected')
+})
+
+/** Every file copied from now on, by its source; `snapshotSqlite` copies a database before it does anything else. */
+function watchCopies(t: TestContext, before: (from: string) => void = () => {}): string[] {
+  const copied: string[] = []
+  const real = fs.copyFileSync
+  const mock = t.mock.method(fs, 'copyFileSync', (...args: Parameters<typeof real>) => {
+    before(String(args[0]))
+    copied.push(String(args[0]))
+    real(...args)
+  })
+  syncBuiltinESMExports()
+  t.after(() => {
+    mock.mock.restore()
+    syncBuiltinESMExports()
+  })
+  return copied
+}
+
+/** Take the run's login away; returns what puts it back. */
+function hideLogin(data: string): () => void {
+  const logins = join(data, 'credentials')
+  const name = readdirSync(logins).find(file => readFileSync(join(logins, file), 'utf8') === LOGIN)!
+  rmSync(join(logins, name))
+  return () => write(join(logins, name), LOGIN)
+}
+
+/** Sweeps the folder holding the fixture's runs; returns each outcome with its detail. */
+function sweeper({ dest, workRoot }: CollectRequest, root: string) {
+  const checkReserve = () => ({
+    ...{ diskReserveReached: false, freeBytes: 1, minFreeBytes: 0, checkedAt: '' },
+  })
+  return () =>
+    [...sweepRoots({ roots: [root], dest, from: 'worker-1', workRoot, checkReserve })].map(
+      outcome => ({ status: outcome.status, detail: 'detail' in outcome ? outcome.detail : '' }),
+    )
+}
+const PASSED_OVER = /nothing it failed on has changed since$/
+
+/** Age every stamp in the list, as if an earlier collector had written it. */
+function asEarlierCollector(dest: string): void {
+  const list = readFileSync(manifestPath(dest), 'utf8')
+  assert.match(list, /"collectorVersion": \d+/)
+  writeFileSync(manifestPath(dest), list.replace(/"collectorVersion": \d+/g, '"collectorVersion": 0'))
+}
+
+test('missing logins or a file that may not be read stop a run before its database is copied', t => {
+  if (process.getuid?.() === 0) return t.skip('root reads every file')
+  const copied = watchCopies(t)
+  const breaks: ((f: Fixture) => void)[] = [
+    f => hideLogin(f.data),
+    f => chmodSync(join(f.data, 'scratch', f.runId, 'shared/facts.jsonl'), 0),
+    f => chmodSync(join(f.data, 'agent-sessions', `${f.sessionId}.sqlite`), 0),
+    f => chmodSync(join(f.source, 'summary.json'), 0),
+  ]
+  for (const damage of breaks) {
+    const f = fixture(t)
+    damage(f)
+    assert.equal(collectRun(f.request).status, 'not_copied')
+    assert.deepEqual(copied, [])
+    assertNoneCopied(f)
+    const entry = readManifest(f.dest).runs[f.runId]
+    // Known all the same, as the run itself could be read.
+    assert.equal(entry?.costUsd, 0.25)
+  }
+  const fine = fixture(t)
+  assert.equal(collectRun(fine.request).status, 'collected')
+  assert.ok(copied.includes(join(fine.data, 'kovo.sqlite')))
+})
+
+test('logins that go missing while the database is being copied still stop the run', t => {
+  const f = fixture(t)
+  watchCopies(t, from => {
+    if (from === join(f.data, 'kovo.sqlite'))
+      rmSync(join(f.data, 'credentials'), { recursive: true })
+  })
+  assert.equal(collectRun(f.request).status, 'not_copied')
+  assertNoneCopied(f)
+  assert.equal(notCopiedReason(f.dest, f.runId), 'logins could not be loaded')
+})
+
+test('a failed run is tried again only once its logins, its database, the closed file or the collector changed', t => {
+  if (process.getuid?.() === 0) return t.skip('root reads every file')
+  const f = fixture(t)
+  const sweep = sweeper(f.request, f.source)
+  const passedOver = () => {
+    const list = readFileSync(manifestPath(f.dest), 'utf8')
+    const [outcome] = sweep()
+    assert.equal(outcome?.status, 'not_copied')
+    assert.equal(readFileSync(manifestPath(f.dest), 'utf8'), list)
+    return PASSED_OVER.test(outcome.detail)
+  }
+  const restore = hideLogin(f.data)
+  const closed = join(f.data, 'scratch', f.runId, 'shared/facts.jsonl')
+  chmodSync(closed, 0)
+  assert.match(sweep()[0]!.detail, /keyring unavailable/)
+  assert.equal(passedOver(), true)
+
+  asEarlierCollector(f.dest)
+  assert.match(sweep()[0]!.detail, /keyring unavailable/)
+  assert.equal(passedOver(), true)
+
+  utimesSync(join(f.data, 'kovo.sqlite'), 1_000, 1_000)
+  assert.match(sweep()[0]!.detail, /keyring unavailable/)
+  assert.equal(passedOver(), true)
+
+  restore()
+  assert.match(sweep()[0]!.detail, /EACCES/)
+  assert.equal(passedOver(), true)
+
+  // Only its permissions change: neither its size nor its time of writing.
+  chmodSync(closed, 0o600)
+  assert.equal(sweep()[0]!.status, 'collected')
+  assert.ok(!readFileSync(manifestPath(f.dest), 'utf8').includes('collectorVersion'))
+})
+
+test('a run that failed because the disk was full is tried again though nothing about it changed', t => {
+  const f = fixture(t)
+  let isFull = true
+  watchCopies(t, () => {
+    if (isFull) throw Object.assign(new Error('no space left'), { code: 'ENOSPC', path: f.data })
+  })
+  const sweep = sweeper(f.request, f.source)
+  assert.deepEqual(sweep()[0], { status: 'not_copied', detail: 'no space left' })
+  isFull = false
+  assert.equal(sweep()[0]!.status, 'collected')
+})
+
+test('a late report that cannot be cleaned is not added, nor tried again until something changed', t => {
+  const f = deepRun(t)
+  const sweep = sweeper(f.request, join(f.app, '..'))
+  assert.equal(sweep()[0]!.status, 'collected')
+  const before = snapshot(join(f.dest, 'runs', f.runId))
+  const copied = watchCopies(t)
+  const restore = hideLogin(join(f.request.source, 'data'))
+  f.report(f.runId)
+  const failsAnew = (why: RegExp) => {
+    const [outcome] = sweep()
+    assert.equal(outcome?.status, 'not_copied')
+    assert.match(outcome.detail, why)
+    assert.match(sweep()[0]!.detail, PASSED_OVER)
+    assert.deepEqual(copied, [])
+    assert.deepEqual(snapshot(join(f.dest, 'runs', f.runId)), before)
+    assert.deepEqual(readdirSync(f.request.workRoot), [])
+  }
+  failsAnew(/keyring unavailable/)
+  asEarlierCollector(f.dest)
+  failsAnew(/keyring unavailable/)
+  // Another report, nearer to the run.
+  f.report(f.runId, join(f.app, 'white_box'))
+  failsAnew(/keyring unavailable/)
+
+  restore()
+  assert.equal(sweep()[0]!.status, 'already_collected')
+  assert.ok(!readFileSync(f.copied, 'utf8').includes(LOGIN))
+  const entry = readManifest(f.dest).runs[f.runId]
+  assert.ok(entry?.status === 'collected' && entry.hasReport && !entry.reportFailure)
+})
+
+test('a list written before failures were remembered is read as it is, and its failed runs are tried', t => {
+  const f = fixture(t)
+  const restore = hideLogin(f.data)
+  collectRun(f.request)
+  const list = JSON.parse(readFileSync(manifestPath(f.dest), 'utf8'))
+  delete list.runs[f.runId].failure
+  writeFileSync(manifestPath(f.dest), JSON.stringify(list))
+  assert.deepEqual(readManifest(f.dest), list)
+  const sweep = sweeper(f.request, f.source)
+  assert.match(sweep()[0]!.detail, /keyring unavailable/)
+  // The first failure keeps its date.
+  const entry = readManifest(f.dest).runs[f.runId]
+  assert.ok(entry?.status === 'not_copied' && entry.failure)
+  assert.equal(entry.recordedAt, list.runs[f.runId].recordedAt)
+  restore()
+  assert.equal(sweep()[0]!.status, 'collected')
 })
 
 test('a copy that fails midway leaves nothing behind but the reason', t => {

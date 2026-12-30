@@ -8,7 +8,6 @@ import {
   constants,
   copyFileSync,
   existsSync,
-  statSync,
 } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import {
@@ -27,6 +26,7 @@ import {
   scrubSensitiveSubtree,
   splitForRedaction,
 } from '../../../src/server/redact.ts'
+import { databaseState } from './failure-stamp.ts'
 
 export interface Cleaner {
   readonly secrets: readonly NamedSecret[]
@@ -454,25 +454,19 @@ export function cleanFileText(text: string, cleaner: Cleaner): string {
     : cleanPlainText(text, cleaner)
 }
 
-const fileStamp = (path: string): string => {
-  const stat = statSync(path, { throwIfNoEntry: false })
-  return stat ? `${stat.ino}:${stat.size}:${stat.mtimeMs}` : 'absent'
-}
-
 /**
  * Copy a SQLite file and its unmerged changes by bytes, then merge them in the copy. SQLite never opens the source: even
  * a read-only open updates an existing `-shm` file.
  */
 export function snapshotSqlite(source: string, copy: string): void {
   const parts = ['', '-wal', '-journal']
-  const stamps = () => parts.map(part => fileStamp(source + part)).join(' ')
-  const before = stamps()
+  const before = databaseState(source)
   for (const part of parts)
     if (existsSync(source + part)) {
       copyFileSync(source + part, copy + part, constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE)
       chmodSync(copy + part, 0o600) // a finished database may be read-only
     }
-  if (stamps() !== before) throw new Error('database changed while it was being copied')
+  if (databaseState(source) !== before) throw new Error('database changed while it was being copied')
   const db = new DatabaseSync(copy)
   try {
     db.exec('PRAGMA journal_mode = DELETE')

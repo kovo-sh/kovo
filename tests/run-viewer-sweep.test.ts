@@ -180,6 +180,13 @@ test('runs that cannot be copied are listed with the reason and do not stop the 
   const entry = runs[locked]
   assert.equal(entry?.status, 'not_copied')
   assert.equal(entry.reason, 'logins could not be loaded')
+
+  // Counted again, though not tried again.
+  const list = readFileSync(join(m.dest, 'manifest.json'), 'utf8')
+  const second = sweep(m)
+  assert.match(second.stdout, /not_copied: 2 \(logins could not be loaded: 1,/)
+  assert.match(second.stderr, /logins could not be loaded .*nothing it failed on has changed since$/m)
+  assert.equal(readFileSync(join(m.dest, 'manifest.json'), 'utf8'), list)
 })
 
 test('runs are found however deep a benchmark put them, and named after their place', t => {
@@ -424,7 +431,12 @@ test('copies are delivered to the shared machine and moved in there once', t => 
   assert.deepEqual([received.received, received.totalRuns, received.problems], [1, 1, []])
   const manifest = readManifest(shared.dest)
   assert.equal(manifest.runs[id]?.from, 'worker-1')
-  assert.equal(manifest.runs[locked]?.status, 'not_copied')
+  const failed = manifest.runs[locked]
+  assert.ok(failed?.status === 'not_copied')
+  // What it failed on is a matter of the worker's own files.
+  assert.equal(failed.failure, undefined)
+  const failedThere = readManifest(worker.dest).runs[locked]
+  assert.ok(failedThere?.status === 'not_copied' && failedThere.failure)
   assert.ok(manifest.machines['worker-1'])
   assert.deepEqual(
     snapshot(join(shared.dest, 'runs', id)).map(line => line.split(' ')[0]),
