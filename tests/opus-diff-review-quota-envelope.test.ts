@@ -483,6 +483,46 @@ test('a node without a Claude login fails over on its probe alone, and is used o
   assert.equal(await setup(), null, 'logged in and holding the head: ready')
 })
 
+test("a node reviews on the login its dispatched jobs source, probed once for all shards", async t => {
+  const s = sandbox(t, frame(false, PASS), 0)
+  const { repo: repoDir, base, head } = repo(s.dir)
+  const home = join(s.dir, 'home')
+  mkdirSync(join(home, '.config', 'kovo'), { recursive: true })
+  writeFileSync(
+    join(home, '.config', 'kovo', 'anthropic-env.sh'),
+    'export ANTHROPIC_BASE_URL=http://node-login\nexport ANTHROPIC_AUTH_TOKEN=test-token\n',
+  )
+  const ssh = join(s.dir, 'ssh')
+  const calls = join(s.dir, 'calls')
+  // Each call logs its script's kind and runs it under the node's own bare env (no login of the caller's).
+  writeFileSync(
+    ssh,
+    `#!/bin/bash\ncase "\${@: -1}" in *kovo-review-head*) echo probe;; *) echo review;; esac >> '${calls}'\n` +
+      `exec env -i PATH="$PATH" HOME='${home}' sh -c "\${@: -1}"\n`,
+  )
+  chmodSync(ssh, 0o755)
+  const env = { ...s.env, KOVO_SSH_BIN: ssh }
+  const nodes = ['n1', 'n2'].map(name => ({ name, host: name, layout: { repo: repoDir } }))
+  const shared = createReviewRouter(
+    { env, claudeArgs: [], killSwitchEnv: {}, reviewed: { repoDir, base, sha: head } },
+    {
+      loadPool: () => nodes,
+      probe: async () => ({ nodes: nodes.map(n => ({ ...n, online: true, hasClaude: true })) }),
+      select: () => ({ action: 'wait' }),
+      authWarning: () => 'none',
+      proxyCustody: () => ({ ok: false, reason: 'cyber-env-missing', detail: 'test' }),
+    } as unknown as ReviewRouteDeps,
+  )
+  const shard = () =>
+    runReviewer({
+      ...{ cwd: repoDir, prompt: 'p', promptFile: join(s.dir, 'p.md'), base, head, env },
+      ...{ router: shared, stallSec: 10, ceilingSec: 10 },
+    })
+  for (const r of await Promise.all([shard(), shard()])) assert.equal(r.ok, true, r.reason)
+  assert.deepEqual(readFileSync(calls, 'utf8').trim().split('\n'), ['probe', 'review', 'review'])
+  assert.deepEqual(s.seenRoutes(), ['http://node-login', 'http://node-login'])
+})
+
 /** A not yet written review queue file in its own temp dir. */
 function tempQueue(t: { after: (fn: () => void) => void }): string {
   const dir = mkdtempSync(join(tmpdir(), 'odr-queue-'))
