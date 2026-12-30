@@ -40,10 +40,9 @@ function Go({ to, children }: { to: ViewId; children: string }) {
   </button>
 }
 
-/** Compute the live-strip status line, surfacing login-persona auth before threat-model workers spawn. */
+/** Compute the live-strip status line, surfacing login-persona auth before the first workers spawn. */
 export function liveOverviewSummary(input: {
   phase: string
-  roundNo: number
   runningWorkers: readonly { title: string }[]
   approvedPersonaIds: readonly string[]
   personas: readonly { id: string; handle: string; authKind: string }[]
@@ -51,12 +50,8 @@ export function liveOverviewSummary(input: {
   hasThreatModel: boolean
 }): string {
   if (input.runningWorkers.length > 0) {
-    // A pure-v9 run keeps one long-lived engine worker running, so the live round (Wave 1 = 1, Wave-2 round N = 1 + N) rides along.
-    return [
-      input.runningWorkers.slice(0, 2).map(w => w.title).join(' · ')
-        + (input.runningWorkers.length > 2 ? ` +${input.runningWorkers.length - 2} more` : ''),
-      input.roundNo > 0 && `Round ${input.roundNo}`,
-    ].filter(Boolean).join(' · ')
+    return input.runningWorkers.slice(0, 2).map(w => w.title).join(' · ')
+      + (input.runningWorkers.length > 2 ? ` +${input.runningWorkers.length - 2} more` : '')
   }
   if (input.phase === 'threat_model' && !input.hasThreatModel && input.approvedPersonaIds.length > 0) {
     const approvedSet = new Set(input.approvedPersonaIds)
@@ -80,7 +75,7 @@ export function liveOverviewSummary(input: {
       }
     }
   }
-  return `${PHASE_LABEL[input.phase] ?? (input.phase || 'Running')} · Round ${input.roundNo ?? 0}`
+  return PHASE_LABEL[input.phase] ?? (input.phase || 'Running')
 }
 
 const HERO_TONE: Record<LifecycleTone, string> = {
@@ -161,7 +156,7 @@ function RunOverview() {
   const cov = coverageCounts(detail.coverageEntries)
   const s = q.sections
   const [, setFindingsTab] = useViewState<string>('findings.tab', 'confirmed')
-  // Review counts reviewed Tier 2 / Tier 3 leads only; internal drafts never ask for the operator's attention.
+  // Review counts reviewed leads only (Tier 2, and the retired Tier 3 of old runs); internal drafts never ask for the operator's attention.
   const needs = { decide: s.decide.length, review: v.openReviewed, follow: s.follow.length }
   const needsAny = needs.decide + needs.review + needs.follow > 0
 
@@ -185,7 +180,6 @@ function RunOverview() {
   const maxP = Math.max(1, ...phases.map(p => model.workflow.byPhase.get(p)?.length ?? 0))
   const liveSummary = liveOverviewSummary({
     phase: r.phase,
-    roundNo: r.roundNo,
     runningWorkers,
     approvedPersonaIds: r.approvedPersonaIds,
     personas: detail.personas,
@@ -195,7 +189,6 @@ function RunOverview() {
   const hero = deriveRunHero({
     status: detail.activity?.lifecycle ?? r.status,
     phase: r.phase,
-    roundNo: r.roundNo,
     spentUsd: r.spentUsd,
     budgetUsd: r.budgetUsd,
     spentRequests: r.spentRequests,
@@ -311,7 +304,11 @@ function RunOverview() {
             </h4>
             {needsAny
               ? <div className="grid grid-cols-3 overflow-hidden rounded-lg border border-line">
-                {([['decide', 'Decide', 'To approve or deny'], ['review', 'Review', 'Tier 2 and Tier 3 leads'], ['follow', 'Follow up', 'Flagged coverage']] as const).map(([k, l, sub], idx) => {
+                {([
+                  ['decide', 'Decide', 'To approve or deny'],
+                  ['review', 'Review', v.reviewed.sourceEvidenced > 0 ? 'Tier 2 and retired Tier 3 leads' : 'Tier 2 leads'],
+                  ['follow', 'Follow up', 'Flagged coverage'],
+                ] as const).map(([k, l, sub], idx) => {
                   const hot = k === 'decide' && s.decide.length > 0
                   return <button
                     key={k}
@@ -396,7 +393,8 @@ function RunOverview() {
             >
               {phases.map(p => {
                 const ws = model.workflow.byPhase.get(p) ?? []
-                if (!ws.length && p === 'retest') return null
+                // New runs never enter `verification` (proof happens while testing), so only old runs show that row.
+                if (!ws.length && (p === 'retest' || p === 'verification')) return null
                 const dn = ws.filter(a => a.status === 'complete').length
                 const pz = ws.filter(a => a.status === 'paused' || a.status === 'waiting_approval').length
                 const run = ws.filter(a => a.status === 'running').length

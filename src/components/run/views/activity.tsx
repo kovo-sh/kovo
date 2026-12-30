@@ -6,7 +6,7 @@ import type { ReactNode } from 'react'
 import { FilterBox, matchQ, Tabs, VList } from '../controls.tsx'
 import { useRun, useRunModel } from '../data.tsx'
 import { EmptyState, FindingTitle, LinkRow, Props, Section, Skeleton, Tag } from '../display.tsx'
-import { fmtAgo, fmtEventKind, fmtFullDateTime, fmtN, fmtRel, fmtTimeS, host } from '../format.ts'
+import { fmtAgo, fmtEventKind, fmtFullDateTime, fmtN, fmtRel, fmtTimeS, host, plural } from '../format.ts'
 import { EventGlyph, SevGlyph, StatusGlyph } from '../glyphs.tsx'
 import type { RunEvent } from '../model.ts'
 import { useReducedMotion } from '../motion.tsx'
@@ -15,16 +15,15 @@ import { PaneBody, PaneHeader } from '../pane.tsx'
 import type { InspectorMap, InspectorProps } from '../pane.tsx'
 import { cn, runBtn, RW } from '../tw.ts'
 
-type Fam = 'all' | 'broker' | 'worker' | 'finding' | 'planner' | 'other'
+type Fam = 'all' | 'broker' | 'worker' | 'finding' | 'other'
 export function actFam(k: string): Exclude<Fam, 'all'> {
   const f = k.split('.')[0]
   if (f === 'broker') return 'broker'
   if (f === 'worker') return 'worker'
   if (f === 'finding' || f === 'retest') return 'finding'
-  if (f === 'planner' || f === 'chain_step') return 'planner'
   return 'other'
 }
-const FAMS: [Fam, string][] = [['all', 'All'], ['broker', 'Requests'], ['worker', 'Workers'], ['finding', 'Findings'], ['planner', 'Planner'], ['other', 'Other']]
+const FAMS: [Fam, string][] = [['all', 'All'], ['broker', 'Requests'], ['worker', 'Workers'], ['finding', 'Findings'], ['other', 'Other']]
 
 const ERROR_ACTIVITY_KINDS = new Set([
   'broker.denied',
@@ -85,7 +84,7 @@ export function ActivityView() {
   if (eventsReady && !events.length && runCounts.events === 0) {
     return <EmptyState icon="activity" title="Quiet so far"
       action={detail.run.status === 'waiting' ? <button type="button" className={runBtn()} onClick={() => nav.setView('overview')}>Review scope</button> : undefined}>
-      Run events stream here newest first: planner rounds, HTTP requests, worker lifecycle, and verification.
+      Run events stream here newest first: HTTP requests, worker lifecycle, and findings.
     </EmptyState>
   }
   if (eventsReady && !events.length && runCounts.events > 0) {
@@ -108,6 +107,9 @@ export function ActivityView() {
       )}
       <FilterBox value={q} onChange={setQ} onEnter={() => ids[0] && nav.select({ kind: 'event', id: ids[0] })} />
     </div>
+    {hasOlderEvents && <p data-activity-truncated="" className="m-0 flex-none border-b border-line px-[18px] py-1.5 text-[12px] tabular-nums text-fg-subtle">
+      {plural(runCounts.events - events.length, 'older event')} not loaded. Use “Load older” at the end of the list to see more.
+    </p>}
     {!eventsReady && !events.length ? <Skeleton /> :
       <VList items={items} itemKey={e => String(e.id)} height={height} anchor scrollToIndex={index}
         footer={hasOlderEvents && items.length ? <OlderEventsFooter loaded={events.length} total={runCounts.events} loading={loadingOlderEvents} onLoad={() => { void loadOlderEvents() }} /> : undefined}

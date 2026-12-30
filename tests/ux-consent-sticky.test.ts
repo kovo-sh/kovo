@@ -615,7 +615,7 @@ describe('Scope Review (consent.tsx) — Option 1 Sticky Action Bar & Compact He
         }
         const gapToBottom = (p: Page) => p.getByTestId('board-scroller').evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight)
         const postFrom = async (p: Page, text: string) => {
-          const composer = p.getByLabel('Message board')
+          const composer = p.getByLabel('Ask about this run')
           await composer.fill(text)
           await composer.press('Control+Enter')
         }
