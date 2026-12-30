@@ -243,16 +243,16 @@ test('area workers run beside the Root: rows, system lines, links, stop causes, 
   assert.deepEqual(
     rows.map(({ id, name, status, result }) => [id, name, status.label, result]),
     [
-      ['continuous_loop', 'Continuous loop', 'has failure', '—'],
+      ['continuous_loop', 'Continuous loop', 'stopped', '1 failed turn'],
       ['root', 'Root (4 turns)', 'stopped', 'run stopped'],
       ['w1', 'w1 worker: src/items', 'ok', 'finished'],
       ['w2', 'w2 worker: src/users', 'stopped', 'stopped by the Root'],
       ['w3', 'w3 worker: src/teams', 'stopped', 'run stopped'],
-      ['w4', 'w4 worker: src/items', 'has failure', '—'],
+      ['w4', 'w4 worker: src/items', 'failed', '1 failed turn'],
       ['end_the_loop', 'End the loop', 'ok', 'run stopped'],
     ],
   )
-  const agentKeys = ['confirmed', 'finished', 'id', 'name', 'state', 'stop']
+  const agentKeys = ['confirmed', 'died', 'failedTurns', 'finished', 'id', 'name', 'state', 'stop']
   assert.deepEqual(Object.keys(phase.agents[1]!).sort(), agentKeys)
   const starts = phase.agents.map(({ state }) => state.startedAt)
   assert.deepEqual(

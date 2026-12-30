@@ -67,7 +67,10 @@ export function AgentChat({
   title: string
   timeline: RunTimeline
   now: number
-  /** The turn to open at; null opens at the newest. Read once: from then on the chat reports the turn in view. */
+  /**
+   * The turn to open at; null opens at the newest. Read once for that: from then on the chat reports the turn in view, and
+   * comes back here with it. That turn is marked if it failed.
+   */
   turn: number | null
   /** The part to open at, before the turn; null for none, and passed over when the chat does not show it. Read once. */
   part: string | null
@@ -305,6 +308,7 @@ export function AgentChat({
                   turn={chatTurn}
                   // Only a running turn reads the clock, so a tick leaves every other turn alone.
                   now={isRunning(chatTurn) ? now : 0}
+                  isMarked={chatTurn.position === turn && hasFailed(chatTurn)}
                   stepHref={stepHref}
                   onOpenStep={onOpenStep}
                   agentHref={agentHref}
@@ -372,6 +376,10 @@ const isRunning = ({ state }: ChatTurn): boolean =>
 const hasFailed = ({ state }: ChatTurn): boolean =>
   state.kind === 'recorded' && state.outcome === 'failed'
 
+/** Around a failed command of the turn that is marked. */
+const IN_MARKED_TURN =
+  'group-aria-[current=true]/turn:shadow-[0_0_0_2px_var(--danger)]'
+
 function dividerText(turn: ChatTurn, now: number): string {
   const usage = turnUsage(turn.steps)
   return [
@@ -386,10 +394,18 @@ const Turn = memo(function Turn({
   turn,
   now,
   speaker,
+  isMarked,
   ...links
-}: { turn: ChatTurn; now: number; speaker: string } & CardLinks) {
+}: { turn: ChatTurn; now: number; speaker: string; isMarked: boolean } & CardLinks) {
   return (
-    <section aria-label={turn.name} className="flex flex-col gap-2.5 pb-4">
+    <section
+      aria-label={turn.name}
+      aria-current={isMarked || undefined}
+      className={cn(
+        'group/turn flex flex-col gap-2.5 pb-4',
+        isMarked && '-mx-2.5 rounded-[7px] bg-warn-soft px-2.5',
+      )}
+    >
       <h3
         data-testid="turn-divider"
         className={cn(
@@ -398,6 +414,7 @@ const Turn = memo(function Turn({
           hasFailed(turn) ? 'text-danger' : 'text-fg-muted',
         )}
       >
+        {isMarked && <Icon name="alert" size={12} className="flex-none" />}
         {dividerText(turn, now)}
       </h3>
       {turnBlocks(turn).map((block, index) => (
@@ -588,6 +605,7 @@ function ToolCard({
         'flex min-w-0 flex-col gap-1 rounded-[7px] border px-2.5 py-2 text-[12px] leading-[17px] no-underline outline-none',
         'hover:bg-hover focus:shadow-[0_0_0_1px_var(--sel-line)]',
         failed ? 'border-danger bg-danger-soft text-danger' : 'border-line-2 bg-panel text-fg',
+        failed && IN_MARKED_TURN,
       )}
     >
       <span className="flex min-w-0 items-center gap-2">
@@ -689,7 +707,10 @@ function RelayedLine({
     <span
       data-relayed=""
       data-failed={status.tone === 'failed' || undefined}
-      className="flex min-w-0 flex-wrap items-center gap-x-2 text-[12px] leading-[17px] text-fg-muted"
+      className={cn(
+        'flex min-w-0 flex-wrap items-center gap-x-2 text-[12px] leading-[17px] text-fg-muted',
+        status.tone === 'failed' && cn('rounded-[3px]', IN_MARKED_TURN),
+      )}
     >
       <PageLink href={href} onOpen={onOpen} stepId={row.stepId}>
         {row.name}

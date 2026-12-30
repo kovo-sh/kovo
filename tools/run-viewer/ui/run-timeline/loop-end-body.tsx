@@ -4,7 +4,7 @@ import { assertNever } from '../../../../src/shared/run-status.ts'
 import { plural } from '../../../../src/components/run/format.ts'
 import { leadsText } from './agent-life.ts'
 import { Block, NOTE, Table } from './detail-parts.tsx'
-import { agentResult, groupStatus } from './model.ts'
+import { agentResult, agentStatus } from './model.ts'
 import { StatusLabel } from './timeline-table.tsx'
 
 type Detail = NonNullable<LoopEndPage['detail']>
@@ -29,7 +29,7 @@ export function LoopEndBody({ detail }: { detail: Detail | null }) {
             rows={agents.map(({ agentId, row, work }) => [
               agentId,
               workText(work),
-              row ? <StatusLabel key="status" status={groupStatus(row.state)} /> : 'not recorded',
+              row ? <StatusLabel key="status" status={agentStatus(row)} /> : 'not recorded',
               row ? agentResult(row) : 'not recorded',
             ])}
           />

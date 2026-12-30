@@ -135,6 +135,7 @@ const table = (phases: ReturnType<typeof phasesOf>, open: ReadonlySet<string>) =
       now: START,
       activeId: null,
       panelRowId: null,
+      panelTurn: null,
       isStepOpen: false,
       stepHref: stepId => `/step/${stepId}`,
       onActivate: ignore,
@@ -157,7 +158,7 @@ function stepPage(events: Parameters<typeof buildRunTimeline>[0], name: string, 
 test('the first view is three collapsed rows, and phases without records claim nothing', () => {
   const phases = phasesOf(failedSignIn())
   assert.deepEqual(says(phases, parseOpen(undefined)), [
-    '1 Turn-0: has failure',
+    '1 Turn-0: some steps failed',
     '1 Continuous loop: not recorded for this run',
     '1 Tier 2 policy reviewer: not recorded for this run',
   ])
@@ -171,8 +172,8 @@ test('the first view is three collapsed rows, and phases without records claim n
 test('open rows show every sign-in, its failure, and the steps the run never reached', () => {
   const phases = phasesOf(failedSignIn())
   assert.deepEqual(says(phases, ALL).slice(0, 5), [
-    '1 Turn-0: has failure',
-    '2 Run persona auth preflight: has failure',
+    '1 Turn-0: some steps failed',
+    '2 Run persona auth preflight: some steps failed',
     '3 user_a login: ok',
     '3 user_b login: failed',
     "2 Map the target's surface: not reached: a sign-in failed",
@@ -285,8 +286,8 @@ test('a failed code graph marks its parents while later steps still show', () =>
     scrub: String,
   })
   const rows = says(phasesOf(rec.events), ALL)
-  assert.ok(rows.includes('1 Turn-0: has failure'))
-  assert.ok(rows.includes('2 Build the tree-sitter code graph: has failure'))
+  assert.ok(rows.includes('1 Turn-0: some steps failed'))
+  assert.ok(rows.includes('2 Build the tree-sitter code graph: some steps failed'))
   assert.ok(rows.includes('3 render the brief: ok'))
   assert.ok(stepPage(rec.events, 'parse the repository files').includes('The parser stopped.'))
   const page = stepPage(rec.events, 'render the brief')

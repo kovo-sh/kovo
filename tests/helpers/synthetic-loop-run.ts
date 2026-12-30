@@ -1,6 +1,7 @@
 /** SYNTHETIC: a long Root loop written through the real recorder and transcript writer. No run ever looked like this. */
 import { randomUUID } from 'node:crypto'
 import { createV9DurableTranscriptWriter } from '../../src/server/engine/live-transcript-writer.ts'
+import { failedWith } from '../../src/server/observability/loop-call-facts.ts'
 import { openLoopTimeline } from '../../src/server/observability/loop-timeline.ts'
 import type { Store } from '../../src/server/store.ts'
 
@@ -9,8 +10,16 @@ const USAGE = {
 }
 const TOOL_OUTPUT = 'src/handlers/items.ts:42: export async function readItem(id) {\n'.repeat(40)
 
-/** Restarts with a fresh context every 250 turns, and ends its loop. */
-export async function recordSyntheticLoop(store: Store, runId: string, turns: number) {
+/**
+ * Restarts with a fresh context every 250 turns, and ends its loop. In each turn of `failsIn`, a `kovo-run` inside the first
+ * shell command fails.
+ */
+export async function recordSyntheticLoop(
+  store: Store,
+  runId: string,
+  turns: number,
+  failsIn: ReadonlySet<number> = new Set(),
+) {
   let now = Date.now()
   /** Real time spent in the recorder's event writes. */
   let writeMs = 0
@@ -53,7 +62,14 @@ export async function recordSyntheticLoop(store: Store, runId: string, turns: nu
       await root.tool(call, async facts => {
         facts.describe(() => ({ kind: 'shell' }))
         now += 400
-        return { exitCode: 0, text: '' }
+        if (!failsIn.has(turn) || call !== calls[0]) return { exitCode: 0, text: '' }
+        const relayed = { builtin: 'kovo-run', argv: ['--prove'], stdin: undefined, save: () => null }
+        return root.relayed(relayed, async inner => {
+          inner.settle(() =>
+            failedWith('ProofScriptError', 'kovo.setup needs a function', 'sandbox_api_misuse'),
+          )
+          return { exitCode: 1, text: '' }
+        })
       })
     transcript.recordTurn({
       ...{ assetId: 'root', branchId: 'root', turn, turnsExecuted: turn },

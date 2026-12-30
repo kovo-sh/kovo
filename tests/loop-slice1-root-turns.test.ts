@@ -212,7 +212,7 @@ test('each Root turn shows its updates, model call and overlapping tool calls, l
     phase.agents.map(agent => [agent.id, agent.name]),
     [['root', 'Root (2 turns)']],
   )
-  const agentKeys = ['confirmed', 'finished', 'id', 'name', 'state', 'stop']
+  const agentKeys = ['confirmed', 'died', 'failedTurns', 'finished', 'id', 'name', 'state', 'stop']
   assert.deepEqual(Object.keys(phase.agents[0]!).sort(), agentKeys)
 
   assert.deepEqual(
@@ -516,7 +516,7 @@ test('an older run says the loop was not recorded and shows no time, bar or agen
   assert.equal(timeAxis(phases, 0), null)
 })
 
-test('an agent row never expands: Enter opens its chat, and a failed call marks the agent and the phase', async () => {
+test('an agent row expands to its failed turns alone: Enter opens its chat, and a failed call marks the agent and the phase', async () => {
   const { events, open } = recorder()
   const root = open()
   root.beginTurn(1)
@@ -533,10 +533,13 @@ test('an agent row never expands: Enter opens its chat, and a failed call marks 
     [
       ['Continuous loop', 'has_failure', 'toggle'],
       ['Root (1 turn)', 'has_failure', 'open_chat'],
+      ['Turn 1', 'has_failure', 'open_chat_part'],
     ],
   )
-  assert.deepEqual(keyAction(rows, 'root', 'Enter'), { kind: 'open_chat', agentId: 'root' })
-  assert.equal(keyAction(rows, 'root', 'ArrowRight'), null)
+  assert.deepEqual(keyAction(rows, 'root', 'Enter'), {
+    ...{ kind: 'open_chat', agentId: 'root', expanded: true },
+  })
+  assert.deepEqual(keyAction(rows, 'root', 'ArrowRight'), { kind: 'focus', id: 'root.turn-1' })
   assert.deepEqual(keyAction(rows, 'root', 'ArrowUp'), { kind: 'focus', id: 'continuous_loop' })
 })
 
