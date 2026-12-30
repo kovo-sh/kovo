@@ -4,10 +4,11 @@
  * home folder here, and the one place with an `npm`. The checkout the updater runs from has no packages.
  */
 import assert from 'node:assert/strict'
-import { execFile, spawnSync } from 'node:child_process'
+import { spawnSync } from 'node:child_process'
 import { once } from 'node:events'
 import {
   chmodSync,
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -20,17 +21,13 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs'
-import { cp } from 'node:fs/promises'
 import { createServer, type IncomingHttpHeaders, request } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { after, describe, test, type TestContext } from 'node:test'
-import { promisify } from 'node:util'
-import type { TeardownHost } from '../src/server/core/fx/run-scope.ts'
-import { spawnDisposable } from '../src/server/runtime/disposable-handles.ts'
-import { fromTest } from './helpers/disposable.ts'
+import { describe, test, type TestContext } from 'node:test'
+import { spawnDisposable } from './helpers/disposable.ts'
 
 const REPO = resolve(import.meta.dirname, '..')
 const DEPLOY = 'tools/run-viewer/deploy'
@@ -76,28 +73,16 @@ writeFileSync('tools/run-viewer/dist/viewer-build.json', JSON.stringify({ commit
 writeFileSync('tools/run-viewer/ui-modules.json', JSON.stringify(['src/components/shared-part.ts']))
 `
 
-const exec = promisify(execFile)
-
-async function command(file: string, args: readonly string[], cwd: string): Promise<string> {
-  const { stdout } = await exec(file, args, { cwd, encoding: 'utf8' })
+function command(file: string, args: readonly string[], cwd: string): string {
+  const { status, stdout, stderr } = spawnSync(file, args, { cwd, encoding: 'utf8' })
+  assert.equal(status, 0, `${file} ${args.join(' ')}: ${stderr}`)
   return stdout.trim()
 }
 
 type Files = Readonly<Record<string, string | null>>
 
-interface PreparedRelease {
-  readonly origin: string
-  readonly app: string
-  /** The worker's build folder. */
-  readonly build: string
-  readonly first: string
-}
-
-/**
- * A repository with a main branch, a checkout of it that holds the real updater, a worker, and the stand-ins; `prepared`:
- * the repository and both sides of its first release, copied.
- */
-async function devbox(scope: TeardownHost, npm: string, prepared?: PreparedRelease) {
+/** A repository with a main branch, a checkout of it that holds the real updater, a worker, and the stand-ins. */
+function devbox(t: TestContext, { npm }: { npm: string }) {
   const home = mkdtempSync(join(tmpdir(), 'kvu-'))
   const [origin, checkout, app, runs, bin] = ['origin', 'checkout', 'app', 'runs', 'bin'].map(
     name => join(home, name),
@@ -105,38 +90,18 @@ async function devbox(scope: TeardownHost, npm: string, prepared?: PreparedRelea
   const socket = join(home, 'live.sock')
   const pidFile = join(home, 'pid')
   const restarts = join(home, 'restarts')
-  scope.defer(() => {
-    if (existsSync(pidFile))
-      try {
-        process.kill(Number(readFileSync(pidFile, 'utf8')))
-      } catch (error) {
-        assert.equal((error as NodeJS.ErrnoException).code, 'ESRCH')
-      }
-    rmSync(home, { recursive: true, force: true })
-  })
-  for (const dir of [runs, bin]) mkdirSync(dir)
-  // A local clone can race a repack started by a commit in this short-lived fixture.
-  const git = (...args: string[]) =>
-    command('git', ['-c', 'maintenance.auto=false', ...args], origin)
-  const worker = join(home, WORKER)
-  const build = join(worker, 'build')
-  if (prepared) {
-    const copied = { recursive: true, verbatimSymlinks: true } as const
-    await cp(prepared.origin, origin, copied)
-    await cp(prepared.app, app, copied)
-    await cp(prepared.build, build, copied)
-  } else {
-    mkdirSync(origin)
-    await git('init', '-q', '-b', 'main')
-    await git('config', 'user.name', 'test')
-    await git('config', 'user.email', 'test@team.example')
-  }
+  for (const dir of [origin, runs, bin]) mkdirSync(dir)
+  const git = (...args: string[]) => command('git', args, origin)
+  git('init', '-q', '-b', 'main')
+  git('config', 'user.name', 'test')
+  git('config', 'user.email', 'test@team.example')
 
   const script = (name: string, body: string) => {
     writeFileSync(join(bin, name), `#!/usr/bin/env bash\nset -eu\n${body}\n`)
     chmodSync(join(bin, name), 0o755)
   }
   script('npm', 'echo "npm must not run on the devbox" >&2; exit 1')
+  const worker = join(home, WORKER)
   mkdirSync(join(worker, 'bin'), { recursive: true })
   writeFileSync(join(worker, 'bin/npm'), `#!/usr/bin/env bash\nset -eu\n${npm}\n`, { mode: 0o755 })
   script(
@@ -163,33 +128,42 @@ echo $! >"${pidFile}"`,
     PATH: `${bin}:${process.env.PATH}`,
     KOVO_TMPDIR: home,
   }
+  t.after(() => {
+    if (existsSync(pidFile))
+      try {
+        process.kill(Number(readFileSync(pidFile, 'utf8')))
+      } catch (error) {
+        assert.equal((error as NodeJS.ErrnoException).code, 'ESRCH')
+      }
+    rmSync(home, { recursive: true, force: true })
+  })
 
   /** Null deletes a file. */
-  const commit = async (files: Files): Promise<string> => {
+  const commit = (files: Files): string => {
     for (const [path, text] of Object.entries(files)) {
       const file = join(origin, path)
       mkdirSync(dirname(file), { recursive: true })
       if (text === null) rmSync(file)
       else writeFileSync(file, text)
     }
-    await git('add', '-A')
-    await git('commit', '-qm', 'change')
+    git('add', '-A')
+    git('commit', '-qm', 'change')
     return git('rev-parse', 'HEAD')
   }
   return {
-    ...{ home, origin, checkout, app, runs, worker, build, commit },
+    ...{ home, origin, checkout, app, runs, worker, commit },
     /** The checkout the updater runs from; it stays at its commit, as the updater must not depend on it. */
-    async clone() {
-      await command('git', ['clone', '-q', origin, checkout], home)
+    clone() {
+      command('git', ['clone', '-q', origin, checkout], home)
       for (const path of ['tools/run-viewer', 'scripts/lib', 'src/shared', 'src/step-status.ts'])
-        await cp(join(REPO, path), join(checkout, path), { recursive: true })
+        cpSync(join(REPO, path), join(checkout, path), { recursive: true })
       assert.equal(existsSync(join(checkout, 'node_modules')), false)
     },
     /** Nobody is told, unless a test names its own stand-in for the room. */
     async update(notifyUrl = '', extra: readonly string[] = []) {
       const args = ['--app', app, '--roots', runs, '--auth', 'none', '--live', `unix:${socket}`]
       const { child } = spawnDisposable(
-        scope,
+        t,
         process.execPath,
         [
           join(checkout, DEPLOY, 'update-devbox.mts'),
@@ -227,7 +201,7 @@ echo $! >"${pidFile}"`,
     },
   }
 }
-type Devbox = Awaited<ReturnType<typeof devbox>>
+type Devbox = ReturnType<typeof devbox>
 
 /** The live viewer's server and its pages are both from `commit`. */
 async function assertLive(box: Devbox, commit: string) {
@@ -242,17 +216,13 @@ async function assertLive(box: Devbox, commit: string) {
   assert.equal(JSON.parse(list.text).viewerCommit, commit, 'the pages are from the same commit')
 }
 
-const installFakeVite = `mkdir -p node_modules/vite/bin; cat >node_modules/vite/bin/vite.js <<'JS'\n${FAKE_VITE}\nJS
-echo '{"type":"module"}' >node_modules/vite/package.json`
-
-const releaseScope = new AsyncDisposableStack()
-after(() => releaseScope.disposeAsync())
-let preparedRelease: Promise<PreparedRelease> | undefined
-
-/** Build and smoke-check the common first release through the real updater once. */
-async function prepareRelease(): Promise<PreparedRelease> {
-  const box = await devbox(releaseScope, installFakeVite)
-  const first = await box.commit({
+/** A devbox whose viewer runs the first commit of a small repository. */
+async function running(t: TestContext) {
+  const box = devbox(t, {
+    npm: `mkdir -p node_modules/vite/bin; cat >node_modules/vite/bin/vite.js <<'JS'\n${FAKE_VITE}\nJS
+echo '{"type":"module"}' >node_modules/vite/package.json`,
+  })
+  const first = box.commit({
     'package.json': '{"type":"module"}',
     'package-lock.json': '{}',
     'tsconfig.json': '{}',
@@ -265,19 +235,9 @@ async function prepareRelease(): Promise<PreparedRelease> {
     'src/server/unrelated.ts': 'export {}',
     'tests/some.test.ts': 'export {}',
   })
-  await box.clone()
+  box.clone()
   const { code, output } = await box.update()
   assert.equal(code, 0, output)
-  assert.equal(box.link('current'), first)
-  return { origin: box.origin, app: box.app, build: box.build, first }
-}
-
-/** Give each scenario a writable copy, its own fetch remote and its own live service. */
-async function running(t: TestContext) {
-  const prepared = await (preparedRelease ??= prepareRelease())
-  const { first } = prepared
-  const box = await devbox(fromTest(t), installFakeVite, prepared)
-  await box.clone()
   assert.equal(box.link('current'), first)
   box.startService()
   await assertLive(box, first)
@@ -323,7 +283,7 @@ describe('the devbox viewer updater', { concurrency: 4 }, () => {
     const { box, first } = await running(t)
     let current = first
     const noop = async (files: Files) => {
-      const main = await box.commit(files)
+      const main = box.commit(files)
       const before = [box.pid(), box.restarts()]
       const { code, output } = await box.update()
       assert.equal(code, 0, output)
@@ -333,7 +293,7 @@ describe('the devbox viewer updater', { concurrency: 4 }, () => {
       assert.deepEqual(readdirSync(join(box.app, 'releases')).includes(main), false)
     }
     const releases = async (files: Files) => {
-      const main = await box.commit(files)
+      const main = box.commit(files)
       const { code, output } = await box.update()
       assert.equal(code, 0, `${Object.keys(files).join()}: ${output}`)
       assert.equal(box.status().state, 'updated')
@@ -368,7 +328,7 @@ describe('the devbox viewer updater', { concurrency: 4 }, () => {
     const [packages] = readdirSync(join(box.app, 'packages'))
     const { ino } = statSync(join(box.app, 'packages', packages!))
 
-    const next = await box.commit({ 'tools/run-viewer/ui/page.tsx': 'export {}' })
+    const next = box.commit({ 'tools/run-viewer/ui/page.tsx': 'export {}' })
     const none = await box.update('', ['--build-workers', 'away-1,away-2'])
     assert.equal(none.code, 1)
     assert.match(none.output, /No worker could be reached[^]*away-1: no route[^]*away-2: no route/)
@@ -387,7 +347,7 @@ describe('the devbox viewer updater', { concurrency: 4 }, () => {
 
   test('a worker that does not say what it built, or names another commit, changes nothing', async t => {
     const { box, first } = await running(t)
-    await box.commit({ 'tools/run-viewer/ui/page.tsx': 'export {}' })
+    box.commit({ 'tools/run-viewer/ui/page.tsx': 'export {}' })
     const repo = join(box.home, 'old')
     mkdirSync(join(repo, DEPLOY), { recursive: true })
     const packages = 'a'.repeat(64)
@@ -473,7 +433,7 @@ describe('the devbox viewer updater', { concurrency: 4 }, () => {
       ],
     ]
     for (const [files, stage, reason] of cases) {
-      const main = await box.commit(files)
+      const main = box.commit(files)
       const { code, output } = await box.update()
       assert.equal(code, 1, output)
       assert.match(output, reason)
@@ -491,32 +451,32 @@ describe('the devbox viewer updater', { concurrency: 4 }, () => {
         [],
       )
     }
-    const fixed = await box.commit({ 'tools/run-viewer/server.mts': `${server('ok')}// fixed` })
+    const fixed = box.commit({ 'tools/run-viewer/server.mts': `${server('ok')}// fixed` })
     assert.equal((await box.update()).code, 0)
     await assertLive(box, fixed)
   })
 
   test('a release that does not come up as the service is taken back, and not tried again as it is', async t => {
     const { box, first } = await running(t)
-    const bad = await box.commit({ 'tools/run-viewer/server.mts': server('down') })
+    const bad = box.commit({ 'tools/run-viewer/server.mts': server('down') })
     assert.equal((await box.update()).code, 1)
     assert.deepEqual([box.status().stage, box.status().isViewerDown], ['live', false])
     assert.deepEqual([box.link('current'), box.link('rejected')], [first, bad])
     await assertLive(box, first)
 
     const restarts = box.restarts()
-    await box.commit({ 'README.md': 'still broken' })
+    box.commit({ 'README.md': 'still broken' })
     const again = await box.update()
     assert.equal(again.code, 1)
     assert.match(again.output, /nothing in it has changed since/)
     assert.equal(box.restarts(), restarts)
 
     // Taken back on main, there is nothing to change to.
-    await box.commit({ 'tools/run-viewer/server.mts': server('ok') })
+    box.commit({ 'tools/run-viewer/server.mts': server('ok') })
     assert.equal((await box.update()).code, 0)
     assert.deepEqual([box.status().state, box.restarts()], ['up_to_date', restarts])
 
-    const fixed = await box.commit({ 'tools/run-viewer/server.mts': `${server('ok')}// fixed` })
+    const fixed = box.commit({ 'tools/run-viewer/server.mts': `${server('ok')}// fixed` })
     assert.equal((await box.update()).code, 0)
     assert.equal(box.link('rejected'), null)
     await assertLive(box, fixed)
@@ -526,7 +486,7 @@ describe('the devbox viewer updater', { concurrency: 4 }, () => {
     const { box, first } = await running(t)
     const pid = box.pid()
     box.denyRestarts(true)
-    const next = await box.commit({ 'tools/run-viewer/ui/page.tsx': 'export {}' })
+    const next = box.commit({ 'tools/run-viewer/ui/page.tsx': 'export {}' })
     const { code, output } = await box.update()
     assert.equal(code, 1)
     assert.match(output, /could not be restarted:[^]*Access denied/)
@@ -539,7 +499,7 @@ describe('the devbox viewer updater', { concurrency: 4 }, () => {
 
   test('an update that was cut short after the switch is put right by the next one', async t => {
     const { box, first } = await running(t)
-    const bad = await box.commit({ 'tools/run-viewer/server.mts': server('down') })
+    const bad = box.commit({ 'tools/run-viewer/server.mts': server('down') })
     assert.equal((await box.update()).code, 1)
     // As if the machine had stopped between the switch and the way back.
     for (const [name, commit] of [
@@ -560,7 +520,7 @@ describe('the devbox viewer updater', { concurrency: 4 }, () => {
     const { box, first } = await running(t)
     const { url, take } = await room(t)
     const notice = join(box.app, 'failure-notice.json')
-    const a = await box.commit({ 'tools/run-viewer/ui/broken.ts': '(' })
+    const a = box.commit({ 'tools/run-viewer/ui/broken.ts': '(' })
     assert.equal((await box.update(url)).code, 1)
     const { error } = box.status()
     assert.match(error, /broken\.ts: Unexpected token NO_COLOR=1/)
@@ -586,7 +546,7 @@ describe('the devbox viewer updater', { concurrency: 4 }, () => {
     assert.deepEqual(take(), [])
 
     const long = `throw new Error('${'x'.repeat(5_000)}')`
-    const b = await box.commit({
+    const b = box.commit({
       'tools/run-viewer/ui/broken.ts': null,
       'tools/run-viewer/server.mts': long,
     })
@@ -597,7 +557,7 @@ describe('the devbox viewer updater', { concurrency: 4 }, () => {
     assert.ok(second[0]!.endsWith(`… (cut; all of it is in ${join(box.app, 'status.json')})`))
     assert.ok(second[0]!.length < box.status().error.length)
 
-    const fixed = await box.commit({ 'tools/run-viewer/server.mts': `${server('ok')}// fixed` })
+    const fixed = box.commit({ 'tools/run-viewer/server.mts': `${server('ok')}// fixed` })
     assert.equal((await box.update(url)).code, 0)
     assert.deepEqual(take(), [`Run viewer update recovered: now running ${fixed}.`])
     assert.equal(existsSync(notice), false)
@@ -609,7 +569,7 @@ describe('the devbox viewer updater', { concurrency: 4 }, () => {
     const { box, first } = await running(t)
     const { url, take } = await room(t)
     box.denyRestarts(true)
-    const next = await box.commit({ 'tools/run-viewer/ui/page.tsx': 'export {}' })
+    const next = box.commit({ 'tools/run-viewer/ui/page.tsx': 'export {}' })
     assert.equal((await box.update(url)).code, 1)
     const still = take()
     assert.equal(still.length, 1)
@@ -634,7 +594,7 @@ describe('the devbox viewer updater', { concurrency: 4 }, () => {
     const { box } = await running(t)
     const { url, take, answer } = await room(t)
     const notice = join(box.app, 'failure-notice.json')
-    await box.commit({ 'tools/run-viewer/ui/broken.ts': '(' })
+    box.commit({ 'tools/run-viewer/ui/broken.ts': '(' })
     // Nothing listens on port 1.
     const unreachable = await box.update('http://127.0.0.1:1/chat')
     assert.equal(unreachable.code, 1)
@@ -649,7 +609,7 @@ describe('the devbox viewer updater', { concurrency: 4 }, () => {
     assert.equal((await box.update(url)).code, 1)
     assert.deepEqual([take().length, existsSync(notice)], [1, true])
 
-    await box.commit({ 'tools/run-viewer/ui/broken.ts': null })
+    box.commit({ 'tools/run-viewer/ui/broken.ts': null })
     answer.status = 500
     assert.equal((await box.update(url)).code, 0)
     assert.deepEqual([take().length, existsSync(notice)], [1, true])
@@ -722,7 +682,7 @@ describe('the devbox viewer updater', { concurrency: 4 }, () => {
     await failFetch()
     failingFor(61)
     renameSync(away, box.origin)
-    await box.commit({ 'tools/run-viewer/ui/broken.ts': '(' })
+    box.commit({ 'tools/run-viewer/ui/broken.ts': '(' })
     answer.status = 500
     assert.equal((await box.update(url)).code, 1)
     assert.deepEqual([box.status().stage, take().length, existsSync(notice)], ['build', 1, false])
@@ -758,24 +718,24 @@ describe('the devbox viewer updater', { concurrency: 4 }, () => {
     const { box } = await running(t)
     using lock = new DatabaseSync(join(box.app, 'lock.sqlite'))
     lock.exec('BEGIN EXCLUSIVE')
-    await box.commit({ 'tools/run-viewer/ui/page.tsx': 'export {}' })
+    box.commit({ 'tools/run-viewer/ui/page.tsx': 'export {}' })
     const { code, output } = await box.update()
     assert.deepEqual([code, output], [0, 'Another update is under way.\n'])
   })
 
   test('the real viewer is built, checked with a collected run and served from one commit', async t => {
-    const box = await devbox(fromTest(t), `ln -s "${join(REPO, 'node_modules')}" node_modules`)
+    const box = devbox(t, { npm: `ln -s "${join(REPO, 'node_modules')}" node_modules` })
     // This checkout as it is now, but for what no viewer needs.
-    const files = await command(
+    const files = command(
       'git',
       ['ls-files', '-co', '--exclude-standard', '--', '.', ':!tests'],
       REPO,
     )
     for (const path of files.split('\n'))
       if (existsSync(join(REPO, path)) && !path.includes('node_modules'))
-        await cp(join(REPO, path), join(box.origin, path))
-    const first = await box.commit({})
-    await box.clone()
+        cpSync(join(REPO, path), join(box.origin, path))
+    const first = box.commit({})
+    box.clone()
     const runId = '0b2f7a52-6b0e-4d0e-9a38-1f0f3a1c2d4e'
     mkdirSync(join(box.runs, 'cell'))
     using db = new DatabaseSync(join(box.runs, 'cell', 'kovo.sqlite'))
