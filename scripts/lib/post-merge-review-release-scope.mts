@@ -1,27 +1,33 @@
 /**
- * Which post-merge P0s block a release cut from a `release/v*` branch (`check-post-merge-review.mts
- * --fail-on-open --commit <sha>`). A P0 is excluded only when git proves that none of the code it was filed against is
- * in the release commit's history. Everything git cannot prove blocks as `unknown_ancestry`.
+ * Which post-merge P0s block a release of one commit (`check-post-merge-review.mts --fail-on-open --commit <sha>`). The
+ * rule is the same for a commit on `main` and one on a `release/v*` branch: a P0 is excluded only when git proves that
+ * none of the code it was filed against is in the release commit's history. Everything git cannot prove blocks as
+ * `unknown_ancestry`.
  *
  * A finding names the reviewed range `base..head`, and a kernel finding also names its reviewed commit in `landed`. The
- * head alone is not enough: a branch cut from the middle of a range holds part of the reviewed code but not the head, so
- * any commit of the range in the release blocks (`partly_in_release`). A commit the release copied with
+ * head alone is not enough: a release cut from the middle of a range holds part of the reviewed code but not the head,
+ * so any commit of the range in the release blocks (`partly_in_release`). A commit the release copied with
  * `git cherry-pick -x` after it left `main` counts as in it; such a pick whose source is not in the repo leaves nothing
  * excluded.
  *
- * Only a release branch gets this: a release commit that is on `main` is blocked by every open P0 (`on_main`).
+ * A revert brings old code back, so a finding filed against one can hold for a release from before the reverted change.
+ * When a reviewed commit reverts X (`Revert-of:` or `This reverts commit`, read by stale-revert-guard.mts), the finding
+ * is excluded only if the release holds X, by ancestry or as a copy, and holds no other revert of it. Otherwise it blocks
+ * (`restored_by_revert`), and an X that is no commit in the repo blocks as `unknown_ancestry`. Each X counts on its own.
+ * Git cannot tell which part of a revert a finding is about, so this can block a release without the defect.
  *
- * A closed P0 blocks too when its code is in the release but its fix is not (`fix_not_in_release`). The release holds
- * the fix when it holds the closing commit, a commit with a `Fixes-post-merge: <id>` line for it, or a commit with the
- * closing commit's exact patch (a rebase leaves the ledger naming the old sha). A picked merge that brought the closing
- * commit counts only when a release commit has the merge's exact patch against its first parent: a pick with `-m 2` or
- * one changed in a conflict names the same merge without its fix.
+ * A closed P0 blocks too when its code is in the release but its fix is not (`fix_not_in_release`, or
+ * `restored_by_revert` as above). The release holds the fix when it holds the closing commit, a commit with a
+ * `Fixes-post-merge: <id>` line for it, or a commit with the closing commit's exact patch (a rebase leaves the ledger
+ * naming the old sha). A picked merge that brought the closing commit counts only when a release commit has the merge's
+ * exact patch against its first parent: a pick with `-m 2` or one changed in a conflict names the same merge without its
+ * fix.
  *
  * The ledger has thousands of closed P0s, so git is asked once for all of them; only a finding still undecided after
  * that costs a git call of its own.
  */
 import { spawnSync } from 'node:child_process'
-import { type CherryPicks, mainTips, ownCommits, readCherryPicks } from './cherry-picks.mts'
+import { type CherryPicks, ownCommits, readCherryPicks } from './cherry-picks.mts'
 import {
   GATE_GIT_MAX_BUFFER_BYTES,
   gateGitCommits,
@@ -31,6 +37,7 @@ import {
 } from './gate-git.mts'
 import { parseFixesPostMergeIds } from './post-merge-p0-fixes-line.mts'
 import type { FindingRecord, FoldedFinding } from './post-merge-review-ledger.mts'
+import { namedReverts } from './stale-revert-guard.mts'
 
 const SHA_RE = /^[0-9a-f]{7,64}$/
 const FULL_SHA_RE = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/
@@ -40,9 +47,9 @@ export type ReleaseScopeVerdict =
   | {
       readonly kind: 'blocking'
       readonly reason:
-        | 'on_main'
         | 'in_release'
         | 'partly_in_release'
+        | 'restored_by_revert'
         | 'fix_not_in_release'
         | 'unknown_ancestry'
       readonly detail: string
@@ -50,6 +57,16 @@ export type ReleaseScopeVerdict =
 
 type ReviewedCode = Pick<FindingRecord, 'id' | 'base' | 'head' | 'landed'>
 type ClosedFinding = ReviewedCode & Pick<FoldedFinding, 'closedBy'>
+
+/** One revert a commit message names. `to` (or `from`, for a range) is '' when it is no commit in the repo. */
+interface Revert {
+  /** The commit whose message names it. */
+  readonly by: string
+  /** The reverted commit or `<from>..<to>` range as the message spells it. */
+  readonly name: string
+  readonly from: string | null
+  readonly to: string
+}
 
 /** What git says about the release commit, read once per check. */
 interface Release {
@@ -63,6 +80,10 @@ interface Release {
   readonly commitOf: (sha: unknown) => string
   /** The commits of `<base>..<head>`; null when git cannot list them. */
   readonly range: (base: string, head: string) => readonly string[] | null
+  /** The reverts the message of a reviewed commit names. */
+  readonly revertsOf: (commit: string) => readonly Revert[]
+  /** The release holds the change `r` reverts, and no revert of it. */
+  readonly holdsReverted: (r: Revert) => boolean
 }
 
 const git = (root: string, args: readonly string[]) =>
@@ -75,27 +96,6 @@ export function resolveCommit(root: string, sha: unknown): string {
   return r.status === 0 ? r.stdout.trim() : ''
 }
 
-/** Exit 0 is yes and 1 is no; any other outcome (a missing object, a git that did not run) is no answer. */
-function isAncestor(root: string, commit: string, of: string): boolean | null {
-  const r = git(root, ['merge-base', '--is-ancestor', commit, of])
-  return r.status === 0 ? true : r.status === 1 ? false : null
-}
-
-/** Whether `commit` is on `main` (on `origin/main` or the local one: either makes it a release from `main`). */
-function isOnMain(root: string, commit: string): boolean {
-  const tips = mainTips(root)
-  if (tips.length === 0)
-    throw new GateGitReadError(['rev-parse', 'main'], 'neither origin/main nor main exists')
-  const on = tips.map(tip => isAncestor(root, commit, tip))
-  if (on.includes(true)) return true
-  if (on.includes(null))
-    throw new GateGitReadError(
-      ['merge-base', commit, 'main'],
-      'cannot relate the release commit to main',
-    )
-  return false
-}
-
 /** A shallow clone answers "not an ancestor" for commits past its cut, so there every P0 blocks. */
 const hasFullHistory = (root: string): boolean =>
   git(root, ['rev-parse', '--is-shallow-repository']).stdout?.trim() === 'false'
@@ -106,15 +106,116 @@ const lines = (text: string): string[] => text.split('\n').filter(Boolean)
 const landedShas = (f: ReviewedCode): string[] =>
   Array.isArray(f.landed) ? f.landed.filter(l => FULL_SHA_RE.test(String(l))) : []
 
+/** Every revert named in the history of `tips`, by the commit that names it. */
+function readReverts(root: string, tips: readonly string[]): Map<string, Revert[]> {
+  const args = ['log', '--stdin', '-z', '--format=%H%n%B', '-i', '-F']
+  const grep = ['--grep=Revert-of:', '--grep=This reverts commit']
+  const log = gateGitRead(root, [...args, ...grep], tips.map(t => `${t}\n`).join(''))
+  const named = log
+    .split('\0')
+    .filter(Boolean)
+    .flatMap(entry => {
+      const by = entry.slice(0, entry.indexOf('\n'))
+      return namedReverts(entry).map(r => ({ by, ...r }))
+    })
+  const commits = gateGitCommits(
+    root,
+    named.flatMap(r => (r.from === null ? [r.to] : [r.from, r.to])),
+  )
+  const reverts = new Map<string, Revert[]>()
+  for (const { by, from, to } of named) {
+    const revert: Revert = {
+      ...{ by, name: from === null ? to : `${from}..${to}` },
+      ...{ from: from === null ? null : (commits.get(from) ?? ''), to: commits.get(to) ?? '' },
+    }
+    reverts.set(by, [...(reverts.get(by) ?? []), revert])
+  }
+  return reverts
+}
+
+/**
+ * The commits of release `commit` that copied each of `changes`, none of which is in its history: a `-x` pick of a
+ * commit, or a commit with the exact patch of the change or of a picked merge that brought it. As for a fix, a pick that
+ * names a merge proves nothing by itself.
+ */
+function copiesOf(root: string, commit: string, picks: CherryPicks, changes: readonly string[]) {
+  const copies = new Map<string, readonly string[]>()
+  if (changes.length === 0) return copies
+  const args = ['rev-list', '--no-walk', '--parents', '--stdin']
+  const listed = lines(gateGitRead(root, args, changes.map(c => `${c}\n`).join('')))
+  const parents = new Map(listed.map(l => l.split(' ')).map(([c, ...ps]) => [c!, ps.length]))
+  const patched = changes.filter(c => parents.get(c) !== 0) // a root commit has no first parent to compare with
+  const merges = mergesBringing(root, picks.sources.keys(), patched)
+  const held = patchesHeld(root, commit, [], [...new Set([...patched, ...merges.values()].flat())])
+  for (const c of changes) {
+    const named = parents.get(c) === 1 ? (picks.sources.get(c) ?? []) : []
+    copies.set(c, [
+      ...named,
+      ...[c, ...(merges.get(c) ?? [])].flatMap(source => held.get(source) ?? []),
+    ])
+  }
+  return copies
+}
+
+/** `Release.holdsReverted` of release `commit`. Copies are looked up once, for every reverted change it may need. */
+function heldChanges(
+  root: string,
+  commit: string,
+  { ancestors, picks }: Pick<Release, 'ancestors' | 'picks'>,
+  reverts: ReadonlyMap<string, readonly Revert[]>,
+): Release['holdsReverted'] {
+  const all = [...reverts.values()].flat()
+  const own = all.filter(r => r.to && r.from !== '' && ancestors.has(r.by))
+  const covered = (r: Pick<Revert, 'from' | 'to'>): string[] =>
+    r.from === null
+      ? ownCommits(root, r.to)
+      : lines(gateGitRead(root, ['rev-list', r.to, `^${r.from}`]))
+  /** A later release commit reverts a part of `change`, or something `change` is a part of. */
+  const undone = (change: Pick<Revert, 'from' | 'to'>): boolean => {
+    const later = new Set(lines(gateGitRead(root, ['rev-list', commit, `^${change.to}`])))
+    const suspects = own.filter(r => later.has(r.by))
+    if (suspects.length === 0) return false
+    const changed = new Set(covered(change))
+    return suspects.some(r => covered(r).some(c => changed.has(c)))
+  }
+  let copies: ReturnType<typeof copiesOf> | null = null
+  const holds = ({ from, to }: Revert): boolean => {
+    if (ancestors.has(to)) return !undone({ from, to })
+    if (from !== null) return false // nothing proves that a whole range was copied
+    copies ??= copiesOf(root, commit, picks, [
+      ...new Set(
+        all
+          .filter(r => r.to && r.from === null && !ancestors.has(r.by) && !ancestors.has(r.to))
+          .map(r => r.to),
+      ),
+    ])
+    const by = copies.get(to) ?? []
+    return by.length > 0 && !by.some(copy => undone({ from: null, to: copy }))
+  }
+  const known = new Map<string, boolean>()
+  return r => {
+    const key = `${r.from ?? ''}..${r.to}`
+    const held = known.get(key) ?? holds(r)
+    known.set(key, held)
+    return held
+  }
+}
+
 function readRelease(root: string, commit: string, findings: readonly ClosedFinding[]): Release {
   const named = findings.flatMap(f => [f.base, f.head, f.closedBy, ...landedShas(f)])
   const isSha = (s: unknown): s is string => typeof s === 'string' && SHA_RE.test(s)
   const commits = gateGitCommits(root, named.filter(isSha))
   const fixes = ['log', '--format=%B', '-F', '--grep=Fixes-post-merge:', commit, '--']
   const ranges = new Map<string, readonly string[] | null>()
+  const ancestors = new Set(lines(gateGitRead(root, ['rev-list', commit])))
+  const picks = readCherryPicks(root, commit)
+  const reviewed = findings.flatMap(f => [f.head, ...landedShas(f)])
+  const tips = reviewed.flatMap(sha => commits.get(sha) ?? [])
+  const reverts = readReverts(root, [...new Set([commit, ...tips])])
   return {
-    ancestors: new Set(lines(gateGitRead(root, ['rev-list', commit]))),
-    picks: readCherryPicks(root, commit),
+    ...{ ancestors, picks },
+    revertsOf: sha => reverts.get(sha) ?? [],
+    holdsReverted: heldChanges(root, commit, { ancestors, picks }, reverts),
     fixedIds: new Set(parseFixesPostMergeIds(gateGitRead(root, fixes))),
     commitOf: sha => (isSha(sha) ? (commits.get(sha) ?? '') : ''),
     range: (base, head) => {
@@ -157,6 +258,20 @@ function scopeOf(root: string, release: Release, f: ReviewedCode): ReleaseScopeV
   if (held > 0) return partly(held, '')
   const copied = range.filter(c => picks.copied.has(c)).length
   if (copied > 0) return partly(copied, ' (cherry-picked)')
+  for (const by of new Set([...range, ...landedShas(f).map(commitOf)]))
+    for (const revert of release.revertsOf(by)) {
+      if (!revert.to || revert.from === '')
+        return unknown(`${by} reverts ${revert.name}, which is not in ${root}`)
+      if (release.holdsReverted(revert)) continue
+      const what = revert.from === null ? revert.to : `${revert.from}..${revert.to}`
+      return {
+        kind: 'blocking',
+        reason: 'restored_by_revert',
+        detail: ancestors.has(revert.to)
+          ? `${by} reverts ${what}, which the release reverts too, so it may hold the code this brought back`
+          : `${by} reverts ${what}; the release holds neither, so it may hold the code this brought back`,
+      }
+    }
   return picks.unresolved.length > 0
     ? unknown(`cherry-picked commit(s) ${picks.unresolved.join(', ')} not in ${root}`)
     : { kind: 'excluded' }
@@ -194,19 +309,19 @@ const mainlineOf = (root: string, merge: string): string =>
   `${merge} ${gateGitRead(root, ['rev-parse', `${merge}^1`]).trim()}`
 
 /**
- * Those of the commits `fixes` whose exact patch some commit in the history of `release` also has. A merge's patch is
- * what it changed on its first parent.
+ * Those of the commits `fixes` and `merges` whose exact patch some commits in the history of `release` also have, with
+ * those commits. The patch of one of `merges` is what it changed on its first parent.
  */
 function patchesHeld(
   root: string,
   release: string,
   fixes: readonly string[],
   merges: readonly string[],
-): Set<string> {
+): Map<string, string[]> {
   const asked = [...fixes, ...merges.map(m => mainlineOf(root, m))]
-  if (asked.length === 0) return new Set()
+  if (asked.length === 0) return new Map()
   const wanted = patchIds(root, PATCH_IDS, [], asked.map(f => `${f}\n`).join(''))
-  if (wanted.length === 0) return new Set()
+  if (wanted.length === 0) return new Map()
   // A commit with the same patch touches the same paths, so one path per fix finds every candidate.
   const paths = wanted.map(([, fix]) => {
     const pair = merges.includes(fix) ? [`${fix}^1`, fix] : [fix]
@@ -215,8 +330,10 @@ function patchesHeld(
   })
   const list = 'git rev-list --no-merges --full-history "$@"'
   const args = [release, '--', ...new Set(paths)]
-  const held = new Set(patchIds(root, `${list} | ${PATCH_IDS}`, args, '').map(([id]) => id))
-  return new Set(wanted.filter(([id]) => held.has(id)).map(([, fix]) => fix))
+  const holders = new Map<string, string[]>()
+  for (const [id, holder] of patchIds(root, `${list} | ${PATCH_IDS}`, args, ''))
+    holders.set(id, [...(holders.get(id) ?? []), holder])
+  return new Map(wanted.flatMap(([id, fix]) => (holders.has(id) ? [[fix, holders.get(id)!]] : [])))
 }
 
 /** Closed findings: excluded when the release holds the fix (or none of the code), else blocking. */
@@ -234,18 +351,16 @@ function closedScopes(
       release.ancestors.has(fix) || release.picks.sources.has(fix) || release.fixedIds.has(f.id)
     const code: ReleaseScopeVerdict = fixed ? { kind: 'excluded' } : scopeOf(root, release, f)
     if (code.kind === 'blocking' && fix) unfixed.push({ id: f.id, fix })
+    const closing = fix
+      ? `closed by ${fix}`
+      : `closing commit ${JSON.stringify(f.closedBy ?? null)} is not in ${root}`
     if (code.kind === 'excluded' || code.reason === 'unknown_ancestry') verdicts.set(f.id, code)
-    else
-      verdicts.set(f.id, {
-        kind: 'blocking',
-        reason: 'fix_not_in_release',
-        detail: fix
-          ? `closed by ${fix}`
-          : `closing commit ${JSON.stringify(f.closedBy ?? null)} is not in ${root}`,
-      })
+    else if (code.reason === 'restored_by_revert')
+      verdicts.set(f.id, { ...code, detail: `${code.detail}; without its fix (${closing})` })
+    else verdicts.set(f.id, { kind: 'blocking', reason: 'fix_not_in_release', detail: closing })
   }
   const fixes = [...new Set(unfixed.map(u => u.fix))]
-  const merges = mergesBringing(root, release.picks.sources, fixes)
+  const merges = mergesBringing(root, release.picks.sources.keys(), fixes)
   const held = patchesHeld(root, commit, fixes, [...new Set([...merges.values()].flat())])
   for (const u of unfixed)
     if ([u.fix, ...(merges.get(u.fix) ?? [])].some(c => held.has(c)))
@@ -254,8 +369,6 @@ function closedScopes(
 }
 
 export interface ReleaseJudgment {
-  /** The release commit is on `main`; null when git could not tell (then everything blocks). */
-  readonly onMain: boolean | null
   /** One verdict per finding id. */
   readonly open: ReadonlyMap<string, ReleaseScopeVerdict>
   readonly closed: ReadonlyMap<string, ReleaseScopeVerdict>
@@ -271,17 +384,13 @@ export function judgeRelease(
     new Map(fs.map(f => [f.id, verdict]))
   const blind = (detail: string): ReleaseJudgment => {
     const verdict = { kind: 'blocking', reason: 'unknown_ancestry', detail } as const
-    return { onMain: null, open: all(open, verdict), closed: all(closed, verdict) }
+    return { open: all(open, verdict), closed: all(closed, verdict) }
   }
   if (!hasFullHistory(root)) return blind(`${root} has no full git history`)
   try {
-    const onMain = isOnMain(root, commit)
     const release = readRelease(root, commit, [...open, ...closed])
     return {
-      onMain,
-      open: onMain
-        ? all(open, { kind: 'blocking', reason: 'on_main', detail: `${commit} is on main` })
-        : new Map(open.map(f => [f.id, scopeOf(root, release, f)])),
+      open: new Map(open.map(f => [f.id, scopeOf(root, release, f)])),
       closed: closedScopes(root, commit, release, closed),
     }
   } catch (err) {
