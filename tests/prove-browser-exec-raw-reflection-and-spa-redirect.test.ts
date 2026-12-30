@@ -280,7 +280,10 @@ describe('browser_exec raw reflection is a host-computed fact', () => {
     const out = await prove(round(INERT, latestPage))
     assert.equal(out.confirmed, false, JSON.stringify(out))
     assert.equal(out.reasonCode, 'binding_not_invoked', JSON.stringify(out))
-    assert.match(String(out.hint), /^[^\n]*rawReflection=true/)
+    assert.match(
+      String(out.hint),
+      /^[^\n]*served=attribute data-n of <b>: `[^`\n]*<b data-n="<nonce>">/,
+    )
     assert.equal(
       nonceReflectionOf(out),
       'live_markup',
@@ -294,7 +297,10 @@ describe('browser_exec raw reflection is a host-computed fact', () => {
     const out = await prove(round(INERT, latestPage))
     assert.equal(out.confirmed, false, JSON.stringify(out))
     assert.equal(out.reasonCode, 'binding_not_invoked', JSON.stringify(out))
-    assert.match(String(out.hint), /^[^\n]*rawReflection=false/)
+    assert.match(
+      String(out.hint),
+      /^[^\n]*served=escaped or plain text: `[^`\n]*&#60;b data-n=&#34;<nonce>&#34;/,
+    )
     assert.equal(nonceReflectionOf(out), 'absent', 'the typed fact reaches the coverage ledger')
   })
 })

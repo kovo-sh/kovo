@@ -47,6 +47,7 @@ import {
   stateNow,
   whileNoCheckpoint,
 } from './helpers/lab-copy-gate-rig.ts'
+import { strangerOwned } from './helpers/owner-labels.ts'
 
 const REPO = join(import.meta.dirname, '..')
 const POSTGRES = 'postgres:16-alpine'
@@ -347,11 +348,19 @@ describe('private copies from `kovo up` to `kovo down`', { skip }, () => {
     const label = 'com.docker.compose'
     const labels = (...all: string[]): string[] => all.flatMap(label => ['--label', label])
     const theirs = labels(`sh.kovo.lab-copy=kovo-lab-app-b-${hash}`, `${GATE_LABEL}=${other}_reach`)
-    await docker('volume', 'create', ...theirs, `kovo-copy-${id}-data0`)
-    await docker('network', 'create', '--internal', ...theirs, `kovo-copy-${id}-net`)
-    await docker('volume', 'create', `kovo-copy-${id}-by-hand`)
+    await docker('volume', 'create', ...strangerOwned, ...theirs, `kovo-copy-${id}-data0`)
     await docker(
-      ...['run', '--detach', '--pull=never', '--network', 'none', '--cap-drop', 'ALL'],
+      'network',
+      'create',
+      '--internal',
+      ...strangerOwned,
+      ...theirs,
+      `kovo-copy-${id}-net`,
+    )
+    await docker('volume', 'create', ...strangerOwned, `kovo-copy-${id}-by-hand`)
+    await docker(
+      ...['run', '--detach', ...strangerOwned, '--pull=never', '--network', 'none'],
+      ...['--cap-drop', 'ALL'],
       ...[
         '--security-opt',
         'no-new-privileges:true',
@@ -402,13 +411,18 @@ describe('private copies from `kovo up` to `kovo down`', { skip }, () => {
     const label = `sh.kovo.lab-copy=${project}`
     await inFreeze(shops.racy, async () => {
       // Pieces as the gate makes them, and one thing that only has the name.
-      await docker('volume', 'create', '--label', label, `kovo-copy-${id}-data0`)
-      await docker('network', 'create', '--internal', '--label', label, `kovo-copy-${id}-net`)
+      await docker('volume', 'create', ...strangerOwned, '--label', label, `kovo-copy-${id}-data0`)
+      await docker(
+        ...['network', 'create', '--internal', ...strangerOwned],
+        ...['--label', label, `kovo-copy-${id}-net`],
+      )
       const holds = ['--network', `kovo-copy-${id}-net`, '--volume', `kovo-copy-${id}-data0:/kept`]
       const idle = ['node', '-e', 'setInterval(() => {}, 1e9)']
-      const run = ['run', '--detach', '--pull=never', '--cap-drop', 'ALL', '--user', 'node']
+      const run = ['run', '--detach', ...strangerOwned, '--pull=never', '--cap-drop', 'ALL']
       await docker(
         ...run,
+        '--user',
+        'node',
         '--label',
         label,
         ...holds,
@@ -424,7 +438,7 @@ describe('private copies from `kovo up` to `kovo down`', { skip }, () => {
         `kovo-copy-${id}-app`,
         `kovo-copy-${id}-app`,
       )
-      await docker('volume', 'create', `kovo-copy-${id}-${hash}`)
+      await docker('volume', 'create', ...strangerOwned, `kovo-copy-${id}-${hash}`)
       await docker('rm', '--force', gate)
       await docker('volume', 'rm', `${tag}_lab_copies_record`, `${tag}_lab_copies_state`)
       rmSync(stackPaths(home).copies)

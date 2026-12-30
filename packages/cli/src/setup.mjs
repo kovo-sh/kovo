@@ -3,6 +3,7 @@ import { rmSync } from 'node:fs'
 import { agentExitCode } from './agent-envelope.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { buildHostsNote } from './lab-build-hosts.mjs'
+import { forgottenUsersNow } from './lab-clerk-events.mjs'
 import { databaseNote } from './lab-database.mjs'
 import { withCrlfWarning } from './line-endings.mjs'
 import { keyReceived, withReceivedKey } from './model-key-state.mjs'
@@ -488,6 +489,8 @@ async function runSetup(ctx, flags, deps, home, surface, { show, over, addNews }
   if (lab.kind !== 'live') return emitLabRevival(emit, state, lab, labReturn(home, state, ctx.now()))
   if (isPassed(state.steps.lab_boot)) over('lab_boot')
   tellLabWarnings(lab.warnings)
+  const running = rests === null ? labRecorded(state) : null
+  if (running !== null) tellLabWarnings(await forgottenUsersNow(ctx, home, running, deps.labRpc(local, home, deps)))
   const call = {
     deadline,
     reader,

@@ -16,7 +16,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { after, describe, test } from 'node:test'
-import { promisify } from 'node:util'
+import { inspect, promisify } from 'node:util'
 import type { GauntletReport } from '../scripts/lib/flash-gauntlet/gate.mts'
 import { LAB_CELL_COUNTER } from '../scripts/lib/flash-gauntlet/lab-cell.mts'
 import {
@@ -34,6 +34,7 @@ import { saveModelProfile } from '../src/server/runtime/llm/model-settings.ts'
 import { runNode } from './helpers/drainer-fixture.ts'
 import { FRESH_STATE } from './helpers/fork-db-ports.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
+import { strangerOwned } from './helpers/owner-labels.ts'
 
 const docker = async (...args: string[]): Promise<string> =>
   (await promisify(execFile)('docker', args, { timeout: 20_000 })).stdout
@@ -168,7 +169,8 @@ describe('gauntlet lab cells (docker)', { skip, concurrency: 2 }, () => {
   test('forkable: LabRunner attests the cell while an unrelated container runs beside it', async t => {
     const neighbour = `kovo-gauntlet-neighbour-${process.pid}`
     await docker(
-      ...['run', '--detach', '--rm', '--pull=never', '--name', neighbour, '--user', '65534:65534'],
+      ...['run', '--detach', ...strangerOwned, '--rm', '--pull=never', '--name', neighbour],
+      ...['--user', '65534:65534'],
       ...['--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--network', 'bridge'],
       ...[LAB_PROXY_IMAGE_DEFAULT, 'node', '--eval', 'setInterval(() => {}, 1000)'],
     )
@@ -210,7 +212,7 @@ describe('gauntlet lab cells (docker)', { skip, concurrency: 2 }, () => {
       const card = `/api/prepaid-cards/${(JSON.parse(made.body) as { id: string }).id}`
       const port = runner.forkPortFor(runId, labRunAttachScope(false, cell.server.origin))
       const forked = await port.fork(t.signal, FRESH_STATE)
-      assert.equal(forked.kind, 'forked', JSON.stringify(forked))
+      assert.equal(forked.kind, 'forked', inspect(forked)) // it holds a BigInt
       if (forked.kind !== 'forked') return
       const fork = { ...live, origin: forked.fork.origin }
       const debit = await send(fork, `${card}/debits`, { as: ada, body: { amount: 40 } })

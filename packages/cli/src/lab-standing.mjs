@@ -11,7 +11,7 @@ import { peekJob } from './background-job.mjs'
 import { writeFileDurable } from './durable-write.mjs'
 import { appFiles, filesHash } from './lab-app-files.mjs'
 import { readyServices } from './lab-boot.mjs'
-import { withoutForgottenUsers } from './lab-clerk-events.mjs'
+import { forgottenUsersNow, withoutForgottenUsers } from './lab-clerk-events.mjs'
 import { labProjectName } from './lab-engine.mjs'
 import { readLabRecord } from './lab-record.mjs'
 import { labCompose, readManifestObject } from './lab-repo-config.mjs'
@@ -63,7 +63,7 @@ export function recordStanding(home, repo, madeOf, result) {
 /**
  * The answer of the last start, when the lab stands as that start left it; null when the lab has to be started.
  * @param {import('./setup-jobs.mjs').JobCtx} ctx @param {string} home @param {BootTask} task
- * @param {Pick<import('./setup-jobs.mjs').JobDeps, 'labEngine' | 'labLive'>} deps @param {number} deadline
+ * @param {import('./setup-jobs.mjs').JobDeps} deps @param {number} deadline
  * @returns {Promise<ReadyLab | null>}
  */
 export async function standingLab(ctx, home, task, deps, deadline) {
@@ -89,5 +89,7 @@ export async function standingLab(ctx, home, task, deps, deadline) {
   if (services.length === 0 || !standing.result.services.every(s => !s.healthy || isHealthy(s.name))) return null
   if ((await deps.labLive(ctx, engine, home, repo, deadline)).kind !== 'live') return null
   if (chosen) saveLabEntry(home, project, entry)
-  return { ...standing.result, services }
+  // Asked now, like the containers: the app may have been told of its users since.
+  const forgotten = await forgottenUsersNow(ctx, home, repo, deps.labRpc(ctx, home, deps))
+  return { ...standing.result, services, warnings: [...standing.result.warnings, ...forgotten] }
 }

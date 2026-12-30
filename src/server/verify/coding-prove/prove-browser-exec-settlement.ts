@@ -45,6 +45,7 @@ import {
   navigatedUrlsOf,
   type BrowserExecNonceMintRecord,
   type RoundState,
+  scrubMintedSecretsFromBody,
 } from './prove-round-state.ts'
 import { recordNonceRelease, type NonceRecipient } from './prove-handle-subst.ts'
 import { findHandlePlantingWrites } from './prove-browser-planting-write.ts'
@@ -328,6 +329,8 @@ export function sealBrowserExecRound(
 interface JudgedNavigations {
   readonly probe: BrowserAttestationRecord
   readonly twin: BrowserAttestationRecord | null
+  /** The sweep's other silent renders (hint facts only: a page it did not judge is still named). */
+  readonly alsoRendered?: readonly BrowserAttestationRecord[]
 }
 
 /** Arm the judged pair as a causal `browser_exec` request on the round's sealed ledger. */
@@ -335,7 +338,7 @@ function sealBrowserExecNavigations(
   state: RoundState,
   input: ProofScriptInput,
   host: BrowserExecHost,
-  { probe, twin }: JudgedNavigations,
+  { probe, twin, alsoRendered = [] }: JudgedNavigations,
   writerPrivilegeOf: StoredWriterPrivilegeOf,
 ): SealedBrowserExecRound {
   const fallbackPath = inferPathTemplate(input, state)
@@ -424,7 +427,12 @@ function sealBrowserExecNavigations(
     exchangeIds: write ? [write.exchangeId] : [],
   }
   // The kernel verdict is relayed verbatim; raw host facts ride after a rejection's kernel reason.
-  const reasonFacts = (reason: string) => kernelReasonFacts(reason, probe)
+  const reasonFacts = (reason: string) =>
+    kernelReasonFacts(reason, probe, () => ({
+      exchanges: host.causal.ledgerOf(state, [probe, ...alsoRendered]),
+      alsoRendered,
+      scrub: text => scrubMintedSecretsFromBody(text, state),
+    }))
   const twinFired = cleanTwinFiredGapOf(round)
   const nonceReflection = probeNonceReflectionOf(probe)
   const { request } = arming
@@ -635,6 +643,11 @@ export async function sweptNavigationsOf(
   return {
     probe: sweptRecordOf(state, chosen.probe, PROBE_TAG),
     twin: chosen.kind === 'paired' ? sweptRecordOf(state, chosen.twin, CLEAN_TWIN_TAG) : null,
+    alsoRendered: result.candidates.flatMap(c =>
+      c !== chosen && (c.kind === 'paired' || c.kind === 'probe_only')
+        ? [sweptRecordOf(state, c.probe, PROBE_TAG)]
+        : [],
+    ),
   }
 }
 
@@ -748,7 +761,7 @@ export async function sealBrowserExecRoundWithRenderSweep(
   if (swept === null) return unswept()
   const page = controlPageOf(swept.probe)
   const fired = page !== null && calledBinding(swept.probe, page)
-  const sealed = seal({ probe: swept.probe, twin: fired ? page : (swept.twin ?? twinSlot ?? page) })
+  const sealed = seal({ ...swept, twin: fired ? page : (swept.twin ?? twinSlot ?? page) })
   if (sealed.kind !== 'armed' || live.unarmed.length === 0) return sealed
   // A sweep that heard nothing never hides the script's own page the host could not arm.
   const reasonFacts = (reason: string): string | null => {

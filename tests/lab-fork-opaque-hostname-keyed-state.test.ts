@@ -29,6 +29,7 @@ import {
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { ContainerSupervisor } from '../src/server/runtime/sandbox/container-supervisor.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { strangerOwned } from './helpers/owner-labels.ts'
 
 const execFileAsync = promisify(execFile)
 const REQUIRE_DOCKER = process.env.KOVO_REQUIRE_DOCKER_TESTS === '1'
@@ -82,14 +83,24 @@ async function liveAndClone(t: TestContext, flags: readonly string[], request: s
   const forkNetwork = `${network}-fork`
   const [name, data] = [`opaque-broker-${tag}`, `opaque-data-${tag}`]
   for (const bridge of [network, forkNetwork]) {
-    await raw(['network', 'create', '--internal', bridge])
+    await raw(['network', 'create', '--internal', ...strangerOwned, bridge])
     t.after(() => raw(['network', 'rm', bridge]))
   }
   // Disposed on return, last in first out, so before the after-hooks above remove the bridges.
   await using cleanup = new AsyncDisposableStack()
   cleanup.defer(async () => void (await raw(['volume', 'rm', '--force', data])))
   cleanup.defer(async () => void (await raw(['rm', '--force', '--volumes', name])))
-  const run = ['run', '--detach', '--name', name, '--cap-drop', 'ALL', '--pull=never']
+  await raw(['volume', 'create', ...strangerOwned, data])
+  const run = [
+    'run',
+    '--detach',
+    ...strangerOwned,
+    '--name',
+    name,
+    '--cap-drop',
+    'ALL',
+    '--pull=never',
+  ]
   const where = ['--security-opt', 'no-new-privileges', '--user', '1000:1000', '--network', network]
   const mount = ['--mount', `type=volume,source=${data},target=/home/node`]
   const id = (

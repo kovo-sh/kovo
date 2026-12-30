@@ -1,4 +1,4 @@
 {
   "id": "r305-p60-1-safe-read-not-mutation",
-  "signature": "authz_effect/in_fork_intervening_safe_read"
+  "signature": "authz_effect/prober_identity_unattested"
 }

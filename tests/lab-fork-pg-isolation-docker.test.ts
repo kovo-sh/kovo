@@ -59,6 +59,7 @@ import { flagValues, pgForkEngine } from './helpers/pg-fork-server-engine.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 import { labRunLabels } from './helpers/lab-run-labels.ts'
 import { NO_SIBLINGS } from './helpers/fork-db-ports.ts'
+import { kovoOwned } from './helpers/owner-labels.ts'
 
 /** The PostgreSQL adapter's inspect / freeze (the route calls the generic core with its registered adapter). */
 const inspectPgServerSpec = (
@@ -159,7 +160,10 @@ test('scripted: the isolation topology is one-way by construction and stop leave
     'none',
   ]
   await docker(
-    ['run', '-d', '--name', app, '--network', iso.network, ...appHardening, '--', 'app-a'],
+    [
+      ...['run', '-d', ...kovoOwned, '--name', app, '--network', iso.network],
+      ...[...appHardening, '--', 'app-a'],
+    ],
     signal,
   )
   const proxies = new AttachRunIngress(io, { kind: 'lab_proxy_default' }, {})

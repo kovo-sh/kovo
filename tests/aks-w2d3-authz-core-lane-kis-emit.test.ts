@@ -58,7 +58,7 @@ function coreCapsulesOf({ rows, counters, why }: Proved, family: Family): Kernel
 const cross = { oracle: 'cross_tenant_read', tenants: TWO_WORKSPACES }
 const rbac = { oracle: 'intra_tenant_rbac', tenants: ONE_WORKSPACE }
 
-/** `hops` run between Olga's plant and the probe, beside the round's own arms: the effect core refuses to look past them. */
+/** `hops` run between Olga's plant and the probe, beside the round's own arms: the effect core looks past the inert ones only. */
 const intervening = (hops: string): string => `
 const make = async (who, note) =>
   (await (await kovo.user(who).fetch('/api/reports', { method: 'POST', json: { note } })).json()).id
@@ -69,22 +69,22 @@ await kovo.user('olga').fetch('/api/reports/' + id)
 ${hops}
 await kovo.probe(() => kovo.user('mia').fetch('/api/reports/' + id))
 `
-/** What ran in the window, and the refusal it earns: a plain read is told apart from a hop that may have changed state. */
+/** What ran in the window, and what the core settles: an inert hop leaves the open policy to show, any other refuses the round. */
 const INTERVENING = [
   [
     'mia re-reads her own report',
     "await kovo.user('mia').fetch('/api/reports/' + own)",
-    'in_fork_intervening_safe_read',
+    'effect_policy_open',
   ],
   [
     'olga reads her plant again',
     "await kovo.user('olga').fetch('/api/reports/' + id)",
-    'in_fork_intervening_safe_read',
+    'effect_policy_open',
   ],
   [
     'the app answers olga 404',
     "await kovo.user('olga').fetch('/api/reports/rep_none')",
-    'in_fork_intervening_safe_read',
+    'effect_policy_open',
   ],
   [
     'mia is served a route the round never names',
@@ -177,7 +177,7 @@ describe('the AuthZ core lane seals replayable capsules', () => {
   })
 
   for (const [name, hops, code] of INTERVENING)
-    test(`authz_effect: a refused round replays the same refusal (${name})`, async () => {
+    test(`authz_effect: a round with an extra hop replays its own settlement (${name})`, async () => {
       const r = await proveOnForks({ ...cross, script: intervening(hops), guard: 'none' })
       assert.equal(r.out.confirmed, false, r.why)
       for (const s of coreCapsulesOf(r, 'authz_effect')) {

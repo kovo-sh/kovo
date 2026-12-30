@@ -6,6 +6,7 @@
 import { normalizeOrigin } from '../../core/dedup/finding-fingerprint.ts'
 import { withoutObjectSelector } from '../../core/url/lead-operation-key.ts'
 import type { StoredVerificationLead } from '../../storage/repos/verification-leads.ts'
+import type { LiveEffectWitness } from './thin-wire-effect.ts'
 
 /** What one lead claims of the effect. */
 export type EffectClaim = Pick<StoredVerificationLead, 'vulnClass' | 'oracle'>
@@ -31,6 +32,18 @@ export const effectOperationOf = ({
 }: Pick<StoredVerificationLead, 'origin' | 'operationKey'>): string =>
   JSON.stringify([normalizeOrigin(origin), withoutObjectSelector(operationKey)])
 
-/** The one effect a lead is argued on, whatever class or oracle it is stored under. A batched exchange holds several. */
-export const sealedEffectKeyOf = (lead: StoredVerificationLead, probeExchangeId: string): string =>
-  JSON.stringify([effectOperationOf(lead), probeExchangeId])
+/** What the host saw happen: the application's records or their disclosure, or a stored input that ran as script. */
+export type SealedEffectAxis = 'state' | 'stored_sink_execution'
+
+export const sealedEffectAxisOf = ({ kind }: Pick<LiveEffectWitness, 'kind'>): SealedEffectAxis =>
+  kind === 'stored_sink_execution' ? 'stored_sink_execution' : 'state'
+
+/**
+ * The one effect a lead is argued on, whatever class or oracle it is stored under. A batched exchange holds several, and
+ * one page load may both disclose a record and run a stored script: two questions, so two reviews.
+ */
+export const sealedEffectKeyOf = (
+  lead: StoredVerificationLead,
+  effect: Pick<LiveEffectWitness, 'kind' | 'probeExchangeId'>,
+): string =>
+  JSON.stringify([effectOperationOf(lead), effect.probeExchangeId, sealedEffectAxisOf(effect)])

@@ -60,6 +60,7 @@ import { hostForkIo } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
 import { ROOTFUL_DOCKER_PLAN } from './helpers/relay-portability-plans.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 import { NO_SIBLINGS } from './helpers/fork-db-ports.ts'
+import { kovoOwned } from './helpers/owner-labels.ts'
 
 const execFileAsync = promisify(execFile)
 const MIB = 1024 * 1024
@@ -435,7 +436,7 @@ test('real engine: an attach proxy joined to a fork bridge carries 1 MiB of Conn
       runId: id,
       networkName,
       serviceCount: 1,
-      extraLabelArgs: [],
+      extraLabelArgs: kovoOwned,
       signal,
     })
   const appJs =
@@ -444,7 +445,8 @@ test('real engine: an attach proxy joined to a fork bridge carries 1 MiB of Conn
   const hardened = ['--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--read-only']
   await docker(
     [
-      ...['run', '-d', '--pull=never', '--name', app, '--network', fork, '--user', user],
+      ...['run', '-d', ...kovoOwned, '--pull=never', '--name', app],
+      ...['--network', fork, '--user', user],
       ...[...hardened, '--log-driver', 'none', '--label', `dev.kovo.run=${id}`],
       ...['--', LAB_PROXY_IMAGE_DEFAULT, 'node', '-e', appJs],
     ],
