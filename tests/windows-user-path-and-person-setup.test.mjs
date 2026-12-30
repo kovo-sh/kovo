@@ -18,6 +18,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { publishJob } from '../packages/cli/src/background-job.mjs'
 import { addToPath } from '../packages/cli/src/install-layout.mjs'
+import { identityOf } from '../packages/cli/src/process-identity.mjs'
 import {
   browserSignIn,
   pendingKeyFile,
@@ -251,7 +252,9 @@ test('a job that outlasts one call goes on in the terminal of a person, and is r
     h.setup.spawnJob = (ctx, deps) => async (home, name, task, startedAt) => {
       if (name !== 'runtime') return spawnJob(ctx, deps)(home, name, task, startedAt)
       ends = () => spawnJob(ctx, deps)(home, name, task, startedAt)
-      const owner = { schema: 'kovo.job/v1', pid: process.pid, identity: null, task, startedAt }
+      // As a real job records it: without one, this fast clock makes the job look older than a computer that just started.
+      const identity = identityOf(process.pid)
+      const owner = { schema: 'kovo.job/v1', pid: process.pid, identity, task, startedAt }
       publishJob(home, name, { ...owner, kind: 'running', progress: RUNNING })
       return process.pid
     }
