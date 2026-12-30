@@ -39,6 +39,7 @@ import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { testKernelPort } from './helpers/kernel-port-test-factory.ts'
 import { NO_FRONTIER_STORE, ZERO_SEAM_METRICS } from './helpers/seam-test-factory.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
 
 const dirs: string[] = []
 after(() => {
@@ -239,6 +240,7 @@ describe('coordinator host summary survives every exit', () => {
         recordEvent: () => undefined,
         recordCounter: (name, delta = 1) => void (counters[name] = (counters[name] ?? 0) + delta),
         spendUsd: () => 0.5,
+        mainPartMoney: () => moneyLeft(1, 0.5),
         elapsedSec: () => 1,
       },
       transcript: { recordTurn: () => undefined, flush },
@@ -317,6 +319,7 @@ describe('host summary always emits the terminal facts', () => {
         recordEvent: () => undefined,
         recordCounter: (n, d = 1) => void (counters[n] = (counters[n] ?? 0) + d),
         spendUsd: () => 0.002,
+        mainPartMoney: () => moneyLeft(0, 0.002),
         elapsedSec: () => 1,
       },
       {

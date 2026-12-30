@@ -26,6 +26,7 @@ import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import { testKernelPort } from './helpers/kernel-port-test-factory.ts'
 import { createTestExecutionSeam } from './helpers/seam-test-factory.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
 
 const TARGET = 'http://app-a.test'
 const IDLE = { kind: 'idle' } as const
@@ -114,6 +115,7 @@ async function rootFooters(labCopy: RunLabCopy, afterTurn: (turn: number) => Pro
       recordEvent: () => undefined,
       recordCounter: () => {},
       spendUsd: () => 0,
+      mainPartMoney: () => moneyLeft(1, 0),
       elapsedSec: () => 1,
     },
     surface: { read: () => null },

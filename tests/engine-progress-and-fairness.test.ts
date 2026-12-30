@@ -43,6 +43,7 @@ import { WorkerSandboxStartupError } from '../src/server/runtime/sandbox/worker-
 import { liveRuntimeAtWall } from './helpers/virtual-host-runtime.ts'
 import { hostOnlySession } from './helpers/worker-session-options.ts'
 import { NO_FRONTIER_STORE, ZERO_SEAM_METRICS } from './helpers/seam-test-factory.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
 
 const TARGET = 'http://app.test'
 const dirs: string[] = []
@@ -120,7 +121,7 @@ describe('shared turn gate', () => {
     p.noteExplore()
     assert.equal(
       p.line(4),
-      '[host progress] spend $0.50/$2.00 · elapsed 30s/120s · turns 4 · explores_since_prove 2',
+      '[host progress] spent $0.50 of budget $2.00 · elapsed 30s/120s · turns 4 · explores_since_prove 2',
     )
     p.noteProve(4)
     p.noteExplore()
@@ -202,6 +203,7 @@ function workerRuntime(
       recordEvent: () => undefined,
       recordCounter: c.bump,
       spendUsd: () => 0.25,
+      mainPartMoney: () => moneyLeft(5, 0.25),
       elapsedSec: () => 12,
     },
   }
@@ -257,11 +259,11 @@ describe('minimal worker progress + sandbox resilience', () => {
     assert.ok(progress.every(m => m.role === 'user' && m.content!.startsWith('[host progress]')))
     assert.equal(
       progress[0]!.content,
-      '[host progress] spend $0.25/$5.00 · elapsed 12s/72s · turns 1 · explores_since_prove 1',
+      '[host progress] spent $0.25 of budget $5.00 · elapsed 12s/72s · turns 1 · explores_since_prove 1',
     )
     assert.equal(
       progress[2]!.content,
-      '[host progress] spend $0.25/$5.00 · elapsed 12s/72s · turns 3 · explores_since_prove 0',
+      '[host progress] spent $0.25 of budget $5.00 · elapsed 12s/72s · turns 3 · explores_since_prove 0',
     )
     const sandboxResult = seen[2]!.find(m => m.role === 'tool' && m.tool_call_id === 'c2')
     assert.match(sandboxResult!.content!, /^exit=1\nbash: sandbox error: .*container went away/)

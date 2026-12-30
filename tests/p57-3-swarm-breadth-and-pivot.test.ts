@@ -33,13 +33,14 @@ import {
 } from './helpers/authz-core-loopback.ts'
 import { bash, progressOf, runRootOverCorpus } from './helpers/code-graph-root-run.ts'
 import { EMPTY_TALLY } from './helpers/root-surface-host.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
 
 useAuthzLoopbackHost()
 
 const listed = (...dirs: string[]): LiveSourceDirs => ({ kind: 'listed', dirs: new Set(dirs) })
 
 const footerOf = (anchored: readonly string[], live: LiveSourceDirs): RootFooterFacts => ({
-  budgetUsd: 10,
+  money: moneyLeft(10, 0),
   spendUsd: 0,
   secondsLeft: 300,
   activeChildren: 0,

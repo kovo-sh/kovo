@@ -46,6 +46,7 @@ import type {
   SwarmLlmResponse,
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const ROOT = 'coordinator'
@@ -159,6 +160,7 @@ function runtime(llm: SwarmLlmPort) {
       recordEvent: () => undefined,
       recordCounter: (n, d = 1) => void counters.set(n, (counters.get(n) ?? 0) + d),
       spendUsd: () => 0,
+      mainPartMoney: () => moneyLeft(50, 0),
       elapsedSec: () => 1,
     },
     runScratchDir: null,
@@ -395,6 +397,7 @@ function orchestrator(f: {
     personaExchanges: () => [],
     ...emptySurfaceHost(),
     spendUsd: () => f.spendUsd ?? 0.5,
+    mainPartMoney: () => moneyLeft(2, f.spendUsd ?? 0.5),
     elapsedSec: () => f.elapsedSec ?? 100,
     counter: name => void counters.push(name),
   }

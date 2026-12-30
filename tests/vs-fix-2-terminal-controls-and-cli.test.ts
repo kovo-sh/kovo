@@ -158,6 +158,7 @@ describe('VS fix 2: --from replays a kovo.state explore script', () => {
         recordEvent: () => undefined,
         recordCounter: (n, d = 1) => void counters.set(n, (counters.get(n) ?? 0) + d),
         spendUsd: () => 0,
+        mainPartMoney: () => ({ kind: 'unlimited' }),
         elapsedSec: () => 1,
       },
       surface: { read: () => null },

@@ -30,6 +30,7 @@ import { testKernelPort } from './helpers/kernel-port-test-factory.ts'
 import { liveRuntimeAtWall } from './helpers/virtual-host-runtime.ts'
 import { hostOnlySession } from './helpers/worker-session-options.ts'
 import { inlineSandboxExecResult } from './helpers/sandbox-exec-result.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
 
 const TARGET = 'http://app.test'
 const dirs: string[] = []
@@ -97,6 +98,7 @@ async function runWorker(
       recordCounter: (name, delta = 1) =>
         void counters.set(name, (counters.get(name) ?? 0) + delta),
       spendUsd: () => 0,
+      mainPartMoney: () => moneyLeft(1, 0),
       elapsedSec: () => 0,
     },
   }

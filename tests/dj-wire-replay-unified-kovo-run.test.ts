@@ -54,6 +54,7 @@ import {
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
 import { hostOnlySession } from './helpers/worker-session-options.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const TARGET = 'http://app.test'
@@ -191,6 +192,7 @@ async function runScriptedWorker(
       recordEvent: () => undefined,
       recordCounter: (name: string) => void counters.push(name),
       spendUsd: () => 0,
+      mainPartMoney: () => moneyLeft(50, 0),
       elapsedSec: () => 1,
     },
     surface: { read: () => null },

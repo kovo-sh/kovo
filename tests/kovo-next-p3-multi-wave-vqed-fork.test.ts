@@ -20,6 +20,7 @@ import {
   forkWorkerPrefix,
 } from '../src/server/engine/coding-swarm/worker-prefix-fork.ts'
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
 
 const NOW = 1_000_000
 
@@ -44,6 +45,7 @@ function rootHarness() {
     personaExchanges: () => [],
     ...emptySurfaceHost(),
     spendUsd: () => 1,
+    mainPartMoney: () => moneyLeft(4, 1),
     elapsedSec: () => 30,
     counter: name => void counters.push(name),
   }

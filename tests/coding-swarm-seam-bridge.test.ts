@@ -763,6 +763,11 @@ describe('coding swarm seam bridge: runCodingSwarmOnSeam lifecycle', () => {
       { id: 'run-1' },
       engine(async rt => {
         assert.equal(rt.telemetry.spendUsd(), 0.25)
+        assert.deepEqual(rt.telemetry.mainPartMoney(), {
+          kind: 'limited',
+          leftUsd: 5,
+          budgetUsd: 5,
+        })
         await rt.broker.send('victim', {
           method: 'GET',
           url: `${ORIGIN}/`,

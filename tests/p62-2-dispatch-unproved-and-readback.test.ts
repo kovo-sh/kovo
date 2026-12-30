@@ -29,6 +29,7 @@ import {
   type FixtureReply,
   type LoopbackPersona,
 } from './helpers/universal-prove-loopback.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 useAuthzLoopbackHost()
@@ -83,6 +84,7 @@ function rootOver(dirs: readonly string[]) {
     liveSourceDirs: () => ({ kind: 'listed', dirs: new Set(dirs) }),
     surfaceTally: () => adapter.tally(),
     spendUsd: () => 4,
+    mainPartMoney: () => moneyLeft(10, 4),
     elapsedSec: () => 60,
     counter: () => {},
   }

@@ -24,7 +24,13 @@ function escalationPort() {
     bump: () => {},
     roleDenials: () => [],
     operations: () => [],
-    runway: () => ({ spendUsd: 0, budgetUsd: null, elapsedSec: 0, remainingSec: null }),
+    runway: () => ({
+      spendUsd: 0,
+      budgetUsd: null,
+      leftUsd: null,
+      elapsedSec: 0,
+      remainingSec: null,
+    }),
     responseBodyOf: () => null,
   })
 }

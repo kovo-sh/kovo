@@ -33,6 +33,7 @@ import {
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import { inlineSandboxExecResult } from './helpers/sandbox-exec-result.ts'
 import { UNMETERED_OUTAGE } from './helpers/outage-account.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const roots: string[] = []
@@ -166,6 +167,7 @@ describe('raw Law-3 live worker facts', () => {
         recordEvent: () => undefined,
         recordCounter: count,
         spendUsd: () => 0,
+        mainPartMoney: () => moneyLeft(50, 0),
         elapsedSec: () => 1,
       },
     }

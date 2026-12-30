@@ -34,6 +34,7 @@ import type {
 } from '../src/server/engine/coding-swarm/swarm-llm-types.ts'
 import { nextReports } from './helpers/worker-events.ts'
 import { UNMETERED_OUTAGE } from './helpers/outage-account.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
 
 test('the Root prompt carries progress facts (no solo probe workflow); a sub-worker brief carries its assignment', () => {
   const rt = {
@@ -187,6 +188,7 @@ test(
         recordEvent: () => undefined,
         recordCounter: () => {},
         spendUsd: () => 0,
+        mainPartMoney: () => moneyLeft(50, 0),
         elapsedSec: () => 1,
       },
     }

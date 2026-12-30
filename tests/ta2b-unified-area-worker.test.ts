@@ -20,6 +20,7 @@ import { AREA_WORKER_LINE } from '../src/server/engine/coding-swarm/worker-mode.
 import { forkWorkerPrefix } from '../src/server/engine/coding-swarm/worker-prefix-fork.ts'
 import { createKvPrefixGuard } from '../src/server/engine/live-turn-kv-prefix.ts'
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
 
 function rootHarness(agents = 4) {
   const board = new SwarmBoard(() => assert.fail('no truncation expected'))
@@ -42,6 +43,7 @@ function rootHarness(agents = 4) {
     authenticatedPersonaSends: () => [],
     personaExchanges: () => [],
     spendUsd: () => 0,
+    mainPartMoney: () => moneyLeft(20, 0),
     elapsedSec: () => 1,
     counter: () => {},
   }

@@ -37,6 +37,7 @@ import { tallyLedgerSend } from '../src/server/engine/coding-swarm/swarm-floor.t
 import { createSwarmRunLedger } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import { verdictRecorder } from './helpers/verdict-recorder.ts'
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const ORACLE = 'cross_tenant_read'
@@ -130,6 +131,7 @@ function harness(
     refusedWrites: () =>
       Array.from({ length: refused }, (_, i) => ({ method: 'POST', pathTemplate: `/api/o${i}` })),
     spendUsd: () => 4,
+    mainPartMoney: () => moneyLeft(10, 4),
     elapsedSec: () => 60,
     counter: name => void counters.push(name),
     ...live,

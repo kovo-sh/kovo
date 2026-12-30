@@ -38,6 +38,7 @@ import type {
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import type { ResolvedModelProfile } from '../src/server/runtime/llm/model-settings.ts'
 import { providerPool } from '../src/server/runtime/llm/provider.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const ORIGIN = 'http://127.0.0.1:9'
@@ -180,6 +181,7 @@ function runtime(llm: SwarmLlmPort, whitebox: boolean) {
       recordEvent: () => undefined,
       recordCounter: (n, d = 1) => void counters.set(n, (counters.get(n) ?? 0) + d),
       spendUsd: () => 0,
+      mainPartMoney: () => moneyLeft(50, 0),
       elapsedSec: () => 1,
     },
     runScratchDir: null,

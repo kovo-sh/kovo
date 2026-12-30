@@ -20,6 +20,7 @@ import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surfac
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
 import { tappedHop } from './helpers/route-hops.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
 
 const A = 'http://app-a.test'
 const B = 'http://app-b.test'
@@ -50,11 +51,11 @@ function harness() {
       personaExchanges: () => [],
       surfaceTally: () => adapter.tally(),
       spendUsd: () => 0,
+      mainPartMoney: () => moneyLeft(1, 0),
       elapsedSec: () => 0,
       counter: () => {},
     },
     board: new SwarmBoard(() => {}),
-    budgetUsd: 1,
     maxChildren: 0,
     secondsLeft: null,
     routeCoverageFile: null,
