@@ -13,9 +13,9 @@
  *     is a fresh commit only this attempt built, so it being an ancestor of a base ref proves the landing. Refs read:
  *     the local `<base>` always (with --push merge-batch moves it only after origin accepted the landing), plus
  *     origin's `<base>` (fetched into `refs/remotes/origin/<base>` under `LANDING_GIT_TIMEOUT_MS`) when the gate
- *     publishes there. Contained -> landed; every ref read and none contains it -> not
- *     landed; otherwise `landing_unknown` (fail closed as unknown, never as "failed"; the revert ref is kept for the
- *     operator).
+ *     publishes there. Contained -> landed; every ref read and none contains it -> `fault` (`rowlessFault`, shared
+ *     with red fix-forward): the gate judged nothing, so the caller retries it after its backoff; otherwise
+ *     `landing_unknown` (fail closed as unknown, never as "failed"; the revert ref is kept for the operator).
  *   - `proveOwedRedLock`: both red lanes' one proof of the lock that is still there on main's current head.
  */
 import { readdirSync } from 'node:fs'
@@ -29,7 +29,7 @@ import { readLandingPushIncident } from './merge-batch-push-incident.mts'
 import { batchLandingArgs, type TrainRemoteGate } from './merge-batch-ticket-landing.mts'
 import { spawnGroup } from './merge-queue-consumer.mts'
 import { type GitRun, trainGit } from './merge-infra-git.mts'
-import { assertNever } from './merge-infra-verdict.mts'
+import { assertNever, type InfraFault } from './merge-infra-verdict.mts'
 import { MERGE_STATUS } from './merge-status.mts'
 import { namedReds, parseRedLock } from './merge-train-red-lock.mts'
 import { readProcCmdline } from './merge-train-stall.mts'
@@ -41,16 +41,19 @@ import {
   settleMerge,
 } from './merge-train-terminal-state.mts'
 
-/** The revert branch's merge-batch outcome (`note`: merge-batch's reason, e.g. a foreign lock). */
-export interface LandingRow {
-  /** `reported`: merge-batch's own row for the branch; `unreported`: the child left none (killed / crashed). */
-  readonly verdict: 'reported' | 'unreported'
-  readonly status: string
-  readonly sha: string
-  readonly note: string
-  /** Why the row is no verdict on the revert (an infra fault, `rowFault`); null: it is one. */
-  readonly fault: string | null
-}
+/** The revert branch's merge-batch outcome. */
+export type LandingRow =
+  /** merge-batch's own row for the branch (`note`: its reason, e.g. a foreign lock). */
+  | {
+      readonly verdict: 'reported'
+      readonly status: string
+      readonly sha: string
+      readonly note: string
+      /** Why the row is no verdict on the revert (an infra fault, `rowFault`); null: it is one. */
+      readonly fault: string | null
+    }
+  /** The child left no row (killed / crashed): never a verdict on the revert (`rowlessFault`). */
+  | { readonly verdict: 'unreported'; readonly status: string }
 
 /** Whether the lock `owns` accepts was cleared: only once everything it names passes on the landed `sha`. */
 export type ClearProvenLock = (owns: (cur: RedLock) => boolean, sha: string) => Promise<boolean>
@@ -78,6 +81,19 @@ export interface MergeBatchRow {
 export type WaivedGate =
   | { readonly kind: 'reported'; readonly row: MergeBatchRow }
   | { readonly kind: 'unreported'; readonly status: string }
+
+/** A gate that named no verdict: its child left no row, or never ran (`threw`). */
+export type RowlessGate =
+  | Extract<WaivedGate, { kind: 'unreported' }>
+  | { readonly kind: 'threw'; readonly detail: string }
+
+/** The infra fault a gate without a row settles as, in both red lanes: it judged nothing, so it is retried. */
+export const rowlessFault = (
+  gate: RowlessGate,
+): { readonly fault: InfraFault; readonly note: string } =>
+  gate.kind === 'threw'
+    ? { fault: 'spawn', note: gate.detail }
+    : { fault: 'no_verdict', note: gate.status }
 
 const MERGE_BATCH_SCRIPT = join(dirname(fileURLToPath(import.meta.url)), '..', 'merge-batch.mjs')
 
@@ -310,10 +326,15 @@ function revertLandingState(row: LandingRow): MergeOutcomeState {
 }
 
 function notLanded(s: SettledMerge<LandingRow>, gate: string): RevertLanding {
-  const note = s.outcome.note ? ` (${s.outcome.note})` : ''
+  const row = s.outcome
+  if (row.verdict === 'unreported') {
+    const { fault, note } = rowlessFault({ kind: 'unreported', status: row.status })
+    return { kind: 'failed', reason: 'fault', detail: `${gate}: ${note} fault=${fault}` }
+  }
+  const note = row.note ? ` (${row.note})` : ''
   switch (s.kind) {
     case 'terminal': {
-      const { fault, status } = s.outcome
+      const { fault, status } = row
       if (status === MERGE_STATUS.MAIN_RED)
         return { kind: 'main_red', detail: `${gate}: ${status}${note}` }
       return {
@@ -370,7 +391,7 @@ export async function landRevertBranch(io: {
       ),
   )
   const row = settled.outcome
-  if (settled.kind === 'terminal' && row.status === 'MERGED') {
+  if (settled.kind === 'terminal' && row.verdict === 'reported' && row.status === 'MERGED') {
     const head = git(repo, ['rev-parse', '--verify', '--quiet', `refs/heads/${base}^{commit}`])
     return {
       kind: 'landed',
