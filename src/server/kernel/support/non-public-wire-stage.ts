@@ -11,7 +11,7 @@ import { decodeRawWireJson } from '../evidence-view/wire-completeness.ts'
 import { isHttp2xx, isHttpAuthDenied } from '../fact-graph/predicates.ts'
 import type { ImpactStep, ActorIdentity } from '../ir/oracle-invariants-types.ts'
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
-import { repeatsJsonKey } from './json-leaves.ts'
+import { asJson, repeatsJsonKey } from './json-leaves.ts'
 import { isSyntheticProbeSentinelHeader } from './request-credentials.ts'
 import { canonicalizeReflectionText } from '../fact-graph/text-codecs.ts'
 import { collectJsonLeavesBounded } from './bounded-json-walk.ts'
@@ -262,6 +262,9 @@ export function isAnonymousActor(actor: ActorIdentity): boolean {
   return unnamed && (actor.tenant ?? null) === null
 }
 
+const hasAmbientAuth = (step: ImpactStep): boolean =>
+  ['cookie', 'bearer', 'header'].includes(step.actor.auth)
+
 /** Request elements compared by the value-based credential-free check (`ImpactStep`, `ControlLegitimacyExchange`). */
 export interface ProbeValueCarrier {
   readonly origin?: string | null
@@ -431,9 +434,11 @@ export function isNetworkOriginHeader(
 const isJsonObject = (v: unknown): v is Record<string, unknown> =>
   v !== null && typeof v === 'object' && !Array.isArray(v)
 /** Whole host-minted synthetic invalid credential value (broker auth-probe / API-key-probe nonce, kernel synth namespace). */
+// @syntactic-regex: canary host-minted synthetic credential grammar
 const HOST_MINTED_INVALID_CRED_RE =
   /^(?:Bearer[ \t]+)?kovo-(?:invalid-auth-probe|invalid-api-key-probe|synth-invalid)-[0-9a-f]{8,64}$/i
 /** Whole empty-signature JWT (`header.payload.`), optionally `Bearer`-prefixed: carries no signature to verify. */
+// @syntactic-regex: rfc RFC 7519 §6 unsecured JWT compact serialization
 const UNSIGNED_JWT_RE = /^(?:Bearer[ \t]+)?([A-Za-z0-9_-]+)\.[A-Za-z0-9_-]+\.$/i
 
 /**
@@ -447,12 +452,9 @@ export function isUnissuableCredentialValue(name: string, value: string): boolea
     return true
   const header = UNSIGNED_JWT_RE.exec(value)?.[1]
   if (!header) return false
-  let decoded: unknown
-  try {
-    decoded = JSON.parse(Buffer.from(header, 'base64url').toString('utf8'))
-  } catch {
-    return false // undecodable header: not a provable unsigned JWT, so the value stays a credential (fail closed)
-  }
+  // An undecodable or repeated-key header is no provable unsigned JWT: the value stays a credential (fail closed).
+  const text = Buffer.from(header, 'base64url').toString('utf8')
+  const decoded = repeatsJsonKey(text) ? undefined : asJson(text)
   return isJsonObject(decoded) && typeof decoded.alg === 'string'
 }
 
@@ -538,9 +540,7 @@ function deniedControlSteps(
   const boundDenials = denied.filter(bound)
   return {
     denied: boundDenials.length > 0 ? denied : [],
-    bareCandidates: boundDenials.filter(
-      s => isAnonymousActor(s.actor) && !['cookie', 'bearer', 'header'].includes(s.actor.auth),
-    ),
+    bareCandidates: boundDenials.filter(s => isAnonymousActor(s.actor) && !hasAmbientAuth(s)),
   }
 }
 
@@ -569,7 +569,7 @@ function stepCarriesAuthOrSignatureArtifact(
 ): boolean {
   if (!isAnonymousActor(step.actor)) return true
   if (recarriesProbeDifferentialValue(step, differential)) return true
-  if (['cookie', 'bearer', 'header'].includes(step.actor.auth)) return true
+  if (hasAmbientAuth(step)) return true
   const probeHeaders = headerCopies(probe)
   const stepHeaders = headerCopies(step)
   for (const [k] of stepHeaders) {

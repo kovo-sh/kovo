@@ -27,7 +27,7 @@
     "src/server/kernel/support/v8-family-evidence.ts": 2,
     "src/server/nonce-ledger.ts": 1,
     "src/server/proof-kernel/boolean-differential.ts": 1,
-    "src/server/proof-kernel/control-legitimacy.ts": 5,
+    "src/server/proof-kernel/control-legitimacy.ts": 4,
     "src/server/proof-kernel/control-route-template.ts": 1,
     "src/server/proof-kernel/json-leaf-path.ts": 1,
     "src/server/proof-kernel/reflection.ts": 1,
